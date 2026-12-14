@@ -60,6 +60,18 @@ func TestGettingStartedNamesEveryThreeElementSubcommand(t *testing.T) {
 // The guide lists each subcommand's required flags from the dispatch table, so a
 // reader is not told to pass a flag the command does not require (or to omit one
 // it does).
+// guideOptionalFlagGaps names the subcommands whose guide row does not list every
+// optional flag it accepts, with the reason. The check skips only these, so a gap in
+// any other subcommand fails.
+var guideOptionalFlagGaps = map[string]bool{
+	// Their rows list only -evidence; the remaining flags are described by the rea
+	// workflow documents rather than this guide. Filling them needs knowledge of what
+	// each flag does, which this branch does not have.
+	"rea-intake":     true,
+	"rea-candidates": true,
+	"rea-compare":    true,
+}
+
 func TestGettingStartedListsTheRequiredFlagsOfEachSubcommand(t *testing.T) {
 	guide := readGettingStarted(t)
 	section := threeElementGuideSection(t, guide)
@@ -80,6 +92,24 @@ func TestGettingStartedListsTheRequiredFlagsOfEachSubcommand(t *testing.T) {
 		for _, required := range sub.RequiredFlags {
 			if !strings.Contains(flagsColumn, "`-"+required+"`") {
 				t.Errorf("the guide's row for %q does not list the required flag -%s", name, required)
+			}
+		}
+		// An OPTIONAL flag is a capability too. `-gate` and `-rows-file` were absent
+		// from the guide because the guard only checked required flags, so a reader
+		// could not discover a gate the build runs or a way to judge their own data.
+		// The `required` check above proves the section's rows are reachable, so
+		// extending it here is enough.
+		if guideOptionalFlagGaps[name] {
+			// Recorded gap: these rows predate the check that would have required them,
+			// and documenting their optional flags needs domain knowledge this branch
+			// does not have. The exemption is per-subcommand on purpose, so it cannot
+			// mask a gap in a subcommand this branch owns.
+			continue
+		}
+		for _, optional := range sub.OptionalFlags {
+			if !strings.Contains(flagsColumn, "`-"+optional+"`") {
+				t.Errorf("the guide's row for %q does not list the optional flag -%s; "+
+					"a reader cannot discover it", name, optional)
 			}
 		}
 	}

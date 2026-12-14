@@ -91,6 +91,36 @@ type DataElement struct {
 	Relations       []DataRelation  `json:"relations,omitempty"`
 	CompositeKey    []string        `json:"compositeKey,omitempty"`
 	AuthorityLimits []string        `json:"authorityLimits,omitempty"`
+	// Table is the database table that stores this element's rows. An empty field
+	// means the model declares no persistence mapping for this element, and a reader
+	// must then refuse to read rather than guess a name from the identity.
+	Table string `json:"table,omitempty"`
+	// UniqueConstraints are the attribute sets the model states are unique besides the
+	// key. A source can declare uniqueness on a column that is not the primary key, and
+	// without this the row check had no way to know it: the key was the only thing it
+	// could test for uniqueness.
+	UniqueConstraints []UniqueConstraint `json:"uniqueConstraints,omitempty"`
+	// ForeignKeys are the references this element's rows make into another element's
+	// rows. Without this the row check could not tell that a child value has no parent,
+	// so a dangling reference read as ordinary data.
+	ForeignKeys []ForeignKeyConstraint `json:"foreignKeys,omitempty"`
+}
+
+// UniqueConstraint is one declared attribute set that must not repeat.
+type UniqueConstraint struct {
+	// Attributes are the attribute identities that together must be unique.
+	Attributes []string `json:"attributes"`
+}
+
+// ForeignKeyConstraint is one declared reference from this element's rows to another
+// element's rows.
+type ForeignKeyConstraint struct {
+	// Attributes are the attribute identities whose values must exist in the target.
+	Attributes []string `json:"attributes"`
+	// TargetDataID identifies the Data element the values must exist in.
+	TargetDataID string `json:"targetDataId"`
+	// TargetAttributes are the target attributes the values are matched against.
+	TargetAttributes []string `json:"targetAttributes"`
 }
 
 // DataAttribute describes one field of a DataElement.
@@ -100,6 +130,11 @@ type DataAttribute struct {
 	Type     string `json:"type"`
 	Nullable bool   `json:"nullable,omitempty"`
 	Key      bool   `json:"key,omitempty"`
+	// Column is the database column that stores this attribute. An empty field means
+	// the attribute's identity is used as the column name; the derivation states which
+	// names came from an explicit declaration and which fell back to the identity, so a
+	// consumer is never left guessing which it got.
+	Column string `json:"column,omitempty"`
 }
 
 // DataRelation describes a directed or undirected relation between data entities.
@@ -117,6 +152,20 @@ type DataRelation struct {
 	Kind     string `json:"kind"`
 	Directed bool   `json:"directed,omitempty"`
 	Role     string `json:"role,omitempty"`
+	// StorageTable is the table that holds this relation's rows, as the declaration
+	// states it. Empty means the model declares no storage for the relation, and a reader
+	// must not read one rather than guess a name.
+	StorageTable string `json:"storageTable,omitempty"`
+	// StorageColumns are the columns that hold the relation's source attributes. They are
+	// what a read of the relation's rows would select.
+	StorageColumns []RelationStorageColumn `json:"storageColumns,omitempty"`
+}
+
+// RelationStorageColumn is one column of a relation's storage, holding one source
+// attribute of the relation.
+type RelationStorageColumn struct {
+	SourceAttribute string `json:"sourceAttribute"`
+	Column          string `json:"column"`
 }
 
 // FunctionElement is a stable Identity for a function in the Function Model.
@@ -659,17 +708,15 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 		}
 		if derived, ok := derivedEdges[derivedCrossReferenceEdgeKey{ref.Kind, ref.FromID, ref.ToID}]; ok {
 			// The edge is projected, so the declaration is not silently dropped.
-			// Its own attributes are still compared: a declaration that states a
-			// different `directed` or `role` than the derived entry contradicts
-			// the projection, and saying nothing would tell the author their
-			// declaration was honoured when every attribute was discarded
-			// (#6548). The derived entry is the source of truth here; the
-			// projection is unchanged.
-			if conflict := declaredCrossReferenceConflict(ref, derived); conflict != "" {
+			// A declared role conflicts only if none of the projected edges
+			// with these endpoints carries it. A matching role is not evidence
+			// that the declaration selected a unique relation or entered the
+			// projection. The projection remains derived (#6548, #6113).
+			if conflict := declaredCrossReferenceConflictWithAll(ref, derived); conflict != "" {
 				diags = append(diags, Diagnostic{
 					Code:       "DECLARED_CROSS_REF_CONFLICTS_WITH_DERIVED",
 					Severity:   SeverityWarning,
-					Message:    fmt.Sprintf("cross-reference %q (%s %s/%s -> %s/%s) declares %s, but the projection derives %s from the DataRelation instead, so the declared role does not reach the projection", ref.ID, ref.Kind, ref.FromKind, ref.FromID, ref.ToKind, ref.ToID, conflict, derivedCrossReferenceAttributes(derived)),
+					Message:    fmt.Sprintf("cross-reference %q (%s %s/%s -> %s/%s) declares %s, but the projection derives %s from the DataRelation entries instead, so the declared role does not reach the projection", ref.ID, ref.Kind, ref.FromKind, ref.FromID, ref.ToKind, ref.ToID, conflict, derivedCrossReferenceAttributes(derived)),
 					SubjectIDs: []string{ref.ID, ref.FromID, ref.ToID},
 				})
 			}
@@ -1039,12 +1086,9 @@ func (m ThreeElementModel) SameNameConflicts() map[string][]string {
 	return out
 }
 
-// crossReferenceEdge identifies a derived cross-reference edge.
-// derivedCrossReferenceEdge is one edge the cross-reference subcommand projects,
-// plus the attributes a declared cross-reference can contradict. Endpoints alone
-// cannot tell a declaration that agrees from one that contradicts: a
-// data-to-data declaration may state a `directed` or `role` the derived entry does
-// not, and comparing only the endpoints silently accepted that (#6548).
+// derivedCrossReferenceEdge carries the comparable role of one projected edge.
+// Endpoints alone cannot tell a declaration that agrees from one that
+// contradicts (#6548). Directed is not compared because presence is not known.
 type derivedCrossReferenceEdge struct {
 	role string
 	// comparable is true only when the projection for this kind actually states
@@ -1068,7 +1112,8 @@ type derivedCrossReferenceEdgeKey struct {
 //
 // Only data-to-data carries comparable attributes in the projection; the other
 // two kinds have no `directed` or `role` field to contradict, so their derived
-// value is the zero struct.
+// value is the zero struct. Every parallel edge is retained in its endpoint group.
+//
 // declaredCrossReferenceConflict names the way a declared cross-reference
 // disagrees with the derived entry it matches, or "" when the declaration agrees.
 //
@@ -1106,23 +1151,51 @@ func declaredCrossReferenceConflict(ref CrossReference, derived derivedCrossRefe
 // derivedCrossReferenceAttributes states what the projection derives, in the
 // same `name=value` form declaredCrossReferenceConflict uses, so the two halves
 // of the message can be read against each other.
-func derivedCrossReferenceAttributes(derived derivedCrossReferenceEdge) string {
-	return fmt.Sprintf("role=%q", derived.role)
+func derivedCrossReferenceAttributes(derived []derivedCrossReferenceEdge) string {
+	seen := map[string]bool{}
+	var roles []string
+	for _, edge := range derived {
+		if !seen[edge.role] {
+			roles = append(roles, edge.role)
+			seen[edge.role] = true
+		}
+	}
+	sort.Strings(roles)
+	for i, role := range roles {
+		roles[i] = fmt.Sprintf("role=%q", role)
+	}
+	return strings.Join(roles, ", ")
 }
 
-func derivedCrossReferenceEdges(m ThreeElementModel) map[derivedCrossReferenceEdgeKey]derivedCrossReferenceEdge {
-	edges := map[derivedCrossReferenceEdgeKey]derivedCrossReferenceEdge{}
+// declaredCrossReferenceConflictWithAll reports a contradiction only when all
+// candidates disagree. A declaration has endpoint identity, not a relation ID.
+func declaredCrossReferenceConflictWithAll(ref CrossReference, derived []derivedCrossReferenceEdge) string {
+	conflict := ""
+	for _, edge := range derived {
+		conflict = declaredCrossReferenceConflict(ref, edge)
+		if conflict == "" {
+			return ""
+		}
+	}
+	return conflict
+}
+
+func derivedCrossReferenceEdges(m ThreeElementModel) map[derivedCrossReferenceEdgeKey][]derivedCrossReferenceEdge {
+	edges := map[derivedCrossReferenceEdgeKey][]derivedCrossReferenceEdge{}
 	for _, entry := range GenerateBusinessFunctionCrossReference(m) {
-		edges[derivedCrossReferenceEdgeKey{"business-to-function", entry.BusinessID, entry.FunctionID}] = derivedCrossReferenceEdge{}
+		key := derivedCrossReferenceEdgeKey{"business-to-function", entry.BusinessID, entry.FunctionID}
+		edges[key] = append(edges[key], derivedCrossReferenceEdge{})
 	}
 	for _, entry := range GenerateFunctionDataCrossReference(m) {
-		edges[derivedCrossReferenceEdgeKey{"function-to-data", entry.FunctionID, entry.DataID}] = derivedCrossReferenceEdge{}
+		key := derivedCrossReferenceEdgeKey{"function-to-data", entry.FunctionID, entry.DataID}
+		edges[key] = append(edges[key], derivedCrossReferenceEdge{})
 	}
 	for _, entry := range GenerateDataDataCrossReference(m) {
-		edges[derivedCrossReferenceEdgeKey{"data-to-data", entry.SourceID, entry.TargetID}] = derivedCrossReferenceEdge{
+		key := derivedCrossReferenceEdgeKey{"data-to-data", entry.SourceID, entry.TargetID}
+		edges[key] = append(edges[key], derivedCrossReferenceEdge{
 			role:       entry.Role,
 			comparable: true,
-		}
+		})
 	}
 	return edges
 }

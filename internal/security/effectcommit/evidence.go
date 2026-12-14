@@ -11,18 +11,14 @@ import (
 // Provenance labels where the evidence came from. It is supplied by the
 // composition, never inferred by the Runner. Unapproved A2 reference proposal,
 // not a ratified contract.
+// Evidence from the development server (tools/reference-first-web-target) never counts toward G2 (#7153 decision 2).
+// shortcut: no existing Evidence field marks a development-server run yet; add one when that server first emits Evidence.
 type Provenance string
 
 const (
 	ProvenanceUnspecified Provenance = "unspecified"
 	ProvenanceSynthetic   Provenance = "synthetic"
 	ProvenanceRealPG      Provenance = "real-pg"
-	// ProvenanceProvisionalGrant marks Evidence whose effect Grant came from the
-	// development-only provisional issuer (provisional owner decision D8,
-	// internal/security/provisionaleffectgrant). It is a mark of reduced trust:
-	// such Evidence must never be counted for G2. The composition supplies it;
-	// existing values are unchanged.
-	ProvenanceProvisionalGrant Provenance = "provisional-grant"
 )
 
 // ErrorClass is a coarse class of an Execution Error. It never carries the

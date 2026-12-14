@@ -73,12 +73,13 @@ func TestAnchorCheckAcceptsASubsectionNumber(t *testing.T) {
 }
 
 // An anchor on an external URL, and a same-document anchor, are not judged.
-func TestAnchorCheckIgnoresExternalAndSameDocumentFragments(t *testing.T) {
+// An external URL's fragment names another site's anchor, so it is not judged.
+func TestAnchorCheckIgnoresExternalFragments(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "plan"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	body := "# a\n\n- [external](https://example.com/x.md#99-節)\n- [local](#11-節)\n"
+	body := "# a\n\n- [external](https://example.com/x.md#99-節)\n"
 	if err := os.WriteFile(filepath.Join(root, "plan", "a.md"), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +88,68 @@ func TestAnchorCheckIgnoresExternalAndSameDocumentFragments(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(problems) != 0 {
-		t.Fatalf("an external or same-document fragment was judged: %v", problems)
+		t.Fatalf("an external fragment was judged: %v", problems)
+	}
+}
+
+// A same-document fragment that names a section the document has is accepted.
+func TestAnchorCheckAcceptsASameDocumentFragment(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "plan"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "# a\n\n- [local](#11-節)\n\n## 11. 節\n"
+	if err := os.WriteFile(filepath.Join(root, "plan", "a.md"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	problems, err := anchorProblems(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) != 0 {
+		t.Fatalf("a same-document fragment that resolves was reported: %v", problems)
+	}
+}
+
+// A same-document fragment whose section the document does not have is reported.
+// This is the negative control for the same-document branch: without it the
+// branch could accept everything and still pass the tests above.
+func TestAnchorCheckReportsAMissingSameDocumentSection(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "plan"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "# a\n\n- [local](#447-節)\n\n## 11. 節\n"
+	if err := os.WriteFile(filepath.Join(root, "plan", "a.md"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	problems, err := anchorProblems(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) != 1 || !strings.Contains(problems[0], "#447-") {
+		t.Fatalf("a same-document fragment to a missing section was not reported: %v", problems)
+	}
+}
+
+// A heading that starts with a date produces a numeric-looking slug prefix
+// (`2026-11-09-...`). A four-digit prefix is a year, not a section number, so the
+// link is not judged and a correct link stays correct.
+func TestAnchorCheckIgnoresDatePrefixedFragments(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "plan"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "# a\n\n- [dated](#2026-11-09-横断統合)\n\n## 11. 節\n"
+	if err := os.WriteFile(filepath.Join(root, "plan", "a.md"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	problems, err := anchorProblems(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) != 0 {
+		t.Fatalf("a date-prefixed fragment was judged as a section number: %v", problems)
 	}
 }
 

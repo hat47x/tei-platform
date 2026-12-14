@@ -1,0 +1,13 @@
+workspace: model_test_cases_contradiction
+formatVersion: 1
+sources:
+  - semantic
+
+languages:
+  - tei.authoring/v1
+
+implementations:
+  - operator: probe.band_low
+    use: tei.number.within
+  - operator: probe.band_high
+    use: tei.number.within

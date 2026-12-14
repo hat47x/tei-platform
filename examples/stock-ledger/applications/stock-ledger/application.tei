@@ -4,6 +4,8 @@ application stock_ledger {
     uses validation stock.stock_item.on_hand_non_negative
     uses validation stock.movement.quantity_positive
     uses validation stock.movement.moved_on_not_after_counted_on
+    uses validation stock.stock_count.counted_quantity_non_negative
+    uses validation stock.reservation.quantity_positive
 
     database stock {
         target stock_core

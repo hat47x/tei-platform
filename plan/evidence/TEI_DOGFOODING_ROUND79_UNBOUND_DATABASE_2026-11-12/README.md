@@ -86,7 +86,7 @@ warnsAboutBindings := len(w.Environments) > 0
 ## 8. 読み取れないこと（NOT RUN）
 
 - **bind が必須かどうかの設計判断**（現状は warning。error にすべきかは所有者の判断）。
-- 展開済みリリース（`ACTIVE_RELEASE_DATASOURCE_UNBOUND`）との关系。
+- 展開済みリリース（`ACTIVE_RELEASE_DATASOURCE_UNBOUND`）との関系。
 - 実DB・実Provider・実Host、HTTP・Desktop。
 
 ## 9. 位置付け

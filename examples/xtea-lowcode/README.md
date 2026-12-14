@@ -1,4 +1,4 @@
-﻿# X-TEAローコード知見の受容例
+# X-TEAローコード知見の受容例
 
 X-TEAのローコード知見から受容した表現を、小さな作業領域で確認するための例です。設計は[受容アーキテクチャ](../../plan/design/XTEA_LOWCODE_RECEPTION_ARCHITECTURE_2026-11.md)、知識の出典は[知識目録](../../plan/research/XTEA_LOWCODE_KNOWLEDGE_INVENTORY_2026-11.md)、受容条件は[受容要件](../../requirements/XTEA_LOWCODE_RECEPTION_REQUIREMENTS_2026-11.md)を参照してください。
 
@@ -15,6 +15,14 @@ X-TEAのローコード知見から受容した表現を、小さな作業領域
 
 ```bash
 go run ./cmd/tei validate -workspace examples/xtea-lowcode
+
+# 上の一覧に `hook` とある宣言を、イベントとして読む。
+# `order_entry.order_record` の `before-update` が、何を運ぶか（`produces`）・
+# どの能力を介すか（`uses`）・何を読み決めるか（`reads`）を返す。
+# channel・宛先・本文形式・配信確認は `not-derived` である。
+go run ./cmd/tei event-envelope \
+  -workspace examples/xtea-lowcode \
+  -application order_entry
 
 go run ./cmd/tei view \
   -workspace examples/xtea-lowcode \
@@ -37,7 +45,11 @@ go run ./cmd/tei view \
   -format text
 ```
 
-`validate`は`UNBOUND_DATASOURCE`を警告として返します。この例は環境へのデータベース束縛を持たないためです。
+`validate`は3つの警告を返します（2026-12-09実測）。`UNBOUND_DATASOURCE`は、この例が環境へのデータベース束縛を持たないためです。`HEADER_DETAIL_PATTERN_BINDING_REQUIRED`は、`order_lines`のheader-detail Patternを読むために必要なContract Query bindingを、まだ書いていないためです。Patternは構造を述べ、bindingがその構造を実現するので、実現が無い間はエラーではなく警告になります（文が名指すのは、書くべきbindingです）。
+
+`ON_DELETE_NOT_CARRIED_BY_STORAGE`は1件です。`databases/sales-core/persistence/`の写像は`sales.order_line.order`の外部キーに`on-delete cascade`を述べ、DDLは`ON DELETE CASCADE`句を出して実際に強制します（実PostgreSQLで確認済み）。一方、意味モデルの`sales.order.lines`は`preserve`を述べますが、**強制する外部キーはpreserveを運べません**——キーの存在検査は親の削除を拒否するのであって、参照する行を残すのではない。この警告はその不一致を名指すもので、cascadeとpreserveのどちらを例が本意とするかを書き手が決めるべき文を指しています。
+
+**`covers sales.order.lines`のcoverage主張をこの例にも足すかどうか（2026-12-10実測と判断）**: coverage主張には、関係の保存宣言（`relation-storage`）と、Contract Query・SQL realization・binding・環境束縛が必要です。ただし**この例は`sales.order_line.order_id`を属性として持ち、同じ列を関係保存の成分としても主張できない**（検証が`INVALID_PERSISTENCE_RELATION_STORAGE`で拒む。実測）。参照ワークスペースは`order_id`を属性に持たず、組を関係のkeyだけで運ぶため、そちらでは成立します。寄せる場合は影響が4ファイルに及びます: 意味モデルから`orderId`属性を外し（`line-create` Patternのitem・inputと`create_line`のinputが消える）、写像から`order_id`列と外部キー宣言を外し、親の`relation lines`にキー対応を足す——しかし**外部キー宣言そのものが消える**ため、この例が実演している「宣言した`on-delete cascade`がDDLに運ばれDBで強制される」（`TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck`）が観測できなくなります。**判断: 寄せない。** この例の価値は「宣言したon-deleteが実DBで強制されることの実演」にあり、現在の形に依存します。coverage主張の`complete`は、書込み経路を持たない参照ワークスペースで届いています（main）。
 
 ### 期間の閉塞
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -90,6 +91,89 @@ func TestPublishWritesTheGenerationAndItsRecords(t *testing.T) {
 	}
 	if got := publish.MemberPaths(manifest); len(got) != 2 || got[0] != "main.go" || got[1] != "result.go" {
 		t.Fatalf("members %v", got)
+	}
+}
+
+// A published program keeps its execute permission. The built application is
+// run from the generation directory as published, so a host that checks file
+// modes must not need a chmod before starting it.
+func TestPublishWritesAnExecutableFileExecutable(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "generated")
+	gen := publish.Generation{
+		Files: []record.FileContent{
+			{Path: "main.go", Content: []byte("package main\n")},
+			{Path: "app", Content: []byte("a built program\n"), Executable: true},
+		},
+		Input:  inputRecord(t, "sales.order_line.quantity_positive"),
+		Writer: "goemit",
+	}
+	if _, err := publish.Publish(dir, gen); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	program, err := os.Stat(filepath.Join(dir, "app"))
+	if err != nil {
+		t.Fatalf("the executable was not written: %v", err)
+	}
+	plain, err := os.Stat(filepath.Join(dir, "main.go"))
+	if err != nil {
+		t.Fatalf("the data file was not written: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		// Windows decides executability by the file name, so the mode bits are
+		// not the property to check here.
+		return
+	}
+	if program.Mode()&0o111 == 0 {
+		t.Fatalf("the published program is not executable: mode=%v", program.Mode())
+	}
+	if plain.Mode().Perm()&0o111 != 0 {
+		t.Fatalf("a data file was published executable: mode=%v", plain.Mode())
+	}
+}
+
+func TestReadPreviousRequiresTheInputNamedByTheManifest(t *testing.T) {
+	gen := generation(t, map[string]string{"main.go": "package main\n"}, "sales.order_line.quantity_positive")
+	for _, tc := range []struct {
+		name string
+		edit func(string) error
+	}{
+		{"changed bytes", func(path string) error {
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(path, append(raw, '\n'), 0o600)
+		}},
+		{"missing input", os.Remove},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "published")
+			if _, err := publish.Publish(dir, gen); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.edit(filepath.Join(dir, publish.InputRecordName)); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, _, err := publish.ReadPrevious(dir); err == nil {
+				t.Fatal("readback accepted a directory without the exact input bytes")
+			}
+		})
+	}
+}
+
+func TestReadPreviousAllowsALegacyManifestWithoutAnInputReference(t *testing.T) {
+	dir := t.TempDir()
+	m := record.NewManifest("", []record.FileContent{{Path: "main.go", Content: []byte("package main\n")}}, "goemit", "")
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, publish.ManifestName), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, input, exists, err := publish.ReadPrevious(dir)
+	if err != nil || !exists || got.Input != "" || input.Schema != "" {
+		t.Fatalf("legacy readback: exists=%t manifest=%+v input=%+v err=%v", exists, got, input, err)
 	}
 }
 

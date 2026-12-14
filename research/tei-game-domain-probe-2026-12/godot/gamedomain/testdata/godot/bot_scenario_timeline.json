@@ -1,0 +1,34 @@
+{
+  "schema": "bot-scenario-1",
+  "seed": 5,
+  "start_height": 2.0,
+  "host": {
+    "kind": "timeline",
+    "steps": [
+      {
+        "ticks": 30,
+        "timeline": {
+          "schema": "timeline-command-1",
+          "commands": [
+            {"start_tick": 0, "end_tick": 30, "move": [1.0, 0.0]}
+          ]
+        }
+      },
+      {
+        "ticks": 30,
+        "timeline": {
+          "schema": "timeline-command-1",
+          "commands": [
+            {"start_tick": 0, "end_tick": 30, "move": [0.0, -1.0], "punch_pressed": true}
+          ]
+        }
+      }
+    ]
+  },
+  "assertions": {
+    "total_ticks": 60,
+    "min_steps": 2,
+    "stop_reasons": ["outcome", "outcome"],
+    "trajectory_sha256": "d3d85845813c0f82c200a7ad231c1572cbbbc53890f42b59e8dbe28637ed43d3"
+  }
+}

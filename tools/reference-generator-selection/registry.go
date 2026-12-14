@@ -2,7 +2,6 @@ package generatorselection
 
 import (
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 )
@@ -60,16 +59,17 @@ type registryKey struct {
 // currently treats as active.
 func LoadRegistry(registryPath, contractPath string) (Registry, error) {
 	var contract Contract
-	if _, err := readJSON(contractPath, &contract); err != nil {
+	contractRaw, err := readJSON(contractPath, &contract)
+	if err != nil {
 		return Registry{}, err
 	}
 	if err := validateContract(contract); err != nil {
 		return Registry{}, err
 	}
-	contractRaw, err := os.ReadFile(contractPath)
-	if err != nil {
-		return Registry{}, err
-	}
+	return loadRegistryForContract(registryPath, contractPath, contract, digest(contractRaw))
+}
+
+func loadRegistryForContract(registryPath, contractPath string, contract Contract, contractDigest string) (Registry, error) {
 	var registry Registry
 	if _, err := readJSON(registryPath, &registry); err != nil {
 		return Registry{}, err
@@ -82,7 +82,7 @@ func LoadRegistry(registryPath, contractPath string) (Registry, error) {
 		return Registry{}, fmt.Errorf("registry targets %s/%s, contract is %s/%s",
 			registry.ContractID, registry.ContractVersion, contract.ID, contract.Version)
 	}
-	if registry.ContractDigest != digest(contractRaw) {
+	if registry.ContractDigest != contractDigest {
 		return Registry{}, fmt.Errorf("registry contract digest does not match %s", contractPath)
 	}
 	if len(registry.Entries) == 0 {

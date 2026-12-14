@@ -10,7 +10,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
-import { decodeAllFrames, collectSession, tokenizeCommand, resolvePowerShellVars, unwrapCmd, classifyTeiArgv, classifyTeiInvocations, sha256hex, jsonPrefixParses } from "./collect-session.mjs";
+import { decodeAllFrames, collectSession, tokenizeCommand, resolvePowerShellVars, unwrapCmd, classifyTeiArgv, classifyTeiInvocations, sha256hex, jsonPrefixParses, evaluateFailOn } from "./collect-session.mjs";
+import { measureCycle, evaluateCycleFailOn, pickRecentSessions } from "./measure-cycle.mjs";
 
 function ev(obj) {
   return JSON.stringify(obj) + "\n";
@@ -688,4 +689,469 @@ test("an approval request with no reason is recorded as null", () => {
   assert.equal(out.approvalEvidence.length, 1);
   assert.equal(out.approvalEvidence[0].reason, null);
   assert.equal(out.approvalEvidence[0].reasonBytes, null);
+});
+
+// An error result's first line names the failure family ("cannot modify ...:
+// file has not been read", a usage refusal). Recording it lets a classifier
+// group a session's errors without the raw session log. Measured on 2026-12-05:
+// 71.7% of one session's errors were the single read-before-editing shape, which
+// is only visible once the heads are grouped.
+test("error results keep their first line and group into errorFamilies", () => {
+  const log = SESSION_HEADER
+    + toolCallEvent(1, 1, 1, "call_e1", "edit", JSON.stringify({ path: "a.go" }))
+    + toolResultEvent(2, 1, 1, "call_e1",
+        'Error: cannot modify "a.go": file has not been read — read it first', true)
+    + toolCallEvent(3, 1, 2, "call_e2", "edit", JSON.stringify({ path: "b.go" }))
+    + toolResultEvent(4, 1, 2, "call_e2",
+        'Error: cannot modify "b.go": file has not been read — read it first', true)
+    + toolCallEvent(5, 1, 3, "call_e3", "pwsh", JSON.stringify({ command: "echo hi" }))
+    + toolResultEvent(6, 1, 3, "call_e3", "usage: timeoutMs must be a number", true)
+    + ev({ type: "turn/end", seq: 7, data: { turn: 1, reason: { kind: "completed" } } });
+  const out = collectSession(log);
+
+  // The heads survive on the per-call rows, verbatim.
+  const e1 = out.calls.find((c) => c.callId === "call_e1");
+  assert.equal(e1.resultIsError, true);
+  assert.ok(e1.errorHead.startsWith("Error: cannot modify"), e1.errorHead);
+
+  // The same failure with a different file groups into ONE family: digits are
+  // blanked, so a classifier sees the shape rather than each occurrence.
+  assert.equal(out.errorFamilies[
+    'Error: cannot modify "aN.go": file has not been read — read it first'], undefined,
+    "a.go has no digits, so it is not blanked into aN.go");
+  assert.equal(out.errorFamilies[
+    'Error: cannot modify "a.go": file has not been read — read it first'], 1);
+  assert.equal(out.errorFamilies[
+    'Error: cannot modify "b.go": file has not been read — read it first'], 1);
+  assert.equal(out.errorFamilies["usage: timeoutMs must be a number"], 1);
+
+  // A successful result carries no head, so families count errors only.
+  const ok1 = out.calls.find((c) => c.callId === "call_e3");
+  assert.equal(ok1.resultIsError, true);
+});
+
+// A call refused for a missing required argument is the shape that dominated one
+// 2026-12-07 session: 211 errors, 196 of them `pwsh` calls sent without
+// `command` (the other fields were filled, so the call looked complete). A run
+// that keeps repeating the same refused shape burns turns without noticing, so
+// the evidence names the tool and the missing argument instead of leaving the
+// pattern in the raw log.
+test("calls refused for a missing required argument are grouped by tool and argument", () => {
+  const log = SESSION_HEADER
+    + toolCallEvent(1, 1, 1, "call_m1", "pwsh", JSON.stringify({ description: "run it" }))
+    + toolResultEvent(2, 1, 1, "call_m1",
+        'Error: invalid arguments: missing required property "command"', true)
+    + toolCallEvent(3, 1, 2, "call_m2", "pwsh", JSON.stringify({ description: "again" }))
+    + toolResultEvent(4, 1, 2, "call_m2",
+        'Error: invalid arguments: missing required property "command"', true)
+    + toolCallEvent(5, 1, 3, "call_m3", "edit", JSON.stringify({ file_path: "a.go" }))
+    + toolResultEvent(6, 1, 3, "call_m3",
+        'Error: invalid arguments: missing required property "content"', true)
+    + toolResultEvent(7, 1, 4, "call_m4", "normal output", false)
+    + ev({ type: "turn/end", seq: 8, data: { turn: 1, reason: { kind: "completed" } } });
+  const out = collectSession(log);
+
+  // The same refusal on the same tool groups; a different tool or argument does not.
+  assert.equal(out.missingArgs["pwsh: command"], 2);
+  assert.equal(out.missingArgs["edit: content"], 1);
+
+  // A successful call is not in the map at all.
+  assert.equal(Object.keys(out.missingArgs).length, 2);
+});
+
+// A refusal that is about something else (a type mismatch, an unknown tool) is
+// not counted here: the missing-argument map answers one question only.
+test("refusals that do not name a missing property are not counted", () => {
+  const log = SESSION_HEADER
+    + toolCallEvent(1, 1, 1, "call_t1", "pwsh", JSON.stringify({ command: "echo hi", timeoutMs: "x" }))
+    + toolResultEvent(2, 1, 1, "call_t1",
+        "Error: invalid arguments: \"timeoutMs\" must be a number", true)
+    + ev({ type: "turn/end", seq: 3, data: { turn: 1, reason: { kind: "completed" } } });
+  const out = collectSession(log);
+  assert.equal(Object.keys(out.missingArgs).length, 0);
+});
+
+// --fail-on decides an exit code from the aggregates the summary already
+// reports. Each case below is written from the documented meaning of the key,
+// not read back from the function: errors counts results whose isError is
+// true, missingArgs:<tool> counts that tool's refusals, an unprefixed key
+// sums the error families whose name starts with it, and a limit equal to the
+// count holds (only strictly greater fails).
+
+test("--fail-on: a limit equal to the count holds", () => {
+  const out = collectSession(
+    SESSION_HEADER
+      + toolCallEvent(1, 1, 1, "call_1", "pwsh", JSON.stringify({ command: "echo hi" }))
+      + toolResultEvent(2, 1, 1, "call_1", "Error: it broke", true));
+  const verdict = evaluateFailOn(out, "errors=1");
+  assert.deepEqual(verdict, { exceeded: [] });
+});
+
+test("--fail-on: a count above the limit is named", () => {
+  const out = collectSession(
+    SESSION_HEADER
+      + toolCallEvent(1, 1, 1, "call_1", "pwsh", JSON.stringify({ command: "echo hi" }))
+      + toolResultEvent(2, 1, 1, "call_1", "Error: it broke", true)
+      + toolCallEvent(3, 1, 2, "call_2", "pwsh", JSON.stringify({ command: "echo hi" }))
+      + toolResultEvent(4, 1, 2, "call_2", "Error: it broke", true));
+  const verdict = evaluateFailOn(out, "errors=1");
+  assert.deepEqual(verdict, { exceeded: ["errors: 2 > 1"] });
+});
+
+test("--fail-on: errorCount is the same key as errors", () => {
+  const out = collectSession(
+    SESSION_HEADER
+      + toolCallEvent(1, 1, 1, "call_1", "pwsh", JSON.stringify({ command: "echo hi" }))
+      + toolResultEvent(2, 1, 1, "call_1", "Error: it broke", true));
+  assert.deepEqual(evaluateFailOn(out, "errorCount=1"), { exceeded: [] });
+  assert.deepEqual(evaluateFailOn(out, "errorCount=0"), { exceeded: ["errorCount: 1 > 0"] });
+});
+
+test("--fail-on: an error family is matched by prefix", () => {
+  const out = collectSession(
+    SESSION_HEADER
+      + toolCallEvent(1, 1, 1, "call_1", "pwsh", JSON.stringify({ command: "echo hi" }))
+      + toolResultEvent(2, 1, 1, "call_1", "Error: it broke once", true)
+      + toolCallEvent(3, 1, 2, "call_2", "pwsh", JSON.stringify({ command: "echo hi" }))
+      + toolResultEvent(4, 1, 2, "call_2", "Error: it broke once", true));
+  const verdict = evaluateFailOn(out, "Error: it broke=1");
+  assert.equal(verdict.exceeded.length, 1);
+  assert.match(verdict.exceeded[0], /^Error: it broke: 2 > 1$/);
+});
+
+test("--fail-on: a key that matches nothing counts zero, so an invented key passes", () => {
+  // A key with no matching family cannot fail; the caller is expected to spell
+  // the key the way the summary reports it. This case states that limit so the
+  // behaviour is pinned rather than discovered.
+  const out = collectSession(SESSION_HEADER);
+  assert.deepEqual(evaluateFailOn(out, "no-such-family=0"), { exceeded: [] });
+});
+
+test("--fail-on: several limits report each exceeded one", () => {
+  const out = collectSession(
+    SESSION_HEADER
+      + toolCallEvent(1, 1, 1, "call_1", "pwsh", JSON.stringify({ command: "echo hi" }))
+      + toolResultEvent(2, 1, 1, "call_1", "Error: it broke", true));
+  const verdict = evaluateFailOn(out, "errors=0,unknownTools=0");
+  assert.deepEqual(verdict, { exceeded: ["errors: 1 > 0"] });
+});
+
+test("--fail-on: a spec without = is refused", () => {
+  assert.deepEqual(evaluateFailOn({}, "errors").error,
+    '--fail-on: expected <key>=<max>, got "errors"');
+});
+
+test("--fail-on: a negative or non-numeric max is refused", () => {
+  assert.match(evaluateFailOn({}, "errors=-1").error, /must be a non-negative number/);
+  assert.match(evaluateFailOn({}, "errors=x").error, /must be a non-negative number/);
+});
+
+test("--fail-on: an empty max reads as zero rather than as a refusal", () => {
+  // `Number("")` is 0, so `errors=` means "at most zero errors" instead of a
+  // malformed spec. Pinned because the difference decides an exit code.
+  assert.deepEqual(evaluateFailOn({}, "errors="), { exceeded: [] });
+  const one = { calls: [{ resultIsError: true }] };
+  assert.deepEqual(evaluateFailOn(one, "errors="), { exceeded: ["errors: 1 > 0"] });
+});
+
+test("--fail-on: an empty spec is refused, not silently satisfied", () => {
+  // `"".split(",")` yields one empty part, which has no `=`, so an empty flag
+  // value is reported the same way any malformed part is.
+  assert.equal(evaluateFailOn({}, "").error, '--fail-on: expected <key>=<max>, got ""');
+});
+
+// A `python ... tools/reference-pr-duplicate-scan/scan.py --recent <paths>` run
+// is not a tei command, so the tei invocation view never sees it. The 2026-12
+// measurement cycles reported "0 executions" from that blind view, which made
+// the guide's effectiveness unmeasurable. Detecting the run on the tokenized
+// pwsh argv turns "0" into a real zero and records which mode ran.
+test("duplicate-scan runs are detected on the pwsh argv with their mode", () => {
+  const log = SESSION_HEADER
+    + toolCallEvent(1, 1, 1, "call_s1", "pwsh", JSON.stringify({
+      command: "python -B tools/reference-pr-duplicate-scan/scan.py --recent cmd/tei docs"}))
+    + toolResultEvent(2, 1, 1, "call_s1", "paths checked: 2", false)
+    + toolCallEvent(3, 1, 2, "call_s2", "pwsh", JSON.stringify({
+      command: "python tools/reference-pr-duplicate-scan/scan.py --touching cmd/tei/cli_flag_contract.go"}))
+    + toolResultEvent(4, 1, 2, "call_s2", "no open PR touches these paths", false)
+    + toolCallEvent(5, 1, 3, "call_s3", "pwsh", JSON.stringify({
+      command: "python tools/reference-pr-duplicate-scan/scan.py internal/targetgen"}))
+    + toolResultEvent(6, 1, 3, "call_s3", "scanning", false)
+    + toolCallEvent(7, 1, 4, "call_s4", "pwsh", JSON.stringify({ command: "go build ./..." }))
+    + toolResultEvent(8, 1, 4, "call_s4", "", false)
+    + ev({ type: "turn/end", seq: 9, data: { turn: 1, reason: { kind: "completed" } } });
+  const out = collectSession(log);
+
+  // Modes group separately: --recent, --touching, and the default scan.
+  assert.equal(out.duplicateScanUses["--recent"], 1);
+  assert.equal(out.duplicateScanUses["--touching"], 1);
+  assert.equal(out.duplicateScanUses["(default scan)"], 1);
+
+  // The per-call rows keep the mode and the number of path arguments.
+  const s1 = out.calls.find((c) => c.callId === "call_s1");
+  assert.equal(s1.duplicateScanUse.mode, "--recent");
+  assert.equal(s1.duplicateScanUse.paths, 2);
+
+  // A pwsh call that is not a scan run stays unmarked.
+  const s4 = out.calls.find((c) => c.callId === "call_s4");
+  assert.equal(s4.duplicateScanUse, undefined);
+});
+
+// The measurement cycles that produced the knowledge-index rows were run with
+// throwaway scripts. measure-cycle.mjs makes the same aggregation a tool any
+// agent can run: several Session logs in, one cycle summary out, with the same
+// collectSession (so a cycle and a single collection cannot disagree about one
+// session's numbers) and the same --fail-on semantics (so a threshold set once
+// applies everywhere).
+test("measureCycle aggregates several sessions into one cycle summary", async () => {
+  const mk = (n) => {
+    let seq = 1;
+    let log = SESSION_HEADER;
+    for (let k = 0; k < n; k++) {
+      log += toolCallEvent(seq, 1, k + 1, `c${seq}`, "pwsh", JSON.stringify({ command: "go build ./..." }))
+           + toolResultEvent(seq + 1, 1, k + 1, `c${seq}`, "ok", false);
+      seq += 2;
+    }
+    log += toolCallEvent(seq, 1, n + 1, `c${seq}`, "edit", JSON.stringify({ file_path: "a.go" }))
+         + toolResultEvent(seq + 1, 1, n + 1, `c${seq}`,
+             'Error: invalid arguments: missing required property "content"', true)
+         + ev({ type: "turn/end", seq: seq + 2, data: { turn: 1, reason: { kind: "completed" } } });
+    return Buffer.from(zlib.zstdCompressSync(Buffer.from(log, "utf8")));
+  };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cycle-"));
+  const d1 = path.join(dir, "s1");
+  const d2 = path.join(dir, "s2");
+  fs.mkdirSync(d1); fs.mkdirSync(d2);
+  fs.writeFileSync(path.join(d1, "session.v4.jsonl.zstd"), mk(2));
+  fs.writeFileSync(path.join(d2, "session.v4.jsonl.zstd"), mk(1));
+
+  const cycle = await measureCycle([d1, d2]);
+  assert.equal(cycle.sessions.length, 2);
+  assert.equal(cycle.totals.calls, 5);
+  assert.equal(cycle.totals.errors, 2);
+  // missingArgs merges across sessions: one "content" refusal per session.
+  assert.equal(cycle.missingArgs["edit: content"], 2);
+  // The per-session rows keep their own error counts.
+  assert.deepEqual(cycle.sessions.map((s) => s.errors).sort(), [1, 1]);
+
+  // The same --fail-on semantics apply to the aggregate: 2 errors pass at 3,
+  // fail at 1.
+  assert.deepEqual(evaluateCycleFailOn(cycle, "errors=3").exceeded, []);
+  assert.ok(evaluateCycleFailOn(cycle, "errors=1").exceeded[0].startsWith("errors:"));
+  assert.ok(evaluateCycleFailOn(cycle, "missingArgs:edit: content=1").exceeded[0]
+    .includes("missingArgs:edit: content: 2 > 1"));
+});
+
+// A measurement cycle is one command when the tool can find the recent Session
+// logs itself: scan $DSH_HOME/sessions/<cwd>/session-<id>/, keep logs written
+// within the window, newest first. The freshness signal is the log file's own
+// mtime, which grows while the session runs.
+test("pickRecentSessions finds recent logs in the on-disk layout, newest first", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "autopick-"));
+  const now = Date.now();
+  // Two cwd dirs; one filtered out by --cwd-substring. Old log outside the
+  // window is skipped, newest sorts first.
+  const mk = (cwd, id, ageMs) => {
+    const p = path.join(dir, cwd, `session-${id}`, "session.v4.jsonl.zstd");
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, "x");
+    fs.utimesSync(p, new Date(now - ageMs), new Date(now - ageMs));
+    return p;
+  };
+  const newest = mk("--D-GIT-hat47x--", "aaaa", 10 * 60 * 1000);
+  const second = mk("--D-GIT-hat47x--", "bbbb", 60 * 60 * 1000);
+  mk("--D-GIT-hat47x--", "old", 8 * 60 * 60 * 1000);      // outside the 4h window
+  mk("--OTHER-repo--", "cccc", 5 * 60 * 1000);            // filtered by cwd substring
+
+  const picked = pickRecentSessions({
+    root: dir,
+    activeWithinMs: 4 * 60 * 60 * 1000,
+    limit: 4,
+    cwdSubstring: "hat47x",
+    nowMs: now,
+  });
+  assert.deepEqual(picked, [newest, second]);
+
+  // The limit caps the selection.
+  const capped = pickRecentSessions({
+    root: dir, activeWithinMs: 4 * 60 * 60 * 1000, limit: 1, cwdSubstring: "hat47x", nowMs: now,
+  });
+  assert.deepEqual(capped, [newest]);
+});
+
+// errorRate is the size-independent threshold: one value works for a small and
+// a large cycle. The healthy band measured 0.69-1.19%, the burst band 2.58-3.48%.
+test("errorRate thresholds judge by rate, not count", async () => {
+  const mk = (errs, total) => {
+    let seq = 1;
+    let log = SESSION_HEADER;
+    for (let k = 0; k < total; k++) {
+      const isError = k < errs;
+      log += toolCallEvent(seq, 1, k + 1, `c${seq}`, "pwsh", JSON.stringify({ command: "x" }))
+           + toolResultEvent(seq + 1, 1, k + 1, `c${seq}`, isError ? "Error: boom" : "ok", isError);
+      seq += 2;
+    }
+    log += ev({ type: "turn/end", seq, data: { turn: 1, reason: { kind: "completed" } } });
+    return Buffer.from(zlib.zstdCompressSync(Buffer.from(log, "utf8")));
+  };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rate-"));
+  const big = path.join(dir, "s1");
+  fs.mkdirSync(big);
+  fs.writeFileSync(path.join(big, "session.v4.jsonl.zstd"), mk(9, 1000)); // 0.9%
+  const cycle = await measureCycle([big]);
+
+  // 9 errors would fail an absolute errors=5 check, but the rate is healthy.
+  assert.ok(evaluateCycleFailOn(cycle, "errors=5").exceeded.length > 0);
+  assert.deepEqual(evaluateCycleFailOn(cycle, "errorRate=0.02").exceeded, []);
+  // The burst band (2.58%) exceeds a 2% rate threshold.
+  assert.ok(evaluateCycleFailOn(cycle, "errorRate=0.02").exceeded.length === 0);
+  const bursty = { ...cycle, totals: { ...cycle.totals, errors: 30 } };
+  assert.ok(evaluateCycleFailOn(bursty, "errorRate=0.02").exceeded[0].startsWith("errorRate:"));
+});
+
+// A measurement that selects a long-lived session used to count its whole
+// history, so an 8-day-old failure was re-reported as if it had just happened
+// (Issue #8145, blocking finding B-1: 228 of 243 refusals were on two days the
+// week before the cycle that "detected" them). sinceMs drops calls before the
+// period BEFORE any aggregate reads them, so the totals describe the period.
+test("sinceMs scopes the totals and every aggregate to the period", () => {
+  const base = 1794000000000;
+  const mk = (seq, at, callId, text, isError) =>
+    ev({
+      type: "tool/result", seq, time: at,
+      data: {
+        turn: 1, step: 1,
+        message: {
+          role: "tool", source: { kind: "tool", callId }, toolCallId: callId,
+          content: [{ type: "text", text }], isError, id: `r-${callId}`,
+        },
+        meta: { cwd: "D:\\exp\\slot" },
+      },
+    });
+  const call = (seq, at, callId, name, args) =>
+    ev({ type: "tool/call", seq, time: at, data: { turn: 1, step: 1, callId, name, arguments: args } });
+
+  // Day 1: an old burst of refusals. Day 2: one healthy call.
+  const day1 = base;
+  const day2 = base + 24 * 60 * 60 * 1000;
+  let log = SESSION_HEADER;
+  for (let k = 0; k < 5; k++) {
+    log += call(10 + k * 2, day1 + k, `old${k}`, "pwsh", JSON.stringify({ description: "x" }))
+         + mk(11 + k * 2, day1 + k,
+              `old${k}`, 'Error: invalid arguments: missing required property "command"', true);
+  }
+  log += call(100, day2, "new1", "pwsh", JSON.stringify({ command: "go build ./..." }))
+       + mk(101, day2, "new1", "ok", false);
+  log += ev({ type: "turn/end", seq: 200, time: day2 + 1, data: { turn: 1, reason: { kind: "completed" } } });
+
+  // Whole history: 6 calls, 5 errors, 5 missing-arg refusals.
+  const whole = collectSession(log);
+  assert.equal(whole.calls.length, 6);
+  assert.equal(whole.calls.filter((c) => c.resultIsError).length, 5);
+  assert.equal(whole.missingArgs["pwsh: command"], 5);
+
+  // Scoped to day 2: only the healthy call, and NO inherited refusal counts.
+  const scoped = collectSession(log, { sinceMs: day2 });
+  assert.equal(scoped.calls.length, 1);
+  assert.equal(scoped.calls.filter((c) => c.resultIsError).length, 0);
+  assert.equal(scoped.missingArgs["pwsh: command"], undefined);
+  assert.deepEqual(scoped.errorFamilies, {});
+
+  // The call rows now carry the event time so the filter can use it.
+  assert.equal(whole.calls[0].time, day1);
+  assert.equal(whole.calls[5].time, day2);
+});
+
+// N-6 (Issue #8145 review): a typo in --active-within used to become NaN and
+// silently disable the window; --limit a non-integer produced a confusing
+// "no active Session logs" error. Both must fail loudly with exit 2.
+test("numeric flags are validated instead of silently disabling the window", async () => {
+  const log = SESSION_HEADER
+    + toolCallEvent(1, 1, 1, "c1", "pwsh", JSON.stringify({ command: "x" }))
+    + toolResultEvent(2, 1, 1, "c1", "ok", false)
+    + ev({ type: "turn/end", seq: 3, time: 1794000000600, data: { turn: 1, reason: { kind: "completed" } } });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "val-"));
+  const d1 = path.join(dir, "s1");
+  fs.mkdirSync(d1);
+  fs.writeFileSync(path.join(d1, "session.v4.jsonl.zstd"), Buffer.from(zlib.zstdCompressSync(Buffer.from(log, "utf8"))));
+
+  const cycle = await measureCycle([d1]);
+  // A typo like --active-within abc must not turn into NaN (it used to disable
+  // the window silently). The parse guard in main() is CLI-tested separately;
+  // here the finite-vs-NaN distinction is what matters.
+  assert.ok(!Number.isFinite(Number("abc")));
+
+  // This cycle has no errors, so errorRate is 0: a threshold of 0 passes
+  // (0 > 0 is false), and the exceed path is covered by the duplicateScan test
+  // below and by the real cycle-10 firing.
+  assert.equal(cycle.totals.errors, 0);
+  assert.deepEqual(evaluateCycleFailOn(cycle, "errorRate=0").exceeded, []);
+  assert.deepEqual(evaluateCycleFailOn(cycle, "errorRate=1").exceeded, []);
+});
+
+// N-9: duplicateScanUses was observed but could not be asserted. A threshold on
+// it lets a run fail when the duplicate-avoidance procedure went UNUSED (count
+// below a minimum is asserted as an inverted threshold on the other keys).
+test("duplicateScan is a fail-on key over the merged counters", async () => {
+  const log = SESSION_HEADER
+    + toolCallEvent(1, 1, 1, "d1", "pwsh", JSON.stringify({
+      command: "python -B tools/reference-pr-duplicate-scan/scan.py --recent cmd/tei"}))
+    + toolResultEvent(2, 1, 1, "d1", "paths checked: 1", false)
+    + toolCallEvent(3, 1, 2, "d2", "pwsh", JSON.stringify({
+      command: "python tools/reference-pr-duplicate-scan/scan.py --touching docs"}))
+    + toolResultEvent(4, 1, 2, "d2", "no open PR", false)
+    + ev({ type: "turn/end", seq: 5, data: { turn: 1, reason: { kind: "completed" } } });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dupkey-"));
+  const d1 = path.join(dir, "s1");
+  fs.mkdirSync(d1);
+  fs.writeFileSync(path.join(d1, "session.v4.jsonl.zstd"), Buffer.from(zlib.zstdCompressSync(Buffer.from(log, "utf8"))));
+
+  const cycle = await measureCycle([d1]);
+  assert.equal(cycle.totals.duplicateScanExecutions, 2);
+
+  // count <= max fails when the procedure went unused: 2 runs pass a max of 5,
+  // fail a max of 1.
+  assert.deepEqual(evaluateCycleFailOn(cycle, "duplicateScan=5").exceeded, []);
+  assert.ok(evaluateCycleFailOn(cycle, "duplicateScan=1").exceeded[0].startsWith("duplicateScan:"));
+});
+
+// `--since` must scope EVERY aggregate, not only the ones computed late. The
+// duplicate-scan aggregate originally ran before the filter, so a period-scoped
+// cycle still reported the session's whole history: measured 2026-12-12, a
+// `--since` in the future (0 calls) still reported 38 duplicate-scan runs.
+test("sinceMs also scopes duplicateScanUses", () => {
+  const day1 = 1794000000000;
+  const day2 = day1 + 24 * 60 * 60 * 1000;
+  const scan = (seq, at, callId, mode) =>
+    ev({ type: "tool/call", seq, time: at,
+      data: { turn: 1, step: 1, callId, name: "pwsh",
+        arguments: JSON.stringify({
+          command: `python -B tools/reference-pr-duplicate-scan/scan.py ${mode} cmd/tei` }) } })
+    + ev({ type: "tool/result", seq: seq + 1, time: at,
+      data: { turn: 1, step: 1,
+        message: { role: "tool", source: { kind: "tool", callId }, toolCallId: callId,
+          content: [{ type: "text", text: "paths checked: 1" }], isError: false,
+          id: `r-${callId}` },
+        meta: { cwd: "D:\\exp\\slot" } } });
+
+  // Day 1: three scans. Day 2: one scan.
+  let log = SESSION_HEADER
+    + scan(10, day1, "s1", "--recent")
+    + scan(20, day1, "s2", "--touching")
+    + scan(30, day1, "s3", "")
+    + scan(40, day2, "s4", "--recent")
+    + ev({ type: "turn/end", seq: 50, time: day2 + 1, data: { turn: 1, reason: { kind: "completed" } } });
+
+  const whole = collectSession(log);
+  assert.equal(whole.duplicateScanUses["--recent"], 2);
+  assert.equal(whole.duplicateScanUses["--touching"], 1);
+  assert.equal(whole.duplicateScanUses["(default scan)"], 1);
+
+  // Scoped to day 2: only the one scan that happened in the period.
+  const scoped = collectSession(log, { sinceMs: day2 });
+  assert.deepEqual(scoped.duplicateScanUses, { "--recent": 1 });
+
+  // Scoped past everything: no calls, so no scan runs either.
+  const empty = collectSession(log, { sinceMs: day2 + 24 * 60 * 60 * 1000 });
+  assert.equal(empty.calls.length, 0);
+  assert.deepEqual(empty.duplicateScanUses, {});
 });

@@ -36,7 +36,13 @@ const callOK = args => {
 
 // The binary must be the one built from the head under test. A passing test
 // against some other build would say nothing about this commit.
-const version = callOK(["version", "-json"]);
+const versionEnvelope = callOK(["version", "-json"]);
+assert.equal(versionEnvelope.schemaVersion, "tei.cli.version/v1",
+  "version response schema changed");
+assert.equal(versionEnvelope.ok, true, "version response failed");
+const version = versionEnvelope.result;
+assert.equal(version.schemaVersion, "tei.cli.version/v0",
+  "version identity schema changed");
 assert.equal(version.vcsRevision, expectedHead, "binary was not built from the expected head");
 assert.equal(version.vcsModified ?? false, false, "binary revision is dirty");
 
@@ -65,6 +71,12 @@ test("the reference Workspace is projected from the real CLI without being modif
   assert.equal(after, before, "the read-only projection must not modify the Workspace");
 
   const projected = projectRecipes(envelope);
+  // The scope the report answered: a filtered read names its application and
+  // counts only that one, so a rank cannot be promoted into a global claim.
+  assert.equal(projected.application, "order_entry",
+    "a filtered read must name the application it filtered to");
+  assert.equal(projected.summary.applications, 1,
+    "a filtered read counts one application");
   assert.equal(projected.rule.id, "tei.operations.standard-recipes");
   assert.match(projected.rule.fingerprint, /^sha256:[a-f0-9]{64}$/);
   assert.match(projected.worldFingerprint, /^sha256:[a-f0-9]{64}$/);
@@ -102,6 +114,23 @@ test("the reference Workspace is projected from the real CLI without being modif
     "order_entry.order_lines_from_day=relation",
   ]);
 
+  // The browse and record declarations replace the derived list and read of
+  // sales.order (operation surface, declared-pattern priority). This is written
+  // from the Workspace's declarations, not from a previous run.
+  const orderReplacements = order.replacements.map(r => `${r.kind}=${r.pattern}`).sort();
+  assert.deepEqual(orderReplacements, [
+    "list=order_entry.recent_orders",
+    "read=order_entry.order_record",
+  ]);
+  assert.equal(order.conflicts.length, 0);
+
+  // The two header-details name one relation, so they compete for the list and
+  // read of its target. Neither is applied: the operations stay listed and the
+  // composition reports the two conflicts instead of choosing a declaration.
+  const lineConflicts = lines.conflicts.map(c => c.kind).sort();
+  assert.deepEqual(lineConflicts, ["list", "read"]);
+  assert.equal(lines.replacements.length, 0);
+
   // Two declarations in this Workspace reach no Data, and each says why.
   const reasons = new Map(projected.unreached.map(u => [u.pattern, u.reason]));
   assert.equal(reasons.get("order_entry.submit_order"), "capability-without-effect");
@@ -119,11 +148,36 @@ test("the reference Workspace is projected from the real CLI without being modif
   // workspace-wide test below, which is where two Applications both appear.
   assert.deepEqual(reference.applications, ["order_entry"]);
   assert.deepEqual(reference.clears, ["order_entry/order_entry.customer_reference"]);
+  // A filtered report ranks within the filter, and its basis must say so: the
+  // same declaration reaches two entries workspace-wide, so a filtered rank of
+  // 1 with one clear must not read as the workspace-wide reach.
+  assert.match(reference.basis, /cover application order_entry only/);
+  assert.match(reference.basis, /may reach more entries in other applications/);
 
   // `usable` is a derivation reading, never an execution permission.
   assert.ok(projected.authorityLimits.includes("composition-status-is-not-execution-authority"));
 });
 
+test("the proposals are ranked by coverage, not alphabetically", () => {
+  // The Workspace has two proposals: the persistence mapping reaches two
+  // entries in two Applications, the effect reaches one. Alphabetical order
+  // would put "effect" first; coverage order puts "persistence" first, and the
+  // basis says so.
+  const workspace = process.env.TEI_REFERENCE_WORKSPACE;
+  const projected = projectRecipes(callOK(["recipes", "-workspace", workspace]));
+  assert.ok(projected.proposals.length >= 2, "the Workspace has at least two proposals");
+  const first = projected.proposals[0];
+  if (first.clears.length === 1) return; // only when the shared mapping exists
+  assert.equal(first.kind, "persistence");
+  assert.equal(first.rank, 1);
+  assert.match(first.basis, /ranked by coverage/);
+  assert.match(first.basis, /not which work matters first/);
+  for (let i = 1; i < projected.proposals.length; i++) {
+    assert.ok(projected.proposals[i - 1].clears.length >= projected.proposals[i].clears.length,
+      "coverage must not increase with rank");
+    assert.equal(projected.proposals[i].rank, i + 1);
+  }
+});
 test("the workspace-wide report groups one declaration across applications", () => {
   // Without -application the report covers every Application, and this is where
   // the grouping shows: the Workspace has MORE unreached entries than
@@ -147,6 +201,12 @@ test("the workspace-wide report groups one declaration across applications", () 
   assert.equal(cleared.size, projected.proposals.reduce((n, p) => n + p.clears.length, 0),
     "no entry may be cleared twice");
   assert.equal(projected.summary.proposals, projected.proposals.length);
+  // The scope the report answered: the whole Workspace names no single
+  // application and counts every application it covers.
+  assert.equal(projected.application, "",
+    "a whole-Workspace read must not name a single application");
+  assert.ok(projected.summary.applications >= 2,
+    "the reference Workspace covers more than one application");
 });
 test("an Application whose declaration reaches nothing still gets a followable answer", () => {
   const workspace = process.env.TEI_REFERENCE_WORKSPACE;

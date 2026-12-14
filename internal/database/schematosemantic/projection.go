@@ -59,6 +59,12 @@ type Options struct {
 	// GenerateRelationsFromFK creates semantic Relations for every foreign key.
 	// When false, FKs are recorded but no Relations are emitted.
 	GenerateRelationsFromFK bool
+
+	// Source names where the observation came from, and it is carried into the
+	// projection's provenance. A projection of a saved schema snapshot is not a
+	// live introspection, and saying it was would be a false claim about the
+	// moment the model describes. Empty means the default.
+	Source string
 }
 
 // DefaultOptions returns the default projection options.
@@ -66,8 +72,24 @@ func DefaultOptions() Options {
 	return Options{
 		RequireOwnerAcceptance:  true,
 		GenerateRelationsFromFK: true,
+		Source:                  "live-introspection",
 	}
 }
+
+// liveIntrospectionSource names the observation a projection of a database read
+// through a provider makes. A projection of a saved snapshot names something
+// else, because the two describe different moments.
+const liveIntrospectionSource = "live-introspection"
+
+// savedSnapshotSource names the observation a projection of a saved schema
+// snapshot makes.
+const savedSnapshotSource = "saved-schema-snapshot"
+
+// SavedSnapshotSource is the provenance name for a projection of a saved
+// schema snapshot. It is exported because the command that reads a saved
+// snapshot chooses it, and a projection must not claim a live introspection it
+// did not make.
+const SavedSnapshotSource = savedSnapshotSource
 
 // Project converts a physical schema snapshot into a TEI semantic model namespace.
 // It does not mutate the input snapshot.
@@ -78,8 +100,12 @@ func Project(snapshot physical.SchemaSnapshot, opts Options) (ProjectionResult, 
 		return ProjectionResult{}, fmt.Errorf("schema fingerprint: %w", err)
 	}
 
+	source := strings.TrimSpace(opts.Source)
+	if source == "" {
+		source = liveIntrospectionSource
+	}
 	provenance := Provenance{
-		Source:             "live-introspection",
+		Source:             source,
 		CapturedAt:         normalized.CapturedAt,
 		ContentFingerprint: fp,
 		ReasoningBasis:     "primary-key-and-unique-constraint-to-candidate-key",
@@ -89,10 +115,18 @@ func Project(snapshot physical.SchemaSnapshot, opts Options) (ProjectionResult, 
 		ID: sanitizeNamespaceID(normalized.Database),
 	}
 
-	var diagnostics []Diagnostic
+	// A table whose derived candidate identity belongs to another observed table
+	// cannot be projected: deriving it would make one table's candidate answer
+	// for the other's columns. Those tables are refused individually, and every
+	// other table keeps the candidate it had before (#8286 B1). Refusing the
+	// whole observation would take unrelated tables' candidates away.
+	unplaceable, diagnostics := unplaceableTables(normalized)
 
 	for _, table := range normalized.Tables {
-		data, diags := projectTable(table, normalized, opts)
+		if _, refused := unplaceable[table.QualifiedName()]; refused {
+			continue
+		}
+		data, diags := projectTable(table, normalized, opts, unplaceable)
 		ns.Data = append(ns.Data, data)
 		diagnostics = append(diagnostics, diags...)
 	}
@@ -104,7 +138,73 @@ func Project(snapshot physical.SchemaSnapshot, opts Options) (ProjectionResult, 
 	}, nil
 }
 
-func projectTable(table physical.Table, snapshot physical.SchemaSnapshot, opts Options) (semantic.Data, []Diagnostic) {
+// Diagnostic codes the projection reports for a table or relation it cannot
+// place. They are codes rather than prose because a caller testing "was this
+// table projected?" needs one value to test.
+const (
+	// CandidateDataIDCollides is reported for a table whose derived Data identity
+	// is also the derived Data identity of another observed table.
+	CandidateDataIDCollides = "candidate-data-identity-collides"
+	// CandidateAttributeIDCollides is reported for a table with a column whose
+	// derived attribute identity is also derived for another observed column.
+	CandidateAttributeIDCollides = "candidate-attribute-identity-collides"
+	// RelationTargetNotProjected is reported for a foreign key whose target
+	// table was itself refused by an identity collision. The relation is not
+	// emitted: a relation to a candidate that does not exist would render as a
+	// declaration the product refuses.
+	RelationTargetNotProjected = "relation-target-was-not-projected"
+)
+
+// unplaceableTables names the tables Project must not derive a candidate for.
+// The existing naming rule is not changed: two legal PostgreSQL table names such
+// as a.b_c and a_b.c both derive the candidate identity a_b_c, and no rule that
+// keeps every other identity stable can make both of them projectable.
+//
+// The answer is a map from qualified table name to the reason a reader is given,
+// plus one diagnostic per refused table, so the report names both physical names
+// instead of silently dropping one.
+func unplaceableTables(snapshot physical.SchemaSnapshot) (map[string]string, []Diagnostic) {
+	refused := map[string]string{}
+	var diagnostics []Diagnostic
+
+	dataOwners := map[core.CanonicalID]string{}
+	attributeOwners := map[core.CanonicalID]string{}
+	// The observation is walked in table order, so the first table to derive an
+	// identity owns it and a later collision names the two tables deterministically.
+	for _, table := range snapshot.Tables {
+		name := table.QualifiedName()
+		id := TableDataID(table)
+		if previous, taken := dataOwners[id]; taken && previous != name {
+			message := fmt.Sprintf("candidate Data identity %q is derived for both physical tables %q and %q", id, previous, name)
+			refused[previous] = message
+			refused[name] = message
+			diagnostics = append(diagnostics,
+				Diagnostic{Code: CandidateDataIDCollides, Table: previous, Message: message},
+				Diagnostic{Code: CandidateDataIDCollides, Table: name, Message: message},
+			)
+			continue
+		}
+		dataOwners[id] = name
+		for _, column := range table.Columns {
+			attribute := sanitizeAttributeID(name, column.Name)
+			described := fmt.Sprintf("%q column %q", name, column.Name)
+			if previous, taken := attributeOwners[attribute]; taken && previous != described {
+				message := fmt.Sprintf("candidate attribute identity %q is derived for both %s and %s", attribute, previous, described)
+				refused[name] = message
+				diagnostics = append(diagnostics, Diagnostic{
+					Code:    CandidateAttributeIDCollides,
+					Table:   name,
+					Message: message,
+				})
+				continue
+			}
+			attributeOwners[attribute] = described
+		}
+	}
+	return refused, diagnostics
+}
+
+func projectTable(table physical.Table, snapshot physical.SchemaSnapshot, opts Options, unplaceable map[string]string) (semantic.Data, []Diagnostic) {
 	data := semantic.Data{
 		ID:         sanitizeDataID(table.QualifiedName()),
 		Symbol:     table.Name,
@@ -170,8 +270,10 @@ func projectTable(table physical.Table, snapshot physical.SchemaSnapshot, opts O
 	// Project foreign keys to relations
 	if opts.GenerateRelationsFromFK {
 		for i, fk := range table.ForeignKeys {
-			rel, diags := projectForeignKey(table, fk, i, snapshot)
-			data.Relations = append(data.Relations, rel)
+			rel, emitted, diags := projectForeignKey(table, fk, i, snapshot, unplaceable)
+			if emitted {
+				data.Relations = append(data.Relations, rel)
+			}
 			diagnostics = append(diagnostics, diags...)
 		}
 	}
@@ -188,7 +290,7 @@ func projectTable(table physical.Table, snapshot physical.SchemaSnapshot, opts O
 	return data, diagnostics
 }
 
-func projectForeignKey(table physical.Table, fk physical.ForeignKey, index int, snapshot physical.SchemaSnapshot) (semantic.Relation, []Diagnostic) {
+func projectForeignKey(table physical.Table, fk physical.ForeignKey, index int, snapshot physical.SchemaSnapshot, unplaceable map[string]string) (semantic.Relation, bool, []Diagnostic) {
 	targetName := fk.ReferencedTable
 	if strings.TrimSpace(fk.ReferencedSchema) != "" {
 		targetName = fk.ReferencedSchema + "." + fk.ReferencedTable
@@ -198,6 +300,18 @@ func projectForeignKey(table physical.Table, fk physical.ForeignKey, index int, 
 		if ref, ok := snapshot.Table(fk.ReferencedTable); ok {
 			targetName = ref.QualifiedName()
 		}
+	}
+
+	// A target the projection refused has no candidate Data. Emitting the
+	// relation would point at an identity that does not exist in the candidate
+	// model, and a rendered source carrying such a target is refused on load.
+	// Naming the refusal keeps the foreign key visible instead of dropping it.
+	if reason, refused := unplaceable[targetName]; refused {
+		return semantic.Relation{}, false, []Diagnostic{{
+			Code:    RelationTargetNotProjected,
+			Table:   table.QualifiedName(),
+			Message: fmt.Sprintf("foreign key %s references %s, which was not projected: %s", fk.Name, targetName, reason),
+		}}
 	}
 
 	rel := semantic.Relation{
@@ -214,7 +328,17 @@ func projectForeignKey(table physical.Table, fk physical.ForeignKey, index int, 
 		for i := range fk.Columns {
 			rel.Keys = append(rel.Keys, semantic.RelationKey{
 				SourceAttribute: sanitizeAttributeID(table.QualifiedName(), fk.Columns[i]),
-				TargetAttribute: sanitizeAttributeID(fk.ReferencedSchema+"."+fk.ReferencedTable, fk.ReferencedColumns[i]),
+				// The target attribute is named by the same rule every projected
+				// attribute is named with: the RESOLVED target table's qualified
+				// name. The raw referenced fields do not carry it when the
+				// provider reports no referenced schema — SQLite reports none —
+				// and the key then names an attribute that does not exist. I
+				// measured the consequence on a real SQLite catalog: the
+				// rendered source stated `… -> sqlite.customers.customers_customer_id`
+				// and `tei validate` refused it with
+				// UNKNOWN_SEMANTIC_RELATION_KEY_TARGET_ATTRIBUTE, so the model
+				// built from an existing database could not be read back.
+				TargetAttribute: sanitizeAttributeID(targetName, fk.ReferencedColumns[i]),
 			})
 		}
 	} else {
@@ -225,16 +349,19 @@ func projectForeignKey(table physical.Table, fk physical.ForeignKey, index int, 
 		})
 	}
 
-	// Check if referenced table exists in snapshot
-	if _, ok := snapshot.Table(fk.ReferencedSchema + "." + fk.ReferencedTable); !ok {
+	// Check if referenced table exists in snapshot. The resolved name is the one
+	// to look up: with no referenced schema the raw fields spell ".customers",
+	// which no snapshot holds, and every valid foreign key was reported as
+	// dangling.
+	if _, ok := snapshot.Table(targetName); !ok {
 		diagnostics = append(diagnostics, Diagnostic{
 			Code:    "dangling-foreign-key",
 			Table:   table.QualifiedName(),
-			Message: fmt.Sprintf("foreign key %s references %s.%s which is not in the schema snapshot", fk.Name, fk.ReferencedSchema, fk.ReferencedTable),
+			Message: fmt.Sprintf("foreign key %s references %s which is not in the schema snapshot", fk.Name, targetName),
 		})
 	}
 
-	return rel, diagnostics
+	return rel, true, diagnostics
 }
 
 func fingerprintSchema(snapshot physical.SchemaSnapshot) (string, error) {

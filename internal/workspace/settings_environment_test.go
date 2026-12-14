@@ -128,7 +128,7 @@ func TestResolveEnvironmentRefusesPlainSecret(t *testing.T) {
 	// The same deployment resolves when the caller vouches for the source.
 	if _, err := loaded.ResolveEnvironment(
 		settingsenv.MapSource{"db.url": "postgres://x", "db.password": "hunter2"},
-		settingsenv.Options{AllowSecretValues: true}); err != nil {
+		settingsenv.Options{SecretDelivery: settingsenv.SecretDeliveryHandle}); err != nil {
 		t.Fatalf("a vouchd secret was refused: %v", err)
 	}
 }

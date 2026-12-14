@@ -48,7 +48,7 @@ func BuildModule(sourceDir, outputPath, platform string) (*BuildResult, error) {
 	// checksum database then fails the tidy step even though this tool's own
 	// build succeeded. GOFLAGS=-mod=mod lets tidy update the generated go.mod,
 	// and GONOSUMDB/GOSUMDB keep the generated module from reaching the network.
-	buildEnv := append(minimalEnv(),
+	buildEnv := append(buildEnv(),
 		"GOCACHE="+goCache,
 		"GOTMPDIR="+goTmp,
 		"GOMODCACHE="+goModCache,
@@ -111,25 +111,10 @@ func writeGoMod(moduleDir, appID string) error {
 	return os.WriteFile(path, []byte(body), 0o644)
 }
 
-func minimalEnv() []string {
-	env := os.Environ()
-	filtered := make([]string, 0, len(env))
-	for _, kv := range env {
-		switch {
-		case kv == "":
-		case len(kv) >= 8 && (kv[:8] == "TEI_DSN=" || kv[:8] == "TEI_APP=" || (len(kv) >= 11 && kv[:11] == "TEI_ENVIRON")):
-			filtered = append(filtered, kv)
-		case len(kv) >= 4 && (kv[:4] == "GOOS=" || kv[:4] == "GOAR" || kv[:7] == "GOCACHE"):
-			filtered = append(filtered, kv)
-		case len(kv) >= 3 && kv[:3] == "CC=":
-			filtered = append(filtered, kv)
-		case len(kv) >= 4 && (kv[:4] == "CC_" || kv[:5] == "CGO_"):
-			filtered = append(filtered, kv)
-		default:
-			filtered = append(filtered, kv)
-		}
-	}
-	return append(filtered, "GO111MODULE=on")
+// buildEnv inherits the caller's environment for ordinary development builds.
+// It is not an isolated or hermetic build environment.
+func buildEnv() []string {
+	return append(os.Environ(), "GO111MODULE=on")
 }
 
 func fileDigest(path string) (string, error) {

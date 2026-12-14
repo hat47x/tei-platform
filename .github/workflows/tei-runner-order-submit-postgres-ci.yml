@@ -92,7 +92,6 @@ jobs:
             'TestRunnerOrderSubmitRealPostgresSchemaNotReadyRefusesBeforeWrite'
           'TestRunnerOrderSubmitRealPostgresStartupSchemaGate'
           'TestRunnerOrderSubmitRealPostgresStartupSchemaGate/standard'
-          'TestRunnerOrderSubmitRealPostgresStartupSchemaGate/provisional'
             'TestRunnerOrderSubmitRealPostgresHostGrantDeniedLeavesDraft'
             'TestRunnerOrderSubmitRealPostgresSharedConstraintHappyPathAndRepeat'
             'TestRunnerOrderSubmitRealPostgresSharedConstraintHappyPathAndRepeat/web'

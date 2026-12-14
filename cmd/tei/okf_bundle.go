@@ -14,6 +14,10 @@ import (
 // the F0 verdict on what was read; Completeness says whether everything was read.
 // A caller must look at both: a conformant but incomplete read is a partial one.
 //
+// ok:true and exit 0 are NOT acceptance: a partial or F0-non-conformant read still
+// returns ok:true, and every projection candidate is a proposal only. Read format,
+// completeness and projection.candidateSetComplete before relying on a result.
+//
 // In mode=concept the concept list is omitted and the single selected concept is
 // projected. The bundle root path is deliberately not echoed.
 type okfBundleValue struct {
@@ -29,6 +33,10 @@ type okfBundleValue struct {
 	Diagnostics  []okf.Diagnostic  `json:"diagnostics"`
 	NotEvaluated okf.NotEvaluated  `json:"notEvaluated"`
 	Options      okf.Options       `json:"options"`
+	// Projection is present only with -project: TEI structure candidates (proposals only) and the
+	// loss manifest of the bundle that was just read (the whole bundle, also in
+	// mode=concept). It carries the read's completeness and never an acceptance.
+	Projection *okf.Projection `json:"projection,omitempty"`
 }
 
 // newOKFBundleValue projects the reader's result. Every slice is non-nil so an
@@ -56,7 +64,9 @@ func newOKFBundleValue(bundle *okf.Bundle) okfBundleValue {
 	return value
 }
 
-// okfBundleJSON is `tei okf-bundle`. It reads an OKF bundle and reports format
+// okfBundleJSON is `tei okf-bundle`. Exit 0 / ok:true means the command ran, not that
+// the bundle is complete, conformant or accepted; -project candidates are proposals
+// only. It reads an OKF bundle and reports format
 // conformance, completeness and the documented entities. It performs no network
 // access, starts no process, loads no plugin, and writes no file: the only output
 // is this process's own stdout. No message names a path the caller did not type.
@@ -64,6 +74,7 @@ func okfBundleJSON(
 	out io.Writer,
 	rootPath, conceptID, expectedRevision, workspacePath, worldPath string,
 	maxFileBytes, maxBundleBytes, maxConcepts int64,
+	project bool,
 	extraArgs int,
 ) (int, error) {
 	const command = "okf-bundle"
@@ -116,6 +127,10 @@ func okfBundleJSON(
 
 	mode := resultModeBundle
 	value := newOKFBundleValue(bundle)
+	if project {
+		projection := okf.Project(bundle)
+		value.Projection = &projection
+	}
 	if conceptID != "" {
 		mode = resultModeConcept
 		var selected *okf.Concept

@@ -103,8 +103,10 @@ type ClaimReport struct {
 	Conflicts []ClaimConflict `json:"conflicts,omitempty"`
 	// OverlappedIdentities counts the distinct identities two actors claimed.
 	OverlappedIdentities int `json:"overlappedIdentities"`
-	// ConflictedClaims counts the claims on identities the merge left in
-	// conflict.
+	// ConflictedClaims counts the distinct identities that were claimed and that
+	// the merge left in conflict. It counts identities, not actors: the same way
+	// OverlappedIdentities does, so one identity claimed by two actors is one
+	// conflicted identity.
 	ConflictedClaims int      `json:"conflictedClaims"`
 	AuthorityLimits  []string `json:"authorityLimits,omitempty"`
 }

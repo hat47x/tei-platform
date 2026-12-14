@@ -3,9 +3,12 @@ package main
 import (
 	"fmt"
 	"io"
+	"strings"
 
 	"tei/internal/adoption"
 	"tei/internal/database/physical"
+	"tei/internal/database/schematosemantic"
+	"tei/internal/validation"
 	"tei/internal/workspace"
 )
 
@@ -23,6 +26,18 @@ const (
 	adoptionAspectProgress  adoptionAspect = resultModeAdoptionProgress
 	adoptionAspectActions   adoptionAspect = resultModeAdoptionActions
 	adoptionAspectOverview  adoptionAspect = resultModeAdoptionOverview
+	// adoptionAspectEvidence attaches the external structural candidates an
+	// analyzer produced for the observed tables. It is a separate report
+	// because the evidence lives outside the database: it says which tables
+	// already have a candidate behind them, and never changes a coverage
+	// state, satisfies a gate or becomes accepted meaning.
+	adoptionAspectEvidence adoptionAspect = resultModeAdoptionEvidence
+	// adoptionAspectModel reports the candidate model the projection derives
+	// for each observed table, from the same snapshot the plan reads. It is
+	// the plan's candidate half made concrete: what TEI WOULD declare for the
+	// table, with the provenance the projection itself states, and nothing in
+	// it accepted or written.
+	adoptionAspectModel adoptionAspect = resultModeAdoptionModel
 )
 
 // adoptionAspects lists the accepted values in report order. `stages` projects
@@ -30,7 +45,18 @@ const (
 // caller can see where each object sits in a migration instead of only whether
 // it is adopted.
 func adoptionAspects() []adoptionAspect {
-	return []adoptionAspect{adoptionAspectTables, adoptionAspectRelations, adoptionAspectStages, adoptionAspectProgress, adoptionAspectActions, adoptionAspectOverview}
+	return []adoptionAspect{adoptionAspectTables, adoptionAspectRelations, adoptionAspectStages, adoptionAspectProgress, adoptionAspectActions, adoptionAspectOverview, adoptionAspectEvidence, adoptionAspectModel}
+}
+
+// adoptionAspectNames lists the accepted -aspect values as the caller types
+// them. The refusal names every accepted value, because a refusal that lists
+// two of seven sends the caller to the source to find the other five.
+func adoptionAspectNames() []string {
+	out := make([]string, 0, len(adoptionAspects()))
+	for _, aspect := range adoptionAspects() {
+		out = append(out, string(aspect))
+	}
+	return out
 }
 
 func parseAdoptionAspect(value string) (adoptionAspect, error) {
@@ -42,7 +68,8 @@ func parseAdoptionAspect(value string) (adoptionAspect, error) {
 			return aspect, nil
 		}
 	}
-	return "", fmt.Errorf("adoption-plan: -aspect must be one of tables, relations, not %q", value)
+	return "", fmt.Errorf("adoption-plan: -aspect must be one of %s, not %q",
+		strings.Join(adoptionAspectNames(), ", "), value)
 }
 
 // adoptionPlanJSON reports how much of one observed physical schema TEI holds
@@ -51,12 +78,13 @@ func parseAdoptionAspect(value string) (adoptionAspect, error) {
 // snapshot; it never connects to a database, changes the World, writes a
 // Source, or applies a migration.
 //
-// It is a result-envelope command like the other read-only projections, so a
-// caller reads the same top-level keys and the same INVALID_ARGUMENT diagnostic
-// as everywhere else.
+// The external-evidence aspect reads one more file: the typed CandidateSet an
+// analyzer produced for the same database. That attachment says which observed
+// tables already have a structural candidate behind them. It changes no
+// coverage state, satisfies no gate and accepts no meaning.
 func adoptionPlanJSON(
 	out io.Writer,
-	workspacePath string, observedPaths pathList, previousPath, aspectValue string,
+	workspacePath string, observedPaths pathList, previousPath, aspectValue, candidateSetPath string,
 	extraArgs int,
 ) (int, error) {
 	if workspacePath == "" || len(observedPaths) == 0 {
@@ -69,9 +97,30 @@ func adoptionPlanJSON(
 	if err != nil {
 		return resultInvalidArgument(out, "adoption-plan", err.Error())
 	}
+	// The candidate set belongs to one aspect only. Requiring it there and
+	// refusing it everywhere else keeps a caller from believing a file was
+	// read when no aspect read it.
+	if aspect == adoptionAspectEvidence {
+		if strings.TrimSpace(candidateSetPath) == "" {
+			return resultInvalidArgument(out, "adoption-plan",
+				"adoption-plan: -aspect external-evidence requires -candidate-set, the typed REA CandidateSet/v0 JSON to attach")
+		}
+	} else if strings.TrimSpace(candidateSetPath) != "" {
+		return resultInvalidArgument(out, "adoption-plan",
+			"adoption-plan: -candidate-set is read by -aspect external-evidence only")
+	}
 	loaded, err := workspace.Load(workspacePath)
 	if err != nil {
 		return resultLoadFailure(out, "adoption-plan", err)
+	}
+	// The plan is computed from declarations, so it can only be as sound as
+	// they are: a Mapping that points at undeclared Data, or two Mappings that
+	// claim the same column of one table, is refused here with validation's own
+	// diagnostic instead of being reported as a coverage state. Deciding
+	// coverage over declarations the product would not stand behind would put a
+	// plan's word on an invalid World.
+	if diagnostics := validation.Validate(loaded.World); hasValidationError(diagnostics) {
+		return resultValidationFailure(out, "adoption-plan", diagnostics)
 	}
 	// The overview plans several databases at once, so it reads every -observed
 	// snapshot. Every other aspect describes one database and uses the first.
@@ -115,6 +164,20 @@ func adoptionPlanJSON(
 		result = adoption.BuildStages(loaded.World, observed)
 	case adoptionAspectActions:
 		result = adoption.BuildNextActions(adoption.BuildStages(loaded.World, observed))
+	case adoptionAspectEvidence:
+		// The candidate set is read through the existing typed reader, so the one
+		// candidate-set contract this repository has is the one that is checked:
+		// schema version, effect, attempt provenance, content fingerprint,
+		// authority limits and candidate identities. A second reader here would
+		// be a second contract for the same bytes.
+		set, err := readREAComparisonCandidateSet(candidateSetPath)
+		if err != nil {
+			return resultInvalidArgument(out, "adoption-plan", fmt.Sprintf(
+				"adoption-plan: cannot read -candidate-set %s: %v", candidateSetPath, err))
+		}
+		result = adoption.AttachExternalEvidence(observed, set)
+	case adoptionAspectModel:
+		result = adoption.BuildModelCandidate(loaded.World, observed, schematosemantic.SavedSnapshotSource)
 	case adoptionAspectProgress:
 		// progress compares two observations, so it reads the earlier snapshot as
 		// well. Without it there is nothing to compare and the caller gets an
@@ -143,4 +206,17 @@ func adoptionPlanJSON(
 		result = adoption.Build(loaded.World, observed)
 	}
 	return emitResult(out, resultEnvelopeWithWorkspace("adoption-plan", string(aspect), result, workspaceIdentityPointer(loaded)), 0)
+}
+
+// hasValidationError reports whether any diagnostic is an error. Warnings are
+// observations the plan can still be built on; errors are declarations the
+// product would not stand behind, and building a plan over them would give the
+// plan's word to an invalid World.
+func hasValidationError(diagnostics []validation.Diagnostic) bool {
+	for _, diagnostic := range diagnostics {
+		if diagnostic.Severity == validation.Error {
+			return true
+		}
+	}
+	return false
 }

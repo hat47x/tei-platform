@@ -231,11 +231,60 @@ func TestGeneratedDecisionChangesWhenTheTableChanges(t *testing.T) {
 
 // A hit policy the generator does not lower is refused, not generated into a
 // function that picks a row the table does not say to pick.
+// A policy the generator does not lower is refused rather than generated into a
+// function that picks a row the table does not say to pick. `unique` and `first`
+// are lowered (§71, §72), so the test states a policy neither reads.
 func TestGeneratedDecisionRefusesAHitPolicyItDoesNotLower(t *testing.T) {
 	table := discountTable()
-	table.HitPolicy = "first"
+	table.HitPolicy = "collect"
 	if _, err := decisiongen.Generate(table, "main"); err == nil {
-		t.Fatal("a table with the hit policy first was generated")
+		t.Fatal("a table with the hit policy collect was generated")
+	}
+}
+
+// `first` is lowered too, and the generated function keeps the first applying
+// row instead of reporting a conflict (§72). The table below has two rows that
+// both accept 5000, so the expected answer is the earlier row's 1.
+func TestGeneratedDecisionLowersFirst(t *testing.T) {
+	table := discountTable()
+	table.HitPolicy = "first"
+	// The two rows the test table states both accept a standard member buying
+	// 5000: the first row's amount range covers it, and the second row's
+	// `5000 ..` starts at it. Under first the earlier row answers.
+	table.Rows = []workspace.DecisionTableRow{
+		{
+			Conditions: []workspace.DecisionCellValue{
+				{Kind: syntax.DecisionCellExactValue, ExactValue: "standard"},
+				{Kind: syntax.DecisionCellNumberRange, RangeValue: decisionRange("0", true, "10000", false)},
+			},
+			Answer: "1",
+		},
+		{
+			Conditions: []workspace.DecisionCellValue{
+				{Kind: syntax.DecisionCellExactValue, ExactValue: "standard"},
+				{Kind: syntax.DecisionCellNumberRange, RangeValue: decisionRange("5000", true, "", false)},
+			},
+			Answer: "2",
+		},
+	}
+	dir, _ := generatedProgram(t, table)
+	out := runGenerated(t, dir)
+	// DecisionOutcome: matched 0, no-match 1, conflict 2, undecided 3.
+	// 9999 applies to both rows and the earlier one answers 1. 10000 is at or
+	// above 5000 so it applies to the second row only, and answers 2: the
+	// expectation follows from the two ranges, not from the generator.
+	for _, line := range []string{
+		"standard/9999 outcome=0 row=1 answer=1",
+		"standard/10000 outcome=0 row=2 answer=2",
+	} {
+		if !strings.Contains(out, line) {
+			t.Fatalf("the generated program did not print %q:\n%s", line, out)
+		}
+	}
+	// A second applying row must not turn the answer into a conflict: the
+	// generated function keeps the first row.
+	if strings.Contains(out, "standard/9999 outcome=2") {
+		t.Fatalf("the generated program reported a conflict for a first-policy table:\n%s", out)
 	}
 }
 

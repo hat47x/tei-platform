@@ -44,6 +44,23 @@ type RunRecord struct {
 	InputRevision   string `json:"inputRevision"`
 	MeaningRevision string `json:"meaningRevision"`
 	RatesVersion    string `json:"ratesVersion"`
+	// Unresolved lists the steps whose earlier attempt ended without saying
+	// whether their effect was applied (runlog.Record.Unresolved). It rides in
+	// the published record so the journal — and with it the next attempt's
+	// resume decision — sees the same durable state the runlog rule acts on
+	// (#4411 W7).
+	Unresolved []string `json:"unresolved,omitempty"`
+	// InputClosed is the read's own closure assertion, separate from the
+	// verdict: did the read reach the end of its input bytes? A malformed last
+	// row leaves the bytes fully consumed (closed=true) while the verdict is
+	// partial — the two answers are different assertions and folding one into
+	// the other is what design §18.5 P0 forbids. Population completeness
+	// relative to a claim is a further, undecided question and stays in
+	// Unchecked.
+	InputClosed bool `json:"inputClosed"`
+	// InputClosureReason names why the input was not closed. Empty when
+	// InputClosed is true.
+	InputClosureReason string `json:"inputClosureReason,omitempty"`
 	// RateSourceRevision is the digest of the rate file's bytes, and RatePeriod
 	// is the business period the run applied. Both are recorded so "which rate
 	// converted this amount" is answerable from the run, not inferred from a
@@ -58,6 +75,37 @@ type RunRecord struct {
 	Summary   *SummaryFile `json:"summary,omitempty"`
 	OutputDir string       `json:"outputDir,omitempty"`
 
+	// Quality is the declared quality gate's answer over the read rows. It is
+	// recorded beside the counts, so "which rule refused which row" is
+	// answerable from the record and the per-rule totals are not recomputed by
+	// a reader. A run with no declared rule carries an empty list, which is
+	// "no declared rule ran", not "the data is valid".
+	Quality QualityResult `json:"quality"`
+	// RelationQuality is the relation-scope half of the gate: one answer per
+	// declared relation-unique rule the read could judge. A rule the read
+	// could not judge is named in its Unchecked, not half-decided.
+	RelationQuality QualityRelationResult `json:"relationQuality"`
+	// RateQuality is the same gate's answer over the conversion table's rows.
+	// It is a separate answer about a separate Data: the rate table's rule
+	// speaks about the conversion table, not about the input rows, and one
+	// never stands in for the other.
+	RateQuality *QualityResult `json:"rateQuality,omitempty"`
+
+	// DeclaredPlanID and DeclaredPlanRevision bind the attempt to the Batch
+	// declaration the Workspace carries, when it carries one. Empty means the
+	// Workspace declared no Batch: the run used its fixed contract and says so
+	// in Unchecked rather than inventing a declaration.
+	DeclaredPlanID       string `json:"declaredPlanId,omitempty"`
+	DeclaredPlanRevision string `json:"declaredPlanRevision,omitempty"`
+	// ResumeEffectState and ResumeLookupRequired carry the resume decision's
+	// own claim into the record (#4411 W7's receipt lookup). They are set only
+	// when a journal was consulted: a fresh run has no resume decision to
+	// report, and an empty state says exactly that rather than "no effect".
+	// ResumeEffectState is the decision's EffectNoEffect / EffectReported /
+	// EffectNotObservable; ResumeLookupRequired is true when the decision still
+	// asks for a lookup before continuing.
+	ResumeEffectState    string `json:"resumeEffectState,omitempty"`
+	ResumeLookupRequired bool   `json:"resumeLookupRequired,omitempty"`
 	// Identity is the build identity of the process that ran the slice. It
 	// describes the executable, not the checkout.
 	Identity artifact.CLIBuildIdentity `json:"identity"`
@@ -142,6 +190,18 @@ func renderSummary(groups []Group, output Output) []byte {
 	return []byte(builder.String())
 }
 
+// The names of the members published beside the summary file. They were
+// literals before; naming them once keeps the writer and the read-back check
+// spelling them the same way.
+const (
+	// RecordFileName is the run record a publish writes into the output
+	// directory.
+	RecordFileName = "run.json"
+	// ManifestFileName is the manifest that binds the members to one input
+	// revision.
+	ManifestFileName = "manifest.json"
+)
+
 // Publish writes the summary, the run record and the manifest into dir.
 //
 // The three files are first written into a temporary directory inside dir and
@@ -172,7 +232,7 @@ func Publish(dir string, summary []byte, output Output, inputRevision string, re
 
 	manifest, err := NewManifest(inputRevision, []ManifestMember{
 		{Name: output.FileName, Digest: summaryDigest, Bytes: len(summary)},
-		{Name: "run.json", Digest: sourceindex.Fingerprint(recordBytes), Bytes: len(recordBytes)},
+		{Name: RecordFileName, Digest: sourceindex.Fingerprint(recordBytes), Bytes: len(recordBytes)},
 	})
 	if err != nil {
 		return record, Manifest{}, err
@@ -183,8 +243,8 @@ func Publish(dir string, summary []byte, output Output, inputRevision string, re
 		data []byte
 	}{
 		{output.FileName, summary},
-		{"run.json", recordBytes},
-		{"manifest.json", mustJSON(manifest)},
+		{RecordFileName, recordBytes},
+		{ManifestFileName, mustJSON(manifest)},
 	}
 	for _, file := range files {
 		if err := os.WriteFile(filepath.Join(staging, file.name), file.data, 0o644); err != nil {
@@ -214,12 +274,27 @@ func Publish(dir string, summary []byte, output Output, inputRevision string, re
 // deliberately publishes no summary: a summary under the final name would be
 // read as a finished result (N-10). The manifest therefore lists only the record
 // and is marked incomplete.
-func PublishPartial(dir, inputRevision string, record RunRecord) (RunRecord, Manifest, error) {
+//
+// A summary file already sitting in the directory is refused, whatever its
+// bytes: this run did not produce it, and publishing a partial set beside it
+// would let a reader promote the leftover bytes to "this run's finished
+// result". The refusal names the file instead (#4411's W7 round: a partial is
+// never promoted to a complete set).
+func PublishPartial(dir, summaryName, inputRevision string, record RunRecord) (RunRecord, Manifest, error) {
 	if dir == "" {
 		return record, Manifest{}, fmt.Errorf("output directory is required")
 	}
+	if summaryName == "" {
+		return record, Manifest{}, fmt.Errorf("the summary file name is required")
+	}
 	if record.Verdict == VComplete {
 		return record, Manifest{}, fmt.Errorf("PublishPartial was called for a complete run")
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, summaryName)); statErr == nil {
+		return record, Manifest{}, fmt.Errorf(
+			"%s already exists in the output directory: a partial run publishes no summary and must not sit beside one it did not produce", summaryName)
+	} else if !os.IsNotExist(statErr) {
+		return record, Manifest{}, statErr
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return record, Manifest{}, err
@@ -235,7 +310,7 @@ func PublishPartial(dir, inputRevision string, record RunRecord) (RunRecord, Man
 		SchemaVersion: SchemaVersion,
 		InputRevision: inputRevision,
 		Members: []ManifestMember{
-			{Name: "run.json", Digest: sourceindex.Fingerprint(recordBytes), Bytes: len(recordBytes)},
+			{Name: RecordFileName, Digest: sourceindex.Fingerprint(recordBytes), Bytes: len(recordBytes)},
 		},
 		Complete: false, // no summary member: this set is not a finished result
 	}
@@ -245,8 +320,8 @@ func PublishPartial(dir, inputRevision string, record RunRecord) (RunRecord, Man
 		name string
 		data []byte
 	}{
-		{"run.json", recordBytes},
-		{"manifest.json", mustJSON(manifest)},
+		{RecordFileName, recordBytes},
+		{ManifestFileName, mustJSON(manifest)},
 	}
 	for _, file := range files {
 		if err := os.WriteFile(filepath.Join(staging, file.name), file.data, 0o644); err != nil {

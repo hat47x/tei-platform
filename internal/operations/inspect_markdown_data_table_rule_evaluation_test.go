@@ -225,7 +225,7 @@ func TestMarkedDataTableTypeChangeRefusesPositiveRule(t *testing.T) {
 		t.Fatalf("same authored Rule must keep its meaning but lose stale Data/Source binding: before=%+v after=%+v", before.Inspection, ruleView)
 	}
 	generated, err := validationgen.GeneratePositive(rule, attribute.TypeRef, "main")
-	if err == nil || !strings.Contains(err.Error(), "requires resolved std.decimal") || len(generated) != 0 {
+	if err == nil || !strings.Contains(err.Error(), "requires a resolved numeric type") || len(generated) != 0 {
 		t.Fatalf("unsupported text input produced generated Go: generated=%q err=%v", generated, err)
 	}
 }

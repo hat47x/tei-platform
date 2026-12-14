@@ -162,17 +162,14 @@ func (d *Dispatcher) escalate(ctx context.Context, claim *Claim, cause error) er
 	if mErr != nil {
 		return fmt.Errorf("escalate: %w", mErr)
 	}
-	// The failing worker's claim is still active, and ClaimIssue refuses an
-	// issue that is already claimed. Release it first: ClaimIssue removes
-	// terminal rows, so the diagnostician claim can then be taken. Without this
-	// the escalation never happened at all -- every failure came back as
-	// "escalate claim failed: issue already claimed" while the README promised
-	// 失敗時のエスカレーション.
-	if rErr := d.store.Release(ctx, claim.IssueNumber); rErr != nil {
-		return fmt.Errorf("escalate release failed: %w", rErr)
-	}
+	// The failing worker's claim is still active. ClaimIssue refuses an issue
+	// that is already claimed, so the handover is done by EscalateClaim, which
+	// rewrites the same row to the diagnostician in ONE transaction. The earlier
+	// Release-then-Claim pair left a moment where a concurrent claimer could
+	// take the issue, and before any of this the escalation did not happen at
+	// all (#7184).
 	escTTL := FallbackLeaseTTL(d.cfg)
-	if _, cErr := d.store.ClaimIssue(ctx, claim.IssueNumber, escRole, escModel.ID, escModel.Harness, "", escTTL); cErr != nil {
+	if _, cErr := d.store.EscalateClaim(ctx, claim.IssueNumber, claim.Role, claim.ModelID, escRole, escModel.ID, escModel.Harness, escTTL); cErr != nil {
 		return fmt.Errorf("escalate claim failed: %w", cErr)
 	}
 	_ = d.store.UpdateState(ctx, claim.IssueNumber, "blocked")
@@ -249,13 +246,11 @@ func buildAsyncCommand(cfg Config, claim *Claim, task string) *exec.Cmd {
 		if stepCfg.CLI == "" {
 			stepCfg.CLI = "step"
 		}
-		args := []string{"--json", "--task", task}
-		if stepCfg.Profile != "" {
-			args = append(args, "--profile", stepCfg.Profile)
-		}
-		if stepCfg.Plan != "" {
-			args = append(args, "--plan", stepCfg.Plan)
-		}
+		// Delegate to the adapter's own builder: the accepted shape lives in
+		// exactly one place per CLI (see stepArgs), instead of being written a
+		// second time here with flags the CLI rejects.
+		stepAdapter := NewStepCodeAdapter(stepCfg, 0)
+		args := stepAdapter.stepArgs(task, claim.ModelID)
 		if stepCfg.WorkDir != "" {
 			cmd := exec.Command(stepCfg.CLI, args...)
 			cmd.Dir = stepCfg.WorkDir
@@ -269,10 +264,9 @@ func buildAsyncCommand(cfg Config, claim *Claim, task string) *exec.Cmd {
 		if dshCfg.CLI == "" {
 			dshCfg.CLI = "dsh"
 		}
-		args := []string{"--profile", dshCfg.Profile, "--json", "--task", task}
-		if claim.ModelID != "" {
-			args = append(args, "--model", claim.ModelID)
-		}
+		// Same for dsh: see dshArgs. --task and --model were measured as
+		// rejected by the CLI.
+		args := NewDSHAdapter(dshCfg.Profile, dshCfg.CLI, true, 0).dshArgs(task)
 		if dshCfg.TaskTimeout != "" {
 			if ttl, err := time.ParseDuration(dshCfg.TaskTimeout); err == nil {
 				timeoutCtx, cancel := context.WithTimeout(context.Background(), ttl)

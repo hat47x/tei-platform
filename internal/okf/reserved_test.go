@@ -90,6 +90,108 @@ func TestIndexEntryOutsideTheBundleIsObserved(t *testing.T) {
 	}
 }
 
+// Index entries use the same code-aware link recognition and file resolution
+// as ordinary concept bodies. The index still lists only its list items.
+func TestIndexLinksIgnoreCodeAndResolveFragments(t *testing.T) {
+	body := "# Concepts\n\n" +
+		"* [Order](data/order.md) - an ordinary entry\n" +
+		"* [Section](data/order.md#not-verified)\n" +
+		"* [Local](#local:heading)\n" +
+		"* [Remote](https://example.invalid/doc#part)\n" +
+		"* [Missing](data/missing.md#part)\n" +
+		"* [Outside](../outside.md#part)\n" +
+		"\n```md\n* [Example](fenced.md)\n```\n" +
+		"\n* `[Literal](inline.md)`\n" +
+		"\n* ``example\n* [Continuation](multiline.md)``\n" +
+		"\n[Prose](prose.md)\n"
+	bundle := readFixture(t, mutateFixture(t, map[string]string{
+		"index.md": "---\nokf_version: \"0.2\"\n---\n\n" + body,
+	}))
+	if !bundle.Format.Conformant {
+		t.Fatalf("link observations changed format conformance: %+v", bundle.Format.FormatErrors)
+	}
+	if len(bundle.Indexes) != 1 {
+		t.Fatalf("index count = %d", len(bundle.Indexes))
+	}
+	index := bundle.Indexes[0]
+	want := []struct {
+		title, target string
+		resolution    Resolution
+		resolved      string
+	}{
+		{"Order", "data/order.md", ResolutionDocumentRelative, "data/order.md"},
+		{"Section", "data/order.md#not-verified", ResolutionDocumentRelative, "data/order.md"},
+		{"Local", "#local:heading", ResolutionSameDocument, ""},
+		{"Remote", "https://example.invalid/doc#part", ResolutionAbsoluteURL, ""},
+		{"Missing", "data/missing.md#part", ResolutionUnresolved, ""},
+		{"Outside", "../outside.md#part", ResolutionUnresolved, ""},
+	}
+	if len(index.Entries) != len(want) {
+		t.Fatalf("entries = %+v, want %d actual list links", index.Entries, len(want))
+	}
+	for i, w := range want {
+		e := index.Entries[i]
+		if e.Title != w.title || e.Target != w.target || e.Resolution != w.resolution {
+			t.Fatalf("entry %d = %+v, want %+v", i, e, w)
+		}
+		if w.resolved == "" && len(e.Resolved) != 0 ||
+			w.resolved != "" && (len(e.Resolved) != 1 || e.Resolved[0] != w.resolved) {
+			t.Fatalf("entry %d resolved = %v, want %q", i, e.Resolved, w.resolved)
+		}
+		if e.Line != 7+i {
+			t.Fatalf("entry %d line = %d, want %d", i, e.Line, 7+i)
+		}
+	}
+	if index.Entries[0].Description != "an ordinary entry" {
+		t.Fatalf("description = %q", index.Entries[0].Description)
+	}
+	missing, escaping := 0, 0
+	for _, d := range index.Diagnostics {
+		switch d.Code {
+		case CodeIndexEntryTargetMissing:
+			missing++
+		case CodeIndexEntryTargetEscapes:
+			escaping++
+		}
+	}
+	if missing != 1 || escaping != 1 {
+		t.Fatalf("diagnostics = %+v, want one missing and one escaping target", index.Diagnostics)
+	}
+	unresolved := map[string]bool{}
+	for _, ref := range bundle.UnresolvedReferences {
+		if ref.Kind == "index-entry" {
+			unresolved[ref.Raw] = true
+		}
+	}
+	if len(unresolved) != 2 || !unresolved["data/missing.md#part"] || !unresolved["../outside.md#part"] {
+		t.Fatalf("unresolved index references = %v", unresolved)
+	}
+}
+
+// A code example and a second link must not supply the selected link's description.
+func TestIndexDescriptionBelongsToSelectedLink(t *testing.T) {
+	body := "# Concepts\n\n" +
+		"* `[Example](missing.md) - example text` [Order](data/order.md) - actual description\n" +
+		"* [Order](data/order.md) [Other](data/other.md) - other description\n" +
+		"  - [Order](data/order.md) - indented description\n"
+	bundle := readFixture(t, mutateFixture(t, map[string]string{
+		"index.md": "---\nokf_version: \"0.2\"\n---\n\n" + body,
+	}))
+	if len(bundle.Indexes) != 1 {
+		t.Fatalf("index count = %d", len(bundle.Indexes))
+	}
+	entries := bundle.Indexes[0].Entries
+	want := []string{"actual description", "", "indented description"}
+	if len(entries) != len(want) {
+		t.Fatalf("entries = %+v", entries)
+	}
+	for i, entry := range entries {
+		if entry.Target != "data/order.md" || entry.Description != want[i] {
+			t.Fatalf("entry %d = %+v, want description %q", i, entry, want[i])
+		}
+	}
+}
+
 // TestLogEntriesAreRead covers section 9's date-grouped shape. The upstream sample
 // bundle carries frontmatter in log.md, so that shape is read and reported rather
 // than rejected.
@@ -126,9 +228,9 @@ func TestLogEntriesAreRead(t *testing.T) {
 	}
 }
 
-// TestLogNonISODateIsObserved covers section 9's date requirement. A free-form
+// TestLogNonISODateIsObserved covers section 9's date MUST (an F0 format error). A free-form
 // heading ends the current group rather than being read as a date.
-func TestLogNonISODateIsObserved(t *testing.T) {
+func TestLogNonISODateIsFormatError(t *testing.T) {
 	mutated := mutateFixture(t, map[string]string{
 		"log.md": "# History\n\n## July 1, 2026\n\n- something happened\n\n## 2026-06-30\n\n- a real date group\n",
 	})
@@ -137,11 +239,64 @@ func TestLogNonISODateIsObserved(t *testing.T) {
 		t.Fatalf("log count = %d", len(bundle.Logs))
 	}
 	log := bundle.Logs[0]
+	if bundle.Format.Conformant {
+		t.Fatal("a non-ISO log date heading must make the format non-conformant")
+	}
 	if !hasCode(log.Diagnostics, CodeLogDateNotISO) {
 		t.Fatalf("log codes = %v, want %s", codes(log.Diagnostics), CodeLogDateNotISO)
 	}
 	if len(log.Entries) != 1 || log.Entries[0].Date != "2026-06-30" {
 		t.Fatalf("entries = %+v, want only the ISO-dated group", log.Entries)
+	}
+}
+
+// TestLogHeadingClassification is the review matrix for log.md section 9 headings:
+// date-written headings are checked for ISO shape and calendar validity (F0),
+// other headings only warn (F1), fenced examples are ignored, and the next valid
+// date group is read again.
+func TestLogHeadingClassification(t *testing.T) {
+	cases := []struct {
+		name       string
+		log        string
+		conformant bool
+		code       string
+		dates      []string
+	}{
+		{"leap day", "## 2024-02-29\n\n- a\n", true, "", []string{"2024-02-29"}},
+		{"impossible day", "## 2026-02-30\n\n- a\n\n## 2026-03-01\n\n- b\n", false, CodeLogDateNotISO, []string{"2026-03-01"}},
+		{"century non-leap", "## 2100-02-29\n\n- a\n", false, CodeLogDateNotISO, nil},
+		{"unpadded", "## 2026-5-22\n\n- a\n", false, CodeLogDateNotISO, nil},
+		{"day first slash", "## 22/05/2026\n\n- a\n", false, CodeLogDateNotISO, nil},
+		{"month name", "## May 22\n\n- a\n", false, CodeLogDateNotISO, nil},
+		{"non-date heading", "## Notes\n\n- not an entry\n\n## 2026-06-30\n\n- b\n", true, CodeLogHeadingNotDate, []string{"2026-06-30"}},
+		{"fenced example", "## 2026-06-30\n\n- b\n\n```md\n## 2026-5-22\n## Notes\n```\n", true, "", []string{"2026-06-30"}},
+		{"tilde fence", "~~~\n## Notes\n~~~\n\n## 2026-06-30\n\n- b\n", true, "", []string{"2026-06-30"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bundle := readFixture(t, mutateFixture(t, map[string]string{"log.md": "# History\n\n" + tc.log}))
+			if len(bundle.Logs) != 1 {
+				t.Fatalf("log count = %d", len(bundle.Logs))
+			}
+			log := bundle.Logs[0]
+			if bundle.Format.Conformant != tc.conformant {
+				t.Fatalf("conformant = %v, want %v; errors %+v", bundle.Format.Conformant, tc.conformant, bundle.Format.FormatErrors)
+			}
+			got := codes(log.Diagnostics)
+			if tc.code == "" && (hasCode(log.Diagnostics, CodeLogDateNotISO) || hasCode(log.Diagnostics, CodeLogHeadingNotDate)) {
+				t.Fatalf("log codes = %v, want no heading diagnostic", got)
+			}
+			if tc.code != "" && !hasCode(log.Diagnostics, tc.code) {
+				t.Fatalf("log codes = %v, want %s", got, tc.code)
+			}
+			var dates []string
+			for _, e := range log.Entries {
+				dates = append(dates, e.Date)
+			}
+			if strings.Join(dates, ",") != strings.Join(tc.dates, ",") {
+				t.Fatalf("entry dates = %v, want %v", dates, tc.dates)
+			}
+		})
 	}
 }
 

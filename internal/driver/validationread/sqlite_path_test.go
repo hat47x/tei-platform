@@ -13,8 +13,8 @@ import (
 	"tei/internal/core"
 	"tei/internal/database"
 	"tei/internal/driver"
-	"tei/internal/driver/queryresult"
 	sqlquery "tei/internal/driver/queryruntime/sql"
+	sqlitequery "tei/internal/driver/queryruntime/sqlite"
 	"tei/internal/driver/validationread"
 	"tei/internal/environment"
 	"tei/internal/query"
@@ -32,35 +32,12 @@ import (
 //
 // The expected answers are written by hand from the rows inserted below.
 
+// The Runner is the product's own SQLite Contract Query executor, not a
+// test-local copy of one: this path exercises the code a composition uses.
 type sqliteRunner struct{ db *sql.DB }
 
 func (r sqliteRunner) ExecuteSQL(ctx context.Context, source string, parameters map[string]any) (sqlquery.RawExecution, error) {
-	args := make([]any, 0, len(parameters))
-	for name, value := range parameters {
-		args = append(args, sql.Named(name, value))
-	}
-	rows, err := r.db.QueryContext(ctx, source, args...)
-	if err != nil {
-		return sqlquery.RawExecution{}, err
-	}
-	defer rows.Close()
-	columns, err := rows.Columns()
-	if err != nil {
-		return sqlquery.RawExecution{}, err
-	}
-	raw := queryresult.RawResult{Columns: columns}
-	for rows.Next() {
-		values := make([]any, len(columns))
-		destinations := make([]any, len(columns))
-		for i := range values {
-			destinations[i] = &values[i]
-		}
-		if err := rows.Scan(destinations...); err != nil {
-			return sqlquery.RawExecution{}, err
-		}
-		raw.Rows = append(raw.Rows, values)
-	}
-	return sqlquery.RawExecution{Result: raw}, rows.Err()
+	return sqlitequery.Runner{DB: r.db}.ExecuteSQL(ctx, source, parameters)
 }
 
 const membershipSchema = `

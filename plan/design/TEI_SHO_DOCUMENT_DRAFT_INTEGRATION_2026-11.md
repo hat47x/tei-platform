@@ -143,3 +143,10 @@ SHOの実Consumerは[SHO #36](https://github.com/hat47x/sho-composer/pull/36)で
 - `document-reconcile`は**読取り専用**であり、変更計画・検証・Owner受理の代替ではない。
 - 保存済み文書に対する再投影の**5種類の提案**（keep-author／offer-regeneration／human-decision／report-removed／report-added）は[#4467](https://github.com/hat47x/tei-platform/pull/4467)で実装済み。ただし著者文の自動マージ・TEIモデルへの自動取込み・現在Grantの再受理は行わない。
 - SHO側の保存の中核（`src/g2-document.cjs`）は[SHO PR #30](https://github.com/hat47x/sho-composer/pull/30)でmainに統合されたものを再利用する。本契約はそれを前提としない（ Consumerは自分の編集核を持てる）が、現状の参照実装は它に依存する。
+
+> **後続 main による状態更新(2026-12-07)**: 本文が名指す次の Go ソースパスは、本文を書いた後に削除または改名され、現在の main には存在しない。本文の主張は書いた時点の事実として残す。読者がこれらのファイルを開こうとしても見つからない。
+>
+
+> - `internal/workspace/tei_md_source_guard.go`
+
+<!-- STALE-CITATION-NOTE-2026-12-07 -->

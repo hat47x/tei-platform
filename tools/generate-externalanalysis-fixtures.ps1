@@ -57,9 +57,25 @@ $rea=jsonl/v1,type=metadata,emitted=7,source_count=1
 '@
 
 $Utf8NoBom = New-Object System.Text.UTF8Encoding $false
-[System.IO.File]::WriteAllText((Join-Path $dir67 "analysis.json"), $analysis67, $Utf8NoBom)
+# The intake tests read the ANALYSIS ENVELOPE ({ok, data, meta}), the same shape
+# `rea` prints. The payloads above are the bare result; wrap them here so a
+# regeneration matches the committed fixtures.
+function Write-AnalysisEnvelope($path, $command, $payload) {
+    $envelope = @{
+        ok = $true
+        data = ($payload | ConvertFrom-Json)
+        meta = @{ command = $command }
+    }
+    $json = $envelope | ConvertTo-Json -Depth 24
+    # LF, not [Environment]::NewLine: .gitattributes forces eol=lf, and a CRLF
+    # here is stored verbatim (58 CRLFs slipped into the committed fixtures).
+    # ConvertTo-Json itself emits CRLF between lines, so normalise that too.
+    $json = $json.Replace("`r`n", "`n")
+    [System.IO.File]::WriteAllText($path, $json + "`n", $Utf8NoBom)
+}
+Write-AnalysisEnvelope (Join-Path $dir67 "analysis.json") "analyze-javascript-application" $analysis67
 [System.IO.File]::WriteAllText((Join-Path $dir67 "view.jsonl"), $view67, $Utf8NoBom)
-[System.IO.File]::WriteAllText((Join-Path $dir68 "analysis.json"), $analysis68, $Utf8NoBom)
+Write-AnalysisEnvelope (Join-Path $dir68 "analysis.json") "analyze-javascript-application" $analysis68
 [System.IO.File]::WriteAllText((Join-Path $dir68 "view.jsonl"), $view68, $Utf8NoBom)
 
 function Hash-File($path) {
@@ -67,7 +83,9 @@ function Hash-File($path) {
     $stream = [System.IO.File]::OpenRead($path)
     $hash = $sha.ComputeHash($stream)
     $stream.Close()
-    return [System.BitConverter]::ToString($hash).Replace("-", "").ToLowerInvariant()
+    # The committed manifest (and the integrity test) name the digest with the
+    # "sha256:" prefix; a bare hex string fails TestSyntheticFixtureManifestRawIntegrity.
+    return "sha256:" + [System.BitConverter]::ToString($hash).Replace("-", "").ToLowerInvariant()
 }
 
 $manifest = @{

@@ -12,11 +12,11 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"time"
 
 	"tei/internal/core"
 	"tei/internal/driver"
-	"tei/internal/sourceacceptance"
+	"tei/internal/semantic/validationeval"
+	"tei/internal/validation"
 	"tei/internal/workspace"
 	"tei/tools/internal/postgresdb"
 )
@@ -27,15 +27,37 @@ import (
 // value: a connection string on argv is visible in process listings and logs.
 const readDSNEnv = "TEI_WEB_READ_PG_DSN"
 
+// workspaceOperatorSet resolves what a rule decided by a declared operator is
+// answered with: the declarations the loaded World carries and the
+// implementation the Workspace's own manifest selected. A selection this
+// binary cannot carry, or two selections for one operator, is an error here
+// rather than a per-request fallback.
+func workspaceOperatorSet(loaded workspace.Result) (validationeval.Operators, error) {
+	selected := make([]validationeval.ImplementationSelection, 0, len(loaded.OperatorImplementations))
+	for _, selection := range loaded.OperatorImplementations {
+		selected = append(selected, validationeval.ImplementationSelection{
+			Operator:       core.CanonicalID(selection.Operator),
+			Implementation: selection.Implementation,
+		})
+	}
+	implementations, err := validationeval.ResolveImplementations(
+		selected,
+		validationeval.BuiltinImplementations(),
+		nil,
+	)
+	if err != nil {
+		return validationeval.Operators{}, err
+	}
+	return validationeval.Operators{
+		Declared:        driver.NewResolver(loaded.World).Operators(),
+		Implementations: implementations,
+	}, nil
+}
+
 func main() {
-	// The shipped CLI injects no Reader. A Source Reader is selected only by
-	// -host-acceptance-store with -host-acceptance-trust (signed Decisions,
-	// provisional policy); labels and Decision JSON are not a substitute. No
-	// effect Grant Reader can be selected by default, so accepted Commands are
-	// still refused before dispatch. Only the explicit, development-only D8 flag
-	// triple (-provisional-effect-grant*) selects a signed provisional Reader.
-	// Unaccepted fixtures require explicit diagnostics.
-	if err := runCombinedWebTarget(context.Background(), nil, os.Args[1:]); err != nil {
+	// The shipped CLI is the development server: it loads and validates the
+	// workspace, and authorizes each effect with the standard hostEffect.
+	if err := runCombinedWebTarget(context.Background(), os.Args[1:]); err != nil {
 		if err == flag.ErrHelp {
 			return
 		}
@@ -44,24 +66,22 @@ func main() {
 	}
 }
 
-// runCombinedWebTarget remains the existing embedding entry point. A Source
-// Reader alone is never sufficient to authorize an accepted Command effect.
-func runCombinedWebTarget(ctx context.Context, reader sourceacceptance.Reader, args []string) error {
-	return runCombinedWebTargetWithEffectGrant(ctx, reader, nil, args)
+// runCombinedWebTarget remains the existing embedding entry point.
+func runCombinedWebTarget(ctx context.Context, args []string) error {
+	return runCombinedWebTargetWithHost(ctx, webHostWiring{}, args)
 }
 
-// runCombinedWebTargetWithEffectGrant checks the Host's current Source before
-// publishing HTTP, and independently requires current subject/action-specific
-// Host effect admission immediately before a Command changes state. The Host
-// must inject both authentic Readers; the CLI cannot manufacture either one.
-func runCombinedWebTargetWithEffectGrant(ctx context.Context, reader sourceacceptance.Reader, effectReader HostEffectGrantReader, args []string) error {
-	return runCombinedWebTargetWithHost(ctx, reader, effectReader, webHostWiring{}, args)
-}
-
-// webHostWiring is what an embedding Host (or a test acting as one) may add
-// beyond the two Readers. The shipped CLI passes the zero value: it cannot
+// webHostWiring is what an embedding Host (or a test acting as one) may add.
+// The shipped CLI passes the zero value: it cannot
 // select a real store, so it cannot write business state.
 type webHostWiring struct {
+	// hostEffect is checked right before each state change with the
+	// authenticated subject and the resource ("order/<id>"). It is where a
+	// Host plugs in production IAM. nil keeps the standard implementation,
+	// which re-derives authorization from the legacy authorization files.
+	// Return errHostEffectDenied (wrapped is fine) for a denial; any other
+	// error is reported as HOST_EFFECT_GRANT_UNAVAILABLE.
+	hostEffect func(ctx context.Context, subjectID, resourceID string) error
 	// submitStore makes the order_entry submit Command write real state.
 	submitStore orderSubmitStore
 	// browse replaces the fixed-row browse executor of the order_entry read
@@ -104,9 +124,9 @@ func bindCommandToSelectedRead(
 	return nil
 }
 
-// runCombinedWebTargetWithHost is runCombinedWebTargetWithEffectGrant plus the
-// Host's optional wiring.
-func runCombinedWebTargetWithHost(ctx context.Context, reader sourceacceptance.Reader, effectReader HostEffectGrantReader, wiring webHostWiring, args []string) error {
+// runCombinedWebTargetWithHost is runCombinedWebTarget plus the Host's
+// optional wiring.
+func runCombinedWebTargetWithHost(ctx context.Context, wiring webHostWiring, args []string) error {
 	flags := flag.NewFlagSet("first-web-target", flag.ContinueOnError)
 	var (
 		workspacePath = flags.String("workspace", "reference/workspace", "TEI workspace directory")
@@ -124,12 +144,6 @@ func runCombinedWebTargetWithHost(ctx context.Context, reader sourceacceptance.R
 		// database it was not given.
 		serveReadFromDB = flags.Bool("serve-read-from-db", false, "serve the order-line read from the PostgreSQL DSN in "+readDSNEnv+" (otherwise the fixture rows stay)")
 		scopedRoutes    = flags.Bool("scoped-routes", false, "diagnostic: expose only the selected Application's HTTP routes")
-		diagnostic      = flags.Bool("diagnostic-unaccepted-source", false, "test-only: load unaccepted Reference Source without a Host witness")
-		storeDir        = flags.String("host-acceptance-store", "", "existing Host Acceptance Store directory (requires -host-acceptance-trust)")
-		trustPath       = flags.String("host-acceptance-trust", "", "Host trust file listing issuer public keys (requires -host-acceptance-store)")
-		provGrant       = flags.String("provisional-effect-grant", "", "DEVELOPMENT ONLY (D8): signed provisional effect Grant file (requires the two flags below)")
-		provTrust       = flags.String("provisional-effect-grant-trust", "", "DEVELOPMENT ONLY (D8): trust file for provisional effect Grant issuers")
-		provAck         = flags.Bool("provisional-effect-grant-development-only", false, "acknowledge that the provisional effect Grant is development/verification only, not a production permission, and not G2 evidence")
 	)
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -144,34 +158,6 @@ func runCombinedWebTargetWithHost(ctx context.Context, reader sourceacceptance.R
 	appID, err := core.ParseCanonicalID(*applicationID)
 	if err != nil {
 		return err
-	}
-	if (*storeDir == "") != (*trustPath == "") {
-		return fmt.Errorf("HOST_ACCEPTANCE_STORE_FLAGS: -host-acceptance-store and -host-acceptance-trust are required together")
-	}
-	if *storeDir != "" {
-		if reader != nil {
-			return fmt.Errorf("HOST_ACCEPTANCE_STORE_CONFLICT: the embedding Host already supplied a Source Reader")
-		}
-		if *diagnostic {
-			return fmt.Errorf("SOURCE_ACCEPTANCE_DIAGNOSTIC_CONFLICT: Host Readers cannot be bypassed")
-		}
-		store, err := openHostAcceptanceStore(*storeDir, *trustPath)
-		if err != nil {
-			return err
-		}
-		reader = store
-	}
-	// Opt-in, development-only effect Grant (D8). Without its flags this is a
-	// no-op and the Reader stays whatever the embedding Host injected (nil for
-	// the shipped CLI, so accepted Commands are still refused before dispatch).
-	provisionalReader, err := selectProvisionalEffectGrant(
-		provisionalEffectGrantFlags{grantPath: *provGrant, trustPath: *provTrust, developmentOnly: *provAck},
-		string(appID), effectReader, *diagnostic, time.Now)
-	if err != nil {
-		return err
-	}
-	if provisionalReader != nil {
-		effectReader = provisionalReader
 	}
 	// A requested database either serves the read or refuses to publish. Leaving
 	// the fixture rows in place would show a page that claims a read it did not
@@ -197,20 +183,20 @@ func runCombinedWebTargetWithHost(ctx context.Context, reader sourceacceptance.R
 		defer func() { _ = db.Close() }()
 	}
 
-	var loaded workspace.Result
-	var acceptedWorkspace sourceacceptance.VerifiedWorkspace
-	if *diagnostic {
-		if reader != nil || effectReader != nil {
-			return fmt.Errorf("SOURCE_ACCEPTANCE_DIAGNOSTIC_CONFLICT: Host Readers cannot be bypassed")
-		}
-		log.Print("SOURCE_ACCEPTANCE_NOT_VERIFIED: explicit diagnostic-unaccepted-source")
-		loaded, err = workspace.Load(*workspacePath)
-	} else {
-		acceptedWorkspace, err = sourceacceptance.LoadVerifiedWorkspace(ctx, reader, string(appID), *workspacePath)
-		loaded = acceptedWorkspace.Loaded
-	}
+	loaded, err := workspace.Load(*workspacePath)
 	if err != nil {
-		return err
+		return fmt.Errorf("WORKSPACE_LOAD_FAILED: %w", err)
+	}
+	// The development server publishes only a workspace that validates; the
+	// diagnostics are what the developer fixes.
+	if diagnostics := validation.Validate(loaded.World); validation.HasErrors(diagnostics) {
+		var lines []string
+		for _, d := range diagnostics {
+			if d.Severity == validation.Error {
+				lines = append(lines, fmt.Sprintf("%s\t%s\t%s", d.Severity, d.Code, d.Message))
+			}
+		}
+		return fmt.Errorf("WORKSPACE_INVALID: %s has validation errors\n%s", *workspacePath, strings.Join(lines, "\n"))
 	}
 	projection, err := buildWebTargetProjection(loaded.World, projectionConfig{
 		HandoverBaselineID:         *baselineID,
@@ -230,7 +216,18 @@ func runCombinedWebTargetWithHost(ctx context.Context, reader sourceacceptance.R
 	)
 	switch appID {
 	case core.MustCanonicalID("order_entry"):
+		// A rule decided by a declared operator is answered with the World's
+		// declarations and the implementation the Workspace's manifest
+		// selected. Resolution happens before any row is read, like the
+		// product CLI's read does: a selection this binary cannot honour, or
+		// two selections for one operator, stop the server here instead of
+		// falling back to another implementation per request.
+		operatorSet, err := workspaceOperatorSet(loaded)
+		if err != nil {
+			return err
+		}
 		orderRead := newReferenceReadScenarioRunner(loaded.World)
+		orderRead.operators = operatorSet
 		if wiring.readDatabaseError != nil {
 			return wiring.readDatabaseError
 		}
@@ -239,6 +236,7 @@ func runCombinedWebTargetWithHost(ctx context.Context, reader sourceacceptance.R
 			if orderRead, err = newPostgresReadRunner(loaded.World, wiring.readDatabase); err != nil {
 				return err
 			}
+			orderRead.operators = operatorSet
 		}
 		// A Host may supply its own browse executor, but not on top of a
 		// database read: that would let the selected order come from one source
@@ -268,20 +266,12 @@ func runCombinedWebTargetWithHost(ctx context.Context, reader sourceacceptance.R
 		if err != nil {
 			return err
 		}
-		if !*diagnostic {
-			command.hostEffect = func(effectCtx context.Context, subjectID, resourceID string) error {
-				if ctx.Err() != nil {
-					return errHostEffectGrantUnavailable
-				}
-				err := requireCurrentHostEffectGrantFor(effectCtx, reader, effectReader,
-					string(appID), subjectID, "order_entry.submit_order", resourceID,
-					acceptedWorkspace.SourceIndex, acceptedWorkspace.Acceptance)
-				if err != nil || ctx.Err() != nil {
-					return errHostEffectGrantUnavailable
-				}
-				return nil
-			}
+		command.operators = operatorSet
+		hostEffect := command.hostEffect
+		if wiring.hostEffect != nil {
+			hostEffect = wiring.hostEffect
 		}
+		command.hostEffect = hostBoundEffect(ctx, hostEffect)
 		command.submitStore = submitStore
 		// The read endpoint and the Command's validation must use the same
 		// selected read source. A future PostgreSQL-backed read must never
@@ -310,33 +300,13 @@ func runCombinedWebTargetWithHost(ctx context.Context, reader sourceacceptance.R
 			return err
 		}
 	}
-	if !*diagnostic {
-		// The Host decision used at startup must still be current before
-		// every HTTP dispatch. A replacement decision requires a restart;
-		// the compiled World is never implicitly upgraded.
-		handler = guardCurrentAcceptedSource(ctx, handler, reader, string(appID),
-			acceptedWorkspace.SourceIndex, acceptedWorkspace.Acceptance)
-	}
 	server := &http.Server{
 		Addr:    *listen,
 		Handler: handler,
 	}
-	if !*diagnostic && acceptedWorkspace.Acceptance.AcceptanceKind != "" {
-		// D9: a provisional (or unmarked) Acceptance is not a formal human
-		// Acceptance. Say so on stderr (the log package's default).
-		log.Printf("SOURCE_ACCEPTANCE_%s: Source accepted under the D9 provisional approval (acceptanceKind=%s), not a formal human Acceptance; not G evidence and not a production deployment basis",
-			strings.ToUpper(acceptedWorkspace.Acceptance.AcceptanceKind), acceptedWorkspace.Acceptance.AcceptanceKind)
-	}
-	// Bind first: a port that is already in use must fail the start BEFORE the
-	// development-only Grant is announced as active.
 	listener, err := net.Listen("tcp", *listen)
 	if err != nil {
 		return fmt.Errorf("WEB_TARGET_LISTEN_FAILED: %w", err)
-	}
-	// Source verification, every startup gate and the bind have passed. Only now
-	// say that the development-only Grant is active (a failed start must not claim it).
-	if announcer, ok := provisionalReader.(interface{ announce() }); ok {
-		announcer.announce()
 	}
 	log.Printf(
 		"TEI first Web Target projection: http://%s/ application=%s baseline=%s R=%s T=%s",
@@ -365,4 +335,18 @@ func runCombinedWebTargetWithHost(ctx context.Context, reader sourceacceptance.R
 		return fmt.Errorf("WEB_TARGET_HOST_CONTEXT_UNAVAILABLE: %w", err)
 	}
 	return nil
+}
+
+// hostBoundEffect refuses an effect after the Host has gone away, as well as
+// one whose Host went away while it was being checked.
+func hostBoundEffect(hostCtx context.Context, check func(context.Context, string, string) error) func(context.Context, string, string) error {
+	return func(effectCtx context.Context, subjectID, resourceID string) error {
+		if err := hostCtx.Err(); err != nil {
+			return err
+		}
+		if err := check(effectCtx, subjectID, resourceID); err != nil {
+			return err
+		}
+		return hostCtx.Err()
+	}
 }

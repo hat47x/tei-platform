@@ -46,7 +46,7 @@ VALUES (2001, 11, '2026-09-19T10:00:00Z', 'draft', 9900.00, NULL)`); err != nil 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- runCombinedWebTargetWithHost(ctx, nil, nil,
+		done <- runCombinedWebTargetWithHost(ctx,
 			webHostWiring{submitStore: submit, browse: postgresBrowseExecutor{db: db}},
 			[]string{
 				"-workspace", referenceWorkspacePath(t), "-application", "order_entry",
@@ -54,7 +54,6 @@ VALUES (2001, 11, '2026-09-19T10:00:00Z', 'draft', 9900.00, NULL)`); err != nil 
 				"-target-revision", testTargetRevision, "-listen", address,
 				"-legacy-users", legacyFixturePath(t, "users.json"),
 				"-legacy-authorization", legacyFixturePath(t, "authorization.json"),
-				"-diagnostic-unaccepted-source",
 			})
 	}()
 	t.Cleanup(func() {

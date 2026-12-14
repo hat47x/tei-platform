@@ -1,0 +1,11 @@
+query stock_ledger.stock_counts {
+    input warehouse_id stock.warehouse_id
+    datasource stock
+    sql postgres file "stock_counts.sql"
+    result {
+        column stock_count_id -> stock.stock_count.stock_count_id
+        column sku -> stock.stock_count.sku
+        column counted_quantity -> stock.stock_count.counted_quantity
+        column counted_on -> stock.stock_count.counted_on
+    }
+}

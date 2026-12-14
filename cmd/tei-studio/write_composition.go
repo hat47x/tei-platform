@@ -6,12 +6,9 @@ import (
 	"context"
 	"fmt"
 
-	"tei/internal/driver"
-	"tei/internal/realization"
-	"tei/internal/semantic/capabilityinvoke"
-	"tei/internal/standardadapter"
 	"tei/internal/studiohost"
 	"tei/internal/workspace"
+	"tei/internal/writeentry"
 )
 
 // This file composes the Studio's write execution service.
@@ -27,6 +24,10 @@ import (
 // state of a Studio started without a database: a screen still shows the
 // operations it derived, and a write reports why it cannot run. Reporting a
 // successful write would be the dishonest alternative.
+//
+// The composition itself lives in internal/writeentry, because the CLI's
+// collection-save entrance uses the same one (#8095: one executor, one
+// composition).
 
 // composeWriteService builds the execution service for the single allowed
 // workspace.
@@ -39,10 +40,11 @@ import (
 // serves several roots with writes needs a per-root service.
 //
 // An empty DSN returns (nil, nil, nil): the caller leaves the Studio read-only.
-// The pool is opened through standardadapter so this nested module does not add
-// a database dependency of its own.
-func composeWriteService(ctx context.Context, dsn string, roots []string) (studiohost.ExecutionService, func() error, error) {
+func composeWriteService(ctx context.Context, dsn, receiptTable string, roots []string) (studiohost.ExecutionService, func() error, error) {
 	if dsn == "" {
+		if receiptTable != "" {
+			return nil, nil, fmt.Errorf("-write-receipts names a confirmed-result table but -write-dsn is empty: a record the deployment cannot write is not a record")
+		}
 		return nil, nil, nil
 	}
 	if len(roots) != 1 {
@@ -50,34 +52,15 @@ func composeWriteService(ctx context.Context, dsn string, roots []string) (studi
 			"-write-dsn requires exactly one -workspace (got %d): the Studio's write service is shared by every allowed root, so it cannot serve more than one workspace's model",
 			len(roots))
 	}
-	writer, err := standardadapter.OpenPostgres(ctx, dsn)
-	if err != nil {
-		return nil, nil, err
-	}
 	// The World comes from the root the host already validated at startup, so
 	// the write cannot reach a workspace the allowlist rejected.
 	loaded, err := workspace.Load(roots[0])
 	if err != nil {
-		writer.Close()
 		return nil, nil, fmt.Errorf("load %s for write execution: %w", roots[0], err)
 	}
-	adapter, err := standardadapter.New(loaded.World, writer, standardadapter.PostgresDialect(), "")
+	entry, err := writeentry.Compose(ctx, dsn, loaded.World, writeentry.WithReceiptTable(receiptTable))
 	if err != nil {
-		writer.Close()
 		return nil, nil, err
 	}
-	service := studiohost.DriverExecutionService{
-		Resolver: driver.NewResolver(loaded.World),
-		Adapters: singleWriteAdapter{adapter: adapter},
-	}
-	return service, writer.Close, nil
-}
-
-// singleWriteAdapter hands one adapter to every binding, which is what a Host
-// with a single writable database composes. The adapter reads the effect each
-// capability declares, so it needs no per-binding wiring.
-type singleWriteAdapter struct{ adapter *standardadapter.Adapter }
-
-func (s singleWriteAdapter) ResolveAdapter(_ context.Context, _ realization.CustomGoBinding) (capabilityinvoke.Adapter, error) {
-	return s.adapter, nil
+	return entry.Service(), entry.Close, nil
 }

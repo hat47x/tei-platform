@@ -125,6 +125,36 @@ func Validate(w ir.World) []Diagnostic {
 	// is a warning: the mapping wins for the DDL, and a reader must not assume
 	// the two numbers are one bound.
 	out = append(out, ValidateVarcharWidthCorrespondence(w)...)
+	// A decimal column that declares precision and scale rounds values beyond
+	// that width without an error, and the attribute states no width to compare
+	// it with. Measured on PostgreSQL 17.12: numeric(6,2) stores 1.2345 as
+	// 1.23. It is a warning for the same reason as the varchar case.
+	out = append(out, ValidateDecimalWidthRounding(w)...)
+	// A relation that states an on-delete policy nothing carries to the
+	// database is a warning: the declaration is recorded meaning, but no
+	// foreign key type has a field for it and the DDL emits no on delete
+	// clause, so the database does not enforce it.
+	out = append(out, ValidateRelationOnDeleteCorrespondence(w)...)
+	// An attribute that states it is required, carried onto a column the
+	// mapping allows to hold NULL, is a warning: the meaning requires a value
+	// the database does not require.
+	out = append(out, ValidateRequiredNullabilityCorrespondence(w)...)
+	// A candidate key that no physical unique constraint carries is a
+	// warning: the meaning says which attributes identify a row, and the
+	// database accepts duplicates for that combination.
+	out = append(out, ValidateCandidateKeyUniquenessCorrespondence(w)...)
+	// A primary key column the mapping declares nullable is a warning: providers
+	// disagree about it — PostgreSQL refuses to build the table while SQLite
+	// emits it — so the same declaration does not mean the same schema.
+	out = append(out, ValidatePrimaryKeyNullability(w)...)
+	// A declared constraint name longer than PostgreSQL accepts is a warning:
+	// PostgreSQL refuses to build the table while SQLite emits the name, so the
+	// same declaration does not build on every provider.
+	out = append(out, ValidateDeclaredConstraintNameLength(w)...)
+	// A database whose mappings declare more than one namespace is a warning:
+	// SQLite holds one namespace and refuses to realize them, while PostgreSQL
+	// accepts several.
+	out = append(out, ValidateDeclaredNamespaceCount(w)...)
 
 	pluginCatalog := plugin.Catalog{Plugins: w.Plugins, Bundles: w.Bundles}
 	seenPluginVersions := map[string]struct{}{}
@@ -171,6 +201,25 @@ func Validate(w ir.World) []Diagnostic {
 		}
 		if err := plugin.ValidateRequirementValues(p.Requires); err != nil {
 			out = append(out, errd("INVALID_PLUGIN_REQUIREMENT", "plugin %s: %v", p.ID, err))
+		}
+		for _, capability := range p.RequiresCapabilities {
+			// The requirement is validated by the resolver: a kind this host does
+			// not model cannot be filled, and a malformed id cannot name a need.
+			// Both are declaration defects the author can fix.
+			if !capability.Kind.Valid() {
+				out = append(out, errFor(
+					subject.Subject{Kind: "plugin", ID: string(p.ID) + "@" + p.Version},
+					"INVALID_PLUGIN_CAPABILITY_REQUIREMENT_KIND",
+					"plugin %s requires capability %s; valid kinds are %s",
+					p.ID, capability.Key(), validValues(plugin.CapabilityKinds)))
+			}
+			if _, err := core.ParseCanonicalID(string(capability.ID)); err != nil {
+				out = append(out, errFor(
+					subject.Subject{Kind: "plugin", ID: string(p.ID) + "@" + p.Version},
+					"INVALID_PLUGIN_CAPABILITY_REQUIREMENT_ID",
+					"plugin %s requires capability %s: %v",
+					p.ID, capability.Key(), err))
+			}
 		}
 		if err := plugin.ValidateUniqueCapabilities(p.Provides); err != nil {
 			out = append(out, errd("DUPLICATE_PLUGIN_CAPABILITY", "plugin %s: %v", p.ID, err))
@@ -481,6 +530,14 @@ func Validate(w ir.World) []Diagnostic {
 	}
 
 	seenPersistence := map[core.CanonicalID]struct{}{}
+	// A physical column of one table belongs to one Mapping. Several Mappings
+	// may describe one table when they cover different columns (a person
+	// splitting a table across Data), but two of them claiming the same column
+	// is a duplicate declaration: at most one of them can be the column's
+	// meaning, and choosing by declaration order would be last-wins. The key is
+	// the database plus the table, because the same table name in two databases
+	// is two physical tables.
+	claimedColumn := map[string]core.CanonicalID{}
 	for _, m := range w.Persistence {
 		if _, dup := seenPersistence[m.ID]; dup {
 			out = append(out, errd("DUPLICATE_PERSISTENCE_MAPPING", "duplicate persistence mapping %s", m.ID))
@@ -525,6 +582,19 @@ func Validate(w ir.World) []Diagnostic {
 				out = append(out, errd("DUPLICATE_PERSISTENCE_COLUMN", "persistence mapping %s maps physical column %s more than once", m.ID, c.Column))
 			}
 			seenColumns[strings.ToLower(c.Column)] = struct{}{}
+			// The same column claimed by a different Mapping of the same table
+			// is the cross-Mapping half of the duplicate check. The table name is
+			// compared as written; resolving an unqualified name against the
+			// catalog is the plan's job, not the declaration checker's.
+			if strings.TrimSpace(m.Table) != "" {
+				claimed := strings.ToLower(string(m.Database) + "\x00" + m.Table + "\x00" + strings.TrimSpace(c.Column))
+				if owner, dup := claimedColumn[claimed]; dup && owner != m.ID {
+					out = append(out, errd("DUPLICATE_PERSISTENCE_COLUMN",
+						"persistence mappings %s and %s both map physical column %s of %s", owner, m.ID, c.Column, m.Table))
+				} else if !dup {
+					claimedColumn[claimed] = m.ID
+				}
+			}
 			if _, ok := semanticAttributeByID[c.Attribute]; !ok {
 				out = append(out, errd("UNKNOWN_PERSISTENCE_ATTRIBUTE", "persistence mapping %s refers to unknown semantic attribute %s", m.ID, c.Attribute))
 			} else if !strings.HasPrefix(string(c.Attribute), string(m.SemanticData)+".") {
@@ -584,6 +654,36 @@ func Validate(w ir.World) []Diagnostic {
 			}
 		}
 		seenIndexes := map[string]struct{}{}
+		// A Relation Storage component is a real column of this table that
+		// holds the parent key of the relation. An index key may name it, and
+		// the realization resolves it through ConstraintColumnsByAttribute.
+		//
+		// Measured at 973c8757af: the reference Workspace's detail read filters
+		// the child table by exactly that column (`where order_id = ...`), and
+		// with 276,005 rows the read scanned the whole table because the column
+		// could not be indexed: every header-detail read cost 125 ms where an
+		// index made it 1.6 ms. The author could not express the index.
+		//
+		// A source attribute that is also a mapped column, or that two
+		// components store in different columns, is not a support column here:
+		// the realization leaves it unresolved and reports it, so the validator
+		// must not accept it either.
+		supportColumns := map[core.CanonicalID]struct{}{}
+		componentColumns := map[core.CanonicalID]map[string]bool{}
+		for _, storage := range m.RelationStorage {
+			for _, component := range storage.Components {
+				if componentColumns[component.SourceAttribute] == nil {
+					componentColumns[component.SourceAttribute] = map[string]bool{}
+				}
+				componentColumns[component.SourceAttribute][component.Column] = true
+			}
+		}
+		for attribute, columns := range componentColumns {
+			if _, mapped := seenAttrs[attribute]; mapped || len(columns) != 1 {
+				continue
+			}
+			supportColumns[attribute] = struct{}{}
+		}
 		for _, idx := range m.Indexes {
 			key := strings.ToLower(idx.Name)
 			if _, dup := seenIndexes[key]; dup {
@@ -591,9 +691,13 @@ func Validate(w ir.World) []Diagnostic {
 			}
 			seenIndexes[key] = struct{}{}
 			for _, attr := range idx.Attributes {
-				if _, ok := seenAttrs[attr]; !ok {
-					out = append(out, errd("PERSISTENCE_INDEX_UNMAPPED_ATTRIBUTE", "persistence mapping %s index %s refers to unmapped attribute %s", m.ID, idx.Name, attr))
+				if _, ok := seenAttrs[attr]; ok {
+					continue
 				}
+				if _, ok := supportColumns[attr]; ok {
+					continue
+				}
+				out = append(out, errd("PERSISTENCE_INDEX_UNMAPPED_ATTRIBUTE", "persistence mapping %s index %s refers to unmapped attribute %s", m.ID, idx.Name, attr))
 			}
 		}
 	}
@@ -654,6 +758,42 @@ func Validate(w ir.World) []Diagnostic {
 				if strings.TrimSpace(step.SQL.Source) == "" {
 					out = append(out, errd("MIGRATION_SQL_REQUIRED", "migration %s step %d has empty SQL", m.ID, i+1))
 				}
+			}
+			// A verify step is a check: it compares the number its query
+			// measures with a declared expectation. Without the declaration
+			// there is nothing to compare against, and the apply boundary
+			// refuses it — so the migration cannot run as written.
+			//
+			// This is reported as a warning rather than an error because a
+			// Source that validated before must keep validating: the reference
+			// Workspace's own migration has a verify step written before the
+			// clause existed, and turning that into `ok:false` would make the
+			// product's opening `tei validate` fail on its own accepted Source.
+			// The hard refusal stays where it belongs, at apply time.
+			if step.Kind == migration.StepVerify {
+				// The apply boundary accepts two declarations: an expected row
+				// count (`expect <count>`) and the violation-rows form
+				// (`violations`) where a returned row is the failure. A step
+				// that carries either has something to compare against; only a
+				// step carrying neither is undeclared. Warning on `violations`
+				// would tell an author to rewrite a declaration the apply
+				// boundary already runs.
+				_, expected := migration.ParseExpectedRows(step.Description)
+				declared := expected || migration.IsViolationRowsDeclaration(step.Description)
+				if !declared {
+					out = append(out, warnd("MIGRATION_VERIFY_EXPECTATION_UNDECLARED",
+						"migration %s step %d is a verify step with no declaration; the apply boundary refuses it, so write `verify sql <provider> expect <count> { ... }` for a counted check or `verify sql <provider> violations { ... }` when a returned row is the violation",
+						m.ID, i+1))
+				}
+			}
+			// A data step that declares reversible while the Definition's
+			// recovery strategy says not-reversible contradicts itself: the
+			// step claims an undo the migration refuses to have. This is an
+			// error because no execution order can make both true.
+			if step.Kind == migration.StepData && step.Declarations != nil && step.Declarations.Reversible && m.Recovery == migration.RecoveryNotReversible {
+				out = append(out, errd("MIGRATION_DATA_STEP_REVERSIBILITY_CONTRADICTION",
+					"migration %s step %d declares reversible but the migration's recovery strategy is not-reversible; a step cannot claim an undo the definition refuses",
+					m.ID, i+1))
 			}
 		}
 	}
@@ -1384,4 +1524,9 @@ func errFor(s subject.Subject, code, format string, args ...any) Diagnostic {
 
 func warnd(code, format string, args ...any) Diagnostic {
 	return Diagnostic{Code: code, Severity: Warning, Message: fmt.Sprintf(format, args...)}
+}
+
+// warnFor is a warning that names the subject it is about.
+func warnFor(s subject.Subject, code, format string, args ...any) Diagnostic {
+	return Diagnostic{Code: code, Severity: Warning, Message: fmt.Sprintf(format, args...), Subject: &s}
 }

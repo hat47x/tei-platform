@@ -1,0 +1,40 @@
+{
+  "description": "公開カタログの受入で使う独立 Expected。Seed の行と、Query の SQL（掲載中だけ・分類で絞る・商品コード順）から手で決めた。製品の出力から書き写していない。",
+  "allCategories": {
+    "codes": ["P-101", "P-102", "P-103", "P-105", "P-106"],
+    "prices": {
+      "P-101": "1200",
+      "P-102": "300",
+      "P-103": "150",
+      "P-105": "-1",
+      "P-106": "800"
+    },
+    "stock": {
+      "P-101": "3",
+      "P-102": "0",
+      "P-103": "10",
+      "P-105": "2",
+      "P-106": "7"
+    },
+    "priceNonNegative": {
+      "P-101": "satisfied",
+      "P-102": "satisfied",
+      "P-103": "satisfied",
+      "P-105": "not-satisfied",
+      "P-106": "satisfied"
+    },
+    "stockNonNegative": {
+      "P-101": "satisfied",
+      "P-102": "satisfied",
+      "P-103": "satisfied",
+      "P-105": "satisfied",
+      "P-106": "satisfied"
+    }
+  },
+  "drinkCategory": {
+    "codes": ["P-101", "P-103", "P-105"]
+  },
+  "stationeryCategory": {
+    "codes": ["P-102", "P-106"]
+  }
+}

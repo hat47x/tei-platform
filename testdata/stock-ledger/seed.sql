@@ -21,4 +21,5 @@ INSERT INTO public.stock_movements (movement_id, warehouse_id, sku, quantity, di
 INSERT INTO public.stock_counts (stock_count_id, warehouse_id, sku, counted_quantity, counted_on) VALUES
   (201, 1, 'SKU-A', 135, DATE '2026-11-30'),
   (202, 1, 'SKU-B',   0, DATE '2026-11-30'),
-  (203, 2, 'SKU-D',  75, DATE '2026-11-30');
+  (203, 2, 'SKU-D',  75, DATE '2026-11-30'),
+  (204, 1, 'SKU-A',  -3, DATE '2026-11-30');

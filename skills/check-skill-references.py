@@ -143,8 +143,31 @@ def strip_fences(text: str) -> list[tuple[int, str]]:
 
 
 def check_file(root: Path, skill: Path, file: Path, tracked: set[str]) -> list[str]:
+    problems, _ = check_file_with_references(root, skill, file, tracked)
+    return problems
+
+
+def check_file_with_references(
+    root: Path, skill: Path, file: Path, tracked: set[str]
+) -> tuple[list[str], list[str]]:
+    """Check one Skill file, and also report the repository paths it names.
+
+    The referenced paths are returned so another check can ask whether the
+    workflow that runs this one is even started when one of them changes.
+    Resolving them here means there is ONE rule for what a Skill reference is;
+    a second implementation in another language could disagree and then the
+    two checks would both be right about different sets.
+    """
     problems: list[str] = []
+    referenced: list[str] = []
     rel = file.relative_to(root).as_posix()
+
+    def note(candidate: Path) -> None:
+        try:
+            referenced.append(candidate.relative_to(root).as_posix())
+        except ValueError:
+            pass
+
     for line_no, line in strip_fences(file.read_text(encoding="utf-8")):
         for target in LINK.findall(line):
             target = target.strip()
@@ -164,6 +187,7 @@ def check_file(root: Path, skill: Path, file: Path, tracked: set[str]) -> list[s
             if not resolved.exists():
                 problems.append(f"{rel}:{line_no}: link target does not exist: {target}")
                 continue
+            note(resolved)
             if tracked:
                 tracked_rel = resolved.relative_to(root).as_posix()
                 # A directory is not tracked itself; accept it when any tracked
@@ -188,13 +212,21 @@ def check_file(root: Path, skill: Path, file: Path, tracked: set[str]) -> list[s
                     break
             else:
                 problems.append(f"{rel}:{line_no}: named path does not exist: {span}")
-    return problems
+                continue
+            note(candidate)
+    return problems, referenced
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", default=None, help="repository root (default: this checkout)")
     parser.add_argument("--skill", default=None, help="check one Skill directory only")
+    parser.add_argument(
+        "--list-references",
+        action="store_true",
+        help="print the repository paths the Skills name, one per line, and exit 0 "
+        "(the unresolved-reference check still decides the exit code)",
+    )
     args = parser.parse_args()
 
     root = Path(args.root).resolve() if args.root else repo_root()
@@ -223,10 +255,41 @@ def main() -> int:
 
     problems: list[str] = []
     checked_files = 0
+    referenced: set[str] = set()
     for skill in skills:
         for file in markdown_files(skill):
             checked_files += 1
-            problems.extend(check_file(root, skill, file, tracked))
+            file_problems, file_references = check_file_with_references(
+                root, skill, file, tracked
+            )
+            problems.extend(file_problems)
+            referenced.update(file_references)
+
+    if args.list_references:
+        # The paths the Skills send a reader to. A check that asks whether the
+        # workflow running this one is started when a referenced file changes
+        # reads this list, so both checks agree on what a reference is.
+        #
+        # Only the paths go to stdout: the summary line goes to stderr in this
+        # mode, so a reader of stdout gets a list it can parse line by line.
+        for path in sorted(referenced):
+            print(path)
+        if problems:
+            for p in problems:
+                print(p, file=sys.stderr)
+            print(
+                f"\n{len(problems)} unresolved reference(s) across {checked_files} file(s). "
+                "A Skill that sends a reader to a file nobody can open is worse than one "
+                "with no link: it reads as verified.",
+                file=sys.stderr,
+            )
+            return 1
+        print(
+            f"skill references: ok ({len(skills)} Skill(s), {checked_files} file(s), "
+            f"{len(referenced)} referenced path(s))",
+            file=sys.stderr,
+        )
+        return 0
 
     if problems:
         for p in problems:

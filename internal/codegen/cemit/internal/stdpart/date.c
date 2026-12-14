@@ -61,12 +61,12 @@ int tei_date_compare(tei_date a, tei_date b)
     return (a.day > b.day) - (a.day < b.day);
 }
 
-static bool tei_is_digit(char c)
+static bool tei_date_is_digit(char c)
 {
     return c >= '0' && c <= '9';
 }
 
-static unsigned tei_two_digits(const char *text)
+static unsigned tei_date_two_digits(const char *text)
 {
     return (unsigned)(text[0] - '0') * 10u + (unsigned)(text[1] - '0');
 }
@@ -83,14 +83,14 @@ tei_date_status tei_date_from_text(const char *text, size_t length, tei_date *ou
     if (text[4] != '-' || text[7] != '-') {
         return TEI_DATE_INVALID;
     }
-    if (!tei_is_digit(text[0]) || !tei_is_digit(text[1]) || !tei_is_digit(text[2]) ||
-        !tei_is_digit(text[3]) || !tei_is_digit(text[5]) || !tei_is_digit(text[6]) ||
-        !tei_is_digit(text[8]) || !tei_is_digit(text[9])) {
+    if (!tei_date_is_digit(text[0]) || !tei_date_is_digit(text[1]) || !tei_date_is_digit(text[2]) ||
+        !tei_date_is_digit(text[3]) || !tei_date_is_digit(text[5]) || !tei_date_is_digit(text[6]) ||
+        !tei_date_is_digit(text[8]) || !tei_date_is_digit(text[9])) {
         return TEI_DATE_INVALID;
     }
-    year = (uint16_t)(tei_two_digits(text) * 100u + tei_two_digits(text + 2));
-    month = (uint8_t)tei_two_digits(text + 5);
-    day = (uint8_t)tei_two_digits(text + 8);
+    year = (uint16_t)(tei_date_two_digits(text) * 100u + tei_date_two_digits(text + 2));
+    month = (uint8_t)tei_date_two_digits(text + 5);
+    day = (uint8_t)tei_date_two_digits(text + 8);
     /* The year 0000 is not a date, which the Go parser states as well. */
     if (year == 0u || month < 1u || month > 12u || day < 1u) {
         return TEI_DATE_INVALID;

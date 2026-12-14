@@ -1,4 +1,4 @@
-// Read one TEI `view -environment -format html` page in a real browser and
+﻿// Read one TEI `view -environment -format html` page in a real browser and
 // report what the user actually sees.
 //
 // It is a CI-only adapter: the Go test owns the disposable PostgreSQL, the
@@ -18,14 +18,20 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-const [chromePath, fileURL, playwrightRoot, widthArg, heightArg] = process.argv.slice(2);
+const [chromePath, pageURL, playwrightRoot, widthArg, heightArg] = process.argv.slice(2);
 const width = Number(widthArg);
 const height = Number(heightArg);
 // Each argument is named in its own failure. The check below used to require an
 // absolute browser path, but CI passes a PATH name (google-chrome); the
 // resolution further down handles both.
 if (!chromePath) throw new Error("missing the browser path");
-if (!fileURL?.startsWith("file://")) throw new Error(`the page argument is not a file URL: ${fileURL}`);
+// The page this adapter observes is either the file the CLI wrote or a page a
+// generated application serves. Both are observed the same way — the browser
+// renders them, and the adapter reads the DOM — so both schemes are accepted
+// and anything else is refused rather than handed to the browser.
+if (!pageURL?.startsWith("file://") && !pageURL?.startsWith("http://") && !pageURL?.startsWith("https://")) {
+  throw new Error(`the page argument is not a file or http(s) URL: ${pageURL}`);
+}
 if (!playwrightRoot) throw new Error("missing the playwright root");
 if (!Number.isInteger(width) || !Number.isInteger(height)) {
   throw new Error(`bad viewport: width=${widthArg} height=${heightArg}`);
@@ -62,8 +68,8 @@ try {
   const pageErrors = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
 
-  const response = await page.goto(fileURL, { waitUntil: "domcontentloaded" });
-  if (!response && !fileURL.startsWith("file:")) throw new Error("the page was not opened");
+  const response = await page.goto(pageURL, { waitUntil: "domcontentloaded" });
+  if (!response && !pageURL.startsWith("file:")) throw new Error("the page was not opened");
 
   const observed = await page.evaluate(() => {
     const doc = document.documentElement;
@@ -74,9 +80,16 @@ try {
     // remaining cells. Read them from the DOM, not from the Go struct.
     const rows = Array.from(document.querySelectorAll("tbody tr")).map((tr) => {
       const cells = Array.from(tr.querySelectorAll("td"));
+      // The answer columns carry a class; the columns the Query selected do
+      // not. A row is the key, then the Query's values, then the answers. The
+      // number of value columns comes from the header row, which is also the
+      // order a reader reads them in.
+      const answerCells = Array.from(tr.querySelectorAll("td[class^='answer-']"));
+      const valueCount = cells.length - answerCells.length;
       return {
         key: cells.length > 0 ? cells[0].textContent.trim() : "",
-        answers: cells.slice(1).map((td) => {
+        values: cells.slice(1, 1 + valueCount - 1).map((td) => td.textContent.trim()),
+        answers: answerCells.map((td) => {
           const reason = td.querySelector(".reason");
           const answer = reason ? td.textContent.replace(reason.textContent, "").trim() : td.textContent.trim();
           return answer;
@@ -101,12 +114,14 @@ try {
       // row count it seeded.
       omittedText: document.querySelector("#rows-omitted")?.textContent.replace(/\s+/g, " ").trim() ?? null,
       title: document.title,
+      emptyText: document.querySelector("main p.empty")?.innerText.trim() ?? "",
       headers,
       rows,
       tableWidth: table ? Math.round(table.getBoundingClientRect().width) : null,
     };
   });
 
+  observed.httpStatus = response?.status() ?? null;
   observed.pageErrors = pageErrors;
   process.stdout.write(JSON.stringify(observed));
 } finally {

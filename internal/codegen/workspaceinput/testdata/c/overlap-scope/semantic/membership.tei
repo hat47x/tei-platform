@@ -1,0 +1,14 @@
+namespace organization
+
+type CalendarDay from std.date
+
+data Department {
+    attribute name type std.text
+    relation members to organization.membership many
+}
+
+data Membership {
+    attribute startsOn type organization.calendar_day
+    attribute endsOn type std.date
+    attribute personId type std.text
+}

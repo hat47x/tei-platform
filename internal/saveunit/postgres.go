@@ -10,8 +10,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"tei/internal/core"
 	"tei/internal/database/persistence"
+	"tei/internal/detaildigest"
 	"tei/internal/failure"
 	"tei/internal/semantic"
 )
@@ -451,11 +454,296 @@ type rowScanner interface {
 
 // ReadSnapshot reads the current stored values of the requested entities through
 // the pool, so a before-hook of a save sees the stored state and not a value the
+// CheckImmutableChange refuses an update that changes a column whose semantic
+// attribute is declared immutable.
+//
+// The comparison is against the stored row, read before the save unit is
+// applied. That is what makes the refusal business-meaningful: it answers "does
+// this value differ from what the table holds", not "does it differ from what an
+// earlier caller remembered".
+//
+// A column the patch does not address is not compared. A row that is not stored
+// yet has nothing to change, and a value the table holds as NULL is not a
+// declared value, so neither is refused — the reference executor treats
+// "not carried" the same way.
+func (s *PostgresStore) CheckImmutableChange(change EntityChange) error {
+	if change.Kind != ChangeKindUpdate || len(change.Fields) == 0 {
+		return nil
+	}
+	immutable := s.immutableAttributes(change.Data)
+	if len(immutable) == 0 {
+		return nil
+	}
+	if _, err := s.mappingFor(change.Data); err != nil {
+		return nil // a mapping that does not exist is reported by the save itself
+	}
+	snapshot, err := s.ReadSnapshot([]EntityKey{{Data: change.Data, Key: change.Key}})
+	if err != nil {
+		return err
+	}
+	stored, ok := snapshot[EntityKey{Data: change.Data, Key: change.Key}]
+	if !ok {
+		return nil
+	}
+	for attribute := range immutable {
+		patch, named := change.Fields[string(attribute)]
+		if !named || patch.Unchanged || patch.Delete || patch.SetNull || patch.Value == nil {
+			continue
+		}
+		// The snapshot is keyed by attribute, not by column: the store projects
+		// one value per mapped attribute.
+		old, held := stored[string(attribute)]
+		if !held || old == nil {
+			continue
+		}
+		if *old != *patch.Value {
+			return &UnchangedField{Data: change.Data, Field: attribute, Key: change.Key}
+		}
+	}
+	return nil
+}
+
+// immutableAttributes collects the attributes of one Data that the meaning
+// declares immutable.
+func (s *PostgresStore) immutableAttributes(data core.CanonicalID) map[core.CanonicalID]bool {
+	out := map[core.CanonicalID]bool{}
+	for _, namespace := range s.world.Semantics() {
+		for _, d := range namespace.Data {
+			if d.ID != data {
+				continue
+			}
+			for _, attribute := range d.Attributes {
+				if attribute.Immutable {
+					out[attribute.ID] = true
+				}
+			}
+		}
+	}
+	return out
+}
+
 // unit is about to write.
 func (s *PostgresStore) ReadSnapshot(keys []EntityKey) (StoreSnapshot, error) {
 	return s.readSnapshot(keys, func(query string, args []any) rowScanner {
 		return s.db.QueryRow(query, args...)
 	})
+}
+
+// DetailDigest reads the current digest of one detail set inside the caller's
+// transaction, so the comparison and the write cannot be separated by a
+// concurrent change.
+//
+// The digest is this store's own canonicalization: the child table's rows
+// rendered by the database in a fixed order (the child key's columns) and
+// concatenated, then hashed here. It is derived from the declarations — the
+// mapping names the table and the columns, the relation names the parent/child
+// key correspondence — so no application-side SQL is involved.
+//
+// A caller must present a digest this store produced. The value is opaque: it
+// is a guard over the read-to-save window, not a row version (a set restored to
+// its original rows reproduces the digest).
+func (s *PostgresStore) DetailDigest(ctx context.Context, ref DetailSetRef, tx Transaction) (string, error) {
+	pgTx, ok := tx.(*PostgresTransaction)
+	if !ok || pgTx == nil || pgTx.tx == nil {
+		return "", &SaveError{
+			Code:    "SAVE_PG_TRANSACTION",
+			Message: "the detail digest must be read inside the transaction the Saver began from the same store",
+		}
+	}
+	entry, err := s.mappingFor(ref.Target)
+	if err != nil {
+		return "", err
+	}
+	if entry.Mapping.Table == "" {
+		return "", &ConfigError{
+			Code:    "SAVE_PG_NO_MAPPING",
+			Message: fmt.Sprintf("%s has no table in its persistence mapping", ref.Target),
+		}
+	}
+
+	// The relation's declared key correspondence names the parent attribute and
+	// the child attribute that holds it. The store does not guess a foreign key.
+	keys := declaredRelationKeys(s.world, ref.Parent, ref.Relation)
+	if len(keys) == 0 {
+		return "", &SaveError{
+			Code:    "SAVE_PG_KEY_MISMATCH",
+			Message: fmt.Sprintf("relation %s declares no key correspondence, so the detail set cannot be scoped to its parent", ref.Relation),
+		}
+	}
+	parentKeys, err := s.keyColumns(ref.Parent)
+	if err != nil {
+		return "", err
+	}
+	parentValues, err := parseKeyString(ref.Parent, ref.ParentKey, parentKeys)
+	if err != nil {
+		return "", err
+	}
+
+	// Every child column that carries a parent key becomes a WHERE equality.
+	where := make([]string, 0, len(keys))
+	args := make([]any, 0, len(keys))
+	for _, key := range keys {
+		childColumn, ok := columnForAttribute(entry.Mapping, key.TargetAttribute)
+		if !ok {
+			return "", &ConfigError{
+				Code:    "SAVE_PG_KEY_ATTRIBUTE_UNMAPPED",
+				Message: fmt.Sprintf("%s child key %s does not resolve to a column", ref.Target, key.TargetAttribute),
+			}
+		}
+		value, ok := parentValueForAttribute(parentKeys, parentValues, key.SourceAttribute, s, ref.Parent)
+		if !ok {
+			return "", &SaveError{
+				Code:    "SAVE_PG_KEY_MISMATCH",
+				Message: fmt.Sprintf("%s parent key %s does not resolve to a value in %q", ref.Parent, key.SourceAttribute, ref.ParentKey),
+			}
+		}
+		where = append(where, fmt.Sprintf("t.%s = $%d", childColumn.Column, len(args)+1))
+		args = append(args, value)
+	}
+
+	// A digest does not represent a parent that is absent: the save is refused
+	// before it can ask for one (#8362).
+	parentMapping, err := s.mappingFor(ref.Parent)
+	if err != nil {
+		return "", err
+	}
+	parentWhere := make([]string, 0, len(keys))
+	parentArgs := make([]any, 0, len(keys))
+	for _, key := range keys {
+		column, ok := columnForAttribute(parentMapping.Mapping, key.SourceAttribute)
+		if !ok {
+			return "", &ConfigError{
+				Code:    "SAVE_PG_KEY_ATTRIBUTE_UNMAPPED",
+				Message: fmt.Sprintf("%s parent key %s does not resolve to a column", ref.Parent, key.SourceAttribute),
+			}
+		}
+		value, ok := parentValueForAttribute(parentKeys, parentValues, key.SourceAttribute, s, ref.Parent)
+		if !ok {
+			return "", &SaveError{
+				Code:    "SAVE_PG_KEY_MISMATCH",
+				Message: fmt.Sprintf("%s parent key %s does not resolve to a value in %q", ref.Parent, key.SourceAttribute, ref.ParentKey),
+			}
+		}
+		parentWhere = append(parentWhere, fmt.Sprintf("p.%s = $%d", column.Column, len(parentArgs)+1))
+		parentArgs = append(parentArgs, value)
+	}
+	var parentPresent int
+	if err := pgTx.tx.QueryRowContext(ctx, fmt.Sprintf(
+		"SELECT 1 FROM %s p WHERE %s", parentMapping.Mapping.Table, strings.Join(parentWhere, " AND ")),
+		parentArgs...).Scan(&parentPresent); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", &SaveError{
+				Code:    "SAVE_PG_PARENT_MISSING",
+				Message: fmt.Sprintf("%s has no row for %q, so the detail set has no parent to belong to", ref.Parent, ref.ParentKey),
+			}
+		}
+		return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
+	}
+
+	// The canonical digest is one definition shared with the collection adapter
+	// (#8359): declared attributes only, explicit expressions (never SELECT * or
+	// the database's row text), and the declared identifier key for the order.
+	columns := make([]detaildigest.Column, 0, len(entry.Mapping.Columns))
+	selects := make([]string, 0, len(entry.Mapping.Columns))
+	for _, column := range entry.Mapping.Columns {
+		columns = append(columns, detaildigest.Column{
+			Attribute: string(column.Attribute),
+			Storage:   column.Storage,
+			Precision: column.Precision,
+			Scale:     column.Scale,
+		})
+		if column.Storage == persistence.StorageDecimal {
+			// The exact text of a decimal, so the provider cannot round it on
+			// the way into the digest.
+			selects = append(selects, "t."+column.Column+"::text")
+			continue
+		}
+		selects = append(selects, "t."+column.Column)
+	}
+	order := make([]string, 0, len(entry.Mapping.PrimaryKey))
+	for _, attribute := range entry.Mapping.PrimaryKey {
+		column, ok := columnForAttribute(entry.Mapping, attribute)
+		if !ok {
+			return "", &ConfigError{
+				Code:    "SAVE_PG_KEY_ATTRIBUTE_UNMAPPED",
+				Message: fmt.Sprintf("%s primary key attribute %s does not resolve to a column, so the rows have no declared order", ref.Target, attribute),
+			}
+		}
+		order = append(order, "t."+column.Column)
+	}
+	if len(order) == 0 {
+		return "", &ConfigError{
+			Code:    "SAVE_PG_KEY_EMPTY",
+			Message: fmt.Sprintf("%s declares no key, so the rows have no declared order", ref.Target),
+		}
+	}
+
+	query := fmt.Sprintf(`SELECT %s FROM %s t WHERE %s ORDER BY %s`,
+		strings.Join(selects, ", "), entry.Mapping.Table, strings.Join(where, " AND "), strings.Join(order, ", "))
+	sqlRows, err := pgTx.tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
+	}
+	defer sqlRows.Close()
+
+	var digestRows []detaildigest.Row
+	for sqlRows.Next() {
+		raw := make([]any, len(columns))
+		pointers := make([]any, len(columns))
+		for i := range raw {
+			pointers[i] = &raw[i]
+		}
+		if err := sqlRows.Scan(pointers...); err != nil {
+			return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
+		}
+		row := make(detaildigest.Row, len(columns))
+		for i, column := range columns {
+			canonical, err := detaildigest.CanonicalValue(column, raw[i])
+			if err != nil {
+				return "", &SaveError{Code: "SAVE_PG_DIGEST_VALUE", Message: err.Error(), Cause: err}
+			}
+			row[i] = canonical
+		}
+		digestRows = append(digestRows, row)
+	}
+	if err := sqlRows.Err(); err != nil {
+		return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
+	}
+	digest, err := detaildigest.Of(columns, digestRows)
+	if err != nil {
+		return "", &SaveError{Code: "SAVE_PG_DIGEST_VALUE", Message: err.Error(), Cause: err}
+	}
+	return digest, nil
+}
+
+// ReadDetailDigest reads the digest in its own read-only transaction. A caller
+// uses it to read the set before deciding to save; the value it returns is the
+// one the Saver compares inside the save transaction.
+func (s *PostgresStore) ReadDetailDigest(ctx context.Context, ref DetailSetRef) (string, error) {
+	tx, err := s.UnitOfWork().Begin(ctx)
+	if err != nil {
+		return "", err
+	}
+	digest, digestErr := s.DetailDigest(ctx, ref, tx)
+	if rollbackErr := tx.Rollback(ctx); rollbackErr != nil && digestErr == nil {
+		return "", rollbackErr
+	}
+	return digest, digestErr
+}
+
+// parentValueForAttribute finds the value of one parent key attribute in the
+// parsed parent key string.
+func parentValueForAttribute(columns []keyColumn, values map[string]string, attribute core.CanonicalID, s *PostgresStore, parent core.CanonicalID) (string, bool) {
+	for _, column := range columns {
+		mapped, ok := columnForAttribute(s.mappings[parent].Mapping, attribute)
+		if !ok || mapped.Attribute != column.mapped.Attribute {
+			continue
+		}
+		if value, present := values[column.label]; present {
+			return value, true
+		}
+	}
+	return "", false
 }
 
 func (s *PostgresStore) readSnapshot(keys []EntityKey, row func(string, []any) rowScanner) (StoreSnapshot, error) {
@@ -1094,6 +1382,87 @@ func (s *PostgresStore) expectedStateConflict(ctx context.Context, tx *sql.Tx, c
 	return conflict
 }
 
+// CandidateKeyConflict refuses a create whose fully-named candidate key already
+// appears on a different stored row.
+//
+// The reference executor refuses this. A route that skipped it would accept a
+// different set of business changes for the same accepted Application, which
+// the parity principle forbids
+// (plan/design/CROSS_ROUTE_FUNCTIONAL_PARITY_AND_TEST_DERIVATION.md §1).
+//
+// A semantic candidate key is not a physical unique constraint: `desired-schema`
+// derives constraints only from the persistence Mapping, so the declared
+// candidate key never reaches the database. The check therefore reads the table
+// itself. A candidate key that is not fully named says nothing about uniqueness
+// and is skipped.
+func (s *PostgresStore) CandidateKeyConflict(data core.CanonicalID, key string, values map[core.CanonicalID]*string, candidates [][]core.CanonicalID) error {
+	if len(candidates) == 0 || s.db == nil {
+		return nil
+	}
+	entry, err := s.mappingFor(data)
+	if err != nil {
+		return nil // a mapping that does not exist is reported by the save itself
+	}
+	table, err := quotePostgresTable(entry.Mapping.Table)
+	if err != nil {
+		return err
+	}
+	for _, candidate := range candidates {
+		if len(candidate) == 0 {
+			continue
+		}
+		conditions := make([]string, 0, len(candidate))
+		args := make([]any, 0, len(candidate))
+		complete := true
+		for _, attribute := range candidate {
+			value, named := values[attribute]
+			if !named || value == nil {
+				complete = false
+				break
+			}
+			column, found := columnForAttribute(entry.Mapping, attribute)
+			if !found {
+				complete = false
+				break
+			}
+			quoted, err := quotePostgresIdentifier(column.Column)
+			if err != nil {
+				return err
+			}
+			args = append(args, *value)
+			conditions = append(conditions, fmt.Sprintf("%s = $%d", quoted, len(args)))
+		}
+		if !complete {
+			continue
+		}
+		// The row being changed must not match itself. Every write this store
+		// applies names the row by its key, so the key condition identifies it.
+		exclude, excludeArgs, err := s.keyConditionFromKey(data, key, len(args)+1)
+		if err != nil {
+			return err
+		}
+		query := "select 1 from " + table + " where " + strings.Join(conditions, " and ") +
+			" and not (" + exclude + ") limit 1"
+		var probe int
+		err = s.db.QueryRow(query, append(args, excludeArgs...)...).Scan(&probe)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
+		}
+		return &SaveError{
+			Code: "SAVE_APPLY_FAILED",
+			Cause: &ReferenceFailure{
+				Code:    ReferenceCandidateKeyDuplicated,
+				Message: fmt.Sprintf("%s candidate key is already stored", data),
+			},
+			Message: fmt.Sprintf("%s candidate key is already stored", data),
+		}
+	}
+	return nil
+}
+
 func (s *PostgresStore) deleteChange(ctx context.Context, tx *sql.Tx, entry PostgresStoreMapping, change EntityChange) error {
 	table, err := quotePostgresTable(entry.Mapping.Table)
 	if err != nil {
@@ -1137,9 +1506,16 @@ func (s *PostgresStore) keyConditionFromKey(data core.CanonicalID, key string, f
 // A unique violation is the business refusal a caller can act on; every other
 // refusal (NOT NULL, check, foreign key, connection) is a technical failure of the
 // write and stays one.
+//
+// The unique violation is recognised by its SQLSTATE (23505), not by the wording
+// of the message. The server localises the message, so matching an English
+// phrase classified a Japanese-language server's duplicate-key refusal as a
+// technical failure: measured on PostgreSQL 17 with lc_messages=ja_JP.utf8,
+// a duplicate key returned SAVE_PG_WRITE_FAILED instead of RECORD_EXISTS. The
+// message text is still accepted as a fallback for drivers that surface no
+// SQLSTATE.
 func classifyPostgresWriteError(err error, change EntityChange) error {
-	message := strings.ToLower(err.Error())
-	if strings.Contains(message, "unique constraint") || strings.Contains(message, "duplicate key") {
+	if isPostgresUniqueViolation(err) {
 		return &SaveError{
 			Code:    "SAVE_APPLY_FAILED",
 			Cause:   &ReferenceFailure{Code: ReferenceRecordExists, Message: fmt.Sprintf("%s %s already exists", change.Data, change.Key)},
@@ -1147,4 +1523,21 @@ func classifyPostgresWriteError(err error, change EntityChange) error {
 		}
 	}
 	return &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: err.Error(), Cause: err}
+}
+
+// isPostgresUniqueViolation reports whether err is SQLSTATE 23505.
+//
+// A message fallback keeps the previous behaviour for errors that carry no
+// SQLSTATE, so a caller does not lose the classification when the driver wraps
+// the error without the code.
+func isPostgresUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return true
+	}
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "unique constraint") ||
+		strings.Contains(message, "duplicate key") ||
+		strings.Contains(message, "重複したキー値") ||
+		strings.Contains(message, "一意性制約")
 }

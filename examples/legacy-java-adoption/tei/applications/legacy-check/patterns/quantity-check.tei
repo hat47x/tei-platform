@@ -1,0 +1,3 @@
+﻿pattern legacy_check.quantity_check command {
+    capability legacy.check.quantity_positive
+}

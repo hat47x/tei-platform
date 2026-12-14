@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"tei/internal/core"
+	"tei/internal/decisiontable"
 	"tei/internal/semantic"
 	"tei/internal/sourceindex"
 	"tei/internal/syntax"
@@ -47,6 +48,44 @@ type DecisionTable struct {
 	// AnswerKind is the kind every answer cell is written as. It is empty when
 	// the mark states none, and the cells are then kept as written.
 	AnswerKind syntax.DecisionAnswerKind
+	// After names the decisions this one is applied after. The list is what the
+	// table states about order: a decision listed here cannot be decided before
+	// the decisions it names, and a chain that comes back to its start is
+	// reported as a cycle.
+	After []DecisionDependency
+	// Derivations state, per truth input, the rules that derive its value. A
+	// table with no derivation for an input leaves that input to the caller.
+	Derivations []DecisionDerivation
+}
+
+// DecisionDerivation is one truth input of a decision and the rules that derive
+// it, resolved against the declarations of the Workspace.
+type DecisionDerivation struct {
+	// Input is the input the derivation fills.
+	Input string
+	// Rules are the rules whose results are combined, in written order.
+	Rules []core.CanonicalID
+	// At is where the derivation is written.
+	At sourceindex.Range
+	// RuleRanges are where each rule reference is written, in the same order.
+	RuleRanges []sourceindex.Range
+}
+
+// DecisionDependency is one decision this decision is applied after.
+type DecisionDependency struct {
+	// Operator is the decision that must be decided first.
+	Operator core.CanonicalID
+	// At is where the dependency is written.
+	At sourceindex.Range
+	// Takes is the input of this decision the earlier answer feeds, when the
+	// mark states one. It is empty when the mark states the order alone.
+	//
+	// The table states the feed so the answer a decision reads is written
+	// beside the order that produces it, instead of on a caller's command line
+	// (plan/design/BRMS_DECISION_ANALYSIS_INTEGRATION_2026-11.md §67.2 候補B).
+	Takes string
+	// TakesAt is where the input is written, for a refusal at its words.
+	TakesAt sourceindex.Range
 }
 
 // DecisionDomain is one bound a decision states on the records it answers for.
@@ -122,10 +161,21 @@ func resolveDecisionTables(r *Result) error {
 		return nil
 	}
 	operators := map[core.CanonicalID]semantic.Operator{}
+	declaredRules := map[core.CanonicalID]bool{}
 	for _, namespace := range r.World.Semantics {
 		for _, operator := range namespace.Operators {
 			operators[operator.ID] = operator
 		}
+		for _, rule := range namespace.Validations {
+			declaredRules[rule.ID] = true
+		}
+	}
+	// The decisions this Load will hold, so an fter is checked against the
+	// whole Workspace and not only the tables read so far: a dependency that
+	// points forward in the document order still names a decision that exists.
+	declaredDecisions := map[core.CanonicalID]bool{}
+	for _, pending := range r.pendingDecisionTables {
+		declaredDecisions[pending.table.Operator] = true
 	}
 	for _, pending := range r.pendingDecisionTables {
 		table := pending.table
@@ -148,6 +198,14 @@ func resolveDecisionTables(r *Result) error {
 			OperatorRange: sourceRange(table.OperatorSpan),
 			HitPolicy:     table.HitPolicy,
 			AnswerKind:    table.AnswerKind,
+		}
+		for _, after := range table.After {
+			resolved.After = append(resolved.After, DecisionDependency{
+				Operator: after.Operator,
+				At:       sourceRange(after.Span),
+				Takes:    after.Takes,
+				TakesAt:  sourceRange(after.TakesSpan),
+			})
 		}
 		byName := map[string]semantic.OperatorInputDeclaration{}
 		for _, input := range operator.Inputs {
@@ -243,6 +301,88 @@ func resolveDecisionTables(r *Result) error {
 				Written: domain.Written,
 				At:      sourceRange(domain.Span),
 			})
+		}
+		if rejected {
+			continue
+		}
+
+		// A derivation in the mark belongs to one of the table's own columns,
+		// that column must read a truth, and every rule it names must be a rule
+		// the Workspace declares. The derivation states where a fact comes from;
+		// this resolution refuses a statement that names something absent
+		// instead of leaving the input silently unfillable.
+		for _, derivation := range table.Derivations {
+			column, known := decisionInputByName(resolved.Inputs, derivation.Input)
+			if !known {
+				if err := reject(derivation.Span, fmt.Sprintf("the decision derives input %q, but it has no column for it; a derivation names one of the table's inputs", derivation.Input)); err != nil {
+					return err
+				}
+				continue
+			}
+			if column.Input.Type != semantic.OperatorInputTruth {
+				if err := reject(derivation.Span, fmt.Sprintf("the decision derives input %q, but it reads that input as %s; a derivation fills a truth input", derivation.Input, column.Input.Type)); err != nil {
+					return err
+				}
+				continue
+			}
+			resolvedDerivation := DecisionDerivation{
+				Input: derivation.Input,
+				At:    sourceRange(derivation.Span),
+			}
+			missing := false
+			for index, rule := range derivation.Rules {
+				if !declaredRules[rule] {
+					span := derivation.Span
+					if index < len(derivation.RuleSpans) {
+						span = derivation.RuleSpans[index]
+					}
+					if err := reject(span, fmt.Sprintf("the derivation of input %q names rule %s, but no source declares that rule", derivation.Input, rule)); err != nil {
+						return err
+					}
+					missing = true
+					continue
+				}
+				resolvedDerivation.Rules = append(resolvedDerivation.Rules, rule)
+				if index < len(derivation.RuleSpans) {
+					resolvedDerivation.RuleRanges = append(resolvedDerivation.RuleRanges, sourceRange(derivation.RuleSpans[index]))
+				}
+			}
+			if missing {
+				continue
+			}
+			resolved.Derivations = append(resolved.Derivations, resolvedDerivation)
+		}
+		if rejected {
+			continue
+		}
+		// `after` must name a decision the Workspace states, or the cycle check
+		// would pass over a dependency that points nowhere. A decision that names
+		// itself is refused too: one table applied after itself never finishes.
+		for _, after := range resolved.After {
+			if after.Operator == resolved.Operator {
+				if err := reject(dependencyAnchor(after.At), fmt.Sprintf("decision %s is applied after itself; a decision cannot wait for its own answer", resolved.Operator)); err != nil {
+					return err
+				}
+				continue
+			}
+			if !declaredDecisions[after.Operator] {
+				if err := reject(dependencyAnchor(after.At), fmt.Sprintf("the decision is applied after %s, but the Workspace states no decision for that operator", after.Operator)); err != nil {
+					return err
+				}
+			}
+			// An input the mark says the earlier answer feeds must be one this
+			// decision reads. A feed into an input the table has no column for
+			// would name nothing: the decision would never see the answer, and
+			// the reader who wrote `takes` would believe it did.
+			if after.Takes != "" {
+				if _, reads := byName[after.Takes]; !reads {
+					if err := reject(dependencyAnchor(after.TakesAt), fmt.Sprintf(
+						"decision %s is applied after %s taking %s, but it reads no input named %s; the answer would reach nothing",
+						resolved.Operator, after.Operator, after.Takes, after.Takes)); err != nil {
+						return err
+					}
+				}
+			}
 		}
 		if rejected {
 			continue
@@ -386,4 +526,59 @@ func checkDecisionAnswer(written string, kind syntax.DecisionAnswerKind) error {
 		return fmt.Errorf("the answer kind %q is not one this reader checks", kind)
 	}
 	return nil
+}
+
+// dependencyAnchor turns where a dependency is written back into the anchor a
+// source diagnostic points at, so the finding lands on the words the author
+// wrote rather than on the table.
+func dependencyAnchor(at sourceindex.Range) syntax.Anchor {
+	return syntax.Anchor{
+		Start: syntax.Position{Offset: at.Start.Offset, Line: at.Start.Line, Column: at.Start.Column},
+		End:   syntax.Position{Offset: at.End.Offset, Line: at.End.Line, Column: at.End.Column},
+	}
+}
+
+// AsDecisionTable returns the table as the shared decisiontable package holds
+// it, so a reader that applies a decision to rows gets the same conditions the
+// Workspace resolved.
+//
+// The Workspace carries source positions and the `after` order beside the
+// meaning; the shared type carries the meaning alone. The conversion drops the
+// positions deliberately: a reader that decides a row does not need to point at
+// the cell that stated the condition, and keeping a source range in the type a
+// consumer uses would make every consumer carry the syntax package.
+func (t DecisionTable) AsDecisionTable() decisiontable.DecisionTable {
+	out := decisiontable.DecisionTable{
+		Operator:   t.Operator,
+		HitPolicy:  decisiontable.DecisionHitPolicy(t.HitPolicy),
+		AnswerKind: decisiontable.DecisionAnswerKind(t.AnswerKind),
+	}
+	for _, input := range t.Inputs {
+		out.Inputs = append(out.Inputs, decisiontable.DecisionInput{
+			Name:  input.Name,
+			Input: input.Input,
+		})
+	}
+	for _, row := range t.Rows {
+		converted := decisiontable.DecisionTableRow{Answer: row.Answer}
+		for _, condition := range row.Conditions {
+			converted.Conditions = append(converted.Conditions, decisiontable.DecisionCellValue{
+				Written:    condition.Written,
+				Kind:       decisiontable.DecisionCellKind(condition.Kind),
+				RangeValue: decisiontable.DecisionRange(condition.RangeValue),
+				ExactValue: condition.ExactValue,
+			})
+		}
+		out.Rows = append(out.Rows, converted)
+	}
+	// The order and the feed are meaning, not position: a reader that decides a
+	// row follows them, so they travel with the conditions. The source ranges
+	// stay here.
+	for _, after := range t.After {
+		out.After = append(out.After, decisiontable.DecisionFeed{
+			Operator: after.Operator,
+			Takes:    after.Takes,
+		})
+	}
+	return out
 }

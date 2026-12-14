@@ -95,6 +95,18 @@ func xlsxSheet(document Document) (string, []int, []int) {
 	if document.Source.SemanticFingerprint != "" {
 		add(0, "semantics", document.Source.SemanticFingerprint)
 	}
+	// The template asset the report was rendered from. Its fingerprint, not its
+	// name, is what identifies the layout: the same name can point at different
+	// bytes after the asset is edited.
+	if template := document.Source.Template; template != nil {
+		add(0, "template", template.Name)
+		if template.Path != "" {
+			add(0, "template path", template.Path)
+		}
+		if template.Fingerprint != "" {
+			add(0, "template fingerprint", template.Fingerprint)
+		}
+	}
 	add(0)
 
 	// breaks and headerRows record where the detail grid begins and where the
@@ -217,6 +229,9 @@ const xlsxWorkbookRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?
 <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
 <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
 </Relationships>`
+
+// xlsxSheetFont is the face declared by xlsxStyles for workbook cells.
+const xlsxSheetFont = "Calibri"
 
 const xlsxStyles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">

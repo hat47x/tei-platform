@@ -8,9 +8,12 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	"tei/internal/application"
 	"tei/internal/core"
+	"tei/internal/database"
 	"tei/internal/database/persistence"
 	"tei/internal/ir"
+	"tei/internal/realization"
 	"tei/internal/semantic"
 	"tei/internal/semantic/capabilityinvoke"
 	"tei/internal/standardadapter"
@@ -170,7 +173,26 @@ func TestTheAdapterWritesAgainstRealPostgres(t *testing.T) {
 // vocabulary the adapter answers. It is written by hand so the expectation is
 // stated rather than inherited from a fixture.
 func pgTestWorld() ir.World {
+	// The Application, its required Contract, and the binding are what the
+	// operation-contract derivation needs: the update's writable scope comes
+	// from the Contract's `write` declaration (score, which is what this test
+	// changes), and the surface binds a capability only when it names the Data
+	// in an input. Without these the scope derives false and every update is
+	// refused - the state the reference workspace's courses/enrollments are in.
 	return ir.World{
+		Applications: []application.Application{{
+			ID:           "school",
+			SemanticUses: []core.CanonicalID{"school"},
+			Databases: []application.DatabaseRequirement{{
+				Alias:          "school",
+				TargetDatabase: "school_core",
+				Access:         "read-write",
+				RequiredContracts: []database.ContractRequirement{{
+					ContractID:      "school_core.student",
+					CompatibleMajor: 1,
+				}},
+			}},
+		}},
 		Semantics: []semantic.Namespace{{
 			ID: "school",
 			Data: []semantic.Data{{
@@ -185,6 +207,7 @@ func pgTestWorld() ir.World {
 				{
 					ID:     "school.student.register",
 					Effect: &semantic.DataEffect{Kind: semantic.DataEffectCreate, Data: "school.student"},
+					Inputs: []semantic.Parameter{{Name: "student", Type: "school.student"}},
 					Outcomes: []semantic.Outcome{
 						{Name: standardadapter.OutcomeCreated, Payload: "school.student"},
 						{Name: standardadapter.OutcomeDuplicate, Payload: "school.student"},
@@ -193,12 +216,22 @@ func pgTestWorld() ir.World {
 				{
 					ID:     "school.student.save",
 					Effect: &semantic.DataEffect{Kind: semantic.DataEffectUpdate, Data: "school.student"},
+					Inputs: []semantic.Parameter{{Name: "student", Type: "school.student"}},
 					Outcomes: []semantic.Outcome{
 						{Name: standardadapter.OutcomeUpdated, Payload: "school.student"},
 						{Name: standardadapter.OutcomeConflict, Payload: "school.student"},
 					},
 				},
 			},
+		}},
+		Databases: []database.Database{{
+			ID: "school_core",
+			Contracts: []database.Contract{{
+				ID:      "school_core.student",
+				Version: database.ContractVersion{Major: 1},
+				Reads:   []core.CanonicalID{"school.student"},
+				Writes:  []core.CanonicalID{"school.student.score"},
+			}},
 		}},
 		Persistence: []persistence.Mapping{{
 			ID:           "school_core.student",
@@ -211,6 +244,10 @@ func pgTestWorld() ir.World {
 				{Attribute: "school.student.score", Column: "score", Storage: persistence.StorageInt64, Nullability: persistence.Optional},
 			},
 			PrimaryKey: []core.CanonicalID{"school.student.student_id"},
+		}},
+		Bindings: []realization.CustomGoBinding{{
+			Application: "school",
+			Capability:  "school.student.save",
 		}},
 	}
 }

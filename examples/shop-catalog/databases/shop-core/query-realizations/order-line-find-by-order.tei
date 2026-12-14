@@ -1,0 +1,13 @@
+contract-query-sql-realization {
+    database shop_core
+    contract shop_core.order_line
+    query find_by_order
+    sql postgres file "order-line-find-by-order.sql"
+    input order_id -> order_id
+    result {
+        column order_line_id -> shop.order_line.order_line_id
+        column product_code -> shop.order_line.product_code
+        column quantity -> shop.order_line.quantity
+        column unit_price -> shop.order_line.unit_price
+    }
+}

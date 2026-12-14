@@ -366,7 +366,7 @@ func TestTEIMDDataTableRuleGoLoweringAndSourceRevision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := generate(wrongType); err == nil || !strings.Contains(err.Error(), "requires resolved std.decimal") {
+	if _, _, err := generate(wrongType); err == nil || !strings.Contains(err.Error(), "requires a resolved numeric type") {
 		t.Fatalf("wrong type in the authored table produced Go: %v", err)
 	}
 }

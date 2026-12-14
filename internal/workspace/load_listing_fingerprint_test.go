@@ -95,7 +95,20 @@ func referenceLoadFingerprint(t *testing.T, r Result) string {
 // Previous digest c42500df95b9... is historical; the new one was measured by
 // this test with only those declarations added and the reference golden
 // regenerated.
-const referenceLoadFingerprintOnOriginMain = "860df295a83d2f5d5d565312f3d9562f5a633198d0dbe4e339c022308f5a70e8"
+// Recompute for the Relation Storage support-column index: the reference
+// Workspace now declares `index order_lines_order_idx on sales.order.order_id`,
+// so the detail table every header-detail read filters by has an index.
+// Previous digest 860df295a83d2f5d5d565312f3d9562f5a633198d0dbe4e339c022308f5a70e8
+// is historical; the new one was measured by this test with only that
+// declaration added and the reference golden regenerated.
+//
+// Recompute for NOW.md road 5 again: the reference Workspace now declares the
+// shipped max-length operator (`sales.code_at_most_length` →
+// `tei.text.at-most-length`) with the example table that states its meaning,
+// so `tei validate` checks it against the reference data. The new digest was
+// measured by this test with only that declaration and example added and the
+// reference golden regenerated; the previous one is historical.
+const referenceLoadFingerprintOnOriginMain = "dc6010c06f0a68eae4a1e771aee94465d0282fed060d89277369006e84519ebb"
 
 func TestLoadReferenceWorkspaceFingerprintIsStable(t *testing.T) {
 	root := copyReferenceWorkspace(t)

@@ -14,6 +14,7 @@ package etlbatchslice
 
 import (
 	"fmt"
+	"strings"
 
 	"tei/internal/ir"
 	"tei/internal/runlog"
@@ -240,11 +241,103 @@ func RunKey(planID, inputRevision string) string {
 }
 
 // StartDecision is the start/resume decision for a run that has no journal yet.
-// W7 (resume and recovery) is out of scope for this slice, so the decision is
-// always the start decision; it is still taken through runlog.Decide so the
-// attempt and fence values come from the one rule that defines them.
+// It is still taken through runlog.Decide so the attempt and fence values come
+// from the one rule that defines them.
 func StartDecision() runlog.Decision {
 	return runlog.Decide("", runlog.Record{}, false)
+}
+
+// startOrResumeDecision decides whether this attempt may start, resume, or must
+// be refused (#4411 W7, design §9.2).
+//
+// Without -resume-journal there is no history to consult and the answer is the
+// unconditional start decision, exactly as runs have always decided. With it,
+// the journal's last record for this run's key is read through
+// DecideResumeFromJournal: the recorded versions are compared with the ones
+// this attempt would read, and a mismatch is a refusal naming the failed
+// condition — never a silent restart.
+//
+// The compared versions are the ones both sides know at the same moment: the
+// plan half is the meaning revision of the declarations, and the source half is
+// the digest of the input bytes — the same value the read records as its source
+// revision and the journal carries. Comparing the input revision (the compound
+// hash over bytes, meaning, rates and rules) against a recorded source revision
+// would compare two different quantities and refuse every resume.
+//
+// The request does not claim an attempt or fence: a fresh process cannot prove
+// the recorded attempt's fencing (design §9.2; shared-host fencing is #4194
+// W8), so a resume of a recorded attempt is refused naming attempt-fence until
+// that proof exists. The refusal is the honest answer, not a wiring gap.
+func startOrResumeDecision(request Request, meaningRevision, inputDigest, inputRevision string) (runlog.Decision, resumeNoteValue, error) {
+	if strings.TrimSpace(request.ResumeJournal) == "" || !request.Resume {
+		return StartDecision(), resumeNoteValue{}, nil
+	}
+	req := ResumeRequest{
+		// The batch slice is a deterministic transformation with no external
+		// effect: a repeat over the same versions produces the same output
+		// digest (design §9.1's first class). A batch that sends mail is a
+		// different batch with a different class, and this decision would not
+		// be the right one for it.
+		Class:   ClassPureConversion,
+		Version: Version{Plan: meaningRevision, Source: inputDigest},
+	}
+	// Read the journal once so the resume decision can take the lookup path
+	// when the checkpoint's record carries unresolved steps (#4411 W7's
+	// receipt lookup). The two entries must keep answering the same question:
+	// DecideResumeFromJournal is the plain path and DecideResumeWithLookup is
+	// the one that consults the caller's observations, both over this same
+	// record.
+	last, found, err := runlog.File{Path: request.ResumeJournal}.Last(RunKey(PlanID, inputRevision))
+	if err != nil {
+		return runlog.Decision{}, resumeNoteValue{}, err
+	}
+	runKey := RunKey(PlanID, inputRevision)
+	req.RunKey = runKey
+	req.Found = found
+	req.RecordedRunKey = last.RunKey
+	req.RecordedStatus = last.Status
+	req.RecordedAttempt = last.Attempt
+	req.RecordedFenceEpoch = last.FenceEpoch
+	req.RecordedUnresolved = last.Unresolved
+	req.RecordedVersion = JournalVersion(last)
+
+	var decision ResumeDecision
+	if len(req.RecordedUnresolved) > 0 {
+		decision = DecideResumeWithLookup(req, request.EffectLookup)
+	} else {
+		decision = DecideResume(req)
+	}
+	if decision.Action == runlog.Refuse {
+		return runlog.Decision{}, resumeNoteValue{}, fmt.Errorf("resume refused: %s (failed: %v)",
+			decision.Reason, decision.FailedConditions)
+	}
+	// Run consumes the attempt identity from the record and the decision's
+	// own claim (effect state and lookup requirement) from the note, so the
+	// published run says both "which attempt" and "how safe is a resume".
+	return runlog.Decision{
+			Action:     decision.Action,
+			Attempt:    decision.Attempt,
+			FenceEpoch: decision.FenceEpoch,
+			Reason:     decision.Reason,
+		}, resumeNoteValue{
+			EffectState:    decision.EffectState,
+			LookupRequired: decision.LookupRequired,
+			Unchecked:      notComparedEntries(decision.NotCompared),
+		}, nil
+}
+
+// notComparedEntries renders the decision's not-compared conditions as the
+// record's unchecked entries, so "the decision could not compare this" survives
+// into the published run instead of only in memory.
+func notComparedEntries(conditions []string) []string {
+	if len(conditions) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(conditions))
+	for _, condition := range conditions {
+		out = append(out, "resume-not-compared:"+condition)
+	}
+	return out
 }
 
 // DigestOf is the one digest function the slice uses for file bytes. Keeping it

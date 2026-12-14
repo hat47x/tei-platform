@@ -136,6 +136,8 @@ go run ./cmd/tei validate -workspace reference/period/workspace
 go test ./tools/reference-period-state -count=1
 ```
 
+**注（2026-12-13 実測）**: 上の3つのうち `go run ./cmd/tei validate -workspace reference/period/workspace` と `go test ./tools/reference-period-state -count=1` は**計画時の名前**で、`git log --all -- <path>` が0件——リポジトリの履歴に存在しない。現在の実装で同じ検証をする入口は `go test ./internal/validation -run 'Period' -count=1`と `tei periods -period-state-file`（実装状況の「期間の状態（意味の宣言）」の行）。設計文書としての記録は残し、実行できる入口をここに併記する。
+
 ## 8. 作業分解
 
 | # | 作業 | 変更する場所 | 完了条件 | 規模 |
@@ -325,3 +327,9 @@ P3（成果物への反映）のうち、**機能定義書への期間の行**�
 - ガードが拒否した場合、**driver を呼ばず**、既存の拒否の形（`stageResult{Stage: "period", Status: unresolved}`）で返す。ツールに別のエラー経路を増やさないため。
 - ガードの出所のエラーは、既存の `Err` として返す。
 - 拒否の発生源はまだ CLI から指定できない（状態ファイルの受け口は `tei periods` 側にある）。運用の記録をこのツールへ渡す配線は後続。
+> **後続 main による状態更新(2026-12-07)**: 本文が名指す次の Go ソースパスは、本文を書いた後に削除または改名され、現在の main には存在しない。本文の主張は書いた時点の事実として残す。読者がこれらのファイルを開こうとしても見つからない。
+>
+
+> - `internal/syntax/period.go`
+
+<!-- STALE-CITATION-NOTE-2026-12-07 -->

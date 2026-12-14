@@ -22,7 +22,7 @@ func TestServeReadFromDBRefusesAHostSuppliedDatabase(t *testing.T) {
 	}
 	defer func() { _ = hostDB.Close() }()
 
-	err = runCombinedWebTargetWithHost(t.Context(), nil, nil,
+	err = runCombinedWebTargetWithHost(t.Context(),
 		webHostWiring{readDatabase: hostDB},
 		[]string{
 			"-workspace", referenceWorkspacePath(t), "-application", "order_entry",
@@ -30,7 +30,6 @@ func TestServeReadFromDBRefusesAHostSuppliedDatabase(t *testing.T) {
 			"-target-revision", testTargetRevision, "-listen", "127.0.0.1:0",
 			"-legacy-users", legacyFixturePath(t, "users.json"),
 			"-legacy-authorization", legacyFixturePath(t, "authorization.json"),
-			"-diagnostic-unaccepted-source",
 			"-serve-read-from-db",
 		})
 	if err == nil {
@@ -46,14 +45,13 @@ func TestServeReadFromDBRefusesAHostSuppliedDatabase(t *testing.T) {
 // refuse and name the variable rather than fall back to the fixture rows.
 func TestServeReadFromDBRequiresTheEnvironmentDSN(t *testing.T) {
 	t.Setenv(readDSNEnv, "")
-	err := runCombinedWebTargetWithHost(t.Context(), nil, nil, webHostWiring{},
+	err := runCombinedWebTargetWithHost(t.Context(), webHostWiring{},
 		[]string{
 			"-workspace", referenceWorkspacePath(t), "-application", "order_entry",
 			"-baseline-id", "B", "-baseline-revision", testBaselineRevision,
 			"-target-revision", testTargetRevision, "-listen", "127.0.0.1:0",
 			"-legacy-users", legacyFixturePath(t, "users.json"),
 			"-legacy-authorization", legacyFixturePath(t, "authorization.json"),
-			"-diagnostic-unaccepted-source",
 			"-serve-read-from-db",
 		})
 	if err == nil {
@@ -71,14 +69,13 @@ func TestServeReadFromDBRequiresTheEnvironmentDSN(t *testing.T) {
 func TestServeReadFromDBUnusableDoesNotLeakTheDSN(t *testing.T) {
 	const secret = "postgres://user:must-not-appear@host.invalid:notaport/none"
 	t.Setenv(readDSNEnv, secret)
-	err := runCombinedWebTargetWithHost(t.Context(), nil, nil, webHostWiring{},
+	err := runCombinedWebTargetWithHost(t.Context(), webHostWiring{},
 		[]string{
 			"-workspace", referenceWorkspacePath(t), "-application", "order_entry",
 			"-baseline-id", "B", "-baseline-revision", testBaselineRevision,
 			"-target-revision", testTargetRevision, "-listen", "127.0.0.1:0",
 			"-legacy-users", legacyFixturePath(t, "users.json"),
 			"-legacy-authorization", legacyFixturePath(t, "authorization.json"),
-			"-diagnostic-unaccepted-source",
 			"-serve-read-from-db",
 		})
 	if err == nil {

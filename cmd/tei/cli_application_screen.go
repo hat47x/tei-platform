@@ -14,7 +14,7 @@ import (
 // which operations are placed on which screen, and how the screens connect.
 // It is a consumer of the operation contracts, so a screen carries nothing the
 // contracts do not state.
-func runApplicationScreenCommand(workspacePath, applicationID, format, outPath string) error {
+func runApplicationScreenCommand(workspacePath, applicationID, format, outPath, commandBase string) error {
 	if workspacePath == "" {
 		return fmt.Errorf("application-screen requires -workspace")
 	}
@@ -22,9 +22,9 @@ func runApplicationScreenCommand(workspacePath, applicationID, format, outPath s
 		return fmt.Errorf("application-screen requires -application")
 	}
 	switch format {
-	case "", "json", "text":
+	case "", "json", "text", "html":
 	default:
-		return fmt.Errorf("application-screen -format supports json or text, not %q", format)
+		return fmt.Errorf("application-screen -format supports json, text or html, not %q", format)
 	}
 	// CLI arguments are untrusted. MustCanonicalID would panic for a typo and
 	// turn an input rejection into a process crash. Refuse it before I/O.
@@ -42,6 +42,15 @@ func runApplicationScreenCommand(workspacePath, applicationID, format, outPath s
 	}
 	if format == "text" {
 		return writeApplicationScreenText(screen)
+	}
+	if format == "html" {
+		// The base is the deployment's promise of an address, not a claim that
+		// the endpoint exists: the document keeps the authority limit either way.
+		markup := operations.WithCommandBase(operations.BuildScreenMarkup(screen), commandBase)
+		if outPath == "" {
+			return writeApplicationScreenHTML(markup)
+		}
+		return writeApplicationScreenHTMLFile(markup, outPath)
 	}
 	if outPath == "" {
 		writeJSON(screen)

@@ -1,0 +1,4 @@
+relation-storage shop_core.order_line {
+    relation shop.order.lines
+    component shop.order.order_id -> order_id storage int64 required
+}

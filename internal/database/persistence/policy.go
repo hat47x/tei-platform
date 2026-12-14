@@ -32,22 +32,29 @@ type PhysicalRealizationPolicy interface {
 	VarcharType(maxLength int) (string, error)
 }
 
-// TableNameDefaultingPolicy is an optional part of PhysicalRealizationPolicy for
-// a provider that gives an unqualified table name a default schema.
+// NamespaceResolutionPolicy is an optional part of PhysicalRealizationPolicy for
+// a provider that stores a database's tables in one namespace and reports it
+// under its own name.
 //
-// Every provider's catalog reports fully qualified tables: PostgreSQL reports
-// `public.orders` because the table lives in a schema, and SQLite reports
-// `main.orders` because every table lives in one of its attached schemas. A
-// mapping may still write the table name unqualified, and the reference
-// Workspace does exactly that for the declarative CRUD path. Without this hook
-// the Desired snapshot said `order_lines` and the observed snapshot said
-// `main.order_lines`, so a schema that had just been created from the mapping
-// compared as both dropped and re-created on every run.
+// A persistence mapping names the table's namespace the way the provider that
+// owns the database writes it. The reference Workspace writes `public.orders`
+// because its database is PostgreSQL. SQLite has one namespace, `main`, and its
+// catalog always reports `main.orders`; there `public` is a label for the
+// default namespace, not a SQLite schema.
 //
-// A provider without this method keeps the name verbatim, which is what
-// PostgreSQL and Oracle already do: their mappings are schema-qualified.
-type TableNameDefaultingPolicy interface {
-	// DefaultTableName returns the table name as a Desired schema should spell
-	// it. It receives the name the mapping declared.
-	DefaultTableName(string) string
+// A provider that implements this hook resolves the namespace itself, so the
+// translation is provider-owned rather than a rule the persistence layer applies
+// to names it does not understand. A provider that does not implement it keeps
+// every declared namespace verbatim, which is what PostgreSQL and Oracle do:
+// their mappings are schema-qualified and their catalogs report the same schema.
+type NamespaceResolutionPolicy interface {
+	// ResolveNamespace returns the namespace this provider stores one
+	// database's tables in. It receives the distinct namespaces the database's
+	// mappings declared, in the order they were first seen. An empty slice
+	// means no mapping named a namespace at all.
+	//
+	// It returns an error when the declared namespaces ask for more namespaces
+	// than the provider holds, because collapsing them would put tables in one
+	// namespace that the mapping deliberately separated.
+	ResolveNamespace(declared []string) (string, error)
 }

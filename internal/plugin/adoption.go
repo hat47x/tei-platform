@@ -217,12 +217,14 @@ func CheckPackageAdoption(verification PackageVerification, catalog Catalog, env
 
 	// 2. Resolution with the package added to the catalog. The resolver is used
 	// once, on the augmented catalog; its own codes are reported beside the
-	// adoption codes.
+	// adoption codes. The scoped path honors the capability requirements the
+	// plugins THIS environment selects declare, so a package that asks for a
+	// capability is judged on the same rule the resolver and the lock use.
 	augmented := Catalog{
 		Plugins: append(append([]Definition(nil), catalog.Plugins...), definition),
 		Bundles: append([]Bundle(nil), catalog.Bundles...),
 	}
-	resolved, resolveErr := augmented.ResolveEnvironment(env)
+	resolved, resolveErr := augmented.ResolveEnvironmentWithCapabilities(env, augmented.definitionsSelectedBy(env))
 	if resolveErr != nil {
 		for _, diagnostic := range ResolveDiagnostics(resolveErr) {
 			out.Blockers = append(out.Blockers, AdoptionBlocker{

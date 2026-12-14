@@ -74,7 +74,60 @@ const (
 	resultCodePluginPlanFailed    = "PLUGIN_RUNTIME_PLAN_FAILED"
 	resultCodeUnknownEnvironment  = "UNKNOWN_ENVIRONMENT"
 	resultCodeInvalidPluginLock   = "INVALID_PLUGIN_LOCK"
-	resultCodeKnowledgeFailed     = "KNOWLEDGE_BUILD_FAILED"
+	// resultCodeInvalidPlanDigest means the recorded plan does not carry the
+	// digest of its own content: it is not a plan as the planner produced it,
+	// so rechecking its facts would be checking something else.
+	resultCodeInvalidPlanDigest = "INVALID_PLAN_DIGEST"
+	resultCodeKnowledgeFailed   = "KNOWLEDGE_BUILD_FAILED"
+	// resultCodeTargetBuildFailed is for a generation whose build did not
+	// finish. It is not resultCodeWorkspaceLoadFailed: the workspace was
+	// read, and the failure is in the build of what was lowered.
+	resultCodeTargetBuildFailed = "TARGET_BUILD_FAILED"
+	// resultCodeTargetClosureUnverified is for a build whose dependency closure
+	// could not be recorded. The caller asked for a verified closure and the
+	// build report carries none; a generated reader's module graph is
+	// verified against go.sum rather than refused.
+	resultCodeTargetClosureUnverified = "TARGET_CLOSURE_UNVERIFIED"
+	// resultCodeTargetConformanceFailed is for a conformance run whose checks
+	// did not all pass. The report names each check that did not.
+	resultCodeTargetConformanceFailed = "TARGET_CONFORMANCE_FAILED"
+	// resultCodeTargetExamplesFailed is for a generation that was lowered and
+	// built but whose executable did not answer the Workspace's own example
+	// tables. Nothing was published.
+	resultCodeTargetExamplesFailed = "TARGET_EXAMPLES_FAILED"
+	// resultCodeTargetPublishFailed is for a generation that was lowered but
+	// could not be written, for instance because the published files were
+	// changed after they were written.
+	resultCodeTargetPublishFailed = "TARGET_PUBLISH_FAILED"
+	// resultCodeTargetVerificationFailed is for a generation that was lowered
+	// and built but whose executable did not answer the caller's cases as the
+	// caller expected. Nothing was published: an unconfirmed executable is not
+	// placed into the output directory.
+	resultCodeTargetVerificationFailed = "TARGET_VERIFICATION_FAILED"
+	// resultCodeTargetPlacementRefused is for a placement that would write a
+	// member path the Host directory already holds outside a generation. The
+	// caller decides what to do with its own file; nothing was written.
+	resultCodeTargetPlacementRefused = "TARGET_PLACEMENT_REFUSED"
+	// resultCodeMigrationScopeRefused is for a plan this command will not
+	// apply: the database it names is not the one the caller confirmed, its
+	// provider is not PostgreSQL, or it drops something without the caller
+	// saying so. Nothing was run.
+	resultCodeMigrationScopeRefused = "MIGRATION_SCOPE_REFUSED"
+	// resultCodeMigrationPreconditionFailed is for a plan whose precondition
+	// no longer holds: the schema observed at the apply boundary no longer
+	// renders the planned statements. Nothing was run.
+	resultCodeMigrationPreconditionFailed = "MIGRATION_PRECONDITION_FAILED"
+	// resultCodeMigrationApplyFailed is for a plan whose statements started
+	// to run and did not finish. Part of the plan may have been applied.
+	resultCodeMigrationApplyFailed = "MIGRATION_APPLY_FAILED"
+	// The decision command's own codes (order 6 of #6961). A semantic miss is
+	// separate from a bad argument: a caller that asked about an operator the
+	// Workspace does not state fixes the operator name, and one that asked
+	// about two tables of the same operator fixes the Workspace.
+	resultCodeDecisionNotFound  = "DECISION_NOT_FOUND"
+	resultCodeDecisionAmbiguous = "DECISION_AMBIGUOUS"
+	resultCodeDecideFailed      = "DECIDE_FAILED"
+	resultCodeDecisionsFailed   = "DECISIONS_FAILED"
 )
 
 const (
@@ -104,6 +157,15 @@ const (
 	resultModeAdoptionProgress  = "progress"
 	resultModeAdoptionActions   = "next-actions"
 	resultModeAdoptionOverview  = "overview"
+	// resultModeAdoptionEvidence names the report that attaches the external
+	// structural candidates an analyzer produced. It is separate from the
+	// coverage aspects because the evidence lives outside the database and
+	// changes no coverage state.
+	resultModeAdoptionEvidence = "external-evidence"
+	// resultModeAdoptionModel names the report that states the candidate model
+	// the projection derives for each observed table, from the same snapshot
+	// the plan reads.
+	resultModeAdoptionModel = "model-candidate"
 )
 
 // isResultEnvelopeCommand reports whether the command wraps its output in the
@@ -115,24 +177,69 @@ const (
 // separate contract decision recorded on #2354.
 func isResultEnvelopeCommand(command string) bool {
 	switch command {
-	case "workspace-files", "source-index", "requirements", "okf-bundle",
+	case "workspace-files", "source-index", "requirements", "okf-bundle", "operations-manual",
 		"plugin-lock", "plugin-resolve", "plugin-runtime-plan", "plugin-inventory",
-		"plugin-plan", "plugin-package-verify", "plugin-package-adoption", "plugin-package-switch",
+		"plugin-plan", "plugin-plan-recheck", "plugin-package-sign", "plugin-trust-directory", "plugin-revocation-list", "plugin-package-verify", "plugin-package-adoption", "plugin-package-switch",
 		"plugin-catalog-search", "plugin-package-conformance", "plugin-dependency-closure",
-		"plugin-package-materialize", "plugin-version-compatibility",
+		"plugin-package-materialize", "plugin-version-compatibility", "plugin-dependency-coupling",
+		"plugin-candidate-set",
 		"run-plan",
 		"knowledge-context", "knowledge-qualify",
 		"knowledge-review-plan", "knowledge-review-handoff",
 		"knowledge-review-disclose", "knowledge-data-design-candidate-review",
 		"rea-evidence", "recipes", "adoption-plan", "graph",
-		"settings-sheets", "messages":
+		"settings-sheets", "messages", "target", "target-readers", "migration-apply":
 		return true
 	}
 	return false
 }
 
+// versionResponseSchemaVersion is the schemaVersion of the `version -json`
+// response envelope. The build identity carried in `result` keeps its own
+// record version (`tei.cli.version/v0`): evidence bundles, the ETL reference
+// tool and the text form all read that identity record, and the response shape
+// is what changed when the command moved into the result envelope (#6961).
+const versionResponseSchemaVersion = "tei.cli.version/v1"
+
+// decideResponseSchemaVersion and decisionsResponseSchemaVersion are the
+// schemaVersions of the responses of `decide` and `decisions` after order 6 of
+// #6961 moved them into the result envelope. The reports carried in `result`
+// keep their pre-envelope shape (fields such as `operator`, `outcome` and
+// `reasons` do not move); only the level around them changed, so the response
+// version is v1 while the report itself is not a separately versioned record.
+const (
+	decideResponseSchemaVersion    = "tei.cli.decide/v1"
+	decisionsResponseSchemaVersion = "tei.cli.decisions/v1"
+)
+
 func resultSchemaVersion(command string) string {
+	switch command {
+	case graphCommandName:
+		// #6961 moved graph to v1 with the selector grammar and the exit-code
+		// change for a missing subject.
+		return "tei.cli.graph/v1"
+	case "version":
+		// `version` is the first command whose response changed shape in
+		// #6961: the envelope is v1, the identity record inside it stays v0.
+		return versionResponseSchemaVersion
+	case "decide":
+		return decideResponseSchemaVersion
+	case "decisions":
+		return decisionsResponseSchemaVersion
+	}
 	return "tei.cli." + command + "/v0"
+}
+
+// envelopeExitCode maps an error.code to the process exit code for the
+// result envelope. This is the beginning of #6961 C4. Codes outside this
+// table still have call-site exceptions, such as STALE_SNAPSHOT in trace.
+func envelopeExitCode(code string) int {
+	switch code {
+	case "SUBJECT_NOT_FOUND", "SUBJECT_AMBIGUOUS":
+		return 1
+	default:
+		return 2
+	}
 }
 
 func resultEnvelope(command, mode string, result any) cliResultEnvelope {
@@ -324,10 +431,11 @@ func resultCommandJSON(out io.Writer, command, workspacePath, worldPath, environ
 	if diagnostic && command == "plugin-resolve" {
 		report := cliResultEnvelope{SchemaVersion: resultSchemaVersion(command), Mode: "unvalidated-candidates", Error: &cliFailure{Code: "UNVALIDATED_CANDIDATES", Message: "diagnostic only; not validated or authorized for execution"}}
 		detail := struct {
-			WorkspaceValidated bool                    `json:"workspaceValidated"`
-			Diagnostics        []validation.Diagnostic `json:"diagnostics"`
-			Candidates         *plugin.ResolvedSet     `json:"candidates,omitempty"`
-			SelectionError     *cliFailure             `json:"selectionError,omitempty"`
+			WorkspaceValidated   bool                              `json:"workspaceValidated"`
+			Diagnostics          []validation.Diagnostic           `json:"diagnostics"`
+			Candidates           *plugin.ResolvedSet               `json:"candidates,omitempty"`
+			SelectionError       *cliFailure                       `json:"selectionError,omitempty"`
+			OptionalDependencies []plugin.OptionalDependencyReport `json:"optionalDependencies,omitempty"`
 		}{Diagnostics: ds}
 		fail := func(code, message string) {
 			detail.SelectionError = &cliFailure{Code: code, Message: message}
@@ -354,7 +462,10 @@ func resultCommandJSON(out io.Writer, command, workspacePath, worldPath, environ
 					resolved, resolveErr = catalog.ResolveEnvironmentWithLock(env, lock)
 				}
 			} else {
-				resolved, resolveErr = catalog.ResolveEnvironment(env)
+				// The scoped path honors the capability requirements the plugins
+				// THIS environment selects declare. A requirement declared by an
+				// unselected plugin is not this environment's dependency.
+				resolved, resolveErr = catalog.ResolveEnvironmentScoped(env)
 			}
 			if resolveErr != nil {
 				// Same rule as plugin-runtime-plan: an unusable lock is an input
@@ -369,6 +480,25 @@ func resultCommandJSON(out io.Writer, command, workspacePath, worldPath, environ
 				}
 			} else if detail.SelectionError == nil {
 				detail.Candidates = &resolved
+				// Each selected plugin's optional dependencies are projected so a
+				// caller reading the diagnostic sees what the environment would
+				// gain if they were satisfied. An unfilled optional dependency is
+				// not an error; this field only makes the two states visible.
+				for _, definition := range w.Plugins {
+					selected := false
+					for _, identity := range resolved.Plugins {
+						if identity.ID == definition.ID {
+							selected = true
+							break
+						}
+					}
+					if !selected {
+						continue
+					}
+					if report := plugin.ProjectOptionalDependencies(definition, catalog); len(report.Optional) > 0 {
+						detail.OptionalDependencies = append(detail.OptionalDependencies, report)
+					}
+				}
 			}
 		}
 		report.Result = detail
@@ -401,13 +531,22 @@ func resultCommandJSON(out io.Writer, command, workspacePath, worldPath, environ
 			if err != nil {
 				return emitResult(out, resultFailure(command, resultCodeInvalidPluginLock, err), 2)
 			}
-			lock, err := plugin.ReissueLock(catalog, environments, previous)
+			// The scoped reissue rebuilds through the same resolution that
+			// created the lock, so a lock that recorded a capability
+			// requirement's answer survives reissue.
+			// The CLI has no Generator Source or generation input to read, so
+			// a lock with generation pins is refused rather than re-emitted
+			// with pins nobody verified.
+			lock, err := catalog.ReissueLockScoped(environments, previous, nil)
 			if err != nil {
 				return emitResult(out, resultFailure(command, resultCodeInvalidPluginLock, err), 2)
 			}
 			return emitResult(out, resultEnvelopeWithWorkspace(command, mode, lock, identity), 0)
 		}
-		lock, err := plugin.BuildLock(catalog, environments)
+		// The scoped path records what EACH environment resolved: a capability
+		// requirement declared by a plugin an environment does not select never
+		// enters that environment's lock.
+		lock, err := catalog.BuildLockScoped(environments)
 		if err != nil {
 			return emitResult(out, resultFailure(command, resultCodePluginLockFailed, err), 2)
 		}
@@ -430,7 +569,9 @@ func resultCommandJSON(out io.Writer, command, workspacePath, worldPath, environ
 				}
 				r, err = catalog.ResolveEnvironmentWithLock(env, lock)
 			} else {
-				r, err = catalog.ResolveEnvironment(env)
+				// The scoped path honors the capability requirements the plugins
+				// THIS environment selects declare.
+				r, err = catalog.ResolveEnvironmentScoped(env)
 			}
 			if err != nil {
 				if plugin.IsInvalidLock(err) {

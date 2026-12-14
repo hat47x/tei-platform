@@ -54,6 +54,19 @@ func modelPhysicalType(policy PhysicalRealizationPolicy, column ColumnMapping) (
 	return policy.PhysicalType(column.Storage)
 }
 
+// ColumnPhysicalType is the one rule that turns a column declaration into a
+// physical type: the declared width decides the spelling where the provider
+// carries one, and the storage type goes through the policy otherwise.
+//
+// A snapshot builder or DDL renderer that needs a type asks here instead of
+// keeping a second table of types, and a storage word the policy does not know
+// is an error rather than a type a database cannot create. The neutral storage
+// word itself (int64, varchar, decimal) is not a physical type: it names a
+// family of types, one per provider.
+func ColumnPhysicalType(policy PhysicalRealizationPolicy, column ColumnMapping) (string, error) {
+	return modelPhysicalType(policy, column)
+}
+
 func realizeDesiredTables(mappings []Mapping, databaseID string, policy PhysicalRealizationPolicy) (physical.SchemaSnapshot, error) {
 	if policy == nil {
 		return physical.SchemaSnapshot{}, fmt.Errorf("physical realization policy is nil")
@@ -64,11 +77,27 @@ func realizeDesiredTables(mappings []Mapping, databaseID string, policy Physical
 		mappingByID[m.ID] = m
 	}
 
+	// The namespace is resolved once for the whole database, because a provider
+	// that holds one namespace resolves every table of that database into it.
+	// Resolving per table would let two tables of the same mapping set land in
+	// two different namespaces of a provider that has only one.
+	var databaseMappings []Mapping
 	for _, m := range mappings {
-		if string(m.Database) != databaseID {
-			continue
+		if string(m.Database) == databaseID {
+			databaseMappings = append(databaseMappings, m)
 		}
-		schema, table := splitQualified(defaultTableName(policy, m.Table))
+	}
+	resolver, err := namespaceResolver(policy, databaseMappings)
+	if err != nil {
+		return physical.SchemaSnapshot{}, err
+	}
+
+	for _, m := range databaseMappings {
+		declaredSchema, table := splitQualified(m.Table)
+		schema, err := resolver(declaredSchema)
+		if err != nil {
+			return physical.SchemaSnapshot{}, fmt.Errorf("mapping %s table %s: %w", m.ID, m.Table, err)
+		}
 		t := physical.Table{Schema: schema, Name: table, Kind: physical.TableKindTable}
 		columnByAttribute := columnNamesByAttribute(m)
 		constraintColumnByAttribute := ConstraintColumnsByAttribute(m)
@@ -115,7 +144,7 @@ func realizeDesiredTables(mappings []Mapping, databaseID string, policy Physical
 			t.Indexes = append(t.Indexes, pi)
 		}
 		for _, fk := range m.ForeignKeys {
-			pfk, err := realizeForeignKey(m, fk, mappingByID, columnByAttribute)
+			pfk, err := realizeForeignKey(m, fk, mappingByID, columnByAttribute, resolver)
 			if err != nil {
 				return physical.SchemaSnapshot{}, err
 			}
@@ -274,7 +303,7 @@ func realizeProviderExpression(source Mapping, indexName, field string, expressi
 	}, nil
 }
 
-func realizeForeignKey(source Mapping, fk ForeignKeyMapping, mappings map[core.CanonicalID]Mapping, sourceColumns map[core.CanonicalID]string) (physical.ForeignKey, error) {
+func realizeForeignKey(source Mapping, fk ForeignKeyMapping, mappings map[core.CanonicalID]Mapping, sourceColumns map[core.CanonicalID]string, resolver namespaceResolverFunc) (physical.ForeignKey, error) {
 	if len(fk.Attributes) == 0 {
 		return physical.ForeignKey{}, fmt.Errorf("mapping %s foreign key %s has no source attributes", source.ID, fk.Name)
 	}
@@ -289,8 +318,12 @@ func realizeForeignKey(source Mapping, fk ForeignKeyMapping, mappings map[core.C
 		return physical.ForeignKey{}, fmt.Errorf("mapping %s foreign key %s crosses database boundary from %s to %s", source.ID, fk.Name, source.Database, target.Database)
 	}
 	targetColumns := columnNamesByAttribute(target)
-	refSchema, refTable := splitQualified(target.Table)
-	out := physical.ForeignKey{Name: fk.Name, ReferencedSchema: refSchema, ReferencedTable: refTable}
+	refDeclaredSchema, refTable := splitQualified(target.Table)
+	refSchema, err := resolver(refDeclaredSchema)
+	if err != nil {
+		return physical.ForeignKey{}, fmt.Errorf("mapping %s foreign key %s references %s: %w", source.ID, fk.Name, target.Table, err)
+	}
+	out := physical.ForeignKey{Name: fk.Name, ReferencedSchema: refSchema, ReferencedTable: refTable, OnDelete: fk.OnDelete}
 	for i, attr := range fk.Attributes {
 		name, ok := sourceColumns[attr]
 		if !ok {
@@ -349,15 +382,48 @@ func ConstraintColumnsByAttribute(m Mapping) map[core.CanonicalID]string {
 
 func mustDatabaseID(s string) core.CanonicalID { return core.MustCanonicalID(s) }
 
-// defaultTableName lets a provider give an unqualified table name the schema its
-// catalog will report. A provider that does not implement the hook keeps the
-// declared name verbatim.
-func defaultTableName(policy PhysicalRealizationPolicy, declared string) string {
-	defaulting, ok := policy.(TableNameDefaultingPolicy)
+// namespaceResolverFunc resolves the namespace a mapping declared into the
+// namespace this provider stores it in.
+type namespaceResolverFunc func(declared string) (string, error)
+
+// namespaceResolver builds the resolver for one database.
+//
+// A provider that implements NamespaceResolutionPolicy resolves the namespace
+// itself, and every table of the database lands in the one namespace it names.
+// A provider that does not keeps each declared namespace verbatim, which is what
+// PostgreSQL and Oracle do: their mappings are schema-qualified and their
+// catalogs report the same schema.
+func namespaceResolver(policy PhysicalRealizationPolicy, databaseMappings []Mapping) (namespaceResolverFunc, error) {
+	resolving, ok := policy.(NamespaceResolutionPolicy)
 	if !ok {
-		return declared
+		return func(declared string) (string, error) { return declared, nil }, nil
 	}
-	return defaulting.DefaultTableName(declared)
+	declared := declaredNamespaces(databaseMappings)
+	resolved, err := resolving.ResolveNamespace(declared)
+	if err != nil {
+		return nil, err
+	}
+	return func(string) (string, error) { return resolved, nil }, nil
+}
+
+// declaredNamespaces lists the distinct namespaces the database's mappings
+// named, in the order they were first seen.
+//
+// A mapping that named no namespace is left out: an unqualified table name says
+// "the provider's default namespace", so it does not ask for a namespace of its
+// own and must not be counted as one that conflicts with a declared name.
+func declaredNamespaces(databaseMappings []Mapping) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, m := range databaseMappings {
+		declared, _ := splitQualified(m.Table)
+		if declared == "" || seen[declared] {
+			continue
+		}
+		seen[declared] = true
+		out = append(out, declared)
+	}
+	return out
 }
 
 func splitQualified(name string) (string, string) {

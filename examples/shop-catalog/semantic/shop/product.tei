@@ -1,0 +1,28 @@
+namespace shop
+
+type ProductId from std.identifier
+
+// Product is one item of a public shop's catalog.
+//
+// The catalog is what a visitor sees before deciding anything: the code a
+// visitor searches for, the name they read, the price they are asked to pay,
+// and how many are on hand. A product that is not listed is not shown at all,
+// so `listed` belongs to the record rather than to the query: the query only
+// selects the rows that are listed.
+data Product {
+    candidate-key ProductKey {
+        field shop.product.product_id
+    }
+    attribute productId type shop.product_id
+    attribute code type std.code
+    attribute name type std.text
+    attribute price type std.money
+    attribute stock type std.integer
+    attribute category type std.identifier
+    attribute listed type std.boolean
+    // Whether the product can be ordered now. It is read from the stock in
+    // one SQL statement (the adopted policy: a derived value is evaluated on
+    // the SQL side), so the read answers with what the visitor can act on.
+    // It is not a saved column, and the persistence mapping does not hold it.
+    attribute orderable type std.boolean
+}

@@ -29,8 +29,14 @@ func TestAdvertisedOutputAgreesWithJSONContract(t *testing.T) {
 			if !saysJSON {
 				t.Errorf("%s is enveloped but advertises output %q", cmd.Name, output)
 			}
-			if cmd.SuccessShape == "identity" && output == "json" {
-				t.Errorf("%s returns a build identity, not a bare json result, but advertises %q", cmd.Name, output)
+			// Every role that still writes the result envelope advertises ""
+			// (the default) or "envelope". "identity" was the bare `version
+			// -json` body before #6961 moved it into the envelope and is no
+			// longer a shape any command may advertise.
+			switch cmd.SuccessShape {
+			case "", "envelope":
+			default:
+				t.Errorf("%s advertises an unknown successShape %q", cmd.Name, cmd.SuccessShape)
 			}
 		case "raw":
 			// `world` writes the raw World; it is json and it is not text.
@@ -39,11 +45,10 @@ func TestAdvertisedOutputAgreesWithJSONContract(t *testing.T) {
 			}
 		case "plain":
 			// A plain contract writes its result as JSON when the caller asks
-			// for json, with no envelope around it. Because there is no
-			// envelope, nothing in the contract table gives the declared
-			// schemaVersion a home; `TestPlainContractCommandsNameTheirSchemaVersion`
-			// names it instead. The output column still has to say json, or a
-			// caller would not know the command can print any.
+			// for json, with no envelope around it. No command advertises plain
+			// any more (the last two, `decide` and `decisions`, moved into the
+			// result envelope at v1 in order 6 of #6961), but the case stays so
+			// a new plain command still has to say json in its output column.
 			if !saysJSON {
 				t.Errorf("%s is plain but advertises output %q", cmd.Name, output)
 			}

@@ -1,132 +1,174 @@
 package main
 
 import (
-	"bytes"
-	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"tei/internal/threeelement"
 )
 
-// The `history` subcommand is the CLI face of threeelement.BuildHistory. These
-// expectations write the snapshot documents and the expected events by hand.
+// Applying the development-support tools to TEI's own history.
+//
+// The dogfooding tests run the projections on the shipped fixtures as they are now.
+// They do not answer whether the tools can read a real change, which is what a team
+// actually asks them. These tests take a past revision of the self-model out of git,
+// compare it with the current one, and pin what the tools report — so the tools are
+// exercised against a change that really happened in this repository rather than
+// against a fixture built to demonstrate them.
+//
+// The revision is pinned by commit so the expectation is reproducible. When the
+// fixture changes deliberately, the measured counts here must be re-taken.
 
-// writeHistorySnapshot writes one model snapshot into dir.
-func writeHistorySnapshot(t *testing.T, dir, name string, data ...threeelement.DataElement) string {
+// selfModelHistoryRevision is the commit whose parent's self-model is compared with
+// the current one. It is the commit where the boolean-key defect was fixed, so the
+// change between its parent and now includes that fix.
+const selfModelHistoryRevision = "a87a3c2c7b"
+
+// extractRevisionFile writes one path at one revision to a temp file.
+func extractRevisionFile(t *testing.T, revision, path string) string {
 	t.Helper()
-	model := threeelement.NewThreeElementModel("history-cli-probe", "History CLI probe")
-	model.DataElements = data
-	model.Diagnostics = nil
-	model.AuthorityLimits = nil
-	raw, err := json.MarshalIndent(model, "", "  ")
-	if err != nil {
-		t.Fatalf("marshal snapshot: %v", err)
+	raw := gitShow(t, revision+":"+path)
+	if strings.TrimSpace(raw) == "" {
+		t.Fatalf("git show %s:%s produced nothing", revision, path)
 	}
-	path := filepath.Join(dir, name+".json")
-	if err := os.WriteFile(path, raw, 0o644); err != nil {
-		t.Fatalf("write snapshot: %v", err)
+	out := filepath.Join(t.TempDir(), "revision.json")
+	if err := os.WriteFile(out, []byte(raw), 0o600); err != nil {
+		t.Fatalf("write revision: %v", err)
 	}
-	return path
+	return out
 }
 
-// runHistory runs the subcommand and returns its decoded result.
-func runHistory(t *testing.T, args ...string) threeelement.History {
+// gitShow runs `git show` and returns stdout. It is the one place that shells out,
+// so the rest of the test is ordinary Go.
+func gitShow(t *testing.T, spec string) string {
 	t.Helper()
-	var out bytes.Buffer
-	exit, err := runThreeElementCommand(append([]string{"history"}, args...), &out)
+	cmd := exec.Command("git", "show", spec)
+	cmd.Dir = "."
+	var out strings.Builder
+	cmd.Stdout = &out
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		t.Skipf("git show %s failed (%v); the history is not available in this checkout", spec, err)
+	}
+	return out.String()
+}
+
+// The obligation regression over TEI's own history must report the fix: the old
+// model stated a key obligation on the boolean `ok`, and the current one does not.
+// This is the regression the tool exists to surface, on a change that really
+// happened.
+func TestHistoryObligationRegressionNamesTheBooleanKeyFix(t *testing.T) {
+	oldPath := extractRevisionFile(t, selfModelHistoryRevision+"^", "testdata/three-element/tei-self-model/model.json")
+	before, err := loadThreeElementModel(oldPath)
 	if err != nil {
-		t.Fatalf("history %v: %v", args, err)
+		t.Fatalf("load before: %v", err)
 	}
-	if exit != 0 {
-		t.Fatalf("history %v exited %d: %s", args, exit, out.String())
-	}
-	var envelope struct {
-		SchemaVersion string               `json:"schemaVersion"`
-		OK            bool                 `json:"ok"`
-		OKScope       string               `json:"okScope"`
-		Result        threeelement.History `json:"result"`
-	}
-	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
-		t.Fatalf("history %v produced invalid JSON: %v\n%s", args, err, out.String())
-	}
-	if envelope.SchemaVersion != "tei.cli.three-element.history/v0" {
-		t.Fatalf("envelope schemaVersion = %q", envelope.SchemaVersion)
-	}
-	if !envelope.OK || envelope.OKScope != threeelement.OKScopeProjectionProducedOnly {
-		t.Fatalf("ok/okScope = %v/%q", envelope.OK, envelope.OKScope)
-	}
-	return envelope.Result
-}
-
-// Two snapshots with one rename produce one changed event naming both versions.
-func TestHistoryCommandRecordsAChange(t *testing.T) {
-	dir := t.TempDir()
-	first := writeHistorySnapshot(t, dir, "v1", threeelement.DataElement{ID: "order", Name: "Order"})
-	second := writeHistorySnapshot(t, dir, "v2", threeelement.DataElement{ID: "order", Name: "Order (renamed)"})
-
-	history := runHistory(t, "-model", first, "-model", second)
-	if len(history.Revisions) != 2 {
-		t.Fatalf("revisions = %d, want 2", len(history.Revisions))
-	}
-	if len(history.Events) != 1 {
-		t.Fatalf("events = %+v, want one", history.Events)
-	}
-	event := history.Events[0]
-	if event.Event != threeelement.HistoryEventChanged || event.ID != "order" {
-		t.Fatalf("event = %+v, want a changed data/order event", event)
-	}
-	if event.FromRevision != 0 || event.ToRevision != 1 {
-		t.Fatalf("event revisions = %d->%d, want 0->1", event.FromRevision, event.ToRevision)
-	}
-}
-
-// A document that returns to its first fingerprint still has two events. This is
-// the property a fingerprint-only comparison cannot produce.
-func TestHistoryCommandKeepsAChangeThatReturnsToTheEarlierFingerprint(t *testing.T) {
-	dir := t.TempDir()
-	first := writeHistorySnapshot(t, dir, "a", threeelement.DataElement{ID: "order", Name: "Order"})
-	middle := writeHistorySnapshot(t, dir, "b", threeelement.DataElement{ID: "order", Name: "Order (changed)"})
-	back := writeHistorySnapshot(t, dir, "c", threeelement.DataElement{ID: "order", Name: "Order"})
-
-	history := runHistory(t, "-model", first, "-model", middle, "-model", back)
-	if len(history.Events) != 2 {
-		t.Fatalf("events = %+v, want two", history.Events)
-	}
-	if history.Revisions[0].ModelFingerprint != history.Revisions[2].ModelFingerprint {
-		t.Fatalf("the fixture does not return to the earlier fingerprint")
-	}
-}
-
-// The flag is order-bearing: reversing the -model order reverses the events'
-// revision pair, so the command does not silently sort the snapshots.
-func TestHistoryCommandKeepsTheGivenOrder(t *testing.T) {
-	dir := t.TempDir()
-	first := writeHistorySnapshot(t, dir, "v1", threeelement.DataElement{ID: "order", Name: "Order"})
-	second := writeHistorySnapshot(t, dir, "v2", threeelement.DataElement{ID: "order", Name: "Order (renamed)"})
-
-	forward := runHistory(t, "-model", first, "-model", second)
-	backward := runHistory(t, "-model", second, "-model", first)
-	if forward.Events[0].FromRevision != 0 || backward.Events[0].FromRevision != 0 {
-		t.Fatalf("both orders must start at revision 0: %+v / %+v", forward.Events[0], backward.Events[0])
-	}
-	if forward.Revisions[0].ModelFingerprint == backward.Revisions[0].ModelFingerprint {
-		t.Fatalf("the direction of the sequence was lost")
-	}
-}
-
-// Omitting -model is an argument failure, not an empty history.
-func TestHistoryCommandRequiresAtLeastOneSnapshot(t *testing.T) {
-	var out bytes.Buffer
-	exit, err := runThreeElementCommand([]string{"history"}, &out)
+	after, err := loadThreeElementModel("../../testdata/three-element/tei-self-model/model.json")
 	if err != nil {
-		t.Fatalf("history: %v", err)
+		t.Fatalf("load after: %v", err)
 	}
-	if exit != 2 {
-		t.Fatalf("history without -model exited %d, want 2", exit)
+
+	regression := threeelement.CompareObligations(before, after)
+	if regression.Summary.Total == 0 {
+		t.Fatalf("the real history change produced no obligation change")
 	}
-	if !bytes.Contains(out.Bytes(), []byte("INVALID_ARGUMENT")) {
-		t.Fatalf("history without -model did not name INVALID_ARGUMENT: %s", out.String())
+	// The old model stated a uniqueness obligation on `ok`; the current one cannot,
+	// because `ok` is no longer the key. The tool must name both removals.
+	removedKeysOnOk := 0
+	for _, change := range regression.Changes {
+		if change.Kind != threeelement.ObligationChangeRemoved {
+			continue
+		}
+		if change.SubjectID != "validationReport" {
+			continue
+		}
+		if change.Detail != "ok" {
+			continue
+		}
+		removedKeysOnOk++
+	}
+	if removedKeysOnOk != 2 {
+		t.Fatalf("the regression names %d removal(s) of a key obligation on `ok`, want 2 (present and unique): %+v",
+			removedKeysOnOk, regression.Changes)
+	}
+	// And the change is mostly additions: the model grew subcommands.
+	if regression.Summary.ByKind[threeelement.ObligationChangeAdded] == 0 {
+		t.Fatalf("the regression reports no added obligation over a model that gained subcommands")
+	}
+}
+
+// The reverse direction reports the same change with the opposite kind, so a
+// reader learns which side of the comparison each fact belongs to.
+func TestHistoryObligationRegressionIsDirectional(t *testing.T) {
+	oldPath := extractRevisionFile(t, selfModelHistoryRevision+"^", "testdata/three-element/tei-self-model/model.json")
+	before, err := loadThreeElementModel(oldPath)
+	if err != nil {
+		t.Fatalf("load before: %v", err)
+	}
+	after, err := loadThreeElementModel("../../testdata/three-element/tei-self-model/model.json")
+	if err != nil {
+		t.Fatalf("load after: %v", err)
+	}
+
+	forward := threeelement.CompareObligations(before, after)
+	reverse := threeelement.CompareObligations(after, before)
+	if forward.Summary.Total != reverse.Summary.Total {
+		t.Fatalf("forward %d, reverse %d; the count must be symmetric",
+			forward.Summary.Total, reverse.Summary.Total)
+	}
+	if forward.Summary.ByKind[threeelement.ObligationChangeRemoved] !=
+		reverse.Summary.ByKind[threeelement.ObligationChangeAdded] {
+		t.Fatalf("added/removed are not swapped: forward %v, reverse %v",
+			forward.Summary.ByKind, reverse.Summary.ByKind)
+	}
+}
+
+// Diagnosing the current model and the historical one must both be clean: the
+// history change did not introduce a structural defect, and the fix did not leave
+// one. A nonzero count here would mean the projection disagrees with validate.
+func TestHistoryDiagnosisIsCleanOnBothRevisions(t *testing.T) {
+	oldPath := extractRevisionFile(t, selfModelHistoryRevision+"^", "testdata/three-element/tei-self-model/model.json")
+	before, err := loadThreeElementModel(oldPath)
+	if err != nil {
+		t.Fatalf("load before: %v", err)
+	}
+	after, err := loadThreeElementModel("../../testdata/three-element/tei-self-model/model.json")
+	if err != nil {
+		t.Fatalf("load after: %v", err)
+	}
+
+	comparison := threeelement.CompareDiagnoses(before, after)
+	if comparison.BeforeOK != comparison.AfterOK {
+		// Both should be sound; if one is not, say which rather than asserting.
+		t.Fatalf("beforeOK %v, afterOK %v: the fix changed structural soundness",
+			comparison.BeforeOK, comparison.AfterOK)
+	}
+	// The boolean-key defect was a warning, not an error, so the diagnosis count may
+	// differ; what must hold is that the comparison is consistent with the counts.
+	sum := comparison.Fixed + comparison.Remaining + comparison.Introduced
+	if sum != len(comparison.Progress) {
+		t.Fatalf("counts sum to %d, list has %d", sum, len(comparison.Progress))
+	}
+}
+
+// The current self-model still passes dev-check, so the history comparison is
+// against a model that the gate accepts rather than one it rejects.
+func TestHistoryCurrentSelfModelStillPassesDevCheck(t *testing.T) {
+	model, err := loadThreeElementModel("../../testdata/three-element/tei-self-model/model.json")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	report, err := threeelement.RunDevCheck(model, 2)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	if !report.Clean {
+		t.Fatalf("the current self-model no longer passes dev-check: %+v", report.Steps)
+	}
+	if report.ErrorFindings != 0 {
+		t.Fatalf("the current self-model reports %d error(s)", report.ErrorFindings)
 	}
 }

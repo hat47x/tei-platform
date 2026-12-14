@@ -1,0 +1,10 @@
+namespace sales
+
+data Order {
+    attribute orderId type std.identifier
+}
+
+capability sales.order.submit {
+    input order sales.order
+    output sales.order
+}

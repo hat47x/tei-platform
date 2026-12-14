@@ -36,6 +36,7 @@ var unreadTriggerKeyRe = regexp.MustCompile(`^\s+(paths-ignore|branches-ignore|t
 // such a key is stale and must be removed.
 var unreadTriggerKeyAllowed = map[string]string{
 	"tei-dependency-vuln-scan-ci.yml": "its pull_request trigger uses paths-ignore (**.md, plan/**, docs/**) so documentation-only changes do not start the scan, and it lists no paths:. The paths checks compare `go test ./pkg` targets with `paths`, and this workflow runs only govulncheck and npm audit, so no check's claim is about its filter. Registering it keeps the dropped key visible until the parser models paths-ignore",
+	"tei-repository-health-ci.yml":    "its pull_request trigger uses paths-ignore (plan/**, docs/**) so plan/documentation-only changes do not occupy the heaviest lane (#7070), and it lists no paths:. The paths checks compare `go test ./pkg` targets and `required=(...)` test names with `paths`; this workflow names no `required=(...)` list and runs `go test ./...` through tools/repository-health-check.sh, so no check makes a claim about its filter. The changes it drops are checked by tei-docs-plan-ci.yml instead, which runs the plan/documentation checks and the public-boundary marker scan. Registering it keeps the dropped key visible until the parser models paths-ignore",
 }
 
 // workflowUnreadTriggerKey is one workflow and the unread keys it uses.

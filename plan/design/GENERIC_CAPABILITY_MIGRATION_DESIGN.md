@@ -6,6 +6,31 @@
 
 この文書は、既存の`internal/plugin.CapabilityKind`からgeneric Capability Contractへ移る場合の境界を整理する設計候補です。作業の進行はISSUE-000080、採用判断は将来のADRを正とします。この文書だけを根拠にproduction schemaやRuntime Authorityを変更しません。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 目的](#1-目的)
+- [2. 現在の結論](#2-現在の結論)
+- [3. 分けて扱う五つの面](#3-分けて扱う五つの面)
+- [4. 単一Authorityの原則](#4-単一authorityの原則)
+- [5. Capabilityごとの移行状態](#5-capabilityごとの移行状態)
+- [6. 最初の既存Runtime Capability候補](#6-最初の既存runtime-capability候補)
+- [7. L0からL2まで](#7-l0からl2まで)
+- [8. G1へ進むためのGate](#8-g1へ進むためのgate)
+- [9. G1以後のAuthority](#9-g1以後のauthority)
+- [10. G2とenum削除](#10-g2とenum削除)
+- [11. 新しいCapabilityの扱い](#11-新しいcapabilityの扱い)
+- [12. Lockを一つに統合しない](#12-lockを一つに統合しない)
+- [13. Physical packagingとの関係](#13-physical-packagingとの関係)
+- [14. Production変更の順序](#14-production変更の順序)
+- [15. 現在のEvidence](#15-現在のevidence)
+- [16. 敵対的評価](#16-敵対的評価)
+- [17. ADRへ進む条件](#17-adrへ進む条件)
+- [18. 非主張範囲](#18-非主張範囲)
+- [19. Contract Query結果の意味保存：二つのReference反例とTarget投影（2026-11-02）](#19-contract-query結果の意味保存二つのreference反例とtarget投影2026-11-02)
+- [20. SQLを第一級Data Transformationとした場合のService Query意味適合（2026-11-03）](#20-sqlを第一級data-transformationとした場合のservice-query意味適合2026-11-03)
+
 ## 1. 目的
 
 TEIでは標準機能もPluginとして提供する方針ですが、現行RuntimeはCapabilityの種類を`CapabilityKind`へ固定列挙しています。新しいCapabilityを追加するたびにCoreを変更する構造は、Plugin-firstの拡張性と両立しません。

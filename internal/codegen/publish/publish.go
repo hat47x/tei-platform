@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -56,9 +57,18 @@ type Outcome struct {
 	Diff record.Diff
 	// Manifest is the manifest now on disk.
 	Manifest record.Manifest
+	// ManifestDigest identifies the exact manifest bytes selected for publication.
+	ManifestDigest string
 	// ReplacedEdited is true when Replace was set and the previous
 	// generation had been changed after it was written.
 	ReplacedEdited bool
+	// Previous is true when the output directory already held a published
+	// generation. A plan reports it so a caller can tell a first publication
+	// from a change to one.
+	Previous bool
+	// HostAware is true when the generation was placed into a Host directory
+	// that may hold files the generation does not manage.
+	HostAware bool
 }
 
 // ErrEdited marks a refusal to replace a generation whose files were changed
@@ -84,66 +94,36 @@ var ErrUnowned = errors.New("output directory holds no generation manifest")
 // generation that must not keep a stale member publishes into a new directory
 // instead (#5774).
 func Publish(dir string, gen Generation) (Outcome, error) {
-	dir = filepath.Clean(dir)
-	if dir == "" || dir == "." {
-		return Outcome{}, fmt.Errorf("publish needs an output directory")
-	}
-	if err := validateGeneration(gen); err != nil {
-		return Outcome{}, err
-	}
-	inputDigest, err := gen.Input.ManifestInput()
-	if err != nil {
-		return Outcome{}, fmt.Errorf("input record: %w", err)
-	}
-	current := record.NewManifest(inputDigest, gen.Files, gen.Writer, "")
-	if err := current.Validate(); err != nil {
-		return Outcome{}, fmt.Errorf("manifest of the generation: %w", err)
-	}
-	inputJSON, err := gen.Input.Bytes()
+	prepared, err := prepare(dir, gen, false)
 	if err != nil {
 		return Outcome{}, err
 	}
-	manifestJSON, err := json.Marshal(current)
-	if err != nil {
-		return Outcome{}, err
-	}
-	manifestJSON = append(manifestJSON, '\n')
+	return writeGeneration(dir, prepared)
+}
 
-	var outcome Outcome
-	previous, _, exists, err := readPrevious(dir)
-	if err != nil {
-		return Outcome{}, err
-	}
-	if exists {
-		if err := previous.Verify(reader(dir)); err != nil {
-			if !gen.Replace {
-				return Outcome{}, fmt.Errorf("%w: %v", ErrEdited, err)
-			}
-			outcome.ReplacedEdited = true
-		}
-		diff, err := record.CompareManifests(previous, current)
-		if err != nil {
-			return Outcome{}, err
-		}
-		outcome.Diff = diff
-	} else if err := os.MkdirAll(dir, 0o755); err != nil {
-		return Outcome{}, err
-	}
-
+// writeGeneration writes the checked generation and its two records.
+//
+// It is the write half Publish and Place share; the difference between them is
+// the decision prepare made, not how the files are written.
+func writeGeneration(dir string, prepared prepared) (Outcome, error) {
 	// The manifest goes last, so a directory interrupted mid-publish still
 	// carries the previous manifest and the next publish reports the half
 	// written files as changed.
-	writes := make([]record.FileContent, 0, len(gen.Files)+2)
-	writes = append(writes, gen.Files...)
+	writes := make([]record.FileContent, 0, len(prepared.Files)+2)
+	writes = append(writes, prepared.Files...)
 	writes = append(writes,
-		record.FileContent{Path: InputRecordName, Content: inputJSON},
-		record.FileContent{Path: ManifestName, Content: manifestJSON},
+		record.FileContent{Path: InputRecordName, Content: prepared.InputJSON},
+		record.FileContent{Path: ManifestName, Content: prepared.ManifestJSON},
 	)
-	if err := writeAll(dir, writes); err != nil {
+	if !prepared.Previous {
+		if err := os.MkdirAll(filepath.Clean(dir), 0o755); err != nil {
+			return Outcome{}, err
+		}
+	}
+	if err := writeAll(filepath.Clean(dir), writes); err != nil {
 		return Outcome{}, err
 	}
-	outcome.Manifest = current
-	return outcome, nil
+	return outcomeOf(prepared), nil
 }
 
 // ReadPrevious returns the records of a directory published earlier. exists is
@@ -214,14 +194,13 @@ func readPrevious(dir string) (record.Manifest, record.InputRecord, bool, error)
 		if err := input.Validate(); err != nil {
 			return record.Manifest{}, record.InputRecord{}, false, fmt.Errorf("%s in %s: %w", InputRecordName, dir, err)
 		}
-		want, err := input.ManifestInput()
-		if err != nil {
-			return record.Manifest{}, record.InputRecord{}, false, err
-		}
-		if manifest.Input != want {
+		if manifest.Input != record.DigestHex(rawInput) {
 			return record.Manifest{}, record.InputRecord{}, false, fmt.Errorf("%s in %s does not name the input record beside it", ManifestName, dir)
 		}
 	case os.IsNotExist(err):
+		if manifest.Input != "" {
+			return record.Manifest{}, record.InputRecord{}, false, fmt.Errorf("%s in %s names a missing input record: %w", ManifestName, dir, err)
+		}
 		// A generation written before the input record existed. Verify
 		// still works; the caller learns that the record is missing from
 		// the zero value.
@@ -231,13 +210,22 @@ func readPrevious(dir string) (record.Manifest, record.InputRecord, bool, error)
 	return manifest, input, true, nil
 }
 
-// unmarshalStrict reads one record, refusing an unknown field. A reader that
-// silently dropped a field would report a digest of bytes it did not
-// understand.
+// unmarshalStrict reads exactly one record and refuses unknown fields.
 func unmarshalStrict(raw []byte, target any) error {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	return decoder.Decode(target)
+	if err := decoder.Decode(target); err != nil {
+		return err
+	}
+	var extra json.RawMessage
+	switch err := decoder.Decode(&extra); {
+	case err == io.EOF:
+		return nil
+	case err != nil:
+		return err
+	default:
+		return fmt.Errorf("unexpected data after the first JSON record")
+	}
 }
 
 func reader(dir string) func(string) ([]byte, error) {
@@ -263,7 +251,13 @@ func writeAll(dir string, files []record.FileContent) error {
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(target, file.Content, 0o644); err != nil {
+		mode := os.FileMode(0o644)
+		if file.Executable {
+			// A published program is run from the generation directory as-is, so
+			// the file carries the execute permission on the hosts that check it.
+			mode = 0o755
+		}
+		if err := os.WriteFile(target, file.Content, mode); err != nil {
 			return err
 		}
 	}

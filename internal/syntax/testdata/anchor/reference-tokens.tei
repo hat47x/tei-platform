@@ -1,0 +1,8 @@
+namespace sales
+
+type OrderId from std.identifier
+
+data Order {
+    attribute orderId type sales.order_id
+    relation customer to customer.customer one
+}

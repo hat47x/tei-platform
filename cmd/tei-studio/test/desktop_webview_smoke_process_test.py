@@ -59,5 +59,38 @@ class ProcessSnapshotTests(unittest.TestCase):
                 smoke.find_processes(smoke.APP_IMAGE)
 
 
+class AssetResponseTests(unittest.TestCase):
+    def test_generated_digest_contract_requires_both_valid_pins(self):
+        js = "TEI_GENERATED_WORKBENCH_BUNDLE_SHA256"
+        css = "TEI_GENERATED_WORKBENCH_CSS_SHA256"
+        digest = "a" * 64
+        self.assertEqual(smoke.expected_workbench_digests({}), (None, None))
+        self.assertEqual(smoke.expected_workbench_digests({js: digest, css: digest}),
+                         (digest, digest))
+        for env in ({js: digest}, {css: digest}, {js: "", css: ""},
+                    {js: digest, css: ""}, {js: "", css: digest},
+                    {js: "A" * 64, css: digest}, {js: digest, css: "b" * 63}):
+            with self.subTest(env=env):
+                with self.assertRaises(RuntimeError):
+                    smoke.expected_workbench_digests(env)
+
+    def test_asset_response_matches_only_expected_path_and_digest(self):
+        for path in ("/workbench/main.js", "/workbench/style.css"):
+            digest = "a" * 64
+            good = {"pathname": path, "sha256": digest, "bytes": 12}
+            cases = [
+                ("normal", good, True),
+                ("stale", dict(good, sha256="b" * 64), False),
+                ("wrong path", dict(good, pathname="/other"), False),
+                ("fetch failure", dict(good, error="HTTP 404"), False),
+                ("missing digest", {"pathname": path}, False),
+                ("empty", {}, False),
+                ("null", None, False),
+            ]
+            for name, response, expected in cases:
+                with self.subTest(path=path, case=name):
+                    self.assertEqual(smoke.asset_response_matches(response, path, digest), expected)
+
+
 if __name__ == "__main__":
     unittest.main()

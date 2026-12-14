@@ -1,4 +1,4 @@
-/* The harness for a date rule: it holds the states of the two dates as text
+﻿/* The harness for a date rule: it holds the states of the two dates as text
  * and reports what the generated check answered.
  *
  * Input line:  <name>|<start>|<end>|<if present>
@@ -73,6 +73,9 @@ static const char *reason_name(tei_reason reason)
     case TEI_REASON_VALUE_NULL: return "value-null";
     case TEI_REASON_VALUE_NOT_FETCHED: return "value-not-fetched";
     case TEI_REASON_READ_ATTEMPT_UNKNOWN: return "read-attempt-unknown";
+    case TEI_REASON_RELATION_KEY_NOT_FETCHED: return "relation-key-not-fetched";
+    case TEI_REASON_RELATION_PARTIALLY_READ: return "relation-partially-read";
+    case TEI_REASON_RELATION_KEY_NULL: return "relation-key-null";
     }
     return "?";
 }
@@ -125,3 +128,4 @@ int main(void)
     }
     return ferror(stdin) ? 3 : 0;
 }
+

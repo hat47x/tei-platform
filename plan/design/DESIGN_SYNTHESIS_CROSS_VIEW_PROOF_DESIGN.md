@@ -2,6 +2,27 @@
 
 状態: **評価待ち（未採用）**
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. この文書の役割](#1-この文書の役割)
+- [2. 背景](#2-背景)
+- [3. 防ぎたい失敗](#3-防ぎたい失敗)
+- [4. 中心原則](#4-中心原則)
+- [5. Derived Meaning Graph](#5-derived-meaning-graph)
+- [6. Proof Obligationの概念形](#6-proof-obligationの概念形)
+- [7. 最初に持つべきproof family](#7-最初に持つべきproof-family)
+- [8. Design Synthesisでの利用](#8-design-synthesisでの利用)
+- [9. DesignContextPacketとの接続](#9-designcontextpacketとの接続)
+- [10. Acceptance Snapshotと再評価](#10-acceptance-snapshotと再評価)
+- [11. Claim / Interpretationを急いでCanonical化しない](#11-claim--interpretationを急いでcanonical化しない)
+- [12. Reference / Evaluationで確認した順序](#12-reference--evaluationで確認した順序)
+- [13. 最小評価指標](#13-最小評価指標)
+- [14. 実装方式をまだ固定しない](#14-実装方式をまだ固定しない)
+- [15. 現時点の判断](#15-現時点の判断)
+- [16. 三要素分析法のモデルの検証を説明・操作・実装で一貫させる（2026-11-12 評価案）](#16-三要素分析法のモデルの検証を説明操作実装で一貫させる2026-11-12-評価案)
+
 ## 1. この文書の役割
 
 この文書は、TEIのDesign SynthesisでData、Function / Interaction、Business Procedure、Security、Runtime / Observation等の異なる視点を使って設計候補を縮約するとき、**何を根拠に「支持される」「矛盾する」「まだ判断できない」と扱うか**を整理する機能設計案です。

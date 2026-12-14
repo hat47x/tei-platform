@@ -1,4 +1,4 @@
-/* The harness a host would write: it fills an adapter record from a text
+﻿/* The harness a host would write: it fills an adapter record from a text
  * message and evaluates one generated rule through the adapter.
  *
  * The generated rules and this harness are compiled in one program, in the same
@@ -58,6 +58,9 @@ static const char *reason_name(tei_reason reason)
     case TEI_REASON_VALUE_NULL: return "value-null";
     case TEI_REASON_VALUE_NOT_FETCHED: return "value-not-fetched";
     case TEI_REASON_READ_ATTEMPT_UNKNOWN: return "read-attempt-unknown";
+    case TEI_REASON_RELATION_KEY_NOT_FETCHED: return "relation-key-not-fetched";
+    case TEI_REASON_RELATION_PARTIALLY_READ: return "relation-partially-read";
+    case TEI_REASON_RELATION_KEY_NULL: return "relation-key-null";
     }
     return "?";
 }
@@ -165,3 +168,4 @@ int main(void)
     }
     return ferror(stdin) ? 5 : 0;
 }
+

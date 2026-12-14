@@ -41,14 +41,39 @@ func TestAdoptionOwnerCommandsExistInTheCatalogue(t *testing.T) {
 		if !accepted[head] {
 			t.Fatalf("handoff %q names `%s`, which is not in acceptedCommands", command, head)
 		}
-		// A second word must be a real subcommand, not a typo: check it against
-		// the subcommand sets this CLI actually dispatches.
-		if len(words) > 1 {
+		// A second word that is a flag is not a subcommand: it selects one
+		// report shape of the command the handoff names, and the value that
+		// follows it must be one the catalogue advertises. `tei adoption-plan
+		// -aspect model-candidate` dispatches adoption-plan; the aspect value
+		// is checked against the catalogue's own value set below.
+		if len(words) > 1 && !strings.HasPrefix(words[1], "-") {
 			if !isKnownSubcommand(head, words[1]) {
 				t.Fatalf("handoff %q names subcommand `%s %s`, which this CLI does not dispatch",
 					command, head, words[1])
 			}
 		}
+		if len(words) > 2 && words[1] == "-aspect" {
+			assertAspectIsAdvertised(t, command, head, words[2])
+		}
+	}
+}
+
+// assertAspectIsAdvertised refuses a handoff whose `-aspect` value the
+// catalogue does not advertise: naming a report shape the command refuses
+// would send the caller to an INVALID_ARGUMENT instead of a report.
+func assertAspectIsAdvertised(t *testing.T, command, head, aspect string) {
+	t.Helper()
+	sets, _ := argumentValueSets(head)
+	advertised := map[string]bool{}
+	for _, value := range sets["aspect"] {
+		advertised[value] = true
+	}
+	if len(advertised) == 0 {
+		t.Fatalf("the catalogue advertises no -aspect values for %s; the handoff %q cannot be checked", head, command)
+	}
+	if !advertised[aspect] {
+		t.Fatalf("handoff %q names aspect %q, which the catalogue does not advertise for %s (%v)",
+			command, aspect, head, sets["aspect"])
 	}
 }
 

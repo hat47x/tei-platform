@@ -19,23 +19,38 @@ const OperationFormSchemaVersion = "tei.operations.operation-form/v0"
 // OperationForm is what a screen needs to build one form for one operation
 // without resolving any meaning of its own.
 type OperationForm struct {
-	SchemaVersion string           `json:"schemaVersion"`
-	Effect        string           `json:"effect"`
-	Operation     string           `json:"operation"`
-	Title         string           `json:"title"`
-	Kind          string           `json:"kind"`
-	Target        string           `json:"target"`
-	Fields        []FormField      `json:"fields,omitempty"`
-	Actions       []FormAction     `json:"actions,omitempty"`
-	Messages      []FormMessage    `json:"messages,omitempty"`
-	BusinessKey   []core.LocalName `json:"businessKey,omitempty"`
+	SchemaVersion string `json:"schemaVersion"`
+	Effect        string `json:"effect"`
+	Operation     string `json:"operation"`
+	Title         string `json:"title"`
+	Kind          string `json:"kind"`
+	Target        string `json:"target"`
+	// Origin and OverriddenBy are carried from the contract so a screen can say
+	// that a declaration replaced the derived operation and which one it was,
+	// instead of presenting the derivation as the authored route.
+	Origin       string           `json:"origin"`
+	OverriddenBy string           `json:"overriddenBy,omitempty"`
+	Fields       []FormField      `json:"fields,omitempty"`
+	Actions      []FormAction     `json:"actions,omitempty"`
+	Messages     []FormMessage    `json:"messages,omitempty"`
+	BusinessKey  []core.LocalName `json:"businessKey,omitempty"`
+	// Binding is the capability that executes this operation, when the
+	// workspace declares one. It is carried unchanged from the contract so a
+	// screen can tell a write it may offer to run from one with no executor.
+	// The form itself stays a read projection: the binding says who WOULD run,
+	// not that running is authorised.
+	Binding string `json:"binding,omitempty"`
 	// UpdateScope is carried unchanged from the contract so a screen cannot
 	// present an editable form for an update whose scope was never derived.
 	UpdateScope *UpdateScope `json:"updateScope,omitempty"`
 	// DetailSet is carried unchanged from the contract so a screen cannot present
 	// a multi-level save as detail-guarded when the contract states no guard.
-	DetailSet       *DetailSetContract `json:"detailSet,omitempty"`
-	AuthorityLimits []string           `json:"authorityLimits"`
+	DetailSet *DetailSetContract `json:"detailSet,omitempty"`
+	// RelatedUpdateEffects is the operation-level related-update intent carried
+	// from the contract's attribute contract. The effects are declared for the
+	// operation (around its bound capability), not for one attribute.
+	RelatedUpdateEffects *RelatedUpdateEffectsFacet `json:"relatedUpdateEffects,omitempty"`
+	AuthorityLimits      []string                   `json:"authorityLimits"`
 }
 
 // FormField is one input control a screen renders.
@@ -55,6 +70,11 @@ type FormField struct {
 	// detail-set field is a set of rows, so a screen must not render it as a
 	// scalar control.
 	Role string `json:"role,omitempty"`
+	// AttributeContract is the same per-attribute facet the operation contract
+	// carries, copied unchanged. A screen reads the initial value, selection
+	// range, checks and related-row policy from here instead of deriving its own
+	// meaning; the field's flat flags stay for renderers that only need them.
+	AttributeContract *AttributeOperationContract `json:"attributeContract,omitempty"`
 }
 
 // FormAction is one confirmed outcome a screen may show as a result.
@@ -87,18 +107,33 @@ func BuildOperationForm(world ir.World, applicationID, operationID core.Canonica
 // same contract value instead of deriving the surface twice.
 func formForContract(world ir.World, contract OperationContract) OperationForm {
 	labels, values, types := attributeLabelsAndValues(world)
+	// The declared type of each field resolves to the primitive it denotes, so
+	// an alias gets the same control as the primitive it names. This is the
+	// same resolution the API projection reads, which is what keeps the screen
+	// and the API from disagreeing on what one declared type means.
+	declared := semanticTypeIndex(world)
 	keyNames := namesFor(contract.BusinessKey)
+	facets := attributeContractFacets(contract)
+	var relatedEffects *RelatedUpdateEffectsFacet
+	if contract.AttributeContract != nil {
+		effects := contract.AttributeContract.RelatedUpdateEffects
+		relatedEffects = &effects
+	}
 
 	out := OperationForm{
-		SchemaVersion: OperationFormSchemaVersion,
-		Effect:        "read-only",
-		Operation:     contract.Operation,
-		Title:         titleFor(contract),
-		Kind:          contract.Kind,
-		Target:        contract.Target,
-		BusinessKey:   keyNames,
-		UpdateScope:   contract.UpdateScope,
-		DetailSet:     contract.DetailSet,
+		SchemaVersion:        OperationFormSchemaVersion,
+		Effect:               "read-only",
+		Operation:            contract.Operation,
+		Title:                titleFor(contract),
+		Kind:                 contract.Kind,
+		Target:               contract.Target,
+		Origin:               contract.Origin,
+		OverriddenBy:         contract.OverriddenBy,
+		BusinessKey:          keyNames,
+		Binding:              contract.Binding,
+		UpdateScope:          contract.UpdateScope,
+		DetailSet:            contract.DetailSet,
+		RelatedUpdateEffects: relatedEffects,
 		AuthorityLimits: []string{
 			"form-is-derived-from-the-operation-contract",
 			"form-is-not-execution-authority",
@@ -123,15 +158,21 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 		if !ok {
 			continue
 		}
+		facet, hasFacet := facets[input.Attribute]
 		field := FormField{
 			Attribute: input.Attribute,
 			Name:      name,
 			Label:     labels[input.Attribute],
 			Type:      input.Type,
-			Control:   controlFor(input.Type),
+			Control:   controlFor(input.Type, declared),
 			Required:  input.Required,
 			Key:       keyed[input.Attribute],
 			Values:    values[input.Type],
+		}
+		if hasFacet {
+			carried := facet
+			field.AttributeContract = &carried
+			field.ReadOnly = readOnlyForFacet(facet, contract.Kind)
 		}
 		// A detail set is a set of rows, not a scalar. Its control says so, and
 		// its label falls back to the reader-facing name of the relation so the
@@ -142,15 +183,6 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 			if field.Label == "" {
 				field.Label = fallbackLabel(input.Attribute)
 			}
-		}
-		// An update whose writable scope the contract did not derive shows its
-		// business key read-only; a derived scope is carried by the scope fields
-		// below instead, so the key stays an identifier rather than an edit.
-		if contract.Kind == "update" {
-			field.ReadOnly = true
-		}
-		if input.Immutable {
-			field.ReadOnly = true
 		}
 		emit(field)
 	}
@@ -176,13 +208,19 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 			if !ok || keyed[attributeID] {
 				continue
 			}
+			facet, hasFacet := facets[attributeID]
 			field := FormField{
 				Attribute: attributeID,
 				Name:      name,
 				Label:     labels[attributeID],
 				Type:      attributeTypeOf(types, attributeID),
-				Control:   controlFor(attributeTypeOf(types, attributeID)),
+				Control:   controlFor(attributeTypeOf(types, attributeID), declared),
 				Values:    values[attributeTypeOf(types, attributeID)],
+			}
+			if hasFacet {
+				carried := facet
+				field.AttributeContract = &carried
+				field.ReadOnly = readOnlyForFacet(facet, contract.Kind)
 			}
 			emit(field)
 		}
@@ -251,7 +289,15 @@ func localNameFor(attributeID core.CanonicalID) (core.LocalName, bool) {
 	return core.LocalName(raw[index+1:]), true
 }
 
-func controlFor(typeRef core.CanonicalID) string {
+// controlFor maps one declared type to the input control a screen renders. The
+// declared type is resolved to the primitive it denotes first, so an alias of
+// std.integer gets a number input instead of a free-text box. A type that does
+// not resolve falls back to the raw reference, which keeps the behaviour a
+// Workspace declared for its own vocabulary.
+func controlFor(typeRef core.CanonicalID, declared map[core.CanonicalID]semantic.Type) string {
+	if primitive, ok := primitiveOf(typeRef, declared); ok {
+		typeRef = primitive
+	}
 	switch typeRef {
 	case "std.boolean":
 		return "checkbox"

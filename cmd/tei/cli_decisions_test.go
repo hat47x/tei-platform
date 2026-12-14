@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -104,10 +103,11 @@ type decisionsJSON struct {
 			Answer     string   `json:"answer"`
 		} `json:"rows"`
 		Findings []struct {
-			Kind    string `json:"kind"`
-			Message string `json:"message"`
-			Witness string `json:"witness"`
-			Rows    []int  `json:"rows"`
+			Kind      string   `json:"kind"`
+			Decisions []string `json:"decisions"`
+			Message   string   `json:"message"`
+			Witness   string   `json:"witness"`
+			Rows      []int    `json:"rows"`
 		} `json:"findings"`
 	} `json:"decisions"`
 }
@@ -121,9 +121,7 @@ func runDecisions(t *testing.T, root string, args ...string) (int, decisionsJSON
 	}
 	var report decisionsJSON
 	if code == 0 {
-		if err := json.Unmarshal(out.Bytes(), &report); err != nil {
-			t.Fatalf("%v: %s", err, &out)
-		}
+		report = decodeDecisionsResult(t, out.Bytes())
 	}
 	return code, report, out.String()
 }
