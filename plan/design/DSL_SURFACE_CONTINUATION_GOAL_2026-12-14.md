@@ -61,6 +61,17 @@ TEIの標準データ型・データ構造・演算・意味Role・写像を発�
 `crowllm`直指定はセッション不許可、Codex CLIは利用上限のため、本セッションの実作業は
 親エージェントが引き取る。委任結果を採用する場合は、子の報告を再測定してから統合する。
 
+
+## 他セッションのDSL成果（棚卸し 2026-12-15）
+
+- `origin/main`に未mergeのDSL関連branchは2本: `test/dsl-shell-workspace-boundary-20261206`（4コミット、
+  `tools/reference-dsl-shell/`・`reference/dsl-language-plugin/comparison_form.go`・workspace境界試験を追加）と
+  `recovery/dsl-shell-lock-wasi-20261207`（2コミット）。どちらも最終更新は2026-12-07。
+- **本worktreeの変更ファイル（`reference/tei-dsl-surface/`・`cmd/tei/cli_dsl*.go`）との重複は無い**。
+  再利用候補は`comparison_form.go`（構文比較）で、本Surfaceの「3表層がbyte一致」主張と接続し得るが、
+  未mergeのため本セッションでは**入手不可（UNVERIFIED）**。merge後に意味の正本関係を確認してから再利用する。
+- `origin/main`にmerge済みのDSL関連は`reference/dsl-language-plugin`（製品Parserを呼ぶ最小片）のみで、
+  本SurfaceはそのParserを再実装せず宣言一致をテストで固定している（既存「との関係」節）。
 ## 毎ラウンドの進め方
 
 1. `git fetch origin main` → rebase → `go build ./cmd/tei`。
