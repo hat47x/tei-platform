@@ -192,6 +192,14 @@ func (b Binding) Validate() error {
 		if b.Lookup.Path == "" {
 			return errors.New("binding lookup requires path")
 		}
+		template := strings.ReplaceAll(b.Lookup.Path, "{idempotencyKey}", "key")
+		if !strings.HasPrefix(template, "/") || strings.HasPrefix(template, "//") || strings.ContainsAny(template, "{}?#\\") {
+			return errors.New("binding lookup requires an absolute path without query, fragment or unresolved placeholder")
+		}
+		parsed, err := url.Parse(template)
+		if err != nil || !safeBoundPath(parsed.Path) {
+			return errors.New("binding lookup path is invalid or ambiguous")
+		}
 		if !strings.Contains(b.Lookup.Path, "{idempotencyKey}") && !b.hasIdempotencyHeader() {
 			return errors.New("binding lookup requires an idempotency key path placeholder or header")
 		}

@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // Lookup performs the result-inquiry request the binding names. It answers
@@ -32,6 +31,9 @@ func PerformLookup(ctx context.Context, contract operationsContract, binding Bin
 	}
 	lookupPath := strings.ReplaceAll(binding.Lookup.Path, "{idempotencyKey}", url.PathEscape(plan.Idempotency.Key))
 	lookupURL := joinURL(binding.BaseURL, lookupPath)
+	if err := validateBoundURL(lookupURL, binding); err != nil {
+		return Result{}, err
+	}
 	if err := validateCredentialQuery(lookupURL, binding); err != nil {
 		return Result{}, err
 	}
@@ -65,15 +67,7 @@ func PerformLookup(ctx context.Context, contract operationsContract, binding Bin
 		AuthorityLimits: AuthorityLimits(),
 	}
 
-	httpClient := client
-	if httpClient == nil {
-		httpClient = &http.Client{
-			Timeout: time.Duration(binding.TimeoutMS) * time.Millisecond,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		}
-	}
+	httpClient := boundHTTPClient(client, binding)
 	response, err := httpClient.Do(request)
 	if err != nil {
 		result.Outcome = OutcomeLookupError

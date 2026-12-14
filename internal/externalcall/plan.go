@@ -96,6 +96,9 @@ func BuildPlan(contract operationsContract, binding Binding, selector string,
 		requestURL += "?" + query.Encode()
 		queryNames = append(queryNames, queryNamesOf(query)...)
 	}
+	if err := validateBoundURL(requestURL, binding); err != nil {
+		return RequestPlan{}, err
+	}
 	if err := validateCredentialQuery(requestURL, binding); err != nil {
 		return RequestPlan{}, err
 	}
@@ -127,6 +130,9 @@ func BuildLookupPlan(contract operationsContract, binding Binding, selector, ide
 	}
 	lookupPath := strings.ReplaceAll(binding.Lookup.Path, "{idempotencyKey}", url.PathEscape(idempotencyKey))
 	lookupURL := joinURL(binding.BaseURL, lookupPath)
+	if err := validateBoundURL(lookupURL, binding); err != nil {
+		return RequestPlan{}, err
+	}
 	if err := validateCredentialQuery(lookupURL, binding); err != nil {
 		return RequestPlan{}, err
 	}
@@ -509,6 +515,39 @@ func credentialHeaderName(credential Credential) string {
 		return credential.Header
 	}
 	return ""
+}
+
+// validateBoundURL confines an actual URL to the selected binding's origin
+// and base path. Refuse traversal rather than normalizing to another endpoint.
+func validateBoundURL(rawURL string, binding Binding) error {
+	base, baseErr := url.Parse(binding.BaseURL)
+	target, targetErr := url.Parse(rawURL)
+	if baseErr != nil || targetErr != nil || target.User != nil || target.Fragment != "" || strings.Contains(rawURL, "#") {
+		return newError("REQUEST_URL_INVALID", "invalid bound request URL")
+	}
+	if !strings.EqualFold(base.Scheme, target.Scheme) || !strings.EqualFold(base.Host, target.Host) {
+		return newError("REQUEST_DESTINATION_MISMATCH", "request origin differs from the selected binding")
+	}
+	if !safeBoundPath(base.Path) || !safeBoundPath(target.Path) {
+		return newError("REQUEST_URL_INVALID", "request path contains an ambiguous segment")
+	}
+	prefix := strings.TrimRight(base.Path, "/")
+	if prefix != "" && target.Path != prefix && !strings.HasPrefix(target.Path, prefix+"/") {
+		return newError("REQUEST_DESTINATION_MISMATCH", "request path is outside the selected binding")
+	}
+	return nil
+}
+
+func safeBoundPath(path string) bool {
+	if strings.Contains(path, "\\") {
+		return false
+	}
+	for _, segment := range strings.Split(path, "/") {
+		if segment == "." || segment == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 func joinURL(base, path string) string {

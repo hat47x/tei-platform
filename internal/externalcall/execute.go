@@ -58,6 +58,9 @@ func Execute(ctx context.Context, contract operationsContract, binding Binding, 
 	if err := binding.Validate(); err != nil {
 		return Result{}, newError("BINDING_INVALID", "%v", err)
 	}
+	if err := validateBoundURL(plan.URL, binding); err != nil {
+		return Result{}, err
+	}
 	if err := validateCredentialQuery(plan.URL, binding); err != nil {
 		return Result{}, err
 	}
@@ -120,15 +123,7 @@ func Execute(ctx context.Context, contract operationsContract, binding Binding, 
 		AuthorityLimits: AuthorityLimits(),
 	}
 
-	client := opts.Client
-	if client == nil {
-		client = &http.Client{
-			Timeout: time.Duration(binding.TimeoutMS) * time.Millisecond,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		}
-	}
+	client := boundHTTPClient(opts.Client, binding)
 	response, err := client.Do(request)
 	if err != nil {
 		result.Outcome = OutcomeTransportError
@@ -164,6 +159,19 @@ func Execute(ctx context.Context, contract operationsContract, binding Binding, 
 
 	result.Outcome, result.Retry = classifyResponse(response.StatusCode, conformance)
 	return result, nil
+}
+
+// boundHTTPClient preserves the injected transport and timeout, but never
+// permits a redirect to make a second request. Do not mutate a shared client.
+func boundHTTPClient(injected *http.Client, binding Binding) *http.Client {
+	client := http.Client{Timeout: time.Duration(binding.TimeoutMS) * time.Millisecond}
+	if injected != nil {
+		client = *injected
+	}
+	client.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return &client
 }
 
 var (

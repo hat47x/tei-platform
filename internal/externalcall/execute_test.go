@@ -53,7 +53,7 @@ func TestExecuteClassifiesResponses(t *testing.T) {
 			}))
 			defer server.Close()
 			plan := buildOrderPlan(t, server.URL)
-			result, err := Execute(context.Background(), loadFixtureContract(t), loadFixtureBinding(t), plan,
+			result, err := Execute(context.Background(), loadFixtureContract(t), lookupBindingAt(t, server.URL), plan,
 				ExecuteOptions{Secret: "test-token"})
 			if err != nil {
 				t.Fatalf("Execute: %v", err)
@@ -85,7 +85,7 @@ func TestExecuteRefusesMissingCredentialBeforeSending(t *testing.T) {
 	}))
 	defer server.Close()
 	plan := buildOrderPlan(t, server.URL)
-	_, err := Execute(context.Background(), loadFixtureContract(t), loadFixtureBinding(t), plan,
+	_, err := Execute(context.Background(), loadFixtureContract(t), lookupBindingAt(t, server.URL), plan,
 		ExecuteOptions{Secret: ""})
 	if Code(err) != "CREDENTIAL_ENV_MISSING" {
 		t.Fatalf("error code = %q (%v), want CREDENTIAL_ENV_MISSING", Code(err), err)
@@ -106,7 +106,7 @@ func TestExecuteSendsCredentialAndIdempotencyButNeverReturnsTheSecret(t *testing
 	}))
 	defer server.Close()
 	plan := buildOrderPlan(t, server.URL)
-	result, err := Execute(context.Background(), loadFixtureContract(t), loadFixtureBinding(t), plan,
+	result, err := Execute(context.Background(), loadFixtureContract(t), lookupBindingAt(t, server.URL), plan,
 		ExecuteOptions{Secret: "secret-token-value"})
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
@@ -136,7 +136,7 @@ func TestExecuteReportsTransportErrorWithLookupFirst(t *testing.T) {
 	}))
 	defer server.Close()
 	plan := buildOrderPlan(t, server.URL)
-	binding := loadFixtureBinding(t)
+	binding := lookupBindingAt(t, server.URL)
 	binding.TimeoutMS = 50
 	client := &http.Client{Timeout: 50 * time.Millisecond}
 	result, err := Execute(context.Background(), loadFixtureContract(t), binding, plan,
@@ -163,7 +163,7 @@ func TestExecuteKeepsAnAPIKeyQuerySecretOutOfTheResult(t *testing.T) {
 	}))
 	defer server.Close()
 	plan := buildOrderPlan(t, server.URL)
-	binding := loadFixtureBinding(t)
+	binding := lookupBindingAt(t, server.URL)
 	binding.Credential = &Credential{Scheme: "api-key-query", Env: "TEI_EXTERNAL_API_TOKEN", Query: "api_key"}
 	result, err := Execute(context.Background(), loadFixtureContract(t), binding, plan,
 		ExecuteOptions{Secret: "query-secret-value"})
@@ -195,7 +195,7 @@ func TestExecuteRedactsAQueryCredentialFromATransportError(t *testing.T) {
 	serverURL := server.URL
 	server.Close()
 	plan := buildOrderPlan(t, serverURL)
-	binding := loadFixtureBinding(t)
+	binding := lookupBindingAt(t, serverURL)
 	binding.Credential = &Credential{Scheme: "api-key-query", Env: "TEI_EXTERNAL_API_TOKEN", Query: "api_key"}
 	result, err := Execute(context.Background(), loadFixtureContract(t), binding, plan,
 		ExecuteOptions{Secret: "quoted secret/value"})
@@ -224,7 +224,7 @@ func TestExecuteDoesNotFollowRedirects(t *testing.T) {
 	}))
 	defer redirect.Close()
 	plan := buildOrderPlan(t, redirect.URL)
-	result, err := Execute(context.Background(), loadFixtureContract(t), loadFixtureBinding(t), plan,
+	result, err := Execute(context.Background(), loadFixtureContract(t), lookupBindingAt(t, redirect.URL), plan,
 		ExecuteOptions{Secret: "test-token"})
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
@@ -256,7 +256,7 @@ func TestExecuteObservesOnlyCompleteBoundedResponseBodies(t *testing.T) {
 				fmt.Fprint(w, tc.body)
 			}))
 			defer server.Close()
-			result, err := Execute(context.Background(), loadFixtureContract(t), loadFixtureBinding(t),
+			result, err := Execute(context.Background(), loadFixtureContract(t), lookupBindingAt(t, server.URL),
 				buildOrderPlan(t, server.URL), ExecuteOptions{Secret: "test-token"})
 			if err != nil || result.ExternalEffect != "unknown" {
 				t.Fatalf("unexpected result: %+v, error=%v", result, err)
