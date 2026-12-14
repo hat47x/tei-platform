@@ -168,4 +168,36 @@ func TestEveryAdvertisedPluginCommandRuns(t *testing.T) {
 			t.Errorf("%s answered with ok=false:\n%s", name, out)
 		}
 	}
+
+	// Three commands also accept a declared plugin instead of package bytes. `tei
+	// commands` advertises that flag, so a reader who trusts the advertisement can
+	// pass it; this runs that mode too, so the discovery record cannot advertise a
+	// mode that is unrunnable (P0-3, #951).
+	declaredCases := map[string][]string{
+		"plugin-dependency-closure":  {"-workspace", workspace, "-plugin", "tei.migration.atlas"},
+		"plugin-dependency-coupling": {"-workspace", workspace, "-plugin", "tei.migration.atlas"},
+		"plugin-candidate-set":       {"-workspace", workspace, "-plugin", "tei.migration.atlas"},
+	}
+	for name, args := range declaredCases {
+		code, out := run(append([]string{name}, args...)...)
+		if code != 0 {
+			t.Errorf("%s with -plugin exited %d; the advertised declared mode is not runnable:\n%s",
+				name, code, out)
+			continue
+		}
+		var envelope struct {
+			OK     bool `json:"ok"`
+			Result struct {
+				Source string `json:"source"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(out, &envelope); err != nil {
+			t.Errorf("%s with -plugin did not return an envelope: %v\n%s", name, err, out)
+			continue
+		}
+		if !envelope.OK || envelope.Result.Source != "declared-plugin" {
+			t.Errorf("%s with -plugin must answer ok and name its source: source=%q\n%s",
+				name, envelope.Result.Source, out)
+		}
+	}
 }
