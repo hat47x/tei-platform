@@ -74,8 +74,9 @@ type projectindexResult struct {
 		Files []string `json:"files"`
 	} `json:"features"`
 	Coverage struct {
-		ManagedFiles int `json:"managedFiles"`
-		OwnedFiles   int `json:"ownedFiles"`
+		ManagedFiles int      `json:"managedFiles"`
+		OwnedFiles   int      `json:"ownedFiles"`
+		IndexedRoots []string `json:"indexedRoots"`
 	} `json:"coverage"`
 	StartHere []struct {
 		ID    string `json:"id"`
@@ -98,7 +99,7 @@ func TestProjectIndexUnindexedWorkspaceIsAValidEmptyMap(t *testing.T) {
 	}
 	// Empty collections are [] rather than null so a reader that iterates the
 	// field does not need a separate null branch (#3456).
-	if result.Features == nil || result.StartHere == nil || result.References == nil || result.Findings == nil {
+	if result.Features == nil || result.StartHere == nil || result.References == nil || result.Findings == nil || result.Coverage.IndexedRoots == nil {
 		t.Fatalf("unindexed projection wrote a null collection: %+v", result)
 	}
 	if result.Coverage.ManagedFiles == 0 {
@@ -232,5 +233,22 @@ func TestProjectIndexRejectsWorldAndPositionalArguments(t *testing.T) {
 	code, err = projectIndexCommand(&out, "somewhere", "", "json", 1)
 	if err != nil || code != 2 || !strings.Contains(out.String(), "positional") {
 		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
+	}
+}
+
+func TestProjectIndexIndexedWorkspaceHasAnEmptyReferenceArray(t *testing.T) {
+	root := writeProjectIndexWorkspace(t, map[string]string{
+		"semantic/sales/index.tei.md": "# Sales\n\n" +
+			"<!-- tei: feature sales -->\n| item | value |\n| --- | --- |\n" +
+			"| title | Sales |\n| summary | Sales. |\n",
+	})
+	var out bytes.Buffer
+	code, err := projectIndexCommand(&out, root, "", "json", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
+	}
+	_, result := decodeProjectIndex(t, &out)
+	if result.Mode != "indexed" || result.References == nil || len(result.References) != 0 {
+		t.Fatalf("indexed result=%+v", result)
 	}
 }

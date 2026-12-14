@@ -154,7 +154,7 @@ func Build(managed []workspace.ManagedFile, indexes []workspace.FeatureIndex, so
 		References: []Reference{}, Findings: []Finding{}, StartHere: []StartHere{},
 		Coverage: Coverage{ManagedFiles: len(managed), Unowned: []string{}, IndexedRoots: []string{}},
 	}
-	out.Coverage.IndexedRoots = indexedRoots(indexes)
+	out.Coverage.IndexedRoots = indexedRoots(managed, indexes)
 	if len(indexes) == 0 {
 		return out
 	}
@@ -214,13 +214,17 @@ func Build(managed []workspace.ManagedFile, indexes []workspace.FeatureIndex, so
 // a position rather than as "this finding has no authored place".
 func rangePointer(r sourceindex.Range) *sourceindex.Range { return &r }
 
-func indexedRoots(indexes []workspace.FeatureIndex) []string {
+func indexedRoots(managed []workspace.ManagedFile, indexes []workspace.FeatureIndex) []string {
+	byPath := make(map[string]string, len(managed))
+	for _, file := range managed {
+		byPath[file.Path] = file.SourceRoot
+	}
 	seen := map[string]bool{}
-	var roots []string
+	roots := []string{}
 	for _, index := range indexes {
-		root := index.Dir
-		if i := strings.IndexByte(root, '/'); i >= 0 {
-			root = root[:i]
+		root, ok := byPath[index.File]
+		if !ok {
+			continue
 		}
 		if !seen[root] {
 			seen[root] = true
@@ -749,7 +753,7 @@ func startHere(features []Feature) []StartHere {
 }
 
 func referencesOf(features []Feature) []Reference {
-	var out []Reference
+	out := []Reference{}
 	for i := range features {
 		for j := range features[i].Requires {
 			require := features[i].Requires[j]
