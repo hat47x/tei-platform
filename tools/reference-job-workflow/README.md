@@ -60,7 +60,7 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-diagnose -spec job.json -c
 | 欄 | 意味 |
 | --- | --- |
 | `runKey` | `fixed`（同じ値）か `business-date`（occurrence の現地日付）。同じキーの実行は一つの run として扱い、再開判定はこのキーで引く |
-| `schedule` | `manual`・`interval`（`every` と `timeZone` が必須）・`daily`（`at` と必須の `timeZone`）。`catchUp` は取りこぼした occurrence を全部実行する（既定は最新だけ）。`overlap` は `forbid`（既定、ロックを取る）か `allow` |
+| `schedule` | `manual`・`interval`（`every` と `timeZone` が必須）・`daily`（`at` と必須の `timeZone`）・`cron`（5欄の式と必須の `timeZone`）。`catchUp` は取りこぼした occurrence を全部実行する（既定は最新だけ）。`overlap` は `forbid`（既定、ロックを取る）か `allow` |
 | `dependsOn` | 依存する step ID。循環・未知の ID は設計時に拒否 |
 | step `kind` | `etl`・`command`・`tei`・`eki` |
 | `outputs` | その step が作るはずのファイル。無い・digest が変わった場合は verify が問題として名指す |
@@ -126,6 +126,7 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-diagnose -spec job.json -c
 
 - `interval`: 前回の occurrence から `every` ごと。状態が無ければ「いま」を 1 回。
 - `daily`: `timeZone` の現地時刻 `at`。`catchUp` が false なら最新の 1 回だけ。初回も最新 1 回（履歴の全再生はしない）。
+- `cron`: `timeZone` で評価する5欄の式（分 時 日 月 曜日）。`*`・数値・範囲・`*/n`・カンマ列挙・月名/曜日名を受け、秒の欄は拒否します。マッチする分だけが occurrence です。
 - `manual` は `tick` が拒否します。
 - 重なり: `overlap=forbid` は `state-dir/jobflow.lock` を `O_EXCL` で取ります。取れなければ occurrence を `skipped` として報告し、失敗にはしません。`-stale-after` を超えたロックだけを stale として取り替えます。
 - 状態は `state-dir/schedule-state.json` に原子的に書きます（`tmp` → `rename`）。
@@ -171,7 +172,7 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-diagnose -spec job.json -c
 - EKI Task の実行完了・結果 body の受領・業務結果への昇格（受理の観測まで。`eki-control` を起動しての 202 は上で実測済み）
 - `tei` step の実 PostgreSQL を要する入口の実行
 - メッセージ・OData・REST からの取得、差分・増分、ストリーミング
-- 常駐スケジューラ、cron 式、通知、保持期限、同時実行の公平分配
+- 常駐スケジューラ、通知、保持期限、同時実行の公平分配
 
 ## 独立 Expected と試験
 

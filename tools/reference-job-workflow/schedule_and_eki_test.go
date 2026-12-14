@@ -464,6 +464,72 @@ func TestAFailedOccurrenceIsNotAdvancedAway(t *testing.T) {
 	}
 }
 
+func TestCronParsingAcceptsTheFiveFieldSubsetAndRefusesOthers(t *testing.T) {
+	expression, err := parseCron("*/10 2-4 * JAN-MAR MON-FRI")
+	if err != nil {
+		t.Fatalf("a supported expression was refused: %v", err)
+	}
+	mondayTwoTen := time.Date(2026, 1, 5, 2, 10, 0, 0, time.UTC)
+	if !expression.matches(mondayTwoTen) {
+		t.Fatal("the expression did not match Monday 02:10 in January")
+	}
+	saturday := time.Date(2026, 1, 10, 2, 10, 0, 0, time.UTC)
+	if expression.matches(saturday) {
+		t.Fatal("the expression matched Saturday although MON-FRI was declared")
+	}
+	for _, invalid := range []string{"", "* * * *", "* * * * * *", "60 * * * *", "*/0 * * * *", "5-1 * * * *"} {
+		if _, err := parseCron(invalid); err == nil {
+			t.Fatalf("invalid expression %q was accepted", invalid)
+		}
+	}
+}
+
+func TestCronScheduleIsDueOnlyAtMatchingMinutes(t *testing.T) {
+	spec := Spec{
+		ID: "cron-probe", Revision: "1",
+		RunKey:   RunKeySpec{Source: RunKeyBusinessDate},
+		Schedule: &Schedule{Kind: ScheduleCron, Cron: "*/10 * * * *", TimeZone: "UTC"},
+	}
+	// 00:05 is not a matching minute: nothing is due and the next is 00:10.
+	now := time.Date(2026, 1, 1, 0, 5, 0, 0, time.UTC)
+	due, next, err := dueOccurrences(spec, nil, now, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(due) != 0 {
+		t.Fatalf("a cron tick at a non-matching minute ran something: %+v", due)
+	}
+	if next == nil || !next.Equal(time.Date(2026, 1, 1, 0, 10, 0, 0, time.UTC)) {
+		t.Fatalf("next due is not 00:10: %v", next)
+	}
+	// At exactly 00:10 the occurrence is due.
+	at := time.Date(2026, 1, 1, 0, 10, 0, 0, time.UTC)
+	due, _, err = dueOccurrences(spec, nil, at, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(due) != 1 || due[0].BusinessDate != "2026-01-01" {
+		t.Fatalf("the matching minute was not due: %+v", due)
+	}
+}
+
+func TestCronCatchUpCollectsEveryMissedMinute(t *testing.T) {
+	spec := Spec{
+		ID: "cron-probe", Revision: "1",
+		RunKey:   RunKeySpec{Source: RunKeyBusinessDate},
+		Schedule: &Schedule{Kind: ScheduleCron, Cron: "*/10 * * * *", TimeZone: "UTC", CatchUp: true},
+	}
+	state := &scheduleState{LastDue: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	now := time.Date(2026, 1, 1, 0, 31, 0, 0, time.UTC)
+	due, _, err := dueOccurrences(spec, state, now, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(due) != 3 {
+		t.Fatalf("catch-up due: %+v", due)
+	}
+}
+
 func TestJobflowRunReportIsJSONEncodable(t *testing.T) {
 	specPath := etlSpec(t)
 	journal := filepath.Join(t.TempDir(), "journal.jsonl")

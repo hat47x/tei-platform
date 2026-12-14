@@ -55,6 +55,7 @@ const (
 	ScheduleManual   = "manual"
 	ScheduleInterval = "interval"
 	ScheduleDaily    = "daily"
+	ScheduleCron     = "cron"
 )
 
 // Run key sources. A run key is what makes two attempts the same run.
@@ -124,6 +125,9 @@ type Schedule struct {
 	Every string `json:"every,omitempty"`
 	// At is the local clock time (HH:MM) for ScheduleDaily.
 	At string `json:"at,omitempty"`
+	// Cron is a five-field cron expression (minute hour day-of-month month
+	// day-of-week) for ScheduleCron. It is evaluated in TimeZone.
+	Cron string `json:"cron,omitempty"`
 	// TimeZone is an IANA name. A daily schedule without one is refused,
 	// because the local zone decides which date a run belongs to.
 	TimeZone string `json:"timeZone,omitempty"`
@@ -341,8 +345,18 @@ func (s *Schedule) validate() error {
 		if _, err := time.LoadLocation(s.TimeZone); err != nil {
 			return fmt.Errorf("schedule.timeZone %q is not an IANA zone: %w", s.TimeZone, err)
 		}
+	case ScheduleCron:
+		if s.TimeZone == "" {
+			return fmt.Errorf("schedule.timeZone is required for a cron schedule: the expression is evaluated in a zone")
+		}
+		if _, err := time.LoadLocation(s.TimeZone); err != nil {
+			return fmt.Errorf("schedule.timeZone %q is not an IANA zone: %w", s.TimeZone, err)
+		}
+		if _, err := parseCron(s.Cron); err != nil {
+			return fmt.Errorf("schedule.cron: %w", err)
+		}
 	default:
-		return fmt.Errorf("schedule.kind is %q, want %q, %q or %q", s.Kind, ScheduleManual, ScheduleInterval, ScheduleDaily)
+		return fmt.Errorf("schedule.kind is %q, want %q, %q, %q or %q", s.Kind, ScheduleManual, ScheduleInterval, ScheduleDaily, ScheduleCron)
 	}
 	if s.Overlap != "" && s.Overlap != "forbid" && s.Overlap != "allow" {
 		return fmt.Errorf("schedule.overlap is %q, want forbid or allow", s.Overlap)

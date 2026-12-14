@@ -108,7 +108,7 @@ func Tick(ctx context.Context, options TickOptions) (TickReport, error) {
 		return report, err
 	}
 	report.Schedule = ScheduleSummary{
-		Kind: spec.Schedule.Kind, Every: spec.Schedule.Every, At: spec.Schedule.At,
+		Kind: spec.Schedule.Kind, Every: spec.Schedule.Every, At: spec.Schedule.At, Cron: spec.Schedule.Cron,
 		TimeZone: spec.Schedule.TimeZone, CatchUp: spec.Schedule.CatchUp, Overlap: spec.Schedule.Overlap,
 	}
 	stateDir := options.StateDir
@@ -349,12 +349,58 @@ func dueOccurrences(spec Spec, state *scheduleState, now time.Time, maxCatchUp i
 			next = dailyAt(latest.In(location).AddDate(0, 0, 1), hour, minute, location)
 		}
 		return due, &next, nil
+	case ScheduleCron:
+		location, err := time.LoadLocation(spec.Schedule.TimeZone)
+		if err != nil {
+			return nil, nil, err
+		}
+		expression, err := parseCron(spec.Schedule.Cron)
+		if err != nil {
+			return nil, nil, err
+		}
+		var due []Occurrence
+		first := now.Truncate(time.Minute)
+		if state != nil && !state.LastDue.IsZero() {
+			first = state.LastDue.Add(time.Minute).Truncate(time.Minute)
+		}
+		cursor := first
+		scanned := 0
+		for !cursor.After(now) && len(due) < maxCatchUp && scanned < 525600 {
+			if expression.matches(cursor.In(location)) {
+				due = append(due, cronOccurrence(spec, cursor, location))
+			}
+			cursor = cursor.Add(time.Minute)
+			scanned++
+		}
+		if !spec.Schedule.CatchUp && len(due) > 1 {
+			due = due[len(due)-1:]
+		}
+		base := now
+		if len(due) > 0 {
+			base = due[len(due)-1].DueAt
+		}
+		next, err := expression.nextAtOrAfter(base.Add(time.Minute))
+		if err != nil {
+			return nil, nil, err
+		}
+		return due, &next, nil
 	default:
 		return nil, nil, fmt.Errorf("schedule kind %q is not tickable", spec.Schedule.Kind)
 	}
 }
 
 func intervalOccurrence(spec Spec, dueAt time.Time, location *time.Location) Occurrence {
+	occurrence := Occurrence{DueAt: dueAt}
+	if normalizedRunKeySource(spec) == RunKeyFixed {
+		occurrence.RunKey = spec.RunKey.Value
+		return occurrence
+	}
+	occurrence.BusinessDate = dueAt.In(location).Format("2006-01-02")
+	occurrence.RunKey = occurrence.BusinessDate
+	return occurrence
+}
+
+func cronOccurrence(spec Spec, dueAt time.Time, location *time.Location) Occurrence {
 	occurrence := Occurrence{DueAt: dueAt}
 	if normalizedRunKeySource(spec) == RunKeyFixed {
 		occurrence.RunKey = spec.RunKey.Value

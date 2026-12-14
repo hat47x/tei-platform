@@ -78,6 +78,7 @@ type ScheduleSummary struct {
 	Kind     string `json:"kind"`
 	Every    string `json:"every,omitempty"`
 	At       string `json:"at,omitempty"`
+	Cron     string `json:"cron,omitempty"`
 	TimeZone string `json:"timeZone,omitempty"`
 	CatchUp  bool   `json:"catchUp,omitempty"`
 	Overlap  string `json:"overlap,omitempty"`
@@ -180,7 +181,7 @@ func Design(options Options) (DesignReport, error) {
 	}
 	if spec.Schedule != nil {
 		report.Schedule = &ScheduleSummary{
-			Kind: spec.Schedule.Kind, Every: spec.Schedule.Every, At: spec.Schedule.At,
+			Kind: spec.Schedule.Kind, Every: spec.Schedule.Every, At: spec.Schedule.At, Cron: spec.Schedule.Cron,
 			TimeZone: spec.Schedule.TimeZone, CatchUp: spec.Schedule.CatchUp, Overlap: spec.Schedule.Overlap,
 		}
 	}
