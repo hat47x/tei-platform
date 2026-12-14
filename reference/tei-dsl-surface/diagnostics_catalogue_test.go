@@ -285,26 +285,48 @@ rule demo.d.r
 	"E_INPUT_UNKNOWN": func(t *testing.T) *Diagnostics {
 		return lowerError(t, "namespace demo\ndata D\n  attribute a std.decimal\n  attribute b std.decimal\noperator demo.o\n  takes value: number\nrule demo.d.r\n  demo.d.a is demo.o other: demo.d.b\n")
 	},
+	"E_CANDIDATE_KEY_SHAPE": func(t *testing.T) *Diagnostics {
+		return lowerError(t, "namespace demo\ndata D\n  attribute a std.decimal\n  candidate-key K K2\n")
+	},
+	"E_CARDINALITY": func(t *testing.T) *Diagnostics {
+		return lowerError(t, "namespace demo\ndata E\n  attribute a std.decimal\ndata D\n  attribute b std.decimal\n  relation r to demo.e most\n")
+	},
+	"E_DATA_NAMESPACE": func(t *testing.T) *Diagnostics {
+		return lowerError(t, "namespace demo\ndata other.thing\n  attribute a std.decimal\n")
+	},
+	"E_DECLARATION": func(t *testing.T) *Diagnostics {
+		return lowerError(t, "namespace demo\n1\n")
+	},
+	"E_FLAG_SHAPE": func(t *testing.T) *Diagnostics {
+		return lowerError(t, "namespace demo\noperator demo.o\n  takes value: number\n  refutes on some\n")
+	},
+	"E_MACRO_SHAPE": func(t *testing.T) *Diagnostics {
+		return lowerError(t, "namespace demo\nmacro\n  params p\n  template\n    data D\n")
+	},
+
+	"E_KEY_LINE": func(t *testing.T) *Diagnostics {
+		return lowerError(t, "namespace demo\ndata D\n  attribute a std.decimal\n  candidate-key K\n    \"text\"\n")
+	},
+	"E_RELATION_KEY": func(t *testing.T) *Diagnostics {
+		return lowerError(t, "namespace demo\ndata B\n  attribute y std.decimal\ndata D\n  attribute b std.decimal\n  relation r to demo.b one\n    key demo.d.b b\n")
+	},
+	"E_RULE_INPUT": func(t *testing.T) *Diagnostics {
+		return lowerError(t, "namespace demo\ndata D\n  attribute a std.decimal\noperator demo.o\n  takes value: number\n  takes low: number\nrule demo.d.r\n  demo.d.a is demo.o low\n")
+	},
 }
 
 // diagnosticNotYetExercised lists codes that no case above produces yet. An
 // entry that gains a case must be removed from here.
 var diagnosticNotYetExercised = map[string]string{
-	"E_CANDIDATE_KEY_SHAPE":  "candidate-key declaration shape",
-	"E_CARDINALITY":          "relation cardinality",
-	"E_DATA_NAMESPACE":       "data id outside its namespace",
 	"E_DATA_TABLE_ATTRIBUTE": "data table attribute row",
+	"E_SYMBOL":               "symbol shape (emitter path not reachable from a bad attribute symbol)",
 	"E_DATA_TABLE_DATA":      "data table data declaration",
-	"E_DECLARATION":          "declaration in an unexpected place",
 	"E_EXAMPLE_CELL":         "example table cell shape",
 	"E_EXAMPLE_DECIDE":       "example expectation cannot be decided",
 	"E_EXAMPLE_ITEM":         "example item without rows",
 	"E_EXAMPLE_ROW":          "example table row shape",
 	"E_EXAMPLE_RULE":         "example names an unknown rule",
 	"E_EXAMPLE_TABLE":        "example markdown table shape",
-	"E_FLAG_SHAPE":           "refutes/confirms shape",
-	"E_KEY_LINE":             "candidate-key body line",
-	"E_MACRO_SHAPE":          "macro declaration shape",
 	"E_PROJECT_ATTRIBUTE":    "projection of an invalid attribute",
 	"E_PROJECT_DATA":         "projection of an invalid data",
 	"E_PROJECT_EXAMPLE_ITEM": "projection of an invalid example item",
@@ -312,10 +334,7 @@ var diagnosticNotYetExercised = map[string]string{
 	"E_PROJECT_RELATION":     "projection of an invalid relation",
 	"E_PROJECT_RULE":         "projection of an invalid rule",
 	"E_PROJECT_TYPE":         "projection of an invalid type",
-	"E_RELATION_KEY":         "relation key shape",
-	"E_RULE_INPUT":           "rule input line shape",
 	"E_RULE_KIND":            "rule kind this reference cannot evaluate",
-	"E_SYMBOL":               "declaration symbol shape",
 	"E_WORKSPACE_NAMESPACE":  "workspace namespace mismatch",
 }
 
