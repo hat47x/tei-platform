@@ -377,9 +377,14 @@ func TestDiscoveredRepositoryReadmesPass(t *testing.T) {
 	if err != nil {
 		t.Fatalf("discover: %v", err)
 	}
-	if len(paths) < 2 {
-		t.Fatalf("discovered only %d README(s); the measurement is wrong: %v", len(paths), paths)
+	// This is a regression floor, not the discovery registry. New README
+	// sections and cases are still discovered without editing this test.
+	required := map[string][]string{
+		"README.md": {"R1-valid-workspace", "R2-missing-workspace"},
+		"tools/reference-hash-id/README.md": {"H1-pinned-document", "H2-wrong-source-pin", "H3-authority-none"},
+		"tools/reference-planning-cpm/README.md": {"P1-base-schedule", "P2-comparison-reported", "P3-cycle-is-not-zero"},
 	}
+	seen := map[string]map[string]bool{}
 	for _, path := range paths {
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
@@ -391,7 +396,9 @@ func TestDiscoveredRepositoryReadmesPass(t *testing.T) {
 			if err != nil {
 				t.Fatalf("check %s: %v", rel, err)
 			}
+			seen[rel] = map[string]bool{}
 			for _, c := range report.Cases {
+				seen[rel][c.CaseID] = true
 				if c.Status != "PASS" {
 					t.Errorf("%s %s: %s %v %s", rel, c.CaseID, c.Status, c.Failures, c.Error)
 				}
@@ -400,6 +407,31 @@ func TestDiscoveredRepositoryReadmesPass(t *testing.T) {
 				t.Fatalf("%s has no cases", rel)
 			}
 		})
+	}
+	for path, cases := range required {
+		for _, id := range cases {
+			if !seen[path][id] {
+				t.Errorf("existing BDD witness missing: %s / %s", path, id)
+			}
+		}
+	}
+}
+
+func TestDiscoverRefusesMarkdownSymlink(t *testing.T) {
+	root := t.TempDir()
+	section := "## 振る舞い仕様（README駆動BDD）\n"
+	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte(section), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.md")
+	if err := os.WriteFile(outside, []byte(section), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "linked.md")); err != nil {
+		t.Skipf("cannot create symlink on this host: %v", err)
+	}
+	if paths, err := discoverReadmes(root); err == nil || !strings.Contains(err.Error(), "non-regular Markdown") || len(paths) != 0 {
+		t.Fatalf("linked Markdown was not refused: paths=%v err=%v", paths, err)
 	}
 }
 
