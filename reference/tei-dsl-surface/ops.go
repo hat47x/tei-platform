@@ -294,6 +294,22 @@ var referenceOperators = map[string]operatorImpl{
 		}
 		return args[0].Truth, nil
 	},
+	// The day predicates (#6485's shipped day family). A day is read as a day
+	// (YYYY-MM-DD text checked by parseCalendarDay), never through the decimal
+	// reader where "2026-04-01" would not be a value anyone wrote. before is
+	// strict; not-before / not-after include equality. An absent deadline or
+	// cutoff keeps its own reason unless a mapping states `open` (this
+	// reference carries no `open`), so it stays undecided rather than becoming
+	// a day nobody wrote.
+	"tei.day.before": func(args []TypedValue) (bool, error) {
+		return dayCompare(args, "before", func(c int) bool { return c < 0 })
+	},
+	"tei.day.not-before": func(args []TypedValue) (bool, error) {
+		return dayCompare(args, "not-before", func(c int) bool { return c >= 0 })
+	},
+	"tei.day.not-after": func(args []TypedValue) (bool, error) {
+		return dayCompare(args, "not-after", func(c int) bool { return c <= 0 })
+	},
 	// tei.text.same-as is the product's single-record text equality: both
 	// inputs are texts and the record answers whether they spell the same
 	// text. An absent cell is a reading the evaluator keeps undecided unless a
@@ -682,6 +698,45 @@ func decideNotAfter(rows []Row, coverage string, refutes, confirms bool, d *Rule
 		}
 		return start.Text <= end.Text, false, false, nil
 	})
+}
+
+// dayCompare compares two calendar days for a per-record day predicate. Both
+// inputs must be days; the comparison is the ordering the day text states.
+func dayCompare(args []TypedValue, operator string, holds func(int) bool) (bool, error) {
+	if len(args) != 2 {
+		return false, fmt.Errorf("tei.day.%s takes value and its bound", operator)
+	}
+	value, err := dayText(args[0])
+	if err != nil {
+		return false, fmt.Errorf("tei.day.%s: %v", operator, err)
+	}
+	bound, err := dayText(args[1])
+	if err != nil {
+		return false, fmt.Errorf("tei.day.%s: %v", operator, err)
+	}
+	cmp := 0
+	switch {
+	case value < bound:
+		cmp = -1
+	case value > bound:
+		cmp = 1
+	}
+	return holds(cmp), nil
+}
+
+// dayText reads one calendar day from a value. The loaders deliver a date as
+// YYYY-MM-DD text, and the check is the same parseCalendarDay the type check
+// uses, so a malformed day is a type error rather than a string comparison.
+func dayText(v TypedValue) (string, error) {
+	switch v.Kind {
+	case ValueText, ValueDate:
+		if _, err := parseCalendarDay(v.Text); err != nil {
+			return "", err
+		}
+		return v.Text, nil
+	default:
+		return "", fmt.Errorf("reads a calendar day, got %s", v.Kind)
+	}
 }
 
 // anySameAs compares two values of an `any` input as the values they were

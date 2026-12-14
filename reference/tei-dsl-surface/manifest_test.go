@@ -74,13 +74,16 @@ func TestManifestSelectionsAreRepresentableInTheDSL(t *testing.T) {
 
 // A manifest may select an implementation this reference does not carry. The
 // selection is still representable; evaluation refuses it and names the
-// implementation, because a selection is not an implementation.
-func TestSelectedImplementationTheReferenceLacksIsRefusedAtEvaluation(t *testing.T) {
+// implementation, because a selection is not an implementation. The name used
+// here is deliberately not a product builtin either: the reference now carries
+// every shipped number/text/truth/presence/any/day builtin, so "it is shipped
+// but not carried" is no longer a representable fact.
+func TestSelectedImplementationTheReferenceDoesNotProvideIsRefusedAtEvaluation(t *testing.T) {
 	src := `namespace cases
 operator cases.deliver_not_after
   takes value: date
   takes cutoff: date
-implement cases.deliver_not_after use tei.day.not-after
+implement cases.deliver_not_after use tei.example.not-provided
 rule cases.order_line.deliver_by_ordered
   cases.order_line.deliver_by is cases.deliver_not_after cutoff: cases.order_line.ordered_on
 `
@@ -91,7 +94,7 @@ rule cases.order_line.deliver_by_ordered
 	rows := Rows{"cases.order_line": RowSet{Rows: nil, Coverage: CoverageComplete}}
 	_, err = w.Decide("cases.order_line.deliver_by_ordered", rows)
 	ds, ok := err.(*Diagnostics)
-	if !ok || ds.Items[0].Code != "E_NO_IMPLEMENTATION" || !strings.Contains(ds.Items[0].Message, "tei.day.not-after") {
+	if !ok || ds.Items[0].Code != "E_NO_IMPLEMENTATION" || !strings.Contains(ds.Items[0].Message, "tei.example.not-provided") {
 		t.Fatalf("err = %v", err)
 	}
 }

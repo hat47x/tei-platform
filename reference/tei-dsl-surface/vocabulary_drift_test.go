@@ -20,15 +20,7 @@ func TestProductBuiltinVocabularyIsClassified(t *testing.T) {
 	// the common foundation with a representative subset (number/text/any
 	// per-record and row-scoped forms plus the existential duals), and does not
 	// port the day/presence/truth families or the remaining one-sided forms.
-	notCarried := map[string]bool{
-		"tei.day.before":           true,
-		"tei.day.every-not-after":  true,
-		"tei.day.every-not-before": true,
-		"tei.day.not-after":        true,
-		"tei.day.not-before":       true,
-		"tei.day.some-after":       true,
-		"tei.day.some-before":      true,
-	}
+	notCarried := map[string]bool{}
 	carried := 0
 	for _, impl := range validationeval.BuiltinImplementations() {
 		_, perRecord := referenceOperators[impl.ID]

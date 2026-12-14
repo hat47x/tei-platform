@@ -8,7 +8,7 @@
 
 ## 統合面
 
-記録時点のreference testは**358 PASS**（`TestAcceptanceChecklistPassRowsNameATest`が各PASS行の試験名を検査）。
+記録時点のreference testは**361 PASS**（`TestAcceptanceChecklistPassRowsNameATest`が各PASS行の試験名を検査）。
 
 | 面 | 状態 | 根拠 | 主な試験 |
 | --- | --- | --- | --- |
@@ -19,7 +19,7 @@
 | Data item table（5列） | PASS | `ParseDataTable`→data形式、製品LoaderとData一致 | `TestDataTableSourceLowersToTheSameNamespaceAsTheProductLoader` |
 | 例示表（read/write/role） | PASS | 製品Loader往復、example role保持、型付きセル | `TestProjectedExamplesKeepTheExampleRole` |
 | native/authoring/example射影 | PASS | 製品Workspaceで再読・namespace/例一致 | `TestFullDslSourceProjectsIntoAProductWorkspace` |
-| 契約と実装選択の分離 | PASS | `implement`、未選択拒否、builtin名照合 | `TestSelectedImplementationTheReferenceLacksIsRefusedAtEvaluation` |
+| 契約と実装選択の分離 | PASS | `implement`、未選択拒否、builtin名照合 | `TestSelectedImplementationTheReferenceDoesNotProvideIsRefusedAtEvaluation` |
 | 行スコープ演算 | PASS | Tri・Coverage・空関係fold・定数・`per`必須 | `TestRowScopedRuleWithoutScopeIsRefused` |
 | Scope（per relation） | PASS | target検査、未知scope拒否、射影 | `TestScopeRelationIsRecordedAndProjected` |
 | 宣言順・複数Source | PASS | 規則より先に宣言をlowering | `TestCrossSourceRuleAndDefinitionsLowerTheSame` |
@@ -30,6 +30,7 @@
 | 製品Workspace直接読取 | PASS | `workspace.Load`のNamespace/選択/例示 | `TestLoadWorkspaceReconstructsTheProductDeclarations` |
 | 製品CLI `tei dsl` | PASS | read-only観測路、exit code、契約試験 | `TestDslCommandDecidesWithTheShellExitCodes` |
 | truth predicate（型付き操作） | PASS | `tei.truth.is-false`（true=not-satisfied・false=satisfied・absent/unread=undecided・number拒否）と行スコープ`tei.truth.every-is-false`（true行で反例・absent/unreadでundecided・空関係成立）を製品意味で固定 | `TestTruthIsFalseDecidesPresentTruths`・`TestEveryIsFalseDecidesRows` |
+| day族（型付き操作） | PASS | `before`厳密・`not-before`／`not-after`等号含む・行スコープ4種。日付は`parseCalendarDay`で検査、不正は`E_TYPE`、未読undecided | `TestDayBeforeIsStrict`・`TestDayNotBeforeAndNotAfterIncludeEquality` |
 | truth肯定形（型付き操作） | PASS | `is-true`／`every-is-true`が同じ三状態で逆の問いに答える | `TestTruthIsTrueAndEveryIsTrue` |
 | presence/truth存在dual（型付き操作） | PASS | `some-present`／`some-absent`／`truth.some-is-true`／`some-is-false`。witness確定・未読undecided・空関係反例 | `TestPresenceSomePresentAndAbsent`・`TestTruthSomeIsTrueAndFalse` |
 | number行スコープ形（型付き操作） | PASS | `every-non-negative`／`every-non-zero`／`every-at-least`／`some-negative`／`some-zero`。境界含む・空関係every成立/some反例 | `TestNumberEveryNonNegativeAndNonZero` |
@@ -38,6 +39,7 @@
 | any predicate（型付き操作） | PASS | `same-as`／`different-from`が読まれた型ごとに比較（number 5とtext "5"は別値）、未読はundecided | `TestAnySameAsComparesTypedValues` |
 | text predicate（型付き操作） | PASS | `same-as`（2 textの等値）・`every-same-as`・`some-different-from`・`some-empty`を行単位比較で固定（空textは値） | `TestTextSameAsDecidesTwoTexts`・`TestTextEverySameAsAndSomeDifferent` |
 | presence predicate（型付き操作） | PASS | `is-absent`／`is-present`の3状態区別と、行スコープ`every-present`／`every-absent`（値行/空セル行が答え・未読undecided・空関係成立） | `TestPresenceIsAbsentDecidesThreeStates`・`TestPresenceEveryDecidesRows` |
+| day族（型付き操作） | PASS | `before`厳密・`not-before`／`not-after`等号含む・行スコープ4種。日付は`parseCalendarDay`で検査、不正は`E_TYPE`、未読undecided | `TestDayBeforeIsStrict`・`TestDayNotBeforeAndNotAfterIncludeEquality` |
 | truth肯定形（型付き操作） | PASS | `is-true`／`every-is-true`が同じ三状態で逆の問いに答える | `TestTruthIsTrueAndEveryIsTrue` |
 | presence/truth存在dual（型付き操作） | PASS | `some-present`／`some-absent`／`truth.some-is-true`／`some-is-false`。witness確定・未読undecided・空関係反例 | `TestPresenceSomePresentAndAbsent`・`TestTruthSomeIsTrueAndFalse` |
 | number行スコープ形（型付き操作） | PASS | `every-non-negative`／`every-non-zero`／`every-at-least`／`some-negative`／`some-zero`。境界含む・空関係every成立/some反例 | `TestNumberEveryNonNegativeAndNonZero` |

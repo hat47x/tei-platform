@@ -52,7 +52,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は358件、`--- FAIL` は0件（2026-12-13〜14のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は361件、`--- FAIL` は0件（2026-12-13〜14のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -265,8 +265,8 @@ Operatorの契約と実装の選択を別宣言にした。`implement <operator>
   `tei.number.sum-at-most`等は製品側で`UNAVAILABLE`になる（同じ境界の反対側）。
 - 製品Workspace manifestの選択（`Result.OperatorImplementations`）は`implement`宣言として
   representable。`TestManifestSelectionsAreRepresentableInTheDSL`がmanifestの6組とDSLへ
-  書き込んだ選択のmapを比較する。選択された実装をプログラムが持たない場合は0行でも
-  `E_NO_IMPLEMENTATION`（`TestSelectedImplementationTheReferenceLacksIsRefusedAtEvaluation`）、
+  書き込んだ選択のmapを比較する。選択された実装をプログラムが持たない場合は0行でも（参照は全47出荷builtinを運ぶため、名前は製品にも参照にも無い`tei.example.not-provided`で示す）
+  `E_NO_IMPLEMENTATION`（`TestSelectedImplementationTheReferenceDoesNotProvideIsRefusedAtEvaluation`）、
   未宣言operatorへの選択は`E_IMPLEMENT_OPERATOR`。
 - 参照実装の集合はReference内で固定であり、選択は受理・実行権限・Provider選択ではない。
 

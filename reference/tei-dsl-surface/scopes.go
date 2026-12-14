@@ -82,6 +82,22 @@ func operatorHasEachRowInput(op semantic.Operator) bool {
 type rowOperatorImpl func(cols map[string][]RowReading) (Tri, string, *Diagnostic)
 
 var rowReferenceOperators = map[string]rowOperatorImpl{
+	// The row day predicates: every row's day not before its deadline / not
+	// after its cutoff, and "some row is before its deadline / after its
+	// cutoff". A day that was not read or holds no value cannot answer; a row
+	// that is not a day is a type error.
+	"tei.day.every-not-before": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return dayEveryFold(cols, "value", "deadline", "tei.day.every-not-before", func(c int) bool { return c >= 0 })
+	},
+	"tei.day.every-not-after": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return dayEveryFold(cols, "value", "cutoff", "tei.day.every-not-after", func(c int) bool { return c <= 0 })
+	},
+	"tei.day.some-before": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return daySomeFold(cols, "value", "deadline", "tei.day.some-before", func(c int) bool { return c < 0 })
+	},
+	"tei.day.some-after": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return daySomeFold(cols, "value", "cutoff", "tei.day.some-after", func(c int) bool { return c > 0 })
+	},
 	// The remaining number row-scoped predicates (#6485's shipped set).
 	"tei.number.every-non-negative": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
 		return numberEveryPredicate(cols, "tei.number.every-non-negative", func(n float64) bool { return n >= 0 }, TriYes, triAnd)
@@ -749,6 +765,62 @@ func numberEveryFoldCompare(cols map[string][]RowReading, name, boundName, opera
 		answers = append(answers, TriNo)
 	}
 	return triFold(TriYes, triAnd, answers), reason, nil
+}
+
+// dayEveryFold folds two day columns with one comparison per row. The empty
+// relation holds; a row whose day or bound is missing contributes Maybe with
+// its reason; a row that is not a day is a type error.
+func dayEveryFold(cols map[string][]RowReading, dayName, boundName, operator string, holds func(int) bool) (Tri, string, *Diagnostic) {
+	return dayFold(cols, dayName, boundName, operator, TriYes, triAnd, holds)
+}
+
+// daySomeFold is the existential dual: some row witnesses the comparison. The
+// empty relation refutes "some row".
+func daySomeFold(cols map[string][]RowReading, dayName, boundName, operator string, holds func(int) bool) (Tri, string, *Diagnostic) {
+	return dayFold(cols, dayName, boundName, operator, TriNo, triOr, holds)
+}
+
+func dayFold(cols map[string][]RowReading, dayName, boundName, operator string, identity Tri, join func(a, b Tri) Tri, holds func(int) bool) (Tri, string, *Diagnostic) {
+	values, bounds, dg := pairedColumns(cols, dayName, boundName)
+	if dg != nil {
+		return TriMaybe, "", dg
+	}
+	if len(values) == 0 {
+		return identity, "", nil
+	}
+	var answers []Tri
+	reason := ""
+	for i := range values {
+		v, b := values[i], bounds[i]
+		if v.State != RowPresent || b.State != RowPresent {
+			answers = append(answers, TriMaybe)
+			if reason == "" {
+				reason = rowReason(v, b, i)
+			}
+			continue
+		}
+		day, err := dayText(v.Value)
+		if err != nil {
+			return TriMaybe, "", &Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("%s: row %d: %v", operator, i+1, err)}
+		}
+		bound, err := dayText(b.Value)
+		if err != nil {
+			return TriMaybe, "", &Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("%s: row %d: %v", operator, i+1, err)}
+		}
+		cmp := 0
+		switch {
+		case day < bound:
+			cmp = -1
+		case day > bound:
+			cmp = 1
+		}
+		if holds(cmp) {
+			answers = append(answers, TriYes)
+			continue
+		}
+		answers = append(answers, TriNo)
+	}
+	return triFold(identity, join, answers), reason, nil
 }
 
 func pairedColumns(cols map[string][]RowReading, first, second string) ([]RowReading, []RowReading, *Diagnostic) {
