@@ -3,6 +3,7 @@ package sqlitequery_test
 import (
 	"context"
 	"database/sql"
+	"reflect"
 	"testing"
 
 	_ "modernc.org/sqlite"
@@ -11,7 +12,6 @@ import (
 	"tei/internal/core"
 	"tei/internal/database"
 	"tei/internal/database/persistence"
-	sqlitedialect "tei/internal/database/sqlgen/sqlite"
 	"tei/internal/driver"
 	sqlitequery "tei/internal/driver/queryruntime/sqlite"
 	"tei/internal/ir"
@@ -38,7 +38,7 @@ func TestRelationQueryOnSQLiteJoinsThroughTheAlias(t *testing.T) {
 		CREATE TABLE customers (id TEXT PRIMARY KEY, name TEXT NOT NULL);
 		CREATE TABLE order_products (order_id TEXT NOT NULL, product_id TEXT NOT NULL);
 		CREATE TABLE products (id TEXT PRIMARY KEY, name TEXT NOT NULL);
-		INSERT INTO orders (id, customer_id, status) VALUES ('O1','C1','active'), ('O2','C2','inactive');
+		INSERT INTO orders (id, customer_id, status) VALUES ('O1','C1','active'), ('O2','C2','inactive'), ('O3','missing','active');
 		INSERT INTO customers (id, name) VALUES ('C1','Alice'), ('C2','Bob');
 		INSERT INTO products (id, name) VALUES ('P1','Pen'), ('P2','Paper');
 		INSERT INTO order_products (order_id, product_id) VALUES ('O1','P1'), ('O1','P2'), ('O2','P1');
@@ -159,14 +159,13 @@ func TestRelationQueryOnSQLiteJoinsThroughTheAlias(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExecuteRelationQuery (single step) error: %v", err)
 	}
-	if len(result.Raw.Rows) != 2 {
-		t.Fatalf("single-step rows=%d, want 2 (every order keeps its row)", len(result.Raw.Rows))
-	}
-	// The first row is O1/Alice: the joined Data is read through its alias, so
-	// the customer name is the one the key points at.
-	if got := result.Raw.Rows[0][1]; got != "Alice" {
-		t.Fatalf("first row customer=%v, want Alice (the join condition did not use the key)", got)
-	}
+	// No ORDER BY is declared: compare a multiset, not the first row. The
+	// unmatched order must survive the default LEFT JOIN with a NULL name.
+	assertSQLiteRelationRows(t, result, map[[2]any]int{
+		{"O1", "Alice"}: 1,
+		{"O2", "Bob"}:   1,
+		{"O3", nil}:     1,
+	})
 
 	many, err := resolver.ResolveRelationQuery("sales", "sales.order_products")
 	if err != nil {
@@ -176,19 +175,38 @@ func TestRelationQueryOnSQLiteJoinsThroughTheAlias(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExecuteRelationQuery (many-to-many) error: %v", err)
 	}
-	if len(manyResult.Raw.Rows) != 3 {
-		t.Fatalf("many-to-many rows=%d, want 3 (the join table's three pairs)", len(manyResult.Raw.Rows))
-	}
+	assertSQLiteRelationRows(t, manyResult, map[[2]any]int{
+		{"O1", "Pen"}:   1,
+		{"O1", "Paper"}: 1,
+		{"O2", "Pen"}:   1,
+		{"O3", nil}:     1,
+	})
+}
 
-	var explicit int
-	if err := db.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM orders
-		JOIN customers AS rel_0 ON orders.customer_id = rel_0.id
-	`).Scan(&explicit); err != nil {
-		t.Fatalf("explicit SQL count error: %v", err)
+// Both queries select the mapped physical columns id and name. Preserve
+// multiplicity, NULL, and every projected value without imposing row order.
+func assertSQLiteRelationRows(t *testing.T, result driver.RelationQueryResult, want map[[2]any]int) {
+	t.Helper()
+	if !reflect.DeepEqual(result.Raw.Columns, []string{"id", "name"}) {
+		t.Fatalf("columns=%v, want [id name]", result.Raw.Columns)
 	}
-	if explicit != 2 {
-		t.Fatalf("explicit SQL count=%d, want 2", explicit)
+	got := make(map[[2]any]int)
+	for _, row := range result.Raw.Rows {
+		if len(row) != 2 {
+			t.Fatalf("row width=%d, want 2", len(row))
+		}
+		id, ok := row[0].(string)
+		if !ok {
+			t.Fatalf("order id is not a string: %v", row[0])
+		}
+		if row[1] != nil {
+			if _, ok := row[1].(string); !ok {
+				t.Fatalf("joined name is not a string or NULL: %v", row[1])
+			}
+		}
+		got[[2]any{id, row[1]}]++
 	}
-	_ = sqlitedialect.NewDialect()
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("rows=%v, want %v", got, want)
+	}
 }
