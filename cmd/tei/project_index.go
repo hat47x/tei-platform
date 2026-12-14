@@ -86,8 +86,11 @@ func writeProjectIndexText(out io.Writer, index projectindex.Index) {
 		fmt.Fprintf(&b, "\n参照:\n")
 		for _, reference := range index.References {
 			mark := "宣言のみ"
-			if reference.Declared && reference.Observed {
+			switch {
+			case reference.Declared && reference.Observed:
 				mark = "宣言・観測"
+			case !reference.Declared && reference.Observed:
+				mark = "観測のみ（requires 未宣言）"
 			}
 			fmt.Fprintf(&b, "- %s -> %s (%s) %s\n", reference.From, reference.To, reference.Kind, mark)
 			for i := range reference.Evidence {

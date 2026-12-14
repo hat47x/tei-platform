@@ -313,6 +313,15 @@ func TestObservedCrossFeatureUseWithoutDeclarationIsReported(t *testing.T) {
 	if len(findings) != 1 || !strings.Contains(findings[0].Message, "sales") || !strings.Contains(findings[0].Message, "customer") {
 		t.Fatalf("findings=%+v", index.Findings)
 	}
+	// The observed edge is part of the reference projection even when no
+	// requires row declared it. Declared=false is the difference a reader sees.
+	if len(index.References) != 1 {
+		t.Fatalf("references=%+v", index.References)
+	}
+	reference := index.References[0]
+	if reference.From != "sales" || reference.To != "customer" || reference.Declared || !reference.Observed || len(reference.Evidence) == 0 {
+		t.Fatalf("reference=%+v", reference)
+	}
 }
 
 func TestADeclaredFeatureRequirementWithoutUseIsReported(t *testing.T) {
