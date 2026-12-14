@@ -204,3 +204,28 @@ func TestDecisionAcceptanceDraftsCoverEveryDecision(t *testing.T) {
 		}
 	}
 }
+
+// The drafts must state the execution order: which decisions are independent,
+// which are chained, and that decisions touching the same file are not run in
+// parallel. Every D must appear in the order section.
+func TestDecisionDraftsStateTheExecutionOrder(t *testing.T) {
+	path := filepath.Join("..", "..", "plan", "design", "DSL_SURFACE_DECISION_ACCEPTANCE_DRAFTS_2026-12-15.md")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read drafts: %v", err)
+	}
+	text := string(raw)
+	start := strings.Index(text, "## 実行順序")
+	if start < 0 {
+		t.Fatalf("drafts state no execution order")
+	}
+	order := text[start:]
+	for _, id := range []string{"D1", "D2", "D3", "D4", "D5", "D6", "D7"} {
+		if !strings.Contains(order, id) {
+			t.Fatalf("execution order misses %s", id)
+		}
+	}
+	if !strings.Contains(order, "並列実行しない") {
+		t.Fatalf("execution order does not state the file-conflict rule")
+	}
+}

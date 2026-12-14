@@ -81,3 +81,17 @@
   A/Bを選ぶ場合は診断の置き場所だけを変える（突合の意味は変えない）。
 - 置換対象: なし（例示表の照合はそのまま）。
 - 維持: `TestExamplesReportAMismatch`（例示表は契約例と別枠として残す）。
+
+## 実行順序（判断が入ったとき）
+
+判断は独立に受けられるが、**同じファイルを触る**ものは順に実行する。並列に書くと衝突する。
+
+| 段 | 判断 | 理由・依存 | 主に触るファイル |
+| --- | --- | --- | --- |
+| 1（独立・低リスク） | D1, D5, D6, D4 | それぞれ閉じた範囲（CLI envelope／lowering検査2種／表の列） | `cmd/tei/cli_dsl.go`＋`cli_contract.go`（D1）、`lower.go`（D5・D6）、`data_table*.go`（D4） |
+| 2（連鎖） | D2 → D3 | 製品Source選択（D2）の後でないと、scope運搬（D3）の受入を製品入口で測れない | `internal/workspace`（D2）、`internal/semantic`＋生成・画面（D3） |
+| 3（構文追加） | D7 | operator宣言構文を変えるため、lowering（D5/D6）の後が安全 | `lower.go`・`ops.go`・診断カタログ |
+
+- 同一ファイルを持つ段は**並列実行しない**（`lower.go`はD5・D6・D7で共有、`cmd/tei`はD1・D2・D3で共有）。
+- 各段の完了条件は、そのDの下書きの独立Expectedが通り、置換対象の更新が済み、`go run ./cmd/tei ael check`がcleanであること。
+- どの段も、実装前に**独立Expectedを落としてから**実装する（先に期待を書く）。
