@@ -66,6 +66,27 @@ func TestPerformLookupNamesNotFound(t *testing.T) {
 	}
 }
 
+func TestPerformLookupNamesAnInquiryFailure(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(500)
+		fmt.Fprint(w, `{"code":"failed","message":"boom"}`)
+	}))
+	defer server.Close()
+	plan := buildOrderPlan(t, server.URL)
+	result, err := PerformLookup(context.Background(), loadFixtureContract(t), lookupBindingAt(t, server.URL), plan,
+		"test-token", nil)
+	if err != nil {
+		t.Fatalf("Lookup: %v", err)
+	}
+	if result.Outcome != OutcomeLookupError {
+		t.Fatalf("outcome = %s, want %s", result.Outcome, OutcomeLookupError)
+	}
+	if result.Lookup == nil || result.Lookup.Status != 500 {
+		t.Fatalf("lookup = %+v", result.Lookup)
+	}
+}
+
 func TestPerformLookupRequiresIdempotencyKey(t *testing.T) {
 	plan := buildOrderPlan(t, "http://127.0.0.1:1")
 	plan.Idempotency = IdempotencyDescription{}

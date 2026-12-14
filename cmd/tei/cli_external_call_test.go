@@ -292,6 +292,9 @@ func TestExternalCallCLIEndToEnd(t *testing.T) {
 		if code != 0 || !envelope.OK {
 			t.Fatalf("code=%d envelope=%+v", code, envelope)
 		}
+		if envelope.SchemaVersion != "tei.cli.external-call/v0" {
+			t.Fatalf("envelope schemaVersion = %q", envelope.SchemaVersion)
+		}
 		if envelope.Result.Outcome != "response-received" {
 			t.Fatalf("outcome = %s", envelope.Result.Outcome)
 		}

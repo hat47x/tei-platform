@@ -361,5 +361,4 @@ const (
 const (
 	ReplayFirst         = "first"
 	ReplaySameKeyBefore = "same-key-previously-attempted"
-	ReplayUnknown       = "unknown"
 )
