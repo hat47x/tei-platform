@@ -165,3 +165,43 @@ func TestParseMarkdownScenarioTablesGeneratedJSONIsValidScenario(t *testing.T) {
 		t.Fatalf("generated JSON is not a valid Scenario: %v\n%s", err, string(b))
 	}
 }
+
+func TestMarkdownScenarioColumnContract(t *testing.T) {
+	// Column names, not positions, determine the meaning of each cell.
+	const header = "| ReSULT | step_id | operation | fixture | expect | pattern |"
+	const row = "| quantity=not-satisfied,price=satisfied | check | evaluate-validations | input.json | - | - |"
+	parse := func(header, row string) (Scenario, error) {
+		md := strings.Join([]string{
+			"---", "application: order_entry", "---",
+			"```tei-scenario-md", header, "|" + strings.Repeat("---|", strings.Count(header, "|")-1), row, "```",
+		}, "\n")
+		return ParseMarkdownScenarioTables(md, "order")
+	}
+	got, err := parse(header, row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Step{{
+		ID: "check", Operation: "evaluate-validations", Fixture: "input.json",
+		ExpectValidations: map[string]string{"quantity": "not-satisfied", "price": "satisfied"},
+	}}
+	if !reflect.DeepEqual(got.Steps, want) {
+		t.Fatalf("reordered aliases: got %#v, want %#v", got.Steps, want)
+	}
+
+	for _, tc := range []struct{ name, header, row, message string }{
+		{"alias overwrites expectation", header + " expected result |", row + " quantity=satisfied |", `duplicate table column "expected result"`},
+		{"repeated column", header + " operation |", row + " evaluate-validations |", `duplicate table column "operation"`},
+		{"unused column missing", "| result | step | operation | fixture | expect |", "| quantity=not-satisfied,price=satisfied | check | evaluate-validations | input.json | - |", `missing required table column "pattern"`},
+		{"conflicting rule", header, strings.Replace(row, "price=", " quantity =", 1), `duplicate validation expectation "quantity"`},
+		{"repeated rule", header, strings.Replace(row, "price=satisfied", "quantity=not-satisfied", 1), `duplicate validation expectation "quantity"`},
+		{"before row validation", "| step | operation | pattern | expect | fixture | STEP_ID |", "| invalid row |", `duplicate table column "step id"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parse(tc.header, tc.row)
+			if err == nil || !strings.Contains(err.Error(), tc.message) || len(got.Steps) != 0 {
+				t.Fatalf("got %#v, %v; want no steps and %q", got, err, tc.message)
+			}
+		})
+	}
+}
