@@ -32,8 +32,9 @@
 
 1. **変更前後**に`go run ./cmd/tei ael check -root . -format text`が`status: clean`。
 2. 追加した独立ExpectedがPASS、置換対象の更新済み、維持対象が不変。
-3. `go test ./reference/tei-dsl-surface/... -count=1` と
-   `go test ./reference/... -count=1 -timeout 25m` がexit 0。
+3. `go test ./reference/tei-dsl-surface/... -count=1`・
+   `go test ./reference/... -count=1 -timeout 25m`・`go test ./tools/repository-plan-check -count=1` がexit 0。
+   （計画索引・大量文書の節索引・相対リンク・plan到達性もここで検査される）
 4. evidence（[実行記録](../../plan/evidence/P0_4_DSL_SURFACE_2026-12-13/README.md)）と
    チェックリスト・brief・サマリの**PASS数が一致**（`TestPassCountIsConsistentAcrossRecords`）。
 5. 未実施・失敗・未確認はNOT RUN／UNVERIFIEDとして区別し、成功と書かない。

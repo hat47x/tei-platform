@@ -290,7 +290,7 @@ func TestEvidenceStatesTheZeroDifferenceCommand(t *testing.T) {
 	if !strings.Contains(text, "差分ゼロ確認の1コマンド") {
 		t.Fatalf("evidence states no zero-difference command")
 	}
-	for _, command := range []string{"go run ./cmd/tei ael check", "go test ./reference/... -count=1 -timeout 25m", "go test ./cmd/tei -run"} {
+	for _, command := range []string{"go run ./cmd/tei ael check", "go test ./reference/... -count=1 -timeout 25m", "go test ./cmd/tei -run", "go test ./tools/repository-plan-check"} {
 		if !strings.Contains(text, command) {
 			t.Fatalf("evidence command list misses %q", command)
 		}

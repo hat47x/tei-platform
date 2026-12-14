@@ -640,11 +640,13 @@ go run ./cmd/tei ael check -root . -format text
 go test ./reference/tei-dsl-surface/... -count=1
 go test ./cmd/tei -run "TestDsl|TestEveryReferenceFixture" -count=1
 go test ./reference/... -count=1 -timeout 25m
+go test ./tools/repository-plan-check -count=1
 git status -sb
 ```
 
 実測（2026-12-15）: rebase=up-to-date、build=exit 0、AEL=`status: clean`、
 reference=`ok tei/reference/tei-dsl-surface`、cmd横断=`ok tei/cmd/tei`、全体reference=**exit 0**、
+repository-plan-check=**exit 0**（計画索引・節の索引・相対リンク・plan到達性を含む）、
 `git status -sb`はクリーン。**注**: この環境では`pwsh`を子プロセスとして起動できないため、
 上記は1つのシェル内で順に実行し、各段のexitと最終行を読む（スクリプトファイルは残さない）。
 ### 2.23 リポジトリ索引と計画整合（2026-12-15 実測）
