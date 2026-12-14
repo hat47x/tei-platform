@@ -113,16 +113,25 @@ func readerSource(reader Reader, rules []Rule) ([]byte, error) {
 	// physical checks below repeat the same conditions in the read
 	// transaction. A reader with no qualification reports partial and says why.
 	coverageComplete := false
+	coverageStatus := "partial"
 	coverageBasis, coverageReason := "", "the generated reader carries no coverage qualification"
 	if reader.Coverage != nil {
 		coverageComplete = reader.Coverage.Complete
 		coverageBasis = reader.Coverage.Basis
 		coverageReason = reader.Coverage.Reason
+		if reader.Coverage.Status != "" {
+			coverageStatus = reader.Coverage.Status
+		}
 		if coverageComplete {
-			coverageReason = ""
+			coverageStatus, coverageReason = "complete", ""
 		}
 	}
-	b.WriteString("// readerCoverageComplete is the coverage qualification the generator\n")
+	b.WriteString("// readerCoverageStatus is the three-valued coverage the generator resolved:\n")
+	b.WriteString("// the same word `tei view` reports. Only a complete read may answer a\n")
+	b.WriteString("// relation-wide rule; a partial read read a part, and an unestablished read\n")
+	b.WriteString("// established neither a query nor a mapping. The generated program still\n")
+	b.WriteString("// re-checks the physical table in the read transaction before claiming complete.\n")
+	fmt.Fprintf(&b, "const readerCoverageStatus = %s\n\n", quote(coverageStatus))
 	b.WriteString("// resolved: true only when the declared SQL was matched to the relation's\n")
 	b.WriteString("// storage by the same authority `tei view` uses. The generated program\n")
 	b.WriteString("// still re-checks the physical table in the read transaction.\n")
@@ -294,12 +303,21 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 	// below runs in the same transaction.
 	rows.Close()
 
+	// The generated statement starts from the word the generator resolved. A
+	// complete qualification is only claimed when this transaction also
+	// verifies the physical table; when it does not, the read is partial (a
+	// part was read), never "complete". An unestablished qualification stays
+	// unestablished: nothing said how the rows are stored.
 	reading := readerRead{Rows: out, Coverage: "partial", Why: readerCoverageReason}
+	if readerCoverageStatus == "unestablished" {
+		reading.Coverage = "unestablished"
+	}
 	if readerCoverageComplete {
 		if ok, why := readerPhysicalReadQualifies(ctx, tx); ok {
 			reading.Coverage = "complete"
 			reading.Why = readerCoverageBasis
 		} else {
+			reading.Coverage = "partial"
 			reading.Why = why
 		}
 	}

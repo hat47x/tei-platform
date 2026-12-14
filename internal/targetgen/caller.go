@@ -545,7 +545,7 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 		}
 	}
 
-	structFields := []string{"\tID string\n", "\tKind string\n"}
+	structFields := []string{"\tID string\n", "\tKind string\n", "\tRelation string\n"}
 	if hasKey {
 		structFields = append(structFields, "\tAttribute string\n",
 			"\tKeyCheck func([]RelationKeyReading, string) (Result, string, error)\n")
@@ -573,19 +573,49 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 	for _, entry := range relationEntries {
 		switch {
 		case entry.Rule.RowComparison:
-			fmt.Fprintf(b, "\t{ID: %q, Kind: %q, ValueColumn: %q, LimitColumn: %q, LimitValue: %q, ValueAbsentAs: %q, LimitAbsentAs: %q, RowPolicy: %q, RowCheck: %s},\n",
-				entry.Rule.ID, entry.Rule.RowKind, entry.Rule.Attribute, entry.Rule.LimitColumn,
+			fmt.Fprintf(b, "\t{ID: %q, Kind: %q, Relation: %q, ValueColumn: %q, LimitColumn: %q, LimitValue: %q, ValueAbsentAs: %q, LimitAbsentAs: %q, RowPolicy: %q, RowCheck: %s},\n",
+				entry.Rule.ID, entry.Rule.RowKind, entry.Rule.Relation, entry.Rule.Attribute, entry.Rule.LimitColumn,
 				entry.Rule.LimitValue, entry.Rule.ValueAbsentAs, entry.Rule.LimitAbsentAs,
 				entry.Rule.RowPolicy, entry.Check)
 		case entry.Rule.NoOverlap:
-			fmt.Fprintf(b, "\t{ID: %q, Kind: \"no-overlap\", Start: %q, End: %q, Group: %q, OpenEnded: %t, Grouped: %t, OverlapCheck: %s},\n",
-				entry.Rule.ID, entry.Rule.OverlapStart, entry.Rule.OverlapEnd, entry.Rule.OverlapGroup,
+			fmt.Fprintf(b, "\t{ID: %q, Kind: \"no-overlap\", Relation: %q, Start: %q, End: %q, Group: %q, OpenEnded: %t, Grouped: %t, OverlapCheck: %s},\n",
+				entry.Rule.ID, entry.Rule.Relation, entry.Rule.OverlapStart, entry.Rule.OverlapEnd, entry.Rule.OverlapGroup,
 				entry.Rule.OpenEnded, entry.Rule.Grouped, entry.Check)
 		default:
-			fmt.Fprintf(b, "\t{ID: %q, Kind: \"relation-unique\", Attribute: %q, KeyCheck: %s},\n",
-				entry.Rule.ID, entry.Rule.RelationKey, entry.Check)
+			fmt.Fprintf(b, "\t{ID: %q, Kind: \"relation-unique\", Relation: %q, Attribute: %q, KeyCheck: %s},\n",
+				entry.Rule.ID, entry.Rule.Relation, entry.Rule.RelationKey, entry.Check)
 		}
 	}
+	b.WriteString("}\n\n")
+	b.WriteString("// relationReason renders one undecided reason the way the product read\n")
+	b.WriteString("// reports it: the reason word and the attribute, or the relation and the\n")
+	b.WriteString("// attribute, it is about. The generated application and `tei view` therefore\n")
+	b.WriteString("// say the same sentence for the same reason.\n")
+	b.WriteString("func relationReason(reason, about, relation string) string {\n")
+	b.WriteString("\tif reason == \"\" {\n")
+	b.WriteString("\t\treturn \"\"\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tif relation == \"\" {\n")
+	b.WriteString("\t\treturn fmt.Sprintf(\"%s (attribute %s)\", reason, about)\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\treturn fmt.Sprintf(\"%s (relation %s / attribute %s)\", reason, relation, about)\n")
+	b.WriteString("}\n\n")
+	b.WriteString("// relationReasonScope is the relation a reason names. A relation rule whose\n")
+	b.WriteString("// answer is about the relation as a whole names it for every reason; a\n")
+	b.WriteString("// row-set comparison names it only when the reason is about the relation\n")
+	b.WriteString("// rather than about one row's value.\n")
+	b.WriteString("func relationReasonScope(reason, relation, kind string) string {\n")
+	b.WriteString("\tif reason == \"\" || relation == \"\" {\n")
+	b.WriteString("\t\treturn \"\"\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tif kind == \"no-overlap\" || kind == \"relation-unique\" {\n")
+	b.WriteString("\t\treturn relation\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tswitch reason {\n")
+	b.WriteString("\tcase \"relation-partially-read\", \"relation-key-not-fetched\", \"relation-key-null\":\n")
+	b.WriteString("\t\treturn relation\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\treturn \"\"\n")
 	b.WriteString("}\n\n")
 
 	if hasOverlap {
@@ -691,7 +721,7 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 		b.WriteString("\t\t\t}\n")
 		b.WriteString("\t\t\tanswers[rule.ID] = string(result)\n")
 		b.WriteString("\t\t\tif reason != \"\" {\n")
-		b.WriteString("\t\t\t\treasons[rule.ID] = reason\n")
+		b.WriteString("\t\t\t\treasons[rule.ID] = relationReason(reason, about, relationReasonScope(reason, rule.Relation, rule.Kind))\n")
 		b.WriteString("\t\t\t}\n")
 		b.WriteString("\t\t\tif about != \"\" {\n")
 		b.WriteString("\t\t\t\tabouts[rule.ID] = about\n")
@@ -732,7 +762,7 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 		b.WriteString("\t\t\t}\n")
 		b.WriteString("\t\t\tanswers[rule.ID] = string(result)\n")
 		b.WriteString("\t\t\tif reason != \"\" {\n")
-		b.WriteString("\t\t\t\treasons[rule.ID] = reason\n")
+		b.WriteString("\t\t\t\treasons[rule.ID] = relationReason(reason, about, relationReasonScope(reason, rule.Relation, rule.Kind))\n")
 		b.WriteString("\t\t\t}\n")
 		b.WriteString("\t\t\tif about != \"\" {\n")
 		b.WriteString("\t\t\t\tabouts[rule.ID] = about\n")
@@ -760,7 +790,7 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 		b.WriteString("\t\t}\n")
 		b.WriteString("\t\tanswers[rule.ID] = string(result)\n")
 		b.WriteString("\t\tif reason != \"\" {\n")
-		b.WriteString("\t\t\treasons[rule.ID] = reason\n")
+		b.WriteString("\t\t\treasons[rule.ID] = relationReason(reason, rule.Attribute, relationReasonScope(reason, rule.Relation, rule.Kind))\n")
 		b.WriteString("\t\t}\n")
 	}
 	b.WriteString("\t}\n")
