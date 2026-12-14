@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -153,5 +154,36 @@ func TestLoaderReadsTheOrganizationDatasetFromRealPostgres(t *testing.T) {
 	}
 	if _, err := orgpostgres.New(pool, "BadSchema"); err == nil {
 		t.Fatal("expected an invalid-schema error")
+	}
+}
+
+func TestLoaderKeepsDeploymentSchemaFixed(t *testing.T) {
+	var unconfigured orgpostgres.Loader
+	if got := unconfigured.SchemaSQL(); len(got) != 0 {
+		t.Fatalf("unconfigured loader exposed DDL: %v", got)
+	}
+	if _, err := unconfigured.LoadDataset(context.Background()); err == nil {
+		t.Fatal("unconfigured loader must refuse reading")
+	}
+
+	// No database connection is needed to validate the identifier or render DDL.
+	pool := &pgxpool.Pool{}
+	for _, name := range []string{"", "BadSchema", "a.b", "a;drop", "a\"b"} {
+		if _, err := orgpostgres.New(pool, name); err == nil {
+			t.Errorf("invalid identifier accepted: %q", name)
+		}
+	}
+	loader, err := orgpostgres.New(pool, "select")
+	if err != nil {
+		t.Fatal(err)
+	}
+	statements := loader.SchemaSQL()
+	if len(statements) != 11 {
+		t.Fatalf("DDL count = %d, want 11", len(statements))
+	}
+	for _, statement := range statements {
+		if !strings.Contains(statement, `"select".`) {
+			t.Errorf("schema identifier is not quoted: %s", statement)
+		}
 	}
 }

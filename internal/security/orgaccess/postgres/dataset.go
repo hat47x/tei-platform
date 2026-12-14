@@ -26,25 +26,28 @@ var identifier = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
 // Loader reads one fixed schema. Table and column names are part of the
 // deployment contract; they are not read from a request body.
 type Loader struct {
-	Pool   *pgxpool.Pool
-	Schema string
+	pool   *pgxpool.pool
+	schema string
 }
 
 // New validates the fixed schema name. It does not create tables.
-func New(pool *pgxpool.Pool, schema string) (Loader, error) {
+func New(pool *pgxpool.pool, schema string) (Loader, error) {
 	if pool == nil {
 		return Loader{}, fmt.Errorf("organization dataset loader needs a database pool")
 	}
 	if !identifier.MatchString(schema) {
 		return Loader{}, fmt.Errorf("organization dataset loader needs a valid schema identifier")
 	}
-	return Loader{Pool: pool, Schema: schema}, nil
+	return Loader{pool: pool, schema: schema}, nil
 }
 
 // SchemaSQL returns the reference table layout. The function applies nothing;
 // a deployment embeds it into its own migration procedure.
 func (l Loader) SchemaSQL() []string {
-	s := l.Schema
+	if l.pool == nil || !identifier.MatchString(l.schema) {
+		return nil
+	}
+	s := pgx.Identifier{l.schema}.Sanitize()
 	return []string{
 		`CREATE TABLE IF NOT EXISTS ` + s + `.person (
 			person_id text PRIMARY KEY
@@ -95,10 +98,10 @@ func (l Loader) LoadDataset(ctx context.Context) (orgaccess.Dataset, error) {
 	if ctx == nil {
 		return orgaccess.Dataset{}, fmt.Errorf("organization dataset loader needs a context")
 	}
-	if l.Pool == nil || !identifier.MatchString(l.Schema) {
+	if l.pool == nil || !identifier.MatchString(l.schema) {
 		return orgaccess.Dataset{}, fmt.Errorf("organization dataset loader is not configured")
 	}
-	tx, err := l.Pool.BeginTx(ctx, pgx.TxOptions{
+	tx, err := l.pool.BeginTx(ctx, pgx.TxOptions{
 		IsoLevel:   pgx.RepeatableRead,
 		AccessMode: pgx.ReadOnly,
 	})
@@ -136,7 +139,7 @@ func (l Loader) LoadDataset(ctx context.Context) (orgaccess.Dataset, error) {
 }
 
 func (l Loader) loadPersons(ctx context.Context, tx pgx.Tx) ([]orgaccess.Person, error) {
-	rows, err := tx.Query(ctx, `SELECT person_id FROM `+l.Schema+`.person ORDER BY person_id`)
+	rows, err := tx.Query(ctx, `SELECT person_id FROM ` + pgx.Identifier{l.schema}.Sanitize() + `.person ORDER BY person_id`)
 	if err != nil {
 		return nil, fmt.Errorf("read organization persons: %w", err)
 	}
@@ -156,7 +159,7 @@ func (l Loader) loadPersons(ctx context.Context, tx pgx.Tx) ([]orgaccess.Person,
 }
 
 func (l Loader) loadOrgUnits(ctx context.Context, tx pgx.Tx) ([]orgaccess.OrgUnit, error) {
-	rows, err := tx.Query(ctx, `SELECT org_unit_id, COALESCE(supervisor_id, '') FROM `+l.Schema+`.org_unit ORDER BY org_unit_id`)
+	rows, err := tx.Query(ctx, `SELECT org_unit_id, COALESCE(supervisor_id, '') FROM ` + pgx.Identifier{l.schema}.Sanitize() + `.org_unit ORDER BY org_unit_id`)
 	if err != nil {
 		return nil, fmt.Errorf("read organization units: %w", err)
 	}
@@ -176,7 +179,7 @@ func (l Loader) loadOrgUnits(ctx context.Context, tx pgx.Tx) ([]orgaccess.OrgUni
 }
 
 func (l Loader) loadMemberships(ctx context.Context, tx pgx.Tx) ([]orgaccess.Membership, error) {
-	rows, err := tx.Query(ctx, `SELECT person_id, org_unit_id, valid_from, valid_to FROM `+l.Schema+`.membership ORDER BY person_id, org_unit_id, valid_from`)
+	rows, err := tx.Query(ctx, `SELECT person_id, org_unit_id, valid_from, valid_to FROM ` + pgx.Identifier{l.schema}.Sanitize() + `.membership ORDER BY person_id, org_unit_id, valid_from`)
 	if err != nil {
 		return nil, fmt.Errorf("read organization memberships: %w", err)
 	}
@@ -202,7 +205,7 @@ func (l Loader) loadMemberships(ctx context.Context, tx pgx.Tx) ([]orgaccess.Mem
 }
 
 func (l Loader) loadPositions(ctx context.Context, tx pgx.Tx) ([]orgaccess.Position, error) {
-	rows, err := tx.Query(ctx, `SELECT position_id, org_unit_id FROM `+l.Schema+`.position ORDER BY position_id`)
+	rows, err := tx.Query(ctx, `SELECT position_id, org_unit_id FROM ` + pgx.Identifier{l.schema}.Sanitize() + `.position ORDER BY position_id`)
 	if err != nil {
 		return nil, fmt.Errorf("read organization positions: %w", err)
 	}
@@ -222,7 +225,7 @@ func (l Loader) loadPositions(ctx context.Context, tx pgx.Tx) ([]orgaccess.Posit
 }
 
 func (l Loader) loadOccupancies(ctx context.Context, tx pgx.Tx) ([]orgaccess.Occupancy, error) {
-	rows, err := tx.Query(ctx, `SELECT person_id, position_id, valid_from, valid_to FROM `+l.Schema+`.occupancy ORDER BY person_id, position_id, valid_from`)
+	rows, err := tx.Query(ctx, `SELECT person_id, position_id, valid_from, valid_to FROM ` + pgx.Identifier{l.schema}.Sanitize() + `.occupancy ORDER BY person_id, position_id, valid_from`)
 	if err != nil {
 		return nil, fmt.Errorf("read organization occupancies: %w", err)
 	}
@@ -248,7 +251,7 @@ func (l Loader) loadOccupancies(ctx context.Context, tx pgx.Tx) ([]orgaccess.Occ
 }
 
 func (l Loader) loadRoleAssignments(ctx context.Context, tx pgx.Tx) ([]orgaccess.RoleAssignment, error) {
-	rows, err := tx.Query(ctx, `SELECT person_id, role_id, valid_from, valid_to FROM `+l.Schema+`.role_assignment ORDER BY person_id, role_id, valid_from`)
+	rows, err := tx.Query(ctx, `SELECT person_id, role_id, valid_from, valid_to FROM ` + pgx.Identifier{l.schema}.Sanitize() + `.role_assignment ORDER BY person_id, role_id, valid_from`)
 	if err != nil {
 		return nil, fmt.Errorf("read organization role assignments: %w", err)
 	}
@@ -274,7 +277,7 @@ func (l Loader) loadRoleAssignments(ctx context.Context, tx pgx.Tx) ([]orgaccess
 }
 
 func (l Loader) loadResponsibilities(ctx context.Context, tx pgx.Tx) ([]orgaccess.Responsibility, error) {
-	rows, err := tx.Query(ctx, `SELECT person_id, org_unit_id, valid_from, valid_to FROM `+l.Schema+`.responsibility ORDER BY person_id, org_unit_id, valid_from`)
+	rows, err := tx.Query(ctx, `SELECT person_id, org_unit_id, valid_from, valid_to FROM ` + pgx.Identifier{l.schema}.Sanitize() + `.responsibility ORDER BY person_id, org_unit_id, valid_from`)
 	if err != nil {
 		return nil, fmt.Errorf("read organization responsibilities: %w", err)
 	}
