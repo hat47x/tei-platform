@@ -49,7 +49,9 @@ TEIの標準データ型・データ構造・演算・意味Role・写像を発�
 
 ## 委任の実測（2026-12-14）
 
-`subagent_oss`への委任を8回試行（実装1・監査3・小タスク4）。**有用な報告は3回**
+`subagent_oss`への委任を12回試行（実装1・監査3・小タスク8）。**有用な報告は5回**
+（`read-golden-drift`: goldenのdrift要因と更新規約、`read-status-dsl`: `tei commands`は全一覧でない旨の確認、
+`read-validate-codes`: 製品validate診断の一部列挙（約200中の抜粋・reachability一部unknown））。
 （`read-musubi-map`: 写像表の演算・G-1・資格文、`read-integration-fixture`: 統合fixtureの宣言読解（1件の誤指摘を訂正）、
 `read-concepts-claims`: 概念fixtureとREADME主張の突合＝claim-gapなし）。残り5回は無報告失敗または無言終了。
 委任報告は**レビューで再測定**する: `read-integration-fixture`の「`demo.line`が未宣言」という指摘は、

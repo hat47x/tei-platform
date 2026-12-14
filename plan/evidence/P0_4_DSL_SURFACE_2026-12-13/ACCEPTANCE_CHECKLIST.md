@@ -36,6 +36,7 @@
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
+| 全fixtureの製品validate横断 | PASS | 全`fixtures/*.dsl`を射影→製品validate。妥当はexit 0、境界は拒否理由文字列を要求（skipなし） | `TestEveryReferenceFixtureProjectsToAValidWorkspace` |
 | 属性型語彙の製品stdlib一致 | PASS | `fixtures/*.dsl`の属性型が製品stdlib型（12種）か宣言型のみ。`std.truth`→`std.boolean`修正の回帰 | `TestFixtureAttributeTypesAreProductTypes` |
 | CLI `-project-native` の製品Parser受理 | PASS | `tei dsl -file integration.demo.dsl -project-native`の印字を製品Parserで読み、データ2件を含む | `TestDslProjectNativeIsReadableByTheProductParser` |
 | Shell判定路のgolden | PASS | `:rows`・`:check-rows`・`:decide`（反例/証拠）・`:digest session`の出力を全行比較、exit=ShellFalse | `TestShellRowsAndDecisionsMatchTheExpectedOutput` |
@@ -56,6 +57,7 @@
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
+| 全fixtureの製品validate横断 | PASS | 全`fixtures/*.dsl`を射影→製品validate。妥当はexit 0、境界は拒否理由文字列を要求（skipなし） | `TestEveryReferenceFixtureProjectsToAValidWorkspace` |
 | 属性型語彙の製品stdlib一致 | PASS | `fixtures/*.dsl`の属性型が製品stdlib型（12種）か宣言型のみ。`std.truth`→`std.boolean`修正の回帰 | `TestFixtureAttributeTypesAreProductTypes` |
 | CLI `-project-native` の製品Parser受理 | PASS | `tei dsl -file integration.demo.dsl -project-native`の印字を製品Parserで読み、データ2件を含む | `TestDslProjectNativeIsReadableByTheProductParser` |
 | Shell判定路のgolden | PASS | `:rows`・`:check-rows`・`:decide`（反例/証拠）・`:digest session`の出力を全行比較、exit=ShellFalse | `TestShellRowsAndDecisionsMatchTheExpectedOutput` |

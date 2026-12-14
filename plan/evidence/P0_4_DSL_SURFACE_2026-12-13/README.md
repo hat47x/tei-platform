@@ -598,6 +598,26 @@ JSON行・CSV行の両方で同じ`satisfied`。製品validate・製品CLI観測
 注: `-rows`フラグはJSON専用（CSVはShellの`:rows-csv`で読む）。BOM付きscriptの先頭行は
 `only :commands are accepted`で拒否される（Shellの厳格なコマンド受理は正しい挙動）。
 
+
+### 2.20 全fixtureの製品validate（横断）
+
+`TestEveryReferenceFixtureProjectsToAValidWorkspace`（cmd/tei）は`fixtures/*.dsl`の全件を
+ReferenceのProject*でnative＋authoringへ射影し、製品`validateWorkspace`へ渡す。
+**妥当するfixture**はexit 0を要求し、**境界として拒否されるfixture**は拒否理由の文字列を
+要求する（黙ってskipしない）。実測の内訳:
+
+| 拒否理由（製品） | fixture | 意味 |
+| --- | --- | --- |
+| `E_PROJECT_GROUPED` | groups | `for each`は製品rule-authoringにscopeが無い |
+| `TEI_OPERATOR_IMPLEMENTATION_UNAVAILABLE` | concepts/musubi/stock | 参照固有またはfixture固有の実装名を製品が運ばない |
+| `must belong to the declared namespace` | aggregates/aggregates2/scopes | `tei.*`operator宣言を`sales`source内に置く形を製品が拒否 |
+| `declares no rule` | csv/sales.order | 製品rule-authoringはrule1件以上を要求 |
+| `refutes on some rows` | sales.partial/product.rules | 製品はall-row入力を要求。**参照はper-recordでも許す**（意味差・要判断） |
+| `UNKNOWN_SEMANTIC_VALIDATION_ATTRIBUTE` | sales.validation | rules-only fixtureが自sourceの属性/関係を宣言しない |
+
+これらは**製品側の境界**として記録する。うち2件は意味判断を要する: (a) `refutes on some rows`の
+適用範囲（参照がper-recordで許す点）、(b) `tei.*`namespace operator宣言を参照が許す点。
+どちらも製品の規則に参照を合わせるか、参照の範囲として明示するかをOwner判断に置く（先取りしない）。
 ## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
 
 - **NOT RUN**: Workspace ManifestのSource選択・Language Plugin選択・Source Indexへの登録・
