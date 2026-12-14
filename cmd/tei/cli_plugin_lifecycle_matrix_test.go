@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -165,6 +166,88 @@ func TestPluginLifecycleMatrixAtTheCLI(t *testing.T) {
 		t.Errorf("update without a lock must name lock-not-provided: %+v", exchangeShape)
 	}
 
+	// 5b. The exchange compares TWO locks: the current one and the target one.
+	// Supplying only -plugin-lock still refuses, and the reason moves to the
+	// missing target rather than repeating the first one. Then the same pair of
+	// identical locks must report no change, and a target whose fingerprint
+	// diverges from the declaration must be named rather than adopted. This
+	// differential is what shows the comparison is real: a command that always
+	// answered "unchanged" would pass the identical case and fail this one.
+	currentLockPath := filepath.Join(t.TempDir(), "current-lock.json")
+	currentRaw := runRawEnvelope(t, binary, "plugin-lock", "-workspace", reference)
+	if err := os.WriteFile(currentLockPath, lockJSONBytes(t, currentRaw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	updatePlan := func(targetLock string) planUpdateShape {
+		t.Helper()
+		args := []string{"plugin-plan", "-workspace", reference, "-environment", "development",
+			"-action", "update", "-plugin", "tei.database.postgres", "-plugin-lock", currentLockPath}
+		if targetLock != "" {
+			args = append(args, "-target-lock", targetLock)
+		}
+		envelope := run(0, args...)
+		if !envelope.OK || envelope.Result == nil {
+			t.Fatalf("update plan must complete as an observation: %+v", envelope)
+		}
+		var shape planUpdateShape
+		if err := reMarshal(envelope.Result, &shape); err != nil {
+			t.Fatal(err)
+		}
+		return shape
+	}
+
+	// Current lock alone: the refusal names the target, not the current lock.
+	currentOnly := updatePlan("")
+	if len(currentOnly.Reasons) == 0 || currentOnly.Reasons[0].Code != "lock-not-provided" {
+		t.Fatalf("update with only the current lock must still refuse: %+v", currentOnly)
+	}
+	if !strings.Contains(currentOnly.Reasons[0].Message, "-target-lock") {
+		t.Errorf("the refusal must name the missing -target-lock: %+v", currentOnly.Reasons[0])
+	}
+	if len(currentOnly.Candidates) != 0 {
+		t.Errorf("a refused update must propose nothing: %+v", currentOnly)
+	}
+
+	// Identical locks: everything is unchanged and nothing needs confirming.
+	identical := updatePlan(currentLockPath)
+	if len(identical.Reasons) != 0 {
+		t.Errorf("identical locks must produce no reason: %+v", identical.Reasons)
+	}
+	if len(identical.Candidates) != 0 || len(identical.Unchanged) == 0 {
+		t.Errorf("identical locks must report unchanged plugins and no candidate: %+v", identical)
+	}
+	if identical.ConfirmationRequired {
+		t.Errorf("an unchanged update must not ask for confirmation: %+v", identical)
+	}
+
+	// A target lock whose fingerprint diverges from the declared plugin: the
+	// plan names the plugin and refuses the contract, rather than adopting it.
+	diverged := divergedLockBytes(t, currentRaw, "tei.database.postgres")
+	divergedPath := filepath.Join(t.TempDir(), "target-lock.json")
+	// divergedLockBytes already returns the bare lock document, so it is written
+	// as-is; passing it through lockJSONBytes would look for a second .result.
+	if err := os.WriteFile(divergedPath, diverged, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	changed := updatePlan(divergedPath)
+	if len(changed.Candidates) != 1 {
+		t.Fatalf("a diverged target must name exactly the changed plugin: %+v", changed)
+	}
+	if len(changed.Unchanged) != len(identical.Unchanged)-1 {
+		t.Errorf("only the changed plugin may leave the unchanged set: %+v", changed)
+	}
+	var named string
+	if err := json.Unmarshal(changed.Candidates[0], &named); err != nil {
+		t.Fatalf("candidate is not a plugin id: %v", err)
+	}
+	if named != "tei.database.postgres" {
+		t.Errorf("the candidate must be the plugin whose fingerprint moved, got %q", named)
+	}
+	if len(changed.Reasons) == 0 || changed.Reasons[0].Code != "contract-mismatch" {
+		t.Errorf("a diverged target lock must be refused as contract-mismatch: %+v", changed.Reasons)
+	}
+
 	// 6. Dependency resolution needs BOTH doors, not one of two. A workspace
 	// alone refuses, a package alone refuses, and the two together answer. The
 	// first draft of the lifecycle record read the workspace-only refusal as
@@ -285,6 +368,73 @@ func TestPluginLifecycleMatrixAtTheCLI(t *testing.T) {
 		t.Errorf("data-provider must be represented by real kinds: %q kinds=%d",
 			roleStatus["data-provider"], roleKinds["data-provider"])
 	}
+}
+
+// planUpdateShape is the part of a plugin-plan update response this test judges.
+type planUpdateShape struct {
+	Candidates           []json.RawMessage `json:"candidates"`
+	Unchanged            []string          `json:"unchanged"`
+	ConfirmationRequired bool              `json:"confirmationRequired"`
+	Reasons              []struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	} `json:"reasons"`
+}
+
+// runRawEnvelope runs the binary and returns its stdout, requiring exit 0 and
+// an empty stderr. It is the raw-bytes counterpart of the envelope helper.
+func runRawEnvelope(t *testing.T, binary string, args ...string) []byte {
+	t.Helper()
+	cmd := exec.Command(binary, args...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("argv=%q: %v (stderr=%q)", args, err, stderr.String())
+	}
+	if stderr.Len() > 0 {
+		t.Fatalf("argv=%q wrote stderr: %q", args, stderr.String())
+	}
+	return stdout.Bytes()
+}
+
+// divergedLockBytes rewrites one plugin's fingerprint in a lock envelope so the
+// target lock disagrees with the declaration. It changes nothing else, so the
+// plan's answer isolates the fingerprint as the cause.
+func divergedLockBytes(t *testing.T, lockEnvelope []byte, pluginID string) []byte {
+	t.Helper()
+	var envelope struct {
+		Result struct {
+			FormatVersion int `json:"formatVersion"`
+			Environments  []struct {
+				Environment string `json:"environment"`
+				Plugins     []struct {
+					ID          string `json:"id"`
+					Version     string `json:"version"`
+					Fingerprint string `json:"fingerprint"`
+				} `json:"plugins"`
+			} `json:"environments"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(lockEnvelope, &envelope); err != nil {
+		t.Fatalf("decode lock envelope: %v", err)
+	}
+	found := false
+	for e := range envelope.Result.Environments {
+		for p := range envelope.Result.Environments[e].Plugins {
+			if envelope.Result.Environments[e].Plugins[p].ID == pluginID {
+				envelope.Result.Environments[e].Plugins[p].Fingerprint = strings.Repeat("0", 64)
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("plugin %q is not in the lock, so the divergence would be vacuous", pluginID)
+	}
+	raw, err := json.Marshal(envelope.Result)
+	if err != nil {
+		t.Fatalf("re-encode diverged lock: %v", err)
+	}
+	return raw
 }
 
 // lockRawOf re-encodes an envelope the way the lock writer expects it.

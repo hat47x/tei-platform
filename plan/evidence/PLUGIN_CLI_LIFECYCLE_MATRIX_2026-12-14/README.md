@@ -17,7 +17,7 @@
 | 構成 | `plugin-lock -environment development` | `true` | `formatVersion: 2`。8プラグインの `id`・`version`・`fingerprint` を固定 | [03](03-config-lock.json) |
 | 依存関係解決 | `plugin-dependency-closure -plugin tei.database.postgres`（`-package` なし） | **`false`** | `INVALID_ARGUMENT`: `plugin-dependency-closure requires -package`。**`-package` を足すと `ok:true` になる（§1.1 で訂正・実測）** | [06](06-dependency-closure-refusal.json) |
 | 実行 | `plugin-runtime-plan -plugin-lock <lock>` | `true` | `pluginLockFingerprint`・`runtimePolicyFingerprint`・各プラグインの `boundary: in-process`・`trust: host-trusted` | [04](04-runtime-plan.json) |
-| 交換 | `plugin-plan -action update -plugin tei.database.postgres` | `true` | `candidates: []`・`reasons[0].code: lock-not-provided`（`update requires -plugin-lock`） | [05](05-exchange-plan-update.json) |
+| 交換 | `plugin-plan -action update -plugin tei.database.postgres`（Lock なし） | `true` | `candidates: []`・`reasons[0].code: lock-not-provided`。**Lock を二つ渡すと比較が働く（§1.2 で実測）** | [05](05-exchange-plan-update.json) |
 
 補助として `plugin-version-compatibility` も同じ入力で走らせた。**`ok:false`・`INVALID_ARGUMENT`: `plugin-version-compatibility requires -package`**（[07](07-version-compat-refusal.json)）。
 
@@ -47,7 +47,26 @@
 
 **残る本当の隙間**: パッケージのバイト列を持たない利用者（Workspaceに宣言しただけの利用者）は、`plugin-dependency-closure` の閉包を読めない。**この経路を足すか、`plugin-resolve`/`plugin-inventory` を正として文書化するかは未決**であり、第二の解決器を作らない判断（`internal/plugin` の `ResolveEnvironment` を唯一とする）を変えるものではない。
 
-### 1.2 実行は計画まで
+### 1.2 交換は二つの Lock の比較だった（`-plugin-lock` と `-target-lock`）
+
+§1 の表で `update` が `lock-not-provided` を返したのは、**Lock を一つも渡さなかったから**である。Lock を渡してもう一段進むと、要求が次の欠けた入力へ移る。実測:
+
+| 入力 | `candidates` | `unchanged` | `reasons[0]` | 記録 |
+| --- | --- | --- | --- | --- |
+| Lock なし | 0 | 0 | `lock-not-provided`: `update requires -plugin-lock` | [05](05-exchange-plan-update.json) |
+| `-plugin-lock` のみ | 0 | 0 | `lock-not-provided`: **`update requires -target-lock`** | [13](13-update-plugin-lock-only.json) |
+| 両方・**同一の Lock** | **0** | **8** | **理由なし** | [14](14-update-both-identical.json) |
+| 両方・**target の fingerprint を改変** | **1** | **7** | **`contract-mismatch`**: `target lock fingerprint diverges from the declared tei.database.postgres@1.0.0` | [15](15-update-target-diverged.json) |
+
+**この差分が、比較が実際に働いていることの証拠である。** 常に「変更なし」と答える実装なら、同一 Lock の場合だけ通って改変の場合に落ちる。改変は `tei.database.postgres` の `fingerprint` を `0`×64 にしたもの一つだけで、他は変えていない。すると **その1件だけが `unchanged` から出て `candidates` に並び、残り7件は `unchanged` に残った**。
+
+そして **`contract-mismatch` で拒否される**。宣言と食い違う target Lock を、黙って採用しないためである。`confirmationRequired` は改変時も `false` で、**確認を求めれば進める、ではなく進めない**。
+
+再現用の現行 Lock は [plugin-lock-both-environments.json](plugin-lock-both-environments.json)（`development` と `production` の2環境）として同梱した。target 側は §3 の試験が実行時に作る。
+
+**つまり「交換をCLIから」は、二つの Lock を渡す比較として成立している。** 残るのは、この計画を**適用する**入口であり、`plugin-plan` は名前どおり計画であって適用ではない。
+
+### 1.3 実行は計画まで
 
 `plugin-runtime-plan` が返すのは `boundary`・`trust`・`descriptorFingerprint`・`artifact` である。**このコマンドは実行の許可も、資源の対応付けも行わない**（[docs/plugins.md](../../../docs/plugins.md) の同じ原則）。実測でも `plugins[]` の各項目は計画の欄だけで、呼出しの結果は無い。
 
@@ -79,10 +98,13 @@
 [`cmd/tei/cli_plugin_lifecycle_matrix_test.go`](../../../cmd/tei/cli_plugin_lifecycle_matrix_test.go) の `TestPluginLifecycleMatrixAtTheCLI` が、この六操作の応答を**実バイナリ**で固定する。成功だけでなく**拒否（片方の入力）と、両入力を渡した成功の両方**、および role表の未採用状態を期待値に含む。パッケージは試験中に `examples/first-plugin` の宣言から実際に materialize する。
 
 - 実行: `go test ./cmd/tei -run TestPluginLifecycleMatrixAtTheCLI -count=1` → `ok`（実測）
-- **空振りしないことの確認（2回の負例対照）**:
+- **空振りしないことの確認（3回の負例対照）**:
   - role表の期待を `represented` へ変えると `language-plugin`・`operator`・`test-diagnostic` の3件で FAIL。
   - adoption の期待を `ADOPTION_DEPENDENCY_UNRESOLVED` へ変えると「already-declared を名指せ」と FAIL。
-  - どちらも期待を戻して再び `ok`。`go test ./cmd/tei -run TestPlugin` も `ok`。
+  - 交換の期待を `lock-not-provided` へ変えると「diverged な target は contract-mismatch で拒否せよ」と FAIL。
+  - どれも期待を戻して再び `ok`。`go test ./cmd/tei -run TestPlugin` も `ok`。
+
+**交換の差分対照**が特に強い: 同一 Lock → `unchanged: 8`・理由なし、fingerprint を1件だけ改変 → その1件が `candidates` へ移動し `contract-mismatch`。**常に「変更なし」と答える実装はこの対照を通らない。**
 
 **Language/Operator の契約を採用する変更は、この試験を落とす。** それは欠陥ではなく、#951 の判断がこの記録の更新を要求する合図である。
 
@@ -131,4 +153,4 @@ for _, name := range acceptedCommands {
 2. **#1251**: 選択済みProviderの実呼出しをCLIから一縦断（S2）。`plugin-runtime-plan` の計画を実行へ昇格させない境界を保つ。
 3. **依存関係解決の入口**: パッケージのバイト列を持たない宣言済みプラグインについて、`plugin-dependency-closure` の閉包を読める経路を足すか、`plugin-resolve`/`plugin-inventory` を正として文書化するか。第二の解決器は作らない。（§1.1 で「入口が二つ」ではなく「両入力を要る」に訂正済み。）
 4. **P0-2 担当（#6920/#6961）**: §5 の4コマンドの placement と宣言を統合前に足す。`TestCommandSystemCoversTheDispatchSurface` が統合後 HEAD で通ることを、統合前に確かめる。
-5. **交換の導線**: `plugin-plan -action update` は `-plugin-lock` を要求する（`lock-not-provided` を実測）。`plugin-lock` の出力を渡す二段階が正しい順序であることを、手順として名指すか、一段で通せる入口を検討する。
+5. **交換の導線**: 二つの Lock の比較は成立している（§1.2）。**残るのは計画を適用する入口**であり、`plugin-plan` は計画であって適用ではない。適用の権限・確認・再読込をどのコマンドが持つかを決める。
