@@ -115,7 +115,7 @@ tei project-index -workspace <work-dir> -trace sales
 tei project-index -workspace <work-dir> -trace sales -format text
 ```
 
-`-trace` は、feature ID が指す一つの単位について、根からその単位までの階層、下位単位、最初に読む文書、所有ファイル、`requires`、入ってくる参照と出ていく参照、`startHere` での読み順、その索引に付いた findings を返します。全体の木を読まずに「この単位はどこにあり、何を読み、誰が読むか」を確かめる入口です。
+`-trace` は、feature ID が指す一つの単位について、根からその単位までの階層、下位単位、最初に読む文書、所有ファイル、`requires`、入ってくる参照と出ていく参照、`startHere` での読み順、読取り経路の索引に付いた findings と索引全体のエラーを返します。重複IDの後続定義など、経路外のエラーも隠しません。エラーの所在は `path` で区別し、すべてが選択したフィーチャの指摘という意味ではありません。全体の木を読まずに「この単位はどこにあり、何を読み、誰が読むか」を確かめる入口です。
 
 ```text
 フィーチャ: sales (販売)
