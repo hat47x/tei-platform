@@ -262,9 +262,8 @@ func compareProjectIndexes(recorded recordedProjectIndex, current projectindex.I
 		}
 		if before.file != after.file || before.dir != after.dir {
 			report.Drifts = append(report.Drifts, projectIndexDrift{
-				Kind: projectIndexFeatureMoved, Feature: id,
-				Path: after.file, RecordedFingerprint: before.file, CurrentFingerprint: after.file,
-				Reason: "the index file moved",
+				Kind: projectIndexFeatureMoved, Feature: id, Path: after.file,
+				Reason: "the index file moved from " + before.file,
 			})
 		}
 		report.Drifts = compareEntryLists(report.Drifts, id, before.entries, after.entries)
@@ -323,8 +322,7 @@ func compareEntryLists(drifts []projectIndexDrift, id string, recorded, current 
 		case recorded[i] != current[i]:
 			drifts = append(drifts, projectIndexDrift{
 				Kind: projectIndexEntryModified, Feature: id, Path: current[i],
-				RecordedFingerprint: recorded[i], CurrentFingerprint: current[i],
-				Reason: "the entry path at this position changed",
+				Reason: "the entry path at this position changed from " + recorded[i],
 			})
 		}
 	}
