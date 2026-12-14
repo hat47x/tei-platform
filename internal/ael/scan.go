@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -353,7 +354,10 @@ func unquoteImport(imported *ast.ImportSpec) (string, error) {
 	if imported.Path == nil {
 		return "", fmt.Errorf("import without a path")
 	}
-	value := strings.Trim(imported.Path.Value, `"`)
+	value, err := strconv.Unquote(imported.Path.Value)
+	if err != nil {
+		return "", fmt.Errorf("invalid import path literal: %w", err)
+	}
 	if value == "" {
 		return "", fmt.Errorf("import with an empty path")
 	}

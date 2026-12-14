@@ -16,6 +16,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"strings"
@@ -169,7 +170,8 @@ func Parse(data []byte) (*Document, error) {
 	if err := decoder.Decode(&doc); err != nil {
 		return nil, fmt.Errorf("ael: decode declaration: %w", err)
 	}
-	if decoder.More() {
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
 		return nil, fmt.Errorf("ael: declaration has trailing content after the first JSON value")
 	}
 	if err := doc.Validate(); err != nil {

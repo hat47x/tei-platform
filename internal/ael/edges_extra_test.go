@@ -149,3 +149,66 @@ func TestCheckStatusWarningsOnly(t *testing.T) {
 		t.Fatalf("expected zero errors, got %d", report.Summary.Errors)
 	}
 }
+
+func TestCheckDecodesEquivalentImportLiterals(t *testing.T) {
+	for _, tc := range []struct {
+		name, literal string
+	}{
+		{"quoted", `"tei/tools/helper"`},
+		{"raw", "`tei/tools/helper`"},
+		{"escaped", `"tei/\x74ools/helper"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := writeRepo(t, map[string]string{
+				"pkg/pkg.go": "package pkg\nimport _ "+tc.literal+"\n",
+				"tools/helper/helper.go": "package helper\n",
+			})
+			doc := parseDeclaration(t, `{
+				"version":"tei.ael/v0", "name":"fixture",
+				"components":[{"id":"pkg","layer":"base","paths":["pkg"]},{"id":"tools","layer":"tools","paths":["tools"]}],
+				"dependencies":{"layers":[{"id":"base","mayDependOn":[]},{"id":"tools","mayDependOn":[]}]},
+				"constraints":[{"id":"no-tools","kind":"forbidden-import","import":"tei/tools","importPrefix":true}]
+			}`)
+			graph, err := Scan(root, doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			report := Check(doc, "ael/fixture.json", "sha256:00", graph)
+			for _, code := range []string{"AEL_FORBIDDEN_IMPORT", "AEL_FORBIDDEN_DEPENDENCY"} {
+				got := findingsWithCode(report, code)
+				if len(got) != 1 || got[0].File != "pkg/pkg.go" || got[0].Line != 2 {
+					t.Fatalf("%s: %+v, want one finding at pkg/pkg.go:2", code, got)
+				}
+			}
+		})
+	}
+}
+
+func TestParseRequiresEndOfJSONInput(t *testing.T) {
+	const valid = `{
+		"version":"tei.ael/v0","name":"fixture",
+		"components":[{"id":"pkg","layer":"base","paths":["pkg"]}],
+		"dependencies":{"layers":[{"id":"base","mayDependOn":[]}]}
+	}`
+	for _, tc := range []struct {
+		name, suffix string
+		ok bool
+	}{
+		{"end", "", true},
+		{"whitespace", " \n\t", true},
+		{"closing array", "]", false},
+		{"closing object", "}", false},
+		{"second value", " {}", false},
+		{"invalid token", " x", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := Parse([]byte(valid+tc.suffix))
+			if tc.ok && (err != nil || doc == nil) {
+				t.Fatalf("valid declaration rejected: %v", err)
+			}
+			if !tc.ok && (err == nil || doc != nil) {
+				t.Fatalf("trailing content accepted: doc=%v err=%v", doc, err)
+			}
+		})
+	}
+}
