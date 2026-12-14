@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -93,6 +94,52 @@ func TestTheTargetFoundationRunsFromOneShippedCLI(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(host, name)); err != nil {
 			t.Fatalf("the placement wrote no %s: %v", name, err)
 		}
+	}
+
+	// The placed executable runs from the Host directory it was placed into,
+	// and answers the rule text rather than the generation records. The
+	// expected answers are decided by the rule ("positive" is greater than
+	// zero), not read back from the program.
+	//
+	// The published member carries no platform extension, so on Windows the
+	// Host adds one before running it (the same step a Host user performs).
+	executable := filepath.Join(host, "target-app")
+	if runtime.GOOS == "windows" {
+		raw, err := os.ReadFile(executable)
+		if err != nil {
+			t.Fatal(err)
+		}
+		executable += ".exe"
+		if err := os.WriteFile(executable, raw, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Remove(executable)
+	}
+	recordPath := filepath.Join(host, "record.json")
+	if err := os.WriteFile(recordPath, []byte(`{"stock.item.quantity":"4"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	placed := exec.Command(executable, recordPath)
+	placed.Dir = host
+	answer, err := placed.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the placed executable did not run from the Host: %v\n%s", err, answer)
+	}
+	if got := strings.TrimSpace(string(answer)); got != "stock.item.quantity_positive:satisfied" {
+		t.Fatalf("the placed executable answered %q, want %q", got, "stock.item.quantity_positive:satisfied")
+	}
+	if err := os.WriteFile(recordPath, []byte(`{"stock.item.quantity":"0"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	answer, err = exec.Command(executable, recordPath).CombinedOutput()
+	if err != nil {
+		t.Fatalf("the placed executable did not answer a second record: %v\n%s", err, answer)
+	}
+	if got := strings.TrimSpace(string(answer)); got != "stock.item.quantity_positive:not-satisfied" {
+		t.Fatalf("the placed executable answered zero as %q, want %q", got, "stock.item.quantity_positive:not-satisfied")
+	}
+	if err := os.Remove(recordPath); err != nil {
+		t.Fatal(err)
 	}
 
 	// 3. a second plan of the same Host explains the difference from the
