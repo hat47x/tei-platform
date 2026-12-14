@@ -86,7 +86,7 @@ R-12 ineligible separation_of_duties
 | `cases[]` | `quoteDigest`（ケース版）、`applicant`、`tenant`、`amountMinor`、`handlingUnit`、`policyVersion` |
 | `policies[]` | `requiredRole`、`includeResponsibility`、`includeSupervisor`、`excludedRoles` |
 | `delegations[]` | 現在有効な代理のみ。`revoked:true`の履歴行は読み込まない |
-| `requests[]` | `expectedQuoteDigest`は必須。`expect`は独立Expected |
+| `requests[]` | `expectedQuoteDigest`は必須。`expect`は独立Expected。`asOf`を書く場合はシナリオの`asOf`と同じ時刻だけを許す（Identityの解決はシナリオ時刻で一度だけ行う） |
 
 `delegations[]`は読み込み時に`GrantDelegation`を通すため、自己委任・重複・連鎖・循環・
 期間・上限の不変条件がCLI実行で検査される。委任行の`From`/`To`は閉区間、Membershipは
