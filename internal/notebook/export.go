@@ -22,6 +22,73 @@ type NamedTable struct {
 	Table *Table
 }
 
+// WritePDF writes the tables as one medium-neutral report using the existing
+// reportmedia PDF renderer. The PDF writer refuses text the built-in faces
+// cannot encode; a caller that needs Japanese supplies a licensed TrueType
+// font through PDFOptions rather than this package substituting glyphs.
+// Figures are not part of the PDF document contract yet, so they are not drawn.
+func WritePDF(path, title string, tables []NamedTable, book, landscape bool, font []byte) error {
+	if strings.TrimSpace(path) == "" {
+		return errExport("PDF path is empty")
+	}
+	if strings.TrimSpace(title) == "" {
+		title = "notebook"
+	}
+	if len(tables) == 0 {
+		return errExport("PDF needs at least one table")
+	}
+	document := reportmedia.Document{
+		SchemaVersion: reportmedia.DocumentSchema,
+		Title:         title,
+		Source: reportmedia.Source{
+			Application: "tei notebook",
+			Pattern:     "notebook.v1",
+			Kind:        "notebook",
+		},
+	}
+	names := map[string]bool{}
+	for _, named := range tables {
+		if named.Table == nil {
+			return errExport("PDF table is nil")
+		}
+		if strings.TrimSpace(named.Name) == "" {
+			return errExport("PDF table name is empty")
+		}
+		if names[named.Name] {
+			return errExport("PDF table name " + quoted(named.Name) + " appears twice")
+		}
+		names[named.Name] = true
+		if err := named.Table.Validate(); err != nil {
+			return errExport("PDF table " + quoted(named.Name) + ": " + err.Error())
+		}
+		table := &reportmedia.Table{Columns: named.Table.ColumnNames(), RepeatHeader: true}
+		if len(named.Table.Rows) > 40 {
+			table.PageBreak = &reportmedia.PageBreak{Rows: 40}
+		}
+		for _, row := range named.Table.Rows {
+			cells := make([]reportmedia.Cell, len(row))
+			for i, value := range row {
+				if value.Kind == KindNull {
+					cells[i] = reportmedia.Null()
+					continue
+				}
+				cells[i] = reportmedia.Value(value.String())
+			}
+			table.Rows = append(table.Rows, cells)
+		}
+		document.Sections = append(document.Sections, reportmedia.Section{Heading: named.Name, Table: table})
+	}
+	if err := document.Validate(); err != nil {
+		return errExport(err.Error())
+	}
+	options := reportmedia.PDFOptions{Book: book, Landscape: landscape, Font: font}
+	bytes, err := reportmedia.PDFWithOptions(document, options)
+	if err != nil {
+		return errExport(err.Error())
+	}
+	return writeNewFile(path, bytes)
+}
+
 // WriteXLSX writes every named table into one workbook, one worksheet per
 // table. Values are written as text by reportmedia (decimals keep their
 // digits), a null is the report renderer's NULL marker, and a missing value is

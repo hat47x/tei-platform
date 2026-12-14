@@ -197,3 +197,58 @@ func TestWriteXLSXUsesOneSheetPerTable(t *testing.T) {
 		t.Fatalf("summary sheet lacks its value: %s", summary)
 	}
 }
+
+// TestWritePDFUsesTheReportMediaRenderer checks the PDF contract through the
+// bytes: a PDF header, determinism, and no-clobber.
+func TestWritePDFUsesTheReportMediaRenderer(t *testing.T) {
+	directory := t.TempDir()
+	first := filepath.Join(directory, "a.pdf")
+	second := filepath.Join(directory, "b.pdf")
+	table := &Table{
+		Columns: []Column{{Name: "region", Kind: KindText}, {Name: "amount", Kind: KindNumber}},
+		Rows:    [][]Value{{TextValue("East"), Number(10)}, {TextValue("West"), Null()}},
+	}
+	tables := []NamedTable{{Name: "detail", Table: table}}
+	if err := WritePDF(first, "sales", tables, false, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := WritePDF(second, "sales", tables, false, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	a, err := os.ReadFile(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(a, []byte("%PDF-")) {
+		t.Fatalf("pdf header=%q", a[:min(len(a), 20)])
+	}
+	if !bytes.Equal(a, b) {
+		t.Fatal("two renders differ")
+	}
+	if err := WritePDF(first, "sales", tables, false, false, nil); err == nil || !strings.Contains(err.Error(), "refusing to overwrite") {
+		t.Fatalf("overwrite error=%v", err)
+	}
+}
+
+// TestWritePDFRefusesJapaneseWithoutAFont follows reportmedia: the built-in
+// faces cannot carry Japanese, so the render stops rather than substituting.
+func TestWritePDFRefusesJapaneseWithoutAFont(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "jp.pdf")
+	if err := WritePDF(path, "売上", []NamedTable{{Name: "明細", Table: exportTable()}}, false, false, nil); err == nil {
+		t.Fatal("Japanese text without a font was accepted")
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Fatal("a refused PDF left a file")
+	}
+}
+
+// TestWritePDFNeedsATable keeps an empty report from being written.
+func TestWritePDFNeedsATable(t *testing.T) {
+	if err := WritePDF(filepath.Join(t.TempDir(), "empty.pdf"), "title", nil, false, false, nil); err == nil || !strings.Contains(err.Error(), "at least one") {
+		t.Fatalf("error=%v", err)
+	}
+}

@@ -107,6 +107,12 @@ null 比較が false に化けない境界試験を追加し、`go test ./intern
 - **受入**: 生成 PDF/XLSX を独立した閲覧器/ライブラリで読み、文字・桁・改ページ・
   テンプレートのセル位置を確認する。実 Excel/LibreOffice の表示・印刷は別受領として
   未確認を明記する。
+`n**実測（2026-12-15）**: `-pdf`（`-pdf-book`・`-pdf-landscape`・`-pdf-font`）を追加し、
+`reportmedia.PDFWithOptions` へ下ろした。ASCII の表は `%PDF-` で始まる決定的な
+バイトを生成し、既存パスは上書きしない。日本語を組み込み書体だけで出そうとすると
+reportmedia の契約どおり拒否され、ファイルを残さない。図は PDF 文書に含まれない。
+`-xlsx-template` は未実装で、テンプレート資産の受領契約（reportmedia の既存API）を
+確認してから追加する。実 Excel/LibreOffice・実 PDF 閲覧器での受領は未確認。
 
 ### G-N7 実 Consumer 受領
 

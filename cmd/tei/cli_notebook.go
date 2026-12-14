@@ -143,6 +143,10 @@ type notebookOptions struct {
 	promote    *string
 	keepGoing  *bool
 	repl       *bool
+	pdf        *string
+	pdfBook    *bool
+	pdfLand    *bool
+	pdfFont    *string
 }
 
 // notebookEvalFlag is a repeatable -eval. A flag package String would silently
@@ -171,6 +175,10 @@ func notebookFlagSet() (*flag.FlagSet, *notebookOptions, *notebookEvalFlag) {
 	options.promote = fs.String("promote", "", "write a reproducible artifact directory (notebook, report, workbook, manifest)")
 	options.keepGoing = fs.Bool("keep-going", false, "run later cells after a cell fails")
 	options.repl = fs.Bool("repl", false, "after the file/eval cells, read more cells from standard input (a blank line ends a cell)")
+	options.pdf = fs.String("pdf", "", "write every bound table as one PDF report (no-clobber)")
+	options.pdfBook = fs.Bool("pdf-book", false, "with -pdf: add a title page and table of contents")
+	options.pdfLand = fs.Bool("pdf-landscape", false, "with -pdf: use a landscape page for wide tables")
+	options.pdfFont = fs.String("pdf-font", "", "with -pdf: a licensed TrueType font for text the built-in faces cannot encode")
 	eval := &notebookEvalFlag{}
 	fs.Var(eval, "eval", "execute one cell given on the command line; repeatable")
 	return fs, options, eval
@@ -475,6 +483,21 @@ func writeNotebookArtifacts(options *notebookOptions, run notebookRun, out io.Wr
 			return 2
 		}
 	}
+	if *options.pdf != "" {
+		var font []byte
+		if *options.pdfFont != "" {
+			bytes, err := os.ReadFile(*options.pdfFont)
+			if err != nil {
+				fmt.Fprintf(errOut, "notebook: -pdf-font: %v\n", err)
+				return 2
+			}
+			font = bytes
+		}
+		if err := notebook.WritePDF(*options.pdf, run.title, notebookBoundTables(run), *options.pdfBook, *options.pdfLand, font); err != nil {
+			fmt.Fprintf(errOut, "notebook: %v\n", err)
+			return 2
+		}
+	}
 	if *options.record != "" {
 		if err := notebookRecord(*options.record, run); err != nil {
 			fmt.Fprintf(errOut, "notebook: %v\n", err)
@@ -510,6 +533,7 @@ func notebookPrecheckArtifacts(options *notebookOptions, run notebookRun, errOut
 	ok = checkTarget("-app", *options.app) && ok
 	ok = checkTarget("-ipynb", *options.ipynb) && ok
 	ok = checkTarget("-xlsx", *options.xlsx) && ok
+	ok = checkTarget("-pdf", *options.pdf) && ok
 	if ok && *options.xlsx != "" && len(notebookBoundTables(run)) == 0 {
 		fmt.Fprintf(errOut, "notebook: -xlsx needs at least one bound table\n")
 		ok = false
@@ -517,6 +541,23 @@ func notebookPrecheckArtifacts(options *notebookOptions, run notebookRun, errOut
 	if ok && *options.app != "" && len(notebookBoundTables(run)) == 0 {
 		fmt.Fprintf(errOut, "notebook: -app needs at least one bound table\n")
 		ok = false
+	}
+	if ok && *options.pdf != "" && len(notebookBoundTables(run)) == 0 {
+		fmt.Fprintf(errOut, "notebook: -pdf needs at least one bound table\n")
+		ok = false
+	}
+	if ok && *options.pdf == "" && (*options.pdfBook || *options.pdfLand || *options.pdfFont != "") {
+		fmt.Fprintf(errOut, "notebook: -pdf-book/-pdf-landscape/-pdf-font require -pdf\n")
+		ok = false
+	}
+	if ok && *options.pdfFont != "" {
+		if info, err := os.Stat(*options.pdfFont); err != nil {
+			fmt.Fprintf(errOut, "notebook: -pdf-font: %v\n", err)
+			ok = false
+		} else if info.IsDir() {
+			fmt.Fprintf(errOut, "notebook: -pdf-font: %s is a directory\n", *options.pdfFont)
+			ok = false
+		}
 	}
 	if *options.promote != "" {
 		directory := *options.promote
@@ -1039,6 +1080,7 @@ func notebookScalarJSON(value notebook.Value) any {
 func notebookHelpText() string {
 	return "usage: tei notebook [-file <notebook.md|.ipynb>] [-eval <cell>]... [-db <path|dsn>]\n" +
 		"\t      [-json] [-html <path>] [-app <path>] [-ipynb <path>] [-xlsx <path>]\n" +
+		"\t      [-pdf <path>] [-pdf-book] [-pdf-landscape] [-pdf-font <ttf>]\n" +
 		"\t      [-record <path>] [-promote <dir>] [-repl] [-title <title>] [-keep-going]\n" +
 		"\n" +
 		"A notebook is a Markdown document whose fenced `tei` cells run in order\n" +
@@ -1051,9 +1093,11 @@ func notebookHelpText() string {
 		"ends a cell) against the same session.\n" +
 		"\n" +
 		"-db is opened read-only; sql(\"SELECT ...\") reads one table from it.\n" +
-		"-json writes the execution transcript; -html/-app/-ipynb/-xlsx/-record/-promote\n" +
-		"write artifacts and never overwrite an existing one (-record appends).\n" +
+		"-json writes the execution transcript; -html/-app/-ipynb/-xlsx/-pdf/-record/\n" +
+		"-promote write artifacts and never overwrite an existing one (-record appends).\n" +
 		"-app writes a standalone read-only analysis page from the bound tables.\n" +
+		"-pdf writes a PDF report; text the built-in faces cannot encode needs a\n" +
+		"licensed -pdf-font rather than substituted glyphs.\n" +
 		"Exit: 0 success and assertions passed, 1 an assertion failed, 2 invalid input.\n"
 }
 

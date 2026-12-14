@@ -816,3 +816,41 @@ func TestNotebookCLIAppNeedsATable(t *testing.T) {
 		t.Fatal("report.html was written before the -app refusal")
 	}
 }
+
+// TestNotebookCLIWritesPDF covers the report-media entrance: the bound tables
+// become one PDF, and a second run refuses to overwrite it.
+func TestNotebookCLIWritesPDF(t *testing.T) {
+	dir, _ := notebookFixture(t)
+	stdout, stderr, code := runNotebookCLI(t, dir, "notebook", "-file", "orders.md", "-pdf", "report.pdf", "-pdf-book", "-pdf-landscape")
+	if code != 0 {
+		t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "report.pdf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(data, []byte("%PDF-")) {
+		t.Fatalf("report.pdf header=%q", data[:min(len(data), 12)])
+	}
+	stdout, stderr, code = runNotebookCLI(t, dir, "notebook", "-file", "orders.md", "-pdf", "report.pdf")
+	if code != 2 || !strings.Contains(stderr, "refusing to overwrite") {
+		t.Fatalf("second exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+}
+
+// TestNotebookCLIPDFPrechecks keeps an impossible PDF request from writing an
+// earlier artifact, and refuses PDF-only flags without -pdf.
+func TestNotebookCLIPDFPrechecks(t *testing.T) {
+	dir := t.TempDir()
+	stdout, stderr, code := runNotebookCLI(t, dir, "notebook", "-eval", "x = 1", "-pdf", "empty.pdf", "-html", "r.html")
+	if code != 2 || !strings.Contains(stderr, "-pdf needs at least one bound table") {
+		t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "r.html")); err == nil {
+		t.Fatal("r.html was written before the PDF refusal")
+	}
+	stdout, stderr, code = runNotebookCLI(t, dir, "notebook", "-eval", "x = 1", "-pdf-font", "font.ttf")
+	if code != 2 || !strings.Contains(stderr, "require -pdf") {
+		t.Fatalf("font-without-pdf exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+}
