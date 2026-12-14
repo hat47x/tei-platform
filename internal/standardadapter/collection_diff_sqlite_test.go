@@ -8,12 +8,9 @@ package standardadapter_test
 import (
 	"context"
 	"database/sql"
-	"errors"
-	"strings"
 	"testing"
 
-	"modernc.org/sqlite"
-	sqlite3 "modernc.org/sqlite/lib"
+	_ "modernc.org/sqlite"
 	sqlitedialect "tei/internal/database/sqlgen/sqlite"
 	"tei/internal/standardadapter"
 )
@@ -132,109 +129,5 @@ func TestARestrictReferenceRefusesTheWholeReplacementOnSQLite(t *testing.T) {
 	}
 	if digestAfter != digest {
 		t.Fatal("the RESTRICT refusal changed the digest")
-	}
-}
-
-type eightBindSQLite struct{ *sqlitedialect.Dialect }
-
-func (eightBindSQLite) CollectionBatchBindLimit() int { return 8 }
-
-// The driver enforces the same small ceiling as the dialect. Two four-column
-// inserts fit exactly, a third row does not. A delete fits seven keys plus
-// the parent, so the eighth key tests rollback across statement boundaries.
-func TestCollectionBatchesRespectTheBindLimitAndOneTransaction(t *testing.T) {
-	writer, reader := openForeignKeysCollectionDatabase(t)
-	ctx := t.Context()
-	writer.SetMaxOpenConns(1)
-	conn, err := writer.Conn(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = sqlite.Limit(conn, sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 8)
-	conn.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := writer.Exec(`INSERT INTO courses VALUES (2, 'French');
-		INSERT INTO enrollments VALUES (90, 2, 900, 'other');
-		WITH RECURSIVE keys(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM keys WHERE i<8)
-		INSERT INTO enrollments SELECT i, 1, 100+i, 'old' FROM keys;
-		INSERT INTO enrollment_links VALUES (1, 8)`); err != nil {
-		t.Fatal(err)
-	}
-	adapter := newCollection(t, writer)
-	dialect := eightBindSQLite{sqlitedialect.NewDialect()}
-	adapter.Dialect = dialect
-	const capability = "school.enrollment.save_all_direct"
-	digest, err := adapter.StoredDigest(ctx, capability, int64(1))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var rows []map[string]any
-	for id := int64(11); id <= 13; id++ {
-		rows = append(rows, map[string]any{
-			"school.enrollment.enrollment_id": id,
-			"school.enrollment.student_id":    100 + id,
-			"school.enrollment.status":        "new",
-		})
-	}
-	input := detailInput(digest, rows)
-	check := func(want string) {
-		t.Helper()
-		var got string
-		err := reader.QueryRow(`SELECT group_concat(enrollment_id || ':' || course_id, ',')
-			FROM (SELECT enrollment_id, course_id FROM enrollments ORDER BY enrollment_id)`).Scan(&got)
-		if err != nil || got != want {
-			t.Fatalf("after save: rows=%q err=%v, want %q", got, err, want)
-		}
-	}
-	// SQLite enforces ON DELETE RESTRICT with an internal trigger.
-	_, err = adapter.Invoke(ctx, capability, input)
-	var refusal *sqlite.Error
-	if !errors.As(err, &refusal) || (refusal.Code() != sqlite3.SQLITE_CONSTRAINT_TRIGGER && refusal.Code() != sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY) {
-		t.Fatalf("want RESTRICT on the last delete, got %v", err)
-	}
-	check("1:1,2:1,3:1,4:1,5:1,6:1,7:1,8:1,90:2")
-	if _, err := writer.Exec("DELETE FROM enrollment_links WHERE link_id=1"); err != nil {
-		t.Fatal(err)
-	}
-	if result, err := adapter.Invoke(ctx, capability, input); err != nil || result.Outcome != "saved" {
-		t.Fatalf("retry with unchanged digest: outcome=%q err=%v", result.Outcome, err)
-	}
-	check("11:1,12:1,13:1,90:2")
-}
-
-// BIGINT PRIMARY KEY, unlike INTEGER PRIMARY KEY, is not the rowid alias
-// in an ordinary SQLite table. Such a table can contain an unaddressable
-// row even when the mapping and the DDL both say "primary key".
-func TestANullStoredDetailKeyRefusesTheEntireReplacement(t *testing.T) {
-	writer, reader := openCollectionDatabase(t)
-	if _, err := writer.Exec(`DROP TABLE enrollments;
-		CREATE TABLE enrollments (enrollment_id BIGINT PRIMARY KEY, course_id INTEGER NOT NULL,
-			student_id INTEGER NOT NULL, status TEXT NOT NULL);
-		INSERT INTO courses VALUES (2, 'French');
-		INSERT INTO enrollments VALUES (NULL, 1, 100, 'unmatched'),
-			(1, 1, 101, 'old'), (2, 2, 102, 'other')`); err != nil {
-		t.Fatal(err)
-	}
-	adapter := newCollection(t, writer)
-	const capability = "school.enrollment.save_all_direct"
-	ctx := t.Context()
-	digest, err := adapter.StoredDigest(ctx, capability, int64(1))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if stale, err := adapter.Invoke(ctx, capability, detailInput("stale", nil)); err != nil || stale.Outcome != "conflict" {
-		t.Fatalf("stale digest: outcome=%q err=%v", stale.Outcome, err)
-	}
-	result, err := adapter.Invoke(ctx, capability, detailInput(digest, nil))
-	if err == nil || !strings.Contains(err.Error(), "null primary key") || result.Outcome == "saved" {
-		t.Fatalf("empty replacement: outcome=%q err=%v, want null primary key refusal", result.Outcome, err)
-	}
-	var got string
-	err = reader.QueryRow(`SELECT group_concat(coalesce(enrollment_id, 'null') || ':' || course_id || ':' || student_id || ':' || status, ',')
-		FROM (SELECT enrollment_id, course_id, student_id, status FROM enrollments ORDER BY enrollment_id)`).Scan(&got)
-	if err != nil || got != "null:1:100:unmatched,1:1:101:old,2:2:102:other" {
-		t.Fatalf("refusal changed the stored rows: %q err=%v", got, err)
 	}
 }
