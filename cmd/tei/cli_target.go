@@ -350,16 +350,7 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		if err := os.MkdirAll(parent, 0o755); err != nil {
 			return emitResult(out, resultFailure(targetCommand, resultCodeTargetBuildFailed, err), 1)
 		}
-		buildDir, err := os.MkdirTemp(parent, ".tei-target-build-")
-		if err != nil {
-			return emitResult(out, resultFailure(targetCommand, resultCodeTargetBuildFailed, err), 1)
-		}
-		defer os.RemoveAll(buildDir)
-		built, err := targetgen.Build(targetgen.BuildOptions{
-			Generation: app,
-			Dir:        buildDir,
-			ModulePath: cli.module,
-		})
+		built, err := buildGoTargetInScratch(cli, parent, app)
 		if err != nil {
 			return emitResult(out, resultFailure(targetCommand, resultCodeTargetBuildFailed, err), 1)
 		}
@@ -394,8 +385,7 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		if err != nil {
 			return emitResult(out, resultFailure(targetCommand, resultCodeWorkspaceLoadFailed, err), 2)
 		}
-		parent := filepath.Dir(filepath.Clean(cli.out))
-		verified, notChecked, err := verifyExamplesWithBuiltApplication(parent, binary, loaded, app.Rules)
+		verified, notChecked, err := verifyExamplesWithBuiltApplication(cli, binary, loaded, app)
 		if err != nil {
 			return emitResult(out, resultFailure(targetCommand, resultCodeTargetExamplesFailed, err), 1)
 		}
@@ -519,6 +509,25 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 			len(result.SkippedRules)))
 	}
 	return emitResult(out, resultEnvelope(targetCommand, "generate", result), 0)
+}
+
+// Built retains the binary and module bytes. End this run's scratch lifetime
+// before reloading examples: the output parent can itself be a managed source.
+func buildGoTargetInScratch(cli targetCLIArgs, parent string, app targetgen.Application) (built targetgen.Built, err error) {
+	prefix := ".tei-target-build-"
+	if cli.conformance {
+		prefix = ".tei-conformance-build-"
+	}
+	dir, err := os.MkdirTemp(parent, prefix)
+	if err != nil {
+		return targetgen.Built{}, fmt.Errorf("make the build directory: %w", err)
+	}
+	defer func() {
+		if cleanupErr := os.RemoveAll(dir); cleanupErr != nil && err == nil && (cli.verifyExamples || cli.conformance) {
+			err = fmt.Errorf("remove the temporary build before rereading examples: %w", cleanupErr)
+		}
+	}()
+	return targetgen.Build(targetgen.BuildOptions{Generation: app, Dir: dir, ModulePath: cli.module})
 }
 
 // generateGoTarget observes the Workspace and its optional executable pin

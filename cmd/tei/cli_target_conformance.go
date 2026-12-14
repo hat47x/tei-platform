@@ -135,19 +135,11 @@ func runTargetConformanceCommand(cli targetCLIArgs, app targetgen.Application, o
 		record(conformanceIsolation, conformanceNotRun, "the executable was not built")
 		return finish()
 	}
-	buildDir, err := os.MkdirTemp(parent, ".tei-conformance-build-")
-	if err != nil {
-		record(conformanceExamples, conformanceNotRun, "make the build directory: "+err.Error())
-		record(conformanceIncremental, conformanceNotRun, "the executable was not built")
-		record(conformanceIsolation, conformanceNotRun, "the executable was not built")
-		return finish()
-	}
-	defer os.RemoveAll(buildDir)
-	built, err := targetgen.Build(targetgen.BuildOptions{Generation: app, Dir: buildDir, ModulePath: cli.module})
+	built, err := buildGoTargetInScratch(cli, parent, app)
 	if err != nil {
 		record(conformanceExamples, conformanceNotRun, "build the generated application: "+err.Error())
-		record(conformanceIncremental, conformanceNotRun, "the executable was not built")
-		record(conformanceIsolation, conformanceNotRun, "the executable was not built")
+		record(conformanceIncremental, conformanceNotRun, "the build step did not complete")
+		record(conformanceIsolation, conformanceNotRun, "the build step did not complete")
 		return finish()
 	}
 
@@ -157,7 +149,7 @@ func runTargetConformanceCommand(cli targetCLIArgs, app targetgen.Application, o
 	if err != nil {
 		record(conformanceExamples, conformanceFail, "load the Workspace examples: "+err.Error())
 	} else {
-		verified, notChecked, err := verifyExamplesWithBuiltApplication(parent, built.Binary, loaded, app.Rules)
+		verified, notChecked, err := verifyExamplesWithBuiltApplication(cli, built.Binary, loaded, app)
 		switch {
 		case err != nil:
 			record(conformanceExamples, conformanceFail, err.Error())
