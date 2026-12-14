@@ -28,6 +28,10 @@ const (
 // invitation to wait forever.
 const defaultVerificationTimeout = 10 * time.Minute
 
+// Bound waits for output pipes inherited by descendants of the command.
+// This does not terminate or isolate the entire process tree.
+const verificationWaitDelay = time.Second
+
 // maxVerificationOutput is how much of a failed command's output the report
 // keeps. The whole output would make the report unbounded.
 const maxVerificationOutput = 8 * 1024
@@ -192,11 +196,12 @@ func verifyCommand(verification Verification, root string) VerificationRun {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	// The argv is executed directly: no shell, so a declaration cannot become a
-	// shell program by accident. The environment and working directory are
-	// inherited from the check, and the check does not write anything itself.
+	// Execute argv directly, without an implicit shell. Only run trusted
+	// declarations: the command inherits the environment and can have side
+	// effects. Neither direct argv nor WaitDelay is a sandbox.
 	command := exec.CommandContext(ctx, verification.Command, verification.Args...)
 	command.Dir = root
+	command.WaitDelay = verificationWaitDelay
 	output := limitedBuffer{needle: []byte(verification.ExpectOutputContains)}
 	command.Stdout = &output
 	command.Stderr = &output
@@ -205,6 +210,22 @@ func verifyCommand(verification Verification, root string) VerificationRun {
 	run.DurationMs = time.Since(started).Milliseconds()
 
 	run.ExitCode = 0
+	if ctx.Err() == context.DeadlineExceeded {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			run.ExitCode = exit.ExitCode()
+		}
+		run.Status = VerifyFailed
+		run.Detail = fmt.Sprintf("timed out after %s", timeout)
+		run.Output = output.tail()
+		return run
+	}
+	if errors.Is(err, exec.ErrWaitDelay) {
+		run.Status = VerifyFailed
+		run.Detail = "command exited but its output pipes did not close within the wait limit"
+		run.Output = output.tail()
+		return run
+	}
 	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
@@ -215,12 +236,6 @@ func verifyCommand(verification Verification, root string) VerificationRun {
 			run.Output = output.tail()
 			return run
 		}
-	}
-	if ctx.Err() == context.DeadlineExceeded {
-		run.Status = VerifyFailed
-		run.Detail = fmt.Sprintf("timed out after %s", timeout)
-		run.Output = output.tail()
-		return run
 	}
 	if run.ExitCode != verification.ExpectExitCode {
 		run.Status = VerifyFailed
