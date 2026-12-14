@@ -21,8 +21,6 @@ func TestProductBuiltinVocabularyIsClassified(t *testing.T) {
 	// per-record and row-scoped forms plus the existential duals), and does not
 	// port the day/presence/truth families or the remaining one-sided forms.
 	notCarried := map[string]bool{
-		"tei.any.different-from":        true,
-		"tei.any.same-as":               true,
 		"tei.day.before":                true,
 		"tei.day.every-not-after":       true,
 		"tei.day.every-not-before":      true,

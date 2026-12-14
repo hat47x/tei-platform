@@ -295,6 +295,24 @@ var referenceOperators = map[string]operatorImpl{
 		}
 		return args[0].Text == args[1].Text, nil
 	},
+	// tei.any.same-as / different-from compare two values of an `any` input as
+	// the values they were read as: a number and a text that spell the same
+	// characters are different values (#6485, decision section 8.4). The kind
+	// is read from the value, never chosen by the implementation.
+	"tei.any.same-as": func(args []TypedValue) (bool, error) {
+		same, err := anySameAs(args)
+		if err != nil {
+			return false, err
+		}
+		return same, nil
+	},
+	"tei.any.different-from": func(args []TypedValue) (bool, error) {
+		same, err := anySameAs(args)
+		if err != nil {
+			return false, err
+		}
+		return !same, nil
+	},
 	"tei.number.every-at-most": func(args []TypedValue) (bool, error) {
 		if len(args) != 2 {
 			return false, fmt.Errorf("tei.number.every-at-most takes value and limit")
@@ -596,6 +614,23 @@ func decideNotAfter(rows []Row, coverage string, refutes, confirms bool, d *Rule
 		}
 		return start.Text <= end.Text, false, false, nil
 	})
+}
+
+// anySameAs compares two values of an `any` input as the values they were
+// read as. A value whose kind is absent or unread states no value to compare,
+// so it is refused rather than treated as equal or unequal.
+func anySameAs(args []TypedValue) (bool, error) {
+	if len(args) != 2 {
+		return false, fmt.Errorf("tei.any.same-as takes value and other")
+	}
+	for _, v := range args {
+		switch v.Kind {
+		case ValueNumber, ValueText, ValueTruth, ValueDate:
+		default:
+			return false, fmt.Errorf("tei.any.same-as reads values of any type; got %s", v.Kind)
+		}
+	}
+	return sameTypedValue(args[0], args[1]), nil
 }
 
 // presenceOperatorImpl is one reference implementation of a declared operator
