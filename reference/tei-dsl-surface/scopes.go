@@ -206,6 +206,46 @@ var rowReferenceOperators = map[string]rowOperatorImpl{
 	"tei.any.some-different-from": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
 		return anyRowFold(cols, triOr, TriNo, false)
 	},
+	// tei.text.every-same-as / some-different-from compare value with other row
+	// by row, never across rows: a column reordering must not pair texts that
+	// do not belong together. They are the text reading of the same row fold
+	// the any-kind predicates use.
+	"tei.text.every-same-as": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return anyRowFold(cols, triAnd, TriYes, true)
+	},
+	"tei.text.some-different-from": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return anyRowFold(cols, triOr, TriNo, false)
+	},
+	// tei.text.some-empty asks whether some row holds the text of length zero.
+	// A row nobody read or a row that holds no value cannot answer it, and the
+	// empty relation refutes "some row".
+	"tei.text.some-empty": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		values, _, dg := pairedColumns(cols, "value", "value")
+		if dg != nil {
+			return TriMaybe, "", dg
+		}
+		var answers []Tri
+		reason := ""
+		for i := range values {
+			v := values[i]
+			if v.State != RowPresent {
+				answers = append(answers, TriMaybe)
+				if reason == "" {
+					reason = rowReason(v, v, i)
+				}
+				continue
+			}
+			if v.Value.Kind != ValueText {
+				return TriMaybe, "", &Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("tei.text.some-empty reads a text at row %d, got %s", i+1, v.Value.Kind)}
+			}
+			if v.Value.Text == "" {
+				answers = append(answers, TriYes)
+				continue
+			}
+			answers = append(answers, TriNo)
+		}
+		return triFold(TriNo, triOr, answers), reason, nil
+	},
 	// tei.presence.every-present / every-absent are the row-scoped presence
 	// predicates: of every row, ask whether that row holds a value (or holds
 	// none). A present value is the answer for every-present; an absent cell

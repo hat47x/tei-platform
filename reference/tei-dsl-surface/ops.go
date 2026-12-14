@@ -282,6 +282,19 @@ var referenceOperators = map[string]operatorImpl{
 		}
 		return !args[0].Truth, nil
 	},
+	// tei.text.same-as is the product's single-record text equality: both
+	// inputs are texts and the record answers whether they spell the same
+	// text. An absent cell is a reading the evaluator keeps undecided unless a
+	// mapping states `empty`; it never reaches this implementation.
+	"tei.text.same-as": func(args []TypedValue) (bool, error) {
+		if len(args) != 2 {
+			return false, fmt.Errorf("tei.text.same-as takes value and other")
+		}
+		if args[0].Kind != ValueText || args[1].Kind != ValueText {
+			return false, fmt.Errorf("tei.text.same-as reads two texts")
+		}
+		return args[0].Text == args[1].Text, nil
+	},
 	"tei.number.every-at-most": func(args []TypedValue) (bool, error) {
 		if len(args) != 2 {
 			return false, fmt.Errorf("tei.number.every-at-most takes value and limit")

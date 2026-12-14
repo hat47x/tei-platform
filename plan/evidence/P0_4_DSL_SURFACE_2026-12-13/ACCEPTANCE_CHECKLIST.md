@@ -8,7 +8,7 @@
 
 ## 統合面
 
-記録時点のreference testは**342 PASS**（`TestAcceptanceChecklistPassRowsNameATest`が各PASS行の試験名を検査）。
+記録時点のreference testは**345 PASS**（`TestAcceptanceChecklistPassRowsNameATest`が各PASS行の試験名を検査）。
 
 | 面 | 状態 | 根拠 | 主な試験 |
 | --- | --- | --- | --- |
@@ -30,7 +30,9 @@
 | 製品Workspace直接読取 | PASS | `workspace.Load`のNamespace/選択/例示 | `TestLoadWorkspaceReconstructsTheProductDeclarations` |
 | 製品CLI `tei dsl` | PASS | read-only観測路、exit code、契約試験 | `TestDslCommandDecidesWithTheShellExitCodes` |
 | truth predicate（型付き操作） | PASS | `tei.truth.is-false`（true=not-satisfied・false=satisfied・absent/unread=undecided・number拒否）と行スコープ`tei.truth.every-is-false`（true行で反例・absent/unreadでundecided・空関係成立）を製品意味で固定 | `TestTruthIsFalseDecidesPresentTruths`・`TestEveryIsFalseDecidesRows` |
+| text predicate（型付き操作） | PASS | `same-as`（2 textの等値）・`every-same-as`・`some-different-from`・`some-empty`を行単位比較で固定（空textは値） | `TestTextSameAsDecidesTwoTexts`・`TestTextEverySameAsAndSomeDifferent` |
 | presence predicate（型付き操作） | PASS | `is-absent`／`is-present`の3状態区別と、行スコープ`every-present`／`every-absent`（値行/空セル行が答え・未読undecided・空関係成立） | `TestPresenceIsAbsentDecidesThreeStates`・`TestPresenceEveryDecidesRows` |
+| text predicate（型付き操作） | PASS | `same-as`（2 textの等値）・`every-same-as`・`some-different-from`・`some-empty`を行単位比較で固定（空textは値） | `TestTextSameAsDecidesTwoTexts`・`TestTextEverySameAsAndSomeDifferent` |
 | presence predicate（型付き操作） | PASS | `is-absent`／`is-present`の3状態区別と、行スコープ`every-present`／`every-absent`（値行/空セル行が答え・未読undecided・空関係成立） | `TestPresenceIsAbsentDecidesThreeStates`・`TestPresenceEveryDecidesRows` |
 | 少数概念で広範な要求 | PASS | 7要求族を1 Sourceで表し手書きExpectedで判定。Shell記述出力も期待テキストで固定 | `TestFewConceptsCoverBroadRequirements`・`TestShellObservationsMatchTheExpectedOutput` |\n| 存在量化子（#7154語彙照合） | PASS | some-above/some-below/some-outside、witness行順非依存・空関係反例・不正range拒否。complete/partialの独立Expected fixture | `TestSomeAboveWitnessDecidesAndEmptyRefutes`・`TestExistentialsFromFixtures` |
 | coverage語彙境界（#8748） | PASS | complete/partialのみ、unestablishedは行集合coverageとして拒否 | `TestReferenceCoverageVocabularyBoundary` |

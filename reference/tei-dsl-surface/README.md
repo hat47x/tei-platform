@@ -106,7 +106,7 @@ witnessは読まれた位置に依存せず未読/欠落行に隠されない。
 `TestSomeOutsideWitnessAndWrongRange`）。同じ意味は`fixtures/existentials.demo.dsl`＋`rows.existentials.json`／`rows.existentials.partial.json`＋`expected.existentials*.json`としても独立Expectedで固定する（`TestExistentialsFromFixtures`・`TestExistentialsPartialFromFixtures`。completeとpartialでwitness確定・部分読みundecidedを対比）。
 
 **製品registry語彙の分類**: 製品`BuiltinImplementations`の全47名は、本Referenceが
-運ぶ19名（`referenceOperators`／`rowReferenceOperators`／`presenceReferenceOperators`。truth predicateとpresence predicateの単一・行スコープを含む）か、明示的に運ばない28名
+運ぶ23名（`referenceOperators`／`rowReferenceOperators`／`presenceReferenceOperators`。truth・presence・text predicateの単一／行スコープを含む）か、明示的に運ばない24名
 （day/presence/truth族と残りの片面形）に分類される。新規builtinが未分類だと
 `TestProductBuiltinVocabularyIsClassified`がFAILし、運ぶか範囲外として分類するかを
 強制する（最小Referenceの境界を黙って漂移させない）。
@@ -117,7 +117,9 @@ witnessは読まれた位置に依存せず未読/欠落行に隠されない。
 未読（列が返らない）はundecided（`value-not-read-at-row-N`）。値パスの「欠落はundecided」とは
 異なる（`TestPresenceIsAbsentDecidesThreeStates`）。行スコープの`tei.presence.every-present`／
 `every-absent`は全行の有無を畳む: 値行／空セル行が答え、未読行はundecided、空関係は成立
-（`TestPresenceEveryDecidesRows`）。
+（`TestPresenceEveryDecidesRows`）。text族は`tei.text.same-as`（2 textの等値）・`every-same-as`・
+`some-different-from`・`some-empty`を製品意味で運び、行単位比較（列の並べ替えで別の組を比較しない）を
+`TestTextSameAsDecidesTwoTexts`・`TestTextEverySameAsAndSomeDifferent`・`TestTextSomeEmptyAndUnread`が固定する。
 
 ### 集約（sum／count）と明示NULL Policy
 
