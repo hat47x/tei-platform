@@ -77,8 +77,34 @@ func TestDetailDigestNameCollisionPreservesBusinessKey(t *testing.T) {
 }
 
 func TestDetailDigestCollisionIncludesRelationName(t *testing.T) {
-	header := semantic.Data{Relations: []semantic.Relation{{ID: "sales.order.detail_digest"}}}
-	if !headerDeclaresLocalName(header, "detail_digest") || headerDeclaresLocalName(header, "other") {
-		t.Fatal("relation local name was not distinguished")
+	world := collectionTestWorld(true)
+	world.Semantics[0].Capabilities[0].DetailGuard = semantic.DetailGuardDigest
+	world.Semantics[0].Data[0].Relations[0].ID = "sales.order.detail_digest"
+	contract, err := BuildOperationContract(world, "order_entry", "order_entry.save_collection.sales.order")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if contract.DetailSet == nil || contract.DetailSet.Relation != "sales.order.detail_digest" ||
+		contract.DetailSet.Guard != "digest" || contract.DetailSet.DigestInput != "" ||
+		!strings.Contains(contract.DetailSet.GuardReason, "detail_digest") {
+		t.Fatalf("ambiguous relation guard: %+v", contract.DetailSet)
+	}
+}
+
+func TestDetailDigestCollisionRefusesAPIProjection(t *testing.T) {
+	world := collectionTestWorld(true)
+	world.Semantics[0].Capabilities[0].DetailGuard = semantic.DetailGuardDigest
+	const operationID = "order_entry.save_collection.sales.order"
+	if _, err := BuildOperationAPI(world, "order_entry", operationID); err != nil {
+		t.Fatalf("unambiguous digest API: %v", err)
+	}
+	world.Semantics[0].Data[0].Attributes = append(world.Semantics[0].Data[0].Attributes,
+		semantic.Attribute{ID: "sales.order.detail_digest", Symbol: "detailDigest", TypeRef: "std.code"})
+	doc, err := BuildOperationAPI(world, "order_entry", operationID)
+	if err == nil || !strings.Contains(err.Error(), "detail_digest") {
+		t.Fatalf("ambiguous API: error=%v, document=%+v", err, doc)
+	}
+	if len(doc.Paths) != 0 || len(doc.Components.Schemas) != 0 {
+		t.Fatalf("incomplete request escaped rejection: %+v", doc)
 	}
 }
