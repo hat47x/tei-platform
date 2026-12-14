@@ -273,6 +273,35 @@ func TestAnUnknownRequirementIsAnError(t *testing.T) {
 	}
 }
 
+func TestUndeclaredObservedEdgesAreOrderedIdenticallyEachBuild(t *testing.T) {
+	managed := files("semantic/a/index.tei.md", "semantic/a/a.tei.md", "semantic/b/index.tei.md", "semantic/b/b.tei.md", "semantic/c/index.tei.md", "semantic/c/c.tei.md")
+	indexes := []workspace.FeatureIndex{
+		indexAt("semantic/a/index.tei.md", "a", "A", "A.", "", nil, nil),
+		indexAt("semantic/b/index.tei.md", "b", "B", "B.", "", nil, nil),
+		indexAt("semantic/c/index.tei.md", "c", "C", "C.", "", nil, nil),
+	}
+	sources := sourceindex.Index{References: []sourceindex.Reference{
+		definition("b.b", "semantic/b/b.tei.md"),
+		definition("c.c", "semantic/c/c.tei.md"),
+		usage("b.b", "semantic/a/a.tei.md"),
+		usage("c.c", "semantic/a/a.tei.md"),
+	}}
+	want := ""
+	for i := 0; i < 20; i++ {
+		index := Build(managed, indexes, sources)
+		findings := findingsByCode(index, "FEATURE_INDEX_DEPENDENCY_UNDECLARED")
+		if len(findings) != 2 {
+			t.Fatalf("findings=%+v", index.Findings)
+		}
+		got := findings[0].Message + "|" + findings[1].Message
+		if want == "" {
+			want = got
+		} else if got != want {
+			t.Fatalf("build %d ordered the same edges differently:\n%s\n%s", i, got, want)
+		}
+	}
+}
+
 func TestADeclaredSubjectRequirementMatchesACrossFeatureUse(t *testing.T) {
 	index := Build(
 		files("semantic/sales/index.tei.md", "semantic/sales/order.tei.md", "semantic/customer/index.tei.md", "semantic/customer/customer.tei.md"),
