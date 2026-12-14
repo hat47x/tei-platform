@@ -99,7 +99,7 @@ func TestTheGeneratedApplicationAgreesWithTheViewOnPartialExistentialReads(t *te
 				tc.order, someBelow, body.Answers[someBelow], tc.below, body.Answers, body.Reasons)
 		}
 		if tc.belowUndecided {
-			if body.Reasons[someBelow] != "relation-partially-read" {
+			if body.Reasons[someBelow] != "relation-partially-read (relation sales.order.lines / attribute sales.order_line.unit_price)" {
 				t.Fatalf("order %s generated %s reason=%q, independently expected relation-partially-read",
 					tc.order, someBelow, body.Reasons[someBelow])
 			}

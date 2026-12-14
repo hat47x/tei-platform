@@ -194,9 +194,16 @@ func classify(path string, isDir bool, teiRemotes map[string]bool, registered ma
 	case teiRemotes[normalized]:
 		// A second clone of the TEI repository carries the same content as a
 		// worktree but not the same branch bookkeeping: two clones can check out
-		// the same branch, which a worktree cannot.
+		// the same branch, which a worktree cannot. This stays a violation even
+		// when the README names it, because the hazard is the second checkout.
 		entry.Kind = kindClone
 		entry.Reason = "a separate clone of the TEI repository; use `git worktree add` so branches cannot collide"
+	case documented[name]:
+		// The workspace README names this entry, so it is documented rather
+		// than debris. The check sits before the Git-based cases because a
+		// documented project may or may not carry Git metadata (a prototype
+		// kept as a local repository has Git but no origin).
+		entry.Kind = kindDocumented
 	case normalized != "":
 		entry.Kind = kindOther
 	default:
