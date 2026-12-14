@@ -11,6 +11,7 @@
 | 守るもの | ガード | どう発火するか（検知演習） | 実測 |
 | --- | --- | --- | --- |
 | 製品builtin語彙の分類（47名） | `TestProductBuiltinVocabularyIsClassified` | 架空の未分類builtinとstale分類を合成idで検出（`TestVocabularyDriftDetectionFires`） | 2026-12-15 |
+| 参照実装名↔製品builtin（56名） | `TestReferenceImplementationNamesMatchProductBuiltins` | 参照map全体を走査し、製品builtinでも明示のReference固有名でもない名前を検出（`TestReferenceNameGuardFires`）。製品が後から同名を出荷したらstaleとしてFAIL | 2026-12-15 |
 | 判断材料の索引と節の一致 | `TestAcceptanceBriefIndexMatchesDecisionSections`・`TestAcceptanceBriefDecisionsRemainUndecided` | 節のみ・行のみの不一致を合成briefで検出（`TestDecisionIndexProblemsFires`） | 2026-12-15 |
 | PASS数の一元管理（evidenceが正本） | `TestPassCountIsConsistentAcrossRecords` | 古い数（396 vs 395）を拒否（`TestPassCountMismatchFires`） | 2026-12-15 |
 | 射影Workspaceの製品受理 | `TestProjectedOneConceptWorkspaceValidates`・`TestEveryReferenceFixtureProjectsToAValidWorkspace` | 型を`std.unknown`に壊した射影を製品validateがexit非0で拒否（`TestProjectedWorkspaceValidationRefusesABrokenProjection`） | 2026-12-15 |

@@ -756,6 +756,24 @@ func anySameAs(args []TypedValue) (bool, error) {
 	return sameTypedValue(args[0], args[1]), nil
 }
 
+// ReferenceImplementationNames returns every implementation name this package
+// can look up: the per-record, row-scoped and presence maps. It exists so the
+// name-alignment guard reads the same sets the evaluator uses instead of a
+// hand-maintained list that can lag behind them.
+func ReferenceImplementationNames() map[string]bool {
+	names := map[string]bool{}
+	for name := range referenceOperators {
+		names[name] = true
+	}
+	for name := range rowReferenceOperators {
+		names[name] = true
+	}
+	for name := range presenceReferenceOperators {
+		names[name] = true
+	}
+	return names
+}
+
 // presenceOperatorImpl is one reference implementation of a declared operator
 // whose inputs ask whether a record holds a value, not which value it holds.
 type presenceOperatorImpl func(present map[string]bool) (bool, error)
