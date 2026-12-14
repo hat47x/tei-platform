@@ -144,7 +144,9 @@ number単面形は`tei.number.at-most`（value <= limit）・`at-least`（value 
 `every-not-after`／`some-before`／`some-after`を運び、**日付を日付として**（`parseCalendarDay`で検査し
 文字列比較に落とさない）比較する。未読はundecided、不正な日付は`E_TYPE`。
 `absent as open`は本Referenceが運ばないため、欠落はundecidedのまま
-（`TestDayBeforeIsStrict`・`TestDayNotBeforeAndNotAfterIncludeEquality`・`TestDayRowFormsAndUnread`）。truthの肯定形`is-true`／
+（`TestDayBeforeIsStrict`・`TestDayNotBeforeAndNotAfterIncludeEquality`・`TestDayRowFormsAndUnread`）。
+同じ意味は`fixtures/days.demo.dsl`＋`rows.days.json`＋`expected.days.json`としても独立Expectedで固定する
+（`TestDaysFromFixtures`。単一レコードの反例行と、行スコープの成立／反例／witnessを1つの行集合に載せる）。truthの肯定形`is-true`／
 `every-is-true`も同じ三状態で逆の問いに答える（`TestTruthIsTrueAndEveryIsTrue`）。
 
 ### 集約（sum／count）と明示NULL Policy

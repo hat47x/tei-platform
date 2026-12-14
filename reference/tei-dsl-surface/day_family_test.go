@@ -1,6 +1,7 @@
 package dslsurface
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -164,4 +165,13 @@ func TestDayRowFormsAndUnread(t *testing.T) {
 	if !ok || ds.Items[0].Code != "E_TYPE" {
 		t.Fatalf("malformed day err = %v", decideErr)
 	}
+}
+
+// The day family is also checked from checked-in fixtures with a hand-written
+// expected file, so the answers live in data rather than only in this test body.
+func TestDaysFromFixtures(t *testing.T) {
+	checkExpectedFile(t,
+		filepath.Join("fixtures", "days.demo.dsl"),
+		"rows.days.json",
+		filepath.Join("fixtures", "expected.days.json"))
 }

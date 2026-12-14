@@ -8,7 +8,7 @@
 
 ## 統合面
 
-記録時点のreference testは**367 PASS**（`TestAcceptanceChecklistPassRowsNameATest`が各PASS行の試験名を検査）。
+記録時点のreference testは**368 PASS**（`TestAcceptanceChecklistPassRowsNameATest`が各PASS行の試験名を検査）。
 
 | 面 | 状態 | 根拠 | 主な試験 |
 | --- | --- | --- | --- |
@@ -30,6 +30,7 @@
 | 製品Workspace直接読取 | PASS | `workspace.Load`のNamespace/選択/例示 | `TestLoadWorkspaceReconstructsTheProductDeclarations` |
 | 製品CLI `tei dsl` | PASS | read-only観測路、exit code、契約試験 | `TestDslCommandDecidesWithTheShellExitCodes` |
 | truth predicate（型付き操作） | PASS | `tei.truth.is-false`（true=not-satisfied・false=satisfied・absent/unread=undecided・number拒否）と行スコープ`tei.truth.every-is-false`（true行で反例・absent/unreadでundecided・空関係成立）を製品意味で固定 | `TestTruthIsFalseDecidesPresentTruths`・`TestEveryIsFalseDecidesRows` |
+| day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | 統合デモ（1 Sourceで全表層） | PASS | 6族のoperatorを1 Sourceで宣言し、成立/反例/未読の3判定＋Shell＋射影再読の判定一致 | `TestIntegrationSourceCoversEverySurface` |
 | Musubi写像（#4361比較材料） | PASS | 6演算の写像先が参照に実在。G-1（暗黙NULL除外）は`absent as zero`明示で成立／無指定でundecided | `TestMusubiOperationMapIsCarried`・`TestMusubiNullExclusionRequiresExplicitPolicy` |
@@ -42,6 +43,7 @@
 | any predicate（型付き操作） | PASS | `same-as`／`different-from`が読まれた型ごとに比較（number 5とtext "5"は別値）、未読はundecided | `TestAnySameAsComparesTypedValues` |
 | text predicate（型付き操作） | PASS | `same-as`（2 textの等値）・`every-same-as`・`some-different-from`・`some-empty`を行単位比較で固定（空textは値） | `TestTextSameAsDecidesTwoTexts`・`TestTextEverySameAsAndSomeDifferent` |
 | presence predicate（型付き操作） | PASS | `is-absent`／`is-present`の3状態区別と、行スコープ`every-present`／`every-absent`（値行/空セル行が答え・未読undecided・空関係成立） | `TestPresenceIsAbsentDecidesThreeStates`・`TestPresenceEveryDecidesRows` |
+| day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | 統合デモ（1 Sourceで全表層） | PASS | 6族のoperatorを1 Sourceで宣言し、成立/反例/未読の3判定＋Shell＋射影再読の判定一致 | `TestIntegrationSourceCoversEverySurface` |
 | Musubi写像（#4361比較材料） | PASS | 6演算の写像先が参照に実在。G-1（暗黙NULL除外）は`absent as zero`明示で成立／無指定でundecided | `TestMusubiOperationMapIsCarried`・`TestMusubiNullExclusionRequiresExplicitPolicy` |
