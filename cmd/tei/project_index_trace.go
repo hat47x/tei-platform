@@ -104,6 +104,7 @@ func writeProjectIndexTraceText(out io.Writer, trace projectindex.Trace) error {
 	}
 
 	fmt.Fprintf(&b, "\n参照:\n")
+	fmt.Fprintf(&b, "  入ってくる参照はフィーチャ宛ての辺のみです。所有する意味IDの全利用者を列挙するものではありません。\n")
 	if len(trace.Outgoing) == 0 && len(trace.Incoming) == 0 {
 		fmt.Fprintf(&b, "  なし（この Load の Source Index で観測された辺を含む）\n")
 	}

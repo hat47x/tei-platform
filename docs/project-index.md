@@ -135,6 +135,7 @@ tei project-index -workspace <work-dir> -trace sales -format text
 
 - 未知の feature ID は、空の地図ではなく `PROJECT_INDEX_FEATURE_UNKNOWN`（終了コード1）で返します。存在しない単位を作りません。
 - `-trace` と `-format text` の組は、同じ `Trace` を端末向けに書くだけです。第二の計算ではありません。
+- `incoming` は選択したフィーチャを宛先とする `kind: feature` の辺だけです。所有する意味IDへの `kind: subject` の参照を逆引きした全利用者一覧ではありません。`outgoing` はそのフィーチャを始点とする既存の辺です。
 - 参照は宣言とこの Load の Source Index の観測だけです。実行時に依存が満たされた証明ではありません。
 
 この投影は「どこから読むか」を答えます。実装済み・検証済み・実行時に依存が満たされることは答えません。それらは `tei validate`、`tei status`、実際の実行と、別の検証根拠で確かめます。
