@@ -147,7 +147,9 @@ number単面形は`tei.number.at-most`（value <= limit）・`at-least`（value 
 （`TestDayBeforeIsStrict`・`TestDayNotBeforeAndNotAfterIncludeEquality`・`TestDayRowFormsAndUnread`）。
 同じ意味は`fixtures/days.demo.dsl`＋`rows.days.json`＋`expected.days.json`としても独立Expectedで固定する
 （`TestDaysFromFixtures`。単一レコードの反例行と、行スコープの成立／反例／witnessを1つの行集合に載せる）。truthの肯定形`is-true`／
-`every-is-true`も同じ三状態で逆の問いに答える（`TestTruthIsTrueAndEveryIsTrue`）。
+`every-is-true`も同じ三状態で逆の問いに答える（`TestTruthIsTrueAndEveryIsTrue`）。presence／truth族は
+`fixtures/values.demo.dsl`＋`rows.values.json`＋`expected.values.json`でも独立Expectedで固定し、
+行集合に値・absent（null）・unreadの3状態を載せる（`TestValuesFromFixtures`）。
 
 ### 集約（sum／count）と明示NULL Policy
 
