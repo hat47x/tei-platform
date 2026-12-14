@@ -47,10 +47,16 @@ TEIの標準データ型・データ構造・演算・意味Role・写像を発�
 - スカラScopeの意味（製品設計文書に定義が無い。意味決定後に独立Expectedを写す）
 - 意味受理・実Provider/DB・`targetgen`・Stage1→Stage2
 
+## 委任の実測（2026-12-14）
+
+`subagent_oss`への委任を4回試行（実装1・監査3）。**4回とも成果報告なし**（無報告失敗または無言終了）。
+`crowllm`直指定はセッション不許可、Codex CLIは利用上限のため、本セッションの実作業は
+親エージェントが引き取る。委任結果を採用する場合は、子の報告を再測定してから統合する。
+
 ## 毎ラウンドの進め方
 
 1. `git fetch origin main` → rebase → `go build ./cmd/tei`。
-2. `go test ./reference/tei-dsl-surface/...`（331 PASS基準）、`go test ./reference/... -timeout 20m`（exit 0）。
+2. `go test ./reference/tei-dsl-surface/...`（375 PASS基準）、`go test ./reference/... -timeout 20m`（exit 0）。
 3. `go test ./cmd/tei -run 'TestDsl|TestAcceptedCommandsMatchDispatch|TestSharedFlagNamesFollowTheDispatchTable|TestCommandCatalogReadOnlyDiscovery|TestProjectedOneConceptWorkspaceValidates'`。
 4. drift guardの結果を確認し、製品変化があれば追随か範囲外化を行う。
 5. evidence／チェックリストのbase・count・PASS/NOT RUN区分を更新し、独立Expectedを足したら試験名を記録。

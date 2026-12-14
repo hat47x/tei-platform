@@ -1,0 +1,6 @@
+:rows fixtures/rows.concepts.json
+:rows
+:check-rows
+:decide demo.item.qty_at_most
+:decide demo.item.some_above_cap
+:digest session
