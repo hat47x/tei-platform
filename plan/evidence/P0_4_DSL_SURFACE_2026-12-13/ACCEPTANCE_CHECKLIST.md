@@ -8,7 +8,7 @@
 
 ## 統合面
 
-記録時点のreference testは**329 PASS**（`TestAcceptanceChecklistPassRowsNameATest`が各PASS行の試験名を検査）。
+記録時点のreference testは**330 PASS**（`TestAcceptanceChecklistPassRowsNameATest`が各PASS行の試験名を検査）。
 
 | 面 | 状態 | 根拠 | 主な試験 |
 | --- | --- | --- | --- |
@@ -53,13 +53,14 @@
 
 ## 次に実装できる候補（Owner判断を要さない）
 
-旧候補（`:digest namespace`件数・`:show implementations`全表・`:show types` values全表）は
-実装済み（`TestShellNamespaceJSONTypeAndOperatorCounts`・`TestShellImplementationsFullTable`・
-`TestShellTypesValuesFullTable`）。残る非Owner候補:
+旧候補（`:digest namespace`件数・`:show implementations`全表・`:show types` values全表・
+`:show examples`複数表全表）は実装済み（`TestShellNamespaceJSONTypeAndOperatorCounts`・
+`TestShellImplementationsFullTable`・`TestShellTypesValuesFullTable`・`TestShellExamplesFullTable`）。
+スカラScopeは製品設計に定義が無いため**意味決定待ち**へ分類を改めた（判断材料参照）。
+残る非Owner候補:
 
-1. スカラScope（複数関係・集約の外側）の意味確定と実装。
-2. `:show examples`の複数表構成の全表独立Expected。
-3. D1〜D4判断材料の最終確認（整理済み・判断はOwner待ち）。
+1. D1〜D4判断材料の最終確認（整理済み・判断はOwner待ち）。
+2. 製品registryの新規実装が増えた際の語彙照合の追随（`TestReferenceImplementationNamesMatchProductBuiltins`）。
 
 ## 何を主張しないか
 
