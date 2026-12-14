@@ -55,6 +55,12 @@ func Execute(ctx context.Context, contract operationsContract, binding Binding, 
 	if plan.Idempotency.Key != "" && (!binding.hasIdempotencyHeader() || !strings.EqualFold(plan.Idempotency.Header, binding.Idempotency.Header)) {
 		return Result{}, newError("IDEMPOTENCY_KEY_NOT_TRANSMITTED", "the planned idempotency header must match the send binding")
 	}
+	if err := binding.Validate(); err != nil {
+		return Result{}, newError("BINDING_INVALID", "%v", err)
+	}
+	if err := validateCredentialQuery(plan.URL, binding); err != nil {
+		return Result{}, err
+	}
 	if opts.Mode == "" {
 		opts.Mode = "send"
 	}

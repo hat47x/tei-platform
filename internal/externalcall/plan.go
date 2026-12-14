@@ -32,6 +32,9 @@ func BuildPlan(contract operationsContract, binding Binding, selector string,
 	if idempotencyKey != "" && !binding.hasIdempotencyHeader() {
 		return RequestPlan{}, newError("IDEMPOTENCY_KEY_NOT_TRANSMITTED", "a send with an idempotency key requires a binding idempotency header")
 	}
+	if err := binding.Validate(); err != nil {
+		return RequestPlan{}, newError("BINDING_INVALID", "%v", err)
+	}
 	operation, err := resolveOperation(contract, selector)
 	if err != nil {
 		return RequestPlan{}, err
@@ -93,6 +96,9 @@ func BuildPlan(contract operationsContract, binding Binding, selector string,
 		requestURL += "?" + query.Encode()
 		queryNames = append(queryNames, queryNamesOf(query)...)
 	}
+	if err := validateCredentialQuery(requestURL, binding); err != nil {
+		return RequestPlan{}, err
+	}
 	plan.URL = requestURL
 	plan.Query = uniqueSorted(queryNames)
 	return plan, nil
@@ -116,7 +122,14 @@ func BuildLookupPlan(contract operationsContract, binding Binding, selector, ide
 	if !strings.Contains(binding.Lookup.Path, "{idempotencyKey}") && !binding.hasIdempotencyHeader() {
 		return RequestPlan{}, newError("IDEMPOTENCY_KEY_NOT_TRANSMITTED", "a lookup requires an idempotency key path placeholder or header")
 	}
+	if err := binding.Validate(); err != nil {
+		return RequestPlan{}, newError("BINDING_INVALID", "%v", err)
+	}
 	lookupPath := strings.ReplaceAll(binding.Lookup.Path, "{idempotencyKey}", url.PathEscape(idempotencyKey))
+	lookupURL := joinURL(binding.BaseURL, lookupPath)
+	if err := validateCredentialQuery(lookupURL, binding); err != nil {
+		return RequestPlan{}, err
+	}
 	plan := RequestPlan{
 		Operation: OperationRef{
 			OperationID: operation.OperationID,
@@ -124,7 +137,7 @@ func BuildLookupPlan(contract operationsContract, binding Binding, selector, ide
 			Path:        operation.Path,
 		},
 		Method:      binding.Lookup.Method,
-		URL:         joinURL(binding.BaseURL, lookupPath),
+		URL:         lookupURL,
 		HeaderNames: []string{"Accept"},
 		Conformance: Conformance{Status: Conforms},
 	}

@@ -27,8 +27,14 @@ func PerformLookup(ctx context.Context, contract operationsContract, binding Bin
 	if !strings.Contains(binding.Lookup.Path, "{idempotencyKey}") && plan.Idempotency.Header == "" {
 		return Result{}, newError("IDEMPOTENCY_KEY_NOT_TRANSMITTED", "a lookup requires an idempotency key path placeholder or header")
 	}
+	if err := binding.Validate(); err != nil {
+		return Result{}, newError("BINDING_INVALID", "%v", err)
+	}
 	lookupPath := strings.ReplaceAll(binding.Lookup.Path, "{idempotencyKey}", url.PathEscape(plan.Idempotency.Key))
 	lookupURL := joinURL(binding.BaseURL, lookupPath)
+	if err := validateCredentialQuery(lookupURL, binding); err != nil {
+		return Result{}, err
+	}
 
 	request, err := http.NewRequestWithContext(ctx, binding.Lookup.Method, lookupURL, nil)
 	if err != nil {
@@ -135,6 +141,26 @@ func lookupResponseSchema(contract operationsContract, lookup *LookupBinding, st
 }
 
 // applyCredential adds the binding's selected authentication to one request.
+// validateCredentialQuery prevents an existing query value from being published
+// in a plan and silently replaced by the credential at execution.
+func validateCredentialQuery(rawURL string, binding Binding) error {
+	if binding.Credential == nil || binding.Credential.Scheme != "api-key-query" {
+		return nil
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return newError("REQUEST_URL_INVALID", "invalid request URL")
+	}
+	values, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return newError("REQUEST_URL_INVALID", "invalid request query")
+	}
+	if values.Has(binding.Credential.Query) {
+		return newError("CREDENTIAL_QUERY_COLLISION", "request query already contains the credential parameter")
+	}
+	return nil
+}
+
 func applyCredential(request *http.Request, binding Binding, secret string) error {
 	if binding.Credential == nil || binding.Credential.Scheme == "none" {
 		return nil
@@ -155,6 +181,9 @@ func applyCredential(request *http.Request, binding Binding, secret string) erro
 	case "api-key-header":
 		request.Header.Set(binding.Credential.Header, secret)
 	case "api-key-query":
+		if err := validateCredentialQuery(request.URL.String(), binding); err != nil {
+			return err
+		}
 		values := request.URL.Query()
 		values.Set(binding.Credential.Query, secret)
 		request.URL.RawQuery = values.Encode()
