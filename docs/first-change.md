@@ -252,6 +252,26 @@ PY
 
 確認後は端末で Ctrl+C を押す。生成物は一時ディレクトリごと片付け、手順3の編集は残す。`-no-checkout` を指定したため、生成記録にコミットは含まれない。起動前の照合は生成時のバイト列との一致を確かめるもので、発行者の署名を検証するものではない。
 
+**Windowsで手順5を実行する場合の二点。** 生成される実行ファイルは Windows でも名前が `target-app` で、**拡張子 `.exe` が付かない**。中身は Windows の実行形式（先頭が `MZ`）だが、PowerShell からは拡張子なしの名前では起動できないため、照合したバイト列を `app.exe` などの名前で写してから起動する。上の POSIX ブロックの `"$work/app" -serve` はそのままでは貼り付けられない。
+
+```powershell
+# 照合は上の python3 の代わりに PowerShell でも行える（例）
+$expected = (Get-Content "$work\build.json" -Raw | ConvertFrom-Json).result.binaryDigest
+$bytes = [System.IO.File]::ReadAllBytes("$work\out\target-app")
+$sha = [System.Security.Cryptography.SHA256]::Create()
+$actual = 'sha256:' + (($sha.ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') }) -join '')
+if ($actual -ne $expected) { throw 'target-app digest mismatch' }
+[System.IO.File]::WriteAllBytes("$work\app.exe", $bytes)
+$env:TEI_TARGET_PG_DSN = $env:TEI_VIEW_PG_DSN
+$env:TEI_TARGET_ADDR = '127.0.0.1:8080'
+& "$work\app.exe" -serve
+```
+
+また、`-build` は OS の一時ディレクトリに作業用ディレクトリを作る。**そのディレクトリ作成が拒否される環境では `TARGET_BUILD_FAILED`（`mkdir …: Access is denied.`）で止まる。** これは宣言や生成器の不具合ではなく、一時ディレクトリの書込み許可の問題である。書込みを許可された場所を `TMP` / `TEMP` に指定して再実行する（例: 作業領域の下）。
+
+実測（2026-12-14、Windows・実PostgreSQL 17.12）: `TMP` を作業領域へ移すと生成とビルドが通り、`binaryDigest` は一致した。起動した画面の受注1001は3行で、数量0の行は `quantity_positive` のみ、単価0の行は `unit_price_positive` のみが `not-satisfied`、受注1002は2行とも両方 `satisfied`、受注1003は `No rows.` だった。これは開発者による手順の動作確認であり、**[初回利用者による完走の受入](#初回利用者による完走の受入)ではない**。
+
+
 ## 補足　参照フォームで認証と一意性を確かめる
 
 手順5のサーバーを止めてから、こちらを起動する。手順3で規則を追加した作業領域（`TEI_FIRST_WORKSPACE`）を第一Web Targetにも渡し、実PostgreSQLの同じ明細に対する判定を画面で見る。元の`reference/workspace`を渡すと、編集前の規則しか表示されない。この画面は手書きのReferenceフォームであり、TEIによって画面自体が生成されたわけではない。実PostgreSQLから読み取った明細について、追加したRuleの回答がWeb画面に表示されるところまでを確認する。
