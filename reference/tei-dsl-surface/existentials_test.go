@@ -1,6 +1,7 @@
 package dslsurface
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -9,6 +10,23 @@ import (
 // The expectations below are written from the product's stated meaning: a
 // witness settles the answer wherever it was read, a row on the boundary is
 // not a witness, and the empty relation refutes "some row".
+
+// The same existential meaning is also checked from checked-in fixtures with a
+// hand-written expected file, so the answers live in data rather than only in
+// this test body: complete rows and a partially read row set.
+func TestExistentialsFromFixtures(t *testing.T) {
+	checkExpectedFile(t,
+		filepath.Join("fixtures", "existentials.demo.dsl"),
+		"rows.existentials.json",
+		filepath.Join("fixtures", "expected.existentials.json"))
+}
+
+func TestExistentialsPartialFromFixtures(t *testing.T) {
+	checkExpectedFile(t,
+		filepath.Join("fixtures", "existentials.demo.dsl"),
+		"rows.existentials.partial.json",
+		filepath.Join("fixtures", "expected.existentials.partial.json"))
+}
 
 const existentialSource = `namespace demo
 data Line
