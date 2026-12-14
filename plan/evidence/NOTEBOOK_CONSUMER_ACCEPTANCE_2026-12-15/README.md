@@ -8,7 +8,7 @@
 - PostgreSQL 17（`C:\Users\yhata\AppData\Local\PostgreSQL\17\bin`、隔離クラスタを `.scratch/pg-nb/data` に作成、port 55432、IPv6 `::1`、trust 認証）
 - LibreOffice / `soffice` / `psql` クライアントは PATH に無い（psql は PostgreSQL 同梱の絶対パスを使用）
 
-生成物: `D:\GIT\hat47x\.scratch\nb-consumer\`
+生成物: `D:\GIT\hat47x\.scratch\nb-consumer`
 
 ```
 tei notebook -file examples/notebook/orders.md \
@@ -84,4 +84,4 @@ tei notebook -db "postgres://postgres@[::1]:55432/postgres?sslmode=disable" \
 - Excel での印刷・改ページ・書式
 - 実 PDF 閲覧器・実プリンタ
 - ブラウザでの人手の絞り込み・ソート・CSV ダウンロード
-- `-xlsx-template`（未実装）
+- `-xlsx-template` の `below` 配置・複数表・複雑な結合セル
