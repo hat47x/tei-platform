@@ -24,6 +24,19 @@ import (
 // current word.
 func Complete(catalog Catalog, typed []string, current string) []string {
 	if strings.HasPrefix(current, "-") {
+		// `-flag=value` is one argv token for Go's flag package. The closed
+		// value set belongs after the `=`, not in the flag list.
+		if flag, ok := flagEqualsName(current); ok {
+			values, found := commandFlagValues(catalog, typed, flag)
+			if !found {
+				return nil
+			}
+			candidates := make([]string, 0, len(values))
+			for _, value := range values {
+				candidates = append(candidates, flag+"="+value)
+			}
+			return filterByPrefix(candidates, current)
+		}
 		return filterByPrefix(commandFlags(catalog, typed), current)
 	}
 	if len(typed) > 0 {
@@ -161,6 +174,17 @@ func pathIsKnown(catalog Catalog, typed []string) bool {
 		}
 	}
 	return false
+}
+
+// flagEqualsName returns the flag name of a `-flag=value` word, or false for a
+// plain `-flag` or a word whose `=` is not after a single-dash flag. The CLI
+// advertises single-dash flags, so `--flag=value` is not rewritten here.
+func flagEqualsName(current string) (string, bool) {
+	index := strings.Index(current, "=")
+	if index <= 1 || !strings.HasPrefix(current, "-") || strings.HasPrefix(current, "--") {
+		return "", false
+	}
+	return current[:index], true
 }
 
 func sameWords(left, right []string) bool {

@@ -600,6 +600,11 @@ func bashCompletion(words completionCandidates) string {
 	fmt.Fprintf(&out, "        COMPREPLY=( $(compgen -W \"%s\" -- \"$cur\") )\n", completionWordsList(words.Commands))
 	out.WriteString("        return 0\n")
 	out.WriteString("    fi\n")
+	out.WriteString("    if [[ \"$cur\" == -*=* ]]; then\n")
+	// `-flag=value` is one token; the catalogue's closed value set belongs
+	// after the `=`, so ask the shared query rather than list flags.
+	out.WriteString("        _tei_complete_dynamic \"$cur\"; return 0\n")
+	out.WriteString("    fi\n")
 	out.WriteString("    case \"${COMP_WORDS[1]}\" in\n")
 	for _, parent := range sortedSubcommandParents(words.Subcommands) {
 		fmt.Fprintf(&out, "        %s)\n", parent)
@@ -712,6 +717,10 @@ func zshCompletion(words completionCandidates) string {
 	out.WriteString("    if (( CURRENT == 2 )); then\n")
 	out.WriteString("        _describe 'command' commands\n")
 	out.WriteString("        return\n")
+	out.WriteString("    fi\n")
+	// `-flag=value` is one token; the closed value set belongs after the `=`.
+	out.WriteString("    if [[ \"${words[CURRENT]}\" == -*=* ]]; then\n")
+	out.WriteString("        _tei_complete_dynamic; return\n")
 	out.WriteString("    fi\n")
 	out.WriteString("    case \"${words[2]}\" in\n")
 	for _, parent := range sortedSubcommandParents(words.Subcommands) {
@@ -874,6 +883,10 @@ func fishCompletion(words completionCandidates) string {
 	out.WriteString("        set typed $tokens[2..-1]\n")
 	out.WriteString("    end\n")
 	out.WriteString("    set -l typed_count (count $typed)\n")
+	// `-flag=value` is one token; the closed value set belongs after the `=`.
+	out.WriteString("    if string match -q -- '-*=' $current\n")
+	out.WriteString("        return 0\n")
+	out.WriteString("    end\n")
 	out.WriteString("    if string match -q -- '-*' $current\n")
 	out.WriteString("        if test $typed_count -gt 2\n")
 	out.WriteString("            return 0\n")
@@ -922,7 +935,10 @@ func powershellCompletion(words completionCandidates) string {
 	out.WriteString("        }\n")
 	out.WriteString("    }\n")
 	out.WriteString("    $dynamic = $false\n")
-	out.WriteString("    if ($wordToComplete -like '-*') {\n")
+	// `-flag=value` is one token; the closed value set belongs after the `=`.
+	out.WriteString("    if ($wordToComplete -like '-*=') {\n")
+	out.WriteString("        $dynamic = $true\n")
+	out.WriteString("    } elseif ($wordToComplete -like '-*') {\n")
 	out.WriteString("        if ($typed.Count -le 2) {\n")
 	out.WriteString("            $flags = @('-h', '-help')\n")
 	out.WriteString("            if ($tokens.Count -gt 1) {\n")
