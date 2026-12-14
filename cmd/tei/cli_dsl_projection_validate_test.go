@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"testing"
+
+	"tei/internal/syntax"
 )
 
 // The DSL surface projects a one-concept Workspace (type values, a macro-made
@@ -49,5 +51,32 @@ func TestDslWorkspaceDecidesProjectedOneConcept(t *testing.T) {
 	}
 	if decision.Rule != "demo.pair.qty_positive" || decision.State != "satisfied" {
 		t.Fatalf("decision = %+v", decision)
+	}
+}
+
+// The product CLI can also print the projection it uses: -project-native and
+// -project write the same native and authoring surfaces the reference projects,
+// and the printed native text must be readable by the product parser.
+func TestDslProjectNativeIsReadableByTheProductParser(t *testing.T) {
+	out := &bytes.Buffer{}
+	code, err := runDslCommand([]string{
+		"-file", filepath.Join("..", "..", "reference", "tei-dsl-surface", "fixtures", "integration.demo.dsl"),
+		"-project-native",
+	}, out)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v out=%s", code, err, out.String())
+	}
+	parsed, parseErr := syntax.NewParser(out.String()).ParseSemanticFile()
+	if parseErr != nil {
+		t.Fatalf("product parser refused the printed native surface: %v\n%s", parseErr, out.String())
+	}
+	names := map[string]bool{}
+	for _, data := range parsed.Data {
+		names[string(data.ID)] = true
+	}
+	for _, want := range []string{"demo.line", "demo.ticket"} {
+		if !names[want] {
+			t.Fatalf("parsed data missing %q; got %v", want, names)
+		}
 	}
 }

@@ -542,7 +542,7 @@ go build ./cmd/tei                           # 成功（Build済みBinaryでtei 
    `keyEndpoint`修飾を追加（sourceは所属Data、targetはtarget Dataで修飾）。
 2. key両端の型不一致（std.integer→demo.code）を製品がSEMANTIC_RELATION_KEY_TYPE_MISMATCHで
    拒否。fixtureの`Line.line_id`を`demo.code`に揃えた。
-回帰は`TestOneConceptRelationKeysAreCanonical`・`TestOneConceptKeyEndpointsShareType`が固定。製品suite側でも`cmd/tei`の`TestProjectedOneConceptWorkspaceValidates`が`validateWorkspace`でexit 0を、`TestDslWorkspaceDecidesProjectedOneConcept`が`tei dsl -workspace`で`satisfied`/exit 0を固定し、製品の受理・観測路変更を製品自身のsuiteで検知する。
+回帰は`TestOneConceptRelationKeysAreCanonical`・`TestOneConceptKeyEndpointsShareType`が固定。製品suite側でも`cmd/tei`の`TestProjectedOneConceptWorkspaceValidates`が`validateWorkspace`でexit 0を、`TestDslWorkspaceDecidesProjectedOneConcept`が`tei dsl -workspace`で`satisfied`/exit 0を、`TestDslProjectNativeIsReadableByTheProductParser`が`-project-native`の印字を製品Parserが読めデータ2件（demo.line/demo.ticket）を含むことを固定し、製品の受理・観測路変更を製品自身のsuiteで検知する。
 
 ### 2.18 cmd/tei完走手順と負荷依存timeoutの切り分け（項目5）
 
