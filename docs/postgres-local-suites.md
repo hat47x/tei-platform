@@ -83,6 +83,7 @@ export TEI_TEST_POSTGRES_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/
 | 番号ストア | `TEI_TEST_POSTGRES_DSN` | `internal/numberingpostgres`（`TEI_NUMBERING_POSTGRES_DSN` があればそちらを優先） |
 | 到達点のCLI・Operator | `TEI_VIEW_PG_DSN` | `cmd/tei/*_pg_test.go`・`*_real_db_test.go` |
 | 規程ガバナンスの実DB受入 | `TEI_VIEW_PG_DSN`（DB名を `tei_regulation_governance_e2e` に切り替える） | `cmd/tei/regulation_governance_pg_test.go` |
+| 運用手順書の期待と実DB挙動の照合 | `TEI_VIEW_PG_DSN`（DB名を `tei_manual_expectation_e2e` に切り替える。**不一致はSKIPでなくFatal**） | `cmd/tei/operations_manual_real_db_test.go` |
 | Web Read | `TEI_WEB_READ_PG_DSN` | `tools/reference-first-web-target/read_scenario_*` |
 
 ## 4. 試験を実行する
@@ -213,6 +214,33 @@ go test -count=1 -v -run '^TestWithinCodegenMatchesAuthoredExpectations$/^genera
 ```
 
 上限列を返す `full` と、省く `narrow` の両方が `PASS` になったことを確認します。検収後、この試験用に作成したDBを `dropdb tei_validation_read_e2e` で削除できます。
+
+### 4.7 運用手順書の期待を実DBの行と照合する（オプトイン）
+
+空の使い捨てDB `tei_manual_expectation_e2e` を作り、`TEI_VIEW_PG_DSN` と
+`TEI_VIEW_PG_CONFIRM_ISOLATED` を**このDBへ切り替えます**。§2 の基本スイートの値
+（`tei_destination_order_e2e`）のままでは実行できません。
+
+```bash
+createdb tei_manual_expectation_e2e
+export TEI_VIEW_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_manual_expectation_e2e?sslmode=disable"
+export TEI_VIEW_PG_CONFIRM_ISOLATED=tei_manual_expectation_e2e
+go test -count=1 -v -run '^TestManualExpectationsOnRealPostgresRowsRecordWhatWasObserved$' ./cmd/tei
+```
+
+**この試験は DB名が一致しないとき SKIP ではなく `t.Fatal` で止まります**
+（`refusing to modify a database without explicit disposable database confirmation`）。
+§2 の変数を設定しただけで `go test ./cmd/tei` を広く走らせると、この試験が失敗として出ます。
+DB名を切り替えるか、`-run` で対象を絞ってください。CIは
+`tei-operations-manual-postgres-ci.yml` が同じDB名を作り、SKIPを拒否します。
+
+この試験は一覧（browse）の読取り経路だけを実DBで観測し、**観測できなかった step を
+`not observed in this read-only browse path` と `this is not a pass` で記録します**。
+実測（2026-12-14、PostgreSQL 17.12）では、`list-orders`・`browse-orders`・`check-quantity` が
+実DBの行で観測され、`receive`・`cancel`・`submit-order`・`print-slip` など7 step が未観測として
+記録されました。`read-order` は明細3行が `complete` でも親レコードの項目を観測していないため、
+`complete line coverage is not complete observation of the manual step` と差を残します。
+**合格は手順書全体の業務期待が成立したことを意味しません。**
 
 ## 5. SKIPとFAILを確認する
 

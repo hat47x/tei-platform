@@ -3,9 +3,11 @@ package mdpverify
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 
 	"tei/internal/command"
+
 	"tei/internal/saveunit"
 )
 
@@ -142,4 +144,86 @@ func TestRequestRowsSaveThroughTheGenericSaveUnitStore(t *testing.T) {
 	}); err == nil {
 		t.Fatal("a row without the operation key was accepted")
 	}
+
+	// 5. The declared detailGuard digest is honoured by the generic route.
+	//
+	// The caller reads the set's digest through the same store, then states it
+	// with the save. A current digest saves; a digest read before a concurrent
+	// change conflicts and changes nothing.
+	ref := saveunit.DetailSetRef{
+		Relation:  "school.course.enrollments",
+		Target:    "school.enrollment",
+		Parent:    "school.course",
+		ParentKey: "course_id=1",
+	}
+	digest, err := store.ReadDetailDigest(ctx, ref)
+	if err != nil {
+		t.Fatalf("read the detail digest: %v", err)
+	}
+	if digest == "" {
+		t.Fatal("the store returned no digest")
+	}
+
+	unitWithDigest := func(rows []map[string]string, expected string) *saveunit.SaveUnit {
+		converted, err := command.PostgresRowsToChanges(world, "school.course", "school.enrollment", rows)
+		if err != nil {
+			t.Fatalf("convert the caller's rows: %v", err)
+		}
+		return &saveunit.SaveUnit{
+			Application: "roster",
+			Pattern:     "roster.course_roster",
+			World:       semanticWorldOf(world),
+			Changes: []saveunit.EntityChange{{
+				Data: "school.course", Kind: saveunit.ChangeKindUpdate, Key: "course_id=1",
+				Fields: saveunit.PatchSet{"school.course.course_name": {Value: stringPtr("Algebra I")}},
+				Relations: []saveunit.RelationChange{{
+					Relation: "school.course.enrollments", Target: "school.enrollment",
+					Kind:                 saveunit.ChangeKindUpdate,
+					Children:             converted,
+					ExpectedDetailDigest: expected,
+				}},
+			}},
+		}
+	}
+
+	// 5a. A caller stating the current digest saves.
+	if _, err := saver.Save(ctx, unitWithDigest([]map[string]string{
+		{"_kind": "create", "enrollment_id": "906", "student_id": "116", "grade": "81.0", "status": "graded"},
+	}, digest)); err != nil {
+		t.Fatalf("a current-digest save was refused: %v", err)
+	}
+
+	// The set moved, so the digest the caller holds is now stale.
+	staleDigest := digest
+	digest, err = store.ReadDetailDigest(ctx, ref)
+	if err != nil {
+		t.Fatalf("re-read the detail digest: %v", err)
+	}
+	if digest == staleDigest {
+		t.Fatal("the digest did not change after a row was added")
+	}
+
+	// 5b. A caller holding the stale digest is refused as a business conflict,
+	// and nothing is written.
+	_, saveErr := saver.Save(ctx, unitWithDigest([]map[string]string{
+		{"_kind": "create", "enrollment_id": "907", "student_id": "117", "grade": "82.0", "status": "graded"},
+	}, staleDigest))
+	if saveErr == nil {
+		t.Fatal("a stale detail digest was accepted")
+	}
+	var code string
+	var se *saveunit.SaveError
+	if errors.As(saveErr, &se) {
+		code = se.Code
+	}
+	if code != "SAVE_DETAIL_DIGEST_CONFLICT" {
+		t.Fatalf("stale digest error code=%q (err=%v), want SAVE_DETAIL_DIGEST_CONFLICT", code, saveErr)
+	}
+	if err := reader.QueryRowContext(ctx,
+		`select count(*) from public.school_enrollments where enrollment_id = 907`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("a refused stale-digest save wrote a row: count=%d err=%v", count, err)
+	}
+
+	// 5c is covered in internal/saveunit: a store without the capability refuses
+	// rather than dropping the guard (TestSaverRefusesAStatedDigestWithoutReader).
 }

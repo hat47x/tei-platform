@@ -11,6 +11,7 @@ import (
 	"tei/internal/realization"
 	"tei/internal/semantic"
 	"tei/internal/standardadapter"
+	"tei/internal/writeentry"
 )
 
 // These tests state the vocabulary rule as an independent expectation: the
@@ -46,7 +47,7 @@ func TestTheFixtureUpdateWordsAreDerivedFromTheDeclaration(t *testing.T) {
 		{Name: "saved", Payload: "school.student"},
 		{Name: "conflict", Payload: "school.student"},
 	})
-	words, err := deriveOutcomeWords(world, "school.student.save")
+	words, err := writeentry.DeriveOutcomeWords(world, "school.student.save")
 	if err != nil {
 		t.Fatalf("derive: %v", err)
 	}
@@ -65,7 +66,7 @@ func TestTheSuccessWordIsTheFirstNonRefusalWord(t *testing.T) {
 		{Name: "conflict", Payload: "school.student"},
 		{Name: "saved", Payload: "school.student"},
 	})
-	words, err := deriveOutcomeWords(world, "school.student.save")
+	words, err := writeentry.DeriveOutcomeWords(world, "school.student.save")
 	if err != nil {
 		t.Fatalf("derive: %v", err)
 	}
@@ -85,7 +86,7 @@ func TestTheCreateRefusalWordIsDuplicate(t *testing.T) {
 	})
 	// The helper declares the capability under this ID; the derivation looks the
 	// capability up by ID, so the call must use the declared one.
-	words, err := deriveOutcomeWords(world, "school.student.save")
+	words, err := writeentry.DeriveOutcomeWords(world, "school.student.save")
 	if err != nil {
 		t.Fatalf("derive: %v", err)
 	}
@@ -106,7 +107,7 @@ func TestNoSuccessWordWhenTheDeclarationCarriesOnlyRefusals(t *testing.T) {
 	world := wordWorld(updateEffect(), []semantic.Outcome{
 		{Name: "conflict", Payload: "school.student"},
 	})
-	words, err := deriveOutcomeWords(world, "school.student.save")
+	words, err := writeentry.DeriveOutcomeWords(world, "school.student.save")
 	if err != nil {
 		t.Fatalf("derive: %v", err)
 	}
@@ -124,7 +125,7 @@ func TestAnUndeclaredCapabilityKeepsTheDefaults(t *testing.T) {
 	world := wordWorld(updateEffect(), []semantic.Outcome{
 		{Name: "saved", Payload: "school.student"},
 	})
-	words, err := deriveOutcomeWords(world, "school.other.thing")
+	words, err := writeentry.DeriveOutcomeWords(world, "school.other.thing")
 	if err != nil {
 		t.Fatalf("derive: %v", err)
 	}
@@ -145,7 +146,7 @@ func TestTheRealFixtureVocabularyIsWhatTheDerivationProduces(t *testing.T) {
 		{Name: "saved", Payload: "school.student"},
 		{Name: "conflict", Payload: "school.student"},
 	})
-	words, err := deriveOutcomeWords(fixtureSave, "school.student.save")
+	words, err := writeentry.DeriveOutcomeWords(fixtureSave, "school.student.save")
 	if err != nil {
 		t.Fatalf("derive: %v", err)
 	}
