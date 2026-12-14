@@ -83,6 +83,20 @@ verified-at: 2026-12-01
 - 散文の参照: `sales.order.cancel` は `proseReferences` で `declared:false` なので、その操作が存在するかのように答えない。
 
 回答の形は `refusalPolicy` に従う。**この根拠は実行権限も意味受理も与えない。**
+
+**変更の手順書を渡す場合。** 初回と二回目の変更は[変更手順書の対](#変更手順書も同じ形で読める)として同じディレクトリにあり、次のコマンドで利用者と同じ入口の事実を渡せる。
+
+```bash
+tei operations-manual \
+  -root testdata/operations-manual/destination-order-change \
+  -workspace reference/workspace
+```
+
+- 手順書は2冊（`destination-order-change-first-change` 21 step、`destination-order-change-second-change` 16 step）。両方とも `application: order_entry` で比較する。
+- `unresolved-rule` は、初回が足す規則 `sales.order_line.unit_price_positive` と、二回目が書き換える規則 `sales.order_line.unit_price_non_negative` に限られる。**これは手順書の誤記ではなく、変更の対象**である。回答では「まだ宣言されていない」と「宣言されていないので変更する」を区別する。
+- 散文に書かれた規則名は `proseReferences` で `declared:false` なので、宣言済みとして答えない。
+- `generatedScenarios` は0件で、`notGenerated` が全37 step について `action-kind-not-pattern-capable` を返す。**変更手順書は操作やQueryを名指さないため、シナリオを生成できたと答えない。**
+- 実行の可否・実DBの状態は `notDerived` にあるので、根拠に無いものとして答える。
 ## 生成シナリオを実行する（pinned CLI plan）
 
 生成した試験案は、既存のCLI経路で実行できる。
@@ -163,6 +177,8 @@ tei operations-manual -root <手順書ディレクトリ> -workspace <Workspace>
 | `governance-decision-gap` | 規程 Workspace が宣言した決定表を、どの手順も名指さない（手順を足す候補点。欠陥判定ではない） |
 
 `-governance-workspace` を渡さない場合、**同じ「読んでいない」が2つのフィールドに別のコードで入る**（契約試験 `TestGovernanceNotReadCodesDistinguishTheirFields`）：`consistency.notEvaluated` には `governance-workspace-not-read`（比較が規程参照を解決できなかった）、`context.notDerived` と封筒の要約 `notEvaluated` には `governance-not-read`（根拠が規程の事実を持たない）。決定表の gap は報告しない。「読んでいない」と「宣言が無い」を混ぜない。
+
+規程の宣言を読んだ場合は `context.governance` にも既存の規程Workspaceの三指紋を保持する。`consistency` と `context` の `governanceVersionCoverage` は手順書の `manualRevision` と規程Workspaceの三指紋の識別がそろった範囲だけを示す。片方の版が欠ければ `unestablished` とし、対象となる規程のstepは比較結果・citationの `comparisonCoverage:unestablished` を返し、citationを宣言済みにしない。規程Workspace未指定の決定表の理由コードは従来のまま。`complete` は版の識別に限り、実際の規程の版・条項・Bindingの取得や実行を意味しない。規程記録を読んでいないことを `governance-clause-records-not-read` で明示する。散文のインライン参照も、規程Workspaceだけで解決できる場合は同じ版の条件に従い、未確立時は `comparisonCoverage:unestablished` とする。主Workspaceで解決できる参照にはこの条件を課さず、散文を手順の被覆には数えない。
 
 **この接続が言わないこと**：承認・例外・統制の実権限・署名・Grant・失効の現在性は観測しない。`approval` などの step を「承認済み」と読まない。決定表の評価もこのコマンドでは実行しない。
 ## SHO の手順書も同じ形で読める
