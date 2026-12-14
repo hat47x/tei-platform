@@ -135,7 +135,7 @@ JSONは `tei.ael.check/v0` で、`status` は `clean`、`warnings`、`violations
 
 ## 現在の宣言が検査していること
 
-2026年12月14日に、最新の`origin/main`から切ったこのブランチで `go run ./cmd/tei ael check -root . -format text` を実行し、`packages=587 components=5 rules=11 findings=0 errors=0 warnings=0`、`status: clean`、終了コード0を観測しました。`scope` は `files=6158`、`filesExcludedByBuildConstraints=85`、`nestedModules=2` でした。これは「宣言した十一の規則に反する指摘がない」という意味であり、TEIの品質全体の証明ではありません。
+2026年12月14日に、最新の`origin/main`をこのブランチへ統合した後で `go run ./cmd/tei ael check -root . -format text` を実行し、`packages=591 components=5 rules=11 findings=0 errors=0 warnings=0`、`status: clean`、終了コード0を観測しました。`scope` は `files=6193`、`filesExcludedByBuildConstraints=86`、`nestedModules=2` でした。これは「宣言した十一の規則に反する指摘がない」という意味であり、TEIの品質全体の証明ではありません。
 
 この変更を作る途中、開発ブランチでの実行で`plugins/reference-cognition-choice`にテストファイルがないという警告が一つ出ました。AELの警告は隠さずに件数と場所を出すので、この負債は`choice_test.go`を足して解消し、その後の実行で警告0を確認しました。宣言した規約が実際の負債を見つけ、直した後に再検査で消えることを、この順序で記録しています。
 

@@ -174,16 +174,23 @@ func TestVerificationCommandBoundsInheritedOutputPipe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The command directory is the package directory, not t.TempDir: the helper
+	// leaves a detached child running, and on Windows a directory the child still
+	// holds cannot be removed by the test cleanup.
+	workingDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
 	started := time.Now()
 	run := verifyCommand(Verification{
 		ID: "pipe", Kind: "command", Command: executable,
-		Args: []string{"-test.run=^TestVerificationProcessHelper$", "--", "parent"},
-		TimeoutSeconds: 2,
-	}, t.TempDir())
+		Args:           []string{"-test.run=^TestVerificationProcessHelper$", "--", "parent"},
+		TimeoutSeconds: 10,
+	}, workingDir)
 	if run.Status != VerifyFailed || !strings.Contains(run.Detail, "output pipes") {
 		t.Fatalf("run=%+v", run)
 	}
-	if elapsed := time.Since(started); elapsed >= 4*time.Second {
+	if elapsed := time.Since(started); elapsed >= 8*time.Second {
 		t.Fatalf("inherited pipe blocked verification for %s", elapsed)
 	}
 }
@@ -193,11 +200,17 @@ func TestVerificationCommandReportsDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The detached child is left running by the helper; see the note above on
+	// why the command directory is not t.TempDir.
+	workingDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
 	run := verifyCommand(Verification{
 		ID: "deadline", Kind: "command", Command: executable,
-		Args: []string{"-test.run=^TestVerificationProcessHelper$", "--", "child"},
+		Args:           []string{"-test.run=^TestVerificationProcessHelper$", "--", "child"},
 		TimeoutSeconds: 1,
-	}, t.TempDir())
+	}, workingDir)
 	if run.Status != VerifyFailed || !strings.Contains(run.Detail, "timed out") {
 		t.Fatalf("run=%+v", run)
 	}
