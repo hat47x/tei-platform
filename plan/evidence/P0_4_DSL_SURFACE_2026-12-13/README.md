@@ -691,7 +691,23 @@ tei dsl -file reference/tei-dsl-surface/fixtures/concepts.demo.dsl `
 - 1本目は**射影Workspace**（製品`workspace.Load`経由）から`all-rows-hold`、2本目は`.dsl`から
   `counterexample-in-rows`（not-satisfiedのexit 1は判定の偽であり失敗ではない）。
 - **限界**: 製品のNOWステップ2が要求する「実DBの行・Application・画面」ではない。本Surfaceが示すのは
-  **三値判定の意味と規則の答え**までで、製品経路の受理・行読取はNOT RUN。## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
+  **三値判定の意味と規則の答え**までで、製品経路の受理・行読取はNOT RUN。
+### 2.26 NOWステップ3相当（規則＋例）の実演範囲（2026-12-15 実測）
+
+`tei dsl -file fixtures/sales.demo.dsl -script <script>` のShell`:check`で、例示表を製品例示パーサで読み
+期待を照合した。実測（スクリプトは同じ2行を順に実行）:
+
+```text
+:check .../order-examples.tei.md        -> ok 3 checks
+:check .../order-examples-wrong.tei.md  -> mismatch rule=sales.order_line.quantity_positive row=1 expected=not-satisfied got=satisfied reason=all-rows-hold
+                                           mismatch 1 of 1 checks
+```
+最終exitは**1**（2行目の照合不一致をShell`:check`がfalseとして返すため。行ごとの結果は上記のとおり）。
+
+- 期待を**実装と独立に手で決めた表**（`order-examples.tei.md`）は3件一致、**反転させた表**は
+  1件目で食い違いを名指しする。これは製品の`RULE_EXAMPLE_MISMATCH`（警告・exit code不変）に近いが、
+  本Shellの`:check`は**false（exit 1）**を返す点が異なる（意味の受理・Owner判断ではない）。
+- **限界**: 製品経路の例示表受理（`tei validate`内の例照合）とは別。本worktreeは参照側の照合まで実演できる。## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
 
 - **NOT RUN**: Workspace ManifestのSource選択・Language Plugin選択・Source Indexへの登録・
   byte span逆写像・`adoption`/`modelcases`/Shared Acceptance。`internal/workspace.Load`は
