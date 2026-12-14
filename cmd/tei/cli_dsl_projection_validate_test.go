@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 )
@@ -21,5 +22,32 @@ func TestProjectedOneConceptWorkspaceValidates(t *testing.T) {
 	}
 	if code != 0 {
 		t.Fatalf("tei validate refused the projected Workspace (exit %d):\n%s", code, report.String())
+	}
+}
+
+// The read-only CLI observation path also answers from the projected Workspace:
+// the same fixture the product validate accepts decides through tei dsl.
+func TestDslWorkspaceDecidesProjectedOneConcept(t *testing.T) {
+	fixtureDir := filepath.Join("..", "..", "reference", "tei-dsl-surface", "fixtures")
+	out := &bytes.Buffer{}
+	code, err := runDslCommand([]string{
+		"-workspace", filepath.Join(fixtureDir, "workspace-one-concept"),
+		"-namespace", "demo",
+		"-rows", filepath.Join(fixtureDir, "one-concept.rows.json"),
+		"-decide", "demo.pair.qty_positive",
+		"-json",
+	}, out)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v out=%s", code, err, out.String())
+	}
+	var decision struct {
+		Rule  string `json:"rule"`
+		State string `json:"state"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &decision); err != nil {
+		t.Fatalf("output is not JSON: %v", err)
+	}
+	if decision.Rule != "demo.pair.qty_positive" || decision.State != "satisfied" {
+		t.Fatalf("decision = %+v", decision)
 	}
 }
