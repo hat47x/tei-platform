@@ -752,6 +752,7 @@ func TestNotebookCLIRunnerRefusesUnlistedCommands(t *testing.T) {
 	for _, cell := range []string{
 		`cli("notebook", "-eval", "1 + 1")`,
 		`cli("view", "-workspace", "x", "-application", "y")`,
+		`cli("model", "-workspace", "x")`,
 	} {
 		stdout, stderr, code := runNotebookCLI(t, t.TempDir(), "notebook", "-eval", cell)
 		if code != 2 || !strings.Contains(stderr, "not a read-only enveloped command") {
