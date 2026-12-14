@@ -61,6 +61,11 @@ type ReaderCoverage struct {
 	// Complete is true only when the declared SQL was matched to the relation's
 	// storage by the shared qualifier.
 	Complete bool
+	// Status is the three-valued coverage the shared qualifier reported:
+	// "complete", "partial", or "unestablished". `tei view` reports the same
+	// word for the same workspace, and the generated application must not turn
+	// "nothing could be established" into "a part was read".
+	Status string
 	// Basis says, when Complete, which definitions the SQL was matched against.
 	Basis string
 	// Reason says, when not Complete, the first condition that failed.
@@ -242,8 +247,15 @@ func resolveReaderCoverage(loaded workspace.Result, sqlReading realization.Contr
 		Relation: relation,
 		Declared: qualification.Declared,
 		Complete: qualification.Complete,
+		Status:   string(qualification.Coverage),
 		Basis:    qualification.Basis,
 		Reason:   qualification.Reason,
+	}
+	if out.Status == "" {
+		out.Status = "partial"
+	}
+	if qualification.Complete {
+		out.Status = "complete"
 	}
 	if !qualification.Complete {
 		return out
