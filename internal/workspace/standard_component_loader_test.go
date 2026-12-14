@@ -2,6 +2,7 @@ package workspace_test
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"tei/internal/workspace"
@@ -48,5 +49,42 @@ func TestLoadStandardComponentSyntaxErrorIsACollectedSourceError(t *testing.T) {
 	_, err := workspace.Load(root)
 	if err == nil {
 		t.Fatal("a component with a version missing v must be refused")
+	}
+}
+
+func TestLoadRejectsDuplicateStandardSourceIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		root, declaration, key string
+	}{
+		{"standard-components", "component tei.std.login v1.0.0 { kind login }", "standard-component:tei.std.login@1.0.0"},
+		{"standard-bindings", "bind standard-component tei.std.login v1.0.0 { application case_workbench }", "standard-binding:case_workbench@tei.std.login@1.0.0"},
+	} {
+		t.Run(tc.root, func(t *testing.T) {
+			root := t.TempDir()
+			writePackageWorkspaceFile(t, root, "tei.workspace.yaml", "workspace: standard_duplicate\nformatVersion: 1\nsources:\n  - "+tc.root+"\n")
+			writePackageWorkspaceFile(t, root, tc.root+"/first.tei", tc.declaration)
+			writePackageWorkspaceFile(t, root, tc.root+"/second.tei", tc.declaration)
+			_, err := workspace.Load(root)
+			if err == nil || !strings.Contains(err.Error(), "duplicate standard declaration "+tc.key) ||
+				!strings.Contains(err.Error(), "first.tei") || !strings.Contains(err.Error(), "second.tei") {
+				t.Fatalf("duplicate declaration must identify both sources: %v", err)
+			}
+		})
+	}
+}
+
+func TestLoadPreservesDistinctStandardComponentVersions(t *testing.T) {
+	root := t.TempDir()
+	writePackageWorkspaceFile(t, root, "tei.workspace.yaml", "workspace: standard_versions\nformatVersion: 1\nsources:\n  - standard-components\n")
+	writePackageWorkspaceFile(t, root, "standard-components/first.tei", "component tei.std.login v1.0.0 { kind login }")
+	writePackageWorkspaceFile(t, root, "standard-components/second.tei", "component tei.std.login v2.0.0 { kind login }")
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.StandardComponents) != 2 ||
+		!strings.HasSuffix(loaded.Sources["standard-component:tei.std.login@1.0.0"].File, "first.tei") ||
+		!strings.HasSuffix(loaded.Sources["standard-component:tei.std.login@2.0.0"].File, "second.tei") {
+		t.Fatalf("distinct component versions or source locations lost: %+v", loaded.Sources)
 	}
 }
