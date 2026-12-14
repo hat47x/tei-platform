@@ -111,6 +111,27 @@ func TestTheGeneratedApplicationCarriesTheDeclaredReader(t *testing.T) {
 	if !bytes.Contains(appFile, []byte("func evaluate(row record)")) {
 		t.Fatalf("the generated application does not use the shared evaluate:\n%s", appFile)
 	}
+
+	dir := filepath.Join(t.TempDir(), "published")
+	if _, err := app.Publish(dir, false); err != nil {
+		t.Fatal(err)
+	}
+	inputPath := filepath.Join(dir, "input-record.json")
+	before, err := os.ReadFile(inputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.Input.Target.Reader += "_other"
+	for _, atomic := range []bool{false, true} {
+		_, err := app.PublishWithOptions(dir, targetgen.PublicationOptions{Replace: true, Atomic: atomic})
+		if err == nil || !strings.Contains(err.Error(), "does not match the selected reader") {
+			t.Fatalf("publication with another reader returned %v (atomic=%v)", err, atomic)
+		}
+		after, err := os.ReadFile(inputPath)
+		if err != nil || !bytes.Equal(before, after) {
+			t.Fatalf("publication modified the input record: %v (atomic=%v)", err, atomic)
+		}
+	}
 }
 
 // Without a reader the application is unchanged: it reads one record from a

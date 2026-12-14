@@ -1,0 +1,15 @@
+{
+  "schema": "tei.infrastructure.nfr-sheet/v0",
+  "id": "strict_workload",
+  "components": [
+    {"id": "strict_workload.api", "kind": "service", "instances": 3}
+  ],
+  "stores": [
+    {"id": "strict_workload.audit", "kind": "relational", "engine": "postgres"}
+  ],
+  "requirements": [
+    {"id": "availability", "category": "availability", "statement": "99.99 percent monthly"},
+    {"id": "residency", "category": "data-residency", "statement": "JP"}
+  ],
+  "requiredTargets": ["aws", "gcp"]
+}

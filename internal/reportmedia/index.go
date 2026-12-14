@@ -89,21 +89,29 @@ func terms(text string) []string {
 // renderer about where a page starts.
 //
 // The book's own pages are included: the cover is the first page the layout
-// holds, and the contents page is held apart from the page list, so it is
-// inserted where the reader will see it — after the cover, before the body.
+// holds, and the pages the contents reserves are held apart from the page
+// list, so they are inserted where the reader will see them — after the cover,
+// before the body.
 func PageTexts(document Document, options PDFOptions) ([][]string, error) {
+	all, _, _, err := pageTextsBreakdown(document, options)
+	return all, err
+}
+
+func (l *pdfLayout) bodyTexts() [][]string { return pageTexts(l.pages[1:]) }
+
+// pageTextsBreakdown lays the document out once and answers the pages the file
+// holds, the body's own pages, and the number of pages the contents reserves.
+// The body's pages and the reserved count turn a body-relative page into the
+// reader position the file prints.
+func pageTextsBreakdown(document Document, options PDFOptions) ([][]string, [][]string, int, error) {
 	layout := newPDFFlattener()
 	if err := layout.flatten(document, options); err != nil {
-		return nil, err
+		return nil, nil, 0, err
 	}
-	l := layout.layout
-	var pages []*pdfPage
-	if l.toc != nil {
-		pages = append(pages, l.pages[0], l.toc)
-		pages = append(pages, l.pages[1:]...)
-	} else {
-		pages = append(pages, l.pages...)
-	}
+	return pageTexts(layout.pages()), layout.bodyTexts, layout.tocPages(), nil
+}
+
+func pageTexts(pages []*pdfPage) [][]string {
 	texts := make([][]string, 0, len(pages))
 	for _, page := range pages {
 		var pageTexts []string
@@ -112,5 +120,5 @@ func PageTexts(document Document, options PDFOptions) ([][]string, error) {
 		}
 		texts = append(texts, pageTexts)
 	}
-	return texts, nil
+	return texts
 }

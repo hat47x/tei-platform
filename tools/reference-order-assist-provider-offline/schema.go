@@ -90,7 +90,12 @@ CREATE TABLE oapo.event (
 );
 CREATE TABLE oapo.principal (
   principal_id text PRIMARY KEY,
-  role text NOT NULL
+  role text NOT NULL,
+  -- The tenant the principal belongs to. TEI Core keeps the single
+  -- User/Identity/Tenant ledger; this fixture records only the tenant id a
+  -- delegation may be scoped by. Defaults keep the pre-tenant fixture data
+  -- readable; a deployment that does not use tenants never sees the column.
+  tenant text NOT NULL DEFAULT 'tenant-a'
 );
 CREATE TABLE oapo.delegation (
   delegation_id bigserial PRIMARY KEY,
@@ -111,6 +116,12 @@ CREATE TABLE oapo.delegation (
   -- case table is created after this one and the grant already refuses an
   -- unknown case.
   case_scope text,
+  -- A delegation may be scoped to one tenant. NULL means the delegation
+  -- covers every tenant the delegator's role could act on. A tenant-scoped
+  -- delegation does not travel to another tenant, whoever asks for it. The
+  -- tenant boundary is #2020's isolation line; this column only records the
+  -- scope a grant declares.
+  tenant_scope text,
   revoked_at timestamptz,
   revoked_by text,
   revoked_basis text,
@@ -146,7 +157,10 @@ CREATE TABLE oapo.approval_case (
   history jsonb NOT NULL DEFAULT '[]',
   -- The principal who opened the case. A delegate must never decide a case
   -- whose applicant is themselves, whatever their current delegation says.
-  applicant text REFERENCES oapo.principal(principal_id)
+  applicant text REFERENCES oapo.principal(principal_id),
+  -- The tenant the case belongs to. A tenant-scoped delegation decides only
+  -- cases of its own tenant.
+  tenant text NOT NULL DEFAULT 'tenant-a'
 );
 CREATE TABLE oapo.approval_action (
   action_id bigserial PRIMARY KEY,

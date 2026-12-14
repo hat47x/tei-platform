@@ -44,26 +44,62 @@ import (
 // reader cares about: the repository first, then the things that hold code,
 // then the things that hold nothing.
 const (
-	kindRepo     = "repo"
-	kindWorktree = "worktree"
-	kindClone    = "clone"
-	kindOther    = "other"
-	kindScratch  = "scratch"
-	kindFile     = "file"
+	kindRepo       = "repo"
+	kindWorktree   = "worktree"
+	kindContainer  = "container"
+	kindClone      = "clone"
+	kindOther      = "other"
+	kindDocumented = "documented"
+	kindLocalState = "localstate"
+	kindScratch    = "scratch"
+	kindFile       = "file"
 )
-
-// scratchDirectory is the one place a scratch entry may live at the workspace
-// root. Without this exemption the command reports .scratch/ itself as a
-// scratch entry and tells the reader to move it into .scratch/, which is
-// advice that cannot be followed.
-const scratchDirectory = ".scratch"
 
 // orientationFile names the workspace's own README. It sits beside the
 // repositories so an agent that has just arrived can tell which directory is
 // a checkout before it has opened one, and a file that does that is not
 // detritus. The name is the convention a reader already knows from the inside
 // of each repository.
+//
+// It is also the evidence for kindDocumented: the README is where the workspace
+// states what belongs at the root, so an entry the README names is documented
+// rather than debris. The check reads the README instead of hardcoding a list of
+// project names, because a hardcoded list would go stale the day a new project
+// is added.
 const orientationFile = "README.md"
+
+// mentionsEntry reports whether the workspace README names base as a directory
+// at the root ("<base>/"). The trailing slash keeps a substring such as "algo"
+// from matching "algocompose/" by accident, and the README's own links write
+// paths that way, so the same text a reader follows is the evidence used here.
+func mentionsEntry(readme, base string) bool {
+	return strings.Contains(readme, base+"/")
+}
+
+// readOrientationFile returns the workspace README, or "" when there is none.
+// A missing README is not an error: the workspace rule does not require one, and
+// every entry keeps its undecorated classification when the evidence is absent.
+func readOrientationFile(root string) string {
+	data, err := os.ReadFile(filepath.Join(root, orientationFile))
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+// recordFilePrefixes name workspace-root files that are durable records rather
+// than scratch. A record is written to be read later by whoever arrives next,
+// so it earns a root slot the same way README.md does; the check must not tell
+// a reader to move the very log the rule is explained in. The prefix is
+// matched against the base name so a dated record (TEI_REPO_HYGIENE_<date>.md)
+// stays exempt when a later session starts a new one.
+var recordFilePrefixes = []string{"TEI_REPO_HYGIENE"}
+
+// scratchDirectory is the one place a scratch entry may live at the workspace
+// root. Without this exemption the command reports .scratch/ itself as a
+// scratch entry and tells the reader to move it into .scratch/, which is
+// advice that cannot be followed.
+const scratchDirectory = ".scratch"
 
 // entry is one root entry and what it is.
 type entry struct {
@@ -81,16 +117,28 @@ func (e entry) violation() bool {
 	return e.Reason != ""
 }
 
+// isRecordFile reports whether base is a durable workspace record, which is
+// exempt for the same reason README.md is: the rule is explained in it.
+func isRecordFile(base string) bool {
+	for _, prefix := range recordFilePrefixes {
+		if strings.HasPrefix(base, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 // classify decides what a root entry is, using only facts on disk: whether it
-// has Git metadata, what its origin URL is, and whether the TEI checkout
-// registers it as a worktree.
-func classify(path string, isDir bool, teiRemotes map[string]bool, registered map[string]bool) entry {
+// has Git metadata, what its origin URL is, whether the TEI checkout registers
+// it as a worktree, whether it holds registered worktrees beneath it, and
+// whether the workspace README names it.
+func classify(path string, isDir bool, teiRemotes map[string]bool, registered map[string]bool, containers map[string]bool, documented map[string]bool) entry {
 	name := filepath.Base(path)
 	if !isDir {
-		// The workspace's orientation README is the one file that earns its
-		// place at the root: it tells a reader which directory is a checkout
-		// before they have opened one.
-		if name == orientationFile {
+		// The workspace's orientation README and a dated workspace record are
+		// the files that earn their root slot: one says which directory is a
+		// checkout, the other is read by the next session.
+		if name == orientationFile || isRecordFile(name) {
 			return entry{Name: name, Kind: kindFile}
 		}
 		return entry{
@@ -107,6 +155,29 @@ func classify(path string, isDir bool, teiRemotes map[string]bool, registered ma
 
 	gitDir := filepath.Join(path, ".git")
 	if _, err := os.Stat(gitDir); err != nil {
+		// A directory that holds registered worktrees is a container, not
+		// scratch: the workspace groups worktrees under a parent so the root
+		// stays readable, and the parent itself is not a checkout. This is
+		// decided from the worktree registry, not from the name.
+		if containers[name] {
+			return entry{Name: name, Kind: kindContainer}
+		}
+		// An entry the workspace README names is documented, not debris: the
+		// README is where the workspace says what belongs at the root (it names
+		// the research project it does not keep in Git, for example). The
+		// evidence is the README's own text rather than a hardcoded name list.
+		if documented[name] {
+			return entry{Name: name, Kind: kindDocumented}
+		}
+		// A dot-directory is workspace-local tool or cache state (agent
+		// config, build scratch, quarantines), the same convention that puts
+		// .git and .scratch beside the checkouts. It is reported so a reader
+		// still sees it, but it is not a working copy that belongs under
+		// .scratch/. A visible-name directory with no Git metadata stays a
+		// violation: that is the debris this command exists to name.
+		if strings.HasPrefix(name, ".") {
+			return entry{Name: name, Kind: kindLocalState}
+		}
 		return entry{
 			Name:   name,
 			Kind:   kindScratch,
@@ -123,9 +194,16 @@ func classify(path string, isDir bool, teiRemotes map[string]bool, registered ma
 	case teiRemotes[normalized]:
 		// A second clone of the TEI repository carries the same content as a
 		// worktree but not the same branch bookkeeping: two clones can check out
-		// the same branch, which a worktree cannot.
+		// the same branch, which a worktree cannot. This stays a violation even
+		// when the README names it, because the hazard is the second checkout.
 		entry.Kind = kindClone
 		entry.Reason = "a separate clone of the TEI repository; use `git worktree add` so branches cannot collide"
+	case documented[name]:
+		// The workspace README names this entry, so it is documented rather
+		// than debris. The check sits before the Git-based cases because a
+		// documented project may or may not carry Git metadata (a prototype
+		// kept as a local repository has Git but no origin).
+		entry.Kind = kindDocumented
 	case normalized != "":
 		entry.Kind = kindOther
 	default:
@@ -201,6 +279,26 @@ func registeredWorktrees(repoRoot string) (map[string]bool, error) {
 	return paths, nil
 }
 
+// worktreeContainers maps each root entry name that has a registered worktree
+// beneath it to true. The workspace groups worktrees under a parent directory
+// (tei-coord, tei-historical-runner-*), and that parent has no Git metadata of
+// its own; without this set the parent is indistinguishable from scratch.
+func worktreeContainers(root string, registered map[string]bool) map[string]bool {
+	containers := map[string]bool{}
+	rootSlash := filepath.ToSlash(filepath.Clean(root)) + "/"
+	for path := range registered {
+		cleaned := filepath.ToSlash(filepath.Clean(path))
+		if !strings.HasPrefix(cleaned, rootSlash) {
+			continue
+		}
+		rest := strings.TrimPrefix(cleaned, rootSlash)
+		if i := strings.Index(rest, "/"); i > 0 {
+			containers[rest[:i]] = true
+		}
+	}
+	return containers
+}
+
 func main() {
 	workspace := flag.String("workspace", "", "workspace root to inspect (default: the parent of this repository)")
 	asJSON := flag.Bool("json", false, "print JSON instead of a table")
@@ -251,6 +349,17 @@ func main() {
 		os.Exit(2)
 	}
 
+	containers := worktreeContainers(root, registered)
+	// The README states what belongs at the root; an entry it names is
+	// documented rather than debris.
+	readme := readOrientationFile(root)
+	documented := map[string]bool{}
+	for _, dirent := range entries {
+		if mentionsEntry(readme, dirent.Name()) {
+			documented[dirent.Name()] = true
+		}
+	}
+
 	var classified []entry
 	for _, dirent := range entries {
 		path := filepath.Join(root, dirent.Name())
@@ -258,13 +367,13 @@ func main() {
 			// os.ReadDir reports the type directly; a symlink to a directory is
 			// still a directory for this purpose.
 			if info, err := os.Stat(path); err == nil && info.IsDir() {
-				classified = append(classified, classify(path, true, teiRemotes, registered))
+				classified = append(classified, classify(path, true, teiRemotes, registered, containers, documented))
 				continue
 			}
-			classified = append(classified, classify(path, false, teiRemotes, registered))
+			classified = append(classified, classify(path, false, teiRemotes, registered, containers, documented))
 			continue
 		}
-		classified = append(classified, classify(path, true, teiRemotes, registered))
+		classified = append(classified, classify(path, true, teiRemotes, registered, containers, documented))
 	}
 
 	sort.Slice(classified, func(i, j int) bool {
@@ -311,14 +420,20 @@ func kindOrder(kind string) int {
 		return 0
 	case kindWorktree:
 		return 1
-	case kindClone:
+	case kindContainer:
 		return 2
-	case kindOther:
+	case kindClone:
 		return 3
-	case kindScratch:
+	case kindOther:
 		return 4
-	default:
+	case kindDocumented:
 		return 5
+	case kindLocalState:
+		return 6
+	case kindScratch:
+		return 7
+	default:
+		return 8
 	}
 }
 

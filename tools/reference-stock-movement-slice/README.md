@@ -151,6 +151,121 @@ effect-rule stock.stock_count.adjusts_on_hand {
 - **負例（訂正）**: 現在高の訂正を省いて実行すると、`after recording the count the on hand of 1/SKU-A is 100, want 97` で **FAIL** する。**宣言（in-transaction の訂正）と実装が一致していることを、独立した読み取りで固定した。**
 - **実装で踏んだ契約**: 所有者のルーチンは `search_path` を `pg_catalog, pg_temp` に固定するため、**同じスキーマ内の関数を呼ぶときもスキーマ名で修飾しなければならない**。修飾せずに呼ぶと `function apply_stock_count(...) does not exist` で実行エラーになった（実測）。この固定は境界の契約そのものであり、修飾するのが正しい。
 
+## 引当（reservation）：同時引当の排他と待ち（Issue #6085）
+
+第3の書込み経路である。引当を確保する能力（`stock.reservation.place`）と解放する能力（`stock.reservation.release`）は、**同じ資源（`stock.reservation`）に対する別々の能力**である。境界の権限は能力ごと、所有者の適用関数は資源ごとに1つなので、資源の中で `payload` の `kind` が操作を名指す。
+
+**待ちの方針（在庫不足でも受注を成立させる）**: 空き（現在高 − 引当）が要求数以上なら `reserved` を増やして `placed`、足りなければ受注を拒否せず `waiting`（引当待ち）として記録する。どちらになったかは、書込みの報告ではなく**引当を読む側**が `state` で知る。
+
+**排他の単位は配備の選択**（`stock_config` の1行。要求ごとの業務データではないので payload は運ばない）:
+
+| 単位 | 空きの計算 | ロック | 結果の違い |
+| --- | --- | --- | --- |
+| `row`（既定） | その倉庫の行（`on_hand − reserved`） | 在庫行の `FOR UPDATE` | 空の倉庫宛の受注は **waiting** |
+| `product` | 商品全体の合計（全倉庫） | 商品の取引アドバイザリロック | **全量を単一の在庫行から確保できるときだけ placed**（最も空きの大きい行、同順は倉庫昇順）。1行で足りなければ **waiting で全行不変**——部分確保の placed は誤った成功（#8276 で修正） |
+
+**待ちの消化は受付順**（reservation_id 昇順）で、空きが足りない引当に当たったら**そこで止める**（後の小さい引当を追い越さない——受付順の公正）。消化は入荷の**同じ取引の中**で行う（effect rule `stock.movement.fulfills_waiting`、`in-transaction`・`on-failure reject`）。
+
+**実測（実PostgreSQL 17.12・使い捨てDB）:**
+
+| 事例 | 期待（規則の意味と Seed から手で決めた） | 結果 |
+| --- | --- | --- |
+| 残り1個へ2件の同時引当 | **placed は高々1件**、他方は waiting。`reserved` と `on_hand` は負にならない | PASS |
+| 待ち2件に在庫1個入荷 | 受付順どおり**最初の引当だけ placed**、2件目は waiting（追い越しなし）。入荷と消化は同じ取引 | PASS |
+| 行単位：空倉庫宛の同時引当 | **waiting**（自分の行に確保する在庫がない）。繋ぎのある倉庫宛は placed | PASS |
+| 商品単位：同じ2件 | **両方 placed**。空倉庫宛の引当は繋ぎのある倉庫の在庫から確保され、その引当は繋ぎの倉庫を名指す | PASS |
+| 解放 | placed なら `reserved` を戻し、waiting なら列から外す。どちらも `cancelled`。未知・二重解放は拒否 | PASS |
+
+- **負例**: 空きの計算から `reserved` を外す（二重引当を許す）と、同時引当の事例が `placed=2, want exactly 1` で **FAIL** する。排他が測定対象であることを固定した。
+- **実装で踏んだ契約**: 境界の適用関数は資源ごとに1つなので、`payload` の `kind` が place / release を名指す。また資源の版は資源ごとに1つなので、**同時提出は一方が競合になり、呼ぶ側が版を読み直して再提出する**（試験の `placeWithRetry` がその呼ぶ側の作法を行う）。業務の答えは常に表の読みから照合する。
+
+## 引当のライフサイクルを閉じる：出荷が消費し、解放が待ちを繰り上げる
+
+#6085 の決着（place・waiting・placed・release）に続き、ライフサイクルの残り2面を足す。**受注側（別セッションの受注確定スライスが扱う確定）と在庫側の鎖の継ぎ目**がここで閉じる。
+
+**(A) 出荷が引当を消費する。** 出荷（out の出入庫）がどの引当を出荷したかを名指すと（`movement` の `reservationId`）、**同じ取引の中**で現在高と引当を一緒に減らし、引当を `fulfilled` にする。goods が出たのに hold が残る状態、またはその逆を作らない。宣言は effect rule `stock.movement.consumes_reservation`（`in-transaction`・via `stock.reservation.consume`・`on-failure reject`）。出荷は引当の全量を一度に出す（部分出荷は宣言していない）。数量の不一致・waiting な引当の出荷は業務拒否で、出荷も一緒に戻る。
+
+**(B) 解放が待ちを繰り上げる。** 解放で空きが生まれたら、**同じ取引の中**で入荷と同じ受付順（`reservation_id` 昇順）・追い越しなしの消化を行う（effect rule `stock.reservation.release.fulfills_waiting`）。解放で生まれた空きが次の入荷まで待つ状態を作らない。
+
+**実測（実PostgreSQL 17.12・使い捨てDB）:**
+
+| 事例 | 期待（規則の意味と Seed から手で決めた） | 結果 |
+| --- | --- | --- |
+| 引当49（placed）を解放 | `cancelled`。生まれた空きで**待ちの 502 が同じ取引で placed**（受付順）。`reserved` は 50→2 | PASS |
+| 引当10（placed）の出荷（movement が名指す） | `fulfilled`。**on_hand 100→90 と reserved 10→0 が一緒に動く** | PASS |
+| 同じ引当を再度出荷 | 業務拒否（state は fulfilled）。**出荷の行も残らない** | PASS |
+
+- **負例（消費）**: 消費が hold を減らさず fulfilled だけにすると、出荷の事例が `reserved="10", want 0` で **FAIL** する。
+- **負例（繰り上げ）**: 解放が待ちの列をスキップすると、解放の事例が **FAIL** する。
+- 消費の宣言により、出入庫の表に任意の `reservation_id` 列が加わった（persistence・生成DDL・スライスの fixture が追随）。
+
+## 確定後に動く派生（after-commit）を実測する
+
+in-transaction の規則（現在高の更新・待ちの消化・引当の消費）に続き、**確定の後に別の取引で動く派生**を業務例として実測する。在庫行の投影 `lastMovementOn`（この行に最後に記録された入出庫の日付）は、原子性に関わらない値なので、確定の後に遅れて動いてよい。
+
+```tei
+capability stock.stock_item.project_last_movement {
+    input movement stock.movement
+    outcome projected stock.stock_item
+    outcome refused stock.stock_item
+    effect update stock.stock_item
+}
+
+effect-rule stock.movement.projects_last_movement {
+    on capability stock.movement.record
+    stage after-commit
+    effect update stock.stock_item
+    via capability stock.stock_item.project_last_movement
+}
+```
+
+**実測（実PostgreSQL 17.12・使い捨てDB）**——製品の `execution.RunEffect`・effectlog journal・独立した観測をそのまま通す:
+
+| 事例 | 期待 | 結果 |
+| --- | --- | --- |
+| 記録を確定した後に派生を実行 | journal の受領に `Succeeded` と `Observed` が両方立つ。**投影の値は観測側が独立に導出した値**（この倉庫×SKUに記録された最新の入出庫日）と一致する | PASS |
+| 派生ができないとき（未知の在庫行） | **記録の確定は戻らない**。journal に失敗が記録され、投影の値は古いまま残る（遅れる） | PASS |
+| 無人実行の前提条件 | 観測なしでは after-commit の効果は「観測できない」として**実行が止まる**。観測を渡すと進む（`execution.EffectPreconditions` を実測） | PASS |
+
+- **派生の規則は Workspace から読む**。試験が自分で規則を組み立てると、自分の写しを測ることになる。
+- 観測は「書込み側の報告」ではない: journal の受領と、独立した読み取りで導出した期待の一致の両方が立って初めて `Observed` になる。
+
+## 引当の数量整合性を閉じる（#8276 再レビューの受入）
+
+独立レビューが、#6085 の決着に残っていた4つの不具合を指摘した。すべて所有者のルーチンと実DB試験を整合させて閉じた。
+
+**(1) 部分確保の誤った成功をなくす。** 商品単位の引当は、**全量を単一の在庫行から確保できるときだけ placed**（最も空きの大きい行、同順は倉庫昇順）。1行で足りなければ **waiting で全行不変**。分割確保（1件の引当が複数の倉庫行にまたがる）は明示的に非対応である——またがった引当は、単一の記録からは解放も消費もできない（倉庫別の配賦表が必要になる）。以前の実装は3だけ確保して placed を返す誤った成功をしていた。
+
+**(2) 確保した倉庫を正しく名指す。** 以前は `MIN(warehouse_id)` を記録したため、実際に確保した倉庫と別の倉庫を名指し、解放が在庫のない倉庫から全量を減算して負の残高を作り得た。修正後は**確保した行**を名指す。
+
+**(3) fulfilled の解放を拒否する。** fulfilled の hold は出荷と一緒に消えている。解放すると存在しない hold を減算して負の残高を作る。以前は cancelled だけを拒否していた。
+
+**(4) 排他の粒度は、試験でロック自体の効力を観測する。** 2つの専用接続を使う。片方の手動取引が粒度の名指すロックを取り、もう片方の接続の引当が**進むか（ロックが守らない）待つか（守る）**を `pg_stat_activity` のロック待ちで観測する。replay や資源版の競合は介さない。
+
+| 粒度 | 別倉庫宛の引当 | 同じ行宛の引当 |
+| --- | --- | --- |
+| `row` | **待たずに進む**（別の行） | 在庫行のロックで**待つ** |
+| `product` | 商品のロックで**待つ**（同じSKUなら倉庫が違っても） | 待つ |
+
+**保存則（独立SQLで全スキーマを確認）**: 各在庫行の `reserved` は、その行を名指す placed 引当の合計と一致する。`on_hand`・`reserved` は負にならない。placed 引当は実在する在庫行を名指す。
+
+**待ちの消化の局所性（仕様として記録）**: 入荷と解放後の消化は**倉庫＋SKUに局所**する。入荷した倉庫の待ちだけを消化する。商品単位の在庫融通（他倉庫の入荷で待ちを消化する）は別の業務判断である。
+
+**実測（実PostgreSQL 17.12・使い捨てDB）:**
+
+| 事例 | 期待 | 結果 |
+| --- | --- | --- |
+| 商品単位、A=2・B=1、要求5 | **waiting で全行不変**（部分確保の placed は返さない） | PASS |
+| 商品単位、A=0・B=5、要求3 | placed。**引当は B を名指す**（MIN ではなく確保した行） | PASS |
+| その解放 | B からのみ減算。**負の残高を作らない** | PASS |
+| fulfilled の解放 | **業務拒否**。状態は fulfilled のまま | PASS |
+| 行単位：別倉庫宛の同時引当 | ロックの守らない範囲なので**待たずに進む**（pg_stat_activity で観測） | PASS |
+| 行単位：同じ行宛 | 在庫行のロックで**待つ**（pg_stat_activity で観測） | PASS |
+| 商品単位：別倉庫宛でも同じSKU | 商品のロックで**待つ** | PASS |
+| 保存則（reserved=placed合計・非負・実在する行） | 全スキーマの独立SQLで **0件** | PASS |
+
+- **負例**: 以前の分割＋MIN の実装に戻すと、「部分確保の placed は返さない」の事例が `is "placed", want waiting (no partial hold)` で **FAIL** する。
+
 ## 宣言と実書込みは同じ能力を指している（縦断）
 
 スライスが呼ぶ能力は、在庫台帳が宣言する能力と**名前も effect も**同じでなければならない。ずれても他の試験は通ってしまう（どれも Workspace を読まないため）ので、`capability_contract_test.go` が読む。
@@ -204,9 +319,10 @@ TEI_STOCK_MOVEMENT_PG_DSN='...' ./sms -mode record -movement 201 -warehouse 1 \
 
 - **製品のCLI・Studio・Webからの書込みではない。** このスライスは `effectcommit.Runner` を直接呼ぶ参照ツールである。
 - **在庫の現在高の更新は、所有者の処理が行う。** 製品CLI・Studioが `in-transaction` の effect rule を適用する経路は無い（`RunEffect` は `after-commit`／`compensation` だけを扱い、`in-transaction` は拒否する）。宣言は読め、投影もされるが、実行は能力の実装が同じ取引の中で行う——このスライスの所有者の処理がそうしている。
-- **派生と補償の両方ではない。** 現在の実装は「記録と現在高を同じ取引で書き、失敗すれば両方とも戻す」**原子的な更新**である。`after-commit` のように記録の後で別取引で現在高を動かす派生や、記録=":成功"だが現在高の更新が失敗したときの補償（取り消し記録）は実装していない。
+- **補償（compensation）は未実測。** after-commit の派生（投影）は上の節で実測した。記録=":成功"だが後続が失敗したときの補償（取り消し記録）は、製品の `CompensationsFor` と RunPlan の機構があるが、業務例ではまだ実測していない。
+- **出荷は引当の全量を一度に出す。** 部分出荷（引当の一部だけ出荷し、残りを placed に保つ）は宣言していない。
 - **本番の権限・認可・耐久性を確かめていない。** 所有者のルーチンは固定フィクスチャで、配備先が設置・検証するもの。`Grant` の実値もこのスライスが渡す。
-- **並行実行を確かめていない。** 1接続・逐次のみ。
+- **並行実行は引当で実測済み。** 残り1個への同時引当を2接続で同時提出し、排他の単位ごとの結果を独立した読取りで確かめた（「引当（reservation）」の節）。入出庫・棚卸の経路は1接続・逐次のままである。
 - **製品の Application Pattern（command）への接続は宣言済み。** `stock_ledger.record_movement`（command Pattern）と `realize stock.movement.record with custom go` が Workspace にあり（PR #7244）、契約の試験（`capability_contract_test.go`）が宣言と書込みの一致を確かめる。実書込み自体はこのスライスが Runner を直接呼ぶ参照実装である。
 
 ## 関連

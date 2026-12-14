@@ -64,14 +64,27 @@ type Rule struct {
 	ComparedType core.CanonicalID
 	// Within supplies the resolved operator and upper-bound type for built-in within.
 	Within *WithinBinding
+	// AtMost supplies the resolved operator and limit type for built-in at-most.
+	AtMost *AtMostBinding
+	// AtLeast supplies the resolved operator and floor type for built-in at-least.
+	AtLeast *AtLeastBinding
 	// NonNegative states that this operator rule's selected implementation is
 	// the built-in tei.number.non-negative: the rule accepts zero. The C
-	// target lowers it as its own kind; the Go target resolves it like a
-	// positive rule.
+	// target lowers it as its own kind; the Go target shares the unary numeric
+	// decision and check shape with positive.
 	NonNegative bool
 	// Presence supplies the resolved operator and built-in presence
 	// implementation of an operator rule that reads whether a value exists.
 	Presence *PresenceBinding
+	// Relation supplies the resolved relation and key Attribute of a
+	// relation-unique rule.
+	Relation *RelationBinding
+	// Overlap supplies the resolved relation, period and grouping of a
+	// no-overlap rule.
+	Overlap *OverlapBinding
+	// RowComparison supplies the resolved columns and policy of a row-scoped
+	// every-at-most or every-at-least rule.
+	RowComparison *RowComparisonBinding
 	// DisplayName is the business name of the rule, when the caller has one.
 	// It appears only in doc comments.
 	DisplayName string
@@ -96,7 +109,8 @@ type File struct {
 // Trace ties one rule to the Go it produced. It is the machine-readable
 // record of the input binding. A positive check receives Attribute as the
 // value of Parameter. A within check receives a reader in Parameter and reads
-// Attribute and WithinHigh by name.
+// Attribute and WithinHigh by name. An at-most or at-least check compares
+// Attribute with a second typed Attribute in a single function.
 type Trace struct {
 	Element   core.CanonicalID
 	Attribute core.CanonicalID
@@ -106,6 +120,16 @@ type Trace struct {
 	Parameter string
 	// WithinHigh names the upper-bound Attribute of a generated within rule.
 	WithinHigh core.CanonicalID
+	// AtMostLimit names the limit Attribute of a generated at-most rule.
+	AtMostLimit core.CanonicalID
+	// AtLeastFloor names the floor Attribute of a generated at-least rule.
+	AtLeastFloor core.CanonicalID
+	// RequiredIfTrigger names the Attribute whose presence makes a required-if
+	// rule's Attribute required.
+	RequiredIfTrigger core.CanonicalID
+	// Relation names the relation a relation-unique rule reads; Attribute is
+	// its key.
+	Relation core.CanonicalID
 }
 
 // String renders the trace as one line.
@@ -169,7 +193,7 @@ func isNumericType(id core.CanonicalID) bool {
 // tool may add, such as an editor's backup or a "_test" variant.
 const maxFileNameBytes = 200
 
-//go:embed internal/stdpart/result.go internal/stdpart/decimal.go internal/stdpart/integer.go internal/stdpart/within_read.go internal/stdpart/presence_read.go
+//go:embed internal/stdpart/result.go internal/stdpart/decimal.go internal/stdpart/integer.go internal/stdpart/within_read.go internal/stdpart/presence_read.go internal/stdpart/relation_unique_read.go internal/stdpart/period_read.go internal/stdpart/number_rows_read.go
 var standardParts embed.FS
 
 // Emit produces the Go package for the given rules. The same input gives the
@@ -200,10 +224,16 @@ func Emit(input Input) Output {
 	}
 
 	type named struct {
-		rule     Rule
-		names    ruleNames
-		within   *withinRule
-		presence *presenceRule
+		rule       Rule
+		names      ruleNames
+		within     *withinRule
+		atMost     *atMostRule
+		atLeast    *atLeastRule
+		requiredIf *requiredIfRule
+		relation   *relationRule
+		overlap    *overlapRule
+		rowCompare *rowComparisonRule
+		presence   *presenceRule
 	}
 	var accepted []named
 	owner := map[string]core.CanonicalID{}
@@ -211,12 +241,84 @@ func Emit(input Input) Output {
 		v := rule.Validation
 		var names ruleNames
 		var within *withinRule
+		var atMost *atMostRule
+		var atLeast *atLeastRule
+		var requiredIf *requiredIfRule
+		var relation *relationRule
+		var overlap *overlapRule
+		var rowCompare *rowComparisonRule
 		var presence *presenceRule
 		var ok bool
 		switch {
+		case v.HasConditionalInput():
+			report(CodeUnsupportedKind, v.ID, "semantic validation %s: conditional operator inputs are not supported by Go generation", v.ID)
+			continue
+		case rule.AtMost != nil && (rule.AtLeast != nil || rule.Within != nil || rule.Presence != nil || rule.NonNegative):
+			report(CodeInvalidRuleShape, v.ID, "semantic validation %s: at-most requires an operator rule without other bindings", v.ID)
+			continue
+		case v.Kind == semantic.ValidationOperator && rule.AtMost != nil:
+			resolved, err := resolveAtMostRule(rule)
+			if err != nil {
+				report(CodeInvalidRuleShape, v.ID, "%v", err)
+				continue
+			}
+			atMost = &resolved
+			names, ok = nameRule(string(v.ID), "", "_at_most.go")
+		case rule.AtMost != nil:
+			report(CodeInvalidRuleShape, v.ID, "semantic validation %s: an at-most binding requires an operator rule", v.ID)
+			continue
+		case rule.AtLeast != nil && (rule.Within != nil || rule.Presence != nil || rule.NonNegative):
+			report(CodeInvalidRuleShape, v.ID, "semantic validation %s: at-least requires an operator rule without other bindings", v.ID)
+			continue
+		case v.Kind == semantic.ValidationOperator && rule.AtLeast != nil:
+			resolved, err := resolveAtLeastRule(rule)
+			if err != nil {
+				report(CodeInvalidRuleShape, v.ID, "%v", err)
+				continue
+			}
+			atLeast = &resolved
+			names, ok = nameRule(string(v.ID), "", "_at_least.go")
+		case rule.AtLeast != nil:
+			report(CodeInvalidRuleShape, v.ID, "semantic validation %s: an at-least binding requires an operator rule", v.ID)
+			continue
+		case rule.NonNegative && (v.Kind != semantic.ValidationOperator || v.Operator == "" || rule.Within != nil || rule.Presence != nil || len(v.Inputs) != 0 || v.Compared != "" || v.GroupBy != "" || v.IfPresent || v.OpenEnded):
+			report(CodeInvalidRuleShape, v.ID, "semantic validation %s: non-negative requires a single-attribute operator rule without other bindings", v.ID)
+			continue
 		case rule.Within != nil && rule.Presence != nil:
 			report(CodeInvalidRuleShape, v.ID, "semantic validation %s: a rule binds either within or presence, not both", v.ID)
 			continue
+		case rule.RowComparison != nil:
+			resolved, err := resolveRowComparisonRule(rule)
+			if err != nil {
+				report(CodeInvalidRuleShape, v.ID, "%v", err)
+				continue
+			}
+			rowCompare = &resolved
+			names, ok = nameRule(string(v.ID), "", "_row_comparison.go")
+		case v.Kind == semantic.ValidationNoOverlap:
+			resolved, err := resolveNoOverlapRule(rule)
+			if err != nil {
+				report(CodeInvalidRuleShape, v.ID, "%v", err)
+				continue
+			}
+			overlap = &resolved
+			names, ok = nameRule(string(v.ID), "", "_no_overlap.go")
+		case v.Kind == semantic.ValidationRelationUnique:
+			resolved, err := resolveRelationUniqueRule(rule)
+			if err != nil {
+				report(CodeInvalidRuleShape, v.ID, "%v", err)
+				continue
+			}
+			relation = &resolved
+			names, ok = nameRule(string(v.ID), "", "_relation_unique.go")
+		case v.Kind == semantic.ValidationRequiredIf:
+			resolved, err := resolveRequiredIfRule(rule)
+			if err != nil {
+				report(CodeInvalidRuleShape, v.ID, "%v", err)
+				continue
+			}
+			requiredIf = &resolved
+			names, ok = nameRule(string(v.ID), "", "_required_if.go")
 		case v.Kind == semantic.ValidationOperator && rule.Presence != nil:
 			resolved, err := resolvePresenceRule(rule)
 			if err != nil {
@@ -239,7 +341,7 @@ func Emit(input Input) Output {
 		case rule.Within != nil:
 			report(CodeInvalidRuleShape, v.ID, "semantic validation %s: a within binding requires an operator rule", v.ID)
 			continue
-		case v.Kind != semantic.ValidationPositive:
+		case v.Kind != semantic.ValidationPositive && !rule.NonNegative:
 			report(CodeUnsupportedKind, v.ID, "semantic validation %s: unsupported generated kind %q", v.ID, v.Kind)
 			continue
 		case !positiveShapeHolds(v):
@@ -256,10 +358,12 @@ func Emit(input Input) Output {
 		case !isNumericType(rule.AttributeType):
 			report(CodeUnsupportedType, v.ID, "semantic validation %s: unsupported Attribute type %q (requires a resolved numeric type: std.integer, std.decimal or std.money)", v.ID, rule.AttributeType)
 			continue
+		case rule.NonNegative:
+			names, ok = nameRule(string(v.Attribute), "IsNonNegative", "_is_non_negative.go")
 		default:
 			names, ok = namePositive(string(v.Attribute))
 		}
-		byReader := within != nil || presence != nil
+		byReader := within != nil || presence != nil || atMost != nil || atLeast != nil || requiredIf != nil || relation != nil || overlap != nil || rowCompare != nil
 		if !ok {
 			if byReader {
 				report(CodeNameInvalid, v.ID, "semantic validation %s: rule ID does not give a Go name", v.ID)
@@ -301,14 +405,14 @@ func Emit(input Input) Output {
 		}
 		owner[names.Decision] = v.ID
 		owner[names.Check] = v.ID
-		accepted = append(accepted, named{rule: rule, names: names, within: within, presence: presence})
+		accepted = append(accepted, named{rule: rule, names: names, within: within, atMost: atMost, atLeast: atLeast, requiredIf: requiredIf, relation: relation, overlap: overlap, rowCompare: rowCompare, presence: presence})
 	}
 	if len(diagnostics) > 0 {
 		return Output{Diagnostics: diagnostics}
 	}
 
 	var out Output
-	var hasWithin, hasPresence, hasInteger bool
+	var hasWithin, hasPresence, hasInteger, hasRelationUnique, hasNoOverlap, hasRowComparison bool
 	for _, item := range accepted {
 		v := item.rule.Validation
 		var content []byte
@@ -319,10 +423,44 @@ func Emit(input Input) Output {
 			hasWithin = true
 			trace.WithinHigh = item.within.high
 			trace.Parameter = "read"
-			if item.rule.AttributeType == integerType {
+			if item.rule.AttributeType == integerType || item.rule.Within.HighAttributeType == integerType {
 				hasInteger = true
 			}
 			content, err = withinFile(input.PackageName, item.rule, item.names, *item.within)
+		} else if item.atMost != nil {
+			trace.AtMostLimit = item.atMost.limit
+			trace.Parameter = "read"
+			if item.rule.AttributeType == integerType || item.rule.AtMost.LimitAttributeType == integerType {
+				hasInteger = true
+			}
+			content, err = atMostFile(input.PackageName, item.rule, item.names, *item.atMost)
+		} else if item.atLeast != nil {
+			trace.AtLeastFloor = item.atLeast.floor
+			trace.Parameter = "read"
+			if item.rule.AttributeType == integerType || item.rule.AtLeast.FloorAttributeType == integerType {
+				hasInteger = true
+			}
+			content, err = atLeastFile(input.PackageName, item.rule, item.names, *item.atLeast)
+		} else if item.requiredIf != nil {
+			hasPresence = true
+			trace.RequiredIfTrigger = item.requiredIf.trigger
+			trace.Parameter = "read"
+			content, err = requiredIfFile(input.PackageName, item.rule, item.names, *item.requiredIf)
+		} else if item.rowCompare != nil {
+			hasRowComparison = true
+			trace.Relation = item.rowCompare.binding.ValueAttribute
+			trace.Parameter = "read"
+			content, err = rowComparisonFile(input.PackageName, item.rule, item.names, *item.rowCompare)
+		} else if item.overlap != nil {
+			hasNoOverlap = true
+			trace.Relation = item.overlap.binding.Relation
+			trace.Parameter = "read"
+			content, err = noOverlapFile(input.PackageName, item.rule, item.names, *item.overlap)
+		} else if item.relation != nil {
+			hasRelationUnique = true
+			trace.Relation = item.relation.relation
+			trace.Parameter = "read"
+			content, err = relationUniqueFile(input.PackageName, item.rule, item.names, *item.relation)
 		} else if item.presence != nil {
 			hasPresence = true
 			trace.Parameter = "read"
@@ -358,6 +496,15 @@ func Emit(input Input) Output {
 	}
 	if hasPresence {
 		parts = append(parts, struct{ name, header string }{"presence_read.go", "// Code generated by TEI; DO NOT EDIT."})
+	}
+	if hasNoOverlap {
+		parts = append(parts, struct{ name, header string }{"period_read.go", "// Code generated by TEI; DO NOT EDIT."})
+	}
+	if hasRowComparison {
+		parts = append(parts, struct{ name, header string }{"number_rows_read.go", "// Code generated by TEI; DO NOT EDIT."})
+	}
+	if hasRelationUnique || hasNoOverlap {
+		parts = append(parts, struct{ name, header string }{"relation_unique_read.go", "// Code generated by TEI; DO NOT EDIT."})
 	}
 	for _, part := range parts {
 		content, err := standardPart(part.name, input.PackageName, part.header)

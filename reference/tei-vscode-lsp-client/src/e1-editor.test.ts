@@ -22,6 +22,7 @@
 import * as assert from "node:assert/strict";
 import * as path from "node:path";
 import * as vscode from "vscode";
+import { applyRenamePlan } from "./applyPlan";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -353,6 +354,58 @@ export async function run(): Promise<void> {
   console.log(
     "E1-EDITOR-PASS rename-path=not-applicable (read-only: the plan is offered, nothing is applied)",
   );
+  // ---- 6b. the IDE-side apply of a complete plan (§5.4.2) -----------------
+  //
+  // The editor's rename command cannot apply the adapter's plan (it is not a
+  // WorkspaceEdit). The apply lives with the caller: this section asks the
+  // adapter for the raw plan through the extension's tei.rename.plan command,
+  // converts it with applyPlan.applyRenamePlan, and hands it to
+  // Workspace.applyEdit. The editor's save path is the write authority; the
+  // server writes nothing. The subject here is the emoji-probe operator,
+  // written only in the temporary workspace copy the launcher made, so its
+  // plan is complete (one occurrence, no uncovered places).
+  const probeUri = vscode.Uri.file(
+    path.join(workspace, "semantic", "sales", "emoji-probe.tei.md"),
+  );
+  const probeDoc = await vscode.workspace.openTextDocument(probeUri);
+  await vscode.window.showTextDocument(probeDoc);
+  const probeDocLines = probeDoc.getText().split("\n");
+  const probeDeclLine = probeDocLines.findIndex((l) => l.startsWith("operator sales.emoji_probe:"));
+  const probeDeclColumn = probeDocLines[probeDeclLine].indexOf("sales.emoji_probe");
+  const plan = await vscode.commands.executeCommand<Record<string, unknown>>(
+    "tei.rename.plan",
+    probeUri,
+    { line: probeDeclLine, character: probeDeclColumn },
+    "sales.probe_renamed",
+  );
+  const complete = plan && (plan as { complete?: boolean }).complete === true;
+  const occurrenceCount =
+    plan && (plan as { occurrences?: unknown[] }).occurrences
+      ? (plan as { occurrences: unknown[] }).occurrences.length
+      : -1;
+  console.log(
+    `E1-EDITOR-INFO raw-plan complete=${complete} occurrences=${occurrenceCount}`,
+  );
+  if (!complete) {
+    console.log("E1-EDITOR-INFO the subject's plan is partial; the apply is skipped");
+  } else {
+    const applied = await applyRenamePlan(plan as unknown as Parameters<typeof applyRenamePlan>[0]);
+    assert.ok(applied, "the editor refused the edit for a complete plan");
+    // The buffer changed: the declared spelling is replaced with the new one.
+    const after = probeDoc.getText();
+    assert.ok(
+      after.includes("sales.probe_renamed"),
+      "the buffer does not carry the new spelling after the apply",
+    );
+    assert.ok(
+      !after.includes("sales.emoji_probe:"),
+      "the buffer still carries the old spelling after the apply",
+    );
+    console.log(
+      "E1-EDITOR-PASS apply-path=applied (the editor applied the plan; the server wrote nothing)",
+    );
+  }
+
 
   // ---- 7. code actions: the quick-fix path -------------------------------
   //

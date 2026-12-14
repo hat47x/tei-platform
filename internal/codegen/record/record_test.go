@@ -52,6 +52,7 @@ var recordTypes = map[string]reflect.Type{
 	"manifest":        reflect.TypeFor[record.Manifest](),
 	"input-record":    reflect.TypeFor[record.InputRecord](),
 	"input-record-v2": reflect.TypeFor[record.InputRecord](),
+	"input-record-v3": reflect.TypeFor[record.InputRecord](),
 }
 
 func TestEachSchemaIsDraft2020WithItsID(t *testing.T) {
@@ -61,6 +62,7 @@ func TestEachSchemaIsDraft2020WithItsID(t *testing.T) {
 		"manifest":        record.ManifestSchema,
 		"input-record":    record.InputRecordSchema,
 		"input-record-v2": record.InputRecordSchemaV2,
+		"input-record-v3": record.InputRecordSchemaV3,
 	}
 	for name, id := range ids {
 		doc := loadSchema(t, name)
@@ -70,6 +72,9 @@ func TestEachSchemaIsDraft2020WithItsID(t *testing.T) {
 		want := "tei.codegen." + name + "/draft.1"
 		if name == "input-record-v2" {
 			want = "tei.codegen.input-record/draft.2"
+		}
+		if name == "input-record-v3" {
+			want = "tei.codegen.input-record/draft.3"
 		}
 		if doc.ID != want || id != want {
 			t.Errorf("%s: $id %q, constant %q, want %q", name, doc.ID, id, want)
@@ -119,13 +124,15 @@ func compareObject(t *testing.T, where string, doc schemaDoc, node *schemaNode, 
 		tag := strings.Split(field.Tag.Get("json"), ",")
 		// The shared Go type has one version-specific required field on the wire.
 		if (where == "input-record" && tag[0] == "rules") ||
-			(where == "input-record-v2" && tag[0] == "rule") {
+			((where == "input-record-v2" || where == "input-record-v3") && tag[0] == "rule") ||
+			((where == "input-record.target" || where == "input-record-v2.target") && tag[0] == "reader") {
 			continue
 		}
 		fields = append(fields, tag[0])
 		if len(tag) == 1 || (where == "input-record" && tag[0] == "rule") ||
 			(where == "input-record.generator" && tag[0] == "sourceDigest") ||
-			(where == "input-record-v2" && tag[0] == "rules") {
+			((where == "input-record-v2" || where == "input-record-v3") && tag[0] == "rules") ||
+			(where == "input-record-v3.target" && tag[0] == "reader") {
 			required = append(required, tag[0])
 		}
 		property, ok := node.Properties[tag[0]]

@@ -100,7 +100,11 @@ type mappingClaim struct {
 	Data         core.CanonicalID
 	DataAccepted bool
 	Columns      []string
-	AcceptedKeys []core.CanonicalID
+	// Nullabilities maps the column name (normalized) to the nullability the
+	// Mapping declares for it, so the drift comparison can compare the
+	// declared requirement against what the catalog observes.
+	Nullabilities map[string]persistence.Nullability
+	AcceptedKeys  []core.CanonicalID
 }
 
 // resolvedClaims groups the accepted Mappings by the observed table they claim,
@@ -121,11 +125,16 @@ func resolvedClaims(
 			continue
 		}
 		ref, isAccepted := accepted[mapping.SemanticData]
+		nullabilities := make(map[string]persistence.Nullability, len(mapping.Columns))
+		for _, column := range mapping.Columns {
+			nullabilities[normalizeColumn(column.Column)] = column.Nullability
+		}
 		claim := mappingClaim{
-			MappingID:    mapping.ID,
-			Data:         mapping.SemanticData,
-			DataAccepted: isAccepted,
-			Columns:      MappedColumnNames(mapping),
+			MappingID:     mapping.ID,
+			Data:          mapping.SemanticData,
+			DataAccepted:  isAccepted,
+			Columns:       MappedColumnNames(mapping),
+			Nullabilities: nullabilities,
 		}
 		if isAccepted {
 			claim.AcceptedKeys = ref.Keys
@@ -173,10 +182,12 @@ func projectedData(snapshot physical.SchemaSnapshot) map[string]projectedDataInd
 	for _, table := range snapshot.Tables {
 		name := table.QualifiedName()
 		entry, ok := byDataID[schematosemantic.TableDataID(table)]
-		if !ok {
-			// Project emits one Data per table, so this is a shape change worth
-			// seeing. The table stays absent rather than being invented.
-			continue
+		// A table the projection refused (its derived identity collides with
+		// another observed table's) has no Data. Its refusal diagnostic still
+		// belongs to it, so the row says why every caller agreed there is no
+		// candidate rather than looking like a missing projection (#8286 B1).
+		if ok {
+			entry.Present = true
 		}
 		entry.Diagnostics = append([]string(nil), diagnosticsByTable[name]...)
 		sort.Strings(entry.Diagnostics)
@@ -201,12 +212,13 @@ func adoptTable(
 	if projected.Present {
 		row.CandidateData = projected.Data
 		row.CandidateKeyCount = projected.CandidateKeys
-		// The projection's own diagnostics about this table travel with the
-		// candidate: a caller deciding whether to review the candidate should
-		// see what the projection itself could not decide or could not name.
-		// They are facts about the candidate, never findings about the plan.
-		row.CandidateDiagnostics = append([]string(nil), projected.Diagnostics...)
 	}
+	// The projection's own diagnostics about this table travel with the row even
+	// when it derived no candidate: a refusal diagnostic (an identity collision,
+	// #8286 B1) is the fact that explains why there is no candidate, and a caller
+	// that only saw "no candidate" would read it as a missing projection. They
+	// are facts about the candidate, never findings about the plan.
+	row.CandidateDiagnostics = append([]string(nil), projected.Diagnostics...)
 
 	row.MappingCount = len(claims)
 
@@ -217,6 +229,9 @@ func adoptTable(
 			row.NextStep = StepNone
 			row.Reasons = append(row.Reasons, "no-accepted-mapping-claims-this-table")
 			row.Reasons = append(row.Reasons, "no-projection-was-derived-for-this-table")
+			if len(row.CandidateDiagnostics) > 0 {
+				row.Reasons = append(row.Reasons, "the-projection-refused-this-tables-candidate-identity")
+			}
 			return row
 		}
 		row.State = CoverageCandidateOnly
@@ -252,19 +267,32 @@ func adoptTable(
 			row.Reasons = append(row.Reasons, "mapping-target-data-is-not-accepted")
 			return row
 		}
-		if len(row.MissingInCatalog) > 0 || len(row.UnmappedInMapping) > 0 {
+		// Drift is the two sides disagreeing: the Mapping declares a column the
+		// catalog does not have. An observed column the Mapping does not declare
+		// is not a disagreement — the declaration says what this meaning uses,
+		// and a column it leaves out is a fact about the table (listed in
+		// UnmappedInMapping), not a claim the declaration failed to honour.
+		if len(row.MissingInCatalog) > 0 {
 			row.State = CoverageMappedWithDrift
 			row.NextStep = StepReconcileMapping
-			if len(row.MissingInCatalog) > 0 {
-				row.Reasons = append(row.Reasons, "mapped-column-missing-from-catalog")
-			}
-			if len(row.UnmappedInMapping) > 0 {
-				row.Reasons = append(row.Reasons, "observed-column-has-no-mapping")
-			}
+			row.Reasons = append(row.Reasons, "mapped-column-missing-from-catalog")
+			return row
+		}
+		// Nullability drift: the Mapping says the column is required (or
+		// optional) but the catalog observes the opposite. A required column
+		// the catalog lets NULL through is a narrowing the Mapping does not
+		// cover; an optional column the catalog enforces NOT NULL on is a
+		// requirement the declaration does not state. Either way the two sides
+		// disagree about what the column accepts, which is drift.
+		row.NullabilityDrift = nullabilityDrift(claim, table)
+		if len(row.NullabilityDrift) > 0 {
+			row.State = CoverageMappedWithDrift
+			row.NextStep = StepReconcileMapping
+			row.Reasons = append(row.Reasons, "column-nullability-drift")
 			return row
 		}
 		row.State = CoverageModelled
-		row.Reasons = append(row.Reasons, "mapping-covers-every-observed-column")
+		row.Reasons = append(row.Reasons, "every-mapped-column-exists-in-the-catalog")
 		if len(claim.AcceptedKeys) == 0 {
 			row.NextStep = StepAuthorCandidateKey
 			row.Reasons = append(row.Reasons, "accepted-data-declares-no-candidate-key")
@@ -278,16 +306,106 @@ func adoptTable(
 		return row
 
 	default:
-		// Several accepted Mappings claim one table. Picking one by order would
-		// be last-wins on a declaration, so report the ambiguity and stop.
-		row.State = CoverageUnexplained
-		row.NextStep = StepNone
-		row.Reasons = append(row.Reasons, "several-accepted-mappings-claim-one-table")
-		if projected.Present {
-			row.Reasons = append(row.Reasons, "a-projection-also-exists-but-does-not-resolve-the-ambiguity")
+		// Several accepted Mappings claim one table. A person who splits one
+		// physical table across several Data is describing a partition, not
+		// making a mistake: each Mapping covers the columns its own meaning
+		// uses, and the table's coverage is the union of what they claim.
+		// Overlapping columns are refused by validation before a plan is built
+		// (the same column claimed by two Mappings of one table is a duplicate
+		// declaration), so this branch does not pick a winner.
+		mapped := []string{}
+		mappingIDs := make([]core.CanonicalID, 0, len(claims))
+		seenColumn := map[string]bool{}
+		overlap := []string{}
+		allAccepted := true
+		dataIDs := map[core.CanonicalID]bool{}
+		acceptedKeys := []core.CanonicalID{}
+		for _, claim := range claims {
+			mappingIDs = append(mappingIDs, claim.MappingID)
+			dataIDs[claim.Data] = true
+			if !claim.DataAccepted {
+				allAccepted = false
+			}
+			acceptedKeys = append(acceptedKeys, claim.AcceptedKeys...)
+			for _, name := range claim.Columns {
+				key := normalizeColumn(name)
+				if seenColumn[key] {
+					overlap = append(overlap, name)
+					continue
+				}
+				seenColumn[key] = true
+				mapped = append(mapped, name)
+			}
 		}
+		sort.Slice(mappingIDs, func(i, j int) bool { return mappingIDs[i] < mappingIDs[j] })
+		sort.Strings(mapped)
+		sort.Strings(overlap)
+		row.Mappings = mappingIDs
+		row.MappedColumns = mapped
+		row.MissingInCatalog, row.UnmappedInMapping = columnDelta(mapped, row.ObservedColumns)
+		row.AcceptedCandidateKeys = uniqueSortedIDs(acceptedKeys)
+		if !allAccepted {
+			row.State = CoverageUnexplained
+			row.NextStep = StepNone
+			row.Reasons = append(row.Reasons, "mapping-target-data-is-not-accepted")
+			return row
+		}
+		if len(overlap) > 0 {
+			// Validation refuses this before the plan is built. A plan made
+			// from an unvalidated World still names the overlap rather than
+			// choosing one claim, because choosing would be last-wins on a
+			// declaration.
+			row.State = CoverageUnexplained
+			row.NextStep = StepNone
+			row.Reasons = append(row.Reasons, "several-mappings-claim-the-same-column")
+			return row
+		}
+		if len(row.MissingInCatalog) > 0 {
+			row.State = CoverageMappedWithDrift
+			row.NextStep = StepReconcileMapping
+			row.Reasons = append(row.Reasons, "mapped-column-missing-from-catalog")
+			return row
+		}
+		if len(dataIDs) == 1 {
+			// Every claim describes the same accepted Data, so the row can name
+			// it. Different Data over one table is still a partition, but the
+			// row does not pretend the table has one meaning.
+			for id := range dataIDs {
+				row.SemanticData = id
+			}
+		}
+		row.State = CoverageModelled
+		row.Reasons = append(row.Reasons, "every-mapped-column-exists-in-the-catalog")
+		if len(row.AcceptedCandidateKeys) == 0 {
+			row.NextStep = StepAuthorCandidateKey
+			row.Reasons = append(row.Reasons, "accepted-data-declares-no-candidate-key")
+			if projected.CandidateKeys > 0 {
+				row.Reasons = append(row.Reasons, "physical-constraints-could-supply-a-candidate-key")
+			}
+			return row
+		}
+		row.NextStep = StepNone
+		row.Reasons = append(row.Reasons, "accepted-data-declares-a-candidate-key")
 		return row
 	}
+}
+
+// uniqueSortedIDs returns the IDs once each, sorted, so two runs over the same
+// declarations answer the same way.
+func uniqueSortedIDs(ids []core.CanonicalID) []core.CanonicalID {
+	if len(ids) == 0 {
+		return nil
+	}
+	sorted := append([]core.CanonicalID(nil), ids...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+	out := sorted[:0]
+	for _, id := range sorted {
+		if len(out) > 0 && out[len(out)-1] == id {
+			continue
+		}
+		out = append(out, id)
+	}
+	return append([]core.CanonicalID(nil), out...)
 }
 
 // columnDelta compares a Mapping's declared columns with the observed columns.
@@ -314,6 +432,42 @@ func columnDelta(mapped, observed []string) (missingInCatalog, unmappedInMapping
 	sort.Strings(missingInCatalog)
 	sort.Strings(unmappedInMapping)
 	return missingInCatalog, unmappedInMapping
+}
+
+// nullabilityDrift returns the column names where the Mapping's declared
+// nullability disagrees with what the catalog observes. A required column the
+// catalog lets NULL through narrows what the declaration covers; an optional
+// column the catalog enforces NOT NULL on is a requirement the declaration
+// does not state. The comparison uses the catalog's own nullable flag, so it
+// works for every provider without a policy lookup.
+func nullabilityDrift(claim mappingClaim, table physical.Table) []string {
+	var out []string
+	observed := map[string]bool{}
+	for _, column := range table.Columns {
+		observed[normalizeColumn(column.Name)] = column.Nullable
+	}
+	for _, name := range claim.Columns {
+		key := normalizeColumn(name)
+		mappedNullable, has := claim.Nullabilities[key]
+		if !has {
+			continue
+		}
+		observedNullable, isObserved := observed[key]
+		if !isObserved {
+			continue
+		}
+		declaredRequired := mappedNullable == persistence.Required
+		if declaredRequired != observedNullable {
+			continue
+		}
+		if declaredRequired {
+			out = append(out, name+": declared required but the catalog allows NULL")
+		} else {
+			out = append(out, name+": declared optional but the catalog enforces NOT NULL")
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func normalizeColumn(name string) string {

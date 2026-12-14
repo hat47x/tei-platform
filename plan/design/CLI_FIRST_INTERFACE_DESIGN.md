@@ -81,13 +81,28 @@ go run ./cmd/tei validate -workspace reference/workspace -json
 | C1 | `inspect`／`trace`／`diff` を整理 | Canonical、Source Index、三視点の既存Projection | LLMが対象を絞り、根拠へ戻れる |
 | C2 | 変更候補と`preview` | 既存Shared Acceptance／設計Workspace | 仮説、候補、受理済みの区別 |
 | C3 | 制約付き変更と安全な業務Action | Application Driver、Permission、Runtime Authority | stale revision拒否、権限拒否、外部作用の再実行防止 |
-| C4（生成） | `target` でWorkspaceの規則をGoのアプリへ下げ、`-build` で依存閉包を記録する | Target Generator、goemit、inputrecord、buildclosure、publish（[#7260](https://github.com/hat47x/tei-platform/pull/7260)、[#7241](https://github.com/hat47x/tei-platform/pull/7241)） | 入力記録が読んだものを名指す、差分が前回世代を説明する、人手編集を置換の同意なしに上書きしない |
-| C5（移行） | `plan-migration` の計画を `migration-apply` で実PostgreSQLへ適用する | `migration.Plan`／`ApplyPostgresWithFreshObservation`、postgres.Provider（[#7351](https://github.com/hat47x/tei-platform/pull/7351)） | -confirm と計画の database が一致する、適用直前の再観測が計画の文と一致しなければ一文も実行しない、DROPを含む計画は明示同意が要る |
-| C6（実行） | 生成アプリを `-serve` で開発サーバとして起動し、1レコードずつHTTPで問い合わせる | targetgenの呼出側、`net/http`（[#7351](https://github.com/hat47x/tei-platform/pull/7351)） | コマンドラインと同じ `evaluate` が答える、値なしはundecidedに留まる、公開interfaceへ出す想定でないことを結果が言う |
+| C4（生成） | `target` でWorkspaceの規則をGoのアプリへ下げ、選んだ Contract Query の SQL reader と規則の答えを出す画面を埋め込み、`-build` で依存閉包を記録する | Target Generator、goemit、inputrecord、buildclosure、publish（[#7260](https://github.com/hat47x/tei-platform/pull/7260)、[#7241](https://github.com/hat47x/tei-platform/pull/7241)） | 入力記録が読んだものを名指す、差分が前回世代を説明する、人手編集を置換の同意なしに上書きしない、生成物がTEIをimportしない。`-verify` は呼び手の記録と期待する答えを、その試行でビルドした実行ファイルに問い、一致しなければ公開しない（ケースファイルは**1ケース1レコード**なので、関係全体から答える規則（relation-unique／no-overlap／行集合比較）を期待に書いた場合はビルド前に `INVALID_ARGUMENT` で名指しして拒否し、問わなかった実行を一致として見せない）。`-plan` は書き込みもビルドもせず、計画部材・前回世代との差分・走らなかった段階を返す。`-place` は既存ホストのファイルを残したまま生成物の部材だけを置き、管理外のパスと衝突すれば書き込み前に拒否する。`closureStatus` が依存閉包の記録可否を返し、`-require-closure` は記録できないビルドを公開前に拒否する。`-verify-examples` は Workspace の例の表を期待として実行物に問い、問えない期待を `notChecked` に残す。`-conformance` は出荷 Go 生成器の決定性・整形・Workspaceの例・増分公開・隔離を一回で検査し、検査ごとの状態と理由を `conformance` として返す（不合格は `TARGET_CONFORMANCE_FAILED`、検査は一時ディレクトリだけを書く） |
+| C5（移行） | `plan-migration` の計画を `migration-apply` で実PostgreSQLへ適用する | `migration.Plan`／`ApplyPostgresWithFreshObservation`、postgres.Provider（[#7351](https://github.com/hat47x/tei-platform/pull/7351)） | -confirm と計画の database が一致する、適用直前の再観測が計画の文と一致しなければ一文も実行しない、DROPを含む計画は明示同意が要る、非空のDBへの版追加では親版の履歴と `based-on` を照合し、追加列を nullable として適用できる |
+| C6（実行） | 生成アプリを `-serve` で開発サーバとして起動し、埋め込んだ宣言SQLで実DBの行を読み、`/read` と画面で1行ずつ答える | targetgenの呼出側、`net/http`（[#7351](https://github.com/hat47x/tei-platform/pull/7351)） | コマンドラインと同じ `evaluate` が答える、値なしはundecidedに留まる、画面の列・行・答えが生成時の規則と一致する、公開interfaceへ出す想定でないことを結果が言う |
 | W0（設計） | Web APIと画面のAdapter契約 | Web構成キット、Authentication、Driver | CLI固有のargv／exitを持ち込まない |
 | D0（設計） | デスクトップIPC／ローカルWorkspace入口 | Wails/WebView候補、Go service | Host権限と業務権限を混同しない |
 
 C1以降の名称・階層は候補であり、現行コマンドを大量に改名することは初回の目的ではない。とくにモデル編集は、[統合モデラー課題 #1124](https://github.com/hat47x/tei-platform/issues/1124)と同じSource／Acceptanceを使い、新たな編集正本を作らない。
+
+### 4.1 業務アプリを一巡する六段と `tei` のコマンド（[#7154](https://github.com/hat47x/tei-platform/issues/7154) L1）
+
+上の表は内部基盤の縦切りであり、利用者が業務アプリを一巡するときの段とは一対一ではない。一巡の段、使う `tei` のコマンド、いま残っている欠けを次に並べる。「今の欠け」は未実装・未固定・未接続のどれかを指し、コマンドの存在を合格の証拠にしない。
+
+| 段 | 使う `tei` のコマンド | 今の欠け |
+| --- | --- | --- |
+| モデル（設計） | 作業領域の `*.tei`・`*.tei.md`・`.sql` を書く。CLIは読み返しに `validate`・`inspect` を使う | 設計を書くCLIコマンドは無い。Source編集はエディタと共有Acceptanceの責務であり、新しい編集正本を作らない（[#1124](https://github.com/hat47x/tei-platform/issues/1124)） |
+| 検査 | `validate -json`、`inspect`、`view -environment`、`source-index` | 関係全体の一意性・全件性は、宣言と実行Queryの対応を同じ読取で確認できた場合だけ完全とする。接続先のない環境では実DBを読めない |
+| DB移行 | `db-introspect` → `plan-migration -version -write-version` → `migration-apply` | 差分の計算が `desired-schema` と `plan-migration` で二重（§13）。生成したアプリ自身の `migrate` サブコマンドは出荷CLIの生成物に接続していない（[ADR-0049](../adr/0049-native-versioned-migration-and-deployment-scope.md)、L5）。初版に続く版を**非空のDB**へ適用する経路は受入で固定した（追加列は nullable、NULLは `undecided` として読む） |
+| 生成 | `target -reader -rule -build`（`-target c` は実験） | 下げられる規則の種類が限られる（`positive`・宣言Operatorの `non-negative`・`within`・1レコード形の `at-most` と `at-least`・`tei.presence.is-present`／`is-absent`・`required-if`）。`relation-unique`・`no-overlap`・行集合比較（`tei.number.every-at-most`／`every-at-least`／存在量化子 `some-above`／`some-below`。制限は同じ行の列か定数）は `-rule` で名指したときに下げる。readerを明示して `-rule` を省略した既定選択では、readerを先に解決して、そのreaderが覆うrelationの規則を選択に含め、覆えない規則だけ理由付きで `skippedRules` に残す。readerを明示しない既定選択では、relationを覆うreaderが決まらないため `skippedRules` に残す。`no-overlap` と行集合形の比較は下げない。`-rule` を省略した既定選択では、下げなかった規則と理由を `skippedRules` として返す（名指しした規則はエラーのまま）。`tei artifacts` の生成種類への統合（L2）は未実施。Queryの変更が生成readerを変えることと、宣言した `at-most`／`at-least` Operator の比較が値と答えの両方で画面に出ることは、受入で固定した |
+| 実行 | 生成バイナリの `-serve`（実行時に `tei` は介在しない） | 待受成功後の実アドレス通知は[#8620](https://github.com/hat47x/tei-platform/pull/8620)が未統合。`/evaluate` はHTTP本文の1レコードを受ける |
+| 確認 | 生成画面と `view` の答えを、Seedから手で決めた期待と照合する | 生成画面の coverage は、共有判定（`internal/driver`。宣言SQLとrelation storageの照合）と、同じread-only・反復可能読み取りトランザクションでの物理検査（plain table・継承なし・RLSなし・宣言列一致）の両方が通ったときだけ `complete` とする。`complete` のときだけ関係全体の答えに使える。**`relation-unique`・`no-overlap`・行集合比較は名指したときだけ生成し、生成アプリの `/relations` と画面の「relation as a whole」表で answer・理由・about を出す**（readerを明示した既定選択では選択に含まれ、`skippedRules` から消える。readerを明示しない既定選択では理由付きで残る）。`no-overlap` と行集合形はまだ下げていない。実Chromeの表示、Ownerの業務意味受理、本番配備は範囲外。自動の受入は [`cmd/tei/stock_ledger_cli_cycle_real_db_test.go`](../../cmd/tei/stock_ledger_cli_cycle_real_db_test.go) が実PostgreSQLで毎回走らせる（実Chromeではない） |
+
+生成とDB移行を分ける順序は固定しない。空のDBから始める試行では移行が先、既存DBの変更では生成が先になる。どちらの順でも、検査と確認は手書きの期待に照らす。
 
 ## 5. 前倒しで決められること／保留すること
 
@@ -205,7 +220,7 @@ Issue #1165に対し、既存 `index.Build` → `modelref/derivedbridge.FromInde
 | `trace` | あり（`tei.cli.trace/v0`） | JSONの`error.code`、終了コード1または2 | CLI用の応答型 |
 | `validate -workspace -json` | あり（`tei.cli.validate/v0`） | JSONの`error.code`、終了コード1または2 | CLI用の応答型 |
 | `commands` | あり（`tei.cli.discovery/v0`） | 引数があれば標準エラーの自由文、終了コード2 | CLI用の応答型 |
-| `version -json` | あり（`tei.cli.version/v0`、#2318で追加） | 未知の引数は標準エラーの自由文、終了コード2。標準出力は空（2026-11-07に実装を修正、#2993） | CLI用の応答型 |
+| `version -json` | あり（`tei.cli.version/v0`、#2318で追加。2026-10-31時点の記録であり、現在は`v1`の結果封筒。§10.4.1） | 未知の引数は標準エラーの自由文、終了コード2。標準出力は空（2026-11-07に実装を修正、#2993） | CLI用の応答型 |
 | `validate`（テキスト） | なし（tab区切り行または`ok`） | 標準エラーの自由文、終了コード1または2 | 該当なし |
 | `workspace-files` | なし | 標準エラーの自由文、終了コード2 | `workspace.ManagedFile`の配列を直接出力 |
 | `source-index` | なし | 標準エラーの自由文、終了コード2 | 主体指定なしは`sourceindex.Index`（`artifacts`・`references`）、主体指定ありは`operations.SubjectSources`を直接出力 |
@@ -244,9 +259,9 @@ Issue #1165に対し、既存 `index.Build` → `modelref/derivedbridge.FromInde
 
 ### 10.4.1 実行ファイルの識別（#2318）
 
-`tei version`（テキスト）と`tei version -json`（`tei.cli.version/v0`）は、Goツールチェーンが実行ファイルへ埋め込んだbuild情報を返す。項目は`goVersion`、`goos`、`goarch`、`vcsRevision`、`vcsModified`、build結果を変える設定の`buildSettings`、情報源の`source`である。`git`や作業ツリーは読まない。そのため、別のcheckoutに置かれた実行ファイルでも、そのファイル自身の識別を返す。
+`tei version`（テキスト）と`tei version -json`は、Goツールチェーンが実行ファイルへ埋め込んだbuild情報を返す。2026-12-08から`-json`の応答は`schemaVersion`（`tei.cli.version/v1`）・`ok`・`result`を持つ封筒で、項目（`goVersion`、`goos`、`goarch`、`vcsRevision`、`vcsModified`、`effect`、build結果を変える設定の`buildSettings`、`declaredRevision`、情報源の`source`）は`result`にある（#6961）。`result.schemaVersion`は識別の記録形式の版（`tei.cli.version/v0`）であり、応答の版v1とは別である（`adoption-plan`の外側と内側の関係と同じ）。テキスト形式は従来どおり識別の記録を表示する。`git`や作業ツリーは読まない。そのため、別のcheckoutに置かれた実行ファイルでも、そのファイル自身の識別を返す。
 
-build情報にコミットが無い場合（`-buildvcs=false`、checkout外でのbuild、`go run`など）は`source=unavailable`とし、`vcsRevision`を推測で埋めない。`vcsModified=true`は未コミットの変更を含むbuildであり、`vcsRevision`だけでは再現できない。外部の利用者が結果を版固定するときは、`schemaVersion`の照合に加え、この識別を結果と一緒に記録する。識別は再現の手掛かりであり、配布の承認・署名・特定コミットとの一致の証明ではない。
+build情報にコミットが無い場合（`-buildvcs=false`、checkout外でのbuild、`go run`など）は`source=unavailable`とし、`vcsRevision`を推測で埋めない。`vcsModified=true`は未コミットの変更を含むbuildであり、`vcsRevision`だけでは再現できない。外部の利用者が結果を版固定するときは、応答の`schemaVersion`（v1）の照合に加え、`result`の識別を結果と一緒に記録する。識別は再現の手掛かりであり、配布の承認・署名・特定コミットとの一致の証明ではない。
 
 ### 10.5 この節が確認していないこと
 
@@ -309,9 +324,18 @@ build情報にコミットが無い場合（`-buildvcs=false`、checkout外で�
 実ビルドと実HTTP（`-serve`）で別途通しており、`reference/workspace` の
 小数規則と整数規則がそれぞれの型で下がることを確認している。
 
-**この実測が示さないこと。** 実PostgreSQLの行を**生成アプリが直接読む**
-経路はまだ無い。`view` が読むのは既存の Application Driver 経路であり、
-生成アプリは HTTP の本文で1レコードずつ受け取る。両者を繋ぐのは別の変更で
-ある。また、実Chromeでの表示はこの実測に含まない。
+**この実測が示さないこと（2026-12-07時点）。** 実PostgreSQLの行を**生成アプリが直接読む**
+経路は当時まだ無かった。`view` が読むのは既存の Application Driver 経路であり、
+生成アプリは HTTP の本文で1レコードずつ受け取っていた。実Chromeでの表示も含まない。
+
+**C4・C6の実装後の現在地。** 生成アプリは、選んだ Contract Query の SQL readerを
+埋め込み、`-serve` の `/read` と画面の両方で同じ `openReader`・`readRows`・`evaluate`
+を通して実DBの行に答える。C6の表の「確認すること」はこの動作を対象にする。
+第二の業務アプリ（`examples/stock-ledger`）で、設計、`validate`、`db-introspect`＋
+`plan-migration`＋`migration-apply`、`view`、`target -build`、生成バイナリの `-serve`
+をCLIだけで順に通し、その後規則を一つ足して再生成する受入が
+`TestStockLedgerSixStageCycleThroughTheProductCLI`（[`cmd/tei/stock_ledger_cli_cycle_real_db_test.go`](../../cmd/tei/stock_ledger_cli_cycle_real_db_test.go)）
+にあり、実PostgreSQLで毎回走る。実Chromeでの表示、本番配備、Ownerの業務意味受理は
+この受入にも含まない。
 
 2026-12-05 の #7153 判断2 で、第一Web Target の起動時の受理照合（`SOURCE_ACCEPTANCE_READER_REQUIRED`）と `-host-acceptance-store`・`-diagnostic-unaccepted-source` は撤去した。実Chromeの経路はこの境界で止まらない。実DBへの書込みフラグ（判断2の4点目。環境変数名は #7160 判断3 待ち）と、Evidenceの既存欄で開発サーバーの実行と見分ける仕組みは未実装で、出荷CLIの受注確定は合成状態にだけ書く。この経路を実Chromeで確かめることは、まだしていない。

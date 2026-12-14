@@ -47,55 +47,39 @@ func TestTheGeneratedPathsAgreeAboutOptionalInputs(t *testing.T) {
 	}
 	text := string(caller)
 
-	// Both paths build a nullable map. Neither may be an empty literal while
-	// the other carries entries: that is the disagreement this test exists to
-	// catch, and the shipped Workspace's reader has no optional input, so both
-	// must be empty or both must carry the same entries.
-	// The two paths are emitted in one file: readMode first, then the routes.
-	// Each section runs to the next path so a map is attributed to exactly
-	// one of them.
-	routeIndex := strings.Index(text, "// /read answers one GET")
-	modeIndex := strings.Index(text, "func readMode(")
-	if routeIndex < 0 || modeIndex < 0 {
-		t.Fatalf("the generated caller does not carry both read paths:\n%s", text)
-	}
-	var routeSection, modeSection string
-	if modeIndex < routeIndex {
-		modeSection = text[modeIndex:routeIndex]
-		routeSection = text[routeIndex:]
-	} else {
-		routeSection = text[routeIndex:modeIndex]
-		modeSection = text[modeIndex:]
-	}
-
-	nullables := func(section string) []string {
+	// Every path that reads the database builds a nullable map from the same
+	// declaration, so all of them must carry the same entries. One path left
+	// empty while the others carry entries is a declaration honoured in some
+	// calls and not in others, which is the disagreement this test exists to
+	// catch. The shipped Workspace's reader has no optional input, so all the
+	// maps may be empty — but they must be empty together.
+	nullables := func() []string {
 		var out []string
 		index := 0
 		for {
-			at := strings.Index(section[index:], "nullable := map[string]bool{")
+			at := strings.Index(text[index:], "nullable := map[string]bool{")
 			if at < 0 {
 				return out
 			}
 			at += index
-			end := strings.Index(section[at:], "}")
+			end := strings.Index(text[at:], "}")
 			if end < 0 {
 				return out
 			}
-			body := section[at : at+end]
+			body := text[at : at+end]
 			out = append(out, strings.Join(strings.Fields(body), " "))
 			index = at + end
 		}
 	}
-	routeNullables := nullables(routeSection)
-	modeNullables := nullables(modeSection)
-	if len(routeNullables) != len(modeNullables) {
-		t.Fatalf("the read paths build %d and %d nullable maps:\n%s",
-			len(routeNullables), len(modeNullables), text)
+	built := nullables()
+	if len(built) < 2 {
+		t.Fatalf("the generated caller builds %d nullable map(s); a reader application carries at least the command line and the routes:\n%s",
+			len(built), text)
 	}
-	for i := range routeNullables {
-		if routeNullables[i] != modeNullables[i] {
-			t.Fatalf("the read paths disagree about optionality:\n  HTTP route: %s\n  command line: %s",
-				routeNullables[i], modeNullables[i])
+	for i := 1; i < len(built); i++ {
+		if built[i] != built[0] {
+			t.Fatalf("path 1 and path %d disagree about optionality:\n  first: %s\n  later: %s",
+				i+1, built[0], built[i])
 		}
 	}
 }

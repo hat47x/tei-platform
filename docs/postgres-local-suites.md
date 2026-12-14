@@ -30,6 +30,7 @@ for name in \
   tei_expected_state_e2e \
   tei_web_scoped_e2e \
   tei_org_axis_e2e \
+  tei_regulation_governance_e2e \
   tei_destination_order_e2e \
   tei_fixture
 do
@@ -38,6 +39,31 @@ done
 ```
 
 `createdb` が無い場合は `psql -d postgres -c 'CREATE DATABASE <name>'` でも作れます。**既に存在するDBを再利用しないでください。** 前回の試験の表やデータが残っていると、期待しない結果になります。
+
+### 1.1 照合順序（collation）をCIと同じにする
+
+CIのサービスコンテナは `postgres:16` を既定の照合順序（glibc の `en_US.utf8` 相当）で起動します。**実DBの試験には、Queryの `ORDER BY` が返す行順を期待値として固定しているものがあります。その行順はDBの照合順序が決めるので、手元のDBの既定がCIと違うと、製品が正しく動いていても試験がFAILします。**
+
+手元のPostgreSQLの既定がWindowsの `Japanese_Japan.932` などCIと違う場合は、使い捨てDBをCIに近い照合順序で作ってください。
+
+```bash
+# libc の en_US.UTF-8 が使える環境（Linux/WSL）
+createdb --template template0 --locale 'en_US.UTF-8' tei_destination_order_e2e
+
+# ICU を使う場合（Windowsの実PostgreSQLでも作れる）
+psql -d postgres -c "CREATE DATABASE tei_destination_order_e2e TEMPLATE template0 \
+  LOCALE_PROVIDER icu ICU_LOCALE 'en-US' LC_COLLATE 'C' LC_CTYPE 'C'"
+```
+
+作ったDBの照合順序は次のSQLで確認できます。
+
+```sql
+SELECT datcollate, datlocale FROM pg_database WHERE datname = current_database();
+```
+
+**2026-12-14の実測（Windows実PostgreSQL 17.12）**: 既定の `Japanese_Japan.932` で `TestIndependentWarehouseDataFormThroughProductView` が、ICUの `und-u-ka-shifted` で `TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI` が、それぞれ行順の不一致でFAILしました。どちらも製品の不具合ではなく、**期待値の行順が照合順序に依存していた**ためです。この2試験は期待値を照合順序に依存しない形（DB自身に並べさせた順と照合する形）へ直しました（[#2586](https://github.com/hat47x/tei-platform/issues/2586)）。
+
+**他の実DB試験を追加するときは**、`ORDER BY` の結果を行順で厳密に照合しないでください。行の集合と答えを独立した期待で照合し、順序を確かめたい場合はDB自身に並べさせた結果と照合するか、試験用DBの照合順序を固定してください。
 
 ## 2. 環境変数を設定する
 
@@ -50,6 +76,8 @@ export TEI_COMMAND_STORE_PG_CONFIRM_ISOLATED=tei_command_pg_e2e
 export TEI_STANDARD_CRUD_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_standard_crud_e2e?sslmode=disable"
 export TEI_STANDARD_CRUD_PG_CONFIRM_ISOLATED=tei_standard_crud_e2e
 export TEI_SAVEUNIT_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_saveunit_e2e?sslmode=disable"
+export TEI_THREE_ELEMENT_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_three_element_e2e?sslmode=disable"
+export TEI_THREE_ELEMENT_PG_CONFIRM_ISOLATED="tei_three_element_e2e"   # 使い捨てDBであることの明示（このDBにだけ書き込む）
 export TEI_SAVEUNIT_PG_CONFIRM_ISOLATED=tei_saveunit_e2e
 export TEI_EXPECTED_STATE_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_expected_state_e2e?sslmode=disable"
 export TEI_EXPECTED_STATE_PG_CONFIRM_ISOLATED=tei_expected_state_e2e
@@ -79,6 +107,8 @@ export TEI_TEST_POSTGRES_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/
 | 組織軸の as-of | `TEI_ORG_AXIS_PG_DSN` | `internal/operations/org_axis_*` |
 | 番号ストア | `TEI_TEST_POSTGRES_DSN` | `internal/numberingpostgres`（`TEI_NUMBERING_POSTGRES_DSN` があればそちらを優先） |
 | 到達点のCLI・Operator | `TEI_VIEW_PG_DSN` | `cmd/tei/*_pg_test.go`・`*_real_db_test.go` |
+| 規程ガバナンスの実DB受入 | `TEI_VIEW_PG_DSN`（DB名を `tei_regulation_governance_e2e` に切り替える） | `cmd/tei/regulation_governance_pg_test.go` |
+| 運用手順書の期待と実DB挙動の照合 | `TEI_VIEW_PG_DSN`（DB名を `tei_manual_expectation_e2e` に切り替える。**不一致はSKIPでなくFatal**） | `cmd/tei/operations_manual_real_db_test.go` |
 | Web Read | `TEI_WEB_READ_PG_DSN` | `tools/reference-first-web-target/read_scenario_*` |
 
 ## 4. 試験を実行する
@@ -151,7 +181,53 @@ export TEI_GUIDE_PLAYWRIGHT_ROOT=/tmp/tei-guide-playwright
 
 その上で、workflow の `tools/reference-first-web-target` に対する `go test -run` を実行してください。
 
+### 4.3.1 二回目の変更（既存規則の書換え）を手元で通す
+
+[Linux／WSLでの再実行手順](postgres-local-second-change.md)では使い捨ての `tei_destination_order_e2e` を用意し、初回の規則追加後と書換え後にアプリを生成する。親試験に加え、実Chromeで検査した `generated-before` と `generated-after` の合格を確認する。Windows版のGoでは手順全体がスキップされる。
+
 ### 4.5 生成した within を行Readerの結果で照合する（オプトイン）
+
+### 4.6 規程ガバナンスを実DBの行から読む（オプトイン）
+
+空の使い捨てDB `tei_regulation_governance_e2e` を作り、`TEI_VIEW_PG_DSN` と
+`TEI_VIEW_PG_CONFIRM_ISOLATED` をこのDBへ切り替えます。DDLは Workspace の
+`tei desired-schema` から生成し、Seedは `testdata/regulation-governance/seed.sql`
+を使います。
+
+```bash
+createdb tei_regulation_governance_e2e
+export TEI_VIEW_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_regulation_governance_e2e?sslmode=disable"
+export TEI_VIEW_PG_CONFIRM_ISOLATED=tei_regulation_governance_e2e
+go test -count=1 -v -run '^TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI$' ./cmd/tei
+```
+
+この試験は、header-detail の Contract Query のSQLが導いた6つの真偽値を用いて、
+行別規則と `governance.regulation_applies`・`governance.exception_coverage` の
+行・答えを独立Expectedと照合します。CIは
+`tei-regulation-governance-postgres-ci.yml` が同じDB名で実行し、SKIPを拒否します。
+
+同じDBで、例外の付与・失効を製品の `command.Invoker` と effect-commit 境界で
+実行する受入（fixtureスキーマを使う）も実行できます。
+
+```bash
+go test -count=1 -v -run '^TestRegulationGovernanceEffectAgainstRealPostgres$' ./tools/reference-regulation-governance
+```
+
+この試験は、認可拒否・業務拒否（期限の順序・職務分掌・範囲不一致・失効済み）・
+付与の成功（例外1行と承認1行）・同じOperationIDの再送・失効の連動・失効後の
+再付与を独立Expectedと照合します。CIは同じworkflowがSKIPを拒否して実行します。
+
+同じDBで、after-effectの監査・通知（`internal/concern`、PR #8001）を既存command境界の
+外側に適用する受入も実行できます。
+
+```bash
+go test -count=1 -v -run '^TestRegulationGovernanceConcernAuditAfterEffect$' ./tools/reference-regulation-governance
+```
+
+監査recordは操作の同一性と件数だけを持ち、例外recordの値を持ちません。通知は
+outboxの意図（`not-attempted`）までで、業務拒否ではobserverが`not-reached`・通知0件です。
+
+
 
 別途、空の使い捨てDB `tei_validation_read_e2e` を用意します。この試験は読取り専用トランザクションで、実際のContract Queryから得た値・SQL NULL・未取得とRead Attemptを、独立した生成Goの実行ファイルへ渡します。
 
@@ -163,6 +239,33 @@ go test -count=1 -v -run '^TestWithinCodegenMatchesAuthoredExpectations$/^genera
 ```
 
 上限列を返す `full` と、省く `narrow` の両方が `PASS` になったことを確認します。検収後、この試験用に作成したDBを `dropdb tei_validation_read_e2e` で削除できます。
+
+### 4.7 運用手順書の期待を実DBの行と照合する（オプトイン）
+
+空の使い捨てDB `tei_manual_expectation_e2e` を作り、`TEI_VIEW_PG_DSN` と
+`TEI_VIEW_PG_CONFIRM_ISOLATED` を**このDBへ切り替えます**。§2 の基本スイートの値
+（`tei_destination_order_e2e`）のままでは実行できません。
+
+```bash
+createdb tei_manual_expectation_e2e
+export TEI_VIEW_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_manual_expectation_e2e?sslmode=disable"
+export TEI_VIEW_PG_CONFIRM_ISOLATED=tei_manual_expectation_e2e
+go test -count=1 -v -run '^TestManualExpectationsOnRealPostgresRowsRecordWhatWasObserved$' ./cmd/tei
+```
+
+**この試験は DB名が一致しないとき SKIP ではなく `t.Fatal` で止まります**
+（`refusing to modify a database without explicit disposable database confirmation`）。
+§2 の変数を設定しただけで `go test ./cmd/tei` を広く走らせると、この試験が失敗として出ます。
+DB名を切り替えるか、`-run` で対象を絞ってください。CIは
+`tei-operations-manual-postgres-ci.yml` が同じDB名を作り、SKIPを拒否します。
+
+この試験は一覧（browse）の読取り経路だけを実DBで観測し、**観測できなかった step を
+`not observed in this read-only browse path` と `this is not a pass` で記録します**。
+実測（2026-12-14、PostgreSQL 17.12）では、`list-orders`・`browse-orders`・`check-quantity` が
+実DBの行で観測され、`receive`・`cancel`・`submit-order`・`print-slip` など7 step が未観測として
+記録されました。`read-order` は明細3行が `complete` でも親レコードの項目を観測していないため、
+`complete line coverage is not complete observation of the manual step` と差を残します。
+**合格は手順書全体の業務期待が成立したことを意味しません。**
 
 ## 5. SKIPとFAILを確認する
 
@@ -193,7 +296,7 @@ fi
 ```bash
 for name in \
   tei_command_e2e tei_standard_crud_e2e tei_expected_state_e2e \
-  tei_web_scoped_e2e tei_org_axis_e2e tei_destination_order_e2e tei_fixture
+  tei_web_scoped_e2e tei_org_axis_e2e tei_regulation_governance_e2e tei_destination_order_e2e tei_fixture
 do
   dropdb "$name"
 done
@@ -210,3 +313,14 @@ unset TEI_COMMAND_PG_DSN TEI_STANDARD_CRUD_PG_DSN TEI_STANDARD_CRUD_PG_CONFIRM_I
 - **WindowsのWSL（Ubuntu 22.04）で全節を試した（2026-12-01）。** 使ったPostgreSQLはCIと同じ **16.14**（ローカルの `postgres:16-alpine` コンテナ）で、7つのデータベース名は本文のとおりに作成した。実行した範囲と結果: 「コマンドのライフサイクル」ok（2.9秒）、「標準CRUD」`TestStandardCRUDUpdateAgainstIsolatedPostgres` PASS、「番号ストア」6件 PASS、「期待状態の更新」`TestPG*` PASS、「Webのスコープ」`TestScopedPostgres*` PASS、「組織軸の as-of」`TestOrgAxisAsOf*` 5件 PASS、「到達点」`TestACrossSourceAssignmentIsReadByTheEvaluator` PASS（11.8秒）・`TestADayRuleDecidesRealPostgresRows` PASS（4.3秒）。**SKIPは0件**。**Chromeを使う節（4.4）は、WSLから Windows の Chrome を `/mnt/c` 経由で試した（2026-12-01）。** `TestShippedWebPageShowsRealPostgresRowAnswers` は **PASS**（Chrome DOM の subtest も PASS。この試験は node を使わない）。`TestFirstChangeGuideRunsEndToEnd` は **FAIL** した: Adapter は PATH の `node` を使い、WSL の node は 12 で `playwright-core` の要件（18以上）を満たさない。Windows の node 24 を interop で差しても、Windows 側が `TEI_GUIDE_PLAYWRIGHT_ROOT` を Windows のパスとして解決する一方 Adapter には `/mnt/c` のパスを渡すため import に失敗した。**WSL では node 18以上を用意する必要がある**。
 - Chromeの実行ファイル名は環境によって異なります（`google-chrome`／`chromium`／Edge）。`TEI_VIEW_BROWSER_BINARY` で指定してください。
 - ここに書いた試験名はworkflowの内容を参照していますが、**試験の追加・改名時はworkflow側も更新してください**。正本はあくまでCIのworkflowです。
+
+## 空のDBで受注の初版を確かめる
+
+`TestTheMigrationRoleFromObservationToAppliedDeclaration` は、接続先に一時的な空のDBを別途作り、終了時に削除します。接続ユーザーにはDBの作成権限が必要です。参照ワークスペースは一時ディレクトリにコピーし、開発環境の接続変数を試験用に分けます。
+
+1. `db-introspect -snapshot-out` の観測結果を、そのまま `plan-migration -actual` に渡します。
+2. `-write-version` で作った版を `-plan-source` の出力と照合します。同じ版を再度書く場合は、既存の宣言が別名のディレクトリにあっても拒否します。
+3. `migration-apply -instance sales_core.dev -version 20261208_001 -apply` でその版だけを適用します。履歴に成功が1件あり、版の指紋が一致することを確認します。
+4. [受注と明細の試験データ](../testdata/destination-order-change/README.md)を投入し、受注1001、1002、1003の明細件数が順に3件、2件、0件であることを実DBから読み取ります。
+
+この試験は、既存の `20260826_001` を変更せず、空のDBに選択した版を適用できることを確認します。全版を順に適用する配布方式や、既存DBから新しい初版への切り替えは検証していません。

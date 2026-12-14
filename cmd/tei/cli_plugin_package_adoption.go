@@ -32,7 +32,7 @@ type pluginPackageAdoptionReport struct {
 // It is a read-only observation. It does not install, enable or run anything,
 // and it deliberately does not re-derive the Workspace validator's provider
 // binding rules; those stay with `tei validate`.
-func pluginPackageAdoptionJSON(out io.Writer, packagePath, workspacePath, worldPath, environmentID, expectedPlanFingerprint string, extraArgs int) (int, error) {
+func pluginPackageAdoptionJSON(out io.Writer, packagePath, workspacePath, worldPath, environmentID, expectedPlanFingerprint string, signaturePath string, trustedKeys []string, trustedDirectoryPath, revocationListPath string, extraArgs int) (int, error) {
 	if packagePath == "" {
 		return resultInvalidArgument(out, "plugin-package-adoption", "plugin-package-adoption requires -package")
 	}
@@ -67,6 +67,17 @@ func pluginPackageAdoptionJSON(out io.Writer, packagePath, workspacePath, worldP
 		Bytes:                   raw,
 		ExpectedPlanFingerprint: expectedPlanFingerprint,
 	})
+	// The adoption decision is asked about these bytes, so the trust material
+	// that answers the same question about them belongs here too. It reaches
+	// only the verification half of the report: the adoption answer and its
+	// ceiling stay exactly as they were, because "who signed it" and "does this
+	// environment resolve with it" are different questions.
+	material, code, materialErr := loadPluginTrustMaterial("plugin-package-adoption", out, raw,
+		signaturePath, trustedKeys, trustedDirectoryPath, revocationListPath)
+	if code != 0 {
+		return code, materialErr
+	}
+	material.applyTo(&verification)
 	catalog := plugin.Catalog{Plugins: w.Plugins, Bundles: w.Bundles}
 	adoption := plugin.CheckPackageAdoption(verification, catalog, environment)
 	report := pluginPackageAdoptionReport{

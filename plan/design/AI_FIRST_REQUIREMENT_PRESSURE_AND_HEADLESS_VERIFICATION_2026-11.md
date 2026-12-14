@@ -91,7 +91,7 @@ E1とE2は最小の共通面が成立した時点から重ねて実施できる�
 
 最初の製品品質目標は、**同じ品質条件を満たす課題について、AIがTEIの実装方法を調べ、接続し、検証する負担を通常コーディング以下に近づけること**。実測値が得られるまでは達成と称さない。Token量のみの削減が品質・再現性を犠牲にする場合は改善とは判定しない。
 
-## 5.1 DeepSeek HarnessでのAI-first入口とPlugin合成の追加圧力（2026-11-01、提案）
+### 5.1 DeepSeek HarnessでのAI-first入口とPlugin合成の追加圧力（2026-11-01、提案）
 
 [DSH公式Sourceを固定した横断調査](../research/DEEPSEEK_HARNESS_TEI_CROSS_PRODUCT_ADOPTION_2026-11-01.md)を、AI向けCUI/Plugin/Source-Evidence/Hostの複合要件として追加する。既存[AI-native Plugin Composition](AI_NATIVE_PLUGIN_COMPOSITION_DESIGN_2026-10.md) §8・§13と[ADR-0032](../adr/0032-composition-kernel-replacement.md)で採用済みの**Cordis型Kernelの方向性は継承**し、今後の実証はDSHを「外側のHarness」、TEIを「意味と契約を持つ能力提供者」として比較する。
 
@@ -110,7 +110,7 @@ E1とE2は最小の共通面が成立した時点から重ねて実施できる�
 
 既存Harnessで足りる場合はTEI専用Agent Loopを増やさず、DSH実験で**機能上の増分と負担**を測る。上記は研究・実証計画候補で、DSH/TEI E2Eの実測、標準MCP必須化、正式契約採用を意味しない。
 
-## 5.2 DSHのGoal・Scheduleと安価な大量推論を前提とする並列開発（2026-11-01、Proposed）
+### 5.2 DSHのGoal・Scheduleと安価な大量推論を前提とする並列開発（2026-11-01、Proposed）
 
 [DSH Goal/Schedule/通信境界の一次資料調査](../research/DSH_SCALE_GOAL_SCHEDULE_EGRESS_RESEARCH_2026-11-01.md)を、P1〜P10の外部要件適合とAI-first CUIの実証計画へ追加した。具体的なread-only実験を[#2509](https://github.com/hat47x/tei-platform/issues/2509)、複数Workstream/Goal/Schedule比較を[TAI #234](https://github.com/hat47x/tai-pleroma/issues/234)が担当する。要件ポートフォリオ自体の拡大と横断割当ては既存[#2493](https://github.com/hat47x/tei-platform/issues/2493)へ保つ。
 
@@ -122,7 +122,7 @@ E1とE2は最小の共通面が成立した時点から重ねて実施できる�
 
 **状態**：公式Sourceと設計比較まで。実DSH起動、OS通信/権限検証、DGA-01〜06、実AI並列開発の性能/費用比較、Owner正式受理はすべてNOT RUN。
 
-## 5.3 Experimental Agent Teamsと用途相対Contextによる追加Pressure（2026-11-02、候補）
+### 5.3 Experimental Agent Teamsと用途相対Contextによる追加Pressure（2026-11-02、候補）
 
 [DSH Agent Teams＋専門家連携・Construction Contextの横断調査](../research/DSH_AGENT_TEAMS_CONTEXT_EXPERT_HANDOFF_2026-11-02.md)から、P1〜P10を補完する**候補P11〜P14**を追加する。実行試験や採用済みCore enumではない。
 
@@ -136,7 +136,7 @@ E1とE2は最小の共通面が成立した時点から重ねて実施できる�
 **実証の差分**：[TEI #2509](https://github.com/hat47x/tei-platform/issues/2509)を`CLI単体 / DSH標準Headless / DSH sdk-minimal`の対照入口として維持。Agent Teamsは**任意の別レーン**とし、実験的Pluginが有効でない条件と有効条件を実Profileごとに確認する。合成・非機密Fixtureを用いて`T-01〜T-12`を既存Ownerへ配分し、並列度と独立検証成果の相関を測る。既存契約・受理境界を変えるための結論にはOwnerの判断を要する。
 
 
-## 5.4 AI Proposal入力・受理・実行の接続境界（2026-11-06、設計／新E2E NOT RUN）
+### 5.4 AI Proposal入力・受理・実行の接続境界（2026-11-06、設計／新E2E NOT RUN）
 
 ### 採用済み契約と今回の追加範囲
 
@@ -201,7 +201,7 @@ E1とE2は最小の共通面が成立した時点から重ねて実施できる�
 
 **受入停止条件**：Source/引用/実消費Inputの連鎖が不明、必要根拠未取得、Actor authority未確認、Denied/unknown Effect、外部送信のPolicy/OS実測不足は各必要範囲で`not established`／`denied`とし、未観測のProviderや本番可用性を合格としない。#267はCanonical Source書込み・Owner受理、#988は構文/意味候補、#2619は意味Role/境界、#2622はOperation/Provider、#958はepistemic履歴、#2516は開示、#1180/#2514はScenario/独立検証基準、#1174は実Effectを所有する。**本節は計画更新のみ、AIB-01〜12の実行・実AI/CLI/OS/外部Host/Owner統合受理はNOT RUN／NOT ACCEPTED**。
 
-## 5.5 `*.tei.md`統一に伴うAI入力・Authoring・受理境界の再資格化（2026-11-06）
+### 5.5 `*.tei.md`統一に伴うAI入力・Authoring・受理境界の再資格化（2026-11-06）
 
 ### 決定の更新と対象範囲
 
@@ -233,7 +233,7 @@ E1とE2は最小の共通面が成立した時点から重ねて実施できる�
 
 **証拠水準**：拡張子統一はOwnerの新方針。Migration可否、既存Parserの受容、OKF・SHO連携、AI/OS/Consumer実送信、Tenant別認可、Owner受理、実Provider/Host E2E、AMF-01〜07は**NOT RUN／NOT ACCEPTED**。[#988](https://github.com/hat47x/tei-platform/issues/988)のBS-01〜15、[#2621](https://github.com/hat47x/tei-platform/issues/2621)のFM-01〜08、前節AIB-01〜12は既存Ownerの別Caseとして維持し、今回の命名決定をその過去の試験PASSへ遡及適用しない。
 
-## 5.6 AI-first受入を「一つのSource、一つのAttempt、独立Expected」に縮約する（2026-11-07）
+### 5.6 AI-first受入を「一つのSource、一つのAttempt、独立Expected」に縮約する（2026-11-07）
 
 ### 先行成果の接続と、証拠の上限
 
@@ -273,7 +273,7 @@ E1とE2は最小の共通面が成立した時点から重ねて実施できる�
 - **優先順位**：今はAI生成トークン数やUI画面数を増やすより、この一件で`Source selected ≠ Source consumed ≠ Candidate valid ≠ Meaning accepted ≠ Host currently authorized ≠ Effect confirmed`を証拠付きで示す。P0の停止位置を測り、現在の#3030・#267・#1180・#2514・#1163のOwnerに戻す。
 - **未受理**：この節はDocsの接続計画のみ。`*.tei.md` Reader/Parser/Editorの実装、同一Fixtureの実CLI・AI/Harness・OS/External LLM・Studio/SHO・PG/Host、M/Gの実結合、生成精度や性能、Owner受理を実証・採用したと主張しない。第二のReader/Registry/Proof Engine/Runner/Host/独立検証基準Engine、固定Gateの改変はしない。
 
-## 5.7 既存形式の実Provider検証と新Authoring移行を分離し、完全性証拠で合流する（2026-11-07）
+### 5.7 既存形式の実Provider検証と新Authoring移行を分離し、完全性証拠で合流する（2026-11-07）
 
 ### 5.7.1 前節P0の依存関係を修正する：二レーンと一つの合流条件
 
@@ -317,7 +317,7 @@ E1とE2は最小の共通面が成立した時点から重ねて実施できる�
 - **Source/AI独立検証基準**：#2901 Green→#3017故意Redは一件のProduct Evaluator誤実装をAI追加Scenario自身が検出した限定結果であり、`*.tei.md`/実Provider/全Target Coverageを認定しない。#2514が以後の検出力とExpected独立性を所有。
 - **新P0-L実Provider→P0-M実Markdown Reader→P0-J旧新合流→実Candidate/Shared Acceptance→Host**の同一版統合試験、実OS/外部LLM送出、実Tenant/Policy、Owner業務意味受理は**NOT RUN／NOT ACCEPTED**。Go単一バイナリ標準、外部Hostの権限主体、第二Meaning SSOT/新Host/Registry/Proof Engineなし。
 
-## 5.8 実装済みProposalの限定契約と、Shared Acceptance／実行Effectへの橋渡し（2026-11-07）
+### 5.8 実装済みProposalの限定契約と、Shared Acceptance／実行Effectへの橋渡し（2026-11-07）
 
 ### 5.8.1 三種類の「受理」を同一視しない
 
@@ -347,7 +347,7 @@ E1とE2は最小の共通面が成立した時点から重ねて実施できる�
 
 **証拠水準／次の実行**：#3041のGo試験・#3042のWindows Goテスト・#3060のReference記録はそれぞれ別HEAD/別Claimの既存限定証拠。本節は**採用済みAPIの意味と受入上限を照合する文書追補**のみ。新`*.tei.md`実Reader、実Candidateからの正式Source書込み、同一Source/Owner/Host/Provider/Consumer E2E、実外部LLM、OS隔離・Producer同一性はNOT RUN。第二Accepted Source正本・Authorization Registry・AI Host・万能Completion Engineを新設しない。
 
-## 5.9 生成AIの三つの経路とOKF Attested Computationの限定接続（2026-11-07）
+### 5.9 生成AIの三つの経路とOKF Attested Computationの限定接続（2026-11-07）
 
 ### 既存Product SkillのS1実証を新しい境界へ反映
 
@@ -381,7 +381,7 @@ OKF v0.2 [一次仕様 §10](https://github.com/GoogleCloudPlatform/open-knowled
 
 **今回の証拠上限**：既存S1実Product CLI/Indexed Source成功は固定公開Source・HEADに限る。本節は追加の設計・計画統合のみで、実H2/H3外部AI Harness、OKF Executor/Attester、Job/Receipt独立再Read、実Source移行・Owner Meaning Acceptance、現在実Host/ProviderのE2Eは**NOT RUN／NOT ACCEPTED**。
 
-## 5.10 実Harness接続の限定達成と「比較適格H2」への再設定（2026-11-07）
+### 5.10 実Harness接続の限定達成と「比較適格H2」への再設定（2026-11-07）
 
 ### 5.10.1 前節§5.9の未実施表記を限定更新
 
@@ -415,7 +415,7 @@ OKF v0.2 [一次仕様 §10](https://github.com/GoogleCloudPlatform/open-knowled
 
 **設計の停止線**：新たに認めるのは「DSH→実TEI Binary transportの探索成功」と「Completionの未知空集合処理の限定修正」であり、**比較適格H2/H3 0/4、独立回答採点、実OS拒否・Egress不在、Product Skill Load、OKF Attester、Provider read/write、Owner Meaning受理は未達**。AIの`read-only`能力、Host Grant、Provider Effect/Receipt、Audienceへの出力許可は別の実観測が必要。今回の§5.10も計画文書のみを更新し、実コード・本番設定・新Trial実行はしない。
 
-## 5.11 実CLI・Studio・認可・Persistenceの最新接続を証拠の段階で検収する（2026-11-07）
+### 5.11 実CLI・Studio・認可・Persistenceの最新接続を証拠の段階で検収する（2026-11-07）
 
 ### 5.11.1 限定実装の進展を別Claimで更新する
 

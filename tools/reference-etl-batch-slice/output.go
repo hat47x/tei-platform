@@ -44,6 +44,23 @@ type RunRecord struct {
 	InputRevision   string `json:"inputRevision"`
 	MeaningRevision string `json:"meaningRevision"`
 	RatesVersion    string `json:"ratesVersion"`
+	// Unresolved lists the steps whose earlier attempt ended without saying
+	// whether their effect was applied (runlog.Record.Unresolved). It rides in
+	// the published record so the journal — and with it the next attempt's
+	// resume decision — sees the same durable state the runlog rule acts on
+	// (#4411 W7).
+	Unresolved []string `json:"unresolved,omitempty"`
+	// InputClosed is the read's own closure assertion, separate from the
+	// verdict: did the read reach the end of its input bytes? A malformed last
+	// row leaves the bytes fully consumed (closed=true) while the verdict is
+	// partial — the two answers are different assertions and folding one into
+	// the other is what design §18.5 P0 forbids. Population completeness
+	// relative to a claim is a further, undecided question and stays in
+	// Unchecked.
+	InputClosed bool `json:"inputClosed"`
+	// InputClosureReason names why the input was not closed. Empty when
+	// InputClosed is true.
+	InputClosureReason string `json:"inputClosureReason,omitempty"`
 	// RateSourceRevision is the digest of the rate file's bytes, and RatePeriod
 	// is the business period the run applied. Both are recorded so "which rate
 	// converted this amount" is answerable from the run, not inferred from a
@@ -74,6 +91,21 @@ type RunRecord struct {
 	// never stands in for the other.
 	RateQuality *QualityResult `json:"rateQuality,omitempty"`
 
+	// DeclaredPlanID and DeclaredPlanRevision bind the attempt to the Batch
+	// declaration the Workspace carries, when it carries one. Empty means the
+	// Workspace declared no Batch: the run used its fixed contract and says so
+	// in Unchecked rather than inventing a declaration.
+	DeclaredPlanID       string `json:"declaredPlanId,omitempty"`
+	DeclaredPlanRevision string `json:"declaredPlanRevision,omitempty"`
+	// ResumeEffectState and ResumeLookupRequired carry the resume decision's
+	// own claim into the record (#4411 W7's receipt lookup). They are set only
+	// when a journal was consulted: a fresh run has no resume decision to
+	// report, and an empty state says exactly that rather than "no effect".
+	// ResumeEffectState is the decision's EffectNoEffect / EffectReported /
+	// EffectNotObservable; ResumeLookupRequired is true when the decision still
+	// asks for a lookup before continuing.
+	ResumeEffectState    string `json:"resumeEffectState,omitempty"`
+	ResumeLookupRequired bool   `json:"resumeLookupRequired,omitempty"`
 	// Identity is the build identity of the process that ran the slice. It
 	// describes the executable, not the checkout.
 	Identity artifact.CLIBuildIdentity `json:"identity"`

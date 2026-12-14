@@ -12,7 +12,7 @@ import (
 func runThreeElementCRUDSnapshot(args []string, out io.Writer) (int, error) {
 	path, err := parseThreeElementModelPath(args)
 	if err != nil {
-		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+		return failThreeElement(resultCodeInvalidArgument, err.Error(), 2, out)
 	}
 	if path == "" {
 		printHelp(out, flag.NewFlagSet("three-element crud-snapshot", flag.ContinueOnError), "three-element crud-snapshot")
@@ -20,7 +20,7 @@ func runThreeElementCRUDSnapshot(args []string, out io.Writer) (int, error) {
 	}
 	model, err := loadThreeElementModel(path)
 	if err != nil {
-		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeModelLoadFailed, err.Error(), 2, out)
 	}
 	projection := threeelement.GenerateCRUDSnapshotProjection(model)
 	report := threeelement.ValidateModel(model)

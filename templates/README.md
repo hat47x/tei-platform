@@ -26,7 +26,7 @@ tei init -template with-database -out "$env:TEMP/my-workspace"
 tei validate -workspace "$env:TEMP/my-workspace"
 ```
 
-リポジトリの `templates/<名前>/` を直接複製しても同じものが得られます。**両者は同じバイト列であることを `cmd/tei` の試験が両方向で検査します**（`tei init` が古いひな形を書く、または`templates/` にだけ新しいファイルがある、というずれを防ぐため）。
+リポジトリの `templates/<名前>/` を直接複製しても同じものが得られます。この三つのディレクトリは [`embed.go`](embed.go) がGoの実行ファイルへ埋め込み、`tei init` はその埋め込みを書きます。**書き出したファイルが `templates/<名前>/` と同じバイト列であることを `cmd/tei` の試験が両方向で検査します**（`tei init` が古いひな形を書く、または`templates/` にだけ新しいファイルがある、というずれを防ぐため）。README.md はテンプレートの説明であり、作業領域へは書きません。
 
 テンプレートを複製したら、`change-me` を自分の名前へ置き換えます。
 

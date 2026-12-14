@@ -38,6 +38,20 @@ type Request struct {
 	// start, resume, or refuse; a refusal is returned as an error naming the
 	// failed conditions instead of a run that repeats work it should not.
 	Resume bool
+	// EffectLookup answers the journal's unresolved steps when a resumed run
+	// consults it (#4411 W7's receipt lookup, receipt.go). The slice itself
+	// observes nothing external: this is the caller supplying what it saw — a
+	// published artifact, a DB row — so a resume over a checkpoint whose
+	// earlier attempt left steps unresolved can be decided instead of stopped.
+	//
+	// It is only consulted when the checkpoint's record carries unresolved
+	// steps. A nil lookup keeps the existing refusal ("look each one up before
+	// reprocessing"); an observation of "unknown" is never rounded to applied
+	// or not-applied (N-07). Classes whose receipt is external (#1174) are
+	// never resolved by a local lookup, whatever this supplies — the Run path
+	// fixes its class to pure-conversion, so that boundary is receipt.go's to
+	// hold, not this field's to override.
+	EffectLookup EffectLookup
 }
 
 // Response is what one run produced. It is returned even when the run is partial
@@ -118,6 +132,26 @@ func (s namespacesSource) Namespaces() []semantic.Namespace { return s.namespace
 // manifest are still written for a partial run when OutDir is set, because the
 // record is how the partial result is read.
 func Run(world ir.World, workspaceManifestDigest string, request Request, identity artifact.CLIBuildIdentity) (Response, error) {
+	// The Batch declaration is checked before any data is read: a declaration
+	// that does not describe the implemented steps is refused as the run's
+	// first diagnostic, ahead of the conversion table, the quality gate and
+	// everything else. A Workspace that declares no plan keeps its fixed
+	// contract (see bindDeclaredPlan).
+	declaredPlan, err := FindDeclaredBatchPlan(world, DeclaredBatchPlanID)
+	if err != nil {
+		return Response{}, err
+	}
+	if declaredPlan != nil {
+		if err := CheckDeclaredBatchPlan(*declaredPlan); err != nil {
+			return Response{}, err
+		}
+		// The resume strategy is the caller's intent against the declaration,
+		// not a property of the implementation: a "none" declaration forbids
+		// the -resume entry but not a fresh run.
+		if err := CheckResumePermitted(*declaredPlan, request.Resume); err != nil {
+			return Response{}, err
+		}
+	}
 	spec := DefaultContractSpec()
 	data, err := DataOf(world, spec.DataID)
 	if err != nil {
@@ -138,13 +172,21 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 	}
 	contract := DefaultContract(rates)
 	ratesVersion := ratesVersionOf(rates.SourceRevision, rates)
-	meaningRevision, err := MeaningRevision(*data, *rateData)
+	meaningDeclarations := []any{*data, *rateData}
+	if declaredPlan != nil {
+		meaningDeclarations = append(meaningDeclarations, *declaredPlan)
+	}
+	meaningRevision, err := MeaningRevision(meaningDeclarations...)
 	if err != nil {
 		return Response{}, err
 	}
 	inputDigest := sourceindex.Fingerprint(request.Input)
 	revision := InputRevision(inputDigest, meaningRevision, ratesVersion, RulesVersion)
-	decision, err := startOrResumeDecision(request, meaningRevision, inputDigest, revision)
+	// The resume decision's claim (effect state, lookup requirement,
+	// not-compared conditions) rides on the attempt, so the published run says
+	// both "which attempt" and "how safe is a resume" — not only a refusal
+	// message when the decision happens to refuse.
+	decision, resumeNote, err := startOrResumeDecision(request, meaningRevision, inputDigest, revision)
 	if err != nil {
 		return Response{}, err
 	}
@@ -201,9 +243,13 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 			reading.Counts, identity, reading.Unchecked)
 		// No row was evaluated, so the gate's answer is the empty one, with
 		// the same unchecked list: an unavailable read is not a passing gate.
+		record = bindDeclaredPlan(record, declaredPlan)
+		record = bindResumeNote(record, resumeNote)
 		record.Quality = quality
 		record.RelationQuality = relationQuality
 		record.RateQuality = rates.Quality
+		record.InputClosed = reading.InputClosed
+		record.InputClosureReason = reading.InputClosureReason
 		response.Record = record
 		return response, nil
 	}
@@ -216,9 +262,13 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 			record := NewRunRecord(PlanID, inputDigest, revision, meaningRevision, contract.DataID,
 				reading.SourceRevision, rates, ratesVersion, decision, VPartial, unsupported.Error(), counts, identity,
 				append(append([]string(nil), reading.Unchecked...), "unsupported:"+unsupported.What))
+			record = bindDeclaredPlan(record, declaredPlan)
+			record = bindResumeNote(record, resumeNote)
 			record.Quality = quality
 			record.RelationQuality = relationQuality
 			record.RateQuality = rates.Quality
+			record.InputClosed = reading.InputClosed
+			record.InputClosureReason = reading.InputClosureReason
 			response.Record = record
 			return response, nil
 		}
@@ -263,9 +313,13 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 
 	record := NewRunRecord(PlanID, inputDigest, revision, meaningRevision, contract.DataID,
 		reading.SourceRevision, rates, ratesVersion, decision, verdict, reason, transformed.Counts, identity, unchecked)
+	record = bindDeclaredPlan(record, declaredPlan)
+	record = bindResumeNote(record, resumeNote)
 	record.Quality = quality
 	record.RelationQuality = relationQuality
 	record.RateQuality = rates.Quality
+	record.InputClosed = reading.InputClosed
+	record.InputClosureReason = reading.InputClosureReason
 	summary := renderSummary(transformed.Groups, contract.Output)
 	response.Record = record
 	response.Summary = summary
@@ -301,6 +355,59 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 	response.Record = published
 	response.Manifest = manifest
 	return response, nil
+}
+
+// bindDeclaredPlan records the Batch declaration the attempt was bound to, or
+// names its absence. It is applied to every record the run builds — including
+// the early returns — so a partial run says the same thing about its
+// declaration that a complete one does.
+func bindDeclaredPlan(record RunRecord, plan *DeclaredBatchPlan) RunRecord {
+	if plan == nil {
+		record.Unchecked = append(record.Unchecked, "batch-declaration:absent")
+		return record
+	}
+	record.DeclaredPlanID = plan.ID
+	record.DeclaredPlanRevision = plan.Revision
+	if plan.Resume != "checkpoint" {
+		// A fresh run is allowed under a "none" declaration; the record names
+		// that resuming this run would not be permitted, so a reader does not
+		// mistake the run for one that may be continued.
+		record.Unchecked = append(record.Unchecked, "batch-declaration:resume-not-declared")
+	}
+	return record
+}
+
+// bindResumeNote records the resume decision's claim on the attempt: which
+// class the decision was taken for and how certain it is about the earlier
+// attempt's effect. It is applied to every record the run builds — including
+// the early returns — so a partial run says the same thing about its resume
+// decision that a complete one does.
+func bindResumeNote(record RunRecord, note resumeNoteValue) RunRecord {
+	if note.EffectState == "" {
+		return record
+	}
+	record.ResumeEffectState = note.EffectState
+	record.ResumeLookupRequired = note.LookupRequired
+	for _, entry := range note.Unchecked {
+		record.Unchecked = append(record.Unchecked, entry)
+	}
+	return record
+}
+
+// resumeNoteValue is the resume decision's claim in the form the run record
+// carries: how certain the decision is about the earlier attempt's effect, and
+// whether a lookup is still required.
+type resumeNoteValue struct {
+	// EffectState is the decision's own effect claim: EffectNoEffect when the
+	// class performs no external effect, EffectReported when the caller
+	// supplied an observation, EffectNotObservable when neither is true.
+	EffectState string
+	// LookupRequired is true when the decision still asks for a lookup before
+	// this run may continue.
+	LookupRequired bool
+	// Unchecked names what the decision did not compare, so a resumed run is
+	// not read as "every condition matched".
+	Unchecked []string
 }
 
 // RunFromWorkspace is the direct-Go entry used by the reference command: it loads

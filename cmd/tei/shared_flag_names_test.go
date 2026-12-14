@@ -304,10 +304,16 @@ func ownFlagSetHelpCommands() map[string]bool {
 	return map[string]bool{
 		"commands":                               true, // usage line only; no arguments by contract
 		"business-procedure":                     true, // businessProcedureFlagSet
+		"collection-save":                        true, // collectionSaveFlagSet
 		"db-introspect":                          true, // dedicated branch
 		"decide":                                 true, // catalogued; dedicated branch
 		"decisions":                              true, // catalogued; dedicated branch
 		"deployment-status":                      true, // deploymentStatusFlagSet
+		"artifact-status":                        true, // artifactStatusFlagSet
+		"plugin-lock-status":                     true, // pluginLockStatusFlagSet
+		"settings-status":                        true, // settingsStatusFlagSet
+		"source-status":                          true, // sourceStatusFlagSet
+		"lifecycle-status":                       true, // lifecycleStatusFlagSet
 		"inspect":                                true, // catalogued; dedicated branch
 		"inspect-rule-dependencies":              true, // catalogued
 		"knowledge-context":                      true, // catalogued

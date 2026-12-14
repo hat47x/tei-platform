@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -68,12 +71,41 @@ func TestEveryAdvertisedPluginCommandRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A recorded plan, because plugin-plan-recheck reads the plan the planner
+	// produced.
+	recordedPlan := filepath.Join(tmp, "recorded-plan.json")
+	code, out = run("plugin-plan", "-workspace", workspace, "-environment", "development",
+		"-action", "disable", "-plugin", "tei.database.postgres")
+	if code != 0 {
+		t.Fatalf("record a plan: exit=%d\n%s", code, out)
+	}
+	if err := os.WriteFile(recordedPlan, out, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// A signing key and a package, because plugin-package-sign needs both to
+	// produce the sidecar a consumer would check.
+	signKey := filepath.Join(tmp, "signing-key.txt")
+	_, signPrivate, signErr := ed25519.GenerateKey(rand.Reader)
+	if signErr != nil {
+		t.Fatal(signErr)
+	}
+	if err := os.WriteFile(signKey, []byte(hex.EncodeToString(signPrivate.Seed())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	signOut := filepath.Join(tmp, "package.sig.json")
+	trustKey := hex.EncodeToString(signPrivate.Public().(ed25519.PublicKey))
+
 	cases := map[string][]string{
 		"plugin-lock":                  {"-workspace", workspace, "-environment", "development"},
+		"plugin-lock-status":           {"-workspace", workspace, "-environment", "development", "-plugin-lock", lock},
 		"plugin-resolve":               {"-workspace", workspace, "-environment", "development"},
 		"plugin-runtime-plan":          {"-workspace", workspace, "-environment", "development", "-plugin-lock", lock},
 		"plugin-inventory":             {"-workspace", workspace, "-environment", "development"},
 		"plugin-plan":                  {"-workspace", workspace, "-environment", "development", "-action", "disable", "-plugin", "tei.database.postgres"},
+		"plugin-package-sign":          {"-package", pkg, "-publisher", "publisher.sign-probe", "-key", signKey, "-out", signOut},
+		"plugin-trust-directory":       {"-entry", "publisher.run-probe=" + trustKey, "-out", filepath.Join(tmp, "trust-directory.json")},
+		"plugin-revocation-list":       {"-revoked-key", trustKey, "-out", filepath.Join(tmp, "revocations.json")},
 		"plugin-package-verify":        {"-package", pkg},
 		"plugin-catalog-search":        {"-workspace", workspace},
 		"plugin-dependency-closure":    {"-package", pkg, "-workspace", workspace},
@@ -83,6 +115,7 @@ func TestEveryAdvertisedPluginCommandRuns(t *testing.T) {
 		"plugin-version-compatibility": {"-package", pkg},
 		"plugin-dependency-coupling":   {"-package", pkg, "-workspace", workspace},
 		"plugin-candidate-set":         {"-package", pkg, "-workspace", workspace},
+		"plugin-plan-recheck":          {"-workspace", workspace, "-plan", recordedPlan},
 		"plugin-package-materialize": {"-build-intent", filepath.Join(example, "build-intent.json"),
 			"-build-catalog", filepath.Join(example, "build-catalog.json"),
 			"-out", filepath.Join(tmp, "dry.json"), "-write=false"},

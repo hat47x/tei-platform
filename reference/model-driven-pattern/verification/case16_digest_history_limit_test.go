@@ -62,7 +62,7 @@ func TestDetailDigestCannotDistinguishHistoryFixesTheVersionLimit(t *testing.T) 
 	// moved twice and came back". Both histories present the same current digest,
 	// so the same save is accepted in both cases: the digest is a guard over the
 	// read-to-save window only, not a version over the set's past.
-	saved, err := adapter.save(ctx, "school.enrollment.save_all", saveEnrollmentsRequest{
+	saved, err := adapter.save(ctx, "school.enrollment.save_all_direct", saveEnrollmentsRequest{
 		CourseID:             1,
 		ExpectedName:         "Algebra",
 		NewName:              "Algebra",

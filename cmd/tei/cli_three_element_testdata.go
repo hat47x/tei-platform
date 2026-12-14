@@ -31,24 +31,24 @@ func runThreeElementTestData(args []string, out io.Writer) (int, error) {
 			printHelp(out, fs, "three-element test-data")
 			return 0, nil
 		}
-		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+		return failThreeElement(resultCodeInvalidArgument, err.Error(), 2, out)
 	}
 	if strings.TrimSpace(*modelPath) == "" {
-		return failThreeElement("INVALID_ARGUMENT",
+		return failThreeElement(resultCodeInvalidArgument,
 			"three-element test-data requires -model", 2, out)
 	}
 	rowCount, err := strconv.Atoi(strings.TrimSpace(*rows))
 	if err != nil {
-		return failThreeElement("INVALID_ARGUMENT",
+		return failThreeElement(resultCodeInvalidArgument,
 			"three-element test-data -rows must be an integer", 2, out)
 	}
 	model, err := loadThreeElementModel(*modelPath)
 	if err != nil {
-		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeModelLoadFailed, err.Error(), 2, out)
 	}
 	dataset, err := threeelement.GenerateTestData(model, rowCount)
 	if err != nil {
-		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+		return failThreeElement(resultCodeInvalidArgument, err.Error(), 2, out)
 	}
 	return writeThreeElementResponse(out, threeElementResponse{
 		SchemaVersion: "tei.cli.three-element.test-data/v0",

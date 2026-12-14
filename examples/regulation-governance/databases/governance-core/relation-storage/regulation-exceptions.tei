@@ -1,0 +1,4 @@
+relation-storage governance_core.exception {
+    relation governance.regulation.exceptions
+    component governance.regulation.regulation_id -> regulation_id storage varchar required
+}

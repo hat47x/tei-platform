@@ -58,7 +58,8 @@ var ErrTemplateNotSatisfied = fmt.Errorf("report does not satisfy its template")
 // A required field is satisfied when the document carries it as a field with a
 // value, or as a table column. A field the asset shows that the document does
 // not carry is reported as unknown, because the layout naming it is a fact the
-// reader should see.
+// reader should see. When repetitions are stated, a table column is lost if
+// the detail band does not repeat it.
 func CheckTemplate(document Document, semantics TemplateSemantics) TemplateCheck {
 	carried := carriedFields(document)
 	var check TemplateCheck
@@ -80,6 +81,13 @@ func CheckTemplate(document Document, semantics TemplateSemantics) TemplateCheck
 	// A field the document carried that the layout does not show is a loss. The
 	// reader sees fewer items than the report carried, so the loss is named
 	// rather than left to be discovered by comparing the report with the data.
+	repeated := shown
+	if len(semantics.Repeats) > 0 {
+		repeated = map[string]bool{}
+		for _, name := range semantics.Repeats {
+			repeated[name] = true
+		}
+	}
 	for _, section := range document.Sections {
 		for _, field := range section.Fields {
 			if carried[field.Label] && !shown[field.Label] && !isLost(check.Lost, field.Label) {
@@ -90,7 +98,7 @@ func CheckTemplate(document Document, semantics TemplateSemantics) TemplateCheck
 			continue
 		}
 		for _, column := range section.Table.Columns {
-			if carried[column] && !shown[column] && !isLost(check.Lost, column) {
+			if carried[column] && !repeated[column] && !isLost(check.Lost, column) {
 				check.Lost = append(check.Lost, column)
 			}
 		}

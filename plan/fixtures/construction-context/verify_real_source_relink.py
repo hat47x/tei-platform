@@ -21,7 +21,11 @@ NEW = "semantic/sales/order-relocated.tei"
 
 
 def observe(binary, root, revision):
-    version = run_cli(binary, "version", "-json")
+    # The response moved into the result envelope in #6961; `version` is the
+    # build identity record it carries, whose own schemaVersion stays v0.
+    version = positive(run_cli(binary, "version", "-json"), "tei.cli.version/v1")
+    require(version.get("schemaVersion") == "tei.cli.version/v0",
+            "unexpected CLI identity record version")
     require(version.get("source") == "build-info"
             and version.get("vcsRevision") == revision
             and version.get("vcsModified", False) is False,

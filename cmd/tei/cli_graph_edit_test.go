@@ -102,6 +102,9 @@ func runEdit(t *testing.T, args graphEditArgs) (map[string]any, string, int) {
 	if err := json.Unmarshal(out.Bytes(), &decoded); err != nil {
 		t.Fatalf("graph -edit did not write JSON: %v\n%s", err, out.String())
 	}
+	if decoded["schemaVersion"] != "tei.cli.graph/v1" {
+		t.Fatalf("edit schemaVersion = %v: %s", decoded["schemaVersion"], out.String())
+	}
 	return decoded, out.String(), code
 }
 

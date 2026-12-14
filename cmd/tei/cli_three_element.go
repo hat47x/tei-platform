@@ -31,7 +31,7 @@ func writeThreeElementResponse(out io.Writer, response threeElementResponse, exi
 
 func runThreeElementCommand(args []string, out io.Writer) (int, error) {
 	if len(args) == 0 {
-		return failThreeElement("INVALID_ARGUMENT", "three-element requires a subcommand: "+strings.Join(threeElementSubcommandNames(), "|"), 2, out)
+		return failThreeElement(resultCodeInvalidArgument, "three-element requires a subcommand: "+strings.Join(threeElementSubcommandNames(), "|"), 2, out)
 	}
 	sub := args[0]
 	if sub == "-h" || sub == "-help" || sub == "--help" {
@@ -51,6 +51,10 @@ func runThreeElementCommand(args []string, out io.Writer) (int, error) {
 	case "check-rows":
 		// Generate a candidate set, then judge it against the key obligations.
 		return runThreeElementCheckRows(args[1:], out)
+	case "persistence":
+		// Which table and columns the model declares for its Data elements, and where
+		// it declares none. This reads no database.
+		return runThreeElementPersistence(args[1:], out)
 	case "test-data":
 		// Candidate rows from the declared attribute types only.
 		return runThreeElementTestData(args[1:], out)
@@ -115,7 +119,7 @@ func runThreeElementCommand(args []string, out io.Writer) (int, error) {
 		// Only typed read-only CandidateSet/v0 JSON reaches the comparator.
 		return runThreeElementREACompare(args[1:], out)
 	default:
-		return failThreeElement("INVALID_ARGUMENT", fmt.Sprintf("unknown three-element subcommand %q", sub), 2, out)
+		return failThreeElement(resultCodeInvalidArgument, fmt.Sprintf("unknown three-element subcommand %q", sub), 2, out)
 	}
 }
 
@@ -168,7 +172,7 @@ func runThreeElementValidate(args []string, out io.Writer) (int, error) {
 	}
 	path, err := parseThreeElementModelPath(args)
 	if err != nil {
-		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+		return failThreeElement(resultCodeInvalidArgument, err.Error(), 2, out)
 	}
 	if path == "" {
 		printHelp(out, threeElementSubcommandFlagSet("validate"), "three-element validate")
@@ -176,7 +180,7 @@ func runThreeElementValidate(args []string, out io.Writer) (int, error) {
 	}
 	model, err := loadThreeElementModel(path)
 	if err != nil {
-		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeModelLoadFailed, err.Error(), 2, out)
 	}
 	report := threeelement.ValidateModel(model)
 	response := threeElementResponse{
@@ -195,7 +199,7 @@ func runThreeElementCRUD(args []string, out io.Writer) (int, error) {
 	}
 	path, err := parseThreeElementModelPath(args)
 	if err != nil {
-		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+		return failThreeElement(resultCodeInvalidArgument, err.Error(), 2, out)
 	}
 	if path == "" {
 		printHelp(out, threeElementSubcommandFlagSet("crud"), "three-element crud")
@@ -203,7 +207,7 @@ func runThreeElementCRUD(args []string, out io.Writer) (int, error) {
 	}
 	model, err := loadThreeElementModel(path)
 	if err != nil {
-		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeModelLoadFailed, err.Error(), 2, out)
 	}
 	rows := threeelement.GenerateCRUDTable(model)
 	report := threeelement.ValidateModel(model)
@@ -237,7 +241,7 @@ func runThreeElementCrossReference(args []string, out io.Writer) (int, error) {
 	}
 	path, err := parseThreeElementModelPath(args)
 	if err != nil {
-		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+		return failThreeElement(resultCodeInvalidArgument, err.Error(), 2, out)
 	}
 	if path == "" {
 		printHelp(out, threeElementSubcommandFlagSet("cross-reference"), "three-element cross-reference")
@@ -245,7 +249,7 @@ func runThreeElementCrossReference(args []string, out io.Writer) (int, error) {
 	}
 	model, err := loadThreeElementModel(path)
 	if err != nil {
-		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeModelLoadFailed, err.Error(), 2, out)
 	}
 	report := threeelement.ValidateModel(model)
 	response := threeElementResponse{
@@ -284,18 +288,18 @@ func runThreeElementDiff(args []string, out io.Writer) (int, error) {
 			printHelp(out, fs, "three-element diff")
 			return 0, nil
 		}
-		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+		return failThreeElement(resultCodeInvalidArgument, err.Error(), 2, out)
 	}
 	if strings.TrimSpace(*before) == "" || strings.TrimSpace(*after) == "" {
-		return failThreeElement("INVALID_ARGUMENT", "three-element diff requires -before and -after", 2, out)
+		return failThreeElement(resultCodeInvalidArgument, "three-element diff requires -before and -after", 2, out)
 	}
 	beforeModel, err := loadThreeElementModel(*before)
 	if err != nil {
-		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeModelLoadFailed, err.Error(), 2, out)
 	}
 	afterModel, err := loadThreeElementModel(*after)
 	if err != nil {
-		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeModelLoadFailed, err.Error(), 2, out)
 	}
 	diff := threeelement.DiffModels(beforeModel, afterModel)
 	// ok says the comparison was produced, not that its inputs are sound: an

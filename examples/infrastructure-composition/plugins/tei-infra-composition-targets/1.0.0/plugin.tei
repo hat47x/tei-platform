@@ -1,0 +1,5 @@
+plugin tei.infra.composition.targets v1.0.0 {
+    runtime process "go" args "run" "./tools/reference-infrastructure-composition" "serve" sandbox required
+
+    external build toolchain go
+}

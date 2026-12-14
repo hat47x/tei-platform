@@ -30,12 +30,17 @@ func TestNormalStudioBridgeUsesHostSelectedLocalInspector(t *testing.T) {
 	// surface from growing without anyone saying so. The derived operation
 	// surface, form, and application screen are read projections over the
 	// same World the CLI reads (#1127). The screen has no panel consumer yet.
+	// SettingsDesignView is the settings tables' design view: the owner marks and
+	// the initial values, read through the same World.
 	// SettingsProjection is the fourth read projection (#4583): the declared
 	// settings structure and its value owners, read through the same World.
 	// ExecuteDerivedOperation is the first WRITE entrance: it runs a derived
 	// operation through the host-composed execution service.
 	// Required-cell changes use the separate Workbench save client (#4583).
-	if reflect.TypeOf(bridge).NumMethod() != 26 {
+	// ViewRecipesWorkspace is the standard-recipe reading of the whole Workspace:
+	// the CLI's reading when no application is named, so a screen can show that
+	// one declaration clears entries in more than one application.
+	if reflect.TypeOf(bridge).NumMethod() != 29 {
 		t.Fatal("Studio Bridge exported surface changed")
 	}
 	got := bridge.InspectSubject("workspace-1", "semantic-data", "sales.order")

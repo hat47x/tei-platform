@@ -66,9 +66,16 @@ def json_object(binary, *args):
     return payload
 
 
-def inspect_observation(version, discovery, validation, surface, artifact_set, expected_head):
+def inspect_observation(version_envelope, discovery, validation, surface, artifact_set, expected_head):
     """Pure contract checker. Caller owns actual subprocess and Source provenance."""
-    check(version.get("schemaVersion") == "tei.cli.version/v0", "CLI version schema")
+    # Since #6961 `version -json` answers with the result envelope; the build
+    # identity record it carries keeps its own v0 schemaVersion.
+    check(version_envelope.get("schemaVersion") == "tei.cli.version/v1",
+          "CLI version response schema")
+    check(version_envelope.get("ok") is True, "CLI version response failed")
+    version = version_envelope.get("result")
+    check(isinstance(version, dict), "CLI version identity missing")
+    check(version.get("schemaVersion") == "tei.cli.version/v0", "CLI version identity schema")
     check(version.get("source") == "build-info", "CLI binary lacks build identity")
     check(version.get("vcsRevision") == expected_head, "binary differs from checked HEAD")
     check(version.get("vcsModified", False) is False, "checked binary is dirty")

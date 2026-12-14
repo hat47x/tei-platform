@@ -14,8 +14,8 @@
 
 | ファイル | 役割 |
 | --- | --- |
-| `recipes.mjs` | `tei recipes` の封筒を読み、契約を独立に言い直して検査する投影。合わない応答は既定値で埋めずに拒否する |
-| `recipes.test.mjs` | 合成の封筒だけで、Consumer の受理・拒否を固定する 14 件 |
+| `recipes.mjs` | `tei recipes` の封筒を読み、契約を独立に言い直して検査する投影。合わない応答は既定値で埋めずに拒否する。**報告が名乗る範囲（`application` と `summary.applications`）も投影し、範囲の欄を隠した応答は拒否する**（1 Application の絞った読みと Workspace 全体の読みを混同しないため） |
+| `recipes.test.mjs` | 合成の封筒だけで、Consumer の受理・拒否を固定する（範囲の欄を含む） |
 | `real-cli.test.mjs` | 実 Go CLI を起動して参照Workspaceを読み、同じ契約で読めることを確かめる |
 
 `recipes.mjs` は**再導出しません**。CLI の答えの形を検査するだけで、あるべき答えを計算しません。二つ目の正本を作らないためです。

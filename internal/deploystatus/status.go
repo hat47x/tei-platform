@@ -13,6 +13,16 @@
 // It adds no state. Every answer is derived from those three, and the answer
 // says which of them a conclusion came from.
 //
+// # Differences are not repairs
+//
+// CompareObserved states differences and stops. SuggestRemediation derives a
+// candidate repair for each difference only from a command action the run
+// already declares whose target matches what the run recorded. A difference with
+// no such action is reported as underived with the declaration fact that leaves
+// it without one: TEI does not invent an inverse action, create a missing
+// database, or promote an observation gate to a command. A candidate is a
+// proposal, not a dispatch and not proof that the recorded state can be restored.
+//
 // # Configuration gaps are not deployment failures
 //
 // A ready action that resolves to no executor binding is a configuration defect:
@@ -67,6 +77,11 @@ const (
 	// FindingRunTerminal means the run reached a state with no next deployment
 	// step. It is a conclusion, not a problem.
 	FindingRunTerminal FindingKind = "run-terminal"
+	// FindingRunPinMismatch means the run is pinned to an implementation set
+	// (plugin lock or runtime policy) that the current declaration does not
+	// resolve. The deployment commands refuse to continue the run until the
+	// decision is explicit.
+	FindingRunPinMismatch FindingKind = "run-pin-mismatch"
 )
 
 // Finding is one conclusion, with the evidence it rests on.
@@ -101,6 +116,10 @@ const (
 	StepResume Step = "resume-run"
 	// StepNone means the run reached a terminal state.
 	StepNone Step = "none"
+	// StepStartNewRun means the run cannot be continued under the current
+	// declaration because its pins moved. Starting a new run records the
+	// current pins; it is an explicit operator decision.
+	StepStartNewRun Step = "start-new-run"
 )
 
 // Status is the answer for one run in one environment.
@@ -129,6 +148,11 @@ type Status struct {
 	// observed.
 	Attempts []executor.Result `json:"attempts,omitempty"`
 	Findings []Finding         `json:"findings"`
+	// Pins states whether the run is pinned to the implementation set the
+	// current declaration resolves. It is present when the caller supplied the
+	// current side (or when the run records pins but nothing was supplied, so a
+	// reader can see that the comparison did not run).
+	Pins *PinReport `json:"pins,omitempty"`
 	// Unchecked names what this read did not verify. A configuration read cannot
 	// establish that a bound executor is reachable, that a provider answers, or
 	// that an observed state is current.
@@ -267,6 +291,59 @@ func Read(env environment.Environment, run durable.Run) Status {
 
 	status.Step, status.Why = decideStep(run, status, configProblem)
 	return status
+}
+
+// ReadWithPins is Read plus the run's pinned implementation set compared with
+// the current declaration.
+//
+// A pin mismatch makes the run's continuation refused by the deployment
+// commands (resume, dispatch and reconcile all check the pins). When the run
+// would otherwise be dispatched, observed/reconciled or resumed, the step
+// becomes start-new-run: a new run under the current declaration is the next
+// explicit decision. Recovery steps are not overridden because a recovery run
+// may explicitly bind a different implementation set.
+//
+// An unchecked observation adds what was not compared to Unchecked and changes
+// no step: not comparing is not a mismatch.
+func ReadWithPins(env environment.Environment, run durable.Run, observation PinObservation) Status {
+	status := Read(env, run)
+	pins := ComparePins(run, observation)
+	status.Pins = &pins
+	if !pins.Checked {
+		status.Unchecked = append(status.Unchecked,
+			"whether the run's pinned implementation set matches the current declaration (no current plugin lock was supplied)")
+		return status
+	}
+	if len(pins.Drifts) == 0 {
+		return status
+	}
+	status.Findings = append(status.Findings, Finding{
+		Kind:   FindingRunPinMismatch,
+		Detail: pinMismatchDetail(pins),
+		Source: "run",
+	})
+	switch status.Step {
+	case StepDispatch, StepObserveReconcile, StepResume:
+		status.Step = StepStartNewRun
+		status.Why = "the run is pinned to an implementation set the current declaration does not resolve, so the run's next step would be refused; a new run under the current declaration is the next explicit decision"
+	}
+	return status
+}
+
+// pinMismatchDetail names the pins that moved, without naming a value the
+// caller did not supply.
+func pinMismatchDetail(report PinReport) string {
+	for _, drift := range report.Drifts {
+		switch drift.Kind {
+		case PinDriftPluginLockMoved:
+			return "the run's plugin-lock pin differs from the current declaration's resolved lock"
+		case PinDriftRuntimePolicyMoved:
+			return "the run's runtime-policy pin differs from the current declaration's resolved policy"
+		case PinDriftRunUnpinned:
+			return "the run records no implementation-set pin, so it cannot be continued under the current declaration"
+		}
+	}
+	return "the run's pins differ from the current declaration"
 }
 
 // observationBinding returns the single provider binding for one observation

@@ -29,23 +29,41 @@ func runThreeElementMerge(args []string, out io.Writer) (int, error) {
 			printHelp(out, fs, "three-element merge")
 			return 0, nil
 		}
-		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+		return failThreeElement(resultCodeInvalidArgument, err.Error(), 2, out)
+	}
+
+	// A caller names the three files, or a directory that holds them under the
+	// fixed names. Naming both is refused: which file wins would be a guess the
+	// caller did not ask for.
+	if strings.TrimSpace(parsed.inputs) != "" {
+		if strings.TrimSpace(parsed.base) != "" || strings.TrimSpace(parsed.ours) != "" ||
+			strings.TrimSpace(parsed.theirs) != "" {
+			return failThreeElement(resultCodeInvalidArgument,
+				"three-element merge takes either -inputs or -base/-ours/-theirs, not both", 2, out)
+		}
+		resolved, err := threeelement.ResolveMergeInputs(parsed.inputs)
+		if err != nil {
+			return failThreeElement(threeElementCodeInputResolutionFailed, err.Error(), 2, out)
+		}
+		parsed.base = resolved.Base
+		parsed.ours = resolved.Ours
+		parsed.theirs = resolved.Theirs
 	}
 	if strings.TrimSpace(parsed.base) == "" || strings.TrimSpace(parsed.ours) == "" || strings.TrimSpace(parsed.theirs) == "" {
-		return failThreeElement("INVALID_ARGUMENT", "three-element merge requires -base, -ours and -theirs", 2, out)
+		return failThreeElement(resultCodeInvalidArgument, "three-element merge requires -base, -ours and -theirs, or -inputs", 2, out)
 	}
 
 	baseModel, err := loadThreeElementModel(parsed.base)
 	if err != nil {
-		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeModelLoadFailed, err.Error(), 2, out)
 	}
 	oursModel, err := loadThreeElementModel(parsed.ours)
 	if err != nil {
-		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeModelLoadFailed, err.Error(), 2, out)
 	}
 	theirsModel, err := loadThreeElementModel(parsed.theirs)
 	if err != nil {
-		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeModelLoadFailed, err.Error(), 2, out)
 	}
 
 	merge, err := threeelement.MergeModelsWithExpectedBase(
@@ -55,9 +73,9 @@ func runThreeElementMerge(args []string, out io.Writer) (int, error) {
 		// caller stated which version it read; refusing is the only answer that
 		// keeps the proposal tied to that version.
 		if errors.Is(err, threeelement.ErrStaleMergeBase) {
-			return failThreeElement("STALE_BASE", err.Error(), 2, out)
+			return failThreeElement(threeElementCodeStaleBase, err.Error(), 2, out)
 		}
-		return failThreeElement("MERGE_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeMergeFailed, err.Error(), 2, out)
 	}
 	// ok says the proposal was produced, not that the sides agreed: a conflicted
 	// merge still answers, and result.status carries the verdict.
