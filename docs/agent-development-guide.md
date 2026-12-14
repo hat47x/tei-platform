@@ -92,6 +92,7 @@ $ go test ./...    → ok  (exit 0)
 | `core/`, `plugins/` | 中核とプラグインの管理領域。目標配置と現状を混同しない（ADR-0033） |
 | `reference/` | 参照実装・Workbench・参照Workspace。固定したGate版と現行版は別 |
 | `examples/`, `testdata/` | 利用例と試験入力／独立Expected。モックを製品成果に昇格しない |
+| `conformance/` | 生成器の提供者が共通に使う適合試験のケース（`<部品>/cases/<番号-名前>/`）。PASS は期待一致であって受理・適合ではない |
 | `tools/` | 再現可能な検証・移行・参照ツール。固有の操作手順は各READMEへ |
 | `skills/` | タスク別のAI Skill。リポジトリ規約を上書きするものではない |
 | `research/`, `spikes/` | 独立実験と探索用実装。正式な製品機能とは分ける |
@@ -145,7 +146,7 @@ $ go test ./...    → ok  (exit 0)
 
 **モックとは違います。** モックは実装が内部で呼ぶ差し替え可能な対象で、実装と同じ知識で答えます。独立Expectedは実装が返す前に確定した外部資料（Seedの行・生byte・設計文書の例の表）であり、実装の誤りを検出できます。モックは実装の「周囲」を制御する手段、独立Expectedは実装の「答え」を定義する手段です。両方は必要に応じて併用しますが、**モックの応答を期待として使わない**でください。
 
-**READMEの約束を、読める例のまま実行で確かめるときは、[README駆動BDD](readme-driven-bdd.md)の節形式を使います。** READMEの制約表と`tei-readme-bdd`ブロックに独立Expectedを置き、`tools/readme-bdd`が例をシェルなしで実行して照合します。ツールはREADMEを書き換えず、期待を実測から更新するフラグを持ちません。失敗したときは制約ID・例・期待・実測の差分がJSONで返るので、生成AIは修正先を選んで同じコマンドを再実行できます。
+**READMEの約束を、読める例のまま実行で確かめるときは、[README駆動BDD](readme-driven-bdd.md)の節形式を使います。** READMEの制約表と`tei-readme-bdd`ブロックに独立Expectedを置き、`tools/readme-bdd -discover` が節を持つREADMEを自動で探し、例をシェルなしで実行して照合します。ツールはREADMEを書き換えず、期待を実測から更新するフラグを持ちません。失敗したときは制約ID・例・期待・実測の差分がJSONで返るので、生成AIは修正先を選んで同じコマンドを再実行できます。
 
 合成・Mock・参照MemoryStoreで確かめたことと、実CLI／実DB／実Windows WebView2での製品動作は、[状態の語](../plan/NOW.md)（「動く」「試験だけ」「未実装」）で区別して書きます。
 

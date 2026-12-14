@@ -433,6 +433,10 @@ func decideResume(spec Spec, digest string, prior RunRecord, options Options) (r
 			resolution := strings.TrimSpace(options.Resolutions[step.ID])
 			switch resolution {
 			case "applied":
+				if step.Kind == KindEKI {
+					// Resolving the submission cannot prove the delegated task ran.
+					return resumeDecision{}, refused("EFFECT_UNKNOWN", "EKI step %q has no observed execution result; resolving submission as applied does not complete the task", step.ID)
+				}
 				step.Status = StepSucceeded
 				step.Detail = "resolved-applied"
 				// The lookup answered the question the "unknown" state

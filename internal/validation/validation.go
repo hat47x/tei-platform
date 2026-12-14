@@ -100,6 +100,11 @@ func Validate(w ir.World) []Diagnostic {
 	out = append(out, validateQueryInputs(w)...)
 	out = append(out, validateSemanticBusinessValidations(w)...)
 	out = append(out, validateSemanticBusinessRules(w)...)
+	// A declared initial value must be one the declared type allows and fit the
+	// attribute's declared max-length. One check at the meaning layer keeps the
+	// screen, the API and the DDL from each deciding it differently (#8132
+	// judgment 5).
+	out = append(out, ValidateAttributeValueClauses(w)...)
 	out = append(out, validateCapabilityInputs(w)...)
 	out = append(out, validateCapabilityOutcomes(w)...)
 	out = append(out, validateCapabilityDataEffects(w)...)
