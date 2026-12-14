@@ -60,10 +60,11 @@ MCPの全packageは既定10分timeoutでは高負荷時に切れたが、30分ti
 
 - 要求: `provider=crowllm`、`model=gpt-oss-120b-uncensored`、`reasoning_effort=high` の並列委任。
 - 実測: このSessionで `list_subagent_models` は `crowllm` を **"LLM provider is not allowed for this Session"** と拒否した。プロファイルの `allowedModels` は新規Session向けで、開始済みSessionの許可リストには反映されない。したがって要求モデルは**利用できなかった**。
-- 差し替え: 利用可能な `open-design-4/deepseek-v4.1-flash-eco`（reasoning high）へ2件を並列委任した（要求ロール＝独立実装・一次試験は維持）。
+- 差し替え: 利用可能な `open-design-4/deepseek-v4.1-flash-eco`（reasoning high）へ3件を並列委任した（要求ロール＝独立実装・一次試験は維持）。
   - `comp-shell`: 4 shellの補完fallback。**途中で失敗し閉会メッセージなし**。残した変更をleadが引き取り、構文エラー修正・未追跡probe削除・試験追加・検証を実施した。
   - `namespace-proj`: Studio/MCPの名前空間投影。完了報告あり。leadが差分と試験を再確認し、Studioの赤2件を追加で修正した。
-- 子は再委任していない。変更ファイル・実試験・未達は各報告とこの記録に残した。
+  - `studio-palette-ui`: Studio bootstrapのコマンドパレットと純関数・JS試験。完了報告あり。leadが差分を確認し、検索対象へ`object`を追加、Go/JS試験・ビルドを再実行した。実ブラウザー表示は未実施。
+- 子は再委任していない。変更ファイル・実試験・未達は各報告とこの記録に残した。`crowllm` の要求モデルはこのSessionで利用できなかったため、次回も同一Sessionでは同じ制約が残る（新規Sessionではプロファイルの`allowedModels`が適用される）。
 
 ## 7. 未達・未確認（この記録で閉じない）
 
