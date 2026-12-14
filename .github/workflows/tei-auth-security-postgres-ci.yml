@@ -135,7 +135,7 @@ jobs:
           test -z "$(gofmt -l internal/security/orgaccess)"
           # DSNが空だと実DBの試験はSKIPして緑に見える。ここで空を拒否する。
           test -n "${TEI_ORGACCESS_PG_DSN:-}"
-          go test -race -count=3 -v ./internal/security/orgaccess -run 'TestResolvePersonAgainstRealPostgres' | tee "$RUNNER_TEMP/orgaccess-postgres-test.log"
+          go test -race -count=3 -v ./internal/security/orgaccess/... | tee "$RUNNER_TEMP/orgaccess-postgres-test.log"
 
       - name: 供給口と所有者の読み経路を実試験で検証する
         shell: bash
