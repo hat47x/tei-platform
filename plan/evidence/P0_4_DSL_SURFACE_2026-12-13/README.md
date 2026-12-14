@@ -11,7 +11,7 @@
 ## 0. 現在地の総括（2026-12-14、Round 255）
 
 **実証済み（このworktreeで測った事実）**
-- reference test: **412 PASS / 0 FAIL**（`go test ./reference/tei-dsl-surface/...`）。
+- reference test: **413 PASS / 0 FAIL**（`go test ./reference/tei-dsl-surface/...`）。
   `go test ./reference/... -timeout 20m`は**exit 0**。
 - 製品が出荷する**全47演算子**の意味を参照が実装（carried47 / not-carried0）。
   `TestProductBuiltinVocabularyIsClassified`が新規未分類builtinを検知する。
@@ -90,7 +90,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は412件、`--- FAIL` は0件（2026-12-13〜14のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は413件、`--- FAIL` は0件（2026-12-13〜14のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -869,7 +869,23 @@ Markdownの`tei`フェンス内でも、**インデント綴りと丸括弧綴�
 （`TestFencedMultilineBracketGroupIsOneData`）。
 
 - 境界: 複数行グループの綴りは角括弧であり、丸括弧の綴りは1行で書く（READMEへ明記）。
-これで「括弧省略Clojure系構文」が**フェンス外DSLとMarkdownフェンス**の両方で同じ意味になる。## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
+これで「括弧省略Clojure系構文」が**フェンス外DSLとMarkdownフェンス**の両方で同じ意味になる。
+### 2.40 単一Markdownページ上のShell（2026-12-15 実測）
+
+単一ページ`integration.tei.md`から作ったWorkspaceへShellコマンド列を実行し、全て`ShellOK`だった
+（`TestShellRunsOnTheSingleMarkdownPage`）。
+
+```text
+:show data            -> demo.item とマクロ生成の demo.extra が見える
+:show rules           -> demo.item.qty_at_most
+:show examples
+:check-projectability -> ok projectability（製品境界なし）
+:decide demo.item.qty_at_most rows.json -> satisfied
+:check-examples       -> 例示表の照合
+```
+
+ShellはWorkspaceだけを入力にするため、**Sourceの配置（単一ページ／分割）を問わず**同じ対話で
+観測できる。定義・規則・例・マクロ生成Dataを1ページに持つWorkspaceが、Shellの入口としてそのまま使える。## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
 
 - **NOT RUN**: Workspace ManifestのSource選択・Language Plugin選択・Source Indexへの登録・
   byte span逆写像・`adoption`/`modelcases`/Shared Acceptance。`internal/workspace.Load`は
