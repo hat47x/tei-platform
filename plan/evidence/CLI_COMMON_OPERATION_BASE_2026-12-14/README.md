@@ -56,6 +56,7 @@ MCPの全packageは既定10分timeoutでは高負荷時に切れたが、30分ti
 
 ## 5. 他セッションとの連携
 
+- `origin/main`（`13339156f6`）を統合branchへmerge（衝突0、merge commit `442f3789b9`）。新しい参照ツールを含め、P0-2焦点試験と台帳のdispatch被覆を再実行した。
 - `origin/main`（`240c38d10b`）を統合branchへmerge（衝突0、merge commit `fd78cb0123`）。追加された`cmd/tei`試験を含め、P0-2焦点試験と台帳のdispatch被覆を再実行した。
 - `origin/main`（`19052a3067`）を統合branchへmerge（衝突0、merge commit `d53f86ae6a`）。`command-catalog`文書を共有`cliops.Decode`で読み、Studio surface・補完・名前空間索引・aliasの一致を固定する `TestEveryEntranceReadsTheSameCatalog` を追加した。
 - `feat/p0-3-plugin-cli-matrix`（tip `9c3a93865f`、Draft PR #8784）との `git merge-tree --write-tree` は **衝突0**。同branchが「P0-2統合時に必要」と名指した5 command（`collection-save`・`plugin-plan-recheck`・`plugin-package-sign`・`plugin-trust-directory`・`plugin-revocation-list`）は、本branchでplacementと宣言を持つ。同branchのworktreeは変更していない。
