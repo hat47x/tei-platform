@@ -1101,6 +1101,115 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 		t.Fatalf("unexpected reader-first relation answer: %s", rawReaderFirst)
 	}
 	readerFirstServer.stop()
+
+	// The generation's own plan and execution-verification entry points. A plan
+	// is read-only: it names the stages it did not run instead of dropping them,
+	// and it publishes nothing. Verification asks the executable this run built
+	// with the caller's own records and hand-written expectations.
+	planOut := filepath.Join(t.TempDir(), "plan")
+	planned := runCLIWithEnv(t, cli, nil,
+		"target", "-workspace", workspace, "-out", planOut,
+		"-module", "example.com/stockcycle", "-no-checkout", "-plan",
+		"-reader", "stock_core/stock_core.stock_item/find_by_warehouse/sql/postgres",
+		"-rule", "stock.warehouse.stock.sku_unique",
+		"-rule", "stock.stock_item.on_hand_non_negative")
+	if planned.code != 0 {
+		t.Fatalf("target -plan failed: code=%d stdout=%s stderr=%s", planned.code, planned.stdout, planned.stderr)
+	}
+	var planReport struct {
+		OK     bool `json:"ok"`
+		Result struct {
+			BinaryPath    string `json:"binaryPath"`
+			ClosureStatus string `json:"closureStatus"`
+			Plan          struct {
+				ReadOnly bool `json:"readOnly"`
+				Stages   []struct {
+					Name   string `json:"name"`
+					Status string `json:"status"`
+				} `json:"stages"`
+			} `json:"plan"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(planned.stdout), &planReport); err != nil {
+		t.Fatalf("target -plan did not answer JSON: %v (%s)", err, planned.stdout)
+	}
+	if !planReport.OK || !planReport.Result.Plan.ReadOnly {
+		t.Fatalf("the plan is not a read-only success: %s", planned.stdout)
+	}
+	if planReport.Result.BinaryPath != "" || planReport.Result.ClosureStatus != "not-built" {
+		t.Fatalf("a plan built or published something: %s", planned.stdout)
+	}
+	stageStatus := map[string]string{}
+	for _, stage := range planReport.Result.Plan.Stages {
+		stageStatus[stage.Name] = stage.Status
+	}
+	for _, name := range []string{"workspace-read", "rule-lowering", "record-and-manifest", "publication-diff"} {
+		if stageStatus[name] != "done" {
+			t.Fatalf("plan stage %s=%q, want done: %s", name, stageStatus[name], planned.stdout)
+		}
+	}
+	for _, name := range []string{"build", "execution-verification"} {
+		if stageStatus[name] != "not-run" {
+			t.Fatalf("plan stage %s=%q, want not-run (a plan must name what it did not do): %s",
+				name, stageStatus[name], planned.stdout)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(planOut, "codegen-manifest.json")); !os.IsNotExist(err) {
+		t.Fatalf("the plan wrote a manifest into %s (err=%v)", planOut, err)
+	}
+
+	// The expectations below are written from the Seed, not from the run:
+	// on_hand 120 and 0 are non-negative, -15 is not.
+	caseFile := filepath.Join(t.TempDir(), "cases.json")
+	const cases = `{
+  "schemaVersion": "tei.cli.target-verification/v0",
+  "cases": [
+    {"name": "on hand 120", "record": {"stock.stock_item.on_hand": "120"},
+     "expect": {"stock.stock_item.on_hand_non_negative": "satisfied"}},
+    {"name": "on hand 0", "record": {"stock.stock_item.on_hand": "0"},
+     "expect": {"stock.stock_item.on_hand_non_negative": "satisfied"}},
+    {"name": "on hand -15", "record": {"stock.stock_item.on_hand": "-15"},
+     "expect": {"stock.stock_item.on_hand_non_negative": "not-satisfied"}}
+  ]
+}`
+	if err := os.WriteFile(caseFile, []byte(cases), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	verified := runCLIWithEnv(t, cli, nil,
+		"target", "-workspace", workspace, "-out", filepath.Join(t.TempDir(), "verified"),
+		"-module", "example.com/stockcycle", "-no-checkout", "-build",
+		"-reader", "stock_core/stock_core.stock_item/find_by_warehouse/sql/postgres",
+		"-rule", "stock.stock_item.on_hand_non_negative",
+		"-verify", caseFile)
+	if verified.code != 0 {
+		t.Fatalf("target -build -verify failed: code=%d stdout=%s stderr=%s",
+			verified.code, verified.stdout, verified.stderr)
+	}
+	var verifyReport struct {
+		OK     bool `json:"ok"`
+		Result struct {
+			Verification struct {
+				Agreeing    int `json:"agreeing"`
+				NotAgreeing int `json:"notAgreeing"`
+				Cases       []struct {
+					Name   string `json:"name"`
+					Agrees bool   `json:"agrees"`
+				} `json:"cases"`
+			} `json:"verification"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(verified.stdout), &verifyReport); err != nil {
+		t.Fatalf("target -verify did not answer JSON: %v (%s)", err, verified.stdout)
+	}
+	if !verifyReport.OK || verifyReport.Result.Verification.Agreeing != 3 ||
+		verifyReport.Result.Verification.NotAgreeing != 0 {
+		t.Fatalf("the built application did not answer all three hand-written cases: %s", verified.stdout)
+	}
+	for _, one := range verifyReport.Result.Verification.Cases {
+		if !one.Agrees {
+			t.Fatalf("verification case %q did not agree: %s", one.Name, verified.stdout)
+		}
+	}
 }
 
 // environmentWithMigrationCredential is the example environment plus the secret
