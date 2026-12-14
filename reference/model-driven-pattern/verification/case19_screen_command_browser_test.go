@@ -276,7 +276,50 @@ func TestGeneratedScreenFormSubmitsInARealBrowser(t *testing.T) {
 		t.Fatalf("the conflicted browser save added a receipt: %d", receipts)
 	}
 
+	// An empty replacement set is a legitimate save (#8364 D5 "空集合を含む"):
+	// stating the current digest and an empty enrollments array removes every
+	// detail row. The browser sees committed, and the independent reader sees
+	// zero rows — the empty set is not refused as a missing input.
+	emptyDigest := readDetailDigest(t, reader, 1)
+	emptyValues := filepath.Join(t.TempDir(), "empty-values.json")
+	if err := os.WriteFile(emptyValues, []byte(`{
+		"course_id": "1",
+		"detail_digest": "`+emptyDigest+`",
+		"enrollments": "[]"
+	}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var emptyStdout, emptyStderr strings.Builder
+	empty := exec.Command("node", adapter, browser, srv.URL+"/", playwrightRoot,
+		strconv.Itoa(1280), strconv.Itoa(800), emptyValues, saveID)
+	empty.Stdout = &emptyStdout
+	empty.Stderr = &emptyStderr
+	if err := empty.Run(); err != nil {
+		t.Fatalf("the empty-set browser submission failed: %v\nstderr:\n%s", err, emptyStderr.String())
+	}
+	var emptyObservation struct {
+		BodyText   string            `json:"bodyText"`
+		Answer     map[string]string `json:"answer"`
+		PageErrors []any             `json:"pageErrors"`
+	}
+	if err := json.Unmarshal([]byte(emptyStdout.String()), &emptyObservation); err != nil {
+		t.Fatalf("the empty-set adapter did not answer with JSON: %v\n%s", err, emptyStdout.String())
+	}
+	if len(emptyObservation.PageErrors) != 0 {
+		t.Fatalf("the empty-set page raised script errors: %v", emptyObservation.PageErrors)
+	}
+	if emptyObservation.Answer == nil || emptyObservation.Answer["status"] != string(effectcommit.StatusCommitted) {
+		t.Fatalf("the empty-set browser answer is %v, want committed:\n%s", emptyObservation.Answer, emptyObservation.BodyText)
+	}
+	if after := detailCount(); after != 0 {
+		t.Fatalf("the empty replacement left %d detail rows, want 0", after)
+	}
+	if receipts := receiptCount(); receipts != 2 {
+		t.Fatalf("the empty-set save did not record its receipt: %d, want 2", receipts)
+	}
+
 	t.Logf("U8 observed in a real browser: the generated form was filled and submitted, the answer " +
 		"the page showed was committed then replayed; after a concurrent writer changed the set, a stale " +
-		"digest was refused as the declared conflict without changing rows or receipts")
+		"digest was refused as the declared conflict without changing rows or receipts; an empty replacement " +
+		"set with the current digest committed and removed every detail row")
 }
