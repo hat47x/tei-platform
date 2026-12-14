@@ -1370,6 +1370,98 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 		t.Fatalf("the screen does not show the some-row answer in its own cell:\n%s", rowSetPage)
 	}
 	rowSetServer.stop()
+
+	// A relation whose storage is not declared: nothing says how the rows are
+	// stored, so the read is `unestablished` rather than `partial`. The
+	// relation-unique rule is withdrawn with the declaration (the evaluator
+	// refuses a relation-unique answer whose coverage it cannot establish),
+	// and the row-set comparisons stay: they answer from the rows that were
+	// read and report the same word the view does.
+	storagePath := filepath.Join(workspace, "databases", "stock-core", "relation-storage", "warehouse-stock.tei")
+	if err := os.Remove(storagePath); err != nil {
+		t.Fatalf("cannot remove the relation storage declaration: %v", err)
+	}
+	unestablishedApplication, err := os.ReadFile(applicationPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unregistered := strings.Replace(string(unestablishedApplication),
+		"    uses validation stock.warehouse.stock.sku_unique\n", "", 1)
+	if unregistered == string(unestablishedApplication) {
+		t.Fatal("the Application did not carry the relation-unique registration the unestablished read withdraws")
+	}
+	if err := writeFile(applicationPath, unregistered); err != nil {
+		t.Fatal(err)
+	}
+	if validated := runCLIWithEnv(t, cli, nil, "validate", "-workspace", workspace); validated.code != 0 {
+		t.Fatalf("the Workspace without a storage declaration did not validate: code=%d stdout=%s stderr=%s",
+			validated.code, validated.stdout, validated.stderr)
+	}
+	unestablishedView := runCLIWithEnv(t, cli, nil,
+		"view", "-workspace", workspace,
+		"-application", "stock_ledger",
+		"-pattern", "stock_ledger.warehouse_stock",
+		"-environment", "development",
+		"-input", "warehouse_id=1", "-format", "json",
+	)
+	if unestablishedView.code != 0 {
+		t.Fatalf("view without a storage declaration failed: code=%d stdout=%s stderr=%s",
+			unestablishedView.code, unestablishedView.stdout, unestablishedView.stderr)
+	}
+	unestablishedReport := decodeView(t, unestablishedView.stdout)
+	if unestablishedReport.Result.Coverage != "unestablished" {
+		t.Fatalf("the view's coverage is %q, expected unestablished (nothing says how the relation is stored)",
+			unestablishedReport.Result.Coverage)
+	}
+	if !strings.Contains(unestablishedView.stdout, "does not say how") {
+		t.Fatalf("the view's reason does not name the missing storage:\n%s", unestablishedView.stdout)
+	}
+	// Warehouse 1 holds 120, 0 and -15: the every-row comparison is refuted and
+	// the some-row comparison has a witness, however much else is unknown.
+	for _, want := range []struct{ rule, answer string }{
+		{everyRule, "not-satisfied"},
+		{someRule, "satisfied"},
+	} {
+		if got := unestablishedReport.Result.PerRelation[want.rule]; got != want.answer {
+			t.Fatalf("the view without storage answered %s=%q, expected %q", want.rule, got, want.answer)
+		}
+		if reason, held := unestablishedReport.Result.PerRelationUndecided[want.rule]; held {
+			t.Fatalf("the view without storage left %s undecided (%q) beside a settled answer", want.rule, reason)
+		}
+	}
+
+	unestablishedTarget := generateTarget(t, cli, workspace, filepath.Join(t.TempDir(), "unestablished"),
+		"example.com/stockcycle", everyRule, someRule)
+	unestablishedServer := startGeneratedServer(t, unestablishedTarget.binary, dsn)
+	rawUnestablished := unestablishedServer.get(t, "/relations?warehouse_id=1")
+	var unestablishedBody struct {
+		Coverage string            `json:"coverage"`
+		Why      string            `json:"why"`
+		Answers  map[string]string `json:"answers"`
+	}
+	if err := json.Unmarshal([]byte(rawUnestablished), &unestablishedBody); err != nil {
+		t.Fatalf("/relations did not answer JSON for the unestablished read: %v (%s)", err, rawUnestablished)
+	}
+	if unestablishedBody.Coverage != unestablishedReport.Result.Coverage {
+		t.Fatalf("the generated coverage is %q, the view reports %q",
+			unestablishedBody.Coverage, unestablishedReport.Result.Coverage)
+	}
+	if !strings.Contains(unestablishedBody.Why, "does not say how") {
+		t.Fatalf("the generated reason does not name the missing storage: %q", unestablishedBody.Why)
+	}
+	for _, want := range []struct{ rule, answer string }{
+		{everyRule, "not-satisfied"},
+		{someRule, "satisfied"},
+	} {
+		if got := unestablishedBody.Answers[want.rule]; got != want.answer {
+			t.Fatalf("the generated read answered %s=%q, expected %q (%s)", want.rule, got, want.answer, rawUnestablished)
+		}
+	}
+	unestablishedPage := unestablishedServer.get(t, "/?warehouse_id=1")
+	if !strings.Contains(unestablishedPage, "coverage: unestablished") {
+		t.Fatalf("the generated screen does not state the unestablished coverage:\n%s", unestablishedPage)
+	}
+	unestablishedServer.stop()
 }
 
 // environmentWithMigrationCredential is the example environment plus the secret
@@ -1829,11 +1921,12 @@ func redactDSNs(args []string) []string {
 type viewReport struct {
 	OK     bool `json:"ok"`
 	Result struct {
-		Coverage        string                       `json:"coverage"`
-		Rows            []json.RawMessage            `json:"rows"`
-		PerRow          map[string]map[string]string `json:"perRow"`
-		PerRowUndecided map[string]map[string]string `json:"perRowUndecided"`
-		PerRelation     map[string]string            `json:"perRelation"`
+		Coverage             string                       `json:"coverage"`
+		Rows                 []json.RawMessage            `json:"rows"`
+		PerRow               map[string]map[string]string `json:"perRow"`
+		PerRowUndecided      map[string]map[string]string `json:"perRowUndecided"`
+		PerRelation          map[string]string            `json:"perRelation"`
+		PerRelationUndecided map[string]string            `json:"perRelationUndecided"`
 	} `json:"result"`
 }
 
