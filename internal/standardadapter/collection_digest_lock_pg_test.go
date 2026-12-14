@@ -1,0 +1,129 @@
+package standardadapter_test
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"sync"
+	"testing"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+
+	"tei/internal/standardadapter"
+)
+
+// TestConcurrentDigestSavesSerializeOnTheParentRow measures the race the
+// sequential tests cannot: two writers with the SAME stated digest against
+// real PostgreSQL. The parent row lock must make the second writer wait, read
+// the replacement, and answer the declared conflict. Exactly one saved and one
+// conflict is the contract; the winner's identity is scheduling-dependent.
+func TestConcurrentDigestSavesSerializeOnTheParentRow(t *testing.T) {
+	dsn := os.Getenv("TEI_CONCURRENT_PG_DSN")
+	if dsn == "" {
+		t.Skip("concurrent PostgreSQL evidence unavailable: TEI_CONCURRENT_PG_DSN unset")
+	}
+	if os.Getenv("TEI_CONCURRENT_PG_CONFIRM_ISOLATED") != "tei_concurrent_e2e" {
+		t.Fatal("refusing to create public collection tables without the explicit disposable database confirmation")
+	}
+
+	writer, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open writer: %v", err)
+	}
+	t.Cleanup(func() { writer.Close() })
+	ctx := context.Background()
+	for _, statement := range []string{
+		`DROP TABLE IF EXISTS public.enrollments`,
+		`DROP TABLE IF EXISTS public.courses`,
+		`CREATE TABLE public.courses (course_id bigint PRIMARY KEY, course_name text)`,
+		`CREATE TABLE public.enrollments (enrollment_id bigint PRIMARY KEY, course_id bigint NOT NULL, student_id bigint NOT NULL, status text NOT NULL)`,
+		`INSERT INTO public.courses (course_id, course_name) VALUES (1, 'Algebra')`,
+		`INSERT INTO public.enrollments (enrollment_id, course_id, student_id, status) VALUES (10, 1, 500, 'enrolled')`,
+	} {
+		if _, err := writer.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = writer.ExecContext(context.Background(), `DROP TABLE IF EXISTS public.enrollments`)
+		_, _ = writer.ExecContext(context.Background(), `DROP TABLE IF EXISTS public.courses`)
+	})
+
+	adapter, err := standardadapter.NewCollection(collectionWorld(), writer, standardadapter.PostgresDialect(), "school_core")
+	if err != nil {
+		t.Fatalf("compose collection adapter: %v", err)
+	}
+	adapter.OutcomeWords = standardadapter.Outcomes{Updated: "saved", Conflict: "conflict"}
+	digest, err := adapter.StoredDigest(ctx, "school.enrollment.save_all_direct", int64(1))
+	if err != nil {
+		t.Fatalf("read the stored digest: %v", err)
+	}
+
+	replacementA := []map[string]any{
+		{"school.enrollment.enrollment_id": int64(11), "school.enrollment.student_id": int64(501), "school.enrollment.status": "enrolled"},
+		{"school.enrollment.enrollment_id": int64(12), "school.enrollment.student_id": int64(502), "school.enrollment.status": "active"},
+	}
+	replacementB := []map[string]any{
+		{"school.enrollment.enrollment_id": int64(21), "school.enrollment.student_id": int64(503), "school.enrollment.status": "active"},
+		{"school.enrollment.enrollment_id": int64(22), "school.enrollment.student_id": int64(504), "school.enrollment.status": "enrolled"},
+	}
+
+	type attempt struct {
+		outcome string
+		err     error
+	}
+	results := make([]attempt, 2)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	sets := [2][]map[string]any{replacementA, replacementB}
+	for i := range results {
+		i := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			result, err := adapter.Invoke(ctx, "school.enrollment.save_all_direct", detailInput(digest, sets[i]))
+			results[i].err = err
+			results[i].outcome = string(result.Outcome)
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	saved, conflicts := 0, 0
+	for _, result := range results {
+		if result.err != nil {
+			t.Fatalf("a concurrent save returned an execution error: %v", result.err)
+		}
+		switch result.outcome {
+		case "saved":
+			saved++
+		case "conflict":
+			conflicts++
+		default:
+			t.Fatalf("concurrent save outcome=%q, want saved or conflict", result.outcome)
+		}
+	}
+	if saved != 1 || conflicts != 1 {
+		t.Fatalf("outcomes saved=%d conflict=%d, want exactly 1 and 1", saved, conflicts)
+	}
+
+	// The stored set is exactly one writer's replacement; no mix of both.
+	var count int
+	if err := writer.QueryRowContext(ctx, `SELECT count(*) FROM public.enrollments WHERE course_id = 1`).Scan(&count); err != nil {
+		t.Fatalf("count stored detail: %v", err)
+	}
+	if count != len(replacementA) {
+		t.Fatalf("stored rows=%d, want %d", count, len(replacementA))
+	}
+	var aRows, bRows int
+	if err := writer.QueryRowContext(ctx, `SELECT count(*) FROM public.enrollments WHERE enrollment_id IN (11,12)`).Scan(&aRows); err != nil {
+		t.Fatalf("count A: %v", err)
+	}
+	if err := writer.QueryRowContext(ctx, `SELECT count(*) FROM public.enrollments WHERE enrollment_id IN (21,22)`).Scan(&bRows); err != nil {
+		t.Fatalf("count B: %v", err)
+	}
+	if (aRows == len(replacementA)) == (bRows == len(replacementB)) {
+		t.Fatalf("stored set is not exactly one replacement: A=%d B=%d", aRows, bRows)
+	}
+}
