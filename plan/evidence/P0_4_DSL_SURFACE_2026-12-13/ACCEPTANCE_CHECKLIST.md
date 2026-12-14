@@ -8,7 +8,7 @@
 
 ## 統合面
 
-記録時点のreference testは**302 PASS**（`TestAcceptanceChecklistPassRowsNameATest`が各PASS行の試験名を検査）。
+記録時点のreference testは**329 PASS**（`TestAcceptanceChecklistPassRowsNameATest`が各PASS行の試験名を検査）。
 
 | 面 | 状態 | 根拠 | 主な試験 |
 | --- | --- | --- | --- |
@@ -29,6 +29,12 @@
 | 行集合の型検査 | PASS | data/属性ID・値型、`:check-rows` | `TestValidateRowsFindsAWrongValueType` |
 | 製品Workspace直接読取 | PASS | `workspace.Load`のNamespace/選択/例示 | `TestLoadWorkspaceReconstructsTheProductDeclarations` |
 | 製品CLI `tei dsl` | PASS | read-only観測路、exit code、契約試験 | `TestDslCommandDecidesWithTheShellExitCodes` |
+| 存在量化子（#7154語彙照合） | PASS | some-above/some-below/some-outside、witness行順非依存・空関係反例・不正range拒否 | `TestSomeAboveWitnessDecidesAndEmptyRefutes` |
+| coverage語彙境界（#8748） | PASS | complete/partialのみ、unestablishedは行集合coverageとして拒否 | `TestReferenceCoverageVocabularyBoundary` |
+| 製品parser・Studio境界 | PASS | DSL頭は製品宣言表に無い・`.dsl`は製品Loaderが読まない | `TestDSLHeadsAreNotProductTopLevelDeclarations` |
+| relation key修飾＋製品validate通過 | PASS | 裸local symbolを所有Dataで修飾、射影Workspaceが`tei validate` ok | `TestOneConceptRelationKeysAreCanonical` |
+| 未読/欠落の区別 | PASS | JSON `{"unread":true}`・CSV `\N`、反例を隠さない・欠落は最初の欠落行で停止 | `TestOneRecordUnreadDoesNotHideCounterexample` |
+| examples digest正規化 | PASS | typed/raw同一例示は同一digest、セル変更はexamplesのみ | `TestShellExamplesDigestTypedAndRawAgree` |
 
 ## 未達・境界
 
@@ -47,9 +53,13 @@
 
 ## 次に実装できる候補（Owner判断を要さない）
 
-1. `:digest namespace`のtypes/operators件数の独立Expected。
-2. `:show implementations`の選択済み/未選択の全表Expected。
-3. `:show types`のvalues複数型の全表Expected。
+旧候補（`:digest namespace`件数・`:show implementations`全表・`:show types` values全表）は
+実装済み（`TestShellNamespaceJSONTypeAndOperatorCounts`・`TestShellImplementationsFullTable`・
+`TestShellTypesValuesFullTable`）。残る非Owner候補:
+
+1. スカラScope（複数関係・集約の外側）の意味確定と実装。
+2. `:show examples`の複数表構成の全表独立Expected。
+3. D1〜D4判断材料の最終確認（整理済み・判断はOwner待ち）。
 
 ## 何を主張しないか
 
