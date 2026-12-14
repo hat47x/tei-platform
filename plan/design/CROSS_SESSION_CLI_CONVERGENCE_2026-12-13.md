@@ -84,6 +84,11 @@ reference package内の `Shell` の数値は変えない（参照実装の試験
 - Studio: `internal/studiohost.ReadOnlyCommandSurfaces` が広告済みread-only型付きcommandと副コマンドを台帳から導出し、4つのStudio surface名を付ける。`StudioBridge.CommandPalette` が起動時に保持した `command-catalog` からsurfaceを返す。`TestCommandPaletteDerivesFromTheLoadedCatalogue` で固定。
 - 追加合流（同日3巡目）: 最新 `origin/main`（#8720 target read coverageを含む）とP0-4最新tip `727e0e7329` をmergeした。P0-4のrebaseに伴うadd/add衝突はP0-4側を採用し、P0-2側の終了コード写像・節索引・リンク修正を再適用した。
 
+- 追加合流（同日4巡目）: 最新 `origin/main`（`6557b4af03`、本branchは309コミット遅れ）とP0-4最新tip（`d745acb32d`）をmergeした。mainは `collection-save`・`plugin-trust-directory`・`plugin-revocation-list` を追加し、MCP参照Adapterの試験群を再編している。
+- `collection-save`（mainでは未宣言のliteralなし・acceptedCommandsのみ）を未広告commandの宣言として`cliCommandDecl` へ移し、placement（application/collection/save）・`command-catalog`・`commands -all`・補完・`commands -all` の封筒判定へ載せた。`plugin-trust-directory`・`plugin-revocation-list` の宣言には`AcceptedFlags` と `ResultEnvelope` を足し、`declaredCommandDecls()` の登録へ加えた。
+- 終了コード表: `collection-save` が返す8符号（`POSTGRES_STORE_UNCONFIGURED`・`COLLECTION_*` 等）を`cliops.ExitRules` に足し、`TestEveryEmittedErrorCodeHasAnExitRule` を `fail*` helper の呼び出しまで広げた（134行、全emit符号を被覆）。
+- 統合後にplan-checkの2件（P0-4継続設計の索引欠落・statusの重複領域行）を直した。
+
 残る未決は §6 のまま（dslの `-json` 契約、`.dsl` Sourceの製品入力化、session server/cache、他shellの深い補完、`commands` 既定v1切替、平坦名の版付き移行）。
 
 ## 6. 未決（この文書で決めない）
