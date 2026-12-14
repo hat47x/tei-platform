@@ -42,12 +42,19 @@ func projectIndexTraceCommand(out io.Writer, workspacePath, worldPath, format, t
 			fmt.Errorf("feature %s is not in this Workspace's feature map", id)), 1)
 	}
 	if format == "text" {
-		return 0, writeProjectIndexTraceText(out, trace)
+		if err := writeProjectIndexTraceText(out, trace); err != nil {
+			return 2, err
+		}
+		return 0, nil
 	}
-	return emitResult(out, resultEnvelope("project-index", resultModeTrace, projectIndexTraceValue{
+	code, err := emitResult(out, resultEnvelope("project-index", resultModeTrace, projectIndexTraceValue{
 		Trace:     trace,
 		Workspace: workspaceIdentityPointer(result),
 	}), 0)
+	if err != nil {
+		return 2, err
+	}
+	return code, nil
 }
 
 type projectIndexTraceValue struct {
