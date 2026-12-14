@@ -136,7 +136,9 @@ func TestApplicationScreenOmitsTargetWhenAllFormsFail(t *testing.T) {
 	// can still derive operations. No empty screen or transition may result.
 	for _, mapping := range world.Persistence {
 		if mapping.SemanticData == "sales.order" {
-			world.Persistence = append(world.Persistence, mapping)
+			second := mapping
+			second.ID = mapping.ID + "_second"
+			world.Persistence = append(world.Persistence, second)
 			break
 		}
 	}
