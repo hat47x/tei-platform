@@ -226,6 +226,16 @@ number行スコープ）・それを読む6 ruleを宣言する。同じtyped ro
 さらに同じSourceはShellの`:show`群・`:digest`で答え、native＋authoringへ射影して
 製品Workspaceとして再読し、同じruleを同じ行で判定する（1つの意味・複数の表層）。
 
+## 診断コードの分類（`docs/adding-an-operator.md`の規則）
+
+新しい診断コードには、それを発生させる試験が要る。`TestDiagnosticCatalogueIsClassified`は
+非テストsource内の全`E_*`コードを列挙し、次のいずれかに分類されていないコードがあればFAILする:
+`diagnosticCases`（そのコードを発生させる小さな不良入力）、他のunit testによる言及、
+`diagnosticNotYetExercised`（未作成理由つき）。
+`TestDiagnosticCasesProduceTheirCode`は各caseが**実際にそのコードを発生させる**ことを確認する。
+現在の実測: 93コード中、**case 18件**が実発生、残りは言及または未作成理由つき。新しいコードを足すと
+ガードが未分類として拒否する（2026-12-14時点）。
+
 ## 既存`reference/dsl-language-plugin`（#988）との関係
 
 - `reference/dsl-language-plugin`は**製品Parser**（`syntax.NewParser.ParseSemanticFile`）を
