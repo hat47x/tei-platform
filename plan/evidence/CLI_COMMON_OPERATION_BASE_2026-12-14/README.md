@@ -36,7 +36,7 @@
 
 | コマンド | 結果 |
 | --- | --- |
-| `go test ./internal/cliops ./cmd/tei -run '<P0-2の台帳・補完・shell・終了コード・名前空間>' -count=1` | **PASS**（cliops 1.2s、cmd/tei 13.5s） |
+| `go test ./internal/cliops ./cmd/tei -run '<P0-2の台帳・補完・shell・終了コード・名前空間>' -count=1` | **PASS**（cliops 2.2s、cmd/tei 108.8s。main merge後の最新） |
 | `go test ./cmd/tei -run 'TestGeneratedCompletionScripts\|TestCompletionQueryAnswers\|TestInProcessCompletionAgrees' -count=1 -v` | **PASS**。zsh・fishは未インストールで **SKIP**（構文検査のみskip）、bash・PowerShellはPASS |
 | `go test ./cmd/tei -run 'TestGeneratedCompletionScriptsSupportFileArguments\|TestCompletion\|TestInProcessCompletion' -count=1` | **PASS**（11.3s。4 shellのファイル補完fallbackを含む） |
 | `go test ./internal/cliops -run 'TestComplete' -count=1` | **PASS**（1.5s。`TestCompleteEqualsFlagValue` を含む） |
@@ -71,6 +71,7 @@ MCPの全packageは既定10分timeoutでは高負荷時に切れたが、30分ti
   - `studio-palette-ui`: Studio bootstrapのコマンドパレットと純関数・JS試験。完了報告あり。leadが差分を確認し、検索対象へ`object`を追加、Go/JS試験・ビルドを再実行した。実ブラウザー表示は未実施。
 - 子は再委任していない。変更ファイル・実試験・未達は各報告とこの記録に残した。`crowllm` の要求モデルはこのSessionで利用できなかったため、次回も同一Sessionでは同じ制約が残る（新規Sessionではプロファイルの`allowedModels`が適用される）。
 - 追加（2026-12-14、subagent_oss）: `claims-audit` と `completion-review` を並列委任した。`claims-audit` は「helpが105件」「`tei shell -c` が動く」と報告したが、leadの再実測では help usage は**126名**、`tei commands` は**62件**、`tei shell` に `-c` は無い（報告は不正確）。`completion-review` は**閉会メッセージなしで失敗**。leadが引き取り、生成scriptのadversarial確認で `-flag=value` の値補完欠落を発見し、共有`Complete`・4 shell・試験を追加した。
+- 追加（同日、subagent_oss `equals-verify`）: `-format=j`→`-format=json`等の値補完は実測で一致。一方「bash scriptがCRLFで`bash -n`に失敗」「zsh/fishは生成されない」との報告は**leadの再実測で否定**した（生成scriptにCRは無く、zsh/fishも非空。失敗はWindowsの`bash`がWSLでWindowsパスを開けない既知の検査条件）。生成器の欠陥ではないため、修正せず検査条件の誤りとして記録する。
 
 ## 7. 未達・未確認（この記録で閉じない）
 
