@@ -112,10 +112,10 @@ type Reference struct {
 // Coverage reports how much of the managed inventory the feature map owns. It
 // is a count of files, not a measure of design completeness.
 type Coverage struct {
-	IndexedRoots []string `json:"indexedRoots,omitempty"`
+	IndexedRoots []string `json:"indexedRoots"`
 	ManagedFiles int      `json:"managedFiles"`
 	OwnedFiles   int      `json:"ownedFiles"`
-	Unowned      []string `json:"unowned,omitempty"`
+	Unowned      []string `json:"unowned"`
 }
 
 // StartHere is one step of the newcomer reading order: the feature's name,

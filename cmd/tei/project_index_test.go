@@ -61,6 +61,7 @@ type projectindexResult struct {
 			Path string `json:"path"`
 		} `json:"evidence"`
 	} `json:"references"`
+	Findings []json.RawMessage `json:"findings"`
 	Features []struct {
 		ID           string `json:"id"`
 		Title        string `json:"title"`
@@ -94,6 +95,11 @@ func TestProjectIndexUnindexedWorkspaceIsAValidEmptyMap(t *testing.T) {
 	}
 	if result.Mode != "unindexed" || len(result.Features) != 0 || len(result.StartHere) != 0 {
 		t.Fatalf("unindexed result=%+v", result)
+	}
+	// Empty collections are [] rather than null so a reader that iterates the
+	// field does not need a separate null branch (#3456).
+	if result.Features == nil || result.StartHere == nil || result.References == nil || result.Findings == nil {
+		t.Fatalf("unindexed projection wrote a null collection: %+v", result)
 	}
 	if result.Coverage.ManagedFiles == 0 {
 		t.Fatalf("coverage did not count the reference workspace: %+v", result.Coverage)
