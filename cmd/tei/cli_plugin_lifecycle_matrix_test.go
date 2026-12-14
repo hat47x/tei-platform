@@ -13,12 +13,13 @@ import (
 // TestPluginLifecycleMatrixAtTheCLI pins what the six plugin lifecycle
 // operations actually answer on the reference Workspace (P0-3, #951/#1251/#1016).
 //
-// The point is not that every operation succeeds. Two of them refuse, and the
-// refusals are part of the contract: dependency closure and version
-// compatibility read SB-1 package bytes, so they cannot answer a question about
-// a plugin the Workspace merely declares. A reader who mistakes "the CLI has a
-// dependency-closure command" for "the CLI resolves the dependencies of my
-// declared plugins" is exactly the confusion this test prevents.
+// The point is not that every operation succeeds. Two of them refuse when given
+// only one of their two required inputs: dependency closure and version
+// compatibility judge SB-1 package bytes against a workspace, so they need both.
+// A reader who sees the workspace-only refusal and concludes "these commands
+// cannot answer for my workspace" has misread it — the first draft of the
+// lifecycle record did exactly that, and the combined success corrected it.
+// Both refusals and the success are pinned here.
 //
 // The Expected here is independent of the implementation: each outcome was
 // measured with a real binary built from main and recorded in
@@ -164,16 +165,97 @@ func TestPluginLifecycleMatrixAtTheCLI(t *testing.T) {
 		t.Errorf("update without a lock must name lock-not-provided: %+v", exchangeShape)
 	}
 
-	// 6. Dependency resolution has two doors. The package door refuses a
-	// workspace-only question, and the refusal is an input problem (exit 2).
+	// 6. Dependency resolution needs BOTH doors, not one of two. A workspace
+	// alone refuses, a package alone refuses, and the two together answer. The
+	// first draft of the lifecycle record read the workspace-only refusal as
+	// "two separate doors"; measuring the package-only refusal and then the
+	// combined success corrected it. Both refusals and the success are pinned
+	// here so that misreading cannot come back.
 	for _, command := range []string{"plugin-dependency-closure", "plugin-version-compatibility"} {
-		refusal := run(2, command, "-workspace", reference, "-environment", "development")
-		if refusal.OK {
-			t.Fatalf("%s must refuse a workspace-only question: %+v", command, refusal)
+		workspaceOnly := run(2, command, "-workspace", reference, "-environment", "development")
+		if workspaceOnly.OK {
+			t.Fatalf("%s must refuse without -package: %+v", command, workspaceOnly)
 		}
-		if refusal.Error == nil || refusal.Error.Code != "INVALID_ARGUMENT" {
-			t.Fatalf("%s refusal code: %+v", command, refusal.Error)
+		if workspaceOnly.Error == nil || workspaceOnly.Error.Code != "INVALID_ARGUMENT" {
+			t.Fatalf("%s workspace-only refusal code: %+v", command, workspaceOnly.Error)
 		}
+	}
+
+	// The package door, with real SB-1 bytes materialized from the example's
+	// declarations. This builds nothing and invokes nothing: it derives the
+	// canonical package bytes and reads them back.
+	example := filepath.Join("..", "..", "examples", "first-plugin")
+	packagePath := filepath.Join(t.TempDir(), "tei-memo-store-package.json")
+	materialize := run(0, "plugin-package-materialize",
+		"-build-intent", filepath.Join(example, "build-intent.json"),
+		"-build-catalog", filepath.Join(example, "build-catalog.json"),
+		"-out", packagePath)
+	if !materialize.OK {
+		t.Fatalf("materialize must succeed: %+v", materialize)
+	}
+	if _, err := os.Stat(packagePath); err != nil {
+		t.Fatalf("materialize must write the package: %v", err)
+	}
+
+	// A package alone is not enough either: the closure is judged against a
+	// workspace, so it demands exactly one of -workspace/-world as well.
+	packageOnly := run(2, "plugin-dependency-closure", "-package", packagePath)
+	if packageOnly.OK {
+		t.Fatalf("closure must refuse a package without a workspace: %+v", packageOnly)
+	}
+
+	closure := run(0, "plugin-dependency-closure", "-package", packagePath,
+		"-workspace", example, "-environment", "development")
+	if !closure.OK || closure.Result == nil {
+		t.Fatalf("closure with both inputs must succeed: %+v", closure)
+	}
+	var closureShape struct {
+		Closure struct {
+			Complete   bool     `json:"complete"`
+			Direct     int      `json:"direct"`
+			Transitive int      `json:"transitive"`
+			Missing    []string `json:"missing"`
+		} `json:"closure"`
+	}
+	if err := reMarshal(closure.Result, &closureShape); err != nil {
+		t.Fatal(err)
+	}
+	if !closureShape.Closure.Complete || len(closureShape.Closure.Missing) != 0 {
+		t.Errorf("the example plugin has no dependencies, so its closure must be complete: %+v", closureShape.Closure)
+	}
+
+	// Adoption separates "already declared" from "dependency unresolved". The
+	// example plugin is already in this workspace's catalogue, so it is not
+	// adoptable — and the blocker must say which of the two reasons it is.
+	adoption := run(0, "plugin-package-adoption", "-package", packagePath,
+		"-workspace", example, "-environment", "development")
+	if !adoption.OK || adoption.Result == nil {
+		t.Fatalf("adoption must complete as an observation: %+v", adoption)
+	}
+	var adoptionShape struct {
+		Adoption struct {
+			Adoptable bool `json:"adoptable"`
+			Blockers  []struct {
+				Code string `json:"code"`
+			} `json:"blockers"`
+		} `json:"adoption"`
+	}
+	if err := reMarshal(adoption.Result, &adoptionShape); err != nil {
+		t.Fatal(err)
+	}
+	if adoptionShape.Adoption.Adoptable {
+		t.Errorf("an already-declared package must not be adoptable: %+v", adoptionShape.Adoption)
+	}
+	if len(adoptionShape.Adoption.Blockers) == 0 ||
+		adoptionShape.Adoption.Blockers[0].Code != "ADOPTION_PACKAGE_ALREADY_DECLARED" {
+		t.Errorf("adoption must name already-declared, not a dependency failure: %+v", adoptionShape.Adoption)
+	}
+
+	// Version compatibility answers with the same pair of inputs.
+	compat := run(0, "plugin-version-compatibility", "-package", packagePath,
+		"-workspace", example, "-environment", "development")
+	if !compat.OK || compat.Result == nil {
+		t.Fatalf("version compatibility with both inputs must succeed: %+v", compat)
 	}
 
 	// The common foundation is not complete, and the report must keep saying so.
