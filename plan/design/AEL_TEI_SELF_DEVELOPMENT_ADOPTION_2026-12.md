@@ -25,7 +25,7 @@
 **動く（実リポジトリで確認）**: `origin/main`を統合したブランチで `tei ael check -root . -format text` が `packages=592 components=5 rules=11 findings=0 errors=0 warnings=0`、`status: clean`、終了コード0を返した（CIのrepository-health内の記録）。CIの健康確認では`TEI_AEL_VERIFY=1`で`tei ael verify`も実行する。
 
 **採用した設計判断**:
-1. 構成単位は、現行文書が示す粒度（`cmd`、`core`、`internal`、`plugins`、`tools`）の5つにとどめた。`internal/`の下位分割は、実測した依存辺と設計文書の裏付けが揃うまで行わない。`internal/`が複数の上位概念へ密に依存している事実を、推測の分割で隠さない。
+1. 構成単位は、現行文書が示す製品の粒度（`cmd`、`core`、`internal`、`plugins`、`tools`）を基本にしつつ、`internal/ael`を`architecture-checker`として分離した。実測で`internal/ael`はTEIのどのパッケージもimportせず、importするのは`cmd/tei`だけで、製品の意味・永続化・生成から独立している。`internal/`の残りは密に相互依存しているため、追加の下位分割は実測した依存辺と設計文書の裏付けが揃うまで行わない。推測の分割で依存の実態を隠さない。
 2. 依存規則は層の順序と明示的な`allowedEdges`で表し、同一構成単位内のimportだけを無条件に許す。層に反する辺はエラーとして報告する。
 3. 規約違反と既知の負債は`warning`で報告し、既定では終了コードを変えない。負債を隠すためではなく、件数と場所を見える状態に保つためである。制約は`error`が既定で、`severity`を明示した場合だけ警告になる。
 4. 生成ファイル、テストファイル、`package main`は、制約の対象から既定で外す。これらは製品の構成判断ではなく、生成・試験・プログラムの都合である。
