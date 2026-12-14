@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -99,12 +100,48 @@ func ReadJournal(path string) ([]Record, error) {
 	return records, nil
 }
 
+// CanonicalJournalPath resolves an existing journal or the directory of a
+// journal that has not yet been created. Reject dangling symlinks and
+// non-regular files rather than deriving a second lock from an alias.
+func CanonicalJournalPath(path string) (string, error) {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := filepath.EvalSymlinks(absolute)
+	if err == nil {
+		info, statErr := os.Stat(resolved)
+		if statErr != nil {
+			return "", statErr
+		}
+		if !info.Mode().IsRegular() {
+			return "", fmt.Errorf("journal must be a regular file")
+		}
+		return resolved, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	if _, statErr := os.Lstat(absolute); !errors.Is(statErr, os.ErrNotExist) {
+		return "", fmt.Errorf("journal path cannot be resolved")
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(absolute))
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(parent, filepath.Base(absolute)), nil
+}
+
 // AcquireJournalLock takes an exclusive journal lock for the duration of one
 // attempt. It keeps two processes from both writing an intent and sending with
 // the same key. The lock is a sibling file, so the journal itself stays append-
 // only. A crashed process can leave the lock behind; the caller sees
 // JOURNAL_LOCKED rather than a silently concurrent send.
 func AcquireJournalLock(path string) (release func() error, err error) {
+	path, err = CanonicalJournalPath(path)
+	if err != nil {
+		return nil, fmt.Errorf("resolve the journal: %w", err)
+	}
 	lockPath := path + ".lock"
 	file, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {

@@ -71,6 +71,13 @@ func runExternalCallCommand(out io.Writer, args externalCallArgs) (int, error) {
 	if args.lookup && args.idempotencyKey == "" {
 		return failure("LOOKUP_REQUIRES_IDEMPOTENCY_KEY", fmt.Errorf("a lookup needs -idempotency-key"))
 	}
+	if args.journalPath != "" {
+		canonical, err := externalcall.CanonicalJournalPath(args.journalPath)
+		if err != nil {
+			return failure("JOURNAL_PATH_INVALID", err)
+		}
+		args.journalPath = canonical
+	}
 	if err := rejectExternalCallOverwrite(args); err != nil {
 		return failure("OUTPUT_OVERWRITES_INPUT", err)
 	}
@@ -287,6 +294,9 @@ func rejectExternalCallOverwrite(args externalCallArgs) error {
 		{"request", args.requestPath},
 	}
 	if args.outPath != "" {
+		if args.journalPath != "" && sameFilesystemPath(args.outPath, args.journalPath+".lock") {
+			return fmt.Errorf("-out names the journal lock; refusing to overwrite it")
+		}
 		if args.journalPath != "" && sameFilesystemPath(args.outPath, args.journalPath) {
 			return fmt.Errorf("-out and -journal name the same file; refusing to overwrite the journal")
 		}
@@ -298,6 +308,9 @@ func rejectExternalCallOverwrite(args externalCallArgs) error {
 	}
 	if args.journalPath != "" {
 		for _, input := range inputs {
+			if input.path != "" && sameFilesystemPath(args.journalPath+".lock", input.path) {
+				return fmt.Errorf("-journal lock and -%s name the same file", input.name)
+			}
 			if input.path != "" && sameFilesystemPath(args.journalPath, input.path) {
 				return fmt.Errorf("-journal and -%s name the same file; refusing to append attempt records to the %s", input.name, input.name)
 			}
@@ -313,6 +326,12 @@ func sameFilesystemPath(a, b string) bool {
 		return filepath.Clean(a) == filepath.Clean(b)
 	}
 	if filepath.Clean(absoluteA) == filepath.Clean(absoluteB) {
+		return true
+	}
+	// Parent symlinks can alias a not-yet-created journal or output.
+	canonicalA, resolveA := externalcall.CanonicalJournalPath(absoluteA)
+	canonicalB, resolveB := externalcall.CanonicalJournalPath(absoluteB)
+	if resolveA == nil && resolveB == nil && canonicalA == canonicalB {
 		return true
 	}
 	infoA, statA := os.Stat(absoluteA)
