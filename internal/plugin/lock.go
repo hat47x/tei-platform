@@ -256,38 +256,79 @@ func EnvironmentLockFingerprint(l Lock, environmentID core.CanonicalID) (string,
 }
 
 func (c Catalog) ResolveEnvironmentWithLock(env environment.Environment, lock Lock) (ResolvedSet, error) {
+	resolved, _, err := ResolveEnvironmentWithLockedDefinitions(c, env, lock)
+	return resolved, err
+}
+
+// ResolveEnvironmentWithLockedDefinitions returns the checked definitions in
+// resolved plugin order. Consumers must not select them again by ID and version
+// from the original catalog. Nested data still belongs to the catalog.
+func ResolveEnvironmentWithLockedDefinitions(c Catalog, env environment.Environment, lock Lock) (ResolvedSet, []Definition, error) {
 	if err := validatePluginLock(lock); err != nil {
-		return ResolvedSet{}, err
+		return ResolvedSet{}, nil, err
 	}
 	el, ok := lock.environment(env.ID)
 	if !ok {
-		return ResolvedSet{}, lockMismatch("plugin lock has no environment %s", env.ID)
+		return ResolvedSet{}, nil, lockMismatch("plugin lock has no environment %s", env.ID)
 	}
 	var subset []Definition
 	for _, lp := range el.Plugins {
-		def, ok := exactDefinition(c.Plugins, Identity{ID: lp.ID, Version: lp.Version})
-		if !ok {
-			return ResolvedSet{}, lockMismatch("locked plugin %s@%s is not available", lp.ID, lp.Version)
+		def, err := c.lockedDefinition(lp)
+		if err != nil {
+			return ResolvedSet{}, nil, err
 		}
 		if got := DefinitionFingerprint(def); got != lp.Fingerprint {
-			return ResolvedSet{}, lockMismatch("locked plugin %s@%s fingerprint diverged", lp.ID, lp.Version)
+			return ResolvedSet{}, nil, lockMismatch("locked plugin %s@%s fingerprint diverged", lp.ID, lp.Version)
 		}
 		if lp.ArtifactDigest != def.Artifact.Digest {
-			return ResolvedSet{}, lockMismatch("locked plugin %s@%s artifact digest diverged", lp.ID, lp.Version)
+			return ResolvedSet{}, nil, lockMismatch("locked plugin %s@%s artifact digest diverged", lp.ID, lp.Version)
 		}
 		subset = append(subset, def)
 	}
 	r, err := (Catalog{Plugins: subset, Bundles: c.Bundles}).ResolveEnvironment(env)
 	if err != nil {
-		return ResolvedSet{}, lockMismatch("locked resolution for %s: %s", env.ID, err.Error())
+		return ResolvedSet{}, nil, lockMismatch("locked resolution for %s: %s", env.ID, err.Error())
 	}
 	if len(r.Plugins) != len(el.Plugins) {
-		return ResolvedSet{}, lockMismatch("plugin lock for %s contains a different plugin set than current requirements", env.ID)
+		return ResolvedSet{}, nil, lockMismatch("plugin lock for %s contains a different plugin set than current requirements", env.ID)
 	}
 	for i := range r.Plugins {
 		if r.Plugins[i].ID != el.Plugins[i].ID || r.Plugins[i].Version != el.Plugins[i].Version {
-			return ResolvedSet{}, lockMismatch("plugin lock for %s does not match current requirements", env.ID)
+			return ResolvedSet{}, nil, lockMismatch("plugin lock for %s does not match current requirements", env.ID)
 		}
 	}
-	return r, nil
+	return r, subset, nil
+}
+
+// lockedDefinition considers only the selected pin. A duplicate is ambiguous
+// even if every declaration agrees. Compare all matches until a difference is
+// found so the detail is independent of catalog order, without exposing hashes.
+func (c Catalog) lockedDefinition(pin LockedPlugin) (Definition, error) {
+	var def Definition
+	var fingerprint string
+	found := false
+	for _, candidate := range c.Plugins {
+		if candidate.ID != pin.ID || candidate.Version != pin.Version {
+			continue
+		}
+		if !found {
+			def, found = candidate, true
+			continue
+		}
+		// Normalization sorts nested slices; don't rewrite duplicate inputs
+		// just to explain why they were refused.
+		if fingerprint == "" {
+			fingerprint = DefinitionFingerprint(cloneBuildDefinition(def))
+		}
+		if DefinitionFingerprint(cloneBuildDefinition(candidate)) != fingerprint {
+			return Definition{}, lockMismatch("locked plugin %s@%s is declared more than once with different definition fingerprints", pin.ID, pin.Version)
+		}
+	}
+	if fingerprint != "" {
+		return Definition{}, lockMismatch("locked plugin %s@%s is declared more than once with identical definition fingerprints", pin.ID, pin.Version)
+	}
+	if !found {
+		return Definition{}, lockMismatch("locked plugin %s@%s is not available", pin.ID, pin.Version)
+	}
+	return def, nil
 }
