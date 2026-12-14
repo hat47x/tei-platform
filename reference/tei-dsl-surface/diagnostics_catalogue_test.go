@@ -518,6 +518,20 @@ rule demo.d.r
 		}
 		return ds
 	},
+	"E_PRODUCT_NAMESPACE": func(t *testing.T) *Diagnostics {
+		ds := ProjectabilityBoundaries(lowerFiles(t, filepath.Join("fixtures", "aggregates.demo.dsl")))
+		if len(ds) == 0 {
+			t.Fatalf("no projectability diagnostics")
+		}
+		return &Diagnostics{Items: ds}
+	},
+	"E_PRODUCT_RULE_ROW_FLAG": func(t *testing.T) *Diagnostics {
+		ds := ProjectabilityBoundaries(lowerFiles(t, filepath.Join("fixtures", "sales.partial.dsl")))
+		if len(ds) == 0 {
+			t.Fatalf("no projectability diagnostics")
+		}
+		return &Diagnostics{Items: ds}
+	},
 }
 
 // diagnosticNotYetExercised lists codes that no case above produces yet. An

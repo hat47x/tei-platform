@@ -36,6 +36,7 @@
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
+| 製品射影可能性の境界観測 | PASS | `ProjectabilityBoundaries`がrefutes-on-per-record（D5）とnamespace外宣言（D6）を列挙し、clean sourceは0件 | `TestProjectabilityBoundariesAreReported`・`TestCleanSourceHasNoProjectabilityBoundary` |
 | absent as 4名（zero/empty/false/open） | PASS | `open`は方向依存（下限=最早日/上限=最末日）で欠落の制約を無くし、`false`はtruth。写像なしはundecided | `TestOpenDayBoundsConstrainNothing`・`TestAbsentFalseTruth` |
 | 全fixtureの製品validate横断 | PASS | 全`fixtures/*.dsl`を射影→製品validate。妥当はexit 0、境界は拒否理由文字列を要求（skipなし） | `TestEveryReferenceFixtureProjectsToAValidWorkspace` |
 | 属性型語彙の製品stdlib一致 | PASS | `fixtures/*.dsl`の属性型が製品stdlib型（12種）か宣言型のみ。`std.truth`→`std.boolean`修正の回帰 | `TestFixtureAttributeTypesAreProductTypes` |
@@ -58,6 +59,7 @@
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
+| 製品射影可能性の境界観測 | PASS | `ProjectabilityBoundaries`がrefutes-on-per-record（D5）とnamespace外宣言（D6）を列挙し、clean sourceは0件 | `TestProjectabilityBoundariesAreReported`・`TestCleanSourceHasNoProjectabilityBoundary` |
 | absent as 4名（zero/empty/false/open） | PASS | `open`は方向依存（下限=最早日/上限=最末日）で欠落の制約を無くし、`false`はtruth。写像なしはundecided | `TestOpenDayBoundsConstrainNothing`・`TestAbsentFalseTruth` |
 | 全fixtureの製品validate横断 | PASS | 全`fixtures/*.dsl`を射影→製品validate。妥当はexit 0、境界は拒否理由文字列を要求（skipなし） | `TestEveryReferenceFixtureProjectsToAValidWorkspace` |
 | 属性型語彙の製品stdlib一致 | PASS | `fixtures/*.dsl`の属性型が製品stdlib型（12種）か宣言型のみ。`std.truth`→`std.boolean`修正の回帰 | `TestFixtureAttributeTypesAreProductTypes` |

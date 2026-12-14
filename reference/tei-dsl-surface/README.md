@@ -238,6 +238,20 @@ any入力の属性型は`std.json`）。
 同一sourceで宣言した型だけを許す。この一致が無いと射影Workspaceは製品`tei validate`で
 `UNKNOWN_SEMANTIC_ATTRIBUTE_TYPE`により拒否される（CLI印字射影のvalidateテストが検出した実バグ）。
 
+## 製品射影可能性の境界（観測。判断はしない）
+
+`ProjectabilityBoundaries(w)`は、参照が受理するが**製品rule-authoringが拒否する**宣言・演算を
+列挙する（意味は変えない読み取り専用の観測）。
+
+| 診断 | 条件 | 関連する判断 |
+| --- | --- | --- |
+| `E_PRODUCT_RULE_ROW_FLAG` | operatorが`refutes/confirms on some rows`を述べるが全行読み入力を持たない | D5 |
+| `E_PRODUCT_NAMESPACE` | operator/type宣言のidがsource namespaceに属さない | D6 |
+
+`TestProjectabilityBoundariesAreReported`が`sales.partial`（refutes）と`aggregates`（namespace）で
+各診断を、`TestCleanSourceHasNoProjectabilityBoundary`が`concepts`で**0件**を固定する。
+名前は`E_PRODUCT_*`として「製品側の境界観測」であり、参照の意味の失敗ではないと区別する。
+
 ## 診断コードの分類（`docs/adding-an-operator.md`の規則）
 
 新しい診断コードには、それを発生させる試験が要る。`TestDiagnosticCatalogueIsClassified`は
