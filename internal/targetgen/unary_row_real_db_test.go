@@ -36,8 +36,13 @@ func installUnaryRowWorkspace(t *testing.T) string {
 		"operator sales.some_negative:\n" +
 		"  takes value: number of each row\n" +
 		"  confirms on some rows\n\n" +
+		"operator sales.every_non_negative_absent_zero:\n" +
+		"  takes value: number of each row absent as zero\n" +
+		"  refutes on some rows\n\n" +
 		"rule sales.order_line.price_every_non_negative:\n" +
 		"  sales.order_line.unit_price is sales.every_non_negative per sales.order.lines\n\n" +
+		"rule sales.order_line.price_every_non_negative_absent_zero:\n" +
+		"  sales.order_line.unit_price is sales.every_non_negative_absent_zero per sales.order.lines\n\n" +
 		"rule sales.order_line.quantity_every_non_zero:\n" +
 		"  sales.order_line.quantity is sales.every_non_zero per sales.order.lines\n\n" +
 		"rule sales.order_line.quantity_some_zero:\n" +
@@ -54,6 +59,7 @@ func installUnaryRowWorkspace(t *testing.T) string {
 		t.Fatal(err)
 	}
 	addition := "  - operator: sales.every_non_negative\n    use: tei.number.every-non-negative\n" +
+		"  - operator: sales.every_non_negative_absent_zero\n    use: tei.number.every-non-negative\n" +
 		"  - operator: sales.every_non_zero\n    use: tei.number.every-non-zero\n" +
 		"  - operator: sales.some_zero\n    use: tei.number.some-zero\n" +
 		"  - operator: sales.some_negative\n    use: tei.number.some-negative\n"
@@ -69,6 +75,7 @@ func installUnaryRowWorkspace(t *testing.T) string {
 	edited := strings.Replace(string(application), anchor,
 		anchor+
 			"    uses validation sales.order_line.price_every_non_negative\n"+
+			"    uses validation sales.order_line.price_every_non_negative_absent_zero\n"+
 			"    uses validation sales.order_line.quantity_every_non_zero\n"+
 			"    uses validation sales.order_line.quantity_some_zero\n"+
 			"    uses validation sales.order_line.price_some_negative\n", 1)
@@ -96,7 +103,7 @@ func TestTheGeneratedApplicationAnswersUnaryRowOperators(t *testing.T) {
 			line_number bigint not null,
 			item_code varchar not null,
 			quantity numeric not null,
-			unit_price numeric not null,
+			unit_price numeric,
 			shipped_on date
 		)`,
 	} {
@@ -112,11 +119,16 @@ func TestTheGeneratedApplicationAnswersUnaryRowOperators(t *testing.T) {
 		{1, 4001, 1, "0", "-5"},
 		{2, 4002, 1, "2", "10"},
 		{3, 4002, 2, "3", "20"},
+		{4, 4004, 1, "1", "NULL"},
 	} {
+		var price any = row.price
+		if row.price == "NULL" {
+			price = nil
+		}
 		if _, err := db.Exec(`insert into public.order_lines
 			(order_line_id, order_id, line_number, item_code, quantity, unit_price)
 			values ($1, $2, $3, 'M-100', $4, $5)`,
-			row.id, row.order, row.line, row.quantity, row.price); err != nil {
+			row.id, row.order, row.line, row.quantity, price); err != nil {
 			t.Fatalf("insert order_line %d: %v", row.id, err)
 		}
 	}
@@ -125,6 +137,7 @@ func TestTheGeneratedApplicationAnswersUnaryRowOperators(t *testing.T) {
 		Root: root,
 		Rules: []string{
 			"sales.order_line.price_every_non_negative",
+			"sales.order_line.price_every_non_negative_absent_zero",
 			"sales.order_line.quantity_every_non_zero",
 			"sales.order_line.quantity_some_zero",
 			"sales.order_line.price_some_negative",
@@ -134,7 +147,7 @@ func TestTheGeneratedApplicationAnswersUnaryRowOperators(t *testing.T) {
 	if err != nil {
 		t.Fatalf("generate: %v", err)
 	}
-	if len(app.Rules) != 4 {
+	if len(app.Rules) != 5 {
 		t.Fatalf("lowered %d rules, expected four unary row operators", len(app.Rules))
 	}
 	for _, rule := range app.Rules {
@@ -204,10 +217,11 @@ func TestTheGeneratedApplicationAnswersUnaryRowOperators(t *testing.T) {
 			t.Fatalf("order %s coverage=%q, want complete", c.order, body.Coverage)
 		}
 		for rule, want := range map[string]string{
-			"sales.order_line.price_every_non_negative": c.priceNonNegative,
-			"sales.order_line.quantity_every_non_zero":  c.quantityNonZero,
-			"sales.order_line.quantity_some_zero":       c.quantityZero,
-			"sales.order_line.price_some_negative":      c.priceNegative,
+			"sales.order_line.price_every_non_negative":             c.priceNonNegative,
+			"sales.order_line.price_every_non_negative_absent_zero": c.priceNonNegative,
+			"sales.order_line.quantity_every_non_zero":              c.quantityNonZero,
+			"sales.order_line.quantity_some_zero":                   c.quantityZero,
+			"sales.order_line.price_some_negative":                  c.priceNegative,
 		} {
 			if got := body.Answers[rule]; got != want {
 				t.Fatalf("order %s %s=%q, independently expected %q (answers=%v reasons=%v)",
@@ -217,5 +231,39 @@ func TestTheGeneratedApplicationAnswersUnaryRowOperators(t *testing.T) {
 		if len(body.Reasons) != 0 {
 			t.Fatalf("order %s decided answers carry reasons: %v", c.order, body.Reasons)
 		}
+	}
+
+	// A row whose price the database holds as NULL: the plain operator keeps the
+	// row's own reason (a null is a value that is absent, not one read as zero),
+	// and the rule that declares `absent as zero` reads it as zero, which is
+	// not negative.
+	response, err := http.Get("http://" + addr + "/relations?order_id=4004")
+	if err != nil {
+		t.Fatalf("order 4004: %v", err)
+	}
+	var nullBody struct {
+		Coverage string            `json:"coverage"`
+		Answers  map[string]string `json:"answers"`
+		Reasons  map[string]string `json:"reasons"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&nullBody); err != nil {
+		response.Body.Close()
+		t.Fatalf("order 4004: %v", err)
+	}
+	response.Body.Close()
+	if nullBody.Coverage != "complete" {
+		t.Fatalf("order 4004 coverage=%q, want complete", nullBody.Coverage)
+	}
+	if got := nullBody.Answers["sales.order_line.price_every_non_negative"]; got != "undecided" {
+		t.Fatalf("order 4004 price_every_non_negative=%q, want undecided: the price is NULL", got)
+	}
+	if got := nullBody.Reasons["sales.order_line.price_every_non_negative"]; got != "value-null (attribute sales.order_line.unit_price)" {
+		t.Fatalf("order 4004 reason=%q, want value-null about the unit price", got)
+	}
+	if got := nullBody.Answers["sales.order_line.price_every_non_negative_absent_zero"]; got != "satisfied" {
+		t.Fatalf("order 4004 price_every_non_negative_absent_zero=%q, want satisfied: absent as zero is not negative", got)
+	}
+	if _, held := nullBody.Reasons["sales.order_line.price_every_non_negative_absent_zero"]; held {
+		t.Fatalf("order 4004 the absent-as-zero answer carries a reason: %v", nullBody.Reasons)
 	}
 }
