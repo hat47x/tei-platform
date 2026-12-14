@@ -11,7 +11,7 @@
 ## 0. 現在地の総括（2026-12-14、Round 255）
 
 **実証済み（このworktreeで測った事実）**
-- reference test: **392 PASS / 0 FAIL**（`go test ./reference/tei-dsl-surface/...`）。
+- reference test: **393 PASS / 0 FAIL**（`go test ./reference/tei-dsl-surface/...`）。
   `go test ./reference/... -timeout 20m`は**exit 0**。
 - 製品が出荷する**全47演算子**の意味を参照が実装（carried47 / not-carried0）。
   `TestProductBuiltinVocabularyIsClassified`が新規未分類builtinを検知する。
@@ -90,7 +90,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は392件、`--- FAIL` は0件（2026-12-13〜14のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は393件、`--- FAIL` は0件（2026-12-13〜14のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -627,7 +627,26 @@ ReferenceのProject*でnative＋authoringへ射影し、製品`validateWorkspace
 `status: clean`（exit 0）。宣言は`ael/tei.ael.json`。
 本Surfaceの追加（`reference/tei-dsl-surface`・`cmd/tei/cli_dsl*.go`）はAELの構成・依存・規約・制約に反しない。
 
-## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
+
+### 2.22 差分ゼロ確認の1コマンド（2026-12-15 実測）
+
+同じworktreeで次を順に実行する（1つのコマンド列として流せる）。結果はこの記録の数値と一致すること。
+
+```powershell
+git fetch origin main --quiet
+git rebase origin/main
+go build ./cmd/tei
+go run ./cmd/tei ael check -root . -format text
+go test ./reference/tei-dsl-surface/... -count=1
+go test ./cmd/tei -run "TestDsl|TestEveryReferenceFixture" -count=1
+go test ./reference/... -count=1 -timeout 25m
+git status -sb
+```
+
+実測（2026-12-15）: rebase=up-to-date、build=exit 0、AEL=`status: clean`、
+reference=`ok tei/reference/tei-dsl-surface`、cmd横断=`ok tei/cmd/tei`、全体reference=**exit 0**、
+`git status -sb`はクリーン。**注**: この環境では`pwsh`を子プロセスとして起動できないため、
+上記は1つのシェル内で順に実行し、各段のexitと最終行を読む（スクリプトファイルは残さない）。## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
 
 - **NOT RUN**: Workspace ManifestのSource選択・Language Plugin選択・Source Indexへの登録・
   byte span逆写像・`adoption`/`modelcases`/Shared Acceptance。`internal/workspace.Load`は

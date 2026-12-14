@@ -8,7 +8,7 @@
 
 ## 統合面
 
-記録時点のreference testは**392 PASS**（`TestAcceptanceChecklistPassRowsNameATest`が各PASS行の試験名を検査）。
+記録時点のreference testは**393 PASS**（`TestAcceptanceChecklistPassRowsNameATest`が各PASS行の試験名を検査）。
 
 | 面 | 状態 | 根拠 | 主な試験 |
 | --- | --- | --- | --- |
@@ -36,6 +36,7 @@
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
+| 差分ゼロ確認の1コマンド | PASS | 証拠にrebase/build/AEL/reference/cmd横断/全体を1コマンド列で記載し、実測結果を記録 | `TestEvidenceStatesTheZeroDifferenceCommand` |
 | PASS数の一元管理 | PASS | evidenceの件数を正本とし、チェックリスト・brief・サマリの件数が一致することを検査（チェックリストの373残存を検出して修正） | `TestPassCountIsConsistentAcrossRecords` |
 | 判断の実行順序 | PASS | D1〜D7の段（独立/連鎖/構文追加）と同一ファイルの並列禁止を記載 | `TestDecisionDraftsStateTheExecutionOrder` |
 | 判断後の受入条件下書き | PASS | D1〜D7各節に追加試験名・期待・変更対象・**置換対象／維持**の既存テストがあり、briefへリンク | `TestDecisionAcceptanceDraftsCoverEveryDecision` |
@@ -68,6 +69,7 @@
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
+| 差分ゼロ確認の1コマンド | PASS | 証拠にrebase/build/AEL/reference/cmd横断/全体を1コマンド列で記載し、実測結果を記録 | `TestEvidenceStatesTheZeroDifferenceCommand` |
 | PASS数の一元管理 | PASS | evidenceの件数を正本とし、チェックリスト・brief・サマリの件数が一致することを検査（チェックリストの373残存を検出して修正） | `TestPassCountIsConsistentAcrossRecords` |
 | 判断の実行順序 | PASS | D1〜D7の段（独立/連鎖/構文追加）と同一ファイルの並列禁止を記載 | `TestDecisionDraftsStateTheExecutionOrder` |
 | 判断後の受入条件下書き | PASS | D1〜D7各節に追加試験名・期待・変更対象・**置換対象／維持**の既存テストがあり、briefへリンク | `TestDecisionAcceptanceDraftsCoverEveryDecision` |

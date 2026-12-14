@@ -277,3 +277,22 @@ func TestPassCountIsConsistentAcrossRecords(t *testing.T) {
 		}
 	}
 }
+
+// The evidence record must state the one-command zero-difference check, so a
+// reviewer can reproduce the counts without reading scattered procedures.
+func TestEvidenceStatesTheZeroDifferenceCommand(t *testing.T) {
+	path := filepath.Join("..", "..", "plan", "evidence", "P0_4_DSL_SURFACE_2026-12-13", "README.md")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read evidence: %v", err)
+	}
+	text := string(raw)
+	if !strings.Contains(text, "差分ゼロ確認の1コマンド") {
+		t.Fatalf("evidence states no zero-difference command")
+	}
+	for _, command := range []string{"go run ./cmd/tei ael check", "go test ./reference/... -count=1 -timeout 25m", "go test ./cmd/tei -run"} {
+		if !strings.Contains(text, command) {
+			t.Fatalf("evidence command list misses %q", command)
+		}
+	}
+}
