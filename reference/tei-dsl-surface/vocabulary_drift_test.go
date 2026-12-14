@@ -49,7 +49,6 @@ func TestProductBuiltinVocabularyIsClassified(t *testing.T) {
 		"tei.text.same-as":              true,
 		"tei.text.some-different-from":  true,
 		"tei.text.some-empty":           true,
-		"tei.truth.every-is-false":      true,
 		"tei.truth.every-is-true":       true,
 		"tei.truth.is-true":             true,
 		"tei.truth.some-is-false":       true,

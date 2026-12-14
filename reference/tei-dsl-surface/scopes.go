@@ -206,6 +206,41 @@ var rowReferenceOperators = map[string]rowOperatorImpl{
 	"tei.any.some-different-from": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
 		return anyRowFold(cols, triOr, TriNo, false)
 	},
+	// tei.truth.every-is-false is the product's row-scoped truth predicate: it
+	// asks, of every row, whether that row's truth is false. A row that holds
+	// no value or was not read cannot be compared, so the answer is Maybe
+	// unless another row refutes it; the empty relation holds (every over no
+	// rows).
+	"tei.truth.every-is-false": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		values, _, dg := pairedColumns(cols, "value", "value")
+		if dg != nil {
+			return TriMaybe, "", dg
+		}
+		if len(values) == 0 {
+			return TriYes, "", nil
+		}
+		var answers []Tri
+		reason := ""
+		for i := range values {
+			v := values[i]
+			if v.State != RowPresent {
+				answers = append(answers, TriMaybe)
+				if reason == "" {
+					reason = rowReason(v, v, i)
+				}
+				continue
+			}
+			if v.Value.Kind != ValueTruth {
+				return TriMaybe, "", &Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("tei.truth.every-is-false reads a truth at row %d, got %s", i+1, v.Value.Kind)}
+			}
+			if v.Value.Truth {
+				answers = append(answers, TriNo)
+				continue
+			}
+			answers = append(answers, TriYes)
+		}
+		return triFold(TriYes, triAnd, answers), reason, nil
+	},
 	"tei.number.mean-at-most": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
 		return meanAtMost(cols, "amount")
 	},
