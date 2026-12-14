@@ -2533,6 +2533,27 @@ rule cases.order_line.quantity_positive:
 	}
 }
 
+// The whole examples view of a two-table Workspace is compared line by line:
+// per-table data/rows/expectations/rules/typed/line and the totals.
+func TestShellExamplesFullTable(t *testing.T) {
+	w, err := LoadWorkspace(filepath.Join("..", "..", "testdata", "model-test-cases", "example-agreement"), "cases")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if _, err := sh.Execute(":show examples"); err != nil {
+		t.Fatalf("show examples: %v", err)
+	}
+	got := strings.TrimSpace(out.String())
+	want := "example data=cases.order_line rows=2 expectations=2 rules=cases.order_line.quantity_positive typed=2 line=9\n" +
+		"example data=cases.order_line rows=2 expectations=2 rules=cases.order_line.quantity_positive typed=2 line=15\n" +
+		"example-total tables=2 rows=4 expectations=4"
+	if got != want {
+		t.Fatalf("examples view =\n%s\nwant\n%s", got, want)
+	}
+}
+
 func TestShellCheckExamples(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
