@@ -14,13 +14,13 @@ import (
 // TestPluginLifecycleMatrixAtTheCLI pins what the six plugin lifecycle
 // operations actually answer on the reference Workspace (P0-3, #951/#1251/#1016).
 //
-// The point is not that every operation succeeds. Two of them refuse when given
-// only one of their two required inputs: dependency closure and version
-// compatibility judge SB-1 package bytes against a workspace, so they need both.
-// A reader who sees the workspace-only refusal and concludes "these commands
-// cannot answer for my workspace" has misread it — the first draft of the
-// lifecycle record did exactly that, and the combined success corrected it.
-// Both refusals and the success are pinned here.
+// The point is not that every operation succeeds. The two dependency commands
+// have DIFFERENT required inputs, and the discovery record says so:
+// `plugin-dependency-closure` requires -package AND exactly one of
+// -workspace/-world, while `plugin-version-compatibility` requires only -package.
+// A reader who sees one refusal and generalizes it to both has misread it — the
+// first draft of the lifecycle record did exactly that. Each command's own
+// requirement is pinned here, separately.
 //
 // The Expected here is independent of the implementation: each outcome was
 // measured with a real binary built from main and recorded in
@@ -248,12 +248,8 @@ func TestPluginLifecycleMatrixAtTheCLI(t *testing.T) {
 		t.Errorf("a diverged target lock must be refused as contract-mismatch: %+v", changed.Reasons)
 	}
 
-	// 6. Dependency resolution needs BOTH doors, not one of two. A workspace
-	// alone refuses, a package alone refuses, and the two together answer. The
-	// first draft of the lifecycle record read the workspace-only refusal as
-	// "two separate doors"; measuring the package-only refusal and then the
-	// combined success corrected it. Both refusals and the success are pinned
-	// here so that misreading cannot come back.
+	// 6. Neither dependency command answers from a workspace alone: both need
+	// the package bytes. This is the refusal the first draft over-generalized.
 	for _, command := range []string{"plugin-dependency-closure", "plugin-version-compatibility"} {
 		workspaceOnly := run(2, command, "-workspace", reference, "-environment", "development")
 		if workspaceOnly.OK {
@@ -280,8 +276,9 @@ func TestPluginLifecycleMatrixAtTheCLI(t *testing.T) {
 		t.Fatalf("materialize must write the package: %v", err)
 	}
 
-	// A package alone is not enough either: the closure is judged against a
-	// workspace, so it demands exactly one of -workspace/-world as well.
+	// The closure judges the package AGAINST a workspace, so a package alone is
+	// not enough either. Version compatibility below differs: it needs only the
+	// package. Keeping the two apart is the point of this section.
 	packageOnly := run(2, "plugin-dependency-closure", "-package", packagePath)
 	if packageOnly.OK {
 		t.Fatalf("closure must refuse a package without a workspace: %+v", packageOnly)
@@ -334,11 +331,38 @@ func TestPluginLifecycleMatrixAtTheCLI(t *testing.T) {
 		t.Errorf("adoption must name already-declared, not a dependency failure: %+v", adoptionShape.Adoption)
 	}
 
-	// Version compatibility answers with the same pair of inputs.
-	compat := run(0, "plugin-version-compatibility", "-package", packagePath,
+	// Version compatibility answers from the PACKAGE ALONE — unlike the closure.
+	// Its discovery record lists only -package as required, and that is accurate.
+	compatPackageOnly := run(0, "plugin-version-compatibility", "-package", packagePath)
+	if !compatPackageOnly.OK || compatPackageOnly.Result == nil {
+		t.Fatalf("version compatibility must answer from the package alone: %+v", compatPackageOnly)
+	}
+
+	// Adding a workspace does not buy an environment check. The environment-major
+	// axis is a SELECTION fact that this command deliberately never evaluates
+	// (internal/plugin.CheckVersionCompatibility), so it stays in notChecked in
+	// both calls. `compatible: true` therefore does not mean "the environment
+	// accepts this major", and a consumer must not read it that way.
+	compatWithWorkspace := run(0, "plugin-version-compatibility", "-package", packagePath,
 		"-workspace", example, "-environment", "development")
-	if !compat.OK || compat.Result == nil {
-		t.Fatalf("version compatibility with both inputs must succeed: %+v", compat)
+	if !compatWithWorkspace.OK || compatWithWorkspace.Result == nil {
+		t.Fatalf("version compatibility with a workspace must succeed: %+v", compatWithWorkspace)
+	}
+	for label, envelope := range map[string]cliResultEnvelope{
+		"package-only":   compatPackageOnly,
+		"with-workspace": compatWithWorkspace,
+	} {
+		var shape struct {
+			Compatible bool     `json:"compatible"`
+			NotChecked []string `json:"notChecked"`
+		}
+		if err := reMarshal(envelope.Result, &shape); err != nil {
+			t.Fatal(err)
+		}
+		if !containsString(shape.NotChecked, "environment-major") {
+			t.Errorf("%s: environment-major must stay unchecked; compatible:true is not an environment acceptance: %+v",
+				label, shape.NotChecked)
+		}
 	}
 
 	// The common foundation is not complete, and the report must keep saying so.
