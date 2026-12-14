@@ -21,21 +21,20 @@ const RunSchemaVersion = "tei.reference.job-workflow.run/v0"
 // valid invocation: a caller names the definition and the journal it wants the
 // attempt recorded in.
 type Options struct {
-	SpecPath       string
-	BaseDir        string
-	RunKey         string
-	BusinessDate   string
-	JournalPath    string
-	RunDirRoot     string
-	TeiBinary      string
-	EKIURL         string
-	EKITokenEnv    string
-	Resume         bool
-	Resolutions    map[string]string
-	Now            func() time.Time
-	TeiStepEnv     []string
-	MaxDuration    time.Duration
-	AllowNoJournal bool
+	SpecPath     string
+	BaseDir      string
+	RunKey       string
+	BusinessDate string
+	JournalPath  string
+	RunDirRoot   string
+	TeiBinary    string
+	EKIURL       string
+	EKITokenEnv  string
+	Resume       bool
+	Resolutions  map[string]string
+	Now          func() time.Time
+	TeiStepEnv   []string
+	MaxDuration  time.Duration
 }
 
 func (o Options) now() time.Time {
@@ -317,6 +316,11 @@ func Run(ctx context.Context, options Options) (RunReport, error) {
 		return failureReport("JOB_DIGEST_FAILED", "%v", err), err
 	}
 	baseDir := baseDirOf(options, specPath)
+	if bound := runDurationBound(spec, options.MaxDuration); bound > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, bound)
+		defer cancel()
+	}
 	runKey, businessDate, err := resolveRunKey(spec, options)
 	if err != nil {
 		return failureReport("RUN_KEY_INVALID", "%v", err), err
@@ -327,13 +331,30 @@ func Run(ctx context.Context, options Options) (RunReport, error) {
 	}
 
 	journal := OpenJournal(options.JournalPath)
+	if options.JournalPath == "" {
+		err := refused("JOURNAL_REQUIRED", "a run must be recorded in a journal (-journal); without it a later attempt cannot tell what happened")
+		return failureReport("JOURNAL_REQUIRED", "%v", err), err
+	}
+	// One attempt per journal at a time. Without this, two concurrent resumes
+	// can both read the same prior record, choose the same attempt number and
+	// execute the same effects into the same directory.
+	var runLock RunLock
+	if options.JournalPath != "" {
+		lock, held, _, lockErr := AcquireLockFile(options.JournalPath+".run.lock", runKey, 24*time.Hour)
+		if lockErr != nil {
+			err := refused("RUN_LOCK_FAILED", "take the run lock: %v", lockErr)
+			return failureReport("RUN_LOCK_FAILED", "%v", err), err
+		}
+		if held {
+			err := refused("RUN_LOCKED", "another attempt is already running against the journal %q", options.JournalPath)
+			return failureReport("RUN_LOCKED", "%v", err), err
+		}
+		runLock = lock
+		defer runLock.Release()
+	}
 	prior, hasPrior, err := journal.LastForRunKey(runKey)
 	if err != nil {
 		return failureReport("JOURNAL_UNREADABLE", "%v", err), err
-	}
-	if options.JournalPath == "" && !options.AllowNoJournal {
-		err := refused("JOURNAL_REQUIRED", "a run must be recorded in a journal (-journal); without it a later attempt cannot tell what happened")
-		return failureReport("JOURNAL_REQUIRED", "%v", err), err
 	}
 
 	attempt := 1
@@ -413,6 +434,11 @@ func decideResume(spec Spec, digest string, prior RunRecord, options Options) (r
 			case "applied":
 				step.Status = StepSucceeded
 				step.Detail = "resolved-applied"
+				// The lookup answered the question the "unknown" state
+				// existed for. Keeping EffectState unknown here would make
+				// the carried-step check refuse the very resolution the
+				// operator supplied.
+				step.EffectState = "resolved-applied"
 				decision.carried[step.ID] = step
 			case "not-applied":
 				decision.restart[step.ID] = true
@@ -430,6 +456,18 @@ func decideResume(spec Spec, digest string, prior RunRecord, options Options) (r
 	if len(unknown) > 0 {
 		sort.Strings(unknown)
 		return resumeDecision{}, refused("EFFECT_UNKNOWN", "run %q has steps whose earlier attempt ended without saying whether the effect was applied: %s; look each one up and pass -resolve <step>=applied|not-applied before resuming", prior.RunKey, strings.Join(unknown, ", "))
+	}
+	for id := range options.Resolutions {
+		foundStep := false
+		for _, step := range prior.Steps {
+			if step.ID == id {
+				foundStep = true
+				break
+			}
+		}
+		if !foundStep {
+			return resumeDecision{}, refused("RESOLVE_UNKNOWN_STEP", "-resolve names step %q, which is not in run %q attempt %d", id, prior.RunKey, prior.Attempt)
+		}
 	}
 	// A carried step is only carried if what it produced is still there and
 	// still the same bytes. Carrying a step whose output changed would let the
@@ -478,6 +516,18 @@ func resolveRunKey(spec Spec, options Options) (string, string, error) {
 	return parsed.Format("2006-01-02"), date, nil
 }
 
+func runDurationBound(spec Spec, option time.Duration) time.Duration {
+	bound := option
+	if spec.Limits.MaxDuration != "" {
+		if declared, err := time.ParseDuration(spec.Limits.MaxDuration); err == nil {
+			if bound == 0 || declared < bound {
+				bound = declared
+			}
+		}
+	}
+	return bound
+}
+
 func runRootOf(options Options, baseDir string) string {
 	if options.RunDirRoot != "" {
 		if abs, err := filepath.Abs(options.RunDirRoot); err == nil {
@@ -490,7 +540,24 @@ func runRootOf(options Options, baseDir string) string {
 
 func sanitizeRunKey(runKey string) string {
 	replacer := strings.NewReplacer("/", "_", `\`, "_", ":", "_", "*", "_", "?", "_", `"`, "_", "<", "_", ">", "_", "|", "_")
-	return replacer.Replace(runKey)
+	cleaned := replacer.Replace(runKey)
+	// Windows treats trailing dots/spaces as aliases, and its file system is
+	// case-insensitive. A digest suffix keeps distinct run keys in distinct
+	// directories, so "run" and "run." or "Run" cannot overwrite each other.
+	cleaned = strings.TrimRight(cleaned, ". ")
+	if cleaned == "" {
+		cleaned = "run"
+	}
+	reserved := map[string]bool{"con": true, "prn": true, "aux": true, "nul": true,
+		"com1": true, "com2": true, "com3": true, "com4": true, "com5": true,
+		"com6": true, "com7": true, "com8": true, "com9": true,
+		"lpt1": true, "lpt2": true, "lpt3": true, "lpt4": true, "lpt5": true,
+		"lpt6": true, "lpt7": true, "lpt8": true, "lpt9": true}
+	if reserved[strings.ToLower(cleaned)] {
+		cleaned = "_" + cleaned
+	}
+	sum := sha256.Sum256([]byte(runKey))
+	return cleaned + "-" + hex.EncodeToString(sum[:6])
 }
 
 type runExecution struct {
@@ -663,6 +730,7 @@ func (e *runExecution) baseRecord() RunRecord {
 		SpecRevision:  e.spec.Revision,
 		SpecDigest:    e.specDigest,
 		BusinessDate:  e.businessDate,
+		RunDir:        e.runDir,
 		Attempt:       e.attempt,
 		StartedAt:     e.startedAt,
 		Verdict:       VerdictRunning,

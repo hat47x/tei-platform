@@ -260,6 +260,113 @@ func TestTEIStepUsesTheConfiguredBinaryAndArguments(t *testing.T) {
 	}
 }
 
+func TestResolutionAppliedIsUsableAndDoesNotRerun(t *testing.T) {
+	directory := t.TempDir()
+	marker := filepath.Join(directory, "marker.txt")
+	body := fmt.Sprintf(`{
+  "schemaVersion": "tei.reference.job-workflow/v0",
+  "id": "resolved-command",
+  "revision": "1",
+  "runKey": {"source": "fixed", "value": "resolved-one"},
+  "steps": [
+    {"id": "once", "kind": "command", "program": %q,
+     "args": ["-test.run=TestJobflowCommandHelper"],
+     "env": {"JOBFLOW_HELPER": "1", "JOBFLOW_HELPER_MARKER": %q}}
+  ]
+}`, os.Args[0], marker)
+	specPath := writeSpec(t, directory, "spec.json", body)
+	options := Options{SpecPath: specPath, BaseDir: directory,
+		JournalPath: filepath.Join(t.TempDir(), "journal.jsonl"), RunDirRoot: filepath.Join(t.TempDir(), "runs")}
+	first, err := Run(context.Background(), options)
+	if err != nil || first.Verdict == VerdictComplete {
+		t.Fatalf("setup run: err=%v verdict=%s", err, first.Verdict)
+	}
+	// The helper would fail again; if the runner reruns it the verdict stays
+	// failed. "applied" must be carried, not re-executed.
+	withApplied := options
+	withApplied.Resume = true
+	withApplied.Resolutions = map[string]string{"once": "applied"}
+	report, err := Run(context.Background(), withApplied)
+	if err != nil {
+		t.Fatalf("resume applied: %v", err)
+	}
+	if report.Verdict != VerdictComplete {
+		t.Fatalf("applied resolution did not complete the run: %s / %+v", report.Error, report.Steps)
+	}
+	if report.Steps[0].Detail != "resolved-applied" {
+		t.Fatalf("the step was not carried as resolved-applied: %+v", report.Steps[0])
+	}
+	if report.Steps[0].EffectState != "resolved-applied" {
+		t.Fatalf("the carried effect state still blocks a later resume: %+v", report.Steps[0])
+	}
+}
+
+func TestRunLockRefusesASecondAttempt(t *testing.T) {
+	specPath := etlSpec(t)
+	journal := filepath.Join(t.TempDir(), "journal.jsonl")
+	lock, held, _, err := AcquireLockFile(journal+".run.lock", "run-one", 0)
+	if err != nil || held {
+		t.Fatalf("acquire run lock: %v held=%t", err, held)
+	}
+	defer lock.Release()
+	report, err := Run(context.Background(), Options{SpecPath: specPath, BaseDir: filepath.Dir(specPath),
+		JournalPath: journal, RunDirRoot: filepath.Join(t.TempDir(), "runs")})
+	if err == nil || !strings.Contains(report.Error, "already running") {
+		t.Fatalf("a run continued while the run lock was held: %v / %s", err, report.Error)
+	}
+}
+
+func TestMaxDurationIsEnforced(t *testing.T) {
+	directory := t.TempDir()
+	body := `{
+  "schemaVersion": "tei.reference.job-workflow/v0",
+  "id": "bounded",
+  "revision": "1",
+  "runKey": {"source": "fixed", "value": "bounded-one"},
+  "limits": {"maxDuration": "1ns"},
+  "steps": [{"id": "slow", "kind": "command", "program": "go", "args": ["version"]}]
+}`
+	specPath := writeSpec(t, directory, "spec.json", body)
+	report, err := Run(context.Background(), Options{SpecPath: specPath, BaseDir: directory,
+		JournalPath: filepath.Join(t.TempDir(), "journal.jsonl"), RunDirRoot: filepath.Join(t.TempDir(), "runs")})
+	if err != nil {
+		t.Fatalf("bounded run: %v", err)
+	}
+	if report.Verdict == VerdictComplete {
+		t.Fatal("limits.maxDuration 1ns did not stop the run")
+	}
+}
+
+func TestVerifyRefusesAFailedAttempt(t *testing.T) {
+	directory := t.TempDir()
+	body := fmt.Sprintf(`{
+  "schemaVersion": "tei.reference.job-workflow/v0",
+  "id": "failed-probe",
+  "revision": "1",
+  "runKey": {"source": "fixed", "value": "failed-one"},
+  "steps": [{"id": "fail", "kind": "command", "program": %q,
+    "args": ["-test.run=TestJobflowCommandHelper"],
+    "env": {"JOBFLOW_HELPER": "1", "JOBFLOW_HELPER_MARKER": %q}}]
+}`, os.Args[0], filepath.Join(directory, "absent-marker"))
+	specPath := writeSpec(t, directory, "spec.json", body)
+	journal := filepath.Join(t.TempDir(), "journal.jsonl")
+	first, err := Run(context.Background(), Options{SpecPath: specPath, BaseDir: directory,
+		JournalPath: journal, RunDirRoot: filepath.Join(t.TempDir(), "runs")})
+	if err != nil || first.Verdict == VerdictComplete {
+		t.Fatalf("setup: err=%v verdict=%s", err, first.Verdict)
+	}
+	// A failed attempt cannot be made "ok" by rewriting its record to failed
+	// with outputs that happen to match; the verifier checks the verdict.
+	verified, err := Verify(VerifyOptions{SpecPath: specPath, JournalPath: journal, RunKey: "failed-one",
+		BaseDir: directory})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verified.OK {
+		t.Fatal("verify reported ok for a failed attempt")
+	}
+}
+
 func TestUnknownEffectBlocksResumeUntilResolved(t *testing.T) {
 	directory := t.TempDir()
 	marker := filepath.Join(directory, "marker.txt")

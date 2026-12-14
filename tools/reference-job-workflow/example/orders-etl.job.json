@@ -4,7 +4,7 @@
   "revision": "1",
   "description": "The example order summary followed by the Go toolchain version. Paths are relative to the repository root; pass -base-dir <repository root>.",
   "runKey": { "source": "fixed", "value": "example-one" },
-  "schedule": { "kind": "interval", "every": "24h", "overlap": "forbid" },
+  "schedule": { "kind": "interval", "every": "24h", "timeZone": "Asia/Tokyo", "overlap": "forbid" },
   "steps": [
     {
       "id": "summary",
@@ -30,3 +30,4 @@
     }
   ]
 }
+

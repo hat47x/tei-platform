@@ -33,7 +33,16 @@ func AcquireLock(stateDir, runKey string, staleAfter time.Duration) (lock RunLoc
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		return RunLock{}, false, false, fmt.Errorf("create the state directory: %w", err)
 	}
-	path := filepath.Join(stateDir, "jobflow.lock")
+	return AcquireLockFile(filepath.Join(stateDir, "jobflow.lock"), runKey, staleAfter)
+}
+
+// AcquireLockFile takes a lock at an explicit path. It is used for the
+// run-level lock as well as the schedule lock, so two concurrent resumes of the
+// same journal cannot both choose the same attempt directory.
+func AcquireLockFile(path, runKey string, staleAfter time.Duration) (lock RunLock, held bool, stale bool, err error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return RunLock{}, false, false, fmt.Errorf("create the lock directory: %w", err)
+	}
 	host, _ := os.Hostname()
 	candidate := RunLock{
 		SchemaVersion: LockSchemaVersion,
@@ -57,15 +66,17 @@ func AcquireLock(stateDir, runKey string, staleAfter time.Duration) (lock RunLoc
 			// An unreadable lock is not stolen: it may be another runner's.
 			return RunLock{}, true, false, fmt.Errorf("the existing lock is unreadable: %w", decodeErr)
 		}
-		if staleAfter <= 0 {
+		if staleAfter <= 0 || time.Since(existing.CreatedAt) < staleAfter {
 			return RunLock{}, true, false, nil
 		}
-		if time.Since(existing.CreatedAt) < staleAfter {
+		// Move the stale lock out of the way before creating the new one. A
+		// remove-then-create window lets two processes remove each other's
+		// fresh lock; a rename is won by exactly one of them.
+		tombstone := path + ".stale." + fmt.Sprint(os.Getpid())
+		if renameErr := os.Rename(path, tombstone); renameErr != nil {
 			return RunLock{}, true, false, nil
 		}
-		if removeErr := os.Remove(path); removeErr != nil {
-			return RunLock{}, true, false, fmt.Errorf("remove the stale lock: %w", removeErr)
-		}
+		defer os.Remove(tombstone)
 		file, err = os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 		if err != nil {
 			return RunLock{}, true, false, fmt.Errorf("create the lock after removing a stale one: %w", err)

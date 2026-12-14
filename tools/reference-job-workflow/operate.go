@@ -48,6 +48,7 @@ type OperateReport struct {
 	Due             []Occurrence    `json:"due,omitempty"`
 	NextDue         *time.Time      `json:"nextDue,omitempty"`
 	Unchecked       []string        `json:"unchecked,omitempty"`
+	Problems        []string        `json:"problems,omitempty"`
 	AuthorityLimits []string        `json:"authorityLimits"`
 	Error           *Failure        `json:"error,omitempty"`
 }
@@ -98,18 +99,21 @@ func Operate(options OperateOptions) (OperateReport, error) {
 	}
 	if observed, observeErr := observeLock(stateDir, options.StaleAfter); observeErr != nil {
 		report.Unchecked = append(report.Unchecked, "lock-unreadable")
+		report.Problems = append(report.Problems, "the schedule lock could not be read")
 	} else {
 		report.Lock = observed
 	}
 	state, stateErr := readScheduleState(filepath.Join(stateDir, "schedule-state.json"))
 	if stateErr != nil {
 		report.Unchecked = append(report.Unchecked, "schedule-state-unreadable")
+		report.Problems = append(report.Problems, "the schedule state could not be read")
 	} else if state != nil {
 		if state.SpecID == spec.ID {
 			last := state.LastDue
 			report.LastDue = &last
 		} else {
 			report.Unchecked = append(report.Unchecked, "schedule-state-belongs-to-another-job")
+			report.Problems = append(report.Problems, "the schedule state belongs to another job")
 		}
 	}
 	var statePointer *scheduleState
@@ -123,7 +127,7 @@ func Operate(options OperateOptions) (OperateReport, error) {
 	}
 	report.Due = occurrences
 	report.NextDue = next
-	report.OK = true
+	report.OK = len(report.Problems) == 0
 	return report, nil
 }
 

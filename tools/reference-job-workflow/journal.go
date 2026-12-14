@@ -1,7 +1,6 @@
 package jobflow
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -86,6 +85,7 @@ type RunRecord struct {
 	SpecRevision  string         `json:"specRevision"`
 	SpecDigest    string         `json:"specDigest"`
 	BusinessDate  string         `json:"businessDate,omitempty"`
+	RunDir        string         `json:"runDir,omitempty"`
 	Attempt       int            `json:"attempt"`
 	StartedAt     time.Time      `json:"startedAt"`
 	FinishedAt    time.Time      `json:"finishedAt,omitempty"`
@@ -154,27 +154,29 @@ func (j Journal) Records() ([]RunRecord, error) {
 		}
 		return nil, fmt.Errorf("read the journal: %w", err)
 	}
-	scanner := bufio.NewScanner(bytes.NewReader(raw))
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	endsWithNewline := len(raw) > 0 && raw[len(raw)-1] == '\n'
+	lines := bytes.Split(raw, []byte{'\n'})
 	var records []RunRecord
-	line := 0
-	for scanner.Scan() {
-		line++
-		text := bytes.TrimSpace(scanner.Bytes())
+	for index, line := range lines {
+		text := bytes.TrimSpace(line)
 		if len(text) == 0 {
 			continue
 		}
 		var record RunRecord
 		if err := json.Unmarshal(text, &record); err != nil {
-			return nil, fmt.Errorf("journal line %d: %w", line, err)
+			// A process killed mid-append leaves a truncated final line. The
+			// intact history before it is still readable; only the torn tail
+			// is dropped. A malformed line that is not the torn tail is an
+			// error, because skipping it would hide corruption.
+			if index == len(lines)-1 && !endsWithNewline {
+				continue
+			}
+			return nil, fmt.Errorf("journal line %d: %w", index+1, err)
 		}
 		if record.SchemaVersion != JournalSchemaVersion {
-			return nil, fmt.Errorf("journal line %d: schemaVersion %q is not understood", line, record.SchemaVersion)
+			return nil, fmt.Errorf("journal line %d: schemaVersion %q is not understood", index+1, record.SchemaVersion)
 		}
 		records = append(records, record)
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("scan the journal: %w", err)
 	}
 	return records, nil
 }

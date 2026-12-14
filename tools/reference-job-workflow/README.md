@@ -60,7 +60,7 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-diagnose -spec job.json -c
 | 欄 | 意味 |
 | --- | --- |
 | `runKey` | `fixed`（同じ値）か `business-date`（occurrence の現地日付）。同じキーの実行は一つの run として扱い、再開判定はこのキーで引く |
-| `schedule` | `manual`・`interval`（`every`）・`daily`（`at` と必須の `timeZone`）。`catchUp` は取りこぼした occurrence を全部実行する（既定は最新だけ）。`overlap` は `forbid`（既定、ロックを取る）か `allow` |
+| `schedule` | `manual`・`interval`（`every` と `timeZone` が必須）・`daily`（`at` と必須の `timeZone`）。`catchUp` は取りこぼした occurrence を全部実行する（既定は最新だけ）。`overlap` は `forbid`（既定、ロックを取る）か `allow` |
 | `dependsOn` | 依存する step ID。循環・未知の ID は設計時に拒否 |
 | step `kind` | `etl`・`command`・`tei`・`eki` |
 | `outputs` | その step が作るはずのファイル。無い・digest が変わった場合は verify が問題として名指す |
@@ -80,7 +80,10 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-diagnose -spec job.json -c
 - 実行は `runDirRoot/<runKey>/attempt-<n>/` に書きます。ETL の公開ディレクトリは step の `outDir` です。
 - 履歴は `-journal` の JSON Lines です。1 attempt は開始時・step 完了ごと・最終 verdict の複数レコードとして追記され、各追記は `fsync` します。途中で落ちた場合は最後の record が `running` のまま残り、再開の判断材料になります。
 - `-journal` は必須です。履歴の無い実行は、後の attempt が何が起きたかを知れません。
-- 同じ run key の既存 attempt がある場合、`-resume` なしでは拒否します（完了済みの再実行も拒否）。`-resume` は定義 digest（意味の版）が同じときだけ進みます。
+- 同じ run key の既存 attempt がある場合、`-resume` なしでは拒否します（完了済みの再実行も拒否）。`-resume` は定義 digest（意味の版）が同じときだけ進みます。`description` は digest に入らないため、説明文の修正だけでは再開を妨げません。
+- 同じ journal に対して同時に走れる attempt は一つです（`<journal>.run.lock`、`O_EXCL`、24時間で stale）。tick のスケジュールロックとは別です。
+- journal の末尾が書き込み途中で切れた場合、その末尾の不完全な1行だけを読み飛ばします。それ以外の壊れた行は履歴の破損として拒否します。
+- `limits.maxDuration` は実行全体の期限として実際に適用されます（step の `timeout` との短い方）。
 
 ### 再開の規則
 
@@ -88,7 +91,8 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-diagnose -spec job.json -c
 | --- | --- |
 | `complete` | 拒否（`RUN_COMPLETED`） |
 | 定義 digest が違う | 拒否（`DEFINITION_CHANGED`） |
-| step が `unknown`（効果が適用されたか不明） | 拒否。`-resolve <step>=applied\|not-applied` で解消したときだけ進む |
+| step が `unknown`（効果が適用されたか不明） | 拒否。`-resolve <step>=applied\|not-applied` で解消したときだけ進む（`applied` は再実行せず引き継ぐ） |
+| step が `running`（効果の直後に落ちた） | コマンド等は `unknown` と同じく照会が必要。ETL の純粋変換だけは安全に実行し直す |
 | step が `succeeded` | 出力を再観測し、digest・byte 数が一致したときだけ引き継ぐ。変わっていれば拒否（`OUTPUT_CHANGED`） |
 | step が `failed` | その step から実行し直す |
 
@@ -101,7 +105,7 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-diagnose -spec job.json -c
 | `tei` | `-tei-binary`（既定 `tei`）で `tei` の既存入口を呼ぶ | 終了コード 0 |
 | `eki` | EKI の `POST /v1/tasks` に Task を送り、**受理**を記録する | 受理であり、実行ではない（状態 `delegated`） |
 
-`command` の非ゼロ終了とタイムアウトは `unknown`（効果が適用されたか不明）として記録します。ゼロ以外を「適用されていない」と丸めません。`eki` の `delegated` は依存する後続 step を進めず、run 全体は `partial` になります。
+`command` の非ゼロ終了とタイムアウトは `unknown`（効果が適用されたか不明）として記録します。ゼロ以外を「適用されていない」と丸めません。タイムアウトはプロセスツリーごと止めます。`shell: true` は `program` を持てず、引数は一つの文字列だけです（Windows は `cmd /C`、それ以外は `sh -c`）。`eki` の `delegated` は依存する後続 step を進めず、run 全体は `partial` になります。
 
 ## 検証（verify）
 
@@ -111,7 +115,10 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-diagnose -spec job.json -c
 2. 現在の定義 digest が record のものと一致するか（`-spec` 指定時）
 3. record が挙げた出力が、いま同じ digest・byte 数か
 4. ETL step の公開ディレクトリが `VerifyPublished` で読み戻せるか（manifest・member・世代・record の束縛）
-5. run の verdict と step 状態が矛盾しないか
+5. run の verdict が `complete` か（失敗した attempt は、出力がたまたま一致しても `ok` にしない）
+6. `-run-dir` を指定したとき、record の run ディレクトリと一致するか
+
+`-spec` を省いた場合は定義 digest の照合をしないので、`unchecked` に `definition-not-compared` を残します。`-journal` と `-run-key` は必須です（run ディレクトリだけでは、照合できる主張がありません）。
 
 **公開一式の読み戻しは Consumer の実読取ではありません。** また verify は EKI Task の実行や `tei` の業務結果を確認しません。
 
@@ -122,6 +129,7 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-diagnose -spec job.json -c
 - `manual` は `tick` が拒否します。
 - 重なり: `overlap=forbid` は `state-dir/jobflow.lock` を `O_EXCL` で取ります。取れなければ occurrence を `skipped` として報告し、失敗にはしません。`-stale-after` を超えたロックだけを stale として取り替えます。
 - 状態は `state-dir/schedule-state.json` に原子的に書きます（`tmp` → `rename`）。
+- 失敗した occurrence では状態を進めません。次の `tick` は同じ occurrence を `-resume` で続けます。unknown 効果が残る場合は照会が要るため、その occurrence は operator が解消するまで止まります。
 - `tick` はデーモンではありません。`-now` で評価時刻を固定でき、`-dry-run` は実行せず due だけ返します。
 
 ## EKI 連携
@@ -132,7 +140,7 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-diagnose -spec job.json -c
 - `TaskRequest.parameters` が Worker へ配送されると書かれているか（pinned 版は「配送しない」と書いている）
 - `reliability.effect_mode` の enum（pinned 版は `none` のみ）
 
-`eki` step は `EKI_CONTROL_URL` と `EKI_CONTROL_TOKEN`（または `-eki-url`／`-eki-token-env`）で Control Plane に `POST /v1/tasks` し、`202 TaskAccepted` の `task_id`・`status`・`request_fingerprint` を `steps/<id>/eki-submission.json` に残します。`eki` step は契約が必須とする五つの resource 上限（`cpuMillis`・`memoryBytes`・`wallSeconds`・`outputBytesMax`・`networkBytesMax`）を全部宣言しなければ設計時に拒否されます（この runner は予算を発明しません）。
+`eki` step は `EKI_CONTROL_URL` と `EKI_CONTROL_TOKEN`（または `-eki-url`／`-eki-token-env`）で Control Plane に `POST /v1/tasks` し、`202 TaskAccepted` の `task_id`・`status`・`request_fingerprint` を `steps/<id>/eki-submission.json` に残します。`Idempotency-Key` は `job id + revision + step id + run key` の digest から作り、再試行でも同じ Task に収束させます。`eki` step は契約が必須とする五つの resource 上限（`cpuMillis`・`memoryBytes`・`wallSeconds`・`outputBytesMax`・`networkBytesMax`）を全部宣言しなければ設計時に拒否されます（この runner は予算を発明しません）。
 
 **この版で正しくないこと:**
 
@@ -167,7 +175,7 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-diagnose -spec job.json -c
 
 ## 独立 Expected と試験
 
-`examples/etl-first-slice/expected/order-summary.tsv` は実装出力から作っていません。`TestRunETLPublishesAndMatchesTheIndependentExpected` が、実スライスの公開一式と手書き期待の digest 一致を固定します。ほかに、定義の閉じた文法、循環、未知テンプレート、EKI parameters の拒否、完了 run の再開拒否、出力改変の検出、unknown 効果の再開停止と `-resolve` による解消、日次 tick の取りこぼし、重なりロック、EKI 受理の `delegated`／`partial`、401 の unknown 記録を試験しています。
+`examples/etl-first-slice/expected/order-summary.tsv` は実装出力から作っていません。`TestRunETLPublishesAndMatchesTheIndependentExpected` が、実スライスの公開一式と手書き期待の digest 一致を固定します。ほかに、定義の閉じた文法、循環、未知テンプレート、EKI parameters の拒否、完了 run の再開拒否、出力改変の検出、unknown 効果の再開停止と `-resolve`（`applied`／`not-applied` の両方）、running 記録の安全側の扱い、run ロック、`maxDuration`、末尾が切れた journal、失敗 attempt の verify 拒否、日次/interval tick の取りこぼしと失敗時の状態非前進、重なりロック、EKI 受理の `delegated`／`partial`、202 に必須欄が無い場合と 401 の unknown 記録を試験しています。
 
 ```text
 go test ./tools/reference-job-workflow -count=1

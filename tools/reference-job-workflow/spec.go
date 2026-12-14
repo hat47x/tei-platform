@@ -325,6 +325,12 @@ func (s *Schedule) validate() error {
 		if err != nil || d <= 0 {
 			return fmt.Errorf("schedule.every %q is not a positive duration", s.Every)
 		}
+		if s.TimeZone == "" {
+			return fmt.Errorf("schedule.timeZone is required for an interval schedule: the zone decides which business date an occurrence belongs to")
+		}
+		if _, err := time.LoadLocation(s.TimeZone); err != nil {
+			return fmt.Errorf("schedule.timeZone %q is not an IANA zone: %w", s.TimeZone, err)
+		}
 	case ScheduleDaily:
 		if _, err := time.Parse("15:04", s.At); err != nil {
 			return fmt.Errorf("schedule.at %q is not HH:MM", s.At)
@@ -353,8 +359,8 @@ func (s *Step) validate() error {
 		if s.Workspace == "" || s.Input == "" || s.Rates == "" || s.OutDir == "" {
 			return fmt.Errorf("step %q (etl) requires workspace, input, rates and outDir", s.ID)
 		}
-		if s.Program != "" || len(s.Args) != 0 || s.Dir != "" || s.Shell {
-			return fmt.Errorf("step %q (etl) carries command fields the kind does not use", s.ID)
+		if s.Program != "" || len(s.Args) != 0 || s.Dir != "" || s.Shell || s.Timeout != "" || s.EKI != nil || len(s.Env) != 0 {
+			return fmt.Errorf("step %q (etl) carries fields another kind uses (program/args/dir/shell/timeout/eki/env); they would be silently ignored", s.ID)
 		}
 		if s.Expected == "" {
 			// Not an error: a run without an independent expectation can still
@@ -369,11 +375,20 @@ func (s *Step) validate() error {
 		if s.Kind == KindCommand && s.Program == "" {
 			return fmt.Errorf("step %q (command) requires program", s.ID)
 		}
-		if s.Workspace != "" || s.Input != "" || s.Rates != "" || s.OutDir != "" || s.Expected != "" {
+		if s.Workspace != "" || s.Input != "" || s.Rates != "" || s.OutDir != "" || s.Expected != "" ||
+			s.RateBaseCurrency != "" || s.RateFiscalYear != 0 || s.RateMonth != 0 {
 			return fmt.Errorf("step %q (%s) carries etl fields the kind does not use", s.ID, s.Kind)
 		}
 		if s.EKI != nil {
 			return fmt.Errorf("step %q (%s) carries an eki block the kind does not use", s.ID, s.Kind)
+		}
+		if s.Shell {
+			if s.Program != "" {
+				return fmt.Errorf("step %q (shell) does not take program: the shell is chosen by the runner", s.ID)
+			}
+			if len(s.Args) != 1 {
+				return fmt.Errorf("step %q (shell) needs exactly one argument string, got %d", s.ID, len(s.Args))
+			}
 		}
 		if s.Timeout != "" {
 			if _, err := time.ParseDuration(s.Timeout); err != nil {
@@ -390,8 +405,10 @@ func (s *Step) validate() error {
 		if s.Program != "" || len(s.Args) != 0 || s.Dir != "" || s.Shell || s.Timeout != "" {
 			return fmt.Errorf("step %q (eki) carries command fields the kind does not use", s.ID)
 		}
-		if s.Workspace != "" || s.Input != "" || s.Rates != "" || s.OutDir != "" || s.Expected != "" {
-			return fmt.Errorf("step %q (eki) carries etl fields the kind does not use", s.ID)
+		if s.Workspace != "" || s.Input != "" || s.Rates != "" || s.OutDir != "" || s.Expected != "" ||
+			s.RateBaseCurrency != "" || s.RateFiscalYear != 0 || s.RateMonth != 0 ||
+			len(s.Env) != 0 || len(s.Outputs) != 0 {
+			return fmt.Errorf("step %q (eki) carries etl/env/outputs fields the kind does not use; declared eki outputs would never be observed", s.ID)
 		}
 		if len(s.EKI.Parameters) > 0 {
 			return fmt.Errorf("step %q eki.parameters is not empty: the pinned EKI contract accepts the object but does not deliver it to a Worker, so a submitted Task would run without these inputs", s.ID)
@@ -417,6 +434,13 @@ func (s *Step) validate() error {
 		}
 	default:
 		return fmt.Errorf("step %q has kind %q, want %q, %q or %q", s.ID, s.Kind, KindETL, KindCommand, KindTEI)
+	}
+	for name := range s.Env {
+		switch strings.ToUpper(name) {
+		case "JOBFLOW_RUN_KEY", "JOBFLOW_JOB_ID", "JOBFLOW_SPEC_REVISION", "JOBFLOW_SPEC_DIGEST",
+			"JOBFLOW_ATTEMPT", "JOBFLOW_RUN_DIR", "JOBFLOW_BUSINESS_DATE":
+			return fmt.Errorf("step %q env %q would override a value the runner owns", s.ID, name)
+		}
 	}
 	for _, field := range s.templatedFields() {
 		for name := range field.values {
@@ -541,7 +565,12 @@ func (s Spec) Order() ([]string, [][]string, error) {
 // validated definition (not the raw bytes), so a whitespace-only edit does not
 // look like a new definition while an added step does.
 func (s Spec) Digest() (string, error) {
-	canonical, err := json.Marshal(s)
+	// Description is prose for a human. A comment edit after a failed attempt
+	// must not make the definition look semantically different and block the
+	// resume; only the parts that change what runs are hashed.
+	semantic := s
+	semantic.Description = ""
+	canonical, err := json.Marshal(semantic)
 	if err != nil {
 		return "", fmt.Errorf("encode the definition canonically: %w", err)
 	}

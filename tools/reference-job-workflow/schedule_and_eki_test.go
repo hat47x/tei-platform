@@ -81,7 +81,7 @@ func TestTickRefusesAManualSchedule(t *testing.T) {
 }
 
 func TestTickReportsAnOverlappingLockAsSkipped(t *testing.T) {
-	specPath := schedulerSpec(t, `{"kind": "interval", "every": "1h", "overlap": "forbid"}`,
+	specPath := schedulerSpec(t, `{"kind": "interval", "every": "1h", "timeZone": "Asia/Tokyo", "overlap": "forbid"}`,
 		`{"source": "business-date"}`,
 		`{"id": "print", "kind": "command", "program": "go", "args": ["version"]}`)
 	stateDir := filepath.Join(t.TempDir(), "state")
@@ -339,7 +339,7 @@ func TestLiveEKISubmissionAgainstAConfiguredControlPlane(t *testing.T) {
 }
 
 func TestOperateReportsHistoryAndLockWithoutRunning(t *testing.T) {
-	specPath := schedulerSpec(t, `{"kind":"interval","every":"24h","overlap":"forbid"}`,
+	specPath := schedulerSpec(t, `{"kind": "interval", "every": "24h", "timeZone": "Asia/Tokyo", "overlap": "forbid"}`,
 		`{"source":"business-date"}`,
 		`{"id":"print","kind":"command","program":"go","args":["version"]}`)
 	stateDir := filepath.Join(t.TempDir(), "state")
@@ -363,6 +363,104 @@ func TestOperateReportsHistoryAndLockWithoutRunning(t *testing.T) {
 	}
 	if report.OK == false {
 		t.Fatalf("operate failed without running anything: %+v", report.Error)
+	}
+}
+
+func TestTornFinalJournalLineIsDroppedNotFatal(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "journal.jsonl")
+	valid, err := json.Marshal(RunRecord{SchemaVersion: JournalSchemaVersion, RunKey: "r1",
+		SpecID: "s", SpecRevision: "1", Attempt: 1, Verdict: VerdictComplete})
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(valid) + "\n" + `{"schemaVersion":"` + JournalSchemaVersion + `","runKey":"r2"`
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	records, err := OpenJournal(path).Records()
+	if err != nil {
+		t.Fatalf("an intact record before a torn tail was not readable: %v", err)
+	}
+	if len(records) != 1 {
+		t.Fatalf("the torn tail was not dropped: %+v", records)
+	}
+}
+
+func TestIntervalBusinessDateUsesTheScheduleZone(t *testing.T) {
+	spec := Spec{
+		ID: "interval-zone", Revision: "1",
+		RunKey:   RunKeySpec{Source: RunKeyBusinessDate},
+		Schedule: &Schedule{Kind: ScheduleInterval, Every: "6h", TimeZone: "Asia/Tokyo"},
+	}
+	last := time.Date(2026, 1, 1, 15, 0, 0, 0, time.UTC) // 2026-01-02 00:00 JST
+	now := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)   // 2026-01-02 09:00 JST
+	occurrences, _, err := dueOccurrences(spec, &scheduleState{LastDue: last}, now, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(occurrences) != 1 {
+		t.Fatalf("occurrences: %+v", occurrences)
+	}
+	if occurrences[0].BusinessDate != "2026-01-02" {
+		t.Fatalf("the occurrence at 06:00 JST got business date %q (UTC would say 2026-01-01)", occurrences[0].BusinessDate)
+	}
+}
+
+func TestEKI202WithoutRequiredFieldsIsNotAnAdmission(t *testing.T) {
+	server := newEKIStubServer(t, 202, `{}`)
+	defer server.Close()
+	t.Setenv("EKI_CONTROL_URL", server.URL)
+	t.Setenv("EKI_CONTROL_TOKEN", "token")
+	directory := t.TempDir()
+	body := `{
+  "schemaVersion": "tei.reference.job-workflow/v0",
+  "id": "empty-admission",
+  "revision": "1",
+  "runKey": {"source": "fixed", "value": "empty-one"},
+  "steps": [{"id": "delegate", "kind": "eki", "eki": {"executor": "dev.example.transform",
+    "cpuMillis": 1000, "memoryBytes": 268435456, "wallSeconds": 300,
+    "outputBytesMax": 16777216, "networkBytesMax": 134217728}}]
+}`
+	specPath := writeSpec(t, directory, "spec.json", body)
+	report, err := Run(context.Background(), Options{SpecPath: specPath, BaseDir: directory,
+		JournalPath: filepath.Join(t.TempDir(), "journal.jsonl"), RunDirRoot: filepath.Join(t.TempDir(), "runs")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Verdict == VerdictComplete || report.Steps[0].Status == StepDelegated {
+		t.Fatalf("a 202 without task_id/queued status was recorded as an admission: %+v", report.Steps[0])
+	}
+}
+
+func TestAFailedOccurrenceIsNotAdvancedAway(t *testing.T) {
+	specPath := schedulerSpec(t, `{"kind": "daily", "at": "02:30", "timeZone": "Asia/Tokyo"}`,
+		`{"source": "business-date"}`,
+		`{"id": "fail", "kind": "command", "program": "go", "args": ["version"]}`)
+	stateDir := filepath.Join(t.TempDir(), "state")
+	journal := filepath.Join(t.TempDir(), "journal.jsonl")
+	now := time.Date(2026, 5, 1, 3, 0, 0, 0, time.FixedZone("JST", 9*3600))
+	// Make the run fail by replacing the command with one that exits 1.
+	body, err := os.ReadFile(specPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replaced := strings.Replace(string(body), `"program": "go", "args": ["version"]`, `"program": "go", "args": ["definitely-not-a-go-command"]`, 1)
+	if err := os.WriteFile(specPath, []byte(replaced), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	report, err := Tick(context.Background(), TickOptions{
+		SpecPath: specPath, BaseDir: filepath.Dir(specPath), JournalPath: journal,
+		RunDirRoot: filepath.Join(t.TempDir(), "runs"), StateDir: stateDir,
+		Now: func() time.Time { return now }, StaleAfter: time.Hour,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.OK {
+		t.Fatalf("a tick with a failed occurrence reported ok: %+v", report.Runs)
+	}
+	if _, statErr := os.Stat(filepath.Join(stateDir, "schedule-state.json")); !os.IsNotExist(statErr) {
+		t.Fatalf("the schedule state advanced over a failed occurrence (err=%v)", statErr)
 	}
 }
 

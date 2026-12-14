@@ -132,6 +132,9 @@ func runDesign(args []string, stdout, stderr io.Writer) int {
 	for _, warning := range report.Warnings {
 		fmt.Fprintf(stdout, "warning: %s\n", warning)
 	}
+	for _, unchecked := range report.Unchecked {
+		fmt.Fprintf(stdout, "unchecked: %s\n", unchecked)
+	}
 	return 0
 }
 
@@ -339,6 +342,9 @@ func runOperate(args []string, stdout, stderr io.Writer) int {
 		}
 		if report.NextDue != nil {
 			fmt.Fprintf(stdout, "  next due %s\n", report.NextDue.Format(time.RFC3339))
+		}
+		for _, problem := range report.Problems {
+			fmt.Fprintf(stdout, "problem: %s\n", problem)
 		}
 	}
 	if err != nil {

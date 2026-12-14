@@ -171,7 +171,8 @@ func Tick(ctx context.Context, options TickOptions) (TickReport, error) {
 		defer lock.Release()
 	}
 
-	var lastOccurrence *Occurrence
+	journal := OpenJournal(options.JournalPath)
+	failedOccurrence := false
 	for _, occurrence := range occurrences {
 		runOptions := Options{
 			SpecPath: options.SpecPath, BaseDir: options.BaseDir,
@@ -182,20 +183,24 @@ func Tick(ctx context.Context, options TickOptions) (TickReport, error) {
 		if occurrence.BusinessDate != "" {
 			runOptions.BusinessDate = occurrence.BusinessDate
 		}
+		// If this occurrence already has a record, continue it instead of
+		// starting a new attempt. A failed attempt stays recorded, so the next
+		// tick resumes it rather than reporting the run key as already used.
+		if _, exists, err := journal.LastForRunKey(occurrence.RunKey); err == nil && exists {
+			runOptions.Resume = true
+		}
 		runReport, runErr := Run(ctx, runOptions)
 		entry := TickRun{Occurrence: occurrence}
 		if runErr != nil {
 			var typed *TypedError
-			if errors.As(runErr, &typed) && typed.Code == "RUN_KEY_ALREADY_RECORDED" {
+			if errors.As(runErr, &typed) && (typed.Code == "RUN_COMPLETED" || typed.Code == "RUN_KEY_ALREADY_RECORDED") {
 				entry.Outcome = "skipped"
-				entry.Note = "the run key is already recorded in the journal"
-			} else if errors.As(runErr, &typed) && typed.Code == "RUN_COMPLETED" {
-				entry.Outcome = "skipped"
-				entry.Note = "the run is already complete"
+				entry.Note = "the run key already has a recorded attempt: " + typed.Message
 			} else {
 				entry.Outcome = "failed"
 				entry.Note = runErr.Error()
 				report.OK = false
+				failedOccurrence = true
 			}
 		} else {
 			entry.Outcome = "ran"
@@ -203,16 +208,15 @@ func Tick(ctx context.Context, options TickOptions) (TickReport, error) {
 			entry.Verdict = runReport.Verdict
 			if runReport.Verdict != VerdictComplete {
 				report.OK = false
+				failedOccurrence = true
 			}
-			copy := occurrence
-			lastOccurrence = &copy
 		}
 		report.Runs = append(report.Runs, entry)
 	}
-	// Advance the schedule state to the last occurrence this tick decided
-	// about. Advancing over a skipped already-recorded occurrence is correct:
-	// the run exists, so the occurrence is not lost.
-	if len(occurrences) > 0 && (report.OK || lastOccurrence != nil || len(report.Runs) > 0) {
+	// Advance the schedule state only when every occurrence completed or was
+	// already recorded. A failed occurrence is left un-advanced so the next
+	// tick continues it; silently advancing would drop it.
+	if len(occurrences) > 0 && !failedOccurrence {
 		last := occurrences[len(occurrences)-1]
 		nextState := scheduleState{
 			SchemaVersion: scheduleStateSchemaVersion,
@@ -225,6 +229,10 @@ func Tick(ctx context.Context, options TickOptions) (TickReport, error) {
 			report.Error = &Failure{Code: "SCHEDULE_STATE_WRITE_FAILED", Message: err.Error()}
 			return report, err
 		}
+	}
+	if failedOccurrence {
+		d := occurrences[0].DueAt
+		report.NextDue = &d
 	}
 	report.OK = report.OK && report.Error == nil
 	return report, nil
@@ -280,25 +288,32 @@ func dueOccurrences(spec Spec, state *scheduleState, now time.Time, maxCatchUp i
 		if err != nil {
 			return nil, nil, err
 		}
-		var due []Occurrence
-		anchor := now
-		if state != nil && !state.LastDue.IsZero() {
-			anchor = state.LastDue
+		location, err := time.LoadLocation(spec.Schedule.TimeZone)
+		if err != nil {
+			return nil, nil, err
 		}
-		next := anchor.Add(every)
-		if state != nil {
-			for !next.After(now) && len(due) < maxCatchUp {
-				due = append(due, intervalOccurrence(spec, next))
-				next = next.Add(every)
-			}
-		} else {
-			due = append(due, intervalOccurrence(spec, now))
-			next = now.Add(every)
+		var due []Occurrence
+		if state == nil || state.LastDue.IsZero() {
+			// The first tick runs now and does not replay whatever the
+			// schedule would have produced before it existed.
+			due = append(due, intervalOccurrence(spec, now, location))
+			return due, timePointer(now.Add(every)), nil
+		}
+		next := state.LastDue.Add(every)
+		for !next.After(now) && len(due) < maxCatchUp {
+			due = append(due, intervalOccurrence(spec, next, location))
+			next = next.Add(every)
 		}
 		if !spec.Schedule.CatchUp && len(due) > 1 {
 			due = due[len(due)-1:]
 		}
-		return due, &next, nil
+		var nextDue time.Time
+		if len(due) > 0 {
+			nextDue = due[len(due)-1].DueAt.Add(every)
+		} else {
+			nextDue = state.LastDue.Add(every)
+		}
+		return due, &nextDue, nil
 	case ScheduleDaily:
 		location, err := time.LoadLocation(spec.Schedule.TimeZone)
 		if err != nil {
@@ -310,13 +325,15 @@ func dueOccurrences(spec Spec, state *scheduleState, now time.Time, maxCatchUp i
 		}
 		latest := latestDaily(now, location, hour, minute)
 		if state == nil || state.LastDue.IsZero() {
-			return []Occurrence{dailyOccurrence(spec, latest, location)}, timePointer(latest.AddDate(0, 0, 1)), nil
+			next := dailyAt(latest.In(location).AddDate(0, 0, 1), hour, minute, location)
+			return []Occurrence{dailyOccurrence(spec, latest, location)}, &next, nil
 		}
 		lastLocal := state.LastDue.In(location)
 		var due []Occurrence
 		cursor := lastLocal.AddDate(0, 0, 1)
 		for !cursor.After(latest) && len(due) < maxCatchUp {
-			if at := time.Date(cursor.Year(), cursor.Month(), cursor.Day(), hour, minute, 0, 0, location); !at.Before(lastLocal) && !at.After(now) {
+			at := dailyAt(time.Date(cursor.Year(), cursor.Month(), cursor.Day(), 0, 0, 0, 0, location), hour, minute, location)
+			if !at.Before(lastLocal) && !at.After(now) {
 				due = append(due, dailyOccurrence(spec, at, location))
 			}
 			cursor = cursor.AddDate(0, 0, 1)
@@ -324,21 +341,26 @@ func dueOccurrences(spec Spec, state *scheduleState, now time.Time, maxCatchUp i
 		if !spec.Schedule.CatchUp && len(due) > 1 {
 			due = due[len(due)-1:]
 		}
-		next := latest.AddDate(0, 0, 1)
+		var next time.Time
+		if len(due) > 0 {
+			last := due[len(due)-1].DueAt.In(location)
+			next = dailyAt(last.AddDate(0, 0, 1), hour, minute, location)
+		} else {
+			next = dailyAt(latest.In(location).AddDate(0, 0, 1), hour, minute, location)
+		}
 		return due, &next, nil
 	default:
 		return nil, nil, fmt.Errorf("schedule kind %q is not tickable", spec.Schedule.Kind)
 	}
 }
 
-func intervalOccurrence(spec Spec, dueAt time.Time) Occurrence {
+func intervalOccurrence(spec Spec, dueAt time.Time, location *time.Location) Occurrence {
 	occurrence := Occurrence{DueAt: dueAt}
 	if normalizedRunKeySource(spec) == RunKeyFixed {
 		occurrence.RunKey = spec.RunKey.Value
 		return occurrence
 	}
-	local := dueAt.UTC()
-	occurrence.BusinessDate = local.Format("2006-01-02")
+	occurrence.BusinessDate = dueAt.In(location).Format("2006-01-02")
 	occurrence.RunKey = occurrence.BusinessDate
 	return occurrence
 }
@@ -356,9 +378,21 @@ func dailyOccurrence(spec Spec, dueAt time.Time, location *time.Location) Occurr
 
 func latestDaily(now time.Time, location *time.Location, hour, minute int) time.Time {
 	nowLocal := now.In(location)
-	at := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), hour, minute, 0, 0, location)
+	at := dailyAt(time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, location), hour, minute, location)
 	if at.After(nowLocal) {
-		at = at.AddDate(0, 0, -1)
+		at = dailyAt(at.In(location).AddDate(0, 0, -1), hour, minute, location)
+	}
+	return at
+}
+
+// dailyAt builds the declared wall-clock time. A spring-forward gap has no
+// 02:30; time.Date normalises backwards to 01:30, so the clock would disagree
+// with the declared "at". The first valid instant after the gap is used.
+func dailyAt(day time.Time, hour, minute int, location *time.Location) time.Time {
+	year, month, number := day.In(location).Date()
+	at := time.Date(year, month, number, hour, minute, 0, 0, location)
+	for offset := 0; offset < 4 && at.Hour() != hour; offset++ {
+		at = at.Add(time.Hour)
 	}
 	return at
 }

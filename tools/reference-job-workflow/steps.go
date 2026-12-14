@@ -147,6 +147,11 @@ func (e *runExecution) executeETLStep(ctx context.Context, step Step) stepOutcom
 	}
 	if len(step.Outputs) > 0 {
 		outcome.outputs = e.observeDeclaredOutputs(step, &outcome)
+		for _, record := range outcome.outputs {
+			if record.Error != "" {
+				return outcome.failed(fmt.Sprintf("the ETL slice completed but its declared output %q was not observed: %s", record.Name, record.Error))
+			}
+		}
 	} else {
 		// No declared output: the publication's own manifest names what was
 		// written, so the run still reports observed bytes instead of nothing.
@@ -211,7 +216,7 @@ func (e *runExecution) executeCommandStep(ctx context.Context, step Step) stepOu
 			return outcome.failed("a shell step needs exactly one argument string")
 		}
 		if runtime.GOOS == "windows" {
-			args = []string{"/C", args[0]}
+			program, args = "cmd", []string{"/C", args[0]}
 		} else {
 			program, args = "sh", []string{"-c", args[0]}
 		}
@@ -256,10 +261,18 @@ func (e *runExecution) executeCommandStep(ctx context.Context, step Step) stepOu
 		defer cancel()
 	}
 	command := exec.CommandContext(runCtx, program, args...)
+	command.Cancel = func() error {
+		if command.Process == nil {
+			return nil
+		}
+		return killProcessTree(command.Process)
+	}
+	command.WaitDelay = 5 * time.Second
 	command.Dir = dir
 	command.Stdout = stdout
 	command.Stderr = stderr
 	command.Env = e.commandEnvironment(step, expanded)
+	prepareProcess(command)
 	outcome.diagnostics = append(outcome.diagnostics,
 		"program:"+program,
 		"argv:"+strings.Join(args, " "))

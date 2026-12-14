@@ -10,6 +10,18 @@ import (
 	etlbatchslice "tei/tools/reference-etl-batch-slice"
 )
 
+func samePath(first, second string) bool {
+	firstAbs, err := filepath.Abs(first)
+	if err != nil {
+		firstAbs = first
+	}
+	secondAbs, err := filepath.Abs(second)
+	if err != nil {
+		secondAbs = second
+	}
+	return strings.EqualFold(filepath.Clean(firstAbs), filepath.Clean(secondAbs))
+}
+
 // VerifySchemaVersion is the verify report's envelope version.
 const VerifySchemaVersion = "tei.reference.job-workflow.verify/v0"
 
@@ -63,14 +75,17 @@ func verifyFailure(code, format string, args ...any) VerifyReport {
 // Verify re-reads a recorded attempt. The run record is the claim; this
 // function only reports what it could observe now.
 func Verify(options VerifyOptions) (VerifyReport, error) {
-	if options.RunDir == "" && (options.JournalPath == "" || options.RunKey == "") {
-		return verifyFailure("VERIFY_INPUT_REQUIRED", "verify needs -run-dir, or -journal with -run-key"), fmt.Errorf("verify needs -run-dir, or -journal with -run-key")
+	if options.JournalPath == "" || options.RunKey == "" {
+		return verifyFailure("VERIFY_INPUT_REQUIRED", "verify needs -journal and -run-key; a run directory alone carries no claim to verify"), fmt.Errorf("verify needs -journal and -run-key")
 	}
 	report := VerifyReport{
 		SchemaVersion:   VerifySchemaVersion,
 		Mode:            "verify",
 		RunKey:          options.RunKey,
 		AuthorityLimits: authorityLimits,
+	}
+	if options.SpecPath == "" {
+		report.Unchecked = append(report.Unchecked, "definition-not-compared")
 	}
 	var record RunRecord
 	var found bool
@@ -96,17 +111,6 @@ func Verify(options VerifyOptions) (VerifyReport, error) {
 		report.Checks = append(report.Checks, Check{Name: "journal-record", OK: true,
 			Detail: fmt.Sprintf("attempt %d, verdict %s, recorded at %s", record.Attempt, record.Verdict, record.FinishedAt.Format(time.RFC3339))})
 	}
-	if options.RunDir != "" {
-		// A run directory carries the attempt's own record. Reading it gives
-		// verify a claim even when no journal was supplied.
-		runJSON := filepath.Join(options.RunDir, ".jobflow-run.json")
-		_ = runJSON
-		report.Unchecked = append(report.Unchecked, "run-directory-only-verification-does-not-read-the-journal")
-	}
-	if !found && options.RunDir != "" {
-		report.Checks = append(report.Checks, Check{Name: "journal-record", OK: false, Detail: "no journal record was supplied; the attempt's claim could not be read"})
-		report.Problems = append(report.Problems, "no claim to verify: verify needs the journal record of the attempt")
-	}
 	if found {
 		report = verifyRecord(report, record, options)
 	}
@@ -124,6 +128,30 @@ func allChecksOK(checks []Check) bool {
 }
 
 func verifyRecord(report VerifyReport, record RunRecord, options VerifyOptions) VerifyReport {
+	// 0. The attempt must have been a completed attempt. Verifying the
+	// artifacts of a failed or running attempt is useful, but the answer is
+	// not "ok".
+	if record.Verdict != VerdictComplete {
+		report.Checks = append(report.Checks, Check{Name: "attempt-verdict-complete", OK: false,
+			Detail: fmt.Sprintf("the recorded verdict is %s", record.Verdict)})
+		report.Problems = append(report.Problems, fmt.Sprintf("the attempt did not complete (verdict %s); its outputs are not a finished result", record.Verdict))
+	} else {
+		report.Checks = append(report.Checks, Check{Name: "attempt-verdict-complete", OK: true, Detail: VerdictComplete})
+	}
+	// 0b. A named run directory must be the one the attempt recorded.
+	if options.RunDir != "" {
+		if record.RunDir == "" {
+			report.Checks = append(report.Checks, Check{Name: "run-directory-matches", OK: false,
+				Detail: "the record carries no run directory"})
+			report.Problems = append(report.Problems, "the record carries no run directory to compare with")
+		} else if !samePath(record.RunDir, options.RunDir) {
+			report.Checks = append(report.Checks, Check{Name: "run-directory-matches", OK: false,
+				Detail: fmt.Sprintf("record %s, supplied %s", record.RunDir, options.RunDir)})
+			report.Problems = append(report.Problems, "the supplied run directory is not the one the attempt recorded")
+		} else {
+			report.Checks = append(report.Checks, Check{Name: "run-directory-matches", OK: true, Detail: record.RunDir})
+		}
+	}
 	// 1. The definition the run claims to have used is still the one the
 	// caller named, when a caller names one.
 	if options.SpecPath != "" {

@@ -182,8 +182,12 @@ func ReadEKIContract(path string) (EKIContractFacts, error) {
 			} `json:"properties"`
 			Required []string `json:"required"`
 		}
-		if err := json.Unmarshal(rawRequest, &request); err == nil && !strings.Contains(strings.ToLower(request.Properties.Parameters.Description), "not passed to workers") {
-			facts.ParametersDelivered = true
+		if err := json.Unmarshal(rawRequest, &request); err == nil {
+			description := strings.ToLower(request.Properties.Parameters.Description)
+			// Absence or paraphrasing is not evidence that parameters reach a
+			// Worker. Only an explicit statement counts, and "not passed" wins.
+			facts.ParametersDelivered = strings.Contains(description, "passed to workers") &&
+				!strings.Contains(description, "not passed")
 		}
 	}
 	if rawReliability, ok := document.Components.Schemas["ReliabilityRequest"]; ok {
@@ -287,6 +291,9 @@ func SubmitEKITask(ctx context.Context, controlURL, token string, request EKIReq
 		}
 		if err := json.Unmarshal(raw, &accepted); err != nil {
 			return submission, fmt.Errorf("decode TaskAccepted: %w", err)
+		}
+		if accepted.TaskID == "" || accepted.Status != "queued" {
+			return submission, fmt.Errorf("EKI answered 202 without the required task_id and queued status")
 		}
 		submission.TaskID = accepted.TaskID
 		submission.Status = accepted.Status
@@ -401,16 +408,19 @@ func (e *runExecution) executeEKIStep(ctx context.Context, step Step) stepOutcom
 	if len(step.EKI.Parameters) > 0 {
 		return outcome.failed("the step declares parameters the pinned EKI contract does not deliver to a Worker")
 	}
-	idempotencyKey := fmt.Sprintf("jobflow-%s-%s", e.spec.ID, step.ID)
-	idempotencyKey = strings.ReplaceAll(idempotencyKey, " ", "_")
-	if len(idempotencyKey) > 128 {
-		idempotencyKey = idempotencyKey[:128]
-	}
+	// A digest keeps the key unique when concatenated identifiers could be
+	// ambiguous ("a"+"b-c" versus "a-b"+"c") and inside the 128-character
+	// limit. The key is stable across attempts: a retry must converge on the
+	// same admitted Task rather than submit a second one.
+	idempotencyKey := "jobflow-" + digestOfBytes([]byte(e.spec.ID + "\x00" + e.spec.Revision + "\x00" + step.ID + "\x00" + e.runKey))[7:39]
 	submission, err := SubmitEKITask(ctx, controlURL, token, EKIRequestFromStep(step), idempotencyKey)
 	if err != nil {
 		outcome.effectState = "unknown"
 		return outcome.failed(err.Error())
 	}
+	// The Task is admitted from here on. A later local write failure is a
+	// recording failure, not "no effect".
+	outcome.effectState = "accepted"
 	stepDir := filepath.Join(e.runDir, "steps", step.ID)
 	if mkErr := os.MkdirAll(stepDir, 0o755); mkErr != nil {
 		return outcome.failed(fmt.Sprintf("create the step directory: %v", mkErr))
