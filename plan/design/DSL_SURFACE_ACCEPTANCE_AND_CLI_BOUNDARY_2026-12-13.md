@@ -270,6 +270,8 @@ native属性宣言へ写す。`TestDataTableSourceLowersToTheSameNamespaceAsTheP
   `refutes`付きoperatorを射影しない（射影時に境界診断を出す）。
 - 判断に必要な問い: refuteの宣言が「読み取った行の集合」を指すのか「operatorの入力」を指すのか。
   どちらが正本かはOwner/設計の決定が前提。決定後に独立Expectedを写す。
+- **対象集合の確認（実測可能）**: `tei dsl -file fixtures/sales.partial.dsl -check-projectability`が
+  `E_PRODUCT_RULE_ROW_FLAG`を出力してexit 1になる（判断前に対象を列挙できる）。
 
 **製品側の明示理由（実測、2026-12-15）**: `internal/syntax/rule_authoring_validation.go`は、
 refute/confirmを拒否する理由をコードコメントで述べている（「refutationはwitnessされたcounterexampleが
@@ -329,6 +331,8 @@ aggregates系fixtureはこの差で製品validateに拒否される。
   明示し、製品射影では標準名operatorを**射影しない**（境界診断）。
 - 判断に必要な問い: 標準語彙のoperator宣言がsource namespaceに属するか（製品の宣言規則の
   意図）。決定後に独立Expectedを写す。
+- **対象集合の確認（実測可能）**: `tei dsl -file fixtures/aggregates.demo.dsl -check-projectability`が
+  `E_PRODUCT_NAMESPACE`を出力してexit 1になる。
 
 **製品規則の根拠（実測、2026-12-15）**: `internal/syntax/rule_authoring.go:1092-1105`の
 `ruleAuthoringIdentity`は、**修飾名の宣言idは宣言namespace内に留まる**ことを要求する
@@ -393,7 +397,7 @@ declaring namespace"）。標準語彙のoperatorは**宣言せず**、manifest�
 
 ## 最終確認日と改訂手順
 
-- 最終確認日: 2026-12-15（AEL check clean、reference 403 PASS、cmd横断PASS）。
+- 最終確認日: 2026-12-15（AEL check clean、reference 404 PASS、cmd横断PASS）。
 - 判断後の下書き: [DSL_SURFACE_DECISION_ACCEPTANCE_DRAFTS_2026-12-15.md](DSL_SURFACE_DECISION_ACCEPTANCE_DRAFTS_2026-12-15.md)。
 - 判断後の作業手順: [DSL_SURFACE_POST_DECISION_PROCEDURE_2026-12-15.md](DSL_SURFACE_POST_DECISION_PROCEDURE_2026-12-15.md)。
 - 改訂時: 再測定の5コマンドを実行し、索引・サマリ・evidenceの数値を同じ変更で更新する。

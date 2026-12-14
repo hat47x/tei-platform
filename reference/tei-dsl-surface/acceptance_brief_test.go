@@ -506,3 +506,22 @@ func TestDelegationPolicyIsRecorded(t *testing.T) {
 		}
 	}
 }
+
+// D5 and D6 can be examined before the owner decides: the brief must name the
+// CLI invocation that lists the affected declarations for each.
+func TestDecisionOptionsCanBeEnumeratedFromTheCLI(t *testing.T) {
+	path := filepath.Join("..", "..", "plan", "design", "DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read brief: %v", err)
+	}
+	text := string(raw)
+	for _, want := range []string{
+		"tei dsl -file fixtures/sales.partial.dsl -check-projectability",
+		"tei dsl -file fixtures/aggregates.demo.dsl -check-projectability",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("brief does not name %q", want)
+		}
+	}
+}
