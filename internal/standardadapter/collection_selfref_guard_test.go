@@ -86,3 +86,19 @@ func TestUnresolvedDetailDataKeepsTheRowByRowPath(t *testing.T) {
 		}
 	}
 }
+
+func TestAmbiguousDetailDataKeepsTheRowByRowPath(t *testing.T) {
+	// Even when neither candidate declares a self-reference, the adapter
+	// cannot establish the unique Data whose relations would justify batching.
+	world := ir.World{Semantics: []semantic.Namespace{{
+		ID: "school",
+		Data: []semantic.Data{
+			{ID: "school.enrollment"},
+			{ID: "school.enrollment"},
+		},
+	}}}
+	mapping := persistence.Mapping{ID: "storage.enrollment", SemanticData: "school.enrollment"}
+	if !detailIsSelfReferencing(world, mapping) {
+		t.Fatal("ambiguous Data must not enable batching")
+	}
+}
