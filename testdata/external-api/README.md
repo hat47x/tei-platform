@@ -16,4 +16,3 @@ value the implementation did not produce.
 The fixture is not a deployment, not a Provider selection, and not a statement
 that the endpoint exists. Tests replace `baseUrl` with the address of a server
 they start; the value here names only the default the document declares.
-
