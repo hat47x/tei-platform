@@ -11,7 +11,7 @@
 ## 0. 現在地の総括（2026-12-14、Round 255）
 
 **実証済み（このworktreeで測った事実）**
-- reference test: **410 PASS / 0 FAIL**（`go test ./reference/tei-dsl-surface/...`）。
+- reference test: **412 PASS / 0 FAIL**（`go test ./reference/tei-dsl-surface/...`）。
   `go test ./reference/... -timeout 20m`は**exit 0**。
 - 製品が出荷する**全47演算子**の意味を参照が実装（carried47 / not-carried0）。
   `TestProductBuiltinVocabularyIsClassified`が新規未分類builtinを検知する。
@@ -90,7 +90,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は410件、`--- FAIL` は0件（2026-12-13〜14のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は412件、`--- FAIL` は0件（2026-12-13〜14のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -860,7 +860,16 @@ operator＋implement/rule）と、例示表（mark＋表）を同居させたも
 - 射影後`definitions.tei`に`data Extra`が現れる。
 - 製品`LoadWorkspace`再読後も`demo.extra`と`demo.grade`(A,B)が同一。
 マクロは**参照の展開**であり、射影後は実体の宣言として製品へ渡る（配置を跨いでも意味が変わらない）。
-## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
+
+### 2.39 括弧省略構文のフェンス内等価（2026-12-15 実測）
+
+Markdownの`tei`フェンス内でも、**インデント綴りと丸括弧綴りが同じNamespaceへlowering**されることを固定した
+（`TestFencedParenSpellingMatchesIndentedSpelling`: `data OrderLine`の2属性が同一JSON）。
+また角括弧で**物理行を跨ぐグループ**もフェンス内で1つのDataへ展開される
+（`TestFencedMultilineBracketGroupIsOneData`）。
+
+- 境界: 複数行グループの綴りは角括弧であり、丸括弧の綴りは1行で書く（READMEへ明記）。
+これで「括弧省略Clojure系構文」が**フェンス外DSLとMarkdownフェンス**の両方で同じ意味になる。## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
 
 - **NOT RUN**: Workspace ManifestのSource選択・Language Plugin選択・Source Indexへの登録・
   byte span逆写像・`adoption`/`modelcases`/Shared Acceptance。`internal/workspace.Load`は

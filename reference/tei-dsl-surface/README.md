@@ -360,7 +360,7 @@ defline OrderLine
 `fixtures/surfaces/{indented,parenthesized,macro}.dsl` は
 `TestThreeSurfacesLowerToSameCandidate` で**byte一致のcanonical候補**になる。
 
-括弧グループは物理行を跨いでもよい。開き括弧が行末にある場合、閉じ行までの内容を
+括弧グループ（角括弧）は物理行を跨いでもよい（丸括弧の綴りは1行で書く）。開き括弧が行末にある場合、閉じ行までの内容を
 子ブロックとして展開する（`TestMultiLineBracketGroupLowersLikeIndentation`）。
 グループは入れ子にでき、内側のグループは1段深い子ブロックになる
 （`TestMultiLineBracketNestedGroupExpands`）。閉じ括弧の後にトークンがある行は
