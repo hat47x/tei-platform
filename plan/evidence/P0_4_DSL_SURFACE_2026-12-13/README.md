@@ -570,11 +570,16 @@ JSON行・CSV行の両方で同じ`satisfied`。製品validate・製品CLI観測
   discovery catalogue・受理・Grant・Provider選択へは接続していない。
 - **NOT RUN**: Musubi試作（Node）の全移植。本Referenceは文法・マクロ・型付き操作・Shellの
   最小片であり、`docs/SPEC.md`の全機能、全fixture、301件超の試験の移植ではない。
-- **UNVERIFIED**: 複数行に跨る括弧グループ、Markdown fence内Surface、Readerの
-  エスケープ全仕様、operator実装の製品側選択との一致。
-- **NOT RUN**: 行スコープ集約（`of each row`はOperator候補と表示のmetadataとして保持し、
-  評価は行ごとの全行判定。スカラScope・集約値・group byは未実装）、
-  `required-if` / `not overlapping` / `or open` のpredicate、文字列定数の引用符綴り。
+- **UNVERIFIED**: Readerのエスケープ全仕様（網羅的なエスケープ試験は無い）。
+  なお複数行に跨る括弧グループ（`TestMultiLineBracketGroupLowersLikeIndentation`）、
+  Markdown fence内Surface（`TestMarkdownDefinitionRegionIsRead`）、operator実装名と
+  製品builtin/選択語彙の一致（`TestReferenceImplementationNamesMatchProductBuiltins`・
+  `TestProductBuiltinVocabularyIsClassified`・`TestProductSelectionVocabularyMatchesTheReference`）
+  は照合済み（上記§2）。製品側runtimeの実装選択実行はNOT RUN。
+- **NOT RUN**: `required-if` / `not overlapping` のpredicate、`absent as open`の読み替え
+  （参照の`mapAbsent`はzero/emptyのみ）、スカラScope（意味決定待ち）。
+  行スコープ評価（Tri×Coverage合成）・数値集約（sum/count/mean/min/max）・`distinct_at_most`・
+  `for each`グループ化は実装・照合済み（§2・`scopes.go`/`aggregates`/`groups` fixture）。
 - **NOT RUN**: 製品Workspace Loaderとの同値の一般化。本記録は
   `testdata/model-test-cases` の3 fixtureで、Operators/Validationsの候補が一致することを
   示した。他Workspace・他Language・native `.tei` の全宣言との同値ではない。
