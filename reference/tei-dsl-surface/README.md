@@ -740,7 +740,8 @@ native＋rule-authoringへ射影し、製品Workspaceとして再読して`satis
 同じruleが`satisfied`になる（`TestShellOneConceptCSVRowsCommand`）。
 Shellの記述出力は`fixtures/concepts.script`＋`fixtures/expected.concepts.shell.txt`としても固定し、\n同じscriptの出力を全行比較する（`TestShellObservationsMatchTheExpectedOutput`。fixtureと期待文は同時に更新する）。
 判定路も別scriptで固定する: `fixtures/concepts.rows.script`＋`expected.concepts.rows.shell.txt`が
-`:rows`（行集合の読取）・`:check-rows`・`:decide`（反例/証拠の2判定）・`:digest session`の出力を全行比較し、
+`:rows`（行集合の読取）・`:check-rows`・`:decide`（反例/証拠の2判定）・`:why`（2 ruleの宣言とbinding）・
+`:check-references`・`:check-roles`・`:digest session`の出力を全行比較し、
 exitは`ShellFalse`（not-satisfiedを含むため）を要求する（`TestShellRowsAndDecisionsMatchTheExpectedOutput`）。\n1つの読み込み済みWorkspaceに対し`:show`群・`:why`・`:rows`・`:check-rows`・`:decide`・`:digest`が
 すべて答えることを`TestShellTourUsesTheCommonFoundation`が確認する（共通基盤の一巡）。
 `:show roles`はbinding一覧を**subject→role順**に並べて表示し（同一Workspaceで常に同じ順）、

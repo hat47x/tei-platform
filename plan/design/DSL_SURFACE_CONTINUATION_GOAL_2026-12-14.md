@@ -51,6 +51,9 @@ TEIの標準データ型・データ構造・演算・意味Role・写像を発�
 
 `subagent_oss`への委任を5回試行（実装1・監査3・小タスク1）。**有用な報告は1回のみ**
 （`read-musubi-map`: Musubi写像表の演算・G-1・資格文の要約）。残り4回は無報告失敗または無言終了。
+委任報告は**レビューで再測定**する: `read-integration-fixture`の「`demo.line`が未宣言」という指摘は、
+マクロ`defline Line`の展開後には`demo.line`が実在するため**誤り**（`TestIntegrationDeclarationsAgreeWithTheProductParser`が
+製品Parserの読取と一致を固定）。子の指摘は自前の検証と突合してから採用する。
 `crowllm`直指定はセッション不許可、Codex CLIは利用上限のため、本セッションの実作業は
 親エージェントが引き取る。委任結果を採用する場合は、子の報告を再測定してから統合する。
 
