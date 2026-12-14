@@ -36,6 +36,7 @@
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
+| Owner提示前チェックリスト | PASS | 10項目（最新main・AEL・全体/個別406・cmd必須/横断/負例・plan-check・数値一致・索引・リンク）と提示時のNOT RUN/UNVERIFIEDを1ページ化 | `TestOwnerDocumentClusterIsConnected` |
 | Owner向け文書の相互リンク | PASS | サマリ→詳細→下書き→手順→evidenceの約束リンクを検査（残作業・台帳の欠落を検出して追記） | `TestOwnerDocumentClusterIsConnected` |
 | 判断の記録書式 | PASS | Ownerサマリに決定日・判断者・選択肢・理由・受入条件写し先・置換/維持・確認のテンプレート | `TestOwnerSummaryCoversEveryDecision` |
 | 判断前確認コマンドの集約 | PASS | OwnerサマリがD1〜D7のread-only確認コマンドと期待を1表で提示 | `TestOwnerSummaryCoversEveryDecision` |
@@ -87,6 +88,7 @@
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
+| Owner提示前チェックリスト | PASS | 10項目（最新main・AEL・全体/個別406・cmd必須/横断/負例・plan-check・数値一致・索引・リンク）と提示時のNOT RUN/UNVERIFIEDを1ページ化 | `TestOwnerDocumentClusterIsConnected` |
 | Owner向け文書の相互リンク | PASS | サマリ→詳細→下書き→手順→evidenceの約束リンクを検査（残作業・台帳の欠落を検出して追記） | `TestOwnerDocumentClusterIsConnected` |
 | 判断の記録書式 | PASS | Ownerサマリに決定日・判断者・選択肢・理由・受入条件写し先・置換/維持・確認のテンプレート | `TestOwnerSummaryCoversEveryDecision` |
 | 判断前確認コマンドの集約 | PASS | OwnerサマリがD1〜D7のread-only確認コマンドと期待を1表で提示 | `TestOwnerSummaryCoversEveryDecision` |

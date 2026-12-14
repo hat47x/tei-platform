@@ -482,3 +482,4 @@ S1 realistic intent / candidate frontier
 | [`DSL_SURFACE_POST_DECISION_PROCEDURE_2026-12-15.md`](DSL_SURFACE_POST_DECISION_PROCEDURE_2026-12-15.md) | 判断後の作業手順（ブランチ／PR分割・同一ファイルの並列禁止・AEL・PASS数一致・NOT RUNの区別） |
 | [`DSL_SURFACE_REMAINING_WORK_2026-12-15.md`](DSL_SURFACE_REMAINING_WORK_2026-12-15.md) | 残作業の振り分け（本worktreeで可能A1〜A5／Owner判断B（D1〜D7・スカラScope）／環境前提C1〜C5）。完了の定義つき |
 | [`DSL_SURFACE_VERIFICATION_RELIABILITY_2026-12-15.md`](DSL_SURFACE_VERIFICATION_RELIABILITY_2026-12-15.md) | 検証信頼性の一覧（守るもの・ガード・発火条件・実測日）。「検知するはず」ではなく合成入力で発火を固定する原則と、一覧の使い方 |
+| [`DSL_SURFACE_OWNER_HANDOFF_CHECKLIST_2026-12-15.md`](DSL_SURFACE_OWNER_HANDOFF_CHECKLIST_2026-12-15.md) | Owner提示前の最終チェック10項目（最新main・AEL・reference全体/個別406 PASS・cmd必須/横断/負例・plan-check・数値一致・索引・クラスタリンク）と提示時のNOT RUN/UNVERIFIED一覧 |
