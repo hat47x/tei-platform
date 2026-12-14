@@ -15,6 +15,21 @@ import (
 // not batch that detail set; the guard is asked directly so a later change
 // cannot drop it silently.
 func TestASelfReferencingDetailKeepsTheRowByRowPath(t *testing.T) {
+	check := func(world ir.World) bool {
+		t.Helper()
+		world.Persistence = []persistence.Mapping{{
+			ID: "storage.enrollment", SemanticData: "school.enrollment",
+		}}
+		adapter := CollectionAdapter{World: world}
+		mapping, err := adapter.mappingFor("school.enrollment")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mapping.ID == mapping.SemanticData {
+			t.Fatal("fixture must distinguish Mapping and Data identities")
+		}
+		return detailIsSelfReferencing(world, mapping)
+	}
 	selfReferencing := ir.World{Semantics: []semantic.Namespace{{
 		ID: "school",
 		Data: []semantic.Data{{
@@ -26,7 +41,7 @@ func TestASelfReferencingDetailKeepsTheRowByRowPath(t *testing.T) {
 			}},
 		}},
 	}}}
-	if !detailIsSelfReferencing(selfReferencing, persistence.Mapping{ID: "school.enrollment"}) {
+	if !check(selfReferencing) {
 		t.Fatal("a relation that targets the same Data was not taken as self-referencing")
 	}
 
@@ -41,7 +56,7 @@ func TestASelfReferencingDetailKeepsTheRowByRowPath(t *testing.T) {
 			}},
 		}},
 	}}}
-	if detailIsSelfReferencing(plain, persistence.Mapping{ID: "school.enrollment"}) {
+	if check(plain) {
 		t.Fatal("a World without a self-targeting relation was taken as self-referencing")
 	}
 
@@ -56,7 +71,18 @@ func TestASelfReferencingDetailKeepsTheRowByRowPath(t *testing.T) {
 			{ID: "school.enrollment"},
 		},
 	}}}
-	if detailIsSelfReferencing(parentSide, persistence.Mapping{ID: "school.enrollment"}) {
+	if check(parentSide) {
 		t.Fatal("a parent-side relation was taken as a self-reference of the detail Data")
+	}
+}
+
+func TestUnresolvedDetailDataKeepsTheRowByRowPath(t *testing.T) {
+	for _, mapping := range []persistence.Mapping{
+		{ID: "storage.enrollment"},
+		{ID: "storage.enrollment", SemanticData: "school.missing"},
+	} {
+		if !detailIsSelfReferencing(ir.World{}, mapping) {
+			t.Fatal("unresolved Data must not enable batching")
+		}
 	}
 }
