@@ -1,15 +1,21 @@
 # Notebook example
 
-`orders.md` is a Markdown notebook with one `tei` cell. It reads `orders.csv`
-(relative to the notebook), filters it, aggregates by region, verifies the
-aggregate against the total, and draws one bar figure.
+`orders.md` is a Markdown notebook with one `tei` cell. `orders.ipynb` is the same
+trial as nbformat 4.5. Both read `orders.csv` (relative to the notebook), filter
+it, aggregate by region, verify the aggregate against the total, and draw one bar
+figure.
 
 ```bash
 # from the repository root
 go run ./cmd/tei notebook -file examples/notebook/orders.md
+go run ./cmd/tei notebook -file examples/notebook/orders.ipynb
 
-# the promoted form: report.html, notebook.md, data.xlsx, manifest.json
+# the promoted form: report.html, notebook.md, notebook.ipynb, data.xlsx,
+# orders.csv and manifest.json
 go run ./cmd/tei notebook -file examples/notebook/orders.md -promote .scratch/orders-promoted
+
+# an interactive session (a blank line ends a cell; :quit exits)
+go run ./cmd/tei notebook -repl
 ```
 
 The trial is read-only: it does not change a Workspace, and `-promote` refuses a

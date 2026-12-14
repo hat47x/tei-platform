@@ -108,19 +108,47 @@ expression             # 値を表示する（表は Markdown の表）
 | --- | --- |
 | `-json` | 実行記録を `tei.notebook/v1` として出す。表は列・行の値、図は SVG を保持 |
 | `-html <path>` | 散文・セル・結果・図・検証結果を 1 つの HTML にする |
+| `-ipynb <path>` | 実行したセルを Jupyter nbformat 4 として書く。表は text/markdown、図は image/svg+xml |
 | `-xlsx <path>` | 束縛した表を 1 つのワークブックにする。値は文字列セル（桁を落とさない） |
-| `-record <path>` | `-eval` で試したセルを Markdown ノートブックへ追記する（`-file` 併用は不可） |
-| `-promote <dir>` | `notebook.md`・`report.html`・`data.xlsx`・`manifest.json` を書く。空でないディレクトリは拒否 |
+| `-record <path>` | `-eval`・`-repl` で試したセルを Markdown ノートブックへ追記する（`-file` 併用は不可） |
+| `-promote <dir>` | `notebook.md`・`notebook.ipynb`・`report.html`・`data.xlsx`・`manifest.json` を書く。空でないディレクトリは拒否 |
+| `-repl` | ファイル／`-eval` の後に標準入力からセルを読む。空行がセルの終わり、`:quit` で終了 |
 | `-keep-going` | 失敗したセルの後も続ける（それでも終了コードは 2） |
 | `-title <text>` | レポート題名。省略時は文書の最初の `# ` |
 
 `-promote` の `manifest.json` は、実行したセル、束縛の digest、検証結果、
 書き出したファイルの sha256 を持ちます。セルが `load` したデータファイルは
-昇格先へ同じ相対名で複製されるので、`notebook.md` はそのまま再実行できます。
-失敗した実行は昇格を拒否します（失敗を見たいときは `-html`）。DB の接続先は
-記録しません（資格情報を成果物へ持ち出さないため）。
+昇格先へ同じ相対名で複製されるので、`notebook.md`・`notebook.ipynb` はそのまま
+再実行できます。失敗した実行は昇格を拒否します（失敗を見たいときは `-html`）。
+DB の接続先は記録しません（資格情報を成果物へ持ち出さないため）。
 
 終了コードは 0=成功かつ検証成功、1=検証の不一致、2=入力・式・書き出しの失敗です。
+
+## Jupyter と対話
+
+`-file` は `.ipynb` も受けます。`code` セルが `tei` セルとして実行され、
+`markdown` セルは散文です。`-ipynb` は実行結果を nbformat 4.5 として書き、
+表は `text/markdown`、図は `image/svg+xml`、失敗セルは `error` 出力になります。
+書き出した `.ipynb` の `load("orders.csv")` は**そのファイルの隣**を探すので、
+データも同じ場所に置くか `-promote` を使ってください。
+
+`-repl` はファイルや `-eval` の後に、標準入力から追加のセルを読みます。空行が
+セルの終わりで、バインドはセル間で保持されます。`:quit` で終了、`:help` で
+短い案内を出します。失敗したセルは報告して次のセルへ進み、終了コードは 2 です。
+
+```text
+$ tei notebook -repl
+x = 2
+
+y = x + 1
+
+y
+
+:quit
+x = 2
+y = 3
+3
+```
 
 ## セッションの境界
 
@@ -132,7 +160,7 @@ expression             # 値を表示する（表は Markdown の表）
   そのデータをノートブックのディレクトリへ置いてください。
 - `save` と `-html`/`-xlsx`/`-promote` は既存ファイルを上書きしません。`-record`
   だけは追記です。
-- `.ipynb` の読み書き、GUI の対話セル、ノートブックからの Workspace 更新は未実装です。
+- GUI のセル実行とノートブックからの Workspace 更新は未実装です。
 
 ## 制約と次の増分
 

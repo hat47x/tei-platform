@@ -243,7 +243,7 @@ func TestNotebookCLIPromotes(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
-	for _, name := range []string{"report.html", "notebook.md", "data.xlsx", "manifest.json"} {
+	for _, name := range []string{"report.html", "notebook.md", "notebook.ipynb", "data.xlsx", "manifest.json"} {
 		if _, err := os.Stat(filepath.Join(dir, "promoted", name)); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -277,7 +277,7 @@ func TestNotebookCLIPromotes(t *testing.T) {
 	if len(manifest.Cells) != 1 || len(manifest.Bindings) < 3 {
 		t.Fatalf("manifest cells=%d bindings=%d", len(manifest.Cells), len(manifest.Bindings))
 	}
-	if len(manifest.Files) != 4 {
+	if len(manifest.Files) != 5 {
 		t.Fatalf("manifest files=%v", manifest.Files)
 	}
 	var sawCSV bool
@@ -434,5 +434,126 @@ func TestNotebookCLIConfinesSaveAndLoad(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "escaped.csv")); err == nil {
 		t.Fatal("save escaped the notebook root")
+	}
+}
+
+// runNotebookCLIWithStdin is the REPL test driver: the cells come from a
+// pipe, not from an -eval argument, so the session has to read them.
+func runNotebookCLIWithStdin(t *testing.T, dir, stdin string, args ...string) (string, string, int) {
+	t.Helper()
+	binary := sharedCLIBinary(t)
+	command := exec.Command(binary, args...)
+	command.Dir = dir
+	command.Stdin = strings.NewReader(stdin)
+	var stdout, stderr bytes.Buffer
+	command.Stdout, command.Stderr = &stdout, &stderr
+	code := 0
+	if err := command.Run(); err != nil {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) {
+			t.Fatalf("notebook %v: %v", args, err)
+		}
+		code = exit.ExitCode()
+	}
+	return stdout.String(), stderr.String(), code
+}
+
+// TestNotebookCLIReadsAndWritesIPynb is the Jupyter interoperability test:
+// a code cell is executed, the result is written as nbformat 4, and the file
+// it wrote can be read back and run again.
+func TestNotebookCLIReadsAndWritesIPynb(t *testing.T) {
+	dir, _ := notebookFixture(t)
+	ipynb := `{
+ "nbformat": 4,
+ "nbformat_minor": 5,
+ "metadata": {},
+ "cells": [
+  {"cell_type": "markdown", "metadata": {}, "source": ["# From Jupyter\n", "\n", "A prose cell.\n"]},
+  {"cell_type": "code", "metadata": {}, "execution_count": null, "outputs": [],
+   "source": ["orders = load(\"orders.csv\")\n", "total = sum(orders, amount)\n", "total\n"]}
+ ]
+}`
+	if err := os.WriteFile(filepath.Join(dir, "from.ipynb"), []byte(ipynb), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, code := runNotebookCLI(t, dir, "notebook", "-file", "from.ipynb", "-ipynb", "out.ipynb")
+	if code != 0 {
+		t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "505") {
+		t.Fatalf("stdout=%q", stdout)
+	}
+	bytes, err := os.ReadFile(filepath.Join(dir, "out.ipynb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document struct {
+		NBFormat int `json:"nbformat"`
+		Cells    []struct {
+			CellType string          `json:"cell_type"`
+			Source   json.RawMessage `json:"source"`
+			Outputs  []struct {
+				OutputType string `json:"output_type"`
+			} `json:"outputs"`
+		} `json:"cells"`
+	}
+	if err := json.Unmarshal(bytes, &document); err != nil {
+		t.Fatalf("decode written ipynb: %v", err)
+	}
+	if document.NBFormat != 4 || len(document.Cells) != 2 {
+		t.Fatalf("ipynb header=%+v", document)
+	}
+	if document.Cells[1].CellType != "code" || len(document.Cells[1].Outputs) == 0 {
+		t.Fatalf("code cell lost its outputs: %+v", document.Cells[1])
+	}
+	// The written notebook is readable through the same -file path.
+	stdout, stderr, code = runNotebookCLI(t, dir, "notebook", "-file", "out.ipynb")
+	if code != 0 || !strings.Contains(stdout, "505") {
+		t.Fatalf("replay exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+}
+
+// TestNotebookCLIREPLKeepsBindingsAcrossCells is the interactive expectation:
+// two cells separated by a blank line share one session, and :quit ends it.
+func TestNotebookCLIREPLKeepsBindingsAcrossCells(t *testing.T) {
+	dir := t.TempDir()
+	stdin := "x = 2\n\ny = x + 1\n\ny\n\n:quit\n"
+	stdout, stderr, code := runNotebookCLIWithStdin(t, dir, stdin, "notebook", "-repl", "-eval", "base = 10")
+	if code != 0 {
+		t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "base = 10") || !strings.Contains(stdout, "y = 3") || !strings.Contains(stdout, "3") {
+		t.Fatalf("stdout=%q", stdout)
+	}
+}
+
+// TestNotebookCLIREPLContinuesAfterAnError keeps a typed mistake from ending
+// the session, while the run still exits invalid-input.
+func TestNotebookCLIREPLContinuesAfterAnError(t *testing.T) {
+	dir := t.TempDir()
+	stdin := "bogus(1)\n\n1 + 1\n\n"
+	stdout, stderr, code := runNotebookCLIWithStdin(t, dir, stdin, "notebook", "-repl")
+	if code != 2 {
+		t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if !strings.Contains(stderr, "unknown function") || !strings.Contains(stdout, "2") {
+		t.Fatalf("stdout=%q stderr=%q", stdout, stderr)
+	}
+}
+
+// TestNotebookCLIREPLRecordWritesTheTypedCells connects the interactive trial
+// to a notebook document.
+func TestNotebookCLIREPLRecordWritesTheTypedCells(t *testing.T) {
+	dir := t.TempDir()
+	stdin := "x = 1\n\nx = x + 1\n\n:quit\n"
+	if stdout, stderr, code := runNotebookCLIWithStdin(t, dir, stdin, "notebook", "-repl", "-record", "trial.md"); code != 0 {
+		t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	bytes, err := os.ReadFile(filepath.Join(dir, "trial.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(bytes), "```tei") != 2 {
+		t.Fatalf("recorded=\n%s", bytes)
 	}
 }
