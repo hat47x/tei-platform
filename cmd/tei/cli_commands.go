@@ -15,6 +15,7 @@ import (
 // that cannot be dispatched is not advertised, and a name that is advertised
 // is not reported as an unknown command.
 var acceptedCommands = []string{
+	"collection-save",
 	"application-release-compatibility",
 	"adoption-plan",
 	"application-api",
