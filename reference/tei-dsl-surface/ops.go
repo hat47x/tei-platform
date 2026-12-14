@@ -283,6 +283,17 @@ var referenceOperators = map[string]operatorImpl{
 		}
 		return !args[0].Truth, nil
 	},
+	// tei.truth.is-true is the positive twin of is-false: a present truth is
+	// asked whether it is true.
+	"tei.truth.is-true": func(args []TypedValue) (bool, error) {
+		if len(args) != 1 {
+			return false, fmt.Errorf("tei.truth.is-true takes one value, got %d", len(args))
+		}
+		if args[0].Kind != ValueTruth {
+			return false, fmt.Errorf("tei.truth.is-true reads a truth, got %s", args[0].Kind)
+		}
+		return args[0].Truth, nil
+	},
 	// tei.text.same-as is the product's single-record text equality: both
 	// inputs are texts and the record answers whether they spell the same
 	// text. An absent cell is a reading the evaluator keeps undecided unless a

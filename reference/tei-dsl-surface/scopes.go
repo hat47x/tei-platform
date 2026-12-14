@@ -291,6 +291,11 @@ var rowReferenceOperators = map[string]rowOperatorImpl{
 	"tei.presence.every-absent": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
 		return presenceEveryFold(cols, false, "tei.presence.every-absent")
 	},
+	// tei.truth.every-is-true is the positive twin of every-is-false: every
+	// row's truth is asked whether it is true.
+	"tei.truth.every-is-true": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return truthEveryFold(cols, true, "tei.truth.every-is-true")
+	},
 	// tei.truth.every-is-false is the product's row-scoped truth predicate:
 	// it asks, of every row, whether that row's truth is false. A row that
 	// holds no value or was not read cannot be compared, so the answer is
@@ -543,6 +548,40 @@ func presenceSomeFold(cols map[string][]RowReading, wantPresent bool, operator s
 		}
 	}
 	return triFold(TriNo, triOr, answers), reason, nil
+}
+
+// truthEveryFold answers "every row's truth is the asked truth". A row that
+// holds no value or was not read cannot be compared, and a non-truth cell is a
+// type error. The empty relation holds.
+func truthEveryFold(cols map[string][]RowReading, wantTruth bool, operator string) (Tri, string, *Diagnostic) {
+	values, _, dg := pairedColumns(cols, "value", "value")
+	if dg != nil {
+		return TriMaybe, "", dg
+	}
+	if len(values) == 0 {
+		return TriYes, "", nil
+	}
+	var answers []Tri
+	reason := ""
+	for i := range values {
+		v := values[i]
+		if v.State != RowPresent {
+			answers = append(answers, TriMaybe)
+			if reason == "" {
+				reason = rowReason(v, v, i)
+			}
+			continue
+		}
+		if v.Value.Kind != ValueTruth {
+			return TriMaybe, "", &Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("%s reads a truth at row %d, got %s", operator, i+1, v.Value.Kind)}
+		}
+		if v.Value.Truth == wantTruth {
+			answers = append(answers, TriYes)
+			continue
+		}
+		answers = append(answers, TriNo)
+	}
+	return triFold(TriYes, triAnd, answers), reason, nil
 }
 
 // truthSomeFold answers "some row's truth is the asked truth". A row that holds

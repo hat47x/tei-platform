@@ -28,8 +28,6 @@ func TestProductBuiltinVocabularyIsClassified(t *testing.T) {
 		"tei.day.not-before":       true,
 		"tei.day.some-after":       true,
 		"tei.day.some-before":      true,
-		"tei.truth.every-is-true":  true,
-		"tei.truth.is-true":        true,
 	}
 	carried := 0
 	for _, impl := range validationeval.BuiltinImplementations() {

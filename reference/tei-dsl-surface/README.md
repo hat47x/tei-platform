@@ -106,7 +106,7 @@ witnessは読まれた位置に依存せず未読/欠落行に隠されない。
 `TestSomeOutsideWitnessAndWrongRange`）。同じ意味は`fixtures/existentials.demo.dsl`＋`rows.existentials.json`／`rows.existentials.partial.json`＋`expected.existentials*.json`としても独立Expectedで固定する（`TestExistentialsFromFixtures`・`TestExistentialsPartialFromFixtures`。completeとpartialでwitness確定・部分読みundecidedを対比）。
 
 **製品registry語彙の分類**: 製品`BuiltinImplementations`の全47名は、本Referenceが
-運ぶ38名（`referenceOperators`／`rowReferenceOperators`／`presenceReferenceOperators`。number・presence・truth・text・any族の単一／行スコープ／存在dualを含む）か、明示的に運ばない9名（day族のみ）
+運ぶ40名（`referenceOperators`／`rowReferenceOperators`／`presenceReferenceOperators`。number・presence・truth・text・any族の単一／行スコープ／存在dualを含む）か、明示的に運ばない7名（day族のみ）
 （day/presence/truth族と残りの片面形）に分類される。新規builtinが未分類だと
 `TestProductBuiltinVocabularyIsClassified`がFAILし、運ぶか範囲外として分類するかを
 強制する（最小Referenceの境界を黙って漂移させない）。
@@ -133,7 +133,8 @@ number単面形は`tei.number.at-most`（value <= limit）・`at-least`（value 
 `TestNumberEveryNonNegativeAndNonZero`・`TestNumberEveryAtLeastIncludesTheFloor`・
 `TestNumberSomeNegativeAndZero`が固定する。presence／truthの存在dualは
 `some-present`・`some-absent`・`truth.some-is-true`・`truth.some-is-false`を運び、witness確定・witnessなし・
-未読undecided・空関係の反例を`TestPresenceSomePresentAndAbsent`・`TestTruthSomeIsTrueAndFalse`が固定する。
+未読undecided・空関係の反例を`TestPresenceSomePresentAndAbsent`・`TestTruthSomeIsTrueAndFalse`が固定する。truthの肯定形`is-true`／
+`every-is-true`も同じ三状態で逆の問いに答える（`TestTruthIsTrueAndEveryIsTrue`）。
 
 ### 集約（sum／count）と明示NULL Policy
 
