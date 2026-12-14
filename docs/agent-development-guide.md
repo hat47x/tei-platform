@@ -92,6 +92,7 @@ $ go test ./...    → ok  (exit 0)
 | `core/`, `plugins/` | 中核とプラグインの管理領域。目標配置と現状を混同しない（ADR-0033） |
 | `reference/` | 参照実装・Workbench・参照Workspace。固定したGate版と現行版は別 |
 | `examples/`, `testdata/` | 利用例と試験入力／独立Expected。モックを製品成果に昇格しない |
+| `conformance/` | 生成器の提供者が共通に使う適合試験のケース（`<部品>/cases/<番号-名前>/`）。PASS は期待一致であって受理・適合ではない |
 | `tools/` | 再現可能な検証・移行・参照ツール。固有の操作手順は各READMEへ |
 | `skills/` | タスク別のAI Skill。リポジトリ規約を上書きするものではない |
 | `research/`, `spikes/` | 独立実験と探索用実装。正式な製品機能とは分ける |
