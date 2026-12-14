@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"sort"
 	"testing"
+
+	"tei/internal/semantic"
 )
 
 // diagnosticPattern finds the diagnostic codes this package can emit.
@@ -313,6 +315,89 @@ rule demo.d.r
 	"E_RULE_INPUT": func(t *testing.T) *Diagnostics {
 		return lowerError(t, "namespace demo\ndata D\n  attribute a std.decimal\noperator demo.o\n  takes value: number\n  takes low: number\nrule demo.d.r\n  demo.d.a is demo.o low\n")
 	},
+	"E_PROJECT_NAMESPACE": func(t *testing.T) *Diagnostics {
+		_, err := ProjectNativeTEI(&Workspace{})
+		ds, ok := err.(*Diagnostics)
+		if !ok {
+			t.Fatalf("err = %v", err)
+		}
+		return ds
+	},
+	"E_PROJECT_TYPE": func(t *testing.T) *Diagnostics {
+		w := &Workspace{Namespace: semantic.Namespace{ID: "demo", Types: []semantic.Type{{ID: "demo.t"}}}}
+		_, err := ProjectNativeTEI(w)
+		ds, ok := err.(*Diagnostics)
+		if !ok {
+			t.Fatalf("err = %v", err)
+		}
+		return ds
+	},
+	"E_PROJECT_DATA": func(t *testing.T) *Diagnostics {
+		w := &Workspace{Namespace: semantic.Namespace{ID: "demo", Data: []semantic.Data{{ID: "demo.d"}}}}
+		_, err := ProjectNativeTEI(w)
+		ds, ok := err.(*Diagnostics)
+		if !ok {
+			t.Fatalf("err = %v", err)
+		}
+		return ds
+	},
+	"E_PROJECT_ATTRIBUTE": func(t *testing.T) *Diagnostics {
+		w := &Workspace{Namespace: semantic.Namespace{ID: "demo", Data: []semantic.Data{{
+			ID:         "demo.d",
+			Symbol:     "d",
+			Attributes: []semantic.Attribute{{ID: "demo.d.a"}},
+		}}}}
+		_, err := ProjectNativeTEI(w)
+		ds, ok := err.(*Diagnostics)
+		if !ok {
+			t.Fatalf("err = %v", err)
+		}
+		return ds
+	},
+	"E_PROJECT_RELATION": func(t *testing.T) *Diagnostics {
+		w := &Workspace{Namespace: semantic.Namespace{ID: "demo", Data: []semantic.Data{{
+			ID:        "demo.d",
+			Symbol:    "d",
+			Relations: []semantic.Relation{{ID: "demo.d.r"}},
+		}}}}
+		_, err := ProjectNativeTEI(w)
+		ds, ok := err.(*Diagnostics)
+		if !ok {
+			t.Fatalf("err = %v", err)
+		}
+		return ds
+	},
+	"E_PROJECT_RULE": func(t *testing.T) *Diagnostics {
+		w, err := lowerSource(t, "namespace demo\ndata D\n  attribute a std.decimal\nrule demo.d.r\n  demo.d.a is positive\n")
+		if err != nil {
+			t.Fatalf("lower: %v", err)
+		}
+		w.Rules[0].Rule.Kind = "bogus"
+		_, err = ProjectMarkdown(w)
+		ds, ok := err.(*Diagnostics)
+		if !ok {
+			t.Fatalf("err = %v", err)
+		}
+		return ds
+	},
+	"E_PROJECT_EXAMPLE_DATA": func(t *testing.T) *Diagnostics {
+		w := lowerFiles(t, filepath.Join("fixtures", "one-concept.dsl"))
+		_, err := ProjectExamples(w, []ExampleTable{{Data: "demo.unknown", Headers: []string{"id"}}})
+		ds, ok := err.(*Diagnostics)
+		if !ok {
+			t.Fatalf("err = %v", err)
+		}
+		return ds
+	},
+	"E_PROJECT_EXAMPLE_ITEM": func(t *testing.T) *Diagnostics {
+		w := lowerFiles(t, filepath.Join("fixtures", "one-concept.dsl"))
+		_, err := ProjectExamples(w, []ExampleTable{{Data: "demo.pair", Headers: []string{"not_an_attribute"}}})
+		ds, ok := err.(*Diagnostics)
+		if !ok {
+			t.Fatalf("err = %v", err)
+		}
+		return ds
+	},
 }
 
 // diagnosticNotYetExercised lists codes that no case above produces yet. An
@@ -327,13 +412,6 @@ var diagnosticNotYetExercised = map[string]string{
 	"E_EXAMPLE_ROW":          "example table row shape",
 	"E_EXAMPLE_RULE":         "example names an unknown rule",
 	"E_EXAMPLE_TABLE":        "example markdown table shape",
-	"E_PROJECT_ATTRIBUTE":    "projection of an invalid attribute",
-	"E_PROJECT_DATA":         "projection of an invalid data",
-	"E_PROJECT_EXAMPLE_ITEM": "projection of an invalid example item",
-	"E_PROJECT_NAMESPACE":    "projection of an empty namespace",
-	"E_PROJECT_RELATION":     "projection of an invalid relation",
-	"E_PROJECT_RULE":         "projection of an invalid rule",
-	"E_PROJECT_TYPE":         "projection of an invalid type",
 	"E_RULE_KIND":            "rule kind this reference cannot evaluate",
 	"E_WORKSPACE_NAMESPACE":  "workspace namespace mismatch",
 }
