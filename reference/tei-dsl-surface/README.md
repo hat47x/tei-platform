@@ -226,6 +226,18 @@ number行スコープ）・それを読む6 ruleを宣言する。同じtyped ro
 さらに同じSourceはShellの`:show`群・`:digest`で答え、native＋authoringへ射影して
 製品Workspaceとして再読し、同じruleを同じ行で判定する（1つの意味・複数の表層）。
 
+## 既存`reference/dsl-language-plugin`（#988）との関係
+
+- `reference/dsl-language-plugin`は**製品Parser**（`syntax.NewParser.ParseSemanticFile`）を
+  Provider callbackとして呼ぶ最小片（main上）。本Surfaceは製品Parserを再実装せず、
+  独立の**構文候補**として自前loweringを持ち、宣言レベルでは
+  `TestDeclarationsAgreeWithTheProductParser`（one-concept）と
+  `TestIntegrationDeclarationsAgreeWithTheProductParser`（マクロ生成Dataを含む統合fixture）が、
+  **製品Parserの読取結果と一致**することを固定する（二つ目の意味正本ではない）。
+- 規則レベルは`TestLoweredRulesMatchTheProductWorkspaceLoader`等が製品Loaderとの同値を固定する。
+- 他セッションの`tools/reference-dsl-shell`はmainに存在せず（未mergeのローカルbranchのみ）、
+  本worktreeからは相互利用できない（**UNVERIFIED**）。
+
 ## Musubi式DSLとの写像（#4361 / MUS-03の比較材料）
 
 - 比較対象: `musubi-dsl/docs/OPERATOR_REUSE_MAPPING.md`（Musubi側はAUTHOR-REPORTED）。
