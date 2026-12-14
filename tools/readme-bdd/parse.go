@@ -262,6 +262,9 @@ func discoverReadmes(root string) ([]string, error) {
 		if !strings.HasSuffix(entry.Name(), ".md") {
 			return nil
 		}
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("discovery refuses non-regular Markdown file: %s", path)
+		}
 		has, err := hasBDDSection(path)
 		if err != nil {
 			return fmt.Errorf("read %s: %w", path, err)
