@@ -124,6 +124,31 @@ func TestCatalogSearchRefusesKindsOutsideTheClosedVocabulary(t *testing.T) {
 		}
 	}
 
+	// The permission axis is a third closed vocabulary (three kinds). It is
+	// checked the same way, so a caller who learns one axis's rule does not have
+	// to guess the others.
+	acceptedPermissions := []string{"filesystem", "network", "secret"}
+	for _, kind := range []string{"operator", "bogus-permission"} {
+		envelope := run(2, "plugin-catalog-search", "-workspace", reference, "-permission-kind", kind)
+		if envelope.OK {
+			t.Fatalf("-permission-kind %s must be refused: %+v", kind, envelope)
+		}
+		if envelope.Error == nil || envelope.Error.Code != "INVALID_ARGUMENT" {
+			t.Fatalf("-permission-kind %s code: %+v", kind, envelope.Error)
+		}
+		for _, accepted := range acceptedPermissions {
+			if !strings.Contains(envelope.Error.Message, accepted) {
+				t.Errorf("the permission refusal must list %q: %s", accepted, envelope.Error.Message)
+			}
+		}
+	}
+	for _, kind := range acceptedPermissions {
+		envelope := run(0, "plugin-catalog-search", "-workspace", reference, "-permission-kind", kind)
+		if !envelope.OK || envelope.Result == nil {
+			t.Fatalf("accepted permission kind %s must still answer: %+v", kind, envelope)
+		}
+	}
+
 	// A valid kind that nothing declares is still an EMPTY ANSWER, not a
 	// refusal. This is the distinction the fix exists to preserve: refusing
 	// unknown words must not collapse "no matches" into "bad input".

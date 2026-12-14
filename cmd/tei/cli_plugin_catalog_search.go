@@ -5,6 +5,7 @@ import (
 	"io"
 	"strings"
 
+	"tei/internal/permission"
 	"tei/internal/plugin"
 )
 
@@ -41,6 +42,14 @@ func pluginCatalogSearchJSON(out io.Writer, workspacePath, worldPath string, que
 			"unknown -runtime %q; accepted kinds are %s",
 			query.Runtime, strings.Join(runtimeKindWords(), ", ")))
 	}
+	// The permission axis has its own closed vocabulary of three kinds. It is
+	// checked the same way, so a caller does not learn one axis's rule and have
+	// to guess the others.
+	if query.PermissionKind != "" && !permissionKindAccepted(query.PermissionKind) {
+		return resultInvalidArgument(out, "plugin-catalog-search", fmt.Sprintf(
+			"unknown -permission-kind %q; accepted kinds are %s",
+			query.PermissionKind, strings.Join(permissionKindWords(), ", ")))
+	}
 	w, identity, err := loadWorldWithIdentity(worldPath, workspacePath)
 	if err != nil {
 		return resultLoadFailure(out, "plugin-catalog-search", err)
@@ -66,4 +75,25 @@ func runtimeKindWords() []string {
 		out = append(out, string(kind))
 	}
 	return out
+}
+
+// permissionKindWords lists the permission kinds permission.Spec.Validate
+// accepts. That function validates a whole Spec (it also requires a scope), so
+// there is no standalone Kind.Valid to call for a filter that names only the
+// kind. The words come from the same constants, not a second list.
+func permissionKindWords() []string {
+	return []string{
+		string(permission.KindFilesystem),
+		string(permission.KindNetwork),
+		string(permission.KindSecret),
+	}
+}
+
+func permissionKindAccepted(kind string) bool {
+	for _, accepted := range permissionKindWords() {
+		if kind == accepted {
+			return true
+		}
+	}
+	return false
 }
