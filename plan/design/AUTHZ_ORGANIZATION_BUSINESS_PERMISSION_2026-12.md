@@ -42,6 +42,25 @@
 したがって「標準機能」とは、**既存Ownerの成果を同じ順序で合成し、候補・適格・Grantを
 混同しない一つの判断境界**を指す。新しい認証製品や認可Engineではない。
 
+### 1.1 要求された機能の対応
+
+| 要求の語 | このスライスの扱い | 正本・Owner |
+| --- | --- | --- |
+| 認証認可 | 認証は`oidclogin`の署名→claim順序、認可は既存`security.authorize` | #3412 / #1043 / #1174 |
+| ユーザー | **標準User schemaを作らない。** 外部IdPの`(Provider, Issuer, Subject)`、Hostのprincipal、Identity Link、業務subjectを区別して扱う | #3412 / ADR-0044 |
+| 組織 | `Person` / `OrgUnit`。`SupervisorID`は構造Relation | #2386 |
+| 所属 | `Membership`。候補の現在所属ゲートにだけ使う | #2386 |
+| 職務 | `Position` / `Occupancy`（上司候補の導出）と`RoleAssignment`（承認role） | #2386 / #5875 |
+| 業務権限 | 承認候補・適格性を導出し、既存`security.authorize`のGrantとは分ける | #1174 / #5875 |
+| 代理 | `Delegation`（閉区間・自己/重複/連鎖/循環/上限/Scope） | #5875 |
+| 動的承認 | `ResolveCandidates`（読み取り専用の導出）と`DecideApproval`（実行時適格性） | #2386 / #5875 |
+| 既存IdP | `oidclogin`の実署名fixtureとIdentity Link | #3412 / #1043 |
+| 案件固有モデル | 受注支援の`case_id`/`quote_digest`/`applicant`/`tenant`/`amount_minor`と同じ名前・意味の`Case` | #8018 系のケースOwner、#5875 |
+
+「ユーザー」を作らないのは、既存IdP・既存DBの利用者をTEIの第二台帳へ写すと、無効化・
+期限・所属・権限の正本が二つになるためである。TEIが必要とするのは、検証済みIdentityから
+既存の業務subject・Personへ**結び付ける**ことであり、新しいUser行ではない。
+
 ## 2. 既存実装との対応
 
 | 段 | 既存の実装 | このスライスが足すもの |
