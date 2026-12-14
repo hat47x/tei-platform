@@ -3,7 +3,7 @@
 - 位置づけ: **判断材料（提案）**。本Surface・`tei dsl`の採用、受理、catalogue掲載、
   `.dsl` Sourceの製品入力化を決めるものではない。Owner判断（#1251 / #6105 / #4359 / #988）へ渡す。
 - 根拠: `reference/tei-dsl-surface/README.md` と
-  `plan/evidence/P0_4_DSL_SURFACE_2026-12-13/README.md`（331 PASS、clean baseでの
+  `plan/evidence/P0_4_DSL_SURFACE_2026-12-13/README.md`（381 PASS、clean baseでの
   `cmd/tei`環境依存FAILの切り分けを含む）。
 - 現状の確認（PASSとして記録済み）:
   - `semantic.Namespace`候補へのlowering、製品Parser/製品Loaderとの同値（3 fixture）。
@@ -12,16 +12,37 @@
   - `implement`と製品`BuiltinImplementations`／`ResolveImplementations`語彙の照合。
   - 製品CLI `tei dsl` のread-only観測路（受理・Grant・Provider選択へ未接続）。
 
-## 現在地（2026-12-14、Round 226）
+## 判断材料の索引（D1〜D7）
 
-- reference testは**331 PASS**（base `6557b4af03`）。製品builtinは47名（drift guardで全分類済み）。`go test ./reference/... -timeout 20m`はexit 0。
+すべて**未判断**（Owner判断後に受入条件を独立Expectedへ写す）。状態欄は本worktreeの記録を示す。
+
+| # | 論点 | 状態 | 根拠／固定している試験 |
+| --- | --- | --- | --- |
+| D1 | `tei dsl` をcatalogueへ載せるか | 未判断（掲載していない） | `TestDslIsAdvertisedButOutsideTheDiscoveryCatalogue`、`TestDslDecideJSONStaysBareUntilD1` |
+| D2 | `.dsl` Sourceを製品Workspaceの正式入力にするか | 未判断（製品は`.dsl`を読まない） | `TestProductLoaderDoesNotReadDSLFiles`、`TestDSLHeadsAreNotProductTopLevelDeclarations` |
+| D3 | row-scope規則の`per <relation>`運搬 | 未判断（製品`semantic.Validation`未運搬） | `TestProjectExamplesAllRowsForARowScopedRule`（`ScopeRelation==""`）、`E_RULE_SCOPE` |
+| D4 | Data item tableの属性修飾・Relation | 未判断（属性/type/requiredのみ） | `TestDataTableSourceLowersToTheSameNamespaceAsTheProductLoader`、`TestAttributeUnknownModifierIsRefused`、`TestDataTableWithoutRequiredColumn` |
+| D5 | `refutes on some rows` をper-record operatorでも許すか | **未判断（意味差を固定）** | 全fixture横断（`sales.partial`/`product.rules`の製品拒否）、`TestPartialReadPolicies` |
+| D6 | `tei.*` namespaceのoperator宣言をsource内で許すか | **未判断（参照はdataのみnamespace検査）** | 全fixture横断（aggregates系の製品拒否）、`TestMusubiAggregatesAreReferenceOnlyNames` |
+| D7 | 例示表の独立執筆と「期待vs実装」不一致診断 | **未判断（相当診断名なし）** | `CheckExamples`/`Mismatch`、全fixture横断の`UNKNOWN_SEMANTIC_VALIDATION_*`境界 |
+
+## 現在地（2026-12-15、Round 29）
+
+- reference testは**381 PASS**（`origin/main`追随済み）。製品builtinは47名で全分類済み。
+  `go test ./reference/... -timeout 25m`はexit 0。
+- 製品の全47出荷builtinの意味を参照が実装（carried47/not-carried0）。`absent as`は4名
+  （zero/empty/false/open。openは方向依存）。
+- 1 Sourceで型・マクロ・Relation・6族operator・Shell・射影を束ねる統合デモと、Musubi worked
+  example（G-1をsum/meanの対で実証）を固定。
+- 全fixtureを製品validateへ通す横断テストを追加し、**製品側の境界6類**を理由文字列で固定。
+  ここからD5〜D7の判断材料を起こした。
+- `cmd/tei`全件は既存suiteの負荷依存timeoutで**NOT COMPLETED**（build不能ではない）。
 - #7154の存在量化子（some-above/some-below/some-outside）をreferenceへ対応済み
-  （製品意味と照合する5テスト。`TestReferenceImplementationNamesMatchProductBuiltins`に3名を追加）。
+  （製品意味と照合する5テスト）。
 - 上流#8748が`HeaderDetailCoverage.Coverage`とcomplete/partial/unestablished分類を復元し、
   `cmd/tei`のbuild failureは解消した。`go build ./cmd/tei`・`TestDsl*`・契約試験はPASS。
 - `tei dsl`の観測路は、`-decide -json`（判定JSON）、`-script`（`:show`群・`:decide`・`:digest`）、
   `-workspace`（`workspace.Load`）と、投影済みWorkspace fixtureで実測済み。
-- `cmd/tei`全件は既存suiteの負荷依存timeoutで**NOT COMPLETED**（build不能ではない）。
 - D1のBを選ぶ場合も、`:show`群・`:project`のJSON契約は未固定のままである。`-decide -json`だけが
   固定済みのJSON形である。
 - D2・D3・D4の状態は下記から変わらない（製品側のSource選択・scope運搬・Data表拡張は未実施）。
