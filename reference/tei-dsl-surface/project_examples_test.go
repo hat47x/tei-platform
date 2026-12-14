@@ -233,6 +233,15 @@ rule sales.order_line.quantities_bounded:
 	if len(loaded.Examples) != 1 || !strings.Contains(projected, "expecting sales.order_line.quantities_bounded satisfied") {
 		t.Fatalf("projection = %s", projected)
 	}
+	// D3 boundary: the product does not transport the per scope, and
+	// LoadWorkspace does not invent one from the attribute prefix. The
+	// reconstructed rule keeps an empty ScopeRelation until the product
+	// transports it (decision D3-A). When that changes, this assertion flags it.
+	for _, rd := range loaded.Rules {
+		if rd.OperatorID != "" && rd.ScopeRelation != "" {
+			t.Fatalf("LoadWorkspace invented scope %q for %s without the D3 transport", rd.ScopeRelation, rd.Rule.ID)
+		}
+	}
 	_, _, err = loaded.CheckExamples(loaded.Examples)
 	if err == nil || !strings.Contains(err.Error(), "E_RULE_SCOPE") {
 		t.Fatalf("err = %v (want the documented scope transport gap)", err)
@@ -287,6 +296,76 @@ rule sales.order_line.quantity_positive:
 	}
 	temp := t.TempDir()
 	manifest := "workspace: p04_cells\nformatVersion: 1\nsources:\n  - semantic\n\nlanguages:\n  - tei.authoring/v1\n"
+	if err := os.WriteFile(filepath.Join(temp, "tei.workspace.yaml"), []byte(manifest), 0o644); err != nil {
+		t.Fatalf("manifest: %v", err)
+	}
+	dir := filepath.Join(temp, "semantic", "sales")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "definitions.tei"), []byte(native), 0o644); err != nil {
+		t.Fatalf("native: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rules.tei.md"), []byte("# rules\n\n```tei\n"+authoring+"```\n\n"+projected), 0o644); err != nil {
+		t.Fatalf("authoring: %v", err)
+	}
+	loaded, err := LoadWorkspace(temp, "sales")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	checks, mismatches, err := loaded.CheckExamples(loaded.Examples)
+	if err != nil {
+		t.Fatalf("check: %v", err)
+	}
+	if checks != 2 || len(mismatches) != 0 {
+		t.Fatalf("checks=%d mismatches=%+v", checks, mismatches)
+	}
+}
+
+// An empty text and an absent cell are different facts: `""` is a text the
+// record holds, an empty cell states no value. The projection keeps them apart
+// and the product loader reads the same distinction.
+func TestProjectExamplesKeepEmptyTextAndAbsentApart(t *testing.T) {
+	source := `namespace sales
+data Pair
+  attribute note std.text
+operator sales.note_non_empty
+  takes value: text
+implement sales.note_non_empty use tei.text.non-empty
+rule sales.pair.note_non_empty:
+  sales.pair.note is sales.note_non_empty
+`
+	w, err := lowerSource(t, source)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	example := "<!-- tei: example of sales.pair -->\n" +
+		"| note | sales.pair.note_non_empty |\n" +
+		"| --- | --- |\n" +
+		"| \"\" | not-satisfied |\n" +
+		"|  | undecided |\n"
+	tables, err := ReadExamples(example)
+	if err != nil {
+		t.Fatalf("examples: %v", err)
+	}
+	projected, err := ProjectExamples(w, tables)
+	if err != nil {
+		t.Fatalf("project: %v", err)
+	}
+	if !strings.Contains(projected, `| "" | not-satisfied |`) {
+		t.Fatalf("empty text was not written as \"\":\n%s", projected)
+	}
+
+	native, err := ProjectNativeTEI(w)
+	if err != nil {
+		t.Fatalf("project native: %v", err)
+	}
+	authoring, err := ProjectMarkdown(w)
+	if err != nil {
+		t.Fatalf("project rules: %v", err)
+	}
+	temp := t.TempDir()
+	manifest := "workspace: p04_empty_text\nformatVersion: 1\nsources:\n  - semantic\n\nlanguages:\n  - tei.authoring/v1\n\nimplementations:\n  - operator: sales.note_non_empty\n    use: tei.text.non-empty\n"
 	if err := os.WriteFile(filepath.Join(temp, "tei.workspace.yaml"), []byte(manifest), 0o644); err != nil {
 		t.Fatalf("manifest: %v", err)
 	}

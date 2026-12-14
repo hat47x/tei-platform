@@ -106,7 +106,9 @@
 答えは三値（Yes／No／Maybe）で、`refutes on some rows`／`confirms on some rows`と
 Coverageの合成は製品`validationeval/row_scope.go`の`decideRowScoped`を写している。
 
-- `refutes on some rows`は部分読みでも反例でnot-satisfiedを確定する。
+- `refutes on some rows`は部分読みでも反例でnot-satisfiedを確定する。反例が読まれた位置に
+  依存せず、未読/欠落行が反例を隠さない（製品の`every-at-most`と同じ。
+  `TestEveryAtMostKeepsCounterexampleRegardlessOfRowOrder`）。
 - `confirms on some rows`は部分読みでもwitnessでsatisfiedを確定する（`TestRowScoped...`参照）。
 - どちらも無い場合、部分読みではundecided（`rows-partially-read`）。
 - 空関係はfoldのidentityに従う（every＝satisfied、some＝not-satisfied）。「未読」と区別する。
@@ -118,10 +120,25 @@ Coverageの合成は製品`validationeval/row_scope.go`の`decideRowScoped`を�
   （`TestRowScopedAbsentMappingBelongsToTheInput`）。
 
 実装済みの参照実装名（製品名）: `tei.number.every-at-most`・`tei.number.every-within`・
+`tei.number.some-above`・`tei.number.some-below`・`tei.number.some-outside`・
 `tei.text.every-non-empty`・`tei.any.every-same-as`・`tei.any.every-different-from`・
 `tei.any.some-same-as`・`tei.any.some-different-from`（＋Reference固有の集約名）。
 `fixtures/scopes.demo.dsl` と `expected.scopes.json` の3行集合（complete／complete-ok／partial）が
 独立Expectedである。
+
+存在量化子（#7154の製品実装と同じ意味）: `some-above`は∃x. x > limit、`some-below`は
+∃x. x < floor（境界ちょうどはwitnessでない）、`some-outside`は∃x. x < low ∨ x > high。
+witnessは読まれた位置に依存せず未読/欠落行に隠されない。空関係は「some row」を反例とする
+（not-satisfied）。`some-outside`のlow > highは行比較前に`E_OPERATION`で拒否する
+（`TestSomeAboveWitnessDecidesAndEmptyRefutes`・`TestSomeAboveUnreadDoesNotHideWitness`・
+`TestSomeAbovePartialReadWithWitnessConfirms`・`TestSomeBelowIsStrict`・
+`TestSomeOutsideWitnessAndWrongRange`）。同じ意味は`fixtures/existentials.demo.dsl`＋`rows.existentials.json`／`rows.existentials.partial.json`＋`expected.existentials*.json`としても独立Expectedで固定する（`TestExistentialsFromFixtures`・`TestExistentialsPartialFromFixtures`。completeとpartialでwitness確定・部分読みundecidedを対比）。
+
+**製品registry語彙の分類**: 製品`BuiltinImplementations`の全47名は、本Referenceが
+運ぶ13名（`referenceOperators`／`rowReferenceOperators`）か、明示的に運ばない34名
+（day/presence/truth族と残りの片面形）に分類される。新規builtinが未分類だと
+`TestProductBuiltinVocabularyIsClassified`がFAILし、運ぶか範囲外として分類するかを
+強制する（最小Referenceの境界を黙って漂移させない）。
 
 ### 集約（sum／count）と明示NULL Policy
 
@@ -182,6 +199,12 @@ limitは全行で同一でなければならない。これらも**Reference内�
 （製品の完全性条件を勝手に緩めない）。`confirms on some rows` は逆に、部分読み取りの
 witnessでsatisfiedを確定できる。
 
+**coverage語彙の境界**: 本Referenceの行集合coverageは`complete`／`partial`のみ。
+製品の第3の名`unestablished`（#8748。realization/mappingの欠落・重複で読取範囲そのものが
+確立しない資格）は行集合のcoverageではなく、本Referenceは名指さない。`unestablished`を
+行集合coverageとして渡すと`E_ROWS_COVERAGE`で拒否する
+（`TestReferenceCoverageVocabularyBoundary`が製品定数と照合して固定）。
+
 ## 表層（同じCarrierの三つの綴り）
 
 ```
@@ -219,7 +242,8 @@ defline OrderLine
 `TestMacroInsideMacroExpands`）。直接・相互の循環は32巡後に`E_MACRO_RECURSION`で拒否する
 （`TestRecursiveMacroIsRefused`）。循環が無くても各段が複数呼び出しを生成する鎖は
 指数的に増えるため、生成Formが4096を超えた時点で`E_MACRO_EXPLOSION`で拒否する
-（`TestMacroExpansionFormLimitIsRefused`）。
+（`TestMacroExpansionFormLimitIsRefused`）。2回のマクロ呼び出しが同じ宣言を生成した場合は
+`E_DUPLICATE_ID`で拒否する（`TestMacroGeneratedDuplicateIsRefused`）。
 
 ## 既存製品Parserとの照合（限定）
 
@@ -251,11 +275,18 @@ defline OrderLine
 `TestExamplesMatchTheTypedEvaluator` 等が固定する。Shellの`:check <examples.md>`は
 明示ファイルを、`:check-examples`は読み込み済みの例示表（file source／Workspace）を再計算する。
 `:show examples`は読み込み順（製品Workspaceでは文書の宣言順）に表を並べ、表ごとの
-`data`・行数・期待数・**Source行**を表示する（`TestShellShowsExamplesInSourceOrder`）。
+`data`・行数・期待数・**Source行**・**rules=<その表が答えるrule ID>**を表示する
+（`TestShellShowsExamplesInSourceOrder`・`TestShellExampleCountsMatchIndependentExpected`・
+`TestShellExamplesListCoveredRules`・`TestShellExamplesRulesFromTypedExpectations`）。表が1つ以上あるときは末尾に
+`example-total tables=... rows=... expectations=...`を出す（`TestShellExamplesTotal`）。製品Loaderが解決済みのtyped rowsは`typed=N`で示す（`TestShellExamplesShowTypedRows`・`TestShellExamplesTypedRowsCount`）。表が無い
+Workspaceは何も出さず、totalも出さない（`TestShellExamplesWithoutTablesPrintsNoTotal`）。
 
 セルは宣言された型で読む: 数値、`true`/`false`、日付（YYYY-MM-DD）、引用されたtext
-（`""`は「空のtextを持つ」、空セルは「値を持たない」）。`ProjectExamples`は同じ型で書き戻し、
-`TestProjectExamplesFormatsTypedCells`が製品Loaderの再読・2 checks一致まで確認する。
+（`""`は「空のtextを持つ」、空セルは「値を持たない」）。製品Workspaceの例示表も引用textを
+unquoteし、`""`と空セルを区別する（`TestProjectExamplesKeepEmptyTextAndAbsentApart`・
+`TestProjectExamplesFromProductWorkspace`）。
+`ProjectExamples`は同じ型で書き戻し、`TestProjectExamplesFormatsTypedCells`が製品Loaderの
+再読・2 checks一致まで確認する。
 0=全一致、1=不一致、3=拒否を返す。
 
 ## Markdown定義regionの読み取り（既存Scannerの再利用）
@@ -277,6 +308,13 @@ defline OrderLine
 読み取りは行わない。製品Scannerが受け付けない旧形式（`<!-- tei: example -->` を含むfixture）は
 `E_MARKDOWN_SCAN` で拒否する（2026-12-13観測）。
 
+**製品parser・Studioとの境界**: 本Surfaceの文法（`macro`／`map`／`implement`等の頭）は
+製品parserの`topLevelDeclarations`表に無く、#4169が生成する`docs/syntax-reference.md`の
+対象でもない（`TestDSLHeadsAreNotProductTopLevelDeclarations`が表と生成文書の両方で固定）。
+製品`workspace.Load`は`.dsl`を読まないため、`.dsl`だけのWorkspaceはnamespaceを宣言しない
+（`TestProductLoaderDoesNotReadDSLFiles`）。Studio一巡（#4583）の入力でもない。
+これらを製品側へ接続するにはD2のOwner判断（#6105/#1251）が前提である。
+
 ## Roleの形状検査
 
 RoleBindingは「宣言が同じCarrierをどの用途で使ったか」の投影である。用途ごとに最低限の形があり、
@@ -296,10 +334,11 @@ RoleBindingは「宣言が同じCarrierをどの用途で使ったか」の投�
 
 ## 追加Sourceの読み込み（`:load`）
 
-`:load <file>` は、file-lowered Workspaceの**展開済みForm列**に新しいSourceのFormを追加し、
-全Sourceをまとめてloweringし直す。`Workspace.Forms` を持たない `LoadWorkspace` のビューでは
-拒否する（製品Workspaceは変更しない）。同じ宣言を二度読むと`E_DUPLICATE_ID`で拒否され、
-既にAttachした例示表は再lowering後も保持される（`TestShellLoad*`）。
+`:load <file>...` は、file-lowered Workspaceの**展開済みForm列**に新しいSourceのFormを追加し、
+全Sourceをまとめてloweringし直す（複数fileは順に追加）。`Workspace.Forms` を持たない
+`LoadWorkspace` のビューでは拒否する（製品Workspaceは変更しない）。同じ宣言を二度読むと
+`E_DUPLICATE_ID`で拒否され、既にAttachした例示表は再lowering後も保持される
+（`TestShellLoad*`）。
 
 ## CSV行集合（`:rows-csv`）
 
@@ -314,7 +353,17 @@ RoleBindingは「宣言が同じCarrierをどの用途で使ったか」の投�
 - ヘッダは**canonical属性IDそのもの**で、前後の空白・大文字を正規化しない
   （` sales.order_line.quantity`や`Sales.Order_Line.Quantity`は`E_ROW_CSV`）。
 - truth列の`1`は`E_ROW_TYPE`、number列の`true`も`E_ROW_TYPE`。
+- 空セルは欠落、`\N`は**未読**（readerが列を返さなかった）。未読は`unread`として
+  `:rows-absent`に現れ、判定では`value-not-read-at-row-N`のundecidedになる（一件形の
+  operator/positive/not-afterも同じ。`TestLoadRowsCSVFileReadsUnreadCell`・
+  `TestOneConceptUnreadCSVIsUndecided`）。既知の反例は未読行に隠されず、行順にも依存しない
+（`TestOneRecordUnreadDoesNotHideCounterexample`）。欠落は未読と違い、最初の欠落行でundecidedに止まる
+（`fixtures/expected.period.json`の`value-absent-at-row-2`・`TestAbsentStopsAtTheFirstAbsentRow`）。
+`if present`は欠落をその行の成立として読み、後の反例でnot-satisfiedになる
+（`TestIfPresentTreatsAbsentAsSatisfied`）。
 - Shellの`:rows-csv <data> <file> [coverage]`が行集合を読み、`:check-rows`で宣言と照合できる。
+  `:rows`はCSVの`partial`を`coverage=partial form=csv`として表示する
+  （`TestShellRowsCSVShowsPartialCoverage`）。
 - `TestLoadRowsCSVFileReadsDeclaredTypes`／`...RefusesAnUnknownHeader`／`...RefusesANonNumber`／
   `TestShellRowsCSV`。
 
@@ -322,12 +371,14 @@ RoleBindingは「宣言が同じCarrierをどの用途で使ったか」の投�
 
 `ValidateRows(w, rows)` は呼び出し側が渡した行集合を宣言に照らして検査する。
 
-- 行集合のdata IDが未宣言 → `E_ROW_DATA`。
+- 行集合のdata IDが未宣言 → `E_ROW_DATA`。coverageがcomplete/partial以外 → `E_ROWS_COVERAGE`。
 - 行の属性IDがそのDataに無い → `E_ROW_ATTRIBUTE`。
 - 値の型が属性の宣言と違う → `E_ROW_TYPE`（dateはtextとして届いてもよい、
   `std.any`は書き方が型を決めるため任意。ただし**未知のValueKind**は拒否）。
 - truth列にnumberを書いた場合も`E_ROW_TYPE`。
 - 欠落セルは許す（規則が読み方を決める）。検査は行の受理・判定・記録ではない。
+- Shellの`:check-rows [data]`は省略時に読み込み済み**全Set**を検査し、Data指定時はそのDataだけを
+  検査する（`TestShellCheckRowsChecksEveryLoadedSet`）。
 
 ## 参照検査（`:check-references`）
 
@@ -361,7 +412,7 @@ Provider選択を追加する経路ではなく、Sourceのlowering／Workspace�
 そのまま観測するread-onlyコマンドである。
 
 ```
-tei dsl -file <source> [-rows <json>] -decide <rule>          # 0/1/2/3 はShellと同じ
+tei dsl -file <source> [-rows <json>] -decide <rule> [-json]   # 0/1/2/3 はShellと同じ（standaloneも-json対応）
 tei dsl -file <source> -project | -project-native             # grammarへの射影
 tei dsl -workspace <dir> [-namespace <id>] -script <file>     # :check-examples 等
 ```
@@ -402,6 +453,8 @@ tei dsl -workspace <dir> [-namespace <id>] -script <file>     # :check-examples 
   引用文字列）から復元する。
 - 例示表は製品の`RuleExample`（型付きitemと行）をそのまま`TypedRows`にし、`:check-examples`で
   同じ評価器が期待を再計算する。
+- Roleは製品意味から名指せる最小形（rule kind・rule-subject・example）だけを作り、
+  data/type/attribute roleを推測しない（`TestLoadWorkspaceRolesAreMinimalByDesign`・`TestShellWorkspaceRoleTableShape`・`TestShellWorkspaceRolesView`）。\nfile loweringと製品Loaderの`roles` digestは同等ではなく、`:digest roles`を相互比較に使わない\n（`TestShellRolesDigestProductAndFileAreNotEquivalent`）。
 - `example-agreement`（native kindの規則）: **ok 4 checks**。`example-unchecked`（実装未選択の
   operator規則）: `E_NO_IMPLEMENTATION`で拒否（製品の`RULE_EXAMPLE_NOT_CHECKED`と同じ事実）。
 - `TestProjectedWorkspaceExamplesAreCheckedByTheShell` は、DSL→射影→製品Workspace→
@@ -441,7 +494,7 @@ implement sales.amount_limit use tei.number.every_at_most
   `E_IMPLEMENT_OPERATOR`、二重選択は`E_DUPLICATE_IMPLEMENTATION`。
 - 選択はRole `implementation`として`roles`に投影される。**:show implementations** が
   選択と未選択operatorを**operator ID順**で表示する
-  （`TestShellShowsImplementationsSortedByOperator`）。
+  （`TestShellShowsImplementationsSortedByOperator`・`TestShellShowsUnselectedOperator`・`TestShellImplementationsFullTable`）。
 - 実装名はcanonical IDと違い**ハイフンを含められる**（製品の`tei.number.non-negative`等）。
   `TestReferenceImplementationNamesMatchProductBuiltins` が、本Referenceが使う製品由来の
   実装名（`tei.number.non-negative`／`tei.number.within`／`tei.number.every-at-most`／
@@ -480,7 +533,7 @@ Types／Data（属性・Relation・key含む）／Validationsが本Surfaceの候
 - 書き戻せない宣言は拒否する: 名前から導出されるIDが変わるType/Data/Attribute/Relation、
   `on-delete` Relation。属性のdescription/display/value/max-length/immutable/roleは
   native射影が書き、`TestAttributeModifiersRoundTripThroughTheProductLoader`で製品Loaderと一致する。
-- CLI: `-project`（Markdown）・`-project-native`（native `.tei`）・`-project-examples`
+- CLI（製品`tei dsl`とstandalone）: `-project`（Markdown）・`-project-native`（native `.tei`）・`-project-examples`
   （例示表）が本文を標準出力へ出す。
 - `TestProjectedExamplesAreCheckedByTheProductLoader`: 例示表を書き戻し、製品Workspaceへ置いて
   `workspace.Load`→`LoadWorkspace`→`:check-examples`（3 checks一致、mismatch fixtureは不一致）。
@@ -601,39 +654,105 @@ go run ./cmd/tei-dsl-shell \
   -script fixtures/shell.script
 ```
 
-コマンド: `:show rules|roles|operators|implementations|data|types|mappings|namespace|examples`、`:why <rule>`、`:check-roles`、`:check-references`、`:check-rows [data]`、`:rows [file]`、`:rows-csv <data> <file> [coverage]`、`:rows-absent <data>`、`:load <file>`、
+コマンド: `:show rules|roles|operators|implementations|data|types|mappings|namespace|examples`、`:why <rule>`、`:check-roles`、`:check-references`、`:check-rows [data]`、`:rows [file]`、`:rows-csv <data> <file> [coverage]`、`:rows-absent <data>`、`:rows-add <file>`、`:load <file>...`、
 `:decide <rule> [rows-file]`、`:decide-many <rule>...`、`:check <examples.md>`、`:check-examples`、`:digest [namespace|roles|examples|rows|all|session]`、`:quit`。
 `:help`は`shellHelpCommands`から生成し、`:digest`の対象まで含む現行一覧を表示する
 （`TestShellHelpListsEveryCommand`が欠落を検査）。
+**少数の概念で広範な要求**: `fixtures/concepts.demo.dsl`は1つのSourceでtype values・属性修飾・\nper-record predicate・複数入力operator（定数束縛）・行スコープuniversal・存在量化子・集約の\n7要求族を同じcarrierで表し、`expected.concepts.json`の手書きExpectedで判定する\n（`TestFewConceptsCoverBroadRequirements`・`TestFewConceptsDeclarations`）。\n1つのSourceがtype values・マクロ生成Data・Relation・Operator選択・Ruleを同時に表し、
+同じtyped rowsで判定できることを`TestOneSourceDemonstratesTheBasicConcepts`が確認する。同じ内容の
+`fixtures/one-concept.dsl`と`fixtures/one-concept.rows.json`をCLIから読み、`satisfied`を実測できる
+（`TestOneConceptFixtureDecidesSatisfied`）。同じfixtureが`:show types/data/rules/roles`・`:decide`・`:digest all`にも答え、
+記述と判定が同じloweringから来ることを`TestOneConceptFixtureTour`が確認する。同じfixtureは
+native＋rule-authoringへ射影し、製品Workspaceとして再読して`satisfied`を返す
+（`TestOneConceptFixtureProjectsIntoAProductWorkspace`）。射影済みの
+`fixtures/workspace-one-concept`も製品Loaderで読め、CLIの`-workspace`から`satisfied`を実測できる
+（`TestOneConceptWorkspaceFixtureDecidesSatisfied`）。`fixtures/one-concept.script`を
+`:show types/data/rules`・`:decide`・`:digest all`として実行し、CLIの`-script`から同じ結果を得る
+（`TestOneConceptWorkspaceScriptTour`）。同じtyped rowsは`fixtures/one-concept.rows.csv`としても読め、
+`satisfied`を返す（`TestOneConceptCSVRowsDecideSatisfied`）。Shellの`:rows-csv`から読み込んでも
+同じruleが`satisfied`になる（`TestShellOneConceptCSVRowsCommand`）。
+1つの読み込み済みWorkspaceに対し`:show`群・`:why`・`:rows`・`:check-rows`・`:decide`・`:digest`が
+すべて答えることを`TestShellTourUsesTheCommonFoundation`が確認する（共通基盤の一巡）。
 `:show roles`はbinding一覧を**subject→role順**に並べて表示し（同一Workspaceで常に同じ順）、
 その後にrole別の`role-count`（`data`/`operator`/`rule`/`example`等）を表示する
-（`TestShellShowsRolesInSortedOrder`）。
+（`TestShellShowsRolesInSortedOrder`・`TestShellRoleCountsMatchIndependentExpected`が全role-count表を
+独立Expectedで照合、`TestShellExampleRoleCountMatchesTables`が例示表数とexample role数を照合）。
 `:show namespace`はlowering済み`semantic.Namespace`の**canonical JSON**をそのまま出す
-（要約へ再描画しない。`TestShellShowsNamespaceAsCanonicalJSON`）。
-`:show rules`はrule一覧を**宣言順**で表示し、`rule-kind`（positive/relation-unique/operator）別の
-件数とtotalを出す（`TestShellShowsRulesInDeclarationOrder`）。
+（要約へ再描画しない。`TestShellShowsNamespaceAsCanonicalJSON`・
+`TestShellNamespaceOutputMatchesCanonicalJSON`が`CanonicalJSON()`と同一bytes、
+`TestShellNamespaceJSONMatchesIndependentExpected`がData/Validations/Operators、`TestShellNamespaceJSONTypeAndOperatorCounts`がtypes/operatorsの独立Expectedを固定）。
+`:show rules`はrule一覧を**宣言順**で表示し（subject/attribute/relation/operator/**compared**/if-present/**scope**/group-by/**source**）、
+`rule-input`（name/value/absent-as/if-present）と`rule-kind`（positive/relation-unique/operator）別の件数・totalを出す
+（`TestShellShowsRulesInDeclarationOrder`・`TestShellRulesShowScope`・`TestShellRulesShowComparedAndIfPresent`・`TestShellRulesShowInputBindings`・`TestShellRulesShowAttributeInputRef`・`TestShellWhyAndRulesAgreeOnBindings`・
+`TestShellRuleKindCountsMatchIndependentExpected`）。
 `:why` は規則のsubject/operator/選択実装/scope/group-byと入力束縛を1行ずつ表示する。
 operator規則では`rows-reason=`（per-record／every-row／refutes-on-some-rows／confirms-on-some-rows）も示す。
 分類は`:show operators`の`rows-reason`と同じで、両者の一致を
 `TestShellOperatorReasonMatchesWhyReason`が検査する。
 `:show mappings` は`map`で宣言したalias→canonicalを**宣言順**で表示する（写像は推測せず、
-明示されたものだけ。`TestShellShowsMappingsInDeclarationOrder`）。
-`:show data`はDataと属性の型を**宣言順**で表示し、属性ごとの**型連鎖**
-（`attribute <id> type=... chain=...`）も示す。連鎖の独立Expectedは
-`TestShellDataTypeChainsMatchIndependentExpected`が固定する。
-`:show operators`は入力ごとの位置・型・`of each row`・`absent as`と、**行読みの理由**
+明示されたものだけ。`TestShellShowsMappingsInDeclarationOrder`・`TestShellMappingsFullTable`）。aliasが無い場合は`no mappings`を出す（`TestShellMappingsWithoutAliases`）。
+`map`のtargetはcanonical IDのみで、非canonicalのalias名は`E_MAP_TARGET`で拒否する
+（`TestAliasCannotTargetANonCanonicalName`・`TestDuplicateAliasIsRefused`。alias名はlowercaseの\nlocal nameのみで、`Qty`等は`E_MAP_ALIAS`で拒否する（`TestAliasMustBeLowerLocalName`）。
+参照はcanonical IDか宣言済みaliasのみ受理する。canonicalの形をした語（例`qty`）はcanonical参照と
+して扱い、宣言されていないalias（例`Qty`）は`E_UNMAPPED`で拒否する
+（`TestUndeclaredAliasIsRefused`）。
+`:show data`はDataと属性の型を**宣言順**で表示し、Data行にdescription/display/script、属性ごとの**型連鎖**
+（`attribute <id> type=... chain=...`）と宣言された修飾（description/display/value/
+max-length/immutable/role）を示す。連鎖の独立Expectedは
+`TestShellDataTypeChainsMatchIndependentExpected`、修飾は`TestShellShowsAttributeOptions`が固定する。
+Data行は`data <id> symbol=<Symbol> attributes=<id:type,...>`で属性一覧を示し
+（`TestShellDataLineMatchesIndependentExpected`・`TestShellDataAttributesKeepDeclarationOrder`）、Dataレベルのdescription/display/scriptは
+`TestShellShowsDataDescriptionAndProjection`・`TestShellShowsDataScript`が表示・native射影・
+製品Loader往復を固定する。
+Relation（`relation <id> target=... cardinality=... keys=...`）とCandidate key
+（`key <id> attributes=...`）も同じDataの下に示す。candidate-keyは`field`行を受け、未宣言または
+重複したfieldは`E_CANDIDATE_KEY_FIELD`で拒否する（`TestCandidateKeyFieldMustBeDeclared`・
+`TestCandidateKeyFieldMustBeUnique`）。native射影ではcanonical attribute IDとして書き、
+製品Loaderで保持される（`TestShellShowsCandidateKey`・`TestProjectNativeTEIWritesCandidateKey`）。
+候補キー・FD・Relationは宣言順で表示する（`TestShellDataBusinessRulesKeepDeclarationOrder`・`TestShellRelationsKeepDeclarationOrder`）。
+同じSymbolの候補キーは`E_DUPLICATE_ID`で拒否する（`TestCandidateKeySymbolMustBeUnique`）。
+候補キーとFDは同じID名前空間を共有し、衝突は`E_DUPLICATE_ID`（`TestBusinessRuleIDsShareOneNamespace`）。
+
+**relation keyの修飾**: `key <source> -> <target>`の各端は、alias・修飾済みcanonical IDは
+そのまま、裸のlocal symbolは**その端を所有するData**で修飾する（sourceは所属Data、targetは
+target Data）。製品native文法は修飾済みIDを要求し、単一segmentのkey端はunknown attributeとして
+拒否されるため、lowering時に修飾する（`TestOneConceptRelationKeysAreCanonical`）。keyの両端は
+同じ意味型identityを共有する必要があり、one-concept fixtureは`Line.line_id`と`Pair.id`を
+ともに`demo.code`に揃える（`TestOneConceptKeyEndpointsShareType`）。この射影は製品
+`tei validate -workspace fixtures/workspace-one-concept`を通過する（ok/exit 0実測）。
+functional-dependencyも`determinant`/`dependent`をloweringし、
+`functional-dependency <id> determinants=... dependents=...`として表示・native射影し、
+製品Loaderで保持される（`TestShellShowsFunctionalDependency`）。determinantがdependentより後に
+来る順序、未宣言のdeterminant/dependentは`E_FUNCTIONAL_DEPENDENCY_SHAPE`で拒否する
+（`TestFunctionalDependencyDeterminantsPrecedeDependents`・`TestFunctionalDependencyAttributeMustBeDeclared`・`TestFunctionalDependencyDeterminantMustBeUnique`・`TestFunctionalDependencyDependentMustBeUnique`）。
+determinant/dependentのどちらかが無いFDは`E_FUNCTIONAL_DEPENDENCY_SHAPE`で拒否する
+（`TestFunctionalDependencyNeedsDeterminantAndDependent`）。
+`:show operators`は入力ごとの位置・型・`of each row`・`absent as`を示し
+（`TestShellOperatorsShowInputTypes`・`TestShellOperatorsShowAbsentMapping`・`TestShellOperatorsShowRefutesAndConfirms`・`TestShellOperatorsSummaryAgreesWithInputDetails`・`TestShellOperatorsInputPositions`）、`TestShellRulesShowSource`がSource位置を確認する。**行読みの理由**
 （`per-record`／`every-row`／`refutes-on-some-rows`／`confirms-on-some-rows`）、
 `:show types`はtype宣言を**宣言順**で表示し（ID順に並べ替えない）、kind/underlyingと
-**underlying連鎖**（`sales.alias->sales.base->std.text`）を示す
-（`TestShellShowsTypesInDeclarationOrder`）。
+**underlying連鎖**（`sales.alias->sales.base->std.text`）、任意の`values=`を示す
+（`TestShellTypeChainsMatchIndependentExpected`が全typeのchain表を独立Expectedで照合、
+`TestShellShowsTypeValuesAndNativeProjection`・`TestShellTypesValuesFullTable`がvaluesの表示とnative/製品Loader往復を固定）。underlyingが循環しても\n停止し`cycle`を付ける（`TestShellTypeChainCycleIsBounded`）。
+`values`の各値は引用符付きのtextで、裸の語は`E_TYPE_VALUE`で拒否する
+（`TestTypeValuesMustBeQuoted`）。
 `:check-examples`は読み込み済みの例示表（`-workspace`またはMarkdown file source）を再計算する。
-`:rows` は読み込み済み行集合ごとに `count`・`coverage`・**absentセル数**・**form**（array／
-coverage／csv）を表示する。JSONの`null`は欠落（absent）として扱い、未読列（readerが返さない列）
-とは区別する。`:rows-absent <data>` は行ごとの欠落属性IDを`row <n> absent=<ids>`で示す。
+`:rows` は読み込み済み行集合ごとに `count`・`coverage`・**absentセル数**・**unreadセル数**・
+**form**（array／coverage／csv）を表示する（`TestShellRowsSummaryMatchesIndependentExpected`・
+`TestShellRowsSummaryUnreadCount`）。JSONの`null`は欠落、`{"unread": true}`は未読として区別する。
+未読はJSONセル`{"unread": true}`で明示でき、その列は`unread`として数え、判定では
+`value-not-read-at-row-N`のundecidedになる（`TestRowScopedExplicitUnreadIsUndecided`）。`:rows-add <file>` は行集合を既存の`Rows`へ**追加**する。既に読み込み済みのDataを含む場合は
+置き換えず拒否する（`TestShellRowsAddMergesWithoutReplacing`）。
+`:rows-absent <data>` は行ごとの欠落属性IDと未読属性IDを
+`row <n> absent=<ids> unread=<ids>`で示す（`TestShellRowsAbsentMatchesIndependentExpected`・
+`TestShellRowsAbsentSeparatesAbsentAndUnread`が両者を別fieldとして照合）。
 `:digest [namespace|roles|examples|rows|all|session]` は対象を明示して`sha256:<hex> target=<target>`を出す。
 namespaceは宣言のみ、rolesはRole投影、examplesは例示表、rowsは読み込み済み行集合、allは
 namespace・roles・examplesの三つ、sessionはallにrowsを加えたセッション全体。対象省略時はnamespace。
-対象が違えば同じWorkspaceでもdigestは異なる（`TestShellDigestTargetsAreDistinct`）。
+行集合を読み込んでもallのdigestは変わらず、sessionのdigestだけが変わる
+（`TestShellDigestAllExcludesRows`）。namespaceは宣言のみを答え、例示のAttachや行集合の読込では
+変化しない（`TestShellDigestNamespaceIgnoresExamplesAndRows`）。
+対象が違えば同じWorkspaceでもdigestは異なる（`TestShellDigestTargetsAreDistinct`）。例示表をAttachするとexamplesのdigestが変わり、例示のRoleが加わるためrolesのdigestも変わる（`TestShellExamplesDigestTracksAttachedExamples`）。セルだけを変えるとexamplesのdigestは変わるが、Roleがセルを名指さないためrolesとnamespaceのdigestは変わらない（`TestShellExamplesDigestSeparatesCellChanges`）。examples digestはtyped rowsへ正規化し、\nfile Rowsと製品Loader TypedRowsが同じ例示なら同じdigestになる（行番号は意味に含めない。\n`TestShellExamplesDigestTypedAndRawAgree`）。
 `:decide` は一件の判定JSONを出す。`:decide-many <rule>...` は読み込み済み行に対して複数ruleの
 判定を1行ずつ出し、**最も重い終了コード**（3拒否 > 2 undecided > 1 not-satisfied > 0 satisfied）を返す。
 `:check` は例示表の期待を再計算し、一致なら `ok N checks`、

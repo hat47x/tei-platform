@@ -132,16 +132,39 @@ type decl struct {
 	keys []keyEntry
 }
 
+// candidateKeyDecl is a candidate-key block before its fields are checked
+// against the attributes the Data declares.
+type candidateKeyDecl struct {
+	id     string
+	symbol string
+	attrs  []string
+	seen   map[string]bool
+	form   Form
+}
+
+// functionalDependencyDecl is a functional-dependency block before its
+// attributes are checked against the Data.
+type functionalDependencyDecl struct {
+	id           string
+	symbol       string
+	determinants []string
+	dependents   []string
+	seenDet      map[string]bool
+	seenDep      map[string]bool
+	form         Form
+}
+
 // declKeyNames lists, for each declaration head, the child heads that are key
 // lines. A group written on the same line whose head is one of them is lowered
 // as a key line, which is what makes the parenthesised surface legal: the
 // parentheses only spell the same carrier that indentation spells.
 var declKeyNames = map[string]map[string]bool{
-	"data":     {"attribute": true, "relation": true, "description": true, "display": true},
-	"relation": {"key": true, "on-delete": true},
-	"operator": {"takes": true, "refutes-on-some-rows": true, "confirms-on-some-rows": true},
-	"rule":     {"attribute": true, "relation": true, "is": true, "input": true, "group-by": true, "per": true},
-	"macro":    {"params": true, "template": true},
+	"data":          {"attribute": true, "relation": true, "description": true, "display": true, "script": true, "candidate-key": true, "functional-dependency": true},
+	"relation":      {"key": true, "on-delete": true},
+	"operator":      {"takes": true, "refutes-on-some-rows": true, "confirms-on-some-rows": true},
+	"rule":          {"attribute": true, "relation": true, "is": true, "input": true, "group-by": true, "per": true},
+	"macro":         {"params": true, "template": true},
+	"candidate-key": {"field": true},
 }
 
 func newDecl(f Form) (decl, *Diagnostic) {
@@ -349,12 +372,30 @@ func (w *Workspace) addRole(subject, role string, keys []string, f Form) {
 	})
 }
 
+func isLocalAlias(name string) bool {
+	if name == "" || name[0] < 'a' || name[0] > 'z' {
+		return false
+	}
+	for i := 1; i < len(name); i++ {
+		c := name[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 func (w *Workspace) lowerMapping(d decl) *Diagnostic {
 	if len(d.args) < 2 || len(d.args) > 3 {
 		dg := errAt(d.form, "E_MAP_SHAPE", "map takes an alias and a canonical id (map <alias> as <canonical>)")
 		return &dg
 	}
 	alias := d.args[0].Text
+	if !isLocalAlias(alias) {
+		dg := errAt(d.args[0], "E_MAP_ALIAS", "alias %q is not a lowercase local name", alias)
+		return &dg
+	}
 	var target Form
 	if len(d.args) == 3 {
 		if d.args[1].Text != "as" || (d.args[1].Kind != FormSymbol && d.args[1].Kind != FormNil) {
@@ -421,6 +462,18 @@ func (w *Workspace) lowerType(d decl) []Diagnostic {
 	if dg != nil {
 		return []Diagnostic{*dg}
 	}
+	var values []string
+	if len(d.args) > 3 {
+		if d.args[3].Text != "values" {
+			return []Diagnostic{errAt(d.args[3], "E_TYPE_SHAPE", "type takes `values` followed by quoted values or no option")}
+		}
+		for _, value := range d.args[4:] {
+			if value.Kind != FormString {
+				return []Diagnostic{errAt(value, "E_TYPE_VALUE", "type values are quoted strings")}
+			}
+			values = append(values, value.Text)
+		}
+	}
 	if dg := w.claim(id, RoleType, d.form); dg != nil {
 		return []Diagnostic{*dg}
 	}
@@ -429,6 +482,7 @@ func (w *Workspace) lowerType(d decl) []Diagnostic {
 		Symbol:     symbol,
 		Kind:       semantic.TypeAlias,
 		Underlying: core.CanonicalID(under),
+		Values:     values,
 	})
 	w.addRole(id, RoleType, d.keyNames(), d.form)
 	return nil
@@ -460,6 +514,9 @@ func (w *Workspace) lowerData(d decl, namespace string) []Diagnostic {
 	}
 	data := semantic.Data{ID: core.CanonicalID(id), Symbol: sym}
 	var diags []Diagnostic
+	var candidates []candidateKeyDecl
+	var fds []functionalDependencyDecl
+	businessIDs := map[string]bool{}
 
 	for _, k := range d.keys {
 		switch k.name {
@@ -470,6 +527,10 @@ func (w *Workspace) lowerData(d decl, namespace string) []Diagnostic {
 		case "display":
 			if len(k.values) == 1 {
 				data.Display = k.values[0].Text
+			}
+		case "script":
+			if len(k.values) == 1 {
+				data.Script = k.values[0].Text
 			}
 		case "attribute":
 			attr, dgs := w.lowerAttribute(k.form, id)
@@ -491,9 +552,175 @@ func (w *Workspace) lowerData(d decl, namespace string) []Diagnostic {
 			}
 			data.Relations = append(data.Relations, rel)
 			w.addRole(string(rel.ID), RoleRelation, relationShape(k.form), k.form)
+		case "candidate-key":
+			cd, dg := newDecl(k.form)
+			if dg != nil {
+				diags = append(diags, *dg)
+				continue
+			}
+			if len(cd.args) != 1 {
+				diags = append(diags, errAt(k.form, "E_CANDIDATE_KEY_SHAPE", "candidate-key takes one symbol"))
+				continue
+			}
+			symbol := cd.args[0].Text
+			keyID := id + "." + mustSegmentOr(symbol)
+			if full, ok := parseCanonical(symbol); ok && strings.Contains(symbol, ".") {
+				keyID = full
+			}
+			if businessIDs[keyID] {
+				diags = append(diags, errAt(k.form, "E_DUPLICATE_ID", "%s is declared twice in %s", keyID, id))
+				continue
+			}
+			businessIDs[keyID] = true
+			var attrs []string
+			for _, field := range cd.keys {
+				if field.name != "field" || len(field.values) != 1 {
+					diags = append(diags, errAt(field.form, "E_CANDIDATE_KEY_FIELD", "candidate-key fields are written `field <attribute>`"))
+					continue
+				}
+				attrID := field.values[0].Text
+				if full, ok := parseCanonical(attrID); ok && strings.Contains(attrID, ".") {
+					attrs = append(attrs, full)
+				} else {
+					attrs = append(attrs, id+"."+mustSegmentOr(attrID))
+				}
+			}
+			candidates = append(candidates, candidateKeyDecl{id: keyID, symbol: symbol, attrs: attrs, seen: map[string]bool{}, form: k.form})
+		case "functional-dependency":
+			cd, dg := newDecl(k.form)
+			if dg != nil {
+				diags = append(diags, *dg)
+				continue
+			}
+			if len(cd.args) != 1 {
+				diags = append(diags, errAt(k.form, "E_FUNCTIONAL_DEPENDENCY_SHAPE", "functional-dependency takes one symbol"))
+				continue
+			}
+			symbol := cd.args[0].Text
+			fdID := id + "." + mustSegmentOr(symbol)
+			if full, ok := parseCanonical(symbol); ok && strings.Contains(symbol, ".") {
+				fdID = full
+			}
+			if businessIDs[fdID] {
+				diags = append(diags, errAt(k.form, "E_DUPLICATE_ID", "%s is declared twice in %s", fdID, id))
+				continue
+			}
+			businessIDs[fdID] = true
+			fd := functionalDependencyDecl{id: fdID, symbol: symbol, seenDet: map[string]bool{}, seenDep: map[string]bool{}, form: k.form}
+			seenDependent := false
+			for _, field := range cd.keys {
+				switch field.name {
+				case "determinant", "dependent":
+					if field.name == "determinant" && seenDependent {
+						diags = append(diags, errAt(field.form, "E_FUNCTIONAL_DEPENDENCY_SHAPE", "determinants must precede dependents"))
+						continue
+					}
+					if field.name == "dependent" {
+						seenDependent = true
+					}
+					if len(field.values) != 1 {
+						diags = append(diags, errAt(field.form, "E_FUNCTIONAL_DEPENDENCY_SHAPE", "%s takes one attribute", field.name))
+						continue
+					}
+					attrID := field.values[0].Text
+					if full, ok := parseCanonical(attrID); ok && strings.Contains(attrID, ".") {
+						attrID = full
+					} else {
+						attrID = id + "." + mustSegmentOr(attrID)
+					}
+					if field.name == "determinant" {
+						fd.determinants = append(fd.determinants, attrID)
+					} else {
+						fd.dependents = append(fd.dependents, attrID)
+					}
+				default:
+					diags = append(diags, errAt(field.form, "E_FUNCTIONAL_DEPENDENCY_SHAPE", "functional-dependency members are determinant or dependent"))
+				}
+			}
+			fds = append(fds, fd)
 		default:
 			diags = append(diags, errAt(k.form, "E_UNKNOWN_KEY", "unknown data key %q", k.name))
 		}
+	}
+	for _, c := range candidates {
+		if len(c.attrs) == 0 {
+			diags = append(diags, errAt(c.form, "E_CANDIDATE_KEY_SHAPE", "candidate-key %s has no field", c.id))
+			continue
+		}
+		for _, attr := range c.attrs {
+			if c.seen[attr] {
+				diags = append(diags, errAt(c.form, "E_CANDIDATE_KEY_FIELD", "candidate-key %s names %s twice", c.id, attr))
+				continue
+			}
+			c.seen[attr] = true
+			found := false
+			for _, declared := range data.Attributes {
+				if string(declared.ID) == attr {
+					found = true
+				}
+			}
+			if !found {
+				diags = append(diags, errAt(c.form, "E_CANDIDATE_KEY_FIELD", "candidate-key %s names %s, which %s does not declare", c.id, attr, data.ID))
+			}
+		}
+		if len(diags) > 0 {
+			continue
+		}
+		attrs := make([]core.CanonicalID, 0, len(c.attrs))
+		for _, attr := range c.attrs {
+			attrs = append(attrs, core.CanonicalID(attr))
+		}
+		data.CandidateKeys = append(data.CandidateKeys, semantic.CandidateKey{
+			ID: core.CanonicalID(c.id), Symbol: c.symbol, Attributes: attrs,
+		})
+	}
+	for _, fd := range fds {
+		if len(fd.determinants) == 0 || len(fd.dependents) == 0 {
+			diags = append(diags, errAt(fd.form, "E_FUNCTIONAL_DEPENDENCY_SHAPE", "functional-dependency %s needs determinants and dependents", fd.id))
+			continue
+		}
+		declared := func(attr string) bool {
+			for _, candidate := range data.Attributes {
+				if string(candidate.ID) == attr {
+					return true
+				}
+			}
+			return false
+		}
+		for _, attr := range fd.determinants {
+			if fd.seenDet[attr] {
+				diags = append(diags, errAt(fd.form, "E_FUNCTIONAL_DEPENDENCY_SHAPE", "determinant %s is named twice", attr))
+				continue
+			}
+			fd.seenDet[attr] = true
+			if !declared(attr) {
+				diags = append(diags, errAt(fd.form, "E_FUNCTIONAL_DEPENDENCY_SHAPE", "determinant %s is not an attribute of %s", attr, data.ID))
+			}
+		}
+		for _, attr := range fd.dependents {
+			if fd.seenDep[attr] {
+				diags = append(diags, errAt(fd.form, "E_FUNCTIONAL_DEPENDENCY_SHAPE", "dependent %s is named twice", attr))
+				continue
+			}
+			fd.seenDep[attr] = true
+			if !declared(attr) {
+				diags = append(diags, errAt(fd.form, "E_FUNCTIONAL_DEPENDENCY_SHAPE", "dependent %s is not an attribute of %s", attr, data.ID))
+			}
+		}
+		if len(diags) > 0 {
+			continue
+		}
+		det := make([]core.CanonicalID, 0, len(fd.determinants))
+		for _, attr := range fd.determinants {
+			det = append(det, core.CanonicalID(attr))
+		}
+		dep := make([]core.CanonicalID, 0, len(fd.dependents))
+		for _, attr := range fd.dependents {
+			dep = append(dep, core.CanonicalID(attr))
+		}
+		data.FunctionalDependencies = append(data.FunctionalDependencies, semantic.FunctionalDependency{
+			ID: core.CanonicalID(fd.id), Symbol: fd.symbol, Determinants: det, Dependents: dep,
+		})
 	}
 	if len(diags) > 0 {
 		return diags
@@ -650,14 +877,14 @@ func (w *Workspace) lowerRelation(f Form, dataID, namespace string) (semantic.Re
 				diags = append(diags, errAt(k.form, "E_RELATION_KEY", "key takes <source attribute> -> <target attribute>"))
 				continue
 			}
-			src, ok := w.ResolveRef(k.values[0].Text)
-			if !ok {
-				diags = append(diags, errAt(k.values[0], "E_UNMAPPED", "key source %q is neither a canonical id nor a declared alias", k.values[0].Text))
+			src, dg := w.keyEndpoint(k.values[0].Text, dataID, k.values[0])
+			if dg != nil {
+				diags = append(diags, *dg)
 				continue
 			}
-			dst, ok := w.ResolveRef(k.values[2].Text)
-			if !ok {
-				diags = append(diags, errAt(k.values[2], "E_UNMAPPED", "key target %q is neither a canonical id nor a declared alias", k.values[2].Text))
+			dst, dg := w.keyEndpoint(k.values[2].Text, target, k.values[2])
+			if dg != nil {
+				diags = append(diags, *dg)
 				continue
 			}
 			rel.Keys = append(rel.Keys, semantic.RelationKey{SourceAttribute: core.CanonicalID(src), TargetAttribute: core.CanonicalID(dst)})
@@ -674,6 +901,27 @@ func (w *Workspace) lowerRelation(f Form, dataID, namespace string) (semantic.Re
 		return semantic.Relation{}, diags
 	}
 	return rel, nil
+}
+
+// keyEndpoint resolves one relation key endpoint. A declared alias or a
+// qualified canonical id is taken as written; a bare local symbol names an
+// attribute of the Data that owns this end of the key (the source Data for the
+// source attribute, the target Data for the target attribute). The product's
+// native grammar requires qualified ids, so a local symbol is qualified here
+// rather than stored as a single-segment "canonical" id the product would
+// reject as an unknown attribute.
+func (w *Workspace) keyEndpoint(text string, owner string, f Form) (string, *Diagnostic) {
+	if id, ok := w.Aliases[text]; ok {
+		return id, nil
+	}
+	if strings.Contains(text, ".") {
+		if id, ok := parseCanonical(text); ok {
+			return id, nil
+		}
+		d := errAt(f, "E_UNMAPPED", "key endpoint %q is not a canonical id", text)
+		return "", &d
+	}
+	return owner + "." + mustSegmentOr(text), nil
 }
 
 func relationShape(f Form) []string {

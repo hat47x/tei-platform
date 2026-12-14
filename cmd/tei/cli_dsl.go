@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -34,6 +35,7 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 	namespace := fs.String("namespace", "", "semantic namespace to project when -workspace is used")
 	rowsPath := fs.String("rows", "", "row-set JSON file")
 	decide := fs.String("decide", "", "canonical rule id to decide")
+	jsonOut := fs.Bool("json", false, "write the decision as JSON")
 	scriptPath := fs.String("script", "", "script file of :commands; absent reads standard input")
 	project := fs.Bool("project", false, "write operators and rules as tei.authoring/v1 Markdown and exit")
 	projectNative := fs.Bool("project-native", false, "write types and data as the native .tei grammar and exit")
@@ -144,7 +146,15 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 		if err != nil {
 			return 2, err
 		}
-		fmt.Fprintf(out, "%s %s %s %s\n", decision.Rule, decision.State, decision.Reason, decision.Coverage)
+		if *jsonOut {
+			b, err := json.Marshal(decision)
+			if err != nil {
+				return 2, err
+			}
+			fmt.Fprintln(out, string(b))
+		} else {
+			fmt.Fprintf(out, "%s %s %s %s\n", decision.Rule, decision.State, decision.Reason, decision.Coverage)
+		}
 		switch decision.State {
 		case dsl.StateSatisfied:
 			return 0, nil
@@ -192,6 +202,7 @@ func dslUsageText() string {
 		"  -namespace string\n    \tsemantic namespace to project when -workspace is used\n" +
 		"  -rows string\n    \trow-set JSON file\n" +
 		"  -decide string\n    \tcanonical rule id to decide\n" +
+		"  -json\n    \twrite the decision as JSON\n" +
 		"  -script string\n    \tfile of :commands; absent reads standard input\n" +
 		"  -project\n    \twrite operators and rules as tei.authoring/v1 Markdown and exit\n" +
 		"  -project-native\n    \twrite types and data as the native .tei grammar and exit\n  -project-examples\n    \twrite example tables as tei: example Markdown and exit\n"

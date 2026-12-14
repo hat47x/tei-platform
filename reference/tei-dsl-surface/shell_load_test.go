@@ -76,6 +76,35 @@ rule sales.order_line.quantity_positive:
 }
 
 // Examples attached before :load stay attached.
+// :load takes several sources and lowers each addition in turn.
+func TestShellLoadManyAddsBothSources(t *testing.T) {
+	w, err := lowerSource(t, `namespace sales
+data Pair
+  attribute left std.decimal
+  attribute right std.decimal
+`)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	dir := t.TempDir()
+	a := filepath.Join(dir, "a.dsl")
+	b := filepath.Join(dir, "b.dsl")
+	if err := os.WriteFile(a, []byte("rule sales.pair.left_positive:\n  sales.pair.left is positive\n"), 0o644); err != nil {
+		t.Fatalf("write a: %v", err)
+	}
+	if err := os.WriteFile(b, []byte("rule sales.pair.right_positive:\n  sales.pair.right is positive\n"), 0o644); err != nil {
+		t.Fatalf("write b: %v", err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	if code, err := sh.Execute(":load " + a + " " + b); err != nil || code != ShellOK {
+		t.Fatalf("code=%d err=%v", code, err)
+	}
+	if len(sh.Workspace.Rules) != 2 {
+		t.Fatalf("rules = %d", len(sh.Workspace.Rules))
+	}
+}
+
 func TestShellLoadKeepsExamples(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	if err != nil {

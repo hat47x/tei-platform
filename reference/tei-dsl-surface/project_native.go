@@ -33,6 +33,13 @@ func ProjectNativeTEI(w *Workspace) (string, error) {
 			return "", &Diagnostics{Items: []Diagnostic{{Code: "E_PROJECT_TYPE", Message: fmt.Sprintf("type %s would be written as %s; its identity would change", typ.ID, want)}}}
 		}
 		fmt.Fprintf(&b, "\ntype %s from %s\n", typ.Symbol, typ.Underlying)
+		if len(typ.Values) > 0 {
+			quoted := make([]string, 0, len(typ.Values))
+			for _, value := range typ.Values {
+				quoted = append(quoted, fmt.Sprintf("%q", value))
+			}
+			fmt.Fprintf(&b, "  values {%s}\n", strings.Join(quoted, " "))
+		}
 	}
 
 	for _, data := range w.Namespace.Data {
@@ -43,6 +50,15 @@ func ProjectNativeTEI(w *Workspace) (string, error) {
 			return "", &Diagnostics{Items: []Diagnostic{{Code: "E_PROJECT_DATA", Message: fmt.Sprintf("data %s would be written as %s; its identity would change", data.ID, want)}}}
 		}
 		fmt.Fprintf(&b, "\ndata %s {\n", data.Symbol)
+		if data.Description != "" {
+			fmt.Fprintf(&b, "  description %q\n", data.Description)
+		}
+		if data.Display != "" {
+			fmt.Fprintf(&b, "  display %q\n", data.Display)
+		}
+		if data.Script != "" {
+			fmt.Fprintf(&b, "  script %q\n", data.Script)
+		}
 		for _, attr := range data.Attributes {
 			line, err := projectAttribute(data, attr)
 			if err != nil {
@@ -59,6 +75,23 @@ func ProjectNativeTEI(w *Workspace) (string, error) {
 			for _, key := range rel.Keys {
 				fmt.Fprintf(&b, "    key %s -> %s\n", key.SourceAttribute, key.TargetAttribute)
 			}
+		}
+		for _, key := range data.CandidateKeys {
+			fmt.Fprintf(&b, "  candidate-key %s {\n", key.Symbol)
+			for _, attr := range key.Attributes {
+				fmt.Fprintf(&b, "    field %s\n", attr)
+			}
+			fmt.Fprintf(&b, "  }\n")
+		}
+		for _, fd := range data.FunctionalDependencies {
+			fmt.Fprintf(&b, "  functional-dependency %s {\n", fd.Symbol)
+			for _, attr := range fd.Determinants {
+				fmt.Fprintf(&b, "    determinant %s\n", attr)
+			}
+			for _, attr := range fd.Dependents {
+				fmt.Fprintf(&b, "    dependent %s\n", attr)
+			}
+			fmt.Fprintf(&b, "  }\n")
 		}
 		b.WriteString("}\n")
 	}

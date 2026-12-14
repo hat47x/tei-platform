@@ -1,6 +1,7 @@
 package dslsurface
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -128,6 +129,34 @@ defouter OrderLine
 	}
 	if len(w.Namespace.Data) != 1 || string(w.Namespace.Data[0].ID) != "sales.order_line" {
 		t.Fatalf("data = %+v", w.Namespace.Data)
+	}
+}
+
+// Two macro calls that generate the same declaration are a duplicate
+// declaration, not a second identity.
+func TestMacroGeneratedDuplicateIsRefused(t *testing.T) {
+	forms, err := Read([]byte(`namespace sales
+macro defline
+  params target
+  template
+    data $target
+      attribute id std.text
+defline OrderLine
+defline OrderLine
+`))
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	expanded, diags := expandMacros(forms)
+	if len(diags) > 0 {
+		t.Fatalf("expand: %v", diags)
+	}
+	_, err = Lower(expanded)
+	if err == nil {
+		t.Fatalf("duplicate macro-generated data was accepted")
+	}
+	if !strings.Contains(err.Error(), "E_DUPLICATE_ID") {
+		t.Fatalf("err = %v", err)
 	}
 }
 

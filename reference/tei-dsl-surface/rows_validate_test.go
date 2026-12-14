@@ -111,6 +111,35 @@ func TestShellCheckRowsRefusesAnUnloadedData(t *testing.T) {
 	}
 }
 
+func TestShellCheckRowsChecksEveryLoadedSet(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	rows := Rows{
+		"sales.order_line": RowSet{Rows: []Row{{"sales.order_line.quantity": {Kind: ValueNumber, Number: 3}}}, Coverage: CoverageComplete},
+		"sales.order":      RowSet{Rows: []Row{{"sales.order.nothing": {Kind: ValueNumber, Number: 1}}}, Coverage: CoverageComplete},
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: rows}
+	code, err := sh.Execute(":check-rows")
+	if err != nil {
+		t.Fatalf("check-rows: %v", err)
+	}
+	if code != ShellFalse {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(out.String(), "E_ROW_ATTRIBUTE") || !strings.Contains(out.String(), "sales.order.nothing") {
+		t.Fatalf("out = %s", out.String())
+	}
+}
+
+func TestValidateRowsRefusesUnknownCoverage(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
+	rows := Rows{"sales.order_line": RowSet{Rows: []Row{{"sales.order_line.quantity": {Kind: ValueNumber, Number: 3}}}, Coverage: "some"}}
+	diags := ValidateRows(w, rows)
+	if len(diags) != 1 || diags[0].Code != "E_ROWS_COVERAGE" || !strings.Contains(diags[0].Message, "some") {
+		t.Fatalf("diags = %v", diags)
+	}
+}
+
 func TestShellCheckRows(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "sales.demo.dsl"))
 	rows := demoRows(t)

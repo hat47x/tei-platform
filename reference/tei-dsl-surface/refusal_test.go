@@ -36,6 +36,16 @@ rule sales.r
 	expectCode(t, err, "E_UNMAPPED")
 }
 
+// An alias that no map line declared is not guessed from the attribute's
+// symbol or suffix.
+func TestUndeclaredAliasIsRefused(t *testing.T) {
+	_, err := lowerSource(t, `namespace sales
+data OrderLine
+  attribute quantity Qty
+`)
+	expectCode(t, err, "E_UNMAPPED")
+}
+
 func TestAliasMappingLowersToTheSameCanonicalAttribute(t *testing.T) {
 	canonicalSrc := `namespace sales
 data OrderLine
@@ -66,6 +76,153 @@ rule sales.r
 	if len(wb.Roles) != len(wa.Roles)+1 {
 		t.Fatalf("mapping role not recorded: %d vs %d", len(wb.Roles), len(wa.Roles))
 	}
+}
+
+// An alias is a reference to a canonical id, not a way to chain aliases. A
+// second alias whose target is another alias is refused rather than resolved
+// through it.
+// A map target is a canonical id, not an alias: a non-canonical alias name is
+// refused rather than resolved through the earlier map.
+func TestAliasCannotTargetANonCanonicalName(t *testing.T) {
+	_, err := lowerSource(t, `namespace sales
+data OrderLine
+  attribute quantity std.decimal
+map qty as sales.order_line.quantity
+map qty2 as Qty
+`)
+	expectCode(t, err, "E_MAP_TARGET")
+}
+
+func TestTypeValuesMustBeQuoted(t *testing.T) {
+	_, err := lowerSource(t, `namespace sales
+type Code from std.text values A
+`)
+	expectCode(t, err, "E_TYPE_VALUE")
+}
+
+func TestCandidateKeyFieldMustBeDeclared(t *testing.T) {
+	_, err := lowerSource(t, `namespace sales
+data Order
+  attribute order_id std.identifier
+  candidate-key BusinessKey
+    field missing_id
+`)
+	expectCode(t, err, "E_CANDIDATE_KEY_FIELD")
+}
+
+func TestCandidateKeyFieldMustBeUnique(t *testing.T) {
+	_, err := lowerSource(t, `namespace sales
+data Order
+  attribute order_id std.identifier
+  candidate-key BusinessKey
+    field order_id
+    field order_id
+`)
+	expectCode(t, err, "E_CANDIDATE_KEY_FIELD")
+}
+
+func TestFunctionalDependencyDeterminantsPrecedeDependents(t *testing.T) {
+	_, err := lowerSource(t, `namespace sales
+data Order
+  attribute order_id std.identifier
+  attribute customer_id std.identifier
+  functional-dependency CustomerOfOrder
+    dependent customer_id
+    determinant order_id
+`)
+	expectCode(t, err, "E_FUNCTIONAL_DEPENDENCY_SHAPE")
+}
+
+func TestFunctionalDependencyAttributeMustBeDeclared(t *testing.T) {
+	_, err := lowerSource(t, `namespace sales
+data Order
+  attribute order_id std.identifier
+  functional-dependency CustomerOfOrder
+    determinant missing_id
+    dependent order_id
+`)
+	expectCode(t, err, "E_FUNCTIONAL_DEPENDENCY_SHAPE")
+}
+
+func TestFunctionalDependencyDeterminantMustBeUnique(t *testing.T) {
+	_, err := lowerSource(t, `namespace sales
+data Order
+  attribute order_id std.identifier
+  attribute customer_id std.identifier
+  functional-dependency CustomerOfOrder
+    determinant order_id
+    determinant order_id
+    dependent customer_id
+`)
+	expectCode(t, err, "E_FUNCTIONAL_DEPENDENCY_SHAPE")
+}
+
+func TestFunctionalDependencyDependentMustBeUnique(t *testing.T) {
+	_, err := lowerSource(t, `namespace sales
+data Order
+  attribute order_id std.identifier
+  attribute customer_id std.identifier
+  functional-dependency CustomerOfOrder
+    determinant order_id
+    dependent customer_id
+    dependent customer_id
+`)
+	expectCode(t, err, "E_FUNCTIONAL_DEPENDENCY_SHAPE")
+}
+
+func TestFunctionalDependencyNeedsDeterminantAndDependent(t *testing.T) {
+	_, err := lowerSource(t, `namespace sales
+data Order
+  attribute order_id std.identifier
+  functional-dependency CustomerOfOrder
+    determinant order_id
+`)
+	expectCode(t, err, "E_FUNCTIONAL_DEPENDENCY_SHAPE")
+}
+
+func TestCandidateKeySymbolMustBeUnique(t *testing.T) {
+	_, err := lowerSource(t, `namespace sales
+data Order
+  attribute order_id std.identifier
+  candidate-key BusinessKey
+    field order_id
+  candidate-key BusinessKey
+    field order_id
+`)
+	expectCode(t, err, "E_DUPLICATE_ID")
+}
+
+func TestBusinessRuleIDsShareOneNamespace(t *testing.T) {
+	_, err := lowerSource(t, `namespace sales
+data Order
+  attribute order_id std.identifier
+  attribute customer_id std.identifier
+  candidate-key BusinessKey
+    field order_id
+  functional-dependency BusinessKey
+    determinant order_id
+    dependent customer_id
+`)
+	expectCode(t, err, "E_DUPLICATE_ID")
+}
+
+func TestDuplicateAliasIsRefused(t *testing.T) {
+	_, err := lowerSource(t, `namespace sales
+data OrderLine
+  attribute quantity std.decimal
+map qty as sales.order_line.quantity
+map qty as sales.order_line.quantity
+`)
+	expectCode(t, err, "E_DUPLICATE_ALIAS")
+}
+
+func TestAliasMustBeLowerLocalName(t *testing.T) {
+	_, err := lowerSource(t, `namespace sales
+data OrderLine
+  attribute quantity std.decimal
+map Qty as sales.order_line.quantity
+`)
+	expectCode(t, err, "E_MAP_ALIAS")
 }
 
 func TestRefusesDuplicateDeclaration(t *testing.T) {
