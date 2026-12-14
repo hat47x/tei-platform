@@ -641,12 +641,14 @@ jobs:
           # A Relation Query must actually run: the statement it builds joins
           # several tables, so only a server can tell a correct join from a
           # string that merely looks like one (#4120).
-          go test -count=1 -v -timeout 10m -run '^TestRelationQueryPostgresIntegration$' \
+          go test -count=1 -v -timeout 10m -run '^TestRelationQueryPostgresIntegration$|^TestTwoStepRelationQueryPostgresIntegration$|^TestManyToManyRelationQueryPostgresIntegration$' \
             ./internal/driver/queryruntime/postgres | tee -a "$log"
-          grep -Eq '^--- PASS: TestRelationQueryPostgresIntegration \(' "$log" || {
-            echo 'the Relation Query was not read on real PostgreSQL' >&2
-            exit 1
-          }
+          for name in TestRelationQueryPostgresIntegration TestTwoStepRelationQueryPostgresIntegration TestManyToManyRelationQueryPostgresIntegration; do
+            grep -Eq "^--- PASS: ${name} \\(" "$log" || {
+              echo "the Relation Query ${name} was not read on real PostgreSQL" >&2
+              exit 1
+            }
+          done
           # The generic save mechanism: a header and its detail rows in one real
           # transaction, the partial-update meanings, and the database's own
           # constraint refusals. The database name is confirmed before any DDL.

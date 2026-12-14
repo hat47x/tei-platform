@@ -92,6 +92,13 @@ func (b *RelationQuerySQL) buildJoins(mappings []persistence.Mapping) ([]sqlgen.
 	var joins []sqlgen.JoinClause
 	for i, step := range b.Resolved.Steps {
 		if step.JoinTable != "" {
+			// A many-to-many step reaches its target THROUGH the join table:
+			// the source is joined to the join table by the key whose source
+			// attribute belongs to the source Data, and the target is joined to
+			// the join table by the key whose source attribute belongs to the
+			// TARGET Data. Which key is which is read from the attributes, not
+			// from the order they were listed in, and every reference is a
+			// column of the mapped table (never the attribute name).
 			joinTable := persistenceTable(core.CanonicalID(step.JoinTable), mappings)
 			if joinTable == "" {
 				return nil, fmt.Errorf("no persistence mapping for join table %s in step %d", step.JoinTable, i)
@@ -100,13 +107,65 @@ func (b *RelationQuerySQL) buildJoins(mappings []persistence.Mapping) ([]sqlgen.
 			if step.Step.Alias != "" {
 				alias = step.Step.Alias
 			}
+			targetAlias := fmt.Sprintf("rel_%d_target", i)
+			var sourceJoin, targetJoin []sqlgen.Condition
+			keyed := map[core.CanonicalID]bool{}
+			for _, key := range step.Relation.Keys {
+				side := dataOfAttribute(key.SourceAttribute, mappings)
+				joinTableColumn, _, err := lookupColumn(key.TargetAttribute, mappings)
+				joinTableData := dataOfAttribute(key.TargetAttribute, mappings)
+				if err != nil {
+					return nil, err
+				}
+				if joinTableData != "" && joinTableData != core.CanonicalID(step.JoinTable) {
+					return nil, fmt.Errorf("relation %s key %s does not name a column of the join table %s", step.Relation.ID, key.TargetAttribute, step.JoinTable)
+				}
+				_ = joinTableColumn
+				switch side {
+				case step.Source.ID:
+					_, sourceColumn, err := lookupColumn(key.SourceAttribute, mappings)
+					if err != nil {
+						return nil, err
+					}
+					_, targetColumn, err := lookupColumn(key.TargetAttribute, mappings)
+					if err != nil {
+						return nil, err
+					}
+					sourceJoin = append(sourceJoin, sqlgen.Condition{
+						Expression: fmt.Sprintf("%s.%s = %s.%s", b.qualifierFor(step.Source.ID, mappings), sourceColumn, alias, targetColumn),
+						LogicalOp:  "AND",
+					})
+					keyed[step.Source.ID] = true
+				case step.Target.ID:
+					_, joinColumn, err := lookupColumn(key.TargetAttribute, mappings)
+					if err != nil {
+						return nil, err
+					}
+					_, targetColumn, err := lookupColumn(key.SourceAttribute, mappings)
+					if err != nil {
+						return nil, err
+					}
+					targetJoin = append(targetJoin, sqlgen.Condition{
+						Expression: fmt.Sprintf("%s.%s = %s.%s", alias, joinColumn, targetAlias, targetColumn),
+						LogicalOp:  "AND",
+					})
+					keyed[step.Target.ID] = true
+				default:
+					return nil, fmt.Errorf("relation %s key %s->%s belongs to neither the source %s nor the target %s through the join table %s",
+						step.Relation.ID, key.SourceAttribute, key.TargetAttribute, step.Source.ID, step.Target.ID, step.JoinTable)
+				}
+			}
+			if !keyed[step.Source.ID] || !keyed[step.Target.ID] {
+				return nil, fmt.Errorf("relation %s through join table %s does not key both the source %s and the target %s",
+					step.Relation.ID, step.JoinTable, step.Source.ID, step.Target.ID)
+			}
+			sourceJoin[0].LogicalOp = ""
+			targetJoin[0].LogicalOp = ""
 			joins = append(joins, sqlgen.JoinClause{
 				Kind:  "LEFT",
 				Table: joinTable,
 				Alias: alias,
-				On: []sqlgen.Condition{
-					{Expression: fmt.Sprintf("%s.%s = %s.%s", b.qualifierFor(step.Source.ID, mappings), lookupSourceKey(step.Relation.Keys), alias, lookupTargetKey(step.Relation.Keys))},
-				},
+				On:    sourceJoin,
 			})
 			targetTable := persistenceTable(step.Target.ID, mappings)
 			if targetTable == "" {
@@ -115,10 +174,8 @@ func (b *RelationQuerySQL) buildJoins(mappings []persistence.Mapping) ([]sqlgen.
 			joins = append(joins, sqlgen.JoinClause{
 				Kind:  "LEFT",
 				Table: targetTable,
-				Alias: fmt.Sprintf("rel_%d_target", i),
-				On: []sqlgen.Condition{
-					{Expression: fmt.Sprintf("%s.%s = %s.%s", alias, lookupTargetKey(step.Relation.Keys), fmt.Sprintf("rel_%d_target", i), lookupSourceKey(step.Relation.Keys))},
-				},
+				Alias: targetAlias,
+				On:    targetJoin,
 			})
 			continue
 		}
