@@ -612,24 +612,20 @@ func EffectPreconditions(rules []semantic.EffectRule, observer EffectObserver) P
 
 // CombinePreconditions runs each check and reports the first reason. Checks are
 // independent, so an unmet period and an unobservable effect both stop the run.
-// When every check is nil there is nothing to verify, so the result is nil and an
-// unattended run stops for lack of a check.
+// No checks, or any nil check, means a requested observation is missing.
+// Omit an irrelevant check instead of passing nil. An unattended run must
+// stop rather than treat the remaining checks as complete.
 func CombinePreconditions(checks ...PreconditionFunc) PreconditionFunc {
-	present := false
-	for _, check := range checks {
-		if check != nil {
-			present = true
-			break
-		}
-	}
-	if !present {
+	if len(checks) == 0 {
 		return nil
+	}
+	for _, check := range checks {
+		if check == nil {
+			return nil
+		}
 	}
 	return func(capabilityID core.CanonicalID) string {
 		for _, check := range checks {
-			if check == nil {
-				continue
-			}
 			if reason := check(capabilityID); reason != "" {
 				return reason
 			}
