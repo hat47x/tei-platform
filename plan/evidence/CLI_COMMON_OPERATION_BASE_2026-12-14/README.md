@@ -76,3 +76,24 @@ MCPの全packageは既定10分timeoutでは高負荷時に切れたが、30分ti
 4. **平坦名の版付き移行・非推奨化**: 未実装。名前空間綴りは追加の受理形。
 5. **DSL Shellのsession server・読込みキャッシュ/指紋失効**: `tei shell` はbatch referenceのまま（#6920 B4）。
 6. **P0-3/P0-4のbranch統合**: 本branchは読み取り専用の互換確認まで。他セッションbranchのpush/rebase/mergeはしていない。
+
+## 8. 目的への対応（P0-2の受入）
+
+| 目的の要素 | 実装・実測 |
+| --- | --- |
+| CLI体系 | `command-catalog` 126 command・17 namespaces・110 aliases・134 exit rules。`commands -all` 126、v0 62はbyte不変 |
+| 論理名前空間・共通動詞 | `cliCommandPlacements`・`cliCommonVerbs`・別名解決。欠落0、重複綴りなし（試験） |
+| 型付き入出力 | discovery record・`argumentValues`/`argumentType`/`argumentConstraints`・required/optional・schemaVersionを台帳から導出。MCP入力schemaとStudio surfaceが一致 |
+| 自己記述 | `command-catalog`・`help <namespace>`・`commands -all`。summary行の文字化けを修正し回帰試験を追加 |
+| 補完 | 4 shellの語・flag・閉じた値・副コマンド・深い名前空間綴り・ファイル引数。共有`cliops.Complete`とquery mode |
+| 診断 | `cliExitCodeRules`（134行）と`TestEveryEmittedErrorCodeHasAnExitRule`。MCP `data.failureCode`。namespace helpの可読性試験 |
+| Shell | `tei shell` のbatch実行・文脈default・履歴・BOM・stdin逐次・DSL `:` 境界 |
+| Studio | `CommandSurface`（namespaceSummary含む）と`CommandPalette` host API、bootstrapのコマンドパレットUI・検索 |
+| MCP | tool説明・入力schema・応答版・名前空間説明の台帳導出、usage errorの`failureCode` |
+| 外部AI | `command-catalog` を読むだけで語彙・型・旗・終了コード・aliasが得られる |
+| 入口共通 | `TestEveryEntranceReadsTheSameCatalog` が同じ文書からStudio surface・補完・名前空間索引・aliasの一致を固定 |
+| 他セッション連携 | mainを3回merge（衝突0）、P0-4をmerge、P0-3 branchとmerge-tree衝突0 |
+| 委任 | `crowllm`/gpt-ossはSession制約で不可。利用可能モデルへ3件を委任し、失敗分はleadが引き取った（§6） |
+
+**結論**: 目的に列挙された能力（CLI体系・名前空間・共通動詞・型付き入出力・自己記述・補完・診断、Shell/Studio/MCP/外部AIの共通基盤）は、実装と実測で揃った。§7の1〜6はP0-2の外側にある拡張（Workbench、既定v1切替、版付き移行、DSL Shellのsession server、他branchの統合判断）であり、P0-2の受入を止める未達ではない。
+
