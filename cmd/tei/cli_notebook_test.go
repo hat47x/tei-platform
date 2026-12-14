@@ -557,3 +557,134 @@ func TestNotebookCLIREPLRecordWritesTheTypedCells(t *testing.T) {
 		t.Fatalf("recorded=\n%s", bytes)
 	}
 }
+
+// TestNotebookCLITranscriptReportsReplFailure keeps the machine-readable "ok"
+// agreeing with the exit code: a failed REPL cell must not produce ok: true.
+func TestNotebookCLITranscriptReportsReplFailure(t *testing.T) {
+	dir := t.TempDir()
+	stdout, stderr, code := runNotebookCLIWithStdin(t, dir, "bogus(1)\n\n", "notebook", "-repl", "-json")
+	if code != 2 {
+		t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	var transcript struct {
+		OK bool `json:"ok"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &transcript); err != nil {
+		t.Fatalf("decode transcript: %v\n%s", err, stdout)
+	}
+	if transcript.OK {
+		t.Fatalf("failed REPL transcript says ok: true\n%s", stdout)
+	}
+}
+
+// TestNotebookCLIPrechecksArtifacts keeps a deterministic artifact mistake
+// from leaving an earlier file behind and blocking the retry.
+func TestNotebookCLIPrechecksArtifacts(t *testing.T) {
+	dir := t.TempDir()
+	stdout, stderr, code := runNotebookCLI(t, dir, "notebook", "-eval", "x = 1", "-html", "r.html", "-xlsx", "d.xlsx")
+	if code != 2 {
+		t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if !strings.Contains(stderr, "at least one bound table") {
+		t.Fatalf("stderr=%q", stderr)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "r.html")); err == nil {
+		t.Fatal("r.html was written before the -xlsx refusal")
+	}
+	// The same run without the impossible flag must succeed.
+	stdout, stderr, code = runNotebookCLI(t, dir, "notebook", "-eval", "x = 1", "-html", "r.html")
+	if code != 0 {
+		t.Fatalf("retry exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+}
+
+// TestNotebookCLIPromoteIsAtomic covers a loaded file colliding with a
+// generated name: the promotion must fail and leave no partial directory.
+func TestNotebookCLIPromoteIsAtomic(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"),
+		[]byte(`{"rows":[{"a":1}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	notebook := "# Collision\n\n```tei\nrows = load(\"manifest.json\")\nrows\n```\n"
+	if err := os.WriteFile(filepath.Join(dir, "collision.md"), []byte(notebook), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, code := runNotebookCLI(t, dir, "notebook", "-file", "collision.md", "-promote", "promoted")
+	if code != 2 {
+		t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if !strings.Contains(stderr, "would replace the generated") {
+		t.Fatalf("stderr=%q", stderr)
+	}
+	if entries, err := os.ReadDir(filepath.Join(dir, "promoted")); err == nil {
+		t.Fatalf("a failed promotion published %v", entries)
+	}
+	// No staging directory is left beside the destination either.
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.Contains(entry.Name(), "promoted.tmp-") {
+			t.Fatalf("staging directory left behind: %s", entry.Name())
+		}
+	}
+}
+
+// TestNotebookCLIREPLDiscardsACellOnScannerError keeps an unterminated huge
+// request from executing the lines read before it.
+func TestNotebookCLIREPLDiscardsACellOnScannerError(t *testing.T) {
+	dir := t.TempDir()
+	huge := strings.Repeat("a", 1_100_000)
+	stdin := "x = 1\n" + huge + "\n\n"
+	stdout, stderr, code := runNotebookCLIWithStdin(t, dir, stdin, "notebook", "-repl")
+	if code != 2 {
+		t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if strings.Contains(stdout, "x = 1") {
+		t.Fatalf("a partial cell was executed: %q", stdout)
+	}
+	if !strings.Contains(stderr, "token too long") {
+		t.Fatalf("stderr=%q", stderr)
+	}
+}
+
+// TestNotebookCLIRecordEscapesAFence keeps a cell containing three backticks
+// from closing its recorded fence and splitting the document.
+func TestNotebookCLIRecordEscapesAFence(t *testing.T) {
+	dir := t.TempDir()
+	cell := "x = concat(\"a\n```\nb\", \"c\")\nx\n"
+	stdout, stderr, code := runNotebookCLI(t, dir, "notebook", "-eval", cell, "-record", "trial.md")
+	if code != 0 {
+		t.Fatalf("record exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	bytes, err := os.ReadFile(filepath.Join(dir, "trial.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(bytes), "````tei") {
+		t.Fatalf("recorded fence was not lengthened:\n%s", bytes)
+	}
+	stdout, stderr, code = runNotebookCLI(t, dir, "notebook", "-file", "trial.md", "-json")
+	if code != 0 {
+		t.Fatalf("replay exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	var document struct {
+		Cells []struct {
+			Kind string `json:"kind"`
+		} `json:"cells"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &document); err != nil {
+		t.Fatal(err)
+	}
+	codeCells := 0
+	for _, entry := range document.Cells {
+		if entry.Kind == "code" {
+			codeCells++
+		}
+	}
+	if codeCells != 1 {
+		t.Fatalf("replayed recorded cell count=%d\n%s", codeCells, stdout)
+	}
+}

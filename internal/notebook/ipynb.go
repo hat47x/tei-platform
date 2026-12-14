@@ -122,10 +122,12 @@ func RenderIPynb(document HTMLDocument) ([]byte, error) {
 	}
 	cells := make([]any, 0, len(document.Cells))
 	count := 0
-	for _, cell := range document.Cells {
+	for index, cell := range document.Cells {
+		cellID := fmt.Sprintf("tei-%d", index+1)
 		if cell.Cell.Kind == CellMarkdown {
 			cells = append(cells, map[string]any{
 				"cell_type": "markdown",
+				"id":        cellID,
 				"metadata":  map[string]any{},
 				"source":    splitLines(cell.Cell.Text),
 			})
@@ -146,6 +148,7 @@ func RenderIPynb(document HTMLDocument) ([]byte, error) {
 		}
 		cells = append(cells, map[string]any{
 			"cell_type":       "code",
+			"id":              cellID,
 			"execution_count": count,
 			"metadata":        map[string]any{"tei": map[string]any{}},
 			"source":          splitLines(cell.Cell.Text),

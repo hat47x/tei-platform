@@ -329,12 +329,17 @@ func runNotebookREPL(run *notebookRun, session *notebook.Session, in io.Reader, 
 		block.WriteString(line)
 		block.WriteByte('\n')
 	}
-	execute()
-	run.assertions = session.Assertions()
+	// A scanner error means a line was too long or the input failed. The
+	// pending block was not read to its end, so executing it would run a
+	// partial cell (and could perform a save the reader never finished typing).
 	if err := scanner.Err(); err != nil {
+		block.Reset()
+		run.replFailed = true
 		fmt.Fprintf(errOut, "notebook: %v\n", err)
 		return 2
 	}
+	execute()
+	run.assertions = session.Assertions()
 	if failure == 0 && !notebookAssertionsPassed(run.assertions) {
 		failure = 1
 	}
@@ -416,7 +421,23 @@ func notebookAssertionsPassed(assertions []notebook.Assertion) bool {
 
 // writeNotebookArtifacts writes the requested files. Every writer is
 // no-clobber except -record, which is an explicit append to a notebook.
+//
+// The whole set is pre-checked before the first write: a request that cannot
+// succeed (an -xlsx with no table, an existing target, a non-empty promotion
+// directory) must not leave an earlier artifact behind and block the retry.
+// The strictest artifact (-promote, a directory) is published first and
+// -record last, so a record outside the promotion directory cannot make the
+// promotion see that directory as non-empty.
 func writeNotebookArtifacts(options *notebookOptions, run notebookRun, out io.Writer, errOut io.Writer) int {
+	if code := notebookPrecheckArtifacts(options, run, errOut); code != 0 {
+		return code
+	}
+	if *options.promote != "" {
+		if err := notebookPromote(*options.promote, run, options); err != nil {
+			fmt.Fprintf(errOut, "notebook: %v\n", err)
+			return 2
+		}
+	}
 	if *options.html != "" {
 		document := notebook.HTMLDocument{Title: run.title, Cells: run.cells, Assertions: run.assertions}
 		if err := notebookWriteNew(*options.html, []byte(notebook.RenderHTML(document))); err != nil {
@@ -436,12 +457,7 @@ func writeNotebookArtifacts(options *notebookOptions, run notebookRun, out io.Wr
 		}
 	}
 	if *options.xlsx != "" {
-		tables := notebookBoundTables(run)
-		if len(tables) == 0 {
-			fmt.Fprintf(errOut, "notebook: -xlsx needs at least one bound table\n")
-			return 2
-		}
-		if err := notebook.WriteXLSX(*options.xlsx, run.title, tables); err != nil {
+		if err := notebook.WriteXLSX(*options.xlsx, run.title, notebookBoundTables(run)); err != nil {
 			fmt.Fprintf(errOut, "notebook: %v\n", err)
 			return 2
 		}
@@ -452,11 +468,57 @@ func writeNotebookArtifacts(options *notebookOptions, run notebookRun, out io.Wr
 			return 2
 		}
 	}
-	if *options.promote != "" {
-		if err := notebookPromote(*options.promote, run, options); err != nil {
-			fmt.Fprintf(errOut, "notebook: %v\n", err)
-			return 2
+	return 0
+}
+
+// notebookPrecheckArtifacts answers "can every requested write start?" before
+// any of them runs. It does not replace the O_EXCL check at publication: a
+// racing writer can still take the name between here and the write, and that
+// refusal is correct. It only keeps a deterministic mistake (no table for
+// -xlsx, a file the same run already created, a non-empty promotion directory)
+// from becoming a half-written run.
+func notebookPrecheckArtifacts(options *notebookOptions, run notebookRun, errOut io.Writer) int {
+	checkTarget := func(label, path string) bool {
+		if path == "" {
+			return true
 		}
+		if _, err := os.Stat(filepath.Dir(path)); err != nil {
+			fmt.Fprintf(errOut, "notebook: %s: directory for %s: %v\n", label, path, err)
+			return false
+		}
+		if _, err := os.Lstat(path); err == nil {
+			fmt.Fprintf(errOut, "notebook: %s: %s already exists; refusing to overwrite\n", label, path)
+			return false
+		}
+		return true
+	}
+	ok := true
+	ok = checkTarget("-html", *options.html) && ok
+	ok = checkTarget("-ipynb", *options.ipynb) && ok
+	ok = checkTarget("-xlsx", *options.xlsx) && ok
+	if ok && *options.xlsx != "" && len(notebookBoundTables(run)) == 0 {
+		fmt.Fprintf(errOut, "notebook: -xlsx needs at least one bound table\n")
+		ok = false
+	}
+	if *options.promote != "" {
+		directory := *options.promote
+		if _, err := os.Stat(filepath.Dir(directory)); err != nil {
+			fmt.Fprintf(errOut, "notebook: -promote: directory for %s: %v\n", directory, err)
+			ok = false
+		} else if info, err := os.Stat(directory); err == nil {
+			if info.IsDir() {
+				if entries, err := os.ReadDir(directory); err == nil && len(entries) > 0 {
+					fmt.Fprintf(errOut, "notebook: -promote: %s is not empty; refusing to overwrite an existing artifact\n", directory)
+					ok = false
+				}
+			} else {
+				fmt.Fprintf(errOut, "notebook: -promote: %s exists and is not a directory\n", directory)
+				ok = false
+			}
+		}
+	}
+	if !ok {
+		return 2
 	}
 	return 0
 }
@@ -505,12 +567,13 @@ func notebookRecord(path string, run notebookRun) error {
 		add.WriteString("\n")
 	}
 	for _, cell := range run.codeCells {
-		add.WriteString("```tei\n")
+		fence := notebookFence(cell.Text)
+		add.WriteString(fence + "tei\n")
 		add.WriteString(cell.Text)
 		if !strings.HasSuffix(cell.Text, "\n") {
 			add.WriteString("\n")
 		}
-		add.WriteString("```\n\n")
+		add.WriteString(fence + "\n\n")
 	}
 	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
 	file, err := os.OpenFile(path, flags, 0o600)
@@ -571,8 +634,38 @@ func notebookPromote(directory string, run notebookRun, options *notebookOptions
 	} else if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("promote: %w", err)
 	}
-	if err := os.MkdirAll(directory, 0o755); err != nil {
-		return fmt.Errorf("promote: create directory: %w", err)
+	// Write into a sibling staging directory and rename it into place only
+	// after every file and the manifest succeeded. A failure therefore leaves
+	// no half-published directory, and the retry is not blocked by artifacts
+	// from the failed attempt.
+	parent := filepath.Dir(directory)
+	staging, err := os.MkdirTemp(parent, filepath.Base(directory)+".tmp-*")
+	if err != nil {
+		return fmt.Errorf("promote: create staging directory: %w", err)
+	}
+	deferredCleanup := true
+	defer func() {
+		if deferredCleanup {
+			_ = os.RemoveAll(staging)
+		}
+	}()
+
+	generatedNames := map[string]bool{
+		"report.html": true, "notebook.md": true, "notebook.ipynb": true,
+		"data.xlsx": true, "manifest.json": true,
+	}
+	loadedNames := map[string]bool{}
+	if run.session != nil {
+		for _, source := range run.session.LoadedFiles() {
+			relative := filepath.ToSlash(filepath.Clean(filepath.FromSlash(source.Name)))
+			if generatedNames[relative] {
+				return fmt.Errorf("promote: loaded file %q would replace the generated %s", relative, relative)
+			}
+			if loadedNames[relative] {
+				return fmt.Errorf("promote: two loaded files would share the name %q", relative)
+			}
+			loadedNames[relative] = true
+		}
 	}
 
 	manifest := notebookPromotionManifest{
@@ -608,7 +701,7 @@ func notebookPromote(directory string, run notebookRun, options *notebookOptions
 	htmlBytes := []byte(notebook.RenderHTML(notebook.HTMLDocument{
 		Title: run.title, Cells: run.cells, Assertions: run.assertions,
 	}))
-	if err := notebookWriteNew(filepath.Join(directory, "report.html"), htmlBytes); err != nil {
+	if err := notebookWriteNew(filepath.Join(staging, "report.html"), htmlBytes); err != nil {
 		return err
 	}
 	manifest.Files = append(manifest.Files, notebookFileManifest{
@@ -616,7 +709,7 @@ func notebookPromote(directory string, run notebookRun, options *notebookOptions
 	})
 
 	notebookBytes := []byte(notebookSourceFromRun(run))
-	if err := notebookWriteNew(filepath.Join(directory, "notebook.md"), notebookBytes); err != nil {
+	if err := notebookWriteNew(filepath.Join(staging, "notebook.md"), notebookBytes); err != nil {
 		return err
 	}
 	manifest.Files = append(manifest.Files, notebookFileManifest{
@@ -626,7 +719,7 @@ func notebookPromote(directory string, run notebookRun, options *notebookOptions
 	if err != nil {
 		return err
 	}
-	if err := notebookWriteNew(filepath.Join(directory, "notebook.ipynb"), ipynbBytes); err != nil {
+	if err := notebookWriteNew(filepath.Join(staging, "notebook.ipynb"), ipynbBytes); err != nil {
 		return err
 	}
 	manifest.Files = append(manifest.Files, notebookFileManifest{
@@ -647,7 +740,7 @@ func notebookPromote(directory string, run notebookRun, options *notebookOptions
 			if filepath.IsAbs(relative) || strings.HasPrefix(relative, "..") {
 				return fmt.Errorf("promote: loaded file name %q is not relative", source.Name)
 			}
-			destination := filepath.Join(directory, relative)
+			destination := filepath.Join(staging, relative)
 			if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
 				return fmt.Errorf("promote: create data directory: %w", err)
 			}
@@ -662,7 +755,7 @@ func notebookPromote(directory string, run notebookRun, options *notebookOptions
 
 	tables := notebookBoundTables(run)
 	if len(tables) > 0 {
-		xlsxPath := filepath.Join(directory, "data.xlsx")
+		xlsxPath := filepath.Join(staging, "data.xlsx")
 		if err := notebook.WriteXLSX(xlsxPath, run.title, tables); err != nil {
 			return err
 		}
@@ -678,9 +771,20 @@ func notebookPromote(directory string, run notebookRun, options *notebookOptions
 		return fmt.Errorf("promote manifest: %w", err)
 	}
 	manifestBytes = append(manifestBytes, '\n')
-	if err := notebookWriteNew(filepath.Join(directory, "manifest.json"), manifestBytes); err != nil {
+	if err := notebookWriteNew(filepath.Join(staging, "manifest.json"), manifestBytes); err != nil {
 		return err
 	}
+	// Publish the complete directory. The destination was checked empty above;
+	// remove it first because Windows cannot rename onto an existing directory.
+	if _, err := os.Stat(directory); err == nil {
+		if err := os.Remove(directory); err != nil {
+			return fmt.Errorf("promote: replace empty destination: %w", err)
+		}
+	}
+	if err := os.Rename(staging, directory); err != nil {
+		return fmt.Errorf("promote: publish directory: %w", err)
+	}
+	deferredCleanup = false
 	return nil
 }
 
@@ -691,9 +795,10 @@ func notebookSourceFromRun(run notebookRun) string {
 	var out strings.Builder
 	out.WriteString("# " + run.title + "\n\n")
 	for _, cell := range run.codeCells {
-		out.WriteString("```tei\n")
+		fence := notebookFence(cell.Text)
+		out.WriteString(fence + "tei\n")
 		out.WriteString(strings.TrimRight(cell.Text, "\n"))
-		out.WriteString("\n```\n\n")
+		out.WriteString("\n" + fence + "\n\n")
 	}
 	return out.String()
 }
@@ -785,7 +890,7 @@ func writeNotebookTranscript(out io.Writer, run notebookRun, options *notebookOp
 		SchemaVersion: notebookSchemaVersion,
 		Command:       "notebook",
 		Title:         run.title,
-		OK:            run.err == nil && notebookAssertionsPassed(run.assertions),
+		OK:            run.err == nil && !run.replFailed && notebookAssertionsPassed(run.assertions),
 		Cells:         make([]notebookCellTranscript, 0, len(run.cells)),
 	}
 	if run.err != nil {
@@ -901,4 +1006,27 @@ func notebookHelpText() string {
 		"-json writes the execution transcript; -html/-ipynb/-xlsx/-record/-promote write\n" +
 		"artifacts and never overwrite an existing one (-record appends on purpose).\n" +
 		"Exit: 0 success and assertions passed, 1 an assertion failed, 2 invalid input.\n"
+}
+
+// notebookFence returns a fence longer than any backtick run in the cell. A
+// recorded cell that itself contains a line of three backticks would close a
+// three-backtick fence early and split the cell; one extra backtick keeps the
+// whole cell inside it.
+func notebookFence(text string) string {
+	longest := 0
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		run := 0
+		for run < len(trimmed) && trimmed[run] == '`' {
+			run++
+		}
+		if run > longest {
+			longest = run
+		}
+	}
+	length := 3
+	if longest >= length {
+		length = longest + 1
+	}
+	return strings.Repeat("`", length)
 }

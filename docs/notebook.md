@@ -91,7 +91,9 @@ expression             # 値を表示する（表は Markdown の表）
 | `summarize(t, key..., agg as name...)` | グループ化と集約。グループ順は初出順 |
 | `sum(t,col)` / `avg` / `minOf` / `maxOf` | 列の集約。値が無ければ `null` |
 | `count(t)` / `distinctCount(t,col)` | 行数 / 非 null の異なる値の数 |
-| `chart(t, kind=, x=, y=, series=, title=, width=, height=)` | `bar`・`line`・`pie` の SVG 図 |
+| `median(t,col)` / `variance(t,col)` / `stddev(t,col)` | 中央値 / 標本分散（n-1） / 標準偏差。値が無ければ null |
+| `percentile(t,col,p)` / `correlation(t,xcol,ycol)` | 0〜100 の百分位（線形補間） / Pearson 相関（欠測は対ごとに除外） |
+| `chart(t, kind=, x=, y=, series=, title=, width=, height=)` | `bar`・`line`・`pie`・`scatter` の SVG 図 |
 | `abs` `round(x[,桁])` `floor` `ceil` `sqrt` `pow` `least` `greatest` | 数式 |
 | `len` `concat` `upper` `lower` `trim` | 文字列 |
 | `type(v)` / `isNull(v)` | 型名 / null 判定 |

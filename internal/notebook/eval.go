@@ -270,6 +270,10 @@ func evalCall(call *callNode, context *evalContext) (Value, error) {
 		return evalChart(call, context)
 	case "sum", "avg", "minOf", "maxOf":
 		return evalColumnAggregate(call, context)
+	case "median", "variance", "stddev":
+		return evalDistribution(call, context)
+	case "percentile", "correlation":
+		return evalStatistics(call, context)
 	case "count":
 		return evalCount(call, context)
 	case "distinctCount":
@@ -1003,6 +1007,189 @@ func evalColumnAggregate(call *callNode, context *evalContext) (Value, error) {
 	aggregate := &callNode{name: aggregateName, pos: call.pos, args: []callArg{{value: &identNode{name: column, pos: call.pos}}}}
 	value, _, err := evalAggregate(aggregate, table, rows, context)
 	return value, err
+}
+
+// numericColumn reads one column as numbers for the distribution and
+// correlation functions. A null is skipped; any other non-number is an error,
+// because silently dropping a text value would change the statistic's input.
+func numericColumn(table *Table, name, function string, pos int) ([]float64, error) {
+	index, err := requireName(table, name, function, pos)
+	if err != nil {
+		return nil, err
+	}
+	numbers := make([]float64, 0, len(table.Rows))
+	for row := range table.Rows {
+		value := table.Rows[row][index]
+		if value.Kind == KindNull {
+			continue
+		}
+		number, ok := value.NumberValue()
+		if !ok {
+			return nil, evalErr(pos, "%s needs numbers, row %d column %q is %s", function, row+1, name, value.TypeName())
+		}
+		numbers = append(numbers, number)
+	}
+	return numbers, nil
+}
+
+// evalDistribution implements median, variance and stddev. Variance is the
+// sample variance (n-1), which is what a reader of experimental data expects;
+// a single value has no spread and answers null rather than 0.
+func evalDistribution(call *callNode, context *evalContext) (Value, error) {
+	if len(call.args) != 2 {
+		return Null(), evalErr(call.pos, "%s needs a table and a numeric column", call.name)
+	}
+	table, err := requireTable(call, 0, context)
+	if err != nil {
+		return Null(), err
+	}
+	column, err := nameArg(call, 1, context)
+	if err != nil {
+		return Null(), err
+	}
+	numbers, err := numericColumn(table, column, call.name, call.args[1].value.position())
+	if err != nil {
+		return Null(), err
+	}
+	if len(numbers) == 0 {
+		return Null(), nil
+	}
+	switch call.name {
+	case "median":
+		sort.Float64s(numbers)
+		middle := len(numbers) / 2
+		if len(numbers)%2 == 1 {
+			return Number(numbers[middle]), nil
+		}
+		return Number((numbers[middle-1] + numbers[middle]) / 2), nil
+	case "variance", "stddev":
+		if len(numbers) < 2 {
+			return Null(), nil
+		}
+		mean := 0.0
+		for _, number := range numbers {
+			mean += number
+		}
+		mean /= float64(len(numbers))
+		total := 0.0
+		for _, number := range numbers {
+			delta := number - mean
+			total += delta * delta
+		}
+		variance := total / float64(len(numbers)-1)
+		if call.name == "stddev" {
+			return Number(math.Sqrt(variance)), nil
+		}
+		return Number(variance), nil
+	}
+	return Null(), evalErr(call.pos, "internal: unknown distribution %q", call.name)
+}
+
+// evalStatistics implements percentile and Pearson correlation. Percentile
+// interpolates linearly between the two neighbouring sorted values, and p is a
+// percentage (0-100), so percentile(t, amount, 90) is the ninetieth percentile.
+func evalStatistics(call *callNode, context *evalContext) (Value, error) {
+	table, err := requireTable(call, 0, context)
+	if err != nil {
+		return Null(), err
+	}
+	switch call.name {
+	case "percentile":
+		if len(call.args) != 3 {
+			return Null(), evalErr(call.pos, "percentile needs a table, a numeric column and a percentage")
+		}
+		column, err := nameArg(call, 1, context)
+		if err != nil {
+			return Null(), err
+		}
+		numbers, err := numericColumn(table, column, "percentile", call.args[1].value.position())
+		if err != nil {
+			return Null(), err
+		}
+		percentValue, err := evalArg(call, 2, context)
+		if err != nil {
+			return Null(), err
+		}
+		percent, ok := percentValue.NumberValue()
+		if !ok || math.IsNaN(percent) || percent < 0 || percent > 100 {
+			return Null(), evalErr(call.pos, "percentile needs a percentage from 0 to 100")
+		}
+		if len(numbers) == 0 {
+			return Null(), nil
+		}
+		sort.Float64s(numbers)
+		position := percent / 100 * float64(len(numbers)-1)
+		lower := int(math.Floor(position))
+		upper := int(math.Ceil(position))
+		if lower == upper {
+			return Number(numbers[lower]), nil
+		}
+		fraction := position - float64(lower)
+		return Number(numbers[lower]*(1-fraction) + numbers[upper]*fraction), nil
+	case "correlation":
+		if len(call.args) != 3 {
+			return Null(), evalErr(call.pos, "correlation needs a table, an x column and a y column")
+		}
+		xName, err := nameArg(call, 1, context)
+		if err != nil {
+			return Null(), err
+		}
+		yName, err := nameArg(call, 2, context)
+		if err != nil {
+			return Null(), err
+		}
+		xIndex, err := requireName(table, xName, "correlation", call.args[1].value.position())
+		if err != nil {
+			return Null(), err
+		}
+		yIndex, err := requireName(table, yName, "correlation", call.args[2].value.position())
+		if err != nil {
+			return Null(), err
+		}
+		var xs, ys []float64
+		for row := range table.Rows {
+			xValue := table.Rows[row][xIndex]
+			yValue := table.Rows[row][yIndex]
+			// Pairwise deletion: a row missing either value does not contribute
+			// a pair, but a non-null non-number is still an error.
+			if xValue.Kind == KindNull || yValue.Kind == KindNull {
+				continue
+			}
+			x, ok := xValue.NumberValue()
+			if !ok {
+				return Null(), evalErr(call.pos, "correlation needs numbers, row %d column %q is %s", row+1, xName, xValue.TypeName())
+			}
+			y, ok := yValue.NumberValue()
+			if !ok {
+				return Null(), evalErr(call.pos, "correlation needs numbers, row %d column %q is %s", row+1, yName, yValue.TypeName())
+			}
+			xs = append(xs, x)
+			ys = append(ys, y)
+		}
+		if len(xs) < 2 {
+			return Null(), nil
+		}
+		meanX, meanY := 0.0, 0.0
+		for i := range xs {
+			meanX += xs[i]
+			meanY += ys[i]
+		}
+		meanX /= float64(len(xs))
+		meanY /= float64(len(ys))
+		var covariance, varianceX, varianceY float64
+		for i := range xs {
+			dx := xs[i] - meanX
+			dy := ys[i] - meanY
+			covariance += dx * dy
+			varianceX += dx * dx
+			varianceY += dy * dy
+		}
+		if varianceX == 0 || varianceY == 0 {
+			return Null(), nil
+		}
+		return Number(covariance / math.Sqrt(varianceX*varianceY)), nil
+	}
+	return Null(), evalErr(call.pos, "internal: unknown statistic %q", call.name)
 }
 
 func evalCount(call *callNode, context *evalContext) (Value, error) {

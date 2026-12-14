@@ -27,6 +27,11 @@ SQL の三値論理を持たない代わりに、行述語が null を返した�
 集約は 0 ではなく null（「値が無い」と「0 だった」を混ぜない）。グループ順は
 初出順で、数値 1 と文字列 "1" は別のキーとして扱う。
 
+科学計算向けに、中央値・標本分散（n-1）・標準偏差・百分位（0〜100、線形補間）・
+Pearson 相関を持つ。分散は値が 1 つなら null（広がりが定義されない）、相関は
+欠測を対ごとに除き、どちらかの列が定数なら null を返す。どれも非数値の非 null を
+黙って捨てずエラーにする。
+
 ### 2.2 読み取り専用の境界
 
 - SQLite は DSN `file:<path>?mode=ro` で開く。
@@ -93,7 +98,9 @@ replay 可能な history を確認した。notebook 専用の二つ目のシェ�
 2026-12-14、worktree `tei-wt-notebook`（base `4e516405c3`）で実行した。
 
 - `go test ./internal/notebook -count=1` — PASS。値・ローダ・式・セッション・
-  SQLite 読み取り専用・Markdown 解析・HTML エスケープ・図・XLSX/CSV の試験を含む。
+  SQLite 読み取り専用・Markdown 解析・HTML エスケープ・図（bar/line/pie/scatter）・
+  XLSX/CSV・nbformat 読み書き・統計（median/分散/stddev/percentile/correlation）の
+  試験を含む。
 - `go test ./cmd/tei -run 'TestNotebook' -count=1` — PASS。文書実行、JSON、
   検証不一致の exit 1、式エラーの exit 2、HTML/XLSX の no-clobber、promote の
   マニフェストと digest、record の追記、SQL 書き込み拒否、`-eval` の連続、
@@ -143,6 +150,23 @@ replay 可能な history を確認した。notebook 専用の二つ目のシェ�
 残る未検証は「両ドライバがキーワード検査を通り抜けた書き込みを実際に拒否すること」の
 うち PostgreSQL 側である。SQLite は `mode=ro` の実ファイル試験があり、PostgreSQL は
 読み取り専用トランザクションを張るが実機での拒否は未実行。§5 に残す。
+
+## 5.2 増分（Jupyter・REPL）の独立レビューと修正
+
+2026-12-14、`-ipynb` と `-repl` の増分（commit `110ba4ee74`）を独立レビューへ出した。
+Codex CLI は利用上限に達したため（`You’ve hit your usage limit ... try again at 11:00 PM`）、
+既定 route の子エージェントへ読み取り専用レビューを委任した（GPT OSS route は
+引き続き利用不可）。指摘は親が再現して修正した。
+
+| 指摘 | 修正 |
+| --- | --- |
+| 書き出した nbformat 4.5 のセルに必須の `id` が無い | 全セルへ決定的な `tei-N` id を付与。直接 JSON を検査する試験を追加 |
+| `-repl` の失敗が `-json` の `ok: true` と矛盾する | `ok` を `run.replFailed` も含めて計算。失敗 REPL の JSON 試験を追加 |
+| 成果物を順に書くため、後段の失敗が先に書いたファイルを残して再試行を妨げる | 全成果物を書く前に前提を検査し、`-promote` を先、`-record` を最後へ。`r.html` の残留を検査する試験を追加 |
+| `-promote` が途中失敗で半端なディレクトリを残し、再昇格できない | 兄弟の staging ディレクトリへ書き、全ファイル成功後に rename。生成名と衝突する `load`（例 `manifest.json`）は事前拒否。失敗後にディレクトリが残らない試験を追加 |
+| 1 MiB 超の REPL 行で、読み途中のセルを実行してしまう | scanner error 時は pending セルを破棄して実行しない。巨大行の試験を追加 |
+| 記録・昇格の notebook がセル内の 3 連バックティックで早期に閉じる | セル内の最長バックティック連より 1 長い fence を使う。記録文書を再実行する試験を追加 |
+| テストが実装を自分の期待値にしている箇所 | nbformat の `id`、REPL の `ok`、痕跡なし、巨大行、fence 再実行を独立に検査する試験を追加 |
 
 ## 6. 委任の記録（能力評価）
 
