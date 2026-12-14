@@ -208,6 +208,23 @@ immutable/roleは拒否、Relationはnative `data`宣言のみ。
 - 判断に必要な問い: refuteの宣言が「読み取った行の集合」を指すのか「operatorの入力」を指すのか。
   どちらが正本かはOwner/設計の決定が前提。決定後に独立Expectedを写す。
 
+**選択肢Aを選んだ場合の見積り（実測ベース、2026-12-15）**
+
+対象は`fixtures/*.dsl`をloweringして集計した結果、**offending operatorは`sales.within`1つのみ**で、
+それを持つfixtureは`sales.partial.dsl`と`product.rules.dsl`の**2件**。実装差分:
+
+- lowering: operator宣言の検査に「`refutes/confirms on some rows`は全行読み入力を要求」を追加
+  （新診断コード1つ＋診断コード網羅ガードへのcase追加）。
+- 影響test（実測6箇所）: `TestPartialReadPolicies`（部分読みのpolicy実証。fixture移行が要る）、
+  `TestMarkdownDefinitionRegionIsRead`、`TestSameSourceIsReadByTheProductRuleAuthoringSurface`、
+  `TestRowsCarryExplicitCoverage`、`TestProjectabilityBoundariesAreReported`、診断case
+  `E_PRODUCT_RULE_ROW_FLAG`（Aを選ぶと本診断は到達不能になるため削除か再定義）。
+- `cmd/tei`全fixture横断の拒否表: `sales.partial`／`product.rules`は「製品validateで拒否」から
+  「参照loweringで拒否」へ移動（2エントリ）。
+- 意味の喪失: per-record operatorでrefute確定する部分読みpolicyの実証が消えるため、
+  row-scoped operatorへ移すか、policy実証を別fixtureで代替する必要がある。
+- 見積り規模: 実装1日未満（小さめ）だが、**意味の喪失をどう補うかが判断の本体**。
+
 ## D6. `tei.*` namespace のoperator宣言を source 内で許すか（意味判断待ち）
 
 製品Parserは宣言idがsourceのnamespaceに属することを要求する（"must belong to the declared

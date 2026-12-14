@@ -72,6 +72,17 @@ TEIの標準データ型・データ構造・演算・意味Role・写像を発�
   未mergeのため本セッションでは**入手不可（UNVERIFIED）**。merge後に意味の正本関係を確認してから再利用する。
 - `origin/main`にmerge済みのDSL関連は`reference/dsl-language-plugin`（製品Parserを呼ぶ最小片）のみで、
   本SurfaceはそのParserを再実装せず宣言一致をテストで固定している（既存「との関係」節）。
+
+## NOW道1〜5との接続点（実測 2026-12-15）
+
+- `plan/NOW.md`の5ステップは「実PostgreSQLで受注一件を読み、規則の答えを出し、規則を1つ追加し、
+  `tei validate`を通し、生成Webで同じ答えを見る」。`tei validate`は**ステップ4**で明示され、
+  射影Workspace（native `.tei`＋`tei.authoring/v1` Markdown）が受理されることが前提。
+- **ステップ1**が最初に実DBを要する（読み取り専用の射影だけでは行を供給できない）。
+  本worktreeの受入材料は、射影Workspaceが`tei validate`を通ることまでを実測済みで、
+  実DB読取はOwner合意と環境（DSN）が前提（NOT RUN）。
+- `plan/NOW.md`の「Batch意味のDSL統合（W4の残り）も実装済み」は**ETL batchの宣言的DSL**を指し、
+  本Surface（括弧省略Clojure系・`tei dsl`）とは別物。混同しない。
 ## 毎ラウンドの進め方
 
 1. `git fetch origin main` → rebase → `go build ./cmd/tei`。
