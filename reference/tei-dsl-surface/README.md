@@ -106,7 +106,7 @@ witnessは読まれた位置に依存せず未読/欠落行に隠されない。
 `TestSomeOutsideWitnessAndWrongRange`）。同じ意味は`fixtures/existentials.demo.dsl`＋`rows.existentials.json`／`rows.existentials.partial.json`＋`expected.existentials*.json`としても独立Expectedで固定する（`TestExistentialsFromFixtures`・`TestExistentialsPartialFromFixtures`。completeとpartialでwitness確定・部分読みundecidedを対比）。
 
 **製品registry語彙の分類**: 製品`BuiltinImplementations`の全47名は、本Referenceが
-運ぶ13名（`referenceOperators`／`rowReferenceOperators`）か、明示的に運ばない34名
+運ぶ14名（`referenceOperators`／`rowReferenceOperators`。truth predicate `tei.truth.is-false`を含む）か、明示的に運ばない33名
 （day/presence/truth族と残りの片面形）に分類される。新規builtinが未分類だと
 `TestProductBuiltinVocabularyIsClassified`がFAILし、運ぶか範囲外として分類するかを
 強制する（最小Referenceの境界を黙って漂移させない）。
