@@ -33,6 +33,9 @@ const (
 	ValueTruth  ValueKind = "truth"
 	ValueDate   ValueKind = "date"
 	ValueAbsent ValueKind = "absent"
+	// ValueUnread is a cell the reader did not return. It is not an absent
+	// value: nobody read the cell, so a rule cannot settle on it.
+	ValueUnread ValueKind = "unread"
 )
 
 // TypedValue is one cell read from a row set.
@@ -44,6 +47,8 @@ type TypedValue struct {
 }
 
 func (v TypedValue) IsAbsent() bool { return v.Kind == ValueAbsent }
+
+func (v TypedValue) IsUnread() bool { return v.Kind == ValueUnread }
 
 // Row maps canonical attribute ids to typed values. Reading a local symbol
 // here would be a second, guessed identity; the loader refuses it.
@@ -78,9 +83,9 @@ type Decision struct {
 //
 //	{"<data id>": {"coverage": "partial", "rows": [...]}}
 //
-// where value is a JSON number, string, boolean or null. Arrays and objects
-// are refused: a cell is one value, and a cell holding a structure would need a
-// declared shape rather than an inferred one.
+// where value is a JSON number, string, boolean, null or the object
+// {"unread": true}. Arrays and other objects are refused: a cell is one value,
+// except that an unread column is stated as a reader fact rather than a value.
 func LoadRowsFile(path string) (Rows, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -197,7 +202,17 @@ func decodeCell(raw json.RawMessage) (TypedValue, *Diagnostic) {
 			return TypedValue{}, &bad
 		}
 		return TypedValue{Kind: ValueText, Text: s}, nil
-	case strings.HasPrefix(trimmed, "[") || strings.HasPrefix(trimmed, "{"):
+	case strings.HasPrefix(trimmed, "{"):
+		// { "unread": true } is the only object a cell accepts. It states that
+		// the reader did not return this column, which is not the same as a
+		// value the record does not hold (null).
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &obj); err != nil || len(obj) != 1 || strings.TrimSpace(string(obj["unread"])) != "true" {
+			bad := Diagnostic{Code: "E_ROWS_CELL", Message: "a cell holds one value; only {\"unread\": true} marks an unread cell"}
+			return TypedValue{}, &bad
+		}
+		return TypedValue{Kind: ValueUnread}, nil
+	case strings.HasPrefix(trimmed, "["):
 		bad := Diagnostic{Code: "E_ROWS_CELL", Message: "a cell holds one value; arrays and objects are refused"}
 		return TypedValue{}, &bad
 	default:
@@ -380,16 +395,22 @@ func (w *Workspace) Decide(ruleID string, rows Rows) (Decision, error) {
 
 	switch d.Rule.Kind {
 	case semantic.ValidationPositive:
-		return decideEach(set.Rows, coverage, refutes, confirms, string(d.Rule.ID), func(row Row, i int) (bool, bool, *Diagnostic) {
+		return decideEach(set.Rows, coverage, refutes, confirms, string(d.Rule.ID), func(row Row, i int) (bool, bool, bool, *Diagnostic) {
 			v, ok := row[d.Attribute]
-			if !ok || v.IsAbsent() {
-				return false, true, nil
+			if !ok {
+				return false, true, false, nil
+			}
+			if v.IsUnread() {
+				return false, false, true, nil
+			}
+			if v.IsAbsent() {
+				return false, true, false, nil
 			}
 			if v.Kind != ValueNumber {
 				bad := Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("rule %s reads a number at row %d, got %s", d.Rule.ID, i+1, v.Kind)}
-				return false, false, &bad
+				return false, false, false, &bad
 			}
-			return v.Number > 0, false, nil
+			return v.Number > 0, false, false, nil
 		})
 	case semantic.ValidationRelationUnique:
 		return decideUnique(set.Rows, coverage, d)
@@ -406,17 +427,27 @@ func (w *Workspace) Decide(ruleID string, rows Rows) (Decision, error) {
 	}
 }
 
-type rowCheck func(row Row, index int) (holds bool, absent bool, diag *Diagnostic)
+type rowCheck func(row Row, index int) (holds bool, absent bool, unread bool, diag *Diagnostic)
 
 // decideEach applies a universal check with the declared coverage policy.
 // A refutation settles a partial read only when the operator declares
 // `refutes on some rows`; a witness settles it only with `confirms on some rows`.
 func decideEach(rows []Row, coverage string, refutes, confirms bool, ruleID string, check rowCheck) (Decision, error) {
 	out := Decision{Rule: ruleID, Coverage: coverage}
+	unreadAt := 0
 	for i, row := range rows {
-		holds, absent, dg := check(row, i)
+		holds, absent, unread, dg := check(row, i)
 		if dg != nil {
 			return Decision{}, &Diagnostics{Items: []Diagnostic{*dg}}
+		}
+		if unread {
+			// A row that was not read cannot be compared, but it also cannot
+			// hide a counterexample another row states: keep scanning and
+			// report the counterexample if one is found.
+			if unreadAt == 0 {
+				unreadAt = i + 1
+			}
+			continue
 		}
 		if absent {
 			out.State = StateUndecided
@@ -435,6 +466,12 @@ func decideEach(rows []Row, coverage string, refutes, confirms bool, ruleID stri
 			out.Coverage = CoveragePartial
 			return out, nil
 		}
+	}
+	if unreadAt > 0 {
+		out.State = StateUndecided
+		out.Reason = fmt.Sprintf("value-not-read-at-row-%d", unreadAt)
+		out.Coverage = CoveragePartial
+		return out, nil
 	}
 	if coverage == CoverageComplete || confirms {
 		out.State = StateSatisfied
@@ -488,29 +525,44 @@ func decideUnique(rows []Row, coverage string, d *RuleDecl) (Decision, error) {
 }
 
 func decideNotAfter(rows []Row, coverage string, refutes, confirms bool, d *RuleDecl) (Decision, error) {
-	return decideEach(rows, coverage, refutes, confirms, string(d.Rule.ID), func(row Row, i int) (bool, bool, *Diagnostic) {
+	return decideEach(rows, coverage, refutes, confirms, string(d.Rule.ID), func(row Row, i int) (bool, bool, bool, *Diagnostic) {
 		start, ok := row[d.Attribute]
-		if !ok || start.IsAbsent() {
-			return false, true, nil
+		if !ok {
+			return false, true, false, nil
+		}
+		if start.IsUnread() {
+			return false, false, true, nil
+		}
+		if start.IsAbsent() {
+			return false, true, false, nil
 		}
 		end, ok := row[d.Compared]
-		if !ok || end.IsAbsent() {
+		if !ok {
+			if d.IfPresent {
+				return true, false, false, nil
+			}
+			return false, true, false, nil
+		}
+		if end.IsUnread() {
+			return false, false, true, nil
+		}
+		if end.IsAbsent() {
 			if d.IfPresent {
 				// `if present` states that a record without the second date
 				// satisfies the rule. It is never assumed.
-				return true, false, nil
+				return true, false, false, nil
 			}
-			return false, true, nil
+			return false, true, false, nil
 		}
 		if _, err := parseCalendarDay(start.Text); err != nil {
 			bad := Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("row %d: subject date: %v", i+1, err)}
-			return false, false, &bad
+			return false, false, false, &bad
 		}
 		if _, err := parseCalendarDay(end.Text); err != nil {
 			bad := Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("row %d: compared date: %v", i+1, err)}
-			return false, false, &bad
+			return false, false, false, &bad
 		}
-		return start.Text <= end.Text, false, nil
+		return start.Text <= end.Text, false, false, nil
 	})
 }
 
@@ -522,7 +574,7 @@ func decideOperator(rows []Row, coverage string, refutes, confirms bool, d *Rule
 	if len(d.Inputs) == 0 {
 		return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_INPUT_UNBOUND", Message: fmt.Sprintf("rule %s binds no input", d.Rule.ID)}}}
 	}
-	return decideEach(rows, coverage, refutes, confirms, string(d.Rule.ID), func(row Row, i int) (bool, bool, *Diagnostic) {
+	return decideEach(rows, coverage, refutes, confirms, string(d.Rule.ID), func(row Row, i int) (bool, bool, bool, *Diagnostic) {
 		args := make([]TypedValue, 0, len(d.Inputs))
 		for _, in := range d.Inputs {
 			decl := operatorInputByName(op, in.Name)
@@ -531,9 +583,12 @@ func decideOperator(rows []Row, coverage string, refutes, confirms bool, d *Rule
 				v = *in.Constant
 			} else {
 				read, ok := row[in.Ref]
+				if ok && read.IsUnread() {
+					return false, false, true, nil
+				}
 				if !ok || read.IsAbsent() {
 					if in.IfPresent {
-						return true, false, nil
+						return true, false, false, nil
 					}
 					mapping := in.AbsentAs
 					if mapping == "" {
@@ -541,23 +596,23 @@ func decideOperator(rows []Row, coverage string, refutes, confirms bool, d *Rule
 					}
 					mapped, ok := mapAbsent(mapping)
 					if !ok {
-						return false, true, nil
+						return false, true, false, nil
 					}
 					read = mapped
 				}
 				v = read
 			}
 			if dg := checkValueKind(decl.Type, v, in.Name); dg != nil {
-				return false, false, dg
+				return false, false, false, dg
 			}
 			args = append(args, v)
 		}
 		got, err := impl(args)
 		if err != nil {
 			bad := Diagnostic{Code: "E_OPERATION", Message: err.Error()}
-			return false, false, &bad
+			return false, false, false, &bad
 		}
-		return got, false, nil
+		return got, false, false, nil
 	})
 }
 

@@ -115,6 +115,7 @@ var shellHelpCommands = []string{
 	":rows [file]",
 	":rows-csv <data> <file> [coverage]",
 	":rows-absent <data>",
+	":rows-add <file>",
 	":load <file>",
 	":decide <rule> [rows-file]",
 	":decide-many <rule>...",
@@ -146,20 +147,62 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 		return s.rows(fields)
 	case ":rows-csv":
 		return s.rowsCSV(fields)
+	case ":rows-add":
+		if len(fields) != 2 {
+			return ShellError, fmt.Errorf(":rows-add takes one rows file")
+		}
+		loaded, err := LoadRowsFile(fields[1])
+		if err != nil {
+			return ShellError, err
+		}
+		for id := range loaded {
+			if _, exists := s.Rows[id]; exists {
+				return ShellError, fmt.Errorf("rows for %s are already loaded", id)
+			}
+		}
+		if s.Rows == nil {
+			s.Rows = Rows{}
+		}
+		for id, set := range loaded {
+			s.Rows[id] = set
+		}
+		fmt.Fprintf(s.Out, "added %d row set(s)\n", len(loaded))
+		return ShellOK, nil
 	case ":rows-absent":
 		return s.rowsAbsent(fields)
 	case ":load":
-		if len(fields) != 2 {
-			return ShellError, fmt.Errorf(":load takes one source file")
+		if len(fields) < 2 {
+			return ShellError, fmt.Errorf(":load takes one or more source files")
 		}
-		return s.load(fields[1])
+		for _, path := range fields[1:] {
+			if code, err := s.load(path); err != nil || code != ShellOK {
+				return code, err
+			}
+		}
+		return ShellOK, nil
 	case ":show":
 		if len(fields) != 2 {
 			return ShellError, fmt.Errorf(":show takes one of rules, roles, operators, implementations, data, types, mappings, namespace, examples")
 		}
 		if fields[1] == "examples" {
+			tables, rows, expectations := 0, 0, 0
 			for _, table := range s.Workspace.Examples {
-				fmt.Fprintf(s.Out, "example data=%s rows=%d expectations=%d line=%d\n", table.Data, len(table.Rows)+len(table.TypedRows), len(table.Expectations), table.Line)
+				line := fmt.Sprintf("example data=%s rows=%d expectations=%d",
+					table.Data, len(table.Rows)+len(table.TypedRows), len(table.Expectations))
+				if rules := s.exampleRules(table); len(rules) > 0 {
+					line += " rules=" + strings.Join(rules, ",")
+				}
+				if len(table.TypedRows) > 0 {
+					line += fmt.Sprintf(" typed=%d", len(table.TypedRows))
+				}
+				line += fmt.Sprintf(" line=%d", table.Line)
+				fmt.Fprintln(s.Out, line)
+				tables++
+				rows += len(table.Rows) + len(table.TypedRows)
+				expectations += len(table.Expectations)
+			}
+			if tables > 0 {
+				fmt.Fprintf(s.Out, "example-total tables=%d rows=%d expectations=%d\n", tables, rows, expectations)
 			}
 			return ShellOK, nil
 		}
@@ -340,15 +383,18 @@ func (s *Shell) rows(fields []string) (ShellExit, error) {
 		sort.Strings(ids)
 		for _, id := range ids {
 			set := s.Rows[id]
-			absent := 0
+			absent, unread := 0, 0
 			for _, row := range set.Rows {
 				for _, value := range row {
-					if value.IsAbsent() {
+					switch {
+					case value.IsAbsent():
 						absent++
+					case value.IsUnread():
+						unread++
 					}
 				}
 			}
-			fmt.Fprintf(s.Out, "rows %s count=%d coverage=%s absent=%d form=%s\n", id, len(set.Rows), set.Coverage, absent, set.Form)
+			fmt.Fprintf(s.Out, "rows %s count=%d coverage=%s absent=%d unread=%d form=%s\n", id, len(set.Rows), set.Coverage, absent, unread, set.Form)
 		}
 		return ShellOK, nil
 	case 2:
@@ -410,14 +456,18 @@ func (s *Shell) rowsAbsent(fields []string) (ShellExit, error) {
 		return ShellError, fmt.Errorf("no rows are loaded for %s", fields[1])
 	}
 	for i, row := range set.Rows {
-		var absent []string
+		var absent, unread []string
 		for attr, value := range row {
-			if value.IsAbsent() {
+			switch {
+			case value.IsAbsent():
 				absent = append(absent, attr)
+			case value.IsUnread():
+				unread = append(unread, attr)
 			}
 		}
 		sort.Strings(absent)
-		fmt.Fprintf(s.Out, "row %d absent=%s\n", i+1, strings.Join(absent, ","))
+		sort.Strings(unread)
+		fmt.Fprintf(s.Out, "row %d absent=%s unread=%s\n", i+1, strings.Join(absent, ","), strings.Join(unread, ","))
 	}
 	return ShellOK, nil
 }
@@ -442,12 +492,35 @@ func (s *Shell) rowsCSV(fields []string) (ShellExit, error) {
 	return ShellOK, nil
 }
 
+func (s *Shell) exampleRules(table ExampleTable) []string {
+	var rules []string
+	seen := map[string]bool{}
+	for _, exp := range table.Expectations {
+		if exp.Rule == "" || seen[exp.Rule] {
+			continue
+		}
+		if _, ok := s.Workspace.RuleByID(exp.Rule); !ok {
+			continue
+		}
+		seen[exp.Rule] = true
+		rules = append(rules, exp.Rule)
+	}
+	return rules
+}
+
 func (s *Shell) show(what string) (ShellExit, error) {
 	switch what {
 	case "rules":
 		for _, r := range s.Workspace.Rules {
-			fmt.Fprintf(s.Out, "rule %s %s subject=%s attribute=%s relation=%s operator=%s\n",
-				r.Rule.ID, r.Rule.Kind, r.Subject, r.Attribute, r.RelationID, r.OperatorID)
+			fmt.Fprintf(s.Out, "rule %s %s subject=%s attribute=%s relation=%s operator=%s compared=%s if-present=%t scope=%s group-by=%s source=%d:%d\n",
+				r.Rule.ID, r.Rule.Kind, r.Subject, r.Attribute, r.RelationID, r.OperatorID, r.Compared, r.IfPresent, r.ScopeRelation, r.GroupBy, r.Source.Line, r.Source.Col)
+			for _, in := range r.Inputs {
+				value := in.Ref
+				if in.Constant != nil {
+					value = "constant:" + projectValue(in)
+				}
+				fmt.Fprintf(s.Out, "rule-input %s name=%s value=%s absent-as=%s if-present=%t\n", r.Rule.ID, in.Name, value, in.AbsentAs, in.IfPresent)
+			}
 		}
 		counts := map[string]int{}
 		for _, r := range s.Workspace.Rules {
@@ -529,16 +602,76 @@ func (s *Shell) show(what string) (ShellExit, error) {
 			for _, attr := range data.Attributes {
 				attrs = append(attrs, string(attr.ID)+":"+string(attr.TypeRef))
 			}
-			fmt.Fprintf(s.Out, "data %s symbol=%s attributes=%s\n", data.ID, data.Symbol, strings.Join(attrs, ","))
+			line := fmt.Sprintf("data %s symbol=%s attributes=%s", data.ID, data.Symbol, strings.Join(attrs, ","))
+			if data.Description != "" {
+				line += " description=" + fmt.Sprintf("%q", data.Description)
+			}
+			if data.Display != "" {
+				line += " display=" + fmt.Sprintf("%q", data.Display)
+			}
+			if data.Script != "" {
+				line += " script=" + fmt.Sprintf("%q", data.Script)
+			}
+			fmt.Fprintln(s.Out, line)
 			for _, attr := range data.Attributes {
-				fmt.Fprintf(s.Out, "attribute %s type=%s chain=%s\n", attr.ID, attr.TypeRef, s.typeRefChain(string(attr.TypeRef)))
+				line := fmt.Sprintf("attribute %s type=%s chain=%s", attr.ID, attr.TypeRef, s.typeRefChain(string(attr.TypeRef)))
+				if attr.Description != "" {
+					line += " description=" + fmt.Sprintf("%q", attr.Description)
+				}
+				if attr.Display != "" {
+					line += " display=" + fmt.Sprintf("%q", attr.Display)
+				}
+				if attr.Value != nil {
+					line += " value=" + fmt.Sprintf("%q", *attr.Value)
+				}
+				if attr.MaxLength != nil {
+					line += fmt.Sprintf(" max-length=%d", *attr.MaxLength)
+				}
+				if attr.Immutable {
+					line += " immutable=true"
+				}
+				if attr.Role != "" {
+					line += " role=" + attr.Role
+				}
+				fmt.Fprintln(s.Out, line)
+			}
+			for _, rel := range data.Relations {
+				keys := make([]string, 0, len(rel.Keys))
+				for _, k := range rel.Keys {
+					keys = append(keys, string(k.SourceAttribute)+"->"+string(k.TargetAttribute))
+				}
+				fmt.Fprintf(s.Out, "relation %s target=%s cardinality=%s keys=%s\n",
+					rel.ID, rel.Target, rel.Cardinality, strings.Join(keys, ","))
+			}
+			for _, key := range data.CandidateKeys {
+				attrs := make([]string, 0, len(key.Attributes))
+				for _, attr := range key.Attributes {
+					attrs = append(attrs, string(attr))
+				}
+				fmt.Fprintf(s.Out, "key %s attributes=%s\n", key.ID, strings.Join(attrs, ","))
+			}
+			for _, fd := range data.FunctionalDependencies {
+				det := make([]string, 0, len(fd.Determinants))
+				for _, attr := range fd.Determinants {
+					det = append(det, string(attr))
+				}
+				dep := make([]string, 0, len(fd.Dependents))
+				for _, attr := range fd.Dependents {
+					dep = append(dep, string(attr))
+				}
+				fmt.Fprintf(s.Out, "functional-dependency %s determinants=%s dependents=%s\n",
+					fd.ID, strings.Join(det, ","), strings.Join(dep, ","))
 			}
 		}
 		return ShellOK, nil
 	case "types":
 		for _, typ := range s.Workspace.Namespace.Types {
-			fmt.Fprintf(s.Out, "type %s symbol=%s kind=%s underlying=%s chain=%s\n",
+			line := fmt.Sprintf("type %s symbol=%s kind=%s underlying=%s chain=%s",
 				typ.ID, typ.Symbol, typ.Kind, typ.Underlying, s.typeChain(typ))
+			if len(typ.Values) > 0 {
+				line += " values=" + strings.Join(typ.Values, ",")
+			}
+			fmt.Fprintln(s.Out, line)
 		}
 		return ShellOK, nil
 	case "mappings":
@@ -688,28 +821,40 @@ func (s *Shell) why(ruleID string) (ShellExit, error) {
 
 func (s *Shell) digest(target string) (string, error) {
 	var v any
+	var err error
 	switch target {
 	case "namespace":
 		v = s.Workspace.Namespace
 	case "roles":
 		v = s.Workspace.Roles
 	case "examples":
-		v = s.Workspace.Examples
+		v, err = s.exampleDigestView()
+		if err != nil {
+			return "", err
+		}
 	case "rows":
 		v = s.Rows
 	case "all":
+		examples, err := s.exampleDigestView()
+		if err != nil {
+			return "", err
+		}
 		v = struct {
 			Namespace any `json:"namespace"`
 			Roles     any `json:"roles"`
 			Examples  any `json:"examples"`
-		}{s.Workspace.Namespace, s.Workspace.Roles, s.Workspace.Examples}
+		}{s.Workspace.Namespace, s.Workspace.Roles, examples}
 	case "session":
+		examples, err := s.exampleDigestView()
+		if err != nil {
+			return "", err
+		}
 		v = struct {
 			Namespace any `json:"namespace"`
 			Roles     any `json:"roles"`
 			Examples  any `json:"examples"`
 			Rows      any `json:"rows"`
-		}{s.Workspace.Namespace, s.Workspace.Roles, s.Workspace.Examples, s.Rows}
+		}{s.Workspace.Namespace, s.Workspace.Roles, examples, s.Rows}
 	default:
 		return "", fmt.Errorf("unknown digest target %q", target)
 	}
@@ -719,6 +864,35 @@ func (s *Shell) digest(target string) (string, error) {
 	}
 	sum := sha256.Sum256([]byte(b))
 	return hex.EncodeToString(sum[:]), nil
+}
+
+// exampleDigestView normalizes file-read cells and product-loader TypedRows to
+// the same typed row shape, so the digest answers the example meaning rather
+// than which representation happened to load it.
+func (s *Shell) exampleDigestView() (any, error) {
+	type expectation struct {
+		Rule   string `json:"rule"`
+		Row    int    `json:"row"`
+		Expect string `json:"expect"`
+	}
+	type table struct {
+		Data         string        `json:"data"`
+		Rows         []Row         `json:"rows"`
+		Expectations []expectation `json:"expectations"`
+	}
+	out := make([]table, 0, len(s.Workspace.Examples))
+	for _, example := range s.Workspace.Examples {
+		rows, diags := s.Workspace.exampleRows(example)
+		if len(diags) > 0 {
+			return nil, &Diagnostics{Items: diags}
+		}
+		expectations := make([]expectation, 0, len(example.Expectations))
+		for _, e := range example.Expectations {
+			expectations = append(expectations, expectation{e.Rule, e.Row, e.Expect})
+		}
+		out = append(out, table{example.Data, rows, expectations})
+	}
+	return out, nil
 }
 
 // CanonicalJSON renders the lowered namespace deterministically. It is the

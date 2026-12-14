@@ -3,7 +3,7 @@
 - **位置づけ**: Referenceの限定実行記録。意味受理・製品CLI・実Provider・Workspace Load・
   self-buildの合格ではない。PASS / NOT RUN / UNVERIFIEDを本文で区別する。
 - **対象**: `reference/tei-dsl-surface/`（新規、`feat/p0-4-dsl-surface`）。
-- **base**: `origin/main` `312a5eb0d2`（2026-12-13にrebase）。
+- **base**: `origin/main` `6557b4af03`（2026-12-14にrebase）。
   本記録の実行時点でこのworktreeの変更は新規Reference・cmd/teiの`tei dsl`・本記録のみ。
 - **親／参照**: #4359、#2619、#2620、#4361、Musubi試作のMUS-03。
 - **実行環境**: Windows / `go version go1.27.0 windows/amd64`。
@@ -52,7 +52,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は223件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は335件、`--- FAIL` は0件（2026-12-13〜14のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -88,7 +88,7 @@ DslCommand）も成功。試験名（`-v`で確認）:
 - 演算宣言: 1つ以上のinput、複数inputは全員named、同名inputの重複拒否、
   `refutes`と`confirms`の同時宣言拒否。input種別number/date/text/truth/any/presenceの受理と
   未知語の`E_OPERATOR_INPUT_TYPE`（`TestOperatorInputKindsAreAccepted`等）。
-- 行スコープ: every/anyの量化、部分読みの反例・witness確定、未読列のUndecided、
+- 行スコープ: every/anyの量化、存在量化子some-above/some-below/some-outside（#7154の製品意味と照合、witness行順非依存・空関係反例・境界厳密・不正range拒否）、部分読みの反例・witness確定（行順非依存の7ケース）、未読列のUndecided、
   空関係のfold identity、定数束縛（全行へ同じ値）、`per <relation>`の必須化、
   subject宣言/後続割当ての`absent as`の区別。
 - 集約: `sum_at_most`の`absent as zero`（写像なしはundecided）と`count_at_most`の
@@ -97,15 +97,15 @@ DslCommand）も成功。試験名（`-v`で確認）:
   独立Expectedと空関係identity（`TestMoreAggregatesEmptyRelationIdentities`）。
 - グループ化: `for each <attribute>`／`group-by` の同値なlowering、グループ単位の
   反例確定・部分読み・キー未読。
-- Shell: `:help`のコマンド一覧を`shellHelpCommands`から生成しdriftを検査、`:show mappings`の
-  宣言順、`data`／`types`（標準データ構造・属性型連鎖の独立Expected・宣言順の表示）、`:show roles`の
-  role別`role-count`、`:show rules`（宣言順の一覧と`rule-kind`集計）、`:show operators`（入力ごとの位置・
-  of each row・absent as・行読み理由）、`:show implementations`（operator ID順）、`:show namespace`の
+- Shell: `:help`のコマンド一覧を`shellHelpCommands`から生成しdriftを検査。1つのSourceでtype values・属性修飾・positive・複数入力operator・行スコープuniversal・存在量化子・集約の7要求族を表し手書きExpectedで判定する概念デモ（`TestFewConceptsCoverBroadRequirements`）と、1つのSourceでtype values・マクロ生成Data・Relation・Operator選択・Ruleを表し同じtyped rowsで判定する一概念デモと、1つのWorkspaceで`:show`群・`:why`・`:rows`・`:check-rows`・`:decide`・`:digest`が動く共通基盤tour（`TestShellTourUsesTheCommonFoundation`）、`:show mappings`の
+  宣言順、`data`／`types`（標準データ構造・属性型連鎖・属性修飾（description/display/value/max-length/immutable/role）・type values・Relation target/cardinality/keys・Candidate key attributes・Functional dependency determinants/dependents・Data description/display/script・宣言順の表示）、`:show roles`の
+  role別`role-count`（独立Expected・example role数は表数）、`:show rules`（宣言順・compared/if-present・入力割当・scope/group-by・Source位置付き一覧と`rule-kind`集計の独立Expected）、`:show operators`（入力ごとの位置・
+  of each row・absent as・行読み理由）、`:show implementations`（operator ID順・選択済み/未選択の全表）、`:show namespace`の
   canonical JSON、`:rows`（セッションへの行集合読み込みと`count`/
-  `coverage`/`absent`/`form`表示）、`:rows-absent`（行ごとの欠落属性ID）、`:show examples`の
+  `coverage`/`absent`/`form`表示）、`:rows-absent`（行ごとの欠落/未読属性ID・独立Expected）、`:rows-add`（既存Rowsへの追加）、`:show examples`の
   読み込み順とSource行、`:why`（規則subject/operator/選択実装/scope/入力束縛/行読み理由）、
   `:decide-many`（複数ruleと最も重い終了コード）、`:digest`の対象（namespace／roles／examples／
-  rows／all／session）の明示、`:load`（file-lowered Workspaceへの追加Source）、セッション
+  rows／all／session）の明示、`:load`（file-lowered Workspaceへの追加Source・複数file対応）、セッション
   （`Run`）とscript（`RunScript`）の差（拒否時の継続／停止）。`:show roles`はsubject→role順で安定。`:show operators`と`:why`の`rows-reason`は同じ分類である。
 - 製品Loader: `workspace.Load`の`semantic.Namespace`とOperators/Validationsが3 fixture
   （cases/probe/example付き）で一致し、subject束縛はcandidateに含めず評価器側だけに保持する。
@@ -136,12 +136,12 @@ DslCommand）も成功。試験名（`-v`で確認）:
 - 参照検査: `ValidateReferences`が同namespaceのrelation targetと属性の型参照を検査し、
   `:check-references`が診断する。`std.*`は標準型として許可。別namespace参照とrules-onlyの
   部分Sourceは推測しない（製品Loaderの担当）。loweringは部分Sourceを許すため自動では走らせない。
-- 行集合検査: `ValidateRows`がdata/属性IDの存在と値型（number/text/truth/date/any）を検査し、
-  `:check-rows [data]`が診断する（省略時は全Set、指定時はそのDataのみ）。CSVは`LoadRowsCSVFile`がヘッダのcanonical属性IDと宣言型でセルを読み、
+- 行集合検査: `ValidateRows`がdata/属性IDの存在・coverage・値型（number/text/truth/date/any）を検査し、
+  `:check-rows [data]`が診断する（省略時は全Set、指定時はそのDataのみ・全Set検査の独立Expected付き）。CSVは`LoadRowsCSVFile`がヘッダのcanonical属性IDと宣言型でセルを読み、
   `:rows-csv`で読み込む（空セルは欠落、`three`は`E_ROW_TYPE`、未知ヘッダは`E_ROW_ATTRIBUTE`）。
   `coverage`はcomplete/partialを受理し、省略時はcompleteとして記録する（partialは判定の
   Coverage合成へ渡る）。ヘッダはcanonical属性IDそのもの（前後空白・大文字の正規化は
-  `E_ROW_CSV`）。number列の`true`とtruth列の`1`は`E_ROW_TYPE`。未知のValueKind（合成値）も
+  `E_ROW_CSV`）。number列の`true`とtruth列の`1`は`E_ROW_TYPE`、`\\N`は未読。未知のValueKind（合成値）も
   `E_ROW_TYPE`。
 - Shell: script transcript（判定JSON 4件、roles、quit）、宣言行の拒否、未知コマンド、
   `:show namespace` とcanonical JSONの一致、digestの再現性、既定rowsの利用、
@@ -453,11 +453,11 @@ cd reference/tei-dsl-surface
 # => not-satisfied counterexample-at-row-3 complete / exit 1
 # ':check-examples' | ./.scratch/tei.exe dsl -workspace testdata/model-test-cases/example-agreement -namespace cases
 # => ok 4 checks / exit 0
-# ./.scratch/tei.exe dsl -file reference/tei-dsl-surface/fixtures/sales.order.dsl -project-native
+# ./.scratch/tei.exe dsl -file .../sales.demo.dsl -rows .../rows.json -decide sales.order_line.quantity_positive -json`n# => {"rule":"sales.order_line.quantity_positive","state":"not-satisfied",...} / exit 1`n# ./.scratch/tei.exe dsl -file reference/tei-dsl-surface/fixtures/sales.order.dsl -project-native
 # => namespace sales ... / exit 0
 # ':why sales.order_line.quantities_at_most' | ./.scratch/tei.exe dsl -file .../scopes.demo.dsl
 # => operator=tei.number.every_at_most implementation=tei.number.every-at-most scope=sales.order.lines / exit 0
-# ./.scratch/tei.exe dsl -file reference/tei-dsl-surface/fixtures/examples/order-examples.tei.md -project-examples
+# standalone: ./.scratch/dslshell.exe -file reference/tei-dsl-surface/fixtures/sales.demo.dsl -rows reference/tei-dsl-surface/fixtures/rows.json -decide sales.order_line.quantity_positive -json`n# => {"rule":...,"state":"not-satisfied",...} / exit 1`n# standalone: ./.scratch/dslshell.exe -file reference/tei-dsl-surface/fixtures/examples/order-examples.tei.md -project-examples`n# => <!-- tei: example of sales.order_line --> ... / exit 0`n# product:   ./.scratch/tei.exe dsl -file reference/tei-dsl-surface/fixtures/examples/order-examples.tei.md -project-examples
 # => <!-- tei: example of sales.order_line --> ... / exit 0
 # ':check-examples' | ./.scratch/tei.exe dsl -file reference/tei-dsl-surface/fixtures/examples/order-examples.tei.md
 # => ok 3 checks / exit 0（file sourceでも例示表をAttach）
@@ -473,10 +473,16 @@ read-only観測路であり、受理・Grant・Provider選択へは接続しな�
 ```bash
 gofmt -l reference/tei-dsl-surface cmd/tei   # 出力なし
 go vet ./reference/tei-dsl-surface/... ./cmd/tei
-go test ./reference/... -count=1             # exit 0（既存referenceパッケージを含む）
+go test ./reference/... -count=1 -timeout 20m   # exit 0（既存referenceパッケージを含む）
 go test ./cmd/tei -run 'TestDslCommand|TestAcceptedCommandsMatchDispatch|TestSharedFlagNamesFollowTheDispatchTable|TestCommandCatalogReadOnlyDiscovery' -count=1  # ok
 go build ./cmd/tei                           # 成功（Build済みBinaryでtei dslを実測）
 ```
+
+**上流build failureの修復（#8748）**: `#8693`のcoverage型移行で消えた`HeaderDetailCoverage.Coverage`を、`origin/main` `50922954a`の#8748が復元した（complete/partial/unestablishedの分類を含む）。本branchはrebase時に同等のローカルfixをskipし、重複を残さない。`go build ./cmd/tei`成功、`go test ./cmd/tei -run 'TestDsl|TestAcceptedCommandsMatchDispatch|TestSharedFlagNamesFollowTheDispatchTable|TestCommandCatalogReadOnlyDiscovery'` PASS、`go test ./internal/driver ./internal/targetgen` PASS。`cmd/tei`の`TestDslDecideJSONStaysBareUntilD1`はD1案のenvelopeが未実装であることを固定する。\n`cmd/tei`全件は既存suiteの負荷依存timeoutで**NOT COMPLETED**（`-short`は1200秒でtimeout、環境依存FAILは既知）。
+`go test ./reference/...` の既定timeout（パッケージ10分）では、負荷時に既存
+`tei/reference/tei-md-graph-reader`が**10分timeoutでFAIL**した。同package単独では35秒でPASSし、
+`-timeout 20m`の全体実行もexit 0だった。これは本Surfaceの変更に起因しない既存packageの
+負荷依存挙動として記録する。
 
 `cmd/tei`の**全件**は既定10分timeoutで終わらず（NOT COMPLETED）、`-short`でも791秒後に
 環境依存の失敗（例: 外部ツールの`FileNotFoundError`、grant宣言の警告）を含んでFAILした。
@@ -484,6 +490,75 @@ go build ./cmd/tei                           # 成功（Build済みBinaryでtei 
 `go test ./cmd/tei -short` が515秒後に同じ症状（`FileNotFoundError`・grant警告）でFAILした。
 したがって全件FAILは今回の`tei dsl`追加に起因しない（**既存の環境依存**）。今回追加した
 `TestDslCommand*`と契約試験はPASS。`tei/reference/tei-dsl-surface`は約2.0s。
+
+### 2.17 射影Workspaceの製品validate通過（項目4進展）
+
+```bash
+./.scratch/tei.exe validate -workspace reference/tei-dsl-surface/fixtures/workspace-one-concept
+# => ok / exit 0
+```
+
+製品`tei validate`経路が射影one-concept Workspaceで2つの実バグを検出し、修正した:
+1. relation keyの裸local symbol（`key line_id -> id`）が未修飾で保存され、製品が
+   UNKNOWN_SEMANTIC_RELATION_KEY_SOURCE/TARGET_ATTRIBUTEで拒否。`lowerRelation`へ
+   `keyEndpoint`修飾を追加（sourceは所属Data、targetはtarget Dataで修飾）。
+2. key両端の型不一致（std.integer→demo.code）を製品がSEMANTIC_RELATION_KEY_TYPE_MISMATCHで
+   拒否。fixtureの`Line.line_id`を`demo.code`に揃えた。
+回帰は`TestOneConceptRelationKeysAreCanonical`・`TestOneConceptKeyEndpointsShareType`が固定。製品suite側でも`cmd/tei`の`TestProjectedOneConceptWorkspaceValidates`が`validateWorkspace`でexit 0を固定し、製品の受理変更を製品自身のsuiteで検知する。
+
+### 2.18 cmd/tei完走手順と負荷依存timeoutの切り分け（項目5）
+
+`cmd/tei`は1956個のtest関数を持ち、実DB・プロセス起動・browserを伴う。全件の完走は
+環境と負荷に依存するため、**確実に完走する必須PASSコア**と**全件実行の手順**を分けて記録する。
+
+**必須PASSコア（本Surfaceの契約・確実に完走）**:
+```bash
+go test ./cmd/tei -run 'TestDsl|TestAcceptedCommandsMatchDispatch|TestSharedFlagNamesFollowTheDispatchTable|TestCommandCatalogReadOnlyDiscovery' -count=1
+# => ok tei/cmd/tei 0.682s（実行）。初回compile込みで約32s。
+```
+このコアはDB・プロセス起動を伴わず、本SurfaceのCLI契約（read-only観測路・exit code・
+catalogue境界・flag契約）を固定する。毎ラウンドの検証はこのコアを必須PASSとする。
+
+**全件実行の手順（環境依存・NOT COMPLETEDを成功としない）**:
+```bash
+go test ./cmd/tei -count=1 -timeout 25m
+```
+- 既定のper-package timeout（10m）は負荷依存で、`tei-md-graph-reader`等が10mでFAILした
+  観測がある（単独では35sでPASS。本Surface変更に起因しない）。全件は`-timeout 25m`以上を要する。
+- `-short`でも1200sでtimeoutし、環境依存の失敗（外部ツール`FileNotFoundError`・grant宣言警告）
+  を含む。これらはclean base（`origin/main`）でも再現する既存の環境依存失敗であり、
+  本Surfaceの変更に起因しない（Round 92/106で切り分け済み）。
+- 実PostgreSQL試験はDSNゲートで、DSN無しではSKIPする（`docs/postgres-local-suites.md`）。
+  実DB完走は使い捨てDB・DSN・必須PASS名指しに従う。
+- **全件実測（2026-12-14、base `4db6fe144b`）**: `go test ./cmd/tei -count=1 -timeout 25m`は
+  **814.756sで実行完走**（timeoutではない）したが**FAIL**。失敗は環境依存:
+  `graph_real_workspace_screen_test.go:216`の実browser検査が`placement-browser.py`の
+  subprocessで`FileNotFoundError: [WinError 2]`（renderer/browserツールチェーン不在）、
+  および`-grant-declaration`不在の警告（`TestIssueGrant*`）。これらはclean baseでも再現する
+  既存の環境依存失敗で、本Surfaceの変更に起因しない。**実行は完走するがPASSは環境ゲート**
+  （browserツールチェーン・grant宣言・実DB DSN）であり、本環境では全件PASSを主張しない。
+  確実に緑なのは上記の必須PASSコアである。
+
+### 2.19 一概念デモのEnd-to-End再検証（2026-12-14、base `918470bcfa`で再確認）
+
+少数の基本概念（type values・マクロ生成Data・Relation・Operator選択・Rule）を1つのSourceで
+表し、同じtyped rowsで判定する一概念デモを、製品CLIとstandaloneの両経路で再実測した:
+
+```bash
+tei validate -workspace fixtures/workspace-one-concept            # => ok / exit 0
+tei dsl -file fixtures/one-concept.dsl -rows fixtures/one-concept.rows.json -decide demo.pair.qty_positive -json
+# => {"rule":"demo.pair.qty_positive","state":"satisfied","reason":"all-rows-hold","coverage":"complete"} / exit 0
+tei dsl -workspace fixtures/workspace-one-concept -namespace demo -rows ... -script fixtures/one-concept.script
+# => satisfied＋sha256:... target=all / exit 0
+tei-dsl-shell -file fixtures/one-concept.dsl -rows fixtures/one-concept.rows.json -decide demo.pair.qty_positive
+# => satisfied all-rows-hold complete / exit 0
+tei-dsl-shell -file fixtures/one-concept.dsl -script <:rows-csv demo.pair fixtures/one-concept.rows.csv + :decide>
+# => satisfied / exit 0（CSV経路）
+```
+
+JSON行・CSV行の両方で同じ`satisfied`。製品validate・製品CLI観測路・standaloneが同じ意味を返す。
+注: `-rows`フラグはJSON専用（CSVはShellの`:rows-csv`で読む）。BOM付きscriptの先頭行は
+`only :commands are accepted`で拒否される（Shellの厳格なコマンド受理は正しい挙動）。
 
 ## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
 
@@ -495,11 +570,18 @@ go build ./cmd/tei                           # 成功（Build済みBinaryでtei 
   discovery catalogue・受理・Grant・Provider選択へは接続していない。
 - **NOT RUN**: Musubi試作（Node）の全移植。本Referenceは文法・マクロ・型付き操作・Shellの
   最小片であり、`docs/SPEC.md`の全機能、全fixture、301件超の試験の移植ではない。
-- **UNVERIFIED**: 複数行に跨る括弧グループ、Markdown fence内Surface、Readerの
-  エスケープ全仕様、operator実装の製品側選択との一致。
-- **NOT RUN**: 行スコープ集約（`of each row`はOperator候補と表示のmetadataとして保持し、
-  評価は行ごとの全行判定。スカラScope・集約値・group byは未実装）、
-  `required-if` / `not overlapping` / `or open` のpredicate、文字列定数の引用符綴り。
+- **UNVERIFIED**: Readerのエスケープ全仕様（網羅的なエスケープ試験は無い）。
+  なお複数行に跨る括弧グループ（`TestMultiLineBracketGroupLowersLikeIndentation`）、
+  Markdown fence内Surface（`TestMarkdownDefinitionRegionIsRead`）、operator実装名と
+  製品builtin/選択語彙の一致（`TestReferenceImplementationNamesMatchProductBuiltins`・
+  `TestProductBuiltinVocabularyIsClassified`・`TestProductSelectionVocabularyMatchesTheReference`）
+  は照合済み（上記§2）。製品側runtimeの実装選択実行はNOT RUN。
+- **NOT RUN**: `required-if` / `not overlapping` のpredicate、スカラScope（意味決定待ち）。
+  `absent as`の読み替えは参照が運ぶ型族に一致する: `zero`（number）・`empty`（text）は
+  `mapAbsent`が実装。`open`（date）・`false`（truth）は参照が運ばないday/truth族に属し、
+  語彙分類（`TestProductBuiltinVocabularyIsClassified`のnot-carried）と同じ意図的範囲外。
+  行スコープ評価（Tri×Coverage合成）・数値集約（sum/count/mean/min/max）・`distinct_at_most`・
+  `for each`グループ化は実装・照合済み（§2・`scopes.go`/`aggregates`/`groups` fixture）。
 - **NOT RUN**: 製品Workspace Loaderとの同値の一般化。本記録は
   `testdata/model-test-cases` の3 fixtureで、Operators/Validationsの候補が一致することを
   示した。他Workspace・他Language・native `.tei` の全宣言との同値ではない。
