@@ -165,6 +165,7 @@ var repeatableFlags = map[string]map[string]bool{
 	"adoption-plan":                          {"observed": true},
 	"graph":                                  {"nodes": true},
 	"run-plan":                               {"input": true, "operation-input": true},
+	"external-call":                          {"input": true, "path-param": true, "query-param": true},
 }
 
 // validateRepeatableArguments refuses a flag that was supplied more than once
