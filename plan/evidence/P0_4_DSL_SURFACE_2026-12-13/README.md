@@ -672,7 +672,26 @@ NOWの到達点（ステップ1・5）が本worktreeで閉じられるかを測�
   射影WorkspaceはSemantic（Data/型/規則）までを持ち、**Application宣言を持たない**ため。
 - 結論: ステップ1（実DB読取）・ステップ5（生成Web）は、**Application/Query/DBの宣言と環境**が前提であり、
   本worktreeの射影だけでは実行できない（**NOT RUN**）。本Surfaceが閉じられるのはステップ4
-  （`tei validate`が通る）までである。## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
+  （`tei validate`が通る）までである。
+### 2.25 NOWステップ2相当（行ごとの三値判定）の実演範囲（2026-12-15 実測）
+
+製品のNOWステップ2は「製品経路で行ごとの答えを出す」ことを指すが、本worktreeで実演できるのは
+**参照CLI `tei dsl` の観測路**である（射影Workspaceと`.dsl` Sourceの両方）。実測:
+
+```powershell
+tei dsl -workspace reference/tei-dsl-surface/fixtures/workspace-one-concept `
+        -namespace demo -rows .../one-concept.rows.json -decide demo.pair.qty_positive -json
+# {"rule":"demo.pair.qty_positive","state":"satisfied","reason":"all-rows-hold","coverage":"complete"} exit 0
+
+tei dsl -file reference/tei-dsl-surface/fixtures/concepts.demo.dsl `
+        -rows .../rows.concepts.json -decide demo.item.qty_at_most -json
+# {"rule":"demo.item.qty_at_most","state":"not-satisfied","reason":"counterexample-in-rows","coverage":"complete"} exit 1
+```
+
+- 1本目は**射影Workspace**（製品`workspace.Load`経由）から`all-rows-hold`、2本目は`.dsl`から
+  `counterexample-in-rows`（not-satisfiedのexit 1は判定の偽であり失敗ではない）。
+- **限界**: 製品のNOWステップ2が要求する「実DBの行・Application・画面」ではない。本Surfaceが示すのは
+  **三値判定の意味と規則の答え**までで、製品経路の受理・行読取はNOT RUN。## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
 
 - **NOT RUN**: Workspace ManifestのSource選択・Language Plugin選択・Source Indexへの登録・
   byte span逆写像・`adoption`/`modelcases`/Shared Acceptance。`internal/workspace.Load`は
