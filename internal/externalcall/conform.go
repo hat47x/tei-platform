@@ -25,9 +25,7 @@ const maxConformanceDepth = 2
 // jsonObject decodes one JSON object without losing number spelling.
 func jsonObject(body []byte) (map[string]json.RawMessage, error) {
 	var object map[string]json.RawMessage
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	decoder.UseNumber()
-	if err := decoder.Decode(&object); err != nil {
+	if err := json.Unmarshal(body, &object); err != nil {
 		return nil, err
 	}
 	if object == nil {
@@ -39,6 +37,9 @@ func jsonObject(body []byte) (map[string]json.RawMessage, error) {
 // canonicalJSON re-encodes a JSON value with sorted keys and preserved number
 // spelling, so a digest identifies the value rather than the caller's whitespace.
 func canonicalJSON(body []byte) []byte {
+	if !json.Valid(body) {
+		return body
+	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
 	var value any
@@ -59,6 +60,10 @@ func digestBytes(body []byte) string {
 
 // conformanceForObject checks a decoded object against one shaped schema.
 func conformanceForObject(contract operationsContract, schemaName string, fields operations.ExternalSchemaFields, object map[string]json.RawMessage, rejectUnknown bool) Conformance {
+	return conformanceForObjectAtDepth(contract, schemaName, fields, object, rejectUnknown, 0)
+}
+
+func conformanceForObjectAtDepth(contract operationsContract, schemaName string, fields operations.ExternalSchemaFields, object map[string]json.RawMessage, rejectUnknown bool, depth int) Conformance {
 	var findings []Finding
 	if hasComposition(fields) {
 		findings = append(findings, Finding{
@@ -80,7 +85,7 @@ func conformanceForObject(contract operationsContract, schemaName string, fields
 		if !present {
 			continue
 		}
-		findings = append(findings, checkRawValue(contract, field, raw, 0)...)
+		findings = append(findings, checkRawValue(contract, field, raw, depth)...)
 	}
 	if rejectUnknown {
 		declared := map[string]bool{}
@@ -261,13 +266,17 @@ func checkScalarText(field operations.ExternalSchemaField, text string) []Findin
 }
 
 func jsonNumber(raw json.RawMessage) (json.Number, bool) {
-	var number json.Number
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	if err := decoder.Decode(&number); err != nil {
+	if !json.Valid(raw) {
 		return "", false
 	}
-	return number, true
+	var value any
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&value); err != nil {
+		return "", false
+	}
+	number, ok := value.(json.Number)
+	return number, ok
 }
 
 func isIntegerLiteral(text string) bool {
@@ -282,6 +291,10 @@ func isIntegerLiteral(text string) bool {
 }
 
 func arrayCheck(contract operationsContract, field operations.ExternalSchemaField, raw json.RawMessage, depth int) []Finding {
+	var items []json.RawMessage
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return []Finding{typeMismatch(field, "array")}
+	}
 	if field.ItemsRef == "" {
 		return []Finding{{
 			Field:  field.Name,
@@ -295,10 +308,6 @@ func arrayCheck(contract operationsContract, field operations.ExternalSchemaFiel
 			Reason: "nesting-depth-not-checked",
 			Detail: "field " + field.Name + " nests past the depth this checker expands",
 		}}
-	}
-	var items []json.RawMessage
-	if err := json.Unmarshal(raw, &items); err != nil {
-		return []Finding{typeMismatch(field, "array")}
 	}
 	itemFields, ok := shapedSchema(contract, field.ItemsRef)
 	if !ok {
@@ -319,7 +328,7 @@ func arrayCheck(contract operationsContract, field operations.ExternalSchemaFiel
 			})
 			continue
 		}
-		for _, finding := range conformanceForObject(contract, field.ItemsRef, itemFields, object, false).Findings {
+		for _, finding := range conformanceForObjectAtDepth(contract, field.ItemsRef, itemFields, object, false, depth+1).Findings {
 			finding.Field = fmt.Sprintf("%s[%d].%s", field.Name, index, finding.Field)
 			findings = append(findings, finding)
 		}
@@ -328,6 +337,10 @@ func arrayCheck(contract operationsContract, field operations.ExternalSchemaFiel
 }
 
 func objectCheck(contract operationsContract, field operations.ExternalSchemaField, raw json.RawMessage, depth int) []Finding {
+	object, err := jsonObject(raw)
+	if err != nil {
+		return []Finding{typeMismatch(field, "object")}
+	}
 	if field.Ref == "" {
 		return []Finding{{
 			Field:  field.Name,
@@ -342,10 +355,6 @@ func objectCheck(contract operationsContract, field operations.ExternalSchemaFie
 			Detail: "field " + field.Name + " nests past the depth this checker expands",
 		}}
 	}
-	object, err := jsonObject(raw)
-	if err != nil {
-		return []Finding{typeMismatch(field, "object")}
-	}
 	fields, ok := shapedSchema(contract, field.Ref)
 	if !ok {
 		return []Finding{{
@@ -354,5 +363,5 @@ func objectCheck(contract operationsContract, field operations.ExternalSchemaFie
 			Detail: "field " + field.Name + " references schema " + field.Ref + ", which this reader did not shape",
 		}}
 	}
-	return conformanceForObject(contract, field.Ref, fields, object, false).Findings
+	return conformanceForObjectAtDepth(contract, field.Ref, fields, object, false, depth+1).Findings
 }

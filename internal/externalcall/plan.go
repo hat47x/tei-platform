@@ -213,7 +213,10 @@ func buildRequestBody(contract operationsContract, operation operations.External
 				Detail: "the request schema " + schemaName + " has no property list this reader shaped; no body was supplied",
 			}}}, nil
 		}
-		// A whole body can still be sent, but its conformance is not checked.
+		// A whole JSON value can still be sent, but its schema is not checked.
+		if !json.Valid(requestBody) {
+			return nil, false, Conformance{}, newError("REQUEST_BODY_INVALID", "the request body is not a complete JSON value")
+		}
 		return canonicalJSON(requestBody), true, Conformance{Status: NotChecked, Findings: []Finding{{
 			Reason: "request-schema-unshaped",
 			Detail: "the request schema " + schemaName + " has no property list this reader shaped; the body was sent unchecked",
@@ -351,16 +354,11 @@ func convertScalar(field operations.ExternalSchemaField, value string) (json.Raw
 }
 
 func isJSONNumber(value string) bool {
-	if value == "" {
+	if strings.TrimSpace(value) != value {
 		return false
 	}
-	var number json.Number
-	decoder := json.NewDecoder(strings.NewReader(value))
-	decoder.UseNumber()
-	if err := decoder.Decode(&number); err != nil {
-		return false
-	}
-	return decoder.InputOffset() == int64(len(value))
+	_, ok := jsonNumber(json.RawMessage(value))
+	return ok
 }
 
 func checkEnumOrConst(field operations.ExternalSchemaField, value string) error {
