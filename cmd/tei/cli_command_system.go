@@ -57,6 +57,7 @@ type cliCommandSystemCompletion = cliops.Completion
 
 // cliCommandNamespaces are the closed set a command placement may name.
 var cliCommandNamespaces = []cliNamespace{
+	{ID: "analysis", Summary: "interactive analysis: notebook cells, tables, figures and exports"},
 	{ID: "application", Summary: "application surface and release checks"},
 	{ID: "adoption", Summary: "adopting an existing system: plans and evidence"},
 	{ID: "build", Summary: "artifacts, targets and the self build"},
@@ -150,6 +151,7 @@ var cliCommandPlacements = map[string]cliCommandPlacement{
 	"migration-apply":                        {"database", "migration", "apply"},
 	"migration-fingerprint":                  {"database", "migration", "show"},
 	"model":                                  {"model", "", ""},
+	"notebook":                               {"analysis", "", "run"},
 	"normalize-postgres-plan":                {"database", "postgres", "plan"},
 	"observed-index":                         {"workspace", "observed-index", "show"},
 	"okf-bundle":                             {"knowledge", "bundle", "export"},

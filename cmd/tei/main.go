@@ -401,6 +401,19 @@ func main() {
 		}
 		return
 	}
+	if command == "notebook" {
+		// Interactive data processing: a Markdown document whose fenced `tei`
+		// cells run against one session. It parses its own flags before the
+		// shared FlagSet exists because each cell has its own grammar.
+		code, err := runNotebookCommand(os.Args[2:], os.Stdout, os.Stderr)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "commands" {
 		if len(os.Args) == 3 && (os.Args[2] == "-h" || os.Args[2] == "-help") {
 			io.WriteString(os.Stdout, "usage: tei commands [-all]\n\tdiscovery of the selected read-only commands; no other arguments\n"+cliAllCommandsHelpSuffix)
