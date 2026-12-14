@@ -139,6 +139,14 @@ catalogueへ載せる場合の最小案を次に置く。**この案はまだ実
 この案を採用するかはD1の判断であり、`tei commands`への掲載・JSON Schemaの正本化・
 既存`-json`の破壊的変更を本Surface側で先取りしない。
 
+
+**製品側の根拠（実測、2026-12-15）**: `tei commands`のcatalogueは
+`cmd/tei/cli_contract.go:159-162`で`SchemaVersion: "tei.cli.discovery/v0"`・
+`Scope: "selected-read-only-commands"`を返す。`docs/public-surface.md:30`は
+「`tei commands` は**すべてのコマンドの一覧ではありません**」と明記し、全体のコマンド名は`tei -h`としている。
+したがってD1は「観測コマンドを*選択的read-only公開*へ含めるか」の判断であり、含めない現状は
+文書のscope記述と矛盾しない（`TestDslIsAdvertisedButOutsideTheDiscoveryCatalogue`が固定）。
+含める場合は`-json`を持たない`tei dsl`の出力契約を`tei.cli.dsl/v0`として先に決める必要がある（D1の主論点）。
 ## D2. `.dsl` Sourceを製品Workspaceの正式入力にするか
 
 現状: **Reference内の候補生成**。製品`workspace.Load`は`.dsl`を読まない。
