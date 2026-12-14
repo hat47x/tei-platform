@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"tei/internal/core"
+	"tei/internal/plugin"
 	"tei/internal/standardcomponent"
 )
 
@@ -29,7 +30,8 @@ import (
 //
 // The declaration is a case- and plugin-neutral contract: it names what the
 // component needs and injects, never which column or table fills it.
-func (p *Parser) ParseStandardComponent() (standardcomponent.Component, error) {
+func ParseStandardComponent(source string) (standardcomponent.Component, error) {
+	p := NewParser(source)
 	out := standardcomponent.Component{}
 	if _, err := p.expectText("component"); err != nil {
 		return out, err
@@ -313,7 +315,8 @@ func (p *Parser) parseStandardFunction() (standardcomponent.Function, error) {
 //	    context database-alias "main"
 //	    context clock "clock.utc"
 //	}
-func (p *Parser) ParseStandardBinding() (standardcomponent.Binding, error) {
+func ParseStandardBinding(source string) (standardcomponent.Binding, error) {
+	p := NewParser(source)
 	out := standardcomponent.Binding{}
 	if _, err := p.expectText("bind"); err != nil {
 		return out, err
@@ -423,7 +426,7 @@ func (p *Parser) parseDeclaredVersion(clause string) (string, error) {
 	if raw == tok.Text {
 		return "", p.errAt(tok, clause+" must start with v")
 	}
-	if err := standardcomponent.ValidateVersion(raw); err != nil {
+	if _, err := plugin.ParseVersion(raw); err != nil {
 		return "", p.errAt(tok, fmt.Sprintf("%s: %v", clause, err))
 	}
 	return raw, nil

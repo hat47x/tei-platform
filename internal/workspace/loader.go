@@ -727,7 +727,7 @@ func loadStandardComponents(root string, r *Result) error {
 		if err != nil {
 			return err
 		}
-		component, err := syntax.NewParser(string(src)).ParseStandardComponent()
+		component, err := syntax.ParseStandardComponent(string(src))
 		if err != nil {
 			if err := r.collectSourceError(path, err); err != nil {
 				return err
@@ -760,7 +760,7 @@ func loadStandardBindings(root string, r *Result) error {
 		if err != nil {
 			return err
 		}
-		binding, err := syntax.NewParser(string(src)).ParseStandardBinding()
+		binding, err := syntax.ParseStandardBinding(string(src))
 		if err != nil {
 			if err := r.collectSourceError(path, err); err != nil {
 				return err
