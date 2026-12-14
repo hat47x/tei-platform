@@ -14,6 +14,8 @@ func TestNormalizeRelationDayRequiresAWholeDay(t *testing.T) {
 		"2026-04-01T00:01:00Z",
 		"2026-04-01T00:00:01Z",
 		"2026-04-01T00:00:00.000000001Z",
+		"0000-01-01",
+		"0000-01-01T00:00:00Z",
 	} {
 		if day, err := normalizeRelationDay(text); err == nil || day != "" {
 			t.Errorf("%q: expected no day and an error, got day=%q err=%v", text, day, err)
