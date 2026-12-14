@@ -408,7 +408,11 @@ resultCodeTargetPlacementRefused     (cli_target_place.go)
 - 試験: [`cli_plugin_dependency_closure_declared_test.go`](../../../cmd/tei/cli_plugin_dependency_closure_declared_test.go) が、**依存を1つ宣言する fixture** で `direct >= 1` と provider ノード到達を要求する（walk が実際に起きたことを確かめる）。パッケージモードの非回帰も同時に固定。
 - 実測: `reference/workspace` の `tei.migration.atlas` で `source=declared-plugin`・fingerprint `a39b77d70f4b…`・`complete:true`。パッケージモードは従来どおり `source=package-bytes`・`verified:true`。
 
-### 8.3 子エージェント（subagent_oss）の報告のうち、私が棄却したもの
+### 8.3 `-world` 経路の実測
+
+- [`-world` 経路での `-plugin` モード実測](oss-world-path-check.md) — `-world`（正規化 M0 IR JSON）でも両モードが動くこと、未宣言ID と「両方指定」が exit 2 で止まることを実測。**同じ宣言を `-workspace` と `-world` から読むと `declaredPlugin.fingerprint`・版・`closure.complete` がすべて一致した**（`4dd64a6e…`）。当初 `oss-world-path-check` 子へ委任したが報告もファイルも残さず終了したため、私が引き取った。
+
+### 8.4 子エージェント（subagent_oss）の報告のうち、私が棄却したもの
 
 **2件の報告を採用しなかった。** 子の主張をそのまま正本にしない。
 
