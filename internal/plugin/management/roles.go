@@ -65,7 +65,13 @@ func roleStatuses() []RoleStatus {
 	add("operator", RoleNotAdopted, []string{},
 		"Operator の契約は未採用（#988）。実装の選択は validationeval.ResolveImplementations が行い、この契約を通らない")
 	add("data-provider", RoleRepresented, []string{string(plugin.CapabilityDatabaseProvider), string(plugin.CapabilityContractQueryExecutor)}, "")
-	add("target-generator", RoleBuildInput, []string{}, "Build 入力の軸でありプラグイン行とは別（#943/#1121）")
+	// The target generator is further along than the two above: it is not a
+	// CapabilityKind, but the CLI target path already looks up its executable pin
+	// from this Lock (plugin.LookupLockedGeneratorExecutable over
+	// generationInputs[]). Naming both facts keeps "build-input-axis" from
+	// reading as either "a plugin row" or "not connected at all".
+	add("target-generator", RoleBuildInput, []string{},
+		"Build 入力の軸でありプラグイン行とは別（#943/#1121）。生成は targetgen.Resolve が行い、生成器の実行物ピンは Lock の generationInputs から照合される")
 	add("ui-studio-extension", RolePartial, []string{string(plugin.CapabilityEditorIntelligence)}, "UI Kit は別軸（#997）")
 	add("external-integration", RoleExternal, []string{}, "ExternalRequirement{scope,kind,name} として宣言できる")
 	add("test-diagnostic", RoleNotAdopted, []string{}, "プラグイン契約に種別が無い（#4225/#3267/#1180）")

@@ -231,36 +231,42 @@ contract-query-executor, migration-provider, editor-intelligence
 
 **P0-3 を完了と呼ぶには、この三つの `role-contract-not-adopted` と target-generator の軸を、#951 の契約判断として採用するか、採用しない理由を確定する必要がある。** CLI のコマンドを足すだけではこの表は変わらない。
 
-### 3.1 選択の機構は三つある（Language も Operator も「未対応」ではない）
+### 3.1 五対象の選択はどこで起きているか（四経路を実測）
 
-`role-contract-not-adopted` は「TEI がこれをできない」という意味ではない。**Language も Operator も出荷されており、それぞれ独自の選択機構を持つ。** 私は両方の import を確認した。
+`role-contract-not-adopted` は「TEI がこれをできない」という意味ではない。**Language も Operator も Target Generator も動いており、それぞれ別の経路で選ばれる。** 私は各パッケージの import と CLI の接続を確認した。
 
-| 対象 | 選択の機構 | `internal/plugin` を使うか | plugin CLI から見えるか |
+| 対象 | 選択・生成の機構 | `internal/plugin` を使うか | Lock に固定が在るか |
 | --- | --- | --- | --- |
-| Data Provider・配備・観測・根拠・移行・editor | `plugin.ResolveEnvironment` ／ `CapabilityKinds`（閉じた7値） | — | **見える** |
-| **Operator** | `validationeval.ResolveImplementations` ／ `BuiltinImplementations()` | **使わない**（import は `core`・`semantic`・`semantic/numberwithin` の3つ） | **見えない** |
-| **Language** | `workspace.resolveAuthoringLanguages`（`loader.go` が呼ぶ） | **使わない**（`tei/internal` の import が無い） | **見えない** |
+| Data Provider・配備・観測・根拠・移行・editor | `plugin.ResolveEnvironment` ／ `CapabilityKinds`（閉じた7値） | — | **在る**（`plugins[]`） |
+| **Target Generator** | `targetgen.Resolve` ／ `Resources.Select` | パッケージは**使わない** | **在る**（`generationInputs[]` の `generator-executable`） |
+| **Operator** | `validationeval.ResolveImplementations` ／ `BuiltinImplementations()` | **使わない**（import は `core`・`semantic`・`semantic/numberwithin` の3つ） | **無い** |
+| **Language** | `workspace.resolveAuthoringLanguages`（`loader.go` が呼ぶ） | **使わない**（`tei/internal` の import が無い） | **無い** |
+
+**Target Generator は他の二つより先に進んでいる。** `internal/targetgen` の非テストファイルは `internal/plugin` を import しないが、**CLI の target 経路は接続している**: [`cmd/tei/cli_target_shared_lock.go`](../../../cmd/tei/cli_target_shared_lock.go) が `plugin.LookupLockedGeneratorExecutable` を呼び、`lock.GenerationInputs` の `GenerationInputGeneratorExecutable` を照合する。したがって `build-input-axis` は「プラグイン行ではない」ことを言っているのであって、「接続が無い」ことではない。
+
+**Operator と Language は Lock に固定を持たない。** これが「五対象の共通基盤」が共通でないことの核心である。両者の実装は `plugin-inventory` の行にも `plugin-lock` の固定にも現れない。
 
 [`docs/adding-an-operator.md`](../../../docs/adding-an-operator.md) が Operator の一連の手順を示す: 署名を設計文書で宣言 → `BuiltinImplementations()` に登録 → 例を `*.tei.md` に置く → 実DBの試験を書く。実装を選ばない Workspace は `no selected implementation` で止まる。**動く機構であり、欠落ではない。**
 
-**これが「五対象の共通基盤」が共通でないことの具体的な形である。** Operator も Language も `plugin-inventory` の行にも `plugin-lock` の固定にも現れない。
-
 #### 報告の側を直した（契約は決めていない）
 
-行が `role-contract-not-adopted` だけを言うと、読み手は「未対応」と読んで探すのをやめてしまう。**私自身が最初そう読んだ。** そこで note に**選択が実際に起きる場所**を名指させた:
+行が状態語だけを言うと、読み手は「未対応」と読んで探すのをやめてしまう。**私自身が最初そう読んだ。** そこで note に**選択が実際に起きる場所**を名指させた:
 
 ```text
 operator: Operator の契約は未採用（#988）。実装の選択は
           validationeval.ResolveImplementations が行い、この契約を通らない
 language-plugin: Language Plugin の契約は未採用（#988/#1018）。言語の選択は
           workspace.resolveAuthoringLanguages が行い、この契約を通らない
+target-generator: Build 入力の軸でありプラグイン行とは別（#943/#1121）。生成は
+          targetgen.Resolve が行い、生成器の実行物ピンは Lock の
+          generationInputs から照合される
 ```
 
-**`status` は `role-contract-not-adopted` のまま、`capabilityKinds` は空のまま。** 機構を名指すことは契約を採用することではない。記録: [25](25-inventory-roles-name-mechanism.json)。
+**`status` も `capabilityKinds` も変えていない。** 機構を名指すことは契約を採用することではない。記録: [25](25-inventory-roles-name-mechanism.json)。
 
-`TestUnadoptedRolesNameWhereTheChoiceActuallyHappens`（新規）が、note に機構名があることと、status が未採用のままであることを同時に固定する。**負例対照**: note から機構名を外すと「未対応と結論させないために機構を名指せ」と FAIL することを実測し、戻して `ok`。
+`TestUnadoptedRolesNameWhereTheChoiceActuallyHappens`（新規）が、note に機構名があることと、status が元のままであることを同時に固定する。Target Generator については**機構名と既存のピン（`generationInputs`）の両方**を要求し、軸が「プラグイン行」にも「接続無し」にも読まれないようにした。**負例対照**: note から機構名を外すと FAIL することを実測し、戻して `ok`。
 
-**三つの機構を一本にするかどうかは #951 の契約判断であり、この変更はしていない。** `TestRoleTableDoesNotInventContractKinds` が第二の Capability enum を禁じている。
+**四つの経路を一本にするかどうかは #951 の契約判断であり、この変更はしていない。** `TestRoleTableDoesNotInventContractKinds` が第二の Capability enum を禁じている。
 
 ## 4. この実測を固定する試験
 

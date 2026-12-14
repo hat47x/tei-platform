@@ -113,6 +113,24 @@ func TestUnadoptedRolesNameWhereTheChoiceActuallyHappens(t *testing.T) {
 				target, want, role.Note)
 		}
 	}
+
+	// The target generator differs from those two: it is a build-input axis, and
+	// its executable pin IS already looked up from this Lock. The note must carry
+	// both halves, so the axis is not read as a plugin row and not read as
+	// disconnected either.
+	generator, ok := byTarget["target-generator"]
+	if !ok {
+		t.Fatal("the role table lost target-generator")
+	}
+	if generator.Status != RoleBuildInput {
+		t.Errorf("target-generator status=%q want %s", generator.Status, RoleBuildInput)
+	}
+	for _, want := range []string{"targetgen.Resolve", "generationInputs"} {
+		if !strings.Contains(generator.Note, want) {
+			t.Errorf("target-generator note must name %q (its mechanism and its existing pin): %s",
+				want, generator.Note)
+		}
+	}
 }
 
 func TestReportCarriesRoleTableAndAuthorityLimits(t *testing.T) {
