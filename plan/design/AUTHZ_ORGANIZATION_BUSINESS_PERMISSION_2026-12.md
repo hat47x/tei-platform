@@ -308,6 +308,11 @@ GOTOOLCHAIN=go1.26.12 go run ./tools/reference-org-access \
 
 ## 11. 次の最小差分
 
+0. **製品CLI入口**。このスライスのCLIは`tools/reference-org-access`であり、`tei`本体の
+   コマンドではない。`orgaccess`の宣言のうち製品コマンドから到達しないものは、
+   `tools/reference-declared-mechanism-wiring`の基準に「参照CLIと試験だけが呼ぶ」と
+   記録した。製品入口を足す場合は、既存の`cli_contract`・help・失敗コード・
+   `authorityLimits`の契約に従い、第二の認可Engineを作らない。
 1. **実PostgreSQLのDataset読み取り**。既存の`orgperson/postgres`・`personlink/postgres`
    と同じ形で、配備が固定した表からPerson/Membership/Position/Occupancy/
    RoleAssignment/Responsibilityを読む。空DSNを拒否し、SKIPを合格にしない独立Expectedを
