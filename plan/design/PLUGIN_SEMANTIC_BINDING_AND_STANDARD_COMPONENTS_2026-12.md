@@ -63,7 +63,7 @@ Contextは、部品の機能を注入する時点で部品が必要とする値�
 | Context名 | 解決元 | 規則 |
 | --- | --- | --- |
 | `application` | Application | BindingのApplicationと一致しなければ拒否。Bindingに値を書く必要はない |
-| `semantic-scope` | Applicationの`SemanticUses` | 空なら未解決。値はnamespaceの集合 |
+| `semantic-scope` | Applicationの`SemanticUses` | 空なら未解決。値はnamespaceの集合。Bindingへの明示は不要だが、明示する場合は同じ集合でなければ拒否する（カンマ区切り、順序は問わない） |
 | `database-alias` | Bindingの値＋Applicationのalias宣言 | 値が必須。Applicationが宣言していないaliasは拒否 |
 | その他（`principal`、`clock`、`tenant`、`business-period`等） | Bindingの値 | opaqueな参照として扱い、値を解決・検証・秘密管理しない |
 
@@ -148,6 +148,7 @@ bind standard-component tei.std.login v1.0.0 {
 | `STANDARD_BINDING_REQUIRED_ITEM_UNBOUND` | 必須項目が結合されていない |
 | `STANDARD_BINDING_CONTEXT_UNKNOWN` / `..._CONTEXT_REQUIRED_UNBOUND` | 未知のContext、または必須Contextの未解決 |
 | `STANDARD_BINDING_CONTEXT_DATABASE_ALIAS_UNKNOWN` / `..._CONTEXT_APPLICATION_MISMATCH` | aliasがApplicationに無い、applicationの値が一致しない |
+| `STANDARD_BINDING_CONTEXT_SEMANTIC_SCOPE_MISMATCH` | 明示されたnamespace集合がApplicationの宣言と一致しない |
 | `STANDARD_BINDING_FUNCTION_GROUP_UNRESOLVED` / `..._FUNCTION_CONTEXT_UNRESOLVED` | 機能の入出力群・Contextが未解決 |
 
 診断は「宣言がどう違うか」であり、宣言の正しさ・業務上の妥当性を判定しない。

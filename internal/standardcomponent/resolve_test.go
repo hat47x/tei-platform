@@ -836,6 +836,7 @@ func TestDiagnosticVocabularyIsStable(t *testing.T) {
 		{"required context unbound", standardcomponent.DiagContextRequiredUnbound},
 		{"unknown database alias", standardcomponent.DiagContextAliasUnknown},
 		{"application mismatch", standardcomponent.DiagContextApplicationMismatch},
+		{"semantic scope mismatch", standardcomponent.DiagContextScopeMismatch},
 		{"function group unresolved", standardcomponent.DiagFunctionGroupUnresolved},
 		{"function context unresolved", standardcomponent.DiagFunctionContextUnresolved},
 		{"items unspecified", standardcomponent.DiagBindingItemsUnspecified},
@@ -1079,4 +1080,60 @@ func TestRequiredRoleCannotBeInferredFromAnUnlabelledAttribute(t *testing.T) {
 		}
 	}
 	t.Fatal("missing login function report")
+}
+
+func TestExplicitSemanticScopeMustMatchTheApplication(t *testing.T) {
+	for _, tc := range []struct {
+		name, value string
+		matches     bool
+	}{
+		{"same", "auth,org,workflow,job", true},
+		{"reordered", "job, workflow, org, auth", true},
+		{"subset", "auth,org", false},
+		{"superset", "auth,org,workflow,job,foreign", false},
+		{"different", "auth,org,workflow,foreign", false},
+		{"empty member", "auth,org,workflow,job,", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			binding := resolvedBindings()[1]
+			binding.Context = append(binding.Context, standardcomponent.ContextBinding{Name: "semantic-scope", Value: tc.value})
+			report, err := standardcomponent.Resolve(bindingWorld(), components(), []standardcomponent.Binding{binding})
+			if err != nil {
+				t.Fatal(err)
+			}
+			org := bindingOf(t, report, "tei.std.organization")
+			wantStatus, wantInjection := standardcomponent.StatusUnresolved, "not-injected"
+			if tc.matches {
+				wantStatus, wantInjection = standardcomponent.StatusResolved, "injected"
+			}
+			if org.Status != wantStatus || hasDiagnosticCode(report.Diagnostics, standardcomponent.DiagContextScopeMismatch) == tc.matches {
+				t.Fatalf("unexpected scope resolution: %+v", report)
+			}
+			foundContext, foundFunction := false, false
+			for _, ctx := range org.Context {
+				if ctx.Name != "semantic-scope" {
+					continue
+				}
+				foundContext = true
+				if tc.matches {
+					if ctx.Status != wantStatus || ctx.Source != "application" || ctx.Value != "auth,org,workflow,job" {
+						t.Fatalf("matching scope: %+v", ctx)
+					}
+				} else if ctx.Status != wantStatus || ctx.Source != "binding" || ctx.Value != tc.value || ctx.Reason != "semantic-scope-mismatch" {
+					t.Fatalf("conflicting scope was rewritten: %+v", ctx)
+				}
+			}
+			for _, fn := range org.Functions {
+				if fn.ID == "org.assign" {
+					foundFunction = true
+					if fn.Injection != wantInjection || fn.Status != wantStatus {
+						t.Fatalf("unexpected function resolution: %+v", fn)
+					}
+				}
+			}
+			if !foundContext || !foundFunction {
+				t.Fatalf("missing scope or function report: %+v", org)
+			}
+		})
+	}
 }

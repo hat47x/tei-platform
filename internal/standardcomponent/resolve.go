@@ -403,6 +403,11 @@ func resolveOne(world ir.World, idx worldIndex, plan bindingPlan, diagnostics *[
 			if len(app.application.SemanticUses) == 0 {
 				report.Status = StatusUnresolved
 				report.Reason = "application-declares-no-semantic-scope"
+			} else if report.Bound && !semanticScopeMatches(report.Value, app.application.SemanticUses) {
+				report.Status = StatusUnresolved
+				report.Reason = "semantic-scope-mismatch"
+				addDiag(DiagContextScopeMismatch, fmt.Sprintf("%s/%s", b.Application, ctx.Name),
+					"context semantic-scope %q differs from application %s scope %q", report.Value, b.Application, joinCanonical(app.application.SemanticUses))
 			} else {
 				report.Bound = true
 				report.Value = joinCanonical(app.application.SemanticUses)
@@ -594,6 +599,23 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// semanticScopeMatches compares the declared namespace set, not its order.
+func semanticScopeMatches(value string, ids []core.CanonicalID) bool {
+	want := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		want[string(id)] = true
+	}
+	seen := make(map[string]bool, len(want))
+	for _, raw := range strings.Split(value, ",") {
+		id := strings.TrimSpace(raw)
+		if !want[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	return len(seen) == len(want)
 }
 
 func joinCanonical(ids []core.CanonicalID) string {
