@@ -99,11 +99,17 @@ fi
   -input order_id=1001 -format json
 ```
 
-`result.rows`に読んだ3行が、`result.perRow`に行ごとの規則の答えが出る。行は`key`（明細の主キー）で指す。数量が0の明細（`key` 2）は、`sales.order_line.quantity_positive`が`not-satisfied`になる。`result.perRelation`は受注一件の明細すべてに一度尋ねる規則の答えで、明細番号が重なっているので`not-satisfied`になる。
+受注1001の結果を確認したら、上のコマンドの `-input order_id=1001` だけを `-input order_id=1002`、次に `-input order_id=1003` に替えて実行する。受注ごとに、`result.rows` の `key`（明細の主キー）、`result.perRow`（行ごとの答え）、`result.coverage`（取得範囲）、`result.perRelation`（明細全体の答え）を記録する。次の表はこの検証用データを全件読めた場合の期待である。
 
-受注1002では、選択したQueryと保存定義の対応に加え、同じ読取トランザクション内で物理表のRLS・継承・種類を確認できた場合に、明細番号の一意が`satisfied`になる。`covers sales.order.lines`という宣言だけでは全件取得を証明できない。行を落とすQueryや全件性を確認できない表では`partial`となり、成立は断定しない。
+| 受注 | 明細の主キー | 数量が正か（`sales.order_line.quantity_positive`） | 明細番号が一意か（`sales.order.lines.line_number_unique`） |
+| --- | --- | --- | --- |
+| 1001 | 1・2・3 | 数量0の主キー2だけ `not-satisfied` | 明細番号2が重なるため `not-satisfied` |
+| 1002 | 4・5 | 2行とも `satisfied` | `satisfied` |
+| 1003 | なし | 行ごとの答えはない | 重複する明細がないため `satisfied` |
 
-**受注1003（明細が0行）は`rows`が空で、`result.perRelation`の`sales.order.lines.line_number_unique`は`satisfied`になる。**これは「明細が1行も無いので、重複した明細番号も無い」という意味であり、**データを検証した結果ではない。**空の対象集合に対する一意性は、反例が無いために成立と答える。「行が無い」ことと「一意であることを確かめた」ことを混同しないため、`rows`が0行であることを必ず一緒に読む。
+**0行と表示されても、明細がないとは限らない。** `result.coverage` が `complete` なら、受注1003の明細は空で、一意性の反例はない。`partial` なら、見えない行に重複があるかもしれない。重複が見つからなければ、0行でも一意性は `undecided` となる。`result.perRelationUndecided` の理由も記録する。逆に、受注1001のように重複を実際に読めた場合は、部分取得でも `not-satisfied` と判断できる。
+
+`covers sales.order.lines` という宣言だけでは全件取得を証明できない。選択したQueryと保存定義の対応に加え、同じ読取トランザクション内で物理表のRLS・継承・種類を確認する。
 
 ## 3. 規則を一つ足す
 
@@ -223,9 +229,9 @@ Applicationへの登録先が見つからない、複数ある、または追加
 
 `ok`で終わる。参照用の作業領域に残るRelease契約の警告は、今回追加した規則の失敗を意味しない。例の表の`not-satisfied`を`satisfied`へ書き換えてもう一度実行すると、`RULE_EXAMPLE_MISMATCH`で止まる。例と規則が食い違っていることを、文書の段階で見つけている。この失敗を試した場合は、`semantic/sales/unit-price.tei.md` の単価0の例を元の `not-satisfied` に戻し、上の `tei validate` を再実行して `ok` を確認してから先へ進む。二回目の変更も、この検証を通過した作業領域から始める。
 
-手順2と同じコマンドをもう一度打つ。同じ行に対して、単価が0の明細（`key` 3）に`sales.order_line.unit_price_positive: not-satisfied`が増えている。データベースもプログラムも変えていない。
+手順2と同じように受注1001・1002・1003を一件ずつ読み直す。変更前と同じ主キーで照合すると、追加した規則 `sales.order_line.unit_price_positive` は受注1001の単価0の明細（`key` 3）だけが `not-satisfied` で、ほかの4行は `satisfied` となる。受注1003には行ごとの答えは増えない。数量の判定と明細番号の一意性は変わらない。データベースもプログラムも変えていない。
 
-期待する答えの全体は[`testdata/destination-order-change/`](../testdata/destination-order-change/README.md)にある。
+実際に記録した結果を、手書きの期待値（[追加前](../testdata/destination-order-change/expected-before.json)・[追加後](../testdata/destination-order-change/expected-after.json)）と照合する。期待値の `perLine` はCLIの `perRow`、`perOrder` は `perRelation` に対応する（[期待の読み方](../testdata/destination-order-change/README.md#期待の読み方)）。
 
 ## 5. Webの画面で同じ答えを見る
 
