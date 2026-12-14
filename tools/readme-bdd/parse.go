@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -238,6 +239,73 @@ func closingFence(trimmed string, char byte, n int) bool {
 	return strings.TrimSpace(trimmed[count:]) == ""
 }
 
+var skippedDiscoveryDirs = map[string]bool{
+	".git": true, "node_modules": true, ".scratch": true, ".scratch-quarantine": true,
+	".tmp": true, ".local": true,
+}
+
+// discoverReadmes returns every README under root that has an actual
+// "振る舞い仕様（README駆動BDD）" heading outside a fenced block. The caller
+// parses each one; a malformed section is reported as a failure, not skipped.
+func discoverReadmes(root string) ([]string, error) {
+	var paths []string
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			if skippedDiscoveryDirs[entry.Name()] {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(entry.Name(), ".md") {
+			return nil
+		}
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("discovery refuses non-regular Markdown file: %s", path)
+		}
+		has, err := hasBDDSection(path)
+		if err != nil {
+			return fmt.Errorf("read %s: %w", path, err)
+		}
+		if has {
+			paths = append(paths, path)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(paths) == 0 {
+		return nil, fmt.Errorf("「%s」を持つREADMEが0件（探索範囲か節の書き方を確かめる）", strings.TrimPrefix(sectionHeading, "## "))
+	}
+	sort.Strings(paths)
+	return paths, nil
+}
+
+// hasBDDSection reports whether path has the section heading outside a fence.
+func hasBDDSection(path string) (bool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	text := strings.ReplaceAll(string(data), "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
+	text = strings.TrimPrefix(text, "\ufeff")
+	lines := strings.Split(text, "\n")
+	_, inFence, err := scanFences(lines)
+	if err != nil {
+		return false, err
+	}
+	for i, line := range lines {
+		if !inFence[i] && strings.TrimSpace(line) == sectionHeading {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func parseConstraintTable(lines []string, inFence map[int]bool, start, end int) ([]Constraint, error) {
 	var constraints []Constraint
 	inTable := false
@@ -312,6 +380,7 @@ func isTableSeparator(cells []string) bool {
 func decodeStrictJSON(content string, out any) error {
 	dec := json.NewDecoder(strings.NewReader(content))
 	dec.DisallowUnknownFields()
+	dec.UseNumber()
 	if err := dec.Decode(out); err != nil {
 		return err
 	}
