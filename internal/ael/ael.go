@@ -56,6 +56,10 @@ type Component struct {
 	Layer       string   `json:"layer"`
 	Description string   `json:"description,omitempty"`
 	Paths       []string `json:"paths"`
+	// Exclude names paths inside Paths that this component does not own, so a
+	// broad component can leave a separable sub-tree to its own component
+	// without enumerating every sibling directory.
+	Exclude []string `json:"exclude,omitempty"`
 }
 
 // Layer is one rank in the dependency order. A component may import another
@@ -233,6 +237,24 @@ func (d *Document) Validate() error {
 			}
 			if strings.ContainsAny(componentPath, "*?[") {
 				return fmt.Errorf("ael: component %q path %q uses a wildcard; component paths are directory prefixes", component.ID, componentPath)
+			}
+		}
+		for _, excludedPath := range component.Exclude {
+			if _, err := safeRelativePath(excludedPath); err != nil {
+				return fmt.Errorf("ael: component %q exclude %q: %w", component.ID, excludedPath, err)
+			}
+			if strings.ContainsAny(excludedPath, "*?[") {
+				return fmt.Errorf("ael: component %q exclude %q uses a wildcard; excludes are directory prefixes", component.ID, excludedPath)
+			}
+			within := false
+			for _, componentPath := range component.Paths {
+				if directoryWithin(strings.TrimSuffix(path.Clean(strings.ReplaceAll(excludedPath, "\\", "/")), "/"), componentPath) {
+					within = true
+					break
+				}
+			}
+			if !within {
+				return fmt.Errorf("ael: component %q excludes %q, which is outside its paths", component.ID, excludedPath)
 			}
 		}
 		componentIDs[component.ID] = component

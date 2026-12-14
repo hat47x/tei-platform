@@ -65,6 +65,66 @@ func TestCheckNamesEveryDiagnosticCode(t *testing.T) {
 	}
 }
 
+// TestComponentExcludeSeparatesASubtree fixes the exclusion rule: a broad
+// component can leave a separable sub-tree to its own component, and without
+// the exclusion the two would overlap.
+func TestComponentExcludeSeparatesASubtree(t *testing.T) {
+	root := writeRepo(t, map[string]string{
+		"internal/foo/foo.go":         "package foo\n",
+		"internal/checker/checker.go": "package checker\n",
+	})
+	withExclude := parseDeclaration(t, `{
+	  "version": "tei.ael/v0",
+	  "name": "fixture",
+	  "components": [
+	    {"id": "domain", "layer": "base", "paths": ["internal"], "exclude": ["internal/checker"]},
+	    {"id": "checker", "layer": "base", "paths": ["internal/checker"]}
+	  ],
+	  "dependencies": {"layers": [{"id": "base", "mayDependOn": []}]}
+	}`)
+	graph, err := Scan(root, withExclude)
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	report := Check(withExclude, "ael/fixture.json", "sha256:00", graph)
+	for _, finding := range report.Findings {
+		if finding.Code == "AEL_COMPONENT_OVERLAP" || finding.Code == "AEL_PACKAGE_NOT_IN_COMPONENT" {
+			t.Fatalf("exclusion did not separate the sub-tree: %+v", finding)
+		}
+	}
+
+	withoutExclude := parseDeclaration(t, `{
+	  "version": "tei.ael/v0",
+	  "name": "fixture",
+	  "components": [
+	    {"id": "domain", "layer": "base", "paths": ["internal"]},
+	    {"id": "checker", "layer": "base", "paths": ["internal/checker"]}
+	  ],
+	  "dependencies": {"layers": [{"id": "base", "mayDependOn": []}]}
+	}`)
+	graph, err = Scan(root, withoutExclude)
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	report = Check(withoutExclude, "ael/fixture.json", "sha256:00", graph)
+	if got := findingsWithCode(report, "AEL_COMPONENT_OVERLAP"); len(got) != 1 {
+		t.Fatalf("overlap findings without exclude = %+v, want one", got)
+	}
+}
+
+// TestComponentExcludeMustLieWithinPaths keeps an exclusion from silently
+// naming a path the component never owned.
+func TestComponentExcludeMustLieWithinPaths(t *testing.T) {
+	if _, err := Parse([]byte(`{
+	  "version": "tei.ael/v0",
+	  "name": "fixture",
+	  "components": [{"id": "domain", "layer": "base", "paths": ["internal"], "exclude": ["tools/other"]}],
+	  "dependencies": {"layers": [{"id": "base", "mayDependOn": []}]}
+	}`)); err == nil {
+		t.Fatal("an exclude outside the component paths was accepted")
+	}
+}
+
 // TestCheckReportsOverlappingComponents pins the overlap code separately: the
 // fixture above owns each directory once by design.
 func TestCheckReportsOverlappingComponents(t *testing.T) {
