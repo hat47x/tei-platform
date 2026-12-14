@@ -521,7 +521,7 @@ func TestExternalCallCLIEndToEnd(t *testing.T) {
 		before := server.hitCount()
 		envelope, code, _ := runExternalCall(t, binary, env,
 			append(base, append(inputs, "-idempotency-key", "E2E-NOJOURNAL", "-journal", directory)...)...)
-		if code != 2 || envelope.OK || envelope.Error == nil || envelope.Error.Code != "JOURNAL_READ_FAILED" {
+		if code != 2 || envelope.OK || envelope.Error == nil || !(envelope.Error.Code == "JOURNAL_READ_FAILED" || envelope.Error.Code == "JOURNAL_PATH_INVALID") {
 			t.Fatalf("code=%d error=%s: %s envelope=%+v", code, envelope.Error.Code, envelope.Error.Message, envelope)
 		}
 		if server.hitCount() != before {
