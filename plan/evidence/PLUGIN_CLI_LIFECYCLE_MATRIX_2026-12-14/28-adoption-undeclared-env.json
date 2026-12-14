@@ -1,0 +1,139 @@
+{
+  "schemaVersion": "tei.cli.plugin-package-adoption/v0",
+  "ok": true,
+  "result": {
+    "schemaVersion": "tei.cli.plugin-package-adoption/v0",
+    "scanState": "complete",
+    "verification": {
+      "schemaVersion": "tei.plugin-package.verify/v0",
+      "verified": true,
+      "bytesDigest": "sha256:a9e1d5ec5e91185ec65dd9a7243c7cdd9dbcc868b0005b7ea4d8de357a7ddb53",
+      "bytesLength": 452,
+      "formatVersion": 1,
+      "plugin": {
+        "id": "tei.memo.store",
+        "version": "1.0.0"
+      },
+      "buildPlanFingerprint": "b3fe4d6b385e1aeee52db7af4e9c74dc6e4c982cf84914bed98e42edc1b9ba91",
+      "definitionFingerprint": "4dd64a6e4f2c16967c93df1d82f2480a0d6e66403f61f40b8a970da52fe2d303",
+      "definition": {
+        "id": "tei.memo.store",
+        "version": "1.0.0",
+        "runtime": {
+          "kind": "builtin"
+        },
+        "artifact": {},
+        "provides": [
+          {
+            "kind": "database-provider",
+            "id": "database.memo",
+            "databaseProviders": [
+              "postgres"
+            ]
+          }
+        ]
+      },
+      "findings": [],
+      "checked": [],
+      "notEstablished": [
+        "build-execution",
+        "source-to-build-binding",
+        "publication-or-origin",
+        "publisher-signature",
+        "contract-conformance",
+        "consumer-adoption",
+        "runtime-authority",
+        "install-or-enable"
+      ]
+    },
+    "adoption": {
+      "schemaVersion": "tei.plugin-package.adoption/v0",
+      "environment": "development",
+      "plugin": "tei.memo.store",
+      "version": "1.0.0",
+      "adoptable": false,
+      "selection": {
+        "selected": false,
+        "packageMajor": 1,
+        "majorCompatible": false
+      },
+      "resolvedPlugins": [
+        {
+          "id": "tei.database.observer.reference",
+          "version": "1.0.0"
+        },
+        {
+          "id": "tei.database.oracle",
+          "version": "1.0.0"
+        },
+        {
+          "id": "tei.database.postgres",
+          "version": "1.0.0"
+        },
+        {
+          "id": "tei.editor.intelligence.sql",
+          "version": "1.0.0"
+        },
+        {
+          "id": "tei.health.reference",
+          "version": "1.0.0"
+        },
+        {
+          "id": "tei.migration.atlas",
+          "version": "1.0.0"
+        },
+        {
+          "id": "tei.runtime.reference",
+          "version": "1.0.0"
+        },
+        {
+          "id": "tei.traffic.reference",
+          "version": "1.0.0"
+        }
+      ],
+      "resolvedCapabilities": 12,
+      "permissions": null,
+      "blockers": [
+        {
+          "code": "ADOPTION_ENVIRONMENT_DOES_NOT_SELECT",
+          "subject": "tei.memo.store",
+          "message": "environment development does not select plugin tei.memo.store, so adding the package alone changes nothing"
+        }
+      ],
+      "checked": [
+        "environment-selection",
+        "dependency-resolution",
+        "permission-grants",
+        "runtime-kind"
+      ],
+      "notChecked": [
+        "provider-binding-coverage",
+        "workspace-declaration"
+      ],
+      "notEstablished": [
+        "provider-binding-coverage",
+        "workspace-declaration",
+        "build-execution",
+        "publication-or-origin",
+        "publisher-signature",
+        "contract-conformance",
+        "consumer-adoption",
+        "runtime-authority",
+        "install-or-enable"
+      ]
+    },
+    "authorityLimits": [
+      "this is a read-only projection of the existing resolver and the environment's declared grants",
+      "it does not install, enable, start or accept the package",
+      "provider-binding coverage is not evaluated here; declare the plugin in a Workspace and run tei validate"
+    ]
+  },
+  "workspace": {
+    "name": "tei_reference",
+    "formatVersion": 1,
+    "manifest": {
+      "path": "tei.workspace.yaml",
+      "sha256": "sha256:c770586a3fe226c68a9ad50a27ca27cc9408745f3ecf32aa91094f1bd7a997a2"
+    }
+  }
+}
