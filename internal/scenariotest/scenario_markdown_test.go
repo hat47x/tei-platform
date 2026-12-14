@@ -205,3 +205,58 @@ func TestMarkdownScenarioColumnContract(t *testing.T) {
 		})
 	}
 }
+
+func TestMarkdownScenarioPatternExpectations(t *testing.T) {
+	parse := func(expect string) (Scenario, error) {
+		md := strings.Join([]string{
+			"---", "application: order_entry", "---", "```tei-scenario-md",
+			"| step | operation | pattern | expect | fixture | result |",
+			"|---|---|---|---|---|---|",
+			"| check | resolve-pattern | orders | " + expect + " | - | - |",
+			"```",
+		}, "\n")
+		return ParseMarkdownScenarioTables(md, "orders")
+	}
+	for _, tc := range []struct{ cell, kind, query string }{
+		{"browse:sales.order,query:recent", "browse", "recent"},
+		{"Query: recent, BROWSE : sales.order", "browse", "recent"},
+		{"record:sales.order", "record", ""},
+	} {
+		got, err := parse(tc.cell)
+		if err != nil || len(got.Steps) != 1 {
+			t.Fatalf("%q: got %#v, %v", tc.cell, got, err)
+		}
+		step := got.Steps[0]
+		if step.ExpectKind != tc.kind || step.ExpectData != "sales.order" || step.ExpectQuery != tc.query {
+			t.Fatalf("%q: unexpected fields: %#v", tc.cell, step)
+		}
+		b, err := json.Marshal(got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Parse(b); err != nil {
+			t.Fatalf("%q: translated Scenario rejected: %v", tc.cell, err)
+		}
+	}
+
+	// Neither conflicting nor equal fragments may silently replace one another.
+	for _, cell := range []string{
+		"browse:sales.order,query:older, Query :recent",
+		"query:recent,query:recent,browse:sales.order",
+		"browse:sales.line,browse:sales.order,query:recent",
+		"record:sales.order,RECORD:sales.order",
+		"record:sales.order,browse:sales.order,query:recent",
+		"browse:sales.order,record:sales.order",
+		"record:sales.order,query:recent",
+		"record:",
+		"browse: ,query:recent",
+		"query: ,browse:sales.order,query:recent",
+	} {
+		t.Run(cell, func(t *testing.T) {
+			got, err := parse(cell)
+			if err == nil || len(got.Steps) != 0 || !strings.Contains(err.Error(), "row 1:") {
+				t.Fatalf("%q: want row rejection without steps, got %#v, %v", cell, got, err)
+			}
+		})
+	}
+}
