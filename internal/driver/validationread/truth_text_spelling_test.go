@@ -97,7 +97,7 @@ func TestATruthInATextColumnIsSpelledTrueOrFalse(t *testing.T) {
 	}
 }
 
-// TestAJSONTruthIsReadAsATruthAndRefusedAsAny pins the corrected note on
+// TestAJSONTruthIsReadAsATruthAndAsAny pins the corrected note on
 // std.boolean × json. Measured: a jsonb `true` reaches a Go caller as bytes
 // holding the bare word `true`; the truth reader accepts it, and an `any` input
 // reads it as a truth too: the declared type of the attribute decides how its
@@ -105,7 +105,7 @@ func TestATruthInATextColumnIsSpelledTrueOrFalse(t *testing.T) {
 // available.
 //
 // The table used to say the opposite (that JSON was readable only as `any`).
-func TestAJSONTruthIsReadAsATruthAndRefusedAsAny(t *testing.T) {
+func TestAJSONTruthIsReadAsATruthAndAsAny(t *testing.T) {
 	for _, c := range []struct {
 		bytes []byte
 		want  bool
