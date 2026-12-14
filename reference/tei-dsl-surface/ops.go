@@ -346,6 +346,9 @@ func referenceImplementationExists(implID string, rowScoped bool) bool {
 		_, ok := rowReferenceOperators[implID]
 		return ok
 	}
+	if _, ok := presenceReferenceOperators[implID]; ok {
+		return true
+	}
 	_, ok := referenceOperators[implID]
 	return ok
 }
@@ -433,6 +436,9 @@ func (w *Workspace) Decide(ruleID string, rows Rows) (Decision, error) {
 		op := w.Operators[d.OperatorID]
 		if rowScoped {
 			return decideRowScopedOperator(set.Rows, coverage, refutes, confirms, d, op, implID)
+		}
+		if operatorReadsPresence(op) {
+			return decidePresenceOperator(set.Rows, coverage, refutes, confirms, d, op, implID)
 		}
 		return decideOperator(set.Rows, coverage, refutes, confirms, d, op, implID)
 	default:
@@ -576,6 +582,77 @@ func decideNotAfter(rows []Row, coverage string, refutes, confirms bool, d *Rule
 			return false, false, false, &bad
 		}
 		return start.Text <= end.Text, false, false, nil
+	})
+}
+
+// presenceOperatorImpl is one reference implementation of a declared operator
+// whose inputs ask whether a record holds a value, not which value it holds.
+type presenceOperatorImpl func(present map[string]bool) (bool, error)
+
+var presenceReferenceOperators = map[string]presenceOperatorImpl{
+	"tei.presence.is-absent": func(present map[string]bool) (bool, error) {
+		value, ok := present["value"]
+		if !ok {
+			return false, fmt.Errorf("tei.presence.is-absent takes a value")
+		}
+		return !value, nil
+	},
+	"tei.presence.is-present": func(present map[string]bool) (bool, error) {
+		value, ok := present["value"]
+		if !ok {
+			return false, fmt.Errorf("tei.presence.is-present takes a value")
+		}
+		return value, nil
+	},
+}
+
+// operatorReadsPresence reports whether every input of the operator asks a
+// presence question. Such a rule is decided by the presence path: an absent
+// cell is a reading ("this record holds no value"), not the undecidability a
+// value read would carry, while a column nobody read stays undecided.
+func operatorReadsPresence(op semantic.Operator) bool {
+	if len(op.Inputs) == 0 {
+		return false
+	}
+	for _, in := range op.Inputs {
+		if in.Type != semantic.OperatorInputPresence {
+			return false
+		}
+	}
+	return true
+}
+
+// decidePresenceOperator answers a presence rule per record. A cell the reader
+// did not return is undecided (nobody read the cell); an absent cell is the
+// reading that the record holds no value, which is the answer the presence
+// implementation is asked about.
+func decidePresenceOperator(rows []Row, coverage string, refutes, confirms bool, d *RuleDecl, op semantic.Operator, implID string) (Decision, error) {
+	impl, ok := presenceReferenceOperators[implID]
+	if !ok {
+		return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_NO_IMPLEMENTATION", Message: fmt.Sprintf("operator %s selects implementation %s, which this reference does not provide", d.OperatorID, implID)}}}
+	}
+	if len(d.Inputs) == 0 {
+		return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_INPUT_UNBOUND", Message: fmt.Sprintf("rule %s binds no input", d.Rule.ID)}}}
+	}
+	return decideEach(rows, coverage, refutes, confirms, string(d.Rule.ID), func(row Row, i int) (bool, bool, bool, *Diagnostic) {
+		present := make(map[string]bool, len(d.Inputs))
+		for _, in := range d.Inputs {
+			if in.Constant != nil {
+				bad := Diagnostic{Code: "E_INPUT_UNBOUND", Message: fmt.Sprintf("presence input %s cannot be bound to a constant", in.Name)}
+				return false, false, false, &bad
+			}
+			read, exists := row[in.Ref]
+			if !exists || read.IsUnread() {
+				return false, false, true, nil
+			}
+			present[in.Name] = !read.IsAbsent()
+		}
+		got, err := impl(present)
+		if err != nil {
+			bad := Diagnostic{Code: "E_OPERATION", Message: err.Error()}
+			return false, false, false, &bad
+		}
+		return got, false, false, nil
 	})
 }
 

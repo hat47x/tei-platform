@@ -40,8 +40,6 @@ func TestProductBuiltinVocabularyIsClassified(t *testing.T) {
 		"tei.number.some-zero":          true,
 		"tei.presence.every-absent":     true,
 		"tei.presence.every-present":    true,
-		"tei.presence.is-absent":        true,
-		"tei.presence.is-present":       true,
 		"tei.presence.some-absent":      true,
 		"tei.presence.some-present":     true,
 		"tei.text.at-most-length":       true,
@@ -58,7 +56,8 @@ func TestProductBuiltinVocabularyIsClassified(t *testing.T) {
 	for _, impl := range validationeval.BuiltinImplementations() {
 		_, perRecord := referenceOperators[impl.ID]
 		_, rowScoped := rowReferenceOperators[impl.ID]
-		if perRecord || rowScoped {
+		_, presence := presenceReferenceOperators[impl.ID]
+		if perRecord || rowScoped || presence {
 			carried++
 			if notCarried[impl.ID] {
 				t.Fatalf("%q is carried but also listed as not carried; remove the stale classification", impl.ID)
