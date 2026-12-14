@@ -82,6 +82,7 @@ semantic/
 ```text
 tei project-index -workspace <work-dir>
 tei project-index -workspace <work-dir> -format text
+tei project-index -workspace <work-dir> -format markdown
 ```
 `-format text` は、端末でそのまま読める入口の一覧です。
 ```text
@@ -141,6 +142,51 @@ tei project-index -workspace <work-dir> -trace sales -format text
 - 参照は宣言とこの Load の Source Index の観測だけです。実行時に依存が満たされた証明ではありません。
 
 この投影は「どこから読むか」を答えます。実装済み・検証済み・実行時に依存が満たされることは答えません。それらは `tei validate`、`tei status`、実際の実行と、別の検証根拠で確かめます。
+
+### README に差し込む
+
+`-format markdown` は、README にそのまま置ける独立した節を返します。
+
+```markdown
+<!-- project-index:start -->
+## 設計資産の読み順
+
+- [設計資産](semantic/index.tei.md) — 販売と顧客の意味をまとめた作業領域の入口。
+  - [顧客](semantic/customer/index.tei.md) — 顧客の識別子と名前の意味。
+    - 最初に読む: [semantic/customer/customer.tei.md](semantic/customer/customer.tei.md)
+<!-- project-index:end -->
+```
+
+- 開始・終了マーカーの間だけを丸ごと差し替えられます。周りの散文は触りません。
+- リンクは**作業領域のルートからの相対パス**です。README を別のディレクトリへ置く場合は、リンクの基準を読み手が調整してください。
+- 見出しは `## 設計資産の読み順` で、README-BDD の BDD 節とは別の見出しです。同じ README に併存させる前提で、BDD の節探索にこの節を BDD として読ませません。README-BDD 側の実装（#8817）との結合試験はまだ行っていません。
+- 生成した節は投影です。索引を直したら再生成し、古い節を残さないでください。
+
+### 記録した地図と比べる
+
+```text
+tei project-index -workspace <work-dir> > project-index.json
+tei project-index -workspace <work-dir> -recorded project-index.json
+```
+
+`-recorded` は、記録した地図と現在の投影を比べ、`status` を `current` か `stale` で返します。差分は `workspace-identity-moved`、`feature-added`、`feature-removed`、`feature-moved`、`source-added`、`source-removed`、`entry-added`、`entry-removed`、`entry-modified`、`requires-changed` です。
+
+```json
+{
+  "status": "current",
+  "workspace": {"checked": true, "matched": true},
+  "recorded": {"features": 3, "managedFiles": 6},
+  "current": {"features": 3, "managedFiles": 6},
+  "drifts": [],
+  "remediation": {"candidates": [], "note": "..."},
+  "unchecked": ["source-content-moved: ...", "references: ..."]
+}
+```
+
+- `status: stale` は成功（終了コード0）です。失敗と現在性の差を混ぜないため、呼び出し側が `status` を見て判断します。
+- 記録側に `workspace` が無い場合は `workspace.checked:false` とし、所属を確立したとは書きません。
+- 地図は**パスを持ち、バイト指紋を持ちません**。同じパスの中身だけが変わった場合は検出しないため、`source-content-moved` は `unchecked` に残します。バイトの現在性は `tei source-status` が担当します。
+- 候補は `refresh-recorded-project-index` だけで、記録の書き換え・Sourceの変更・Consumerの読取りは行いません。
 
 ## 直すときの目安
 

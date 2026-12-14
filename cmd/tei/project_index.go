@@ -26,15 +26,15 @@ type projectIndexValue struct {
 // -format text is the first-time-reader form: the reading order, each unit's
 // purpose and first documents, then references and findings. It is the same
 // projection as JSON, not a second computation.
-func projectIndexCommand(out io.Writer, workspacePath, worldPath, format string, extraArgs int) (int, error) {
+func projectIndexCommand(out io.Writer, workspacePath, worldPath, format, recordedPath string, extraArgs int) (int, error) {
 	if workspacePath == "" || worldPath != "" {
 		return resultInvalidArgument(out, "project-index", "project-index requires -workspace and does not accept -world")
 	}
 	if extraArgs != 0 {
 		return resultInvalidArgument(out, "project-index", "project-index does not accept positional arguments")
 	}
-	if format != "json" && format != "text" {
-		return resultInvalidArgument(out, "project-index", "project-index -format must be json or text")
+	if format != "json" && format != "text" && format != "markdown" {
+		return resultInvalidArgument(out, "project-index", "project-index -format must be json, text or markdown")
 	}
 	result, err := workspace.Load(workspacePath)
 	if err != nil {
@@ -45,8 +45,27 @@ func projectIndexCommand(out io.Writer, workspacePath, worldPath, format string,
 		return emitResult(out, resultFailure("project-index", resultCodeSourceIndexFailed, err), 2)
 	}
 	index := projectindex.Build(result.ManagedFiles, result.FeatureIndexes, sources)
-	if format == "text" {
+	if recordedPath != "" {
+		if format == "markdown" {
+			return resultInvalidArgument(out, "project-index", "-recorded does not accept -format markdown; use text or json")
+		}
+		recorded, err := readRecordedProjectIndex(recordedPath)
+		if err != nil {
+			return resultInvalidArgument(out, "project-index", fmt.Sprintf("read -recorded: %v", err))
+		}
+		report := compareProjectIndexes(recorded, index, result.Identity())
+		if format == "text" {
+			writeProjectIndexRecordedText(out, report)
+			return 0, nil
+		}
+		return emitResult(out, resultEnvelope("project-index", "", report), 0)
+	}
+	switch format {
+	case "text":
 		writeProjectIndexText(out, index)
+		return 0, nil
+	case "markdown":
+		writeProjectIndexMarkdown(out, index)
 		return 0, nil
 	}
 	return emitResult(out, resultEnvelope("project-index", "", projectIndexValue{
@@ -120,6 +139,30 @@ func writeProjectIndexText(out io.Writer, index projectindex.Index) {
 		fmt.Fprintf(&b, "所有外: %s\n", strings.Join(index.Coverage.Unowned, ", "))
 	}
 	fmt.Fprintf(&b, "\nこの読みは、実装・検証・実行の証明ではありません。観測参照はこの Load の Source Index に限ります。\n")
+	io.WriteString(out, b.String())
+}
+
+// writeProjectIndexMarkdown writes a section a README can carry. The markers
+// make the generated range exact, so a reader or a checker can replace it
+// without touching surrounding prose. Links are workspace-relative.
+func writeProjectIndexMarkdown(out io.Writer, index projectindex.Index) {
+	var b strings.Builder
+	fmt.Fprintf(&b, "<!-- project-index:start -->\n")
+	fmt.Fprintf(&b, "## 設計資産の読み順\n\n")
+	if index.Mode == projectindex.ModeUnindexed {
+		fmt.Fprintf(&b, "索引はまだありません。`index.tei.md` を一枚足すと、この節に読み順が入ります。\n")
+		fmt.Fprintf(&b, "<!-- project-index:end -->\n")
+		io.WriteString(out, b.String())
+		return
+	}
+	for _, step := range index.StartHere {
+		indent := strings.Repeat("  ", step.Depth)
+		fmt.Fprintf(&b, "%s- [%s](%s) — %s\n", indent, step.Title, step.File, step.Summary)
+		for _, entry := range step.Entries {
+			fmt.Fprintf(&b, "%s  - 最初に読む: [%s](%s)\n", indent, entry.Path, entry.Path)
+		}
+	}
+	fmt.Fprintf(&b, "<!-- project-index:end -->\n")
 	io.WriteString(out, b.String())
 }
 
