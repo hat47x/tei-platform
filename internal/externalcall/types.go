@@ -129,6 +129,11 @@ func (b Binding) Validate() error {
 	if err != nil || base.Hostname() == "" || (base.Scheme != "http" && base.Scheme != "https") || base.User != nil || base.RawQuery != "" || base.ForceQuery || base.Fragment != "" || strings.Contains(b.BaseURL, "#") {
 		return errors.New("binding baseUrl must be an absolute HTTP(S) URL without userinfo, query or fragment")
 	}
+	if parsed, err := url.Parse(b.BaseURL); err != nil {
+		return fmt.Errorf("binding baseUrl is not a URL: %w", err)
+	} else if parsed.User != nil {
+		return errors.New("binding baseUrl must not carry userinfo; a credential travels only through credential")
+	}
 	if b.Credential != nil {
 		credential := b.Credential
 		switch credential.Scheme {
@@ -214,6 +219,16 @@ func (b Binding) Validate() error {
 		if isSecretHeader(name) || strings.EqualFold(name, credentialHeader) || (b.Idempotency != nil && strings.EqualFold(name, b.Idempotency.Header)) {
 			return errors.New("binding defaultHeaders conflicts with credential or idempotency header")
 		}
+		if b.Idempotency != nil && strings.EqualFold(name, b.Idempotency.Header) {
+			return fmt.Errorf("binding defaultHeaders may not set the idempotency header %s", name)
+		}
+		if b.Credential != nil && b.Credential.Scheme == "api-key-header" && strings.EqualFold(name, b.Credential.Header) {
+			return fmt.Errorf("binding defaultHeaders may not set the credential header %s", name)
+		}
+	}
+	if b.Credential != nil && b.Credential.Scheme == "api-key-header" && b.Idempotency != nil &&
+		strings.EqualFold(b.Credential.Header, b.Idempotency.Header) {
+		return errors.New("binding credential header and idempotency header are the same name")
 	}
 	return nil
 }
@@ -311,6 +326,11 @@ type RequestPlan struct {
 	Idempotency IdempotencyDescription `json:"idempotency,omitempty"`
 	// Conformance is the request's limited check against the declared schema.
 	Conformance Conformance `json:"conformance"`
+	// BindingIdentity binds the request to the non-secret binding facts that
+	// change what is being called (media type, default headers, credential
+	// route and idempotency header). A binding change that keeps the URL and
+	// body the same must not produce the same request hash.
+	BindingIdentity string `json:"bindingIdentity,omitempty"`
 	// Unresolved names what the plan could not resolve, with a reason.
 	Unresolved []Finding `json:"unresolved,omitempty"`
 }
@@ -377,7 +397,11 @@ type Result struct {
 	// TransportError names the transport failure when no response was read.
 	// It never carries a credential because the credential is applied as a
 	// header or query value, not as part of the URL the error reports.
-	TransportError  string        `json:"transportError,omitempty"`
+	TransportError string `json:"transportError,omitempty"`
+	// JournalError names a failure to append the attempt record after the
+	// request left the process. The response observation is still returned; a
+	// missing record must not be read as "nothing was sent".
+	JournalError    string        `json:"journalError,omitempty"`
 	Retry           Retry         `json:"retry"`
 	ReplaySignal    string        `json:"replaySignal,omitempty"`
 	Lookup          *LookupResult `json:"lookup,omitempty"`
@@ -406,6 +430,7 @@ func AuthorityLimits() []string {
 		"conformance-is-limited-to-declared-top-level-fields",
 		"the-secret-value-is-read-from-the-environment-at-send-time-and-never-returned",
 		"a-lookup-response-is-not-a-business-completion-verdict",
+		"without-a-journal-the-call-keeps-no-durable-attempt-record",
 	}
 }
 

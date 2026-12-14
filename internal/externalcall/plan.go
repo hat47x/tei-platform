@@ -39,6 +39,20 @@ func BuildPlan(contract operationsContract, binding Binding, selector string,
 	if err != nil {
 		return RequestPlan{}, err
 	}
+	if idempotencyKey != "" && binding.Idempotency == nil {
+		return RequestPlan{}, newError("IDEMPOTENCY_KEY_WITHOUT_TRANSMISSION",
+			"the binding declares no idempotency header, so key %q would be dropped instead of sent", idempotencyKey)
+	}
+	for _, param := range queryParams {
+		name, _, ok := strings.Cut(param, "=")
+		if !ok || binding.Credential == nil || binding.Credential.Scheme != "api-key-query" {
+			continue
+		}
+		if name == binding.Credential.Query {
+			return RequestPlan{}, newError("QUERY_PARAMETER_CONFLICTS_WITH_CREDENTIAL",
+				"query parameter %q is also the credential query, so the caller value would be replaced by the secret", name)
+		}
+	}
 	plan := RequestPlan{
 		Operation: OperationRef{
 			OperationID: operation.OperationID,
@@ -49,7 +63,8 @@ func BuildPlan(contract operationsContract, binding Binding, selector string,
 		Conformance: Conformance{
 			Status: Conforms,
 		},
-		HeaderNames: []string{"Accept"},
+		HeaderNames:     []string{"Accept"},
+		BindingIdentity: bindingIdentity(binding),
 	}
 	if binding.Credential != nil && binding.Credential.Scheme != "none" {
 		plan.Credential = credentialDescription(*binding.Credential)
@@ -142,10 +157,11 @@ func BuildLookupPlan(contract operationsContract, binding Binding, selector, ide
 			Method:      operation.Method,
 			Path:        operation.Path,
 		},
-		Method:      binding.Lookup.Method,
-		URL:         lookupURL,
-		HeaderNames: []string{"Accept"},
-		Conformance: Conformance{Status: Conforms},
+		Method:          binding.Lookup.Method,
+		URL:             lookupURL,
+		HeaderNames:     []string{"Accept"},
+		Conformance:     Conformance{Status: Conforms},
+		BindingIdentity: bindingIdentity(binding),
 	}
 	if binding.Credential != nil && binding.Credential.Scheme != "none" {
 		plan.Credential = credentialDescription(*binding.Credential)
@@ -552,6 +568,32 @@ func safeBoundPath(path string) bool {
 
 func joinURL(base, path string) string {
 	return strings.TrimRight(base, "/") + "/" + strings.TrimLeft(path, "/")
+}
+
+// bindingIdentity digests the non-secret binding facts that change what the
+// request means to the receiver. The credential value is not included; the
+// scheme, environment name and route are, so switching tenant headers or a
+// credential route changes the request hash even when URL and body are equal.
+func bindingIdentity(binding Binding) string {
+	type identity struct {
+		MediaType         string            `json:"mediaType,omitempty"`
+		DefaultHeaders    map[string]string `json:"defaultHeaders,omitempty"`
+		Credential        *Credential       `json:"credential,omitempty"`
+		IdempotencyHeader string            `json:"idempotencyHeader,omitempty"`
+	}
+	out := identity{
+		MediaType:      binding.MediaType,
+		DefaultHeaders: binding.DefaultHeaders,
+		Credential:     binding.Credential,
+	}
+	if binding.Idempotency != nil {
+		out.IdempotencyHeader = binding.Idempotency.Header
+	}
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		return ""
+	}
+	return digestBytes(encoded)
 }
 
 func uniqueSorted(values []string) []string {

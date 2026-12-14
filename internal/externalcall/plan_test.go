@@ -152,6 +152,44 @@ func TestBuildPlanUsesWholeRequestBodyAndChecksIt(t *testing.T) {
 	}
 }
 
+func TestBindingRefusesCredentialSmugglingAndUntransmittedKeys(t *testing.T) {
+	binding := loadFixtureBinding(t)
+	binding.BaseURL = "http://user:password@127.0.0.1:1"
+	if err := binding.Validate(); err == nil {
+		t.Fatal("a base URL with userinfo was accepted")
+	}
+
+	binding = loadFixtureBinding(t)
+	binding.Credential = &Credential{Scheme: "api-key-header", Env: "TOKEN", Header: "Idempotency-Key"}
+	if err := binding.Validate(); err == nil {
+		t.Fatal("a credential header colliding with the idempotency header was accepted")
+	}
+
+	binding = loadFixtureBinding(t)
+	binding.Lookup = &LookupBinding{Method: "GET", Path: "/v1/operations"}
+	binding.Idempotency = nil
+	if err := binding.Validate(); err == nil {
+		t.Fatal("a lookup path with no key placeholder and no idempotency header was accepted")
+	}
+
+	binding = loadFixtureBinding(t)
+	binding.DefaultHeaders = map[string]string{"Authorization": "Bearer smuggled"}
+	if err := binding.Validate(); err == nil {
+		t.Fatal("a default header that sets Authorization was accepted")
+	}
+}
+
+func TestBuildPlanRefusesAKeyTheBindingCannotTransmit(t *testing.T) {
+	contract := loadFixtureContract(t)
+	binding := loadFixtureBinding(t)
+	binding.Idempotency = nil
+	_, err := BuildPlan(contract, binding, "createOrder",
+		[]string{"customerId=C1", "quantity=3", "unitPrice=1", "currency=JPY"}, nil, nil, nil, "K1")
+	if Code(err) != "IDEMPOTENCY_KEY_WITHOUT_TRANSMISSION" {
+		t.Fatalf("error code = %q (%v)", Code(err), err)
+	}
+}
+
 func TestBuildPlanRefusesWholeBodyMissingRequiredField(t *testing.T) {
 	contract := loadFixtureContract(t)
 	binding := loadFixtureBinding(t)

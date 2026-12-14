@@ -212,6 +212,36 @@ func TestExecuteRedactsAQueryCredentialFromATransportError(t *testing.T) {
 	}
 }
 
+func TestExecuteRedactsASecretReflectedInAResponseHeader(t *testing.T) {
+	const secret = "reflected-secret-value"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json; echo="+r.Header.Get("Authorization"))
+		w.Header().Set("X-Idempotent-Replayed", "true "+r.Header.Get("Authorization"))
+		w.WriteHeader(201)
+		fmt.Fprint(w, `{"orderId":"O-1","acceptedQuantity":3,"totalAmount":37.50}`)
+	}))
+	defer server.Close()
+	plan := buildOrderPlan(t, server.URL)
+	result, err := Execute(context.Background(), loadFixtureContract(t), loadFixtureBinding(t), plan,
+		ExecuteOptions{Secret: secret})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		t.Fatalf("marshal result: %v", err)
+	}
+	if strings.Contains(string(encoded), secret) {
+		t.Fatalf("a reflected header carried the secret into the result: %s", encoded)
+	}
+	if result.Response == nil || strings.Contains(result.Response.MediaType, secret) {
+		t.Fatalf("media type carries the secret: %+v", result.Response)
+	}
+	if strings.Contains(result.ReplaySignal, secret) {
+		t.Fatalf("replay signal carries the secret: %q", result.ReplaySignal)
+	}
+}
+
 func TestExecuteDoesNotFollowRedirects(t *testing.T) {
 	var targetHits int32
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

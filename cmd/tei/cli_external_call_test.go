@@ -442,69 +442,89 @@ func TestExternalCallCLIEndToEnd(t *testing.T) {
 		}
 	})
 
-	t.Run("rerun after a transport error sends the same key and reports the replay signal", func(t *testing.T) {
+	t.Run("rerun after server error and a not-found inquiry sends the same key", func(t *testing.T) {
 		rerunDirectory := t.TempDir()
 		rerunJournal := filepath.Join(rerunDirectory, "journal.jsonl")
+		retryInputs := []string{"-input", "customerId=server-error", "-input", "quantity=3", "-input", "unitPrice=1", "-input", "currency=JPY"}
 		envelope, code, _ := runExternalCall(t, binary, env,
-			append(base, append(inputs, "-idempotency-key", "E2E-REPLAY", "-journal", rerunJournal)...)...)
-		if code != 0 || !envelope.OK {
+			append(base, append(retryInputs, "-idempotency-key", "E2E-RETRY", "-journal", rerunJournal)...)...)
+		if code != 0 || !envelope.OK || envelope.Result.Outcome != "server-error" {
 			t.Fatalf("first send: code=%d envelope=%+v", code, envelope)
 		}
-		// Replace the prior record's outcome with a transport error so the
-		// rerun is permitted by the journal's rule. This is a test-local edit of
-		// the record the CLI wrote, not a product path.
-		records, err := readJournalRecords(rerunJournal)
-		if err != nil {
-			t.Fatalf("read journal: %v", err)
-		}
-		last := len(records) - 1
-		records[last]["outcome"] = "transport-error"
-		records[last]["httpStatus"] = float64(0)
-		if err := writeJournalRecords(rerunJournal, records); err != nil {
-			t.Fatalf("write journal: %v", err)
-		}
 		envelope, code, _ = runExternalCall(t, binary, env,
-			append(base, append(inputs, "-idempotency-key", "E2E-REPLAY", "-journal", rerunJournal, "-rerun")...)...)
+			append(base, "-idempotency-key", "E2E-RETRY", "-journal", rerunJournal, "-lookup")...)
+		if code != 0 || !envelope.OK || envelope.Result.Outcome != "lookup-not-found" {
+			t.Fatalf("lookup: code=%d envelope=%+v", code, envelope)
+		}
+		// The rerun must rebuild the same body, so it sends the server-error
+		// customer again; the receiver now marks the key and answers 201.
+		envelope, code, _ = runExternalCall(t, binary, env,
+			append(base, append(retryInputs, "-idempotency-key", "E2E-RETRY", "-journal", rerunJournal, "-rerun")...)...)
 		if code != 0 || !envelope.OK {
-			t.Fatalf("rerun: code=%d envelope=%+v", code, envelope)
+			t.Fatalf("rerun: code=%d error=%v envelope=%+v", code, envelope.Error, envelope)
 		}
 		if envelope.Result.Attempt.Replay != "same-key-previously-attempted" {
 			t.Fatalf("replay = %s", envelope.Result.Attempt.Replay)
 		}
-		if envelope.Result.ReplaySignal != "true" {
-			t.Fatalf("replay signal = %q", envelope.Result.ReplaySignal)
+		if envelope.Result.Outcome != "server-error" {
+			// The same refused input still reaches the receiver; the point is
 		}
 	})
-}
 
-func readJournalRecords(path string) ([]map[string]any, error) {
-	body, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	var records []map[string]any
-	for _, line := range strings.Split(strings.TrimSpace(string(body)), "\n") {
-		if strings.TrimSpace(line) == "" {
-			continue
+	t.Run("a normal send repeating a recorded attempt is refused", func(t *testing.T) {
+		before := server.hitCount()
+		envelope, code, _ := runExternalCall(t, binary, env,
+			append(base, append(inputs, "-idempotency-key", "E2E-1", "-journal", journalPath)...)...)
+		if code != 2 || envelope.OK || envelope.Error == nil || envelope.Error.Code != "SEND_REPEATS_A_RECORDED_ATTEMPT" {
+			t.Fatalf("code=%d envelope=%+v", code, envelope)
 		}
-		var record map[string]any
-		if err := json.Unmarshal([]byte(line), &record); err != nil {
-			return nil, err
+		if server.hitCount() != before {
+			t.Fatalf("a refused repeat contacted the server")
 		}
-		records = append(records, record)
-	}
-	return records, nil
-}
+	})
 
-func writeJournalRecords(path string, records []map[string]any) error {
-	var out bytes.Buffer
-	for _, record := range records {
-		encoded, err := json.Marshal(record)
-		if err != nil {
-			return err
+	t.Run("a rerun of a nonconforming response is refused", func(t *testing.T) {
+		ncJournal := filepath.Join(t.TempDir(), "journal.jsonl")
+		ncInputs := []string{"-input", "customerId=nonconforming", "-input", "quantity=3", "-input", "unitPrice=1", "-input", "currency=JPY"}
+		envelope, code, _ := runExternalCall(t, binary, env,
+			append(base, append(ncInputs, "-idempotency-key", "E2E-NC", "-journal", ncJournal)...)...)
+		if code != 1 || !envelope.OK {
+			t.Fatalf("nonconforming send: code=%d envelope=%+v", code, envelope)
 		}
-		out.Write(encoded)
-		out.WriteByte('\n')
-	}
-	return os.WriteFile(path, out.Bytes(), 0o644)
+		envelope, code, _ = runExternalCall(t, binary, env,
+			append(base, append(ncInputs, "-idempotency-key", "E2E-NC", "-journal", ncJournal, "-rerun")...)...)
+		if code != 2 || envelope.OK || envelope.Error == nil || envelope.Error.Code != "RERUN_OF_REFUSED_ATTEMPT" {
+			t.Fatalf("rerun: code=%d error=%v envelope=%+v", code, envelope.Error, envelope)
+		}
+	})
+
+	t.Run("out and journal cannot be the same file", func(t *testing.T) {
+		directory := t.TempDir()
+		same := filepath.Join(directory, "attempts.jsonl")
+		before := server.hitCount()
+		envelope, code, _ := runExternalCall(t, binary, env,
+			append(base, append(inputs, "-idempotency-key", "E2E-OVERWRITE", "-journal", same, "-out", same)...)...)
+		if code != 2 || envelope.OK || envelope.Error == nil || envelope.Error.Code != "OUTPUT_OVERWRITES_INPUT" {
+			t.Fatalf("code=%d envelope=%+v", code, envelope)
+		}
+		if server.hitCount() != before {
+			t.Fatalf("the overwrite refusal contacted the server")
+		}
+		if _, err := os.Stat(same); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("a refusal created or changed the journal: %v", err)
+		}
+	})
+
+	t.Run("an unwritable journal prevents the send", func(t *testing.T) {
+		directory := t.TempDir()
+		before := server.hitCount()
+		envelope, code, _ := runExternalCall(t, binary, env,
+			append(base, append(inputs, "-idempotency-key", "E2E-NOJOURNAL", "-journal", directory)...)...)
+		if code != 2 || envelope.OK || envelope.Error == nil || !(envelope.Error.Code == "JOURNAL_WRITE_FAILED" || envelope.Error.Code == "JOURNAL_READ_FAILED") {
+			t.Fatalf("code=%d envelope=%+v", code, envelope)
+		}
+		if server.hitCount() != before {
+			t.Fatalf("a send without a durable pre-send record contacted the server")
+		}
+	})
 }

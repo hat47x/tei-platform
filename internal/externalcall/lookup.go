@@ -115,7 +115,11 @@ func PerformLookup(ctx context.Context, contract operationsContract, binding Bin
 	}
 	result.Lookup = lookup
 	if binding.ReplaySignalHeader != "" {
+<<<<<<< HEAD
 		result.ReplaySignal = safeResponseHeader(response.Header.Get(binding.ReplaySignalHeader), request, secret)
+=======
+		result.ReplaySignal = redactSecret(response.Header.Get(binding.ReplaySignalHeader), secret)
+>>>>>>> 847f4d361e (fix(externalcall): record attempts before send and bound rerun to recorded inquiry)
 	}
 	return result, nil
 }

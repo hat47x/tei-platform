@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"time"
 
 	"tei/internal/externalcall"
@@ -70,6 +71,9 @@ func runExternalCallCommand(out io.Writer, args externalCallArgs) (int, error) {
 	if args.lookup && args.idempotencyKey == "" {
 		return failure("LOOKUP_REQUIRES_IDEMPOTENCY_KEY", fmt.Errorf("a lookup needs -idempotency-key"))
 	}
+	if err := rejectExternalCallOverwrite(args); err != nil {
+		return failure("OUTPUT_OVERWRITES_INPUT", err)
+	}
 
 	document, err := os.ReadFile(args.documentPath)
 	if err != nil {
@@ -116,6 +120,8 @@ func runExternalCallCommand(out io.Writer, args externalCallArgs) (int, error) {
 	}
 
 	var result externalcall.Result
+	recordExit := 0
+	receiptWritten := false
 	switch {
 	case args.dryRun:
 		result = notSentResult(plan)
@@ -128,41 +134,83 @@ func runExternalCallCommand(out io.Writer, args externalCallArgs) (int, error) {
 		if err != nil {
 			return failure(externalCallCode(err), err)
 		}
+		if args.journalPath != "" {
+			prior, priorFound := externalcall.PriorAttempt(records, plan)
+			record := externalcall.NewLookupRecord(prior, priorFound, plan, result, time.Now())
+			if appendErr := externalcall.AppendJournal(args.journalPath, record); appendErr != nil {
+				result.JournalError = appendErr.Error()
+				recordExit = 1
+			} else {
+				receiptWritten = true
+			}
+		}
 	case args.rerun:
 		replay, checkErr := externalcall.CheckRerun(records, plan)
 		if checkErr != nil {
 			return failure(externalCallCode(checkErr), checkErr)
 		}
+		attempt := externalcall.AttemptNumberFor(records, args.idempotencyKey)
+		if args.journalPath != "" {
+			intent := externalcall.NewIntentRecord(plan, replay, attempt, time.Now())
+			if appendErr := externalcall.AppendJournal(args.journalPath, intent); appendErr != nil {
+				return failure("JOURNAL_WRITE_FAILED",
+					fmt.Errorf("record the attempt before sending: %w", appendErr))
+			}
+		}
 		result, err = externalcall.Execute(context.Background(), contract, binding, plan, externalcall.ExecuteOptions{
 			Secret:        secret,
 			Mode:          "rerun",
-			AttemptNumber: externalcall.AttemptNumberFor(records, args.idempotencyKey),
+			AttemptNumber: attempt,
 			Replay:        replay,
 		})
 		if err != nil {
 			return failure(externalCallCode(err), err)
 		}
+		if args.journalPath != "" {
+			record := externalcall.NewRecord(plan, result, time.Now())
+			if appendErr := externalcall.AppendJournal(args.journalPath, record); appendErr != nil {
+				result.JournalError = appendErr.Error()
+				recordExit = 1
+			} else {
+				receiptWritten = true
+			}
+		}
 	default:
+		if sendErr := externalcall.CheckSend(records, plan); sendErr != nil {
+			return failure(externalCallCode(sendErr), sendErr)
+		}
+		attempt := externalcall.AttemptNumberFor(records, args.idempotencyKey)
+		if args.journalPath != "" {
+			intent := externalcall.NewIntentRecord(plan, externalcall.ReplayFirst, attempt, time.Now())
+			if appendErr := externalcall.AppendJournal(args.journalPath, intent); appendErr != nil {
+				return failure("JOURNAL_WRITE_FAILED",
+					fmt.Errorf("record the attempt before sending: %w", appendErr))
+			}
+		}
 		result, err = externalcall.Execute(context.Background(), contract, binding, plan, externalcall.ExecuteOptions{
 			Secret:        secret,
 			Mode:          "send",
-			AttemptNumber: externalcall.AttemptNumberFor(records, args.idempotencyKey),
+			AttemptNumber: attempt,
 			Replay:        externalcall.ReplayFirst,
 		})
 		if err != nil {
 			return failure(externalCallCode(err), err)
 		}
+		if args.journalPath != "" {
+			record := externalcall.NewRecord(plan, result, time.Now())
+			if appendErr := externalcall.AppendJournal(args.journalPath, record); appendErr != nil {
+				result.JournalError = appendErr.Error()
+				recordExit = 1
+			} else {
+				receiptWritten = true
+			}
+		}
 	}
 
-	if args.journalPath != "" && !args.dryRun && !args.lookup {
-		now := time.Now()
-		record := externalcall.NewRecord(plan, result, now)
-		if appendErr := externalcall.AppendJournal(args.journalPath, record); appendErr != nil {
-			return failure("JOURNAL_WRITE_FAILED", appendErr)
-		}
+	if receiptWritten && args.journalPath != "" {
 		result.Receipt = &externalcall.Receipt{
 			SchemaVersion: externalcall.JournalSchemaVersion,
-			RecordedAt:    record.RecordedAt,
+			RecordedAt:    time.Now().UTC().Format(time.RFC3339Nano),
 			Journal:       args.journalPath,
 		}
 	}
@@ -180,6 +228,9 @@ func runExternalCallCommand(out io.Writer, args externalCallArgs) (int, error) {
 	}
 	if writeErr := writeExternalCallEnvelope(out, envelope); writeErr != nil {
 		return 2, writeErr
+	}
+	if recordExit != 0 {
+		return recordExit, nil
 	}
 	if result.Outcome == externalcall.OutcomeResponseNonconforming {
 		return 1, nil
@@ -209,6 +260,50 @@ func externalCallCode(err error) string {
 		return code
 	}
 	return "EXTERNAL_CALL_FAILED"
+}
+
+// rejectExternalCallOverwrite refuses an output path that is also the journal
+// or one of the inputs. A result written over the journal would destroy the
+// attempt record it describes; writing over an input would make a repeat of the
+// call read different bytes.
+func rejectExternalCallOverwrite(args externalCallArgs) error {
+	if args.outPath == "" {
+		return nil
+	}
+	for _, other := range []struct {
+		name string
+		path string
+	}{
+		{"journal", args.journalPath},
+		{"document", args.documentPath},
+		{"binding", args.bindingPath},
+		{"request", args.requestPath},
+	} {
+		if other.path == "" {
+			continue
+		}
+		if sameFilesystemPath(args.outPath, other.path) {
+			return fmt.Errorf("-out and -%s name the same file; refusing to overwrite the %s", other.name, other.name)
+		}
+	}
+	return nil
+}
+
+func sameFilesystemPath(a, b string) bool {
+	absoluteA, errA := filepath.Abs(a)
+	absoluteB, errB := filepath.Abs(b)
+	if errA != nil || errB != nil {
+		return filepath.Clean(a) == filepath.Clean(b)
+	}
+	if filepath.Clean(absoluteA) == filepath.Clean(absoluteB) {
+		return true
+	}
+	infoA, statA := os.Stat(absoluteA)
+	infoB, statB := os.Stat(absoluteB)
+	if statA == nil && statB == nil {
+		return os.SameFile(infoA, infoB)
+	}
+	return false
 }
 
 func writeExternalCallEnvelope(out io.Writer, envelope cliResultEnvelope) error {

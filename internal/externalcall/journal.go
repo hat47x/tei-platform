@@ -18,8 +18,13 @@ const JournalSchemaVersion = "tei.external-call-journal/v0"
 // Record is one attempt's durable identity. It is what makes a rerun a decision
 // about a known prior attempt rather than a second blind send.
 type Record struct {
-	SchemaVersion string       `json:"schemaVersion"`
-	Operation     OperationRef `json:"operation"`
+	SchemaVersion string `json:"schemaVersion"`
+	// Kind is send or lookup. An old record without a kind is a send.
+	Kind string `json:"kind,omitempty"`
+	// Phase is started or completed. A started record with no completion is a
+	// crashed or unreadable outcome, not "nothing was sent".
+	Phase     string       `json:"phase,omitempty"`
+	Operation OperationRef `json:"operation"`
 	// RequestHash identifies the request independently of the idempotency key,
 	// so a key reused for a different request is detectable.
 	RequestHash    string `json:"requestHash"`
@@ -32,13 +37,25 @@ type Record struct {
 	RecordedAt     string `json:"recordedAt"`
 }
 
-// RequestHash digests the method, URL and body digest of one plan.
+// Journal record vocabulary.
+const (
+	recordKindSend   = "send"
+	recordKindLookup = "lookup"
+	recordPhaseStart = "started"
+	recordPhaseDone  = "completed"
+	outcomePending   = "pending"
+)
+
+// RequestHash digests the method, URL, body digest and binding identity of one
+// plan. The binding identity is what keeps two sends with the same URL and body
+// but different tenant headers, media type or credential route from sharing a
+// hash.
 func RequestHash(plan RequestPlan) string {
 	bodyDigest := plan.BodyDigest
 	if bodyDigest == "" {
 		bodyDigest = digestBytes(nil)
 	}
-	sum := sha256.Sum256([]byte(strings.ToUpper(plan.Method) + "\n" + plan.URL + "\n" + bodyDigest))
+	sum := sha256.Sum256([]byte(strings.ToUpper(plan.Method) + "\n" + plan.URL + "\n" + bodyDigest + "\n" + plan.BindingIdentity))
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
@@ -96,7 +113,25 @@ func AppendJournal(path string, record Record) error {
 	return nil
 }
 
-// NewRecord builds the record for one result.
+// NewIntentRecord is the durable pre-send record. It is appended before the
+// request leaves the process, so a crash after send leaves a record that says
+// the outcome is unknown rather than no attempt at all.
+func NewIntentRecord(plan RequestPlan, replay string, attempt int, at time.Time) Record {
+	return Record{
+		SchemaVersion:  JournalSchemaVersion,
+		Kind:           recordKindSend,
+		Phase:          recordPhaseStart,
+		Operation:      plan.Operation,
+		RequestHash:    RequestHash(plan),
+		IdempotencyKey: plan.Idempotency.Key,
+		Attempt:        attempt,
+		Outcome:        outcomePending,
+		Replay:         replay,
+		RecordedAt:     at.UTC().Format(time.RFC3339Nano),
+	}
+}
+
+// NewRecord builds the completion record for one result.
 func NewRecord(plan RequestPlan, result Result, at time.Time) Record {
 	status := 0
 	responseDigest := ""
@@ -106,6 +141,8 @@ func NewRecord(plan RequestPlan, result Result, at time.Time) Record {
 	}
 	return Record{
 		SchemaVersion:  JournalSchemaVersion,
+		Kind:           recordKindSend,
+		Phase:          recordPhaseDone,
 		Operation:      plan.Operation,
 		RequestHash:    RequestHash(plan),
 		IdempotencyKey: plan.Idempotency.Key,
@@ -118,12 +155,43 @@ func NewRecord(plan RequestPlan, result Result, at time.Time) Record {
 	}
 }
 
-// PriorAttempt finds the latest record for the same operation and idempotency
-// key. It returns false when the key was never attempted.
+// NewLookupRecord builds the record for one result inquiry. It is a separate
+// kind so a lookup can permit a later rerun without being mistaken for a send.
+func NewLookupRecord(prior Record, priorFound bool, plan RequestPlan, result Result, at time.Time) Record {
+	status := 0
+	responseDigest := ""
+	if result.Lookup != nil {
+		status = result.Lookup.Status
+		responseDigest = result.Lookup.BodyDigest
+	}
+	record := Record{
+		SchemaVersion:  JournalSchemaVersion,
+		Kind:           recordKindLookup,
+		Phase:          recordPhaseDone,
+		Operation:      plan.Operation,
+		IdempotencyKey: plan.Idempotency.Key,
+		Outcome:        result.Outcome,
+		HTTPStatus:     status,
+		ResponseDigest: responseDigest,
+		RecordedAt:     at.UTC().Format(time.RFC3339Nano),
+	}
+	if priorFound {
+		record.Operation = prior.Operation
+		record.RequestHash = prior.RequestHash
+		record.IdempotencyKey = prior.IdempotencyKey
+	}
+	return record
+}
+
+// PriorAttempt finds the latest send record for the same operation, key and
+// request hash. A lookup record never answers this question.
 func PriorAttempt(records []Record, plan RequestPlan) (Record, bool) {
 	var found Record
 	ok := false
 	for _, record := range records {
+		if record.Kind != "" && record.Kind != recordKindSend {
+			continue
+		}
 		if record.IdempotencyKey != plan.Idempotency.Key || record.IdempotencyKey == "" {
 			continue
 		}
@@ -136,13 +204,53 @@ func PriorAttempt(records []Record, plan RequestPlan) (Record, bool) {
 	return found, ok
 }
 
+// LatestLookup finds the latest inquiry record for the same key and request.
+func LatestLookup(records []Record, plan RequestPlan) (Record, bool) {
+	var found Record
+	ok := false
+	for _, record := range records {
+		if record.Kind != recordKindLookup {
+			continue
+		}
+		if record.IdempotencyKey != plan.Idempotency.Key || record.IdempotencyKey == "" {
+			continue
+		}
+		if record.RequestHash != RequestHash(plan) {
+			continue
+		}
+		found = record
+		ok = true
+	}
+	return found, ok
+}
+
+// CheckSend refuses a normal send that would repeat a recorded attempt. The
+// caller who intends a repeat must say -rerun, and that path is checked against
+// the prior outcome and inquiry separately.
+func CheckSend(records []Record, plan RequestPlan) error {
+	if plan.Idempotency.Key == "" {
+		return nil
+	}
+	prior, ok := PriorAttempt(records, plan)
+	if !ok {
+		return nil
+	}
+	if prior.RequestHash != RequestHash(plan) {
+		return newError("IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REQUEST",
+			"key %q was used for a different request (%s); reusing it would hide that the two requests differ",
+			plan.Idempotency.Key, prior.RequestHash)
+	}
+	return newError("SEND_REPEATS_A_RECORDED_ATTEMPT",
+		"key %q already has a recorded attempt (outcome %s); use -rerun after -lookup, or choose a new key",
+		plan.Idempotency.Key, prior.Outcome)
+}
+
 // CheckRerun decides whether a rerun may be sent, before anything leaves the
 // process.
 //
-// The three refusals are separate on purpose: "no prior attempt" is a caller
-// mistake; "same key, different request" is a conflict that a resend would hide;
-// and "a prior response was already received" may be satisfied by lookup rather
-// than by a second send.
+// A refusal that could be answered by inquiry asks for it first. Only a lookup
+// that reports not-found permits the resend; an observed inquiry is not a
+// licence to send again.
 func CheckRerun(records []Record, plan RequestPlan) (replay string, err error) {
 	if plan.Idempotency.Key == "" {
 		return "", newError("RERUN_REQUIRES_IDEMPOTENCY_KEY",
@@ -164,17 +272,44 @@ func CheckRerun(records []Record, plan RequestPlan) (replay string, err error) {
 		return "", newError("RERUN_OF_RECEIVED_RESPONSE_REQUIRES_LOOKUP",
 			"the prior attempt for key %q already received a response (status %d); inquire with -lookup before deciding whether another send is needed",
 			plan.Idempotency.Key, prior.HTTPStatus)
+	case OutcomeAuthRejected, OutcomeRequestRejected, OutcomeEndpointRejected,
+		OutcomeResponseNonconforming, OutcomeUnexpectedStatus:
+		return "", newError("RERUN_OF_REFUSED_ATTEMPT",
+			"the prior attempt for key %q was refused (outcome %s); a resend of the same request would be refused for the same reason",
+			plan.Idempotency.Key, prior.Outcome)
 	}
-	return ReplaySameKeyBefore, nil
+	lookup, ok := LatestLookup(records, plan)
+	if !ok {
+		return "", newError("RERUN_REQUIRES_LOOKUP_RESULT",
+			"the prior attempt for key %q has outcome %s; inquire with -lookup and record the inquiry before resending",
+			plan.Idempotency.Key, prior.Outcome)
+	}
+	switch lookup.Outcome {
+	case OutcomeLookupNotFound:
+		return ReplaySameKeyBefore, nil
+	case OutcomeLookupObserved:
+		return "", newError("RERUN_OF_RECEIVED_RESPONSE_REQUIRES_LOOKUP",
+			"the inquiry for key %q already observed a response (status %d); do not resend",
+			plan.Idempotency.Key, lookup.HTTPStatus)
+	default:
+		return "", newError("RERUN_REQUIRES_LOOKUP_RESULT",
+			"the inquiry for key %q did not report not-found (outcome %s); resending is not authorized by it",
+			plan.Idempotency.Key, lookup.Outcome)
+	}
 }
 
-// AttemptNumberFor counts the prior attempts with the same key.
+// AttemptNumberFor counts the prior sends with the same key. Started intents
+// count; completion records do not double-count them.
 func AttemptNumberFor(records []Record, key string) int {
 	number := 0
 	for _, record := range records {
-		if record.IdempotencyKey == key && key != "" {
-			number++
+		if record.IdempotencyKey != key || key == "" {
+			continue
 		}
+		if record.Kind == recordKindLookup || record.Phase == recordPhaseDone {
+			continue
+		}
+		number++
 	}
 	return number + 1
 }

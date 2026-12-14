@@ -64,15 +64,81 @@ func TestCheckRerunRefusesAfterReceivedResponse(t *testing.T) {
 	}
 }
 
-func TestCheckRerunAllowsRetryAfterTransportError(t *testing.T) {
+func TestCheckRerunRequiresLookupAfterTransportError(t *testing.T) {
 	plan := buildOrderPlan(t, "http://127.0.0.1:18080")
 	record := NewRecord(plan, Result{Outcome: OutcomeTransportError, Attempt: Attempt{Number: 1}}, mustTime(t))
-	replay, err := CheckRerun([]Record{record}, plan)
+	_, err := CheckRerun([]Record{record}, plan)
+	if Code(err) != "RERUN_REQUIRES_LOOKUP_RESULT" {
+		t.Fatalf("error code = %q (%v)", Code(err), err)
+	}
+}
+
+func TestCheckRerunAllowsRetryAfterTransportErrorAndNotFoundLookup(t *testing.T) {
+	plan := buildOrderPlan(t, "http://127.0.0.1:18080")
+	send := NewRecord(plan, Result{Outcome: OutcomeTransportError, Attempt: Attempt{Number: 1}}, mustTime(t))
+	lookup := NewLookupRecord(send, true, plan, Result{Outcome: OutcomeLookupNotFound, Lookup: &LookupResult{Status: 404}}, mustTime(t))
+	replay, err := CheckRerun([]Record{send, lookup}, plan)
 	if err != nil {
 		t.Fatalf("CheckRerun: %v", err)
 	}
 	if replay != ReplaySameKeyBefore {
 		t.Fatalf("replay = %s", replay)
+	}
+}
+
+func TestCheckRerunRefusesObservedLookup(t *testing.T) {
+	plan := buildOrderPlan(t, "http://127.0.0.1:18080")
+	send := NewRecord(plan, Result{Outcome: OutcomeServerError, Attempt: Attempt{Number: 1}}, mustTime(t))
+	lookup := NewLookupRecord(send, true, plan, Result{Outcome: OutcomeLookupObserved, Lookup: &LookupResult{Status: 200}}, mustTime(t))
+	_, err := CheckRerun([]Record{send, lookup}, plan)
+	if Code(err) != "RERUN_OF_RECEIVED_RESPONSE_REQUIRES_LOOKUP" {
+		t.Fatalf("error code = %q (%v)", Code(err), err)
+	}
+}
+
+func TestCheckRerunRefusesARefusedAttempt(t *testing.T) {
+	plan := buildOrderPlan(t, "http://127.0.0.1:18080")
+	record := NewRecord(plan, Result{Outcome: OutcomeAuthRejected, Attempt: Attempt{Number: 1},
+		Response: &ResponseObservation{Status: 401}}, mustTime(t))
+	_, err := CheckRerun([]Record{record}, plan)
+	if Code(err) != "RERUN_OF_REFUSED_ATTEMPT" {
+		t.Fatalf("error code = %q (%v)", Code(err), err)
+	}
+}
+
+func TestCheckSendRefusesARepeatWithAJournalRecord(t *testing.T) {
+	plan := buildOrderPlan(t, "http://127.0.0.1:18080")
+	record := NewRecord(plan, Result{Outcome: OutcomeServerError, Attempt: Attempt{Number: 1}}, mustTime(t))
+	err := CheckSend([]Record{record}, plan)
+	if Code(err) != "SEND_REPEATS_A_RECORDED_ATTEMPT" {
+		t.Fatalf("error code = %q (%v)", Code(err), err)
+	}
+}
+
+func TestCheckSendAllowsAKeyWithoutAPriorRecord(t *testing.T) {
+	plan := buildOrderPlan(t, "http://127.0.0.1:18080")
+	if err := CheckSend(nil, plan); err != nil {
+		t.Fatalf("CheckSend: %v", err)
+	}
+}
+
+func TestRequestHashIncludesTheNonSecretBindingIdentity(t *testing.T) {
+	contract := loadFixtureContract(t)
+	binding := loadFixtureBinding(t)
+	planA, err := BuildPlan(contract, binding, "createOrder",
+		[]string{"customerId=C1", "quantity=3", "unitPrice=1", "currency=JPY"}, nil, nil, nil, "K1")
+	if err != nil {
+		t.Fatalf("BuildPlan: %v", err)
+	}
+	other := binding
+	other.DefaultHeaders = map[string]string{"X-Tenant": "B"}
+	planB, err := BuildPlan(contract, other, "createOrder",
+		[]string{"customerId=C1", "quantity=3", "unitPrice=1", "currency=JPY"}, nil, nil, nil, "K1")
+	if err != nil {
+		t.Fatalf("BuildPlan: %v", err)
+	}
+	if RequestHash(planA) == RequestHash(planB) {
+		t.Fatal("a tenant header change did not change the request hash")
 	}
 }
 
