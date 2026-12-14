@@ -105,6 +105,12 @@ witnessは読まれた位置に依存せず未読/欠落行に隠されない。
 `TestSomeAbovePartialReadWithWitnessConfirms`・`TestSomeBelowIsStrict`・
 `TestSomeOutsideWitnessAndWrongRange`）。
 
+**製品registry語彙の分類**: 製品`BuiltinImplementations`の全47名は、本Referenceが
+運ぶ13名（`referenceOperators`／`rowReferenceOperators`）か、明示的に運ばない34名
+（day/presence/truth族と残りの片面形）に分類される。新規builtinが未分類だと
+`TestProductBuiltinVocabularyIsClassified`がFAILし、運ぶか範囲外として分類するかを
+強制する（最小Referenceの境界を黙って漂移させない）。
+
 ### 集約（sum／count）と明示NULL Policy
 
 - `tei.number.sum_at_most` は行のamountを合計し、関係のlimitと比較する。`absent as zero`を
