@@ -42,13 +42,19 @@ func projectIndexTraceCommand(out io.Writer, workspacePath, worldPath, format, t
 			fmt.Errorf("feature %s is not in this Workspace's feature map", id)), 1)
 	}
 	if format == "text" {
-		writeProjectIndexTraceText(out, trace)
+		if err := writeProjectIndexTraceText(out, trace); err != nil {
+			return 2, err
+		}
 		return 0, nil
 	}
-	return emitResult(out, resultEnvelope("project-index", resultModeTrace, projectIndexTraceValue{
+	code, err := emitResult(out, resultEnvelope("project-index", resultModeTrace, projectIndexTraceValue{
 		Trace:     trace,
 		Workspace: workspaceIdentityPointer(result),
 	}), 0)
+	if err != nil {
+		return 2, err
+	}
+	return code, nil
 }
 
 type projectIndexTraceValue struct {
@@ -56,7 +62,7 @@ type projectIndexTraceValue struct {
 	Workspace *workspace.WorkspaceIdentity `json:"workspace,omitempty"`
 }
 
-func writeProjectIndexTraceText(out io.Writer, trace projectindex.Trace) {
+func writeProjectIndexTraceText(out io.Writer, trace projectindex.Trace) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "フィーチャ: %s (%s)\n", trace.Feature.ID, trace.Feature.Title)
 	if trace.Feature.Summary != "" {
@@ -105,23 +111,34 @@ func writeProjectIndexTraceText(out io.Writer, trace projectindex.Trace) {
 	}
 
 	fmt.Fprintf(&b, "\n参照:\n")
+	fmt.Fprintf(&b, "  入ってくる参照はフィーチャ宛ての辺のみです。所有する意味IDの全利用者を列挙するものではありません。\n")
 	if len(trace.Outgoing) == 0 && len(trace.Incoming) == 0 {
 		fmt.Fprintf(&b, "  なし（この Load の Source Index で観測された辺を含む）\n")
 	}
 	for _, reference := range trace.Outgoing {
 		fmt.Fprintf(&b, "  -> %s (%s) %s\n", reference.To, reference.Kind, referenceMark(reference))
+		for _, evidence := range reference.Evidence {
+			fmt.Fprintf(&b, "    根拠: %s:%d\n", evidence.Path, evidence.Range.Start.Line)
+		}
 	}
 	for _, reference := range trace.Incoming {
 		fmt.Fprintf(&b, "  <- %s (%s) %s\n", reference.From, reference.Kind, referenceMark(reference))
+		for _, evidence := range reference.Evidence {
+			fmt.Fprintf(&b, "    根拠: %s:%d\n", evidence.Path, evidence.Range.Start.Line)
+		}
 	}
 
 	if len(trace.Findings) > 0 {
-		fmt.Fprintf(&b, "\nこのフィーチャへの指摘:\n")
+		fmt.Fprintf(&b, "\n読取り経路の指摘・索引全体のエラー:\n")
 		for _, finding := range trace.Findings {
-			fmt.Fprintf(&b, "  %s %s: %s\n", finding.Severity, finding.Code, finding.Message)
+			place := finding.Path
+			if finding.Range != nil && finding.Range.Start.Line > 0 {
+				place = fmt.Sprintf("%s:%d", finding.Path, finding.Range.Start.Line)
+			}
+			fmt.Fprintf(&b, "  %s %s (%s): %s\n", finding.Severity, finding.Code, place, finding.Message)
 		}
 	} else {
-		fmt.Fprintf(&b, "\nこのフィーチャへの指摘: なし\n")
+		fmt.Fprintf(&b, "\n読取り経路の指摘・索引全体のエラー: なし\n")
 	}
 
 	if len(trace.Children) > 0 {
@@ -131,7 +148,8 @@ func writeProjectIndexTraceText(out io.Writer, trace projectindex.Trace) {
 		}
 	}
 	fmt.Fprintf(&b, "\nこの読みは、実装・検証・実行の証明ではありません。参照は宣言とこの Load の Source Index の観測だけです。\n")
-	io.WriteString(out, b.String())
+	_, err := io.WriteString(out, b.String())
+	return err
 }
 
 func referenceMark(reference projectindex.Reference) string {

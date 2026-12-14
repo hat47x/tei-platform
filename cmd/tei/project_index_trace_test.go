@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -69,6 +70,14 @@ func TestProjectIndexTraceProjectsTheFeatureReadingPath(t *testing.T) {
 	if edge["to"] != "customer.customer" || edge["kind"] != "subject" || edge["observed"] != true {
 		t.Fatalf("edge=%+v", edge)
 	}
+	evidence, _ := edge["evidence"].([]any)
+	if len(evidence) == 0 {
+		t.Fatalf("observed edge has no source evidence: %+v", edge)
+	}
+	first, _ := evidence[0].(map[string]any)
+	if first["path"] != "semantic/sales/capability.tei" {
+		t.Fatalf("unexpected evidence location: %+v", first)
+	}
 }
 
 func TestProjectIndexTraceOfARootListsChildren(t *testing.T) {
@@ -108,6 +117,7 @@ func TestProjectIndexTraceTextReadsLikeAPath(t *testing.T) {
 		"最初に読む:",
 		"semantic/sales/order.tei.md",
 		"-> customer.customer (subject) 宣言・観測",
+		"根拠: semantic/sales/capability.tei:",
 		"証明ではありません",
 	} {
 		if !strings.Contains(out.String(), want) {
@@ -154,5 +164,26 @@ func TestProjectIndexTraceReadsTheShippedStageExample(t *testing.T) {
 	path, _ := result["path"].([]any)
 	if len(path) != 2 || path[0].(map[string]any)["id"] != "design" {
 		t.Fatalf("path=%+v", path)
+	}
+}
+
+type projectIndexTraceRejectedWriter struct {
+	err error
+}
+
+func (w projectIndexTraceRejectedWriter) Write([]byte) (int, error) {
+	return 0, w.err
+}
+
+func TestProjectIndexTracePropagatesOutputFailure(t *testing.T) {
+	root := filepath.Join(testRepositoryRoot(t), "testdata", "project-index", "nested")
+	want := errors.New("trace output unavailable")
+	for _, format := range []string{"text", "json"} {
+		t.Run(format, func(t *testing.T) {
+			code, err := projectIndexTraceCommand(projectIndexTraceRejectedWriter{err: want}, root, "", format, "sales", 0)
+			if code != 2 || !errors.Is(err, want) {
+				t.Fatalf("code=%d error=%v, want code 2 and output failure %v", code, err, want)
+			}
+		})
 	}
 }
