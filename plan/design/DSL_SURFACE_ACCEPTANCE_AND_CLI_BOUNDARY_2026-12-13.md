@@ -221,9 +221,12 @@ immutable/roleは拒否、Relationはnative `data`宣言のみ。
   `E_PRODUCT_RULE_ROW_FLAG`（Aを選ぶと本診断は到達不能になるため削除か再定義）。
 - `cmd/tei`全fixture横断の拒否表: `sales.partial`／`product.rules`は「製品validateで拒否」から
   「参照loweringで拒否」へ移動（2エントリ）。
-- 意味の喪失: per-record operatorでrefute確定する部分読みpolicyの実証が消えるため、
-  row-scoped operatorへ移すか、policy実証を別fixtureで代替する必要がある。
-- 見積り規模: 実装1日未満（小さめ）だが、**意味の喪失をどう補うかが判断の本体**。
+- **訂正（2026-12-15の自己レビュー）**: 部分読みpolicyの実証はper-recordに依存しない。
+  `aggregates.demo.dsl`＋`rows.aggregates.partial.json`が、row-scopedの`every-at-most`（refutes）で
+  `not-satisfied / counterexample-in-rows / coverage=partial`、witnessの無い`count-at-most`で
+  `undecided / rows-partially-read`を既に固定している（`TestRowScopedRefutationSettlesOnPartialRead`）。
+  したがってAで失われるのは**per-record版の実演**だけで、policyそのものは失われない。
+- 見積り規模: 実装1日未満。残る論点は「per-recordでもrefuteを許す意味的必然があるか」のみ。
 
 ## D6. `tei.*` namespace のoperator宣言を source 内で許すか（意味判断待ち）
 
