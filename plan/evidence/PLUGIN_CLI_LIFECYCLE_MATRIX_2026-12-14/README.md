@@ -322,10 +322,42 @@ for _, name := range acceptedCommands {
 
 **統合前の最小作業**: P0-2 側でこの4件の placement（名前空間 `plugin`・動詞）と `cliCommandDecl` 宣言を足し、`cliCommonVerbs` に無い動詞（`recheck`・`sign` など）を共通動詞へ入れるか、コマンド側の綴りを確認する。4件を足さずに統合しない。
 
+### 6.1 マージを実際に試した（予測ではなく実測）
+
+上の「統合すると試験が落ちる」は**試験コードを読んだ推論**だった。実際に確かめるため、**P0-2 の HEAD `4e516405c` に detached worktree を作り**（相手のbranchは触らない）、`origin/main` をマージした。
+
+**実測1: マージは内容衝突する。** 2ファイル:
+
+| ファイル | 衝突の中身 |
+| --- | --- |
+| `cmd/tei/cli_result.go` | P0-2 は `isResultEnvelopeCommand` の switch を**宣言由来の関数へ置き換えた**。main は**同じ switch に4件の新コマンドを足した** |
+| `cmd/tei/cli_flag_contract.go` | 同じ領域の同種の衝突 |
+
+**つまり衝突は、main の新コマンドと P0-2 のリファクタがちょうど同じ場所で交わるために起きている。**
+
+**実測2: 「自分のリファクタ側を採る」素朴な解決は、コンパイルが通らない。** `git checkout --ours` で両ファイルを P0-2 側にして `go build ./cmd/tei` を実行すると、**main の新しいファイルが参照する結果符号が未定義**になった:
+
+```text
+resultCodeInvalidPlanDigest          (cli_plugin_plan_recheck.go が参照)
+resultCodeTargetClosureUnverified    (cli_target.go)
+resultCodeTargetExamplesFailed       (cli_target.go)
+resultCodeTargetVerificationFailed   (cli_target.go)
+resultCodeTargetConformanceFailed    (cli_target_conformance.go)
+resultCodeTargetPlacementRefused     (cli_target_place.go)
+```
+
+これらの符号は**main の `cli_result.go`（衝突したまさにそのファイル）で定義されている**（`resultCodeInvalidPlanDigest` は80行目、`resultCodeTargetConformanceFailed` は93行目）。P0-2 側を採るとその定義ごと落ちる。
+
+**したがって正しい解決は「どちらかを選ぶ」ではなく、main が足した符号とコマンドを P0-2 の宣言構造へ載せ替えることである。** これは §6 の最小作業より広い: placement 4件だけでなく、**結果符号6個以上**も宣言側へ移す必要がある。
+
+**この記録が言っていないこと**: `TestCommandSystemCoversTheDispatchSurface` が実際に FAIL することは**実行して確認していない**。素朴な解決ではコンパイルが通らず、試験まで進まなかったためである。**§6 の「試験が落ちる」は依然としてコード読解による推論であり、実測は「マージ衝突」と「素朴な解決でのコンパイル失敗」の2件である。** 正しい解決は P0-2 担当の作業であり、私が代行していない。
+
+確認用の worktree は削除し、**P0-2 の branch は元の HEAD `4e516405c` のまま無変更**であることを確認した。
+
 ## 7. 次の担当へ渡す判断
 
 1. **#951**: `language-plugin`・`operator`・`test-diagnostic` を `CapabilityKind` として採用するか、`ExternalRequirement` や別軸のままにするか。採用しないなら、P0-3 の「共通基盤を完成」の定義をこの三つを除いた範囲へ書き換える。
 2. **#1251**: 選択済みProviderの実呼出しをCLIから一縦断（S2）。`plugin-runtime-plan` の計画を実行へ昇格させない境界を保つ。
 3. **依存関係解決の入口**: パッケージのバイト列を持たない宣言済みプラグインについて、`plugin-dependency-closure` の閉包を読める経路を足すか、`plugin-resolve`/`plugin-inventory` を正として文書化するか。第二の解決器は作らない。（§1.1 で「入口が二つ」ではなく「両入力を要る」に訂正済み。）
-4. **P0-2 担当（#6920/#6961）**: §6 の4コマンドの placement と宣言を統合前に足す。`TestCommandSystemCoversTheDispatchSurface` が統合後 HEAD で通ることを、統合前に確かめる。
+4. **P0-2 担当（#6920/#6961）**: §6 の4コマンドの placement と宣言を統合前に足す。**§6.1 の実測により、作業はそれより広い**: `cli_result.go` の衝突で main が足した結果符号6個以上も宣言側へ載せ替える必要がある。素朴に「自分のリファクタ側を採る」とコンパイルが通らない。`TestCommandSystemCoversTheDispatchSurface` の FAIL は推論であり未実測。
 5. **交換の導線**: 二つの Lock の比較は成立している（§1.2）。**適用の入口が無いのは意図的な境界で、#2550 が所有する**（`cli_contract_values.go` のコメント）。この記録は apply を未実装の穴として扱わない。適用の資格・確認・再読込を決めるのは #2550 である。
