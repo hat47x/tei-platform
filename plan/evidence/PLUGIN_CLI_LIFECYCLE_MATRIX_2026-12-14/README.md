@@ -432,6 +432,15 @@ resultCodeTargetPlacementRefused     (cli_target_place.go)
 - 検証: `go build ./cmd/tei` ok、`TestDependencyClosureWalksADeclaredPlugin` PASS、`TestFindDeclaredPluginDoesNotChooseAVersionByOrder` PASS。
 - **この欠陥は私の実装が持ち込んだものである。** 他セッションの修正が正しい。以後 `-plugin` モードの正本はこの修正を含む状態とする。
 
+**私は修正の効果を自分の環境でも実測した**（他セッションの単体試験を読むだけにしていない）。同じIDを2版（1.0.0・2.0.0）で宣言する一時 Workspace を作り、両コマンドを走らせた:
+
+| コマンド | exit | `ok` | `error.code` | メッセージ |
+| --- | --- | --- | --- | --- |
+| `plugin-dependency-closure -workspace <ws> -plugin tei.dup` | **2** | `false` | `INVALID_ARGUMENT` | `plugin tei.dup has multiple declarations in the supplied catalog: -plugin requires one unambiguous declaration` |
+| `plugin-dependency-coupling -workspace <ws> -plugin tei.dup` | **2** | `false` | `INVALID_ARGUMENT` | 同上 |
+
+**版順で最初の1件を黙って選ぶ挙動は無くなっている。** 曖昧さは入力の問題として拒否される。
+
 ## 10. CI の結果（実測）
 
 HEAD `f6d01bbab3`（最新 main をマージ後）で **PR #8784 の CI が 29/29 すべて pass** した（`gh pr checks 8784` で 29 PASS・0 PENDING・0 FAIL）。
