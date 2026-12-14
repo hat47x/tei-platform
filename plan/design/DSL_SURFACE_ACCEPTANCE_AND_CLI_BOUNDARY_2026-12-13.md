@@ -393,7 +393,7 @@ declaring namespace"）。標準語彙のoperatorは**宣言せず**、manifest�
 
 ## 最終確認日と改訂手順
 
-- 最終確認日: 2026-12-15（AEL check clean、reference 399 PASS、cmd横断PASS）。
+- 最終確認日: 2026-12-15（AEL check clean、reference 400 PASS、cmd横断PASS）。
 - 判断後の下書き: [DSL_SURFACE_DECISION_ACCEPTANCE_DRAFTS_2026-12-15.md](DSL_SURFACE_DECISION_ACCEPTANCE_DRAFTS_2026-12-15.md)。
 - 判断後の作業手順: [DSL_SURFACE_POST_DECISION_PROCEDURE_2026-12-15.md](DSL_SURFACE_POST_DECISION_PROCEDURE_2026-12-15.md)。
 - 改訂時: 再測定の5コマンドを実行し、索引・サマリ・evidenceの数値を同じ変更で更新する。

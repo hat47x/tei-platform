@@ -427,3 +427,35 @@ func TestReliabilityPageNamesTheDetectionExercises(t *testing.T) {
 		t.Fatalf("reliability page names tests that do not exist: %v", missing)
 	}
 }
+
+// The reliability page maps each guard to an evidence section. The cited
+// sections must exist in the evidence record, so a reader can follow the page to
+// the measurement instead of trusting the page alone.
+func TestReliabilityPageMapsGuardsToEvidenceSections(t *testing.T) {
+	pagePath := filepath.Join("..", "..", "plan", "design", "DSL_SURFACE_VERIFICATION_RELIABILITY_2026-12-15.md")
+	raw, err := os.ReadFile(pagePath)
+	if err != nil {
+		t.Fatalf("read reliability page: %v", err)
+	}
+	page := string(raw)
+	if !strings.Contains(page, "## 実測節への対応") {
+		t.Fatalf("reliability page has no evidence mapping section")
+	}
+	evidencePath := filepath.Join("..", "..", "plan", "evidence", "P0_4_DSL_SURFACE_2026-12-13", "README.md")
+	evidenceRaw, err := os.ReadFile(evidencePath)
+	if err != nil {
+		t.Fatalf("read evidence: %v", err)
+	}
+	evidence := string(evidenceRaw)
+
+	sectionPattern := regexp.MustCompile(`§(2\.[0-9]+)`)
+	cited := sectionPattern.FindAllStringSubmatch(page, -1)
+	if len(cited) < 8 {
+		t.Fatalf("reliability page cites only %d evidence sections", len(cited))
+	}
+	for _, m := range cited {
+		if !strings.Contains(evidence, "### "+m[1]+" ") {
+			t.Fatalf("evidence has no section %q cited by the reliability page", m[1])
+		}
+	}
+}
