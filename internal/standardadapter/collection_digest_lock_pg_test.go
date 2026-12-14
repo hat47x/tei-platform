@@ -470,3 +470,147 @@ func TestAReplacementDroppingSeveralKeysDeletesThemInOneStatement(t *testing.T) 
 		t.Fatalf("second outcome=%q, want saved", second.Outcome)
 	}
 }
+
+// TestASeveralNewKeysAreInsertedInOneStatement fixes the insert half of the
+// native-SQL write path (#1129): when every new row states the same columns,
+// the rows are written by ONE multi-row VALUES statement. The independent
+// reader sees exactly the stated rows, so a batching mistake cannot pass.
+func TestASeveralNewKeysAreInsertedInOneStatement(t *testing.T) {
+	dsn := os.Getenv("TEI_CONCURRENT_PG_DSN")
+	if dsn == "" {
+		t.Skip("concurrent PostgreSQL evidence unavailable: TEI_CONCURRENT_PG_DSN unset")
+	}
+	if os.Getenv("TEI_CONCURRENT_PG_CONFIRM_ISOLATED") != "tei_concurrent_e2e" {
+		t.Fatal("refusing to create public collection tables without the explicit disposable database confirmation")
+	}
+
+	writer, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open writer: %v", err)
+	}
+	t.Cleanup(func() { writer.Close() })
+	reader, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open reader: %v", err)
+	}
+	t.Cleanup(func() { reader.Close() })
+	ctx := context.Background()
+	for _, statement := range []string{
+		`DROP TABLE IF EXISTS public.enrollments`,
+		`DROP TABLE IF EXISTS public.courses`,
+		`CREATE TABLE public.courses (course_id bigint PRIMARY KEY, course_name text)`,
+		`CREATE TABLE public.enrollments (enrollment_id bigint PRIMARY KEY, course_id bigint NOT NULL, student_id bigint NOT NULL, status text NOT NULL)`,
+		`INSERT INTO public.courses (course_id, course_name) VALUES (1, 'Algebra')`,
+	} {
+		if _, err := writer.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = writer.ExecContext(context.Background(), `DROP TABLE IF EXISTS public.enrollments`)
+		_, _ = writer.ExecContext(context.Background(), `DROP TABLE IF EXISTS public.courses`)
+	})
+
+	adapter, err := standardadapter.NewCollection(collectionWorld(), writer, standardadapter.PostgresDialect(), "school_core")
+	if err != nil {
+		t.Fatalf("compose collection adapter: %v", err)
+	}
+	adapter.OutcomeWords = standardadapter.Outcomes{Updated: "saved", Conflict: "conflict"}
+	digest, err := adapter.StoredDigest(ctx, "school.enrollment.save_all_direct", int64(1))
+	if err != nil {
+		t.Fatalf("read the empty stored digest: %v", err)
+	}
+
+	// Three new keys, every row stating the same columns: one multi-row INSERT.
+	input := detailInput(digest, []map[string]any{
+		{
+			"school.enrollment.enrollment_id": int64(30),
+			"school.enrollment.student_id":    int64(520),
+			"school.enrollment.status":        "enrolled",
+		},
+		{
+			"school.enrollment.enrollment_id": int64(31),
+			"school.enrollment.student_id":    int64(521),
+			"school.enrollment.status":        "enrolled",
+		},
+		{
+			"school.enrollment.enrollment_id": int64(32),
+			"school.enrollment.student_id":    int64(522),
+			"school.enrollment.status":        "graded",
+		},
+	})
+	result, err := adapter.Invoke(ctx, "school.enrollment.save_all_direct", input)
+	if err != nil {
+		t.Fatalf("apply the replacement: %v", err)
+	}
+	if string(result.Outcome) != "saved" {
+		t.Fatalf("outcome=%q, want saved", result.Outcome)
+	}
+
+	type stored struct {
+		student int64
+		status  string
+	}
+	rows, err := reader.Query(`SELECT enrollment_id, student_id, status FROM public.enrollments WHERE course_id = 1 ORDER BY enrollment_id`)
+	if err != nil {
+		t.Fatalf("read the stored set: %v", err)
+	}
+	defer rows.Close()
+	got := map[int64]stored{}
+	for rows.Next() {
+		var id int64
+		var row stored
+		if err := rows.Scan(&id, &row.student, &row.status); err != nil {
+			t.Fatalf("scan stored row: %v", err)
+		}
+		got[id] = row
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("stored rows: %v", err)
+	}
+	want := map[int64]stored{30: {520, "enrolled"}, 31: {521, "enrolled"}, 32: {522, "graded"}}
+	if len(got) != len(want) {
+		t.Fatalf("stored rows=%v, want %v", got, want)
+	}
+	for id, expected := range want {
+		if got[id] != expected {
+			t.Fatalf("row %d=%v, want %v", id, got[id], expected)
+		}
+	}
+
+	// The batched write is still one replacement per digest: a second save
+	// stating the current digest and the same rows is a no-write save.
+	inSync, err := adapter.StoredDigest(ctx, "school.enrollment.save_all_direct", int64(1))
+	if err != nil {
+		t.Fatalf("read the digest after the insert: %v", err)
+	}
+	if inSync == digest {
+		t.Fatalf("the batched insert did not change the digest")
+	}
+	again, err := adapter.Invoke(ctx, "school.enrollment.save_all_direct", detailInput(inSync, []map[string]any{
+		{
+			"school.enrollment.enrollment_id": int64(30),
+			"school.enrollment.student_id":    int64(520),
+			"school.enrollment.status":        "enrolled",
+		},
+		{
+			"school.enrollment.enrollment_id": int64(31),
+			"school.enrollment.student_id":    int64(521),
+			"school.enrollment.status":        "enrolled",
+		},
+		{
+			"school.enrollment.enrollment_id": int64(32),
+			"school.enrollment.student_id":    int64(522),
+			"school.enrollment.status":        "graded",
+		},
+	}))
+	if err != nil {
+		t.Fatalf("re-apply the same replacement: %v", err)
+	}
+	if string(again.Outcome) != "saved" {
+		t.Fatalf("second outcome=%q, want saved", again.Outcome)
+	}
+	if after, err := adapter.StoredDigest(ctx, "school.enrollment.save_all_direct", int64(1)); err != nil || after != inSync {
+		t.Fatalf("the no-write save changed the digest: %v, err=%v", after, err)
+	}
+}

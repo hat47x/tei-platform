@@ -823,6 +823,7 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 	}
 
 	seen := map[string]bool{}
+	var newRows []newRowInsert
 	for i, raw := range rows {
 		row := raw.(map[string]any)
 		keyRaw := row[string(detail.PrimaryKey[0])]
@@ -948,10 +949,63 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 			placeholders = append(placeholders, placeholder)
 			args = append(args, bound)
 		}
-		statement := fmt.Sprintf(`INSERT INTO %s (%s) VALUES (%s)`,
-			detail.Table, strings.Join(columns, ", "), strings.Join(placeholders, ", "))
-		if _, err := tx.ExecContext(ctx, statement, args...); err != nil {
-			return fmt.Errorf("insert detail row %d: %w", i+1, err)
+		// One INSERT per new row is the fallback; the common case (every new
+		// row states the same columns) is batched below into a single multi-row
+		// VALUES statement (#1129 native SQL), so a large replacement does not
+		// pay one round trip per new key.
+		newRows = append(newRows, newRowInsert{
+			columns:      strings.Join(columns, ", "),
+			placeholders: strings.Join(placeholders, ", "),
+			args:         args,
+			index:        i,
+		})
+	}
+
+	// A multi-row INSERT is emitted only when every queued row states the SAME
+	// column list: VALUES rows must agree on their columns, and the caller may
+	// legitimately omit an optional column on one new row and state it on
+	// another. Grouping by the rendered column list keeps every row's own
+	// column set, so the batched form means exactly what the per-row form meant.
+	if len(newRows) != 0 {
+		grouped := map[string][]newRowInsert{}
+		order := make([]string, 0, len(newRows))
+		for _, row := range newRows {
+			if _, seenGroup := grouped[row.columns]; !seenGroup {
+				order = append(order, row.columns)
+			}
+			grouped[row.columns] = append(grouped[row.columns], row)
+		}
+		for _, columns := range order {
+			group := grouped[columns]
+			if len(group) == 1 {
+				if _, err := tx.ExecContext(ctx,
+					fmt.Sprintf(`INSERT INTO %s (%s) VALUES (%s)`, detail.Table, columns, group[0].placeholders),
+					group[0].args...); err != nil {
+					return fmt.Errorf("insert detail row %d: %w", group[0].index+1, err)
+				}
+				continue
+			}
+			valueRows := make([]string, 0, len(group))
+			bound := make([]any, 0, len(group)*len(group[0].args))
+			position := 0
+			for _, row := range group {
+				placeholders := make([]string, 0, len(row.args))
+				for range row.args {
+					position++
+					placeholder, phErr := placeholderAt(c.Dialect, position)
+					if phErr != nil {
+						return fmt.Errorf("bind the batched detail insert: %w", phErr)
+					}
+					placeholders = append(placeholders, placeholder)
+				}
+				valueRows = append(valueRows, "("+strings.Join(placeholders, ", ")+")")
+				bound = append(bound, row.args...)
+			}
+			if _, err := tx.ExecContext(ctx,
+				fmt.Sprintf(`INSERT INTO %s (%s) VALUES %s`, detail.Table, columns, strings.Join(valueRows, ", ")),
+				bound...); err != nil {
+				return fmt.Errorf("insert %d detail rows: %w", len(group), err)
+			}
 		}
 	}
 
@@ -1008,6 +1062,16 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 // column, with nil meaning SQL NULL.
 type storedDetailRow struct {
 	values map[core.CanonicalID]*string
+}
+
+// newRowInsert is one new detail row waiting to be written: the column list it
+// states, the placeholders that list was rendered with, the bound arguments,
+// and the caller's row index for errors.
+type newRowInsert struct {
+	columns      string
+	placeholders string
+	args         []any
+	index        int
 }
 
 // readStoredDetailRows reads the detail set of one parent inside the caller's
