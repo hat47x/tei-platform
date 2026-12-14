@@ -139,7 +139,7 @@ func (l Loader) LoadDataset(ctx context.Context) (orgaccess.Dataset, error) {
 }
 
 func (l Loader) loadPersons(ctx context.Context, tx pgx.Tx) ([]orgaccess.Person, error) {
-	rows, err := tx.Query(ctx, `SELECT person_id FROM ` + pgx.Identifier{l.schema}.Sanitize() + `.person ORDER BY person_id`)
+	rows, err := tx.Query(ctx, `SELECT person_id FROM `+pgx.Identifier{l.schema}.Sanitize()+`.person ORDER BY person_id`)
 	if err != nil {
 		return nil, fmt.Errorf("read organization persons: %w", err)
 	}
@@ -159,7 +159,7 @@ func (l Loader) loadPersons(ctx context.Context, tx pgx.Tx) ([]orgaccess.Person,
 }
 
 func (l Loader) loadOrgUnits(ctx context.Context, tx pgx.Tx) ([]orgaccess.OrgUnit, error) {
-	rows, err := tx.Query(ctx, `SELECT org_unit_id, COALESCE(supervisor_id, '') FROM ` + pgx.Identifier{l.schema}.Sanitize() + `.org_unit ORDER BY org_unit_id`)
+	rows, err := tx.Query(ctx, `SELECT org_unit_id, COALESCE(supervisor_id, '') FROM `+pgx.Identifier{l.schema}.Sanitize()+`.org_unit ORDER BY org_unit_id`)
 	if err != nil {
 		return nil, fmt.Errorf("read organization units: %w", err)
 	}
@@ -179,7 +179,7 @@ func (l Loader) loadOrgUnits(ctx context.Context, tx pgx.Tx) ([]orgaccess.OrgUni
 }
 
 func (l Loader) loadMemberships(ctx context.Context, tx pgx.Tx) ([]orgaccess.Membership, error) {
-	rows, err := tx.Query(ctx, `SELECT person_id, org_unit_id, valid_from, valid_to FROM ` + pgx.Identifier{l.schema}.Sanitize() + `.membership ORDER BY person_id, org_unit_id, valid_from`)
+	rows, err := tx.Query(ctx, `SELECT person_id, org_unit_id, valid_from, valid_to FROM `+pgx.Identifier{l.schema}.Sanitize()+`.membership ORDER BY person_id, org_unit_id, valid_from`)
 	if err != nil {
 		return nil, fmt.Errorf("read organization memberships: %w", err)
 	}
@@ -205,7 +205,7 @@ func (l Loader) loadMemberships(ctx context.Context, tx pgx.Tx) ([]orgaccess.Mem
 }
 
 func (l Loader) loadPositions(ctx context.Context, tx pgx.Tx) ([]orgaccess.Position, error) {
-	rows, err := tx.Query(ctx, `SELECT position_id, org_unit_id FROM ` + pgx.Identifier{l.schema}.Sanitize() + `.position ORDER BY position_id`)
+	rows, err := tx.Query(ctx, `SELECT position_id, org_unit_id FROM `+pgx.Identifier{l.schema}.Sanitize()+`.position ORDER BY position_id`)
 	if err != nil {
 		return nil, fmt.Errorf("read organization positions: %w", err)
 	}
@@ -225,7 +225,7 @@ func (l Loader) loadPositions(ctx context.Context, tx pgx.Tx) ([]orgaccess.Posit
 }
 
 func (l Loader) loadOccupancies(ctx context.Context, tx pgx.Tx) ([]orgaccess.Occupancy, error) {
-	rows, err := tx.Query(ctx, `SELECT person_id, position_id, valid_from, valid_to FROM ` + pgx.Identifier{l.schema}.Sanitize() + `.occupancy ORDER BY person_id, position_id, valid_from`)
+	rows, err := tx.Query(ctx, `SELECT person_id, position_id, valid_from, valid_to FROM `+pgx.Identifier{l.schema}.Sanitize()+`.occupancy ORDER BY person_id, position_id, valid_from`)
 	if err != nil {
 		return nil, fmt.Errorf("read organization occupancies: %w", err)
 	}
@@ -251,7 +251,7 @@ func (l Loader) loadOccupancies(ctx context.Context, tx pgx.Tx) ([]orgaccess.Occ
 }
 
 func (l Loader) loadRoleAssignments(ctx context.Context, tx pgx.Tx) ([]orgaccess.RoleAssignment, error) {
-	rows, err := tx.Query(ctx, `SELECT person_id, role_id, valid_from, valid_to FROM ` + pgx.Identifier{l.schema}.Sanitize() + `.role_assignment ORDER BY person_id, role_id, valid_from`)
+	rows, err := tx.Query(ctx, `SELECT person_id, role_id, valid_from, valid_to FROM `+pgx.Identifier{l.schema}.Sanitize()+`.role_assignment ORDER BY person_id, role_id, valid_from`)
 	if err != nil {
 		return nil, fmt.Errorf("read organization role assignments: %w", err)
 	}
@@ -277,7 +277,7 @@ func (l Loader) loadRoleAssignments(ctx context.Context, tx pgx.Tx) ([]orgaccess
 }
 
 func (l Loader) loadResponsibilities(ctx context.Context, tx pgx.Tx) ([]orgaccess.Responsibility, error) {
-	rows, err := tx.Query(ctx, `SELECT person_id, org_unit_id, valid_from, valid_to FROM ` + pgx.Identifier{l.schema}.Sanitize() + `.responsibility ORDER BY person_id, org_unit_id, valid_from`)
+	rows, err := tx.Query(ctx, `SELECT person_id, org_unit_id, valid_from, valid_to FROM `+pgx.Identifier{l.schema}.Sanitize()+`.responsibility ORDER BY person_id, org_unit_id, valid_from`)
 	if err != nil {
 		return nil, fmt.Errorf("read organization responsibilities: %w", err)
 	}

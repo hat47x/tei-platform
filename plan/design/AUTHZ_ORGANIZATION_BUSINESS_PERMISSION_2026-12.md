@@ -146,7 +146,7 @@ Membershipは持たない。このスライスは**PersonとMembershipの対応�
 消さない。`ActiveDelegations`は現在有効な代理だけを返す。
 
 - 再委任なし（深さ0）。委任者が同じ役割の代理人であるとき`ErrDelegationChain`。
-- 循環は`ErrDelegationCycle`。2ノード・3ノードの循環を試験で固定する。
+- 循環は`ErrDelegationCycle`。2ノード・3ノードの循環を試験で固定する。**新しい委任の期間と重なる既存委任**を対象にし、asOf時点で未来の委任も含める（未来の委任が後で循環を閉じる経路を残さない）。
 - 期間は**閉区間** `[From, To]`。既存の受注支援のDG-08と同じ。
 - Scope（Case/Tenant）は記録だけ。空は制限なし。所属からTenantを推測しない。
 - 取消しのActor/Basisは必須だが、取り消す現在の権限は検証しない。Hostの現在Authorityが
