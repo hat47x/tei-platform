@@ -459,3 +459,29 @@ func TestReliabilityPageMapsGuardsToEvidenceSections(t *testing.T) {
 		}
 	}
 }
+
+// The delegation record must keep both halves: reports that were adopted (after
+// re-measurement) and reports that failed and were taken over. A record that
+// lists only successes would overstate what delegation contributed.
+func TestDelegationRecordListsBothHalves(t *testing.T) {
+	path := filepath.Join("..", "..", "plan", "design", "DSL_SURFACE_CONTINUATION_GOAL_2026-12-14.md")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read ledger: %v", err)
+	}
+	text := string(raw)
+	start := strings.Index(text, "## 委任の実測")
+	if start < 0 {
+		t.Fatalf("ledger has no delegation record")
+	}
+	record := text[start:]
+	for _, word := range []string{"採用した報告", "無報告/失敗", "再測定"} {
+		if !strings.Contains(record, word) {
+			t.Fatalf("delegation record misses %q", word)
+		}
+	}
+	// Name at least one adopted report and one failed report.
+	if !strings.Contains(record, "read-musubi-map") || !strings.Contains(record, "impl-more-diag-cases") {
+		t.Fatalf("delegation record does not name representative reports")
+	}
+}

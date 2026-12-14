@@ -8,7 +8,7 @@
 
 ## 統合面
 
-記録時点のreference testは**400 PASS**（`TestAcceptanceChecklistPassRowsNameATest`が各PASS行の試験名を検査）。
+記録時点のreference testは**401 PASS**（`TestAcceptanceChecklistPassRowsNameATest`が各PASS行の試験名を検査）。
 
 | 面 | 状態 | 根拠 | 主な試験 |
 | --- | --- | --- | --- |
@@ -36,6 +36,7 @@
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
+| 委任の採用/失敗の記録 | PASS | 台帳が採用13・無報告/失敗8を列挙し、採用は再測定したという規約を明記 | `TestDelegationRecordListsBothHalves` |
 | 一覧から実測節への対応 | PASS | 各ガードをevidence節（§2.x）へ対応づけ、引用節の実在を検査。未記載は初出として明示 | `TestReliabilityPageMapsGuardsToEvidenceSections` |
 | 検証信頼性の一覧 | PASS | 守るもの・ガード・発火条件を1ページ化し、引用した検知演習テストの実在を検査 | `TestReliabilityPageNamesTheDetectionExercises` |
 | 実演の検知演習（validate負例） | PASS | 型を`std.unknown`に壊した射影を製品validateがexit非0で拒否し、`UNKNOWN_SEMANTIC_ATTRIBUTE_TYPE`を名指す | `TestProjectedWorkspaceValidationRefusesABrokenProjection` |
@@ -77,6 +78,7 @@
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
+| 委任の採用/失敗の記録 | PASS | 台帳が採用13・無報告/失敗8を列挙し、採用は再測定したという規約を明記 | `TestDelegationRecordListsBothHalves` |
 | 一覧から実測節への対応 | PASS | 各ガードをevidence節（§2.x）へ対応づけ、引用節の実在を検査。未記載は初出として明示 | `TestReliabilityPageMapsGuardsToEvidenceSections` |
 | 検証信頼性の一覧 | PASS | 守るもの・ガード・発火条件を1ページ化し、引用した検知演習テストの実在を検査 | `TestReliabilityPageNamesTheDetectionExercises` |
 | 実演の検知演習（validate負例） | PASS | 型を`std.unknown`に壊した射影を製品validateがexit非0で拒否し、`UNKNOWN_SEMANTIC_ATTRIBUTE_TYPE`を名指す | `TestProjectedWorkspaceValidationRefusesABrokenProjection` |

@@ -47,21 +47,27 @@ TEIの標準データ型・データ構造・演算・意味Role・写像を発�
 - スカラScopeの意味（製品設計文書に定義が無い。意味決定後に独立Expectedを写す）
 - 意味受理・実Provider/DB・`targetgen`・Stage1→Stage2
 
-## 委任の実測（2026-12-14）
+## 委任の実測（2026-12-15 更新）
 
-`subagent_oss`への委任は**多数回試行**（実装・監査・小タスク。個別の成否は以下の列挙のとおり）。**有用な報告は少数**で、
-委任の成否にかかわらず最終根拠は自分で再測定する。
-（`read-golden-drift`: goldenのdrift要因と更新規約、`read-status-dsl`: `tei commands`は全一覧でない旨の確認、
-`read-validate-codes`: 製品validate診断の一部列挙、`read-operator-namespace`: namespace規則のfile:lineと参照の非対称、
-`read-absent-policy`: absent as 4名と参照Gap、`read-example-requirement`: 例示表要件と参照の差）。
-（`read-musubi-map`: 写像表の演算・G-1・資格文、`read-integration-fixture`: 統合fixtureの宣言読解（1件の誤指摘を訂正）、
-`read-concepts-claims`: 概念fixtureとREADME主張の突合＝claim-gapなし）。残り5回は無報告失敗または無言終了。
-委任報告は**レビューで再測定**する: `read-integration-fixture`の「`demo.line`が未宣言」という指摘は、
-マクロ`defline Line`の展開後には`demo.line`が実在するため**誤り**（`TestIntegrationDeclarationsAgreeWithTheProductParser`が
-製品Parserの読取と一致を固定）。子の指摘は自前の検証と突合してから採用する。
-`crowllm`直指定はセッション不許可、Codex CLIは利用上限のため、本セッションの実作業は
-親エージェントが引き取る。委任結果を採用する場合は、子の報告を再測定してから統合する。
+`subagent_oss`への委任は**合計21回**（実装1・小タスク20）。**採用に至った報告は13回**、
+**無報告/失敗は8回**。成否にかかわらず、採用した報告はすべて**自分で再測定**した。
 
+**採用した報告（再測定してから統合）**
+
+- `audit-diagnostic-cases`: caseの誠実性とガードの穴（数値「77件」は再測定で67件と訂正）。
+- `read-musubi-map` / `read-absent-policy`: Musubi演算・G-1・`absent as`4名と参照Gap。
+- `read-integration-fixture` / `read-concepts-claims`: 統合fixtureと概念fixtureの読解（後者はclaim-gapなしを裏付け、前者の誤指摘1件を訂正）。
+- `read-status-dsl` / `read-golden-drift`: 文書の非主張とgoldenのドリフト要因。
+- `read-validate-codes` / `read-operator-namespace` / `read-example-requirement` / `read-now-steps`: 製品validate診断・namespace規則・例示表要件・NOW5ステップ（いずれもfile:line付き）。
+- `read-a-items`: A2/A4の具体コマンド欠落（三リストへ反映）。
+
+**無報告/失敗**（採用せず、自分で実施）: `probe-diag-shapes`・`impl-more-diag-cases`・
+`audit-operator-guide`・`read-other-worktrees`・`read-namespace-rationale`・`read-d2-d3-basis`・
+`read-doc-quality`・`read-d1-d4-options`（最後は子が正しいworktreeを解決できず）。
+
+**運用**: ①子には再委任禁止・変更ファイル/実テスト/未達の報告を明示。②報告の数値・引用は
+再測定した値だけを採用する。③失敗した作業は親が引き取る。④委任先の追加（`crowllm`等）は
+セッションの許可の問題であり、許可されていない経路を試した回数は成功と数えない。
 
 ## 他セッションのDSL成果（棚卸し 2026-12-15）
 
