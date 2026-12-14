@@ -38,7 +38,7 @@ bash tools/repository-health-check.sh --fast      # go test を除いて実行
 bash tools/repository-health-check.sh --docs-only # plan/文書の検査だけを実行
 ```
 
-**どの変更にどのCIが走るか（[#7070](https://github.com/tei-platform/issues/7070)）：** `plan/` と `docs/` だけを変えたPRは、`go test -count=1 -timeout 60m ./...` を走らせる最重の`tei-repository-health-ci.yml`が**起動しません**（`paths-ignore`で除外）。その代わり`tei-docs-plan-ci.yml`が、その変更が壊しうる検査——公開境界のマーカー、計画・文書の規則（`tools/repository-plan-check`）、ADR索引、claim再資格fixture——を`--docs-only`で走らせます。**`**/*.md` では絞っていません**：`testdata/` の設計文書（`*.tei.md`）はworkspaceの宣言としてGoの試験が読むため、そこを変えたときは全体健全性が走ります。`--docs-only`と`--fast`／`--fix`の併用は拒否されます。
+**どの変更にどのCIが走るか（[#7070](https://github.com/hat47x/tei-platform/issues/7070)）：** `plan/` と `docs/` だけを変えたPRは、`go test -count=1 -timeout 60m ./...` を走らせる最重の`tei-repository-health-ci.yml`が**起動しません**（`paths-ignore`で除外）。その代わり`tei-docs-plan-ci.yml`が、その変更が壊しうる検査——公開境界のマーカー、計画・文書の規則（`tools/repository-plan-check`）、ADR索引、claim再資格fixture——を`--docs-only`で走らせます。**`**/*.md` では絞っていません**：`testdata/` の設計文書（`*.tei.md`）はworkspaceの宣言としてGoの試験が読むため、そこを変えたときは全体健全性が走ります。`--docs-only`と`--fast`／`--fix`の併用は拒否されます。
 
 各段が確かめることは次です。**段の意味を知らずに落ちた段だけを見ると、原因を誤って読みます。**
 
@@ -127,6 +127,8 @@ $ go test ./...    → ok  (exit 0)
 | 意味の構造そのもの | テストファイル内で`ir.World` を組み立て、World の定義と期待を同じファイルに置く | `internal/validation/operator_absent_mapping_type_test.go`（世界定義と期待結果が同一ファイルにあり、実装を参照しない） |
 
 **モックとは違います。** モックは実装が内部で呼ぶ差し替え可能な対象で、実装と同じ知識で答えます。独立Expectedは実装が返す前に確定した外部資料（Seedの行・生byte・設計文書の例の表）であり、実装の誤りを検出できます。モックは実装の「周囲」を制御する手段、独立Expectedは実装の「答え」を定義する手段です。両方は必要に応じて併用しますが、**モックの応答を期待として使わない**でください。
+
+**READMEの約束を、読める例のまま実行で確かめるときは、[README駆動BDD](readme-driven-bdd.md)の節形式を使います。** READMEの制約表と`tei-readme-bdd`ブロックに独立Expectedを置き、`tools/readme-bdd`が例をシェルなしで実行して照合します。ツールはREADMEを書き換えず、期待を実測から更新するフラグを持ちません。失敗したときは制約ID・例・期待・実測の差分がJSONで返るので、生成AIは修正先を選んで同じコマンドを再実行できます。
 
 合成・Mock・参照MemoryStoreで確かめたことと、実CLI／実DB／実Windows WebView2での製品動作は、[状態の語](../plan/NOW.md)（「動く」「試験だけ」「未実装」）で区別して書きます。
 

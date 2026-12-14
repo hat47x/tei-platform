@@ -370,6 +370,49 @@ func TestReadMeasurementFilesFailsClosed(t *testing.T) {
 	}
 }
 
+func TestMeasurementIntakeDistinguishesMissingFromZero(t *testing.T) {
+	for _, version := range []string{DBRealizationMeasurementSchemaVersion, DBRealizationRevisionMeasurementSchemaVersion} {
+		t.Run(version, func(t *testing.T) {
+			record := measurementFixture(func(m *DBRealizationMeasurement) {
+				m.SchemaVersion = version
+				m.P50Microseconds, m.P95Microseconds = 0, 0
+				if version == DBRealizationRevisionMeasurementSchemaVersion {
+					m.ContractSignature = "sha256:" + strings.Repeat("a", 64)
+					m.DeclarationFingerprint = "sha256:" + strings.Repeat("b", 64)
+				}
+			})
+			valid := string(mustMeasurementJSON(t, record))
+			for _, input := range []string{valid, valid + " \n\t"} {
+				got, err := ReadDBRealizationMeasurementsFromBytes([][]byte{[]byte(input)})
+				if err != nil || len(got) != 1 || got[0] != record {
+					t.Fatalf("explicit zero record changed: %#v, %v", got, err)
+				}
+			}
+			for _, tc := range []struct {
+				name string
+				body string
+				want string
+			}{
+				{"missing p50", strings.Replace(valid, `"p50Microseconds":0,`, "", 1), "p50Microseconds"},
+				{"missing p95", strings.Replace(valid, `"p95Microseconds":0,`, "", 1), "p95Microseconds"},
+				{"null p50", strings.Replace(valid, `"p50Microseconds":0`, `"p50Microseconds":null`, 1), "p50Microseconds"},
+				{"null p95", strings.Replace(valid, `"p95Microseconds":0`, `"p95Microseconds":null`, 1), "p95Microseconds"},
+				{"null root", "null", "p50Microseconds"},
+				{"second record", valid + valid, "exactly one JSON record"},
+				{"invalid suffix", valid + "x", "exactly one JSON record"},
+				{"unknown field", strings.TrimSuffix(valid, "}") + `,"unknown":0}`, "unknown field"},
+				{"string percentile", strings.Replace(valid, `"p50Microseconds":0`, `"p50Microseconds":"0"`, 1), "valid measurement record"},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					if _, err := ReadDBRealizationMeasurementsFromBytes([][]byte{[]byte(tc.body)}); err == nil || !strings.Contains(err.Error(), tc.want) {
+						t.Fatalf("intake error = %v, want %q", err, tc.want)
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestMeasurementIntakeKeepsDifferentConditionsApart(t *testing.T) {
 	first := measurementFixture(func(m *DBRealizationMeasurement) {})
 	second := measurementFixture(func(m *DBRealizationMeasurement) {

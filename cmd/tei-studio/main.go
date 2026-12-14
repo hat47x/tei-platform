@@ -241,8 +241,13 @@ func main() {
 	// reach rather than discovering one. Without it every Studio entrance stays
 	// a read projection and a derived write answers EXECUTION_UNSERVICEABLE.
 	var writeDSN string
+	// -write-receipts is the confirmed-result table this deployment created
+	// (#8096). It is a startup setting: the model does not name it, and without
+	// it a capability that declares `receipt required` is refused before it runs.
+	var writeReceipts string
 	flag.Var(&paths, "workspace", "read-only allowed workspace directory (repeatable)")
 	flag.StringVar(&writeDSN, "write-dsn", "", "write-dsn: PostgreSQL DSN for derived writes; when set, the Studio can execute a bound create/update (changes business data, so it is opt-in; requires exactly one -workspace)")
+	flag.StringVar(&writeReceipts, "write-receipts", "", "write-receipts: confirmed-result table this deployment created; required for a capability that declares receipt required. The deployment runs the DDL (ReceiptTableDDL); the Studio never creates schema")
 	flag.IntVar(&port, "port", 43123, "loopback HTTP port for server build")
 	var sourceWriteGrant string
 	flag.StringVar(&sourceWriteGrant, "source-write-grant", "", "operator-issued grant file (outside every workspace) that lets Studio save listed Sources")
@@ -262,7 +267,7 @@ func main() {
 	if err := validateBuildConfiguration(); err != nil {
 		log.Fatal(err)
 	}
-	host, err := newStudioHostWithWriteService(context.Background(), paths, writeDSN)
+	host, err := newStudioHostWithWriteService(context.Background(), paths, writeDSN, writeReceipts)
 	if err != nil {
 		log.Fatal(err)
 	}

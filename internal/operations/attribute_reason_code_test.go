@@ -2,61 +2,50 @@ package operations
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"reflect"
-	"regexp"
-	"sort"
 	"testing"
 
 	"tei/internal/core"
 )
 
-// reasonCodeSectionPattern reads the closed set from the design document between
-// the two HTML comment markers. The document table and AttributeReasonCodes are
-// two representations of one vocabulary, and the test keeps them equal: a code
-// added to the implementation without the table (or the table without the code)
-// fails here.
-var reasonCodeSectionPattern = regexp.MustCompile(`(?s)<!-- tei: attribute-reason-codes -->(.+?)<!-- /tei: attribute-reason-codes -->`)
-var reasonCodeRowPattern = regexp.MustCompile("\\| `([a-z0-9-]+)` \\|")
-
-func TestTheReasonCodeSetIsClosedAndDocumented(t *testing.T) {
+// TestTheReasonCodeSetIsOneClosedTable fixes the shape of the vocabulary
+// (ADR-0051 §2.5, #8534): every code is unique, has a meaning and belongs to one
+// of the two groups, and no code outside the table is emitted by the checks
+// below. The design document no longer lists the codes a second time; it points
+// at this table, so the set is not compared to a copy elsewhere.
+func TestTheReasonCodeSetIsOneClosedTable(t *testing.T) {
 	codes := AttributeReasonCodes()
-	if len(codes) == 0 {
-		t.Fatal("the reason-code set is empty")
+	table := attributeReasonCodeTable
+	if len(codes) == 0 || len(table) != len(codes) {
+		t.Fatalf("reason-code table has %d entries but AttributeReasonCodes has %d", len(table), len(codes))
 	}
 	seen := map[string]bool{}
-	for _, code := range codes {
-		if seen[code] {
-			t.Fatalf("reason code %q is listed twice", code)
+	for i, entry := range table {
+		if seen[entry.Code] {
+			t.Fatalf("reason code %q is listed twice", entry.Code)
 		}
-		seen[code] = true
+		seen[entry.Code] = true
+		if codes[i] != entry.Code {
+			t.Fatalf("entry %d code=%q but AttributeReasonCodes=%q", i, entry.Code, codes[i])
+		}
+		if entry.Meaning == "" {
+			t.Fatalf("reason code %q has no meaning", entry.Code)
+		}
+		switch entry.Group {
+		case attributeReasonGroupNoDeclaration, attributeReasonGroupEditRefusal:
+		default:
+			t.Fatalf("reason code %q has unknown group %q", entry.Code, entry.Group)
+		}
 	}
-
-	documentPath := filepath.Join("..", "..", "plan", "design", "ATTRIBUTE_OPERATION_CONTRACT_2026-12.md")
-	content, err := os.ReadFile(documentPath)
-	if err != nil {
-		t.Fatalf("read the design document: %v", err)
+	// The groups are the two kinds of statement the contract makes: a missing
+	// declaration or a refusal to edit. Both must be populated, so a consumer
+	// that branches on the group cannot lose half the vocabulary.
+	groups := map[string]int{}
+	for _, entry := range table {
+		groups[entry.Group]++
 	}
-	match := reasonCodeSectionPattern.FindStringSubmatch(string(content))
-	if match == nil {
-		t.Fatalf("the design document has no attribute-reason-codes table")
-	}
-	var documented []string
-	for _, row := range reasonCodeRowPattern.FindAllStringSubmatch(match[1], -1) {
-		documented = append(documented, row[1])
-	}
-	if len(documented) == 0 {
-		t.Fatal("the design document's reason-code table is empty")
-	}
-	// The document groups the codes by facet; the implementation lists them in
-	// report order. The comparison is over the set, not the order: a code that is
-	// documented but not implemented (or the reverse) is the failure.
-	sort.Strings(documented)
-	implemented := append([]string(nil), codes...)
-	sort.Strings(implemented)
-	if !reflect.DeepEqual(documented, implemented) {
-		t.Fatalf("documented reason codes=%v, implementation=%v", documented, implemented)
+	if groups[attributeReasonGroupNoDeclaration] == 0 || groups[attributeReasonGroupEditRefusal] == 0 {
+		t.Fatalf("one reason-code group is empty: %v", groups)
 	}
 }
 
@@ -123,11 +112,11 @@ func assertFacetReasonCodes(t *testing.T, label string, contract OperationContra
 		for _, code := range facet.SelectionRange.ReasonCodes {
 			check(name+".selectionRange", code)
 		}
-		for _, code := range facet.RelatedUpdates.ReasonCodes {
-			check(name+".relatedUpdates", code)
+		for _, code := range facet.OnDelete.ReasonCodes {
+			check(name+".onDelete", code)
 		}
-		for _, relation := range facet.RelatedUpdates.Relations {
-			check(name+".relatedUpdates.relation", relation.OnDeleteReasonCode)
+		for _, relation := range facet.OnDelete.Relations {
+			check(name+".onDelete.relation", relation.OnDeleteReasonCode)
 		}
 
 		if facet.InitialValue.State == attributeFacetNotDeclared && facet.InitialValue.ReasonCode == "" {
@@ -150,10 +139,10 @@ func assertFacetReasonCodes(t *testing.T, label string, contract OperationContra
 		if facet.Checks.State == attributeFacetNotDeclared && facet.Checks.ReasonCode == "" {
 			t.Fatalf("%s: checks is not-declared without a reason code", name)
 		}
-		if facet.RelatedUpdates.State == attributeFacetNotDeclared && len(facet.RelatedUpdates.ReasonCodes) == 0 {
-			t.Fatalf("%s: relatedUpdates is not-declared without reason codes", name)
+		if facet.OnDelete.State == attributeFacetNotDeclared && len(facet.OnDelete.ReasonCodes) == 0 {
+			t.Fatalf("%s: onDelete is not-declared without reason codes", name)
 		}
-		for _, relation := range facet.RelatedUpdates.Relations {
+		for _, relation := range facet.OnDelete.Relations {
 			if relation.OnDeleteState == attributeFacetNotDeclared && relation.OnDeleteReasonCode == "" {
 				t.Fatalf("%s: relation %s has no on-delete policy and no reason code", name, relation.Relation)
 			}

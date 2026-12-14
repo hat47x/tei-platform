@@ -151,7 +151,19 @@ type PlanSnapshot struct {
 	SettingsVersion        *string `json:"settingsVersion"`
 	DeclarationFingerprint string  `json:"declarationFingerprint"`
 	SourceFingerprint      string  `json:"sourceFingerprint,omitempty"`
-	PluginLockFingerprint  string  `json:"pluginLockFingerprint,omitempty"`
+	// SourceFingerprintProvenance names where SourceFingerprint came from.
+	// Without it a recheck cannot rebuild the same fact: the same field carries
+	// either the manifest's digest or a supplied Source Index's digest, and a
+	// comparison that substitutes the other provenance reports a movement that
+	// did not happen.
+	SourceFingerprintProvenance string `json:"sourceFingerprintProvenance,omitempty"`
+	PluginLockFingerprint       string `json:"pluginLockFingerprint,omitempty"`
+	// TargetLockFingerprint is the fingerprint of the lock an update plan was
+	// made from. An update is made from two locks, and the recorded diff only
+	// describes what those two said: a recheck that does not rebuild the target
+	// lock would say the facts still hold for a plan whose diff no longer
+	// describes them.
+	TargetLockFingerprint string `json:"targetLockFingerprint,omitempty"`
 	// Permission is "unknown": a plan reads declarations, not a live grant.
 	Permission string `json:"permission"`
 	// Incoming is present only when the plan was made from an incoming package
@@ -160,6 +172,18 @@ type PlanSnapshot struct {
 	// facts about the question and its answer, never a permission.
 	Incoming *PlanIncoming `json:"incoming,omitempty"`
 }
+
+// The closed set of provenances SourceFingerprint can have. A caller that
+// records a fingerprint must record where it came from, and a recheck refuses
+// rather than substituting a different source for the same fact.
+const (
+	// SourceFingerprintProvenanceManifest means the fingerprint is the
+	// Workspace manifest's own digest.
+	SourceFingerprintProvenanceManifest = "manifest"
+	// SourceFingerprintProvenanceSourceIndex means the fingerprint is the digest
+	// of a Source Index file the caller supplied.
+	SourceFingerprintProvenanceSourceIndex = "source-index"
+)
 
 // PlanIncoming is the incoming-package half of the snapshot.
 type PlanIncoming struct {
@@ -256,6 +280,11 @@ type PluginPlanInput struct {
 	// at, when the caller has one. It rides in the snapshot so an applier can
 	// detect a Source that moved after the plan.
 	SourceFingerprint string
+	// SourceFingerprintProvenance names where SourceFingerprint came from
+	// (SourceFingerprintProvenanceManifest or
+	// SourceFingerprintProvenanceSourceIndex). It rides in the snapshot so the
+	// recheck rebuilds the same fact instead of substituting another source.
+	SourceFingerprintProvenance string
 }
 
 // UnknownEnvironmentError reports an environment id the World does not declare.
@@ -450,10 +479,11 @@ func PluginPlan(in PluginPlanInput) (Plan, error) {
 		NotModelled:             planNotModelled(in.Action),
 	}
 	plan.Snapshot = PlanSnapshot{
-		SettingsVersion:        nil,
-		DeclarationFingerprint: declarationFingerprint(plugins),
-		SourceFingerprint:      in.SourceFingerprint,
-		Permission:             "unknown",
+		SettingsVersion:             nil,
+		DeclarationFingerprint:      declarationFingerprint(plugins),
+		SourceFingerprint:           in.SourceFingerprint,
+		SourceFingerprintProvenance: in.SourceFingerprintProvenance,
+		Permission:                  "unknown",
 	}
 	// The incoming package is not part of the declarations, so its fingerprint
 	// and byte digest must ride in the snapshot or an applier cannot tell that
@@ -504,6 +534,15 @@ func PluginPlan(in PluginPlanInput) (Plan, error) {
 	if in.Lock != nil {
 		if fp, err := plugin.EnvironmentLockFingerprint(*in.Lock, env.ID); err == nil {
 			plan.Snapshot.PluginLockFingerprint = fp
+		}
+	}
+	// An update is made from two locks. The diff describes what those two said,
+	// so the target lock rides in the snapshot the same way the current one
+	// does: a recheck that did not rebuild it would vouch for a diff that no
+	// longer describes the facts.
+	if in.TargetLock != nil {
+		if fp, err := plugin.EnvironmentLockFingerprint(*in.TargetLock, env.ID); err == nil {
+			plan.Snapshot.TargetLockFingerprint = fp
 		}
 	}
 
