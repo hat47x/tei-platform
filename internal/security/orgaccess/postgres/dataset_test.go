@@ -90,7 +90,7 @@ func TestLoaderReadsTheOrganizationDatasetFromRealPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatalf("candidates: %v", err)
 	}
-	assertCandidates := func(got orgaccess.CandidateSet, status orgaccess.CandidateStatus, want []orgaccess.Candidate) {
+	assertCandidates := func(t *testing.T, got orgaccess.CandidateSet, status orgaccess.CandidateStatus, want []orgaccess.Candidate) {
 		t.Helper()
 		if got.Status != status || len(got.Reasons) != 0 || !reflect.DeepEqual(got.Candidates, want) {
 			t.Fatalf("candidates: %+v, want %s %+v", got, status, want)
@@ -98,7 +98,7 @@ func TestLoaderReadsTheOrganizationDatasetFromRealPostgres(t *testing.T) {
 	}
 	role01 := orgaccess.Candidate{PersonID: "person-01", Bases: []orgaccess.CandidateBasis{orgaccess.BasisRole}}
 	role03 := orgaccess.Candidate{PersonID: "person-03", Bases: []orgaccess.CandidateBasis{orgaccess.BasisRole}}
-	assertCandidates(candidates, orgaccess.CandidatesResolved, []orgaccess.Candidate{role01})
+	assertCandidates(t, candidates, orgaccess.CandidatesResolved, []orgaccess.Candidate{role01})
 	// Both people hold the same active role. The membership end, not the
 	// role or applicant identity, must be what changes the candidate set.
 	for _, tc := range []struct {
@@ -115,7 +115,7 @@ func TestLoaderReadsTheOrganizationDatasetFromRealPostgres(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			assertCandidates(got, tc.status, tc.want)
+			assertCandidates(t, got, tc.status, tc.want)
 		})
 	}
 	withResponsibility := policy
@@ -124,7 +124,7 @@ func TestLoaderReadsTheOrganizationDatasetFromRealPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertCandidates(got, orgaccess.CandidatesMultiple, []orgaccess.Candidate{
+	assertCandidates(t, got, orgaccess.CandidatesMultiple, []orgaccess.Candidate{
 		role01,
 		{PersonID: "person-02", Bases: []orgaccess.CandidateBasis{orgaccess.BasisResponsibility}},
 	})
