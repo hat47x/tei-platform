@@ -44,6 +44,21 @@ func TestAnyReadingKeepsTheDeclaredType(t *testing.T) {
 			amountID: "10.000",
 			flagID:   "false",
 			codeID:   "7",
+		}}, {Attributes: map[core.CanonicalID]any{
+			amountID: "7",
+			flagID:   false,
+			codeID:   []byte("7"),
+		}}, {Attributes: map[core.CanonicalID]any{
+			amountID: int64(7),
+			flagID:   []byte("false"),
+			codeID:   "false",
+		}}, {Attributes: map[core.CanonicalID]any{
+			amountID: nil,
+			codeID:   "",
+		}}, {Attributes: map[core.CanonicalID]any{
+			amountID: "not-a-number",
+			flagID:   "not-a-truth",
+			codeID:   int64(7),
 		}}}, validationeval.CoverageComplete)
 	if err != nil {
 		t.Fatal(err)
@@ -94,5 +109,61 @@ func TestAnyReadingKeepsTheDeclaredType(t *testing.T) {
 	}
 	if *code.Value.Text != "7" {
 		t.Fatalf("code=%q, want the text 7", *code.Value.Text)
+	}
+
+	// The same spelling in different columns must not collapse their types.
+	for _, index := range []int{1, 2} {
+		row, err := detail.Row(index)
+		if err != nil {
+			t.Fatal(err)
+		}
+		amount, err := row.ReadAny(amountID)
+		if err != nil || amount.State != validationeval.ValuePresent ||
+			amount.Value.Type != semantic.OperatorInputNumber || amount.Value.Number == nil ||
+			amount.Value.Number.Cmp(big.NewRat(7, 1)) != 0 {
+			t.Fatalf("row %d: number reading=%+v err=%v", index, amount, err)
+		}
+		flag, err := row.ReadAny(flagID)
+		if err != nil || flag.State != validationeval.ValuePresent ||
+			flag.Value.Type != semantic.OperatorInputTruth || flag.Value.Truth == nil || *flag.Value.Truth {
+			t.Fatalf("row %d: truth reading=%+v err=%v", index, flag, err)
+		}
+		want := "7"
+		if index == 2 {
+			want = "false"
+		}
+		code, err := row.ReadAny(codeID)
+		if err != nil || code.State != validationeval.ValuePresent ||
+			code.Value.Type != semantic.OperatorInputText || code.Value.Text == nil || *code.Value.Text != want {
+			t.Fatalf("row %d: text reading=%+v err=%v", index, code, err)
+		}
+	}
+
+	missing, err := detail.Row(3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	null, err := missing.ReadAny(amountID)
+	if err != nil || null.State != validationeval.ValueNull {
+		t.Fatalf("SQL NULL: reading=%+v err=%v", null, err)
+	}
+	unfetched, err := missing.ReadAny(flagID)
+	if err != nil || unfetched.State != validationeval.ValueNotFetched {
+		t.Fatalf("unfetched: reading=%+v err=%v", unfetched, err)
+	}
+	empty, err := missing.ReadAny(codeID)
+	if err != nil || empty.State != validationeval.ValuePresent ||
+		empty.Value.Type != semantic.OperatorInputText || empty.Value.Text == nil || *empty.Value.Text != "" {
+		t.Fatalf("empty text: reading=%+v err=%v", empty, err)
+	}
+
+	invalid, err := detail.Row(4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, attribute := range []core.CanonicalID{amountID, flagID, codeID} {
+		if reading, err := invalid.ReadAny(attribute); err == nil {
+			t.Fatalf("%s: invalid representation was accepted: %+v", attribute, reading)
+		}
 	}
 }
