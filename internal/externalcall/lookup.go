@@ -94,7 +94,7 @@ func PerformLookup(ctx context.Context, contract operationsContract, binding Bin
 		Method:      binding.Lookup.Method,
 		URL:         lookupURL,
 		Status:      response.StatusCode,
-		MediaType:   response.Header.Get("Content-Type"),
+		MediaType:   safeResponseHeader(response.Header.Get("Content-Type"), request, secret),
 		BodyDigest:  digestBytes(bodyBytes),
 		Schema:      lookupSchema,
 		Conformance: conformance,
@@ -115,7 +115,7 @@ func PerformLookup(ctx context.Context, contract operationsContract, binding Bin
 	}
 	result.Lookup = lookup
 	if binding.ReplaySignalHeader != "" {
-		result.ReplaySignal = response.Header.Get(binding.ReplaySignalHeader)
+		result.ReplaySignal = safeResponseHeader(response.Header.Get(binding.ReplaySignalHeader), request, secret)
 	}
 	return result, nil
 }

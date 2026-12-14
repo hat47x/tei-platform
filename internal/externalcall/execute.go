@@ -147,13 +147,13 @@ func Execute(ctx context.Context, contract operationsContract, binding Binding, 
 	}
 	result.Response = &ResponseObservation{
 		Status:      response.StatusCode,
-		MediaType:   response.Header.Get("Content-Type"),
+		MediaType:   safeResponseHeader(response.Header.Get("Content-Type"), request, opts.Secret),
 		BodyDigest:  digestBytes(bodyBytes),
 		Schema:      schemaName,
 		Conformance: conformance,
 	}
 	if binding.ReplaySignalHeader != "" {
-		result.ReplaySignal = response.Header.Get(binding.ReplaySignalHeader)
+		result.ReplaySignal = safeResponseHeader(response.Header.Get(binding.ReplaySignalHeader), request, opts.Secret)
 	}
 
 	result.Outcome, result.Retry = classifyResponse(response.StatusCode, conformance)
@@ -188,6 +188,29 @@ func classifyResponse(status int, conformance Conformance) (string, Retry) {
 	default:
 		return OutcomeUnexpectedStatus, Retry{Policy: notRetryable, Reason: "the endpoint answered with a status this call does not classify"}
 	}
+}
+
+// safeResponseHeader omits an observed header if it contains the supplied
+// credential or its known wire encoding. A receiver may echo request headers;
+// exposing the observation must not disclose the credential. This is not a
+// guarantee against arbitrary transformations by the receiver.
+func safeResponseHeader(value string, request *http.Request, secret string) string {
+	if secret == "" {
+		return value
+	}
+	for _, candidate := range []string{secret, url.QueryEscape(secret), url.PathEscape(secret)} {
+		if strings.Contains(value, candidate) {
+			return ""
+		}
+	}
+	// Basic authentication carries a base64 encoding of username:password,
+	// not the password's literal spelling.
+	if authorization := request.Header.Get("Authorization"); strings.HasPrefix(authorization, "Basic ") {
+		if strings.Contains(value, strings.TrimPrefix(authorization, "Basic ")) {
+			return ""
+		}
+	}
+	return value
 }
 
 // redactSecret removes a credential value from free-form text. A transport
