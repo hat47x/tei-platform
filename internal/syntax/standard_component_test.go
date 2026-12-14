@@ -1,6 +1,7 @@
 package syntax_test
 
 import (
+	"strings"
 	"testing"
 
 	"tei/internal/standardcomponent"
@@ -111,5 +112,45 @@ func TestParseStandardBindingRejectsAnUnquotedContextValue(t *testing.T) {
     context database-alias main
 }`).ParseStandardBinding(); err == nil {
 		t.Fatal("an unquoted context value was accepted")
+	}
+}
+
+func TestStandardComponentRejectsRepeatedSingletonClauses(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, want string
+	}{
+		{"same plugin", "plugin tei.auth.standard v1.0.0 plugin tei.auth.standard v1.0.0", "plugin"},
+		{"different plugin", "plugin tei.auth.standard v1.0.0 plugin tei.other v2.0.0", "plugin"},
+		{"kind", "kind login kind job", "kind"},
+		{"type", "item-group principal { item id type std.identifier type std.text }", "type"},
+		{"role", "item-group principal { item id role key role credential-secret }", "role"},
+		{"multiplicity", "item-group principal { item id multiplicity one multiplicity optional }", "multiplicity"},
+		{"required repeated", "item-group principal { item id required required }", "presence"},
+		{"required then optional", "item-group principal { item id required optional }", "presence"},
+		{"optional then required", "item-group principal { item id optional required }", "presence"},
+		{"optional repeated", "item-group principal { item id optional optional }", "presence"},
+		{"intent", "function auth.login { intent command intent query }", "intent"},
+		{"input", "function auth.login { input credential input principal }", "input"},
+		{"output", "function auth.login { output principal output session }", "output"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := "component tei.std.login v1.0.0 { " + tc.body + " }"
+			_, err := syntax.NewParser(src).ParseStandardComponent()
+			if err == nil || !strings.Contains(err.Error(), "duplicate "+tc.want+" clause") {
+				t.Fatalf("expected duplicate %s clause, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
+func TestStandardBindingRejectsRepeatedApplication(t *testing.T) {
+	for _, application := range []string{"portal", "back_office"} {
+		t.Run(application, func(t *testing.T) {
+			src := "bind standard-component tei.std.login v1.0.0 { application portal application " + application + " }"
+			_, err := syntax.NewParser(src).ParseStandardBinding()
+			if err == nil || !strings.Contains(err.Error(), "duplicate application clause") {
+				t.Fatalf("expected duplicate application clause, got %v", err)
+			}
+		})
 	}
 }

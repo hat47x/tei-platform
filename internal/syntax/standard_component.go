@@ -51,6 +51,7 @@ func (p *Parser) ParseStandardComponent() (standardcomponent.Component, error) {
 	if _, err := p.expect(TokenLBrace); err != nil {
 		return out, err
 	}
+	seen := map[string]bool{}
 	for {
 		t, err := p.peek()
 		if err != nil {
@@ -62,6 +63,10 @@ func (p *Parser) ParseStandardComponent() (standardcomponent.Component, error) {
 		}
 		switch t.Text {
 		case "plugin":
+			if seen["plugin"] {
+				return out, p.errAt(t, "duplicate plugin clause")
+			}
+			seen["plugin"] = true
 			_, _ = p.next()
 			pluginTok, err := p.expect(TokenIdent)
 			if err != nil {
@@ -78,6 +83,10 @@ func (p *Parser) ParseStandardComponent() (standardcomponent.Component, error) {
 			}
 			out.PluginVersion = pluginVersion
 		case "kind":
+			if seen["kind"] {
+				return out, p.errAt(t, "duplicate kind clause")
+			}
+			seen["kind"] = true
 			_, _ = p.next()
 			kindTok, err := p.expect(TokenIdent)
 			if err != nil {
@@ -156,6 +165,7 @@ func (p *Parser) parseItem() (standardcomponent.Item, error) {
 		return out, p.errAt(nameTok, "item requires a name")
 	}
 	out.Name = nameTok.Text
+	seen := map[string]bool{}
 	for {
 		t, err := p.peek()
 		if err != nil {
@@ -166,6 +176,10 @@ func (p *Parser) parseItem() (standardcomponent.Item, error) {
 		}
 		switch t.Text {
 		case "type":
+			if seen["type"] {
+				return out, p.errAt(t, "duplicate type clause")
+			}
+			seen["type"] = true
 			_, _ = p.next()
 			typeTok, err := p.expect(TokenIdent)
 			if err != nil {
@@ -177,6 +191,10 @@ func (p *Parser) parseItem() (standardcomponent.Item, error) {
 			}
 			out.Type = typ
 		case "role":
+			if seen["role"] {
+				return out, p.errAt(t, "duplicate role clause")
+			}
+			seen["role"] = true
 			_, _ = p.next()
 			roleTok, err := p.expect(TokenIdent)
 			if err != nil {
@@ -184,6 +202,10 @@ func (p *Parser) parseItem() (standardcomponent.Item, error) {
 			}
 			out.Role = roleTok.Text
 		case "multiplicity":
+			if seen["multiplicity"] {
+				return out, p.errAt(t, "duplicate multiplicity clause")
+			}
+			seen["multiplicity"] = true
 			_, _ = p.next()
 			multTok, err := p.expect(TokenIdent)
 			if err != nil {
@@ -191,9 +213,17 @@ func (p *Parser) parseItem() (standardcomponent.Item, error) {
 			}
 			out.Multiplicity = standardcomponent.Multiplicity(multTok.Text)
 		case "required":
+			if seen["presence"] {
+				return out, p.errAt(t, "duplicate presence clause")
+			}
+			seen["presence"] = true
 			_, _ = p.next()
 			out.Required = true
 		case "optional":
+			if seen["presence"] {
+				return out, p.errAt(t, "duplicate presence clause")
+			}
+			seen["presence"] = true
 			_, _ = p.next()
 			out.Required = false
 		default:
@@ -217,6 +247,7 @@ func (p *Parser) parseStandardFunction() (standardcomponent.Function, error) {
 	if _, err := p.expect(TokenLBrace); err != nil {
 		return out, err
 	}
+	seen := map[string]bool{}
 	for {
 		t, err := p.peek()
 		if err != nil {
@@ -228,6 +259,10 @@ func (p *Parser) parseStandardFunction() (standardcomponent.Function, error) {
 		}
 		switch t.Text {
 		case "intent":
+			if seen["intent"] {
+				return out, p.errAt(t, "duplicate intent clause")
+			}
+			seen["intent"] = true
 			_, _ = p.next()
 			intentTok, err := p.expect(TokenIdent)
 			if err != nil {
@@ -235,6 +270,10 @@ func (p *Parser) parseStandardFunction() (standardcomponent.Function, error) {
 			}
 			out.Intent = intentTok.Text
 		case "input":
+			if seen["input"] {
+				return out, p.errAt(t, "duplicate input clause")
+			}
+			seen["input"] = true
 			_, _ = p.next()
 			groupTok, err := p.expect(TokenIdent)
 			if err != nil {
@@ -242,6 +281,10 @@ func (p *Parser) parseStandardFunction() (standardcomponent.Function, error) {
 			}
 			out.Input = groupTok.Text
 		case "output":
+			if seen["output"] {
+				return out, p.errAt(t, "duplicate output clause")
+			}
+			seen["output"] = true
 			_, _ = p.next()
 			groupTok, err := p.expect(TokenIdent)
 			if err != nil {
@@ -295,6 +338,7 @@ func (p *Parser) ParseStandardBinding() (standardcomponent.Binding, error) {
 	if _, err := p.expect(TokenLBrace); err != nil {
 		return out, err
 	}
+	seen := map[string]bool{}
 	for {
 		t, err := p.peek()
 		if err != nil {
@@ -306,6 +350,10 @@ func (p *Parser) ParseStandardBinding() (standardcomponent.Binding, error) {
 		}
 		switch t.Text {
 		case "application":
+			if seen["application"] {
+				return out, p.errAt(t, "duplicate application clause")
+			}
+			seen["application"] = true
 			_, _ = p.next()
 			appTok, err := p.expect(TokenIdent)
 			if err != nil {
