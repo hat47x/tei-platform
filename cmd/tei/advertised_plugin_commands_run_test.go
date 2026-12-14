@@ -129,7 +129,9 @@ func TestEveryAdvertisedPluginCommandRuns(t *testing.T) {
 	}
 	var catalogue struct {
 		Commands []struct {
-			Name string `json:"name"`
+			Name          string   `json:"name"`
+			Optional      []string `json:"optional"`
+			OptionalFlags []string `json:"optionalFlags"`
 		} `json:"commands"`
 	}
 	if err := json.Unmarshal(out, &catalogue); err != nil {
@@ -198,6 +200,71 @@ func TestEveryAdvertisedPluginCommandRuns(t *testing.T) {
 		if !envelope.OK || envelope.Result.Source != "declared-plugin" {
 			t.Errorf("%s with -plugin must answer ok and name its source: source=%q\n%s",
 				name, envelope.Result.Source, out)
+		}
+	}
+
+	// The version flag must be advertised for the same three commands, and the
+	// declared mode must be runnable with it: a reader who trusts the
+	// advertisement can pass -version and select a declaration.
+	declaredVersionCases := map[string][]string{
+		"plugin-dependency-closure":  {"-workspace", workspace, "-plugin", "tei.migration.atlas", "-version", "1.0.0"},
+		"plugin-dependency-coupling": {"-workspace", workspace, "-plugin", "tei.migration.atlas", "-version", "1.0.0"},
+		"plugin-candidate-set":       {"-workspace", workspace, "-plugin", "tei.migration.atlas", "-version", "1.0.0"},
+	}
+	for name, args := range declaredVersionCases {
+		code, out := run(append([]string{name}, args...)...)
+		if code != 0 {
+			t.Errorf("%s with -version exited %d; the advertised flag is not runnable:\n%s", name, code, out)
+			continue
+		}
+		var envelope struct {
+			OK     bool `json:"ok"`
+			Result struct {
+				Source         string `json:"source"`
+				DeclaredPlugin *struct {
+					Version string `json:"version"`
+				} `json:"declaredPlugin"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(out, &envelope); err != nil {
+			t.Errorf("%s with -version did not return an envelope: %v", name, err)
+			continue
+		}
+		if !envelope.OK || envelope.Result.Source != "declared-plugin" ||
+			envelope.Result.DeclaredPlugin == nil || envelope.Result.DeclaredPlugin.Version != "1.0.0" {
+			t.Errorf("%s with -version must select that declared version: %+v", name, envelope.Result)
+		}
+		advertisedOptional := false
+		for _, advertisedName := range catalogue.Commands {
+			if advertisedName.Name == name {
+				for _, flagName := range advertisedName.OptionalFlags {
+					if flagName == "version" {
+						advertisedOptional = true
+					}
+				}
+			}
+		}
+		if !advertisedOptional {
+			t.Errorf("%s advertises no optional flag %q in tei commands, so a reader cannot discover the version selection", name, "version")
+		}
+
+		// The typed optionalFlags and the human prose come from different places:
+		// optionalFlags follows the accepted-flag allowlist, while the prose string
+		// is the command declaration's own text. A caller reading the advertisement
+		// text must also be told about -version, so both must name it.
+		proseMentionsVersion := false
+		for _, listed := range catalogue.Commands {
+			if listed.Name != name {
+				continue
+			}
+			for _, line := range listed.Optional {
+				if strings.Contains(line, "-version") {
+					proseMentionsVersion = true
+				}
+			}
+		}
+		if !proseMentionsVersion {
+			t.Errorf("%s discovery prose does not mention -version, so a reader of the advertisement text misses the selection", name)
 		}
 	}
 
