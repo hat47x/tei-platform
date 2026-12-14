@@ -36,7 +36,7 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader) ([]byte, erro
 		if !ok {
 			return nil, fmt.Errorf("Rule %s was selected but produced no generated function", rule.ID)
 		}
-		entry := callerEntry{Rule: rule, Check: trace.Check, Within: trace.WithinHigh != "", Presence: rule.Presence, RequiredIf: rule.RequiredIf}
+		entry := callerEntry{Rule: rule, Check: trace.Check, Within: trace.WithinHigh != "", ReadsPresence: rule.Presence || rule.RequiredIf}
 		if rule.RelationUnique || rule.NoOverlap || rule.RowComparison {
 			relationEntries = append(relationEntries, entry)
 			continue
@@ -229,10 +229,8 @@ func readRecord(input io.Reader) (record, error) {
 			fmt.Fprintf(&b, "readAtMost(%q, %q, %q, %q, row, %s)\n", e.Rule.Attribute, e.Rule.AttributeType, e.Rule.LimitAttributeType, e.Rule.LimitAttribute, e.Check)
 		} else if e.Rule.FloorAttribute != "" {
 			fmt.Fprintf(&b, "readAtLeast(%q, %q, %q, %q, row, %s)\n", e.Rule.Attribute, e.Rule.AttributeType, e.Rule.FloorAttributeType, e.Rule.FloorAttribute, e.Check)
-		} else if e.RequiredIf {
-			fmt.Fprintf(&b, "readRequiredIf(%q, %q, row, %s)\n", e.Rule.Attribute, e.Rule.ComparedAttribute, e.Check)
-		} else if e.Presence {
-			fmt.Fprintf(&b, "readPresence(%q, row, %s)\n", e.Rule.Attribute, e.Check)
+		} else if e.ReadsPresence {
+			fmt.Fprintf(&b, "readPresence(row, %s)\n", e.Check)
 		} else if e.Within {
 			fmt.Fprintf(&b, "readWithin(%q, %q, %q, row, %s)\n", e.Rule.AttributeType, e.Rule.HighAttributeType, e.Rule.HighAttribute, e.Check)
 		} else {
@@ -522,13 +520,17 @@ func readWithin(valueType, highType, highAttribute string, row record, check fun
 	}
 	if hasPresence(entries) {
 		b.WriteString(`
-// readPresence reports whether the attribute was read and holds a value.
-// A missing key was never fetched; a nil value was read and holds null.
-func readPresence(attribute string, row record, check func(func(string) (PresenceReading, error)) (Result, string, error)) (string, string) {
+// readPresence follows the check's own read order. In particular, required-if
+// asks for the trigger first. A null is a fetched value, not a missing key.
+func readPresence(row record, check func(func(string) (PresenceReading, error)) (Result, string, error)) (string, string) {
+	firstMissing := ""
 	read := func(name string) (PresenceReading, error) {
 		value, fetched := row[name]
 		switch {
 		case !fetched:
+			if firstMissing == "" {
+				firstMissing = name
+			}
 			return PresenceReading{State: "not-fetched"}, nil
 		case value == nil:
 			return PresenceReading{State: "null"}, nil
@@ -540,36 +542,8 @@ func readPresence(attribute string, row record, check func(func(string) (Presenc
 	if err != nil {
 		return "error:" + err.Error(), ""
 	}
-	if result == Undecided && reason != "" {
-		return string(result), rowReason(reason, attribute)
-	}
-	return string(result), ""
-}
-`)
-	}
-	if hasRequiredIf(entries) {
-		b.WriteString(`
-// readRequiredIf reports the presence of the required attribute and of the
-// attribute that triggers it. A missing key was never fetched; a nil value was
-// read and holds null.
-func readRequiredIf(requiredAttribute, triggerAttribute string, row record, check func(func(string) (PresenceReading, error)) (Result, string, error)) (string, string) {
-	read := func(name string) (PresenceReading, error) {
-		value, fetched := row[name]
-		switch {
-		case !fetched:
-			return PresenceReading{State: "not-fetched"}, nil
-		case value == nil:
-			return PresenceReading{State: "null"}, nil
-		default:
-			return PresenceReading{State: "present"}, nil
-		}
-	}
-	result, reason, err := check(read)
-	if err != nil {
-		return "error:" + err.Error(), ""
-	}
-	if result == Undecided && reason != "" {
-		return string(result), rowReason(reason, requiredAttribute)
+	if result == Undecided && reason != "" && firstMissing != "" {
+		return string(result), rowReason(reason, firstMissing)
 	}
 	return string(result), ""
 }
@@ -871,18 +845,7 @@ func hasAtLeast(entries []callerEntry) bool {
 
 func hasPresence(entries []callerEntry) bool {
 	for _, entry := range entries {
-		if entry.Presence {
-			return true
-		}
-	}
-	return false
-}
-
-// hasRequiredIf reports whether an emitted check reads two attributes to decide
-// a required-if rule.
-func hasRequiredIf(entries []callerEntry) bool {
-	for _, entry := range entries {
-		if entry.RequiredIf {
+		if entry.ReadsPresence {
 			return true
 		}
 	}
@@ -914,9 +877,8 @@ func hasInteger(entries []callerEntry) bool {
 
 // callerEntry is one Rule the generated caller asks about.
 type callerEntry struct {
-	Rule       Rule
-	Check      string
-	Within     bool
-	Presence   bool
-	RequiredIf bool
+	Rule          Rule
+	Check         string
+	Within        bool
+	ReadsPresence bool
 }
