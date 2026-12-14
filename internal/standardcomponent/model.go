@@ -298,8 +298,6 @@ type ValidationError struct {
 	Message string
 }
 
-func (e ValidationError) Error() string { return e.Message }
-
 func invalid(code, subject, format string, args ...any) ValidationError {
 	return ValidationError{Code: code, Subject: subject, Message: fmt.Sprintf(format, args...)}
 }
