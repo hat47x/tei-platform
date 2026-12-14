@@ -269,6 +269,19 @@ var referenceOperators = map[string]operatorImpl{
 		// this implementation. The two states stay distinct.
 		return len(args[0].Text) > 0, nil
 	},
+	// tei.truth.is-false is the product's single-record truth predicate: a
+	// present truth is asked whether it is false. A row that holds no value
+	// or was not read never reaches this implementation; the evaluator keeps
+	// those undecided rather than inventing a truth.
+	"tei.truth.is-false": func(args []TypedValue) (bool, error) {
+		if len(args) != 1 {
+			return false, fmt.Errorf("tei.truth.is-false takes one value, got %d", len(args))
+		}
+		if args[0].Kind != ValueTruth {
+			return false, fmt.Errorf("tei.truth.is-false reads a truth, got %s", args[0].Kind)
+		}
+		return !args[0].Truth, nil
+	},
 	"tei.number.every-at-most": func(args []TypedValue) (bool, error) {
 		if len(args) != 2 {
 			return false, fmt.Errorf("tei.number.every-at-most takes value and limit")
