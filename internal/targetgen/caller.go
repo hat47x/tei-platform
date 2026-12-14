@@ -568,7 +568,7 @@ func readPresence(row record, check func(func(string) (PresenceReading, error)) 
 // only the reader helpers it needs, so a build that carries one kind never
 // mentions a type the program does not define.
 func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
-	hasKey, hasOverlap, hasRow, hasDay, hasPresenceRow, hasTextRow := false, false, false, false, false, false
+	hasKey, hasOverlap, hasRow, hasDay, hasPresenceRow, hasTextRow, hasTruthRow := false, false, false, false, false, false, false
 	for _, entry := range relationEntries {
 		switch {
 		case entry.Rule.RowComparison:
@@ -581,6 +581,9 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 			}
 			if isTextRowKind(entry.Rule.RowKind) {
 				hasTextRow = true
+			}
+			if isTruthRowKind(entry.Rule.RowKind) {
+				hasTruthRow = true
 			}
 		case entry.Rule.NoOverlap:
 			hasOverlap = true
@@ -600,7 +603,7 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 			"\tOpenEnded bool\n", "\tGrouped bool\n",
 			"\tOverlapCheck func([]PeriodRow, string, bool, bool) (Result, string, string, error)\n")
 	}
-	if hasRow || hasDay || hasPresenceRow || hasTextRow {
+	if hasRow || hasDay || hasPresenceRow || hasTextRow || hasTruthRow {
 		structFields = append(structFields,
 			"\tValueColumn string\n", "\tLimitColumn string\n", "\tLimitValue string\n",
 			"\tValueAbsentAs string\n", "\tLimitAbsentAs string\n", "\tRowPolicy string\n")
@@ -620,6 +623,10 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 	if hasTextRow {
 		structFields = append(structFields,
 			"\tTextCheck func([]TextReading, []TextReading, string, string) (Result, string, string, error)\n")
+	}
+	if hasTruthRow {
+		structFields = append(structFields,
+			"\tTruthCheck func([]TruthReading, string, string) (Result, string, string, error)\n")
 	}
 	b.WriteString("// relationRule is one relation rule this build answers.\n")
 	b.WriteString("type relationRule struct {\n")
@@ -650,6 +657,12 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 					entry.Rule.ID, entry.Rule.RowKind, entry.Rule.Relation, entry.Rule.Attribute, entry.Rule.LimitColumn,
 					entry.Rule.LimitValue, entry.Rule.LimitAbsentAs,
 					entry.Rule.RowPolicy, entry.Check)
+				continue
+			}
+			if isTruthRowKind(entry.Rule.RowKind) {
+				fmt.Fprintf(b, "\t{ID: %q, Kind: %q, Relation: %q, ValueColumn: %q, ValueAbsentAs: %q, RowPolicy: %q, TruthCheck: %s},\n",
+					entry.Rule.ID, entry.Rule.RowKind, entry.Rule.Relation, entry.Rule.Attribute,
+					entry.Rule.ValueAbsentAs, entry.Rule.RowPolicy, entry.Check)
 				continue
 			}
 			fmt.Fprintf(b, "\t{ID: %q, Kind: %q, Relation: %q, ValueColumn: %q, LimitColumn: %q, LimitValue: %q, ValueAbsentAs: %q, LimitAbsentAs: %q, RowPolicy: %q, RowCheck: %s},\n",
@@ -877,6 +890,38 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 		b.WriteString("}\n\n")
 	}
 
+	if hasTruthRow {
+		b.WriteString("// readTruthColumn reads one truth column. A missing key was never fetched;\n")
+		b.WriteString("// a nil value was read and holds no truth. A truth the database returned in\n")
+		b.WriteString("// another spelling is an error, not a truth this reader guessed.\n")
+		b.WriteString("func readTruthColumn(rows []readerRow, attribute, absentAs string) ([]TruthReading, error) {\n")
+		b.WriteString("\tcolumn := make([]TruthReading, 0, len(rows))\n")
+		b.WriteString("\tfor _, row := range rows {\n")
+		b.WriteString("\t\tvalue, fetched := row[attribute]\n")
+		b.WriteString("\t\tswitch {\n")
+		b.WriteString("\t\tcase !fetched:\n")
+		b.WriteString("\t\t\tcolumn = append(column, TruthReading{State: \"not-fetched\"})\n")
+		b.WriteString("\t\tcase value == nil:\n")
+		b.WriteString("\t\t\tif absentAs == \"false\" {\n")
+		b.WriteString("\t\t\t\tcolumn = append(column, TruthReading{State: \"present\"})\n")
+		b.WriteString("\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tcolumn = append(column, TruthReading{State: \"null\"})\n")
+		b.WriteString("\t\tdefault:\n")
+		b.WriteString("\t\t\tswitch *value {\n")
+		b.WriteString("\t\t\tcase \"true\", \"t\", \"1\":\n")
+		b.WriteString("\t\t\t\tcolumn = append(column, TruthReading{State: \"present\", Truth: true})\n")
+		b.WriteString("\t\t\tcase \"false\", \"f\", \"0\":\n")
+		b.WriteString("\t\t\t\tcolumn = append(column, TruthReading{State: \"present\"})\n")
+		b.WriteString("\t\t\tdefault:\n")
+		b.WriteString("\t\t\t\treturn nil, fmt.Errorf(\"truth comparison reads %s: %q is not a truth\", attribute, *value)\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\treturn column, nil\n")
+		b.WriteString("}\n\n")
+	}
+
 	b.WriteString("// evaluateRelations asks every relation rule about the rows one read\n")
 	b.WriteString("// returned. A counterexample that was seen settles the rule; \"none\" is\n")
 	b.WriteString("// satisfied only when the read covered every row of the relation.\n")
@@ -885,6 +930,28 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 	b.WriteString("\treasons := make(map[string]string, len(relationRules))\n")
 	b.WriteString("\tabouts := make(map[string]string, len(relationRules))\n")
 	b.WriteString("\tfor _, rule := range relationRules {\n")
+	if hasTruthRow {
+		b.WriteString("\t\tif rule.Kind == \"every-is-true\" || rule.Kind == \"every-is-false\" || rule.Kind == \"some-is-true\" || rule.Kind == \"some-is-false\" {\n")
+		b.WriteString("\t\t\tvalues, err := readTruthColumn(rows, rule.ValueColumn, rule.ValueAbsentAs)\n")
+		b.WriteString("\t\t\tif err != nil {\n")
+		b.WriteString("\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
+		b.WriteString("\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tresult, reason, about, err := rule.TruthCheck(values, coverage, rule.RowPolicy)\n")
+		b.WriteString("\t\t\tif err != nil {\n")
+		b.WriteString("\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
+		b.WriteString("\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tanswers[rule.ID] = string(result)\n")
+		b.WriteString("\t\t\tif reason != \"\" {\n")
+		b.WriteString("\t\t\t\treasons[rule.ID] = relationReason(reason, about, relationReasonScope(reason, rule.Relation, rule.Kind))\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tif about != \"\" {\n")
+		b.WriteString("\t\t\t\tabouts[rule.ID] = about\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tcontinue\n")
+		b.WriteString("\t\t}\n")
+	}
 	if hasTextRow {
 		b.WriteString("\t\tif rule.Kind == \"every-non-empty\" || rule.Kind == \"some-empty\" || rule.Kind == \"every-same-as\" || rule.Kind == \"some-different-from\" {\n")
 		b.WriteString("\t\t\tvalues := readTextColumn(rows, rule.ValueColumn, rule.ValueAbsentAs)\n")
@@ -1130,6 +1197,16 @@ func isPresenceRowKind(kind string) bool {
 func isTextRowKind(kind string) bool {
 	switch kind {
 	case "every-non-empty", "some-empty", "every-same-as", "some-different-from":
+		return true
+	}
+	return false
+}
+
+// isTruthRowKind reports whether a row comparison asks, of every row, whether
+// the row's truth is true or false.
+func isTruthRowKind(kind string) bool {
+	switch kind {
+	case "every-is-true", "every-is-false", "some-is-true", "some-is-false":
 		return true
 	}
 	return false
