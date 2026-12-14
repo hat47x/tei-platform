@@ -855,3 +855,15 @@ func TestNotebookCLIPDFPrechecks(t *testing.T) {
 		t.Fatalf("font-without-pdf exit=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }
+
+// TestNotebookWireSchemaLiterals pins the two wire identifiers so the
+// repository plan check can find them named by a test. Changing a literal is
+// a wire decision, not a refactor.
+func TestNotebookWireSchemaLiterals(t *testing.T) {
+	if notebookSchemaVersion != "tei.notebook/v1" {
+		t.Fatalf("transcript schema=%q", notebookSchemaVersion)
+	}
+	if notebookPromotionSchema != "tei.notebook.promotion/v1" {
+		t.Fatalf("promotion schema=%q", notebookPromotionSchema)
+	}
+}
