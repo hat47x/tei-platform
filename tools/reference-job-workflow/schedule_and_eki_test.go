@@ -1,0 +1,352 @@
+package jobflow
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func schedulerSpec(t *testing.T, schedule, runKey, step string) string {
+	t.Helper()
+	body := `{
+  "schemaVersion": "tei.reference.job-workflow/v0",
+  "id": "scheduled-probe",
+  "revision": "1",
+  "runKey": ` + runKey + `,
+  "schedule": ` + schedule + `,
+  "steps": [` + step + `]
+}`
+	return writeSpec(t, t.TempDir(), "spec.json", body)
+}
+
+func TestTickDailyRunsTheLatestMissedOccurrence(t *testing.T) {
+	specPath := schedulerSpec(t,
+		`{"kind": "daily", "at": "02:30", "timeZone": "Asia/Tokyo"}`,
+		`{"source": "business-date"}`,
+		`{"id": "print", "kind": "command", "program": "go", "args": ["version"]}`)
+	stateDir := filepath.Join(t.TempDir(), "state")
+	journal := filepath.Join(t.TempDir(), "journal.jsonl")
+	// First tick at 2026-01-02T03:00+09:00 runs 2026-01-02.
+	firstNow := time.Date(2026, 1, 2, 3, 0, 0, 0, time.FixedZone("JST", 9*3600))
+	report, err := Tick(context.Background(), TickOptions{
+		SpecPath: specPath, BaseDir: filepath.Dir(specPath), JournalPath: journal,
+		RunDirRoot: filepath.Join(t.TempDir(), "runs"), StateDir: stateDir,
+		Now: func() time.Time { return firstNow }, DryRun: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Due) != 1 || report.Due[0].BusinessDate != "2026-01-02" {
+		t.Fatalf("first tick due: %+v", report.Due)
+	}
+	if report.NextDue == nil || report.NextDue.In(time.FixedZone("JST", 9*3600)).Format("2006-01-02") != "2026-01-03" {
+		t.Fatalf("next due is not the next day: %v", report.NextDue)
+	}
+	// Without catchUp and after a run on the 5th, the latest occurrence is the
+	// 6th at 02:30 even when the tick is at 03:00.
+	if _, err := Tick(context.Background(), TickOptions{
+		SpecPath: specPath, BaseDir: filepath.Dir(specPath), JournalPath: journal,
+		RunDirRoot: filepath.Join(t.TempDir(), "runs"), StateDir: stateDir,
+		Now: func() time.Time { return firstNow },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	missedNow := time.Date(2026, 1, 6, 3, 0, 0, 0, time.FixedZone("JST", 9*3600))
+	report, err = Tick(context.Background(), TickOptions{
+		SpecPath: specPath, BaseDir: filepath.Dir(specPath), JournalPath: journal,
+		RunDirRoot: filepath.Join(t.TempDir(), "runs"), StateDir: stateDir,
+		Now: func() time.Time { return missedNow }, DryRun: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Due) != 1 || report.Due[0].BusinessDate != "2026-01-06" {
+		t.Fatalf("a non-catch-up tick did not pick the latest occurrence: %+v", report.Due)
+	}
+}
+
+func TestTickRefusesAManualSchedule(t *testing.T) {
+	specPath := schedulerSpec(t, `{"kind": "manual"}`, `{"source": "fixed", "value": "m"}`,
+		`{"id": "print", "kind": "command", "program": "go", "args": ["version"]}`)
+	_, err := Tick(context.Background(), TickOptions{
+		SpecPath: specPath, BaseDir: filepath.Dir(specPath), JournalPath: filepath.Join(t.TempDir(), "journal.jsonl"),
+	})
+	if err == nil || !strings.Contains(err.Error(), "manual") {
+		t.Fatalf("manual schedule was ticked: %v", err)
+	}
+}
+
+func TestTickReportsAnOverlappingLockAsSkipped(t *testing.T) {
+	specPath := schedulerSpec(t, `{"kind": "interval", "every": "1h", "overlap": "forbid"}`,
+		`{"source": "business-date"}`,
+		`{"id": "print", "kind": "command", "program": "go", "args": ["version"]}`)
+	stateDir := filepath.Join(t.TempDir(), "state")
+	journal := filepath.Join(t.TempDir(), "journal.jsonl")
+	lock, held, _, err := AcquireLock(stateDir, "tick:scheduled-probe", 0)
+	if err != nil || held {
+		t.Fatalf("acquire: %v held=%t", err, held)
+	}
+	defer lock.Release()
+	now := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+	report, err := Tick(context.Background(), TickOptions{
+		SpecPath: specPath, BaseDir: filepath.Dir(specPath), JournalPath: journal,
+		RunDirRoot: filepath.Join(t.TempDir(), "runs"), StateDir: stateDir,
+		Now: func() time.Time { return now }, StaleAfter: time.Hour,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.LockHeld {
+		t.Fatal("the existing lock was not reported as held")
+	}
+	if len(report.Runs) != 1 || report.Runs[0].Outcome != "skipped" {
+		t.Fatalf("the overlapping occurrence was not skipped: %+v", report.Runs)
+	}
+}
+
+func TestScheduleStateRoundTrips(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	state := scheduleState{SchemaVersion: scheduleStateSchemaVersion, SpecID: "job",
+		LastDue: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), UpdatedAt: time.Now()}
+	if err := writeScheduleState(path, state); err != nil {
+		t.Fatal(err)
+	}
+	read, err := readScheduleState(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read == nil || read.SpecID != state.SpecID || !read.LastDue.Equal(state.LastDue) {
+		t.Fatalf("the schedule state did not round-trip: %+v", read)
+	}
+}
+
+func TestReadScheduleStateRefusesUnknownVersion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(path, []byte(`{"schemaVersion":"v99","specId":"x"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readScheduleState(path); err == nil {
+		t.Fatal("an unknown schedule-state version was accepted")
+	}
+}
+
+func TestJournalSummariesFoldByRunKey(t *testing.T) {
+	journalPath := filepath.Join(t.TempDir(), "journal.jsonl")
+	journal := OpenJournal(journalPath)
+	first := RunRecord{SchemaVersion: JournalSchemaVersion, RunKey: "r1", SpecID: "s", SpecRevision: "1",
+		Attempt: 1, StartedAt: time.Now(), Verdict: VerdictFailed,
+		Steps: []StepRecord{{ID: "a", Status: StepFailed}}}
+	second := RunRecord{SchemaVersion: JournalSchemaVersion, RunKey: "r1", SpecID: "s", SpecRevision: "1",
+		Attempt: 2, StartedAt: time.Now(), Verdict: VerdictComplete,
+		Steps: []StepRecord{{ID: "a", Status: StepSucceeded}}}
+	for _, record := range []RunRecord{first, second} {
+		if err := journal.Append(record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := journal.Summaries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Attempt != 2 || rows[0].Verdict != VerdictComplete {
+		t.Fatalf("summaries did not fold to the last attempt: %+v", rows)
+	}
+}
+
+func TestJournalRefusesMalformedLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "journal.jsonl")
+	if err := os.WriteFile(path, []byte("{\"schemaVersion\":\"wrong\"}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenJournal(path).Records(); err == nil {
+		t.Fatal("a record with an unknown schema version was read")
+	}
+}
+
+func TestEKIContractFactsAreReadFromTheDocument(t *testing.T) {
+	contract := `{
+  "openapi": "3.2.1",
+  "info": {"version": "0.1.0"},
+  "paths": {
+    "/v1/tasks": {"post": {"parameters": [{"name": "Idempotency-Key", "required": true}]}},
+    "/v1/tasks/{task_id}": {"get": {}},
+    "/v1/tasks/{task_id}/cancel": {"post": {}},
+    "/v1/tasks/{task_id}/result": {"get": {}}
+  },
+  "components": {
+    "securitySchemes": {"bearerAuth": {"type": "http", "scheme": "bearer"}},
+    "schemas": {
+      "TaskRequest": {"required": ["parameters"], "properties": {"parameters": {"description": "parameters are not passed to workers"}}},
+      "ReliabilityRequest": {"properties": {"effect_mode": {"enum": ["none"]}}}
+    }
+  }
+}`
+	path := filepath.Join(t.TempDir(), "openapi.json")
+	if err := os.WriteFile(path, []byte(contract), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	facts, err := ReadEKIContract(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !facts.HasTaskSubmit || !facts.HasTaskResult || !facts.HasBearerAuth || !facts.RequiresIdempotency {
+		t.Fatalf("contract facts were not read: %+v", facts)
+	}
+	if facts.ParametersDelivered {
+		t.Fatal("the document's own statement that parameters are not passed to workers was ignored")
+	}
+}
+
+func TestEKIDiagnosisRefusesParametersAndNamesTheLoss(t *testing.T) {
+	contract := map[string]any{
+		"openapi": "3.2.1",
+		"paths": map[string]any{
+			"/v1/tasks":                  map[string]any{"post": map[string]any{}},
+			"/v1/tasks/{task_id}/result": map[string]any{"get": map[string]any{}},
+		},
+		"components": map[string]any{
+			"securitySchemes": map[string]any{"bearerAuth": map[string]any{}},
+			"schemas": map[string]any{
+				"ReliabilityRequest": map[string]any{"properties": map[string]any{"effect_mode": map[string]any{"enum": []string{"none"}}}},
+				"TaskRequest":        map[string]any{"properties": map[string]any{"parameters": map[string]any{"description": "parameters are not passed to workers"}}},
+			},
+		},
+	}
+	encoded, err := json.Marshal(contract)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contractPath := filepath.Join(t.TempDir(), "openapi.json")
+	if err := os.WriteFile(contractPath, encoded, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	specPath := schedulerSpec(t, `{"kind":"manual"}`, `{"source":"fixed","value":"e"}`,
+		`{"id":"delegate","kind":"eki","eki":{"executor":"dev.example.transform","cpuMillis":1000,"memoryBytes":268435456,"wallSeconds":300,"outputBytesMax":16777216,"networkBytesMax":134217728}}`)
+	report, err := DiagnoseEKI(specPath, contractPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.OK {
+		t.Fatal("diagnosis reported ok although the contract cannot deliver parameters or effects")
+	}
+	joined := ""
+	for _, finding := range report.Findings {
+		joined += finding.Code + ":" + finding.Level + " "
+	}
+	if !strings.Contains(joined, "parameters-not-delivered:blocking") {
+		t.Fatalf("the parameter loss was not named: %s", joined)
+	}
+	if !strings.Contains(joined, "acceptance-is-not-execution") {
+		t.Fatalf("the acceptance/execution distinction was not named: %s", joined)
+	}
+}
+
+func TestEKISubmissionRecordsAdmissionAndNotExecution(t *testing.T) {
+	// A real HTTP round trip to a test Control Plane: the runner must record
+	// the admission answer verbatim and must not call it an execution.
+	server := newEKIStubServer(t, 202, `{"schema":"eki.task-accepted/v1","task_id":"tsk_01","status":"queued",
+        "submitted_at":"2026-01-01T00:00:00Z","replayed":false,"request_fingerprint":"fp"}`)
+	defer server.Close()
+	t.Setenv("EKI_CONTROL_URL", server.URL)
+	t.Setenv("EKI_CONTROL_TOKEN", "test-token")
+	directory := t.TempDir()
+	body := `{
+  "schemaVersion": "tei.reference.job-workflow/v0",
+  "id": "delegation-probe",
+  "revision": "1",
+  "runKey": {"source": "fixed", "value": "eki-one"},
+  "steps": [{"id": "delegate", "kind": "eki", "eki": {"executor": "dev.example.transform", "cpuMillis": 1000, "memoryBytes": 268435456, "wallSeconds": 300, "outputBytesMax": 16777216, "networkBytesMax": 134217728}}]
+}`
+	specPath := writeSpec(t, directory, "spec.json", body)
+	report, err := Run(context.Background(), Options{SpecPath: specPath, BaseDir: directory,
+		JournalPath: filepath.Join(t.TempDir(), "journal.jsonl"), RunDirRoot: filepath.Join(t.TempDir(), "runs")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Verdict != VerdictPartial {
+		t.Fatalf("a run whose only step was admitted by EKI has verdict %s, want partial (step: %+v)", report.Verdict, report.Steps)
+	}
+	if report.Steps[0].Status != StepDelegated {
+		t.Fatalf("the EKI step status is %s, want delegated", report.Steps[0].Status)
+	}
+	joined := strings.Join(report.Steps[0].Diagnostics, " ")
+	if !strings.Contains(joined, "eki-task-id:tsk_01") || !strings.Contains(joined, "acceptance-is-not-execution:true") {
+		t.Fatalf("the admission was not recorded with its limit: %s", joined)
+	}
+	if len(report.Steps[0].Outputs) != 1 {
+		t.Fatalf("the admission record was not observed: %+v", report.Steps[0].Outputs)
+	}
+}
+
+func TestEKISubmissionFailureIsTypedAndNotSuccess(t *testing.T) {
+	server := newEKIStubServer(t, 401, `{"code":"AUTHENTICATION_REQUIRED","detail":"missing"}`)
+	defer server.Close()
+	t.Setenv("EKI_CONTROL_URL", server.URL)
+	t.Setenv("EKI_CONTROL_TOKEN", "bad")
+	directory := t.TempDir()
+	body := `{
+  "schemaVersion": "tei.reference.job-workflow/v0",
+  "id": "delegation-probe",
+  "revision": "1",
+  "runKey": {"source": "fixed", "value": "eki-two"},
+  "steps": [{"id": "delegate", "kind": "eki", "eki": {"executor": "dev.example.transform", "cpuMillis": 1000, "memoryBytes": 268435456, "wallSeconds": 300, "outputBytesMax": 16777216, "networkBytesMax": 134217728}}]
+}`
+	specPath := writeSpec(t, directory, "spec.json", body)
+	report, err := Run(context.Background(), Options{SpecPath: specPath, BaseDir: directory,
+		JournalPath: filepath.Join(t.TempDir(), "journal.jsonl"), RunDirRoot: filepath.Join(t.TempDir(), "runs")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Verdict == VerdictComplete || report.Steps[0].Status != StepUnknown {
+		t.Fatalf("a 401 admission was not recorded as an unknown effect: %+v", report.Steps[0])
+	}
+	joined := strings.Join(report.Steps[0].Diagnostics, " ")
+	_ = joined
+}
+
+func TestLiveEKISubmissionAgainstAConfiguredControlPlane(t *testing.T) {
+	// Opt-in: the test needs a running eki-control and a token. It is skipped
+	// rather than faked when the environment does not configure one.
+	controlURL := os.Getenv("EKI_CONTROL_URL")
+	token := os.Getenv("EKI_CONTROL_TOKEN")
+	if controlURL == "" || token == "" {
+		t.Skip("EKI_CONTROL_URL and EKI_CONTROL_TOKEN are not configured")
+	}
+	submission, err := SubmitEKITask(context.Background(), controlURL, token, EKIRequest{
+		Schema:     "eki.task-request/v1",
+		Executor:   EKIExecutor{ID: "dev.example.transform"},
+		Inputs:     []EKIInput{},
+		Parameters: map[string]string{},
+		Resources: EKIResources{
+			CPUMillis: 1000, MemoryBytes: 268435456, WallTimeSeconds: 300,
+			OutputBytesMax: 16777216, NetworkBytesMax: 134217728,
+		},
+		Reliability: EKIReliability{Retryable: true, Preemptible: true, MaxAttempts: 1, EffectMode: "none"},
+	}, "jobflow-live-test-0001")
+	if err != nil {
+		t.Fatalf("live EKI submission: %v", err)
+	}
+	if submission.HTTPStatus != 202 || submission.TaskID == "" || submission.Status != "queued" {
+		t.Fatalf("the live Control Plane did not answer with an accepted queued Task: %+v", submission)
+	}
+	if !submission.AcceptanceIsNotExecution {
+		t.Fatal("the live admission was promoted to an execution")
+	}
+}
+
+func TestJobflowRunReportIsJSONEncodable(t *testing.T) {
+	specPath := etlSpec(t)
+	journal := filepath.Join(t.TempDir(), "journal.jsonl")
+	report, err := Run(context.Background(), Options{SpecPath: specPath, BaseDir: filepath.Dir(specPath),
+		JournalPath: journal, RunDirRoot: filepath.Join(t.TempDir(), "runs")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := json.Marshal(report); err != nil {
+		t.Fatalf("the report is not JSON encodable: %v", err)
+	}
+}

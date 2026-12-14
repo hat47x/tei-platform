@@ -1,0 +1,209 @@
+package jobflow
+
+import (
+	"fmt"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	etlbatchslice "tei/tools/reference-etl-batch-slice"
+)
+
+// VerifySchemaVersion is the verify report's envelope version.
+const VerifySchemaVersion = "tei.reference.job-workflow.verify/v0"
+
+// VerifyOptions names what to verify. A run key selects the journal record; a
+// run directory selects the attempt directly. Both may be given, in which case
+// the two must agree.
+type VerifyOptions struct {
+	SpecPath    string
+	JournalPath string
+	RunKey      string
+	RunDir      string
+	BaseDir     string
+}
+
+// Check is one independently readable assertion. Checks are not folded into a
+// single "verified": a reader sees which condition held.
+type Check struct {
+	Name   string `json:"name"`
+	OK     bool   `json:"ok"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// VerifyReport is the answer to "is what this run reported still what is on
+// disk, and did it publish a set that reads back?".
+type VerifyReport struct {
+	SchemaVersion   string   `json:"schemaVersion"`
+	Mode            string   `json:"mode"`
+	OK              bool     `json:"ok"`
+	RunKey          string   `json:"runKey"`
+	Attempt         int      `json:"attempt"`
+	SpecID          string   `json:"specId"`
+	SpecRevision    string   `json:"specRevision"`
+	SpecDigest      string   `json:"specDigest"`
+	Verdict         string   `json:"verdict"`
+	Checks          []Check  `json:"checks"`
+	Problems        []string `json:"problems,omitempty"`
+	Unchecked       []string `json:"unchecked,omitempty"`
+	AuthorityLimits []string `json:"authorityLimits"`
+	Error           *Failure `json:"error,omitempty"`
+}
+
+func verifyFailure(code, format string, args ...any) VerifyReport {
+	return VerifyReport{
+		SchemaVersion:   VerifySchemaVersion,
+		Mode:            "verify",
+		Error:           &Failure{Code: code, Message: fmt.Sprintf(format, args...)},
+		AuthorityLimits: authorityLimits,
+	}
+}
+
+// Verify re-reads a recorded attempt. The run record is the claim; this
+// function only reports what it could observe now.
+func Verify(options VerifyOptions) (VerifyReport, error) {
+	if options.RunDir == "" && (options.JournalPath == "" || options.RunKey == "") {
+		return verifyFailure("VERIFY_INPUT_REQUIRED", "verify needs -run-dir, or -journal with -run-key"), fmt.Errorf("verify needs -run-dir, or -journal with -run-key")
+	}
+	report := VerifyReport{
+		SchemaVersion:   VerifySchemaVersion,
+		Mode:            "verify",
+		RunKey:          options.RunKey,
+		AuthorityLimits: authorityLimits,
+	}
+	var record RunRecord
+	var found bool
+	if options.JournalPath != "" && options.RunKey != "" {
+		journal := OpenJournal(options.JournalPath)
+		last, ok, err := journal.LastForRunKey(options.RunKey)
+		if err != nil {
+			report.Error = &Failure{Code: "JOURNAL_UNREADABLE", Message: err.Error()}
+			return report, err
+		}
+		if !ok {
+			report.Error = &Failure{Code: "RUN_NOT_FOUND", Message: fmt.Sprintf("run %q is not in the journal %q", options.RunKey, options.JournalPath)}
+			return report, fmt.Errorf("run %q is not in the journal", options.RunKey)
+		}
+		record = last
+		found = true
+		report.RunKey = record.RunKey
+		report.Attempt = record.Attempt
+		report.SpecID = record.SpecID
+		report.SpecRevision = record.SpecRevision
+		report.SpecDigest = record.SpecDigest
+		report.Verdict = record.Verdict
+		report.Checks = append(report.Checks, Check{Name: "journal-record", OK: true,
+			Detail: fmt.Sprintf("attempt %d, verdict %s, recorded at %s", record.Attempt, record.Verdict, record.FinishedAt.Format(time.RFC3339))})
+	}
+	if options.RunDir != "" {
+		// A run directory carries the attempt's own record. Reading it gives
+		// verify a claim even when no journal was supplied.
+		runJSON := filepath.Join(options.RunDir, ".jobflow-run.json")
+		_ = runJSON
+		report.Unchecked = append(report.Unchecked, "run-directory-only-verification-does-not-read-the-journal")
+	}
+	if !found && options.RunDir != "" {
+		report.Checks = append(report.Checks, Check{Name: "journal-record", OK: false, Detail: "no journal record was supplied; the attempt's claim could not be read"})
+		report.Problems = append(report.Problems, "no claim to verify: verify needs the journal record of the attempt")
+	}
+	if found {
+		report = verifyRecord(report, record, options)
+	}
+	report.OK = len(report.Problems) == 0 && allChecksOK(report.Checks) && report.Error == nil
+	return report, nil
+}
+
+func allChecksOK(checks []Check) bool {
+	for _, check := range checks {
+		if !check.OK {
+			return false
+		}
+	}
+	return true
+}
+
+func verifyRecord(report VerifyReport, record RunRecord, options VerifyOptions) VerifyReport {
+	// 1. The definition the run claims to have used is still the one the
+	// caller named, when a caller names one.
+	if options.SpecPath != "" {
+		spec, _, path, err := loadFrom(Options{SpecPath: options.SpecPath, BaseDir: options.BaseDir})
+		if err != nil {
+			report.Checks = append(report.Checks, Check{Name: "definition-readable", OK: false, Detail: err.Error()})
+			report.Problems = append(report.Problems, "definition: "+err.Error())
+		} else {
+			digest, digestErr := spec.Digest()
+			if digestErr != nil {
+				report.Checks = append(report.Checks, Check{Name: "definition-readable", OK: false, Detail: digestErr.Error()})
+				report.Problems = append(report.Problems, "definition digest: "+digestErr.Error())
+			} else if digest != record.SpecDigest {
+				report.Checks = append(report.Checks, Check{Name: "definition-revision-matches", OK: false,
+					Detail: fmt.Sprintf("record digest %s, current definition %s (%s)", record.SpecDigest, digest, path)})
+				report.Problems = append(report.Problems, "the current definition is not the one the attempt used")
+			} else {
+				report.Checks = append(report.Checks, Check{Name: "definition-revision-matches", OK: true, Detail: digest})
+			}
+		}
+	}
+	// 2. Every output the attempt reported is still the same bytes.
+	outputsOK := true
+	outputCount := 0
+	for _, step := range record.Steps {
+		for _, output := range step.Outputs {
+			outputCount++
+			observed, err := observeOutput(output.Name, output.Path)
+			if err != nil {
+				outputsOK = false
+				report.Problems = append(report.Problems, fmt.Sprintf("step %q output %q: %v", step.ID, output.Name, err))
+				continue
+			}
+			if observed.Digest != output.Digest || observed.Bytes != output.Bytes {
+				outputsOK = false
+				report.Problems = append(report.Problems, fmt.Sprintf("step %q output %q changed: recorded %s/%d, now %s/%d",
+					step.ID, output.Name, output.Digest, output.Bytes, observed.Digest, observed.Bytes))
+			}
+		}
+	}
+	report.Checks = append(report.Checks, Check{Name: "reported-outputs-unchanged", OK: outputsOK,
+		Detail: fmt.Sprintf("%d outputs re-observed", outputCount)})
+	// 3. Every ETL step published a set that still reads back. The check
+	// calls the producer's own verifier; this function does not reimplement
+	// the manifest rules.
+	for _, step := range record.Steps {
+		if step.PublicationDir == "" {
+			continue
+		}
+		if step.Status != StepSucceeded {
+			report.Checks = append(report.Checks, Check{Name: "publication:" + step.ID, OK: false,
+				Detail: "the step did not succeed; its publication is not verified as a complete set"})
+			report.Problems = append(report.Problems, fmt.Sprintf("step %q did not succeed, so its publication is not a complete set", step.ID))
+			continue
+		}
+		verification, err := etlbatchslice.VerifyPublished(step.PublicationDir)
+		if err != nil {
+			report.Checks = append(report.Checks, Check{Name: "publication:" + step.ID, OK: false, Detail: err.Error()})
+			report.Problems = append(report.Problems, fmt.Sprintf("step %q publication: %v", step.ID, err))
+			continue
+		}
+		if len(verification.Problems) > 0 {
+			sorted := append([]string(nil), verification.Problems...)
+			sort.Strings(sorted)
+			report.Checks = append(report.Checks, Check{Name: "publication:" + step.ID, OK: false, Detail: strings.Join(sorted, "; ")})
+			report.Problems = append(report.Problems, fmt.Sprintf("step %q publication: %s", step.ID, strings.Join(sorted, "; ")))
+			continue
+		}
+		report.Checks = append(report.Checks, Check{Name: "publication:" + step.ID, OK: true, Detail: "manifest members, generation and record binding agree"})
+	}
+	// 4. The attempt's verdict and the journal must agree with the submission
+	// itself: a "complete" attempt with a failed step is contradictory.
+	consistent := true
+	for _, step := range record.Steps {
+		if record.Verdict == VerdictComplete && step.Status != StepSucceeded {
+			consistent = false
+			report.Problems = append(report.Problems, fmt.Sprintf("the attempt is recorded complete but step %q is %s", step.ID, step.Status))
+		}
+	}
+	report.Checks = append(report.Checks, Check{Name: "attempt-verdict-consistent", OK: consistent, Detail: record.Verdict})
+	sort.Strings(report.Unchecked)
+	return report
+}

@@ -1,0 +1,238 @@
+package jobflow
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func exampleDir(t *testing.T) string {
+	t.Helper()
+	path, err := filepath.Abs(filepath.Join("..", "..", "examples", "etl-first-slice"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(path, "workspace")); err != nil {
+		t.Fatalf("the example workspace is not where the test expects it: %v", err)
+	}
+	return path
+}
+
+func etlSpec(t *testing.T) string {
+	t.Helper()
+	base := exampleDir(t)
+	body := fmt.Sprintf(`{
+  "schemaVersion": "tei.reference.job-workflow/v0",
+  "id": "orders-etl",
+  "revision": "1",
+  "runKey": {"source": "fixed", "value": "run-one"},
+  "steps": [
+    {
+      "id": "summary",
+      "kind": "etl",
+      "workspace": %q,
+      "input": %q,
+      "rates": %q,
+      "expected": %q,
+      "rateBaseCurrency": "JPY",
+      "rateFiscalYear": 2026,
+      "rateMonth": 4,
+      "outDir": "{{runDir}}/etl",
+      "outputs": [{"name": "summary", "path": "{{runDir}}/etl/order-summary.tsv"}]
+    }
+  ]
+}`, filepath.Join(base, "workspace"), filepath.Join(base, "input", "orders.tsv"),
+		filepath.Join(base, "input", "rates.tsv"), filepath.Join(base, "expected", "order-summary.tsv"))
+	directory := t.TempDir()
+	return writeSpec(t, directory, "spec.json", body)
+}
+
+func TestRunETLPublishesAndMatchesTheIndependentExpected(t *testing.T) {
+	specPath := etlSpec(t)
+	journal := filepath.Join(t.TempDir(), "journal.jsonl")
+	report, err := Run(context.Background(), Options{
+		SpecPath: specPath, BaseDir: filepath.Dir(specPath), JournalPath: journal,
+		RunDirRoot: filepath.Join(t.TempDir(), "runs"),
+	})
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if report.Verdict != VerdictComplete {
+		t.Fatalf("verdict %s, want complete (error: %s)", report.Verdict, report.Error)
+	}
+	if len(report.Steps) != 1 || report.Steps[0].Status != StepSucceeded {
+		t.Fatalf("steps are not the expected single succeeded step: %+v", report.Steps)
+	}
+	if len(report.Outputs) != 1 || report.Outputs[0].Bytes != 99 {
+		t.Fatalf("the published summary was not observed: %+v", report.Outputs)
+	}
+	// The runner re-read the slice's publication and compared it with the
+	// handwritten expected file; both facts must be in the step's diagnostics.
+	foundExpected := false
+	for _, diagnostic := range report.Steps[0].Diagnostics {
+		if diagnostic == "matches-independent-expected:true" {
+			foundExpected = true
+		}
+	}
+	if !foundExpected {
+		t.Fatalf("the independent expected comparison is not in the diagnostics: %v", report.Steps[0].Diagnostics)
+	}
+}
+
+func TestACompletedRunIsRefusedOnResumeAndNotRerun(t *testing.T) {
+	specPath := etlSpec(t)
+	journal := filepath.Join(t.TempDir(), "journal.jsonl")
+	options := Options{SpecPath: specPath, BaseDir: filepath.Dir(specPath), JournalPath: journal,
+		RunDirRoot: filepath.Join(t.TempDir(), "runs")}
+	if _, err := Run(context.Background(), options); err != nil {
+		t.Fatalf("first run: %v", err)
+	}
+	resumed := options
+	resumed.Resume = true
+	report, err := Run(context.Background(), resumed)
+	if err == nil {
+		t.Fatal("a completed run was resumed")
+	}
+	if report.Verdict != VerdictRefused {
+		t.Fatalf("verdict %s, want refused", report.Verdict)
+	}
+	if !strings.Contains(report.Error, "already complete") {
+		t.Fatalf("the refusal does not say the run is complete: %s", report.Error)
+	}
+}
+
+func TestVerifyDetectsTamperedOutput(t *testing.T) {
+	specPath := etlSpec(t)
+	journal := filepath.Join(t.TempDir(), "journal.jsonl")
+	report, err := Run(context.Background(), Options{SpecPath: specPath, BaseDir: filepath.Dir(specPath),
+		JournalPath: journal, RunDirRoot: filepath.Join(t.TempDir(), "runs")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Outputs) != 1 {
+		t.Fatalf("expected one output, got %+v", report.Outputs)
+	}
+	// A verifier that only re-read the journal would still say "unchanged".
+	// Rewriting the output is what separates a real re-observation from a
+	// copied claim.
+	if err := os.WriteFile(report.Outputs[0].Path, []byte("customer\tquantity\tamount_jpy\nx\t1\t2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	verified, err := Verify(VerifyOptions{SpecPath: specPath, JournalPath: journal, RunKey: "run-one",
+		BaseDir: filepath.Dir(specPath)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verified.OK {
+		t.Fatal("verify reported ok after the output bytes changed")
+	}
+	joined := strings.Join(verified.Problems, " ")
+	if !strings.Contains(joined, "changed") {
+		t.Fatalf("verify did not name the changed output: %v", verified.Problems)
+	}
+	if !strings.Contains(joined, "publication") {
+		t.Fatalf("verify did not re-read the publication: %v", verified.Problems)
+	}
+}
+
+func TestVerifyReportsCleanPublication(t *testing.T) {
+	specPath := etlSpec(t)
+	journal := filepath.Join(t.TempDir(), "journal.jsonl")
+	if _, err := Run(context.Background(), Options{SpecPath: specPath, BaseDir: filepath.Dir(specPath),
+		JournalPath: journal, RunDirRoot: filepath.Join(t.TempDir(), "runs")}); err != nil {
+		t.Fatal(err)
+	}
+	verified, err := Verify(VerifyOptions{SpecPath: specPath, JournalPath: journal, RunKey: "run-one",
+		BaseDir: filepath.Dir(specPath)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !verified.OK {
+		t.Fatalf("a clean run did not verify: %v", verified.Problems)
+	}
+	if len(verified.Checks) < 4 {
+		t.Fatalf("verify did not report the separate checks: %+v", verified.Checks)
+	}
+}
+
+func TestResumeRefusesAChangedDefinition(t *testing.T) {
+	prior := RunRecord{
+		SchemaVersion: JournalSchemaVersion, RunKey: "run-one", SpecID: "orders-etl",
+		SpecRevision: "1", SpecDigest: "sha256:old", Attempt: 1, Verdict: VerdictFailed,
+		Steps: []StepRecord{{ID: "summary", Kind: KindETL, Status: StepFailed}},
+	}
+	_, err := decideResume(Spec{}, "sha256:new", prior, Options{Resume: true})
+	if err == nil || !strings.Contains(err.Error(), "changed definition") {
+		t.Fatalf("the refusal does not name the definition change: %v", err)
+	}
+}
+
+// TestJobflowCommandHelper is the child process of the command-step tests. It
+// exits 0 only when the marker file exists, so the first attempt fails without
+// applying anything and the resumed attempt succeeds.
+func TestJobflowCommandHelper(t *testing.T) {
+	if os.Getenv("JOBFLOW_HELPER") != "1" {
+		t.Skip("helper process")
+	}
+	marker := os.Getenv("JOBFLOW_HELPER_MARKER")
+	if _, err := os.Stat(marker); err != nil {
+		fmt.Fprintln(os.Stderr, "marker absent")
+		os.Exit(1)
+	}
+	fmt.Println("helper-ok")
+	os.Exit(0)
+}
+
+func TestUnknownEffectBlocksResumeUntilResolved(t *testing.T) {
+	directory := t.TempDir()
+	marker := filepath.Join(directory, "marker.txt")
+	body := fmt.Sprintf(`{
+  "schemaVersion": "tei.reference.job-workflow/v0",
+  "id": "flaky-command",
+  "revision": "1",
+  "runKey": {"source": "fixed", "value": "flaky-one"},
+  "steps": [
+    {"id": "flaky", "kind": "command", "program": %q,
+     "args": ["-test.run=TestJobflowCommandHelper"],
+     "env": {"JOBFLOW_HELPER": "1", "JOBFLOW_HELPER_MARKER": %q}}
+  ]
+}`, os.Args[0], marker)
+	specPath := writeSpec(t, directory, "spec.json", body)
+	journal := filepath.Join(t.TempDir(), "journal.jsonl")
+	options := Options{SpecPath: specPath, BaseDir: directory, JournalPath: journal,
+		RunDirRoot: filepath.Join(t.TempDir(), "runs")}
+	first, err := Run(context.Background(), options)
+	if err != nil {
+		t.Fatalf("first run: %v", err)
+	}
+	if first.Verdict == VerdictComplete {
+		t.Fatal("a command that exited 1 was reported complete")
+	}
+	// The effect of a non-zero command is unknown, so a resume without a
+	// lookup must refuse; a lookup of "not-applied" lets it try again.
+	resumed := options
+	resumed.Resume = true
+	resumeReport, err := Run(context.Background(), resumed)
+	if err == nil || !strings.Contains(resumeReport.Error, "look each one up") {
+		t.Fatalf("resume without a lookup did not refuse the unknown effect: %v / %s", err, resumeReport.Error)
+	}
+	if err := os.WriteFile(marker, []byte("now exists"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	withResolution := options
+	withResolution.Resume = true
+	withResolution.Resolutions = map[string]string{"flaky": "not-applied"}
+	report, err := Run(context.Background(), withResolution)
+	if err != nil {
+		t.Fatalf("resume with a resolution: %v", err)
+	}
+	if report.Verdict != VerdictComplete {
+		t.Fatalf("resumed verdict %s, want complete (%s)", report.Verdict, report.Error)
+	}
+	if len(report.Steps) != 1 || report.Steps[0].Status != StepSucceeded {
+		t.Fatalf("the resolved step did not succeed: %+v", report.Steps)
+	}
+}
