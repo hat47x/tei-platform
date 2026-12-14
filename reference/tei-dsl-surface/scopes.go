@@ -82,6 +82,23 @@ func operatorHasEachRowInput(op semantic.Operator) bool {
 type rowOperatorImpl func(cols map[string][]RowReading) (Tri, string, *Diagnostic)
 
 var rowReferenceOperators = map[string]rowOperatorImpl{
+	// The remaining number row-scoped predicates (#6485's shipped set).
+	"tei.number.every-non-negative": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return numberEveryPredicate(cols, "tei.number.every-non-negative", func(n float64) bool { return n >= 0 }, TriYes, triAnd)
+	},
+	"tei.number.every-non-zero": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return numberEveryPredicate(cols, "tei.number.every-non-zero", func(n float64) bool { return n != 0 }, TriYes, triAnd)
+	},
+	"tei.number.every-at-least": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return numberEveryFoldCompare(cols, "value", "floor", "tei.number.every-at-least", func(value, bound float64) bool { return value >= bound })
+	},
+	"tei.number.some-negative": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return numberEveryPredicate(cols, "tei.number.some-negative", func(n float64) bool { return n < 0 }, TriNo, triOr)
+	},
+	"tei.number.some-zero": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return numberEveryPredicate(cols, "tei.number.some-zero", func(n float64) bool { return n == 0 }, TriNo, triOr)
+	},
+	// tei.number.every-at-most is the product's row-scoped universal.
 	"tei.number.every-at-most": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
 		return numberEveryFold(cols, "value", "limit", "tei.number.every-at-most")
 	},
@@ -539,6 +556,74 @@ func anyRowFold(cols map[string][]RowReading, join func(a, b Tri) Tri, identity 
 		}
 	}
 	return triFold(identity, join, answers), reason, nil
+}
+
+// numberEveryPredicate folds one number column with a per-row predicate. A row
+// nobody read or a row that holds no value cannot answer, so it contributes
+// Maybe and its reason; a non-number cell is a type error.
+func numberEveryPredicate(cols map[string][]RowReading, operator string, holds func(float64) bool, identity Tri, join func(a, b Tri) Tri) (Tri, string, *Diagnostic) {
+	values, _, dg := pairedColumns(cols, "value", "value")
+	if dg != nil {
+		return TriMaybe, "", dg
+	}
+	if len(values) == 0 {
+		return identity, "", nil
+	}
+	answers := make([]Tri, 0, len(values))
+	reason := ""
+	for i := range values {
+		v := values[i]
+		if v.State != RowPresent {
+			answers = append(answers, TriMaybe)
+			if reason == "" {
+				reason = rowReason(v, v, i)
+			}
+			continue
+		}
+		if v.Value.Kind != ValueNumber {
+			return TriMaybe, "", numberAtRow(operator, i)
+		}
+		if holds(v.Value.Number) {
+			answers = append(answers, TriYes)
+			continue
+		}
+		answers = append(answers, TriNo)
+	}
+	return triFold(identity, join, answers), reason, nil
+}
+
+// numberEveryFoldCompare folds two number columns (value and bound) with one
+// comparison. Missing or unread rows contribute Maybe; non-number cells are a
+// type error; the empty relation holds.
+func numberEveryFoldCompare(cols map[string][]RowReading, name, boundName, operator string, holds func(value, bound float64) bool) (Tri, string, *Diagnostic) {
+	values, bounds, dg := pairedColumns(cols, name, boundName)
+	if dg != nil {
+		return TriMaybe, "", dg
+	}
+	if len(values) == 0 {
+		return TriYes, "", nil
+	}
+	answers := make([]Tri, 0, len(values))
+	reason := ""
+	for i := range values {
+		v, b := values[i], bounds[i]
+		if v.State != RowPresent || b.State != RowPresent {
+			answers = append(answers, TriMaybe)
+			if reason == "" {
+				reason = rowReason(v, b, i)
+			}
+			continue
+		}
+		if v.Value.Kind != ValueNumber || b.Value.Kind != ValueNumber {
+			return TriMaybe, "", numberAtRow(operator, i)
+		}
+		if holds(v.Value.Number, b.Value.Number) {
+			answers = append(answers, TriYes)
+			continue
+		}
+		answers = append(answers, TriNo)
+	}
+	return triFold(TriYes, triAnd, answers), reason, nil
 }
 
 func pairedColumns(cols map[string][]RowReading, first, second string) ([]RowReading, []RowReading, *Diagnostic) {
