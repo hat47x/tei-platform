@@ -1,3 +1,16 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	dsl "tei/reference/tei-dsl-surface"
+)
 
 // TestDslExitMappingUsesTheP0TwoConvention pins the adapter translation: a
 // negative answer (false, undecided, refused) is exit 1, and a source/usage
@@ -20,20 +33,6 @@ func TestDslExitMappingUsesTheP0TwoConvention(t *testing.T) {
 		}
 	}
 }
-
-package main
-
-import (
-	"bytes"
-	"encoding/json"
-	"errors"
-	"os"
-	"path/filepath"
-	"strings"
-	"testing"
-
-	dsl "tei/reference/tei-dsl-surface"
-)
 
 // The product CLI exposes the read-only DSL reference through `tei dsl`. The
 // command's exit codes are the Shell's: 0 satisfied/all matched, 1
