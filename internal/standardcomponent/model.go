@@ -16,7 +16,6 @@ package standardcomponent
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 
 	"tei/internal/core"
@@ -500,15 +499,6 @@ func ValidateBinding(b Binding) []ValidationError {
 			add(invalid(DiagContextRequiredUnbound, subject, "context %q has no value", ctx.Name))
 		}
 	}
-	return out
-}
-
-// KnownKindsReport returns the closed list of kind names this version reads.
-// Unknown kinds stay permitted; a caller should show them as unknown, not
-// silently treat them as one of these.
-func KnownKindsReport() []string {
-	out := append([]string(nil), KnownKinds...)
-	sort.Strings(out)
 	return out
 }
 
