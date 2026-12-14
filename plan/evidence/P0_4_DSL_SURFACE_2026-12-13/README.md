@@ -3,7 +3,7 @@
 - **位置づけ**: Referenceの限定実行記録。意味受理・製品CLI・実Provider・Workspace Load・
   self-buildの合格ではない。PASS / NOT RUN / UNVERIFIEDを本文で区別する。
 - **対象**: `reference/tei-dsl-surface/`（新規、`feat/p0-4-dsl-surface`）。
-- **base**: `origin/main` `4db6fe144b`（2026-12-14にrebase）。
+- **base**: `origin/main` `a4434f1215`（2026-12-14にrebase）。
   本記録の実行時点でこのworktreeの変更は新規Reference・cmd/teiの`tei dsl`・本記録のみ。
 - **親／参照**: #4359、#2619、#2620、#4361、Musubi試作のMUS-03。
 - **実行環境**: Windows / `go version go1.27.0 windows/amd64`。
@@ -530,7 +530,14 @@ go test ./cmd/tei -count=1 -timeout 25m
   本Surfaceの変更に起因しない（Round 92/106で切り分け済み）。
 - 実PostgreSQL試験はDSNゲートで、DSN無しではSKIPする（`docs/postgres-local-suites.md`）。
   実DB完走は使い捨てDB・DSN・必須PASS名指しに従う。
-- 全件の結果は本記録の時点では**NOT COMPLETED**（環境依存）。成功と主張しない。
+- **全件実測（2026-12-14、base `4db6fe144b`）**: `go test ./cmd/tei -count=1 -timeout 25m`は
+  **814.756sで実行完走**（timeoutではない）したが**FAIL**。失敗は環境依存:
+  `graph_real_workspace_screen_test.go:216`の実browser検査が`placement-browser.py`の
+  subprocessで`FileNotFoundError: [WinError 2]`（renderer/browserツールチェーン不在）、
+  および`-grant-declaration`不在の警告（`TestIssueGrant*`）。これらはclean baseでも再現する
+  既存の環境依存失敗で、本Surfaceの変更に起因しない。**実行は完走するがPASSは環境ゲート**
+  （browserツールチェーン・grant宣言・実DB DSN）であり、本環境では全件PASSを主張しない。
+  確実に緑なのは上記の必須PASSコアである。
 
 ## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
 
