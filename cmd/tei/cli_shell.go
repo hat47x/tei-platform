@@ -77,7 +77,14 @@ func runShellCommand(args []string, out io.Writer, errOut io.Writer) (int, error
 			break
 		}
 		number++
-		raw := strings.TrimSpace(scanner.Text())
+		text := scanner.Text()
+		// A UTF-8 BOM is common on Windows editors. It is not part of the first
+		// command word, so strip it before tokenising rather than reporting an
+		// unknown command that begins with an invisible byte.
+		if number == 1 {
+			text = strings.TrimPrefix(text, "\ufeff")
+		}
+		raw := strings.TrimSpace(text)
 		if raw == "" {
 			continue
 		}

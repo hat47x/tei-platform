@@ -749,6 +749,18 @@ func zshCompletion(words completionCandidates) string {
 		out.WriteString("            ;;\n")
 	}
 	out.WriteString("    esac\n")
+	// A namespaced spelling can continue past its second word (a three-word
+	// spelling such as `plugin package verify`) and its flag positions are not
+	// in the static per-command table. Like the bash script, those positions
+	// ask the same binary's query API rather than stop at `-h -help`.
+	aliasFirstWords := sortedAliasFirstWords()
+	if len(aliasFirstWords) > 0 {
+		out.WriteString("    if [[ \"${words[CURRENT]}\" == -* ]]; then\n")
+		out.WriteString("        case \"${words[2]}\" in\n")
+		fmt.Fprintf(&out, "            %s) _tei_complete_dynamic; return;;\n", strings.Join(aliasFirstWords, "|"))
+		out.WriteString("        esac\n")
+		out.WriteString("    fi\n")
+	}
 	out.WriteString("    if [[ \"${words[CURRENT]}\" == -* ]]; then\n")
 	out.WriteString("        local -a flags\n        flags=(-h -help)\n")
 	out.WriteString("        case \"${words[2]}\" in\n")
@@ -774,7 +786,21 @@ func zshCompletion(words completionCandidates) string {
 	out.WriteString("            return\n")
 	out.WriteString("        fi\n")
 	out.WriteString("    fi\n")
+	out.WriteString("    if _tei_complete_dynamic; then return; fi\n")
 	out.WriteString("    _arguments '*: :_files'\n")
+	out.WriteString("}\n")
+	out.WriteString("_tei_complete_dynamic() {\n")
+	out.WriteString("    local -a typed candidates\n")
+	out.WriteString("    local i line\n")
+	out.WriteString("    typed=()\n")
+	out.WriteString("    for (( i = 2; i < CURRENT; i++ )); do typed+=(\"${words[i]}\"); done\n")
+	out.WriteString("    candidates=()\n")
+	out.WriteString("    while IFS= read -r line; do\n")
+	out.WriteString("        [[ -n \"$line\" ]] && candidates+=(\"$line\")\n")
+	out.WriteString("    done < <(\"${words[1]}\" completion -complete \"${words[CURRENT]}\" -- \"${typed[@]}\" 2>/dev/null)\n")
+	out.WriteString("    if (( ${#candidates} == 0 )); then return 1; fi\n")
+	out.WriteString("    _describe 'candidate' candidates\n")
+	out.WriteString("    return 0\n")
 	out.WriteString("}\n")
 	out.WriteString("_tei \"$@\"\n")
 	return out.String()
@@ -820,6 +846,56 @@ func fishCompletion(words completionCandidates) string {
 				command, flag, completionWordsList(words.Values[command][flag]))
 		}
 	}
+	// fish conditions can answer the first word and the words immediately after
+	// a known command, subcommand or two-word namespace spelling. A three-word
+	// spelling (`plugin package verify`) and flag positions past those two words
+	// are not in the static conditions, so one catch-all rule asks the same
+	// binary's query API instead.
+	out.WriteString("function __tei_complete_dynamic\n")
+	out.WriteString("    set -l tokens (commandline -opc)\n")
+	out.WriteString("    set -l current (commandline -ct)\n")
+	out.WriteString("    set -l program tei\n")
+	out.WriteString("    if test (count $tokens) -gt 0\n")
+	out.WriteString("        set program $tokens[1]\n")
+	out.WriteString("    end\n")
+	out.WriteString("    set -l typed\n")
+	out.WriteString("    if test (count $tokens) -gt 1\n")
+	out.WriteString("        set typed $tokens[2..-1]\n")
+	out.WriteString("    end\n")
+	out.WriteString("    command $program completion -complete \"$current\" -- $typed 2>/dev/null\n")
+	out.WriteString("end\n")
+	out.WriteString("function __tei_needs_dynamic\n")
+	out.WriteString("    set -l tokens (commandline -opc)\n")
+	out.WriteString("    set -l current (commandline -ct)\n")
+	out.WriteString("    set -l typed\n")
+	out.WriteString("    if test (count $tokens) -gt 1\n")
+	out.WriteString("        set typed $tokens[2..-1]\n")
+	out.WriteString("    end\n")
+	out.WriteString("    set -l typed_count (count $typed)\n")
+	out.WriteString("    if string match -q -- '-*' $current\n")
+	out.WriteString("        if test $typed_count -gt 2\n")
+	out.WriteString("            return 0\n")
+	out.WriteString("        end\n")
+	if aliasFirstWords := sortedAliasFirstWords(); len(aliasFirstWords) > 0 {
+		fmt.Fprintf(&out, "        if test $typed_count -eq 1; and contains -- $typed[1] %s\n",
+			strings.Join(aliasFirstWords, " "))
+		out.WriteString("            return 0\n")
+		out.WriteString("        end\n")
+	}
+	out.WriteString("        return 1\n")
+	out.WriteString("    end\n")
+	out.WriteString("    if test $typed_count -gt 2\n")
+	out.WriteString("        return 0\n")
+	out.WriteString("    end\n")
+	out.WriteString("    if test $typed_count -eq 2\n")
+	out.WriteString("        if string match -q -- '-*' $typed[2]\n")
+	out.WriteString("            return 1\n")
+	out.WriteString("        end\n")
+	out.WriteString("        return 0\n")
+	out.WriteString("    end\n")
+	out.WriteString("    return 1\n")
+	out.WriteString("end\n")
+	out.WriteString("complete -c tei -f -n \"__tei_needs_dynamic\" -a \"(__tei_complete_dynamic)\"\n")
 	return out.String()
 }
 
@@ -830,50 +906,74 @@ func powershellCompletion(words completionCandidates) string {
 	out.WriteString("Register-ArgumentCompleter -Native -CommandName tei -ScriptBlock {\n")
 	out.WriteString("    param($wordToComplete, $commandAst, $cursorPosition)\n")
 	out.WriteString("    $tokens = @($commandAst.CommandElements | ForEach-Object { $_.ToString() })\n")
-	out.WriteString("    if ($wordToComplete -like '-*') {\n")
-	out.WriteString("        $flags = @('-h', '-help')\n")
-	out.WriteString("        if ($tokens.Count -gt 1) {\n")
-	out.WriteString("            switch ($tokens[1]) {\n")
-	for _, command := range sortedFlagCommands(words.Flags) {
-		fmt.Fprintf(&out, "                '%s' { $flags += @(%s) }\n", command, powershellStringList(words.Flags[command]))
-	}
+	out.WriteString("    $program = $commandAst.GetCommandName()\n")
+	out.WriteString("    if (-not $program) { $program = 'tei' }\n")
+	out.WriteString("    $typed = @()\n")
+	out.WriteString("    if ($tokens.Count -gt 1) {\n")
+	out.WriteString("        $typed = @($tokens[1..($tokens.Count - 1)])\n")
+	out.WriteString("        if ($wordToComplete -ne '' -and $typed.Count -gt 0 -and $typed[-1] -eq $wordToComplete) {\n")
+	out.WriteString("            if ($typed.Count -gt 1) {\n")
+	out.WriteString("                $typed = @($typed[0..($typed.Count - 2)])\n")
+	out.WriteString("            } else {\n")
+	out.WriteString("                $typed = @()\n")
 	out.WriteString("            }\n")
-	out.WriteString("            if ($tokens.Count -gt 2) {\n")
-	out.WriteString("                switch ($tokens[1] + ':' + $tokens[2]) {\n")
+	out.WriteString("        }\n")
+	out.WriteString("    }\n")
+	out.WriteString("    $dynamic = $false\n")
+	out.WriteString("    if ($wordToComplete -like '-*') {\n")
+	out.WriteString("        if ($typed.Count -le 2) {\n")
+	out.WriteString("            $flags = @('-h', '-help')\n")
+	out.WriteString("            if ($tokens.Count -gt 1) {\n")
+	out.WriteString("                switch ($tokens[1]) {\n")
+	for _, command := range sortedFlagCommands(words.Flags) {
+		fmt.Fprintf(&out, "                    '%s' { $flags += @(%s) }\n", command, powershellStringList(words.Flags[command]))
+	}
+	out.WriteString("                }\n")
+	out.WriteString("                if ($tokens.Count -gt 2) {\n")
+	out.WriteString("                    switch ($tokens[1] + ':' + $tokens[2]) {\n")
 	for _, parent := range sortedSubFlagsParents(words.SubFlags) {
 		for _, sub := range sortedSubFlags(words.SubFlags, parent) {
-			fmt.Fprintf(&out, "                    '%s:%s' { $flags += @(%s) }\n", parent, sub,
+			fmt.Fprintf(&out, "                        '%s:%s' { $flags += @(%s) }\n", parent, sub,
 				powershellStringList(words.SubFlags[parent][sub]))
+		}
+	}
+	out.WriteString("                    }\n")
+	out.WriteString("                }\n")
+	out.WriteString("            }\n")
+	out.WriteString("            $flags | Where-Object { $_ -like \"$wordToComplete*\" } | ForEach-Object {\n")
+	out.WriteString("                [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)\n")
+	out.WriteString("            }\n")
+	out.WriteString("            return\n")
+	out.WriteString("        }\n")
+	// A flag position past two words (a three-word namespace spelling such as
+	// `plugin package verify -`) is not in the static flag tables.
+	out.WriteString("        $dynamic = $true\n")
+	out.WriteString("    } elseif ($typed.Count -ge 2 -and $typed[-1] -like '-*') {\n")
+	out.WriteString("        $prev = $typed[-1]\n")
+	out.WriteString("        $values = @()\n")
+	out.WriteString("        if ($typed.Count -le 3) {\n")
+	out.WriteString("            if ($tokens.Count -gt 1) {\n")
+	out.WriteString("                switch ($tokens[1] + ':' + $prev) {\n")
+	for _, command := range sortedValueCommands(words.Values) {
+		for _, flag := range sortedValueFlags(words.Values[command]) {
+			fmt.Fprintf(&out, "                    '%s:-%s' { $values = @(%s) }\n", command, flag,
+				powershellStringList(words.Values[command][flag]))
 		}
 	}
 	out.WriteString("                }\n")
 	out.WriteString("            }\n")
-	out.WriteString("        }\n")
-	out.WriteString("        $flags | Where-Object { $_ -like \"$wordToComplete*\" } | ForEach-Object {\n")
-	out.WriteString("            [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)\n")
-	out.WriteString("        }\n")
-	out.WriteString("        return\n")
-	out.WriteString("    }\n")
-	out.WriteString("    if ($tokens.Count -gt 2) {\n")
-	out.WriteString("        $prev = $tokens[-2]\n")
-	out.WriteString("        $values = @()\n")
-	out.WriteString("        switch ($tokens[1] + ':' + $prev) {\n")
-	for _, command := range sortedValueCommands(words.Values) {
-		for _, flag := range sortedValueFlags(words.Values[command]) {
-			fmt.Fprintf(&out, "            '%s:-%s' { $values = @(%s) }\n", command, flag,
-				powershellStringList(words.Values[command][flag]))
-		}
-	}
-	out.WriteString("        }\n")
-	out.WriteString("        switch ($tokens[1] + ':' + $tokens[2] + ':' + $prev) {\n")
+	out.WriteString("            if ($tokens.Count -gt 2) {\n")
+	out.WriteString("                switch ($tokens[1] + ':' + $tokens[2] + ':' + $prev) {\n")
 	for _, parent := range sortedSubValueParents(words.SubValues) {
 		for _, sub := range sortedSubValueSubs(words.SubValues, parent) {
 			for _, flag := range sortedValueFlags(words.SubValues[parent][sub]) {
-				fmt.Fprintf(&out, "            '%s:%s:-%s' { $values = @(%s) }\n", parent, sub, flag,
+				fmt.Fprintf(&out, "                        '%s:%s:-%s' { $values = @(%s) }\n", parent, sub, flag,
 					powershellStringList(words.SubValues[parent][sub][flag]))
 			}
 		}
 	}
+	out.WriteString("                }\n")
+	out.WriteString("            }\n")
 	out.WriteString("        }\n")
 	out.WriteString("        if ($values.Count -gt 0) {\n")
 	out.WriteString("            $values | Where-Object { $_ -like \"$wordToComplete*\" } | ForEach-Object {\n")
@@ -881,26 +981,46 @@ func powershellCompletion(words completionCandidates) string {
 	out.WriteString("            }\n")
 	out.WriteString("            return\n")
 	out.WriteString("        }\n")
-	out.WriteString("    }\n")
-	out.WriteString("    $candidates = @(\n")
+	out.WriteString("        $dynamic = $true\n")
+	out.WriteString("    } else {\n")
+	out.WriteString("        if ($typed.Count -ge 2) {\n")
+	// A spelling past two words is beyond the static word table.
+	out.WriteString("            $dynamic = $true\n")
+	out.WriteString("        } else {\n")
+	out.WriteString("            $candidates = @(\n")
 	for _, command := range words.Commands {
-		fmt.Fprintf(&out, "        '%s'\n", command)
+		fmt.Fprintf(&out, "                '%s'\n", command)
 	}
-	out.WriteString("    )\n")
-	out.WriteString("    if ($tokens.Count -gt 1) {\n")
-	out.WriteString("        switch ($tokens[1]) {\n")
+	out.WriteString("            )\n")
+	out.WriteString("            if ($typed.Count -eq 1) {\n")
+	out.WriteString("                switch ($typed[0]) {\n")
 	for _, parent := range sortedSubcommandParents(words.Subcommands) {
-		fmt.Fprintf(&out, "            '%s' {\n", parent)
-		out.WriteString("                $candidates = @(\n")
+		fmt.Fprintf(&out, "                    '%s' {\n", parent)
+		out.WriteString("                        $candidates = @(\n")
 		for _, sub := range words.Subcommands[parent] {
-			fmt.Fprintf(&out, "                    '%s'\n", sub)
+			fmt.Fprintf(&out, "                            '%s'\n", sub)
 		}
-		out.WriteString("                )\n")
-		out.WriteString("            }\n")
+		out.WriteString("                        )\n")
+		out.WriteString("                    }\n")
 	}
+	out.WriteString("                }\n")
+	out.WriteString("            }\n")
+	out.WriteString("            $candidates | Where-Object { $_ -like \"$wordToComplete*\" } | ForEach-Object {\n")
+	out.WriteString("                [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)\n")
+	out.WriteString("            }\n")
+	out.WriteString("            return\n")
 	out.WriteString("        }\n")
 	out.WriteString("    }\n")
-	out.WriteString("    $candidates | Where-Object { $_ -like \"$wordToComplete*\" } | ForEach-Object {\n")
+	// The static tables have no answer here: ask the same binary's query API,
+	// one candidate per line.
+	out.WriteString("    if (-not $dynamic) { return }\n")
+	out.WriteString("    $dynamicCandidates = @()\n")
+	out.WriteString("    try {\n")
+	out.WriteString("        $dynamicCandidates = @(& $program completion \"-complete=$wordToComplete\" -- $typed 2>$null)\n")
+	out.WriteString("    } catch {\n")
+	out.WriteString("        $dynamicCandidates = @()\n")
+	out.WriteString("    }\n")
+	out.WriteString("    $dynamicCandidates | Where-Object { $_ -like \"$wordToComplete*\" } | ForEach-Object {\n")
 	out.WriteString("        [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)\n")
 	out.WriteString("    }\n")
 	out.WriteString("}\n")
@@ -1270,7 +1390,7 @@ func namespaceIDs() []string {
 func namespaceHelpText(namespace cliNamespace) string {
 	var out strings.Builder
 	fmt.Fprintf(&out, "usage: tei help %s\n", namespace.ID)
-	fmt.Fprintf(&out, "namespace: %s  E%s\n\n", namespace.ID, namespace.Summary)
+	fmt.Fprintf(&out, "namespace: %s — %s\n\n", namespace.ID, namespace.Summary)
 	out.WriteString("  command (verb; advertised; output contract)\n")
 	commands := commandSystemCatalog().Commands
 	for _, entry := range commands {

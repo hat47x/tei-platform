@@ -14,6 +14,10 @@ func TestCommandPaletteDerivesFromTheLoadedCatalogue(t *testing.T) {
 	catalog := cliops.Catalog{
 		SchemaVersion: cliops.CatalogSchemaVersion,
 		Scope:         cliops.CatalogScope,
+		Namespaces: []cliops.Namespace{
+			{ID: "rule", Summary: "validation, decisions, scenarios and run plans"},
+			{ID: "model", Summary: "model reads: catalog, inspect, trace, view, graph"},
+		},
 		Commands: []cliops.Command{
 			{
 				Name:          "validate",
@@ -50,10 +54,12 @@ func TestCommandPaletteDerivesFromTheLoadedCatalogue(t *testing.T) {
 	for _, surface := range palette {
 		byCommand[surface.Command] = surface
 	}
-	if surface := byCommand["validate"]; surface.Surface != "ValidateWorkspace" || surface.SchemaVersion != "tei.cli.validate/v0" {
+	if surface := byCommand["validate"]; surface.Surface != "ValidateWorkspace" || surface.SchemaVersion != "tei.cli.validate/v0" ||
+		surface.Namespace != "rule" || surface.NamespaceSummary != "validation, decisions, scenarios and run plans" {
 		t.Fatalf("validate surface = %+v", surface)
 	}
-	if surface := byCommand["model catalog"]; surface.Surface != "CatalogWorkspace" || surface.SchemaVersion != "tei.cli.model/v0" {
+	if surface := byCommand["model catalog"]; surface.Surface != "CatalogWorkspace" || surface.SchemaVersion != "tei.cli.model/v0" ||
+		surface.Namespace != "model" || surface.NamespaceSummary != "model reads: catalog, inspect, trace, view, graph" {
 		t.Fatalf("model catalog surface = %+v", surface)
 	}
 }

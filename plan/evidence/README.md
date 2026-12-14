@@ -2,6 +2,8 @@
 
 要求が受け入れシナリオや検証根拠にどう結び付くかを整理する文書を置きます。要求そのものは[`requirements/`](../../requirements/README.md)、段階判定の記録と実行手順は[`gate/`](../gate/README.md)、現在の実装状況は[`docs/status.md`](../../docs/status.md)を参照してください。
 
+- [CLI共通操作基盤（P0-2）の台帳・補完・投影・Shell入力を実測した](CLI_COMMON_OPERATION_BASE_2026-12-14/README.md)（台帳126 command・namespaces 17・aliases 110・exitCodes 134、`commands -all` 126とv0 62の区別。4 shellの深い綴りfallback、Studio/MCPへの名前空間Summary投影、`tei shell` のUTF-8 BOM入力。P0-3 branchとのmerge-tree衝突0。Studio UI表示・ファイル引数補完・既定v1切替は未達のまま）
+
 - [U13 http-api結合の往復を実CLIで通した](U13_HTTP_BINDING_ROUNDTRIP_2026-12-10/README.md)（合成Workspaceの`tei validate` ok、`tei operation-api`が経路を導出。参照Workspaceはeffectを宣言しないためnot-derivedのままが正）
 - [三要素モデルの宣言写像で実 PostgreSQL から行を読んだ](THREE_ELEMENT_REAL_PG_READ_2026-12-08/README.md)（`main` `fb4eff14a` 統合後。ローカルの `pg_hba.conf` は全て `scram-sha-256` で資格情報が無いため、**`initdb --auth=trust` の使い捨てクラスタを自分で作り**、別ポート 55433 で実 PostgreSQL 17.12 を観測した（既存クラスタには触れていない）。キーを強制する実表を読むと違反0件（判定は常時オンではない）、制約の無い実表を読むと**重複キー1件と非null許容欄のNULLを名指し**（`violated: 1`・`generatorOutput: false`・`nulls: [order.amount]`）。列は宣言された2列だけを読む。宣言の無いモデルは**接続の前に** `PERSISTENCE_UNMAPPED` で拒む。Owner の意味受理・全表走査・関係の格納先は未確認）
 - [Publisher署名と install・enable を、実材料化したSB-1バイト列と実CLIで通した](PLUGIN_SIGNATURE_INSTALL_2026-12-09/README.md)（親コミット `f626ed822`、[run.sh](PLUGIN_SIGNATURE_INSTALL_2026-12-09/run.sh) の手順で6観測。観測で見つかった「署名を検査した後もパッケージ観測の天井が publisher-signature を列挙し続ける」曖昧さも記録）

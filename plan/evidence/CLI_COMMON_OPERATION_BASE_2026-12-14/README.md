@@ -1,0 +1,70 @@
+# CLI共通操作基盤の実測（2026-12-14）
+
+- 位置づけ: P0-2（CLIコマンド体系・共通操作基盤）のうち、補完・自己記述・Studio/MCP投影・Shell入力の残課題を実装した記録。**未決事項は §6 に残す**。完了の主張ではない。
+- branch: `feat/p0-2-convergence`（統合worktree `tei-wt-p0conv`）。merge時HEAD `e646962ed9`（`origin/main` `9d013fe4b9` をmerge、衝突0）。測定後のmain tipは `24a21aa89f`。
+- 実装はworking treeにあり、**この記録の時点ではcommitしていない**。
+
+## 1. 台帳の実測（実バイナリ）
+
+`go build ./cmd/tei` のバイナリで、各入口の件数を数えた。
+
+| 入口 | schemaVersion | scope | 件数 |
+| --- | --- | --- | --- |
+| `tei command-catalog` | `tei.cli.command-catalog/v0` | `all-dispatched-commands` | commands **126**、namespaces **17**、aliases **110**、exitCodes **134** |
+| `tei commands -all` | `tei.cli.discovery/v1` | `all-dispatched-commands` | **126**（`acceptedCommands`と一致） |
+| `tei commands` | `tei.cli.discovery/v0` | `selected-read-only-commands` | **62**（既定v0はbyte不変の試験あり） |
+
+- 名前空間・動詞の分類が欠けたcommandは **0件**。台帳に無い名前空間を名乗るcommandも **0件**。
+- 名前空間は17（`application`・`adoption`・`build`・`cli`・`database`・`deployment`・`dsl`・`external`・`governance`・`knowledge`・`model`・`operation`・`operations`・`plugin`・`rule`・`three-element`・`workspace`）。各IDに一行Summaryがある。
+
+## 2. 自己記述と診断の実測
+
+- `tei help model` のsummary行は `namespace: model — model reads: catalog, inspect, trace, view, graph`。修正前は区切りが `U+2001` と `E` の文字化けだった（`TestNamespaceHelpSummaryLineIsReadable` で固定）。
+- `tei completion -complete 's' -- plugin package` は `sign` と `switch` を返す。`tei completion -complete '-' -- plugin package verify` は `plugin-package-verify` の受理flag（`-key`・`-out`・`-package`・`-publisher`・`-signed-at` など）を返す。
+- 4 shellの生成scriptは、静的表で答えられない位置を、入力されたプログラム名（`${COMP_WORDS[0]}`／`${words[1]}`／`$program`）で `completion -complete` へ委ねる。
+- `tei shell -script <UTF-8 BOM付き>` は先頭の `version -json` を実行し、BOMを未知の語として拒否しない（`TestShellAcceptsAUTF8BOMFromScriptOrStdin`）。`:` 行は従来どおりunknown command（exit 2）として拒否する（`TestShellDoesNotInterpretDSLCommands`）。
+
+## 3. Studio/MCPへの投影
+
+- Studio `internal/studiohost.CommandSurface` に `namespaceSummary`（`json:"namespaceSummary,omitempty"`）を追加。`catalog.Namespaces` のID一致でSummaryを引く。台帳に無いID・Summary空は空のまま。既存の `namespace`・surface名・schemaVersion・flagsは不変。
+- MCP参照Adapterの `deriveToolDescription` に `Namespace: <id> — <summary>.` を追加。Summary空はIDだけ、namespace空は節を出さない。既存のresponse schemaVersion・required/optionalの文言は維持。
+- usage errorはJSON-RPC errorの `data.failureCode` にCLIと同じ `INVALID_ARGUMENT` を載せる（既存 `TestArgumentErrorCarriesTheCLIFailureCode`）。
+- Studio UIの表示接続は未実装。`CommandPalette` はGo host APIのまま、`client.mjs` はbyte-pinnedのため `bridge_parity_test.go` の go-facing-only 分類に理由付きで載せた。READMEのメソッド数は30へ追従した。
+
+## 4. 実行した試験（この環境）
+
+| コマンド | 結果 |
+| --- | --- |
+| `go test ./internal/cliops ./cmd/tei -run '<P0-2の台帳・補完・shell・終了コード・名前空間>' -count=1` | **PASS**（cliops 1.2s、cmd/tei 13.5s） |
+| `go test ./cmd/tei -run 'TestGeneratedCompletionScripts\|TestCompletionQueryAnswers\|TestInProcessCompletionAgrees' -count=1 -v` | **PASS**。zsh・fishは未インストールで **SKIP**（構文検査のみskip）、bash・PowerShellはPASS |
+| `go test ./internal/studiohost -run 'TestReadOnlyCommandSurfaces\|TestStudioSurface' -count=1 -v` | **PASS**（13.8s、負例含む） |
+| `go test ./tools/reference-mcp-readonly-adapter -run 'TestDerivedTool\|TestArgumentError\|TestAdapterRefuses\|TestToolListAgrees' -count=1` | **PASS**（68.3s） |
+| `cd cmd/tei-studio; go test ./... -count=1` | **PASS**（10.1s。CommandPalette分類・README件数の赤を解消） |
+| `go build ./cmd/tei` / `cd cmd/tei-studio; go build ./...` | **成功** |
+| `gofmt -l`（cmd/tei・internal/cliops・internal/studiohost・MCP adapter） | 差分なし |
+
+MCPの全packageは高負荷時にGoの既定10分timeoutへ到達した（`TestToolListAgreesWithTheCLICatalog` 実行中）。変更対象の個別試験はPASSしており、30分timeoutでの再実行を別途行う。timeoutを成功として数えない。
+
+## 5. 他セッションとの連携
+
+- `feat/p0-3-plugin-cli-matrix`（tip `9c3a93865f`、Draft PR #8784）との `git merge-tree --write-tree` は **衝突0**。同branchが「P0-2統合時に必要」と名指した5 command（`collection-save`・`plugin-plan-recheck`・`plugin-package-sign`・`plugin-trust-directory`・`plugin-revocation-list`）は、本branchでplacementと宣言を持つ。同branchのworktreeは変更していない。
+- `feat/p0-4-dsl-surface` は統合branchへmerge済み。`tei dsl` は未広告commandとして台帳・`commands -all`・補完に載り、終了コードはP0-2規約へ写す。
+
+## 6. 委任の記録（能力評価と差し替え）
+
+- 要求: `provider=crowllm`、`model=gpt-oss-120b-uncensored`、`reasoning_effort=high` の並列委任。
+- 実測: このSessionで `list_subagent_models` は `crowllm` を **"LLM provider is not allowed for this Session"** と拒否した。プロファイルの `allowedModels` は新規Session向けで、開始済みSessionの許可リストには反映されない。したがって要求モデルは**利用できなかった**。
+- 差し替え: 利用可能な `open-design-4/deepseek-v4.1-flash-eco`（reasoning high）へ2件を並列委任した（要求ロール＝独立実装・一次試験は維持）。
+  - `comp-shell`: 4 shellの補完fallback。**途中で失敗し閉会メッセージなし**。残した変更をleadが引き取り、構文エラー修正・未追跡probe削除・試験追加・検証を実施した。
+  - `namespace-proj`: Studio/MCPの名前空間投影。完了報告あり。leadが差分と試験を再確認し、Studioの赤2件を追加で修正した。
+- 子は再委任していない。変更ファイル・実試験・未達は各報告とこの記録に残した。
+
+## 7. 未達・未確認（この記録で閉じない）
+
+1. **Studio UIの表示接続**: `CommandPalette` を画面に出すWorkbench/bootstrapの実装は未着手。host APIと台帳導出だけがある。
+2. **補完のファイル引数・複数値形**: 語・flag・閉じた値・深い綴りは4 shellで実装済み。パス補完と複数値を一度に並べる形は未実装。
+3. **`commands` 既定のv1切替**: `commands -all` はあるが、既定v0のbyte不変を維持している。consumer移行後に判断する。
+4. **平坦名の版付き移行・非推奨化**: 未実装。名前空間綴りは追加の受理形。
+5. **DSL Shellのsession server・読込みキャッシュ/指紋失効**: `tei shell` はbatch referenceのまま（#6920 B4）。
+6. **MCP全packageの30分timeout再実行**: 実行中。結果はこの記録へ追記する。
+7. **P0-3/P0-4のbranch統合**: 本branchは読み取り専用の互換確認まで。他セッションbranchのpush/rebase/mergeはしていない。

@@ -130,9 +130,10 @@ func deriveToolInputSchema(toolName string, catalog cliops.Catalog) (map[string]
 
 // deriveToolDescription builds the tool description from the command
 // catalogue. The name mapping is declared because the two surfaces name an
-// operation differently; the response version and the accepted flags are not
-// repeated here (ADR-0048 §2.6, #3420).
-func deriveToolDescription(toolName string, entry cliops.Command) string {
+// operation differently; the response version, the accepted flags and the
+// command's namespace (with the catalogue's one-line summary, P0-2 §5.4/§6.3)
+// are not repeated here (ADR-0048 §2.6, #3420).
+func deriveToolDescription(toolName string, entry cliops.Command, namespaces []cliops.Namespace) string {
 	command := entry.Name
 	if command == "" {
 		command = mcpToolCLICommand[toolName]
@@ -149,8 +150,32 @@ func deriveToolDescription(toolName string, entry cliops.Command) string {
 	if len(entry.OptionalFlags) > 0 {
 		optional = strings.Join(entry.OptionalFlags, " ")
 	}
-	return fmt.Sprintf("Run `tei %s` (read-only CLI command; response schemaVersion %s). Required flags: %s. Optional flags: %s.",
-		command, response, required, optional)
+	description := fmt.Sprintf("Run `tei %s` (read-only CLI command; response schemaVersion %s).",
+		command, response)
+	if namespace := describeNamespace(entry.Namespace, namespaces); namespace != "" {
+		description += " " + namespace + "."
+	}
+	return description + fmt.Sprintf(" Required flags: %s. Optional flags: %s.", required, optional)
+}
+
+// describeNamespace renders the catalogue's namespace classification for a
+// tool description: the ID always, and the one-line summary only when the
+// catalogue namespaces[] carries one for that ID. An unknown namespace keeps
+// the ID alone; it is never filled from a guess.
+func describeNamespace(namespace string, namespaces []cliops.Namespace) string {
+	if namespace == "" {
+		return ""
+	}
+	for _, entry := range namespaces {
+		if entry.ID != namespace {
+			continue
+		}
+		if entry.Summary == "" {
+			return "Namespace: " + namespace
+		}
+		return "Namespace: " + namespace + " — " + entry.Summary
+	}
+	return "Namespace: " + namespace
 }
 
 // toolListFromCatalog replaces the hand-written template schemas with schemas
@@ -170,7 +195,7 @@ func toolListFromCatalog(catalog cliops.Catalog) ([]tool, error) {
 			return nil, fmt.Errorf("tool %q maps to a command the catalogue does not list", template.Name)
 		}
 		template.InputSchema = schema
-		template.Description = deriveToolDescription(template.Name, entry)
+		template.Description = deriveToolDescription(template.Name, entry, catalog.Namespaces)
 		out = append(out, template)
 	}
 	return out, nil

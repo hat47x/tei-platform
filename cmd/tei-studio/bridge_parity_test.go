@@ -104,6 +104,11 @@ func TestStudioBridgeRegistersEveryClientMethod(t *testing.T) {
 		// it back when saving. It is called the same way (main.js, direct), and
 		// client.mjs stays byte-pinned for the same reason.
 		"StoredDerivedDigest": "digest read called by assets/main.js via OPERATION_CALLS; client.mjs is byte-pinned",
+		// CommandPalette is the host API that returns the catalogue-derived
+		// read-only surface. The UI display connection is not implemented and
+		// client.mjs is byte-pinned, so the name is not in the shared port yet;
+		// the host API is exercised by the Go test and the future palette.
+		"CommandPalette": "catalogue-derived command palette host API; UI display connection pending; client.mjs is byte-pinned",
 	}
 	for name := range registered {
 		if names[name] {
