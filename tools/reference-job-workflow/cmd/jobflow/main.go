@@ -24,14 +24,14 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintf(stderr, "usage: jobflow <command> [options]\ncommands: design run verify resume status tick eki-diagnose\n")
+		fmt.Fprintf(stderr, "usage: jobflow <command> [options]\ncommands: design run|execute verify resume status operate tick eki-diagnose\n")
 		return 2
 	}
 	command := args[0]
 	switch command {
 	case "design":
 		return runDesign(args[1:], stdout, stderr)
-	case "run":
+	case "run", "execute":
 		return runRun(args[1:], stdout, stderr, false)
 	case "resume":
 		return runRun(args[1:], stdout, stderr, true)
@@ -39,12 +39,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runVerify(args[1:], stdout, stderr)
 	case "status":
 		return runStatus(args[1:], stdout, stderr)
+	case "operate":
+		return runOperate(args[1:], stdout, stderr)
 	case "tick":
 		return runTick(args[1:], stdout, stderr)
 	case "eki-diagnose":
 		return runEKIDiagnose(args[1:], stdout, stderr)
 	case "-h", "--help", "help":
-		fmt.Fprintf(stdout, "usage: jobflow <command> [options]\ncommands: design run verify resume status tick eki-diagnose\n")
+		fmt.Fprintf(stdout, "usage: jobflow <command> [options]\ncommands: design run|execute verify resume status operate tick eki-diagnose\n")
 		return 0
 	default:
 		fmt.Fprintf(stderr, "unknown command %q\n", command)
@@ -191,7 +193,7 @@ func runRun(args []string, stdout, stderr io.Writer, forceResume bool) int {
 	for _, step := range report.Steps {
 		fmt.Fprintf(stdout, "  %-4s %s", step.Status, step.ID)
 		if step.Detail != "" {
-			fmt.Fprintf(stdout, " — %s", step.Detail)
+			fmt.Fprintf(stdout, " 遯ｶ繝ｻ%s", step.Detail)
 		}
 		fmt.Fprintln(stdout)
 	}
@@ -239,7 +241,7 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 		for _, check := range report.Checks {
 			fmt.Fprintf(stdout, "  %-32s %t", check.Name, check.OK)
 			if check.Detail != "" {
-				fmt.Fprintf(stdout, " — %s", check.Detail)
+				fmt.Fprintf(stdout, " 遯ｶ繝ｻ%s", check.Detail)
 			}
 			fmt.Fprintln(stdout)
 		}
@@ -293,6 +295,59 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+func runOperate(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("operate", flag.ContinueOnError)
+	baseFlags(fs)
+	specPath := fs.String("spec", "", "job definition (JSON); omit to report the run history only")
+	baseDir := fs.String("base-dir", "", "directory paths resolve against")
+	journalPath := fs.String("journal", "", "run journal")
+	stateDir := fs.String("state-dir", "", "directory the schedule state and lock live in")
+	nowText := fs.String("now", "", "evaluate the schedule at this RFC3339 instant (default: now)")
+	staleAfter := fs.Duration("stale-after", 2*time.Hour, "age after which a lock is reported stale")
+	asJSON := fs.Bool("json", false, "write one JSON operations report")
+	if code, ok := parseFlags(fs, args, stderr); !ok {
+		return code
+	}
+	options := jobflow.OperateOptions{
+		SpecPath: *specPath, BaseDir: *baseDir, JournalPath: *journalPath,
+		StateDir: *stateDir, StaleAfter: *staleAfter,
+	}
+	if *nowText != "" {
+		parsed, err := time.Parse(time.RFC3339, *nowText)
+		if err != nil {
+			fmt.Fprintf(stderr, "-now is not RFC3339: %v\n", err)
+			return 2
+		}
+		options.Now = func() time.Time { return parsed }
+	}
+	report, err := jobflow.Operate(options)
+	if *asJSON {
+		encodeJSON(stdout, report)
+	} else {
+		fmt.Fprintf(stdout, "operate %s at %s: runs=%d lock=%t\n", report.JobID,
+			report.Now.Format(time.RFC3339), len(report.Runs), report.Lock.Present)
+		for _, row := range report.Runs {
+			fmt.Fprintf(stdout, "  %s attempt %d %-8s steps=%d ok=%d failed=%d unknown=%d\n",
+				row.RunKey, row.Attempt, row.Verdict, row.Steps, row.Succeeded, row.Failed, row.Unknown)
+		}
+		if report.Lock.Present {
+			fmt.Fprintf(stdout, "  lock held by pid %d on %s since %s (stale=%t)\n",
+				report.Lock.PID, report.Lock.Host, report.Lock.CreatedAt.Format(time.RFC3339), report.Lock.Stale)
+		}
+		if len(report.Due) > 0 {
+			fmt.Fprintf(stdout, "  due now: %d occurrence(s)\n", len(report.Due))
+		}
+		if report.NextDue != nil {
+			fmt.Fprintf(stdout, "  next due %s\n", report.NextDue.Format(time.RFC3339))
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "operate failed: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
 func runTick(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("tick", flag.ContinueOnError)
 	baseFlags(fs)
@@ -339,7 +394,7 @@ func runTick(args []string, stdout, stderr io.Writer) int {
 				fmt.Fprintf(stdout, " verdict=%s", run.Verdict)
 			}
 			if run.Note != "" {
-				fmt.Fprintf(stdout, " — %s", run.Note)
+				fmt.Fprintf(stdout, " 遯ｶ繝ｻ%s", run.Note)
 			}
 			fmt.Fprintln(stdout)
 		}

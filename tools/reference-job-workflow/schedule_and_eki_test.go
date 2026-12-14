@@ -338,6 +338,34 @@ func TestLiveEKISubmissionAgainstAConfiguredControlPlane(t *testing.T) {
 	}
 }
 
+func TestOperateReportsHistoryAndLockWithoutRunning(t *testing.T) {
+	specPath := schedulerSpec(t, `{"kind":"interval","every":"24h","overlap":"forbid"}`,
+		`{"source":"business-date"}`,
+		`{"id":"print","kind":"command","program":"go","args":["version"]}`)
+	stateDir := filepath.Join(t.TempDir(), "state")
+	journal := filepath.Join(t.TempDir(), "journal.jsonl")
+	lock, held, _, err := AcquireLock(stateDir, "tick:scheduled-probe", 0)
+	if err != nil || held {
+		t.Fatalf("acquire: %v held=%t", err, held)
+	}
+	defer lock.Release()
+	now := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
+	report, err := Operate(OperateOptions{SpecPath: specPath, BaseDir: filepath.Dir(specPath),
+		JournalPath: journal, StateDir: stateDir, Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.Lock.Present || report.Lock.PID == 0 {
+		t.Fatalf("the lock was not observed: %+v", report.Lock)
+	}
+	if len(report.Runs) != 0 {
+		t.Fatalf("operate invented runs: %+v", report.Runs)
+	}
+	if report.OK == false {
+		t.Fatalf("operate failed without running anything: %+v", report.Error)
+	}
+}
+
 func TestJobflowRunReportIsJSONEncodable(t *testing.T) {
 	specPath := etlSpec(t)
 	journal := filepath.Join(t.TempDir(), "journal.jsonl")

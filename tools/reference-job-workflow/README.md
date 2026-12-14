@@ -1,6 +1,6 @@
 # reference-job-workflow: バッチ・ETL・ジョブ・ワークフローの参照実装
 
-決定的な ETL スライス・OS コマンド・`tei` CLI・EKI の Task 受理を、**一つのジョブ定義**の依存グラフとして順に実行する参照実装です。CLI は `design`・`run`・`resume`・`verify`・`status`・`tick`（スケジューリング）・`eki-diagnose` を持ちます。
+決定的な ETL スライス・OS コマンド・`tei` CLI・EKI の Task 受理を、**一つのジョブ定義**の依存グラフとして順に実行する参照実装です。CLI は `design`・`run`（別名 `execute`）・`resume`・`verify`・`status`・`operate`・`tick`（スケジューリング）・`eki-diagnose` を持ちます。
 
 **製品パッケージではありません。** ここでの合格は、業務結果の受理・Consumer の実読取・EKI Task の実行完了を意味しません。
 
@@ -16,9 +16,11 @@
 ```text
 go run ./tools/reference-job-workflow/cmd/jobflow design -spec job.json -base-dir . -json
 go run ./tools/reference-job-workflow/cmd/jobflow run    -spec job.json -journal run-journal.jsonl
+go run ./tools/reference-job-workflow/cmd/jobflow execute -spec job.json -journal run-journal.jsonl   # run と同じ入口
 go run ./tools/reference-job-workflow/cmd/jobflow resume -spec job.json -journal run-journal.jsonl
 go run ./tools/reference-job-workflow/cmd/jobflow verify -spec job.json -journal run-journal.jsonl -run-key <key>
 go run ./tools/reference-job-workflow/cmd/jobflow status -journal run-journal.jsonl
+go run ./tools/reference-job-workflow/cmd/jobflow operate -spec job.json -journal run-journal.jsonl -state-dir .jobflow-state
 go run ./tools/reference-job-workflow/cmd/jobflow tick   -spec job.json -journal run-journal.jsonl -state-dir .jobflow-state -dry-run
 go run ./tools/reference-job-workflow/cmd/jobflow eki-diagnose -spec job.json -contract <eki openapi.json>
 ```

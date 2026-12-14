@@ -373,7 +373,7 @@ func Run(ctx context.Context, options Options) (RunReport, error) {
 		options: options, spec: spec, specDigest: digest, baseDir: baseDir,
 		runKey: runKey, businessDate: businessDate, runDir: runDir,
 		attempt: attempt, resumeOf: resumeOf, now: options.now, journal: journal,
-		carried: carried, restart: restart,
+		carried: carried, restart: restart, startedAt: options.now(),
 	}
 	return execution.run(ctx, raw)
 }
@@ -396,7 +396,11 @@ func decideResume(spec Spec, digest string, prior RunRecord, options Options) (r
 		switch step.Status {
 		case StepSucceeded:
 			decision.carried[step.ID] = step
-		case StepUnknown:
+		case StepUnknown, StepRunning, StepDelegated:
+			// A step recorded as running, unknown or delegated may have
+			// applied its effect before the journal got the next record. It is
+			// treated exactly like an unknown step: a resolution is required
+			// unless the step is a pure conversion that can safely run again.
 			resolution := strings.TrimSpace(options.Resolutions[step.ID])
 			switch resolution {
 			case "applied":
@@ -406,6 +410,12 @@ func decideResume(spec Spec, digest string, prior RunRecord, options Options) (r
 			case "not-applied":
 				decision.restart[step.ID] = true
 			default:
+				if step.Kind == KindETL {
+					// The ETL slice is a pure conversion; rerunning it is safe
+					// and its publication refuses to overwrite different bytes.
+					decision.restart[step.ID] = true
+					continue
+				}
 				unknown = append(unknown, step.ID)
 			}
 		}
@@ -486,6 +496,7 @@ type runExecution struct {
 	runDir       string
 	attempt      int
 	resumeOf     int
+	startedAt    time.Time
 	now          func() time.Time
 	journal      Journal
 	carried      map[string]StepRecord
@@ -646,7 +657,7 @@ func (e *runExecution) baseRecord() RunRecord {
 		SpecDigest:    e.specDigest,
 		BusinessDate:  e.businessDate,
 		Attempt:       e.attempt,
-		StartedAt:     e.now(),
+		StartedAt:     e.startedAt,
 		Verdict:       VerdictRunning,
 		ResumeOf:      e.resumeOf,
 	}

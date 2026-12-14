@@ -401,7 +401,7 @@ func (e *runExecution) executeEKIStep(ctx context.Context, step Step) stepOutcom
 	if len(step.EKI.Parameters) > 0 {
 		return outcome.failed("the step declares parameters the pinned EKI contract does not deliver to a Worker")
 	}
-	idempotencyKey := fmt.Sprintf("jobflow-%s-%s-%d", e.spec.ID, step.ID, e.attempt)
+	idempotencyKey := fmt.Sprintf("jobflow-%s-%s", e.spec.ID, step.ID)
 	idempotencyKey = strings.ReplaceAll(idempotencyKey, " ", "_")
 	if len(idempotencyKey) > 128 {
 		idempotencyKey = idempotencyKey[:128]

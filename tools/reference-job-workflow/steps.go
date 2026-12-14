@@ -300,7 +300,8 @@ func (e *runExecution) executeCommandStep(ctx context.Context, step Step) stepOu
 		declared := e.observeDeclaredOutputs(step, &outcome)
 		for _, record := range declared {
 			if record.Error != "" {
-				return outcome.failed(fmt.Sprintf("the command exited 0 but its declared output %q was not observed: %s", record.Name, record.Error))
+				outcome.effectState = "unknown"
+				return outcome.failed(fmt.Sprintf("the command exited 0 but its declared output %q was not observed: %s; whether its effect landed is unknown", record.Name, record.Error))
 			}
 		}
 		outcome.outputs = append(outcome.outputs, declared...)

@@ -186,6 +186,80 @@ func TestJobflowCommandHelper(t *testing.T) {
 	os.Exit(0)
 }
 
+func TestACrashRunningRecordIsNotRerunAsIfItNeverRan(t *testing.T) {
+	// A crash between the step's effect and the next journal record leaves
+	// status "running". Resuming must treat that as an unknown effect, not
+	// silently run the command again.
+	prior := RunRecord{
+		SchemaVersion: JournalSchemaVersion, RunKey: "crash-one", SpecID: "flaky-command",
+		SpecRevision: "1", SpecDigest: "sha256:same", Attempt: 1, Verdict: VerdictRunning,
+		Steps: []StepRecord{{ID: "flaky", Kind: KindCommand, Status: StepRunning}},
+	}
+	_, err := decideResume(Spec{ID: "flaky-command", Revision: "1"}, "sha256:same", prior, Options{Resume: true})
+	if err == nil || !strings.Contains(err.Error(), "look each one up") {
+		t.Fatalf("a running command step was resumed without a lookup: %v", err)
+	}
+	// A pure-conversion step is safe to rerun, so the same record does not
+	// block an ETL step.
+	prior.Steps[0].Kind = KindETL
+	returned, err := decideResume(Spec{ID: "etl", Revision: "1"}, "sha256:same", prior, Options{Resume: true})
+	if err != nil {
+		t.Fatalf("an ETL running step was blocked: %v", err)
+	}
+	if !returned.restart["flaky"] {
+		t.Fatal("the ETL running step was not marked for safe restart")
+	}
+}
+
+func TestLockReleaseRemovesTheLockItTook(t *testing.T) {
+	stateDir := t.TempDir()
+	lock, held, _, err := AcquireLock(stateDir, "tick:release", 0)
+	if err != nil || held {
+		t.Fatalf("acquire: %v held=%t", err, held)
+	}
+	if err := lock.Release(); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	second, held, stale, err := AcquireLock(stateDir, "tick:release", 0)
+	if err != nil || held || stale {
+		t.Fatalf("the released lock was not available again: err=%v held=%t stale=%t", err, held, stale)
+	}
+	second.Release()
+}
+
+func TestTEIStepUsesTheConfiguredBinaryAndArguments(t *testing.T) {
+	directory := t.TempDir()
+	marker := filepath.Join(directory, "marker.txt")
+	if err := os.WriteFile(marker, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf(`{
+  "schemaVersion": "tei.reference.job-workflow/v0",
+  "id": "tei-step-probe",
+  "revision": "1",
+  "runKey": {"source": "fixed", "value": "tei-one"},
+  "steps": [
+    {"id": "call-tei", "kind": "tei",
+     "args": ["-test.run=TestJobflowCommandHelper"],
+     "env": {"JOBFLOW_HELPER": "1", "JOBFLOW_HELPER_MARKER": %q}}
+  ]
+}`, marker)
+	specPath := writeSpec(t, directory, "spec.json", body)
+	report, err := Run(context.Background(), Options{SpecPath: specPath, BaseDir: directory,
+		JournalPath: filepath.Join(t.TempDir(), "journal.jsonl"), RunDirRoot: filepath.Join(t.TempDir(), "runs"),
+		TeiBinary: os.Args[0]})
+	if err != nil {
+		t.Fatalf("tei step: %v", err)
+	}
+	if report.Verdict != VerdictComplete || report.Steps[0].Status != StepSucceeded {
+		t.Fatalf("the tei step did not succeed: %+v", report.Steps[0])
+	}
+	joined := strings.Join(report.Steps[0].Diagnostics, " ")
+	if !strings.Contains(joined, "program:"+os.Args[0]) {
+		t.Fatalf("the configured tei binary was not used: %s", joined)
+	}
+}
+
 func TestUnknownEffectBlocksResumeUntilResolved(t *testing.T) {
 	directory := t.TempDir()
 	marker := filepath.Join(directory, "marker.txt")

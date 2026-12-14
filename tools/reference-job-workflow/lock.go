@@ -106,7 +106,7 @@ func (l RunLock) Release() error {
 	if err := json.Unmarshal(raw, &existing); err != nil {
 		return nil
 	}
-	if existing.PID != l.PID || existing.CreatedAt != l.CreatedAt {
+	if existing.PID != l.PID || !existing.CreatedAt.Equal(l.CreatedAt) {
 		return nil
 	}
 	return os.Remove(l.Path)

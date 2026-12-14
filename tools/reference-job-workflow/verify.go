@@ -166,6 +166,21 @@ func verifyRecord(report VerifyReport, record RunRecord, options VerifyOptions) 
 	}
 	report.Checks = append(report.Checks, Check{Name: "reported-outputs-unchanged", OK: outputsOK,
 		Detail: fmt.Sprintf("%d outputs re-observed", outputCount)})
+	hasPublication := false
+	for _, step := range record.Steps {
+		if step.PublicationDir != "" {
+			hasPublication = true
+		}
+	}
+	if outputCount == 0 && !hasPublication {
+		// A "verified" answer with nothing observed would be an empty success.
+		report.Problems = append(report.Problems, "the attempt reports no output and no publication; there is nothing to verify")
+		report.Checks = append(report.Checks, Check{Name: "evidence-present", OK: false,
+			Detail: "no output or publication was recorded"})
+	} else {
+		report.Checks = append(report.Checks, Check{Name: "evidence-present", OK: true,
+			Detail: fmt.Sprintf("%d outputs, publication=%t", outputCount, hasPublication)})
+	}
 	// 3. Every ETL step published a set that still reads back. The check
 	// calls the producer's own verifier; this function does not reimplement
 	// the manifest rules.
