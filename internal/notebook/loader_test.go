@@ -216,3 +216,20 @@ func TestDecodeJSONDocumentKeepsOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestValueKindLiterals pins the closed kind vocabulary, including the
+// figure kind the plot surface writes.
+func TestValueKindLiterals(t *testing.T) {
+	for kind, want := range map[Kind]string{
+		KindNull:   "null",
+		KindNumber: "number",
+		KindText:   "text",
+		KindTruth:  "truth",
+		KindTable:  "table",
+		KindFigure: "figure",
+	} {
+		if string(kind) != want {
+			t.Fatalf("kind=%q want %q", string(kind), want)
+		}
+	}
+}
