@@ -111,25 +111,14 @@ func TestRulePreconditionsSaysNothingWithoutDeclaredRules(t *testing.T) {
 	}
 }
 
-// With no decision source at all, the adapter is a check that says so in a
-// NON-EMPTY reason. An empty reason means "met", and nobody checked, so an
-// unattended run must stop on this check rather than run the step. The check is
-// not nil: "no source" is a known gap, not "nothing to ask".
-func TestRulePreconditionsWithoutASourceSaysNobodyChecked(t *testing.T) {
-	check := execution.RulePreconditions(nil)
-	if check == nil {
-		t.Fatal("RulePreconditions(nil) must be a check: a nil check is not the same as a stated gap")
+// With no decision source at all, the adapter is nil, not a check that answers
+// "met". Nobody checked, so an unattended run must stop for lack of a check.
+func TestRulePreconditionsIsNilWithoutASource(t *testing.T) {
+	if check := execution.RulePreconditions(nil); check != nil {
+		t.Fatal("RulePreconditions(nil) must be nil: an empty reason would read as \"every rule holds\"")
 	}
-	reason := check("sales.close")
-	if reason == "" {
-		t.Fatal("RulePreconditions(nil) returned an empty reason, which the run plan reads as \"met\"")
-	}
-	if !strings.Contains(reason, "decision source") {
-		t.Fatalf("reason=%q, want it to name the missing decision source", reason)
-	}
-	// Alone, it reaches the run plan as a check that refuses, not as "no check
-	// configured".
-	if execution.CombinePreconditions(execution.RulePreconditions(nil)) == nil {
-		t.Fatal("a source-less rule check alone must stay a check")
+	// Alone, it must reach the run plan as "no check configured".
+	if execution.CombinePreconditions(execution.RulePreconditions(nil)) != nil {
+		t.Fatal("a source-less rule check alone must leave the run plan with no precondition check")
 	}
 }

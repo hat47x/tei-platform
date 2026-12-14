@@ -29,11 +29,6 @@ type RuleDecision struct {
 // as "nothing to check", never as "every rule holds".
 type RuleDecisions func(capabilityID core.CanonicalID) []RuleDecision
 
-// reasonNoRuleDecisionSource is what a rule check without a decision source
-// returns. It is non-empty on purpose: the run plan reads an empty reason as
-// "met", and "nobody checked" must never read as "the rules hold".
-const reasonNoRuleDecisionSource = "the rule decision source is not configured, so whether the capability's declared rules hold was not checked"
-
 // RulePreconditions adapts declared rule decisions to the run plan's
 // precondition check.
 //
@@ -46,14 +41,12 @@ const reasonNoRuleDecisionSource = "the rule decision source is not configured, 
 // The answer is the same for every capability the plan names, so a rule id that
 // the surface does not carry for this capability is not consulted.
 //
-// Without a decision source, the check says so in a NON-EMPTY reason: "nothing
-// is known" is not "met". An empty reason means "met", and nobody has checked;
-// an unattended run therefore stops on this check, alone or composed with the
-// period and effect checks. An attended run still runs the step and records the
-// reason in its detail (the run plan keeps that behaviour).
+// Without a decision source the answer is nil, not a function that returns an
+// empty reason: an empty reason means "met", and nobody has checked. A nil
+// PreconditionFunc is "nothing is known", which an unattended run stops on.
 func RulePreconditions(decisions RuleDecisions) PreconditionFunc {
 	if decisions == nil {
-		return func(core.CanonicalID) string { return reasonNoRuleDecisionSource }
+		return nil
 	}
 	return func(capabilityID core.CanonicalID) string {
 		found := decisions(capabilityID)
