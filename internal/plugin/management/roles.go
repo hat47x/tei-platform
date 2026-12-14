@@ -71,7 +71,7 @@ func roleStatuses() []RoleStatus {
 	// generationInputs[]). Naming both facts keeps "build-input-axis" from
 	// reading as either "a plugin row" or "not connected at all".
 	add("target-generator", RoleBuildInput, []string{},
-		"Build 入力の軸でありプラグイン行とは別（#943/#1121）。生成は targetgen.Resolve が行い、生成器の実行物ピンは Lock の generationInputs から照合される")
+		"Build 入力の軸でありプラグイン行とは別（#943/#1121）。生成は targetgen.Resolve が行い、生成器の実行物ピンは Lock の generationInputs から cmd/tei/cli_target_shared_lock.go が照合する")
 	add("ui-studio-extension", RolePartial, []string{string(plugin.CapabilityEditorIntelligence)}, "UI Kit は別軸（#997）")
 	add("external-integration", RoleExternal, []string{}, "ExternalRequirement{scope,kind,name} として宣言できる")
 	add("test-diagnostic", RoleNotAdopted, []string{}, "プラグイン契約に種別が無い（#4225/#3267/#1180）")
