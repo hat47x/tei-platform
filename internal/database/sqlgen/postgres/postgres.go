@@ -65,31 +65,6 @@ func (d *Dialect) ParentRowLockStatement(table, column string, placeholder int) 
 	return fmt.Sprintf("SELECT %s FROM %s WHERE %s = $%d FOR UPDATE", column, table, column, placeholder), true
 }
 
-// LockedDetailSetStatement is the optional capability the collection adapter
-// uses to take the parent row lock and read the stored detail set in ONE
-// statement (#1129). The locked CTE holds the row; the outer join then yields
-// the detail rows, and the marker column lets the caller tell an absent parent
-// (no rows at all) from a parent that has no details (one row with a NULL
-// identifier key). Reading the rows under the same statement that took the
-// lock keeps the digest comparison under the lock, which is what makes two
-// writers of one parent answer one saved and one conflict (#8362).
-func (d *Dialect) LockedDetailSetStatement(parentTable, parentColumn, detailTable, detailParentColumn string, detailSelects []string, orderColumns []string, placeholder int) (string, bool) {
-	prefixed := make([]string, 0, len(detailSelects))
-	for _, selectExpression := range detailSelects {
-		prefixed = append(prefixed, "d."+selectExpression)
-	}
-	ordered := make([]string, 0, len(orderColumns))
-	for _, column := range orderColumns {
-		ordered = append(ordered, "d."+column)
-	}
-	statement := fmt.Sprintf(`WITH locked AS (SELECT %s FROM %s WHERE %s = $%d FOR UPDATE) SELECT (SELECT count(*) FROM locked) AS tei_locked_parent, %s FROM locked l LEFT JOIN %s d ON d.%s = l.%s ORDER BY %s`,
-		parentColumn, parentTable, parentColumn, placeholder,
-		strings.Join(prefixed, ", "),
-		detailTable, detailParentColumn, parentColumn,
-		strings.Join(ordered, ", "))
-	return statement, true
-}
-
 // PlaceholderStyle returns the PostgreSQL placeholder style ($1, $2, ...).
 func (d *Dialect) PlaceholderStyle() sqlgen.PlaceholderStyle {
 	return sqlgen.PlaceholderPositionalDollar
