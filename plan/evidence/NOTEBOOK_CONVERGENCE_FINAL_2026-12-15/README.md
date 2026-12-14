@@ -38,7 +38,9 @@
 
 ## 4. plan-check の結果
 
-（実行後に追記）
+`go test ./tools/repository-plan-check -count=1` は PASS（exit 0）。
+
+隣接する証拠: `plan/evidence/NOTEBOOK_CONSUMER_ACCEPTANCE_2026-12-15/README.md`。
 
 ## 5. 未達・未確認
 
@@ -55,4 +57,6 @@
 
 ## 6. PR
 
-（作成後に追記）
+Draft PR: https://github.com/hat47x/tei-platform/pull/8833
+
+branch `feat/notebook-convergence-20261214`（merge 後の tip `7a6ff2428b` を push）。
