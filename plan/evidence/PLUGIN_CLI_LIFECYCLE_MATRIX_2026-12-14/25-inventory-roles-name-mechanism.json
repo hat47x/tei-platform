@@ -541,7 +541,7 @@
       {
         "target": "target-generator",
         "status": "build-input-axis",
-        "note": "Build 入力の軸でありプラグイン行とは別（#943/#1121）"
+        "note": "Build 入力の軸でありプラグイン行とは別（#943/#1121）。生成は targetgen.Resolve が行い、生成器の実行物ピンは Lock の generationInputs から照合される"
       },
       {
         "target": "ui-studio-extension",
