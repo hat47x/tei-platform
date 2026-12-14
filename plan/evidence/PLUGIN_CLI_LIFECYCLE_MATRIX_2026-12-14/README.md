@@ -396,7 +396,9 @@ resultCodeTargetPlacementRefused     (cli_target_place.go)
 - [記録された再現コマンドの再実行](repro-check.md) — 子エージェントが、`measure-install` と `measure-composition` に書かれた**再現コマンド15件を独立に再実行**した。**15件すべて「一致」・不一致0・実行できなかった0。** 唯一の差は記録時HEAD `d19cbcde4f` に対し実行時 `d62d7ca8db` で、記載の結果はそのまま成立した。**私はうち2件（candidate-set の `environment:""`・要件1件・候補 `tei.memo.store`、closure の `complete:true`・`direct:0`・`nodes:0`）を自分で実測して一致を確認した。**
 - [合成（composition）経路の実測](measure-composition.md) — 子エージェントが作成。`plugin-candidate-set` は**呼び手が名指した能力だけ**を返し（`environment:""` で環境要件を自動列挙しない）、closure は**パッケージ自身の宣言した依存**だけを辿る（memo.store は依存0なので `complete:true` は「環境が満たされた」ではない）。`plugin-resolve` の結果は `environment`・`plugins`・`capabilities` の3キーで **`resolver` も `notEstablished` も持たない**（私は実測で確認）。bundle と environment 宣言が合成を表す。**私は `plugin-resolve` のキーと `candidate-set` の無旗時の既定（`requirements:0`・`environment:""`）を実測で確認した。**
 
-## 8.2 新しい実装: `plugin-dependency-closure -plugin`（宣言済みプラグインの閉包）
+## 8.2 新しい実装: `plugin-dependency-closure` / `plugin-dependency-coupling` の `-plugin`（宣言済みプラグインの依存）
+
+**同じギャップが2コマンドにあったため、両方に同じ形で `-plugin` を足した。**
 
 **G2（パッケージのバイト列を持たない宣言済みプラグインについて閉包を読めない）を解消した。** 設計判断と実装は私が行った。
 
