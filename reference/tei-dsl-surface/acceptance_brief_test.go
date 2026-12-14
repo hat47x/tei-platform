@@ -485,3 +485,24 @@ func TestDelegationRecordListsBothHalves(t *testing.T) {
 		t.Fatalf("delegation record does not name representative reports")
 	}
 }
+
+// The delegation cost/benefit record and the continuation policy must be present
+// and specific: read-only delegations only, take over failures, re-measure
+// reports. A record without a policy would leave the next round guessing.
+func TestDelegationPolicyIsRecorded(t *testing.T) {
+	path := filepath.Join("..", "..", "plan", "design", "DSL_SURFACE_CONTINUATION_GOAL_2026-12-14.md")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read ledger: %v", err)
+	}
+	start := strings.Index(string(raw), "## 委任の費用対効果と継続方針")
+	if start < 0 {
+		t.Fatalf("ledger has no cost/benefit policy for delegation")
+	}
+	record := string(raw)[start:]
+	for _, word := range []string{"採用率", "読み取り専用", "親が行う", "再測定", "引き取り"} {
+		if !strings.Contains(record, word) {
+			t.Fatalf("delegation policy misses %q", word)
+		}
+	}
+}
