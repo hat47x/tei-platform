@@ -29,7 +29,7 @@
   製品意味から名指せるrule/rule-subject/exampleの最小形だけを作る。`roles` digestを両者で同一と
   みなさない（Sourceとkeysが異なる。`TestLoadWorkspaceRolesAreMinimalByDesign`）。
 
-## 継続ゴール（提案。Ownerの直接指示でgoalへ適用する）
+## 継続ゴール（提案。Ownerの直接指示でgoalへ適用する。実行台帳は`DSL_SURFACE_CONTINUATION_GOAL_2026-12-14.md`）
 
 2026-12-14の利用者指示「本作業から継続すべき計画や仕様、他セッションのテーマとの隙間にある
 課題を達成するためのゴールを設定して」を受けた提案文。autocontinueラウンドではgoal編集が
