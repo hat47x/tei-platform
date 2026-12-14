@@ -91,10 +91,19 @@ Coverageの合成は製品`validationeval/row_scope.go`の`decideRowScoped`を�
   （`TestRowScopedAbsentMappingBelongsToTheInput`）。
 
 実装済みの参照実装名（製品名）: `tei.number.every-at-most`・`tei.number.every-within`・
+`tei.number.some-above`・`tei.number.some-below`・`tei.number.some-outside`・
 `tei.text.every-non-empty`・`tei.any.every-same-as`・`tei.any.every-different-from`・
 `tei.any.some-same-as`・`tei.any.some-different-from`（＋Reference固有の集約名）。
 `fixtures/scopes.demo.dsl` と `expected.scopes.json` の3行集合（complete／complete-ok／partial）が
 独立Expectedである。
+
+存在量化子（#7154の製品実装と同じ意味）: `some-above`は∃x. x > limit、`some-below`は
+∃x. x < floor（境界ちょうどはwitnessでない）、`some-outside`は∃x. x < low ∨ x > high。
+witnessは読まれた位置に依存せず未読/欠落行に隠されない。空関係は「some row」を反例とする
+（not-satisfied）。`some-outside`のlow > highは行比較前に`E_OPERATION`で拒否する
+（`TestSomeAboveWitnessDecidesAndEmptyRefutes`・`TestSomeAboveUnreadDoesNotHideWitness`・
+`TestSomeAbovePartialReadWithWitnessConfirms`・`TestSomeBelowIsStrict`・
+`TestSomeOutsideWitnessAndWrongRange`）。
 
 ### 集約（sum／count）と明示NULL Policy
 

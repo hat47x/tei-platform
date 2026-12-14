@@ -3,7 +3,7 @@
 - **位置づけ**: Referenceの限定実行記録。意味受理・製品CLI・実Provider・Workspace Load・
   self-buildの合格ではない。PASS / NOT RUN / UNVERIFIEDを本文で区別する。
 - **対象**: `reference/tei-dsl-surface/`（新規、`feat/p0-4-dsl-surface`）。
-- **base**: `origin/main` `3916829290`（2026-12-14にrebase）。
+- **base**: `origin/main` `4db6fe144b`（2026-12-14にrebase）。
   本記録の実行時点でこのworktreeの変更は新規Reference・cmd/teiの`tei dsl`・本記録のみ。
 - **親／参照**: #4359、#2619、#2620、#4361、Musubi試作のMUS-03。
 - **実行環境**: Windows / `go version go1.27.0 windows/amd64`。
@@ -52,7 +52,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は319件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は324件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -88,7 +88,7 @@ DslCommand）も成功。試験名（`-v`で確認）:
 - 演算宣言: 1つ以上のinput、複数inputは全員named、同名inputの重複拒否、
   `refutes`と`confirms`の同時宣言拒否。input種別number/date/text/truth/any/presenceの受理と
   未知語の`E_OPERATOR_INPUT_TYPE`（`TestOperatorInputKindsAreAccepted`等）。
-- 行スコープ: every/anyの量化、部分読みの反例・witness確定（行順非依存の7ケース）、未読列のUndecided、
+- 行スコープ: every/anyの量化、存在量化子some-above/some-below/some-outside（#7154の製品意味と照合、witness行順非依存・空関係反例・境界厳密・不正range拒否）、部分読みの反例・witness確定（行順非依存の7ケース）、未読列のUndecided、
   空関係のfold identity、定数束縛（全行へ同じ値）、`per <relation>`の必須化、
   subject宣言/後続割当ての`absent as`の区別。
 - 集約: `sum_at_most`の`absent as zero`（写像なしはundecided）と`count_at_most`の
