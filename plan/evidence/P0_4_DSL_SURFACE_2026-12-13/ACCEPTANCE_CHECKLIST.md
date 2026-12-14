@@ -36,6 +36,7 @@
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
+| 計画索引の整合 | PASS | plan/design・plan/evidence・reference/READMEへの登録と節の索引・相対リンク修正後、repository-plan-checkがexit 0 | `TestPlanReadmesMentionEveryEntry`・`TestEveryPlanPageIsReachable` |
 | 判断後の作業手順 | PASS | 段ごとのブランチ名・PR単位・AEL/件数/未判断の完了条件を記載 | `TestPostDecisionProcedureCoversTheDecisions` |
 | 差分ゼロ確認の1コマンド | PASS | 証拠にrebase/build/AEL/reference/cmd横断/全体を1コマンド列で記載し、実測結果を記録 | `TestEvidenceStatesTheZeroDifferenceCommand` |
 | PASS数の一元管理 | PASS | evidenceの件数を正本とし、チェックリスト・brief・サマリの件数が一致することを検査（チェックリストの373残存を検出して修正） | `TestPassCountIsConsistentAcrossRecords` |
@@ -70,6 +71,7 @@
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
+| 計画索引の整合 | PASS | plan/design・plan/evidence・reference/READMEへの登録と節の索引・相対リンク修正後、repository-plan-checkがexit 0 | `TestPlanReadmesMentionEveryEntry`・`TestEveryPlanPageIsReachable` |
 | 判断後の作業手順 | PASS | 段ごとのブランチ名・PR単位・AEL/件数/未判断の完了条件を記載 | `TestPostDecisionProcedureCoversTheDecisions` |
 | 差分ゼロ確認の1コマンド | PASS | 証拠にrebase/build/AEL/reference/cmd横断/全体を1コマンド列で記載し、実測結果を記録 | `TestEvidenceStatesTheZeroDifferenceCommand` |
 | PASS数の一元管理 | PASS | evidenceの件数を正本とし、チェックリスト・brief・サマリの件数が一致することを検査（チェックリストの373残存を検出して修正） | `TestPassCountIsConsistentAcrossRecords` |

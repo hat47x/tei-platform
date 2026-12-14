@@ -9,6 +9,41 @@
 - 実行: Repository rootで `go test ./reference/tei-dsl-surface`。
 - 受入状況の一覧: [受入チェックリスト](../../plan/evidence/P0_4_DSL_SURFACE_2026-12-13/ACCEPTANCE_CHECKLIST.md)。
 
+## 節の索引
+
+- [何を確かめるか](#何を確かめるか)
+- [五つの基本概念](#五つの基本概念)
+- [統合デモ（1 Sourceで全表層）](#統合デモ1-sourceで全表層)
+- [属性型の語彙（製品stdlibとの一致）](#属性型の語彙製品stdlibとの一致)
+- [製品射影可能性の境界（観測。判断はしない）](#製品射影可能性の境界観測判断はしない)
+- [診断コードの分類（`docs/adding-an-operator.md`の規則）](#診断コードの分類docsadding-an-operatormdの規則)
+- [既存`reference/dsl-language-plugin`（#988）との関係](#既存referencedsl-language-plugin988との関係)
+- [Musubi式DSLとの写像（#4361 / MUS-03の比較材料）](#musubi式dslとの写像4361--mus-03の比較材料)
+- [表層（同じCarrierの三つの綴り）](#表層同じcarrierの三つの綴り)
+- [既存製品Parserとの照合（限定）](#既存製品parserとの照合限定)
+- [例示表をデータとして照合する（Everything is Data の一例）](#例示表をデータとして照合するeverything-is-data-の一例)
+- [Markdown定義regionの読み取り（既存Scannerの再利用）](#markdown定義regionの読み取り既存scannerの再利用)
+- [Roleの形状検査](#roleの形状検査)
+- [追加Sourceの読み込み（`:load`）](#追加sourceの読み込みload)
+- [CSV行集合（`:rows-csv`）](#csv行集合rows-csv)
+- [行集合の型検査（`:check-rows`）](#行集合の型検査check-rows)
+- [参照検査（`:check-references`）](#参照検査check-references)
+- [宣言順と複数Source](#宣言順と複数source)
+- [製品CLI `tei dsl`（read-only観測路）](#製品cli-tei-dslread-only観測路)
+- [Data item table（`tei: data`）の読取](#data-item-tabletei-dataの読取)
+- [製品Workspaceを直接読む（`LoadWorkspace`）](#製品workspaceを直接読むloadworkspace)
+- [Scope（`per <relation>`）](#scopeper-relation)
+- [演算の宣言と実装の選択（`implement`）](#演算の宣言と実装の選択implement)
+- [製品grammarへの射影（round-trip）](#製品grammarへの射影round-trip)
+- [製品Workspace Loaderとの同値（限定）](#製品workspace-loaderとの同値限定)
+- [既存製品Rule-authoring Surfaceとの同一Source照合](#既存製品rule-authoring-surfaceとの同一source照合)
+- [既存Language provider境界への接続](#既存language-provider境界への接続)
+- [型付きデータ操作と判定](#型付きデータ操作と判定)
+- [Shell](#shell)
+- [実行結果（2026-12-13、このworktree）](#実行結果2026-12-13このworktree)
+- [今回扱わないこと](#今回扱わないこと)
+- [担当への引渡し](#担当への引渡し)
+
 ## 何を確かめるか
 
 一つの宣言Carrier（**headとkey/value行**）と、五つの基本概念だけで、

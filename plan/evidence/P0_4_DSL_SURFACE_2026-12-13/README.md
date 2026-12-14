@@ -363,7 +363,7 @@ read-onlyコマンドである。
   `TestDslIsAdvertisedButOutsideTheDiscoveryCatalogue`がusage line掲載とcatalogue不在を固定。
   受理・Grant・Provider・Artifact・Stage1→Stage2へは接続しない。
 - catalogue掲載・`.dsl`の製品Source化・`per`運搬・Data表拡張の選択肢と受入条件は
-  [`plan/design/DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md`](../design/DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md)
+  [`plan/design/DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md`](../../design/DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md)
   に判断材料として整理した（採用ではない）。
 
 ### 2.13 別Domainでの表現
@@ -646,7 +646,20 @@ git status -sb
 実測（2026-12-15）: rebase=up-to-date、build=exit 0、AEL=`status: clean`、
 reference=`ok tei/reference/tei-dsl-surface`、cmd横断=`ok tei/cmd/tei`、全体reference=**exit 0**、
 `git status -sb`はクリーン。**注**: この環境では`pwsh`を子プロセスとして起動できないため、
-上記は1つのシェル内で順に実行し、各段のexitと最終行を読む（スクリプトファイルは残さない）。## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
+上記は1つのシェル内で順に実行し、各段のexitと最終行を読む（スクリプトファイルは残さない）。
+### 2.23 リポジトリ索引と計画整合（2026-12-15 実測）
+
+`go test ./tools/repository-plan-check -count=1` を実行し、本worktreeの文書追加が計画整合ガードに違反していた点を修正した。
+
+- 違反（修正前）: `plan/design/README.md`が本Surfaceの設計文書5件を未掲載、
+  `plan/evidence/README.md`が`P0_4_DSL_SURFACE_2026-13-13`ディレクトリを未掲載、
+  `reference/README.md`が`tei-dsl-surface/`を未掲載、`reference/tei-dsl-surface/README.md`が
+  節の索引（32節）を持たず、evidence内の相対リンク`../design/...`が存在しなかった。
+- 修正: 5文書+evidenceディレクトリ+referenceサブディレクトリを各索引へ登録、READMEに節の索引を追加、
+  相対リンクを`../../design/...`へ修正。
+- 再実行: `go test ./tools/repository-plan-check -count=1` は**exit 0**（68秒）。
+- **注**: `go run ./tools/repository-workspace-layout`は本worktreeに存在せず**NOT RUN**
+  （AGENTS.mdが参照するツールが上流にまだ無い）。## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
 
 - **NOT RUN**: Workspace ManifestのSource選択・Language Plugin選択・Source Indexへの登録・
   byte span逆写像・`adoption`/`modelcases`/Shared Acceptance。`internal/workspace.Load`は
@@ -714,7 +727,7 @@ reference=`ok tei/reference/tei-dsl-surface`、cmd横断=`ok tei/cmd/tei`、全�
 - 独立Expected・Scenario: #2514 / #1180。
 - 製品CLI入口・Workspace接続: #1251、#6105、セルフビルド#2831 / #4583。
 - 受入境界・catalogue・Source化・`per`運搬・Data表拡張の判断材料:
-  [`plan/design/DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md`](../design/DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md)。
+  [`plan/design/DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md`](../../design/DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md)。
 - 統合面の状態一覧: [`ACCEPTANCE_CHECKLIST.md`](ACCEPTANCE_CHECKLIST.md)
   （PASS/UNVERIFIED/NOT RUN/OWNERを分離。名指す`Test...`は`TestEvidenceNamesReferencedTests`が実在検査）。
 
