@@ -227,8 +227,22 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 	// only locks the detail rows after the comparison (#8362). The lock is
 	// provider-specific: a dialect that can lock the row supplies the statement;
 	// one that cannot is named in the type assertion rather than assumed.
-	if err := c.lockParentRow(ctx, tx, parentMapping, parentKey); err != nil {
-		return capabilityinvoke.BusinessResult{}, err
+	//
+	// Where the provider can express it, the lock and the stored-set read are
+	// ONE statement (#1129), so the comparison below runs under the same lock
+	// the row was taken with and the transaction pays one round trip instead of
+	// two. Every other provider keeps the two-step path.
+	lockedDigest, lockedStored, lockErr := c.lockedStoredDetailSet(ctx, tx, parentMapping, detailMapping, detailFK, parentKey)
+	if lockErr != nil && !errors.Is(lockErr, errNoLockedDetailSet) {
+		if errors.Is(lockErr, errParentRowAbsent) {
+			return capabilityinvoke.BusinessResult{}, fmt.Errorf("the parent row %v does not exist in %s, so the detail set has no parent to belong to", parentKey, parentMapping.Table)
+		}
+		return capabilityinvoke.BusinessResult{}, lockErr
+	}
+	if errors.Is(lockErr, errNoLockedDetailSet) {
+		if err := c.lockParentRow(ctx, tx, parentMapping, parentKey); err != nil {
+			return capabilityinvoke.BusinessResult{}, err
+		}
 	}
 
 	// The operation identity and the request digest make a retry identifiable:
@@ -263,9 +277,13 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 		}
 	}
 
-	storedDigest, storedRows, err := c.storedDigest(ctx, tx, detailMapping, detailFK, parentKey)
-	if err != nil {
-		return capabilityinvoke.BusinessResult{}, err
+	storedDigest, storedRows := lockedDigest, lockedStored
+	if errors.Is(lockErr, errNoLockedDetailSet) {
+		var readErr error
+		storedDigest, storedRows, readErr = c.storedDigest(ctx, tx, detailMapping, detailFK, parentKey)
+		if readErr != nil {
+			return capabilityinvoke.BusinessResult{}, readErr
+		}
 	}
 	if statedDigest != storedDigest {
 		return capabilityinvoke.BusinessResult{
@@ -657,12 +675,30 @@ func parentKeyValue(mapping persistence.Mapping, values map[string]any) (any, er
 	return value, nil
 }
 
+// errNoLockedDetailSet says the dialect cannot read the stored detail set
+// together with the parent row lock, so the caller uses the two-step path.
+var errNoLockedDetailSet = errors.New("the dialect cannot lock the parent row and read the detail set in one statement")
+
+// errParentRowAbsent says the parent row the detail set belongs to does not
+// exist. It is the same refusal the two-step lock path answers.
+var errParentRowAbsent = errors.New("the parent row is absent")
+
 // rowLockingDialect is the optional dialect capability the collection adapter
 // uses to lock a parent row: a SELECT that takes the row lock and a statement
 // that is valid for that provider's placeholder style. A dialect without this
 // capability (SQLite has no row lock) is not silently treated as serialized.
 type rowLockingDialect interface {
 	ParentRowLockStatement(table, column string, placeholder int) (string, bool)
+}
+
+// lockedDetailSetDialect is the optional dialect capability that reads the
+// stored detail set TOGETHER with the parent row lock, in one statement. An
+// outer join over the locked parent row can express it: the lock, the
+// existence of the parent, and the detail rows arrive in one round trip
+// (#1129). A dialect without it keeps the two-step path (lock, then read), so
+// nothing is assumed about providers that cannot lock.
+type lockedDetailSetDialect interface {
+	LockedDetailSetStatement(parentTable, parentColumn, detailTable, detailParentColumn string, detailSelects []string, orderColumns []string, placeholder int) (string, bool)
 }
 
 func (c *CollectionAdapter) lockParentRow(ctx context.Context, tx *sql.Tx, parent persistence.Mapping, parentKey any) error {
@@ -699,6 +735,138 @@ func (c *CollectionAdapter) lockParentRow(ctx context.Context, tx *sql.Tx, paren
 		return fmt.Errorf("lock the parent row %s: %w", parent.PrimaryKey[0], err)
 	}
 	return nil
+}
+
+// lockedStoredDetailSet reads the stored detail set of one parent while locking
+// that parent row, in ONE statement. It answers the same three things the
+// two-step path answers: the canonical digest of the stored set, the stored
+// rows the diff compares with, and whether the parent is absent (a digest does
+// not represent an absent parent, #8359 decision 5).
+//
+// Only dialects that supply LockedDetailSetStatement take this path; every
+// other dialect keeps lockParentRow plus storedDigest.
+func (c *CollectionAdapter) lockedStoredDetailSet(ctx context.Context, tx *sql.Tx, parent persistence.Mapping, detail persistence.Mapping, detailFK core.CanonicalID, parentKey any) (string, map[string]storedDetailRow, error) {
+	locker, ok := c.Dialect.(lockedDetailSetDialect)
+	if !ok {
+		return "", nil, errNoLockedDetailSet
+	}
+	if len(parent.PrimaryKey) != 1 {
+		return "", nil, fmt.Errorf("persistence mapping %s declares %d primary-key attributes; the parent row lock needs exactly one", parent.ID, len(parent.PrimaryKey))
+	}
+	parentColumn, ok := columnForAttribute(parent, parent.PrimaryKey[0])
+	if !ok {
+		return "", nil, fmt.Errorf("the parent mapping %s has no column for its primary key %s", parent.ID, parent.PrimaryKey[0])
+	}
+	detailColumn, ok := columnForAttribute(detail, detailFK)
+	if !ok {
+		return "", nil, fmt.Errorf("the detail mapping %s has no column for the parent key %s", detail.ID, detailFK)
+	}
+
+	columns := make([]detaildigest.Column, 0, len(detail.Columns))
+	selects := make([]string, 0, len(detail.Columns))
+	for _, column := range detail.Columns {
+		columns = append(columns, detaildigest.Column{
+			Attribute: string(column.Attribute),
+			Storage:   column.Storage,
+			Precision: column.Precision,
+			Scale:     column.Scale,
+		})
+		if column.Storage == persistence.StorageDecimal {
+			selects = append(selects, column.Column+"::text")
+			continue
+		}
+		selects = append(selects, column.Column)
+	}
+	order := make([]string, 0, len(detail.PrimaryKey))
+	for _, attribute := range detail.PrimaryKey {
+		column, ok := columnForAttribute(detail, attribute)
+		if !ok {
+			return "", nil, fmt.Errorf("the detail mapping %s has no column for its primary key attribute %s, so the rows have no declared order", detail.ID, attribute)
+		}
+		order = append(order, column)
+	}
+	if len(order) == 0 {
+		return "", nil, fmt.Errorf("the detail mapping %s declares no primary key, so the rows have no declared order", detail.ID)
+	}
+	statement, locked := locker.LockedDetailSetStatement(parent.Table, parentColumn, detail.Table, detailColumn, selects, order, 1)
+	if !locked || statement == "" {
+		return "", nil, errNoLockedDetailSet
+	}
+	dbRows, err := tx.QueryContext(ctx, statement, parentKey)
+	if err != nil {
+		return "", nil, fmt.Errorf("lock the parent row and read the detail set: %w", err)
+	}
+	defer dbRows.Close()
+
+	keyAttribute := detail.PrimaryKey[0]
+	keyIndex := -1
+	for i, column := range columns {
+		if core.CanonicalID(column.Attribute) == keyAttribute {
+			keyIndex = i
+			break
+		}
+	}
+	if keyIndex < 0 {
+		return "", nil, fmt.Errorf("the detail mapping %s declares key %s but no column carries it", detail.ID, keyAttribute)
+	}
+	stored := map[string]storedDetailRow{}
+	var digestRows []detaildigest.Row
+	sawParent := false
+	for dbRows.Next() {
+		// The statement's first column is the locked-parent marker. A row with
+		// it and a NULL identifier key means the parent exists and has no
+		// details; a result with no rows at all means the parent is absent.
+		var lockedCount int64
+		raw := make([]any, len(columns))
+		pointers := make([]any, 0, len(columns)+1)
+		pointers = append(pointers, &lockedCount)
+		for i := range raw {
+			pointers = append(pointers, &raw[i])
+		}
+		if err := dbRows.Scan(pointers...); err != nil {
+			return "", nil, fmt.Errorf("read a locked detail row: %w", err)
+		}
+		if lockedCount == 1 {
+			sawParent = true
+		}
+		row := make(detaildigest.Row, len(columns))
+		absent := false
+		for i, column := range columns {
+			if raw[i] == nil {
+				absent = true
+				continue
+			}
+			canonical, err := detaildigest.CanonicalValue(column, raw[i])
+			if err != nil {
+				return "", nil, err
+			}
+			row[i] = canonical
+		}
+		if absent {
+			continue
+		}
+		digestRows = append(digestRows, row)
+		keyCanonical := row[keyIndex]
+		if keyCanonical == nil {
+			continue
+		}
+		values := make(map[core.CanonicalID]*string, len(columns))
+		for i, column := range columns {
+			values[core.CanonicalID(column.Attribute)] = row[i]
+		}
+		stored[*keyCanonical] = storedDetailRow{values: values}
+	}
+	if err := dbRows.Err(); err != nil {
+		return "", nil, fmt.Errorf("read the locked detail rows: %w", err)
+	}
+	if !sawParent {
+		return "", nil, errParentRowAbsent
+	}
+	digest, err := detaildigest.Of(columns, digestRows)
+	if err != nil {
+		return "", nil, err
+	}
+	return digest, stored, nil
 }
 
 // storedDigest computes the SHA-256 over the stored detail rows' canonical

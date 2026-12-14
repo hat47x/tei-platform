@@ -371,3 +371,52 @@ func TestUniqueViolationIsRecognisedBySQLSTATE(t *testing.T) {
 		t.Fatal("nil is not a violation")
 	}
 }
+
+// TestLockedDetailSetStatementLocksTheParentAndReadsTheDetails states the
+// shape the collection adapter depends on (#1129): the parent row is locked in
+// a CTE, the detail rows are outer-joined to that locked row (so an existing
+// parent with no details still yields one row), and the marker column tells an
+// absent parent apart from an empty set.
+func TestLockedDetailSetStatementLocksTheParentAndReadsTheDetails(t *testing.T) {
+	d := &Dialect{}
+	statement, ok := d.LockedDetailSetStatement(
+		"school_courses", "course_id", "school_enrollments", "course_id",
+		[]string{"enrollment_id", "student_id", "course_id"},
+		[]string{"enrollment_id"},
+		1,
+	)
+	if !ok || statement == "" {
+		t.Fatal("the postgres dialect declared no locked detail-set statement")
+	}
+	for _, want := range []string{
+		"WITH locked AS (SELECT course_id FROM school_courses WHERE course_id = $1 FOR UPDATE)",
+		"(SELECT count(*) FROM locked) AS tei_locked_parent",
+		"d.enrollment_id", "d.student_id", "d.course_id",
+		"FROM locked l LEFT JOIN school_enrollments d ON d.course_id = l.course_id",
+		"ORDER BY d.enrollment_id",
+	} {
+		if !strings.Contains(statement, want) {
+			t.Fatalf("the statement does not contain %q:\n%s", want, statement)
+		}
+	}
+	if strings.Contains(statement, "SELECT *") {
+		t.Fatalf("the statement reads undeclared columns:\n%s", statement)
+	}
+}
+
+// TestParentRowLockStatementMatchesTheDialectPlaceholderStyle keeps the lock
+// statement on the positional $1 style the same dialect declares, because a
+// '?' placeholder is not valid PostgreSQL.
+func TestParentRowLockStatementMatchesTheDialectPlaceholderStyle(t *testing.T) {
+	d := &Dialect{}
+	statement, ok := d.ParentRowLockStatement("school_courses", "course_id", 1)
+	if !ok {
+		t.Fatal("the postgres dialect declared no parent row lock")
+	}
+	if !strings.Contains(statement, "$1") || strings.Contains(statement, "?") {
+		t.Fatalf("the lock statement is not positional: %s", statement)
+	}
+	if !strings.HasSuffix(statement, "FOR UPDATE") {
+		t.Fatalf("the lock statement does not take the row lock: %s", statement)
+	}
+}
