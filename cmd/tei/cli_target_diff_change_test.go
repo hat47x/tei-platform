@@ -68,9 +68,15 @@ func TestTargetPlanReportsAChangedMemberAfterTheRuleChanges(t *testing.T) {
 	if planned.Result.Plan == nil || !planned.Result.Plan.Previous {
 		t.Fatalf("the plan does not report the published generation: %+v", planned.Result.Plan)
 	}
-	changed := strings.Join(planned.Result.Diff.Changed, ",")
-	if !strings.Contains(changed, "quantity_is_positive.go") {
-		t.Fatalf("the changed member is not reported: diff=%+v", planned.Result.Diff)
+	changed := planned.Result.Diff.Changed
+	want := []string{"app.go", "quantity_is_positive.go"}
+	if len(changed) != len(want) {
+		t.Fatalf("changed=%v, want exactly %v", changed, want)
+	}
+	for i := range want {
+		if changed[i] != want[i] {
+			t.Fatalf("changed=%v, want exactly %v", changed, want)
+		}
 	}
 	if len(planned.Result.Diff.Added) != 0 || len(planned.Result.Diff.Removed) != 0 {
 		t.Fatalf("the rename added or removed a member: diff=%+v", planned.Result.Diff)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -115,6 +116,21 @@ func TestTheTargetFoundationRunsFromOneShippedCLI(t *testing.T) {
 		}
 		defer os.Remove(executable)
 	}
+	if runtime.GOOS == "windows" {
+		// The Host runs the bytes the placement wrote, with the extension this
+		// platform requires; the copy must not be a different executable.
+		placedBytes, err := os.ReadFile(filepath.Join(host, "target-app"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		copiedBytes, err := os.ReadFile(executable)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(placedBytes, copiedBytes) {
+			t.Fatal("the Host executable is not the placed member")
+		}
+	}
 	recordPath := filepath.Join(host, "record.json")
 	if err := os.WriteFile(recordPath, []byte(`{"stock.item.quantity":"4"}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -131,15 +147,24 @@ func TestTheTargetFoundationRunsFromOneShippedCLI(t *testing.T) {
 	if err := os.WriteFile(recordPath, []byte(`{"stock.item.quantity":"0"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	answer, err = exec.Command(executable, recordPath).CombinedOutput()
+	second := exec.Command(executable, recordPath)
+	second.Dir = host
+	answer, err = second.CombinedOutput()
 	if err != nil {
 		t.Fatalf("the placed executable did not answer a second record: %v\n%s", err, answer)
 	}
 	if got := strings.TrimSpace(string(answer)); got != "stock.item.quantity_positive:not-satisfied" {
 		t.Fatalf("the placed executable answered zero as %q, want %q", got, "stock.item.quantity_positive:not-satisfied")
 	}
+	// Remove the Host-side copies before the next plan so the plan sees the
+	// generation the placement wrote, not the test's temporary files.
 	if err := os.Remove(recordPath); err != nil {
 		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		if err := os.Remove(executable); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	// 3. a second plan of the same Host explains the difference from the
