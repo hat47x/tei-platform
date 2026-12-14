@@ -382,8 +382,8 @@ func TestDiscoveredRepositoryReadmesPass(t *testing.T) {
 	// This is a regression floor, not the discovery registry. New README
 	// sections and cases are still discovered without editing this test.
 	required := map[string][]string{
-		"README.md": {"R1-valid-workspace", "R2-missing-workspace"},
-		"tools/reference-hash-id/README.md": {"H1-pinned-document", "H2-wrong-source-pin", "H3-authority-none"},
+		"README.md":                              {"R1-valid-workspace", "R2-missing-workspace"},
+		"tools/reference-hash-id/README.md":      {"H1-pinned-document", "H2-wrong-source-pin", "H3-authority-none"},
 		"tools/reference-planning-cpm/README.md": {"P1-base-schedule", "P2-comparison-reported", "P3-cycle-is-not-zero"},
 	}
 	seen := map[string]map[string]bool{}
@@ -538,7 +538,7 @@ func TestCaseBoundsInheritedOutputPipe(t *testing.T) {
 		t.Fatal(err)
 	}
 	parsed := ParsedCase{Case: Case{
-		Argv: []string{executable, "-test.run=^TestBDDProcessHelper$", "--", "parent"},
+		Argv:           []string{executable, "-test.run=^TestBDDProcessHelper$", "--", "parent"},
 		TimeoutSeconds: 15,
 	}, CwdAbs: dir}
 	start := time.Now()
