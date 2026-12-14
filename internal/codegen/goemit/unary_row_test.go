@@ -108,6 +108,12 @@ func TestUnaryStates(t *testing.T) {
 		for _, encoded := range c.values {
 			values = append(values, readNumber(encoded))
 		}
+		// A row the reader states as present without a value is a contract
+		// violation the evaluator reports, not a row that was never read.
+		broken := append(values, NumberReading{State: "present"})
+		if _, _, _, err := %[8]s(broken, nil, "complete", c.policy); err == nil {
+			t.Fatalf("%%s: a present row without a value was accepted", c.name)
+		}
 		got, reason, about, err := %[8]s(values, nil, c.coverage, c.policy)
 		if err != nil {
 			t.Fatalf("%%s: %%v", c.name, err)
@@ -121,5 +127,31 @@ func TestUnaryStates(t *testing.T) {
 			"sales.order_line.quantity", tc.policy, tc.emptyWant, tc.emptyWant,
 			tc.decisive, tc.decisiveWant, tc.reason, out.Trace[0].Check)
 		goemittest.RunGo(t, goemittest.WriteModule(t, files), "test", "-count=1", "./...")
+	}
+}
+
+// The evaluator reads `absent as zero` only in every-non-negative. The emitter
+// refuses a mapping the other unary operators would not read, so a rule cannot
+// claim a reading the generated check does not perform.
+func TestEmitRefusesAnAbsentMappingTheOperatorDoesNotRead(t *testing.T) {
+	for _, tc := range []struct {
+		kind    string
+		refused bool
+	}{
+		{"every-non-negative", false},
+		{"every-non-zero", true},
+		{"some-zero", true},
+		{"some-negative", true},
+	} {
+		rule := unaryRowInput(tc.kind, "sales."+tc.kind, "refutes on some rows")
+		rule.RowComparison.ValueAbsentAs = "zero"
+		out := goemit.Emit(goemit.Input{PackageName: "generated", Rules: []goemit.Rule{rule}})
+		err := out.Err()
+		if tc.refused && err == nil {
+			t.Fatalf("%s accepted the absent mapping zero it does not read", tc.kind)
+		}
+		if !tc.refused && err != nil {
+			t.Fatalf("%s refused the absent mapping zero it reads: %v", tc.kind, err)
+		}
 	}
 }
