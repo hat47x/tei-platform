@@ -44,7 +44,8 @@
 | `go test ./internal/studiohost -run 'TestReadOnlyCommandSurfaces\|TestStudioSurface' -count=1 -v` | **PASS**（13.8s、負例含む） |
 | `go test ./tools/reference-mcp-readonly-adapter -run 'TestDerivedTool\|TestArgumentError\|TestAdapterRefuses\|TestToolListAgrees' -count=1` | **PASS**（68.3s） |
 | `go test ./tools/reference-mcp-readonly-adapter -count=1 -timeout 30m` | **PASS**（238.0s。既定10分timeoutでは高負荷時に `TestToolListAgreesWithTheCLICatalog` 実行中に切れたため、30分で再実行して完走） |
-| `go test ./tools/repository-plan-check -count=1` | **PASS**（168.1s、最終文書の再実行は下記） |
+| `go test ./tools/repository-plan-check -count=1` | **PASS**（63.7s。最終文書のうちリンク・置換文字・非日本語形は下記の個別検査で再確認） |
+| `go test ./tools/repository-plan-check -run 'TestNoMarkdown\|TestMarkdownEncoding\|TestNoJapanese\|TestInternalAnchors\|TestReadmeLinks' -count=1` | **PASS**（8.5s、最終文書） |
 | `go build ./cmd/tei` / `cd cmd/tei-studio; go build ./...` | **成功** |
 | `gofmt -l`（cmd/tei・internal/cliops・internal/studiohost・MCP adapter） | 差分なし |
 
