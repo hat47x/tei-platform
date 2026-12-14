@@ -22,11 +22,11 @@ type NamedTable struct {
 	Table *Table
 }
 
-// WriteXLSX writes every named table into one workbook. Values are written as
-// text by reportmedia (decimals keep their digits), a null is the report
-// renderer's NULL marker, and a missing value is never turned into an empty
-// one. A table longer than 40 rows declares a print break every 40 rows; that
-// is a page rule, not a change to the rows.
+// WriteXLSX writes every named table into one workbook, one worksheet per
+// table. Values are written as text by reportmedia (decimals keep their
+// digits), a null is the report renderer's NULL marker, and a missing value is
+// never turned into an empty one. A table longer than 40 rows declares a print
+// break every 40 rows; that is a page rule, not a change to the rows.
 func WriteXLSX(path, title string, tables []NamedTable) error {
 	if strings.TrimSpace(path) == "" {
 		return errExport("XLSX path is empty")
@@ -37,16 +37,9 @@ func WriteXLSX(path, title string, tables []NamedTable) error {
 	if len(tables) == 0 {
 		return errExport("XLSX needs at least one table")
 	}
-	document := reportmedia.Document{
-		SchemaVersion: reportmedia.DocumentSchema,
-		Title:         title,
-		Source: reportmedia.Source{
-			Application: "tei notebook",
-			Pattern:     "notebook.v1",
-			Kind:        "notebook",
-		},
-	}
+	documents := make([]reportmedia.Document, 0, len(tables)+1)
 	names := map[string]bool{}
+	tableNames := make([]string, 0, len(tables))
 	for _, named := range tables {
 		if named.Table == nil {
 			return errExport("XLSX table is nil")
@@ -58,10 +51,10 @@ func WriteXLSX(path, title string, tables []NamedTable) error {
 			return errExport("XLSX table name " + quoted(named.Name) + " appears twice")
 		}
 		names[named.Name] = true
+		tableNames = append(tableNames, named.Name)
 		if err := named.Table.Validate(); err != nil {
 			return errExport("XLSX table " + quoted(named.Name) + ": " + err.Error())
 		}
-		section := reportmedia.Section{Heading: named.Name}
 		table := &reportmedia.Table{
 			Columns:      named.Table.ColumnNames(),
 			RepeatHeader: true,
@@ -80,13 +73,40 @@ func WriteXLSX(path, title string, tables []NamedTable) error {
 			}
 			table.Rows = append(table.Rows, cells)
 		}
-		section.Table = table
-		document.Sections = append(document.Sections, section)
+		// One document per worksheet: the document Title becomes the sheet
+		// name, and the table is the sheet's only content. The notebook title
+		// stays in the manifest, not repeated on every sheet.
+		documents = append(documents, reportmedia.Document{
+			SchemaVersion: reportmedia.DocumentSchema,
+			Title:         named.Name,
+			Source: reportmedia.Source{
+				Application: "tei notebook",
+				Pattern:     "notebook.v1",
+				Kind:        "notebook",
+			},
+			Sections: []reportmedia.Section{{Table: table}},
+		})
 	}
-	if err := document.Validate(); err != nil {
-		return errExport(err.Error())
+	// A workbook of several sheets gets an index first, so the reader can see
+	// the report title and which table each sheet holds without opening them.
+	if len(documents) > 1 {
+		index := reportmedia.Document{
+			SchemaVersion: reportmedia.DocumentSchema,
+			Title:         "index",
+			Source: reportmedia.Source{
+				Application: "tei notebook", Pattern: "notebook.v1", Kind: "notebook",
+			},
+			Sections: []reportmedia.Section{{
+				Heading: title,
+				Fields: []reportmedia.Field{
+					{Label: "workbook", Value: reportmedia.Value(title)},
+					{Label: "sheets", Value: reportmedia.Value(strings.Join(tableNames, ", "))},
+				},
+			}},
+		}
+		documents = append([]reportmedia.Document{index}, documents...)
 	}
-	bytes, err := reportmedia.XLSX(document)
+	bytes, err := reportmedia.XLSXWorkbook(documents)
 	if err != nil {
 		return errExport(err.Error())
 	}

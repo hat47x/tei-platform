@@ -92,10 +92,14 @@ func TestWriteXLSXNullAndJapaneseHeading(t *testing.T) {
 		}
 		sheet = string(bytes)
 	}
-	for _, want := range []string{"売上", "明細", "東", "(null)"} {
+	for _, want := range []string{"明細", "東", "(null)"} {
 		if !strings.Contains(sheet, want) {
 			t.Errorf("sheet lacks %q", want)
 		}
+	}
+	book := exportPart(t, path, "xl/workbook.xml")
+	if !strings.Contains(book, `name="明細"`) {
+		t.Errorf("workbook does not name the table sheet: %s", book)
 	}
 }
 
@@ -134,5 +138,62 @@ func TestWriteXLSXRefusesAMissingDirectory(t *testing.T) {
 	}
 	if _, err := os.Stat(path); err == nil {
 		t.Fatal("a file was created in a missing directory")
+	}
+}
+
+// exportPart reads one part of an XLSX archive for the export tests.
+func exportPart(t *testing.T, path, name string) string {
+	t.Helper()
+	archive, err := zip.OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+	for _, entry := range archive.File {
+		if entry.Name != name {
+			continue
+		}
+		reader, err := entry.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reader.Close()
+		bytes, err := io.ReadAll(reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(bytes)
+	}
+	return ""
+}
+
+// TestWriteXLSXUsesOneSheetPerTable is the Excel-replacement shape: two bound
+// tables become two worksheets, and a multi-sheet workbook gets an index sheet
+// that names the report and the tables.
+func TestWriteXLSXUsesOneSheetPerTable(t *testing.T) {
+	directory := t.TempDir()
+	path := filepath.Join(directory, "two.xlsx")
+	tables := []NamedTable{
+		{Name: "orders", Table: exportTable()},
+		{Name: "summary", Table: &Table{Columns: []Column{{Name: "total", Kind: KindNumber}}, Rows: [][]Value{{Number(20)}}}},
+	}
+	if err := WriteXLSX(path, "売上", tables); err != nil {
+		t.Fatal(err)
+	}
+	book := exportPart(t, path, "xl/workbook.xml")
+	for _, name := range []string{"index", "orders", "summary"} {
+		if !strings.Contains(book, `name="`+name+`"`) {
+			t.Errorf("workbook lacks sheet %q: %s", name, book)
+		}
+	}
+	index := exportPart(t, path, "xl/worksheets/sheet1.xml")
+	if !strings.Contains(index, "売上") || !strings.Contains(index, "orders, summary") {
+		t.Fatalf("index sheet lacks the workbook title or table list: %s", index)
+	}
+	if orders := exportPart(t, path, "xl/worksheets/sheet2.xml"); !strings.Contains(orders, "東") {
+		t.Fatalf("orders sheet lacks its row: %s", orders)
+	}
+	if summary := exportPart(t, path, "xl/worksheets/sheet3.xml"); !strings.Contains(summary, "20") {
+		t.Fatalf("summary sheet lacks its value: %s", summary)
 	}
 }
