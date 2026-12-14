@@ -91,3 +91,27 @@ func containsAny(text string, words ...string) bool {
 	}
 	return false
 }
+
+// The one-page owner summary must cover every decision and point at the brief;
+// a summary that drifts from the index would send a reader to the wrong place.
+func TestOwnerSummaryCoversEveryDecision(t *testing.T) {
+	summaryPath := filepath.Join("..", "..", "plan", "design", "DSL_SURFACE_OWNER_DECISIONS_2026-12-15.md")
+	raw, err := os.ReadFile(summaryPath)
+	if err != nil {
+		t.Fatalf("read summary: %v", err)
+	}
+	text := string(raw)
+	if !strings.Contains(text, "DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md") {
+		t.Fatalf("summary does not link the brief")
+	}
+	rowPattern := regexp.MustCompile(`(?m)^\| (D[0-9]+) \|`)
+	seen := map[string]bool{}
+	for _, m := range rowPattern.FindAllStringSubmatch(text, -1) {
+		seen[m[1]] = true
+	}
+	for id := range map[string]bool{"D1": true, "D2": true, "D3": true, "D4": true, "D5": true, "D6": true, "D7": true} {
+		if !seen[id] {
+			t.Fatalf("owner summary misses %s", id)
+		}
+	}
+}
