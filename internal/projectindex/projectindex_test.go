@@ -568,3 +568,58 @@ func TestCoverageUsesTheCompleteManifestSourceRoot(t *testing.T) {
 		t.Fatalf("coverage=%+v findings=%+v", index.Coverage, index.Findings)
 	}
 }
+
+func TestAmbiguousSubjectKindsDoNotChooseAnOwner(t *testing.T) {
+	managed := files("semantic/a/index.tei.md", "semantic/a/use.tei", "semantic/b/index.tei.md", "semantic/b/data.tei", "semantic/c/index.tei.md", "semantic/c/type.tei")
+	indexes := []workspace.FeatureIndex{
+		indexAt("semantic/a/index.tei.md", "a", "A", "A.", "", nil, []string{"shared.item"}),
+		indexAt("semantic/b/index.tei.md", "b", "B", "B.", "", nil, nil),
+		indexAt("semantic/c/index.tei.md", "c", "C", "C.", "", nil, nil),
+	}
+	data := sourceindex.Subject{Kind: "semantic-data", ID: "shared.item"}
+	typ := sourceindex.Subject{Kind: "semantic-type", ID: "shared.item"}
+	sources := sourceindex.Index{References: []sourceindex.Reference{
+		{Subject: data, ArtifactPath: "semantic/b/data.tei", Role: sourceindex.RoleDefinition},
+		{Subject: typ, ArtifactPath: "semantic/c/type.tei", Role: sourceindex.RoleDefinition},
+		{Subject: data, ArtifactPath: "semantic/a/use.tei", Role: sourceindex.RoleUsage},
+		{Subject: typ, ArtifactPath: "semantic/a/use.tei", Role: sourceindex.RoleUsage},
+	}}
+	for i := 0; i < 20; i++ {
+		index := Build(managed, indexes, sources)
+		findings := findingsByCode(index, "FEATURE_INDEX_REQUIRE_AMBIGUOUS")
+		if len(findings) != 1 || findings[0].Severity != SeverityError || len(featureByID(t, index, "a").Requires) != 0 {
+			t.Fatalf("ambiguous requirement resolved: %+v", index)
+		}
+		if len(index.References) != 2 || index.References[0].To != "b" || index.References[1].To != "c" {
+			t.Fatalf("observed references=%+v", index.References)
+		}
+		for _, ref := range index.References {
+			if ref.Declared || !ref.Observed {
+				t.Fatalf("ambiguous declaration covered an observed edge: %+v", ref)
+			}
+		}
+		if len(findingsByCode(index, "FEATURE_INDEX_DEPENDENCY_UNDECLARED")) != 2 {
+			t.Fatalf("findings=%+v", index.Findings)
+		}
+	}
+}
+
+func TestSubjectRequirementDoesNotObserveAnotherKind(t *testing.T) {
+	data := sourceindex.Subject{Kind: "semantic-data", ID: "shared.item"}
+	typ := sourceindex.Subject{Kind: "semantic-type", ID: "shared.item"}
+	index := Build(
+		files("semantic/a/index.tei.md", "semantic/a/use.tei", "semantic/b/index.tei.md", "semantic/b/data.tei"),
+		[]workspace.FeatureIndex{
+			indexAt("semantic/a/index.tei.md", "a", "A", "A.", "", nil, []string{"shared.item"}),
+			indexAt("semantic/b/index.tei.md", "b", "B", "B.", "", nil, nil),
+		},
+		sourceindex.Index{References: []sourceindex.Reference{
+			{Subject: data, ArtifactPath: "semantic/b/data.tei", Role: sourceindex.RoleDefinition},
+			{Subject: typ, ArtifactPath: "semantic/a/use.tei", Role: sourceindex.RoleUsage},
+		}},
+	)
+	requires := featureByID(t, index, "a").Requires
+	if len(requires) != 1 || requires[0].Observed || len(findingsByCode(index, "FEATURE_INDEX_REQUIRE_UNOBSERVED")) != 1 {
+		t.Fatalf("wrong kind observed: %+v", index)
+	}
+}

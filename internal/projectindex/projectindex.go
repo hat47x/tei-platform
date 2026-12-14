@@ -65,6 +65,8 @@ type Entry struct {
 // files actually read it; Declared is always true for a requirement that
 // reached this list.
 type Requirement struct {
+	subject sourceindex.Subject
+
 	ID       core.CanonicalID `json:"id"`
 	Kind     string           `json:"kind"`
 	Observed bool             `json:"observed"`
@@ -517,10 +519,10 @@ func assignRequirements(features []Feature, byID map[core.CanonicalID]int, accep
 			}
 			seen[require.ID] = true
 			_, isFeature := byID[require.ID]
-			isSubject := subjectDeclared(declaredSubjects, require.ID)
+			subject, subjectCount := matchingSubject(declaredSubjects, require.ID)
 			requirement := Requirement{ID: require.ID}
 			switch {
-			case isFeature && isSubject:
+			case isFeature && subjectCount > 0:
 				requirement.Kind = "feature"
 				out.Findings = append(out.Findings, Finding{
 					Code: "FEATURE_INDEX_REQUIRE_AMBIGUOUS", Severity: SeverityWarning,
@@ -529,8 +531,16 @@ func assignRequirements(features []Feature, byID map[core.CanonicalID]int, accep
 				})
 			case isFeature:
 				requirement.Kind = "feature"
-			case isSubject:
+			case subjectCount > 1:
+				out.Findings = append(out.Findings, Finding{
+					Code: "FEATURE_INDEX_REQUIRE_AMBIGUOUS", Severity: SeverityError,
+					Message: fmt.Sprintf("feature %s requires %s, which names multiple subject kinds; use an unambiguous feature or subject id", index.ID, require.ID),
+					Path:    index.File, Range: rangePointer(require.Range),
+				})
+				continue
+			case subjectCount == 1:
 				requirement.Kind = "subject"
+				requirement.subject = subject
 			default:
 				out.Findings = append(out.Findings, Finding{
 					Code: "FEATURE_INDEX_REQUIRE_UNKNOWN", Severity: SeverityError,
@@ -544,13 +554,20 @@ func assignRequirements(features []Feature, byID map[core.CanonicalID]int, accep
 	}
 }
 
-func subjectDeclared(declared map[sourceindex.Subject]bool, id core.CanonicalID) bool {
+// Only a unique typed Subject may be resolved from an unqualified ID.
+func matchingSubject(declared map[sourceindex.Subject]bool, id core.CanonicalID) (sourceindex.Subject, int) {
+	var match sourceindex.Subject
+	count := 0
 	for subject := range declared {
 		if core.CanonicalID(subject.ID) == id {
-			return true
+			match = subject
+			count++
 		}
 	}
-	return false
+	if count != 1 {
+		return sourceindex.Subject{}, count
+	}
+	return match, count
 }
 
 func assignObserved(features []Feature, byID map[core.CanonicalID]int, owned map[string]core.CanonicalID, sources sourceindex.Index, out *Index) {
@@ -601,11 +618,8 @@ func assignObserved(features []Feature, byID map[core.CanonicalID]int, owned map
 			case "feature":
 				declaredTargets[features[i].ID][require.ID] = true
 			case "subject":
-				for subject, target := range declaring {
-					if core.CanonicalID(subject.ID) == require.ID {
-						declaredTargets[features[i].ID][target] = true
-						break
-					}
+				if target, ok := declaring[require.subject]; ok {
+					declaredTargets[features[i].ID][target] = true
 				}
 			}
 		}
@@ -629,7 +643,7 @@ func assignObserved(features []Feature, byID map[core.CanonicalID]int, owned map
 				})
 			case "subject":
 				for _, reference := range sources.References {
-					if core.CanonicalID(reference.Subject.ID) != require.ID || reference.Role == sourceindex.RoleDefinition {
+					if reference.Subject != require.subject || reference.Role == sourceindex.RoleDefinition {
 						continue
 					}
 					from, ok := owned[reference.ArtifactPath]
