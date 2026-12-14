@@ -40,6 +40,14 @@ func TestLoadComponentsFileIsStrict(t *testing.T) {
 	if _, err := standardcomponent.LoadComponentsFile(nullPath); err == nil {
 		t.Fatal("a null component array must be refused")
 	}
+
+	trailingPath := filepath.Join(dir, "trailing.json")
+	if err := os.WriteFile(trailingPath, []byte(valid+"[]"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := standardcomponent.LoadComponentsFile(trailingPath); err == nil {
+		t.Fatal("a second JSON value after the array must be refused")
+	}
 }
 
 func TestLoadBindingsFileIsStrict(t *testing.T) {
