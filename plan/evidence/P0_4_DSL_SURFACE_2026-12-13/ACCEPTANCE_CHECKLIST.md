@@ -36,6 +36,7 @@
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
+| マクロ・型valuesの配置非依存 | PASS | マクロ生成`demo.extra`と型values A/Bが、射影後・製品再読後も同一 | `TestBothPlacementsDecideTheSameRule` |
 | 例示表の往復一致 | PASS | 射影Markdownを読み戻すとData・見出し・セル・期待が同一 | `TestProjectedExamplesReadBackIdentically` |
 | 例示表の配置非依存 | PASS | 単一ページの期待と射影済み例示表でchecks同一・mismatches0 | `TestBothPlacementsCheckTheSameExamples` |
 | 配置非依存（単一ページvs製品分割） | PASS | 両配置で同じ判定・同じ規則/operator id。射影のper書き過ぎバグ（operator accepts no scope）を修正 | `TestBothPlacementsDecideTheSameRule` |
@@ -92,6 +93,7 @@
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
+| マクロ・型valuesの配置非依存 | PASS | マクロ生成`demo.extra`と型values A/Bが、射影後・製品再読後も同一 | `TestBothPlacementsDecideTheSameRule` |
 | 例示表の往復一致 | PASS | 射影Markdownを読み戻すとData・見出し・セル・期待が同一 | `TestProjectedExamplesReadBackIdentically` |
 | 例示表の配置非依存 | PASS | 単一ページの期待と射影済み例示表でchecks同一・mismatches0 | `TestBothPlacementsCheckTheSameExamples` |
 | 配置非依存（単一ページvs製品分割） | PASS | 両配置で同じ判定・同じ規則/operator id。射影のper書き過ぎバグ（operator accepts no scope）を修正 | `TestBothPlacementsDecideTheSameRule` |

@@ -3,7 +3,10 @@ package dslsurface
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"tei/internal/semantic"
 )
 
 // The same source can be expressed in the two placements the objective names:
@@ -71,6 +74,44 @@ func TestBothPlacementsDecideTheSameRule(t *testing.T) {
 	if string(loaded.Rules[0].OperatorID) != "demo.at_most" {
 		t.Fatalf("loaded operator = %q", loaded.Rules[0].OperatorID)
 	}
+
+	// The macro-made Data and the value-carrying type travel across placements.
+	if !strings.Contains(string(native), "data Extra") {
+		t.Fatalf("projection does not carry the macro-made Data:\\n%s", native)
+	}
+	if !hasData(w.Namespace, "demo.extra") || !hasData(loaded.Namespace, "demo.extra") {
+		t.Fatalf("macro-made Data missing: single=%v split=%v", hasData(w.Namespace, "demo.extra"), hasData(loaded.Namespace, "demo.extra"))
+	}
+	if !hasTypeValues(w.Namespace, "demo.grade", []string{"A", "B"}) || !hasTypeValues(loaded.Namespace, "demo.grade", []string{"A", "B"}) {
+		t.Fatalf("type values differ across placements")
+	}
+}
+
+func hasData(ns semantic.Namespace, id string) bool {
+	for i := range ns.Data {
+		if string(ns.Data[i].ID) == id {
+			return true
+		}
+	}
+	return false
+}
+
+func hasTypeValues(ns semantic.Namespace, id string, values []string) bool {
+	for i := range ns.Types {
+		if string(ns.Types[i].ID) != id {
+			continue
+		}
+		if len(ns.Types[i].Values) != len(values) {
+			return false
+		}
+		for j := range values {
+			if ns.Types[i].Values[j] != values[j] {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // The examples travel with the source in both placements: the single page reads

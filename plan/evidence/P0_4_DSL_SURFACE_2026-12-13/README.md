@@ -850,6 +850,16 @@ operator＋implement/rule）と、例示表（mark＋表）を同居させたも
 参照の例示表を`ProjectExamples`で製品Markdown形へ射影し、`ReadExamples`で読み戻すと、
 **Data・item見出し・行セル・期待（規則・行・答え）が同一**であることを固定した
 （`TestProjectedExamplesReadBackIdentically`）。これで例示表も**片方向の写しではなく往復で同じ意味**になる。
+
+### 2.38 マクロ生成Data・型valuesも配置非依存（2026-12-15 実測）
+
+単一ページ`fixtures/integration.tei.md`に**マクロ**（`defline Extra`）と**型values**（`demo.grade` A/B）を加え、
+両配置で同じ意味になることを確認した（`TestBothPlacementsDecideTheSameRule`を拡張）。
+
+- 参照側: Namespaceはdata3（マクロ生成`demo.extra`を含む）・type1（A/B）。
+- 射影後`definitions.tei`に`data Extra`が現れる。
+- 製品`LoadWorkspace`再読後も`demo.extra`と`demo.grade`(A,B)が同一。
+マクロは**参照の展開**であり、射影後は実体の宣言として製品へ渡る（配置を跨いでも意味が変わらない）。
 ## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
 
 - **NOT RUN**: Workspace ManifestのSource選択・Language Plugin選択・Source Indexへの登録・

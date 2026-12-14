@@ -18,8 +18,8 @@ func TestSingleMarkdownHomePageCarriesTheWholeSource(t *testing.T) {
 	if len(w.Namespace.Types) != 1 {
 		t.Fatalf("types = %d, want 1", len(w.Namespace.Types))
 	}
-	if len(w.Namespace.Data) != 2 {
-		t.Fatalf("data = %d, want 2", len(w.Namespace.Data))
+	if len(w.Namespace.Data) != 3 {
+		t.Fatalf("data = %d, want 3 (macro-made Extra included)", len(w.Namespace.Data))
 	}
 	if len(w.Operators) != 1 || len(w.Implementations) != 1 {
 		t.Fatalf("operators=%d implementations=%d, want 1/1", len(w.Operators), len(w.Implementations))

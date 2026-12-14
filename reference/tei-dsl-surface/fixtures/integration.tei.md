@@ -5,6 +5,15 @@ namespace demo
 
 type Grade from std.text values "A" "B"
 
+macro defline
+  params target
+  template
+    data $target
+      attribute qty std.decimal
+      attribute cap std.decimal
+
+defline Extra
+
 data Item
   attribute code demo.grade
   attribute qty std.decimal required description "quantity"
