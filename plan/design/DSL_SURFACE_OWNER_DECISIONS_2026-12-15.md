@@ -41,11 +41,11 @@ NOWの5ステップに対し、各判断がどこで効くかを1行で示す。
 
 | NOWステップ | 効く判断 | 現状 |
 | --- | --- | --- |
-| 1. 実DBから受注明細を読む | D3（scope運搬）・実DB環境 | 読取専用射影では行を供給できない（実DBはNOT RUN） |
+| 1. 実DBから受注明細を読む | D3（scope運搬）・Application/DB・実DB環境 | 射影はApplication宣言を持たず`tei view`は`VIEW_FAILED: application demoがありません`（実測）。実DBはNOT RUN |
 | 2. 行ごとに規則の答え | D5（per-recordの適用モデル） | 参照は行集合を畳む。製品はper-record＝1レコード |
 | 3. 規則を1つ追加し例を添える | D7（例示表・不一致診断） | 例示表の照合は実装済み。契約例は未実装 |
 | 4. `tei validate`が通る | D2（`.dsl` Source化）・D1（catalogue） | 射影Workspaceでvalidate通過を実測済み |
-| 5. 生成Webで同じ答え | D3・D4（生成・画面への波及） | 未接続（NOT RUN） |
+| 5. 生成Webで同じ答え | D3・D4（生成・画面への波及）・Application | 未接続（NOT RUN）。`tei view`の前提はステップ1と同じ（実測） |
 
 ## 改訂と再測定（経年管理）
 

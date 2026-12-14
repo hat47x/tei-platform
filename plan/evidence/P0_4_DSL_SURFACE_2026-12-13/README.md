@@ -661,7 +661,18 @@ repository-plan-check=**exit 0**（計画索引・節の索引・相対リンク
   相対リンクを`../../design/...`へ修正。
 - 再実行: `go test ./tools/repository-plan-check -count=1` は**exit 0**（68秒）。
 - **注**: `go run ./tools/repository-workspace-layout`は本worktreeに存在せず**NOT RUN**
-  （AGENTS.mdが参照するツールが上流にまだ無い）。## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
+  （AGENTS.mdが参照するツールが上流にまだ無い）。
+### 2.24 `tei view` の実行境界（2026-12-15 実測）
+
+NOWの到達点（ステップ1・5）が本worktreeで閉じられるかを測るため、射影した
+`fixtures/workspace-one-concept`に`tei view`を実行した。
+
+- `tei view -workspace <fixture>` → `{"schemaVersion":"tei.cli.view/v0","ok":false,"error":{"code":"INVALID_ARGUMENT","message":"view requires -workspace and -application"}}`（exit 2）。
+- `tei view -workspace <fixture> -application demo` → `{"code":"VIEW_FAILED","message":"application demoがありません"}`（exit 1）。
+  射影WorkspaceはSemantic（Data/型/規則）までを持ち、**Application宣言を持たない**ため。
+- 結論: ステップ1（実DB読取）・ステップ5（生成Web）は、**Application/Query/DBの宣言と環境**が前提であり、
+  本worktreeの射影だけでは実行できない（**NOT RUN**）。本Surfaceが閉じられるのはステップ4
+  （`tei validate`が通る）までである。## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
 
 - **NOT RUN**: Workspace ManifestのSource選択・Language Plugin選択・Source Indexへの登録・
   byte span逆写像・`adoption`/`modelcases`/Shared Acceptance。`internal/workspace.Load`は
