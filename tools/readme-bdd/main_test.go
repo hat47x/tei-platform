@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -324,85 +323,71 @@ func TestExpectationComesFromReadmeNotOutput(t *testing.T) {
 	}
 }
 
-var repositoryReadmes = []string{"README.md", "tools/reference-hash-id/README.md"}
-
-func TestEveryReadmeWithBDDSectionIsRegistered(t *testing.T) {
-	root := repoRoot(t)
-	registered := map[string]bool{}
-	for _, rel := range repositoryReadmes {
-		registered[filepath.ToSlash(rel)] = true
+func TestDiscoverReadmes(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, body string) {
+		path := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			if entry.Name() == ".git" || entry.Name() == "node_modules" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(entry.Name(), ".md") {
-			return nil
-		}
-		has, err := hasBDDSection(path)
-		if err != nil {
-			return fmt.Errorf("read %s: %w", path, err)
-		}
-		if !has {
-			return nil
-		}
+	section := "## 振る舞い仕様（README駆動BDD）\n"
+	write("README.md", section+"\ntext\n")
+	write("sub/docs/README.md", section+"\ntext\n")
+	write("docs/example.md", "```markdown\n"+section+"\n```\n")
+	write("docs/plain.md", "# plain\n")
+	write(".scratch/tmp.md", section+"\ntext\n")
+	write("node_modules/pkg/README.md", section+"\ntext\n")
+
+	paths, err := discoverReadmes(root)
+	if err != nil {
+		t.Fatalf("discover: %v", err)
+	}
+	if len(paths) != 2 {
+		t.Fatalf("discovered %d paths, want 2: %v", len(paths), paths)
+	}
+	for _, path := range paths {
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
-			return err
+			t.Fatal(err)
 		}
 		rel = filepath.ToSlash(rel)
-		if !registered[rel] {
-			t.Errorf("%s has a README-driven BDD section but is not in repositoryReadmes; add it so CI checks it", rel)
+		if strings.HasPrefix(rel, "docs/") || strings.HasPrefix(rel, ".scratch/") || strings.HasPrefix(rel, "node_modules/") {
+			t.Errorf("unexpected discovery: %s", rel)
 		}
-		return nil
-	})
-	if err != nil {
+	}
+}
+
+func TestDiscoverRequiresAtLeastOneSection(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("# plain\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, rel := range repositoryReadmes {
-		has, err := hasBDDSection(filepath.Join(root, rel))
-		if err != nil {
-			t.Fatalf("registered README %s: %v", rel, err)
-		}
-		if !has {
-			t.Errorf("registered README %s has no README-driven BDD section", rel)
-		}
+	if _, err := discoverReadmes(root); err == nil {
+		t.Fatal("discovery must fail when no section exists")
 	}
 }
 
-func hasBDDSection(path string) (bool, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return false, err
-	}
-	text := strings.ReplaceAll(string(data), "\r\n", "\n")
-	text = strings.ReplaceAll(text, "\r", "\n")
-	text = strings.TrimPrefix(text, "\ufeff")
-	lines := strings.Split(text, "\n")
-	_, inFence, err := scanFences(lines)
-	if err != nil {
-		return false, err
-	}
-	for i, line := range lines {
-		if !inFence[i] && strings.TrimSpace(line) == sectionHeading {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-func TestRepositoryReadmesPass(t *testing.T) {
+func TestDiscoveredRepositoryReadmesPass(t *testing.T) {
 	root := repoRoot(t)
-	for _, rel := range repositoryReadmes {
-		rel := rel
+	paths, err := discoverReadmes(root)
+	if err != nil {
+		t.Fatalf("discover: %v", err)
+	}
+	if len(paths) < 2 {
+		t.Fatalf("discovered only %d README(s); the measurement is wrong: %v", len(paths), paths)
+	}
+	for _, path := range paths {
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel = filepath.ToSlash(rel)
 		t.Run(rel, func(t *testing.T) {
-			report, err := checkREADME(context.Background(), filepath.Join(root, rel), root, 300)
+			report, err := checkREADME(context.Background(), path, root, 300)
 			if err != nil {
 				t.Fatalf("check %s: %v", rel, err)
 			}
