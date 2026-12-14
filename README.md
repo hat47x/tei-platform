@@ -45,6 +45,8 @@ TEIでは、案件固有のデータモデルを含む分野固有の知識（�
 - [コアの管理領域](core/README.md)
 - [プラグインの管理領域](plugins/README.md)
 - [実行できる例](examples/README.md)
+- [試験入力と独立Expected](testdata/README.md)
+- [適合試験キットのケース](conformance/README.md)
 - [案件を始めるためのテンプレート](templates/README.md)
 - [上位文書（価値・将来像・原則）](product/README.md)
 - [製品要求](requirements/README.md)

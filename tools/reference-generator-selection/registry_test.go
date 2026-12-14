@@ -195,6 +195,9 @@ func TestRegistryAndTemplateUseTheAcceptedSelectionContract(t *testing.T) {
 }
 
 func TestRegistryV2BindsGoBuildSources(t *testing.T) {
+	// This qualification must exercise the actual runtimes in Linux CI.
+	// Local environments without optional runtimes can still skip those cases.
+	requireRuntimes := os.Getenv("GITHUB_ACTIONS") == "true" && os.Getenv("RUNNER_OS") == "Linux"
 	workspaceDir, contractPath, fixtures, _ := paths(t)
 	var contract Contract
 	contractBytes, err := readJSON(contractPath, &contract)
@@ -213,10 +216,16 @@ func TestRegistryV2BindsGoBuildSources(t *testing.T) {
 			switch variant.language {
 			case LanguageWasm:
 				if _, _, _, ok := resolveWasmRuntime(); !ok {
+					if requireRuntimes {
+						t.Fatal("Node or the Go WASM runtime is unavailable")
+					}
 					t.Skip("Node or the Go WASM runtime is unavailable")
 				}
 			case LanguageWasi:
 				if _, _, ok := resolveWasiRuntime(); !ok {
+					if requireRuntimes {
+						t.Fatal("Node is unavailable")
+					}
 					t.Skip("Node is unavailable")
 				}
 			}
