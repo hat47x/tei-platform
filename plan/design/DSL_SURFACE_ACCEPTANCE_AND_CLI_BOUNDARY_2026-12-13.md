@@ -295,6 +295,20 @@ declaring namespace"）。標準語彙のoperatorは**宣言せず**、manifest�
 - 判断に必要な問い: 「期待 vs 実装」不一致の正本がどこか（製品の受理判断か、Referenceの
   独立Expectedか）。また例示表の配置規則をReferenceも検査するか。決定後に独立Expectedを写す。
 
+**製品根拠の精密化（実測、2026-12-15）**: 製品の`TEI_OPERATOR_IMPLEMENTATION_MISMATCH`は
+`internal/semantic/validationeval/operator.go:451/519/614`（および`presence_operator.go:207`）で、
+**operator契約に埋め込まれた例**（`semantic.OperatorExample`）を**選択実装**に問い、答えが食い違えば
+返す。対象は「宣言内の契約例 vs 実装」であり、参照の**例示表（`*.tei.md`の行と期待）**を評価器に
+問う`CheckExamples`／`Mismatch`とは**別の概念**である。
+
+したがってD7の実ギャップは「診断名が無い」ことではなく、**参照のoperator宣言が契約例を運ばない**
+ことにある。選択肢を追加する:
+- 選択肢C: 参照のoperator宣言に契約例（1レコードの例と答え）を追加し、選択実装との照合を
+  行う（新構文。製品の`TEI_OPERATOR_IMPLEMENTATION_MISMATCH`と同じ意味を参照にも持たせる。
+  実装は意味決定後）。
+- なお参照の例示表`CheckExamples`は「作者の期待 vs 評価器」の照合であり、製品の
+  `RULE_EXAMPLE_MISMATCH`（警告・終了コード不変）に近い。両者の対象（契約例／例示表）を混同しない。
+
 ## スカラScopeは意味決定が前提（実装候補ではない）
 
 チェックリストはスカラScope（複数関係にまたがる参照・集約の外側）を「次に実装できる候補」に
