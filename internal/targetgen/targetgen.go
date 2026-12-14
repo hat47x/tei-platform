@@ -499,7 +499,7 @@ func (r Resources) rowComparisonBinding(rule semantic.Validation, attributeType 
 	}
 	implementation := r.implementations[rule.Operator]
 	binding := &goemit.RowComparisonBinding{ValueAttribute: rule.Attribute}
-	unary := false
+	unary, day := false, false
 	switch implementation {
 	case "tei.number.every-at-most":
 		binding.Kind, binding.LimitName = "every-at-most", "limit"
@@ -517,8 +517,84 @@ func (r Resources) rowComparisonBinding(rule semantic.Validation, attributeType 
 		binding.Kind, unary = "some-zero", true
 	case "tei.number.some-negative":
 		binding.Kind, unary = "some-negative", true
+	case "tei.day.every-not-before":
+		binding.Kind, binding.LimitName, day = "every-not-before", "deadline", true
+	case "tei.day.every-not-after":
+		binding.Kind, binding.LimitName, day = "every-not-after", "cutoff", true
+	case "tei.day.some-before":
+		binding.Kind, binding.LimitName, day = "some-before", "deadline", true
+	case "tei.day.some-after":
+		binding.Kind, binding.LimitName, day = "some-after", "cutoff", true
 	default:
 		return nil, fmt.Errorf("Rule %s selects %s, which is not a row-scoped comparison", rule.ID, implementation)
+	}
+	if day {
+		// A day comparison reads a day of each row and its deadline or cut-off.
+		// The bound is a column of the same rows or one calendar day written in
+		// the rule, and the day implementations read `open` for an absent day.
+		if attributeType != "std.date" {
+			return nil, fmt.Errorf("Rule %s has non-date Attribute type %s for a day comparison", rule.ID, attributeType)
+		}
+		if len(rule.Inputs) != 1 {
+			return nil, fmt.Errorf("Rule %s must assign the %s input a day column or a calendar day", rule.ID, binding.LimitName)
+		}
+		if len(operator.Inputs) < 2 || !operator.Inputs[0].OfEachRow || operator.Inputs[0].Type != semantic.OperatorInputDate {
+			return nil, fmt.Errorf("Operator %s does not declare a first date input over each row", operator.ID)
+		}
+		limit := operator.Inputs[1]
+		if limit.Type != semantic.OperatorInputDate || limit.Name != binding.LimitName {
+			return nil, fmt.Errorf("Operator %s does not declare a %s date input", operator.ID, binding.LimitName)
+		}
+		assignment := findOperatorInputAssignment(rule, limit.Name)
+		if assignment == nil {
+			return nil, fmt.Errorf("Rule %s does not assign Operator %s input %q", rule.ID, operator.ID, limit.Name)
+		}
+		if parsed, err := core.ParseCanonicalID(assignment.Value); err == nil {
+			if _, declared := r.types[parsed]; !declared {
+				return nil, fmt.Errorf("Rule %s assigns %s input %q the Attribute %s, which the Workspace does not declare", rule.ID, operator.ID, limit.Name, parsed)
+			}
+			if r.rootType(r.types[parsed]) != "std.date" {
+				return nil, fmt.Errorf("Rule %s assigns %s input %q a non-date Attribute %s", rule.ID, operator.ID, limit.Name, parsed)
+			}
+			binding.LimitAttribute = parsed
+		} else {
+			if _, err := semantic.ParseCalendarDate(assignment.Value); err != nil {
+				return nil, fmt.Errorf("Rule %s assigns %s input %q the value %q, which is neither a date Attribute nor a calendar day", rule.ID, operator.ID, limit.Name, assignment.Value)
+			}
+			binding.LimitConstant = assignment.Value
+		}
+		// The every-day implementations read `open` for an absent day. The
+		// existential ones read no mapping: a witness cannot be a day the author
+		// never wrote.
+		valueAbsentAs := operator.Inputs[0].AbsentAs
+		if valueAbsentAs == "" {
+			valueAbsentAs = operator.AbsentAs
+		}
+		limitAbsentAs := limit.AbsentAs
+		if assignment.AbsentAs != "" {
+			limitAbsentAs = assignment.AbsentAs
+		}
+		if binding.Kind == "some-before" || binding.Kind == "some-after" {
+			valueAbsentAs, limitAbsentAs = "", ""
+		}
+		for _, mapping := range []string{valueAbsentAs, limitAbsentAs} {
+			if mapping == "" {
+				continue
+			}
+			if mapping != "open" {
+				return nil, fmt.Errorf("Rule %s names the absent mapping %q; a day comparison reads only `open`", rule.ID, mapping)
+			}
+		}
+		binding.ValueAbsentAs, binding.LimitAbsentAs = valueAbsentAs, limitAbsentAs
+		switch {
+		case operator.RefutesOnSomeRows && operator.ConfirmsOnSomeRows:
+			return nil, fmt.Errorf("Operator %s states both partial-read statements; a rule cannot be settled by both", operator.ID)
+		case operator.RefutesOnSomeRows:
+			binding.PartialWrite = "refutes on some rows"
+		case operator.ConfirmsOnSomeRows:
+			binding.PartialWrite = "confirms on some rows"
+		}
+		return binding, nil
 	}
 	if !isNumericRoot(attributeType) {
 		return nil, fmt.Errorf("Rule %s has non-numeric Attribute type %s for a row-scoped comparison", rule.ID, attributeType)
@@ -646,7 +722,7 @@ func (r Resources) lower(rule semantic.Validation) (goemit.Rule, error) {
 	case semantic.ValidationPositive:
 		return goemit.Rule{Validation: rule, AttributeType: attributeType}, nil
 	case semantic.ValidationOperator:
-		if implementation := r.implementations[rule.Operator]; implementation == "tei.number.every-at-most" || implementation == "tei.number.every-at-least" || implementation == "tei.number.some-above" || implementation == "tei.number.some-below" || implementation == "tei.number.every-non-negative" || implementation == "tei.number.every-non-zero" || implementation == "tei.number.some-zero" || implementation == "tei.number.some-negative" {
+		if implementation := r.implementations[rule.Operator]; implementation == "tei.number.every-at-most" || implementation == "tei.number.every-at-least" || implementation == "tei.number.some-above" || implementation == "tei.number.some-below" || implementation == "tei.number.every-non-negative" || implementation == "tei.number.every-non-zero" || implementation == "tei.number.some-zero" || implementation == "tei.number.some-negative" || implementation == "tei.day.every-not-before" || implementation == "tei.day.every-not-after" || implementation == "tei.day.some-before" || implementation == "tei.day.some-after" {
 			binding, err := r.rowComparisonBinding(rule, attributeType)
 			if err != nil {
 				return goemit.Rule{}, err
