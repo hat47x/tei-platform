@@ -562,12 +562,16 @@ func joinURL(base, path string) string {
 // credential route changes the request hash even when URL and body are equal.
 func bindingIdentity(binding Binding) string {
 	type identity struct {
+		BaseURL           string            `json:"baseUrl"`
+		Lookup            *LookupBinding    `json:"lookup,omitempty"`
 		MediaType         string            `json:"mediaType,omitempty"`
 		DefaultHeaders    map[string]string `json:"defaultHeaders,omitempty"`
 		Credential        *Credential       `json:"credential,omitempty"`
 		IdempotencyHeader string            `json:"idempotencyHeader,omitempty"`
 	}
 	out := identity{
+		BaseURL:        binding.BaseURL,
+		Lookup:         binding.Lookup,
 		MediaType:      binding.MediaType,
 		DefaultHeaders: binding.DefaultHeaders,
 		Credential:     binding.Credential,

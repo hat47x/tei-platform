@@ -138,12 +138,15 @@ func runExternalCallCommand(out io.Writer, args externalCallArgs) (int, error) {
 		if err != nil {
 			return failure(externalCallCode(err), err)
 		}
+		prior, priorFound := externalcall.PriorAttempt(records, plan)
+		if checkErr := externalcall.CheckLookupBinding(prior, priorFound, plan); checkErr != nil {
+			return failure(externalCallCode(checkErr), checkErr)
+		}
 		result, err = externalcall.PerformLookup(context.Background(), contract, binding, plan, secret, nil)
 		if err != nil {
 			return failure(externalCallCode(err), err)
 		}
 		if args.journalPath != "" {
-			prior, priorFound := externalcall.PriorAttempt(records, plan)
 			record := externalcall.NewLookupRecord(prior, priorFound, plan, result, time.Now())
 			if appendErr := externalcall.AppendJournal(args.journalPath, record); appendErr != nil {
 				result.JournalError = appendErr.Error()

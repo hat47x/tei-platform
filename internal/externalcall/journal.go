@@ -28,6 +28,9 @@ type Record struct {
 	// RequestHash identifies the request independently of the idempotency key,
 	// so a key reused for a different request is detectable.
 	RequestHash    string `json:"requestHash"`
+	// BindingIdentity binds a lookup to the same receiver configuration as
+	// the original send. Legacy records without it cannot authorize a rerun.
+	BindingIdentity string `json:"bindingIdentity,omitempty"`
 	IdempotencyKey string `json:"idempotencyKey,omitempty"`
 	Attempt        int    `json:"attempt"`
 	Outcome        string `json:"outcome"`
@@ -155,6 +158,7 @@ func NewIntentRecord(plan RequestPlan, replay string, attempt int, at time.Time)
 		Phase:          recordPhaseStart,
 		Operation:      plan.Operation,
 		RequestHash:    RequestHash(plan),
+		BindingIdentity: plan.BindingIdentity,
 		IdempotencyKey: plan.Idempotency.Key,
 		Attempt:        attempt,
 		Outcome:        outcomePending,
@@ -177,6 +181,7 @@ func NewRecord(plan RequestPlan, result Result, at time.Time) Record {
 		Phase:          recordPhaseDone,
 		Operation:      plan.Operation,
 		RequestHash:    RequestHash(plan),
+		BindingIdentity: plan.BindingIdentity,
 		IdempotencyKey: plan.Idempotency.Key,
 		Attempt:        result.Attempt.Number,
 		Outcome:        result.Outcome,
@@ -200,6 +205,7 @@ func NewLookupRecord(prior Record, priorFound bool, plan RequestPlan, result Res
 		SchemaVersion:  JournalSchemaVersion,
 		Kind:           recordKindLookup,
 		Phase:          recordPhaseDone,
+		BindingIdentity: plan.BindingIdentity,
 		Operation:      plan.Operation,
 		IdempotencyKey: plan.Idempotency.Key,
 		Outcome:        result.Outcome,
@@ -207,12 +213,27 @@ func NewLookupRecord(prior Record, priorFound bool, plan RequestPlan, result Res
 		ResponseDigest: responseDigest,
 		RecordedAt:     at.UTC().Format(time.RFC3339Nano),
 	}
-	if priorFound {
+	if priorFound && sameLookupBinding(prior, plan) {
 		record.Operation = prior.Operation
 		record.RequestHash = prior.RequestHash
 		record.IdempotencyKey = prior.IdempotencyKey
 	}
 	return record
+}
+
+// sameLookupBinding refuses to infer the receiver identity from a legacy
+// record or an inquiry made with a different binding.
+func sameLookupBinding(prior Record, plan RequestPlan) bool {
+	return prior.BindingIdentity != "" && prior.BindingIdentity == plan.BindingIdentity
+}
+
+// CheckLookupBinding validates a recorded attempt before making its inquiry.
+// A standalone inquiry with no prior attempt remains an observation only.
+func CheckLookupBinding(prior Record, priorFound bool, plan RequestPlan) error {
+	if priorFound && !sameLookupBinding(prior, plan) {
+		return newError("LOOKUP_BINDING_MISMATCH", "the inquiry binding differs from the recorded send or its identity is unavailable")
+	}
+	return nil
 }
 
 // PriorAttempt finds the latest send record for the same operation, key and
@@ -248,7 +269,8 @@ func LatestLookup(records []Record, plan RequestPlan) (Record, bool) {
 		if record.Kind == "" || record.Kind == recordKindSend {
 			break
 		}
-		if record.Kind == recordKindLookup && record.RequestHash == RequestHash(plan) {
+		if record.Kind == recordKindLookup && record.RequestHash == RequestHash(plan) &&
+			sameLookupBinding(record, plan) {
 			return record, true
 		}
 	}
