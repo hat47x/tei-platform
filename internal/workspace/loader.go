@@ -16,6 +16,7 @@ import (
 	"tei/internal/plugin/implementation"
 	"tei/internal/semantic"
 	"tei/internal/sourceindex"
+	"tei/internal/standardcomponent"
 	"tei/internal/stdlib"
 	"tei/internal/syntax"
 )
@@ -67,6 +68,12 @@ type Result struct {
 	// The loader attaches no meaning to the numbers: a generator decides
 	// whether a limit applies to its output and what an unset one means.
 	Limits WorkspaceLimits
+	// StandardComponents and StandardBindings are declarations read from the
+	// `standard-components` and `standard-bindings` source roots. They are not
+	// part of the Canonical World: a binding names which case attribute fills a
+	// plugin-declared item, and does not change the Data, the item or the rule.
+	StandardComponents []standardcomponent.Component
+	StandardBindings   []standardcomponent.Binding
 
 	// Exact declaration ranges recorded by the Load-time parse of sources whose
 	// language is not the native .tei grammar. Keyed like Sources.
@@ -374,6 +381,14 @@ func loadWithStackHooks(root string, visiting map[string]bool, hooks loadHooks) 
 				return Result{}, err
 			}
 			if err := loadHeaderDetailContractQueryBindings(root, &r); err != nil {
+				return Result{}, err
+			}
+		case "standard-components":
+			if err := loadStandardComponents(root, &r); err != nil {
+				return Result{}, err
+			}
+		case "standard-bindings":
+			if err := loadStandardBindings(root, &r); err != nil {
 				return Result{}, err
 			}
 		case "databases":
@@ -692,6 +707,63 @@ func loadBundles(root string, r *Result) error {
 		}
 		r.World.Bundles = append(r.World.Bundles, b)
 		r.Sources["bundle:"+string(b.ID)+"@"+b.Version] = SourceLocation{File: relPath(root, path), Line: 1, Column: 1}
+	}
+	return nil
+}
+
+// loadStandardComponents reads the `standard-components` root. The declaration
+// is a plugin's standard business part: its item groups, Context and injected
+// functions. The loader reads it verbatim; it does not select a plugin, accept
+// the declaration or resolve it against an Application.
+func loadStandardComponents(root string, r *Result) error {
+	files, err := listPinnedDomainSources(root, r, "standard-components", func(name string) bool {
+		return strings.HasSuffix(name, ".tei")
+	})
+	if err != nil {
+		return err
+	}
+	for _, path := range files {
+		src, err := readSourceForLoad(root, r, path)
+		if err != nil {
+			return err
+		}
+		component, err := syntax.NewParser(string(src)).ParseStandardComponent()
+		if err != nil {
+			if err := r.collectSourceError(path, err); err != nil {
+				return err
+			}
+			continue
+		}
+		r.StandardComponents = append(r.StandardComponents, component)
+		r.Sources["standard-component:"+string(component.ID)+"@"+component.Version] = SourceLocation{File: relPath(root, path), Line: 1, Column: 1}
+	}
+	return nil
+}
+
+// loadStandardBindings reads the `standard-bindings` root. A binding names the
+// case's semantic attribute for each plugin item and the Context values. It is
+// not part of the Canonical World and does not accept either side.
+func loadStandardBindings(root string, r *Result) error {
+	files, err := listPinnedDomainSources(root, r, "standard-bindings", func(name string) bool {
+		return strings.HasSuffix(name, ".tei")
+	})
+	if err != nil {
+		return err
+	}
+	for _, path := range files {
+		src, err := readSourceForLoad(root, r, path)
+		if err != nil {
+			return err
+		}
+		binding, err := syntax.NewParser(string(src)).ParseStandardBinding()
+		if err != nil {
+			if err := r.collectSourceError(path, err); err != nil {
+				return err
+			}
+			continue
+		}
+		r.StandardBindings = append(r.StandardBindings, binding)
+		r.Sources["standard-binding:"+string(binding.Application)+"@"+string(binding.Component)+"@"+binding.Version] = SourceLocation{File: relPath(root, path), Line: 1, Column: 1}
 	}
 	return nil
 }
