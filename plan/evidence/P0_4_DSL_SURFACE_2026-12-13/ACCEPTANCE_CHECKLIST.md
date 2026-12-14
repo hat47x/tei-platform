@@ -32,7 +32,7 @@
 | 少数概念で広範な要求 | PASS | 7要求族を1 Sourceで表し手書きExpectedで判定 | `TestFewConceptsCoverBroadRequirements` |\n| 存在量化子（#7154語彙照合） | PASS | some-above/some-below/some-outside、witness行順非依存・空関係反例・不正range拒否。complete/partialの独立Expected fixture | `TestSomeAboveWitnessDecidesAndEmptyRefutes`・`TestExistentialsFromFixtures` |
 | coverage語彙境界（#8748） | PASS | complete/partialのみ、unestablishedは行集合coverageとして拒否 | `TestReferenceCoverageVocabularyBoundary` |
 | 製品parser・Studio境界 | PASS | DSL頭は製品宣言表に無い・`.dsl`は製品Loaderが読まない | `TestDSLHeadsAreNotProductTopLevelDeclarations` |
-| relation key修飾＋製品validate通過 | PASS | 裸local symbolを所有Dataで修飾、射影Workspaceが`tei validate` ok | `TestOneConceptRelationKeysAreCanonical` |
+| relation key修飾＋製品validate通過 | PASS | 裸local symbolを所有Dataで修飾、射影Workspaceが製品`tei validate`でok・`tei dsl -workspace`でsatisfied（製品suiteでも固定） | `TestOneConceptRelationKeysAreCanonical`・`TestDslWorkspaceDecidesProjectedOneConcept` |
 | 未読/欠落の区別 | PASS | JSON `{"unread":true}`・CSV `\N`、反例を隠さない・欠落は最初の欠落行で停止 | `TestOneRecordUnreadDoesNotHideCounterexample` |
 | examples digest正規化 | PASS | typed/raw同一例示は同一digest、セル変更はexamplesのみ | `TestShellExamplesDigestTypedAndRawAgree` |
 
