@@ -1,6 +1,6 @@
 # README駆動BDD：約束・具体例・独立Expected・実装・試験を一つの節に結び付ける
 
-状態：提案し、`tools/readme-bdd` と二つのREADMEで実装した垂直切片。意味受理・実行許可を得たことを示す文書ではない。
+状態：提案し、`tools/readme-bdd` と三つのREADMEで実装した垂直切片。意味受理・実行許可を得たことを示す文書ではない。
 
 ## 1. 目的
 
@@ -76,7 +76,7 @@ README駆動BDDは、**一つのREADMEの節**に制約の表と実行可能な�
 
 1. **読み取り専用。** READMEを書き換えない。期待を実測から更新するフラグを持たない。
 2. **fail-closed。** READMEが読めない、節が無い、例が0件、JSONが壊れている、`caseId`が重複、制約IDが表に無い、制約に例が無い、`cwd`がリポジトリ外、実行ファイルが許可外、期待が空、のいずれでも終了コード1で止まる。
-3. **登録制。** `tei-readme-bdd` のフェンスは、節の外にあっても拒否する。節の中の全ブロックを数え、一つでも解析できなければ失敗する。節を持つREADMEは試験の登録一覧へ載せ、登録から漏れた節をCIが検出する。
+3. **自動探索と登録制。** `-discover` はリポジトリ内で節を持つREADMEを探し、全件を検査する。節を持つREADMEが0件なら失敗し、節の解析に失敗したREADMEも失敗にする。`tei-readme-bdd` のフェンスは節の外にあっても拒否し、節の中の全ブロックを数える。新しいREADMEの節は登録一覧なしでCIに拾われる。
 4. **独立Expectedの可視化。** 結果はREADMEの節のSHA-256と各ブロックの開始行を含む。期待を変えたことは差分として見える。
 5. **実測の記録。** 終了コード、stdout/stderrのSHA-256と末尾、期待と実測の差分を返す。実装の出力を期待へ書き戻さない。
 6. **権限を主張しない。** PASSは、その版・その環境で観測した範囲の一致だけを言う。意味受理、配備、認可、実DBの副作用、読取範囲の完全性を意味しない。
@@ -86,7 +86,8 @@ README駆動BDDは、**一つのREADMEの節**に制約の表と実行可能な�
 ```text
 READMEの制約と例を読む
         ↓
-tools/readme-bdd -readme <README> -json
+tools/readme-bdd -readme <README> -json   # 一つを指定
+tools/readme-bdd -discover -json          # 節を持つ全READMEを自動で
         ↓
 FAILの制約ID・例・期待・実測差分を受け取る
         ↓
@@ -103,6 +104,7 @@ PASS（ただし意味受理・権限は別）
 
 - [`README.md`](../README.md#振る舞い仕様readme駆動bdd)：製品の入口である `tei validate` が、成功時だけ `ok` を出し、読めないWorkspaceを成功と読まないこと。
 - [`tools/reference-hash-id/README.md`](../tools/reference-hash-id/README.md#振る舞い仕様readme駆動bdd)：同じ入力から同じIDを返し、呼出し側の固定値が違えば拒否し、結果が保存・権限でないこと。
+- [`tools/reference-planning-cpm/README.md`](../tools/reference-planning-cpm/README.md#振る舞い仕様readme駆動bdd)：計画の日程が手計算の独立Expectedと一致したときだけ `computed` を出し、循環を `rejected` として名指し、完了欄を0で埋めないこと。
 
 どちらもデータベース・ネットワーク・ブラウザを必要としない。実PostgreSQLの受入は、別の手順と独立Expectedが担う。この仕組みを実DBの受入へ広げる場合は、DSNやSKIPの扱いを[実PostgreSQLスイートのローカル実行](postgres-local-suites.md)に従わせ、未実行をPASSと表示しない。
 
@@ -113,6 +115,7 @@ PASS（ただし意味受理・権限は別）
 - タイムアウトはプロセスの終了を待つ。子プロセスが残る場合の完全な後始末は保証しない。
 - WindowsとLinuxで同じargvが同じ意味になることは、例ごとに確かめる。シェルを介さないため、引用符の解釈差は持ち込まないが、パス区切りと実行ファイル名の差は残る。
 - READMEの節を弱める変更（例の削除、期待の緩和）は、このツールだけでは防げない。レビューと、`caseId`・制約IDの登録制で検出する。
+- `-discover` は `.git`・`node_modules`・`.scratch`・`.tmp`・`.local` を探索しない。探索対象はリポジトリ内のMarkdownに限る。
 
 ## 8. 関連
 

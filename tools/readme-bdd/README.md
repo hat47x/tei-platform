@@ -4,6 +4,8 @@ READMEの一節に置いた**業務上の制約**と**実行可能な具体例**
 
 **このツールはREADMEを書き換えません。** 期待値を実測から更新するフラグを持ちません。PASSは、その版・その環境で観測した範囲の一致だけを言い、意味受理・配備・認可・副作用の不在を意味しません。
 
+現在の適用先は、リポジトリ直下の入口（`tei validate` の成功・失敗）、ID導出（`hashid-probe` の固定値・拒否・権限）、計画計算（`tei-planning-cpm` の手計算一致・循環拒否）である。`-discover` は新しい適用先を登録なしで拾う。
+
 ## 使い方
 
 ```bash
@@ -13,8 +15,11 @@ go run ./tools/readme-bdd -readme README.md
 # 複数のREADMEをまとめて検査する
 go run ./tools/readme-bdd -readme README.md -readme tools/reference-hash-id/README.md
 
+# リポジトリ内で節を持つREADMEをすべて探して検査する
+go run ./tools/readme-bdd -discover
+
 # 機械可読な結果（生成AI・CI向け）
-go run ./tools/readme-bdd -readme README.md -json
+go run ./tools/readme-bdd -discover -json
 ```
 
 終了コードは、全例PASSなら0、一つでもFAIL・ERROR・解析失敗なら1、引数の誤りなら2です。`-json` は `tei.readme-bdd.reports/v0` をstdoutへ出し、失敗の内訳（制約ID・例・行・期待・実測・差分）を含みます。
@@ -74,9 +79,9 @@ gofmt -l tools/readme-bdd/*.go
 go vet ./tools/readme-bdd
 ```
 
-`main_test.go` は、正常な解析、節・表・JSON・ID・制約・cwd・argv・期待の各拒否、PASSとFAILの判定、非0終了の受理、READMEを書き換えないこと、JSON結果の形、リポジトリの実README（ルートと `tools/reference-hash-id`）の全例PASS、期待だけを書き換えたコピーのFAILを固定する。
+`main_test.go` は、正常な解析、節・表・JSON・ID・制約・cwd・argv・期待の各拒否、PASSとFAILの判定、非0終了の受理、READMEを書き換えないこと、JSON結果の形、`-discover` の探索範囲と0件時の失敗、リポジトリで見つかった全READMEの全例PASS、期待だけを書き換えたコピーのFAILを固定する。
 
-**新しいREADMEに節を足したら、`main_test.go` の `repositoryReadmes` へ登録する。** 節を持つREADMEが登録から漏れていると `TestEveryReadmeWithBDDSectionIsRegistered` が落ちる。CIで検査されない節を黙って増やさないための登録制である。
+**新しいREADMEに節を足すと、`-discover` と `TestDiscoveredRepositoryReadmesPass` が自動で拾う。** 登録一覧は無い。節を持つREADMEが一つも見つからない場合や、節の解析に失敗する場合は、検査対象0件の成功ではなく失敗になる。
 
 ## 限界
 
