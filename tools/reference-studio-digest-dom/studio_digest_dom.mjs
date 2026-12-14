@@ -53,7 +53,9 @@ const PLAN = {
   authorityLimits: ["form-is-not-execution-authority"],
 };
 const ok = (value) => ({ ok: true, value });
+const calls = [];
 const bridge = (method) => {
+  calls.push(method);
   if (method.endsWith(".ListWorkspaces")) return ok([{ id: "W1", label: "Alpha" }]);
   if (method === "main.StudioBridge.ViewOperationForm") return ok(PLAN);
   if (method === "main.StudioBridge.StoredDerivedDigest") return ok({ digest: "sha256:stub" });
@@ -83,7 +85,7 @@ const server = http.createServer(async (req, res) => {
 await new Promise((r) => server.listen(port, "127.0.0.1", r));
 
 const browser = await chromium.launch({ executablePath: executable, headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
-const observation = { pageErrors: [], resultText: "", digestValue: "", conflictShown: false };
+const observation = { pageErrors: [], resultText: "", digestValue: "", conflictShown: false, staleKeyRefused: false, staleKeyResultText: "", executeCallsAfterStaleKey: 0 };
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   page.on("pageerror", (e) => observation.pageErrors.push(e.message));
@@ -104,9 +106,24 @@ try {
   }, OPERATION);
   observation.resultText = await page.textContent(`[data-execute-result="${OPERATION}"]`);
   observation.conflictShown = observation.resultText.includes("conflict");
+
+  // Scenario 2 (B5 snapshot pin): change the business key AFTER the digest read.
+  // The renderer must refuse before calling the Host execute, telling the caller
+  // to refetch — the pinned digest names the old parent, not the new one.
+  const executeBefore = calls.filter((m) => m === "main.StudioBridge.ExecuteDerivedOperation").length;
+  await page.fill('input[data-attribute="school.course.course_id"]', "2");
+  await page.click(`button[data-execute-operation="${OPERATION}"]`);
+  await page.waitForFunction((op) => {
+    const el = document.querySelector(`[data-execute-result="${op}"]`);
+    return el && el.textContent && el.textContent.includes("再取得");
+  }, OPERATION);
+  observation.staleKeyResultText = await page.textContent(`[data-execute-result="${OPERATION}"]`);
+  const executeAfter = calls.filter((m) => m === "main.StudioBridge.ExecuteDerivedOperation").length;
+  observation.executeCallsAfterStaleKey = executeAfter - executeBefore;
+  observation.staleKeyRefused = observation.staleKeyResultText.includes("再取得") && observation.executeCallsAfterStaleKey === 0;
 } finally {
   await browser.close();
   server.close();
 }
 console.log(JSON.stringify(observation, null, 2));
-if (!observation.conflictShown || observation.pageErrors.length) process.exit(1);
+if (!observation.conflictShown || !observation.staleKeyRefused || observation.pageErrors.length) process.exit(1);

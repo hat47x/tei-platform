@@ -43,10 +43,13 @@ func TestStudioRendererShowsTheDeclaredConflictInARealBrowser(t *testing.T) {
 		t.Fatalf("the browser adapter failed: %v\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
 	}
 	var observation struct {
-		PageErrors    []string `json:"pageErrors"`
-		ResultText    string   `json:"resultText"`
-		DigestValue   string   `json:"digestValue"`
-		ConflictShown bool     `json:"conflictShown"`
+		PageErrors                []string `json:"pageErrors"`
+		ResultText                string   `json:"resultText"`
+		DigestValue               string   `json:"digestValue"`
+		ConflictShown             bool     `json:"conflictShown"`
+		StaleKeyRefused           bool     `json:"staleKeyRefused"`
+		StaleKeyResultText        string   `json:"staleKeyResultText"`
+		ExecuteCallsAfterStaleKey int      `json:"executeCallsAfterStaleKey"`
 	}
 	if err := json.Unmarshal([]byte(stdout.String()), &observation); err != nil {
 		t.Fatalf("the adapter did not answer with JSON: %v\n%s", err, stdout.String())
@@ -60,6 +63,14 @@ func TestStudioRendererShowsTheDeclaredConflictInARealBrowser(t *testing.T) {
 	if !observation.ConflictShown || !strings.Contains(observation.ResultText, "conflict") {
 		t.Fatalf("the renderer did not show the declared conflict: %+v", observation)
 	}
-	t.Logf("Studio renderer observed in a real browser: digest refreshed to %q, the result paragraph showed %q",
-		observation.DigestValue, observation.ResultText)
+	// B5 snapshot pin: a changed business key after the read is refused before
+	// the Host execute is called, telling the caller to refetch.
+	if !observation.StaleKeyRefused || !strings.Contains(observation.StaleKeyResultText, "再取得") {
+		t.Fatalf("the renderer did not refuse the stale key before the Host: %+v", observation)
+	}
+	if observation.ExecuteCallsAfterStaleKey != 0 {
+		t.Fatalf("the stale-key submit reached the Host execute %d time(s), want 0", observation.ExecuteCallsAfterStaleKey)
+	}
+	t.Logf("Studio renderer observed in a real browser: digest refreshed to %q, conflict shown %q; stale key refused before Host (%q)",
+		observation.DigestValue, observation.ResultText, observation.StaleKeyResultText)
 }
