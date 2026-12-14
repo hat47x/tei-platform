@@ -96,6 +96,12 @@ func resolveRowComparisonRule(rule Rule) (rowComparisonRule, error) {
 		if binding.LimitAttribute != "" || binding.LimitConstant != "" || binding.LimitName != "" || len(v.Inputs) != 0 {
 			return reject("a unary text row operator reads one column and no bound")
 		}
+	case "every-is-true", "every-is-false", "some-is-true", "some-is-false":
+		// A truth row operator asks one truth of each row: one column, no bound
+		// and no named input.
+		if binding.LimitAttribute != "" || binding.LimitConstant != "" || binding.LimitName != "" || len(v.Inputs) != 0 {
+			return reject("a truth row operator reads one column and no bound")
+		}
 	case "every-same-as", "some-different-from":
 		// A binary text row operator compares each row's text with another
 		// text: a column of the same rows or one text written in the rule.
@@ -129,7 +135,7 @@ func resolveRowComparisonRule(rule Rule) (rowComparisonRule, error) {
 	if core.CanonicalID(v.Attribute) != binding.ValueAttribute {
 		return reject("the resolved value column does not match the rule")
 	}
-	if isUnaryRowKind(binding.Kind) || isPresenceRowKind(binding.Kind) || isTextUnaryKind(binding.Kind) {
+	if isUnaryRowKind(binding.Kind) || isPresenceRowKind(binding.Kind) || isTextUnaryKind(binding.Kind) || isTruthRowKind(binding.Kind) {
 		// The unary, presence and unary text kinds were checked above: no
 		// bound, no named input.
 	} else if isDayRowKind(binding.Kind) {
@@ -192,6 +198,15 @@ func resolveRowComparisonRule(rule Rule) (rowComparisonRule, error) {
 			continue
 		}
 		switch {
+		case isTruthRowKind(binding.Kind):
+			// The truth readings state `false` for an absent truth only in the
+			// every-is-true implementation.
+			if mapping != "false" {
+				return reject("the truth comparisons read only the absent mapping `false`")
+			}
+			if binding.Kind != "every-is-true" {
+				return reject("only every-is-true reads the absent mapping `false`")
+			}
 		case isTextRowKind(binding.Kind):
 			// The text readings state `empty` for an absent text: the text of
 			// length zero. Only the every-same-as implementation reads it.
@@ -226,7 +241,7 @@ func resolveRowComparisonRule(rule Rule) (rowComparisonRule, error) {
 	default:
 		return reject("carries an unknown partial-read statement")
 	}
-	if !isUnaryRowKind(binding.Kind) && !isPresenceRowKind(binding.Kind) && !isDayRowKind(binding.Kind) && !isTextUnaryKind(binding.Kind) && len(v.Inputs) == 0 {
+	if !isUnaryRowKind(binding.Kind) && !isPresenceRowKind(binding.Kind) && !isDayRowKind(binding.Kind) && !isTextUnaryKind(binding.Kind) && !isTruthRowKind(binding.Kind) && len(v.Inputs) == 0 {
 		return reject("requires the named input assignments the operator reads")
 	}
 	if !commentText(rule.DisplayName) {
@@ -250,6 +265,9 @@ func rowComparisonFile(packageName string, rule Rule, names ruleNames, resolved 
 	}
 	if isTextRowKind(b.Kind) {
 		return textRowFile(packageName, rule, names, resolved)
+	}
+	if isTruthRowKind(b.Kind) {
+		return truthRowFile(packageName, rule, names, resolved)
 	}
 	if isDayRowKind(b.Kind) {
 		return dayRowFile(packageName, rule, names, resolved)
@@ -973,6 +991,137 @@ func %[3]s(values, others []TextReading, coverage, partialWrite string) (Result,
 	}
 	if answer != settling && reason != "" {
 		return Undecided, reason, about, nil
+	}
+	if answer == settling && partialWrite != "" {
+		if answer == "no" {
+			return NotSatisfied, "", "", nil
+		}
+		return Satisfied, "", "", nil
+	}
+	if coverage == "complete" {
+		if answer == "no" {
+			return NotSatisfied, "", "", nil
+		}
+		return Satisfied, "", "", nil
+	}
+	return Undecided, "relation-partially-read", %[6]q, nil
+}
+`
+
+// isTruthRowKind reports whether the operator asks, of every row, whether the
+// row's truth is true or false.
+func isTruthRowKind(kind string) bool {
+	switch kind {
+	case "every-is-true", "every-is-false", "some-is-true", "some-is-false":
+		return true
+	}
+	return false
+}
+
+// truthRowFile builds the decision and the check of one truth row operator. A
+// row that holds a truth is decided; a row that holds no truth or was not read
+// keeps its own reason, and the `false` mapping turns an absent truth into the
+// truth false only where the evaluator reads it.
+func truthRowFile(packageName string, rule Rule, names ruleNames, resolved rowComparisonRule) ([]byte, error) {
+	v := rule.Validation
+	b := resolved.binding
+	predicate := "!value.Truth"
+	meaning := "every row's truth is true"
+	every := "true"
+	switch b.Kind {
+	case "every-is-false":
+		predicate = "value.Truth"
+		meaning = "every row's truth is false"
+	case "some-is-true":
+		predicate = "value.Truth"
+		meaning = "some row's truth is true"
+		every = "false"
+	case "some-is-false":
+		predicate = "!value.Truth"
+		meaning = "some row's truth is false"
+		every = "false"
+	}
+	source := fmt.Sprintf(truthRowSource, packageName, names.Decision, names.Check,
+		v.ID, v.Relation, string(b.ValueAttribute), predicate, meaning, b.PartialWrite, every)
+	return withHeader(fmt.Sprintf("// Code generated by TEI from %s; DO NOT EDIT.", v.ID), []byte(source))
+}
+
+const truthRowSource = `package %s
+
+import "fmt"
+
+// %[2]s reports whether one row decides the operator: a truth that is not the
+// asked one. A row that was not read decides nothing, so a decisive row is found
+// even when another row is unknown.
+func %[2]s(values []TruthReading) (bool, error) {
+	for i := range values {
+		value := values[i]
+		if err := CheckTruthReading(value); err != nil {
+			return false, err
+		}
+		if value.State != "present" {
+			continue
+		}
+		if %[7]s {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// %[3]s decides rule %[4]s: %[8]s over the rows of %[5]s.
+// Value is %[6]s. The answer needs the coverage of the read and the operator's
+// statement about a partly read relation (%[9]q).
+func %[3]s(values []TruthReading, coverage, partialWrite string) (Result, string, string, error) {
+	switch coverage {
+	case "complete", "partial", "unestablished":
+	default:
+		return "", "", "", fmt.Errorf("truth comparison received the unknown coverage %%q", coverage)
+	}
+	if partialWrite != "" && partialWrite != "refutes on some rows" && partialWrite != "confirms on some rows" {
+		return "", "", "", fmt.Errorf("truth comparison received the unknown partial-read statement %%q", partialWrite)
+	}
+	decisive, err := %[2]s(values)
+	if err != nil {
+		return "", "", "", err
+	}
+	// A row that was not read or holds no value keeps its own reason; the first
+	// such row in read order is reported.
+	reason := ""
+	for i := range values {
+		if values[i].State == "present" {
+			continue
+		}
+		reason = "value-" + values[i].State
+		break
+	}
+	every := %[10]s
+	answer := "maybe"
+	if decisive {
+		if every {
+			answer = "no"
+		} else {
+			answer = "yes"
+		}
+	} else if reason == "" {
+		if every {
+			answer = "yes"
+		} else {
+			answer = "no"
+		}
+	}
+	if answer == "maybe" {
+		return Undecided, reason, %[6]q, nil
+	}
+	settling := ""
+	switch partialWrite {
+	case "refutes on some rows":
+		settling = "no"
+	case "confirms on some rows":
+		settling = "yes"
+	}
+	if answer != settling && reason != "" {
+		return Undecided, reason, %[6]q, nil
 	}
 	if answer == settling && partialWrite != "" {
 		if answer == "no" {
