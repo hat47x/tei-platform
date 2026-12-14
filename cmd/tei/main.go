@@ -507,8 +507,22 @@ func main() {
 	// declared", so it is a required argument of that command (#1127).
 	operationFlag := fs.String("operation", "", "operation-contract/operation-form/operation-dialogue/operation-api: derived operation ID")
 	// external-contract reads a file, never a URL: fetching an external API
-	// document is a separate decision from reading one.
-	externalDocumentPath := fs.String("document", "", "external-contract: path to the external API document (read, never fetched)")
+	// document is a separate decision from reading one. external-call reuses
+	// the same document flag to select the operation it sends.
+	externalDocumentPath := fs.String("document", "", "external-contract/-utilization/-call: path to the external API document (read, never fetched)")
+	externalBindingPath := fs.String("binding", "", "external-call: Binding JSON naming the base URL, credential env, timeout, idempotency header and lookup")
+	// -request is shared with rea-evidence: both name one JSON file to read.
+	// The dispatch reads *reaRequestPath directly so the shared-flag derivation
+	// sees the binding rather than an alias that is not a flag.
+	externalIdempotencyKey := fs.String("idempotency-key", "", "external-call: the key sent in the binding's idempotency header; required for -lookup and -rerun")
+	externalJournalPath := fs.String("journal", "", "external-call: append one attempt record here and read prior attempts from it")
+	externalLookup := fs.Bool("lookup", false, "external-call: inquire about the attempt with -idempotency-key instead of sending the operation")
+	externalRerun := fs.Bool("rerun", false, "external-call: send the same operation with the same key, after checking the journal's prior attempt")
+	externalDryRun := fs.Bool("dry-run", false, "external-call: build and report the request without contacting the host")
+	var externalPathParams stringList
+	var externalQueryParams stringList
+	fs.Var(&externalPathParams, "path-param", "external-call: a path parameter as name=value; repeatable")
+	fs.Var(&externalQueryParams, "query-param", "external-call: a declared query parameter as name=value; repeatable")
 	// The form's output format is its own flag: the CLI already uses -format for
 	// desired-schema's SQL rendering, and one flag for two commands would make
 	// `desired-schema -format html` silently accepted.
@@ -699,6 +713,36 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+		return
+	}
+
+	// external-call sends one operation from the same document external-contract
+	// reads. It needs no Workspace or World, so it is dispatched before the
+	// shared guard for the same reason external-contract is.
+	if command == "external-call" {
+		if fs.NArg() != 0 {
+			fmt.Fprintln(os.Stderr, "external-call accepts no positional arguments")
+			os.Exit(2)
+		}
+		code, err := runExternalCallCommand(os.Stdout, externalCallArgs{
+			documentPath:   *externalDocumentPath,
+			bindingPath:    *externalBindingPath,
+			operation:      *operationFlag,
+			requestPath:    *reaRequestPath,
+			idempotencyKey: *externalIdempotencyKey,
+			journalPath:    *externalJournalPath,
+			outPath:        *artifactOutDir,
+			inputs:         []string(runPlanInputPairs),
+			pathParams:     []string(externalPathParams),
+			queryParams:    []string(externalQueryParams),
+			lookup:         *externalLookup,
+			rerun:          *externalRerun,
+			dryRun:         *externalDryRun,
+		})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
 		return
 	}
 

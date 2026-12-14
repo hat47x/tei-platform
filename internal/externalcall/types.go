@@ -1,0 +1,365 @@
+// Package externalcall turns one imported external API document into one real
+// HTTP call, without pretending that a received response is a completed
+// external effect.
+//
+// The package sits after the two read-only projections that already exist:
+// `tei external-contract` says what a document declares, and
+// `tei external-utilization` says what a call would still need. This package
+// supplies the second half  Ea caller-chosen Binding for the things a document
+// does not carry (base URL, credential, timeout, idempotency key, lookup)  Eand
+// performs the call.
+//
+// Three boundaries shape every type here:
+//
+//   - The document is not accepted meaning. The call uses the document's own
+//     declared request/response schemas and reports any field it did not
+//     validate instead of narrowing the contract silently.
+//   - A 2xx response is not proof the external effect happened. `externalEffect`
+//     is always `unknown`; result inquiry and replay are separate operations.
+//   - A secret is never part of a result. Bindings name an environment variable,
+//     never a value, and the result carries header names and a presence flag
+//     only.
+package externalcall
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/textproto"
+	"strings"
+
+	"tei/internal/failure"
+)
+
+// SchemaVersion identifies the call result record.
+const SchemaVersion = "tei.external-call/v0"
+
+// BindingSchemaVersion identifies the caller-supplied Binding document.
+const BindingSchemaVersion = "tei.external-binding/v0"
+
+// Binding is what the caller supplies and the external document does not.
+//
+// It deliberately contains no secret value: Credential.Env names the
+// environment variable the value is read from at send time. A binding that
+// carried the secret itself would put it in a file a caller shares, which is the
+// failure this shape avoids.
+type Binding struct {
+	SchemaVersion string `json:"schemaVersion"`
+	// BaseURL is the origin the caller selected. A document's `servers` list
+	// is not a selected base URL, so it is never used here.
+	BaseURL string `json:"baseUrl"`
+	// Credential is the authentication the caller selected. `nil` is not a
+	// statement that the endpoint needs no authentication; it is the caller's
+	// choice to send none.
+	Credential *Credential `json:"credential,omitempty"`
+	// TimeoutMS is the whole-request timeout in milliseconds.
+	TimeoutMS int `json:"timeoutMs,omitempty"`
+	// Idempotency names the header an idempotency key travels in.
+	Idempotency *Idempotency `json:"idempotency,omitempty"`
+	// Lookup describes the result-inquiry request. A document may declare a
+	// lookup operation; this binding names the one the caller chose.
+	Lookup *LookupBinding `json:"lookup,omitempty"`
+	// ReplaySignalHeader names the response header a receiver uses to say a
+	// request was replayed. Its value is copied, never interpreted.
+	ReplaySignalHeader string `json:"replaySignalHeader,omitempty"`
+	// MediaType is the request media type. It defaults to application/json.
+	MediaType string `json:"mediaType,omitempty"`
+	// DefaultHeaders are sent on every request. They may not carry a secret:
+	// a binding that names Authorization here is refused so the secret path
+	// stays single.
+	DefaultHeaders map[string]string `json:"defaultHeaders,omitempty"`
+}
+
+// Credential names how a caller authenticates and where the secret is read from.
+type Credential struct {
+	// Scheme is one of bearer, basic, api-key-header, api-key-query, none.
+	Scheme string `json:"scheme"`
+	// Env names the environment variable holding the secret. Never the value.
+	Env string `json:"env,omitempty"`
+	// Header is the header name for api-key-header (default X-Api-Key).
+	Header string `json:"header,omitempty"`
+	// Query is the query parameter name for api-key-query.
+	Query string `json:"query,omitempty"`
+	// Username is the basic-auth user name (default "tei").
+	Username string `json:"username,omitempty"`
+}
+
+// Idempotency names the header an idempotency key travels in.
+type Idempotency struct {
+	Header string `json:"header"`
+}
+
+// Lookup describes the result-inquiry request.
+type LookupBinding struct {
+	// Method is GET in v0.
+	Method string `json:"method"`
+	// Path may contain the placeholder {idempotencyKey}. A path without it is
+	// still accepted; the key then travels in the idempotency header.
+	Path string `json:"path"`
+}
+
+// ReadBinding parses and validates one Binding document.
+func ReadBinding(document []byte) (Binding, error) {
+	var binding Binding
+	if err := json.Unmarshal(document, &binding); err != nil {
+		return Binding{}, fmt.Errorf("the binding is not a JSON object: %w", err)
+	}
+	if binding.SchemaVersion == "" {
+		binding.SchemaVersion = BindingSchemaVersion
+	}
+	if err := binding.Validate(); err != nil {
+		return Binding{}, err
+	}
+	if binding.MediaType == "" {
+		binding.MediaType = "application/json"
+	}
+	if binding.TimeoutMS <= 0 {
+		binding.TimeoutMS = 10000
+	}
+	return binding, nil
+}
+
+// Validate refuses a Binding whose fields would make its behaviour ambiguous.
+func (b Binding) Validate() error {
+	if b.SchemaVersion != "tei.external-binding/v0" {
+		return fmt.Errorf("binding schemaVersion %q is not %q", b.SchemaVersion, BindingSchemaVersion)
+	}
+	if b.BaseURL == "" {
+		return errors.New("binding baseUrl is required")
+	}
+	if b.Credential != nil {
+		credential := b.Credential
+		switch credential.Scheme {
+		case "none":
+			if credential.Env != "" {
+				return errors.New("binding credential scheme none must not name an env")
+			}
+		case "bearer", "basic":
+			if credential.Env == "" {
+				return fmt.Errorf("binding credential scheme %s requires env", credential.Scheme)
+			}
+		case "api-key-header":
+			if credential.Env == "" {
+				return errors.New("binding credential scheme api-key-header requires env")
+			}
+			if credential.Header == "" {
+				return errors.New("binding credential scheme api-key-header requires header")
+			}
+		case "api-key-query":
+			if credential.Env == "" {
+				return errors.New("binding credential scheme api-key-query requires env")
+			}
+			if credential.Query == "" {
+				return errors.New("binding credential scheme api-key-query requires query")
+			}
+		default:
+			return fmt.Errorf("binding credential scheme %q is not one of bearer, basic, api-key-header, api-key-query, none", credential.Scheme)
+		}
+	}
+	if b.Idempotency != nil && b.Idempotency.Header == "" {
+		return errors.New("binding idempotency requires header")
+	}
+	if b.Lookup != nil {
+		if b.Lookup.Method == "" {
+			return errors.New("binding lookup requires method")
+		}
+		if b.Lookup.Method != "GET" {
+			return fmt.Errorf("binding lookup method %q is not supported in v0 (GET only)", b.Lookup.Method)
+		}
+		if b.Lookup.Path == "" {
+			return errors.New("binding lookup requires path")
+		}
+	}
+	for name := range b.DefaultHeaders {
+		if isSecretHeader(name) {
+			return fmt.Errorf("binding defaultHeaders may not set %s; a secret travels only through credential", name)
+		}
+	}
+	return nil
+}
+
+func isSecretHeader(name string) bool {
+	switch strings.ToLower(textproto.CanonicalMIMEHeaderKey(name)) {
+	case "authorization", "proxy-authorization", "cookie", "x-api-key", "api-key":
+		return true
+	}
+	return false
+}
+
+func canonicalHeader(name string) string {
+	return textproto.CanonicalMIMEHeaderKey(strings.TrimSpace(name))
+}
+
+// OperationRef is the document's own identity for one operation.
+type OperationRef struct {
+	OperationID string `json:"operationId,omitempty"`
+	Method      string `json:"method"`
+	Path        string `json:"path"`
+}
+
+// Finding is one named gap in a conformance check. It is never dropped: a field
+// the checker did not validate is listed as not-checked rather than counted as
+// conforming.
+type Finding struct {
+	Field  string `json:"field,omitempty"`
+	Reason string `json:"reason"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// ConformanceStatus is the checker's own verdict.
+type ConformanceStatus string
+
+const (
+	Conforms      ConformanceStatus = "conforms"
+	Nonconforming ConformanceStatus = "nonconforming"
+	NotChecked    ConformanceStatus = "not-checked"
+)
+
+// Conformance is one limited check against the imported document's declared
+// fields.
+type Conformance struct {
+	Status   ConformanceStatus `json:"status"`
+	Findings []Finding         `json:"findings,omitempty"`
+}
+
+// RequestPlan is the built request before anything is sent. It never carries a
+// secret value; the secret is applied at send time.
+type RequestPlan struct {
+	Operation OperationRef `json:"operation"`
+	Method    string       `json:"method"`
+	// URL is the request URL without any credential query value.
+	URL string `json:"url"`
+	// Body is the canonical JSON request body, when there is one.
+	Body       []byte `json:"-"`
+	BodyDigest string `json:"bodyDigest,omitempty"`
+	// HeaderNames lists the headers the call will send, without their values.
+	HeaderNames []string `json:"headerNames"`
+	// Query lists the query parameter names, so an api-key-query value is
+	// named but not shown.
+	Query []string `json:"query,omitempty"`
+	// Credential is a redacted description; the value is read at send time.
+	Credential CredentialDescription `json:"credential"`
+	// Idempotency carries the caller's key and the header it travels in.
+	Idempotency IdempotencyDescription `json:"idempotency,omitempty"`
+	// Conformance is the request's limited check against the declared schema.
+	Conformance Conformance `json:"conformance"`
+	// Unresolved names what the plan could not resolve, with a reason.
+	Unresolved []Finding `json:"unresolved,omitempty"`
+}
+
+// CredentialDescription is what a result may say about a credential.
+type CredentialDescription struct {
+	Scheme string `json:"scheme"`
+	Env    string `json:"env,omitempty"`
+	// Present says the environment variable was non-empty at plan time.
+	Present bool `json:"present"`
+}
+
+// IdempotencyDescription is the caller's key and header. A key is not a secret.
+type IdempotencyDescription struct {
+	Key    string `json:"key"`
+	Header string `json:"header"`
+}
+
+// Attempt is one send attempt's identity.
+type Attempt struct {
+	Number int `json:"number"`
+	// Replay is first, same-key-previously-attempted, or unknown.
+	Replay    string `json:"replay"`
+	StartedAt string `json:"startedAt"`
+}
+
+// ResponseObservation is the received response, read without claiming its
+// business meaning.
+type ResponseObservation struct {
+	Status      int         `json:"status"`
+	MediaType   string      `json:"mediaType,omitempty"`
+	BodyDigest  string      `json:"bodyDigest,omitempty"`
+	Schema      string      `json:"schema,omitempty"`
+	Conformance Conformance `json:"conformance"`
+}
+
+// Retry reuses the product's three retry values so a caller does not need a
+// fourth vocabulary for the same question.
+type Retry struct {
+	Policy failure.RetryPolicy `json:"policy"`
+	Reason string              `json:"reason"`
+}
+
+// Receipt is the journal record this call appended.
+type Receipt struct {
+	SchemaVersion string `json:"schemaVersion"`
+	RecordedAt    string `json:"recordedAt"`
+	Journal       string `json:"journal,omitempty"`
+}
+
+// Result is one call's answer.
+type Result struct {
+	SchemaVersion string               `json:"schemaVersion"`
+	Effect        string               `json:"effect"`
+	Mode          string               `json:"mode"`
+	Operation     OperationRef         `json:"operation"`
+	Request       RequestPlan          `json:"request"`
+	Attempt       Attempt              `json:"attempt"`
+	Response      *ResponseObservation `json:"response,omitempty"`
+	// Outcome is the transport/protocol outcome, not a business completion.
+	Outcome string `json:"outcome"`
+	// ExternalEffect is always unknown: a response cannot prove the effect.
+	ExternalEffect string `json:"externalEffect"`
+	// TransportError names the transport failure when no response was read.
+	// It never carries a credential because the credential is applied as a
+	// header or query value, not as part of the URL the error reports.
+	TransportError  string        `json:"transportError,omitempty"`
+	Retry           Retry         `json:"retry"`
+	ReplaySignal    string        `json:"replaySignal,omitempty"`
+	Lookup          *LookupResult `json:"lookup,omitempty"`
+	Receipt         *Receipt      `json:"receipt,omitempty"`
+	AuthorityLimits []string      `json:"authorityLimits"`
+}
+
+// LookupResult is the result-inquiry answer.
+type LookupResult struct {
+	Method      string      `json:"method"`
+	URL         string      `json:"url"`
+	Status      int         `json:"status"`
+	MediaType   string      `json:"mediaType,omitempty"`
+	BodyDigest  string      `json:"bodyDigest,omitempty"`
+	Schema      string      `json:"schema,omitempty"`
+	Conformance Conformance `json:"conformance"`
+	Outcome     string      `json:"outcome"`
+}
+
+// AuthorityLimits is the fixed set of non-claims this package makes.
+func AuthorityLimits() []string {
+	return []string{
+		"a-2xx-response-is-not-proof-the-external-effect-happened",
+		"an-imported-document-is-not-accepted-meaning",
+		"a-binding-is-the-callers-choice-not-a-provider-selection",
+		"conformance-is-limited-to-declared-top-level-fields",
+		"the-secret-value-is-read-from-the-environment-at-send-time-and-never-returned",
+		"a-lookup-response-is-not-a-business-completion-verdict",
+	}
+}
+
+// Outcome values.
+const (
+	OutcomeResponseReceived      = "response-received"
+	OutcomeAcceptedPending       = "accepted-pending"
+	OutcomeAuthRejected          = "auth-rejected"
+	OutcomeRequestRejected       = "request-rejected"
+	OutcomeEndpointRejected      = "endpoint-rejected"
+	OutcomeServerError           = "server-error"
+	OutcomeTransportError        = "transport-error"
+	OutcomeResponseNonconforming = "response-nonconforming"
+	OutcomeUnexpectedStatus      = "unexpected-status"
+	OutcomeLookupObserved        = "lookup-observed"
+	OutcomeLookupNotFound        = "lookup-not-found"
+	OutcomeLookupError           = "lookup-error"
+)
+
+// Replay values.
+const (
+	ReplayFirst         = "first"
+	ReplaySameKeyBefore = "same-key-previously-attempted"
+	ReplayUnknown       = "unknown"
+)
