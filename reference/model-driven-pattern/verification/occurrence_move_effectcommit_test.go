@@ -210,6 +210,28 @@ func TestOccurrenceMoveWithBothSetGuardsAndReceipt(t *testing.T) {
 		t.Fatalf("incomplete permit: got %v, want authority_binding_complete check violation", err)
 	}
 	reader := independentReader(t, dsn)
+	// The foreign key is deferred: an orphan detail can be inserted in
+	// the transaction, but must not survive its commit.
+	orphanTx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer orphanTx.Rollback(ctx)
+	if _, err := orphanTx.Exec(ctx, `INSERT INTO tei_mdp_occurrence_move_6091.occurrence_operations
+		(operation_id, kind, edge_id, old_parent, new_parent, before_version, after_version)
+		VALUES ('orphan-detail', 'move', 'E-2', 'P-A', 'P-B', 1, 2)`); err != nil {
+		t.Fatalf("deferred foreign key rejected INSERT before commit: %v", err)
+	}
+	var orphanErr *pgconn.PgError
+	if err := orphanTx.Commit(ctx); !errors.As(err, &orphanErr) ||
+		orphanErr.Code != "23503" || orphanErr.ConstraintName != "occurrence_operations_operation_id_fkey" {
+		t.Fatalf("orphan detail commit: got %v, want receipt foreign key violation", err)
+	}
+	var orphanCount int
+	if err := reader.QueryRow(`SELECT count(*) FROM tei_mdp_occurrence_move_6091.occurrence_operations
+		WHERE operation_id='orphan-detail'`).Scan(&orphanCount); err != nil || orphanCount != 0 {
+		t.Fatalf("orphan detail after rejected commit: count=%d err=%v", orphanCount, err)
+	}
 	provider, err := effectpostgres.NewWithTrustedOwnerRoutine(pool, occurrenceMoveSchema)
 	if err != nil {
 		t.Fatal(err)
@@ -261,9 +283,9 @@ func TestOccurrenceMoveWithBothSetGuardsAndReceipt(t *testing.T) {
 		if count != wantReceipts {
 			t.Fatalf("receipt count=%d, want %d", count, wantReceipts)
 		}
-		// Every receipt has exactly one operation detail and no detail exists
-		// without a receipt, so a denied, conflicting or rolled back request
-		// leaves no detail behind.
+		// Observe one detail per receipt on this fixture's execution path.
+		// The foreign key enforces detail -> receipt, not the reverse.
+		// Denied, conflicting or rolled back requests leave neither behind.
 		var details, paired int
 		if err := reader.QueryRow(`SELECT (SELECT count(*) FROM tei_mdp_occurrence_move_6091.occurrence_operations),
 			(SELECT count(*) FROM tei_mdp_occurrence_move_6091.receipts r
