@@ -512,6 +512,31 @@ status: clean
 - ローカルでも同じ HEAD で `go build ./cmd/tei`・当該試験・`repository-plan-check`・`repository-architecture-check` が ok であることを確認済み。
 - **`cmd/tei` 全体の実画面描画試験は、この環境で元から赤い**（pristine main で同じ失敗を実測済み）。
 
+## 10.2 見つけた契約の曖昧さ: `requiredFlags` が「exactly one of」を表現できない
+
+`-plugin` を3コマンドに足した後、`tei commands`（`tei.cli.discovery/v0`）の記録を実測した。**新しい旗は広告されている**（`required`・`optional` の散文に `-plugin` が現れる）。しかし**型付きの `requiredFlags` に問題がある**。
+
+| コマンド | `required`（散文） | `requiredFlags`（型付き） |
+| --- | --- | --- |
+| `plugin-dependency-closure` | `exactly one of -package or -plugin` | `[package, plugin, workspace, world]` |
+| `plugin-dependency-coupling` | 同上 | 同上 |
+| `plugin-candidate-set` | 同上 | 同上 |
+
+`requiredFlags` は「**exactly one of A or B**」を**両方 required として平坦化**する。読み手は「`-package` と `-plugin` の両方が同時に必須」と読めてしまい、実際には同時指定は `INVALID_ARGUMENT` で拒否される。
+
+**これは私の変更が作った問題ではなく、既存の契約の曖昧さである。** 実測すると「exactly one of」を使う既存コマンドが同じ形になっている:
+
+```text
+validate:      required=[exactly one of -workspace or -world]  requiredFlags=[workspace,world]
+plugin-lock:   同上                                             requiredFlags=[workspace,world]
+plugin-resolve:[exactly one of -workspace or -world | -environment] requiredFlags=[workspace,world,environment]
+plugin-runtime-plan: 同上                                       requiredFlags=[workspace,world,environment,plugin-lock]
+```
+
+**つまり `workspace` と `world` が同時に必須であるかのように広告されている（実際は排他）。** 私の変更は `package`/`plugin` にも同じ曖昧さを広げた。
+
+**修正は私の側で行っていない。** `requiredFlags` の形は discovery 契約（`tei.cli.discovery/v0`）の一部であり、多数のコマンドの広告が同時に変わる。**所有は #6961／P0-2 の台帳側**であり、単独で書き換えるべきではないと判断した。**この記録はその判断材料として残す。**
+
 ## 11. 次の担当へ渡す判断
 
 1. **#951**: `language-plugin`・`operator`・`test-diagnostic` を `CapabilityKind` として採用するか、`ExternalRequirement` や別軸のままにするか。採用しないなら、P0-3 の「共通基盤を完成」の定義をこの三つを除いた範囲へ書き換える。
