@@ -36,6 +36,7 @@
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
+| 実演の検知演習（validate負例） | PASS | 型を`std.unknown`に壊した射影を製品validateがexit非0で拒否し、`UNKNOWN_SEMANTIC_ATTRIBUTE_TYPE`を名指す | `TestProjectedWorkspaceValidationRefusesABrokenProjection` |
 | 記録ガードの検知演習 | PASS | 索引不一致（節のみ／行のみ）とPASS数不一致（396 vs 395）を合成入力で拒否できることを固定 | `TestDecisionIndexProblemsFires`・`TestPassCountMismatchFires` |
 | 語彙ドリフト検知の演習 | PASS | 架空の未分類builtinとstale分類で検知が発火することを合成idで固定 | `TestVocabularyDriftDetectionFires` |
 | 残作業の三分割 | PASS | 本worktreeで可能A／Owner判断B（D1〜D7・スカラScope）／環境前提C（NOT RUN）を一覧化 | `TestRemainingWorkSplitsTheThreeBuckets` |
@@ -74,6 +75,7 @@
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
+| 実演の検知演習（validate負例） | PASS | 型を`std.unknown`に壊した射影を製品validateがexit非0で拒否し、`UNKNOWN_SEMANTIC_ATTRIBUTE_TYPE`を名指す | `TestProjectedWorkspaceValidationRefusesABrokenProjection` |
 | 記録ガードの検知演習 | PASS | 索引不一致（節のみ／行のみ）とPASS数不一致（396 vs 395）を合成入力で拒否できることを固定 | `TestDecisionIndexProblemsFires`・`TestPassCountMismatchFires` |
 | 語彙ドリフト検知の演習 | PASS | 架空の未分類builtinとstale分類で検知が発火することを合成idで固定 | `TestVocabularyDriftDetectionFires` |
 | 残作業の三分割 | PASS | 本worktreeで可能A／Owner判断B（D1〜D7・スカラScope）／環境前提C（NOT RUN）を一覧化 | `TestRemainingWorkSplitsTheThreeBuckets` |

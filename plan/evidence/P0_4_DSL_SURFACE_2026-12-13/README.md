@@ -729,6 +729,16 @@ drift guardの分類ロジックを`vocabularyProblems`へ切り出し、**実re
 - `passCountsAgree`を切り出し、`TestPassCountMismatchFires`が同数を受理し、**古い数（396 vs 395）を拒否**することを固定。
   実記録側は`TestPassCountIsConsistentAcrossRecords`が同じ比較関数で4文書を突き合わせる。
 この演習が無いと、ガードは「あるはず」という主張に留まる。
+
+### 2.29 A4（実演維持）の検知演習（2026-12-15 実測）
+
+射影Workspaceのvalidateが通ることは、**壊れた射影を拒否できる**ことを示して初めて証拠になる。
+`TestProjectedWorkspaceValidationRefusesABrokenProjection`（cmd/tei）が、同じfixtureの属性型を
+`demo.code`から`std.unknown`へ置き換えた射影を作り、製品`validateWorkspace`が
+**exit非0**かつ`UNKNOWN_SEMANTIC_ATTRIBUTE_TYPE`を名指すことを固定する。
+
+- 正例（`TestProjectedOneConceptWorkspaceValidates`）と負例（本テスト）が対で、受理経路が生きていることを示す。
+- 同様の演習は語彙ドリフト（§2.27）と記録ガード（§2.28）にもある。
 ## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
 
 - **NOT RUN**: Workspace ManifestのSource選択・Language Plugin選択・Source Indexへの登録・

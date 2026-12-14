@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"tei/internal/syntax"
@@ -121,5 +122,54 @@ func TestDslPrintedProjectionFormsAValidWorkspace(t *testing.T) {
 	}
 	if code != 0 {
 		t.Fatalf("tei validate refused the CLI-printed projection (exit %d):\n%s", code, report.String())
+	}
+}
+
+// The positive validate tests above are only evidence if a broken projection is
+// actually refused. This negative case takes the same fixture, replaces one
+// attribute type with a type the product does not know, and requires the
+// validate path to report it.
+func TestProjectedWorkspaceValidationRefusesABrokenProjection(t *testing.T) {
+	root := filepath.Join("..", "..", "reference", "tei-dsl-surface", "fixtures", "workspace-one-concept")
+	native, err := os.ReadFile(filepath.Join(root, "semantic", "demo", "definitions.tei"))
+	if err != nil {
+		t.Fatalf("read definitions: %v", err)
+	}
+	broken := strings.Replace(string(native), "type demo.code", "type std.unknown", 1)
+	if broken == string(native) {
+		t.Fatalf("the fixture no longer carries the type this exercise replaces")
+	}
+	dir := t.TempDir()
+	manifest, err := os.ReadFile(filepath.Join(root, "tei.workspace.yaml"))
+	if err != nil {
+		t.Fatalf("read manifest: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tei.workspace.yaml"), manifest, 0o644); err != nil {
+		t.Fatalf("manifest: %v", err)
+	}
+	dataDir := filepath.Join(dir, "semantic", "demo")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "definitions.tei"), []byte(broken), 0o644); err != nil {
+		t.Fatalf("write broken definitions: %v", err)
+	}
+	rules, err := os.ReadFile(filepath.Join(root, "semantic", "demo", "rules.tei.md"))
+	if err != nil {
+		t.Fatalf("read rules: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "rules.tei.md"), rules, 0o644); err != nil {
+		t.Fatalf("write rules: %v", err)
+	}
+	var report bytes.Buffer
+	code, err := validateWorkspace(&report, dir)
+	if err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	if code == 0 {
+		t.Fatalf("tei validate accepted a projection with an unknown type:\n%s", report.String())
+	}
+	if !strings.Contains(report.String(), "UNKNOWN_SEMANTIC_ATTRIBUTE_TYPE") {
+		t.Fatalf("the refusal does not name the unknown type:\n%s", report.String())
 	}
 }
