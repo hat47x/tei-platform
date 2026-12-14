@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"tei/internal/semantic"
+	"tei/internal/syntax"
 )
 
 // diagnosticPattern finds the diagnostic codes this package can emit.
@@ -398,22 +399,121 @@ rule demo.d.r
 		}
 		return ds
 	},
+	"E_RULE_KIND": func(t *testing.T) *Diagnostics {
+		w, err := lowerSource(t, "namespace demo\ndata D\n  attribute a std.decimal\nrule demo.d.r\n  demo.d.a is positive\n")
+		if err != nil {
+			t.Fatalf("lower: %v", err)
+		}
+		w.Rules[0].Rule.Kind = "bogus"
+		_, err = w.Decide("demo.d.r", Rows{"demo.d": RowSet{Rows: []Row{{"demo.d.a": {Kind: ValueNumber, Number: 5}}}, Coverage: CoverageComplete}})
+		ds, ok := err.(*Diagnostics)
+		if !ok {
+			t.Fatalf("err = %v", err)
+		}
+		return ds
+	},
+	"E_WORKSPACE_NAMESPACE": func(t *testing.T) *Diagnostics {
+		_, err := LoadWorkspace(filepath.Join("fixtures", "workspace-one-concept"), "not-the-namespace")
+		ds, ok := err.(*Diagnostics)
+		if !ok {
+			t.Fatalf("err = %v", err)
+		}
+		return ds
+	},
+	"E_EXAMPLE_ITEM": func(t *testing.T) *Diagnostics {
+		w := lowerFiles(t, filepath.Join("fixtures", "one-concept.dsl"))
+		_, _, err := w.CheckExamples([]ExampleTable{{Data: "demo.pair", Headers: []string{"bogus"}, Rows: [][]string{{"1"}}}})
+		ds, ok := err.(*Diagnostics)
+		if !ok {
+			t.Fatalf("err = %v", err)
+		}
+		return ds
+	},
+	"E_EXAMPLE_CELL": func(t *testing.T) *Diagnostics {
+		w := lowerFiles(t, filepath.Join("fixtures", "one-concept.dsl"))
+		_, _, err := w.CheckExamples([]ExampleTable{{Data: "demo.pair", Headers: []string{"qty"}, Rows: [][]string{{"three"}}}})
+		ds, ok := err.(*Diagnostics)
+		if !ok {
+			t.Fatalf("err = %v", err)
+		}
+		return ds
+	},
+	"E_EXAMPLE_ROW": func(t *testing.T) *Diagnostics {
+		w := lowerFiles(t, filepath.Join("fixtures", "one-concept.dsl"))
+		_, _, err := w.CheckExamples([]ExampleTable{{
+			Data:         "demo.pair",
+			Headers:      []string{"qty"},
+			Rows:         [][]string{{"5"}},
+			Expectations: []ExampleExpectation{{Rule: "demo.pair.qty_positive", Row: 5, Expect: "satisfied"}},
+		}})
+		ds, ok := err.(*Diagnostics)
+		if !ok {
+			t.Fatalf("err = %v", err)
+		}
+		return ds
+	},
+	"E_EXAMPLE_RULE": func(t *testing.T) *Diagnostics {
+		w := lowerFiles(t, filepath.Join("fixtures", "one-concept.dsl"))
+		_, _, err := w.CheckExamples([]ExampleTable{{
+			Data:         "demo.pair",
+			Headers:      []string{"qty"},
+			Rows:         [][]string{{"5"}},
+			Expectations: []ExampleExpectation{{Rule: "demo.unknown_rule", Row: 0, Expect: "satisfied"}},
+		}})
+		ds, ok := err.(*Diagnostics)
+		if !ok {
+			t.Fatalf("err = %v", err)
+		}
+		return ds
+	},
+	"E_EXAMPLE_DECIDE": func(t *testing.T) *Diagnostics {
+		const src = `namespace demo
+data D
+  attribute a std.decimal
+operator demo.o
+  takes value: number
+implement demo.o use tei.example.not-provided
+rule demo.d.r
+  demo.d.a is demo.o
+`
+		w, err := lowerSource(t, src)
+		if err != nil {
+			t.Fatalf("lower: %v", err)
+		}
+		_, _, err = w.CheckExamples([]ExampleTable{{
+			Data:         "demo.d",
+			Headers:      []string{"a"},
+			Rows:         [][]string{{"5"}},
+			Expectations: []ExampleExpectation{{Rule: "demo.d.r", Row: 0, Expect: "satisfied"}},
+		}})
+		ds, ok := err.(*Diagnostics)
+		if !ok {
+			t.Fatalf("err = %v", err)
+		}
+		return ds
+	},
+	"E_DATA_TABLE_ATTRIBUTE": func(t *testing.T) *Diagnostics {
+		value := "v"
+		_, dg := dataTableAttributeForm(semantic.Attribute{ID: "demo.d.a", Value: &value})
+		if dg == nil {
+			t.Fatalf("attribute form accepted a value it cannot carry")
+		}
+		return &Diagnostics{Items: []Diagnostic{*dg}}
+	},
+	"E_DATA_TABLE_DATA": func(t *testing.T) *Diagnostics {
+		_, dgs := dataTableForms(syntax.DataTableAuthoring{Value: semantic.Data{ID: "demo.d", Symbol: "d", Description: "x"}})
+		if len(dgs) == 0 {
+			t.Fatalf("data form accepted description it cannot carry")
+		}
+		return &Diagnostics{Items: dgs}
+	},
 }
 
 // diagnosticNotYetExercised lists codes that no case above produces yet. An
 // entry that gains a case must be removed from here.
 var diagnosticNotYetExercised = map[string]string{
-	"E_DATA_TABLE_ATTRIBUTE": "data table attribute row",
-	"E_SYMBOL":               "symbol shape (emitter path not reachable from a bad attribute symbol)",
-	"E_DATA_TABLE_DATA":      "data table data declaration",
-	"E_EXAMPLE_CELL":         "example table cell shape",
-	"E_EXAMPLE_DECIDE":       "example expectation cannot be decided",
-	"E_EXAMPLE_ITEM":         "example item without rows",
-	"E_EXAMPLE_ROW":          "example table row shape",
-	"E_EXAMPLE_RULE":         "example names an unknown rule",
-	"E_EXAMPLE_TABLE":        "example markdown table shape",
-	"E_RULE_KIND":            "rule kind this reference cannot evaluate",
-	"E_WORKSPACE_NAMESPACE":  "workspace namespace mismatch",
+	"E_SYMBOL":        "symbol shape (emitter path not reachable from a bad attribute symbol)",
+	"E_EXAMPLE_TABLE": "example markdown table shape",
 }
 
 func lowerError(t *testing.T, src string) *Diagnostics {
