@@ -534,7 +534,7 @@ func TestDuplicateContainerAndItemBindingsAreReported(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(report.Applications) != 4 {
-		t.Fatalf("applications=%d, want the first four bindings only", len(report.Applications))
+		t.Fatalf("applications=%d, want one report per pair", len(report.Applications))
 	}
 	if !hasDiagnosticCode(report.Diagnostics, standardcomponent.DiagBindingDuplicate) {
 		t.Fatalf("missing duplicate binding: %+v", report.Diagnostics)
@@ -991,4 +991,92 @@ func hasDiagnostic(diagnostics []standardcomponent.Diagnostic, code, subjectPart
 		}
 	}
 	return false
+}
+
+func TestDuplicateBindingsDoNotSelectAnArbitraryVersion(t *testing.T) {
+	catalogue := components()
+	newer := catalogue[0]
+	newer.Version = "2.0.0"
+	catalogue = append(catalogue, newer)
+	first := resolvedBindings()[0]
+	second := resolvedBindings()[0]
+	second.Version = "2.0.0"
+	for _, bindings := range [][]standardcomponent.Binding{{first, second}, {second, first}} {
+		report, err := standardcomponent.Resolve(bindingWorld(), catalogue, bindings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(report.Applications) != 1 || !hasDiagnosticCode(report.Diagnostics, standardcomponent.DiagBindingDuplicate) {
+			t.Fatalf("expected one refused pair: %+v", report)
+		}
+		app := report.Applications[0]
+		if app.Status != standardcomponent.StatusUnresolved || app.ComponentVersion != "" ||
+			app.PluginAssociation != nil || len(app.ItemGroups) != 0 || len(app.Functions) != 0 {
+			t.Fatalf("duplicate pair selected a declaration: %+v", app)
+		}
+	}
+}
+
+func TestInvalidBindingStructureCannotInjectFunctions(t *testing.T) {
+	for _, tc := range []struct {
+		name, code string
+		edit       func(*standardcomponent.Binding)
+	}{
+		{"duplicate item", standardcomponent.DiagBindingDuplicate, func(b *standardcomponent.Binding) {
+			item := b.Items[0]
+			item.Attribute = "auth.session.session_id"
+			b.Items = append(b.Items, item)
+		}},
+		{"duplicate context", standardcomponent.DiagContextUnknown, func(b *standardcomponent.Binding) {
+			b.Context = append(b.Context, standardcomponent.ContextBinding{Name: "clock", Value: "clock.other"})
+		}},
+		{"empty explicit application", standardcomponent.DiagContextRequiredUnbound, func(b *standardcomponent.Binding) {
+			b.Context = append(b.Context, standardcomponent.ContextBinding{Name: "application"})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			binding := resolvedBindings()[0]
+			tc.edit(&binding)
+			report, err := standardcomponent.Resolve(bindingWorld(), components(), []standardcomponent.Binding{binding})
+			if err != nil {
+				t.Fatal(err)
+			}
+			app := bindingOf(t, report, "tei.std.login")
+			if app.Status != standardcomponent.StatusUnresolved || len(app.Functions) != 0 || len(app.ItemGroups) != 0 ||
+				!hasDiagnosticCode(report.Diagnostics, tc.code) {
+				t.Fatalf("invalid binding was used: %+v", report)
+			}
+		})
+	}
+}
+
+func TestRequiredRoleCannotBeInferredFromAnUnlabelledAttribute(t *testing.T) {
+	world := bindingWorld()
+	for i := range world.Semantics {
+		for j := range world.Semantics[i].Data {
+			for k := range world.Semantics[i].Data[j].Attributes {
+				attr := &world.Semantics[i].Data[j].Attributes[k]
+				if attr.ID == "auth.credential.secret" {
+					attr.Role = ""
+				}
+			}
+		}
+	}
+	report, err := standardcomponent.Resolve(world, components(), resolvedBindings()[:1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := bindingOf(t, report, "tei.std.login")
+	if app.Status != standardcomponent.StatusUnresolved || !hasDiagnosticCode(report.Diagnostics, standardcomponent.DiagItemRoleMismatch) {
+		t.Fatalf("undeclared role was treated as matched: %+v", report)
+	}
+	for _, fn := range app.Functions {
+		if fn.ID == "auth.login" {
+			if fn.Injection != "not-injected" || fn.Status != standardcomponent.StatusUnresolved {
+				t.Fatalf("login injected without a declared role: %+v", fn)
+			}
+			return
+		}
+	}
+	t.Fatal("missing login function report")
 }

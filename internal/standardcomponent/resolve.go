@@ -93,6 +93,7 @@ type bindingPlan struct {
 	component      Component
 	componentFound bool
 	componentValid bool
+	bindingValid   bool
 }
 
 func componentVersionKey(id core.CanonicalID, version string) string {
@@ -149,14 +150,34 @@ func Resolve(world ir.World, components []Component, bindings []Binding) (Report
 		return bindingOrder[i].Component < bindingOrder[j].Component
 	})
 
+	// Count the pairs before resolving any declaration. A repeated pair must
+	// not select a component or inject functions according to input order.
+	pairCounts := map[[2]core.CanonicalID]int{}
+	for _, binding := range bindingOrder {
+		pairCounts[[2]core.CanonicalID{binding.Application, binding.Component}]++
+	}
 	var plans []bindingPlan
-	seenPairs := map[string]bool{}
+	seenPairs := map[[2]core.CanonicalID]bool{}
 	for _, binding := range bindingOrder {
 		subject := fmt.Sprintf("%s->%s", binding.Application, binding.Component)
-		for _, err := range ValidateBinding(binding) {
+		errors := ValidateBinding(binding)
+		for _, err := range errors {
 			report.Diagnostics = append(report.Diagnostics, Diagnostic{Code: err.Code, Subject: err.Subject, Message: err.Message})
 		}
-		plan := bindingPlan{binding: binding}
+		key := [2]core.CanonicalID{binding.Application, binding.Component}
+		if seenPairs[key] {
+			continue
+		}
+		seenPairs[key] = true
+		plan := bindingPlan{binding: binding, bindingValid: len(errors) == 0}
+		if pairCounts[key] > 1 {
+			report.Diagnostics = append(report.Diagnostics, Diagnostic{
+				Code: DiagBindingDuplicate, Subject: subject,
+				Message: fmt.Sprintf("application %s binds standard component %s more than once; none of these bindings is used", binding.Application, binding.Component),
+			})
+			plans = append(plans, bindingPlan{binding: Binding{Application: binding.Application, Component: binding.Component}})
+			continue
+		}
 		versions := versionsByID[binding.Component]
 		switch {
 		case len(versions) == 0:
@@ -187,15 +208,6 @@ func Resolve(world ir.World, components []Component, bindings []Binding) (Report
 				plan.componentValid = len(diagnosticsByVersion[key]) == 0
 			}
 		}
-		key := string(binding.Application) + "->" + string(binding.Component)
-		if seenPairs[key] {
-			report.Diagnostics = append(report.Diagnostics, Diagnostic{
-				Code: DiagBindingDuplicate, Subject: subject,
-				Message: fmt.Sprintf("application %s binds standard component %s more than once; only the first binding is read", binding.Application, binding.Component),
-			})
-			continue
-		}
-		seenPairs[key] = true
 		plans = append(plans, plan)
 	}
 
@@ -246,7 +258,7 @@ func resolveOne(world ir.World, idx worldIndex, plan bindingPlan, diagnostics *[
 		out.Status = StatusUnresolved
 		return out
 	}
-	if !plan.componentValid {
+	if !plan.componentValid || !plan.bindingValid {
 		out.Status = StatusUnresolved
 		return out
 	}
@@ -330,12 +342,12 @@ func resolveOne(world ir.World, idx worldIndex, plan bindingPlan, diagnostics *[
 				addDiag(DiagItemTypeMismatch, fmt.Sprintf("%s/%s/%s", b.Application, group.Name, item.Name),
 					"item %s/%s declares type %s but attribute %s is type %s", group.Name, item.Name, item.Type, attr.attribute.ID, attr.attribute.TypeRef)
 			}
-			if item.Role != "" && attr.attribute.Role != "" && item.Role != attr.attribute.Role {
+			if item.Role != "" && item.Role != attr.attribute.Role {
 				itemReport.Status = StatusUnresolved
 				itemReport.Reason = "role-mismatch"
 				groupReport.Status = StatusUnresolved
 				addDiag(DiagItemRoleMismatch, fmt.Sprintf("%s/%s/%s", b.Application, group.Name, item.Name),
-					"item %s/%s declares role %s but attribute %s declares role %s", group.Name, item.Name, item.Role, attr.attribute.ID, attr.attribute.Role)
+					"item %s/%s requires role %q but attribute %s declares role %q", group.Name, item.Name, item.Role, attr.attribute.ID, attr.attribute.Role)
 			}
 			if item.Role != "" {
 				itemReport.Role = item.Role
