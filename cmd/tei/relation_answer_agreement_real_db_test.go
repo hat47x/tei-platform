@@ -166,6 +166,7 @@ const noOverlapEndAttribute = "sales.order_line.period_end"
 
 type relationAnswerBody struct {
 	Coverage string            `json:"coverage"`
+	Why      string            `json:"why"`
 	Answers  map[string]string `json:"answers"`
 	Reasons  map[string]string `json:"reasons"`
 	Abouts   map[string]string `json:"abouts"`
