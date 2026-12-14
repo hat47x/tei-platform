@@ -10,9 +10,11 @@ import {
   AUTONOMY_CLASSES,
   CONTROL_KINDS,
   FIELD_ROLES,
+  INITIAL_VALUE_DISPLAYS,
   OPERATION_KINDS,
   WRITE_KINDS,
   describeField,
+  initialValueText,
   planDerivedRun,
   isPlausibleOutcomeWord,
   planApplicationScreen,
@@ -100,8 +102,12 @@ function createForm(overrides = {}) {
 test("control and role vocabularies are the ones the Go derivation emits", () => {
   assert.deepEqual([...CONTROL_KINDS], ["text", "number", "date", "datetime-local", "time", "checkbox", "detail-set"]);
   assert.deepEqual([...FIELD_ROLES], ["detail-set", "detail-digest"]);
-  assert.deepEqual([...AUTONOMY_CLASSES], ["unattended", "attended"]);
+  assert.deepEqual([...AUTONOMY_CLASSES], ["unattended", "attended", "human-gated"]);
   assert.ok(OPERATION_KINDS.includes("save_collection"));
+  // The declared rule (surface rule v2, W3) carries a declared command as
+  // kind=command, human-gated: its effect is unresolved, so it is vocabulary
+  // but never a write the panel offers to run.
+  assert.ok(OPERATION_KINDS.includes("command"), OPERATION_KINDS);
   // "delete" is not a derived kind: a lifecycle-declaring Data gets a `retire`
   // GAP, not a delete operation. Asserting its absence keeps this list honest
   // against the Go derivation, which the Go side checks from both files.
@@ -172,6 +178,138 @@ test("surface plan refuses a write with no declared effect", () => {
   }));
   assert.equal(plan.ok, false);
   assert.ok(plan.problems.includes("WRITE_WITHOUT_EFFECT:order_entry.create.sales.order"), plan.problems);
+});
+
+// The declared rule (surface rule v2, W3) carries a declared command whose
+// effect the rule does not read as a kind=command, origin=declared operation,
+// autonomy human-gated, with the missing derivation named as an out-of-scope
+// gap. The panel groups it under its target like any other operation and must
+// not flag it as a write: its effect is unresolved, so WRITE_KINDS does not
+// classify it as one.
+test("surface plan carries a declared command as human-gated without inventing a write", () => {
+  const plan = planOperationSurface(surface({
+    operations: [
+      {
+        id: "order_entry.list.sales.order",
+        kind: "list",
+        target: "sales.order",
+        origin: "overridden",
+        overriddenBy: "order_entry.recent_orders",
+        autonomy: "unattended",
+        basis: "sha256:list",
+      },
+      {
+        id: "order_entry.submit_order",
+        kind: "command",
+        target: "sales.order.submit",
+        origin: "declared",
+        autonomy: "human-gated",
+        basis: "declared:order_entry.submit_order",
+      },
+    ],
+    gaps: [{
+      target: "sales.order.submit",
+      kind: "command",
+      reason: "out-of-scope",
+      detail: "pattern order_entry.submit_order: capability sales.order.submit declares no effect, so no derived write operation exists to replace",
+    }],
+    summary: {operations: 2, derived: 0, declared: 1, overridden: 1, unattended: 1, gaps: 1, conflicts: 0},
+  }));
+  assert.equal(plan.ok, true, plan.problems);
+  assert.equal(plan.problems.length, 0, plan.problems);
+  // The command is grouped under its target and keeps the class a reader needs
+  // to see: a person decides, nothing runs by itself.
+  const target = plan.targets.find((entry) => entry.target === "sales.order.submit");
+  assert.ok(target, plan.targets);
+  assert.equal(target.operations[0].kind, "command");
+  assert.equal(target.operations[0].autonomy, "human-gated");
+  assert.deepEqual(plan.gaps.map((gap) => gap.reason), ["out-of-scope"]);
+});
+
+test("surface plan refuses a command that is not human-gated", () => {
+  const plan = planOperationSurface(surface({
+    operations: [{
+      id: "order_entry.submit_order",
+      kind: "command",
+      target: "sales.order.submit",
+      origin: "declared",
+      autonomy: "attended",
+      basis: "declared:order_entry.submit_order",
+    }],
+    summary: {operations: 1, derived: 0, declared: 1, unattended: 0, gaps: 0},
+  }));
+  assert.equal(plan.ok, false);
+  assert.ok(plan.problems.includes("COMMAND_NOT_HUMAN_GATED:order_entry.submit_order"), plan.problems);
+});
+
+test("the vocabulary carries the declared command and the human-gated class", () => {
+  assert.ok(OPERATION_KINDS.includes("command"), OPERATION_KINDS);
+  assert.ok(AUTONOMY_CLASSES.includes("human-gated"), AUTONOMY_CLASSES);
+  // A command's effect is unresolved: classifying it as a write would let the
+  // panel offer a run control the surface cannot justify.
+  assert.ok(!WRITE_KINDS.includes("command"), WRITE_KINDS);
+  // An interaction-hook declaration falls to human-gated regardless of kind,
+  // so the class must be readable for a hook-carrying write too.
+  const plan = planOperationSurface(surface({
+    operations: [{
+      id: "order_entry.create.sales.order",
+      kind: "create",
+      target: "sales.order",
+      origin: "declared",
+      effects: ["create:sales.order"],
+      autonomy: "human-gated",
+      basis: "declared:order_entry.order_record",
+    }],
+    summary: {operations: 1, derived: 0, declared: 1, unattended: 0, gaps: 0},
+  }));
+  assert.equal(plan.ok, true, plan.problems);
+});
+
+// The reference Workspace's surface as the rule v2 actually returns it (the
+// readings are recorded in plan/evidence/RECIPES_REALDB_ACCEPTANCE_2026-12-09/
+// raw/ for the real-DB workspaces): overridden list/read, a declared read via a
+// relation, a declared command with an out-of-scope gap, and two conflicted
+// header-details the rule refuses to choose between.
+test("surface plan accepts the rule v2 surface of the reference application", () => {
+  const plan = planOperationSurface(surface({
+    operations: [
+      {id: "order_entry.read.customer.customer", kind: "read", target: "customer.customer", origin: "declared", autonomy: "unattended", basis: "declared:order_entry.customer_reference via relation sales.order.customer"},
+      {id: "order_entry.list.sales.order", kind: "list", target: "sales.order", origin: "overridden", overriddenBy: "order_entry.recent_orders", autonomy: "unattended", basis: "sha256:list"},
+      {id: "order_entry.read.sales.order", kind: "read", target: "sales.order", origin: "overridden", overriddenBy: "order_entry.order_record", autonomy: "unattended", basis: "sha256:read"},
+      {id: "order_entry.create.sales.order", kind: "create", target: "sales.order", origin: "derived", inputs: ["sales.order.order_id"], effects: ["create:sales.order"], autonomy: "attended", basis: "sha256:create"},
+      {id: "order_entry.update.sales.order", kind: "update", target: "sales.order", origin: "derived", inputs: ["sales.order.order_id"], effects: ["update:sales.order"], autonomy: "attended", basis: "sha256:update"},
+      {id: "order_entry.submit_order", kind: "command", target: "sales.order.submit", origin: "declared", autonomy: "human-gated", basis: "declared:order_entry.submit_order"},
+      {id: "order_entry.list.sales.order_line", kind: "list", target: "sales.order_line", origin: "derived", autonomy: "unattended", basis: "sha256:list-line"},
+      {id: "order_entry.read.sales.order_line", kind: "read", target: "sales.order_line", origin: "derived", autonomy: "unattended", basis: "sha256:read-line"},
+      {id: "order_entry.create.sales.order_line", kind: "create", target: "sales.order_line", origin: "derived", effects: ["create:sales.order_line"], autonomy: "attended", basis: "sha256:create-line"},
+      {id: "order_entry.update.sales.order_line", kind: "update", target: "sales.order_line", origin: "derived", effects: ["update:sales.order_line"], autonomy: "attended", basis: "sha256:update-line"},
+    ],
+    gaps: [
+      {target: "customer.customer", kind: "read", reason: "missing-input", detail: "declared pattern order_entry.customer_reference has no derived read operation on customer.customer to replace"},
+      {target: "sales.order.submit", kind: "command", reason: "out-of-scope", detail: "pattern order_entry.submit_order: capability sales.order.submit declares no effect, so no derived write operation exists to replace"},
+    ],
+    conflicts: [
+      {
+        application: "order_entry",
+        target: "sales.order_line",
+        kind: "list",
+        detail: "patterns order_entry.order_lines and order_entry.order_lines_from_day both claim this operation; this rule does not choose one",
+      },
+      {
+        application: "order_entry",
+        target: "sales.order_line",
+        kind: "read",
+        detail: "patterns order_entry.order_lines and order_entry.order_lines_from_day both claim this operation; this rule does not choose one",
+      },
+    ],
+    summary: {operations: 10, derived: 6, declared: 2, overridden: 2, unattended: 5, gaps: 2, conflicts: 2},
+  }));
+  assert.equal(plan.ok, true, plan.problems);
+  assert.equal(plan.problems.length, 0, plan.problems);
+  // Ten operations on four targets; the command target is its own group.
+  assert.equal(plan.targets.length, 4, plan.targets.map((t) => t.target));
+  const commandTarget = plan.targets.find((entry) => entry.target === "sales.order.submit");
+  assert.equal(commandTarget.operations[0].autonomy, "human-gated");
 });
 
 test("surface plan reports an unknown kind, an unknown autonomy and a duplicate ID", () => {
@@ -341,7 +479,10 @@ test("form plan carries a detail set into its own group", () => {
     kind: "save_collection",
     target: "sales.order",
     fields: [
-      {name: "order_id", label: "orderId", control: "text", required: true, key: true},
+      // The derived save_collection states the header key as read-only: the
+      // header's inputs are the key and the detail set, so the key identifies
+      // the row rather than being a header edit (ADR-0051 §2.5, #8534).
+      {name: "order_id", label: "orderId", control: "text", required: true, readOnly: true, key: true},
       {name: "lines", label: "明細", control: "detail-set", role: "detail-set", required: true},
       {name: "detail_digest", label: "明細ダイジェスト", control: "text", required: true, readOnly: true, role: "detail-digest"},
     ],
@@ -349,8 +490,11 @@ test("form plan carries a detail set into its own group", () => {
   assert.equal(plan.ok, true, plan.problems);
   assert.deepEqual(plan.detailFields.map((field) => field.name), ["lines"]);
   assert.equal(plan.detailFields[0].required, true);
-  assert.deepEqual(plan.readOnlyFields.map((field) => field.name), ["detail_digest"]);
-  assert.deepEqual(plan.editFields.map((field) => field.name), ["order_id"]);
+  assert.deepEqual(plan.readOnlyFields.map((field) => field.name), ["order_id", "detail_digest"]);
+  assert.deepEqual(plan.editFields.map((field) => field.name), []);
+  // The key is still an input the caller supplies: the run control takes it from
+  // the business key list, so denying the header edit does not lose the identity.
+  assert.deepEqual(plan.keyFields.map((field) => field.name), ["order_id"]);
 });
 
 test("form plan refuses a form that claims an effect", () => {
@@ -608,4 +752,259 @@ test("update scope refuses foreign, missing and key identities without local-nam
     assert.ok(plan(field).problems.includes("EDIT_OUTSIDE_SCOPE:status"));
   }
   assert.equal(plan({...base, attribute: "other.order.status", readOnly: true}).ok, true);
+});
+
+
+// attributeFacet is a hand-written attribute contract facet, written from the
+// contract vocabulary (not from the Go output). The tests below say what a screen
+// may show: the initial value is a suggestion, "not-declared" is not an empty
+// value, and the reason codes are copied rather than reworded.
+function attributeFacet(overrides = {}) {
+  return {
+    schemaVersion: "tei.operations.attribute-contract/v0",
+    derivation: {state: "not-declared", reasonCode: "no-derivation-declaration"},
+    initialValue: {state: "not-declared", value: "", reasonCode: "no-value-clause"},
+    required: {required: true, sources: ["attribute"]},
+    editable: {editable: true, reasons: [], reasonCodes: []},
+    selectionRange: {state: "not-declared", reasonCodes: ["no-value-vocabulary", "no-max-length"]},
+    checks: {state: "not-declared", reasonCode: "no-check-rule", rules: []},
+    onDelete: {state: "not-declared", reasonCodes: ["no-relation-key"], relations: []},
+    ...overrides,
+  };
+}
+
+test("planOperationForm carries the attribute contract facets without re-deriving them", () => {
+  const declared = attributeFacet({
+    initialValue: {state: "declared", value: "NEW", reasonCode: ""},
+    selectionRange: {state: "declared", values: ["open", "closed"], maxLength: 20, reasonCodes: []},
+    checks: {state: "declared", rules: [{id: "sales.order.status_present", kind: "positive", role: "constrains"}]},
+    editable: {editable: false, reasons: ["the attribute is declared immutable"], reasonCodes: ["immutable-attribute"]},
+    onDelete: {
+      state: "declared",
+      reasonCodes: [],
+      relations: [{relation: "sales.order.lines", target: "sales.order_line", cardinality: "many", onDelete: "restrict", onDeleteState: "declared"}],
+    },
+    required: {required: false, sources: [], reasonCode: "no-requirement-declaration"},
+  });
+  const form = createForm({
+    fields: [{name: "status", label: "status", type: "sales.order_status", control: "text", required: false, values: ["open", "closed"], attributeContract: declared}],
+  });
+  const plan = planOperationForm(form);
+  assert.equal(plan.ok, true);
+  const field = plan.fields[0];
+  assert.deepEqual(field.values, ["open", "closed"]);
+  assert.equal(field.facet.initialValue.state, "declared");
+  assert.equal(field.facet.initialValue.value, "NEW");
+  assert.equal(field.initialValueHint, "NEW");
+  assert.equal(field.initialValueDisplay, "declared");
+  assert.equal(initialValueText(field), "NEW");
+  assert.equal(field.maxLength, 20);
+  assert.deepEqual(field.checkIds, ["sales.order.status_present"]);
+  assert.deepEqual(field.facet.checks.rules.map((rule) => rule.role), ["constrains"]);
+  assert.deepEqual(field.editableReasonCodes, ["immutable-attribute"]);
+  assert.deepEqual(field.facet.onDelete.relations.map((relation) => relation.relation), ["sales.order.lines"]);
+  assert.equal(field.facet.onDelete.relations[0].onDeleteState, "declared");
+});
+
+test("an update does not propose a create initial value", () => {
+  const declared = attributeFacet({initialValue: {state: "declared", value: "NEW", reasonCode: ""}});
+  const form = createForm({
+    kind: "update",
+    operation: "order_entry.update.sales.order",
+    updateScope: {derived: true, attributes: ["sales.order.status"]},
+    fields: [{name: "status", label: "status", attribute: "sales.order.status", control: "text", required: true, attributeContract: declared}],
+  });
+  const plan = planOperationForm(form);
+  assert.equal(plan.ok, true);
+  assert.equal(plan.fields[0].initialValueHint, "");
+  // Not proposing the value is "not applicable to this kind", which is a
+  // different answer from "the World declares no value" (#8132 PR3).
+  assert.equal(plan.fields[0].initialValueDisplay, "not-applicable-for-kind");
+  assert.equal(initialValueText(plan.fields[0]), "適用対象外（初期値は新規作成時のみ）");
+  assert.equal(plan.fields[0].facet.initialValue.value, "NEW");
+});
+
+// The 初期値 column has five distinct answers. The screen shows which one the
+// contract states; it never writes the value into the input, and it does not
+// collapse "explicit empty", "not declared", "not applicable to this kind" and
+// "no facet" into one blank.
+test("the initial-value column keeps the five answers distinct", () => {
+  const cases = [
+    {
+      label: "declared value",
+      kind: "create",
+      facet: attributeFacet({initialValue: {state: "declared", value: "NEW", reasonCode: ""}}),
+      want: "declared",
+      text: "NEW",
+    },
+    {
+      label: "explicit empty",
+      kind: "create",
+      facet: attributeFacet({initialValue: {state: "explicit-empty", value: "", reasonCode: ""}}),
+      want: "explicit-empty",
+      text: "明示的な空",
+    },
+    {
+      label: "no declaration",
+      kind: "create",
+      facet: attributeFacet({initialValue: {state: "not-declared", value: "", reasonCode: "no-value-clause"}}),
+      want: "not-declared",
+      text: "宣言なし",
+    },
+    {
+      label: "not applicable to the kind",
+      kind: "read",
+      facet: attributeFacet({initialValue: {state: "declared", value: "NEW", reasonCode: ""}}),
+      want: "not-applicable-for-kind",
+      text: "適用対象外（初期値は新規作成時のみ）",
+    },
+    {
+      label: "no attribute contract",
+      kind: "create",
+      facet: null,
+      want: "no-facet",
+      text: "—",
+    },
+  ];
+  for (const testCase of cases) {
+    assert.ok(INITIAL_VALUE_DISPLAYS.includes(testCase.want), testCase.want);
+    const form = createForm({
+      kind: testCase.kind,
+      target: "sales.order",
+      fields: [{name: "status", label: "status", control: "text", required: true, attributeContract: testCase.facet}],
+    });
+    const plan = planOperationForm(form);
+    assert.equal(plan.ok, true, testCase.label + ": " + plan.problems);
+    const field = plan.fields[0];
+    assert.equal(field.initialValueDisplay, testCase.want, testCase.label);
+    assert.equal(initialValueText(field), testCase.text, testCase.label);
+    // The display is not an input value: the hint stays empty for every answer
+    // except a declared create value.
+    if (testCase.want !== "declared") {
+      assert.equal(field.initialValueHint, "", testCase.label + ": the value must not be pre-filled");
+    }
+  }
+});
+
+test("not-declared is kept distinct from an empty initial value", () => {
+  const missing = attributeFacet({initialValue: {state: "not-declared", value: "", reasonCode: "no-value-clause"}});
+  const empty = attributeFacet({initialValue: {state: "explicit-empty", value: "", reasonCode: ""}});
+  const form = createForm({
+    fields: [
+      {name: "a", label: "a", control: "text", required: true, attributeContract: missing},
+      {name: "b", label: "b", control: "text", required: true, attributeContract: empty},
+    ],
+  });
+  const plan = planOperationForm(form);
+  assert.equal(plan.ok, true);
+  assert.equal(plan.fields[0].facet.initialValue.state, "not-declared");
+  assert.equal(plan.fields[1].facet.initialValue.state, "explicit-empty");
+});
+
+test("unknown facet states, roles and widths are reported", () => {
+  const invalid = attributeFacet({
+    initialValue: {state: "mystery", value: "x"},
+    checks: {state: "declared", rules: [{id: "r1", kind: "positive", role: "frobnicate"}]},
+    selectionRange: {state: "declared", maxLength: 0, reasonCodes: []},
+    onDelete: {state: "not-declared", reasonCodes: ["no-relation-key"], relations: [{relation: "rel", onDeleteState: "odd"}]},
+  });
+  const form = createForm({fields: [{name: "status", control: "text", attributeContract: invalid}]});
+  const plan = planOperationForm(form);
+  assert.equal(plan.ok, false);
+  for (const problem of [
+    "FACET_STATE_UNKNOWN:status:initialValue",
+    "FACET_CHECK_ROLE_UNKNOWN:status:frobnicate",
+    "FACET_MAX_LENGTH_INVALID:status",
+    "FACET_STATE_UNKNOWN:status:onDeleteState",
+  ]) {
+    assert.ok(plan.problems.includes(problem), problem);
+  }
+});
+
+test("the flat field flags must agree with the facet the screen shows", () => {
+  const facet = attributeFacet({
+    required: {required: false, sources: []},
+    selectionRange: {state: "declared", values: ["open"], reasonCodes: []},
+  });
+  const form = createForm({
+    fields: [{name: "status", control: "text", required: true, values: ["closed"], attributeContract: facet}],
+  });
+  const plan = planOperationForm(form);
+  assert.equal(plan.ok, false);
+  assert.ok(plan.problems.includes("FACET_VALUES_MISMATCH:status"));
+  assert.ok(plan.problems.includes("FACET_REQUIRED_MISMATCH:status"));
+});
+
+test("surface plan carries declared replacements and conflicts", () => {
+  // Written from the operation-surface rule v3 vocabulary: a browse/record
+  // declaration replaces the derived list/read, a command without an effect is
+  // listed as a declared "command" with human-gated autonomy, and two
+  // declarations competing for one operation are reported as conflicts.
+  const plan = planOperationSurface(surface({
+    operations: [
+      {
+        id: "order_entry.list.sales.order",
+        kind: "list",
+        target: "sales.order",
+        origin: "overridden",
+        overriddenBy: "order_entry.recent_orders",
+        autonomy: "unattended",
+        basis: "sha256:list",
+      },
+      {
+        id: "order_entry.submit_order",
+        kind: "command",
+        target: "sales.order.submit",
+        origin: "declared",
+        autonomy: "human-gated",
+        basis: "declared:order_entry.submit_order",
+      },
+    ],
+    conflicts: [
+      {
+        application: "order_entry",
+        target: "sales.order_line",
+        kind: "list",
+        detail: "patterns order_entry.order_lines and order_entry.order_lines_from_day both claim this operation",
+      },
+    ],
+    summary: {
+      operations: 2,
+      derived: 0,
+      declared: 1,
+      overridden: 1,
+      unattended: 1,
+      gaps: 0,
+      conflicts: 1,
+    },
+  }));
+  assert.equal(plan.ok, true, plan.problems);
+  assert.deepEqual(plan.conflicts.map((conflict) => conflict.kind), ["list"]);
+  assert.equal(plan.targets[0].operations[0].overriddenBy, "order_entry.recent_orders");
+  assert.equal(plan.summary.overridden, 1);
+  assert.equal(plan.summary.declared, 1);
+  assert.equal(plan.summary.conflicts, 1);
+});
+
+test("surface plan reports a summary conflict count that disagrees with the list", () => {
+  const plan = planOperationSurface(surface({
+    conflicts: [{application: "order_entry", target: "sales.order", kind: "list", detail: "two declarations"}],
+    summary: {operations: 3, derived: 3, declared: 0, unattended: 2, gaps: 0, conflicts: 0},
+  }));
+  assert.equal(plan.ok, false);
+  assert.ok(plan.problems.includes("SUMMARY_CONFLICT_COUNT"), plan.problems);
+});
+
+test("surface plan refuses an origin outside the closed vocabulary and an overridden operation without its declaration", () => {
+  const unknown = planOperationSurface(surface({
+    operations: [{id: "order_entry.list.sales.order", kind: "list", target: "sales.order", origin: "guessed", autonomy: "unattended"}],
+    summary: {operations: 1, derived: 0, declared: 0, unattended: 1, gaps: 0},
+  }));
+  assert.ok(unknown.problems.includes("UNKNOWN_ORIGIN:order_entry.list.sales.order:guessed"), unknown.problems);
+
+  const unnamed = planOperationSurface(surface({
+    operations: [{id: "order_entry.list.sales.order", kind: "list", target: "sales.order", origin: "overridden", autonomy: "unattended"}],
+    summary: {operations: 1, derived: 0, declared: 0, unattended: 1, gaps: 0},
+  }));
+  assert.ok(unnamed.problems.includes("OVERRIDDEN_WITHOUT_DECLARATION:order_entry.list.sales.order"), unnamed.problems);
 });

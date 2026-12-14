@@ -71,6 +71,12 @@ test("the reference Workspace is projected from the real CLI without being modif
   assert.equal(after, before, "the read-only projection must not modify the Workspace");
 
   const projected = projectRecipes(envelope);
+  // The scope the report answered: a filtered read names its application and
+  // counts only that one, so a rank cannot be promoted into a global claim.
+  assert.equal(projected.application, "order_entry",
+    "a filtered read must name the application it filtered to");
+  assert.equal(projected.summary.applications, 1,
+    "a filtered read counts one application");
   assert.equal(projected.rule.id, "tei.operations.standard-recipes");
   assert.match(projected.rule.fingerprint, /^sha256:[a-f0-9]{64}$/);
   assert.match(projected.worldFingerprint, /^sha256:[a-f0-9]{64}$/);
@@ -107,6 +113,23 @@ test("the reference Workspace is projected from the real CLI without being modif
     "order_entry.order_lines=relation",
     "order_entry.order_lines_from_day=relation",
   ]);
+
+  // The browse and record declarations replace the derived list and read of
+  // sales.order (operation surface, declared-pattern priority). This is written
+  // from the Workspace's declarations, not from a previous run.
+  const orderReplacements = order.replacements.map(r => `${r.kind}=${r.pattern}`).sort();
+  assert.deepEqual(orderReplacements, [
+    "list=order_entry.recent_orders",
+    "read=order_entry.order_record",
+  ]);
+  assert.equal(order.conflicts.length, 0);
+
+  // The two header-details name one relation, so they compete for the list and
+  // read of its target. Neither is applied: the operations stay listed and the
+  // composition reports the two conflicts instead of choosing a declaration.
+  const lineConflicts = lines.conflicts.map(c => c.kind).sort();
+  assert.deepEqual(lineConflicts, ["list", "read"]);
+  assert.equal(lines.replacements.length, 0);
 
   // Two declarations in this Workspace reach no Data, and each says why.
   const reasons = new Map(projected.unreached.map(u => [u.pattern, u.reason]));
@@ -178,6 +201,12 @@ test("the workspace-wide report groups one declaration across applications", () 
   assert.equal(cleared.size, projected.proposals.reduce((n, p) => n + p.clears.length, 0),
     "no entry may be cleared twice");
   assert.equal(projected.summary.proposals, projected.proposals.length);
+  // The scope the report answered: the whole Workspace names no single
+  // application and counts every application it covers.
+  assert.equal(projected.application, "",
+    "a whole-Workspace read must not name a single application");
+  assert.ok(projected.summary.applications >= 2,
+    "the reference Workspace covers more than one application");
 });
 test("an Application whose declaration reaches nothing still gets a followable answer", () => {
   const workspace = process.env.TEI_REFERENCE_WORKSPACE;

@@ -7,6 +7,28 @@
 - Runtime impact: None
 - Production schema impact: None
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 目的](#1-目的)
+- [2. ISSUE-000040 / 000047との責務分担](#2-issue-000040--000047との責務分担)
+- [3. 最重要の非同一性](#3-最重要の非同一性)
+- [4. Reuse relationの四分類](#4-reuse-relationの四分類)
+- [5. current order_entryからのR0 source map](#5-current-order_entryからのr0-source-map)
+- [6. 第一destination probe](#6-第一destination-probe)
+- [7. linked reuseのfreshness](#7-linked-reuseのfreshness)
+- [8. adopted local variationのdrift](#8-adopted-local-variationのdrift)
+- [9. origin override / destination override](#9-origin-override--destination-override)
+- [10. Infrastructure knowledge portability](#10-infrastructure-knowledge-portability)
+- [11. Portability recordのconceptual decomposition](#11-portability-recordのconceptual-decomposition)
+- [12. R0 test-only pressure](#12-r0-test-only-pressure)
+- [13. 禁止するshortcut](#13-禁止するshortcut)
+- [14. Test-only implementation source](#14-test-only-implementation-source)
+- [15. R0 success conditions](#15-r0-success-conditions)
+- [16. Executable Evidence runner](#16-executable-evidence-runner)
+- [16. R0後](#16-r0後)
+
 ## 1. 目的
 
 TEIが保持するDomain / Application / Database / Infrastructure knowledgeを別Applicationへ利用するとき、単純copy-pasteではなく、

@@ -34,9 +34,10 @@ func TestViewRecipesReadsTheRealDbWorkspace(t *testing.T) {
 		t.Fatalf("effect=%q", report.Effect)
 	}
 
-	// Four Data, all usable, twelve operations across the application.
-	if len(report.Compositions) != 4 {
-		t.Fatalf("compositions=%d, want 4", len(report.Compositions))
+	// Five Data (warehouse, stock item, movement, stock count, reservation),
+	// all usable.
+	if len(report.Compositions) != 5 {
+		t.Fatalf("compositions=%d, want 5", len(report.Compositions))
 	}
 	operations := 0
 	for _, composition := range report.Compositions {
@@ -48,8 +49,8 @@ func TestViewRecipesReadsTheRealDbWorkspace(t *testing.T) {
 		}
 		operations += len(composition.Operations)
 	}
-	if operations != 16 {
-		t.Fatalf("operations=%d, want 16 across four Data", operations)
+	if operations != 20 {
+		t.Fatalf("operations=%d, want 20 across five Data", operations)
 	}
 
 	// The projection covers every declaration here, so the proposal list is

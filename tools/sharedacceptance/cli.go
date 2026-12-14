@@ -39,6 +39,7 @@ const usage = `usage:
   reference-shared-acceptance decisions -workspace DIR [-out FILE] [-witness-allowed-signers FILE -witness-verify-time TIME] [-witness-revocation FILE]
   reference-shared-acceptance proposals -workspace DIR [-out FILE]
   reference-shared-acceptance record-proposal -workspace DIR -merge-proposal FILE [-proposal-claim proposed|accepted-claimed] [-proposal-actor NAME] [-proposal-note TEXT] [-out FILE]
+  reference-shared-acceptance map-resolution -workspace DIR -declaration FILE -merge-proposal FILE -aggregation FILE -resolution FILE -base-model FILE [-out FILE]
   reference-shared-acceptance witness-decision -workspace DIR -decision RECORD -workspace-identity TOKEN -key KEYFILE [-witness-issued-at TIME] [-witness-nonce TEXT] [-witness-ssh-keygen PATH] [-witness-allowed-signers FILE -witness-verify-time TIME] [-witness-revocation FILE] [-out FILE]
   reference-shared-acceptance confirm-record -workspace DIR -input FILE [-out FILE] [-allow-reference-baseline]
   reference-shared-acceptance confirm-check -workspace DIR -input FILE [-out FILE]
@@ -55,7 +56,7 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 		return runApplicationMembershipComparison(args[1:], stdout, stderr)
 	}
 	switch command {
-	case "preview", "review", "accept", "reject", "attach-qualification", "propose-qualified-reference-pattern", "attach-semantic-evaluation", "attach-rmt-transcription", "revision", "decisions", "proposals", "record-proposal", "witness-decision", "confirm-record", "confirm-check", "confirmations":
+	case "preview", "review", "accept", "reject", "attach-qualification", "propose-qualified-reference-pattern", "attach-semantic-evaluation", "attach-rmt-transcription", "revision", "decisions", "proposals", "record-proposal", "map-resolution", "witness-decision", "confirm-record", "confirm-check", "confirmations":
 	default:
 		fmt.Fprint(stderr, usage)
 		return 2
@@ -87,18 +88,23 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 	witnessVerifyTime := flags.String("witness-verify-time", "", "witness検証時刻（YYYYMMDDHHMMSSZ）")
 	witnessRevocation := flags.String("witness-revocation", "", "witness検証のKRL / revoked-keys file（任意）")
 	mergeProposalPath := flags.String("merge-proposal", "", "record-proposalの入力: 保存したマージ提案JSON（CLI封筒または素のMergeResult）")
+	declarationPath := flags.String("declaration", "", "map-resolutionの入力: 呼び手の宣言JSON（ResolutionDeclaration）")
+	aggregationPath := flags.String("aggregation", "", "map-resolutionの入力: review-aggregateの応答JSON")
+	resolutionPath := flags.String("resolution", "", "map-resolutionの入力: review-resolveの応答JSON")
+	baseModelPath := flags.String("base-model", "", "map-resolutionの入力: 共通祖先の三要素分析モデルJSON")
 	proposalClaim := flags.String("proposal-claim", "proposed", "record-proposalのclaim: proposed / accepted-claimed")
 	proposalActor := flags.String("proposal-actor", "", "record-proposalのclaimをしたactor名（任意）")
 	proposalNote := flags.String("proposal-note", "", "record-proposalの記録に残す任意の注記")
 	if err := flags.Parse(args[1:]); err != nil {
 		return 2
 	}
-	needsWorkspace := command != "attach-qualification" && command != "attach-semantic-evaluation" && command != "attach-rmt-transcription"
-	needsCandidate := command != "revision" && command != "decisions" && command != "proposals" && command != "record-proposal" && command != "witness-decision" && !strings.HasPrefix(command, "confirm")
+	needsWorkspace := command != "attach-qualification" && command != "attach-semantic-evaluation" && command != "attach-rmt-transcription" && command != "map-resolution"
+	needsCandidate := command != "revision" && command != "decisions" && command != "proposals" && command != "record-proposal" && command != "map-resolution" && command != "witness-decision" && !strings.HasPrefix(command, "confirm")
 	if (needsWorkspace && *workspacePath == "") ||
 		((command == "confirm-record" || command == "confirm-check") && *inputPath == "") ||
 		(needsCandidate && *candidatePath == "") ||
 		(command == "record-proposal" && *mergeProposalPath == "") ||
+		(command == "map-resolution" && (*declarationPath == "" || *mergeProposalPath == "" || *aggregationPath == "" || *resolutionPath == "" || *baseModelPath == "")) ||
 		(command == "witness-decision" && (*decisionRecordPath == "" || *workspaceIdentity == "" || *witnessKeyPath == "" || *witnessIdentity == "")) ||
 		(command == "attach-qualification" && *qualificationPath == "") ||
 		(command == "propose-qualified-reference-pattern" && (*qualificationPath == "" || *referenceReusePath == "")) ||
@@ -414,6 +420,49 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		return emit(map[string]string{"proposalRecord": path})
+	}
+
+	if command == "map-resolution" {
+		declarationData, err := os.ReadFile(*declarationPath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		proposalData, err := os.ReadFile(*mergeProposalPath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		aggregationData, err := os.ReadFile(*aggregationPath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		resolutionData, err := os.ReadFile(*resolutionPath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		baseData, err := os.ReadFile(*baseModelPath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		candidate, inexpressible, err := MapResolutionFromFiles(
+			declarationData, proposalData, aggregationData, resolutionData, baseData)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		if len(inexpressible) > 0 {
+			// The mapping refused: the JSON answers with the reasons, but the
+			// exit code tells the caller not to feed anything to review/accept.
+			if code := emit(map[string]any{"inexpressible": inexpressible}); code != 0 {
+				return code
+			}
+			return 1
+		}
+		return emit(candidate)
 	}
 
 	if command == "witness-decision" {

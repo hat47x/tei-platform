@@ -128,6 +128,20 @@
       "note": "A full cross-product is not a designed experiment. The descriptor must say whether the runs were randomized, blocked or replicated."
     },
     {
+      "id": "DSF-15",
+      "verdict": "gap",
+      "destination": "standard-plugin",
+      "gaps": ["evolution-law-facet-absent", "solver-integrator-facet-absent"],
+      "note": "Model time and wall time are declared as separate axes, and the velocity carries a declared unit, so the state variables are carried by the facets. What has no place in the Source form is the evolution law and the solver integrator; those belong to the solver contract, not to a facet."
+    },
+    {
+      "id": "MCT-09",
+      "verdict": "gap",
+      "destination": "standard-plugin",
+      "gaps": ["unit-facet-absent"],
+      "note": "Both are std.decimal, but a velocity without a declared unit is not a safe computation. The base type never establishes a unit."
+    },
+    {
       "id": "MCT-01",
       "verdict": "rejected",
       "destination": "core-type",

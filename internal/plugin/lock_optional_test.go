@@ -116,7 +116,7 @@ func TestReissueLockRefusesAChangedOptionalDependencyState(t *testing.T) {
 		}
 	}
 	changedCatalog := plugin.Catalog{Plugins: withoutProvider}
-	if _, err := plugin.ReissueLock(changedCatalog, []environment.Environment{env}, lock); err == nil {
+	if _, err := plugin.ReissueLock(changedCatalog, []environment.Environment{env}, lock, nil); err == nil {
 		t.Fatal("reissuing a lock whose resolution changed must be refused")
 	}
 }

@@ -1,0 +1,12 @@
+persist governance_core.policy {
+    database governance_core
+    semantic governance.policy
+    table public.governance_policies
+
+    column governance.policy.policy_id -> policy_id storage varchar required
+    column governance.policy.clause_id -> clause_id storage varchar required
+    column governance.policy.statement -> statement storage text required
+    column governance.policy.enforcement -> enforcement storage varchar required
+
+    primary-key governance.policy.policy_id
+}

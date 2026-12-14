@@ -48,6 +48,11 @@ func JournalRecord(record RunRecord) runlog.Record {
 		Status:         journalStatus(record.Verdict),
 		PlanRevision:   record.MeaningRevision,
 		SourceRevision: record.SourceRevision,
+		// Unresolved rides through: the recovery rule (runlog.Record.Unresolved)
+		// acts on exactly this list, so a resume decision read from this journal
+		// must see the same durable state the rule acts on (#4411 W7). A record
+		// that dropped it would let a resume bypass the lookup-first stop.
+		Unresolved: record.Unresolved,
 	}
 }
 

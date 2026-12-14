@@ -92,7 +92,7 @@ func TestOperationAPINamesNoHTTPRoute(t *testing.T) {
 		t.Fatal("x-tei-transport carries no reason, so the gap is not stated")
 	}
 	for _, limit := range doc.AuthorityLimits {
-		if limit == "http-path-and-method-are-not-derived" {
+		if limit == "http-path-and-method-come-only-from-a-declared-http-api-binding" {
 			return
 		}
 	}

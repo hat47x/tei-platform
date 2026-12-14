@@ -4,7 +4,6 @@ import (
 	"sort"
 
 	"tei/internal/core"
-	"tei/internal/releaseplan"
 )
 
 // NextActionSchemaVersion identifies the shape of one actionable plan slice.
@@ -156,13 +155,13 @@ func nextActionFor(entry StageEntry) NextAction {
 		Reasons:  []string{},
 	}
 
-	// An object the stage report could not place is not done: "verify" means the
-	// observation could not decide, so another read is the only way forward. This
-	// check must come before the finished-object check below, because an
-	// undecidable entry has no next stage and no gate either, and treating that
-	// absence as "nothing outstanding" would report undecidable coverage as
-	// finished.
-	if entry.Stage == releaseplan.PhaseVerify {
+	// An object the stage report could not place is not done: an entry with no
+	// stage means the observation could not decide, so another read is the only
+	// way forward. This check must come before the finished-object check below,
+	// because an unplaceable entry has no next stage and no gate either, and
+	// treating that absence as "nothing outstanding" would report undecidable
+	// coverage as finished.
+	if entry.Stage == "" {
 		out.Action = ActionObserve
 		out.Reasons = append(out.Reasons, "coverage-could-not-be-decided-from-this-observation")
 		out.Reasons = append(out.Reasons, "another-read-is-the-only-way-to-decide-it")

@@ -509,3 +509,87 @@ func TestPersistenceRefusesARelationStorageWithNoMapping(t *testing.T) {
 		t.Fatalf("the refusal does not name the missing mapping: %q", envelope.Error.Message)
 	}
 }
+
+// A workspace's database directory keeps its declarations in subdirectories
+// (persistence/, relation-storage/) — the layout the workspace loader reads.
+// One -persist of that directory must carry both halves of one mapping: the
+// persist block and the relation storage that attaches to it. Reading only the
+// top level left the relation's storage unattached, so the relation's own rows
+// could not be read.
+func TestPersistenceReadsDeclarationsFromSubdirectories(t *testing.T) {
+	dir := t.TempDir()
+	persistDir := filepath.Join(dir, "persistence")
+	storageDir := filepath.Join(dir, "relation-storage")
+	if err := os.MkdirAll(persistDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(storageDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(persistDir, "order-line.tei"), []byte(`persist sales_core.order_line {
+    database sales_core
+    semantic sales.order_line
+    table public.order_lines
+
+    column sales.order_line.order_line_id -> order_line_id storage int64 required
+
+    primary-key sales.order_line.order_line_id
+}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(storageDir, "order-line.tei"), []byte(`relation-storage sales_core.order_line {
+    relation sales.order.lines
+
+    component sales.order.order_id -> order_id storage int64 required
+}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// The model declares the relation the storage names.
+	modelPath := filepath.Join(t.TempDir(), "model-with-relation.json")
+	withRelation := `{
+  "schemaVersion": "tei.three-element.model/v0",
+  "effect": "read-only",
+  "modelId": "sales-core",
+  "name": "Sales core",
+  "dataElements": [
+    {"id": "sales.customer", "name": "Customer", "attributes": [
+      {"id": "sales.customer.customer_id", "name": "Customer ID", "type": "text"}
+    ]},
+    {"id": "sales.order_line", "name": "Order line", "attributes": [
+      {"id": "sales.order_line.order_line_id", "name": "Line ID", "type": "number"}
+    ], "relations": [
+      {"id": "sales.order.lines", "targetId": "sales.order", "kind": "one-to-many"}
+    ]},
+    {"id": "sales.order", "name": "Order", "attributes": [
+      {"id": "sales.order.order_id", "name": "Order ID", "type": "text"}
+    ]}
+  ]
+}`
+	if err := os.WriteFile(modelPath, []byte(withRelation), 0o600); err != nil {
+		t.Fatalf("write model: %v", err)
+	}
+
+	envelope, code := runPersistence(t, "-model", modelPath, "-persist", dir)
+	if code != 0 {
+		t.Fatalf("exited %d", code)
+	}
+	if !envelope.OK {
+		t.Fatalf("the projection failed: %+v", envelope.Error)
+	}
+	// The mapping was read, and its relation storage attached to it.
+	if len(envelope.Result.Tables) != 1 {
+		t.Fatalf("tables = %+v, want the one mapping", envelope.Result.Tables)
+	}
+	// The projection reports the relation storage the declaration derives.
+	if len(envelope.Result.RelationStorages) != 1 {
+		t.Fatalf("relationStorages = %+v, want one (the storage attached to the mapping)",
+			envelope.Result.RelationStorages)
+	}
+	storage := envelope.Result.RelationStorages[0]
+	if storage.RelationID != "sales.order.lines" || storage.Table != "public.order_lines" {
+		t.Fatalf("storage = %+v", storage)
+	}
+}

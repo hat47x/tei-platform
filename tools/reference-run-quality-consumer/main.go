@@ -54,12 +54,17 @@ type ConsumerReport struct {
 	// ManifestVerified is true only when the manifest's digest recomputes to
 	// the digest it carries.
 	ManifestVerified bool `json:"manifestVerified"`
-	// RunRecordDigestMatches is true only when run.json's bytes re-fingerprint
-	// to the digest the manifest claims for the member.
+	// RunRecordDigestMatches is true only when the published record agrees with
+	// the manifest about the set's contents: the same digest, byte count and
+	// member name, or both sides agreeing that no summary exists.
 	RunRecordDigestMatches bool `json:"runRecordDigestMatches"`
-	// ManifestDigest and RunRecordDigest are what the consumer read and
-	// recomputed.
-	ManifestDigest  string `json:"manifestDigest"`
+	// GenerationMatched is true only when the record and the manifest name the
+	// same input revision. A mismatch is generation mixing: the two files
+	// describe different output sets.
+	GenerationMatched bool `json:"generationMatched"`
+	// Problems names every disagreement the integrity check found.
+	Problems []string `json:"problems,omitempty"`
+	// RunRecordDigest is what the consumer read and recomputed for run.json.
 	RunRecordDigest string `json:"runRecordDigest"`
 
 	// Verdict is the run's verdict as the consumer read it from run.json.
@@ -141,40 +146,31 @@ func main() {
 		},
 	}
 
-	// Step 1: the manifest, verified through the publisher's exported rule.
-	manifestRaw, err := os.ReadFile(filepath.Join(*dir, "manifest.json"))
+	// Step 1: the published set's integrity, through the publisher's exported
+	// check. VerifyPublished is the one implementation of "do the manifest, the
+	// members on disk, the generation and the record's own provenance agree";
+	// a consumer that restated those rules would drift from the producer.
+	publication, err := etlbatchslice.VerifyPublished(*dir)
 	if err != nil {
 		fail(err, 1)
 	}
-	var manifest etlbatchslice.Manifest
-	if err := json.Unmarshal(manifestRaw, &manifest); err != nil {
-		fail(fmt.Errorf("manifest.json is not decodable as the published manifest shape: %w", err), 1)
+	report.ManifestVerified = publication.ManifestVerified
+	report.RunRecordDigestMatches = publication.RecordVerified
+	report.GenerationMatched = publication.GenerationMatched
+	report.Problems = publication.Problems
+	if !report.ManifestVerified || !report.RunRecordDigestMatches || !report.GenerationMatched || len(report.Problems) > 0 {
+		// The consumer stops here: a set whose integrity does not hold cannot
+		// be read as a qualified publication, and reporting its columns would
+		// lend them a qualification they do not have.
+		fail(fmt.Errorf("the published set does not verify: %s", strings.Join(publication.Problems, "; ")), 1)
 	}
-	if err := manifest.Verify(); err != nil {
-		fail(err, 1)
-	}
-	report.ManifestVerified = true
-	report.ManifestDigest = manifest.Digest
 
-	// Step 2: run.json as a manifest member — digest and byte length as the
-	// manifest claims them.
+	// Step 2: the quality columns, read as the consumer's own decode.
 	runRaw, err := os.ReadFile(filepath.Join(*dir, "run.json"))
 	if err != nil {
 		fail(err, 1)
 	}
-	member, named := manifestMember(manifest, "run.json")
-	if !named {
-		fail(fmt.Errorf("the manifest does not name run.json as a member"), 1)
-	}
-	runDigest := sourceindex.Fingerprint(runRaw)
-	report.RunRecordDigest = runDigest
-	if runDigest != member.Digest || len(runRaw) != member.Bytes {
-		fail(fmt.Errorf("run.json does not match the manifest's claim: digest %s vs %s, bytes %d vs %d",
-			runDigest, member.Digest, len(runRaw), member.Bytes), 1)
-	}
-	report.RunRecordDigestMatches = true
-
-	// Step 3: the quality columns, read as the consumer's own decode.
+	report.RunRecordDigest = sourceindex.Fingerprint(runRaw)
 	var record publishedRecord
 	if err := json.Unmarshal(runRaw, &record); err != nil {
 		fail(fmt.Errorf("run.json is not decodable as the published record shape: %w", err), 1)
@@ -185,7 +181,7 @@ func main() {
 	report.InputClosed = record.InputClosed
 	report.InputClosureReason = record.InputClosureReason
 	report.Unchecked = record.Unchecked
-	report.OK = report.ManifestVerified && report.RunRecordDigestMatches
+	report.OK = true
 
 	if *asJSON {
 		encoder := json.NewEncoder(os.Stdout)
@@ -200,16 +196,6 @@ func main() {
 			len(report.Quality.Rules), len(report.RelationQuality.Rules), report.InputClosed)
 	}
 	os.Exit(0)
-}
-
-// manifestMember finds the named member in the verified manifest.
-func manifestMember(manifest etlbatchslice.Manifest, name string) (etlbatchslice.ManifestMember, bool) {
-	for _, member := range manifest.Members {
-		if member.Name == name {
-			return member, true
-		}
-	}
-	return etlbatchslice.ManifestMember{}, false
 }
 
 func fail(err error, code int) {

@@ -51,6 +51,14 @@ type Closure struct {
 	// list means the module required nothing, which is what a standard-library
 	// only build must show. It is not the same as "not checked".
 	Requirements []Requirement `json:"requirements"`
+	// Modules is the verified module graph when the build required modules.
+	// The hashes are go.sum's, and go mod download（必要 module のみ） is what checked the cached
+	// modules against them. A closure with requirements records this list; a
+	// standard-library only build leaves it out.
+	Modules []VerifiedModule `json:"modules,omitempty"`
+	// ModuleVerification names how Modules was verified. It is empty exactly
+	// when Modules is empty.
+	ModuleVerification string `json:"moduleVerification,omitempty"`
 	// Binary is the digest of the executable the closure produced, when the
 	// caller built one.
 	Binary string `json:"binary,omitempty"`
@@ -113,6 +121,15 @@ type Options struct {
 	// Binary is the path of the built executable, when one was built. It is
 	// read for its build info and its digest.
 	Binary string
+	// VerifyModules makes Observe verify a module graph that requirements
+	// name, instead of refusing it: go mod download（必要 module のみ） is run offline against the
+	// module cache the build used, and go list -m all names the graph. A
+	// caller that leaves it false keeps the narrower contract of a
+	// standard-library only closure.
+	VerifyModules bool
+	// GoExecutable names the go command used for the module verification.
+	// Empty means "go" from the environment.
+	GoExecutable string
 }
 
 // Observe builds the closure of one target from the files on disk and checks
@@ -139,9 +156,24 @@ func Observe(opts Options) (Closure, error) {
 	if err != nil {
 		return Closure{}, err
 	}
+	var modules []VerifiedModule
 	if len(requirements) != 0 {
-		return Closure{}, fmt.Errorf("build closure refuses a module that requires %d module(s) (%s): this record does not verify a module graph",
-			len(requirements), requirementNames(requirements))
+		if !opts.VerifyModules {
+			return Closure{}, fmt.Errorf("build closure refuses a module that requires %d module(s) (%s): this record does not verify a module graph",
+				len(requirements), requirementNames(requirements))
+		}
+		var err error
+		if opts.Binary != "" {
+			// The executable's own build info names the modules the build
+			// linked; reading it avoids loading the receiving module's whole
+			// requirement graph, which can name modules no package imported.
+			modules, err = modulesFromBinary(opts.Binary, filepath.Join(opts.Dir, "go.sum"))
+		} else {
+			modules, err = verifyModuleGraph(opts.Dir, opts.GoExecutable)
+		}
+		if err != nil {
+			return Closure{}, fmt.Errorf("verify the module graph: %w", err)
+		}
 	}
 	sources := append([]Source(nil), nil...)
 	for _, file := range opts.Sources {
@@ -164,8 +196,16 @@ func Observe(opts Options) (Closure, error) {
 		Toolchain:       opts.Toolchain,
 		Module:          Module{Path: modulePath, Digest: record.Fingerprint(moduleRaw), GoVersion: goVersion},
 		Sources:         sources,
-		Requirements:    []Requirement{},
+		Requirements:    append([]Requirement{}, requirements...),
 		StandardLibrary: StandardLibraryNotFixed,
+	}
+	if len(modules) != 0 {
+		closure.Modules = modules
+		verification := ModulesVerification
+		if opts.Binary == "" {
+			verification = ModulesVerificationGraph
+		}
+		closure.ModuleVerification = fmt.Sprintf("%s: %d module(s)", verification, len(modules))
 	}
 	if err := closure.Validate(); err != nil {
 		return Closure{}, err
@@ -229,10 +269,27 @@ func (c Closure) Validate() error {
 		return fmt.Errorf("closure has no source")
 	case c.Requirements == nil:
 		return fmt.Errorf("closure has no requirements list; a standard-library only build lists none")
+	case len(c.Requirements) != 0 && len(c.Modules) == 0:
+		return fmt.Errorf("closure names %d requirement(s) but no verified module graph", len(c.Requirements))
+	case len(c.Modules) != 0 && c.ModuleVerification == "":
+		return fmt.Errorf("closure names modules but not how they were verified")
+	case len(c.Modules) == 0 && c.ModuleVerification != "":
+		return fmt.Errorf("closure states module verification without a module graph")
 	case c.StandardLibrary == "":
 		return fmt.Errorf("closure does not state what it leaves unfixed")
 	case c.Binary != "" && c.Binary[0] != 's':
 		return fmt.Errorf("closure binary %q is not a fingerprint", c.Binary)
+	}
+	for i, module := range c.Modules {
+		switch {
+		case module.Path == "" || module.Version == "":
+			return fmt.Errorf("closure module %d has no path or version", i)
+		case module.Sum == "" && module.GoMod == "":
+			return fmt.Errorf("closure module %s@%s states no hash", module.Path, module.Version)
+		case i > 0 && moduleLess(c.Modules[i-1], module) == false:
+			return fmt.Errorf("closure modules are not sorted by path and version with no repeats: %s@%s after %s@%s",
+				module.Path, module.Version, c.Modules[i-1].Path, c.Modules[i-1].Version)
+		}
 	}
 	for i, source := range c.Sources {
 		switch {
@@ -251,4 +308,12 @@ func (c Closure) Bytes() ([]byte, error) {
 		return nil, err
 	}
 	return jsonMarshal(c)
+}
+
+// moduleLess orders modules by path and then version.
+func moduleLess(left, right VerifiedModule) bool {
+	if left.Path != right.Path {
+		return left.Path < right.Path
+	}
+	return left.Version < right.Version
 }

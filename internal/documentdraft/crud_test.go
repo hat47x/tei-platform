@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"tei/internal/operations"
 	"tei/internal/sourceindex"
 )
 
@@ -499,4 +500,25 @@ func reportStatuses(report ReconcileReport) map[string]string {
 		statuses[occurrence.OccurrenceID] = occurrence.Status
 	}
 	return statuses
+}
+
+// TestCRUDOverviewCountsReplacedOperations fixes that the prose partition of the
+// CRUD document names replaced operations: "derived" and "declared" alone would
+// leave a replaced operation outside the stated partition.
+func TestCRUDOverviewCountsReplacedOperations(t *testing.T) {
+	surface := operations.OperationSurface{
+		Operations: []operations.Operation{
+			{ID: "a.list.d", Kind: "list", Target: "d", Origin: "overridden", OverriddenBy: "a.browse"},
+			{ID: "a.read.d", Kind: "read", Target: "d", Origin: "derived"},
+			{ID: "a.create.d", Kind: "create", Target: "d", Origin: "declared", Autonomy: "attended"},
+		},
+		Rule: operations.SurfaceRule{ID: "tei.operation-surface/standard-crud", Version: "v3"},
+		Summary: operations.SurfaceSummary{
+			Operations: 3, Derived: 1, Declared: 1, Overridden: 1, Unattended: 1,
+		},
+	}
+	text := crudOverview("app", surface)
+	if !strings.Contains(text, "導出 1 件・置換 1 件・明示 1 件") {
+		t.Fatalf("the overview must count replaced operations inside the partition: %s", text)
+	}
 }

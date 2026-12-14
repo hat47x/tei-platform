@@ -19,17 +19,20 @@ const (
 	OperationSurfaceSchemaVersion = "tei.operations.operation-surface/v0"
 
 	operationSurfaceRuleID      = "tei.operation-surface/standard-crud"
-	operationSurfaceRuleVersion = "v2"
+	operationSurfaceRuleVersion = "v3"
 )
 
 // operationSurfaceRulePolicy is the derivation policy text covered by the rule
 // fingerprint. Changing a derivation rule without changing this text, or the
 // version, must fail review: the fingerprint is what lets a consumer tell that
 // two surfaces were produced by the same rules.
-const operationSurfaceRulePolicy = `standard-crud/v2
+const operationSurfaceRulePolicy = `standard-crud/v3
 list: requires a readable datasource alias and a persistence mapping
 read: requires a candidate key on the semantic data, else a persistence primary key
 autonomy: list and read are unattended because they have no effect
+conflicts carry the application whose declarations competed; with no application filter
+          two applications can report the same target, kind and detail and still be
+          told apart
 declared-pattern-priority/v1:
 ` + declaredPatternPolicy
 
@@ -97,9 +100,14 @@ type SurfaceGap struct {
 
 // SurfaceConflict records a declaration that contradicts the derivation.
 type SurfaceConflict struct {
-	Target string `json:"target"`
-	Kind   string `json:"kind"`
-	Detail string `json:"detail"`
+	// Application is the application whose declarations competed. It is
+	// present because the surface can be derived for every application at
+	// once: two applications can report the same target, kind and detail and
+	// still be distinct conflicts.
+	Application string `json:"application,omitempty"`
+	Target      string `json:"target"`
+	Kind        string `json:"kind"`
+	Detail      string `json:"detail"`
 }
 
 // SurfaceSummary counts the surface for readers and tests.
@@ -494,28 +502,21 @@ func persistenceForDatabase(mappings []persistence.Mapping, databaseID core.Cano
 	return out
 }
 
-// surfaceKey returns the attributes that identify one record. A candidate key,
+// surfaceKey returns the attributes that identify one record, read from the one
+// key-selection function the contract also reads (recordKeyIDs). A candidate key,
 // which is an authored business identity, is preferred over the persistence
 // primary key, which is a physical decision. The caller records which one was
 // used through the operation basis.
 func surfaceKey(element semantic.Data, mapping persistence.Mapping) []string {
-	keys := append([]semantic.CandidateKey(nil), element.CandidateKeys...)
-	sort.Slice(keys, func(i, j int) bool { return keys[i].ID < keys[j].ID })
-	if len(keys) > 0 && len(keys[0].Attributes) > 0 {
-		out := make([]string, 0, len(keys[0].Attributes))
-		for _, attribute := range keys[0].Attributes {
-			out = append(out, string(attribute))
-		}
-		return out
+	ids := recordKeyIDs(element, mapping)
+	if len(ids) == 0 {
+		return nil
 	}
-	if len(mapping.PrimaryKey) > 0 {
-		out := make([]string, 0, len(mapping.PrimaryKey))
-		for _, attribute := range mapping.PrimaryKey {
-			out = append(out, string(attribute))
-		}
-		return out
+	out := make([]string, 0, len(ids))
+	for _, attribute := range ids {
+		out = append(out, string(attribute))
 	}
-	return nil
+	return out
 }
 
 func operationID(applicationID core.CanonicalID, kind string, target core.CanonicalID) string {

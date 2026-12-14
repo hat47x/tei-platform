@@ -6,6 +6,32 @@
 - **既存の担当**: [#1158](https://github.com/hat47x/tei-platform/issues/1158)（型付き操作契約）、[#1124](https://github.com/hat47x/tei-platform/issues/1124)（三視点の編集・投影）、[#1178](https://github.com/hat47x/tei-platform/issues/1178)（情報開示）、[#259](https://github.com/hat47x/tei-platform/issues/259)（第二Application Target）、[#1180](https://github.com/hat47x/tei-platform/issues/1180)（Driver Scenario）。
 - **前提文書**: [CLI主入口](CLI_FIRST_INTERFACE_DESIGN.md)、[経路間の業務機能完全性](CROSS_ROUTE_FUNCTIONAL_PARITY_AND_TEST_DERIVATION.md)、[全体構成](../../docs/architecture.md)、[実装状況](../../docs/status.md)。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 対象と非対象](#1-対象と非対象)
+- [2. 呼出し経路と型付きOperation](#2-呼出し経路と型付きoperation)
+- [3. Desktop固有の状態分類](#3-desktop固有の状態分類)
+- [4. Host Resourceと安全性](#4-host-resourceと安全性)
+- [5. ローカル・接続・ハイブリッド](#5-ローカル接続ハイブリッド)
+- [6. Wails v3の採否判定（現時点では候補）](#6-wails-v3の採否判定現時点では候補)
+- [7. 最小Referenceの受入条件と負例](#7-最小referenceの受入条件と負例)
+- [8. 2026-11-03 追補：Wailsの上に構築するUI/Go拡張とStudio/生成Targetの切分け（Draft／NOT RUN）](#8-2026-11-03-追補wailsの上に構築するuigo拡張とstudio生成targetの切分けdraftnot-run)
+- [9. 2026-11-03 横断再深化：Wails UI拡張の実行時継続性とFunction配置（設計／NOT RUN）](#9-2026-11-03-横断再深化wails-ui拡張の実行時継続性とfunction配置設計not-run)
+- [10. 2026-11-08 実装に着手するDesktop D1の限定受入：Inspector・Source・配布資産・作用を混同しない](#10-2026-11-08-実装に着手するdesktop-d1の限定受入inspectorsource配布資産作用を混同しない)
+- [子Backend・CLI・Web・Plugin更新への接続（2026-11-14、設計候補）](#子backendcliwebplugin更新への接続2026-11-14設計候補)
+- [11. Desktop製品統合の現行判断と実測引継ぎ（2026-11-14）](#11-desktop製品統合の現行判断と実測引継ぎ2026-11-14)
+- [12. 同一Sourceから「編集・実データ・生成・実画面」へつなぐ最小製品一巡（2026-11-14）](#12-同一sourceから編集実データ生成実画面へつなぐ最小製品一巡2026-11-14)
+- [13. Desktopの操作境界を編集・認可・実消費まで通す（2026-11-14、設計・受入追補）](#13-desktopの操作境界を編集認可実消費まで通す2026-11-14設計受入追補)
+- [14. 標準データ構造からSourceへ戻れるDesktop投影と編集（2026-11-14、設計・受入追補）](#14-標準データ構造からsourceへ戻れるdesktop投影と編集2026-11-14設計受入追補)
+- [15. Desktopの起動・終了・再開を、保存済みの事実と画面の記憶に分ける（2026-11-14、設計・受入追補）](#15-desktopの起動終了再開を保存済みの事実と画面の記憶に分ける2026-11-14設計受入追補)
+- [16. CLIから育てる実質的セルフビルドとDesktopへの展開（2026-11-14、設計・受入追補）](#16-cliから育てる実質的セルフビルドとdesktopへの展開2026-11-14設計受入追補)
+- [17. 生成Inspectorを使った「定義が振る舞いを担う」最初の較正実験（2026-11-14、設計・実装引渡し）](#17-生成inspectorを使った定義が振る舞いを担う最初の較正実験2026-11-14設計実装引渡し)
+- [18. 意味Graphを起点とするSource→図解→コード生成の最小縦断（2026-11-14、設計・受入追補）](#18-意味graphを起点とするsource図解コード生成の最小縦断2026-11-14設計受入追補)
+- [19. Studioの選択対象をCLI・AIハーネスへ渡す最小経路（2026-11-14、設計・受入追補）](#19-studioの選択対象をcliaiハーネスへ渡す最小経路2026-11-14設計受入追補)
+- [20. PinからAIへの一往復を受け入れる順序（2026-11-15、実行前）](#20-pinからaiへの一往復を受け入れる順序2026-11-15実行前)
+
 ## 1. 対象と非対象
 
 Desktop Studioは、Sourceの参照・編集提案・差分確認・受理・投影に使う**開発者向けのAuthoring Client**である。Canonical SourceやApplication Driverの第二実装ではない。Web/CLIと同じ意味操作、Validation、Shared Acceptance、Authorization、Plugin/Capability解決を再利用する。

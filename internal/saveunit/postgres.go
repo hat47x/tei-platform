@@ -14,6 +14,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
+	"tei/internal/detaildigest"
 	"tei/internal/failure"
 	"tei/internal/semantic"
 )
@@ -526,6 +527,223 @@ func (s *PostgresStore) ReadSnapshot(keys []EntityKey) (StoreSnapshot, error) {
 	return s.readSnapshot(keys, func(query string, args []any) rowScanner {
 		return s.db.QueryRow(query, args...)
 	})
+}
+
+// DetailDigest reads the current digest of one detail set inside the caller's
+// transaction, so the comparison and the write cannot be separated by a
+// concurrent change.
+//
+// The digest is this store's own canonicalization: the child table's rows
+// rendered by the database in a fixed order (the child key's columns) and
+// concatenated, then hashed here. It is derived from the declarations — the
+// mapping names the table and the columns, the relation names the parent/child
+// key correspondence — so no application-side SQL is involved.
+//
+// A caller must present a digest this store produced. The value is opaque: it
+// is a guard over the read-to-save window, not a row version (a set restored to
+// its original rows reproduces the digest).
+func (s *PostgresStore) DetailDigest(ctx context.Context, ref DetailSetRef, tx Transaction) (string, error) {
+	pgTx, ok := tx.(*PostgresTransaction)
+	if !ok || pgTx == nil || pgTx.tx == nil {
+		return "", &SaveError{
+			Code:    "SAVE_PG_TRANSACTION",
+			Message: "the detail digest must be read inside the transaction the Saver began from the same store",
+		}
+	}
+	entry, err := s.mappingFor(ref.Target)
+	if err != nil {
+		return "", err
+	}
+	if entry.Mapping.Table == "" {
+		return "", &ConfigError{
+			Code:    "SAVE_PG_NO_MAPPING",
+			Message: fmt.Sprintf("%s has no table in its persistence mapping", ref.Target),
+		}
+	}
+
+	// The relation's declared key correspondence names the parent attribute and
+	// the child attribute that holds it. The store does not guess a foreign key.
+	keys := declaredRelationKeys(s.world, ref.Parent, ref.Relation)
+	if len(keys) == 0 {
+		return "", &SaveError{
+			Code:    "SAVE_PG_KEY_MISMATCH",
+			Message: fmt.Sprintf("relation %s declares no key correspondence, so the detail set cannot be scoped to its parent", ref.Relation),
+		}
+	}
+	parentKeys, err := s.keyColumns(ref.Parent)
+	if err != nil {
+		return "", err
+	}
+	parentValues, err := parseKeyString(ref.Parent, ref.ParentKey, parentKeys)
+	if err != nil {
+		return "", err
+	}
+
+	// Every child column that carries a parent key becomes a WHERE equality.
+	where := make([]string, 0, len(keys))
+	args := make([]any, 0, len(keys))
+	for _, key := range keys {
+		childColumn, ok := columnForAttribute(entry.Mapping, key.TargetAttribute)
+		if !ok {
+			return "", &ConfigError{
+				Code:    "SAVE_PG_KEY_ATTRIBUTE_UNMAPPED",
+				Message: fmt.Sprintf("%s child key %s does not resolve to a column", ref.Target, key.TargetAttribute),
+			}
+		}
+		value, ok := parentValueForAttribute(parentKeys, parentValues, key.SourceAttribute, s, ref.Parent)
+		if !ok {
+			return "", &SaveError{
+				Code:    "SAVE_PG_KEY_MISMATCH",
+				Message: fmt.Sprintf("%s parent key %s does not resolve to a value in %q", ref.Parent, key.SourceAttribute, ref.ParentKey),
+			}
+		}
+		where = append(where, fmt.Sprintf("t.%s = $%d", childColumn.Column, len(args)+1))
+		args = append(args, value)
+	}
+
+	// A digest does not represent a parent that is absent: the save is refused
+	// before it can ask for one (#8362).
+	parentMapping, err := s.mappingFor(ref.Parent)
+	if err != nil {
+		return "", err
+	}
+	parentWhere := make([]string, 0, len(keys))
+	parentArgs := make([]any, 0, len(keys))
+	for _, key := range keys {
+		column, ok := columnForAttribute(parentMapping.Mapping, key.SourceAttribute)
+		if !ok {
+			return "", &ConfigError{
+				Code:    "SAVE_PG_KEY_ATTRIBUTE_UNMAPPED",
+				Message: fmt.Sprintf("%s parent key %s does not resolve to a column", ref.Parent, key.SourceAttribute),
+			}
+		}
+		value, ok := parentValueForAttribute(parentKeys, parentValues, key.SourceAttribute, s, ref.Parent)
+		if !ok {
+			return "", &SaveError{
+				Code:    "SAVE_PG_KEY_MISMATCH",
+				Message: fmt.Sprintf("%s parent key %s does not resolve to a value in %q", ref.Parent, key.SourceAttribute, ref.ParentKey),
+			}
+		}
+		parentWhere = append(parentWhere, fmt.Sprintf("p.%s = $%d", column.Column, len(parentArgs)+1))
+		parentArgs = append(parentArgs, value)
+	}
+	var parentPresent int
+	if err := pgTx.tx.QueryRowContext(ctx, fmt.Sprintf(
+		"SELECT 1 FROM %s p WHERE %s", parentMapping.Mapping.Table, strings.Join(parentWhere, " AND ")),
+		parentArgs...).Scan(&parentPresent); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", &SaveError{
+				Code:    "SAVE_PG_PARENT_MISSING",
+				Message: fmt.Sprintf("%s has no row for %q, so the detail set has no parent to belong to", ref.Parent, ref.ParentKey),
+			}
+		}
+		return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
+	}
+
+	// The canonical digest is one definition shared with the collection adapter
+	// (#8359): declared attributes only, explicit expressions (never SELECT * or
+	// the database's row text), and the declared identifier key for the order.
+	columns := make([]detaildigest.Column, 0, len(entry.Mapping.Columns))
+	selects := make([]string, 0, len(entry.Mapping.Columns))
+	for _, column := range entry.Mapping.Columns {
+		columns = append(columns, detaildigest.Column{
+			Attribute: string(column.Attribute),
+			Storage:   column.Storage,
+			Precision: column.Precision,
+			Scale:     column.Scale,
+		})
+		if column.Storage == persistence.StorageDecimal {
+			// The exact text of a decimal, so the provider cannot round it on
+			// the way into the digest.
+			selects = append(selects, "t."+column.Column+"::text")
+			continue
+		}
+		selects = append(selects, "t."+column.Column)
+	}
+	order := make([]string, 0, len(entry.Mapping.PrimaryKey))
+	for _, attribute := range entry.Mapping.PrimaryKey {
+		column, ok := columnForAttribute(entry.Mapping, attribute)
+		if !ok {
+			return "", &ConfigError{
+				Code:    "SAVE_PG_KEY_ATTRIBUTE_UNMAPPED",
+				Message: fmt.Sprintf("%s primary key attribute %s does not resolve to a column, so the rows have no declared order", ref.Target, attribute),
+			}
+		}
+		order = append(order, "t."+column.Column)
+	}
+	if len(order) == 0 {
+		return "", &ConfigError{
+			Code:    "SAVE_PG_KEY_EMPTY",
+			Message: fmt.Sprintf("%s declares no key, so the rows have no declared order", ref.Target),
+		}
+	}
+
+	query := fmt.Sprintf(`SELECT %s FROM %s t WHERE %s ORDER BY %s`,
+		strings.Join(selects, ", "), entry.Mapping.Table, strings.Join(where, " AND "), strings.Join(order, ", "))
+	sqlRows, err := pgTx.tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
+	}
+	defer sqlRows.Close()
+
+	var digestRows []detaildigest.Row
+	for sqlRows.Next() {
+		raw := make([]any, len(columns))
+		pointers := make([]any, len(columns))
+		for i := range raw {
+			pointers[i] = &raw[i]
+		}
+		if err := sqlRows.Scan(pointers...); err != nil {
+			return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
+		}
+		row := make(detaildigest.Row, len(columns))
+		for i, column := range columns {
+			canonical, err := detaildigest.CanonicalValue(column, raw[i])
+			if err != nil {
+				return "", &SaveError{Code: "SAVE_PG_DIGEST_VALUE", Message: err.Error(), Cause: err}
+			}
+			row[i] = canonical
+		}
+		digestRows = append(digestRows, row)
+	}
+	if err := sqlRows.Err(); err != nil {
+		return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
+	}
+	digest, err := detaildigest.Of(columns, digestRows)
+	if err != nil {
+		return "", &SaveError{Code: "SAVE_PG_DIGEST_VALUE", Message: err.Error(), Cause: err}
+	}
+	return digest, nil
+}
+
+// ReadDetailDigest reads the digest in its own read-only transaction. A caller
+// uses it to read the set before deciding to save; the value it returns is the
+// one the Saver compares inside the save transaction.
+func (s *PostgresStore) ReadDetailDigest(ctx context.Context, ref DetailSetRef) (string, error) {
+	tx, err := s.UnitOfWork().Begin(ctx)
+	if err != nil {
+		return "", err
+	}
+	digest, digestErr := s.DetailDigest(ctx, ref, tx)
+	if rollbackErr := tx.Rollback(ctx); rollbackErr != nil && digestErr == nil {
+		return "", rollbackErr
+	}
+	return digest, digestErr
+}
+
+// parentValueForAttribute finds the value of one parent key attribute in the
+// parsed parent key string.
+func parentValueForAttribute(columns []keyColumn, values map[string]string, attribute core.CanonicalID, s *PostgresStore, parent core.CanonicalID) (string, bool) {
+	for _, column := range columns {
+		mapped, ok := columnForAttribute(s.mappings[parent].Mapping, attribute)
+		if !ok || mapped.Attribute != column.mapped.Attribute {
+			continue
+		}
+		if value, present := values[column.label]; present {
+			return value, true
+		}
+	}
+	return "", false
 }
 
 func (s *PostgresStore) readSnapshot(keys []EntityKey, row func(string, []any) rowScanner) (StoreSnapshot, error) {

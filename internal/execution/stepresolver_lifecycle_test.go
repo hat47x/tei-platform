@@ -62,7 +62,8 @@ func TestTheLifecycleSaysTheEffectWasRefused(t *testing.T) {
 }
 
 // TestAnInFlightCommandIsUnknown is the case that must not unlock a write: the
-// command was sent but nobody watched what happened.
+// command was sent but nobody watched what happened. Under C4 the answer is an
+// error, not a second word that means the same thing.
 func TestAnInFlightCommandIsUnknown(t *testing.T) {
 	lookup := lifecycleLookup{"cmd-1": {
 		CommandID:  "cmd-1",
@@ -71,12 +72,9 @@ func TestAnInFlightCommandIsUnknown(t *testing.T) {
 		Stage:      command.StageDispatched,
 	}}
 	resolver := execution.ResolveFromLifecycle(lookup, commandID)
-	outcome, err := resolver(context.Background(), "sales.close")
-	if err != nil {
-		t.Fatalf("resolve: %v", err)
-	}
-	if outcome != execution.ResolutionUnknown {
-		t.Fatalf("outcome=%q; an in-flight command is neither applied nor not applied", outcome)
+	_, err := resolver(context.Background(), "sales.close")
+	if err == nil {
+		t.Fatal("an in-flight command was answered instead of refused")
 	}
 }
 
@@ -89,12 +87,9 @@ func TestAnUnknownCommandIsUnknown(t *testing.T) {
 		Stage:      command.StageUnknown,
 	}}
 	resolver := execution.ResolveFromLifecycle(lookup, commandID)
-	outcome, err := resolver(context.Background(), "sales.close")
-	if err != nil {
-		t.Fatalf("resolve: %v", err)
-	}
-	if outcome != execution.ResolutionUnknown {
-		t.Fatalf("outcome=%q; an unknown outcome cannot be released", outcome)
+	_, err := resolver(context.Background(), "sales.close")
+	if err == nil {
+		t.Fatal("an unknown outcome was answered instead of refused")
 	}
 }
 
@@ -117,12 +112,9 @@ func TestACommandTheLifecycleNeverSawIsNotApplied(t *testing.T) {
 func TestAMissingCommandIdentityIsAnError(t *testing.T) {
 	lookup := lifecycleLookup{"cmd-1": {CommandID: "cmd-1", Stage: command.StageObserved, Outcome: command.OutcomeCommitted}}
 	resolver := execution.ResolveFromLifecycle(lookup, func(core.CanonicalID) string { return "" })
-	outcome, err := resolver(context.Background(), "sales.close")
+	_, err := resolver(context.Background(), "sales.close")
 	if err == nil {
-		t.Fatalf("a missing command identity was accepted: outcome=%q", outcome)
-	}
-	if outcome != execution.ResolutionUnknown {
-		t.Fatalf("outcome=%q; an error must not read as an answer", outcome)
+		t.Fatal("a missing command identity was accepted")
 	}
 }
 
@@ -144,17 +136,14 @@ func TestTheResolverRunsTheRealLifecycle(t *testing.T) {
 		t.Fatalf("dispatch: %v", err)
 	}
 	resolver := execution.ResolveFromLifecycle(lifecycle, commandID)
-	outcome, err := resolver(context.Background(), "sales.close")
-	if err != nil {
-		t.Fatalf("resolve: %v", err)
-	}
-	if outcome != execution.ResolutionUnknown {
-		t.Fatalf("outcome=%q; a dispatched command is in flight", outcome)
+	_, err := resolver(context.Background(), "sales.close")
+	if err == nil {
+		t.Fatal("a dispatched command was answered instead of refused")
 	}
 	if err := lifecycle.Observe("cmd-1", "owner", 1, command.OutcomeCommitted); err != nil {
 		t.Fatalf("observe: %v", err)
 	}
-	outcome, err = resolver(context.Background(), "sales.close")
+	outcome, err := resolver(context.Background(), "sales.close")
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}

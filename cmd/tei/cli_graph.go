@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -97,6 +99,13 @@ type graphReport struct {
 	Scope      string               `json:"scope"`
 	Projection graphview.Projection `json:"projection"`
 	Placement  *graphview.Placement `json:"placement,omitempty"`
+	// DeclarationsUnmatched names the subjects a -declarations file declared
+	// that no node of this projection carries. The layout drops them (a figure
+	// cannot draw what it does not show), but a caller needs to see the drop:
+	// an identifier typo otherwise appears only as position-missing on the
+	// subject the author meant. Empty means every declaration addressed a
+	// projected node.
+	DeclarationsUnmatched []string `json:"declarationsUnmatched,omitempty"`
 }
 
 // graphWalkReport is the result of a graph operation. It carries the operation's
@@ -166,8 +175,10 @@ type graphArgs struct {
 	// default.
 	DepthSet bool
 	// MaxDepth and MaxPaths bound a path search.
-	MaxDepth int
-	MaxPaths int
+	MaxDepth    int
+	MaxPaths    int
+	MaxDepthSet bool
+	MaxPathsSet bool
 	// Nodes lists the induced selection as <kind>:<id> selectors.
 	Nodes []string
 	// Scope names the scope the typed graph is read in. An empty value takes
@@ -178,6 +189,10 @@ type graphArgs struct {
 	// graph is then read from the draft's Diagram content instead of a
 	// Workspace, and -workspace must not be given.
 	DiagramPath string
+	// DeclarationsPath names a JSON file carrying the declared coordinates,
+	// instants and clock that the geo and timeline layouts require. The file
+	// is read only when the layout needs it; the other layouts ignore it.
+	DeclarationsPath string
 }
 
 func (args graphArgs) hasSubjectFlags() bool {
@@ -222,6 +237,12 @@ func graphCommand(out io.Writer, args graphArgs) (int, error) {
 		if args.Padding < 0 {
 			return resultInvalidArgument(out, graphCommandName, "graph requires a non-negative -padding")
 		}
+		if args.Layout == "geo" || args.Layout == "timeline" {
+			if args.DeclarationsPath == "" {
+				return resultInvalidArgument(out, graphCommandName,
+					"graph -layout "+args.Layout+" draws declared values; name a JSON file with -declarations")
+			}
+		}
 	}
 	if !graphview.ValidFigure(graphview.Figure(args.Figure)) {
 		return resultInvalidArgument(out, graphCommandName,
@@ -233,17 +254,113 @@ func graphCommand(out io.Writer, args graphArgs) (int, error) {
 	}
 	report := graphReport{Scope: usedScope, Projection: projected}
 	if args.Layout != "" {
-		placement, err := graphview.Lay(graphview.LayoutRequest{
+		layoutRequest := graphview.LayoutRequest{
 			Projection: projected,
 			Layout:     args.Layout,
 			Bounds:     graphview.Bounds{Width: args.Width, Height: args.Height, Padding: args.Padding},
-		})
+		}
+		if args.Layout == "geo" || args.Layout == "timeline" {
+			declarations, err := readGraphDeclarations(args.DeclarationsPath)
+			if err != nil {
+				return resultLoadFailure(out, graphCommandName, err)
+			}
+			layoutRequest.CRS = declarations.CRS
+			layoutRequest.AxisOrder = declarations.AxisOrder
+			layoutRequest.Clock = declarations.Clock
+			// Resolve the declared subjects to the projection's nodes by
+			// matching scope, kind and ID. The layout drops a declaration for a
+			// subject the projection does not carry — a figure cannot draw what
+			// it does not show — but dropping it silently would leave a typo in
+			// the file visible only as position-missing on the subject the
+			// author meant. So the ones that match no node are named in the
+			// answer instead of being forgotten.
+			projectedKey := make(map[modelref.Key]bool, len(projected.Nodes))
+			for _, node := range projected.Nodes {
+				projectedKey[node.Key] = true
+			}
+			unmatched := make([]string, 0, 0)
+			for _, dp := range declarations.Positions {
+				key := modelref.Key{Scope: dp.Scope, Subject: subject.Subject{Kind: dp.Kind, ID: dp.ID}}
+				if !projectedKey[key] {
+					unmatched = append(unmatched, declaredSubjectName(dp.Scope, dp.Kind, dp.ID))
+				}
+				layoutRequest.Positions = append(layoutRequest.Positions, graphview.DeclaredPosition{
+					Key: key,
+					X:   dp.X, Y: dp.Y,
+				})
+			}
+			for _, di := range declarations.Instants {
+				key := modelref.Key{Scope: di.Scope, Subject: subject.Subject{Kind: di.Kind, ID: di.ID}}
+				if !projectedKey[key] {
+					unmatched = append(unmatched, declaredSubjectName(di.Scope, di.Kind, di.ID))
+				}
+				layoutRequest.Instants = append(layoutRequest.Instants, graphview.DeclaredInstant{
+					Key: key,
+					At:  di.At,
+				})
+			}
+			report.DeclarationsUnmatched = unmatched
+		}
+		placement, err := graphview.Lay(layoutRequest)
 		if err != nil {
 			return resultInvalidArgument(out, graphCommandName, err.Error())
 		}
 		report.Placement = &placement
 	}
 	return emitResult(out, resultEnvelope(graphCommandName, "", report), 0)
+}
+
+// graphDeclarationsFile is the shape of the JSON file the -declarations flag
+// names. Subjects are addressed by scope, kind and ID, so a caller never has
+// to know the projection's surface IDs.
+type graphDeclarationsFile struct {
+	CRS       string `json:"crs,omitempty"`
+	AxisOrder string `json:"axisOrder,omitempty"`
+	Clock     string `json:"clock,omitempty"`
+	Positions []struct {
+		Scope string  `json:"scope"`
+		Kind  string  `json:"kind"`
+		ID    string  `json:"id"`
+		X     float64 `json:"x"`
+		Y     float64 `json:"y"`
+	} `json:"positions,omitempty"`
+	Instants []struct {
+		Scope string  `json:"scope"`
+		Kind  string  `json:"kind"`
+		ID    string  `json:"id"`
+		At    float64 `json:"at"`
+	} `json:"instants,omitempty"`
+}
+
+// utf8BOM is the byte order mark a Windows editor writes in front of a UTF-8
+// file. RFC 8259 lets a parser ignore a BOM at the start of the text, and the
+// repository's own lexer already ignores one; a declarations file written by
+// PowerShell's `Out-File -Encoding utf8` is a normal way to produce this file, so
+// refusing it would report a parse error about a document the author cannot see
+// anything wrong with.
+var utf8BOM = []byte("\xef\xbb\xbf")
+
+// declaredSubjectName writes one declared subject the way the declarations file
+// addresses it. It is the identifier a caller can search for in their own file,
+// not a surface ID.
+func declaredSubjectName(scope, kind, id string) string {
+	return scope + "/" + kind + "/" + id
+}
+
+func readGraphDeclarations(path string) (graphDeclarationsFile, error) {
+	var decl graphDeclarationsFile
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return decl, fmt.Errorf("graphview: read declarations file: %w", err)
+	}
+	// Only the leading BOM is ignored. A BOM anywhere else stays a parse error:
+	// it means the bytes are not the single UTF-8 document the caller believes
+	// they wrote.
+	raw = bytes.TrimPrefix(raw, utf8BOM)
+	if err := json.Unmarshal(raw, &decl); err != nil {
+		return decl, fmt.Errorf("graphview: parse declarations file: %w", err)
+	}
+	return decl, nil
 }
 
 // graphOperationJSON answers one walk over the typed graph.
@@ -304,6 +421,12 @@ func graphOperationJSON(out io.Writer, args graphArgs) (int, error) {
 		} else if args.ToSubjectKind != "" || args.ToSubjectID != "" {
 			return resultInvalidArgument(out, graphCommandName, "graph -to-subject-* flags require -graph-op paths")
 		}
+	}
+	if args.DepthSet && operation != GraphOperationNeighborhood {
+		return resultInvalidArgument(out, graphCommandName, "graph -graph-op "+args.Operation+" takes no -depth")
+	}
+	if operation != GraphOperationPaths && (args.MaxDepthSet || args.MaxPathsSet || args.MaxDepth != 0 || args.MaxPaths != 0) {
+		return resultInvalidArgument(out, graphCommandName, "graph -max-depth and -max-paths require -graph-op paths")
 	}
 	if args.DepthSet && args.Depth < 0 {
 		return resultInvalidArgument(out, graphCommandName, "graph requires a non-negative -depth")
@@ -389,6 +512,7 @@ func graphOperationAnswer(out io.Writer, args graphArgs, operation GraphOperatio
 	switch operation {
 	case GraphOperationDegrees:
 		report.Result = adjacency.Degrees()
+		report.Skipped = adjacency.Skipped()
 		report.Direction = ""
 	case GraphOperationNeighborhood:
 		subgraph, err := adjacency.Neighborhood([]modelref.Key{fromKey}, direction, args.Depth)

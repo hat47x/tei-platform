@@ -111,8 +111,72 @@ Canonical / candidate Graph（modelref.Graph, schema tei.modelref.v0）
 
 1. **CLI に出すか。** 出すなら `tei graph` 系の read-only サブコマンドとして、`tei.commands` のカタログ、schema version、引数契約へ載せる。今は Go パッケージとテストだけに留める。CLI の公開面は既存の `trace`／`inspect` と同程度の証拠（実 Workspace、独立 Expected、実表示）を要求するためである。
 2. **投影の入力粒度。** ~~現在の `Project` は `modelref.Graph` しか受け取らない。`derivedbridge.Projection` や三要素の `DiagramContent` から同じ型へ落とす変換を誰が所有するかは決めていない。~~ **半分を決めた（2026-12-06）。** `derivedbridge.Projection` は `modelref.Graph` を**欄として既に持つ**ので、変換は不要（`Project` に `proj.Graph` を渡すだけ。`internal/operations` の `WorkspaceGraph` がまさにそれをしている）。三要素の `DiagramContent` については、新設の `internal/modelref/diagrambridge` が所有する（`derivedbridge` と同じ位置づけ——**modelref への読み取り専用の投影**であり、入力を変えない）。`diagrambridge.DiagramGraph(content, scope)` は、ノードをモデル自身の layer（data | function | business）に応じた閉じた kind 集合 `three-element-data`／`three-element-function`／`three-element-business` へ置く。**Workspace 投影の kind を借用しない**——Function を application-pattern として置くと、モデルが宣言していない意味を読ませることになる。したがって trace はこの種を `UNSUPPORTED_SUBJECT_KIND` で拒否する。これは正直な答えである（三要素モデルは Workspace ではない）。未知の layer はノードごとに `unknown-layer:<id>:<layer>` と名指し、両端点が materializeできない辺は `edge-materializes-no-<side>:<edgeID>` と名指して graph に入れない（derivedbridge と同じ「捨てずに名指す」規約）。scope は必須（図はモデルを名指すが文脈を名指さないため、既定を作らない）。**CLI 入口も公開した（2026-12-06、同日）。** `tei graph -diagram <draft.json> -graph-op <op> -scope <s>` として、文書ドラフト（`model document-draft -document-kind three-element-diagram` の出力。CLI封筒の形と素のドラフトの形の両方を受け、封筒が `ok:false` を報告していれば採掘せず拒否する）の最初の diagram occurrence を読み、ウォーク演算をその変換グラフへ答える。`-workspace` とは排他（同時指定は `INVALID_ARGUMENT`）。図法への投影（`-figure`）は**意図的に出していない**——変換グラフの図としての正しさは別の受入であり、まずウォークで内容を読めることを証拠にする段階である。direction 検査は Workspace 経路と同じ `graphDirection` で行う（`-diagram` は `graphOperationAnswer` を直接呼ぶため、検査を入口に置いた）。**実測（`testdata/three-element/order-system` から生成した実ドラフト、2026-12-06）**：`degrees` は9ノード（`three-element-*` のkindつき）、`induced -nodes order,customer` は2ノード、`reachable -from salesDesk -direction outgoing` は4ノード・4辺・非循環。**ドラフトの解析を共有の front に寄せた（2026-12-07）**：`diagrambridge.ParseDiagramDraft(raw []byte)` が CLI封筒の形と素のドラフトの形の両方を受け、`ok:false` の封筒は採掘せず拒否する。CLI はこれを通して読み、Studio がドラフトを文字列として受け取る案（GRAPH_CLI §5.5 の (b) 案）も同じ関数を読むため、**2つの入口が「ドラフトとは何か」について食い違う余地がない**。**残る未決**：CRUD 欄の扱い、図法への投影の受入。
-3. **図法の追加。** ~~状態遷移図・時系列・地図などは、それぞれ「表現できないもの」が違う。図法を足すときは Loss の語彙も一緒に足す。~~ **`flow` を足した（2026-12-07）。** 一方向の流れを主張する図法——分岐と合流は描け、同じ2点間を逆向きに流れる2本目の辺は `back-edge` として名指す（先に処理された向きが描かれ、逆向きが Loss になる。辺は正規順序で処理されるため、どちらが先かは宣言順ではなく key 順で決まる）。`sequence` との違いは、sequence が同じ向きの平行辺を `parallel-edge` とする一方、flow は同じペアの**逆向き**を `back-edge` とする点である。忠実な配置は sequence レイアウトだけで、他の layout との組は `edge-not-drawable`（at: layout）の Loss で申告する。実測（`reference/workspace`、2026-12-07）: 81ノード・107辺・Loss 0（参照グラフに逆方向辺は無い）、`-layout sequence` との組は layout mismatch 無し。合成試験で `back-edge` の発火を固定（`TestFlowFigureKeepsBranchesAndNamesBackEdges`）。**状態遷移図は `state` として実装した（2026-12-08）**——状態chartの意味論に合わせ、自己遷移と同一対の異なるイベントを描き、イベントの無い弧を `transition-without-event` として名指す。合成試験は `TestStateFigureDrawsTransitionsAndNamesEventlessArcs`。実測（`reference/workspace`、2026-12-08）: 81ノード107辺Loss 0（空の関係は無い）、`-layout grid` では layout mismatch 1件を申告、`-layout layered` では mismatch 無し。**地図は `map` 図法と `geo` 配置として実装した（2026-12-09）**——地図が主張するのは「対象は宣言された位置にある」ことであり、位置は**呼出し側の宣言からだけ**来る。`geo` 配置は CRS と軸順（`lon-lat`／`lat-lon` の閉集合。EPSG:4326 が緯度先であるような軸順は値・形・表示順から推定しない）の宣言を必須にし、空白のみの CRS・無宣言・非有限な宣言座標は配置前に拒否する。宣言の無い対象は `position-missing` を1件ずつ名指して配置しない（位置を発明しない）。**時系列は `time-series` 図法と `timeline` 配置として実装した（2026-12-09、同日）**——時系列が主張するのは「対象は宣言された時刻にある」ことであり、瞬間は**呼出し側が宣言した時計の上からだけ**来る。`timeline` 配置は時計の宣言を必須にし（無宣言・空白のみ・非有限な瞬間は配置前に拒否。時計は記録して解釈・変換しない——計画時刻と観測時刻の区別は宣言側に属する）、宣言の無い対象は `time-missing` を1件ずつ名指して配置しない。**軸の順序は宣言された時刻順であって、ID 順でも配置順でもない**（ID 順と時刻順を入れ替えた fixture で固定）。同じ瞬間を宣言した対象は同じ x を共有する。geo と同じく**描画点を丸めず**、`TimeFit`（clock・scale・origin・offset）で逆写像 `at = origin + (pixel - offset) / scale` を提供し、その誤差は3桁の量子化を含まないが復元できる精度は offset・scale・宣言範囲に依存する。合成試験は `timeline_layout_test.go` が次を固定する：宣言瞬間の手計算照合、軸順＝宣言時刻順（ID 順と入れ替えた fixture）、共存する対象の共有 x、未宣言対象の名指し、Renderer入力の拒否、無宣言での全件未配置、時計空白・二重瞬間・非有限瞬間の拒否、他layoutとの組の申告、決定性、零 span の中心化、視界外の瞬間の無視、B=3·2^40 の中間点が丸め無しで厳密に戻る反例、微小 span で scale が溢れる場合と分数幅で丸めが端を超える場合の bounds 内収まり、canvas 上限の拒否。加えて全 layout 共通の投影不変試験へ timeline が参加する。**graphedit は timeline 配置の点の移動と Undo/Redo を拒否する（履歴付き復元セッションを含む）**——geo と同じ理由である。**実測（`reference/workspace`、2026-12-09）**: `tei graph -figure time-series` は `network` と同じ81ノード・107辺・Loss 件数（`Figure` は別の値）を返し、`-layout timeline` は時計の未宣言を名指して拒否する——瞬間の入力面（CLI フラグ・実時系列データ・実画面・時計間変換）は未実装であり、それが現時点で正直な答えである。適用する変換は**一様相似**（等比・無回転・無軸交換）に限り、**宣言最小値を原点とする相対**で適用して巨大な原点距離での桁落ちを避け、`GeoFit` として記録して逆変換 `declared = origin + (pixel - offset) / scale` を可能にする。**geo は描画点を丸めない**——丸め連鎖 `round(v*1000)/1000` は乗算・整数化・除算のそれぞれで丸め、大きい座標では誤差の上限を導けないためである（B=3·2^40、v=B+21/2048 で 2/2048 px ずれる反例がある）。決定性は binary64 の決定論で保ち、逆写像の誤差は浮動小数点演算の数 ulp のみである。`Scale 0`（未配置）は逆写像の対象外である。2箇所に位置を宣言した入力、表現できない変換（微小 span で scale が溢れる場合）、丸め契約が binary64 で成立しない大きさの canvas（2^42 以上）は拒否する。忠実な組は map＋geo だけである（他の layout との組は layout mismatch を申告し、その場合は全点が配置される）。`graphedit` は geo 配置の点の移動と Undo/Redo を拒否する——履歴を持って JSON から復元したセッションも含め、動かした点で記録した変換が嘘をつくからである。合成試験は `geo_layout_test.go` が次を固定する：宣言位置の手計算照合、未宣言対象の名指し、Renderer入力の拒否、無宣言での全件未配置、CRS（空白を含む）・軸順・二重位置・非有限座標・非有限または丸め不能な canvas の拒否、他layoutとの組の申告、決定性、零 span の中心化、原点から遠い準同一座標と丸めを超える幅が範囲内に留まること、逆写像が浮動小数点誤差のみで宣言値へ戻ること（B=3·2^40 の中間点が丸め無しで厳密に戻る反例を含む）、両軸順で点が不変、視界外の位置の無視。加えて全 layout 共通の投影不変試験へ geo が参加する。**実測（`reference/workspace`、2026-12-09）**: `tei graph -figure map` は `network` と同じ81ノード・107辺・Loss 件数（`Figure` は別の値）を返し、`-layout geo` は CRS の未宣言を名指して拒否する——位置の入力面（CLI フラグ・実地図データ・実画面・CRS 間変換）は未実装であり、それが現時点で正直な答えである。**時系列の実測（`reference/workspace`、2026-12-09）**: `tei graph -figure time-series` は `network` と同じ81ノード・107辺・Loss 件数（`Figure` は別の値）を返し，`-layout timeline` は時計の未宣言を名指して拒否する——瞬間の入力面（CLI フラグ・実時系列データ・実画面・時計間変換）は未実装であり、それが現時点で正直な答えである。**§6.3 が名指した三つの図法（状態遷移・時系列・地図）は、これで全て実装された。**
+3. **図法の追加。** ~~状態遷移図・時系列・地図などは、それぞれ「表現できないもの」が違う。図法を足すときは Loss の語彙も一緒に足す。~~ **`flow` を足した（2026-12-07）。** 一方向の流れを主張する図法——分岐と合流は描け、同じ2点間を逆向きに流れる2本目の辺は `back-edge` として名指す（先に処理された向きが描かれ、逆向きが Loss になる。辺は正規順序で処理されるため、どちらが先かは宣言順ではなく key 順で決まる）。`sequence` との違いは、sequence が同じ向きの平行辺を `parallel-edge` とする一方、flow は同じペアの**逆向き**を `back-edge` とする点である。忠実な配置は sequence レイアウトだけで、他の layout との組は `edge-not-drawable`（at: layout）の Loss で申告する。実測（`reference/workspace`、2026-12-07）: 81ノード・107辺・Loss 0（参照グラフに逆方向辺は無い）、`-layout sequence` との組は layout mismatch 無し。合成試験で `back-edge` の発火を固定（`TestFlowFigureKeepsBranchesAndNamesBackEdges`）。**状態遷移図は `state` として実装した（2026-12-08）**——状態chartの意味論に合わせ、自己遷移と同一対の異なるイベントを描き、イベントの無い弧を `transition-without-event` として名指す。合成試験は `TestStateFigureDrawsTransitionsAndNamesEventlessArcs`。実測（`reference/workspace`、2026-12-08）: 81ノード107辺Loss 0（空の関係は無い）、`-layout grid` では layout mismatch 1件を申告、`-layout layered` では mismatch 無し。**地図は `map` 図法と `geo` 配置として実装した（2026-12-09）**——地図が主張するのは「対象は宣言された位置にある」ことであり、位置は**呼出し側の宣言からだけ**来る。`geo` 配置は CRS と軸順（`lon-lat`／`lat-lon` の閉集合。EPSG:4326 が緯度先であるような軸順は値・形・表示順から推定しない）の宣言を必須にし、空白のみの CRS・無宣言・非有限な宣言座標は配置前に拒否する。宣言の無い対象は `position-missing` を1件ずつ名指して配置しない（位置を発明しない）。**時系列は `time-series` 図法と `timeline` 配置として実装した（2026-12-09、同日）**——時系列が主張するのは「対象は宣言された時刻にある」ことであり、瞬間は**呼出し側が宣言した時計の上からだけ**来る。`timeline` 配置は時計の宣言を必須にし（無宣言・空白のみ・非有限な瞬間は配置前に拒否。時計は記録して解釈・変換しない——計画時刻と観測時刻の区別は宣言側に属する）、宣言の無い対象は `time-missing` を1件ずつ名指して配置しない。**軸の順序は宣言された時刻順であって、ID 順でも配置順でもない**（ID 順と時刻順を入れ替えた fixture で固定）。同じ瞬間を宣言した対象は同じ x を共有する。geo と同じく**描画点を丸めず**、`TimeFit`（clock・scale・origin・offset）で逆写像 `at = origin + (pixel - offset) / scale` を提供し、その誤差は3桁の量子化を含まないが復元できる精度は offset・scale・宣言範囲に依存する。合成試験は `timeline_layout_test.go` が次を固定する：宣言瞬間の手計算照合、軸順＝宣言時刻順（ID 順と入れ替えた fixture）、共存する対象の共有 x、未宣言対象の名指し、Renderer入力の拒否、無宣言での全件未配置、時計空白・二重瞬間・非有限瞬間の拒否、他layoutとの組の申告、決定性、零 span の中心化、視界外の瞬間の無視、B=3·2^40 の中間点が丸め無しで厳密に戻る反例、微小 span で scale が溢れる場合と分数幅で丸めが端を超える場合の bounds 内収まり、canvas 上限の拒否。加えて全 layout 共通の投影不変試験へ timeline が参加する。**graphedit は timeline 配置の点の移動と Undo/Redo を拒否する（履歴付き復元セッションを含む）**——geo と同じ理由である。**実測（`reference/workspace`、2026-12-09）**: `tei graph -figure time-series` は `network` と同じ81ノード・107辺・Loss 件数（`Figure` は別の値）を返し、`-layout timeline` は時計の未宣言を名指して拒否する——瞬間の入力面は **`-declarations` フラグによる JSON ファイル経路で実装済み**（2026-12-09。clock・instants を JSON で渡す）。実時系列データ・実画面・時計間変換は未実装。適用する変換は**一様相似**（等比・無回転・無軸交換）に限り、**宣言最小値を原点とする相対**で適用して巨大な原点距離での桁落ちを避け、`GeoFit` として記録して逆変換 `declared = origin + (pixel - offset) / scale` を可能にする。**geo は描画点を丸めない**——丸め連鎖 `round(v*1000)/1000` は乗算・整数化・除算のそれぞれで丸め、大きい座標では誤差の上限を導けないためである（B=3·2^40、v=B+21/2048 で 2/2048 px ずれる反例がある）。決定性は binary64 の決定論で保ち、逆写像の誤差は浮動小数点演算の数 ulp のみである。`Scale 0`（未配置）は逆写像の対象外である。2箇所に位置を宣言した入力、表現できない変換（微小 span で scale が溢れる場合）、丸め契約が binary64 で成立しない大きさの canvas（2^42 以上）は拒否する。忠実な組は map＋geo だけである（他の layout との組は layout mismatch を申告し、その場合は全点が配置される）。`graphedit` は geo 配置の点の移動と Undo/Redo を拒否する——履歴を持って JSON から復元したセッションも含め、動かした点で記録した変換が嘘をつくからである。合成試験は `geo_layout_test.go` が次を固定する：宣言位置の手計算照合、未宣言対象の名指し、Renderer入力の拒否、無宣言での全件未配置、CRS（空白を含む）・軸順・二重位置・非有限座標・非有限または丸め不能な canvas の拒否、他layoutとの組の申告、決定性、零 span の中心化、原点から遠い準同一座標と丸めを超える幅が範囲内に留まること、逆写像が浮動小数点誤差のみで宣言値へ戻ること（B=3·2^40 の中間点が丸め無しで厳密に戻る反例を含む）、両軸順で点が不変、視界外の位置の無視。加えて全 layout 共通の投影不変試験へ geo が参加する。**実測（`reference/workspace`、2026-12-09）**: `tei graph -figure map` は `network` と同じ81ノード・107辺・Loss 件数（`Figure` は別の値）を返し、`-layout geo` は CRS の未宣言を名指して拒否する——位置の入力面は **`-declarations` フラグによる JSON ファイル経路で実装済み**（2026-12-09。CRS・軸順・positions を JSON で渡し、subject は scope/kind/id で名指す）。実地図データ・実画面・CRS 間変換は未実装。**時系列の実測（`reference/workspace`、2026-12-09）**: `tei graph -figure time-series` は `network` と同じ81ノード・107辺・Loss 件数（`Figure` は別の値）を返し，`-layout timeline` は時計の未宣言を名指して拒否する——瞬間の入力面は **`-declarations` フラグによる JSON ファイル経路で実装済み**（2026-12-09。clock・instants を JSON で渡す）。実時系列データ・実画面・時計間変換は未実装。**§6.3 が名指した三つの図法（状態遷移・時系列・地図）は、これで全て実装された。**
 4. **Studio 接続。** `reference/tei-studio-graph` は座標を Consumer が用意する規約なので、`RendererInput` をそのまま渡せる。実画面での投影の正しさは別の受入である。
+
+### 6.3 Studio の二つのグラフ面（実測・2026-12-12）
+
+Studio には**グラフを描く面が二つあり、まだ繋がっていない**。実測で確かめた。
+
+| 面 | 実装 | 何を運ぶか | 検収 |
+| --- | --- | --- | --- |
+| Studio Host の投影 | `internal/studiohost` の `GraphProjection(id, figure, layout, width, height)` が `Projection`・`Placement`・`RendererInput` を返す | **figure と layout を含む**。`RendererInput` は配置点から導出される | **検収済み**：`internal/studiohost/renderer_bridge_test.go` が Host の応答を JSON 化し、`rendererInput` を実 TypeScript レンダラへ渡して座標一致を確かめる（#8495） |
+| Studio UI の描画 | `reference/tei-studio-workbench/main.ts` が `mountReadonlyGraph` を呼び、`relatedGraph(entries, subject).input` を渡す | **figure も layout も無い**。inspection の対象から作る関連グラフ | UI 側の試験はあるが、**Host の投影を一度も呼ばない**（`GraphProjection` の参照が UI 側に無いことを実測） |
+
+**帰結**：`tei graph` の figure／layout とその配置は Host API としては存在し、その文書が実レンダラに通ることも検収済みだが、**Studio の画面で figure や layout を選ぶ経路は無い**。UI のグラフは inspection 由来で、図法の Loss も配置の Loss も運ばない。
+
+**未実装（Studio/UI 側の受入）**：UI が `GraphProjection` を呼び、figure と layout を選択し、返る `RendererInput` を `mountReadonlyGraph` へ渡す経路。受入は実 Wails／WebView2 の画面で、図法の Loss と配置の Loss が画面に出ることを独立した期待と照合する。判断の主体は Studio／UI（Host 呼び出しと UI 状態の設計）であり、この文書と検収は**契約とレンダラ境界まで**を対象とする。
+
+### 6.4 宣言をどの scope で名指すか（実測・2026-12-12）
+
+宣言（位置・瞬間）は subject を `scope/kind/id` で名指すので、**consumer が読む scope を知らないと宣言が全部 unmatched になる**。二つの入口で scope の扱いが違うことを実測で確かめた。
+
+| 入口 | scope の決め方 | 実測 |
+| --- | --- | --- |
+| CLI `tei graph -declarations` | `-scope` で指定でき、既定は `default` | `-scope default` → projection の `scope` は `default` |
+| Studio Host `GraphProjection`／`GraphProjectionDeclared` | **scope 引数を持たない**。内部で `""` を渡す | `""` → projection の `scope` は **`reference-observation`**（同名 kind/id でも qualified key が変わる） |
+
+**帰結（両入口を同じ文書で使う条件）**：宣言文書の `scope` は、**その consumer の projection が報告する scope と一致させる**。Host は応答の `Projection.Scope` で自分の scope を返すので、宣言を作る側はそれを読んで名指せばよい（CLI は `-scope` で同じ値へ揃える）。この条件を満たすと、同じ文書が CLI と Host で**同じ点を同じ座標に置く**ことを検収した（`cmd/tei/graph_declarations_pair_test.go`、#8597）。
+
+**未実装（Host API の判断）**：Host に scope を渡す口は無い。scope を選べるようにするか（API 追加）、Host の scope を固定のままにするかは **Studio／Host API の Owner** が決める。本検収は「scope を揃えれば同じ絵になる」ことと「Host の scope は応答から読める」ことまでを固定し、API の形は決めていない。
+
+### 6.5 生成 Web にグラフの面は無い（実測・2026-12-12）
+
+図法・配置の成果がどの面に出ているかを、参照の有無で実測した。
+
+| 面 | パッケージ | グラフ参照 | 意味 |
+| --- | --- | --- | --- |
+| Studio Host | `internal/studiohost` | **あり**（`GraphProjection`／`GraphProjectionDeclared`／`RendererInput`） | 図法・配置・宣言を返す唯一の面 |
+| デスクトップ Host | `internal/desktophost` | **0 件** | 図を運ばない |
+| サービス Host | `internal/servicehost` | **0 件** | 図を運ばない |
+| **生成 Web（`tei target` の画面）** | `internal/targetgen` | **0 件** | 画面は行・Rule・値の表示だけ。図法・配置・Loss を運ばない |
+
+**帰結**：図法・配置の成果は**Studio Host の 1 面だけ**に存在する。生成 Web の画面に図を出す経路は無く、そこには図法の Loss も配置の Loss も現れない。
+
+**未実装（生成側の受入・主体は targetgen／生成 Web の Owner）**：生成 Web に図を出すには、生成時に「どの figure・layout か」「宣言（位置・瞬間・CRS・時計）をどこから読むか」「Loss をどこに表示するか」を決めて、`rendererInput` を画面へ埋め込む必要がある。本検収は**現状の不在**を測っただけで、生成の形は決めていない。決めた時点でこの節を更新する。
+
+### 6.6 Loss 閉集合のうち生成されない 1 種（実測・判断待ち・2026-12-14）
+
+`internal/graphview` は 12 種の Loss コードを**閉集合**として宣言している。12 種のうち 11 種は最小構成で実際に発生させられることを確かめた（`internal/graphview/loss_code_reachability_test.go`）。**残る 1 種 `unresolvable-edge` は、どのコードパスも生成しない。**
+
+**実測**：
+
+| 事実 | 内容 |
+| --- | --- |
+| 宣言 | `LossUnresolvableEdge LossCode = "unresolvable-edge"`（`projection.go`）。doc コメントは「端点が両方宣言されていない辺」を意味すると書く |
+| 生成箇所 | **0 件**（リポジトリ全体で、定数定義・語彙試験・台帳・国勢調査の参照だけ） |
+| 実際の扱い | 端点が解決できない辺は **`Projection.SkippedEdges`** に入る。Loss は追加されない |
+| 帰結 | 閉集合は「12 種」を主張するが、consumer が観測できるのは 11 種 + `SkippedEdges` |
+
+**判断が要る理由**：閉集合は consumer が読む契約である（CLI の JSON 封筒・レンダラの入力・Studio Host の応答がコード名を持ち運ぶ）。この 1 種を
+
+- **A. 生成する**（未解決辺にも `unresolvable-edge` の Loss を追加する。`SkippedEdges` との二重表現をどう整理するかを決める必要がある）
+- **B. 閉集合から外す**（12 → 11 種。既存 consumer が `unresolvable-edge` を名指していないことを確かめたうえで語彙を縮める）
+
+のどちらにするかは**語彙の変更**であり、`internal/graphview` の Loss 語彙の Owner が決める。本検収はどちらも実装していない。
+
+**判断が下りたときに落ちる検査**：`TestTheLossClosedSetIsAccountedFor` が `unresolvable-edge` を「生成されない 1 種」として台帳に持ち、**生成が始まったら失敗する**（台帳の更新を強制する）。語彙を 11 種へ縮める場合は、閉集合を列挙している 3 か所（`internal/graphview/vocabulary_test.go`・`cmd/tei/graph_combinations_test.go`・`cmd/tei/graph_loss_census_test.go`）と台帳を同じ変更で直す。
+
 
 ## 7. この文書が主張しないこと
 

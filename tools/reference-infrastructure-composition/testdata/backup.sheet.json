@@ -1,0 +1,14 @@
+{
+  "schema": "tei.infrastructure.nfr-sheet/v0",
+  "id": "recovery_workload",
+  "components": [
+    {"id": "recovery.api", "kind": "service", "instances": 1}
+  ],
+  "stores": [
+    {"id": "recovery.ledger", "kind": "relational", "engine": "postgres"}
+  ],
+  "requirements": [
+    {"id": "backup", "category": "backup", "statement": "backup and restore is a declared mechanism"}
+  ],
+  "requiredTargets": ["aws", "gcp", "onprem"]
+}

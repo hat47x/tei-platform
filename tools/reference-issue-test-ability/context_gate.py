@@ -593,7 +593,15 @@ def selected_subject_source_slice(docs: dict[str, dict]) -> tuple[dict, list[str
     def primary_refs(refs):
         return [x for x in refs if isinstance(x, dict) and x.get("subject") == TARGET]
 
-    current_refs, indexed_refs = primary_refs(selected_refs), primary_refs(all_refs)
+    def primary_definition(refs):
+        # The selected subject carries its definition and, since capability
+        # value-type tokens became indexed usages, the capabilities that name
+        # it too. The definition anchor is what this check pins, so the
+        # comparison filters to the definition role; usages are legitimate
+        # company and are not required to be absent.
+        return [x for x in primary_refs(refs) if x.get("role") == "definition"]
+
+    current_refs, indexed_refs = primary_definition(selected_refs), primary_definition(all_refs)
     ref_ok = (len(current_refs) == len(indexed_refs) == 1
               and current_refs[0] == indexed_refs[0]
               and current_refs[0].get("role") == "definition"

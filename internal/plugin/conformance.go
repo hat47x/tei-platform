@@ -14,6 +14,7 @@ const PackageConformanceSchemaVersion = "tei.plugin-package.conformance/v0"
 // bytes, then the declaration, then the environment fit.
 const (
 	ConformanceStageBytes       = "bytes"
+	ConformanceStageSignature   = "signature"
 	ConformanceStageDeclaration = "declaration"
 	ConformanceStageEnvironment = "environment"
 	ConformanceStageComparison  = "comparison"
@@ -109,6 +110,39 @@ func CheckPackageConformance(
 	out.Stages = append(out.Stages, bytesStage)
 	out.Checked = append(out.Checked, ConformanceStageBytes)
 
+	// Stage 1.5: the publisher signature. It sits after the bytes and before the
+	// declaration: a signature over non-canonical bytes means nothing, and a
+	// package whose key is unusable must not have its declaration read as fit
+	// first. The stage reuses the signature evidence's own refusal codes, so the
+	// report adds no vocabulary.
+	signatureStage := ConformanceCheck{Stage: ConformanceStageSignature, Codes: []string{}}
+	if !verification.Verified {
+		signatureStage.Verdict = ConformanceNotAttempted
+		signatureStage.Summary = "not checked, because the bytes were refused"
+		out.NotChecked = append(out.NotChecked, ConformanceStageSignature)
+	} else if verification.Signature == nil {
+		signatureStage.Verdict = ConformanceNotAttempted
+		signatureStage.Summary = "the signature question was not asked; publisher-signature stays not established"
+		out.NotChecked = append(out.NotChecked, ConformanceStageSignature)
+	} else {
+		out.Checked = append(out.Checked, ConformanceStageSignature)
+		for _, finding := range verification.Signature.Findings {
+			signatureStage.Codes = append(signatureStage.Codes, finding.Code)
+		}
+		if verification.Signature.Status == SignatureVerified {
+			signatureStage.Verdict = ConformancePassed
+			facts := ProjectPackageTrustFacts(verification.Signature)
+			signatureStage.Summary = "the signature verified for publisher " + facts.Publisher
+			if facts.KeyBinding != "" {
+				signatureStage.Summary += " and the key binding is " + facts.KeyBinding
+			}
+		} else {
+			signatureStage.Verdict = ConformanceFailed
+			signatureStage.Summary = "the signature was checked and refused; the package is unusable regardless of its declaration"
+		}
+	}
+	out.Stages = append(out.Stages, signatureStage)
+
 	// Stage 2: the declaration, as read by the environment's resolver.
 	declarationStage := ConformanceCheck{Stage: ConformanceStageDeclaration, Codes: []string{}}
 	adoption := CheckPackageAdoption(verification, catalog, env)
@@ -201,6 +235,13 @@ func CheckPackageConformance(
 	// and sort so the same inputs yield the same list.
 	ceiling := map[string]bool{}
 	for _, value := range packageVerifyNotEstablished {
+		ceiling[value] = true
+	}
+	// The signature stage is always present (as not-attempted when unasked), so
+	// the signature projection's fixed ceiling is always part of the union. A
+	// ceiling that moved with the envelope's composition would stop being
+	// something a reader can learn from the report alone.
+	for _, value := range signatureNotEstablished {
 		ceiling[value] = true
 	}
 	for _, value := range adoptionNotEstablished {

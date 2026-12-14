@@ -382,6 +382,50 @@
       }
     },
     {
+      "id": "DSF-15",
+      "title": "物理系はモデル時間と実時間を区別し、物理量に単位を宣言する",
+      "families": ["physics"],
+      "structure": {
+        "id": "physics.state-evolution",
+        "family": "physics",
+        "baseType": "std.decimal",
+        "relations": ["evolves-into"],
+        "facets": {
+          "identity": "subject",
+          "composition": "state",
+          "grain": "state-variable",
+          "unit": "m/s",
+          "timeAxes": ["model", "wall"]
+        },
+        "unsupported": ["evolution-law-facet-absent", "solver-integrator-facet-absent"]
+      },
+      "judgment": {
+        "destination": "standard-plugin",
+        "relations": ["has-facet", "realized-by"],
+        "evidence": [
+          "model time t=10s does not mean wall-clock 10 seconds elapsed; the two axes are declared separately",
+          "a velocity without a declared unit is not a safe comparison or computation",
+          "the evolution law belongs to the solver contract, not to a facet"
+        ]
+      }
+    },
+    {
+      "id": "MCT-09",
+      "title": "物理量の単位を基底型から推定する（負例）",
+      "families": ["physics"],
+      "structure": {
+        "id": "physics.base-type-unit",
+        "family": "physics",
+        "baseType": "std.decimal",
+        "facets": {"identity": "subject", "grain": "state-variable"}
+      },
+      "judgment": {
+        "destination": "standard-plugin",
+        "relations": ["has-facet"],
+        "evidence": ["both are std.decimal, so the velocity is assumed to be m/s"]
+      }
+    },
+    {
       "id": "MCT-01",
       "title": "反例なしでCore型を要求する（負例）",
       "families": ["collection"],

@@ -6,4 +6,6 @@ sources:
   - semantic
   - applications
   - databases
+  - environments
+  - plugins
   - templates

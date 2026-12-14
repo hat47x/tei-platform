@@ -1,0 +1,5 @@
+bundle tei.infra.composition v1.0.0 {
+    plugin tei.infra.composition.targets ^1
+    plugin tei.infra.composition.generators ^1
+    plugin tei.infra.composition.importers ^1
+}
