@@ -143,3 +143,91 @@ func TestCatalogSearchRefusesKindsOutsideTheClosedVocabulary(t *testing.T) {
 		t.Errorf("no match must be totalMatched:0 with an empty array, not null: %+v", shape)
 	}
 }
+
+// TestCandidateSetRefusesKindsOutsideTheClosedVocabulary covers the sibling
+// command that SHARES -capability-kind with plugin-catalog-search (P0-3, #951).
+//
+// Here the unchecked kind was worse than an empty answer: it became a reported
+// MISSING REQUIREMENT (`missingRequirements: ["totally-bogus-kind database.memo"]`).
+// A reader would go looking for a provider of a capability that cannot exist,
+// instead of correcting the kind. The two commands must enforce the same
+// vocabulary, because a caller moves between them with the same flag.
+func TestCandidateSetRefusesKindsOutsideTheClosedVocabulary(t *testing.T) {
+	binary := sharedCLIBinary(t)
+	example := filepath.Join("..", "..", "examples", "first-plugin")
+	packagePath := filepath.Join(t.TempDir(), "package.json")
+
+	run := func(wantExit int, args ...string) cliResultEnvelope {
+		t.Helper()
+		cmd := exec.Command(binary, args...)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		err := cmd.Run()
+		got := 0
+		if err != nil {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) {
+				t.Fatalf("CLI execution: %v", err)
+			}
+			got = exit.ExitCode()
+		}
+		if got != wantExit {
+			t.Fatalf("argv=%q exit=%d want=%d stdout=%q stderr=%q",
+				args, got, wantExit, stdout.String(), stderr.String())
+		}
+		if stderr.Len() > 0 {
+			t.Fatalf("argv=%q wrote stderr on the envelope path: %q", args, stderr.String())
+		}
+		var envelope cliResultEnvelope
+		if err := json.Unmarshal(stdout.Bytes(), &envelope); err != nil {
+			t.Fatalf("argv=%q is not envelope JSON: %v", args, err)
+		}
+		return envelope
+	}
+
+	// Real SB-1 bytes from the example's own declarations.
+	run(0, "plugin-package-materialize",
+		"-build-intent", filepath.Join(example, "build-intent.json"),
+		"-build-catalog", filepath.Join(example, "build-catalog.json"),
+		"-out", packagePath)
+
+	base := []string{"plugin-candidate-set", "-workspace", example, "-package", packagePath}
+
+	for _, kind := range []string{"operator", "language", "target-generator", "test-diagnostic", "totally-bogus-kind"} {
+		args := append(append([]string(nil), base...), "-capability-kind", kind, "-capability-id", "database.memo")
+		envelope := run(2, args...)
+		if envelope.OK {
+			t.Fatalf("-capability-kind %s must be refused, not reported missing: %+v", kind, envelope)
+		}
+		if envelope.Error == nil || envelope.Error.Code != "INVALID_ARGUMENT" {
+			t.Fatalf("-capability-kind %s code: %+v", kind, envelope.Error)
+		}
+		if !strings.Contains(envelope.Error.Message, kind) {
+			t.Errorf("the refusal must name the rejected kind %q: %s", kind, envelope.Error.Message)
+		}
+	}
+
+	// The accepted kind still resolves the example's own capability, and reports
+	// nothing missing. This is the non-regression half.
+	args := append(append([]string(nil), base...), "-capability-kind", "database-provider", "-capability-id", "database.memo")
+	valid := run(0, args...)
+	if !valid.OK || valid.Result == nil {
+		t.Fatalf("an accepted kind must still answer: %+v", valid)
+	}
+	var shape struct {
+		MissingRequirements []string `json:"missingRequirements"`
+		Requirements        []struct {
+			Missing    bool              `json:"missing"`
+			Candidates []json.RawMessage `json:"candidates"`
+		} `json:"requirements"`
+	}
+	if err := reMarshal(valid.Result, &shape); err != nil {
+		t.Fatal(err)
+	}
+	if len(shape.MissingRequirements) != 0 {
+		t.Errorf("the example declares this capability, so nothing is missing: %+v", shape.MissingRequirements)
+	}
+	if len(shape.Requirements) != 1 || shape.Requirements[0].Missing || len(shape.Requirements[0].Candidates) == 0 {
+		t.Errorf("the accepted kind must find the declaring plugin: %+v", shape.Requirements)
+	}
+}

@@ -154,6 +154,31 @@ contract-query-executor, migration-provider, editor-intelligence
 
 **この失敗が私の変更由来でないことを確かめた**: 修正を `git stash` で外した pristine main で同じ試験を走らせ、**同じ `FileNotFoundError` で FAIL** することを実測した。修正を戻して再び plugin 系は `ok`。**main で既に失敗している検査を、自分の変更の失敗として報告しない。**
 
+### 2.4 同じ旗を共有する姉妹コマンドも直した（`plugin-candidate-set`）
+
+`-capability-kind` は `plugin-catalog-search` と `plugin-candidate-set` が**共有する旗**である（`main.go` のコメントが明記）。同じ欠陥が姉妹コマンドにも在り、**こちらの方が有害だった**。
+
+修正前の実測（`-package` に実SB-1バイト列、`-capability-id database.memo`）:
+
+| `-capability-kind` | 修正前 | 修正後 |
+| --- | --- | --- |
+| `operator` | `ok:true`・**`missing: true`**・`missingRequirements: ["operator database.memo"]` | **`INVALID_ARGUMENT`・exit 2** |
+| `totally-bogus-kind` | `ok:true`・**`missingRequirements: ["totally-bogus-kind database.memo"]`** | **`INVALID_ARGUMENT`・exit 2** |
+| `language`・`target-generator`・`test-diagnostic` | 同上 | **`INVALID_ARGUMENT`・exit 2** |
+| `database-provider` | `ok:true`・`missing: false`・候補1件 | **変わらず** |
+
+**空の探索結果より悪い。** 存在しえない能力について「**依存が不足している**」と報告するため、利用者は provider を探しに行く。正しい対処は種別の綴りを直すことなのに、報告が別の行動を促していた。
+
+記録: [21](21-candidate-set-operator-refused.json)・[22](22-candidate-set-valid.json)。
+
+**同じ語彙を同じように検査する。** 呼び手は同じ旗を持って二つのコマンドを行き来するため、片方だけが拒否すると、もう片方で同じ語が通ってしまう。
+
+#### 検証
+
+- `TestCandidateSetRefusesKindsOutsideTheClosedVocabulary`（新規）: 語彙外5語の拒否と、受理種別が宣言元を見つけて `missingRequirements` が空であることを固定。
+- **欠陥の再現**: この修正だけを外すと、`-capability-kind operator` が `exit=0 want=2` で FAIL し、stdout に `missingRequirements: ["operator database.memo"]` が出ることを実測。戻して `ok`。
+- `go test ./cmd/tei -run "TestPlugin|TestCatalogSearch|TestCandidateSet"` → `ok`。
+
 ## 3. 共通基盤の未成立箇所（role表の実測）
 
 `plugin-inventory` の `result.roles` を実バイナリから読み出した。**P0-3 が名指す五つの対象のうち、プラグイン契約として表せているのは一つだけである。**
