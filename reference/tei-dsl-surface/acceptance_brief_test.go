@@ -191,6 +191,12 @@ func TestDecisionAcceptanceDraftsCoverEveryDecision(t *testing.T) {
 		if !strings.Contains(body, "変更対象") {
 			t.Fatalf("%s states no files to change", id)
 		}
+		if !strings.Contains(body, "置換対象") {
+			t.Fatalf("%s names no existing test to replace", id)
+		}
+		if !strings.Contains(body, "維持") {
+			t.Fatalf("%s names no test to keep", id)
+		}
 	}
 	for _, id := range []string{"D1", "D2", "D3", "D4", "D5", "D6", "D7"} {
 		if !seen[id] {

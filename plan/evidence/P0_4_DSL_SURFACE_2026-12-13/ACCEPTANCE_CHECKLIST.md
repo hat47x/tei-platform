@@ -36,7 +36,7 @@
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
-| 判断後の受入条件下書き | PASS | D1〜D7各節に追加試験名・期待・変更対象があり、briefへリンク | `TestDecisionAcceptanceDraftsCoverEveryDecision` |
+| 判断後の受入条件下書き | PASS | D1〜D7各節に追加試験名・期待・変更対象・**置換対象／維持**の既存テストがあり、briefへリンク | `TestDecisionAcceptanceDraftsCoverEveryDecision` |
 | 判断節の構成要素 | PASS | 各D節が現状・選択肢・（問いまたは受入条件）を保つ（D4の欠落2件を検出して追記） | `TestEveryDecisionSectionKeepsItsParts` |
 | Owner判断サマリの網羅 | PASS | 1ページ要約がD1〜D7を全て載せ、briefへリンクする | `TestOwnerSummaryCoversEveryDecision` |
 | 受入briefの索引と節の一致 | PASS | D索引行と`## D<N>.`節の集合が一致し、全行が「未判断」を保つ（判断材料の取りこぼし・暗黙採用を検知） | `TestAcceptanceBriefIndexMatchesDecisionSections`・`TestAcceptanceBriefDecisionsRemainUndecided` |
@@ -66,7 +66,7 @@
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
-| 判断後の受入条件下書き | PASS | D1〜D7各節に追加試験名・期待・変更対象があり、briefへリンク | `TestDecisionAcceptanceDraftsCoverEveryDecision` |
+| 判断後の受入条件下書き | PASS | D1〜D7各節に追加試験名・期待・変更対象・**置換対象／維持**の既存テストがあり、briefへリンク | `TestDecisionAcceptanceDraftsCoverEveryDecision` |
 | 判断節の構成要素 | PASS | 各D節が現状・選択肢・（問いまたは受入条件）を保つ（D4の欠落2件を検出して追記） | `TestEveryDecisionSectionKeepsItsParts` |
 | Owner判断サマリの網羅 | PASS | 1ページ要約がD1〜D7を全て載せ、briefへリンクする | `TestOwnerSummaryCoversEveryDecision` |
 | 受入briefの索引と節の一致 | PASS | D索引行と`## D<N>.`節の集合が一致し、全行が「未判断」を保つ（判断材料の取りこぼし・暗黙採用を検知） | `TestAcceptanceBriefIndexMatchesDecisionSections`・`TestAcceptanceBriefDecisionsRemainUndecided` |
