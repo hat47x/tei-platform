@@ -110,12 +110,7 @@ func runTargetConformanceCommand(cli targetCLIArgs, app targetgen.Application, o
 
 	// Determinism is about the generation the checks run on, so it is asked
 	// before anything is built and whether or not the later steps succeed.
-	second, err := targetgen.Generate(targetgen.Options{
-		Root:            cli.workspace,
-		Rules:           cli.rules,
-		ObserveCheckout: !cli.noCheckout,
-		ReaderID:        cli.reader,
-	})
+	second, _, err := generateGoTarget(cli)
 	if err != nil {
 		record(conformanceDeterminism, conformanceFail, "the second generation failed: "+err.Error())
 	} else if detail := generationDiff(app, second); detail != "" {

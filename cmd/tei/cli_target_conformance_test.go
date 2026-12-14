@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"tei/internal/targetgen"
 )
 
 // The shipped Go Target Generator passes the one-pass conformance run on a
@@ -54,6 +57,50 @@ func TestTargetConformancePassesForTheGoGenerator(t *testing.T) {
 	// The run writes its scratch directories beside -out; the generation
 	// directory itself is the caller's and is not written by the checks.
 	if _, err := os.Stat(outDir); !os.IsNotExist(err) {
+		t.Fatalf("the conformance run wrote the output directory: %v", err)
+	}
+}
+
+// An unchanged pin must pass, but adding it is a change to the generation's
+// inputs even when the generated files are identical.
+func TestTargetConformanceRechecksTheGoGeneratorPin(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("running executable observation requires Linux procfs")
+	}
+	root := exampleWorkspace(t, exampleRowsPass)
+	before, err := targetgen.Generate(targetgen.Options{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lock bytes.Buffer
+	if code, err := writePluginLockCommand(&lock, root, "", defaultWorkspaceLockPath, "go", false, 0); err != nil || code != 0 {
+		t.Fatalf("pin generator: code=%d error=%v output=%s", code, err, lock.String())
+	}
+
+	out := filepath.Join(t.TempDir(), "app")
+	const module = "example.com/conformance"
+	code, envelope := runTarget(t, "-workspace", root, "-out", out, "-module", module,
+		"-build", "-no-checkout", "-conformance")
+	report := envelope.Result.Conformance
+	if code != 0 || !envelope.OK || report == nil || !report.Pass {
+		t.Fatalf("matching pin: code=%d error=%+v report=%+v", code, envelope.Error, report)
+	}
+
+	// Supply the earlier, unpinned generation as the first observation.
+	// Copying its inputs into the second one would hide the difference.
+	var result bytes.Buffer
+	cli := targetCLIArgs{workspace: root, out: out, module: module, build: true, noCheckout: true, conformance: true}
+	code, err = runTargetConformanceCommand(cli, before, &result)
+	var changed targetEnvelope
+	if err != nil || code != 1 || json.Unmarshal(result.Bytes(), &changed) != nil || changed.OK {
+		t.Fatalf("added pin: code=%d error=%v output=%s", code, err, result.String())
+	}
+	report = changed.Result.Conformance
+	if report == nil || report.Pass || len(report.Checks) != 5 || report.Checks[0].Name != "determinism" ||
+		report.Checks[0].Status != "fail" || report.Checks[0].Detail != "the two generations recorded different inputs" {
+		t.Fatalf("the added pin was not observed: %+v", report)
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
 		t.Fatalf("the conformance run wrote the output directory: %v", err)
 	}
 }
