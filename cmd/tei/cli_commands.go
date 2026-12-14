@@ -18,6 +18,7 @@ var acceptedCommands = []string{
 	"collection-save",
 	"application-release-compatibility",
 	"adoption-plan",
+	"ael",
 	"application-api",
 	"artifact-status",
 	"artifacts",
@@ -659,6 +660,21 @@ func helpText(fs *flag.FlagSet, command string) string {
 			// -h (the shared fallback map below was written before them).
 			writeFlagHelp(&out, fs, command, nil)
 			fmt.Fprintf(&out, "\napplying a migration is a write: -confirm must name the database, and -dsn is required with -apply.\nA run with neither -plan nor -workspace with -version only reports what it would do.\n")
+			return out.String()
+		}
+		if command == "ael" {
+			// ael parses its own FlagSet before the shared FlagSet exists, so the
+			// listing is derived from that FlagSet rather than restated by hand.
+			// The prose says what a check reads and what it does not do, because
+			// a report that looked like a build or a test run would claim more
+			// than the command performed.
+			var checkArgs aelCheckArgs
+			fmt.Fprintf(&out, "usage: tei ael check [options]\n")
+			writeFlagHelp(&out, aelCheckFlagSet(&checkArgs), "ael check", nil)
+			var verifyArgs aelVerifyArgs
+			fmt.Fprintf(&out, "\nusage: tei ael verify [options]\n")
+			writeFlagHelp(&out, aelVerifyFlagSet(&verifyArgs), "ael verify", nil)
+			fmt.Fprintf(&out, "\nsubcommands: check, verify\n\ncheck reads one AEL declaration (ael/tei.ael.json by default) and the Go packages under the roots it names, then reports every disagreement: a package no component owns, a package two components own, an import the layer order forbids, an external module go.mod does not pin, a forbidden import or symbol, a convention violation, and a verification condition that is missing. Exit 0 is clean (or warnings only), exit 1 is at least one error at the -fail-on severity, exit 2 is an unusable argument or declaration.\n\nverify runs the verification conditions the declaration states: a test-presence condition checks that the named test exists in the scanned source, and a command condition runs the declared argv in the repository root without a shell and compares the exit code and requested output. Exit 0 is every selected condition passed, exit 1 is at least one failed, exit 2 is an unusable argument or declaration. Verify runs repository code; check never does.\n")
 			return out.String()
 		}
 		if strings.HasPrefix(command, "three-element") {
