@@ -111,6 +111,7 @@ var shellHelpCommands = []string{
 	":why <rule>",
 	":check-roles",
 	":check-references",
+	":check-projectability",
 	":check-rows [data]",
 	":rows [file]",
 	":rows-csv <data> <file> [coverage]",
@@ -290,6 +291,16 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 			return ShellFalse, nil
 		}
 		fmt.Fprintf(s.Out, "ok %d role binding(s)\n", len(s.Workspace.Roles))
+		return ShellOK, nil
+	case ":check-projectability":
+		diags := ProjectabilityBoundaries(s.Workspace)
+		if len(diags) > 0 {
+			for _, d := range diags {
+				fmt.Fprintf(s.Out, "product boundary %s: %s\n", d.Code, d.Message)
+			}
+			return ShellFalse, nil
+		}
+		fmt.Fprintf(s.Out, "ok projectability\n")
 		return ShellOK, nil
 	case ":digest":
 		target := "namespace"

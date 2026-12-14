@@ -11,4 +11,5 @@ binding name=value value=demo.item.qty absent-as= if-present=false
 binding name=limit value=demo.item.cap absent-as= if-present=false
 ok references
 ok 22 role binding(s)
+ok projectability
 sha256:d536afc29add5686811ddb9272d44599aaba8ba4abf7000fc59ccd0e3c759b11 target=session

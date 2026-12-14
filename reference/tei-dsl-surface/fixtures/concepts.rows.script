@@ -7,4 +7,5 @@
 :why demo.item.some_above_cap
 :check-references
 :check-roles
+:check-projectability
 :digest session
