@@ -132,9 +132,13 @@ jobs:
         run: |
           set -euo pipefail
           go vet ./internal/security/orgaccess/...
-          test -z "$(gofmt -l internal/security/orgaccess)"
+          unformatted="$(gofmt -l internal/security/orgaccess)"
+          if [[ -n "$unformatted" ]]; then
+            printf 'gofmt required for:\n%s\n' "$unformatted" >&2
+            exit 1
+          fi
           # DSNが空だと実DBの試験はSKIPして緑に見える。ここで空を拒否する。
-          test -n "${TEI_ORGACCESS_PG_DSN:-}"
+          test -n "${TEI_ORGACCESS_PG_DSN:-}" || { echo 'TEI_ORGACCESS_PG_DSN is empty; the real-PG tests would skip' >&2; exit 1; }
           log="$RUNNER_TEMP/orgaccess-postgres-test.log"
           go test -race -count=3 -v ./internal/security/orgaccess/... | tee "$log"
           required=(
