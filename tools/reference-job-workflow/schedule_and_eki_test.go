@@ -50,15 +50,20 @@ func TestTickDailyRunsTheLatestMissedOccurrence(t *testing.T) {
 	if report.NextDue == nil || report.NextDue.In(time.FixedZone("JST", 9*3600)).Format("2006-01-02") != "2026-01-03" {
 		t.Fatalf("next due is not the next day: %v", report.NextDue)
 	}
-	// Without catchUp and after a run on the 5th, the latest occurrence is the
-	// 6th at 02:30 even when the tick is at 03:00.
-	if _, err := Tick(context.Background(), TickOptions{
+	options := TickOptions{
 		SpecPath: specPath, BaseDir: filepath.Dir(specPath), JournalPath: journal,
 		RunDirRoot: filepath.Join(t.TempDir(), "runs"), StateDir: stateDir,
 		Now: func() time.Time { return firstNow },
-	}); err != nil {
-		t.Fatal(err)
 	}
+	report, err = Tick(context.Background(), options)
+	if err != nil || !report.OK || len(report.Runs) != 1 || report.Runs[0].Outcome != "ran" || report.Runs[0].Verdict != VerdictComplete {
+		t.Fatalf("a completed tick must succeed: %+v, err=%v", report, err)
+	}
+	report, err = Tick(context.Background(), options)
+	if err != nil || !report.OK || len(report.Due) != 0 || len(report.Runs) != 0 {
+		t.Fatalf("the same tick must not rerun the completed occurrence: %+v, err=%v", report, err)
+	}
+	// Without catchUp, only the latest missed occurrence is due on the 6th.
 	missedNow := time.Date(2026, 1, 6, 3, 0, 0, 0, time.FixedZone("JST", 9*3600))
 	report, err = Tick(context.Background(), TickOptions{
 		SpecPath: specPath, BaseDir: filepath.Dir(specPath), JournalPath: journal,
@@ -70,6 +75,31 @@ func TestTickDailyRunsTheLatestMissedOccurrence(t *testing.T) {
 	}
 	if len(report.Due) != 1 || report.Due[0].BusinessDate != "2026-01-06" {
 		t.Fatalf("a non-catch-up tick did not pick the latest occurrence: %+v", report.Due)
+	}
+}
+
+func TestTickCatchUpDoesNotHideAnEarlierFailure(t *testing.T) {
+	specPath := schedulerSpec(t,
+		`{"kind": "daily", "at": "02:30", "timeZone": "UTC", "catchUp": true}`,
+		`{"source": "business-date"}`,
+		`{"id": "print", "kind": "command", "program": "go", "args": ["version"], "dir": "{{businessDate}}"}`)
+	base := filepath.Dir(specPath)
+	// Only the second due day has a working directory for the command.
+	if err := os.Mkdir(filepath.Join(base, "2026-01-03"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	last := time.Date(2026, 1, 1, 2, 30, 0, 0, time.UTC)
+	state := scheduleState{SchemaVersion: scheduleStateSchemaVersion, SpecID: "scheduled-probe", LastDue: last}
+	if err := writeScheduleState(filepath.Join(base, "schedule-state.json"), state); err != nil {
+		t.Fatal(err)
+	}
+	report, err := Tick(context.Background(), TickOptions{
+		SpecPath: specPath, BaseDir: base, JournalPath: filepath.Join(base, "journal.jsonl"),
+		RunDirRoot: filepath.Join(base, "runs"), StateDir: base,
+		Now: func() time.Time { return last.AddDate(0, 0, 2) },
+	})
+	if err != nil || report.OK || len(report.Runs) != 2 || report.Runs[0].Verdict != VerdictFailed || report.Runs[1].Verdict != VerdictComplete {
+		t.Fatalf("a later completion must not mask a failed occurrence: %+v, err=%v", report, err)
 	}
 }
 
@@ -528,8 +558,12 @@ func TestAFailedOccurrenceIsNotAdvancedAway(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.OK {
-		t.Fatalf("a tick with a failed occurrence reported ok: %+v", report.Runs)
+	if report.OK || len(report.Runs) != 1 || report.Runs[0].Verdict != VerdictFailed {
+		t.Fatalf("a failed tick must report its failed occurrence: %+v", report)
+	}
+	record, found, err := OpenJournal(journal).LastForRunKey(report.Runs[0].RunKey)
+	if err != nil || !found || record.Verdict != VerdictFailed {
+		t.Fatalf("the failed occurrence must be recorded: found=%t verdict=%q err=%v", found, record.Verdict, err)
 	}
 	if _, statErr := os.Stat(filepath.Join(stateDir, "schedule-state.json")); !os.IsNotExist(statErr) {
 		t.Fatalf("the schedule state advanced over a failed occurrence (err=%v)", statErr)
