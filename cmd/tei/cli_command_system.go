@@ -664,7 +664,9 @@ func bashCompletion(words completionCandidates) string {
 	out.WriteString("        esac\n")
 	out.WriteString("    fi\n")
 	out.WriteString("    if _tei_complete_dynamic \"$cur\"; then return 0; fi\n")
-	out.WriteString("    COMPREPLY=()\n")
+	// No catalogue answer: a path argument is still a path. The static tables
+	// never complete files, so let bash's own file completion answer here.
+	out.WriteString("    COMPREPLY=( $(compgen -f -- \"$cur\") )\n")
 	out.WriteString("}\n")
 	out.WriteString("_tei_complete_dynamic() {\n")
 	out.WriteString("    local cur=\"$1\"\n")
@@ -895,7 +897,7 @@ func fishCompletion(words completionCandidates) string {
 	out.WriteString("    end\n")
 	out.WriteString("    return 1\n")
 	out.WriteString("end\n")
-	out.WriteString("complete -c tei -f -n \"__tei_needs_dynamic\" -a \"(__tei_complete_dynamic)\"\n")
+	out.WriteString("complete -c tei -n \"__tei_needs_dynamic\" -a \"(__tei_complete_dynamic)\"\n")
 	return out.String()
 }
 
@@ -987,12 +989,14 @@ func powershellCompletion(words completionCandidates) string {
 	// A spelling past two words is beyond the static word table.
 	out.WriteString("            $dynamic = $true\n")
 	out.WriteString("        } else {\n")
-	out.WriteString("            $candidates = @(\n")
+	out.WriteString("            $candidates = @()\n")
+	out.WriteString("            if ($typed.Count -eq 0) {\n")
+	out.WriteString("                $candidates = @(\n")
 	for _, command := range words.Commands {
-		fmt.Fprintf(&out, "                '%s'\n", command)
+		fmt.Fprintf(&out, "                    '%s'\n", command)
 	}
-	out.WriteString("            )\n")
-	out.WriteString("            if ($typed.Count -eq 1) {\n")
+	out.WriteString("                )\n")
+	out.WriteString("            } elseif ($typed.Count -eq 1) {\n")
 	out.WriteString("                switch ($typed[0]) {\n")
 	for _, parent := range sortedSubcommandParents(words.Subcommands) {
 		fmt.Fprintf(&out, "                    '%s' {\n", parent)
@@ -1005,10 +1009,13 @@ func powershellCompletion(words completionCandidates) string {
 	}
 	out.WriteString("                }\n")
 	out.WriteString("            }\n")
-	out.WriteString("            $candidates | Where-Object { $_ -like \"$wordToComplete*\" } | ForEach-Object {\n")
-	out.WriteString("                [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)\n")
+	out.WriteString("            if ($candidates.Count -gt 0) {\n")
+	out.WriteString("                $candidates | Where-Object { $_ -like \"$wordToComplete*\" } | ForEach-Object {\n")
+	out.WriteString("                    [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)\n")
+	out.WriteString("                }\n")
+	out.WriteString("                return\n")
 	out.WriteString("            }\n")
-	out.WriteString("            return\n")
+	out.WriteString("            $dynamic = $true\n")
 	out.WriteString("        }\n")
 	out.WriteString("    }\n")
 	// The static tables have no answer here: ask the same binary's query API,
@@ -1022,6 +1029,14 @@ func powershellCompletion(words completionCandidates) string {
 	out.WriteString("    }\n")
 	out.WriteString("    $dynamicCandidates | Where-Object { $_ -like \"$wordToComplete*\" } | ForEach-Object {\n")
 	out.WriteString("        [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)\n")
+	out.WriteString("    }\n")
+	// No catalogue answer: a path argument is still a path. PowerShell's own
+	// filename completer keeps file arguments usable without a second list.
+	out.WriteString("    if ($dynamicCandidates.Count -eq 0 -and $wordToComplete -notlike '-*') {\n")
+	out.WriteString("        try {\n")
+	out.WriteString("            [System.Management.Automation.CompletionCompleters]::CompleteFilename($wordToComplete) | ForEach-Object { $_ }\n")
+	out.WriteString("        } catch {\n")
+	out.WriteString("        }\n")
 	out.WriteString("    }\n")
 	out.WriteString("}\n")
 	return out.String()

@@ -81,6 +81,16 @@
     <div id="preview-state" role="status" aria-live="polite"></div>
     <div id="preview-result"></div>
   </section>
+  <section class="preview" aria-labelledby="command-palette-title">
+    <h2 id="command-palette-title">コマンドパレット</h2>
+    <p>StudioのHost APIがCLIのコマンド台帳から導出した読取り専用のコマンド面を、名前空間ごとに表示します。画面は実行権限を持ちません。</p>
+    <div class="controls">
+      <label for="command-palette-query">検索</label>
+      <input id="command-palette-query" autocomplete="off" placeholder="command / surface / namespace / verb">
+    </div>
+    <div id="command-palette-state" role="status" aria-live="polite"></div>
+    <div id="command-palette-list" class="view" aria-label="Command palette"></div>
+  </section>
   <script type="module" src="./main.js"></script>
 </body>
 </html>

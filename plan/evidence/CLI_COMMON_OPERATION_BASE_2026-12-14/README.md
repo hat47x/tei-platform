@@ -29,7 +29,8 @@
 - Studio `internal/studiohost.CommandSurface` に `namespaceSummary`（`json:"namespaceSummary,omitempty"`）を追加。`catalog.Namespaces` のID一致でSummaryを引く。台帳に無いID・Summary空は空のまま。既存の `namespace`・surface名・schemaVersion・flagsは不変。
 - MCP参照Adapterの `deriveToolDescription` に `Namespace: <id> — <summary>.` を追加。Summary空はIDだけ、namespace空は節を出さない。既存のresponse schemaVersion・required/optionalの文言は維持。
 - usage errorはJSON-RPC errorの `data.failureCode` にCLIと同じ `INVALID_ARGUMENT` を載せる（既存 `TestArgumentErrorCarriesTheCLIFailureCode`）。
-- Studio UIの表示接続は未実装。`CommandPalette` はGo host APIのまま、`client.mjs` はbyte-pinnedのため `bridge_parity_test.go` の go-facing-only 分類に理由付きで載せた。READMEのメソッド数は30へ追従した。
+- Studio bootstrapのコマンドパレット: `assets/command-palette.mjs` のDOM非依存純関数（`groupSurfaces`・`filterSurfaces`・`surfaceAriaLabel`）が名前空間グループ・検索・表示ラベルを作り、`main.js` が `Call.ByName("main.StudioBridge.CommandPalette")` の配列を描画する。検索はcommand・surface・namespace・namespaceSummary・object・verbを大文字小文字無視で照合する。失敗時は `PALETTE_UNAVAILABLE` とだけ表示し、例外文を画面へ出さない。`client.mjs` はbyte-pinnedのため通さない。
+- Workbenchの補完接続は未実装。`CommandPalette` はGo host APIのまま、`client.mjs` はbyte-pinnedのため `bridge_parity_test.go` の go-facing-only 分類に理由付きで載せた。READMEのメソッド数は30へ追従した。
 
 ## 4. 実行した試験（この環境）
 
@@ -37,11 +38,13 @@
 | --- | --- |
 | `go test ./internal/cliops ./cmd/tei -run '<P0-2の台帳・補完・shell・終了コード・名前空間>' -count=1` | **PASS**（cliops 1.2s、cmd/tei 13.5s） |
 | `go test ./cmd/tei -run 'TestGeneratedCompletionScripts\|TestCompletionQueryAnswers\|TestInProcessCompletionAgrees' -count=1 -v` | **PASS**。zsh・fishは未インストールで **SKIP**（構文検査のみskip）、bash・PowerShellはPASS |
+| `go test ./cmd/tei -run 'TestGeneratedCompletionScriptsSupportFileArguments\|TestCompletion\|TestInProcessCompletion' -count=1` | **PASS**（11.3s。4 shellのファイル補完fallbackを含む） |
+| `node --test "cmd/tei-studio/test/*.test.mjs"` | **PASS**（122 tests / 0 fail。新規palette 13件を含む） |
+| `cd cmd/tei-studio; go test ./... -count=1` | **PASS**（18.3s。CommandPalette分類・README件数・palette UIの埋込みを含む） |
 | `go test ./internal/studiohost -run 'TestReadOnlyCommandSurfaces\|TestStudioSurface' -count=1 -v` | **PASS**（13.8s、負例含む） |
 | `go test ./tools/reference-mcp-readonly-adapter -run 'TestDerivedTool\|TestArgumentError\|TestAdapterRefuses\|TestToolListAgrees' -count=1` | **PASS**（68.3s） |
 | `go test ./tools/reference-mcp-readonly-adapter -count=1 -timeout 30m` | **PASS**（238.0s。既定10分timeoutでは高負荷時に `TestToolListAgreesWithTheCLICatalog` 実行中に切れたため、30分で再実行して完走） |
 | `go test ./tools/repository-plan-check -count=1` | **PASS**（168.1s、最終文書の再実行は下記） |
-| `cd cmd/tei-studio; go test ./... -count=1` | **PASS**（10.1s。CommandPalette分類・README件数の赤を解消） |
 | `go build ./cmd/tei` / `cd cmd/tei-studio; go build ./...` | **成功** |
 | `gofmt -l`（cmd/tei・internal/cliops・internal/studiohost・MCP adapter） | 差分なし |
 
@@ -63,8 +66,8 @@ MCPの全packageは既定10分timeoutでは高負荷時に切れたが、30分ti
 
 ## 7. 未達・未確認（この記録で閉じない）
 
-1. **Studio UIの表示接続**: `CommandPalette` を画面に出すWorkbench/bootstrapの実装は未着手。host APIと台帳導出だけがある。
-2. **補完のファイル引数・複数値形**: 語・flag・閉じた値・深い綴りは4 shellで実装済み。パス補完と複数値を一度に並べる形は未実装。
+1. **WorkbenchのUI補完接続**: Studio bootstrapのコマンドパレットは実装・JS試験済み。Workbench（生成bundle）への補完接続と実ブラウザー/Wails webviewでの表示確認は未実施。
+2. **補完の複数値形**: 語・flag・閉じた値・深い綴り・ファイル引数は4 shellで実装済み。複数値を一度に並べる形は未実装。
 3. **`commands` 既定のv1切替**: `commands -all` はあるが、既定v0のbyte不変を維持している。consumer移行後に判断する。
 4. **平坦名の版付き移行・非推奨化**: 未実装。名前空間綴りは追加の受理形。
 5. **DSL Shellのsession server・読込みキャッシュ/指紋失効**: `tei shell` はbatch referenceのまま（#6920 B4）。
