@@ -169,6 +169,9 @@ func (b Binding) Validate() error {
 		if b.Lookup.Path == "" {
 			return errors.New("binding lookup requires path")
 		}
+		if !strings.Contains(b.Lookup.Path, "{idempotencyKey}") && !b.hasIdempotencyHeader() {
+			return errors.New("binding lookup requires an idempotency key path placeholder or header")
+		}
 	}
 	for name := range b.DefaultHeaders {
 		if isSecretHeader(name) {
@@ -176,6 +179,11 @@ func (b Binding) Validate() error {
 		}
 	}
 	return nil
+}
+
+// hasIdempotencyHeader reports whether the binding provides a key channel.
+func (b Binding) hasIdempotencyHeader() bool {
+	return b.Idempotency != nil && strings.TrimSpace(b.Idempotency.Header) != ""
 }
 
 func isSecretHeader(name string) bool {

@@ -21,6 +21,12 @@ func PerformLookup(ctx context.Context, contract operationsContract, binding Bin
 		return Result{}, newError("LOOKUP_REQUIRES_IDEMPOTENCY_KEY",
 			"a lookup needs -idempotency-key so the receiver can be asked about a known attempt")
 	}
+	if plan.Idempotency.Header != "" && (!binding.hasIdempotencyHeader() || !strings.EqualFold(plan.Idempotency.Header, binding.Idempotency.Header)) {
+		return Result{}, newError("IDEMPOTENCY_KEY_NOT_TRANSMITTED", "the planned idempotency header must match the lookup binding")
+	}
+	if !strings.Contains(binding.Lookup.Path, "{idempotencyKey}") && plan.Idempotency.Header == "" {
+		return Result{}, newError("IDEMPOTENCY_KEY_NOT_TRANSMITTED", "a lookup requires an idempotency key path placeholder or header")
+	}
 	lookupPath := strings.ReplaceAll(binding.Lookup.Path, "{idempotencyKey}", url.PathEscape(plan.Idempotency.Key))
 	lookupURL := joinURL(binding.BaseURL, lookupPath)
 

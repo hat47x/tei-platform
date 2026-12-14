@@ -29,6 +29,9 @@ type operationsContract = operations.ExternalContract
 // variable is non-empty, and the value is applied by Execute.
 func BuildPlan(contract operationsContract, binding Binding, selector string,
 	inputs, pathParams, queryParams []string, requestBody []byte, idempotencyKey string) (RequestPlan, error) {
+	if idempotencyKey != "" && !binding.hasIdempotencyHeader() {
+		return RequestPlan{}, newError("IDEMPOTENCY_KEY_NOT_TRANSMITTED", "a send with an idempotency key requires a binding idempotency header")
+	}
 	operation, err := resolveOperation(contract, selector)
 	if err != nil {
 		return RequestPlan{}, err
@@ -109,6 +112,9 @@ func BuildLookupPlan(contract operationsContract, binding Binding, selector, ide
 	operation, err := resolveOperation(contract, selector)
 	if err != nil {
 		return RequestPlan{}, err
+	}
+	if !strings.Contains(binding.Lookup.Path, "{idempotencyKey}") && !binding.hasIdempotencyHeader() {
+		return RequestPlan{}, newError("IDEMPOTENCY_KEY_NOT_TRANSMITTED", "a lookup requires an idempotency key path placeholder or header")
 	}
 	lookupPath := strings.ReplaceAll(binding.Lookup.Path, "{idempotencyKey}", url.PathEscape(idempotencyKey))
 	plan := RequestPlan{

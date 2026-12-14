@@ -52,6 +52,9 @@ type ExecuteOptions struct {
 
 // Execute sends one planned request.
 func Execute(ctx context.Context, contract operationsContract, binding Binding, plan RequestPlan, opts ExecuteOptions) (Result, error) {
+	if plan.Idempotency.Key != "" && (!binding.hasIdempotencyHeader() || !strings.EqualFold(plan.Idempotency.Header, binding.Idempotency.Header)) {
+		return Result{}, newError("IDEMPOTENCY_KEY_NOT_TRANSMITTED", "the planned idempotency header must match the send binding")
+	}
 	if opts.Mode == "" {
 		opts.Mode = "send"
 	}
