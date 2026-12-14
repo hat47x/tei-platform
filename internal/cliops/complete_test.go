@@ -156,3 +156,22 @@ func duplicates(values []string) bool {
 	}
 	return false
 }
+
+// TestCompleteEqualsFlagValue covers `-flag=value`, which Go's flag package
+// accepts as one argv token. The closed value set belongs after the `=`, not in
+// the flag list; a flag with no advertised values completes nothing.
+func TestCompleteEqualsFlagValue(t *testing.T) {
+	catalog := completionFixture()
+	if got := Complete(catalog, []string{"view"}, "-format=j"); len(got) != 1 || got[0] != "-format=json" {
+		t.Fatalf("-format=j candidates = %v", got)
+	}
+	if got := Complete(catalog, []string{"view"}, "-format="); len(got) != 3 {
+		t.Fatalf("-format= candidates = %v", got)
+	}
+	if got := Complete(catalog, []string{"view"}, "-workspace="); len(got) != 0 {
+		t.Fatalf("-workspace= (no closed set) = %v", got)
+	}
+	if got := Complete(catalog, []string{"view"}, "-nope=x"); len(got) != 0 {
+		t.Fatalf("unknown flag = %v", got)
+	}
+}

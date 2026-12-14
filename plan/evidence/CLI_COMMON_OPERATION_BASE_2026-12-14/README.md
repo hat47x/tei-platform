@@ -20,8 +20,8 @@
 ## 2. 自己記述と診断の実測
 
 - `tei help model` のsummary行は `namespace: model — model reads: catalog, inspect, trace, view, graph`。修正前は区切りが `U+2001` と `E` の文字化けだった（`TestNamespaceHelpSummaryLineIsReadable` で固定）。
-- `tei completion -complete 's' -- plugin package` は `sign` と `switch` を返す。`tei completion -complete '-' -- plugin package verify` は `plugin-package-verify` の受理flag（`-key`・`-out`・`-package`・`-publisher`・`-signed-at` など）を返す。
-- 4 shellの生成scriptは、静的表で答えられない位置を、入力されたプログラム名（`${COMP_WORDS[0]}`／`${words[1]}`／`$program`）で `completion -complete` へ委ねる。
+- `tei completion -complete 's' -- plugin package` は `sign` と `switch` を返す。`tei completion -complete '-' -- plugin package verify` は `plugin-package-verify` の受理flag（`-key`・`-out`・`-package`・`-publisher`・`-signed-at` など）を返す。`tei completion -complete '-format=j' -- view` は `-format=json` を返す（`-flag=value` の1語形）。
+- 4 shellの生成scriptは、静的表で答えられない位置を、入力されたプログラム名（`${COMP_WORDS[0]}`／`${words[1]}`／`$program`）で `completion -complete` へ委ねる。`-flag=value` 形も同じクエリへ委ねる。
 - `tei shell -script <UTF-8 BOM付き>` は先頭の `version -json` を実行し、BOMを未知の語として拒否しない（`TestShellAcceptsAUTF8BOMFromScriptOrStdin`）。`:` 行は従来どおりunknown command（exit 2）として拒否する（`TestShellDoesNotInterpretDSLCommands`）。
 
 ## 3. Studio/MCPへの投影
@@ -39,6 +39,8 @@
 | `go test ./internal/cliops ./cmd/tei -run '<P0-2の台帳・補完・shell・終了コード・名前空間>' -count=1` | **PASS**（cliops 1.2s、cmd/tei 13.5s） |
 | `go test ./cmd/tei -run 'TestGeneratedCompletionScripts\|TestCompletionQueryAnswers\|TestInProcessCompletionAgrees' -count=1 -v` | **PASS**。zsh・fishは未インストールで **SKIP**（構文検査のみskip）、bash・PowerShellはPASS |
 | `go test ./cmd/tei -run 'TestGeneratedCompletionScriptsSupportFileArguments\|TestCompletion\|TestInProcessCompletion' -count=1` | **PASS**（11.3s。4 shellのファイル補完fallbackを含む） |
+| `go test ./internal/cliops -run 'TestComplete' -count=1` | **PASS**（1.5s。`TestCompleteEqualsFlagValue` を含む） |
+| `go test ./cmd/tei -run 'TestGeneratedCompletionScripts\|TestCompletion\|TestInProcessCompletion' -count=1` | **PASS**（85.0s。`-flag=value` の4 shell fallbackと実バイナリを含む） |
 | `go test ./cmd/tei -run 'TestEveryEntranceReadsTheSameCatalog' -count=1` | **PASS**（0.02s。`command-catalog`文書→Studio surface→補完→名前空間索引→aliasの一致） |
 | `node --test "cmd/tei-studio/test/*.test.mjs"` | **PASS**（122 tests / 0 fail。新規palette 13件を含む） |
 | `cd cmd/tei-studio; go test ./... -count=1` | **PASS**（18.3s。CommandPalette分類・README件数・palette UIの埋込みを含む） |
@@ -54,6 +56,7 @@ MCPの全packageは既定10分timeoutでは高負荷時に切れたが、30分ti
 
 ## 5. 他セッションとの連携
 
+- `origin/main`（`240c38d10b`）を統合branchへmerge（衝突0、merge commit `fd78cb0123`）。追加された`cmd/tei`試験を含め、P0-2焦点試験と台帳のdispatch被覆を再実行した。
 - `origin/main`（`19052a3067`）を統合branchへmerge（衝突0、merge commit `d53f86ae6a`）。`command-catalog`文書を共有`cliops.Decode`で読み、Studio surface・補完・名前空間索引・aliasの一致を固定する `TestEveryEntranceReadsTheSameCatalog` を追加した。
 - `feat/p0-3-plugin-cli-matrix`（tip `9c3a93865f`、Draft PR #8784）との `git merge-tree --write-tree` は **衝突0**。同branchが「P0-2統合時に必要」と名指した5 command（`collection-save`・`plugin-plan-recheck`・`plugin-package-sign`・`plugin-trust-directory`・`plugin-revocation-list`）は、本branchでplacementと宣言を持つ。同branchのworktreeは変更していない。
 - `feat/p0-4-dsl-surface` は統合branchへmerge済み。`tei dsl` は未広告commandとして台帳・`commands -all`・補完に載り、終了コードはP0-2規約へ写す。
@@ -67,6 +70,7 @@ MCPの全packageは既定10分timeoutでは高負荷時に切れたが、30分ti
   - `namespace-proj`: Studio/MCPの名前空間投影。完了報告あり。leadが差分と試験を再確認し、Studioの赤2件を追加で修正した。
   - `studio-palette-ui`: Studio bootstrapのコマンドパレットと純関数・JS試験。完了報告あり。leadが差分を確認し、検索対象へ`object`を追加、Go/JS試験・ビルドを再実行した。実ブラウザー表示は未実施。
 - 子は再委任していない。変更ファイル・実試験・未達は各報告とこの記録に残した。`crowllm` の要求モデルはこのSessionで利用できなかったため、次回も同一Sessionでは同じ制約が残る（新規Sessionではプロファイルの`allowedModels`が適用される）。
+- 追加（2026-12-14、subagent_oss）: `claims-audit` と `completion-review` を並列委任した。`claims-audit` は「helpが105件」「`tei shell -c` が動く」と報告したが、leadの再実測では help usage は**126名**、`tei commands` は**62件**、`tei shell` に `-c` は無い（報告は不正確）。`completion-review` は**閉会メッセージなしで失敗**。leadが引き取り、生成scriptのadversarial確認で `-flag=value` の値補完欠落を発見し、共有`Complete`・4 shell・試験を追加した。
 
 ## 7. 未達・未確認（この記録で閉じない）
 

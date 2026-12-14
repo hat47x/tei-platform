@@ -77,7 +77,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 `tei completion bash|zsh|fish|powershell` は台帳から補完スクリプトを生成する。
 
 - 第1語は `acceptedCommands`、`model`・`three-element` の第2語は台帳の `subcommands`。**補完候補はバイナリが受け付ける語と一致する**。名前空間の綴り（`plugin`・`database`・`rule` など）とその第2語も候補に出し、2語で解決する綴りは canonical の flag・値集合を引き継ぐ。
-- flag名は、そのコマンドの advertisement 記録の `requiredFlags`・`optionalFlags` から生成する（別の一覧を持たない）。閉じた値集合（`argumentValues`）は、直前の語がそのflagのときだけそのコマンドの値として提案する。`model`・`three-element` の副コマンド配下も同じ規則で、第2語が副コマンドのときはその副コマンドのflag・値を提案する（親の第2語の補完と取り違えない）。ファイル引数は台帳が列挙しないため、カタログが答えない位置を各shell自身のファイル補完へ委ねる（bash `compgen -f`・zsh `_files`・fish の既定ファイル補完・PowerShell `CompleteFilename`）。複数値を一度に並べる形の補完は未実装。
+- flag名は、そのコマンドの advertisement 記録の `requiredFlags`・`optionalFlags` から生成する（別の一覧を持たない）。閉じた値集合（`argumentValues`）は、直前の語がそのflagのときだけそのコマンドの値として提案する。`-flag=value` の1語形では、`=` の後ろの値を同じ閉じた集合から提案する（4 shellとも共有クエリへ委ねる）。`model`・`three-element` の副コマンド配下も同じ規則で、第2語が副コマンドのときはその副コマンドのflag・値を提案する（親の第2語の補完と取り違えない）。ファイル引数は台帳が列挙しないため、カタログが答えない位置を各shell自身のファイル補完へ委ねる（bash `compgen -f`・zsh `_files`・fish の既定ファイル補完・PowerShell `CompleteFilename`）。複数値を一度に並べる形の補完は未実装。
 - 生成は決定的（同じ入力から同じバイト列）。未知の shell は exit 2。
 - bash は `complete -F`、zsh は `#compdef`、fish は `complete -c`、PowerShell は `Register-ArgumentCompleter -Native`。
 - 生成したscriptは、インストールされているshellの構文検査（`bash -n`・`zsh -n`・`fish -n`）と、PowerShellの`Parser::ParseFile`に通す。無いshellはskipする。
@@ -153,6 +153,8 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 | `TestGeneratedCompletionScriptsConsultTheQueryAPI`（cmd/tei） | 4 shellすべての生成scriptが、入力されたプログラム名で `completion -complete` を呼び、深い綴りの候補を空にしない |
 | `TestCompletionQueryAnswersDeepNamespaceSpellings`（cmd/tei） | `plugin package` の次語と `plugin package verify` のflagが共有`Complete`から導出される |
 | `TestGeneratedCompletionScriptsSupportFileArguments`（cmd/tei） | 4 shellが、カタログの答えが無い位置を自身のファイル補完（bash `compgen -f`・zsh `_files`・fish既定・PowerShell `CompleteFilename`）へ委ねる |
+| `TestCompleteEqualsFlagValue`（cliops） | `-format=j` が `-format=json` を返し、閉じた値の無いflag・未知flagは何も返さない |
+| `TestGeneratedCompletionScriptsHandleEqualsFlagValues`（cmd/tei） | 4 shellのscriptが `-flag=value` を共有クエリへ委ね、実バイナリが `-format=j` で `-format=json` を返す |
 | `TestNamespaceHelpSummaryLineIsReadable`（cmd/tei） | `tei help <namespace>` のsummary行がIDと台帳Summaryを可視の区切りで結び、U+2001・U+FFFD・制御文字を含まない |
 | `command-palette.test.mjs`（cmd/tei-studio, node --test） | Studio bootstrapの純関数が名前空間グループ・summary伝播・command昇順・検索・表示ラベルの欠落欄を固定する（13件） |
 | `TestCompletionQueryMode`（cmd/tei） | `tei completion -complete` がroot・第2語・深い綴り・flag・値・prefix絞り込みを1行1候補で返し、script modeと異常系を維持する |
@@ -208,7 +210,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 
 1. **正本のargvは平坦なまま。** 既存語を改名・削除しない。名前空間＋動詞の綴り（`tei plugin lock`）は追加の受理形として実装し、正本の平坦名（`tei plugin-lock`）を台帳・help・補完・履歴の正本にする。3語以上の深い綴りの補完、平坦名の非推奨化と版付き移行は未実装。
 2. **`tei commands` の既定は読取り専用の部分集合のまま。** 全dispatch語は `commands -all`（`tei.cli.discovery/v1`）と `command-catalog` の両方で読める。#6961 C3はversionedな移行として実装し、既定v0の出力はbyte単位で変えない。既定をv1へ切り替えるかは、既存consumerの移行後に判断する。
-3. **補完は語・flag名・閉じた値集合・副コマンド配下・名前空間綴りまで。** プロセス内`Complete`は深い綴りも扱い、4 shellすべての生成scriptが答えのない位置をquery APIへfallbackする。ファイル引数は各shell自身のファイル補完へ委ねる（カタログは列挙しない）。複数値を一度に並べる引数は未実装。
+3. **補完は語・flag名・閉じた値集合・`-flag=value` 形・副コマンド配下・名前空間綴りまで。** プロセス内`Complete`は深い綴りも扱い、4 shellすべての生成scriptが答えのない位置をquery APIへfallbackする。ファイル引数は各shell自身のファイル補完へ委ねる（カタログは列挙しない）。複数値を一度に並べる引数は未実装。
 4. **名前空間の索引は help と台帳。** `tei help <namespace>` で引け、Studioの`CommandSurface`とMCPのtool説明へ名前空間IDと一行説明を投影する。Studio bootstrapのコマンドパレットは名前空間ごとに表示する。Workbenchの補完接続と、MCPのtool一覧を名前空間で見せる機能は未実装。
 5. **MCP/Studioは台帳から導出する。** MCP参照Adapterは `-command-catalog` 指定時にtoolの説明・入力schema（properties/required/enum/min/max）・応答schemaVersion・名前空間の一行説明を台帳から導出して配信し、静的定義との一致を試験で固定する。usage errorはJSON-RPC errorの`data.failureCode`にCLIと同じ`INVALID_ARGUMENT`を載せ、`error.code`を文字列解析せずに比較できる。Studioは `ReadOnlyCommandSurfaces` でread-only型付きcommandと副コマンド・名前空間説明を導出し、`StudioBridge.CommandPalette` が起動時に保持した台帳から返し、bootstrapのコマンドパレットが表示する。WorkbenchのUI補完接続は未実装。`command-catalog` を読めたことを「全入口が同じ操作を実装した」証拠にしない（ADR-0048 §5 のT13）。
 6. **C5の進行。** 台帳が公開する126 dispatch語はすべて `cliCommandDecl` 宣言から record を導出し、`selfParsedFlagNames`・`selectedReadOnlyFlagAllowlist`・`repeatableFlags`・`emptyStringGuardedFlags`・`emptyStringFlagsNotAllowed`・`isResultEnvelopeCommand` は宣言の field から導出する。未広告command（target・target-readers・migration-apply・`tei dsl`・`collection-save`）も宣言を持ち、台帳・`commands -all`・補完へ投影する。mainが追加した `plugin-package-sign`・`plugin-trust-directory`・`plugin-revocation-list` は `AcceptedFlags`/`ResultEnvelope` を宣言に足して同じ導出へ載せた。残る作業は `argumentValueSets` の値源を各所有パッケージから宣言側へ寄せるかの検討。
@@ -220,7 +222,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 ## 6. 次の作業
 
 1. #6961 C3/C5: `commands` 既定のv1切替（`commands -all` は実装済み）と、`cliCommandRecord` を唯一の文法宣言にする吸収（C5の宣言化は完了）。
-2. 補完の複数値形（語・flag名・閉じた値集合・副コマンド配下・4 shellの深い綴りfallback・ファイル引数は実装済み）。
+2. 補完の複数値形（語・flag名・閉じた値集合・`-flag=value` 形・副コマンド配下・4 shellの深い綴りfallback・ファイル引数は実装済み）。
 3. Workbenchの `CommandPalette` 補完接続とMCP tool一覧の名前空間投影（Studio bootstrapの表示・名前空間説明の導出は実装済み）。
 4. MCP参照Adapterのtool名とCLI commandの対応（説明・入力schema・応答版・名前空間説明・失敗符号の導出は実装済み）。
 5. DSL Shell（#6920 S2/S3）のsession server・読込みキャッシュ/指紋失効と、履歴再生の一致試験（履歴再生・BOM入力・stdin逐次実行は実装済み）。
