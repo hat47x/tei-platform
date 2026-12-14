@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -154,5 +155,22 @@ func TestProjectIndexTraceReadsTheShippedStageExample(t *testing.T) {
 	path, _ := result["path"].([]any)
 	if len(path) != 2 || path[0].(map[string]any)["id"] != "design" {
 		t.Fatalf("path=%+v", path)
+	}
+}
+
+type projectIndexTraceRejectedWriter struct {
+	err error
+}
+
+func (w projectIndexTraceRejectedWriter) Write([]byte) (int, error) {
+	return 0, w.err
+}
+
+func TestProjectIndexTracePropagatesTextOutputFailure(t *testing.T) {
+	root := filepath.Join(testRepositoryRoot(t), "testdata", "project-index", "nested")
+	want := errors.New("trace output unavailable")
+	_, err := projectIndexTraceCommand(projectIndexTraceRejectedWriter{err: want}, root, "", "text", "sales", 0)
+	if !errors.Is(err, want) {
+		t.Fatalf("error=%v, want output failure %v", err, want)
 	}
 }
