@@ -183,12 +183,16 @@ func CanonicalValue(column Column, raw any) (*string, error) {
 	}
 }
 
-// canonicalDecimal renders a decimal as a canonical string: no leading zeros
-// beyond one before the point, no exponent, and the declared scale when one is
-// declared. A declared scale and the stored value disagree only when the value
-// carries more places than the declaration, which is a declaration the provider
-// did not honour and is refused rather than rounded.
+// canonicalDecimal renders a decimal as the canonical text of its value: no
+// leading zeros beyond one before the point, no exponent, no trailing zeros,
+// and no negative zero. The physical column's declared scale is deliberately
+// NOT part of the digest: the same semantic value stored as bigint 7 or as
+// numeric(12,2) "7.00" must hash the same, because the digest is about the
+// model's value, not about how many places the provider happens to keep.
+// Whether a value fits a physical precision is an input-validation concern,
+// separate from the canonical text (#8359 review, #8363).
 func canonicalDecimal(text string, scale *int) (string, error) {
+	_ = scale
 	trimmed := strings.TrimSpace(text)
 	if trimmed == "" {
 		return "", &SchemaError{Code: "DETAIL_DIGEST_VALUE_TYPE", Message: "a decimal column received an empty text"}
@@ -219,28 +223,11 @@ func canonicalDecimal(text string, scale *int) (string, error) {
 	if integer == "" {
 		integer = "0"
 	}
-	if scale != nil {
-		declared := *scale
-		if declared < 0 {
-			return "", &SchemaError{Code: "DETAIL_DIGEST_DECIMAL_SCALE", Message: "a decimal column declares a negative scale"}
-		}
-		if declared >= 0 && len(fraction) > declared {
-			// A value with more places than the declaration is not rounded: the
-			// declaration is what the model says the value is.
-			extra := fraction[declared:]
-			if strings.Trim(extra, "0") != "" {
-				return "", &SchemaError{
-					Code:    "DETAIL_DIGEST_DECIMAL_SCALE",
-					Message: "a decimal column declares scale " + strconv.Itoa(declared) + " but the stored value carries more places: " + strconv.Quote(text),
-				}
-			}
-			fraction = fraction[:declared]
-		}
-		for len(fraction) < declared {
-			fraction += "0"
-		}
-	} else {
-		fraction = strings.TrimRight(fraction, "0")
+	// The value, not the physical scale, decides the canonical text: trailing
+	// zeros are not part of the value, and 7 and 7.00 are one value.
+	fraction = strings.TrimRight(fraction, "0")
+	if fraction == "" {
+		hasPoint = false
 	}
 	if integer == "0" && fraction == "" {
 		negative = false
@@ -257,8 +244,10 @@ func canonicalDecimal(text string, scale *int) (string, error) {
 
 func pointerOf(value string) *string { return &value }
 
-// CanonicalDecimalValue exposes the declared-scale normalization for tests and
-// for callers that hold text from a declaration rather than from a provider.
+// CanonicalDecimalValue exposes the value-only decimal normalization for tests
+// and for callers that hold text from a declaration rather than from a
+// provider. The scale argument is retained for callers that already pass one,
+// but it is not part of the canonical value.
 func CanonicalDecimalValue(text string, scale *int) (string, error) {
 	return canonicalDecimal(text, scale)
 }

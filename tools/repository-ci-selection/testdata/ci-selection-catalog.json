@@ -249,6 +249,13 @@
       ]
     },
     {
+      "workflow": "tei-effect-fence-postgres-ci.yml",
+      "pattern": "^TestStudioRendererShowsTheDeclaredConflictInARealBrowser$",
+      "tests": [
+        "TestStudioRendererShowsTheDeclaredConflictInARealBrowser"
+      ]
+    },
+    {
       "workflow": "tei-etl-quality-postgres-ci.yml",
       "pattern": "^TestTheQualityGateAnswersARealPostgreSQLReadLikeTheOtherPaths$",
       "tests": [
@@ -701,11 +708,12 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestPostgresSaveUnitAgainstIsolatedPostgres$",
+      "pattern": "^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$",
       "tests": [
         "TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute",
         "TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown",
-        "TestPostgresSaveUnitAgainstIsolatedPostgres"
+        "TestPostgresSaveUnitAgainstIsolatedPostgres",
+        "TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage"
       ]
     },
     {
@@ -1134,9 +1142,10 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$",
+      "pattern": "^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$",
       "tests": [
         "TestConcurrentDigestSavesIncludeAnEmptyReplacement",
+        "TestConcurrentDigestSavesOnDifferentParentsBothApply",
         "TestConcurrentDigestSavesSerializeOnTheParentRow",
         "TestConcurrentExpectedStateUpdatesSerializeOnOneRow",
         "TestTheAdapterWritesAgainstRealPostgres",
