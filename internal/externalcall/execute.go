@@ -270,10 +270,6 @@ func responseSchemaFor(contract operationsContract, operation OperationRef, stat
 	return ""
 }
 
-// RetryPolicyName exposes the retry policy as text for callers that do not
-// import the failure package.
-func RetryPolicyName(retry Retry) string { return string(retry.Policy) }
-
 // MarshalResult serializes one result with stable JSON formatting.
 func MarshalResult(result Result) ([]byte, error) {
 	return json.MarshalIndent(result, "", "  ")

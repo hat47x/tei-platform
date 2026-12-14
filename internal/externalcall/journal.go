@@ -28,17 +28,17 @@ type Record struct {
 	Operation OperationRef `json:"operation"`
 	// RequestHash identifies the request independently of the idempotency key,
 	// so a key reused for a different request is detectable.
-	RequestHash    string `json:"requestHash"`
+	RequestHash string `json:"requestHash"`
 	// BindingIdentity binds a lookup to the same receiver configuration as
 	// the original send. Legacy records without it cannot authorize a rerun.
 	BindingIdentity string `json:"bindingIdentity,omitempty"`
-	IdempotencyKey string `json:"idempotencyKey,omitempty"`
-	Attempt        int    `json:"attempt"`
-	Outcome        string `json:"outcome"`
-	HTTPStatus     int    `json:"httpStatus,omitempty"`
-	ResponseDigest string `json:"responseDigest,omitempty"`
-	Replay         string `json:"replay,omitempty"`
-	RecordedAt     string `json:"recordedAt"`
+	IdempotencyKey  string `json:"idempotencyKey,omitempty"`
+	Attempt         int    `json:"attempt"`
+	Outcome         string `json:"outcome"`
+	HTTPStatus      int    `json:"httpStatus,omitempty"`
+	ResponseDigest  string `json:"responseDigest,omitempty"`
+	Replay          string `json:"replay,omitempty"`
+	RecordedAt      string `json:"recordedAt"`
 }
 
 // Journal record vocabulary.
@@ -243,17 +243,17 @@ func AppendJournal(path string, record Record) error {
 // the outcome is unknown rather than no attempt at all.
 func NewIntentRecord(plan RequestPlan, replay string, attempt int, at time.Time) Record {
 	return Record{
-		SchemaVersion:  JournalSchemaVersion,
-		Kind:           recordKindSend,
-		Phase:          recordPhaseStart,
-		Operation:      plan.Operation,
-		RequestHash:    RequestHash(plan),
+		SchemaVersion:   JournalSchemaVersion,
+		Kind:            recordKindSend,
+		Phase:           recordPhaseStart,
+		Operation:       plan.Operation,
+		RequestHash:     RequestHash(plan),
 		BindingIdentity: plan.BindingIdentity,
-		IdempotencyKey: plan.Idempotency.Key,
-		Attempt:        attempt,
-		Outcome:        outcomePending,
-		Replay:         replay,
-		RecordedAt:     at.UTC().Format(time.RFC3339Nano),
+		IdempotencyKey:  plan.Idempotency.Key,
+		Attempt:         attempt,
+		Outcome:         outcomePending,
+		Replay:          replay,
+		RecordedAt:      at.UTC().Format(time.RFC3339Nano),
 	}
 }
 
@@ -266,19 +266,19 @@ func NewRecord(plan RequestPlan, result Result, at time.Time) Record {
 		responseDigest = result.Response.BodyDigest
 	}
 	return Record{
-		SchemaVersion:  JournalSchemaVersion,
-		Kind:           recordKindSend,
-		Phase:          recordPhaseDone,
-		Operation:      plan.Operation,
-		RequestHash:    RequestHash(plan),
+		SchemaVersion:   JournalSchemaVersion,
+		Kind:            recordKindSend,
+		Phase:           recordPhaseDone,
+		Operation:       plan.Operation,
+		RequestHash:     RequestHash(plan),
 		BindingIdentity: plan.BindingIdentity,
-		IdempotencyKey: plan.Idempotency.Key,
-		Attempt:        result.Attempt.Number,
-		Outcome:        result.Outcome,
-		HTTPStatus:     status,
-		ResponseDigest: responseDigest,
-		Replay:         result.Attempt.Replay,
-		RecordedAt:     at.UTC().Format(time.RFC3339Nano),
+		IdempotencyKey:  plan.Idempotency.Key,
+		Attempt:         result.Attempt.Number,
+		Outcome:         result.Outcome,
+		HTTPStatus:      status,
+		ResponseDigest:  responseDigest,
+		Replay:          result.Attempt.Replay,
+		RecordedAt:      at.UTC().Format(time.RFC3339Nano),
 	}
 }
 
@@ -292,16 +292,16 @@ func NewLookupRecord(prior Record, priorFound bool, plan RequestPlan, result Res
 		responseDigest = result.Lookup.BodyDigest
 	}
 	record := Record{
-		SchemaVersion:  JournalSchemaVersion,
-		Kind:           recordKindLookup,
-		Phase:          recordPhaseDone,
+		SchemaVersion:   JournalSchemaVersion,
+		Kind:            recordKindLookup,
+		Phase:           recordPhaseDone,
 		BindingIdentity: plan.BindingIdentity,
-		Operation:      plan.Operation,
-		IdempotencyKey: plan.Idempotency.Key,
-		Outcome:        result.Outcome,
-		HTTPStatus:     status,
-		ResponseDigest: responseDigest,
-		RecordedAt:     at.UTC().Format(time.RFC3339Nano),
+		Operation:       plan.Operation,
+		IdempotencyKey:  plan.Idempotency.Key,
+		Outcome:         result.Outcome,
+		HTTPStatus:      status,
+		ResponseDigest:  responseDigest,
+		RecordedAt:      at.UTC().Format(time.RFC3339Nano),
 	}
 	if priorFound && sameLookupBinding(prior, plan) {
 		record.Operation = prior.Operation
