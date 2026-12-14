@@ -8,6 +8,15 @@
 - アダプタが各値を`tei_decimal_from_text`で厳密に変換し、規則のコールバック要求に答える。メモリは呼出し側のレコードと`tei_adapter_outcome`だけで、ヒープ・stdio・時計を使わない。
 - 結果は`tei_result`（三値）、`tei_reason`（未決定の理由）、`tei_status`（逆転範囲・Read Attempt混在・変換失敗など）と、**読ばれた属性番号の順序**を返す。
 
+## 試験を回すときの注意
+
+このパッケージの試験は、対象のツールチェイン——`arduino-cli`（AVR・ESP32コア）、`arm-none-eabi-gcc`、Cortex-M0+ のエミュレータ（Python + unicorn）——を実際に呼びます。**パッケージ全体の実行時間がGoの既定タイムアウト（10分）を超える**ため、ローカルでは明示的に延ばしてください。
+
+```bash
+go test -timeout 20m ./internal/codegen/constrainedadapter
+```
+
+CI は `-timeout 60m` で走ります。ツールチェインが無い環境では、それぞれの試験が `t.Skip` または早期 return で飛びます。
 ## 設計上の決めごと
 
 | 決めごと | 理由 |

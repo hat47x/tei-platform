@@ -174,9 +174,10 @@ DDLとSeedだけを手で流したい場合は、`desired-schema` の出力を `
 2. `tei validate` が通る。
 3. `tei db-introspect` と `tei plan-migration -version -write-version` が空のDBへの移行宣言を書き、`tei migration-apply` がそれを適用する。適用後に五つの表と履歴行を、コマンドの報告ではなく `information_schema` と履歴の表から独立に確かめる。
 4. `tei view -environment` が実DBから明細を読み、Seedから手で決めた三値と一致する。
-5. `tei target -build` が生成したバイナリの `-serve` が、同じ実DBの行に `/read` と画面で答える。画面の列・行・答えは1セルずつ独立した期待と照合する。
+5. `tei target -build` が生成したバイナリの `-serve` が、同じ実DBの行に `/read` と画面で答える。画面の列・行・答えは1セルずつ独立した期待と照合する。画面の coverage は、宣言SQLとrelation storageの照合（共有判定）と同一トランザクションの物理検査（plain table・RLSなし・列一致）が通ったときだけ `complete` になり、RLSを一時的に有効にすると `partial` と理由へ戻ることも同じ受入で確かめる。生成の入口も両方確かめる: `tei target -plan` は読み取り専用で、`build` と `execution-verification` を `not-run` と名指し、manifest もバイナリも書かない。`tei target -build -verify` はSeedから手で決めた3ケース（on_hand 120／0／-15）をこの試行でビルドした実行ファイルに問い、全ケース一致のときだけ公開する。
 6. 規則を一つ足して Application に登録し、`tei validate` と `tei view` がそれを受け、再生成したバイナリが新しい規則にも答える。新しい規則に反例が要るため、二回目の試行だけ在庫行の引当を負の値にして渡す。これは試験入力のデータ変更であり、設計の変更ではない。続けて、宣言した2入力 Operator の規則を上限と下限の両方で足す（「引当は手持ちを超えない」= `at-most`、「手持ちは引当以上」= `at-least`）。比較する二つの値と答えが生成画面の同じ行に出ることを裏表で確かめる。
 7. 読取りQueryの並び順を一つ変えて再生成し、生成された reader が変わって、返る行の順も変わることを確かめる。規則だけでなく Query の Source が生成物に効いていることの確認である。
+9. 関係全体の規則も、-rule で名指して生成する。倉庫内SKU一意（`stock.warehouse.stock.sku_unique`）は生成アプリの `/relations` と画面の「relation as a whole」表で答えと理由を出し、coverage が complete のときだけ「no two rows share the key」を満たすと読む。受入は三つの答えを画面のセルまで照合する: Seedは一意なので **satisfied**、物理一意制約を一時的に外して同一倉庫へ重複SKUを1行足すと **not-satisfied**（制約定義はカタログから読み戻して正確に復元する）、RLSを一時的に有効にして読み取りを partial にすると **undecided `relation-partially-read`**。受入ではさらに、readerを明示して `-rule` を省略した既定選択が同じrelation規則を選択に含め、`skippedRules` に残さないことを固定する。加えて行集合比較（`tei.number.every-at-most`／`some-above`）を関係規則として足し、`/relations` と画面の関係表、そして `tei view` の `perRelation` が、倉庫1（120・0・-15 → every=not-satisfied／some=satisfied）と倉庫2（40・75 → every=satisfied／some=not-satisfied）で同じ答えを返すことを照合する。
 8. DBも変わる業務変更として、在庫行へ発注点を足す。空でないDBに対して `db-introspect`・`plan-migration -version ... -write-version`・`migration-apply` で**移行の2版目**を作って適用し、`information_schema` と履歴から列と2版を独立に観測する。その後、宣言Queryと規則を足して再生成し、発注点がNULLの行では比較が `undecided` になることを画面のセルまで照合する。
 
 同じデータベースで実行する。`TEI_DATABASE_CREDENTIAL` へは同じ接続文字列を渡し、宣言された秘密の注入先として使う。

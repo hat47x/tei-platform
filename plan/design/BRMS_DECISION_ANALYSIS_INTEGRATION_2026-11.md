@@ -119,6 +119,9 @@
 - [105. 決定表の読み取り専用投影を局所の目撃口から取得できるようにし、拒否を「空」と区別する（2026-12-13、実装・試験）](#105-決定表の読み取り専用投影を局所の目撃口から取得できるようにし拒否を空と区別する2026-12-13実装試験)
 - [106. 業務ガイドの節番号を一意にし、番号の重複を検査で固定する（2026-12-13、実装・試験）](#106-業務ガイドの節番号を一意にし番号の重複を検査で固定する2026-12-13実装試験)
 - [107. 鎖の答えと業務ページの答えが、実DBの同じ行で一致する（2026-12-13、実DBで実測）](#107-鎖の答えと業務ページの答えが実dbの同じ行で一致する2026-12-13実dbで実測)
+- [108. 導出した入力を、業務ページに宣言された規則と値で載せる（2026-12-13、実装・試験・実測）](#108-導出した入力を業務ページに宣言された規則と値で載せる2026-12-13実装試験実測)
+- [109. 記録の集まりを、一枚のページで検収できるようにする（2026-12-13、実装・試験・実測）](#109-記録の集まりを一枚のページで検収できるようにする2026-12-13実装試験実測)
+- [110. 表のページにも導出を書き、宣言と評価の境界を試験で固定する（2026-12-14、実装・試験・実測）](#110-表のページにも導出を書き宣言と評価の境界を試験で固定する2026-12-14実装試験実測)
 
 ## 1. 結論：独立BRMSではなく、業務モデルに近接した分析機能
 
@@ -3486,7 +3489,7 @@ Go 生成と C 生成は、条件付き入力を持つ規則を**未対応とし
 
 | 変更 | 内容 |
 | --- | --- |
-| `cmd/tei/cli_decide.go` | `-format` の許容集合へ `markdown` を足し、`makeDecisionReport`・`makeDecisionPredecessor` を切り出した。`-records` と `markdown` の同時指定は `INVALID_ARGUMENT`・終了コード2で拒否する（一枚のページは一枚の記録の答えである） |
+| `cmd/tei/cli_decide.go` | `-format` の許容集合へ `markdown` を足し、`makeDecisionReport`・`makeDecisionPredecessor` を切り出した。`-records` と `markdown` の同時指定は §104 の時点では `INVALID_ARGUMENT`・終了コード2で拒否した（一枚のページは一枚の記録の答えである）。**この拒否は §109 が記録の集まりのページを実装して解除した** |
 | `cmd/tei/cli_decide_markdown.go`（新規） | ページを描く。判定・根拠・先行判定・非主張の四つの節 |
 | `internal/workspace/decision_report.go` | 表のページと答えのページが**同じ見出しと語彙**を使うよう `DecisionReportHeader` を切り出した。`MarkdownReportText`・`MarkdownReportCode` を公開した |
 
@@ -3561,7 +3564,7 @@ $ tei decide -workspace <workspace> -operator sales.band -values purchase_amount
 - **表全体が評価されたことを示さない。** 描くのは返ってきた `reasons` だけであり、短絡して評価しなかった行は根拠の節に出ない。
 - **DBの全行を覆ったことを示さない。** 一枚の記録のページである。
 - 未取得と明示NULLの区別は**表の入力についての区別**である。導出（`derives`）の未決理由と実際に評価した規則の一覧は、draft PR #8618 が扱っており、本節を書いた時点で**mainに入っていない**。その理由をこのページへ投影することは本節の範囲外である。
-- `-records`（記録の集まり）の markdown 形は実装していない。引数として拒否するだけで、集まりのページは無い。
+- `-records`（記録の集まり）の markdown 形は §104 の時点では実装していなかった（引数として拒否するだけ）。**§109 が実装した**：集まりのページは件数の要約と記録ごとの一行を持つ。
 
 ## 105. 決定表の読み取り専用投影を局所の目撃口から取得できるようにし、拒否を「空」と区別する（2026-12-13、実装・試験）
 
@@ -3705,6 +3708,188 @@ Seed（`testdata/destination-order-change/seed.sql`）と鎖の表から先に�
 - この一致は、表の意味が正しいことや、実DBの全行を覆ったことを示さない。
 - `view` と `decide` が同じ評価器を共有していること（§97）の証明ではなく、**同じ行について二つの経路が同じ判定を述べたこと**の測定である。
 - ローカル実走は行っていない。測ったのはCIの使い捨てPostgreSQL一回であり、**再実行で常に同じ**であることは別の主張である。
+
+## 108. 導出した入力を、業務ページに宣言された規則と値で載せる（2026-12-13、実装・試験・実測）
+
+§104 のページは、答え・根拠（行ごとの条件）・先行判定・非主張を出す。しかし `-record` で導出した入力については、**その値が導出から来たことすら述べていなかった**。§13.10 の記録で実測すると、ページは `exception_granted` を「記録の値 `true`」として行の条件に並べるだけで、**`-values` で渡したのか規則から導いたのかを読者は区別できない**。§13.6 は「このページの答えは、宣言された導出がどの規則まで評価したかを述べません」と述べていたが、そもそも*宣言された規則*も述べていなかった。本節はそこを埋める。
+
+### 108.1 足した形
+
+| 変更 | 内容 |
+| --- | --- |
+| `cmd/tei/cli_decide.go` | `decisionReport` に `Derived []decisionDerivedReport`（`input`・`rules`・`value`・`undecided`）を足した。`makeDecisionReport` が `workspace.DerivedInput` から一度だけ組み、JSON とページはその同じ記録を描く |
+| `cmd/tei/cli_decide_markdown.go` | `## 導出した入力` の節を、`読む値` の**前**に置いた。宣言された規則を mark の書いた順で並べ、導出の値または未決の理由を述べる |
+| `internal/workspace/derive.go` | `DerivedInput.Rules` のコメントを実体に合わせた。**宣言された参照**であり、短絡で読まれなかった規則も含み得る。評価済みの一覧は #8141 の残件である |
+
+**語彙を二度書きしない。** 規則名・入力名は既存の `MarkdownReportCode`、理由文は `MarkdownReportText` を通す。節の位置は「その値がどこから来たか」を「行の条件」より先に読ませるためで、`読む値` の後ろに置くと読者は値の出所を後から知ることになる。
+
+### 108.2 測った出力
+
+`examples/regulation-governance` の §13.10 の記録（承認 2026-03-15、期間 2026-04-01..06-30、評価 2026-05-01、取消日は取得済みで空）で、実物の `tei` を走らせた出力。
+
+```
+## 導出した入力
+
+この表の mark が導出を宣言した入力です。規則は mark に書いた順で、値はその導出が決めた値です。
+
+- `exception_granted` の宣言された規則: `governance.exception.approved_on_is_stated`、…（7規則）…
+- `exception_granted` の導出の値: `true`
+- `exception_in_period` の宣言された規則: `governance.exception.valid_from_not_after_evaluated_on`、`governance.exception.evaluated_on_not_after_valid_to`
+- `exception_in_period` の導出の値: `true`
+```
+
+取消日を書かない記録では、値の代わりに理由が出る（実測）。
+
+```
+- `exception_granted` の導出: 判定できない（rule governance.exception.evaluated\_before\_revocation is undecided）
+```
+
+`-record` を付けない `-values` の答えにはこの節は出ない（導出をしていないため）。
+
+### 108.3 独立Expected
+
+`cmd/tei/cli_decide_derived_test.go`（新規）。期待は例の mark と記録から先に決めた。
+
+| 試験 | 独立Expected |
+| --- | --- |
+| 宣言の表示 | `exception_granted` の規則が mark の**書いた順で7つ**、`exception_in_period` が**2つ**。値は `true` と `false`（評価日 2026-07-01 が `valid_to` を超える記録）。ページは「評価した規則」とは呼ばない |
+| 二形式の一致 | JSON の `result.derived` が **2件・mark の宣言順**で、規則列と値がページと同じ |
+| 未決の表示 | 取消日を欠いた記録で `exception_granted` が「判定できない（rule … evaluated_before_revocation is undecided）」、`exception_in_period` は `false`。**未決なのに値を出さない** |
+| 節を出さない | `-values` のみの答えに `## 導出した入力` が無い |
+
+### 108.4 試験の試験
+
+三つ壊して、名指しの試験が落ちることを実測した。
+
+| 壊したところ | 落ちた試験 |
+| --- | --- |
+| 規則を逆順に描く | `TestThePageStatesTheDeclaredDerivation`（書いた順を固定している） |
+| 未決の理由を落とす | `TestThePageStatesAnUndecidedDerivation`（理由の文を固定している） |
+| 節ごと消す | `TestThePageStatesTheDeclaredDerivation` |
+
+戻すと4試験とも通る。`go test ./internal/workspace` と `go test ./cmd/tei -run 'TestDecide|TestDecisionsMarkdown'` も通る。
+
+### 108.5 主張しないこと
+
+- ページが並べるのは**宣言された規則**である。短絡した規則は宣言されていても読まれないことがあり、**評価した規則の全量ではない**（#8141 の残件）。
+- 未決の理由は「どの規則で判定が止まったか」を述べる。**評価済みの集合を述べるものではない**。
+- `-records`（記録の集まり）の経路は導出しないため、この節の対象外である。
+- draft PR #8618 が main に入れば、評価済み規則の一覧を同じ節へ足せる。**この節を書いた時点で #8618 は draft のままで、評価済みの一覧は載せていない。**
+- 導出の値が正しいことは、規則の意味が正しいことや Owner の受理を示さない（§13.6 の非主張と同じ）。
+
+## 109. 記録の集まりを、一枚のページで検収できるようにする（2026-12-13、実装・試験・実測）
+
+`tei decide -records` は text と json を出していたが、**markdown は §104 が明示的に拒否していた**（`-records` と `-format markdown` の同時指定は `INVALID_ARGUMENT`・終了コード2）。json は件数と記録ごとの判定を持ち、text はタブ区切りの行を持つが、**「この集まりのどこが一致し、どこが判定できず、なぜか」を業務の関係者が一枚で読める形は無かった**。本節はその拒否を外し、集まりのページを足す。
+
+### 109.1 足した形
+
+| 変更 | 内容 |
+| --- | --- |
+| `cmd/tei/cli_decide.go` | `-records` と `markdown` の同時拒否を外し、`runDecideRecordsCommand` の markdown 分岐を足した |
+| `cmd/tei/cli_decide_records_markdown.go`（新規） | 集まりのページを描く。見出しは**表のページ・単一記録のページと同じ** `DecisionReportHeader` を使う |
+| ページの内容 | `## この記録の集まり` に**件数の要約**（一致・当たらない・競合・判定できない）と、**記録ごとの一行**（記録番号・判定・行・答え・補足）。`## この判定の範囲` は単一記録のページと同じ非主張の一覧 |
+
+**語彙を二度書きしない。** 判定の語（`matched`／`no-match`／`conflict`／`undecided`）、未決の二つの原因（`not read`／`no value`）、競合の行番号は、単一記録のページと同じ関数・同じ語を使う。件数は `DecisionOrderedBatch.Counts` が返す値をそのまま出し、json と markdown で数え直さない。
+
+### 109.2 測った出力
+
+`examples/decision-table`（`sales.shipping_band`）に3件を当てた実測。
+
+```
+## この記録の集まり
+
+3 件を当てました。一致 3 件、当たらない 0 件、競合 0 件、判定できない 0 件。
+
+| 記録 | 判定 | 行 | 答え | 補足 |
+| --- | --- | --- | --- | --- |
+| #0 | 一致（`matched`） | 1 | `500` | |
+| #1 | 一致（`matched`） | 2 | `300` | |
+| #2 | 一致（`matched`） | 3 | `0` | |
+```
+
+未決・当たらない・競合の行（試験の表で実測）。
+
+```
+| #2 | 当たらない（`no-match`） | | | この記録に当たる行はありません |
+| #3 | 判定できない（`undecided`） | | | 読み取っていない入力（not read）: purchase\_amount |
+| #4 | 判定できない（`undecided`） | | | 記録に値がない入力（no value）: purchase\_amount |
+| #5 | 競合（`conflict`） | | | 当たった行: 1, 2 |
+```
+
+### 109.3 独立Expected
+
+`cmd/tei/cli_decide_records_markdown_test.go`（新規）。期待は既存の試験用の表（`decideTable`）と、試験が書く記録から先に決めた。
+
+| 試験 | 独立Expected |
+| --- | --- |
+| 混在の集まり | 5件（一致2・当たらない1・未決2）。行は `#0` 一致行1答え`0`、`#1` 一致行2答え`5`、`#2` 当たらない、`#3` not read、`#4` no value。**記録ごとに一行**であること |
+| 競合 | 行が重なる表で1件 → 「競合 1 件」と「当たった行: 1, 2」 |
+| 三形式の一致 | 同じ3件（一致1・当たらない1・未決1）で、json の件数とページの件数が同じ。記録ごとの判定語・行・答えもページと json で同じ |
+
+**試験の試験**：記録番号の `#` を落とすと混在の試験が落ち、未決の理由を空にすると混在の試験が落ち、競合の行番号を落とすと競合の試験が落ちる（実測）。戻すと3試験とも通る。
+
+### 109.4 主張しないこと
+
+- 集まりのページは**記録ごとの先行判定（`after` の前段の内訳）を出さない**。それは json 形にある。ページが述べるのは「どの記録が答えられたか、答えられなかったか」である。
+- `-records` の経路は**導出（`derives`）をしない**。§108 の「導出した入力」の節はこのページには出ない。
+- 件数は `Counts` の写しであり、**ページが数え直した数ではない**（数え直すと二つの正本ができる）。
+- 記録の値の真正性・最新性・網羅性は、このページも示さない（§13.6 の非主張と同じ）。
+- ローカル実走は手元で行った（`examples/decision-table` と試験用の表）。**実DBの行からの集まりは測っていない**（`-records` は記録を呼出し側から受け取る経路である）。
+
+## 110. 表のページにも導出を書き、宣言と評価の境界を試験で固定する（2026-12-14、実装・試験・実測）
+
+§108 は単一記録のページに「導出した入力」を載せた。しかし**決定表そのもののページ（`tei decisions -format markdown`、ガイド §13.4）は 読む値・判定表・検査結果 の三節だけで、どの入力が `derives` で導出されるのかを述べていなかった**。`internal/workspace/decision_report.go` に導出を描く節は無く、`grep` で確認できる。表のページの読者は、入力が呼出し側から来るのか規則から来るのかを区別できなかった。本節はそこを埋め、あわせて「宣言された規則」と「評価した規則」の境界を試験で固定する。
+
+### 110.1 足した形
+
+`internal/workspace/decision_report.go` の `RenderDecisionReport` に `## 導出する入力` の節を、`読む値` の後・`判定表` の前に足した。導出される入力ごとに、mark が宣言した規則を書いた順で並べる。
+
+**値は出さない。** 表のページは記録を持たないので、導出の値は決められない。ページはその旨を述べ、値は `tei decide` の答えのページ（§108）にあると示す。導出の無い表では節自体を出さない（空の節は「宣言がある」と誤読させる）。
+
+語彙は §108 と同じ「宣言された規則」を使う。二つのページで「宣言」の書き方が食い違わないよう、規則名は `MarkdownReportCode` を通す。
+
+### 110.2 測った出力
+
+`examples/regulation-governance` の `governance.exception_coverage` で実物の `tei` を走らせた出力。
+
+```
+## 導出する入力
+
+この表の mark が規則から導出すると宣言した入力です。規則は mark に書いた順です。値は記録ごとに決まるので、このページには出ません（`tei decide` の答えのページに出ます）。
+
+- `exception_granted` の宣言された規則: `governance.exception.approved_on_is_stated`、…（7規則）…
+- `exception_in_period` の宣言された規則: `governance.exception.valid_from_not_after_evaluated_on`、`governance.exception.evaluated_on_not_after_valid_to`
+```
+
+`examples/decision-table`（導出の無い表）のページは `## 読む値`・`## 判定表`・`## 検査結果` の三節のままで、この節は出ない（実測）。
+
+### 110.3 独立Expected
+
+| 試験 | 独立Expected |
+| --- | --- |
+| 表のページの導出節 | 節は `読む値` の後・`判定表` の前。`exception_granted` の7規則と `exception_in_period` の2規則が**書いた順**。**値の行と「判定できない」の行は無い**（記録を持たない） |
+| 導出の無い表 | `examples/decision-table` のページに節が無い |
+| Rules は宣言された完全な一覧（`internal/workspace`） | `approved_on` を空にした記録で最初の規則が不成立になる（値は `false`）が、`Rules` は**7規則すべてをmark の順で**返す。`Undecided` は空（決まった false は未決ではない） |
+
+### 110.4 試験の試験
+
+| 壊したところ | 落ちた試験 |
+| --- | --- |
+| 表のページで規則を逆順に描く | `TestTheTablePageStatesTheDeclaredDerivation` |
+| 表のページから節を消す | `TestTheTablePageStatesTheDeclaredDerivation` |
+| `Rules` を「評価した規則だけ」に変える（`DeriveInputs` が評価の都度ためる） | `TestTheDerivedRulesAreTheDeclaredOnesEvenWhenTheConjunctionStops` |
+
+戻すと全試験が通る。3つ目の壊し方が要点で、**`Rules` の意味が評価済みへ滑ると、両ページは「宣言された規則」と述べたまま部分一覧を出す**。この試験がその滑りを止める。
+
+### 110.5 主張しないこと
+
+- 表のページが並べるのは**宣言された規則**であり、**評価した規則の全量ではない**。短絡した規則は宣言されていても読まれない（#8141 の残件）。
+- 表のページは**値を持たない**。記録を当てたときの値は `tei decide` の答えのページにある（§108）。
+- この境界の固定は、評価済みの一覧を返すことではない。draft PR #8618 が main に入るまで、評価済みの一覧はどこにも出していない。
+- 決定表の意味が正しいこと、実DBの行を覆ったことは示さない。
+
+
+
 
 
 
