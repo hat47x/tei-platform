@@ -167,11 +167,34 @@ func AppendJournal(path string, record Record) error {
 	if err != nil {
 		return fmt.Errorf("encode the journal record: %w", err)
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_RDWR, 0o644)
 	if err != nil {
 		return fmt.Errorf("open the journal: %w", err)
 	}
-	if _, err := file.Write(append(encoded, byte(10))); err != nil {
+	payload := append(encoded, byte(10))
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return fmt.Errorf("inspect the journal: %w", err)
+	}
+	if info.Size() > 0 {
+		var last [1]byte
+		if _, err := file.ReadAt(last[:], info.Size()-1); err != nil {
+			_ = file.Close()
+			return fmt.Errorf("inspect the journal tail: %w", err)
+		}
+		if last[0] != '\n' {
+			// A complete final record without a newline is readable, but
+			// directly appending another object would corrupt both records.
+			// Never repair a truncated record by silently appending to it.
+			if _, err := ReadJournal(path); err != nil {
+				_ = file.Close()
+				return fmt.Errorf("refuse to append to an incomplete journal: %w", err)
+			}
+			payload = append([]byte{'\n'}, payload...)
+		}
+	}
+	if _, err := file.Write(payload); err != nil {
 		_ = file.Close()
 		return fmt.Errorf("write the journal record: %w", err)
 	}
