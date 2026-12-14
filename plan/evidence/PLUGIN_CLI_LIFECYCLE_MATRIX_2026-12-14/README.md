@@ -421,6 +421,17 @@ resultCodeTargetPlacementRefused     (cli_target_place.go)
 
 採用した子: `oss-closure-analysis`（[oss-closure-feasibility.md](oss-closure-feasibility.md)）は、walker と catalog の再利用、環境選択が `notEstablished` に明記されている点をコードで示しており、**私の設計判断と一致**したため記録として残す。
 
+### 8.5 他セッションが私の実装の欠陥を直した（調整の記録）
+
+**同じ branch に別セッションが `36705bdee7`（`fix(plugin): refuse ambiguous declared dependency roots`）を push していた。** 私の `findDeclaredPlugin` は、Workspace が**同じ ID を複数宣言している**場合に**最初の1件を黙って返していた**。版順で選んでしまう欠陥である。
+
+修正内容（他セッション）: `findDeclaredPlugin` を `(Definition, bool)` から `(Definition, error)` へ変え、**0件**と**2件以上**を別のメッセージで拒否する。`TestFindDeclaredPluginDoesNotChooseAVersionByOrder` を追加。
+
+私の対応:
+- **上書きしていない。** 私の側の main マージと他セッションの修正を**マージ**して統合した（`0181de4f04`）。
+- 検証: `go build ./cmd/tei` ok、`TestDependencyClosureWalksADeclaredPlugin` PASS、`TestFindDeclaredPluginDoesNotChooseAVersionByOrder` PASS。
+- **この欠陥は私の実装が持ち込んだものである。** 他セッションの修正が正しい。以後 `-plugin` モードの正本はこの修正を含む状態とする。
+
 ## 9. 次の担当へ渡す判断
 
 1. **#951**: `language-plugin`・`operator`・`test-diagnostic` を `CapabilityKind` として採用するか、`ExternalRequirement` や別軸のままにするか。採用しないなら、P0-3 の「共通基盤を完成」の定義をこの三つを除いた範囲へ書き換える。
