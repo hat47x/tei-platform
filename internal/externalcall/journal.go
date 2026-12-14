@@ -92,6 +92,17 @@ func ReadJournal(path string) ([]Record, error) {
 		if err := json.Unmarshal([]byte(text), &record); err != nil {
 			return nil, fmt.Errorf("journal line %d is not a JSON record: %w", line, err)
 		}
+		// Unknown record vocabulary must not be silently skipped by the
+		// replay decision. Empty kind and phase are supported legacy v0.
+		if record.SchemaVersion != JournalSchemaVersion {
+			return nil, fmt.Errorf("journal line %d has an unsupported schema version", line)
+		}
+		if record.Kind != "" && record.Kind != recordKindSend && record.Kind != recordKindLookup {
+			return nil, fmt.Errorf("journal line %d has an unsupported record kind", line)
+		}
+		if record.Phase != "" && record.Phase != recordPhaseStart && record.Phase != recordPhaseDone {
+			return nil, fmt.Errorf("journal line %d has an unsupported record phase", line)
+		}
 		records = append(records, record)
 	}
 	if err := scanner.Err(); err != nil {
