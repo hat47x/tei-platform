@@ -546,3 +546,25 @@ func TestBuildIsDeterministicForTheSameInventory(t *testing.T) {
 		t.Fatalf("order changed the projection:\n%+v\n%+v", first, second)
 	}
 }
+
+func TestCoverageUsesTheCompleteManifestSourceRoot(t *testing.T) {
+	managed := []workspace.ManagedFile{
+		{Path: "design/sales/orders/index.tei.md", SourceRoot: "design/sales"},
+		{Path: "design/sales/orders/order.tei.md", SourceRoot: "design/sales"},
+		{Path: "design/sales/loose.tei.md", SourceRoot: "design/sales"},
+		{Path: "design/customer/customer.tei.md", SourceRoot: "design/customer"},
+	}
+	indexes := []workspace.FeatureIndex{
+		indexAt("design/sales/orders/index.tei.md", "orders", "Orders", "Orders.", "", nil, nil),
+	}
+	index := Build(managed, indexes, sourceindex.Index{})
+	if got := index.Coverage.IndexedRoots; len(got) != 1 || got[0] != "design/sales" {
+		t.Fatalf("indexed roots=%v", got)
+	}
+	if got := index.Coverage.Unowned; len(got) != 1 || got[0] != "design/sales/loose.tei.md" {
+		t.Fatalf("unowned=%v", got)
+	}
+	if index.Coverage.OwnedFiles != 2 || len(findingsByCode(index, "FEATURE_INDEX_FILE_UNOWNED")) != 1 {
+		t.Fatalf("coverage=%+v findings=%+v", index.Coverage, index.Findings)
+	}
+}
