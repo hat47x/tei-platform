@@ -108,3 +108,53 @@ func TestDetailDigestCollisionRefusesAPIProjection(t *testing.T) {
 		t.Fatalf("incomplete request escaped rejection: %+v", doc)
 	}
 }
+
+func TestDetailDigestCollisionIsStatedInApplicationAPI(t *testing.T) {
+	world := collectionTestWorld(true)
+	world.Semantics[0].Capabilities[0].DetailGuard = semantic.DetailGuardDigest
+	const operationID = "order_entry.save_collection.sales.order"
+	normal, err := BuildApplicationAPI(world, "order_entry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var requestSchema, responseSchema string
+	for _, entry := range normal.Operations {
+		if entry.Operation == operationID {
+			requestSchema = strings.TrimPrefix(entry.RequestSchema, "#/components/schemas/")
+			responseSchema = strings.TrimPrefix(entry.ResponseSchema, "#/components/schemas/")
+		}
+	}
+	if requestSchema == "" || responseSchema == "" ||
+		normal.Components.Schemas[requestSchema] == nil || normal.Components.Schemas[responseSchema] == nil {
+		t.Fatalf("normal application API lacks the collection operation's schemas: %+v", normal)
+	}
+
+	world.Semantics[0].Data[0].Attributes = append(world.Semantics[0].Data[0].Attributes,
+		semantic.Attribute{ID: "sales.order.detail_digest", Symbol: "detailDigest", TypeRef: "std.code"})
+	collided, err := BuildApplicationAPI(world, "order_entry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range collided.Operations {
+		if entry.Operation == operationID {
+			t.Fatalf("ambiguous collection operation was published: %+v", entry)
+		}
+	}
+	for _, schema := range []string{requestSchema, responseSchema} {
+		if _, exists := collided.Components.Schemas[schema]; exists {
+			t.Fatalf("ambiguous collection schema %q was published", schema)
+		}
+	}
+	count := 0
+	for _, gap := range collided.Unresolved {
+		if gap.Subject == operationID && gap.Reason == "contract-unavailable" {
+			count++
+			if !strings.Contains(gap.Detail, "detail_digest") {
+				t.Fatalf("collision not named: %+v", gap)
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatalf("collection collision diagnostics = %d, want 1: %+v", count, collided.Unresolved)
+	}
+}
