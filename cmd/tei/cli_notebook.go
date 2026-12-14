@@ -214,7 +214,7 @@ func executeNotebook(options *notebookOptions, evalCells []string) (notebookRun,
 		run.title = "notebook"
 	}
 
-	session := notebook.NewSession(notebook.SessionOptions{BaseDir: baseDir, DBPath: *options.db})
+	session := notebook.NewSession(notebook.SessionOptions{BaseDir: baseDir, DBPath: *options.db, CommandRunner: notebookCLIRunner()})
 	// Code cells are executed in document order. A failing cell records its
 	// error and stops the run unless -keep-going asked for continuation; an
 	// assertion false result does not stop it, so several checks can report.

@@ -28,18 +28,24 @@ type Session struct {
 	assertID int
 	sources  []LoadedFile
 	db       *sqlHandle
+	runner   func(command string, args []string) ([]byte, error)
 }
 
 // SessionOptions configures a session. BaseDir is the directory a relative
 // load()/save() path is resolved against; Root is the directory those paths
 // may not leave (it defaults to BaseDir, and to the working directory when a
-// notebook has no file). DBPath names the database sql() reads. Out receives
-// nothing during Execute; a caller renders the returned observations.
+// notebook has no file). DBPath names the database sql() reads.
+//
+// CommandRunner executes one read-only CLI command for cli(). The CLI entrance
+// supplies it because that entrance owns the allowlist; a session with no
+// runner refuses cli() rather than guessing which commands are safe. Out
+// receives nothing during Execute; a caller renders the returned observations.
 type SessionOptions struct {
-	BaseDir string
-	Root    string
-	DBPath  string
-	Out     io.Writer
+	BaseDir       string
+	Root          string
+	DBPath        string
+	CommandRunner func(command string, args []string) ([]byte, error)
+	Out           io.Writer
 }
 
 // NewSession starts an empty session.
@@ -58,6 +64,7 @@ func NewSession(options SessionOptions) *Session {
 		root:     root,
 		dbPath:   options.DBPath,
 		out:      options.Out,
+		runner:   options.CommandRunner,
 		bindings: map[string]Value{},
 	}
 }
