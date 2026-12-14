@@ -206,6 +206,16 @@ witnessでsatisfiedを確定できる。
 行集合coverageとして渡すと`E_ROWS_COVERAGE`で拒否する
 （`TestReferenceCoverageVocabularyBoundary`が製品定数と照合して固定）。
 
+## 統合デモ（1 Sourceで全表層）
+
+`fixtures/integration.demo.dsl`は**1つのSource**で、値を持つ型（`type values`）・マクロ生成Data・
+Relation・**6族のoperator**（number単面形／text長／truth predicate／day比較／presence行スコープ／
+number行スコープ）・それを読む6 ruleを宣言する。同じtyped rowsで、
+各要求族が成立し、各反例でnot-satisfiedになり、未読でundecidedになる
+（`TestIntegrationSourceCoversEverySurface`）。
+さらに同じSourceはShellの`:show`群・`:digest`で答え、native＋authoringへ射影して
+製品Workspaceとして再読し、同じruleを同じ行で判定する（1つの意味・複数の表層）。
+
 ## Musubi式DSLとの写像（#4361 / MUS-03の比較材料）
 
 - 比較対象: `musubi-dsl/docs/OPERATOR_REUSE_MAPPING.md`（Musubi側はAUTHOR-REPORTED）。
