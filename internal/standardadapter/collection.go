@@ -675,19 +675,29 @@ func parentKeyValue(mapping persistence.Mapping, values map[string]any) (any, er
 // detail sets, and is kept for the shapes whose result, refusal and rollback
 // the row-by-row path already fixed (#8796 の実DB対照).
 func detailIsSelfReferencing(world ir.World, detail persistence.Mapping) bool {
+	// Mapping identity is independent of the semantic Data identity.
+	// An unresolved Data must keep the conservative row-by-row path.
+	if detail.SemanticData == "" {
+		return true
+	}
+	found := false
 	for _, namespace := range world.Semantics {
 		for _, data := range namespace.Data {
-			if data.ID != detail.ID {
+			if data.ID != detail.SemanticData {
 				continue
 			}
+			if found {
+				return true
+			}
+			found = true
 			for _, relation := range data.Relations {
-				if relation.Target == detail.ID {
+				if relation.Target == detail.SemanticData {
 					return true
 				}
 			}
 		}
 	}
-	return false
+	return !found
 }
 
 // rowLockingDialect is the optional dialect capability the collection adapter
