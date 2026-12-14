@@ -16,7 +16,7 @@ import (
 //   - when the attribute states a max-length, the declared value must fit it,
 //     counted in Unicode code points.
 //
-// It reads one value at a time and reports a diagnostic per attribute. The
+// It reads one value at a time and reports one diagnostic per violated clause. The
 // check is the ONE place the validity is decided: the screen, the API projection
 // and the DDL must not each decide it again. It does not turn the value into a
 // stored default or an allowed-value constraint; those remain undecided.

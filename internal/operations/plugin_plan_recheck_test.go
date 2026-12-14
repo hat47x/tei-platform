@@ -39,18 +39,13 @@ func TestRecheckPlanSnapshotMatchesWhenNothingMoved(t *testing.T) {
 		t.Fatalf("notEstablished must carry the fixed ceiling: %+v", out.NotEstablished)
 	}
 	// The words are the closed vocabulary: a reader learns them once.
+	// Every checked word is one of the vocabulary words; the set is closed.
+	vocabulary := map[string]bool{}
+	for _, word := range recheckVocabularyForTest() {
+		vocabulary[word] = true
+	}
 	for _, name := range out.Checked {
-		found := false
-		for _, want := range []string{
-			SnapshotFieldDeclarationFingerprint, SnapshotFieldSourceFingerprint,
-			SnapshotFieldPluginLockFingerprint, SnapshotFieldPermission,
-			SnapshotFieldSettingsVersion,
-		} {
-			if name == want {
-				found = true
-			}
-		}
-		if !found {
+		if !vocabulary[name] {
 			t.Fatalf("checked carries an unknown field %q", name)
 		}
 	}
@@ -129,8 +124,8 @@ func TestRecheckPlanSnapshotComparesIncomingOnlyWhenBothSidesCarryIt(t *testing.
 		},
 	}
 	both := RecheckPlanSnapshot(recorded, current)
-	if !both.Matches || len(both.Checked) != 12 {
-		t.Fatalf("both sides must compare every incoming field: %+v", both)
+	if !both.Matches || len(both.Checked) != len(recheckVocabularyForTest()) {
+		t.Fatalf("both sides must compare every word: %+v", both)
 	}
 	current.Incoming.Trust.Signature = "refused"
 	moved := RecheckPlanSnapshot(recorded, current)
@@ -240,12 +235,17 @@ func TestRecordedPlanDecodingRoundTripsThroughJSON(t *testing.T) {
 // The recheck's vocabulary is closed and pinned: a caller that learns the words
 // once reads every recheck, and a word added or renamed here is a new question
 // that must be decided rather than slipped in.
-func TestRecheckSnapshotVocabularyIsClosed(t *testing.T) {
-	words := []string{
+// recheckVocabularyForTest lists every word a recheck may compare. It is the
+// one place the test set is written, so adding a word to the projection without
+// adding it here fails the closed-vocabulary test rather than passing silently.
+func recheckVocabularyForTest() []string {
+	return []string{
 		SnapshotFieldSettingsVersion,
 		SnapshotFieldDeclarationFingerprint,
 		SnapshotFieldSourceFingerprint,
+		SnapshotFieldSourceProvenance,
 		SnapshotFieldPluginLockFingerprint,
+		SnapshotFieldTargetLockFingerprint,
 		SnapshotFieldPermission,
 		SnapshotFieldIncomingDefinition,
 		SnapshotFieldIncomingArtifactDigest,
@@ -255,8 +255,12 @@ func TestRecheckSnapshotVocabularyIsClosed(t *testing.T) {
 		SnapshotFieldIncomingTrustKeyBinding,
 		SnapshotFieldIncomingTrustRevocation,
 	}
-	if len(words) != 12 {
-		t.Fatalf("the vocabulary must hold twelve words, got %d", len(words))
+}
+
+func TestRecheckSnapshotVocabularyIsClosed(t *testing.T) {
+	words := recheckVocabularyForTest()
+	if len(words) != 14 {
+		t.Fatalf("the vocabulary must hold fourteen words, got %d", len(words))
 	}
 	seen := map[string]bool{}
 	for _, word := range words {
@@ -277,5 +281,60 @@ func TestRecheckSnapshotVocabularyIsClosed(t *testing.T) {
 		if snapshotFieldOrder[i-1] >= snapshotFieldOrder[i] {
 			t.Fatalf("the order must be sorted: %q then %q", snapshotFieldOrder[i-1], snapshotFieldOrder[i])
 		}
+	}
+}
+
+// A source fingerprint without its provenance cannot be rebuilt: the same field
+// carries the manifest digest or an index digest, so a recheck that compares the
+// other provenance reports a movement that did not happen.
+func TestRecheckPlanSnapshotComparesTheSourceProvenance(t *testing.T) {
+	recorded, current := snapshotFixture()
+	recorded.SourceFingerprintProvenance = SourceFingerprintProvenanceSourceIndex
+	current.SourceFingerprintProvenance = SourceFingerprintProvenanceManifest
+	out := RecheckPlanSnapshot(recorded, current)
+	if out.Matches {
+		t.Fatal("a substituted provenance must be reported")
+	}
+	found := false
+	for _, movement := range out.Moved {
+		if movement.Field == SnapshotFieldSourceProvenance {
+			found = true
+			if movement.Recorded != "source-index" || movement.Current != "manifest" {
+				t.Fatalf("the movement must carry both provenances: %+v", movement)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("the provenance movement must be named: %+v", out.Moved)
+	}
+	// The same provenance on both sides is not a movement.
+	current.SourceFingerprintProvenance = SourceFingerprintProvenanceSourceIndex
+	if same := RecheckPlanSnapshot(recorded, current); !same.Matches {
+		t.Fatalf("the same provenance must match: %+v", same.Moved)
+	}
+}
+
+// An update plan is made from two locks. The target lock rides in the snapshot
+// so a recheck rebuilds it; without it the diff would be vouched for by one lock
+// only.
+func TestRecheckPlanSnapshotComparesTheTargetLock(t *testing.T) {
+	recorded, current := snapshotFixture()
+	recorded.TargetLockFingerprint = "target-lock-1"
+	current.TargetLockFingerprint = "target-lock-2"
+	out := RecheckPlanSnapshot(recorded, current)
+	if out.Matches {
+		t.Fatal("a moved target lock must be reported")
+	}
+	found := false
+	for _, movement := range out.Moved {
+		if movement.Field == SnapshotFieldTargetLockFingerprint {
+			found = true
+			if movement.Recorded != "target-lock-1" || movement.Current != "target-lock-2" {
+				t.Fatalf("the movement must carry both values: %+v", movement)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("the target lock movement must be named: %+v", out.Moved)
 	}
 }

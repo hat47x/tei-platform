@@ -147,15 +147,28 @@ func TestValidateReportsNothingWithoutAValueClause(t *testing.T) {
 	}
 }
 
-// TestValidateReportsOneDiagnosticPerAttribute fixes the "once" part of the
+// TestValidateReportsOneDiagnosticPerViolatedClause fixes the "once" part of the
 // judgment: one attribute with one violating value gets one diagnostic, not one
 // per consumer.
-func TestValidateReportsOneDiagnosticPerAttribute(t *testing.T) {
+func TestValidateReportsOneDiagnosticPerViolatedClause(t *testing.T) {
 	w := valueClauseWorld(t,
 		semantic.Attribute{ID: "tax.rate.value", Symbol: "value", TypeRef: "std.status", Value: valuePtr("hold")},
 		semantic.Attribute{ID: "tax.rate.other", Symbol: "other", TypeRef: "std.status", Value: valuePtr("also-hold")},
 	)
 	if diagnostics := valueClauseDiagnostics(w, "ATTRIBUTE_VALUE_OUTSIDE_DECLARED_VOCABULARY"); len(diagnostics) != 2 {
 		t.Fatalf("diagnostics=%+v", diagnostics)
+	}
+}
+
+func TestValidateReportsBothViolationsOnce(t *testing.T) {
+	maxLength := 3
+	w := valueClauseWorld(t, semantic.Attribute{
+		ID: "tax.rate.value", Symbol: "value", TypeRef: "std.status", Value: valuePtr("hold"), MaxLength: &maxLength,
+	})
+	for _, code := range []string{"ATTRIBUTE_VALUE_OUTSIDE_DECLARED_VOCABULARY", "ATTRIBUTE_VALUE_EXCEEDS_DECLARED_MAX_LENGTH"} {
+		diagnostics := valueClauseDiagnostics(w, code)
+		if len(diagnostics) != 1 || diagnostics[0].Subject == nil || diagnostics[0].Subject.ID != "tax.rate.value" {
+			t.Fatalf("%s: diagnostics=%+v", code, diagnostics)
+		}
 	}
 }

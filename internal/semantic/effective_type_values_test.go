@@ -75,3 +75,14 @@ func TestTypeIndexKeepsTheFirstDeclarationOfOneID(t *testing.T) {
 		t.Fatalf("TypeIndex picked the later declaration: %+v", index["std.code"])
 	}
 }
+
+func TestEffectiveTypeValuesEmptySliceInherits(t *testing.T) {
+	types := effectiveValuesTypes()
+	alias := types["std.order"]
+	alias.Values = []string{}
+	types["std.order"] = alias
+	values, declared := EffectiveTypeValues(types, "std.order")
+	if !declared || len(values) != 2 || values[0] != "open" || values[1] != "closed" {
+		t.Fatalf("values=%v declared=%v", values, declared)
+	}
+}

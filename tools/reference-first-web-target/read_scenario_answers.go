@@ -44,9 +44,16 @@ type readCoverage struct {
 // reported so the page can print it instead of leaving the verdict unexplained.
 func relationCoverage(execution driver.HeaderDetailContractQueryExecution) (validationeval.Coverage, readCoverage) {
 	partial := readCoverage{Verdict: string(validationeval.CoveragePartial)}
+	// A read whose own range cannot be verified is undetermined, not a partly
+	// read relation: no proof for this execution, or a proof minted for another
+	// target, says nothing about the rows this page shows. The words are the
+	// same ones #8350 uses; the judge treats both partial and unestablished as
+	// undetermined (#6346 owner decision, #5649), and the page must not print a
+	// reason it did not measure.
+	unestablished := readCoverage{Verdict: string(validationeval.CoverageUnestablished)}
 	proof, ok := execution.Result.Payload.(webRelationCoverageProof)
 	if !ok || proof.Target != execution.Resolution.Binding.Target {
-		return validationeval.CoveragePartial, partial
+		return validationeval.CoverageUnestablished, unestablished
 	}
 	if proof.Complete {
 		return validationeval.CoverageComplete, readCoverage{
