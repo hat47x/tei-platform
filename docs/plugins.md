@@ -636,7 +636,7 @@ tei plugin-dependency-closure -workspace <作業領域> -plugin <プラグイン
 | --- | --- |
 | `plugin-resolve` | **同じ最新版の提供元が2つある場合は拒否します**: **`ok: false`・`PLUGIN_RESOLVE_FAILED`**、メッセージは `plugin <要求したプラグイン> requires capability ...: plugin <候補のID> version <版> is declared more than once`**（**`PLUGIN_RESOLVE_DUPLICATE_PLUGIN_VERSION`**）。**版が違えば新しい版が勝ち、`ok: true` で解決します**（**私は 1.0.0 と 2.0.0 の提供元で実測し、`plugin tei.cap.needy@1.0.0`・`plugin tei.editor.beta@2.0.0`・`plugin tei.memo.store@1.0.0` の3件を解決しました**）。 |
 | `plugin-candidate-set` | **`ambiguous: true`、`ambiguousRequirements: ['editor-intelligence editor.sqlglot']`。** |
-| `plugin-dependency-closure` | **`complete: true`、`nodes` 0。** **私は `examples/first-plugin` のパッケージで実測し、これらが `closure` の下に在ることを確認しました**（**トップの鍵は `schemaVersion`・`package`・`closure` で、`closure.complete: true`・`closure.nodes: []`・`closure.direct: 0`・`closure.transitive: 0`・`closure.missing: []`**）。**`-package` に渡したパッケージが依存を宣言しないためです。** |
+| `plugin-dependency-closure` | **`complete: true`、`nodes` 0。** **私は `examples/first-plugin` のパッケージで実測し、これらが `closure` の下に在ることを確認しました**（**トップの鍵は `schemaVersion`・`source`・`package`・`closure` で、`closure.complete: true`・`closure.nodes: []`・`closure.direct: 0`・`closure.transitive: 0`・`closure.missing: []`**）。**`-package` に渡したパッケージが依存を宣言しないためです。** **`source` は `package-bytes` / `declared-plugin` のどちらを歩いたかを言い、`-plugin` のときは `package` が出ず代わりに `declaredPlugin`（`id`・`version`・`fingerprint`）が出ます**（**両モードを実測**）。 |
 
 **私が実測した `plugin-candidate-set` の応答（2提供元・同一能力）:**
 
