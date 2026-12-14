@@ -568,13 +568,16 @@ func readPresence(row record, check func(func(string) (PresenceReading, error)) 
 // only the reader helpers it needs, so a build that carries one kind never
 // mentions a type the program does not define.
 func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
-	hasKey, hasOverlap, hasRow, hasDay := false, false, false, false
+	hasKey, hasOverlap, hasRow, hasDay, hasPresenceRow := false, false, false, false, false
 	for _, entry := range relationEntries {
 		switch {
 		case entry.Rule.RowComparison:
 			hasRow = true
 			if isDayRowKind(entry.Rule.RowKind) {
 				hasDay = true
+			}
+			if isPresenceRowKind(entry.Rule.RowKind) {
+				hasPresenceRow = true
 			}
 		case entry.Rule.NoOverlap:
 			hasOverlap = true
@@ -594,7 +597,7 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 			"\tOpenEnded bool\n", "\tGrouped bool\n",
 			"\tOverlapCheck func([]PeriodRow, string, bool, bool) (Result, string, string, error)\n")
 	}
-	if hasRow || hasDay {
+	if hasRow || hasDay || hasPresenceRow {
 		structFields = append(structFields,
 			"\tValueColumn string\n", "\tLimitColumn string\n", "\tLimitValue string\n",
 			"\tValueAbsentAs string\n", "\tLimitAbsentAs string\n", "\tRowPolicy string\n")
@@ -606,6 +609,10 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 	if hasDay {
 		structFields = append(structFields,
 			"\tDayCheck func([]RelationDateReading, []RelationDateReading, string, string) (Result, string, string, error)\n")
+	}
+	if hasPresenceRow {
+		structFields = append(structFields,
+			"\tPresenceCheck func([]PresenceReading, string, string) (Result, string, string, error)\n")
 	}
 	b.WriteString("// relationRule is one relation rule this build answers.\n")
 	b.WriteString("type relationRule struct {\n")
@@ -622,6 +629,12 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 				fmt.Fprintf(b, "\t{ID: %q, Kind: %q, Relation: %q, ValueColumn: %q, LimitColumn: %q, LimitValue: %q, ValueAbsentAs: %q, LimitAbsentAs: %q, RowPolicy: %q, DayCheck: %s},\n",
 					entry.Rule.ID, entry.Rule.RowKind, entry.Rule.Relation, entry.Rule.Attribute, entry.Rule.LimitColumn,
 					entry.Rule.LimitValue, entry.Rule.ValueAbsentAs, entry.Rule.LimitAbsentAs,
+					entry.Rule.RowPolicy, entry.Check)
+				continue
+			}
+			if isPresenceRowKind(entry.Rule.RowKind) {
+				fmt.Fprintf(b, "\t{ID: %q, Kind: %q, Relation: %q, ValueColumn: %q, RowPolicy: %q, PresenceCheck: %s},\n",
+					entry.Rule.ID, entry.Rule.RowKind, entry.Rule.Relation, entry.Rule.Attribute,
 					entry.Rule.RowPolicy, entry.Check)
 				continue
 			}
@@ -796,6 +809,27 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 		b.WriteString("}\n\n")
 	}
 
+	if hasPresenceRow {
+		b.WriteString("// readPresenceColumn reads whether each row holds a value. A missing key\n")
+		b.WriteString("// was never fetched; a nil value was read and holds no value. The two\n")
+		b.WriteString("// states stay apart, because only one of them is about the data.\n")
+		b.WriteString("func readPresenceColumn(rows []readerRow, attribute string) []PresenceReading {\n")
+		b.WriteString("\tcolumn := make([]PresenceReading, 0, len(rows))\n")
+		b.WriteString("\tfor _, row := range rows {\n")
+		b.WriteString("\t\tvalue, fetched := row[attribute]\n")
+		b.WriteString("\t\tswitch {\n")
+		b.WriteString("\t\tcase !fetched:\n")
+		b.WriteString("\t\t\tcolumn = append(column, PresenceReading{State: \"not-fetched\"})\n")
+		b.WriteString("\t\tcase value == nil:\n")
+		b.WriteString("\t\t\tcolumn = append(column, PresenceReading{State: \"null\"})\n")
+		b.WriteString("\t\tdefault:\n")
+		b.WriteString("\t\t\tcolumn = append(column, PresenceReading{State: \"present\"})\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\treturn column\n")
+		b.WriteString("}\n\n")
+	}
+
 	b.WriteString("// evaluateRelations asks every relation rule about the rows one read\n")
 	b.WriteString("// returned. A counterexample that was seen settles the rule; \"none\" is\n")
 	b.WriteString("// satisfied only when the read covered every row of the relation.\n")
@@ -804,6 +838,24 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 	b.WriteString("\treasons := make(map[string]string, len(relationRules))\n")
 	b.WriteString("\tabouts := make(map[string]string, len(relationRules))\n")
 	b.WriteString("\tfor _, rule := range relationRules {\n")
+	if hasPresenceRow {
+		b.WriteString("\t\tif rule.Kind == \"every-present\" || rule.Kind == \"every-absent\" || rule.Kind == \"some-present\" || rule.Kind == \"some-absent\" {\n")
+		b.WriteString("\t\t\tvalues := readPresenceColumn(rows, rule.ValueColumn)\n")
+		b.WriteString("\t\t\tresult, reason, about, err := rule.PresenceCheck(values, coverage, rule.RowPolicy)\n")
+		b.WriteString("\t\t\tif err != nil {\n")
+		b.WriteString("\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
+		b.WriteString("\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tanswers[rule.ID] = string(result)\n")
+		b.WriteString("\t\t\tif reason != \"\" {\n")
+		b.WriteString("\t\t\t\treasons[rule.ID] = relationReason(reason, about, relationReasonScope(reason, rule.Relation, rule.Kind))\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tif about != \"\" {\n")
+		b.WriteString("\t\t\t\tabouts[rule.ID] = about\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tcontinue\n")
+		b.WriteString("\t\t}\n")
+	}
 	if hasDay {
 		b.WriteString("\t\tif rule.Kind == \"every-not-before\" || rule.Kind == \"every-not-after\" || rule.Kind == \"some-before\" || rule.Kind == \"some-after\" {\n")
 		b.WriteString("\t\t\tvalues, err := readDayColumn(rows, rule.ValueColumn, rule.ValueAbsentAs, openDay(rule.Kind))\n")
@@ -987,6 +1039,16 @@ func hasInteger(entries []callerEntry) bool {
 func isDayRowKind(kind string) bool {
 	switch kind {
 	case "every-not-before", "every-not-after", "some-before", "some-after":
+		return true
+	}
+	return false
+}
+
+// isPresenceRowKind reports whether a row comparison asks, of every row,
+// whether the row holds a value.
+func isPresenceRowKind(kind string) bool {
+	switch kind {
+	case "every-present", "every-absent", "some-present", "some-absent":
 		return true
 	}
 	return false
