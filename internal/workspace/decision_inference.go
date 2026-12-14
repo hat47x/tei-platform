@@ -1,9 +1,6 @@
 package workspace
 
 import (
-	"math/big"
-	"tei/internal/core"
-
 	"tei/internal/decisiontable"
 )
 
@@ -29,97 +26,40 @@ import (
 // "no-match" is about the record it was given, not about every record the
 // business has.
 
-// DecisionOutcome is what applying one decision table to one record established.
-type DecisionOutcome string
+// The record and the answer of a decision are one meaning decided in one
+// place (§97): these names are aliases of the shared types, so this package's
+// callers read the shapes they already read while the meaning is written only
+// in internal/decisiontable.
+
+type DecisionOutcome = decisiontable.DecisionOutcome
 
 const (
-	// DecisionMatched: one row applies.
-	DecisionMatched DecisionOutcome = "matched"
-	// DecisionNoMatch: the record holds every value the table reads, and no
-	// row applies.
-	DecisionNoMatch DecisionOutcome = "no-match"
-	// DecisionConflict: more than one row applies, under a hit policy that
-	// selects exactly one.
-	DecisionConflict DecisionOutcome = "conflict"
-	// DecisionUndecided: a value the table reads is missing or was not read.
-	DecisionUndecided DecisionOutcome = "undecided"
+	DecisionMatched   = decisiontable.DecisionMatched
+	DecisionNoMatch   = decisiontable.DecisionNoMatch
+	DecisionConflict  = decisiontable.DecisionConflict
+	DecisionUndecided = decisiontable.DecisionUndecided
 )
 
-// DecisionInference is what one decision table made of one record.
-type DecisionInference struct {
-	Outcome DecisionOutcome
-	// Row is the row number that applies, counted from 1 as a business reader
-	// counts the rows of the table. It is set only when Outcome is
-	// DecisionMatched.
-	Row int
-	// Answer is the answer the matched row states, as written. It is set only
-	// when Outcome is DecisionMatched.
-	Answer string
-	// Rows are every row that applies. It is set when Outcome is matched (one
-	// row) or conflict (more than one).
-	Rows []int
-	// Missing names the inputs whose value the record did not hold, in table
-	// order. It is set only when Outcome is DecisionUndecided.
-	Missing []string
-	// Unread names the inputs the reader did not fetch, in table order. It is
-	// set only when Outcome is DecisionUndecided.
-	Unread []string
-	// Reasons says, for every row, why it applies or does not: which condition
-	// held and which did not. It is the explanation a business reader checks the
-	// answer against, so it is written in the words of the table.
-	Reasons []DecisionRowReason
-}
+type DecisionInference = decisiontable.DecisionInference
 
-// DecisionRowReason is why one row applies or does not apply to one record.
-type DecisionRowReason struct {
-	// Row is the row number, counted from 1 as a business reader counts.
-	Row int
-	// Applies is true when every condition of the row held.
-	Applies bool
-	// Conditions says, for each input, whether the row's condition held and
-	// what the row states and the record holds there.
-	Conditions []DecisionConditionReason
-}
+type DecisionRowReason = decisiontable.DecisionRowReason
 
-// DecisionConditionReason is one condition of one row, and whether it held.
-type DecisionConditionReason struct {
-	Input string
-	// Stated is the condition as the table writes it.
-	Stated string
-	// Held is the value the record holds, rendered the way the table writes
-	// values.
-	Held string
-	// Matched is true when the record is inside the condition.
-	Matched bool
-}
+type DecisionConditionReason = decisiontable.DecisionConditionReason
 
 // DecisionRecord is one record offered to a decision: for each input of the
 // table, the value the record holds, or that it holds none, or that nobody
 // read it.
-type DecisionRecord map[string]DecisionInputValue
+type DecisionRecord = decisiontable.DecisionRecord
 
-// DecisionInputValueState is what a record states about one input.
-type DecisionInputValueState string
+type DecisionInputValueState = decisiontable.DecisionInputValueState
 
 const (
-	// DecisionValuePresent: the record holds a value of the input's type.
-	DecisionValuePresent DecisionInputValueState = "present"
-	// DecisionValueNull: the record holds no value for the input.
-	DecisionValueNull DecisionInputValueState = "null"
-	// DecisionValueNotFetched: nobody read the input for this record. It is
-	// not the same as holding no value.
-	DecisionValueNotFetched DecisionInputValueState = "not-fetched"
+	DecisionValuePresent    = decisiontable.DecisionValuePresent
+	DecisionValueNull       = decisiontable.DecisionValueNull
+	DecisionValueNotFetched = decisiontable.DecisionValueNotFetched
 )
 
-// DecisionInputValue is one input's value in one record.
-type DecisionInputValue struct {
-	State DecisionInputValueState
-	// Number, Text and Truth hold the value for each input kind the table
-	// reads. A value of the wrong kind for the input is refused, not coerced.
-	Number *big.Rat
-	Text   string
-	Truth  bool
-}
+type DecisionInputValue = decisiontable.DecisionInputValue
 
 // ApplyDecisionTable applies one decision table to one record.
 //
@@ -129,52 +69,18 @@ type DecisionInputValue struct {
 // shapes this package's callers read. The conformance test in this package
 // still asks this wrapper and the shared evaluator the same questions.
 func ApplyDecisionTable(table DecisionTable, record DecisionRecord) (DecisionInference, error) {
-	inference, err := decisiontable.ApplyDecisionTable(table.AsDecisionTable(), sharedRecord(record))
-	if err != nil {
-		return DecisionInference{}, err
-	}
-	return workspaceInference(inference), nil
+	return decisiontable.ApplyDecisionTable(table.AsDecisionTable(), record)
 }
 
-// DecisionBatch holds what one table made of many records.
-type DecisionBatch struct {
-	// Decision is the operator the table is of.
-	Decision core.CanonicalID
-	// Records are the inferences, in the order the caller gave the records.
-	Records []DecisionBatchRecord
-}
+// The batch types are aliases of the shared ones, for the same reason: the
+// meaning is written once. The shared type carries the Counts method this
+// package used to declare.
 
-// DecisionBatchRecord is one record's inference, with the index the caller
-// gave the record.
-type DecisionBatchRecord struct {
-	Index     int
-	Inference DecisionInference
-}
+type DecisionBatch = decisiontable.DecisionBatch
 
-type DecisionBatchCounts struct {
-	Matched   int
-	NoMatch   int
-	Conflict  int
-	Undecided int
-}
+type DecisionBatchRecord = decisiontable.DecisionBatchRecord
 
-// Counts counts the outcomes of a batch.
-func (b DecisionBatch) Counts() DecisionBatchCounts {
-	var counts DecisionBatchCounts
-	for _, record := range b.Records {
-		switch record.Inference.Outcome {
-		case DecisionMatched:
-			counts.Matched++
-		case DecisionNoMatch:
-			counts.NoMatch++
-		case DecisionConflict:
-			counts.Conflict++
-		case DecisionUndecided:
-			counts.Undecided++
-		}
-	}
-	return counts
-}
+type DecisionBatchCounts = decisiontable.DecisionBatchCounts
 
 // ApplyDecisionTableToRecords applies one decision table to many records.
 //
@@ -186,13 +92,5 @@ func (b DecisionBatch) Counts() DecisionBatchCounts {
 // adopts the shared behavior: both hit policies are answered, like the
 // single-record form above.
 func ApplyDecisionTableToRecords(table DecisionTable, records []DecisionRecord) (DecisionBatch, error) {
-	batch, err := decisiontable.ApplyDecisionTableToRecords(table.AsDecisionTable(), sharedRecords(records))
-	if err != nil {
-		return DecisionBatch{}, err
-	}
-	out := DecisionBatch{Decision: batch.Decision, Records: make([]DecisionBatchRecord, 0, len(batch.Records))}
-	for _, record := range batch.Records {
-		out.Records = append(out.Records, DecisionBatchRecord{Index: record.Index, Inference: workspaceInference(record.Inference)})
-	}
-	return out, nil
+	return decisiontable.ApplyDecisionTableToRecords(table.AsDecisionTable(), records)
 }

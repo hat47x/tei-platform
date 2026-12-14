@@ -33,7 +33,9 @@ verified-at: 2026-12-09
 | validate-after-edit | manual:run-tei-validate | - | 作業領域が`ok`で通る |
 ```
 
-書き換えは3ファイルで、すべて既存Sourceの書換えである。新しいファイルは作らない。
+書き換えは3ファイルで、すべて既存Sourceの書換えである。新しいSourceは作らない。
+
+入れ替えの準備中に失敗した場合は元の3ファイルを変更しない。入れ替えが始まってから失敗した場合は一部だけ書き換わっている可能性があるため、手順を止め、初回手順1〜4で新しいWorkspaceを用意してからやり直す（同じ検証用DBを使い、手順0を繰り返さない）。自動再試行や3ファイルの一括変更は保証しない。
 
 ## 書き換え後の答えを読む
 
@@ -47,6 +49,21 @@ verified-at: 2026-12-09
 `check-after-price`が名指す規則は、この手順で作る規則であり、**比較に使う`reference/workspace`には宣言されていない**。したがって`manual-to-design`は`unresolved-rule`を返す。それは手順書の誤記ではなく、**書換えの対象そのもの**である（下の「結果の読み方」を参照）。
 
 ## Webの画面で同じ答えを見る
+
+```tei-ops-step
+| step id | action | expect | note |
+| --- | --- | --- | --- |
+| build-generated-web | manual:build-generated-web | - | 書き換え後のWorkspaceから `tei target -reader -build` で生成する |
+| verify-generated-binary | manual:verify-generated-binary | - | `binaryDigest` と実行ファイルのSHA-256を照合する。不一致なら起動しない |
+| start-generated-web | manual:start-generated-web | - | 検証用DBとループバックで生成アプリを起動する |
+| check-generated-1001 | screen:generated-order-reader | - | 受注1001。新規則名、単価0はsatisfied、数量0はnot-satisfied |
+| check-generated-1002 | screen:generated-order-reader | - | 受注1002。2行とも数量・単価規則が成立 |
+| check-generated-1003 | screen:generated-order-reader | - | 受注1003。No rows. を確認。全件性の証明とはしない |
+```
+
+初回のサーバーが動いていれば、生成前に停止する。行番号は表示位置であり、主キーはCLIの結果で確認する。確認後は生成アプリを停止する。上の6段は公開手順を写したものであり、この手順書の読取りや既存の検証日付を新しい6段の実行記録とはみなさない。
+
+## 補足　書き換え後の参照フォームを試す
 
 ```tei-ops-step
 | step id | action | expect | note |

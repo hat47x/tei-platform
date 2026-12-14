@@ -60,9 +60,10 @@ func caseGroup(text string) validationeval.KeyReading {
 
 type periodSource struct {
 	statefulSource
-	rows    []periodCase
-	partial bool
-	err     error
+	rows          []periodCase
+	partial       bool
+	unestablished bool
+	err           error
 }
 
 func (s *periodSource) ReadRelationPeriods(relation, start, end, group core.CanonicalID) (validationeval.PeriodRowsReading, error) {
@@ -70,6 +71,9 @@ func (s *periodSource) ReadRelationPeriods(relation, start, end, group core.Cano
 	reading := validationeval.PeriodRowsReading{Coverage: validationeval.CoverageComplete}
 	if s.partial {
 		reading.Coverage = validationeval.CoveragePartial
+	}
+	if s.unestablished {
+		reading.Coverage = validationeval.CoverageUnestablished
 	}
 	for _, row := range s.rows {
 		period := validationeval.PeriodRow{Start: caseDate(row.start), End: caseDate(row.end)}
@@ -276,6 +280,31 @@ func TestNoOverlapIsDecidedExactlyWhenEveryCompletionAgrees(t *testing.T) {
 		t.Fatalf("counts=%v", counts)
 	}
 	t.Logf("readings=%d counts=%v", len(readings), counts)
+}
+
+// An unestablished coverage is undetermined with its own reason; an overlap
+// that was seen stays a certain refusal.
+func TestNoOverlapTreatsUnestablishedCoverageAsUndetermined(t *testing.T) {
+	source := &periodSource{rows: []periodCase{{"d1", "d2", "p1"}}}
+	source.unestablished = true
+	got, err := validationeval.Decide(overlapRule(false, true), source, validationeval.Operators{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := validationeval.Undecided{Reason: validationeval.UndecidedRelationPartiallyRead, Relation: membersRelation, Attribute: startsOn}
+	if got.Result != "" || got.Undecided == nil || *got.Undecided != want {
+		t.Fatalf("got=%+v, want undecided %v", got, want)
+	}
+
+	overlapping := &periodSource{rows: []periodCase{{"d1", "d4", "p1"}, {"d2", "d3", "p1"}}}
+	overlapping.unestablished = true
+	got, err = validationeval.Decide(overlapRule(false, true), overlapping, validationeval.Operators{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Result != validationeval.ResultNotSatisfied {
+		t.Fatalf("an overlap seen under unestablished coverage must settle the rule: %+v", got)
+	}
 }
 
 // The answers and the reasons, written by hand.

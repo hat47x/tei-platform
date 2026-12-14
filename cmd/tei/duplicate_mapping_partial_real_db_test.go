@@ -63,31 +63,41 @@ func noOverlapDuplicateMappingWorkspace(t *testing.T) string {
 }
 
 // TestADuplicatePersistenceMappingIsRefusedBeforeTheCoverageIsQualified fixes
-// that the duplicate-mapping coverage reason is unreachable through the product.
+// that a duplicate-mapping refusal never reaches the coverage qualifier.
+//
+// #6964 C1 moved the refusal to Workspace validation: two Mappings that claim
+// the same physical column are DUPLICATE_PERSISTENCE_COLUMN at validate, so the
+// duplicate cannot reach a read at all. That is stronger than the earlier
+// key-rule refusal this test used to assert, and the assertion moves with the
+// product: the duplicate is named at validation, and no read is reported
+// partial for it.
 func TestADuplicatePersistenceMappingIsRefusedBeforeTheCoverageIsQualified(t *testing.T) {
 	binary, _ := noOverlapFixture(t)
 	root := noOverlapDuplicateMappingWorkspace(t)
-	// Without the index line the duplicate is a well-formed mapping: the
-	// acceptance diagnostics accept it, which is what makes the next assertion
-	// meaningful.
-	if validated := runCLIProcessWithStreams(t, binary, "validate", "-workspace", root); validated.code != 0 {
-		t.Fatalf("the Workspace with a duplicate mapping did not validate: %s%s",
-			validated.stdout, validated.stderr)
+
+	validated := runCLIProcessWithStreams(t, binary, "validate", "-workspace", root)
+	if validated.code == 0 {
+		t.Fatalf("the Workspace with a duplicate mapping validated:\n%s%s", validated.stdout, validated.stderr)
+	}
+	diagnostics := validated.stdout + validated.stderr
+	if !strings.Contains(diagnostics, "DUPLICATE_PERSISTENCE_COLUMN") {
+		t.Fatalf("validation refused the Workspace for another reason:\n%s", diagnostics)
+	}
+	// The duplicate is named by both mappings and by the physical column they
+	// both claim, so a reader can find what to fix.
+	for _, want := range []string{"sales_core.order_line", "sales_core.order_line_copy", "order_line_id"} {
+		if !strings.Contains(diagnostics, want) {
+			t.Fatalf("the duplicate refusal does not name %q:\n%s", want, diagnostics)
+		}
 	}
 
 	report, got := runRowScopedProductView(t, binary, root, "1200")
 	if got.code == 0 {
 		t.Fatalf("the duplicate mapping was accepted and the read answered: %+v", report.Result)
 	}
-	// The key rule stopped it: a row cannot be named without one mapping that
-	// carries a primary key. Asserting which rule fired keeps this test honest —
-	// if the coverage qualifier ever starts reporting the duplicate instead, that
-	// is a product change that has to be stated, not absorbed here.
-	if !strings.Contains(got.stdout, "exactly one persistence mapping") {
-		t.Fatalf("the read was refused by another rule, not the key rule:\n%s", got.stdout)
-	}
-	// And it is not the coverage reason: the duplicate-mapping partial reason
-	// would appear only after a key was found.
+	// The read stops at load because validation refuses the Workspace, so the
+	// coverage qualifier never runs and no row is reported partial for the
+	// duplicate. If that ever changes, this test must be told why.
 	if strings.Contains(got.stdout, "\"partial\"") {
 		t.Fatalf("the read was reported partial, so the coverage qualifier was reached:\n%s", got.stdout)
 	}

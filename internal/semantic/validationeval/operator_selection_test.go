@@ -452,6 +452,15 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 			{name: "no value input", values: cutoffValues("", "2026-04-01"), wantErr: true},
 			{name: "no cutoff input", values: cutoffValues("2026-04-01", ""), wantErr: true},
 		},
+		"tei.day.before": {
+			{name: "before the cutoff", values: cutoffValues("2026-03-31", "2026-04-01"), want: true},
+			{name: "equal to the cutoff", values: cutoffValues("2026-04-01", "2026-04-01"), want: false},
+			{name: "after the cutoff", values: cutoffValues("2026-04-02", "2026-04-01"), want: false},
+			{name: "leap day before March", values: cutoffValues("2028-02-29", "2028-03-01"), want: true},
+			{name: "no value input", values: cutoffValues("", "2026-04-01"), wantErr: true},
+			{name: "no cutoff input", values: cutoffValues("2026-04-01", ""), wantErr: true},
+			{name: "text is not a day", values: map[string]semantic.OperatorValue{"value": {Text: textValue("2026-04-01")}, "cutoff": {Text: textValue("2026-04-02")}}, wantErr: true},
+		},
 		"tei.text.non-empty": {
 			{name: "empty text", values: map[string]semantic.OperatorValue{"value": {Text: textValue("")}}},
 			{name: "space is a character", values: map[string]semantic.OperatorValue{"value": {Text: textValue(" ")}}, want: true},

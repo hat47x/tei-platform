@@ -1,15 +1,15 @@
 # 属性操作契約：項目の7つの意味を一つの導出からGUI・CLI・APIへ渡す（2026-12-09）
 
-- **文書の役割**：操作一件の契約（`tei.operations.operation-contract/v0`）に、属性ごとの意味（`tei.operations.attribute-contract/v0`）を加える設計と、その消費者（GUI・CLI・API・対話）への適用規則を定める。7項目は**初期値・導出・必須・編集可否・選択範囲・検査・関連更新**である。
+- **文書の役割**：操作一件の契約（`tei.operations.operation-contract/v0`）に、属性ごとの意味（`tei.operations.attribute-contract/v0`）を加える設計と、その消費者（GUI・CLI・API・対話）への適用規則を定める。7項目は**初期値・導出・必須・編集可否・選択範囲・検査・関連削除（`onDelete`）**である。
 - **正本との関係**：意味の正本は既存の `data`（`Attribute`・`Type`）・`validation`・`relation`・`persist`・Database Contract のまま。この文書はそれらを**一つの導出**で読み、消費者が同じ値を読むための契約を定める。新しい正本、新しいDSLキーワード、新しい実行権限は作らない。
 - **対象範囲**：一つの操作が取る、または変更しうる属性。**対象外**：画面配置・遷移、実行・確定・権限、物理DBのDDL、EffectRule（capability周辺の副作用）の属性への割当て。
-- **現在の結論**：**main に統合済み（試験だけ）**（PR [#7969](https://github.com/hat47x/tei-platform/pull/7969)、merge `a589b62329`、CI 26/26 pass）。`internal/operations/attribute_contract.go` が7項目を導出し、操作フォーム・対話チャネル・API投影・CLIの `operation-form`／`operation-contract`／`operation-api`、およびStudioホストの `ViewOperationForm` が同じ値を読むことを、独立Expected・消費者間一致・宣言変更の負例で固定した。**残る2項目（導出・関連更新）は、Worldに宣言が無いため `not-declared`＋理由として運ぶ**（宣言への接続は [#8011](https://github.com/hat47x/tei-platform/issues/8011)）。`Attribute.Value` は**初期値の提案**と決めた（[A15e-7](LEGACY_LOWCODE_BACKEND_RECEPTION_2026-11.md)の未決の答え）。DDLの `DEFAULT` にも、許容値の検査にもしない。残る適用・整理は §8 のIssueに分けた。
+- **現在の結論**：**main に統合済み（試験だけ）**（PR [#7969](https://github.com/hat47x/tei-platform/pull/7969)、merge `a589b62329`、CI 26/26 pass）。`internal/operations/attribute_contract.go` が7項目を導出し、操作フォーム・対話チャネル・API投影・CLIの `operation-form`／`operation-contract`／`operation-api`、およびStudioホストの `ViewOperationForm` が同じ値を読むことを、独立Expected・消費者間一致・宣言変更の負例で固定した。**残る2項目（導出・関連削除）は、Worldに宣言が無いため `not-declared`＋理由として運ぶ**（宣言への接続は [#8011](https://github.com/hat47x/tei-platform/issues/8011)）。`Attribute.Value` は**初期値の提案**と決めた（[A15e-7](LEGACY_LOWCODE_BACKEND_RECEPTION_2026-11.md)の未決の答え）。DDLの `DEFAULT` にも、許容値の検査にもしない。残る適用・整理は §8 のIssueに分けた。
 
 ## 1. 解く問題
 
 同じ属性について、画面は「入力部品・必須・初期値」を、APIは「JSON型・必須・既定値・値集合」を、CLIは「引数名・必須」を、それぞれ**別の読み方**で作れる。TEIは意味の正本を一つに保つ方針なので、同じ事実を消費者ごとに導出すると、**宣言が変わったときに一方だけが追随する**。
 
-7項目のうち、既に何らかの欄で運ばれていたのは必須・編集可否（一部）・選択範囲（値集合）・検査（操作の前提規則）だけである。初期値は `Attribute.Value` が宣言として在るのに**どこも読んでいなかった**（A15e-7）。導出・関連更新は**そもそも宣言が無い**。
+7項目のうち、既に何らかの欄で運ばれていたのは必須・編集可否（一部）・選択範囲（値集合）・検査（操作の前提規則）だけである。初期値は `Attribute.Value` が宣言として在るのに**どこも読んでいなかった**（A15e-7）。導出・関連削除は**そもそも宣言が無い**。
 
 この文書は、7項目を一つの導出（`AttributeContract`）にまとめ、各項目に**宣言があるか（declared）・無いか（not-declared＋理由）**を明記させる。宣言が無い項目を空配列や `false` で表すと「禁止」「該当なし」と読まれるため、状態を必ず添える。
 
@@ -23,9 +23,11 @@
 | 編集可否 | 操作 Kind／`UpdateScope`（derived=falseなら理由）／`Attribute.Immutable`／業務キー | 更新では `UpdateScope` 未導出なら理由つきで編集不可 |
 | 選択範囲 | `Type.Values`／`Attribute.MaxLength` | 両方無ければ `not-declared`＋理由 |
 | 検査 | 操作が持つ前提規則（`Validation` の ID・Kind・Attribute・Compared・GroupBy） | `not-declared`＋理由 |
-| 関連更新 | `Relation.Keys` で当該属性を key に使う関係と `Relation.OnDelete` | 関係が無ければ `not-declared`＋理由。関係はあるが on-delete が無ければ **その関係ごとに `onDeleteState: not-declared`** |
+| 関連削除（`onDelete`） | `Relation.Keys` で当該属性を key に使う関係と `Relation.OnDelete` | 関係が無ければ `not-declared`＋理由。関係はあるが on-delete が無ければ **その関係ごとに `onDeleteState: not-declared`** |
 
-**導出と関連更新を「無い」と断定しない。** 現行の `Validation` は値を**検査**する宣言であり、値を**計算**する宣言ではない。`EffectRule` は capability 周辺の副作用の宣言であり、どの属性の変更がそれを起こすかを述べない。したがって、この契約は両項目を `not-declared` として運び、**宣言を足すかどうかは別の設計判断**に残す（§8）。
+必須と編集可否は**状態の欄を持たない**（ADR-0051 §2.2、#8534）。答えは bool と出所・理由コードが述べ、宣言の有無と導出判断を同じ `state` に混ぜない。
+
+**導出と関連削除を「無い」と断定しない。** 現行の `Validation` は値を**検査**する宣言であり、値を**計算**する宣言ではない。`EffectRule` は capability 周辺の副作用の宣言であり、どの属性の変更がそれを起こすかを述べない。したがって、この契約は両項目を `not-declared` として運び、**宣言を足すかどうかは別の設計判断**に残す（§8）。
 
 ## 3. 導出規則
 
@@ -34,45 +36,30 @@
 1. **初期値**：`Value` が nil なら `not-declared`、空文字なら `explicit-empty`、その他は `declared` と値。`value "..."` は**新規入力時の初期値の提案**であり、保存済みの既定値（DDL `DEFAULT`）でも、その値だけを許す制約（`CHECK`）でもない。
 2. **導出**：`not-declared`。理由に「規則が値を検査することは、値を計算する宣言ではない」と書く。
 3. **必須**：`Attribute.Required`・操作入力の要求・業務キーを出所として並べ、required はその和。**出所を消さない**（「必須である」と「どの宣言が要求したか」を同じ欄に混ぜない）。
-4. **編集可否**：「この操作が保存値を書けるか」の意味で導出する。create は入力を書き、update は導出済み UpdateScope の属性だけを書き、業務キーは書かない。`Immutable` は操作種別を問わず書かない。**read 操作は常に書かない**が、**呼び手がキーを入力することは妨げない**（「編集不可」と「入力欄が読み取り専用」は同じ意味ではない。GUIの `readOnly` は §4 の規則で別に決める）。
+4. **編集可否**：「この操作が保存値を書けるか」の意味で導出する。基底は操作種別ごとに閉じた集合で決める（ADR-0051 §2.5）: `create` は操作の入力集合、`update` は導出済み `UpdateScope`（業務キーは書かない）、`save_collection` はヘッダの入力が業務キーと明細集合だけなので**ヘッダ属性を書かない**、`list` と `read` は**常に書かない**。`Immutable` は操作種別を問わず書かない。未知の種別は許可と読まず `unsupported-operation-kind` で拒否する。**read 操作は常に書かない**が、**呼び手がキーを入力することは妨げない**（「編集不可」と「入力欄が読み取り専用」は同じ意味ではない。GUIの `readOnly` は §4 の規則で別に決める）。
 5. **選択範囲**：宣言型の `Values`（別名の型が値を持つ場合はその別名の値）と `MaxLength`。値集合と最大長は別の欄に保つ。**値集合が空**と**値集合が宣言されていない**を区別する。
 6. **検査**：操作の前提規則のうち、属性を**制約する**ものと、属性の値を**読む**もの（`Compared`・`GroupBy`）を、規則ID・Kind・Roleつきで並べる。操作が前提にしない規則は載せない（操作契約が選択の正本）。
-7. **関連更新**：所有Dataの関係のうち、属性を source key に使うものを、関係ID・対象・多重度・`on-delete` と、その**宣言状態**つきで運ぶ。on-delete は「関連行の削除に対する振る舞い」であり、**更新に対する振る舞いではない**。だから更新の政策を on-delete から読み替えない。
+7. **関連削除（`onDelete`）**：所有Dataの関係のうち、属性を source key に使うものを、関係ID・対象・多重度・`on-delete` と、その**宣言状態**つきで運ぶ。`on-delete` は「関連行の削除に対する振る舞い」であり、**更新に対する振る舞いではない**。だから更新の政策を on-delete から読み替えない。facet の名前は読む宣言に合わせて `onDelete` とする（旧 `relatedUpdates` は操作レベルの `relatedUpdateEffects` に当てる）。
 
 ### 3.1 理由コード（閉じた集合）
 
 `state` は機械可読な状態、`reasonCode`（複数ありうる欄は `reasonCodes`）は「**どの宣言が無いか**」を表す閉じたコードである。自由文の `reason` は人向けであり、Consumerは散文ではなくコードで分岐する（散文の言い換え・翻訳で分岐が壊れない）。`not-declared` の意味は変えない（「禁止」「該当なし」ではない）。
 
-<!-- tei: attribute-reason-codes -->
-| コード | 意味 |
-| --- | --- |
-| `no-value-clause` | `value` 句が無い（初期値の宣言が無い） |
-| `no-derivation-declaration` | 値を計算で導出する宣言が無い |
-| `no-requirement-declaration` | 属性・操作入力・業務キーのどれも値を要求していない |
-| `immutable-attribute` | 属性が `immutable` を宣言している |
-| `read-operation-writes-nothing` | read操作は何も書かない |
-| `business-key-not-an-edit` | 業務キーは行を識別し、更新で変えない |
-| `no-update-scope` | 操作契約が更新範囲を導出していない |
-| `attribute-not-in-update-scope` | 属性が導出済み更新範囲に無い |
-| `no-value-vocabulary` | 宣言型が値の語彙を持たない |
-| `no-max-length` | 属性が `max-length` を宣言していない |
-| `no-check-rule` | 操作の前提規則がこの属性を名指さない |
-| `no-relation-key` | どの関係もこの属性をkeyに使っていない |
-| `no-on-delete-policy` | 関係はkeyを使うが `on-delete` を宣言していない |
-| `no-bound-capability` | 操作がbindingを宣言していない（EffectRuleを読む相手が無い） |
-| `no-effect-rule-for-operation` | bindingはあるが、その能力を対象にするEffectRuleが無い |
-<!-- /tei: attribute-reason-codes -->
+理由コードの正本は Go の 1 表（`attributeReasonCodeTable`）である。各コードは**コード・意味・群**を持つ。群は二つ: `no-declaration`（宣言が無い）と `edit-refusal`（この操作が書かない）。この文書は表を複製せず、次の 1 行でその表を指す（ADR-0051 §2.5、#8534）。
 
-コードを足す・改名するときは、この表・`AttributeReasonCodes()`・コード集合の独立Expectedを**同じ変更**で更新する。追加のみなら `attribute-contract/v0` のままとし、`state` と `not-declared` の意味は変えない。
+- 表: `internal/operations/attribute_contract.go` の `attributeReasonCodeTable`（コード・意味・群）。閉集合 `AttributeReasonCodes()` と表の一致は `TestTheReasonCodeSetIsOneClosedTable` が固定する。
+
+コードを足す・改名するときは、その表と独立Expectedを**同じ変更**で更新する。追加のみなら `attribute-contract/v0` のままとし、`state` の `not-declared` の意味は変えない。
+
 
 ## 4. 消費者の適用
 
 | 消費者 | どのように読むか | 適用規則 |
 | --- | --- | --- |
-| GUI（操作フォーム） | `FormField.attributeContract` に**契約のfacetをそのまま**載せる。Studioの描画計画（`cmd/tei-studio/assets/operation-form.mjs`）は、初期値・最大長・検査・編集可否の理由・関連更新の宣言状態をfacetから写し、`main.js` は初期値を **placeholder（入力候補）** で示し、`maxlength` を入力の上限として設定する。画面はラベル・部品・必須・読み取り専用を従来どおり使いつつ、初期値・選択範囲・検査・関連更新を自前で導出しない | `readOnly` は「書き込み可」の否定ではなく、**書き込み操作（create/update/save_collection）で編集不可のとき**だけ立てる。read のキーは入力可能なまま。初期値を `input.value` に入れない（送信値として黙って補完しない） |
+| GUI（操作フォーム） | `FormField.attributeContract` に**契約のfacetをそのまま**載せる。Studioの描画計画（`cmd/tei-studio/assets/operation-form.mjs`）は、初期値・最大長・検査・編集可否の理由・関連削除の宣言状態をfacetから写し、`main.js` は初期値を **placeholder（入力候補）** で示し、`maxlength` を入力の上限として設定する。画面はラベル・部品・必須・読み取り専用を従来どおり使いつつ、初期値・選択範囲・検査・関連削除を自前で導出しない | `readOnly` は「書き込み可」の否定ではなく、**書き込み操作（create/update/save_collection）で編集不可のとき**だけ立てる。read のキーは入力可能なまま。初期値を `input.value` に入れない（送信値として黙って補完しない） |
 | CLI | `tei operation-form`（フォームJSON）・`tei operation-contract`（契約JSON）・`tei operation-api`（API文書）が、いずれも同じ契約値を出力する | CLIは新しい導出を持たない。`operation-form` のフィールドは契約のfacetを重複して運ぶが、**値は契約と同一**（一致を試験で固定） |
-| API | JSON Schemaの `default`（初期値・createのみ）・`enum`（選択範囲）・`maxLength`（最大長）と、標準キーワードに無いものの `x-tei-editable`／`x-tei-editability-reason`／`x-tei-checks`／`x-tei-related-updates` 拡張。加えて `x-tei-operation.attributeContract` に**契約のfacetをそのまま**（由来と同じ `state`・`reasonCode(s)` で）載せる | **`readOnly` を使わない**：OpenAPIの要求側の `readOnly` は「呼び手が送ってはならない」の意味になり、「この操作は書かない」と混ざるため。整数の初期値はJSON numberへ変換し、変換できない値は `x-tei-initial-value` と `unresolved` に分ける。**update/readの要求に初期値を提案しない**（初期値は新規レコードの値だから） |
-| 対話チャネル | `DialogueSlot` に `default`・`initialValueState`・`maxLength`・`checks`・`relatedUpdates` と、`attributeContract`（契約のfacetをそのまま）を載せる | 宣言がある項目だけをスロットへ出す（`not-declared` を全スロットへ繰り返さない）。初期値は create のスロットだけに出す。Consumerは `attributeContract` の理由コードで分岐する |
+| API | JSON Schemaの `default`（初期値・createのみ）・`enum`（選択範囲）・`maxLength`（最大長）と、標準キーワードに無いものの `x-tei-editable`／`x-tei-editability-reason`／`x-tei-checks`／`x-tei-on-delete` 拡張。加えて `x-tei-operation.attributeContract` に**契約のfacetをそのまま**（由来と同じ `state`・`reasonCode(s)` で）載せる | **`readOnly` を使わない**：OpenAPIの要求側の `readOnly` は「呼び手が送ってはならない」の意味になり、「この操作は書かない」と混ざるため。整数の初期値はJSON numberへ変換し、変換できない値は `x-tei-initial-value` と `unresolved` に分ける。**update/readの要求に初期値を提案しない**（初期値は新規レコードの値だから） |
+| 対話チャネル | `DialogueSlot` に `default`・`initialValueState`・`maxLength`・`checks`・`onDelete` と、`attributeContract`（契約のfacetをそのまま）を載せる | 宣言がある項目だけをスロットへ出す（`not-declared` を全スロットへ繰り返さない）。初期値は create のスロットだけに出す。Consumerは `attributeContract` の理由コードで分岐する |
 
 **`not-declared` を空で表さない。** フォーム・契約JSON・API拡張は状態 (`state`) と理由 (`reason`) を運び、APIは表現できない項目を `unresolved` に計上する。読み手が「空配列＝選択肢なし」「false＝禁止」と読む経路を残さない。
 
@@ -88,7 +75,7 @@
 - `related-row-policy-is-declared-intent-not-proof-that-a-provider-enforces-it`
 - `related-update-effects-are-declared-intent-not-proof-that-a-provider-ran-them`
 
-すなわち：初期値は画面・APIの入力候補であり、保存値の既定でも許容値の制約でもない。関連更新の `on-delete` は宣言された意図であり、DB・Providerが強制している証拠ではない。属性契約は実行権限ではない。
+すなわち：初期値は画面・APIの入力候補であり、保存値の既定でも許容値の制約でもない。関連削除の `on-delete` は宣言された意図であり、DB・Providerが強制している証拠ではない。属性契約は実行権限ではない。
 
 ## 6. A15e-7 の決定：`value "..."` は初期値の提案である
 
@@ -102,11 +89,12 @@ A15e-7 は「`value` は (a) DDLの`DEFAULT`、(b) 値域の検査、(c) 表示�
 
 ## 7. 受入
 
-- **独立Expected**：`internal/operations/attribute_contract_test.go` の `TestTheAttributeContractIsDerivedFromTheDeclarations` が、手書きのWorld宣言から7項目の期待を書き、実装のfacetと照合する。初期値・必須の出所・編集可否の理由・選択範囲・検査（制約/読取の別）・関連更新（on-deleteの宣言状態）を含む。
+- **独立Expected**：`internal/operations/attribute_contract_test.go` の `TestTheAttributeContractIsDerivedFromTheDeclarations` が、手書きのWorld宣言から7項目の期待を書き、実装のfacetと照合する。初期値・必須の出所・編集可否の理由・選択範囲・検査（制約/読取の別）・関連削除（on-deleteの宣言状態）を含む。
 - **消費者間の一致**：`TestTheSameAttributeContractReachesTheFormTheAPIAndTheDialogue` が、同じWorldからフォーム・API・対話を導出し、フォームのfacetが契約と同一であること、APIの `default`／`enum`／`maxLength`／`x-tei-editable` がfacetに追随すること、対話スロットの `default`／`maxLength`／`checks` が追随することを確かめる。`cmd/tei/cli_attribute_contract_surfaces_test.go` は、**出荷する3コマンド関数**を実行して同じ一致を確かめる。
 - **宣言変更の負例**：`TestAnInitialValueDeclarationMovesTheFacetTheFormAndTheAPI` が、`value` 句を1つ消すと、契約・フォーム・APIのすべてから初期値が消えることを確かめる（どれかが自前で持てば落ちる）。
 - **APIの独立Expected**：`internal/operations/testdata/operation_api_reference_update.json` に、更新の業務キーが編集不可であることとその理由を手書きで加えた。
 - **GUI側の一致**：`internal/studiohost/operation_form_attribute_contract_test.go` が、Studioホストの `ViewOperationForm` を実行し、返る各フィールドの `attributeContract` が参照Workspaceの操作契約のfacetと**JSONバイト一致**することを固定する（画面がfacetを独自導出する経路を閉じる）。ただしStudioの**描画計画**への適用はまだで、[#8010](https://github.com/hat47x/tei-platform/issues/8010) に分けた。
+- **画面の初期値の5状態**：`cmd/tei-studio/test/operation-form.test.mjs` の `the initial-value column keeps the five answers distinct` が、宣言値・明示空・宣言なし・適用対象外（create以外）・facetなしを区別し、宣言値以外は入力へ補完しないことを固定する（#8132 PR3）。
 - **統合**：PR [#7969](https://github.com/hat47x/tei-platform/pull/7969) のCIは全26チェックpass（`repository-health` 18m12s、`reference-self-build` 7m51s、実PostgreSQL 4ジョブ、WebView2 smokeを含む）。`mergeStateStatus: CLEAN` を確認してmainへ統合した（merge `a589b62329`）。
 - **状態**：上記は**試験だけ**の確認である。実PostgreSQL・実画面での表示、実Providerの強制、実クライアントの受領は**未確認**（この契約は読取り専用の投影であり、実行を主張しない）。
 
@@ -117,7 +105,7 @@ A15e-7 は「`value` は (a) DDLの`DEFAULT`、(b) 値域の検査、(c) 表示�
 | # | 残る作業 | 起票先 | 境界 |
 | --- | --- | --- | --- |
 | 1 | 導出（仮想項目）・関連更新（更新時ポリシー／EffectRule）の宣言への接続。**導出は未宣言のまま**（§8.1）。**その「宣言が無い」ことをモデルと構文の閉包試験で機械化**（§8.2）。**EffectRuleは操作レベルの`relatedUpdateEffects`として最小実装済み**（PR #8053） | [#8011](https://github.com/hat47x/tei-platform/issues/8011)（[#1129](https://github.com/hat47x/tei-platform/issues/1129) 子） | 新しいRule Engine／Hook Engineを作らない。実行順序・原子性・実DB副作用は #1129 の受入のまま |
-| 2 | Studioの描画計画へ7項目のfacetを写す（初期値のヒント・maxLength・検査・編集可否の理由・関連更新の宣言状態） | [#8010](https://github.com/hat47x/tei-platform/issues/8010) | 画面側で再導出しない。初期値を保存値の既定として自動入力しない |
+| 2 | Studioの描画計画へ7項目のfacetを写す（初期値のヒント・maxLength・検査・編集可否の理由・関連削除の宣言状態）。**初期値の欄は5状態（宣言値・明示空・宣言なし・適用対象外・facetなし）を区別する**（PR3 実装済み） | [#8010](https://github.com/hat47x/tei-platform/issues/8010) | 画面側で再導出しない。初期値を保存値の既定として自動入力しない |
 | 3 | `not-declared` の理由を閉じたコード集合にし、Consumerの分岐を散文依存から外す | [#8012](https://github.com/hat47x/tei-platform/issues/8012) | `not-declared` の意味と自由文は変えない。追加のみの互換性判断を明記する |
 | 4 | 設定表・メッセージ表のセル宣言と属性契約の7項目の関係（初期値・必須・編集可否の同名の意味を混ぜない） | [#8013](https://github.com/hat47x/tei-platform/issues/8013)、[#7160](https://github.com/hat47x/tei-platform/issues/7160) へ連絡済み | 設定設計の未決（結び付け記録・訳文委譲）を先取りしない |
 | 5 | 物理への運搬（初期値のDDL `DEFAULT`、`required` とNOT NULL、`on-delete` と外部キー、候補キーとUNIQUE） | 既存の`REQUIRED_NOT_CARRIED_BY_STORAGE`・`ON_DELETE_NOT_CARRIED_BY_STORAGE`・`CANDIDATE_KEY_NOT_CARRIED_BY_STORAGE`警告と、`on-delete`のDDL運搬を進める並行作業 | 属性契約は**宣言側の読み**であり、物理側の強制を主張しない |
@@ -135,9 +123,9 @@ A15e-7 は「`value` は (a) DDLの`DEFAULT`、(b) 値域の検査、(c) 表示�
 - `rules`: `ID`・`OnCapability`・`Stage`・`EffectKind`・`EffectData`・`ViaCapability`・`OnFailure` を宣言から写す。
 - 権限限界: `EffectRule` は**宣言された意図**であり、実行されたこと・受領されたことの証拠ではない。`integration-surface` の既存投影と同じ宣言を読み、実行の観測を主張しない。
 
-**`on-delete` と update policy を混ぜない。** 属性ごとの `relatedUpdates` は Relation の `on-delete`（関連行の**削除**の政策）だけで、更新時の振る舞いを `on-delete` から読み替えない。更新時の関連行ポリシー（cascade／preserve／restrict）は、宣言が無い限り `not-declared` であり、文章で「こう動くはず」と補わない。
+**`on-delete` と update policy を混ぜない。** 属性ごとの `onDelete` は Relation の `on-delete`（関連行の**削除**の政策）だけで、更新時の振る舞いを `on-delete` から読み替えない。更新時の関連行ポリシー（cascade／preserve／restrict）は、宣言が無い限り `not-declared` であり、文章で「こう動くはず」と補わない。
 
-**物理層への運搬との境界（実測）。** `Relation.OnDelete` の宣言は DDL へ運ばれない。2026-12-09 に最小Workspaceで実測した: (1) 意味の関係に `on-delete cascade` を書き、persistence に `foreign-key` を宣言しない場合、`tei desired-schema -format sql` は `FOREIGN KEY` も `ON DELETE` も出さない。(2) 物理の `foreign-key ... on-delete cascade` を宣言した場合だけ `ON DELETE CASCADE` を出す。コード上も `internal/database/persistence/realize.go` は `ForeignKeyMapping.OnDelete` だけを `physical.ForeignKey` へ写し、`semantic.Relation.OnDelete` を読む経路は無い。したがって属性契約の `relatedUpdates` は**宣言の読み**であり、物理制約が存在する・強制されることを主張しない（`AuthorityLimits` に固定済み）。意味の `on-delete` を物理へ運ぶ作業は未統合（旧PR [#8124](https://github.com/hat47x/tei-platform/pull/8124) はclose）であり、**物理強制の有無は未確認**。統合後は同様の実測をこの節へ追記し、属性契約側の欄は変えない（宣言と物理は別の資格）。
+**物理層への運搬との境界（実測）。** `Relation.OnDelete` の宣言は DDL へ運ばれない。2026-12-09 に最小Workspaceで実測した: (1) 意味の関係に `on-delete cascade` を書き、persistence に `foreign-key` を宣言しない場合、`tei desired-schema -format sql` は `FOREIGN KEY` も `ON DELETE` も出さない。(2) 物理の `foreign-key ... on-delete cascade` を宣言した場合だけ `ON DELETE CASCADE` を出す。コード上も `internal/database/persistence/realize.go` は `ForeignKeyMapping.OnDelete` だけを `physical.ForeignKey` へ写し、`semantic.Relation.OnDelete` を読む経路は無い。したがって属性契約の `onDelete` は**宣言の読み**であり、物理制約が存在する・強制されることを主張しない（`AuthorityLimits` に固定済み）。意味の `on-delete` を物理へ運ぶ作業は未統合（旧PR [#8124](https://github.com/hat47x/tei-platform/pull/8124) はclose）であり、**物理強制の有無は未確認**。統合後は同様の実測をこの節へ追記し、属性契約側の欄は変えない（宣言と物理は別の資格）。
 
 **受入（設計と最小実装）:** `examples/stock-ledger` の実Worldで `relatedUpdateEffects` が `declared` と規則を返すこと、bindingや規則を外した変異で `not-declared` と理由コードになること、属性契約の他の6項目が変わらないこと。実DB・実行・受領は未確認（宣言の読みのみ）。
 
@@ -150,7 +138,7 @@ A15e-7 は「`value` は (a) DDLの`DEFAULT`、(b) 値域の検査、(c) 表示�
 | 対象 | 実測 | 帰結 |
 | --- | --- | --- |
 | `semantic.Attribute` の宣言欄 | `ID`・`Symbol`・`Description`・`Display`・`TypeRef`・`Required`・`Immutable`・`Role`・`Value`・`MaxLength` の10欄だけ。計算を宣言する欄は無い | `derivation` は `not-declared` のまま |
-| `semantic.Relation` の宣言欄 | `ID`・`Symbol`・`Target`・`Cardinality`・`Keys`・`OnDelete`・`JoinTable` の7欄だけ。**削除**の政策 `OnDelete` はあるが、更新時の政策は無い | 属性ごとの `relatedUpdates` は `on-delete` だけを読み、update policy を読み替えない |
+| `semantic.Relation` の宣言欄 | `ID`・`Symbol`・`Target`・`Cardinality`・`Keys`・`OnDelete`・`JoinTable` の7欄だけ。**削除**の政策 `OnDelete` はあるが、更新時の政策は無い | 属性ごとの `onDelete` は `on-delete` だけを読み、update policy を読み替えない |
 | `semantic.EffectRule` の宣言欄 | `ID`・`OnCapability`・`Stage`・`EffectKind`・`EffectData`・`ViaCapability`・`OnFailure` の7欄だけ。**どの属性の変更で起こるか**を述べる欄は無い | 操作レベルの `relatedUpdateEffects` は宣言できるが、属性レベルのトリガーは `not-declared` |
 | 構文（属性のoption） | 受理するのは `description`・`display`・`value`・`required`・`max-length`・`immutable`・`role`。`derived`・`computed`・`virtual`・`formula "..."`・`expression "..."` は解析エラー | 著者が計算を書く語が無い |
 | 構文（Relationのpolicy） | 受理するのは `on-delete` だけ。`on-update`・`update-policy` は解析エラー | 更新時ポリシーの語が無い |

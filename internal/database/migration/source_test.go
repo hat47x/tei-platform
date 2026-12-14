@@ -284,3 +284,207 @@ func TestRenderSourceCarriesDeclarationsAndExpectations(t *testing.T) {
 		t.Fatalf("round trip lost the verify expectation: %d ok=%v", expected, ok)
 	}
 }
+
+// A version planned against an observation carries the observation's
+// fingerprint as based-on, and reading the declaration back gives the same
+// fingerprint: the apply compares the database with what the plan saw, so the
+// value must survive the round trip unchanged.
+func TestAPlannedVersionCarriesItsBasedOnThroughTheRoundTrip(t *testing.T) {
+	definition := migration.Definition{
+		ID:                       "sales_core_20261210_001",
+		Database:                 "sales_core",
+		Recovery:                 migration.RecoveryForwardFix,
+		BasedOnActualFingerprint: "sha256:0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+		Realizations: []migration.Realization{{
+			Provider:   environment.ProviderPostgres,
+			Statements: []string{`CREATE TABLE "public"."based_probe" ("probe_id" text NOT NULL)`},
+		}},
+	}
+	source, err := migration.RenderSource(definition)
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	if !strings.Contains(source, `based-on "sha256:0f1e2d3c4b5a69788796a5b4c3d2e1f0"`) {
+		t.Fatalf("the declaration does not carry the based-on line:\n%s", source)
+	}
+	loaded, err := workspace.Load(writeMigrationWorkspace(t, source))
+	if err != nil {
+		t.Fatalf("the declaration does not load:\n%s\n%v", source, err)
+	}
+	var found *migration.Definition
+	for i := range loaded.World.Migrations {
+		if loaded.World.Migrations[i].ID == definition.ID {
+			found = &loaded.World.Migrations[i]
+		}
+	}
+	if found == nil {
+		t.Fatalf("the loaded Workspace carries no migration %s", definition.ID)
+	}
+	if found.BasedOnActualFingerprint != definition.BasedOnActualFingerprint {
+		t.Fatalf("based-on read back as %q, the plan holds %q",
+			found.BasedOnActualFingerprint, definition.BasedOnActualFingerprint)
+	}
+}
+
+// A model-first plan always ends with an instruction step: prose the caller
+// must act on ("re-introspect and compare"), carrying no SQL. The declaration
+// must keep it, or the declaration states less than the plan that produced it.
+func TestAnInstructionStepSurvivesTheDeclaration(t *testing.T) {
+	definition := migration.Definition{
+		ID:       "sales_core_20261208_002",
+		Database: "sales_core",
+		Recovery: migration.RecoveryForwardFix,
+		Realizations: []migration.Realization{{
+			Provider:   environment.ProviderPostgres,
+			Statements: []string{`ALTER TABLE "public"."orders" ADD COLUMN "note" text`},
+		}},
+		Steps: []migration.Step{{
+			Kind:        migration.StepInstruction,
+			Description: "re-introspect database and compare with desired physical schema",
+		}},
+	}
+	source, err := migration.RenderSource(definition)
+	if err != nil {
+		t.Fatalf("render the plan as a declaration: %v", err)
+	}
+	if !strings.Contains(source, "    instruction {\n") {
+		t.Fatalf("the declaration carries no instruction block:\n%s", source)
+	}
+	if !strings.Contains(source, "re-introspect database and compare with desired physical schema") {
+		t.Fatalf("the instruction prose was dropped:\n%s", source)
+	}
+	if strings.Contains(source, "instruction sql") {
+		t.Fatalf("an instruction was rendered as a SQL step:\n%s", source)
+	}
+
+	roundTripped, err := syntax.NewParser(source).ParseMigration()
+	if err != nil {
+		t.Fatalf("the declaration does not parse back: %v\n%s", err, source)
+	}
+	// The declaration carries the realization as a schema step and then the
+	// instruction, so it holds one more step than the definition's own list.
+	if len(roundTripped.Steps) != len(definition.Steps)+1 {
+		t.Fatalf("the declaration carries %d step(s), the plan %d plus its realization:\n%s",
+			len(roundTripped.Steps), len(definition.Steps), source)
+	}
+	if roundTripped.Steps[0].Kind != migration.StepSchema {
+		t.Fatalf("the realization did not read back as a schema step: %q", roundTripped.Steps[0].Kind)
+	}
+	instruction := roundTripped.Steps[len(roundTripped.Steps)-1]
+	if instruction.Kind != migration.StepInstruction {
+		t.Fatalf("the last step reads back as %q, want instruction", instruction.Kind)
+	}
+	if instruction.SQL != nil {
+		t.Fatalf("an instruction read back carrying SQL: %#v", instruction.SQL)
+	}
+	if instruction.Description != definition.Steps[0].Description {
+		t.Fatalf("the prose reads back as %q, the plan holds %q",
+			instruction.Description, definition.Steps[0].Description)
+	}
+}
+
+// A brace inside the prose survives the same way a brace inside SQL does: the
+// block reader counts nested braces and honours quotes.
+func TestAnInstructionKeepsABraceInsideTheProse(t *testing.T) {
+	definition := migration.Definition{
+		ID:       "sales_core_20261208_003",
+		Database: "sales_core",
+		Recovery: migration.RecoveryForwardFix,
+		Realizations: []migration.Realization{{
+			Provider:   environment.ProviderPostgres,
+			Statements: []string{`SELECT 1`},
+		}},
+		Steps: []migration.Step{{
+			Kind:        migration.StepInstruction,
+			Description: `compare the "public"."orders" { column set } with the desired schema`,
+		}},
+	}
+	source, err := migration.RenderSource(definition)
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	roundTripped, err := syntax.NewParser(source).ParseMigration()
+	if err != nil {
+		t.Fatalf("the declaration does not parse back: %v\n%s", err, source)
+	}
+	if roundTripped.Steps[len(roundTripped.Steps)-1].Description != definition.Steps[0].Description {
+		t.Fatalf("the prose reads back as %q, the plan holds %q",
+			roundTripped.Steps[len(roundTripped.Steps)-1].Description, definition.Steps[0].Description)
+	}
+}
+
+// An instruction with no prose is refused by name: rendering it would emit a
+// block that says nothing.
+func TestAnEmptyInstructionIsRefused(t *testing.T) {
+	definition := migration.Definition{
+		ID:       "sales_core_20261208_004",
+		Database: "sales_core",
+		Recovery: migration.RecoveryForwardFix,
+		Realizations: []migration.Realization{{
+			Provider:   environment.ProviderPostgres,
+			Statements: []string{`SELECT 1`},
+		}},
+		Steps: []migration.Step{{Kind: migration.StepInstruction, Description: "   "}},
+	}
+	source, err := migration.RenderSource(definition)
+	if err == nil {
+		t.Fatalf("an empty instruction was declared:\n%s", source)
+	}
+	if !strings.Contains(err.Error(), "instruction step with no prose") {
+		t.Fatalf("the refusal does not name the empty instruction: %v", err)
+	}
+}
+
+// Prose with an unpaired quote cannot be carried by the block reader, so the
+// renderer refuses it by name instead of writing a declaration that does not
+// read back.
+func TestInstructionProseTheReaderCannotCarryIsRefused(t *testing.T) {
+	definition := migration.Definition{
+		ID:       "sales_core_20261208_005",
+		Database: "sales_core",
+		Recovery: migration.RecoveryForwardFix,
+		Realizations: []migration.Realization{{
+			Provider:   environment.ProviderPostgres,
+			Statements: []string{`SELECT 1`},
+		}},
+		Steps: []migration.Step{{
+			Kind:        migration.StepInstruction,
+			Description: "record the owner's decision",
+		}},
+	}
+	source, err := migration.RenderSource(definition)
+	if err == nil {
+		t.Fatalf("prose with an unpaired quote was declared:\n%s", source)
+	}
+	if !strings.Contains(err.Error(), "quote") {
+		t.Fatalf("the refusal does not name the open quote: %v", err)
+	}
+}
+
+// A quoted phrase the reader can carry round-trips unchanged.
+func TestInstructionProseWithBalancedQuotesRoundTrips(t *testing.T) {
+	definition := migration.Definition{
+		ID:       "sales_core_20261208_006",
+		Database: "sales_core",
+		Recovery: migration.RecoveryForwardFix,
+		Realizations: []migration.Realization{{
+			Provider:   environment.ProviderPostgres,
+			Statements: []string{`SELECT 1`},
+		}},
+		Steps: []migration.Step{{
+			Kind:        migration.StepInstruction,
+			Description: `record the "owner decision" and compare "public"."orders"`,
+		}},
+	}
+	source, err := migration.RenderSource(definition)
+	if err != nil {
+		t.Fatalf("balanced quotes were refused: %v", err)
+	}
+	roundTripped, err := syntax.NewParser(source).ParseMigration()
+	if err != nil {
+		t.Fatalf("the declaration does not parse back: %v\n%s", err, source)
+	}
+	if got := roundTripped.Steps[len(roundTripped.Steps)-1].Description; got != definition.Steps[0].Description {
+		t.Fatalf("the prose reads back as %q, the plan holds %q", got, definition.Steps[0].Description)
+	}
+}
