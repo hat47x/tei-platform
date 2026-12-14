@@ -341,6 +341,9 @@ func (r Resources) ChooseReader(rules []Rule) (Reader, error) {
 		if rule.OverlapGroup != "" {
 			needed[core.CanonicalID(rule.OverlapGroup)] = true
 		}
+		if rule.LimitColumn != "" {
+			needed[core.CanonicalID(rule.LimitColumn)] = true
+		}
 	}
 	var candidates []Reader
 	seen := map[string]bool{}
@@ -441,6 +444,9 @@ func (r Resources) ChooseNamedReader(rules []Rule, readerID string) (Reader, err
 		}
 		if rule.OverlapGroup != "" {
 			needed[core.CanonicalID(rule.OverlapGroup)] = true
+		}
+		if rule.LimitColumn != "" {
+			needed[core.CanonicalID(rule.LimitColumn)] = true
 		}
 	}
 	for _, readers := range r.readers {

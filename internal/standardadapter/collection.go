@@ -173,7 +173,6 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
 	}
-
 	// The replacement rows are validated against the DECLARATION before
 	// anything is written (#8363, review B4): an attribute the detail Data does
 	// not declare, a required attribute that is missing or null, a parent key
@@ -222,41 +221,14 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 	}
 	defer tx.Rollback()
 
-	// The parent row is locked FOR UPDATE before the digest is read, so two
-	// concurrent saves of the same parent serialise: the second one reads the
-	// digest AFTER the first committed and sees the moved set, instead of both
-	// reading the same old digest and both replacing the set (#8359 review
-	// addendum: matching canonicalizations alone do not remove that race). A
-	// parent that does not exist is refused here, because a digest does not
-	// represent an absent parent (#8362).
-	parentColumn, ok := columnForAttribute(parentMapping, parentMapping.PrimaryKey[0])
-	if !ok {
-		return capabilityinvoke.BusinessResult{}, fmt.Errorf(
-			"the parent mapping %s has no column for its primary key %s, so the parent row cannot be locked", parentMapping.ID, parentMapping.PrimaryKey[0])
-	}
-	parentPlaceholder, err := placeholderAt(c.Dialect, 1)
-	if err != nil {
+	// Serialize the digest compare and replacement on the parent row. Without
+	// this, two writers stating the same digest can both read the same old set
+	// under READ COMMITTED and both answer saved, because the DELETE/INSERT
+	// only locks the detail rows after the comparison (#8362). The lock is
+	// provider-specific: a dialect that can lock the row supplies the statement;
+	// one that cannot is named in the type assertion rather than assumed.
+	if err := c.lockParentRow(ctx, tx, parentMapping, parentKey); err != nil {
 		return capabilityinvoke.BusinessResult{}, err
-	}
-	// The row lock is the provider's: PostgreSQL has SELECT ... FOR UPDATE and
-	// SQLite does not. Where the provider cannot lock, the parent row is still
-	// required to exist, but concurrent saves of the same parent are only as
-	// serialised as that provider's own write locking makes them - a limit the
-	// provider states, not one this adapter hides.
-	lock := ""
-	if c.Dialect.PlaceholderStyle() == sqlgen.PlaceholderPositionalDollar {
-		lock = " FOR UPDATE"
-	}
-	var lockedParent int
-	err = tx.QueryRowContext(ctx,
-		fmt.Sprintf(`SELECT 1 FROM %s WHERE %s = %s%s`, parentMapping.Table, parentColumn, parentPlaceholder, lock),
-		parentKey).Scan(&lockedParent)
-	if err == sql.ErrNoRows {
-		return capabilityinvoke.BusinessResult{}, fmt.Errorf(
-			"the parent row %v does not exist in %s, so the detail set has no parent to belong to", parentKey, parentMapping.Table)
-	}
-	if err != nil {
-		return capabilityinvoke.BusinessResult{}, fmt.Errorf("lock the parent row: %w", err)
 	}
 
 	// The operation identity and the request digest make a retry identifiable:
@@ -682,6 +654,50 @@ func parentKeyValue(mapping persistence.Mapping, values map[string]any) (any, er
 		return nil, fmt.Errorf("the caller must carry the parent key %s", attribute)
 	}
 	return value, nil
+}
+
+// rowLockingDialect is the optional dialect capability the collection adapter
+// uses to lock a parent row: a SELECT that takes the row lock and a statement
+// that is valid for that provider's placeholder style. A dialect without this
+// capability (SQLite has no row lock) is not silently treated as serialized.
+type rowLockingDialect interface {
+	ParentRowLockStatement(table, column string, placeholder int) (string, bool)
+}
+
+func (c *CollectionAdapter) lockParentRow(ctx context.Context, tx *sql.Tx, parent persistence.Mapping, parentKey any) error {
+	if len(parent.PrimaryKey) != 1 {
+		return fmt.Errorf("persistence mapping %s declares %d primary-key attributes; the parent row lock needs exactly one", parent.ID, len(parent.PrimaryKey))
+	}
+	column, ok := columnForAttribute(parent, parent.PrimaryKey[0])
+	if !ok {
+		return fmt.Errorf("the parent mapping %s has no column for its primary key %s", parent.ID, parent.PrimaryKey[0])
+	}
+	// A digest does not represent an absent parent: the parent must exist
+	// (#8359 decision 5, #8362). Where the provider can lock the row, the same
+	// read takes the lock so two concurrent saves of one parent serialise;
+	// where it cannot (SQLite), the existence is still required and the
+	// provider's own write locking is the only serialisation - a limit the
+	// design record names, not one this adapter hides.
+	statement := ""
+	if locker, isLocking := c.Dialect.(rowLockingDialect); isLocking {
+		statement, _ = locker.ParentRowLockStatement(parent.Table, column, 1)
+	}
+	if statement == "" {
+		placeholder, err := placeholderAt(c.Dialect, 1)
+		if err != nil {
+			return err
+		}
+		statement = fmt.Sprintf(`SELECT 1 FROM %s WHERE %s = %s`, parent.Table, column, placeholder)
+	}
+	var probe any
+	err := tx.QueryRowContext(ctx, statement, parentKey).Scan(&probe)
+	if err == sql.ErrNoRows {
+		return fmt.Errorf("the parent row %v does not exist in %s, so the detail set has no parent to belong to", parentKey, parent.Table)
+	}
+	if err != nil {
+		return fmt.Errorf("lock the parent row %s: %w", parent.PrimaryKey[0], err)
+	}
+	return nil
 }
 
 // storedDigest computes the SHA-256 over the stored detail rows' canonical
