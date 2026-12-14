@@ -629,7 +629,7 @@ go run ./cmd/tei-dsl-shell \
 `:decide <rule> [rows-file]`、`:decide-many <rule>...`、`:check <examples.md>`、`:check-examples`、`:digest [namespace|roles|examples|rows|all|session]`、`:quit`。
 `:help`は`shellHelpCommands`から生成し、`:digest`の対象まで含む現行一覧を表示する
 （`TestShellHelpListsEveryCommand`が欠落を検査）。
-1つのSourceがtype values・マクロ生成Data・Relation・Operator選択・Ruleを同時に表し、
+**少数の概念で広範な要求**: `fixtures/concepts.demo.dsl`は1つのSourceでtype values・属性修飾・\nper-record predicate・複数入力operator（定数束縛）・行スコープuniversal・存在量化子・集約の\n7要求族を同じcarrierで表し、`expected.concepts.json`の手書きExpectedで判定する\n（`TestFewConceptsCoverBroadRequirements`・`TestFewConceptsDeclarations`）。\n1つのSourceがtype values・マクロ生成Data・Relation・Operator選択・Ruleを同時に表し、
 同じtyped rowsで判定できることを`TestOneSourceDemonstratesTheBasicConcepts`が確認する。同じ内容の
 `fixtures/one-concept.dsl`と`fixtures/one-concept.rows.json`をCLIから読み、`satisfied`を実測できる
 （`TestOneConceptFixtureDecidesSatisfied`）。同じfixtureが`:show types/data/rules/roles`・`:decide`・`:digest all`にも答え、
