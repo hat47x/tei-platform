@@ -47,6 +47,9 @@ func TestAcceptanceBriefIndexMatchesDecisionSections(t *testing.T) {
 	if len(sections) != len(indexed) {
 		t.Fatalf("sections=%d indexed=%d", len(sections), len(indexed))
 	}
+	if !strings.Contains(text, "最終確認日") {
+		t.Fatalf("brief states no last-reviewed date")
+	}
 }
 
 // Every decision is still undecided: the brief is material for an owner, not an
@@ -103,6 +106,9 @@ func TestOwnerSummaryCoversEveryDecision(t *testing.T) {
 	text := string(raw)
 	if !strings.Contains(text, "DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md") {
 		t.Fatalf("summary does not link the brief")
+	}
+	if !strings.Contains(text, "plan/NOW.md") {
+		t.Fatalf("summary does not connect the NOW steps")
 	}
 	rowPattern := regexp.MustCompile(`(?m)^\| (D[0-9]+) \|`)
 	seen := map[string]bool{}

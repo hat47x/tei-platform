@@ -364,6 +364,12 @@ declaring namespace"）。標準語彙のoperatorは**宣言せず**、manifest�
   どのPolicyで確定するか、(c)空関係のスカラ値は何か。これらは製品側の意味決定
   （Owner/設計）が前提であり、本Surfaceは決定後に独立Expectedを写す。
 
+## 最終確認日と改訂手順
+
+- 最終確認日: 2026-12-15（AEL check clean、reference 388 PASS、cmd横断PASS）。
+- 改訂時: 再測定の5コマンドを実行し、索引・サマリ・evidenceの数値を同じ変更で更新する。
+- 判断が入った節は「未判断（…）」を外し、受入条件を独立Expectedとして追加する。
+
 ## 何を主張しないか
 
 - 意味受理・Owner判断・現在Grant・実Provider Read・`targetgen`生成・Stage1→Stage2・

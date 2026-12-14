@@ -34,3 +34,28 @@
 1. 受入条件を**実装から独立したExpected**として書き、該当テストを先に落としてから実装する。
 2. 意味受理・実DB・対外公開を伴う場合は、[ADR-0035](../../plan/adr/0035-autonomy-levels-and-verification-packets.md)に従う。
 3. 判断を`plan/NOW.md`の到達点（初回利用者の5ステップ）との関係で記録する。
+
+## `plan/NOW.md` の到達点との対応（判断の優先順位づけ用）
+
+NOWの5ステップに対し、各判断がどこで効くかを1行で示す。
+
+| NOWステップ | 効く判断 | 現状 |
+| --- | --- | --- |
+| 1. 実DBから受注明細を読む | D3（scope運搬）・実DB環境 | 読取専用射影では行を供給できない（実DBはNOT RUN） |
+| 2. 行ごとに規則の答え | D5（per-recordの適用モデル） | 参照は行集合を畳む。製品はper-record＝1レコード |
+| 3. 規則を1つ追加し例を添える | D7（例示表・不一致診断） | 例示表の照合は実装済み。契約例は未実装 |
+| 4. `tei validate`が通る | D2（`.dsl` Source化）・D1（catalogue） | 射影Workspaceでvalidate通過を実測済み |
+| 5. 生成Webで同じ答え | D3・D4（生成・画面への波及） | 未接続（NOT RUN） |
+
+## 改訂と再測定（経年管理）
+
+- **最終確認日**: 2026-12-15（AEL check clean、reference 388 PASS）。
+- **再測定の手順**（各項目に記載のコマンドを実行し、値をこの文書とbriefへ反映する）:
+  1. `git fetch origin main && git rebase origin/main && go build ./cmd/tei`
+  2. `go run ./cmd/tei ael check -root . -format text`（cleanを確認）
+  3. `go test ./reference/tei-dsl-surface/... -count=1`（PASS数を確認）
+  4. `go test ./reference/... -count=1 -timeout 25m`（exit 0を確認）
+  5. `go test ./cmd/tei -run "TestDsl|TestEveryReferenceFixture" -count=1`
+- **改訂の規則**: 判断が入った項目は「未判断」を外し、受入条件を独立Expectedとして書き、
+  `TestAcceptanceBriefDecisionsRemainUndecided`を同じ変更で更新する（未判断の暗黙変更を防ぐガード）。
+
