@@ -7,7 +7,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"tei/internal/plugin"
 )
 
 // TestDependencyClosureWalksADeclaredPlugin covers the -plugin mode added to
@@ -201,5 +204,38 @@ func TestDependencyClosureWalksADeclaredPlugin(t *testing.T) {
 	}
 	if packageShape.DeclaredPlugin != nil {
 		t.Errorf("package mode must not claim a declaration lookup: %s", string(packageShape.DeclaredPlugin))
+	}
+
+	// A second version makes the declared root ambiguous for both projections.
+	// It is not a request to choose the first or the highest version.
+	write("plugins/consumer/2.0.0/plugin.tei", `plugin tei.clock.consumer v2.0.0 {
+    runtime builtin
+
+    provides evidence-provider clock.consumer {
+        evidence clock-health
+    }
+}
+`)
+	for _, command := range []string{"plugin-dependency-closure", "plugin-dependency-coupling"} {
+		refusal := run(2, command, "-workspace", workspaceDir, "-plugin", "tei.clock.consumer")
+		if refusal.OK || refusal.Error == nil || refusal.Error.Code != "INVALID_ARGUMENT" ||
+			!strings.Contains(refusal.Error.Message, "multiple declarations") {
+			t.Fatalf("%s must refuse an ambiguous root: %+v", command, refusal.Error)
+		}
+	}
+}
+
+func TestFindDeclaredPluginDoesNotChooseAVersionByOrder(t *testing.T) {
+	first := plugin.Definition{ID: "tei.clock.consumer", Version: "1.0.0"}
+	second := plugin.Definition{ID: "tei.clock.consumer", Version: "2.0.0"}
+	for _, definitions := range [][]plugin.Definition{{first, second}, {second, first}, {first, first}} {
+		if _, err := findDeclaredPlugin(definitions, "tei.clock.consumer"); err == nil ||
+			!strings.Contains(err.Error(), "multiple declarations") {
+			t.Fatalf("ambiguous declaration must be refused: %v", err)
+		}
+	}
+	got, err := findDeclaredPlugin([]plugin.Definition{second}, "tei.clock.consumer")
+	if err != nil || got.Version != "2.0.0" {
+		t.Fatalf("unique declaration: got %v, err %v", got.Version, err)
 	}
 }
