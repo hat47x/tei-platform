@@ -11,6 +11,7 @@
 | [`repository-dependency-report/`](../repository-dependency-report/) | Goの直接依存関係の一覧作成 |
 | [`repository-module-scope/`](../repository-module-scope/) | 入れ子Go moduleの検出と検査対象の明示。`go test ./...`が入れ子moduleへ届かないため、宣言の無いmoduleと宣言だけ残った古いmoduleを落とし、宣言されたmoduleを実際に検証する。除外には理由を要求し、既知の失敗は試験名と理由を要求する（#4612） |
 | [`repository-plan-check/`](../repository-plan-check/) | ADR・Issueの番号や要求と検証表の対応確認、ADR索引とADRファイルの一致・状態の確認（#2343） |
+| [`readme-bdd/`](../readme-bdd/) | READMEの「振る舞い仕様」節にある業務上の制約と実行可能な例を、独立Expectedと照合する読み取り専用検査。例はシェルを介さず実行し、READMEを書き換えない。解析失敗・期待の欠落・節外ブロック・未実行をPASSにしない（[README駆動BDD](../../docs/readme-driven-bdd.md)） |
 | [`reference-worktree-inventory/`](../reference-worktree-inventory/) | 登録済みworktreeの一覧を、未コミット変更・base branchへの到達・固有commit数とともに読み取り専用で示す。片付けてよいworktree（cleanかつ全commitがbaseにある）と、残すべき理由を1行ずつ出す。削除・pruneは一切行わない |
 | [`reference-workspace-layout/`](../reference-workspace-layout/) | ワークスペース直下（リポジトリの親）の全エントリを、Gitの実体で分類する: 登録worktree・同一リポジトリのclone・別リポジトリ・Git管理外のscratch・ばらけたファイル。名前では区別できない置き場を、開かずに判別できるようにする（`-strict` で規則違反を exit 1） |
 | [`repository-workflow-inventory/`](../repository-workflow-inventory/) | `.github/workflows/README.md` をワークフローファイルから生成し、コミット済みの内容と照合する。索引は置いたその日に2回ずれている（1本追加と契機変更）ので、「ファイル名が載っているか」ではなく**生成物と全体を突き合わせる**（`-check` で exit 1） |
