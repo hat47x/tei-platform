@@ -158,3 +158,43 @@ func TestEveryDecisionSectionKeepsItsParts(t *testing.T) {
 		}
 	}
 }
+
+// The decision-acceptance drafts must stay in step with the decisions: every D
+// gets a draft section that names a test to add and links the brief.
+func TestDecisionAcceptanceDraftsCoverEveryDecision(t *testing.T) {
+	path := filepath.Join("..", "..", "plan", "design", "DSL_SURFACE_DECISION_ACCEPTANCE_DRAFTS_2026-12-15.md")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read drafts: %v", err)
+	}
+	text := string(raw)
+	if !strings.Contains(text, "DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md") {
+		t.Fatalf("drafts do not link the brief")
+	}
+	startPattern := regexp.MustCompile(`(?m)^## (D[0-9]+)`)
+	indexes := startPattern.FindAllStringSubmatchIndex(text, -1)
+	seen := map[string]bool{}
+	for i, loc := range indexes {
+		id := text[loc[2]:loc[3]]
+		end := len(text)
+		if i+1 < len(indexes) {
+			end = indexes[i+1][0]
+		}
+		body := text[loc[0]:end]
+		seen[id] = true
+		if !strings.Contains(body, "Test") {
+			t.Fatalf("%s names no test to add", id)
+		}
+		if !strings.Contains(body, "期待") {
+			t.Fatalf("%s states no expectation", id)
+		}
+		if !strings.Contains(body, "変更対象") {
+			t.Fatalf("%s states no files to change", id)
+		}
+	}
+	for _, id := range []string{"D1", "D2", "D3", "D4", "D5", "D6", "D7"} {
+		if !seen[id] {
+			t.Fatalf("drafts miss %s", id)
+		}
+	}
+}
