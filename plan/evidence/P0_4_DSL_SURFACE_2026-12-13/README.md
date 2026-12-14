@@ -506,6 +506,32 @@ go build ./cmd/tei                           # 成功（Build済みBinaryでtei 
    拒否。fixtureの`Line.line_id`を`demo.code`に揃えた。
 回帰は`TestOneConceptRelationKeysAreCanonical`・`TestOneConceptKeyEndpointsShareType`が固定。
 
+### 2.18 cmd/tei完走手順と負荷依存timeoutの切り分け（項目5）
+
+`cmd/tei`は1956個のtest関数を持ち、実DB・プロセス起動・browserを伴う。全件の完走は
+環境と負荷に依存するため、**確実に完走する必須PASSコア**と**全件実行の手順**を分けて記録する。
+
+**必須PASSコア（本Surfaceの契約・確実に完走）**:
+```bash
+go test ./cmd/tei -run 'TestDsl|TestAcceptedCommandsMatchDispatch|TestSharedFlagNamesFollowTheDispatchTable|TestCommandCatalogReadOnlyDiscovery' -count=1
+# => ok tei/cmd/tei 0.682s（実行）。初回compile込みで約32s。
+```
+このコアはDB・プロセス起動を伴わず、本SurfaceのCLI契約（read-only観測路・exit code・
+catalogue境界・flag契約）を固定する。毎ラウンドの検証はこのコアを必須PASSとする。
+
+**全件実行の手順（環境依存・NOT COMPLETEDを成功としない）**:
+```bash
+go test ./cmd/tei -count=1 -timeout 25m
+```
+- 既定のper-package timeout（10m）は負荷依存で、`tei-md-graph-reader`等が10mでFAILした
+  観測がある（単独では35sでPASS。本Surface変更に起因しない）。全件は`-timeout 25m`以上を要する。
+- `-short`でも1200sでtimeoutし、環境依存の失敗（外部ツール`FileNotFoundError`・grant宣言警告）
+  を含む。これらはclean base（`origin/main`）でも再現する既存の環境依存失敗であり、
+  本Surfaceの変更に起因しない（Round 92/106で切り分け済み）。
+- 実PostgreSQL試験はDSNゲートで、DSN無しではSKIPする（`docs/postgres-local-suites.md`）。
+  実DB完走は使い捨てDB・DSN・必須PASS名指しに従う。
+- 全件の結果は本記録の時点では**NOT COMPLETED**（環境依存）。成功と主張しない。
+
 ## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
 
 - **NOT RUN**: Workspace ManifestのSource選択・Language Plugin選択・Source Indexへの登録・
