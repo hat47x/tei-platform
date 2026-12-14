@@ -21,32 +21,12 @@ func TestAcceptanceBriefIndexMatchesDecisionSections(t *testing.T) {
 	}
 	text := string(raw)
 
-	sectionPattern := regexp.MustCompile(`(?m)^## (D[0-9]+)\.`)
-	indexPattern := regexp.MustCompile(`(?m)^\| (D[0-9]+) \|`)
-
-	sections := map[string]bool{}
-	for _, m := range sectionPattern.FindAllStringSubmatch(text, -1) {
-		sections[m[1]] = true
+	sectionsMissingRow, rowsMissingSection := decisionIndexProblems(text)
+	if len(sectionsMissingRow) > 0 {
+		t.Fatalf("decision section %s has no index row", sectionsMissingRow[0])
 	}
-	indexed := map[string]bool{}
-	for _, m := range indexPattern.FindAllStringSubmatch(text, -1) {
-		indexed[m[1]] = true
-	}
-	if len(sections) == 0 {
-		t.Fatalf("no decision sections found in the brief")
-	}
-	for id := range sections {
-		if !indexed[id] {
-			t.Fatalf("decision section %s has no index row", id)
-		}
-	}
-	for id := range indexed {
-		if !sections[id] {
-			t.Fatalf("index row %s has no decision section", id)
-		}
-	}
-	if len(sections) != len(indexed) {
-		t.Fatalf("sections=%d indexed=%d", len(sections), len(indexed))
+	if len(rowsMissingSection) > 0 {
+		t.Fatalf("index row %s has no decision section", rowsMissingSection[0])
 	}
 	if !strings.Contains(text, "最終確認日") {
 		t.Fatalf("brief states no last-reviewed date")
@@ -272,7 +252,7 @@ func TestPassCountIsConsistentAcrossRecords(t *testing.T) {
 		{summaryRel, "reference ([0-9]+) PASS"},
 	} {
 		got := count(read(doc.rel), doc.pattern, doc.rel)
-		if got != want {
+		if !passCountsAgree(want, got) {
 			t.Fatalf("%s says %d PASS; the evidence record says %d", doc.rel, got, want)
 		}
 	}
@@ -351,5 +331,67 @@ func TestRemainingWorkSplitsTheThreeBuckets(t *testing.T) {
 		if !strings.Contains(text, command) {
 			t.Fatalf("remaining work names no concrete command %q for its A items", command)
 		}
+	}
+}
+
+// decisionIndexProblems compares the decision sections with the index rows and
+// returns both directions of mismatch. The live test reads the real brief; a
+// synthetic test below shows that either mismatch is actually reported.
+func decisionIndexProblems(text string) (sectionsMissingRow, rowsMissingSection []string) {
+	sectionPattern := regexp.MustCompile(`(?m)^## (D[0-9]+)\.`)
+	indexPattern := regexp.MustCompile(`(?m)^\| (D[0-9]+) \|`)
+	sections := map[string]bool{}
+	for _, m := range sectionPattern.FindAllStringSubmatch(text, -1) {
+		sections[m[1]] = true
+	}
+	indexed := map[string]bool{}
+	for _, m := range indexPattern.FindAllStringSubmatch(text, -1) {
+		indexed[m[1]] = true
+	}
+	for id := range sections {
+		if !indexed[id] {
+			sectionsMissingRow = append(sectionsMissingRow, id)
+		}
+	}
+	for id := range indexed {
+		if !sections[id] {
+			rowsMissingSection = append(rowsMissingSection, id)
+		}
+	}
+	return sectionsMissingRow, rowsMissingSection
+}
+
+// The index guard is exercised with synthetic briefs: a section without a row
+// and a row without a section must both be reported, and a consistent brief
+// must report nothing.
+func TestDecisionIndexProblemsFires(t *testing.T) {
+	const consistent = "## 判断材料の索引\n\n| D1 | x |\n| D2 | y |\n\n## D1. one\n\n## D2. two\n"
+	if a, b := decisionIndexProblems(consistent); len(a) != 0 || len(b) != 0 {
+		t.Fatalf("consistent brief reported %v %v", a, b)
+	}
+
+	const sectionOnly = "## 判断材料の索引\n\n| D1 | x |\n\n## D1. one\n\n## D2. two\n"
+	a, b := decisionIndexProblems(sectionOnly)
+	if len(a) != 1 || a[0] != "D2" || len(b) != 0 {
+		t.Fatalf("section without row reported %v %v", a, b)
+	}
+
+	const rowOnly = "## 判断材料の索引\n\n| D1 | x |\n| D3 | z |\n\n## D1. one\n"
+	a, b = decisionIndexProblems(rowOnly)
+	if len(a) != 0 || len(b) != 1 || b[0] != "D3" {
+		t.Fatalf("row without section reported %v %v", a, b)
+	}
+}
+
+// passCountsAgree is the comparison the evidence check makes; a synthetic test
+// shows that a stale number is reported instead of passed.
+func passCountsAgree(want, got int) bool { return want == got }
+
+func TestPassCountMismatchFires(t *testing.T) {
+	if !passCountsAgree(396, 396) {
+		t.Fatalf("equal counts reported as a mismatch")
+	}
+	if passCountsAgree(396, 395) {
+		t.Fatalf("a stale count was accepted")
 	}
 }

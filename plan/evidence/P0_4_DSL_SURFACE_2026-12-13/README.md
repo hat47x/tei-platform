@@ -11,7 +11,7 @@
 ## 0. 現在地の総括（2026-12-14、Round 255）
 
 **実証済み（このworktreeで測った事実）**
-- reference test: **396 PASS / 0 FAIL**（`go test ./reference/tei-dsl-surface/...`）。
+- reference test: **398 PASS / 0 FAIL**（`go test ./reference/tei-dsl-surface/...`）。
   `go test ./reference/... -timeout 20m`は**exit 0**。
 - 製品が出荷する**全47演算子**の意味を参照が実装（carried47 / not-carried0）。
   `TestProductBuiltinVocabularyIsClassified`が新規未分類builtinを検知する。
@@ -90,7 +90,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は396件、`--- FAIL` は0件（2026-12-13〜14のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は398件、`--- FAIL` は0件（2026-12-13〜14のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -719,6 +719,16 @@ drift guardの分類ロジックを`vocabularyProblems`へ切り出し、**実re
 
 この演習が無いと「検知するはず」という主張だけが残る。実registry側は`TestProductBuiltinVocabularyIsClassified`が
 全47名の分類を検査する（現在 carried47 / not-carried0。not-carried表は将来の範囲判断の置き場として空で残す）。
+
+### 2.28 記録ガードの検知演習（2026-12-15 実測）
+
+索引ガードとPASS数ガードも、**合成入力で実際に失敗検知できる**ことを確かめた。
+
+- `decisionIndexProblems`を切り出し、`TestDecisionIndexProblemsFires`が
+  「節だけで索引行が無い」「索引行だけで節が無い」をそれぞれ報告し、一致した入力は問題0を返すことを固定。
+- `passCountsAgree`を切り出し、`TestPassCountMismatchFires`が同数を受理し、**古い数（396 vs 395）を拒否**することを固定。
+  実記録側は`TestPassCountIsConsistentAcrossRecords`が同じ比較関数で4文書を突き合わせる。
+この演習が無いと、ガードは「あるはず」という主張に留まる。
 ## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
 
 - **NOT RUN**: Workspace ManifestのSource選択・Language Plugin選択・Source Indexへの登録・
