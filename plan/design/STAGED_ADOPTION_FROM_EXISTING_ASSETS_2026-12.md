@@ -22,7 +22,7 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 | `candidate-only` | 受容済みの主張は無いが、`schematosemantic.Project`が候補Dataを作れる | 投影結果のみ |
 | `unexplained` | 決められない（Mappingの対象Dataが未受容／投影が作られない） | 同上＋理由 |
 
-**判定の単位はMappingである**（[#6964](https://github.com/tei-platform/issues/6964)、2026-12-10の判定規則）:
+**判定の単位はMappingである**（[#6964](https://github.com/hat47x/tei-platform/issues/6964)、2026-12-10の判定規則）:
 
 - **複数Mappingが1表を指すことは異常ではない。** 人が1つの物理表を複数のDataへ分けるのは、表の分割の宣言である。列が重ならなければ、被覆は**それらの列の和集合**で判定し、`modelled`とする。行は`mappings`に両方のIDを（並べ替えて）持ち、`mapping`は1本のときだけ埋める。
 - **同じ列を2本のMappingが主張したら、それは重複宣言である。** `validation`が`DUPLICATE_PERSISTENCE_COLUMN`を返し、`adoption-plan`はその診断で失敗する（後勝ちで片方を選ばない）。判定は計画ではなく検証の側に置く。
@@ -64,7 +64,7 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 | `modelled`（表・Relationとも） | `contract` | 残る採用作業が無い（退役・掃除だけ） |
 | `unexplained` | **段階なし**（`stage`を出さない） | この観測だけでは段階を決められない |
 
-**`unexplained`の行は段階を持たない**（[#6964](https://github.com/tei-platform/issues/6964) C5）。段階は移行の中の位置を言う語であり、位置が決まらない行に`verify`を当てると「検証した」という意味を借りてしまう。代わりに`coverage`が条件を名指し、`next-actions`は`stage`が空の行を`observe`（再読取）として返す。`stageMeaning`は`verify`の行を持たない。集計は`unplaced`として数え、**段階の合計＋`unplaced`＝全行**にする（段階の桶に入れない）。
+**`unexplained`の行は段階を持たない**（[#6964](https://github.com/hat47x/tei-platform/issues/6964) C5）。段階は移行の中の位置を言う語であり、位置が決まらない行に`verify`を当てると「検証した」という意味を借りてしまう。代わりに`coverage`が条件を名指し、`next-actions`は`stage`が空の行を`observe`（再読取）として返す。`stageMeaning`は`verify`の行を持たない。集計は`unplaced`として数え、**段階の合計＋`unplaced`＝全行**にする（段階の桶に入れない）。
 
 **段階の行は、投影自身の診断も運ぶ**（`candidateDiagnostics`）。計画が観測ごとに走らせる投影が表ごとに報告した診断コード（`no-candidate-key`、`dangling-foreign-key`など）を、表の行にそのまま載せる。**診断は候補についての事実であって、段階や関門についての発見ではない**。段階と関門は診断なしに決まり、診断は読み手に「投影自身が名指せなかったこと」を知らせるだけである。Relationの行は運ばない（Relationの候補は投影されたDataではなく物理的な外部キーだから）。
 
@@ -182,7 +182,7 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 - `modelled`の表は**そのまま**動かす。この計画は変更を提案しない（`nextStep: none`）。
 - `candidate-only`の表は既存システムが今までどおり動く。TEI側は候補を持つだけで、まだ何も主張しない。
 - `mapped-with-drift`は**両側を止める**。宣言を直す前に再読取を要求する（`reconcile-mapping`）。勝手にどちらかを正としない。
-- **複数Mappingが1表を主張することは、後勝ちの問題ではない**（[#6964](https://github.com/tei-platform/issues/6964) C1、2026-12-10の改訂）。列が重ならなければ和集合で被覆を判定し、`modelled`とする。同じ列を2本が主張する場合だけが重複宣言であり、それは`validation`の`DUPLICATE_PERSISTENCE_COLUMN`が弾く（[#2897](https://github.com/hat47x/tei-platform/issues/2897)のlast-wins拒否は、この検証の側に置く）。
+- **複数Mappingが1表を主張することは、後勝ちの問題ではない**（[#6964](https://github.com/hat47x/tei-platform/issues/6964) C1、2026-12-10の改訂）。列が重ならなければ和集合で被覆を判定し、`modelled`とする。同じ列を2本が主張する場合だけが重複宣言であり、それは`validation`の`DUPLICATE_PERSISTENCE_COLUMN`が弾く（[#2897](https://github.com/hat47x/tei-platform/issues/2897)のlast-wins拒否は、この検証の側に置く）。
 - **Mappingにない観測列はdriftではない**（#6964 C2）。`unmappedInMapping`に事実として載せ、宣言が使わない列を宣言の不履行と読ませない。
 - Mappingの`table`がsnapshotで一意に解決できる非修飾名なら、**解決する**。解決できない宣言は`mappingsWithoutTable`として**落とさず報告**する。
 

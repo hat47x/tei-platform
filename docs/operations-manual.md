@@ -83,6 +83,20 @@ verified-at: 2026-12-01
 - 散文の参照: `sales.order.cancel` は `proseReferences` で `declared:false` なので、その操作が存在するかのように答えない。
 
 回答の形は `refusalPolicy` に従う。**この根拠は実行権限も意味受理も与えない。**
+
+**変更の手順書を渡す場合。** 初回と二回目の変更は[変更手順書の対](#変更手順書も同じ形で読める)として同じディレクトリにあり、次のコマンドで利用者と同じ入口の事実を渡せる。
+
+```bash
+tei operations-manual \
+  -root testdata/operations-manual/destination-order-change \
+  -workspace reference/workspace
+```
+
+- 手順書は2冊（`destination-order-change-first-change` 21 step、`destination-order-change-second-change` 16 step）。両方とも `application: order_entry` で比較する。
+- `unresolved-rule` は、初回が足す規則 `sales.order_line.unit_price_positive` と、二回目が書き換える規則 `sales.order_line.unit_price_non_negative` に限られる。**これは手順書の誤記ではなく、変更の対象**である。回答では「まだ宣言されていない」と「宣言されていないので変更する」を区別する。
+- 散文に書かれた規則名は `proseReferences` で `declared:false` なので、宣言済みとして答えない。
+- `generatedScenarios` は0件で、`notGenerated` が全37 step について `action-kind-not-pattern-capable` を返す。**変更手順書は操作やQueryを名指さないため、シナリオを生成できたと答えない。**
+- 実行の可否・実DBの状態は `notDerived` にあるので、根拠に無いものとして答える。
 ## 生成シナリオを実行する（pinned CLI plan）
 
 生成した試験案は、既存のCLI経路で実行できる。

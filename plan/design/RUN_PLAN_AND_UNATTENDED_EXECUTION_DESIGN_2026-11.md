@@ -137,6 +137,8 @@ go test ./tools/reference-run-plan -count=1
 go test ./tools/reference-month-end-close-correction -count=1
 ```
 
+**注（2026-12-13 実測）**: 上の4つのうち `go run ./cmd/tei validate -workspace reference/run-plan/workspace` と `go test ./tools/reference-run-plan -count=1` は**計画時の名前**で、`git log --all -- <path>` が0件——リポジトリの履歴に存在しない。現在の実装で同じ検証をする入口は `go test ./internal/validation -run 'RunPlan' -count=1`と `tei run-plan`（実装状況の「実行計画（意味の宣言）」の行）。設計文書としての記録は残し、実行できる入口をここに併記する。
+
 ## 8. 作業分解
 
 | # | 作業 | 変更する場所 | 完了条件 | 規模 |
@@ -446,7 +448,7 @@ run-plan sales.monthly_close operations sales.close key sales.period.month concu
 | 手動（人・CLI） | 呼び出し元が与える key（`-input`） | 与えた値の組 | 誰が押してよいか（権限の所有者） |
 | スケジュール（Host・cron・運用者） | 業務日付から導いた key（`-business-date`） | 暦と期間で決まる実行 | いつ発火するか、欠損時刻の補正、キャッチアップ（第2章の非目標） |
 | イベント（データ変化・外部通知） | **イベントが運ぶ業務キー** | そのキーが指す実行 | 配送の保証、順序、重複の排除（イベント側の Owner） |
-| バッチ（一括） | **バッチ識別子＋項目キー** | バッチの一項目 | 項目ごとの四状態の判定（副作用の設計8章） |
+| バッチ（一括） | **バッチ識別子＋項目キー** | バッチの一項目 | 項目ごとの状態の判定（副作用の設計8章） |
 
 **イベント起動で変わらないこと**（既存の規則がそのまま効きます）:
 

@@ -40,6 +40,31 @@ done
 
 `createdb` が無い場合は `psql -d postgres -c 'CREATE DATABASE <name>'` でも作れます。**既に存在するDBを再利用しないでください。** 前回の試験の表やデータが残っていると、期待しない結果になります。
 
+### 1.1 照合順序（collation）をCIと同じにする
+
+CIのサービスコンテナは `postgres:16` を既定の照合順序（glibc の `en_US.utf8` 相当）で起動します。**実DBの試験には、Queryの `ORDER BY` が返す行順を期待値として固定しているものがあります。その行順はDBの照合順序が決めるので、手元のDBの既定がCIと違うと、製品が正しく動いていても試験がFAILします。**
+
+手元のPostgreSQLの既定がWindowsの `Japanese_Japan.932` などCIと違う場合は、使い捨てDBをCIに近い照合順序で作ってください。
+
+```bash
+# libc の en_US.UTF-8 が使える環境（Linux/WSL）
+createdb --template template0 --locale 'en_US.UTF-8' tei_destination_order_e2e
+
+# ICU を使う場合（Windowsの実PostgreSQLでも作れる）
+psql -d postgres -c "CREATE DATABASE tei_destination_order_e2e TEMPLATE template0 \
+  LOCALE_PROVIDER icu ICU_LOCALE 'en-US' LC_COLLATE 'C' LC_CTYPE 'C'"
+```
+
+作ったDBの照合順序は次のSQLで確認できます。
+
+```sql
+SELECT datcollate, datlocale FROM pg_database WHERE datname = current_database();
+```
+
+**2026-12-14の実測（Windows実PostgreSQL 17.12）**: 既定の `Japanese_Japan.932` で `TestIndependentWarehouseDataFormThroughProductView` が、ICUの `und-u-ka-shifted` で `TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI` が、それぞれ行順の不一致でFAILしました。どちらも製品の不具合ではなく、**期待値の行順が照合順序に依存していた**ためです。この2試験は期待値を照合順序に依存しない形（DB自身に並べさせた順と照合する形）へ直しました（[#2586](https://github.com/hat47x/tei-platform/issues/2586)）。
+
+**他の実DB試験を追加するときは**、`ORDER BY` の結果を行順で厳密に照合しないでください。行の集合と答えを独立した期待で照合し、順序を確かめたい場合はDB自身に並べさせた結果と照合するか、試験用DBの照合順序を固定してください。
+
 ## 2. 環境変数を設定する
 
 workflow の `env:` と同じ変数を設定します。`PGUSER`・`PGPASSWORD` は前の手順で設定した値を使います。
@@ -83,6 +108,7 @@ export TEI_TEST_POSTGRES_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/
 | 番号ストア | `TEI_TEST_POSTGRES_DSN` | `internal/numberingpostgres`（`TEI_NUMBERING_POSTGRES_DSN` があればそちらを優先） |
 | 到達点のCLI・Operator | `TEI_VIEW_PG_DSN` | `cmd/tei/*_pg_test.go`・`*_real_db_test.go` |
 | 規程ガバナンスの実DB受入 | `TEI_VIEW_PG_DSN`（DB名を `tei_regulation_governance_e2e` に切り替える） | `cmd/tei/regulation_governance_pg_test.go` |
+| 運用手順書の期待と実DB挙動の照合 | `TEI_VIEW_PG_DSN`（DB名を `tei_manual_expectation_e2e` に切り替える。**不一致はSKIPでなくFatal**） | `cmd/tei/operations_manual_real_db_test.go` |
 | Web Read | `TEI_WEB_READ_PG_DSN` | `tools/reference-first-web-target/read_scenario_*` |
 
 ## 4. 試験を実行する
@@ -213,6 +239,33 @@ go test -count=1 -v -run '^TestWithinCodegenMatchesAuthoredExpectations$/^genera
 ```
 
 上限列を返す `full` と、省く `narrow` の両方が `PASS` になったことを確認します。検収後、この試験用に作成したDBを `dropdb tei_validation_read_e2e` で削除できます。
+
+### 4.7 運用手順書の期待を実DBの行と照合する（オプトイン）
+
+空の使い捨てDB `tei_manual_expectation_e2e` を作り、`TEI_VIEW_PG_DSN` と
+`TEI_VIEW_PG_CONFIRM_ISOLATED` を**このDBへ切り替えます**。§2 の基本スイートの値
+（`tei_destination_order_e2e`）のままでは実行できません。
+
+```bash
+createdb tei_manual_expectation_e2e
+export TEI_VIEW_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_manual_expectation_e2e?sslmode=disable"
+export TEI_VIEW_PG_CONFIRM_ISOLATED=tei_manual_expectation_e2e
+go test -count=1 -v -run '^TestManualExpectationsOnRealPostgresRowsRecordWhatWasObserved$' ./cmd/tei
+```
+
+**この試験は DB名が一致しないとき SKIP ではなく `t.Fatal` で止まります**
+（`refusing to modify a database without explicit disposable database confirmation`）。
+§2 の変数を設定しただけで `go test ./cmd/tei` を広く走らせると、この試験が失敗として出ます。
+DB名を切り替えるか、`-run` で対象を絞ってください。CIは
+`tei-operations-manual-postgres-ci.yml` が同じDB名を作り、SKIPを拒否します。
+
+この試験は一覧（browse）の読取り経路だけを実DBで観測し、**観測できなかった step を
+`not observed in this read-only browse path` と `this is not a pass` で記録します**。
+実測（2026-12-14、PostgreSQL 17.12）では、`list-orders`・`browse-orders`・`check-quantity` が
+実DBの行で観測され、`receive`・`cancel`・`submit-order`・`print-slip` など7 step が未観測として
+記録されました。`read-order` は明細3行が `complete` でも親レコードの項目を観測していないため、
+`complete line coverage is not complete observation of the manual step` と差を残します。
+**合格は手順書全体の業務期待が成立したことを意味しません。**
 
 ## 5. SKIPとFAILを確認する
 

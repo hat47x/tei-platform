@@ -304,6 +304,7 @@ func ownFlagSetHelpCommands() map[string]bool {
 	return map[string]bool{
 		"commands":                               true, // usage line only; no arguments by contract
 		"business-procedure":                     true, // businessProcedureFlagSet
+		"collection-save":                        true, // collectionSaveFlagSet
 		"db-introspect":                          true, // dedicated branch
 		"decide":                                 true, // catalogued; dedicated branch
 		"decisions":                              true, // catalogued; dedicated branch

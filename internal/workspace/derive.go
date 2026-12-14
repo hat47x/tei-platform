@@ -20,7 +20,10 @@ type DerivedInput struct {
 	Value string
 	// Undecided is why the input stayed undecided.
 	Undecided string
-	// Rules are the rules that were evaluated, in written order.
+	// Rules are the rules the mark declares for this input, in written order.
+	// They are the declared references, not the set the evaluation reached:
+	// short-circuiting can leave a later declared rule unread, and #8141 carries
+	// the separate record of which rules were actually evaluated.
 	Rules []core.CanonicalID
 }
 

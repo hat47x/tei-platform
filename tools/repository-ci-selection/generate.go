@@ -22,8 +22,11 @@
 // and keeps the expansion equal to the expression, which is what makes the two
 // guards (expansion and generation) agree.
 //
-// What is not generated: the timeout, the package, the log handling, the
-// required array. Those are step design or belong to the other half of #8515.
+// What is not generated: the timeout and the package. Those are step design and
+// are read from the region's current text. The log handling IS rewritten: the
+// region's second line is always emitted as `<pkg> | tee -a "$log"`, so a step
+// that truncated its log with `| tee "$log"` becomes an append when it is
+// migrated. The required array is generated too, from requiredByWorkflow.
 
 package main
 
