@@ -20,6 +20,7 @@ const capabilityCandidateSchema = "tei.infrastructure.capability-candidate/v0"
 // not fix an artifact.
 var capabilityNotEstablished = []string{
 	"contract-meaning-fingerprint-not-established",
+	"projection-source-stale-detection-not-established",
 	"conformance-evidence-not-issued",
 	"production-dispatch-plan-not-built",
 	"invocation-context-slot-not-defined",
@@ -81,8 +82,8 @@ type capabilityCandidateSet struct {
 	// ProjectionSource pins what this projection was derived from: the
 	// workspace's plugin declaration fingerprints and the selected
 	// environment's declaration fingerprint. A consumer that saved an earlier
-	// candidate set can compare this pin and see whether the projection is
-	// stale; the tool itself does not persist anything.
+	// candidate set can compare declaration pins; no consumer-side stale
+	// rejection or execution qualification is established here.
 	ProjectionSource projectionSourcePin `json:"projectionSource"`
 	AuthorityLimits  []string            `json:"authorityLimits"`
 	NotEstablished   []string            `json:"notEstablished"`
@@ -182,8 +183,8 @@ func ProjectCapabilityCandidates(root, environmentID string) (capabilityCandidat
 	sort.SliceStable(set.SelectedPlugins, func(i, j int) bool { return set.SelectedPlugins[i].ID < set.SelectedPlugins[j].ID })
 	// Pin the projection source: each selected plugin's declaration and the
 	// selected environment's declaration. A consumer that saved an earlier
-	// candidate set compares these fingerprints and sees a stale projection
-	// when any of them changed. The tool does not persist anything.
+	// candidate set can compare these declaration fingerprints. The tool
+	// does not persist candidates or enforce stale rejection.
 	for _, definition := range loaded.World.Plugins {
 		selected := false
 		for _, identity := range resolved.Plugins {

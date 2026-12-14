@@ -11,6 +11,8 @@ on:
       - 'internal/security/legacyauthorization/**'
       - 'internal/execution/**'
       - 'reference/model-driven-pattern/verification/**'
+      - 'tools/reference-studio-digest-dom/**'
+      - 'cmd/tei-studio/assets/**'
       - '.github/workflows/tei-effect-fence-postgres-ci.yml'
       - 'go.mod'
       - 'go.sum'
@@ -21,6 +23,8 @@ on:
       - 'internal/security/legacyauthorization/**'
       - 'internal/execution/**'
       - 'reference/model-driven-pattern/verification/**'
+      - 'tools/reference-studio-digest-dom/**'
+      - 'cmd/tei-studio/assets/**'
       - '.github/workflows/tei-effect-fence-postgres-ci.yml'
       - 'go.mod'
       - 'go.sum'
@@ -214,14 +218,34 @@ jobs:
           export TEI_TEST_BROWSER=google-chrome
           log="$RUNNER_TEMP/u8-screen-browser-go-test.log"
           go test -count=1 -v -timeout 10m \
-            -run '^TestGeneratedScreenFormSubmitsInARealBrowser$' \
+            -run '^TestGeneratedScreenFormSubmitsInARealBrowser$|^TestTwoBrowsersRacingTheSameDigestProduceOneCommitAndOneConflict$' \
             ./reference/model-driven-pattern/verification | tee "$log"
           grep -Eq '^--- PASS: TestGeneratedScreenFormSubmitsInARealBrowser \(' "$log" || {
             echo 'the generated form was not driven in a real browser' >&2
             exit 1
           }
+          grep -Eq '^--- PASS: TestTwoBrowsersRacingTheSameDigestProduceOneCommitAndOneConflict \(' "$log" || {
+            echo 'the two-browser digest race was not observed' >&2
+            exit 1
+          }
           if grep -Eq '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
             echo 'unexpected SKIP or FAIL in the U8 screen browser test' >&2
+            exit 1
+          fi
+          # The Studio renderer itself (main.js), not the generated screen: the
+          # digest lane must render the declared conflict in a real browser
+          # (#8364 D5 remainder). Reuses the same playwright-core and chrome.
+          node --check tools/reference-studio-digest-dom/studio_digest_dom.mjs
+          studio_log="$RUNNER_TEMP/studio-renderer-dom-go-test.log"
+          go test -count=1 -v -timeout 10m \
+            -run '^TestStudioRendererShowsTheDeclaredConflictInARealBrowser$' \
+            ./tools/reference-studio-digest-dom | tee "$studio_log"
+          grep -Eq '^--- PASS: TestStudioRendererShowsTheDeclaredConflictInARealBrowser \(' "$studio_log" || {
+            echo 'the Studio renderer was not driven in a real browser' >&2
+            exit 1
+          }
+          if grep -Eq '^[[:space:]]*--- (SKIP|FAIL):' "$studio_log"; then
+            echo 'unexpected SKIP or FAIL in the Studio renderer browser test' >&2
             exit 1
           fi
 

@@ -489,7 +489,7 @@ var (
 		Effect:        "read-only",
 		Required:      []string{"-workspace", "-operator"},
 		Optional:      []string{"-values", "-records", "-format"},
-		Output:        "text; json when -format json",
+		Output:        "text; json when -format json; a Markdown page of one record's answer when -format markdown",
 		SchemaVersion: decideResponseSchemaVersion,
 		JSONContract:  "enveloped",
 	}
@@ -549,6 +549,17 @@ var (
 		Modes:         []string{"", "detail", "diagnose"},
 	}
 
+	pluginPlanRecheckCommandDecl = cliCommandDecl{
+		Name:            "plugin-plan-recheck",
+		Effect:          "read-only",
+		Required:        []string{"-plan", "-workspace or -world"},
+		Optional:        []string{"-package (a recorded install plan needs the same incoming package)", "-plugin-lock (a recorded plan made with a lock needs it)", "-target-lock", "-source-index", "-signature", "-trusted-key (repeatable; requires -signature)", "-trusted-keys <trust-directory JSON (requires -signature)>", "-revocations <revocation list JSON (requires -signature)>"},
+		Output:          "json; whether the facts a recorded plan was made from still hold, naming every field that moved; a movement is not a refusal, and applying stays a separate qualified operation",
+		SchemaVersion:   "tei.cli.plugin-plan-recheck/v0",
+		JSONContract:    "enveloped",
+		RepeatableFlags: []string{"-trusted-key"},
+	}
+
 	pluginPlanCommandDecl = cliCommandDecl{
 		Name:            "plugin-plan",
 		Effect:          "read-only",
@@ -560,6 +571,41 @@ var (
 		RepeatableFlags: []string{"-trusted-key"},
 		ArgumentValues:  valueSets("plugin-plan"),
 		ArgumentType:    valueTypes("plugin-plan"),
+	}
+
+	pluginPackageSignCommandDecl = cliCommandDecl{
+		Name:          "plugin-package-sign",
+		Effect:        "read-only",
+		Required:      []string{"-package", "-publisher", "-key", "-out"},
+		Optional:      []string{"-signed-at (RFC3339; omitted means now (UTC), a record and never a check)"},
+		Output:        "json; the sidecar this command wrote and what a consumer needs to check it (the public key fingerprint, never the private key); the sidecar itself is written to -out and an existing file is never overwritten",
+		SchemaVersion: "tei.cli.plugin-package-sign/v0",
+		JSONContract:  "enveloped",
+		WriteFlags:    []string{"-out"},
+	}
+
+	pluginTrustDirectoryCommandDecl = cliCommandDecl{
+		Name:            "plugin-trust-directory",
+		Effect:          "read-only",
+		Required:        []string{"-out"},
+		Optional:        []string{"-from (an existing canonical trust directory to carry forward)", "-entry publisher=hexkey (repeatable)", "-added-at (RFC3339; omitted means now (UTC), a record and never a check)"},
+		Output:          "json; the canonical trust-directory document this command wrote and the pairs it added. It records the caller's own trust claims; it does not decide who is trustworthy",
+		SchemaVersion:   "tei.cli.plugin-trust-directory/v0",
+		JSONContract:    "enveloped",
+		WriteFlags:      []string{"-out"},
+		RepeatableFlags: []string{"-entry"},
+	}
+
+	pluginRevocationListCommandDecl = cliCommandDecl{
+		Name:            "plugin-revocation-list",
+		Effect:          "read-only",
+		Required:        []string{"-out"},
+		Optional:        []string{"-from (an existing canonical revocation list to carry forward)", "-revoked-key hex or publisher=hex (repeatable)", "-revoked-at (RFC3339; omitted means now (UTC), a record and never a check)"},
+		Output:          "json; the canonical revocation-list document this command wrote and the keys it added. It records withdrawals the caller declared; it does not decide that a key is unusable now",
+		SchemaVersion:   "tei.cli.plugin-revocation-list/v0",
+		JSONContract:    "enveloped",
+		WriteFlags:      []string{"-out"},
+		RepeatableFlags: []string{"-revoked-key"},
 	}
 
 	pluginPackageVerifyCommandDecl = cliCommandDecl{

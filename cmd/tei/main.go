@@ -37,6 +37,7 @@ import (
 	"tei/internal/index"
 	"tei/internal/ir"
 	"tei/internal/modelref"
+	"tei/internal/operations"
 	"tei/internal/plugin"
 	pluginruntime "tei/internal/plugin/runtime"
 	"tei/internal/query/analyzer"
@@ -106,6 +107,16 @@ func main() {
 	}
 	if command == "model" {
 		code, err := runModelCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "collection-save" {
+		code, err := runCollectionSaveCommand(os.Args[2:], os.Stdout)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -599,10 +610,21 @@ func main() {
 	pluginInventoryDiagnose := fs.Bool("diagnose", false, "plugin-inventory: report only rows that carry a reason code")
 	pluginPlanTargetLock := fs.String("target-lock", "", "plugin-plan: target resolved plugin lock JSON (update)")
 	pluginPlanSourceIndex := fs.String("source-index", "", "plugin-plan: optional source-index file whose fingerprint binds the plan snapshot")
+	pluginPlanRecheckPath := fs.String("recheck-plan", "", "plugin-plan-recheck: the recorded plan JSON (the CLI output or its result) to recheck against the facts that hold now; -plan is the same path for this command")
 	pluginPackageVerifyPath := fs.String("package", "", "plugin-package-verify: exact SB-1 package bytes to verify; plugin-plan -action install: the verified package the plan would add")
 	materializeIntentPath := fs.String("build-intent", "", "plugin-package-materialize: BuildIntent JSON that names the plugin and its sources")
 	materializeCatalogPath := fs.String("build-catalog", "", "plugin-package-materialize: build catalog JSON; its directory is the source root")
 	materializeWrite := fs.Bool("write", true, "plugin-package-materialize: write -out; false is a dry run that still re-reads and verifies")
+	packageSignKeyPath := fs.String("key", "", "plugin-package-sign: file of hex ed25519 signing key (32-byte seed or 64-byte private key); the key is read, never echoed")
+	packageSignPublisher := fs.String("publisher", "", "plugin-package-sign: the publisher name the signature declares")
+	packageSignSignedAt := fs.String("signed-at", "", "plugin-package-sign: RFC3339 time to record; omitted means now (UTC). It is a record, never a check")
+	trustDirectoryFromPath := fs.String("from", "", "plugin-trust-directory / plugin-revocation-list: an existing canonical document to carry forward")
+	trustDirectoryAddedAt := fs.String("added-at", "", "plugin-trust-directory: RFC3339 time to record for the added entries; omitted means now (UTC). It is a record, never a check")
+	revocationListRevokedAt := fs.String("revoked-at", "", "plugin-revocation-list: RFC3339 time to record for the added keys; omitted means now (UTC). It is a record, never a check")
+	var trustDirectoryEntries pathList
+	fs.Var(&trustDirectoryEntries, "entry", "plugin-trust-directory: publisher=hexkey pairs the caller vouches for; repeatable")
+	var revocationListKeys pathList
+	fs.Var(&revocationListKeys, "revoked-key", "plugin-revocation-list: hex or publisher=hex keys the caller withdraws; repeatable")
 	pluginPackageExpectedPlan := fs.String("expected-build-plan-fingerprint", "", "plugin-package-verify: build plan fingerprint the package must declare")
 	pluginPackageExpectedDefinition := fs.String("expected-definition-fingerprint", "", "plugin-package-verify: definition fingerprint the package must declare")
 	pluginPackageExpectedDigest := fs.String("expected-artifact-digest", "", "plugin-package-verify: sha256 digest the package bytes must have")
@@ -693,6 +715,30 @@ func main() {
 			requestOut:          *reaRequestOut,
 			toolPath:            *reaToolPath,
 		}, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
+	if command == "plugin-trust-directory" {
+		code, err := pluginTrustDirectoryJSON(os.Stdout, *trustDirectoryFromPath, trustDirectoryEntries, *artifactOutDir, *trustDirectoryAddedAt, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
+	if command == "plugin-revocation-list" {
+		code, err := pluginRevocationListJSON(os.Stdout, *trustDirectoryFromPath, revocationListKeys, *artifactOutDir, *revocationListRevokedAt, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
+	if command == "plugin-package-sign" {
+		code, err := pluginPackageSignJSON(os.Stdout, *pluginPackageVerifyPath, *packageSignPublisher, *packageSignKeyPath, *artifactOutDir, *packageSignSignedAt, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -1103,6 +1149,23 @@ func main() {
 	}
 	if command == "plugin-inventory" {
 		code, err := pluginInventoryJSON(os.Stdout, *workspacePath, *worldPath, *environmentID, *pluginLockPath, *pluginInventoryID, *pluginInventoryDiagnose, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "plugin-plan-recheck" {
+		// The recorded plan is what `plugin-plan` and `observed-index` already
+		// read as -plan. The recheck reads the same flag through the same shared
+		// list rather than a second name, so one word means one path (#2332).
+		recordedPlanPath := *pluginPlanRecheckPath
+		if recordedPlanPath == "" && len(planPaths) > 0 {
+			recordedPlanPath = planPaths[0]
+		}
+		code, err := pluginPlanRecheckJSON(os.Stdout, recordedPlanPath, *workspacePath, *worldPath, *pluginPackageVerifyPath, *pluginPackageSignaturePath, pluginTrustedKeys, *pluginTrustedKeysPath, *pluginRevocationsPath, *pluginLockPath, *pluginPlanTargetLock, *pluginPlanSourceIndex, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -1675,6 +1738,10 @@ func main() {
 		return
 	case "validate":
 		ds := validation.Validate(w)
+		// A derived operation whose kind is outside the closed set is not read
+		// as a standard operation: the check refuses it with the same validation
+		// envelope as the other findings (ADR-0051 §2.5, #8534).
+		ds = append(ds, operations.OperationKindDiagnostics(w)...)
 		hasErr := false
 		for _, d := range ds {
 			fmt.Printf("%s\t%s\t%s\n", d.Severity, d.Code, d.Message)

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"cmp"
+	"encoding/hex"
 	"flag"
 	"fmt"
 	"io"
@@ -52,17 +54,38 @@ type adoptionDraft struct {
 	AuthorityLimits []string           `json:"authorityLimits"`
 }
 
-// observationContentDigest digests the canonical JSON of the asset list with
-// IDs sorted, so two observations that read the same assets in a different
-// document order count as the same content, and a different asset set does
-// not.
+// observationContentDigest compares the reported assets and unresolved diagnostics,
+// not the original bytes, filesystem path, or authority of the observation.
+// Preserve multiplicity and sort typed values before encoding; delimiter joining
+// would allow different field tuples to produce the same hash input.
 func observationContentDigest(observation Observation) (string, error) {
-	ids := make([]string, 0, len(observation.Assets))
-	for _, asset := range observation.Assets {
-		ids = append(ids, asset.ID+"\x1f"+asset.Type+"\x1f"+asset.Category)
+	assets := append([]Asset{}, observation.Assets...)
+	sort.Slice(assets, func(i, j int) bool {
+		a, b := assets[i], assets[j]
+		return cmp.Or(cmp.Compare(a.ID, b.ID), cmp.Compare(a.Type, b.Type),
+			cmp.Compare(a.Category, b.Category), cmp.Compare(a.Origin, b.Origin)) < 0
+	})
+	unresolved := append([]Unresolved{}, observation.Unresolved...)
+	sort.Slice(unresolved, func(i, j int) bool {
+		a, b := unresolved[i], unresolved[j]
+		return cmp.Or(cmp.Compare(a.Code, b.Code), cmp.Compare(a.Subject, b.Subject),
+			cmp.Compare(a.Reason, b.Reason)) < 0
+	})
+	return digestJSON(struct {
+		Assets     []Asset      `json:"assets"`
+		Unresolved []Unresolved `json:"unresolved"`
+	}{assets, unresolved})
+}
+
+// A well-formed source pin does not prove that the reported observation came
+// from those source bytes. Adopt does not re-read the original asset file.
+func validAdoptionSourceDigest(pin string) bool {
+	raw, ok := strings.CutPrefix(pin, "sha256:")
+	if !ok || len(raw) != 64 || raw != strings.ToLower(raw) {
+		return false
 	}
-	sort.Strings(ids)
-	return digestBytes([]byte(strings.Join(ids, "\x1e"))), nil
+	_, err := hex.DecodeString(raw)
+	return err == nil
 }
 
 // Adopt builds a draft from imported observations. It unions the categories the
@@ -91,7 +114,7 @@ func Adopt(observations []Observation, target string) (adoptionDraft, error) {
 	}
 	type sourceKey struct{ format, sha string }
 	seenSources := map[sourceKey]int{}
-	seenContent := map[string]string{}
+	seenContent := map[sourceKey]string{}
 	candidatesByCategory := map[string]map[string]bool{}
 	unresolvedCodes := map[string]bool{}
 	for _, observation := range observations {
@@ -101,33 +124,26 @@ func Adopt(observations []Observation, target string) (adoptionDraft, error) {
 		if observation.Format == "" {
 			return adoptionDraft{}, refuse("ADOPT_OBSERVATION_UNREADABLE", "observation has no format")
 		}
+		if !validAdoptionSourceDigest(observation.Source.SHA256) {
+			return adoptionDraft{}, refuse("ADOPT_OBSERVATION_UNREADABLE", "observation has no valid source digest")
+		}
 		key := sourceKey{format: observation.Format, sha: observation.Source.SHA256}
 		contentDigest, contentErr := observationContentDigest(observation)
 		if contentErr != nil {
 			return adoptionDraft{}, contentErr
 		}
-		contentKey := key.format + "|" + key.sha
-		if previousContent, contentSeen := seenContent[contentKey]; contentSeen {
-			// The same source pin must describe the same assets: a different
-			// asset set under one digest is inconsistent input, not a
-			// first-wins ordering choice.
-			if previousContent != contentDigest {
-				return adoptionDraft{}, refuse("ADOPT_OBSERVATION_CONTENT_CONFLICT",
-					"observations with the same format and digest report different asset content")
-			}
-		} else {
-			seenContent[contentKey] = contentDigest
-		}
 		if previous, seen := seenSources[key]; seen {
-			// The same source pin must describe the same observation; a
-			// different asset count means the input is inconsistent.
 			if previous != len(observation.Assets) {
 				return adoptionDraft{}, refuse("ADOPT_OBSERVATION_CONFLICTING_PIN",
-					"observations with the same format and digest report different asset counts: %d vs %d",
-					previous, len(observation.Assets))
+					"observations with the same format and digest report different asset counts")
+			}
+			if seenContent[key] != contentDigest {
+				return adoptionDraft{}, refuse("ADOPT_OBSERVATION_CONTENT_CONFLICT",
+					"observations with the same format and digest report different asset content or unresolved diagnostics")
 			}
 		} else {
 			seenSources[key] = len(observation.Assets)
+			seenContent[key] = contentDigest
 			draft.Sources = append(draft.Sources, adoptionSource{
 				Format: observation.Format,
 				SHA256: observation.Source.SHA256,
