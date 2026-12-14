@@ -3,6 +3,7 @@ import {createReadOnlyClient} from "./client.mjs";
 import {createPreviewScope} from "./preview-scope.mjs";
 import {summarizeView} from "./view-format.mjs";
 import {describeField, initialValueText, OPERATION_CALLS, planApplicationScreen, planDerivedRun, planOperationForm, planOperationSurface, WRITE_KINDS} from "./operation-form.mjs";
+import {filterSurfaces, groupSurfaces, surfaceAriaLabel} from "./command-palette.mjs";
 
 const api = createReadOnlyClient((name, ...args) => Call.ByName(name, ...args));
 const workspace = document.querySelector("#workspace");
@@ -45,6 +46,10 @@ const operationsState = document.querySelector("#operations-state");
 const operationsOutput = document.querySelector("#operations-output");
 const operationLaneScope = createPreviewScope();
 let operationLaneBusy = false;
+const paletteQuery = document.querySelector("#command-palette-query");
+const paletteState = document.querySelector("#command-palette-state");
+const paletteList = document.querySelector("#command-palette-list");
+let paletteSurfaces = [];
 
 function display(label, response) {
   state.textContent = response.ok ? label + "：Operation応答（診断の有無は結果を参照）"
@@ -159,6 +164,66 @@ function text(parent, tag, value) {
   node.textContent = String(value ?? "");
   parent.appendChild(node);
   return node;
+}
+
+// The command palette is the catalogue-derived read-only command surface, read
+// through the Host API directly rather than through client.mjs. CommandPalette
+// returns a `[]CommandSurface` array, not the `{ok, value}` envelope the shared
+// port unwraps, and client.mjs is byte-pinned by the Studio source closure, so
+// the call and its display live here. A reply that is not an array, a failed
+// call, and an exception are all reported as PALETTE_UNAVAILABLE: the runtime's
+// exception text is never written into the screen. The panel is display-only;
+// it does not execute a command.
+function renderCommandPalette(surfaces) {
+  if (!paletteList) return;
+  paletteList.replaceChildren();
+  for (const group of groupSurfaces(surfaces)) {
+    text(paletteList, "h3", group.namespace || "（名前空間なし）");
+    if (group.namespaceSummary) text(paletteList, "p", group.namespaceSummary);
+    const list = document.createElement("ul");
+    for (const surface of group.commands) {
+      const label = surfaceAriaLabel(surface);
+      if (label) text(list, "li", label);
+    }
+    paletteList.appendChild(list);
+  }
+}
+function applyCommandPaletteFilter() {
+  if (!paletteState || !paletteList) return;
+  const shown = filterSurfaces(paletteSurfaces, paletteQuery ? paletteQuery.value : "");
+  renderCommandPalette(shown);
+  paletteState.textContent = shown.length === paletteSurfaces.length
+    ? `コマンドパレット：${paletteSurfaces.length}件`
+    : `コマンドパレット：${shown.length}件 / 全${paletteSurfaces.length}件`;
+}
+async function loadCommandPalette() {
+  try {
+    const surfaces = await Call.ByName("main.StudioBridge.CommandPalette");
+    if (!Array.isArray(surfaces)) throw new TypeError("CommandPalette did not return an array");
+    paletteSurfaces = surfaces;
+    applyCommandPaletteFilter();
+  } catch {
+    paletteSurfaces = [];
+    if (paletteList) paletteList.replaceChildren();
+    if (paletteState) paletteState.textContent = "PALETTE_UNAVAILABLE";
+  }
+}
+function startCommandPalette() {
+  if (!paletteQuery || !paletteState || !paletteList) return;
+  paletteQuery.addEventListener("input", applyCommandPaletteFilter);
+  paletteState.textContent = "コマンドパレット：読み込み中…";
+  void loadCommandPalette();
+}
+// Start the palette once the document can host event listeners. A real browser
+// document always can; the characterization harness injects a minimal document
+// (used to drive the rest of the bootstrap) without event registration, and the
+// palette is display-only, so it is not started there.
+if (paletteQuery && paletteState && paletteList && typeof document.addEventListener === "function") {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", startCommandPalette, {once: true});
+  } else {
+    startCommandPalette();
+  }
 }
 function renderObservation(value) {
   const observation = value?.observation;
