@@ -19,7 +19,20 @@ const [assetsDir, chromePath, playwrightRoot, portArg] = process.argv.slice(2);
 const port = Number(portArg || 8791);
 if (!assetsDir || !chromePath || !playwrightRoot)
   throw new Error("usage: studio_digest_dom.mjs <assets-dir> <chrome-path> <playwright-root> [port]");
-if (!existsSync(chromePath)) throw new Error("browser not found: " + chromePath);
+// A bare command name (e.g. google-chrome on the CI runner) is resolved on PATH;
+// an absolute path is used as given. A missing browser is an error, not a pass.
+let executable = chromePath;
+if (!path.isAbsolute(executable)) {
+  const suffixes = process.platform === "win32" ? ["", ".exe", ".cmd", ".bat"] : [""];
+  const found = (process.env.PATH ?? "")
+    .split(path.delimiter)
+    .filter(Boolean)
+    .flatMap((dir) => suffixes.map((suffix) => path.join(dir, executable + suffix)))
+    .find((candidate) => existsSync(candidate));
+  if (!found) throw new Error("the browser " + executable + " is not on PATH");
+  executable = found;
+}
+if (!existsSync(executable)) throw new Error("browser not found: " + executable);
 const entrypoint = path.join(playwrightRoot, "node_modules", "playwright-core", "index.mjs");
 await access(entrypoint);
 const { chromium } = await import(pathToFileURL(entrypoint).href);
@@ -69,7 +82,7 @@ const server = http.createServer(async (req, res) => {
 });
 await new Promise((r) => server.listen(port, "127.0.0.1", r));
 
-const browser = await chromium.launch({ executablePath: chromePath, headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
+const browser = await chromium.launch({ executablePath: executable, headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
 const observation = { pageErrors: [], resultText: "", digestValue: "", conflictShown: false };
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
