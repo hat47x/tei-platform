@@ -11,7 +11,7 @@
 ## 0. 現在地の総括（2026-12-14、Round 255）
 
 **実証済み（このworktreeで測った事実）**
-- reference test: **407 PASS / 0 FAIL**（`go test ./reference/tei-dsl-surface/...`）。
+- reference test: **408 PASS / 0 FAIL**（`go test ./reference/tei-dsl-surface/...`）。
   `go test ./reference/... -timeout 20m`は**exit 0**。
 - 製品が出荷する**全47演算子**の意味を参照が実装（carried47 / not-carried0）。
   `TestProductBuiltinVocabularyIsClassified`が新規未分類builtinを検知する。
@@ -90,7 +90,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は407件、`--- FAIL` は0件（2026-12-13〜14のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は408件、`--- FAIL` は0件（2026-12-13〜14のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -820,7 +820,22 @@ operator＋implement/rule）と、例示表（mark＋表）を同居させたも
   （`TestSingleMarkdownHomePageIsARefusedProductLayout`）。
 - **境界**: 製品のauthoring Sourceは**`.tei`＝意味宣言**、**`semantic/*.tei.md`＝規則専用**に分かれており、
   定義と規則を1 Markdownへ同居させる形は製品では表現できない。参照の単一ページは**参照側の拡張**であり、
-  D2の判断材料（製品入口のSource種別）を補強する。## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
+  D2の判断材料（製品入口のSource種別）を補強する。
+### 2.35 配置非依存と射影の実バグ修正（2026-12-15 実測）
+
+同じSourceを**2つの配置**で表し、同じ判定になることを固定した。
+
+- 単一ページ: `fixtures/integration.tei.md`（定義＋規則＋**行ごとの例**）を`LowerMarkdown`で読む。
+- 製品配置: 同じSourceを`ProjectNativeTEI`／`ProjectMarkdown`／`ProjectExamples`で
+  `definitions.tei`＋`rules.tei.md`へ射影し、製品`LoadWorkspace`で再読する。
+- 両配置で`demo.item.qty_at_most`が**satisfied / all-rows-hold**で一致し、規則のid・operator idも一致
+  （`TestBothPlacementsDecideTheSameRule`）。
+
+**この突合が実バグを検出した**: 射影はper-record operatorの規則にも` per <relation>`を書いており、
+製品`LoadWorkspace`が`operator accepts no scope, but "demo.order.items" was authored`で拒否した。
+修正: `ProjectMarkdown`は**全行読み入力を持つoperatorにだけ`per`を書く**（per-record規則はレコード単位で
+決まり、scopeを落としても答えが変わらない。行スコープの運搬ギャップはD3のまま）。
+修正後、`TestProjectExamplesAllRowsForARowScopedRule`（row-scopedでは`per`を書く）と本テストが両立する。## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
 
 - **NOT RUN**: Workspace ManifestのSource選択・Language Plugin選択・Source Indexへの登録・
   byte span逆写像・`adoption`/`modelcases`/Shared Acceptance。`internal/workspace.Load`は

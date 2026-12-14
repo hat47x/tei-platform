@@ -24,8 +24,8 @@ rule demo.item.qty_at_most
   demo.item.qty is demo.at_most limit: demo.item.cap per demo.order.items
 ```
 
-<!-- tei: example of demo.item expecting demo.item.qty_at_most satisfied -->
-| qty | cap |
-| --- | --- |
-| 3 | 8 |
-| 5 | 8 |
+<!-- tei: example of demo.item -->
+| qty | cap | demo.item.qty_at_most |
+| --- | --- | --- |
+| 3 | 8 | satisfied |
+| 5 | 8 | satisfied |

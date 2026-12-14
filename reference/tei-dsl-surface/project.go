@@ -115,7 +115,20 @@ func projectRule(w *Workspace, rd RuleDecl) (string, *Diagnostic) {
 		return "", &d
 	}
 	if rd.ScopeRelation != "" && !(rd.Rule.Kind == semantic.ValidationRelationUnique && rd.ScopeRelation == string(rd.Rule.Relation)) {
-		b.WriteString(" per " + rd.ScopeRelation)
+		// The product accepts a scope only for an operator that reads a column over
+		// all rows; for a per-record operator it refuses the authored scope
+		// ("operator accepts no scope"). A per-record rule is decided per record, so
+		// dropping the scope from the projection loses nothing of its answer; the
+		// row-scoped transport gap stays D3.
+		emit := true
+		if rd.Rule.Kind == semantic.ValidationOperator {
+			if op, ok := w.Operators[rd.OperatorID]; ok && !operatorHasEachRowInput(op) {
+				emit = false
+			}
+		}
+		if emit {
+			b.WriteString(" per " + rd.ScopeRelation)
+		}
 	}
 	return b.String(), nil
 }

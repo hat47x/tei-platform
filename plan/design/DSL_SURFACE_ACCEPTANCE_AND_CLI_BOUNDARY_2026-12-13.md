@@ -223,7 +223,7 @@ scopeを推測せず、row-scope規則に`E_RULE_SCOPE`を返す。
 （`Validation.Relation`は一意性・重なりの対象relationであり、行集合を読むscopeではない。）
 本Referenceは`RuleDecl.ScopeRelation`として運び、製品射影では空であることを
 `TestProjectExamplesAllRowsForARowScopedRule`が固定する。**精密化（2026-12-15実測）**: 製品authoringは
-`per`の綴りを受理し（`-project`の印字がそのままvalidateを通る）、しかし`semantic.Validation`へscopeを
+`per`の綴りを受理し（row-scoped operatorの`-project`印字はそのままvalidateを通る。per-record operatorでは射影が`per`を書かない）、しかし`semantic.Validation`へscopeを
 運ばない（再読で`ScopeRelation`空・`E_RULE_SCOPE`）。D3の判断は構文受理ではなく**運搬の追加**である。
 - **判断前の確認（実測可能）**: `tei dsl -file fixtures/concepts.demo.dsl -project`の印字に`per`が残り、
   製品再読では`ScopeRelation`が空になる（`TestProjectExamplesAllRowsForARowScopedRule`）。D3の判断は、製品`semantic.Validation`へ
@@ -405,7 +405,7 @@ declaring namespace"）。標準語彙のoperatorは**宣言せず**、manifest�
 
 ## 最終確認日と改訂手順
 
-- 最終確認日: 2026-12-15（AEL check clean、reference 407 PASS、cmd横断PASS）。
+- 最終確認日: 2026-12-15（AEL check clean、reference 408 PASS、cmd横断PASS）。
 - 判断後の下書き: [DSL_SURFACE_DECISION_ACCEPTANCE_DRAFTS_2026-12-15.md](DSL_SURFACE_DECISION_ACCEPTANCE_DRAFTS_2026-12-15.md)。
 - 判断後の作業手順: [DSL_SURFACE_POST_DECISION_PROCEDURE_2026-12-15.md](DSL_SURFACE_POST_DECISION_PROCEDURE_2026-12-15.md)。
 - 提示前チェック: [DSL_SURFACE_OWNER_HANDOFF_CHECKLIST_2026-12-15.md](DSL_SURFACE_OWNER_HANDOFF_CHECKLIST_2026-12-15.md)（10項目）。
