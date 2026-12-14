@@ -296,3 +296,27 @@ func TestEvidenceStatesTheZeroDifferenceCommand(t *testing.T) {
 		}
 	}
 }
+
+// The post-decision procedure must cover every decision, name a branch per PR,
+// and keep the AEL and count rules that the worktree already enforces.
+func TestPostDecisionProcedureCoversTheDecisions(t *testing.T) {
+	path := filepath.Join("..", "..", "plan", "design", "DSL_SURFACE_POST_DECISION_PROCEDURE_2026-12-15.md")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read procedure: %v", err)
+	}
+	text := string(raw)
+	for _, id := range []string{"D1", "D2", "D3", "D4", "D5", "D6", "D7"} {
+		if !strings.Contains(text, id) {
+			t.Fatalf("post-decision procedure misses %s", id)
+		}
+	}
+	for _, word := range []string{"ブランチ", "PR単位", "ael check", "PASS数が一致", "未判断"} {
+		if !strings.Contains(text, word) {
+			t.Fatalf("post-decision procedure misses %q", word)
+		}
+	}
+	if !strings.Contains(text, "DSL_SURFACE_DECISION_ACCEPTANCE_DRAFTS_2026-12-15.md") {
+		t.Fatalf("post-decision procedure does not link the drafts")
+	}
+}
