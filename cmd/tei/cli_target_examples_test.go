@@ -119,8 +119,8 @@ func TestTargetVerifyExamplesRefusesAMismatch(t *testing.T) {
 	if report.Cases[0].Answers[0].Expected != "not-satisfied" || report.Cases[0].Answers[0].Actual != "satisfied" {
 		t.Fatalf("the mismatch does not name both answers: %+v", report.Cases[0].Answers[0])
 	}
-	if envelope.Result.Boundary != targetExamplesFailedBoundary {
-		t.Fatalf("boundary=%q", envelope.Result.Boundary)
+	if report.Boundary != targetExamplesFailedBoundary || envelope.Result.Boundary != report.Boundary {
+		t.Fatalf("boundaries: result=%q examples=%q", envelope.Result.Boundary, report.Boundary)
 	}
 	if _, err := os.Stat(outDir); !os.IsNotExist(err) {
 		t.Fatalf("a failed example verification published a generation: %v", err)
