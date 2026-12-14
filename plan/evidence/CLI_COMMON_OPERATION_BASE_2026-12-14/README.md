@@ -39,6 +39,7 @@
 | `go test ./internal/cliops ./cmd/tei -run '<P0-2の台帳・補完・shell・終了コード・名前空間>' -count=1` | **PASS**（cliops 1.2s、cmd/tei 13.5s） |
 | `go test ./cmd/tei -run 'TestGeneratedCompletionScripts\|TestCompletionQueryAnswers\|TestInProcessCompletionAgrees' -count=1 -v` | **PASS**。zsh・fishは未インストールで **SKIP**（構文検査のみskip）、bash・PowerShellはPASS |
 | `go test ./cmd/tei -run 'TestGeneratedCompletionScriptsSupportFileArguments\|TestCompletion\|TestInProcessCompletion' -count=1` | **PASS**（11.3s。4 shellのファイル補完fallbackを含む） |
+| `go test ./cmd/tei -run 'TestEveryEntranceReadsTheSameCatalog' -count=1` | **PASS**（0.02s。`command-catalog`文書→Studio surface→補完→名前空間索引→aliasの一致） |
 | `node --test "cmd/tei-studio/test/*.test.mjs"` | **PASS**（122 tests / 0 fail。新規palette 13件を含む） |
 | `cd cmd/tei-studio; go test ./... -count=1` | **PASS**（18.3s。CommandPalette分類・README件数・palette UIの埋込みを含む） |
 | `go test ./internal/studiohost -run 'TestReadOnlyCommandSurfaces\|TestStudioSurface' -count=1 -v` | **PASS**（13.8s、負例含む） |
