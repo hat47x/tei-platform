@@ -1032,16 +1032,22 @@ func main() {
 		}
 	}
 	if *jsonValidation {
-		if command != "validate" {
-			fmt.Fprintln(os.Stderr, "-json is supported only for validate -workspace")
-			os.Exit(2)
-		}
-		if *workspacePath == "" || *worldPath != "" || fs.NArg() != 0 {
-			code, err := invalidJSONValidationArguments(os.Stdout)
-			if err != nil {
-				fmt.Fprintln(os.Stderr, err)
+		switch command {
+		case "validate":
+			if *workspacePath == "" || *worldPath != "" || fs.NArg() != 0 {
+				code, err := invalidJSONValidationArguments(os.Stdout)
+				if err != nil {
+					fmt.Fprintln(os.Stderr, err)
+				}
+				os.Exit(code)
 			}
-			os.Exit(code)
+		case "project-index":
+			// project-index answers JSON by default and accepts -json as the
+			// older spelling of the same request. Its own dispatch checks the
+			// Workspace argument and writes the envelope.
+		default:
+			fmt.Fprintln(os.Stderr, "-json is supported only for validate -workspace and project-index")
+			os.Exit(2)
 		}
 	}
 	if command == "trace" {
@@ -1205,7 +1211,14 @@ func main() {
 		return
 	}
 	if command == "project-index" {
-		code, err := projectIndexCommand(os.Stdout, *workspacePath, *worldPath, *desiredSchemaFormat, fs.NArg())
+		// -json is the older envelope spelling; -format text is the reader
+		// form. An explicit -json selects JSON, exactly as every other
+		// enveloped command answers -json.
+		format := *desiredSchemaFormat
+		if *jsonValidation {
+			format = "json"
+		}
+		code, err := projectIndexCommand(os.Stdout, *workspacePath, *worldPath, format, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
