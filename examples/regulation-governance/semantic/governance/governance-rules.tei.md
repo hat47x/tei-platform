@@ -28,6 +28,9 @@ rule governance.exception.approved_on_is_stated:
 rule governance.exception.approved_by_is_stated:
   governance.exception.approved_by is governance.exception.stated
 
+rule governance.exception.requested_by_is_stated:
+  governance.exception.requested_by is governance.exception.stated
+
 rule governance.exception.valid_from_not_after_valid_to:
   governance.exception.valid_from is not after governance.exception.valid_to
 
@@ -161,6 +164,18 @@ rule governance.regulation.effective_from_not_after_effective_to:
 | 2026-11-01 |  | satisfied |
 | 2026-11-01 | not-fetched | undecided |
 | not-fetched | 2026-11-01 | undecided |
+
+## 例外は申請者を持つ
+
+申請者が記録されていない場合、職務分掌を満たす承認として扱わない。
+取得済みで値がない場合は不成立、未取得の場合は判定不能である。
+
+<!-- tei: example of governance.exception -->
+| requestedBy | governance.exception.requested_by_is_stated |
+| --- | --- |
+| "sato" | satisfied |
+| | not-satisfied |
+| not-fetched | undecided |
 
 ## 申請者と承認者は別人である
 
