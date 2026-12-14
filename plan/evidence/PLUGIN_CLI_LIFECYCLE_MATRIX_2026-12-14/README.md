@@ -56,7 +56,16 @@
 
 **P0-3 を完了と呼ぶには、この三つの `role-contract-not-adopted` と target-generator の軸を、#951 の契約判断として採用するか、採用しない理由を確定する必要がある。** CLI のコマンドを足すだけではこの表は変わらない。
 
-## 3. この記録が言っていないこと
+## 3. この実測を固定する試験
+
+[`cmd/tei/cli_plugin_lifecycle_matrix_test.go`](../../../cmd/tei/cli_plugin_lifecycle_matrix_test.go) の `TestPluginLifecycleMatrixAtTheCLI` が、この六操作の応答を**実バイナリ**で固定する。成功だけでなく**二つの拒否（`-package` 必須）と role表の未採用状態も期待値に含む**。
+
+- 実行: `go test ./cmd/tei -run TestPluginLifecycleMatrixAtTheCLI -count=1` → `ok`（実測）
+- **空振りしないことの確認**: role表の期待を `represented` へ変えると、`language-plugin`・`operator`・`test-diagnostic` の3件で FAIL することを実測した（その後、期待を戻して再び `ok`）。
+
+**Language/Operator の契約を採用する変更は、この試験を落とす。** それは欠陥ではなく、#951 の判断がこの記録の更新を要求する合図である。
+
+## 4. この記録が言っていないこと
 
 - 実Providerの呼出し・実行権限の付与・Grant の成立（#1174/#1251）
 - SB-1 パッケージの構築・署名・公開・失効の承認（#943/#2589）
@@ -66,7 +75,7 @@
 
 `reference/workspace` は変更していない。`plugin-lock -out` は `-environment` と併用できないため実行せず（`INVALID_ARGUMENT` を実測）、既存の `.tei/plugin-lock.json` を読取り専用で `plugin-runtime-plan` に渡した。
 
-## 4. 他セッション（P0-2 CLI台帳）との隙間 — 統合前に壊れる検査
+## 5. 他セッション（P0-2 CLI台帳）との隙間 — 統合前に壊れる検査
 
 **これは実測であり、推測ではない。** P0-2 の作業branch `feat/cli-command-system-p0-2`（HEAD `4e516405c`）と、この記録の main を比べると、**main が受理する plugin 系コマンドは20件、P0-2 branch は16件**である。
 
@@ -95,10 +104,10 @@ for _, name := range acceptedCommands {
 
 **統合前の最小作業**: P0-2 側でこの4件の placement（名前空間 `plugin`・動詞）と `cliCommandDecl` 宣言を足し、`cliCommonVerbs` に無い動詞（`recheck`・`sign` など）を共通動詞へ入れるか、コマンド側の綴りを確認する。4件を足さずに統合しない。
 
-## 5. 次の担当へ渡す判断
+## 6. 次の担当へ渡す判断
 
 1. **#951**: `language-plugin`・`operator`・`test-diagnostic` を `CapabilityKind` として採用するか、`ExternalRequirement` や別軸のままにするか。採用しないなら、P0-3 の「共通基盤を完成」の定義をこの三つを除いた範囲へ書き換える。
 2. **#1251**: 選択済みProviderの実呼出しをCLIから一縦断（S2）。`plugin-runtime-plan` の計画を実行へ昇格させない境界を保つ。
 3. **依存関係解決の入口**: `plugin-dependency-closure` に Workspace 由来の経路を足すか、`plugin-resolve`/`plugin-inventory` を正として文書化するか。第二の解決器は作らない。
-4. **P0-2 担当（#6920/#6961）**: §4 の4コマンドの placement と宣言を統合前に足す。`TestCommandSystemCoversTheDispatchSurface` が統合後 HEAD で通ることを、統合前に確かめる。
+4. **P0-2 担当（#6920/#6961）**: §5 の4コマンドの placement と宣言を統合前に足す。`TestCommandSystemCoversTheDispatchSurface` が統合後 HEAD で通ることを、統合前に確かめる。
 5. **交換の導線**: `plugin-plan -action update` は `-plugin-lock` を要求する（`lock-not-provided` を実測）。`plugin-lock` の出力を渡す二段階が正しい順序であることを、手順として名指すか、一段で通せる入口を検討する。
