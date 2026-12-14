@@ -112,7 +112,7 @@ type EnvironmentPlan struct {
 }
 
 func BuildPlan(c plugin.Catalog, env environment.Environment, lock plugin.Lock) (EnvironmentPlan, error) {
-	resolved, definitions, err := c.ResolveEnvironmentWithLockedDefinitions(env, lock)
+	resolved, definitions, err := plugin.ResolveEnvironmentWithLockedDefinitions(c, env, lock)
 	if err != nil {
 		return EnvironmentPlan{}, err
 	}

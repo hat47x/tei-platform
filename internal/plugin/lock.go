@@ -256,14 +256,14 @@ func EnvironmentLockFingerprint(l Lock, environmentID core.CanonicalID) (string,
 }
 
 func (c Catalog) ResolveEnvironmentWithLock(env environment.Environment, lock Lock) (ResolvedSet, error) {
-	resolved, _, err := c.ResolveEnvironmentWithLockedDefinitions(env, lock)
+	resolved, _, err := ResolveEnvironmentWithLockedDefinitions(c, env, lock)
 	return resolved, err
 }
 
 // ResolveEnvironmentWithLockedDefinitions returns the checked definitions in
 // resolved plugin order. Consumers must not select them again by ID and version
 // from the original catalog. Nested data still belongs to the catalog.
-func (c Catalog) ResolveEnvironmentWithLockedDefinitions(env environment.Environment, lock Lock) (ResolvedSet, []Definition, error) {
+func ResolveEnvironmentWithLockedDefinitions(c Catalog, env environment.Environment, lock Lock) (ResolvedSet, []Definition, error) {
 	if err := validatePluginLock(lock); err != nil {
 		return ResolvedSet{}, nil, err
 	}
