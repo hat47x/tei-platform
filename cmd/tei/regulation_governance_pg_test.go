@@ -219,6 +219,7 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 		"governance.exception.valid_to_is_stated",
 		"governance.exception.approved_on_is_stated",
 		"governance.exception.approved_by_is_stated",
+		"governance.exception.requested_by_is_stated",
 		"governance.exception.valid_from_not_after_valid_to",
 		"governance.exception.approved_not_after_valid_from",
 		"governance.exception.revocation_not_before_approval",
@@ -340,6 +341,27 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 		}
 	}
 
+	// Extend only this disposable database after the original seed assertions.
+	// Each new row differs from EXC-ACTIVE only in its identity and one
+	// participant value. PostgreSQL distinguishes SQL NULL from empty text;
+	// neither is a stated participant of this business record.
+	if _, err := db.Exec(`
+		INSERT INTO public.governance_exceptions
+		    (exception_id, clause_id, regulation_id, scope_ref, valid_from, valid_to,
+		     approved_on, revoked_on, requested_by, approved_by, approver_role)
+		SELECT v.id, e.clause_id, e.regulation_id, e.scope_ref, e.valid_from, e.valid_to,
+		       e.approved_on, e.revoked_on, v.requester, v.approver, e.approver_role
+		FROM public.governance_exceptions e
+		CROSS JOIN (VALUES
+		    ('EXC-NO-REQUESTER', NULL::text, 'tanaka'),
+		    ('EXC-EMPTY-REQUESTER', '', 'tanaka'),
+		    ('EXC-EMPTY-APPROVER', 'sato', '')
+		) AS v(id, requester, approver)
+		WHERE e.exception_id = 'EXC-ACTIVE'
+	`); err != nil {
+		t.Fatalf("cannot seed participant boundary rows: %v", err)
+	}
+
 	// The fixed December read does not prove the approval or revocation
 	// boundary. Read the same seeded records at adjacent evaluation dates.
 	// Compare both routes on the same seeded records. These records have a
@@ -353,10 +375,14 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 		{"EXC-ACTIVE", "2026-09-19", 7, "control-required"},
 		{"EXC-ACTIVE", "2026-09-20", 3, "control-required"},
 		{"EXC-ACTIVE", "2026-10-01", 1, "exception-covers"},
+		{"EXC-UNBOUNDED", "2026-09-20", 3, "control-required"},
 		{"EXC-REVOKED", "2026-10-31", 1, "exception-covers"},
 		{"EXC-REVOKED", "2026-11-01", 5, "control-required"},
 		{"EXC-REVOKED", "2026-11-02", 5, "control-required"},
 		{"EXC-REVOKE-EARLY", "2026-12-09", 5, "control-required"},
+		{"EXC-NO-REQUESTER", "2026-12-09", 5, "control-required"},
+		{"EXC-EMPTY-REQUESTER", "2026-12-09", 5, "control-required"},
+		{"EXC-EMPTY-APPROVER", "2026-12-09", 5, "control-required"},
 	} {
 		t.Run(tc.key+"/"+tc.asOf, func(t *testing.T) {
 			want := governanceDecision{Outcome: "matched", Row: tc.row, Answer: `"` + tc.answer + `"`}
@@ -399,6 +425,22 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 			`, tc.key).Scan(&raw[0], &raw[1], &raw[2], &raw[3], &raw[4], &raw[5]); err != nil {
 				t.Fatalf("read raw exception attributes: %v", err)
 			}
+			// Pin the physical value before the record contract maps both
+			// SQL NULL and empty text to an explicit empty record value.
+			switch tc.key {
+			case "EXC-NO-REQUESTER":
+				if raw[4].Valid {
+					t.Fatal("expected SQL NULL requester")
+				}
+			case "EXC-EMPTY-REQUESTER":
+				if !raw[4].Valid || raw[4].String != "" {
+					t.Fatalf("expected empty SQL requester, got %+v", raw[4])
+				}
+			case "EXC-EMPTY-APPROVER":
+				if !raw[5].Valid || raw[5].String != "" {
+					t.Fatalf("expected empty SQL approver, got %+v", raw[5])
+				}
+			}
 			record := map[string]string{"governance.exception.evaluated_on": tc.asOf}
 			for i, attr := range attributes {
 				record["governance.exception."+attr] = raw[i].String
@@ -433,6 +475,242 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 			}
 		})
 	}
+
+	// A clause can name several controls. Until the model defines which
+	// control(s) an exception covers, neither picking the first row nor
+	// deduplicating identical answers is valid. Pin the existing read
+	// boundary's refusal, even when both controls require the same role.
+	for _, tc := range []struct {
+		name, role string
+	}{
+		{"same-role-controls", "sales-manager"},
+		{"different-role-controls", "sales-auditor"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const controlID = "CTRL-APPROVAL-EXTRA"
+			if _, err := db.Exec(`
+				INSERT INTO public.governance_controls
+				    (control_id, policy_id, control_kind, evidence_class, approval_role)
+				VALUES ($1, 'POL-SALES-APPROVAL', 'preventive', 'blocking-approval', $2)
+			`, controlID, tc.role); err != nil {
+				t.Fatalf("insert second control: %v", err)
+			}
+			t.Cleanup(func() {
+				if _, err := db.Exec("DELETE FROM public.governance_controls WHERE control_id = $1", controlID); err != nil {
+					t.Errorf("remove second control: %v", err)
+				}
+			})
+
+			view := runCLIProcessWithStreams(t, binary,
+				"view", "-workspace", workspace,
+				"-application", "exception_register",
+				"-pattern", "exception_register.exceptions",
+				"-environment", "development",
+				"-input", "regulation_id=REG-SALES-01",
+				"-input", "as_of=2026-12-09",
+				"-input", "scope_ref=sales.order.submit",
+				"-input", "subject_kind=operation",
+				"-input", "org_unit=sales",
+				"-format", "json",
+			)
+			var refused struct {
+				OK bool `json:"ok"`
+			}
+			if err := json.Unmarshal([]byte(view.stdout), &refused); err != nil {
+				t.Fatalf("duplicate-control refusal is not JSON: %v (%s)", err, view.stdout)
+			}
+			if view.code != 1 || refused.OK ||
+				!strings.Contains(view.stdout, "VIEW_EXECUTION_FAILED") ||
+				!strings.Contains(view.stdout, "two rows with the key EXC-ACTIVE") ||
+				strings.Contains(view.stdout, "decisionPerRow") {
+				t.Fatalf("duplicate controls must refuse the read without decisions: code=%d stdout=%s stderr=%s",
+					view.code, view.stdout, view.stderr)
+			}
+		})
+	}
+
+	// A policy without a control is not a second candidate control, and
+	// the absence of every candidate must not erase the exception record.
+	// Keep the existing answer for a single candidate; with no candidate,
+	// the required role is unknown. A known SoD violation still refutes
+	// granted independently of role resolution.
+	for _, tc := range []struct {
+		name           string
+		withoutControl bool
+		want           governanceDecision
+	}{
+		{"empty-sibling-policy", false, governanceDecision{Outcome: "matched", Row: 1, Answer: `"exception-covers"`}},
+		{"no-candidate-control", true, governanceDecision{Outcome: "undecided"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const policyID = "POL-SALES-EMPTY"
+			if _, err := db.Exec(`
+				INSERT INTO public.governance_policies (policy_id, clause_id, statement, enforcement)
+				VALUES ($1, 'CLAUSE-SALES-3.2', 'No control in this fixture', 'blocking')
+			`, policyID); err != nil {
+				t.Fatalf("insert empty policy: %v", err)
+			}
+			t.Cleanup(func() {
+				if _, err := db.Exec("DELETE FROM public.governance_policies WHERE policy_id = $1", policyID); err != nil {
+					t.Errorf("remove empty policy: %v", err)
+				}
+			})
+			if tc.withoutControl {
+				result, err := db.Exec("DELETE FROM public.governance_controls WHERE control_id = 'CTRL-APPROVAL-10K'")
+				if err != nil {
+					t.Fatalf("remove the seeded control: %v", err)
+				}
+				t.Cleanup(func() {
+					if _, err := db.Exec(`
+						INSERT INTO public.governance_controls
+						    (control_id, policy_id, control_kind, evidence_class, approval_role)
+						VALUES ('CTRL-APPROVAL-10K', 'POL-SALES-APPROVAL',
+						        'preventive', 'blocking-approval', 'sales-manager')
+					`); err != nil {
+						t.Errorf("restore the seeded control: %v", err)
+					}
+				})
+				if n, err := result.RowsAffected(); err != nil || n != 1 {
+					t.Fatalf("removed %d controls, want one: %v", n, err)
+				}
+			}
+
+			view := runCLIProcessWithStreams(t, binary,
+				"view", "-workspace", workspace,
+				"-application", "exception_register",
+				"-pattern", "exception_register.exceptions",
+				"-environment", "development",
+				"-input", "regulation_id=REG-SALES-01",
+				"-input", "as_of=2026-12-09",
+				"-input", "scope_ref=sales.order.submit",
+				"-input", "subject_kind=operation",
+				"-input", "org_unit=sales",
+				"-format", "json",
+			)
+			var observed struct {
+				OK     bool `json:"ok"`
+				Result struct {
+					Coverage string `json:"coverage"`
+					Rows     []struct {
+						Key    string `json:"key"`
+						Fields map[string]struct {
+							State string          `json:"state"`
+							Value json.RawMessage `json:"value"`
+						} `json:"fields"`
+					} `json:"rows"`
+					DecisionPerRow map[string]map[string]governanceDecision `json:"decisionPerRow"`
+				} `json:"result"`
+			}
+			if err := json.Unmarshal([]byte(view.stdout), &observed); err != nil {
+				t.Fatalf("control boundary JSON: %v (%s)", err, view.stdout)
+			}
+			if view.code != 0 || !observed.OK {
+				t.Fatalf("control boundary read failed: code=%d stdout=%s stderr=%s", view.code, view.stdout, view.stderr)
+			}
+			if observed.Result.Coverage != "partial" || len(observed.Result.Rows) != len(wantKeys)+3 ||
+				len(observed.Result.DecisionPerRow) != len(wantKeys)+3 {
+				t.Fatalf("control boundary coverage=%q rows=%d decision rows=%d; want partial and %d rows",
+					observed.Result.Coverage, len(observed.Result.Rows), len(observed.Result.DecisionPerRow), len(wantKeys)+3)
+			}
+			count := 0
+			for _, row := range observed.Result.Rows {
+				if row.Key != "EXC-ACTIVE" {
+					continue
+				}
+				count++
+				fact := row.Fields["governance.exception.exception_granted"]
+				if tc.withoutControl {
+					if fact.State != "null" {
+						t.Fatalf("unresolved required role yielded a settled granted fact: %+v", fact)
+					}
+				} else if fact.State != "present" || string(fact.Value) != "true" {
+					t.Fatalf("single control fact = %+v, want true", fact)
+				}
+			}
+			if count != 1 {
+				t.Fatalf("active exception appeared %d times, want exactly once", count)
+			}
+			if got := observed.Result.DecisionPerRow["EXC-ACTIVE"]["governance.exception_coverage"]; got != tc.want {
+				t.Fatalf("active exception decision = %+v, want %+v", got, tc.want)
+			}
+			wantRefuted := governanceDecision{Outcome: "matched", Row: 5, Answer: `"control-required"`}
+			if got := observed.Result.DecisionPerRow["EXC-SOD"]["governance.exception_coverage"]; got != wantRefuted {
+				t.Fatalf("known SoD violation = %+v, want %+v", got, wantRefuted)
+			}
+		})
+	}
+
+	// Test the period fact separately from granted: the missing-start
+	// approval predicate has its own unresolved parity question (#8412).
+	t.Run("period-with-missing-boundary", func(t *testing.T) {
+		if _, err := db.Exec(`
+			INSERT INTO public.governance_exceptions
+			    (exception_id, clause_id, regulation_id, scope_ref, valid_from, valid_to,
+			     approved_on, revoked_on, requested_by, approved_by, approver_role)
+			SELECT 'EXC-NO-START', clause_id, regulation_id, scope_ref, NULL, valid_to,
+			       approved_on, revoked_on, requested_by, approved_by, approver_role
+			FROM public.governance_exceptions WHERE exception_id = 'EXC-ACTIVE'
+		`); err != nil {
+			t.Fatalf("seed missing start: %v", err)
+		}
+		t.Cleanup(func() {
+			if _, err := db.Exec("DELETE FROM public.governance_exceptions WHERE exception_id = 'EXC-NO-START'"); err != nil {
+				t.Errorf("remove missing start: %v", err)
+			}
+		})
+		for _, tc := range []struct {
+			key, asOf, state, value string
+		}{
+			{"EXC-UNBOUNDED", "2026-09-20", "present", "false"},
+			{"EXC-UNBOUNDED", "2026-10-01", "null", ""},
+			{"EXC-NO-START", "2026-12-31", "null", ""},
+			{"EXC-NO-START", "2027-01-01", "present", "false"},
+		} {
+			t.Run(tc.key+"/"+tc.asOf, func(t *testing.T) {
+				view := runCLIProcessWithStreams(t, binary,
+					"view", "-workspace", workspace,
+					"-application", "exception_register",
+					"-pattern", "exception_register.exceptions",
+					"-environment", "development",
+					"-input", "regulation_id=REG-SALES-01",
+					"-input", "as_of="+tc.asOf,
+					"-input", "scope_ref=sales.order.submit",
+					"-input", "subject_kind=operation",
+					"-input", "org_unit=sales",
+					"-format", "json",
+				)
+				var observed struct {
+					OK     bool `json:"ok"`
+					Result struct {
+						Rows []struct {
+							Key    string `json:"key"`
+							Fields map[string]struct {
+								State string          `json:"state"`
+								Value json.RawMessage `json:"value"`
+							} `json:"fields"`
+						} `json:"rows"`
+					} `json:"result"`
+				}
+				if err := json.Unmarshal([]byte(view.stdout), &observed); err != nil {
+					t.Fatalf("period view JSON: %v (%s)", err, view.stdout)
+				}
+				if view.code != 0 || !observed.OK {
+					t.Fatalf("period read failed: code=%d stdout=%s stderr=%s", view.code, view.stdout, view.stderr)
+				}
+				for _, row := range observed.Result.Rows {
+					if row.Key != tc.key {
+						continue
+					}
+					fact := row.Fields["governance.exception.exception_in_period"]
+					if fact.State != tc.state || (tc.state == "present" && string(fact.Value) != tc.value) {
+						t.Fatalf("period fact = %+v, want %s %s", fact, tc.state, tc.value)
+					}
+					return
+				}
+				t.Fatalf("missing row %s", tc.key)
+			})
+		}
+	})
 }
 
 // databaseOrderOfKeys asks the database the test is pointed at to order the keys

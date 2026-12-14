@@ -316,6 +316,8 @@ func exceptionGranted(exception Exception, control Control, asOf string) Fact {
 		return Fact{Value: "false", Reason: fmt.Sprintf("exception %s states no approval date", exception.ID)}
 	case exception.ApprovedBy == "":
 		return Fact{Value: "false", Reason: fmt.Sprintf("exception %s states no approver", exception.ID)}
+	case exception.RequestedBy == "":
+		return Fact{Value: "false", Reason: fmt.Sprintf("exception %s states no requester", exception.ID)}
 	case exception.ValidFrom == "":
 		return Fact{Value: "unknown", Reason: fmt.Sprintf("exception %s states no start date; the approval order cannot be read", exception.ID)}
 	case exception.ApprovedOn > exception.ValidFrom:
@@ -337,19 +339,21 @@ func exceptionGranted(exception Exception, control Control, asOf string) Fact {
 }
 
 // exceptionInPeriod reads whether the as-of date is inside the exception
-// period. The end day is included. An unstated end is unknown: the model
-// requires a stated end, and this reference does not read a missing end as
-// open-ended (that would extend an exception past what its record states).
+// period. Both end days are included. A known boundary outside the
+// period refutes the conjunction even if the other boundary is unknown.
+// A missing boundary is not an open end and cannot establish membership.
 func exceptionInPeriod(exception Exception, asOf string) Fact {
 	switch {
+	case asOf == "":
+		return Fact{Value: "unknown", Reason: "the evaluation date is not stated"}
+	case exception.ValidFrom != "" && asOf < exception.ValidFrom:
+		return Fact{Value: "false", Reason: fmt.Sprintf("exception %s starts on %s, after the as-of date %s", exception.ID, exception.ValidFrom, asOf)}
+	case exception.ValidTo != "" && asOf > exception.ValidTo:
+		return Fact{Value: "false", Reason: fmt.Sprintf("exception %s ended on %s, before the as-of date %s", exception.ID, exception.ValidTo, asOf)}
 	case exception.ValidFrom == "":
 		return Fact{Value: "unknown", Reason: fmt.Sprintf("exception %s states no valid-from date", exception.ID)}
 	case exception.ValidTo == "":
 		return Fact{Value: "unknown", Reason: fmt.Sprintf("exception %s states no valid-to date; an unstated end is not read as open-ended", exception.ID)}
-	case asOf < exception.ValidFrom:
-		return Fact{Value: "false", Reason: fmt.Sprintf("exception %s starts on %s, after the as-of date %s", exception.ID, exception.ValidFrom, asOf)}
-	case asOf > exception.ValidTo:
-		return Fact{Value: "false", Reason: fmt.Sprintf("exception %s ended on %s, before the as-of date %s", exception.ID, exception.ValidTo, asOf)}
 	default:
 		return Fact{Value: "true", Reason: fmt.Sprintf("exception %s covers %s (%s..%s)", exception.ID, asOf, exception.ValidFrom, exception.ValidTo)}
 	}

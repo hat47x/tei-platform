@@ -403,6 +403,17 @@ var (
 		Modes:         []string{"index", "subject"},
 	}
 
+	projectIndexCommandDecl = cliCommandDecl{
+		Name:          "project-index",
+		Effect:        "read-only",
+		Required:      []string{"-workspace"},
+		Optional:      []string{"-format text: the reading order, purposes, first documents, references and findings for a first-time reader", "-json: the envelope spelling of -format json", "-trace <feature-id>: project one feature's hierarchy path, entries, files, requirements, incoming and outgoing references, reading position and findings instead of the whole map"},
+		Output:        "json; the feature tree, first-reading order, file ownership, declared and observed references, coverage, and findings from the Workspace's index.tei.md documents; an unindexed Workspace is a valid empty map, not an error. -format text writes the same projection for a reader. -trace projects one feature's path; an unknown feature is an error, not an empty map",
+		SchemaVersion: "tei.cli.project-index/v0",
+		JSONContract:  "enveloped",
+		Modes:         []string{resultModeTrace},
+	}
+
 	knowledgeContextCommandDecl = cliCommandDecl{
 		Name:           "knowledge-context",
 		Effect:         "read-only",
@@ -723,6 +734,7 @@ func declaredCommandDecls() []cliCommandDecl {
 		workspaceFilesCommandDecl,
 		settingsSheetsCommandDecl,
 		messagesCommandDecl,
+		projectIndexCommandDecl,
 		deploymentStatusCommandDecl,
 		threeElementCommandDecl,
 		businessProcedureCommandDecl,
