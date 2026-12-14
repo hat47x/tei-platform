@@ -22,7 +22,7 @@ func TestTargetConformancePassesForTheGoGenerator(t *testing.T) {
 		"-build", "-no-checkout",
 		"-conformance",
 	)
-	if code != 0 || !envelope.OK {
+	if code != 0 || !envelope.OK || envelope.Error != nil {
 		raw, _ := json.MarshalIndent(envelope.Result.Conformance, "", "  ")
 		t.Fatalf("the conformance run failed: code=%d error=%+v report=%s", code, envelope.Error, raw)
 	}
@@ -36,8 +36,8 @@ func TestTargetConformancePassesForTheGoGenerator(t *testing.T) {
 	if report.Schema != targetConformanceSchema {
 		t.Fatalf("schema=%q", report.Schema)
 	}
-	if report.Boundary != targetConformanceBoundary {
-		t.Fatalf("boundary=%q", report.Boundary)
+	if report.Boundary != targetConformanceBoundary || envelope.Result.Boundary != report.Boundary {
+		t.Fatalf("boundaries: result=%q conformance=%q", envelope.Result.Boundary, report.Boundary)
 	}
 	want := []string{"determinism", "formatting", "examples", "incremental", "isolation"}
 	if len(report.Checks) != len(want) {
@@ -70,8 +70,8 @@ func TestTargetConformanceRefusesAMismatchedExample(t *testing.T) {
 		"-build", "-no-checkout",
 		"-conformance",
 	)
-	if code != 1 {
-		t.Fatalf("exit code=%d, want 1", code)
+	if code != 1 || envelope.OK {
+		t.Fatalf("exit code=%d ok=%t, want 1 and false", code, envelope.OK)
 	}
 	if envelope.Error == nil || envelope.Error.Code != resultCodeTargetConformanceFailed {
 		t.Fatalf("error=%+v", envelope.Error)
@@ -82,6 +82,9 @@ func TestTargetConformanceRefusesAMismatchedExample(t *testing.T) {
 	report := envelope.Result.Conformance
 	if report.Pass {
 		t.Fatal("a mismatched example was reported as a pass")
+	}
+	if report.Boundary != targetConformanceFailedBoundary || envelope.Result.Boundary != report.Boundary {
+		t.Fatalf("boundaries: result=%q conformance=%q", envelope.Result.Boundary, report.Boundary)
 	}
 	found := false
 	for _, check := range report.Checks {
@@ -94,6 +97,28 @@ func TestTargetConformanceRefusesAMismatchedExample(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("the report names no examples check: %+v", report.Checks)
+	}
+}
+
+// A run that could not build must not claim that the examples failed or passed.
+func TestTargetConformanceDoesNotClaimUnrunChecksPassed(t *testing.T) {
+	workspaceRoot := exampleWorkspace(t, exampleRowsPass)
+	t.Setenv("PATH", t.TempDir()) // No Go toolchain to build the application.
+	code, envelope := runTarget(t,
+		"-workspace", workspaceRoot,
+		"-out", filepath.Join(t.TempDir(), "app"),
+		"-module", "example.com/conformance",
+		"-build", "-no-checkout", "-conformance",
+	)
+	if code != 1 || envelope.OK || envelope.Error == nil || envelope.Error.Code != resultCodeTargetConformanceFailed {
+		t.Fatalf("incomplete conformance run: exit code=%d ok=%t error=%+v", code, envelope.OK, envelope.Error)
+	}
+	report := envelope.Result.Conformance
+	if report == nil || report.Pass || report.Boundary != targetConformanceFailedBoundary || envelope.Result.Boundary != report.Boundary {
+		t.Fatalf("incomplete conformance report: %+v, boundary=%q", report, envelope.Result.Boundary)
+	}
+	if len(report.Checks) != 5 || report.Checks[2].Name != "examples" || report.Checks[2].Status != "not-run" {
+		t.Fatalf("expected the example check to be unrun: %+v", report.Checks)
 	}
 }
 
