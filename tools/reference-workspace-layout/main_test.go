@@ -33,7 +33,7 @@ func newGitRepo(t *testing.T, remote string) string {
 // distinguished them from a checkout except opening them.
 func TestClassifyScratchDirectory(t *testing.T) {
 	path := t.TempDir()
-	got := classify(path, true, map[string]bool{}, map[string]bool{}, map[string]bool{})
+	got := classify(path, true, map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{})
 	if got.Kind != kindScratch {
 		t.Fatalf("kind = %q, want %q", got.Kind, kindScratch)
 	}
@@ -50,7 +50,7 @@ func TestClassifyTheScratchDirectoryIsNotAViolation(t *testing.T) {
 	if err := os.MkdirAll(path, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	got := classify(path, true, map[string]bool{}, map[string]bool{}, map[string]bool{})
+	got := classify(path, true, map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{})
 	if got.Kind != kindScratch {
 		t.Fatalf("kind = %q, want %q", got.Kind, kindScratch)
 	}
@@ -64,7 +64,7 @@ func TestClassifyTheScratchDirectoryIsNotAViolation(t *testing.T) {
 func TestClassifyRegisteredWorktree(t *testing.T) {
 	path := newGitRepo(t, "https://github.com/hat47x/tei-platform.git")
 	registered := map[string]bool{filepath.ToSlash(filepath.Clean(path)): true}
-	got := classify(path, true, map[string]bool{"github.com/hat47x/tei-platform": true}, registered, map[string]bool{})
+	got := classify(path, true, map[string]bool{"github.com/hat47x/tei-platform": true}, registered, map[string]bool{}, map[string]bool{})
 	if got.Kind != kindWorktree {
 		t.Fatalf("kind = %q, want %q (remote %q)", got.Kind, kindWorktree, got.Remote)
 	}
@@ -79,7 +79,7 @@ func TestClassifyRegisteredWorktree(t *testing.T) {
 // cannot.
 func TestClassifyUnregisteredClone(t *testing.T) {
 	path := newGitRepo(t, "https://github.com/hat47x/tei-platform.git")
-	got := classify(path, true, map[string]bool{"github.com/hat47x/tei-platform": true}, map[string]bool{}, map[string]bool{})
+	got := classify(path, true, map[string]bool{"github.com/hat47x/tei-platform": true}, map[string]bool{}, map[string]bool{}, map[string]bool{})
 	if got.Kind != kindClone {
 		t.Fatalf("kind = %q, want %q", got.Kind, kindClone)
 	}
@@ -92,7 +92,7 @@ func TestClassifyUnregisteredClone(t *testing.T) {
 // reader can tell it apart from scratch, but it is not a violation.
 func TestClassifyOtherRepository(t *testing.T) {
 	path := newGitRepo(t, "https://github.com/hat47x/eki-fabric.git")
-	got := classify(path, true, map[string]bool{"github.com/hat47x/tei-platform": true}, map[string]bool{}, map[string]bool{})
+	got := classify(path, true, map[string]bool{"github.com/hat47x/tei-platform": true}, map[string]bool{}, map[string]bool{}, map[string]bool{})
 	if got.Kind != kindOther {
 		t.Fatalf("kind = %q, want %q", got.Kind, kindOther)
 	}
@@ -108,7 +108,7 @@ func TestClassifyLooseFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte("draft"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got := classify(path, false, map[string]bool{}, map[string]bool{}, map[string]bool{})
+	got := classify(path, false, map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{})
 	if got.Kind != kindFile {
 		t.Fatalf("kind = %q, want %q", got.Kind, kindFile)
 	}
@@ -125,7 +125,7 @@ func TestClassifyOrientationReadmeIsNotAViolation(t *testing.T) {
 	if err := os.WriteFile(path, []byte("# workspace"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got := classify(path, false, map[string]bool{}, map[string]bool{}, map[string]bool{})
+	got := classify(path, false, map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{})
 	if got.Kind != kindFile {
 		t.Fatalf("kind = %q, want %q", got.Kind, kindFile)
 	}
@@ -138,7 +138,7 @@ func TestClassifyOrientationReadmeIsNotAViolation(t *testing.T) {
 // remote to compare, so it is reported as something to identify or move.
 func TestClassifyGitDirectoryWithoutRemote(t *testing.T) {
 	path := newGitRepo(t, "")
-	got := classify(path, true, map[string]bool{}, map[string]bool{}, map[string]bool{})
+	got := classify(path, true, map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{})
 	if got.Kind != kindScratch {
 		t.Fatalf("kind = %q, want %q", got.Kind, kindScratch)
 	}
@@ -186,7 +186,7 @@ func TestClassifyWorktreeContainer(t *testing.T) {
 		filepath.ToSlash(filepath.Join(parent, "wt-one")): true,
 		filepath.ToSlash(filepath.Join(parent, "wt-two")): true,
 	})
-	got := classify(parent, true, map[string]bool{}, map[string]bool{}, containers)
+	got := classify(parent, true, map[string]bool{}, map[string]bool{}, containers, map[string]bool{})
 	if got.Kind != kindContainer {
 		t.Fatalf("kind = %q, want %q", got.Kind, kindContainer)
 	}
@@ -203,7 +203,7 @@ func TestClassifyDotDirectoryIsLocalState(t *testing.T) {
 	if err := os.MkdirAll(path, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	got := classify(path, true, map[string]bool{}, map[string]bool{}, map[string]bool{})
+	got := classify(path, true, map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{})
 	if got.Kind != kindLocalState {
 		t.Fatalf("kind = %q, want %q", got.Kind, kindLocalState)
 	}
@@ -219,7 +219,7 @@ func TestClassifyVisibleDirectoryWithoutGitStaysAViolation(t *testing.T) {
 	if err := os.MkdirAll(path, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	got := classify(path, true, map[string]bool{}, map[string]bool{}, map[string]bool{})
+	got := classify(path, true, map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{})
 	if got.Kind != kindScratch {
 		t.Fatalf("kind = %q, want %q", got.Kind, kindScratch)
 	}
@@ -236,7 +236,7 @@ func TestClassifyRecordFileIsNotAViolation(t *testing.T) {
 	if err := os.WriteFile(path, []byte("# record"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got := classify(path, false, map[string]bool{}, map[string]bool{}, map[string]bool{})
+	got := classify(path, false, map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{})
 	if got.Kind != kindFile {
 		t.Fatalf("kind = %q, want %q", got.Kind, kindFile)
 	}
@@ -263,5 +263,50 @@ func TestWorktreeContainers(t *testing.T) {
 	}
 	if len(got) != 1 {
 		t.Fatalf("containers = %v, want only tei-coord", got)
+	}
+}
+
+// An entry the workspace README names is documented, not debris: the README is
+// where the workspace says what belongs at the root (the research project it
+// does not keep in Git, for example). The evidence is the README's own text.
+func TestClassifyDocumentedEntry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "algocompose")
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got := classify(path, true, map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{"algocompose": true})
+	if got.Kind != kindDocumented {
+		t.Fatalf("kind = %q, want %q", got.Kind, kindDocumented)
+	}
+	if got.violation() {
+		t.Fatalf("a documented entry was reported as a violation: %s", got.Reason)
+	}
+}
+
+// An entry the README does not name keeps the scratch verdict: documentation is
+// the only thing that separates a documented project from debris.
+func TestClassifyUndocumentedVisibleDirectoryStaysAViolation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "leftover")
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got := classify(path, true, map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{})
+	if got.Kind != kindScratch || !got.violation() {
+		t.Fatalf("kind = %q violation = %v, want scratch violation", got.Kind, got.violation())
+	}
+}
+
+// mentionsEntry requires the trailing slash so a substring does not match by
+// accident, and readOrientationFile returns "" when the workspace has no README.
+func TestMentionsEntryAndMissingReadme(t *testing.T) {
+	readme := "# workspace\n\n| research | [`algocompose/`](algocompose/) |\n"
+	if !mentionsEntry(readme, "algocompose") {
+		t.Fatal("a README link did not count as naming the entry")
+	}
+	if mentionsEntry(readme, "algo") {
+		t.Fatal("a substring matched a directory name; the trailing slash was not required")
+	}
+	if got := readOrientationFile(t.TempDir()); got != "" {
+		t.Fatalf("a missing README returned %q, want empty", got)
 	}
 }
