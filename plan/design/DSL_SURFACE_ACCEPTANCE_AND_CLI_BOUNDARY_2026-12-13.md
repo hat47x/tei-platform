@@ -141,6 +141,9 @@ scopeを推測せず、row-scope規則に`E_RULE_SCOPE`を返す。
   別のrelation（同一target）でも一致し、意味が変わり得るため。
 - 受入条件（A）: 製品側でscopeが運搬され、`LoadWorkspace`の再構成試験が同じ
   `semantic.Validation`からscopeを読めること。未運搬の間はNOT RUNを維持。
+- 現在の境界固定: `TestProjectExamplesAllRowsForARowScopedRule`が、`LoadWorkspace`後の
+  row-scope規則の`ScopeRelation`が空であること（接頭辞から推測しない）と、`CheckExamples`が
+  `E_RULE_SCOPE`を返すことを固定する。製品がscope運搬を実装するとこの表明が変化を検知する。
 
 ## D4. Data item tableの列とRelation
 
