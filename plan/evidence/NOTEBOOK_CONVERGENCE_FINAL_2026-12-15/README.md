@@ -59,4 +59,4 @@
 
 Draft PR: https://github.com/hat47x/tei-platform/pull/8833
 
-branch `feat/notebook-convergence-20261214`（merge 後の tip `7a6ff2428b` を push）。
+branch `feat/notebook-convergence-20261214`。最新 main `9290a71011` を再合流し（merge commit `4609b8e680`）、`external-call` の台帳配置を統合した。push 後の PR は `MERGEABLE`（`mergeStateStatus: UNSTABLE` は CI 実行中を表す）。
