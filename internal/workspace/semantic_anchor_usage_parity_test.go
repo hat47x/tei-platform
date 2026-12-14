@@ -80,11 +80,18 @@ func TestSemanticAnchorsCoverTheReferencesTheParserReads(t *testing.T) {
 				// and run plan, so these per-kind counts are the parity check
 				// that notices if the effect-rule walker stops emitting: a
 				// total floor over all usage kinds would stay above any number
-				// through the other kinds alone.
+				// through the other kinds alone. The effect-rule tokens index
+				// as usages of their DECLARED subjects (a `on capability` /
+				// `via capability` token as a semantic-capability usage, an
+				// `effect <kind> <data>` token as a semantic-data usage), so
+				// the counters read the usage flag, not a role kind.
+				if !anchor.Usage {
+					continue
+				}
 				switch anchor.Kind {
-				case "semantic-effect-rule-capability":
+				case "semantic-capability":
 					exampleEffectRuleCapabilities++
-				case "semantic-effect-rule-data":
+				case "semantic-data":
 					exampleEffectRuleDatas++
 				}
 			}

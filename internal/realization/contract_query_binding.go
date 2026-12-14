@@ -13,11 +13,27 @@ import (
 //
 // provider一致だけでexecutorを自動選択しない。どのEnvironmentの、どのinstanceで、
 // どのContract Queryを、どのCapabilityへ渡すかをauthoring側の明示情報として保持する。
+//
+// Formは、そのBindingが選ぶrealizationの実行形を明示する。省略時はnative-sqlで、
+// これはexecution form導入前のBindingと同じ意味である。同じEnvironment / instance /
+// targetへ複数のformを宣言することは、一つの選択対象に二つの実行形を割り当てるため
+// Binding identityの競合として拒否する（formはidentityに含めない）。
 type ContractQueryExecutorBinding struct {
 	Environment core.CanonicalID    `json:"environment"`
 	Instance    core.CanonicalID    `json:"instance"`
 	Target      ContractQueryTarget `json:"target"`
 	Executor    core.CanonicalID    `json:"executor"`
+	Form        DBExecutionForm     `json:"form,omitempty"`
+}
+
+// EffectiveForm returns the execution form this binding selects. An omitted
+// form is the native SQL form, so bindings authored before execution forms
+// existed keep their meaning instead of becoming unbound.
+func (b ContractQueryExecutorBinding) EffectiveForm() DBExecutionForm {
+	if b.Form == "" {
+		return DBExecutionFormNativeSQL
+	}
+	return b.Form
 }
 
 // Identityは、Bindingの選択対象を一意に示す安定identityを返す。

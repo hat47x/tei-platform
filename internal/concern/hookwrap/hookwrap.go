@@ -15,6 +15,7 @@ package hookwrap
 import (
 	"context"
 	"fmt"
+	"reflect"
 
 	"tei/internal/concern"
 	"tei/internal/failure"
@@ -60,32 +61,59 @@ func (e *configurationError) HasEffectUnknown() bool         { return false }
 
 var _ failure.Failure = (*configurationError)(nil)
 
+// isNilInterfaceValue reports whether an interface value holds a typed nil. A
+// body assigned that way passes a plain nil check and panics when called.
+func isNilInterfaceValue(value any) bool {
+	if value == nil {
+		return true
+	}
+	reflected := reflect.ValueOf(value)
+	switch reflected.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Func, reflect.Interface, reflect.Chan:
+		return reflected.IsNil()
+	default:
+		return false
+	}
+}
+
 // guardRefusedCode is the concern chain's code for a required guard's refusal.
 // Only that code is a hook decision; other business rejections the chain
 // produces are configuration gaps, not outcomes.
 const guardRefusedCode = "CONCERN_GUARD_REFUSED"
 
-// New builds the adapter. It refuses a nil hook body, and a plan with required
-// records when no sink is configured: the hook contract has no return channel
-// for records, so a required record would be dropped.
-func New(next hook.Implementation, engine concern.Engine) (Implementation, error) {
-	if next == nil {
-		return Implementation{}, newConfigurationError(
+// validate checks the boundaries New refuses. The run path calls it too: the
+// exported Implementation struct can be built without New, and the checks must
+// not be bypassable by a direct construction.
+func validate(next hook.Implementation, engine concern.Engine) error {
+	if next == nil || isNilInterfaceValue(next) {
+		return newConfigurationError(
 			"CONCERN_HOOK_IMPLEMENTATION_UNAVAILABLE",
 			"no hook implementation is wrapped by the concern adapter",
 		)
 	}
 	if engine.Plan.Declares(concern.KindAuthorization) {
-		return Implementation{}, newConfigurationError(
+		return newConfigurationError(
 			"CONCERN_AUTHORIZATION_CONFLICT",
 			"the plan declares an authorization contribution; a hook phase does not own the authorization decision, so a second authorization guard there would be a second authority",
 		)
 	}
-	if engine.Plan.HasRequiredRecords() && engine.Sink == nil {
-		return Implementation{}, newConfigurationError(
+	// A typed nil sink is not a channel: the engine treats it as no sink and
+	// skips Emit, while the hook contract has no return channel of its own.
+	if engine.Plan.HasRequiredRecords() && (engine.Sink == nil || isNilInterfaceValue(engine.Sink)) {
+		return newConfigurationError(
 			"CONCERN_RECORD_SINK_UNAVAILABLE",
-			"the plan declares a required record but no sink is configured; a hook adapter has no return channel for records, so the required record would be dropped",
+			"the plan declares a required record but no usable sink is configured; a hook adapter has no return channel for records, so the required record would be dropped",
 		)
+	}
+	return nil
+}
+
+// New builds the adapter. It refuses a nil hook body, and a plan with required
+// records when no sink is configured: the hook contract has no return channel
+// for records, so a required record would be dropped.
+func New(next hook.Implementation, engine concern.Engine) (Implementation, error) {
+	if err := validate(next, engine); err != nil {
+		return Implementation{}, err
 	}
 	return Implementation{Next: next, Engine: engine}, nil
 }
@@ -105,6 +133,9 @@ func (i Implementation) Run(ctx context.Context, invocation hook.Invocation) err
 // itself; the adapter never invents a caller and never calls RunWithCaller on a
 // body that does not declare that contract.
 func (i Implementation) RunWithCaller(ctx context.Context, invocation hook.Invocation, caller hook.Caller) error {
+	if err := validate(i.Next, i.Engine); err != nil {
+		return err
+	}
 	if calling, ok := i.Next.(hook.CallingImplementation); ok {
 		_, err := i.run(ctx, invocation, func(ctx context.Context) error {
 			return calling.RunWithCaller(ctx, invocation, caller)
@@ -116,15 +147,20 @@ func (i Implementation) RunWithCaller(ctx context.Context, invocation hook.Invoc
 
 // run executes the plan around the hook body.
 func (i Implementation) run(ctx context.Context, invocation hook.Invocation, next func(context.Context) error) (concern.Result, error) {
+	if err := validate(i.Next, i.Engine); err != nil {
+		return concern.Result{}, err
+	}
 	operation := operationFor(invocation)
 	if i.Operation != nil {
 		operation = i.Operation(invocation)
 	}
-	result, err := i.Engine.Run(ctx, operation, func(context.Context) (concern.Outcome, error) {
+	result, err := i.Engine.Run(ctx, operation, func(engineContext context.Context) (concern.Outcome, error) {
 		// A hook phase is not the command boundary: it returns no reported
 		// effect, so EffectApplied stays false. That is "the hook did not
-		// report one", not "the hook had no effect".
-		return concern.Outcome{EffectApplied: false}, next(ctx)
+		// report one", not "the hook had no effect". The context the engine
+		// passes is the one bound to the declared transaction; discarding it
+		// would silently take the hook body off that transaction.
+		return concern.Outcome{EffectApplied: false}, next(engineContext)
 	})
 	if err != nil {
 		return result, i.refusalOutcome(err)

@@ -35,7 +35,7 @@ Status: **研究ノート（2026-12-06）。採用判断ではありません。
 
 | 書けないこと | どの研究概念で問題になるか | 判断先 |
 | --- | --- | --- |
-| 遷移の合法性 | クエスト進行の検証、段階の依存 | [#4193](https://github.com/hat47x/tei-platform/issues/4193) |
+| 遷移の合法性 | クエスト進行の検証、段階の依存。**参照実装（[tools/reference-state-machine](../../tools/reference-state-machine/statemachine.go)、#8311）がDSL外の形態で解決** — 宣言された遷移表で合法判定し、拒否を位置付きで報告する | [#4193](https://github.com/hat47x/tei-platform/issues/4193)・[#4352](https://github.com/hat47x/tei-platform/issues/4352) |
 | 整数tickの順序 | あらゆるゲーム時系列 | [#4193](https://github.com/hat47x/tei-platform/issues/4193) |
 | 時間窓 | バランス設計の時間制約 | [#2501](https://github.com/hat47x/tei-platform/issues/2501) |
 | 配列（固定長） | 位置・経路の一属性化 | [#2495](https://github.com/hat47x/tei-platform/issues/2495) |
@@ -55,7 +55,7 @@ Status: **研究ノート（2026-12-06）。採用判断ではありません。
 
 実施したことは、2ジャンルでの三つ組実証、5例の確立、対応表の作成、書けない部分の8点整理です。
 
-未実施は、既存ゲームデザイン研究の網羅的調査、3種目以上のジャンル実証、実Unity／実Unrealでの検証、製品実装、ADR起案、Issue投稿です。
+未実施は、既存ゲームデザイン研究の網羅的調査、4種目以上のジャンル実証、実Unity／実Unrealでの検証、製品実装、ADR起案、Issue投稿です。**4種目（ゲーム・執筆・パフォーマンス計測・SEI inquiry）は実施済み**（GAME-18、2026-12-08。GAME-19のSEI inquiry記録は2026-12-10に実施し、branchに保全。PRは#8310統合後に届ける）。
 
 ## 7. 参照
 

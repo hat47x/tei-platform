@@ -437,6 +437,32 @@ func TestUniqueIsDecidedExactlyWhenEveryWorldAgrees(t *testing.T) {
 	t.Logf("counts=%v", counts)
 }
 
+// An unestablished coverage is the state "the range was not established at all".
+// It is undetermined like partial, but its reason says the different fact; a
+// duplicate that was actually seen still settles the rule, because no unread
+// row can undo a collision that was observed.
+func TestAnUnestablishedCoverageIsUndeterminedWithItsOwnReason(t *testing.T) {
+	reading := relationReading([]string{"1", "2"}, false)
+	reading.Coverage = validationeval.CoverageUnestablished
+	got, err := validationeval.Decide(lineNumberRule, &statefulSource{relation: reading}, validationeval.Operators{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Result != "" || got.Undecided == nil || got.Undecided.Reason != validationeval.UndecidedRelationPartiallyRead {
+		t.Fatalf("got=%+v, want undecided / %q", got, validationeval.UndecidedRelationPartiallyRead)
+	}
+
+	duplicate := relationReading([]string{"1", "1"}, false)
+	duplicate.Coverage = validationeval.CoverageUnestablished
+	got, err = validationeval.Decide(lineNumberRule, &statefulSource{relation: duplicate}, validationeval.Operators{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Result != validationeval.ResultNotSatisfied {
+		t.Fatalf("a duplicate seen under unestablished coverage must settle the rule: %+v", got)
+	}
+}
+
 // Which reason is named is a choice of this design, so it is written by hand:
 // what reading more could settle comes before what it could not.
 func TestUniqueNamesTheReasonItStoppedAt(t *testing.T) {

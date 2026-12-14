@@ -114,12 +114,14 @@ try {
       // row count it seeded.
       omittedText: document.querySelector("#rows-omitted")?.textContent.replace(/\s+/g, " ").trim() ?? null,
       title: document.title,
+      emptyText: document.querySelector("main p.empty")?.innerText.trim() ?? "",
       headers,
       rows,
       tableWidth: table ? Math.round(table.getBoundingClientRect().width) : null,
     };
   });
 
+  observed.httpStatus = response?.status() ?? null;
   observed.pageErrors = pageErrors;
   process.stdout.write(JSON.stringify(observed));
 } finally {

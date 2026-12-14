@@ -1,0 +1,87 @@
+# README駆動BDD：READMEの約束を実行で確かめる
+
+READMEの一節に置いた**業務上の制約**と**実行可能な具体例**を、独立Expectedと照合する読み取り専用の検査ツールです。方法・限界・生成AIの循環は[README駆動BDD](../../docs/readme-driven-bdd.md)を正とします。
+
+**このツールはREADMEを書き換えません。** 期待値を実測から更新するフラグを持ちません。PASSは、その版・その環境で観測した範囲の一致だけを言い、意味受理・配備・認可・副作用の不在を意味しません。
+
+## 使い方
+
+```bash
+# 一つのREADMEを検査する
+go run ./tools/readme-bdd -readme README.md
+
+# 複数のREADMEをまとめて検査する
+go run ./tools/readme-bdd -readme README.md -readme tools/reference-hash-id/README.md
+
+# 機械可読な結果（生成AI・CI向け）
+go run ./tools/readme-bdd -readme README.md -json
+```
+
+終了コードは、全例PASSなら0、一つでもFAIL・ERROR・解析失敗なら1、引数の誤りなら2です。`-json` は `tei.readme-bdd.reports/v0` をstdoutへ出し、失敗の内訳（制約ID・例・行・期待・実測・差分）を含みます。
+
+`-root` を省略すると、カレントディレクトリから上へ `go.mod` を探してリポジトリのルートを決めます。`-default-timeout` は `timeoutSeconds` を省略した例へ適用する秒数です（既定120、上限600）。
+
+## READMEに置く形
+
+`## 振る舞い仕様（README駆動BDD）` の節に、三列の制約表と `tei-readme-bdd` フェンスを置きます。
+
+| 欄 | 必須 | 意味 |
+| --- | --- | --- |
+| `format` | ○ | `tei.readme-bdd/v0` だけを受理する |
+| `caseId` | ○ | README内で一意。`[A-Za-z0-9][A-Za-z0-9._-]*` |
+| `constraint` | ○ | 制約表の `制約ID` を指す。例の無い制約は拒否する |
+| `kind` | ○ | `normal`・`boundary`・`error` |
+| `cwd` | | リポジトリのルートからの相対パス。既定 `.`。リポジトリの外へ出られない |
+| `argv` | ○ | シェルを介さず実行する。実行ファイルは `go`・`node`・`python`・`python3` に限る |
+| `timeoutSeconds` | | 既定120、上限600 |
+| `expect` | ○ | 独立Expected。終了コードだけの期待は拒否する |
+
+`expect` は次の観測を組み合わせます。
+
+| 欄 | 意味 |
+| --- | --- |
+| `exitCode` | 終了コードの完全一致 |
+| `exitNonZero` | 0以外であること（`exitCode` と排他） |
+| `stdoutJSONSubset` | stdout全体をJSONとして読み、示した欄がすべて一致すること。列挙していない欄は契約に含めない |
+| `stdoutContains` / `stdoutNotContains` | 文字列の存在・不在 |
+| `stdoutEndsWith` | 末尾の空白を除いた末尾一致 |
+| `stdoutEmpty` | stdoutが空であること |
+| `stderrContains` | stderrの文字列存在 |
+
+## fail-closedで拒否する条件
+
+- READMEが読めない、節が無い、節が複数ある、フェンスが閉じていない。
+- `tei-readme-bdd` ブロックが節の外にある、例が0件、JSONが壊れている、未知の欄がある。
+- `caseId` の重複、制約表に無い制約ID、例が無い制約、制約表が3列未満。
+- `cwd` がリポジトリ外（symlinkを解決した後）、`argv[0]` が許可外またはパス区切りを含む。
+- `exitCode` と `exitNonZero` の同時指定、出力の期待が無い、空の期待文字列。
+- タイムアウト、実行不能、出力が4MiBを超えて切り詰められた場合。
+
+## 結果の見方
+
+`-json` の `reports[].cases[]` は次を持つ。
+
+- `status`: `PASS`・`FAIL`・`ERROR`。
+- `line`: ブロックの開始行。`sectionSha256`: 節全体のSHA-256。期待を変えたことが差分として見える。
+- `expected` / `actual`: 期待と実測（終了コード・stdout/stderrのSHA-256・末尾・バイト数）。
+- `failures`: 不一致の内訳。`error`: 実行不能・タイムアウトの理由。
+
+## 試験
+
+```bash
+go test ./tools/readme-bdd -count=1
+gofmt -l tools/readme-bdd/*.go
+go vet ./tools/readme-bdd
+```
+
+`main_test.go` は、正常な解析、節・表・JSON・ID・制約・cwd・argv・期待の各拒否、PASSとFAILの判定、非0終了の受理、READMEを書き換えないこと、JSON結果の形、リポジトリの実README（ルートと `tools/reference-hash-id`）の全例PASS、期待だけを書き換えたコピーのFAILを固定する。
+
+**新しいREADMEに節を足したら、`main_test.go` の `repositoryReadmes` へ登録する。** 節を持つREADMEが登録から漏れていると `TestEveryReadmeWithBDDSectionIsRegistered` が落ちる。CIで検査されない節を黙って増やさないための登録制である。
+
+## 限界
+
+- `stdoutJSONSubset` は列挙した欄の一致だけを言う。列挙していない欄の意味は契約ではない。
+- サブプロセスのファイル書込み・DB更新・ネットワーク呼出しの不在は検査しない。
+- タイムアウト後も子プロセスが残る場合の完全な後始末は保証しない。
+- READMEの例を削除・緩和する変更は、このツールだけでは防げない。レビューと、制約ID・`caseId` の登録制で検出する。
+- リポジトリにコミットされたREADMEは信頼された入力として扱う。このツールはサンドボックスではない。

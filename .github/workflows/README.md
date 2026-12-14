@@ -1,6 +1,6 @@
 # GitHub Actions のワークフロー
 
-このリポジトリの CI は、ここに置いた 114 本のワークフローで構成しています。**この表は各ファイルの `name:` と `on:` から生成しています。**各ワークフローが何を検査するかは、ファイル本体とその検査対象の文書を正とします。
+このリポジトリの CI は、ここに置いた 122 本のワークフローで構成しています。**この表は各ファイルの `name:` と `on:` から生成しています。**各ワークフローが何を検査するかは、ファイル本体とその検査対象の文書を正とします。
 
 **この表は手で編集しません。** `go run ./tools/repository-workflow-inventory -write` で作り直し、`TestWorkflowReadmeMatchesTheWorkflowFiles` が生成物との一致を検査します。
 
@@ -51,24 +51,30 @@
 | [`tei-first-web-two-unit-e1-ci.yml`](tei-first-web-two-unit-e1-ci.yml) | TEI Browser・API二成果物の局所E1検証 | `workflow_dispatch`, `pull_request`, `push` | はい |
 | [`tei-frozen-world-api-e1-ci.yml`](tei-frozen-world-api-e1-ci.yml) | TEI 固定Worldを使うBrowser/APIの設計時依存除外 | `workflow_dispatch`, `pull_request`, `push` | はい |
 | [`tei-go-builder-windows-qualification.yml`](tei-go-builder-windows-qualification.yml) | TEI Go builder Windows 実機検証 | `pull_request`, `push`, `workflow_dispatch` | はい |
+| [`tei-graph-declarations-postgres-ci.yml`](tei-graph-declarations-postgres-ci.yml) | TEI 図の宣言を実 PostgreSQL の行から読む | `pull_request`, `push` | はい |
+| [`tei-graphview-renderer-bridge-ci.yml`](tei-graphview-renderer-bridge-ci.yml) | TEI 図法・配置の実レンダラ受入 | `pull_request` | はい |
 | [`tei-http-decision-characterization.yml`](tei-http-decision-characterization.yml) | HTTP Decision Graph 限定Node/Go Characterization | `pull_request`, `push` | はい |
 | [`tei-identity-link-postgres-ci.yml`](tei-identity-link-postgres-ci.yml) | TEI Identity Link 実PostgreSQL検証 | `pull_request`, `push` | はい |
 | [`tei-issue-design-dogfood.yml`](tei-issue-design-dogfood.yml) | TEI Issue-to-Design read-only dogfood | `pull_request`, `push`, `workflow_dispatch` | はい |
 | [`tei-local-cpu-reuse-real-inspect-e2e.yml`](tei-local-cpu-reuse-real-inspect-e2e.yml) | TEI local CPU reuse real inspect E2E | `pull_request` | はい |
+| [`tei-main-red-coordination.yml`](tei-main-red-coordination.yml) | TEI main 赤の調整窓口 | `workflow_run` | いいえ |
 | [`tei-md-parser-unbound-ci.yml`](tei-md-parser-unbound-ci.yml) | TEI Markdown parser-boundary fail-closed probe | `push`, `pull_request`, `workflow_dispatch` | はい |
 | [`tei-multilingual-business-data-ci.yml`](tei-multilingual-business-data-ci.yml) | TEI 多言語業務データの参照契約 | `pull_request`, `push` | はい |
 | [`tei-multilingual-format-ci.yml`](tei-multilingual-format-ci.yml) | TEI 多言語の数量表現（Go・Web照合） | `pull_request`, `push` | はい |
 | [`tei-multilingual-overlays-ci.yml`](tei-multilingual-overlays-ci.yml) | TEI 多言語表示オーバーレイ参照検証 | `pull_request`, `push` | はい |
 | [`tei-okf-k1-reference-ci.yml`](tei-okf-k1-reference-ci.yml) | TEI OKF K1 upstream-reference witness (test only) | `pull_request`, `push`, `workflow_dispatch` | はい |
 | [`tei-one-revision-capability.yml`](tei-one-revision-capability.yml) | TEI one-revision CLI and artifact real-reader witness | `pull_request`, `workflow_dispatch` | はい |
+| [`tei-operations-manual-postgres-ci.yml`](tei-operations-manual-postgres-ci.yml) | TEI 運用手順書の期待と実PostgreSQL挙動の照合 | `pull_request` | はい |
 | [`tei-order-confirm-slice-postgres-ci.yml`](tei-order-confirm-slice-postgres-ci.yml) | TEI 受注確定の縦の検証（実PostgreSQL・検証専用） | `pull_request` | はい |
 | [`tei-order-entry-postgres-ci.yml`](tei-order-entry-postgres-ci.yml) | TEI order_entry実PostgreSQL保存と別process読取（検証専用） | `pull_request` | はい |
+| [`tei-order-rollout-host-continuity.yml`](tei-order-rollout-host-continuity.yml) | TEI ホスト引き継ぎとリース失効の実PostgreSQL検証 | `pull_request`, `workflow_dispatch` | はい |
 | [`tei-org-case-mapping-bridge-ci.yml`](tei-org-case-mapping-bridge-ci.yml) | TEI native organization CaseRecord persistence bridge | `push`, `pull_request`, `workflow_dispatch` | はい |
 | [`tei-org-case-runplan-boundary.yml`](tei-org-case-runplan-boundary.yml) | TEI org-case RunPlan boundary | `pull_request` | はい |
 | [`tei-org-headless-native-ci.yml`](tei-org-headless-native-ci.yml) | TEI organization native authoring / operations reference | `pull_request`, `push`, `workflow_dispatch` | はい |
 | [`tei-org-semantic-reference-node.yml`](tei-org-semantic-reference-node.yml) | TEI organization semantic synthetic Reference (Node) | `pull_request`, `push`, `workflow_dispatch` | はい |
 | [`tei-person-link-postgres-ci.yml`](tei-person-link-postgres-ci.yml) | TEI Person Link 実PostgreSQL検証 | `pull_request`, `push` | はい |
 | [`tei-planning-cpm-ci.yml`](tei-planning-cpm-ci.yml) | TEI Planning CPM Reference CI | `pull_request`, `push` | はい |
+| [`tei-plugin-signature-real-pg-ci.yml`](tei-plugin-signature-real-pg-ci.yml) | TEI プラグイン署名・導入経路の実PostgreSQL往復 | `pull_request` | はい |
 | [`tei-postgres-unrun-suites-ci.yml`](tei-postgres-unrun-suites-ci.yml) | TEI 実PostgreSQL未実行スイートの検証 | `pull_request`, `push`, `workflow_dispatch` | はい |
 | [`tei-product-skill-qualification.yml`](tei-product-skill-qualification.yml) | TEI Product Skill bounded qualification | `pull_request`, `push`, `workflow_dispatch` | はい |
 | [`tei-project-advice-authority-ci.yml`](tei-project-advice-authority-ci.yml) | TEI 案件補助・Runtime Authority境界参照検証 | `pull_request` | はい |
@@ -77,6 +83,7 @@
 | [`tei-ra1-browse-preexecutor-tests.yml`](tei-ra1-browse-preexecutor-tests.yml) | TEI RA-1 Browse Query pre-executor tests | `pull_request` | はい |
 | [`tei-ra2-browse-disposable-postgres.yml`](tei-ra2-browse-disposable-postgres.yml) | TEI RA-2 disposable PostgreSQL Browse reference | `pull_request` | はい |
 | [`tei-recipes-real-cli-node-ci.yml`](tei-recipes-real-cli-node-ci.yml) | TEI recipes real CLI to independent Node consumer | `pull_request`, `push`, `workflow_dispatch` | はい |
+| [`tei-reference-domain-toolkits-ci.yml`](tei-reference-domain-toolkits-ci.yml) | TEI 専門分野の参照実装の手計算 Expected を名指しで検収する | `pull_request` | はい |
 | [`tei-reference-project-advice-lit-browser-ci.yml`](tei-reference-project-advice-lit-browser-ci.yml) | TEI 案件Lit実Chrome参照検証 | `pull_request` | はい |
 | [`tei-reference-project-advice-lit-ci.yml`](tei-reference-project-advice-lit-ci.yml) | TEI 案件Go・Lit補助参照テスト | `pull_request` | はい |
 | [`tei-reference-regulation-governance-ci.yml`](tei-reference-regulation-governance-ci.yml) | TEI regulation governance reference | `pull_request`, `push` | はい |
@@ -106,6 +113,7 @@
 | [`tei-studio-host-asset-negative-ci.yml`](tei-studio-host-asset-negative-ci.yml) | TEI Studio #10 fixed Host HTTP negative | `pull_request`, `workflow_dispatch` | はい |
 | [`tei-studio-independent-consumer-main-source-ci.yml`](tei-studio-independent-consumer-main-source-ci.yml) | "TEI Studio #8 - independent consumer against exact source snapshots" | `pull_request`, `workflow_dispatch` | はい |
 | [`tei-studio-journal-evidence-8-ci.yml`](tei-studio-journal-evidence-8-ci.yml) | "TEI Studio #8 - independent Reading Journal fixed-component evidence" | `push`, `pull_request`, `workflow_dispatch` | はい |
+| [`tei-studio-snapshot-ci.yml`](tei-studio-snapshot-ci.yml) | Studio snapshot regression | `push`, `pull_request` | はい |
 | [`tei-studio-stage-reader-bundle-ci.yml`](tei-studio-stage-reader-bundle-ci.yml) | TEI Studio Reader Bundle stage reentry | `pull_request`, `workflow_dispatch` | はい |
 | [`tei-studio-wails-desktop-webview-smoke.yml`](tei-studio-wails-desktop-webview-smoke.yml) | TEI Studio Wails Desktop WebView smoke | `push`, `pull_request`, `workflow_dispatch` | はい |
 | [`tei-studio-wails-poc-a-ci.yml`](tei-studio-wails-poc-a-ci.yml) | TEI Studio PoC A Wails Host | `push`, `pull_request`, `workflow_dispatch` | はい |

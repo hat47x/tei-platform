@@ -105,6 +105,11 @@ type ManifestFile struct {
 type FileContent struct {
 	Path    string
 	Content []byte
+	// Executable marks a published file that is run as a program. The manifest
+	// records only content, so the bit is not part of the identity; the publish
+	// path uses it to give the file the execute permission it needs on hosts
+	// that check file modes.
+	Executable bool
 }
 
 // NewManifest lists files sorted by path, each with the SHA-256 of its

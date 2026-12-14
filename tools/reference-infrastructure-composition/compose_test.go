@@ -272,6 +272,102 @@ func TestComposeLatencyAndSecurityCategories(t *testing.T) {
 	}
 }
 
+// Capacity is a numeric comparison against the profile's declared per-service
+// instance ceiling. The on-prem profile declares a lower ceiling than the sheet
+// asks for, so its overall verdict is unsatisfied.
+func TestComposeCapacityCategory(t *testing.T) {
+	plan := composeFixture(t, "capacity.sheet.json")
+	for _, target := range []string{"aws", "gcp"} {
+		quality := qualityVerdict(t, targetVerdict(t, plan, target), "capacity")
+		if quality.Verdict != VerdictSatisfied || quality.Basis != "profile-declared-assumption" ||
+			quality.Mechanism != "per-service-instance-assumption" || quality.Measured {
+			t.Fatalf("%s capacity verdict: %#v", target, quality)
+		}
+	}
+	onprem := targetVerdict(t, plan, "onprem")
+	if quality := qualityVerdict(t, onprem, "capacity"); quality.Verdict != VerdictUnsatisfied || quality.Reason == "" {
+		t.Fatalf("onprem capacity verdict: %#v", quality)
+	}
+	if onprem.Verdict != VerdictUnsatisfied {
+		t.Fatalf("onprem overall = %s, want unsatisfied", onprem.Verdict)
+	}
+}
+
+// The plan summary is a count of the same answers the targets carry: it must
+// equal a walk of Targets, and the order-entry sheet's counts are pinned by hand.
+func TestComposePlanSummary(t *testing.T) {
+	plan := composeFixture(t, "order-entry.sheet.json")
+	want := PlanSummary{Targets: 3, Satisfied: 10, Unsatisfied: 0, Unsupported: 0, Unresolved: 2}
+	if plan.Summary != want {
+		t.Fatalf("summary = %#v, want %#v", plan.Summary, want)
+	}
+	derived := summarizePlan(plan)
+	if derived != plan.Summary {
+		t.Fatalf("summary is not derived from the targets: %#v vs %#v", plan.Summary, derived)
+	}
+}
+
+// Cost tier is a structured comparison: the profile's declared billing model
+// (aws/gcp usage-based, onprem capital) against the requirement's preferredTier.
+func TestComposeCostTierCategory(t *testing.T) {
+	plan := composeFixture(t, "cost.sheet.json")
+	for _, target := range []string{"aws", "gcp"} {
+		quality := qualityVerdict(t, targetVerdict(t, plan, target), "cost")
+		if quality.Verdict != VerdictSatisfied || quality.Basis != "profile-declared-billing-model" ||
+			quality.Mechanism != "declared-billing-model" || quality.Measured {
+			t.Fatalf("%s cost verdict: %#v", target, quality)
+		}
+	}
+	onprem := targetVerdict(t, plan, "onprem")
+	if quality := qualityVerdict(t, onprem, "cost"); quality.Verdict != VerdictUnsatisfied || quality.Reason == "" {
+		t.Fatalf("onprem cost verdict: %#v", quality)
+	}
+	if onprem.Verdict != VerdictUnsatisfied {
+		t.Fatalf("onprem overall = %s, want unsatisfied", onprem.Verdict)
+	}
+}
+
+// A prose statement alone is not parsed into a tier: without preferredTier the
+// answer stays unresolved rather than guessed.
+func TestComposeCostTierWithoutPreferredTierIsUnresolved(t *testing.T) {
+	plan := composeFixture(t, "cost-unspecified.sheet.json")
+	for _, target := range plan.Targets {
+		quality := qualityVerdict(t, target, "cost")
+		if quality.Verdict != VerdictUnresolved || quality.Reason == "" {
+			t.Fatalf("%s cost verdict: %#v", target.Target, quality)
+		}
+	}
+}
+
+func TestComposeCostTierValidation(t *testing.T) {
+	cases := []struct {
+		name  string
+		sheet string
+		code  string
+	}{
+		{
+			name:  "unknown tier",
+			sheet: `{"schema":"tei.infrastructure.nfr-sheet/v0","id":"x","components":[{"id":"a","kind":"service"}],"requirements":[{"id":"c","category":"cost-tier","statement":"free","preferredTier":"free"}],"requiredTargets":["aws"]}`,
+			code:  "SHEET_COST_TIER_UNKNOWN",
+		},
+		{
+			name:  "tier outside cost",
+			sheet: `{"schema":"tei.infrastructure.nfr-sheet/v0","id":"x","components":[{"id":"a","kind":"service"}],"requirements":[{"id":"c","category":"latency","statement":"p95 10 ms","preferredTier":"usage-based"}],"requiredTargets":["aws"]}`,
+			code:  "SHEET_PREFERRED_TIER_NOT_COST",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			raw := []byte(c.sheet)
+			_, err := Compose(raw, SourcePin{Path: c.name, SHA256: digestBytes(raw)})
+			refusal, ok := err.(*Refusal)
+			if !ok || refusal.Code != c.code {
+				t.Fatalf("refusal = %#v, want %s", err, c.code)
+			}
+		})
+	}
+}
+
 func TestComposeRefusesUnknownRequirementCategory(t *testing.T) {
 	raw := readFixture(t, "unknown-category.sheet.json")
 	_, err := Compose(raw, SourcePin{Path: "unknown-category.sheet.json"})

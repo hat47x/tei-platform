@@ -381,11 +381,12 @@ func (o Operator) PartialWrite() string {
 
 // ValidationInputAssignment is one resolved input assignment of a rule: the
 // input name, the value assigned (a canonical attribute id or a constant), and
-// the absent-value mapping if the rule stated one.
+// the absent-value mapping or conditional application if the rule stated one.
 type ValidationInputAssignment struct {
-	Name     string `json:"name"`
-	Value    string `json:"value"`
-	AbsentAs string `json:"absentAs,omitempty"`
+	Name      string `json:"name"`
+	Value     string `json:"value"`
+	AbsentAs  string `json:"absentAs,omitempty"`
+	IfPresent bool   `json:"ifPresent,omitempty"`
 }
 
 // Validationは、Semantic上の業務ruleを機械可読な形で保持する。
