@@ -81,7 +81,7 @@
 
 そして **`contract-mismatch` で拒否される**。宣言と食い違う target Lock を、黙って採用しないためである。`confirmationRequired` は改変時も `false` で、**確認を求めれば進める、ではなく進めない**。
 
-再現用の現行 Lock は [plugin-lock-both-environments.json](plugin-lock-both-environments.json)（`development` と `production` の2環境）として同梱した。target 側は §3 の試験が実行時に作る。
+再現用の現行 Lock は [plugin-lock-both-environments.json](plugin-lock-both-environments.json)（`development` と `production` の2環境）として同梱した。target 側は §4 の試験が実行時に作る。
 
 **つまり「交換をCLIから」は、二つの Lock を渡す比較として成立している。** 残るのは、この計画を**適用する**入口であり、`plugin-plan` は名前どおり計画であって適用ではない。
 
@@ -99,7 +99,62 @@
 
 記録: [17](17-discovery-commands.json)。**ただし「発見できる」ことは「実行権限がある」ことではない**（§1.3）。
 
-## 2. 共通基盤の未成立箇所（role表の実測）
+## 2. 見つけて直した欠陥: 閉じた語彙が探索の入口で検査されていなかった
+
+**これは記録ではなく修正である。** `plugin-catalog-search` の `-capability-kind` と `-runtime` が、**閉じた語彙の外側の語を黙って空の結果として返していた**。
+
+修正前の実測（main `1a661e9599`）:
+
+| 入力 | 修正前 | 修正後 |
+| --- | --- | --- |
+| `-capability-kind operator` | `ok:true`・`totalMatched: 0` | **`INVALID_ARGUMENT`・exit 2** |
+| `-capability-kind language` | `ok:true`・`totalMatched: 0` | **`INVALID_ARGUMENT`・exit 2** |
+| `-capability-kind target-generator` | `ok:true`・`totalMatched: 0` | **`INVALID_ARGUMENT`・exit 2** |
+| `-capability-kind totally-bogus-kind` | `ok:true`・`totalMatched: 0` | **`INVALID_ARGUMENT`・exit 2** |
+| `-runtime wasm` | `ok:true`・`totalMatched: 0` | **`INVALID_ARGUMENT`・exit 2** |
+| `-capability-kind database-provider` | `ok:true`・`totalMatched: 2` | **変わらず** |
+| `-runtime builtin` | `ok:true`・`totalMatched: 6` | **変わらず** |
+
+**なぜこれが P0-3 の問題か**: `plugin.CapabilityKinds` は閉じた7値で、`operator`・`language`・`target-generator` は**その語彙に無い**。修正前は `-capability-kind operator` が `ok:true`・0件を返すため、利用者は「operator プラグインは宣言されていない」と読めてしまった。**実際は「operator は CapabilityKind ではない」である。** 五対象の問いを、入口が正しく立てられなかった。
+
+修正後の拒否は閉じた集合を名指す:
+
+```text
+unknown -capability-kind "operator"; accepted kinds are deployment-executor,
+observation-provider, evidence-provider, database-provider,
+contract-query-executor, migration-provider, editor-intelligence
+```
+
+記録: [18](18-kind-operator-refused.json)・[19](19-kind-valid-still-answers.json)・[20](20-runtime-wasm-refused.json)。
+
+### 2.1 既存の判断を壊さないこと
+
+既存の `TestPluginCatalogSearchCLI` は「**何も一致しない選択子は空の成功であり失敗ではない。Catalog は動いていない**」という原則を固定していた。**この原則は正しく、保った。**
+
+ただしその例示に `no-such-kind`（語彙外の語）を使っていたため、二つの違う事態を一つにまとめていた:
+
+1. **妥当な種別で、誰も宣言していない** → 空の成功（保つべき）
+2. **語彙外の語** → 入力の問題（分けるべき）
+
+例示を、その fixture が宣言していない**妥当な**種別 `evidence-provider` へ置き換え、原則をそのまま保った。そのうえで語彙外の語の拒否を別の表明として足した。**既存の原則を覆したのではなく、例示の取り違えを解いた。**
+
+### 2.2 検査を置いた層
+
+検査は **CLI の引数境界**に置いた（`cmd/tei/cli_plugin_catalog_search.go`）。未知の shell・未知の名前空間が exit 2 で閉じた集合を名指すのと同じ置き方である。
+
+**`internal/plugin.SearchCatalog` はフィルタprimitiveのまま変えていない。** したがって Go から直接呼ぶ利用者は、依然として語彙外の語で空の結果を得る。ライブラリの既存試験（`Runtime: "no-such-runtime"` による不可能な連言）はそのまま通る。**この層の違いは意図的であり、隠さない。**
+
+### 2.3 検証
+
+- `TestCatalogSearchRefusesKindsOutsideTheClosedVocabulary`（新規）: 受理される7種・2 runtime を**実装から独立に書き下し**、語彙外5語＋bogusの拒否、受理語の非回帰、**妥当だが一致しない選択子が空の成功のまま**であることを固定。
+- **欠陥の再現**: 修正を `git stash` で外すと、この試験は `-capability-kind operator` が `exit=0 want=2` で FAIL することを実測。修正を戻して `ok`。
+- `go test ./cmd/tei -run "TestPlugin|TestCatalogSearch"` → `ok`。`go test ./internal/plugin/...` → 全8パッケージ `ok`。`TestAdvertisedPluginCommands`・`TestCommandDecl` 系（`plugin-catalog-search` を_kind無しで呼ぶ唯一の他試験）も `ok`。
+
+**`cmd/tei` 全体は、この環境では元から赤い。** 実測した失敗は**実画面の描画試験のみ**（`TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen`・`TestTheFaithfulPairsAreDrawnOnTheRealScreen`・`TestTheRealWorkspaceIsDrawnAtThePlacedPoints` ほか）で、原因は Python の `FileNotFoundError [WinError 2]`（ブラウザ実行物の不在）。**plugin 系の失敗は0件。**
+
+**この失敗が私の変更由来でないことを確かめた**: 修正を `git stash` で外した pristine main で同じ試験を走らせ、**同じ `FileNotFoundError` で FAIL** することを実測した。修正を戻して再び plugin 系は `ok`。**main で既に失敗している検査を、自分の変更の失敗として報告しない。**
+
+## 3. 共通基盤の未成立箇所（role表の実測）
 
 `plugin-inventory` の `result.roles` を実バイナリから読み出した。**P0-3 が名指す五つの対象のうち、プラグイン契約として表せているのは一つだけである。**
 
@@ -120,7 +175,26 @@
 
 **P0-3 を完了と呼ぶには、この三つの `role-contract-not-adopted` と target-generator の軸を、#951 の契約判断として採用するか、採用しない理由を確定する必要がある。** CLI のコマンドを足すだけではこの表は変わらない。
 
-## 3. この実測を固定する試験
+### 3.1 Operator は選択機構を持つが、プラグイン契約とは別である
+
+`role-contract-not-adopted` は「Operator が無い」という意味ではない。**Operator は出荷されており、独自の選択機構を持つ。**
+
+[`docs/adding-an-operator.md`](../../../docs/adding-an-operator.md) が一連の手順を示す: 署名を設計文書で宣言 → [`internal/semantic/validationeval/operator_selection.go`](../../../internal/semantic/validationeval/operator_selection.go) の `BuiltinImplementations()` に登録 → 例を `*.tei.md` に置く → 実DBの試験を書く。解決は `ResolveImplementations` が行い、実装を選ばない Workspace は `no selected implementation` で止まる。
+
+**しかしこの経路は `internal/plugin` を使わない。** 私は `operator_selection.go` の import を確認した: `tei/internal/core`・`tei/internal/semantic`・`tei/internal/semantic/numberwithin` の3つだけで、**`tei/internal/plugin` は無い**。
+
+したがって現在、選択の機構が二つある:
+
+| 対象 | 選択の機構 | plugin CLI から見えるか |
+| --- | --- | --- |
+| Data Provider・配備・観測・根拠・移行・editor | `plugin.ResolveEnvironment` ／ `plugin.CapabilityKinds`（閉じた7値） | **見える**（inventory・resolve・lock・catalog-search） |
+| Operator | `validationeval.ResolveImplementations` ／ `BuiltinImplementations()` | **見えない** |
+
+**これが「五対象の共通基盤」が共通でないことの具体的な形である。** Operator の実装は `plugin-inventory` の行にも `plugin-lock` の固定にも現れない。§2 で直した語彙検査は、この事実を**正しく名指せるように**した（`operator` が種別でないことを拒否で伝える）。**しかし二つの機構を一本にすることは、この修正ではしていない。**
+
+統合するかどうかは #951 の契約判断であり、`TestRoleTableDoesNotInventContractKinds` が第二の Capability enum を禁じている。Operator を `CapabilityKind` にするか、`BuiltinImplementations` を plugin の Catalog へ載せるか、別軸のままにするかは、その判断で決まる。
+
+## 4. この実測を固定する試験
 
 [`cmd/tei/cli_plugin_lifecycle_matrix_test.go`](../../../cmd/tei/cli_plugin_lifecycle_matrix_test.go) の `TestPluginLifecycleMatrixAtTheCLI` が、この六操作の応答を**実バイナリ**で固定する。成功だけでなく**拒否（片方の入力）と、両入力を渡した成功の両方**、および role表の未採用状態を期待値に含む。パッケージは試験中に `examples/first-plugin` の宣言から実際に materialize する。
 
@@ -135,7 +209,7 @@
 
 **Language/Operator の契約を採用する変更は、この試験を落とす。** それは欠陥ではなく、#951 の判断がこの記録の更新を要求する合図である。
 
-## 4. この記録が言っていないこと
+## 5. この記録が言っていないこと
 
 - 実Providerの呼出し・実行権限の付与・Grant の成立（#1174/#1251）
 - SB-1 パッケージの構築・署名・公開・失効の承認（#943/#2589）
@@ -145,7 +219,7 @@
 
 `reference/workspace` は変更していない。`plugin-lock -out` は `-environment` と併用できないため実行せず（`INVALID_ARGUMENT` を実測）、既存の `.tei/plugin-lock.json` を読取り専用で `plugin-runtime-plan` に渡した。
 
-## 5. 他セッション（P0-2 CLI台帳）との隙間 — 統合前に壊れる検査
+## 6. 他セッション（P0-2 CLI台帳）との隙間 — 統合前に壊れる検査
 
 **これは実測であり、推測ではない。** P0-2 の作業branch `feat/cli-command-system-p0-2`（HEAD `4e516405c`）と、この記録の main を比べると、**main が受理する plugin 系コマンドは20件、P0-2 branch は16件**である。
 
@@ -174,10 +248,10 @@ for _, name := range acceptedCommands {
 
 **統合前の最小作業**: P0-2 側でこの4件の placement（名前空間 `plugin`・動詞）と `cliCommandDecl` 宣言を足し、`cliCommonVerbs` に無い動詞（`recheck`・`sign` など）を共通動詞へ入れるか、コマンド側の綴りを確認する。4件を足さずに統合しない。
 
-## 6. 次の担当へ渡す判断
+## 7. 次の担当へ渡す判断
 
 1. **#951**: `language-plugin`・`operator`・`test-diagnostic` を `CapabilityKind` として採用するか、`ExternalRequirement` や別軸のままにするか。採用しないなら、P0-3 の「共通基盤を完成」の定義をこの三つを除いた範囲へ書き換える。
 2. **#1251**: 選択済みProviderの実呼出しをCLIから一縦断（S2）。`plugin-runtime-plan` の計画を実行へ昇格させない境界を保つ。
 3. **依存関係解決の入口**: パッケージのバイト列を持たない宣言済みプラグインについて、`plugin-dependency-closure` の閉包を読める経路を足すか、`plugin-resolve`/`plugin-inventory` を正として文書化するか。第二の解決器は作らない。（§1.1 で「入口が二つ」ではなく「両入力を要る」に訂正済み。）
-4. **P0-2 担当（#6920/#6961）**: §5 の4コマンドの placement と宣言を統合前に足す。`TestCommandSystemCoversTheDispatchSurface` が統合後 HEAD で通ることを、統合前に確かめる。
+4. **P0-2 担当（#6920/#6961）**: §6 の4コマンドの placement と宣言を統合前に足す。`TestCommandSystemCoversTheDispatchSurface` が統合後 HEAD で通ることを、統合前に確かめる。
 5. **交換の導線**: 二つの Lock の比較は成立している（§1.2）。**残るのは計画を適用する入口**であり、`plugin-plan` は計画であって適用ではない。適用の権限・確認・再読込をどのコマンドが持つかを決める。
