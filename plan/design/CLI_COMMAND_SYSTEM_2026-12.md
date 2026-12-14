@@ -144,6 +144,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 | 試験 | 何を固定するか |
 | --- | --- |
 | `TestCommandSystemCoversTheDispatchSurface` | 全 dispatch 語が1回だけ載り、名前空間・動詞が宣言済みである |
+| `TestEveryEntranceReadsTheSameCatalog`（cmd/tei） | `command-catalog` の文書を共有`cliops.Decode`で読み、Studio surface・補完・名前空間索引・aliasが同じ文書と一致する（入口共通の受入） |
 | `TestCommandSystemTypedOutputMatchesDiscovery` | advertised 記録と台帳の型付き欄が一致する |
 | `TestCommandSystemNestedGrammar` | `model`・`three-element` の副コマンド grammar が既存表と一致する |
 | `TestExitCodeTableIsTheSingleLinuxConventionalTable` | 表の一意性・0/1/2/3 の範囲・代表符号と `envelopeExitCode` の一致 |
