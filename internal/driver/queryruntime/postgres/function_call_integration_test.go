@@ -35,7 +35,11 @@ func TestDatabaseFunctionCallPostgresIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal("cannot initialize PostgreSQL driver")
 	}
-	defer db.Close()
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close database: %v", err)
+		}
+	})
 	db.SetMaxOpenConns(1)
 	var dbName string
 	if err := db.QueryRowContext(ctx, "SELECT current_database()").Scan(&dbName); err != nil ||
@@ -62,7 +66,9 @@ func TestDatabaseFunctionCallPostgresIntegration(t *testing.T) {
 	t.Cleanup(func() {
 		cleanupCtx, stop := context.WithTimeout(context.Background(), 10*time.Second)
 		defer stop()
-		_, _ = db.ExecContext(cleanupCtx, "DROP SCHEMA IF EXISTS customer_api CASCADE")
+		if _, err := db.ExecContext(cleanupCtx, "DROP SCHEMA IF EXISTS customer_api CASCADE"); err != nil {
+			t.Errorf("drop fixture schema: %v", err)
+		}
 	})
 
 	// The declaration names the function, its IN parameters and the result
@@ -89,11 +95,14 @@ func TestDatabaseFunctionCallPostgresIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExecuteCallable error: %v", err)
 	}
-	if len(raw.Result.Columns) != 2 {
-		t.Fatalf("columns=%v, want the function's two result columns", raw.Result.Columns)
+	if len(raw.Result.Columns) != 2 || raw.Result.Columns[0] != "found_id" || raw.Result.Columns[1] != "found_name" {
+		t.Fatalf("columns=%v, want [found_id found_name]", raw.Result.Columns)
 	}
 	if len(raw.Result.Rows) != 1 {
 		t.Fatalf("rows=%d, want exactly the one matching customer", len(raw.Result.Rows))
+	}
+	if len(raw.Result.Rows[0]) != 2 {
+		t.Fatalf("row width=%d, want 2", len(raw.Result.Rows[0]))
 	}
 	if got := raw.Result.Rows[0][0]; got != "C2" {
 		t.Fatalf("found id=%v, want C2 (the declared parameter did not reach the function)", got)
@@ -110,6 +119,9 @@ func TestDatabaseFunctionCallPostgresIntegration(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("ExecuteCallable (second call) error: %v", err)
+	}
+	if len(second.Result.Columns) != 2 || second.Result.Columns[0] != "found_id" || second.Result.Columns[1] != "found_name" {
+		t.Fatalf("empty result columns=%v, want [found_id found_name]", second.Result.Columns)
 	}
 	if len(second.Result.Rows) != 0 {
 		t.Fatalf("rows=%d with the wrong tenant, want 0", len(second.Result.Rows))
