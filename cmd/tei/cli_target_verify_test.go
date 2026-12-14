@@ -178,7 +178,10 @@ func TestTargetVerificationRefusesAnExpectationThisRunDidNotLower(t *testing.T) 
 	  "cases": [{"name": "other rule", "record": {},
 	            "expect": {"sales.order_line.quantity_positive": "undecided"}}]
 	}`)
-	outDir := filepath.Join(t.TempDir(), "app")
+	// Build prepares a sibling temporary directory under the output parent.
+	// Leaving that parent absent also observes whether build preparation began.
+	outParent := filepath.Join(t.TempDir(), "not-created")
+	outDir := filepath.Join(outParent, "app")
 	code, envelope := runTargetFailure(t,
 		"-workspace", workspaceRoot,
 		"-out", outDir,
@@ -199,6 +202,9 @@ func TestTargetVerificationRefusesAnExpectationThisRunDidNotLower(t *testing.T) 
 	if envelope.Result.Verification != nil {
 		t.Fatal("a case refused before the build produced a verification report")
 	}
+	if _, err := os.Stat(outParent); !os.IsNotExist(err) {
+		t.Fatalf("a case refused before the build created the output parent: %v", err)
+	}
 	if _, err := os.Stat(outDir); !os.IsNotExist(err) {
 		t.Fatalf("a case refused before the build wrote the output: %v", err)
 	}
@@ -214,7 +220,10 @@ func TestTargetVerificationRefusesARelationWideRule(t *testing.T) {
 	  "cases": [{"name": "relation answer", "record": {},
 	            "expect": {"sales.order.lines.line_number_unique": "satisfied"}}]
 	}`)
-	outDir := filepath.Join(t.TempDir(), "app")
+	// Build prepares a sibling temporary directory under the output parent.
+	// Leaving that parent absent also observes whether build preparation began.
+	outParent := filepath.Join(t.TempDir(), "not-created")
+	outDir := filepath.Join(outParent, "app")
 	code, envelope := runTargetFailure(t,
 		"-workspace", workspaceRoot,
 		"-out", outDir,
@@ -235,6 +244,9 @@ func TestTargetVerificationRefusesARelationWideRule(t *testing.T) {
 	}
 	if envelope.Result.Verification != nil {
 		t.Fatal("a case refused before the build produced a verification report")
+	}
+	if _, err := os.Stat(outParent); !os.IsNotExist(err) {
+		t.Fatalf("a case refused before the build created the output parent: %v", err)
 	}
 	if _, err := os.Stat(outDir); !os.IsNotExist(err) {
 		t.Fatalf("a relation-wide case refused before the build wrote the output: %v", err)
