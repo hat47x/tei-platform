@@ -14,7 +14,7 @@
 
 ## 現在地（2026-12-14、Round 226）
 
-- reference testは**331 PASS**（base `918470bcfa`）。`go test ./reference/... -timeout 20m`はexit 0。
+- reference testは**331 PASS**（base `6557b4af03`）。製品builtinは47名（drift guardで全分類済み）。`go test ./reference/... -timeout 20m`はexit 0。
 - #7154の存在量化子（some-above/some-below/some-outside）をreferenceへ対応済み
   （製品意味と照合する5テスト。`TestReferenceImplementationNamesMatchProductBuiltins`に3名を追加）。
 - 上流#8748が`HeaderDetailCoverage.Coverage`とcomplete/partial/unestablished分類を復元し、
