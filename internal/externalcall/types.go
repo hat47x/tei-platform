@@ -401,7 +401,10 @@ type Result struct {
 	// JournalError names a failure to append the attempt record after the
 	// request left the process. The response observation is still returned; a
 	// missing record must not be read as "nothing was sent".
-	JournalError    string        `json:"journalError,omitempty"`
+	JournalError string `json:"journalError,omitempty"`
+	// OutputError reports a failed optional result-file write without
+	// discarding the already observed transport result.
+	OutputError     string        `json:"outputError,omitempty"`
 	Retry           Retry         `json:"retry"`
 	ReplaySignal    string        `json:"replaySignal,omitempty"`
 	Lookup          *LookupResult `json:"lookup,omitempty"`

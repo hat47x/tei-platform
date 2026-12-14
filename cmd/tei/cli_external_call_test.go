@@ -200,6 +200,7 @@ type externalCallResult struct {
 		Number int    `json:"number"`
 		Replay string `json:"replay"`
 	} `json:"attempt"`
+	OutputError  string `json:"outputError"`
 	ReplaySignal string `json:"replaySignal"`
 	Receipt      *struct {
 		RecordedAt string `json:"recordedAt"`
@@ -544,4 +545,35 @@ func TestExternalCallCLIEndToEnd(t *testing.T) {
 			t.Fatalf("a locked journal still sent the request")
 		}
 	})
+}
+
+func TestExternalCallCLIOutputFailureKeepsObservation(t *testing.T) {
+	binary := sharedCLIBinary(t)
+	server := &externalAPIServer{keys: map[string]bool{}, authorization: "e2e-token"}
+	httpServer := httptest.NewServer(server.handler(t))
+	defer httpServer.Close()
+	directory := t.TempDir()
+	bindingPath := writeBinding(t, directory, httpServer.URL, 0)
+	journalPath := filepath.Join(directory, "journal.jsonl")
+	base := []string{"external-call", "-document", documentPath(t), "-binding", bindingPath, "-operation", "createOrder",
+		"-input", "customerId=C1", "-input", "quantity=3", "-input", "unitPrice=12.50", "-input", "currency=JPY",
+		"-idempotency-key", "K-output-failure", "-journal", journalPath}
+	env := []string{"TEI_EXTERNAL_API_TOKEN=e2e-token"}
+
+	// A directory cannot be written as a result file, even as a privileged
+	// user. This failure occurs after the actual response is observed.
+	envelope, code, _ := runExternalCall(t, binary, env, append(append([]string{}, base...), "-out", directory)...)
+	if code != 1 || !envelope.OK || envelope.Result.OutputError == "" ||
+		envelope.Result.Outcome != "response-received" || envelope.Result.ExternalEffect != "unknown" ||
+		envelope.Result.Response == nil || envelope.Result.Response.Status != 201 || envelope.Result.Receipt == nil {
+		t.Fatalf("lost response on output failure: code=%d envelope=%+v", code, envelope)
+	}
+	if server.hitCount() != 1 {
+		t.Fatalf("receiver count = %d, want 1", server.hitCount())
+	}
+	envelope, code, _ = runExternalCall(t, binary, env, base...)
+	if code != 2 || envelope.OK || envelope.Error == nil || envelope.Error.Code != "SEND_REPEATS_A_RECORDED_ATTEMPT" ||
+		server.hitCount() != 1 {
+		t.Fatalf("output failure allowed duplicate send: code=%d envelope=%+v hits=%d", code, envelope, server.hitCount())
+	}
 }

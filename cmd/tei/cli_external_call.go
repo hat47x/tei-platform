@@ -235,7 +235,13 @@ func runExternalCallCommand(out io.Writer, args externalCallArgs) (int, error) {
 
 	if args.outPath != "" {
 		if writeErr := writeExternalCallDocument(args.outPath, result); writeErr != nil {
-			return failure("OUTPUT_WRITE_FAILED", writeErr)
+			if args.dryRun {
+				return failure("OUTPUT_WRITE_FAILED", writeErr)
+			}
+			// The request has already been attempted. Preserve the observation
+			// and journal receipt in stdout even if the optional file fails.
+			result.OutputError = writeErr.Error()
+			recordExit = 1
 		}
 	}
 
