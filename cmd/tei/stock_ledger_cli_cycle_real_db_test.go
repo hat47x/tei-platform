@@ -909,6 +909,13 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 			t.Fatalf("stock item %s on_hand_at_least_reorder_point=%q, expected %q", key, got, answer)
 		}
 	}
+	// The undecided row states why, and the sentence names the attribute the
+	// comparison could not read. Item 12 holds NULL for reorder_point, which is
+	// a value that is absent rather than one that was never fetched.
+	const wantReorderReason = "value-null (attribute stock.stock_item.reorder_point)"
+	if got := reorderReport.Result.PerRowUndecided["12"]["stock.stock_item.on_hand_at_least_reorder_point"]; got != wantReorderReason {
+		t.Fatalf("the view's row reason is %q, expected %q", got, wantReorderReason)
+	}
 
 	reorder := generateTarget(t, cli, workspace, filepath.Join(t.TempDir(), "reorder"), "example.com/stockcycle",
 		"stock.stock_item.on_hand_non_negative", "stock.stock_item.on_hand_at_least_reorder_point")
@@ -932,6 +939,33 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 	if !reflect.DeepEqual(reorderAnswers, wantReorderAnswers) {
 		t.Fatalf("the reorder point answers are %v, hand-written %v", reorderAnswers, wantReorderAnswers)
 	}
+	// The generated application reports the same reason for the same row. The
+	// answers array keeps its shape for callers that only need the answer;
+	// `reasons=1` adds the reasons beside them.
+	var reorderDetail struct {
+		Coverage string              `json:"coverage"`
+		Answers  []map[string]string `json:"answers"`
+		Reasons  []map[string]string `json:"reasons"`
+	}
+	if err := json.Unmarshal([]byte(reorderServer.get(t, "/read?warehouse_id=1&reasons=1")), &reorderDetail); err != nil {
+		t.Fatalf("the generated reason response is not JSON: %v", err)
+	}
+	if reorderDetail.Coverage != "complete" {
+		t.Fatalf("the generated read is %q, expected complete", reorderDetail.Coverage)
+	}
+	if !reflect.DeepEqual(reorderDetail.Answers, wantReorderAnswers) {
+		t.Fatalf("the generated reason response answers are %v, hand-written %v", reorderDetail.Answers, wantReorderAnswers)
+	}
+	if got := reorderDetail.Reasons[1]["stock.stock_item.on_hand_at_least_reorder_point"]; got != wantReorderReason {
+		t.Fatalf("the generated row reason is %q, expected %q", got, wantReorderReason)
+	}
+	for _, row := range []int{0, 2} {
+		for rule, reason := range reorderDetail.Reasons[row] {
+			if reason != "" {
+				t.Fatalf("decided row %d carries the reason %q for %s", row, reason, rule)
+			}
+		}
+	}
 	reorderHeaders, reorderRows := screenTable(t, reorderServer.get(t, "/?warehouse_id=1"))
 	if !reflect.DeepEqual(reorderHeaders, []string{
 		"row number", "stock.stock_item.on_hand", "stock.stock_item.reorder_point",
@@ -947,6 +981,10 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 		{"3", "120", "10", "satisfied", "satisfied"},
 	}) {
 		t.Fatalf("the reorder point screen's rows are %v", reorderRows)
+	}
+	reorderPage := reorderServer.get(t, "/?warehouse_id=1")
+	if !strings.Contains(reorderPage, `<td class="reason">`+wantReorderReason+`</td>`) {
+		t.Fatalf("the screen does not state the undecided row's reason:\n%s", reorderPage)
 	}
 	reorderServer.stop()
 
@@ -1686,7 +1724,8 @@ func (s *generatedServer) get(t *testing.T, path string) string {
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		t.Fatalf("GET %s answered %d", path, response.StatusCode)
+		errorBody, _ := io.ReadAll(response.Body)
+		t.Fatalf("GET %s answered %d: %s", path, response.StatusCode, errorBody)
 	}
 	body, err := io.ReadAll(response.Body)
 	if err != nil {
@@ -1711,6 +1750,13 @@ func decodeReadAnswers(t *testing.T, body string) []map[string]string {
 // rule names somewhere on the page would not catch that.
 func screenTable(t *testing.T, screen string) ([]string, [][]string) {
 	t.Helper()
+	// The page may carry a second table (the undecided reasons). This helper
+	// reads the first table, the one with a row per read row.
+	if start := strings.Index(screen, "<table>"); start >= 0 {
+		if end := strings.Index(screen[start:], "</table>"); end >= 0 {
+			screen = screen[start : start+end]
+		}
+	}
 	rowExpression := regexp.MustCompile(`(?s)<tr>(.*?)</tr>`)
 	cellExpression := regexp.MustCompile(`(?s)<td[^>]*>(.*?)</td>`)
 	rows := rowExpression.FindAllStringSubmatch(screen, -1)
@@ -1783,10 +1829,11 @@ func redactDSNs(args []string) []string {
 type viewReport struct {
 	OK     bool `json:"ok"`
 	Result struct {
-		Coverage    string                       `json:"coverage"`
-		Rows        []json.RawMessage            `json:"rows"`
-		PerRow      map[string]map[string]string `json:"perRow"`
-		PerRelation map[string]string            `json:"perRelation"`
+		Coverage        string                       `json:"coverage"`
+		Rows            []json.RawMessage            `json:"rows"`
+		PerRow          map[string]map[string]string `json:"perRow"`
+		PerRowUndecided map[string]map[string]string `json:"perRowUndecided"`
+		PerRelation     map[string]string            `json:"perRelation"`
 	} `json:"result"`
 }
 

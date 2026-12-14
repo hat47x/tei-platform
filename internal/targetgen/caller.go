@@ -143,7 +143,7 @@ func readRecord(input io.Reader) (record, error) {
 	b.WriteString("\t\tfmt.Fprintln(os.Stderr, \"invalid record:\", err)\n")
 	b.WriteString("\t\tos.Exit(1)\n")
 	b.WriteString("\t}\n")
-	b.WriteString("\tresults := evaluate(row)\n")
+	b.WriteString("\tresults, _ := evaluate(row)\n")
 	b.WriteString("\tid := make([]string, 0, len(results))\n")
 	b.WriteString("\tfor rule := range results {\n")
 	b.WriteString("\t\tid = append(id, rule)\n")
@@ -191,7 +191,7 @@ func readRecord(input io.Reader) (record, error) {
 		b.WriteString("\t}\n")
 		b.WriteString("\trows := reading.Rows\n")
 		b.WriteString("\tfor i, row := range rows {\n")
-		b.WriteString("\t\tresults := evaluate(recordOf(row))\n")
+		b.WriteString("\t\tresults, _ := evaluate(recordOf(row))\n")
 		b.WriteString("\t\tid := make([]string, 0, len(results))\n")
 		b.WriteString("\t\tfor rule := range results {\n")
 		b.WriteString("\t\t\tid = append(id, rule)\n")
@@ -215,12 +215,16 @@ func readRecord(input io.Reader) (record, error) {
 		b.WriteString("\treturn text, \"\", false\n")
 		b.WriteString("}\n\n")
 	}
-	b.WriteString("// evaluate asks every generated Rule about the same record.\n")
-	b.WriteString("func evaluate(row record) map[string]string {\n")
+	b.WriteString("// evaluate asks every generated Rule about the same record. It returns the\n")
+	b.WriteString("// answers and, for each Rule that answered undecided, the reason the product\n")
+	b.WriteString("// read reports for the same record.\n")
+	b.WriteString("func evaluate(row record) (map[string]string, map[string]string) {\n")
 	b.WriteString("\tresults := make(map[string]string, ")
 	fmt.Fprintf(&b, "%d)\n", len(entries))
+	b.WriteString("\treasons := make(map[string]string, ")
+	fmt.Fprintf(&b, "%d)\n", len(entries))
 	for _, e := range entries {
-		fmt.Fprintf(&b, "\tresults[%q] = ", e.Rule.ID)
+		fmt.Fprintf(&b, "\tresults[%q], reasons[%q] = ", e.Rule.ID, e.Rule.ID)
 		if e.Rule.LimitAttribute != "" {
 			fmt.Fprintf(&b, "readAtMost(%q, %q, %q, %q, row, %s)\n", e.Rule.Attribute, e.Rule.AttributeType, e.Rule.LimitAttributeType, e.Rule.LimitAttribute, e.Check)
 		} else if e.Rule.FloorAttribute != "" {
@@ -235,7 +239,7 @@ func readRecord(input io.Reader) (record, error) {
 			fmt.Fprintf(&b, "readPositive(%q, %q, row, %s)\n", e.Rule.Attribute, e.Rule.AttributeType, e.Check)
 		}
 	}
-	b.WriteString("\treturn results\n")
+	b.WriteString("\treturn results, reasons\n")
 	b.WriteString("}\n\n")
 	if len(relationEntries) != 0 {
 		writeRelationEmitter(&b, relationEntries)
@@ -287,11 +291,18 @@ func readRecord(input io.Reader) (record, error) {
 		b.WriteString("\t\tw.Header().Set(\"TEI-Coverage-Why\", reading.Why)\n")
 		b.WriteString("\t\trows := reading.Rows\n")
 		b.WriteString("\t\tanswers := make([]map[string]string, 0, len(rows))\n")
+		b.WriteString("\t\trowReasons := make([]map[string]string, 0, len(rows))\n")
 		b.WriteString("\t\tfor _, row := range rows {\n")
-		b.WriteString("\t\t\tanswers = append(answers, evaluate(recordOf(row)))\n")
+		b.WriteString("\t\t\trowAnswers, reasons := evaluate(recordOf(row))\n")
+		b.WriteString("\t\t\tanswers = append(answers, rowAnswers)\n")
+		b.WriteString("\t\t\trowReasons = append(rowReasons, reasons)\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tbody := any(answers)\n")
+		b.WriteString("\t\tif r.URL.Query().Get(\"reasons\") == \"1\" {\n")
+		b.WriteString("\t\t\tbody = map[string]any{\"coverage\": reading.Coverage, \"why\": reading.Why, \"answers\": answers, \"reasons\": rowReasons}\n")
 		b.WriteString("\t\t}\n")
 		b.WriteString("\t\tw.Header().Set(\"Content-Type\", \"application/json\")\n")
-		b.WriteString("\t\tif err := json.NewEncoder(w).Encode(answers); err != nil {\n")
+		b.WriteString("\t\tif err := json.NewEncoder(w).Encode(body); err != nil {\n")
 		b.WriteString("\t\t\thttp.Error(w, err.Error(), http.StatusInternalServerError)\n")
 		b.WriteString("\t\t}\n")
 		b.WriteString("\t})\n")
@@ -364,9 +375,14 @@ func serve() {
 			http.Error(w, "invalid record: "+err.Error(), http.StatusBadRequest)
 			return
 		}
+		answers, reasons := evaluate(row)
+		body := any(answers)
+		if r.URL.Query().Get("reasons") == "1" {
+			body = map[string]any{"answers": answers, "reasons": reasons}
+		}
 		w.Header().Set("Content-Type", "application/json")
 		encoder := json.NewEncoder(w)
-		if err := encoder.Encode(evaluate(row)); err != nil {
+		if err := encoder.Encode(body); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
 	})
@@ -385,16 +401,22 @@ func serve() {
 		writeScreenHandler(&b, reader, rules)
 	}
 	b.WriteString(`// readPositive reads one attribute and evaluates the generated check.
-// A value the record does not hold, or holds as null, is undecided; so is a
-// value the declared type cannot carry.
-func readPositive(attribute, attributeType string, row record, check func(*big.Rat) Result) string {
+// A value the record does not hold, or holds as null, is undecided and keeps
+// the reason the product read reports for the same attribute.
+func readPositive(attribute, attributeType string, row record, check func(*big.Rat) Result) (string, string) {
 	value, state := row.number(attribute, attributeType)
 	switch state {
 	case "present":
-		return string(check(value))
+		return string(check(value)), ""
 	default:
-		return string(Undecided)
+		return string(Undecided), rowReason("value-"+state, attribute)
 	}
+}
+
+// rowReason renders the undecided reason of one row rule the way the product
+// read reports it: the reason word and the attribute it is about.
+func rowReason(reason, attribute string) string {
+	return fmt.Sprintf("%s (attribute %s)", reason, attribute)
 }
 // number returns the value of attribute and how the record holds it. The
 // declared type decides which parser reads the value, so a value the type
@@ -429,21 +451,37 @@ func (r record) number(attribute, attributeType string) (*big.Rat, string) {
 `)
 	if hasAtMost(entries) {
 		b.WriteString(`
-// readAtMost reads the value and limit using their declared types.
-func readAtMost(valueAttribute, valueType, limitType, limitAttribute string, row record, check func(*big.Rat, *big.Rat) Result) string {
-	value, _ := row.number(valueAttribute, valueType)
-	limit, _ := row.number(limitAttribute, limitType)
-	return string(check(value, limit))
+// readAtMost reads the value and limit using their declared types. The first
+// input that cannot be compared keeps its own reason, in the order the
+// declaration lists the inputs.
+func readAtMost(valueAttribute, valueType, limitType, limitAttribute string, row record, check func(*big.Rat, *big.Rat) Result) (string, string) {
+	value, valueState := row.number(valueAttribute, valueType)
+	if valueState != "present" {
+		return string(Undecided), rowReason("value-"+valueState, valueAttribute)
+	}
+	limit, limitState := row.number(limitAttribute, limitType)
+	if limitState != "present" {
+		return string(Undecided), rowReason("value-"+limitState, limitAttribute)
+	}
+	return string(check(value, limit)), ""
 }
 `)
 	}
 	if hasAtLeast(entries) {
 		b.WriteString(`
-// readAtLeast reads the value and floor using their declared types.
-func readAtLeast(valueAttribute, valueType, floorType, floorAttribute string, row record, check func(*big.Rat, *big.Rat) Result) string {
-	value, _ := row.number(valueAttribute, valueType)
-	floor, _ := row.number(floorAttribute, floorType)
-	return string(check(value, floor))
+// readAtLeast reads the value and floor using their declared types. The first
+// input that cannot be compared keeps its own reason, in the order the
+// declaration lists the inputs.
+func readAtLeast(valueAttribute, valueType, floorType, floorAttribute string, row record, check func(*big.Rat, *big.Rat) Result) (string, string) {
+	value, valueState := row.number(valueAttribute, valueType)
+	if valueState != "present" {
+		return string(Undecided), rowReason("value-"+valueState, valueAttribute)
+	}
+	floor, floorState := row.number(floorAttribute, floorType)
+	if floorState != "present" {
+		return string(Undecided), rowReason("value-"+floorState, floorAttribute)
+	}
+	return string(check(value, floor)), ""
 }
 `)
 	}
@@ -455,20 +493,30 @@ func readAtLeast(valueAttribute, valueType, floorType, floorAttribute string, ro
 // readWithin reads the attributes a generated within check binds and evaluates
 // it with a known Read Attempt. The value and its upper bound may have
 // different declared types, so each is read with its own parser.
-func readWithin(valueType, highType, highAttribute string, row record, check func(func(string) (WithinReading, error)) (Result, string, error)) string {
+func readWithin(valueType, highType, highAttribute string, row record, check func(func(string) (WithinReading, error)) (Result, string, error)) (string, string) {
+	// firstMissing names the first bound attribute the record does not hold, in
+	// the order the check reads them, so an undecided answer keeps that
+	// attribute's own reason.
+	firstMissing := ""
 	read := func(attribute string) (WithinReading, error) {
 		typ := valueType
 		if attribute == highAttribute {
 			typ = highType
 		}
 		value, state := row.number(attribute, typ)
+		if state != "present" && firstMissing == "" {
+			firstMissing = attribute
+		}
 		return WithinReading{State: state, Value: value, Attempt: "application", AttemptKnown: true}, nil
 	}
-	result, _, err := check(read)
+	result, reason, err := check(read)
 	if err != nil {
-		return "error:" + err.Error()
+		return "error:" + err.Error(), ""
 	}
-	return string(result)
+	if result == Undecided && reason != "" && firstMissing != "" {
+		return string(result), rowReason(reason, firstMissing)
+	}
+	return string(result), ""
 }
 `)
 	}
@@ -476,7 +524,7 @@ func readWithin(valueType, highType, highAttribute string, row record, check fun
 		b.WriteString(`
 // readPresence reports whether the attribute was read and holds a value.
 // A missing key was never fetched; a nil value was read and holds null.
-func readPresence(attribute string, row record, check func(func(string) (PresenceReading, error)) (Result, string, error)) string {
+func readPresence(attribute string, row record, check func(func(string) (PresenceReading, error)) (Result, string, error)) (string, string) {
 	read := func(name string) (PresenceReading, error) {
 		value, fetched := row[name]
 		switch {
@@ -488,11 +536,14 @@ func readPresence(attribute string, row record, check func(func(string) (Presenc
 			return PresenceReading{State: "present"}, nil
 		}
 	}
-	result, _, err := check(read)
+	result, reason, err := check(read)
 	if err != nil {
-		return "error:" + err.Error()
+		return "error:" + err.Error(), ""
 	}
-	return string(result)
+	if result == Undecided && reason != "" {
+		return string(result), rowReason(reason, attribute)
+	}
+	return string(result), ""
 }
 `)
 	}
@@ -501,7 +552,7 @@ func readPresence(attribute string, row record, check func(func(string) (Presenc
 // readRequiredIf reports the presence of the required attribute and of the
 // attribute that triggers it. A missing key was never fetched; a nil value was
 // read and holds null.
-func readRequiredIf(requiredAttribute, triggerAttribute string, row record, check func(func(string) (PresenceReading, error)) (Result, string, error)) string {
+func readRequiredIf(requiredAttribute, triggerAttribute string, row record, check func(func(string) (PresenceReading, error)) (Result, string, error)) (string, string) {
 	read := func(name string) (PresenceReading, error) {
 		value, fetched := row[name]
 		switch {
@@ -513,11 +564,14 @@ func readRequiredIf(requiredAttribute, triggerAttribute string, row record, chec
 			return PresenceReading{State: "present"}, nil
 		}
 	}
-	result, _, err := check(read)
+	result, reason, err := check(read)
 	if err != nil {
-		return "error:" + err.Error()
+		return "error:" + err.Error(), ""
 	}
-	return string(result)
+	if result == Undecided && reason != "" {
+		return string(result), rowReason(reason, requiredAttribute)
+	}
+	return string(result), ""
 }
 `)
 	}
