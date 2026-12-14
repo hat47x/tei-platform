@@ -188,6 +188,7 @@ var cliCommandPlacements = map[string]cliCommandPlacement{
 	"plugin-plan-recheck":                    {"plugin", "plan", "recheck"},
 	"plugin-resolve":                         {"plugin", "", "resolve"},
 	"plugin-runtime-plan":                    {"plugin", "runtime", "plan"},
+	"project-index":                          {"workspace", "project", "index"},
 	"plugin-version-compatibility":           {"plugin", "version", "check"},
 	"provider-capabilities":                  {"operation", "capabilities", "show"},
 	"rea-evidence":                           {"adoption", "evidence", "show"},
