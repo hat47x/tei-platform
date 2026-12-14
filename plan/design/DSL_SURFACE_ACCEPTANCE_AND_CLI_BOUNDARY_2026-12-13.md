@@ -14,7 +14,7 @@
 
 ## 現在地（2026-12-14、Round 215）
 
-- reference testは**327 PASS**（base `4db6fe144b`）。`go test ./reference/... -timeout 20m`はexit 0。
+- reference testは**329 PASS**（base `4db6fe144b`）。`go test ./reference/... -timeout 20m`はexit 0。
 - #7154の存在量化子（some-above/some-below/some-outside）をreferenceへ対応済み
   （製品意味と照合する5テスト。`TestReferenceImplementationNamesMatchProductBuiltins`に3名を追加）。
 - 上流#8748が`HeaderDetailCoverage.Coverage`とcomplete/partial/unestablished分類を復元し、
@@ -64,7 +64,7 @@
 | --- | --- | --- | --- |
 | 存在量化子の語彙 | #7154 some-above/some-below/some-outside（targetgen＋実DB相互照合） | **対応済み**: referenceに同じ意味の実装と5テストを追加（324 PASS） | 製品registry照合テストに3名を固定済み |
 | coverage語彙 | #8748 unestablished（realization/mapping欠落・重複） | **対応済み**: 境界テスト`TestReferenceCoverageVocabularyBoundary`が製品定数と照合し、unestablishedを行集合coverageとして拒否することを固定 | READMEに境界を明記済み |
-| 初回利用者5手順 | #1119 手順0〜5完走、#2586 実DB読取路 | 射影Workspaceは`tei validate`相当の再読まで確認。実DB経路は未接続 | 受入材料（fixture・Expected・手順）を整備。実DBはOwner合意後 |
+| 初回利用者5手順 | #1119 手順0〜5完走、#2586 実DB読取路 | **進展**: 射影one-concept Workspaceが製品`tei validate`を通過（ok/exit 0実測）。relation keyのlocal名修飾と型一致の2バグを修正。実DB経路は未接続 | 実DB受入材料はOwner合意後 |
 | per運搬 | 製品`semantic.Validation`（row-scope規則） | `E_RULE_SCOPE`で明示拒否。推測しない | D3の受入条件を製品側運搬待ちとして固定 |
 | 構文参照文書 | #4169 parser宣言表からの参照文書生成 | **対応済み**: `TestDSLHeadsAreNotProductTopLevelDeclarations`が表と生成文書の両方でDSL頭の不在を固定 | READMEに境界を明記済み |
 | Studio一巡 | #4583 Studio自己生成 | **対応済み**: `TestProductLoaderDoesNotReadDSLFiles`が.dsl非読取を固定（Studio入力でもない） | READMEに境界を明記済み |

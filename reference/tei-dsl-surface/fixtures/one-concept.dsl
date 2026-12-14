@@ -12,7 +12,7 @@ macro defpair
 defpair Pair
 
 data Line
-  attribute line_id std.integer
+  attribute line_id demo.code
   relation pair to demo.pair one
     key line_id -> id
 

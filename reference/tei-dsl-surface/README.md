@@ -675,7 +675,16 @@ Relation（`relation <id> target=... cardinality=... keys=...`）とCandidate ke
 `TestCandidateKeyFieldMustBeUnique`）。native射影ではcanonical attribute IDとして書き、
 製品Loaderで保持される（`TestShellShowsCandidateKey`・`TestProjectNativeTEIWritesCandidateKey`）。
 候補キー・FD・Relationは宣言順で表示する（`TestShellDataBusinessRulesKeepDeclarationOrder`・`TestShellRelationsKeepDeclarationOrder`）。
-同じSymbolの候補キーは`E_DUPLICATE_ID`で拒否する（`TestCandidateKeySymbolMustBeUnique`）。\n候補キーとFDは同じID名前空間を共有し、衝突は`E_DUPLICATE_ID`（`TestBusinessRuleIDsShareOneNamespace`）。
+同じSymbolの候補キーは`E_DUPLICATE_ID`で拒否する（`TestCandidateKeySymbolMustBeUnique`）。
+候補キーとFDは同じID名前空間を共有し、衝突は`E_DUPLICATE_ID`（`TestBusinessRuleIDsShareOneNamespace`）。
+
+**relation keyの修飾**: `key <source> -> <target>`の各端は、alias・修飾済みcanonical IDは
+そのまま、裸のlocal symbolは**その端を所有するData**で修飾する（sourceは所属Data、targetは
+target Data）。製品native文法は修飾済みIDを要求し、単一segmentのkey端はunknown attributeとして
+拒否されるため、lowering時に修飾する（`TestOneConceptRelationKeysAreCanonical`）。keyの両端は
+同じ意味型identityを共有する必要があり、one-concept fixtureは`Line.line_id`と`Pair.id`を
+ともに`demo.code`に揃える（`TestOneConceptKeyEndpointsShareType`）。この射影は製品
+`tei validate -workspace fixtures/workspace-one-concept`を通過する（ok/exit 0実測）。
 functional-dependencyも`determinant`/`dependent`をloweringし、
 `functional-dependency <id> determinants=... dependents=...`として表示・native射影し、
 製品Loaderで保持される（`TestShellShowsFunctionalDependency`）。determinantがdependentより後に
