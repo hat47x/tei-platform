@@ -114,6 +114,6 @@ go run ./cmd/tei validate -workspace reference/workspace
 
 詳しい確認手順と参照用作業領域の範囲は[使い始める](getting-started.md)を参照してください。手順の掲載は、公開候補や最新のコミットが試験に合格したことを意味しません。
 
+## 設計資産のフィーチャ索引
 
-
-
+`tei project-index -workspace <root>` は、各 `index.tei.md` の `feature` 表からフィーチャの物理階層・宣言 parent・所有ファイル・宣言参照・観測参照・被覆・初見者向け `startHere` を読み取り専用で投影します。索引が一つも無い作業領域は `unindexed` の正常状態で、警告もエラーも出しません。`-format text` は同じ投影を端末向けの読み順として書きます。**投影は意味の受理・Build・実行・検証の証明ではなく、観測参照はその Load の Source Index に限ります。** 形式と未決事項は[設計資産のフィーチャ単位モジュール化](../plan/design/PROJECT_INDEX_AND_FEATURE_MODULES_2026-12.md)、使い方は[設計資産をフィーチャ単位に分ける](project-index.md)にあります。

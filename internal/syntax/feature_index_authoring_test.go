@@ -21,6 +21,25 @@ func parseFeatureIndex(t *testing.T, src string) (FeatureIndexAuthoring, error) 
 	return ParseFeatureIndexTable(document.Tables[0])
 }
 
+// The item names are the closed vocabulary the parser accepts. Naming each
+// constant here keeps the exported set and the words a document may write from
+// drifting apart, and makes an added item fail this test first.
+func TestFeatureIndexItemNamesAreTheAcceptedSet(t *testing.T) {
+	items := []FeatureIndexItem{
+		FeatureIndexItemTitle, FeatureIndexItemSummary, FeatureIndexItemParent,
+		FeatureIndexItemEntry, FeatureIndexItemRequires,
+	}
+	want := []string{"title", "summary", "parent", "entry", "requires"}
+	if len(items) != len(want) {
+		t.Fatalf("an item was added or dropped: %d values", len(items))
+	}
+	for i, item := range items {
+		if string(item) != want[i] {
+			t.Fatalf("items[%d]=%q want %q", i, item, want[i])
+		}
+	}
+}
+
 func TestFeatureIndexReadsTheMinimumFirstTimeReaderIndex(t *testing.T) {
 	parsed, err := parseFeatureIndex(t, featureIndexDocument("<!-- tei: feature sales -->",
 		"| title | 販売 |",

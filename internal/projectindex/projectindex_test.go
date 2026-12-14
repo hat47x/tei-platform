@@ -240,10 +240,11 @@ func TestAParentCycleIsBrokenAndReported(t *testing.T) {
 
 func TestEntriesMustExistAndBelongToTheFeature(t *testing.T) {
 	index := Build(
-		files("semantic/index.tei.md", "semantic/shared.tei.md", "semantic/sales/index.tei.md", "semantic/sales/order.tei.md"),
+		files("semantic/index.tei.md", "semantic/shared.tei.md", "semantic/sales/index.tei.md", "semantic/sales/order.tei.md", "semantic/sales/pricing/index.tei.md", "semantic/sales/pricing/price.tei.md"),
 		[]workspace.FeatureIndex{
 			indexAt("semantic/index.tei.md", "design", "設計", "全体。", "", []string{"shared.tei.md"}, nil),
-			indexAt("semantic/sales/index.tei.md", "sales", "販売", "販売。", "", []string{"order.tei.md", "missing.tei.md", "../shared.tei.md"}, nil),
+			indexAt("semantic/sales/index.tei.md", "sales", "販売", "販売。", "", []string{"order.tei.md", "missing.tei.md", "pricing/price.tei.md"}, nil),
+			indexAt("semantic/sales/pricing/index.tei.md", "pricing", "価格", "価格。", "", nil, nil),
 		},
 		sourceindex.Index{},
 	)
@@ -347,6 +348,70 @@ func TestCoverageWarnsOnlyInsideAnIndexedRoot(t *testing.T) {
 	if len(findingsByCode(index, "FEATURE_INDEX_FILE_UNOWNED")) != 1 {
 		t.Fatalf("findings=%+v", index.Findings)
 	}
+}
+
+func TestStructuralMistakesUseTheirOwnFindingCodes(t *testing.T) {
+	t.Run("one directory with two entry indexes", func(t *testing.T) {
+		index := Build(
+			files("semantic/a/index.tei.md", "semantic/a/other.tei.md"),
+			[]workspace.FeatureIndex{
+				indexAt("semantic/a/index.tei.md", "a", "A", "A.", "", nil, nil),
+				indexAt("semantic/a/other.tei.md", "b", "B", "B.", "", nil, nil),
+			},
+			sourceindex.Index{},
+		)
+		if len(findingsByCode(index, "FEATURE_INDEX_DUPLICATE_DIR")) != 1 {
+			t.Fatalf("findings=%+v", index.Findings)
+		}
+	})
+	t.Run("duplicate entry row", func(t *testing.T) {
+		index := Build(
+			files("semantic/a/index.tei.md", "semantic/a/x.tei.md"),
+			[]workspace.FeatureIndex{indexAt("semantic/a/index.tei.md", "a", "A", "A.", "", []string{"x.tei.md", "x.tei.md"}, nil)},
+			sourceindex.Index{},
+		)
+		if len(findingsByCode(index, "FEATURE_INDEX_ENTRY_DUPLICATE")) != 1 {
+			t.Fatalf("findings=%+v", index.Findings)
+		}
+	})
+	t.Run("entry leaves the feature", func(t *testing.T) {
+		index := Build(
+			files("semantic/a/index.tei.md", "semantic/b/x.tei.md"),
+			[]workspace.FeatureIndex{indexAt("semantic/a/index.tei.md", "a", "A", "A.", "", []string{"../b/x.tei.md"}, nil)},
+			sourceindex.Index{},
+		)
+		if len(findingsByCode(index, "FEATURE_INDEX_ENTRY_OUTSIDE")) != 1 {
+			t.Fatalf("findings=%+v", index.Findings)
+		}
+	})
+	t.Run("duplicate requirement row", func(t *testing.T) {
+		index := Build(
+			files("semantic/a/index.tei.md", "semantic/b/index.tei.md"),
+			[]workspace.FeatureIndex{
+				indexAt("semantic/a/index.tei.md", "a", "A", "A.", "", nil, []string{"b", "b"}),
+				indexAt("semantic/b/index.tei.md", "b", "B", "B.", "", nil, nil),
+			},
+			sourceindex.Index{},
+		)
+		if len(findingsByCode(index, "FEATURE_INDEX_REQUIRE_DUPLICATE")) != 1 {
+			t.Fatalf("findings=%+v", index.Findings)
+		}
+	})
+	t.Run("declared subject is never read", func(t *testing.T) {
+		index := Build(
+			files("semantic/a/index.tei.md", "semantic/b/index.tei.md", "semantic/b/b.tei.md"),
+			[]workspace.FeatureIndex{
+				indexAt("semantic/a/index.tei.md", "a", "A", "A.", "", nil, []string{"b.b"}),
+				indexAt("semantic/b/index.tei.md", "b", "B", "B.", "", nil, nil),
+			},
+			sourceindex.Index{References: []sourceindex.Reference{
+				definition("b.b", "semantic/b/b.tei.md"),
+			}},
+		)
+		if len(findingsByCode(index, "FEATURE_INDEX_REQUIRE_UNOBSERVED")) != 1 {
+			t.Fatalf("findings=%+v", index.Findings)
+		}
+	})
 }
 
 func TestAFeatureAndASubjectWithTheSameIDPreferTheFeatureEdge(t *testing.T) {

@@ -407,11 +407,10 @@ var (
 		Name:          "project-index",
 		Effect:        "read-only",
 		Required:      []string{"-workspace"},
-		Optional:      []string{"-format text: the reading order, purposes, first documents, references and findings for a first-time reader"},
+		Optional:      []string{"-format text: the reading order, purposes, first documents, references and findings for a first-time reader", "-json: the envelope spelling of -format json"},
 		Output:        "json; the feature tree, first-reading order, file ownership, declared and observed references, coverage, and findings from the Workspace's index.tei.md documents; an unindexed Workspace is a valid empty map, not an error. -format text writes the same projection for a reader",
 		SchemaVersion: "tei.cli.project-index/v0",
 		JSONContract:  "enveloped",
-		Modes:         []string{"indexed", "unindexed"},
 	}
 
 	knowledgeContextCommandDecl = cliCommandDecl{

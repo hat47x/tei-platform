@@ -298,11 +298,31 @@ func assignFiles(features []Feature, byID map[core.CanonicalID]int, accepted []w
 	}
 }
 
+// hasDotDotSegment reports whether a feature-relative path tries to leave its
+// directory. The Markdown parser already refuses it; this check keeps the
+// builder total for callers that construct an index without the parser.
+func hasDotDotSegment(p string) bool {
+	for _, segment := range strings.Split(p, "/") {
+		if segment == ".." {
+			return true
+		}
+	}
+	return false
+}
+
 func assignEntries(features []Feature, byID map[core.CanonicalID]int, accepted []workspace.FeatureIndex, owned map[string]core.CanonicalID, out *Index) {
 	for _, index := range accepted {
 		at := byID[index.ID]
 		seen := map[string]bool{}
 		for _, entry := range index.Entries {
+			if path.IsAbs(entry.Path) || hasDotDotSegment(entry.Path) {
+				out.Findings = append(out.Findings, Finding{
+					Code: "FEATURE_INDEX_ENTRY_OUTSIDE", Severity: SeverityError,
+					Message: fmt.Sprintf("feature %s entry %q leaves the feature directory", index.ID, entry.Path),
+					Path:    index.File, Range: rangePointer(entry.Range),
+				})
+				continue
+			}
 			resolved := path.Join(index.Dir, entry.Path)
 			if resolved == "" || strings.HasPrefix(resolved, "../") || path.IsAbs(resolved) {
 				out.Findings = append(out.Findings, Finding{

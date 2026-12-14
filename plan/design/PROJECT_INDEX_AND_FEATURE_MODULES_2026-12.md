@@ -123,7 +123,7 @@ S0 を正常とすることは、索引の導入が「全ファイルを一度�
 - `feature` 以外の印の語、または ID 以外の余分な語
 - 未知の item、空の value
 - `title`・`summary`・`parent` の重複、`title`・`summary` の欠落
-- `entry` の絶対パス、`\`、空のパス区間、`..` によるフィーチャディレクトリの外への移動
+- `entry` の絶対パス、バックスラッシュ、空のパス区間、`..` によるフィーチャディレクトリの外への移動
 - 不正な canonical ID（大文字、先頭数字、`..`、末尾の `.`）
 
 `entry` の `..` を拒否する理由は、親や子のフィーチャを指す経路と、自分の所有文書を指す経路を混ぜないためです。親子はフィーチャツリーで表し、`entry` は自分の所有文書だけを並べます。
@@ -210,6 +210,7 @@ tei project-index -workspace <root>
 - 読み取り専用。索引を書かない、Source を変えない、権限を与えない。
 - `-world` と位置引数は拒否する。
 - `-format json`（既定）は封筒、`-format text` は §8 の読み順を端末向けに書く。テキストも同じ Load・同じ Source Index・同じ `projectindex.Build` の投影であり、第二の計算ではない。
+- `-json` は既存の封筒コマンドと同じ綴りとして受け、`-format json` と同じ結果を返す。
 - 封筒は `schemaVersion: tei.cli.project-index/v0`、`ok`、`result`。
 - `result.mode` は `indexed` または `unindexed`。
 - `result.features` は索引のファイル順。各要素は `id`、`title`、`summary`、`file`、`dir`、`parent`、`parentSource`、`depth`、`entries`、`requires`、`files`、`children`。
@@ -232,7 +233,7 @@ tei project-index -workspace <root>
 
 | 対象 | 検査 |
 | --- | --- |
-| 表の読み取り | `internal/syntax` の `TestFeatureIndex*`。必須項目、重複、未知 item、ID、entry の絶対パス・`..`・`\`・空区間、ヘッダ。 |
+| 表の読み取り | `internal/syntax` の `TestFeatureIndex*`。必須項目、重複、未知 item、ID、entry の絶対パス、`..`、バックスラッシュ、空区間、ヘッダ。 |
 | Load への接続 | `internal/workspace` の `TestLoad*Feature*`。索引の収集、`index.tei.md` 以外の拒否、一文件二索引の拒否、World を変えないこと。 |
 | 木・参照・被覆 | `internal/projectindex` の各試験。S0〜S3、所有、宣言 parent、親不明、循環、entry、参照の宣言・観測、被覆、同名衝突、100 フィーチャ深さ 10 の決定性。 |
 | CLI | `cmd/tei` の `TestProjectIndex*`、`TestDiscoverySchemaVersionsMatchActualResponses`、コマンド宣言と実行の契約試験。 |
