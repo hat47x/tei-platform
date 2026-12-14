@@ -309,8 +309,11 @@ GOTOOLCHAIN=go1.26.12 go run ./tools/reference-org-access \
 
 **この実行が確かめないこと**: 複数Host間の一貫性、大規模組織での全件読みの性能、
 配備の移行手順への組込み、実ケース表との接続、承認の実行。CIの
-`tei-auth-security-postgres-ci.yml`は`./internal/security/orgaccess/...`を走らせるよう
-更新したが、**このHEADでのCI実行はNOT RUN**（ローカルの使い捨てDBのPASSだけを証拠にする）。
+`tei-auth-security-postgres-ci.yml`は`./internal/security/orgaccess/...`を走らせ、
+`TestResolvePersonAgainstRealPostgres`と
+`TestLoaderReadsTheOrganizationDatasetFromRealPostgres`の**各3回PASS**を要求し、
+SKIP・FAILを拒否する。**このHEADでのCI実行はNOT RUN**（ローカルの使い捨てDBのPASSだけを
+証拠にする）。
 
 ## 10. NOT RUN / NOT ACCEPTED
 
