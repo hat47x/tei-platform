@@ -613,4 +613,8 @@ func TestASeveralNewKeysAreInsertedInOneStatement(t *testing.T) {
 	if after, err := adapter.StoredDigest(ctx, "school.enrollment.save_all_direct", int64(1)); err != nil || after != inSync {
 		t.Fatalf("the no-write save changed the digest: %v, err=%v", after, err)
 	}
+
+	// Only consecutive new rows of the same shape can be batched. Exercise
+	// the boundaries using the same isolated PostgreSQL writer and observer.
+	checkCollectionInsertOrder(t, writer, reader, standardadapter.PostgresDialect())
 }
