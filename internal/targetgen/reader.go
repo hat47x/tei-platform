@@ -6,7 +6,10 @@ import (
 	"strings"
 
 	"tei/internal/core"
+	"tei/internal/database/persistence"
+	"tei/internal/driver"
 	"tei/internal/environment"
+	"tei/internal/realization"
 	"tei/internal/workspace"
 )
 
@@ -38,6 +41,41 @@ type Reader struct {
 	Inputs []ReaderInput
 	// Columns are the result columns and the Attribute each one holds.
 	Columns []ReaderColumn
+	// Coverage is the relation-coverage qualification the generator resolved
+	// for this reader, when the Workspace declares a header-detail binding that
+	// covers a relation and the declared SQL is matched to its storage. A nil
+	// value means the reader cannot qualify its read, and the generated program
+	// reports partial for every request.
+	Coverage *ReaderCoverage
+}
+
+// ReaderCoverage is what generation resolved about whether this reader returns
+// every row of its relation. The decision comes from internal/driver, the
+// same authority the product CLI uses; the physical facts are what the
+// generated program re-checks in the read transaction.
+type ReaderCoverage struct {
+	// Relation is the Relation whose rows this qualification is about.
+	Relation core.CanonicalID
+	// Declared is what the header-detail binding states.
+	Declared string
+	// Complete is true only when the declared SQL was matched to the relation's
+	// storage by the shared qualifier.
+	Complete bool
+	// Status is the three-valued coverage the shared qualifier reported:
+	// "complete", "partial", or "unestablished". `tei view` reports the same
+	// word for the same workspace, and the generated application must not turn
+	// "nothing could be established" into "a part was read".
+	Status string
+	// Basis says, when Complete, which definitions the SQL was matched against.
+	Basis string
+	// Reason says, when not Complete, the first condition that failed.
+	Reason string
+	// PhysicalSchema and PhysicalTable are the qualified table the read is
+	// expected to come from.
+	PhysicalSchema string
+	PhysicalTable  string
+	// DeclaredColumns are the persistence columns the table must hold.
+	DeclaredColumns []string
 }
 
 // ReaderInput is one parameter the SQL takes and the input that fills it.
@@ -79,6 +117,7 @@ func (r Reader) Attributes() []core.CanonicalID {
 // make every Rule that reads it undecided without saying why.
 func resolveReaders(loaded workspace.Result) ([]Reader, error) {
 	var readers []Reader
+	nativeTargets := map[string]string{}
 	for _, realization := range loaded.World.ContractQuerySQLRealizations {
 		if realization.Provider != environment.ProviderPostgres {
 			continue
@@ -123,10 +162,135 @@ func resolveReaders(loaded workspace.Result) ([]Reader, error) {
 		sort.Slice(reader.Columns, func(i, j int) bool {
 			return reader.Columns[i].Attribute < reader.Columns[j].Attribute
 		})
+		reader.Coverage = resolveReaderCoverage(loaded, realization)
 		readers = append(readers, reader)
+		nativeTargets[realization.Target.Identity()] = realization.Identity()
+	}
+	// A generated application has no executor Binding and no execution-form
+	// switch: it reads through the native SQL it was generated from. A Binding
+	// that selects a callable form for the same target would make the same
+	// declaration behave differently on TEI and on the generated application
+	// (ADR-0049: the generated artifact runs without TEI), so generation stops
+	// and names the binding instead of emitting a reader that disagrees with
+	// the composed executor. A target whose Binding names a callable form but
+	// has no native realization keeps today's behaviour: no reader is emitted.
+	for _, binding := range loaded.World.ContractQueryExecutorBindings {
+		if !binding.EffectiveForm().Callable() {
+			continue
+		}
+		if sqlRealization, conflicts := nativeTargets[binding.Target.Identity()]; conflicts {
+			return nil, fmt.Errorf(
+				"executor binding %s selects form %s for target %s, whose native SQL realization %s a generated application would read instead; a generated artifact has no execution-form switch, so generation stops rather than emitting a reader that disagrees with the composed executor",
+				binding.Identity(), binding.EffectiveForm(), binding.Target.Identity(), sqlRealization)
+		}
 	}
 	sort.Slice(readers, func(i, j int) bool { return readers[i].ID < readers[j].ID })
 	return readers, nil
+}
+
+// resolveReaderCoverage resolves what the Workspace says about whether this
+// reader returns every row of its header-detail relation, using the shared
+// qualifier in internal/driver. It returns nil when the Workspace declares no
+// header-detail binding for the reader's Contract Query target: there is then
+// nothing to qualify and the generated program reports partial.
+func resolveReaderCoverage(loaded workspace.Result, sqlReading realization.ContractQuerySQLRealization) *ReaderCoverage {
+	var binding *realization.HeaderDetailContractQueryBinding
+	matches := 0
+	for i := range loaded.World.HeaderDetailContractQueryBindings {
+		candidate := &loaded.World.HeaderDetailContractQueryBindings[i]
+		if candidate.Target.Identity() != sqlReading.Target.Identity() {
+			continue
+		}
+		matches++
+		if matches > 1 {
+			return &ReaderCoverage{Reason: "more than one header-detail binding names this Contract Query target"}
+		}
+		binding = candidate
+	}
+	if binding == nil {
+		return nil
+	}
+	var relation core.CanonicalID
+	patternFound := false
+	for _, app := range loaded.World.Applications {
+		for _, pattern := range app.Patterns {
+			if pattern.ID != binding.Pattern {
+				continue
+			}
+			patternFound = true
+			relation = pattern.Relation
+		}
+	}
+	if !patternFound || relation == "" {
+		return &ReaderCoverage{Declared: string(binding.CoversRelation),
+			Reason: fmt.Sprintf("the header-detail Pattern %s names no Relation", binding.Pattern)}
+	}
+	var targetData core.CanonicalID
+	relationFound := false
+	for _, namespace := range loaded.World.Semantics {
+		for _, data := range namespace.Data {
+			for _, rel := range data.Relations {
+				if rel.ID == relation {
+					targetData = rel.Target
+					relationFound = true
+				}
+			}
+		}
+	}
+	if !relationFound {
+		return &ReaderCoverage{Relation: relation, Declared: string(binding.CoversRelation),
+			Reason: fmt.Sprintf("the Relation %s is not declared by any Data", relation)}
+	}
+	qualification := driver.Qualify(*binding, relation, targetData, sqlReading.Provider,
+		loaded.World.ContractQuerySQLRealizations, loaded.World.Persistence)
+	out := &ReaderCoverage{
+		Relation: relation,
+		Declared: qualification.Declared,
+		Complete: qualification.Complete,
+		Status:   string(qualification.Coverage),
+		Basis:    qualification.Basis,
+		Reason:   qualification.Reason,
+	}
+	if out.Status == "" {
+		out.Status = "partial"
+	}
+	if qualification.Complete {
+		out.Status = "complete"
+	}
+	if !qualification.Complete {
+		return out
+	}
+	var mapping *persistence.Mapping
+	for i := range loaded.World.Persistence {
+		candidate := &loaded.World.Persistence[i]
+		if candidate.Database != binding.Target.Database || candidate.SemanticData != targetData {
+			continue
+		}
+		if mapping != nil {
+			out.Complete, out.Basis = false, ""
+			out.Reason = fmt.Sprintf("database %s declares more than one persistence mapping of %s", binding.Target.Database, targetData)
+			return out
+		}
+		mapping = candidate
+	}
+	if mapping == nil || mapping.Table == "" {
+		out.Complete, out.Basis = false, ""
+		out.Reason = fmt.Sprintf("database %s declares no persistence table for %s", binding.Target.Database, targetData)
+		return out
+	}
+	schema, table, qualified := strings.Cut(mapping.Table, ".")
+	if !qualified || schema == "" || table == "" || strings.Contains(table, ".") {
+		out.Complete, out.Basis = false, ""
+		out.Reason = "the persistence table needs an unambiguous schema-qualified name"
+		return out
+	}
+	out.PhysicalSchema, out.PhysicalTable = schema, table
+	for _, column := range mapping.Columns {
+		if column.Column != "" {
+			out.DeclaredColumns = append(out.DeclaredColumns, column.Column)
+		}
+	}
+	return out
 }
 
 // DeclaredReaders returns the PostgreSQL readers the Workspace declares. It is
@@ -152,7 +316,7 @@ func ReaderForRules(root string, ruleIDs []string) (Reader, error) {
 	if err != nil {
 		return Reader{}, err
 	}
-	chosen, _, err := resources.Select(Options{Rules: ruleIDs})
+	chosen, _, _, err := resources.Select(Options{Rules: ruleIDs})
 	if err != nil {
 		return Reader{}, err
 	}
@@ -170,6 +334,27 @@ func (r Resources) ChooseReader(rules []Rule) (Reader, error) {
 		needed[core.CanonicalID(rule.Attribute)] = true
 		if rule.HighAttribute != "" {
 			needed[core.CanonicalID(rule.HighAttribute)] = true
+		}
+		if rule.LimitAttribute != "" {
+			needed[core.CanonicalID(rule.LimitAttribute)] = true
+		}
+		if rule.FloorAttribute != "" {
+			needed[core.CanonicalID(rule.FloorAttribute)] = true
+		}
+		if rule.ComparedAttribute != "" {
+			needed[core.CanonicalID(rule.ComparedAttribute)] = true
+		}
+		if rule.OverlapStart != "" {
+			needed[core.CanonicalID(rule.OverlapStart)] = true
+		}
+		if rule.OverlapEnd != "" {
+			needed[core.CanonicalID(rule.OverlapEnd)] = true
+		}
+		if rule.OverlapGroup != "" {
+			needed[core.CanonicalID(rule.OverlapGroup)] = true
+		}
+		if rule.LimitColumn != "" {
+			needed[core.CanonicalID(rule.LimitColumn)] = true
 		}
 	}
 	var candidates []Reader
@@ -235,7 +420,7 @@ func ReaderByID(root string, ruleIDs []string, readerID string) (Reader, error) 
 	if err != nil {
 		return Reader{}, err
 	}
-	chosen, _, err := resources.Select(Options{Rules: ruleIDs})
+	chosen, _, _, err := resources.Select(Options{Rules: ruleIDs})
 	if err != nil {
 		return Reader{}, err
 	}
@@ -253,6 +438,27 @@ func (r Resources) ChooseNamedReader(rules []Rule, readerID string) (Reader, err
 		needed[core.CanonicalID(rule.Attribute)] = true
 		if rule.HighAttribute != "" {
 			needed[core.CanonicalID(rule.HighAttribute)] = true
+		}
+		if rule.LimitAttribute != "" {
+			needed[core.CanonicalID(rule.LimitAttribute)] = true
+		}
+		if rule.FloorAttribute != "" {
+			needed[core.CanonicalID(rule.FloorAttribute)] = true
+		}
+		if rule.ComparedAttribute != "" {
+			needed[core.CanonicalID(rule.ComparedAttribute)] = true
+		}
+		if rule.OverlapStart != "" {
+			needed[core.CanonicalID(rule.OverlapStart)] = true
+		}
+		if rule.OverlapEnd != "" {
+			needed[core.CanonicalID(rule.OverlapEnd)] = true
+		}
+		if rule.OverlapGroup != "" {
+			needed[core.CanonicalID(rule.OverlapGroup)] = true
+		}
+		if rule.LimitColumn != "" {
+			needed[core.CanonicalID(rule.LimitColumn)] = true
 		}
 	}
 	for _, readers := range r.readers {

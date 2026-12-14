@@ -124,10 +124,10 @@ jobs:
       # the security-qualified toolchain, not the candidate's own go.mod. A PR
       # that lowers the patch version would otherwise be smoke-tested on the
       # older toolchain the pin exists to exclude.
-      - name: Pin Go 1.26.11
+      - name: Pin Go 1.26.12
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           check-latest: false
           cache: false
 
@@ -151,7 +151,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           go version
-          if ((go version) -notmatch 'go1\.26\.11') { throw 'Go 1.26.11 is required' }
+          if ((go version) -notmatch 'go1\.26\.12') { throw 'Go 1.26.12 is required' }
           go mod tidy
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git diff --exit-code -- go.mod go.sum
@@ -198,10 +198,10 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Pin Go 1.26.11
+      - name: Pin Go 1.26.12
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           check-latest: false
           cache: false
       - name: Pin Node 24 for the existing generated Workbench
@@ -301,7 +301,7 @@ jobs:
         working-directory: cmd/tei-studio
         run: |
           $ErrorActionPreference = 'Stop'
-          if ((go version) -notmatch 'go1\.26\.11') { throw 'Go 1.26.11 is required' }
+          if ((go version) -notmatch 'go1\.26\.12') { throw 'Go 1.26.12 is required' }
           go mod tidy
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git diff --exit-code -- go.mod go.sum

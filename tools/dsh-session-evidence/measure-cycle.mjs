@@ -64,7 +64,7 @@ export function pickRecentSessions({
  * collectSession the single-session collector uses, so a cycle and a single
  * collection can never disagree about one session's numbers.
  */
-export async function measureCycle(inputs) {
+export async function measureCycle(inputs, { sinceMs = null } = {}) {
   const sessions = [];
   const totals = { calls: 0, errors: 0 };
   const unknownToolNames = {};
@@ -77,7 +77,7 @@ export async function measureCycle(inputs) {
       file = path.join(file, "session.v4.jsonl.zstd");
     }
     const decoded = await decodeAllFrames(fs.readFileSync(file));
-    const collected = collectSession(decoded.text, {});
+    const collected = collectSession(decoded.text, sinceMs === null ? {} : { sinceMs });
     const calls = collected.calls ?? [];
     const errors = calls.filter((c) => c.resultIsError === true).length;
     const sessionUnknown = collected.unknownToolNames ?? {};
@@ -132,6 +132,7 @@ export function evaluateCycleFailOn(cycle, failOn) {
       unknownToolNames: cycle.unknownToolNames,
       missingArgs: cycle.missingArgs,
       errorFamilies: cycle.errorFamilies,
+      duplicateScanUses: cycle.duplicateScanUses,
     },
     failOn);
 }
@@ -139,7 +140,7 @@ export function evaluateCycleFailOn(cycle, failOn) {
 async function main() {
   const argv = process.argv.slice(2);
   if (argv.length === 0 || argv[0] === "-h" || argv[0] === "--help") {
-    console.error("usage: node measure-cycle.mjs <session-dir|file>... | --auto [--active-within <min>] [--limit <n>] [--cwd-substring <s>] [-o out.json] [--fail-on <key>=<max>[,...]]");
+    console.error("usage: node measure-cycle.mjs <session-dir|file>... | --auto [--active-within <min>] [--limit <n>] [--cwd-substring <s>] [--since <iso>] [-o out.json] [--fail-on <key>=<max>[,...]]");
     console.error("  aggregates several Session logs into one cycle summary: totals, unknown tool");
     console.error("  names, error families, missing arguments, and duplicate-scan executions.");
     process.exit(2);
@@ -147,6 +148,7 @@ async function main() {
   let out = null;
   let failOn = null;
   let auto = false;
+  let since = null;
   let activeWithinMin = 240;
   let limit = 4;
   let cwdSubstring = null;
@@ -155,10 +157,29 @@ async function main() {
     if (argv[i] === "-o") { out = argv[++i]; continue; }
     if (argv[i] === "--fail-on") { failOn = argv[++i]; continue; }
     if (argv[i] === "--auto") { auto = true; continue; }
-    if (argv[i] === "--active-within") { activeWithinMin = Number(argv[++i]); continue; }
-    if (argv[i] === "--limit") { limit = Number(argv[++i]); continue; }
+    if (argv[i] === "--since") { since = argv[++i]; continue; }
+    if (argv[i] === "--active-within") {
+      activeWithinMin = Number(argv[++i]);
+      if (!Number.isFinite(activeWithinMin) || activeWithinMin < 0) {
+        console.error(`--active-within: expected a non-negative number of minutes, got "${argv[i]}"`);
+        process.exit(2);
+      }
+      continue;
+    }
+    if (argv[i] === "--limit") {
+      limit = Number(argv[++i]);
+      if (!Number.isInteger(limit) || limit < 1) {
+        console.error(`--limit: expected a positive integer, got "${argv[i]}"`);
+        process.exit(2);
+      }
+      continue;
+    }
     if (argv[i] === "--cwd-substring") { cwdSubstring = argv[++i]; continue; }
     inputs.push(argv[i]);
+  }
+  if (auto && inputs.length > 0) {
+    console.error("--auto cannot be combined with explicit session paths: drop --auto, or drop the paths");
+    process.exit(2);
   }
   if (auto && inputs.length === 0) {
     inputs.push(...pickRecentSessions({ activeWithinMs: activeWithinMin * 60 * 1000, limit, cwdSubstring }));
@@ -168,7 +189,17 @@ async function main() {
     }
     console.error(`--auto picked ${inputs.length} recent Session logs`);
   }
-  const cycle = await measureCycle(inputs);
+  let sinceMs = null;
+  if (since !== null) {
+    const parsed = Date.parse(since);
+    if (!Number.isFinite(parsed)) {
+      console.error(`--since: expected an ISO timestamp, got "${since}"`);
+      process.exit(2);
+    }
+    sinceMs = parsed;
+  }
+  const cycle = await measureCycle(inputs, { sinceMs });
+  if (sinceMs !== null) cycle.since = new Date(sinceMs).toISOString();
   const text = JSON.stringify(cycle, null, 2);
   if (out) fs.writeFileSync(out, text);
   else console.log(text);

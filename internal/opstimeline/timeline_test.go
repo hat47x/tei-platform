@@ -372,3 +372,122 @@ func TestAnEmptyJournalIsReadAndAnswers(t *testing.T) {
 		t.Fatalf("gaps=%v, want none", timeline.Gaps)
 	}
 }
+
+// A partial read must say where the read ended, not only that it ended early.
+// #8157 (the Owner's decision that a partial read shows the range it read and the
+// range it did not) needs this machine-readable, because the range used to exist
+// only inside the gap sentence, which a caller would have to parse.
+func TestAJournalSaysThePositionItReadThrough(t *testing.T) {
+	dir := t.TempDir()
+	// Three lines: the first two read, the third is damaged.
+	path := writeJournal(t, dir, "effects.jsonl",
+		`{"ruleId":"a","stage":"after-commit","capability":"c1","succeeded":true}`+"\n"+
+			`{"ruleId":"b","stage":"after-commit","capability":"c2","succeeded":true}`+"\n"+
+			"not json\n")
+	timeline, err := opstimeline.Read(opstimeline.Paths{EffectJournal: path})
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	journal, _ := timeline.Journal(opstimeline.SourceEffectJournal)
+	if journal.ReadThrough != 2 {
+		t.Fatalf("readThrough=%d, want 2 (the last line read before the damage)", journal.ReadThrough)
+	}
+	if journal.Records != 2 {
+		t.Fatalf("records=%d, want 2", journal.Records)
+	}
+	if journal.Detail == "" {
+		t.Fatal("the damage was not reported beside the range")
+	}
+	if len(timeline.Gaps) != 1 {
+		t.Fatalf("gaps=%v, want one", timeline.Gaps)
+	}
+}
+
+// A journal that was not read at all contributes no position: 0 means "nothing
+// from this journal is in the timeline", which a caller must not read as "line 0".
+func TestAMissingOrUnsuppliedJournalReadsThroughNothing(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "absent-effects.jsonl")
+	timeline, err := opstimeline.Read(opstimeline.Paths{EffectJournal: missing})
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	journal, ok := timeline.Journal(opstimeline.SourceEffectJournal)
+	if !ok {
+		t.Fatal("the missing journal was not reported")
+	}
+	if journal.ReadThrough != 0 || journal.Records != 0 {
+		t.Fatalf("readThrough=%d records=%d, want 0/0", journal.ReadThrough, journal.Records)
+	}
+	if journal.Status != opstimeline.StatusMissing {
+		t.Fatalf("status=%q, want missing", journal.Status)
+	}
+}
+
+// The operation log is one JSON array, so its position is the array index; a
+// complete read reports the index of the last record.
+func TestTheOperationLogReportsItsArrayPosition(t *testing.T) {
+	dir := t.TempDir()
+	path := writeJournal(t, dir, "operations.json", "[]")
+	timeline, err := opstimeline.Read(opstimeline.Paths{OperationLog: path})
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	journal, ok := timeline.Journal(opstimeline.SourceOperationLog)
+	if !ok {
+		t.Fatal("the operation log was not reported")
+	}
+	// An empty array is a read with no records, so no position is claimed.
+	if journal.ReadThrough != 0 || journal.Status != opstimeline.StatusRead {
+		t.Fatalf("readThrough=%d status=%q, want 0/read", journal.ReadThrough, journal.Status)
+	}
+}
+
+// The Owner decided (#8157, the "partial read vocabulary" follow-up) that the
+// read's coverage uses the vocabulary internal/semantic already carries
+// (complete / partial / unestablished), and that a second word for the same
+// fact is not created. These tests fix the three outcomes.
+func TestTheReadReportsItsCoverageInSemanticVocabulary(t *testing.T) {
+	dir := t.TempDir()
+
+	// complete: one journal, read to the end.
+	full := writeJournal(t, dir, "effects.jsonl",
+		`{"ruleId":"r1","stage":"after-commit","capability":"c1","succeeded":true}`+"\n")
+	tl, err := opstimeline.Read(opstimeline.Paths{EffectJournal: full})
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if string(tl.Coverage) != "complete" {
+		t.Fatalf("coverage=%q, want complete", tl.Coverage)
+	}
+
+	// partial: one journal read to the end, one damaged.
+	damaged := writeJournal(t, dir, "runs.jsonl",
+		`{"runKey":"k1"}`+"\n"+"not json\n")
+	tl2, err := opstimeline.Read(opstimeline.Paths{EffectJournal: full, RunLog: damaged})
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if string(tl2.Coverage) != "partial" {
+		t.Fatalf("coverage=%q, want partial", tl2.Coverage)
+	}
+
+	// unestablished: the only named journal is absent, so nothing was read.
+	absent := filepath.Join(dir, "absent.jsonl")
+	tl3, err := opstimeline.Read(opstimeline.Paths{RunLog: absent})
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if string(tl3.Coverage) != "unestablished" {
+		t.Fatalf("coverage=%q, want unestablished", tl3.Coverage)
+	}
+
+	// Nothing named at all: no journal was asked for, so nothing was measured.
+	tl4, err := opstimeline.Read(opstimeline.Paths{})
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if string(tl4.Coverage) != "unestablished" {
+		t.Fatalf("coverage=%q, want unestablished for no named journal", tl4.Coverage)
+	}
+}

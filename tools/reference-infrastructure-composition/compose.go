@@ -23,9 +23,11 @@ func refuse(code, format string, args ...any) *Refusal {
 }
 
 var (
-	componentKinds  = []string{"service", "worker", "scheduler"}
-	storeKinds      = []string{"relational", "object", "cache"}
-	requirementCats = []string{"availability", "data-residency", "secret-storage", "throughput", "observability", "audit-retention", "backup", "latency", "security-compliance"}
+	componentKinds = []string{"service", "worker", "scheduler"}
+	storeKinds     = []string{"relational", "object", "cache"}
+	// costTiers is the closed vocabulary of declared billing models.
+	costTiers       = []string{"usage-based", "capital", "reserved"}
+	requirementCats = []string{"availability", "data-residency", "secret-storage", "throughput", "observability", "audit-retention", "backup", "latency", "security-compliance", "capacity", "cost-tier"}
 )
 
 // ParseSheet reads one sheet from pinned bytes. The declared schema identity is
@@ -103,6 +105,14 @@ func ValidateSheet(sheet Sheet) error {
 		if strings.TrimSpace(r.Statement) == "" {
 			return refuse("SHEET_REQUIREMENT_STATEMENT_EMPTY", "requirement %s has no statement", r.ID)
 		}
+		if r.PreferredTier != "" {
+			if r.Category != "cost-tier" {
+				return refuse("SHEET_PREFERRED_TIER_NOT_COST", "requirement %s carries preferredTier outside the cost-tier category", r.ID)
+			}
+			if !contains(costTiers, r.PreferredTier) {
+				return refuse("SHEET_COST_TIER_UNKNOWN", "requirement %s preferredTier %q is not one of %v", r.ID, r.PreferredTier, costTiers)
+			}
+		}
 	}
 	for _, c := range sheet.Components {
 		for _, need := range c.Needs {
@@ -174,8 +184,30 @@ func Compose(raw []byte, source SourcePin) (Plan, error) {
 	// plan itself could not decide. An unknown target is refused by
 	// ValidateSheet rather than recorded here, so a typo cannot look like a
 	// requirement the environment did not answer.
+	plan.Summary = summarizePlan(plan)
 	sort.SliceStable(plan.Unresolved, func(i, j int) bool { return plan.Unresolved[i].Code < plan.Unresolved[j].Code })
 	return plan, nil
+}
+
+// summarizePlan counts the four-value answers across the evaluated targets.
+// The counts are derived from Targets and are not an independent judgment.
+func summarizePlan(plan Plan) PlanSummary {
+	summary := PlanSummary{Targets: len(plan.Targets)}
+	for _, target := range plan.Targets {
+		for _, quality := range target.Qualities {
+			switch quality.Verdict {
+			case VerdictSatisfied:
+				summary.Satisfied++
+			case VerdictUnsatisfied:
+				summary.Unsatisfied++
+			case VerdictUnsupported:
+				summary.Unsupported++
+			default:
+				summary.Unresolved++
+			}
+		}
+	}
+	return summary
 }
 
 // PlanFingerprint returns the digest of the plan's canonical JSON. A generation

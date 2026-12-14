@@ -95,6 +95,7 @@ jobs:
             tools/reference-regulation-governance/effect.go \
             tools/reference-regulation-governance/effect_fixture.go \
             tools/reference-regulation-governance/effect_pg_test.go \
+            tools/reference-regulation-governance/effect_concern_test.go \
             | tee "$RUNNER_TEMP/regulation-governance-gofmt.diff"
           test ! -s "$RUNNER_TEMP/regulation-governance-gofmt.diff"
       - name: 使い捨てデータベースを作成
@@ -136,7 +137,7 @@ jobs:
           export TEI_VIEW_PG_CONFIRM_ISOLATED='tei_regulation_governance_e2e'
           log="$RUNNER_TEMP/regulation-governance-effect-go-test.log"
           go test -count=1 -v -timeout 15m \
-            -run '^TestRegulationGovernanceEffectAgainstRealPostgres$' \
+            -run '^TestRegulationGovernance(EffectAgainstRealPostgres|ConcernAuditAfterEffect)$' \
             ./tools/reference-regulation-governance | tee "$log"
           if grep -Eq -- '^[[:space:]]*--- SKIP: .*TEI_VIEW_PG_DSN' "$log"; then
             echo "the effect acceptance skipped although the DSN is set:" >&2
@@ -151,6 +152,7 @@ jobs:
           # The authorization denial and the business refusals are subtests; a
           # run that skipped them cannot count as a pass.
           grep -q -- '--- PASS: TestRegulationGovernanceEffectAgainstRealPostgres' "$log"
+          grep -q -- '--- PASS: TestRegulationGovernanceConcernAuditAfterEffect' "$log"
           grep -q -- '--- PASS: TestRegulationGovernanceEffectAgainstRealPostgres/authorization_denial_stops_before_the_effect' "$log"
           grep -q -- '--- PASS: TestRegulationGovernanceEffectAgainstRealPostgres/period_out_of_order_is_a_business_refusal' "$log"
           echo "regulation governance real-PostgreSQL grant and revoke: PASS"

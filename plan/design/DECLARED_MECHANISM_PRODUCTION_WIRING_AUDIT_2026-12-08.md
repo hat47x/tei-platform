@@ -29,7 +29,9 @@ TEI は「宣言を書けば機構が動く」形を採る。**だが機構が�
 
 既に個別には記録されている（`HOOK_OUTCOME_AND_STEP_SKIP_DECLARATION_BOUNDARY_2026-12.md` が `execution.RulePreconditions` の本番呼出し元0件を、`RUN_PLAN_AND_UNATTENDED_EXECUTION_DESIGN_2026-11.md` が `RunSequence` の未接続を書いている）。**本稿はそれを体系にし、未記録のものを名指す。**
 
-### 現在地の一覧（要約・2026-12-09、main `3d6bb44a8` 時点）
+### 現在地の一覧（要約・2026-12-09、main `3d6bb44a8` 時点。2026-12-10 再測定・変化なし）
+
+**再測定（2026-12-10、main `9cc4f318a`）: 17機構の状態は前回と同じである**——到達8件・未接続9件のどれも動いていない（呼出しグラフの試験 `TestTheCallGraphReachesTheWiredMechanisms` と `TestTheCallGraphDoesNotReachTheKnownUnwiredFunctions` が通ること、および全件の再測定で確認。59コミットの進行のあとも変化なし）。**機構の追加・削除が在った場合はこの表と、検査で落ちる固定 Expected の両方を更新する。**
 
 本稿の全体を通して測った結果を、読む順序なしで一つの表に収める。**「到達」は `cmd/` から始まる呼出しの連鎖で確かめたもの、「未接続」は名前測定と呼出しグラフの両方が「呼ばれない」と言ったもの**（§13 の併用規則）。**「到達」は「動かした」ではない**——`-execute` を実行して効果を観測したわけではない。
 

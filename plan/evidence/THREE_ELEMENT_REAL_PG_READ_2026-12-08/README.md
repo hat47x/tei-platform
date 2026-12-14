@@ -17,6 +17,7 @@
 - [読み取りの上限が「見えない3行」だったのを直した（同じ使い捨てクラスタ）](#読み取りの上限が見えない3行だったのを直した同じ使い捨てクラスタ)
 - [関係の格納先を宣言から導いた（未読であることを明示して）](#関係の格納先を宣言から導いた未読であることを明示して)
 - [関係自身の行を実DBから読み、親の無い組を見つけた（同じ使い捨てクラスタ）](#関係自身の行を実dbから読み親の無い組を見つけた同じ使い捨てクラスタ)
+- [外部キーの削除時・更新時動作を観測し、差分で比較した（同じ使い捨てクラスタ）](#外部キーの削除時更新時動作を観測し差分で比較した同じ使い捨てクラスタ)
 - [TEI の宣言はリポジトリに同梱されていない（試して分かったこと）](#tei-の宣言はリポジトリに同梱されていない試して分かったこと)
 - [この観測が確かめないこと](#この観測が確かめないこと)
 
@@ -221,6 +222,23 @@ limit: relation-storage-is-derived-but-a-relations-own-rows-are-not-read
 
 **元の要素の行が集合に無いときは not-evaluable**（空の親集合は何も決めない）。制御実行で確かめた: 関係行の判定を外すと `TestReadRelationStorageAgainstRealPostgres` が「no finding is stated for the relation storage」で落ちる。
 
+## 外部キーの削除時・更新時動作を観測し、差分で比較した（同じ使い捨てクラスタ）
+
+main には「宣言 → DDL」までが入っていたが、**カタログから動作を読み直して比較する経路が無かった**。そのため DB が `ON DELETE CASCADE` や `ON UPDATE CASCADE` を執行していても `NO ACTION` と見分けがつかず、宣言が述べた執行と実際が違っても「差分なし」と報告されていた。
+
+- カタログが `pg_constraint.confdeltype` / `confupdtype` を読み、`physical.ForeignKey.OnDelete` / `OnUpdate` に載せる。
+- 差分は外部キーを**名前だけで突き合わせず削除時の動作も比べる**。宣言 `cascade` 対 DB の NO ACTION は「差分なし」ではなく **drop＋add**（PostgreSQL は動作を in-place で変えられない）。宣言の無指定と DB の NO ACTION は同じ執行なので一致とみなす。
+- **更新時は宣言できない差として名指す**: 意味モデルは `OnDelete` だけを持ち（`internal/semantic` の閉包試験が固定）、永続化宣言言語にも欄が無い。よって NO ACTION 以外の観測動作は「一致」でも「変更」でもなく `schemadecl.Diff.Undeclared` に載る。TEI は宣言できない振る舞いを書き換えず、他の変更の計画も妨げない。
+
+実測（使い捨てクラスタ、すべて PASS）:
+
+- `TestOnDeletePolicyIsEnforcedByRealPostgres`: cascade が参照行を削除し、restrict が親削除を制約名付きで拒否する。
+- `TestTheObservedDeleteActionIsComparedAndChangedByARealPlan`: 観測が NO ACTION を読む → 一致する宣言は差分ゼロ → `cascade` 宣言は drop＋add → 適用後に DB が CASCADE を執行（親削除で子が消える）→ 再度の差分はゼロ。
+- `TestTheObservedUpdateActionIsReportedAsUndeclared`: 既定の DB は `undeclared` 空、`ON UPDATE CASCADE` は名前と動作が載る。同じ diff の列追加はそのまま描画・適用できる。
+- `TestTheObservedUpdateCascadeIsEnforced`: 親キーを更新すると子行が実際に書き換わる（名指した動作は実在する）。
+
+制御実行で load-bearing を確かめた: 差分の比較を外す／`confdeltype` を読むのをやめる／`confupdtype` を読むのをやめる／`undeclared` の報告を外す、のいずれでも対応する試験が落ちる。
+
 ## TEI の宣言はリポジトリに同梱されていない（試して分かったこと）
 
 「TEI 自身の宣言を正本にする」を強めるため、`examples/xtea-lowcode` に `persist` 宣言を同梱しようとした。**これは失敗で、戻した。**
@@ -232,12 +250,14 @@ limit: relation-storage-is-derived-but-a-relations-own-rows-are-not-read
 
 **訂正（2026-12-09）**: 上を書いた時点では「`sales.order_line` が例のどこにも宣言されていない」と述べたが、**これは誤りだった**。`sales.order_line` は `examples/xtea-lowcode/semantic/sales/order.tei` の `data OrderLine`（namespace `sales`）として宣言されている。当時は使用箇所だけを grep して宣言を読んでおらず、名前が `OrderLine` と綴られることを見落とした。したがって警告が3件になったのは「例の意味モデルが不完全だから」ではなく、**`sales.order` の写像だけを足して `sales.order_line` の写像を足さなかったため、関係の on-delete を運ぶ外部キーが作れなかったから**である。例のモデルは完全であり、写像を完備すればこの警告は解消できる見込みである（本項の続きとして確かめる）。
 
-結論として、**TEI 自身の `persist` 宣言はリポジトリに同梱されていない**。存在するのは `cmd/tei/cli_postgres_store_pg_test.go` が実行時に使い捨て DB 用の複製へ書き込む宣言だけである。これまでの観測が「TEI 自身の宣言」として引用してきたのはその文（同ファイルに出典を記した）であり、**同梱物ではない**ことをここに明記する。
+結論として、この項を書いた時点では **TEI 自身の `persist` 宣言はリポジトリに同梱されていなかった**（存在したのは `cmd/tei/cli_postgres_store_pg_test.go` が実行時に使い捨て DB 用の複製へ書き込む宣言だけだった）。
+
+**その後、同梱された（2026-12-09 追記）**: 例の意味モデルが完全であることを確かめたうえで `examples/xtea-lowcode/databases/sales-core/persistence/`（`order.tei`・`order_line.tei`）を同梱し、`validate` の警告は **3 件**（`UNBOUND_DATASOURCE`・`HEADER_DETAIL_PATTERN_BINDING_REQUIRED`・`sales.order.lines` の `preserve` に対する `ON_DELETE_NOT_CARRIED_BY_STORAGE`）で落ち着いた。例の README もその実測に合わせてある。同梱した写像は後に、**例そのものを入力にした一連の実演**（宣言 → DDL → 実 DB への書込み → 実 DB からの読取り → 行判定 → 削除時の cascade 強制）の正本として使われている（`TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck`・`TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase`・`TestReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows`・`TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings`）。**この項の元の結論は当時のものであり、現在は同梱されている。**
 
 ## この観測が確かめないこと
 
 - **Owner の意味受理**ではない。列に入っている値が業務の意味で正しいかは判定しない。
 - **全テーブルの走査**ではない。宣言写像がある要素だけを読む。
-- **行数の網羅**ではない（`LIMIT` で有界なサンプル）。
+- **行数の網羅**ではない。`-db-limit 0` は LIMIT を付けないが、表の全行を返したことは表の件数との比較で述べるだけで、クエリ結果が表の全体であることの証明ではない。
 - 既存クラスタ（`postgresql-x64-17`）に対しては実行していない。資格情報が無いため。
-- 関係（relation）の格納先は導出していない（`notCovered` が述べる）。
+- 関係（relation）の格納先は**導出する**（`relationStorages`／`unmappedRelations`）が、**関係自身の行を読むのは行の出所を渡した `check-rows` だけ**であり、この文書の写像投影は読み取りを行わない。

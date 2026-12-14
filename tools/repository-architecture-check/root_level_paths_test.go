@@ -33,6 +33,7 @@ var rootEntriesAreDeclared = []string{
 	"THIRD_PARTY_NOTICES.md",
 	"cmd",
 	"compose.yml",
+	"conformance",
 	"core",
 	"docs",
 	"examples",

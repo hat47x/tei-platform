@@ -102,7 +102,9 @@ func TestARunResumesAfterABreakpointStop(t *testing.T) {
 		t.Fatalf("second attempt: %v", err)
 	}
 	for _, result := range second {
-		if result.Status != "resolved" {
+		// C3: a step finished in an earlier attempt is settled; a step this
+		// attempt ran is resolved. Both mean the resumed run finished.
+		if result.Status != "resolved" && result.Status != "settled" {
 			t.Fatalf("the resumed run must finish: %+v", second)
 		}
 	}

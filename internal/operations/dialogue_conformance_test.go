@@ -126,9 +126,22 @@ func TestEveryChannelDerivesFromTheSameContract(t *testing.T) {
 			t.Fatalf("voice drives %s, which natural-language does not", entry.Operation)
 		}
 	}
-	if len(byChannel["voice"].Entries) >= len(byChannel["natural-language"].Entries) {
-		t.Fatalf("voice drives %d operations, natural-language drives %d; the voice channel must be stricter",
+	// The voice channel is stricter: it never drives what natural-language does
+	// not, and it drives fewer when the surface derives a collection operation
+	// for it to refuse. On 2026-12-12 the reference workspace's save_collection
+	// is not derived at all (its identity is ambiguous, #8095 S-8095-ID1), so
+	// there is no operation left for voice's extra rule to remove and the two
+	// counts are equal. Equality is checked together with the reason, so a
+	// future extra refusal that changes the counts is caught above.
+	if len(byChannel["voice"].Entries) > len(byChannel["natural-language"].Entries) {
+		t.Fatalf("voice drives %d operations, natural-language drives %d; voice must never drive more",
 			len(byChannel["voice"].Entries), len(byChannel["natural-language"].Entries))
+	}
+	for _, entry := range byChannel["natural-language"].Entries {
+		if entry.Kind == "save_collection" && len(byChannel["voice"].Entries) == len(byChannel["natural-language"].Entries) {
+			t.Fatalf("voice and natural-language both drive %d operations while %s exists; voice must refuse it",
+				len(byChannel["voice"].Entries), entry.Operation)
+		}
 	}
 
 	// Every refused operation carries a reason, so an absence never reads as a
@@ -157,12 +170,16 @@ func TestTheDriveCountsMatchTheDesignDocument(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load the reference workspace: %v", err)
 	}
+	// 2026-12-12: the reference workspace declares two capabilities for the same
+	// header and detail set, so the surface refuses the save_collection identity
+	// as ambiguous (#8095 S-8095-ID1) and one operation leaves the set (25 to
+	// 24). Every channel that refused it lost one refusal too.
 	want := map[string][2]int{
-		"gui-form":         {25, 0},
-		"cli":              {12, 13},
-		"http-api":         {15, 10},
-		"natural-language": {15, 10},
-		"voice":            {14, 11},
+		"gui-form":         {24, 0},
+		"cli":              {12, 12},
+		"http-api":         {14, 10},
+		"natural-language": {14, 10},
+		"voice":            {14, 10},
 	}
 	for _, name := range []string{"gui-form", "cli", "http-api", "natural-language", "voice"} {
 		index, err := BuildDialogueIndex(loaded.World, "roster", name)

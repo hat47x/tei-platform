@@ -16,6 +16,14 @@ var largeDocumentAllowlist = []string{
 	// Splitting them would rewrite a record, so the deferral stands until the
 	// owner decides the record can be archived.
 	"plan/MASTER_PLAN.md",
+	// BRMS_DECISION_ANALYSIS_INTEGRATION_2026-11 grew past the limit on
+	// 2026-12-13 when §102 (the derivation reasons and evaluated range) was
+	// appended at 302 KB. The sections are a numbered record that cites each
+	// other by number (§99 ↔ §102, §82.6 ↔ §101) and is navigated by the section
+	// index; splitting it would break those cross-references. The deferral
+	// stands while the decision-table lane keeps appending; revisit when the
+	// lane's design record is closed.
+	"plan/design/BRMS_DECISION_ANALYSIS_INTEGRATION_2026-11.md",
 	// ORGANIZATION_RELATION_GOVERNANCE_MODEL_2026-10 was split on 2026-12-06
 	// into an index (73 KB) plus three files by date group (238/217/159 KB).
 	// Its entry was removed here in the same change, as the deferral required.

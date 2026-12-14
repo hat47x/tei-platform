@@ -9,6 +9,7 @@ import (
 	"tei/internal/driver"
 	"tei/internal/operations"
 	"tei/internal/semantic/capabilityinvoke"
+	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 )
 
@@ -84,7 +85,7 @@ type DerivedOperationRunValue struct {
 // workspace load and cannot accidentally appear to have tried. Then the
 // operation must be one the surface derives: a caller cannot reach a capability
 // the screen never showed.
-func (h *ReadOnly) ExecuteDerivedOperation(workspaceID, applicationID, operationID string, inputs map[string]string) DerivedOperationRunResponse {
+func (h *ReadOnly) ExecuteDerivedOperation(workspaceID, applicationID, operationID string, inputs map[string]any) DerivedOperationRunResponse {
 	root, denied := h.workspace(workspaceID)
 	if denied != nil {
 		return DerivedOperationRunResponse{Failure: denied}
@@ -104,6 +105,14 @@ func (h *ReadOnly) ExecuteDerivedOperation(workspaceID, applicationID, operation
 	loaded, err := workspace.Load(root)
 	if err != nil {
 		return DerivedOperationRunResponse{Failure: operationFailure(err)}
+	}
+	// The screen derived the operation from the World it just loaded; the
+	// execution service was composed from the World at startup. When those two
+	// worlds differ, the old composition would run the OLD contract under the
+	// NEW operation identity: refuse before any effect instead of reinterpreting
+	// the old screen as the new model (#8364, 12/12 addendum).
+	if failure := executionWorldMismatch(loaded, service); failure != nil {
+		return DerivedOperationRunResponse{Failure: failure}
 	}
 
 	// The binding comes from the derivation a reader already saw. Reading it
@@ -244,19 +253,20 @@ func (h *ReadOnly) executionFor(root string) (ExecutionService, *Failure) {
 	)
 }
 
-// stringMapToAny widens the string map a renderer can send into the
-// map[string]any a capability invocation takes. It is a widening, not a parse:
-// the entrance does not coerce "1" to a number, because doing so would let a
-// screen decide a value's type the model never stated.
-func stringMapToAny(values map[string]string) map[string]any {
+// stringMapToAny widens the value map a renderer sends into the map[string]any
+// a capability invocation takes. It is a widening, not a parse: the entrance
+// does not coerce "1" to a number, because doing so would let a screen decide a
+// value's type the model never stated.
+//
+// The map a renderer sends is map[string]any in the Wails envelope even though
+// most of its values are strings, because a save_collection's detail set is a
+// JSON array the renderer already parsed: re-stringifying it here would make
+// the binding receive text where the model declared a set of rows.
+func stringMapToAny(values map[string]any) map[string]any {
 	if len(values) == 0 {
 		return nil
 	}
-	out := make(map[string]any, len(values))
-	for name, value := range values {
-		out[name] = value
-	}
-	return out
+	return values
 }
 
 // DriverExecutionService adapts a driver.Resolver plus an adapter resolver into
@@ -266,6 +276,11 @@ func stringMapToAny(values map[string]string) map[string]any {
 type DriverExecutionService struct {
 	Resolver driver.Resolver
 	Adapters driver.BindingAdapterResolver
+	// WorldFingerprint is the World the adapters were composed from
+	// (operations.WorkspaceProjectionFingerprints' world half). An entrance
+	// compares it with the World it loaded for this request; empty means the
+	// host did not state one, and no comparison is possible.
+	WorldFingerprint string
 }
 
 // Invoke runs the capability through driver.Resolver.InvokeCapability.
@@ -278,4 +293,67 @@ func (s DriverExecutionService) Invoke(ctx context.Context, applicationID, capab
 		return capabilityinvoke.BusinessResult{}, err
 	}
 	return invocation.Result, nil
+}
+
+// StoredDigest answers the digest READ half through the same adapter resolver
+// the write goes through, when that resolver can read detail sets. It is
+// declared here so a Host that composes an adapter resolver which implements
+// DigestResolver is reachable from the digest entrance without a second
+// composition of the same adapters.
+func (s DriverExecutionService) StoredDigest(ctx context.Context, capability core.CanonicalID, parentKey string) (string, error) {
+	resolver, ok := s.Adapters.(DigestResolver)
+	if !ok {
+		return "", fmt.Errorf("the composed adapter resolver cannot read detail-set digests")
+	}
+	return resolver.StoredDigest(ctx, capability, parentKey)
+}
+
+// ExecutionWorldIdentity is what an execution service implements when it can
+// state the World it was composed from. The entrances compare that identity
+// with the World they load for a request: a difference means the running
+// composition and the displayed model are different revisions, which is refused
+// before any effect. A service that cannot state its World (for example a Host
+// assembled by hand) is not comparable; that limit is the Host's, and the
+// entrances keep working as before.
+type ExecutionWorldIdentity interface {
+	ExecutionWorldFingerprint() string
+}
+
+// ExecutionWorldFingerprint states the World this service was composed from.
+func (s DriverExecutionService) ExecutionWorldFingerprint() string {
+	return s.WorldFingerprint
+}
+
+// executionWorldMismatch compares the request's loaded World with the World the
+// service was composed from, using the existing projection fingerprint
+// (operations.WorkspaceProjectionFingerprints) rather than a new version scheme.
+// It returns nil when the service states no identity or the worlds agree.
+//
+// The check is a fresh read compared with the startup composition: it narrows
+// the window in which a workspace edit runs an old contract, but it is NOT an
+// atomic guarantee. A process that reads, passes the check, and then writes can
+// still race a filesystem edit; the limit is stated in the design record.
+func executionWorldMismatch(loaded workspace.Result, service ExecutionService) *Failure {
+	identity, ok := service.(ExecutionWorldIdentity)
+	if !ok {
+		return nil
+	}
+	wanted := identity.ExecutionWorldFingerprint()
+	if wanted == "" {
+		return nil
+	}
+	// The World fingerprint is the world half of the existing projection pair;
+	// the source index is not needed for it, so an empty index is passed and the
+	// world half is used.
+	current, _, err := operations.WorkspaceProjectionFingerprints(loaded.World, sourceindex.Index{})
+	if err != nil {
+		return operationFailure(fmt.Errorf("fingerprint the loaded world: %w", err))
+	}
+	if current == wanted {
+		return nil
+	}
+	return businessRejection(
+		"EXECUTION_WORLD_MISMATCH",
+		"the model this request was derived from differs from the world the write service was composed from; nothing ran. Reload the workspace (restart the write service) and read the operation and digest again - the old screen is not reinterpreted as the new model",
+	)
 }

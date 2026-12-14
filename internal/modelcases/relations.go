@@ -471,7 +471,7 @@ func verifyRelationDataset(facts workspaceFacts, dataset RelationDataset, operat
 			fields:   fields,
 			rows:     renderRelationRows(dataset.Attributes, relationCase.Rows, fields),
 		}
-		decision, err := validationeval.Decide(rule, source, operators)
+		decision, err := decideForVerification(rule, source, operators)
 		if err != nil {
 			check.Detail = "the rule could not be asked: " + err.Error()
 			checks = append(checks, check)

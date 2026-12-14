@@ -130,7 +130,7 @@ func TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres(t *testing.T) {
 	// The entrance the screen calls. The operation ID is the one the derivation
 	// exposes; the caller supplies no capability, so the binding comes from the
 	// derivation the screen showed.
-	response := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.update.sales.order", map[string]string{
+	response := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.update.sales.order", map[string]any{
 		"sales.order.order_id":        "1",
 		"sales.order.status":          "cancelled",
 		"expected:sales.order.status": "open",
@@ -164,7 +164,7 @@ func TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres(t *testing.T) {
 		`UPDATE public.orders SET status = 'shipped' WHERE order_id = 1`); err != nil {
 		t.Fatalf("second writer: %v", err)
 	}
-	stale := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.update.sales.order", map[string]string{
+	stale := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.update.sales.order", map[string]any{
 		"sales.order.order_id":        "1",
 		"sales.order.status":          "cancelled",
 		"expected:sales.order.status": "open", // the caller still believes it read open

@@ -29,9 +29,14 @@ type testCasesResponse struct {
 	// separate from Verification: an authored example's disagreement with the
 	// evaluator is a warning and does not change the exit code, which reports
 	// the generated cases' verification only.
-	Examples *testCasesExamples    `json:"examples,omitempty"`
-	Result   *modelcases.Report    `json:"result,omitempty"`
-	Error    *cliInspectionFailure `json:"error,omitempty"`
+	Examples *testCasesExamples `json:"examples,omitempty"`
+	// FixedCandidates is the comparison of the generated candidates with a
+	// hand-written fixed finite fixture (the #4134 P0-B shape). It is separate
+	// from Verification: the fixture's expectations are written by a person and
+	// the comparison says whether the candidates still answer them.
+	FixedCandidates *testCasesFixedCandidates `json:"fixedCandidates,omitempty"`
+	Result          *modelcases.Report        `json:"result,omitempty"`
+	Error           *cliInspectionFailure     `json:"error,omitempty"`
 }
 
 // testCasesExamples is the envelope-level summary of the authored-example
@@ -55,6 +60,20 @@ type testCasesVerification struct {
 	// Evaluated is agrees+disagrees: the checks the evaluator actually
 	// answered.
 	Evaluated int `json:"evaluated"`
+}
+
+// testCasesFixedCandidates is the envelope-level summary of the fixed
+// candidate fixture comparison.
+type testCasesFixedCandidates struct {
+	SchemaVersion       string                              `json:"schemaVersion"`
+	CasesExpected       int                                 `json:"casesExpected"`
+	SingleCasesFound    int                                 `json:"singleCasesFound"`
+	RelationCasesFound  int                                 `json:"relationCasesFound"`
+	ExpectationsChecked int                                 `json:"expectationsChecked"`
+	CellChecks          int                                 `json:"cellChecks"`
+	ViolationsChecked   int                                 `json:"violationsChecked"`
+	Agrees              int                                 `json:"agrees"`
+	Mismatches          []modelcases.FixedCandidateMismatch `json:"mismatches"`
 }
 
 func writeTestCasesJSON(out io.Writer, response testCasesResponse, exit int) (int, error) {
@@ -89,6 +108,7 @@ func runTestCasesCommand(args []string, out io.Writer) (int, error) {
 	fs.SetOutput(io.Discard)
 	workspacePath := fs.String("workspace", "", "TEI workspace directory (required)")
 	procedurePath := fs.String("procedure", "", "path to a one-level business procedure reference JSON (optional)")
+	fixedCandidatesPath := fs.String("fixed-candidates", "", "path to a hand-written fixed candidate fixture (optional)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			printTestCasesHelp(out)
@@ -168,6 +188,33 @@ func runTestCasesCommand(args []string, out io.Writer) (int, error) {
 		NotEvaluated: report.Verification.NotEvaluated,
 		Evaluated:    report.Verification.Evaluated,
 	}
+	// An optional hand-written fixed finite fixture is compared with the
+	// generated candidates. The fixture's expectations are written beside the
+	// rows, so this comparison is the P0-B shape rather than another reading of
+	// the generator. A mismatch or a fixture that proves nothing is an error
+	// finding and leaves the command at 1: the candidate comparison did not
+	// finish whole.
+	var fixedCandidates *testCasesFixedCandidates
+	if strings.TrimSpace(*fixedCandidatesPath) != "" {
+		fixture, err := modelcases.LoadFixedCandidateFixture(*fixedCandidatesPath)
+		if err != nil {
+			return failTestCases(out, "FIXED_CANDIDATE_FIXTURE_INVALID", err.Error(), 2)
+		}
+		comparison, comparisonFindings := modelcases.CompareFixedCandidates(report, fixture)
+		report.Findings = append(report.Findings, comparisonFindings...)
+		fixedCandidates = &testCasesFixedCandidates{
+			SchemaVersion:       comparison.SchemaVersion,
+			CasesExpected:       comparison.CasesExpected,
+			SingleCasesFound:    comparison.SingleCasesFound,
+			RelationCasesFound:  comparison.RelationCasesFound,
+			ExpectationsChecked: comparison.ExpectationsChecked,
+			CellChecks:          comparison.CellChecks,
+			ViolationsChecked:   comparison.ViolationsChecked,
+			Agrees:              comparison.Agrees,
+			Mismatches:          comparison.Mismatches,
+		}
+	}
+
 	// The candidate set was produced. That is what okScope says. The exit code
 	// additionally reports whether the comparison it carries finished whole:
 	// a disagreement (an error finding) or a derived answer nobody could ask
@@ -177,14 +224,23 @@ func runTestCasesCommand(args []string, out io.Writer) (int, error) {
 	if report.Verification.Disagrees > 0 || report.Verification.NotEvaluated > 0 {
 		exit = 1
 	}
+	if fixedCandidates != nil {
+		for _, finding := range report.Findings {
+			if finding.Code == modelcases.FindingFixedCandidateMismatch ||
+				finding.Code == modelcases.FindingFixedCandidateFixtureEmpty {
+				exit = 1
+			}
+		}
+	}
 	return writeTestCasesJSON(out, testCasesResponse{
-		SchemaVersion: "tei.cli.model-test-cases/v0",
-		OK:            true,
-		OKScope:       modelcases.OKScopeCandidatesProducedOnly,
-		Workspace:     workspaceIdentityPointer(loaded),
-		Verification:  verification,
-		Examples:      testCasesExampleSummary(report.Examples),
-		Result:        &report,
+		SchemaVersion:   "tei.cli.model-test-cases/v0",
+		OK:              true,
+		OKScope:         modelcases.OKScopeCandidatesProducedOnly,
+		Workspace:       workspaceIdentityPointer(loaded),
+		Verification:    verification,
+		Examples:        testCasesExampleSummary(report.Examples),
+		FixedCandidates: fixedCandidates,
+		Result:          &report,
 	}, exit)
 }
 
@@ -231,9 +287,10 @@ func procedureContextFromProjection(projection businessprocedure.Projection) mod
 // part of the discovery catalogue (`tei commands`), which lists the read-only
 // model commands; its help says so rather than pointing at a page that omits it.
 func printTestCasesHelp(out io.Writer) {
-	fmt.Fprintf(out, "usage: tei test-cases -workspace <dir> [-procedure <json>]\n")
+	fmt.Fprintf(out, "usage: tei test-cases -workspace <dir> [-procedure <json>] [-fixed-candidates <json>]\n")
 	fmt.Fprintf(out, "  -workspace path\n    \tTEI workspace directory whose declarations are read (required)\n")
 	fmt.Fprintf(out, "  -procedure path\n    \tone-level business procedure reference JSON whose steps name rules (optional)\n")
+	fmt.Fprintf(out, "  -fixed-candidates path\n    \thand-written finite fixture of candidates and their answers (optional)\n")
 	fmt.Fprintf(out, "\n`test-cases` is a developer-support command and is not in `tei commands`.\n")
 	fmt.Fprintf(out, "It derives candidate test cases (normal, boundary, abnormal, undecided) from the\n")
 	fmt.Fprintf(out, "Workspace's Data elements and rules, asks the running evaluator about each derived\n")
@@ -244,9 +301,13 @@ func printTestCasesHelp(out io.Writer) {
 	fmt.Fprintf(out, "does not mean the model is right. The Workspace's authored example tables are\n")
 	fmt.Fprintf(out, "compared with the evaluator separately in result.examples; their disagreement is\n")
 	fmt.Fprintf(out, "a warning and does not change the exit code, which reports the generated cases'\n")
-	fmt.Fprintf(out, "verification only. Rules that read every row of a relation are answered as\n")
-	fmt.Fprintf(out, "row-set cases in result.relationDatasets; relation-unique is covered, while\n")
-	fmt.Fprintf(out, "no-overlap and the every-*/some-* operators are not yet.\n")
+	fmt.Fprintf(out, "verification only. -fixed-candidates compares the generated candidates with a\n")
+	fmt.Fprintf(out, "hand-written finite fixture (the #4134 P0-B shape): a mismatch or an empty\n")
+	fmt.Fprintf(out, "fixture is an error and leaves the command at exit 1. Rules that read every\n")
+	fmt.Fprintf(out, "row of a relation are answered as row-set cases in result.relationDatasets;\n")
+	fmt.Fprintf(out, "relation-unique, no-overlap and the shipped every-*/some-* operators are covered,\n")
+	fmt.Fprintf(out, "while inputs read from other attributes and types no generator fills remain\n")
+	fmt.Fprintf(out, "notCovered.\n")
 }
 
 // testCasesExampleSummary renders the authored-example baseline for the

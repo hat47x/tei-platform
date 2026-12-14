@@ -35,9 +35,31 @@ func literalFailureCodes(t *testing.T) map[string]bool {
 // from any OTHER family (#6113).
 func literalAndForwardedFailureCodes(t *testing.T) (map[string]bool, map[string]bool) {
 	t.Helper()
-	pattern := regexp.MustCompile(`(?:failThreeElement|failReaIntake|failREACandidates|failREACompare|refuseReaEvidence)\(\s*"([A-Z_]+)"`)
+	// A failure code is either a string literal at the call site or a constant
+	// that names the literal. The constants file keeps the code values visible
+	// to this test without making every call site a second place where the same
+	// string is written (#6961 C4 step 3).
+	pattern := regexp.MustCompile(`return\s+(?:failThreeElement|failReaIntake|failREACandidates|failREACompare)\(\s*(?:"([A-Z_]+)"|([A-Za-z_][A-Za-z0-9_]*))`)
+	constants := failureCodeConstants(t)
 	codes := map[string]bool{}
-	forwarded := map[string]bool{}
+	record := func(file string, match []string) {
+		if match[1] != "" {
+			codes[match[1]] = true
+			return
+		}
+		symbol := match[2]
+		if !strings.HasPrefix(symbol, "threeElementCode") && !strings.HasPrefix(symbol, "resultCode") {
+			// A forwarded runtime variable (for example evidenceErr.Code) is not
+			// a literal this source scan can name; the generator scan covers the
+			// codes the generator itself can carry.
+			return
+		}
+		code, ok := constants[symbol]
+		if !ok {
+			t.Fatalf("%s: failure code constant %s is not defined", file, symbol)
+		}
+		codes[code] = true
+	}
 
 	entries, err := os.ReadDir(".")
 	if err != nil {
@@ -53,7 +75,7 @@ func literalAndForwardedFailureCodes(t *testing.T) (map[string]bool, map[string]
 			t.Fatalf("read %s: %v", name, err)
 		}
 		for _, match := range pattern.FindAllStringSubmatch(string(raw), -1) {
-			codes[match[1]] = true
+			record(name, match)
 		}
 	}
 
@@ -64,6 +86,7 @@ func literalAndForwardedFailureCodes(t *testing.T) (map[string]bool, map[string]
 	if err != nil {
 		t.Fatalf("read internal/reacandidate: %v", err)
 	}
+	forwarded := map[string]bool{}
 	for _, entry := range generatorEntries {
 		if !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
 			continue
@@ -78,6 +101,24 @@ func literalAndForwardedFailureCodes(t *testing.T) (map[string]bool, map[string]
 		}
 	}
 	return codes, forwarded
+}
+
+// failureCodeConstants maps the constants used as failure codes to their values,
+// so the contract test can see a code written once in the constants file.
+func failureCodeConstants(t *testing.T) map[string]string {
+	t.Helper()
+	decl := regexp.MustCompile(`\b(threeElementCode\w*|resultCode\w*)\s*=\s*"([A-Z_]+)"`)
+	constants := map[string]string{}
+	for _, file := range []string{"cli_three_element_codes.go", "cli_result.go"} {
+		raw, err := os.ReadFile(filepath.Clean(file))
+		if err != nil {
+			t.Fatalf("read %s: %v", file, err)
+		}
+		for _, match := range decl.FindAllStringSubmatch(string(raw), -1) {
+			constants[match[1]] = match[2]
+		}
+	}
+	return constants
 }
 
 // The contract says the command uses only exit codes 0 and 2, and does not promise

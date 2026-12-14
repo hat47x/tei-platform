@@ -320,7 +320,7 @@ func screenRuleColumns(t *testing.T, page string) []string {
 	for _, cell := range strings.Split(rest[:end], "<th>") {
 		cell = strings.TrimSuffix(cell, "</th>")
 		cell = strings.TrimSpace(cell)
-		if cell == "" || cell == "key" {
+		if cell == "" || cell == "row number" {
 			continue
 		}
 		// A Rule column carries the generated Rule's canonical ID. The value

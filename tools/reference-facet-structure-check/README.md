@@ -27,13 +27,15 @@ go run ./tools/reference-facet-structure-check/cmd/tei-facet-structure-check \
 
 `is-a`、`refines`、`has-facet`、`composed-of`、`realized-by`、`projected-as`、`converted-to`。Facet採用先で`is-a`だけを使うと`REJECTED`（`RELATION_KIND_MISUSED`）です。置換可能性を主張しない限り`has-facet`を使います。
 
-## gapコード（18種）
+## gapコード（18種・checker語彙）
 
 `unit-facet-absent`、`scale-facet-absent`、`namespace-facet-absent`、`crs-facet-absent`、`dimension-facet-absent`、`time-axis-facet-absent`、`key-equality-facet-absent`、`occurrence-facet-absent`、`completeness-facet-absent`、`edge-identity-facet-absent`、`recursion-facet-absent`、`effect-facet-absent`、`state-machine-facet-absent`、`arity-facet-absent`、`positional-composition-absent`、`presence-facet-absent`、`solver-status-facet-absent`、`design-structure-facet-absent`。
 
-## fixture（DSF 14件＋負例 MCT 8件＝22ケース）
+DSF-15（物理系）の`unsupported`（`evolution-law-facet-absent`・`solver-integrator-facet-absent`）は、descriptorの宣言からそのまま照合される観察名であり、checkerの語彙には入っていません。語彙へ入れるかどうかは、複数ケースで共通に使われたときに判断します。
 
-`plan/fixtures/facet-structure/`の`cases.json`が入力、`expected.json`が**手書きの独立Expected**です。Expectedは本ツールの出力から写していません。根拠は#4350のDSF-01〜10表と#2495／#2544の本文です。DSF-11〜14とMCT-05〜08は、分野横断計画（#4660）の計画構造実証（TA-02）、統計の観測、Solver（TA-03）と実験計画（TA-04）をカタログへ還元したもので、`planning`族は期間の時間単位と依存DAGのarityを、`statistics`族は欠測とnullの区別を、`solver`族は実行結果の状態語彙を、`doe`族は実験設計と組合せ列挙の区別を**checker自身が要求**します。
+## fixture（DSF 15件＋負例 MCT 9件＝24ケース）
+
+`plan/fixtures/facet-structure/`の`cases.json`が入力、`expected.json`が**手書きの独立Expected**です。Expectedは本ツールの出力から写していません。根拠は#4350のDSF-01〜10表と#2495／#2544の本文です。DSF-11〜15とMCT-05〜09は、分野横断計画（#4660）の計画構造実証（TA-02）、統計の観測、Solver（TA-03）と実験計画（TA-04）、物理系（TA-06）をカタログへ還元したもので、`planning`族は期間の時間単位と依存DAGのarityを、`statistics`族は欠測とnullの区別を、`solver`族は実行結果の状態語彙を、`doe`族は実験設計と組合せ列挙の区別を、`physics`族は物理量の単位を**checker自身が要求**します。
 
 | ID | 構造 | 判定 | 採用先 |
 | --- | --- | --- | --- |
@@ -51,6 +53,7 @@ go run ./tools/reference-facet-structure-check/cmd/tei-facet-structure-check \
 | DSF-12 | 統計（観測と欠測、分布と検定前提） | `gap`（distribution, test-precondition） | standard-plugin |
 | DSF-13 | Solver（実行結果の状態語彙、目的関数と証明境界） | `gap`（objective-function, proof-bound） | standard-plugin |
 | DSF-14 | DOE（実験設計と組合せ列挙の区別、ランダム化とブロック） | `gap`（randomization-method, blocking-structure） | standard-plugin |
+| DSF-15 | 物理系（モデル時間と実時間の区別、物理量の単位） | `gap`（evolution-law, solver-integrator） | standard-plugin |
 | MCT-01 | 反例なしでCore型を要求 | `rejected` | core-type（不受理） |
 | MCT-02 | many→ordered/unique/completeの推定 | `rejected` | semantic-facet |
 | MCT-03 | 基底型から同一単位を推定 | `gap`（unit, scale） | standard-plugin |
@@ -59,6 +62,7 @@ go run ./tools/reference-facet-structure-check/cmd/tei-facet-structure-check \
 | MCT-06 | 欠測を null へ畳む | `gap`（presence） | semantic-facet |
 | MCT-07 | Solver の実行成功を最適性と同一視 | `gap`（solver-status） | semantic-facet |
 | MCT-08 | 組合せ列挙を実験計画として受理 | `gap`（design-structure） | semantic-facet |
+| MCT-09 | 物理量の単位を基底型から推定 | `gap`（unit） | standard-plugin |
 
 ## 既知Mutant
 
@@ -89,6 +93,13 @@ go run ./tools/reference-facet-structure-check/cmd/tei-facet-structure-check \
 - `go run … -input -expected`：**matched=22/22**、終了コード0
 - 変異確認：expected.json の MCT-07 から `solver-status-facet-absent` を除くと**FAIL**（expected が新 gap を独立に固定）
 - `git diff --stat internal cmd`：空
+
+## 実行した検証（2026-12-10、Windows）
+
+- `go test ./tools/reference-facet-structure-check/ -count=1`：**PASS**（24ケースのExpected一致。DSF-15・MCT-09 は #8148 で統合済み、`physics`族のunit要求は checker 語彙に含まれる）
+- `go run … -contract`：gapコード **18種**（DSF-15 の unsupported 2種は descriptor 照合の観察名で語彙外）
+- `go run … -input -expected`：**matched=24/24**、終了コード0
+- README の修正はこの実測（24ケース・18種）に合わせた記載の追随のみ
 
 ## 実行していない検証（NOT RUN）
 

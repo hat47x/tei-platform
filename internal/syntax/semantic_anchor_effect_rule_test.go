@@ -30,7 +30,12 @@ func TestSemanticAnchorsIncludeEffectRuleReferences(t *testing.T) {
 	}
 
 	// The two rules share one trigger capability; the shared spelling is
-	// counted per rule, so the total is four capability anchors.
+	// counted per rule, so the total is four capability usages. The anchors
+	// are usages of DECLARED subjects: a `on capability` / `via capability`
+	// token indexes as a semantic-capability usage and an `effect <kind> <data>`
+	// token as a semantic-data usage, the same way a validation body's
+	// attribute indexes as a semantic-attribute usage. The declaration anchors
+	// of the same subjects are not counted here — only the usage flag.
 	want := map[string]int{
 		"warehouse.pick.confirm":    2,
 		"warehouse.stock.consume":   1,
@@ -40,12 +45,18 @@ func TestSemanticAnchorsIncludeEffectRuleReferences(t *testing.T) {
 	datas := map[string]int{}
 	for _, anchor := range anchored.Anchors {
 		switch anchor.Kind {
-		case "semantic-effect-rule-capability":
+		case "semantic-capability":
+			if !anchor.Usage {
+				continue
+			}
 			capabilities[anchor.ID]++
 			if start, end := anchor.Anchor.Start.Offset, anchor.Anchor.End.Offset; start >= end || end > len(src) || src[start:end] != anchor.ID {
 				t.Errorf("%s: range [%d,%d) holds %q", anchor.ID, start, end, src[start:end])
 			}
-		case "semantic-effect-rule-data":
+		case "semantic-data":
+			if !anchor.Usage {
+				continue
+			}
 			datas[anchor.ID]++
 			if start, end := anchor.Anchor.Start.Offset, anchor.Anchor.End.Offset; start >= end || end > len(src) || src[start:end] != anchor.ID {
 				t.Errorf("%s: range [%d,%d) holds %q", anchor.ID, start, end, src[start:end])
@@ -67,7 +78,9 @@ func TestSemanticAnchorsIncludeEffectRuleReferences(t *testing.T) {
 }
 
 // The effect rules themselves are declared where they are written; the
-// identities they name are not declarations.
+// identities they name are usages, not declarations. The usage flag separates
+// the two on the same subject: the trigger capability is declared once and
+// named twice.
 func TestSemanticAnchorEffectRuleIsDeclaredNotItsReferences(t *testing.T) {
 	raw, err := os.ReadFile("../../examples/first-integration/semantic/warehouse/pick.tei")
 	if err != nil {
@@ -78,8 +91,13 @@ func TestSemanticAnchorEffectRuleIsDeclaredNotItsReferences(t *testing.T) {
 		t.Fatalf("parse: %v", err)
 	}
 	declarations := map[string]int{}
+	usages := map[string]int{}
 	for _, anchor := range anchored.Anchors {
-		declarations[anchor.Kind+"|"+anchor.ID]++
+		if anchor.Usage {
+			usages[anchor.Kind+"|"+anchor.ID]++
+		} else {
+			declarations[anchor.Kind+"|"+anchor.ID]++
+		}
 	}
 	if declarations["semantic-effect-rule|warehouse.pick.moves_stock"] != 1 {
 		t.Fatalf("the first effect rule is not declared exactly once: %+v", declarations)
@@ -90,10 +108,22 @@ func TestSemanticAnchorEffectRuleIsDeclaredNotItsReferences(t *testing.T) {
 	if declarations["semantic-capability|warehouse.pick.confirm"] != 1 {
 		t.Fatalf("the trigger capability is not declared exactly once: %+v", declarations)
 	}
+	// The two effect rules name the trigger capability twice more; those are
+	// usages, not extra declarations.
+	if usages["semantic-capability|warehouse.pick.confirm"] != 2 {
+		t.Fatalf("the trigger capability is not used exactly twice: %+v", usages)
+	}
+	if usages["semantic-data|warehouse.stock"] != 2 {
+		t.Fatalf("the data effect is not used exactly twice: %+v", usages)
+	}
 }
 
 // A run plan names its operations, keys and outputs. The anchor pass used to
-// walk the body with skipSemanticPeriodBody, which discarded every token.
+// walk the body with skipSemanticPeriodBody, which discarded every token. The
+// member keyword decides the declared subject kind, the same way
+// internal/validation/runplan.go resolves it: an operation names a capability,
+// a key names an attribute, an output names data. Each is indexed as a usage
+// of that subject.
 func TestSemanticAnchorsIncludeRunPlanReferences(t *testing.T) {
 	src := `namespace warehouse
 
@@ -110,28 +140,34 @@ run-plan warehouse.pick.run {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	refs := map[string]int{}
+	type usage struct {
+		kind string
+		id   string
+	}
+	refs := map[usage]int{}
 	for _, anchor := range anchored.Anchors {
-		if anchor.Kind != "semantic-run-plan-reference" {
+		if !anchor.Usage {
 			continue
 		}
-		refs[anchor.ID]++
+		key := usage{kind: anchor.Kind, id: anchor.ID}
+		refs[key]++
 		start, end := anchor.Anchor.Start.Offset, anchor.Anchor.End.Offset
 		if start >= end || end > len(src) || src[start:end] != anchor.ID {
-			t.Errorf("%s: range [%d,%d) holds %q", anchor.ID, start, end, src[start:end])
+			t.Errorf("%s %s: range [%d,%d) holds %q", anchor.Kind, anchor.ID, start, end, src[start:end])
 		}
 	}
-	want := map[string]int{
-		"warehouse.pick.confirm": 1,
-		"warehouse.pick.pick_id": 1,
-		"warehouse.stock":        1,
+	want := map[usage]int{
+		{"semantic-capability", "warehouse.pick.confirm"}: 1,
+		{"semantic-attribute", "warehouse.pick.pick_id"}:  1,
+		{"semantic-data", "warehouse.stock"}:              1,
 	}
-	for id, count := range want {
-		if refs[id] != count {
-			t.Errorf("run-plan reference %s anchored %d times, want %d; got %+v", id, refs[id], count, refs)
+	for key, count := range want {
+		if refs[key] != count {
+			t.Errorf("run-plan usage %s|%s anchored %d times, want %d; got %+v",
+				key.kind, key.id, refs[key], count, refs)
 		}
 	}
 	if len(refs) != len(want) {
-		t.Errorf("run-plan references = %+v, want %+v", refs, want)
+		t.Errorf("run-plan usages = %+v, want %+v", refs, want)
 	}
 }
