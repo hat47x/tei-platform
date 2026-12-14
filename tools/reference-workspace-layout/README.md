@@ -33,6 +33,7 @@ go run ./tools/reference-workspace-layout -workspace D:/GIT/other
 | `container` | 登録worktreeを**配下に持つ**親ディレクトリ | 置いてよい |
 | `clone` | origin がこのリポジトリと同じで、worktreeとして登録されていない | **違反** |
 | `other` | origin が別のリポジトリ | 置いてよい |
+| `documented` | ワークスペース `README.md` が名前を挙げる直下の置き場 | 置いてよい |
 | `localstate` | `.git` の無いドットディレクトリ（道具・キャッシュ・検疫） | 報告のみ（違反ではない） |
 | `scratch` | `.git` が無い、または origin の無いGit（可視名） | **違反** |
 | `file` | 直下のばらけたファイル（案内と恒久記録を除く） | **違反** |
@@ -42,6 +43,8 @@ go run ./tools/reference-workspace-layout -workspace D:/GIT/other
 **ドットディレクトリを `localstate` にする理由。** `.gotmp`・`.stage`・`.tmp`・`.dsh-tools`・`.yomiyasu` などは道具の設定・ビルドの一時物・検疫で、`.git` や `.scratch/` と同じ「直下に置くローカル状態」の慣習です。**報告はする**（表とJSONに出る）が、`.scratch/` へ移す対象ではありません。**可視名で `.git` の無いディレクトリは `scratch` のまま違反**なので、この免除で片付けの信号は消えません。
 
 **恒久記録 `TEI_REPO_HYGIENE_<日付>.md` を違反にしない理由。** 到着したエージェントが読む記録で、規則の説明そのものが入ります。移動を助言すると、説明を読めなくします（`README.md` の免除と同じ根拠）。
+
+**`documented` を違反にしない理由。** ワークスペースの `README.md` は「直下に何を置くか」を書いた案内で、そこに `<名前>/` として挙がる置き場は**ワークスペースが認めた置き場**です（Git 管理外の研究プロジェクトなど）。判定は README の本文を根拠にするので、プロジェクト名を決め打ちする一覧は要りません。README が無い場合はこの分類は付かず、従来どおり `scratch` のままです。
 
 **ドット以外の親でも、登録worktreeを持てば `container` です。** 判定は名前ではなく登録の事実なので、`tei-coord` のような任意の名前が対象になります。
 
