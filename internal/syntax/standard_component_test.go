@@ -30,7 +30,7 @@ func TestParseStandardComponent(t *testing.T) {
         context database-alias
     }
 }`
-	component, err := syntax.NewParser(src).ParseStandardComponent()
+	component, err := syntax.ParseStandardComponent(src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,22 +61,22 @@ func TestParseStandardComponent(t *testing.T) {
 }
 
 func TestParseStandardComponentRejectsAMissingVersionPrefix(t *testing.T) {
-	if _, err := syntax.NewParser(`component tei.std.login 1.0.0 {
+	if _, err := syntax.ParseStandardComponent(`component tei.std.login 1.0.0 {
     plugin tei.auth.standard v1.0.0
     kind login
     item-group principal { item principalId type std.identifier }
-}`).ParseStandardComponent(); err == nil {
+}`); err == nil {
 		t.Fatal("a version without v was accepted")
 	}
 }
 
 func TestParseStandardComponentRejectsAnUnknownClause(t *testing.T) {
-	if _, err := syntax.NewParser(`component tei.std.login v1.0.0 {
+	if _, err := syntax.ParseStandardComponent(`component tei.std.login v1.0.0 {
     plugin tei.auth.standard v1.0.0
     kind login
     item-group principal { item principalId type std.identifier }
     unknown-clause x
-}`).ParseStandardComponent(); err == nil {
+}`); err == nil {
 		t.Fatal("an unknown clause was accepted")
 	}
 }
@@ -89,7 +89,7 @@ func TestParseStandardBinding(t *testing.T) {
     context database-alias "main"
     context clock "clock.utc"
 }`
-	binding, err := syntax.NewParser(src).ParseStandardBinding()
+	binding, err := syntax.ParseStandardBinding(src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,11 +106,11 @@ func TestParseStandardBinding(t *testing.T) {
 }
 
 func TestParseStandardBindingRejectsAnUnquotedContextValue(t *testing.T) {
-	if _, err := syntax.NewParser(`bind standard-component tei.std.login v1.0.0 {
+	if _, err := syntax.ParseStandardBinding(`bind standard-component tei.std.login v1.0.0 {
     application case_workbench
     item principal.principalId -> auth.principal.principal_id
     context database-alias main
-}`).ParseStandardBinding(); err == nil {
+}`); err == nil {
 		t.Fatal("an unquoted context value was accepted")
 	}
 }
@@ -135,7 +135,7 @@ func TestStandardComponentRejectsRepeatedSingletonClauses(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := "component tei.std.login v1.0.0 { " + tc.body + " }"
-			_, err := syntax.NewParser(src).ParseStandardComponent()
+			_, err := syntax.ParseStandardComponent(src)
 			if err == nil || !strings.Contains(err.Error(), "duplicate "+tc.want+" clause") {
 				t.Fatalf("expected duplicate %s clause, got %v", tc.want, err)
 			}
@@ -147,7 +147,7 @@ func TestStandardBindingRejectsRepeatedApplication(t *testing.T) {
 	for _, application := range []string{"portal", "back_office"} {
 		t.Run(application, func(t *testing.T) {
 			src := "bind standard-component tei.std.login v1.0.0 { application portal application " + application + " }"
-			_, err := syntax.NewParser(src).ParseStandardBinding()
+			_, err := syntax.ParseStandardBinding(src)
 			if err == nil || !strings.Contains(err.Error(), "duplicate application clause") {
 				t.Fatalf("expected duplicate application clause, got %v", err)
 			}
@@ -156,16 +156,16 @@ func TestStandardBindingRejectsRepeatedApplication(t *testing.T) {
 }
 
 func TestParseStandardBindingAllowsAnOmittedVersion(t *testing.T) {
-	binding, err := syntax.NewParser(`bind standard-component tei.std.login {
+	binding, err := syntax.ParseStandardBinding(`bind standard-component tei.std.login {
     application portal
     item principal.principalId -> auth.principal.principal_id
-}`).ParseStandardBinding()
+}`)
 	if err != nil || binding.Version != "" || binding.Application != "portal" || len(binding.Items) != 1 {
 		t.Fatalf("unversioned binding = %+v, err=%v", binding, err)
 	}
-	if _, err := syntax.NewParser(`bind standard-component tei.std.login v1.0 {
+	if _, err := syntax.ParseStandardBinding(`bind standard-component tei.std.login v1.0 {
     application portal
-}`).ParseStandardBinding(); err == nil {
+}`); err == nil {
 		t.Fatal("a malformed explicit version was accepted")
 	}
 }

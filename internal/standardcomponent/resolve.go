@@ -632,7 +632,3 @@ func joinCanonical(ids []core.CanonicalID) string {
 	}
 	return strings.Join(parts, ",")
 }
-
-// ValidateVersion exposes the same major.minor.patch rule the component model
-// uses, so a reader of a binding can check a version without importing plugin.
-func ValidateVersion(v string) error { _, err := plugin.ParseVersion(v); return err }
