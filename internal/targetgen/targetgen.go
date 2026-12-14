@@ -499,6 +499,7 @@ func (r Resources) rowComparisonBinding(rule semantic.Validation, attributeType 
 	}
 	implementation := r.implementations[rule.Operator]
 	binding := &goemit.RowComparisonBinding{ValueAttribute: rule.Attribute}
+	unary := false
 	switch implementation {
 	case "tei.number.every-at-most":
 		binding.Kind, binding.LimitName = "every-at-most", "limit"
@@ -508,11 +509,51 @@ func (r Resources) rowComparisonBinding(rule semantic.Validation, attributeType 
 		binding.Kind, binding.LimitName = "some-above", "limit"
 	case "tei.number.some-below":
 		binding.Kind, binding.LimitName = "some-below", "floor"
+	case "tei.number.every-non-negative":
+		binding.Kind, unary = "every-non-negative", true
+	case "tei.number.every-non-zero":
+		binding.Kind, unary = "every-non-zero", true
+	case "tei.number.some-zero":
+		binding.Kind, unary = "some-zero", true
+	case "tei.number.some-negative":
+		binding.Kind, unary = "some-negative", true
 	default:
 		return nil, fmt.Errorf("Rule %s selects %s, which is not a row-scoped comparison", rule.ID, implementation)
 	}
 	if !isNumericRoot(attributeType) {
 		return nil, fmt.Errorf("Rule %s has non-numeric Attribute type %s for a row-scoped comparison", rule.ID, attributeType)
+	}
+	if unary {
+		// The unary operators read one column of each row and no bound, so the
+		// rule assigns no named input and the declaration has exactly one input.
+		if rule.Relation == "" || len(rule.Inputs) != 0 {
+			return nil, fmt.Errorf("Rule %s is a unary row operator and must name one Relation and no input", rule.ID)
+		}
+		if len(operator.Inputs) != 1 || !operator.Inputs[0].OfEachRow || operator.Inputs[0].Type != semantic.OperatorInputNumber {
+			return nil, fmt.Errorf("Operator %s does not declare one numeric input over each row", operator.ID)
+		}
+		input := operator.Inputs[0]
+		if input.Name != "value" {
+			return nil, fmt.Errorf("Operator %s names its only input %q; a unary row operator reads the input named value", operator.ID, input.Name)
+		}
+		// Only every-non-negative reads the `zero` mapping (its Absent function
+		// states it). The others read no mapping: a value the author never wrote
+		// cannot be the witness or the counterexample, so a stated mapping leaves
+		// the row as it was.
+		mapping := input.AbsentAs
+		if implementation != "tei.number.every-non-negative" || mapping != "zero" {
+			mapping = ""
+		}
+		binding.ValueAbsentAs = mapping
+		switch {
+		case operator.RefutesOnSomeRows && operator.ConfirmsOnSomeRows:
+			return nil, fmt.Errorf("Operator %s states both partial-read statements; a rule cannot be settled by both", operator.ID)
+		case operator.RefutesOnSomeRows:
+			binding.PartialWrite = "refutes on some rows"
+		case operator.ConfirmsOnSomeRows:
+			binding.PartialWrite = "confirms on some rows"
+		}
+		return binding, nil
 	}
 	if len(operator.Inputs) < 2 || !operator.Inputs[0].OfEachRow || operator.Inputs[0].Type != semantic.OperatorInputNumber {
 		return nil, fmt.Errorf("Operator %s does not declare a first numeric input over each row", operator.ID)
@@ -605,7 +646,7 @@ func (r Resources) lower(rule semantic.Validation) (goemit.Rule, error) {
 	case semantic.ValidationPositive:
 		return goemit.Rule{Validation: rule, AttributeType: attributeType}, nil
 	case semantic.ValidationOperator:
-		if implementation := r.implementations[rule.Operator]; implementation == "tei.number.every-at-most" || implementation == "tei.number.every-at-least" || implementation == "tei.number.some-above" || implementation == "tei.number.some-below" {
+		if implementation := r.implementations[rule.Operator]; implementation == "tei.number.every-at-most" || implementation == "tei.number.every-at-least" || implementation == "tei.number.some-above" || implementation == "tei.number.some-below" || implementation == "tei.number.every-non-negative" || implementation == "tei.number.every-non-zero" || implementation == "tei.number.some-zero" || implementation == "tei.number.some-negative" {
 			binding, err := r.rowComparisonBinding(rule, attributeType)
 			if err != nil {
 				return goemit.Rule{}, err
