@@ -159,7 +159,7 @@ jobs:
           # Keep APT signature verification and fail if Ubuntu's sources are unavailable.
           test -s /etc/apt/sources.list.d/ubuntu.sources
           apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
-          sudo apt-get "${apt_sources[@]}" update
+          sudo apt-get "${apt_sources[@]}" -o APT::Update::Error-Mode=any update
           sudo apt-get "${apt_sources[@]}" install -y --no-install-recommends fonts-ipafont-gothic
           export TEI_VIEW_TEST_FONT=/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf
           test -s "$TEI_VIEW_TEST_FONT"
