@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -227,5 +228,52 @@ func TestDecisionDraftsStateTheExecutionOrder(t *testing.T) {
 	}
 	if !strings.Contains(order, "並列実行しない") {
 		t.Fatalf("execution order does not state the file-conflict rule")
+	}
+}
+
+// One document owns the PASS count: the evidence record. The checklist, the
+// brief and the owner summary must repeat the same number, so a test round that
+// updates one file cannot leave the others claiming an older count.
+func TestPassCountIsConsistentAcrossRecords(t *testing.T) {
+	read := func(rel string) string {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join("..", "..", rel))
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		return string(raw)
+	}
+	count := func(doc, pattern, rel string) int {
+		t.Helper()
+		re := regexp.MustCompile(pattern)
+		m := re.FindStringSubmatch(doc)
+		if m == nil {
+			t.Fatalf("%s has no PASS count matching %q", rel, pattern)
+		}
+		n, err := strconv.Atoi(m[1])
+		if err != nil {
+			t.Fatalf("%s: %v", rel, err)
+		}
+		return n
+	}
+
+	evidenceRel := filepath.Join("plan", "evidence", "P0_4_DSL_SURFACE_2026-12-13", "README.md")
+	checklistRel := filepath.Join("plan", "evidence", "P0_4_DSL_SURFACE_2026-12-13", "ACCEPTANCE_CHECKLIST.md")
+	briefRel := filepath.Join("plan", "design", "DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md")
+	summaryRel := filepath.Join("plan", "design", "DSL_SURFACE_OWNER_DECISIONS_2026-12-15.md")
+
+	want := count(read(evidenceRel), "`"+"--- PASS` は([0-9]+)件", evidenceRel)
+	for _, doc := range []struct {
+		rel     string
+		pattern string
+	}{
+		{checklistRel, "\\*\\*([0-9]+) PASS\\*\\*"},
+		{briefRel, "reference ([0-9]+) PASS"},
+		{summaryRel, "reference ([0-9]+) PASS"},
+	} {
+		got := count(read(doc.rel), doc.pattern, doc.rel)
+		if got != want {
+			t.Fatalf("%s says %d PASS; the evidence record says %d", doc.rel, got, want)
+		}
 	}
 }
