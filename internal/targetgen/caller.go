@@ -64,6 +64,7 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader) ([]byte, erro
 		b.WriteString("\t\"html/template\"\n")
 		b.WriteString("\t\"io\"\n")
 		b.WriteString("\t\"math/big\"\n")
+		b.WriteString("\t\"net\"\n")
 		b.WriteString("\t\"net/http\"\n")
 		b.WriteString("\t\"os\"\n")
 		b.WriteString("\t\"sort\"\n")
@@ -76,6 +77,7 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader) ([]byte, erro
 		b.WriteString("\t\"fmt\"\n")
 		b.WriteString("\t\"io\"\n")
 		b.WriteString("\t\"math/big\"\n")
+		b.WriteString("\t\"net\"\n")
 		b.WriteString("\t\"net/http\"\n")
 		b.WriteString("\t\"os\"\n")
 		b.WriteString("\t\"sort\"\n")
@@ -384,8 +386,13 @@ func serve() {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
 	})
-	fmt.Fprintln(os.Stderr, "serving on", addr)
-	if err := http.ListenAndServe(addr, mux); err != nil {
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	fmt.Fprintln(os.Stderr, "serving on", listener.Addr().String())
+	if err := http.Serve(listener, mux); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
