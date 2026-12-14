@@ -2,7 +2,7 @@ namespace demo
 
 data Item
   attribute note std.text
-  attribute flag std.truth
+  attribute flag std.boolean
 
 data Draft
   attribute note std.text

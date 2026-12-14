@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -78,5 +79,47 @@ func TestDslProjectNativeIsReadableByTheProductParser(t *testing.T) {
 		if !names[want] {
 			t.Fatalf("parsed data missing %q; got %v", want, names)
 		}
+	}
+}
+
+// The CLI prints both halves of the projection (-project-native and -project).
+// Writing them into one Workspace and validating it is the end-to-end check that
+// the two printed surfaces form a Workspace the product accepts.
+func TestDslPrintedProjectionFormsAValidWorkspace(t *testing.T) {
+	dslPath := filepath.Join("..", "..", "reference", "tei-dsl-surface", "fixtures", "integration.demo.dsl")
+
+	native := &bytes.Buffer{}
+	code, err := runDslCommand([]string{"-file", dslPath, "-project-native"}, native)
+	if err != nil || code != 0 {
+		t.Fatalf("native: code=%d err=%v out=%s", code, err, native.String())
+	}
+	authoring := &bytes.Buffer{}
+	code, err = runDslCommand([]string{"-file", dslPath, "-project"}, authoring)
+	if err != nil || code != 0 {
+		t.Fatalf("authoring: code=%d err=%v out=%s", code, err, authoring.String())
+	}
+
+	dir := t.TempDir()
+	manifest := "workspace: p04_cli_projection\nformatVersion: 1\nsources:\n  - semantic\n\nlanguages:\n  - tei.authoring/v1\n\nimplementations:\n  - operator: demo.at_most\n    use: tei.number.at-most\n  - operator: demo.note_at_most\n    use: tei.text.at-most-length\n  - operator: demo.flag_false\n    use: tei.truth.is-false\n  - operator: demo.shipped_not_after\n    use: tei.day.not-after\n  - operator: demo.lines_present\n    use: tei.presence.every-present\n  - operator: demo.lines_at_most\n    use: tei.number.every-at-most\n"
+	if err := os.WriteFile(filepath.Join(dir, "tei.workspace.yaml"), []byte(manifest), 0o644); err != nil {
+		t.Fatalf("manifest: %v", err)
+	}
+	dataDir := filepath.Join(dir, "semantic", "demo")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "definitions.tei"), native.Bytes(), 0o644); err != nil {
+		t.Fatalf("native: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "rules.tei.md"), []byte("# rules\n\n```tei\n"+authoring.String()+"```\n"), 0o644); err != nil {
+		t.Fatalf("authoring: %v", err)
+	}
+	var report bytes.Buffer
+	code, err = validateWorkspace(&report, dir)
+	if err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	if code != 0 {
+		t.Fatalf("tei validate refused the CLI-printed projection (exit %d):\n%s", code, report.String())
 	}
 }

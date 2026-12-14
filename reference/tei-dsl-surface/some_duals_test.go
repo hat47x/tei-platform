@@ -12,7 +12,7 @@ import (
 const someDualsSource = `namespace demo
 data Item
   attribute note std.text
-  attribute flag std.truth
+  attribute flag std.boolean
 data Order
   attribute order_id std.identifier
   relation items to demo.item many

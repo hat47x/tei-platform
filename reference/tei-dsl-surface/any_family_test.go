@@ -10,8 +10,8 @@ import (
 // are different values. The expectations are written from that meaning.
 const anyFamilySource = `namespace demo
 data Pair
-  attribute left std.any
-  attribute right std.any
+  attribute left std.json
+  attribute right std.json
 operator demo.same_as
   takes value: any
   takes other: any

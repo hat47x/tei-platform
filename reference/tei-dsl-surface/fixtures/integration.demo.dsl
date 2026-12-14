@@ -17,7 +17,7 @@ data Ticket
   attribute qty std.decimal
   attribute cap std.decimal
   attribute note std.text
-  attribute flag std.truth
+  attribute flag std.boolean
   attribute shipped std.date
   attribute cutoff std.date
   relation lines to demo.line many

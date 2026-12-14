@@ -12,7 +12,7 @@ import (
 // reasons.
 const isFalseSource = `namespace demo
 data Item
-  attribute flag std.truth
+  attribute flag std.boolean
 operator demo.is_false
   takes value: truth
 implement demo.is_false use tei.truth.is-false

@@ -12,7 +12,7 @@ import (
 // relation holds (every over no rows).
 const everyIsFalseSource = `namespace demo
 data Item
-  attribute flag std.truth
+  attribute flag std.boolean
 data Order
   attribute order_id std.identifier
   relation items to demo.item many

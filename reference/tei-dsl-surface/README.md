@@ -226,6 +226,16 @@ number行スコープ）・それを読む6 ruleを宣言する。同じtyped ro
 さらに同じSourceはShellの`:show`群・`:digest`で答え、native＋authoringへ射影して
 製品Workspaceとして再読し、同じruleを同じ行で判定する（1つの意味・複数の表層）。
 
+## 属性型の語彙（製品stdlibとの一致）
+
+属性の`<type>`は製品が知る型でなければならない。製品`stdlib.SemanticNamespace`の型は
+`std.binary/boolean/code/date/datetime/decimal/identifier/integer/json/money/text/time`の12種のみで、
+**`std.truth`・`std.any`は存在しない**（truth演算子の入力種は`truth`だが、属性型は`std.boolean`；
+any入力の属性型は`std.json`）。
+`TestFixtureAttributeTypesAreProductTypes`が`fixtures/*.dsl`の属性型を検査し、製品stdlib型か
+同一sourceで宣言した型だけを許す。この一致が無いと射影Workspaceは製品`tei validate`で
+`UNKNOWN_SEMANTIC_ATTRIBUTE_TYPE`により拒否される（CLI印字射影のvalidateテストが検出した実バグ）。
+
 ## 診断コードの分類（`docs/adding-an-operator.md`の規則）
 
 新しい診断コードには、それを発生させる試験が要る。`TestDiagnosticCatalogueIsClassified`は
