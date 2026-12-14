@@ -73,7 +73,7 @@ func TestTheCollisionIsRefusedFromARealPostgresCatalog(t *testing.T) {
 		"CREATE TABLE " + collisionSecondSchema + ".case (id bigint PRIMARY KEY, customer_name text NOT NULL, d_e bigint NOT NULL)",
 		"CREATE TABLE " + collisionThirdSchema + ".d (e bigint PRIMARY KEY)",
 		"CREATE TABLE " + collisionSchema + ".customers (customer_id bigint PRIMARY KEY, customer_name text NOT NULL)",
-		"CREATE TABLE " + collisionSchema + ".orders (order_id bigint PRIMARY KEY, case_id bigint NOT NULL REFERENCES " + collisionSecondSchema + ".case (id), d_id bigint NOT NULL REFERENCES " + collisionThirdSchema + ".d (e))",
+		"CREATE TABLE " + collisionSchema + ".orders (order_id bigint PRIMARY KEY, case_id bigint NOT NULL REFERENCES " + collisionSecondSchema + ".case (id), d_id bigint NOT NULL REFERENCES " + collisionThirdSchema + ".d (e), customer_id bigint NOT NULL REFERENCES " + collisionSchema + ".customers (customer_id))",
 	} {
 		if _, err := db.ExecContext(ctx, statement); err != nil {
 			t.Fatalf("cannot prepare the collision fixture: %v", err)
@@ -152,9 +152,16 @@ func TestTheCollisionIsRefusedFromARealPostgresCatalog(t *testing.T) {
 		} `json:"provenance"`
 		Namespace struct {
 			Data []struct {
-				ID         string            `json:"id"`
-				Relations  []json.RawMessage `json:"relations"`
+				ID        string `json:"id"`
+				Relations []struct {
+					Target string `json:"target"`
+					Keys   []struct {
+						SourceAttribute string `json:"sourceAttribute"`
+						TargetAttribute string `json:"targetAttribute"`
+					} `json:"keys"`
+				} `json:"relations"`
 				Attributes []struct {
+					ID     string `json:"id"`
 					Symbol string `json:"symbol"`
 				} `json:"attributes"`
 			} `json:"data"`
@@ -178,8 +185,25 @@ func TestTheCollisionIsRefusedFromARealPostgresCatalog(t *testing.T) {
 	// name, not by count).
 	kept := map[string][]string{}
 	for _, data := range savedResult.Namespace.Data {
-		if data.ID == "tei_b1_orders" && len(data.Relations) != 0 {
-			t.Fatalf("orders contains a relation to a refused target: %v", data.Relations)
+		if data.ID == "tei_b1_orders" {
+			if len(data.Relations) != 1 {
+				t.Fatalf("orders must keep only its customer relation: %+v", data.Relations)
+			}
+			rel := data.Relations[0]
+			if rel.Target != "tei_b1_customers" || len(rel.Keys) != 1 ||
+				rel.Keys[0].SourceAttribute != "tei_b1_orders_customer_id" ||
+				rel.Keys[0].TargetAttribute != "tei_b1_customers_customer_id" {
+				t.Fatalf("orders customer relation = %+v", rel)
+			}
+			found := false
+			for _, attr := range data.Attributes {
+				if attr.Symbol == "customer_id" && attr.ID == "tei_b1_orders_customer_id" {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatal("orders lost the customer_id attribute")
+			}
 		}
 		columns := make([]string, 0, len(data.Attributes))
 		for _, attribute := range data.Attributes {
@@ -264,7 +288,7 @@ func TestTheCollisionIsRefusedFromARealPostgresCatalog(t *testing.T) {
 	}
 	for _, target := range []string{collisionSchema + ".collision_case", collisionSecondSchema + ".case", collisionThirdSchema + ".d"} {
 		row, found := rows[target]
-		if !found || row.Data != nil {
+		if !found || row.Data != nil || row.CandidateData != "" || len(row.Diagnostics) == 0 || len(row.Reasons) == 0 {
 			t.Fatalf("adoption must retain the observation without a candidate for %s: %+v", target, row)
 		}
 	}
@@ -273,6 +297,14 @@ func TestTheCollisionIsRefusedFromARealPostgresCatalog(t *testing.T) {
 		if !found || row.Data == nil {
 			t.Fatalf("adoption lost the unrelated candidate for %s: %+v", target, row)
 		}
+	}
+
+	orders := rows[collisionSchema+".orders"].Data
+	if len(orders.Relations) != 1 || orders.Relations[0].Target != "tei_b1_customers" ||
+		len(orders.Relations[0].Keys) != 1 ||
+		orders.Relations[0].Keys[0].SourceAttribute != "tei_b1_orders_customer_id" ||
+		orders.Relations[0].Keys[0].TargetAttribute != "tei_b1_customers_customer_id" {
+		t.Fatalf("adoption must preserve the same customer relation: %+v", orders.Relations)
 	}
 
 	// A foreign key into the refused table is reported rather than emitted: the
