@@ -148,7 +148,8 @@ func TestTheCollisionIsRefusedFromARealPostgresCatalog(t *testing.T) {
 	}
 	var savedResult struct {
 		Provenance struct {
-			Source string `json:"source"`
+			Source             string `json:"source"`
+			ContentFingerprint string `json:"contentFingerprint"`
 		} `json:"provenance"`
 		Namespace struct {
 			Data []struct {
@@ -246,15 +247,18 @@ func TestTheCollisionIsRefusedFromARealPostgresCatalog(t *testing.T) {
 
 	// A Data-refused table can still collide by attribute with another table.
 	attributeRefusals := map[string]string{}
-	targetRefusals := map[string]bool{}
+	targetRefusals := map[string]int{}
 	for _, d := range savedResult.Diagnostics {
 		if d.Code == schematosemantic.CandidateAttributeIDCollides && (d.Column == "d_e" || d.Column == "e") {
 			attributeRefusals[d.Table] = d.Message
 		}
 		if d.Code == schematosemantic.RelationTargetNotProjected && d.Table == collisionSchema+".orders" {
+			if strings.Contains(d.Message, " references "+collisionSchema+".customers,") {
+				t.Fatalf("the unaffected customer FK was refused: %s", d.Message)
+			}
 			for _, target := range []string{collisionSecondSchema + ".case", collisionThirdSchema + ".d"} {
-				if strings.Contains(d.Message, target) {
-					targetRefusals[target] = true
+				if strings.Contains(d.Message, " references "+target+", which was not projected:") {
+					targetRefusals[target]++
 				}
 			}
 		}
@@ -262,7 +266,7 @@ func TestTheCollisionIsRefusedFromARealPostgresCatalog(t *testing.T) {
 	for _, target := range []string{collisionSecondSchema + ".case", collisionThirdSchema + ".d"} {
 		if !strings.Contains(attributeRefusals[target], collisionSecondSchema+".case") ||
 			!strings.Contains(attributeRefusals[target], collisionThirdSchema+".d") ||
-			!targetRefusals[target] {
+			targetRefusals[target] != 1 {
 			t.Fatalf("missing attribute or FK refusal for %s: %v / %v", target, attributeRefusals, targetRefusals)
 		}
 	}
@@ -276,11 +280,17 @@ func TestTheCollisionIsRefusedFromARealPostgresCatalog(t *testing.T) {
 	}
 	var envelope struct {
 		Result struct {
-			Tables []adoption.TableCandidate `json:"tables"`
+			Tables     []adoption.TableCandidate  `json:"tables"`
+			Provenance schematosemantic.Provenance `json:"provenance"`
 		} `json:"result"`
 	}
 	if err := json.Unmarshal(plan.Bytes(), &envelope); err != nil {
 		t.Fatal(err)
+	}
+	if envelope.Result.Provenance.Source != schematosemantic.SavedSnapshotSource ||
+		savedResult.Provenance.ContentFingerprint == "" ||
+		envelope.Result.Provenance.ContentFingerprint != savedResult.Provenance.ContentFingerprint {
+		t.Fatalf("adoption must describe the same saved observation: %+v vs %+v", envelope.Result.Provenance, savedResult.Provenance)
 	}
 	rows := map[string]adoption.TableCandidate{}
 	for _, row := range envelope.Result.Tables {
