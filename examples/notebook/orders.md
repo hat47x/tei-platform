@@ -12,5 +12,6 @@ total
 by_region = summarize(orders, region, sum(amount) as revenue, count() as n, avg(amount) as mean)
 by_region
 chart(by_region, kind="bar", x="region", y="revenue", title="Revenue by region")
+chart(orders, kind="scatter", x="qty", y="amount", series="region", title="Amount vs quantity")
 expect(sum(by_region, revenue), 505, "aggregate keeps the total")
 ```

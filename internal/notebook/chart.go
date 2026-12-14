@@ -7,17 +7,18 @@ import (
 	"strings"
 )
 
-// ChartSpec selects one figure from a table. X names the category column; Y
-// names the numeric column that bar and line measure and that pie divides by
-// its total. Series is an optional extra column whose distinct values become
-// separate bars or lines; it is not used by pie, which draws one wedge per row.
-// Width and Height zero mean 640 and 360 so a notebook need not size a figure
-// it does not care about.
+// ChartSpec selects one figure from a table. X names the category column for
+// bar, line and pie and the horizontal numeric column for scatter; Y names the
+// numeric column that bar, line and scatter measure and that pie divides by its
+// total. Series is an optional extra column whose distinct values become
+// separate bars, lines or point colours; it is not used by pie, which draws one
+// wedge per row. Width and Height zero mean 640 and 360 so a notebook need not
+// size a figure it does not care about.
 type ChartSpec struct {
-	Kind   string // "bar", "line", "pie"
-	X      string // category column name (required)
-	Y      string // numeric column name (required for bar/line; for pie it is the value)
-	Series string // optional series column for bar/line
+	Kind   string // "bar", "line", "pie", "scatter"
+	X      string // category column name, or numeric x column for scatter (required)
+	Y      string // numeric column name (required for bar/line/scatter; for pie it is the value)
+	Series string // optional series column for bar/line/scatter
 	Title  string
 	Width  int // 0 -> 640
 	Height int // 0 -> 360
@@ -86,9 +87,9 @@ func RenderChart(t *Table, spec ChartSpec) (string, error) {
 	}
 	kind := strings.TrimSpace(spec.Kind)
 	switch kind {
-	case "bar", "line", "pie":
+	case "bar", "line", "pie", "scatter":
 	default:
-		return "", fmt.Errorf("chart: unknown kind %q (want bar, line or pie)", spec.Kind)
+		return "", fmt.Errorf("chart: unknown kind %q (want bar, line, pie or scatter)", spec.Kind)
 	}
 	width, err := chartDimension("width", spec.Width, chartDefaultWidth, 200, 2000)
 	if err != nil {
@@ -118,6 +119,9 @@ func RenderChart(t *Table, spec ChartSpec) (string, error) {
 	if t.Columns[yIndex].Kind != KindNumber {
 		return "", fmt.Errorf("chart: Y column %q has kind %q; chart needs a number column", t.Columns[yIndex].Name, t.Columns[yIndex].Kind)
 	}
+	if kind == "scatter" && t.Columns[xIndex].Kind != KindNumber {
+		return "", fmt.Errorf("chart: X column %q has kind %q; scatter needs a number column", t.Columns[xIndex].Name, t.Columns[xIndex].Kind)
+	}
 	if kind == "pie" {
 		return renderPieChart(t, spec, width, height, xIndex, yIndex)
 	}
@@ -128,6 +132,9 @@ func RenderChart(t *Table, spec ChartSpec) (string, error) {
 		if !found {
 			return "", fmt.Errorf("chart: series column %q is unknown", spec.Series)
 		}
+	}
+	if kind == "scatter" {
+		return renderScatterChart(t, spec, width, height, xIndex, yIndex, seriesIndex)
 	}
 	rows, err := chartBuildRows(t, xIndex, yIndex, seriesIndex)
 	if err != nil {
@@ -633,18 +640,177 @@ func renderLineChart(spec ChartSpec, rows *chartRows, hasSeries bool, width, hei
 	return builder.String()
 }
 
+// chartScatterPoint is one drawn point: its coordinates in data units and the
+// series slot that chooses its colour.
+type chartScatterPoint struct {
+	x, y   float64
+	series int
+}
+
+// chartScatterData is the scatter chart's shape: points in row order and series
+// in first-seen order, so drawing never iterates a map.
+type chartScatterData struct {
+	points []chartScatterPoint
+	series []chartSeries
+}
+
+// chartBuildScatter collects numeric x/y pairs and the optional series in
+// first-seen row order. Every cell is read through chartNumberCell, so a null
+// or text cell is refused with the row and column that holds it.
+func chartBuildScatter(t *Table, xIndex, yIndex, seriesIndex int) (*chartScatterData, error) {
+	data := &chartScatterData{}
+	seriesLookup := map[string]int{}
+	if seriesIndex < 0 {
+		data.series = []chartSeries{{key: "", label: ""}}
+	}
+	for rowIndex := range t.Rows {
+		x, err := chartNumberCell(t, rowIndex, xIndex)
+		if err != nil {
+			return nil, err
+		}
+		y, err := chartNumberCell(t, rowIndex, yIndex)
+		if err != nil {
+			return nil, err
+		}
+		seriesSlot := 0
+		if seriesIndex >= 0 {
+			seriesValue := t.Cell(rowIndex, seriesIndex)
+			seriesKey := chartValueKey(seriesValue)
+			slot, found := seriesLookup[seriesKey]
+			if !found {
+				slot = len(data.series)
+				seriesLookup[seriesKey] = slot
+				data.series = append(data.series, chartSeries{key: seriesKey, label: seriesValue.String()})
+			}
+			seriesSlot = slot
+		}
+		data.points = append(data.points, chartScatterPoint{x: x, y: y, series: seriesSlot})
+	}
+	return data, nil
+}
+
+// chartScatterRange returns the data minimum and maximum of one coordinate. It
+// deliberately does not widen to zero: a scatter plot shows the region the
+// points occupy, and only the ticks decide where the axes land.
+func chartScatterRange(data *chartScatterData, axis string) (float64, float64) {
+	minimum := math.Inf(1)
+	maximum := math.Inf(-1)
+	for _, point := range data.points {
+		value := point.x
+		if axis == "y" {
+			value = point.y
+		}
+		if value < minimum {
+			minimum = value
+		}
+		if value > maximum {
+			maximum = value
+		}
+	}
+	if math.IsInf(minimum, 1) && math.IsInf(maximum, -1) {
+		return 0, 0
+	}
+	return minimum, maximum
+}
+
+// chartScatterX maps an x value to a pixel column inside the plot rectangle.
+func chartScatterX(value, lower, upper float64, layout chartLayout) float64 {
+	if upper == lower {
+		return layout.left
+	}
+	return layout.left + (value-lower)/(upper-lower)*(layout.right-layout.left)
+}
+
+// chartWriteScatterAxes draws the gridlines, the tick labels for both axes,
+// the two axis rules and the axis labels taken from the column names. The two
+// axes share the layout rectangle, so the horizontal and vertical gridlines
+// meet at the tick intersections.
+func chartWriteScatterAxes(builder *strings.Builder, layout chartLayout, xName, yName string,
+	xLower, xUpper float64, xTicks []float64, yLower, yUpper float64, yTicks []float64) {
+	for _, tick := range yTicks {
+		y := layout.y(tick, yLower, yUpper)
+		fmt.Fprintf(builder, "<line class=\"gridline\" x1=\"%s\" y1=\"%s\" x2=\"%s\" y2=\"%s\" stroke=\"#e3e3e3\" stroke-width=\"1\"/>\n",
+			FormatNumber(layout.left), FormatNumber(y), FormatNumber(layout.right), FormatNumber(y))
+		fmt.Fprintf(builder, "<text class=\"y-tick\" x=\"%s\" y=\"%s\" text-anchor=\"end\" font-size=\"11\" fill=\"#333333\">%s</text>\n",
+			FormatNumber(layout.left-8), FormatNumber(y+4), chartEscape(FormatNumber(tick)))
+	}
+	for _, tick := range xTicks {
+		x := chartScatterX(tick, xLower, xUpper, layout)
+		fmt.Fprintf(builder, "<line class=\"gridline\" x1=\"%s\" y1=\"%s\" x2=\"%s\" y2=\"%s\" stroke=\"#e3e3e3\" stroke-width=\"1\"/>\n",
+			FormatNumber(x), FormatNumber(layout.top), FormatNumber(x), FormatNumber(layout.bottom))
+		fmt.Fprintf(builder, "<text class=\"x-tick\" x=\"%s\" y=\"%s\" text-anchor=\"middle\" font-size=\"11\" fill=\"#333333\">%s</text>\n",
+			FormatNumber(x), FormatNumber(layout.bottom+16), chartEscape(FormatNumber(tick)))
+	}
+	fmt.Fprintf(builder, "<line class=\"y-axis\" x1=\"%s\" y1=\"%s\" x2=\"%s\" y2=\"%s\" stroke=\"#333333\" stroke-width=\"1\"/>\n",
+		FormatNumber(layout.left), FormatNumber(layout.top), FormatNumber(layout.left), FormatNumber(layout.bottom))
+	fmt.Fprintf(builder, "<line class=\"x-axis\" x1=\"%s\" y1=\"%s\" x2=\"%s\" y2=\"%s\" stroke=\"#333333\" stroke-width=\"1\"/>\n",
+		FormatNumber(layout.left), FormatNumber(layout.bottom), FormatNumber(layout.right), FormatNumber(layout.bottom))
+	centreX := (layout.left + layout.right) / 2
+	fmt.Fprintf(builder, "<text class=\"x-axis-label\" x=\"%s\" y=\"%s\" text-anchor=\"middle\" font-size=\"12\" fill=\"#333333\">%s</text>\n",
+		FormatNumber(centreX), FormatNumber(layout.bottom+36), chartEscape(xName))
+	centreY := (layout.top + layout.bottom) / 2
+	fmt.Fprintf(builder, "<text class=\"y-axis-label\" x=\"14\" y=\"%s\" text-anchor=\"middle\" font-size=\"12\" fill=\"#333333\" transform=\"rotate(-90 14 %s)\">%s</text>\n",
+		FormatNumber(centreY), FormatNumber(centreY), chartEscape(yName))
+}
+
+// renderScatterChart draws one circle per row at its numeric x and y position.
+// Each point carries data-x, data-y and data-series attributes so a test or a
+// consumer can check the geometry without rendering pixels.
+func renderScatterChart(t *Table, spec ChartSpec, width, height, xIndex, yIndex, seriesIndex int) (string, error) {
+	data, err := chartBuildScatter(t, xIndex, yIndex, seriesIndex)
+	if err != nil {
+		return "", err
+	}
+	xMinimum, xMaximum := chartScatterRange(data, "x")
+	yMinimum, yMaximum := chartScatterRange(data, "y")
+	xLower, xUpper, xTicks := chartTicks(xMinimum, xMaximum)
+	yLower, yUpper, yTicks := chartTicks(yMinimum, yMaximum)
+	hasSeries := seriesIndex >= 0
+	entries := chartSeriesLegendEntries(data.series, hasSeries)
+	layout := chartLayoutFor(width, height, entries, 56)
+
+	var builder strings.Builder
+	chartWriteHeader(&builder, width, height)
+	chartWriteTitle(&builder, width, spec.Title)
+	chartWriteLegend(&builder, layout)
+	chartWriteScatterAxes(&builder, layout, t.Columns[xIndex].Name, t.Columns[yIndex].Name,
+		xLower, xUpper, xTicks, yLower, yUpper, yTicks)
+
+	builder.WriteString("<g class=\"points\">\n")
+	for _, point := range data.points {
+		cx := chartScatterX(point.x, xLower, xUpper, layout)
+		cy := layout.y(point.y, yLower, yUpper)
+		seriesLabel := ""
+		if hasSeries {
+			seriesLabel = data.series[point.series].label
+		}
+		fmt.Fprintf(&builder, "<circle class=\"point\" cx=\"%s\" cy=\"%s\" r=\"4\" fill=\"%s\" data-x=\"%s\" data-y=\"%s\" data-series=\"%s\"/>\n",
+			FormatNumber(cx), FormatNumber(cy), chartPalette[point.series%len(chartPalette)],
+			chartEscape(FormatNumber(point.x)), chartEscape(FormatNumber(point.y)), chartEscape(seriesLabel))
+	}
+	builder.WriteString("</g>\n")
+	builder.WriteString("</svg>\n")
+	return builder.String(), nil
+}
+
+// chartSeriesLegendEntries lists one swatch per series, in first-seen order,
+// when the chart actually has a series column.
+func chartSeriesLegendEntries(series []chartSeries, hasSeries bool) []chartLegendEntry {
+	if !hasSeries {
+		return nil
+	}
+	entries := make([]chartLegendEntry, len(series))
+	for i, item := range series {
+		entries[i] = chartLegendEntry{label: item.label, color: chartPalette[i%len(chartPalette)]}
+	}
+	return entries
+}
+
 // chartLegendEntries lists the legend rows a chart needs. Bar and line charts
 // only show a legend when a series column is set; pie always labels its
 // categories because the wedge colours alone would not identify them.
 func chartLegendEntries(rows *chartRows, hasSeries bool) []chartLegendEntry {
-	if !hasSeries {
-		return nil
-	}
-	entries := make([]chartLegendEntry, len(rows.series))
-	for i, series := range rows.series {
-		entries[i] = chartLegendEntry{label: series.label, color: chartPalette[i%len(chartPalette)]}
-	}
-	return entries
+	return chartSeriesLegendEntries(rows.series, hasSeries)
 }
 
 // renderPieChart draws one wedge per data row in row order. The wedge's

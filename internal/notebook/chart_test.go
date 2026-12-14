@@ -83,6 +83,58 @@ func chartTestFloat(t *testing.T, value string) float64 {
 	return parsed
 }
 
+// chartTestTexts returns the character content of every element with the given
+// local name, optionally restricted to an exact class attribute (pass "" to
+// accept any class). Labels are XML-escaped on the way out, so decoding here
+// proves a test sees the original text rather than the escaped form.
+func chartTestTexts(t *testing.T, svg, local, class string) []string {
+	t.Helper()
+	decoder := xml.NewDecoder(strings.NewReader(svg))
+	var found []string
+	for {
+		token, err := decoder.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("figure is not well-formed XML: %v", err)
+		}
+		start, ok := token.(xml.StartElement)
+		if !ok || start.Name.Local != local {
+			continue
+		}
+		if class != "" {
+			wanted := false
+			for _, attr := range start.Attr {
+				if attr.Name.Local == "class" && attr.Value == class {
+					wanted = true
+				}
+			}
+			if !wanted {
+				continue
+			}
+		}
+		var text strings.Builder
+		for {
+			inner, err := decoder.Token()
+			if err != nil {
+				t.Fatalf("figure is not well-formed XML: %v", err)
+			}
+			if characters, ok := inner.(xml.CharData); ok {
+				text.Write([]byte(characters))
+			}
+			if end, ok := inner.(xml.EndElement); ok && end.Name.Local == local {
+				break
+			}
+			if nested, ok := inner.(xml.StartElement); ok {
+				t.Fatalf("element <%s> unexpectedly contains element <%s>", local, nested.Name.Local)
+			}
+		}
+		found = append(found, text.String())
+	}
+	return found
+}
+
 func TestChartValidSVG(t *testing.T) {
 	barTable := &Table{
 		Columns: []Column{{Name: "category", Kind: KindText}, {Name: "value", Kind: KindNumber}},
@@ -107,6 +159,17 @@ func TestChartValidSVG(t *testing.T) {
 			{TextValue("B"), Number(3)},
 		},
 	}
+	scatterTable := &Table{
+		Columns: []Column{
+			{Name: "x", Kind: KindNumber},
+			{Name: "y", Kind: KindNumber},
+			{Name: "series", Kind: KindText},
+		},
+		Rows: [][]Value{
+			{Number(1), Number(2), TextValue("one")},
+			{Number(3), Number(4), TextValue("two")},
+		},
+	}
 	cases := []struct {
 		name  string
 		table *Table
@@ -116,6 +179,8 @@ func TestChartValidSVG(t *testing.T) {
 		{"bar-series", barTable, ChartSpec{Kind: "bar", X: "category", Y: "value", Series: "category", Title: "Bar"}},
 		{"line", lineTable, ChartSpec{Kind: "line", X: "category", Y: "value", Title: "Line"}},
 		{"pie", pieTable, ChartSpec{Kind: "pie", X: "category", Y: "value", Title: "Pie"}},
+		{"scatter", scatterTable, ChartSpec{Kind: "scatter", X: "x", Y: "y", Title: "Scatter"}},
+		{"scatter-series", scatterTable, ChartSpec{Kind: "scatter", X: "x", Y: "y", Series: "series", Title: "Scatter"}},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -269,6 +334,24 @@ func TestChartErrors(t *testing.T) {
 			{TextValue("A"), Null()},
 		},
 	}
+	textXTable := &Table{
+		Columns: []Column{{Name: "x", Kind: KindText}, {Name: "y", Kind: KindNumber}},
+		Rows: [][]Value{
+			{TextValue("A"), Number(1)},
+		},
+	}
+	nullXScatterTable := &Table{
+		Columns: []Column{{Name: "x", Kind: KindNumber}, {Name: "y", Kind: KindNumber}},
+		Rows: [][]Value{
+			{Null(), Number(1)},
+		},
+	}
+	nullYScatterTable := &Table{
+		Columns: []Column{{Name: "x", Kind: KindNumber}, {Name: "y", Kind: KindNumber}},
+		Rows: [][]Value{
+			{Number(1), Null()},
+		},
+	}
 	negativePieTable := &Table{
 		Columns: []Column{{Name: "x", Kind: KindText}, {Name: "y", Kind: KindNumber}},
 		Rows: [][]Value{
@@ -285,7 +368,7 @@ func TestChartErrors(t *testing.T) {
 		spec     ChartSpec
 		contains string
 	}{
-		{"unknown-kind", validTable, ChartSpec{Kind: "scatter", X: "x", Y: "y"}, "unknown kind"},
+		{"unknown-kind", validTable, ChartSpec{Kind: "radar", X: "x", Y: "y"}, "unknown kind"},
 		{"unknown-x", validTable, ChartSpec{Kind: "bar", X: "missing", Y: "y"}, "X column"},
 		{"text-y", textYTable, ChartSpec{Kind: "bar", X: "x", Y: "y"}, "number column"},
 		{"null-y", nullYTable, ChartSpec{Kind: "bar", X: "x", Y: "y"}, "row 1 column \"y\""},
@@ -293,6 +376,11 @@ func TestChartErrors(t *testing.T) {
 		{"empty-table", emptyTable, ChartSpec{Kind: "bar", X: "x", Y: "y"}, "no data rows"},
 		{"unknown-series", validTable, ChartSpec{Kind: "line", X: "x", Y: "y", Series: "missing"}, "series column"},
 		{"width-too-small", validTable, ChartSpec{Kind: "bar", X: "x", Y: "y", Width: 100}, "width"},
+		{"scatter-text-x", textXTable, ChartSpec{Kind: "scatter", X: "x", Y: "y"}, "X column"},
+		{"scatter-text-y", textYTable, ChartSpec{Kind: "scatter", X: "x", Y: "y"}, "number column"},
+		{"scatter-null-x", nullXScatterTable, ChartSpec{Kind: "scatter", X: "x", Y: "y"}, "row 1 column \"x\""},
+		{"scatter-null-y", nullYScatterTable, ChartSpec{Kind: "scatter", X: "x", Y: "y"}, "row 1 column \"y\""},
+		{"scatter-empty-table", emptyTable, ChartSpec{Kind: "scatter", X: "x", Y: "y"}, "no data rows"},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -331,5 +419,166 @@ func TestChartXMLEscaping(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("no bar carries the decoded category label %q", label)
+	}
+}
+
+// TestChartScatterGeometry renders a scatter figure and checks, without
+// consulting the renderer's internals, that it is one well-formed SVG in
+// default size with about five ticks per axis, that a larger data-x maps
+// further right and a larger data-y maps higher, and that two renders are
+// byte-identical.
+func TestChartScatterGeometry(t *testing.T) {
+	table := &Table{
+		Columns: []Column{{Name: "x", Kind: KindNumber}, {Name: "y", Kind: KindNumber}},
+		Rows: [][]Value{
+			{Number(10), Number(10)},
+			{Number(30), Number(30)},
+		},
+	}
+	spec := ChartSpec{Kind: "scatter", X: "x", Y: "y", Title: "Scatter"}
+	svg, err := RenderChart(table, spec)
+	if err != nil {
+		t.Fatalf("RenderChart: %v", err)
+	}
+	chartTestWellFormed(t, svg)
+	if !strings.HasPrefix(svg, "<svg") {
+		t.Fatalf("scatter figure does not start with <svg")
+	}
+	second, err := RenderChart(table, spec)
+	if err != nil {
+		t.Fatalf("second render: %v", err)
+	}
+	if svg != second {
+		t.Fatalf("scatter renders differ between calls")
+	}
+
+	roots := chartTestAttrs(t, svg, "svg")
+	if len(roots) != 1 {
+		t.Fatalf("found %d svg roots, want 1", len(roots))
+	}
+	if roots[0]["width"] != "640" || roots[0]["height"] != "360" {
+		t.Fatalf("default size is %sx%s, want 640x360", roots[0]["width"], roots[0]["height"])
+	}
+
+	for _, axis := range []string{"x-tick", "y-tick"} {
+		count := 0
+		for _, attrs := range chartTestAttrs(t, svg, "text") {
+			if attrs["class"] == axis {
+				count++
+			}
+		}
+		if count < 4 || count > 7 {
+			t.Fatalf("%s labels: found %d, want about five (4..7)", axis, count)
+		}
+	}
+
+	points := chartTestAttrs(t, svg, "circle")
+	if len(points) != 2 {
+		t.Fatalf("found %d points, want 2", len(points))
+	}
+	byX := map[string]map[string]string{}
+	for _, attrs := range points {
+		if attrs["class"] != "point" {
+			t.Fatalf("point element has class %q, want \"point\"", attrs["class"])
+		}
+		if attrs["r"] != "4" {
+			t.Fatalf("point radius is %q, want 4", attrs["r"])
+		}
+		byX[attrs["data-x"]] = attrs
+	}
+	left, ok := byX["10"]
+	if !ok {
+		t.Fatalf("no point with data-x 10: %v", byX)
+	}
+	right, ok := byX["30"]
+	if !ok {
+		t.Fatalf("no point with data-x 30: %v", byX)
+	}
+	if chartTestFloat(t, right["cx"]) <= chartTestFloat(t, left["cx"]) {
+		t.Fatalf("data-x 30 cx=%s is not right of data-x 10 cx=%s", right["cx"], left["cx"])
+	}
+	if chartTestFloat(t, right["cy"]) >= chartTestFloat(t, left["cy"]) {
+		t.Fatalf("data-y 30 cy=%s is not above data-y 10 cy=%s", right["cy"], left["cy"])
+	}
+	if left["data-y"] != "10" || right["data-y"] != "30" {
+		t.Fatalf("point data-y attributes are %q and %q, want 10 and 30", left["data-y"], right["data-y"])
+	}
+}
+
+// TestChartScatterSeriesLegend checks that a Series column colours points by
+// series, keeps the first-seen order, and draws one legend entry per series.
+func TestChartScatterSeriesLegend(t *testing.T) {
+	table := &Table{
+		Columns: []Column{
+			{Name: "x", Kind: KindNumber},
+			{Name: "y", Kind: KindNumber},
+			{Name: "series", Kind: KindText},
+		},
+		Rows: [][]Value{
+			{Number(1), Number(1), TextValue(`beta"&`)},
+			{Number(2), Number(2), TextValue(`alpha<&`)},
+			{Number(3), Number(3), TextValue(`beta"&`)},
+		},
+	}
+	svg, err := RenderChart(table, ChartSpec{Kind: "scatter", X: "x", Y: "y", Series: "series"})
+	if err != nil {
+		t.Fatalf("RenderChart: %v", err)
+	}
+	chartTestWellFormed(t, svg)
+
+	fills := map[string]string{}
+	for _, attrs := range chartTestAttrs(t, svg, "circle") {
+		fills[attrs["data-series"]] = attrs["fill"]
+	}
+	if len(fills) != 2 {
+		t.Fatalf("found %d series among points, want 2 (fills: %v)", len(fills), fills)
+	}
+	firstFill, ok := fills[`beta"&`]
+	if !ok {
+		t.Fatalf("no point belongs to the first-seen series: %v", fills)
+	}
+	secondFill := fills[`alpha<&`]
+	if firstFill == secondFill {
+		t.Fatalf("series fills are both %q; series must be distinguishable", firstFill)
+	}
+
+	labels := chartTestTexts(t, svg, "text", "legend-label")
+	if len(labels) != 2 {
+		t.Fatalf("found %d legend labels, want 2: %v", len(labels), labels)
+	}
+	if labels[0] != `beta"&` || labels[1] != `alpha<&` {
+		t.Fatalf("legend labels are %q, want first-seen order beta then alpha", labels)
+	}
+	if strings.Contains(svg, `beta"&`) || strings.Contains(svg, `alpha<&`) {
+		t.Fatalf("series label was written unescaped")
+	}
+}
+
+// TestChartScatterEscapesAxisLabels checks that axis labels come from the
+// column names and are XML-escaped as text content.
+func TestChartScatterEscapesAxisLabels(t *testing.T) {
+	xName := `x<&`
+	yName := `y<&`
+	table := &Table{
+		Columns: []Column{{Name: xName, Kind: KindNumber}, {Name: yName, Kind: KindNumber}},
+		Rows: [][]Value{
+			{Number(1), Number(2)},
+		},
+	}
+	svg, err := RenderChart(table, ChartSpec{Kind: "scatter", X: xName, Y: yName})
+	if err != nil {
+		t.Fatalf("RenderChart: %v", err)
+	}
+	chartTestWellFormed(t, svg)
+	if strings.Contains(svg, xName) || strings.Contains(svg, yName) {
+		t.Fatalf("axis column name was written unescaped")
+	}
+	xLabels := chartTestTexts(t, svg, "text", "x-axis-label")
+	if len(xLabels) != 1 || xLabels[0] != xName {
+		t.Fatalf("x axis labels are %q, want [%q]", xLabels, xName)
+	}
+	yLabels := chartTestTexts(t, svg, "text", "y-axis-label")
+	if len(yLabels) != 1 || yLabels[0] != yName {
+		t.Fatalf("y axis labels are %q, want [%q]", yLabels, yName)
 	}
 }

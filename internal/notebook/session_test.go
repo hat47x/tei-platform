@@ -1,6 +1,7 @@
 package notebook
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -591,5 +592,108 @@ func TestSessionSQLiteFilenameWithMetacharacter(t *testing.T) {
 	}
 	if observations[0].Value.Table.Rows[0][0].Number != 7 {
 		t.Fatalf("row=%v", observations[0].Value.Table.Rows)
+	}
+}
+
+// TestSessionStatisticsMatchIndependentExpected fixes the scientific
+// functions' meanings with values computed by hand: x={1,2,3,4},
+// y={2,4,6,8} gives median 2.5, sample variance 5/3, stddev sqrt(5/3),
+// percentile 50 = 2.5 and correlation 1.
+func TestSessionStatisticsMatchIndependentExpected(t *testing.T) {
+	table := &Table{
+		Columns: []Column{{Name: "x", Kind: KindNumber}, {Name: "y", Kind: KindNumber}},
+		Rows: [][]Value{
+			{Number(1), Number(2)},
+			{Number(2), Number(4)},
+			{Number(3), Number(6)},
+			{Number(4), Number(8)},
+		},
+	}
+	session := NewSession(SessionOptions{})
+	session.bindings["rows"] = TableValue(table)
+	observations, err := session.Execute(`median(rows, x)
+variance(rows, x)
+stddev(rows, x)
+percentile(rows, x, 50)
+percentile(rows, x, 0)
+percentile(rows, x, 100)
+correlation(rows, x, y)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNumber := func(index int, expected float64) {
+		t.Helper()
+		value := observations[index].Value
+		if value.Kind != KindNumber {
+			t.Fatalf("observation %d kind=%s", index, value.Kind)
+		}
+		if math.Abs(value.Number-expected) > 1e-9 {
+			t.Fatalf("observation %d=%v want %v", index, value.Number, expected)
+		}
+	}
+	assertNumber(0, 2.5)
+	assertNumber(1, 5.0/3.0)
+	assertNumber(2, math.Sqrt(5.0/3.0))
+	assertNumber(3, 2.5)
+	assertNumber(4, 1)
+	assertNumber(5, 4)
+	assertNumber(6, 1)
+}
+
+// TestSessionStatisticsRefuseNonNumbers keeps a text value from being dropped
+// out of a statistic's input.
+func TestSessionStatisticsRefuseNonNumbers(t *testing.T) {
+	table := &Table{
+		Columns: []Column{{Name: "x", Kind: KindText}},
+		Rows:    [][]Value{{TextValue("a")}, {TextValue("b")}},
+	}
+	session := NewSession(SessionOptions{})
+	session.bindings["rows"] = TableValue(table)
+	for _, cell := range []string{
+		`median(rows, x)`,
+		`variance(rows, x)`,
+		`stddev(rows, x)`,
+		`percentile(rows, x, 50)`,
+		`correlation(rows, x, x)`,
+	} {
+		if _, err := session.Execute(cell); err == nil || !strings.Contains(err.Error(), "needs numbers") {
+			t.Errorf("%s error=%v", cell, err)
+		}
+	}
+}
+
+// TestSessionStatisticsOfEmptyOrSingleValueIsNull records the undefined
+// answer: no values has no median, one value has no spread.
+func TestSessionStatisticsOfEmptyOrSingleValueIsNull(t *testing.T) {
+	empty := &Table{Columns: []Column{{Name: "x", Kind: KindNumber}}}
+	single := &Table{Columns: []Column{{Name: "x", Kind: KindNumber}}, Rows: [][]Value{{Number(7)}}}
+	session := NewSession(SessionOptions{})
+	for name, table := range map[string]*Table{"empty": empty, "single": single} {
+		session.bindings["rows"] = TableValue(table)
+		for _, cell := range []string{`median(rows, x)`, `variance(rows, x)`} {
+			value, err := session.Execute(cell)
+			if err != nil {
+				t.Fatalf("%s %s: %v", name, cell, err)
+			}
+			if value[0].Value.Kind == KindNumber && name == "empty" {
+				t.Fatalf("%s %s=%v want null", name, cell, value[0].Value)
+			}
+			if name == "single" && cell == `variance(rows, x)` && value[0].Value.Kind != KindNull {
+				t.Fatalf("single variance=%v want null", value[0].Value)
+			}
+		}
+	}
+}
+
+// TestSessionPercentileRejectsOutOfRange keeps a percentage outside 0-100
+// from being silently clamped.
+func TestSessionPercentileRejectsOutOfRange(t *testing.T) {
+	session := NewSession(SessionOptions{})
+	table := &Table{Columns: []Column{{Name: "x", Kind: KindNumber}}, Rows: [][]Value{{Number(1)}}}
+	session.bindings["rows"] = TableValue(table)
+	for _, cell := range []string{`percentile(rows, x, -1)`, `percentile(rows, x, 101)`} {
+		if _, err := session.Execute(cell); err == nil {
+			t.Errorf("%s was accepted", cell)
+		}
 	}
 }
