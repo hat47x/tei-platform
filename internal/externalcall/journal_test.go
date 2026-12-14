@@ -7,6 +7,27 @@ import (
 	"time"
 )
 
+func TestJournalLockIsExclusiveUntilReleased(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "journal.jsonl")
+	release, err := AcquireJournalLock(path)
+	if err != nil {
+		t.Fatalf("AcquireJournalLock: %v", err)
+	}
+	if _, err := AcquireJournalLock(path); Code(err) != "JOURNAL_LOCKED" {
+		t.Fatalf("second lock error = %q (%v), want JOURNAL_LOCKED", Code(err), err)
+	}
+	if err := release(); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	releaseAgain, err := AcquireJournalLock(path)
+	if err != nil {
+		t.Fatalf("AcquireJournalLock after release: %v", err)
+	}
+	if err := releaseAgain(); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+}
+
 func TestJournalRoundTripAndPriorAttempt(t *testing.T) {
 	directory := t.TempDir()
 	path := filepath.Join(directory, "journal.jsonl")

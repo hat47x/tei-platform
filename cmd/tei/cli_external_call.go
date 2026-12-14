@@ -275,23 +275,29 @@ func externalCallCode(err error) string {
 // attempt record it describes; writing over an input would make a repeat of the
 // call read different bytes.
 func rejectExternalCallOverwrite(args externalCallArgs) error {
-	if args.outPath == "" {
-		return nil
-	}
-	for _, other := range []struct {
+	inputs := []struct {
 		name string
 		path string
 	}{
-		{"journal", args.journalPath},
 		{"document", args.documentPath},
 		{"binding", args.bindingPath},
 		{"request", args.requestPath},
-	} {
-		if other.path == "" {
-			continue
+	}
+	if args.outPath != "" {
+		if args.journalPath != "" && sameFilesystemPath(args.outPath, args.journalPath) {
+			return fmt.Errorf("-out and -journal name the same file; refusing to overwrite the journal")
 		}
-		if sameFilesystemPath(args.outPath, other.path) {
-			return fmt.Errorf("-out and -%s name the same file; refusing to overwrite the %s", other.name, other.name)
+		for _, input := range inputs {
+			if input.path != "" && sameFilesystemPath(args.outPath, input.path) {
+				return fmt.Errorf("-out and -%s name the same file; refusing to overwrite the %s", input.name, input.name)
+			}
+		}
+	}
+	if args.journalPath != "" {
+		for _, input := range inputs {
+			if input.path != "" && sameFilesystemPath(args.journalPath, input.path) {
+				return fmt.Errorf("-journal and -%s name the same file; refusing to append attempt records to the %s", input.name, input.name)
+			}
 		}
 	}
 	return nil
