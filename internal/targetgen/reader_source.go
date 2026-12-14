@@ -303,15 +303,21 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 	// below runs in the same transaction.
 	rows.Close()
 
-	reading := readerRead{Rows: out, Coverage: readerCoverageStatus, Why: readerCoverageReason}
-	if readerCoverageStatus != "complete" {
-		reading.Coverage = readerCoverageStatus
+	// The generated statement starts from the word the generator resolved. A
+	// complete qualification is only claimed when this transaction also
+	// verifies the physical table; when it does not, the read is partial (a
+	// part was read), never "complete". An unestablished qualification stays
+	// unestablished: nothing said how the rows are stored.
+	reading := readerRead{Rows: out, Coverage: "partial", Why: readerCoverageReason}
+	if readerCoverageStatus == "unestablished" {
+		reading.Coverage = "unestablished"
 	}
 	if readerCoverageComplete {
 		if ok, why := readerPhysicalReadQualifies(ctx, tx); ok {
 			reading.Coverage = "complete"
 			reading.Why = readerCoverageBasis
 		} else {
+			reading.Coverage = "partial"
 			reading.Why = why
 		}
 	}
