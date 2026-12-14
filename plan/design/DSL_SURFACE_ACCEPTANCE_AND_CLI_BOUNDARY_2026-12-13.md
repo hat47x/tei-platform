@@ -193,8 +193,13 @@ scopeを推測せず、row-scope規則に`E_RULE_SCOPE`を返す。
 本Referenceは`RuleDecl.ScopeRelation`として運び、製品射影では空であることを
 `TestProjectExamplesAllRowsForARowScopedRule`が固定する。D3の判断は、製品`semantic.Validation`へ
 scope関係を追加するか（下流の評価・生成・画面へ波及）、Reference側に留めるかの選択になる。
-現状: attribute/type/requiredのみ受理。description/display/value/max-length/
-immutable/roleは拒否、Relationはnative `data`宣言のみ。
+**訂正（実測、2026-12-15）**: 製品`ParseDataTable`は5列
+（attribute/type/required/display/description。`internal/syntax/data_table_authoring.go:40-42`）を受理し、
+本ReferenceのData表は**その5列すべてを反映**する（`dataTableAttributeForm`がdescription/displayを
+native属性宣言へ写す。`TestDataTableSourceLowersToTheSameNamespaceAsTheProductLoader`が製品Loaderと同値を固定）。
+したがって「参照が対応済みの列を拒否している」という以前の記述は**誤り**であり、D4の実ギャップは
+「Data表が運べない修飾（value/max-length/immutable/role）とRelation」を**製品表側にも参照側にも
+列が無い**ことにある（属性レベルのvalue/max-length/immutable/roleはnative `data`宣言が担当）。
 
 - 拡張する場合は、`data`形式側に属性のdescription/display/value/max-length/
   immutable/roleを追加し、**製品`ParseDataTable`と製品Loaderの双方**で同じDataへ
