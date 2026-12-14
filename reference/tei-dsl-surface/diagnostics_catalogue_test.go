@@ -136,90 +136,187 @@ var diagnosticCases = map[string]func(t *testing.T) *Diagnostics{
 		}
 		return ds
 	},
+	"E_ROWS_CELL": func(t *testing.T) *Diagnostics {
+		return rowsError(t, `{"demo.d.a": [{"demo.d.a": [1, 2]}]}`)
+	},
+	"E_ROWS_COVERAGE": func(t *testing.T) *Diagnostics {
+		return rowsError(t, `{"demo.d.a": {"coverage": "weird", "rows": []}}`)
+	},
+	"E_ROWS_SHAPE": func(t *testing.T) *Diagnostics {
+		return rowsError(t, `{"demo.d.a": "not a row set"}`)
+	},
+	"E_ROWS_ATTRIBUTE_ID": func(t *testing.T) *Diagnostics {
+		return rowsError(t, `{"demo.d.a": [{"notqualified": 1}]}`)
+	},
+	"E_ROW_CSV": func(t *testing.T) *Diagnostics {
+		w := lowerFiles(t, filepath.Join("fixtures", "csv.demo.dsl"))
+		_, err := LoadRowsCSVFile(w, "demo.line", filepath.Join("fixtures", "rows.csv"), "weird")
+		ds, ok := err.(*Diagnostics)
+		if !ok {
+			t.Fatalf("err = %v", err)
+		}
+		return ds
+	},
+	"E_ROW_DATA": func(t *testing.T) *Diagnostics {
+		w := lowerFiles(t, filepath.Join("fixtures", "csv.demo.dsl"))
+		_, err := LoadRowsCSVFile(w, "demo.nope", filepath.Join("fixtures", "rows.csv"), "")
+		ds, ok := err.(*Diagnostics)
+		if !ok {
+			t.Fatalf("err = %v", err)
+		}
+		return ds
+	},
+	"E_ROW_ATTRIBUTE": func(t *testing.T) *Diagnostics {
+		w := lowerFiles(t, filepath.Join("fixtures", "csv.demo.dsl"))
+		path := writeTempCSV(t, "demo.line.unknown\n1\n")
+		_, err := LoadRowsCSVFile(w, "demo.line", path, "")
+		ds, ok := err.(*Diagnostics)
+		if !ok {
+			t.Fatalf("err = %v", err)
+		}
+		return ds
+	},
+	"E_ROW_TYPE": func(t *testing.T) *Diagnostics {
+		w := lowerFiles(t, filepath.Join("fixtures", "csv.demo.dsl"))
+		path := writeTempCSV(t, "demo.line.qty\nthree\n")
+		_, err := LoadRowsCSVFile(w, "demo.line", path, "")
+		ds, ok := err.(*Diagnostics)
+		if !ok {
+			t.Fatalf("err = %v", err)
+		}
+		return ds
+	},
+	"E_TYPE": func(t *testing.T) *Diagnostics {
+		w := lowerFiles(t, filepath.Join("fixtures", "one-concept.dsl"))
+		rows := Rows{"demo.pair": RowSet{Rows: []Row{{
+			"demo.pair.qty": {Kind: ValueText, Text: "five"},
+		}}, Coverage: CoverageComplete}}
+		_, err := w.Decide("demo.pair.qty_positive", rows)
+		ds, ok := err.(*Diagnostics)
+		if !ok {
+			t.Fatalf("err = %v", err)
+		}
+		return ds
+	},
+	"E_OPERATION": func(t *testing.T) *Diagnostics {
+		w, err := lowerSource(t, textLengthSource)
+		if err != nil {
+			t.Fatalf("lower: %v", err)
+		}
+		rows := Rows{"demo.item": RowSet{Rows: []Row{{
+			"demo.item.code":  {Kind: ValueText, Text: "AB"},
+			"demo.item.limit": {Kind: ValueNumber, Number: 1.5},
+		}}, Coverage: CoverageComplete}}
+		_, decideErr := w.Decide("demo.item.code_at_most", rows)
+		ds, ok := decideErr.(*Diagnostics)
+		if !ok {
+			t.Fatalf("err = %v", decideErr)
+		}
+		return ds
+	},
+	"E_NO_IMPLEMENTATION": func(t *testing.T) *Diagnostics {
+		const src = `namespace demo
+data D
+  attribute a std.decimal
+operator demo.o
+  takes value: number
+implement demo.o use tei.example.not-provided
+rule demo.d.r
+  demo.d.a is demo.o
+`
+		w, err := lowerSource(t, src)
+		if err != nil {
+			t.Fatalf("lower: %v", err)
+		}
+		_, err = w.Decide("demo.d.r", Rows{"demo.d": RowSet{Coverage: CoverageComplete}})
+		ds, ok := err.(*Diagnostics)
+		if !ok {
+			t.Fatalf("err = %v", err)
+		}
+		return ds
+	},
+	"E_TYPE_UNKNOWN": func(t *testing.T) *Diagnostics {
+		w, err := lowerSource(t, "namespace demo\ndata D\n  attribute a demo.missing\n")
+		if err != nil {
+			t.Fatalf("lower: %v", err)
+		}
+		ds := ValidateReferences(w)
+		if len(ds) == 0 {
+			t.Fatalf("no reference diagnostics")
+		}
+		return &Diagnostics{Items: ds}
+	},
+	"E_TYPE_VALUE": func(t *testing.T) *Diagnostics {
+		return lowerError(t, "namespace demo\ntype T from std.text values 1 \"A\"\n")
+	},
+	"E_UNMAPPED": func(t *testing.T) *Diagnostics {
+		return lowerError(t, "namespace demo\noperator o\n  takes value: number\n")
+	},
+	"E_NAMESPACE": func(t *testing.T) *Diagnostics {
+		return lowerError(t, "namespace Other.Demo\ndata D\n")
+	},
+	"E_UNEXPECTED_CLOSE": func(t *testing.T) *Diagnostics {
+		return lowerError(t, "namespace demo)\ndata D\n")
+	},
+	"E_UNCLOSED": func(t *testing.T) *Diagnostics {
+		return lowerError(t, "namespace demo\n(data D\n")
+	},
+	"E_INDENT": func(t *testing.T) *Diagnostics {
+		return lowerError(t, "  namespace demo\n")
+	},
+	"E_OPERATOR_SHAPE": func(t *testing.T) *Diagnostics {
+		return lowerError(t, "namespace demo\noperator\n")
+	},
+	"E_OPERATOR_INPUT_TYPE": func(t *testing.T) *Diagnostics {
+		return lowerError(t, "namespace demo\noperator demo.o\n  takes value: weird\n")
+	},
+	"E_RULE_SHAPE": func(t *testing.T) *Diagnostics {
+		return lowerError(t, "namespace demo\ndata D\n  attribute a std.decimal\nrule demo.d.r\n  demo.d.a positive\n")
+	},
+	"E_RULE_SUBJECT": func(t *testing.T) *Diagnostics {
+		return lowerError(t, "namespace demo\ndata A\n  attribute x std.decimal\ndata B\n  attribute y std.decimal\ndata Order\n  attribute id std.integer\n  relation items to demo.a many\nrule demo.b.all_positive\n  demo.b.y is positive per demo.order.items\n")
+	},
+	"E_RELATION_TARGET": func(t *testing.T) *Diagnostics {
+		return ValidateReferencesError(t, "namespace demo\ndata D\n  attribute a std.decimal\n  relation r to demo.nous many\n")
+	},
+	"E_INPUT_UNBOUND": func(t *testing.T) *Diagnostics {
+		return lowerError(t, "namespace demo\ndata D\n  attribute a std.decimal\noperator demo.o\n  takes value: number\n  takes low: number\n  takes high: number\nrule demo.d.r\n  demo.d.a is demo.o low: 1\n")
+	},
+	"E_INPUT_UNKNOWN": func(t *testing.T) *Diagnostics {
+		return lowerError(t, "namespace demo\ndata D\n  attribute a std.decimal\n  attribute b std.decimal\noperator demo.o\n  takes value: number\nrule demo.d.r\n  demo.d.a is demo.o other: demo.d.b\n")
+	},
 }
 
 // diagnosticNotYetExercised lists codes that no case above produces yet. An
 // entry that gains a case must be removed from here.
 var diagnosticNotYetExercised = map[string]string{
-	"E_ATTRIBUTE_MODIFIER":          "attribute modifier shape",
-	"E_CANDIDATE_KEY_FIELD":         "candidate-key field line",
-	"E_CANDIDATE_KEY_SHAPE":         "candidate-key declaration shape",
-	"E_CARDINALITY":                 "relation cardinality",
-	"E_DATA_NAMESPACE":              "data id outside its namespace",
-	"E_DATA_SHAPE":                  "data declaration shape",
-	"E_DECLARATION":                 "declaration in an unexpected place",
-	"E_DATA_TABLE_ATTRIBUTE":        "data table attribute row",
-	"E_DATA_TABLE_DATA":             "data table data declaration",
-	"E_DUPLICATE_ALIAS":             "duplicate map alias",
-	"E_DUPLICATE_ID":                "duplicate declaration id",
-	"E_DUPLICATE_IMPLEMENTATION":    "duplicate implementation selection",
-	"E_DUPLICATE_MACRO":             "duplicate macro name",
-	"E_EXAMPLE_CELL":                "example table cell shape",
-	"E_EXAMPLE_DATA":                "example table data name",
-	"E_EXAMPLE_DECIDE":              "example expectation cannot be decided",
-	"E_EXAMPLE_ITEM":                "example item without rows",
-	"E_EXAMPLE_ROW":                 "example table row shape",
-	"E_EXAMPLE_RULE":                "example names an unknown rule",
-	"E_EXAMPLE_TABLE":               "example markdown table shape",
-	"E_FLAG_SHAPE":                  "refutes/confirms shape",
-	"E_FUNCTIONAL_DEPENDENCY_SHAPE": "functional-dependency shape",
-	"E_IMPLEMENT_OPERATOR":          "selection of an undeclared operator",
-	"E_INPUT_UNBOUND":               "operator input the rule did not bind",
-	"E_INPUT_UNKNOWN":               "rule input name the operator does not declare",
-	"E_KEY_LINE":                    "candidate-key body line",
-	"E_MACRO_ARGS":                  "macro parameter list",
-	"E_MACRO_EXPLOSION":             "macro expansion size guard",
-	"E_MACRO_RECURSION":             "macro recursion guard",
-	"E_MACRO_SHAPE":                 "macro declaration shape",
-	"E_MAP_ALIAS":                   "map alias shape",
-	"E_MAP_TARGET":                  "map target is not canonical",
-	"E_MARKDOWN_SCAN":               "markdown fence scan",
-	"E_MULTILINE_CLOSE":             "parenthesised group close",
-	"E_NAMESPACE":                   "namespace declaration",
-	"E_NO_IMPLEMENTATION":           "selected implementation not provided",
-	"E_OPERATION":                   "operator implementation error",
-	"E_OPERATOR_INPUT_TYPE":         "operator input type",
-	"E_OPERATOR_SHAPE":              "operator declaration shape",
-	"E_OPERATOR_UNKNOWN":            "rule names an undeclared operator",
-	"E_PROJECT_ATTRIBUTE":           "projection of an invalid attribute",
-	"E_PROJECT_DATA":                "projection of an invalid data",
-	"E_PROJECT_EXAMPLE_DATA":        "projection of an invalid example data",
-	"E_PROJECT_EXAMPLE_EXPECTING":   "projection of an invalid expectation",
-	"E_PROJECT_EXAMPLE_ITEM":        "projection of an invalid example item",
-	"E_PROJECT_GROUPED":             "projection of a grouped rule",
-	"E_PROJECT_NAMESPACE":           "projection of an empty namespace",
-	"E_PROJECT_RELATION":            "projection of an invalid relation",
-	"E_PROJECT_RULE":                "projection of an invalid rule",
-	"E_PROJECT_TYPE":                "projection of an invalid type",
-	"E_RELATION_KEY":                "relation key shape",
-	"E_RELATION_TARGET":             "relation target",
-	"E_ROLE_SHAPE":                  "role projection shape",
-	"E_ROLE_SUBJECT":                "role subject",
-	"E_ROW_ATTRIBUTE":               "row attribute id",
-	"E_ROW_CSV":                     "csv row shape",
-	"E_ROW_DATA":                    "row data id",
-	"E_ROW_TYPE":                    "row cell type",
-	"E_ROWS_ATTRIBUTE_ID":           "row set attribute id",
-	"E_ROWS_CELL":                   "row set cell shape",
-	"E_ROWS_COVERAGE":               "row set coverage",
-	"E_ROWS_DATA_ID":                "row set data id",
-	"E_ROWS_SHAPE":                  "row set object shape",
-	"E_RULE_INPUT":                  "rule input line shape",
-	"E_RULE_KIND":                   "rule kind this reference cannot evaluate",
-	"E_RULE_RELATION":               "rule relation name",
-	"E_RULE_SCOPE":                  "rule scope",
-	"E_RULE_SHAPE":                  "rule declaration shape",
-	"E_RULE_SUBJECT":                "rule subject attribute",
-	"E_SYMBOL":                      "declaration symbol shape",
-	"E_TAB":                         "tab indentation",
-	"E_TYPE":                        "value type check",
-	"E_TYPE_UNKNOWN":                "unknown type reference",
-	"E_TYPE_VALUE":                  "type value shape",
-	"E_UNCLOSED":                    "unclosed group",
-	"E_UNEXPECTED_CLOSE":            "unexpected closing token",
-	"E_UNKNOWN_HEAD":                "unknown directive head",
-	"E_UNMAPPED":                    "value outside its declared type",
-	"E_WORKSPACE_NAMESPACE":         "workspace namespace mismatch",
+	"E_CANDIDATE_KEY_SHAPE":  "candidate-key declaration shape",
+	"E_CARDINALITY":          "relation cardinality",
+	"E_DATA_NAMESPACE":       "data id outside its namespace",
+	"E_DATA_TABLE_ATTRIBUTE": "data table attribute row",
+	"E_DATA_TABLE_DATA":      "data table data declaration",
+	"E_DECLARATION":          "declaration in an unexpected place",
+	"E_EXAMPLE_CELL":         "example table cell shape",
+	"E_EXAMPLE_DECIDE":       "example expectation cannot be decided",
+	"E_EXAMPLE_ITEM":         "example item without rows",
+	"E_EXAMPLE_ROW":          "example table row shape",
+	"E_EXAMPLE_RULE":         "example names an unknown rule",
+	"E_EXAMPLE_TABLE":        "example markdown table shape",
+	"E_FLAG_SHAPE":           "refutes/confirms shape",
+	"E_KEY_LINE":             "candidate-key body line",
+	"E_MACRO_SHAPE":          "macro declaration shape",
+	"E_PROJECT_ATTRIBUTE":    "projection of an invalid attribute",
+	"E_PROJECT_DATA":         "projection of an invalid data",
+	"E_PROJECT_EXAMPLE_ITEM": "projection of an invalid example item",
+	"E_PROJECT_NAMESPACE":    "projection of an empty namespace",
+	"E_PROJECT_RELATION":     "projection of an invalid relation",
+	"E_PROJECT_RULE":         "projection of an invalid rule",
+	"E_PROJECT_TYPE":         "projection of an invalid type",
+	"E_RELATION_KEY":         "relation key shape",
+	"E_RULE_INPUT":           "rule input line shape",
+	"E_RULE_KIND":            "rule kind this reference cannot evaluate",
+	"E_SYMBOL":               "declaration symbol shape",
+	"E_WORKSPACE_NAMESPACE":  "workspace namespace mismatch",
 }
 
 func lowerError(t *testing.T, src string) *Diagnostics {
@@ -281,4 +378,36 @@ func codesMentionedInUnitTests(t *testing.T) map[string]bool {
 		}
 	}
 	return mentioned
+}
+
+func ValidateReferencesError(t *testing.T, src string) *Diagnostics {
+	t.Helper()
+	w, err := lowerSource(t, src)
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	ds := ValidateReferences(w)
+	if len(ds) == 0 {
+		t.Fatalf("no reference diagnostics")
+	}
+	return &Diagnostics{Items: ds}
+}
+
+func rowsError(t *testing.T, src string) *Diagnostics {
+	t.Helper()
+	_, err := ParseRows([]byte(src))
+	ds, ok := err.(*Diagnostics)
+	if !ok {
+		t.Fatalf("err = %v", err)
+	}
+	return ds
+}
+
+func writeTempCSV(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "rows.csv")
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("write csv: %v", err)
+	}
+	return path
 }

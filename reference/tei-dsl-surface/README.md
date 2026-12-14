@@ -233,7 +233,7 @@ number行スコープ）・それを読む6 ruleを宣言する。同じtyped ro
 `diagnosticCases`（そのコードを発生させる小さな不良入力）、他のunit testによる言及、
 `diagnosticNotYetExercised`（未作成理由つき）。
 `TestDiagnosticCasesProduceTheirCode`は各caseが**実際にそのコードを発生させる**ことを確認する。
-現在の実測: 93コード中、**case 18件**が実発生、残りは言及または未作成理由つき。新しいコードを足すと
+現在の実測: 93コード中、**case 39件**が実発生（サブテストで確認）、未作成は29件（reasonつき）。新しいコードを足すと
 ガードが未分類として拒否する（2026-12-14時点）。
 
 ## 既存`reference/dsl-language-plugin`（#988）との関係
