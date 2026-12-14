@@ -795,6 +795,37 @@ var (
 		ResultEnvelope: true,
 	}
 
+	pluginTrustDirectoryCommandDecl = cliCommandDecl{
+		Name:            "plugin-trust-directory",
+		Effect:          "read-only",
+		Required:        []string{"-out"},
+		Optional:        []string{"-from (an existing canonical trust directory to carry forward)", "-entry publisher=hexkey (repeatable)", "-added-at (RFC3339; omitted means now (UTC), a record and never a check)"},
+		Output:          "json; the canonical trust-directory document this command wrote and the pairs it added. It records the caller's own trust claims; it does not decide who is trustworthy",
+		SchemaVersion:   "tei.cli.plugin-trust-directory/v0",
+		JSONContract:    "enveloped",
+		WriteFlags:      []string{"-out"},
+		RepeatableFlags: []string{"-entry"},
+		// The convergence adds the P0-2 declaration fields: one accepted set
+		// drives the shared parser, catalogue and completion, and the envelope
+		// answer is declared here rather than in a second switch.
+		AcceptedFlags:  []string{"out", "from", "entry", "added-at"},
+		ResultEnvelope: true,
+	}
+
+	pluginRevocationListCommandDecl = cliCommandDecl{
+		Name:            "plugin-revocation-list",
+		Effect:          "read-only",
+		Required:        []string{"-out"},
+		Optional:        []string{"-from (an existing canonical revocation list to carry forward)", "-revoked-key hex or publisher=hex (repeatable)", "-revoked-at (RFC3339; omitted means now (UTC), a record and never a check)"},
+		Output:          "json; the canonical revocation-list document this command wrote and the keys it added. It records withdrawals the caller declared; it does not decide that a key is unusable now",
+		SchemaVersion:   "tei.cli.plugin-revocation-list/v0",
+		JSONContract:    "enveloped",
+		WriteFlags:      []string{"-out"},
+		RepeatableFlags: []string{"-revoked-key"},
+		AcceptedFlags:   []string{"out", "from", "revoked-key", "revoked-at"},
+		ResultEnvelope:  true,
+	}
+
 	pluginPackageVerifyCommandDecl = cliCommandDecl{
 		Name:            "plugin-package-verify",
 		Effect:          "read-only",
@@ -1036,6 +1067,8 @@ func declaredCommandDecls() []cliCommandDecl {
 		pluginPlanRecheckCommandDecl,
 		pluginResolveCommandDecl,
 		pluginRuntimePlanCommandDecl,
+		pluginTrustDirectoryCommandDecl,
+		pluginRevocationListCommandDecl,
 		pluginVersionCompatibilityCommandDecl,
 		reaEvidenceCommandDecl,
 		recipesCommandDecl,

@@ -57,6 +57,16 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 </table>
 </div>
 {{else}}<p class="empty">No rows.</p>
+{{end}}
+{{if .Relations}}<h2>Rules about the relation as a whole</h2>
+<div class="scroll">
+<table>
+<thead><tr><th>rule</th><th>answer</th><th>reason</th></tr></thead>
+<tbody>
+{{range .Relations}}<tr><td>{{.Rule}}</td><td class="answer-{{.Answer}}">{{.Answer}}</td><td>{{.Reason}}</td></tr>
+{{end}}</tbody>
+</table>
+</div>
 {{end}}</main>
 </body>
 </html>
@@ -72,6 +82,9 @@ func screenAttributesFor(rules []Rule) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, rule := range rules {
+		if rule.RelationUnique || rule.NoOverlap || rule.RowComparison {
+			continue
+		}
 		for _, attribute := range []string{rule.Attribute, rule.HighAttribute, rule.LimitAttribute, rule.FloorAttribute, rule.ComparedAttribute} {
 			if attribute == "" || seen[attribute] {
 				continue
@@ -105,7 +118,14 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("\tCoverageWhy string\n")
 	b.WriteString("\tColumns     []string\n")
 	b.WriteString("\tRules       []string\n")
+	b.WriteString("\tRelations   []screenRelation\n")
 	b.WriteString("\tRows        []screenRow\n")
+	b.WriteString("}\n\n")
+	b.WriteString("// screenRelation is one rule about the relation as a whole and its answer.\n")
+	b.WriteString("type screenRelation struct {\n")
+	b.WriteString("\tRule   string\n")
+	b.WriteString("\tAnswer string\n")
+	b.WriteString("\tReason string\n")
 	b.WriteString("}\n\n")
 	b.WriteString("// screenRow is one row the declared SQL returned: its position, the values the\n")
 	b.WriteString("// Rules read, and one answer per Rule.\n")
@@ -127,12 +147,31 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 		fmt.Fprintf(b, "%s", quote(attribute))
 	}
 	b.WriteString("}\n\n")
-	fmt.Fprintf(b, "// screenRules are the Rules the page answers, in generation order.\n")
+	fmt.Fprintf(b, "// screenRules are the row Rules the page answers, in generation order.\n")
 	fmt.Fprintf(b, "var screenRules = []string{")
-	for i, rule := range rules {
-		if i > 0 {
+	first := true
+	for _, rule := range rules {
+		if rule.RelationUnique || rule.NoOverlap || rule.RowComparison {
+			continue
+		}
+		if !first {
 			b.WriteString(", ")
 		}
+		first = false
+		fmt.Fprintf(b, "%s", quote(rule.ID))
+	}
+	b.WriteString("}\n\n")
+	fmt.Fprintf(b, "// screenRelationRules are the relation rules the page answers.\n")
+	fmt.Fprintf(b, "var screenRelationRules = []string{")
+	first = true
+	for _, rule := range rules {
+		if !rule.RelationUnique && !rule.NoOverlap && !rule.RowComparison {
+			continue
+		}
+		if !first {
+			b.WriteString(", ")
+		}
+		first = false
 		fmt.Fprintf(b, "%s", quote(rule.ID))
 	}
 	b.WriteString("}\n\n")
@@ -234,6 +273,20 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("\t\t}\n")
 	b.WriteString("\t\tdata.Rows = append(data.Rows, pageRow)\n")
 	b.WriteString("\t}\n")
+	hasRelationRules := false
+	for _, rule := range rules {
+		if rule.RelationUnique || rule.NoOverlap || rule.RowComparison {
+			hasRelationRules = true
+		}
+	}
+	if hasRelationRules {
+		// The relation answers are decided from the same read as the rows, and
+		// their reasons stay visible beside the answer.
+		b.WriteString("\trelationAnswers, relationReasons, _ := evaluateRelations(rows, reading.Coverage)\n")
+		b.WriteString("\tfor _, rule := range screenRelationRules {\n")
+		b.WriteString("\t\tdata.Relations = append(data.Relations, screenRelation{Rule: rule, Answer: relationAnswers[rule], Reason: relationReasons[rule]})\n")
+		b.WriteString("\t}\n")
+	}
 	b.WriteString("\tw.Header().Set(\"Content-Type\", \"text/html; charset=utf-8\")\n")
 	b.WriteString("\tif err := screenTemplate.Execute(w, data); err != nil {\n")
 	b.WriteString("\t\thttp.Error(w, err.Error(), http.StatusInternalServerError)\n")

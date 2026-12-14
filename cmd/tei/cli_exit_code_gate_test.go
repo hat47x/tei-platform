@@ -31,6 +31,10 @@ func TestEveryEmittedErrorCodeHasAnExitRule(t *testing.T) {
 	}
 	emitted := map[string]bool{}
 	literal := regexp.MustCompile(`Code:\s*"([A-Z0-9_]+)"`)
+	// A command that reports through a local `failXxx(out, "CODE", ...)` helper
+	// states the same code without a `Code:` literal; both spellings are the
+	// answer a caller branches on, so both are collected.
+	helper := regexp.MustCompile(`fail[A-Za-z]+\(out, "([A-Z0-9_]+)"`)
 	for _, path := range sourceFiles {
 		if strings.HasSuffix(path, "_test.go") {
 			continue
@@ -40,6 +44,9 @@ func TestEveryEmittedErrorCodeHasAnExitRule(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, match := range literal.FindAllStringSubmatch(string(text), -1) {
+			emitted[match[1]] = true
+		}
+		for _, match := range helper.FindAllStringSubmatch(string(text), -1) {
 			emitted[match[1]] = true
 		}
 	}

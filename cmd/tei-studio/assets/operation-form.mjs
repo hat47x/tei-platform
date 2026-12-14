@@ -120,6 +120,58 @@ function isFacetState(value) {
   return FACET_STATES.includes(valueOf(value));
 }
 
+// The five things a screen may say about a field's declared initial value
+// (#8132 PR3). They are distinct answers, not formatting: a declared value, an
+// explicitly empty value, no declaration, a kind that takes no initial value
+// (only a new record does), and a field with no attribute contract at all.
+// The screen shows one of them and never writes the value into the input.
+export const INITIAL_VALUE_DISPLAYS = [
+  "declared",
+  "explicit-empty",
+  "not-declared",
+  "not-applicable-for-kind",
+  "no-facet",
+];
+
+function initialValueDisplayFor(kind, facet) {
+  if (!facet) return "no-facet";
+  // An initial value is a suggestion for a NEW record, so kinds other than
+  // create do not show it. This is "not applicable", not "not declared": the
+  // World may well declare the value; the operation simply does not use it.
+  if (kind !== "create") return "not-applicable-for-kind";
+  switch (facet.initialValue.state) {
+    case "declared":
+      return "declared";
+    case "explicit-empty":
+      return "explicit-empty";
+    case "not-declared":
+      return "not-declared";
+    default:
+      // The facet validation already reports an unknown state; the screen says
+      // that it cannot read it instead of choosing one of the five answers.
+      return "unknown-state";
+  }
+}
+
+// initialValueText is the one wording table for the five answers above, so the
+// DOM and any other consumer cannot label the same state differently.
+export function initialValueText(field) {
+  switch (field.initialValueDisplay) {
+    case "declared":
+      return field.initialValueHint;
+    case "explicit-empty":
+      return "明示的な空";
+    case "not-declared":
+      return "宣言なし";
+    case "not-applicable-for-kind":
+      return "適用対象外（初期値は新規作成時のみ）";
+    case "no-facet":
+      return "—";
+    default:
+      return "状態不明";
+  }
+}
+
 // facetReasonCodes reads a facet's reason codes (one code or a list) as strings.
 // The module does not keep a second copy of the closed code set: the Go side and
 // its design table own that vocabulary, and a screen that hardcoded it here would
@@ -152,9 +204,9 @@ function fieldFacet(raw, name, problems) {
   if (!checks || !isFacetState(checks.state)) {
     problems.push(`FACET_STATE_UNKNOWN:${name}:checks`);
   }
-  const relatedUpdates = facet.relatedUpdates && typeof facet.relatedUpdates === "object" ? facet.relatedUpdates : null;
-  if (!relatedUpdates || !isFacetState(relatedUpdates.state)) {
-    problems.push(`FACET_STATE_UNKNOWN:${name}:relatedUpdates`);
+  const onDelete = facet.onDelete && typeof facet.onDelete === "object" ? facet.onDelete : null;
+  if (!onDelete || !isFacetState(onDelete.state)) {
+    problems.push(`FACET_STATE_UNKNOWN:${name}:onDelete`);
   }
   const editable = facet.editable && typeof facet.editable === "object" ? facet.editable : null;
   if (!editable || typeof editable.editable !== "boolean") {
@@ -179,7 +231,7 @@ function fieldFacet(raw, name, problems) {
     checkRules.push({id: valueOf(rule.id), kind: valueOf(rule.kind), role});
   }
   const relations = [];
-  for (const relation of Array.isArray(relatedUpdates?.relations) ? relatedUpdates.relations : []) {
+  for (const relation of Array.isArray(onDelete?.relations) ? onDelete.relations : []) {
     if (!relation || typeof relation !== "object" || !valueOf(relation.relation)) {
       problems.push(`FACET_RELATION_INVALID:${name}`);
       continue;
@@ -227,9 +279,9 @@ function fieldFacet(raw, name, problems) {
       reasonCodes: facetReasonCodes(checks?.reasonCode),
       rules: checkRules,
     },
-    relatedUpdates: {
-      state: isFacetState(relatedUpdates?.state) ? valueOf(relatedUpdates.state) : "",
-      reasonCodes: strings(relatedUpdates?.reasonCodes),
+    onDelete: {
+      state: isFacetState(onDelete?.state) ? valueOf(onDelete.state) : "",
+      reasonCodes: strings(onDelete?.reasonCodes),
       relations,
     },
   };
@@ -477,11 +529,16 @@ export function planOperationForm(form) {
         (facet.initialValue.state === "declared" || facet.initialValue.state === "explicit-empty")
         ? facet.initialValue.value
         : "",
+      // The screen's one answer about the initial value: declared value,
+      // explicit empty, no declaration, not applicable to this kind, or no
+      // facet. The hint above stays for the placeholder; this is what the
+      // 初期値 column says.
+      initialValueDisplay: initialValueDisplayFor(kind, facet),
       maxLength: facet ? facet.selectionRange.maxLength : null,
       checkIds: facet ? facet.checks.rules.map((rule) => rule.id) : [],
       editableReasons: facet ? facet.editable.reasons : [],
       editableReasonCodes: facet ? facet.editable.reasonCodes : [],
-      relatedUpdatesState: facet ? facet.relatedUpdates.state : "",
+      onDeleteState: facet ? facet.onDelete.state : "",
     });
   }
 

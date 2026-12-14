@@ -308,6 +308,42 @@ func TestDiscoveryWriteFlagsMatchObservedFileEffects(t *testing.T) {
 		}
 	})
 
+	t.Run("plugin-trust-directory -out", func(t *testing.T) {
+		// The directory is the artifact a consumer hands to -trusted-keys, so the
+		// file effect is the point: -out is announced because the run creates a
+		// file, and a second run must not replace it.
+		dir := t.TempDir()
+		publicKey := hex.EncodeToString(rand32(t))
+		outPath := filepath.Join(dir, "trust-directory.json")
+		cmd := exec.Command(binary, "plugin-trust-directory",
+			"-entry", "publisher.write-probe="+publicKey, "-out", outPath)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		if err := cmd.Run(); err != nil {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) {
+				t.Fatalf("run: %v", err)
+			}
+			t.Fatalf("exit=%d stdout=%q stderr=%q", exit.ExitCode(), stdout.String(), stderr.String())
+		}
+		info, statErr := os.Stat(outPath)
+		if statErr != nil {
+			t.Fatalf("-out was announced as a write but the run created nothing: %v", statErr)
+		}
+		if info.Size() == 0 {
+			t.Fatal("-out created an empty directory document")
+		}
+		if !containsString(writeFlags["plugin-trust-directory"], "-out") {
+			t.Fatalf("plugin-trust-directory writes %s but discovery does not announce it", outPath)
+		}
+		// The second run must refuse rather than replace what a consumer holds.
+		second := exec.Command(binary, "plugin-trust-directory",
+			"-entry", "publisher.other="+hex.EncodeToString(rand32(t)), "-out", outPath)
+		if secondOut, secondErr := second.CombinedOutput(); secondErr == nil {
+			t.Fatalf("a second run replaced an existing directory: %s", secondOut)
+		}
+	})
+
 	t.Run("plugin-lock -out", func(t *testing.T) {
 		workspace := filepath.Join(t.TempDir(), "workspace")
 		if err := os.CopyFS(workspace, os.DirFS(referenceWorkspacePath())); err != nil {
@@ -341,7 +377,7 @@ func TestDiscoveryWriteFlagsMatchObservedFileEffects(t *testing.T) {
 
 	// A writer qualifies only after the cases above observe its file effects.
 	// rea-evidence is counted only while the command is registered.
-	qualified := map[string]bool{"view": true, "plugin-package-materialize": true, "plugin-package-sign": true, "plugin-lock": true}
+	qualified := map[string]bool{"view": true, "plugin-package-materialize": true, "plugin-package-sign": true, "plugin-trust-directory": true, "plugin-revocation-list": true, "plugin-lock": true}
 	if commandIsRegistered("rea-evidence") {
 		qualified["rea-evidence"] = true
 	}
@@ -389,6 +425,17 @@ func TestDiscoveryWriteFlagsMatchObservedFileEffects(t *testing.T) {
 	if withField != wantWithField || without != len(decoded.Commands)-wantWithField {
 		t.Fatalf("writeFlags appears on %d records, want %d", withField, wantWithField)
 	}
+}
+
+// rand32 returns a fresh 32-byte value, so a write-probe names a key it did not
+// have to sign with.
+func rand32(t *testing.T) []byte {
+	t.Helper()
+	out := make([]byte, 32)
+	if _, err := rand.Read(out); err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
 
 func containsString(values []string, want string) bool {

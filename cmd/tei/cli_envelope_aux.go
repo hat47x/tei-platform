@@ -45,6 +45,21 @@ var (
 		ResultEnvelope:  true,
 	}
 
+	// collectionSaveCommandDecl declares the business-data save entrance main
+	// added (#8095, #8096 A5). It is unadvertised: it writes business data
+	// through a derived operation and is not part of the read-only discovery
+	// contract, but its grammar belongs to the command system so help,
+	// completion and `commands -all` name the flags it reads.
+	collectionSaveCommandDecl = cliCommandDecl{
+		Name:                    "collection-save",
+		Effect:                  "write",
+		Required:                []string{"-workspace", "-operation", "-record (JSON object: parent key attributes, replacement detail set, detail_digest)"},
+		Optional:                []string{"-application (optional because the operation ID names it)", "-receipts (confirmed-result table; required when the capability declares receipt required)"},
+		SelfParsedRequiredFlags: []string{"workspace", "operation", "record"},
+		SelfParsedOptionalFlags: []string{"application", "receipts"},
+		ResultEnvelope:          true,
+	}
+
 	// dslCommandDecl is the typed surface of the P0-4 DSL reference command.
 	// It is deliberately unadvertised (text output, no JSON contract); the
 	// command catalogue still carries its grammar so help, completion and the
@@ -62,6 +77,7 @@ var (
 // participate in the v0 discovery catalogue but do carry a grammar.
 func unadvertisedCommandDecls() []cliCommandDecl {
 	return []cliCommandDecl{
+		collectionSaveCommandDecl,
 		dslCommandDecl,
 		TargetEnvelopeDecl,
 		TargetReadersEnvelopeDecl,
@@ -81,6 +97,7 @@ func allCommandDecls() []cliCommandDecl {
 // answer is declared here.
 func envelopeAuxiliaryCommandDecls() []cliCommandDecl {
 	return []cliCommandDecl{
+		collectionSaveCommandDecl,
 		TargetEnvelopeDecl,
 		TargetReadersEnvelopeDecl,
 		MigrationApplyEnvelopeDecl,

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,12 +42,13 @@ func TestTargetRequireClosurePassesForAStandardLibraryApplication(t *testing.T) 
 	}
 }
 
-// A generated reader needs an external module the closure cannot verify, so a
-// caller that requires a closure is refused before anything is published.
-func TestTargetRequireClosureRefusesAnUnverifiedReaderClosure(t *testing.T) {
+// A generated reader's module graph is verified against go.sum, so a caller
+// that requires a closure gets one: the reader build records the modules it
+// compiled and publishes.
+func TestTargetRequireClosurePassesForAGeneratedReader(t *testing.T) {
 	workspaceRoot := referenceWorkspaceForClosure(t)
 	outDir := filepath.Join(t.TempDir(), "app")
-	code, envelope := runTargetFailure(t,
+	code, envelope := runTarget(t,
 		"-workspace", workspaceRoot,
 		"-out", outDir,
 		"-rule", "sales.order_line.quantity_positive",
@@ -55,26 +57,20 @@ func TestTargetRequireClosureRefusesAnUnverifiedReaderClosure(t *testing.T) {
 		"-build", "-no-checkout",
 		"-require-closure",
 	)
-	if code != 1 {
-		t.Fatalf("exit code=%d, want 1", code)
+	if code != 0 || !envelope.OK {
+		t.Fatalf("the reader build was refused: code=%d error=%+v", code, envelope.Error)
 	}
-	if envelope.Error == nil || envelope.Error.Code != resultCodeTargetClosureUnverified {
-		t.Fatalf("error=%+v", envelope.Error)
+	if envelope.Result.ClosureStatus != "recorded" || envelope.Result.Closure == nil {
+		t.Fatalf("closureStatus=%q closure=%+v", envelope.Result.ClosureStatus, envelope.Result.Closure)
 	}
-	if !strings.Contains(envelope.Error.Message, "dependency closure was not recorded") {
-		t.Fatalf("message=%q", envelope.Error.Message)
-	}
-	// Nothing was placed: an artifact whose dependencies are unknown is not
-	// published just because the build succeeded.
-	if _, err := os.Stat(outDir); !os.IsNotExist(err) {
-		t.Fatalf("a refused closure still published a generation: %v", err)
+	if _, err := os.Stat(filepath.Join(outDir, "build-closure.json")); err != nil {
+		t.Fatalf("the verified reader closure was not published: %v", err)
 	}
 }
 
-// Without -require-closure the same reader build keeps the warning and the
-// "not-recorded" status, and publishes: the caller decides whether to accept
-// an unverified closure.
-func TestTargetReaderBuildWithoutRequireClosurePublishesWithAWarning(t *testing.T) {
+// The reader's module closure names the modules the build compiled and how
+// they were verified; it is not an empty closure with a warning.
+func TestTargetReaderBuildRecordsAVerifiedModuleClosure(t *testing.T) {
 	workspaceRoot := referenceWorkspaceForClosure(t)
 	outDir := filepath.Join(t.TempDir(), "app")
 	code, envelope := runTarget(t,
@@ -88,17 +84,29 @@ func TestTargetReaderBuildWithoutRequireClosurePublishesWithAWarning(t *testing.
 	if code != 0 || !envelope.OK {
 		t.Fatalf("the reader build failed: code=%d error=%+v", code, envelope.Error)
 	}
-	if envelope.Result.ClosureStatus != "not-recorded" {
-		t.Fatalf("closureStatus=%q", envelope.Result.ClosureStatus)
+	if envelope.Result.ClosureStatus != "recorded" || envelope.Result.Closure == nil {
+		t.Fatalf("closureStatus=%q closure=%+v", envelope.Result.ClosureStatus, envelope.Result.Closure)
 	}
-	if envelope.Result.Closure != nil {
-		t.Fatal("the reader build claimed a closure")
+	for _, warning := range envelope.Result.Warnings {
+		if strings.Contains(warning, "build closure not recorded") {
+			t.Fatalf("the reader build still reports an unverified closure: %q", warning)
+		}
 	}
-	if len(envelope.Result.Warnings) == 0 {
-		t.Fatal("the reader build did not warn about the unverified closure")
+	raw, err := os.ReadFile(filepath.Join(outDir, "build-closure.json"))
+	if err != nil {
+		t.Fatalf("the reader closure was not published: %v", err)
+	}
+	var recorded struct {
+		Modules            []struct{ Path, Version, Sum, GoMod string } `json:"modules"`
+		ModuleVerification string                                       `json:"moduleVerification"`
+	}
+	if err := json.Unmarshal(raw, &recorded); err != nil {
+		t.Fatalf("decode the reader closure: %v", err)
+	}
+	if len(recorded.Modules) == 0 || recorded.ModuleVerification == "" {
+		t.Fatalf("the reader closure names no verified module: %s", raw)
 	}
 }
-
 func TestTargetRequireClosureRequiresABuildAndAGoTarget(t *testing.T) {
 	workspaceRoot := referenceWorkspaceForClosure(t)
 	cases := []struct {

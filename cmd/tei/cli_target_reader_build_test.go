@@ -173,14 +173,38 @@ func TestTargetReaderBuildDoesNotReadTheWorkingDirectoryModule(t *testing.T) {
 			if err := json.Unmarshal(output, &envelope); err != nil || !envelope.OK || envelope.Result.Reader != declarationReaderID || envelope.Result.BinaryPath != "target-app" {
 				t.Fatalf("unexpected target result: %s (%v)", output, err)
 			}
-			if envelope.Result.Closure != nil {
-				t.Fatal("reader build claimed an external module closure")
+			if envelope.Result.Closure == nil {
+				t.Fatal("reader build did not record its verified closure")
 			}
-			if _, err := os.Stat(filepath.Join(dest, "build-closure.json")); !os.IsNotExist(err) {
-				t.Fatalf("reader build published an unverified closure: %v", err)
+			closureRaw, err := os.ReadFile(filepath.Join(dest, "build-closure.json"))
+			if err != nil {
+				t.Fatalf("reader build published no closure: %v", err)
 			}
-			if !slices.Contains(envelope.Result.Warnings, "build closure not recorded for the generated reader; external module closure is not verified") {
-				t.Fatal("reader build did not report its unverified closure")
+			var recorded struct {
+				Modules []struct {
+					Path    string `json:"path"`
+					Version string `json:"version"`
+					Sum     string `json:"sum"`
+					GoMod   string `json:"goMod"`
+				} `json:"modules"`
+				ModuleVerification string `json:"moduleVerification"`
+			}
+			if err := json.Unmarshal(closureRaw, &recorded); err != nil {
+				t.Fatal(err)
+			}
+			if len(recorded.Modules) == 0 || recorded.ModuleVerification == "" {
+				t.Fatalf("the reader closure names no verified module: %s", closureRaw)
+			}
+			for _, module := range recorded.Modules {
+				if module.Path == "" || module.Version == "" || (module.Sum == "" && module.GoMod == "") {
+					t.Fatalf("module %+v has no identity: %s", module, closureRaw)
+				}
+			}
+			if slices.Contains(envelope.Result.Warnings, "build closure not recorded for the generated reader; external module closure is not verified") {
+				t.Fatal("reader build still reports its closure as unverified")
+			}
+			if envelope.Result.ClosureStatus != "recorded" {
+				t.Fatalf("closureStatus=%q", envelope.Result.ClosureStatus)
 			}
 			binaryPath := filepath.Join(dest, "target-app")
 			raw, err := os.ReadFile(binaryPath)

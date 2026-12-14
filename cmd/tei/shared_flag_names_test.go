@@ -307,6 +307,7 @@ func ownFlagSetHelpCommands() map[string]bool {
 		"command-catalog":                        true, // dedicated branch; prints the command system
 		"completion":                             true, // dedicated branch; prints a completion script
 		"business-procedure":                     true, // businessProcedureFlagSet
+		"collection-save":                        true, // collectionSaveFlagSet
 		"db-introspect":                          true, // dedicated branch
 		"decide":                                 true, // catalogued; dedicated branch
 		"decisions":                              true, // catalogued; dedicated branch
