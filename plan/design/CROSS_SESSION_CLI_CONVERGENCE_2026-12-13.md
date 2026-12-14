@@ -88,8 +88,10 @@ reference package内の `Shell` の数値は変えない（参照実装の試験
 - `collection-save`（mainでは未宣言のliteralなし・acceptedCommandsのみ）を未広告commandの宣言として`cliCommandDecl` へ移し、placement（application/collection/save）・`command-catalog`・`commands -all`・補完・`commands -all` の封筒判定へ載せた。`plugin-trust-directory`・`plugin-revocation-list` の宣言には`AcceptedFlags` と `ResultEnvelope` を足し、`declaredCommandDecls()` の登録へ加えた。
 - 終了コード表: `collection-save` が返す8符号（`POSTGRES_STORE_UNCONFIGURED`・`COLLECTION_*` 等）を`cliops.ExitRules` に足し、`TestEveryEmittedErrorCodeHasAnExitRule` を `fail*` helper の呼び出しまで広げた（134行、全emit符号を被覆）。
 - 統合後にplan-checkの2件（P0-4継続設計の索引欠落・statusの重複領域行）を直した。
+- 追加合流（同日5巡目、2026-12-14）: `origin/main`（merge時 `9d013fe4b9`、その後のmain tipは `24a21aa89f`）をmerge（衝突0、merge commit `e646962ed9`）。続けて、4 shellすべての補完fallback、Studio `CommandSurface.namespaceSummary` とMCP tool説明への名前空間投影、`tei help <namespace>` のsummary行の文字化け修正、`tei shell` のUTF-8 BOM入力を受け入れる修正、Studio bridgeのCommandPalette分類とREADME件数の追従を入れた。
+- 他セッションとの互換確認: `feat/p0-3-plugin-cli-matrix`（tip `9c3a93865f`、Draft PR #8784）との `git merge-tree --write-tree` は**衝突0**。同branchが「P0-2統合時に必要」と名指した5 command（`collection-save`・`plugin-plan-recheck`・`plugin-package-sign`・`plugin-trust-directory`・`plugin-revocation-list`）は、本branchですべてplacementと宣言を持ち、`TestCommandSystemCoversTheDispatchSurface` が通る。同branchのworktreeは変更していない。
 
-残る未決は §6 のまま（dslの `-json` 契約、`.dsl` Sourceの製品入力化、session server/cache、他shellの深い補完、`commands` 既定v1切替、平坦名の版付き移行）。
+残る未決は §6 のまま（dslの `-json` 契約、`.dsl` Sourceの製品入力化、session server/cache、ファイル引数補完、`commands` 既定v1切替、平坦名の版付き移行、Studio UIの表示接続）。
 
 ## 6. 未決（この文書で決めない）
 

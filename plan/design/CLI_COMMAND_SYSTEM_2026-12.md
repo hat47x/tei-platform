@@ -1,6 +1,6 @@
 # CLIコマンド体系・共通操作基盤（P0-2）
 
-- 状態: **一部実装（2026-12-13）**。台帳・補完・終了コード表は実装し、実バイナリで確認した。MCPの入力schemaは台帳から導出し、Studioのread-onlyコマンド面も台帳から導出する。平坦な語彙の改名、MCP/StudioのUI接続、flag値補完の一部は未実装（§5）。
+- 状態: **実装（2026-12-14）**。台帳・補完・終了コード表を実装し、実バイナリで確認した。MCPの入力schema・説明・失敗符号とStudioのread-onlyコマンド面は台帳から導出する。4 shellすべてが静的表で答えられない位置を共有クエリへ委ね、Studio/MCPへ名前空間の一行説明も投影する。平坦な語彙の改名、Studio UIの表示接続、ファイル引数補完、`commands`既定v1切替は未実装（§5）。
 - 関連: [#6920](https://github.com/hat47x/tei-platform/issues/6920)（CLIシェルとCLI単独の価値）、[#1158](https://github.com/hat47x/tei-platform/issues/1158)（共通アプリケーションAPI、[ADR-0048](../adr/0048-shared-application-api-and-transport-adapters.md)）、[#6961](https://github.com/hat47x/tei-platform/issues/6961)（出力の封筒・失敗コードと終了コード・一覧）。
 - 実装: `cmd/tei/cli_command_system.go`、`cmd/tei/cli_command_system_test.go`、`cmd/tei/cli_commands.go`、`cmd/tei/main.go`、`cmd/tei/cli_result.go`。
 
@@ -81,9 +81,9 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 - 生成は決定的（同じ入力から同じバイト列）。未知の shell は exit 2。
 - bash は `complete -F`、zsh は `#compdef`、fish は `complete -c`、PowerShell は `Register-ArgumentCompleter -Native`。
 - 生成したscriptは、インストールされているshellの構文検査（`bash -n`・`zsh -n`・`fish -n`）と、PowerShellの`Parser::ParseFile`に通す。無いshellはskipする。
-- 同じ候補をプロセス内で返す `cliops.Complete(catalog, typed, current)` を持つ。静的scriptのデータとこの関数が同じ候補を返すことを試験で固定し、DSL Shell・Studioのコマンドパレットがshell scriptを解析せずに同じ補完を得られるようにする。深い名前空間綴りはこのAPIでは任意長を扱う（静的scriptは2語まで）。
+- 同じ候補をプロセス内で返す `cliops.Complete(catalog, typed, current)` を持つ。静的scriptのデータとこの関数が同じ候補を返すことを試験で固定し、DSL Shell・Studioのコマンドパレットがshell scriptを解析せずに同じ補完を得られるようにする。深い名前空間綴りはこのAPIでは任意長を扱う（静的scriptは先頭2語を表で答え、それより深い位置は4 shellとも同じクエリへ委ねる）。
 - プロセス境界しかないConsumerのために、`tei completion -complete <word> [-- <typed words...>]` が1行1候補で同じ答えを出す。`-complete` のみが絞り込み問い合わせで、引数なしの `tei completion <shell>` は従来どおり静的scriptを返す。
-- bash scriptは、静的caseが答えない位置（名前空間綴りのflag位置や3語以上の深い綴り）を `tei completion -complete` の問い合わせへfallbackする。生成script自体は候補を静的に並べるが、答えを空にせず同じ `cliops.Complete` に委ねる。
+- bash scriptは、静的caseが答えない位置（名前空間綴りのflag位置や3語以上の深い綴り）を `tei completion -complete` の問い合わせへfallbackする。zsh・fish・PowerShellも同じ位置を同じクエリへ委ね、生成scriptは候補を静的に並べつつ、答えのない位置を空にしない。静的に答えられる位置の候補は変えない。
 
 ### 2.6 診断
 
@@ -117,8 +117,8 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 | --- | --- | --- |
 | CLI | `command-catalog` / `completion` を直接出す | 実装済み |
 | DSL Shell（#6920） | 補完候補・封筒・終了コードをCLIと同じにする | `tei shell` のbatch referenceを実装（script/stdinの各行を同一バイナリで実行、文脈defaultの補完と履歴出力、childの封筒・終了コードを変えない）。session server・キャッシュ失効（B4）・対話clientは未実装 |
-| Studio | コマンドパレット/補完を台帳から導出する | cmd/tei-studio の `-command-catalog` で起動時検査（4つのread-only surfaceが台帳のcommandと一致）。`internal/studiohost.ReadOnlyCommandSurfaces` が広告済みread-only型付きcommandと副コマンドを台帳から導出し、`StudioBridge.CommandPalette` host APIが起動時に保持した台帳から返す（UIでの表示・補完接続は未実装） |
-| MCP Adapter | tool 名・入力・失敗符号を台帳の command 記録から導出し、同じ封筒へ寄せる | `-command-catalog` 指定時にtoolの説明・入力schema（properties/required/enum/min/max）・応答schemaVersionを台帳から導出し、静的定義との一致を試験で固定。tool名とCLI commandの対応だけを宣言として残す。失敗符号の封筒統一は未実装 |
+| Studio | コマンドパレット/補完を台帳から導出する | cmd/tei-studio の `-command-catalog` で起動時検査（4つのread-only surfaceが台帳のcommandと一致）。`internal/studiohost.ReadOnlyCommandSurfaces` が広告済みread-only型付きcommandと副コマンドを台帳から導出し、名前空間IDと一行説明も投影する。`StudioBridge.CommandPalette` host APIが起動時に保持した台帳から返す（UIでの表示・補完接続は未実装） |
+| MCP Adapter | tool 名・入力・失敗符号を台帳の command 記録から導出し、同じ封筒へ寄せる | `-command-catalog` 指定時にtoolの説明・入力schema（properties/required/enum/min/max）・応答schemaVersion・名前空間の一行説明を台帳から導出し、静的定義との一致を試験で固定。usage errorはJSON-RPC errorの`data.failureCode`にCLIと同じ`INVALID_ARGUMENT`を載せる。tool名とCLI commandの対応だけを宣言として残す |
 | 外部AI | `command-catalog` を読んで語彙と終了コードを得る | 読み取り可能 |
 
 これはADR-0048の「発見と拡張」を、CLIの実装から始めたもの。MCPの入力schemaとStudioのread-only面は台帳から導出する実装が入り、残りはUI接続とtool名・description・responseSchemaのmappingの扱いである。
@@ -128,12 +128,13 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 - `tei commands -all`: 全dispatch語を `tei.cli.discovery/v1`（`scope: all-dispatched-commands`、`sourceScope: selected-read-only-commands`）で返す。advertised commandはv0 recordのoutput/requiredを保ち、未広告commandは「stable JSON contractではない・`-h`を見る」と明記する。既定の `tei commands` はv0のread-only subsetのまま（#6961 C3をversionedな移行として実装）。
 - `tei command-catalog`: 名前空間・動詞・型付き出力・nested grammar・終了コード表・aliasesをJSONで出す。引数なし、`-h` は成功。`internal/cliops` の型と終了コード表を使い、decode/lookupを共有する。
 - `internal/cliops`: 台帳の文書型・終了コード表・`Decode`/`LookupCommand`・`ResolveCommandName`・`Complete`。cmd/teiとMCP参照Adapterの一致試験が同じ入口を使う。
-- `cliCommandDecl`: 台帳が公開する58コマンドすべての単一宣言。`AcceptedFlags`・`SelfParsedRequiredFlags`/`SelfParsedOptionalFlags`・`EmptyStringGuards`・`RepeatableFlags` から、広告record・許可flag・空文字guard・重複拒否・self-parsed grammarの各表を導出する（C5）。
+- `cliCommandDecl`: 台帳が公開する全126 dispatch語の単一宣言。`AcceptedFlags`・`SelfParsedRequiredFlags`/`SelfParsedOptionalFlags`・`EmptyStringGuards`・`RepeatableFlags` から、広告record・許可flag・空文字guard・重複拒否・self-parsed grammarの各表を導出する（C5）。
 - MCP参照Adapterの `-command-catalog <path>`: 起動時に台帳をdecodeし、静的tool定義との不一致を拒否したうえで、入力schemaを台帳から導出して配信する（実装、`derived_tools.go`）。
 - Studio の `-command-catalog <path>`: 起動時に台帳をdecodeし、読み取り専用surfaceがmirrorする4コマンドの一致を拒否条件にする（実装、`internal/studiohost.VerifyCommandCatalog`）。`ReadOnlyCommandSurfaces` は広告済みread-only型付きcommandと副コマンドを台帳から導出する。
 - `tei shell`: #6920のbatch reference。`-script`／stdinの各行を `tei <canonical> ...` として同一バイナリで実行し、`-workspace`／`-application` を宣言が受理するコマンドにだけ補い、実行した行を `-history` へ再生可能なscriptとして書く。childの封筒・終了コードを再解釈しない。stdinは1行ずつ実行し、端末に接続されたときだけpromptを出す（行編集・readline・session cacheは未実装）。
 - **P0-4/P0-6横断（並行セッション）**: `tei dsl`（P0-4 DSL Surface）を未広告commandとして `command-catalog`・`commands -all` に載せ、宣言したflagを補完へ返す。`tei dsl` のadapterはreference Shellの結果をP0-2規約へ写す（0=満足、1=否定、2=引数・入力・source error）。`target`・`target-readers`・`migration-apply` の完全grammarを宣言し、P0-6の `-verify`・`-verify-examples`・`-plan`・`-place`・`-require-closure` を台帳・補完へ露出する。`tei shell` はDSL `:` 行を解釈しない（境界試験）。
-- `tei completion <shell>`: 4 shellの補完スクリプト。未知shellは exit 2、診断は stderr。`tei completion -complete <word> [-- <typed...>]` は共有 `cliops.Complete` の1行1候補の問い合わせ。
+- `tei completion <shell>`: 4 shellの補完スクリプト。未知shellは exit 2、診断は stderr。`tei completion -complete <word> [-- <typed...>]` は共有 `cliops.Complete` の1行1候補の問い合わせ。4 shellすべてが静的表で答えられない位置をこの問い合わせへ委ねる。
+- Studio/MCP: `CommandSurface` に `namespaceSummary`、MCP tool説明に `Namespace: <id> — <summary>` を台帳の `namespaces[]` から投影する（台帳に無い名前空間はIDだけ、Summaryは空のまま）。
 - `cliExitCodeRules` / `failureExitCode`: 単一の終了コード表。`envelopeExitCode` を表へ委譲。
 - 入口ヘルプに2コマンドを追記。
 - 実装から独立した Expected: dispatch 表面・discovery 記録・副コマンド表・終了コード・補完の網羅と決定性・`bash -n`・実バイナリ境界。
@@ -148,6 +149,9 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 | `TestExitCodeTableIsTheSingleLinuxConventionalTable` | 表の一意性・0/1/2/3 の範囲・代表符号と `envelopeExitCode` の一致 |
 | `TestCompletionScriptsComeFromTheCatalogue` | 4 shell が全語・全副コマンドを含み、決定的で、未知shellを拒む |
 | `TestBashCompletionFallsBackToTheSharedAPI`（cmd/tei） | 静的bash scriptが名前空間flag位置・深い綴りで `completion -complete` へfallbackする |
+| `TestGeneratedCompletionScriptsConsultTheQueryAPI`（cmd/tei） | 4 shellすべての生成scriptが、入力されたプログラム名で `completion -complete` を呼び、深い綴りの候補を空にしない |
+| `TestCompletionQueryAnswersDeepNamespaceSpellings`（cmd/tei） | `plugin package` の次語と `plugin package verify` のflagが共有`Complete`から導出される |
+| `TestNamespaceHelpSummaryLineIsReadable`（cmd/tei） | `tei help <namespace>` のsummary行がIDと台帳Summaryを可視の区切りで結び、U+2001・U+FFFD・制御文字を含まない |
 | `TestCompletionQueryMode`（cmd/tei） | `tei completion -complete` がroot・第2語・深い綴り・flag・値・prefix絞り込みを1行1候補で返し、script modeと異常系を維持する |
 | `TestCompletionScriptsSuggestFlagsFromTheCatalogue` | 4 shell が advertisement 記録の flag をそのコマンドの行で提案する（他コマンドの flag を混ぜない） |
 | `TestCompletionScriptsSuggestClosedValues` | 4 shell が `argumentValues` の値を、そのコマンド・そのflagのときだけ提案する |
@@ -163,6 +167,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 | `TestShellBatchFromScript` / `TestShellContextAndHistory` / `TestShellContinuesAfterFailureAndKeepsTheExitCode` / `TestShellErrorPaths`（cmd/tei） | 実バイナリでscript実行、child stdoutの一致、文脈補完と履歴、最初の非0終了コードの集約、引数error |
 | `TestShellHistoryReplaysIdentically`（cmd/tei） | 書き出した履歴を `tei shell` で再生したstdoutが元セッションと一致する（#6920 B3） |
 | `TestShellStdinRunsEachLine`（cmd/tei） | stdinの各行を1行ずつ実行し、child stdoutと直接実行が一致する（対話時の逐次実行） |
+| `TestShellAcceptsAUTF8BOMFromScriptOrStdin`（cmd/tei） | Windowsで保存されたUTF-8 BOM付きscript/stdinの先頭命令を、BOMを語の一部にせず実行する |
 | `TestUnadvertisedCommandGrammarIsExposed`（cmd/tei） | `tei dsl` と `target` の未広告grammarがcommand-catalog・commands -all・bash補完・cliops.Completeで一致する |
 | `TestEveryEmittedErrorCodeHasAnExitRule`（cmd/tei） | CLIがemitする `Code:` literalがすべて `cliops.ExitRules` に分類される（D5-5） |
 | `TestShellDoesNotInterpretDSLCommands`（cmd/tei） | `tei shell` がDSL `:` 行をunknown commandとして拒否し、CLI行を継続する |
@@ -176,7 +181,7 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 | `TestAllCommandsCatalogCoversEveryDispatchWord`（cmd/tei） | `commands -all` が全dispatch語を一度ずつ載せ、namespace/verb/subcommandsを持ち、advertisedはv0のoutput/requiredを保つ |
 | `TestCommandsAllAtTheProcessBoundary`（cmd/tei） | 実バイナリでv1の件数・scope、既定v0のbyte不変、`-all`の引数errorとhelp |
 | `TestCommandCatalogFilters` | `-namespace`・`-verb`・`-advertised`・`-command` が `commands[]`/aliases だけを絞り、政策節を残し、filters を返す |
-| `TestResolveCommandNameAcceptsCanonicalAndAliasSpellings`（cliops） | canonical名と别名の両方をcanonicalへ解決し、未知名を拒む |
+| `TestResolveCommandNameAcceptsCanonicalAndAliasSpellings`（cliops） | canonical名と別名の両方をcanonicalへ解決し、未知名を拒む |
 | `TestCommandCatalogFiltersAtTheProcessBoundary` | 実バイナリで絞り込みのJSON・未知名前空間/未知flag/位置引数のexit 2・`-h` |
 | `TestNamespaceHelpListsExactlyItsCommands` | `tei help <namespace>` がその名前空間の全語を出し、他の名前空間の語を混ぜない |
 | `TestNamespaceHelpRejectsUnknownNames` | 未知の名前空間が exit 2 で閉じた集合を名指す |
@@ -200,10 +205,10 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 
 1. **正本のargvは平坦なまま。** 既存語を改名・削除しない。名前空間＋動詞の綴り（`tei plugin lock`）は追加の受理形として実装し、正本の平坦名（`tei plugin-lock`）を台帳・help・補完・履歴の正本にする。3語以上の深い綴りの補完、平坦名の非推奨化と版付き移行は未実装。
 2. **`tei commands` の既定は読取り専用の部分集合のまま。** 全dispatch語は `commands -all`（`tei.cli.discovery/v1`）と `command-catalog` の両方で読める。#6961 C3はversionedな移行として実装し、既定v0の出力はbyte単位で変えない。既定をv1へ切り替えるかは、既存consumerの移行後に判断する。
-3. **補完は語・flag名・閉じた値集合・副コマンド配下・名前空間綴りまで。** プロセス内`Complete`は深い綴りも扱い、bash scriptは答えのない位置をquery APIへfallbackする。ファイル引数と、複数値を一度に並べる引数は未実装。
-4. **名前空間の索引は help のみ。** 台帳の名前空間は `tei help <namespace>` で引けるが、Studio/MCP の画面・tool一覧へ投影する実装はない。
-5. **MCP/Studioは台帳から導出する。** MCP参照Adapterは `-command-catalog` 指定時にtoolの説明・入力schema（properties/required/enum/min/max）・応答schemaVersionを台帳から導出して配信し、静的定義との一致を試験で固定する。Studioは `ReadOnlyCommandSurfaces` でread-only型付きcommandと副コマンドを台帳から導出し、`StudioBridge.CommandPalette` が起動時に保持した台帳から返す。Studio UIの表示・補完接続と、MCPの失敗符号の封筒統一は未実装。`command-catalog` を読めたことを「全入口が同じ操作を実装した」証拠にしない（ADR-0048 §5 のT13）。
-6. **C5の進行。** 台帳が公開する62コマンドはすべて `cliCommandDecl` 宣言から record を導出し、`selfParsedFlagNames`・`selectedReadOnlyFlagAllowlist`・`repeatableFlags`・`emptyStringGuardedFlags`・`emptyStringFlagsNotAllowed`・`isResultEnvelopeCommand` は宣言の field から導出する。未広告command（target・target-readers・migration-apply・`tei dsl`・`collection-save`）も宣言を持ち、台帳・`commands -all`・補完へ投影する。mainが追加した `plugin-package-sign`・`plugin-trust-directory`・`plugin-revocation-list` は `AcceptedFlags`/`ResultEnvelope` を宣言に足して同じ導出へ載せた。残る作業は `argumentValueSets` の値源を各所有パッケージから宣言側へ寄せるかの検討。
+3. **補完は語・flag名・閉じた値集合・副コマンド配下・名前空間綴りまで。** プロセス内`Complete`は深い綴りも扱い、4 shellすべての生成scriptが答えのない位置をquery APIへfallbackする。ファイル引数と、複数値を一度に並べる引数は未実装。
+4. **名前空間の索引は help と台帳。** `tei help <namespace>` で引け、Studioの`CommandSurface`とMCPのtool説明へ名前空間IDと一行説明を投影する。Studio UIの画面表示と、MCPのtool一覧を名前空間で見せる機能は未実装。
+5. **MCP/Studioは台帳から導出する。** MCP参照Adapterは `-command-catalog` 指定時にtoolの説明・入力schema（properties/required/enum/min/max）・応答schemaVersion・名前空間の一行説明を台帳から導出して配信し、静的定義との一致を試験で固定する。usage errorはJSON-RPC errorの`data.failureCode`にCLIと同じ`INVALID_ARGUMENT`を載せ、`error.code`を文字列解析せずに比較できる。Studioは `ReadOnlyCommandSurfaces` でread-only型付きcommandと副コマンド・名前空間説明を導出し、`StudioBridge.CommandPalette` が起動時に保持した台帳から返す。Studio UIの表示・補完接続は未実装。`command-catalog` を読めたことを「全入口が同じ操作を実装した」証拠にしない（ADR-0048 §5 のT13）。
+6. **C5の進行。** 台帳が公開する126 dispatch語はすべて `cliCommandDecl` 宣言から record を導出し、`selfParsedFlagNames`・`selectedReadOnlyFlagAllowlist`・`repeatableFlags`・`emptyStringGuardedFlags`・`emptyStringFlagsNotAllowed`・`isResultEnvelopeCommand` は宣言の field から導出する。未広告command（target・target-readers・migration-apply・`tei dsl`・`collection-save`）も宣言を持ち、台帳・`commands -all`・補完へ投影する。mainが追加した `plugin-package-sign`・`plugin-trust-directory`・`plugin-revocation-list` は `AcceptedFlags`/`ResultEnvelope` を宣言に足して同じ導出へ載せた。残る作業は `argumentValueSets` の値源を各所有パッケージから宣言側へ寄せるかの検討。
 7. **終了コード表は error.code をほぼ覆う。** CLIが `error.code` として emit する符号は実測で表に入れた（134行）。`collection-save` は失敗を `failCollectionSave(out, "CODE", ...)` で返すため、`TestEveryEmittedErrorCodeHasAnExitRule` は `Code:` literal だけでなく `fail*` helper の呼び出しも走査する。`UNVALIDATED_CANDIDATES` は診断候補の否定の答えとして exit 1 の規則に含める（`TestEveryEmittedErrorCodeHasAnExitRule` がcmd/teiのliteralをソース走査で照合）。`DUPLICATE_SEMANTIC_ELEMENT`・`VALIDATION_INCOMPLETE` は validate の診断語彙であって失敗符号ではないため表に載せない。表に無い符号は成功として扱わず既定 2 に落ちる。
 8. **名前空間・動詞は分類であって権限ではない。** 作用・権限・再送条件は既存の封筒と各コマンドの契約が持つ。
 9. **DSL Shellはbatch reference。** `tei shell` は各行を子プロセスで実行する参照実装で、#6920が求めるsession server（読込みキャッシュと指紋失効B4）、対話client、セッション出力とCLI出力のbyte一致は未実装。シェル固有の記法は追加していない（B1）。DSL `:` 行は `tei dsl`/`tei-dsl-shell` の領分であり、`tei shell` はunknown commandとして拒否する。
@@ -212,9 +217,8 @@ argvでは名前空間＋動詞の綴りも受け付ける（`tei plugin lock` �
 ## 6. 次の作業
 
 1. #6961 C3/C5: `commands` 既定のv1切替（`commands -all` は実装済み）と、`cliCommandRecord` を唯一の文法宣言にする吸収（C5の宣言化は完了）。
-2. 補完のファイル引数・複数値形・副コマンド配下flag対応（語・flag名・閉じた値集合は実装済み）。
-3. `tei help <namespace>` の Studio/MCP 投影と、名前空間ごとの一行説明の台帳化。
-4. MCP参照Adapterのtool名とCLI commandの対応の扱い、失敗符号の封筒統一の検討（説明・入力schema・応答版の導出は実装済み）。
-5. Studio UIの `CommandPalette` 表示と補完接続（host APIと導出は実装済み）。
-6. DSL Shell（#6920 S2/S3）のsession server・読込みキャッシュ/指紋失効と、履歴再生の一致試験（履歴再生は実装済み）。
-7. 収束設計 `CROSS_SESSION_CLI_CONVERGENCE_2026-12-13.md` の統合worktreeで、P0-4 `tei dsl` のcatalogue/envelope方針と新規command/flag（`plugin-package-sign` ほか）を、各セッションのPR統合後に本branchへ反映する。
+2. 補完のファイル引数・複数値形（語・flag名・閉じた値集合・副コマンド配下・4 shellの深い綴りfallbackは実装済み）。
+3. Studio UIの `CommandPalette` 表示と補完接続、およびMCP tool一覧の名前空間投影（host API・名前空間説明の導出は実装済み）。
+4. MCP参照Adapterのtool名とCLI commandの対応（説明・入力schema・応答版・名前空間説明・失敗符号の導出は実装済み）。
+5. DSL Shell（#6920 S2/S3）のsession server・読込みキャッシュ/指紋失効と、履歴再生の一致試験（履歴再生・BOM入力・stdin逐次実行は実装済み）。
+6. 収束設計 `CROSS_SESSION_CLI_CONVERGENCE_2026-12-13.md` の統合worktreeで、最新main（merge時 `9d013fe4b9`）とP0-4のcommand/flagを反映する。P0-3 branch（`feat/p0-3-plugin-cli-matrix`）とのmerge-treeは衝突0で、同branchが名指す5 commandのplacementは本branchで宣言済み（2026-12-14実測）。

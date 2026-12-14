@@ -10,18 +10,19 @@ import (
 // Surface is the Studio method name when the command is one of the four
 // declared Wails entries; otherwise it is the canonical CLI command itself.
 // Studio names its operations differently from the CLI, so the surface names
-// stay declared; everything else (namespace, verb, typed output contract and
-// accepted flags) comes from the command catalogue.
+// stay declared; everything else (namespace and its catalogue summary, verb,
+// typed output contract and accepted flags) comes from the command catalogue.
 type CommandSurface struct {
-	Surface       string   `json:"surface"`
-	Command       string   `json:"command"`
-	Namespace     string   `json:"namespace"`
-	Object        string   `json:"object,omitempty"`
-	Verb          string   `json:"verb,omitempty"`
-	SchemaVersion string   `json:"schemaVersion"`
-	JSONContract  string   `json:"jsonContract"`
-	RequiredFlags []string `json:"requiredFlags,omitempty"`
-	OptionalFlags []string `json:"optionalFlags,omitempty"`
+	Surface          string   `json:"surface"`
+	Command          string   `json:"command"`
+	Namespace        string   `json:"namespace"`
+	NamespaceSummary string   `json:"namespaceSummary,omitempty"`
+	Object           string   `json:"object,omitempty"`
+	Verb             string   `json:"verb,omitempty"`
+	SchemaVersion    string   `json:"schemaVersion"`
+	JSONContract     string   `json:"jsonContract"`
+	RequiredFlags    []string `json:"requiredFlags,omitempty"`
+	OptionalFlags    []string `json:"optionalFlags,omitempty"`
 }
 
 // ReadOnlyCommandSurfaces derives the Studio command surface from the CLI
@@ -33,6 +34,13 @@ func ReadOnlyCommandSurfaces(catalog cliops.Catalog) []CommandSurface {
 	surfaceNames := map[string]string{}
 	for command, surface := range studioCommandSurfaces {
 		surfaceNames[command] = surface
+	}
+	// The one-line namespace summaries come from the catalogue's namespaces[]
+	// (P0-2 §5.4/§6.3): a namespace the catalogue does not classify stays
+	// empty rather than being guessed from the command word.
+	namespaceSummaries := map[string]string{}
+	for _, namespace := range catalog.Namespaces {
+		namespaceSummaries[namespace.ID] = namespace.Summary
 	}
 	out := make([]CommandSurface, 0, len(catalog.Commands))
 	add := func(command, namespace, object, verb, schemaVersion, jsonContract string, required, optional []string) {
@@ -46,15 +54,16 @@ func ReadOnlyCommandSurfaces(catalog cliops.Catalog) []CommandSurface {
 			surface = command
 		}
 		out = append(out, CommandSurface{
-			Surface:       surface,
-			Command:       command,
-			Namespace:     namespace,
-			Object:        object,
-			Verb:          verb,
-			SchemaVersion: schemaVersion,
-			JSONContract:  jsonContract,
-			RequiredFlags: append([]string(nil), required...),
-			OptionalFlags: append([]string(nil), optional...),
+			Surface:          surface,
+			Command:          command,
+			Namespace:        namespace,
+			NamespaceSummary: namespaceSummaries[namespace],
+			Object:           object,
+			Verb:             verb,
+			SchemaVersion:    schemaVersion,
+			JSONContract:     jsonContract,
+			RequiredFlags:    append([]string(nil), required...),
+			OptionalFlags:    append([]string(nil), optional...),
 		})
 	}
 	for _, entry := range catalog.Commands {
