@@ -25,6 +25,7 @@ TEIの標準データ型・データ構造・演算・意味Role・写像を発�
 | 4 | 射影Workspaceが製品経路を通る | **進展**（validate通過を製品suiteへ固定） | `TestProjectedOneConceptWorkspaceValidates`（cmd/tei）が製品`validateWorkspace`でexit 0、`TestDslWorkspaceDecidesProjectedOneConcept`が`tei dsl -workspace`でsatisfied/exit 0。reference側`TestOneConceptRelationKeysAreCanonical`等がloweringを固定。実DB・意味受理はNOT RUN（Owner合意待ち） |
 | 5 | cmd/tei完走手順 | 完了（維持） | evidence §2.18: 必須PASSコア（Dsl契約・約0.7s）と全件（`-timeout 25m`・環境ゲート・814s実行完走/環境依存FAIL）を区別 |
 | 6 | #4169構文参照・Studio一巡（#4583）との境界 | 完了（維持） | `TestDSLHeadsAreNotProductTopLevelDeclarations`（製品宣言表と生成文書にDSL頭が無い）、`TestProductLoaderDoesNotReadDSLFiles`（`.dsl`非読取） |
+| 9 | Musubi式DSLとの写像（#4361/MUS-03） | 完了 | 6演算の写像を実装名で固定し、G-1（暗黙NULL除外vs明示Policy）を対で実証（`TestMusubiNullExclusionRequiresExplicitPolicy`） |
 | 8 | 少数概念で広範な要求の実証 | 完了 | `TestFewConceptsCoverBroadRequirements`が7要求族を1 Source＋手書きExpectedで固定、`TestShellObservationsMatchTheExpectedOutput`が記述出力を期待テキストで固定 |\n| 7 | 最新mainへの追随と製品変化の検知 | 継続 | 毎ラウンドrebaseし、`go build ./cmd/tei`・reference全体・cmd必須PASSコア・drift guardを再実行。失敗したら追随か明示的範囲外化を判断 |
 
 ## 製品変化の検知機構（追随の判断点）

@@ -206,6 +206,21 @@ witnessでsatisfiedを確定できる。
 行集合coverageとして渡すと`E_ROWS_COVERAGE`で拒否する
 （`TestReferenceCoverageVocabularyBoundary`が製品定数と照合して固定）。
 
+## Musubi式DSLとの写像（#4361 / MUS-03の比較材料）
+
+- 比較対象: `musubi-dsl/docs/OPERATOR_REUSE_MAPPING.md`（Musubi側はAUTHOR-REPORTED）。
+  ここで確かめるのは「対応する参照実装が本Referenceに実在し、名前が製品語彙と矛盾しない」ことだけ。
+  採用・受理の主張はしない。
+- 写像（`TestMusubiOperationMapIsCarried`）: sum→`tei.number.sum-at-most`、mean→`mean-at-most`、
+  min→`min-at-least`、max→`max-at-most`、count→`count-at-most`、count distinct→
+  `tei.any.distinct-at-most`。列参照・リテラル・算術は演算子ではなく属性参照／定数束縛／
+  複数入力operatorで表す（既存テスト群が評価を固定）。
+- **G-1（最大の意味差）を実証**: Musubiの集約はNULLを暗黙に除外するが、TEIは明示Policy。
+  同じ行（3, 欠落, 5）で、`absent as zero`を書けば合計8で成立、書かなければ
+  `value-absent-at-row-2`のundecidedのまま（`TestMusubiNullExclusionRequiresExplicitPolicy`）。
+  写像時は「null除外を明示的に書く」形へ変換する必要があることを、実装で示す。
+- 集約名は**Reference固有**（製品builtinではない）ことを`TestMusubiAggregatesAreReferenceOnlyNames`が固定する。
+
 ## 表層（同じCarrierの三つの綴り）
 
 ```
