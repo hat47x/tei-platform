@@ -11,7 +11,7 @@
 ## 0. 現在地の総括（2026-12-14、Round 255）
 
 **実証済み（このworktreeで測った事実）**
-- reference test: **365 PASS / 0 FAIL**（`go test ./reference/tei-dsl-surface/...`）。
+- reference test: **367 PASS / 0 FAIL**（`go test ./reference/tei-dsl-surface/...`）。
   `go test ./reference/... -timeout 20m`は**exit 0**。
 - 製品が出荷する**全47演算子**の意味を参照が実装（carried47 / not-carried0）。
   `TestProductBuiltinVocabularyIsClassified`が新規未分類builtinを検知する。
@@ -41,7 +41,10 @@
 **委任の状況**: 指示の`crowllm`（`gpt-oss-120b-uncensored`, high）は**このセッションでは
 利用が許可されていない**（`LLM provider "crowllm" is not allowed for this Session`。4回確認）。
 そのため本ラウンドまでの実装・検証・統合は全て親エージェントが実施した。並列委任は未実施
-（NOT RUN）。
+（NOT RUN）。代替としてCodex CLI（`gpt-6.2-astra`, read-only）で独立レビューを試みたが、
+ChatGPT利用上限（"You\u2019ve hit your usage limit"）で**開始前に失敗**した（exit 1）。
+外部レビューは**NOT RUN**。代わりに、**全47 builtinが名前つき試験で言及される**ことを
+機械確認した（47/47）。
 
 ## 1. 実装した範囲
 
@@ -87,7 +90,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は365件、`--- FAIL` は0件（2026-12-13〜14のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は367件、`--- FAIL` は0件（2026-12-13〜14のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 

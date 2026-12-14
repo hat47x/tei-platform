@@ -121,7 +121,13 @@ witnessは読まれた位置に依存せず未読/欠落行に隠されない。
 `some-different-from`・`some-empty`を製品意味で運び、行単位比較（列の並べ替えで別の組を比較しない）を
 `TestTextSameAsDecidesTwoTexts`・`TestTextEverySameAsAndSomeDifferent`・`TestTextSomeEmptyAndUnread`が固定する。
 any族は`tei.any.same-as`／`different-from`を運び、**読まれた型ごと**の等値（number 5とtext "5"は別値）を
-`TestAnySameAsComparesTypedValues`・`TestAnyDifferentFromIsTheDual`が固定する。
+`TestAnySameAsComparesTypedValues`・`TestAnyDifferentFromIsTheDual`が固定する。行形の
+`every-different-from`／`some-different-from`（∀x.x≠other／∃x.x≠other、未読undecided、空関係はevery成立・some反例）は
+`TestAnyEveryDifferentFrom`・`TestAnySomeDifferentFrom`が固定する。
+
+**全47出荷builtinは、それぞれの名前を本文に持つ試験で固定されている**
+（2026-12-14に47/47で確認。名前つき試験が無かった`any.every-different-from`／
+`any.some-different-from`を補った）。
 text長は`tei.text.at-most-length`を運び、**1文字＝1 Unicodeコードポイント**（絵文字は1、`"25"`は2、
 空textは0）で数え、整数でないlimitは`E_OPERATION`で拒否する
 （`TestTextAtMostLengthCountsCodePoints`・`TestTextAtMostLengthRefusesFractionalLimit`）。
