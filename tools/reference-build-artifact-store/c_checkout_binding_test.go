@@ -38,6 +38,7 @@ func TestProductCCheckoutRequiresTheRecordedCommit(t *testing.T) {
 		return strings.TrimSpace(string(raw))
 	}
 	git(origin, "init", "-q")
+	git(origin, "config", "core.autocrlf", "false")
 	fixture := filepath.Join("..", "..", "internal", "codegen", "workspaceinput", "testdata", "c", "date")
 	if err := os.CopyFS(origin, os.DirFS(fixture)); err != nil {
 		t.Fatal(err)
@@ -198,6 +199,7 @@ func TestProductCCheckoutRequiresTheRecordedCommit(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			git(dir, "init", "-q")
+			git(dir, "config", "core.autocrlf", "false")
 			err := materializeProductCCheckout(store, tc.anchor, generation, dir)
 			if tc.wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantError) {

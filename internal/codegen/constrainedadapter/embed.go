@@ -43,3 +43,29 @@ var Ros2PresenceAdapterHeader []byte
 //
 //go:embed internal/ros2/ros2_presence_adapter.c
 var Ros2PresenceAdapterSource []byte
+
+// Ros2OverlapAdapterHeader is the no-overlap delivery's public C header. A node
+// that judges a no-overlap rule from the periods its messages carry includes it
+// beside the adapter header, accumulates one period per message, and passes its
+// reader to the check.
+//
+//go:embed internal/ros2/ros2_overlap_adapter.h
+var Ros2OverlapAdapterHeader []byte
+
+// Ros2OverlapAdapterSource is the no-overlap delivery's C implementation.
+//
+//go:embed internal/ros2/ros2_overlap_adapter.c
+var Ros2OverlapAdapterSource []byte
+
+// Ros2UniqueAdapterHeader is the relation-unique delivery's public C header. A
+// node that judges a relation-unique rule from the keys its messages carry
+// includes it beside the adapter header, accumulates one key per message, and
+// passes its reader to the check.
+//
+//go:embed internal/ros2/ros2_unique_adapter.h
+var Ros2UniqueAdapterHeader []byte
+
+// Ros2UniqueAdapterSource is the relation-unique delivery's C implementation.
+//
+//go:embed internal/ros2/ros2_unique_adapter.c
+var Ros2UniqueAdapterSource []byte

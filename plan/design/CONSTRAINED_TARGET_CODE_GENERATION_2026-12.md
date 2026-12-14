@@ -233,7 +233,15 @@ ROS 2のノードは、購読したメッセージから規則を呼ぶ。参照
 
 **required-if の配信も済んだ**（#8327）: required-if の検査は `tei_presence_read_fn`（**三つ目のreader形**）を取るため、**presence wrapper**（`ros2_presence_adapter`）がメッセージの二つのフィールドを在り方の読み取りに適応させる。在り方の読み取りは値を運ばないため、**変換が失敗することはない**——すべての答えは `TEI_OK` に状態を伴うだけ（date wrapperの変換失敗 `TEI_INVALID_READING` との本質的な違い）。共有のpresence表9ケースをノード経由で照合し、未決定の理由が**about で引き金か required かを正しく名指す**ことも確かめた。束縛は合成であり、required-if を運ぶ出荷Workspaceはまだ無い。
 
-**関係規則（relation-unique・no-overlap）の配信形は設計問いとして残す。** 関係規則の検査は `tei_unique_relation_read_fn` / `tei_overlap_relation_read_fn`（行を一つずつ渡し、最後に coverage を返すreader）を取る。値規則の配信は「一つのメッセージが一つの完全な読み取り」に立っていたが、**関係は複数のメッセージに跨る**: ROS 2では行は別々のメッセージとして届き、ノードが自分の状態で鍵（行）を蓄積し、readerがその蓄積を一つずつ検査に渡して `DONE_KEYS` + coverage で終える形になる。これはアダプタの「一つのメッセージが一つの読み取り」の契約を壊さない別の部品（relation wrapper）であり、**規則をいつ走らせるか**（終端メッセージか、タイムアウトか、executorの遊休か）と**coverage をノードがどう知るか**（期待行数を運ぶ終端メッセージが必要か）という設計決定を、関係規則をROS 2で運ぶ出荷Workspaceが要するときに答える。未実施であり、実装は主張しない。
+**関係規則（relation-unique・no-overlap）の配信も済んだ**（#8650）。関係規則の検査は `tei_unique_relation_read_fn` / `tei_overlap_read_fn`（行を一つずつ渡し、最後に coverage を返すreader）を取る。値規則の配信は「一つのメッセージが一つの完全な読み取り」に立っていたが、**関係は複数のメッセージに跨る**ため、**relation wrapper** が別の部品として入る。**規則の種類ごとに分けた二つのwrapper**（`ros2_overlap_adapter` と `ros2_unique_adapter`）である——単一の種類だけを運ぶ束縛は相手の種類のreader型を宣言しないため、一つにまとめたヘッダは単一種類の束縛に対してコンパイルできない（出荷例 rental-fleet を ESP32 へ通したときに実際に踏んだ）。三つの決定をwrapperの冒頭に書いた:
+
+1. **ノードが関係の完結を決める。** 購読は「この先に行があるか」を知らないので、ノードが `tei_ros2_relation_mark(complete)` で伝え、wrapper は**伝えられた coverage だけを報告する**。不完全な関係は標準部品が `relation-partially-read` の未決定へ落とす。
+2. **ノードが日番号を供給する。** no-overlap 標準部品は暦のテキストではなく day index（エポックからの日数、共有期待表と同じ約束）で動く。メッセージ自身の時刻表現からその index への変換は、メッセージの中身を知っているノードの仕事であり、wrapper は解析しない——**暦の規則の二つ目の正本を持たない**。
+3. **wrapper は鍵の状態を持たない。** relation-unique の鍵は行のテキストそのもので、見た鍵を覚えるのは検査の仕事。
+
+rclcスタブで13ケースを照合した: 日を共有しない2期間→satisfied・**1日を共有→not-satisfied**・開始日が無い→`value-null`・未読→`value-not-fetched`・**完結未伝達→`relation-partially-read`**、異なる鍵→satisfied・**同一鍵→not-satisfied**・未読の鍵が他行と並ぶ→`relation-key-not-fetched`・NULL の鍵2つ→`relation-key-null`・完結未伝達→`relation-partially-read`、**宣言上限を超える33行目→`TEI_RANGE_INVALID` で拒否**。**グループ値の運搬も足した**（#8681）: 行は常に group 値を運び、規則が `for each` を宣言していなければ標準部品が無視する——この設計で一つのノードが grouped・ungrouped 両方の no-overlap を運べる。17ケースで照合し、**別々の人が日を共有→satisfied・同じ人が日を共有→not-satisfied・群値を読んでいない→`relation-key-not-fetched`（about は群の属性）**を確かめた。
+
+**required-if を運ぶ出荷例も足した**（#8659）: `examples/dispatch-reasons`（出荷デスク）は `Data` 一つと required-if 規則一本だけの最小の作業領域で、`validate` が ok（例の表の期待と評価器の答えが一致）。**引き金を真偽値の旗ではなく在り方（日付の有無）で書く**という著者の判断を README に記した（旗を引き金にすると `false` も「値がある」ので、保留していない出荷にも理由を要求してしまう）。この出荷例は `PrepareC`→C生成→Cortex-M0+の命令列まで、例の表の4行どおりに答える。**同じ出荷例の束縛は、Arduino AVRコアとESP32コア（Xtensa）でもプログラムイメージまでビルドでき、ROS 2ノード（rclcスタブ、presence wrapper経由）でも例の表の4行どおりに答える**（#8669）——出荷例が四つの経路すべてを通った最初の例である。**関係規則を運ぶ出荷例も足した**（#8688）: `examples/rental-fleet`（同じ車の予約が日を共有しない）は no-overlap を `for each <車>` で束ね、manifestの`overlapMaxRows: 8`が**関係の行を覚える固定配列の長さ**になった（既定32ではなく8）。**`for each` を落とすと別々の車の予約まで重なりとして扱われる**ことを実装中に観測し、規則の「業務の単位」を書く箇所としてREADMEに残した。この出荷例はC生成とCortex-M0+で四つの場面（別々の車が日を共有→satisfied・同じ車が一日共有→not-satisfied・同じ車が接する→satisfied・開始日が未読→`value-not-fetched`）どおりに答える。
 
 ## 10. 次に確かめること
 

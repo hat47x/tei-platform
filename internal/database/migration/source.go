@@ -92,6 +92,21 @@ func RenderSource(definition Definition) (string, error) {
 			b.WriteString("\n    }\n")
 		}
 	}
+	// An instruction carries prose, not SQL, so it is rendered on its own: a
+	// model-first plan always ends with one ("re-introspect database and
+	// compare with desired physical schema"), and a declaration that dropped it
+	// would state less than the plan that produced it. The block reader counts
+	// nested braces and honours quotes, so a brace inside the prose survives
+	// the same way a brace inside SQL does.
+	for _, step := range definition.Steps {
+		if step.Kind != StepInstruction {
+			continue
+		}
+		b.WriteString("\n")
+		b.WriteString("    instruction {\n")
+		b.WriteString(indentBlock(step.Description, "        "))
+		b.WriteString("\n    }\n")
+	}
 	b.WriteString("}\n")
 	return b.String(), nil
 }
@@ -134,7 +149,25 @@ func checkRenderable(definition Definition) error {
 		}
 	}
 	for _, step := range definition.Steps {
+		if !step.Kind.Valid() {
+			return fmt.Errorf("migration %s has a step of kind %q, which the declaration grammar does not carry",
+				definition.ID, step.Kind)
+		}
 		if step.SQL == nil {
+			// An instruction is the only step without SQL. Declaring it empty
+			// would render a block that says nothing, so the refusal names it
+			// instead of emitting a blank instruction. Prose the block reader
+			// cannot carry is refused too, because a rendered declaration must
+			// read back.
+			if step.Kind == StepInstruction {
+				if strings.TrimSpace(step.Description) == "" {
+					return fmt.Errorf("migration %s has an instruction step with no prose to declare",
+						definition.ID)
+				}
+				if err := instructionProseIsCarried(step.Description); err != nil {
+					return fmt.Errorf("migration %s instruction step: %w", definition.ID, err)
+				}
+			}
 			continue
 		}
 		if !step.SQL.Provider.Known() {

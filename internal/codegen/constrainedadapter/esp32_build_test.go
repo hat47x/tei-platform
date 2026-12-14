@@ -8,6 +8,7 @@ import (
 
 	"tei/internal/codegen/cemit"
 	"tei/internal/codegen/constrainedadapter"
+	"tei/internal/semantic"
 )
 
 // esp32SketchBuild compiles one sketch directory with the real ESP32 core the
@@ -72,6 +73,76 @@ func esp32SketchFor(t *testing.T, work, name string, rules []cemit.Rule, ino str
 	write(filepath.Join(sketchDir, "adapter.c"), constrainedadapter.Source)
 	write(filepath.Join(sketchDir, name+".ino"), []byte(ino))
 	return sketchDir
+}
+
+// TestPresenceRuleSketchBuildsWithTheEsp32Core compiles a bundle that carries
+// a required-if rule with the real ESP32 core. The presence rule's check takes
+// a presence reader (tei_presence_read_fn), the third reader form, and the
+// bundle carries it beside a numeric rule so the standard parts the sketch
+// links are the ones a real bundle has.
+//
+// What it proves: the presence rule compiles and links under the ESP32
+// toolchain — the fourth architecture this generator's output has been built
+// on, after ARM Cortex-M0+, AVR and the Xtensa builds of the two shipped
+// examples.
+// What it does not prove: that the sketch runs on a board. There is no board
+// attached, and the sketch is never flashed. The bundle is synthetic: no
+// shipped example carries a required-if rule yet.
+func TestPresenceRuleSketchBuildsWithTheEsp32Core(t *testing.T) {
+	work := t.TempDir()
+	sketchDir := esp32SketchFor(t, work, "esp32_presence_sketch",
+		presenceRuleForBuild(), `#include "tei_rules.h"
+
+static tei_status sketch_read_presence(void *ctx, uint32_t attribute,
+                                       tei_presence_reading *out)
+{
+    (void)ctx;
+    (void)attribute;
+    out->attempt = 0u;
+    out->attempt_known = true;
+    out->state = TEI_PRESENT;
+    return TEI_OK;
+}
+
+static tei_status last_status;
+
+void setup(void)
+{
+}
+
+void loop(void)
+{
+    tei_result result = TEI_UNDECIDED;
+    tei_reason reason = TEI_REASON_NONE;
+    uint32_t about = 0;
+    last_status = tei_rules_sales_order_line_discount_reason_required_check(
+        sketch_read_presence, 0, &result, &reason, &about);
+}
+`)
+	esp32SketchBuild(t, sketchDir, work, "esp32_presence_sketch")
+}
+
+// presenceRuleForBuild returns a bundle that carries the required-if rule the
+// shared presence table fixes, beside a numeric rule. The presence rule
+// resolves no type: it asks whether a value is there.
+func presenceRuleForBuild() []cemit.Rule {
+	return []cemit.Rule{
+		{
+			Validation: semantic.Validation{
+				ID: "sales.order_line.discount_reason_required", Symbol: "discount_reason_required",
+				Kind: semantic.ValidationRequiredIf, Attribute: "sales.order_line.discount_reason",
+				Compared: "sales.order_line.discount",
+			},
+		},
+		{
+			Validation: semantic.Validation{
+				ID: "stock.stock_item.on_hand_non_negative", Symbol: "on_hand_non_negative",
+				Kind: semantic.ValidationOperator, Attribute: "stock.stock_item.on_hand",
+				Operator: "stock.non_negative",
+			},
+			AttributeType: "std.decimal", NonNegative: true,
+		},
+	}
 }
 
 // TestStockLedgerSketchBuildsWithTheEsp32Core compiles the shipped

@@ -361,22 +361,10 @@ func sortedKeys(m map[string]struct{}) []string {
 }
 
 func equalData(a, b DataElement) bool {
-	if a.ID != b.ID || a.Name != b.Name || a.Description != b.Description || !slices.Equal(a.CompositeKey, b.CompositeKey) {
-		return false
-	}
-	if len(a.Attributes) != len(b.Attributes) || len(a.Relations) != len(b.Relations) {
-		return false
-	}
-	// Compare the content, not only the counts. The previous comment claimed
-	// content changes reached the summary, but summarize() only runs when this
-	// function returns false, so an attribute edit produced an empty diff (#6173).
-	// Encoding both sides and comparing the bytes keeps this honest for every
-	// field of the structs without listing each one here, which is what the
-	// removed comment promised.
-	return equalJSON(a.Attributes, b.Attributes) && equalJSON(a.Relations, b.Relations) &&
-		a.Table == b.Table &&
-		(len(a.UniqueConstraints) == 0 && len(b.UniqueConstraints) == 0 || equalJSON(a.UniqueConstraints, b.UniqueConstraints)) &&
-		(len(a.ForeignKeys) == 0 && len(b.ForeignKeys) == 0 || equalJSON(a.ForeignKeys, b.ForeignKeys))
+	// Compare every declared field. The JSON tags already define the equivalence
+	// of omitted and empty optional slices. AuthorityLimits is a declaration
+	// for diff/merge (#8277); the structural ModelFingerprint remains separate.
+	return equalJSON(a, b)
 }
 
 // dataChangeSummary names the parts of two data elements that differ, rather
@@ -392,16 +380,18 @@ func dataChangeSummary(before, after DataElement) (string, string) {
 		return "description=" + before.Description, "description=" + after.Description
 	case !slices.Equal(before.CompositeKey, after.CompositeKey):
 		return "compositeKey=" + summarize(before.CompositeKey), "compositeKey=" + summarize(after.CompositeKey)
-	case !equalJSON(before.Attributes, after.Attributes):
+	case !(len(before.Attributes) == 0 && len(after.Attributes) == 0) && !equalJSON(before.Attributes, after.Attributes):
 		return "attributes=" + summarize(before.Attributes), "attributes=" + summarize(after.Attributes)
-	case !equalJSON(before.Relations, after.Relations):
+	case !(len(before.Relations) == 0 && len(after.Relations) == 0) && !equalJSON(before.Relations, after.Relations):
 		return "relations=" + summarize(before.Relations), "relations=" + summarize(after.Relations)
 	case before.Table != after.Table:
 		return "table=" + before.Table, "table=" + after.Table
 	case !(len(before.UniqueConstraints) == 0 && len(after.UniqueConstraints) == 0) && !equalJSON(before.UniqueConstraints, after.UniqueConstraints):
 		return "uniqueConstraints=" + summarize(before.UniqueConstraints), "uniqueConstraints=" + summarize(after.UniqueConstraints)
-	default:
+	case !(len(before.ForeignKeys) == 0 && len(after.ForeignKeys) == 0) && !equalJSON(before.ForeignKeys, after.ForeignKeys):
 		return "foreignKeys=" + summarize(before.ForeignKeys), "foreignKeys=" + summarize(after.ForeignKeys)
+	default:
+		return "authorityLimits=" + summarize(before.AuthorityLimits), "authorityLimits=" + summarize(after.AuthorityLimits)
 	}
 }
 

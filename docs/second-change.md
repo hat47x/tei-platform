@@ -3,6 +3,8 @@
 
 書き換える題材は、初回で追加した`sales.order_line.unit_price_positive`（単価は正）である。これを「単価は負でない」へ書き換え、単価0の明細の答えを`not-satisfied`から`satisfied`へ変える。
 
+この手順も、運用手順書として読める形に写してある（[second-change.ops.md](../testdata/operations-manual/destination-order-change/second-change.ops.md)）。`tei operations-manual` は初回の変更を終えた状態と二回目の変更を終えた状態をそれぞれ比べ、未解決になる規則が入れ替わることを示す（[読み方](operations-manual.md)）。写しは読取り専用の知識資産であり、**この手順と実行可能な試験が安全な正本**である。
+
 ## この手順が前提とするもの
 
 - [初回の手順](first-change.md)の0〜4を終えた作業領域（`TEI_FIRST_WORKSPACE`に位置を入れておく）。そこには、初回で追加した`semantic/sales/unit-price.tei.md`と、Applicationの登録行がある。
@@ -177,6 +179,8 @@ PY
 [受注1001](http://127.0.0.1:8080/?order_id=1001) を開き、単価の列の判定見出しが `sales.order_line.unit_price_non_negative` になったことを確認する。単価0の行は `satisfied` に変わり、数量0の行の数量判定は `not-satisfied` のままになる。[受注1002](http://127.0.0.1:8080/?order_id=1002) は2行とも両規則が成立し、[受注1003](http://127.0.0.1:8080/?order_id=1003) は `No rows.` になる。行番号は表示位置を表す。主キーは手順3の結果で確認する。
 
 確認後は Ctrl+C で止める。一時ディレクトリの生成物は削除される。初回と同様に生成物のダイジェストを照合し、生成記録にコミットは含めない。
+
+**Windowsで実行する場合**は、初回の手順5に書いた二点の注意がそのまま当てはまる（生成される実行ファイルに `.exe` が付かないこと、`-build` が使う一時ディレクトリの書込み許可）。正本は[初回の手順5](first-change.md#5-webの画面で同じ答えを見る)に置き、ここには複製しない。
 
 ## 補足　書き換え後の参照フォームを試す
 
