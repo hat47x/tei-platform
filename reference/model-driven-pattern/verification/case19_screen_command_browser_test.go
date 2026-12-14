@@ -16,6 +16,7 @@ import (
 
 	"tei/internal/operations"
 	"tei/internal/screenhtml"
+	"tei/internal/security/effectcommit"
 	"tei/internal/security/effectcommit/submit"
 )
 
@@ -48,6 +49,24 @@ func TestGeneratedScreenFormSubmitsInARealBrowser(t *testing.T) {
 	_, runner, grant := newAggregateFixture(t, dsn)
 
 	world, _ := loadWorld(t)
+	// The shared fixture declares two capabilities that can replace the same
+	// relation (school.enrollment.save_all and save_all_direct). The derivation
+	// refuses to choose one by ID (#8095 S-8095-ID1, fail-closed), so the
+	// shipped workspace derives no collection operation. This browser case needs
+	// ONE derivable collection operation: it removes the direct capability from
+	// an in-memory copy of the World (the shipped workspace stays unchanged;
+	// case12/13 still exercise save_all_direct directly).
+	withoutDirect := world
+	for i := range withoutDirect.Semantics {
+		caps := withoutDirect.Semantics[i].Capabilities[:0:0]
+		for _, capability := range withoutDirect.Semantics[i].Capabilities {
+			if capability.ID != "school.enrollment.save_all_direct" {
+				caps = append(caps, capability)
+			}
+		}
+		withoutDirect.Semantics[i].Capabilities = caps
+	}
+	world = withoutDirect
 	ensureTables(t, writer, world)
 	seedCoursesAndEnrollments(t, writer)
 
@@ -202,6 +221,105 @@ func TestGeneratedScreenFormSubmitsInARealBrowser(t *testing.T) {
 		t.Fatalf("the replay added a receipt: %d", receipts)
 	}
 
+	// A second writer changes the set after the page read its digest. The next
+	// browser submission states the now-stale digest and must see the declared
+	// conflict, with the independent reader observing no write. This is the
+	// stale-digest DOM observation in a real browser (#8364 D5).
+	detailCount := func() int {
+		var n int
+		if err := reader.QueryRow(`SELECT count(*) FROM public.school_enrollments WHERE course_id=1`).Scan(&n); err != nil {
+			t.Fatalf("read detail rows: %v", err)
+		}
+		return n
+	}
+	staleDigest := readDetailDigest(t, reader, 1)
+	if _, err := writer.ExecContext(ctx,
+		`INSERT INTO public.school_enrollments (enrollment_id, course_id, student_id, grade, status)
+		 VALUES (4999, 1, 199, '60.0', 'graded')`); err != nil {
+		t.Fatalf("the concurrent detail change: %v", err)
+	}
+	beforeDetail := detailCount()
+	staleValues := filepath.Join(t.TempDir(), "stale-values.json")
+	if err := os.WriteFile(staleValues, []byte(`{
+		"course_id": "1",
+		"detail_digest": "`+staleDigest+`",
+		"enrollments": "[{\"EnrollmentID\":4002,\"StudentID\":102,\"Grade\":\"70.0\",\"Status\":\"graded\"}]"
+	}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var staleStdout, staleStderr strings.Builder
+	stale := exec.Command("node", adapter, browser, srv.URL+"/", playwrightRoot,
+		strconv.Itoa(1280), strconv.Itoa(800), staleValues, saveID)
+	stale.Stdout = &staleStdout
+	stale.Stderr = &staleStderr
+	if err := stale.Run(); err != nil {
+		t.Fatalf("the stale-digest browser submission failed: %v\nstderr:\n%s", err, staleStderr.String())
+	}
+	var staleObservation struct {
+		BodyText   string            `json:"bodyText"`
+		Answer     map[string]string `json:"answer"`
+		PageErrors []any             `json:"pageErrors"`
+	}
+	if err := json.Unmarshal([]byte(staleStdout.String()), &staleObservation); err != nil {
+		t.Fatalf("the stale-digest adapter did not answer with JSON: %v\n%s", err, staleStdout.String())
+	}
+	if len(staleObservation.PageErrors) != 0 {
+		t.Fatalf("the stale-digest page raised script errors: %v", staleObservation.PageErrors)
+	}
+	if staleObservation.Answer == nil || staleObservation.Answer["status"] != string(effectcommit.StatusConflict) {
+		t.Fatalf("the stale-digest browser answer is %v, want the declared conflict:\n%s", staleObservation.Answer, staleObservation.BodyText)
+	}
+	if after := detailCount(); after != beforeDetail {
+		t.Fatalf("the conflicted browser save changed the detail set: %d -> %d", beforeDetail, after)
+	}
+	if receipts := receiptCount(); receipts != 1 {
+		t.Fatalf("the conflicted browser save added a receipt: %d", receipts)
+	}
+
+	// An empty replacement set is a legitimate save (#8364 D5 "空集合を含む"):
+	// stating the current digest and an empty enrollments array removes every
+	// detail row. The browser sees committed, and the independent reader sees
+	// zero rows — the empty set is not refused as a missing input.
+	emptyDigest := readDetailDigest(t, reader, 1)
+	emptyValues := filepath.Join(t.TempDir(), "empty-values.json")
+	if err := os.WriteFile(emptyValues, []byte(`{
+		"course_id": "1",
+		"detail_digest": "`+emptyDigest+`",
+		"enrollments": "[]"
+	}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var emptyStdout, emptyStderr strings.Builder
+	empty := exec.Command("node", adapter, browser, srv.URL+"/", playwrightRoot,
+		strconv.Itoa(1280), strconv.Itoa(800), emptyValues, saveID)
+	empty.Stdout = &emptyStdout
+	empty.Stderr = &emptyStderr
+	if err := empty.Run(); err != nil {
+		t.Fatalf("the empty-set browser submission failed: %v\nstderr:\n%s", err, emptyStderr.String())
+	}
+	var emptyObservation struct {
+		BodyText   string            `json:"bodyText"`
+		Answer     map[string]string `json:"answer"`
+		PageErrors []any             `json:"pageErrors"`
+	}
+	if err := json.Unmarshal([]byte(emptyStdout.String()), &emptyObservation); err != nil {
+		t.Fatalf("the empty-set adapter did not answer with JSON: %v\n%s", err, emptyStdout.String())
+	}
+	if len(emptyObservation.PageErrors) != 0 {
+		t.Fatalf("the empty-set page raised script errors: %v", emptyObservation.PageErrors)
+	}
+	if emptyObservation.Answer == nil || emptyObservation.Answer["status"] != string(effectcommit.StatusCommitted) {
+		t.Fatalf("the empty-set browser answer is %v, want committed:\n%s", emptyObservation.Answer, emptyObservation.BodyText)
+	}
+	if after := detailCount(); after != 0 {
+		t.Fatalf("the empty replacement left %d detail rows, want 0", after)
+	}
+	if receipts := receiptCount(); receipts != 2 {
+		t.Fatalf("the empty-set save did not record its receipt: %d, want 2", receipts)
+	}
+
 	t.Logf("U8 observed in a real browser: the generated form was filled and submitted, the answer " +
-		"the page showed was committed then replayed, and the receipt count did not move")
+		"the page showed was committed then replayed; after a concurrent writer changed the set, a stale " +
+		"digest was refused as the declared conflict without changing rows or receipts; an empty replacement " +
+		"set with the current digest committed and removed every detail row")
 }

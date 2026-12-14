@@ -26,6 +26,7 @@ func TestMapChangedDataRefusesRenameWithOtherDeclarations(t *testing.T) {
 	}{
 		{"rename-only", nil},
 		{"description", func(d *threeelement.DataElement) { d.Description = "new description" }},
+		{"authority", func(d *threeelement.DataElement) { d.AuthorityLimits = []string{"read-only"} }},
 		{"composite-key-member", func(d *threeelement.DataElement) { d.CompositeKey[0] = "sales.order_line.b" }},
 		{"unique-member", func(d *threeelement.DataElement) { d.UniqueConstraints[0].Attributes[0] = "sales.order_line.b" }},
 		{"foreign-source-member", func(d *threeelement.DataElement) { d.ForeignKeys[0].Attributes[0] = "sales.order_line.b" }},
@@ -54,29 +55,43 @@ func TestMapChangedDataRefusesRenameWithOtherDeclarations(t *testing.T) {
 }
 
 // An otherwise expressible change must not escape as a partial candidate when
-// a second change combines a rename and a description edit.
+// a second change edits a declaration it cannot carry, with or without a rename.
 func TestResolutionMappingRefusesPartialRenameCandidate(t *testing.T) {
 	base := mappingModel(mappingData("sales.order", "Order"),
 		mappingData("sales.order_line", "OrderLine"),
 		mappingData("sales.order_detail", "OrderDetail"))
-	for _, mixed := range []bool{false, true} {
-		line := mappingData("sales.order_line", "Order_Line")
-		if mixed {
-			line.Description = "new description"
-		}
-		ours := mappingModel(mappingData("sales.order", "Order"), line,
-			mappingData("sales.order_detail", "Order_Detail"))
-		candidate, inexpressible, _, err := mappingRun(t, base, ours, base, mappingDeclaration(base))
-		if err != nil {
-			t.Fatalf("map: %v", err)
-		}
-		if mixed {
-			if candidate.ID != "" || len(candidate.Delta) != 0 || len(inexpressible) != 1 ||
-				inexpressible[0].ID != line.ID || inexpressible[0].Reason != InexpressibleReasonAttributeDiff {
-				t.Fatalf("partial candidate escaped: %+v, %+v", candidate, inexpressible)
+	for _, tc := range []struct {
+		name   string
+		mutate func(*threeelement.DataElement)
+	}{
+		{"rename-only", nil},
+		{"description", func(d *threeelement.DataElement) { d.Description = "new description" }},
+		{"authority", func(d *threeelement.DataElement) { d.AuthorityLimits = []string{"read-only"} }},
+		{"authority-only", func(d *threeelement.DataElement) {
+			d.Name = "OrderLine"
+			d.AuthorityLimits = []string{"read-only"}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			line := mappingData("sales.order_line", "Order_Line")
+			if tc.mutate != nil {
+				tc.mutate(&line)
 			}
-		} else if len(inexpressible) != 0 || len(candidate.Delta) != 2 {
-			t.Fatalf("two expressible renames were not mapped: %+v, %+v", candidate, inexpressible)
-		}
+			ours := mappingModel(mappingData("sales.order", "Order"), line,
+				mappingData("sales.order_detail", "Order_Detail"))
+			candidate, inexpressible, _, err := mappingRun(t, base, ours, base, mappingDeclaration(base))
+			if err != nil {
+				t.Fatalf("map: %v", err)
+			}
+			if tc.mutate != nil {
+				if candidate.ID != "" || len(candidate.Delta) != 0 || len(candidate.Evidence) != 0 ||
+					len(inexpressible) != 1 || inexpressible[0].ID != line.ID ||
+					inexpressible[0].Reason != InexpressibleReasonAttributeDiff {
+					t.Fatalf("partial candidate escaped: %+v, %+v", candidate, inexpressible)
+				}
+			} else if len(inexpressible) != 0 || len(candidate.Delta) != 2 {
+				t.Fatalf("two expressible renames were not mapped: %+v, %+v", candidate, inexpressible)
+			}
+		})
 	}
 }

@@ -442,3 +442,52 @@ func TestTheOperationLogReportsItsArrayPosition(t *testing.T) {
 		t.Fatalf("readThrough=%d status=%q, want 0/read", journal.ReadThrough, journal.Status)
 	}
 }
+
+// The Owner decided (#8157, the "partial read vocabulary" follow-up) that the
+// read's coverage uses the vocabulary internal/semantic already carries
+// (complete / partial / unestablished), and that a second word for the same
+// fact is not created. These tests fix the three outcomes.
+func TestTheReadReportsItsCoverageInSemanticVocabulary(t *testing.T) {
+	dir := t.TempDir()
+
+	// complete: one journal, read to the end.
+	full := writeJournal(t, dir, "effects.jsonl",
+		`{"ruleId":"r1","stage":"after-commit","capability":"c1","succeeded":true}`+"\n")
+	tl, err := opstimeline.Read(opstimeline.Paths{EffectJournal: full})
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if string(tl.Coverage) != "complete" {
+		t.Fatalf("coverage=%q, want complete", tl.Coverage)
+	}
+
+	// partial: one journal read to the end, one damaged.
+	damaged := writeJournal(t, dir, "runs.jsonl",
+		`{"runKey":"k1"}`+"\n"+"not json\n")
+	tl2, err := opstimeline.Read(opstimeline.Paths{EffectJournal: full, RunLog: damaged})
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if string(tl2.Coverage) != "partial" {
+		t.Fatalf("coverage=%q, want partial", tl2.Coverage)
+	}
+
+	// unestablished: the only named journal is absent, so nothing was read.
+	absent := filepath.Join(dir, "absent.jsonl")
+	tl3, err := opstimeline.Read(opstimeline.Paths{RunLog: absent})
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if string(tl3.Coverage) != "unestablished" {
+		t.Fatalf("coverage=%q, want unestablished", tl3.Coverage)
+	}
+
+	// Nothing named at all: no journal was asked for, so nothing was measured.
+	tl4, err := opstimeline.Read(opstimeline.Paths{})
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if string(tl4.Coverage) != "unestablished" {
+		t.Fatalf("coverage=%q, want unestablished for no named journal", tl4.Coverage)
+	}
+}

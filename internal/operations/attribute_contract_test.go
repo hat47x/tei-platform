@@ -193,7 +193,7 @@ type expectedFacet struct {
 	selectionMaxLength  *int
 	checksState         string
 	checkRules          []string
-	relatedState        string
+	onDeleteState       string
 	relatedRelations    []string
 }
 
@@ -222,7 +222,7 @@ func TestTheAttributeContractIsDerivedFromTheDeclarations(t *testing.T) {
 			editable:        true,
 			selectionState:  attributeFacetNotDeclared,
 			checksState:     attributeFacetNotDeclared,
-			relatedState:    attributeFacetDeclared,
+			onDeleteState:   attributeFacetDeclared,
 			relatedRelations: []string{
 				"sales.customer.order_ref:declared",
 			},
@@ -239,7 +239,7 @@ func TestTheAttributeContractIsDerivedFromTheDeclarations(t *testing.T) {
 				"sales.customer.memo_required_if:reads",
 				"sales.customer.name_present:constrains",
 			},
-			relatedState: attributeFacetNotDeclared,
+			onDeleteState: attributeFacetNotDeclared,
 			relatedRelations: []string{
 				"sales.customer.note_ref:not-declared",
 			},
@@ -252,7 +252,7 @@ func TestTheAttributeContractIsDerivedFromTheDeclarations(t *testing.T) {
 			selectionState:  attributeFacetDeclared,
 			selectionValues: []string{"open", "closed"},
 			checksState:     attributeFacetNotDeclared,
-			relatedState:    attributeFacetNotDeclared,
+			onDeleteState:   attributeFacetNotDeclared,
 		},
 		"memo": {
 			initialState:       attributeFacetNotDeclared,
@@ -263,7 +263,7 @@ func TestTheAttributeContractIsDerivedFromTheDeclarations(t *testing.T) {
 			selectionMaxLength: &width20,
 			checksState:        attributeFacetDeclared,
 			checkRules:         []string{"sales.customer.memo_required_if:constrains"},
-			relatedState:       attributeFacetNotDeclared,
+			onDeleteState:      attributeFacetNotDeclared,
 		},
 		"tier": {
 			initialState:    attributeFacetDeclared,
@@ -274,7 +274,7 @@ func TestTheAttributeContractIsDerivedFromTheDeclarations(t *testing.T) {
 			selectionState:  attributeFacetNotDeclared,
 			checksState:     attributeFacetDeclared,
 			checkRules:      []string{"sales.customer.tier_positive:constrains"},
-			relatedState:    attributeFacetNotDeclared,
+			onDeleteState:   attributeFacetNotDeclared,
 		},
 		"created_on": {
 			initialState:    attributeFacetNotDeclared,
@@ -284,7 +284,7 @@ func TestTheAttributeContractIsDerivedFromTheDeclarations(t *testing.T) {
 			selectionState:  attributeFacetNotDeclared,
 			checksState:     attributeFacetDeclared,
 			checkRules:      []string{"sales.customer.updated_not_after:reads"},
-			relatedState:    attributeFacetNotDeclared,
+			onDeleteState:   attributeFacetNotDeclared,
 		},
 		"updated_on": {
 			initialState:    attributeFacetNotDeclared,
@@ -294,7 +294,7 @@ func TestTheAttributeContractIsDerivedFromTheDeclarations(t *testing.T) {
 			selectionState:  attributeFacetNotDeclared,
 			checksState:     attributeFacetDeclared,
 			checkRules:      []string{"sales.customer.updated_not_after:constrains"},
-			relatedState:    attributeFacetNotDeclared,
+			onDeleteState:   attributeFacetNotDeclared,
 		},
 		"code": {
 			initialState:        attributeFacetNotDeclared,
@@ -305,7 +305,7 @@ func TestTheAttributeContractIsDerivedFromTheDeclarations(t *testing.T) {
 			editableReasonCodes: []string{reasonImmutableAttribute},
 			selectionState:      attributeFacetNotDeclared,
 			checksState:         attributeFacetNotDeclared,
-			relatedState:        attributeFacetNotDeclared,
+			onDeleteState:       attributeFacetNotDeclared,
 		},
 	}
 	for name, want := range wants {
@@ -341,15 +341,15 @@ func TestTheAttributeContractIsDerivedFromTheDeclarations(t *testing.T) {
 		if !reflect.DeepEqual(gotRules, want.checkRules) {
 			t.Fatalf("facet %s checks=%v, want %v", name, gotRules, want.checkRules)
 		}
-		if facet.RelatedUpdates.State != want.relatedState {
-			t.Fatalf("facet %s relatedUpdates=%+v, want state %q", name, facet.RelatedUpdates, want.relatedState)
+		if facet.OnDelete.State != want.onDeleteState {
+			t.Fatalf("facet %s onDelete=%+v, want state %q", name, facet.OnDelete, want.onDeleteState)
 		}
 		var gotRelations []string
-		for _, relation := range facet.RelatedUpdates.Relations {
+		for _, relation := range facet.OnDelete.Relations {
 			gotRelations = append(gotRelations, string(relation.Relation)+":"+relation.OnDeleteState)
 		}
 		if !reflect.DeepEqual(gotRelations, want.relatedRelations) {
-			t.Fatalf("facet %s relatedUpdates=%v, want %v", name, gotRelations, want.relatedRelations)
+			t.Fatalf("facet %s onDelete=%v, want %v", name, gotRelations, want.relatedRelations)
 		}
 	}
 
@@ -394,17 +394,17 @@ func TestTheAttributeContractIsDerivedFromTheDeclarations(t *testing.T) {
 			t.Fatalf("facet %s checks reasonCode=%q, want %q", name, facet.Checks.ReasonCode, wantChecksCode)
 		}
 		wantRelatedCodes := []string(nil)
-		if want.relatedState != attributeFacetDeclared {
+		if want.onDeleteState != attributeFacetDeclared {
 			if len(want.relatedRelations) > 0 {
 				wantRelatedCodes = []string{reasonNoOnDeletePolicy}
 			} else {
 				wantRelatedCodes = []string{reasonNoRelationKey}
 			}
 		}
-		if !reflect.DeepEqual(facet.RelatedUpdates.ReasonCodes, wantRelatedCodes) {
-			t.Fatalf("facet %s related reasonCodes=%v, want %v", name, facet.RelatedUpdates.ReasonCodes, wantRelatedCodes)
+		if !reflect.DeepEqual(facet.OnDelete.ReasonCodes, wantRelatedCodes) {
+			t.Fatalf("facet %s related reasonCodes=%v, want %v", name, facet.OnDelete.ReasonCodes, wantRelatedCodes)
 		}
-		for _, relation := range facet.RelatedUpdates.Relations {
+		for _, relation := range facet.OnDelete.Relations {
 			wantPolicyCode := ""
 			if relation.OnDeleteState == attributeFacetNotDeclared {
 				wantPolicyCode = reasonNoOnDeletePolicy
@@ -432,6 +432,7 @@ func TestTheAttributeContractIsDerivedFromTheDeclarations(t *testing.T) {
 		reasonNoValueClause,
 		reasonNoValueVocabulary,
 		reasonReadOperationWritesNothing,
+		reasonUnsupportedOperationKind,
 	}
 	if !reflect.DeepEqual(AttributeReasonCodes(), wantCodes) {
 		t.Fatalf("closed reason-code set=%v, want %v", AttributeReasonCodes(), wantCodes)
@@ -722,21 +723,21 @@ func TestTheRelatedRowPolicyIsReadFromTheRelationDeclaration(t *testing.T) {
 	world := attributeContractWorld()
 	contract := mustContract(t, world, "app.create.sales.customer")
 	facet := facetOf(t, contract, "customer_id")
-	if facet.RelatedUpdates.State != attributeFacetDeclared {
-		t.Fatalf("relatedUpdates=%+v", facet.RelatedUpdates)
+	if facet.OnDelete.State != attributeFacetDeclared {
+		t.Fatalf("onDelete=%+v", facet.OnDelete)
 	}
-	if len(facet.RelatedUpdates.Relations) != 1 {
-		t.Fatalf("relations=%+v", facet.RelatedUpdates.Relations)
+	if len(facet.OnDelete.Relations) != 1 {
+		t.Fatalf("relations=%+v", facet.OnDelete.Relations)
 	}
-	policy := facet.RelatedUpdates.Relations[0]
+	policy := facet.OnDelete.Relations[0]
 	if policy.Relation != "sales.customer.order_ref" || policy.Target != "sales.order" ||
 		policy.Cardinality != "many" || policy.OnDelete != "restrict" || policy.OnDeleteState != attributeFacetDeclared {
 		t.Fatalf("policy=%+v", policy)
 	}
 	// A relation that declares no on-delete is a stated gap, not an empty policy.
-	noPolicy := facetOf(t, contract, "name").RelatedUpdates
+	noPolicy := facetOf(t, contract, "name").OnDelete
 	if noPolicy.State != attributeFacetNotDeclared || noPolicy.Reason == "" {
-		t.Fatalf("name relatedUpdates=%+v", noPolicy)
+		t.Fatalf("name onDelete=%+v", noPolicy)
 	}
 	if len(noPolicy.Relations) != 1 || noPolicy.Relations[0].OnDeleteState != attributeFacetNotDeclared {
 		t.Fatalf("name relations=%+v", noPolicy.Relations)
