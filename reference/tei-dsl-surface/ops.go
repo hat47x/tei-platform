@@ -234,6 +234,19 @@ func decodeCell(raw json.RawMessage) (TypedValue, *Diagnostic) {
 // implementation up by canonical id and refuses when it is absent.
 type operatorImpl func(args []TypedValue) (bool, error)
 
+// EvaluateBuiltin applies one of the reference built-in implementations to
+// typed arguments. It exists so another surface (the notebook) can use the
+// same comparison implementation instead of restating it. An operator still
+// has to be declared and given an implementation in a Workspace before the
+// rule evaluator accepts it; this function performs the implementation only.
+func EvaluateBuiltin(id string, args []TypedValue) (bool, error) {
+	implementation, ok := referenceOperators[id]
+	if !ok {
+		return false, fmt.Errorf("reference builtin %q is not implemented here", id)
+	}
+	return implementation(args)
+}
+
 var referenceOperators = map[string]operatorImpl{
 	"tei.number.non-negative": func(args []TypedValue) (bool, error) {
 		if len(args) != 1 {

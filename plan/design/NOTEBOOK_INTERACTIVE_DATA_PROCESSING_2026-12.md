@@ -107,6 +107,7 @@ replay 可能な history を確認した。notebook 専用の二つ目のシェ�
 | `internal/notebook/ipynb.go` | nbformat 4.5 の読み書き（source の 2 形式、表は text/markdown、図は SVG、失敗は error 出力） |
 | `internal/notebook/app.go` | 束縛した表と図を埋め込む読み取り専用の単体分析アプリ（外部資材なし） |
 | `internal/notebook/cli_table.go` | `cli()` と CLI JSON から行集合を抽出する処理 |
+| `internal/notebook/dsl_reference.go` | notebook の比較述語を `reference/tei-dsl-surface` の組み込み実装へloweringする adapter（対応形と境界を明示） |
 | `cmd/tei/cli_notebook_cli_runner.go` | read-only 許可表、宣言旗の検査、子プロセス実行（上限・timeout） |
 | `internal/reportmedia/xlsx_workbook.go` | 複数 Document を 1 ワークブック・複数シートにする加算的 API |
 | `internal/notebook/chart.go` | bar/line/pie の決定的 SVG |

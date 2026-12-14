@@ -59,6 +59,17 @@ authz・観測の各面とは同じ台帳・同じ意味・同じ権限境界を
   独立 Expected（手書きの期待値）が一致する。null・absent・unread の区別を notebook 側でも
   失わない（現在の notebook は absent/unread を持たないため、少なくとも「未読を null と
   同一視しない」境界を明文化する）。
+`n**実測（2026-12-14）**: `reference/tei-dsl-surface` に `EvaluateBuiltin(id, args)` を公開し、
+notebook の `internal/notebook/dsl_reference.go` が次の比較を同じ実装へloweringした。
+`<=`/`<`/`>=`/`>`（数値）、`truth == false`（およびその否定形）、`text == ""`/`!= ""`。
+`<=` は `tei.number.every-at-most(value,limit)`、`<`/`>` はその引数入替または否定、
+真偽は `tei.truth.is-false`、空文字は `tei.text.non-empty` で表す。null・NaN・Inf・
+数値の等値・空文字以外の文字列等値は lowering せず notebook の native 比較に残す。
+lowering した結果と native 比較が全境界値で一致する試験、手書き Expected の filter 行集合、
+null 比較が false に化けない境界試験を追加し、`go test ./internal/notebook` と
+`go test ./reference/tei-dsl-surface` が PASS。derive()/summarize() は reference に
+行集合集約 API が無いため未loweringで、集約の null/group 方針は共有 Expected で照合する
+残課題として §3 G-N2 に残す。
 
 ### G-N3 shell / dsl / notebook / ipynb の境界とセッション契約
 
