@@ -958,26 +958,47 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 	// The keys the caller no longer states are DELETEd. A RESTRICT by another
 	// row fails this statement; the whole transaction is rolled back by the
 	// caller, so no A-D row changes (owner decision 5, #6058).
+	//
+	// The removals are bound as ONE statement (#1129 / native SQL): the key
+	// list is part of the statement, so a replacement that drops many rows
+	// costs one round trip instead of one per row. The statement names the
+	// parent column as well, so a key that belongs to another parent cannot be
+	// deleted by a caller that resolved this parent. Every key is still bound
+	// as a declared value, never as text spliced into SQL.
+	var absent []string
 	for key := range stored {
 		if seen[key] {
 			continue
 		}
-		boundKey, bindErr := bindDeclaredValue(keyColumn, key)
-		if bindErr != nil {
-			return &CollectionInputError{Code: "COLLECTION_INPUT_VALUE_TYPE", Message: "the stored key " + key + ": " + bindErr.Error()}
+		absent = append(absent, key)
+	}
+	if len(absent) != 0 {
+		bound := make([]any, 0, len(absent)+1)
+		bound = append(bound, parentValue)
+		for _, key := range absent {
+			boundKey, bindErr := bindDeclaredValue(keyColumn, key)
+			if bindErr != nil {
+				return &CollectionInputError{Code: "COLLECTION_INPUT_VALUE_TYPE", Message: "the stored key " + key + ": " + bindErr.Error()}
+			}
+			bound = append(bound, boundKey)
 		}
-		keyPlaceholder, keyPhErr := placeholderAt(c.Dialect, 1)
-		if keyPhErr != nil {
-			return fmt.Errorf("bind the detail delete: %w", keyPhErr)
-		}
-		parentPlaceholder, parentPhErr := placeholderAt(c.Dialect, 2)
+		parentPlaceholder, parentPhErr := placeholderAt(c.Dialect, 1)
 		if parentPhErr != nil {
 			return fmt.Errorf("bind the detail delete: %w", parentPhErr)
 		}
+		keyPlaceholders := make([]string, 0, len(absent))
+		for i := range absent {
+			placeholder, phErr := placeholderAt(c.Dialect, i+2)
+			if phErr != nil {
+				return fmt.Errorf("bind the detail delete: %w", phErr)
+			}
+			keyPlaceholders = append(keyPlaceholders, placeholder)
+		}
 		if _, err := tx.ExecContext(ctx,
-			fmt.Sprintf(`DELETE FROM %s WHERE %s = %s AND %s = %s`, detail.Table, keyColumn.Column, keyPlaceholder, parentColumn.Column, parentPlaceholder),
-			boundKey, parentValue); err != nil {
-			return fmt.Errorf("delete detail row %s: %w", key, err)
+			fmt.Sprintf(`DELETE FROM %s WHERE %s = %s AND %s IN (%s)`,
+				detail.Table, parentColumn.Column, parentPlaceholder, keyColumn.Column, strings.Join(keyPlaceholders, ", ")),
+			bound...); err != nil {
+			return fmt.Errorf("delete %d detail row(s) of %s: %w", len(absent), parentColumn.Column, err)
 		}
 	}
 	return nil
