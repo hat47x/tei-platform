@@ -233,6 +233,15 @@ rule sales.order_line.quantities_bounded:
 	if len(loaded.Examples) != 1 || !strings.Contains(projected, "expecting sales.order_line.quantities_bounded satisfied") {
 		t.Fatalf("projection = %s", projected)
 	}
+	// D3 boundary: the product does not transport the per scope, and
+	// LoadWorkspace does not invent one from the attribute prefix. The
+	// reconstructed rule keeps an empty ScopeRelation until the product
+	// transports it (decision D3-A). When that changes, this assertion flags it.
+	for _, rd := range loaded.Rules {
+		if rd.OperatorID != "" && rd.ScopeRelation != "" {
+			t.Fatalf("LoadWorkspace invented scope %q for %s without the D3 transport", rd.ScopeRelation, rd.Rule.ID)
+		}
+	}
 	_, _, err = loaded.CheckExamples(loaded.Examples)
 	if err == nil || !strings.Contains(err.Error(), "E_RULE_SCOPE") {
 		t.Fatalf("err = %v (want the documented scope transport gap)", err)
