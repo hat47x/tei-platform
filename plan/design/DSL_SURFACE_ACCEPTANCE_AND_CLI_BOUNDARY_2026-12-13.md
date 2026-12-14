@@ -106,6 +106,8 @@
 
 ## D1. `tei dsl` を `tei commands` のdiscovery catalogueへ載せるか
 
+決めない場合: `tei dsl`はusage lineと`-h`だけで発見でき、機械可読の一覧からは引けない。呼び出し側は文書や推測に頼る。
+
 現状: **載せていない**（`TestDslIsAdvertisedButOutsideTheDiscoveryCatalogue`で固定）。
 usage lineには載るが、catalogueは`tei.cli.discovery/v0`のJSON契約（enveloped/plain）を
 約束する台帳であり、`tei dsl`の出力はテキストである。
@@ -162,6 +164,8 @@ catalogueへ載せる場合の最小案を次に置く。**この案はまだ実
 含める場合は`-json`を持たない`tei dsl`の出力契約を`tei.cli.dsl/v0`として先に決める必要がある（D1の主論点）。
 ## D2. `.dsl` Sourceを製品Workspaceの正式入力にするか
 
+決めない場合: 利用者が書いた`.dsl`を製品へ直接渡せず、射影（native＋authoring）を経由してからでしか`tei validate`できない。
+
 現状: **Reference内の候補生成**。製品`workspace.Load`は`.dsl`を読まない。
 CLIは`-file`／`-workspace`のどちらかで明示的に選ぶ。
 
@@ -192,6 +196,8 @@ Bは「Referenceをruntimeにする」変更であり、#6105/#1251の合意な�
 - 注: 設計文書内に#1251/#6105の番号は見つからなかった（検索）。本briefの参照は担当Issueの現行名。
 ## D3. row-scope規則の`per <relation>`運搬
 
+決めない場合: 行集合の規則は製品へ運ばず、射影ではscopeが空のまま。生成・画面が行集合の答えを持てない。
+
 現状: 製品`semantic.Validation`は`per` scopeを運ばない（観測）。`LoadWorkspace`は
 scopeを推測せず、row-scope規則に`E_RULE_SCOPE`を返す。
 
@@ -206,6 +212,8 @@ scopeを推測せず、row-scope規則に`E_RULE_SCOPE`を返す。
   `E_RULE_SCOPE`を返すことを固定する。製品がscope運搬を実装するとこの表明が変化を検知する。
 
 ## D4. Data item tableの列とRelation
+
+決めない場合: 表で宣言できるのは5列までで、Relationと修飾はnative `data`宣言に分かれたまま。表だけではDataを完結できない。
 
 
 **製品側の根拠（実測、2026-12-15）**: `internal/semantic/model.go`の`Validation`構造体には
@@ -246,6 +254,8 @@ native属性宣言へ写す。`TestDataTableSourceLowersToTheSameNamespaceAsTheP
 独立Expectedで確認する（片側だけの拡張はしない）。Relation tableは製品Parserの観測が前提。
 
 ## D5. `refutes on some rows` を per-record operator でも許すか（意味判断待ち）
+
+決めない場合: 参照のper-record版refuteが残り、製品射影は`E_PRODUCT_RULE_ROW_FLAG`で毎回拒否される。
 
 現状: 製品はrefute/confirmを全行読み入力必須で拒否し、参照はper-recordでも許す
 （`sales.partial`が`E_PRODUCT_RULE_ROW_FLAG`で可視化）。製品は「operatorが全行読みの入力を持たない場合、`refutes on some rows`を拒否」する
@@ -303,6 +313,8 @@ flag単体ではなく、**per-record規則の適用モデル**（1レコード�
 
 ## D6. `tei.*` namespace のoperator宣言を source 内で許すか（意味判断待ち）
 
+決めない場合: 標準名operatorの宣言が残り、製品射影はnamespace不一致（`E_PRODUCT_NAMESPACE`）で拒否される。
+
 現状: 製品Parserは宣言idがsourceのnamespaceに属することを要求し、参照は`tei.*`宣言を許す（製品は"must belong to the declared
 namespace"を返す）。本Referenceは `tei.number.sum_at_most` 等の標準名operatorを `sales` source内で
 宣言でき、集約族の意味をReference固有名で示している（`TestMusubiAggregatesAreReferenceOnlyNames`）。
@@ -333,6 +345,8 @@ declaring namespace"）。標準語彙のoperatorは**宣言せず**、manifest�
 （Reference固有のままか、製品registryへ追加提案するか）である（後者は#988 Ownerの領域）。
 
 ## D7. 例示表の独立性と「期待 vs 実装」不一致診断（意味判断待ち）
+
+決めない場合: 参照はoperator契約例を運ばず、選択実装との不一致を検出できない。製品の不一致診断の意味が参照に無いまま。
 
 現状: 製品は契約例を選択実装に問い（`TEI_OPERATOR_IMPLEMENTATION_MISMATCH`）、参照は例示表を評価器に問う
 （`CheckExamples`／`Mismatch`）。製品は出荷operatorの例示表を`*.tei.md`に置き、**実装と独立に手で決める**ことを要求し、

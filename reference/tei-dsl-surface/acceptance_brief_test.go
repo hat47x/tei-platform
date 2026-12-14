@@ -153,5 +153,8 @@ func TestEveryDecisionSectionKeepsItsParts(t *testing.T) {
 		if !strings.Contains(body, "判断に必要な問い") && !strings.Contains(body, "受入条件") && !strings.Contains(body, "確認事項") {
 			t.Fatalf("%s states neither the deciding question nor acceptance conditions", id)
 		}
+		if !strings.Contains(body, "決めない場合") {
+			t.Fatalf("%s states no consequence of leaving it undecided", id)
+		}
 	}
 }
