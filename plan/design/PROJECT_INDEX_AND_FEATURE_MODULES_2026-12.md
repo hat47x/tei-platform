@@ -211,11 +211,11 @@ tei project-index -workspace <root> -trace <feature-id>
 - 読み取り専用。索引を書かない、Source を変えない、権限を与えない。
 - `-world` と位置引数は拒否する。
 - `-format json`（既定）は封筒、`-format text` は §8 の読み順を端末向けに書く。テキストも同じ Load・同じ Source Index・同じ `projectindex.Build` の投影であり、第二の計算ではない。
-- `-trace <feature-id>` は、同じ `Index` から一つの単位の経路を返す。`feature`、根からの `path`、`children`、`incoming`／`outgoing`、`readingOrder`（`startHere` での1始まり。含まれない場合は0と `inStartHere:false`）、その索引に付いた `findings` を含む。未知の ID は空の木ではなく `PROJECT_INDEX_FEATURE_UNKNOWN`（終了コード1）で返す。
+- `-trace <feature-id>` は、同じ `Index` から一つの単位の経路を返す。`feature`、根からの `path`、`children`、`incoming`／`outgoing`、`readingOrder`（`startHere` での1始まり。含まれない場合はJSONで省略し `inStartHere:false`）、経路上の `findings` と索引全体のエラー を含む。未知の ID は空の木ではなく `PROJECT_INDEX_FEATURE_UNKNOWN`（終了コード1）で返す。
 - `-json` は既存の封筒コマンドと同じ綴りとして受け、`-format json` と同じ結果を返す。
 - `incoming` は宛先が選択したフィーチャIDで `kind: feature` の既存辺だけを返す。所有するSubjectの全利用者一覧ではない。`outgoing` は選択したフィーチャを始点とする既存辺を返す。
 - 封筒は `schemaVersion: tei.cli.project-index/v0`、`ok`、`result`。`-trace` の `mode` は `trace`。
-- `result.mode` は `indexed`、`unindexed` または `trace`。
+- 全体投影の `result.mode` は `indexed` または `unindexed`。一単位投影では封筒の `mode` が `trace` となり、`result.mode` は持たない。
 - `result.features` は索引のファイル順。各要素は `id`、`title`、`summary`、`file`、`dir`、`parent`、`parentSource`、`depth`、`entries`、`requires`、`files`、`children`。
 - `result.references` は依存辺の一覧。`kind` は `feature` または `subject`。`declared: false, observed: true` は、`requires` に無いがこの Load で観測した単位依存であり、警告と対で載る。
 - `result.findings` は `code`、`severity`、`message`、`path`、任意の `range`。エラーを先に、パスと位置で安定に並べる。

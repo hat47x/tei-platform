@@ -133,6 +133,7 @@ tei project-index -workspace <work-dir> -trace sales -format text
   -> customer.customer (subject) 宣言・観測
 ```
 
+- `-trace` を省略すると全体を表示します。明示的な空文字は終了コード2で拒否します。
 - 未知の feature ID は、空の地図ではなく `PROJECT_INDEX_FEATURE_UNKNOWN`（終了コード1）で返します。存在しない単位を作りません。
 - `-trace` と `-format text` の組は、同じ `Trace` を端末向けに書くだけです。第二の計算ではありません。
 - `incoming` は選択したフィーチャを宛先とする `kind: feature` の辺だけです。所有する意味IDへの `kind: subject` の参照を逆引きした全利用者一覧ではありません。`outgoing` はそのフィーチャを始点とする既存の辺です。
