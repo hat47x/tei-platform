@@ -205,14 +205,16 @@ Source Index から、ファイルの所有フィーチャと、参照先の意�
 
 ```text
 tei project-index -workspace <root>
+tei project-index -workspace <root> -trace <feature-id>
 ```
 
 - 読み取り専用。索引を書かない、Source を変えない、権限を与えない。
 - `-world` と位置引数は拒否する。
 - `-format json`（既定）は封筒、`-format text` は §8 の読み順を端末向けに書く。テキストも同じ Load・同じ Source Index・同じ `projectindex.Build` の投影であり、第二の計算ではない。
+- `-trace <feature-id>` は、同じ `Index` から一つの単位の経路を返す。`feature`、根からの `path`、`children`、`incoming`／`outgoing`、`readingOrder`（`startHere` での1始まり。含まれない場合は0と `inStartHere:false`）、その索引に付いた `findings` を含む。未知の ID は空の木ではなく `PROJECT_INDEX_FEATURE_UNKNOWN`（終了コード1）で返す。
 - `-json` は既存の封筒コマンドと同じ綴りとして受け、`-format json` と同じ結果を返す。
-- 封筒は `schemaVersion: tei.cli.project-index/v0`、`ok`、`result`。
-- `result.mode` は `indexed` または `unindexed`。
+- 封筒は `schemaVersion: tei.cli.project-index/v0`、`ok`、`result`。`-trace` の `mode` は `trace`。
+- `result.mode` は `indexed`、`unindexed` または `trace`。
 - `result.features` は索引のファイル順。各要素は `id`、`title`、`summary`、`file`、`dir`、`parent`、`parentSource`、`depth`、`entries`、`requires`、`files`、`children`。
 - `result.references` は依存辺の一覧。`kind` は `feature` または `subject`。`declared: false, observed: true` は、`requires` に無いがこの Load で観測した単位依存であり、警告と対で載る。
 - `result.findings` は `code`、`severity`、`message`、`path`、任意の `range`。エラーを先に、パスと位置で安定に並べる。
@@ -223,6 +225,7 @@ tei project-index -workspace <root>
 終了コード:
 
 - `0` — 投影できた。`unindexed` も 0。警告だけの `indexed` も 0。
+- `1` — `-trace` が指す feature ID が地図に無い。
 - `2` — 引数違反、または作業領域の Load 失敗・Source Index 構築失敗。
 
 `findings` にエラーがある場合も投影自体は返します。木を見て直せるようにするためです。エラーの有無で終了コードを変えるのは、呼び出し側の契約を別に決める必要があります（v0 では `ok: true` のまま）。
@@ -239,6 +242,8 @@ tei project-index -workspace <root>
 | CLI | `cmd/tei` の `TestProjectIndex*`、`TestDiscoverySchemaVersionsMatchActualResponses`、コマンド宣言と実行の契約試験。 |
 | 常設の例 | `testdata/project-index/` の `single-file`（未索引）、`one-feature`（一枚）、`nested`（親子と観測参照）。CLI 試験が `nested` の `startHere` と `references` を固定する。 |
 | 端末向けの入口 | `-format text`。`startHere`、参照、指摘、被覆を同じ投影から書く。 |
+| 一単位の追跡 | `internal/projectindex` の `TraceFeature` 試験（経路・子・読み順・未知ID）。`cmd/tei` の `TestProjectIndexTrace*` が `nested` の `sales` 経路、design の子、text 表示、未知IDの終了コード1、非canonical IDの終了コード2、常設例の経路を固定する。 |
+| 段階的な例 | `examples/project-index/` の `single-file`（未索引）、`one-feature`（一枚）、`nested`（親子と観測参照）を並べ、初見者が差分を読める。`cmd/tei` の試験が常設例の `sales` 経路を固定する。 |
 | 死宣言ラチェット | `tools/reference-declared-mechanism-wiring` の基準を `internal/syntax: 61→62` に更新した。新しい `ParseFeatureIndexTable` は `loadAuthoringMarkdown` から呼ばれるが、その呼出元は authoring Provider の関数値であり、解析器は関数値をたどらない。これは配線済みの宣言を「死」と数える偽陽性であり、基準更新は判断の記録であって未使用の主張ではない。 |
 
 未実施（この文書を書いた時点）:
@@ -246,7 +251,7 @@ tei project-index -workspace <root>
 - PR の CI（`go test ./...`、`repository-plan-check`、`repository-architecture-check` を含む）
 - 実案件規模の作業領域での実行時間・メモリ・出力サイズの測定
 - 既存作業領域の索引化移行
-- `-trace <feature-id>` による一単位の参照追跡
+- 索引の更新（移動・改名・追加の追随）を提案として返すこと
 - Studio／Web への表示
 
 ## 11. 未決事項と次の段階
@@ -258,4 +263,4 @@ tei project-index -workspace <root>
 5. **`startHere` の人向け表示** — JSON の pre-order を、Markdown の目次や CLI の text へ投影する。散文との対応を壊さない形が要る。
 6. **索引の意味的正しさ** — `summary` が単位の実際の境界と合っているかは機械では判定できない。Owner の確認と、Source Index の被覆を別の証拠として扱う。
 
-次の最小段階は、`-trace <feature-id>` を足すこと、`examples` に S0→S1→S2 の三つを並べて初見者が差分を読めるようにすること、索引の更新（移動・改名・追加の追随）を提案として返すことです。`-format text` と `testdata/project-index` の常設 fixture は初版に含めました。いずれも新しい意味正本や第二の索引を作りません。
+次の最小段階は、索引の更新（移動・改名・追加の追随）を提案として返すことです。`-format text`、`-trace <feature-id>`、`testdata/project-index` と `examples/project-index` の段階的な例は初版に含めました。いずれも新しい意味正本や第二の索引を作りません。
