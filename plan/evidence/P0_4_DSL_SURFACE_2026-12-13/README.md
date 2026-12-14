@@ -772,7 +772,21 @@ tei dsl -file fixtures/sales.partial.dsl -check-projectability        # product 
 ```
 
 - 固定: `TestDslCheckProjectabilityFromTheCLI`（2例）・`TestDslUsageListsTheProjectabilityFlag`（usageにflag名）。
-- 意味は変えない**観測**であり、D5/D6の判断材料を非対話で得るための入口。判断は先取りしない。## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
+- 意味は変えない**観測**であり、D5/D6の判断材料を非対話で得るための入口。判断は先取りしない。
+### 2.32 D2/D3の判断前確認（2026-12-15 実測）
+
+**D2（`.dsl`は製品Sourceになるか）**: `.dsl`だけを`semantic/`へ置いた一時Workspaceで
+`tei validate -workspace <dir>`を実行すると、
+`warning WORKSPACE_DECLARES_NO_MODEL_ELEMENTS: Workspace declares no model elements; only the standard semantic prelude is loaded`
+と**exit 0**（ok）。つまり製品は`.dsl`を**読まず**、モデル無しとして通す（拒否ではない）。D2の判断は
+「読まない入力種別を追加するか」である。
+
+**D3（`per`の運搬）**: `tei dsl -file fixtures/concepts.demo.dsl -project`の印字には
+`per demo.order.items`が**そのまま残る**。一方、製品`LoadWorkspace`で投射を再読すると
+`ScopeRelation`は空のままで、`CheckExamples`は`E_RULE_SCOPE`を返す
+（`TestProjectExamplesAllRowsForARowScopedRule`）。したがってD3の差は**構文受理の差ではなく
+意味への運搬の差**である: 製品authoringは`per`の綴りを受けても`semantic.Validation`へscopeを
+運ばない。この区別をD3の判断材料へ追記した。## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
 
 - **NOT RUN**: Workspace ManifestのSource選択・Language Plugin選択・Source Indexへの登録・
   byte span逆写像・`adoption`/`modelcases`/Shared Acceptance。`internal/workspace.Load`は

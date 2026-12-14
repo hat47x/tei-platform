@@ -519,6 +519,8 @@ func TestDecisionOptionsCanBeEnumeratedFromTheCLI(t *testing.T) {
 	for _, want := range []string{
 		"tei dsl -file fixtures/sales.partial.dsl -check-projectability",
 		"tei dsl -file fixtures/aggregates.demo.dsl -check-projectability",
+		"tei validate -workspace",
+		"tei dsl -file fixtures/concepts.demo.dsl -project",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("brief does not name %q", want)

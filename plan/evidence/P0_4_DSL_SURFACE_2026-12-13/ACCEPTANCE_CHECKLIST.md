@@ -36,6 +36,7 @@
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
+| D2/D3の判断前確認 | PASS | `.dsl`のみWorkspaceはvalidateが警告・exit 0（読まない）、`-project`は`per`を残すが製品再読でScopeRelation空・E_RULE_SCOPE（運搬の差） | `TestDecisionOptionsCanBeEnumeratedFromTheCLI` |
 | D5/D6の対象集合をCLIで列挙 | PASS | briefのD5/D6に`sales.partial`/`aggregates`の`-check-projectability`実行例を記載 | `TestDecisionOptionsCanBeEnumeratedFromTheCLI` |
 | CLIにも射影可能性観測 | PASS | `tei dsl -check-projectability`がclean→ok/0、境界→code/1。usageにflag名 | `TestDslCheckProjectabilityFromTheCLI`・`TestDslUsageListsTheProjectabilityFlag` |
 | 参照実装名の検知演習 | PASS | 参照map全56名を走査し、製品builtin/明示Reference固有名以外を検出。製品が同名を出荷したらstaleでFAIL | `TestReferenceNameGuardFires` |
@@ -82,6 +83,7 @@
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
+| D2/D3の判断前確認 | PASS | `.dsl`のみWorkspaceはvalidateが警告・exit 0（読まない）、`-project`は`per`を残すが製品再読でScopeRelation空・E_RULE_SCOPE（運搬の差） | `TestDecisionOptionsCanBeEnumeratedFromTheCLI` |
 | D5/D6の対象集合をCLIで列挙 | PASS | briefのD5/D6に`sales.partial`/`aggregates`の`-check-projectability`実行例を記載 | `TestDecisionOptionsCanBeEnumeratedFromTheCLI` |
 | CLIにも射影可能性観測 | PASS | `tei dsl -check-projectability`がclean→ok/0、境界→code/1。usageにflag名 | `TestDslCheckProjectabilityFromTheCLI`・`TestDslUsageListsTheProjectabilityFlag` |
 | 参照実装名の検知演習 | PASS | 参照map全56名を走査し、製品builtin/明示Reference固有名以外を検出。製品が同名を出荷したらstaleでFAIL | `TestReferenceNameGuardFires` |

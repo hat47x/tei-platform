@@ -191,6 +191,7 @@ Bは「Referenceをruntimeにする」変更であり、#6105/#1251の合意な�
 冒頭で「状態: 評価待ち（2026-10-08）。採用済みArchitecture / ADRでも、実装済みReferenceでもない」と
 明記し、追跡を#988、対象外を「既存`.tei` Parserの即時置換」としている。製品のWorkspace Loaderは
 `.tei`と`tei.authoring/v1` Markdownのみを読み（`TestProductLoaderDoesNotReadDSLFiles`）、
+`.dsl`だけのWorkspaceは`tei validate -workspace <dir>`で`WORKSPACE_DECLARES_NO_MODEL_ELEMENTS`警告・exit 0（モデル無し）。
 `.dsl`をSourceとして受理しない。したがってD2は**未採用の設計候補を採用するか**の判断であり、
 実装追加ではなく製品入口の選択（Language Plugin経路か本Surface経路か）を決めることになる。
 - 注: 設計文書内に#1251/#6105の番号は見つからなかった（検索）。本briefの参照は担当Issueの現行名。
@@ -220,7 +221,11 @@ scopeを推測せず、row-scope規則に`E_RULE_SCOPE`を返す。
 `Relation`（relation-unique等が指す関係）はあるが、**row-scopeの`per`に相当するscope関係フィールドは無い**。
 （`Validation.Relation`は一意性・重なりの対象relationであり、行集合を読むscopeではない。）
 本Referenceは`RuleDecl.ScopeRelation`として運び、製品射影では空であることを
-`TestProjectExamplesAllRowsForARowScopedRule`が固定する。D3の判断は、製品`semantic.Validation`へ
+`TestProjectExamplesAllRowsForARowScopedRule`が固定する。**精密化（2026-12-15実測）**: 製品authoringは
+`per`の綴りを受理し（`-project`の印字がそのままvalidateを通る）、しかし`semantic.Validation`へscopeを
+運ばない（再読で`ScopeRelation`空・`E_RULE_SCOPE`）。D3の判断は構文受理ではなく**運搬の追加**である。
+- **判断前の確認（実測可能）**: `tei dsl -file fixtures/concepts.demo.dsl -project`の印字に`per`が残り、
+  製品再読では`ScopeRelation`が空になる（`TestProjectExamplesAllRowsForARowScopedRule`）。D3の判断は、製品`semantic.Validation`へ
 scope関係を追加するか（下流の評価・生成・画面へ波及）、Reference側に留めるかの選択になる。
 現状: 製品Data表・参照Data表とも**5列**（attribute/type/required/display/description）で、
 value/max-length/immutable/roleとRelationはどちらも表の列を持たない（native `data`宣言の担当）。
