@@ -24,9 +24,8 @@ var testFileName = regexp.MustCompile(`_test\.go$`)
 // as cases are added; it exists so a new code cannot be added silently.
 func TestDiagnosticCatalogueIsClassified(t *testing.T) {
 	source := diagnosticCodesInSources(t)
-	mentioned := codesMentionedInUnitTests(t)
 	covered := map[string]bool{}
-	for code := range mentioned {
+	for code := range producedDiagnosticCases {
 		covered[code] = true
 	}
 	for code := range diagnosticCases {
@@ -54,7 +53,7 @@ func TestDiagnosticCatalogueIsClassified(t *testing.T) {
 		}
 	}
 	if len(missing) > 0 {
-		t.Fatalf("emitted but neither produced, mentioned, nor listed: %v", missing)
+		t.Fatalf("emitted but neither produced by a case nor listed: %v", missing)
 	}
 	if len(stale) > 0 {
 		t.Fatalf("classified but no source emits them: %v", stale)

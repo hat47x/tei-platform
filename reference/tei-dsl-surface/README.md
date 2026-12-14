@@ -229,12 +229,14 @@ number行スコープ）・それを読む6 ruleを宣言する。同じtyped ro
 ## 診断コードの分類（`docs/adding-an-operator.md`の規則）
 
 新しい診断コードには、それを発生させる試験が要る。`TestDiagnosticCatalogueIsClassified`は
-非テストsource内の全`E_*`コードを列挙し、次のいずれかに分類されていないコードがあればFAILする:
-`diagnosticCases`（そのコードを発生させる小さな不良入力）、他のunit testによる言及、
-`diagnosticNotYetExercised`（未作成理由つき）。
-`TestDiagnosticCasesProduceTheirCode`は各caseが**実際にそのコードを発生させる**ことを確認する。
-現在の実測: 93コード中、**case 67件**が実発生（サブテストで確認）、**未作成0件**。新しいコードを足すと
-ガードが未分類として拒否する（2026-12-14時点）。
+非テストsource内の全`E_*`コードを列挙し、`diagnosticCases`（`diagnostics_catalogue_test.go`）か
+`producedDiagnosticCases`（`diagnostics_produced_test.go`）の**case実発生**、または
+`diagnosticNotYetExercised`（未作成理由つき）に分類されていないコードがあればFAILする。
+**文字列の言及だけでは分類にならない**（2026-12-14に強化）。
+`TestDiagnosticCasesProduceTheirCode`と`TestProducedDiagnosticCasesProduceTheirCode`は、
+各caseが実際にそのコードを発生させることをサブテストで確認する。
+現在の実測: **93コード全てが実発生caseで固定**（67+26件）、未作成0件。新しいコードを足すと
+ガードが未分類として拒否する。
 
 ## 既存`reference/dsl-language-plugin`（#988）との関係
 
