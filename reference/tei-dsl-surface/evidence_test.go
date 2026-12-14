@@ -34,7 +34,7 @@ func TestEvidenceNamesReferencedTests(t *testing.T) {
 		t.Fatalf("evidence names only %d tests; the drift check is not covering the claims", len(names))
 	}
 	defined := map[string]bool{}
-	for _, dir := range []string{".", filepath.Join("..", "..", "cmd", "tei")} {
+	for _, dir := range []string{".", filepath.Join("..", "..", "cmd", "tei"), filepath.Join("..", "..", "tools", "repository-plan-check")} {
 		if err := collectTests(dir, defined); err != nil {
 			t.Fatalf("collect tests in %s: %v", dir, err)
 		}
