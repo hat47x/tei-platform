@@ -74,18 +74,6 @@
     {
       "workflow": "tei-shop-catalog-postgres-ci.yml",
       "test": "TestShopProductPageCarriesTheRuleAnswersInARealBrowser"
-    },
-    {
-      "workflow": "tei-stock-ledger-postgres-ci.yml",
-      "test": "TestStockCountListReadsRealPostgresThroughTheProductCLI"
-    },
-    {
-      "workflow": "tei-stock-ledger-postgres-ci.yml",
-      "test": "TestStockLedgerReadsRealPostgresThroughTheProductCLI"
-    },
-    {
-      "workflow": "tei-stock-ledger-postgres-ci.yml",
-      "test": "TestStockListReadsRealPostgresThroughTheProductCLI"
     }
   ]
 }

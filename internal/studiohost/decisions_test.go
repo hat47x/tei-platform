@@ -70,7 +70,11 @@ func TestStudioDecisionProjectionShowsTheTable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("host: %v", err)
 	}
-	document := host.InspectDecisions("workspace-1")
+	response := host.InspectDecisions("workspace-1")
+	if !response.OK || response.Value == nil || response.Failure != nil {
+		t.Fatalf("inspection: %+v", response)
+	}
+	document := response.Value
 	if len(document.Decisions) != 1 {
 		t.Fatalf("decisions = %d, want 1", len(document.Decisions))
 	}
@@ -116,7 +120,11 @@ func TestStudioDecisionProjectionShowsAFinding(t *testing.T) {
 	if err != nil {
 		t.Fatalf("host: %v", err)
 	}
-	document := host.InspectDecisions("workspace-1")
+	response := host.InspectDecisions("workspace-1")
+	if !response.OK || response.Value == nil || response.Failure != nil {
+		t.Fatalf("inspection: %+v", response)
+	}
+	document := response.Value
 	if len(document.Decisions) != 1 {
 		t.Fatalf("decisions = %d, want 1", len(document.Decisions))
 	}
@@ -150,7 +158,11 @@ func TestStudioDecisionProjectionDrawsTheGraph(t *testing.T) {
 	if err != nil {
 		t.Fatalf("host: %v", err)
 	}
-	document := host.InspectDecisions("workspace-1")
+	response := host.InspectDecisions("workspace-1")
+	if !response.OK || response.Value == nil || response.Failure != nil {
+		t.Fatalf("inspection: %+v", response)
+	}
+	document := response.Value
 	for _, want := range []string{
 		"mermaid",
 		"flowchart LR",
@@ -171,8 +183,46 @@ func TestStudioDecisionProjectionRefusesAnUnknownWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("host: %v", err)
 	}
-	document := host.InspectDecisions("no_such_workspace")
-	if len(document.Decisions) != 0 {
-		t.Fatalf("decisions = %d, want none for an unknown workspace", len(document.Decisions))
+	response := host.InspectDecisions("no_such_workspace")
+	if response.OK || response.Value != nil || response.Failure == nil || response.Failure.Code != "WORKSPACE_NOT_ALLOWED" {
+		t.Fatalf("expected denial without value: %+v", response)
 	}
+}
+
+func TestStudioDecisionProjectionFailures(t *testing.T) {
+	t.Run("load", func(t *testing.T) {
+		root := studioDecisionWorkspace(t)
+		host, err := NewReadOnly([]string{root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(root, "tei.workspace.yaml")); err != nil {
+			t.Fatal(err)
+		}
+		got := host.InspectDecisions("workspace-1")
+		if got.OK || got.Value != nil || got.Failure == nil || got.Failure.Code != "WORKSPACE_LOAD_FAILED" {
+			t.Fatalf("load failure: %+v", got)
+		}
+	})
+	t.Run("root replaced", func(t *testing.T) {
+		parent := t.TempDir()
+		root := filepath.Join(parent, "workspace")
+		if err := os.Mkdir(root, 0755); err != nil {
+			t.Fatal(err)
+		}
+		host, err := NewReadOnly([]string{root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(root, filepath.Join(parent, "old")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(root, 0755); err != nil {
+			t.Fatal(err)
+		}
+		got := host.InspectDecisions("workspace-1")
+		if got.OK || got.Value != nil || got.Failure == nil || got.Failure.Code != "WORKSPACE_ROOT_CHANGED" {
+			t.Fatalf("root failure: %+v", got)
+		}
+	})
 }
