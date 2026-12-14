@@ -554,6 +554,11 @@ var (
 		SchemaVersion: "tei.cli.project-index/v0",
 		JSONContract:  "enveloped",
 		Modes:         []string{resultModeTrace},
+
+		EmptyStringGuards: []string{"trace"},
+		AcceptedFlags:     []string{"workspace", "format", "json", "trace"},
+
+		ResultEnvelope: true,
 	}
 
 	knowledgeContextCommandDecl = cliCommandDecl{
@@ -1081,6 +1086,7 @@ func declaredCommandDecls() []cliCommandDecl {
 		pluginTrustDirectoryCommandDecl,
 		pluginRevocationListCommandDecl,
 		pluginVersionCompatibilityCommandDecl,
+		projectIndexCommandDecl,
 		reaEvidenceCommandDecl,
 		recipesCommandDecl,
 		requirementsCommandDecl,
