@@ -60,6 +60,21 @@ class ProcessSnapshotTests(unittest.TestCase):
 
 
 class AssetResponseTests(unittest.TestCase):
+    def test_observed_assets_distinguish_missing_extra_and_unknown(self):
+        expected = {"/workbench/main.js", "/workbench/style.css", "/wails/runtime.js"}
+        normal = sorted(expected)
+        self.assertEqual(smoke.observed_workbench_assets(expected, normal),
+                         {"status": "observed", "missing": [], "unexpected_workbench": []})
+        result = smoke.observed_workbench_assets(expected, normal + ["/workbench/extra.js", "/rpc"])
+        self.assertEqual(result["unexpected_workbench"], ["/workbench/extra.js"])
+        self.assertEqual(result["status"], "observed")
+        result = smoke.observed_workbench_assets(expected, ["/workbench/main.js"])
+        self.assertEqual(result["status"], "missing")
+        self.assertEqual(result["missing"], ["/wails/runtime.js", "/workbench/style.css"])
+        for invalid in (None, "invalid", [None]):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(smoke.observed_workbench_assets(expected, invalid)["status"], "unknown")
+
     def test_generated_digest_contract_requires_both_valid_pins(self):
         js = "TEI_GENERATED_WORKBENCH_BUNDLE_SHA256"
         css = "TEI_GENERATED_WORKBENCH_CSS_SHA256"
@@ -77,10 +92,14 @@ class AssetResponseTests(unittest.TestCase):
     def test_asset_response_matches_only_expected_path_and_digest(self):
         for path in ("/workbench/main.js", "/workbench/style.css"):
             digest = "a" * 64
-            good = {"pathname": path, "sha256": digest, "bytes": 12}
+            good = {"pathname": path, "sha256": digest, "bytes": 12, "sameOrigin": True}
             cases = [
                 ("normal", good, True),
                 ("stale", dict(good, sha256="b" * 64), False),
+                ("foreign origin", dict(good, sameOrigin=False), False),
+                ("unknown origin", dict(good, sameOrigin=None), False),
+                ("missing origin", {k: v for k, v in good.items() if k != "sameOrigin"}, False),
+                ("nonboolean origin", dict(good, sameOrigin=1), False),
                 ("wrong path", dict(good, pathname="/other"), False),
                 ("fetch failure", dict(good, error="HTTP 404"), False),
                 ("missing digest", {"pathname": path}, False),

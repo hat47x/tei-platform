@@ -9,6 +9,7 @@
 | [`reference-example-slide/`](../reference-example-slide/) | 例から関係図を組み立てる参照資料 |
 | [`reference-data-import-check/`](../reference-data-import-check/) | 業務データ取込みの段階D0。タブ区切りの行の形をData定義に照らして検査する参照（#1807） |
 | [`reference-etl-batch-slice/`](../reference-etl-batch-slice/) | 固定TSVを型付きで読み、Filter・Convert・Aggregateを経て決定的な`order-summary.tsv`と`run.json`・`manifest.json`を書く、副作用のない決定論的Batchの参照（#4410 W1/W2/W3/W5）。直接Go実行とCLI候補入口を同じ関数へ通し、独立Expectedとの一致を検査する。実DB・外部API・メッセージは使わず、CLI名`batch`は未採用 |
+| [`reference-job-workflow/`](../reference-job-workflow/) | ETL step・OSコマンド・`tei` CLI・EKI Task受理を依存グラフとして順に実行する参照（`design`・`run`・`resume`・`verify`・`status`・`tick`・`eki-diagnose`）。journalで再開を判定し、公開一式を独立に読み戻す。EKIへは`parameters`を配送しない契約版のため入力付きTaskを拒否し、受理は`delegated`（実行ではない）としてrun全体を`partial`にする。常駐スケジューラ・実EKI Worker・業務結果受理は未実施 |
 | [`reference-run-quality-consumer/`](../reference-run-quality-consumer/) | 公開済みETL/Batch artifacts（`manifest.json`＋`run.json`）を消費者として読む参照（#2604）。manifestのdigestを検算し、`run.json`のmember照合を経て、`quality`・`relationQuality`・`inputClosed`欄を自分の答えとして報告する。入力の再読や再計算はせず、公開ディレクトリに書き込まない |
 | [`reference-adoption-plan-consumer/`](../reference-adoption-plan-consumer/) | 公開された`tei adoption-plan`のJSONを消費者として読み、状態別の件数・表・`owner[]` handoff（followable と prerequisite 付きを分ける）・`authorityLimits`を報告する参照（#6964 増分B）。計画を再計算せず、受理・適用を主張せず、データベースもSourceも読まない |
 | [`reference-function-definition-document/`](../reference-function-definition-document/) | 受理済みの意味から機能定義書を導出する参照（#1803） |
