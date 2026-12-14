@@ -19,7 +19,7 @@
   "internal/codegen/goemit": 6,
   "internal/codegen/goemit/goemittest": 12,
   "internal/codegen/goemit/internal/ruleshape": 7,
-  "internal/codegen/goemit/internal/stdpart": 4,
+  "internal/codegen/goemit/internal/stdpart": 6,
   "internal/codegen/nonnegativeexpectations": 1,
   "internal/codegen/overlapexpectations": 1,
   "internal/codegen/presenceexpectations": 1,
