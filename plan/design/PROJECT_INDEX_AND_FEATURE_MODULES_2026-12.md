@@ -167,7 +167,7 @@ S0 を正常とすることは、索引の導入が「全ファイルを一度�
 Source Index から、ファイルの所有フィーチャと、参照先の意味を宣言しているフィーチャを求めます。利用側と宣言側が異なるフィーチャなら、単位をまたぐ観測参照です。
 
 - 宣言されたフィーチャ依存があり、観測参照もある → 一致。`references` に `declared: true, observed: true`。
-- 観測参照があるが、宣言されていない → `FEATURE_INDEX_DEPENDENCY_UNDECLARED`（警告）。索引に依存を足すか、共有単位へ移す候補。
+- 観測参照があるが、宣言されていない → `FEATURE_INDEX_DEPENDENCY_UNDECLARED`（警告）。索引に依存を足すか、共有単位へ移す候補。観測辺は `declared: false, observed: true` として `references` にも載せ、読み手が警告文だけから依存を推測しなくてよいようにする。
 - 宣言されたフィーチャ依存があるが、観測参照がない → `FEATURE_INDEX_DEPENDENCY_UNOBSERVED`（警告）。宣言は残す。この Load の観測だけである旨をメッセージに書く。
 - 意味 ID の `requires` があるが、その単位のファイルから読まれていない → `FEATURE_INDEX_REQUIRE_UNOBSERVED`（警告）。
 
@@ -257,4 +257,4 @@ tei project-index -workspace <root>
 5. **`startHere` の人向け表示** — JSON の pre-order を、Markdown の目次や CLI の text へ投影する。散文との対応を壊さない形が要る。
 6. **索引の意味的正しさ** — `summary` が単位の実際の境界と合っているかは機械では判定できない。Owner の確認と、Source Index の被覆を別の証拠として扱う。
 
-次の最小段階は、`-trace <feature-id>` と `-format text` を足すこと、`testdata/project-index` の常設 fixture を CLI 試験で使うこと、そして `examples` に S0→S1→S2 の三つを並べて初見者が差分を読めるようにすることです。いずれも新しい意味正本や第二の索引を作りません。
+次の最小段階は、`-trace <feature-id>` を足すこと、`examples` に S0→S1→S2 の三つを並べて初見者が差分を読めるようにすること、索引の更新（移動・改名・追加の追随）を提案として返すことです。`-format text` と `testdata/project-index` の常設 fixture は初版に含めました。いずれも新しい意味正本や第二の索引を作りません。
