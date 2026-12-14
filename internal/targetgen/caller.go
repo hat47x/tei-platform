@@ -700,7 +700,7 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 	b.WriteString("\tabouts := make(map[string]string, len(relationRules))\n")
 	b.WriteString("\tfor _, rule := range relationRules {\n")
 	if hasRow {
-		b.WriteString("\t\tif rule.Kind == \"every-at-most\" || rule.Kind == \"every-at-least\" || rule.Kind == \"some-above\" || rule.Kind == \"some-below\" {\n")
+		b.WriteString("\t\tif rule.Kind == \"every-at-most\" || rule.Kind == \"every-at-least\" || rule.Kind == \"some-above\" || rule.Kind == \"some-below\" || rule.Kind == \"every-non-negative\" || rule.Kind == \"every-non-zero\" || rule.Kind == \"some-zero\" || rule.Kind == \"some-negative\" {\n")
 		b.WriteString("\t\t\tvalues, err := readNumberColumn(rows, rule.ValueColumn, rule.ValueAbsentAs)\n")
 		b.WriteString("\t\t\tif err != nil {\n")
 		b.WriteString("\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
