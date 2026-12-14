@@ -433,9 +433,12 @@ func evaluate(scenario Scenario, scenarioName string, asOf time.Time, requestFil
 		}
 		requestAsOf := asOf
 		if request.AsOf != "" {
-			requestAsOf, err = optionalTime(request.AsOf, "request asOf")
+			parsed, err := optionalTime(request.AsOf, "request asOf")
 			if err != nil {
 				return resultDocument{}, nil, fmt.Errorf("request %s: %w", request.ID, err)
+			}
+			if !parsed.Equal(asOf) {
+				return resultDocument{}, nil, fmt.Errorf("request %s asOf must equal the scenario asOf; identity links are resolved at the scenario time", request.ID)
 			}
 		}
 		out := requestResult{ID: request.ID, Expect: request.Expect}
