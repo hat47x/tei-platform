@@ -499,7 +499,7 @@ func main() {
 	graphSemanticIntent := fs.String("intent", "", "graph -edit: file holding a JSON semantic intent to propose")
 	graphEditMode := fs.Bool("edit", false, "graph: answer an edit (needs -placement plus -layout-ops or -intent)")
 	providerName := fs.String("provider", "", "database provider")
-	desiredSchemaFormat := fs.String("format", "json", "desired-schema: json for the schema snapshot, sql for the statements that create it")
+	desiredSchemaFormat := fs.String("format", "json", "desired-schema: json for the schema snapshot, sql for the statements that create it; project-index: json or text")
 	migrationVersion := fs.String("version", "", "migration version/id")
 	applicationID := fs.String("application", "", "application canonical ID")
 	// The per-operation contract needs one derived operation, not a whole surface:
@@ -1032,16 +1032,22 @@ func main() {
 		}
 	}
 	if *jsonValidation {
-		if command != "validate" {
-			fmt.Fprintln(os.Stderr, "-json is supported only for validate -workspace")
-			os.Exit(2)
-		}
-		if *workspacePath == "" || *worldPath != "" || fs.NArg() != 0 {
-			code, err := invalidJSONValidationArguments(os.Stdout)
-			if err != nil {
-				fmt.Fprintln(os.Stderr, err)
+		switch command {
+		case "validate":
+			if *workspacePath == "" || *worldPath != "" || fs.NArg() != 0 {
+				code, err := invalidJSONValidationArguments(os.Stdout)
+				if err != nil {
+					fmt.Fprintln(os.Stderr, err)
+				}
+				os.Exit(code)
 			}
-			os.Exit(code)
+		case "project-index":
+			// project-index answers JSON by default and accepts -json as the
+			// older spelling of the same request. Its own dispatch checks the
+			// Workspace argument and writes the envelope.
+		default:
+			fmt.Fprintln(os.Stderr, "-json is supported only for validate -workspace and project-index")
+			os.Exit(2)
 		}
 	}
 	if command == "trace" {
@@ -1196,6 +1202,23 @@ func main() {
 	}
 	if command == "source-index" {
 		code, err := sourceIndexJSON(os.Stdout, *workspacePath, *worldPath, *subjectKind, *subjectID, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "project-index" {
+		// -json is the older envelope spelling; -format text is the reader
+		// form. An explicit -json selects JSON, exactly as every other
+		// enveloped command answers -json.
+		format := *desiredSchemaFormat
+		if *jsonValidation {
+			format = "json"
+		}
+		code, err := projectIndexCommand(os.Stdout, *workspacePath, *worldPath, format, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}

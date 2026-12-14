@@ -13,7 +13,7 @@
 
 - 月次締めの技術検証用サンプル（`order-month-close-correction`）が、**P-JOB-01**（業務キーによる再開、二重起動の拒否、完了後の再実行の拒否）をサンプル側のコードで実現し、実PostgreSQLで確かめている（[サンプル11のREADME](../../reference/month-end-close-correction/README.md)、設計は[4.11節](TECH_VALIDATION_SAMPLES_2026-10.md)）。
 - 配備の実行には、所有の記録（フェンシングトークン）、`lease-policy`（`max-lifetime`・`renew-before`・`revoke-timeout`・`renewal-failure fail-closed`）、試行の記録がある（[`reference/workspace/environments/production/environment.tei`](../../reference/workspace/environments/production/environment.tei)、`cmd/tei` の `deployment-*`）。
-- 一括処理の意味上の規則（一括実行識別子、項目キー、チャンク、項目ごとの四状態、再開、取消）は副作用の設計8章にある。
+- 一括処理の意味上の規則（一括実行識別子、項目キー、チャンク、項目ごとの状態、再開、取消）は副作用の設計8章にある。**状態の数はこの文書では書かない**（8章が定める）。
 
 不足。
 
@@ -74,7 +74,7 @@ fenceEpoch = 所有の世代（リースの更新ごとに増える）
 
 ## 4. 項目ごとの結果
 
-一括の結果は、件数の集計ではなく、項目ごとの記録から導出する。項目の状態は副作用の設計8章の五つ（確定した／確定しなかった／不明／対象外として飛ばした／未着手）をそのまま使う。
+一括の結果は、件数の集計ではなく、項目ごとの記録から導出する。項目の状態は**副作用の設計8章が定める語彙をそのまま使う**（この文書は数や語を列挙しない）。
 
 - `不明` の項目は、再処理の前に照会で解消する。解消しないまま再処理しない。
 - 集計（件数、金額、失敗の内訳）は、項目の記録から決定的に導出する。集計値を別に保存して正としない。
@@ -146,7 +146,7 @@ go test ./tools/reference-month-end-close-correction -count=1
 | W1 | `run-plan` の構文と意味モデル | `internal/syntax/run_plan.go`（新規）、`parser.go`、`internal/semantic/`、`internal/ir/` | 正負の構文試験。`key` が入力に存在するかの検査 | M |
 | W2 | 実行の同定と再開の規則 | `internal/validation/run_plan.go`（新規）、`internal/operations/` | `singleton`／`per-key`、完了後の拒否、`resume` の整合の正負試験 | M |
 | W3 | 自律区分の判定 | `internal/operations/surface.go`（操作面の設計の導出規則を拡張） | 8章の四条件を満たさない `unattended` を拒否する試験 | S |
-| W4 | 項目の記録と集計の導出 | `tools/reference-run-plan/`（新規） | 五状態の記録から集計が決定的に出る。`不明` の扱いを固定 | M |
+| W4 | 項目の記録と集計の導出 | `tools/reference-run-plan/`（新規） | 項目の状態の記録から集計が決定的に出る。`不明` の扱いは副作用の設計8章に従う | M |
 | W5 | 出力の決定性 | 同上 | 同じ三つから同じバイト列。二回生成の照合試験 | S |
 | W6 | 所有の記録との接続 | `internal/deployment/`（既存）と #2146 の実装 | `fenceEpoch` の不一致で書込みが止まる結合試験 | M |
 | W7 | 受入用の作業領域 | `reference/run-plan/workspace/`（新規） | N-1130-01〜05 を一か所で再現できる | S |
@@ -448,7 +448,7 @@ run-plan sales.monthly_close operations sales.close key sales.period.month concu
 | 手動（人・CLI） | 呼び出し元が与える key（`-input`） | 与えた値の組 | 誰が押してよいか（権限の所有者） |
 | スケジュール（Host・cron・運用者） | 業務日付から導いた key（`-business-date`） | 暦と期間で決まる実行 | いつ発火するか、欠損時刻の補正、キャッチアップ（第2章の非目標） |
 | イベント（データ変化・外部通知） | **イベントが運ぶ業務キー** | そのキーが指す実行 | 配送の保証、順序、重複の排除（イベント側の Owner） |
-| バッチ（一括） | **バッチ識別子＋項目キー** | バッチの一項目 | 項目ごとの四状態の判定（副作用の設計8章） |
+| バッチ（一括） | **バッチ識別子＋項目キー** | バッチの一項目 | 項目ごとの状態の判定（副作用の設計8章） |
 
 **イベント起動で変わらないこと**（既存の規則がそのまま効きます）:
 
