@@ -265,6 +265,20 @@ aggregates系fixtureはこの差で製品validateに拒否される。
 - 判断に必要な問い: 標準語彙のoperator宣言がsource namespaceに属するか（製品の宣言規則の
   意図）。決定後に独立Expectedを写す。
 
+**製品規則の根拠（実測、2026-12-15）**: `internal/syntax/rule_authoring.go:1092-1105`の
+`ruleAuthoringIdentity`は、**修飾名の宣言idは宣言namespace内に留まる**ことを要求する
+（コメント: "mirrors the existing semantic parser: a fully qualified name must stay inside the
+declaring namespace"）。標準語彙のoperatorは**宣言せず**、manifestの`implementations:`選択で
+名前を指す（製品`BuiltinImplementations`の語彙は選択対象であり宣言対象ではない）。
+
+したがって`operator tei.number.sum_at_most`を`sales` source内に宣言する参照の形は、
+製品では表現できない（bare symbol `operator sum_at_most`なら`sales.sum_at_most`になる）。
+選択肢Aを具体化すると: fixturesのoperatorを**local symbol宣言**に変え、標準名は参照内の
+`implement`選択として保持する。ただし製品はその実装名を運ばないため、射影段階の拒否は
+`TEI_OPERATOR_IMPLEMENTATION_UNAVAILABLE`へ移る（既知の境界。集約族は引き続きReference固有）。
+判断の本体は「標準語彙を宣言に置くことを許すか」ではなく、**参照の集約族を製品にどう位置づけるか**
+（Reference固有のままか、製品registryへ追加提案するか）である（後者は#988 Ownerの領域）。
+
 ## D7. 例示表の独立性と「期待 vs 実装」不一致診断（意味判断待ち）
 
 製品は出荷operatorの例示表を`*.tei.md`に置き、**実装と独立に手で決める**ことを要求し、
