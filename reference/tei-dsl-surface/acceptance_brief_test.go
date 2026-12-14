@@ -320,3 +320,31 @@ func TestPostDecisionProcedureCoversTheDecisions(t *testing.T) {
 		t.Fatalf("post-decision procedure does not link the drafts")
 	}
 }
+
+// The remaining-work split must keep the three buckets and every decision, so a
+// reader can see what is possible here, what waits for the owner, and what waits
+// for an environment.
+func TestRemainingWorkSplitsTheThreeBuckets(t *testing.T) {
+	path := filepath.Join("..", "..", "plan", "design", "DSL_SURFACE_REMAINING_WORK_2026-12-15.md")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read remaining work: %v", err)
+	}
+	text := string(raw)
+	for _, heading := range []string{"## A. 本worktreeで可能", "## B. Owner判断が前提", "## C. 環境・合意が前提"} {
+		if !strings.Contains(text, heading) {
+			t.Fatalf("remaining work misses %q", heading)
+		}
+	}
+	for _, id := range []string{"D1", "D2", "D3", "D4", "D5", "D6", "D7"} {
+		if !strings.Contains(text, id) {
+			t.Fatalf("remaining work misses %s", id)
+		}
+	}
+	if !strings.Contains(text, "NOT RUN") {
+		t.Fatalf("remaining work does not keep the NOT RUN items visible")
+	}
+	if !strings.Contains(text, "DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md") {
+		t.Fatalf("remaining work does not link the brief")
+	}
+}
