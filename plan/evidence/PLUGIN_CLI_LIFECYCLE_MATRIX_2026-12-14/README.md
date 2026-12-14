@@ -472,6 +472,38 @@ plugin-plan-recheck, plugin-revocation-list, plugin-trust-directory, project-ind
 
 採用した子: `oss-closure-analysis`（[oss-closure-feasibility.md](oss-closure-feasibility.md)）は、walker と catalog の再利用、環境選択が `notEstablished` に明記されている点をコードで示しており、**私の設計判断と一致**したため記録として残す。
 
+### 8.6 レビュー指摘を受けて `-version` を足した（順序で起点を選ばない）
+
+**PR にレビュー指摘が付いていた**（`2026-12-14T15:43Z`）。私が書いていないコメントで、3点の指摘があった。いずれも妥当だったため、実装と実測で確かめて反映した。
+
+中心の指摘は「**単に安定 sort するだけでは版の意味が確定しない**」である。実測すると、`-workspace` は loader が順序を正規化するが、**`-world` は復号した配列の順序をそのまま保つ**。したがって位置で選ぶと**入力経路によって答えが変わる**。
+
+したがって **sort ではなく明示選択**にした。`findDeclaredPlugin(plugins, id, version)`:
+
+| 入力 | 挙動 |
+| --- | --- |
+| `-version` 空 | **唯一の宣言だけ許容**。複数版は `INVALID_ARGUMENT`・exit 2（`multiple declarations`）。**配列順は問わない** |
+| `-version 指定` | その版だけを選ぶ。**未宣言の版は版を名指して拒否**（`is not declared at version "9.9.9"`）。別IDへはフォールバックしない |
+| `-package` と併用 | **拒否**（`accepts -version only with -plugin: package bytes already fix the version`）。**黙って無視しない** |
+
+3コマンド（closure・coupling・candidate-set）に同じ形で適用した。**既存の walker と coupling projection は変えていない**（レビューの見込みどおり）。
+
+#### 試験（レビュー提案の fixture をそのまま）
+
+`TestDeclaredVersionSelectsTheRootRegardlessOfCatalogOrder`: 同ID2版が**別の依存先**を要求する fixture（1.0.0→provider.a、2.0.0→provider.b）。`tei world` で作った world JSON の **plugins 配列を反転**して `-world` に渡し、両経路で「版未指定→拒否」「明示版→起点versionと到達先が一致」「未知版→名指して拒否」、加えて `-package`+`-version` の拒否を固定した。
+
+`TestFindDeclaredPluginDoesNotChooseAVersionByOrder` も拡張（順序対照＋明示版の順序非依存＋未知版＋別ID不選択）。
+
+#### 広告の二つの源を測って分けた
+
+負例対照の途中で、**`optionalFlags`（型付き）は受理flagの許可表から、`optional`（散文）は宣言テキストから来る別の源**であることが分かった（散文だけ外しても試験が通ってしまい、実装を読んで判明）。片方だけを検査する表明は空振りするため、`TestEveryAdvertisedPluginCommandRuns` に**両方**を要求する表明を足した:
+
+- `optionalFlags` が `version` を載る（許可表が欠ければ落ちる）
+- 散文が `-version` を名指す（宣言テキストが欠ければ落ちる）
+- `-version 1.0.0` で3コマンドとも `ok`・`source=declared-plugin`・`declaredPlugin.version=1.0.0`
+
+**負例対照は2通り**（許可表を外す／散文を外す）で、どちらも FAIL することを実測し、戻して `ok`。**最初は片方しか効いていなかった**ことも記録しておく。
+
 ### 8.5 他セッションが私の実装の欠陥を直した（調整の記録）
 
 **同じ branch に別セッションが `36705bdee7`（`fix(plugin): refuse ambiguous declared dependency roots`）を push していた。** 私の `findDeclaredPlugin` は、Workspace が**同じ ID を複数宣言している**場合に**最初の1件を黙って返していた**。版順で選んでしまう欠陥である。
