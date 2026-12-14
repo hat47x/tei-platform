@@ -576,8 +576,10 @@ JSON行・CSV行の両方で同じ`satisfied`。製品validate・製品CLI観測
   製品builtin/選択語彙の一致（`TestReferenceImplementationNamesMatchProductBuiltins`・
   `TestProductBuiltinVocabularyIsClassified`・`TestProductSelectionVocabularyMatchesTheReference`）
   は照合済み（上記§2）。製品側runtimeの実装選択実行はNOT RUN。
-- **NOT RUN**: `required-if` / `not overlapping` のpredicate、`absent as open`の読み替え
-  （参照の`mapAbsent`はzero/emptyのみ）、スカラScope（意味決定待ち）。
+- **NOT RUN**: `required-if` / `not overlapping` のpredicate、スカラScope（意味決定待ち）。
+  `absent as`の読み替えは参照が運ぶ型族に一致する: `zero`（number）・`empty`（text）は
+  `mapAbsent`が実装。`open`（date）・`false`（truth）は参照が運ばないday/truth族に属し、
+  語彙分類（`TestProductBuiltinVocabularyIsClassified`のnot-carried）と同じ意図的範囲外。
   行スコープ評価（Tri×Coverage合成）・数値集約（sum/count/mean/min/max）・`distinct_at_most`・
   `for each`グループ化は実装・照合済み（§2・`scopes.go`/`aggregates`/`groups` fixture）。
 - **NOT RUN**: 製品Workspace Loaderとの同値の一般化。本記録は
