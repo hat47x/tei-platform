@@ -265,3 +265,7 @@ tei project-index -workspace <root> -trace <feature-id>
 6. **索引の意味的正しさ** — `summary` が単位の実際の境界と合っているかは機械では判定できない。Owner の確認と、Source Index の被覆を別の証拠として扱う。
 
 次の最小段階は、索引の更新（移動・改名・追加の追随）を提案として返すことです。`-format text`、`-trace <feature-id>`、`testdata/project-index` と `examples/project-index` の段階的な例は初版に含めました。いずれも新しい意味正本や第二の索引を作りません。
+
+### Trace の静的到達性検査
+
+`cmd/tei/project_index_trace.go` は `projectindex.Build` の戻り値を `index` に束縛し、`index.TraceFeature(id)` を実際に呼ぶ。既存の declared-mechanism-wiring 検査はレシーバーの型を追跡しないため、この別パッケージのメソッド呼出しを到達として数えない（run 49331678497）。その観測限界として `internal/projectindex` の基準を 1 とする。CLI の Trace 回帰試験は維持し、未使用宣言を追加で許容する判断ではない。

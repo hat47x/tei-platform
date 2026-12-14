@@ -10,9 +10,9 @@ import (
 // It is built from the same Index the whole map uses; it is not a second
 // computation and it does not add a dependency that the map did not observe.
 type Trace struct {
-	Feature      Feature     `json:"feature"`
-	Path         []Feature   `json:"path"`
-	Children     []Feature   `json:"children"`
+	Feature  Feature   `json:"feature"`
+	Path     []Feature `json:"path"`
+	Children []Feature `json:"children"`
 	// Incoming contains only edges whose target is this feature (kind=feature).
 	// It is not a reverse index of every subject owned by the feature.
 	Incoming     []Reference `json:"incoming"`
