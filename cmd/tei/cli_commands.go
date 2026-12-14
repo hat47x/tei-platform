@@ -15,6 +15,7 @@ import (
 // that cannot be dispatched is not advertised, and a name that is advertised
 // is not reported as an unknown command.
 var acceptedCommands = []string{
+	"collection-save",
 	"application-release-compatibility",
 	"adoption-plan",
 	"application-api",
@@ -135,6 +136,8 @@ var helperDispatchedCommands = []string{
 	"plugin-plan-recheck",
 	"plugin-package-sign",
 	"plugin-package-verify",
+	"plugin-trust-directory",
+	"plugin-revocation-list",
 	"plugin-package-adoption",
 	"plugin-package-switch",
 	"plugin-catalog-search",
@@ -236,6 +239,10 @@ func entryHelpText() string {
 	out.WriteString("is the same command as `tei plugin-lock`. The flat name stays the wire name.\n")
 	out.WriteString("\n")
 	out.WriteString("To start a new workspace from a template, run `tei init -h`.\n")
+	out.WriteString("\n")
+	out.WriteString("For how to write TEI source (which declarations exist and where they belong),\n")
+	out.WriteString("see docs/syntax-reference.md and docs/README.md in the TEI repository,\n")
+	out.WriteString("using the documentation for the version of this CLI.\n")
 	out.WriteString("\n")
 	out.WriteString("A command name this CLI does not dispatch is refused.\n")
 	return out.String()

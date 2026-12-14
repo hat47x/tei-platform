@@ -1,0 +1,8 @@
+{
+  "rule": {
+    "id": "sales.order_line.note_positive",
+    "kind": "positive",
+    "attribute": "sales.order_line.note"
+  },
+  "attributeType": "std.text"
+}

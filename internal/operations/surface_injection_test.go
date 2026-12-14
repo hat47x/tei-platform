@@ -110,11 +110,11 @@ func TestOperationAPICarriesTheDeclaringPattern(t *testing.T) {
 	}
 }
 
-// TestOperationContractRefusesADeclaredReadThroughAnUnreachableMapping fixes the
-// honest refusal for a declared operation whose data has a persistence mapping
-// only in a database the application does not alias: the contract would describe
-// storage the application cannot reach.
-func TestOperationContractRefusesADeclaredReadThroughAnUnreachableMapping(t *testing.T) {
+// TestOperationContractRefusesADeclaredOperation fixes the honest refusal for
+// a declared-only operation: the standard contract is derived only for the
+// operations the derivation carries (origin derived or overridden). A declared
+// operation is design intent; the surface keeps its declaration and gap.
+func TestOperationContractRefusesADeclaredOperation(t *testing.T) {
 	world := referenceWorld(t)
 
 	_, err := BuildOperationContract(world, "order_entry", "order_entry.read.customer.customer")
@@ -124,8 +124,8 @@ func TestOperationContractRefusesADeclaredReadThroughAnUnreachableMapping(t *tes
 	for _, want := range []string{
 		"order_entry.read.customer.customer",
 		"declared",
-		"customer.customer",
-		"reachable",
+		"origin",
+		"design intent",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("refusal must name %q: %v", want, err)
@@ -170,8 +170,8 @@ func TestDialogueIndexCarriesTheDeclarationState(t *testing.T) {
 	if unsupported == nil {
 		t.Fatalf("the undeclared contract must be listed as unsupported: %+v", index.Unsupported)
 	}
-	if !strings.Contains(unsupported.Reason, "declared") || !strings.Contains(unsupported.Reason, "reachable") {
-		t.Fatalf("the unsupported reason must name the declaration and reachability: %q", unsupported.Reason)
+	if !strings.Contains(unsupported.Reason, "declared") || !strings.Contains(unsupported.Reason, "design intent") {
+		t.Fatalf("the unsupported reason must name the declaration and the origin: %q", unsupported.Reason)
 	}
 }
 
@@ -222,7 +222,7 @@ func TestApplicationScreenNamesUndeclarableOperations(t *testing.T) {
 		t.Fatalf("declared command must be unplaced with a reason, not dropped: %+v", screen.Unplaced)
 	}
 	readReason, ok := reasons["order_entry.read.customer.customer"]
-	if !ok || !strings.Contains(readReason, "reachable") {
-		t.Fatalf("declared read over an unreachable mapping must be unplaced with its reason: %+v", screen.Unplaced)
+	if !ok || !strings.Contains(readReason, "design intent") {
+		t.Fatalf("declared read must be unplaced with the origin reason: %+v", screen.Unplaced)
 	}
 }

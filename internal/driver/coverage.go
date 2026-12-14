@@ -1,8 +1,8 @@
-// Package coverage holds the one authority that decides whether a
+// The driver package holds the one authority that decides whether a
 // header-detail Contract Query returns every row of its Relation.
 // The product CLI and the target generator read it, so a generated application
 // and `tei view` cannot disagree about what "complete" means.
-package coverage
+package driver
 
 import (
 	"fmt"
@@ -13,6 +13,7 @@ import (
 	"tei/internal/database/persistence"
 	"tei/internal/environment"
 	"tei/internal/realization"
+	"tei/internal/semantic/validationeval"
 )
 
 // HeaderDetailCoverage says whether the rows a header-detail Contract Query
@@ -46,18 +47,30 @@ type HeaderDetailCoverage struct {
 	// against. Reason says, when not, the first condition that failed.
 	Basis  string `json:"basis,omitempty"`
 	Reason string `json:"reason,omitempty"`
+	// Coverage is the three-valued statement the view reports: complete, a part
+	// of the relation was read, or nothing could be established at all (no
+	// realization, no mapping, or more than one candidate). A missing
+	// realization or mapping is unestablished, not partly read.
+	Coverage validationeval.Coverage `json:"coverage,omitempty"`
 }
 
 // QualifyHeaderDetailCoverage matches the Query a header-detail Pattern runs
 // on provider against the Workspace's relation storage. It never returns an
 // error: a Query that cannot be matched is partial, with the reason.
 func Qualify(binding realization.HeaderDetailContractQueryBinding, relation core.CanonicalID, relationTargetData core.CanonicalID, provider environment.DatabaseProvider, realizations []realization.ContractQuerySQLRealization, mappings []persistence.Mapping) HeaderDetailCoverage {
-	out := HeaderDetailCoverage{Declared: string(binding.CoversRelation)}
+	out := HeaderDetailCoverage{Declared: string(binding.CoversRelation), Coverage: validationeval.CoveragePartial}
 	if binding.CoversSome {
 		out.Declared = "some"
 	}
 	target := relationTargetData
 	partial := func(format string, args ...any) HeaderDetailCoverage {
+		out.Reason = fmt.Sprintf(format, args...)
+		return out
+	}
+	// Nothing establishes which storage or which query the rows come from:
+	// that is unestablished, not "a part was read".
+	unestablished := func(format string, args ...any) HeaderDetailCoverage {
+		out.Coverage = validationeval.CoverageUnestablished
 		out.Reason = fmt.Sprintf(format, args...)
 		return out
 	}
@@ -78,12 +91,12 @@ func Qualify(binding realization.HeaderDetailContractQueryBinding, relation core
 			continue
 		}
 		if sqlRealization != nil {
-			return partial("Contract Query %s has more than one SQL realization for %s", binding.Target.Identity(), provider)
+			return unestablished("Contract Query %s has more than one SQL realization for %s", binding.Target.Identity(), provider)
 		}
 		sqlRealization = candidate
 	}
 	if sqlRealization == nil {
-		return partial("Contract Query %s has no SQL realization for %s", binding.Target.Identity(), provider)
+		return unestablished("Contract Query %s has no SQL realization for %s", binding.Target.Identity(), provider)
 	}
 
 	var mapping *persistence.Mapping
@@ -91,25 +104,25 @@ func Qualify(binding realization.HeaderDetailContractQueryBinding, relation core
 		candidate := &mappings[i]
 		if candidate.Database == binding.Target.Database && candidate.SemanticData == target {
 			if mapping != nil {
-				return partial("database %s has more than one persistence mapping of %s", binding.Target.Database, target)
+				return unestablished("database %s has more than one persistence mapping of %s", binding.Target.Database, target)
 			}
 			mapping = candidate
 		}
 	}
 	if mapping == nil {
-		return partial("database %s has no persistence mapping of %s", binding.Target.Database, target)
+		return unestablished("database %s has no persistence mapping of %s", binding.Target.Database, target)
 	}
 	var storage *persistence.RelationStorageMapping
 	for i := range mapping.RelationStorage {
 		if mapping.RelationStorage[i].Relation == relation {
 			if storage != nil {
-				return partial("persistence mapping %s declares storage of %s more than once", mapping.ID, relation)
+				return unestablished("persistence mapping %s declares storage of %s more than once", mapping.ID, relation)
 			}
 			storage = &mapping.RelationStorage[i]
 		}
 	}
 	if storage == nil || len(storage.Components) == 0 {
-		return partial("persistence mapping %s does not say how %s is stored", mapping.ID, relation)
+		return unestablished("persistence mapping %s does not say how %s is stored", mapping.ID, relation)
 	}
 
 	shape, err := parseRelationRead(sqlRealization.Source)
@@ -164,6 +177,7 @@ func Qualify(binding realization.HeaderDetailContractQueryBinding, relation core
 	}
 
 	out.Complete = true
+	out.Coverage = validationeval.CoverageComplete
 	out.Basis = fmt.Sprintf("the SQL of %s reads %s where %s, as persistence mapping %s stores %s, with no other condition or limit",
 		sqlRealization.Identity(), mapping.Table, strings.Join(matched, " and "), mapping.ID, relation)
 	return out

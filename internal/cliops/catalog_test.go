@@ -51,6 +51,17 @@ func TestExitRulesAreTheSingleConventionalTable(t *testing.T) {
 		// The diagnostic view answers with a negative candidates-are-not-
 		// authorized result, so it stays exit 1 like the other business answers.
 		{"UNVALIDATED_CANDIDATES", 1},
+		// The collection-save entrance states its own codes: a missing store
+		// configuration is the caller-problem default, and a refused save is a
+		// negative business answer.
+		{"POSTGRES_STORE_UNCONFIGURED", 2},
+		{"POSTGRES_STORE_COMPOSE_FAILED", 1},
+		{"OPERATION_NOT_DERIVED", 1},
+		{"OPERATION_UNBOUND", 1},
+		{"COLLECTION_DETAIL_SET_MISSING", 1},
+		{"COLLECTION_DETAIL_SET_SHAPE", 2},
+		{"COLLECTION_DIGEST_REQUIRED", 2},
+		{"COLLECTION_SAVE_FAILED", 1},
 		// Caller/input problems stay exit 2.
 		{"INVALID_WORLD", 2},
 		{"MIGRATION_PRECONDITION_FAILED", 2},
