@@ -215,10 +215,19 @@ go run ./tools/reference-workspace-layout -strict
 | --- | --- | --- |
 | `repo` | このチェックアウト | 対象外 |
 | `worktree` | このリポジトリの登録worktree | 置いてよい |
+| `container` | 登録worktreeを配下に持つ親ディレクトリ | 置いてよい |
 | `clone` | 同じリポジトリの別clone | **違反**（worktreeへ置き換える） |
 | `other` | 別リポジトリ | 置いてよい |
-| `scratch` | Git管理外、またはremoteの無いGit | **違反**（`.scratch/` へ移す） |
-| `file` | 直下のばらけたファイル | **違反**（`.scratch/` へ移す） |
+| `documented` | ワークスペースの `README.md` が名前を挙げる置き場 | 置いてよい |
+| `localstate` | `.git` の無いドットディレクトリ（道具・キャッシュ・検疫） | 報告のみ（違反ではない） |
+| `scratch` | Git管理外、またはremoteの無いGit（可視名） | **違反**（`.scratch/` へ移す） |
+| `file` | 直下のばらけたファイル（案内と恒久記録を除く） | **違反**（`.scratch/` へ移す） |
+
+**`container` / `localstate` / `documented` を違反にしない理由。** worktree を親の下にまとめる置き場・
+道具やキャッシュのドットディレクトリ・ワークスペースの `README.md` が挙げる置き場は、いずれも
+**ワークスペースが意図して直下に置いているもの**です。可視名で `.git` の無いディレクトリは
+`scratch` のまま違反なので、片付けの信号は残ります（根拠は
+[判定ツールの README](tools/reference-workspace-layout/README.md)）。
 
 **`.scratch/` ディレクトリ自体は違反にしません。** 他のscratchの移動先だからです。
 

@@ -153,7 +153,9 @@ func %[2]s(values, limits []NumberReading) bool {
 // coverage of the read and the operator's statement about a partly read
 // relation (%[11]q).
 func %[3]s(values, limits []NumberReading, coverage, partialWrite string) (Result, string, string, error) {
-	if coverage != "complete" && coverage != "partial" {
+	switch coverage {
+	case "complete", "partial", "unestablished":
+	default:
 		return "", "", "", fmt.Errorf("row-scoped comparison received the unknown coverage %%q", coverage)
 	}
 	if partialWrite != "" && partialWrite != "refutes on some rows" && partialWrite != "confirms on some rows" {

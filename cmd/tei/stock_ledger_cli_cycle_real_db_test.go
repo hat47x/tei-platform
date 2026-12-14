@@ -1057,10 +1057,10 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 	}
 	if partialBody.Coverage != "partial" ||
 		partialBody.Answers["stock.warehouse.stock.sku_unique"] != "undecided" ||
-		partialBody.Reasons["stock.warehouse.stock.sku_unique"] != "relation-partially-read" {
+		partialBody.Reasons["stock.warehouse.stock.sku_unique"] != "relation-partially-read (relation stock.warehouse.stock / attribute stock.stock_item.sku)" {
 		t.Fatalf("a partly read relation did not stay undecided with its reason: %s", rawPartial)
 	}
-	if !strings.Contains(partialPage, `<td>stock.warehouse.stock.sku_unique</td><td class="answer-undecided">undecided</td><td>relation-partially-read</td>`) {
+	if !strings.Contains(partialPage, `<td>stock.warehouse.stock.sku_unique</td><td class="answer-undecided">undecided</td><td>relation-partially-read (relation stock.warehouse.stock / attribute stock.stock_item.sku)</td>`) {
 		t.Fatalf("the screen does not show the undecided relation answer and its reason in cells:\n%s", partialPage)
 	}
 	relationServer.stop()
@@ -1210,6 +1210,128 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 			t.Fatalf("verification case %q did not agree: %s", one.Name, verified.stdout)
 		}
 	}
+
+	// The row-set comparison: every stock item's on_hand is at most 100, and
+	// some stock item's on_hand is above 100. Both are relation-wide answers
+	// over the same declared read, so the view and the generated application
+	// must agree on the Seed's warehouses: warehouse 1 holds 120, 0 and -15,
+	// warehouse 2 holds 40 and 75.
+	if err := writeFile(filepath.Join(workspace, "semantic", "stock", "row-set-rules.tei.md"), rowSetRuleDocument); err != nil {
+		t.Fatalf("cannot author the row-set rules: %v", err)
+	}
+	application, err = os.ReadFile(applicationPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registered := strings.Replace(string(application),
+		"    uses validation stock.warehouse.stock.sku_unique\n",
+		"    uses validation stock.warehouse.stock.sku_unique\n"+
+			"    uses validation stock.warehouse.stock.each_on_hand_at_most_100\n"+
+			"    uses validation stock.warehouse.stock.some_on_hand_above_100\n", 1)
+	if registered == string(application) {
+		t.Fatal("the Application did not carry the registration point the row-set rules extend")
+	}
+	if err := writeFile(applicationPath, registered); err != nil {
+		t.Fatalf("cannot register the row-set rules: %v", err)
+	}
+	rowSetManifest, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFile(manifestPath, string(rowSetManifest)+
+		"  - operator: stock.every_on_hand_at_most\n    use: tei.number.every-at-most\n"+
+		"  - operator: stock.some_on_hand_above\n    use: tei.number.some-above\n"); err != nil {
+		t.Fatalf("cannot select the row-set implementations: %v", err)
+	}
+	if validated := runCLIWithEnv(t, cli, nil, "validate", "-workspace", workspace); validated.code != 0 {
+		t.Fatalf("the Workspace carrying the row-set rules did not validate: code=%d stdout=%s stderr=%s",
+			validated.code, validated.stdout, validated.stderr)
+	}
+
+	const (
+		everyRule = "stock.warehouse.stock.each_on_hand_at_most_100"
+		someRule  = "stock.warehouse.stock.some_on_hand_above_100"
+	)
+	for _, want := range []struct {
+		warehouse, every, some string
+	}{
+		{"1", "not-satisfied", "satisfied"},
+		{"2", "satisfied", "not-satisfied"},
+	} {
+		viewOut := runCLIWithEnv(t, cli, nil,
+			"view", "-workspace", workspace,
+			"-application", "stock_ledger",
+			"-pattern", "stock_ledger.warehouse_stock",
+			"-environment", "development",
+			"-input", "warehouse_id="+want.warehouse, "-format", "json",
+		)
+		if viewOut.code != 0 {
+			t.Fatalf("view of warehouse %s failed: code=%d stdout=%s stderr=%s",
+				want.warehouse, viewOut.code, viewOut.stdout, viewOut.stderr)
+		}
+		report := decodeView(t, viewOut.stdout)
+		if report.Result.Coverage != "complete" {
+			t.Fatalf("warehouse %s view coverage=%q, want complete", want.warehouse, report.Result.Coverage)
+		}
+		if got := report.Result.PerRelation[everyRule]; got != want.every {
+			t.Fatalf("warehouse %s view %s=%q, independently expected %q",
+				want.warehouse, everyRule, got, want.every)
+		}
+		if got := report.Result.PerRelation[someRule]; got != want.some {
+			t.Fatalf("warehouse %s view %s=%q, independently expected %q",
+				want.warehouse, someRule, got, want.some)
+		}
+		// A relation-wide rule is not answered row by row.
+		for key, answers := range report.Result.PerRow {
+			for _, rule := range []string{everyRule, someRule} {
+				if _, present := answers[rule]; present {
+					t.Fatalf("warehouse %s answered the relation rule %s for row %s", want.warehouse, rule, key)
+				}
+			}
+		}
+	}
+
+	rowSet := generateTarget(t, cli, workspace, filepath.Join(t.TempDir(), "row-set"), "example.com/stockcycle",
+		everyRule, someRule)
+	rowSetServer := startGeneratedServer(t, rowSet.binary, dsn)
+	for _, want := range []struct {
+		warehouse, every, some string
+	}{
+		{"1", "not-satisfied", "satisfied"},
+		{"2", "satisfied", "not-satisfied"},
+	} {
+		raw := rowSetServer.get(t, "/relations?warehouse_id="+want.warehouse)
+		var body struct {
+			Coverage string            `json:"coverage"`
+			Answers  map[string]string `json:"answers"`
+			Reasons  map[string]string `json:"reasons"`
+		}
+		if err := json.Unmarshal([]byte(raw), &body); err != nil {
+			t.Fatalf("/relations of warehouse %s did not answer JSON: %v (%s)", want.warehouse, err, raw)
+		}
+		if body.Coverage != "complete" {
+			t.Fatalf("warehouse %s generated coverage=%q, want complete", want.warehouse, body.Coverage)
+		}
+		if body.Answers[everyRule] != want.every {
+			t.Fatalf("warehouse %s generated %s=%q, independently expected %q (%s)",
+				want.warehouse, everyRule, body.Answers[everyRule], want.every, raw)
+		}
+		if body.Answers[someRule] != want.some {
+			t.Fatalf("warehouse %s generated %s=%q, independently expected %q (%s)",
+				want.warehouse, someRule, body.Answers[someRule], want.some, raw)
+		}
+		if len(body.Reasons) != 0 {
+			t.Fatalf("warehouse %s decided answers carry reasons: %v", want.warehouse, body.Reasons)
+		}
+	}
+	rowSetPage := rowSetServer.get(t, "/?warehouse_id=1")
+	if !strings.Contains(rowSetPage, `<td>stock.warehouse.stock.each_on_hand_at_most_100</td><td class="answer-not-satisfied">not-satisfied</td>`) {
+		t.Fatalf("the screen does not show the every-row answer in its own cell:\n%s", rowSetPage)
+	}
+	if !strings.Contains(rowSetPage, `<td>stock.warehouse.stock.some_on_hand_above_100</td><td class="answer-satisfied">satisfied</td>`) {
+		t.Fatalf("the screen does not show the some-row answer in its own cell:\n%s", rowSetPage)
+	}
+	rowSetServer.stop()
 }
 
 // environmentWithMigrationCredential is the example environment plus the secret
@@ -1249,6 +1371,65 @@ rule stock.stock_item.reserved_non_negative:
 | 20 | satisfied |
 | 0 | satisfied |
 | -5 | not-satisfied |
+`
+
+// rowSetRuleDocument is the two declared row-set Operators and their
+// relation-wide rules the acceptance adds last. The meaning is written once
+// here and read from the Seed's rows: every stock item's on_hand is at most
+// 100, and some stock item's on_hand is above 100. The examples the validator
+// checks against those meanings are the empty relation, a warehouse that holds
+// both a value above and a value below the limit, and one that holds neither.
+const rowSetRuleDocument = `# Row-set comparisons over the warehouse's stock
+
+## Rule
+
+` + "```tei" + `
+namespace stock
+
+operator stock.every_on_hand_at_most:
+  takes value: number of each row
+  takes limit: number
+  refutes on some rows
+
+operator stock.some_on_hand_above:
+  takes value: number of each row
+  takes limit: number
+  confirms on some rows
+
+rule stock.warehouse.stock.each_on_hand_at_most_100:
+  stock.stock_item.on_hand is stock.every_on_hand_at_most limit: 100 per stock.warehouse.stock
+
+rule stock.warehouse.stock.some_on_hand_above_100:
+  stock.stock_item.on_hand is stock.some_on_hand_above limit: 100 per stock.warehouse.stock
+` + "```" + `
+
+<!-- tei: cases of stock.every_on_hand_at_most expecting satisfied -->
+| value | limit |
+| --- | --- |
+| 40 | 100 |
+| 100 | 100 |
+
+<!-- tei: cases of stock.every_on_hand_at_most expecting not-satisfied -->
+| value | limit |
+| --- | --- |
+| 120 | 100 |
+| -15 | 100 |
+
+<!-- tei: cases of stock.every_on_hand_at_most expecting satisfied over no rows -->
+| value | limit |
+| --- | --- |
+
+<!-- tei: cases of stock.some_on_hand_above expecting satisfied -->
+| value | limit |
+| --- | --- |
+| 120 | 100 |
+| -15 | 100 |
+
+<!-- tei: cases of stock.some_on_hand_above expecting not-satisfied -->
+| value | limit |
+| --- | --- |
+| 40 | 100 |
+| 100 | 100 |
 `
 
 // atMostRuleDocument is the declared Operator and the comparison rule the

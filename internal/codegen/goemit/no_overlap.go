@@ -107,7 +107,9 @@ func %[2]s(rows []PeriodRow, openEnded, grouped bool) bool {
 // that was seen settles it, but "no overlap" holds only when every row was
 // read and no unread date could change the answer.
 func %[3]s(rows []PeriodRow, coverage string, openEnded, grouped bool) (Result, string, string, error) {
-	if coverage != "complete" && coverage != "partial" {
+	switch coverage {
+	case "complete", "partial", "unestablished":
+	default:
 		return "", "", "", fmt.Errorf("no-overlap received the unknown coverage %%q", coverage)
 	}
 	silent := make([]bool, len(rows))
@@ -226,7 +228,7 @@ func %[3]s(rows []PeriodRow, coverage string, openEnded, grouped bool) (Result, 
 		return Undecided, "value-not-fetched", dateNotFetched, nil
 	case groupNotFetched:
 		return Undecided, "relation-key-not-fetched", %[8]q, nil
-	case coverage == "partial":
+	case coverage == "partial" || coverage == "unestablished":
 		return Undecided, "relation-partially-read", %[6]q, nil
 	case anySilent:
 		return Undecided, "value-null", dateNull, nil
