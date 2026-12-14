@@ -355,3 +355,58 @@ func compareCells(comparison *FixedCandidateComparison, caseID string, want []Fi
 		}
 	}
 }
+
+// CompareFixedFixtureToEvaluatorAnswers compares the fixture's hand-written
+// expectations with the answers the evaluator gave during this report's
+// verification (Check.Got) — not with the generator's derived expectations.
+//
+// The distinction is what makes this the mutant-detection half of the fixture:
+// the generator derives its expectations from the declarations, so a wrong
+// implementation leaves the generated candidates untouched and only the
+// evaluator's answers move. A fixture expectation the evaluator was not asked
+// about is reported as "evaluator-not-asked" instead of silently counting as
+// agreement.
+func CompareFixedFixtureToEvaluatorAnswers(report Report, fixture FixedCandidateFixture) []FixedCandidateMismatch {
+	got := map[string]map[string]string{}
+	for _, check := range report.Verification.Checks {
+		rules, known := got[check.CaseID]
+		if !known {
+			rules = map[string]string{}
+			got[check.CaseID] = rules
+		}
+		rules[check.RuleID] = check.Got
+	}
+	var out []FixedCandidateMismatch
+	answer := func(caseID, ruleID, expected string) {
+		rules, asked := got[caseID]
+		answerGot, answered := "", false
+		if asked {
+			answerGot, answered = rules[ruleID]
+		}
+		switch {
+		case !asked || !answered:
+			out = append(out, FixedCandidateMismatch{
+				CaseID: caseID,
+				Kind:   "evaluator-not-asked",
+				Detail: fmt.Sprintf("rule %s: the fixture expects %q, but the verification holds no answer for this case", ruleID, expected),
+			})
+		case answerGot != expected:
+			out = append(out, FixedCandidateMismatch{
+				CaseID: caseID,
+				Kind:   "evaluator-answer",
+				Detail: fmt.Sprintf("rule %s: the fixture expects %q, the evaluator answered %q", ruleID, expected, answerGot),
+			})
+		}
+	}
+	for _, c := range fixture.SingleRecordCases {
+		for ruleID, expected := range c.Expect {
+			answer(c.CaseID, ruleID, expected)
+		}
+	}
+	for _, c := range fixture.RelationCases {
+		for ruleID, expected := range c.Expect {
+			answer(c.CaseID, ruleID, expected)
+		}
+	}
+	return out
+}

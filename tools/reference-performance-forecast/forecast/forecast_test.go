@@ -1,8 +1,11 @@
 package forecast
 
 import (
+	"encoding/json"
 	"math"
 	"math/rand"
+	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 
@@ -358,4 +361,150 @@ func workloadSet(t *testing.T, count int) []*spec.Workload {
 		out = append(out, testWorkload("w-"+strconv.Itoa(i), 8000+i*700, spec.StrategyHash, 1+i%4))
 	}
 	return out
+}
+
+func TestPMB1PerTargetProvenance(t *testing.T) {
+	workloads := workloadSet(t, 54)
+	var obs []TrainObservation
+	for _, w := range workloads {
+		obs = append(obs, syntheticObservation(w))
+	}
+	a, _, err := CalibratePerTarget(obs, 1.0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(a.TrainProfileIDs) == 0 || len(a.TrainWorkloadFingerprints) == 0 || len(a.TrainRunIDs) == 0 {
+		t.Fatal("per-target artifact lacks calibration provenance")
+	}
+	if a.EnvironmentFingerprint == "" {
+		t.Fatal("per-target artifact lacks environment fingerprint")
+	}
+	// Same training observations must be refused as a holdout.
+	if _, err := EvaluateHoldout(a, obs, EvaluateOptions{}); err == nil {
+		t.Fatal("per-target artifact accepted the training set as an independent holdout")
+	}
+	// Stripping provenance must also be refused (not silently independent).
+	stripped := *a
+	stripped.TrainProfileIDs = nil
+	stripped.TrainWorkloadFingerprints = nil
+	stripped.TrainRunIDs = nil
+	disjoint := []TrainObservation{syntheticObservation(testWorkload("disjoint-pmb1", 987654, spec.StrategyHash, 1))}
+	disjoint[0].RunIDs = []string{"run-disjoint-pmb1"}
+	disjoint[0].EnvironmentFingerprint = a.EnvironmentFingerprint
+	if _, err := EvaluateHoldout(&stripped, disjoint, EvaluateOptions{}); err == nil {
+		t.Fatal("artifact without provenance was treated as an independent holdout")
+	}
+}
+
+func TestPMB2DeclaredFieldsMustExist(t *testing.T) {
+	dir := t.TempDir()
+	workloads := workloadSet(t, 12)
+	var receipts []spec.Receipt
+	for _, w := range workloads {
+		receipts = append(receipts, validReceipt(w, "run-"+w.ID, 0, spec.AllTargets))
+	}
+	// Declared but absent numeric field is refused by the JSON loader.
+	declared := receipts[0]
+	declared.Outcome.MeasuredTargets = []string{spec.TargetWallMS, spec.TargetCPUMS}
+	path := filepath.Join(dir, "missing-field.json")
+	raw, _ := json.Marshal(declared)
+	// Strip cpu_ms from the JSON while keeping the declaration.
+	var doc map[string]any
+	json.Unmarshal(raw, &doc)
+	outcome := doc["outcome"].(map[string]any)
+	delete(outcome, "cpu_ms")
+	raw, _ = json.MarshalIndent(doc, "", " ")
+	os.WriteFile(path, raw, 0o644)
+	var loaded spec.Receipt
+	if err := spec.LoadJSON(path, &loaded); err == nil {
+		t.Fatal("declared cpu_ms with absent JSON field was accepted")
+	}
+	// Explicit zero stays accepted when declared and present.
+	zero := receipts[1]
+	zero.Outcome.MeasuredTargets = []string{spec.TargetWallMS, spec.TargetTempMB}
+	zeroPath := filepath.Join(dir, "explicit-zero.json")
+	raw, _ = json.Marshal(zero)
+	os.WriteFile(zeroPath, raw, 0o644)
+	var loadedZero spec.Receipt
+	if err := spec.LoadJSON(zeroPath, &loadedZero); err != nil {
+		t.Fatalf("explicit measured zero rejected: %v", err)
+	}
+	// RunID/Join.RunID mismatch is refused.
+	mismatch := receipts[2]
+	mismatch.Join = &spec.JoinContext{OperationName: "op", RunID: "other-run", RequestID: "req", Attempt: 1}
+	if err := mismatch.Validate(); err == nil {
+		t.Fatal("receipt with join run_id differing from run_id accepted")
+	}
+	// Embedded concern with a different run identity is refused.
+	embedded := receipts[3]
+	embedded.Join = &spec.JoinContext{OperationName: "op", RunID: embedded.RunID, RequestID: "req", Attempt: 1}
+	embedded.Concern = &spec.ConcernBinding{Join: spec.JoinContext{OperationName: "op", RunID: "another-run", RequestID: "req", Attempt: 1}}
+	if err := embedded.Validate(); err == nil {
+		t.Fatal("receipt embedding a concern from another run accepted")
+	}
+}
+
+func TestPMB4FingerprintAndBoundary(t *testing.T) {
+	workloads := workloadSet(t, 12)
+	r1 := validReceipt(workloads[0], "run-a", 0, spec.AllTargets)
+	// Same workload under a different profile id: refused, not a new group.
+	r2 := validReceipt(workloads[0], "run-b", 1, spec.AllTargets)
+	r2.ProfileID = "renamed-same-workload"
+	r2.Profile.ID = "renamed-same-workload"
+	if _, err := AggregateReceipts([]spec.Receipt{r1, r2}); err == nil {
+		t.Fatal("same workload fingerprint under two profile ids was accepted as separate groups")
+	}
+	// Different per-target boundary changes the environment fingerprint.
+	b1 := validReceipt(workloads[1], "run-bnd-1", 0, spec.AllTargets)
+	b2 := validReceipt(workloads[1], "run-bnd-2", 1, spec.AllTargets)
+	b2.Outcome.Measurement.Targets[spec.TargetWallMS] = spec.TargetMeasurement{
+		Unit: "ms", Method: "synthetic-test", Boundary: "startup-inclusive wall clock"}
+	env1 := spec.EnvironmentFingerprint(&b1)
+	env2 := spec.EnvironmentFingerprint(&b2)
+	if env1 == env2 {
+		t.Fatal("per-target boundary change did not change the environment fingerprint")
+	}
+	if _, err := AggregateReceipts([]spec.Receipt{b1, b2}); err == nil {
+		t.Fatal("mixed per-target measurement boundaries accepted for one calibration")
+	}
+}
+
+func TestPMB5PartialPrimaryCannotDecide(t *testing.T) {
+	workloads := workloadSet(t, 54)
+	var obs []TrainObservation
+	for _, w := range workloads {
+		obs = append(obs, syntheticObservation(w))
+	}
+	full, err := Calibrate(obs, FitConfig{Lambda: 1, OffsetPrior: true, Method: MethodHybrid})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Build evaluations where RSS is missing from the test set: the primary
+	// metric becomes unqualified and family selection must refuse. Copies, so
+	// the calibration observations stay complete.
+	wallOnly := make([]TrainObservation, 0, 20)
+	for _, ob := range obs[:20] {
+		ob.Measured = map[string]bool{spec.TargetWallMS: true}
+		ob.Medians = map[string]float64{spec.TargetWallMS: ob.Medians[spec.TargetWallMS]}
+		wallOnly = append(wallOnly, ob)
+	}
+	a := full
+	a.TrainProfileIDs = []string{"train-a"}
+	a.TrainWorkloadFingerprints = []string{"fp-train-a"}
+	a.TrainRunIDs = []string{"run-train-a"}
+	ev, err := EvaluateHoldout(a, wallOnly, EvaluateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ev.PrimaryQualified {
+		t.Fatal("wall-only evaluation qualified the primary metric")
+	}
+	results := []FamilyResult{
+		{Family: "M0", Evaluation: ev},
+		{Family: "M1", Evaluation: ev},
+	}
+	decision := DecideSelection(results, PreregCriteria{PrimaryTargets: []string{spec.TargetWallMS, spec.TargetPeakRSS}})
+	if decision.SelectedFamily != "none" || decision.FinalPass {
+		t.Fatalf("partial evaluation decided a family: %+v", decision)
+	}
 }

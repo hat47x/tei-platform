@@ -71,7 +71,7 @@ func legacySchema() physical.SchemaSnapshot {
 				Schema: "public", Name: "audit_log", Kind: physical.TableKindTable,
 				Columns: []physical.Column{
 					column("at", "timestamptz", 1, false),
-					column("payload", "jsonb", 2, true),
+					column("payload", "jsonb", 2, false),
 				},
 			},
 			{
@@ -570,7 +570,7 @@ func TestMappedDataWithoutBusinessKeyAsksForOne(t *testing.T) {
 			Schema: "public", Name: "audit_log", Kind: physical.TableKindTable,
 			Columns: []physical.Column{
 				column("at", "timestamptz", 1, false),
-				column("payload", "jsonb", 2, true),
+				column("payload", "jsonb", 2, false),
 			},
 		}},
 	}

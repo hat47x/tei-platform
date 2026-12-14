@@ -41,6 +41,7 @@
 | [`reference-projection-edit-check/`](../reference-projection-edit-check/) | Property/Table行の編集を、既存`reference-shared-acceptance`の手前で判定する参照。行がSource Identityとspan・Revisionを持ち、`APPLIED`以外ではSourceを1byteも変えない。損失のある写像は逆編集の門で閉じる。書込・Acceptanceは既存のものだけを使い、実UI・実Provider・Owner受理は示さない（#2497） |
 | [`reference-facet-mapping-check/`](../reference-facet-mapping-check/) | 標準データ構造と標準表現型の間の写像を、12列の写像契約と両側のFacetで突き合わせ、保持・損失・不適合・不明を判定する参照。読み取りの成功を編集逆写像の成功から分け、証拠のない保存主張は`unknown`へ落とす。合成fixtureのみで、実Provider・実Renderer・業務意味の受理は示さない（#4351 / #4350 S1） |
 | [`reference-facet-structure-check/`](../reference-facet-structure-check/) | 標準データ構造の族ごとに、直交Facetの記述で載るか・現行Sourceに場所が無い意味は何か・どの採用先（基礎型／合成型／意味Facet／標準Plugin／表現型）へ返すかをread-onlyで判定する参照。Core型の採用は判定せず`core-type`を拒否してADRへ戻す。多重度・単位は推定しない。合成descriptorのみで、実Provider・Owner意味受理は示さない（#4352 / #4350 S2） |
+| [`reference-graph-declarations/`](../reference-graph-declarations/) | 図の宣言駆動配置（geo・timeline）が読む文書を、TSV または実 PostgreSQL の行から作る参照。位置と瞬間を宣言された CRS・軸順・時計とともに書き、列名が違う表・非数値・非有限値は拒否する（位置の表を (y,x) として読めば転置した地図を描き、下流では区別できないため）。図は描かず、実地理・実時刻も主張しない |
 | [`reference-representation-binding-check/`](../reference-representation-binding-check/) | 意味を伴う表現インスタンスが1つのFunction Data Contextに所有され、Scope・grain・軸role・Selection・操作資格へ束縛されているかをread-onlyで検査する参照。Context外の配置、layoutを意味とする主張、SelectionをIdentityとする主張、Domain TimeとPlayback Timeの同一視、集約点の逆写像を拒否する。合成descriptorのみで、実Renderer・実Media再生・業務意味の受理は示さない（#4353 / #4350 S3） |
 | [`reference-planning-cpm/`](../reference-planning-cpm/) | 計画分野の最初の構造実証。宣言した作業・依存・WBS親子・専有資源から、単位時間のCPM日程を手計算の独立Expectedと照合して返す。WBS親子は先行関係として読まず（読む変異は循環になることを試験で固定）、循環は構成員を名指して拒否し、資源の直列化はCPMの答えを書き換えない別の問いとして返す。暦・確率的見積・実データ・製品CLI公開は未実装（#4660 TA-02） |
 | [`reference-solver-enumeration/`](../reference-solver-enumeration/) | Solver分野の最初の構造実証。宣言した整数変数のドメインを穷举列挙して制約を満たす割当の中から目的関数を最小化する。実行成功を最適性と同一視せず（TA-03 の教訓）、矛盾する制約は infeasible で返す。実 Solver Provider・混合整数計画・連続変数は未実装（#4660 TA-03） |
@@ -56,6 +57,7 @@
 | [`reference-sui-reference-consumer/`](../reference-sui-reference-consumer/) | SUIが返す`tai.reference.sui-document-reference/v0`のenvelopeを検査するread-only consumer。acceptedMeaningの一留、未レビュー本文の保留、同名Card・並行Edge・containment/affiliationのoccurrenceを保つことを確認する（P7、Product APIではない） |
 | [`reference-sui-record-projection/`](../reference-sui-record-projection/) | SUIの reference envelope から、開示判断つきの record 投影を作る read-only 参照（M3・M4・M5）。本文を運ばず、項目×開示先を present/withheld/unknown/not-applicable で返し、Source状態を宣言のまま使う |
 | [`reference-scope-isolation-matrix/`](../reference-scope-isolation-matrix/) | SUI の scope isolation 14経路（ADR-0059 gate 5）を言語非依存の機械可読行列として検査する。経路の網羅・coverage状態・根拠の有無を確かめ、SUI checkout を渡したときは試験名の実在まで照合する（認可の正本ではない） |
+| [`reference-state-machine/`](../reference-state-machine/) | 状態・イベント分野の最初の構造実証。宣言した状態機械に対してイベント列を検証し、宣言されていない遷移・未宣言のイベントを位置付きで拒否する——拒否されたイベントは状態を動かさない。手計算の独立Expectedと照合する。実Provider・実DB・実画面は未実装（#4660 の状態・イベント分野） |
 | [`reference-sui-interaction/`](../reference-sui-interaction/) | 画面操作とApplication Actionの接続例 |
 | [`reference-transform-runtime-engine/`](../reference-transform-runtime-engine/) | 決定的な変換処理の実行例 |
 | [`reference-transform-runtime-engine-build/`](../reference-transform-runtime-engine-build/) | 変換実行基盤の構築確認 |

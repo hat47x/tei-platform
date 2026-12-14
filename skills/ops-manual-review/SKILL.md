@@ -33,14 +33,42 @@ description: >-
 tei operations-manual -root <手順書ディレクトリ> -workspace <Workspace>
 ```
 
+## 変更手順書を点検するとき
+
+初回の変更（規則の追加）と二回目の変更（既存規則の書換え）のように、**手順書が名指す対象をこれから作る**場合は、`unresolved-rule` の読み方が変わる。
+
+- 未解決は**変更の対象**でありうる。手順書の誤記とも設計の漏れとも、まず決めない。対象が宣言されていないから未解決なのであり、手順書がそれを宣言される前の状態を書いている。
+- 判断には**状態を作って比べる**。変更前の Workspace、初回の変更を終えた Workspace、二回目の変更を終えた Workspace をそれぞれ用意し、`-workspace` を変えて実行する。未解決の集合が状態ごとに入れ替わること（変更前は両方、初回後は二回目の規則だけ、二回目後は置き換えられた規則だけ）が、変更対象を説明する。
+- `reference/workspace` そのものと照合すると両方の規則が未解決になる。**片方の状態だけで「解決した／していない」と読まない。**
+- 生成シナリオが0件で、全 step が `notGenerated` の `action-kind-not-pattern-capable` になるのは**欠陥ではない**。変更手順書は操作や Query を名指さないため、生成できる scenario が無い。
+- 散文に書かれた規則名は `declared:false` の `proseReferences` であり、未解決の散文参照になる。宣言済みとして答えない。
+
 ## 規程ガバナンスとの突き合わせ
 
 `-governance-workspace`（例: `examples/regulation-governance`）を渡すと、規程の意味モデル・決定表・規則を二つ目の読みとして照合する。
 
 - `decision:<operator-id>` は決定表を名指す。`rule:` は両方の読みから解決し、`citation.declaredIn` が宣言元を示す。
 - `approval:`・`exception:`・`control:` は TEI が実行可能な subject として公開していない運用で、`undeclared-control-step` の候補になる。
-- `governance-decision-gap` は「決定表はあるが手順が無い」候補点。`unresolved-decision` は「手順はあるが宣言が無い（または読んでいない）」。\n\n## 帳票・媒体との突き合わせ\n\n- `report-issue:`・`report-reissue:`・`report-correct:` は、Workspace が宣言する pattern と print-template を名指す。\n- `report-without-template`（手順はあるが媒体が無い）と `report-issue-procedure-gap`（媒体はあるが発行手順が無い）を分けて読む。gap の単位は発行だけで、再発行・訂正の欠落は任意の被覆（`consistency.reports`）。\n- 比較対象 Workspace が print-template を宣言しない場合は `notEvaluated` の `report-media-not-declared` を読む。発行の実行結果は扱わない。\n\n## 復旧・失敗時との突き合わせ\n\n- `fail:<operation-id>` は失敗時の記載、`recover:<record-kind>:<operation-id>` は復旧を決めるために読む記録種別（`run-log`・`effect-journal`・`access-journal`・`issue-log`・`operation-log`）。\n- `unknown-record-kind`（語彙外）・`recovery-without-failure`（復旧はあるが失敗の記載が無い）・`failure-procedure-gap`（effect を持つ操作にどちらも無い）を分けて読む。gap の単位は effect を持つ操作。\n- `consistency.failureProcedures` の被覆と `recordKinds` を読み、`citation` の effects とあわせて確認する。`notDerived` の `timeline-not-read` は「journal を読んでいない」ことの明示で、観測された事実と手順の期待を混ぜない。\n- journal の読み取り・復旧・再送・照会はこのSkillの範囲外（`tei operations-timeline` が担当）。\n- 実DB経路では、一覧（browse）の読取りだけを観測する（使い捨てPostgreSQL、`TEI_VIEW_PG_DSN` ゲート）。行の値・順序はSeedとORDER BYから独立に決め、手順の `expect` と対応づける。**観測しなかったstepは「not observed」として差を残し、満たされた期待と読まない**（作成・更新・Effect・通知・外部作用は未実行）。
-- 渡さない場合は `notEvaluated` に `governance-not-read` が入る。「読んでいない」と「宣言が無い」を混ぜない。
+- `governance-decision-gap` は「決定表はあるが手順が無い」候補点。`unresolved-decision` は「手順はあるが宣言が無い（または読んでいない）」。
+
+## 帳票・媒体との突き合わせ
+
+- `report-issue:`・`report-reissue:`・`report-correct:` は、Workspace が宣言する pattern と print-template を名指す。
+- `report-without-template`（手順はあるが媒体が無い）と `report-issue-procedure-gap`（媒体はあるが発行手順が無い）を分けて読む。gap の単位は発行だけで、再発行・訂正の欠落は任意の被覆（`consistency.reports`）。
+- Application が未指定または未知の場合、帳票stepの検査とcitationは `comparisonCoverage:unestablished` になり、citationは `declared:false`。比較対象外であって媒体不存在の確認ではない。
+- 比較対象 Workspace が print-template を宣言しない場合は `notEvaluated` の `report-media-not-declared` を読む。発行の実行結果は扱わない。
+
+## 復旧・失敗時との突き合わせ
+
+- `fail:<operation-id>` は失敗時の記載、`recover:<record-kind>:<operation-id>` は復旧を決めるために読む記録種別（`run-log`・`effect-journal`・`access-journal`・`issue-log`・`operation-log`）。
+- `unknown-record-kind`（語彙外）・`recovery-without-failure`（復旧はあるが失敗の記載が無い）・`failure-procedure-gap`（effect を持つ操作にどちらも無い）を分けて読む。gap の単位は effect を持つ操作。
+- `consistency.failureProcedures` の被覆と `recordKinds` を読み、`citation` の effects とあわせて確認する。`notDerived` の `timeline-not-read` は「journal を読んでいない」ことの明示で、観測された事実と手順の期待を混ぜない。
+- journal の読み取り・復旧・再送・照会はこのSkillの範囲外（`tei operations-timeline` が担当）。
+
+## 実DB経路での観測
+
+- 実DB経路では、一覧（browse）の読取りだけを観測する（使い捨てPostgreSQL、`TEI_VIEW_PG_DSN` ゲート）。行の値・順序はSeedとORDER BYから独立に決め、手順の `expect` と対応づける。**観測しなかったstepは「not observed」として差を残し、満たされた期待と読まない**（作成・更新・Effect・通知・外部作用は未実行）。
+- 渡さない場合は、`consistency.notEvaluated` に `governance-workspace-not-read`、`context.notDerived` と封筒要約の `notEvaluated` に `governance-not-read` が入る（同じ「読んでいない」でもフィールドごとに別コード）。「読んでいない」と「宣言が無い」を混ぜない。
 - 実承認・署名・Grant・失効の現在性、決定表の実行はこのSkillの範囲外。
 
 ## このSkillで決めないこと
@@ -57,6 +85,7 @@ tei operations-manual -root <手順書ディレクトリ> -workspace <Workspace>
 
 - 試験手順書: checks 9（両方向4件ずつ＋散文参照1件）・候補5・生成シナリオ1（3 step、解析可）・`notGenerated` 8・`diagnostics` 0。
 - SHO手順書の写し: `manual-without-application` 1件・`undesigned-action` 候補8件・生成0件・`notGenerated` 8件。
+- 変更手順書の対（初回と二回目）: 手順書**2冊**（`destination-order-change-first-change` 21 step、`destination-order-change-second-change` 16 step）・`unresolved-rule` **3件**（初回が足す`sales.order_line.unit_price_positive`と、二回目が書換える`sales.order_line.unit_price_non_negative`）・`unresolved-prose-reference` **4件**（同じ2規則で、いずれも`declared:false`）・生成シナリオ**0件**・`notGenerated` **37件**（全stepが`action-kind-not-pattern-capable`）・`diagnostics` 0。**生成シナリオが0件なのは欠陥ではない。** 変更手順書は操作やQueryを名指さないため、生成できるscenarioが無い。三状態（変更前・初回後・二回目後）で未解決の規則が入れ替わることは`internal/opsmanual/change_manual_test.go`が、この封筒の値は`cmd/tei/operations_manual_change_pair_test.go`が固定し、この箇条書きに書いた実測値は`cmd/tei/operations_manual_skill_facts_test.go`が封筒から数え直して照合している。
 - 生成Markdownはシナリオ翻訳に受理され、静的検証（パターン解決のみ）で3 step すべて検証された。実DB・認証・Command・WebのE2E、手順書の期待が実挙動で成立したことは未実施。
 - 関連するGo試験（`internal/opsmanual` の読み取り・境界・方向・散文・SHO）と repository の plan/architecture 検査は通る。
 
@@ -65,8 +94,18 @@ tei operations-manual -root <手順書ディレクトリ> -workspace <Workspace>
 - [設計: 運用手順書を知識資産として扱う](../../plan/design/OPERATION_MANUAL_AS_KNOWLEDGE_ASSET_2026-12.md)
 - [使い方: `tei operations-manual`](../../docs/operations-manual.md)
 - [独立Expectedの試験](../../internal/opsmanual/check_test.go)
-- [試験用手順書（受注運用）](../../testdata/operations-manual/order-entry/order-entry.ops.md)\n- [試験用手順書（帳票運用）](../../testdata/operations-manual/report-issuance/report-issuance.ops.md)\n- [帳票媒体を宣言する試験Workspace](../../testdata/template-fill)\n- [試験用手順書（復旧運用）](../../testdata/operations-manual/recovery/recovery.ops.md)
-- [この初版のIssue](https://github.com/hat47x/tei-platform/issues/7965)\n- [規程ガバナンスとの隙間のIssue](https://github.com/hat47x/tei-platform/issues/8125)\n- [帳票・媒体との隙間のIssue](https://github.com/hat47x/tei-platform/issues/8153)\n- [復旧・結果不明との隙間のIssue](https://github.com/hat47x/tei-platform/issues/8157)\n- [生成試験の実行のIssue](https://github.com/hat47x/tei-platform/issues/8187)
+- [試験用手順書（受注運用）](../../testdata/operations-manual/order-entry/order-entry.ops.md)
+- [試験用手順書（帳票運用）](../../testdata/operations-manual/report-issuance/report-issuance.ops.md)
+- [帳票媒体を宣言する試験Workspace](../../testdata/template-fill)
+- [試験用手順書（復旧運用）](../../testdata/operations-manual/recovery/recovery.ops.md)
+- [試験用手順書（変更手順書の対・初回）](../../testdata/operations-manual/destination-order-change/first-change.ops.md)
+- [試験用手順書（変更手順書の対・二回目）](../../testdata/operations-manual/destination-order-change/second-change.ops.md)
+- [この初版のIssue](https://github.com/hat47x/tei-platform/issues/7965)
+- [規程ガバナンスとの隙間のIssue](https://github.com/hat47x/tei-platform/issues/8125)
+- [帳票・媒体との隙間のIssue](https://github.com/hat47x/tei-platform/issues/8153)
+- [復旧・結果不明との隙間のIssue](https://github.com/hat47x/tei-platform/issues/8157)
+- [生成試験の実行のIssue](https://github.com/hat47x/tei-platform/issues/8187)
+- [実DB経路のIssue](https://github.com/hat47x/tei-platform/issues/8227)
 - [SHO側の次段階（sho-composer #61）](https://github.com/hat47x/sho-composer/issues/61)
 
 

@@ -357,17 +357,59 @@ func validateApplicationPatterns(w ir.World) []Diagnostic {
 	return out
 }
 
+// routeTemplateSentinel stands where a `{name}` segment sits during route
+// comparison. A literal segment cannot contain it, so a template and a literal
+// stay different routes while two templates of the same shape compare equal.
+const routeTemplateSentinel = "\x00param"
+
+// routeComparisonShape is the route as a router would match it, with every
+// `{name}` replaced by one sentinel.
+//
+// The parameter NAME is not part of the address: `/orders/{id}/accept` and
+// `/orders/{order_id}/accept` are reached by the same request. Comparing the
+// declared text made them two routes, so two commands could claim one address
+// and both would be published (design §U13 named the normalisation as a
+// remaining task; this closes it).
+//
+// A literal and a template remain distinct: `/orders/latest` and
+// `/orders/{id}` are different addresses, and the sentinel keeps them apart.
+// The sentinel is also kept out of the published document: the declared route
+// travels to `paths` verbatim, because a document that rewrote an author's
+// path would break path invariance.
+func routeComparisonShape(route string) string {
+	var b strings.Builder
+	for i := 0; i < len(route); i++ {
+		if route[i] != '{' {
+			b.WriteByte(route[i])
+			continue
+		}
+		end := strings.IndexByte(route[i+1:], '}')
+		if end < 0 {
+			// A `{` the author did not close is a literal character: refusing to
+			// guess what a half-written template means keeps the comparison
+			// from merging two routes over a typo.
+			b.WriteByte(route[i])
+			continue
+		}
+		b.WriteString(routeTemplateSentinel)
+		i += end + 1
+	}
+	return b.String()
+}
+
 // duplicateBindingRoutes reports a route+method pair that two interaction
 // commands in the same application bind. Two commands claiming the same caller
 // address would both look published, and a reader could not tell which one the
-// route reaches.
+// route reaches. The comparison is by route shape, so parameter names do not
+// disguise one address as two.
 func duplicateBindingRoutes(w ir.World) []Diagnostic {
 	type routeKey struct {
 		application core.CanonicalID
-		route       string
+		shape       string
 		method      string
 	}
 	owner := map[routeKey]core.CanonicalID{}
+	declared := map[routeKey]string{}
 	var out []Diagnostic
 	for _, app := range w.Applications {
 		for _, pattern := range app.Patterns {
@@ -376,20 +418,28 @@ func duplicateBindingRoutes(w ir.World) []Diagnostic {
 			}
 			for _, command := range pattern.Interaction.Commands {
 				for _, binding := range command.Bindings {
-					key := routeKey{application: app.ID, route: binding.Route, method: binding.Method}
-					if first, exists := owner[key]; exists && first != pattern.ID {
+					shape := routeComparisonShape(binding.Route)
+					key := routeKey{application: app.ID, shape: shape, method: binding.Method}
+					first, exists := owner[key]
+					if exists && first != pattern.ID {
+						// The message names both declared spellings, so an author
+						// sees why two differently written routes collide.
 						out = append(out, errFor(
 							subject.Subject{Kind: "application-pattern", ID: string(pattern.ID)},
 							"APPLICATION_PATTERN_INTERACTION_BINDING_ROUTE_DUPLICATE",
-							"pattern %s binds %s %s that pattern %s in application %s already binds",
+							"pattern %s binds %s %s that pattern %s in application %s already binds as %s; the parameter names differ, but a router reaches one address",
 							pattern.ID,
 							binding.Method,
 							binding.Route,
 							first,
 							app.ID,
+							declared[key],
 						))
-					} else if !exists {
+						continue
+					}
+					if !exists {
 						owner[key] = pattern.ID
+						declared[key] = binding.Route
 					}
 				}
 			}

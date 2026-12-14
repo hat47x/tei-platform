@@ -1,0 +1,230 @@
+{
+  "schemaVersion": "tei.cli.recipes/v0",
+  "ok": true,
+  "result": {
+    "schemaVersion": "tei.operations.standard-recipes/v0",
+    "effect": "read-only",
+    "worldFingerprint": "sha256:e7e1a755192f981303c85455557c337bef3331ee9b8d2f13616d29c72f3d71e4",
+    "modelRevision": "sha256:1f62bf481c557dfb8fd4a5dac0b1212ef5d60a96f3ebc17825c1411ace687d51",
+    "rule": {
+      "id": "tei.operations.standard-recipes",
+      "version": "v7",
+      "fingerprint": "sha256:0dd81b63f6c9efe4bdea4d0a1b78145ba3a97252ca2cb95b2dd720f3b1f62ef3"
+    },
+    "compositions": [
+      {
+        "application": "order_entry",
+        "data": "customer.customer",
+        "operations": [
+          "list",
+          "read"
+        ],
+        "operationIds": [
+          "order_entry.list.customer.customer",
+          "order_entry.read.customer.customer"
+        ],
+        "declarations": [
+          {
+            "pattern": "order_entry.customer_reference",
+            "kind": "reference",
+            "via": "relation",
+            "subject": "customer.customer"
+          }
+        ],
+        "replacements": [
+          {
+            "kind": "read",
+            "pattern": "order_entry.customer_reference"
+          }
+        ],
+        "conflicts": [],
+        "gaps": [],
+        "state": "usable",
+        "basis": "derived by the operation surface from alias master and mapping master_data.customer"
+      },
+      {
+        "application": "order_entry",
+        "data": "sales.order",
+        "operations": [
+          "list",
+          "read",
+          "create",
+          "update"
+        ],
+        "operationIds": [
+          "order_entry.list.sales.order",
+          "order_entry.read.sales.order",
+          "order_entry.create.sales.order",
+          "order_entry.update.sales.order"
+        ],
+        "declarations": [
+          {
+            "pattern": "order_entry.recent_orders",
+            "kind": "browse",
+            "via": "data",
+            "subject": "sales.order"
+          },
+          {
+            "pattern": "order_entry.order_record",
+            "kind": "record",
+            "via": "data",
+            "subject": "sales.order"
+          }
+        ],
+        "replacements": [
+          {
+            "kind": "list",
+            "pattern": "order_entry.recent_orders"
+          },
+          {
+            "kind": "read",
+            "pattern": "order_entry.order_record"
+          }
+        ],
+        "conflicts": [],
+        "gaps": [],
+        "state": "usable",
+        "basis": "derived by the operation surface from alias sales and mapping sales_core.order"
+      },
+      {
+        "application": "order_entry",
+        "data": "sales.order_line",
+        "operations": [
+          "list",
+          "read",
+          "create",
+          "update"
+        ],
+        "operationIds": [
+          "order_entry.list.sales.order_line",
+          "order_entry.read.sales.order_line",
+          "order_entry.create.sales.order_line",
+          "order_entry.update.sales.order_line"
+        ],
+        "declarations": [
+          {
+            "pattern": "order_entry.order_lines",
+            "kind": "header-detail",
+            "via": "relation",
+            "subject": "sales.order_line"
+          },
+          {
+            "pattern": "order_entry.order_lines_from_day",
+            "kind": "header-detail",
+            "via": "relation",
+            "subject": "sales.order_line"
+          }
+        ],
+        "replacements": [],
+        "conflicts": [
+          {
+            "kind": "list",
+            "detail": "patterns order_entry.order_lines and order_entry.order_lines_from_day both claim this operation; this rule does not choose one"
+          },
+          {
+            "kind": "read",
+            "detail": "patterns order_entry.order_lines and order_entry.order_lines_from_day both claim this operation; this rule does not choose one"
+          }
+        ],
+        "gaps": [],
+        "state": "usable",
+        "basis": "derived by the operation surface from alias sales and mapping sales_core.order_line"
+      },
+      {
+        "application": "repair_intake",
+        "data": "customer.customer",
+        "operations": [
+          "list",
+          "read"
+        ],
+        "operationIds": [
+          "repair_intake.list.customer.customer",
+          "repair_intake.read.customer.customer"
+        ],
+        "declarations": [
+          {
+            "pattern": "repair_intake.customer_reference",
+            "kind": "reference",
+            "via": "relation",
+            "subject": "customer.customer"
+          }
+        ],
+        "replacements": [
+          {
+            "kind": "read",
+            "pattern": "repair_intake.customer_reference"
+          }
+        ],
+        "conflicts": [],
+        "gaps": [],
+        "state": "usable",
+        "basis": "derived by the operation surface from alias customer_master and mapping master_data.customer"
+      }
+    ],
+    "unreached": [
+      {
+        "application": "order_entry",
+        "pattern": "order_entry.submit_order",
+        "kind": "command",
+        "subject": "sales.order.submit",
+        "reason": "capability-without-effect",
+        "detail": "capability sales.order.submit declares no effect on a data, so no derived operation can stand beside it",
+        "next": {
+          "kind": "effect",
+          "subject": "sales.order.submit",
+          "elements": [
+            "sales.order"
+          ],
+          "where": "sales",
+          "detail": "declares what sales.order.submit intends to change, which lets the command pattern bind to the derived write operation",
+          "basis": "the capability sales.order.submit declares no effect; a command pattern names it"
+        }
+      }
+    ],
+    "proposals": [
+      {
+        "kind": "effect",
+        "subject": "sales.order.submit",
+        "where": "sales",
+        "elements": [
+          "sales.order"
+        ],
+        "clears": [
+          "order_entry/order_entry.submit_order"
+        ],
+        "applications": [
+          "order_entry"
+        ],
+        "rank": 1,
+        "detail": "declares what sales.order.submit intends to change, which lets the command pattern bind to the derived write operation",
+        "basis": "ranked by coverage: this declaration reaches 1 unreached declaration(s) in 1 application(s). The counts cover every application in this Workspace. The order is how much each declaration reaches in this report, not which work matters first; that is the Owner's judgement"
+      }
+    ],
+    "summary": {
+      "applications": 2,
+      "compositions": 4,
+      "usable": 4,
+      "partial": 0,
+      "blocked": 0,
+      "unreached": 1,
+      "proposals": 1,
+      "undeclared": 0,
+      "declared": 4,
+      "operations": 12,
+      "gaps": 0,
+      "replacements": 4,
+      "conflicts": 2,
+      "maxOperationsPerData": 4
+    },
+    "authorityLimits": [
+      "composition-status-is-a-derived-read-only-projection",
+      "composition-status-is-not-execution-authority",
+      "declared-pattern-is-reported-beside-the-derivation-not-instead-of-it",
+      "a-replacement-is-copied-from-the-operation-surface-and-does-not-remove-the-derived-operation",
+      "a-conflict-is-reported-and-never-resolved-by-this-projection",
+      "a-missing-declaration-is-reported-and-never-invented",
+      "next-step-names-one-derivation-gap-and-does-not-choose-an-implementation",
+      "an-unreached-declaration-is-a-reading-of-the-declarations-not-a-verdict-that-it-is-wrong"
+    ]
+  }
+}

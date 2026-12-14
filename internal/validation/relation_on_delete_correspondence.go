@@ -6,6 +6,7 @@ import (
 	"tei/internal/core"
 	"tei/internal/database/persistence"
 	"tei/internal/ir"
+	"tei/internal/semantic"
 	"tei/internal/subject"
 )
 
@@ -93,11 +94,12 @@ func ValidateRelationOnDeleteCorrespondence(w ir.World) []Diagnostic {
 						continue
 					}
 
-					// The foreign keys of THIS mapping that point at the relation's
-					// target are the ones that could carry the policy.
+					// A target Data alone does not identify a Relation. Match the
+					// complete declared attribute pairs, not another role to the
+					// same target or a subset of a composite foreign key.
 					var carrying []persistence.ForeignKeyMapping
 					for _, fk := range mapping.ForeignKeys {
-						if semanticByMapping[fk.ReferencedMapping] == relation.Target {
+						if semanticByMapping[fk.ReferencedMapping] == relation.Target && foreignKeyMatchesRelationKeys(fk, relation) {
 							carrying = append(carrying, fk)
 						}
 					}
@@ -115,19 +117,38 @@ func ValidateRelationOnDeleteCorrespondence(w ir.World) []Diagnostic {
 					}
 
 					switch {
+					case len(relation.Keys) == 0 || relation.JoinTable != "":
+						out = append(out, Diagnostic{
+							Code:     "ON_DELETE_NOT_CARRIED_BY_STORAGE",
+							Severity: Warning,
+							Message: fmt.Sprintf(
+								"relation %s states on-delete %q, but correspondence to a direct foreign key on table %s cannot be established from its declared keys and storage path",
+								relation.ID, relation.OnDelete, mapping.Table),
+							Subject: &relationSubject,
+						})
 					case len(carrying) == 0:
 						out = append(out, Diagnostic{
 							Code:     "ON_DELETE_NOT_CARRIED_BY_STORAGE",
 							Severity: Warning,
 							Message: fmt.Sprintf(
-								"relation %s states on-delete %q, but no physical layer carries it to table %s: no foreign-key declaration on this mapping points at %s, so the DDL creates no on delete clause",
+								"relation %s states on-delete %q, but no physical layer carries it to table %s: no foreign-key declaration on this mapping matches the declared key pairs to %s",
 								relation.ID, relation.OnDelete, mapping.Table, relation.Target),
 							Subject: &relationSubject,
 						})
-					case everyForeignKeysStates(carrying, relation.OnDelete):
-						// The declared policy is the one the DDL will create.
+					case differentReferencedMappings(carrying):
+						out = append(out, Diagnostic{
+							Code:     "ON_DELETE_NOT_CARRIED_BY_STORAGE",
+							Severity: Warning,
+							Message: fmt.Sprintf(
+								"relation %s states on-delete %q, but matching foreign keys on table %s refer to different physical mappings; correspondence is ambiguous",
+								relation.ID, relation.OnDelete, mapping.Table),
+							Subject: &relationSubject,
+						})
 					default:
-						first := carrying[0]
+						first, mismatch := mismatchedForeignKey(carrying, relation.OnDelete)
+						if !mismatch {
+							continue
+						}
 						stated := first.OnDelete
 						if stated == "" {
 							stated = "no on-delete policy"
@@ -148,15 +169,41 @@ func ValidateRelationOnDeleteCorrespondence(w ir.World) []Diagnostic {
 	return out
 }
 
-// everyForeignKeysStates reports whether every foreign key given states the same
-// on-delete policy. One declaration is the normal case; several (two columns of
-// one reference declared separately) must agree, or the check above names the
-// disagreement via the first one.
-func everyForeignKeysStates(fks []persistence.ForeignKeyMapping, policy string) bool {
-	for _, fk := range fks {
-		if fk.OnDelete != policy {
+// foreignKeyMatchesRelationKeys compares whole source/target pairs. Reordering
+// pairs together is equivalent for this check; swapping only one side is not.
+func foreignKeyMatchesRelationKeys(fk persistence.ForeignKeyMapping, relation semantic.Relation) bool {
+	if len(relation.Keys) == 0 || len(fk.Attributes) != len(relation.Keys) || len(fk.ReferencedAttributes) != len(relation.Keys) {
+		return false
+	}
+	pairs := make(map[semantic.RelationKey]int, len(relation.Keys))
+	for _, key := range relation.Keys {
+		pairs[key]++
+	}
+	for i, attribute := range fk.Attributes {
+		key := semantic.RelationKey{SourceAttribute: attribute, TargetAttribute: fk.ReferencedAttributes[i]}
+		if pairs[key] == 0 {
 			return false
 		}
+		pairs[key]--
 	}
 	return true
+}
+
+func differentReferencedMappings(fks []persistence.ForeignKeyMapping) bool {
+	for i := 1; i < len(fks); i++ {
+		if fks[i].ReferencedMapping != fks[0].ReferencedMapping {
+			return true
+		}
+	}
+	return false
+}
+
+// Name an actually mismatched declaration, not whichever FK happens to be first.
+func mismatchedForeignKey(fks []persistence.ForeignKeyMapping, policy string) (persistence.ForeignKeyMapping, bool) {
+	for _, fk := range fks {
+		if fk.OnDelete != policy {
+			return fk, true
+		}
+	}
+	return persistence.ForeignKeyMapping{}, false
 }

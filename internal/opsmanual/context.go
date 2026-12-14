@@ -3,6 +3,8 @@ package opsmanual
 import (
 	"sort"
 	"strings"
+
+	"tei/internal/semantic"
 )
 
 // ContextSchemaVersion identifies the grounds a generative assistant may answer
@@ -12,8 +14,8 @@ import (
 const ContextSchemaVersion = "tei.operations.ops-manual-context/v0"
 
 // Citation is what one step names, resolved against the Workspace. Declared
-// false means the subject is not in the Workspace; an assistant must say so
-// rather than invent the fact.
+// false means the reference is not established as declared by this comparison;
+// it does not prove absence when the scope was not comparable.
 type Citation struct {
 	Kind          string   `json:"kind"`
 	Subject       string   `json:"subject"`
@@ -43,6 +45,9 @@ type Citation struct {
 	// regulation-governance Workspace. An assistant that cites a rule must be
 	// able to tell the two apart.
 	DeclaredIn string `json:"declaredIn,omitempty"`
+	// ComparisonCoverage is unestablished when a report step was not compared.
+	// Declared false in that case is not evidence that its pattern is absent.
+	ComparisonCoverage semantic.Coverage `json:"comparisonCoverage,omitempty"`
 }
 
 // StepContext is one step plus what it cites.
@@ -271,13 +276,12 @@ func citationFor(design Design, manual Manual, step Step) Citation {
 		citation.RecordKinds = []string{recordKind}
 		return citation
 	case ActionReportIssue, ActionReportReissue, ActionReportCorrect:
-		pattern, found := patternByID(design, step.Action.Target)
-		if !found {
-			citation.Detail = "no application declares a pattern of this id"
-			return citation
-		}
-		if pattern.PrintTemplate == "" {
-			citation.Detail = "the pattern declares no print-template, so the media this step issues is not declared"
+		pattern, code, detail := resolveReportStep(design, manual, step)
+		if code != "" {
+			citation.Detail = detail
+			if code == CheckReportComparisonUnestablished {
+				citation.ComparisonCoverage = semantic.CoverageUnestablished
+			}
 			return citation
 		}
 		citation.Declared = true

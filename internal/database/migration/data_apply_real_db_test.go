@@ -328,3 +328,51 @@ func TestReverseEngineeringReadsRealPostgresColumns(t *testing.T) {
 		t.Fatalf("boolean column=%#v", active)
 	}
 }
+
+// The staged boundary's violation check runs against real rows: the wrapper
+// counts the offending rows through the same scalar query function the count
+// form uses, so one row in the table stops the sequence and none lets it pass.
+func TestApplyDataStepsViolationRowsOnRealRows(t *testing.T) {
+	db := throwawayDB(t, realDSN(t))
+	ctx := context.Background()
+	if _, err := db.Exec(`
+		CREATE TABLE public.orders (order_id bigint PRIMARY KEY, note text);
+		INSERT INTO public.orders (order_id, note) VALUES (1, NULL), (2, 'filled');
+	`); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	definition := migration.Definition{
+		ID:       "20261203_012",
+		Database: core.MustCanonicalID("sales_core"),
+		Recovery: migration.RecoveryForwardFix,
+		Steps: []migration.Step{{
+			Kind: migration.StepVerify,
+			SQL: &migration.SQLStep{
+				Provider: environment.ProviderPostgres,
+				Source:   `SELECT order_id FROM public.orders WHERE note IS NULL`,
+			},
+			Description: migration.ViolationRowsDeclaration,
+		}},
+	}
+	report, err := migration.ApplyDataSteps(ctx, definition, environment.ProviderPostgres,
+		postgresExecutor(db), postgresQuery(db))
+	if err == nil {
+		t.Fatalf("a violations check with one offending row passed: %#v", report)
+	}
+	if len(report.Outcomes) != 1 || report.Outcomes[0].Measured != 1 || report.Outcomes[0].Satisfied {
+		t.Fatalf("report=%#v", report)
+	}
+
+	// The same declaration holds once the offending row is filled.
+	if _, err := db.Exec(`UPDATE public.orders SET note = 'filled' WHERE note IS NULL`); err != nil {
+		t.Fatalf("fix the row: %v", err)
+	}
+	report, err = migration.ApplyDataSteps(ctx, definition, environment.ProviderPostgres,
+		postgresExecutor(db), postgresQuery(db))
+	if err != nil {
+		t.Fatalf("a violations check with no offending row failed: %v", err)
+	}
+	if len(report.Outcomes) != 1 || report.Outcomes[0].Measured != 0 || !report.Outcomes[0].Satisfied {
+		t.Fatalf("report=%#v", report)
+	}
+}

@@ -94,7 +94,7 @@ go run ./tools/reference-infrastructure-composition capability-candidate \
   -workspace examples/infrastructure-composition -environment development
 ```
 
-環境が選んだプラグインの宣言と群の表面から、unit family（対象プロファイル・生成器・取込み器）ごとのContract/Provider候補を**一方向に投影**します。返すのは`contractId`・`contractVersion`・`contractFingerprint`、`fingerprintScope`（`surface-description-only`。Contract meaningの完全な指紋ではない）、`operations`（そのunitが宣言するoperation集合）、request/result schema、tool scopeの`effect`（read-only/local-write）、provider（Plugin ID/version・宣言runtime・artifact digestの有無）、selection（environment）、`notEstablished`（Contract meaningの指紋未確立・projection元のstale判定未確立・Conformance Evidence未発行・production dispatch plan未構築・invocation context slot未定義・Owner未採用・artifact digest未固定）です。**候補であり、production schema・`CapabilityKind`・Lock・Grant・実行権限のいずれも変更しません。** 選択されていない環境（例: `minimal`）は`CAPABILITY_PLUGIN_NOT_SELECTED`で拒否します。
+環境が選んだプラグインの宣言と群の表面から、unit family（対象プロファイル・生成器・取込み器）ごとのContract/Provider候補を**一方向に投影**します。返すのは`contractId`・`contractVersion`・`contractFingerprint`、`fingerprintScope`（`surface-description-only`。Contract meaningの完全な指紋ではない）、`operations`（そのunitが宣言するoperation集合）、request/result schema、tool scopeの`effect`（read-only/local-write）、provider（Plugin ID/version・宣言runtime・artifact digestの有無）、selection（environment）、`projectionSource`（選択済みプラグイン宣言と環境宣言のfingerprint。保存済み候補と宣言の差を比較できるが、消費時のstale拒否は未成立）、`notEstablished`（Contract meaningの指紋未確立・消費時のstale検出未成立・Conformance Evidence未発行・production dispatch plan未構築・invocation context slot未定義・Owner未採用・artifact digest未固定）です。**候補であり、production schema・`CapabilityKind`・Lock・Grant・実行権限のいずれも変更しません。** 選択されていない環境（例: `minimal`）は`CAPABILITY_PLUGIN_NOT_SELECTED`で拒否します。
 
 ### 既存資産から構成候補のドラフトを作る（`adopt`）
 
@@ -113,7 +113,7 @@ go run ./tools/reference-infrastructure-composition adopt \
   -target aws
 ```
 
-`adopt`は、取り込み済みの観測が持つ**区分と候補ID**を対象（aws/gcp/onprem）のドラフトにまとめます。区分は取り込み器の写像をそのまま使い、このコマンドは区分を選び直しません。ドラフトは`tei.infrastructure.adoption-draft/v0`で、`sources`（資産ファイルのformat・digest・asset数）、`categories`（区分ごとの候補ID）、`unresolvedCodes`、`notDerived`を持ちます。**要件・配置サービス・台数・同一性・設定・関係・現在性を導出せず、計画でも受理でもありません。`internal/adoption`の契約を置き換えません。** 未マップの資産は区分の候補にならず、取り込み器の`unresolved`に残ります。同じ観測の繰り返しは候補を増やさず、同じformat・digestの観測が異なるasset数を報告した場合は`ADOPT_OBSERVATION_CONFLICTING_PIN`で拒否します（先着で選ばない）。
+`adopt`は、取り込み済みの観測が持つ**区分と候補ID**を対象（aws/gcp/onprem）のドラフトにまとめます。区分は取り込み器の写像をそのまま使い、このコマンドは区分を選び直しません。ドラフトは`tei.infrastructure.adoption-draft/v0`で、`sources`（資産ファイルのformat・digest・asset数）、`categories`（区分ごとの候補ID）、`unresolvedCodes`、`notDerived`を持ちます。**要件・配置サービス・台数・同一性・設定・関係・現在性を導出せず、計画でも受理でもありません。`internal/adoption`の契約を置き換えません。** 未マップの資産は区分の候補にならず、取り込み器の`unresolved`に残ります。同じ観測の繰り返しは候補を増やさず、同じformat・digestの観測が異なるasset数を報告した場合は`ADOPT_OBSERVATION_CONFLICTING_PIN`、同数で資産のID/Type/Category/Originまたは未解決診断（Code/Subject/Reason）が異なる場合は`ADOPT_OBSERVATION_CONTENT_CONFLICT`で拒否します。順序とSource.Pathの相違は内容衝突としません。原典digestの構文不正・欠落は`ADOPT_OBSERVATION_UNREADABLE`です。原典の再読取り・真正性の検証は行いません。
 
 ## 何を読むか
 
@@ -187,7 +187,7 @@ go run ./tools/reference-infrastructure-composition adopt \
 
 ### 計画と既存資産を突き合わせる
 
-`reconcile`は、計画の対象と、保存済みの観測を**区分だけで**突き合わせます。`-observation`は繰り返せ、複数の保存元（CloudFormationとTerraform状態など）を一度に比べられます。各配置は`candidate`（同じ区分の資産が観測にある）・`absent`（観測のバイト列にその区分が無い）のどちらかであり、`present`とは言いません。**同じ区分の資産が、その配置を実際に担っているかは比較しない**ため、`notCompared`に明記します。候補のIDは観測の和集合で、同じIDは一度だけ載りますが、**どのファイル由来かは比較しません**（`candidate-asset-to-observation-provenance`）。観測にあって計画が使わない区分の資産と、区分の無い資産は`unmappedAssets`に残します。
+`reconcile`は、計画の対象と、保存済みの観測を**区分だけで**突き合わせます。`-observation`は繰り返せ、複数の保存元（CloudFormationとTerraform状態など）を一度に比べられます。各配置は`candidate`（同じ区分の資産が観測にある）・`absent`（観測のバイト列にその区分が無い）のどちらかであり、`present`とは言いません。**同じ区分の資産が、その配置を実際に担っているかは比較しない**ため、`notCompared`に明記します。候補のIDは区分ごとの観測の和集合で、同一区分の同名IDは表示上の一候補にまとめます。別区分の同名IDは消しません。資産の同一性や件数は確定せず、**どのファイル由来かは比較しません**（`candidate-asset-to-observation-provenance`）。観測にあって計画が使わない区分の資産と、区分の無い資産は`unmappedAssets`に残します。
 
 `absent`は保存されたバイト列に無いことであり、環境に無いことの証明ではありません。`reconcile`は計画も観測も変更しません。
 
@@ -205,7 +205,7 @@ go run ./tools/reference-infrastructure-composition adopt \
 - `invoke`が環境の選択と宣言された`runtime process`からプロセスを起動し、`describe`の応答とプラグイン自身の拒否をそのまま運ぶこと。`sandbox required`の無いプロセスを起動しないこと
 - `invoke`が群の単位には`capability-candidate`のdispatch metadataを添え、プラグインのechoと照合する。echo欠落・差分を拒否し、echoをConformance EvidenceやRuntime Authorityと読まないこと
 - `verify`がrecordのdigest照合とimporterの写像を分けて返し、変更・欠落を`verified:false`として報告すること
-- `capability-candidate`がEnvironmentの選択と宣言runtimeからunit familyごとのContract/Provider候補を一方向投影し、絶対パスを含めず決定的に返すこと。未選択環境・未知環境の拒否と、artifact digest・Conformance Evidence等の未確立の列挙
+- `capability-candidate`がEnvironmentの選択と宣言runtimeからunit familyごとのContract/Provider候補を一方向投影し、絶対パスを含めず決定的に返すこと。projection元の宣言fingerprintを`projectionSource`として返し、環境や宣言が変わればpinが変わること。未選択環境・未知環境の拒否と、artifact digest・Conformance Evidence等の未確立の列挙
 - `cost-tier`が`preferredTier`と宣言された課金モデルの比較だけを行い、`preferredTier`が無ければ推測せず`unresolved`にすること
 - `docker-compose`が`services`・`networks`・`secrets`の宣言キーを区分へ写し、`volumes`は区分を推測せず名指しで残すこと
 - `adopt`が既存資産の観測から区分候補のドラフトを作り、要件・配置・計画を持たないこと（`planFingerprint`・`requirements`・`placements`がJSONに存在しない）。複数観測の和集合・候補IDの決定的順序・未知targetの拒否

@@ -201,6 +201,9 @@ func runSteps(ctx context.Context, definition Definition, provider environment.D
 			if !outcome.Satisfied {
 				report.Outcomes = append(report.Outcomes, outcome)
 				report.VerifyStepsRun++
+				if IsViolationRowsDeclaration(step.Description) {
+					return report, fmt.Errorf("migration %s verify step %d: the violations query returned %d row(s), which the declaration treats as a violation", definition.ID, i+1, outcome.Measured)
+				}
 				return report, fmt.Errorf("migration %s verify step %d: measured %d, expected %d", definition.ID, i+1, outcome.Measured, expectedCount(step))
 			}
 			report.Outcomes = append(report.Outcomes, outcome)

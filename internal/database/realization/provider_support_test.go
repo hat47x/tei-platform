@@ -68,6 +68,7 @@ func TestProviderCapabilitiesMatchWhatTheCompositionImplements(t *testing.T) {
 		CapabilityContractQueryExecution,
 		CapabilityRelationQueryExecution,
 		CapabilityIntrospection,
+		CapabilityCallableQueryExecution,
 	} {
 		if capability == "" {
 			t.Fatalf("a capability constant is empty")
@@ -77,7 +78,9 @@ func TestProviderCapabilitiesMatchWhatTheCompositionImplements(t *testing.T) {
 	// The specific gaps observed before this table existed.
 	mustBeUnsupported := map[string]bool{
 
-		"oracle/migration-rendering": true,
+		"oracle/migration-rendering":      true,
+		"oracle/callable-query-execution": true,
+		"sqlite/callable-query-execution": true,
 	}
 	for pair := range mustBeUnsupported {
 		if !falseRows[pair] {
@@ -96,6 +99,7 @@ func TestProviderCapabilitiesMatchWhatTheCompositionImplements(t *testing.T) {
 		"sqlite/introspection":              true,
 		"oracle/desired-schema":             true,
 		"oracle/contract-query-execution":   true,
+		"postgres/callable-query-execution": true,
 	}
 	for pair := range mustBeSupported {
 		if falseRows[pair] {

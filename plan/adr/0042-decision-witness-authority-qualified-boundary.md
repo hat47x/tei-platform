@@ -1,6 +1,6 @@
 # ADR-0042: Decision witnessのactor・authority状態は、policy検証configurationによるexact bindingでのみ解決し、受理とは混同しない
 
-- 状態: 提案中
+- 状態: 却下（2026-12-12、アーキテクトによるオーナー判断の代行）。#7153 判断1により、作成時の決定の受理はリポジトリの統合規則で行い、TEIはwitness ledgerとauthority状態を持たない。ADR-0031 経路Aの古い基準の検出（baseModelRevision と STALE_SNAPSHOT）は、この却下の対象外
 - 日付: 2026-10-28
 - 関連ADR: ADR-0022 / ADR-0035 / ADR-0041
 - 関連Issue: #974 / #267 / #2017

@@ -90,8 +90,18 @@ func TestSelfDescriptionWorkspaceSourceAndRoleBoundary(t *testing.T) {
 		t.Fatalf("indexed Load-time source: %v", err)
 	}
 	refs := index.ReferencesFor(sourceindex.Subject{Kind: "semantic-data", ID: "sales.order"})
-	if len(refs) != 1 || refs[0].ArtifactPath != wantPath {
-		t.Fatalf("Source Index refs for sales.order: %+v", refs)
+	// The definition anchor is what this boundary pins: one definition, in the
+	// required Source. Since the capability value-type tokens became indexed
+	// usages, the data also carries the capabilities that name it — those
+	// usages are legitimate company and are not required to be absent.
+	var definitions []sourceindex.Reference
+	for _, ref := range refs {
+		if ref.Role == sourceindex.RoleDefinition {
+			definitions = append(definitions, ref)
+		}
+	}
+	if len(definitions) != 1 || definitions[0].ArtifactPath != wantPath {
+		t.Fatalf("Source Index definition refs for sales.order: %+v (all refs: %+v)", definitions, refs)
 	}
 
 	// This fresh read is an independent test fixture input. It is not

@@ -2,6 +2,24 @@
 
 運用手順書・運用マニュアルを、設計情報と突き合わせて使うための読み取り専用コマンドである。設計は[運用手順書を知識資産として扱う設計](../plan/design/OPERATION_MANUAL_AS_KNOWLEDGE_ASSET_2026-12.md)を参照。
 
+## 節の索引
+
+- [何をするか](#何をするか)
+- [手順書の書き方](#手順書の書き方)
+- [受付](#受付)
+- [生成AIに渡す例](#生成aiに渡す例)
+- [生成シナリオを実行する（pinned CLI plan）](#生成シナリオを実行するpinned-cli-plan)
+- [復旧・失敗時と operations-timeline を突き合わせる](#復旧失敗時と-operations-timeline-を突き合わせる)
+- [比較の対象範囲](#比較の対象範囲)
+- [帳票・媒体と突き合わせる（`report-issue` など）](#帳票媒体と突き合わせるreport-issue-など)
+- [規程ガバナンスと突き合わせる（`-governance-workspace`）](#規程ガバナンスと突き合わせる-governance-workspace)
+- [SHO の手順書も同じ形で読める](#sho-の手順書も同じ形で読める)
+- [変更手順書も同じ形で読める](#変更手順書も同じ形で読める)
+- [実DB経路で手順の期待を確かめる](#実db経路で手順の期待を確かめる)
+- [結果の読み方](#結果の読み方)
+- [生成 AI に渡すときの注意](#生成-ai-に渡すときの注意)
+- [検査と限界](#検査と限界)
+- [関連](#関連)
 ## 何をするか
 
 ```bash
@@ -65,6 +83,20 @@ verified-at: 2026-12-01
 - 散文の参照: `sales.order.cancel` は `proseReferences` で `declared:false` なので、その操作が存在するかのように答えない。
 
 回答の形は `refusalPolicy` に従う。**この根拠は実行権限も意味受理も与えない。**
+
+**変更の手順書を渡す場合。** 初回と二回目の変更は[変更手順書の対](#変更手順書も同じ形で読める)として同じディレクトリにあり、次のコマンドで利用者と同じ入口の事実を渡せる。
+
+```bash
+tei operations-manual \
+  -root testdata/operations-manual/destination-order-change \
+  -workspace reference/workspace
+```
+
+- 手順書は2冊（`destination-order-change-first-change` 21 step、`destination-order-change-second-change` 16 step）。両方とも `application: order_entry` で比較する。
+- `unresolved-rule` は、初回が足す規則 `sales.order_line.unit_price_positive` と、二回目が書き換える規則 `sales.order_line.unit_price_non_negative` に限られる。**これは手順書の誤記ではなく、変更の対象**である。回答では「まだ宣言されていない」と「宣言されていないので変更する」を区別する。
+- 散文に書かれた規則名は `proseReferences` で `declared:false` なので、宣言済みとして答えない。
+- `generatedScenarios` は0件で、`notGenerated` が全37 step について `action-kind-not-pattern-capable` を返す。**変更手順書は操作やQueryを名指さないため、シナリオを生成できたと答えない。**
+- 実行の可否・実DBの状態は `notDerived` にあるので、根拠に無いものとして答える。
 ## 生成シナリオを実行する（pinned CLI plan）
 
 生成した試験案は、既存のCLI経路で実行できる。
@@ -97,6 +129,21 @@ tei scenario run -scenario <Scenario JSON> -workspace <Workspace> -step <stepId>
 `consistency.failureProcedures` に operation・effects・被覆・読む記録種別を出す。**gap の単位は effect を持つ操作**で、effect の無い操作の失敗手順を要求しない。生成AIの根拠では `citation` が effects・`recordKinds` を示し、`notDerived` の `timeline-not-read` で「観測された事実は無く、手順の期待だけ」と明示する。
 
 journal の読み取り・復旧・再送・照会はこのコマンドでは行わない。`fail:` が無いことを「失敗しない」と読まない。
+## 比較の対象範囲
+
+比較は二つの読み（手順書・Workspace、任意の規程 Workspace）に対して行う。参照の解決範囲は種別ごとに異なる。
+
+| 参照 | 解決範囲 |
+| --- | --- |
+| `operation` | 手順書の `application` の導出操作面 |
+| `query`・`rule` | Workspace 全体（全 World Source） |
+| `report-issue:` などの pattern | Workspace 全体（全 application の pattern） |
+| `decision:` | 規程 Workspace 全体（operator ID） |
+
+- application を宣言しない・Workspace が宣言しない手順書の step は、解決も帳票の被覆も行わない（`manual-without-application`・`unknown-application` を報告）。**検査・被覆・生成AI向け引用は同じ契約**に従う。帳票の各stepは `report-comparison-unestablished` と `comparisonCoverage:unestablished` を返し、対応する `citation` も同じ被覆状態と `declared:false` を返す。対象外を媒体の不存在と読まない。
+- 手順書がゼロ件のときは、棚卸し（どの手順がどの決定表・媒体を名指すか）を実行せず、`notEvaluated` に `governance-inventory-not-run`・`report-inventory-not-run` を出す（`no-manual-read` も併せて出す）。
+- 手順書 1 冊は 1 application を名指す。複数 application にまたがる運用は冊子を分ける。
+
 ## 帳票・媒体と突き合わせる（`report-issue` など）
 
 帳票の発行・再発行・訂正の手順は、Workspace が宣言する pattern と print-template に対して行う。
@@ -129,7 +176,7 @@ tei operations-manual -root <手順書ディレクトリ> -workspace <Workspace>
 | `unresolved-decision` | 名指した決定表をどの読みも宣言しない。`-governance-workspace` 未指定なら「読んでいない」と明示する |
 | `governance-decision-gap` | 規程 Workspace が宣言した決定表を、どの手順も名指さない（手順を足す候補点。欠陥判定ではない） |
 
-`-governance-workspace` を渡さない場合、出力の `notEvaluated` に `governance-not-read` が入り、決定表の gap は報告しない。「読んでいない」と「宣言が無い」を混ぜない。
+`-governance-workspace` を渡さない場合、**同じ「読んでいない」が2つのフィールドに別のコードで入る**（契約試験 `TestGovernanceNotReadCodesDistinguishTheirFields`）：`consistency.notEvaluated` には `governance-workspace-not-read`（比較が規程参照を解決できなかった）、`context.notDerived` と封筒の要約 `notEvaluated` には `governance-not-read`（根拠が規程の事実を持たない）。決定表の gap は報告しない。「読んでいない」と「宣言が無い」を混ぜない。
 
 **この接続が言わないこと**：承認・例外・統制の実権限・署名・Grant・失効の現在性は観測しない。`approval` などの step を「承認済み」と読まない。決定表の評価もこのコマンドでは実行しない。
 ## SHO の手順書も同じ形で読める
@@ -144,15 +191,23 @@ SHO Writer との保存・レビュー単位の連携は未実装（[sho-compose
 
 ## 変更手順書も同じ形で読める
 
-[二回目の変更](second-change.md)（既存規則の書換え）を、`tei-ops-step` に写した例が `testdata/operations-manual/destination-order-change/second-change.ops.md` である。`internal/opsmanual/change_manual_test.go` が次を固定している。
+[初回の変更](first-change.md)（規則の追加）と[二回目の変更](second-change.md)（既存規則の書換え）を、`tei-ops-step` に写した例が `testdata/operations-manual/destination-order-change/` の `first-change.ops.md` と `second-change.ops.md` である。二つは一つの資産の対であり、`internal/opsmanual/change_manual_test.go` が次を固定している。
 
-- 手順書は 10 step で読まれ、診断は無い。
-- **初回の変更を終えた状態**では、書換え前の規則 `sales.order_line.unit_price_positive` が解決し、書換え後の規則 `sales.order_line.unit_price_non_negative` だけが `unresolved-rule` になる。
-- **二回目の変更を終えた状態**では逆になり、書換え後の規則が解決し、置き換えられた規則だけが `unresolved-rule` になる。
+- 初回の手順書は 21 step で読まれ、診断は無い。表と初期データの用意、写しの作成、編集前の読取り、三つのSourceの編集、検証と読み直し、生成Webの6 step、参照フォームの2 step、CLIの移行適用を含む。生成Webの6 stepは出典つきの `undesigned-action` の候補であり、解決済みのTEI操作や実行済みの手順ではない。
+- 二回目の手順書は 16 step で読まれ、診断は無い。生成Webの生成・照合・起動・3受注の画面確認を本線の6 stepに置き、参照フォームの2 stepは補足とする。
+- **初回の手順書の procedure の並びは、写した公開手順の番号付きの段と順に一致する。**公開手順の段が増減・改名されれば試験が落ちる（初回は7段）。二回目の手順書の procedure は、二回目の公開手順の段をその読取りに合わせて分けたもので、16 step の並びを試験が明示的に固定している。
 
-**`reference/workspace` そのものと照合すると、両方の規則が `unresolved-rule` になる。** 初回の規則は初回の変更の後だけに存在し、二回目の規則は二回目の変更の後だけに存在するためである。したがってこの例は、**手順書が扱う二つの状態をそれぞれ作って**比較する。片方の状態だけで「手順書が名指す規則が解決した」と読まない。
+三つの状態で、二つの手順書が名指す規則の解決が入れ替わる。
 
-`unresolved-rule` は、ここでは**書換えの対象**を指す更新の候補点である。手順書の誤記でも、設計の漏れでもない。この区別は[結果の読み方](#結果の読み方)のとおりで、手順書を意味の第二正本にしない。
+| 状態 | 初回の手順書が未解決にする規則 | 二回目の手順書が未解決にする規則 |
+| --- | --- | --- |
+| `reference/workspace` の写し（変更なし） | `unit_price_positive` | `unit_price_positive`・`unit_price_non_negative` |
+| 初回の変更を終えた | なし | `unit_price_non_negative` |
+| 二回目の変更も終えた | `unit_price_positive` | `unit_price_positive` |
+
+**`reference/workspace` そのものと照合すると、両方の規則が `unresolved-rule` になる。** 初回の規則は初回の変更の後だけに存在し、二回目の規則は二回目の変更の後だけに存在するためである。したがってこの例は、**手順書が扱う状態をそれぞれ作って**比較する。片方の状態だけで「手順書が名指す規則が解決した」と読まない。
+
+`unresolved-rule` は、ここでは**追加・書換えの対象**を指す更新の候補点である。手順書の誤記でも、設計の漏れでもない。この区別は[結果の読み方](#結果の読み方)のとおりで、手順書を意味の第二正本にしない。
 
 ## 実DB経路で手順の期待を確かめる
 
@@ -160,7 +215,7 @@ SHO Writer との保存・レビュー単位の連携は未実装（[sho-compose
 
 - `TEI_VIEW_PG_DSN` と `TEI_VIEW_PG_CONFIRM_ISOLATED` を設定した使い捨てDBで、`cmd/tei/operations_manual_real_db_test.go` を実行する。DSN未設定はskipで、CIはDSN名指しのskipを失敗させる。
 - テストは宣言由来のDDLとSeedから独立Expected（行の値・順序）を手で決め、製品CLIの実DB読取りと比較する。
-- 手順書の `list-orders` の `expect: ok` はこの一覧挙動と対応づける。**他のstepは「not observed in this read-only browse path」として差を記録**し、満たされた期待と読まない。
+- 手順書の期待を実DBの観測と対応づける。受注運用手順書（11 step）では `list-orders`（一覧読取り）・`browse-orders`（名指したqueryのpattern読取り）・`read-order`（受注1件のheader-detail読取り。record pattern は行読取経路が無い）・`check-quantity`（名指した規則が実行で答えた）の 4 step が観測され、**他の 7 step は「not observed in this read-only browse path」として差を記録**し、満たされた期待と読まない。規則の答え（例：quantity_positive の not-satisfied）は観測であって欠陥判定ではない。
 - 観測範囲は一覧の読取りのみ。作成・更新・Effect・通知・外部作用は未実行。
 ## 結果の読み方
 

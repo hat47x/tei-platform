@@ -84,10 +84,10 @@ Reader側にあり、どの行が答えたかは決定表の答えとして残�
 受入は `cmd/tei/regulation_governance_pg_test.go` が持ち、DDLは
 `tei desired-schema`、Seedは
 [`testdata/regulation-governance/seed.sql`](../../testdata/regulation-governance/seed.sql)
-を使い、行別規則と2つの決定表の答えを独立Expectedと照合します。2026-12-09、
-ローカルの使い捨てPostgreSQL（17.12）で **PASS**。CI workflow
+を使い、行別規則と2つの決定表の答えを独立Expectedと照合します。実測は版が違う2系統です:
+ローカル受入は 2026-12-09、使い捨てPostgreSQL（**17.12**）で **PASS**。CI受入は workflow
 [`.github/workflows/tei-regulation-governance-postgres-ci.yml`](../../.github/workflows/tei-regulation-governance-postgres-ci.yml)
-で実行され、PR #8054 のRunで
+が **`postgres:16` サービス**で実行され、PR #8054 のRunで
 `--- PASS: TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI`（2.93s、
 SKIPなし）を観測しました。
 
@@ -230,9 +230,10 @@ fixtureスキーマで、製品の `command.Invoker` と effect-commit 境界
 付与・失効を実行します。9サブテストが、認可拒否（例外0行・承認0行・版0）、
 期限の順序・職務分掌・範囲の不一致・失効済みの再失効・失効後の再付与の
 業務拒否、付与の成功（例外1行と承認1行）、同じOperationIDの再送（1記録1行）、
-失効（例外と承認に同じ取消日）を独立Expectedと照合し、2026-12-09のローカル
-使い捨てPostgreSQL（17.12）で **PASS**。CIは
-`tei-regulation-governance-postgres-ci.yml` が実行し、SKIPを拒否します。
+失効（例外と承認に同じ取消日）を独立Expectedと照合しました。ローカル受入は
+2026-12-09の使い捨てPostgreSQL（**17.12**）で **PASS**。CI受入は
+`tei-regulation-governance-postgres-ci.yml` が **`postgres:16` サービス**で実行し
+（Run `48285293302`）、SKIPを拒否します。
 
 **正直な限界**: 製品の `Invoker` は実行器の失敗を `COMMAND_EXECUTION_FAILED` に
 包むため、認可拒否と業務拒否の区別は現状、参照実行が原因鎖をたどって読んでいます。
@@ -263,10 +264,10 @@ command境界のAuthorizerで観測しています。
   に `tei desired-schema` のDDLとSeedを適用し、`tei view -environment` で
   `REG-SALES-01` の例外14件を読む。行別の7つの規則の答え（不成立2・`undecided`2を含む）と、
   `governance.regulation_applies`・`governance.exception_coverage` の行・答えを
-  独立Expectedと照合した。2026-12-09、ローカルの使い捨てPostgreSQL（17.12）で
-  **PASS**。CI workflow
+  独立Expectedと照合した。ローカル受入は 2026-12-09、使い捨てPostgreSQL（**17.12**）で
+  **PASS**。CI受入は workflow
   [`.github/workflows/tei-regulation-governance-postgres-ci.yml`](../../.github/workflows/tei-regulation-governance-postgres-ci.yml)
-  で実行され、PR #8054 のRunで
+  が **`postgres:16` サービス**で実行され、PR #8054 のRunで
   `--- PASS: TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI`（2.93s、
   SKIPなし）を観測した。あわせて `repository-health` と `regulation-governance` も
   同じRunで **PASS** した。
@@ -274,23 +275,35 @@ command境界のAuthorizerで観測しています。
   `TestRegulationGovernanceEffectAgainstRealPostgres` が、fixtureスキーマの
   effect-commit境界とOwnerルーチンを通して例外の付与・失効を実行し、9サブテスト
   （認可拒否・4種の業務拒否・付与の成功・再送・失効の連動・失効済みの再失効・
-  失効後の再付与）を独立Expectedと照合した。2026-12-09、ローカルの使い捨て
-  PostgreSQL（17.12）で **PASS**。CIは同じworkflowがSKIPを拒否して実行する。
+  失効後の再付与）を独立Expectedと照合しました。ローカル受入は 2026-12-09、使い捨て
+  PostgreSQL（**17.12**）で **PASS**。CI受入は同じworkflowが **`postgres:16` サービス**
+  でSKIPを拒否して実行する。
 - **監査・通知の接続**（#8018のS4。PR #8001統合後）:
   `TestRegulationGovernanceConcernAuditAfterEffect` が、既存 `command.Invoker` の外側に
   after-effectの監査・通知計画を適用した。付与の成功では監査record（操作の同一性と
   件数のみ）とoutbox意図（`not-attempted`）が残り、業務拒否ではobserverが
   `not-reached`で通知0件。監査journalに申請者・承認者・日付の値が入らないことを
-  照合し、2026-12-09のローカル使い捨てPostgreSQL（17.12）で **PASS**。
+  照合しました（**件数・内容の照合先はconcern journalファイルであり、監査の独立した
+  DB観測ではない**）。ローカル受入は 2026-12-09の使い捨てPostgreSQL（**17.12**）で
+  **PASS**。CI受入は同じworkflowが **`postgres:16` サービス**で実行する
+  （Run `48310631771`）。
   計画にauthorizationの貢献は宣言しない（command境界が唯一の認可判断）。
 
 ### 検証していないこと
 
 - **実運用スキーマ・実Ownerルーチンでの書込み。** 実DBへの書込みはfixture
   スキーマ（境界表とOwnerルーチンをテストが置く）で行う。実運用のスキーマ・
-  権限分離・Ownerルーチン、製品CLIからの書込み入口はまだ無い（#8018の残作業）。
+  権限分離・Ownerルーチンには接続していない。
+- **製品CLIの書込み入口。** 書込み経路は**製品の機構**（`command.Invoker`・
+  effect-commit境界・`internal/concern`）を**参照実行から**使うものであり、
+  `tei` コマンド面からの書込み入口は無い（#8018の残作業。読み取りの入口
+  `tei view -environment`・`tei decide` とは区別する）。
 - **実承認権限・実署名・実Hostの認可。** `approverRole` は記録の文字で、
   組織図・権限ストア・署名から解決していない。`Approval` record の署名も検証しない。
+- **実運用の認可・配送・Consumer・記録の真正性。** 実運用の認可判断、通知の実配送・
+  ACK・再送、bindingのConsumerの実在・現在の開示、監査記録の真正性・最新性・
+  改ざん検出は保証しない。監査はconcern journalへの追記であり、証拠であって意味では
+  ない。
 - **参照実装自身の規則実行。** preflightが読む記録の形は、モデルの規則が述べる制約を
   参照実装が記録へ読み直したもの。実DBの受入では行別規則を製品の
   `tei view -environment` が評価するが、参照実装は `governance.rule` を実データへ
