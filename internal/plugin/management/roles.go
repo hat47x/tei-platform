@@ -55,8 +55,15 @@ func roleStatuses() []RoleStatus {
 		out = append(out, entry)
 	}
 
-	add("language-plugin", RoleNotAdopted, []string{}, "Language Plugin の契約は未採用（#988/#1018）")
-	add("operator", RoleNotAdopted, []string{}, "Operator の契約は未採用（#988）")
+	// These two targets are NOT unsupported: each has its own selection
+	// mechanism outside this contract. The note names that mechanism, because
+	// "role-contract-not-adopted" alone reads as "TEI cannot do this", and a
+	// reader would stop looking. Naming where the choice actually happens keeps
+	// the report honest without adopting a contract (#951 decides that).
+	add("language-plugin", RoleNotAdopted, []string{},
+		"Language Plugin の契約は未採用（#988/#1018）。言語の選択は workspace.resolveAuthoringLanguages が行い、この契約を通らない")
+	add("operator", RoleNotAdopted, []string{},
+		"Operator の契約は未採用（#988）。実装の選択は validationeval.ResolveImplementations が行い、この契約を通らない")
 	add("data-provider", RoleRepresented, []string{string(plugin.CapabilityDatabaseProvider), string(plugin.CapabilityContractQueryExecutor)}, "")
 	add("target-generator", RoleBuildInput, []string{}, "Build 入力の軸でありプラグイン行とは別（#943/#1121）")
 	add("ui-studio-extension", RolePartial, []string{string(plugin.CapabilityEditorIntelligence)}, "UI Kit は別軸（#997）")

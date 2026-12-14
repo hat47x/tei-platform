@@ -1,0 +1,630 @@
+{
+  "schemaVersion": "tei.cli.plugin-inventory/v0",
+  "ok": true,
+  "result": {
+    "schemaVersion": "tei.plugin-management.inventory/v0",
+    "environment": "development",
+    "scanState": "complete",
+    "settingsVersion": null,
+    "confirmed": false,
+    "resolver": {
+      "resolved": true
+    },
+    "rows": [
+      {
+        "pluginId": "tei.database.observer.reference",
+        "version": "1.0.0",
+        "declared": true,
+        "envSelected": true,
+        "resolved": true,
+        "runtimeKind": "builtin",
+        "roles": [
+          "observation-provider"
+        ],
+        "capabilities": [
+          {
+            "kind": "observation-provider",
+            "id": "database.observer",
+            "observations": [
+              "database-state"
+            ]
+          }
+        ],
+        "reasonCodes": [
+          "grant-unverified",
+          "runtime-unverified"
+        ],
+        "remediation": [
+          "supply-plugin-lock"
+        ],
+        "impact": "unknown",
+        "recheck": [
+          "after-lock-provided",
+          "after-settings-change"
+        ],
+        "evidence": [
+          {
+            "kind": "declaration",
+            "ref": "tei.database.observer.reference",
+            "fingerprint": "2c55da013160c1afbd07e017b2fe3a278ad1349d4cb26514e7ab7d8500722d2f"
+          },
+          {
+            "kind": "resolution",
+            "ref": "tei.database.observer.reference",
+            "fingerprint": "1.0.0"
+          }
+        ],
+        "notModelled": [
+          "install",
+          "enable",
+          "init-failure",
+          "invocation",
+          "effect"
+        ]
+      },
+      {
+        "pluginId": "tei.database.oracle",
+        "version": "1.0.0",
+        "declared": true,
+        "envSelected": true,
+        "resolved": true,
+        "runtimeKind": "builtin",
+        "roles": [
+          "contract-query-executor",
+          "database-provider"
+        ],
+        "capabilities": [
+          {
+            "kind": "contract-query-executor",
+            "id": "database.query.oracle",
+            "databaseProviders": [
+              "oracle"
+            ]
+          },
+          {
+            "kind": "database-provider",
+            "id": "database.oracle",
+            "databaseProviders": [
+              "oracle"
+            ]
+          }
+        ],
+        "reasonCodes": [
+          "grant-unverified",
+          "runtime-unverified"
+        ],
+        "remediation": [
+          "supply-plugin-lock"
+        ],
+        "impact": "unknown",
+        "recheck": [
+          "after-lock-provided",
+          "after-settings-change"
+        ],
+        "evidence": [
+          {
+            "kind": "declaration",
+            "ref": "tei.database.oracle",
+            "fingerprint": "3313b8c1959a63ba8983718f18c75ed2d057507ebb3cd22401da012405966cfc"
+          },
+          {
+            "kind": "resolution",
+            "ref": "tei.database.oracle",
+            "fingerprint": "1.0.0"
+          }
+        ],
+        "notModelled": [
+          "install",
+          "enable",
+          "init-failure",
+          "invocation",
+          "effect"
+        ]
+      },
+      {
+        "pluginId": "tei.database.postgres",
+        "version": "1.0.0",
+        "declared": true,
+        "envSelected": true,
+        "resolved": true,
+        "runtimeKind": "builtin",
+        "roles": [
+          "contract-query-executor",
+          "database-provider"
+        ],
+        "capabilities": [
+          {
+            "kind": "contract-query-executor",
+            "id": "database.query.postgres",
+            "databaseProviders": [
+              "postgres"
+            ]
+          },
+          {
+            "kind": "database-provider",
+            "id": "database.postgres",
+            "databaseProviders": [
+              "postgres"
+            ]
+          }
+        ],
+        "reasonCodes": [
+          "grant-unverified",
+          "runtime-unverified"
+        ],
+        "remediation": [
+          "supply-plugin-lock"
+        ],
+        "impact": "unknown",
+        "recheck": [
+          "after-lock-provided",
+          "after-settings-change"
+        ],
+        "evidence": [
+          {
+            "kind": "declaration",
+            "ref": "tei.database.postgres",
+            "fingerprint": "c65392bbeaeb2a69db6ecc18f6f41ee58fefddaf2060124071b1a640a7985c7a"
+          },
+          {
+            "kind": "resolution",
+            "ref": "tei.database.postgres",
+            "fingerprint": "1.0.0"
+          }
+        ],
+        "notModelled": [
+          "install",
+          "enable",
+          "init-failure",
+          "invocation",
+          "effect"
+        ]
+      },
+      {
+        "pluginId": "tei.editor.intelligence.sql",
+        "version": "1.0.0",
+        "declared": true,
+        "envSelected": true,
+        "resolved": true,
+        "artifactDigest": "sha256:5af655bd19fffee7c3564b060f92056e1a6bd521c0b15bd1155dd244cd77de43",
+        "runtimeKind": "process",
+        "roles": [
+          "editor-intelligence"
+        ],
+        "capabilities": [
+          {
+            "kind": "editor-intelligence",
+            "id": "editor.sqlglot",
+            "features": [
+              "editor.sql_analysis"
+            ]
+          }
+        ],
+        "external": [
+          {
+            "scope": "editor",
+            "kind": "language-package",
+            "name": "sqlglot"
+          },
+          {
+            "scope": "editor",
+            "kind": "runtime",
+            "name": "python"
+          }
+        ],
+        "reasonCodes": [
+          "grant-unverified",
+          "runtime-unverified"
+        ],
+        "remediation": [
+          "supply-plugin-lock"
+        ],
+        "impact": "unknown",
+        "recheck": [
+          "after-lock-provided",
+          "after-settings-change"
+        ],
+        "evidence": [
+          {
+            "kind": "declaration",
+            "ref": "tei.editor.intelligence.sql",
+            "fingerprint": "6ab1be12ae28b25220fa54f851d0f748df1fef2159ea55b0b6e380c830f07ca0"
+          },
+          {
+            "kind": "resolution",
+            "ref": "tei.editor.intelligence.sql",
+            "fingerprint": "1.0.0"
+          }
+        ],
+        "notModelled": [
+          "install",
+          "enable",
+          "init-failure",
+          "invocation",
+          "effect"
+        ]
+      },
+      {
+        "pluginId": "tei.health.reference",
+        "version": "1.0.0",
+        "declared": true,
+        "envSelected": true,
+        "resolved": true,
+        "runtimeKind": "builtin",
+        "roles": [
+          "evidence-provider"
+        ],
+        "capabilities": [
+          {
+            "kind": "evidence-provider",
+            "id": "health.reference",
+            "evidence": [
+              "rollout-health"
+            ]
+          }
+        ],
+        "reasonCodes": [
+          "grant-unverified",
+          "runtime-unverified"
+        ],
+        "remediation": [
+          "supply-plugin-lock"
+        ],
+        "impact": "unknown",
+        "recheck": [
+          "after-lock-provided",
+          "after-settings-change"
+        ],
+        "evidence": [
+          {
+            "kind": "declaration",
+            "ref": "tei.health.reference",
+            "fingerprint": "11a5e27d23e07606d10850e44c43663bb34db997555227fdb087f431a3a08eed"
+          },
+          {
+            "kind": "resolution",
+            "ref": "tei.health.reference",
+            "fingerprint": "1.0.0"
+          }
+        ],
+        "notModelled": [
+          "install",
+          "enable",
+          "init-failure",
+          "invocation",
+          "effect"
+        ]
+      },
+      {
+        "pluginId": "tei.migration.atlas",
+        "version": "1.0.0",
+        "declared": true,
+        "envSelected": true,
+        "resolved": true,
+        "artifactDigest": "sha256:553a998532767887a13c39f58b43936bbae4a5f0ccd6764f1c2500f575acded2",
+        "runtimeKind": "process",
+        "roles": [
+          "deployment-executor",
+          "migration-provider"
+        ],
+        "capabilities": [
+          {
+            "kind": "deployment-executor",
+            "id": "migration.atlas",
+            "actions": [
+              "database-release"
+            ],
+            "permissions": [
+              "filesystem|read-write|migration-workdir",
+              "network|connect|database-endpoint",
+              "secret|read|database-credential"
+            ]
+          },
+          {
+            "kind": "migration-provider",
+            "id": "migration.atlas"
+          }
+        ],
+        "external": [
+          {
+            "scope": "migration",
+            "kind": "tool",
+            "name": "atlas"
+          }
+        ],
+        "reasonCodes": [
+          "grant-unverified",
+          "runtime-unverified"
+        ],
+        "remediation": [
+          "supply-plugin-lock"
+        ],
+        "impact": "unknown",
+        "recheck": [
+          "after-lock-provided",
+          "after-settings-change"
+        ],
+        "evidence": [
+          {
+            "kind": "declaration",
+            "ref": "tei.migration.atlas",
+            "fingerprint": "a39b77d70f4b8c0838dcb96bf4d3bca8c41d8d081449fbe865d3ed8ec0fa2f76"
+          },
+          {
+            "kind": "resolution",
+            "ref": "tei.migration.atlas",
+            "fingerprint": "1.0.0"
+          }
+        ],
+        "notModelled": [
+          "install",
+          "enable",
+          "init-failure",
+          "invocation",
+          "effect"
+        ]
+      },
+      {
+        "pluginId": "tei.runtime.reference",
+        "version": "1.0.0",
+        "declared": true,
+        "envSelected": true,
+        "resolved": true,
+        "runtimeKind": "builtin",
+        "roles": [
+          "deployment-executor",
+          "observation-provider"
+        ],
+        "capabilities": [
+          {
+            "kind": "deployment-executor",
+            "id": "runtime.reference",
+            "actions": [
+              "application-retire",
+              "application-start",
+              "stop-accepting-work"
+            ]
+          },
+          {
+            "kind": "observation-provider",
+            "id": "runtime.observer",
+            "observations": [
+              "application-runtime"
+            ]
+          }
+        ],
+        "reasonCodes": [
+          "grant-unverified",
+          "runtime-unverified"
+        ],
+        "remediation": [
+          "supply-plugin-lock"
+        ],
+        "impact": "unknown",
+        "recheck": [
+          "after-lock-provided",
+          "after-settings-change"
+        ],
+        "evidence": [
+          {
+            "kind": "declaration",
+            "ref": "tei.runtime.reference",
+            "fingerprint": "f093059463561b9ba0463666424fc7db1f99bc2faace2321873efbada52eee0b"
+          },
+          {
+            "kind": "resolution",
+            "ref": "tei.runtime.reference",
+            "fingerprint": "1.0.0"
+          }
+        ],
+        "notModelled": [
+          "install",
+          "enable",
+          "init-failure",
+          "invocation",
+          "effect"
+        ]
+      },
+      {
+        "pluginId": "tei.traffic.reference",
+        "version": "1.0.0",
+        "declared": true,
+        "envSelected": true,
+        "resolved": true,
+        "runtimeKind": "builtin",
+        "roles": [
+          "deployment-executor"
+        ],
+        "capabilities": [
+          {
+            "kind": "deployment-executor",
+            "id": "traffic.reference",
+            "actions": [
+              "traffic-shift"
+            ]
+          }
+        ],
+        "reasonCodes": [
+          "grant-unverified",
+          "runtime-unverified"
+        ],
+        "remediation": [
+          "supply-plugin-lock"
+        ],
+        "impact": "unknown",
+        "recheck": [
+          "after-lock-provided",
+          "after-settings-change"
+        ],
+        "evidence": [
+          {
+            "kind": "declaration",
+            "ref": "tei.traffic.reference",
+            "fingerprint": "d35cac7faf335f33b2482539ce244498a696fc09cf39621ac7b5a5c47f983878"
+          },
+          {
+            "kind": "resolution",
+            "ref": "tei.traffic.reference",
+            "fingerprint": "1.0.0"
+          }
+        ],
+        "notModelled": [
+          "install",
+          "enable",
+          "init-failure",
+          "invocation",
+          "effect"
+        ]
+      }
+    ],
+    "levels": [
+      {
+        "kind": "database-instance",
+        "id": "master_data.dev",
+        "provider": "oracle",
+        "providers": [
+          "tei.database.oracle"
+        ],
+        "status": "provided",
+        "requires": 1,
+        "covered": 1
+      },
+      {
+        "kind": "database-instance",
+        "id": "sales_core.dev",
+        "provider": "postgres",
+        "providers": [
+          "tei.database.postgres"
+        ],
+        "status": "provided",
+        "requires": 1,
+        "covered": 1
+      },
+      {
+        "kind": "feature",
+        "id": "editor.database_workbench",
+        "status": "unsupported",
+        "reasonCodes": [
+          "feature-not-provided"
+        ]
+      },
+      {
+        "kind": "feature",
+        "id": "editor.sql_analysis",
+        "providers": [
+          "tei.editor.intelligence.sql"
+        ],
+        "status": "provided",
+        "requires": 1,
+        "covered": 1
+      }
+    ],
+    "roles": [
+      {
+        "target": "language-plugin",
+        "status": "role-contract-not-adopted",
+        "note": "Language Plugin の契約は未採用（#988/#1018）。言語の選択は workspace.resolveAuthoringLanguages が行い、この契約を通らない"
+      },
+      {
+        "target": "operator",
+        "status": "role-contract-not-adopted",
+        "note": "Operator の契約は未採用（#988）。実装の選択は validationeval.ResolveImplementations が行い、この契約を通らない"
+      },
+      {
+        "target": "data-provider",
+        "status": "represented",
+        "capabilityKinds": [
+          "database-provider",
+          "contract-query-executor"
+        ]
+      },
+      {
+        "target": "target-generator",
+        "status": "build-input-axis",
+        "note": "Build 入力の軸でありプラグイン行とは別（#943/#1121）"
+      },
+      {
+        "target": "ui-studio-extension",
+        "status": "partial",
+        "capabilityKinds": [
+          "editor-intelligence"
+        ],
+        "note": "UI Kit は別軸（#997）"
+      },
+      {
+        "target": "external-integration",
+        "status": "external-requirement",
+        "note": "ExternalRequirement{scope,kind,name} として宣言できる"
+      },
+      {
+        "target": "test-diagnostic",
+        "status": "role-contract-not-adopted",
+        "note": "プラグイン契約に種別が無い（#4225/#3267/#1180）"
+      },
+      {
+        "target": "deployment-runtime",
+        "status": "represented",
+        "capabilityKinds": [
+          "deployment-executor",
+          "observation-provider",
+          "evidence-provider",
+          "migration-provider"
+        ],
+        "note": "配備・観測・根拠・移行は既存の実行能力"
+      }
+    ],
+    "totals": {
+      "pluginsDeclared": 8,
+      "pluginsSelected": 8,
+      "pluginsResolved": 8,
+      "pluginsWithGaps": 8,
+      "pluginsTotal": 8
+    },
+    "notModelled": [
+      "install",
+      "enable",
+      "init-failure",
+      "optional-dependency",
+      "retained-data",
+      "invocation",
+      "effect",
+      "settings-version"
+    ],
+    "messages": {
+      "contract-incompatible": "依存の互換版が解決済みの版と衝突します。",
+      "declared-but-unresolvable": "宣言はありますが解決できません。",
+      "dependency-cycle": "依存関係に循環があります。",
+      "dependency-unresolved": "依存先が宣言されていません。",
+      "env-not-selected": "この環境で選択されていません。",
+      "feature-not-provided": "feature-not-provided",
+      "grant-unverified": "権限の不足は lock がある場合だけ確定します。",
+      "lock-not-provided": "Plugin Lock が与えられていません。",
+      "not-observed": "実行の観測はこの一覧の範囲外です。",
+      "permission-missing": "必要な権限が許可されていません。",
+      "permission-unknown": "権限の許可状態を確認できていません。",
+      "plugin-not-declared": "プラグインが宣言されていません。",
+      "resolver-refused": "解決が拒否されました。",
+      "runtime-unverified": "実行境界は lock がある場合だけ確定します。",
+      "scan-incomplete": "走査が完了していません。",
+      "scan-not-run": "走査はまだ実行されていません。",
+      "source-fingerprint-mismatch": "Source の指紋が lock と一致しません。",
+      "unsupported-target": "実行環境の種別に対応していません。",
+      "version-unsupported": "要求された互換版に合う宣言がありません。"
+    },
+    "authorityLimits": [
+      "diagnosis grants no permission and no acceptance",
+      "installation and the enabled setting are not modelled; a row does not mean enabled",
+      "real invocation, current grant and real effect are outside this inventory",
+      "resolved does not mean conformance-observed or owner-accepted",
+      "the parser rejects unknown Source fragments, so this inventory reports no byte retention"
+    ]
+  },
+  "workspace": {
+    "name": "tei_reference",
+    "formatVersion": 1,
+    "manifest": {
+      "path": "tei.workspace.yaml",
+      "sha256": "sha256:c770586a3fe226c68a9ad50a27ca27cc9408745f3ecf32aa91094f1bd7a997a2"
+    }
+  }
+}
