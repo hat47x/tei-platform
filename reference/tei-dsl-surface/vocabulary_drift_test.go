@@ -38,8 +38,6 @@ func TestProductBuiltinVocabularyIsClassified(t *testing.T) {
 		"tei.number.non-zero":           true,
 		"tei.number.some-negative":      true,
 		"tei.number.some-zero":          true,
-		"tei.presence.every-absent":     true,
-		"tei.presence.every-present":    true,
 		"tei.presence.some-absent":      true,
 		"tei.presence.some-present":     true,
 		"tei.text.at-most-length":       true,

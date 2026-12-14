@@ -106,7 +106,7 @@ witnessは読まれた位置に依存せず未読/欠落行に隠されない。
 `TestSomeOutsideWitnessAndWrongRange`）。同じ意味は`fixtures/existentials.demo.dsl`＋`rows.existentials.json`／`rows.existentials.partial.json`＋`expected.existentials*.json`としても独立Expectedで固定する（`TestExistentialsFromFixtures`・`TestExistentialsPartialFromFixtures`。completeとpartialでwitness確定・部分読みundecidedを対比）。
 
 **製品registry語彙の分類**: 製品`BuiltinImplementations`の全47名は、本Referenceが
-運ぶ17名（`referenceOperators`／`rowReferenceOperators`／`presenceReferenceOperators`。truth predicateとpresence predicateを含む）か、明示的に運ばない30名
+運ぶ19名（`referenceOperators`／`rowReferenceOperators`／`presenceReferenceOperators`。truth predicateとpresence predicateの単一・行スコープを含む）か、明示的に運ばない28名
 （day/presence/truth族と残りの片面形）に分類される。新規builtinが未分類だと
 `TestProductBuiltinVocabularyIsClassified`がFAILし、運ぶか範囲外として分類するかを
 強制する（最小Referenceの境界を黙って漂移させない）。
@@ -115,7 +115,9 @@ witnessは読まれた位置に依存せず未読/欠落行に隠されない。
 `takes value: presence`のoperatorは**値そのものではなく有無**を問う。`tei.presence.is-absent`／
 `is-present`は専用のpresence経路で判定する: 値あり＝present、空セル（`null`）＝absent という**読み**、
 未読（列が返らない）はundecided（`value-not-read-at-row-N`）。値パスの「欠落はundecided」とは
-異なる（`TestPresenceIsAbsentDecidesThreeStates`）。
+異なる（`TestPresenceIsAbsentDecidesThreeStates`）。行スコープの`tei.presence.every-present`／
+`every-absent`は全行の有無を畳む: 値行／空セル行が答え、未読行はundecided、空関係は成立
+（`TestPresenceEveryDecidesRows`）。
 
 ### 集約（sum／count）と明示NULL Policy
 

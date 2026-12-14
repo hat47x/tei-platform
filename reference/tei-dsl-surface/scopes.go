@@ -206,11 +206,22 @@ var rowReferenceOperators = map[string]rowOperatorImpl{
 	"tei.any.some-different-from": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
 		return anyRowFold(cols, triOr, TriNo, false)
 	},
-	// tei.truth.every-is-false is the product's row-scoped truth predicate: it
-	// asks, of every row, whether that row's truth is false. A row that holds
-	// no value or was not read cannot be compared, so the answer is Maybe
-	// unless another row refutes it; the empty relation holds (every over no
-	// rows).
+	// tei.presence.every-present / every-absent are the row-scoped presence
+	// predicates: of every row, ask whether that row holds a value (or holds
+	// none). A present value is the answer for every-present; an absent cell
+	// is the reading that the record holds no value; a column nobody read
+	// leaves the answer undecided. The empty relation holds.
+	"tei.presence.every-present": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return presenceEveryFold(cols, true, "tei.presence.every-present")
+	},
+	"tei.presence.every-absent": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return presenceEveryFold(cols, false, "tei.presence.every-absent")
+	},
+	// tei.truth.every-is-false is the product's row-scoped truth predicate:
+	// it asks, of every row, whether that row's truth is false. A row that
+	// holds no value or was not read cannot be compared, so the answer is
+	// Maybe unless another row refutes it; the empty relation holds (every
+	// over no rows).
 	"tei.truth.every-is-false": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
 		values, _, dg := pairedColumns(cols, "value", "value")
 		if dg != nil {
@@ -377,6 +388,47 @@ func numberEveryFold(cols map[string][]RowReading, name, limitName, operator str
 			continue
 		}
 		answers = append(answers, TriYes)
+	}
+	return triFold(TriYes, triAnd, answers), reason, nil
+}
+
+// presenceEveryFold answers "every row holds a value" (wantPresent) or "every
+// row holds no value": a present value answers yes for wantPresent and no
+// otherwise; an absent cell answers the opposite. A column nobody read is
+// undecided, and the empty relation holds.
+func presenceEveryFold(cols map[string][]RowReading, wantPresent bool, operator string) (Tri, string, *Diagnostic) {
+	values, _, dg := pairedColumns(cols, "value", "value")
+	if dg != nil {
+		return TriMaybe, "", dg
+	}
+	if len(values) == 0 {
+		return TriYes, "", nil
+	}
+	var answers []Tri
+	reason := ""
+	for i := range values {
+		v := values[i]
+		switch v.State {
+		case RowUnread:
+			answers = append(answers, TriMaybe)
+			if reason == "" {
+				reason = rowReason(v, v, i)
+			}
+		case RowPresent:
+			if wantPresent {
+				answers = append(answers, TriYes)
+			} else {
+				answers = append(answers, TriNo)
+			}
+		case RowAbsent:
+			if wantPresent {
+				answers = append(answers, TriNo)
+			} else {
+				answers = append(answers, TriYes)
+			}
+		default:
+			return TriMaybe, "", &Diagnostic{Code: "E_OPERATION", Message: fmt.Sprintf("%s received unknown presence state at row %d", operator, i+1)}
+		}
 	}
 	return triFold(TriYes, triAnd, answers), reason, nil
 }

@@ -20,7 +20,7 @@ TEIの標準データ型・データ構造・演算・意味Role・写像を発�
 | # | 項目 | 状態 | 受入条件（検証方法） |
 | --- | --- | --- | --- |
 | 1 | Owner判断材料D1〜D4の確定 | 完了（整理） | D1 JSON案・D2/D4受入条件・D3境界を判断材料に記載し、判断は先取りしない。`TestDslDecideJSONStaysBareUntilD1`が未実装境界を固定 |
-| 2 | 製品registry語彙のドリフト検知 | 完了（維持） | `TestProductBuiltinVocabularyIsClassified`が製品全builtinを carried/範囲外に分類。未分類が出たらFAIL。現在47名（carried17/not-carried30）。存在量化子はfixture独立Expectedでも固定（`TestExistentialsFromFixtures`） |
+| 2 | 製品registry語彙のドリフト検知 | 完了（維持） | `TestProductBuiltinVocabularyIsClassified`が製品全builtinを carried/範囲外に分類。未分類が出たらFAIL。現在47名（carried19/not-carried28）。存在量化子はfixture独立Expectedでも固定（`TestExistentialsFromFixtures`） |
 | 3 | coverage語彙とunestablished（#8748）の境界 | 完了（維持） | `TestReferenceCoverageVocabularyBoundary`が製品定数と照合し、unestablishedを行集合coverageとして拒否 |
 | 4 | 射影Workspaceが製品経路を通る | **進展**（validate通過を製品suiteへ固定） | `TestProjectedOneConceptWorkspaceValidates`（cmd/tei）が製品`validateWorkspace`でexit 0、`TestDslWorkspaceDecidesProjectedOneConcept`が`tei dsl -workspace`でsatisfied/exit 0。reference側`TestOneConceptRelationKeysAreCanonical`等がloweringを固定。実DB・意味受理はNOT RUN（Owner合意待ち） |
 | 5 | cmd/tei完走手順 | 完了（維持） | evidence §2.18: 必須PASSコア（Dsl契約・約0.7s）と全件（`-timeout 25m`・環境ゲート・814s実行完走/環境依存FAIL）を区別 |
