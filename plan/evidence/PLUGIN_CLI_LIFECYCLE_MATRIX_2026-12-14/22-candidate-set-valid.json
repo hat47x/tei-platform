@@ -1,0 +1,48 @@
+{
+  "schemaVersion": "tei.cli.plugin-candidate-set/v0",
+  "ok": true,
+  "result": {
+    "schemaVersion": "tei.plugin-candidate-set/v0",
+    "environment": "",
+    "requirements": [
+      {
+        "plugin": "database.memo",
+        "major": 0,
+        "capability": "database-provider database.memo",
+        "candidates": [
+          {
+            "plugin": "tei.memo.store",
+            "version": "1.0.0",
+            "fingerprint": "4dd64a6e4f2c16967c93df1d82f2480a0d6e66403f61f40b8a970da52fe2d303",
+            "provides": [
+              "database-provider database.memo"
+            ]
+          }
+        ],
+        "ambiguous": false,
+        "missing": false
+      }
+    ],
+    "ambiguousRequirements": [],
+    "missingRequirements": [],
+    "notEstablished": [
+      "environment-selection",
+      "provider-binding-coverage",
+      "build-execution",
+      "publication-or-origin",
+      "publisher-signature",
+      "contract-conformance",
+      "consumer-adoption",
+      "runtime-authority",
+      "install-or-enable"
+    ]
+  },
+  "workspace": {
+    "name": "plugin_guide",
+    "formatVersion": 1,
+    "manifest": {
+      "path": "tei.workspace.yaml",
+      "sha256": "sha256:fa733a042f96a9b455529f01722de0ecf65c0661d0a21a1329e5c086b56a352d"
+    }
+  }
+}
