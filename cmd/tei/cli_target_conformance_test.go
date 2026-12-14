@@ -3,10 +3,15 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"tei/internal/targetgen"
 )
 
 // The shipped Go Target Generator passes the one-pass conformance run on a
@@ -14,7 +19,8 @@ import (
 // output directory.
 func TestTargetConformancePassesForTheGoGenerator(t *testing.T) {
 	workspaceRoot := exampleWorkspace(t, exampleRowsPass)
-	outDir := filepath.Join(t.TempDir(), "app")
+	// The build directory beside -out must not change the managed revision.
+	outDir := filepath.Join(workspaceRoot, "semantic", "app")
 	code, envelope := runTarget(t,
 		"-workspace", workspaceRoot,
 		"-out", outDir,
@@ -22,7 +28,7 @@ func TestTargetConformancePassesForTheGoGenerator(t *testing.T) {
 		"-build", "-no-checkout",
 		"-conformance",
 	)
-	if code != 0 || !envelope.OK {
+	if code != 0 || !envelope.OK || envelope.Error != nil {
 		raw, _ := json.MarshalIndent(envelope.Result.Conformance, "", "  ")
 		t.Fatalf("the conformance run failed: code=%d error=%+v report=%s", code, envelope.Error, raw)
 	}
@@ -36,8 +42,8 @@ func TestTargetConformancePassesForTheGoGenerator(t *testing.T) {
 	if report.Schema != targetConformanceSchema {
 		t.Fatalf("schema=%q", report.Schema)
 	}
-	if report.Boundary != targetConformanceBoundary {
-		t.Fatalf("boundary=%q", report.Boundary)
+	if report.Boundary != targetConformanceBoundary || envelope.Result.Boundary != report.Boundary {
+		t.Fatalf("boundaries: result=%q conformance=%q", envelope.Result.Boundary, report.Boundary)
 	}
 	want := []string{"determinism", "formatting", "examples", "incremental", "isolation"}
 	if len(report.Checks) != len(want) {
@@ -58,6 +64,50 @@ func TestTargetConformancePassesForTheGoGenerator(t *testing.T) {
 	}
 }
 
+// An unchanged pin must pass, but adding it is a change to the generation's
+// inputs even when the generated files are identical.
+func TestTargetConformanceRechecksTheGoGeneratorPin(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("running executable observation requires Linux procfs")
+	}
+	root := exampleWorkspace(t, exampleRowsPass)
+	before, err := targetgen.Generate(targetgen.Options{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lock bytes.Buffer
+	if code, err := writePluginLockCommand(&lock, root, "", defaultWorkspaceLockPath, "go", false, 0); err != nil || code != 0 {
+		t.Fatalf("pin generator: code=%d error=%v output=%s", code, err, lock.String())
+	}
+
+	out := filepath.Join(t.TempDir(), "app")
+	const module = "example.com/conformance"
+	code, envelope := runTarget(t, "-workspace", root, "-out", out, "-module", module,
+		"-build", "-no-checkout", "-conformance")
+	report := envelope.Result.Conformance
+	if code != 0 || !envelope.OK || report == nil || !report.Pass {
+		t.Fatalf("matching pin: code=%d error=%+v report=%+v", code, envelope.Error, report)
+	}
+
+	// Supply the earlier, unpinned generation as the first observation.
+	// Copying its inputs into the second one would hide the difference.
+	var result bytes.Buffer
+	cli := targetCLIArgs{workspace: root, out: out, module: module, build: true, noCheckout: true, conformance: true}
+	code, err = runTargetConformanceCommand(cli, before, &result)
+	var changed targetEnvelope
+	if err != nil || code != 1 || json.Unmarshal(result.Bytes(), &changed) != nil || changed.OK {
+		t.Fatalf("added pin: code=%d error=%v output=%s", code, err, result.String())
+	}
+	report = changed.Result.Conformance
+	if report == nil || report.Pass || len(report.Checks) != 5 || report.Checks[0].Name != "determinism" ||
+		report.Checks[0].Status != "fail" || report.Checks[0].Detail != "the two generations recorded different inputs" {
+		t.Fatalf("the added pin was not observed: %+v", report)
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Fatalf("the conformance run wrote the output directory: %v", err)
+	}
+}
+
 // A Workspace whose own example table disagrees is a failed check with the
 // reason, not a pass.
 func TestTargetConformanceRefusesAMismatchedExample(t *testing.T) {
@@ -70,8 +120,8 @@ func TestTargetConformanceRefusesAMismatchedExample(t *testing.T) {
 		"-build", "-no-checkout",
 		"-conformance",
 	)
-	if code != 1 {
-		t.Fatalf("exit code=%d, want 1", code)
+	if code != 1 || envelope.OK {
+		t.Fatalf("exit code=%d ok=%t, want 1 and false", code, envelope.OK)
 	}
 	if envelope.Error == nil || envelope.Error.Code != resultCodeTargetConformanceFailed {
 		t.Fatalf("error=%+v", envelope.Error)
@@ -82,6 +132,9 @@ func TestTargetConformanceRefusesAMismatchedExample(t *testing.T) {
 	report := envelope.Result.Conformance
 	if report.Pass {
 		t.Fatal("a mismatched example was reported as a pass")
+	}
+	if report.Boundary != targetConformanceFailedBoundary || envelope.Result.Boundary != report.Boundary {
+		t.Fatalf("boundaries: result=%q conformance=%q", envelope.Result.Boundary, report.Boundary)
 	}
 	found := false
 	for _, check := range report.Checks {
@@ -94,6 +147,28 @@ func TestTargetConformanceRefusesAMismatchedExample(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("the report names no examples check: %+v", report.Checks)
+	}
+}
+
+// A run that could not build must not claim that the examples failed or passed.
+func TestTargetConformanceDoesNotClaimUnrunChecksPassed(t *testing.T) {
+	workspaceRoot := exampleWorkspace(t, exampleRowsPass)
+	t.Setenv("PATH", t.TempDir()) // No Go toolchain to build the application.
+	code, envelope := runTarget(t,
+		"-workspace", workspaceRoot,
+		"-out", filepath.Join(t.TempDir(), "app"),
+		"-module", "example.com/conformance",
+		"-build", "-no-checkout", "-conformance",
+	)
+	if code != 1 || envelope.OK || envelope.Error == nil || envelope.Error.Code != resultCodeTargetConformanceFailed {
+		t.Fatalf("incomplete conformance run: exit code=%d ok=%t error=%+v", code, envelope.OK, envelope.Error)
+	}
+	report := envelope.Result.Conformance
+	if report == nil || report.Pass || report.Boundary != targetConformanceFailedBoundary || envelope.Result.Boundary != report.Boundary {
+		t.Fatalf("incomplete conformance report: %+v, boundary=%q", report, envelope.Result.Boundary)
+	}
+	if len(report.Checks) != 5 || report.Checks[2].Name != "examples" || report.Checks[2].Status != "not-run" {
+		t.Fatalf("expected the example check to be unrun: %+v", report.Checks)
 	}
 }
 
@@ -135,4 +210,82 @@ func TestTargetHelpNamesTheConformanceFlag(t *testing.T) {
 	if !strings.Contains(out.String(), "-conformance") {
 		t.Fatalf("help does not name -conformance:\n%s", out.String())
 	}
+}
+
+// The generated Rules are unchanged. An independently edited expectation
+// belongs to another input revision, not to a failed answer from this build.
+func TestTargetConformanceRefusesAnotherExampleRevision(t *testing.T) {
+	first := exampleWorkspace(t, exampleRowsPass)
+	app, err := targetgen.Generate(targetgen.Options{Root: first})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := exampleWorkspace(t, strings.Replace(exampleRowsPass, "4 | satisfied", "4 | not-satisfied", 1))
+	out := filepath.Join(t.TempDir(), "app")
+	// Publish a verified generation first. The later revision must not
+	// replace, remove or add any member of that existing artifact.
+	code, published := runTarget(t, "-workspace", first, "-out", out, "-module", "example.com/check",
+		"-build", "-no-checkout", "-verify-examples")
+	if code != 0 || !published.OK {
+		t.Fatalf("initial publication failed: code=%d error=%+v", code, published.Error)
+	}
+	before := targetConformancePublishedFiles(t, out)
+	if _, ok := before["codegen-manifest.json"]; !ok {
+		t.Fatal("the initial publication has no manifest")
+	}
+	cli := targetCLIArgs{
+		workspace: root, out: out, module: "example.com/check",
+		build: true, noCheckout: true, conformance: true,
+	}
+	var buf bytes.Buffer
+	code, err = runTargetConformanceCommand(cli, app, &buf)
+	var response targetEnvelope
+	if err != nil || code != 1 || json.Unmarshal(buf.Bytes(), &response) != nil || response.OK ||
+		response.Error == nil || response.Error.Code != resultCodeTargetConformanceFailed {
+		t.Fatalf("code=%d err=%v output=%s", code, err, buf.String())
+	}
+	report := response.Result.Conformance
+	if report == nil || len(report.Checks) != 5 || report.Checks[2].Name != "examples" ||
+		report.Checks[2].Status != "fail" || !strings.Contains(report.Checks[2].Detail, "no example rows were run") {
+		t.Fatalf("the rows of another revision were not refused separately: %+v", report)
+	}
+	after := targetConformancePublishedFiles(t, out)
+	if !maps.Equal(before, after) {
+		t.Fatalf("the refused revision changed the published generation: before %d members, after %d", len(before), len(after))
+	}
+}
+
+// Snapshot actual published member names and bytes, not the manifest's own
+// claims about them. Include directories so an unexpected empty directory
+// also changes the comparison.
+func targetConformancePublishedFiles(t *testing.T, root string) map[string]string {
+	t.Helper()
+	members := make(map[string]string)
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if entry.IsDir() {
+			members[rel+"/"] = ""
+			return nil
+		}
+		if !entry.Type().IsRegular() {
+			t.Fatalf("unexpected published member type: %s", rel)
+		}
+		body, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		members[rel] = string(body)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return members
 }

@@ -5,11 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseValidDocument(t *testing.T) {
@@ -324,89 +325,82 @@ func TestExpectationComesFromReadmeNotOutput(t *testing.T) {
 	}
 }
 
-var repositoryReadmes = []string{"README.md", "tools/reference-hash-id/README.md"}
-
-func TestEveryReadmeWithBDDSectionIsRegistered(t *testing.T) {
-	root := repoRoot(t)
-	registered := map[string]bool{}
-	for _, rel := range repositoryReadmes {
-		registered[filepath.ToSlash(rel)] = true
+func TestDiscoverReadmes(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, body string) {
+		path := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			if entry.Name() == ".git" || entry.Name() == "node_modules" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(entry.Name(), ".md") {
-			return nil
-		}
-		has, err := hasBDDSection(path)
-		if err != nil {
-			return fmt.Errorf("read %s: %w", path, err)
-		}
-		if !has {
-			return nil
-		}
+	section := "## 振る舞い仕様（README駆動BDD）\n"
+	write("README.md", section+"\ntext\n")
+	write("sub/docs/README.md", section+"\ntext\n")
+	write("docs/example.md", "```markdown\n"+section+"\n```\n")
+	write("docs/plain.md", "# plain\n")
+	write(".scratch/tmp.md", section+"\ntext\n")
+	write("node_modules/pkg/README.md", section+"\ntext\n")
+
+	paths, err := discoverReadmes(root)
+	if err != nil {
+		t.Fatalf("discover: %v", err)
+	}
+	if len(paths) != 2 {
+		t.Fatalf("discovered %d paths, want 2: %v", len(paths), paths)
+	}
+	for _, path := range paths {
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
-			return err
+			t.Fatal(err)
 		}
 		rel = filepath.ToSlash(rel)
-		if !registered[rel] {
-			t.Errorf("%s has a README-driven BDD section but is not in repositoryReadmes; add it so CI checks it", rel)
+		if strings.HasPrefix(rel, "docs/") || strings.HasPrefix(rel, ".scratch/") || strings.HasPrefix(rel, "node_modules/") {
+			t.Errorf("unexpected discovery: %s", rel)
 		}
-		return nil
-	})
-	if err != nil {
+	}
+}
+
+func TestDiscoverRequiresAtLeastOneSection(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("# plain\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, rel := range repositoryReadmes {
-		has, err := hasBDDSection(filepath.Join(root, rel))
-		if err != nil {
-			t.Fatalf("registered README %s: %v", rel, err)
-		}
-		if !has {
-			t.Errorf("registered README %s has no README-driven BDD section", rel)
-		}
+	if _, err := discoverReadmes(root); err == nil {
+		t.Fatal("discovery must fail when no section exists")
 	}
 }
 
-func hasBDDSection(path string) (bool, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return false, err
-	}
-	text := strings.ReplaceAll(string(data), "\r\n", "\n")
-	text = strings.ReplaceAll(text, "\r", "\n")
-	text = strings.TrimPrefix(text, "\ufeff")
-	lines := strings.Split(text, "\n")
-	_, inFence, err := scanFences(lines)
-	if err != nil {
-		return false, err
-	}
-	for i, line := range lines {
-		if !inFence[i] && strings.TrimSpace(line) == sectionHeading {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-func TestRepositoryReadmesPass(t *testing.T) {
+func TestDiscoveredRepositoryReadmesPass(t *testing.T) {
 	root := repoRoot(t)
-	for _, rel := range repositoryReadmes {
-		rel := rel
+	paths, err := discoverReadmes(root)
+	if err != nil {
+		t.Fatalf("discover: %v", err)
+	}
+	// This is a regression floor, not the discovery registry. New README
+	// sections and cases are still discovered without editing this test.
+	required := map[string][]string{
+		"README.md":                              {"R1-valid-workspace", "R2-missing-workspace"},
+		"tools/reference-hash-id/README.md":      {"H1-pinned-document", "H2-wrong-source-pin", "H3-authority-none"},
+		"tools/reference-planning-cpm/README.md": {"P1-base-schedule", "P2-comparison-reported", "P3-cycle-is-not-zero"},
+	}
+	seen := map[string]map[string]bool{}
+	for _, path := range paths {
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel = filepath.ToSlash(rel)
 		t.Run(rel, func(t *testing.T) {
-			report, err := checkREADME(context.Background(), filepath.Join(root, rel), root, 300)
+			report, err := checkREADME(context.Background(), path, root, 300)
 			if err != nil {
 				t.Fatalf("check %s: %v", rel, err)
 			}
+			seen[rel] = map[string]bool{}
 			for _, c := range report.Cases {
+				seen[rel][c.CaseID] = true
 				if c.Status != "PASS" {
 					t.Errorf("%s %s: %s %v %s", rel, c.CaseID, c.Status, c.Failures, c.Error)
 				}
@@ -415,6 +409,31 @@ func TestRepositoryReadmesPass(t *testing.T) {
 				t.Fatalf("%s has no cases", rel)
 			}
 		})
+	}
+	for path, cases := range required {
+		for _, id := range cases {
+			if !seen[path][id] {
+				t.Errorf("existing BDD witness missing: %s / %s", path, id)
+			}
+		}
+	}
+}
+
+func TestDiscoverRefusesMarkdownSymlink(t *testing.T) {
+	root := t.TempDir()
+	section := "## 振る舞い仕様（README駆動BDD）\n"
+	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte(section), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.md")
+	if err := os.WriteFile(outside, []byte(section), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "linked.md")); err != nil {
+		t.Skipf("cannot create symlink on this host: %v", err)
+	}
+	if paths, err := discoverReadmes(root); err == nil || !strings.Contains(err.Error(), "non-regular Markdown") || len(paths) != 0 {
+		t.Fatalf("linked Markdown was not refused: paths=%v err=%v", paths, err)
 	}
 }
 
@@ -468,4 +487,90 @@ func writeTestReadme(t *testing.T, root, constraint string, blocks ...string) st
 		t.Fatal(err)
 	}
 	return path
+}
+
+func TestJSONSubsetComparesExactNumbers(t *testing.T) {
+	for _, tc := range []struct {
+		name, expected, observed string
+		pass                     bool
+	}{
+		{"adjacent large integers", "9007199254740993", "9007199254740992", false},
+		{"same large integer", "9007199254740993", "9007199254740993", true},
+		{"adjacent precise decimals", "0.123456789012345678901", "0.123456789012345678902", false},
+		{"equivalent exponent", "1.000", "1e0", true},
+		{"equivalent negative exponent", "-0.001", "-1e-3", true},
+		{"equivalent signed zero", "-0", "0.000", true},
+		{"number is not text", "1", `"1"`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var expected Expect
+			if err := decodeStrictJSON(`{"stdoutJSONSubset":{"rows":[{"amount":`+tc.expected+`}]}}`, &expected); err != nil {
+				t.Fatal(err)
+			}
+			failures := compare(expected, Actual{}, `{"rows":[{"amount":`+tc.observed+`}]}`, "", false, false)
+			if (len(failures) == 0) != tc.pass {
+				t.Fatalf("pass=%v, failures=%v", tc.pass, failures)
+			}
+			if !tc.pass && !strings.Contains(strings.Join(failures, "\n"), "$.rows[0].amount") {
+				t.Fatalf("failure does not identify the changed number: %v", failures)
+			}
+		})
+	}
+}
+
+func TestExitNonZeroDoesNotAcceptMissingExitCode(t *testing.T) {
+	expected := Expect{ExitNonZero: true}
+	if failures := compare(expected, Actual{ExitCode: -1}, "", "", false, false); len(failures) == 0 {
+		t.Fatal("abnormal termination must not satisfy an expected nonzero exit")
+	}
+	if failures := compare(expected, Actual{ExitCode: 2}, "", "", false, false); len(failures) != 0 {
+		t.Fatalf("normal nonzero exit rejected: %v", failures)
+	}
+}
+
+func TestCaseBoundsInheritedOutputPipe(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed := ParsedCase{Case: Case{
+		Argv:           []string{executable, "-test.run=^TestBDDProcessHelper$", "--", "parent"},
+		TimeoutSeconds: 15,
+	}, CwdAbs: dir}
+	start := time.Now()
+	result := runCase(context.Background(), parsed)
+	if result.Status != "ERROR" || !strings.Contains(result.Error, "output pipes") {
+		t.Fatalf("result=%+v", result)
+	}
+	if time.Since(start) >= 10*time.Second {
+		t.Fatalf("output pipe remained blocked for %s", time.Since(start))
+	}
+}
+
+func TestBDDProcessHelper(t *testing.T) {
+	args := os.Args
+	if len(args) < 2 || args[len(args)-2] != "--" {
+		return
+	}
+	switch args[len(args)-1] {
+	case "parent":
+		executable, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		child := exec.Command(executable, "-test.run=^TestBDDProcessHelper$", "--", "child")
+		child.Stdout, child.Stderr = os.Stdout, os.Stderr
+		if err := child.Start(); err != nil {
+			t.Fatal(err)
+		}
+		if err := child.Process.Release(); err != nil {
+			t.Fatal(err)
+		}
+	case "child":
+		time.Sleep(12 * time.Second)
+	}
 }

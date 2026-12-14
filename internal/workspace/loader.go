@@ -68,12 +68,6 @@ type Result struct {
 	// The loader attaches no meaning to the numbers: a generator decides
 	// whether a limit applies to its output and what an unset one means.
 	Limits WorkspaceLimits
-	// StandardComponents and StandardBindings are declarations read from the
-	// `standard-components` and `standard-bindings` source roots. They are not
-	// part of the Canonical World: a binding names which case attribute fills a
-	// plugin-declared item, and does not change the Data, the item or the rule.
-	StandardComponents []standardcomponent.Component
-	StandardBindings   []standardcomponent.Binding
 
 	// Exact declaration ranges recorded by the Load-time parse of sources whose
 	// language is not the native .tei grammar. Keyed like Sources.
@@ -103,6 +97,16 @@ type Result struct {
 	// of the World: a display text is not a business rule, and a translation
 	// change must not read as a model change.
 	MessageTables []MessageTable
+	// StandardComponents and StandardBindings are declarations read from the
+	// `standard-components` and `standard-bindings` source roots. They are not
+	// part of the Canonical World: a binding names which case attribute fills a
+	// plugin-declared item, and does not change the Data, the item or the rule.
+	StandardComponents []standardcomponent.Component
+	StandardBindings   []standardcomponent.Binding
+	// FeatureIndexes are the feature indexes of the Workspace, in source order.
+	// They are not part of the World: an index names design units and their
+	// reading order; it defines no meaning.
+	FeatureIndexes []FeatureIndex
 
 	// Private, transient read provenance. Not part of Canonical World or a
 	// serialized Source Index; only Load may populate this snapshot.
