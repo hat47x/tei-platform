@@ -52,6 +52,7 @@
 | [`reference-regulation-governance/`](../reference-regulation-governance/) | 組織規程・業務方針・内部統制・適用範囲・期限付き例外・承認をTEIのData・Rule・決定表で書き、適用範囲と例外被覆の判断をモデルの決定表へ渡すread-onlyの参照。規程変更の影響分析、製品Validatorを使う事前検証、承認と失効の状態管理を同じパケットで実行する。合成パケットのみで、実DB・実承認権限・実署名は未接続 |
 | [`reference-relation-aggregate/`](../reference-relation-aggregate/) | Relation集合の重複計上・空集合・NULL要素・不完全取得の意味境界を合成入力で判定する読取り専用の参照（#1706） |
 | [`reference-rule-binding/`](../reference-rule-binding/) | 導出規則の適用先解決・競合・案件上書きを合成入力で判定する読取り専用の参照（#1692） |
+| [`reference-standard-component-binding/`](../reference-standard-component-binding/) | プラグインの標準業務部品（ログイン・組織・ワークフロー・ジョブ）を案件のSemantic属性へ結ぶ項目群・Context・標準機能注入の参照。解決・診断・Plugin定義/Environment選択の読取りを確認し、実Plugin・実行権限・意味受理は扱わない |
 | [`reference-rule-candidate-discovery/`](../reference-rule-candidate-discovery/) | 入出力例から複数の規則仮説を提示し、境界例で割れる点を示す読取り専用の参照 |
 | [`reference-runtime-change-instruction/`](../reference-runtime-change-instruction/) | 動作中の画面からの変更指示を設計対象へ結び付け、見た目・業務規則・認可の変更を分ける参照 |
 | [`reference-scenario-state-diff/`](../reference-scenario-state-diff/) | 型付きDataset/Snapshotの検証と、Scenario期待値・観測の差の読取り専用参照 |
