@@ -19,6 +19,8 @@ const (
 	VerifyPassed = "passed"
 	VerifyFailed = "failed"
 	VerifyNotRun = "not-run"
+	// VerifyPartial means every selected condition passed, but others were not run.
+	VerifyPartial = "partial"
 )
 
 // defaultVerificationTimeout bounds one command run when the declaration names
@@ -71,6 +73,21 @@ type VerifyReport struct {
 // others as not-run. It exists so a reviewer can re-run one condition without
 // paying for the whole set.
 func Verify(doc *Document, declarationPath, declarationDigest, root, only string) (VerifyReport, error) {
+	if len(doc.Verifications) == 0 {
+		return VerifyReport{}, fmt.Errorf("no verification conditions declared")
+	}
+	if only != "" {
+		found := false
+		for _, verification := range doc.Verifications {
+			if verification.ID == only {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return VerifyReport{}, fmt.Errorf("unknown verification ID %q", only)
+		}
+	}
 	graph, err := Scan(root, doc)
 	if err != nil {
 		return VerifyReport{}, err
@@ -106,6 +123,8 @@ func Verify(doc *Document, declarationPath, declarationDigest, root, only string
 	}
 	if report.Summary.Failed > 0 {
 		report.Status = VerifyFailed
+	} else if report.Summary.NotRun > 0 {
+		report.Status = VerifyPartial
 	} else {
 		report.Status = VerifyPassed
 	}
@@ -178,7 +197,7 @@ func verifyCommand(verification Verification, root string) VerificationRun {
 	// inherited from the check, and the check does not write anything itself.
 	command := exec.CommandContext(ctx, verification.Command, verification.Args...)
 	command.Dir = root
-	var output limitedBuffer
+	output := limitedBuffer{needle: []byte(verification.ExpectOutputContains)}
 	command.Stdout = &output
 	command.Stderr = &output
 	started := time.Now()
@@ -209,7 +228,7 @@ func verifyCommand(verification Verification, root string) VerificationRun {
 		run.Output = output.tail()
 		return run
 	}
-	if verification.ExpectOutputContains != "" && !strings.Contains(output.String(), verification.ExpectOutputContains) {
+	if verification.ExpectOutputContains != "" && !output.matched {
 		run.Status = VerifyFailed
 		run.Detail = fmt.Sprintf("output does not contain %q", verification.ExpectOutputContains)
 		run.Output = output.tail()
@@ -219,38 +238,45 @@ func verifyCommand(verification Verification, root string) VerificationRun {
 	return run
 }
 
-// limitedBuffer keeps the first maxVerificationOutput bytes of output and the
-// fact that more existed, so a report stays bounded without claiming the output
-// ended there.
+// limitedBuffer keeps the actual last maxVerificationOutput bytes for
+// diagnostics. Matching is independent of the diagnostic limit and retains
+// only the suffix needed to detect a match across successive writes.
 type limitedBuffer struct {
-	buf       bytes.Buffer
+	buf       []byte
 	truncated bool
+	needle    []byte
+	carry     []byte
+	matched   bool
 }
 
 func (b *limitedBuffer) Write(data []byte) (int, error) {
-	if b.buf.Len()+len(data) > maxVerificationOutput {
-		remaining := maxVerificationOutput - b.buf.Len()
-		if remaining > 0 {
-			b.buf.Write(data[:remaining])
+	if len(b.needle) > 0 && !b.matched {
+		window := append(b.carry, data...)
+		b.matched = bytes.Contains(window, b.needle)
+		if b.matched {
+			b.carry = nil
+		} else {
+			keep := min(len(window), len(b.needle)-1)
+			b.carry = append(b.carry[:0], window[len(window)-keep:]...)
 		}
-		b.truncated = true
-		return len(data), nil
 	}
-	b.buf.Write(data)
+	if len(data) >= maxVerificationOutput {
+		b.truncated = b.truncated || len(b.buf) > 0 || len(data) > maxVerificationOutput
+		b.buf = append(b.buf[:0], data[len(data)-maxVerificationOutput:]...)
+	} else {
+		if overflow := len(b.buf) + len(data) - maxVerificationOutput; overflow > 0 {
+			b.truncated = true
+			copy(b.buf, b.buf[overflow:])
+			b.buf = b.buf[:len(b.buf)-overflow]
+		}
+		b.buf = append(b.buf, data...)
+	}
 	return len(data), nil
 }
 
-func (b *limitedBuffer) String() string { return b.buf.String() }
-
 func (b *limitedBuffer) tail() string {
-	if !b.truncated {
-		return b.buf.String()
+	if b.truncated {
+		return "...(truncated)...\n" + string(b.buf)
 	}
-	// Keep the end of the output, which is where a compiler or test run states
-	// its failure.
-	all := b.buf.String()
-	if len(all) > maxVerificationOutput/2 {
-		all = all[len(all)-maxVerificationOutput/2:]
-	}
-	return "...(truncated)...\n" + all
+	return string(b.buf)
 }
