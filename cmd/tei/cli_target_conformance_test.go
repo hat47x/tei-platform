@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -219,12 +221,24 @@ func TestTargetConformanceRefusesAnotherExampleRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := exampleWorkspace(t, strings.Replace(exampleRowsPass, "4 | satisfied", "4 | not-satisfied", 1))
+	out := filepath.Join(t.TempDir(), "app")
+	// Publish a verified generation first. The later revision must not
+	// replace, remove or add any member of that existing artifact.
+	code, published := runTarget(t, "-workspace", first, "-out", out, "-module", "example.com/check",
+		"-build", "-no-checkout", "-verify-examples")
+	if code != 0 || !published.OK {
+		t.Fatalf("initial publication failed: code=%d error=%+v", code, published.Error)
+	}
+	before := targetConformancePublishedFiles(t, out)
+	if _, ok := before["codegen-manifest.json"]; !ok {
+		t.Fatal("the initial publication has no manifest")
+	}
 	cli := targetCLIArgs{
-		workspace: root, out: filepath.Join(t.TempDir(), "app"), module: "example.com/check",
+		workspace: root, out: out, module: "example.com/check",
 		build: true, noCheckout: true, conformance: true,
 	}
 	var buf bytes.Buffer
-	code, err := runTargetConformanceCommand(cli, app, &buf)
+	code, err = runTargetConformanceCommand(cli, app, &buf)
 	var response targetEnvelope
 	if err != nil || code != 1 || json.Unmarshal(buf.Bytes(), &response) != nil || response.OK ||
 		response.Error == nil || response.Error.Code != resultCodeTargetConformanceFailed {
@@ -235,7 +249,43 @@ func TestTargetConformanceRefusesAnotherExampleRevision(t *testing.T) {
 		report.Checks[2].Status != "fail" || !strings.Contains(report.Checks[2].Detail, "no example rows were run") {
 		t.Fatalf("the rows of another revision were not refused separately: %+v", report)
 	}
-	if _, err := os.Stat(cli.out); !os.IsNotExist(err) {
-		t.Fatalf("the conformance run wrote the output directory: %v", err)
+	after := targetConformancePublishedFiles(t, out)
+	if !maps.Equal(before, after) {
+		t.Fatalf("the refused revision changed the published generation: before %d members, after %d", len(before), len(after))
 	}
+}
+
+// Snapshot actual published member names and bytes, not the manifest's own
+// claims about them. Include directories so an unexpected empty directory
+// also changes the comparison.
+func targetConformancePublishedFiles(t *testing.T, root string) map[string]string {
+	t.Helper()
+	members := make(map[string]string)
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if entry.IsDir() {
+			members[rel+"/"] = ""
+			return nil
+		}
+		if !entry.Type().IsRegular() {
+			t.Fatalf("unexpected published member type: %s", rel)
+		}
+		body, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		members[rel] = string(body)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return members
 }
