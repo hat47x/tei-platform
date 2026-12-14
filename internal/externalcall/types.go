@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"net/textproto"
+	"net/url"
 	"strings"
 
 	"tei/internal/failure"
@@ -124,8 +125,9 @@ func (b Binding) Validate() error {
 	if b.SchemaVersion != "tei.external-binding/v0" {
 		return fmt.Errorf("binding schemaVersion %q is not %q", b.SchemaVersion, BindingSchemaVersion)
 	}
-	if b.BaseURL == "" {
-		return errors.New("binding baseUrl is required")
+	base, err := url.Parse(b.BaseURL)
+	if err != nil || base.Hostname() == "" || (base.Scheme != "http" && base.Scheme != "https") || base.User != nil || base.RawQuery != "" || base.ForceQuery || base.Fragment != "" || strings.Contains(b.BaseURL, "#") {
+		return errors.New("binding baseUrl must be an absolute HTTP(S) URL without userinfo, query or fragment")
 	}
 	if b.Credential != nil {
 		credential := b.Credential
@@ -159,6 +161,27 @@ func (b Binding) Validate() error {
 	if b.Idempotency != nil && b.Idempotency.Header == "" {
 		return errors.New("binding idempotency requires header")
 	}
+	credentialHeader := ""
+	if b.Credential != nil {
+		switch b.Credential.Scheme {
+		case "bearer", "basic":
+			credentialHeader = "Authorization"
+		case "api-key-header":
+			credentialHeader = b.Credential.Header
+			if !validBindingHeaderName(credentialHeader) || reservedBindingHeader(credentialHeader) {
+				return errors.New("binding credential header is invalid or reserved")
+			}
+		}
+	}
+	if b.Idempotency != nil {
+		name := b.Idempotency.Header
+		if !validBindingHeaderName(name) || reservedBindingHeader(name) || isSecretHeader(name) || strings.EqualFold(name, credentialHeader) {
+			return errors.New("binding idempotency header is invalid, reserved or conflicts with credential")
+		}
+	}
+	if b.ReplaySignalHeader != "" && !validBindingHeaderName(b.ReplaySignalHeader) {
+		return errors.New("binding replay signal header is invalid")
+	}
 	if b.Lookup != nil {
 		if b.Lookup.Method == "" {
 			return errors.New("binding lookup requires method")
@@ -173,12 +196,41 @@ func (b Binding) Validate() error {
 			return errors.New("binding lookup requires an idempotency key path placeholder or header")
 		}
 	}
+	seen := map[string]bool{}
 	for name := range b.DefaultHeaders {
-		if isSecretHeader(name) {
-			return fmt.Errorf("binding defaultHeaders may not set %s; a secret travels only through credential", name)
+		canonical := strings.ToLower(name)
+		if !validBindingHeaderName(name) || seen[canonical] || reservedBindingHeader(name) {
+			return errors.New("binding defaultHeaders contains an invalid, duplicate or reserved header")
+		}
+		seen[canonical] = true
+		if isSecretHeader(name) || strings.EqualFold(name, credentialHeader) || (b.Idempotency != nil && strings.EqualFold(name, b.Idempotency.Header)) {
+			return errors.New("binding defaultHeaders conflicts with credential or idempotency header")
 		}
 	}
 	return nil
+}
+
+// validBindingHeaderName checks the HTTP field-name token grammar.
+func validBindingHeaderName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, c := range name {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune("!#$%&'*+-.^_\x60|~", c)) {
+			return false
+		}
+	}
+	return true
+}
+
+// reservedBindingHeader identifies headers owned by the HTTP transport or
+// the call's media type. They must not carry a credential or idempotency key.
+func reservedBindingHeader(name string) bool {
+	switch strings.ToLower(name) {
+	case "host", "content-length", "transfer-encoding", "connection", "trailer", "upgrade", "expect", "accept", "content-type", "proxy-connection", "te":
+		return true
+	}
+	return false
 }
 
 // hasIdempotencyHeader reports whether the binding provides a key channel.
