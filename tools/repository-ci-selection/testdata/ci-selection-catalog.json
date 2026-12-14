@@ -1118,6 +1118,13 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestRelationQueryPostgresIntegration$",
+      "tests": [
+        "TestRelationQueryPostgresIntegration"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
       "pattern": "^TestSecondChangeGuideRewritesTheRuleEndToEnd$",
       "tests": [
         "TestSecondChangeGuideRewritesTheRuleEndToEnd"
