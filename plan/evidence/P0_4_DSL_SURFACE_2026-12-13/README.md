@@ -618,6 +618,15 @@ ReferenceのProject*でnative＋authoringへ射影し、製品`validateWorkspace
 これらは**製品側の境界**として記録する。うち2件は意味判断を要する: (a) `refutes on some rows`の
 適用範囲（参照がper-recordで許す点）、(b) `tei.*`namespace operator宣言を参照が許す点。
 どちらも製品の規則に参照を合わせるか、参照の範囲として明示するかをOwner判断に置く（先取りしない）。
+
+### 2.21 AEL check（2026-12-15、AGENTS.md更新に従う）
+
+`go run ./cmd/tei ael check -root . -format text` を変更後に実行した。
+結果: `packages=595 components=5 rules=11 findings=0 errors=0 warnings=0`、
+`scope: roots=cmd,core,internal,plugins,tools files=6265 build-tagged-skipped=88 nested-modules=2`、
+`status: clean`（exit 0）。宣言は`ael/tei.ael.json`。
+本Surfaceの追加（`reference/tei-dsl-surface`・`cmd/tei/cli_dsl*.go`）はAELの構成・依存・規約・制約に反しない。
+
 ## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
 
 - **NOT RUN**: Workspace ManifestのSource選択・Language Plugin選択・Source Indexへの登録・
