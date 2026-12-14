@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"tei/internal/semantic"
 )
@@ -312,6 +313,26 @@ var referenceOperators = map[string]operatorImpl{
 			return false, err
 		}
 		return !same, nil
+	},
+	// tei.text.at-most-length decides "the text holds at most limit
+	// characters", where one character is one Unicode code point (a Go rune):
+	// "25" holds two, an emoji holds one, and the empty text holds zero. The
+	// limit is a count, so a limit that is not an integer is an error rather
+	// than a character count rounded to whichever side.
+	"tei.text.at-most-length": func(args []TypedValue) (bool, error) {
+		if len(args) != 2 {
+			return false, fmt.Errorf("tei.text.at-most-length takes value and limit")
+		}
+		if args[0].Kind != ValueText {
+			return false, fmt.Errorf("tei.text.at-most-length reads a text, got %s", args[0].Kind)
+		}
+		if args[1].Kind != ValueNumber {
+			return false, fmt.Errorf("tei.text.at-most-length reads a number for its limit, got %s", args[1].Kind)
+		}
+		if args[1].Number != math.Trunc(args[1].Number) {
+			return false, fmt.Errorf("tei.text.at-most-length reads the limit as a count of characters, but got %g", args[1].Number)
+		}
+		return float64(utf8.RuneCountInString(args[0].Text)) <= args[1].Number, nil
 	},
 	"tei.number.every-at-most": func(args []TypedValue) (bool, error) {
 		if len(args) != 2 {
