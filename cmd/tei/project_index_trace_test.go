@@ -166,11 +166,15 @@ func (w projectIndexTraceRejectedWriter) Write([]byte) (int, error) {
 	return 0, w.err
 }
 
-func TestProjectIndexTracePropagatesTextOutputFailure(t *testing.T) {
+func TestProjectIndexTracePropagatesOutputFailure(t *testing.T) {
 	root := filepath.Join(testRepositoryRoot(t), "testdata", "project-index", "nested")
 	want := errors.New("trace output unavailable")
-	_, err := projectIndexTraceCommand(projectIndexTraceRejectedWriter{err: want}, root, "", "text", "sales", 0)
-	if !errors.Is(err, want) {
-		t.Fatalf("error=%v, want output failure %v", err, want)
+	for _, format := range []string{"text", "json"} {
+		t.Run(format, func(t *testing.T) {
+			code, err := projectIndexTraceCommand(projectIndexTraceRejectedWriter{err: want}, root, "", format, "sales", 0)
+			if code != 2 || !errors.Is(err, want) {
+				t.Fatalf("code=%d error=%v, want code 2 and output failure %v", code, err, want)
+			}
+		})
 	}
 }
