@@ -38,7 +38,11 @@ func TestCompositeKeyRelationQueryPostgresIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal("cannot initialize PostgreSQL driver")
 	}
-	defer db.Close()
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close fixture database: %v", err)
+		}
+	})
 	db.SetMaxOpenConns(1)
 	var dbName string
 	if err := db.QueryRowContext(ctx, "SELECT current_database()").Scan(&dbName); err != nil ||
@@ -61,17 +65,21 @@ func TestCompositeKeyRelationQueryPostgresIntegration(t *testing.T) {
 		);
 		INSERT INTO public.composite_orders (tenant_id, order_id, customer_id) VALUES
 			('T1', 'O1', 'C1'),
-			('T2', 'O2', 'C1');
+			('T2', 'O1', 'C1');
 		INSERT INTO public.composite_customers (tenant_id, customer_id, name) VALUES
 			('T1', 'C1', 'Alice-in-T1'),
-			('T2', 'C1', 'Bob-in-T2');
+			('T2', 'C1', 'Bob-in-T2'),
+			('T1', 'C2', 'Other-in-T1'),
+			('T2', 'C2', 'Other-in-T2');
 	`); err != nil {
 		t.Fatalf("cannot create fixture tables: %v", err)
 	}
 	t.Cleanup(func() {
 		cleanupCtx, stop := context.WithTimeout(context.Background(), 10*time.Second)
 		defer stop()
-		_, _ = db.ExecContext(cleanupCtx, "DROP TABLE IF EXISTS public.composite_orders, public.composite_customers")
+		if _, err := db.ExecContext(cleanupCtx, "DROP TABLE IF EXISTS public.composite_orders, public.composite_customers"); err != nil {
+			t.Errorf("drop fixture tables: %v", err)
+		}
 	})
 
 	world := ir.World{
@@ -145,28 +153,38 @@ func TestCompositeKeyRelationQueryPostgresIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExecuteRelationQuery error: %v", err)
 	}
+	if len(execution.Raw.Columns) != 3 || execution.Raw.Columns[0] != "tenant_id" ||
+		execution.Raw.Columns[1] != "order_id" || execution.Raw.Columns[2] != "name" {
+		t.Fatalf("columns=%v, want tenant_id/order_id/name", execution.Raw.Columns)
+	}
 	if len(execution.Raw.Rows) != 2 {
 		t.Fatalf("rows=%d, want the 2 orders", len(execution.Raw.Rows))
 	}
-	// Both orders point at customer C1, which exists in BOTH tenants with
-	// different names. A one-condition join would read the same name for both;
-	// the composite join reads the tenant's own customer.
-	names := map[string]string{}
+
+	// The same order ID exists in both tenants. Each tenant also has another
+	// customer, so dropping either JOIN key independently changes the result.
+	want := map[[2]string]string{
+		{"T1", "O1"}: "Alice-in-T1",
+		{"T2", "O1"}: "Bob-in-T2",
+	}
 	for _, row := range execution.Raw.Rows {
-		tenant, ok := row[0].(string)
-		if !ok {
-			t.Fatalf("tenant is not a string: %v", row[0])
+		if len(row) != 3 {
+			t.Fatalf("row width=%d, want 3", len(row))
 		}
-		name, ok := row[2].(string)
-		if !ok {
-			t.Fatalf("name is not a string: %v", row[2])
+		tenant, tenantOK := row[0].(string)
+		order, orderOK := row[1].(string)
+		name, nameOK := row[2].(string)
+		if !tenantOK || !orderOK || !nameOK {
+			t.Fatalf("unexpected row values: %v", row)
 		}
-		names[tenant] = name
+		key := [2]string{tenant, order}
+		expected, ok := want[key]
+		if !ok || name != expected {
+			t.Fatalf("unexpected or duplicate row: %v", row)
+		}
+		delete(want, key)
 	}
-	if names["T1"] != "Alice-in-T1" {
-		t.Fatalf("T1 customer=%q, want Alice-in-T1 (the tenant key did not take part in the join)", names["T1"])
-	}
-	if names["T2"] != "Bob-in-T2" {
-		t.Fatalf("T2 customer=%q, want Bob-in-T2", names["T2"])
+	if len(want) != 0 {
+		t.Fatalf("missing rows: %v", want)
 	}
 }
