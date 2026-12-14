@@ -1,0 +1,54 @@
+# DSL Surface 継続ゴールと受入条件（2026-12-14）
+
+- 位置づけ: 2026-12-14の利用者指示「本作業から継続すべき計画や仕様、他セッションのテーマとの
+  隙間にある課題を達成するためのゴールを設定して」に対して、**ゴール内容と受入条件を固定する台帳**。
+  セッションのgoalツールへの適用は、直接人間ターンでのみ許可される運用のため、本文書を実行上の
+  正本とする（goalシステムの状態に依存しない）。
+- 対象: `reference/tei-dsl-surface`（read-only Reference）と製品CLI `tei dsl`（read-only観測路）。
+- 正本の実行記録: `plan/evidence/P0_4_DSL_SURFACE_2026-12-13/README.md`。
+  判断材料: `plan/design/DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md`。
+
+## 目的
+
+TEIの標準データ型・データ構造・演算・意味Role・写像を発展させ、括弧省略Clojure系DSL・構造
+マクロ・宣言的記述・型付きデータ操作・Shellを共通基盤へ統合し、**少数の基本概念で広範な要求を
+表現できること**を実証する。核心は維持し、本作業から継続すべき計画・仕様と他セッションとの
+隙間を次の受入条件で埋める（関連: #4359、#2619、#2620）。
+
+## 項目と受入条件
+
+| # | 項目 | 状態 | 受入条件（検証方法） |
+| --- | --- | --- | --- |
+| 1 | Owner判断材料D1〜D4の確定 | 完了（整理） | D1 JSON案・D2/D4受入条件・D3境界を判断材料に記載し、判断は先取りしない。`TestDslDecideJSONStaysBareUntilD1`が未実装境界を固定 |
+| 2 | 製品registry語彙のドリフト検知 | 完了（維持） | `TestProductBuiltinVocabularyIsClassified`が製品全builtinを carried/範囲外に分類。未分類が出たらFAIL。現在47名（carried13） |
+| 3 | coverage語彙とunestablished（#8748）の境界 | 完了（維持） | `TestReferenceCoverageVocabularyBoundary`が製品定数と照合し、unestablishedを行集合coverageとして拒否 |
+| 4 | 射影Workspaceが製品経路を通る | **進展**（validate通過を製品suiteへ固定） | `TestProjectedOneConceptWorkspaceValidates`（cmd/tei）が製品`validateWorkspace`でexit 0。reference側`TestOneConceptRelationKeysAreCanonical`等がloweringを固定。実DB・意味受理はNOT RUN（Owner合意待ち） |
+| 5 | cmd/tei完走手順 | 完了（維持） | evidence §2.18: 必須PASSコア（Dsl契約・約0.7s）と全件（`-timeout 25m`・環境ゲート・814s実行完走/環境依存FAIL）を区別 |
+| 6 | #4169構文参照・Studio一巡（#4583）との境界 | 完了（維持） | `TestDSLHeadsAreNotProductTopLevelDeclarations`（製品宣言表と生成文書にDSL頭が無い）、`TestProductLoaderDoesNotReadDSLFiles`（`.dsl`非読取） |
+| 7 | 最新mainへの追随と製品変化の検知 | 継続 | 毎ラウンドrebaseし、`go build ./cmd/tei`・reference全体・cmd必須PASSコア・drift guardを再実行。失敗したら追随か明示的範囲外化を判断 |
+
+## 製品変化の検知機構（追随の判断点）
+
+- builtin追加・改名 → `TestProductBuiltinVocabularyIsClassified`／
+  `TestReferenceImplementationNamesMatchProductBuiltins`がFAIL。追随するか範囲外へ分類する。
+- parser/loaderのSource選択変更 → `TestProductLoaderDoesNotReadDSLFiles`／
+  `TestDSLHeadsAreNotProductTopLevelDeclarations`が変化を検知（D2判断の前提が動く）。
+- coverage語彙変更 → `TestReferenceCoverageVocabularyBoundary`が製品定数不一致でFAIL。
+- 射影の受理変更 → `TestProjectedOneConceptWorkspaceValidates`（cmd/tei）がFAIL。
+
+## Owner判断または設計決定が前提の境界（先取りしない）
+
+- D1 catalogue掲載（`tei.cli.dsl/v0`のJSON契約・`tei commands`更新）
+- D2 `.dsl`の製品Source化（Language Plugin・#6105/#1251）
+- D3 row-scope規則の`per`運搬（製品`semantic.Validation`）
+- D4 Data表の属性修飾・Relation（製品`ParseDataTable`側の拡張が前提）
+- スカラScopeの意味（製品設計文書に定義が無い。意味決定後に独立Expectedを写す）
+- 意味受理・実Provider/DB・`targetgen`・Stage1→Stage2
+
+## 毎ラウンドの進め方
+
+1. `git fetch origin main` → rebase → `go build ./cmd/tei`。
+2. `go test ./reference/tei-dsl-surface/...`（331 PASS基準）、`go test ./reference/... -timeout 20m`（exit 0）。
+3. `go test ./cmd/tei -run 'TestDsl|TestAcceptedCommandsMatchDispatch|TestSharedFlagNamesFollowTheDispatchTable|TestCommandCatalogReadOnlyDiscovery|TestProjectedOneConceptWorkspaceValidates'`。
+4. drift guardの結果を確認し、製品変化があれば追随か範囲外化を行う。
+5. evidence／チェックリストのbase・count・PASS/NOT RUN区分を更新し、独立Expectedを足したら試験名を記録。
