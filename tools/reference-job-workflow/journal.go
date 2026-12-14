@@ -163,11 +163,32 @@ func journalNeedsSeparator(file *os.File) (bool, error) {
 	if last[0] == '\n' {
 		return false, nil
 	}
-	raw, err := io.ReadAll(io.NewSectionReader(file, 0, info.Size()))
+	// Locate the last line with bounded scratch space. Read only that
+	// line, not a second copy of the preceding journal.
+	start := int64(0)
+	var block [4096]byte
+	for end := info.Size(); end > 0; {
+		begin := end - int64(len(block))
+		if begin < 0 {
+			begin = 0
+		}
+		chunk := block[:end-begin]
+		if _, err := file.ReadAt(chunk, begin); err != nil {
+			return false, err
+		}
+		if index := bytes.LastIndexByte(chunk, '\n'); index >= 0 {
+			start = begin + int64(index) + 1
+			break
+		}
+		end = begin
+	}
+	raw, err := io.ReadAll(io.NewSectionReader(file, start, info.Size()-start))
 	if err != nil {
 		return false, err
 	}
-	line := bytes.TrimSpace(raw[bytes.LastIndexByte(raw, '\n')+1:])
+	// Records deliberately ignores blank lines. Preserve that same
+	// behavior for a whitespace-only final line.
+	line := bytes.TrimSpace(raw)
 	if len(line) != 0 {
 		var previous RunRecord
 		if err := json.Unmarshal(line, &previous); err != nil {
