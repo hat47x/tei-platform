@@ -178,7 +178,7 @@ bind standard-component tei.std.login v1.0.0 {
 現行の参照実装はJSONの部品カタログとBindingを入力にする。製品化の順序案:
 
 1. **DSL/loader**：`component` 宣言とApplication側の `bind standard-component` をParserへ追加し、`standard-components` と `standard-bindings` のsource rootからWorkspaceへ読む。**実装済み**。新しいCore概念ではなく、Application/Plugin宣言の外側の読み取り宣言として扱う。
-2. **Plugin定義との照合**：Reportの `pluginAssociation` が、部品が名指すPluginの定義と版、Environmentの選択を読み取り専用で示す。**実装済み**。選択・導入の判定や実行許可は行わない。
+2. **Plugin定義との照合**：Reportの `pluginAssociation` が、部品が名指すPluginの定義と版、Environmentの選択宣言を読み取り専用で示す。**実装済み**。同一IDの宣言版は `declaredVersions` に重複なく文字列順で示し、完全一致版があれば `declaredVersion` にその版を示す。不一致で候補が一版だけならその版を示し、複数なら単一の `declaredVersion` を示さない。`selected` はEnvironmentの互換major要求の存在を示すもので、実際の版選択・導入の判定や実行許可ではない。
 3. **CLI**：`tei standard-bindings -workspace …` がWorkspaceの宣言を使い、`-components`/`-bindings` の両方を渡した場合はJSONを使う。`unresolved`のBindingが無く診断0件なら終了コード0、`unresolved`があれば1、入力不備は2（`partial`は0側）。**実装済み**。
 4. **Standard Recipe / Function Patternとの接続**：#1127の標準機能導出と#2506のFunction Data Contextへ、注入された機能を同じOperation Surfaceで見せる。第二の導出器を作らない。**未実施**。
 5. **Plugin Lockとの関係**：部品の版はPlugin Lockとは別の意味契約として固定する。同じPlugin版でも部品宣言が変わればBindingの再確認が必要になる。**未決**。

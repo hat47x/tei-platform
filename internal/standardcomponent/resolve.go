@@ -547,24 +547,28 @@ func associatePlugin(world ir.World, component Component) PluginAssociation {
 		ExpectedVersion: component.PluginVersion,
 		State:           PluginAbsent,
 	}
+	versions := map[string]bool{}
 	for _, declared := range world.Plugins {
-		if declared.ID != component.Plugin {
-			continue
-		}
-		out.DeclaredVersion = declared.Version
-		if declared.Version == component.PluginVersion {
-			out.State = PluginDeclared
-		} else {
-			out.State = PluginVersionMismatch
+		if declared.ID == component.Plugin {
+			versions[declared.Version] = true
 		}
 	}
-	if out.State == PluginAbsent {
+	if len(versions) == 0 {
 		return out
+	}
+	out.DeclaredVersions = sortedKeys(versions)
+	out.State = PluginVersionMismatch
+	if versions[component.PluginVersion] {
+		out.State = PluginDeclared
+		out.DeclaredVersion = component.PluginVersion
+	} else if len(out.DeclaredVersions) == 1 {
+		out.DeclaredVersion = out.DeclaredVersions[0]
 	}
 	wantMajor := 0
 	if v, err := plugin.ParseVersion(component.PluginVersion); err == nil {
 		wantMajor = v[0]
 	}
+	selected := map[core.CanonicalID]bool{}
 	for _, env := range world.Environments {
 		for _, requirement := range env.Plugins {
 			if requirement.ID != component.Plugin {
@@ -573,8 +577,11 @@ func associatePlugin(world ir.World, component Component) PluginAssociation {
 			if wantMajor != 0 && requirement.CompatibleMajor != wantMajor {
 				continue
 			}
-			out.Selected = true
-			out.SelectedEnvironments = append(out.SelectedEnvironments, env.ID)
+			if !selected[env.ID] {
+				selected[env.ID] = true
+				out.Selected = true
+				out.SelectedEnvironments = append(out.SelectedEnvironments, env.ID)
+			}
 		}
 	}
 	sort.Slice(out.SelectedEnvironments, func(i, j int) bool {

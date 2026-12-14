@@ -158,6 +158,7 @@ type PluginAssociation struct {
 	Plugin               core.CanonicalID   `json:"plugin"`
 	ExpectedVersion      string             `json:"expectedVersion"`
 	DeclaredVersion      string             `json:"declaredVersion,omitempty"`
+	DeclaredVersions     []string           `json:"declaredVersions,omitempty"`
 	State                string             `json:"state"`
 	Selected             bool               `json:"selected"`
 	SelectedEnvironments []core.CanonicalID `json:"selectedEnvironments,omitempty"`
