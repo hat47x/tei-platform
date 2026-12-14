@@ -263,6 +263,23 @@ var rowReferenceOperators = map[string]rowOperatorImpl{
 		}
 		return triFold(TriNo, triOr, answers), reason, nil
 	},
+	// tei.presence.some-present / some-absent are the existential duals: does
+	// some row hold a value (or hold none)? An unread row cannot answer, and
+	// the empty relation refutes "some row".
+	"tei.presence.some-present": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return presenceSomeFold(cols, true, "tei.presence.some-present")
+	},
+	"tei.presence.some-absent": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return presenceSomeFold(cols, false, "tei.presence.some-absent")
+	},
+	// tei.truth.some-is-true / some-is-false are the existential duals of the
+	// row truth predicates: does some row's truth equal the asked truth?
+	"tei.truth.some-is-true": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return truthSomeFold(cols, true, "tei.truth.some-is-true")
+	},
+	"tei.truth.some-is-false": func(cols map[string][]RowReading) (Tri, string, *Diagnostic) {
+		return truthSomeFold(cols, false, "tei.truth.some-is-false")
+	},
 	// tei.presence.every-present / every-absent are the row-scoped presence
 	// predicates: of every row, ask whether that row holds a value (or holds
 	// none). A present value is the answer for every-present; an absent cell
@@ -488,6 +505,75 @@ func presenceEveryFold(cols map[string][]RowReading, wantPresent bool, operator 
 		}
 	}
 	return triFold(TriYes, triAnd, answers), reason, nil
+}
+
+// presenceSomeFold answers "some row holds a value" (wantPresent) or "some row
+// holds no value". A present value answers yes for wantPresent and no
+// otherwise; an absent cell answers the opposite. A column nobody read cannot
+// witness or refute, and the empty relation refutes "some row".
+func presenceSomeFold(cols map[string][]RowReading, wantPresent bool, operator string) (Tri, string, *Diagnostic) {
+	values, _, dg := pairedColumns(cols, "value", "value")
+	if dg != nil {
+		return TriMaybe, "", dg
+	}
+	var answers []Tri
+	reason := ""
+	for i := range values {
+		v := values[i]
+		switch v.State {
+		case RowUnread:
+			answers = append(answers, TriMaybe)
+			if reason == "" {
+				reason = rowReason(v, v, i)
+			}
+		case RowPresent:
+			if wantPresent {
+				answers = append(answers, TriYes)
+			} else {
+				answers = append(answers, TriNo)
+			}
+		case RowAbsent:
+			if wantPresent {
+				answers = append(answers, TriNo)
+			} else {
+				answers = append(answers, TriYes)
+			}
+		default:
+			return TriMaybe, "", &Diagnostic{Code: "E_OPERATION", Message: fmt.Sprintf("%s received unknown presence state at row %d", operator, i+1)}
+		}
+	}
+	return triFold(TriNo, triOr, answers), reason, nil
+}
+
+// truthSomeFold answers "some row's truth is the asked truth". A row that holds
+// no value or was not read cannot witness, and a non-truth cell is a type
+// error. The empty relation refutes "some row".
+func truthSomeFold(cols map[string][]RowReading, wantTruth bool, operator string) (Tri, string, *Diagnostic) {
+	values, _, dg := pairedColumns(cols, "value", "value")
+	if dg != nil {
+		return TriMaybe, "", dg
+	}
+	var answers []Tri
+	reason := ""
+	for i := range values {
+		v := values[i]
+		if v.State != RowPresent {
+			answers = append(answers, TriMaybe)
+			if reason == "" {
+				reason = rowReason(v, v, i)
+			}
+			continue
+		}
+		if v.Value.Kind != ValueTruth {
+			return TriMaybe, "", &Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("%s reads a truth at row %d, got %s", operator, i+1, v.Value.Kind)}
+		}
+		if v.Value.Truth == wantTruth {
+			answers = append(answers, TriYes)
+			continue
+		}
+		answers = append(answers, TriNo)
+	}
+	return triFold(TriNo, triOr, answers), reason, nil
 }
 
 // numberSomeFold is the existential dual of numberEveryFold: a row that

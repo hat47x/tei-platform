@@ -21,19 +21,15 @@ func TestProductBuiltinVocabularyIsClassified(t *testing.T) {
 	// per-record and row-scoped forms plus the existential duals), and does not
 	// port the day/presence/truth families or the remaining one-sided forms.
 	notCarried := map[string]bool{
-		"tei.day.before":            true,
-		"tei.day.every-not-after":   true,
-		"tei.day.every-not-before":  true,
-		"tei.day.not-after":         true,
-		"tei.day.not-before":        true,
-		"tei.day.some-after":        true,
-		"tei.day.some-before":       true,
-		"tei.presence.some-absent":  true,
-		"tei.presence.some-present": true,
-		"tei.truth.every-is-true":   true,
-		"tei.truth.is-true":         true,
-		"tei.truth.some-is-false":   true,
-		"tei.truth.some-is-true":    true,
+		"tei.day.before":           true,
+		"tei.day.every-not-after":  true,
+		"tei.day.every-not-before": true,
+		"tei.day.not-after":        true,
+		"tei.day.not-before":       true,
+		"tei.day.some-after":       true,
+		"tei.day.some-before":      true,
+		"tei.truth.every-is-true":  true,
+		"tei.truth.is-true":        true,
 	}
 	carried := 0
 	for _, impl := range validationeval.BuiltinImplementations() {
