@@ -121,3 +121,37 @@ func TestOwnerSummaryCoversEveryDecision(t *testing.T) {
 		}
 	}
 }
+
+// Each decision section must keep the three things a reader needs to decide:
+// the current behaviour, the options, and either the question that must be
+// answered or the acceptance conditions that would follow.
+func TestEveryDecisionSectionKeepsItsParts(t *testing.T) {
+	path := filepath.Join("..", "..", "plan", "design", "DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read brief: %v", err)
+	}
+	text := string(raw)
+	startPattern := regexp.MustCompile(`(?m)^## (D[0-9]+)\.`)
+	indexes := startPattern.FindAllStringSubmatchIndex(text, -1)
+	if len(indexes) == 0 {
+		t.Fatalf("no decision sections")
+	}
+	for i, loc := range indexes {
+		id := text[loc[2]:loc[3]]
+		end := len(text)
+		if i+1 < len(indexes) {
+			end = indexes[i+1][0]
+		}
+		body := text[loc[0]:end]
+		if !strings.Contains(body, "現状") {
+			t.Fatalf("%s states no current behaviour", id)
+		}
+		if !strings.Contains(body, "選択肢") {
+			t.Fatalf("%s states no options", id)
+		}
+		if !strings.Contains(body, "判断に必要な問い") && !strings.Contains(body, "受入条件") && !strings.Contains(body, "確認事項") {
+			t.Fatalf("%s states neither the deciding question nor acceptance conditions", id)
+		}
+	}
+}

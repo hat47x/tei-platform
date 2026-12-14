@@ -214,6 +214,9 @@ scopeを推測せず、row-scope規則に`E_RULE_SCOPE`を返す。
 本Referenceは`RuleDecl.ScopeRelation`として運び、製品射影では空であることを
 `TestProjectExamplesAllRowsForARowScopedRule`が固定する。D3の判断は、製品`semantic.Validation`へ
 scope関係を追加するか（下流の評価・生成・画面へ波及）、Reference側に留めるかの選択になる。
+現状: 製品Data表・参照Data表とも**5列**（attribute/type/required/display/description）で、
+value/max-length/immutable/roleとRelationはどちらも表の列を持たない（native `data`宣言の担当）。
+
 **訂正（実測、2026-12-15）**: 製品`ParseDataTable`は5列
 （attribute/type/required/display/description。`internal/syntax/data_table_authoring.go:40-42`）を受理し、
 本ReferenceのData表は**その5列すべてを反映**する（`dataTableAttributeForm`がdescription/displayを
@@ -227,6 +230,14 @@ native属性宣言へ写す。`TestDataTableSourceLowersToTheSameNamespaceAsTheP
   loweringされることを独立Expectedで確認する。片側だけの拡張はしない。
 - Relation tableの製品Parserは観測できていないため、追加しない。
 
+
+| 選択肢 | 影響 | 受入条件 |
+| --- | --- | --- |
+| A. 表へ修飾・Relation列を追加（両側同時） | 表だけでDataの全修飾とRelationを宣言できる | 製品`ParseDataTable`と参照Data表の**両方**が同じDataへloweringすることを独立Expectedで確認する（片側拡張はしない） |
+| B. 現状の5列を維持 | native `data`宣言との役割分担が明確 | 現行テストのPASS維持 |
+
+判断に必要な問い: 表にRelation列を置くことが製品`ParseDataTable`の受理範囲（列の意味・重複・参照解決）として成立するか。
+
 **現在の境界固定（D4）**: `TestDataTableSourceLowersToTheSameNamespaceAsTheProductLoader`が
 表→data形式→製品Loaderの同値を固定し、`TestAttributeUnknownModifierIsRefused`が未知修飾の
 拒否を、`TestDataTableWithoutRequiredColumn`が必須列欠落の拒否を固定する。拡張する場合の
@@ -236,7 +247,8 @@ native属性宣言へ写す。`TestDataTableSourceLowersToTheSameNamespaceAsTheP
 
 ## D5. `refutes on some rows` を per-record operator でも許すか（意味判断待ち）
 
-製品は「operatorが全行読みの入力を持たない場合、`refutes on some rows`を拒否」する
+現状: 製品はrefute/confirmを全行読み入力必須で拒否し、参照はper-recordでも許す
+（`sales.partial`が`E_PRODUCT_RULE_ROW_FLAG`で可視化）。製品は「operatorが全行読みの入力を持たない場合、`refutes on some rows`を拒否」する
 （`PARSE_ERROR`: "states refutes on some rows but declares no input read over all rows"）。
 本Referenceは per-record operator でも refutes を許し、counterexampleで `not-satisfied` を
 確定する（`TestPartialReadPolicies`ほか）。sales.partial.dsl／product.rules.dsl はこの差で
@@ -291,8 +303,8 @@ flag単体ではなく、**per-record規則の適用モデル**（1レコード�
 
 ## D6. `tei.*` namespace のoperator宣言を source 内で許すか（意味判断待ち）
 
-製品Parserは宣言idがsourceのnamespaceに属することを要求する（"must belong to the declared
-namespace"）。本Referenceは `tei.number.sum_at_most` 等の標準名operatorを `sales` source内で
+現状: 製品Parserは宣言idがsourceのnamespaceに属することを要求し、参照は`tei.*`宣言を許す（製品は"must belong to the declared
+namespace"を返す）。本Referenceは `tei.number.sum_at_most` 等の標準名operatorを `sales` source内で
 宣言でき、集約族の意味をReference固有名で示している（`TestMusubiAggregatesAreReferenceOnlyNames`）。
 参照のloweringは**data宣言にのみnamespace規則を適用**し（`E_DATA_NAMESPACE`、`lower.go`）、
 operator/type宣言には適用しない（`groups_test.go`・`scopes_test.go`・`select_test.go`の
@@ -322,7 +334,8 @@ declaring namespace"）。標準語彙のoperatorは**宣言せず**、manifest�
 
 ## D7. 例示表の独立性と「期待 vs 実装」不一致診断（意味判断待ち）
 
-製品は出荷operatorの例示表を`*.tei.md`に置き、**実装と独立に手で決める**ことを要求し、
+現状: 製品は契約例を選択実装に問い（`TEI_OPERATOR_IMPLEMENTATION_MISMATCH`）、参照は例示表を評価器に問う
+（`CheckExamples`／`Mismatch`）。製品は出荷operatorの例示表を`*.tei.md`に置き、**実装と独立に手で決める**ことを要求し、
 期待と実装が食い違うと`TEI_OPERATOR_IMPLEMENTATION_MISMATCH`で拒否する
 （`docs/adding-an-operator.md` L27-31, L38-40）。本Referenceは
 `ReadExamples`／`CheckExamples`／`ProjectExamples`で例示表を読み・判定・射影し、
@@ -366,7 +379,7 @@ declaring namespace"）。標準語彙のoperatorは**宣言せず**、manifest�
 
 ## 最終確認日と改訂手順
 
-- 最終確認日: 2026-12-15（AEL check clean、reference 388 PASS、cmd横断PASS）。
+- 最終確認日: 2026-12-15（AEL check clean、reference 389 PASS、cmd横断PASS）。
 - 改訂時: 再測定の5コマンドを実行し、索引・サマリ・evidenceの数値を同じ変更で更新する。
 - 判断が入った節は「未判断（…）」を外し、受入条件を独立Expectedとして追加する。
 
