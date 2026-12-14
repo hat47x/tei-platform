@@ -732,6 +732,75 @@ func TestUnknownKindIsReportedButNotRejected(t *testing.T) {
 	}
 }
 
+func TestMultipleComponentVersionsAreSelectedByTheBindingVersion(t *testing.T) {
+	componentsList := components()
+	newer := componentsList[0]
+	newer.Version = "2.0.0"
+	newer.PluginVersion = "2.0.0"
+	// A later version may change an optional item without changing the identity.
+	// Copy the item-group slice first: a Component value shares its nested slices.
+	newer.ItemGroups = append([]standardcomponent.ItemGroup(nil), newer.ItemGroups...)
+	newer.ItemGroups[0].Items = append([]standardcomponent.Item(nil), newer.ItemGroups[0].Items...)
+	newer.ItemGroups[0].Items[1].Name = "preferredName"
+	componentsList = append(componentsList, newer)
+
+	world := bindingWorld()
+	world.Plugins = append(world.Plugins, plugin.Definition{ID: "tei.auth.standard", Version: "2.0.0"})
+
+	oldBinding := resolvedBindings()[0]
+	oldBinding.Version = "1.0.0"
+	report, err := standardcomponent.Resolve(world, componentsList, []standardcomponent.Binding{oldBinding})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Applications) != 1 || report.Applications[0].Status != standardcomponent.StatusResolved {
+		t.Fatalf("version 1 binding did not resolve: %+v diagnostics=%+v", report.Applications, report.Diagnostics)
+	}
+	if report.Applications[0].ComponentVersion != "1.0.0" {
+		t.Fatalf("componentVersion=%s, want 1.0.0", report.Applications[0].ComponentVersion)
+	}
+
+	newBinding := oldBinding
+	newBinding.Version = "2.0.0"
+	newBinding.Items = append([]standardcomponent.ItemBinding(nil), oldBinding.Items...)
+	for i := range newBinding.Items {
+		if newBinding.Items[i].Group == "principal" && newBinding.Items[i].Item == "displayName" {
+			newBinding.Items[i].Item = "preferredName"
+		}
+	}
+	report, err = standardcomponent.Resolve(world, componentsList, []standardcomponent.Binding{newBinding})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Applications) != 1 || report.Applications[0].Status != standardcomponent.StatusResolved {
+		t.Fatalf("version 2 binding did not resolve: %+v diagnostics=%+v", report.Applications, report.Diagnostics)
+	}
+	if report.Applications[0].ComponentVersion != "2.0.0" {
+		t.Fatalf("componentVersion=%s, want 2.0.0", report.Applications[0].ComponentVersion)
+	}
+}
+
+func TestBindingWithoutAVersionIsRefusedWhenSeveralVersionsExist(t *testing.T) {
+	componentsList := components()
+	newer := componentsList[0]
+	newer.Version = "2.0.0"
+	newer.PluginVersion = "2.0.0"
+	componentsList = append(componentsList, newer)
+
+	binding := resolvedBindings()[0]
+	binding.Version = ""
+	report, err := standardcomponent.Resolve(bindingWorld(), componentsList, []standardcomponent.Binding{binding})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasDiagnosticCode(report.Diagnostics, standardcomponent.DiagComponentVersionMismatch) {
+		t.Fatalf("missing ambiguity diagnostic: %+v", report.Diagnostics)
+	}
+	if len(report.Applications) != 1 || report.Applications[0].Status != standardcomponent.StatusUnresolved {
+		t.Fatalf("ambiguous version must not resolve: %+v", report.Applications)
+	}
+}
+
 func TestDiagnosticVocabularyIsStable(t *testing.T) {
 	codes := []struct {
 		name string

@@ -35,7 +35,7 @@
 
 | 欄 | 意味 |
 | --- | --- |
-| `id` / `version` | 部品の意味契約のidentity。Pluginの版とは別 |
+| `id` / `version` | 部品の意味契約のidentity。Pluginの版とは別。同じIDの複数版をカタログに置けるが、Bindingはどれか一つの版を名指す |
 | `plugin` / `pluginVersion` | その部品を提供するPluginのidentity。**選択済み・導入済みを意味しない** |
 | `kind` | `login`、`organization`、`workflow`、`job`、`attachment`、`search`、`notification`、`report` 等。未知のkindは拒否せず `unknownKind` として応答に残す |
 | `itemGroups` | 項目群。部品が受け取る・返す項目の意味的な組 |
@@ -129,6 +129,8 @@ bind standard-component tei.std.login v1.0.0 {
 | `resolved` | 必須項目がすべて結合され、Contextがすべて解決され、全機能が注入可能 |
 | `partial` | 必須項目は結合済みだが、optional項目だけが未結合 |
 | `unresolved` | 部品/Application/版が不明、必須項目の未結合、型・role・scopeの不一致、Contextの未解決、未知の項目群/項目、または機能の入出力・Contextが未解決 |
+
+同じ部品IDに複数版がある場合、Bindingの `version` が一つの版を選ぶ。版を省略できるのはカタログにそのIDの版が一つだけのときであり、複数版で省略したBindingは版不一致として拒否する。同じID・同じ版の重複宣言は、どちらの宣言も使用しない。
 
 診断はコードとsubjectを返す。主なコード:
 

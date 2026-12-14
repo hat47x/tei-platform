@@ -95,6 +95,10 @@ type bindingPlan struct {
 	componentValid bool
 }
 
+func componentVersionKey(id core.CanonicalID, version string) string {
+	return string(id) + "@" + version
+}
+
 // Resolve joins the component declarations and the application bindings
 // against one World. It never mutates the World and never calls a plugin.
 func Resolve(world ir.World, components []Component, bindings []Binding) (Report, error) {
@@ -112,25 +116,29 @@ func Resolve(world ir.World, components []Component, bindings []Binding) (Report
 	report.WorldFingerprint = sourceindex.Fingerprint(bytes)
 
 	idx := indexWorld(world)
-	bysID := map[core.CanonicalID]Component{}
-	componentDiagnostics := map[core.CanonicalID][]Diagnostic{}
-	var componentOrder []core.CanonicalID
+	byVersion := map[string]Component{}
+	diagnosticsByVersion := map[string][]Diagnostic{}
+	versionsByID := map[core.CanonicalID][]string{}
 	for _, component := range components {
-		subject := string(component.ID)
-		if _, duplicate := bysID[component.ID]; duplicate {
+		key := componentVersionKey(component.ID, component.Version)
+		subject := key
+		if _, duplicate := byVersion[key]; duplicate {
 			report.Diagnostics = append(report.Diagnostics, Diagnostic{
 				Code: DiagComponentDuplicate, Subject: subject,
-				Message: fmt.Sprintf("standard component %s is declared more than once; neither declaration is used", component.ID),
+				Message: fmt.Sprintf("standard component %s is declared more than once at the same version; neither declaration is used", key),
 			})
-			componentDiagnostics[component.ID] = append(componentDiagnostics[component.ID], Diagnostic{Code: DiagComponentDuplicate, Subject: subject})
+			diagnosticsByVersion[key] = append(diagnosticsByVersion[key], Diagnostic{Code: DiagComponentDuplicate, Subject: subject})
 			continue
 		}
-		bysID[component.ID] = component
-		componentOrder = append(componentOrder, component.ID)
+		byVersion[key] = component
+		versionsByID[component.ID] = append(versionsByID[component.ID], component.Version)
 		for _, err := range ValidateComponent(component) {
 			report.Diagnostics = append(report.Diagnostics, Diagnostic{Code: err.Code, Subject: err.Subject, Message: err.Message})
-			componentDiagnostics[component.ID] = append(componentDiagnostics[component.ID], Diagnostic{Code: err.Code, Subject: err.Subject, Message: err.Message})
+			diagnosticsByVersion[key] = append(diagnosticsByVersion[key], Diagnostic{Code: err.Code, Subject: err.Subject, Message: err.Message})
 		}
+	}
+	for id := range versionsByID {
+		sort.Strings(versionsByID[id])
 	}
 
 	bindingOrder := append([]Binding(nil), bindings...)
@@ -143,28 +151,41 @@ func Resolve(world ir.World, components []Component, bindings []Binding) (Report
 
 	var plans []bindingPlan
 	seenPairs := map[string]bool{}
-	for i, binding := range bindingOrder {
+	for _, binding := range bindingOrder {
 		subject := fmt.Sprintf("%s->%s", binding.Application, binding.Component)
 		for _, err := range ValidateBinding(binding) {
 			report.Diagnostics = append(report.Diagnostics, Diagnostic{Code: err.Code, Subject: err.Subject, Message: err.Message})
 		}
 		plan := bindingPlan{binding: binding}
-		component, found := bysID[binding.Component]
-		plan.component = component
-		plan.componentFound = found
-		plan.componentValid = found && len(componentDiagnostics[binding.Component]) == 0
-
-		if !found {
+		versions := versionsByID[binding.Component]
+		switch {
+		case len(versions) == 0:
 			report.Diagnostics = append(report.Diagnostics, Diagnostic{
 				Code: DiagUnknownComponent, Subject: subject,
 				Message: fmt.Sprintf("application %s binds standard component %s which no component declares", binding.Application, binding.Component),
 			})
-		} else if binding.Version != "" && binding.Version != component.Version {
+		case binding.Version == "" && len(versions) > 1:
 			report.Diagnostics = append(report.Diagnostics, Diagnostic{
 				Code: DiagComponentVersionMismatch, Subject: subject,
-				Message: fmt.Sprintf("application %s binds %s at version %s but the component is version %s", binding.Application, binding.Component, binding.Version, component.Version),
+				Message: fmt.Sprintf("application %s binds %s without a version but the catalogue declares versions %s; name one", binding.Application, binding.Component, strings.Join(versions, ", ")),
 			})
-			plan.componentValid = false
+		default:
+			version := binding.Version
+			if version == "" {
+				version = versions[0]
+			}
+			key := componentVersionKey(binding.Component, version)
+			component, found := byVersion[key]
+			if !found {
+				report.Diagnostics = append(report.Diagnostics, Diagnostic{
+					Code: DiagComponentVersionMismatch, Subject: subject,
+					Message: fmt.Sprintf("application %s binds %s at version %s but the catalogue declares versions %s", binding.Application, binding.Component, version, strings.Join(versions, ", ")),
+				})
+			} else {
+				plan.component = component
+				plan.componentFound = true
+				plan.componentValid = len(diagnosticsByVersion[key]) == 0
+			}
 		}
 		key := string(binding.Application) + "->" + string(binding.Component)
 		if seenPairs[key] {
@@ -172,7 +193,6 @@ func Resolve(world ir.World, components []Component, bindings []Binding) (Report
 				Code: DiagBindingDuplicate, Subject: subject,
 				Message: fmt.Sprintf("application %s binds standard component %s more than once; only the first binding is read", binding.Application, binding.Component),
 			})
-			_ = i
 			continue
 		}
 		seenPairs[key] = true
