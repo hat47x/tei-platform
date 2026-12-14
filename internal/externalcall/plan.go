@@ -39,20 +39,6 @@ func BuildPlan(contract operationsContract, binding Binding, selector string,
 	if err != nil {
 		return RequestPlan{}, err
 	}
-	if idempotencyKey != "" && binding.Idempotency == nil {
-		return RequestPlan{}, newError("IDEMPOTENCY_KEY_WITHOUT_TRANSMISSION",
-			"the binding declares no idempotency header, so key %q would be dropped instead of sent", idempotencyKey)
-	}
-	for _, param := range queryParams {
-		name, _, ok := strings.Cut(param, "=")
-		if !ok || binding.Credential == nil || binding.Credential.Scheme != "api-key-query" {
-			continue
-		}
-		if name == binding.Credential.Query {
-			return RequestPlan{}, newError("QUERY_PARAMETER_CONFLICTS_WITH_CREDENTIAL",
-				"query parameter %q is also the credential query, so the caller value would be replaced by the secret", name)
-		}
-	}
 	plan := RequestPlan{
 		Operation: OperationRef{
 			OperationID: operation.OperationID,

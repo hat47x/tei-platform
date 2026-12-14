@@ -185,7 +185,7 @@ func TestBuildPlanRefusesAKeyTheBindingCannotTransmit(t *testing.T) {
 	binding.Idempotency = nil
 	_, err := BuildPlan(contract, binding, "createOrder",
 		[]string{"customerId=C1", "quantity=3", "unitPrice=1", "currency=JPY"}, nil, nil, nil, "K1")
-	if Code(err) != "IDEMPOTENCY_KEY_WITHOUT_TRANSMISSION" {
+	if Code(err) != "IDEMPOTENCY_KEY_NOT_TRANSMITTED" {
 		t.Fatalf("error code = %q (%v)", Code(err), err)
 	}
 }

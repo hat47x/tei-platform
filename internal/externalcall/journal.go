@@ -96,6 +96,31 @@ func ReadJournal(path string) ([]Record, error) {
 	return records, nil
 }
 
+// AcquireJournalLock takes an exclusive journal lock for the duration of one
+// attempt. It keeps two processes from both writing an intent and sending with
+// the same key. The lock is a sibling file, so the journal itself stays append-
+// only. A crashed process can leave the lock behind; the caller sees
+// JOURNAL_LOCKED rather than a silently concurrent send.
+func AcquireJournalLock(path string) (release func() error, err error) {
+	lockPath := path + ".lock"
+	file, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return nil, newError("JOURNAL_LOCKED",
+				"journal %s is locked by another attempt; wait for it or inspect %s", path, lockPath)
+		}
+		return nil, fmt.Errorf("lock the journal: %w", err)
+	}
+	fmt.Fprintf(file, "pid=%d\nacquiredAt=%s\n", os.Getpid(), time.Now().UTC().Format(time.RFC3339Nano))
+	if closeErr := file.Close(); closeErr != nil {
+		os.Remove(lockPath)
+		return nil, fmt.Errorf("close the journal lock: %w", closeErr)
+	}
+	return func() error {
+		return os.Remove(lockPath)
+	}, nil
+}
+
 // AppendJournal appends one record as a single JSON line.
 func AppendJournal(path string, record Record) error {
 	encoded, err := json.Marshal(record)

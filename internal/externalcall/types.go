@@ -431,6 +431,7 @@ func AuthorityLimits() []string {
 		"the-secret-value-is-read-from-the-environment-at-send-time-and-never-returned",
 		"a-lookup-response-is-not-a-business-completion-verdict",
 		"without-a-journal-the-call-keeps-no-durable-attempt-record",
+		"one-client-do-is-not-a-guarantee-of-one-wire-send-with-an-injected-client",
 	}
 }
 

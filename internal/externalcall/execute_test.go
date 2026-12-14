@@ -222,7 +222,7 @@ func TestExecuteRedactsASecretReflectedInAResponseHeader(t *testing.T) {
 	}))
 	defer server.Close()
 	plan := buildOrderPlan(t, server.URL)
-	result, err := Execute(context.Background(), loadFixtureContract(t), loadFixtureBinding(t), plan,
+	result, err := Execute(context.Background(), loadFixtureContract(t), lookupBindingAt(t, server.URL), plan,
 		ExecuteOptions{Secret: secret})
 	if err != nil {
 		t.Fatalf("Execute: %v", err)

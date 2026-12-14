@@ -110,6 +110,14 @@ func runExternalCallCommand(out io.Writer, args externalCallArgs) (int, error) {
 		return failure("JOURNAL_READ_FAILED", err)
 	}
 
+	if args.journalPath != "" && !args.dryRun {
+		release, lockErr := externalcall.AcquireJournalLock(args.journalPath)
+		if lockErr != nil {
+			return failure(externalCallCode(lockErr), lockErr)
+		}
+		defer release()
+	}
+
 	secret := ""
 	if binding.Credential != nil && binding.Credential.Scheme != "none" {
 		secret = os.Getenv(binding.Credential.Env)

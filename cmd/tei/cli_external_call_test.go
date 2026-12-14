@@ -520,11 +520,28 @@ func TestExternalCallCLIEndToEnd(t *testing.T) {
 		before := server.hitCount()
 		envelope, code, _ := runExternalCall(t, binary, env,
 			append(base, append(inputs, "-idempotency-key", "E2E-NOJOURNAL", "-journal", directory)...)...)
-		if code != 2 || envelope.OK || envelope.Error == nil || !(envelope.Error.Code == "JOURNAL_WRITE_FAILED" || envelope.Error.Code == "JOURNAL_READ_FAILED") {
-			t.Fatalf("code=%d envelope=%+v", code, envelope)
+		if code != 2 || envelope.OK || envelope.Error == nil || envelope.Error.Code != "JOURNAL_READ_FAILED" {
+			t.Fatalf("code=%d error=%s: %s envelope=%+v", code, envelope.Error.Code, envelope.Error.Message, envelope)
 		}
 		if server.hitCount() != before {
 			t.Fatalf("a send without a durable pre-send record contacted the server")
+		}
+	})
+
+	t.Run("a lock held by another attempt prevents the send", func(t *testing.T) {
+		directory := t.TempDir()
+		journal := filepath.Join(directory, "journal.jsonl")
+		if err := os.WriteFile(journal+".lock", []byte("pid=other\n"), 0o644); err != nil {
+			t.Fatalf("write lock: %v", err)
+		}
+		before := server.hitCount()
+		envelope, code, _ := runExternalCall(t, binary, env,
+			append(base, append(inputs, "-idempotency-key", "E2E-LOCKED", "-journal", journal)...)...)
+		if code != 2 || envelope.OK || envelope.Error == nil || envelope.Error.Code != "JOURNAL_LOCKED" {
+			t.Fatalf("code=%d error=%s: %s envelope=%+v", code, envelope.Error.Code, envelope.Error.Message, envelope)
+		}
+		if server.hitCount() != before {
+			t.Fatalf("a locked journal still sent the request")
 		}
 	})
 }

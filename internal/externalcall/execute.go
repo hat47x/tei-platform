@@ -91,6 +91,10 @@ func Execute(ctx context.Context, contract operationsContract, binding Binding, 
 	if err != nil {
 		return Result{}, newError("REQUEST_BUILD_FAILED", "build the request: %v", err)
 	}
+	// A reused connection with a replayable body and an Idempotency-Key header
+	// can be retried inside Transport. Closing this request keeps one Do from
+	// becoming two wire sends; an injected client may still choose otherwise.
+	request.Close = true
 	mediaType := binding.MediaType
 	if mediaType == "" {
 		mediaType = "application/json"
