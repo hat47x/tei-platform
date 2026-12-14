@@ -3,7 +3,7 @@
 - 位置づけ: **判断材料（提案）**。本Surface・`tei dsl`の採用、受理、catalogue掲載、
   `.dsl` Sourceの製品入力化を決めるものではない。Owner判断（#1251 / #6105 / #4359 / #988）へ渡す。
 - 根拠: `reference/tei-dsl-surface/README.md` と
-  `plan/evidence/P0_4_DSL_SURFACE_2026-12-13/README.md`（324 PASS、clean baseでの
+  `plan/evidence/P0_4_DSL_SURFACE_2026-12-13/README.md`（331 PASS、clean baseでの
   `cmd/tei`環境依存FAILの切り分けを含む）。
 - 現状の確認（PASSとして記録済み）:
   - `semantic.Namespace`候補へのlowering、製品Parser/製品Loaderとの同値（3 fixture）。
@@ -12,9 +12,9 @@
   - `implement`と製品`BuiltinImplementations`／`ResolveImplementations`語彙の照合。
   - 製品CLI `tei dsl` のread-only観測路（受理・Grant・Provider選択へ未接続）。
 
-## 現在地（2026-12-14、Round 215）
+## 現在地（2026-12-14、Round 226）
 
-- reference testは**329 PASS**（base `4db6fe144b`）。`go test ./reference/... -timeout 20m`はexit 0。
+- reference testは**331 PASS**（base `918470bcfa`）。`go test ./reference/... -timeout 20m`はexit 0。
 - #7154の存在量化子（some-above/some-below/some-outside）をreferenceへ対応済み
   （製品意味と照合する5テスト。`TestReferenceImplementationNamesMatchProductBuiltins`に3名を追加）。
 - 上流#8748が`HeaderDetailCoverage.Coverage`とcomplete/partial/unestablished分類を復元し、
@@ -62,7 +62,7 @@
 
 | 隙間 | 相手セッションのテーマ | 本作業側の現在地 | 次の一歩 |
 | --- | --- | --- | --- |
-| 存在量化子の語彙 | #7154 some-above/some-below/some-outside（targetgen＋実DB相互照合） | **対応済み**: referenceに同じ意味の実装と5テストを追加（324 PASS） | 製品registry照合テストに3名を固定済み |
+| 存在量化子の語彙 | #7154 some-above/some-below/some-outside（targetgen＋実DB相互照合） | **対応済み**: referenceに同じ意味の実装と5テストを追加（現331 PASS） | 製品registry照合テストに3名を固定済み |
 | coverage語彙 | #8748 unestablished（realization/mapping欠落・重複） | **対応済み**: 境界テスト`TestReferenceCoverageVocabularyBoundary`が製品定数と照合し、unestablishedを行集合coverageとして拒否することを固定 | READMEに境界を明記済み |
 | 初回利用者5手順 | #1119 手順0〜5完走、#2586 実DB読取路 | **進展**: 射影one-concept Workspaceが製品`tei validate`を通過（ok/exit 0実測）。relation keyのlocal名修飾と型一致の2バグを修正。実DB経路は未接続 | 実DB受入材料はOwner合意後 |
 | per運搬 | 製品`semantic.Validation`（row-scope規則） | `E_RULE_SCOPE`で明示拒否。推測しない | D3の受入条件を製品側運搬待ちとして固定 |
