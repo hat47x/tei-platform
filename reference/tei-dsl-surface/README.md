@@ -273,6 +273,13 @@ unquoteし、`""`と空セルを区別する（`TestProjectExamplesKeepEmptyText
 読み取りは行わない。製品Scannerが受け付けない旧形式（`<!-- tei: example -->` を含むfixture）は
 `E_MARKDOWN_SCAN` で拒否する（2026-12-13観測）。
 
+**製品parser・Studioとの境界**: 本Surfaceの文法（`macro`／`map`／`implement`等の頭）は
+製品parserの`topLevelDeclarations`表に無く、#4169が生成する`docs/syntax-reference.md`の
+対象でもない（`TestDSLHeadsAreNotProductTopLevelDeclarations`が表と生成文書の両方で固定）。
+製品`workspace.Load`は`.dsl`を読まないため、`.dsl`だけのWorkspaceはnamespaceを宣言しない
+（`TestProductLoaderDoesNotReadDSLFiles`）。Studio一巡（#4583）の入力でもない。
+これらを製品側へ接続するにはD2のOwner判断（#6105/#1251）が前提である。
+
 ## Roleの形状検査
 
 RoleBindingは「宣言が同じCarrierをどの用途で使ったか」の投影である。用途ごとに最低限の形があり、

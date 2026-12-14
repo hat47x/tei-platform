@@ -14,7 +14,7 @@
 
 ## 現在地（2026-12-14、Round 215）
 
-- reference testは**325 PASS**（base `4db6fe144b`）。`go test ./reference/... -timeout 20m`はexit 0。
+- reference testは**327 PASS**（base `4db6fe144b`）。`go test ./reference/... -timeout 20m`はexit 0。
 - #7154の存在量化子（some-above/some-below/some-outside）をreferenceへ対応済み
   （製品意味と照合する5テスト。`TestReferenceImplementationNamesMatchProductBuiltins`に3名を追加）。
 - 上流#8748が`HeaderDetailCoverage.Coverage`とcomplete/partial/unestablished分類を復元し、
@@ -66,8 +66,8 @@
 | coverage語彙 | #8748 unestablished（realization/mapping欠落・重複） | **対応済み**: 境界テスト`TestReferenceCoverageVocabularyBoundary`が製品定数と照合し、unestablishedを行集合coverageとして拒否することを固定 | READMEに境界を明記済み |
 | 初回利用者5手順 | #1119 手順0〜5完走、#2586 実DB読取路 | 射影Workspaceは`tei validate`相当の再読まで確認。実DB経路は未接続 | 受入材料（fixture・Expected・手順）を整備。実DBはOwner合意後 |
 | per運搬 | 製品`semantic.Validation`（row-scope規則） | `E_RULE_SCOPE`で明示拒否。推測しない | D3の受入条件を製品側運搬待ちとして固定 |
-| 構文参照文書 | #4169 parser宣言表からの参照文書生成 | reference DSLは製品parserではない | 境界を文書化（生成対象に含めない） |
-| Studio一巡 | #4583 Studio自己生成 | reference DSLはStudio入力ではない | 境界を文書化 |
+| 構文参照文書 | #4169 parser宣言表からの参照文書生成 | **対応済み**: `TestDSLHeadsAreNotProductTopLevelDeclarations`が表と生成文書の両方でDSL頭の不在を固定 | READMEに境界を明記済み |
+| Studio一巡 | #4583 Studio自己生成 | **対応済み**: `TestProductLoaderDoesNotReadDSLFiles`が.dsl非読取を固定（Studio入力でもない） | READMEに境界を明記済み |
 | cmd/tei全件 | 既存suiteの負荷依存timeout | Dsl契約試験はPASS。全件はNOT COMPLETED | 完走手順（timeout・隔離・必須PASS名指し）を記録 |
 
 ## D1. `tei dsl` を `tei commands` のdiscovery catalogueへ載せるか
