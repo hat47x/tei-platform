@@ -1,0 +1,69 @@
+{
+  "schemaVersion": "tei.cli.plugin-plan/v0",
+  "ok": true,
+  "result": {
+    "schemaVersion": "tei.plugin-management.plan/v0",
+    "action": "update",
+    "environment": "development",
+    "requested": {
+      "action": "update",
+      "plugin": "tei.database.postgres",
+      "environment": "development"
+    },
+    "candidates": [],
+    "additional": [],
+    "unchanged": [],
+    "optionalFeaturesLost": [],
+    "optionalFeaturesGained": [],
+    "optionalDependencyNotModelled": true,
+    "unresolved": [],
+    "cycles": [],
+    "conflicts": [],
+    "reasons": [
+      {
+        "code": "lock-not-provided",
+        "subject": "tei.database.postgres",
+        "message": "update requires -target-lock"
+      }
+    ],
+    "confirmationRequired": false,
+    "restartRequired": [],
+    "regenerationRequired": [],
+    "sourcesPreserved": true,
+    "dataPreserved": true,
+    "selectionChanged": false,
+    "standardEditorAvailable": true,
+    "snapshot": {
+      "settingsVersion": null,
+      "declarationFingerprint": "sha256:958640dda705774f8cb641c5eb3c3c904f118418745d8e9fbe67abe5c755e53e",
+      "sourceFingerprint": "sha256:c770586a3fe226c68a9ad50a27ca27cc9408745f3ecf32aa91094f1bd7a997a2",
+      "sourceFingerprintProvenance": "manifest",
+      "pluginLockFingerprint": "c30e5404bbaec8a234c4141e1b501592e6946be023666a04ad0f5c126369411b",
+      "permission": "unknown"
+    },
+    "digest": "sha256:0eb7c8fd961708ff570dca8847cd6539f3d4830e0b39194c88ca1550d4702375",
+    "authorityLimits": [
+      "a restart is required to load an updated plugin; hot-apply is not claimed",
+      "a verified signature is not a permission to install; it records that the signature question was answered, and publisher trust stays the caller's",
+      "confirmation does not apply the plan; applying is a separate qualified operation",
+      "optional dependencies are not modelled; optional feature loss is not captured",
+      "plugin-plan is read-only; it applies nothing and grants no permission"
+    ],
+    "notModelled": [
+      "effect",
+      "enable",
+      "install",
+      "invocation",
+      "optional-dependency",
+      "settings-version"
+    ]
+  },
+  "workspace": {
+    "name": "tei_reference",
+    "formatVersion": 1,
+    "manifest": {
+      "path": "tei.workspace.yaml",
+      "sha256": "sha256:c770586a3fe226c68a9ad50a27ca27cc9408745f3ecf32aa91094f1bd7a997a2"
+    }
+  }
+}
