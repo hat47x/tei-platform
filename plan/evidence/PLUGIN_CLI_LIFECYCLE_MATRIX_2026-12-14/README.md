@@ -445,6 +445,18 @@ resultCodeTargetPlacementRefused     (cli_target_place.go)
 
 HEAD `f6d01bbab3`（最新 main をマージ後）で **PR #8784 の CI が 29/29 すべて pass** した（`gh pr checks 8784` で 29 PASS・0 PENDING・0 FAIL）。
 
+### 10.1 AEL 検査（AGENTS.md の新しい規則）
+
+`AGENTS.md` に「変更の前後で `go run ./cmd/tei ael check -root . -format text` を実行し、AEL の宣言（`ael/tei.ael.json`）に反する構成・依存・規約・制約を持ち込まない」という規則が加わったため、最新 main をマージした後の tree で実行した。実測:
+
+```text
+packages=595 components=5 rules=11 findings=0 errors=0 warnings=0
+scope: roots=cmd,core,internal,plugins,tools files=6265 build-tagged-skipped=88 nested-modules=2
+status: clean
+```
+
+**findings 0・errors 0・warnings 0・`status: clean`。** 私の変更（`plugin-dependency-closure`/`coupling` の `-plugin`、語彙検査、文書修正）は AEL 宣言に反していない。
+
 - 途中、`repository-health` と実画面描画系が長時間 `queued` に留まることがあったが、これは GitHub Actions のランナー混雑であり、実行後は pass した。
 - ローカルでも同じ HEAD で `go build ./cmd/tei`・当該試験・`repository-plan-check`・`repository-architecture-check` が ok であることを確認済み。
 - **`cmd/tei` 全体の実画面描画試験は、この環境で元から赤い**（pristine main で同じ失敗を実測済み）。
