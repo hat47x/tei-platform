@@ -507,14 +507,23 @@ rule demo.d.r
 		}
 		return &Diagnostics{Items: dgs}
 	},
+	"E_SYMBOL": func(t *testing.T) *Diagnostics {
+		return lowerError(t, "namespace demo\ndata D$\n  attribute a std.text\n")
+	},
+	"E_EXAMPLE_TABLE": func(t *testing.T) *Diagnostics {
+		const src = "<!-- tei: example of pair -->\n| qty |\n| --- |\n| 5 |\n"
+		_, err := ReadExamples(src)
+		ds, ok := err.(*Diagnostics)
+		if !ok {
+			t.Fatalf("err = %v", err)
+		}
+		return ds
+	},
 }
 
 // diagnosticNotYetExercised lists codes that no case above produces yet. An
 // entry that gains a case must be removed from here.
-var diagnosticNotYetExercised = map[string]string{
-	"E_SYMBOL":        "symbol shape (emitter path not reachable from a bad attribute symbol)",
-	"E_EXAMPLE_TABLE": "example markdown table shape",
-}
+var diagnosticNotYetExercised = map[string]string{}
 
 func lowerError(t *testing.T, src string) *Diagnostics {
 	t.Helper()

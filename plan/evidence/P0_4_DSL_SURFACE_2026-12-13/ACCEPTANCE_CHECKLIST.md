@@ -30,7 +30,7 @@
 | 製品Workspace直接読取 | PASS | `workspace.Load`のNamespace/選択/例示 | `TestLoadWorkspaceReconstructsTheProductDeclarations` |
 | 製品CLI `tei dsl` | PASS | read-only観測路、exit code、契約試験 | `TestDslCommandDecidesWithTheShellExitCodes` |
 | truth predicate（型付き操作） | PASS | `tei.truth.is-false`（true=not-satisfied・false=satisfied・absent/unread=undecided・number拒否）と行スコープ`tei.truth.every-is-false`（true行で反例・absent/unreadでundecided・空関係成立）を製品意味で固定 | `TestTruthIsFalseDecidesPresentTruths`・`TestEveryIsFalseDecidesRows` |
-| 診断コード分類 | PASS | 非テストsourceの全E_*コードを case実発生／言及／未作成理由つきに分類。未分類はFAIL。case 65件は実発生を確認（未作成は2件のみ・理由つき） | `TestDiagnosticCatalogueIsClassified`・`TestDiagnosticCasesProduceTheirCode` |
+| 診断コード分類 | PASS | 非テストsourceの全E_*コードを case実発生／言及／未作成理由つきに分類。未分類はFAIL。case 67件は実発生を確認（未作成0件） | `TestDiagnosticCatalogueIsClassified`・`TestDiagnosticCasesProduceTheirCode` |
 | 製品Parserとの宣言一致 | PASS | 射影nativeを製品`ParseSemanticFile`で読み、本Surfaceのloweringと宣言（type/data/attribute/relation/key）が一致（マクロ生成Data含む） | `TestDeclarationsAgreeWithTheProductParser`・`TestIntegrationDeclarationsAgreeWithTheProductParser` |
 | presence/truth族fixture独立Expected | PASS | `values.demo.dsl`＋`rows.values.json`＋`expected.values.json`：値・absent・unreadの3状態を含む行集合で7 rule | `TestValuesFromFixtures` |
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
@@ -46,7 +46,7 @@
 | any predicate（型付き操作） | PASS | `same-as`／`different-from`が読まれた型ごとに比較（number 5とtext "5"は別値）、未読はundecided | `TestAnySameAsComparesTypedValues` |
 | text predicate（型付き操作） | PASS | `same-as`（2 textの等値）・`every-same-as`・`some-different-from`・`some-empty`を行単位比較で固定（空textは値） | `TestTextSameAsDecidesTwoTexts`・`TestTextEverySameAsAndSomeDifferent` |
 | presence predicate（型付き操作） | PASS | `is-absent`／`is-present`の3状態区別と、行スコープ`every-present`／`every-absent`（値行/空セル行が答え・未読undecided・空関係成立） | `TestPresenceIsAbsentDecidesThreeStates`・`TestPresenceEveryDecidesRows` |
-| 診断コード分類 | PASS | 非テストsourceの全E_*コードを case実発生／言及／未作成理由つきに分類。未分類はFAIL。case 65件は実発生を確認（未作成は2件のみ・理由つき） | `TestDiagnosticCatalogueIsClassified`・`TestDiagnosticCasesProduceTheirCode` |
+| 診断コード分類 | PASS | 非テストsourceの全E_*コードを case実発生／言及／未作成理由つきに分類。未分類はFAIL。case 67件は実発生を確認（未作成0件） | `TestDiagnosticCatalogueIsClassified`・`TestDiagnosticCasesProduceTheirCode` |
 | 製品Parserとの宣言一致 | PASS | 射影nativeを製品`ParseSemanticFile`で読み、本Surfaceのloweringと宣言（type/data/attribute/relation/key）が一致（マクロ生成Data含む） | `TestDeclarationsAgreeWithTheProductParser`・`TestIntegrationDeclarationsAgreeWithTheProductParser` |
 | presence/truth族fixture独立Expected | PASS | `values.demo.dsl`＋`rows.values.json`＋`expected.values.json`：値・absent・unreadの3状態を含む行集合で7 rule | `TestValuesFromFixtures` |
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
