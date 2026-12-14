@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"os/exec"
 	"reflect"
 	"sort"
@@ -176,7 +177,7 @@ func compare(expected Expect, actual Actual, stdout, stderr string, stdoutTrunca
 	}
 	if len(expected.StdoutJSONSubset) > 0 {
 		var decoded any
-		if err := json.Unmarshal([]byte(strings.TrimSpace(stdout)), &decoded); err != nil {
+		if err := decodeStrictJSON(strings.TrimSpace(stdout), &decoded); err != nil {
 			failures = append(failures, fmt.Sprintf("stdoutJSONSubset: stdout is not JSON: %v; stdout=%q", err, excerpt(stdout, 300)))
 		} else {
 			for _, diff := range compareJSONSubset("$", expected.StdoutJSONSubset, decoded) {
@@ -212,6 +213,22 @@ func compare(expected Expect, actual Actual, stdout, stderr string, stdoutTrunca
 
 func compareJSONSubset(path string, expected, actual any) []string {
 	switch want := expected.(type) {
+	case json.Number:
+		got, ok := actual.(json.Number)
+		if !ok {
+			return []string{fmt.Sprintf("%s: expected number, actual %T", path, actual)}
+		}
+		// Compare the exact decimal values, not binary float approximations.
+		// An unsupported magnitude fails closed instead of rounding.
+		w, wok := new(big.Rat).SetString(string(want))
+		g, gok := new(big.Rat).SetString(string(got))
+		if !wok || !gok {
+			return []string{fmt.Sprintf("%s: number cannot be compared exactly", path)}
+		}
+		if w.Cmp(g) != 0 {
+			return []string{fmt.Sprintf("%s: expected %s, actual %s", path, want, got)}
+		}
+		return nil
 	case map[string]any:
 		got, ok := actual.(map[string]any)
 		if !ok {
