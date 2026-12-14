@@ -604,7 +604,7 @@ tei plugin-package-conformance -package <パッケージ> -workspace <作業領�
 tei plugin-dependency-closure -package <パッケージのパス> -workspace <作業領域>
 ```
 
-**パッケージのバイト列を持たない場合は `-plugin <ID>` で、Workspace が既に宣言しているプラグインの閉包を読みます。** `-package` と `-plugin` は**どちらか一方だけ**を指定します（両方指定は `INVALID_ARGUMENT`・exit 2。両者は同じ walk への別の入力なので、混ぜると何を歩いたか決まらない）。 **同じ ID を複数版で宣言している Workspace では `-version <版>` で起点を選びます。** 省略時は**唯一の宣言だけを許容**し、複数版は曖昧として `INVALID_ARGUMENT`・exit 2 で拒否します（**カタログの配列順では選びません**。`-workspace` はloaderが順序を正規化しますが、`-world` は復号した配列の順序をそのまま保つためです）。`-version` は **`-plugin` とだけ**使え、`-package` と併用すると拒否されます（**バイト列は既に版を固定しており、黙って無視しない**）。
+**パッケージのバイト列を持たない場合は `-plugin <ID>` で、Workspace が既に宣言しているプラグインの閉包を読みます。** `-package` と `-plugin` は**どちらか一方だけ**を指定します（両方指定は `INVALID_ARGUMENT`・exit 2。両者は同じ walk への別の入力なので、混ぜると何を歩いたか決まらない）。 **同じ ID を複数版で宣言している Workspace では `-version <版>` で起点を選びます。** 省略時は**唯一の宣言だけを許容**し、複数版は曖昧として `INVALID_ARGUMENT`・exit 2 で拒否します（**カタログの配列順では選びません**。`-workspace` はloaderが順序を正規化しますが、`-world` は復号した配列の順序をそのまま保つためです）。`-version` は **`-plugin` とだけ**使え、`-package` と併用すると拒否されます（**バイト列は既に版を固定しており、黙って無視しない**）。 **宣言モードは Workspace の宣言（Catalog）を読み、Plugin Lock は読みません。** Lock は環境が解決した集合であり、`-plugin` が歩くのは宣言だからです（**実装に Lock の読込みが無いことを確認**）。
 
 ```bash
 tei plugin-dependency-closure -workspace <作業領域> -plugin <プラグインID>
