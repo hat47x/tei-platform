@@ -380,6 +380,7 @@ func isTableSeparator(cells []string) bool {
 func decodeStrictJSON(content string, out any) error {
 	dec := json.NewDecoder(strings.NewReader(content))
 	dec.DisallowUnknownFields()
+	dec.UseNumber()
 	if err := dec.Decode(out); err != nil {
 		return err
 	}

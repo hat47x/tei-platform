@@ -486,3 +486,32 @@ func writeTestReadme(t *testing.T, root, constraint string, blocks ...string) st
 	}
 	return path
 }
+
+func TestJSONSubsetComparesExactNumbers(t *testing.T) {
+	for _, tc := range []struct {
+		name, expected, observed string
+		pass                     bool
+	}{
+		{"adjacent large integers", "9007199254740993", "9007199254740992", false},
+		{"same large integer", "9007199254740993", "9007199254740993", true},
+		{"adjacent precise decimals", "0.123456789012345678901", "0.123456789012345678902", false},
+		{"equivalent exponent", "1.000", "1e0", true},
+		{"equivalent negative exponent", "-0.001", "-1e-3", true},
+		{"equivalent signed zero", "-0", "0.000", true},
+		{"number is not text", "1", `"1"`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var expected Expect
+			if err := decodeStrictJSON(`{"stdoutJSONSubset":{"rows":[{"amount":`+tc.expected+`}]}}`, &expected); err != nil {
+				t.Fatal(err)
+			}
+			failures := compare(expected, Actual{}, `{"rows":[{"amount":`+tc.observed+`}]}`, "", false, false)
+			if (len(failures) == 0) != tc.pass {
+				t.Fatalf("pass=%v, failures=%v", tc.pass, failures)
+			}
+			if !tc.pass && !strings.Contains(strings.Join(failures, "\n"), "$.rows[0].amount") {
+				t.Fatalf("failure does not identify the changed number: %v", failures)
+			}
+		})
+	}
+}
