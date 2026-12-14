@@ -544,6 +544,23 @@ status: clean
 - ローカルでも同じ HEAD で `go build ./cmd/tei`・当該試験・`repository-plan-check`・`repository-architecture-check` が ok であることを確認済み。
 - **`cmd/tei` 全体の実画面描画試験は、この環境で元から赤い**（pristine main で同じ失敗を実測済み）。
 
+### 10.3 `cmd/tei` 全試験を実行した（了解済みの赤以外は失敗0）
+
+`-version` を足した後、影響範囲を絞った試験だけでなく **`cmd/tei` の全試験**を実行した（約974秒）。結果:
+
+```text
+--- FAIL: TestTheDeclarationsCommandOutputIsDrawnOnTheRealScreen
+--- FAIL: TestTheFaithfulPairsAreDrawnOnTheRealScreen
+--- FAIL: TestTheDeclaredInstantsKeepTheirOrderOnTheRealScreen
+--- FAIL: TestThePartialDeclarationsAreMissingAndNotDrawn
+--- FAIL: TestTheRealWorkspaceIsDrawnAtThePlacedPoints
+--- FAIL: TestTheRealWorkspaceNetworkIsDrawnInEveryNonDeclaredLayout
+--- FAIL: TestTheRealWorkspaceMapAndTimelineAreDrawnAtTheDeclaredPoints
+FAIL	tei/cmd/tei	974.289s
+```
+
+**失敗は7件で、すべて `graph_*_screen_test.go`（実ブラウザ描画）である。** この環境には Python/Playwright が無いため、**試験本体に到達する前に落ちる**（pristine main で同じ失敗を実測済み）。**plugin 系・コマンド体系・フラグ体系の試験に失敗は 0 件。** 共有フラグ `-version` の追加と許可表・宣言・help の変更が、他のコマンドの試験を壊していないことを、この全数実行で確かめた。
+
 ## 10.2 見つけた契約の曖昧さ: `requiredFlags` が「exactly one of」を表現できない
 
 `-plugin` を3コマンドに足した後、`tei commands`（`tei.cli.discovery/v0`）の記録を実測した。**新しい旗は広告されている**（`required`・`optional` の散文に `-plugin` が現れる）。しかし**型付きの `requiredFlags` に問題がある**。
