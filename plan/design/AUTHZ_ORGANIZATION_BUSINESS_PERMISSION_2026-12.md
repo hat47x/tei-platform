@@ -295,13 +295,14 @@ GOTOOLCHAIN=go1.26.12 go run ./tools/reference-org-access \
 要求本文から読まない。`SchemaSQL()`は参照用DDLで、適用は配備の移行手順が行う。
 
 `TestLoaderReadsTheOrganizationDatasetFromRealPostgres` を、PostgreSQL 17.12の
-使い捨てDB（スキーマは試験ごとに生成し終了時に`DROP SCHEMA`）で実行した。旧fixtureは**PASS**（0.26s）。以下の責任経由・所属終端の追加対照は検収条件であり、修正後の再実行は未確認。
+使い捨てDB（スキーマは試験ごとに生成し終了時に`DROP SCHEMA`）で実行した。**PASS**
+（loader test 2.44s、package 5.43s）。責任経由と所属終端の追加対照も同じ実行でPASSした。
 
 | 確認 | 実表の入力 | 結果 |
 | --- | --- | --- |
-| Person/OrgUnit/Position/Membership/Occupancy/RoleAssignment/Responsibilityの読み取り | 3人・2 unit・1 position・3 membership（うち1件期限切れ）・1 occupancy・2 role・1 responsibility | 期待件数と順序のDataset（責任経由の候補も検収条件に追加） |
-| 期限切れ所属の除外（追加検収条件） | 同じ有効approver roleを持つperson-01・03 | 所属終端直前は01・03、終端ちょうどとasOfでは01のみ |
-| 責任経由（追加検収条件） | 有効な所属と責任を持つperson-02 | IncludeResponsibility時に01（role）・02（responsibility） |
+| Person/OrgUnit/Position/Membership/Occupancy/RoleAssignment/Responsibilityの読み取り | 3人・2 unit・1 position・3 membership（うち1件期限切れ）・1 occupancy・2 role・1 responsibility | 期待件数と順序のDataset（責任経由を含む） |
+| 期限切れ所属の除外 | 同じ有効approver roleを持つperson-01・03 | 所属終端直前は01・03、終端ちょうどとasOfでは01のみ |
+| 責任経由 | 有効な所属と責任を持つperson-02 | IncludeResponsibility時に01（role）・02（responsibility） |
 | 承認適格性 | 同じDatasetとケース（applicant=person-03） | `eligible/role` |
 | 読み取り元の欠落 | `role_assignment`表をDROP | 実行エラー（空の組織に丸めない） |
 | 未構成 | nil pool・不正schema | 読み取り前に拒否 |
