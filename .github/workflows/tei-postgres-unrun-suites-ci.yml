@@ -459,6 +459,10 @@ jobs:
       TEI_ORG_AXIS_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_org_axis_e2e?sslmode=disable
       TEI_ORG_AXIS_PG_CONFIRM_ISOLATED: tei_org_axis_e2e
       TEI_VIEW_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_destination_order_e2e?sslmode=disable
+      # A Relation Query reads several joined tables in ONE statement; its real
+      # PostgreSQL round trip lives in the queryruntime package (#4120).
+      TEI_RELATION_QUERY_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_relation_query_e2e?sslmode=disable
+      TEI_RELATION_QUERY_PG_CONFIRM_ISOLATED: tei_relation_query_e2e
       # The web read test seeds and drops the same table, so it reuses the same
       # disposable database; a second one would not add isolation.
       TEI_WEB_READ_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_destination_order_e2e?sslmode=disable
@@ -604,7 +608,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for name in tei_command_e2e tei_command_pg_e2e tei_standard_crud_e2e tei_expected_state_e2e tei_web_scoped_e2e tei_org_axis_e2e tei_destination_order_e2e tei_fixture tei_saveunit_e2e tei_validation_read_e2e tei_concern_e2e tei_etl_quality_e2e tei_three_element_e2e tei_acq_obs_e2e tei_concurrent_e2e tei_adapter_e2e tei_create_e2e; do
+          for name in tei_command_e2e tei_command_pg_e2e tei_standard_crud_e2e tei_expected_state_e2e tei_web_scoped_e2e tei_org_axis_e2e tei_destination_order_e2e tei_fixture tei_saveunit_e2e tei_validation_read_e2e tei_concern_e2e tei_etl_quality_e2e tei_three_element_e2e tei_acq_obs_e2e tei_concurrent_e2e tei_adapter_e2e tei_create_e2e tei_relation_query_e2e; do
             docker exec "${{ job.services.postgres.id }}" \
               psql -v ON_ERROR_STOP=1 -U tei -d postgres -c "CREATE DATABASE ${name}"
           done
@@ -634,6 +638,15 @@ jobs:
             ./internal/driver/validationread | tee -a "$log"
           go test -count=1 -v -timeout 10m -run 'TestStandardCRUDUpdateAgainstIsolatedPostgres' \
             ./internal/driver | tee -a "$log"
+          # A Relation Query must actually run: the statement it builds joins
+          # several tables, so only a server can tell a correct join from a
+          # string that merely looks like one (#4120).
+          go test -count=1 -v -timeout 10m -run '^TestRelationQueryPostgresIntegration$' \
+            ./internal/driver/queryruntime/postgres | tee -a "$log"
+          grep -Eq '^--- PASS: TestRelationQueryPostgresIntegration \(' "$log" || {
+            echo 'the Relation Query was not read on real PostgreSQL' >&2
+            exit 1
+          }
           # The generic save mechanism: a header and its detail rows in one real
           # transaction, the partial-update meanings, and the database's own
           # constraint refusals. The database name is confirmed before any DDL.
