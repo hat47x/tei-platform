@@ -192,16 +192,17 @@ func TestNotebookCLIWritesHTMLAndXLSX(t *testing.T) {
 	if len(xlsx) == 0 {
 		t.Fatal("data.xlsx is empty")
 	}
-	// The workbook is a zip; read the sheet the workbook declares and check the
-	// values the notebook computed, not only that a file exists.
+	// The workbook is a zip with one worksheet per table. Read the workbook
+	// index and every worksheet so the check covers the Excel shape, not only
+	// that a file exists.
 	archive, err := zip.OpenReader(filepath.Join(dir, "data.xlsx"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer archive.Close()
-	var sheet string
+	var sheets, book string
 	for _, entry := range archive.File {
-		if entry.Name == "xl/worksheets/sheet1.xml" {
+		if entry.Name == "xl/workbook.xml" || (strings.HasPrefix(entry.Name, "xl/worksheets/sheet") && strings.HasSuffix(entry.Name, ".xml")) {
 			reader, err := entry.Open()
 			if err != nil {
 				t.Fatal(err)
@@ -211,11 +212,20 @@ func TestNotebookCLIWritesHTMLAndXLSX(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			sheet = string(bytes)
+			if entry.Name == "xl/workbook.xml" {
+				book = string(bytes)
+				continue
+			}
+			sheets += string(bytes)
 		}
 	}
-	if !strings.Contains(sheet, "by_region") || !strings.Contains(sheet, "East") || !strings.Contains(sheet, "165") {
-		t.Fatalf("workbook sheet lacks the notebook's values: %d bytes", len(sheet))
+	for _, name := range []string{"orders", "big", "by_region"} {
+		if !strings.Contains(book, `name="`+name+`"`) {
+			t.Fatalf("workbook does not name the table %q: %s", name, book)
+		}
+	}
+	if !strings.Contains(sheets, "East") || !strings.Contains(sheets, "165") {
+		t.Fatalf("worksheets lack the notebook's values: %d bytes", len(sheets))
 	}
 	previous := string(xlsx)
 	stdout, stderr, code = runNotebookCLI(t, dir, "notebook", "-file", "orders.md", "-xlsx", "data.xlsx")

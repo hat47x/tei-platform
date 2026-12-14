@@ -44,9 +44,13 @@ Pearson 相関を持つ。分散は値が 1 つなら null（広がりが定義�
 
 XLSX は `internal/reportmedia` の medium-neutral Document と XLSX renderer を使う。
 セル値を文字列セルとして書くのは、小数の桁を表計算ソフトの保存で失わないため。
-null は `reportmedia.Null()` として `(null)` に描く。ワークブックは 1 シートに
-表ごとの section を積み、40 行超の表は印刷時の改ページを宣言する。独自の XLSX
-writer を足していないので、帳票側と同じ値を同じ描画で出す。
+null は `reportmedia.Null()` として `(null)` に描く。notebook は複数表を
+**1 表 1 ワークシート**へ下ろすために `reportmedia.XLSXWorkbook` を足した
+（単一 document の既存 `XLSX` はバイトを変えない）。複数表のときは `index`
+シートが題名と表名を示す。40 行超の表は印刷時の改ページを宣言し、列見出しは
+印刷タイトルとして繰り返す。独自の XLSX writer を足していないので、帳票側と
+同じ値を同じ描画で出す。シート名は Excel の規則（31 文字・禁止文字・大文字小文字
+を無視した一意性）で正規化する。
 
 ### 2.4 試行から成果物への連続
 
@@ -83,6 +87,7 @@ replay 可能な history を確認した。notebook 専用の二つ目のシェ�
 | `internal/notebook/html.go` | 散文・セル・表・図・検証の HTML 描画 |
 | `internal/notebook/export.go` | reportmedia 経由の XLSX、CSV、no-clobber 書き込み |
 | `internal/notebook/ipynb.go` | nbformat 4.5 の読み書き（source の 2 形式、表は text/markdown、図は SVG、失敗は error 出力） |
+| `internal/reportmedia/xlsx_workbook.go` | 複数 Document を 1 ワークブック・複数シートにする加算的 API |
 | `internal/notebook/chart.go` | bar/line/pie の決定的 SVG |
 | `cmd/tei/cli_notebook.go` | `tei notebook` のフラグ、実行、JSON、成果物 |
 | `cmd/tei/cli_notebook_test.go` | 実バイナリでの統合試験 |
@@ -111,14 +116,16 @@ replay 可能な history を確認した。notebook 専用の二つ目のシェ�
   `big=4`、`total=505`、`by_region` の 3 行、SVG 図、`expect` の true。
 - `tei shell -script` 経由で `tei notebook -eval 'x = 6 * 7'` — exit 0、`x = 42`、
   history に replay 可能な 1 行。
-- 生成した `data.xlsx` を `archive/zip` で開き、sheet1.xml に `by_region`・
-  `East`・`165` が入ることを統合試験で確認（実 Excel/LibreOffice での表示・印刷は
-  未確認）。
+- 生成した `data.xlsx` を `archive/zip` で開き、`workbook.xml` のシート名と全シートの
+  値を統合試験で確認。さらに独立した表計算ライブラリ（openpyxl）で `index`・`orders`・
+  `big`・`by_region` の 4 シートを読み、行数・列数と値を確認した。実 Excel/LibreOffice
+  での表示・印刷は未確認。
 
 ## 5. 未確認・未実装
 
-- 実 Excel / LibreOffice で開いた表示・印刷・数式の再計算。reportmedia 側の
-  「ファイルを解釈できる」確認とは別の受領である。
+- 実 Excel / LibreOffice で開いた表示・印刷・数式の再計算。openpyxl で 4 シートを
+  読めることは確認したが、それは「ファイルを解釈できる」受領であり、実 Excel の
+  表示・印刷とは別である。
 - 実 PostgreSQL に対する `sql()` の実行（読み取り専用トランザクションの経路は
   コードにあるが、実機では未実行）。
 - 大きな表（数万行）での描画・XLSX の時間とメモリ。

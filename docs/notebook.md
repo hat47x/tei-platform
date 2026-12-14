@@ -111,7 +111,7 @@ expression             # 値を表示する（表は Markdown の表）
 | `-json` | 実行記録を `tei.notebook/v1` として出す。表は列・行の値、図は SVG を保持 |
 | `-html <path>` | 散文・セル・結果・図・検証結果を 1 つの HTML にする |
 | `-ipynb <path>` | 実行したセルを Jupyter nbformat 4 として書く。表は text/markdown、図は image/svg+xml |
-| `-xlsx <path>` | 束縛した表を 1 つのワークブックにする。値は文字列セル（桁を落とさない） |
+| `-xlsx <path>` | 束縛した表を 1 つのワークブックにし、**表ごとに 1 ワークシート**にする。複数表なら `index` シートが題名と表名を示す。値は文字列セル（桁を落とさない） |
 | `-record <path>` | `-eval`・`-repl` で試したセルを Markdown ノートブックへ追記する（`-file` 併用は不可） |
 | `-promote <dir>` | `notebook.md`・`notebook.ipynb`・`report.html`・`data.xlsx`・`manifest.json` を書く。空でないディレクトリは拒否 |
 | `-repl` | ファイル／`-eval` の後に標準入力からセルを読む。空行がセルの終わり、`:quit` で終了 |
