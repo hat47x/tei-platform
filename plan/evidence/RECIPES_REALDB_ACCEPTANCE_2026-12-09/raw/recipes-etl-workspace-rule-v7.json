@@ -1,0 +1,45 @@
+{
+  "schemaVersion": "tei.cli.recipes/v0",
+  "ok": true,
+  "result": {
+    "schemaVersion": "tei.operations.standard-recipes/v0",
+    "effect": "read-only",
+    "worldFingerprint": "sha256:69f602ec2352f224ec5ea3ddca85d8726ed8a29ce5fffb2e95a22915f9199920",
+    "modelRevision": "sha256:0b78ea05ebd6f60c41597f79b413293bfe298b983fc34bb05db6ba580306d8e6",
+    "rule": {
+      "id": "tei.operations.standard-recipes",
+      "version": "v7",
+      "fingerprint": "sha256:0dd81b63f6c9efe4bdea4d0a1b78145ba3a97252ca2cb95b2dd720f3b1f62ef3"
+    },
+    "compositions": [],
+    "unreached": [],
+    "proposals": [],
+    "summary": {
+      "applications": 0,
+      "compositions": 0,
+      "usable": 0,
+      "partial": 0,
+      "blocked": 0,
+      "unreached": 0,
+      "proposals": 0,
+      "undeclared": 0,
+      "declared": 0,
+      "operations": 0,
+      "gaps": 0,
+      "replacements": 0,
+      "conflicts": 0,
+      "maxOperationsPerData": 0
+    },
+    "authorityLimits": [
+      "composition-status-is-a-derived-read-only-projection",
+      "composition-status-is-not-execution-authority",
+      "declared-pattern-is-reported-beside-the-derivation-not-instead-of-it",
+      "a-replacement-is-copied-from-the-operation-surface-and-does-not-remove-the-derived-operation",
+      "a-conflict-is-reported-and-never-resolved-by-this-projection",
+      "a-missing-declaration-is-reported-and-never-invented",
+      "next-step-names-one-derivation-gap-and-does-not-choose-an-implementation",
+      "an-unreached-declaration-is-a-reading-of-the-declarations-not-a-verdict-that-it-is-wrong"
+    ]
+  }
+}
+

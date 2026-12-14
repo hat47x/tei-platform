@@ -111,3 +111,45 @@ func TestResolveRoleModelFallback(t *testing.T) {
 		t.Errorf("ResolveRoleModel() after disable = %v, want fallback", model.ID)
 	}
 }
+
+// Ties on priority must fall through to the COST tier, with cheaper preferred.
+//
+// The comparator compared the tier STRINGS, whose alphabetical order is
+// "high" < "low" < "medium" -- so a same-priority pair preferred the EXPENSIVE
+// model, against the documented "then lower cost tier". Rank the tiers
+// explicitly and assert low before medium before high.
+func TestCostTierOrdersLowBeforeHigh(t *testing.T) {
+	cfg := Config{
+		Schema: Schema,
+		Models: []Model{
+			{ID: "cheap", Harness: "dsh", Roles: []string{"implementer"}, MaxConcurrent: 1, Enabled: true, Priority: 10, CostTier: "low"},
+			{ID: "mid", Harness: "dsh", Roles: []string{"implementer"}, MaxConcurrent: 1, Enabled: true, Priority: 10, CostTier: "medium"},
+			{ID: "expensive", Harness: "dsh", Roles: []string{"implementer"}, MaxConcurrent: 1, Enabled: true, Priority: 10, CostTier: "high"},
+		},
+		Roles:   []RoleConfig{{Name: "implementer", ModelIDs: []string{"expensive", "mid", "cheap"}}},
+		Harness: HarnessConfig{DefaultHarness: "dsh"},
+	}
+	got, err := ResolveRoleModels(cfg, "implementer")
+	if err != nil {
+		t.Fatalf("ResolveRoleModels: %v", err)
+	}
+	want := []string{"cheap", "mid", "expensive"}
+	if len(got) != len(want) {
+		t.Fatalf("candidates = %v, want %v", ids(got), want)
+	}
+	for i := range want {
+		if got[i].ID != want[i] {
+			t.Fatalf("candidate %d = %q, want %q (full order %v)",
+				i, got[i].ID, want[i], ids(got))
+		}
+	}
+}
+
+// ids returns the candidate IDs in order, for failure messages.
+func ids(models []Model) []string {
+	out := make([]string, 0, len(models))
+	for _, m := range models {
+		out = append(out, m.ID)
+	}
+	return out
+}

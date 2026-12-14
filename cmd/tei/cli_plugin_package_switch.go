@@ -28,7 +28,7 @@ type pluginPackageSwitchReport struct {
 // the target package. It verifies both byte sequences, runs the existing adoption
 // check on the target, and compares the two declarations. It never switches,
 // restarts, regenerates or undoes anything.
-func pluginPackageSwitchJSON(out io.Writer, currentPath, targetPath, workspacePath, worldPath, environmentID string, extraArgs int) (int, error) {
+func pluginPackageSwitchJSON(out io.Writer, currentPath, targetPath, workspacePath, worldPath, environmentID string, signaturePath string, trustedKeys []string, trustedDirectoryPath, revocationListPath string, extraArgs int) (int, error) {
 	if currentPath == "" || targetPath == "" {
 		return resultInvalidArgument(out, "plugin-package-switch", "plugin-package-switch requires -current and -target")
 	}
@@ -65,6 +65,15 @@ func pluginPackageSwitchJSON(out io.Writer, currentPath, targetPath, workspacePa
 
 	current := plugin.VerifyPluginPackage(plugin.PackageVerifyInput{Bytes: currentRaw})
 	target := plugin.VerifyPluginPackage(plugin.PackageVerifyInput{Bytes: targetRaw})
+	// The trust material answers the target's question: the switch compares what
+	// the target would change, and the target is the package being moved to. The
+	// current package is already in use, so it is not asked about again here.
+	material, code, materialErr := loadPluginTrustMaterial("plugin-package-switch", out, targetRaw,
+		signaturePath, trustedKeys, trustedDirectoryPath, revocationListPath)
+	if code != 0 {
+		return code, materialErr
+	}
+	material.applyTo(&target)
 	catalog := plugin.Catalog{Plugins: w.Plugins, Bundles: w.Bundles}
 	adoption := plugin.CheckPackageAdoption(target, catalog, environment)
 	switchReport := plugin.CheckPackageSwitch(current, target, catalog, environment)

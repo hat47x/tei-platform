@@ -18,6 +18,7 @@
 | `stock.stock_item.on_hand_non_negative` | 手持ちは負でない（0 は許す） | 行 |
 | `stock.movement.quantity_positive` | 入出庫の数量は正（0 は許さない） | 行 |
 | `stock.warehouse.stock.sku_unique` | 一つの倉庫の中で SKU は重複しない | 関係全体 |
+| `stock.stock_count.counted_quantity_non_negative` | 棚卸の実地数量は負でない（0 は空の棚という事実で受理） | 行 |
 
 `on_hand_non_negative` は、`positive` 述語ではなく、**宣言した Operator** `stock.non_negative` と、その実装 `tei.number.non-negative` の選択で表現する。`positive` は「0 より大きい」であり、手持ち 0 を不成立にしてしまうため使わない。
 
@@ -45,6 +46,8 @@ rule stock.stock_item.on_hand_non_negative:
 
 ## 一覧（browse）と明細（header-detail）
 
+棚卸も同じ形で読める。\stock_ledger.stock_counts_list\ は \stock.stock_count\ の一覧で、\stock_ledger.stock_counts\（\ORDER BY counted_on, stock_count_id\）を倉庫ごとに読む。実PostgreSQLの受入は \cmd/tei\ の DSN ゲート試験（\TestStockCountListReadsRealPostgresThroughTheProductCLI\）が確かめる：Seed の棚卸 201（SKU-A、135）と 202（SKU-B、0）が同日のID順に返り、coverage は \partial\、入出庫と在庫行の規則は otAsked\ に理由付きで出る。棚卸の無い倉庫は空の一覧を返し、関係全体の主張はしない。
+
 同じ入出庫を、二つの Pattern 種別で読む。
 
 | Pattern | 種別 | 入力 | 被覆 | 答える規則 |
@@ -64,6 +67,46 @@ rule stock.stock_item.on_hand_non_negative:
  "perRow":{"102":{"stock.movement.quantity_positive":"not-satisfied"}, ...},
  "notAsked":{"stock.stock_item.on_hand_non_negative":"...not an item of stock.movement..."}}
 ```
+
+## 現在高は入出庫と一緒に動く
+
+在庫の現在高 `on_hand` は、入出庫の記録と**同じ取引の中**で更新される、と宣言している。
+
+```tei
+capability stock.movement.record {
+    input movement stock.movement
+    outcome recorded stock.movement
+    outcome refused stock.movement
+    effect create stock.movement
+}
+
+capability stock.stock_item.apply_movement {
+    input movement stock.movement
+    outcome applied stock.stock_item
+    outcome refused stock.stock_item
+    effect update stock.stock_item
+}
+
+effect-rule stock.movement.records_on_hand {
+    on capability stock.movement.record
+    stage in-transaction
+    effect update stock.stock_item
+    via capability stock.stock_item.apply_movement
+    on-failure reject
+}
+```
+
+**的能力が二つある理由。** 一つの能力が持てる effect は一つ（`effect create stock.movement` だけ）なので、「記録する」と「現在高を動かす」は一つの能力の二つの effect としては書けない。二つ目は能力として宣言し、effect-rule が「記録が成立したときに、どの能力を介して」を宣言する。
+
+**`stage in-transaction` は読み方である。** 効果-commit 境界の `RunEffect` は `after-commit` と `compensation` だけを扱い、`in-transaction` は拒否する（`which the transaction already covers`）。つまりこの規則は、**能力自身の実装が同じ取引の中で行う**ことを宣言するもので、製品が後から適用するものではない。宣言は次の2つの投影で読める。
+
+- `tei operations -workspace examples/stock-ledger -application stock_ledger` → `stock_ledger.create.stock.movement` が `effectRules: ["stock.movement.records_on_hand"]` を持つ。
+- `tei integration-surface -workspace examples/stock-ledger` → `stage: in-transaction`・`viaCapability: stock.stock_item.apply_movement`・`onFailure: reject` を持つ接続として出る。宛先・認証・再試行は `not-derived` のままである（規則は「何が・いつ・どの能力を介して」だけを述べ、宛先を決めない）。
+- `tei data-linkage -workspace examples/stock-ledger` → 別名 `stock` が `stock.movement`・`stock.stock_item` の2つのDataに届き、**選ばれているProviderとそれを選んだenvironment**を返す。`host`・`reachable` は `not-derived` のままである（宣言は格納先とProviderを述べるが、そのinstanceを提供するhostも到達性も述べていない）。
+
+**実PostgreSQLで確かめた書込み**は [`tools/reference-stock-movement-slice`](../../tools/reference-stock-movement-slice/README.md) にある。記録と現在高の更新は同じトランザクションで行われ、片方だけが残ることはない。引出が在庫を超えるときと、在庫にないSKUの入出庫のときは**記録も現在高も残らない**（拒否が全体を取り消す）。
+
+**していないこと。** 現在の実装は原子的な更新である。記録の後で別取引で現在高を動かす派生と、記録は成功したが現在高の更新に失敗したときの補償（取り消し記録）は実装していない。
 
 ## 物理
 
@@ -123,14 +166,37 @@ DSNを設定しない場合、試験は `TEI_VIEW_PG_DSN is unset; the stock led
 
 DDLとSeedだけを手で流したい場合は、`desired-schema` の出力を `psql` へ渡します。CLIの使い方は[TEIを動かす](../../docs/getting-started.md)の「PostgreSQLで期待状態と実際の状態を比較する」を参照してください。
 
+### CLIだけで一巡する
+
+この例を題材に、業務アプリの変更を `tei` のコマンドだけで最後まで通す受入が [`cmd/tei/stock_ledger_cli_cycle_real_db_test.go`](../../cmd/tei/stock_ledger_cli_cycle_real_db_test.go) にある。`TestStockLedgerSixStageCycleThroughTheProductCLI` は、[#7154](https://github.com/hat47x/tei-platform/issues/7154) が挙げた活動（モデル、検査、DB移行、生成、実行、確認）に加えて、変更と再生成までを同じ試行で確かめる。
+
+1. 例の作業領域を一時ディレクトリへ写し、移行用の秘密を環境から受け取る宣言を足す（リポジトリの例は変更しない）。
+2. `tei validate` が通る。
+3. `tei db-introspect` と `tei plan-migration -version -write-version` が空のDBへの移行宣言を書き、`tei migration-apply` がそれを適用する。適用後に五つの表と履歴行を、コマンドの報告ではなく `information_schema` と履歴の表から独立に確かめる。
+4. `tei view -environment` が実DBから明細を読み、Seedから手で決めた三値と一致する。
+5. `tei target -build` が生成したバイナリの `-serve` が、同じ実DBの行に `/read` と画面で答える。画面の列・行・答えは1セルずつ独立した期待と照合する。画面の coverage は、宣言SQLとrelation storageの照合（共有判定）と同一トランザクションの物理検査（plain table・RLSなし・列一致）が通ったときだけ `complete` になり、RLSを一時的に有効にすると `partial` と理由へ戻ることも同じ受入で確かめる。生成の入口も両方確かめる: `tei target -plan` は読み取り専用で、`build` と `execution-verification` を `not-run` と名指し、manifest もバイナリも書かない。`tei target -build -verify` はSeedから手で決めた3ケース（on_hand 120／0／-15）をこの試行でビルドした実行ファイルに問い、全ケース一致のときだけ公開する。
+6. 規則を一つ足して Application に登録し、`tei validate` と `tei view` がそれを受け、再生成したバイナリが新しい規則にも答える。新しい規則に反例が要るため、二回目の試行だけ在庫行の引当を負の値にして渡す。これは試験入力のデータ変更であり、設計の変更ではない。続けて、宣言した2入力 Operator の規則を上限と下限の両方で足す（「引当は手持ちを超えない」= `at-most`、「手持ちは引当以上」= `at-least`）。比較する二つの値と答えが生成画面の同じ行に出ることを裏表で確かめる。
+7. 読取りQueryの並び順を一つ変えて再生成し、生成された reader が変わって、返る行の順も変わることを確かめる。規則だけでなく Query の Source が生成物に効いていることの確認である。
+9. 関係全体の規則も、-rule で名指して生成する。倉庫内SKU一意（`stock.warehouse.stock.sku_unique`）は生成アプリの `/relations` と画面の「relation as a whole」表で答えと理由を出し、coverage が complete のときだけ「no two rows share the key」を満たすと読む。受入は三つの答えを画面のセルまで照合する: Seedは一意なので **satisfied**、物理一意制約を一時的に外して同一倉庫へ重複SKUを1行足すと **not-satisfied**（制約定義はカタログから読み戻して正確に復元する）、RLSを一時的に有効にして読み取りを partial にすると **undecided `relation-partially-read`**。受入ではさらに、readerを明示して `-rule` を省略した既定選択が同じrelation規則を選択に含め、`skippedRules` に残さないことを固定する。加えて行集合比較（`tei.number.every-at-most`／`some-above`）を関係規則として足し、`/relations` と画面の関係表、そして `tei view` の `perRelation` が、倉庫1（120・0・-15 → every=not-satisfied／some=satisfied）と倉庫2（40・75 → every=satisfied／some=not-satisfied）で同じ答えを返すことを照合する。
+8. DBも変わる業務変更として、在庫行へ発注点を足す。空でないDBに対して `db-introspect`・`plan-migration -version ... -write-version`・`migration-apply` で**移行の2版目**を作って適用し、`information_schema` と履歴から列と2版を独立に観測する。その後、宣言Queryと規則を足して再生成し、発注点がNULLの行では比較が `undecided` になることを画面のセルまで照合する。
+
+同じデータベースで実行する。`TEI_DATABASE_CREDENTIAL` へは同じ接続文字列を渡し、宣言された秘密の注入先として使う。
+
+```bash
+export TEI_DATABASE_CREDENTIAL="$TEI_VIEW_PG_DSN"
+go test ./cmd/tei -run TestStockLedgerSixStageCycleThroughTheProductCLI -count=1 -v
+```
+
+この受入が示すのは、出荷CLIだけでこれらの段が順に通ることである。Ownerによる業務意味の受理、本番配備、生成物の運用、実Chromeでの表示は示さない。Seedの投入は試験入力であり、開発手順の一部ではない。
+
 ## 使っていない標準機構（発見した不足）
 
 - ~~**一覧（browse Pattern）の実DB読み取り**~~ **解消。** `tei view -environment` が browse Pattern も読むようになった（PR #6817）。`stock_ledger.warehouse_movements_list` がその実例である。一覧の被覆は常に `partial` で、関係全体の規則は尋ねない。
 - **Application を跨いだ規則の答え**: 一つの Application が複数の関係を持つと、規則の対象関係が揃わない限り `validate` が拒否する。現在は関係ごとに Application を分ける必要がある。
 - **Relation Storage の列を含む複合一意制約**: 上記のとおり、規則の属性を完全一致でしか強制済みと認めないため、親キー列を含む一意性を物理制約で表せない。
+- **棚卸（stock_count）の記録と訂正**: 宣言だけがあって使われていなかった。棚卸を記録する能力（`stock.stock_count.record`）と、現在高を訂正する能力（`stock.stock_item.adjust_to_count`）、両者をつなぐ effect rule（`stock.stock_count.adjusts_on_hand`、`in-transaction`・`on-failure reject`）を足した。実PostgreSQLで確かめた書込みは [`tools/reference-stock-movement-slice`](../../tools/reference-stock-movement-slice/README.md) の「棚卸（stock count）も同じ形で書ける」にある。**訂正は同じ取引の中で行われる**: 棚卸を記録すれば現在高は実地に揃い、拒否されれば記録も現在高も残らない。実測では、数量97の棚卸で現在高が 100→97、数量0の棚卸で 97→0 に動くことを、独立した読み取りで確かめた。
+- **引当（reserved）を動かす能力を足した（Issue #6085 の決着）**: `stock.reservation.place`（確保）・`stock.reservation.release`（解放）を宣言し、`stock.reservation` を Data として持つ。**待ちの方針**: 在庫不足でも受注を成立させる——空きが足りない引当は `waiting`（引当待ち）として記録され、拒否されない。**排他の単位は配備の選択**（`stock_config` の1行で切り替える）: `row` なら空きはその倉庫の行そのもの（`FOR UPDATE`）、`product` なら商品全体が一つの繋ぎで（取引スコープのアドバイザリロック）、**全量を単一の在庫行から確保できるときだけ placed**（最も空きの大きい行、同順は倉庫昇順）。1行で足りなければ **waiting で全行不変**——部分確保の placed は誤った成功であり、分割確保は明示的に非対応である（1件の引当が複数の行にまたがると、単一の記録から解放も消費もできない。#8276 の再レビューで修正）。待ちの消化は**倉庫＋SKUに局所**する（入荷した倉庫の待ちだけを消化する。商品単位の在庫融通は別の業務判断）。**待ちの消化は受付順**（reservation_id 昇順）で、空きが足りない引当に当たったらそこで止める（後の小さい引当を追い越さない）。消化は入荷の**同じ取引の中**で行う（effect rule `stock.movement.fulfills_waiting`、`in-transaction`・`on-failure reject`）。実PostgreSQLでの同時実行の実測は [`tools/reference-stock-movement-slice`](../../tools/reference-stock-movement-slice/README.md) の「引当（reservation）」にある。
 
-## この例を作る中で直した製品側の不足（PR #6817）
+**確定後に動く派生も足した**: 在庫行の投影 `lastMovementOn`（この行に最後に記録された入出庫の日付）は、原子性に関わらない値なので、`stage after-commit` で宣言する——記録の確定の後に別の取引で写り、派生が失敗しても記録の確定は戻らない（製品の effectlog の受領に失敗が記録され、独立した観測が可視性を確かめる。実測は [`tools/reference-stock-movement-slice`](../../tools/reference-stock-movement-slice/README.md) の「確定後に動く派生」にある）。
 
-- **browse Query の宣言型入力が束縛できなかった。** `internal/driver` の browse 経路は入力を `std.datetime`・`std.date` の**型名の完全一致**でしか束縛せず、Workspace が宣言した型（`stock.warehouse_id` = `std.identifier` の別名）を拒否していた。整数で表される値を整数として受け取れるようにした。宣言した型の意味は変えていない。
-- **CLI の入力値の束縛が型名の対応表だった。** `cmd/tei` の browse 読み取りは、入力の型を Persistence Mapping の storage（int64・date・datetime・varchar）へ辿って値を読むようにした。header-detail の経路が既に使っている規則と同じであり、Workspace ごとの型名を CLI が知る必要がない。
-
+**ライフサイクルの残り2面（#6085 の後に足した）**: 出荷が引当を消費する（`movement` がどの引当を出荷したかを名指すと、現在高と引当を同じ取引で一緒に減らし `fulfilled` にする——`effect rule stock.movement.consumes_reservation`）と、解放が待ちを繰り上げる（解放で生まれた空きを、同じ取引の中で受付順の待ちに渡す——`effect rule stock.reservation.release.fulfills_waiting`）。**受注側（確定）と在庫側の鎖の継ぎ目はここで閉じる**: 受注が確定して引当を置き、出荷がその引当を消費するとき、両側の帳票は一枚の取引の中で一致する。受注側の application とこの台帳を横断 effect rule でつなぐ作業は、この継ぎ目に接続する位置として残してある。

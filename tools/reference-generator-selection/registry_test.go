@@ -142,3 +142,53 @@ func TestRegistryContractDigestMismatchIsRejected(t *testing.T) {
 		t.Fatalf("contract digest mismatch was accepted: %v", err)
 	}
 }
+
+func TestRegistryAndTemplateUseTheAcceptedSelectionContract(t *testing.T) {
+	_, contractPath, fixturePath, _ := paths(t)
+	var contract Contract
+	raw, err := readJSON(contractPath, &contract)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture Fixture
+	if _, err := readJSON(fixturePath, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	candidate, err := Generate(contractPath, "template", filepath.Join(root, "generated"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	registryDoc := Registry{
+		Schema: RegistrySchemaV0, ContractID: contract.ID, ContractVersion: contract.Version,
+		ContractDigest: digest(raw), Entries: []RegistryEntry{{
+			ID: candidate.Manifest.ID, Version: "1", Status: RegistryActive, SourceDigest: candidate.SourceDigest,
+		}},
+	}
+	registryBytes, err := json.Marshal(registryDoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registryPath := filepath.Join(root, "registry.json")
+	if err := os.WriteFile(registryPath, registryBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Treat the original path as unavailable after loading the contract.
+	selection := selectionContract{
+		path:     filepath.Join(root, "unavailable-contract.json"),
+		contract: contract,
+		digest:   digest(raw),
+	}
+	registry, err := loadRegistryForContract(registryPath, selection.path, selection.contract, selection.digest)
+	if err != nil {
+		t.Fatalf("cannot resolve registry from the accepted contract: %v", err)
+	}
+	receipt, err := evaluateCandidate(context.Background(), candidate.Path, fixture, selection, &registry, nil, ExecutionOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !receipt.Passed || receipt.Generator == nil || receipt.Generator.ContractDigest != selection.digest {
+		t.Fatalf("fixed candidate passed=%v, provenance=%+v, reason=%q", receipt.Passed, receipt.Generator, receipt.RejectReason)
+	}
+}

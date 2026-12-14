@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 
 	"tei/internal/codegen/buildclosure"
@@ -22,6 +23,10 @@ type Built struct {
 	Binary []byte
 	// BinaryDigest is the digest of Binary.
 	BinaryDigest string
+	// GoMod and GoSum are the module files observed after the build. GoSum
+	// is nil for a standard-library-only application.
+	GoMod []byte
+	GoSum []byte
 	// Closure is the dependency closure the build filled in: the toolchain,
 	// module, sources and the binary's own build info.
 	Closure buildclosure.Closure
@@ -54,8 +59,10 @@ type BuildOptions struct {
 // The build is the ordinary `go build`: the generated source needs nothing but
 // the standard library, and closing it that way is what makes the result a
 // target application rather than a reference. Build does not add a dependency
-// to make the build work; a build that needs one fails, and buildclosure
-// refuses to record a closure it cannot account for.
+// to make the build work. A generated reader names the driver module the
+// repository states, and the closure verifies that graph against go.sum
+// offline; a build that needs a module the closure cannot verify fails rather
+// than being reported with an empty closure.
 func Build(opts BuildOptions) (Built, error) {
 	if len(opts.Generation.Files) == 0 {
 		return Built{}, fmt.Errorf("build needs a generation with files")
@@ -92,7 +99,10 @@ func Build(opts BuildOptions) (Built, error) {
 	if goVersion == "" {
 		goVersion = strings.TrimPrefix(target.GoVersion, "go")
 	}
-	dir := opts.Dir
+	dir, err := filepath.Abs(opts.Dir)
+	if err != nil {
+		return Built{}, fmt.Errorf("resolve the build directory: %w", err)
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return Built{}, err
 	}
@@ -104,6 +114,29 @@ func Build(opts BuildOptions) (Built, error) {
 		return Built{}, fmt.Errorf("build directory %s is not empty; a build writes its own module", dir)
 	}
 	goMod := fmt.Sprintf("module %s\n\ngo %s\n", opts.ModulePath, goVersion)
+	if opts.Generation.Reader != nil {
+		// A generated reader opens a PostgreSQL connection, so the module
+		// needs the driver and everything the driver requires.
+		//
+		// The requirement set is taken from this repository's own go.mod
+		// rather than resolved here: the repository already states the exact
+		// graph it builds with, and resolving it again would need the network.
+		// The build runs with GOPROXY=off so a build cannot fetch anything, so
+		// a requirement the generated module does not already name is a hard
+		// failure rather than a slow fetch.
+		requirements, err := driverRequirements()
+		if err != nil {
+			return Built{}, err
+		}
+		goMod += requirements
+		hashes, err := driverSumEntries()
+		if err != nil {
+			return Built{}, err
+		}
+		if err := os.WriteFile(filepath.Join(dir, "go.sum"), []byte(hashes), 0o600); err != nil {
+			return Built{}, err
+		}
+	}
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o600); err != nil {
 		return Built{}, err
 	}
@@ -140,12 +173,29 @@ func Build(opts BuildOptions) (Built, error) {
 	if info.Path != opts.ModulePath {
 		return Built{}, fmt.Errorf("the built binary was built as module %q, not %q", info.Path, opts.ModulePath)
 	}
+	moduleRaw, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		return Built{}, fmt.Errorf("read the built module file: %w", err)
+	}
+	var sumRaw []byte
+	if opts.Generation.Reader != nil {
+		sumRaw, err = os.ReadFile(filepath.Join(dir, "go.sum"))
+		if err != nil {
+			return Built{}, fmt.Errorf("read the built module checksums: %w", err)
+		}
+	}
 	closure, err := buildclosure.Observe(buildclosure.Options{
 		Dir:       dir,
-		Target:    record.TargetPin{Language: "go", Package: opts.Generation.Input.Target.Package},
+		Target:    opts.Generation.Input.Target,
 		Sources:   opts.Generation.Files,
 		Toolchain: toolchain,
 		Binary:    binaryPath,
+		// A generated reader imports the driver module; the closure verifies
+		// that graph against go.sum with go mod verify and names the modules
+		// the build compiled. A standard-library application requires no
+		// module and states that by listing none.
+		VerifyModules: opts.Generation.Reader != nil,
+		GoExecutable:  goExe,
 	})
 	if err != nil {
 		return Built{}, fmt.Errorf("record the build closure: %w", err)
@@ -154,6 +204,8 @@ func Build(opts BuildOptions) (Built, error) {
 		Application:  opts.Generation,
 		Binary:       binary,
 		BinaryDigest: record.Fingerprint(binary),
+		GoMod:        moduleRaw,
+		GoSum:        sumRaw,
 		Closure:      closure,
 		Dir:          dir,
 	}, nil
@@ -195,4 +247,131 @@ func observeTarget(goExe string) (goTarget, error) {
 		return goTarget{}, fmt.Errorf("the Go toolchain did not report the native target")
 	}
 	return target, nil
+}
+
+// pgxModule is the PostgreSQL driver requirement a generated reader needs.
+// The version is the one this repository resolves: the generated application
+// builds against the same driver TEI does.
+const pgxModule = "github.com/jackc/pgx/v5 v5.9.2"
+
+// driverSumEntries returns the go.sum lines a generated reader needs, copied
+// from this repository's own go.sum.
+//
+// The lines are copied rather than restated: a hash written by hand would
+// drift from the module the repository actually resolves, and a wrong hash
+// stops the build instead of being noticed later.
+func driverSumEntries() (string, error) {
+	raw := moduleChecksums
+	// The whole file is copied rather than a subset. `go mod tidy` resolves
+	// the driver's complete module graph, including modules the driver only
+	// needs for its own tests (a dependency's go.mod can require them), and a
+	// subset leaves the tidy step looking for a module the sum does not cover.
+	// With GOPROXY off — which the build uses so a build cannot fetch anything
+	// — that is a hard failure.
+	kept := strings.Split(raw, "\n")
+	for i := range kept {
+		kept[i] = strings.TrimSpace(kept[i])
+	}
+	if len(kept) == 0 || (len(kept) == 1 && kept[0] == "") {
+		return "", fmt.Errorf("the repository go.sum carries no entries")
+	}
+	return strings.Join(kept, "\n") + "\n", nil
+}
+
+// flattenRequirements rewrites a go.mod whose requirements are a block into
+// the single-line form, leaving everything else as it was.
+//
+// The build closure reads only single-line requirements and refuses a block
+// rather than guessing at it. `go mod tidy` writes a block, so a generated
+// application with a driver would otherwise build but never be recorded.
+func flattenRequirements(path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var out []string
+	inBlock := false
+	for _, line := range strings.Split(string(raw), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if inBlock {
+			if trimmed == ")" {
+				inBlock = false
+				continue
+			}
+			if trimmed == "" {
+				continue
+			}
+			// A block entry is "path version"; the single-line form is the
+			// same text behind its own "require".
+			// The single-line form drops the '// indirect' comment: the closure reads
+			// '<path> <version>' and nothing after it.
+			if marker := strings.Index(trimmed, "//"); marker >= 0 {
+				trimmed = strings.TrimSpace(trimmed[:marker])
+			}
+			out = append(out, "require "+trimmed)
+			continue
+		}
+		if strings.HasPrefix(trimmed, "require (") {
+			inBlock = true
+			continue
+		}
+		out = append(out, line)
+	}
+	if inBlock {
+		return fmt.Errorf("module file %s has an unterminated require block", path)
+	}
+	// Collapse the blank lines a block removal can leave behind, and keep the
+	// file ending in one newline.
+	text := strings.Join(out, "\n")
+	for strings.Contains(text, "\n\n\n") {
+		text = strings.ReplaceAll(text, "\n\n\n", "\n\n")
+	}
+	text = strings.TrimRight(text, "\n") + "\n"
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		return err
+	}
+	return nil
+}
+
+// driverRequirements returns the require lines a generated reader needs,
+// taken from this repository's own go.mod.
+//
+// The repository already states the exact module graph it builds with, so the
+// generated module copies it instead of resolving one. It is stated as
+// single-line requirements because the build closure reads only that form.
+func driverRequirements() (string, error) {
+	raw := moduleDefinition
+	var lines []string
+	inBlock := false
+	for _, line := range strings.Split(raw, "\n") {
+		text := strings.TrimSpace(line)
+		if inBlock {
+			if text == ")" {
+				inBlock = false
+				continue
+			}
+			if text == "" {
+				continue
+			}
+			// The single-line form drops the "// indirect" comment: the
+			// closure reads "<path> <version>" and nothing after it.
+			if marker := strings.Index(text, "//"); marker >= 0 {
+				text = strings.TrimSpace(text[:marker])
+			}
+			lines = append(lines, "require "+text)
+			continue
+		}
+		if strings.HasPrefix(text, "require (") {
+			inBlock = true
+			continue
+		}
+		if strings.HasPrefix(text, "require ") {
+			lines = append(lines, text)
+		}
+	}
+	if len(lines) == 0 {
+		return "", fmt.Errorf("the repository go.mod declares no requirement to copy")
+	}
+	sort.Strings(lines)
+	return "\n" + strings.Join(lines, "\n") + "\n", nil
 }

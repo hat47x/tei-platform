@@ -1,0 +1,10 @@
+persist sales_core.customer {
+    database sales_core
+    semantic customer.customer
+    table public.xtea_customers
+
+    column customer.customer.customer_id -> customer_id storage int64 required
+    column customer.customer.name -> name storage varchar optional
+
+    primary-key customer.customer.customer_id
+}

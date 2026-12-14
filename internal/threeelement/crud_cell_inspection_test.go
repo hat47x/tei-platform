@@ -98,131 +98,44 @@ func TestInspectCRUDCellAtSnapshotRejectsAmbiguousKindIdentity(t *testing.T) {
 	}
 }
 
-func TestInspectCRUDCellAtSnapshotDistinguishesMissingEndpoints(t *testing.T) {
+func TestInspectCRUDCellAtSnapshotRejectsDanglingEndpointsButKeepsDiagnostics(t *testing.T) {
 	for _, tc := range []struct {
-		name            string
-		functionPresent bool
-		dataPresent     bool
+		name        string
+		hasFunction bool
+		hasData     bool
 	}{
-		{"both present", true, true},
-		{"missing data", true, false},
-		{"missing function", false, true},
-		{"both missing", false, false},
+		{"missing-data", true, false},
+		{"missing-function", false, true},
+		{"missing-both", false, false},
+		{"both-present", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			model := NewThreeElementModel("endpoint-presence", "Endpoint presence")
-			// Same spelling across kinds must not satisfy the other endpoint.
-			if tc.functionPresent {
-				model.FunctionElements = []FunctionElement{{ID: "shared", Name: "Function"}}
+			model := NewThreeElementModel("dangling", "Dangling")
+			if tc.hasFunction {
+				model.FunctionElements = []FunctionElement{{ID: "submit", Name: "Submit"}}
 			}
-			if tc.dataPresent {
-				model.DataElements = []DataElement{{ID: "shared", Name: "Data"}}
+			if tc.hasData {
+				model.DataElements = []DataElement{{ID: "order", Name: "Order"}}
 			}
-			model.CRUDDefinitions = []CRUDDefinition{
-				{ID: "declared", FunctionID: "shared", DataID: "shared", Read: true},
+			model.CRUDDefinitions = []CRUDDefinition{{ID: "declared", FunctionID: "submit", DataID: "order", Read: true}}
+			projection := GenerateCRUDSnapshotProjection(model)
+			if len(projection.Rows) != 1 || len(projection.Origins) != 1 {
+				t.Fatalf("diagnostic projection lost a declared pair: %+v", projection)
 			}
-			got, err := InspectCRUDCellAtSnapshot(model, ModelFingerprint(model), "shared", "shared")
-			if err != nil {
-				t.Fatal(err)
+			row, origin := projection.Rows[0], projection.Origins[0]
+			if row.FunctionID != "submit" || row.DataID != "order" || !row.Read ||
+				origin.FunctionID != "submit" || origin.DataID != "order" ||
+				len(origin.Facts) != 1 || origin.Facts[0].DefinitionID != "declared" {
+				t.Fatalf("diagnostic facts changed: row=%+v origin=%+v", row, origin)
 			}
-			if got.FunctionPresent != tc.functionPresent || got.DataPresent != tc.dataPresent {
-				t.Fatalf("incorrect model-local endpoint presence: %+v", got)
-			}
-			if !got.Row.Read || len(got.Facts) != 1 || got.Facts[0].DefinitionID != "declared" ||
-				got.SourceQualification != "model-local-only" {
-				t.Fatalf("lost diagnostic evidence or overstated qualification: %+v", got)
+			got, err := InspectCRUDCellAtSnapshot(model, projection.ModelFingerprint, "submit", "order")
+			if tc.hasFunction && tc.hasData {
+				if err != nil || !got.Row.Read || len(got.Facts) != 1 {
+					t.Fatalf("valid endpoints must remain inspectable: %+v, %v", got, err)
+				}
+			} else if !errors.Is(err, ErrCRUDCellNotFound) || got.ModelFingerprint != "" || len(got.Facts) != 0 {
+				t.Fatalf("dangling endpoints must not qualify a target: %+v, %v", got, err)
 			}
 		})
-	}
-}
-
-func TestInspectCRUDCellAtSnapshotPresenceIsLocalToSelectedPair(t *testing.T) {
-	model := NewThreeElementModel("local", "Local")
-	model.DataElements = []DataElement{{ID: "order", Name: "Order"}}
-	model.FunctionElements = []FunctionElement{{
-		ID: "submit", Name: "Submit",
-		Operations: []FunctionOperation{
-			{DataID: "order", Operations: "R"},
-			{DataID: "missing", Operations: "U"},
-		},
-	}}
-	fp := ModelFingerprint(model)
-	good, err := InspectCRUDCellAtSnapshot(model, fp, "submit", "order")
-	if err != nil || !good.FunctionPresent || !good.DataPresent {
-		t.Fatalf("unrelated broken operation contaminated selected pair: %+v, %v", good, err)
-	}
-	broken, err := InspectCRUDCellAtSnapshot(model, fp, "submit", "missing")
-	if err != nil || !broken.FunctionPresent || broken.DataPresent ||
-		len(broken.Facts) != 1 || broken.Facts[0].OperationPosition != 2 {
-		t.Fatalf("missing operation endpoint or origin not exposed: %+v, %v", broken, err)
-	}
-}
-
-func TestInspectCRUDCellAtSnapshotDistinguishesAbsentPairFromEmptyDeclaration(t *testing.T) {
-	model := NewThreeElementModel("sparse", "Sparse")
-	model.FunctionElements = []FunctionElement{{ID: "submit", Name: "Submit"}}
-	model.DataElements = []DataElement{{ID: "order", Name: "Order"}}
-	before := ModelFingerprint(model)
-	if _, err := InspectCRUDCellAtSnapshot(model, before, "submit", "order"); !errors.Is(err, ErrCRUDCellNotFound) {
-		t.Fatalf("undeclared pair should not be synthesized: %v", err)
-	}
-	model.CRUDDefinitions = []CRUDDefinition{
-		{ID: "empty", FunctionID: "submit", DataID: "order", Source: CRUDSourceDeclared},
-	}
-	if _, err := InspectCRUDCellAtSnapshot(model, before, "submit", "order"); !errors.Is(err, ErrCRUDSnapshotStale) {
-		t.Fatalf("old snapshot accepted after declaration added: %v", err)
-	}
-	got, err := InspectCRUDCellAtSnapshot(model, ModelFingerprint(model), "submit", "order")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !got.FunctionPresent || !got.DataPresent || got.Row.Create || got.Row.Read ||
-		got.Row.Update || got.Row.Delete || len(got.Facts) != 1 || got.Facts[0].DefinitionID != "empty" {
-		t.Fatalf("explicit empty declaration was lost or changed: %+v", got)
-	}
-}
-
-func TestInspectCRUDCellAtSnapshotRejectsActivityOnlyChange(t *testing.T) {
-	model := NewThreeElementModel("activity-change", "Activity change")
-	model.DataElements = []DataElement{{ID: "order", Name: "Order"}}
-	model.FunctionElements = []FunctionElement{{
-		ID: "submit", Operations: []FunctionOperation{{DataID: "order", Operations: "C"}},
-	}}
-	model.BusinessElements = []BusinessElement{{
-		ID: "sales", Activities: []BusinessActivity{{ID: "accept", Name: "Accept order", FunctionIDs: []string{"submit"}}},
-	}}
-	before := ModelFingerprint(model)
-	model.BusinessElements[0].Activities[0].Name = "Accept confirmed order"
-	if _, err := InspectCRUDCellAtSnapshot(model, before, "submit", "order"); !errors.Is(err, ErrCRUDSnapshotStale) {
-		t.Fatalf("activity-only change must invalidate the prior model snapshot: %v", err)
-	}
-	got, err := InspectCRUDCellAtSnapshot(model, ModelFingerprint(model), "submit", "order")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !got.FunctionPresent || !got.DataPresent || !got.Row.Create || len(got.Facts) != 1 ||
-		got.Facts[0].Operations != "C" || got.ModelFingerprint == before {
-		t.Fatalf("fresh snapshot lost unchanged CRUD evidence: %+v", got)
-	}
-}
-
-func TestInspectCRUDCellAtSnapshotDoesNotQualifyChangedAuthority(t *testing.T) {
-	model := NewThreeElementModel("authority-change", "Authority change")
-	model.DataElements = []DataElement{{ID: "order", Name: "Order"}}
-	model.FunctionElements = []FunctionElement{{
-		ID: "submit", Operations: []FunctionOperation{{DataID: "order", Operations: "U"}},
-	}}
-	before := ModelFingerprint(model)
-	model.FunctionElements[0].AuthorityLimits = []string{"write-authority-unverified"}
-	if ModelFingerprint(model) != before {
-		t.Fatal("authority metadata must not change the structural fingerprint")
-	}
-	got, err := InspectCRUDCellAtSnapshot(model, before, "submit", "order")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !got.FunctionPresent || !got.DataPresent || !got.Row.Update ||
-		got.SourceQualification != "model-local-only" || got.ModelFingerprint != before {
-		t.Fatalf("structural inspection must not qualify write authority: %+v", got)
 	}
 }

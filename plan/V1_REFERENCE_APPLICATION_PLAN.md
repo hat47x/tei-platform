@@ -1,5 +1,30 @@
 # TEI第1版に向けた参照アプリケーションの実証計画
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [目的](#目的)
+- [第1版の参照アプリケーション](#第1版の参照アプリケーション)
+- [生成アプリケーションのDB適合性と安全な移行（2026-11-14、段階計画）](#生成アプリケーションのdb適合性と安全な移行2026-11-14段階計画)
+- [第1版の業務シナリオ](#第1版の業務シナリオ)
+- [PASとの対応](#pasとの対応)
+- [全体の進行](#全体の進行)
+- [Stage 0 — Product Baseline / Gap Audit](#stage-0--product-baseline--gap-audit)
+- [Stage 1 — Application Pattern](#stage-1--application-pattern)
+- [Gate A — Application上の意味をDriverへ渡せる](#gate-a--application上の意味をdriverへ渡せる)
+- [Stage 2 — Application Driver](#stage-2--application-driver)
+- [Gate B — UIなしで主要Scenarioを再現できる](#gate-b--uiなしで主要scenarioを再現できる)
+- [Gate B → Gate C Handover Baseline](#gate-b--gate-c-handover-baseline)
+- [Stage 3 — 第一Web Target](#stage-3--第一web-target)
+- [Gate C — 第一Targetの境界をEvidenceで説明できる](#gate-c--第一targetの境界をevidenceで説明できる)
+- [Stage 4A — Authoring / Knowledge / AI](#stage-4a--authoring--knowledge--ai)
+- [Stage 4B — 第二Target pressure test](#stage-4b--第二target-pressure-test)
+- [Evidenceの原則](#evidenceの原則)
+- [まだ固定しないこと](#まだ固定しないこと)
+- [v1へ進んだと判断する条件](#v1へ進んだと判断する条件)
+- [関連文書](#関連文書)
+
 ## 目的
 
 この文書は、TEI（鼎／テイ）が第1版へ進むために必要なアプリケーション側の実証を、参照アプリケーション`order_entry`を中心に整理したものです。

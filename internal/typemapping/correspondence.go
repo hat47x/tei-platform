@@ -202,7 +202,15 @@ func classify(std StdType, storage persistence.StorageType) (classification, boo
 		case persistence.StorageDate:
 			return refused(MomentStoredAsDate, "a day column keeps no time of day and no zone, so which day a moment falls on depends on the zone the write ran in"), true
 		case persistence.StorageVarchar, persistence.StorageText:
-			return convention("a moment is kept only as text that states its zone (ISO-8601 with an offset); no reader in this program takes it back yet"), true
+			// Measured on PostgreSQL 17.12 with a varchar column: an ISO-8601
+			// moment with an offset is kept as written, and so is one WITHOUT a
+			// zone — the column refuses neither. So the zone is a requirement of
+			// the meaning, not something the column enforces; saying "kept only
+			// as text that states its zone" implied the column rejects the
+			// zoneless form, which it does not. No reader takes a moment back
+			// either way: the reader set has no moment reader, ReadDate refuses
+			// a std.datetime attribute, and ReadText/ReadAny hand back the text.
+			return convention("a moment is kept as the text written, with or without a zone (measured on PostgreSQL 17.12: a zoneless \"2026-03-31T12:34:56\" is kept too), so the meaning requires an offset but the column does not enforce one; no reader in this program takes a moment back — ReadText and ReadAny hand the text back and ReadDate refuses the attribute"), true
 		case persistence.StorageInt64, persistence.StorageDecimal, persistence.StorageJSON:
 			return lossy("a number keeps neither the zone nor the instant's own scale"), true
 		case persistence.StorageBoolean:
@@ -211,11 +219,25 @@ func classify(std StdType, storage persistence.StorageType) (classification, boo
 	case StdInteger:
 		switch storage {
 		case persistence.StorageInt64:
-			return exact(), true
+			// Measured on PostgreSQL 17.12: inserting 1.5 into an int8 column is
+			// accepted and silently stored as 2. So the column keeps an integer
+			// only when its caller writes one; when the caller writes a
+			// fraction the value changes with no error. Calling that `exact`
+			// was an over-claim, and this label is the correction.
+			return convention("an integer column refuses no fraction: a caller that writes 1.5 gets back 2 with no error (measured on PostgreSQL 17.12), so only a caller that writes a whole number keeps its value"), true
 		case persistence.StorageDecimal:
-			return convention("a decimal column keeps an integer exactly, but it also admits a fraction the integer meaning forbids; nothing at the column rejects 1.5"), true
+			return convention("a decimal column keeps an integer exactly, but it also admits a fraction the integer meaning forbids; nothing at the column rejects 1.5 (measured on PostgreSQL 17.12: 1.5 is stored as 1.500)"), true
 		case persistence.StorageVarchar, persistence.StorageText:
-			return convention("an integer is kept as its exact decimal spelling, which the number reader accepts"), true
+			// Measured on PostgreSQL 17.12 with a varchar column: the column
+			// keeps the spelling as written (`007` stays `007`, `1.5` stays
+			// `1.5`), but the number reader refuses `007` (a leading zero is not
+			// its decimal form) and ACCEPTS `1.5` as 3/2. So the column does not
+			// keep an integer as such: it keeps a spelling the number reader may
+			// refuse or read as a fraction. The earlier note said the exact
+			// spelling "is accepted by the number reader", which is false for a
+			// leading zero and, in the other direction, does not constrain the
+			// value to a whole number.
+			return convention("an integer is kept as the spelling written, but the number reader refuses a leading zero (007) and accepts a fraction (1.5 as 3/2), so the column keeps an integer only when the written spelling is the plain digits the reader takes as a whole number (measured on PostgreSQL 17.12)"), true
 		case persistence.StorageJSON:
 			return lossy("a JSON value does not say whether it is an integer"), true
 		case persistence.StorageDateTimeTZ, persistence.StorageDate, persistence.StorageBoolean:
@@ -224,11 +246,22 @@ func classify(std StdType, storage persistence.StorageType) (classification, boo
 	case StdDecimal:
 		switch storage {
 		case persistence.StorageDecimal:
-			return exact(), true
+			// Measured on PostgreSQL 17.12: numeric(6,2) stores 1.2345 as 1.23
+			// with no error, while a value above the declared precision is
+			// refused with an overflow error. So a decimal column keeps the
+			// value the declaration admits, not every value the type can
+			// name: calling it `exact` was an over-claim, and this label is the
+			// correction.
+			return convention("a decimal column keeps only what its declared precision and scale admit: numeric(6,2) stores 1.2345 as 1.23 with no error, and a value above the declared precision is refused as an overflow (measured on PostgreSQL 17.12); a bare numeric keeps 1.2345 as written"), true
 		case persistence.StorageVarchar, persistence.StorageText:
 			return convention("a decimal is kept only as its exact spelling; the reader refuses a binary float and an exponent"), true
 		case persistence.StorageInt64:
-			return lossy("an integer column drops the fraction"), true
+			// Measured on PostgreSQL 17.12: a NUMERIC value cast to int8 is
+			// rounded with no error (1234.5678 -> 1235, 0.5 -> 1), while a TEXT
+			// spelling holding a fraction is refused ("1234.5" -> 22P02). The
+			// scale and the fraction are lost in one path and rejected in the
+			// other; neither keeps the decimal.
+			return lossy("a numeric value's fraction is rounded away with no error (measured on PostgreSQL 17.12: 1234.5678 -> 1235) while a text spelling holding a fraction is refused, and the scale is not kept either way"), true
 		case persistence.StorageJSON:
 			return lossy("a JSON number does not state its scale"), true
 		case persistence.StorageDateTimeTZ, persistence.StorageDate, persistence.StorageBoolean:
@@ -239,7 +272,13 @@ func classify(std StdType, storage persistence.StorageType) (classification, boo
 		case persistence.StorageDecimal:
 			return convention("the amount is kept exactly, but the currency unit is not in the column; a second column or a declared unit is required to read the value back"), true
 		case persistence.StorageInt64:
-			return lossy("an integer column drops the fraction and still carries no unit"), true
+			// Measured on PostgreSQL 17.12: the two ways in behave differently.
+			// A NUMERIC value cast to int8 is rounded with no error
+			// (1234.5678 -> 1235, 0.5 -> 1, 10.49 -> 10, -10.49 -> -10), while a
+			// TEXT spelling holding a fraction is refused ("1.5" -> 22P02). So
+			// the fraction is not "dropped" in one single way, and neither path
+			// keeps the unit.
+			return lossy("an integer column rounds a numeric value's fraction with no error (measured on PostgreSQL 17.12: 1234.5678 -> 1235, 0.5 -> 1, -10.49 -> -10) and refuses a text spelling that holds one; it carries no unit either way"), true
 		case persistence.StorageVarchar, persistence.StorageText:
 			return lossy("a text column carries no declared unit and is not read as a number"), true
 		case persistence.StorageJSON:
@@ -299,14 +338,27 @@ func classify(std StdType, storage persistence.StorageType) (classification, boo
 		case persistence.StorageVarchar, persistence.StorageText:
 			return convention("a truth is kept only as the words true or false; the reader refuses any other spelling instead of reading it as false"), true
 		case persistence.StorageJSON:
-			return convention("a JSON true/false keeps the truth, but the reader takes JSON back only as a value of an `any` input"), true
+			// Measured on PostgreSQL 17.12: a jsonb `true` reaches a Go caller as
+			// bytes holding the bare word `true`, the truth reader accepts it (so
+			// a truth rule IS decided from a JSON boolean), and an `any` input
+			// REFUSES it because the bare word reads as both a text and a truth.
+			// The earlier note had this backwards: it said JSON was readable only
+			// as `any`, when in fact `any` is the one reader that refuses it.
+			return convention("a JSON true/false arrives as the bare word without quotes, so the truth reader accepts it and a truth rule is decided from it; an `any` input refuses the same word because it reads as both a text and a truth"), true
 		case persistence.StorageInt64, persistence.StorageDecimal, persistence.StorageDateTimeTZ, persistence.StorageDate:
 			return lossy("a number or a date is not a truth; the reader refuses it rather than reading a zero or a non-zero as false or true"), true
 		}
 	case StdJSON:
 		switch storage {
 		case persistence.StorageJSON:
-			return exact(), true
+			// Measured on PostgreSQL 17.12: the `json` type keeps the document
+			// as written ({"b":1,"a":2} stays in that order and duplicate keys
+			// stay), but `jsonb` normalizes it ({"a": 2, "b": 1}, duplicate keys
+			// dropped). Both project to `std.json` and both are stored as the
+			// `json` storage type, so the table cannot call the pair `exact`:
+			// which physical type the provider chose decides whether the
+			// document comes back as written. This label is the correction.
+			return convention("a json column keeps the document only if the provider chose the text-preserving type: PostgreSQL's `json` returns {\"b\":1,\"a\":2} as written, but `jsonb` returns {\"a\": 2, \"b\": 1} and drops duplicate keys (measured on PostgreSQL 17.12), and the declaration does not say which one the provider will pick"), true
 		case persistence.StorageText:
 			return convention("JSON is kept as its text and is read back only as text"), true
 		case persistence.StorageVarchar:
@@ -423,8 +475,13 @@ func Correspondence() Table {
 			"std.money has no storage that carries the currency unit: decimal keeps the amount exactly and still cannot say 1000 JPY or 1000 USD, so a reader must find the unit in the declaration or in a second column",
 			"std.datetime has a storage (datetime-tz), but the rule evaluator reads no moment kind: a rule cannot be decided from a datetime column today",
 			"std.time and std.binary have no storage type of their own: time can only be spelled in text, and binary cannot be stored in this vocabulary at all; std.boolean does have one (boolean), while spelling a truth in text is a convention that is kept",
+			"a decimal column keeps only what its declared precision and scale admit: numeric(6,2) stores 1.2345 as 1.23 with no error, and a value above the declared precision is refused as an overflow (measured on PostgreSQL 17.12); std.decimal is therefore a convention on the declared width, not an exact type",
 			"a calendar day in varchar or text is read only in the form YYYY-MM-DD; another convention is refused rather than converted",
 			"varchar is bounded by the provider (Oracle's VARCHAR2(255)); a longer text is refused, not truncated, so text-to-varchar is a convention with a limit",
+			"an integer column refuses no fraction: a caller that writes 1.5 into int8 gets 2 back with no error (measured on PostgreSQL 17.12), and a decimal column stores it as 1.500; std.integer is therefore a convention on the written form, not an exact type",
+			"a json column does not return the document as written when the provider chose the normalizing type: PostgreSQL's `jsonb` reorders keys and drops duplicate keys (measured on PostgreSQL 17.12), while `json` keeps the text; since both realize the same storage type, a declaration cannot say which one it will get",
+			"a blank-padded character column is not a text storage: char(10) reads 'ab  ' back as 'ab' with length 2 because a blank-padded column strips the trailing blanks (measured on PostgreSQL 17.12), while text and varchar keep them; so char and bpchar describe std.text without naming a storage",
+			"a case-insensitive text column is not the text storage: citext keeps 'AbC' as written and compares it case-insensitively, so 'AbC'::citext = 'abc'::citext is true while 'AbC'::text = 'abc'::text is false (measured on PostgreSQL 17.12); a rule that compares text is decided differently, so citext describes std.text without naming a storage",
 		},
 		AuthorityLimits: []string{
 			"the-table-describes-meaning-and-validation-it-does-not-change-a-mapping",
@@ -581,7 +638,15 @@ var PhysicalTypes = []PhysicalType{
 	{Name: "bigint", Storage: persistence.StorageInt64},
 	{Name: "numeric", Storage: persistence.StorageDecimal},
 	{Name: "decimal", Storage: persistence.StorageDecimal},
-	{Name: "money", Storage: persistence.StorageDecimal},
+	// PostgreSQL's `money` type is NOT `decimal`. Measured on 17.12: a money
+	// column stores 1234.5678 as 1,235 and 0.005 as 0, so it drops the fraction
+	// entirely, and its printed form includes the server's currency symbol and
+	// grouping (lc_monetary decides both). Mapping it to `decimal` made the
+	// projection call a column `std.decimal` whose decimals are gone. The column
+	// still describes an amount, and TEI has no storage type that carries a
+	// money column's own behaviour, so it describes the meaning without naming a
+	// storage.
+	{Name: "money", Describes: StdMoney},
 	// varchar and text are different storage types in the vocabulary, so they
 	// are different rows here. Conflating them made the `std.code` proposal
 	// (`varchar`) unreadable: the projection answered `std.text`.
@@ -591,11 +656,27 @@ var PhysicalTypes = []PhysicalType{
 	{Name: "nvarchar2", Storage: persistence.StorageVarchar},
 	{Name: "varchar2", Storage: persistence.StorageVarchar},
 	{Name: "text", Storage: persistence.StorageText},
-	{Name: "char", Storage: persistence.StorageText},
-	{Name: "bpchar", Storage: persistence.StorageText},
+	// `char` is NOT `text`. Measured on PostgreSQL 17.12: char(10) stores
+	// 'ab  ' and reads it back as 'ab' with length 2, because a blank-padded
+	// character column strips the trailing blanks, while text and varchar keep
+	// them (length 4). Mapping it to `text` made the projection call a column
+	// exact whose value has already lost its trailing spaces. The column still
+	// describes text, and TEI has no storage type that carries a char column's
+	// blank padding, so it describes the meaning without naming a storage.
+	{Name: "char", Describes: StdText},
+	{Name: "bpchar", Describes: StdText},
 	{Name: "string", Storage: persistence.StorageText},
 	{Name: "name", Storage: persistence.StorageText},
-	{Name: "citext", Storage: persistence.StorageText},
+	// `citext` is NOT `text`. Measured on PostgreSQL 17.12: a citext column
+	// keeps the value as written ('AbC' stays 'AbC' with length 3, exactly like
+	// text), but it compares case-insensitively: 'AbC'::citext = 'abc'::citext
+	// is true while 'AbC'::text = 'abc'::text is false. So a rule that compares
+	// text would be decided differently on the same stored value, and mapping
+	// citext to the `text` storage type claimed the comparison was the text
+	// one. The column still describes text, and TEI has no storage type that
+	// carries a case-insensitive comparison, so it describes the meaning
+	// without naming a storage.
+	{Name: "citext", Describes: StdText},
 	{Name: "clob", Storage: persistence.StorageText},
 	{Name: "boolean", Storage: persistence.StorageBoolean},
 	{Name: "bool", Storage: persistence.StorageBoolean},

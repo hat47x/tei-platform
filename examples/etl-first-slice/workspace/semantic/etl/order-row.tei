@@ -19,3 +19,14 @@ data OrderRow {
         field etl.order_row.order_id
     }
 }
+
+// quantity_positive is the declared data-quality rule of this example. The
+// reference slice evaluates it over the rows it reads, through
+// internal/semantic/validationeval's three-valued answer, so a zero or negative
+// quantity and an empty cell each end in a different state instead of all
+// becoming "not a positive number". The rule is part of what "complete" means
+// for a run: a row the rule refuses is reported, and the summary is not
+// published (N-10's discipline, applied to declared rules).
+validation etl.order_row.quantity_positive positive {
+    attribute etl.order_row.quantity
+}

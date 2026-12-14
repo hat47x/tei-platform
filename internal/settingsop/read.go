@@ -40,7 +40,7 @@ import (
 	"strings"
 	"time"
 
-	"tei/internal/core"
+	"tei/core/identity"
 )
 
 // ReadMode is the design's `refresh=` word, resolved into the three cases the
@@ -87,7 +87,7 @@ type StalenessReport struct {
 type Setting struct {
 	Name string
 	// Type is the declared semantic type, for the caller to report and check.
-	Type core.CanonicalID
+	Type identity.CanonicalID
 	// Required means a value must be present in the store.
 	Required bool
 	// Initial is the design's initial value, which the migration seeds. It is
@@ -97,11 +97,16 @@ type Setting struct {
 	// HasInitial distinguishes "the design states no initial value" from "the
 	// design states the empty text".
 	HasInitial bool
+	// Secret is true when the design says the value must not travel a plain
+	// channel. The read side never uses it (a read returns whatever the store
+	// holds); the write side refuses to store such a value through a screen,
+	// because a form body is exactly the channel the design forbade.
+	Secret bool
 }
 
 // Sheet is one operation-owned settings sheet, in the shape a store provides.
 type Sheet struct {
-	Sheet core.CanonicalID
+	Sheet identity.CanonicalID
 	// Mode is the declared read cadence.
 	Mode ReadMode
 	// Interval is the declared interval when Mode is ReadModeInterval.
@@ -122,25 +127,25 @@ type Store interface {
 	// Lookup returns the value the store currently holds for name. found is
 	// false when the store holds no row for it. A row holding the empty string
 	// is found, with an empty Text: the two are different statements.
-	Lookup(sheet core.CanonicalID, name string) (text string, found bool, err error)
+	Lookup(sheet identity.CanonicalID, name string) (text string, found bool, err error)
 }
 
 // StoreFunc adapts a function to Store.
-type StoreFunc func(sheet core.CanonicalID, name string) (string, bool, error)
+type StoreFunc func(sheet identity.CanonicalID, name string) (string, bool, error)
 
 // Lookup implements Store.
-func (f StoreFunc) Lookup(sheet core.CanonicalID, name string) (string, bool, error) {
+func (f StoreFunc) Lookup(sheet identity.CanonicalID, name string) (string, bool, error) {
 	return f(sheet, name)
 }
 
 // MapStore is a Store over a fixed nested map. It exists for tests and for a
 // caller that has already read the rows, not as a database adapter.
-type MapStore map[core.CanonicalID]map[string]string
+type MapStore map[identity.CanonicalID]map[string]string
 
 // Lookup implements Store. A sheet absent from the map, and a name absent from
 // a sheet, are both "not found"; a name present with an empty value is found
 // with the empty string.
-func (m MapStore) Lookup(sheet core.CanonicalID, name string) (string, bool, error) {
+func (m MapStore) Lookup(sheet identity.CanonicalID, name string) (string, bool, error) {
 	values, ok := m[sheet]
 	if !ok {
 		return "", false, nil
@@ -170,7 +175,7 @@ const (
 // setting and never a value.
 type Failure struct {
 	Code    FailureCode
-	Sheet   core.CanonicalID
+	Sheet   identity.CanonicalID
 	Setting string
 	Detail  string
 }
@@ -200,7 +205,7 @@ func (r *Refusal) Error() string {
 // Value is one operation-owned value as read.
 type Value struct {
 	Name string
-	Type core.CanonicalID
+	Type identity.CanonicalID
 	// Text is the value as the store holds it.
 	Text string
 	// IsInitial reports whether the value equals the design's initial value.
@@ -211,7 +216,7 @@ type Value struct {
 
 // Read is one sheet's values as read, with the time they were read.
 type Read struct {
-	Sheet    core.CanonicalID
+	Sheet    identity.CanonicalID
 	Mode     ReadMode
 	ReadAt   time.Time
 	Interval time.Duration
@@ -224,7 +229,7 @@ type Result struct {
 }
 
 // Lookup returns one value by sheet and name, and whether it was read.
-func (r Result) Lookup(sheet core.CanonicalID, name string) (Value, bool) {
+func (r Result) Lookup(sheet identity.CanonicalID, name string) (Value, bool) {
 	for _, read := range r.Reads {
 		if read.Sheet != sheet {
 			continue
@@ -313,7 +318,7 @@ func ReadValues(sheets []Sheet, store Store, options Options) (Result, error) {
 	}
 	var failures []Failure
 	result := Result{}
-	seenSheet := map[core.CanonicalID]bool{}
+	seenSheet := map[identity.CanonicalID]bool{}
 	for _, sheet := range sheets {
 		if seenSheet[sheet.Sheet] {
 			failures = append(failures, Failure{
@@ -410,8 +415,8 @@ func Judge(read Read, now time.Time) StalenessReport {
 //
 // The refusal is one error for the whole result: a caller that received a
 // partial answer could serve some sheets from an exhausted read.
-func JudgeAll(result Result, now time.Time) (map[core.CanonicalID]StalenessReport, error) {
-	reports := map[core.CanonicalID]StalenessReport{}
+func JudgeAll(result Result, now time.Time) (map[identity.CanonicalID]StalenessReport, error) {
+	reports := map[identity.CanonicalID]StalenessReport{}
 	var failures []Failure
 	for _, read := range result.Reads {
 		report := Judge(read, now)
@@ -431,8 +436,8 @@ func JudgeAll(result Result, now time.Time) (map[core.CanonicalID]StalenessRepor
 
 // SheetNames returns the sheet names in a stable order, for a diagnostic that
 // must not vary between runs.
-func SheetNames(sheets []Sheet) []core.CanonicalID {
-	names := make([]core.CanonicalID, 0, len(sheets))
+func SheetNames(sheets []Sheet) []identity.CanonicalID {
+	names := make([]identity.CanonicalID, 0, len(sheets))
 	for _, sheet := range sheets {
 		names = append(names, sheet.Sheet)
 	}

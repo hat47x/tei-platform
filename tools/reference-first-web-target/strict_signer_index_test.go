@@ -11,9 +11,8 @@ import (
 )
 
 // strictSignerIndex builds the Source Index a test issuer signs. It uses the
-// same Load-bound builder that the Web Target verifies with
-// (sourceacceptance.LoadVerifiedWorkspace), so what is signed equals what is
-// verified. Test-only helper; it is not an Acceptance decision.
+// same Load-bound builder that sourceacceptance.LoadVerifiedWorkspace
+// verifies with, so what is signed equals what is verified. Test-only helper; it is not an Acceptance decision.
 func strictSignerIndex(t *testing.T, root string, loaded workspace.Result) sourceindex.Index {
 	t.Helper()
 	index, err := workspace.BuildSourceIndexFromLoad(root, loaded)

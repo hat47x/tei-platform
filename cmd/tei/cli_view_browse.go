@@ -38,13 +38,18 @@ import (
 // at all: answering them over the returned page would read as an answer about
 // the relation.
 type browseRead struct {
-	Application     core.CanonicalID             `json:"application"`
-	Pattern         core.CanonicalID             `json:"pattern"`
-	Environment     core.CanonicalID             `json:"environment"`
-	Query           core.CanonicalID             `json:"query"`
-	Data            core.CanonicalID             `json:"data"`
-	Relation        core.CanonicalID             `json:"relation"`
-	KeyAttributes   []core.CanonicalID           `json:"keyAttributes"`
+	Application   core.CanonicalID   `json:"application"`
+	Pattern       core.CanonicalID   `json:"pattern"`
+	Environment   core.CanonicalID   `json:"environment"`
+	Query         core.CanonicalID   `json:"query"`
+	Data          core.CanonicalID   `json:"data"`
+	Relation      core.CanonicalID   `json:"relation"`
+	KeyAttributes []core.CanonicalID `json:"keyAttributes"`
+	// Columns are the attributes the Query selected, in the order the Query
+	// declared them. They are what a reader of a list actually came for: the
+	// code, the name, the price. Without them a list page shows only keys and
+	// rule answers, which is a report about the rows rather than the rows.
+	Columns         []core.CanonicalID           `json:"columns"`
 	Coverage        string                       `json:"coverage"`
 	CoverageWhy     string                       `json:"coverageWhy"`
 	Rows            []destinationRow             `json:"rows"`
@@ -186,6 +191,7 @@ func readBrowseRows(
 		Data:          resolved.Data.ID,
 		Relation:      relation.ID,
 		KeyAttributes: keyAttributes,
+		Columns:       browseResultColumns(resolved.Query.ResultColumns),
 		Coverage:      string(validationeval.CoveragePartial),
 		CoverageWhy:   "a browse Query may restrict or limit the rows it returns; this read does not compare the Query's SQL with the relation storage, so it does not claim every row",
 		Rows:          make([]destinationRow, 0, browsePrintedCapacity(rowLimit, len(rows))),
@@ -335,6 +341,7 @@ func browseRowsOf(mapped queryresult.MappedResult) []driver.ContractQueryRow {
 // runs. A Query is never handed a value its own declaration did not name.
 func browseQueryInputValues(world ir.World, q query.EmbeddedSQL, given map[string]string) (map[string]any, error) {
 	declared := map[string]core.CanonicalID{}
+	optional := map[string]bool{}
 	names := make([]string, 0, len(q.Inputs))
 	for _, in := range q.Inputs {
 		name := string(in.Name)
@@ -345,6 +352,7 @@ func browseQueryInputValues(world ir.World, q query.EmbeddedSQL, given map[strin
 			return nil, fmt.Errorf("Query %s declares input %s more than once", q.ID, name)
 		}
 		declared[name] = in.Type
+		optional[name] = in.Optional
 		names = append(names, name)
 	}
 	sort.Strings(names)
@@ -357,6 +365,14 @@ func browseQueryInputValues(world ir.World, q query.EmbeddedSQL, given map[strin
 	for _, name := range names {
 		raw, ok := given[name]
 		if !ok || raw == "" {
+			// A left-out optional input is not an argument error: the Driver
+			// binds it as SQL NULL, and the Query's own SQL decides what an
+			// absent value means. A left-out required input stays an argument
+			// error of the caller; it is never filled with a value the caller
+			// did not write.
+			if optional[name] {
+				continue
+			}
 			return nil, fmt.Errorf("Query %s needs -input %s=<value>; its inputs are %v", q.ID, name, names)
 		}
 		value, err := browseInputValue(world, declared[name], raw)
@@ -366,6 +382,20 @@ func browseQueryInputValues(world ir.World, q query.EmbeddedSQL, given map[strin
 		values[name] = value
 	}
 	return values, nil
+}
+
+// browseResultColumns names the attributes the Query selected, in the order it
+// declared them. The Query's result mapping is the only place that order is
+// written, so it is read from there and never guessed from the row.
+func browseResultColumns(mappings []query.ResultColumnMapping) []core.CanonicalID {
+	columns := make([]core.CanonicalID, 0, len(mappings))
+	for _, mapping := range mappings {
+		if mapping.Attribute == "" {
+			continue
+		}
+		columns = append(columns, mapping.Attribute)
+	}
+	return columns
 }
 
 // browsePrintedCapacity is how much room the report reserves for the rows it

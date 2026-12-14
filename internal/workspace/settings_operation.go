@@ -47,6 +47,7 @@ func (r Result) OperationSheets() ([]settingsop.Sheet, error) {
 				Required:   setting.Required,
 				Initial:    setting.Initial,
 				HasInitial: setting.HasInitial,
+				Secret:     setting.Secret,
 			})
 		}
 		sheets = append(sheets, projected)

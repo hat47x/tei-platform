@@ -53,8 +53,9 @@ SQL方言の共通契約（`internal/database/sqlgen`）が何を吸収し、何
 | 日時型 | `timestamptz` | `TEXT` | `DATETIME(6)` |
 | 小数型 | `numeric(18,2)` | `TEXT` | `DECIMAL(18,2)` |
 | JSON 型 | `jsonb` | `TEXT` | `JSON` |
-| 制約違反の判定 | SQLSTATE（`pgconn.PgError`） | 結果コード | メッセージ一致（コード未公開） |
+| 制約違反の判定 | SQLSTATE（`pgconn.PgError`） | **拡張結果コード**（実測: 主キー重複 1555・UNIQUE 2067・FK 787・NOT NULL 1299・CHECK 275。`*sqlite.Error.Code()` が返す。コードを持たないエラーだけ各違反の固有句で判定する） | メッセージ一致（コード未公開） |
 
+**制約違反の分類を拡張結果コードへ直した（2026-12-12 実測）**: SQLite の4分類器（`IsUniqueViolation`/`IsForeignKeyViolation`/`IsNullViolation`/`IsCheckViolation`）は、コードではなく**メッセージの部分一致**で判定しており、しかも4つとも汎用句 `constraint failed` に一致していた。実測（modernc.org/sqlite 3.46.0）では、FOREIGN KEY 違反・NOT NULL 違反・CHECK 違反も**「一意違反」と判定**され、呼出し側 `internal/standardadapter` がそれを業務の重複結末語（`duplicate`）へ写していた——壊れた参照や欠けた値が「重複キー」として返る、誤った業務結果である。拡張結果コードで判別する形へ変えた（主キー重複 1555・UNIQUE 2067・FK 787・NOT NULL 1299・CHECK 275。重複は主キーと UNIQUE の2コードを同じ答えとして受ける）。コードを持たないエラーだけ、各違反の**固有句**（"unique constraint failed" 等）で判定し、汎用句は認めない。**PostgreSQL（SQLSTATE）と SQLite（拡張コード）が同じ4種の違反を同じ1種だけと判定することを実測で固定**した（`TestCrossDBConstraintClassificationAgrees`）。**外部キー強制は接続ごとの設定**であることも実測した——`PRAGMA foreign_keys` は既定で 0 で、`?_pragma=foreign_keys(1)` を付けない接続では参照違反が起きない（`TestAForeignKeyViolationIsNotTheDuplicateOutcome` が前提として確認する）。
 `RETURNING` は adapter が版を判定せずに生成する。SQLite 3.35.0 未満を扱う場合は、呼出し側が版を確認するか native SQL realization を使う。
 
 ## 4b. SQLite の Desired 物理実現（`persistence.RealizeDesired`）
@@ -75,7 +76,11 @@ SQL方言の共通契約（`internal/database/sqlgen`）が何を吸収し、何
 - **`decimal(N,S)` の幅宣言は拒否する。** SQLite に正確な小数型が無く、幅を運ぶ宣言型が存在しないため。幅を落として成功させると Workspace が列を制約付きと誤認する。同じ Mapping は PostgreSQL では通る（試験で両方を固定）。
 - **索引の既定値は `Method: "sqlite"`。** PostgreSQL の `"btree"` を既定にすると、Desired と観測が同じ索引でも毎回差が出る。SQLite の索引実装は一つで、別の方法を選ぶ構文も無い。
 - **`NULLS FIRST/LAST` は宣言できない。** 3.46.0 で `CREATE INDEX ... (x NULLS LAST)` は `unsupported use of NULLS LAST` で失敗する。NULL の位置は並び方向に従う（ASC は NULL が先、DESC は後）。その2通りは既定として畳み、表現できない2通り（ASC NULLS LAST / DESC NULLS FIRST）は残して renderer が拒否する。
-- **修飾なしの表名には `main` を補う（`persistence.TableNameDefaultingPolicy`）。** SQLite のカタログは常に `main.<name>` を返すため、補わないと Desired が `order_lines`、Actual が `main.order_lines` になり、正しいスキーマが毎回「drop + create」と差分になる。PostgreSQL／Oracle はこのフックを実装しないので宣言名をそのまま使う。
+- **宣言された名前空間は provider が解決する（`persistence.NamespaceResolutionPolicy`、2026-12-06 追加）。** SQLite のカタログは `main` 固定で、3.46.0 で `CREATE TABLE "public"."t"` は `unknown database "public"` になる（`ATTACH` すれば同名スキーマは作れるが、カタログ読取りが `main` 固定なので attached schema は報告できない）。参照Workspace は `table public.orders` と書く（PostgreSQL 向けの宣言）なので、宣言された名前空間をどう解釈するかを **provider 自身の規則**として決め、SQLite は `main` へ解決する。規則は provider ごとのもので、persistence 層は他 provider の名前を知らない。修飾なしの表名も同じ規則で「provider の既定の名前空間」になる。
+- **宣言された名前空間は provider が解決する（`persistence.NamespaceResolutionPolicy`、2026-12-06 追加）。** 上の `DefaultTableName` は修飾なしの名前の話であり、**修飾あり**の名前の話ではない。参照Workspace は `table public.orders` と書く（PostgreSQL 向け）。SQLite のカタログは `main` 固定で、3.46.0 で `CREATE TABLE "public"."t"` は `unknown database "public"` になる（`ATTACH` すれば同名スキーマは作れるが、カタログ読取りが `main` 固定なので attached schema は報告できない）。そのため SQLite は **宣言された名前空間を持つ将自己的规则**で `main` へ解決する。解決は provider ごとにOwn であり、persistence 層が他 provider の名前を知っているわけではない。
+  - **名前空間が 2 つ以上なら拒否する。** 1 つの名前空間は SQLite が持てる 1 つの場所へ写すだけで足りるが、2 つは「表を分けて置きたい」という宣言なので、`main` へ潰すのは宣言を失う。どちらの名前空間だったかを名指しで拒否する（`TestSQLiteRefusesTwoNamespacesItCannotHold`）。
+  - 修飾なしの表名は「provider の既定の名前空間」を意味するので、名前空間の衝突件数には数えない（宣言された名前空間だけを数える）。
+  - PostgreSQL／Oracle はこのフックを実装しないので、宣言された名前空間をそのまま使う（既存挙動は変わらない）。
 
 ## 4c. SQLite の移行SQL描画（`migration.Render` → `providers/sqlite.RenderMigrationSQL`）
 
@@ -87,10 +92,31 @@ SQL方言の共通契約（`internal/database/sqlgen`）が何を吸収し、何
 | `ADD COLUMN` | 出す | **既定値なしの `NOT NULL` は拒否**する。行のある表では SQLite が失敗し、renderer は行を見られないため |
 | `DROP COLUMN` / `DROP TABLE` | 出す | |
 | `CREATE INDEX` / `DROP INDEX` | 出す | **索引名はスキーマ修飾、`ON` の表名は非修飾**。3.46.0 で `CREATE INDEX i ON "main"."t"(c)` と `ON other.t(c)` は構文誤り、`CREATE INDEX other.i ON t(c)` は通る |
-| `ALTER COLUMN TYPE` / 主キー変更 / UNIQUE・FK の追加削除 / 制約名変更 | **拒否**（変更種別を名指し） | SQLite に増分の構文が無く、唯一の忠実な形は表の再構築。再構築は rowid を変えるため、この層が独断で決めない |
-| `main` 以外のスキーマ修飾 | **拒否** | 3.46.0 で `CREATE TABLE "public"."t"` は `unknown database "public"`。参照Workspace の `public.*` は PostgreSQL 向けの宣言であり SQLite へは移らない。接続時に `ATTACH` すれば同名スキーマは作れる（実測）が、**カタログ読取りが `main` 固定**（`sqlite_master` と `Schema: "main"` 決め打ち）なので `tei db-introspect` は attached schema を報告できず、Desired と観測が一致しない |
+| `ALTER COLUMN TYPE` / 主キー変更 / UNIQUE・FK の追加削除 / 制約名変更 | **表の再構築**（2026-12-09 実測、`RenderMigrationSQLWithDesired`） | SQLite に増分の構文が無く、唯一の忠実な形は表の再構築。**Desired schema を渡すと再構築シーケンスを出す**: `PRAGMA foreign_keys=OFF` → 旧表を `ALTER TABLE … RENAME TO …_tei_old` で退避 → Desired 定義で新表を作成 → 共通列を `INSERT … SELECT` で写す → 退避した旧表を DROP → 索引を Desired 定義から再作成 → `PRAGMA foreign_key_check` → `PRAGMA foreign_keys=ON`。**再構築は rowid を変える**ので、呼出し側は破壊的な手順として扱う。**新しく追加する列が既定値なしの `NOT NULL` なら拒否**する（写す行がその制約に違反するため）。Desired schema を渡さない呼出し（`migration.Render`）は、増分でできない変更を名指しで拒否する |
+| `main` 以外のスキーマ修飾 | **拒否** | 3.46.0 で `CREATE TABLE "public"."t"` は `unknown database "public"`。解決されるのは **Desired を作る段階**（§4b の `NamespaceResolutionPolicy`）で、この描画段へ到達する Desired は既に `main` を持つ。手書きで `public` を持つ快照を渡せば拒否する（安全網）。接続時に `ATTACH` すれば同名スキーマは作れる（実測）が、**カタログ読取りが `main` 固定**（`sqlite_master` と `Schema: "main"` 決め打ち）なので `tei db-introspect` は attached schema を報告できず、Desired と観測が一致しない |
 
-**この描画はまだ `plan-migration`・`migration` の CLI 経路に接続していない。** `tei provider-capabilities` の `sqlite/migration-rendering` は `unsupported` のままで、理由は「変更種別ごとの制限」を述べる。
+**FK の on-delete ポリシーの観測（2026-12-10 実測）**: `PRAGMA foreign_key_list` は `CASCADE`・`RESTRICT`・`NO ACTION`・`SET NULL`・`SET DEFAULT` を返す。カタログはこれを宣言語彙へ正規化して運ぶ: CASCADE→`cascade`、RESTRICT→`restrict`、NO ACTION→空（宣言はポリシー省略で既定を述べる）、**SET NULL と SET DEFAULT は宣言語彙に書込み経路が無いので生値のまま報告する**（`set null`・`set default`）。観測は DB が述べる形のまま残り、宣言を当てたときポリシー差として浮かぶ。**再構築の手順は Method 2**（一時名で新表を作成 → 行を写す → 旧表を DROP → 新表を実名へ RENAME）で、退避リネームでは**参照側の表の REFERENCES 句が書き換わる**ことを実測した（3.46.0、foreign_keys=OFF でも書き換わる。退避名を指した FK は、その後の収束検査で全 FK が「削除＋追加」として浮かぶ）。Method 2 では参照側の句が実名のまま保たれ、宣言された ON DELETE 句も再構築を生き抜く（`TestSQLiteRebuildKeepsTheDeclaredOnDeleteClause`）。宣言語彙の往復は3値（cascade・restrict・無し）が `TestSQLiteOnDeletePolicyRoundTripsThroughIntrospection` で固定され、ポリシー差は沈黙せず drop-and-add のペアとして浮かぶ（`TestSQLiteOnDeletePolicyDifferenceSurfacesAsRebuild`）。**意味の Relation.OnDelete から物理への運搬は #8124 close 後に未統合** — mapping に直接宣言した on-delete が対象で、意味側から自動では運ばれない（属性契約 §8.1 の境界）。
+
+**この描画は `plan-migration` の経路に接續している（2026-12-06 実測）。** `tei plan-migration -workspace reference/workspace -database sales_core -provider sqlite` は `main` を持つ表の `CREATE TABLE` と `CREATE INDEX` を含む文を返す。`tei provider-capabilities` の `sqlite/migration-rendering` も `supported` になった。型変更・制約追加削除・主キー変更という **変更種別ごとの制限**は、この行ではなく描画側の拒否と §4c の表が担う（PostgreSQL の行も同じ扱い）。
+
+## 4d. SQLite の Contract Query 実行（2026-12-06 実測）
+
+`internal/driver/queryruntime/sqlite.Runner` が `sqlquery.Runner` を実装し、`sqlquery.Executor` 経由で Database Contract Query を実行する。実装は `internal/database/providers/sqlite/query_parameters.go` の束縛に乗る。
+
+**SQL 文は書き換えない。** SQLite 自身が `:name` を解釈するので、この層が決めるのは「どの `:name` が parameter か」と「その値をどの順で渡すか」だけである。書き換えると SQLite の読み方と食い違いうる。
+
+SQLite が代入しない場所（3.46.0 で実測。リテラルはそのまま返り、クエリは実行された）は parameter として扱わない:
+
+| 場所 | 実測 |
+| --- | --- |
+| 単一引用符文字列 `':v'` | `:v` がそのまま返る |
+| 二重引用符識別子 `":v"` / `[…]` / `` `…` `` | 識別子であり parameter ではない |
+| `--` 行コメント / `/* */` block コメント | 無視される（block コメントは**入れ子にしない**） |
+| blob リテラル `x'…'` | リテラル |
+
+**同一名の再出現は1つの値に束ねる。** `WHERE id = :id OR id = :id` に `id` を1つ渡すと両方が束縛される（実測）。**名前無しの `?` と混在したら拒否する**（位置で値が決まり、呼出し側が宣言した対応と食い違う）。**値の無い `:name` と、SQL が読まない値は名指しで拒否する**（どちらも「どのクエリを呼んでいるか」の食い違いであり、SQLite の文言や黙った破棄に任せない）。
+
+**主張しないこと**: 実業務DBの Contract Query、`?` 形 realization の実行、複数接続下での同時実行。
 
 ## 4d. 実DBでの往復検証（2026-12-02 実測）
 
@@ -102,7 +128,30 @@ SQL方言の共通契約（`internal/database/sqlgen`）が何を吸収し、何
 - `decimal(12,3)` の拒否と、同じ Mapping が PostgreSQL では通ること。
 - 増分変更の拒否（型変更・主キー・制約）と、`ADD COLUMN`／`CREATE INDEX` が実表に適用され読み戻せること。
 
-**主張しないこと**: 本物の業務DBの移行、既存データのある表への破壊的変更、表再構築の実装、SQLite 以外の異種DBとの同値、`plan-migration` の製品経路、複数接続・WAL・同時実行下での適用。
+**主張しないこと**: 本物の業務DBの移行、既存データのある表への破壊的変更、表再構築の実装、SQLite 以外の異種DBとの同値、`plan-migration` の **適用**（文を出すところまで）、複数接続・WAL・同時実行下での適用。
+
+## 4e. D1 — 同一業務要件の SQLite・PostgreSQL 比較（2026-12-07 実測）
+
+`internal/driver/validationread/cross_db_conformance_test.go` が、出荷する参照 Workspace の `find_by_order`（受注明細の読み）を2つの provider で実現し、答えを比較する。計画 [DPC の D1](DATA_PROVIDER_CROSS_DB_CONFORMANCE_2026-11.md) の実装である。
+
+**SQLite 側（実測 PASS）**: 参照 Workspace を写して4か所を変える（instance の provider、SQLite の capability plugin を bundle へ登録、executor binding、SQL realization の provider と名前空間）。mapping・rule・contract・query は1バイトも変わらない。実 SQLite ファイルへ seed し、`sqlitequery.Runner` で読み、Rule の三値を独立 Expected と照合する。
+
+**PostgreSQL 側（opt-in、2026-12-08 に実 PostgreSQL で実測 PASS）**: 参照 Workspace をそのまま使い（変更0行）、`postgresquery.Runner` で同じ行を読む。DSN 未設定では SKIP する。**SKIP を PASS とは読まない。**2026-12-08 に、WSL Docker の実 PostgreSQL 16（使い捨て DB `tei_validation_read_e2e`、DSN `postgres://tei_fixture:…@localhost:55432/…`）で **`TestD1TheSameRequirementAnswersTheSameOnPostgreSQL` が PASS した**。同じ時刻に SQLite 側も PASS し、**同一業務要件が両 provider で同じ Rule 三値を返すことを両側の実測で確かめた**。CI では `tei-postgres-unrun-suites-ci.yml` が DSN を設定して同じ試験を選ぶ（-run 式へ登録済み）。
+
+実測で名指しできた方言差:
+
+| 項目 | SQLite | PostgreSQL | D1 の扱い |
+| --- | --- | --- | --- |
+| decimal の保持 | TEXT に正確な桁（`2.5`） | numeric(12,3) は宣言 scale で返す（`2.500`） | **値は等しい、表記は違う。** 比較対象は値であって表記ではない |
+| 日付 | TEXT（moment 型に読めない） | date → time.Time | 型差。Rule の判定には影響しない |
+| 名前空間 | `main` に解決される（§4b） | 宣言どおり `public` | Desired と Actual が同じ綴りになる |
+| SQL 文 | realization が SQLite 向け | realization が PostgreSQL 向け | **共通 SQL は存在しない。** 各 provider に1つの realization — 「共通 SQL の存在だけで Equivalent としない」はこの形で実測される |
+
+**CTE と COUNT の拡張（2026-12-08 実測）**: 同一業務要件の一つの読みを「一日以降に出荷された行を CTE で選び、品目ごとに count(*) で数える」業務質問として2つの provider で実現し、答えを比較した（`TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders`）。COUNT の読みと JOIN fanout の読みは、参照 Workspace の契約ファイルに無い **新しい query 宣言**（`find_by_customer`）として名指しした。既存の `query find_by_id` は input が合わないため再利用しない。**両 provider とも同じ数え上げを返した**（ITEM-A: 1、ITEM-C: 1。`shipped_on` の無い ITEM-B は日付の条件で除かれる）。方言差は parameter の渡し方に現れた: SQLite は `:ordered_on` を TEXT と比較し（SQLite に date 型は無い）、PostgreSQL は `:ordered_on::date` の cast を要した。数え上げの結果は等しい。
+
+**JOIN fanout の拡張（2026-12-08 実測）**: 一人の顧客が持つ複数の受注と、それぞれの受注が持つ複数の明細を、header と明細を結合して一つの読みで答えた（`TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders`）。**両 provider とも同じ状態ごとの明細数を返した**（submitted: 3、draft: 1）。fanout は header を明細の数だけ繰り返す形なので、読みは繰り返し行を生で返さず、受注ごとに GROUP BY して数える。方言差は名前空間（main/public）と、driver が返す列の型に現れた。数え上げの結果は等しい。測定で得た制約: **SQLite の FK 参照は schema 修飾を受けない**（`references main.customers(...)` は `near "."` で失敗し、`references customers(...)` は通る。3.46.0 で実測）。
+
+**主張しないこと**: 実業務DBでの適用、使い捨て DB 以外（本番・共有環境）での適用。
 
 ## 5. 既知の制限（呼出し側の契約）
 
@@ -112,4 +161,4 @@ SQL方言の共通契約（`internal/database/sqlgen`）が何を吸収し、何
 
 ## 6. 失敗の分類
 
-データベースエラーは `sqlgen.ToDatabaseFailure` が `failure.Failure` へ変換する。ドライバーがコードを公開する場合（PostgreSQL の SQLSTATE、SQLite の結果コード）はコードを優先し、公開しない場合はメッセージ一致を fallback とする。未知のエラーは技術障害として扱い、効果不明のときは `lookup_first` に昇格する（同一 identity で照和してから再送）。
+データベースエラーは `sqlgen.ToDatabaseFailure` が `failure.Failure` へ変換する。ドライバーがコードを公開する場合（PostgreSQL の SQLSTATE、SQLite の**拡張**結果コード＝違反種別まで名指す）はコードを優先し、公開しない場合はメッセージ一致を fallback とする。**違反種別（一意・外部キー・NOT NULL・CHECK）の判別も同じ規律である**: コードがあるときはコードで決め、無いときだけ違反の固有句を使う（2026-12-12 実測、§4 の表と下の段落）。未知のエラーは技術障害として扱い、効果不明のときは `lookup_first` に昇格する（同一 identity で照和してから再送）。

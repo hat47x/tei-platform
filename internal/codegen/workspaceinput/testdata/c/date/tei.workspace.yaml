@@ -1,0 +1,6 @@
+﻿workspace: c_date
+formatVersion: 1
+sources:
+  - semantic
+languages:
+  - tei.authoring/v1

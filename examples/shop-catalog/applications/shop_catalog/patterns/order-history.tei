@@ -1,0 +1,4 @@
+pattern shop_catalog.order_history browse {
+    data shop.order
+    query shop_catalog.order_history
+}

@@ -68,10 +68,7 @@ func (a *DSHAdapter) Execute(ctx context.Context, task string, modelID string) (
 		return result, nil
 	}
 
-	args := []string{"--profile", a.profile, "--json", "--task", task}
-	if modelID != "" {
-		args = append(args, "--model", modelID)
-	}
+	args := a.dshArgs(task)
 	cmd := exec.CommandContext(ctx, a.cli, args...)
 	out, err := cmd.CombinedOutput()
 	result.Stdout = string(out)
@@ -123,4 +120,16 @@ func ValidateRunResult(r *RunResult) error {
 // MarshalRunResult encodes a RunResult to JSON for logging/evidence.
 func MarshalRunResult(r *RunResult) ([]byte, error) {
 	return json.Marshal(r)
+}
+
+// dshArgs builds the DSH CLI arguments for one task.
+//
+// The CLI accepts: --profile <name>, --json, and the task as a POSITIONAL
+// argument. It has no --task and no --model -- measured: each returns
+// {"type":"error","message":"unknown option '...'"}. The model is chosen by the
+// profile's own configuration, not by a flag, so it stays recorded in the result
+// but cannot be passed here.
+func (a *DSHAdapter) dshArgs(task string) []string {
+	args := []string{"--profile", a.profile, "--json"}
+	return append(args, task)
 }

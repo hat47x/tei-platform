@@ -1,0 +1,10 @@
+environment development {
+    bundle tei.reference.providers ^1
+
+    database-instance shop_core.dev {
+        definition shop_core
+        provider postgres
+    }
+
+    bind shop_catalog.shop -> shop_core.dev
+}

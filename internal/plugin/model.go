@@ -146,13 +146,23 @@ type ExternalRequirement struct {
 }
 
 type Definition struct {
-	ID       core.CanonicalID      `json:"id"`
-	Version  string                `json:"version"`
-	Runtime  Runtime               `json:"runtime"`
-	Artifact Artifact              `json:"artifact,omitempty"`
-	Provides []Capability          `json:"provides,omitempty"`
-	Requires []Requirement         `json:"requires,omitempty"`
-	External []ExternalRequirement `json:"externalRequirements,omitempty"`
+	ID       core.CanonicalID `json:"id"`
+	Version  string           `json:"version"`
+	Runtime  Runtime          `json:"runtime"`
+	Artifact Artifact         `json:"artifact,omitempty"`
+	Provides []Capability     `json:"provides,omitempty"`
+	Requires []Requirement    `json:"requires,omitempty"`
+	// RequiresCapabilities are dependencies expressed by the capability a
+	// plugin must provide rather than by a plugin id. A plugin id requirement
+	// names one implementation; a capability requirement names a need, and the
+	// resolver decides which implementation fills it.
+	//
+	// The two forms are kept apart in the model so a caller can always tell
+	// which kind of dependency it is looking at. `Requires` is unchanged, so
+	// every existing declaration and every existing resolver path keeps its
+	// meaning.
+	RequiresCapabilities []CapabilityRequirement `json:"requiresCapabilities,omitempty"`
+	External             []ExternalRequirement   `json:"externalRequirements,omitempty"`
 }
 
 type Bundle struct {

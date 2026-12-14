@@ -58,6 +58,12 @@ type Input struct {
 	Prefix string // Defaults to "tei".
 	Scale  uint8  // Zero selects DefaultScale.
 	Rules  []Rule
+	// MaxKeys and MaxRows are the generation-time memory limits of the
+	// relation rules. Zero selects the default the standard part declares;
+	// a value set here is written into the bundle, so the limit a caller
+	// sized for is the limit the bundle holds.
+	MaxKeys int // relation-unique: the most keys one evaluation remembers
+	MaxRows int // no-overlap: the most rows one evaluation remembers
 }
 
 // Output holds the generated files and the records of their bindings.
@@ -104,7 +110,7 @@ func (o Output) File(path string) []byte { return (goemit.Output{Files: o.Files}
 func (o Output) Manifest() record.Manifest {
 	files := make([]record.FileContent, len(o.Files))
 	for i, file := range o.Files {
-		files[i] = record.FileContent(file)
+		files[i] = record.FileContent{Path: file.Path, Content: file.Content}
 	}
 	return record.NewManifest("", files, Writer, "")
 }
@@ -130,6 +136,21 @@ var standardDate string
 //go:embed internal/stdpart/date_reading.c
 var standardDateReading string
 
+//go:embed internal/stdpart/presence.c
+var standardPresence string
+
+//go:embed internal/stdpart/unique.h
+var standardUniqueHeader string
+
+//go:embed internal/stdpart/unique.c
+var standardUnique string
+
+//go:embed internal/stdpart/overlap.h
+var standardOverlapHeader string
+
+//go:embed internal/stdpart/overlap.c
+var standardOverlap string
+
 var (
 	prefixPattern  = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 	decimalPattern = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`)
@@ -139,16 +160,34 @@ var (
 type compiledRule struct {
 	Binding
 	lowLiteral string
-	// SubjectAttr and ComparedAttr are the two dates a not-after rule
-	// compares, in the order the evaluator reads them.
+	// SubjectAttr and ComparedAttr are the two attributes a date or presence
+	// rule reads, in the order the evaluator reads them.
 	SubjectAttr  core.CanonicalID
 	ComparedAttr core.CanonicalID
 	IfPresent    bool
+	// RelationAttr is the relation a relation-unique or no-overlap rule
+	// reads, and GroupByAttr the attribute whose value groups the rows.
+	RelationAttr core.CanonicalID
+	GroupByAttr  core.CanonicalID
 }
 
 func canonical(id core.CanonicalID) bool {
 	normalized, err := core.ParseCanonicalID(string(id))
 	return err == nil && normalized == id
+}
+
+// isNumericCType reports whether a declared attribute type is one of the
+// numeric roots the C bundle represents. The evaluator carries every number
+// as a rational, and the C decimal is a fixed-point 96-bit at the generation's
+// scale, so std.integer and std.money lower to the same representation as
+// std.decimal: what differs is how a host reads the value, which the caller
+// does with the parser for the declared type.
+func isNumericCType(id core.CanonicalID) bool {
+	switch id {
+	case "std.integer", "std.decimal", "std.money":
+		return true
+	}
+	return false
 }
 
 func snake(id core.CanonicalID) string {
@@ -242,6 +281,9 @@ func Emit(input Input) Output {
 		names[stem] = v.ID
 		b := compiledRule{Binding: Binding{Element: v.ID, Check: stem + "_check", File: basename + ".c", ValueAttr: v.Attribute}}
 		switch {
+		case v.HasConditionalInput():
+			report("UNSUPPORTED_KIND", diag.FixerDesigner, v.ID, "rule %s uses conditional operator inputs, which C generation does not support", v.ID)
+			continue
 		case v.Kind == semantic.ValidationPositive:
 			b.Kind, b.Decision = "positive", stem+"_decision"
 			if !canonical(v.Attribute) || v.Relation != "" || rule.Within != nil {
@@ -250,6 +292,16 @@ func Emit(input Input) Output {
 			}
 		case v.Kind == semantic.ValidationOperator && rule.Within != nil:
 			b.Kind = "within"
+		case v.Kind == semantic.ValidationOperator && rule.NonNegative:
+			// A non-negative rule is an operator rule whose selected
+			// implementation is the built-in tei.number.non-negative. It
+			// accepts zero, which the positive kind does not; the decision
+			// is one comparison against the value's sign bit.
+			b.Kind, b.Decision = "non-negative", stem+"_decision"
+			if !canonical(v.Attribute) || v.Relation != "" || rule.Within != nil {
+				report("INVALID_RULE_SHAPE", diag.FixerDesigner, v.ID, "non-negative rule %s requires one canonical attribute and no relation or within binding", v.ID)
+				continue
+			}
 		case v.Kind == semantic.ValidationNotAfter:
 			// A not-after rule compares two dates of one record. The
 			// evaluator decides it from the two date readings and their
@@ -262,6 +314,45 @@ func Emit(input Input) Output {
 			}
 			b.SubjectAttr, b.ComparedAttr, b.IfPresent = v.Attribute, v.Compared, v.IfPresent
 			b.ComparedAttr, b.IfPresent = v.Compared, v.IfPresent
+		case v.Kind == semantic.ValidationRequiredIf:
+			// A required-if rule constrains presence, not a value. It has
+			// its own reader, so no type has to be resolved: any value of
+			// the required attribute satisfies it.
+			b.Kind = "required-if"
+			if !canonical(v.Attribute) || !canonical(v.Compared) || v.Relation != "" {
+				report("INVALID_RULE_SHAPE", diag.FixerDesigner, v.ID,
+					"required-if rule %s requires one canonical attribute and the attribute that makes it required", v.ID)
+				continue
+			}
+			b.SubjectAttr, b.ComparedAttr = v.Attribute, v.Compared
+			b.ComparedAttr = v.Compared
+		case v.Kind == semantic.ValidationRelationUnique:
+			// A relation-unique rule reads the keys of a relation, one row at
+			// a time. It resolves no value type: the keys are compared by
+			// content. The relation must be canonical, and the rule reads no
+			// second attribute.
+			b.Kind = "relation-unique"
+			if !canonical(v.Attribute) || !canonical(v.Relation) || v.Compared != "" {
+				report("INVALID_RULE_SHAPE", diag.FixerDesigner, v.ID,
+					"relation-unique rule %s requires one canonical relation and its key attribute", v.ID)
+				continue
+			}
+			b.RelationAttr = v.Relation
+			b.ValueAttr = v.Attribute
+		case v.Kind == semantic.ValidationNoOverlap:
+			// A no-overlap rule reads the periods of the rows of a relation.
+			// Both dates must be resolved std.date. The rule may group rows
+			// by an attribute, and may call a period without a last day open.
+			b.Kind = "no-overlap"
+			if !canonical(v.Attribute) || !canonical(v.Compared) || !canonical(v.Relation) {
+				report("INVALID_RULE_SHAPE", diag.FixerDesigner, v.ID,
+					"no-overlap rule %s requires a canonical relation and the two dates of the period", v.ID)
+				continue
+			}
+			b.RelationAttr = v.Relation
+			b.SubjectAttr, b.ComparedAttr = v.Attribute, v.Compared
+			b.IfPresent = v.OpenEnded
+			b.GroupByAttr = v.GroupBy
 		default:
 			report("UNSUPPORTED_KIND", diag.FixerDesigner, v.ID, "rule %s uses unsupported kind or operator %q", v.ID, v.Kind)
 			continue
@@ -272,9 +363,22 @@ func Emit(input Input) Output {
 					"not-after rule %s requires resolved std.date attributes on both sides", v.ID)
 				continue
 			}
-		} else if rule.AttributeType != "std.decimal" ||
-			(b.Kind == "within" && rule.Within.HighAttributeType != "std.decimal") {
-			report("UNSUPPORTED_TYPE", diag.FixerDesigner, v.ID, "rule %s requires resolved std.decimal attributes", v.ID)
+		} else if b.Kind == "required-if" {
+			// A presence rule resolves no type: it asks whether a value is
+			// there, and any value answers that.
+		} else if b.Kind == "relation-unique" {
+			// A relation rule resolves no type either: its keys are compared
+			// by content, whatever type the key attribute is declared with.
+		} else if b.Kind == "no-overlap" {
+			if rule.AttributeType != "std.date" || rule.ComparedType != "std.date" {
+				report("UNSUPPORTED_TYPE", diag.FixerDesigner, v.ID,
+					"no-overlap rule %s requires resolved std.date attributes on both sides", v.ID)
+				continue
+			}
+		} else if !isNumericCType(rule.AttributeType) ||
+			(b.Kind == "within" && !isNumericCType(rule.Within.HighAttributeType)) {
+			report("UNSUPPORTED_TYPE", diag.FixerDesigner, v.ID,
+				"rule %s requires a resolved numeric attribute (std.integer, std.decimal or std.money)", v.ID)
 			continue
 		}
 		if b.Kind == "within" {
@@ -308,7 +412,7 @@ func Emit(input Input) Output {
 		// Every attribute the rule reads gets a number, including the second
 		// date of a not-after rule. A date rule reads two attributes, and a
 		// number missing from the header would make the reader receive zero.
-		for _, id := range []core.CanonicalID{b.ValueAttr, b.HighAttr, b.ComparedAttr} {
+		for _, id := range []core.CanonicalID{b.ValueAttr, b.HighAttr, b.ComparedAttr, b.RelationAttr, b.GroupByAttr} {
 			if id == "" {
 				continue
 			}
@@ -343,7 +447,7 @@ func Emit(input Input) Output {
 		b.ComparedNumber = numbers[b.ComparedAttr]
 		out.Bindings = append(out.Bindings, b.Binding)
 	}
-	out.writeFiles(basename, scale, accepted)
+	out.writeFiles(basename, scale, input.MaxKeys, input.MaxRows, accepted)
 	return out
 }
 

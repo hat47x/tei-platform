@@ -1,4 +1,4 @@
-﻿# ノードベース編集の二種類の編集と、意味を書かない編集セッション
+# ノードベース編集の二種類の編集と、意味を書かない編集セッション
 
 - **作成**：2026-12-02
 - **状態**：**設計と参照実装（`internal/graphedit`）**。Studio・CLI・実ブラウザへの接続、Source への書込み、Shared Acceptance への接続は未実施。ここに書く型・schema 識別子は採用済みの製品契約ではない。
@@ -89,7 +89,7 @@ graphedit.Session         人が何を変えたか
 ## 5. 次に決めること
 
 1. **受理フローとの接続。** `Proposal` を既存の Change Plan 形式へどう写すか。誰が `Proposal` を受理候補へ変換するかは未定。
-2. **複合 Relation の非可逆性（T03）。** 一本の線が複数の宣言を代表する場合、その線への操作は提案にできない。この判定を `Propose` に足すか、呼出し側に置くかは未決。
+2. **複合 Relation の非可逆性（T03）。** ~~一本の線が複数の宣言を代表する場合、その線への操作は提案にできない。この判定を `Propose` に足すか、呼出し側に置くかは未決。~~ **決めて実装した（2026-12-06）。** 判定は `Propose` に置く。**投影が本数を運び、編集が拒否する**という役割分担である。(1) `graphview.Edge` に `declarationCount` を足した——元の `modelref.Edge` が持つ evidence の件数を写す（evidence 無しのグラフは0。evidence は集合であり、2件以上は「この線が複数の宣言を代表する」ことを意味する）。投影は「何を見せるか」の層なので、**見せる情報を増やすだけで意味は変えない**。(2) `graphedit.Propose` は `remove-edge` の対象が `declarationCount > 1` の線なら `composite-edge-represents-several-declarations` で拒否する——その線の除去は「全宣言の除去」にしか読めず、図からは編集者がどの宣言を意図したか分からないため、推定して補わない（T03 の「原 Source の逆写像を一意と推定してはならない」）。拒否は `blocked` に理由を入れて `changes` を空にする、このパッケージの通常の拒否の形である。単一宣言の線の提案は変わらず受け、セッションも変更しない。試験は `TestProjectionCarriesTheDeclarationCountOfACompositeLine`（graphview）と `TestRemoveEdgeRefusesACompositeLine`（graphedit）。**未確認**：`add-edge` を複合線と同じ両端点へ提案する場合の扱い（現在は拒否していない。追加は既存宣言の上に新宣言を足す操作であり、非可逆性の問題は除去と逆向きである）。
 3. **複数選択と一括編集。** 現在の操作は一つずつである。
 4. **AI 提案。** AI の提案も `Intent` と `Proposal` を通すべきだが、生成側は未実装。
 5. **CLI・Studio への公開。** 編集セッションをどこまで公開するかは、実画面での受入と合わせて決める。

@@ -124,7 +124,7 @@ type DecisionInputValue struct {
 
 // ApplyDecisionTable applies one decision table to one record.
 func ApplyDecisionTable(table DecisionTable, record DecisionRecord) (DecisionInference, error) {
-	if table.HitPolicy != DecisionHitPolicyUnique {
+	if table.HitPolicy != DecisionHitPolicyUnique && table.HitPolicy != DecisionHitPolicyFirst {
 		return DecisionInference{}, fmt.Errorf("decision %s has hit policy %q, which this inference does not decide", table.Operator, table.HitPolicy)
 	}
 
@@ -176,6 +176,21 @@ func ApplyDecisionTable(table DecisionTable, record DecisionRecord) (DecisionInf
 	case 1:
 		row := table.Rows[matched[0]-1]
 		return DecisionInference{Outcome: DecisionMatched, Row: matched[0], Answer: row.Answer, Rows: matched, Reasons: reasons}, nil
+	}
+	// Under first the table's order is a priority: the earliest row that applies
+	// answers, and the later ones are still reported as applying so a reader can
+	// see that the answer depended on the order. Under unique more than one
+	// applying row is a conflict, because the table claims exactly one and the
+	// order is not a priority.
+	if table.HitPolicy == DecisionHitPolicyFirst {
+		row := table.Rows[matched[0]-1]
+		return DecisionInference{
+			Outcome: DecisionMatched,
+			Row:     matched[0],
+			Answer:  row.Answer,
+			Rows:    matched,
+			Reasons: reasons,
+		}, nil
 	}
 	return DecisionInference{Outcome: DecisionConflict, Rows: matched, Reasons: reasons}, nil
 }
@@ -315,7 +330,7 @@ func (b DecisionBatch) Counts() DecisionBatchCounts {
 // batch does not read a database, does not prove the records are every record
 // of the business, and does not decide whether the answers are the business's.
 func ApplyDecisionTableToRecords(table DecisionTable, records []DecisionRecord) (DecisionBatch, error) {
-	if table.HitPolicy != DecisionHitPolicyUnique {
+	if table.HitPolicy != DecisionHitPolicyUnique && table.HitPolicy != DecisionHitPolicyFirst {
 		return DecisionBatch{}, fmt.Errorf("decision %s has hit policy %q, which this inference does not decide", table.Operator, table.HitPolicy)
 	}
 	batch := DecisionBatch{Decision: table.Operator, Records: make([]DecisionBatchRecord, 0, len(records))}

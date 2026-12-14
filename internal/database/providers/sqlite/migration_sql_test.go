@@ -367,24 +367,26 @@ func TestSQLiteDecimalWidthIsRefused(t *testing.T) {
 	}
 }
 
-// TestSQLiteIncrementalChangesAreRefusedByName checks the four ALTER TABLE
-// forms SQLite does not implement.
+// TestSQLiteIncrementalChangesAreRefusedByName checks the change kinds SQLite
+// cannot perform incrementally.
 //
-// The renderer must refuse them, because SQLite's only alternative is a table
-// rebuild, which changes rowids and is a decision this layer may not make.
+// Without the Desired schema the renderer cannot write a table rebuild, so each
+// of these kinds is refused with the pointer to the renderer that can. The
+// substance the test pins is that no statement is emitted: a change SQLite
+// cannot perform incrementally must never come back as SQL that silently does
+// something else.
 func TestSQLiteIncrementalChangesAreRefusedByName(t *testing.T) {
 	column := physical.Column{Name: "extra", PhysicalType: "TEXT", Nullable: true}
 	nonNull := physical.Column{Name: "extra", PhysicalType: "TEXT", Nullable: false}
 	cases := []struct {
 		name   string
 		change schemadiff.Change
-		want   string
 	}{
-		{"alter column", schemadiff.Change{Kind: schemadiff.AlterColumn, Table: "t", Column: &nonNull, BeforeColumn: &column}, "ALTER COLUMN"},
-		{"add primary key", schemadiff.Change{Kind: schemadiff.ChangePrimaryKey, Table: "t", PrimaryKey: []string{"id"}}, "ADD PRIMARY KEY"},
-		{"add unique constraint", schemadiff.Change{Kind: schemadiff.AddUniqueConstraint, Table: "t", UniqueConstraint: &physical.UniqueConstraint{Name: "u", Columns: []string{"a"}}}, "ADD CONSTRAINT"},
-		{"add foreign key", schemadiff.Change{Kind: schemadiff.AddForeignKey, Table: "t", ForeignKey: &physical.ForeignKey{Name: "f", Columns: []string{"a"}, ReferencedTable: "r", ReferencedColumns: []string{"b"}}}, "ADD CONSTRAINT"},
-		{"rename constraint", schemadiff.Change{Kind: schemadiff.RenameConstraint, Table: "t", BeforeName: "old", UniqueConstraint: &physical.UniqueConstraint{Name: "new", Columns: []string{"a"}}}, "RENAME CONSTRAINT"},
+		{"alter column", schemadiff.Change{Kind: schemadiff.AlterColumn, Table: "t", Column: &nonNull, BeforeColumn: &column}},
+		{"add primary key", schemadiff.Change{Kind: schemadiff.ChangePrimaryKey, Table: "t", PrimaryKey: []string{"id"}}},
+		{"add unique constraint", schemadiff.Change{Kind: schemadiff.AddUniqueConstraint, Table: "t", UniqueConstraint: &physical.UniqueConstraint{Name: "u", Columns: []string{"a"}}}},
+		{"add foreign key", schemadiff.Change{Kind: schemadiff.AddForeignKey, Table: "t", ForeignKey: &physical.ForeignKey{Name: "f", Columns: []string{"a"}, ReferencedTable: "r", ReferencedColumns: []string{"b"}}}},
+		{"rename constraint", schemadiff.Change{Kind: schemadiff.RenameConstraint, Table: "t", BeforeName: "old", UniqueConstraint: &physical.UniqueConstraint{Name: "new", Columns: []string{"a"}}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -393,8 +395,8 @@ func TestSQLiteIncrementalChangesAreRefusedByName(t *testing.T) {
 			if err == nil {
 				t.Fatalf("the change was rendered instead of refused: %v", statements)
 			}
-			if !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("refusal does not name %q: %v", tc.want, err)
+			if !strings.Contains(err.Error(), "RenderMigrationSQLWithDesired") {
+				t.Fatalf("the refusal does not name the renderer that can rebuild: %v", err)
 			}
 			if len(statements) != 0 {
 				t.Fatalf("a refused change returned statements: %v", statements)
@@ -548,18 +550,19 @@ func TestSQLiteProviderCapabilitiesNameTheRemainingGap(t *testing.T) {
 	if row := support["sqlite/desired-schema"]; !row.Supported {
 		t.Fatalf("sqlite desired-schema is reported unsupported although a policy exists: %#v", row)
 	}
-	// The same executor shape exists for SQLite, but no composition binds it:
-	// `tei view -environment` builds the executor with ProviderPostgres only.
-	// The row must keep saying so.
-	if row := support["sqlite/contract-query-execution"]; row.Supported {
-		t.Fatalf("sqlite contract-query-execution is reported supported although no composition binds it: %#v", row)
+	// A Contract Query executor is composed for SQLite, and the validation-read
+	// path runs through it, so the row must say supported. The per-query limits
+	// the binding cannot honour are its own refusals, so a supported row carries
+	// no caveat.
+	if row := support["sqlite/contract-query-execution"]; !row.Supported {
+		t.Fatalf("sqlite contract-query-execution is reported unsupported although the executor is composed: %#v", row)
 	}
-	// A migration renderer does exist now, so its refusal text must describe the
-	// per-change limit rather than claim nothing is composed.
-	if row := support["sqlite/migration-rendering"]; row.Supported {
-		t.Fatalf("sqlite migration-rendering is reported supported although the renderer refuses most changes: %#v", row)
-	} else if !strings.Contains(row.Reason, "ALTER COLUMN TYPE") {
-		t.Fatalf("the migration-rendering reason does not name the missing statement form: %#v", row)
+	// A migration renderer is composed, and `tei plan-migration -provider sqlite`
+	// returns runnable statements, so the row must say supported. The
+	// per-change limits it cannot perform are the renderer's own refusals, the
+	// same way PostgreSQL's are, so a supported row carries no caveat.
+	if row := support["sqlite/migration-rendering"]; !row.Supported {
+		t.Fatalf("sqlite migration-rendering is reported unsupported although the renderer is composed: %#v", row)
 	}
 }
 func TestSQLiteAddColumnAndIndexApplyToARealTable(t *testing.T) {

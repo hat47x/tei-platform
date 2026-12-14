@@ -54,6 +54,8 @@ var generatorTemplates = map[string]generatorTemplate{
 	"long-running-template":            {file: "templates/template-long-running.go.tmpl", id: "line-amount-long-running-template", origin: "template", strategy: "long-running-template", language: LanguageGo, source: "main.go"},
 	"java-template":                    {file: "templates/Main.java.tmpl", id: "line-amount-java-template", origin: "template", strategy: "java-template", language: LanguageJava, source: "Main.java"},
 	"java-library-template":            {file: "templates/LineAmounts.java.tmpl", id: "line-amount-java-library-template", origin: "template", strategy: "java-library-template", language: LanguageJava, source: "LineAmounts.java"},
+	"csharp-template":                  {file: "templates/LineAmounts.cs.tmpl", id: "line-amount-csharp-template", origin: "template", strategy: "csharp-template", language: LanguageCSharp, source: "Program.cs"},
+	"csharp-long-running-template":     {file: "templates/Program-long-running.cs.tmpl", id: "line-amount-csharp-long-running-template", origin: "template", strategy: "csharp-long-running-template", language: LanguageCSharp, source: "Program.cs"},
 	"python-long-running-template":     {file: "templates/template-long-running.py.tmpl", id: "line-amount-python-long-running-template", origin: "template", strategy: "python-long-running-template", language: LanguagePython, source: "main.py"},
 	"javascript-long-running-template": {file: "templates/template-long-running.js.tmpl", id: "line-amount-javascript-long-running-template", origin: "template", strategy: "javascript-long-running-template", language: LanguageJavaScript, source: "main.js"},
 	"wasm-template":                    {file: "templates/template.go.tmpl", id: "line-amount-wasm-template", origin: "template", strategy: "wasm-template", language: LanguageWasm, source: "main.go"},
@@ -90,10 +92,7 @@ type templateData struct {
 	ClassName       string
 }
 
-// renderCandidate renders one source and its provenance without touching the
-// filesystem. Generate writes the result; Select calls renderCandidate again to
-// verify that a generated candidate really came from the declared contract and
-// strategy.
+// renderCandidate reads a contract and renders one source and its provenance.
 func renderCandidate(contractPath, strategy string) (renderedCandidate, error) {
 	return renderCandidateVersion(contractPath, strategy, "1")
 }
@@ -132,6 +131,11 @@ func renderCandidateBytes(contractRaw []byte, strategy, version string, world *i
 			return renderedCandidate{}, err
 		}
 	}
+	return renderFixedCandidate(contract, digest(contractRaw), strategy, version)
+}
+
+// renderFixedCandidate uses the contract and digest already accepted by its caller.
+func renderFixedCandidate(contract Contract, contractDigest, strategy, version string) (renderedCandidate, error) {
 	tmpl, ok := generatorTemplates[strategy]
 	if !ok {
 		return renderedCandidate{}, fmt.Errorf("unknown generator strategy %q", strategy)
@@ -171,7 +175,7 @@ func renderCandidateBytes(contractRaw []byte, strategy, version string, world *i
 	}
 	data := templateData{
 		ContractID: contract.ID, ContractVersion: contract.Version,
-		ContractDigest: digest(contractRaw), GeneratorID: tmpl.id, Strategy: tmpl.strategy,
+		ContractDigest: contractDigest, GeneratorID: tmpl.id, Strategy: tmpl.strategy,
 		Currency: "JPY", Precision: contract.Rounding.Precision, Scale: contract.Rounding.Scale,
 		IntegerDigits: integerDigits, ScalePow: scalePow,
 	}
@@ -201,6 +205,12 @@ func renderCandidateBytes(contractRaw []byte, strategy, version string, world *i
 	}
 	if tmpl.language == LanguageJava {
 		formatted, err = withJavaFailureContract(data, formatted)
+		if err != nil {
+			return renderedCandidate{}, err
+		}
+	}
+	if tmpl.language == LanguageCSharp {
+		formatted, err = withCSharpFailureContract(data, formatted)
 		if err != nil {
 			return renderedCandidate{}, err
 		}
@@ -246,6 +256,40 @@ func withJavaFailureContract(data templateData, candidate []byte) ([]byte, error
 		return nil, err
 	}
 	parsed, err := template.New("java-failure-contract").Parse(string(raw))
+	if err != nil {
+		return nil, err
+	}
+	var contract strings.Builder
+	if err := parsed.Execute(&contract, data); err != nil {
+		return nil, err
+	}
+	out := make([]byte, 0, len(candidate)+contract.Len()+1)
+	out = append(out, candidate...)
+	out = append(out, '\n')
+	out = append(out, contract.String()...)
+	return out, nil
+}
+
+// csharpFailureContractFile is the shared TEI failure contract every C# target
+// emits. It is the C# half of internal/failure: the same three axes and the
+// same closed string sets as the Go runtime and the Java TeiFailure.
+const csharpFailureContractFile = "templates/TeiFailure.cs.tmpl"
+
+// withCSharpFailureContract renders the shared contract and appends it to the
+// candidate source, so every generated C# file declares the failure contract
+// beside the code that throws it. C# allows several namespace declarations in
+// one compilation unit, so the append order does not matter; the contract is
+// namespaced separately from the program to keep the two apart.
+//
+// The contract is emitted as string constants rather than an enum, because the
+// wire values are what a caller reading either side of the boundary branches
+// on; a C# enum would need a mapping layer to produce the same strings.
+func withCSharpFailureContract(data templateData, candidate []byte) ([]byte, error) {
+	raw, err := templateFiles.ReadFile(csharpFailureContractFile)
+	if err != nil {
+		return nil, err
+	}
+	parsed, err := template.New("csharp-failure-contract").Parse(string(raw))
 	if err != nil {
 		return nil, err
 	}

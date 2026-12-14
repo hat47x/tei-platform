@@ -38,3 +38,4 @@ __pycache__/
 .tmp*
 *.tmp-diagram.json
 *.tmp-validate.json
+.scratch/

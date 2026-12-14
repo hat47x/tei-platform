@@ -4,6 +4,45 @@
 - **受入票**：[Issue #3274](https://github.com/hat47x/tei-platform/issues/3274)。この文書は複数Issueの接続と検証計画であり、新規Core ABI、第二Driver、第二Web Host/Authority、HTTP専用Workflow Engineの正本ではない。
 - **前提**：[Web構成 #1043](WEB_APPLICATION_COMPOSITION_DESIGN.md)、[標準Web API #1656](WEB_READ_WRITE_API_ADAPTER_DESIGN.md)、[#1158 UI Adapter](https://github.com/hat47x/tei-platform/issues/1158)、[#1174 Effect Fence](https://github.com/hat47x/tei-platform/issues/1174)、[#2620 Everything is Data](https://github.com/hat47x/tei-platform/issues/2620)、[#2497 Projection](https://github.com/hat47x/tei-platform/issues/2497)、[#3262 Design Context Query](https://github.com/hat47x/tei-platform/issues/3262)、[#1180 Scenario](https://github.com/hat47x/tei-platform/issues/1180)。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 問題・価値・基準](#1-問題価値基準)
+- [2. 境界と意味の最小分離](#2-境界と意味の最小分離)
+- [3. グラフは処理・提示・復旧を混同しない](#3-グラフは処理提示復旧を混同しない)
+- [4. Response Mapping と Client Reaction](#4-response-mapping-と-client-reaction)
+- [5. CLI/MCP/Studioを同じ設計Contextから駆動する](#5-climcpstudioを同じ設計contextから駆動する)
+- [6. 確認すべきConformance Matrix（現状すべて NOT RUN）](#6-確認すべきconformance-matrix現状すべて-not-run)
+- [7. 着手順・停止条件・決定を戻す場所](#7-着手順停止条件決定を戻す場所)
+- [8. 2026-11-07 P-1a：現行コードに対するread-only Gap監査（**実コード読取のみ**）](#8-2026-11-07-p-1a現行コードに対するread-only-gap監査実コード読取のみ)
+- [9. Failureを三つの直交軸で表す：知っていること・運ぶこと・できること](#9-failureを三つの直交軸で表す知っていること運ぶことできること)
+- [10. Trait義務・標準Plugin・検証済みBOMへの引渡し（候補）](#10-trait義務標準plugin検証済みbomへの引渡し候補)
+- [11. RFC／Transportの細部とGraphに追加する反証](#11-rfctransportの細部とgraphに追加する反証)
+- [12. 独立Expectedの固定と次の一手（Issue #3274）](#12-独立expectedの固定と次の一手issue-3274)
+- [13. 2026-11-07 後続横断：設計Contextの実Consumer、Graph受領資格、回復・Plugin版の合成](#13-2026-11-07-後続横断設計contextの実consumergraph受領資格回復plugin版の合成)
+- [14. 2026-11-08：実Node完了・実Go Hostの分岐観測へ進む（P-1c）](#14-2026-11-08実node完了実go-hostの分岐観測へ進むp-1c)
+- [15. 参考資料と採否](#15-参考資料と採否)
+- [8. 参考資料と採否](#8-参考資料と採否)
+- [13. 参考資料と採否](#13-参考資料と採否)
+- [14. 2026-11-08：実Node完了・実Go Hostの分岐観測へ進む（P-1c）](#14-2026-11-08実node完了実go-hostの分岐観測へ進むp-1c-1)
+- [15. 2026-11-08 P0-R：E1宣言とGo Hostの明示Route照合（Source二視点・限定PoC）](#15-2026-11-08-p0-re1宣言とgo-hostの明示route照合source二視点限定poc)
+- [16. 2026-11-08 P0-S：実WorkspaceのPattern→Capability参照をread-onlyで検査](#16-2026-11-08-p0-s実workspaceのpatterncapability参照をread-onlyで検査)
+- [17. 2026-11-08 P0-B：実Workspace→既存DriverでCommand Bindingを解決する](#17-2026-11-08-p0-b実workspace既存driverでcommand-bindingを解決する)
+- [18. 2026-11-08 P0-I：実Go Host→既存Driver→合成Adapterの同一HTTP Attempt観測](#18-2026-11-08-p0-i実go-host既存driver合成adapterの同一http-attempt観測)
+- [19. 2026-11-08 P0-E：HTTP結果とEffectの確定性を実観測で切り分ける](#19-2026-11-08-p0-ehttp結果とeffectの確定性を実観測で切り分ける)
+- [20. 2026-11-09 横断統合：HTTP効果観測の実証とComposition接続判断を分離する](#20-2026-11-09-横断統合http効果観測の実証とcomposition接続判断を分離する)
+- [21. 参考資料と採否](#21-参考資料と採否)
+- [16. 参考資料と採否](#16-参考資料と採否)
+- [17. 参考資料と採否](#17-参考資料と採否)
+- [18. 参考資料と採否](#18-参考資料と採否)
+- [19. 参考資料と採否](#19-参考資料と採否)
+- [21. 2026-11-09 C-1 Bridge：配備Executorの呼出し後不確定とHTTP Responseを同じ停止線へ置く](#21-2026-11-09-c-1-bridge配備executorの呼出し後不確定とhttp-responseを同じ停止線へ置く)
+- [22. 2026-11-09：C-1 Deployment／C-2 Serviceの別経路をHTTP Client Reactionへ接続](#22-2026-11-09c-1-deploymentc-2-serviceの別経路をhttp-client-reactionへ接続)
+- [23. 2026-11-09 横断取込み：C-3解決・Hook結末・実PostgreSQLをHTTP受入へ束縛](#23-2026-11-09-横断取込みc-3解決hook結末実postgresqlをhttp受入へ束縛)
+- [24. 2026-11-09 第2次横断反映：Hook実境界の語彙制約・6種Binding Consumer・Build Plan出典](#24-2026-11-09-第2次横断反映hook実境界の語彙制約6種binding-consumerbuild-plan出典)
+- [25. 参考資料と採否](#25-参考資料と採否)
+
 ## 1. 問題・価値・基準
 
 OpenAPIはHTTPステータス・Media Type・Header・Schemaを表現できるが、業務上の拒否、効果の確定、通信断、再認証、再取得、再送可否までの**クライアント動作契約**を自動決定しない。Web/Desktopで共通Application Actionを呼ぶTEIでは、HTTP statusを業務結果の正本にすると、CLI・Wails IPC・非HTTP Consumerが不整合になる。

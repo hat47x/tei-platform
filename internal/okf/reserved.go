@@ -64,15 +64,23 @@ func buildIndex(doc rawDoc) Index {
 		}
 	}
 
-	index.Entries = indexEntries(doc.path, parsed.Body, parsed.BodyStartLine)
+	index.Entries = indexEntries(parsed.Body, parsed.BodyStartLine, doc.body.Links)
 	return index
 }
 
 // indexEntries reads the `* [Title](target) - description` items of an index body.
 // Entries outside that shape are ignored rather than reported: section 8 says entries
 // SHOULD, not MUST, carry a description, and producers format their own prose.
-func indexEntries(pathName, body string, firstLine int) []IndexEntry {
+// Use the already scanned links so fenced examples and code spans are not
+// mistaken for index entries, with the same link recognition as concept bodies.
+func indexEntries(body string, firstLine int, links []bodyLink) []IndexEntry {
 	entries := []IndexEntry{}
+	firstLinkByLine := make(map[int]bodyLink, len(links))
+	for _, link := range links {
+		if _, exists := firstLinkByLine[link.Line]; !exists {
+			firstLinkByLine[link.Line] = link
+		}
+	}
 	lines := splitLines(body)
 	for i, raw := range lines {
 		lineNumber := firstLine + i
@@ -80,19 +88,19 @@ func indexEntries(pathName, body string, firstLine int) []IndexEntry {
 		if !strings.HasPrefix(trimmed, "* ") && !strings.HasPrefix(trimmed, "- ") {
 			continue
 		}
-		item := strings.TrimSpace(trimmed[2:])
-		links := linksInLine(item, lineNumber)
-		if len(links) == 0 {
+		link, exists := firstLinkByLine[lineNumber]
+		if !exists {
 			continue
 		}
-		link := links[0]
 		entry := IndexEntry{
 			Title:  link.Text,
 			Target: link.Target,
 			Line:   lineNumber,
 		}
-		if index := strings.Index(item, ") - "); index >= 0 {
-			entry.Description = strings.TrimSpace(item[index+len(") - "):])
+		// The description belongs to the selected link, not another link or
+		// a code example on the same line.
+		if description, ok := strings.CutPrefix(raw[link.endByte:], " - "); ok {
+			entry.Description = strings.TrimSpace(description)
 		}
 		entries = append(entries, entry)
 	}
@@ -105,11 +113,14 @@ func indexEntries(pathName, body string, firstLine int) []IndexEntry {
 func resolveIndexEntries(index *Index, existed func(string) bool) {
 	for i := range index.Entries {
 		entry := &index.Entries[i]
-		ref := resolveTarget(index.Path, entry.Target, "index-entry", entry.Line, existed)
+		// An index entry is also a Markdown link. Resolve its file destination
+		// exactly as a body link, without asserting that a fragment exists.
+		ref := resolveBodyLink(index.Path, bodyLink{Target: entry.Target, Line: entry.Line}, existed)
+		targetPath, _, _ := strings.Cut(entry.Target, "#")
 		entry.Resolution = ref.Resolution
 		entry.Resolved = ref.Resolved
 		switch {
-		case escapesBundle(index.Path, entry.Target):
+		case escapesBundle(index.Path, targetPath):
 			index.Diagnostics = append(index.Diagnostics, Diagnostic{
 				Code:     CodeIndexEntryTargetEscapes,
 				Severity: SeverityWarning,
@@ -158,28 +169,47 @@ func buildLog(doc rawDoc) Log {
 var logDateLine = okfLogDateHeading()
 
 // logEntries groups `## YYYY-MM-DD` headings with the list lines beneath them.
+// Headings inside fenced code blocks are examples, not log structure, and are
+// skipped. A heading written as a date in another form, or naming a date that
+// does not exist, breaks the section 9 MUST and is an F0 error; a heading that
+// is not a date at all is outside section 9 and only observed (F1). Either way
+// the list lines under it are not read as entries until the next valid date.
 func logEntries(pathName, body string, firstLine int, diags *[]Diagnostic) []LogEntry {
 	entries := []LogEntry{}
 	lines := splitLines(body)
 	current := -1
+	var fence markdownFence
 	for i, raw := range lines {
 		lineNumber := firstLine + i
 		trimmed := strings.TrimSpace(strings.TrimRight(raw, "\r"))
+		if skip, _, _ := fence.consume(raw); skip {
+			continue
+		}
 		if strings.HasPrefix(trimmed, "## ") {
 			heading := strings.TrimSpace(trimmed[3:])
-			if !logDateLine.MatchString(heading) {
+			switch classifyLogHeading(heading) {
+			case logHeadingValidDate:
+				entries = append(entries, LogEntry{Date: heading, Entries: []string{}, Line: lineNumber})
+				current = len(entries) - 1
+			case logHeadingBadDate:
 				*diags = append(*diags, Diagnostic{
 					Code:     CodeLogDateNotISO,
+					Severity: SeverityError,
+					Path:     pathName,
+					Line:     lineNumber,
+					Message:  "OKF v0.2 section 9 requires date headings to be valid ISO 8601 YYYY-MM-DD calendar dates; " + quoteKey(heading) + " is not one",
+				})
+				current = -1
+			default:
+				*diags = append(*diags, Diagnostic{
+					Code:     CodeLogHeadingNotDate,
 					Severity: SeverityWarning,
 					Path:     pathName,
 					Line:     lineNumber,
-					Message:  "OKF v0.2 section 9 requires ISO 8601 YYYY-MM-DD date headings; " + quoteKey(heading) + " is not one",
+					Message:  "OKF v0.2 section 9 groups log entries under date headings; " + quoteKey(heading) + " is not a date, so the lines under it were not read as entries",
 				})
 				current = -1
-				continue
 			}
-			entries = append(entries, LogEntry{Date: heading, Entries: []string{}, Line: lineNumber})
-			current = len(entries) - 1
 			continue
 		}
 		if current < 0 {

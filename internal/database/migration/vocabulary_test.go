@@ -54,8 +54,8 @@ func TestMigrationRecoveryAndStepKindsAreCovered(t *testing.T) {
 	})
 
 	t.Run("step kinds", func(t *testing.T) {
-		kinds := []StepKind{StepSchema, StepData, StepVerify}
-		want := []string{"schema", "data", "verify"}
+		kinds := []StepKind{StepSchema, StepData, StepVerify, StepInstruction}
+		want := []string{"schema", "data", "verify", "instruction"}
 		if len(kinds) != len(want) {
 			t.Fatalf("a step kind was dropped: %d values", len(kinds))
 		}
@@ -73,6 +73,18 @@ func TestMigrationRecoveryAndStepKindsAreCovered(t *testing.T) {
 		for _, bad := range []StepKind{"", "Schema", "migrate", "rollback"} {
 			if bad.Valid() {
 				t.Fatalf("an undeclared step kind %q was accepted", bad)
+			}
+		}
+		// An instruction is declared but not executable: the apply boundary
+		// runs schema, data and verify steps and leaves the instruction to the
+		// caller. Listing it as executable would let a caller wait for work the
+		// boundary never does.
+		if !slices.Equal(ExecutableStepKinds, []StepKind{StepSchema, StepData, StepVerify}) {
+			t.Fatalf("ExecutableStepKinds=%v", ExecutableStepKinds)
+		}
+		for _, kind := range ExecutableStepKinds {
+			if kind == StepInstruction {
+				t.Fatal("an instruction was listed as executable")
 			}
 		}
 	})

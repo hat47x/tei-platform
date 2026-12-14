@@ -1,11 +1,12 @@
 """#6091: native HTML table fixture + existing Graph/selection guard.
-The read snapshot is synthetic. No product Table, Provider, write or coverage proof.
+The read snapshot and SQLite writer are synthetic. No product Table, Provider, authority or coverage proof.
 """
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 from playwright.sync_api import sync_playwright
+from parallel_edge_write_probe import exercise_selected_edit
 
 
 def main():
@@ -37,7 +38,7 @@ def main():
                 {id:'E-1',version:'v1',from:'A',to:'B',weight:10,row:'row-a',line:'line-1',y:65},
                 {id:'E-2',version:'v1',from:'A',to:'B',weight:10,row:'row-b',line:'line-2',y:150}]};
               const binding=(r,viewId)=>({viewId,scope:'W',kind:'edge-record',id:r.id,version:r.version});
-              window.install=(read, reverse=false, probeDuring=false)=>{
+              window.install=(read, reverse=false, probeDuring=false, swapTable=false, swapGraph=false)=>{
                 const attempt={}; activeAttempt=null;
                 document.querySelector('#publication').textContent='pending';
                 document.querySelector('#coverage').textContent='';
@@ -47,8 +48,9 @@ def main():
                 tableGuard.invalidate(); graphGuard.invalidate();
                 tableGuard.observeSource(source); graphGuard.observeSource(source);
                 const rows=reverse?[...read.rows].reverse():read.rows;
-                const t=tableGuard.stage({...source,bindings:rows.map(r=>binding(r,r.row))});
-                const g=graphGuard.stage({...source,bindings:[],edgeBindings:rows.map(r=>binding(r,r.line))});
+                const swapped=(r,swap)=>swap?{...r,id:r.id==='E-1'?'E-2':'E-1'}:r;
+                const t=tableGuard.stage({...source,bindings:rows.map(r=>binding(swapped(r,swapTable),r.row))});
+                const g=graphGuard.stage({...source,bindings:[],edgeBindings:rows.map(r=>binding(swapped(r,swapGraph),r.line))});
                 const emit=(medium,resolve)=>events.push({medium,read:read.revision,...(activeAttempt===attempt?resolve():{status:'stale'})});
                 const tableResult=tableGuard.publish(t,()=>{
                   const tbody=document.querySelector('#rows');
@@ -126,6 +128,90 @@ def main():
             assert page.locator('#coverage').inner_text() == 'unestablished'
             assert page.locator('#publication').inner_text() == 'published'
             print('PASS selection during publication is stale; fresh read restores both selection paths')
+            controls = detected = pair_misses = 0
+            for reverse in (False, True):
+                for st in (False, True):
+                    for sg in (False, True):
+                        page.evaluate("args=>install(read,...args)", [reverse, False, st, sg])
+                        before_stale = page.evaluate('events.length')
+                        page.evaluate('oldCallbacks[1]()')
+                        stale = page.evaluate('n=>events.slice(n)', before_stale)
+                        assert len(stale) == 1 and stale[0]["status"] == "stale", stale
+                        assert "ref" not in stale[0], stale
+                        for row, y, target in [('row-a', 65, 'E-1'), ('row-b', 150, 'E-2')]:
+                            before = page.evaluate('events.length')
+                            page.locator(f'[data-row-id="{row}"]').click()
+                            click_edge(240, y)
+                            emitted = page.evaluate('n=>events.slice(n)', before)
+                            assert len(emitted) == 2, emitted
+                            assert [e["medium"] for e in emitted] == ["table", "graph"]
+                            assert [e["read"] for e in emitted] == ["B1", "B1"]
+                            assert [e["status"] for e in emitted] == ["resolved", "resolved"]
+                            actual = [e["ref"] for e in emitted]
+                            oracle = {"scope": "W", "subject": {"kind": "edge-record", "id": target}, "version": "v1"}
+                            other = {"scope": "W", "subject": {"kind": "edge-record", "id": "E-2" if target == "E-1" else "E-1"}, "version": "v1"}
+                            assert actual == [other if st else oracle, other if sg else oracle]
+                            if st or sg:
+                                assert actual != [oracle, oracle]
+                                detected += 1
+                                pair_misses += int(actual[0] == actual[1])
+                            else:
+                                assert actual == [oracle, oracle]
+                                controls += 1
+            assert (controls, detected, pair_misses) == (4, 12, 4)
+            print('PASS independent oracle mutation matrix', controls, detected, pair_misses)
+            # Reference-only round trip: actual selected ref -> SQLite CAS ->
+            # independent reopen -> new table and graph publication.
+            clean_writes = wrong_writes = 0
+            for reverse in (False, True):
+                for medium in ('table', 'graph'):
+                    for wrong in (False, True):
+                        for target, row, y in [('E-1', 'row-a', 65), ('E-2', 'row-b', 150)]:
+                            page.evaluate("args=>install(read,...args)",
+                                          [reverse, False, wrong and medium == 'table', wrong and medium == 'graph'])
+                            before = page.evaluate('events.length')
+                            if medium == 'table':
+                                page.locator(f'[data-row-id="{row}"]').click()
+                            else:
+                                click_edge(240, y)
+                            emitted = page.evaluate('n=>events.slice(n)', before)
+                            assert len(emitted) == 1, emitted
+                            event = emitted[0]
+                            assert (event['medium'], event['read'], event['status']) == (medium, 'B1', 'resolved'), event
+                            # Execute even deliberately wrong refs in this isolated test DB.
+                            # Never use the intended target to choose the actual SQL row.
+                            differences, observed = exercise_selected_edit(event['ref'], target)
+                            other = 'E-2' if target == 'E-1' else 'E-1'
+                            actual_id = other if wrong else target
+                            assert event['ref']['subject']['id'] == actual_id, event
+                            assert len(differences) == (2 if wrong else 0), differences
+                            wrong_writes += int(wrong)
+                            clean_writes += int(not wrong)
+                            rows = []
+                            for ident, row_id, line, ypos in [('E-1', 'row-a', 'line-1', 65), ('E-2', 'row-b', 'line-2', 150)]:
+                                src, dst, weight, version = observed[('W', ident)]
+                                rows.append(dict(id=ident, row=row_id, line=line, y=ypos,
+                                                 weight=weight, version=f'v{version}', **{'from': src, 'to': dst}))
+                            page.evaluate("(args)=>install(args.read,args.reverse)",
+                                          dict(read=dict(revision='B5', coverage='unestablished', rows=rows), reverse=reverse))
+                            assert page.locator('#coverage').inner_text() == 'unestablished'
+                            for ident, row_id, line, ypos in [('E-1', 'row-a', 'line-1', 65), ('E-2', 'row-b', 'line-2', 150)]:
+                                weight = 20 if ident == actual_id else 10
+                                version = 'v2' if ident == actual_id else 'v1'
+                                assert page.locator(f'[data-row-id="{row_id}"]').inner_text() == str(weight)
+                                edge = page.locator(f'[data-edge-id="{line}"]')
+                                assert edge.locator('text').inner_text() == str(weight)
+                                assert edge.get_attribute('data-source') == 'A'
+                                assert edge.get_attribute('data-target') == 'B'
+                                start = page.evaluate('events.length')
+                                page.locator(f'[data-row-id="{row_id}"]').click()
+                                click_edge(240, ypos)
+                                actual = page.evaluate('n=>events.slice(n)', start)
+                                expected_ref = dict(scope='W', subject=dict(kind='edge-record', id=ident), version=version)
+                                assert actual == [dict(medium=m, read='B5', status='resolved', ref=expected_ref)
+                                                  for m in ('table', 'graph')], actual
+            assert (clean_writes, wrong_writes) == (8, 8)
+            print('PASS reference write/reopen/republish matrix', clean_writes, wrong_writes)
             assert not errors, errors
             print('Chromium', browser.version, 'no page errors')
         finally:

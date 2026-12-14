@@ -43,3 +43,7 @@ Workspaceは変更しません。識別子・操作・受理を書き戻しま�
 - 実DB・実Provider・権限・実Consumerとの照合。
 - `header-detail`を`list`と`read`のどちらか一方に決める規則（#1127/#1124の担当）。
 - 実運用のWorkspaceでの網羅。現在は参照Workspaceとその候補でだけ確認しています。
+
+## 製品側の実装との関係（2026-12-09）
+
+宣言されたPatternと導出された標準操作の対応は、製品の操作面（`tei.operation-surface/standard-crud` の規則 **v2**、`internal/operations/surface_declared.go`）にも入りました。製品側は置換（`origin=overridden`・`overriddenBy`）、宣言だけの操作（`origin=declared`）、衝突（`conflicts`）として同じ規則を読みます。**この参照は製品が実装される前に案を試すための独立した読みであり、製品の対応表の正本ではありません。** 二つが食い違ったときは製品の操作面を正とし、この参照を直します（この参照自身は、対応表の移動先（規則の版かPlugin契約か）の判断をしません）。

@@ -1,0 +1,6 @@
+workspace: decision_table_example
+formatVersion: 1
+sources:
+  - semantic
+languages:
+  - tei.authoring/v1

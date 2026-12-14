@@ -222,7 +222,7 @@ func TestTheDriftKindSetIsClosed(t *testing.T) {
 		deploystatus.DriftApplicationMissing, deploystatus.DriftApplicationAdded,
 		deploystatus.DriftApplicationLifecycle, deploystatus.DriftTrafficMoved,
 		deploystatus.DriftAcceptingWorkMoved, deploystatus.DriftDrainMoved,
-		deploystatus.DriftUnobserved,
+		deploystatus.DriftUnobserved, deploystatus.DriftEnvironmentMismatch,
 	}
 	seen := map[deploystatus.DriftKind]bool{}
 	for _, kind := range kinds {
@@ -252,5 +252,133 @@ func TestMatchingEmptyReleasesAreNotReportedAsDrift(t *testing.T) {
 	// The report must not claim the comparison proves the release is current.
 	if !strings.Contains(report.Note, "complete") {
 		t.Fatalf("note=%q does not say what the comparison cannot establish", report.Note)
+	}
+}
+
+// A snapshot can carry applications through ActiveApplications, the older field
+// that names an active release without runtime detail. A run whose last
+// observation recorded the application there would compare an empty runtime set
+// against an empty runtime set and report sameness while the application is
+// gone. The reference run fixture is exactly that shape, and this test pins it.
+func TestAnApplicationRecordedOnlyAsActiveIsCompared(t *testing.T) {
+	before := baseline(t)
+	// The baseline carries the application only through ActiveApplications, the
+	// way the reference run fixture records it.
+	before.ApplicationRuntime = nil
+	before.ActiveApplications = []deployment.ApplicationReleaseRef{
+		{Application: mustID(t, "order_entry"), Version: "3.7.0"},
+	}
+	now := current(t)
+	now.ApplicationRuntime = nil
+	now.ActiveApplications = nil
+	report := deploystatus.CompareObserved(before, now)
+	found := false
+	for _, drift := range report.Drifts {
+		if drift.Kind == deploystatus.DriftApplicationMissing && drift.Version == "3.7.0" {
+			found = true
+			if drift.Current != "not observed" {
+				t.Fatalf("current=%q, want the disappearance named", drift.Current)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("drifts=%+v, want the application recorded only as active to be compared", report.Drifts)
+	}
+	// And the reverse: with no baseline at all, the version the new observation
+	// carries is not "added" — a baseline-less facet cannot establish sameness
+	// either way, so it is reported as unobserved rather than as a difference.
+	reverse := current(t)
+	reverse.ApplicationRuntime = nil
+	reverse.ActiveApplications = []deployment.ApplicationReleaseRef{
+		{Application: mustID(t, "order_entry"), Version: "9.9.9"},
+	}
+	base := baseline(t)
+	base.ApplicationRuntime = nil
+	base.ActiveApplications = nil
+	report2 := deploystatus.CompareObserved(base, reverse)
+	found2 := false
+	for _, name := range report2.Unobserved {
+		if strings.Contains(name, "order_entry@9.9.9") {
+			found2 = true
+		}
+	}
+	if !found2 {
+		t.Fatalf("unobserved=%v, want the baseline-less version named", report2.Unobserved)
+	}
+	if len(report2.Drifts) != 0 {
+		t.Fatalf("drifts=%+v, want none without a baseline", report2.Drifts)
+	}
+}
+
+// A version present through ActiveApplications on both sides must not drift on
+// lifecycle or traffic: an active entry is presence without runtime detail, so
+// comparing zero values against zero values would invent a difference the
+// snapshots do not state.
+func TestAnActiveOnlyVersionOnBothSidesDoesNotInventDrift(t *testing.T) {
+	before := baseline(t)
+	before.ApplicationRuntime = nil
+	before.ActiveApplications = []deployment.ApplicationReleaseRef{
+		{Application: mustID(t, "order_entry"), Version: "3.7.0"},
+	}
+	now := current(t)
+	now.ApplicationRuntime = nil
+	now.ActiveApplications = []deployment.ApplicationReleaseRef{
+		{Application: mustID(t, "order_entry"), Version: "3.7.0"},
+	}
+	report := deploystatus.CompareObserved(before, now)
+	if len(report.Drifts) != 0 {
+		t.Fatalf("drifts=%+v, want none: presence on both sides with no detail states no difference", report.Drifts)
+	}
+	if len(report.Compared) == 0 {
+		t.Fatal("the active-only version was not compared at all")
+	}
+}
+
+// Two snapshots of different environments are not compared facet by facet:
+// every difference between them would be reported as drift of one environment
+// even though no single environment changed in the way the run recorded.
+func TestDifferentEnvironmentsAreNotCompared(t *testing.T) {
+	before := baseline(t)
+	now := baseline(t)
+	now.Environment = mustID(t, "staging")
+	now.Databases = nil
+	report := deploystatus.CompareObserved(before, now)
+	if len(report.Drifts) != 1 {
+		t.Fatalf("drifts=%+v, want exactly the environment mismatch", report.Drifts)
+	}
+	drift := report.Drifts[0]
+	if drift.Kind != deploystatus.DriftEnvironmentMismatch {
+		t.Fatalf("kind=%q, want environment-mismatch", drift.Kind)
+	}
+	if drift.Recorded != "production" || drift.Current != "staging" {
+		t.Fatalf("drift=%+v, want both environments named", drift)
+	}
+	if len(report.Compared) != 0 {
+		t.Fatalf("compared=%v, want no facet comparison across environments", report.Compared)
+	}
+	if len(report.Unobserved) != 0 {
+		t.Fatalf("unobserved=%v, want none: the comparison stopped before facets", report.Unobserved)
+	}
+	if !strings.Contains(report.Note, "different environments") {
+		t.Fatalf("note=%q, want the mismatch stated", report.Note)
+	}
+}
+
+// A snapshot that names no environment cannot establish that both describe the
+// same one. The comparison proceeds, but the note says the identity was not
+// established instead of treating silence as sameness.
+func TestOneSidedEnvironmentIdentityIsReportedAsUnestablished(t *testing.T) {
+	before := baseline(t)
+	before.Environment = ""
+	now := current(t)
+	report := deploystatus.CompareObserved(before, now)
+	if len(report.Drifts) != 0 {
+		t.Fatalf("drifts=%+v, want none for matching facets", report.Drifts)
+	}
+	if len(report.Compared) == 0 {
+		t.Fatal("the facets were not compared")
+	}
+	if !strings.Contains(report.Note, "not established") {
+		t.Fatalf("note=%q, want the unestablished environment identity stated", report.Note)
 	}
 }

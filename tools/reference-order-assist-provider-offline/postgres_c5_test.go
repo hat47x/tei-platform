@@ -56,7 +56,7 @@ func TestPostgresC5ThroughOfflineToCredit(t *testing.T) {
 	step("sync-create", q1.Digest, q1.Status == "valid", map[string]any{"status": q1.Status})
 
 	// 2. The case opens on that digest and the manager approves it.
-	if err := h.server.OpenCase(h.ctx, caseID, quoteID); err != nil {
+	if err := h.server.OpenCase(h.ctx, caseID, quoteID, ""); err != nil {
 		t.Fatal(err)
 	}
 	h.mustDecide(Decision{CaseID: caseID, Stage: "S1-manager", Actor: "mgr-kato", Decision: "approve", IfMatch: q1.Digest})
@@ -132,7 +132,7 @@ func TestPostgresC5ThroughOfflineToCredit(t *testing.T) {
 	errOld := h.server.Decide(h.ctx, Decision{CaseID: caseID, Stage: "S1-manager", Actor: "mgr-kato", Decision: "approve", IfMatch: q1.Digest})
 	step("stale-approval-refused", d, errors.Is(errOld, ErrStaleQuote), map[string]any{"error": errString(errOld)})
 	h.mustDecide(Decision{CaseID: caseID, Stage: "S1-manager", Actor: "mgr-kato", Decision: "approve", IfMatch: d})
-	if err := h.server.AddDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20"); err != nil {
+	if err := h.server.AddDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20", 0, ""); err != nil {
 		t.Fatal(err)
 	}
 	errTerm := h.server.Decide(h.ctx, Decision{CaseID: caseID, Stage: "S2-sales-head", Actor: "deputy-ito", Decision: "approve", IfMatch: d})

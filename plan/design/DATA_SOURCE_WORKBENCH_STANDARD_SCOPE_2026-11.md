@@ -6,6 +6,36 @@
 - 関連：[製品要求](../../requirements/TEI_PRODUCT_REQUIREMENTS.md) RQ-001〜008・010〜011、[現状](../../docs/status.md)、[全体計画](../MASTER_PLAN.md)。
 - 既存の責務：#2619・#2622（Data Operations/Provider）、#1126（論理・物理Data）、#1803・#2482（DDL成果物）、既存Database Schema Diff/Migration、#1127（Data-first Function）、#2495・#2497（標準構造と投影）、#2506・#2507（Data Context/Pattern）、#1824・#1124（Studio）、#2387（Query/Lineage）、#1641・#1708・#2582（鮮度・Snapshot・再取得）、#951（Provider）、#1174・#2598（実Target/Effect）、#1180・#2514（Test/独立Expected）、#3267（検証済み構成BOM）。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 結論：データ管理と基盤運用を区別する](#1-結論データ管理と基盤運用を区別する)
+- [2. 正本と観測を混同しない一往復](#2-正本と観測を混同しない一往復)
+- [3. データソースと標準構造・表現型](#3-データソースと標準構造表現型)
+- [4. ログ・ストリームの詳細](#4-ログストリームの詳細)
+- [5. Snapshot/Cacheとプラグイン合成](#5-snapshotcacheとプラグイン合成)
+- [6. 編集・更新・スキーマ変更の安全な共通境界](#6-編集更新スキーマ変更の安全な共通境界)
+- [7. 一般開発者向けの利用シナリオ](#7-一般開発者向けの利用シナリオ)
+- [8. 段階計画と責務の所在](#8-段階計画と責務の所在)
+- [9. 最小の判別試験（Expectedは実装から逆算しない）](#9-最小の判別試験expectedは実装から逆算しない)
+- [10. 撤回可能な設計判断](#10-撤回可能な設計判断)
+- [11. W0：既存実装の静的照合と最初の未接続箇所（2026-11-07）](#11-w0既存実装の静的照合と最初の未接続箇所2026-11-07)
+- [12. 横断Traitと表示・編集・実行能力の分離（設計案）](#12-横断traitと表示編集実行能力の分離設計案)
+- [13. GUI/CLI/MCP・Decision Graphの同一操作モデル（設計案）](#13-guiclimcpdecision-graphの同一操作モデル設計案)
+- [14. テスト生成と品質判定への接続（計画、未実行）](#14-テスト生成と品質判定への接続計画未実行)
+- [15. 次の計画判断と非目標の再確認](#15-次の計画判断と非目標の再確認)
+- [16. Core外PluginによるWorkbenchの縦断：開発環境と生成Runtimeで同じ能力を使う（2026-11-07追補）](#16-core外pluginによるworkbenchの縦断開発環境と生成runtimeで同じ能力を使う2026-11-07追補)
+- [17. 汎用Sourceの第一級ドッグフーディング・パケット（既存Gateを増やさない）](#17-汎用sourceの第一級ドッグフーディングパケット既存gateを増やさない)
+- [18. 新規の判別試験と停止線（計画・NOT RUN）](#18-新規の判別試験と停止線計画not-run)
+- [19. 実Catalog観測から三視点への引渡し：物理制約と受理済み意味を混同しない（2026-11-08）](#19-実catalog観測から三視点への引渡し物理制約と受理済み意味を混同しない2026-11-08)
+- [20. 設計Query・実Provider・画面/図面の3本を同じ機能へ接続する](#20-設計query実provider画面図面の3本を同じ機能へ接続する)
+- [21. REA・SUI/SEI/KON・SHO・共通Operationの接続資格（2026-11-08、設計のみ）](#21-reasuiseikonsho共通operationの接続資格2026-11-08設計のみ)
+- [22. 初回実Product Queryを実行可能入力まで固定する（2026-11-09）](#22-初回実product-queryを実行可能入力まで固定する2026-11-09)
+- [23. Query ID一致と物理Sourceの違いを実Function Readの入口で区別する（2026-11-11）](#23-query-id一致と物理sourceの違いを実function-readの入口で区別する2026-11-11)
+- [24. 実データRead経路のmain入場と選択対象の固定：閉鎖PRの証拠を取り違えない（2026-11-12）](#24-実データread経路のmain入場と選択対象の固定閉鎖prの証拠を取り違えない2026-11-12)
+- [25. REA候補と参照統計を混同しない製品検収（2026-11-13）](#25-rea候補と参照統計を混同しない製品検収2026-11-13)
+
 ## 1. 結論：データ管理と基盤運用を区別する
 
 TEI標準は**一般開発者によるデータとデータ構造の設計・管理**までを扱う。RDBクライアント、NoSQLクライアント、ログ解析器、クラウド情報源の閲覧は、独立した四製品ではなく、提供元プラグインと標準のData/Function/Projectionから合成する用途別の画面・CLI操作とする。
@@ -482,3 +512,12 @@ R2が返すObservation 1件と有向Relation 1件は**選択された二つの�
 **配賦**：外部REA Receiver/Tool版とR3独立Consumerは#3394・#1158/#3419、三要素CRUD/Modelerは#4472/#4475/#1124、通常Editorの参照移動/未使用表示は#3788、Pin/開示は#4515/#4503、実Storage Readerは#4307、正式Source/SHOは#3346/#4317/#4467へ戻す。次の独立Consumer実受領はCLIと一つの別Consumerを同一受領Attemptで比較し、selected/invoked/received・Scope・欠損と失効を観測する。TEI Studio Desktop実起動/セルフビルド（#1824/#2831）と実Provider Function Read（#2586）は**優先P0として並行**し、R2・REA 6.9再資格化・SHO/Graph全対応を前提としない。追加のHost/Parser/Registry/Meaning承認Engine、外部解析の巨大Raw EvidenceのGit必須保存は設けない。
 
 **資格上限**：本節は既存main・PR・公式リリースの照合にもとづく検収設計であり、REA 6.9実走、REA-CX-01〜07の新規E2E、実Studio操作、実OS/Provider/DB Effect、Owner意味受理は**NOT RUN**。
+
+> **後続 main による状態更新(2026-12-07)**: 本文が名指す次の Go ソースパスは、本文を書いた後に削除または改名され、現在の main には存在しない。本文の主張は書いた時点の事実として残す。読者がこれらのファイルを開こうとしても見つからない。
+>
+
+> - `cmd/tei/cli_view_browse_read.go`
+> - `internal/driver/browse_parameters.go`
+> - `internal/driver/query_execution_environment.go`
+
+<!-- STALE-CITATION-NOTE-2026-12-07 -->

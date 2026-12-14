@@ -29,7 +29,24 @@ var unreachableExports = map[string]string{
 	"CopyDiagnostics":   "no caller in this package, cmd/ or tools; a copy helper nothing asks for",
 	// Called only by their own tests (or by nothing).
 	// Published for consumers; the CLI tests call it, no product code does yet.
-	"OKScopes":             "a read accessor for the okScope vocabulary; called by the CLI tests only",
+	"OKScopes": "a read accessor for the okScope vocabulary; called by the CLI tests only",
+	// UnregisteredDiagnosticCodes is the diagnose equivalent: the package tests
+	// call it, and DiagnoseModel records the same answer in the report. No product
+	// code read it directly yet, so it stays recorded rather than assumed reachable.
+	"UnregisteredDiagnosticCodes": "a read accessor for the diagnose vocabulary; called by the package tests only",
+	// DiagnosisSubjectKinds is the same shape for the subject kinds: the package
+	// tests branch on it, and elementKindOf can only return a value from it. No
+	// product code reads it directly yet, so it is recorded rather than assumed
+	// reachable.
+	"DiagnosisSubjectKinds": "a read accessor for the diagnosis subject kinds; called by the package tests only",
+	// TestDataNotCoveredValues is the same shape for the generator: the package tests
+	// call it, and GenerateTestData carries the same list in its answer.
+	"TestDataNotCoveredValues": "a read accessor for the test-data vocabulary; called by the package tests only",
+	// LoadRowSet decodes either row set shape without knowing the model. The
+	// commands use DecodeRowSetFile, which also checks the keys against the model,
+	// so this stays as the model-free entry for a caller that has no model yet. The
+	// package tests call it; no product code does.
+	"LoadRowSet":           "a model-free loader kept for callers without a model; called by the package tests only",
 	"CRUDConflictStatuses": "a read accessor for the crudConflictStatus vocabulary; called by the package tests only",
 	// The merge vocabularies are read accessors too: the merge result carries the
 	// values, and a consumer that must branch on them reads the set here. The
@@ -50,6 +67,11 @@ var unreachableExports = map[string]string{
 	// The history event vocabulary is a closed set too; the package test
 	// reads the set to prove it is closed and that the accessor copies it.
 	"HistoryEventKinds": "a read accessor for the history event vocabulary; called by the package tests only",
+	// The merge proposal's side and status vocabularies are read accessors. The
+	// package tests call them; no product path branches on them yet, so they are
+	// recorded here rather than left unexplained.
+	"MergeProposalSides":    "a read accessor for the merge proposal side vocabulary; called by the package tests only",
+	"MergeProposalStatuses": "a read accessor for the merge proposal currentness vocabulary; called by the package tests only",
 }
 
 // exportedFunctions returns the exported function and method names declared in the

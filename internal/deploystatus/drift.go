@@ -46,6 +46,11 @@ const (
 	// facet, so there is nothing to compare against. It is not "no drift": an
 	// absent baseline cannot establish sameness.
 	DriftUnobserved DriftKind = "no-baseline"
+	// DriftEnvironmentMismatch means the two snapshots name different
+	// environments. They describe two environments, so a facet-by-facet
+	// comparison would call changes across environments drift of one of them.
+	// Nothing is compared in that case.
+	DriftEnvironmentMismatch DriftKind = "environment-mismatch"
 )
 
 // Drift is one difference, with both values named so a reader can judge it.
@@ -89,6 +94,24 @@ func CompareObserved(run deploymentSnapshot, current deployment.Snapshot) DriftR
 	}
 	baseline := run.Normalize()
 	current = current.Normalize()
+
+	// The snapshots must describe the same environment before any facet is
+	// compared. Comparing a production baseline with a development observation
+	// would report every difference between the environments as drift of one of
+	// them. Two named environments that differ stop the comparison; a snapshot
+	// that names no environment cannot establish either identity, and the note
+	// says so instead of treating silence as sameness.
+	switch {
+	case baseline.Environment != "" && current.Environment != "" && baseline.Environment != current.Environment:
+		report.Drifts = append(report.Drifts, Drift{
+			Kind: DriftEnvironmentMismatch, Subject: string(baseline.Environment),
+			Recorded: string(baseline.Environment), Current: string(current.Environment),
+		})
+		report.Note = "the two observations name different environments, so no facet was compared; a difference between environments is not drift of one environment"
+		return report
+	case (baseline.Environment == "") != (current.Environment == ""):
+		report.Note = "one of the two observations names no environment, so whether both describe the same environment was not established; the facets are compared as given"
+	}
 
 	// Databases: every database either side names is compared, so a database that
 	// appeared and one that disappeared are both differences.
@@ -146,6 +169,17 @@ func CompareObserved(run deploymentSnapshot, current deployment.Snapshot) DriftR
 	for _, state := range current.ApplicationRuntime {
 		seen[appVersion{state.Application, state.Version}] = true
 	}
+	// A snapshot can also carry applications through ActiveApplications, the
+	// older field that names an active release without runtime detail. Ignoring
+	// it would hide exactly the version the run relies on: a run whose last
+	// observation recorded the application there would compare an empty set
+	// against an empty set and report sameness while the application is gone.
+	for _, active := range baseline.ActiveApplications {
+		seen[appVersion{active.Application, active.Version}] = true
+	}
+	for _, active := range current.ActiveApplications {
+		seen[appVersion{active.Application, active.Version}] = true
+	}
 	pairs := make([]appVersion, 0, len(seen))
 	for pair := range seen {
 		pairs = append(pairs, pair)
@@ -161,10 +195,37 @@ func CompareObserved(run deploymentSnapshot, current deployment.Snapshot) DriftR
 	// there is nothing the version was added to, and calling it added would claim
 	// a before-state the records do not contain.
 	hasApplicationBaseline := len(baseline.ApplicationRuntime) > 0
+	// applicationVersionState looks only at ApplicationRuntime, so a version
+	// recorded through ActiveApplications (presence without runtime detail) would
+	// be reported as missing even though the snapshot names it as active. hasIn
+	// checks both fields: a runtime entry carries detail, an active entry carries
+	// presence only.
+	hasIn := func(snapshot deployment.Snapshot, application core.CanonicalID, version string) bool {
+		if _, ok := applicationVersionState(snapshot, application, version); ok {
+			return true
+		}
+		for _, active := range snapshot.ActiveApplications {
+			if active.Application == application && active.Version == version {
+				return true
+			}
+		}
+		return false
+	}
 	for _, pair := range pairs {
 		subject := string(pair.application)
 		before, hadBefore := applicationVersionState(baseline, pair.application, pair.version)
 		after, hasAfter := applicationVersionState(current, pair.application, pair.version)
+		// Presence is established by either field; detail (lifecycle, traffic) is
+		// established by ApplicationRuntime only. A version present without detail
+		// is compared as present, and its detail is reported as not observable.
+		if !hasAfter && hasIn(current, pair.application, pair.version) {
+			hasAfter = true
+			after = deployment.ApplicationRuntimeState{Application: pair.application, Version: pair.version}
+		}
+		if !hadBefore && hasIn(baseline, pair.application, pair.version) {
+			hadBefore = true
+			before = deployment.ApplicationRuntimeState{Application: pair.application, Version: pair.version}
+		}
 		if !hasAfter {
 			report.Drifts = append(report.Drifts, Drift{
 				Kind: DriftApplicationMissing, Subject: subject, Version: pair.version, Application: pair.application,

@@ -194,7 +194,32 @@ func TestAFloatingPointColumnIsNotAnExactDecimal(t *testing.T) {
 	}
 	// The exact decimal spellings still hold, so this is not a blanket refusal of
 	// numeric types.
-	for _, name := range []string{"numeric", "decimal", "pg_catalog.numeric(12,3)", "money"} {
+	for _, name := range []string{"numeric", "decimal", "pg_catalog.numeric(12,3)"} {
+		std, ok := typemapping.SemanticTypeForPhysicalType(name)
+		if !ok || std != typemapping.StdDecimal {
+			t.Fatalf("%q is read as %q (ok=%t), want std.decimal", name, std, ok)
+		}
+	}
+}
+
+// TestMoneyColumnDescribesAnAmountWithoutAStorageType pins the second over-claim
+// this table removed. PostgreSQL's `money` type is not a decimal: measured on
+// 17.12, it stores 1234.5678 as 1,235 and 0.005 as 0, so it drops the fraction,
+// and its printed form carries the server's currency symbol and grouping
+// (lc_monetary decides both). The column still describes an amount, so the
+// projection answers `std.money`; TEI has no storage type that carries a money
+// column's own behaviour, so it names no storage.
+func TestMoneyColumnDescribesAnAmountWithoutAStorageType(t *testing.T) {
+	std, ok := typemapping.SemanticTypeForPhysicalType("money")
+	if !ok || std != typemapping.StdMoney {
+		t.Fatalf("money is read as %q (ok=%t), want std.money", std, ok)
+	}
+	if storage, ok := typemapping.StorageForPhysicalType("money"); ok {
+		t.Fatalf("money answers storage %q; no storage type carries its behaviour", storage)
+	}
+	// The numeric spellings that DO keep a fraction still answer std.decimal, so
+	// the refusal above is about the money type, not about every amount column.
+	for _, name := range []string{"numeric", "decimal"} {
 		std, ok := typemapping.SemanticTypeForPhysicalType(name)
 		if !ok || std != typemapping.StdDecimal {
 			t.Fatalf("%q is read as %q (ok=%t), want std.decimal", name, std, ok)

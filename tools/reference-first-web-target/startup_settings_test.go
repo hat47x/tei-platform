@@ -95,7 +95,7 @@ func TestEnvironmentSourceFromProcess(t *testing.T) {
 // A Workspace with no environment-owned sheet needs no source, and asking for
 // one is not a startup failure.
 func TestStartupSettingsWithNoEnvironmentSheet(t *testing.T) {
-	settings, err := resolveStartupSettings(settingsWorkspace(t, ""), nil, false)
+	settings, err := resolveStartupSettings(settingsWorkspace(t, ""), nil, settingsenv.SecretDelivery(""))
 	if err != nil {
 		t.Fatalf("a Workspace with no environment sheet was refused: %v", err)
 	}
@@ -107,7 +107,7 @@ func TestStartupSettingsWithNoEnvironmentSheet(t *testing.T) {
 // A Workspace that declares an environment-owned sheet and has no source is a
 // startup failure: the application would serve with an unread configuration.
 func TestStartupSettingsRefusesAMissingSource(t *testing.T) {
-	_, err := resolveStartupSettings(settingsWorkspace(t, environmentSheetDocument), nil, false)
+	_, err := resolveStartupSettings(settingsWorkspace(t, environmentSheetDocument), nil, settingsenv.SecretDelivery(""))
 	if err == nil {
 		t.Fatal("a missing deployment source was accepted")
 	}
@@ -120,7 +120,7 @@ func TestStartupSettingsRefusesAMissingSource(t *testing.T) {
 func TestStartupSettingsResolvesACompleteDeployment(t *testing.T) {
 	settings, err := resolveStartupSettings(
 		settingsWorkspace(t, environmentSheetDocument),
-		settingsenv.MapSource{"db.url": "postgres://localhost/sales"}, false)
+		settingsenv.MapSource{"db.url": "postgres://localhost/sales"}, settingsenv.SecretDelivery(""))
 	if err != nil {
 		t.Fatalf("a complete deployment was refused: %v", err)
 	}
@@ -135,7 +135,7 @@ func TestStartupSettingsResolvesACompleteDeployment(t *testing.T) {
 
 // A deployment missing a required environment value refuses to start.
 func TestStartupSettingsRefusesAMissingRequiredValue(t *testing.T) {
-	_, err := resolveStartupSettings(settingsWorkspace(t, environmentSheetDocument), settingsenv.MapSource{}, false)
+	_, err := resolveStartupSettings(settingsWorkspace(t, environmentSheetDocument), settingsenv.MapSource{}, settingsenv.SecretDelivery(""))
 	if err == nil {
 		t.Fatal("a deployment missing a required value was accepted")
 	}
@@ -149,7 +149,7 @@ func TestStartupSettingsRefusesAMissingRequiredValue(t *testing.T) {
 func TestStartupSettingsRefusesAPlainSecret(t *testing.T) {
 	loaded := settingsWorkspace(t, secretSheetDocument)
 	source := settingsenv.MapSource{"db.url": "postgres://x", "db.password": "hunter2"}
-	_, err := resolveStartupSettings(loaded, source, false)
+	_, err := resolveStartupSettings(loaded, source, settingsenv.SecretDelivery(""))
 	if err == nil {
 		t.Fatal("a plain secret was accepted")
 	}
@@ -157,7 +157,7 @@ func TestStartupSettingsRefusesAPlainSecret(t *testing.T) {
 		t.Fatal("the error contains the secret")
 	}
 	// The same deployment resolves when the caller vouches for the source.
-	if _, err := resolveStartupSettings(loaded, source, true); err != nil {
+	if _, err := resolveStartupSettings(loaded, source, settingsenv.SecretDeliveryHandle); err != nil {
 		t.Fatalf("a vouchd secret was refused: %v", err)
 	}
 }

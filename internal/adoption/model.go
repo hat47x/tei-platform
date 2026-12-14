@@ -97,8 +97,13 @@ type TableAdoption struct {
 	// Mapping is the Persistence Mapping that claims this table, when exactly
 	// one does.
 	Mapping core.CanonicalID `json:"mapping,omitempty"`
-	// MappingCount is how many Mappings claim this table. More than one is
-	// ambiguity the plan reports rather than resolving.
+	// Mappings lists every accepted Mapping that claims this table when more
+	// than one does. Several Mappings over one table are a partition of the
+	// table's columns, not a contradiction: each covers the part of the table
+	// its own Data describes. The list is sorted so two runs of the same
+	// observation explain themselves the same way.
+	Mappings []core.CanonicalID `json:"mappings,omitempty"`
+	// MappingCount is how many Mappings claim this table.
 	MappingCount int `json:"mappingCount,omitempty"`
 	// CandidateData is the Data ID a fresh projection produces for this table.
 	// It is a candidate: it is not in the World and nothing here accepts it.
@@ -106,6 +111,13 @@ type TableAdoption struct {
 	// CandidateKeyCount is how many candidate keys the projection derives. A
 	// non-zero count with no accepted key is the work the first increment names.
 	CandidateKeyCount int `json:"candidateKeyCount,omitempty"`
+	// CandidateDiagnostics lists the codes the projection itself reported for
+	// this table (no-candidate-key, dangling-foreign-key, and so on). They are
+	// facts about the candidate, not accepted findings: a candidate that
+	// reported a problem is still only a candidate, and the plan neither
+	// resolves nor dismisses the problems it names. Empty when the projection
+	// reported nothing about the table.
+	CandidateDiagnostics []string `json:"candidateDiagnostics,omitempty"`
 	// AcceptedCandidateKeys lists the candidate keys the accepted Data declares.
 	AcceptedCandidateKeys []core.CanonicalID `json:"acceptedCandidateKeys,omitempty"`
 	// MappedColumns lists the columns the Mapping declares for the table.
@@ -116,6 +128,11 @@ type TableAdoption struct {
 	MissingInCatalog []string `json:"missingInCatalog,omitempty"`
 	// UnmappedInMapping lists observed columns the Mapping does not declare.
 	UnmappedInMapping []string `json:"unmappedInMapping,omitempty"`
+	// NullabilityDrift lists mapped columns where the Mapping's declared
+	// nullability disagrees with what the catalog observes. Each entry names
+	// the column and the direction of the disagreement, so a reader can tell
+	// which side to fix without opening the Mapping.
+	NullabilityDrift []string `json:"nullabilityDrift,omitempty"`
 	// Owner names the existing surface that carries the next step, when one
 	// exists. This package holds no review of its own: a step that needs an
 	// Owner decision points at the surface that already takes it, so a caller

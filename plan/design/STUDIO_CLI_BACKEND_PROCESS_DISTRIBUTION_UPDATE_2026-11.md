@@ -6,6 +6,28 @@
 - **関連設計**：[CLI-first](CLI_FIRST_INTERFACE_DESIGN.md)、[Desktop Host](DESKTOP_STUDIO_HOST_INTEGRATION_DESIGN.md)、[Plugin管理契約](PLUGIN_MANAGEMENT_CONTRACT_2026-11.md)、[Plugin役割合成とStudio再構築](PLUGIN_ROLE_COMPOSITION_AND_STUDIO_REENTRY_2026-11.md)、[Plugin公開と検証](PLUGIN_REGISTRY_PUBLICATION_VERIFICATION_DESIGN_2026-11.md)。
 - **確認範囲**：2026-11-14に現行リポジトリの上記設計、cmd/tei、cmd/tei-studio、Plugin管理実装を静的照合。新しいGo/Windows/Web/IPC/Updater試験は行っていない。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 今回の判断と、未決を混ぜない](#1-今回の判断と未決を混ぜない)
+- [2. 製品内のプロセス境界](#2-製品内のプロセス境界)
+- [3. Go単一バイナリと子プロセスの起動](#3-go単一バイナリと子プロセスの起動)
+- [4. CLI Plugin機構：実行とコマンド表示を分離する](#4-cli-plugin機構実行とコマンド表示を分離する)
+- [5. Client/Server/Pluginの互換性を三軸で検査する](#5-clientserverpluginの互換性を三軸で検査する)
+- [6. Update／Installer／Registryの分担](#6-updateinstallerregistryの分担)
+- [7. 敵対的レビューと反証条件](#7-敵対的レビューと反証条件)
+- [8. 着手順：セルフビルドの主線を妨げない](#8-着手順セルフビルドの主線を妨げない)
+- [9. Ownerに残す判断](#9-ownerに残す判断)
+- [10. 現時点の結論と主張の限界](#10-現時点の結論と主張の限界)
+- [11. 子Backendの実装契約と配布・復旧の受入（2026-11-15）](#11-子backendの実装契約と配布復旧の受入2026-11-15)
+- [12. Wails標準UpdaterとStandalone同梱Release（2026-11-15）](#12-wails標準updaterとstandalone同梱release2026-11-15)
+- [13. Wails Mobileは実験的Buildのみ先行し正式サポートを待つ（2026-11-15）](#13-wails-mobileは実験的buildのみ先行し正式サポートを待つ2026-11-15)
+- [14. Wails v3.1.0安定版への移行とWakeの実験的評価（2026-11-15）](#14-wails-v310安定版への移行とwakeの実験的評価2026-11-15)
+- [15. 生成・受理・配布を単一の成功判定にしない（2026-11-15）](#15-生成受理配布を単一の成功判定にしない2026-11-15)
+- [16. BootstrapとPlugin配布をRelease Closureで整合させる（2026-11-15）](#16-bootstrapとplugin配布をrelease-closureで整合させる2026-11-15)
+- [17. API PluginはWails Serverに配置しても、Wailsに依存させない（2026-11-15）](#17-api-pluginはwails-serverに配置してもwailsに依存させない2026-11-15)
+
 ## 1. 今回の判断と、未決を混ぜない
 
 1. **比較する将来構成**：Studio DesktopのWails/WebView UIとローカルBackend子プロセスをIPCで接続する案を比較する。現行P0はDesktop Host設計§11.2の同一Process方式Aを基準とし、この案を採用済みの構成やStage1→Stage2の追加前提にはしない。BackendのApplication Operation、Plugin Composition、Runtime AdapterはWailsをimportしない。Wails Server BuildはWeb UI配信の候補であり、TEI Backendそのものと同一視しない。

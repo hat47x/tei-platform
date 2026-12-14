@@ -1,40 +1,38 @@
 {
-  "what": "Synthetic fixtures for externalanalysis intake tests",
-  "capturedAt": "2026-11-11 (generated)",
-  "runs": [
-    {
-      "kind": "analyze",
-      "version": "6.7.0",
-      "stdout": "rea-6.7.0/analysis.json",
-      "bytes": 829,
-      "sha256": "sha256:3b321e5dec4a6ef4ac80d88e76bee1c3f79d1290cc12a6e99fd2dbed1dca8bf6",
-      "evidence_id": "ev_c9d5026bb51c7e100892eb076ebb4b812ea0f4a7874dcf4c835d33098ba9fb85"
-    },
-    {
-      "kind": "view",
-      "version": "6.7.0",
-      "stdout": "rea-6.7.0/view.jsonl",
-      "bytes": 125,
-      "sha256": "sha256:bdb52618cec676212f3c164d51e627a53a08da0c4950ff41b350fb23d88a1d2b",
-      "lines": 1,
-      "parent_evidence_id": "ev_c9d5026bb51c7e100892eb076ebb4b812ea0f4a7874dcf4c835d33098ba9fb85"
-    },
-    {
-      "kind": "analyze",
-      "version": "6.8.0",
-      "stdout": "rea-6.8.0/analysis.json",
-      "bytes": 829,
-      "sha256": "sha256:6c84cfb3ed4fa16bd479e78be01d3db9a866ec1f968b5ebd36e8b0d60028e0c4",
-      "evidence_id": "ev_a88c70bcd066b2f04fdf97cb349369f0779b9c68cc4ac6c0e5f38f3539477a93"
-    },
-    {
-      "kind": "view",
-      "version": "6.8.0",
-      "stdout": "rea-6.8.0/view.jsonl",
-      "bytes": 929,
-      "sha256": "sha256:561e927de708aa58c1a282dee68d058747751323275993ce2230f739ece22569",
-      "lines": 8,
-      "parent_evidence_id": "ev_a88c70bcd066b2f04fdf97cb349369f0779b9c68cc4ac6c0e5f38f3539477a93"
-    }
-  ]
+    "runs":  [
+                 {
+                     "evidence_id":  "ev_c9d5026bb51c7e100892eb076ebb4b812ea0f4a7874dcf4c835d33098ba9fb85",
+                     "version":  "6.7.0",
+                     "bytes":  2204,
+                     "sha256":  "sha256:77fad72a04f04d84346d799dcf26136442755761967057b255b81691400baf10",
+                     "kind":  "analyze",
+                     "stdout":  "rea-6.7.0/analysis.json"
+                 },
+                 {
+                     "version":  "6.7.0",
+                     "bytes":  123,
+                     "lines":  1,
+                     "sha256":  "sha256:07bfb38c141bbd03d52448e1040494d051c878390e0432c3b10db55bafff28c1",
+                     "kind":  "view",
+                     "stdout":  "rea-6.7.0/view.jsonl"
+                 },
+                 {
+                     "evidence_id":  "ev_a88c70bcd066b2f04fdf97cb349369f0779b9c68cc4ac6c0e5f38f3539477a93",
+                     "version":  "6.8.0",
+                     "bytes":  2204,
+                     "sha256":  "sha256:7da149242463fa9088daf08afb4653a3cf64d46d781def87295a64ccf92b3159",
+                     "kind":  "analyze",
+                     "stdout":  "rea-6.8.0/analysis.json"
+                 },
+                 {
+                     "version":  "6.8.0",
+                     "bytes":  920,
+                     "lines":  8,
+                     "sha256":  "sha256:8d6128a6348d0a24e39e58c430c5b221f0800f6314adc851c0330d6148165c8a",
+                     "kind":  "view",
+                     "stdout":  "rea-6.8.0/view.jsonl"
+                 }
+             ],
+    "what":  "Synthetic fixtures for externalanalysis intake tests",
+    "capturedAt":  "2026-11-11 (generated)"
 }

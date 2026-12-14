@@ -13,6 +13,9 @@ const (
 	ReferenceRecordExists = "RECORD_EXISTS"
 	// ReferenceRecordMissing means an update or delete found no stored row.
 	ReferenceRecordMissing = "RECORD_MISSING"
+	// ReferenceCandidateKeyDuplicated means a create's candidate-key values
+	// already appear on another stored row.
+	ReferenceCandidateKeyDuplicated = "CANDIDATE_KEY_DUPLICATED"
 )
 
 // ReferenceFailure is the reference (in-memory) store's refusal for one entity

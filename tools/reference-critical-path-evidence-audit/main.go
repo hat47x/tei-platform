@@ -85,8 +85,8 @@ type Physical struct {
 	SchemaEvidence        string `json:"schemaEvidence"`
 	HostAuthorityEvidence string `json:"hostAuthorityEvidence"`
 	// HostAuthorityProvenance is the optional Provenance label of the effect
-	// Grant behind HostAuthorityEvidence. "provisional-grant" (D8, development
-	// only) is never G2 evidence and always leaves the packet INCOMPLETE.
+	// Grant behind HostAuthorityEvidence. "provisional-grant" (the D8 label
+	// removed by #7153; no longer issued) is never G2 evidence and always leaves the packet INCOMPLETE.
 	HostAuthorityProvenance string `json:"hostAuthorityProvenance,omitempty"`
 	// Guarantee is the optional atomicity declaration of the Provider that wrote
 	// the effect (effectcommit.Evidence Guarantee / GuaranteeReason), copied from

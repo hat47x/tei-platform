@@ -1,0 +1,3 @@
+pattern stock_ledger.record_stock_count command {
+    capability stock.stock_count.record
+}

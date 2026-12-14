@@ -93,6 +93,13 @@ func TestCatalogueAdvertisesRepeatableFlags(t *testing.T) {
 	if !ok || !containsAll(view, "-input", "-allow-capability") {
 		t.Fatalf("view repeatable flags = %v", view)
 	}
+	// plugin-package-verify reads -trusted-key as a list of publisher=key
+	// pairs (#7916). The flag is registered with flag.Var, so a second
+	// occurrence appends; the catalog must say so, or a caller cannot tell a
+	// repeatable flag from a one-value flag.
+	if plugin, ok := found["plugin-package-verify"]; !ok || !containsAll(plugin, "-trusted-key") {
+		t.Fatalf("plugin-package-verify repeatable flags = %v, want [-trusted-key]", plugin)
+	}
 	// validate advertises none: every flag it reads holds one value, and the
 	// repeatable list it used to carry named flags it refuses (#3956).
 	if validation, ok := found["validate"]; ok {

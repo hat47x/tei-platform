@@ -427,6 +427,9 @@ export function collectSession(logText, options = {}) {
     const args = safeJsonParse(e.data?.arguments ?? "");
     toolCalls.push({
       seq: e.seq,
+      // The event time lets a measurement count the calls that happened inside a
+      // period instead of every call the session ever made.
+      time: typeof e.time === "number" ? e.time : null,
       callId: e.data?.callId ?? null,
       turn: e.data?.turn ?? null,
       step: e.data?.step ?? null,
@@ -456,6 +459,11 @@ export function collectSession(logText, options = {}) {
       resultSha256: sha256hex(buf),
       cwd: e.data?.meta?.cwd ?? null,
       unknownTool: unknownToolMatch ? unknownToolMatch[1] : null,
+      // The first line of an error result is what names the failure family
+      // ("cannot modify ...: file has not been read", a usage refusal, an
+      // ENOENT). Kept for every error so a classifier does not need the raw
+      // session log to group them.
+      errorHead: msg.isError === true ? text.trim().split("\n")[0].slice(0, 160) : null,
       text,
     });
   }
@@ -475,14 +483,31 @@ export function collectSession(logText, options = {}) {
   const calls = toolCalls.map((c) => {
     const r = resultByCall.get(c.callId) ?? null;
     const row = {
-      seq: c.seq, callId: c.callId, tool: c.tool, turn: c.turn, step: c.step,
+      seq: c.seq, time: c.time, callId: c.callId, tool: c.tool, turn: c.turn, step: c.step,
       resultSeq: r ? r.seq : null, resultReceived: r !== null,
       resultBytes: r ? r.resultBytes : null, resultSha256: r ? r.resultSha256 : null,
       resultIsError: r ? r.isError : null,
+      errorHead: r ? r.errorHead : null,
       argumentsParseError: c.argumentsParseError,
     };
     if (c.tool === "pwsh" && c.arguments && typeof c.arguments.command === "string") {
       const argv = unwrapCmd(tokenizeCommand(resolvePowerShellVars(c.arguments.command)));
+      // A `python ... tools/reference-pr-duplicate-scan/scan.py` run is not a
+      // tei command, so classifyTeiInvocations never sees it. Detect it here so
+      // the duplicate-avoidance habit (fetch → --recent → --touching) is
+      // observable: the 2026-12 cycles reported "0 executions" from a view that
+      // was structurally blind to these runs, which is a false negative, not an
+      // observation.
+      const scanIdx = argv.findIndex((t) => typeof t === "string"
+        && t.replace(/\\/g, "/").toLowerCase().endsWith("reference-pr-duplicate-scan/scan.py"));
+      if (scanIdx >= 0) {
+        const rest = argv.slice(scanIdx + 1);
+        const mode = rest.includes("--recent") ? "--recent"
+          : rest.includes("--touching") ? "--touching"
+          : "(default scan)";
+        const pathCount = rest.filter((t) => typeof t === "string" && !t.startsWith("-")).length;
+        row.duplicateScanUse = { mode, paths: pathCount };
+      }
       const invocations = classifyTeiInvocations(argv);
       if (invocations.length > 0) {
         // record each invocation from the executable (or `go run`) onward, so
@@ -572,6 +597,18 @@ export function collectSession(logText, options = {}) {
   }
   calls.length = 0;
   calls.push(...callsOut);
+  // A cycle measures a period when `sinceMs` is given: calls before it are
+  // dropped before any aggregate below reads them. Without it the totals are the
+  // session's whole history, which answers a different question (measured
+  // 2026-12-09: a long-lived session re-contributed 8-day-old failures to every
+  // cycle that selected it).
+  if (typeof options.sinceMs === "number" && Number.isFinite(options.sinceMs)) {
+    const keep = callsOut.filter((c) => typeof c.time === "number" && c.time >= options.sinceMs);
+    callsOut.length = 0;
+    callsOut.push(...keep);
+    calls.length = 0;
+    calls.push(...callsOut);
+  }
 
   // --- mistyped tool names -------------------------------------------------
   // A call to a tool that does not exist returns `Error: unknown tool "X"` and
@@ -579,11 +616,53 @@ export function collectSession(logText, options = {}) {
   // replies, dominated by `pwctl` (843) and `pwash` (193) — both intended as
   // `pwsh`. The counts are observations about the harness, not a claim about
   // the work done.
+  // Error results grouped by their first line with digits blanked, so the same
+  // failure (a path, a row number) groups together. This is what turned the
+  // 2026-12-05 measurement into one actionable finding: 71.7% of a session's
+  // errors were the single "read before editing" shape.
+  const errorFamilies = {};
+  for (const row of calls) {
+    if (!row.resultIsError || !row.errorHead) continue;
+    const key = row.errorHead.replace(/[0-9]+/g, "N").slice(0, 120);
+    errorFamilies[key] = (errorFamilies[key] || 0) + 1;
+  }
+
   const unknownTools = {};
   for (const row of callsOut) {
     const tool = resultByCall.get(row.callId)?.unknownTool;
     if (!tool) continue;
     unknownTools[tool] = (unknownTools[tool] || 0) + 1;
+  }
+
+  // Calls that were refused for a missing required argument, grouped by tool.
+  // This is the shape that dominated one 2026-12-07 session: 211 errors, 196 of
+  // them `pwsh` calls sent without `command` (the other fields were filled, so
+  // the call looked complete). A run that keeps repeating the same refused
+  // shape is burning turns without noticing; naming the tool and the missing
+  // argument makes the pattern visible in the evidence instead of only in the
+  // raw log.
+  const missingArgs = {};
+  for (const row of callsOut) {
+    if (!row.resultIsError) continue;
+    const head = row.errorHead || "";
+    const match = /missing required property "([^"]+)"/.exec(head);
+    if (!match) continue;
+    const key = `${row.tool || "unknown"}: ${match[1]}`;
+    missingArgs[key] = (missingArgs[key] || 0) + 1;
+  }
+
+  // Duplicate-avoidance runs, grouped by mode. A session that checks main before
+  // starting work reports here; one that does not reports an empty object, which
+  // is a real zero instead of a blind spot.
+  //
+  // This is computed AFTER the `--since` filter on purpose. The first version ran
+  // before it, so a period-scoped cycle still reported the session's whole
+  // history: measured 2026-12-12, `--since` set in the future (0 calls) still
+  // reported 38 duplicate-scan runs.
+  const duplicateScanUses = {};
+  for (const row of calls) {
+    if (!row.duplicateScanUse) continue;
+    duplicateScanUses[row.duplicateScanUse.mode] = (duplicateScanUses[row.duplicateScanUse.mode] || 0) + 1;
   }
 
   // --- TEI invocation summary --------------------------------------------
@@ -644,7 +723,7 @@ export function collectSession(logText, options = {}) {
     agentPreset: session?.agentPreset ?? null,
     isSeeded: session?.isSeeded ?? false,
     presets, sandboxModes, approvalPolicies,
-    permissionCommands, approvalEvidence, policyNotifications,
+    permissionCommands, approvalEvidence, policyNotifications, missingArgs,
     userMessages: userMessages.map(({ text, ...rest }) => rest),
     participantTaskMatched: participantTask ? { seq: participantTask.seq, sha256: participantTask.sha256, bytes: participantTask.bytes } : null,
     counts: {
@@ -662,6 +741,8 @@ export function collectSession(logText, options = {}) {
       steps: steps.length,
     },
     unknownToolNames: unknownTools,
+    errorFamilies,
+    duplicateScanUses,
     pairing: {
       unpairedCallIds: unpairedCalls,
       orphanResultCallIds: orphanResults,
@@ -692,15 +773,17 @@ export function collectSession(logText, options = {}) {
 async function main() {
   const argv = process.argv.slice(2);
   if (argv.length === 0 || argv[0] === "-h" || argv[0] === "--help") {
-    console.error("usage: node collect-session.mjs <session.v4.jsonl.zstd|dir> [-o out.json] [--task-file <task>]");
+    console.error("usage: node collect-session.mjs <session.v4.jsonl.zstd|dir> [-o out.json] [--task-file <task>] [--fail-on <key>=<max>[,<key>=<max>...]]");
     process.exit(2);
   }
   let input = argv[0];
   let out = null;
   let taskFile = null;
+  let failOn = null;
   for (let i = 1; i < argv.length; i++) {
     if (argv[i] === "-o") { out = argv[++i]; continue; }
     if (argv[i] === "--task-file") { taskFile = argv[++i]; continue; }
+    if (argv[i] === "--fail-on") { failOn = argv[++i]; continue; }
   }
   if (fs.existsSync(input) && fs.statSync(input).isDirectory()) {
     input = path.join(input, "session.v4.jsonl.zstd");
@@ -720,6 +803,78 @@ async function main() {
   if (out) fs.writeFileSync(out, text);
   else console.log(text);
   if (out) console.error(`wrote ${out} (${text.length} bytes)`);
+
+  // --fail-on turns repeated measurement into an automatic check. The decision
+  // is made by evaluateFailOn so it can be tested without running the collector
+  // (this package's tests import the functions rather than spawn the CLI).
+  if (failOn) {
+    const verdict = evaluateFailOn(result, failOn);
+    if (verdict.error) {
+      console.error(verdict.error);
+      process.exit(2);
+    }
+    if (verdict.exceeded.length > 0) {
+      console.error(`--fail-on exceeded: ${verdict.exceeded.join("; ")}`);
+      process.exit(1);
+    }
+  }
+}
+
+// evaluateFailOn decides whether a collected session exceeds the limits a
+// caller declares with `--fail-on <key>=<max>[,...]`.
+//
+// A session whose evidence exceeds a declared limit makes the run fail, so the
+// pattern the knowledge index describes is asserted instead of only observed.
+// Counts come from the same aggregates the summary reports (errorFamilies keys
+// are matched by prefix, digits already blanked).
+//
+// It returns `{error}` for a spec it cannot read, and `{exceeded}` naming each
+// limit the session is over; a run whose limits all hold returns `{exceeded:
+// []}`. An unknown key is not an error: it matches no error family and so
+// counts zero, which keeps "I invented a key" from passing silently as "no
+// evidence of that pattern" only when the caller checks the key spelling.
+export function evaluateFailOn(result, failOn) {
+  const exceeded = [];
+  for (const part of failOn.split(",")) {
+    const eq = part.indexOf("=");
+    if (eq <= 0) {
+      return { error: `--fail-on: expected <key>=<max>, got "${part}"` };
+    }
+    const key = part.slice(0, eq).trim();
+    const max = Number(part.slice(eq + 1).trim());
+    if (!Number.isFinite(max) || max < 0) {
+      return { error: `--fail-on: <max> must be a non-negative number, got "${part}"` };
+    }
+    let count;
+    if (key === "errors" || key === "errorCount") {
+      count = (result.calls ?? []).filter((c) => c.resultIsError === true).length;
+    } else if (key === "errorRate") {
+      // Error rate (0..1) over the calls view. Unlike `errors`, this does not
+      // grow with the session size, so one threshold works for a 1,000-call
+      // session and a 12,000-call cycle alike. Measured cycles: healthy
+      // 0.69-1.19%, burst 2.58-3.48%.
+      const calls = result.calls ?? [];
+      const errs = calls.filter((c) => c.resultIsError === true).length;
+      count = calls.length ? errs / calls.length : 0;
+    } else if (key === "unknownTools") {
+      count = Object.values(result.unknownToolNames ?? {}).reduce((a, b) => a + b, 0);
+    } else if (key === "duplicateScan") {
+      // Duplicate-avoidance runs the session (or cycle) made. The knowledge
+      // index tracks this count, so a threshold can assert the habit is being
+      // exercised: count <= max fails when the procedure went unused.
+      count = Object.values(result.duplicateScanUses ?? {}).reduce((a, b) => a + b, 0);
+    } else if (key.startsWith("missingArgs:")) {
+      count = result.missingArgs?.[key.slice("missingArgs:".length)] ?? 0;
+    } else {
+      count = Object.entries(result.errorFamilies ?? {})
+        .filter(([family]) => family.startsWith(key))
+        .reduce((a, [, n]) => a + n, 0);
+    }
+    if (count > max) {
+      exceeded.push(`${key}: ${count} > ${max}`);
+    }
+  }
+  return { exceeded };
 }
 
 const invokedDirectly = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;

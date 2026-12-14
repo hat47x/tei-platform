@@ -1,0 +1,7 @@
+workspace: model_test_cases_example_agreement
+formatVersion: 1
+sources:
+  - semantic
+
+languages:
+  - tei.authoring/v1

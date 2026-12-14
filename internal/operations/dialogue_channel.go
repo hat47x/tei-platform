@@ -7,6 +7,7 @@ import (
 	"tei/internal/application"
 	"tei/internal/core"
 	"tei/internal/ir"
+	"tei/internal/semantic"
 )
 
 // DialogueChannelSchemaVersion identifies the channel-facing read model derived
@@ -25,6 +26,12 @@ type DialogueChannel struct {
 	Kind          string `json:"kind"`
 	Target        string `json:"target"`
 	Title         string `json:"title"`
+	// Origin and OverriddenBy are carried from the operation contract so a
+	// channel that booted from this answer can tell that a declaration replaced
+	// the derived operation and which declaration it was. They are a reading,
+	// not execution authority.
+	Origin       string `json:"origin"`
+	OverriddenBy string `json:"overriddenBy,omitempty"`
 	// Binding names the capability that executes a write operation. An empty
 	// value on a write is a real gap: the operation is derived from the surface,
 	// but no declared capability can run it, so no channel can execute it yet.
@@ -55,6 +62,30 @@ type DialogueSlot struct {
 	Values   []string `json:"values,omitempty"`
 	Role     string   `json:"role,omitempty"`
 	Prompt   string   `json:"prompt"`
+	// Default is the attribute's declared initial value; the channel offers it
+	// before the caller states one. It is absent when the attribute declares none
+	// and when the declaration is an explicit empty value (the state travels in
+	// InitialValueState so "empty" and "none" never merge).
+	Default           string   `json:"default,omitempty"`
+	InitialValueState string   `json:"initialValueState,omitempty"`
+	MaxLength         *int     `json:"maxLength,omitempty"`
+	Checks            []string `json:"checks,omitempty"`
+	// OnDelete states whether the attribute's owning data declares an
+	// on-delete policy naming it. It is a facet state, not the policy itself;
+	// the operation contract carries the policy.
+	OnDelete string `json:"onDelete,omitempty"`
+	// Primitive is the primitive the declared Type denotes, following the
+	// alias chain the type definition states. It is the same resolution the
+	// screen's control and the API's schema read, so the three entries agree
+	// on what kind of value the slot takes. It is absent when the declared
+	// type does not resolve: an unresolved type is a gap the channels report,
+	// never a licence to guess a shape.
+	Primitive string `json:"primitive,omitempty"`
+	// AttributeContract is the same per-attribute facet the operation contract
+	// carries, copied unchanged. A channel branches on the facet's closed reason
+	// codes instead of parsing the prompt or a flat flag; the flat fields above
+	// stay for callers that only need them.
+	AttributeContract *AttributeOperationContract `json:"attributeContract,omitempty"`
 }
 
 // DialogueUtterance is one canonical way to say the operation. Template holds
@@ -85,6 +116,21 @@ type ChannelProjection struct {
 	Support       string   `json:"support"`
 	Reason        string   `json:"reason,omitempty"`
 	DeferredSlots []string `json:"deferredSlots,omitempty"`
+	// Route and Method carry the http-api transport an interaction command
+	// declares (U13 candidate A). They sit on the http-api projection only and
+	// are absent when no binding declares them: an empty string would read as
+	// a route, and an absent field reads as "not declared". The values are the
+	// ones `tei operation-api` publishes in paths, so the two projections
+	// cannot disagree about where a caller goes.
+	Route  string `json:"route,omitempty"`
+	Method string `json:"method,omitempty"`
+	// ViewPatterns names the patterns the Workspace declares as reading the
+	// target Data, in pattern-ID order. A read runs through `tei view
+	// -pattern`, so these are the concrete commands the CLI projection's name
+	// may take. The field is on the projection, not the channel, because it
+	// matters to the entries that run a command (cli), and it is empty unless
+	// at least one declared pattern reads the Data.
+	ViewPatterns []string `json:"viewPatterns,omitempty"`
 }
 
 const (
@@ -130,12 +176,14 @@ func BuildDialogueChannel(world ir.World, applicationID, operationID core.Canoni
 		Kind:            form.Kind,
 		Target:          form.Target,
 		Title:           form.Title,
+		Origin:          form.Origin,
+		OverriddenBy:    form.OverriddenBy,
 		Binding:         contract.Binding,
 		AuthorityLimits: append([]string(nil), dialogueChannelAuthorityLimits...),
 	}
 
 	for _, field := range form.Fields {
-		out.Slots = append(out.Slots, dialogueSlotFor(field))
+		out.Slots = append(out.Slots, dialogueSlotFor(field, semanticTypeIndex(world), form.Kind))
 	}
 	sort.Slice(out.Slots, func(i, j int) bool { return out.Slots[i].Name < out.Slots[j].Name })
 
@@ -168,14 +216,20 @@ func BuildDialogueChannel(world ir.World, applicationID, operationID core.Canoni
 	}
 	sort.Slice(out.Outcomes, func(i, j int) bool { return out.Outcomes[i].Outcome < out.Outcomes[j].Outcome })
 
-	out.Projections = dialogueProjections(out)
+	out.Projections = dialogueProjections(out,
+		dialogueViewPatterns(world, applicationID, core.CanonicalID(form.Target)),
+		capabilityHasCommandPattern(world, applicationID, out.Binding),
+		httpBindingForCapability(world, out.Binding))
 	return out, nil
 }
 
 // dialogueSlotFor turns one contract field into the slot every channel asks
 // for. The prompt is fixed wording, not a new vocabulary: it says whether the
 // value is chosen from a declared set, typed in, or supplied from the screen.
-func dialogueSlotFor(field FormField) DialogueSlot {
+// The declared type resolves to the primitive it denotes — the same resolution
+// the screen's control reads — so a voice channel can tell an integer from a
+// free-text value without a second type table.
+func dialogueSlotFor(field FormField, declared map[core.CanonicalID]semantic.Type, kind string) DialogueSlot {
 	slot := DialogueSlot{
 		Name:     string(field.Name),
 		Label:    field.Label,
@@ -185,6 +239,38 @@ func dialogueSlotFor(field FormField) DialogueSlot {
 		Key:      field.Key,
 		Values:   append([]string(nil), field.Values...),
 		Role:     field.Role,
+	}
+	// The attribute contract travels with the field; a channel that collected its
+	// own default, limit or rule list would be deriving a second meaning. A
+	// declared "explicit-empty" initial value is kept distinct from "no initial
+	// value" through InitialValueState: both have an empty Default, and only the
+	// state says which one the World declared.
+	if facet := field.AttributeContract; facet != nil {
+		// Only declared facets are published on a slot: a channel asks the caller
+		// for a value, and "the World declares no initial value" is already stated
+		// by the operation contract. Repeating every not-declared state on every
+		// slot would make the channel JSON noise without adding a declaration.
+		// An initial value is proposed only for a create: it is the value a NEW
+		// record starts with, not a value an existing record's edit should inherit.
+		if kind == "create" {
+			switch facet.InitialValue.State {
+			case attributeFacetDeclared, attributeFacetExplicitEmpty:
+				slot.InitialValueState = facet.InitialValue.State
+				slot.Default = facet.InitialValue.Value
+			}
+		}
+		slot.MaxLength = facet.SelectionRange.MaxLength
+		for _, check := range facet.Checks.Rules {
+			slot.Checks = append(slot.Checks, string(check.ID))
+		}
+		if facet.OnDelete.State == attributeFacetDeclared {
+			slot.OnDelete = attributeFacetDeclared
+		}
+		carried := *facet
+		slot.AttributeContract = &carried
+	}
+	if primitive, ok := primitiveOf(field.Type, declared); ok {
+		slot.Primitive = string(primitive)
 	}
 	label := slot.Label
 	if label == "" {
@@ -260,7 +346,17 @@ func dialogueUtterance(channel, template string, slots []string) DialogueUtteran
 // dialogueProjections states, for every channel, whether it can drive the
 // operation and what it calls it by. The order is fixed so two derivations of
 // the same contract compare equal.
-func dialogueProjections(channel DialogueChannel) []ChannelProjection {
+//
+// viewPatterns carries the patterns the Workspace declares as reading the
+// target Data, in pattern-ID order. A read has no input of its own to run the
+// Data: the pattern is the concrete command, and the derivation names the
+// declared ones instead of leaving the choice to the caller.
+//
+// hasCommandPattern reports whether a command pattern declares the operation's
+// binding, which is the route `tei view -command` actually runs. A bound
+// write without one has no receiver on the CLI: the projection reports the
+// gap instead of publishing a command that fails.
+func dialogueProjections(channel DialogueChannel, viewPatterns []string, hasCommandPattern bool, httpBinding *application.InteractionBinding) []ChannelProjection {
 	deferred := deferredSlots(channel.Slots)
 
 	gui := ChannelProjection{
@@ -289,12 +385,25 @@ func dialogueProjections(channel DialogueChannel) []ChannelProjection {
 		Support: dialogueChannelDerived,
 	}
 	switch {
-	case channel.Binding != "":
+	case channel.Binding != "" && hasCommandPattern:
 		cli.Name = "tei view -command " + channel.Binding + " -input <parameter>=<value>"
 		cli.Reason = "the -input names are the capability's parameter names, not the slot names; the operation ID is a derivation, and the CLI runs the capability"
+	case channel.Binding != "":
+		// The capability is bound but no command pattern declares it, so
+		// `view -command` has no route to run it through. Publishing the
+		// command anyway would tell a channel to send a request that fails.
+		cli.Support = dialogueChannelUnsupported
+		cli.Name = channel.Operation
+		cli.Reason = "the capability " + channel.Binding + " is bound, but no declared command pattern runs it, so the CLI has no route to this write"
 	case !isWriteKind(channel.Kind):
-		cli.Name = "tei view -pattern <pattern> -format json"
-		cli.Reason = "a read runs through the existing view route, which needs no capability; which pattern reads this Data is the caller's choice"
+		if len(viewPatterns) > 0 {
+			cli.Name = "tei view -pattern " + viewPatterns[0] + " -format json"
+			cli.ViewPatterns = append([]string(nil), viewPatterns...)
+			cli.Reason = "a read runs through the existing view route, which needs no capability; the patterns declared as reading this Data are named, and each is a concrete command"
+		} else {
+			cli.Name = "tei view -pattern <pattern> -format json"
+			cli.Reason = "a read runs through the existing view route, which needs no capability; no declared pattern reads this Data, so the caller picks a route outside this derivation"
+		}
 	default:
 		cli.Support = dialogueChannelUnsupported
 		cli.Reason = "the derived write names no capability, so no channel can execute it yet; the CLI runs capabilities rather than derived operation IDs"
@@ -304,6 +413,15 @@ func dialogueProjections(channel DialogueChannel) []ChannelProjection {
 		Name:    channel.Operation,
 		Support: dialogueChannelDerived,
 		Reason:  "the request and response schemas are derived by `tei operation-api`; the route and method are not, and both projections say so rather than inventing an endpoint",
+	}
+	// A declared http-api binding makes the route and method derivable: the
+	// projection carries the declared values, the same ones `tei operation-api`
+	// publishes in paths, so a channel that drives the operation over HTTP and
+	// a client that reads the OpenAPI document go to the same address.
+	if httpBinding != nil && httpBinding.Entry == "http-api" {
+		httpAPI.Route = httpBinding.Route
+		httpAPI.Method = httpBinding.Method
+		httpAPI.Reason = "the route and method come from the http-api binding the interaction command declares; `tei operation-api` publishes the same route in paths"
 	}
 	natural := ChannelProjection{
 		Channel:       dialogueChannelNatural,
@@ -416,6 +534,84 @@ func dialogueParameterNames(world ir.World, applicationID core.CanonicalID, capa
 		return nil
 	}
 	return out
+}
+
+// capabilityHasCommandPattern reports whether a command pattern of one
+// application declares the capability, which is the route `tei view -command`
+// runs the capability through. An empty capability answers false: there is
+// nothing to run.
+func capabilityHasCommandPattern(world ir.World, applicationID core.CanonicalID, capability string) bool {
+	if capability == "" {
+		return false
+	}
+	for _, app := range world.Applications {
+		if app.ID != applicationID {
+			continue
+		}
+		for _, pattern := range app.Patterns {
+			if pattern.Kind != application.PatternCommand && pattern.Kind != application.PatternRecord {
+				continue
+			}
+			if pattern.Interaction == nil {
+				continue
+			}
+			for _, command := range pattern.Interaction.Commands {
+				if string(command.Capability) == capability {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// dialogueViewPatterns returns the pattern IDs the application declares as
+// reading one Data, in pattern-ID order.
+//
+// A browse pattern names its Data directly (`pattern X browse { data D }`); a
+// record pattern reads one Data through its interaction; a header-detail
+// pattern reads the Data its relation points at. The CLI's read route is
+// `tei view -pattern <id>`, so naming the declared patterns turns the old
+// "the caller picks a pattern" into the concrete commands the derivation can
+// already see. A Data no declared pattern reads returns nothing, which the
+// projection reports as a gap rather than inventing a pattern.
+func dialogueViewPatterns(world ir.World, applicationID, dataID core.CanonicalID) []string {
+	var out []string
+	for _, app := range world.Applications {
+		if app.ID != applicationID {
+			continue
+		}
+		for _, pattern := range app.Patterns {
+			reads := pattern.Data == dataID
+			if pattern.Relation != "" && relationTargetsTo(world, pattern.Relation, dataID) {
+				reads = true
+			}
+			if reads {
+				out = append(out, string(pattern.ID))
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// relationTargetsTo reports whether one relation of one Data points at
+// dataID. A header-detail pattern declares the relation, and the relation's
+// target is the Data the pattern reads.
+func relationTargetsTo(world ir.World, relationID, dataID core.CanonicalID) bool {
+	for _, namespace := range world.Semantics {
+		for _, data := range namespace.Data {
+			if data.ID != dataID {
+				continue
+			}
+			for _, relation := range data.Relations {
+				if relation.ID == relationID {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // attributeLocalName is the last dot-separated segment of an attribute ID, the

@@ -4,6 +4,31 @@
 - **由来**：[旧Draft #3192](https://github.com/hat47x/tei-platform/pull/3192)（Data/Representation二つのTopology、Function-owned instance、媒体・生成軸）と[旧Draft #3222](https://github.com/hat47x/tei-platform/pull/3222)（複数Viewの選択・状態・同期）を**現main起点の一本の比較・検証計画へ統合**する。両Draftがmergeできる状態との主張ではない。
 - **重複回避**：#2495=Data Facet、#2497=構造保存写像/情報損失、#2506=Function Data Context/Result Slice、#2507=Function Pattern/表示・適合、#2582=変更影響/再取得、#2500=View→Intent、#2598=実Request対象、#1174=実Effect/Receipt、#2516=用途相対Disclosure、#997=UI/Target Adapter、#2586=実Function→Provider Read、#2514/#1180=独立ExpectedとScenario、#2621/#1124=Source Authoring/Meaning Admission。異質ConsumerはSHO #19、SUI #3391/#3392。これらの担当の第二正本を作らない。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 合成可能な表現は「局所的に表示可能」と同義でない](#1-合成可能な表現は局所的に表示可能と同義でない)
+- [2. 非単射写像は「同じ表示から同じ世界を推論しない」](#2-非単射写像は同じ表示から同じ世界を推論しない)
+- [3. Empty/Hidden/Partialには「出力に現れない依存」が残る](#3-emptyhiddenpartialには出力に現れない依存が残る)
+- [4. 選択・操作モードはPresentation state、しかし実行への影響を持ち得る](#4-選択操作モードはpresentation-stateしかし実行への影響を持ち得る)
+- [5. 開示は「値」だけでなく全出力面に相対的](#5-開示は値だけでなく全出力面に相対的)
+- [6. 横断受入：同じ反証例を二重に作らない（CX-01〜10、NOT RUN）](#6-横断受入同じ反証例を二重に作らないcx-0110not-run)
+- [7. 段階と引継ぎ](#7-段階と引継ぎ)
+- [8. 最初の製品実証を一つに絞る：実Read→Context→二表現（2026-11-07追補）](#8-最初の製品実証を一つに絞る実readcontext二表現2026-11-07追補)
+- [9. 実読取証拠の帰属・環境効果・図表Consumer（2026-11-07追補）](#9-実読取証拠の帰属環境効果図表consumer2026-11-07追補)
+- [10. 実SQLの出典を分ける：Product Queryと限定PG Referenceの非同一性（2026-11-07追補）](#10-実sqlの出典を分けるproduct-queryと限定pg-referenceの非同一性2026-11-07追補)
+- [11. 実Productの非単射と操作面の版ずれを同じ資格票へ（2026-11-07追補）](#11-実productの非単射と操作面の版ずれを同じ資格票へ2026-11-07追補)
+- [12. Product Readと三視点Diagramを並列P0にする：共通Source/Identity・異なる資格（2026-11-07追補）](#12-product-readと三視点diagramを並列p0にする共通sourceidentity異なる資格2026-11-07追補)
+- [13. 三視点FixtureとDesign Context Gateを実装入口へ接続（2026-11-07追補）](#13-三視点fixtureとdesign-context-gateを実装入口へ接続2026-11-07追補)
+- [14. Fixture実試験とSource/Lock鮮度を分離した初回採否（2026-11-07追補）](#14-fixture実試験とsourcelock鮮度を分離した初回採否2026-11-07追補)
+- [15. 三視点の入力閉包・Rule判別・Operation現在性を別資格で進める（2026-11-08追補）](#15-三視点の入力閉包rule判別operation現在性を別資格で進める2026-11-08追補)
+- [16. 必要Rule取得の二方式・Plugin Selected/Actual・CLI副作用を同じ製品受入へ接続（2026-11-08）](#16-必要rule取得の二方式plugin-selectedactualcli副作用を同じ製品受入へ接続2026-11-08)
+- [17. 単一Context Gateの成立と「空集合／引継ぎ／実効果」の判定分離（2026-11-08）](#17-単一context-gateの成立と空集合引継ぎ実効果の判定分離2026-11-08)
+- [18. 不完全CRUDの既知セル保持と多Canvasの同一Subject共有を局所受入に追加（2026-11-08）](#18-不完全crudの既知セル保持と多canvasの同一subject共有を局所受入に追加2026-11-08)
+- [19. 三種の入力Sourceから三視点へ渡す前の実体帰属（2026-11-08追補）](#19-三種の入力sourceから三視点へ渡す前の実体帰属2026-11-08追補)
+- [20. 最新mainの一機能入場：三視点・実Read・共通APIの検収を別票にする（2026-11-08）](#20-最新mainの一機能入場三視点実read共通apiの検収を別票にする2026-11-08)
+
 ## 1. 合成可能な表現は「局所的に表示可能」と同義でない
 
 SourceのData StructureをD、Function-owned Representation InstanceをV、そこから生成する文書/音声/外部Consumerの表示をWとする。

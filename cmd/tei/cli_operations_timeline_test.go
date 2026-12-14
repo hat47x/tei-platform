@@ -352,3 +352,55 @@ func TestOperationsTimelineRunsAtTheProcessBoundary(t *testing.T) {
 		t.Fatalf("envelope=%+v", envelope)
 	}
 }
+
+// A partial read must show where it ended, not only that it ended early, through
+// the command's own output rather than an internal value. #8157 decided that a
+// partial read shows the range it read; this fixes that end-to-end at the CLI
+// boundary so a script can act on the range instead of parsing the gap sentence.
+func TestOperationsTimelinePartialReadShowsThePositionItReadThrough(t *testing.T) {
+	dir := t.TempDir()
+	damaged := writeOperationsJournal(t, dir, "effects.jsonl",
+		`{"ruleId":"r1","stage":"after-commit","capability":"c1","succeeded":true}`+"\n"+
+			`{"ruleId":"r2","stage":"after-commit","capability":"c2","succeeded":true}`+"\n"+
+			"{not json\n")
+	envelope, code := runOperationsTimeline(t, "-effect-journal", damaged)
+	if code != 1 {
+		t.Fatalf("code=%d, want 1 for a partial read: %+v", code, envelope)
+	}
+	raw, err := json.Marshal(envelope.Result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report operationsTimelineReport
+	if err := json.Unmarshal(raw, &report); err != nil {
+		t.Fatalf("decode report: %v", err)
+	}
+	var found *struct {
+		ReadThrough int
+		Records     int
+		Detail      string
+	}
+	for _, journal := range report.Timeline.Journals {
+		if string(journal.Source) != "effect-journal" {
+			continue
+		}
+		found = &struct {
+			ReadThrough int
+			Records     int
+			Detail      string
+		}{journal.ReadThrough, journal.Records, journal.Detail}
+	}
+	if found == nil {
+		t.Fatalf("the effect journal was not in the report: %+v", report.Timeline.Journals)
+	}
+	if found.ReadThrough != 2 || found.Records != 2 {
+		t.Fatalf("readThrough=%d records=%d, want 2/2 (positions 1..2 were read)",
+			found.ReadThrough, found.Records)
+	}
+	if found.Detail == "" {
+		t.Fatal("the report claimed a position but did not say where the reader stopped")
+	}
+	if len(report.Timeline.Gaps) != 1 {
+		t.Fatalf("gaps=%v, want one naming the unread tail", report.Timeline.Gaps)
+	}
+}

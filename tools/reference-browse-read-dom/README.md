@@ -1,8 +1,8 @@
-# 一覧ページを実ブラウザで観測する（CI用）
+﻿# 一覧ページを実ブラウザで観測する（CI用）
 
 `tei view -environment -format html` が返す一覧（`browse`）ページを、実ブラウザで開いて**DOMで**観測する小さなAdapterです。Go側の試験（`cmd/tei/browse_read_dom_test.go`）が、使い捨てPostgreSQL・製品CLI・独立Expectedを所有し、このAdapterは「実際の画面に何が出ているか」だけを答えます。
 
-**これは製品の実行経路ではありません。** サーバを立てず、CLIが書き出したHTMLファイルを `file://` で開くだけです。認証・認可・配信は扱いません。
+**これは製品の実行経路ではありません。** 観測するのは、CLIが書き出したHTMLファイル（`file://`）か、生成したアプリが配信する頁（`http://`）です。どちらもブラウザに描かせてDOMを読むだけで、このアダプタはサーバを立てません。認証・認可・配信は扱いません。
 
 ## 何を答えるか
 
@@ -22,7 +22,7 @@
 ## 使い方
 
 ```
-node browse_read_dom.mjs <chrome-path> <file-url> <playwright-root> <width> <height>
+node browse_read_dom.mjs <chrome-path> <file-or-http-url> <playwright-root> <width> <height>
 ```
 
 `playwright-root` は `node_modules/playwright-core` を持つディレクトリです。CI では次のように固定版を入れます（ライフサイクルスクリプトは実行しない）。

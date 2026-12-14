@@ -1,0 +1,13 @@
+{
+  "schemaVersion": "tei.reference.planning-cpm-expected/v0",
+  "verdict": "computed",
+  "completion": 8,
+  "taskCount": 4,
+  "criticalTasks": ["A", "C", "D"],
+  "tasks": [
+    { "id": "A", "earliestStart": 0, "earliestFinish": 2, "latestStart": 0, "latestFinish": 2, "slack": 0, "critical": true },
+    { "id": "B", "earliestStart": 2, "earliestFinish": 5, "latestStart": 3, "latestFinish": 6, "slack": 1, "critical": false },
+    { "id": "C", "earliestStart": 2, "earliestFinish": 6, "latestStart": 2, "latestFinish": 6, "slack": 0, "critical": true },
+    { "id": "D", "earliestStart": 6, "earliestFinish": 8, "latestStart": 6, "latestFinish": 8, "slack": 0, "critical": true }
+  ]
+}

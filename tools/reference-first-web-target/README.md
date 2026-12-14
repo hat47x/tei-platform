@@ -32,29 +32,11 @@
 - Gate C Functional Evidence
 - Gate C Visual Evidence
 
-## 起動前の受理済みSource照合（#1119 / #1121）
+## 起動と効果直前の認可（#7153 判断2）
 
-通常の複合Web Targetの起動関数 `runCombinedWebTarget(ctx, reader, args)` は、Hostから渡された `sourceacceptance.Reader` を `LoadVerifiedWorkspace` に渡し、成功した **同じ `Loaded.World`** でProjectionとRunnerを構築します。Reader欠落、受理失効、Application不一致、管理対象ファイルの追加・欠落やbyte fingerprint不一致は、HTTP HandlerとRunnerの生成より前に拒否します。B/R/Tのラベルはこの照合の代わりになりません。Readerを渡した経路では診断フラグとの併用も拒否します。
+この Target は開発用サーバーです。起動は `workspace.Load` と Validation だけで、検証エラーがあれば HTTP を公開する前に診断を出して `WORKSPACE_INVALID` で止まります（読込みの失敗は `WORKSPACE_LOAD_FAILED`）。Host の受理照合（Source Reader）、`.tei/decisions/`、診断用の起動フラグはありません。
 
-照合するSource Indexは、再読込みではなく **Load時に固定したバイト列** から作ります（#1017）。次の点に注意してください。importを宣言するWorkspaceは、取り込み元の内容をSource Indexで識別できないため、`SOURCE_WORKSPACE_IMPORTS_UNBOUND` で起動前に拒否します（束縛ではなく拒否です）。Workspaceのmanifest（`tei.workspace.yaml`など）はSource Indexに含まれず、受理記録は束縛しません。`VerifiedWorkspace.Manifest` はLoad時の証拠として公開するだけです。複数ファイルの原子的な読込みと、管理対象に入らなかったファイルの検出は保証しません。
-
-**現時点のCLIは正式なHost受理元へ未接続です。** フラグを省略した通常起動は `SOURCE_ACCEPTANCE_READER_REQUIRED` で終了します。`.tei/decisions/` の記録や呼出元JSONから受理権限を生成しません。以下の既存合成fixture手順には `-diagnostic-unaccepted-source` を明示し、起動ログに `SOURCE_ACCEPTANCE_NOT_VERIFIED` を残します。この診断経路は製品G1の証拠に数えません。
-
-`tei_order_only` / `tei_repair_only` と凍結Worldの別実行ファイルは既存の診断Referenceのままで、今回のReader注入経路の対象外です。これらも正式な受理済みSourceを検証したTargetとは扱いません。
-
-回帰試験 `TestCombinedWebTargetSourceGateLiveProcesses` は、実Shared Acceptance CLIのscratch R1から合成Readerを作り、別OSプロセスで同じWeb起動コードを動かします。R1のHTTP 200・4 Validation・Command・合成Observation、旧R0、意味同一の空行R2、Reader欠落・失効・読取障害の起動拒否を検査します。これは**試験実行ファイルへの合成Reader注入**であり、配布CLIへの真正なHost Readerの接続、人的受理、実DB保存、dispatch時のHost Grant、起動後の失効、跨ファイルの原子的読込みは未実証です。G1/G2は未合格を維持します。
-
-### 暫定の受理印（D9）
-
-`-host-acceptance-store`が返す受理は、所有者の仮承認D9により`provisional`（印のない従来のDecisionは`unspecified`）です。正式な人的Acceptanceではなく、G合格・本番配備の根拠にしません。起動時に標準エラーへ`SOURCE_ACCEPTANCE_PROVISIONAL`（または`..._UNSPECIFIED`）の警告を出し、全HTTP応答に`X-TEI-Source-Acceptance-Kind`ヘッダを付けます。実行中に受理の種別が変わると、開始時の受理と一致しないため応答を止めます。詳細と見直し条件は[`reference-host-acceptance`](../reference-host-acceptance/README.md)を参照してください。
-
-## 受理済みSourceと実行時Host Grantは別のAuthority（#1119）
-
-通常の複合WebのHost起動経路では、Source Readerに加えて、独立した`HostEffectGrantReader`を注入できます。`Source Acceptance`が正常でも、`order_entry.submit_order`のCommandはHostの現在のEffect Grantが無い限り実行しません。HTTP入口のSource再照合に加え、実行直前のCommand Adapterが現在Sourceを再照合し、**authenticated subject / Action / Source Decision・Authority Revision / Model Revision**を一組としたHost Grantを要求します。受理失効、別Subject/Action/Revision、Grant失効、Reader欠落、Context取消は`HOST_EFFECT_GRANT_UNAVAILABLE`で状態更新前に拒否します。Host内部エラーの本文は公開しません。
-
-これは第二のGrant台帳や発行機構ではありません。Host Readerの真正性、Grantの発行・保存・取消、ProviderとDB内の原子的な権限＋効果のCommitは**未実装**です。既存`runCombinedWebTarget(ctx, sourceReader, args)`のみを使う場合、Sourceは一致してもEffect Readerが無いためCommandを拒否します。既存の明示`-diagnostic-unaccepted-source`は合成Scenarioの継続検証用であり、正式Host受理・Grantの証明ではありません。受理済みR1を用いる子プロセスのCommand正例テストは、**test executableだけ**に異なる二つの合成Readerを注入します。
-
-**開発・検証専用の暫定効果許可（D8）**: 明示の3つのフラグ`-provisional-effect-grant FILE`、`-provisional-effect-grant-trust FILE`、`-provisional-effect-grant-development-only`をすべて与えたときだけ、署名つきの暫定効果許可（[`reference-host-effect-grant`](../reference-host-effect-grant/README.md)が発行）を`HostEffectGrantReader`として使います。1つでも欠けるか、Hostが注入したReaderや`-diagnostic-unaccepted-source`と併用すると起動を拒否します。起動時にstderrへ`PROVISIONAL_EFFECT_GRANT_ACTIVE`の警告を出し、実行のたびにGrantと信頼ファイルを再検証します（失効・期限は再起動なしで効きます）。Subject・Resource（`order/<id>`）・Capabilityが署名と一致しない要求は拒否します。**本番の権限発行ではありません。** この許可を使って作るEvidenceのProvenanceは`provisional-grant`で、G2へ数えません。フラグ無しの既定経路は従来どおり、Commandを実行前に拒否します。
+状態を変える直前の確認は `command.hostEffect` が受け持ちます。Host はここへ本番の IAM を差し込みます（埋め込みでは `webHostWiring.hostEffect`）。認可の判断（最初の確認、セッション経路の確認、標準の `hostEffect`）は、そのたびに `-legacy-users` と `-legacy-authorization` のファイルを読み直します。そのため、送信の合間にファイルで足した権限も取り消した権限も、再起動なしで次の送信から効きます。起動時の読込みは、ファイルが読めることの確認だけに使います。効果の直前で権限が無いと分かったときは、最初の確認と同じく業務の結果として拒否し（Stage `authorization-denied`）、状態は変えません。ファイルが読めない、または壊れているときは、状態を変える前に `HOST_EFFECT_GRANT_UNAVAILABLE`（Stage `host-effect-grant-denied`）の実行エラーになります。Host が差し込む `hostEffect` は、拒否を `errHostEffectDenied` で返すと同じ扱いになります。効果の直前の `hostEffect` が拒否したときは、結果の `authorization` は最初の確認の判断（allowed）のまま残ります。拒否は Stage で判断してください。ログイン（認証）とセッションの紐付けは起動時に読んだ利用者を使うため、後から足した利用者がログインするには再起動が要ります。対象は今は `order/<id>` で渡しており、Source ID で渡すことは後続の課題です。この開発用サーバーの Evidence は G2 に数えません。実DBへの書込みフラグ（判断2の4点目。環境変数名は #7160 判断3 を待ちます）と、Evidenceの既存欄で開発サーバーの実行と見分ける仕組みはまだありません。出荷CLIの受注確定は合成状態にだけ書きます。この経路を実Chromeで確かめることは、まだしていません。
 
 ## 実行
 
@@ -64,7 +46,6 @@ Target build revisionは実際に実行するcheckoutから取得します。
 TARGET_REVISION="$(git rev-parse HEAD)"
 
 go run ./tools/reference-first-web-target \
-  -diagnostic-unaccepted-source \
   -workspace reference/workspace \
   -application order_entry \
   -baseline-id B \
@@ -105,7 +86,6 @@ curl -sS -X POST http://127.0.0.1:8080/scenario/submit \
 
 ```bash
 go run ./tools/reference-first-web-target \
-  -diagnostic-unaccepted-source \
   -workspace reference/workspace -application repair_intake \
   -baseline-id B -baseline-revision e5231839a5dcc62cce1181a2731fcb7c70d16736 \
   -target-revision "$(git rev-parse HEAD)" -listen 127.0.0.1:8080
@@ -230,7 +210,6 @@ Semantic / Functional runner単独ではVisual Fidelity Evidenceを取得しま�
 
 ```sh
 go run ./tools/reference-first-web-target \
-  -diagnostic-unaccepted-source \
   -workspace reference/workspace \
   -application order_entry \
   -baseline-id B \

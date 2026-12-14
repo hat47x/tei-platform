@@ -81,7 +81,23 @@ func (r Resolver) ExecuteBrowseQuery(
 		return BrowseQueryExecution{}, err
 	}
 
-	result, err := executor.ExecuteBrowseQuery(ctx, *resolved.Query, *resolved.Datasource, parameters)
+	// An optional input the caller left out reaches the provider as SQL NULL.
+	// The binding is written here, once, so the provider sees every declared
+	// parameter and never reports a parameter with no value. The Query's own
+	// SQL decides what an absent value means.
+	bound := make(map[string]any, len(parameters))
+	for name, value := range parameters {
+		bound[name] = value
+	}
+	for _, in := range resolved.Query.Inputs {
+		if in.Optional {
+			if _, present := bound[string(in.Name)]; !present {
+				bound[string(in.Name)] = nil
+			}
+		}
+	}
+
+	result, err := executor.ExecuteBrowseQuery(ctx, *resolved.Query, *resolved.Datasource, bound)
 	if err != nil {
 		return BrowseQueryExecution{}, fmt.Errorf("browse Pattern %sのQuery %sをDatasource %sで実行できませんでした: %w", resolved.Pattern.ID, resolved.Query.ID, resolved.Datasource.Alias, err)
 	}
@@ -140,11 +156,22 @@ func validateBrowseQueryParameters(world ir.World, q query.EmbeddedSQL, paramete
 	for _, in := range q.Inputs {
 		name := string(in.Name)
 		value, present := parameters[name]
+		// A left-out optional input is SQL NULL by declaration: the Query's own
+		// SQL decides what an absent value means, and the type checks below are
+		// for values the caller supplied, which an absent value has not. The
+		// caller binds the nil itself, so the provider sees every declared
+		// parameter and never reports a parameter with no value.
+		if !present && in.Optional {
+			continue
+		}
 		if !present {
 			return fmt.Errorf("Query %s requires input %s", q.ID, name)
 		}
-		if value == nil {
+		if value == nil && !in.Optional {
 			return fmt.Errorf("Query %s input %s is NULL without a nullable declaration", q.ID, name)
+		}
+		if value == nil {
+			continue
 		}
 		// A Workspace declares its own types as aliases of the standard ones
 		// (`type WarehouseId from std.identifier`). Binding only the literal

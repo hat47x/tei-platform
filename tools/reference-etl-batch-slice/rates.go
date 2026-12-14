@@ -28,6 +28,11 @@ type RateTable struct {
 	MonthSequence int
 	// SourceRevision is the digest of the rate file's bytes.
 	SourceRevision string
+	// Quality is the declared quality gate's answer over the rate rows, when
+	// the caller asked for it (ReadRateTableWithQuality). It is nil for the
+	// plain ReadRateTable, and a reader must not read a nil as "the table was
+	// checked": only the field's own answer speaks.
+	Quality *QualityResult
 	// Rows is the declared table, sorted by currency.
 	Rows []RateRow
 }
@@ -88,30 +93,64 @@ func (t RateTable) RateFor(currency string) (*big.Rat, error) {
 // row number. The table's business period comes from opts, never from the file,
 // so a run cannot pick a period by editing the input.
 func ReadRateTable(data *semantic.Data, types map[string]semantic.Type, input []byte, opts RateOptions) (RateTable, error) {
-	if opts.FiscalYear <= 0 || opts.MonthSequence <= 0 {
-		return RateTable{}, fmt.Errorf("the rate table's business period is required: fiscal year and month sequence")
-	}
-	if opts.BaseCurrency == "" {
-		return RateTable{}, fmt.Errorf("the rate table's base currency is required")
-	}
-	reading, err := Read(data, types, input, ReadOptions{})
+	table, _, err := readRateTableInner(data, types, input, opts)
+	return table, err
+}
+
+// ReadRateTableWithQuality reads the conversion table and evaluates the
+// declared positive rules of the rate Data over the same one Read, so the
+// table's rows are judged by the same gate the input rows go through.
+//
+// The rule must exist: a Workspace whose rate Data declares no positive rule
+// over the attribute this path requires is refused here, so a missing
+// declaration can never let a zero rate through ("宣言漏れでゼロが通る構成には
+// しない"). A row the gate refuses is refused with the rule's own answer beside
+// it, and the three-valued result rides on the table for the run record.
+func ReadRateTableWithQuality(world namespaceSource, data *semantic.Data, types map[string]semantic.Type, input []byte, opts RateOptions) (RateTable, error) {
+	table, reading, err := readRateTableInner(data, types, input, opts)
 	if err != nil {
 		return RateTable{}, err
 	}
+	ruleIDs := RuleIDsOf(world, data)
+	if len(ruleIDs) == 0 {
+		return RateTable{}, fmt.Errorf("the conversion table's Data %s declares no positive quality rule: the rate path requires one, so a missing declaration cannot let a zero rate through", data.ID)
+	}
+	quality, err := Quality(world, data, ruleIDs, reading)
+	if err != nil {
+		return RateTable{}, fmt.Errorf("evaluate the conversion table's declared quality rules: %w", err)
+	}
+	table.Quality = &quality
+	return table, nil
+}
+
+// readRateTableInner is ReadRateTable's body, which also returns the reading so
+// the quality variant can evaluate the declared rules over the same one Read
+// instead of reading the file twice.
+func readRateTableInner(data *semantic.Data, types map[string]semantic.Type, input []byte, opts RateOptions) (RateTable, Reading, error) {
+	if opts.FiscalYear <= 0 || opts.MonthSequence <= 0 {
+		return RateTable{}, Reading{}, fmt.Errorf("the rate table's business period is required: fiscal year and month sequence")
+	}
+	if opts.BaseCurrency == "" {
+		return RateTable{}, Reading{}, fmt.Errorf("the rate table's base currency is required")
+	}
+	reading, err := Read(data, types, input, ReadOptions{})
+	if err != nil {
+		return RateTable{}, Reading{}, err
+	}
 	if reading.Completeness != VComplete {
-		return RateTable{}, fmt.Errorf("the rate table could not be read to its end")
+		return RateTable{}, Reading{}, fmt.Errorf("the rate table could not be read to its end")
 	}
 	if len(reading.Findings) > 0 {
 		codes := make([]string, 0, len(reading.Findings))
 		for _, finding := range reading.Findings {
 			codes = append(codes, finding.Code)
 		}
-		return RateTable{}, fmt.Errorf("the rate table does not match its declaration: %s", strings.Join(unique(codes), ", "))
+		return RateTable{}, Reading{}, fmt.Errorf("the rate table does not match its declaration: %s", strings.Join(unique(codes), ", "))
 	}
 	if len(reading.Outcomes) > 0 {
 		for _, outcome := range reading.Outcomes {
 			if outcome.Status != OutcomeOK {
-				return RateTable{}, fmt.Errorf("rate row %d is %s: %s",
+				return RateTable{}, Reading{}, fmt.Errorf("rate row %d is %s: %s",
 					outcome.Row, outcome.Status, strings.Join(outcome.Codes, ", "))
 			}
 		}
@@ -130,19 +169,19 @@ func ReadRateTable(data *semantic.Data, types map[string]semantic.Type, input []
 		rate := row.Cell("rate")
 		base := row.Cell("base_currency")
 		if !currency.Present || !fiscalYear.Present || !monthSequence.Present || !rate.Present || !base.Present {
-			return RateTable{}, fmt.Errorf("rate row %d has an absent value", row.Row)
+			return RateTable{}, Reading{}, fmt.Errorf("rate row %d has an absent value", row.Row)
 		}
 		value, ok := parseDecimal(rate.Raw)
 		if !ok {
-			return RateTable{}, fmt.Errorf("rate row %d has a rate that is not a decimal", row.Row)
+			return RateTable{}, Reading{}, fmt.Errorf("rate row %d has a rate that is not a decimal", row.Row)
 		}
 		year, ok := new(big.Int).SetString(fiscalYear.Raw, 10)
 		if !ok {
-			return RateTable{}, fmt.Errorf("rate row %d has a fiscal year that is not an integer", row.Row)
+			return RateTable{}, Reading{}, fmt.Errorf("rate row %d has a fiscal year that is not an integer", row.Row)
 		}
 		month, ok := new(big.Int).SetString(monthSequence.Raw, 10)
 		if !ok {
-			return RateTable{}, fmt.Errorf("rate row %d has a month sequence that is not an integer", row.Row)
+			return RateTable{}, Reading{}, fmt.Errorf("rate row %d has a month sequence that is not an integer", row.Row)
 		}
 		table.Rows = append(table.Rows, RateRow{
 			Currency:      currency.Raw,
@@ -154,19 +193,19 @@ func ReadRateTable(data *semantic.Data, types map[string]semantic.Type, input []
 		})
 	}
 	if len(table.Rows) == 0 {
-		return RateTable{}, fmt.Errorf("the rate table has no rows")
+		return RateTable{}, Reading{}, fmt.Errorf("the rate table has no rows")
 	}
 	for _, row := range table.Rows {
 		if row.BaseCurrency != table.BaseCurrency {
-			return RateTable{}, fmt.Errorf("rate row %d converts into %s, not the declared base %s",
+			return RateTable{}, Reading{}, fmt.Errorf("rate row %d converts into %s, not the declared base %s",
 				row.Row, row.BaseCurrency, table.BaseCurrency)
 		}
 		if row.Rate.Sign() <= 0 {
-			return RateTable{}, fmt.Errorf("rate row %d is not a positive rate", row.Row)
+			return RateTable{}, Reading{}, fmt.Errorf("rate row %d is not a positive rate", row.Row)
 		}
 	}
 	sort.Slice(table.Rows, func(i, j int) bool { return table.Rows[i].Currency < table.Rows[j].Currency })
-	return table, nil
+	return table, reading, nil
 }
 
 // RateOptions are the inputs that decide which rate period a run applies. They

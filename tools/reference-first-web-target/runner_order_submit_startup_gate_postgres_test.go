@@ -11,16 +11,11 @@ import (
 	"tei/internal/ir"
 	"tei/internal/security/effectcommit"
 	"tei/internal/security/legacyauthorization"
-	"tei/internal/security/provisionaleffectgrant"
 )
 
 // The Runner form of the order submit store must be refused at startup when the
 // physical orders table does not match the accepted declaration (S02), like the
 // direct store. The per-write check stays (see ...SchemaNotReadyRefusesBeforeWrite).
-
-type startupGateSink struct{}
-
-func (startupGateSink) Record(effectcommit.Evidence) {}
 
 type startupGateStatus struct{}
 
@@ -45,14 +40,6 @@ func TestRunnerOrderSubmitRealPostgresStartupSchemaGate(t *testing.T) {
 	builders := map[string]func(t *testing.T) *runnerOrderSubmitStore{
 		"standard": func(t *testing.T) *runnerOrderSubmitStore {
 			s, err := newPostgresRunnerOrderSubmitStore(ctx, env.dsn, env.dsn, runnerTestSchema, env.world, grant)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return s
-		},
-		"provisional": func(t *testing.T) *runnerOrderSubmitStore {
-			s, err := newPostgresProvisionalRunnerOrderSubmitStore(ctx, env.dsn, env.dsn, runnerTestSchema, env.world,
-				provisionaleffectgrant.FileSource{}, "order_entry", "legacy-order-editor", startupGateSink{})
 			if err != nil {
 				t.Fatal(err)
 			}

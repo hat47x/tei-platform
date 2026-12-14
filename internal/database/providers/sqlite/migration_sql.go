@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"tei/internal/database/physical"
@@ -24,6 +25,29 @@ import (
 // must rebuild the table itself and say so, rather than receive statements that
 // would silently not do it.
 func RenderMigrationSQL(diff schemadiff.Diff) ([]string, error) {
+	return renderMigrationSQL(diff, nil)
+}
+
+// RenderMigrationSQLWithDesired renders one resolved Schema Diff as SQLite DDL,
+// using the Desired snapshot to render a table rebuild for the changes SQLite
+// cannot perform incrementally.
+//
+// A rebuild is SQLite's only faithful form for changing a declared type or
+// nullability, replacing a primary key, adding or dropping a unique constraint
+// or a foreign key, and renaming a constraint. The sequence is the documented
+// one: turn foreign-key enforcement off, rename the old table aside, create the
+// new table with the desired definition, copy the shared columns, drop the
+// renamed old table, recreate the indexes, check the foreign keys, and turn
+// enforcement back on.
+//
+// The caller must treat the returned statements as a rebuild: the old table is
+// dropped, and rowids change. The statements say so in order, and the caller
+// applying them sees the whole unit.
+func RenderMigrationSQLWithDesired(diff schemadiff.Diff, desired physical.SchemaSnapshot) ([]string, error) {
+	return renderMigrationSQL(diff, &desired)
+}
+
+func renderMigrationSQL(diff schemadiff.Diff, desired *physical.SchemaSnapshot) ([]string, error) {
 	if len(diff.Unresolved) > 0 {
 		return nil, fmt.Errorf("migration SQL rendering requires a fully resolved schema diff: %d unresolved comparison(s)", len(diff.Unresolved))
 	}
@@ -36,10 +60,30 @@ func RenderMigrationSQL(diff schemadiff.Diff) ([]string, error) {
 		return nil, err
 	}
 
+	// A table with any rebuild-requiring change is rebuilt as one unit from the
+	// Desired definition; its other changes are subsumed by that definition.
+	rebuildTables := map[string]bool{}
+	for _, change := range diff.Changes {
+		if _, ok := created[change.Table]; ok {
+			continue
+		}
+		if rebuildRequiring(change.Kind) {
+			rebuildTables[change.Table] = true
+		}
+	}
+	if len(rebuildTables) > 0 && desired == nil {
+		return nil, fmt.Errorf("sqlite cannot render the changes for %s incrementally: a table rebuild needs the Desired schema; use RenderMigrationSQLWithDesired", strings.Join(sortedTableNames(rebuildTables), ", "))
+	}
+
 	var incremental []string
 	var indexes []string
 	for _, change := range diff.Changes {
 		if _, ok := created[change.Table]; ok {
+			continue
+		}
+		if rebuildTables[change.Table] {
+			// The rebuild unit renders every change of this table from the
+			// Desired definition, so the individual changes are not rendered.
 			continue
 		}
 		stmt, err := renderIncrementalChange(change)
@@ -55,6 +99,14 @@ func RenderMigrationSQL(diff schemadiff.Diff) ([]string, error) {
 	}
 
 	var out []string
+	// The rebuild turns foreign-key enforcement off and checks it at the end,
+	// following SQLite's documented table-rebuild procedure. Enforcement must be
+	// toggled outside a transaction, so the statements lead the unit rather than
+	// sitting inside one.
+	foreignKeysOff := len(rebuildTables) > 0
+	if foreignKeysOff {
+		out = append(out, "PRAGMA foreign_keys=OFF;")
+	}
 	// Tables first: an index may name a table this diff creates.
 	for _, table := range order {
 		stmt, err := plans[table].render()
@@ -63,7 +115,18 @@ func RenderMigrationSQL(diff schemadiff.Diff) ([]string, error) {
 		}
 		out = append(out, stmt)
 	}
+	if len(rebuildTables) > 0 {
+		units, err := renderRebuildUnits(diff, *desired, rebuildTables)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, units...)
+	}
 	out = append(out, incremental...)
+	if foreignKeysOff {
+		out = append(out, "PRAGMA foreign_key_check;")
+		out = append(out, "PRAGMA foreign_keys=ON;")
+	}
 	createdIndexes, err := renderCreateIndexStatements(plans, order)
 	if err != nil {
 		return nil, err
@@ -71,6 +134,186 @@ func RenderMigrationSQL(diff schemadiff.Diff) ([]string, error) {
 	out = append(out, createdIndexes...)
 	out = append(out, indexes...)
 	return out, nil
+}
+
+// rebuildRequiring reports whether the change kind cannot be performed
+// incrementally in SQLite and needs the table rebuilt from its Desired
+// definition. These are the forms SQLite's ALTER TABLE does not implement.
+func rebuildRequiring(kind schemadiff.ChangeKind) bool {
+	switch kind {
+	case schemadiff.AlterColumn, schemadiff.ChangePrimaryKey,
+		schemadiff.AddUniqueConstraint, schemadiff.DropUniqueConstraint,
+		schemadiff.AddForeignKey, schemadiff.DropForeignKey,
+		schemadiff.RenameConstraint:
+		return true
+	}
+	return false
+}
+
+// sortedTableNames writes the rebuild tables in a stable order, so a refusal
+// names them the same way on every run.
+func sortedTableNames(tables map[string]bool) []string {
+	out := make([]string, 0, len(tables))
+	for name := range tables {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// renderRebuildUnits renders one rebuild unit per table, in the diff's own
+// table order. The unit renames the old table aside, creates the new table
+// with the Desired definition, copies the columns that exist on both sides,
+// drops the renamed old table, and recreates the indexes the Desired
+// definition carries.
+func renderRebuildUnits(diff schemadiff.Diff, desired physical.SchemaSnapshot, rebuildTables map[string]bool) ([]string, error) {
+	// The old column names, per table: the Desired columns are the after state,
+	// so a column the diff adds was not in the old table, and a column the diff
+	// drops was only there.
+	added := map[string]map[string]bool{}
+	dropped := map[string]map[string]bool{}
+	for _, change := range diff.Changes {
+		if !rebuildTables[change.Table] {
+			continue
+		}
+		switch change.Kind {
+		case schemadiff.AddColumn:
+			if change.Column != nil {
+				if added[change.Table] == nil {
+					added[change.Table] = map[string]bool{}
+				}
+				added[change.Table][strings.TrimSpace(change.Column.Name)] = true
+			}
+		case schemadiff.DropColumn:
+			if change.BeforeColumn != nil {
+				if dropped[change.Table] == nil {
+					dropped[change.Table] = map[string]bool{}
+				}
+				dropped[change.Table][strings.TrimSpace(change.BeforeColumn.Name)] = true
+			}
+		}
+	}
+
+	desiredTableByName := map[string]physical.Table{}
+	for _, table := range desired.Tables {
+		desiredTableByName[table.QualifiedName()] = table
+	}
+
+	var out []string
+	for _, change := range diff.Changes {
+		if !rebuildTables[change.Table] {
+			continue
+		}
+		desiredTable, ok := desiredTableByName[change.Table]
+		if !ok {
+			return nil, fmt.Errorf("sqlite cannot rebuild table %s: the Desired schema does not carry it", change.Table)
+		}
+		unit, err := renderRebuildUnit(change.Table, desiredTable, added[change.Table], dropped[change.Table])
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, unit...)
+	}
+	return out, nil
+}
+
+// renderRebuildUnit renders the rebuild sequence for one table.
+//
+// The sequence is SQLite's documented 12-step procedure's core: the new table
+// is created under a temporary name, the rows are copied, the old table is
+// dropped, and the new table takes the real name. The order matters and was
+// measured against SQLite 3.46.0: ALTER TABLE RENAME rewrites the REFERENCES
+// clauses of the tables that name the renamed table (regardless of
+// foreign_keys=OFF), so renaming the old table aside first would point every
+// referencing table's foreign keys at the aside name — a declared on-delete
+// policy would keep, but the referenced table name would be wrong, and a
+// later convergence check would see every such foreign key as dropped and
+// re-added. Creating under the temporary name and renaming the new table to
+// the real one keeps the other tables' REFERENCES clauses naming the real
+// table throughout.
+func renderRebuildUnit(table string, desiredTable physical.Table, added, dropped map[string]bool) ([]string, error) {
+	reference, err := tableReference(table)
+	if err != nil {
+		return nil, err
+	}
+	// A column the diff adds is not in the old table, so the copy cannot fill
+	// it; a NOT NULL one without a default would violate its own constraint on
+	// every copied row. The renderer cannot see the rows, so it refuses rather
+	// than emit a copy that fails partway through.
+	for _, column := range desiredTable.Columns {
+		if !added[strings.TrimSpace(column.Name)] {
+			continue
+		}
+		if !column.Nullable && strings.TrimSpace(column.Default) == "" {
+			return nil, fmt.Errorf("sqlite cannot rebuild table %s: the rebuilt definition adds NOT NULL column %s without a default, and the copied rows would violate it", table, column.Name)
+		}
+	}
+
+	schema, tableName := splitSchema(table)
+	tempQualified := tableName + "_tei_new"
+	if schema != "" {
+		tempQualified = schema + "." + tableName + "_tei_new"
+	}
+	tempTable, err := tableReference(tempQualified)
+	if err != nil {
+		return nil, err
+	}
+	tempPlan := createTablePlan{
+		table:             tempQualified,
+		columns:           desiredTable.Columns,
+		primaryKey:        desiredTable.PrimaryKey,
+		uniqueConstraints: desiredTable.UniqueConstraints,
+		foreignKeys:       desiredTable.ForeignKeys,
+	}
+	createStatement, err := tempPlan.render()
+	if err != nil {
+		return nil, fmt.Errorf("sqlite cannot rebuild table %s: %w", table, err)
+	}
+
+	var shared []physical.Column
+	for _, column := range desiredTable.Columns {
+		name := strings.TrimSpace(column.Name)
+		if added[name] || dropped[name] {
+			continue
+		}
+		shared = append(shared, column)
+	}
+	if len(shared) == 0 {
+		return nil, fmt.Errorf("sqlite cannot rebuild table %s: no column exists on both sides to copy", table)
+	}
+
+	sharedNames := strings.Join(columnNames(shared), ", ")
+
+	var out []string
+	out = append(out, createStatement)
+	out = append(out, fmt.Sprintf("INSERT INTO %s (%s) SELECT %s FROM %s;",
+		tempTable, sharedNames, sharedNames, reference))
+	out = append(out, fmt.Sprintf("DROP TABLE %s;", reference))
+	out = append(out, fmt.Sprintf("ALTER TABLE %s RENAME TO %s;", tempTable, quoteIdentifier(tableName)))
+	for _, index := range desiredTable.Indexes {
+		statement, err := renderCreateIndex(table, &index)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, statement)
+	}
+	return out, nil
+}
+
+// columnNames writes the names of one column list as quoted identifiers.
+func columnNames(columns []physical.Column) []string {
+	out := make([]string, len(columns))
+	for i, column := range columns {
+		out[i] = quoteIdentifier(strings.TrimSpace(column.Name))
+	}
+	return out
+}
+
+// splitSchemaAside returns the unqualified table name of a possibly
+// schema-qualified one.
+func splitSchemaAside(qualified string) string {
+	_, table := splitSchema(qualified)
+	return table
 }
 
 // createdTables returns the set of table names this diff creates.
@@ -185,7 +428,11 @@ func (p createTablePlan) render() (string, error) {
 		parts = append(parts, "CONSTRAINT "+quoteIdentifier(constraint.Name)+" UNIQUE ("+joinIdentifiers(constraint.Columns)+")")
 	}
 	for _, fk := range p.foreignKeys {
-		parts = append(parts, renderForeignKeyClause(p.table, fk))
+		clause, err := renderForeignKeyClause(p.table, fk)
+		if err != nil {
+			return "", err
+		}
+		parts = append(parts, clause)
 	}
 	reference, err := tableReference(p.table)
 	if err != nil {
@@ -221,13 +468,31 @@ func renderColumnDefinition(column physical.Column) (string, error) {
 	return b.String(), nil
 }
 
-func renderForeignKeyClause(table string, fk physical.ForeignKey) string {
+func renderForeignKeyClause(table string, fk physical.ForeignKey) (string, error) {
+	// The same desired physical model must mean the same thing to every
+	// provider, so the two renderers read the delete action through the one
+	// vocabulary: an unstated policy and an observed no-action both mean NO
+	// ACTION, and both render no clause.
+	var action string
+	switch physical.EffectiveForeignKeyAction(fk.OnDelete) {
+	case physical.OnDeleteNoAction:
+	case physical.OnDeleteCascade:
+		action = " ON DELETE CASCADE"
+	case physical.OnDeleteRestrict:
+		action = " ON DELETE RESTRICT"
+	case physical.OnDeleteSetNull, physical.OnDeleteSetDefault:
+		return "", fmt.Errorf("foreign key %s on %s states on-delete %q, which the foreign-key declaration language does not offer: declare cascade or restrict, or leave the column's nullability to say what a removed reference means",
+			fk.Name, table, fk.OnDelete)
+	default:
+		return "", fmt.Errorf("foreign key %s on %s states on-delete %q, which an enforcing foreign key cannot carry: preserve requires keeping the referencing rows while the key enforces their existence; state cascade or restrict, or omit the policy",
+			fk.Name, table, fk.OnDelete)
+	}
 	referenced := strings.TrimSpace(fk.ReferencedTable)
 	if strings.TrimSpace(fk.ReferencedSchema) != "" {
 		referenced = fk.ReferencedSchema + "." + referenced
 	}
-	return fmt.Sprintf("FOREIGN KEY (%s) REFERENCES %s (%s)",
-		joinIdentifiers(fk.Columns), quoteQualifiedName(referenced), joinIdentifiers(fk.ReferencedColumns))
+	return fmt.Sprintf("FOREIGN KEY (%s) REFERENCES %s (%s)%s",
+		joinIdentifiers(fk.Columns), quoteQualifiedName(referenced), joinIdentifiers(fk.ReferencedColumns), action), nil
 }
 
 // splitSchema splits a possibly schema-qualified table name.

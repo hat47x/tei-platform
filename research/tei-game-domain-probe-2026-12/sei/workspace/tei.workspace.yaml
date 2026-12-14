@@ -1,0 +1,9 @@
+workspace: tei_sei_domain_probe
+formatVersion: 1
+sources:
+  - semantic
+languages:
+  - tei.authoring/v1
+implementations:
+  - operator: sei.rule.summary_present
+    use: tei.presence.is-present

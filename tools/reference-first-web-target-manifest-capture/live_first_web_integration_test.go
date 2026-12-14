@@ -186,9 +186,6 @@ func launchActualFirstWebForCapture(t *testing.T, root, binary, app, baseline, r
 		"-legacy-authorization", "reference/legacy-auth/authorization.json",
 		"-listen", address,
 	)
-	if filepath.Base(binary) == "first-web" {
-		command.Args = append(command.Args, "-diagnostic-unaccepted-source")
-	}
 	command.Dir = root
 	command.Stdout, command.Stderr = logfile, logfile
 	if err := command.Start(); err != nil {

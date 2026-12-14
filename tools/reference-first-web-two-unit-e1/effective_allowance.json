@@ -1,0 +1,373 @@
+{
+  "frozen-world": {
+    "tei/core/effect": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/core/generation": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/core/identity": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/application": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/application/release": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/composition": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/database": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/database/migration": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/database/persistence": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/database/physical": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/database/release": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/database/sqlgen": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/decisiontable": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/driver": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/driver/queryresult": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/driver/validationread": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/environment": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/messagedecl": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/messageresolve": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/permission": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/plugin": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/query": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/realization": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/releaseplan": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/resource": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/security/effectcommit/postgres": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/security/identitylink": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/security/identitylink/oidcclaim": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/security/identitylink/oidcjws": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/security/identitylink/oidclogin": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/security/legacyauth": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/security/legacyauthorization": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/semantic": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/semantic/capabilityinvoke": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/semantic/derivationref": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/semantic/validationeval": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/settingsenv": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/settingsop": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/settingstartup": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/reference/web-composition/go-host": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/tools/reference-first-web-target/sharedprojection": [
+      "code",
+      "type-descriptor"
+    ]
+  },
+  "json-api": {
+    "tei/core/effect": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/core/generation": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/core/identity": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/core/subject": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/application": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/application/release": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/composition": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/database": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/database/migration": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/database/persistence": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/database/physical": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/database/release": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/database/sqlgen": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/decisiontable": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/deployment/executor": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/driver": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/driver/queryresult": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/driver/validationread": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/environment": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/functioncontext": [
+      "type-descriptor"
+    ],
+    "tei/internal/messagedecl": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/messageresolve": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/permission": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/plugin": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/plugin/implementation": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/query": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/realization": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/releaseplan": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/resource": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/security/effectcommit/postgres": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/security/identitylink": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/security/identitylink/oidcclaim": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/security/identitylink/oidcjws": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/security/identitylink/oidclogin": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/security/legacyauth": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/security/legacyauthorization": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/semantic": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/semantic/capabilityinvoke": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/semantic/derivationref": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/semantic/validationeval": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/settingsenv": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/settingsop": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/settingstartup": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/sourceindex": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/stdlib": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/subject": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/syntax": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/validation": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/workspace": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/reference/web-composition/go-host": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/tools/reference-first-web-target/sharedprojection": [
+      "code",
+      "type-descriptor"
+    ]
+  }
+}

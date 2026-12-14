@@ -282,7 +282,7 @@ func BuildDialogueBinding(channel DialogueChannel, slotName, raw string) (Dialog
 		out.Reason = "the value is not one of the declared values: " + strings.Join(slot.Values, ", ")
 		return out, nil
 	}
-	if reason, ok := dialoguePrimitiveRefusal(slot.Type, raw); !ok {
+	if reason, ok := dialoguePrimitiveRefusal(slot.Primitive, slot.Type, raw); !ok {
 		out.Reason = reason
 		return out, nil
 	}
@@ -301,11 +301,20 @@ func dialogueValueDeclared(values []string, raw string) bool {
 }
 
 // dialoguePrimitiveRefusal checks the spellings a channel can hear against the
-// declared primitive type. ok is true when the value is acceptable. A type this
-// function does not know is accepted: an unknown type is not evidence against
-// the value, and inventing a grammar for it would refuse valid input.
-func dialoguePrimitiveRefusal(typeRef, raw string) (string, bool) {
-	switch typeRef {
+// primitive the declared type denotes. The primitive arrives already resolved
+// by the channel derivation — the same resolution the screen's control and the
+// API's schema read — so an alias of a number is checked as a number here
+// without a second type table. ok is true when the value is acceptable.
+//
+// The check falls back to the declared type when no primitive was resolved, so
+// a channel a caller assembled by hand keeps the behaviour it declared. A type
+// neither names is accepted: an unknown type is not evidence against the value,
+// and inventing a grammar for it would refuse valid input.
+func dialoguePrimitiveRefusal(primitive, typeRef, raw string) (string, bool) {
+	if primitive == "" {
+		primitive = typeRef
+	}
+	switch primitive {
 	case "std.integer", "std.decimal", "std.money", "std.number":
 		trimmed := strings.TrimSpace(raw)
 		if trimmed == "" {

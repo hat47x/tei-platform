@@ -31,6 +31,17 @@ const (
 	pdfFontSize   = 10.0
 )
 
+// builtinPDFFace names the Helvetica, Helvetica-Bold, and Helvetica-Oblique family.
+const builtinPDFFace = "Helvetica"
+
+func effectiveFontName(font *embeddedFont) string {
+	name := sanitizeFontName(font.Name)
+	if name == "" {
+		return "TEIEmbeddedFont"
+	}
+	return name
+}
+
 // PDFOptions selects the layout. The zero value is one report: title, sections,
 // footer, page numbers. Book adds a title page and a table of contents with the
 // page each section starts on, which is what makes the same document a booklet
@@ -40,6 +51,12 @@ type PDFOptions struct {
 	// Landscape widens the page for wide tables. It is a layout choice, not a
 	// change to the document.
 	Landscape bool
+	// Font is a TrueType font program the caller supplies, used for every
+	// character the built-in faces cannot encode. TEI does not bundle a font and
+	// does not read one from the operating system by itself: a font is a licensed
+	// asset, so the caller chooses it and answers for its terms. When Font is
+	// empty, text outside the built-in faces is refused as before.
+	Font []byte
 }
 
 // PDF renders the document with the default layout.
@@ -47,14 +64,28 @@ func PDF(document Document) ([]byte, error) { return PDFWithOptions(document, PD
 
 // PDFWithOptions renders the document.
 func PDFWithOptions(document Document, options PDFOptions) ([]byte, error) {
+	bytes, _, err := pdfWithOptionsFace(document, options)
+	return bytes, err
+}
+
+func pdfWithOptionsFace(document Document, options PDFOptions) ([]byte, string, error) {
 	if err := document.Validate(); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	width, height := pdfPageWidth, pdfPageHeight
 	if options.Landscape {
 		width, height = height, width
 	}
 	layout := newPDFLayout(width, height)
+	face := builtinPDFFace
+	if len(options.Font) > 0 {
+		font, err := trueTypeFont(options.Font)
+		if err != nil {
+			return nil, "", err
+		}
+		layout.font = font
+		face = effectiveFontName(font)
+	}
 	if options.Book {
 		layout.cover(document)
 	}
@@ -68,9 +99,16 @@ func PDFWithOptions(document Document, options PDFOptions) ([]byte, error) {
 	}
 	sectionPages := layout.body(document, startPage)
 	if options.Book {
+		// The index is laid before the contents is written, so the contents
+		// can name the page the index starts on. The file's page order is
+		// unchanged: the pages the contents reserves are held apart from the
+		// page list, and the assembly inserts them after the cover.
+		layout.writeIndexPage(document, tocPages)
 		layout.writeTableOfContents(document, sectionPages, tocPages)
+		layout.writeColophon(document)
 	}
-	return layout.bytes(document)
+	bytes, err := layout.bytes(document)
+	return bytes, face, err
 }
 
 type pdfText struct {
@@ -96,8 +134,19 @@ type pdfLayout struct {
 	page          *pdfPage
 	pages         []*pdfPage
 	y             float64
-	toc           *pdfPage
-	tocEntries    []tocEntry
+	// tocs holds the pages the contents reserves, in the order the reader
+	// sees them. The layout lays them after the body and the index, so the
+	// contents can name the pages those carry; the assembly holds them apart
+	// from the page list and inserts them after the cover.
+	tocs       []*pdfPage
+	tocEntries []tocEntry
+	// indexStart is the reader position the first index page takes, when
+	// writeIndexPage laid one; 0 when it laid none. The contents' Index line
+	// names the page the index starts on with it.
+	indexStart int
+	// font is the caller-supplied face, when one was supplied. It is nil for the
+	// built-in Latin faces, which is the default and needs no font program.
+	font *embeddedFont
 }
 
 type tocEntry struct {
@@ -133,6 +182,26 @@ func (l *pdfLayout) line(x1, y1, x2, y2 float64) {
 
 func (l *pdfLayout) available() float64 { return l.width - 2*pdfMargin }
 
+// measure returns the width of text at size, in points, using the face that will
+// draw it. Measuring with one face and drawing with another is how a report ends
+// up wrapping or truncating in the wrong place, so the two go through one call.
+func (l *pdfLayout) measure(text string, size float64) float64 {
+	if l.font != nil {
+		return l.font.Measure(text) * size
+	}
+	return textWidth(text, size)
+}
+
+// wrap breaks text into lines that fit width, measured with the page's face.
+func (l *pdfLayout) wrap(text string, width, size float64) []string {
+	return wrapWith(text, width, func(candidate string) float64 { return l.measure(candidate, size) })
+}
+
+// truncateTo cuts text to width, measured with the page's face.
+func (l *pdfLayout) truncateTo(text string, width, size float64) string {
+	return truncateWith(text, width, func(candidate string) float64 { return l.measure(candidate, size) })
+}
+
 // cover writes a title page.
 func (l *pdfLayout) cover(document Document) {
 	l.y = l.height * 0.62
@@ -144,6 +213,87 @@ func (l *pdfLayout) cover(document Document) {
 		l.text(pdfMargin, l.y, 9, false, false, "semantics "+document.Source.SemanticFingerprint)
 	}
 	l.newPage()
+}
+
+// writeIndexPage lays the book's index: the terms the body carries and the
+// pages a reader finds them on.
+//
+// tocPages is the number of pages the contents reserves. The pages the index
+// names are reader positions, counted from the cover: the pages the contents
+// reserves sit between the cover and the body, so every body page shifts by
+// them. A body that produces no terms lays no index page, and the contents
+// then has no Index line to name.
+func (l *pdfLayout) writeIndexPage(document Document, tocPages int) {
+	entries := BookIndexOf(document, l.bodyTexts())
+	if len(entries) == 0 {
+		return
+	}
+	// A body page's reader position is the cover, the pages the contents
+	// reserves, and the page's place in the body.
+	offset := 1 + tocPages
+	// The contents' Index line, when the book carries one, names the page the
+	// index starts on: the reader position the first index page takes, which
+	// is one past the pages the file will hold before it — the cover, the
+	// pages the contents reserves, and the body.
+	l.indexStart = offset + len(l.pages)
+	l.newPage()
+	l.text(pdfMargin, l.y, 16, true, false, "Index")
+	l.y -= 24
+	for _, entry := range entries {
+		pages := make([]string, len(entry.Pages))
+		for i, page := range entry.Pages {
+			pages[i] = strconv.Itoa(page + offset)
+		}
+		for _, line := range l.wrap(entry.Term+" "+strings.Join(pages, ", "), l.available(), pdfFontSize) {
+			l.ensureSpace(pdfLeading)
+			l.text(pdfMargin, l.y, pdfFontSize, false, false, line)
+			l.y -= pdfLeading
+		}
+	}
+}
+
+// writeColophon appends the book's colophon: the page that says what the book
+// was made from.
+//
+// A reader who is handed a printed book has no way to open the file it came
+// from, so the colophon repeats the facts a later reader needs to know which
+// revision of the meaning the book was rendered from, and which layout asset
+// and face were used. It is the last page, so it does not disturb the page
+// numbers the contents promised.
+func (l *pdfLayout) writeColophon(document Document) {
+	l.newPage()
+	l.y = l.height * 0.7
+	l.text(pdfMargin, l.y, 12, true, false, "Colophon")
+	l.y -= 20
+	for _, line := range colophonLines(document) {
+		for _, wrapped := range l.wrap(line, l.available(), pdfFontSize) {
+			l.text(pdfMargin, l.y, pdfFontSize, false, false, wrapped)
+			l.y -= pdfLeading
+		}
+	}
+}
+
+// colophonLines lists the facts the colophon carries, in the order a reader
+// asks for them: what it is, which meaning, which layout, which face. A fact
+// the document does not carry is left out rather than filled with a default.
+func colophonLines(document Document) []string {
+	var lines []string
+	lines = append(lines, "report "+document.Source.Pattern)
+	lines = append(lines, "application "+document.Source.Application)
+	if document.Source.SemanticFingerprint != "" {
+		lines = append(lines, "rendered from meaning "+document.Source.SemanticFingerprint)
+	}
+	if template := document.Source.Template; template != nil {
+		line := "layout " + template.Name
+		if template.Fingerprint != "" {
+			line += " " + template.Fingerprint
+		}
+		lines = append(lines, line)
+	}
+	if document.Source.PrintTemplate != "" && document.Source.Template == nil {
+		lines = append(lines, "layout "+document.Source.PrintTemplate+" (declared, no asset)")
+	}
+	return lines
 }
 
 func (l *pdfLayout) tableOfContentsPageCount(document Document) int {
@@ -165,26 +315,73 @@ func (l *pdfLayout) tableOfContentsPageCount(document Document) int {
 
 // writeTableOfContents fills the pages reserved for the contents. They were
 // counted before the body was laid out, so the page numbers the body recorded
-// stay correct.
+// stay correct. When the body laid an index, the contents closes with the
+// Index line: the word in place of a numbered heading, and the page the index
+// starts on.
+//
+// The reserved pages are filled in order, at most perPage entry lines each:
+// the "Contents" title occupies the first page's head, and a continuation page
+// of the same contents carries no repeated title. The Index line, when the
+// book carries one, is the last entry and flows onto the last page. A contents
+// that fits one page fills one page, as the single-page layout always did.
 func (l *pdfLayout) writeTableOfContents(document Document, sectionPages map[string]int, pages int) {
 	if pages == 0 {
 		return
 	}
-	l.toc = &pdfPage{}
+	perPage := int((l.height - 2*pdfMargin) / pdfLeading)
+	if perPage <= 0 {
+		perPage = 1
+	}
+	// The numbering is computed once, from the document, and the contents and
+	// the body both use it: a reader who quotes "2. Header" and a reader who
+	// reads the contents page see the same text.
+	numbering := BookNumberingOf(document, sectionPages, pages)
+	// The entry lines the contents carries, in reading order: every chapter,
+	// then the Index line when the body laid one.
+	type tocLine struct {
+		heading string
+		number  string
+	}
+	lines := make([]tocLine, 0, len(numbering.Chapters)+1)
+	for _, chapter := range numbering.Chapters {
+		lines = append(lines, tocLine{heading: ChapterHeading(chapter.Number, chapter.Heading), number: strconv.Itoa(chapter.Page)})
+	}
+	if l.indexStart > 0 {
+		// The index closes the contents when the body laid one: the word takes
+		// the place of a numbered heading, and the number is the page the
+		// reader finds the index on.
+		lines = append(lines, tocLine{heading: "Index", number: strconv.Itoa(l.indexStart)})
+	}
+	l.tocs = make([]*pdfPage, 0, pages)
 	previous := l.page
-	l.page = l.toc
-	l.y = l.height - pdfMargin
-	l.text(pdfMargin, l.y, 16, true, false, "Contents")
-	l.y -= 24
-	for _, section := range document.Sections {
-		if section.Heading == "" {
-			continue
+	entry := 0
+	for filled := 0; filled < pages; filled++ {
+		toc := &pdfPage{}
+		l.tocs = append(l.tocs, toc)
+		l.page = toc
+		l.y = l.height - pdfMargin
+		if filled == 0 {
+			// The contents title occupies the first page's head; a
+			// continuation page carries no repeated title.
+			l.text(pdfMargin, l.y, 16, true, false, "Contents")
+			l.y -= 24
 		}
-		page := sectionPages[section.Heading]
-		l.text(pdfMargin, l.y, pdfFontSize, false, false, section.Heading)
-		number := strconv.Itoa(page)
-		l.text(l.width-pdfMargin-textWidth(number, pdfFontSize), l.y, pdfFontSize, false, false, number)
-		l.y -= pdfLeading
+		// Every page but the last holds at most perPage entry lines, the
+		// count the reservation spent, and the next page carries what
+		// spilled. The last page takes whatever remains, so a line the
+		// reservation counted — the Index line included — is never left
+		// undrawn, and a contents that fits one page fills that one page
+		// exactly as the single-page layout always did.
+		limit := perPage
+		if filled == pages-1 {
+			limit = len(lines) - entry
+		}
+		for count := 0; count < limit && entry < len(lines); count++ {
+			l.text(pdfMargin, l.y, pdfFontSize, false, false, lines[entry].heading)
+			l.text(l.width-pdfMargin-l.measure(lines[entry].number, pdfFontSize), l.y, pdfFontSize, false, false, lines[entry].number)
+			l.y -= pdfLeading
+			entry++
+		}
 	}
 	l.page = previous
 }
@@ -209,21 +406,40 @@ func (l *pdfLayout) body(document Document, startPage int) map[string]int {
 		l.text(pdfMargin, l.y, 9, false, false, "semantics "+document.Source.SemanticFingerprint)
 		l.y -= 10
 	}
+	// The template asset the report was rendered from. Its fingerprint, not its
+	// name, is what identifies the layout: the same name can point at different
+	// bytes after the asset is edited.
+	if template := document.Source.Template; template != nil {
+		line := "template " + template.Name
+		if template.Fingerprint != "" {
+			line += " " + template.Fingerprint
+		}
+		l.text(pdfMargin, l.y, 9, false, false, line)
+		l.y -= 10
+	}
 	l.y -= 8
 
+	// The chapter numbers follow the document's order and are shared with the
+	// contents page, so a reader who quotes "2. Header" and a reader who reads
+	// the contents page see the same text.
+	numbering := BookNumberingOf(document, sectionPages, 0)
+	chapterOf := make(map[string]int, len(numbering.Chapters))
+	for _, chapter := range numbering.Chapters {
+		chapterOf[chapter.Heading] = chapter.Number
+	}
 	for _, section := range document.Sections {
 		if section.Heading != "" {
 			l.ensureSpace(2 * pdfLeading)
 			if _, seen := sectionPages[section.Heading]; !seen {
 				sectionPages[section.Heading] = startPage + len(l.pages) - bodyStart
 			}
-			l.text(pdfMargin, l.y, 12, true, false, section.Heading)
+			l.text(pdfMargin, l.y, 12, true, false, ChapterHeading(chapterOf[section.Heading], section.Heading))
 			l.y -= pdfLeading + 2
 		}
 		for _, field := range section.Fields {
 			label := field.Label
 			value := field.Value.Display()
-			for _, line := range wrapText(label+": "+value, l.available(), pdfFontSize) {
+			for _, line := range l.wrap(label+": "+value, l.available(), pdfFontSize) {
 				l.ensureSpace(pdfLeading)
 				l.text(pdfMargin, l.y, pdfFontSize, false, false, line)
 				l.y -= pdfLeading
@@ -233,7 +449,7 @@ func (l *pdfLayout) body(document Document, startPage int) map[string]int {
 			l.table(section.Table)
 		}
 		for _, note := range section.Notes {
-			for _, line := range wrapText(note, l.available(), pdfFontSize) {
+			for _, line := range l.wrap(note, l.available(), pdfFontSize) {
 				l.ensureSpace(pdfLeading)
 				l.text(pdfMargin, l.y, pdfFontSize-1, false, true, line)
 				l.y -= pdfLeading
@@ -249,7 +465,7 @@ func (l *pdfLayout) body(document Document, startPage int) map[string]int {
 // drawn again on it; both are the Pattern's declarations, not a guess from row
 // heights.
 func (l *pdfLayout) table(table *Table) {
-	widths := tableWidths(table, l.available())
+	widths := l.tableWidths(table, l.available())
 	rowHeight := pdfLeading
 	// drawHeader draws the column names and returns the height it consumed. The
 	// caller decides whether there is room for it plus a row, so the header is
@@ -258,7 +474,7 @@ func (l *pdfLayout) table(table *Table) {
 		height := rowHeight
 		x := pdfMargin
 		for i, column := range table.Columns {
-			for _, line := range wrapText(column, widths[i]-4, pdfFontSize) {
+			for _, line := range l.wrap(column, widths[i]-4, pdfFontSize) {
 				l.text(x+2, l.y, pdfFontSize, true, false, line)
 				l.y -= rowHeight
 				height += rowHeight
@@ -294,7 +510,7 @@ func (l *pdfLayout) table(table *Table) {
 			if j >= len(widths) {
 				break
 			}
-			l.text(x+2, l.y, pdfFontSize, false, false, truncate(cell.Display(), widths[j]-4, pdfFontSize))
+			l.text(x+2, l.y, pdfFontSize, false, false, l.truncateTo(cell.Display(), widths[j]-4, pdfFontSize))
 			x += widths[j]
 		}
 		l.y -= rowHeight
@@ -304,16 +520,16 @@ func (l *pdfLayout) table(table *Table) {
 	}
 }
 
-func tableWidths(table *Table, available float64) []float64 {
+func (l *pdfLayout) tableWidths(table *Table, available float64) []float64 {
 	widths := make([]float64, len(table.Columns))
 	total := 0.0
 	for i, column := range table.Columns {
-		width := textWidth(column, pdfFontSize) + 8
+		width := l.measure(column, pdfFontSize) + 8
 		for _, row := range table.Rows {
 			if i >= len(row) {
 				continue
 			}
-			if candidate := textWidth(row[i].Display(), pdfFontSize) + 8; candidate > width {
+			if candidate := l.measure(row[i].Display(), pdfFontSize) + 8; candidate > width {
 				width = candidate
 			}
 		}
@@ -341,25 +557,28 @@ func sum(values []float64) float64 {
 	return total
 }
 
-// truncate cuts text that does not fit a cell. It cuts at a character boundary
-// and marks the cut, so a shortened value is visible as shortened.
-func truncate(text string, width, size float64) string {
-	if textWidth(text, size) <= width {
+// truncateWith cuts text that does not fit a cell, measuring with measure. It
+// cuts at a character boundary and marks the cut, so a shortened value is
+// visible as shortened.
+func truncateWith(text string, width float64, measure func(string) float64) string {
+	if measure(text) <= width {
 		return text
 	}
 	runes := []rune(text)
 	for len(runes) > 0 {
 		runes = runes[:len(runes)-1]
-		if textWidth(string(runes)+"…", size) <= width {
+		if measure(string(runes)+"…") <= width {
 			return string(runes) + "…"
 		}
 	}
 	return ""
 }
 
-// wrapText breaks text into lines that fit width. A word longer than the line
-// is split rather than allowed to overflow.
-func wrapText(text string, width, size float64) []string {
+// wrapWith breaks text into lines that fit width, measuring with measure. Text
+// without spaces — Japanese, for one — is broken between characters rather than
+// allowed to overflow, because a report that silently runs off the page is worse
+// than one that breaks mid-word.
+func wrapWith(text string, width float64, measure func(string) float64) []string {
 	if text == "" {
 		return []string{""}
 	}
@@ -371,7 +590,7 @@ func wrapText(text string, width, size float64) []string {
 		if current != "" {
 			candidate = current + " " + word
 		}
-		if textWidth(candidate, size) <= width {
+		if measure(candidate) <= width {
 			current = candidate
 			continue
 		}
@@ -379,13 +598,14 @@ func wrapText(text string, width, size float64) []string {
 			lines = append(lines, current)
 			current = ""
 		}
-		for textWidth(word, size) > width && len(word) > 1 {
-			cut := len(word) - 1
-			for cut > 1 && textWidth(word[:cut], size) > width {
+		for measure(word) > width && len([]rune(word)) > 1 {
+			runes := []rune(word)
+			cut := len(runes) - 1
+			for cut > 1 && measure(string(runes[:cut])) > width {
 				cut--
 			}
-			lines = append(lines, word[:cut])
-			word = word[cut:]
+			lines = append(lines, string(runes[:cut]))
+			word = string(runes[cut:])
 		}
 		current = word
 	}
@@ -503,12 +723,21 @@ func (l *pdfLayout) bytes(document Document) ([]byte, error) {
 	fontBold := add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>")
 	fontItalic := add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique /Encoding /WinAnsiEncoding >>")
 	_ = fontItalic
+	// The four font objects follow the reserved catalog, page tree and
+	// built-in fonts. The last object (Type0) is the page's font resource.
+	embedded := 0
+	if l.font != nil {
+		for _, body := range fontObjects(l.font, len(objects)+1) {
+			embedded = add(body)
+		}
+	}
 
 	// The contents pages were reserved before the body, so the page order in
-	// the file is cover, contents, body.
-	ordered := make([]*pdfPage, 0, len(l.pages))
-	if l.toc != nil {
-		ordered = append(ordered, l.pages[0], l.toc)
+	// the file is cover, the contents' pages in order, body.
+	ordered := make([]*pdfPage, 0, len(l.pages)+len(l.tocs))
+	if len(l.tocs) > 0 {
+		ordered = append(ordered, l.pages[0])
+		ordered = append(ordered, l.tocs...)
 		ordered = append(ordered, l.pages[1:]...)
 	} else {
 		ordered = append(ordered, l.pages...)
@@ -516,15 +745,19 @@ func (l *pdfLayout) bytes(document Document) ([]byte, error) {
 	total := len(ordered)
 	pageIDs := make([]int, 0, total)
 	for i, page := range ordered {
-		stream, err := pageStream(page, i+1, total, document)
+		stream, err := pageStream(page, i+1, total, document, l.font)
 		if err != nil {
 			return nil, err
 		}
 		contentID := add(fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(stream), stream))
+		fontResources := fmt.Sprintf("/F1 %d 0 R /F2 %d 0 R /F3 %d 0 R", fontRegular, fontBold, fontItalic)
+		if embedded != 0 {
+			fontResources += fmt.Sprintf(" /F4 %d 0 R", embedded)
+		}
 		pageID := add(fmt.Sprintf(
 			"<< /Type /Page /Parent %d 0 R /MediaBox [0 0 %.2f %.2f] "+
-				"/Resources << /Font << /F1 %d 0 R /F2 %d 0 R /F3 %d 0 R >> >> /Contents %d 0 R >>",
-			pageTree, l.width, l.height, fontRegular, fontBold, fontItalic, contentID))
+				"/Resources << /Font << %s >> >> /Contents %d 0 R >>",
+			pageTree, l.width, l.height, fontResources, contentID))
 		pageIDs = append(pageIDs, pageID)
 	}
 
@@ -569,29 +802,39 @@ func documentID(document Document, pages []*pdfPage) string {
 
 // pageStream draws one page. The footer carries the source pattern and the page
 // number, so a sheet separated from the file can still say where it came from.
-func pageStream(page *pdfPage, number, total int, document Document) (string, error) {
+func pageStream(page *pdfPage, number, total int, document Document, font *embeddedFont) (string, error) {
 	var out strings.Builder
 	for _, line := range page.lines {
 		fmt.Fprintf(&out, "%.2f w %.2f %.2f m %.2f %.2f l S\n", line.width, line.x1, line.y1, line.x2, line.y2)
 	}
 	for _, text := range page.texts {
-		encoded, err := pdfString(text.text)
+		encoded, err := drawString(text.text, font)
 		if err != nil {
 			return "", err
 		}
-		font := "F1"
+		if font != nil {
+			// Identity-H addresses glyphs, so one font serves bold and regular:
+			// the face that was supplied is the face that is drawn.
+			fmt.Fprintf(&out, "BT /F4 %.2f Tf %.2f %.2f Td <%s> Tj ET\n", text.size, text.x, text.y, encoded)
+			continue
+		}
+		name := "F1"
 		if text.bold {
-			font = "F2"
+			name = "F2"
 		}
 		if text.italic {
-			font = "F3"
+			name = "F3"
 		}
-		fmt.Fprintf(&out, "BT /%s %.2f Tf %.2f %.2f Td %s Tj ET\n", font, text.size, text.x, text.y, encoded)
+		fmt.Fprintf(&out, "BT /%s %.2f Tf %.2f %.2f Td %s Tj ET\n", name, text.size, text.x, text.y, encoded)
 	}
 	footer := document.Source.Pattern + "  " + strconv.Itoa(number) + " / " + strconv.Itoa(total)
-	encoded, err := pdfString(footer)
+	encoded, err := drawString(footer, font)
 	if err != nil {
 		return "", err
+	}
+	if font != nil {
+		fmt.Fprintf(&out, "BT /F4 8 Tf %.2f 24 Td <%s> Tj ET\n", pdfMargin, encoded)
+		return out.String(), nil
 	}
 	fmt.Fprintf(&out, "BT /F1 8 Tf %.2f 24 Td %s Tj ET\n", pdfMargin, encoded)
 	return out.String(), nil

@@ -12,6 +12,27 @@ Related:
 - `docs/architecture.md`
 - `docs/business-system-design.md`
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 目的](#1-目的)
+- [2. 分類軸](#2-分類軸)
+- [3. Current Referenceのauthority map](#3-current-referenceのauthority-map)
+- [4. A — Human-authored irreducible meaning](#4-a--human-authored-irreducible-meaning)
+- [5. C — Native external authoritative asset](#5-c--native-external-authoritative-asset)
+- [6. D — Realization / Environment-specific detail](#6-d--realization--environment-specific-detail)
+- [7. B — Mechanically derived projection / golden](#7-b--mechanically-derived-projection--golden)
+- [8. E — Observed / runtime-only information](#8-e--observed--runtime-only-information)
+- [9. F — Proposal / Evidence / non-canonical Reference](#9-f--proposal--evidence--non-canonical-reference)
+- [10. Apparent duplication audit](#10-apparent-duplication-audit)
+- [11. Reduction candidates](#11-reduction-candidates)
+- [12. Authoring Necessity Test](#12-authoring-necessity-test)
+- [13. Definition-centeredな最小核](#13-definition-centeredな最小核)
+- [14. X-TEA / XEADから見た示唆](#14-x-tea--xeadから見た示唆)
+- [15. P0-1結論](#15-p0-1結論)
+- [16. Reopen conditions](#16-reopen-conditions)
+
 ## 1. 目的
 
 Definition-centered feedback loopのP0-1として、現行`order_entry` Referenceを中心に、Repository上の定義・native asset・realization・golden・observed fixture・Business Procedure Referenceを分類する。

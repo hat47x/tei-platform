@@ -46,18 +46,33 @@ code --extensionDevelopmentPath=<このディレクトリ> <Workspace>/semantic/
 
 三つの検査を、実在のエディタに対して実行します。
 
-### その1：エディタが持つ診断を、エディタ自身に聞く（`run-in-editor.mjs`）
+### その1：エディタが持つ診断と、ナビゲーションを、エディタ自身に聞く（`run-in-editor.mjs`）
 
-`@vscode/test-electron` で**本物のVS Codeを起動し、拡張ホストの中で試験を走らせ**、`vscode.languages.getDiagnostics` でエディタが実際に保持している診断を読みます。これがE1の中心です。
+`@vscode/test-electron` で**本物のVS Codeを起動し、拡張ホストの中で試験を走らせ**、エディタのAPIで**実際に保持しているもの**を読みます。E1の中心です。
 
 ```text
-E1-EDITOR-INFO extensionFound=true folders=...\ws languageId=tei serverPath=...\tei-lsp.exe workspace=...\ws
-E1-EDITOR-INFO activated the extension explicitly
-E1-EDITOR-PASS diagnostics=1 code=PARSE_ERROR range=5:0-5:8
-E1-EDITOR-PASS: the editor holds the diagnostic the TEI server published
+E1-EDITOR-INFO extensionFound=true active=true folders=...\editor languageId=tei serverPath=...\tei-lsp.exe
+E1-EDITOR-PASS diagnostics=1 code=RULE_PHYSICAL_ENFORCEMENT_UNDECLARED range=6:11-6:47
+E1-EDITOR-PASS definition=...\reference\workspace\semantic\sales\order.tei:6:5-6:10
+E1-EDITOR-PASS references=3 at=["order.tei:21","validation.tei:8","validation.tei:12"]
+E1-EDITOR-PASS documentSymbols=22 names=["sales","sales.order_id","sales.order_line_id","sales.order_status","sales.order","sales.order.order_id"]
+E1-EDITOR-PASS completions=24 includes-sales.order at 7:35
+E1-EDITOR-PASS: the editor holds the diagnostic the TEI server published, and navigation, references, the outline and completion all work through the editor
 ```
 
-`diagnostics=1 code=PARSE_ERROR` は、**TEIサーバが返した診断が、実エディタの診断コレクションに入っている**という意味です。「サーバが答えた」でも「拡張が起動した」でもなく、**エディタが保持している**ことを、エディタのAPIで確かめています。入力には意図的なパースエラーを入れてあり、診断0件では通りません。
+五つの経路を、**別々**に、利用者が使うのと同じコマンドで確かめています。
+
+| 能力 | エディタで呼ぶもの | 確かめたこと |
+| --- | --- | --- |
+| 診断 | `vscode.languages.getDiagnostics` | TEIサーバの診断が**実エディタの診断コレクション**に入っている |
+| 定義への移動 | `vscode.executeDefinitionProvider` | 宣言位置を指す `Location` が返る |
+| 参照を辿る | `vscode.executeReferenceProvider` | 宣言1件と使用2件、計3件が返る |
+| アウトライン | `vscode.executeDocumentSymbolProvider` | 22件のシンボル、`sales.order` を含む |
+| 補完 | `vscode.executeCompletionItemProvider` | 接頭辞 `sales.or` に `sales.order` が含まれる |
+
+「サーバが答えた」（stdio）でも「拡張が起動した」（ログ）でもなく、**すべてエディタのAPIで、編集者が触る経路そのもの**で確かめています。
+
+対象はリポジトリ自身の `reference/workspace`（読み取り専用。**この検査はそこに何も書かない**）。
 
 ### その2：拡張がエディタ内で**起動する**（`e1_activation_check.py`）
 
@@ -89,7 +104,8 @@ server exit: 0 | initialize answered: True | diagnostics: 1
 
 ## 確かめていないこと
 
-- **人間の目にどう見えるか（下線の色・余白・折返し）**。診断がエディタの診断コレクションに入ったことはエディタのAPIで確かめたが、**スクリーンショットで描画を確認したわけではない**。描画の良し悪しは別の受入である。
+- **編集者が触る以外の操作**（右クリックのメニュー、quick fix、複数ファイルの同時編集、ワークスペースをまたぐ参照）。確かめたのはエディタの標準コマンドだけで、UIの操作経路は見ていない。
+- **人間の目にどう見えるか（下線の色・余白・折返し）**。診断がエディタの診断コレクションに入ったことはエディタのAPIで確かめた。スクリーンショットの取得も試みたが、**安定APIに画面を取得するコマンドは無く、取得できなかったことを正直に報告している**（`vscode.captureScreenshot` not found）。描画の良し悪しは別の受入であり、人間の目で確認する必要がある。
 - **段階E2（改名・Code Action・未保存バッファの診断）**。このクライアントは読み取り専用で、サーバも書込みを持ちません。
 - **UTF-16でしか話せないクライアントとの整合**。サーバは `positionEncoding: "utf-8"` を宣言します。宣言を尊重しないクライアントでは非ASCII行で位置がずれ、その場合は未検証です。
 - **Eclipse LSP4E等、VS Code以外のクライアント**。

@@ -9,6 +9,25 @@
 - リポジトリの課題：ISSUE-000029-gate-b-readiness-audit.md／GitHub #273
 - 引継ぎ： [`GATE_B_TO_C_HANDOVER_CONTRACT.md`](GATE_B_TO_C_HANDOVER_CONTRACT.md) ／基準版の記録： [`GATE_B_TO_C_HANDOVER_BASELINE_B.md`](GATE_B_TO_C_HANDOVER_BASELINE_B.md)
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [目的](#目的)
+- [現行scope](#現行scope)
+- [現在の結論](#現在の結論)
+- [成立済みの意味基線](#成立済みの意味基線)
+- [Required Evidence 1 — #310 deterministic Repository](#required-evidence-1--310-deterministic-repository)
+- [Required Evidence 2 — #255 generated artifact reproducibility](#required-evidence-2--255-generated-artifact-reproducibility)
+- [Required Evidence 3 — #308 real PostgreSQL](#required-evidence-3--308-real-postgresql)
+- [same-run child Evidenceを監査する](#same-run-child-evidenceを監査する)
+- [final runner実行環境](#final-runner実行環境)
+- [actual Oracle](#actual-oracle)
+- [candidate revision](#candidate-revision)
+- [Ready条件](#ready条件)
+- [次の行動](#次の行動)
+- [非目標](#非目標)
+
 ## 目的
 
 判定段階Bの「画面なしで主要シナリオを再現できる」という要件は、終了した課題の数や設計済みという主張ではなく、**ソースの版を固定して実際に取得した検証根拠**に基づいて判定します。

@@ -196,7 +196,10 @@ func ResolveRoleModels(cfg Config, role string) ([]Model, error) {
 		if candidates[i].model.Priority != candidates[j].model.Priority {
 			return candidates[i].model.Priority < candidates[j].model.Priority
 		}
-		return candidates[i].model.CostTier < candidates[j].model.CostTier
+		// Rank the tiers by NAME: the string comparison put "high" before
+		// "low", preferring the expensive model against the documented
+		// "then lower cost tier".
+		return costRank(candidates[i].model.CostTier) < costRank(candidates[j].model.CostTier)
 	})
 	out := make([]Model, 0, len(candidates))
 	for _, c := range candidates {
@@ -216,4 +219,20 @@ func LoadConfig(path string) (Config, error) {
 		return cfg, err
 	}
 	return cfg, Validate(cfg)
+}
+
+// costRank orders the cost tiers so that cheaper is preferred, matching the
+// documented "then lower cost tier". Unknown tier names sort last, so a typo in
+// the config cannot silently outrank a known cheap tier.
+func costRank(tier string) int {
+	switch tier {
+	case "low":
+		return 0
+	case "medium":
+		return 1
+	case "high":
+		return 2
+	default:
+		return 3
+	}
 }

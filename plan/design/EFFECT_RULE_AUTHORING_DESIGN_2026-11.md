@@ -143,7 +143,11 @@ go run ./cmd/tei validate -workspace reference/effect-rules/workspace
 go test -race -count=5 ./reference/table-lifecycle
 ```
 
+**注（2026-12-13 実測）**: 上の4つのうち `go run ./cmd/tei validate -workspace reference/effect-rules/workspace` は**計画時の名前**で、`git log --all -- reference/effect-rules` が0件——リポジトリの履歴に存在しない。現在の実装で同じ検証をする入口は `go test ./internal/validation -run 'EffectRule' -count=1` と `go test ./internal/syntax -run 'EffectRule' -count=1`（どちらも実在）、および `tei validate` を `reference/workspace` に対して走らせる形。設計文書としての記録は残し、実行できる入口をここに併記する。
+
 ## 6. 作業分解
+
+**注（2026-12-13 実測）**: 下の表の「変更する場所」は**計画時の名前**で、現在のファイル名と一致しないものがある。`internal/syntax/effect_rule.go`・`internal/validation/effect_rule.go` は main に存在せず、対応する実装は `internal/syntax/rule_authoring.go`（構文）と `internal/validation/effectrule.go`（検証、アンダースコア無し）、試験は `internal/syntax/effectrule_test.go` にある。計画の記録は残し、現在の名前をここに併記する。
 
 | # | 作業 | 変更する場所 | 完了条件 | 規模 |
 | --- | --- | --- | --- | --- |
@@ -281,3 +285,10 @@ type Record struct {
 - `Queryer` は 1 行の読取りだけを要求するので、**データベース無しでも試験できる**（偽の実装で件数・エラー・未設定を固定）。
 
 **未着手**: 実データベースでの確認（DSN 未設定）、効果の対象を特定する引数の組み立て（`Args`）の実装、再試行。
+> **後続 main による状態更新(2026-12-07)**: 本文が名指す次の Go ソースパスは、本文を書いた後に削除または改名され、現在の main には存在しない。本文の主張は書いた時点の事実として残す。読者がこれらのファイルを開こうとしても見つからない。
+>
+
+> - `internal/syntax/effect_rule.go`
+> - `internal/validation/effect_rule.go`
+
+<!-- STALE-CITATION-NOTE-2026-12-07 -->

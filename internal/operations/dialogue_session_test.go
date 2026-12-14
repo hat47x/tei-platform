@@ -74,9 +74,9 @@ func TestDialogueSessionCollectsAndEmitsCommandInputs(t *testing.T) {
 
 // TestDialogueSessionDoesNotKeepARefusedValue fixes the rule that a refused
 // value never becomes an answer, so a caller that ignores Accepted cannot run
-// with it.
+// with it. The CLI channel needs the command pattern the route runs through.
 func TestDialogueSessionDoesNotKeepARefusedValue(t *testing.T) {
-	session, err := StartDialogueSession(contractWorld(), "app", "app.create.sales.customer", "cli")
+	session, err := StartDialogueSession(dialogueBoundCommandWorld(), "app", "app.create.sales.customer", "cli")
 	if err != nil {
 		t.Fatalf("start the session: %v", err)
 	}
@@ -104,7 +104,7 @@ func TestDialogueSessionDoesNotKeepARefusedValue(t *testing.T) {
 // silently replaced: a conversation that overwrites loses the value the person
 // first gave.
 func TestDialogueSessionRefusesASecondAnswer(t *testing.T) {
-	session, err := StartDialogueSession(contractWorld(), "app", "app.create.sales.customer", "cli")
+	session, err := StartDialogueSession(dialogueBoundCommandWorld(), "app", "app.create.sales.customer", "cli")
 	if err != nil {
 		t.Fatalf("start the session: %v", err)
 	}
@@ -150,6 +150,12 @@ func TestDialogueSessionEmitsTheCapabilityParameterName(t *testing.T) {
 	if strings.Contains(line, "-input customer_id=") {
 		t.Fatalf("command line %q carries the slot name the route would refuse", line)
 	}
+	// The session carries the SAME mapping the channel derived, so a caller
+	// that sees Inputs keyed by `customer` can explain why the slot it asked
+	// for was `customer_id` — without deriving the channel again.
+	if !reflect.DeepEqual(session.ParameterNames, map[string]string{"customer_id": "customer"}) {
+		t.Fatalf("parameterNames=%v, want the channel's own mapping", session.ParameterNames)
+	}
 }
 
 func TestDialogueSessionRefusesAnUnsupportedChannel(t *testing.T) {
@@ -172,7 +178,7 @@ func TestDialogueSessionRefusesAnUnsupportedChannel(t *testing.T) {
 }
 
 func TestDialogueSessionCommandLineIsEmptyUntilComplete(t *testing.T) {
-	session, err := StartDialogueSession(contractWorld(), "app", "app.create.sales.customer", "cli")
+	session, err := StartDialogueSession(dialogueBoundCommandWorld(), "app", "app.create.sales.customer", "cli")
 	if err != nil {
 		t.Fatalf("start the session: %v", err)
 	}

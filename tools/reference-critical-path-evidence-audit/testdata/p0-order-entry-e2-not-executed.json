@@ -2,10 +2,10 @@
   "schema": "tei.critical-path-evidence/v0",
   "claim": "E2",
   "contract": {
-    "producerPath": "internal/sourceacceptance/verify.go",
-    "consumerPath": "tools/reference-first-web-target/accepted_source_startup_test.go",
-    "positiveTest": "TestCombinedWebTargetSourceGateLiveProcesses",
-    "negativeTest": "TestCombinedWebCLIRefusesUntrustedReaderEnvironment",
+    "producerPath": "tools/reference-first-web-target/command_scenario.go",
+    "consumerPath": "tools/reference-first-web-target/development_server_startup_test.go",
+    "positiveTest": "TestStandardHostEffectHonoursARevocationWithoutRestart",
+    "negativeTest": "TestCombinedWebTargetRefusesAnInvalidWorkspaceBeforeBinding",
     "evidenceClass": "source-only"
   },
   "qualification": {

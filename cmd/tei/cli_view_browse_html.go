@@ -70,9 +70,9 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 {{if .Read.Rows}}
 <div class="scroll">
 <table>
-<thead><tr><th>key</th>{{range .Rules}}<th>{{.}}</th>{{end}}</tr></thead>
+<thead><tr><th>key</th>{{range .Columns}}<th>{{.}}</th>{{end}}{{range .Rules}}<th>{{.}}</th>{{end}}</tr></thead>
 <tbody>
-{{range .Rows}}<tr><td>{{.Key}}</td>{{range .Answers}}<td class="answer-{{.Class}}">{{.Answer}}{{if .Reason}}<span class="reason">{{.Reason}}</span>{{end}}</td>{{end}}</tr>
+{{range .Rows}}<tr><td>{{.Key}}</td>{{range .Cells}}<td{{if .Null}} class="null"{{end}}>{{.Text}}</td>{{end}}{{range .Answers}}<td class="answer-{{.Class}}">{{.Answer}}{{if .Reason}}<span class="reason">{{.Reason}}</span>{{end}}</td>{{end}}</tr>
 {{end}}</tbody>
 </table>
 </div>
@@ -88,6 +88,7 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 
 type browseReadPage struct {
 	Read     browseRead
+	Columns  []string
 	Rules    []string
 	Rows     []browseReadPageRow
 	NotAsked []browseReadPageNotAsked
@@ -95,7 +96,16 @@ type browseReadPage struct {
 
 type browseReadPageRow struct {
 	Key     string
+	Cells   []browseReadPageCell
 	Answers []destinationReadAnswerPage
+}
+
+// browseReadPageCell is one value of one row, in the column order the Query
+// declared. A value the row does not hold is not an empty cell: it is marked
+// so that "no value" and "the empty string" do not read the same.
+type browseReadPageCell struct {
+	Text string
+	Null bool
 }
 
 type browseReadPageNotAsked struct {
@@ -109,7 +119,14 @@ func browseReadPageOf(read browseRead) browseReadPage {
 	for _, rule := range rules {
 		page.Rules = append(page.Rules, string(rule))
 	}
+	for _, column := range read.Columns {
+		page.Columns = append(page.Columns, string(column))
+	}
 	for _, row := range read.Rows {
+		cells := make([]browseReadPageCell, 0, len(read.Columns))
+		for _, column := range read.Columns {
+			cells = append(cells, browseReadCellOf(row.Fields[string(column)]))
+		}
 		answers := make([]destinationReadAnswerPage, 0, len(rules))
 		for _, rule := range rules {
 			answer := read.PerRow[row.Key][string(rule)]
@@ -124,7 +141,7 @@ func browseReadPageOf(read browseRead) browseReadPage {
 				Class:  destinationReadAnswerClass(answer),
 			})
 		}
-		page.Rows = append(page.Rows, browseReadPageRow{Key: row.Key, Answers: answers})
+		page.Rows = append(page.Rows, browseReadPageRow{Key: row.Key, Cells: cells, Answers: answers})
 	}
 	ids := make([]string, 0, len(read.NotAsked))
 	for id := range read.NotAsked {
@@ -135,6 +152,29 @@ func browseReadPageOf(read browseRead) browseReadPage {
 		page.NotAsked = append(page.NotAsked, browseReadPageNotAsked{Rule: id, Reason: read.NotAsked[id]})
 	}
 	return page
+}
+
+// browseReadCellOf renders one value of a row. A field that was not fetched is
+// written as such, and a field that holds no value is written as NULL: neither
+// is the empty string, and a list that shows an empty cell for both would let
+// a reader believe a value it never saw.
+func browseReadCellOf(field destinationField) browseReadPageCell {
+	switch field.State {
+	case "not-fetched":
+		return browseReadPageCell{Text: "not fetched"}
+	case "null":
+		return browseReadPageCell{Text: "NULL", Null: true}
+	}
+	switch value := field.Value.(type) {
+	case nil:
+		return browseReadPageCell{Text: "NULL", Null: true}
+	case string:
+		return browseReadPageCell{Text: value}
+	case []byte:
+		return browseReadPageCell{Text: string(value)}
+	default:
+		return browseReadPageCell{Text: fmt.Sprint(value)}
+	}
 }
 
 // writeBrowseReadHTML renders the page. Every value goes through

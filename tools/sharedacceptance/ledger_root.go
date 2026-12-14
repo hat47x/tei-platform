@@ -26,12 +26,16 @@ import (
 
 const ledgerLabel = "Decision/Confirmation ledger"
 
+// proposalDirは、マージ提案の記録を置くworkspace内のdirectoryである。
+// decisionDirと同じくmanaged sourceではないため、model revisionには入らない。
+const proposalDir = ".tei/proposals"
+
 // ledgerPath reports whether relative names the Decision or Confirmation
-// ledger. The ledger helpers refuse paths outside those two directories so a
+// ledger. The ledger helpers refuse paths outside those directories so a
 // later caller cannot reuse them as a general Workspace writer.
 func ledgerPath(relative string) bool {
 	slash := strings.ReplaceAll(relative, "\\", "/")
-	for _, dir := range []string{decisionDir, confirmationDir, witnessDir} {
+	for _, dir := range []string{decisionDir, confirmationDir, witnessDir, proposalDir} {
 		if slash == dir || strings.HasPrefix(slash, dir+"/") {
 			return true
 		}

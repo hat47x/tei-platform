@@ -83,7 +83,7 @@ func TestAdoptionPlanSchemaVersionIsAsserted(t *testing.T) {
 	observed := writeObservedSnapshot(t, observedCustomersTable)
 
 	var out bytes.Buffer
-	code, err := adoptionPlanJSON(&out, root, pathList{observed}, "", "", 0)
+	code, err := adoptionPlanJSON(&out, root, pathList{observed}, "", "", "", 0)
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
 	}
@@ -130,7 +130,7 @@ func TestAdoptionPlanRefusesAnUnknownDatabase(t *testing.T) {
 	observed := writeObservedSnapshot(t, `{"database": "other_db", "tables": []}`)
 
 	var out bytes.Buffer
-	code, err := adoptionPlanJSON(&out, root, pathList{observed}, "", "", 0)
+	code, err := adoptionPlanJSON(&out, root, pathList{observed}, "", "", "", 0)
 	if err != nil {
 		t.Fatalf("err=%v", err)
 	}
@@ -150,7 +150,7 @@ func TestAdoptionPlanRefusesAnUnknownDatabase(t *testing.T) {
 // every other result-envelope command.
 func TestAdoptionPlanRequiresBothFlags(t *testing.T) {
 	var out bytes.Buffer
-	code, err := adoptionPlanJSON(&out, "", pathList{"observed.json"}, "", "", 0)
+	code, err := adoptionPlanJSON(&out, "", pathList{"observed.json"}, "", "", "", 0)
 	if err != nil {
 		t.Fatalf("err=%v", err)
 	}
@@ -187,7 +187,7 @@ func TestAdoptionPlanReportsAnUnadoptedTableFromTheCLI(t *testing.T) {
 }`)
 
 	var out bytes.Buffer
-	code, err := adoptionPlanJSON(&out, root, pathList{observed}, "", "", 0)
+	code, err := adoptionPlanJSON(&out, root, pathList{observed}, "", "", "", 0)
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
 	}
@@ -250,7 +250,7 @@ func TestAdoptionPlanAspectSelectsTablesOrRelations(t *testing.T) {
 }`)
 
 	var tables bytes.Buffer
-	code, err := adoptionPlanJSON(&tables, root, pathList{observed}, "", "", 0)
+	code, err := adoptionPlanJSON(&tables, root, pathList{observed}, "", "", "", 0)
 	if err != nil || code != 0 {
 		t.Fatalf("tables: code=%d err=%v body=%s", code, err, tables.String())
 	}
@@ -269,7 +269,7 @@ func TestAdoptionPlanAspectSelectsTablesOrRelations(t *testing.T) {
 	}
 
 	var relations bytes.Buffer
-	code, err = adoptionPlanJSON(&relations, root, pathList{observed}, "", "relations", 0)
+	code, err = adoptionPlanJSON(&relations, root, pathList{observed}, "", "relations", "", 0)
 	if err != nil || code != 0 {
 		t.Fatalf("relations: code=%d err=%v body=%s", code, err, relations.String())
 	}
@@ -307,7 +307,7 @@ func TestAdoptionPlanRejectsAnUnknownAspect(t *testing.T) {
 	observed := writeObservedSnapshot(t, observedCustomersTable)
 
 	var out bytes.Buffer
-	code, err := adoptionPlanJSON(&out, root, pathList{observed}, "", "columns", 0)
+	code, err := adoptionPlanJSON(&out, root, pathList{observed}, "", "columns", "", 0)
 	if err != nil {
 		t.Fatalf("err=%v", err)
 	}
@@ -348,7 +348,7 @@ func TestAdoptionPlanStagesAspectUsesTheExistingPhaseVocabulary(t *testing.T) {
 }`)
 
 	var out bytes.Buffer
-	code, err := adoptionPlanJSON(&out, root, pathList{observed}, "", "stages", 0)
+	code, err := adoptionPlanJSON(&out, root, pathList{observed}, "", "stages", "", 0)
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
 	}
@@ -419,7 +419,7 @@ func TestAdoptionPlanProgressComparesTwoObservations(t *testing.T) {
 }`)
 
 	var out bytes.Buffer
-	code, err := adoptionPlanJSON(&out, root, pathList{later}, earlier, "progress", 0)
+	code, err := adoptionPlanJSON(&out, root, pathList{later}, earlier, "progress", "", 0)
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
 	}
@@ -460,7 +460,7 @@ func TestAdoptionPlanProgressRequiresPrevious(t *testing.T) {
 	observed := writeObservedSnapshot(t, observedCustomersTable)
 
 	var out bytes.Buffer
-	code, err := adoptionPlanJSON(&out, root, pathList{observed}, "", "progress", 0)
+	code, err := adoptionPlanJSON(&out, root, pathList{observed}, "", "progress", "", 0)
 	if err != nil {
 		t.Fatalf("err=%v", err)
 	}
@@ -480,7 +480,7 @@ func TestAdoptionPlanProgressRefusesDifferentDatabases(t *testing.T) {
 	earlier := writeObservedSnapshot(t, `{"database": "other_db", "tables": []}`)
 
 	var out bytes.Buffer
-	code, err := adoptionPlanJSON(&out, root, pathList{later}, earlier, "progress", 0)
+	code, err := adoptionPlanJSON(&out, root, pathList{later}, earlier, "progress", "", 0)
 	if err != nil {
 		t.Fatalf("err=%v", err)
 	}
@@ -511,7 +511,7 @@ func TestAdoptionPlanNextActionsAspectSeparatesWhoActs(t *testing.T) {
 }`)
 
 	var out bytes.Buffer
-	code, err := adoptionPlanJSON(&out, root, pathList{observed}, "", "next-actions", 0)
+	code, err := adoptionPlanJSON(&out, root, pathList{observed}, "", "next-actions", "", 0)
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
 	}
@@ -575,7 +575,7 @@ func TestAdoptionPlanOverviewPlansSeveralDatabases(t *testing.T) {
 }`)
 
 	var out bytes.Buffer
-	code, err := adoptionPlanJSON(&out, root, pathList{managed, outside}, "", "overview", 0)
+	code, err := adoptionPlanJSON(&out, root, pathList{managed, outside}, "", "overview", "", 0)
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
 	}
@@ -615,7 +615,7 @@ func TestAdoptionPlanRejectsRepeatedObservedForOneDatabase(t *testing.T) {
 	b := writeObservedSnapshot(t, observedCustomersTable)
 
 	var out bytes.Buffer
-	code, err := adoptionPlanJSON(&out, root, pathList{a, b}, "", "", 0)
+	code, err := adoptionPlanJSON(&out, root, pathList{a, b}, "", "", "", 0)
 	if err != nil {
 		t.Fatalf("err=%v", err)
 	}

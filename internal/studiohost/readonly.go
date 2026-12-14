@@ -12,8 +12,11 @@ import (
 
 	"tei/internal/command"
 	"tei/internal/failure"
+	"tei/internal/graphview"
+	"tei/internal/modelref"
 	"tei/internal/operations"
 	"tei/internal/sourceindex"
+	"tei/internal/subject"
 	"tei/internal/validation"
 )
 
@@ -173,6 +176,61 @@ type InspectionResponse struct {
 	OK      bool                          `json:"ok"`
 	Value   *operations.SubjectInspection `json:"value,omitempty"`
 	Failure *Failure                      `json:"failure,omitempty"`
+}
+
+// GraphProjectionResponse carries one figure's projection and, when a layout
+// was requested, the placement and the input shape the read-only graph
+// reference renderer takes. The renderer input is the adapter's documented
+// shape (graphview.RendererInput): coordinates from points, labels and ids
+// from the projection. The view is a candidate read-only rendering: it is not
+// Acceptance evidence, and the surface IDs mean nothing outside this
+// document — a consumer that wants to act on a node resolves it back through
+// the qualified keys the projection carries.
+type GraphProjectionResponse struct {
+	OK    bool                  `json:"ok"`
+	Value *graphview.Projection `json:"value,omitempty"`
+	// Placement is present only when a layout was requested with a canvas.
+	Placement *graphview.Placement `json:"placement,omitempty"`
+	// RendererInput is the shape reference/tei-studio-graph's
+	// mountReadonlyGraph takes, derived from the placement. It is nil unless
+	// a placement exists.
+	RendererInput *graphview.RendererInputValue `json:"rendererInput,omitempty"`
+	// DeclarationsUnmatched names the subjects a declarations document declared
+	// that no node of this projection carries. The layout drops them (a figure
+	// cannot draw what it does not show), and the host names the drop for the
+	// same reason the CLI does: an identifier typo otherwise appears only as
+	// position-missing on the subject the caller meant. Empty means every
+	// declaration addressed a projected node.
+	DeclarationsUnmatched []string `json:"declarationsUnmatched,omitempty"`
+	Failure               *Failure `json:"failure,omitempty"`
+}
+
+// GraphDeclarations is the declared input the declaration-driven layouts
+// (geo and timeline) need. Subjects are addressed by scope, kind and ID, so a
+// caller never has to know the projection's surface IDs — the same shape the
+// `tei graph -declarations` file carries.
+//
+// The values are declared, never inferred: a geo layout draws the coordinates
+// the caller stated for a CRS and axis order the caller named, and a timeline
+// layout draws the instants the caller stated in a clock the caller named.
+// Nothing here is derived from the Clock or CRS by the host.
+type GraphDeclarations struct {
+	CRS       string `json:"crs,omitempty"`
+	AxisOrder string `json:"axisOrder,omitempty"`
+	Clock     string `json:"clock,omitempty"`
+	Positions []struct {
+		Scope string  `json:"scope"`
+		Kind  string  `json:"kind"`
+		ID    string  `json:"id"`
+		X     float64 `json:"x"`
+		Y     float64 `json:"y"`
+	} `json:"positions,omitempty"`
+	Instants []struct {
+		Scope string  `json:"scope"`
+		Kind  string  `json:"kind"`
+		ID    string  `json:"id"`
+		At    float64 `json:"at"`
+	} `json:"instants,omitempty"`
 }
 
 // ReadOnly has no per-browser or selected-workspace state. The host supplies
@@ -389,6 +447,104 @@ func (h *ReadOnly) CatalogWorkspace(id, namespace string) CatalogResponse {
 // Existing callers keep their original behavior.
 func (h *ReadOnly) InspectSubject(id, kind, subjectID string) InspectionResponse {
 	return h.inspectSubject(id, kind, subjectID, "", false)
+}
+
+// GraphProjection reads one Workspace graph, projects it into the named
+// figure and, when a layout and canvas are named, places it and derives the
+// input the read-only graph reference renderer takes. It is the same read the
+// `tei graph` command answers: no Source is written, nothing is accepted, and
+// the placement never changes the projection.
+//
+// An unknown figure is a business rejection before the Workspace is read, so a
+// typo does not read as a broken workspace. A layout requires both dimensions.
+func (h *ReadOnly) GraphProjection(id, figure, layout string, width, height float64) GraphProjectionResponse {
+	return h.graphProjection(id, figure, layout, width, height, GraphDeclarations{})
+}
+
+// GraphProjectionDeclared is GraphProjection with the declared positions and
+// instants the declaration-driven layouts (geo and timeline) need. Without this
+// entry those two layouts cannot be reached from the Studio at all: the layout
+// refuses because no coordinate reference system, axis order or clock was named,
+// and the host has no way to name one.
+//
+// The declarations are passed through unchanged. The host does not infer a CRS
+// from a coordinate, an axis order from a CRS, or a clock from an instant: those
+// are the caller's declarations, and the layout refuses an undeclared one.
+func (h *ReadOnly) GraphProjectionDeclared(id, figure, layout string, width, height float64, declarations GraphDeclarations) GraphProjectionResponse {
+	return h.graphProjection(id, figure, layout, width, height, declarations)
+}
+
+func (h *ReadOnly) graphProjection(id, figure, layout string, width, height float64, declarations GraphDeclarations) GraphProjectionResponse {
+	root, denied := h.workspace(id)
+	if denied != nil {
+		return GraphProjectionResponse{Failure: denied}
+	}
+	if !graphview.ValidFigure(graphview.Figure(figure)) {
+		return GraphProjectionResponse{Failure: businessRejection(
+			"INVALID_ARGUMENT", "unknown figure "+figure+"; the closed set is "+strings.Join(graphview.FigureNames(), ", "),
+		)}
+	}
+	layoutRequested := strings.TrimSpace(layout) != ""
+	if layoutRequested && (width <= 0 || height <= 0) {
+		return GraphProjectionResponse{Failure: businessRejection(
+			"INVALID_ARGUMENT", "a layout requires positive width and height",
+		)}
+	}
+	projected, _, err := operations.ProjectWorkspaceGraphInScope(root, graphview.Figure(figure), "")
+	if err != nil {
+		return GraphProjectionResponse{Failure: operationFailure(err)}
+	}
+	response := GraphProjectionResponse{OK: true, Value: &projected}
+	if !layoutRequested {
+		return response
+	}
+	layoutRequest := graphview.LayoutRequest{
+		Projection: projected,
+		Layout:     layout,
+		Bounds:     graphview.Bounds{Width: width, Height: height},
+	}
+	// The projection's qualified keys are the authority the declarations are
+	// matched against. A declaration naming a subject this projection does not
+	// carry is dropped by the layout and named in the answer, so the caller can
+	// find the typo in their own document.
+	projectedKey := make(map[modelref.Key]bool, len(projected.Nodes))
+	for _, node := range projected.Nodes {
+		projectedKey[node.Key] = true
+	}
+	layoutRequest.CRS = declarations.CRS
+	layoutRequest.AxisOrder = declarations.AxisOrder
+	layoutRequest.Clock = declarations.Clock
+	for _, position := range declarations.Positions {
+		key := modelref.Key{Scope: position.Scope, Subject: subject.Subject{Kind: position.Kind, ID: position.ID}}
+		if !projectedKey[key] {
+			response.DeclarationsUnmatched = append(response.DeclarationsUnmatched,
+				position.Scope+"/"+position.Kind+"/"+position.ID)
+		}
+		layoutRequest.Positions = append(layoutRequest.Positions, graphview.DeclaredPosition{
+			Key: key, X: position.X, Y: position.Y,
+		})
+	}
+	for _, instant := range declarations.Instants {
+		key := modelref.Key{Scope: instant.Scope, Subject: subject.Subject{Kind: instant.Kind, ID: instant.ID}}
+		if !projectedKey[key] {
+			response.DeclarationsUnmatched = append(response.DeclarationsUnmatched,
+				instant.Scope+"/"+instant.Kind+"/"+instant.ID)
+		}
+		layoutRequest.Instants = append(layoutRequest.Instants, graphview.DeclaredInstant{
+			Key: key, At: instant.At,
+		})
+	}
+	placement, err := graphview.Lay(layoutRequest)
+	if err != nil {
+		return GraphProjectionResponse{OK: true, Value: &projected, DeclarationsUnmatched: response.DeclarationsUnmatched, Failure: operationFailure(err)}
+	}
+	renderer, err := graphview.RendererInput(placement)
+	if err != nil {
+		return GraphProjectionResponse{OK: true, Value: &projected, Placement: &placement, DeclarationsUnmatched: response.DeclarationsUnmatched, Failure: operationFailure(err)}
+	}
+	response.Placement = &placement
+	response.RendererInput = &renderer
+	return response
 }
 
 // InspectSubjectAtSnapshot re-reads the exact subject only when its current

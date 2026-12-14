@@ -203,7 +203,9 @@ func TestDecisionTableRefusesMarksItCannotRead(t *testing.T) {
 		want string
 	}{
 		{"no hit policy", `<!-- tei: decision of sales.discount_rate -->`, "names its hit policy"},
-		{"unknown policy", `<!-- tei: decision of sales.discount_rate first -->`, "not one this tei reads"},
+		// `first` is read (decision_first_policy_test.go pins its meaning), so the
+		// unknown-policy case states a policy the syntax does not read.
+		{"unknown policy", `<!-- tei: decision of sales.discount_rate collect -->`, "not one this tei reads"},
 		{"unqualified operator", `<!-- tei: decision of discount_rate unique -->`, "not a qualified canonical id"},
 	}
 	for _, tc := range cases {

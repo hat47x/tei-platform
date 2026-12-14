@@ -2,6 +2,27 @@
 
 Status: **Lane C / design-quality model / no new Product Requirement / no new Gate / no production schema adoption**
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 目的](#1-目的)
+- [2. Product上の中心価値](#2-product上の中心価値)
+- [3. Evidence natureを混ぜない](#3-evidence-natureを混ぜない)
+- [4. Business設計品質の10観点](#4-business設計品質の10観点)
+- [5. Intention / system result / actuality / Business acceptanceを分ける](#5-intention--system-result--actuality--business-acceptanceを分ける)
+- [6. Responsibilityとperformerを分ける](#6-responsibilityとperformerを分ける)
+- [7. Handoffは「次の処理」ではなく責任継続のrelation](#7-handoffは次の処理ではなく責任継続のrelation)
+- [8. Handoff conditionとEvidenceを分ける](#8-handoff-conditionとevidenceを分ける)
+- [9. Cross-view reviewの結果を成功／失敗だけへ潰さない](#9-cross-view-reviewの結果を成功失敗だけへ潰さない)
+- [10. Procedure design sufficiency review](#10-procedure-design-sufficiency-review)
+- [11. Realistic Reference seedのreview原則](#11-realistic-reference-seedのreview原則)
+- [12. second manufacturing / inventory corpusへの適用](#12-second-manufacturing--inventory-corpusへの適用)
+- [13. Authoring sequence — Gateではない](#13-authoring-sequence--gateではない)
+- [14. Reopen trigger](#14-reopen-trigger)
+- [15. 文書責務](#15-文書責務)
+- [16. Current decision](#16-current-decision)
+
 ## 1. 目的
 
 Business Procedureの品質を、field数・diagramの埋まり具合・自動化率ではなく、**業務意味をどこまで根拠を失わずに説明・検証・修正できるか**で評価する。

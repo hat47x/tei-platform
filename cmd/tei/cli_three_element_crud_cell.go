@@ -23,28 +23,28 @@ func runThreeElementCRUDCell(args []string, out io.Writer) (int, error) {
 			printHelp(out, fs, "three-element crud-cell")
 			return 0, nil
 		}
-		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+		return failThreeElement(resultCodeInvalidArgument, err.Error(), 2, out)
 	}
 	if strings.TrimSpace(*modelPath) == "" || strings.TrimSpace(*functionID) == "" ||
 		strings.TrimSpace(*dataID) == "" || strings.TrimSpace(*expected) == "" {
-		return failThreeElement("INVALID_ARGUMENT",
+		return failThreeElement(resultCodeInvalidArgument,
 			"three-element crud-cell requires -model, -expected-fingerprint, -function and -data", 2, out)
 	}
 	model, err := loadThreeElementModel(*modelPath)
 	if err != nil {
-		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeModelLoadFailed, err.Error(), 2, out)
 	}
 	cell, err := threeelement.InspectCRUDCellAtSnapshot(model, *expected, *functionID, *dataID)
 	if err != nil {
 		switch {
 		case errors.Is(err, threeelement.ErrCRUDSnapshotRequired):
-			return failThreeElement("SNAPSHOT_REQUIRED", err.Error(), 2, out)
+			return failThreeElement(threeElementCodeSnapshotRequired, err.Error(), 2, out)
 		case errors.Is(err, threeelement.ErrCRUDSnapshotStale):
-			return failThreeElement("STALE_SNAPSHOT", err.Error(), 2, out)
+			return failThreeElement(threeElementCodeStaleSnapshot, err.Error(), 2, out)
 		case errors.Is(err, threeelement.ErrCRUDCellAmbiguous):
-			return failThreeElement("CRUD_CELL_AMBIGUOUS", err.Error(), 2, out)
+			return failThreeElement(threeElementCodeCrudCellAmbiguous, err.Error(), 2, out)
 		default:
-			return failThreeElement("CRUD_CELL_NOT_FOUND", err.Error(), 2, out)
+			return failThreeElement(threeElementCodeCrudCellNotFound, err.Error(), 2, out)
 		}
 	}
 	report := threeelement.ValidateModel(model)

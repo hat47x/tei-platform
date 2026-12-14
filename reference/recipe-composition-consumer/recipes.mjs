@@ -116,6 +116,34 @@ function readComposition(entry, where) {
     requireText(declaration.pattern, where + ".declarations[].pattern");
     requireText(declaration.subject, where + ".declarations[].subject");
   }
+  // A replacement is copied from the operation surface: the declaration that
+  // replaced a derived operation of this Data. The derived operation stays in
+  // `operations`, so a consumer must not read a replacement as a removal.
+  const replacements = requireArray(entry.replacements ?? [], where + ".replacements");
+  for (const replacement of replacements) {
+    if (!isObject(replacement)) fail(where + ".replacements[] must be an object");
+    requireText(replacement.kind, where + ".replacements[].kind");
+    requireText(replacement.pattern, where + ".replacements[].pattern");
+    if (!operations.includes(replacement.kind)) {
+      fail(where + ".replacements[] names a kind the composition does not list: " + replacement.kind);
+    }
+  }
+  // A conflict is two declarations competing for one operation. It is reported
+  // and never resolved: the derived operation stays, and the consumer does not
+  // choose between the declarations.
+  const conflicts = requireArray(entry.conflicts ?? [], where + ".conflicts");
+  for (const conflict of conflicts) {
+    if (!isObject(conflict)) fail(where + ".conflicts[] must be an object");
+    requireText(conflict.kind, where + ".conflicts[].kind");
+    requireText(conflict.detail, where + ".conflicts[].detail");
+  }
+  // The same operation cannot be both replaced and conflicted: a conflict means
+  // no declaration was applied.
+  for (const conflict of conflicts) {
+    if (replacements.some(r => r.kind === conflict.kind)) {
+      fail(where + " reports kind " + conflict.kind + " as both replaced and conflicted");
+    }
+  }
   // State is derived from the kinds; a consumer that re-derived it here would
   // be a second authority, so this only checks the claim is not empty.
   if (entry.state === "blocked" && operations.length !== 0) {
@@ -133,6 +161,8 @@ function readComposition(entry, where) {
     declarations: (entry.declarations ?? []).map(d => ({
       pattern: d.pattern, kind: d.kind ?? "", via: d.via, subject: d.subject,
     })),
+    replacements: replacements.map(r => ({ kind: r.kind, pattern: r.pattern })),
+    conflicts: conflicts.map(c => ({ kind: c.kind, detail: c.detail })),
     nextStep: isObject(entry.nextStep) ? entry.nextStep.kind ?? "" : "",
   };
 }
@@ -176,6 +206,18 @@ export function projectRecipes(envelope) {
   // one declaration can clear entries in several Applications. The CLI already
   // grouped them; this reads and checks the grouping rather than forming a
   // second one.
+  const envelopeApplication = result.application ?? "";
+  // The report names the scope it answered: an empty application means the whole
+  // Workspace and a named application means the filtered read. The report also
+  // counts the Applications it covers, so a consumer that shows one number per
+  // application cannot read the count out of a different scope. The summary block
+  // is optional in the wire format (the consumer recomputes the counts), so the
+  // scope is read from the report's own fields and refused when it is absent.
+  if (!Number.isInteger(result.summary?.applications) || result.summary.applications < 0) {
+    fail("result.summary.applications must be a non-negative integer; " +
+      "a report that hides its scope cannot be read as a scope");
+  }
+  const summaryApplications = result.summary.applications;
   const proposals = requireArray(result.proposals ?? [], "result.proposals").map((entry, i) => {
     const where = "result.proposals[" + i + "]";
     if (!isObject(entry)) fail(where + " must be an object");
@@ -189,6 +231,25 @@ export function projectRecipes(envelope) {
     if (entry.where !== undefined && typeof entry.where !== "string") {
       fail(where + ".where must be a string when present");
     }
+    // The rank is a coverage order, not a business priority. The consumer
+    // checks that the ranks form 1..n and that the reported coverage agrees
+    // with the ranks, so a response that silently swapped the order fails here
+    // instead of quietly advising the reader wrong.
+    if (!Number.isInteger(entry.rank) || entry.rank < 1) {
+      fail(where + ".rank must be a positive integer");
+    }
+    requireText(entry.basis, where + ".basis");
+    // The basis must state its scope. A filtered report counts only the entries
+    // the filter kept, so a basis that claims a workspace-wide reach while the
+    // report names one application would let a reader promote a filtered rank
+    // into a global one.
+    if (envelopeApplication !== "" && !entry.basis.includes("cover application " + envelopeApplication + " only")) {
+      fail(where + ".basis does not state that its counts cover application " +
+        envelopeApplication + " only: " + entry.basis);
+    }
+    if (envelopeApplication === "" && !entry.basis.includes("cover every application")) {
+      fail(where + ".basis does not state that its counts cover every application: " + entry.basis);
+    }
     return {
       kind: entry.kind,
       subject: entry.subject,
@@ -196,9 +257,26 @@ export function projectRecipes(envelope) {
       elements: (entry.elements ?? []).slice(),
       clears: [...clears].sort(),
       applications: [...applications],
+      rank: entry.rank,
       detail: entry.detail ?? "",
+      basis: entry.basis,
     };
   });
+
+  // The ranks must be exactly 1..n and follow the coverage they claim: a
+  // proposal with more clears cannot come after one with fewer.
+  const byRank = proposals.map((p, i) => ({rank: p.rank, clears: p.clears.length, index: i}));
+  byRank.sort((a, b) => a.rank - b.rank);
+  for (let i = 0; i < byRank.length; i++) {
+    if (byRank[i].rank !== i + 1) {
+      fail("result.proposals ranks must be 1..n without gaps or duplicates");
+    }
+    if (i > 0 && byRank[i].clears > byRank[i - 1].clears) {
+      fail("result.proposals rank order contradicts the coverage: rank " +
+        byRank[i].rank + " clears " + byRank[i].clears +
+        " but is placed after rank " + byRank[i - 1].rank + " clearing " + byRank[i - 1].clears);
+    }
+  }
 
   // Every proposal must be reachable from at least one unreached entry, and
   // every followable entry must be covered by exactly one proposal. A mismatch
@@ -219,6 +297,24 @@ export function projectRecipes(envelope) {
   }
 
   const byData = new Map(compositions.map(c => [c.data, c]));
+  // A composition is identified by Application AND Data: a workspace-wide
+  // report can hold the same Data under two Applications, and an index keyed by
+  // Data alone silently keeps only the last one. Keep the legacy byData for
+  // existing consumers and add the compound identity beside it (#1127 F7).
+  const byApplicationData = new Map(compositions.map(c => [c.application + "|" + c.data, c]));
+  // A repeated (Application, Data) is a diagnostic, not a second reading. Different
+  // Applications for the same Data are legitimate and keep their own rows (#1127 F7).
+  const problems = [];
+  {
+    const counts = new Map();
+    for (const composition of compositions) {
+      const key = composition.application + "|" + composition.data;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    for (const [key, count] of counts) {
+      if (count > 1) problems.push("DUPLICATE_COMPOSITION:" + key);
+    }
+  }
   return {
     schemaVersion: result.schemaVersion,
     application: result.application ?? "",
@@ -228,9 +324,13 @@ export function projectRecipes(envelope) {
     compositions,
     unreached,
     byData,
+    byApplicationData,
+    problems,
     // What a designer acts on: the distinct declarations to write.
     proposals,
     summary: {
+      // The scope the report answered: how many Applications it covers.
+      applications: summaryApplications,
       compositions: compositions.length,
       usable: compositions.filter(c => c.state === "usable").length,
       unreached: unreached.length,

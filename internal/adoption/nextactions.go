@@ -4,7 +4,6 @@ import (
 	"sort"
 
 	"tei/internal/core"
-	"tei/internal/releaseplan"
 )
 
 // NextActionSchemaVersion identifies the shape of one actionable plan slice.
@@ -156,13 +155,13 @@ func nextActionFor(entry StageEntry) NextAction {
 		Reasons:  []string{},
 	}
 
-	// An object the stage report could not place is not done: "verify" means the
-	// observation could not decide, so another read is the only way forward. This
-	// check must come before the finished-object check below, because an
-	// undecidable entry has no next stage and no gate either, and treating that
-	// absence as "nothing outstanding" would report undecidable coverage as
-	// finished.
-	if entry.Stage == releaseplan.PhaseVerify {
+	// An object the stage report could not place is not done: an entry with no
+	// stage means the observation could not decide, so another read is the only
+	// way forward. This check must come before the finished-object check below,
+	// because an unplaceable entry has no next stage and no gate either, and
+	// treating that absence as "nothing outstanding" would report undecidable
+	// coverage as finished.
+	if entry.Stage == "" {
 		out.Action = ActionObserve
 		out.Reasons = append(out.Reasons, "coverage-could-not-be-decided-from-this-observation")
 		out.Reasons = append(out.Reasons, "another-read-is-the-only-way-to-decide-it")
@@ -215,12 +214,21 @@ func ownerForGate(kind GateKind, aspect, object string) []OwnerHandoff {
 	case GateColumnsReconciled, GateAcceptedDataAndMapping, GateAcceptedRelationAndStorage,
 		GateAcceptedRelationDeclared, GateRelationStored:
 		// All of these are observable by re-reading after the declaration is
-		// fixed, so the handoff is the catalog read that closes the loop.
+		// fixed. The handoff names the catalog read AND where its answer goes:
+		// this plan reads a saved snapshot, so a fresh read closes the loop only
+		// when its output is handed back as -observed. Naming the read without
+		// naming the return path would let a caller re-read and learn nothing.
 		return []OwnerHandoff{{
 			Command:      commandObservedSchemaRead,
-			Carries:      "the gate that the next declaration must close, so it can be confirmed by a fresh read",
+			Carries:      "the gate that the next declaration must close, confirmed by a fresh read whose snapshot is handed back to `tei adoption-plan -observed <snapshot>`",
 			DoesNotCarry: "the declaration itself; this slice never writes one",
 			Followable:   true,
+			Arguments: []HandoffArgument{
+				{
+					Flag:      "-observed",
+					ValueFrom: "the fresh snapshot the catalog read writes; hand it back to adoption-plan -observed to re-place the object",
+				},
+			},
 		}}
 	}
 	return nil

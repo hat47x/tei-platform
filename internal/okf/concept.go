@@ -211,16 +211,30 @@ func readType(doc rawDoc, diags *[]Diagnostic) (string, string) {
 		return n.Value, "not-string"
 	}
 	value := n.Value
-	if strings.TrimSpace(value) == "" {
+	if value == "" {
 		*diags = append(*diags, Diagnostic{
 			Code:      CodeTypeEmpty,
 			Severity:  SeverityError,
 			Path:      doc.path,
 			ConceptID: conceptIDFor(doc.path),
 			Line:      field.Line,
-			Message:   "`type` is whitespace only; a consumer cannot route on it",
+			Message:   "`type` is an empty string; OKF v0.2 §11 requires a non-empty value",
 		})
-		return value, "empty"
+		return "", "empty"
+	}
+	// Whitespace only (including U+3000) is a non-empty string, so §11(2) holds;
+	// treating it as conformant is TEI's reading (#7755 item 3). It names no kind,
+	// so it is reported and the raw value is kept.
+	if strings.TrimSpace(value) == "" {
+		*diags = append(*diags, Diagnostic{
+			Code:      CodeTypeBlank,
+			Severity:  SeverityWarning,
+			Path:      doc.path,
+			ConceptID: conceptIDFor(doc.path),
+			Line:      field.Line,
+			Message:   "`type` is whitespace only; it is a non-empty string, but it names no kind a consumer can route on",
+		})
+		return value, "blank"
 	}
 	return value, "string"
 }

@@ -67,6 +67,35 @@ type CommandPlanIssue struct {
 
 // BuildCommandPlanは、Patternの対話契約にあるCommandへ、呼出し側の値を割り当てる。
 // 不足と値の形の不備はMissing・Invalidに残し、Ready=falseにする。
+// commandAttributeFor returns the attribute a command parameter binds, as the
+// pattern's command declaration states it. It returns an empty id when the
+// pattern does not bind that name, so a caller sees "nothing declared" rather
+// than a guess.
+func commandAttributeFor(world ir.World, applicationID, patternID, capabilityID core.CanonicalID, name string) core.CanonicalID {
+	for i := range world.Applications {
+		if world.Applications[i].ID != applicationID {
+			continue
+		}
+		for j := range world.Applications[i].Patterns {
+			pattern := &world.Applications[i].Patterns[j]
+			if pattern.ID != patternID || pattern.Interaction == nil {
+				continue
+			}
+			for _, command := range pattern.Interaction.Commands {
+				if command.Capability != capabilityID {
+					continue
+				}
+				for _, binding := range command.Inputs {
+					if binding.Name == name {
+						return binding.Attribute
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
 func BuildCommandPlan(world ir.World, applicationID, patternID, capabilityID core.CanonicalID, values map[string]string) (CommandPlan, error) {
 	kind, err := PatternKind(world, applicationID, patternID)
 	if err != nil {
@@ -181,7 +210,15 @@ func buildCommandPatternPlan(world ir.World, applicationID, patternID, capabilit
 	for _, input := range capability.Inputs {
 		name := string(input.Name)
 		value, provided := values[name]
-		plan.Inputs = append(plan.Inputs, CommandPlanInput{Name: name, Type: input.Type, Value: value, Provided: provided})
+		// The attribute a parameter binds is stated by the pattern's command
+		// declaration, not by the capability itself. Without it the plan names
+		// only the parameter, so a check that speaks about the attribute
+		// (a value domain, for instance) has nothing to look up and silently
+		// passes. The record-pattern path resolves the binding; this one must too.
+		plan.Inputs = append(plan.Inputs, CommandPlanInput{
+			Name: name, Type: input.Type, Value: value, Provided: provided,
+			Attribute: commandAttributeFor(world, applicationID, patternID, capabilityID, name),
+		})
 		if !provided {
 			plan.Missing = append(plan.Missing, name)
 			continue

@@ -1,5 +1,49 @@
 # TEI製品要求
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [この文書の位置づけ](#この文書の位置づけ)
+- [RQ-001 業務上の意味を実装技術から独立して保持できること](#rq-001-業務上の意味を実装技術から独立して保持できること)
+- [RQ-002 Authoring sourceとCanonical meaningを追跡できること](#rq-002-authoring-sourceとcanonical-meaningを追跡できること)
+- [RQ-003 一つの関心事に暗黙の複数正本を作らないこと](#rq-003-一つの関心事に暗黙の複数正本を作らないこと)
+- [RQ-004 Native assetをnativeなまま利用できること](#rq-004-native-assetをnativeなまま利用できること)
+- [RQ-005 ApplicationとDatabaseをN:Mで扱えること](#rq-005-applicationとdatabaseをnmで扱えること)
+- [RQ-006 Desired / Actual / Diff / Unresolvedを分離できること](#rq-006-desired--actual--diff--unresolvedを分離できること)
+- [RQ-007 Provider固有知識をCoreへ無制限に持ち込まないこと](#rq-007-provider固有知識をcoreへ無制限に持ち込まないこと)
+- [RQ-008 Capability単位で標準実装と固有実装を置き換えられること](#rq-008-capability単位で標準実装と固有実装を置き換えられること)
+- [RQ-009 既存システムの認証・認可仕様を保持した移行が可能であること](#rq-009-既存システムの認証認可仕様を保持した移行が可能であること)
+- [RQ-010 人間向けの高密度な設計・運用認知環境を提供できること](#rq-010-人間向けの高密度な設計運用認知環境を提供できること)
+- [RQ-011 同じCanonical meaningを複数のProjectionで扱えること](#rq-011-同じcanonical-meaningを複数のprojectionで扱えること)
+- [RQ-012 Driverを設計検証用の実行・シミュレーション環境として利用できること](#rq-012-driverを設計検証用の実行シミュレーション環境として利用できること)
+- [RQ-013 Target-neutralなPresentation / Interaction境界を持つこと](#rq-013-target-neutralなpresentation--interaction境界を持つこと)
+- [RQ-014 標準的なApplication Patternを再利用できること](#rq-014-標準的なapplication-patternを再利用できること)
+- [RQ-015 生成AIが既存知識から継続的にApplicationを構築・変更できること](#rq-015-生成aiが既存知識から継続的にapplicationを構築変更できること)
+- [RQ-016 AIによる確認提案は控えめで、履歴を持つこと](#rq-016-aiによる確認提案は控えめで履歴を持つこと)
+- [RQ-017 人の二重管理を最小化すること](#rq-017-人の二重管理を最小化すること)
+- [RQ-018 CommandとObservationを分離すること](#rq-018-commandとobservationを分離すること)
+- [RQ-019 実行時の権限とResourceを明示的に制約できること](#rq-019-実行時の権限とresourceを明示的に制約できること)
+- [RQ-020 再実行・takeover・unknownを安全に扱えること](#rq-020-再実行takeoverunknownを安全に扱えること)
+- [RQ-021 ReferenceとConformanceで再現可能性を示すこと](#rq-021-referenceとconformanceで再現可能性を示すこと)
+- [RQ-022 完成製品と設計検証段階を明確に区別すること](#rq-022-完成製品と設計検証段階を明確に区別すること)
+- [RQ-023 一人でも維持可能な開発構造を保つこと](#rq-023-一人でも維持可能な開発構造を保つこと)
+- [RQ-024 性能要求をTargetごとに検証可能にすること](#rq-024-性能要求をtargetごとに検証可能にすること)
+- [RQ-025 業務上の行為・手順をApplication Functionから独立して設計できること](#rq-025-業務上の行為手順をapplication-functionから独立して設計できること)
+- [RQ-026 Data / Function-Interaction / Business Procedureの異なる視点から相互検証できること](#rq-026-data--function-interaction--business-procedureの異なる視点から相互検証できること)
+- [RQ-027 AIが長期間にわたりApplicationへ再入場できる開発contextを提供できること](#rq-027-aiが長期間にわたりapplicationへ再入場できる開発contextを提供できること)
+- [RQ-028 人間が実装詳細を全面的に読まずに変更を理解・承認できること](#rq-028-人間が実装詳細を全面的に読まずに変更を理解承認できること)
+- [RQ-029 Domain・Infrastructure知識を適用条件付きで再利用・移植できること](#rq-029-domaininfrastructure知識を適用条件付きで再利用移植できること)
+- [RQ-030 AIエージェントがTEI成果物を業務遂行のOperational Knowledgeとして利用できること](#rq-030-aiエージェントがtei成果物を業務遂行のoperational-knowledgeとして利用できること)
+- [RQ-031 特定のモデル体系をCoreで特権化しないこと](#rq-031-特定のモデル体系をcoreで特権化しないこと)
+- [RQ-032 Plugin / DSLで意味論を宣言・合成できること](#rq-032-plugin--dslで意味論を宣言合成できること)
+- [RQ-033 AIとToolが意味拡張を実装のレールとして利用できること](#rq-033-aiとtoolが意味拡張を実装のレールとして利用できること)
+- [RQ-034 標準的な開発環境からTEIを改修・実行・検証できること](#rq-034-標準的な開発環境からteiを改修実行検証できること)
+- [RQ-035 一般開発者が異種データソースのデータと構造を管理できること](#rq-035-一般開発者が異種データソースのデータと構造を管理できること)
+- [RQ-036 ドメインの全容を図表とナビゲーションで理解・拡張できること](#rq-036-ドメインの全容を図表とナビゲーションで理解拡張できること)
+- [RQ-037 Plugin／Contractの検証済み組合せを構成BOMとして再利用できること](#rq-037-plugincontractの検証済み組合せを構成bomとして再利用できること)
+- [要求を実装へ落とすときの原則](#要求を実装へ落とすときの原則)
+
 ## この文書の位置づけ
 
 この文書は、TEI（鼎／テイ）が大切にする価値、目指す姿、設計原則を、製品として満たす要求にまとめます。

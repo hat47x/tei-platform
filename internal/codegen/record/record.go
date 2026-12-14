@@ -25,10 +25,12 @@ import (
 
 // Schema identifiers. Each is the "$id" of the matching schema file.
 const (
-	DiagnosticSchema  = "tei.codegen.diagnostic/draft.1"
-	TraceSchema       = "tei.codegen.trace/draft.1"
-	ManifestSchema    = "tei.codegen.manifest/draft.1"
-	InputRecordSchema = "tei.codegen.input-record/draft.1"
+	DiagnosticSchema    = "tei.codegen.diagnostic/draft.1"
+	TraceSchema         = "tei.codegen.trace/draft.1"
+	ManifestSchema      = "tei.codegen.manifest/draft.1"
+	InputRecordSchema   = "tei.codegen.input-record/draft.1"
+	InputRecordSchemaV2 = "tei.codegen.input-record/draft.2"
+	InputRecordSchemaV3 = "tei.codegen.input-record/draft.3"
 )
 
 //go:embed schema/*.schema.json
@@ -103,6 +105,11 @@ type ManifestFile struct {
 type FileContent struct {
 	Path    string
 	Content []byte
+	// Executable marks a published file that is run as a program. The manifest
+	// records only content, so the bit is not part of the identity; the publish
+	// path uses it to give the file the execute permission it needs on hosts
+	// that check file modes.
+	Executable bool
 }
 
 // NewManifest lists files sorted by path, each with the SHA-256 of its

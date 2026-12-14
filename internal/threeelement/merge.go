@@ -156,13 +156,18 @@ type MergeConflict struct {
 // absent from it, and Status says so. Merged carries no Owner acceptance, and
 // writing it to a source is a separate, governed path.
 type MergeResult struct {
-	SchemaVersion string            `json:"schemaVersion"`
-	BaseID        string            `json:"baseId"`
-	OursID        string            `json:"oursId"`
-	TheirsID      string            `json:"theirsId"`
-	Status        string            `json:"status"` // one of mergeStatusList
-	Resolutions   []MergeResolution `json:"resolutions"`
-	Conflicts     []MergeConflict   `json:"conflicts,omitempty"`
+	SchemaVersion string `json:"schemaVersion"`
+	BaseID        string `json:"baseId"`
+	OursID        string `json:"oursId"`
+	TheirsID      string `json:"theirsId"`
+	// Revisions records the three input versions this proposal was computed
+	// from. Without it a reader cannot tell later whether the files on disk are
+	// still the ones this proposal stands on: a proposal computed against newer
+	// files looks the same from the outside (see merge_proposal.go).
+	Revisions   []MergeProposalRevision `json:"revisions,omitempty"`
+	Status      string                  `json:"status"` // one of mergeStatusList
+	Resolutions []MergeResolution       `json:"resolutions"`
+	Conflicts   []MergeConflict         `json:"conflicts,omitempty"`
 	// AmbiguousIdentities names every identity a side declares more than once.
 	// It is reported separately from Conflicts because it describes the inputs,
 	// not the disagreement.
@@ -215,6 +220,7 @@ func MergeModels(base, ours, theirs ThreeElementModel) MergeResult {
 		BaseID:          base.ModelID,
 		OursID:          ours.ModelID,
 		TheirsID:        theirs.ModelID,
+		Revisions:       MergeProposalRevisions(base, ours, theirs),
 		Status:          MergeStatusClean,
 		AuthorityLimits: MergeAuthorityLimits(),
 	}

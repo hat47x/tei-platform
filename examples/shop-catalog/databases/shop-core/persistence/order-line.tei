@@ -1,0 +1,12 @@
+persist shop_core.order_line {
+    database shop_core
+    semantic shop.order_line
+    table public.order_lines
+
+    column shop.order_line.order_line_id -> order_line_id storage int64 required
+    column shop.order_line.product_code -> product_code storage varchar required
+    column shop.order_line.quantity -> quantity storage int64 required
+    column shop.order_line.unit_price -> unit_price storage decimal required
+
+    primary-key shop.order_line.order_line_id
+}

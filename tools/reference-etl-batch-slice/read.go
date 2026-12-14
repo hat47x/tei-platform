@@ -28,9 +28,49 @@ type Reading struct {
 	Completeness   Verdict      `json:"completeness"`
 	Order          string       `json:"order"`
 	SourceRevision string       `json:"sourceRevision"`
+	// InputClosed is its own assertion, separate from Completeness: did the
+	// read reach the end of its input bytes? Completeness judges the rows
+	// (rejections, undecided cells, header findings); closure judges the
+	// bytes. A malformed last row leaves the bytes fully consumed
+	// (InputClosed=true) while Completeness is partial — the two answers are
+	// different, and folding one into the other is exactly the conflation
+	// design §18.5 P0 forbids. Population completeness relative to a claim is
+	// a further, undecided question and stays in Unchecked.
+	InputClosed bool `json:"inputClosed"`
+	// InputClosureReason names why the input was not closed: the read hit a
+	// parse error, a reader failure, or was cut before the end. Empty when
+	// InputClosed is true.
+	InputClosureReason string `json:"inputClosureReason,omitempty"`
+	// KeyObservations records one observation per well-formed row for the
+	// attribute a relation-scope rule reads, before the row can be excluded.
+	// It exists because a relation-unique rule speaks about every row of the
+	// relation: a row the read refuses for its own reason still contributed its
+	// key to the relation, and dropping it from Rows must not drop it from the
+	// rule's answer. Empty when no relation rule was requested.
+	KeyObservations []KeyObservation `json:"-"`
+	// ObservedAttribute names the attribute the observations are of. It rides
+	// with them so an evaluator can tell which rule they answer for, and is
+	// empty when no observation was kept.
+	ObservedAttribute string `json:"-"`
 	// Unchecked names what this stage cannot decide, so a clean read is not
 	// read as "the data is valid".
 	Unchecked []string `json:"unchecked"`
+}
+
+// KeyObservation is one row's observed value for one relation rule's attribute,
+// kept beside the row number and whether the value was present. It carries the
+// value only for the uniqueness judgment: the same discipline as RelationKeys,
+// "what a column says", not a copy of the row.
+type KeyObservation struct {
+	Row int
+	// Present is false when the row's cell was absent or the row's shape was
+	// too broken to read a value from it (field-count mismatch). Absent and
+	// unreadable are different states and are told apart by HasCells.
+	Present bool
+	// HasCells is false only for a row the reader could not build cells for
+	// (a field-count mismatch): nothing was observed for that row.
+	HasCells bool
+	Value    string
 }
 
 // ReadOptions says how the fixed input is read. Cutting the read short is a
@@ -42,6 +82,12 @@ type ReadOptions struct {
 	TruncateAtRow int
 	// FailAtRow makes the read fail when it reaches this data row (0 = never).
 	FailAtRow int
+	// ObserveAttribute names one attribute whose value is recorded per row
+	// before the row can be excluded. It exists for a relation-scope rule:
+	// uniqueness speaks about every row of the relation, so the value must be
+	// observed even from a row the read refuses for its own reason. Empty
+	// means no observation is kept.
+	ObserveAttribute string
 }
 
 // Read reads TSV bytes as rows of the declared Data.
@@ -66,7 +112,9 @@ func Read(data *semantic.Data, types map[string]semantic.Type, input []byte, opt
 	if len(input) == 0 {
 		// An empty input is not "nothing was read": it is readable and empty.
 		// The caller sees readRows=0 with completeness=complete, which is
-		// different from an unavailable read (N-11).
+		// different from an unavailable read (N-11). The whole input — zero
+		// bytes — was consumed, so the closure assertion holds.
+		reading.InputClosed = true
 		reading.Unchecked = append(reading.Unchecked, "empty-input")
 		return reading, nil
 	}
@@ -77,12 +125,17 @@ func Read(data *semantic.Data, types map[string]semantic.Type, input []byte, opt
 	reader.LazyQuotes = false
 	records, err := reader.ReadAll()
 	if err != nil {
-		// A cut or malformed input is not silently a short read.
+		// A cut or malformed input is not silently a short read. The parse
+		// stopped before the end of the bytes, so the closure assertion does
+		// not hold, and it names the reason.
 		reading.Completeness = VPartial
+		reading.InputClosed = false
+		reading.InputClosureReason = "input-unreadable:" + err.Error()
 		reading.Unchecked = append(reading.Unchecked, "input-unreadable:"+err.Error())
 		return reading, nil
 	}
 	if len(records) == 0 {
+		reading.InputClosed = true
 		reading.Unchecked = append(reading.Unchecked, "empty-input")
 		return reading, nil
 	}
@@ -101,16 +154,48 @@ func Read(data *semantic.Data, types map[string]semantic.Type, input []byte, opt
 		keyColumns[attribute] = columnOf(data, columns, attribute)
 	}
 
+	// The relation observation's column. An attribute the header does not
+	// carry is already a declared-column-missing finding; the column lookup
+	// also verifies the attribute is declared on the Data, which the option's
+	// caller must name correctly.
+	if opts.ObserveAttribute != "" {
+		columnOf(data, columns, opts.ObserveAttribute)
+		reading.ObservedAttribute = opts.ObserveAttribute
+	}
+	observe := func(rowNumber int, cells map[string]Cell, hasCells bool) {
+		if opts.ObserveAttribute == "" {
+			return
+		}
+		observation := KeyObservation{Row: rowNumber, HasCells: hasCells}
+		if hasCells {
+			cell := cells[opts.ObserveAttribute]
+			observation.Present = cell.Present
+			observation.Value = cell.Raw
+		}
+		reading.KeyObservations = append(reading.KeyObservations, observation)
+	}
+
 	seen := map[string]int{}
 	rows := records[1:]
+	// The closure assertion starts as "the bytes were all consumed" (ReadAll
+	// read the whole input) and a stop below — a reader failure or a cut —
+	// revokes it with its reason. A malformed row does not revoke it: the
+	// bytes were still read to the end, and that difference from the row
+	// verdict is the point of the separate assertion.
+	inputClosed := true
+	inputClosureReason := ""
 	for index, record := range rows {
 		if opts.FailAtRow > 0 && index+1 == opts.FailAtRow {
 			reading.Completeness = VPartial
+			inputClosed = false
+			inputClosureReason = fmt.Sprintf("reader-failed-at-row:%d", index+2)
 			reading.Unchecked = append(reading.Unchecked, fmt.Sprintf("reader-failed-at-row:%d", index+2))
 			break
 		}
 		if opts.TruncateAtRow > 0 && index == opts.TruncateAtRow {
 			reading.Completeness = VPartial
+			inputClosed = false
+			inputClosureReason = fmt.Sprintf("read-cut-after-row:%d", index+1)
 			reading.Unchecked = append(reading.Unchecked, fmt.Sprintf("read-cut-after-row:%d", index+1))
 			break
 		}
@@ -119,6 +204,10 @@ func Read(data *semantic.Data, types map[string]semantic.Type, input []byte, opt
 		if len(record) != len(header) {
 			outcome.Status = OutcomeRejected
 			outcome.Codes = append(outcome.Codes, dataimportcheck.CodeFieldCountMismatch)
+			// The row's cells were never built, so nothing was observed for
+			// the relation rule: the observation says so rather than inventing
+			// an absent value.
+			observe(rowNumber, nil, false)
 			reading.Outcomes = append(reading.Outcomes, outcome)
 			continue
 		}
@@ -155,23 +244,41 @@ func Read(data *semantic.Data, types map[string]semantic.Type, input []byte, opt
 				parts = append(parts, cell.Raw)
 			}
 			if complete {
-				fingerprint := strings.Join(parts, "\x1f")
-				if first, duplicate := seen[fingerprint]; duplicate {
+				// The fingerprint must be injective: a separator join (a raw
+				// "\x1f" between parts) would collide when a cell itself
+				// carries the separator — ("a\x1fb","c") and ("a","b\x1fc")
+				// would join to the same bytes and one would be read as the
+				// other's duplicate. Length-prefixing each part is injective
+				// without a second escaping convention.
+				var fingerprint strings.Builder
+				for _, part := range parts {
+					fingerprint.WriteString(strconv.Itoa(len(part)))
+					fingerprint.WriteString(":")
+					fingerprint.WriteString(part)
+				}
+				if first, duplicate := seen[fingerprint.String()]; duplicate {
 					outcome.Status = moreSevere(outcome.Status, OutcomeRejected)
 					outcome.Codes = append(outcome.Codes, dataimportcheck.DuplicateKeyCode(first))
 					reading.Counts.DuplicateKeys++
 				} else {
-					seen[fingerprint] = rowNumber
+					seen[fingerprint.String()] = rowNumber
 				}
 			}
 		}
 		outcome.Codes = unique(outcome.Codes)
 		reading.Outcomes = append(reading.Outcomes, outcome)
+		// The observation happens before the exclusion: a rejected or undecided
+		// row's value still entered the relation, so the relation-scope rule
+		// sees it even though the row never reaches Rows.
+		observe(rowNumber, cells, true)
 		if outcome.Status == OutcomeRejected || outcome.Status == OutcomeUndecided {
 			continue
 		}
 		reading.Rows = append(reading.Rows, Row{Row: rowNumber, Cells: cells})
 	}
+	// The closure assertion holds unless a stop above revoked it.
+	reading.InputClosed = inputClosed
+	reading.InputClosureReason = inputClosureReason
 
 	reading.Counts.InputRows = len(rows)
 	for _, outcome := range reading.Outcomes {
