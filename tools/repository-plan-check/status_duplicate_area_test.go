@@ -40,46 +40,68 @@ func duplicateStatusAreaProblems(root string) ([]string, error) {
 
 // duplicateStatusAreas is the comparison without file access, so the negative
 // test can exercise it on a synthetic document.
+//
+// Only the first row of a contiguous table block can be the header, and only
+// when a separator follows it. Deciding this per row instead would let a
+// separator-shaped line in the middle of the table (`| : | : | : |`) promote
+// the data row above it to "header" and hide a duplicate. Rows inside a fenced
+// code block are examples, not areas.
 func duplicateStatusAreas(text string) []string {
 	lines := strings.Split(text, "\n")
 	// firstLine remembers where an area was first named, so the message can
 	// point at both rows instead of only the later one.
 	firstLine := map[string]int{}
 	var problems []string
-	for i, line := range lines {
-		if !strings.HasPrefix(line, "|") {
+	fenced := false
+	for i := 0; i < len(lines); i++ {
+		if isFenceDelimiter(lines[i]) {
+			fenced = !fenced
 			continue
 		}
-		if unescapedPipes(line) != statusTableColumns+1 {
-			// Shape is another check's subject.
+		if fenced || !strings.HasPrefix(lines[i], "|") {
 			continue
 		}
-		cells := statusRowCells(line)
-		if len(cells) != statusTableColumns {
-			continue
+		// Collect the contiguous block of table lines starting here.
+		start := i
+		end := i
+		for end+1 < len(lines) && strings.HasPrefix(lines[end+1], "|") {
+			end++
 		}
-		if isStatusSeparatorRow(cells) {
-			continue
+		firstDataRow := start
+		if start+1 <= end && isStatusSeparatorRow(statusRowCells(lines[start+1])) {
+			// lines[start] is the header, lines[start+1] the separator.
+			firstDataRow = start + 2
 		}
-		// The row directly above a separator is the header, not an area.
-		if i+1 < len(lines) && strings.HasPrefix(lines[i+1], "|") {
-			next := statusRowCells(lines[i+1])
-			if len(next) == statusTableColumns && isStatusSeparatorRow(next) {
+		for j := firstDataRow; j <= end; j++ {
+			line := lines[j]
+			if unescapedPipes(line) != statusTableColumns+1 {
+				// Shape is another check's subject.
 				continue
 			}
+			cells := statusRowCells(line)
+			if len(cells) != statusTableColumns || isStatusSeparatorRow(cells) {
+				continue
+			}
+			area := cells[0]
+			if area == "" {
+				continue
+			}
+			if first, seen := firstLine[area]; seen {
+				problems = append(problems, fmt.Sprintf(
+					"line %d repeats the area of line %d: %s", j+1, first, area))
+				continue
+			}
+			firstLine[area] = j + 1
 		}
-		area := cells[0]
-		if area == "" {
-			continue
-		}
-		if first, seen := firstLine[area]; seen {
-			problems = append(problems, fmt.Sprintf(
-				"line %d repeats the area of line %d: %s", i+1, first, area))
-			continue
-		}
-		firstLine[area] = i + 1
+		i = end
 	}
 	return problems
+}
+
+// isFenceDelimiter reports a Markdown code fence, whose table rows are examples.
+func isFenceDelimiter(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	return strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~")
 }
 
 // statusRowCells splits a row on unescaped pipes and trims the outer empties.
@@ -168,5 +190,44 @@ func TestStatusAreaCheckIgnoresHeaderSeparatorAndMalformedRows(t *testing.T) {
 
 	if problems := duplicateStatusAreas(body); len(problems) != 0 {
 		t.Fatalf("expected no problems, got:\n%s", strings.Join(problems, "\n"))
+	}
+}
+
+// A separator-shaped line in the middle of the table must not promote the data
+// row above it to "header". Deciding the header per row hid the duplicate here.
+func TestStatusAreaCheckIsNotFooledByASeparatorInsideTheTable(t *testing.T) {
+	body := "# status\n\n" +
+		"| 領域 | 状況 | 確認先 |\n" +
+		"| --- | --- | --- |\n" +
+		"| delta | first | [x](x.md) |\n" +
+		"| : | : | : |\n" +
+		"| delta | rewritten | [x](x.md) |\n"
+
+	problems := duplicateStatusAreas(body)
+	if len(problems) != 1 {
+		t.Fatalf("a mid-table separator hid the duplicate; got %d problems:\n%s",
+			len(problems), strings.Join(problems, "\n"))
+	}
+	if !strings.Contains(problems[0], "delta") {
+		t.Fatalf("the message must name the area: %s", problems[0])
+	}
+}
+
+// Rows inside a fenced code block are examples of the table, not areas.
+func TestStatusAreaCheckIgnoresRowsInsideAFencedBlock(t *testing.T) {
+	body := "# status\n\n" +
+		"| 領域 | 状況 | 確認先 |\n" +
+		"| --- | --- | --- |\n" +
+		"| epsilon | real row | [x](x.md) |\n" +
+		"\n" +
+		"```markdown\n" +
+		"| 領域 | 状況 | 確認先 |\n" +
+		"| --- | --- | --- |\n" +
+		"| epsilon | quoted example | [x](x.md) |\n" +
+		"```\n"
+
+	if problems := duplicateStatusAreas(body); len(problems) != 0 {
+		t.Fatalf("a fenced example was counted as an area:\n%s",
+			strings.Join(problems, "\n"))
 	}
 }
