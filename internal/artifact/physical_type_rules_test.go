@@ -10,7 +10,6 @@ import (
 	"tei/internal/database/physical"
 	"tei/internal/database/realization"
 	"tei/internal/environment"
-	"tei/internal/semantic"
 )
 
 // measurementColumn is one column the two rules are measured with. The
@@ -96,7 +95,7 @@ func TestBothPhysicalTypeRulesDecideTheSameTypeForEachColumn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the PostgreSQL realization policy: %v", err)
 	}
-	artifactSnapshot, err := artifact.TableDefinitionSnapshot(mapping, semantic.Data{}, policy)
+	artifactSnapshot, err := artifact.TableDefinitionSnapshot(mapping, policy)
 	if err != nil {
 		t.Fatalf("build the artifact snapshot: %v", err)
 	}

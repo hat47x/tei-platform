@@ -56,6 +56,12 @@ func (d *Dialect) CanStore(storage sqlgen.StorageType) bool {
 	}
 }
 
+// ParentRowLockStatement is the collection adapter's optional parent-row lock.
+// InnoDB's FOR UPDATE serializes the digest compare and replacement (#8362).
+func (d *Dialect) ParentRowLockStatement(table, column string, placeholder int) (string, bool) {
+	return fmt.Sprintf("SELECT %s FROM %s WHERE %s = ? FOR UPDATE", column, table, column), true
+}
+
 // PlaceholderStyle returns the MySQL placeholder style (?).
 func (d *Dialect) PlaceholderStyle() sqlgen.PlaceholderStyle {
 	return sqlgen.PlaceholderPositionalQuestion
