@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -696,5 +697,72 @@ func TestNotebookCLIRecordEscapesAFence(t *testing.T) {
 	}
 	if codeCells != 1 {
 		t.Fatalf("replayed recorded cell count=%d\n%s", codeCells, stdout)
+	}
+}
+
+// workspaceForCLITest names the reference workspace independently of the
+// temporary directory a CLI test runs in.
+func workspaceForCLITest(t *testing.T) string {
+	t.Helper()
+	absolute, err := filepath.Abs(filepath.Join("..", "..", "reference", "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.ToSlash(absolute)
+}
+
+// TestNotebookCLIBridgesAReadOnlyCommand is the CLI-to-notebook connection:
+// a declared read-only command's enveloped entries become a real table the
+// cell can count and aggregate.
+func TestNotebookCLIBridgesAReadOnlyCommand(t *testing.T) {
+	dir := t.TempDir()
+	workspace := workspaceForCLITest(t)
+	cell := `rows = cli("model catalog", "-workspace", "` + workspace + `")
+n = count(rows)
+n`
+	stdout, stderr, code := runNotebookCLI(t, dir, "notebook", "-eval", cell)
+	if code != 0 {
+		t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "rows = table(") || !strings.Contains(stdout, "n = ") {
+		t.Fatalf("stdout=%q", stdout)
+	}
+	var n int
+	for _, line := range strings.Split(stdout, "\n") {
+		if strings.HasPrefix(line, "n = ") {
+			if _, err := fmt.Sscanf(strings.TrimPrefix(line, "n = "), "%d", &n); err != nil {
+				t.Fatalf("parse count %q: %v", line, err)
+			}
+		}
+	}
+	if n < 10 {
+		t.Fatalf("model catalog table has %d rows, want a real catalog", n)
+	}
+}
+
+// TestNotebookCLIRunnerRefusesUnlistedCommands keeps the allowlist closed:
+// notebook itself is not a read-only catalogue entry, and a command that
+// declares a write flag is excluded even though its effect is read-only.
+func TestNotebookCLIRunnerRefusesUnlistedCommands(t *testing.T) {
+	for _, cell := range []string{
+		`cli("notebook", "-eval", "1 + 1")`,
+		`cli("view", "-workspace", "x", "-application", "y")`,
+	} {
+		stdout, stderr, code := runNotebookCLI(t, t.TempDir(), "notebook", "-eval", cell)
+		if code != 2 || !strings.Contains(stderr, "not a read-only enveloped command") {
+			t.Fatalf("%s: exit=%d stdout=%q stderr=%q", cell, code, stdout, stderr)
+		}
+	}
+}
+
+// TestNotebookCLIRunnerRefusesAnUndeclaredFlag keeps cli() inside the
+// command's published grammar rather than becoming a generic flag passer.
+func TestNotebookCLIRunnerRefusesAnUndeclaredFlag(t *testing.T) {
+	dir := t.TempDir()
+	workspace := workspaceForCLITest(t)
+	cell := `cli("model catalog", "-workspace", "` + workspace + `", "-json")`
+	stdout, stderr, code := runNotebookCLI(t, dir, "notebook", "-eval", cell)
+	if code != 2 || !strings.Contains(stderr, "not in the command's declared flag set") {
+		t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }

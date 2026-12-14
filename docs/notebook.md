@@ -83,6 +83,7 @@ expression             # 値を表示する（表は Markdown の表）
 | --- | --- |
 | `load(path)` | `.csv` / `.tsv` / `.json` / `.md` を 1 つの表として読む。相対パスはノートブックのディレクトリ基準で、その外は読めない |
 | `sql(query)` | `-db` の 1 文だけの読み取りクエリ。`SELECT`/`WITH`/`EXPLAIN` 以外と複数文は拒否 |
+| `cli(command, flag...)` | CLI が read-only として広告するコマンドを子プロセスで実行し、JSON 応答の行集合を表にする。許可外のコマンド・旗・書き込み旗は拒否 |
 | `filter(t, predicate)` | predicate が `true` の行だけ残す。`null` や非真理はエラー |
 | `select(t, col...)` | 列を選ぶ（列名は識別子か文字列） |
 | `derive(t, name, expr)` | 行ごとに列を 1 つ足す |
@@ -151,6 +152,24 @@ x = 2
 y = 3
 3
 ```
+
+## CLI の読み取り専用コマンドを表にする
+`cli()` は、`tei commands` が read-only として広告するコマンドのうち、
+JSON 封筒を返し、書き込み旗を持たず、subcommand を持たないものだけを実行します。
+旗はそのコマンドが宣言した集合に限り、位置引数は拒否します。子プロセスの stdout は
+16 MiB・60 秒で打ち切ります。
+
+```tei
+rows = cli("model catalog", "-workspace", "reference/workspace")
+kind = summarize(rows, "subject.kind", count() as n)
+kind
+```
+
+応答の形は、`columns` と `rows`、オブジェクトの `rows`、オブジェクト配列
+（`entries`）を受理します。入れ子のオブジェクトは `subject.kind` のような
+ドット列へ 2 段まで展開し、それ以上は JSON 文字列として残します。ドットを含む
+列名は文字列で渡します（`summarize(rows, "subject.kind", count() as n)`）。
+行集合が無い応答はエラーです（空の表を返しません）。
 
 ## セッションの境界
 

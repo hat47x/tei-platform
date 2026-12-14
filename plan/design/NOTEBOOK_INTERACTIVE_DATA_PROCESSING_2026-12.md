@@ -61,12 +61,25 @@ null は `reportmedia.Null()` として `(null)` に描く。notebook は複数�
 - どの書き出しも既存パスを上書きしない。`-record` だけは追記が目的なので例外。
 
 ### 2.5 Jupyter と対話
-`nノートブックは持ち出せて初めて試行の役に立つので、Markdown と nbformat 4.5 を
+
+ノートブックは持ち出せて初めて試行の役に立つので、Markdown と nbformat 4.5 を
 同じセルの二つの描画として扱う。`-file` は `.ipynb` を受け、`code` セルだけを
 実行する。`-ipynb` は散文・コード・表・図・失敗を保持して書き戻す。
 `-repl` は同じセッションへ標準入力からセルを足す。空行がセルの終わりで、
 失敗しても次のセルへ進む（人が打ち直せる）。`-record` はその対話を文書にする。
-`n### 2.6 Shell と CLI の入口を増やさない
+
+
+### 2.6 CLI の読み取り専用コマンドを表にする
+`cli(command, flag...)` は、CLI が既に広告する read-only・JSON 封筒・書き込み旗
+なし・subcommand なしのコマンドだけを子プロセスで実行する。旗は宣言済み集合に
+限り、位置引数は拒否し、stdout は 16 MiB・60 秒で打ち切る。notebook 側は
+実行を決めず、CLI 入口が渡す runner を呼ぶだけである。応答は `columns`/`rows`、
+オブジェクトの `rows`、オブジェクト配列（`entries`）を受理し、最大の行集合を
+選ぶ。入れ子は `subject.kind` へ 2 段まで展開する。これで `tei model catalog` の
+ような既存の読み取りを、セル内の表として集約・図示できる。
+
+
+### 2.7 Shell と CLI の入口を増やさない
 
 `tei shell` は dispatch 済みコマンドをそのまま子プロセスで実行するため、
 `tei notebook ...` は shell から追加実装なしで動く。実際に
@@ -87,6 +100,8 @@ replay 可能な history を確認した。notebook 専用の二つ目のシェ�
 | `internal/notebook/html.go` | 散文・セル・表・図・検証の HTML 描画 |
 | `internal/notebook/export.go` | reportmedia 経由の XLSX、CSV、no-clobber 書き込み |
 | `internal/notebook/ipynb.go` | nbformat 4.5 の読み書き（source の 2 形式、表は text/markdown、図は SVG、失敗は error 出力） |
+| `internal/notebook/cli_table.go` | `cli()` と CLI JSON から行集合を抽出する処理 |
+| `cmd/tei/cli_notebook_cli_runner.go` | read-only 許可表、宣言旗の検査、子プロセス実行（上限・timeout） |
 | `internal/reportmedia/xlsx_workbook.go` | 複数 Document を 1 ワークブック・複数シートにする加算的 API |
 | `internal/notebook/chart.go` | bar/line/pie の決定的 SVG |
 | `cmd/tei/cli_notebook.go` | `tei notebook` のフラグ、実行、JSON、成果物 |
@@ -106,11 +121,14 @@ replay 可能な history を確認した。notebook 専用の二つ目のシェ�
   SQLite 読み取り専用・Markdown 解析・HTML エスケープ・図（bar/line/pie/scatter）・
   XLSX/CSV・nbformat 読み書き・統計（median/分散/stddev/percentile/correlation）の
   試験を含む。
-- `go test ./cmd/tei -run 'TestNotebook' -count=1` — PASS。文書実行、JSON、
+- `go test ./cmd/tei -run 'TestNotebook' -count=1` — PASS。`cli("model catalog")` の
+  表化、許可外コマンド（`notebook`・`view`）と未宣言旗の拒否を含む。文書実行、JSON、
   検証不一致の exit 1、式エラーの exit 2、HTML/XLSX の no-clobber、promote の
   マニフェストと digest、record の追記、SQL 書き込み拒否、`-eval` の連続、
   `-keep-going`、help、`.ipynb` の読み書きと再生、`-repl` のセル間バインド・
   エラー継続・record を実バイナリで確認。
+- `cli("model catalog", "-workspace", "reference/workspace")` を実測し、75 行・8 列の
+  表を得て `"subject.kind"` で集約した（application 2 / semantic-attribute 22 など 10 群）。
 - `go test ./cmd/tei -run 'TestCommandSystemCoversTheDispatchSurface|TestCommandSystemTypedOutputMatchesDiscovery|TestSharedFlagHelp|TestCommandsAll|TestUnadvertisedHelp' -count=1` — PASS（カタログと help の整合）。
 - `go run ./cmd/tei notebook -file examples/notebook/orders.md` — exit 0。
   `big=4`、`total=505`、`by_region` の 3 行、SVG 図、`expect` の true。
@@ -193,9 +211,10 @@ Codex CLI は利用上限に達したため（`You’ve hit your usage limit ...
 
 ## 7. 次の作業
 
-1. Codex レビューの指摘を修正し、再試験する（§5.1 で完了）。
-2. GUI からのセル実行と、`-repl` の履歴を `-record` と往復する試験。
-3. notebook セルから既存 CLI の JSON 封筒を表へ取り込む `cli()` の設計
-   （読み取り専用コマンドに限定する許可表つき）。
-4. P0-4 の述語・集約実装への lowering と、二重語彙の解消。
-5. 実 Excel/LibreOffice と実 PostgreSQL での受領確認。
+1. GUI からのセル実行と、`-repl` の履歴を `-record` と往復する試験。
+2. `cli()` の許可表を、CLI 側の read-only 宣言が増えるたびに検査で固定する
+   （現在は `commandCatalog` を実行時に読むため、宣言変更へ自動で追随する。
+   許可外の代表例は統合試験で固定済み）。
+3. P0-4 の述語・集約実装への lowering と、二重語彙の解消。
+4. 実 Excel/LibreOffice と実 PostgreSQL での受領確認。
+5. `cli()` が表化できる応答形の拡張（列がオブジェクト名を持つ封筒など）。

@@ -254,6 +254,8 @@ func evalCall(call *callNode, context *evalContext) (Value, error) {
 		return evalLoad(call, context)
 	case "sql":
 		return evalSQL(call, context)
+	case "cli":
+		return evalCLI(call, context)
 	case "filter":
 		return evalFilter(call, context)
 	case "select":
