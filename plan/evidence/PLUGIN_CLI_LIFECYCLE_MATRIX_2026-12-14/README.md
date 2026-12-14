@@ -351,7 +351,35 @@ resultCodeTargetPlacementRefused     (cli_target_place.go)
 
 **したがって正しい解決は「どちらかを選ぶ」ではなく、main が足した符号とコマンドを P0-2 の宣言構造へ載せ替えることである。** これは §6 の最小作業より広い: placement 4件だけでなく、**結果符号6個以上**も宣言側へ移す必要がある。
 
-**この記録が言っていないこと**: `TestCommandSystemCoversTheDispatchSurface` が実際に FAIL することは**実行して確認していない**。素朴な解決ではコンパイルが通らず、試験まで進まなかったためである。**§6 の「試験が落ちる」は依然としてコード読解による推論であり、実測は「マージ衝突」と「素朴な解決でのコンパイル失敗」の2件である。** 正しい解決は P0-2 担当の作業であり、私が代行していない。
+**この記録が言っていないこと**: `TestCommandSystemCoversTheDispatchSurface` が実際に FAIL することは**この時点では実行して確認していない**。素朴な解決ではコンパイルが通らず、試験まで進まなかったためである。
+
+### 6.2 正しい解決を実際に作って検証した（§6.1 の読みを訂正）
+
+§6.1 の「素朴な解決ではコンパイルが通らない」は**正しいが、原因の説明が不正確だった**。`git checkout --ours <path>` は**コンフリクトしたハンクだけでなく、そのファイル全体を自分の側で置き換える**。main が `cli_result.go` に足した結果符号は**コンフリクト範囲の外**にあり、ファイル全体の置換で一緒に落ちたのだった。**「両立できない」のではない。**
+
+実際に確かめた。P0-2 の HEAD `4e516405c` に detached worktree を作り、`origin/main` をマージし、**ハンク単位で解決**した（派生関数を残し、main の switch を落とす）。結果:
+
+| 段階 | 実測 |
+| --- | --- |
+| ハンク単位の解決（`cli_result.go`・`cli_flag_contract.go`） | **`go build ./cmd/tei` が成功**。main の結果符号は生き残る |
+| `TestCommandSystemCoversTheDispatchSurface` | **FAIL**。名指された5件は `collection-save`・`plugin-plan-recheck`・`plugin-package-sign`・`plugin-trust-directory`・`plugin-revocation-list`。各件「no namespace」「undeclared namespace ""」「no verb and no subcommands」 |
+| 5件の placement と不足動詞（`save`・`sign`・`recheck`）を足す | **`TestCommandSystemCoversTheDispatchSurface` ほか namespace help・typed output・completion が `ok`** |
+
+**したがって統合は両立可能であり、必要な作業は機械的に列挙できる。**
+
+| コマンド | 提案 placement | 動詞の状態 |
+| --- | --- | --- |
+| `plugin-revocation-list` | `plugin` / `plugin-revocation` / `list` | **既存**（`list`） |
+| `plugin-plan-recheck` | `plugin` / `plugin-plan` / `recheck` | **新規**（`recheck`） |
+| `plugin-package-sign` | `plugin` / `plugin-package` / `sign` | **新規**（`sign`） |
+| `collection-save` | `database` / `collection` / `save` | **新規**（`save`） |
+| `plugin-trust-directory` | `plugin` / `plugin-trust` / `export` | **分類の判断を要する**（末尾 `directory` は共通動詞に無く、動詞として不自然） |
+
+適用した placement の差分は [p0-2-placement-remediation.patch](p0-2-placement-remediation.patch) として同梱した（P0-2 worktree の `cmd/tei/cli_command_system.go` に対するもの）。
+
+**ただしこれは「提案」であり、P0-2 の正本ではない。** 名前空間と動詞の分類は P0-2 担当の設計判断であり、`plugin-trust-directory` は特に判断が要る。**私が代行して P0-2 の branch を書き換えていない**（branch は元の HEAD `4e516405c` のまま）。patch は「この解決で試験が通ることを実測した」証拠であって、適用の承認ではない。
+
+**§6 の予測はここで実測に置き換わった**: 5件（当時は4件と書いたが、main が進んで `collection-save` が加わり5件）が実際に FAIL し、placement と動詞の追加で解消する。
 
 確認用の worktree は削除し、**P0-2 の branch は元の HEAD `4e516405c` のまま無変更**であることを確認した。
 
