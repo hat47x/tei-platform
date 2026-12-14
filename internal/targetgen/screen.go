@@ -58,6 +58,15 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 </div>
 {{else}}<p class="empty">No rows.</p>
 {{end}}
+{{if .Reasons}}<div class="scroll">
+<table class="reasons">
+<thead><tr><th>row number</th><th>rule</th><th>reason</th></tr></thead>
+<tbody>
+{{range .Reasons}}<tr><td>{{.Position}}</td><td>{{.Rule}}</td><td class="reason">{{.Reason}}</td></tr>
+{{end}}</tbody>
+</table>
+</div>
+{{end}}
 {{if .Relations}}<h2>Rules about the relation as a whole</h2>
 <div class="scroll">
 <table>
@@ -120,6 +129,14 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("\tRules       []string\n")
 	b.WriteString("\tRelations   []screenRelation\n")
 	b.WriteString("\tRows        []screenRow\n")
+	b.WriteString("\tReasons     []screenRowReason\n")
+	b.WriteString("}\n\n")
+	b.WriteString("// screenRowReason is one undecided answer's reason, shown beside the\n")
+	b.WriteString("// answer so a reader is not left with a bare word.\n")
+	b.WriteString("type screenRowReason struct {\n")
+	b.WriteString("\tPosition string\n")
+	b.WriteString("\tRule     string\n")
+	b.WriteString("\tReason   string\n")
 	b.WriteString("}\n\n")
 	b.WriteString("// screenRelation is one rule about the relation as a whole and its answer.\n")
 	b.WriteString("type screenRelation struct {\n")
@@ -263,13 +280,16 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("\t\t\t}\n")
 	b.WriteString("\t\t\tpageRow.Values = append(pageRow.Values, value)\n")
 	b.WriteString("\t\t}\n")
-	b.WriteString("\t\tanswers := evaluate(recordOf(row))\n")
+	b.WriteString("\t\tanswers, reasons := evaluate(recordOf(row))\n")
 	b.WriteString("\t\tfor _, rule := range screenRules {\n")
 	b.WriteString("\t\t\tstate := answers[rule]\n")
 	b.WriteString("\t\t\tif state == \"\" {\n")
 	b.WriteString("\t\t\t\tstate = \"undecided\"\n")
 	b.WriteString("\t\t\t}\n")
 	b.WriteString("\t\t\tpageRow.Answers = append(pageRow.Answers, screenAnswer{State: state})\n")
+	b.WriteString("\t\t\tif state == \"undecided\" && reasons[rule] != \"\" {\n")
+	b.WriteString("\t\t\t\tdata.Reasons = append(data.Reasons, screenRowReason{Position: pageRow.Position, Rule: rule, Reason: reasons[rule]})\n")
+	b.WriteString("\t\t\t}\n")
 	b.WriteString("\t\t}\n")
 	b.WriteString("\t\tdata.Rows = append(data.Rows, pageRow)\n")
 	b.WriteString("\t}\n")

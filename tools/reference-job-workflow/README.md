@@ -1,0 +1,183 @@
+# reference-job-workflow: バッチ・ETL・ジョブ・ワークフローの参照実装
+
+決定的な ETL スライス・OS コマンド・`tei` CLI・EKI の Task 受理を、**一つのジョブ定義**の依存グラフとして順に実行する参照実装です。CLI は `design`・`run`（別名 `execute`）・`resume`・`verify`・`status`・`operate`・`tick`（スケジューリング）・`eki-diagnose` を持ちます。
+
+**製品パッケージではありません。** ここでの合格は、業務結果の受理・Consumer の実読取・EKI Task の実行完了を意味しません。
+
+## 何を作らないか
+
+- **第二の ETL エンジン・第二の型システム**: ETL は既存の [`reference-etl-batch-slice`](../reference-etl-batch-slice/) を同一プロセスで呼びます。読み取り・Filter・Convert・Aggregate・品質ゲート・公開・manifest の規則はあちらが正本です。
+- **第二のワークフロー意味**: ジョブ定義が運ぶのは「既存の入口をどの順に呼ぶか」と「いつ実行するか」だけです。業務手順や承認の意味は持ちません。
+- **第二のスケジューラ**: `tick` は「いまどの occurrence が期限か」を決めて実行する一回分の入口です。常駐デーモン・時刻補正・通知は持ちません。配備先の cron・タスクスケジューラ・監視が `tick` を呼びます。
+- **第二の権限・Receipt 正本**: EKI の Task/Lease/結果受理、`tei` の Grant/Effect はそれぞれの既存 Owner のままです。
+
+## 使い方
+
+```text
+go run ./tools/reference-job-workflow/cmd/jobflow design -spec job.json -base-dir . -json
+go run ./tools/reference-job-workflow/cmd/jobflow run    -spec job.json -journal run-journal.jsonl
+go run ./tools/reference-job-workflow/cmd/jobflow execute -spec job.json -journal run-journal.jsonl   # run と同じ入口
+go run ./tools/reference-job-workflow/cmd/jobflow resume -spec job.json -journal run-journal.jsonl
+go run ./tools/reference-job-workflow/cmd/jobflow verify -spec job.json -journal run-journal.jsonl -run-key <key>
+go run ./tools/reference-job-workflow/cmd/jobflow status -journal run-journal.jsonl
+go run ./tools/reference-job-workflow/cmd/jobflow operate -spec job.json -journal run-journal.jsonl -state-dir .jobflow-state
+go run ./tools/reference-job-workflow/cmd/jobflow tick   -spec job.json -journal run-journal.jsonl -state-dir .jobflow-state -dry-run
+go run ./tools/reference-job-workflow/cmd/jobflow eki-diagnose -spec job.json -contract <eki openapi.json>
+```
+
+終了コード: `0` = 完了、`3` = 実行したが完了でない／拒否、`2` = 引数エラー、`1` = 実行エラー。`-json` を付けると、各入口は一つの JSON 文書を返します。
+
+## ジョブ定義
+
+`schemaVersion` は `tei.reference.job-workflow/v0` のみです。未知の欄は拒否します（黙って無視された `retries` が実行と食い違わないため）。
+
+```json
+{
+  "schemaVersion": "tei.reference.job-workflow/v0",
+  "id": "orders-etl",
+  "revision": "1",
+  "runKey": { "source": "fixed", "value": "daily-1" },
+  "schedule": { "kind": "interval", "every": "24h", "overlap": "forbid" },
+  "steps": [
+    {
+      "id": "summary",
+      "kind": "etl",
+      "workspace": "examples/etl-first-slice/workspace",
+      "input": "examples/etl-first-slice/input/orders.tsv",
+      "rates": "examples/etl-first-slice/input/rates.tsv",
+      "expected": "examples/etl-first-slice/expected/order-summary.tsv",
+      "rateBaseCurrency": "JPY",
+      "rateFiscalYear": 2026,
+      "rateMonth": 4,
+      "outDir": "{{runDir}}/etl",
+      "outputs": [{ "name": "summary", "path": "{{runDir}}/etl/order-summary.tsv" }]
+    },
+    { "id": "toolchain", "kind": "command", "dependsOn": ["summary"], "program": "go", "args": ["version"] }
+  ]
+}
+```
+
+| 欄 | 意味 |
+| --- | --- |
+| `runKey` | `fixed`（同じ値）か `business-date`（occurrence の現地日付）。同じキーの実行は一つの run として扱い、再開判定はこのキーで引く |
+| `schedule` | `manual`・`interval`（`every` と `timeZone` が必須）・`daily`（`at` と必須の `timeZone`）・`cron`（5欄の式と必須の `timeZone`）。`catchUp` は取りこぼした occurrence を全部実行する（既定は最新だけ）。`overlap` は `forbid`（既定、ロックを取る）か `allow` |
+| `dependsOn` | 依存する step ID。循環・未知の ID は設計時に拒否 |
+| step `kind` | `etl`・`command`・`tei`・`eki` |
+| `outputs` | その step が作るはずのファイル。無い・digest が変わった場合は verify が問題として名指す |
+
+### テンプレート
+
+パス・引数・環境値に使えるのは次の閉じた集合だけです。未知の `{{...}}` は拒否します。
+
+`{{runKey}}` `{{runDir}}` `{{baseDir}}` `{{stepID}}` `{{attempt}}` `{{specRevision}}` `{{businessDate}}`
+
+### 相対パス
+
+定義ファイルのディレクトリ（`-base-dir` で変更可）を基準に解決します。`..` で基準ディレクトリの外へ出るパスは拒否します。絶対パスはそのまま使います。
+
+## 実行と journal
+
+- 実行は `runDirRoot/<runKey>/attempt-<n>/` に書きます。ETL の公開ディレクトリは step の `outDir` です。
+- 履歴は `-journal` の JSON Lines です。1 attempt は開始時・step 完了ごと・最終 verdict の複数レコードとして追記され、各追記は `fsync` します。途中で落ちた場合は最後の record が `running` のまま残り、再開の判断材料になります。
+- `-journal` は必須です。履歴の無い実行は、後の attempt が何が起きたかを知れません。
+- 同じ run key の既存 attempt がある場合、`-resume` なしでは拒否します（完了済みの再実行も拒否）。`-resume` は定義 digest（意味の版）が同じときだけ進みます。`description` は digest に入らないため、説明文の修正だけでは再開を妨げません。
+- 同じ journal に対して同時に走れる attempt は一つです（`<journal>.run.lock`、`O_EXCL`、24時間で stale）。tick のスケジュールロックとは別です。
+- journal の末尾が書き込み途中で切れた場合、その末尾の不完全な1行だけを読み飛ばします。それ以外の壊れた行は履歴の破損として拒否します。
+- `limits.maxDuration` は実行全体の期限として実際に適用されます（step の `timeout` との短い方）。
+
+### 再開の規則
+
+| 記録 | `-resume` の答え |
+| --- | --- |
+| `complete` | 拒否（`RUN_COMPLETED`） |
+| 定義 digest が違う | 拒否（`DEFINITION_CHANGED`） |
+| step が `unknown`（効果が適用されたか不明） | 拒否。`-resolve <step>=applied\|not-applied` で解消したときだけ進む（`applied` は再実行せず引き継ぐ） |
+| step が `running`（効果の直後に落ちた） | コマンド等は `unknown` と同じく照会が必要。ETL の純粋変換だけは安全に実行し直す |
+| step が `succeeded` | 出力を再観測し、digest・byte 数が一致したときだけ引き継ぐ。変わっていれば拒否（`OUTPUT_CHANGED`） |
+| step が `failed` | その step から実行し直す |
+
+## step の意味と状態
+
+| kind | 何をする | 成功の意味 |
+| --- | --- | --- |
+| `etl` | `reference-etl-batch-slice` を同一プロセスで実行し、公開一式を `VerifyPublished` で読み戻す。`expected` があれば独立期待と digest 比較する | スライスの verdict が `complete` で、公開一式が読み戻せた |
+| `command` | argv ベクトルで外部プログラムを実行する（`shell` を明示した場合だけシェル経由）。stdout/stderr をファイルに残す | 終了コード 0 で、宣言した出力が観測できた |
+| `tei` | `-tei-binary`（既定 `tei`）で `tei` の既存入口を呼ぶ | 終了コード 0 |
+| `eki` | EKI の `POST /v1/tasks` に Task を送り、**受理**を記録する | 受理であり、実行ではない（状態 `delegated`） |
+
+`command` の非ゼロ終了とタイムアウトは `unknown`（効果が適用されたか不明）として記録します。ゼロ以外を「適用されていない」と丸めません。タイムアウトはプロセスツリーごと止めます。`shell: true` は `program` を持てず、引数は一つの文字列だけです（Windows は `cmd /C`、それ以外は `sh -c`）。`eki` の `delegated` は依存する後続 step を進めず、run 全体は `partial` になります。
+
+## 検証（verify）
+
+`verify` は journal の最終 record を主張として読み、次の検査を**別々の答え**として返します。
+
+1. journal の record が在るか
+2. 現在の定義 digest が record のものと一致するか（`-spec` 指定時）
+3. record が挙げた出力が、いま同じ digest・byte 数か
+4. ETL step の公開ディレクトリが `VerifyPublished` で読み戻せるか（manifest・member・世代・record の束縛）
+5. run の verdict が `complete` か（失敗した attempt は、出力がたまたま一致しても `ok` にしない）
+6. `-run-dir` を指定したとき、record の run ディレクトリと一致するか
+
+`-spec` を省いた場合は定義 digest の照合をしないので、`unchecked` に `definition-not-compared` を残します。`-journal` と `-run-key` は必須です（run ディレクトリだけでは、照合できる主張がありません）。
+
+**公開一式の読み戻しは Consumer の実読取ではありません。** また verify は EKI Task の実行や `tei` の業務結果を確認しません。
+
+## スケジューリング（tick）
+
+- `interval`: 前回の occurrence から `every` ごと。状態が無ければ「いま」を 1 回。
+- `daily`: `timeZone` の現地時刻 `at`。`catchUp` が false なら最新の 1 回だけ。初回も最新 1 回（履歴の全再生はしない）。
+- `cron`: `timeZone` で評価する5欄の式（分 時 日 月 曜日）。`*`・数値・範囲・`*/n`・カンマ列挙・月名/曜日名を受け、秒の欄は拒否します。マッチする分だけが occurrence です。
+- `manual` は `tick` が拒否します。
+- 重なり: `overlap=forbid` は `state-dir/jobflow.lock` を `O_EXCL` で取ります。取れなければ occurrence を `skipped` として報告し、失敗にはしません。`-stale-after` を超えたロックだけを stale として取り替えます。
+- 状態は `state-dir/schedule-state.json` に原子的に書きます（`tmp` → `rename`）。
+- 失敗した occurrence では状態を進めません。次の `tick` は同じ occurrence を `-resume` で続けます。unknown 効果が残る場合は照会が要るため、その occurrence は operator が解消するまで止まります。
+- `tick` はデーモンではありません。`-now` で評価時刻を固定でき、`-dry-run` は実行せず due だけ返します。
+
+## EKI 連携
+
+`eki-diagnose` は EKI の外部 OpenAPI 文書を読み、**文書自身の言葉**から次を判定します。
+
+- `POST /v1/tasks` があるか、Bearer 認証が宣言されているか、`Idempotency-Key` が必須か
+- `TaskRequest.parameters` が Worker へ配送されると書かれているか（pinned 版は「配送しない」と書いている）
+- `reliability.effect_mode` の enum（pinned 版は `none` のみ）
+
+`eki` step は `EKI_CONTROL_URL` と `EKI_CONTROL_TOKEN`（または `-eki-url`／`-eki-token-env`）で Control Plane に `POST /v1/tasks` し、`202 TaskAccepted` の `task_id`・`status`・`request_fingerprint` を `steps/<id>/eki-submission.json` に残します。`Idempotency-Key` は `job id + revision + step id + run key` の digest から作り、再試行でも同じ Task に収束させます。`eki` step は契約が必須とする五つの resource 上限（`cpuMillis`・`memoryBytes`・`wallSeconds`・`outputBytesMax`・`networkBytesMax`）を全部宣言しなければ設計時に拒否されます（この runner は予算を発明しません）。
+
+**この版で正しくないこと:**
+
+- `parameters` を持つ step は設計時に拒否します。EKI は受理するが Worker へ配送しないため、入力の無い Task を「同じ仕事」として送らないためです。
+- `effect_mode` は `none` のみです。業務効果を持つ仕事は EKI へ載せません。
+- EKI の受理は実行でも結果でもありません。`completed` の Task も `AcceptedResult` を意味せず、pinned 版の起動経路は結果受理に接続されていません。したがって `eki` step の状態は `delegated` で、run は `partial` です。
+- `parameters` 配送の契約版が公開されたら、`EKIRequestFromStep` と `DiagnoseEKI` の判定を更新してください。
+
+## 実 EKI Control Plane での観測（2026-12-14）
+
+`eki-control`（EKI Fabric `256feb8` のビルド）を `127.0.0.1:18443` で起動し、静的 Bearer token の試験用 profile で実際に `POST /v1/tasks` を送りました。結果は次のとおりです。
+
+- `202 TaskAccepted`、`task_id` は `tsk_bced5479afb04962ed87f1dbcf829ea3`、`status` は `queued`、`request_fingerprint` は `sha256:9aecb470…` を観測。
+- jobflow の run は `partial`、`eki` step の状態は `delegated`。受理記録 `steps/delegate/eki-submission.json` は `httpStatus: 202` と `acceptanceIsNotExecution: true` を持つ。
+- 初回の送信は `400 INVALID_TASK_REQUEST resources... are required` で拒否され、5つの resource 上限が契約上必須であることを実測しました。runner は全欄の宣言を要求するようになりました。
+- **観測していないこと**: Worker への配送、固定コマンドの実行、`ResultClaim` の受理、Task の `completed` への遷移、結果 body の取得。pinned 版の起動経路は結果受理に接続されていません。
+
+## 実 tei CLI での観測（2026-12-14）
+
+`go build ./cmd/tei` で作った実バイナリを `-tei-binary` に指定し、`tei` step として `tei validate -workspace examples/etl-first-slice/workspace -json` を実行しました。
+
+- 1回目は binary の相対パスが step の `dir`（既定は定義ディレクトリ）から解決され、`fork/exec` で起動できませんでした。状態は `failed`・`effectState: not-applied` で、効果は無いと記録されました。
+- `-resume` の2回目は `-tei-binary` を絶対パスにして起動し、終了コード 0、stdout 799 bytes を観測しました。stdout の JSON は `ok:true`、`worldFingerprint` `sha256:8e8e6fdf…` を持ちます。
+- **観測していないこと**: この `tei` step の合格は validate の読み取り結果であり、Model の意味受理・書込み・生成物の配布ではありません。
+
+## この版で未実施のこと
+
+- EKI Task の実行完了・結果 body の受領・業務結果への昇格（受理の観測まで。`eki-control` を起動しての 202 は上で実測済み）
+- `tei` step の実 PostgreSQL を要する入口の実行
+- メッセージ・OData・REST からの取得、差分・増分、ストリーミング
+- 常駐スケジューラ、通知、保持期限、同時実行の公平分配
+
+## 独立 Expected と試験
+
+`examples/etl-first-slice/expected/order-summary.tsv` は実装出力から作っていません。`TestRunETLPublishesAndMatchesTheIndependentExpected` が、実スライスの公開一式と手書き期待の digest 一致を固定します。ほかに、定義の閉じた文法、循環、未知テンプレート、EKI parameters の拒否、完了 run の再開拒否、出力改変の検出、unknown 効果の再開停止と `-resolve`（`applied`／`not-applied` の両方）、running 記録の安全側の扱い、run ロック、`maxDuration`、末尾が切れた journal、失敗 attempt の verify 拒否、日次/interval tick の取りこぼしと失敗時の状態非前進、重なりロック、EKI 受理の `delegated`／`partial`、202 に必須欄が無い場合と 401 の unknown 記録を試験しています。
+
+```text
+go test ./tools/reference-job-workflow -count=1
+```
