@@ -58,6 +58,13 @@ func resolveRowComparisonRule(rule Rule) (rowComparisonRule, error) {
 	}
 	switch binding.Kind {
 	case "every-at-most", "every-at-least", "some-above", "some-below":
+	case "every-not-before", "every-not-after", "some-before", "some-after":
+		// A day comparison reads a day of each row and a deadline or cut-off,
+		// which may be a column of the same rows or one calendar day written in
+		// the rule. The bound input is named after the direction.
+		if len(v.Inputs) == 0 {
+			return reject("a day comparison requires the named input assignment it reads")
+		}
 	case "every-non-negative", "every-non-zero", "some-zero", "some-negative":
 		// A unary row operator reads one column and no bound; the limit
 		// fields must stay empty and the rule assigns no named input.
@@ -78,6 +85,30 @@ func resolveRowComparisonRule(rule Rule) (rowComparisonRule, error) {
 	}
 	if isUnaryRowKind(binding.Kind) {
 		// The unary kinds were checked above: no bound, no named input.
+	} else if isDayRowKind(binding.Kind) {
+		// The day comparisons need a bound, and the bound is a day: a column or
+		// one calendar day. The input name is checked against the direction.
+		if binding.LimitName != "deadline" && binding.LimitName != "cutoff" {
+			return reject("requires the deadline or cut-off input the day comparison reads")
+		}
+		if binding.LimitAttribute == "" && binding.LimitConstant == "" {
+			return reject("requires a day column or a calendar day constant")
+		}
+		if binding.LimitAttribute != "" && binding.LimitConstant != "" {
+			return reject("binds both a day column and a day constant")
+		}
+		if binding.LimitAttribute != "" {
+			if parsed, err := core.ParseCanonicalID(string(binding.LimitAttribute)); err != nil || parsed != binding.LimitAttribute {
+				return reject("requires a canonical day column")
+			}
+		}
+		if binding.LimitConstant != "" {
+			day, err := semantic.ParseCalendarDate(binding.LimitConstant)
+			if err != nil {
+				return reject("the bound is not a calendar day")
+			}
+			_ = day
+		}
 	} else {
 		if binding.LimitAttribute == "" && binding.LimitConstant == "" {
 			return reject("requires a limit column or a decimal constant")
@@ -95,12 +126,21 @@ func resolveRowComparisonRule(rule Rule) (rowComparisonRule, error) {
 		if mapping == "" {
 			continue
 		}
-		if mapping != "zero" {
-			return reject("reads only the absent mapping `zero`")
-		}
-		switch binding.Kind {
-		case "some-above", "some-below", "some-zero", "some-negative", "every-non-zero":
+		switch {
+		case isDayRowKind(binding.Kind):
+			// The day readings state `open` for an absent day: "no day was set".
+			if mapping != "open" {
+				return reject("the day comparisons read only the absent mapping `open`")
+			}
+			if binding.Kind == "some-before" || binding.Kind == "some-after" {
+				return reject("the existential day comparisons read no absent mapping")
+			}
+		case binding.Kind == "some-above" || binding.Kind == "some-below" || binding.Kind == "some-zero" || binding.Kind == "some-negative" || binding.Kind == "every-non-zero":
 			return reject("the existential comparisons and every-non-zero read no absent mapping")
+		default:
+			if mapping != "zero" {
+				return reject("reads only the absent mapping `zero`")
+			}
 		}
 	}
 	switch binding.PartialWrite {
@@ -126,6 +166,9 @@ func rowComparisonFile(packageName string, rule Rule, names ruleNames, resolved 
 	b := resolved.binding
 	if isUnaryRowKind(b.Kind) {
 		return unaryRowFile(packageName, rule, names, resolved)
+	}
+	if isDayRowKind(b.Kind) {
+		return dayRowFile(packageName, rule, names, resolved)
 	}
 	limitAbout := string(b.LimitAttribute)
 	if limitAbout == "" {
@@ -385,6 +428,178 @@ func %[3]s(values, limits []NumberReading, coverage, partialWrite string) (Resul
 	}
 	if answer != settling && reason != "" {
 		return Undecided, reason, %[6]q, nil
+	}
+	if answer == settling && partialWrite != "" {
+		if answer == "no" {
+			return NotSatisfied, "", "", nil
+		}
+		return Satisfied, "", "", nil
+	}
+	if coverage == "complete" {
+		if answer == "no" {
+			return NotSatisfied, "", "", nil
+		}
+		return Satisfied, "", "", nil
+	}
+	return Undecided, "relation-partially-read", %[6]q, nil
+}
+`
+
+// isDayRowKind reports whether the operator compares a day of each row with its
+// deadline or cut-off.
+func isDayRowKind(kind string) bool {
+	switch kind {
+	case "every-not-before", "every-not-after", "some-before", "some-after":
+		return true
+	}
+	return false
+}
+
+// dayRowFile builds the decision and the check of one day row comparison. The
+// evaluator is the authority: a counterexample or witness that was seen settles
+// the rule before an unread row is reported, and the identity of the fold decides
+// what an empty relation answers. A day is compared as the normalised day
+// ("2006-01-02"), never as a number.
+func dayRowFile(packageName string, rule Rule, names ruleNames, resolved rowComparisonRule) ([]byte, error) {
+	v := rule.Validation
+	b := resolved.binding
+	comparison := "value.Day < bound.Day"
+	meaning := "every row's day is not before its deadline"
+	every := "true"
+	switch b.Kind {
+	case "every-not-after":
+		comparison = "value.Day > bound.Day"
+		meaning = "every row's day is not after its cut-off"
+	case "some-before":
+		meaning = "some row's day is before its deadline"
+		every = "false"
+	case "some-after":
+		comparison = "value.Day > bound.Day"
+		meaning = "some row's day is after its cut-off"
+		every = "false"
+	}
+	boundAbout := string(b.LimitAttribute)
+	if boundAbout == "" {
+		// A plain day constant has no column. The reason then names the subject
+		// day the reader could not read, which is the one an author can act on.
+		boundAbout = string(b.ValueAttribute)
+	}
+	source := fmt.Sprintf(dayRowSource, packageName, names.Decision, names.Check,
+		v.ID, v.Relation, string(b.ValueAttribute), boundAbout,
+		comparison, meaning, b.PartialWrite, every)
+	return withHeader(fmt.Sprintf("// Code generated by TEI from %s; DO NOT EDIT.", v.ID), []byte(source))
+}
+
+const dayRowSource = `package %s
+
+import "fmt"
+
+// %[2]s reports whether one row is decisive for the comparison: a day before its
+// deadline, or after its cut-off. It looks at every row, so a decisive row is
+// found even when another row cannot be read.
+func %[2]s(values, bounds []RelationDateReading) bool {
+	if len(values) != len(bounds) {
+		return false
+	}
+	for i := range values {
+		value, bound := values[i], bounds[i]
+		if value.State != "present" || bound.State != "present" {
+			continue
+		}
+		if %[8]s {
+			return true
+		}
+	}
+	return false
+}
+
+// %[3]s decides rule %[4]s: %[9]s over the rows of %[5]s.
+// Value is %[6]s and the compared day is %[7]s. The answer needs the coverage
+// of the read and the operator's statement about a partly read relation (%[10]q).
+func %[3]s(values, bounds []RelationDateReading, coverage, partialWrite string) (Result, string, string, error) {
+	switch coverage {
+	case "complete", "partial", "unestablished":
+	default:
+		return "", "", "", fmt.Errorf("day comparison received the unknown coverage %%q", coverage)
+	}
+	if partialWrite != "" && partialWrite != "refutes on some rows" && partialWrite != "confirms on some rows" {
+		return "", "", "", fmt.Errorf("day comparison received the unknown partial-read statement %%q", partialWrite)
+	}
+	if len(values) != len(bounds) {
+		return "", "", "", fmt.Errorf("day comparison reads %%d value rows and %%d bound rows; both are columns of the same rows", len(values), len(bounds))
+	}
+	check := func(reading RelationDateReading) error {
+		switch reading.State {
+		case "present":
+			if reading.Day == "" {
+				return fmt.Errorf("day comparison received a present row without a day")
+			}
+		case "null", "not-fetched":
+			if reading.Day != "" {
+				return fmt.Errorf("day comparison received the %%s state together with a day", reading.State)
+			}
+		default:
+			return fmt.Errorf("day comparison received the unknown state %%q", reading.State)
+		}
+		return nil
+	}
+	for i := range values {
+		if err := check(values[i]); err != nil {
+			return "", "", "", err
+		}
+		if err := check(bounds[i]); err != nil {
+			return "", "", "", err
+		}
+	}
+	// A row that cannot be compared keeps its own reason; the first such row in
+	// read order is reported. The value is looked at before the bound, the order
+	// the evaluator reads the inputs in.
+	reason, about := "", ""
+	for i := range values {
+		if values[i].State == "present" {
+			continue
+		}
+		reason = "value-" + values[i].State
+		about = %[6]q
+		break
+	}
+	if reason == "" {
+		for i := range bounds {
+			if bounds[i].State == "present" {
+				continue
+			}
+			reason = "value-" + bounds[i].State
+			about = %[7]q
+			break
+		}
+	}
+	every := %[11]s
+	answer := "maybe"
+	if %[2]s(values, bounds) {
+		if every {
+			answer = "no"
+		} else {
+			answer = "yes"
+		}
+	} else if reason == "" {
+		if every {
+			answer = "yes"
+		} else {
+			answer = "no"
+		}
+	}
+	if answer == "maybe" {
+		return Undecided, reason, about, nil
+	}
+	settling := ""
+	switch partialWrite {
+	case "refutes on some rows":
+		settling = "no"
+	case "confirms on some rows":
+		settling = "yes"
+	}
+	if answer != settling && reason != "" {
+		return Undecided, reason, about, nil
 	}
 	if answer == settling && partialWrite != "" {
 		if answer == "no" {

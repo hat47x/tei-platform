@@ -1,17 +1,5 @@
+// Code generated part of the Go target standard library.
 package stdpart
-
-import (
-	"fmt"
-	"time"
-)
-
-// RelationDateReading is one date of a period as a relation reader saw it.
-// State is "present", "null" or "not-fetched". Day is the normalised day
-// ("2006-01-02") only in the present state.
-type RelationDateReading struct {
-	State string
-	Day   string
-}
 
 // PeriodRow is one row of a relation as a no-overlap rule reads it: the first
 // and last day of its period, and the value the rule groups rows by.
@@ -41,16 +29,4 @@ func OverlapTriAnd(a, b OverlapTri) OverlapTri {
 	default:
 		return OverlapTriMaybe
 	}
-}
-
-// normalizeRelationDay turns a date the database returned into the day
-// ("2006-01-02") that the overlap comparison uses. A date-only value and a
-// timestamp both name one day; the day is what the period is made of.
-func normalizeRelationDay(text string) (string, error) {
-	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05Z07:00", "2006-01-02"} {
-		if parsed, err := time.Parse(layout, text); err == nil {
-			return parsed.Format("2006-01-02"), nil
-		}
-	}
-	return "", fmt.Errorf("no-overlap received %q as a date", text)
 }

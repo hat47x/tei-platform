@@ -568,11 +568,14 @@ func readPresence(row record, check func(func(string) (PresenceReading, error)) 
 // only the reader helpers it needs, so a build that carries one kind never
 // mentions a type the program does not define.
 func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
-	hasKey, hasOverlap, hasRow := false, false, false
+	hasKey, hasOverlap, hasRow, hasDay := false, false, false, false
 	for _, entry := range relationEntries {
 		switch {
 		case entry.Rule.RowComparison:
 			hasRow = true
+			if isDayRowKind(entry.Rule.RowKind) {
+				hasDay = true
+			}
 		case entry.Rule.NoOverlap:
 			hasOverlap = true
 		default:
@@ -591,11 +594,18 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 			"\tOpenEnded bool\n", "\tGrouped bool\n",
 			"\tOverlapCheck func([]PeriodRow, string, bool, bool) (Result, string, string, error)\n")
 	}
-	if hasRow {
+	if hasRow || hasDay {
 		structFields = append(structFields,
 			"\tValueColumn string\n", "\tLimitColumn string\n", "\tLimitValue string\n",
-			"\tValueAbsentAs string\n", "\tLimitAbsentAs string\n", "\tRowPolicy string\n",
+			"\tValueAbsentAs string\n", "\tLimitAbsentAs string\n", "\tRowPolicy string\n")
+	}
+	if hasRow {
+		structFields = append(structFields,
 			"\tRowCheck func([]NumberReading, []NumberReading, string, string) (Result, string, string, error)\n")
+	}
+	if hasDay {
+		structFields = append(structFields,
+			"\tDayCheck func([]RelationDateReading, []RelationDateReading, string, string) (Result, string, string, error)\n")
 	}
 	b.WriteString("// relationRule is one relation rule this build answers.\n")
 	b.WriteString("type relationRule struct {\n")
@@ -608,6 +618,13 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 	for _, entry := range relationEntries {
 		switch {
 		case entry.Rule.RowComparison:
+			if isDayRowKind(entry.Rule.RowKind) {
+				fmt.Fprintf(b, "\t{ID: %q, Kind: %q, Relation: %q, ValueColumn: %q, LimitColumn: %q, LimitValue: %q, ValueAbsentAs: %q, LimitAbsentAs: %q, RowPolicy: %q, DayCheck: %s},\n",
+					entry.Rule.ID, entry.Rule.RowKind, entry.Rule.Relation, entry.Rule.Attribute, entry.Rule.LimitColumn,
+					entry.Rule.LimitValue, entry.Rule.ValueAbsentAs, entry.Rule.LimitAbsentAs,
+					entry.Rule.RowPolicy, entry.Check)
+				continue
+			}
 			fmt.Fprintf(b, "\t{ID: %q, Kind: %q, Relation: %q, ValueColumn: %q, LimitColumn: %q, LimitValue: %q, ValueAbsentAs: %q, LimitAbsentAs: %q, RowPolicy: %q, RowCheck: %s},\n",
 				entry.Rule.ID, entry.Rule.RowKind, entry.Rule.Relation, entry.Rule.Attribute, entry.Rule.LimitColumn,
 				entry.Rule.LimitValue, entry.Rule.ValueAbsentAs, entry.Rule.LimitAbsentAs,
@@ -726,6 +743,59 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 		b.WriteString("}\n\n")
 	}
 
+	if hasDay {
+		b.WriteString("// readDayColumn reads one date column as normalised days. A day the\n")
+		b.WriteString("// database returned in another layout is an error, not a day this reader\n")
+		b.WriteString("// invented. An absent day is read as `open` only when the declaration says\n")
+		b.WriteString("// so, and open is the far end for the direction the rule asks.\n")
+		b.WriteString("func readDayColumn(rows []readerRow, attribute, absentAs, openDay string) ([]RelationDateReading, error) {\n")
+		b.WriteString("\tcolumn := make([]RelationDateReading, 0, len(rows))\n")
+		b.WriteString("\tfor _, row := range rows {\n")
+		b.WriteString("\t\tvalue, fetched := row[attribute]\n")
+		b.WriteString("\t\tif !fetched {\n")
+		b.WriteString("\t\t\tcolumn = append(column, RelationDateReading{State: \"not-fetched\"})\n")
+		b.WriteString("\t\t\tcontinue\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tif value == nil {\n")
+		b.WriteString("\t\t\tif absentAs == \"open\" {\n")
+		b.WriteString("\t\t\t\tcolumn = append(column, RelationDateReading{State: \"present\", Day: openDay})\n")
+		b.WriteString("\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tcolumn = append(column, RelationDateReading{State: \"null\"})\n")
+		b.WriteString("\t\t\tcontinue\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tday, err := normalizeRelationDay(*value)\n")
+		b.WriteString("\t\tif err != nil {\n")
+		b.WriteString("\t\t\treturn nil, fmt.Errorf(\"day comparison reads %s: %w\", attribute, err)\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tcolumn = append(column, RelationDateReading{State: \"present\", Day: day})\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\treturn column, nil\n")
+		b.WriteString("}\n\n")
+		b.WriteString("// constantDays fills one calendar day over every row: a constant is\n")
+		b.WriteString("// present in each row and cannot be absent.\n")
+		b.WriteString("func constantDays(text string, width int) []RelationDateReading {\n")
+		b.WriteString("\tday, err := normalizeRelationDay(text)\n")
+		b.WriteString("\tif err != nil {\n")
+		b.WriteString("\t\tday = text\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\tcolumn := make([]RelationDateReading, 0, width)\n")
+		b.WriteString("\tfor i := 0; i < width; i++ {\n")
+		b.WriteString("\t\tcolumn = append(column, RelationDateReading{State: \"present\", Day: day})\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\treturn column\n")
+		b.WriteString("}\n\n")
+		b.WriteString("// openDay is the day an absent day reads as, when the declaration says `open`:\n")
+		b.WriteString("// the earliest day leaves a lower bound empty, the last day an upper one.\n")
+		b.WriteString("func openDay(kind string) string {\n")
+		b.WriteString("\tswitch kind {\n")
+		b.WriteString("\tcase \"every-not-before\", \"some-before\":\n")
+		b.WriteString("\t\treturn \"0001-01-01\"\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\treturn \"9999-12-31\"\n")
+		b.WriteString("}\n\n")
+	}
+
 	b.WriteString("// evaluateRelations asks every relation rule about the rows one read\n")
 	b.WriteString("// returned. A counterexample that was seen settles the rule; \"none\" is\n")
 	b.WriteString("// satisfied only when the read covered every row of the relation.\n")
@@ -734,6 +804,36 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 	b.WriteString("\treasons := make(map[string]string, len(relationRules))\n")
 	b.WriteString("\tabouts := make(map[string]string, len(relationRules))\n")
 	b.WriteString("\tfor _, rule := range relationRules {\n")
+	if hasDay {
+		b.WriteString("\t\tif rule.Kind == \"every-not-before\" || rule.Kind == \"every-not-after\" || rule.Kind == \"some-before\" || rule.Kind == \"some-after\" {\n")
+		b.WriteString("\t\t\tvalues, err := readDayColumn(rows, rule.ValueColumn, rule.ValueAbsentAs, openDay(rule.Kind))\n")
+		b.WriteString("\t\t\tif err != nil {\n")
+		b.WriteString("\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
+		b.WriteString("\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tbounds := constantDays(rule.LimitValue, len(rows))\n")
+		b.WriteString("\t\t\tif rule.LimitColumn != \"\" {\n")
+		b.WriteString("\t\t\t\tbounds, err = readDayColumn(rows, rule.LimitColumn, rule.LimitAbsentAs, openDay(rule.Kind))\n")
+		b.WriteString("\t\t\t\tif err != nil {\n")
+		b.WriteString("\t\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
+		b.WriteString("\t\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t\t}\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tresult, reason, about, err := rule.DayCheck(values, bounds, coverage, rule.RowPolicy)\n")
+		b.WriteString("\t\t\tif err != nil {\n")
+		b.WriteString("\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
+		b.WriteString("\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tanswers[rule.ID] = string(result)\n")
+		b.WriteString("\t\t\tif reason != \"\" {\n")
+		b.WriteString("\t\t\t\treasons[rule.ID] = relationReason(reason, about, relationReasonScope(reason, rule.Relation, rule.Kind))\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tif about != \"\" {\n")
+		b.WriteString("\t\t\t\tabouts[rule.ID] = about\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tcontinue\n")
+		b.WriteString("\t\t}\n")
+	}
 	if hasRow {
 		b.WriteString("\t\tif rule.Kind == \"every-at-most\" || rule.Kind == \"every-at-least\" || rule.Kind == \"some-above\" || rule.Kind == \"some-below\" || rule.Kind == \"every-non-negative\" || rule.Kind == \"every-non-zero\" || rule.Kind == \"some-zero\" || rule.Kind == \"some-negative\" {\n")
 		b.WriteString("\t\t\tvalues, err := readNumberColumn(rows, rule.ValueColumn, rule.ValueAbsentAs)\n")
@@ -878,6 +978,16 @@ func hasInteger(entries []callerEntry) bool {
 			entry.Rule.LimitAttributeType == "std.integer" || entry.Rule.FloorAttributeType == "std.integer" {
 			return true
 		}
+	}
+	return false
+}
+
+// isDayRowKind reports whether a row comparison reads a day of each row and
+// compares it with the row's deadline or cut-off.
+func isDayRowKind(kind string) bool {
+	switch kind {
+	case "every-not-before", "every-not-after", "some-before", "some-after":
+		return true
 	}
 	return false
 }
