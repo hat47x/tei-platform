@@ -38,7 +38,7 @@
     "layers": [
       {
         "id": "entry",
-        "description": "the binary; it may compose everything below",
+        "description": "the binary; it may compose the product and the reference tools it ships",
         "mayDependOn": ["core", "domain", "plugin", "tooling"]
       },
       {
@@ -99,6 +99,13 @@
       "scope": {"components": ["core"]},
       "symbol": "log.Fatal",
       "reason": "log.Fatal ends the process from inside a shared package; the caller must be able to decide how to fail"
+    },
+    {
+      "id": "plugin-does-not-end-the-process",
+      "kind": "forbidden-symbol",
+      "scope": {"components": ["plugin"]},
+      "symbol": "os.Exit",
+      "reason": "a plugin is loaded by a host that decides the process lifetime; a plugin that exits takes the host's other work with it"
     },
     {
       "id": "domain-exits-by-returning",
