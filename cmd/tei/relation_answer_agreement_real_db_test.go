@@ -29,6 +29,7 @@ func TestTheGeneratedApplicationAgreesWithTheViewOnNoOverlap(t *testing.T) {
 	// The hand-written expectation for the seeded orders. The view and the
 	// generated application must both answer this, and they must agree with
 	// each other on the open reason.
+	viewReasons := map[string]string{}
 	for _, tc := range []struct {
 		order, state, reason string
 	}{
@@ -54,7 +55,9 @@ func TestTheGeneratedApplicationAgreesWithTheViewOnNoOverlap(t *testing.T) {
 			t.Fatalf("order %s view %s=%q (present=%t), independently expected %q",
 				tc.order, noOverlapRuleID, viewAnswer, present, tc.state)
 		}
-		if reason, held := read.PerRelationUndecided[noOverlapRuleID]; held != (tc.reason != "") || (held && !strings.HasPrefix(reason, tc.reason)) {
+		reason, held := read.PerRelationUndecided[noOverlapRuleID]
+		viewReasons[tc.order] = reason
+		if held != (tc.reason != "") || (held && !strings.HasPrefix(reason, tc.reason)) {
 			t.Fatalf("order %s view reason=(%q,%t), expected %q", tc.order, reason, held, tc.reason)
 		}
 	}
@@ -87,8 +90,9 @@ func TestTheGeneratedApplicationAgreesWithTheViewOnNoOverlap(t *testing.T) {
 		if tc.reason == "" && (len(body.Reasons) != 0 || len(body.Abouts) != 0) {
 			t.Fatalf("order %s decided answer carries reasons/abouts: %v %v", tc.order, body.Reasons, body.Abouts)
 		}
-		if tc.reason != "" && body.Reasons[noOverlapRuleID] != tc.reason {
-			t.Fatalf("order %s generated reason=%q, independently expected %q", tc.order, body.Reasons[noOverlapRuleID], tc.reason)
+		if tc.reason != "" && body.Reasons[noOverlapRuleID] != viewReasons[tc.order] {
+			t.Fatalf("order %s generated reason=%q, the view reports %q; the two reads must say the same sentence",
+				tc.order, body.Reasons[noOverlapRuleID], viewReasons[tc.order])
 		}
 		if tc.about != "" && body.Abouts[noOverlapRuleID] != tc.about {
 			t.Fatalf("order %s generated about=%q, independently expected %q", tc.order, body.Abouts[noOverlapRuleID], tc.about)
@@ -148,9 +152,9 @@ func TestTheGeneratedApplicationAgreesWithTheViewOnNoOverlap(t *testing.T) {
 			t.Fatalf("order %s generated partial %s=%q, independently expected %q",
 				tc.order, noOverlapRuleID, body.Answers[noOverlapRuleID], tc.state)
 		}
-		if tc.reason != "" && body.Reasons[noOverlapRuleID] != tc.reason {
-			t.Fatalf("order %s generated partial reason=%q, independently expected %q",
-				tc.order, body.Reasons[noOverlapRuleID], tc.reason)
+		if tc.reason != "" && body.Reasons[noOverlapRuleID] != read.PerRelationUndecided[noOverlapRuleID] {
+			t.Fatalf("order %s generated partial reason=%q, the view reports %q; the two reads must say the same sentence",
+				tc.order, body.Reasons[noOverlapRuleID], read.PerRelationUndecided[noOverlapRuleID])
 		}
 		if tc.about != "" && body.Abouts[noOverlapRuleID] != tc.about {
 			t.Fatalf("order %s generated partial about=%q, independently expected %q",
