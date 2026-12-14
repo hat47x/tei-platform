@@ -822,15 +822,17 @@ func semanticTypeIndex(world ir.World) map[core.CanonicalID]semantic.Type {
 	return out
 }
 
-// typeValueIndex indexes the declared value vocabulary of each type.
+// typeValueIndex indexes the value vocabulary each declared type allows, in the
+// one reading semantic.EffectiveTypeValues owns: a type that states values
+// states its own, and an alias that states none inherits the vocabulary of the
+// type it refines. The projection and the screen therefore show the same enum
+// for an attribute whose declared type is an alias without its own values.
 func typeValueIndex(world ir.World) map[core.CanonicalID][]string {
+	types := semantic.TypeIndex(world.Semantics)
 	out := map[core.CanonicalID][]string{}
-	for _, namespace := range world.Semantics {
-		for _, declared := range namespace.Types {
-			if len(declared.Values) == 0 {
-				continue
-			}
-			out[declared.ID] = append([]string(nil), declared.Values...)
+	for id := range types {
+		if values, declared := semantic.EffectiveTypeValues(types, id); declared {
+			out[id] = values
 		}
 	}
 	return out
