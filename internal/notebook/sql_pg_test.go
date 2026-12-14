@@ -26,6 +26,18 @@ func TestSQLPostgresReadsNumericColumns(t *testing.T) {
 	if err := database.Ping(); err != nil {
 		t.Fatal(err)
 	}
+	// Confirm the database identity before creating any table.
+	const isolatedDB = "tei_notebook_e2e"
+	if os.Getenv("TEI_NOTEBOOK_PG_CONFIRM_ISOLATED") != isolatedDB {
+		t.Fatal("TEI_NOTEBOOK_PG_CONFIRM_ISOLATED must name the disposable database")
+	}
+	var actualDB string
+	if err := database.QueryRow("SELECT current_database()").Scan(&actualDB); err != nil {
+		t.Fatal(err)
+	}
+	if actualDB != isolatedDB {
+		t.Fatalf("refusing to create test tables in database %q", actualDB)
+	}
 	table := fmt.Sprintf("nb_pg_acceptance_%d", time.Now().UnixNano())
 	if _, err := database.Exec("CREATE TABLE " + table + " (region text, amount numeric)"); err != nil {
 		t.Fatal(err)
