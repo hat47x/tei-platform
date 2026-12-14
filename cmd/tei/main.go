@@ -500,6 +500,7 @@ func main() {
 	graphEditMode := fs.Bool("edit", false, "graph: answer an edit (needs -placement plus -layout-ops or -intent)")
 	providerName := fs.String("provider", "", "database provider")
 	desiredSchemaFormat := fs.String("format", "json", "desired-schema: json for the schema snapshot, sql for the statements that create it; project-index: json or text")
+	projectIndexTrace := fs.String("trace", "", "project-index: feature ID whose reading path is projected instead of the whole feature map")
 	migrationVersion := fs.String("version", "", "migration version/id")
 	applicationID := fs.String("application", "", "application canonical ID")
 	// The per-operation contract needs one derived operation, not a whole surface:
@@ -1217,6 +1218,16 @@ func main() {
 		format := *desiredSchemaFormat
 		if *jsonValidation {
 			format = "json"
+		}
+		if *projectIndexTrace != "" {
+			code, err := projectIndexTraceCommand(os.Stdout, *workspacePath, *worldPath, format, *projectIndexTrace, fs.NArg())
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+			}
+			if code != 0 {
+				os.Exit(code)
+			}
+			return
 		}
 		code, err := projectIndexCommand(os.Stdout, *workspacePath, *worldPath, format, fs.NArg())
 		if err != nil {
