@@ -111,10 +111,11 @@ expression             # 値を表示する（表は Markdown の表）
 | --- | --- |
 | `-json` | 実行記録を `tei.notebook/v1` として出す。表は列・行の値、図は SVG を保持 |
 | `-html <path>` | 散文・セル・結果・図・検証結果を 1 つの HTML にする |
+| `-app <path>` | 束縛した表から**単体で動く読み取り専用の分析アプリ**（HTML）を作る。表選択・絞り込み・列ソート・現在の表示の CSV ダウンロードを含み、外部資材を読まない |
 | `-ipynb <path>` | 実行したセルを Jupyter nbformat 4 として書く。表は text/markdown、図は image/svg+xml |
 | `-xlsx <path>` | 束縛した表を 1 つのワークブックにし、**表ごとに 1 ワークシート**にする。複数表なら `index` シートが題名と表名を示す。値は文字列セル（桁を落とさない） |
 | `-record <path>` | `-eval`・`-repl` で試したセルを Markdown ノートブックへ追記する（`-file` 併用は不可） |
-| `-promote <dir>` | `notebook.md`・`notebook.ipynb`・`report.html`・`data.xlsx`・`manifest.json` を書く。空でないディレクトリは拒否 |
+| `-promote <dir>` | `notebook.md`・`notebook.ipynb`・`report.html`・`app.html`・`data.xlsx`・`manifest.json` を書く。空でないディレクトリは拒否 |
 | `-repl` | ファイル／`-eval` の後に標準入力からセルを読む。空行がセルの終わり、`:quit` で終了 |
 | `-keep-going` | 失敗したセルの後も続ける（それでも終了コードは 2） |
 | `-title <text>` | レポート題名。省略時は文書の最初の `# ` |
@@ -124,6 +125,21 @@ expression             # 値を表示する（表は Markdown の表）
 昇格先へ同じ相対名で複製されるので、`notebook.md`・`notebook.ipynb` はそのまま
 再実行できます。失敗した実行は昇格を拒否します（失敗を見たいときは `-html`）。
 DB の接続先は記録しません（資格情報を成果物へ持ち出さないため）。
+`nextSteps` は再生コマンドと、正式アプリへの引渡し（TEI Workspace に表と操作を
+宣言して `tei target` で生成する）を文章で示します。notebook 自身は Workspace を
+書きません。
+
+## 分析アプリ（`-app`）
+
+`-app <path>` は、束縛した表を埋め込んだ 1 枚の HTML を作ります。表の選択、
+全セルへの部分一致絞り込み、列見出しのクリックによるソート、現在の表示の CSV
+ダウンロードができます。図も同じページに埋め込みます。外部の CSS・JS・フォントを
+読まないので、ファイルを渡すだけでオフラインで開けます。
+
+これは Excel の代替になる**読み取り専用のビュー**であり、TEI のアプリケーション
+宣言ではありません。データを書き換えず、ページ自身もファイルを書きません。
+正式な TEI アプリへ進める場合は、`manifest.json` の `nextSteps` に従い、表と操作を
+Workspace に宣言して `tei target` で生成します。
 
 終了コードは 0=成功かつ検証成功、1=検証の不一致、2=入力・式・書き出しの失敗です。
 

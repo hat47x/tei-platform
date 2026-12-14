@@ -55,9 +55,14 @@ null は `reportmedia.Null()` として `(null)` に描く。notebook は複数�
 ### 2.4 試行から成果物への連続
 
 - `-record`: `-eval` のセルを Markdown ノートブックへ追記する。試行を文書にする。
-- `-promote <dir>`: `notebook.md`、`notebook.ipynb`、`report.html`、`data.xlsx`（表があれば）、
+- `-promote <dir>`: `notebook.md`、`notebook.ipynb`、`report.html`、`app.html`、`data.xlsx`（表があれば）、
   `manifest.json` を書く。マニフェストはセル、束縛の digest、検証結果、各ファイルの
-  sha256 を持つ。DB の接続先は書かない（資格情報を成果物へ出さない）。
+  sha256 を持つ。DB の接続先は書かない（資格情報を成果物へ出さない）。`nextSteps` は
+  再生コマンドと、正式アプリへの引渡し（TEI Workspace に表と操作を宣言し `tei target`
+  で生成する）を文章で示す。notebook 自身は Workspace を書かない。
+- `-app <path>`: 束縛した表を埋め込んだ 1 枚の HTML を作る。表選択・絞り込み・列ソート・
+  現在の表示の CSV ダウンロード・図の埋め込みを持ち、外部資材を読まない。これは
+  Excel 代替の読み取り専用ビューであり、TEI のアプリケーション宣言ではない。
 - どの書き出しも既存パスを上書きしない。`-record` だけは追記が目的なので例外。
 
 ### 2.5 Jupyter と対話
@@ -100,6 +105,7 @@ replay 可能な history を確認した。notebook 専用の二つ目のシェ�
 | `internal/notebook/html.go` | 散文・セル・表・図・検証の HTML 描画 |
 | `internal/notebook/export.go` | reportmedia 経由の XLSX、CSV、no-clobber 書き込み |
 | `internal/notebook/ipynb.go` | nbformat 4.5 の読み書き（source の 2 形式、表は text/markdown、図は SVG、失敗は error 出力） |
+| `internal/notebook/app.go` | 束縛した表と図を埋め込む読み取り専用の単体分析アプリ（外部資材なし） |
 | `internal/notebook/cli_table.go` | `cli()` と CLI JSON から行集合を抽出する処理 |
 | `cmd/tei/cli_notebook_cli_runner.go` | read-only 許可表、宣言旗の検査、子プロセス実行（上限・timeout） |
 | `internal/reportmedia/xlsx_workbook.go` | 複数 Document を 1 ワークブック・複数シートにする加算的 API |
@@ -127,6 +133,9 @@ replay 可能な history を確認した。notebook 専用の二つ目のシェ�
   マニフェストと digest、record の追記、SQL 書き込み拒否、`-eval` の連続、
   `-keep-going`、help、`.ipynb` の読み書きと再生、`-repl` のセル間バインド・
   エラー継続・record を実バイナリで確認。
+- `-app` で束縛した表の HTML を作り、表名・図・CSV ボタンと埋め込み JSON を直接検査。
+  セル値 `</script><script>...` が script 要素を閉じないこと、外部資材を参照しないこと、
+  データ無しでは書かず、既存パスを上書きしないことを確認。
 - `cli("model catalog", "-workspace", "reference/workspace")` を実測し、75 行・8 列の
   表を得て `"subject.kind"` で集約した（application 2 / semantic-attribute 22 など 10 群）。
 - `go test ./cmd/tei -run 'TestCommandSystemCoversTheDispatchSurface|TestCommandSystemTypedOutputMatchesDiscovery|TestSharedFlagHelp|TestCommandsAll|TestUnadvertisedHelp' -count=1` — PASS（カタログと help の整合）。
