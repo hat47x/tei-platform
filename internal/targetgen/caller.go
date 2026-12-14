@@ -568,7 +568,7 @@ func readPresence(row record, check func(func(string) (PresenceReading, error)) 
 // only the reader helpers it needs, so a build that carries one kind never
 // mentions a type the program does not define.
 func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
-	hasKey, hasOverlap, hasRow, hasDay, hasPresenceRow := false, false, false, false, false
+	hasKey, hasOverlap, hasRow, hasDay, hasPresenceRow, hasTextRow := false, false, false, false, false, false
 	for _, entry := range relationEntries {
 		switch {
 		case entry.Rule.RowComparison:
@@ -578,6 +578,9 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 			}
 			if isPresenceRowKind(entry.Rule.RowKind) {
 				hasPresenceRow = true
+			}
+			if isTextRowKind(entry.Rule.RowKind) {
+				hasTextRow = true
 			}
 		case entry.Rule.NoOverlap:
 			hasOverlap = true
@@ -597,7 +600,7 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 			"\tOpenEnded bool\n", "\tGrouped bool\n",
 			"\tOverlapCheck func([]PeriodRow, string, bool, bool) (Result, string, string, error)\n")
 	}
-	if hasRow || hasDay || hasPresenceRow {
+	if hasRow || hasDay || hasPresenceRow || hasTextRow {
 		structFields = append(structFields,
 			"\tValueColumn string\n", "\tLimitColumn string\n", "\tLimitValue string\n",
 			"\tValueAbsentAs string\n", "\tLimitAbsentAs string\n", "\tRowPolicy string\n")
@@ -613,6 +616,10 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 	if hasPresenceRow {
 		structFields = append(structFields,
 			"\tPresenceCheck func([]PresenceReading, string, string) (Result, string, string, error)\n")
+	}
+	if hasTextRow {
+		structFields = append(structFields,
+			"\tTextCheck func([]TextReading, []TextReading, string, string) (Result, string, string, error)\n")
 	}
 	b.WriteString("// relationRule is one relation rule this build answers.\n")
 	b.WriteString("type relationRule struct {\n")
@@ -635,6 +642,13 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 			if isPresenceRowKind(entry.Rule.RowKind) {
 				fmt.Fprintf(b, "\t{ID: %q, Kind: %q, Relation: %q, ValueColumn: %q, RowPolicy: %q, PresenceCheck: %s},\n",
 					entry.Rule.ID, entry.Rule.RowKind, entry.Rule.Relation, entry.Rule.Attribute,
+					entry.Rule.RowPolicy, entry.Check)
+				continue
+			}
+			if isTextRowKind(entry.Rule.RowKind) {
+				fmt.Fprintf(b, "\t{ID: %q, Kind: %q, Relation: %q, ValueColumn: %q, LimitColumn: %q, LimitValue: %q, LimitAbsentAs: %q, RowPolicy: %q, TextCheck: %s},\n",
+					entry.Rule.ID, entry.Rule.RowKind, entry.Rule.Relation, entry.Rule.Attribute, entry.Rule.LimitColumn,
+					entry.Rule.LimitValue, entry.Rule.LimitAbsentAs,
 					entry.Rule.RowPolicy, entry.Check)
 				continue
 			}
@@ -829,6 +843,39 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 		b.WriteString("\treturn column\n")
 		b.WriteString("}\n\n")
 	}
+	if hasTextRow {
+		b.WriteString("// readTextColumn reads one text column. A missing key was never fetched;\n")
+		b.WriteString("// a nil value was read and holds no text. An absent text is read as the\n")
+		b.WriteString("// empty text only when the declaration says `absent as empty`.\n")
+		b.WriteString("func readTextColumn(rows []readerRow, attribute, absentAs string) []TextReading {\n")
+		b.WriteString("\tcolumn := make([]TextReading, 0, len(rows))\n")
+		b.WriteString("\tfor _, row := range rows {\n")
+		b.WriteString("\t\tvalue, fetched := row[attribute]\n")
+		b.WriteString("\t\tswitch {\n")
+		b.WriteString("\t\tcase !fetched:\n")
+		b.WriteString("\t\t\tcolumn = append(column, TextReading{State: \"not-fetched\"})\n")
+		b.WriteString("\t\tcase value == nil:\n")
+		b.WriteString("\t\t\tif absentAs == \"empty\" {\n")
+		b.WriteString("\t\t\t\tcolumn = append(column, TextReading{State: \"present\"})\n")
+		b.WriteString("\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tcolumn = append(column, TextReading{State: \"null\"})\n")
+		b.WriteString("\t\tdefault:\n")
+		b.WriteString("\t\t\tcolumn = append(column, TextReading{State: \"present\", Text: *value})\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\treturn column\n")
+		b.WriteString("}\n\n")
+		b.WriteString("// constantTexts fills one text constant over every row: a constant is\n")
+		b.WriteString("// present in each row and cannot be absent.\n")
+		b.WriteString("func constantTexts(text string, width int) []TextReading {\n")
+		b.WriteString("\tcolumn := make([]TextReading, 0, width)\n")
+		b.WriteString("\tfor i := 0; i < width; i++ {\n")
+		b.WriteString("\t\tcolumn = append(column, TextReading{State: \"present\", Text: text})\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\treturn column\n")
+		b.WriteString("}\n\n")
+	}
 
 	b.WriteString("// evaluateRelations asks every relation rule about the rows one read\n")
 	b.WriteString("// returned. A counterexample that was seen settles the rule; \"none\" is\n")
@@ -838,6 +885,31 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 	b.WriteString("\treasons := make(map[string]string, len(relationRules))\n")
 	b.WriteString("\tabouts := make(map[string]string, len(relationRules))\n")
 	b.WriteString("\tfor _, rule := range relationRules {\n")
+	if hasTextRow {
+		b.WriteString("\t\tif rule.Kind == \"every-non-empty\" || rule.Kind == \"some-empty\" || rule.Kind == \"every-same-as\" || rule.Kind == \"some-different-from\" {\n")
+		b.WriteString("\t\t\tvalues := readTextColumn(rows, rule.ValueColumn, rule.ValueAbsentAs)\n")
+		b.WriteString("\t\t\tvar others []TextReading\n")
+		b.WriteString("\t\t\tif rule.Kind == \"every-same-as\" || rule.Kind == \"some-different-from\" {\n")
+		b.WriteString("\t\t\t\tothers = constantTexts(rule.LimitValue, len(rows))\n")
+		b.WriteString("\t\t\t\tif rule.LimitColumn != \"\" {\n")
+		b.WriteString("\t\t\t\t\tothers = readTextColumn(rows, rule.LimitColumn, rule.LimitAbsentAs)\n")
+		b.WriteString("\t\t\t\t}\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tresult, reason, about, err := rule.TextCheck(values, others, coverage, rule.RowPolicy)\n")
+		b.WriteString("\t\t\tif err != nil {\n")
+		b.WriteString("\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
+		b.WriteString("\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tanswers[rule.ID] = string(result)\n")
+		b.WriteString("\t\t\tif reason != \"\" {\n")
+		b.WriteString("\t\t\t\treasons[rule.ID] = relationReason(reason, about, relationReasonScope(reason, rule.Relation, rule.Kind))\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tif about != \"\" {\n")
+		b.WriteString("\t\t\t\tabouts[rule.ID] = about\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tcontinue\n")
+		b.WriteString("\t\t}\n")
+	}
 	if hasPresenceRow {
 		b.WriteString("\t\tif rule.Kind == \"every-present\" || rule.Kind == \"every-absent\" || rule.Kind == \"some-present\" || rule.Kind == \"some-absent\" {\n")
 		b.WriteString("\t\t\tvalues := readPresenceColumn(rows, rule.ValueColumn)\n")
@@ -1049,6 +1121,15 @@ func isDayRowKind(kind string) bool {
 func isPresenceRowKind(kind string) bool {
 	switch kind {
 	case "every-present", "every-absent", "some-present", "some-absent":
+		return true
+	}
+	return false
+}
+
+// isTextRowKind reports whether a row comparison reads texts of the relation.
+func isTextRowKind(kind string) bool {
+	switch kind {
+	case "every-non-empty", "some-empty", "every-same-as", "some-different-from":
 		return true
 	}
 	return false
