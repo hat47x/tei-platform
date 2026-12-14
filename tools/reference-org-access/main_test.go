@@ -242,6 +242,19 @@ func TestMissingScenarioIsConfigError(t *testing.T) {
 	}
 }
 
+func TestRequestAsOfMustMatchTheScenarioClock(t *testing.T) {
+	scenario := readFixture(t)
+	scenario.Requests[0].AsOf = "2026-12-15T00:00:00Z"
+	path := writeScenario(t, scenario)
+	code, _, stderr := runArgs(t, "-scenario", path)
+	if code != 2 {
+		t.Fatalf("exit=%d stderr=%s", code, stderr)
+	}
+	if !strings.Contains(stderr, "must equal the scenario asOf") {
+		t.Fatalf("stderr: %s", stderr)
+	}
+}
+
 func TestUnsupportedSchemaIsConfigError(t *testing.T) {
 	scenario := readFixture(t)
 	scenario.Schema = "tei.org-access.scenario/v1"
