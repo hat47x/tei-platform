@@ -2,7 +2,7 @@ import {Call} from "/wails/runtime.js";
 import {createReadOnlyClient} from "./client.mjs";
 import {createPreviewScope} from "./preview-scope.mjs";
 import {summarizeView} from "./view-format.mjs";
-import {describeField, OPERATION_CALLS, planApplicationScreen, planDerivedRun, planOperationForm, planOperationSurface, WRITE_KINDS} from "./operation-form.mjs";
+import {describeField, initialValueText, OPERATION_CALLS, planApplicationScreen, planDerivedRun, planOperationForm, planOperationSurface, WRITE_KINDS} from "./operation-form.mjs";
 
 const api = createReadOnlyClient((name, ...args) => Call.ByName(name, ...args));
 const workspace = document.querySelector("#workspace");
@@ -311,7 +311,7 @@ function renderOperationForm(plan, output = operationsOutput) {
 
   const table = document.createElement("table");
   const head = document.createElement("tr");
-  for (const label of ["項目", "定義ID", "表示名", "契約の記述", "必須", "参照のみ", "値域"]) text(head, "th", label);
+  for (const label of ["項目", "定義ID", "表示名", "契約の記述", "必須", "参照のみ", "値域", "初期値", "最大長", "検査", "編集不可の理由", "関連削除"]) text(head, "th", label);
   table.appendChild(head);
   for (const field of plan.fields) {
     const row = document.createElement("tr");
@@ -322,6 +322,16 @@ function renderOperationForm(plan, output = operationsOutput) {
     text(row, "td", field.required ? "必須" : "");
     text(row, "td", field.readOnly ? "参照のみ" : "");
     text(row, "td", field.values.join(", "));
+    // The values below come from the field's attribute contract. The screen does
+    // not derive them: the 初期値 column shows which of five answers the contract
+    // states (a declared suggestion, an explicit empty, no declaration, a kind
+    // that takes no initial value, or no facet), and editability reason codes as
+    // the contract states them. The value itself is never written into the input.
+    text(row, "td", initialValueText(field));
+    text(row, "td", field.maxLength ? String(field.maxLength) : "");
+    text(row, "td", field.checkIds.join(", "));
+    text(row, "td", field.readOnly ? field.editableReasons.join(" / ") : "");
+    text(row, "td", field.facet ? field.onDeleteState : "");
     if (field.key) row.setAttribute("data-business-key", "true");
     table.appendChild(row);
   }
@@ -379,6 +389,15 @@ function renderExecutionControls(output, plan) {
     input.name = field.attribute;
     input.setAttribute("data-attribute", field.attribute);
     if (field.required) input.required = true;
+    // The declared width is a contract of the value, not a widget preference:
+    // render it as the input's maxlength so a longer value cannot be typed.
+    if (field.maxLength) input.maxLength = field.maxLength;
+    // An initial value is a SUGGESTION for a new record. It goes into the
+    // placeholder, never into input.value: pre-filling the control would submit a
+    // value the caller never entered as if it were their input.
+    if (plan.kind === "create" && field.initialValueHint) {
+      input.placeholder = "初期値の提案: " + field.initialValueHint;
+    }
     label.appendChild(input);
     form.appendChild(label);
     inputs.push(input);
@@ -401,9 +420,82 @@ function renderExecutionControls(output, plan) {
     input.name = field.attribute;
     input.setAttribute("data-attribute", field.attribute);
     input.required = true;
+    if (field.maxLength) input.maxLength = field.maxLength;
     label.appendChild(input);
     form.appendChild(label);
     inputs.push(input);
+  }
+  // A save_collection carries two more inputs the contract derives, and the
+  // run control cannot work without either: the digest the caller states for
+  // the detail set it read (the guard compares it), and the replacement detail
+  // set itself. The digest is declared read-only (it names what the caller
+  // must state, not a value the model owns), and the detail set is a set of
+  // rows, so neither appears among the editable fields.
+  for (const field of plan.detailFields) {
+    if (!field.attribute || offered.has(field.attribute)) continue;
+    offered.add(field.attribute);
+    const label = document.createElement("label");
+    text(label, "span", (field.label || field.name) + "（明細集合・JSON配列）");
+    const input = document.createElement("textarea");
+    input.name = field.attribute;
+    input.setAttribute("data-attribute", field.attribute);
+    input.setAttribute("data-detail-set", "true");
+    if (field.required) input.required = true;
+    label.appendChild(input);
+    form.appendChild(label);
+    inputs.push(input);
+  }
+  // A detail set that is one of several many relations cannot be identified
+  // by the parent key alone. The refusal is kept (the derivation refuses the
+  // ambiguity) and the UI says so instead of offering a digest for the wrong
+  // relation (#8364 supplement, 2026-12-11).
+  const multipleDetailSets = (plan.detailFields || []).length > 1;
+  for (const field of plan.detailDigestFields) {
+    const label = document.createElement("label");
+    text(label, "span", (field.label || field.name) + "（ガード用ダイジェスト）");
+    const input = document.createElement("input");
+    input.type = "text";
+    input.name = field.name;
+    input.setAttribute("data-digest-input", field.name);
+    if (field.required) input.required = true;
+    if (multipleDetailSets) {
+      input.disabled = true;
+      input.placeholder = "未対応: 複数の many relation を一つのダイジェストで識別できません";
+      label.appendChild(input);
+      form.appendChild(label);
+      inputs.push(input);
+      continue;
+    }
+    label.appendChild(input);
+    form.appendChild(label);
+    inputs.push(input);
+    // The digest is READ, not typed: the screen asks the Host for the digest of
+    // the detail set as it is stored right now, and offers that as the value.
+    // The caller states it back when saving, and the guard refuses if another
+    // writer moved the set in between.
+    //
+    // It is NOT fetched on every change/blur of the parent key: a late answer
+    // could overwrite the value after the caller moved on, and an automatic
+    // refetch during editing moves the meaning of the digest away from the row
+    // the caller read. The digest is pinned to one read (the snapshot) and only
+    // an explicit control fetches it again. See fetchDigest below.
+    // The digest Host takes one parent key. A composite business key cannot
+    // name the row by one value, so the control is shown as unsupported rather
+    // than picking one input (the refusal stays; the UI names it).
+    if ((plan.businessKey || []).length !== 1) {
+      input.disabled = true;
+      input.placeholder = "未対応: 親キーを一つに定められません（複合キー）";
+      label.appendChild(input);
+      form.appendChild(label);
+      inputs.push(input);
+      continue;
+    }
+    const refresh = document.createElement("button");
+    refresh.type = "button";
+    refresh.textContent = "明細ダイジェストを再取得";
+    refresh.setAttribute("data-digest-refresh", field.name);
+    refresh.addEventListener("click", () => fetchDigest(input, field.name, form, plan));
+    label.appendChild(refresh);
   }
 
   const button = document.createElement("button");
@@ -430,6 +522,45 @@ async function runDerivedOperation(output, plan, form) {
   const inputs = {};
   for (const input of form.querySelectorAll("input[data-attribute]")) {
     inputs[input.getAttribute("data-attribute")] = input.value;
+  }
+  // A detail set arrives as JSON the caller typed into its textarea. It is
+  // parsed here rather than sent as a string, because the Host reads a set of
+  // rows: sending the literal text would turn a syntax error in the JSON into
+  // a database error instead of the input problem it is. A set the caller did
+  // not type is left absent, so the Host answers with its reason rather than
+  // with an empty replacement.
+  for (const area of form.querySelectorAll("textarea[data-attribute]")) {
+    const attribute = area.getAttribute("data-attribute");
+    const text = area.value.trim();
+    if (!text) continue;
+    try {
+      inputs[attribute] = JSON.parse(text);
+    } catch {
+      const result = output.querySelector('[data-execute-result="' + plan.operation + '"]');
+      if (result) result.textContent = "実行できず: " + attribute + " はJSON配列として解釈できません";
+      return;
+    }
+  }
+  // The guard's digest is keyed by the input NAME the contract declares
+  // (detail_digest), not by an attribute identity: it names what the caller
+  // must state, and the Host passes it through to the binding under that name.
+  //
+  // A digest is a claim about ONE parent row. If the caller changes the business
+  // key after the read, the old digest names a different row, so the save is
+  // refused here and the caller is told to refetch (the Host would otherwise
+  // see a conflict, which is a business answer rather than the stale-screen
+  // problem this check names).
+  for (const input of form.querySelectorAll("input[data-digest-input]")) {
+    const snapshotKey = input.getAttribute("data-digest-snapshot-key");
+    if (snapshotKey) {
+      const parent = businessKeyInput(form, plan);
+      if (parent && parent.value.trim() !== snapshotKey) {
+        const result = output.querySelector('[data-execute-result="' + plan.operation + '"]');
+        if (result) result.textContent = "実行できず: 親キーが変わったため明細ダイジェストを再取得してください";
+        return;
+      }
+    }
+    inputs[input.getAttribute("data-digest-input")] = input.value;
   }
   const result = output.querySelector('[data-execute-result="' + plan.operation + '"]');
   const button = form.querySelector('[data-execute-operation="' + plan.operation + '"]');
@@ -650,3 +781,62 @@ if (!listed.ok) {
 
 
 
+
+// businessKeyInput returns the input the DECLARED business key fills. DOM order
+// never decides which input is the parent key (#8364): an update's key is the
+// attribute named by the contract, read here from the plan.
+function businessKeyInput(form, plan) {
+  const names = plan.businessKey || [];
+  if (names.length !== 1) return null; // the digest Host takes one parent key
+  const name = names[0];
+  const field = (plan.fields || []).find((candidate) => candidate.name === name && candidate.attribute);
+  if (!field) return null;
+  return form.querySelector('input[data-attribute="' + field.attribute + '"]');
+}
+
+// fetchDigest reads the digest of the detail set the parent row stores NOW and
+// pins it to the parent key that was read. A later response for an older key is
+// dropped (generation token), so a slow answer cannot overwrite a newer read.
+//
+// The digest is keyed by the parent row, so it cannot be fetched before the
+// caller names the row. A Host without a write service answers
+// DIGEST_UNSERVICEABLE, which is shown in the digest input's own line rather
+// than silently left blank, so a reader sees why the save cannot run.
+async function fetchDigest(input, digestName, form, plan) {
+  const parentKeyInput = businessKeyInput(form, plan);
+  if (!parentKeyInput) {
+    input.value = "";
+    input.placeholder = "取得できず: 親キーを一つに定められません（複合キーは未対応）";
+    input.setAttribute("data-digest-snapshot-key", "");
+    return;
+  }
+  const key = parentKeyInput.value.trim();
+  if (!key) {
+    input.value = "";
+    input.placeholder = "";
+    input.setAttribute("data-digest-snapshot-key", "");
+    return;
+  }
+  const generation = (fetchDigest.generation = (fetchDigest.generation || 0) + 1);
+  const response = await callOperation(
+    OPERATION_CALLS.digest,
+    selectedID(),
+    applicationInput.value.trim(),
+    plan.operation,
+    key,
+  );
+  // Drop a response that belongs to a read the caller already replaced.
+  if (generation !== fetchDigest.generation) return;
+  if (parentKeyInput.value.trim() !== key) return;
+  if (response.ok && response.value && typeof response.value.digest === "string") {
+    input.value = response.value.digest;
+    input.placeholder = "";
+    input.setAttribute("data-digest-snapshot-key", key);
+  } else {
+    input.value = "";
+    input.placeholder = typeof response.failure?.code === "string"
+      ? "取得できず: " + response.failure.code
+      : "取得できず: HOST_TRANSPORT_FAILURE";
+    input.setAttribute("data-digest-snapshot-key", "");
+  }
+}

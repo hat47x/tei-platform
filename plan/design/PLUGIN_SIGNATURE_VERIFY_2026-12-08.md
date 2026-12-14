@@ -97,3 +97,26 @@ SB-1 マニフェスト（`PluginPackageManifest`）は artifact-free でなけ�
 - 鍵が違うと `refused` になること
 - sidecar の `package` が別のパッケージのダイジェストなら `refused` になること
 - `-signature` なしでは `notEstablished[]` に `publisher-signature` が残ること（**署名なし検査が署名ありと偽らない**）
+
+## 9. 署名を検査した後の天井の読み方（2026-12-09、証跡で観測された曖昧さの語彙判断）
+
+証跡（[PLUGIN_SIGNATURE_INSTALL_2026-12-09](../evidence/PLUGIN_SIGNATURE_INSTALL_2026-12-09/README.md)）の観測02で、**署名を検査して `signature.status:"verified"` が返っても、パッケージ観測の `notEstablished[]` が `publisher-signature` を列挙し続ける**ことが実測された。この曖昧さを語彙判断で解消する。
+
+### 判断: 天井は投影ごとに固定する。答えは、その問いを担う層の欄で読む
+
+- **`notEstablished[]` の `publisher-signature` は「このバイト水準の検査は署名を検証しない」という、検査についての記述である。** パッケージが未署名だという主張ではない
+- **署名の問いの答えは、同じ封筒の中の `signature.status` で読む。** 欄が現れない＝問いが聞かれていない。`verified`／`refused` ＝答えられた
+- **検査しても天井から `publisher-signature` を外さない。** 天井が封筒の中身に依存して変化すると、投影の天井は「投影を知れば読める」性質を失う。**天井が投影ごとに固定であることは、Lockが信頼できるのと同じ理由である**——再読しても同じ答えになる
+
+### 捨てた選択肢（なぜ捨てたか）
+
+- **検査後に天井から外す**: 封筒の中身で天井が変わる。投影の天井は読み手が投影を学べば確定するべきで、封筒の構成に応じて動くと、語彙が第二の意味を持つ
+- **天井に `signature-checked` のような第三の語彙を足す**: 第五の語彙を作ることになる。署名の状態は既に `signature.status` が返している。同じ問いに二つの欄は要らない
+
+### 読み手のための規則
+
+1. 署名の問いを聞いたか: `signature` 欄の有無
+2. 署名の答え: `signature.status`（`verified`／`refused`）
+3. バイト水準の検査の限界: `notEstablished[]`（**この検査が**確立していないことの列挙。署名の答えを上書きしない）
+
+この規則を、CLIの試験で固定する（検査後も天井が変化しないことの観測）。

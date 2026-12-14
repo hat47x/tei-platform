@@ -2,6 +2,7 @@ package etlbatchslice
 
 import (
 	"fmt"
+	"math"
 	"math/big"
 	"sort"
 )
@@ -125,10 +126,33 @@ func (s *rowStep) apply(row Row, contract Contract) error {
 		s.aggregate[key.Raw] = accumulatorFor
 		s.ordered = append(s.ordered, key.Raw)
 	}
-	accumulatorFor.quantity += *quantity
+	mergedQuantity, ok := addQuantity(accumulatorFor.quantity, *quantity)
+	if !ok {
+		// The per-row check bounds one row's quantity; the group total is a
+		// different value and can exceed int64 even when every row fits. A
+		// wrapped total would be published as if it were the sum, so the run
+		// refuses instead (N-08: an arithmetically wrong total is not a total).
+		return &ErrUnsupported{
+			What:   "quantity-total",
+			Detail: "the total quantity for group " + key.Raw + " does not fit in int64",
+		}
+	}
+	accumulatorFor.quantity = mergedQuantity
 	accumulatorFor.amount.Add(accumulatorFor.amount, amount)
 	s.counts.Accepted++
 	return nil
+}
+
+// addQuantity adds one row's quantity to the group total without wrapping. The
+// caller refuses the run rather than publishing a wrapped total.
+func addQuantity(total, add int64) (int64, bool) {
+	if add > 0 && total > math.MaxInt64-add {
+		return 0, false
+	}
+	if add < 0 && total < math.MinInt64-add {
+		return 0, false
+	}
+	return total + add, true
 }
 
 // renderGroups writes the accumulated state out at the contract's scale. The

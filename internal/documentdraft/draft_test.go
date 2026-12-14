@@ -66,8 +66,14 @@ func TestBuildProjectsOneElementAndOneRelation(t *testing.T) {
 	if artifact.Fingerprint != fixture.digestOf(t, "semantic/sales/order.tei") {
 		t.Fatalf("source fingerprint does not match the artifact bytes: %+v", artifact)
 	}
+	// The element is named by the capability that consumes it
+	// (sales.order.submit's input and output live in submit.tei), and those
+	// tokens are indexed as usages of the element since the capability
+	// value-type indexing. The draft cites every artifact carrying evidence
+	// for the element, so submit.tei is cited alongside order.tei.
 	wantKinds := []string{
 		OccurrenceExplanation, OccurrenceRelation, OccurrenceTable, OccurrenceCitation,
+		OccurrenceCitation,
 	}
 	gotKinds := kindsOf(draft)
 	if strings.Join(gotKinds, ",") != strings.Join(wantKinds, ",") {

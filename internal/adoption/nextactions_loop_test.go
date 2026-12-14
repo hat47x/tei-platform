@@ -79,8 +79,10 @@ func TestTheOwnerDecisionHandoffStaysAnOwnerDecision(t *testing.T) {
 }
 
 // schemaWithDriftedTable is the observation the fixture maps against: the
-// table carries a second column the mapping does not declare, so the plan
-// reports drift and the gate is columns-reconciled.
+// Mapping declares order_id, and this table does not have that column. Under
+// #6964 C2 drift is exactly this direction — a declared column the catalog
+// lacks — so the plan reports drift and the gate is columns-reconciled. (An
+// observed column the Mapping does not declare is a fact, not drift.)
 func schemaWithDriftedTable() physical.SchemaSnapshot {
 	return physical.SchemaSnapshot{
 		Database: "sales_core",
@@ -88,10 +90,9 @@ func schemaWithDriftedTable() physical.SchemaSnapshot {
 			{
 				Schema: "public", Name: "order_lines", Kind: physical.TableKindTable,
 				Columns: []physical.Column{
-					{Name: "order_id", PhysicalType: "int8", Nullable: false, Ordinal: 1},
-					{Name: "line_no", PhysicalType: "int8", Nullable: false, Ordinal: 2},
+					{Name: "line_no", PhysicalType: "int8", Nullable: false, Ordinal: 1},
 				},
-				PrimaryKey: []string{"order_id", "line_no"},
+				PrimaryKey: []string{"line_no"},
 			},
 		},
 	}

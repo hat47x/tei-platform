@@ -68,20 +68,27 @@ type DecisionProjectionDocument struct {
 	Graph string `json:"graph,omitempty"`
 }
 
+// DecisionProjectionResponse distinguishes a loaded document from a failure.
+type DecisionProjectionResponse struct {
+	OK      bool                        `json:"ok"`
+	Value   *DecisionProjectionDocument `json:"value,omitempty"`
+	Failure *Failure                    `json:"failure,omitempty"`
+}
+
 // InspectDecisions projects the decisions of one Workspace, and nothing else.
 //
 // The projection reads the same Load the other inspections read, so the table
 // the Studio shows is the table the validator checked. A decision table the
 // Load refused does not reach the projection: an unreadable table is not a
 // table to display.
-func (h *ReadOnly) InspectDecisions(id string) DecisionProjectionDocument {
+func (h *ReadOnly) InspectDecisions(id string) DecisionProjectionResponse {
 	root, denied := h.workspace(id)
 	if denied != nil {
-		return DecisionProjectionDocument{}
+		return DecisionProjectionResponse{Failure: denied}
 	}
 	loaded, err := workspace.Load(root)
 	if err != nil {
-		return DecisionProjectionDocument{}
+		return DecisionProjectionResponse{Failure: technicalFailureAt("WORKSPACE_LOAD_FAILED", "load", "workspace loading failed")}
 	}
 	document := DecisionProjectionDocument{
 		Decisions: make([]DecisionProjection, 0, len(loaded.DecisionTables)),
@@ -127,7 +134,7 @@ func (h *ReadOnly) InspectDecisions(id string) DecisionProjectionDocument {
 		document.Decisions = append(document.Decisions, entry)
 	}
 	document.Graph = workspace.RenderDecisionDiagramMarkdown(workspace.BuildDecisionGraph(loaded))
-	return document
+	return DecisionProjectionResponse{OK: true, Value: &document}
 }
 
 // renderProjectionWitness writes a witness record for the Studio.

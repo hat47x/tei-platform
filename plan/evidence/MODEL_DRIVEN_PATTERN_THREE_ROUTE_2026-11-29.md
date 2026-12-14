@@ -744,6 +744,81 @@ $ TEI_TEST_POSTGRES_DSN='postgres://…/postgres?sslmode=disable' \
 | U12 OperationID 昇格 | (b) 標準昇格は見送り、receipt 経路の観測として契約面に置く | 導出操作は receipt 経路に未接続（契約が理由付きで名指し済み）。要求を満たす経路が無い今、operationIdentity: required は「空の防具」になる。U9 の採択済み方針と同じ構造 |
 | U13〜U18 宣言の置き場所 | (b) 新しいProvider契約として別に持つ（既存語彙を参照、新言語は作らない） | 宛先・host は environment ごとに値が変わる（意味と接続は粒度が違う）。実アドレスの正本は既にホスト側 catalog にある（宣言は論理IDのみ）。最初の一歩は U18 の `source: environment-grant` 解決 |
 
+### 7.30 親キーを属性列で運ぶ関係は、completeを名指せない（2026-12-09 追加）
+
+```text
+$ TEI_MDP_PG_DSN='…' TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e \
+  go test ./reference/model-driven-pattern/verification \
+      -run 'TestAttributeCarriedParentKey|TestReParentingThroughTheAttributePath' -count=1 -v
+--- PASS: TestAttributeCarriedParentKeyStaysPartialAndWhy (0.44s)
+--- PASS: TestReParentingThroughTheAttributePathBreaksACompleteClaim (0.41s)
+```
+
+**現状の測定**: `school.course.enrollments` の読み（`enrollments_of`）は受理されるSQL形（単表・等値・ORDER BY）で、`covers school.course.enrollments` を宣言している。しかし親キーは子の属性列（`school.enrollment.course_id`、persistence mapping の書込み対象）で運ばれ、Relation Storage の宣言は無い。**導出は partial を返し、理由を名指す**: 「persistence mapping school_core.enrollment does not say how school.course.enrollments is stored」。
+
+**反例（仮にcompleteを宣言したら何が破綻するか）**: 属性経路の更新が同じ列を書き替え、行を別の親へ移せる。実測では `UPDATE school_enrollments SET course_id=2` の一文で行が動き、completeを宣言していた答えは行を取りこぼしていた。**relation-owned の親キー（roster_line）には属性の書込み経路が無く、completeの答えは揺らがない**（同じ試験内で relation-owned の読みは complete と根拠を保つ）。
+
+**結論（材料）**: 属性列で親キーを運ぶ関係が complete を名指すには、「この属性には書込み経路が無い」ことを宣言が述べる必要がある。それは現状の語彙に無い別の宣言であり、足すか、completeをrelation-storage専用に保つかは所有者判断（#8027 の関連項目）。
+
+### 7.31 生成画面と実行経路の接続を設計として起草（2026-12-09 追加）
+
+保証境界 §7 項6（U8）の残り——生成した保守画面のフォーム送信を実行経路へ接続する——の**設計を起草**した: [GENERATED_SCREEN_EXECUTION_CONNECTION_2026-12-09.md](../design/GENERATED_SCREEN_EXECUTION_CONNECTION_2026-12-09.md)。
+
+**設計の骨格**:
+
+| 決め | 内容 |
+| --- | --- |
+| 送信先は配備が名指す | 契約は経路を導出しない（U13 not-derived 維持）。テンプレートは配備が供給した `commandBase` だけを受け、無ければ識別子のまま |
+| Runner は一つ | endpoint は `/scenario/submit-bound` と同じ Runner を呼ぶ。画面専用の答えを作らない（OperationID・receipt・処分語彙を共有） |
+| U9・U11 は経路の側で効く | receipt required は素の経路で BeginTx 前に拒否。古いダイジェストは所有者ルーチンが conflict で拒む |
+| 受入条件は5件 | CLI と同じ業務答え・replay で receipt 増えない・素の経路拒否が HTTP に現れる・ダイジェスト conflict は無作用・Browser と CLI の答え一致 |
+
+**実装は別の受入**として実施する（設計文書 §実装の置き場所）。この起草時点では実装・実測は行っていない。
+
+### 7.32 生成画面の投稿を実行経路へ接続し、受入条件5件を測る（2026-12-09 追加）
+
+設計 [GENERATED_SCREEN_EXECUTION_CONNECTION_2026-12-09.md](../design/GENERATED_SCREEN_EXECUTION_CONNECTION_2026-12-09.md) の受入条件5件を、実PostgreSQL 17.12 で実測した。
+
+```text
+$ TEI_MDP_PG_DSN='…' TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e \
+  go test ./reference/model-driven-pattern/verification -run TestGeneratedScreenFormReachesTheReceiptRoute -count=1 -v
+--- PASS: TestGeneratedScreenFormReachesTheReceiptRoute (0.82s)
+```
+
+**何を接続したか**
+
+| 要素 | 実装 |
+| --- | --- |
+| 送信先 | `tei application-screen -format html -command-base <url>`。フォームの action は `#<operationID>` から `<base>/<operationID>` へ。供給が無ければ識別子のまま（`TestCommandBaseRewritesFormTargetsAndKeepsTheAuthorityLimit`・`TestCommandBaseAbsentKeepsTheOperationAnchors`・`TestApplicationScreenCLICommandBaseReachesTheGeneratedDocument`） |
+| 描画 | `operations.RenderScreenMarkupHTML` に一本化し、CLIと検収が同じ関数で描く（答えの作り方を二通りにしない） |
+| 経路 | 参照ホストが `/command/<operationID>` の POST を受け、CLI検収と同じ `effectcommit.Runner` へ渡す（`submit.RequestFromGrant` → `runner.Execute`） |
+
+**5条件の実測**
+
+| 条件 | 観測 |
+| --- | --- |
+| 1 同じ業務答え | 生成フォームの action が配備の経路を指し、投稿が `committed`（200）で receipt 1件 |
+| 2 再送 | 同じフォームの再投稿が `replayed`、receipt は1件のまま |
+| 3 素の経路の拒否 | receipt required を素のトランザクション経路が仕える構成は **取引前に拒否**（409 `refused`、理由が要件を名指す）。ヘッダ・明細・receipt は不変 |
+| 4 古いダイジェスト | 明細を並行変更した後に古いダイジェストで投稿すると `resource-conflict`。ヘッダ・明細・receipt は不変 |
+| 5 Browser と CLI の答え一致 | 配信されたHTMLをページとして読み、フォームのそばに出る**確定結果**と**規則**が、CLIの `operation-form` が返す `actions`・`messages` と一致することを比較 |
+
+**限界（未測）**: 実ブラウザでのDOM観測は別の受入。本受入は配信されたHTMLをページとして読む比較であり、CSS・コンポーネント・複数操作・画面外遷移の接続は持たない。
+
+### 7.33 U19 の読み手向け区別は main に載り、判断は exit 整合だけに絞られた（2026-12-09 追加）
+
+U19（未知のApplicationの扱い）は、起票時点では「3投影が計数0の文書を返し、空の表が『このApplicationは何もしない』と読まれる」欠陥だった。他セッションが main に `applicationFound`（真偽）を実装し、実CLIで三状態を確認した:
+
+| 入力 | `integration-surface` / `event-envelope` / `data-linkage` |
+| --- | --- |
+| 未知名 | `"applicationFound": false` ＋計数0 |
+| 宣言名（`roster`） | `"applicationFound": true` |
+| フィルタ無し | 欄を載せない（投影はApplicationの問いに答えていない） |
+
+**残る判断**: 3投影の exit を `operation-api`・`application-api` と同じ拒否系へ揃えるか、v0 のまま理由を述べるか。`applicationFound` の読みには依存しないため、版を要する判断として分離できる。
+
+**Issue の整理**: 起票した [#8027](https://github.com/hat47x/tei-platform/issues/8027) は、この main の前進を反映して「残る判断」へ範囲を絞った（U18 は他セッションの PR [#8070](https://github.com/hat47x/tei-platform/pull/8070) の結論待ちとして重複を避ける）。
+
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
 独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:

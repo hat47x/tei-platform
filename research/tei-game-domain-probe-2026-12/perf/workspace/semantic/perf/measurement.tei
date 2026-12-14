@@ -1,0 +1,69 @@
+namespace perf
+
+// A performance measurement domain, structurally unlike the game domain and the
+// writing domain: the records are not actors or fragments but statistical
+// aggregates of a timing run, compared against declared budgets. The trio
+// (declaration, rules, independent expectations) has to hold here the way it
+// holds in the other two domains, or the trio is a game pattern rather than a
+// domain pattern.
+//
+// The enumeration sources are the game's own measurement runner
+// (tools/dev/perf_baseline.gd) and the project's performance baseline
+// document (docs/PERFORMANCE_BASELINE.md §3).
+
+type MeasurementId from std.identifier
+type ProviderId from std.code values {
+    "baseline"
+    "fly_inspired"
+    "local_typed_hybrid"
+}
+
+// The two budgeted metric kinds the baseline document names. static_memory_mb
+// is measured but has no declared budget, so it is a plain measurement, not a
+// budgeted one.
+type MetricKind from std.code values {
+    "physics_tick_p95"
+    "encounter_finish_p95"
+    "static_memory_mb"
+}
+
+// The host classes the baseline document declares (§1). The measurement runner
+// records which class the run was declared as; it does not verify the hardware.
+type HostClass from std.code values {
+    "reference"
+    "minimum_candidate"
+}
+
+// One measured aggregate for one provider on one metric. The statistical
+// fields (mean, p50, p95, p99, max) come from the runner's report; the unit is
+// milliseconds for the timing metrics and megabytes for static memory.
+data Measurement {
+    attribute measurementId type perf.measurement_id required immutable
+    attribute metricKind type perf.metric_kind required
+    attribute provider type perf.provider_id required
+    attribute hostClass type perf.host_class required
+    attribute meanMs type std.decimal required
+    attribute p50Ms type std.decimal
+    attribute p95Ms type std.decimal required
+    attribute p99Ms type std.decimal
+    attribute maxMs type std.decimal
+    attribute count type std.integer
+}
+
+// The budget the baseline document declares for one metric kind. §3 of
+// PERFORMANCE_BASELINE.md fixes the values; the declaration records them so a
+// rule can compare a measurement against the declared budget.
+data Budget {
+    attribute metricKind type perf.metric_kind required immutable
+    attribute budgetMs type std.decimal required
+}
+
+capability perf.measurement.record {
+    input measurement perf.measurement
+    output perf.measurement
+}
+
+capability perf.measurement.declare_budget {
+    input budget perf.budget
+    output perf.budget
+}

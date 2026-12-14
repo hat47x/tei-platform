@@ -288,8 +288,8 @@ func TestTwoDeclarationsForOneOperationAreAConflict(t *testing.T) {
 	if !ok {
 		t.Fatalf("two declarations for one operation must be reported: %+v", surface.Conflicts)
 	}
-	if conflict.Detail == "" {
-		t.Fatalf("the conflict must name both declarations: %+v", conflict)
+	if conflict.Detail == "" || conflict.Application != "order_entry" {
+		t.Fatalf("the conflict must name its application and both declarations: %+v", conflict)
 	}
 	if surface.Summary.Conflicts != 1 || surface.Summary.Overridden != 0 {
 		t.Fatalf("summary=%+v, want 1 conflict and 0 overridden", surface.Summary)
@@ -451,7 +451,7 @@ func TestSurfaceRuleVersionNamesTheDeclaredPatternPriority(t *testing.T) {
 	surface := DeriveOperationSurface(withPatterns(surfaceTestWorld(database.AccessReadWrite, true),
 		application.Pattern{ID: "order_entry.recent_orders", Kind: application.PatternBrowse, Data: "sales.order"},
 	), "order_entry")
-	if surface.Rule.Version != "v2" {
+	if surface.Rule.Version != "v3" {
 		t.Fatalf("rule version = %q, want v2", surface.Rule.Version)
 	}
 	if surface.Rule.Fingerprint == "" {
@@ -494,8 +494,8 @@ func TestSurfaceWorkspaceReferenceCarriesTheDeclaredPatternLinks(t *testing.T) {
 	// neither declaration is applied.
 	for _, kind := range []string{"list", "read"} {
 		conflict, ok := findConflict(surface, "sales.order_line", kind)
-		if !ok {
-			t.Fatalf("reference must report the competing header-detail declarations for %s: %+v", kind, surface.Conflicts)
+		if !ok || conflict.Application != "order_entry" {
+			t.Fatalf("reference must report the competing header-detail declarations for %s with their application: %+v", kind, surface.Conflicts)
 		}
 		operation, _ := findOperation(surface, "order_entry."+kind+".sales.order_line")
 		if operation.Origin != "derived" || operation.OverriddenBy != "" {

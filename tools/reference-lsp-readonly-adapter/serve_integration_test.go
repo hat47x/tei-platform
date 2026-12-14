@@ -11,15 +11,23 @@ import (
 	"tei/internal/workspace"
 )
 
-// TestInitializeDeclaration checks the initialize result declares the LSP 3.17
-// utf-8 position encoding: capabilities.positionEncodingProvider is true and
-// the result itself carries positionEncoding "utf-8".
+// TestInitializeDeclaration checks the initialize result declares the position
+// encoding the negotiation picked. LSP 3.17: the client lists the encodings it
+// supports (capabilities.general.positionEncodings), and the server answers
+// with the one it picked. The adapter supports utf-8 and the default utf-16.
 func TestInitializeDeclaration(t *testing.T) {
 	s := &server{workspace: workspaceRoot(t), docs: map[string]*document{}}
-	result := s.initializeResult(mustJSON(t, map[string]any{}))
 
+	// A client that offers utf-8 gets utf-8.
+	result := s.initializeResult(mustJSON(t, map[string]any{
+		"capabilities": map[string]any{
+			"general": map[string]any{
+				"positionEncodings": []string{"utf-16", "utf-8"},
+			},
+		},
+	}))
 	if result["positionEncoding"] != "utf-8" {
-		t.Fatalf("positionEncoding = %v, want utf-8", result["positionEncoding"])
+		t.Fatalf("positionEncoding = %v, want utf-8 (the client offered utf-8)", result["positionEncoding"])
 	}
 	caps, ok := result["capabilities"].(map[string]any)
 	if !ok {
@@ -27,6 +35,29 @@ func TestInitializeDeclaration(t *testing.T) {
 	}
 	if caps["positionEncodingProvider"] != true {
 		t.Fatalf("capabilities.positionEncodingProvider = %v, want true", caps["positionEncodingProvider"])
+	}
+
+	// A client that stays silent gets the LSP default utf-16, not the server's
+	// own preference: answering utf-8 to a client that never agreed would
+	// misalign every position after a multi-byte character.
+	result = s.initializeResult(mustJSON(t, map[string]any{}))
+	if result["positionEncoding"] != "utf-16" {
+		t.Fatalf("positionEncoding = %v, want utf-16 (the client listed nothing)", result["positionEncoding"])
+	}
+	if s.positionEncoding != "utf-16" {
+		t.Fatalf("server negotiated %q, want utf-16", s.positionEncoding)
+	}
+
+	// A client that lists only utf-16 keeps utf-16.
+	result = s.initializeResult(mustJSON(t, map[string]any{
+		"capabilities": map[string]any{
+			"general": map[string]any{
+				"positionEncodings": []string{"utf-16"},
+			},
+		},
+	}))
+	if result["positionEncoding"] != "utf-16" {
+		t.Fatalf("positionEncoding = %v, want utf-16 (the client offered only utf-16)", result["positionEncoding"])
 	}
 }
 
@@ -51,7 +82,15 @@ func TestIntegrationOrderFile(t *testing.T) {
 	}
 
 	var in bytes.Buffer
-	in.Write(frameBytes(t, request(1, "initialize", map[string]any{})))
+	// The client offers utf-8, so the session negotiates utf-8 and the byte
+	// positions below are the encoding's units.
+	in.Write(frameBytes(t, request(1, "initialize", map[string]any{
+		"capabilities": map[string]any{
+			"general": map[string]any{
+				"positionEncodings": []string{"utf-16", "utf-8"},
+			},
+		},
+	})))
 	in.Write(frameBytes(t, notify("initialized", map[string]any{})))
 	in.Write(frameBytes(t, notify("textDocument/didOpen", map[string]any{
 		"textDocument": map[string]any{"uri": uri, "version": 1, "text": "placeholder"},

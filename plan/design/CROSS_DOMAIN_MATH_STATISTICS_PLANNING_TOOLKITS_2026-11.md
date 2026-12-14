@@ -7,6 +7,36 @@ issue: "https://github.com/hat47x/tei-platform/issues/4660"
 
 # 数理・統計・計画・科学向けツールキットの設計・検証計画
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 目的と結論](#1-目的と結論)
+- [2. 既存設計との接合](#2-既存設計との接合)
+- [3. 標準機能への採用を判断する手順](#3-標準機能への採用を判断する手順)
+- [4. 主な能力と役割の分担](#4-主な能力と役割の分担)
+- [5. 設計文書をStudioから業務・研究アプリへ自然に展開する](#5-設計文書をstudioから業務研究アプリへ自然に展開する)
+- [6. 設計文書を生成アプリケーションへつなぐ契約](#6-設計文書を生成アプリケーションへつなぐ契約)
+- [7. 計算の意味と実装を分ける契約](#7-計算の意味と実装を分ける契約)
+- [8. 数値計算の品質と製品化の判断基準](#8-数値計算の品質と製品化の判断基準)
+- [9. 専門ツールキットの構成と製品化](#9-専門ツールキットの構成と製品化)
+- [10. 異分野での検証事例と独立した期待結果](#10-異分野での検証事例と独立した期待結果)
+- [11. 実装時に照合する独立した期待結果](#11-実装時に照合する独立した期待結果)
+- [12. 実装の順序と完了条件](#12-実装の順序と完了条件)
+- [13. 計算の共通性を判断する基準](#13-計算の共通性を判断する基準)
+- [14. 設計・計算・実行・受理を分ける](#14-設計計算実行受理を分ける)
+- [15. Studioと生成アプリケーションが共有する編集の仕組み](#15-studioと生成アプリケーションが共有する編集の仕組み)
+- [16. 最初の三つの薄い縦断実証](#16-最初の三つの薄い縦断実証)
+- [17. 専門ツールキットを製品として判断する条件](#17-専門ツールキットを製品として判断する条件)
+- [18. 既存計画への具体的な引渡し](#18-既存計画への具体的な引渡し)
+- [19. RDB・NoSQL・ログから計算するときに保持する意味](#19-rdbnosqlログから計算するときに保持する意味)
+- [20. 計算Providerの能力と結果の同等性を分けて検証する](#20-計算providerの能力と結果の同等性を分けて検証する)
+- [21. 工程計画・イベント・科学計算の時間を区別する](#21-工程計画イベント科学計算の時間を区別する)
+- [22. 最小のFit/Gapと検証票を既存担当へ渡す](#22-最小のfitgapと検証票を既存担当へ渡す)
+- [23. 外部資料（仕様調査の入口）](#23-外部資料仕様調査の入口)
+- [24. 確認できたことと未実証のこと](#24-確認できたことと未実証のこと)
+- [25. KaTeXの表示とTEIの式意味を分ける受入契約（2026-11-19）](#25-katexの表示とteiの式意味を分ける受入契約2026-11-19)
+
 ## 1. 目的と結論
 
 本計画は、業務アプリケーションの設計・生成を効率化することと、TEI Studio自身を設計・編集・分析のために活用することを、共通の設計基盤の二つの用途として扱う。Studioの設計文書を、業務システムや研究支援アプリケーションの開発にも自然に展開できるかを検証する。
@@ -373,6 +403,55 @@ Toolkitの構成は、既存のPackage、Contract、Provider、Generator、表�
 | 次の構造実証 | TA-02のWBS/依存DAG/CPM | [#2495](https://github.com/hat47x/tei-platform/issues/2495)、[#2501](https://github.com/hat47x/tei-platform/issues/2501)、[#2514](https://github.com/hat47x/tei-platform/issues/2514) | 階層・依存・資源の意味を保ち、期待結果と負例を照合 |
 | 並行する編集検証 | 固定JSON Schemaの読み取り専用表示とSource位置への移動 | [#2497](https://github.com/hat47x/tei-platform/issues/2497)、[#2620](https://github.com/hat47x/tei-platform/issues/2620)、[#1124](https://github.com/hat47x/tei-platform/issues/1124) | 原文の保持、安定した対象選択、編集不能な写像を明示 |
 | 後続の専門実証 | Solver/DOE、物理系・生命科学の連携 | [#951](https://github.com/hat47x/tei-platform/issues/951)、[#1016](https://github.com/hat47x/tei-platform/issues/1016)、[#3791](https://github.com/hat47x/tei-platform/issues/3791) | 専門的な意味、計算品質、外部Provider、配布条件を確認 |
+
+### 18.1 実装済みの参照と未実装の残り（2026-12-10時点）
+
+上の表のうち「並行設計」「次の構造実証」「後続の専門実証」に対応する範囲で、読み取り専用の参照実装が統合された。いずれも手計算の独立Expectedと照合する試験を持ち、facetカタログ（[#4352](https://github.com/hat47x/tei-platform/issues/4352)）へその族を還元している。
+
+| TA | 参照実装 | 実装した演算 | facetカタログへの還元 | していないこと |
+| --- | --- | --- | --- | --- |
+| TA-02 計画 | `tools/reference-planning-cpm` | WBS親子・依存DAG・CPM日程・資源直列化・循環拒否 | planning族のunit+arity要求 | 暦・確率的見積・実データ |
+| TA-03 Solver | `tools/reference-solver-enumeration` | 整数変数の穷举列挙・最適解・infeasible/optimal/unknownの区別 | solver族のsolverStatus要求 | 実Solver Provider・混合整数計画・連続変数 |
+| TA-04 DOE | `tools/reference-doe-full-factorial` | 全因子実験計画の生成・ランダム化種と実行順序の記録 | doe族のdesignStructure要求 | 実DOE Provider・ブロック・交絡 |
+| TA-04 統計 | `tools/reference-statistics-sample` | 記述統計・欠測とnullの区別 | statistics族のpresence要求 | 実DB・推測統計 |
+| TA-05 数量 | `tools/reference-unit-conversion` | 宣言係数による単位変換・互換性の無い組合せの拒否 | quantity族のunit要求 | 複合単位・実Provider |
+
+「実装済みの能力やCI成功として記述しない」という§10の規則に従い、上の表は参照実装の到達点だけを記す。表の受入条件にある「Source→実Provider→結果→独立した期待値を区別して検証」は、実Provider・実DB・実画面・実データがまだ無いため満たされておらず、満たされたときに別の受入として記録する。
+
+### 18.2 facet カタログと製品宣言の接点（実測と判断待ち）
+
+標準データ構造カタログ（[`tools/reference-facet-structure-check`](../../tools/reference-facet-structure-check/README.md)、24ケース）は、族ごとに**直交Facetで載るか・現行Sourceに場所が無い意味は何か**を判定する参照である。この判定を製品の宣言へ当てる経路は**未実装**であり、実装できない理由を実測で確かめた。
+
+**実測（2026-12-12）**：現行SourceがFacetとして表現できる欄は次のとおりで、unit・scale・CRS・軸順・time-axis・key-equality・occurrence・edge-identity に当たる欄が**存在しない**。
+
+| 型 | 欄 |
+| --- | --- |
+| `semantic.Type` | `ID`・`Symbol`・`Kind`（`primitive`／`alias` の閉集合）・`Underlying`・`Values` |
+| `semantic.Attribute` | `ID`・`Symbol`・`Description`・`Display`・`TypeRef`・`Required`・`Immutable`・`Role`・`Value`（値なし／空／値の三状態）・`MaxLength` |
+
+したがって、製品宣言から族を決めるには型名や欄名からの**推定**が要る。しかしカタログ自身が「多重度・単位は推定しない」を規則とし、推定された単位を`rejected`で拒否する（`MCT-03`・`MCT-09`）。**推定で埋めた観測は、カタログの判定語彙を使う資格を持たない。**
+
+**取り得る経路（未採用。判断待ち）**:
+
+| 経路 | 内容 | 影響 |
+| --- | --- | --- |
+| A. 型へFacet宣言を足す | `semantic.Type` に単位・尺度等の宣言欄を足し、宣言が無いことを欠落として読む（推定しない） | Core／DSL／標準データの意味の正本を変える。全Generator・保存写像・`desired-schema`へ波及する |
+| B. カタログはFit/Gap票のまま | カタログの判定は合成descriptorに対してのみ行い、実Workspaceの観測は製品の外に置く（現状） | 製品の宣言に対する自動観測が無い。判断は人が行う |
+| C. Contract側で宣言する | Operatorの入出力契約やDataの属性契約にFacet宣言を載せ、型は変えない | ContractとStorageの対応を新たに定義する必要がある |
+
+**判断の主体**：経路A・Cは「汎用基盤へ取り込むか」の判断であり、[§17](CROSS_DOMAIN_MATH_STATISTICS_PLANNING_TOOLKITS_2026-11.md)が定めるとおり**既存Core／DSL／標準データ・OperatorのOwner**（採用はADR）が持つ。本参照は`core-type`を拒否してADRへ戻す立場を変えない。
+
+**次の候補（実装する場合の最小増分）**：経路Aが選ばれたときは、`semantic.Type`へ単位1欄を足し、quantity族だけを対象に「宣言がある／無い」を観測して、カタログの`unit-facet-absent`と同じ語彙で報告する1経路を作る。族の自動分類はしない（宣言の有無だけを読む）。判断が下りるまで実装しない。
+
+#### 宣言駆動の図（位置・時刻）は同じ欠落的第二の面を持つ（実測・2026-12-13）
+
+上の表に挙げた欠落（unit・scale・CRS・軸順・time-axis）は、**宣言駆動の配置（geo・timeline）にも同じ形でもう一面として現れる**。実測：
+
+- 図の宣言文書は `crs`・`axisOrder`・`clock`・`positions`・`instants` を**フラグで宣言する**（`tools/reference-graph-declarations`）。宣言が無いと layout は拒否する（CLI の `-declarations` と Studio Host の `GraphProjectionDeclared` の両方）。
+- 一方、その宣言値は**どこにも保持されない**。CLI は `-crs`/`-axis-order`/`-clock` の**実行引数**としてだけ受け、Host は `GraphDeclarations` の**呼び出し引数**としてだけ受け、**Source・宣言文書・DB のどこにも残らない**。
+- したがって「**宣言駆動の配置が宣言した値の正**」を後から検証する経路が無い。`GeoFit`/`TimeFit` は**描画点から宣言値へ戻す変換**を記録するが（`GeoFit.Reverse` 相当）、その出発点も**配置点**であり、宣言そのものの出所（どの宣言が・どこから来たか）ではない。
+
+**帰結**：facet カタログが「CRS・time-axis は現行 Source に場所が無い」と判定する根拠は、**図の宣言文書にも同じ場所が無い**という第二の実測で裏付けられる。経路A・C（型か Contract へ宣言欄を足す）を選ぶか、経路B（実行時の宣言のままとし、検証は人が行う）を保つかが、**同じ Core／DSL／標準データ・Operator の Owner** の判断である。図の宣言は「実行時に渡す一時物」の扱いを固定するものではない（判断が下りるまで実装しない）。
 
 ### CLI/MCPから始める、意味のあるセルフビルド
 

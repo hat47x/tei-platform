@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 // runs, the database says so, and a second attempt is refused instead of
 // re-running the SQL.
 func TestAnAppliedDeclaredMigrationIsRecordedAndNotAppliedTwice(t *testing.T) {
+	t.Setenv("TEI_PROBE_CREDENTIAL", os.Getenv("TEI_TEST_POSTGRES_DSN"))
 	db := realMigrationApplyDatabase(t)
 	if _, err := db.Exec(`drop schema public cascade`); err != nil {
 		t.Fatal(err)
@@ -97,6 +99,7 @@ func TestAnAppliedDeclaredMigrationIsRecordedAndNotAppliedTwice(t *testing.T) {
 // the same name. The refusal names both checksums so a reader can see what
 // changed.
 func TestADeclarationEditedAfterItRanIsRefusedAsDivergence(t *testing.T) {
+	t.Setenv("TEI_PROBE_CREDENTIAL", os.Getenv("TEI_TEST_POSTGRES_DSN"))
 	db := realMigrationApplyDatabase(t)
 	if _, err := db.Exec(`drop schema public cascade`); err != nil {
 		t.Fatal(err)
@@ -169,9 +172,104 @@ func TestADeclarationEditedAfterItRanIsRefusedAsDivergence(t *testing.T) {
 	}
 }
 
+// The instruction prose is part of the version: a database that recorded one
+// instruction did not record a different one. Editing only the prose — the same
+// ID and the same SQL — is therefore a changed declaration, and both the apply
+// refusal and the reconcile report have to say so.
+func TestAnInstructionOnlyEditIsADifferentVersion(t *testing.T) {
+	db := realMigrationApplyDatabase(t)
+	if _, err := db.Exec(`drop schema public cascade`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`create schema public`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Exec(`drop schema public cascade`)
+		_, _ = db.Exec(`create schema public`)
+	})
+	t.Setenv("TEI_PROBE_CREDENTIAL", os.Getenv("TEI_TEST_POSTGRES_DSN"))
+	dsn := os.Getenv("TEI_TEST_POSTGRES_DSN")
+	cli := buildProductCLI(t)
+
+	const version = "20261213_040"
+	declaration := func(prose string) string {
+		return `migration ` + version + ` {
+    database sales_core
+    recovery forward-fix
+
+    schema sql postgres {
+        CREATE TABLE "public"."prose_probe" ("probe_id" text NOT NULL);
+    }
+
+    instruction {
+        ` + prose + `
+    }
+}
+`
+	}
+	root := writeDeclarationProbeWorkspace(t, declaration("re-introspect and compare"))
+	runCLI(t, cli,
+		"migration-apply",
+		"-workspace", root,
+		"-version", version,
+		"-apply", "-dsn", dsn)
+
+	// The same ID and the same SQL, only the prose differs.
+	editedRoot := writeDeclarationProbeWorkspace(t, declaration("re-introspect, compare, and record the decision"))
+	code, envelope := runMigrationApply(t,
+		"-workspace", editedRoot,
+		"-version", version,
+		"-apply", "-dsn", dsn)
+	if code == 0 {
+		t.Fatalf("a prose-only edit was applied under the old name: %+v", envelope)
+	}
+	if migrationErrorCode(envelope) != resultCodeMigrationScopeRefused {
+		t.Fatalf("the prose-only edit was refused for another reason: %+v", envelope)
+	}
+	message := migrationErrorMessage(envelope)
+	if !strings.Contains(message, "changed after it ran") || !strings.Contains(message, "checksum") {
+		t.Fatalf("the refusal does not say the declaration changed and name the checksums: %q", message)
+	}
+
+	// The reconcile report reads the same difference: the applied checksum and
+	// the repository checksum are both present and differ.
+	report := runCLI(t, cli,
+		"database-reconcile",
+		"-workspace", editedRoot,
+		"-database", "sales_core",
+		"-provider", "postgres",
+		"-actual", writeEmptyObservation(t),
+		"-history-dsn", dsn)
+	var reconciled struct {
+		MigrationHistory struct {
+			Entries []reconcileEntry `json:"entries"`
+		} `json:"migrationHistory"`
+	}
+	if err := json.Unmarshal([]byte(report), &reconciled); err != nil {
+		t.Fatalf("the reconcile report is not JSON: %v\n%s", err, report)
+	}
+	var entry *reconcileEntry
+	for i := range reconciled.MigrationHistory.Entries {
+		if reconciled.MigrationHistory.Entries[i].ID == version {
+			entry = &reconciled.MigrationHistory.Entries[i]
+		}
+	}
+	if entry == nil {
+		t.Fatalf("the report carries no entry for %s: %+v", version, reconciled.MigrationHistory.Entries)
+	}
+	if entry.State != "diverged" {
+		t.Fatalf("a prose-only edit reports state %q, want diverged", entry.State)
+	}
+	if entry.RepositoryChecksum == "" || entry.AppliedChecksum == "" || entry.RepositoryChecksum == entry.AppliedChecksum {
+		t.Fatalf("divergence does not carry two different checksums: %+v", entry)
+	}
+}
+
 // A declaration that fails does not record itself: the next attempt must be
 // able to try again, and a record would make it skip a run that never happened.
 func TestAFailedDeclarationRecordsNothing(t *testing.T) {
+	t.Setenv("TEI_PROBE_CREDENTIAL", os.Getenv("TEI_TEST_POSTGRES_DSN"))
 	db := realMigrationApplyDatabase(t)
 	if _, err := db.Exec(`drop schema public cascade`); err != nil {
 		t.Fatal(err)

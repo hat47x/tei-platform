@@ -205,3 +205,18 @@ func TestDeclaredCompositeKeyDoesNotCollideAtSeparators(t *testing.T) {
 		t.Fatalf("duplicate tuple: %s", c.Grain.DeclaredKey)
 	}
 }
+
+func TestDeclaredKeyWithNullAndDuplicateIsOrderIndependent(t *testing.T) {
+	for name, rows := range map[string][][]any{
+		"duplicate first": {{"O-1", "1.00"}, {"O-1", "2.00"}, {nil, "3.00"}},
+		"null first":      {{nil, "3.00"}, {"O-1", "1.00"}, {"O-1", "2.00"}},
+		"null middle":     {{"O-1", "1.00"}, {nil, "3.00"}, {"O-1", "2.00"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := assessed(t, declaredOrders, cleanObservation(), rows)
+			if c.Grain.DeclaredKey != functioncontext.KeyNotCheckable {
+				t.Fatalf("mixed keys: %s", c.Grain.DeclaredKey)
+			}
+		})
+	}
+}

@@ -10,6 +10,17 @@ import (
 	"tei/internal/semantic"
 )
 
+// declaredCommandKind is the operation kind of a declaration-only command:
+// the command Pattern names a business procedure (a capability) and the
+// derivation cannot read a data effect from it.
+const declaredCommandKind = "command"
+
+// DeclaredOperationKinds names the operation kinds the declared-pattern rule
+// adds for a declaration that has no derived counterpart. They are not derived
+// standard operations and they declare no data effect; the screen's closed
+// vocabulary reads this list beside the derived kinds so the two cannot drift.
+var DeclaredOperationKinds = []string{declaredCommandKind}
+
 // declaredPatternPolicy is the whole rule for reading declared Application
 // Patterns against the derived standard operations. It is covered by the
 // surface rule fingerprint (through operationSurfaceRulePolicy), so changing
@@ -136,7 +147,7 @@ func resolveDeclaredPattern(
 	case application.PatternCommand:
 		if pattern.Capability == "" {
 			return nil, []patternProblem{{
-				kind: "command", reason: "missing-semantics",
+				kind: declaredCommandKind, reason: "missing-semantics",
 				detail: "pattern " + string(pattern.ID) + " declares no capability",
 			}}
 		}
@@ -149,9 +160,9 @@ func resolveDeclaredPattern(
 			// the composite literals have one spelling every gofmt agrees on:
 			// a return of two nested literals is indented differently by
 			// go1.26 and go1.27, and the file must not depend on which ran.
-			candidate := []patternCandidate{{kind: "command", target: pattern.Capability}}
+			candidate := []patternCandidate{{kind: declaredCommandKind, target: pattern.Capability}}
 			problem := []patternProblem{{
-				target: string(pattern.Capability), kind: "command", reason: "missing-input",
+				target: string(pattern.Capability), kind: declaredCommandKind, reason: "missing-input",
 				detail: "capability " + string(pattern.Capability) + " is not declared",
 			}}
 			return candidate, problem
@@ -159,9 +170,9 @@ func resolveDeclaredPattern(
 		if capability.Effect == nil {
 			// A read-only command has no derived write operation to replace. The
 			// rule never adds an effect to make the link appear.
-			candidate := []patternCandidate{{kind: "command", target: pattern.Capability}}
+			candidate := []patternCandidate{{kind: declaredCommandKind, target: pattern.Capability}}
 			problem := []patternProblem{{
-				target: string(pattern.Capability), kind: "command", reason: "out-of-scope",
+				target: string(pattern.Capability), kind: declaredCommandKind, reason: "out-of-scope",
 				detail: "pattern " + string(pattern.ID) + ": capability " +
 					string(pattern.Capability) + " declares no effect, so no derived write operation exists to replace",
 			}}
@@ -174,9 +185,9 @@ func resolveDeclaredPattern(
 		case semantic.DataEffectUpdate:
 			kind = "update"
 		default:
-			candidate := []patternCandidate{{kind: "command", target: pattern.Capability}}
+			candidate := []patternCandidate{{kind: declaredCommandKind, target: pattern.Capability}}
 			problem := []patternProblem{{
-				target: string(capability.Effect.Data), kind: "command", reason: "out-of-scope",
+				target: string(capability.Effect.Data), kind: declaredCommandKind, reason: "out-of-scope",
 				detail: "pattern " + string(pattern.ID) + ": effect " + string(capability.Effect.Kind) +
 					" has no standard operation in this rule",
 			}}
@@ -398,7 +409,8 @@ func applyDeclaredPatternLinks(
 			}
 			sort.Strings(names)
 			conflicts = append(conflicts, SurfaceConflict{
-				Target: string(group[0].candidate.target), Kind: group[0].candidate.kind,
+				Application: string(app.ID),
+				Target:      string(group[0].candidate.target), Kind: group[0].candidate.kind,
 				Detail: "patterns " + joinNames(names) +
 					" both claim this operation; this rule does not choose one",
 			})
@@ -412,7 +424,8 @@ func applyDeclaredPatternLinks(
 				// The derived write operation is bound to another capability.
 				// Two ways to execute one operation are not silently merged.
 				conflicts = append(conflicts, SurfaceConflict{
-					Target: string(claim.candidate.target), Kind: claim.candidate.kind,
+					Application: string(app.ID),
+					Target:      string(claim.candidate.target), Kind: claim.candidate.kind,
 					Detail: "pattern " + claim.patternID + " names capability " + claim.candidate.binding +
 						" but the derived operation is bound to " + quoteOrNone(op.Binding),
 				})
@@ -456,7 +469,7 @@ func applyDeclaredPatternLinks(
 		// A command kind is added by this rule alone: there is never a derived
 		// "command" operation to replace, and its own problem already says why.
 		// Only standard kinds get the generic "no derived counterpart" gap.
-		if claim.candidate.kind != "command" && !hasGapFor(gaps, string(claim.candidate.target), claim.candidate.kind) {
+		if claim.candidate.kind != declaredCommandKind && !hasGapFor(gaps, string(claim.candidate.target), claim.candidate.kind) {
 			addedGaps = append(addedGaps, SurfaceGap{
 				Target: string(claim.candidate.target), Kind: claim.candidate.kind, Reason: "missing-input",
 				Detail: "declared pattern " + claim.patternID + " has no derived " +
@@ -479,7 +492,7 @@ func applyDeclaredPatternLinks(
 // names: that operation is named by its Pattern, because it is not the derived
 // standard operation of any data.
 func declaredOperationID(app application.Application, pattern application.Pattern, candidate patternCandidate) string {
-	if candidate.kind == "command" {
+	if candidate.kind == declaredCommandKind {
 		return string(pattern.ID)
 	}
 	return operationID(app.ID, candidate.kind, candidate.target)
@@ -501,7 +514,7 @@ func dedupeConflicts(conflicts []SurfaceConflict) []SurfaceConflict {
 	seen := map[string]struct{}{}
 	out := make([]SurfaceConflict, 0, len(conflicts))
 	for _, conflict := range conflicts {
-		key := conflict.Target + "\x00" + conflict.Kind + "\x00" + conflict.Detail
+		key := conflict.Application + "\x00" + conflict.Target + "\x00" + conflict.Kind + "\x00" + conflict.Detail
 		if _, exists := seen[key]; exists {
 			continue
 		}
@@ -513,6 +526,9 @@ func dedupeConflicts(conflicts []SurfaceConflict) []SurfaceConflict {
 
 func sortConflicts(conflicts []SurfaceConflict) {
 	sort.Slice(conflicts, func(i, j int) bool {
+		if conflicts[i].Application != conflicts[j].Application {
+			return conflicts[i].Application < conflicts[j].Application
+		}
 		if conflicts[i].Target != conflicts[j].Target {
 			return conflicts[i].Target < conflicts[j].Target
 		}

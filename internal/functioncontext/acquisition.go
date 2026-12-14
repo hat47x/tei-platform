@@ -179,6 +179,7 @@ func declaredKey(declared driver.DeclaredBrowseRelations, columns []Column, rows
 		index = append(index, found)
 	}
 	seen := map[string]bool{}
+	duplicate := false
 	for _, row := range rows {
 		var parts []any
 		for _, i := range index {
@@ -198,9 +199,13 @@ func declaredKey(declared driver.DeclaredBrowseRelations, columns []Column, rows
 		}
 		key := string(encoded)
 		if seen[key] {
-			return KeyDuplicate
+			duplicate = true
 		}
 		seen[key] = true
+	}
+	// An uncheckable key takes precedence over duplicates, independent of row order.
+	if duplicate {
+		return KeyDuplicate
 	}
 	return KeyUnique
 }

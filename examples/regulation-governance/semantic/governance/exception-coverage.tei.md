@@ -1,0 +1,39 @@
+# 期限付き例外が義務を覆うか
+
+ある条項が適用されるとき、その義務は「承認された例外が、期間内にあり、
+対象範囲も一致する」場合にだけ免除される。三つのうち一つでも欠ければ、
+義務はそのまま残る。
+
+| 承認 | 期間 | 範囲 | 答え |
+| --- | --- | --- | --- |
+| ある | 期間内 | 一致する | 例外が覆う |
+| ある | 期間内 | 一致しない | 義務が残る |
+| ある | 期間外 | 一致する | 義務が残る |
+| ある | 期間外 | 一致しない | 義務が残る |
+| ない | 期間内 | 一致する | 義務が残る |
+| ない | 期間内 | 一致しない | 義務が残る |
+| ない | 期間外 | 一致する | 義務が残る |
+| ない | 期間外 | 一致しない | 義務が残る |
+
+**期限を過ぎた例外は免除しない。** 期間外の行（三行目）が「義務が残る」で
+あることが、この表の要点である。承認が取り消された場合も同じく「承認なし」
+として扱い、免除しない。「わからない」はこの表に書かない。三つの事実のどれかが
+読めないときは、表を当てずに判定不能として返す。
+
+記録からの導出は、承認が免除開始日および評価時点より後でないことと、取消日が
+承認日より前ではないこと、評価時点が取消日より厳密に前であることを検査する。
+取消日が取得済みで空なら取消日に関する二つの規則は成立し、未取得なら判定不能となる。
+要求承認role等を含む実DB経路との全述語の意味一致は #8412 の後続受入であり、
+この導出だけで承認の全条件を確認したとはいえない。
+
+<!-- tei: decision of governance.exception_coverage unique answers text derives exception_granted from governance.exception.approved_on_is_stated governance.exception.approved_by_is_stated governance.exception.requester_differs_from_approver governance.exception.approved_not_after_valid_from governance.exception.approved_not_after_evaluated_on governance.exception.revocation_not_before_approval governance.exception.evaluated_before_revocation derives exception_in_period from governance.exception.valid_from_not_after_evaluated_on governance.exception.evaluated_on_not_after_valid_to -->
+| exception_granted | exception_in_period | exception_scope_matches | answer |
+| --- | --- | --- | --- |
+| true | true | true | "exception-covers" |
+| true | true | false | "control-required" |
+| true | false | true | "control-required" |
+| true | false | false | "control-required" |
+| false | true | true | "control-required" |
+| false | true | false | "control-required" |
+| false | false | true | "control-required" |
+| false | false | false | "control-required" |

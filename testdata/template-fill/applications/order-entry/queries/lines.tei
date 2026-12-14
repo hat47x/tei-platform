@@ -2,6 +2,7 @@ query order_entry.lines {
     datasource sales
     sql postgres file "lines.sql"
     result {
+        column order_no -> sales.order.order_no
         column item -> sales.order.item
         column quantity -> sales.order.quantity
     }

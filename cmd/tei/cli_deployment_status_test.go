@@ -201,7 +201,7 @@ func TestDeploymentStatusRejectsAnUnreadableRun(t *testing.T) {
 func TestDeploymentStatusHelpListsItsOwnFlags(t *testing.T) {
 	var args deploymentStatusArgs
 	fs := deploymentStatusFlagSet(&args)
-	want := map[string]bool{"environment": true, "run": true, "current": true, "workspace": true, "world": true}
+	want := map[string]bool{"environment": true, "run": true, "current": true, "plugin-lock": true, "workspace": true, "world": true}
 	seen := map[string]bool{}
 	fs.VisitAll(func(f *flag.Flag) {
 		seen[f.Name] = true

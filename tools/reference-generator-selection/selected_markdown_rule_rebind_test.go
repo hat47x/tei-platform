@@ -206,7 +206,7 @@ func TestSelectedMarkdownRuleRebindThroughGenerator(t *testing.T) {
 				t.Fatalf("generator did not consume the selected Attribute: %s", generated[:min(len(generated), 250)])
 			}
 			codeSHA[i] = sha256.Sum256(generated)
-			binary := filepath.Join(t.TempDir(), "selected-rule")
+			binary := filepath.Join(t.TempDir(), "selected-rule"+exeSuffix())
 			cmd := exec.Command("go", "build", "-trimpath", "-o", binary, filepath.Join(candidateDir, "main.go"))
 			if output, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("generated Go could not build in a separate process: %v\n%s", err, output)
@@ -307,7 +307,7 @@ func TestSelectedRuleInterpretedAndGeneratedRealizationsAgree(t *testing.T) {
 	if err := VerifyTransformCandidate(candidateDir, workspaceRoot, contractPath); err != nil {
 		t.Fatalf("generated Candidate does not reproduce the recorded Source: %v", err)
 	}
-	binary := filepath.Join(t.TempDir(), "selected-rule")
+	binary := filepath.Join(t.TempDir(), "selected-rule"+exeSuffix())
 	cmd := exec.Command("go", "build", "-trimpath", "-o", binary, filepath.Join(candidateDir, "main.go"))
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build generated Go as independent OS process: %v\n%s", err, output)

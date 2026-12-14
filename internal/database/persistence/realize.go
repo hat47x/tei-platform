@@ -54,6 +54,19 @@ func modelPhysicalType(policy PhysicalRealizationPolicy, column ColumnMapping) (
 	return policy.PhysicalType(column.Storage)
 }
 
+// ColumnPhysicalType is the one rule that turns a column declaration into a
+// physical type: the declared width decides the spelling where the provider
+// carries one, and the storage type goes through the policy otherwise.
+//
+// A snapshot builder or DDL renderer that needs a type asks here instead of
+// keeping a second table of types, and a storage word the policy does not know
+// is an error rather than a type a database cannot create. The neutral storage
+// word itself (int64, varchar, decimal) is not a physical type: it names a
+// family of types, one per provider.
+func ColumnPhysicalType(policy PhysicalRealizationPolicy, column ColumnMapping) (string, error) {
+	return modelPhysicalType(policy, column)
+}
+
 func realizeDesiredTables(mappings []Mapping, databaseID string, policy PhysicalRealizationPolicy) (physical.SchemaSnapshot, error) {
 	if policy == nil {
 		return physical.SchemaSnapshot{}, fmt.Errorf("physical realization policy is nil")

@@ -1,0 +1,119 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: legacy-web
+  namespace: legacy
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: legacy-web
+  template:
+    metadata:
+      labels:
+        app: legacy-web
+    spec:
+      containers:
+        - name: legacy-web
+          image: example.invalid/legacy-web:1
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: legacy-db
+  namespace: legacy
+spec:
+  serviceName: legacy-db
+  replicas: 1
+  selector:
+    matchLabels:
+      app: legacy-db
+  template:
+    metadata:
+      labels:
+        app: legacy-db
+    spec:
+      containers:
+        - name: legacy-db
+          image: example.invalid/legacy-db:1
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: legacy-web
+  namespace: legacy
+spec:
+  selector:
+    app: legacy-web
+  ports:
+    - port: 80
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: legacy-data
+  namespace: legacy
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: legacy-db-credential
+  namespace: legacy
+type: Opaque
+stringData:
+  username: legacy
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: legacy-config
+  namespace: legacy
+data:
+  mode: legacy
+---
+apiVersion: example.com/v1
+kind: Widget
+metadata:
+  name: legacy-unknown
+  namespace: legacy
+---
+apiVersion: v1
+kind: List
+metadata:
+  name: legacy-bundle
+  namespace: legacy
+items:
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: legacy-worker
+      namespace: legacy
+    spec:
+      replicas: 1
+      selector:
+        matchLabels:
+          app: legacy-worker
+      template:
+        metadata:
+          labels:
+            app: legacy-worker
+        spec:
+          containers:
+            - name: legacy-worker
+              image: example.invalid/legacy-worker:1
+  - apiVersion: v1
+    kind: Service
+    metadata:
+      name: legacy-api
+      namespace: legacy
+    spec:
+      selector:
+        app: legacy-api
+      ports:
+        - port: 8080

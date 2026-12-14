@@ -25,6 +25,10 @@ type deploymentStatusArgs struct {
 	// recorded. It is a separate input because the comparison needs two
 	// observations, and reusing the run's own would always report sameness.
 	current string
+	// pluginLock is the current resolved Plugin Lock, when the caller supplies
+	// one. It lets the read resolve the fingerprints the current declaration
+	// pins and compare them with the run's recorded pins. It requires -run.
+	pluginLock string
 }
 
 // deploymentStatusFlagSet builds the grammar once, so the parser and the help
@@ -37,6 +41,7 @@ func deploymentStatusFlagSet(args *deploymentStatusArgs) *flag.FlagSet {
 	fs.StringVar(&args.current, "current", "", "deployment snapshot observed now; compared with the run's last observation")
 	fs.StringVar(&args.workspace, "workspace", "", "TEI workspace directory")
 	fs.StringVar(&args.world, "world", "", "normalized M0 IR JSON")
+	fs.StringVar(&args.pluginLock, "plugin-lock", "", "current resolved Plugin Lock JSON; compares the run's pinned plugin lock and runtime policy with the current declaration")
 	return fs
 }
 
@@ -52,6 +57,10 @@ type deploymentStatusReport struct {
 	// drift comparison was made: deriving candidates from a comparison that was
 	// not made would invent a starting point.
 	Remediation *deploystatus.RemediationReport `json:"remediation,omitempty"`
+	// PinRemediation answers every pin difference with either one candidate
+	// (start a new run under the current declaration) or the fact that leaves it
+	// without one. It is present only when the caller supplied the current lock.
+	PinRemediation *deploystatus.PinRemediationReport `json:"pinRemediation,omitempty"`
 }
 
 // runDeploymentStatusCommand reads one environment declaration, and one durable
@@ -104,8 +113,22 @@ func deploymentStatusJSON(out io.Writer, args deploymentStatusArgs, extraArgs in
 			if err := decodeJSONFile(args.run, &run); err != nil {
 				return resultInvalidArgument(out, "deployment-status", fmt.Sprintf("read -run: %v", err))
 			}
-			status := deploystatus.Read(env, run)
+			pinObservation := deploystatus.PinObservation{}
+			if args.pluginLock != "" {
+				lockFingerprint, policyFingerprint, pinErr := runtimeFingerprintsForEnvironment(loaded, args.pluginLock, env.ID)
+				if pinErr != nil {
+					return emitResult(out, resultFailure("deployment-status", resultCodeInvalidPluginLock, pinErr), 2)
+				}
+				pinObservation = deploystatus.PinObservation{
+					Checked: true, PluginLockFingerprint: lockFingerprint, RuntimePolicyFingerprint: policyFingerprint,
+				}
+			}
+			status := deploystatus.ReadWithPins(env, run, pinObservation)
 			report.Status = &status
+			if args.pluginLock != "" && status.Pins != nil {
+				remediation := deploystatus.SuggestPinRemediation(*status.Pins, run)
+				report.PinRemediation = &remediation
+			}
 			// Drift needs two observations. The run's last observation is one;
 			// -current is the other. Without -current the command does not compare,
 			// rather than comparing the run with itself and reporting sameness.
@@ -126,6 +149,9 @@ func deploymentStatusJSON(out io.Writer, args deploymentStatusArgs, extraArgs in
 		} else if args.current != "" {
 			return resultInvalidArgument(out, "deployment-status",
 				"-current compares a fresh observation with what a run recorded, so it requires -run")
+		} else if args.pluginLock != "" {
+			return resultInvalidArgument(out, "deployment-status",
+				"-plugin-lock resolves the current declaration's pins for a run, so it requires -run")
 		}
 		// A configuration gap is a finding about the declaration, not a process
 		// failure: the command read what it was asked to read. The exit code says
