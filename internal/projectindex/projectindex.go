@@ -813,6 +813,12 @@ func sortFindings(findings []Finding) {
 		if findingOffset(findings[i]) != findingOffset(findings[j]) {
 			return findingOffset(findings[i]) < findingOffset(findings[j])
 		}
-		return findings[i].Code < findings[j].Code
+		if findings[i].Code != findings[j].Code {
+			return findings[i].Code < findings[j].Code
+		}
+		// Two observed edges between the same units share the file and have no
+		// range, so without the message the order would follow the edge map's
+		// iteration and change between identical Loads.
+		return findings[i].Message < findings[j].Message
 	})
 }
