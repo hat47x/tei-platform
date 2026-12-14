@@ -900,7 +900,7 @@ func main() {
 	if command == "plugin-candidate-set" {
 		// -capability-kind and -capability-id are shared with plugin-catalog-search:
 		// both ask about a capability, so one name keeps one meaning.
-		code, err := pluginCandidateSetJSON(os.Stdout, *pluginPackageVerifyPath,
+		code, err := pluginCandidateSetJSON(os.Stdout, *pluginPackageVerifyPath, *pluginInventoryID,
 			*catalogSearchCapabilityKind, *catalogSearchCapabilityID,
 			*workspacePath, *worldPath, fs.NArg())
 		if err != nil {

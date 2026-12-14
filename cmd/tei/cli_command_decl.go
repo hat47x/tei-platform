@@ -290,9 +290,9 @@ var (
 	pluginCandidateSetCommandDecl = cliCommandDecl{
 		Name:          "plugin-candidate-set",
 		Effect:        "read-only",
-		Required:      []string{"-package", "exactly one of -workspace or -world"},
-		Optional:      []string{"-capability-kind and -capability-id (together; ask which plugins could provide a capability)"},
-		Output:        "json; which catalog plugins could satisfy each declared requirement, and where the choice is still open; makes no choice and changes no existing resolution",
+		Required:      []string{"exactly one of -package or -plugin", "exactly one of -workspace or -world"},
+		Optional:      []string{"-capability-kind and -capability-id (together; ask which plugins could provide a capability)", "-package", "-plugin"},
+		Output:        "json; which catalog plugins could satisfy each declared requirement, and where the choice is still open; `-package` reads verified package bytes, `-plugin` reads a plugin the workspace already declares; makes no choice and changes no existing resolution",
 		SchemaVersion: "tei.cli.plugin-candidate-set/v0",
 		JSONContract:  "enveloped",
 	}

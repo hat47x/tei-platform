@@ -640,6 +640,8 @@ tei plugin-dependency-closure -workspace <作業領域> -plugin <プラグイン
 
 **私が実測した `plugin-candidate-set` の応答（2提供元・同一能力）:**
 
+**`plugin-candidate-set` も `-plugin <ID>` を受け付けます**（`plugin-dependency-closure`・`plugin-dependency-coupling` と同じ形）。`-package`（SB-1バイト列）と `-plugin`（Workspaceが既に宣言しているプラグイン）は**どちらか一方だけ**で、結果の `source` が `package-bytes` / `declared-plugin` を言います。**宣言モードでは `package` を出さず、代わりに `declaredPlugin`（`id`・`version`・`fingerprint`）を出します**。**どちらのモードも同じ `ResolveCandidates` と同じ Workspace catalog を使い、第二の解決器や第二の候補選択規則を追加しません**（**私は `ResolveCandidates` が `Definition` と `Catalog` を取ることを実装で確認しました**）。**この結果形は既存の鍵（`requirements[]` など）をそのまま保ち、`source` を足しただけです**（**埋め込み構造体の平坦化。私は両モードの鍵を実測しました: package モード `schemaVersion`・`environment`・`requirements`・`ambiguousRequirements`・`missingRequirements`・`notEstablished`・`source`・`package`／宣言モード 同 `source`・`declaredPlugin`、`package` 無し**）。
+
 ```json
 requirements = [{
   "plugin": "editor.sqlglot", "major": 0,
