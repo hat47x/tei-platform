@@ -1137,3 +1137,46 @@ func TestExplicitSemanticScopeMustMatchTheApplication(t *testing.T) {
 		})
 	}
 }
+
+func TestPluginAssociationReadsAllVersionsWithoutChoosingByOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name, expected, state, declared string
+	}{
+		{"exact older", "1.0.0", standardcomponent.PluginDeclared, "1.0.0"},
+		{"exact newer", "2.0.0", standardcomponent.PluginDeclared, "2.0.0"},
+		{"no exact version", "3.0.0", standardcomponent.PluginVersionMismatch, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, versions := range [][]string{{"1.0.0", "2.0.0"}, {"2.0.0", "1.0.0"}} {
+				world := bindingWorld()
+				world.Plugins = []plugin.Definition{
+					{ID: "tei.auth.standard", Version: versions[0]},
+					{ID: "tei.auth.standard", Version: versions[1]},
+				}
+				// Environment requirements are declarations, not actual loaded versions.
+				world.Environments[0].Plugins = append(world.Environments[0].Plugins,
+					world.Environments[0].Plugins[0])
+				catalogue := components()
+				catalogue[0].PluginVersion = tc.expected
+				report, err := standardcomponent.Resolve(world, catalogue, resolvedBindings()[:1])
+				if err != nil {
+					t.Fatal(err)
+				}
+				login := bindingOf(t, report, "tei.std.login")
+				a := login.PluginAssociation
+				if a == nil || a.State != tc.state || a.DeclaredVersion != tc.declared ||
+					strings.Join(a.DeclaredVersions, ",") != "1.0.0,2.0.0" {
+					t.Fatalf("unexpected association for %v: %+v", versions, a)
+				}
+				wantSelected := tc.expected == "1.0.0"
+				if a.Selected != wantSelected || (wantSelected && len(a.SelectedEnvironments) != 1) ||
+					(!wantSelected && len(a.SelectedEnvironments) != 0) {
+					t.Fatalf("unexpected environment requirements: %+v", a)
+				}
+				if login.Status != standardcomponent.StatusResolved {
+					t.Fatalf("plugin declaration reading must not rewrite the binding: %+v", login)
+				}
+			}
+		})
+	}
+}
