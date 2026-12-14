@@ -42,8 +42,7 @@ func projectIndexTraceCommand(out io.Writer, workspacePath, worldPath, format, t
 			fmt.Errorf("feature %s is not in this Workspace's feature map", id)), 1)
 	}
 	if format == "text" {
-		writeProjectIndexTraceText(out, trace)
-		return 0, nil
+		return 0, writeProjectIndexTraceText(out, trace)
 	}
 	return emitResult(out, resultEnvelope("project-index", resultModeTrace, projectIndexTraceValue{
 		Trace:     trace,
@@ -56,7 +55,7 @@ type projectIndexTraceValue struct {
 	Workspace *workspace.WorkspaceIdentity `json:"workspace,omitempty"`
 }
 
-func writeProjectIndexTraceText(out io.Writer, trace projectindex.Trace) {
+func writeProjectIndexTraceText(out io.Writer, trace projectindex.Trace) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "フィーチャ: %s (%s)\n", trace.Feature.ID, trace.Feature.Title)
 	if trace.Feature.Summary != "" {
@@ -131,7 +130,8 @@ func writeProjectIndexTraceText(out io.Writer, trace projectindex.Trace) {
 		}
 	}
 	fmt.Fprintf(&b, "\nこの読みは、実装・検証・実行の証明ではありません。参照は宣言とこの Load の Source Index の観測だけです。\n")
-	io.WriteString(out, b.String())
+	_, err := io.WriteString(out, b.String())
+	return err
 }
 
 func referenceMark(reference projectindex.Reference) string {
