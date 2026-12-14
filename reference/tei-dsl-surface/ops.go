@@ -235,8 +235,8 @@ func decodeCell(raw json.RawMessage) (TypedValue, *Diagnostic) {
 type operatorImpl func(args []TypedValue) (bool, error)
 
 // EvaluateBuiltin applies one of the reference built-in implementations to
-// typed arguments. It exists so another surface (the notebook) can use the
-// same comparison implementation instead of restating it. An operator still
+// typed arguments. The shared scalar operations live in internal/semantic.
+// An operator still
 // has to be declared and given an implementation in a Workspace before the
 // rule evaluator accepts it; this function performs the implementation only.
 func EvaluateBuiltin(id string, args []TypedValue) (bool, error) {
@@ -280,7 +280,7 @@ var referenceOperators = map[string]operatorImpl{
 		}
 		// An empty string is a value; a null cell is absence and never reaches
 		// this implementation. The two states stay distinct.
-		return len(args[0].Text) > 0, nil
+		return semantic.TextNonEmpty(args[0].Text), nil
 	},
 	// tei.truth.is-false is the product's single-record truth predicate: a
 	// present truth is asked whether it is false. A row that holds no value
@@ -293,7 +293,7 @@ var referenceOperators = map[string]operatorImpl{
 		if args[0].Kind != ValueTruth {
 			return false, fmt.Errorf("tei.truth.is-false reads a truth, got %s", args[0].Kind)
 		}
-		return !args[0].Truth, nil
+		return semantic.TruthIsFalse(args[0].Truth), nil
 	},
 	"tei.number.every-at-most": func(args []TypedValue) (bool, error) {
 		if len(args) != 2 {
@@ -304,7 +304,7 @@ var referenceOperators = map[string]operatorImpl{
 				return false, fmt.Errorf("tei.number.every-at-most input %d is not a number", i+1)
 			}
 		}
-		return args[0].Number <= args[1].Number, nil
+		return semantic.Float64AtMost(args[0].Number, args[1].Number), nil
 	},
 	"stock.at_most_limit": func(args []TypedValue) (bool, error) {
 		if len(args) != 2 {

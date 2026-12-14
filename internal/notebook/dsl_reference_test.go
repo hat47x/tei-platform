@@ -15,13 +15,9 @@ func TestReferenceComparisonMatchesNativeOrder(t *testing.T) {
 	for _, pair := range pairs {
 		left, right := Number(pair[0]), Number(pair[1])
 		for _, op := range []string{"<", "<=", ">", ">="} {
-			call, lowered := referenceComparison(op, left, right)
+			result, lowered := sharedComparison(op, left, right)
 			if !lowered {
 				t.Fatalf("%v %s %v was not lowered", pair[0], op, pair[1])
-			}
-			result, err := evalReferenceCall(call)
-			if err != nil {
-				t.Fatal(err)
 			}
 			comparison, err := compareValues(left, right)
 			if err != nil {
@@ -64,13 +60,9 @@ func TestReferenceComparisonTruthAndEmptyText(t *testing.T) {
 		{"!=", TextValue(""), TextValue(""), false},
 	}
 	for _, test := range cases {
-		call, lowered := referenceComparison(test.op, test.left, test.right)
+		result, lowered := sharedComparison(test.op, test.left, test.right)
 		if !lowered {
 			t.Fatalf("%v %s %v was not lowered", test.left, test.op, test.right)
-		}
-		result, err := evalReferenceCall(call)
-		if err != nil {
-			t.Fatal(err)
 		}
 		if result != test.want {
 			t.Fatalf("%v %s %v=%v want %v", test.left, test.op, test.right, result, test.want)
@@ -95,7 +87,7 @@ func TestReferenceComparisonLeavesUnsupportedShapesNative(t *testing.T) {
 		{"==", TruthValue(true), TextValue("true")},
 	}
 	for _, test := range cases {
-		if _, lowered := referenceComparison(test.op, test.left, test.right); lowered {
+		if _, lowered := sharedComparison(test.op, test.left, test.right); lowered {
 			t.Fatalf("%v %s %v was lowered but is outside the contract", test.left, test.op, test.right)
 		}
 	}
@@ -146,8 +138,8 @@ func TestFilterWithLoweredPredicateMatchesIndependentExpected(t *testing.T) {
 }
 
 // TestLoweredPredicateDoesNotHideNull records the chosen boundary: a null
-// comparison is still an error, not a false row, even though the reference
-// evaluator never receives absence.
+// comparison is still an error, not a false row, even though the shared
+// scalar operations never receive absence.
 func TestLoweredPredicateDoesNotHideNull(t *testing.T) {
 	table := &Table{
 		Columns: []Column{{Name: "amount", Kind: KindNumber}},
