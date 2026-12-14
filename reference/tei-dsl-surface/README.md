@@ -103,7 +103,7 @@ witnessは読まれた位置に依存せず未読/欠落行に隠されない。
 （not-satisfied）。`some-outside`のlow > highは行比較前に`E_OPERATION`で拒否する
 （`TestSomeAboveWitnessDecidesAndEmptyRefutes`・`TestSomeAboveUnreadDoesNotHideWitness`・
 `TestSomeAbovePartialReadWithWitnessConfirms`・`TestSomeBelowIsStrict`・
-`TestSomeOutsideWitnessAndWrongRange`）。
+`TestSomeOutsideWitnessAndWrongRange`）。同じ意味は`fixtures/existentials.demo.dsl`＋`rows.existentials.json`／`rows.existentials.partial.json`＋`expected.existentials*.json`としても独立Expectedで固定する（`TestExistentialsFromFixtures`・`TestExistentialsPartialFromFixtures`。completeとpartialでwitness確定・部分読みundecidedを対比）。
 
 **製品registry語彙の分類**: 製品`BuiltinImplementations`の全47名は、本Referenceが
 運ぶ13名（`referenceOperators`／`rowReferenceOperators`）か、明示的に運ばない34名
