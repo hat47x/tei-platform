@@ -381,6 +381,29 @@ resultCodeTargetPlacementRefused     (cli_target_place.go)
 
 **§6 の予測はここで実測に置き換わった**: 5件（当時は4件と書いたが、main が進んで `collection-save` が加わり5件）が実際に FAIL し、placement と動詞の追加で解消する。
 
+### 6.3 再取得（最新 main で作り直したら、必要な件数が増えていた）
+
+上の patch を書いた後に main が大きく進んだため、**同じ手順を最新 main でやり直した**。P0-2 の HEAD `4e516405c` に新しい detached worktree を作り、現在の `origin/main` をマージした。
+
+**実測1（衝突は2→5ファイルへ増えた）**: `cli_command_decl.go`・`cli_contract.go`・`cli_flag_contract.go`・`cli_result.go`・`shared_flag_names_test.go` の5ファイルで内容衝突。すべて**同じ形**（P0-2 が表を宣言からの導出へ置き換えた箇所に、main が新しいコマンド／flag を足した）。
+
+**実測2（`checkout --ours` はやはり駄目）**: 5ファイルを丸ごと自分の側にすると、`go build ./cmd/tei` が **9個の未定義**で止まる（`resultCodeInvalidPlanDigest`・`resultCodeTarget*` 5個・**`resultModeTrace`** など）。main が同じファイルに足した定義が落ちるため。**§6.1 で書いた「ファイル全体の置換で落ちる」が、ファイル数も未定義数も増えて再現した。**
+
+**実測3（ハンク単位の解決は通る）**: `git checkout --merge` の `<<<<<<< ours` / `>>>>>>> theirs` を**ハンク単位で解決**（P0-2 の派生関数を残し main の switch を落とす）と **`go build ./cmd/tei` が成功**する。main の非衝突部分（定数）は残る。
+
+**実測4（必要な placement は 5→8件へ増えた）**: その状態で `TestCommandSystemCoversTheDispatchSurface` を走らせると、**8コマンド**が名指される:
+
+```text
+ael, collection-save, external-call, plugin-package-sign,
+plugin-plan-recheck, plugin-revocation-list, plugin-trust-directory, project-index
+```
+
+各件「no namespace」「undeclared namespace ""」「no verb and no subcommands」。**`ael`・`external-call`・`project-index` は main が新しく足したコマンドで、私が最初に patch を作った時には存在しなかった。**
+
+**したがって同梱の [p0-2-placement-remediation.patch](p0-2-placement-remediation.patch) は古い。** 適用先の main が変わったため、**5件→8件へ更新が必要**であり、新しい3件（`ael`・`external-call`・`project-index`）の名前空間と動詞は **P0-2 担当の設計判断**である（私は決めていない）。patch は「当時の main で試験が通った」記録として残し、**最新 main 用には作り直していない**（分類の判断を含むため）。
+
+この再取得の worktree は削除した。**P0-2 の branch は元の HEAD `4e516405c` のまま無変更**である。
+
 確認用の worktree は削除し、**P0-2 の branch は元の HEAD `4e516405c` のまま無変更**であることを確認した。
 
 ## 8. 付随監査（語彙・role note）
