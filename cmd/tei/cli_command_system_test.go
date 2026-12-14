@@ -1099,9 +1099,33 @@ func TestBashCompletionFallsBackToTheSharedAPI(t *testing.T) {
 	}
 	// Every namespace spelling is routed to the dynamic helper at flag
 	// positions, where the static per-command table has no entry.
-	branch := "            adoption|application|build|cli|database|deployment|external|governance|knowledge|operation|plugin|rule|workspace)"
-	if !strings.Contains(script, branch) {
-		t.Fatalf("alias namespace flag branch is missing")
+	// Pin the original namespaces and the newly added analysis namespace
+	// independently of the alias projection, while allowing further additions.
+	// Check the actual branch that invokes the dynamic helper, not just the
+	// presence of the namespace name elsewhere in the script.
+	parents := map[string]bool{}
+	lines := strings.Split(script, "\n")
+	for i := 1; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) != "_tei_complete_dynamic \"$cur\"; return 0;;" {
+			continue
+		}
+		pattern := strings.TrimSpace(lines[i-1])
+		if !strings.HasSuffix(pattern, ")") {
+			continue
+		}
+		for _, parent := range strings.Split(strings.TrimSuffix(pattern, ")"), "|") {
+			parents[parent] = true
+		}
+	}
+	for _, parent := range []string{"adoption", "analysis", "application", "build", "cli", "database", "deployment", "external", "governance", "knowledge", "operation", "plugin", "rule", "workspace"} {
+		if !parents[parent] {
+			t.Errorf("alias namespace %q has no dynamic flag branch", parent)
+		}
+	}
+	for _, alias := range cliNamespaceAliases {
+		if !parents[alias.Words[0]] {
+			t.Errorf("alias %q has no dynamic flag branch", strings.Join(alias.Words, " "))
+		}
 	}
 	if !strings.Contains(script, "if _tei_complete_dynamic \"$cur\"; then return 0; fi") {
 		t.Fatal("script does not fall back before an empty completion")
