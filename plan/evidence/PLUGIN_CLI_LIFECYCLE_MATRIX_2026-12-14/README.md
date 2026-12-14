@@ -432,7 +432,15 @@ resultCodeTargetPlacementRefused     (cli_target_place.go)
 - 検証: `go build ./cmd/tei` ok、`TestDependencyClosureWalksADeclaredPlugin` PASS、`TestFindDeclaredPluginDoesNotChooseAVersionByOrder` PASS。
 - **この欠陥は私の実装が持ち込んだものである。** 他セッションの修正が正しい。以後 `-plugin` モードの正本はこの修正を含む状態とする。
 
-## 9. 次の担当へ渡す判断
+## 10. CI の結果（実測）
+
+HEAD `f6d01bbab3`（最新 main をマージ後）で **PR #8784 の CI が 29/29 すべて pass** した（`gh pr checks 8784` で 29 PASS・0 PENDING・0 FAIL）。
+
+- 途中、`repository-health` と実画面描画系が長時間 `queued` に留まることがあったが、これは GitHub Actions のランナー混雑であり、実行後は pass した。
+- ローカルでも同じ HEAD で `go build ./cmd/tei`・当該試験・`repository-plan-check`・`repository-architecture-check` が ok であることを確認済み。
+- **`cmd/tei` 全体の実画面描画試験は、この環境で元から赤い**（pristine main で同じ失敗を実測済み）。
+
+## 11. 次の担当へ渡す判断
 
 1. **#951**: `language-plugin`・`operator`・`test-diagnostic` を `CapabilityKind` として採用するか、`ExternalRequirement` や別軸のままにするか。採用しないなら、P0-3 の「共通基盤を完成」の定義をこの三つを除いた範囲へ書き換える。
 2. **#1251**: 選択済みProviderの実呼出しをCLIから一縦断（S2）。`plugin-runtime-plan` の計画を実行へ昇格させない境界を保つ。
