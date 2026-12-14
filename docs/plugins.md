@@ -604,7 +604,7 @@ tei plugin-package-conformance -package <パッケージ> -workspace <作業領�
 tei plugin-dependency-closure -package <パッケージのパス> -workspace <作業領域>
 ```
 
-**パッケージのバイト列を持たない場合は `-plugin <ID>` で、Workspace が既に宣言しているプラグインの閉包を読みます。** `-package` と `-plugin` は**どちらか一方だけ**を指定します（両方指定は `INVALID_ARGUMENT`・exit 2。両者は同じ walk への別の入力なので、混ぜると何を歩いたか決まらない）。
+**パッケージのバイト列を持たない場合は `-plugin <ID>` で、Workspace が既に宣言しているプラグインの閉包を読みます。** `-package` と `-plugin` は**どちらか一方だけ**を指定します（両方指定は `INVALID_ARGUMENT`・exit 2。両者は同じ walk への別の入力なので、混ぜると何を歩いたか決まらない）。 **同じ ID を複数版で宣言している Workspace では `-version <版>` で起点を選びます。** 省略時は**唯一の宣言だけを許容**し、複数版は曖昧として `INVALID_ARGUMENT`・exit 2 で拒否します（**カタログの配列順では選びません**。`-workspace` はloaderが順序を正規化しますが、`-world` は復号した配列の順序をそのまま保つためです）。`-version` は **`-plugin` とだけ**使え、`-package` と併用すると拒否されます（**バイト列は既に版を固定しており、黙って無視しない**）。
 
 ```bash
 tei plugin-dependency-closure -workspace <作業領域> -plugin <プラグインID>
@@ -640,7 +640,7 @@ tei plugin-dependency-closure -workspace <作業領域> -plugin <プラグイン
 
 **私が実測した `plugin-candidate-set` の応答（2提供元・同一能力）:**
 
-**`plugin-candidate-set` も `-plugin <ID>` を受け付けます**（`plugin-dependency-closure`・`plugin-dependency-coupling` と同じ形）。`-package`（SB-1バイト列）と `-plugin`（Workspaceが既に宣言しているプラグイン）は**どちらか一方だけ**で、結果の `source` が `package-bytes` / `declared-plugin` を言います。**宣言モードでは `package` を出さず、代わりに `declaredPlugin`（`id`・`version`・`fingerprint`）を出します**。**どちらのモードも同じ `ResolveCandidates` と同じ Workspace catalog を使い、第二の解決器や第二の候補選択規則を追加しません**（**私は `ResolveCandidates` が `Definition` と `Catalog` を取ることを実装で確認しました**）。**この結果形は既存の鍵（`requirements[]` など）をそのまま保ち、`source` を足しただけです**（**埋め込み構造体の平坦化。私は両モードの鍵を実測しました: package モード `schemaVersion`・`environment`・`requirements`・`ambiguousRequirements`・`missingRequirements`・`notEstablished`・`source`・`package`／宣言モード 同 `source`・`declaredPlugin`、`package` 無し**）。
+**`plugin-candidate-set` も `-plugin <ID>` を受け付けます**（`plugin-dependency-closure`・`plugin-dependency-coupling` と同じ形）。**同じ ID を複数版で宣言している場合は `-version <版>` で宣言を選びます**（省略時は唯一の宣言だけを許容し、複数版は曖昧として拒否。`-package` との併用は拒否）。`-package`（SB-1バイト列）と `-plugin`（Workspaceが既に宣言しているプラグイン）は**どちらか一方だけ**で、結果の `source` が `package-bytes` / `declared-plugin` を言います。**宣言モードでは `package` を出さず、代わりに `declaredPlugin`（`id`・`version`・`fingerprint`）を出します**。**どちらのモードも同じ `ResolveCandidates` と同じ Workspace catalog を使い、第二の解決器や第二の候補選択規則を追加しません**（**私は `ResolveCandidates` が `Definition` と `Catalog` を取ることを実装で確認しました**）。**この結果形は既存の鍵（`requirements[]` など）をそのまま保ち、`source` を足しただけです**（**埋め込み構造体の平坦化。私は両モードの鍵を実測しました: package モード `schemaVersion`・`environment`・`requirements`・`ambiguousRequirements`・`missingRequirements`・`notEstablished`・`source`・`package`／宣言モード 同 `source`・`declaredPlugin`、`package` 無し**）。
 
 ```json
 requirements = [{
@@ -734,7 +734,7 @@ tei plugin-version-compatibility -package <パッケージのパス>
 tei plugin-dependency-coupling -package <パッケージのパス> -workspace <作業領域>
 ```
 
-**`plugin-dependency-closure` と同じく、パッケージのバイト列を持たない場合は `-plugin <ID>` で Workspace が既に宣言しているプラグインの結び付きを読みます。** 両旗は**どちらか一方だけ**です（両方指定は `INVALID_ARGUMENT`・exit 2）。結果の `source` が `package-bytes` / `declared-plugin` を言い、宣言モードでは `declaredPlugin`（`id`・`version`・`fingerprint`）が入り **`package` は出ません**（パッケージ検証をしていないので、したように見せない）。**どちらのモードも同じ walker と投影を使い、第二の解決器を追加しません。**
+**`plugin-dependency-closure` と同じく、パッケージのバイト列を持たない場合は `-plugin <ID>` で Workspace が既に宣言しているプラグインの結び付きを読みます。** **同じ ID の複数版は `-version <版>` で選びます**（省略時は唯一の宣言だけ、複数版は曖昧として拒否、`-package` との併用は拒否）。 両旗は**どちらか一方だけ**です（両方指定は `INVALID_ARGUMENT`・exit 2）。結果の `source` が `package-bytes` / `declared-plugin` を言い、宣言モードでは `declaredPlugin`（`id`・`version`・`fingerprint`）が入り **`package` は出ません**（パッケージ検証をしていないので、したように見せない）。**どちらのモードも同じ walker と投影を使い、第二の解決器を追加しません。**
 
 結果は`closure`（依存の閉包）と`coupling`（各依存が何を持ち込むか）の**別欄**です。`coupling.rows[]`の各行が、解決された依存1件について次を返します。
 

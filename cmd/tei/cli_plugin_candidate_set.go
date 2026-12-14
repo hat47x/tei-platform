@@ -45,7 +45,7 @@ type pluginCandidateSetReport struct {
 // environment or invokes anything.
 func pluginCandidateSetJSON(
 	out io.Writer,
-	packagePath, pluginID, capabilityKind, capabilityID, workspacePath, worldPath string,
+	packagePath, pluginID, pluginVersion, capabilityKind, capabilityID, workspacePath, worldPath string,
 	extraArgs int,
 ) (int, error) {
 	if packagePath == "" && pluginID == "" {
@@ -55,6 +55,10 @@ func pluginCandidateSetJSON(
 	if packagePath != "" && pluginID != "" {
 		return resultInvalidArgument(out, "plugin-candidate-set",
 			"plugin-candidate-set accepts only one of -package or -plugin: they name different inputs to the same lookup")
+	}
+	if packagePath != "" && pluginVersion != "" {
+		return resultInvalidArgument(out, "plugin-candidate-set",
+			"plugin-candidate-set accepts -version only with -plugin: package bytes already fix the version")
 	}
 	if (workspacePath == "") == (worldPath == "") {
 		return resultInvalidArgument(out, "plugin-candidate-set", "plugin-candidate-set requires exactly one of -workspace or -world")
@@ -94,7 +98,7 @@ func pluginCandidateSetJSON(
 	catalog := plugin.Catalog{Plugins: w.Plugins, Bundles: w.Bundles}
 
 	if pluginID != "" {
-		declared, err := findDeclaredPlugin(w.Plugins, pluginID)
+		declared, err := findDeclaredPlugin(w.Plugins, pluginID, pluginVersion)
 		if err != nil {
 			return resultInvalidArgument(out, "plugin-candidate-set", err.Error())
 		}

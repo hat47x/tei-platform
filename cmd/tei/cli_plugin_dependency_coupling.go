@@ -44,9 +44,11 @@ type pluginDependencyCouplingReport struct {
 // has one requirement form today, and this report only makes its consequence
 // visible.
 //
-// Exactly one of -package and -plugin selects the input. Neither mode selects an
-// environment or invokes anything.
-func pluginDependencyCouplingJSON(out io.Writer, packagePath, pluginID, workspacePath, worldPath string, extraArgs int) (int, error) {
+// Exactly one of -package and -plugin selects the input. -version selects one
+// declaration when the workspace declares the same id at several versions, and
+// belongs to the declared mode only. Neither mode selects an environment or
+// invokes anything.
+func pluginDependencyCouplingJSON(out io.Writer, packagePath, pluginID, pluginVersion, workspacePath, worldPath string, extraArgs int) (int, error) {
 	if packagePath == "" && pluginID == "" {
 		return resultInvalidArgument(out, "plugin-dependency-coupling",
 			"plugin-dependency-coupling requires exactly one of -package or -plugin")
@@ -54,6 +56,10 @@ func pluginDependencyCouplingJSON(out io.Writer, packagePath, pluginID, workspac
 	if packagePath != "" && pluginID != "" {
 		return resultInvalidArgument(out, "plugin-dependency-coupling",
 			"plugin-dependency-coupling accepts only one of -package or -plugin: they name different inputs to the same walk")
+	}
+	if packagePath != "" && pluginVersion != "" {
+		return resultInvalidArgument(out, "plugin-dependency-coupling",
+			"plugin-dependency-coupling accepts -version only with -plugin: package bytes already fix the version")
 	}
 	if (workspacePath == "") == (worldPath == "") {
 		return resultInvalidArgument(out, "plugin-dependency-coupling", "plugin-dependency-coupling requires exactly one of -workspace or -world")
@@ -68,7 +74,7 @@ func pluginDependencyCouplingJSON(out io.Writer, packagePath, pluginID, workspac
 	catalog := plugin.Catalog{Plugins: w.Plugins, Bundles: w.Bundles}
 
 	if pluginID != "" {
-		declared, err := findDeclaredPlugin(w.Plugins, pluginID)
+		declared, err := findDeclaredPlugin(w.Plugins, pluginID, pluginVersion)
 		if err != nil {
 			return resultInvalidArgument(out, "plugin-dependency-coupling", err.Error())
 		}

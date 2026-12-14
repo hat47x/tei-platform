@@ -514,7 +514,7 @@ func main() {
 	providerName := fs.String("provider", "", "database provider")
 	desiredSchemaFormat := fs.String("format", "json", "desired-schema: json for the schema snapshot, sql for the statements that create it; project-index: json or text")
 	projectIndexTrace := fs.String("trace", "", "project-index: feature ID whose reading path is projected instead of the whole feature map")
-	migrationVersion := fs.String("version", "", "migration version/id")
+	migrationVersion := fs.String("version", "", "migration version/id; plugin-dependency-closure, plugin-dependency-coupling and plugin-candidate-set: the declared version to select when the workspace declares the same plugin id more than once")
 	applicationID := fs.String("application", "", "application canonical ID")
 	// The per-operation contract needs one derived operation, not a whole surface:
 	// an empty operation ID would print a contract that reads like "nothing is
@@ -634,7 +634,7 @@ func main() {
 	runPlanLogPath := fs.String("run-log", "", "run-plan: read the last run record for this run key from this JSON Lines file (read only; never appended)")
 	pluginLockPath := fs.String("plugin-lock", "", "resolved TEI plugin lock JSON")
 	pluginLockPinTarget := fs.String("pin-generator", "", "plugin-lock: pin this running executable for the go or c generator (requires -out)")
-	pluginInventoryID := fs.String("plugin", "", "plugin-inventory: report this plugin in detail; plugin-plan: the target plugin; plugin-dependency-closure, plugin-dependency-coupling and plugin-candidate-set: read this workspace-declared plugin instead of -package bytes")
+	pluginInventoryID := fs.String("plugin", "", "plugin-inventory: report this plugin in detail; plugin-plan: the target plugin; plugin-dependency-closure, plugin-dependency-coupling and plugin-candidate-set: read this workspace-declared plugin instead of -package bytes (with -version when the same id is declared more than once)")
 	pluginInventoryDiagnose := fs.Bool("diagnose", false, "plugin-inventory: report only rows that carry a reason code")
 	pluginPlanTargetLock := fs.String("target-lock", "", "plugin-plan: target resolved plugin lock JSON (update)")
 	pluginPlanSourceIndex := fs.String("source-index", "", "plugin-plan: optional source-index file whose fingerprint binds the plan snapshot")
@@ -862,7 +862,7 @@ func main() {
 	}
 
 	if command == "plugin-dependency-closure" {
-		code, err := pluginDependencyClosureJSON(os.Stdout, *pluginPackageVerifyPath, *pluginInventoryID,
+		code, err := pluginDependencyClosureJSON(os.Stdout, *pluginPackageVerifyPath, *pluginInventoryID, *migrationVersion,
 			*workspacePath, *worldPath, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -889,7 +889,7 @@ func main() {
 	}
 
 	if command == "plugin-dependency-coupling" {
-		code, err := pluginDependencyCouplingJSON(os.Stdout, *pluginPackageVerifyPath, *pluginInventoryID,
+		code, err := pluginDependencyCouplingJSON(os.Stdout, *pluginPackageVerifyPath, *pluginInventoryID, *migrationVersion,
 			*workspacePath, *worldPath, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -900,7 +900,7 @@ func main() {
 	if command == "plugin-candidate-set" {
 		// -capability-kind and -capability-id are shared with plugin-catalog-search:
 		// both ask about a capability, so one name keeps one meaning.
-		code, err := pluginCandidateSetJSON(os.Stdout, *pluginPackageVerifyPath, *pluginInventoryID,
+		code, err := pluginCandidateSetJSON(os.Stdout, *pluginPackageVerifyPath, *pluginInventoryID, *migrationVersion,
 			*catalogSearchCapabilityKind, *catalogSearchCapabilityID,
 			*workspacePath, *worldPath, fs.NArg())
 		if err != nil {
