@@ -130,6 +130,61 @@ func TestAELVerifyReportsFailure(t *testing.T) {
 	}
 }
 
+// TestAELIsAdvertisedInTheReadOnlyCatalogue fixes the discovery contract: the
+// command that checks the repository's own architecture is discoverable by the
+// same `tei commands` document every other read-only command uses.
+func TestAELIsAdvertisedInTheReadOnlyCatalogue(t *testing.T) {
+	var record cliCommandRecord
+	found := false
+	for _, candidate := range commandCatalog().Commands {
+		if candidate.Name == "ael" {
+			record, found = candidate, true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("ael is not advertised by tei commands")
+	}
+	if record.Effect != "read-only" || record.JSONContract != "plain" {
+		t.Fatalf("ael record = effect %q contract %q, want read-only/plain", record.Effect, record.JSONContract)
+	}
+	if record.SchemaVersion != "tei.cli.ael/v0" {
+		t.Fatalf("ael schemaVersion = %q, want tei.cli.ael/v0", record.SchemaVersion)
+	}
+	if len(record.OptionalFlags) != 5 {
+		t.Fatalf("ael optional flags = %v, want the five check/verify flags", record.OptionalFlags)
+	}
+	if !strings.HasPrefix(record.Output, "json") {
+		t.Fatalf("ael output = %q, want it to start with json", record.Output)
+	}
+}
+
+// TestAELRejectsAnUnknownFlagAsJSON holds the machine-readable refusal the
+// discovery contract promises for an unusable argument.
+func TestAELRejectsAnUnknownFlagAsJSON(t *testing.T) {
+	var out bytes.Buffer
+	code, err := runAELCommand([]string{"-no-such-flag-defined-anywhere"}, &out)
+	if err != nil {
+		t.Fatalf("ael refusal returned an err: %v", err)
+	}
+	if code != 2 {
+		t.Fatalf("exit code = %d, want 2", code)
+	}
+	var refusal struct {
+		SchemaVersion string `json:"schemaVersion"`
+		OK            bool   `json:"ok"`
+		Error         struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &refusal); err != nil {
+		t.Fatalf("refusal is not JSON: %v\n%s", err, out.String())
+	}
+	if refusal.SchemaVersion != "tei.cli.ael/v0" || refusal.OK || refusal.Error.Code != "INVALID_ARGUMENT" {
+		t.Fatalf("refusal = %+v", refusal)
+	}
+}
+
 // TestAELCheckRefusesUnusableInput keeps argument and declaration failures at
 // exit 2: a check that could not read its declaration did not check anything.
 func TestAELCheckRefusesUnusableInput(t *testing.T) {

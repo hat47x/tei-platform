@@ -79,6 +79,21 @@ func cloneStringSetMap(in map[string][]string) map[string][]string {
 // The declarations migrated so far. Each row is written once here; the
 // catalogue entry is versionCommandDecl.record() etc.
 var (
+	// aelCommandDecl publishes the AEL entry point in the read-only discovery
+	// catalogue. Effect "read-only" follows the catalogue's definition: it does
+	// not change canonical meaning. `ael verify` executes the command
+	// conditions the declaration names, so those commands can write; the Output
+	// text states that boundary instead of hiding it.
+	aelCommandDecl = cliCommandDecl{
+		Name:          "ael",
+		Effect:        "read-only",
+		Required:      []string{"no flags are required"},
+		Optional:      []string{"-root", "-declaration", "-format", "-fail-on", "-only"},
+		Output:        "json (check: tei.ael.check/v0; verify: tei.ael.verify/v0); text when -format text. verify runs the declared command conditions in the repository root, so the effect on files is theirs, and the report names what it actually ran.",
+		SchemaVersion: "tei.cli.ael/v0",
+		JSONContract:  "plain",
+	}
+
 	versionCommandDecl = cliCommandDecl{
 		Name:          "version",
 		Effect:        "read-only",
