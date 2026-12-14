@@ -11,7 +11,7 @@
 ## 0. 現在地の総括（2026-12-14、Round 255）
 
 **実証済み（このworktreeで測った事実）**
-- reference test: **395 PASS / 0 FAIL**（`go test ./reference/tei-dsl-surface/...`）。
+- reference test: **396 PASS / 0 FAIL**（`go test ./reference/tei-dsl-surface/...`）。
   `go test ./reference/... -timeout 20m`は**exit 0**。
 - 製品が出荷する**全47演算子**の意味を参照が実装（carried47 / not-carried0）。
   `TestProductBuiltinVocabularyIsClassified`が新規未分類builtinを検知する。
@@ -90,7 +90,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は395件、`--- FAIL` は0件（2026-12-13〜14のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は396件、`--- FAIL` は0件（2026-12-13〜14のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -707,7 +707,19 @@ tei dsl -file reference/tei-dsl-surface/fixtures/concepts.demo.dsl `
 - 期待を**実装と独立に手で決めた表**（`order-examples.tei.md`）は3件一致、**反転させた表**は
   1件目で食い違いを名指しする。これは製品の`RULE_EXAMPLE_MISMATCH`（警告・exit code不変）に近いが、
   本Shellの`:check`は**false（exit 1）**を返す点が異なる（意味の受理・Owner判断ではない）。
-- **限界**: 製品経路の例示表受理（`tei validate`内の例照合）とは別。本worktreeは参照側の照合まで実演できる。## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
+- **限界**: 製品経路の例示表受理（`tei validate`内の例照合）とは別。本worktreeは参照側の照合まで実演できる。
+### 2.27 語彙ドリフト検知の演習（2026-12-15 実測）
+
+drift guardの分類ロジックを`vocabularyProblems`へ切り出し、**実registryを触らずに検知が発火すること**を
+確認した（`TestVocabularyDriftDetectionFires`）。
+
+- 架空の未分類builtin `tei.example.new-builtin` → `unclassified`に載る（ガードがFAILする条件）。
+- carriedなのにnot-carriedに載る`tei.example.carried` → `stale`に載る。
+- 正しく分類された集合 → 問題0。
+
+この演習が無いと「検知するはず」という主張だけが残る。実registry側は`TestProductBuiltinVocabularyIsClassified`が
+全47名の分類を検査する（現在 carried47 / not-carried0。not-carried表は将来の範囲判断の置き場として空で残す）。
+## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
 
 - **NOT RUN**: Workspace ManifestのSource選択・Language Plugin選択・Source Indexへの登録・
   byte span逆写像・`adoption`/`modelcases`/Shared Acceptance。`internal/workspace.Load`は
