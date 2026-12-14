@@ -204,6 +204,13 @@ Codex CLI は利用上限に達したため（`You’ve hit your usage limit ...
 
 ## 6. 委任の記録（能力評価）
 
+- 他セッションとの連携: P0-2 の `tei shell`（dispatch 済みコマンドを子プロセスで
+  実行）をそのまま入口に使い、notebook 専用の二つ目のシェルを作らなかった。
+  P0-4 の `reference/tei-dsl-surface`（worktree `tei-wt-p04dsl`）が定める行スコープ・
+  集約・null の意味を文法の基準にした。コマンド体系は `commandSystemCatalog` と
+  `commandCatalog` の既存の宣言を読み、`cli()` の許可表を複製せずそこから導出した。
+  別セッションへの直接メッセージではなく、同じ台帳・同じ意味に合わせる形で連携した。
+
 - 要求: 独立作業を GPT OSS（provider=crowllm, model=gpt-oss-120b-uncensored,
   reasoning_effort=high）へ並列委任する。
 - 実測: このセッションでは crowllm の明示モデル route が許可されず
