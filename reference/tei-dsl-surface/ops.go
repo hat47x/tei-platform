@@ -334,6 +334,42 @@ var referenceOperators = map[string]operatorImpl{
 		}
 		return float64(utf8.RuneCountInString(args[0].Text)) <= args[1].Number, nil
 	},
+	// tei.number.at-most / at-least / non-zero are the product's one-sided
+	// number predicates: value <= limit, value >= floor, value != 0. An absent
+	// limit or floor is read as zero only when the declaration or rule states
+	// `absent as zero` (mapAbsent below); otherwise the evaluator keeps it
+	// undecided rather than inventing a bound.
+	"tei.number.at-most": func(args []TypedValue) (bool, error) {
+		if len(args) != 2 {
+			return false, fmt.Errorf("tei.number.at-most takes value and limit")
+		}
+		for _, v := range args {
+			if v.Kind != ValueNumber {
+				return false, fmt.Errorf("tei.number.at-most reads numbers, got %s", v.Kind)
+			}
+		}
+		return args[0].Number <= args[1].Number, nil
+	},
+	"tei.number.at-least": func(args []TypedValue) (bool, error) {
+		if len(args) != 2 {
+			return false, fmt.Errorf("tei.number.at-least takes value and floor")
+		}
+		for _, v := range args {
+			if v.Kind != ValueNumber {
+				return false, fmt.Errorf("tei.number.at-least reads numbers, got %s", v.Kind)
+			}
+		}
+		return args[0].Number >= args[1].Number, nil
+	},
+	"tei.number.non-zero": func(args []TypedValue) (bool, error) {
+		if len(args) != 1 {
+			return false, fmt.Errorf("tei.number.non-zero takes one value, got %d", len(args))
+		}
+		if args[0].Kind != ValueNumber {
+			return false, fmt.Errorf("tei.number.non-zero reads a number, got %s", args[0].Kind)
+		}
+		return args[0].Number != 0, nil
+	},
 	"tei.number.every-at-most": func(args []TypedValue) (bool, error) {
 		if len(args) != 2 {
 			return false, fmt.Errorf("tei.number.every-at-most takes value and limit")

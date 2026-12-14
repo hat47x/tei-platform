@@ -106,7 +106,7 @@ witnessは読まれた位置に依存せず未読/欠落行に隠されない。
 `TestSomeOutsideWitnessAndWrongRange`）。同じ意味は`fixtures/existentials.demo.dsl`＋`rows.existentials.json`／`rows.existentials.partial.json`＋`expected.existentials*.json`としても独立Expectedで固定する（`TestExistentialsFromFixtures`・`TestExistentialsPartialFromFixtures`。completeとpartialでwitness確定・部分読みundecidedを対比）。
 
 **製品registry語彙の分類**: 製品`BuiltinImplementations`の全47名は、本Referenceが
-運ぶ26名（`referenceOperators`／`rowReferenceOperators`／`presenceReferenceOperators`。truth・presence・text・any predicateとtext長を含む）か、明示的に運ばない21名
+運ぶ29名（`referenceOperators`／`rowReferenceOperators`／`presenceReferenceOperators`。truth・presence・text・any predicate、text長、number単面形を含む）か、明示的に運ばない18名
 （day/presence/truth族と残りの片面形）に分類される。新規builtinが未分類だと
 `TestProductBuiltinVocabularyIsClassified`がFAILし、運ぶか範囲外として分類するかを
 強制する（最小Referenceの境界を黙って漂移させない）。
@@ -125,6 +125,9 @@ any族は`tei.any.same-as`／`different-from`を運び、**読まれた型ごと
 text長は`tei.text.at-most-length`を運び、**1文字＝1 Unicodeコードポイント**（絵文字は1、`"25"`は2、
 空textは0）で数え、整数でないlimitは`E_OPERATION`で拒否する
 （`TestTextAtMostLengthCountsCodePoints`・`TestTextAtMostLengthRefusesFractionalLimit`）。
+number単面形は`tei.number.at-most`（value <= limit）・`at-least`（value >= floor）・
+`non-zero`（value != 0）を運び、境界を含む比較と符号非依存を
+`TestNumberAtMostAndAtLeastIncludeTheBound`・`TestNumberNonZero`が固定する。
 
 ### 集約（sum／count）と明示NULL Policy
 
