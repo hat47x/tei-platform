@@ -20,7 +20,6 @@ import (
 	"tei/internal/driver"
 	"tei/internal/driver/queryresult"
 	postgresquery "tei/internal/driver/queryruntime/postgres"
-	sqlquery "tei/internal/driver/queryruntime/sql"
 	"tei/internal/driver/validationread"
 	"tei/internal/environment"
 	"tei/internal/ir"
@@ -392,15 +391,18 @@ func readEnvironmentRowsWithDeciderAndTables(
 	}
 	defer tx.Rollback()
 
-	executor := sqlquery.Executor{
-		Provider:     environment.ProviderPostgres,
-		Realizations: world.ContractQuerySQLRealizations,
-		Runner:       postgresquery.Runner{DB: tx},
-	}
+	// Each binding names the execution form it selects. The executor is
+	// composed from that declaration rather than from which realization
+	// happens to exist, so a callable form never silently runs as native SQL
+	// and a form this read path cannot compose stops the read.
 	registry := driver.ContractQueryExecutorMap{}
 	for _, binding := range world.ContractQueryExecutorBindings {
 		if binding.Environment != envID || binding.Instance != instance.ID || binding.Target != prepared.Binding.Target {
 			continue
+		}
+		executor, err := composeContractQueryExecutor(world, binding, instance.Provider, postgresquery.Runner{DB: tx})
+		if err != nil {
+			return destinationRead{}, err
 		}
 		registry[driver.ContractQueryExecutorRuntimeKey{
 			Environment: binding.Environment,
@@ -429,11 +431,17 @@ func readEnvironmentRowsWithDeciderAndTables(
 			qualification.Complete = false
 			qualification.Basis = ""
 			qualification.Reason = reason
+			// The rows were read, but this transaction could not see every
+			// row: that is partial, not the absence of a query or mapping.
+			qualification.Coverage = validationeval.CoveragePartial
 		}
 	}
-	coverage := validationeval.CoveragePartial
-	if qualification.Complete {
-		coverage = validationeval.CoverageComplete
+	// The qualification names the coverage itself: a missing realization or
+	// mapping is unestablished, not a partly read relation. A failed query
+	// still keeps its error contract (no rows were read to qualify).
+	coverage := qualification.Coverage
+	if coverage == "" {
+		coverage = validationeval.CoveragePartial
 	}
 	// The declaration was reported before the Query ran, because a
 	// self-contradictory or wrong-Relation statement must stop the read before

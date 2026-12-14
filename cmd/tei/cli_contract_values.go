@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"slices"
 
 	"tei/internal/graphview"
@@ -44,6 +45,9 @@ var (
 // the Go flag type behind each so a caller knows a comma list is allowed.
 func argumentValueSets(name string) (map[string][]string, map[string]string) {
 	switch name {
+	case "plugin-lock":
+		return map[string][]string{"pin-generator": slices.Sorted(maps.Keys(generatorPinTargets))},
+			map[string]string{"pin-generator": "string"}
 	case "inspect":
 		return map[string][]string{"subject-kind": inspectSubjectKinds},
 			map[string]string{"subject-kind": "string"}

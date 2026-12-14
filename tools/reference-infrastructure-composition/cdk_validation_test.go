@@ -30,7 +30,7 @@ func TestCDKAppShapeAndRecordCeiling(t *testing.T) {
 		t.Fatalf("record still claims the app is not typechecked: %q", ceiling)
 	}
 	if !strings.Contains(ceiling, "app-is-not-synthesized") {
-		t.Fatalf("record lost the remaining CDK ceiling: %v", record.NotEstablished)
+		t.Fatalf("record lost the per-artifact synth ceiling: %v", record.NotEstablished)
 	}
 	if !strings.Contains(ceiling, "constructs-are-not-wired") {
 		t.Fatalf("record does not say the constructs are unwired: %v", record.NotEstablished)

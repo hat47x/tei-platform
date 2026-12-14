@@ -102,6 +102,104 @@ func TestDeclaredCrossReferenceForAnAttributeFreeKindIsNotReported(t *testing.T)
 	}
 }
 
+// The declaration has endpoints, not a relation ID. A role that occurs on
+// either parallel edge is not a contradiction. Swapping IDs must not change
+// the result, and a truly absent role must name both projected roles.
+func TestDeclaredCrossReferenceParallelRoles(t *testing.T) {
+	var conflictMessage string
+	for _, ids := range [][2]string{{"rel-a", "rel-z"}, {"rel-z", "rel-a"}} {
+		for _, role := range []string{"buyer", "payer", "", "other"} {
+			model := NewThreeElementModel("probe", "Probe")
+			model.DataElements = []DataElement{
+				{ID: "from", Name: "From", Relations: []DataRelation{
+					{ID: ids[0], TargetID: "to", Kind: "many-to-one", Role: "buyer"},
+					{ID: ids[1], TargetID: "to", Kind: "many-to-one", Role: "payer"},
+				}},
+				{ID: "to", Name: "To"},
+			}
+			model.CrossReferences = []CrossReference{{
+				ID: "declared", Kind: "data-to-data",
+				FromKind: "data", FromID: "from", ToKind: "data", ToID: "to", Role: role,
+			}}
+			diags := model.Validate()
+			got := findDiagnostic(diags, "DECLARED_CROSS_REF_CONFLICTS_WITH_DERIVED")
+			if findDiagnostic(diags, "DECLARED_CROSS_REF_NOT_PROJECTED") != nil {
+				t.Fatalf("the endpoint group is projected: ids=%v role=%q", ids, role)
+			}
+			if role == "other" {
+				if got == nil || got.Severity != SeverityWarning {
+					t.Fatalf("ids=%v: missing role contradiction: %+v", ids, got)
+				}
+				for _, want := range []string{`role="other"`, `role="buyer"`, `role="payer"`} {
+					if !strings.Contains(got.Message, want) {
+						t.Fatalf("message lacks %s: %s", want, got.Message)
+					}
+				}
+				if conflictMessage != "" && got.Message != conflictMessage {
+					t.Fatalf("relation ID order changed the diagnostic: %q != %q", got.Message, conflictMessage)
+				}
+				conflictMessage = got.Message
+			} else if got != nil {
+				t.Fatalf("ids=%v role=%q: false conflict: %s", ids, role, got.Message)
+			}
+			projected := GenerateDataDataCrossReference(model)
+			if len(projected) != 2 {
+				t.Fatalf("parallel projection was changed: %+v", projected)
+			}
+			roles := map[string]string{}
+			for _, edge := range projected {
+				roles[edge.RelationID] = edge.Role
+			}
+			if roles[ids[0]] != "buyer" || roles[ids[1]] != "payer" {
+				t.Fatalf("relation identity or role changed: %+v", projected)
+			}
+		}
+	}
+}
+
+// Equal role values do not make two relation identities equal.
+func TestDeclaredCrossReferenceParallelEdgesWithSameRole(t *testing.T) {
+	for _, role := range []string{"buyer", "other"} {
+		model := NewThreeElementModel("probe", "Probe")
+		model.DataElements = []DataElement{
+			{ID: "from", Name: "From", Relations: []DataRelation{
+				{ID: "rel-a", TargetID: "to", Kind: "many-to-one", Role: "buyer"},
+				{ID: "rel-b", TargetID: "to", Kind: "many-to-one", Role: "buyer"},
+			}},
+			{ID: "to", Name: "To"},
+		}
+		model.CrossReferences = []CrossReference{{
+			ID: "declared", Kind: "data-to-data",
+			FromKind: "data", FromID: "from", ToKind: "data", ToID: "to", Role: role,
+		}}
+		count := 0
+		for _, d := range model.Validate() {
+			switch d.Code {
+			case "DECLARED_CROSS_REF_CONFLICTS_WITH_DERIVED":
+				count++
+				if d.Severity != SeverityWarning || !strings.Contains(d.Message, `role="other"`) ||
+					strings.Count(d.Message, `role="buyer"`) != 1 {
+					t.Fatalf("unexpected contradiction: %+v", d)
+				}
+			case "DECLARED_CROSS_REF_NOT_PROJECTED":
+				t.Fatalf("the endpoint group is projected: %+v", d)
+			}
+		}
+		want := 0
+		if role == "other" {
+			want = 1
+		}
+		if count != want {
+			t.Fatalf("role=%q: got %d contradictions, want %d", role, count, want)
+		}
+		projected := GenerateDataDataCrossReference(model)
+		if len(projected) != 2 || projected[0].RelationID != "rel-a" ||
+			projected[1].RelationID != "rel-b" || projected[0].Role != "buyer" || projected[1].Role != "buyer" {
+			t.Fatalf("equal roles collapsed distinct relations: %+v", projected)
+		}
+	}
+}
+
 func findDiagnostic(diags []Diagnostic, code string) *Diagnostic {
 	for i := range diags {
 		if diags[i].Code == code {

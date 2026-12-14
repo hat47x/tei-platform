@@ -1,6 +1,6 @@
 # reference-generator-artifact-store（#2016）
 
-選抜receiptのGo/Java/WASM/WASI候補sourceとbinary、Python/JavaScript候補のsourceを、source digestでcontent-addressedに保存・取得する参照です。保存時と取得時にdigestを再計算し、receipt・object metadata・実byteの不一致を拒否します。
+選抜receiptのGo/Java/WASM/WASI/.NET(C#)候補sourceとbinary、Python/JavaScript候補のsourceを、source digestでcontent-addressedに保存・取得する参照です。C#の`artifact`は選抜が記録した`binaryDigest`と一致するassemblyで、再buildは選抜と同じコンパイラ呼出しを通します。保存時と取得時にdigestを再計算し、receipt・object metadata・実byteの不一致を拒否します。
 
 署名・attestation・Authority・実Targetでの実行は扱いません。`grantsAuthority`と`provesRealTarget`は常にfalseです。
 

@@ -8,10 +8,12 @@ func TestFindingKindsAreCovered(t *testing.T) {
 	kinds := []FindingKind{
 		FindingPendingMigration, FindingFailedMigration,
 		FindingDivergedMigration, FindingOrphanApplied, FindingSchemaDrift,
+		FindingHistoryFromAnotherServer,
 	}
 	want := []string{
 		"pending-migration", "failed-migration",
 		"diverged-migration", "orphan-applied-migration", "schema-drift",
+		"history-from-another-server",
 	}
 	if len(kinds) != len(want) {
 		t.Fatalf("a finding kind was dropped: %d values", len(kinds))

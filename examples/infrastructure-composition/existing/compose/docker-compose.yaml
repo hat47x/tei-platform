@@ -1,0 +1,23 @@
+version: "3.9"
+
+# Configuration is deliberately present here: images, ports and the driver
+# field are not read. Only the declaration keys of the four sections are.
+services:
+  legacy-web:
+    image: example.invalid/legacy-web:1
+    ports:
+      - "8080:8080"
+  legacy-api:
+    image: example.invalid/legacy-api:1
+  legacy-db:
+    image: example.invalid/legacy-db:1
+networks:
+  legacy-backend:
+    driver: bridge
+secrets:
+  legacy-db-password:
+    file: ./legacy-db-password.txt
+volumes:
+  legacy-db-data:
+x-extensions:
+  owner: legacy

@@ -37,10 +37,50 @@ func tsComment(s string) string {
 	return replacer.Replace(s)
 }
 
-// generateCDK emits one TypeScript description of the AWS placements. It is a
-// skeleton, not a compilable app: every construct family is named, and the
-// wiring a stack needs is listed as not derived. The generation record says the
-// same thing in machine-readable form.
+// cdkPackageJSON is the project manifest a human runs `npm install` with. It
+// names the CDK library, the CLI used by `cdk synth`, and the TypeScript runner.
+const cdkPackageJSON = `{
+  "name": "tei-infrastructure-composition",
+  "version": "0.0.0",
+  "private": true,
+  "dependencies": {
+    "aws-cdk-lib": "*",
+    "constructs": "*"
+  },
+  "devDependencies": {
+    "@types/node": "*",
+    "aws-cdk": "*",
+    "ts-node": "^10",
+    "typescript": "^5"
+  }
+}
+`
+
+// cdkConfigJSON tells the CDK CLI how to load the app entry.
+const cdkConfigJSON = `{
+  "app": "npx ts-node --prefer-ts-exts bin/app.ts"
+}
+`
+
+// cdkTSConfigJSON is the project's TypeScript configuration.
+const cdkTSConfigJSON = `{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "node16",
+    "moduleResolution": "node16",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "types": ["node"]
+  },
+  "include": ["app.ts", "bin/**/*.ts"]
+}
+`
+
+// generateCDK emits one TypeScript skeleton of the AWS placements plus the
+// project files the CDK CLI needs to load it. Every construct family is named,
+// and the wiring a stack needs is listed as not derived: the stack currently
+// synthesizes an empty template, which is the skeleton's declared ceiling.
 func generateCDK(plan Plan, tv TargetVerdict) ([]genFile, error) {
 	if tv.Target != "aws" {
 		return nil, refuse("GENERATION_TARGET_NOT_APPLICABLE", "cdk generation is declared for aws, not %q", tv.Target)
@@ -66,6 +106,7 @@ func generateCDK(plan Plan, tv TargetVerdict) ([]genFile, error) {
 		familes = append(familes, fmt.Sprintf(
 			"//   %s -> %s (%s, %d instances); wiring not derived", p.ID, construct, p.Service, p.Instances))
 	}
+	stackClass := symbol(plan.ID) + "Stack"
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "// %s\n", tsComment(generationNote(plan, tv, tv.Target, "cdk")))
@@ -86,11 +127,27 @@ func generateCDK(plan Plan, tv TargetVerdict) ([]genFile, error) {
 	b.WriteString(strings.Join(familes, "\n"))
 	b.WriteString("\n// NOT DERIVED: cluster, task definition, container image, port mappings,\n")
 	b.WriteString("// VPC, subnets, IAM roles, scaling policy, and every cross-resource reference.\n\n")
-	fmt.Fprintf(&b, "export class %sStack extends cdk.Stack {\n", symbol(plan.ID))
+	fmt.Fprintf(&b, "export class %s extends cdk.Stack {\n", stackClass)
 	b.WriteString("  constructor(scope: cdk.App, id: string, props?: cdk.StackProps) {\n")
 	b.WriteString("    super(scope, id, props);\n")
 	b.WriteString("    // The placements above are declared here; construct creation is left\n")
 	b.WriteString("    // to the stack author because the plan does not derive it.\n")
 	b.WriteString("  }\n}\n")
-	return []genFile{{Path: "cdk/app.ts", Content: []byte(b.String())}}, nil
+
+	var bin strings.Builder
+	fmt.Fprintf(&bin, "// %s\n", tsComment(generationNote(plan, tv, tv.Target, "cdk")))
+	fmt.Fprintf(&bin, "// plan fingerprint %s\n", fingerprint)
+	bin.WriteString("import * as cdk from 'aws-cdk-lib';\n")
+	fmt.Fprintf(&bin, "import { %s } from '../app';\n\n", stackClass)
+	bin.WriteString("const app = new cdk.App();\n")
+	fmt.Fprintf(&bin, "new %s(app, %s, {\n  description: %s,\n});\n",
+		stackClass, tsQuote(stackClass), tsQuote("tei-infrastructure-composition skeleton, plan "+plan.ID))
+
+	return []genFile{
+		{Path: "cdk/app.ts", Content: []byte(b.String())},
+		{Path: "cdk/bin/app.ts", Content: []byte(bin.String())},
+		{Path: "cdk/cdk.json", Content: []byte(cdkConfigJSON)},
+		{Path: "cdk/package.json", Content: []byte(cdkPackageJSON)},
+		{Path: "cdk/tsconfig.json", Content: []byte(cdkTSConfigJSON)},
+	}, nil
 }

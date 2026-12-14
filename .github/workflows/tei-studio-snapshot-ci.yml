@@ -1,0 +1,22 @@
+name: Studio snapshot regression
+on:
+  push:
+    branches: [test/6091-reader-takeover]
+  pull_request:
+    paths:
+      - 'cmd/tei-studio/test/**'
+      - '.github/workflows/tei-studio-snapshot-ci.yml'
+permissions:
+  contents: read
+concurrency:
+  group: tei-studio-snapshot-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s cmd/tei-studio/test -p test_derived_execute_snapshot.py -v

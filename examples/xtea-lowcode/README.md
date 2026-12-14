@@ -49,6 +49,8 @@ go run ./cmd/tei view \
 
 `ON_DELETE_NOT_CARRIED_BY_STORAGE`は1件です。`databases/sales-core/persistence/`の写像は`sales.order_line.order`の外部キーに`on-delete cascade`を述べ、DDLは`ON DELETE CASCADE`句を出して実際に強制します（実PostgreSQLで確認済み）。一方、意味モデルの`sales.order.lines`は`preserve`を述べますが、**強制する外部キーはpreserveを運べません**——キーの存在検査は親の削除を拒否するのであって、参照する行を残すのではない。この警告はその不一致を名指すもので、cascadeとpreserveのどちらを例が本意とするかを書き手が決めるべき文を指しています。
 
+**`covers sales.order.lines`のcoverage主張をこの例にも足すかどうか（2026-12-10実測と判断）**: coverage主張には、関係の保存宣言（`relation-storage`）と、Contract Query・SQL realization・binding・環境束縛が必要です。ただし**この例は`sales.order_line.order_id`を属性として持ち、同じ列を関係保存の成分としても主張できない**（検証が`INVALID_PERSISTENCE_RELATION_STORAGE`で拒む。実測）。参照ワークスペースは`order_id`を属性に持たず、組を関係のkeyだけで運ぶため、そちらでは成立します。寄せる場合は影響が4ファイルに及びます: 意味モデルから`orderId`属性を外し（`line-create` Patternのitem・inputと`create_line`のinputが消える）、写像から`order_id`列と外部キー宣言を外し、親の`relation lines`にキー対応を足す——しかし**外部キー宣言そのものが消える**ため、この例が実演している「宣言した`on-delete cascade`がDDLに運ばれDBで強制される」（`TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck`）が観測できなくなります。**判断: 寄せない。** この例の価値は「宣言したon-deleteが実DBで強制されることの実演」にあり、現在の形に依存します。coverage主張の`complete`は、書込み経路を持たない参照ワークスペースで届いています（main）。
+
 ### 期間の閉塞
 
 `sales.month`は`update`を閉期間で拒否します。

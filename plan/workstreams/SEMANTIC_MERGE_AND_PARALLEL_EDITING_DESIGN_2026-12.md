@@ -157,7 +157,7 @@ stale判定の後の**手順**は、新しい関数を要らない。既存の `
 
 **今できること**: 台帳の提案は `revisions` を持つので、「どの三文書の上の提案か」は `merge-currentness` で検証できる（§4.4追補）。**2026-12-09（実装）: 判断①②③に沿った写す関数 `sharedacceptance.MapResolutionToCandidate` を実装した。** `base` と `resolved` を識別子ごとに比べ、追加Data（placement宣言つき・identifier形のsymbol・属性型完備・構造なし）と同一segment内の改名だけを `add-data`／`set-symbol` に写す。**`Operation` で表せない差分が1件でもあれば候補を作らず、`InexpressibleDiff`（category・id・reason）を返す**——部分的な候補は作らない。baseの指紋は提案の記録と照合し、対応は「base-fingerprint-only」の検証範囲を明示してartifact payloadに記録する。Evidenceはartifact形の新種別 `three-element-review-resolution`（schema `tei.reference.review-resolution-artifact/v0`、中身は三版・解決指紋・対応宣言・集約結果・適用一覧）で、`normalizeEvidenceArtifact` が指紋を検証する。写された候補は受理境界自身の `normalizeCandidate` を通してから返す。CLIへの公開は #8051 で実装済み（`reference-shared-acceptance map-resolution`）。写しの検証（`Delta` が `resolved` と意味一致するか）は、写す経路ができたときの試験の一部になる。
 
-**実測で見つかった設計制約（2026-12-09、#8056の接続試験）**: 受理境界の `add-data` は、namespaceが既に存在すると `NAMESPACE_ALREADY_EXISTS` で拒否する（「このReferenceは新しいnamespaceへのData追加だけを扱う」）。並行編集の自然な利用場面（既存namespaceへの要素追加）を受理に繋ぐには、受理境界のadd-data語彙を伸ばす別判断が要る。fixtureは新しいnamespaceを使って通る。**これは写像が产出できるものの制限であり、写像のバグではない。**
+**実測で見つかった設計制約（2026-12-09、#8056の接続試験）**: 受理境界の `add-data` は、namespaceが既に存在すると `NAMESPACE_ALREADY_EXISTS` で拒否する（「このReferenceは新しいnamespaceへのData追加だけを扱う」）。fixtureは新しいnamespaceを使って通る。**これは写像が产出できるものの制限であり、写像のバグではない。** **Owner判断（2026-12-10、[#8166](https://github.com/hat47x/tei-platform/issues/8166) 判断6）: この規則を保つ**——語彙は伸ばさず、既存namespaceへの変更は経路B（§4.5a）で行う。
 
 ### 4.4 提案の記録台帳（2026-12-06 実装）
 
@@ -184,6 +184,49 @@ stale判定の後の**手順**は、新しい関数を要らない。既存の `
 | 書き込み側 | WorkspaceのSource木のrevision（候補の`BaseModelRevision`、受理境界が照合） | 候補が`stale`で拒否され、黙って適用しない |
 
 両方とも「基準版が動いたら書き込まない」という同じ規律を守る。**しかし片方の基準値をもう片方に代入してはいけない**: 一方は分析モデル文書の指紋、他方はWorkspace全体のsnapshotであり、このReferenceには分析モデルとWorkspaceを結ぶ宣言された対応がない。結び方こそが残るOwner判断である（§4.3の問い②）。結ばれるまでの正直な答えは「**二つの検査は別であり、一方が他方を意味しない**」——これを`tools/sharedacceptance/parallel_editing_test.go`（`TestTheSemanticAndWriteSideBaseChecksAreSeparateBoundaries`）が固定する。
+
+**2026-12-09（実測・規程ガバナンスとの隙間）**: 二つの版空間が結べないことが具体的に効く場面を測った。他ワークストリームが進める規程ガバナンス（[#8017](https://github.com/hat47x/tei-platform/issues/8017)〜[#8020](https://github.com/hat47x/tei-platform/issues/8020)、[#8125](https://github.com/hat47x/tei-platform/issues/8125)）と運用手順書（[#7965](https://github.com/hat47x/tei-platform/issues/7965)、`internal/businessprocedure`）は、`examples/regulation-governance` のような**TEI SourceのWorkspace**を対象にする。一方この連鎖の入力は**三要素分析モデル文書**である。実測した事実（`tools/sharedacceptance/regulation_governance_boundary_test.go`）:
+
+| 実測した事実 | 何を意味するか |
+| --- | --- |
+| Workspaceは `governance.regulation`／`clause`／`control`／`exception`／`approval`／`binding` の6つのsemantic Dataを宣言する | 規程の意味はDataとして存在する |
+| 同じWorkspaceが `capability`・`effect-rule`・`validation`・`persist` を宣言する | 規程の統制・承認・例外の**判定**はここに載っている |
+| 三要素分析モデルの最上位fieldは `dataElements`／`functionElements`／`businessElements`／`crossReferences`／`crudDefinitions` の5つだけで、capability・effect-rule・validation・persistを運ぶfieldが無い | **規程の判定はモデルに入らない**ので、Deltaに現れようがない |
+| `MapResolutionToCandidate` は既存Dataの属性追加を `attribute-changes-have-no-operation` で拒否する | 条項の項目追加（規程変更の典型）は表せない |
+| 写す側はWorkspaceを読まないので、既存namespaceへのData追加でも `add-data` を作る。受理境界が `NAMESPACE_ALREADY_EXISTS` で拒否する | 責任の所在は受理境界にある（§4.3の制約と同じ） |
+
+**結論**: 規程・手順の変更は「連鎖の最後で拒否される」のではなく、**Deltaに載る表現を持たない**。運ぶには (a) Workspace→モデルの射影を作る、(b) capability/effect-rule/validation/persistを扱うSource水準のOperationを写す側へ足す、(c) 別経路のままにする——のいずれかのOwner判断が要る（[#8166](https://github.com/hat47x/tei-platform/issues/8166) で起票）。この表がその判断の根拠になる。
+
+**2026-12-09（実測・三つ目の版空間）**: 運用手順書（[#7965](https://github.com/hat47x/tei-platform/issues/7965)、`internal/businessprocedure`）は**三つ目の版空間**を持つ。`businessprocedure.Fingerprint` は手順書fixtureの内容のsha256であり、`Project` の出力は `procedureFingerprint` としてこれを運ぶ。**手順書の指紋はSource revisionではなく、書込みを認可しない**（同関数のdocコメントが明示する）。実測（`tools/sharedacceptance/procedure_version_space_test.go`）:
+
+| 実測した事実 | 何を意味するか |
+| --- | --- |
+| 同じ内容の手順書は同じdigest、内容が変われば違うdigest。`canonical` の主張はdigestに入らない | 内容の指紋であり、受理の状態ではない |
+| モデル指紋と手順書指紋は同じ `sha256:<64hex>` の形をし、値は違う | **形が同じことが混同の原因**。どちらも他方の代わりにならない |
+| `ReviewResolutionArtifact` のfieldは `schema`／`revisions`／`resolvedFingerprint`／`correspondence`／`aggregation`／`applied` の6つだけ | 手順書の指紋・版を入れる場所が無い |
+| `ReviewResolutionCorrespondence` のfieldは `workspaceRevision`／`baseFingerprint`／`verified` の3つだけ | 対応宣言も二つの版空間しか結ばない |
+
+**結論**: 版空間は二つではなく**三つ**ある（モデル文書指紋・Workspace revision・手順書fixture指紋）。三つ目を連鎖に結ぶには、`ReviewResolutionArtifact` に手順書版の欄を足す判断が要る。足すまでは「手順書の変更はレビュー解決の基準版になれない」が正直な答えである。
+
+### 4.5a 規程・手順のSourceの並行編集は経路B（Git統合）を正とする（2026-12-10 Owner判断）
+
+[#8166](https://github.com/hat47x/tei-platform/issues/8166) の3案（射影を作る／Source水準のOperationを足す／別経路のままにする）に対するOwner判断は: **射影は作らない。Operation は、経路Aに載せるべき具体的な変更が出たとき、その変更を一つの Operation として足す（今は作らない）。そして規程・手順のSourceの並行編集は、経路B（GitのブランチとPR、統合後の木を `tei validate -workspace` と必須CIで検査）を正とする。**
+
+この判断の根拠と、判断に至る実測:
+
+| 実測（#8164・#8336・#8356） | それが示すもの |
+| --- | --- |
+| 規程Workspaceが `capability`・`effect-rule`・`rule`（.tei.md）・`persist` を宣言する | 規程の判定はData宣言の外にある |
+| 三要素分析モデルには4宣言種別を運ぶ欄が無い | 案1（射影）は判定まで届かない。取らない |
+| 受理境界の入口は元々 `[]Operation` で、`MapResolutionToCandidate` は一部品にすぎない | 案2の前提（Deltaの入力契約の変更）は成り立たなかった |
+| 規程の1変更は複数ファイルにまたがる（属性・永続化列・契約・rule） | 種別ごとのOperationは整合の責任を受理境界へ移す。まとめる働きはGitが既に持つ |
+| **経路Bの実測**: 型変更ブランチとrule追加ブランチが各単独で `tei validate` を通り、git merge が競合なしで成功し、統合木は `SEMANTIC_VALIDATION_NOT_AFTER_REQUIRES_DATE_ATTRIBUTES` で失敗し新ruleと両属性を名指した（`path_b_semantic_conflict_test.go`） | **経路Bは行ベースマージが通す意味の競合を拾う**。これが経路Bを正とする実測の根拠 |
+
+**`rule` は `add-validation` で書けない。** `add-validation` が書くのは `validation <id> <kind> { ... }` ブロックだけで、規程Workspaceの規則は `.tei.md` の `rule <id>:`（operatorの適用）である。_operator 型の validation を `add-validation` で書けるようにもしない（判断2の一部）。
+
+受入条件の改訂（二つから三つへ）: この設計の版空間は**三つ**ある——分析モデル文書の指紋、WorkspaceのSource木のrevision、手順書fixtureの指紋（§4.5の2026-12-09追記）。**三つを互いに代入しない。経路Bの基準はGitの木だけで、TEIは版空間を新設しない。**
+
+見直す条件: 経路Bでは足りない具体例が実測つきで示されたとき（そのとき初めて、その変更を一つのOperationとして足す）。統合木の検証が意味の競合を拾えなかったとき（#8356の実測は陽性。逆転したら経路Bの欠陥として別issueで起票する）。
 
 ### 4.6 レビューの役割（Role）は重みにならない（2026-12-07 実装）
 
