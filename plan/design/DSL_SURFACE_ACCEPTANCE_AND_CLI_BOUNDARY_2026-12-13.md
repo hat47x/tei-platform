@@ -172,6 +172,20 @@ immutable/roleは拒否、Relationはnative `data`宣言のみ。
 `data`形式側へ追加し、**製品`ParseDataTable`と製品Loaderの双方**が同じDataへloweringすることを
 独立Expectedで確認する（片側だけの拡張はしない）。Relation tableは製品Parserの観測が前提。
 
+## スカラScopeは意味決定が前提（実装候補ではない）
+
+チェックリストはスカラScope（複数関係にまたがる参照・集約の外側）を「次に実装できる候補」に
+置いていたが、製品設計文書（`RULE_NORMAL_FORM_AND_OPERATOR_SIGNATURE_DECISION_2026-11.md`
+ほか）にスカラScopeの定義は**無い**（2026-12-14検索で確認）。定義のない意味を実装することは
+未採用案の確定仕様化にあたるため、**実装候補から意味決定待ちへ分類を改める**。
+
+- 現状の境界: 行スコープ演算は1 relationの行集合を一度に問う（`per <relation>`必須）。
+  複数関係のjoin・集約値の外側参照は実装しない（`E_RULE_SCOPE`／未実装を明示）。
+- 意味決定に必要な問い: (a)スカラ値はどの関係のどの読取から来るか（読取範囲の同一性、
+  §14.2 B-10と同じく一つの判断が二つの読取を混ぜない）、(b)部分読みのスカラ値は
+  どのPolicyで確定するか、(c)空関係のスカラ値は何か。これらは製品側の意味決定
+  （Owner/設計）が前提であり、本Surfaceは決定後に独立Expectedを写す。
+
 ## 何を主張しないか
 
 - 意味受理・Owner判断・現在Grant・実Provider Read・`targetgen`生成・Stage1→Stage2・
