@@ -1,10 +1,13 @@
 package targetgen_test
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -48,25 +51,67 @@ func TestTheGeneratedApplicationServesRecordsOverHTTP(t *testing.T) {
 	if err := os.WriteFile(binary, built.Binary, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// Pick a free port, then hand it to the application through the
-	// environment variable the generated caller reads.
-	addr := freeAddress(t)
+	// Keep another server on its port. A failed bind must not announce
+	// success, or disturb the process that was already serving there.
+	occupied := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("old server"))
+	}))
+	t.Cleanup(occupied.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	conflict := exec.CommandContext(ctx, binary, "-serve")
+	conflict.Env = append(os.Environ(), "TEI_TARGET_ADDR="+occupied.Listener.Addr().String())
+	output, err := conflict.CombinedOutput()
+	exit, ok := err.(*exec.ExitError)
+	if !ok || exit.ExitCode() != 1 || strings.Contains(string(output), "serving on") || len(output) == 0 {
+		t.Fatalf("occupied port: want exit 1 without a success announcement, got %v: %s", err, output)
+	}
+	oldResponse, err := http.Get(occupied.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldBody, err := readAllAndClose(oldResponse)
+	if err != nil || oldResponse.StatusCode != http.StatusOK || oldBody != "old server" {
+		t.Fatalf("occupied server changed: %q (%v)", oldBody, err)
+	}
+
+	// Let the operating system choose the port and use the address the
+	// generated process actually bound, not a guessed free port.
 	cmd := exec.Command(binary, "-serve")
-	cmd.Env = append(os.Environ(), "TEI_TARGET_ADDR="+addr)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	cmd.Env = append(os.Environ(), "TEI_TARGET_ADDR=127.0.0.1:0")
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start the development server: %v", err)
 	}
 	t.Cleanup(func() {
 		_ = cmd.Process.Kill()
-		_, _ = cmd.Process.Wait()
+		_ = cmd.Wait()
 	})
-	if err := waitForServer(addr, 20*time.Second); err != nil {
-		select {
-		case <-time.After(200 * time.Millisecond):
+	announcement := make(chan string, 1)
+	go func() {
+		line, _ := bufio.NewReader(stderr).ReadString('\n')
+		announcement <- strings.TrimSpace(line)
+	}()
+	var addr string
+	select {
+	case line := <-announcement:
+		var found bool
+		addr, found = strings.CutPrefix(line, "serving on ")
+		if !found {
+			t.Fatalf("expected a bound address, got %q", line)
 		}
-		t.Fatalf("the development server did not answer: %v\n%s", err, stderr.String())
+	case <-time.After(20 * time.Second):
+		t.Fatal("the development server did not announce its bound address")
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || host != "127.0.0.1" || port == "" || port == "0" {
+		t.Fatalf("expected an assigned loopback address, got %q (%v)", addr, err)
+	}
+	if err := waitForServer(addr, 20*time.Second); err != nil {
+		t.Fatalf("the development server did not answer: %v", err)
 	}
 
 	// The health endpoint answers without evaluating anything.

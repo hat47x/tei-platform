@@ -156,6 +156,10 @@
       "code",
       "type-descriptor"
     ],
+    "tei/internal/settingtype": [
+      "code",
+      "type-descriptor"
+    ],
     "tei/reference/web-composition/go-host": [
       "code",
       "type-descriptor"
@@ -334,6 +338,10 @@
       "type-descriptor"
     ],
     "tei/internal/settingstartup": [
+      "code",
+      "type-descriptor"
+    ],
+    "tei/internal/settingtype": [
       "code",
       "type-descriptor"
     ],

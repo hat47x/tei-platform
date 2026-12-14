@@ -59,10 +59,6 @@ func (d *Dialect) CanStore(storage sqlgen.StorageType) bool {
 	}
 }
 
-// CollectionBatchBindLimit is the variable limit of the bundled SQLite
-// driver. A deployment with a lower connection limit can narrow this budget.
-func (d *Dialect) CollectionBatchBindLimit() int { return 32766 }
-
 // PlaceholderStyle returns the SQLite placeholder style (?).
 func (d *Dialect) PlaceholderStyle() sqlgen.PlaceholderStyle {
 	return sqlgen.PlaceholderPositionalQuestion
