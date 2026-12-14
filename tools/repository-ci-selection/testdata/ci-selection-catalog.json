@@ -1125,8 +1125,9 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestRelationQueryPostgresIntegration$|^TestTwoStepRelationQueryPostgresIntegration$",
+      "pattern": "^TestRelationQueryPostgresIntegration$|^TestTwoStepRelationQueryPostgresIntegration$|^TestBatchedRelationQueryPostgresIntegration$",
       "tests": [
+        "TestBatchedRelationQueryPostgresIntegration",
         "TestRelationQueryPostgresIntegration",
         "TestTwoStepRelationQueryPostgresIntegration"
       ]
