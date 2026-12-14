@@ -104,6 +104,35 @@ func TestStandardBindingsCommandReturnsUnresolvedForAnUnboundRequiredItem(t *tes
 	}
 }
 
+func TestStandardBindingsCommandReadsTheIndividualizationExample(t *testing.T) {
+	workspacePath := filepath.Join("..", "..", "examples", "standard-components")
+	var out bytes.Buffer
+	code, err := runStandardBindingsCommand(workspacePath, "", "", true, &out)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if code != 0 {
+		t.Fatalf("exit=%d, want 0 because partial is not unresolved; report=%s", code, out.String())
+	}
+	var report standardcomponent.Report
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Applications) != 2 || len(report.Diagnostics) != 0 {
+		t.Fatalf("applications=%d diagnostics=%+v", len(report.Applications), report.Diagnostics)
+	}
+	statuses := map[string]string{}
+	for _, app := range report.Applications {
+		statuses[string(app.Application)] = app.Status
+	}
+	if statuses["portal"] != standardcomponent.StatusResolved {
+		t.Fatalf("portal status=%s", statuses["portal"])
+	}
+	if statuses["back_office"] != standardcomponent.StatusPartial {
+		t.Fatalf("back_office status=%s", statuses["back_office"])
+	}
+}
+
 func TestStandardBindingsCommandRequiresAWorkspace(t *testing.T) {
 	if _, err := runStandardBindingsCommand("", "", "", true, &bytes.Buffer{}); err == nil {
 		t.Fatal("missing workspace must be refused")
