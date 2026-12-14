@@ -249,6 +249,13 @@
       ]
     },
     {
+      "workflow": "tei-effect-fence-postgres-ci.yml",
+      "pattern": "^TestStudioRendererShowsTheDeclaredConflictInARealBrowser$",
+      "tests": [
+        "TestStudioRendererShowsTheDeclaredConflictInARealBrowser"
+      ]
+    },
+    {
       "workflow": "tei-etl-quality-postgres-ci.yml",
       "pattern": "^TestTheQualityGateAnswersARealPostgreSQLReadLikeTheOtherPaths$",
       "tests": [
