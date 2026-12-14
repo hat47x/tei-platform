@@ -40,8 +40,17 @@ func TestNormalStudioBridgeUsesHostSelectedLocalInspector(t *testing.T) {
 	// ViewRecipesWorkspace is the standard-recipe reading of the whole Workspace:
 	// the CLI's reading when no application is named, so a screen can show that
 	// one declaration clears entries in more than one application.
-	if reflect.TypeOf(bridge).NumMethod() != 29 {
-		t.Fatal("Studio Bridge exported surface changed")
+	// CommandPalette is the catalogue-derived read projection used by the
+	// bootstrap through Call.ByName. It adds one reviewed service method.
+	typ := reflect.TypeOf(bridge)
+	if typ.NumMethod() != 30 {
+		t.Fatalf("Studio Bridge exported surface changed: %d methods", typ.NumMethod())
+	}
+	if _, ok := typ.MethodByName("CommandPalette"); !ok {
+		t.Fatal("Studio Bridge lost the command palette projection")
+	}
+	if palette := bridge.CommandPalette(); len(palette) != 0 {
+		t.Fatalf("Host without a command catalogue invented a palette: %+v", palette)
 	}
 	got := bridge.InspectSubject("workspace-1", "semantic-data", "sales.order")
 	absoluteRoot, err := filepath.Abs(root)
