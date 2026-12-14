@@ -56,14 +56,23 @@ func (r targetVerificationReport) passed() bool {
 // wastes the caller's time. It is a separate refusal from a case that was asked
 // and disagreed, so the exit code and the code in the envelope stay apart.
 func validateVerificationSubjects(cases targetgen.VerificationCases, rules []targetgen.Rule) error {
-	lowered := make(map[string]bool, len(rules))
+	lowered := make(map[string]targetgen.Rule, len(rules))
 	for _, rule := range rules {
-		lowered[rule.ID] = true
+		lowered[rule.ID] = rule
 	}
 	for _, one := range cases.Cases {
 		for rule := range one.Expect {
-			if !lowered[rule] {
+			loweredRule, ok := lowered[rule]
+			if !ok {
 				return fmt.Errorf("verification case %q expects an answer of Rule %s, which this run does not lower", one.Name, rule)
+			}
+			// This file holds one record per case, so the executable is asked one
+			// record. A rule that answers from the relation as a whole cannot be
+			// asked that way: accepting the case would compare a record against an
+			// answer that was never produced for it, and a run that asked nothing
+			// must not read as agreement.
+			if loweredRule.RelationUnique || loweredRule.NoOverlap || loweredRule.RowComparison {
+				return fmt.Errorf("verification case %q expects an answer of Rule %s, which answers from the relation as a whole; -verify asks one record per case, so this rule cannot be verified here (name only rules about one record, or omit the expectation)", one.Name, rule)
 			}
 		}
 	}
