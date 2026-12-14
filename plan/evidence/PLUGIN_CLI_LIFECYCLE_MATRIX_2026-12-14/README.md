@@ -21,13 +21,23 @@
 
 補助として `plugin-version-compatibility` も同じ入力で走らせた。**`ok:false`・`INVALID_ARGUMENT`: `plugin-version-compatibility requires -package`**（[07](07-version-compat-refusal.json)）。
 
-### 1.1 依存関係解決は「パッケージ＋Workspace」の両方を要る（当初の読みを訂正）
+### 1.1 依存関係の二コマンドは要求入力が違う（当初の読みを二度訂正）
 
-**この節は一度書いた読みを、追加実測で訂正したものである。** 最初は `-workspace` だけ渡して拒否されたのを見て「パッケージ由来とWorkspace由来で入口が二つに分かれている」と書いた。**それは誤りだった。**
+**この節は書いた読みを二度、追加実測で訂正したものである。**
 
-`plugin-dependency-closure` と `plugin-version-compatibility` は、**`-package`（SB-1バイト列）と `-workspace`/`-world` の両方を要求する**。片方だけでは拒否され、両方渡すと答える。
+1. 最初は `-workspace` だけ渡して拒否されたのを見て「パッケージ由来とWorkspace由来で入口が二つに分かれている」と書いた。**誤り。**
+2. 次に「二つのコマンドは `-package` と `-workspace` の両方を要る」と書いた。**これも誤りで、一般化しすぎだった。**
 
-`examples/first-plugin` の宣言から実パッケージを作り（`tei.memo.store` 1.0.0・452バイト・`sha256:a9e1d5ec…`）、両方を渡して実測した:
+実測した正しい姿は、**コマンドごとに要求が違う**:
+
+| コマンド | `tei commands` が広告する `required` | 実測 |
+| --- | --- | --- |
+| `plugin-dependency-closure` | `-package` ／ `exactly one of -workspace or -world` | **両方必要**。`-package` のみは `requires exactly one of -workspace or -world` で拒否 |
+| `plugin-version-compatibility` | `-package` のみ | **`-package` だけで `ok:true`**（[16](16-version-compat-package-only.json)）。広告どおり |
+
+**広告と実装は食い違っていない。** 食い違っていたのは私の読みだった。
+
+`examples/first-plugin` の宣言から実パッケージを作り（`tei.memo.store` 1.0.0・452バイト・`sha256:a9e1d5ec…`）、実測した:
 
 | コマンド | 入力 | `ok` | 実測の要点 | 記録 |
 | --- | --- | --- | --- | --- |
@@ -35,17 +45,26 @@
 | `plugin-package-verify` | `-package` のみ | `true` | `verified: true`・`formatVersion: 1` | [09](09-package-verify.json) |
 | `plugin-dependency-closure` | `-package` **＋** `-workspace` | **`true`** | `closure.complete: true`・`direct: 0`・`transitive: 0`・`missing: []` | [10](10-closure-with-package.json) |
 | `plugin-package-adoption` | `-package` **＋** `-workspace` | `true` | **`adoptable: false`**・`blockers[0].code: ADOPTION_PACKAGE_ALREADY_DECLARED` | [11](11-adoption.json) |
-| `plugin-version-compatibility` | `-package` **＋** `-workspace` | **`true`** | `compatible`・`rows`・`incompatible`・`unknown`・`checked` を返す | [12](12-version-compat-with-package.json) |
-
-`-package` を渡さずに `-workspace` だけだと `requires -package`、`-workspace`/`-world` を渡さずに `-package` だけだと **`requires exactly one of -workspace or -world`** で拒否される（両方を実測）。**§1 の表の拒否は、入力が片方だったことの記録であり、コマンドが Workspace を扱えないことの記録ではない。**
+| `plugin-version-compatibility` | `-package` **＋** `-workspace` | `true` | `compatible: true`・`rows: 6`・`checked: 2`・`notChecked: 3` | [12](12-version-compat-with-package.json) |
+| `plugin-version-compatibility` | **`-package` のみ** | **`true`** | **上と同一の `rows: 6`・`checked: 2`・`notChecked: 3`** | [16](16-version-compat-package-only.json) |
 
 `adoptable: false` の理由は `ADOPTION_PACKAGE_ALREADY_DECLARED` である。この例のプラグインは既に同じ Workspace の Catalog に在るためで、**依存が解けないからではない**。導入判断が「既に宣言済み」を依存不足と混ぜないことを、実測で確認した。
 
-再現用のパッケージは [tei-memo-store-package.json](tei-memo-store-package.json)（452バイト）として同梱した。§1 の拒否を再現するには `-package` を外し、この表の成功を再現するには両方を渡す。
+#### `compatible: true` は環境の受理ではない
 
-宣言済みプラグインの**解決結果**（パッケージを持たない場合）を読むのは `plugin-resolve` と `plugin-inventory` である。`plugin-resolve -diagnostic-candidates` を参照Workspaceで走らせ、`ok:false`・`mode: unvalidated-candidates`・`workspaceValidated: false` と `CONTRACT_QUERY_EXECUTOR_BINDING_FORM_HAS_NO_REALIZATION`（oracle の native-sql realization 未宣言）などの診断が返ることを確認した。
+`plugin-version-compatibility` に `-workspace`・`-environment` を足しても、**`environment-major` は `notChecked` から出ない**（両呼び出しで `notChecked` が同一であることを実測）。
 
-**残る本当の隙間**: パッケージのバイト列を持たない利用者（Workspaceに宣言しただけの利用者）は、`plugin-dependency-closure` の閉包を読めない。**この経路を足すか、`plugin-resolve`/`plugin-inventory` を正として文書化するかは未決**であり、第二の解決器を作らない判断（`internal/plugin` の `ResolveEnvironment` を唯一とする）を変えるものではない。
+これは欠陥ではなく設計である。[`internal/plugin/version_compatibility_test.go`](../../../internal/plugin/version_compatibility_test.go) の `TestVersionCompatibilityNamesTheEnvironmentAxisAsNotChecked` が「environment-major は選択の事実であり、ここで評価しない。黙って通したら、していない検査をしたと主張することになる」と固定している。
+
+**したがって `compatible: true` を「この環境がこのメジャーを受け入れる」と読んではならない。** 環境の選択は `plugin-resolve`/`plugin-inventory` の答えである。
+
+再現用のパッケージは [tei-memo-store-package.json](tei-memo-store-package.json)（452バイト）として同梱した。
+
+#### 残る本当の隙間
+
+パッケージのバイト列を持たない利用者（Workspaceに宣言しただけの利用者）は、`plugin-dependency-closure` の閉包を読めない。**この経路を足すか、`plugin-resolve`/`plugin-inventory` を正として文書化するかは未決**であり、第二の解決器を作らない判断（`internal/plugin` の `ResolveEnvironment` を唯一とする）を変えるものではない。
+
+宣言済みプラグインの**解決結果**を読むのは `plugin-resolve` と `plugin-inventory` である。`plugin-resolve -diagnostic-candidates` を参照Workspaceで走らせ、`ok:false`・`mode: unvalidated-candidates`・`workspaceValidated: false` と `CONTRACT_QUERY_EXECUTOR_BINDING_FORM_HAS_NO_REALIZATION`（oracle の native-sql realization 未宣言）などの診断が返ることを確認した。
 
 ### 1.2 交換は二つの Lock の比較だった（`-plugin-lock` と `-target-lock`）
 
@@ -71,6 +90,14 @@
 `plugin-runtime-plan` が返すのは `boundary`・`trust`・`descriptorFingerprint`・`artifact` である。**このコマンドは実行の許可も、資源の対応付けも行わない**（[docs/plugins.md](../../../docs/plugins.md) の同じ原則）。実測でも `plugins[]` の各項目は計画の欄だけで、呼出しの結果は無い。
 
 **選択済みProviderを実際に呼ぶCLI入口は、この六操作の中には無い。** 実呼出しの縦断は #1251 の S2（CLI/Studio 二Consumer）の担当であり、この記録はそれを成立させない。
+
+### 1.4 他セッションは20件すべての plugin コマンドを発見できる
+
+「他セッションの実利用」的前提を確認した。`tei commands`（`tei.cli.discovery/v0`・`scope: selected-read-only-commands`）は **62件を広告し、そのうち plugin 系は20件すべて**である。main が dispatch する plugin 系20件と**過不足なく一致**した（差分0件）。
+
+**つまりコマンドの発見に隙間は無い。** 外部のAI・他セッションは `tei commands` を読むだけで、20件の語と `required`/`optional` を得られる。広告された `required` は §1.1 のとおり実装と一致している。
+
+記録: [17](17-discovery-commands.json)。**ただし「発見できる」ことは「実行権限がある」ことではない**（§1.3）。
 
 ## 2. 共通基盤の未成立箇所（role表の実測）
 
