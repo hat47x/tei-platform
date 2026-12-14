@@ -135,7 +135,7 @@ witnessは読まれた位置に依存せず未読/欠落行に隠されない。
 `TestSomeOutsideWitnessAndWrongRange`）。同じ意味は`fixtures/existentials.demo.dsl`＋`rows.existentials.json`／`rows.existentials.partial.json`＋`expected.existentials*.json`としても独立Expectedで固定する（`TestExistentialsFromFixtures`・`TestExistentialsPartialFromFixtures`。completeとpartialでwitness確定・部分読みundecidedを対比）。
 
 **製品registry語彙の分類**: 製品`BuiltinImplementations`の全47名は、本Referenceが
-運ぶ13名（`referenceOperators`／`rowReferenceOperators`）か、明示的に運ばない34名
+運ぶ14名（`referenceOperators`／`rowReferenceOperators`。truth predicate `tei.truth.is-false`を含む）か、明示的に運ばない33名
 （day/presence/truth族と残りの片面形）に分類される。新規builtinが未分類だと
 `TestProductBuiltinVocabularyIsClassified`がFAILし、運ぶか範囲外として分類するかを
 強制する（最小Referenceの境界を黙って漂移させない）。
@@ -671,7 +671,7 @@ native＋rule-authoringへ射影し、製品Workspaceとして再読して`satis
 （`TestOneConceptWorkspaceScriptTour`）。同じtyped rowsは`fixtures/one-concept.rows.csv`としても読め、
 `satisfied`を返す（`TestOneConceptCSVRowsDecideSatisfied`）。Shellの`:rows-csv`から読み込んでも
 同じruleが`satisfied`になる（`TestShellOneConceptCSVRowsCommand`）。
-1つの読み込み済みWorkspaceに対し`:show`群・`:why`・`:rows`・`:check-rows`・`:decide`・`:digest`が
+Shellの記述出力は`fixtures/concepts.script`＋`fixtures/expected.concepts.shell.txt`としても固定し、\n同じscriptの出力を全行比較する（`TestShellObservationsMatchTheExpectedOutput`。fixtureと期待文は同時に更新する）。\n1つの読み込み済みWorkspaceに対し`:show`群・`:why`・`:rows`・`:check-rows`・`:decide`・`:digest`が
 すべて答えることを`TestShellTourUsesTheCommonFoundation`が確認する（共通基盤の一巡）。
 `:show roles`はbinding一覧を**subject→role順**に並べて表示し（同一Workspaceで常に同じ順）、
 その後にrole別の`role-count`（`data`/`operator`/`rule`/`example`等）を表示する
