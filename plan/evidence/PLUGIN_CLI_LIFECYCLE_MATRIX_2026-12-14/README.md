@@ -83,7 +83,9 @@
 
 再現用の現行 Lock は [plugin-lock-both-environments.json](plugin-lock-both-environments.json)（`development` と `production` の2環境）として同梱した。target 側は §4 の試験が実行時に作る。
 
-**つまり「交換をCLIから」は、二つの Lock を渡す比較として成立している。** 残るのは、この計画を**適用する**入口であり、`plugin-plan` は名前どおり計画であって適用ではない。
+**つまり「交換をCLIから」は、二つの Lock を渡す比較として成立している。**
+
+**適用の入口が無いのは欠落ではなく、意図的な境界である。** [`cmd/tei/cli_contract_values.go`](../../../cmd/tei/cli_contract_values.go) の `plugin-plan` の閉じた action 集合のコメントが明記する: 「**意図的に apply は無い。適用は別の資格を持つ操作だから（#2550）**」。したがって「apply を足す」作業は #2550 の判断であり、この記録はそれを未実装の穴として扱わない。
 
 ### 1.3 実行は計画まで
 
@@ -195,6 +197,19 @@ contract-query-executor, migration-provider, editor-intelligence
 
 `permission` には単独の `Kind.Valid()` が無い（`Spec.Validate()` が scope も含めて検証する）。種別だけを名指すフィルタのために **`permission.Kind*` の定数から語を導き**、第二の一覧は作らなかった。
 
+### 2.6 閉じた語彙の全数確認（欠陥はこの家族に限られていた）
+
+推測で終わらせず、**plugin 系が広告する閉じた値集合をすべて実測した**。`argumentValueSets` が plugin 系について宣言するのは次の二つで、どちらも**元から検査済み**だった:
+
+| コマンド・旗 | 語彙の出所 | 語彙外を渡した実測 |
+| --- | --- | --- |
+| `plugin-plan -action` | `operations.PlanActions()` | `bogus-action`・`operator` → **`INVALID_ARGUMENT`・exit 2**（元から正しい） |
+| `plugin-lock -pin-generator` | `generatorPinTargets` | `bogus-target`・`rust` → **`requires go or c`・exit 2**（元から正しい） |
+
+**したがって欠陥は `plugin-catalog-search` と `plugin-candidate-set` の家族に限られていた。** 三つの軸（capability-kind・runtime・permission-kind）と姉妹コマンドの共有旗を直し、この家族の検査は揃った。
+
+`-pin-generator` は Windows では、妥当な値（`go`・`c`）に対して語彙検査より先に `requires Linux procfs` で止まる。**語彙外の値は procfs の前に拒否される**ため、この拒否は Windows でも観測できる。
+
 ## 3. 共通基盤の未成立箇所（role表の実測）
 
 `plugin-inventory` の `result.roles` を実バイナリから読み出した。**P0-3 が名指す五つの対象のうち、プラグイン契約として表せているのは一つだけである。**
@@ -295,4 +310,4 @@ for _, name := range acceptedCommands {
 2. **#1251**: 選択済みProviderの実呼出しをCLIから一縦断（S2）。`plugin-runtime-plan` の計画を実行へ昇格させない境界を保つ。
 3. **依存関係解決の入口**: パッケージのバイト列を持たない宣言済みプラグインについて、`plugin-dependency-closure` の閉包を読める経路を足すか、`plugin-resolve`/`plugin-inventory` を正として文書化するか。第二の解決器は作らない。（§1.1 で「入口が二つ」ではなく「両入力を要る」に訂正済み。）
 4. **P0-2 担当（#6920/#6961）**: §6 の4コマンドの placement と宣言を統合前に足す。`TestCommandSystemCoversTheDispatchSurface` が統合後 HEAD で通ることを、統合前に確かめる。
-5. **交換の導線**: 二つの Lock の比較は成立している（§1.2）。**残るのは計画を適用する入口**であり、`plugin-plan` は計画であって適用ではない。適用の権限・確認・再読込をどのコマンドが持つかを決める。
+5. **交換の導線**: 二つの Lock の比較は成立している（§1.2）。**適用の入口が無いのは意図的な境界で、#2550 が所有する**（`cli_contract_values.go` のコメント）。この記録は apply を未実装の穴として扱わない。適用の資格・確認・再読込を決めるのは #2550 である。
