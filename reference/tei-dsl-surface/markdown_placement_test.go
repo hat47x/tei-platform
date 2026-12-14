@@ -72,3 +72,66 @@ func TestBothPlacementsDecideTheSameRule(t *testing.T) {
 		t.Fatalf("loaded operator = %q", loaded.Rules[0].OperatorID)
 	}
 }
+
+// The examples travel with the source in both placements: the single page reads
+// them from its own table, the split placement reads the projected example
+// Markdown. Both placements check the authored expectations against the same
+// evaluator and find no mismatch and no refusal.
+func TestBothPlacementsCheckTheSameExamples(t *testing.T) {
+	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "integration.tei.md"))
+	if len(w.Examples) != 1 || len(w.Examples[0].Expectations) == 0 {
+		t.Fatalf("single page examples = %+v", w.Examples)
+	}
+	checks, mismatches, err := w.CheckExamples(w.Examples)
+	if err != nil {
+		t.Fatalf("single page check: %v", err)
+	}
+	if len(mismatches) != 0 || checks == 0 {
+		t.Fatalf("single page: checks=%d mismatches=%+v", checks, mismatches)
+	}
+
+	native, err := ProjectNativeTEI(w)
+	if err != nil {
+		t.Fatalf("project native: %v", err)
+	}
+	authoring, err := ProjectMarkdown(w)
+	if err != nil {
+		t.Fatalf("project authoring: %v", err)
+	}
+	examples, err := ProjectExamples(w, w.Examples)
+	if err != nil {
+		t.Fatalf("project examples: %v", err)
+	}
+	temp := t.TempDir()
+	manifest := "workspace: p04_examples_placement\nformatVersion: 1\nsources:\n  - semantic\n\nlanguages:\n  - tei.authoring/v1\n\nimplementations:\n  - operator: demo.at_most\n    use: tei.number.at-most\n"
+	if err := os.WriteFile(filepath.Join(temp, "tei.workspace.yaml"), []byte(manifest), 0o644); err != nil {
+		t.Fatalf("manifest: %v", err)
+	}
+	dir := filepath.Join(temp, "semantic", "demo")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "definitions.tei"), []byte(native), 0o644); err != nil {
+		t.Fatalf("native: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rules.tei.md"), []byte("# rules\n\n```tei\n"+authoring+"```\n\n"+examples), 0o644); err != nil {
+		t.Fatalf("authoring: %v", err)
+	}
+	loaded, err := LoadWorkspace(temp, "demo")
+	if err != nil {
+		t.Fatalf("load split placement: %v", err)
+	}
+	if len(loaded.Examples) != 1 {
+		t.Fatalf("split placement examples = %+v", loaded.Examples)
+	}
+	checks2, mismatches2, err := loaded.CheckExamples(loaded.Examples)
+	if err != nil {
+		t.Fatalf("split placement check: %v", err)
+	}
+	if len(mismatches2) != 0 {
+		t.Fatalf("split placement mismatches = %+v", mismatches2)
+	}
+	if checks2 != checks {
+		t.Fatalf("checks differ: single=%d split=%d", checks, checks2)
+	}
+}

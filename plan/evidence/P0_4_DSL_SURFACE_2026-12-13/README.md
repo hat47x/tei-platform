@@ -11,7 +11,7 @@
 ## 0. 現在地の総括（2026-12-14、Round 255）
 
 **実証済み（このworktreeで測った事実）**
-- reference test: **408 PASS / 0 FAIL**（`go test ./reference/tei-dsl-surface/...`）。
+- reference test: **409 PASS / 0 FAIL**（`go test ./reference/tei-dsl-surface/...`）。
   `go test ./reference/... -timeout 20m`は**exit 0**。
 - 製品が出荷する**全47演算子**の意味を参照が実装（carried47 / not-carried0）。
   `TestProductBuiltinVocabularyIsClassified`が新規未分類builtinを検知する。
@@ -90,7 +90,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は408件、`--- FAIL` は0件（2026-12-13〜14のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は409件、`--- FAIL` は0件（2026-12-13〜14のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -835,7 +835,16 @@ operator＋implement/rule）と、例示表（mark＋表）を同居させたも
 製品`LoadWorkspace`が`operator accepts no scope, but "demo.order.items" was authored`で拒否した。
 修正: `ProjectMarkdown`は**全行読み入力を持つoperatorにだけ`per`を書く**（per-record規則はレコード単位で
 決まり、scopeを落としても答えが変わらない。行スコープの運搬ギャップはD3のまま）。
-修正後、`TestProjectExamplesAllRowsForARowScopedRule`（row-scopedでは`per`を書く）と本テストが両立する。## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
+修正後、`TestProjectExamplesAllRowsForARowScopedRule`（row-scopedでは`per`を書く）と本テストが両立する。
+### 2.36 例示表の配置非依存（2026-12-15 実測）
+
+単一ページの例示表（行ごとの規則列）と、製品分割配置へ射影した`ProjectExamples`の表が、
+**同じ期待・同じ照合結果**になることを固定した（`TestBothPlacementsCheckTheSameExamples`）。
+
+- 単一ページ: `CheckExamples`が `checks>0 / mismatches=0`。
+- 分割配置: 製品`LoadWorkspace`で例示表を再読し、`checks`が同一・`mismatches=0`。
+これで「定義・規則・例」の3種が**両配置で同じ意味**になる（配置は表層であり意味は1つ）。
+## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
 
 - **NOT RUN**: Workspace ManifestのSource選択・Language Plugin選択・Source Indexへの登録・
   byte span逆写像・`adoption`/`modelcases`/Shared Acceptance。`internal/workspace.Load`は

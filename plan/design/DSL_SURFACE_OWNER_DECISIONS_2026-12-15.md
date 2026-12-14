@@ -3,7 +3,7 @@
 - **位置づけ**: 判断材料（提案）。採用・受理・catalogue掲載・`.dsl`製品入力化を決めるものではない。
 - **正本**: 詳細・根拠・影響・選択肢は
   [DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md](DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md)。
-  実行記録は [evidence/P0_4_DSL_SURFACE_2026-12-13](../../plan/evidence/P0_4_DSL_SURFACE_2026-12-13/README.md)（408 PASS）。
+  実行記録は [evidence/P0_4_DSL_SURFACE_2026-12-13](../../plan/evidence/P0_4_DSL_SURFACE_2026-12-13/README.md)（409 PASS）。
 - **状態**: D1〜D7は**すべて未判断**。検証の信頼性は[DSL_SURFACE_VERIFICATION_RELIABILITY_2026-12-15.md](DSL_SURFACE_VERIFICATION_RELIABILITY_2026-12-15.md)。
 - **残作業の振り分け**: [DSL_SURFACE_REMAINING_WORK_2026-12-15.md](DSL_SURFACE_REMAINING_WORK_2026-12-15.md)（本worktreeで可能A／Owner判断B／環境前提C）。
 - **継続台帳**: [DSL_SURFACE_CONTINUATION_GOAL_2026-12-14.md](DSL_SURFACE_CONTINUATION_GOAL_2026-12-14.md)（受入条件・製品変化の検知・委任の実測）。
@@ -86,7 +86,7 @@ NOWの5ステップに対し、各判断がどこで効くかを1行で示す。
 
 ## 改訂と再測定（経年管理）
 
-- **最終確認日**: 2026-12-15（AEL check clean、reference 408 PASS）。
+- **最終確認日**: 2026-12-15（AEL check clean、reference 409 PASS）。
 - **再測定の手順**（各項目に記載のコマンドを実行し、値をこの文書とbriefへ反映する）:
   1. `git fetch origin main && git rebase origin/main && go build ./cmd/tei`
   2. `go run ./cmd/tei ael check -root . -format text`（cleanを確認）

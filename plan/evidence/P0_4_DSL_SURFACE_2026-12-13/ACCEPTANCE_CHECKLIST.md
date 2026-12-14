@@ -8,7 +8,7 @@
 
 ## 統合面
 
-記録時点のreference testは**408 PASS**（`TestAcceptanceChecklistPassRowsNameATest`が各PASS行の試験名を検査）。
+記録時点のreference testは**409 PASS**（`TestAcceptanceChecklistPassRowsNameATest`が各PASS行の試験名を検査）。
 
 | 面 | 状態 | 根拠 | 主な試験 |
 | --- | --- | --- | --- |
@@ -36,6 +36,7 @@
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
+| 例示表の配置非依存 | PASS | 単一ページの期待と射影済み例示表でchecks同一・mismatches0 | `TestBothPlacementsCheckTheSameExamples` |
 | 配置非依存（単一ページvs製品分割） | PASS | 両配置で同じ判定・同じ規則/operator id。射影のper書き過ぎバグ（operator accepts no scope）を修正 | `TestBothPlacementsDecideTheSameRule` |
 | 単一Markdownホームページ | PASS | 参照は定義＋規則＋例を1 `.tei.md`で読む。製品は`*.tei.md`の定義を`rule authoring source`として拒否（境界を固定） | `TestSingleMarkdownHomePageCarriesTheWholeSource`・`TestSingleMarkdownHomePageIsARefusedProductLayout` |
 | Owner提示前チェックリスト | PASS | 10項目（最新main・AEL・全体/個別406・cmd必須/横断/負例・plan-check・数値一致・索引・リンク）と提示時のNOT RUN/UNVERIFIEDを1ページ化 | `TestOwnerDocumentClusterIsConnected` |
@@ -90,6 +91,7 @@
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
+| 例示表の配置非依存 | PASS | 単一ページの期待と射影済み例示表でchecks同一・mismatches0 | `TestBothPlacementsCheckTheSameExamples` |
 | 配置非依存（単一ページvs製品分割） | PASS | 両配置で同じ判定・同じ規則/operator id。射影のper書き過ぎバグ（operator accepts no scope）を修正 | `TestBothPlacementsDecideTheSameRule` |
 | 単一Markdownホームページ | PASS | 参照は定義＋規則＋例を1 `.tei.md`で読む。製品は`*.tei.md`の定義を`rule authoring source`として拒否（境界を固定） | `TestSingleMarkdownHomePageCarriesTheWholeSource`・`TestSingleMarkdownHomePageIsARefusedProductLayout` |
 | Owner提示前チェックリスト | PASS | 10項目（最新main・AEL・全体/個別406・cmd必須/横断/負例・plan-check・数値一致・索引・リンク）と提示時のNOT RUN/UNVERIFIEDを1ページ化 | `TestOwnerDocumentClusterIsConnected` |
