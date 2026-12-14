@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"reflect"
 	"testing"
 	"time"
 
@@ -45,7 +46,7 @@ func TestLoaderReadsTheOrganizationDatasetFromRealPostgres(t *testing.T) {
 
 	from := time.Date(2025, 4, 1, 0, 0, 0, 0, time.UTC)
 	expiredFrom := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
-	expiredTo := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	expiredTo := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	statements := []string{
 		`INSERT INTO ` + schema + `.person (person_id) VALUES ('person-01'), ('person-02'), ('person-03')`,
 		`INSERT INTO ` + schema + `.org_unit (org_unit_id, supervisor_id) VALUES ('unit-sales', 'unit-division'), ('unit-division', NULL)`,
@@ -56,7 +57,9 @@ func TestLoaderReadsTheOrganizationDatasetFromRealPostgres(t *testing.T) {
 		fmt.Sprintf(`INSERT INTO %s.occupancy (person_id, position_id, valid_from, valid_to)
 			VALUES ('person-01', 'position-manager', '%s', NULL)`, schema, from.Format(time.RFC3339)),
 		fmt.Sprintf(`INSERT INTO %s.role_assignment (person_id, role_id, valid_from, valid_to)
-			VALUES ('person-01', 'approver', '%s', NULL), ('person-03', 'preparer', '%s', NULL)`, schema, from.Format(time.RFC3339), from.Format(time.RFC3339)),
+			VALUES ('person-01', 'approver', '%s', NULL), ('person-03', 'approver', '%s', NULL)`, schema, from.Format(time.RFC3339), from.Format(time.RFC3339)),
+		fmt.Sprintf(`INSERT INTO %s.responsibility (person_id, org_unit_id, valid_from, valid_to)
+			VALUES ('person-02', 'unit-sales', '%s', NULL)`, schema, from.Format(time.RFC3339)),
 	}
 	for _, statement := range statements {
 		if _, err := pool.Exec(ctx, statement); err != nil {
@@ -70,7 +73,7 @@ func TestLoaderReadsTheOrganizationDatasetFromRealPostgres(t *testing.T) {
 	}
 	if len(dataset.Persons) != 3 || len(dataset.OrgUnits) != 2 || len(dataset.Memberships) != 3 ||
 		len(dataset.Positions) != 1 || len(dataset.Occupancies) != 1 ||
-		len(dataset.RoleAssignments) != 2 {
+		len(dataset.RoleAssignments) != 2 || len(dataset.Responsibilities) != 1 {
 		t.Fatalf("unexpected dataset sizes: %+v", dataset)
 	}
 	if dataset.OrgUnits[0].ID != "unit-division" || dataset.OrgUnits[1].SupervisorID != "unit-division" {
@@ -87,9 +90,44 @@ func TestLoaderReadsTheOrganizationDatasetFromRealPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatalf("candidates: %v", err)
 	}
-	if candidates.Status != orgaccess.CandidatesResolved || candidates.Candidates[0].PersonID != "person-01" {
-		t.Fatalf("candidates: %+v", candidates)
+	assertCandidates := func(got orgaccess.CandidateSet, status orgaccess.CandidateStatus, want []orgaccess.Candidate) {
+		t.Helper()
+		if got.Status != status || len(got.Reasons) != 0 || !reflect.DeepEqual(got.Candidates, want) {
+			t.Fatalf("candidates: %+v, want %s %+v", got, status, want)
+		}
 	}
+	role01 := orgaccess.Candidate{PersonID: "person-01", Bases: []orgaccess.CandidateBasis{orgaccess.BasisRole}}
+	role03 := orgaccess.Candidate{PersonID: "person-03", Bases: []orgaccess.CandidateBasis{orgaccess.BasisRole}}
+	assertCandidates(candidates, orgaccess.CandidatesResolved, []orgaccess.Candidate{role01})
+	// Both people hold the same active role. The membership end, not the
+	// role or applicant identity, must be what changes the candidate set.
+	for _, tc := range []struct {
+		name   string
+		at     time.Time
+		status orgaccess.CandidateStatus
+		want   []orgaccess.Candidate
+	}{
+		{"before end", expiredTo.Add(-time.Microsecond), orgaccess.CandidatesMultiple, []orgaccess.Candidate{role01, role03}},
+		{"at end", expiredTo, orgaccess.CandidatesResolved, []orgaccess.Candidate{role01}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := orgaccess.ResolveCandidates(dataset, approvalCase, policy, tc.at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertCandidates(got, tc.status, tc.want)
+		})
+	}
+	withResponsibility := policy
+	withResponsibility.IncludeResponsibility = true
+	got, err := orgaccess.ResolveCandidates(dataset, approvalCase, withResponsibility, asOf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertCandidates(got, orgaccess.CandidatesMultiple, []orgaccess.Candidate{
+		role01,
+		{PersonID: "person-02", Bases: []orgaccess.CandidateBasis{orgaccess.BasisResponsibility}},
+	})
 	decision, err := orgaccess.DecideApproval(dataset, nil, orgaccess.ApprovalRequest{
 		Case: approvalCase, Actor: "person-01", Action: "approve",
 		ExpectedQuoteDigest: "sha256:1001", Policy: policy, AsOf: asOf,
