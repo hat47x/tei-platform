@@ -151,6 +151,13 @@
       ]
     },
     {
+      "workflow": "tei-auth-security-postgres-ci.yml",
+      "pattern": "TestResolvePersonAgainstRealPostgres",
+      "tests": [
+        "TestResolvePersonAgainstRealPostgres"
+      ]
+    },
+    {
       "workflow": "tei-browse-read-postgres-ci.yml",
       "pattern": "^TestBrowseListPageShowsTheRealRowsInARealBrowser$",
       "tests": [
