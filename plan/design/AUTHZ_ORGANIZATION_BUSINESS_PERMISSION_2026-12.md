@@ -2,7 +2,7 @@
 
 - **状態**：設計＋限定実装（2026-12-14）。合成Go試験、実CLIのfixture一往復、
   実PostgreSQL 17.12での`ResolvePerson`三段と組織Datasetの一スナップショット読み取り
-  （使い捨てDB・スキーマ分離）のPASSを含む。実IdP・実ケース表・Effectは**NOT RUN**。
+  （使い捨てDB・スキーマ分離）のPASSを含む。実IdP・本番の案件表制約・Effectは**NOT RUN**。
   Ownerの意味受理は**NOT ACCEPTED**。
 - **Owner**：#3412（認証方式Provider適合契約）、#1043（Web要求経路・複数認証方式）、
   #2386（組織・所属・職務の標準意味契約）、#1174（Authority/Effect）、
@@ -342,9 +342,18 @@ Person・組織role・Datasetへ写す参照Adapterである。
 合成Datasetを使い、role承認・代理承認（`onBehalfOf`付き）・本人不可・未対応マッピングの
 実行エラーを固定した。**PASS**（0.30s）。
 
-**この実行が確かめないこと**: 実`oapo`表からの読み取り、`oapo.approval_action`の現在の
+`orgaccess_binding_db.go` の `CaseDatabase` は、既存の`oapo.approval_case` /
+`oapo.credit_step` / `oapo.policy` / `oapo.delegation` を読み取り専用でSELECTし、配備固定の
+mapping schema（`person_principal` / `policy_role` / `case_handling_unit`）から
+`OrgAccessBinding`を組み立てる。`TestCaseDatabaseReadsTheExistingTablesAndMappings` を
+使い捨てPostgreSQL 17.12で実行し、**PASS**（0.40s）。caseの`quote_digest`・`tenant`・
+`amount_minor`・`policy_version`・`stage`、policy JSON、delegation行を実表から読み、
+role承認と代理承認（`onBehalfOf`付き）まで通した。
+
+**この実行が確かめないこと**: 本番`oapo`のRole・制約・履歴の完全性、`oapo.approval_action`の
 承認履歴・職務分掌（`Stage.Exclude`はstage IDの宣言で未接続）、承認の実行、Effect/Receipt。
-principalとPersonの対応は配備が決める。**NOT RUN**。
+試験の`oapo`は**最小参照スキーマ**である。principalとPersonの対応は配備が決める。
+`approval_action`とEffectは**NOT RUN**。
 
 ## 10. NOT RUN / NOT ACCEPTED
 
@@ -354,7 +363,7 @@ principalとPersonの対応は配備が決める。**NOT RUN**。
   Membership/Position/Occupancy/RoleAssignment/ResponsibilityのDataset読み取りは、
   使い捨てDBの実表でPASSした（§9.1・§9.3）。残るのは大規模組織のScope選択、
   複数Host間の一貫性、配備の移行手順への組込みであり、**NOT RUN**。
-- **実ケース表**。`oapo.approval_case`の列名・意味に合わせたが、実表の読取り・書込みは
+- **実ケース表**。`oapo.approval_case` / `credit_step` / `policy` / `delegation`の最小参照スキーマからの読取りはPASSした（§9.4）。本番`oapo`の制約・Role・履歴、`approval_action`の現在の承認、書込みは
   していない。`HandlingUnit`の供給元も未決。
 - **承認の実行**。`oapo.approval_action`への書込み、Effect、Receipt、通知、ACK、
   担当者の引継ぎは未実装。

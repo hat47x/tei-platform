@@ -52,8 +52,19 @@ Person/役割/Datasetへ写す参照Adapterである。**第二の承認Engine�
   承認実行も未接続である。
 
 試験 `TestOrgAccessBindingMapsTheExistingApprovalModel` は `testdata/approval-policy-v1.json` と
-合成Datasetで、role承認・代理承認・本人不可・未対応の実行エラーを固定する。実PostgreSQLの
-`oapo`表からの読み取りは**NOT RUN**；このAdapterは値入力の写像だけを行う。
+合成Datasetで、role承認・代理承認・本人不可・未対応の実行エラーを固定する。
+
+`orgaccess_binding_db.go` の `CaseDatabase` は、既存の `oapo.approval_case` /
+`oapo.credit_step` / `oapo.policy` / `oapo.delegation` を**読み取り専用**で読み、
+配備固定のmapping schema（`person_principal` / `policy_role` / `case_handling_unit`）から
+`OrgAccessBinding` を組み立てる。`oapo`表は作成せず、Ownerの移行手順に任せる。
+
+試験 `TestCaseDatabaseReadsTheExistingTablesAndMappings` は、使い捨てPostgreSQLに
+最小の`oapo`表とmapping表を作り、caseの`quote_digest`・`tenant`・`amount_minor`・
+`policy_version`・`stage`、policy JSON、delegation行を実際にSELECTする。`binding.Case`→
+`DecideApproval`まで通し、role承認と代理承認（`onBehalfOf`付き）を確認する。
+これは**既存表の最小参照スキーマ**であり、本番の`oapo`制約・Role・履歴の完全性は保証しない。
+`oapo.approval_action`の承認履歴・職務分掌・Effect/Receiptは**NOT RUN**。
 
 ## 要件ごとの作り
 
