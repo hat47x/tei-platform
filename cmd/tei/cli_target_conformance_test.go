@@ -17,7 +17,8 @@ import (
 // output directory.
 func TestTargetConformancePassesForTheGoGenerator(t *testing.T) {
 	workspaceRoot := exampleWorkspace(t, exampleRowsPass)
-	outDir := filepath.Join(t.TempDir(), "app")
+	// The build directory beside -out must not change the managed revision.
+	outDir := filepath.Join(workspaceRoot, "semantic", "app")
 	code, envelope := runTarget(t,
 		"-workspace", workspaceRoot,
 		"-out", outDir,
@@ -206,5 +207,35 @@ func TestTargetHelpNamesTheConformanceFlag(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "-conformance") {
 		t.Fatalf("help does not name -conformance:\n%s", out.String())
+	}
+}
+
+// The generated Rules are unchanged. An independently edited expectation
+// belongs to another input revision, not to a failed answer from this build.
+func TestTargetConformanceRefusesAnotherExampleRevision(t *testing.T) {
+	first := exampleWorkspace(t, exampleRowsPass)
+	app, err := targetgen.Generate(targetgen.Options{Root: first})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := exampleWorkspace(t, strings.Replace(exampleRowsPass, "4 | satisfied", "4 | not-satisfied", 1))
+	cli := targetCLIArgs{
+		workspace: root, out: filepath.Join(t.TempDir(), "app"), module: "example.com/check",
+		build: true, noCheckout: true, conformance: true,
+	}
+	var buf bytes.Buffer
+	code, err := runTargetConformanceCommand(cli, app, &buf)
+	var response targetEnvelope
+	if err != nil || code != 1 || json.Unmarshal(buf.Bytes(), &response) != nil || response.OK ||
+		response.Error == nil || response.Error.Code != resultCodeTargetConformanceFailed {
+		t.Fatalf("code=%d err=%v output=%s", code, err, buf.String())
+	}
+	report := response.Result.Conformance
+	if report == nil || len(report.Checks) != 5 || report.Checks[2].Name != "examples" ||
+		report.Checks[2].Status != "fail" || !strings.Contains(report.Checks[2].Detail, "no example rows were run") {
+		t.Fatalf("the rows of another revision were not refused separately: %+v", report)
+	}
+	if _, err := os.Stat(cli.out); !os.IsNotExist(err) {
+		t.Fatalf("the conformance run wrote the output directory: %v", err)
 	}
 }
