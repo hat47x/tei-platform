@@ -107,6 +107,7 @@ fingerprint 規則集合と入力の照合値（同じ値なら同じ結果を�
 
 - `origin`: `declared`（宣言のみ）／`derived`（導出のみ）／`overridden`（宣言が導出を置き換えた）。
 - `basis`: どの入力（data の版、persist の版、規則の版）から導いたかを示す照合値。
+- **標準の操作契約（`operation-contract`）の適用範囲**: `origin` が `derived` または `overridden` の操作だけから導出する。`origin=declared` だけの操作は設計意図であり、操作面では宣言と gap を保つが、標準契約は返さず理由（origin と「設計意図」）を返す（#8563）。個別の Query／Capability 契約は別の契約面である。
 - `gap`: 導出できなかった理由の区分（6章）。
 
 規則は次の性質を満たす。

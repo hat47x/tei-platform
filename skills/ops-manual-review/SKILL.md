@@ -33,6 +33,16 @@ description: >-
 tei operations-manual -root <手順書ディレクトリ> -workspace <Workspace>
 ```
 
+## 変更手順書を点検するとき
+
+初回の変更（規則の追加）と二回目の変更（既存規則の書換え）のように、**手順書が名指す対象をこれから作る**場合は、`unresolved-rule` の読み方が変わる。
+
+- 未解決は**変更の対象**でありうる。手順書の誤記とも設計の漏れとも、まず決めない。対象が宣言されていないから未解決なのであり、手順書がそれを宣言される前の状態を書いている。
+- 判断には**状態を作って比べる**。変更前の Workspace、初回の変更を終えた Workspace、二回目の変更を終えた Workspace をそれぞれ用意し、`-workspace` を変えて実行する。未解決の集合が状態ごとに入れ替わること（変更前は両方、初回後は二回目の規則だけ、二回目後は置き換えられた規則だけ）が、変更対象を説明する。
+- `reference/workspace` そのものと照合すると両方の規則が未解決になる。**片方の状態だけで「解決した／していない」と読まない。**
+- 生成シナリオが0件で、全 step が `notGenerated` の `action-kind-not-pattern-capable` になるのは**欠陥ではない**。変更手順書は操作や Query を名指さないため、生成できる scenario が無い。
+- 散文に書かれた規則名は `declared:false` の `proseReferences` であり、未解決の散文参照になる。宣言済みとして答えない。
+
 ## 規程ガバナンスとの突き合わせ
 
 `-governance-workspace`（例: `examples/regulation-governance`）を渡すと、規程の意味モデル・決定表・規則を二つ目の読みとして照合する。
@@ -75,6 +85,7 @@ tei operations-manual -root <手順書ディレクトリ> -workspace <Workspace>
 
 - 試験手順書: checks 9（両方向4件ずつ＋散文参照1件）・候補5・生成シナリオ1（3 step、解析可）・`notGenerated` 8・`diagnostics` 0。
 - SHO手順書の写し: `manual-without-application` 1件・`undesigned-action` 候補8件・生成0件・`notGenerated` 8件。
+- 変更手順書の対（初回と二回目）: 手順書**2冊**（`destination-order-change-first-change` 21 step、`destination-order-change-second-change` 16 step）・`unresolved-rule` **3件**（初回が足す`sales.order_line.unit_price_positive`と、二回目が書換える`sales.order_line.unit_price_non_negative`）・`unresolved-prose-reference` **4件**（同じ2規則で、いずれも`declared:false`）・生成シナリオ**0件**・`notGenerated` **37件**（全stepが`action-kind-not-pattern-capable`）・`diagnostics` 0。**生成シナリオが0件なのは欠陥ではない。** 変更手順書は操作やQueryを名指さないため、生成できるscenarioが無い。三状態（変更前・初回後・二回目後）で未解決の規則が入れ替わることは`internal/opsmanual/change_manual_test.go`が、この封筒の値は`cmd/tei/operations_manual_change_pair_test.go`が固定し、この箇条書きに書いた実測値は`cmd/tei/operations_manual_skill_facts_test.go`が封筒から数え直して照合している。
 - 生成Markdownはシナリオ翻訳に受理され、静的検証（パターン解決のみ）で3 step すべて検証された。実DB・認証・Command・WebのE2E、手順書の期待が実挙動で成立したことは未実施。
 - 関連するGo試験（`internal/opsmanual` の読み取り・境界・方向・散文・SHO）と repository の plan/architecture 検査は通る。
 
@@ -87,6 +98,8 @@ tei operations-manual -root <手順書ディレクトリ> -workspace <Workspace>
 - [試験用手順書（帳票運用）](../../testdata/operations-manual/report-issuance/report-issuance.ops.md)
 - [帳票媒体を宣言する試験Workspace](../../testdata/template-fill)
 - [試験用手順書（復旧運用）](../../testdata/operations-manual/recovery/recovery.ops.md)
+- [試験用手順書（変更手順書の対・初回）](../../testdata/operations-manual/destination-order-change/first-change.ops.md)
+- [試験用手順書（変更手順書の対・二回目）](../../testdata/operations-manual/destination-order-change/second-change.ops.md)
 - [この初版のIssue](https://github.com/hat47x/tei-platform/issues/7965)
 - [規程ガバナンスとの隙間のIssue](https://github.com/hat47x/tei-platform/issues/8125)
 - [帳票・媒体との隙間のIssue](https://github.com/hat47x/tei-platform/issues/8153)

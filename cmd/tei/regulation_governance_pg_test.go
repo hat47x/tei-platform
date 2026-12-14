@@ -159,6 +159,12 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 
 	// The Seed's exceptions under REG-SALES-01, in the Query's ORDER BY
 	// exception_id. EXC-OPS belongs to REG-OPS-02 and must not appear.
+	//
+	// The SET is hand-written from the Seed. The SEQUENCE is not: which collation
+	// orders "EXC-REVOKE-EARLY" before "EXC-REVOKED" is a property of the database
+	// the test is pointed at, not of this repository. Asking the same database to
+	// order the hand-written set keeps the set independent of the implementation
+	// and makes the sequence check portable across collations (#2586).
 	wantKeys := []string{
 		"EXC-ACTIVE", "EXC-EXPIRED", "EXC-FUTURE", "EXC-LATE",
 		"EXC-NO-APPROVAL", "EXC-NO-APPROVER", "EXC-RETAIN", "EXC-REVERSED",
@@ -175,8 +181,9 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 		}
 		keys = append(keys, row.Key)
 	}
-	if !reflect.DeepEqual(keys, wantKeys) {
-		t.Fatalf("keys=%v, want %v", keys, wantKeys)
+	wantOrder := databaseOrderOfKeys(t, db, wantKeys)
+	if !reflect.DeepEqual(keys, wantOrder) {
+		t.Fatalf("keys=%v, want the Seed's keys in the database's ORDER BY order %v", keys, wantOrder)
 	}
 
 	// The rule answers that are not "satisfied". Every other rule answer on
@@ -426,4 +433,38 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 			}
 		})
 	}
+}
+
+// databaseOrderOfKeys asks the database the test is pointed at to order the keys
+// the test wrote by hand. The Query under test declares ORDER BY, and which
+// sequence a collation produces is a property of the host, so hardcoding one
+// collation's answer made the check fail on hosts whose default differs (for
+// example Windows' Japanese_Japan.932, or an ICU default). Ordering the same set
+// here keeps the assertion about the Query's ordering without pinning the order
+// to the collation of the machine that wrote the expectation (#2586).
+func databaseOrderOfKeys(t *testing.T, db *sql.DB, keys []string) []string {
+	t.Helper()
+	rows, err := db.Query(
+		"SELECT k FROM unnest(string_to_array($1, E',')) AS k ORDER BY k",
+		strings.Join(keys, ","),
+	)
+	if err != nil {
+		t.Fatalf("the database could not order the expected keys: %v", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var ordered []string
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			t.Fatalf("scan ordered key: %v", err)
+		}
+		ordered = append(ordered, key)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("read ordered keys: %v", err)
+	}
+	if len(ordered) != len(keys) {
+		t.Fatalf("the database ordered %d keys, want %d", len(ordered), len(keys))
+	}
+	return ordered
 }
