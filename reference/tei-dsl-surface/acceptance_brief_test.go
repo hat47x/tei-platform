@@ -99,6 +99,14 @@ func TestOwnerSummaryCoversEveryDecision(t *testing.T) {
 			t.Fatalf("summary pre-decision section misses %q", command)
 		}
 	}
+	if !strings.Contains(text, "## 判断を記録する書式（コピー用）") {
+		t.Fatalf("summary has no decision-recording template")
+	}
+	for _, field := range []string{"決定日", "判断者", "選んだ選択肢", "受入条件の写し先"} {
+		if !strings.Contains(text, field) {
+			t.Fatalf("decision template misses %q", field)
+		}
+	}
 	rowPattern := regexp.MustCompile(`(?m)^\| (D[0-9]+) \|`)
 	seen := map[string]bool{}
 	for _, m := range rowPattern.FindAllStringSubmatch(text, -1) {

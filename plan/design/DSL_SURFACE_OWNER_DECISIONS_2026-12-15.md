@@ -51,6 +51,24 @@
 | D7 | `tei dsl -file fixtures/sales.demo.dsl -script <:checkを含むscript>` | 正しい表は`ok 3 checks`、反転表は`mismatch …` |
 
 詳細と出力全文は[実行記録](../../plan/evidence/P0_4_DSL_SURFACE_2026-12-13/README.md)の§2.26・§2.32・§2.33にある。
+
+## 判断を記録する書式（コピー用）
+
+判断材料の該当節へ、次の形で1件ずつ追記する（他のDの「未判断」はそのまま残す）。
+
+```text
+D<n>: 決定
+- 決定日: YYYY-MM-DD
+- 判断者: <owner>
+- 選んだ選択肢: A / B / C（選んだ番号と1行の内容）
+- 理由: <根拠となった材料・実測>
+- 受入条件の写し先: <設計文書の節・Draftsの項目>
+- 置換対象 / 維持: <Draftsに列挙した既存テスト>
+- 確認: `ael check` clean・`repository-plan-check` exit 0・PASS数一致
+```
+
+記録後は次の順で行う: ①受入条件を独立Expectedとして追加（先に落とす）→②実装→③置換/維持テストの更新→
+④[作業手順](DSL_SURFACE_POST_DECISION_PROCEDURE_2026-12-15.md)の完了条件→⑤サマリの状態欄を「判断済み」へ変更。
 ## `plan/NOW.md` の到達点との対応（判断の優先順位づけ用）
 
 NOWの5ステップに対し、各判断がどこで効くかを1行で示す。

@@ -36,6 +36,7 @@
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
+| 判断の記録書式 | PASS | Ownerサマリに決定日・判断者・選択肢・理由・受入条件写し先・置換/維持・確認のテンプレート | `TestOwnerSummaryCoversEveryDecision` |
 | 判断前確認コマンドの集約 | PASS | OwnerサマリがD1〜D7のread-only確認コマンドと期待を1表で提示 | `TestOwnerSummaryCoversEveryDecision` |
 | D1/D4/D7の判断前確認 | PASS | `tei commands`にdsl無し、5列表のdescription/display投影と列外拒否、`:check`のok/mismatch | `TestDecisionOptionsCanBeEnumeratedFromTheCLI`・`TestDataTableColumnsFixtureProjectsFiveColumns` |
 | D2/D3の判断前確認 | PASS | `.dsl`のみWorkspaceはvalidateが警告・exit 0（読まない）、`-project`は`per`を残すが製品再読でScopeRelation空・E_RULE_SCOPE（運搬の差） | `TestDecisionOptionsCanBeEnumeratedFromTheCLI` |
@@ -85,6 +86,7 @@
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
+| 判断の記録書式 | PASS | Ownerサマリに決定日・判断者・選択肢・理由・受入条件写し先・置換/維持・確認のテンプレート | `TestOwnerSummaryCoversEveryDecision` |
 | 判断前確認コマンドの集約 | PASS | OwnerサマリがD1〜D7のread-only確認コマンドと期待を1表で提示 | `TestOwnerSummaryCoversEveryDecision` |
 | D1/D4/D7の判断前確認 | PASS | `tei commands`にdsl無し、5列表のdescription/display投影と列外拒否、`:check`のok/mismatch | `TestDecisionOptionsCanBeEnumeratedFromTheCLI`・`TestDataTableColumnsFixtureProjectsFiveColumns` |
 | D2/D3の判断前確認 | PASS | `.dsl`のみWorkspaceはvalidateが警告・exit 0（読まない）、`-project`は`per`を残すが製品再読でScopeRelation空・E_RULE_SCOPE（運搬の差） | `TestDecisionOptionsCanBeEnumeratedFromTheCLI` |
