@@ -214,7 +214,7 @@ tei project-index -workspace <root>
 - 封筒は `schemaVersion: tei.cli.project-index/v0`、`ok`、`result`。
 - `result.mode` は `indexed` または `unindexed`。
 - `result.features` は索引のファイル順。各要素は `id`、`title`、`summary`、`file`、`dir`、`parent`、`parentSource`、`depth`、`entries`、`requires`、`files`、`children`。
-- `result.references` は宣言参照の一覧。`kind` は `feature` または `subject`。
+- `result.references` は依存辺の一覧。`kind` は `feature` または `subject`。`declared: false, observed: true` は、`requires` に無いがこの Load で観測した単位依存であり、警告と対で載る。
 - `result.findings` は `code`、`severity`、`message`、`path`、任意の `range`。エラーを先に、パスと位置で安定に並べる。
 - `result.coverage` は `indexedRoots`、`managedFiles`、`ownedFiles`、`unowned`。
 - `result.startHere` は §8 の入口列。

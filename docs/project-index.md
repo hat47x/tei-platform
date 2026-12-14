@@ -108,7 +108,7 @@ tei project-index -workspace <work-dir> -format text
 
 JSON の `result.startHere` が、根から子への読み順です。各要素の `summary` を読み、自分の課題に合う最初の単位で止まり、`file` の索引と `entries` の文書を開きます。
 
-`result.features` は単位ごとの所有ファイルと子、`result.references` は依存、`result.findings` は直すべき点、`result.coverage` は所有の被覆です。`mode` が `unindexed` のときは、索引がまだ無いだけです。
+`result.features` は単位ごとの所有ファイルと子、`result.references` は依存（`declared` は索引の行、`observed` はこの Load の Source Index）、`result.findings` は直すべき点、`result.coverage` は所有の被覆です。`mode` が `unindexed` のときは、索引がまだ無いだけです。
 
 この投影は「どこから読むか」を答えます。実装済み・検証済み・実行時に依存が満たされることは答えません。それらは `tei validate`、`tei status`、実際の実行と、別の検証根拠で確かめます。
 

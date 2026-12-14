@@ -138,6 +138,10 @@ type Index struct {
 	Findings   []Finding          `json:"findings"`
 	Coverage   Coverage           `json:"coverage"`
 	StartHere  []StartHere        `json:"startHere"`
+	// observedOnly holds unit-level uses that no `requires` row declared. It
+	// is merged into References so a reader sees both declarations and what
+	// this Load actually read; it is not serialized separately.
+	observedOnly []Reference
 }
 
 // Build projects the feature map from the Load's managed inventory, the
@@ -197,6 +201,10 @@ func Build(managed []workspace.ManagedFile, indexes []workspace.FeatureIndex, so
 	out.Roots = rootsOf(out.Features)
 	out.StartHere = startHere(out.Features)
 	out.References = referencesOf(out.Features)
+	for _, observed := range out.observedOnly {
+		out.References = append(out.References, observed)
+	}
+	sortReferences(out.References)
 	sortFindings(out.Findings)
 	return out
 }
@@ -654,6 +662,13 @@ func assignObserved(features []Feature, byID map[core.CanonicalID]int, owned map
 			Message: fmt.Sprintf("feature %s reads subjects declared in feature %s, but its index does not require that feature; add a requires row or move the read into a shared unit", observedEdge.from, observedEdge.to),
 			Path:    features[byID[observedEdge.from]].File,
 		})
+		// Keep the observed edge in the reference projection. A reader who asks
+		// "what does this unit read" must not have to infer it from a finding's
+		// message, and Declared=false says the authored index has no row for it.
+		out.observedOnly = append(out.observedOnly, Reference{
+			From: observedEdge.from, To: string(observedEdge.to), Kind: "feature",
+			Declared: false, Observed: true, Evidence: observedEdge.evidence,
+		})
 	}
 }
 
@@ -744,16 +759,25 @@ func referencesOf(features []Feature) []Reference {
 			})
 		}
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].From != out[j].From {
-			return out[i].From < out[j].From
-		}
-		if out[i].Kind != out[j].Kind {
-			return out[i].Kind < out[j].Kind
-		}
-		return out[i].To < out[j].To
-	})
 	return out
+}
+
+func sortReferences(references []Reference) {
+	sort.Slice(references, func(i, j int) bool {
+		if references[i].From != references[j].From {
+			return references[i].From < references[j].From
+		}
+		if references[i].Kind != references[j].Kind {
+			return references[i].Kind < references[j].Kind
+		}
+		if references[i].To != references[j].To {
+			return references[i].To < references[j].To
+		}
+		if references[i].Declared != references[j].Declared {
+			return references[i].Declared
+		}
+		return references[i].Observed && !references[j].Observed
+	})
 }
 
 func sortRequirements(requirements []Requirement) {
