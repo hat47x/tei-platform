@@ -228,14 +228,37 @@ func TestDependencyClosureWalksADeclaredPlugin(t *testing.T) {
 func TestFindDeclaredPluginDoesNotChooseAVersionByOrder(t *testing.T) {
 	first := plugin.Definition{ID: "tei.clock.consumer", Version: "1.0.0"}
 	second := plugin.Definition{ID: "tei.clock.consumer", Version: "2.0.0"}
+	// With no -version only a unique declaration is accepted; two versions are
+	// refused whatever order the catalog holds them in, so position never picks
+	// the root (this matters because -world keeps the decoded array order).
 	for _, definitions := range [][]plugin.Definition{{first, second}, {second, first}, {first, first}} {
-		if _, err := findDeclaredPlugin(definitions, "tei.clock.consumer"); err == nil ||
+		if _, err := findDeclaredPlugin(definitions, "tei.clock.consumer", ""); err == nil ||
 			!strings.Contains(err.Error(), "multiple declarations") {
 			t.Fatalf("ambiguous declaration must be refused: %v", err)
 		}
 	}
-	got, err := findDeclaredPlugin([]plugin.Definition{second}, "tei.clock.consumer")
+	got, err := findDeclaredPlugin([]plugin.Definition{second}, "tei.clock.consumer", "")
 	if err != nil || got.Version != "2.0.0" {
 		t.Fatalf("unique declaration: got %v, err %v", got.Version, err)
+	}
+
+	// -version selects deterministically, in any order, and a version the catalog
+	// does not declare is refused by name.
+	for _, definitions := range [][]plugin.Definition{{first, second}, {second, first}} {
+		if _, err := findDeclaredPlugin(definitions, "tei.clock.consumer", "1.0.0"); err != nil {
+			t.Fatalf("explicit version must select it regardless of order: %v", err)
+		}
+		selected, err := findDeclaredPlugin(definitions, "tei.clock.consumer", "2.0.0")
+		if err != nil || selected.Version != "2.0.0" {
+			t.Fatalf("explicit version 2.0.0: got %v, err %v", selected.Version, err)
+		}
+	}
+	if _, err := findDeclaredPlugin([]plugin.Definition{first, second}, "tei.clock.consumer", "3.0.0"); err == nil ||
+		!strings.Contains(err.Error(), `is not declared at version "3.0.0"`) {
+		t.Fatalf("unknown version must be refused by name: %v", err)
+	}
+	// A version is not a wildcard for another id.
+	if _, err := findDeclaredPlugin([]plugin.Definition{first, second}, "tei.clock.absent", "1.0.0"); err == nil {
+		t.Fatal("a different id at that version must not be selected")
 	}
 }

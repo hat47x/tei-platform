@@ -54,9 +54,11 @@ type pluginDependencyClosureDeclared struct {
 //
 // Exactly one of -package and -plugin selects the input: package bytes, or a
 // plugin the Workspace already declares. Exactly one of -workspace and -world
-// supplies the catalog the closure is judged against. Neither mode selects an
-// environment, invokes a provider or decides adoption.
-func pluginDependencyClosureJSON(out io.Writer, packagePath, pluginID, workspacePath, worldPath string, extraArgs int) (int, error) {
+// supplies the catalog the closure is judged against. -version selects one
+// declaration when the workspace declares the same id at several versions; it
+// belongs to the declared mode only, because package bytes already fix a version.
+// Neither mode selects an environment, invokes a provider or decides adoption.
+func pluginDependencyClosureJSON(out io.Writer, packagePath, pluginID, pluginVersion, workspacePath, worldPath string, extraArgs int) (int, error) {
 	if packagePath == "" && pluginID == "" {
 		return resultInvalidArgument(out, "plugin-dependency-closure",
 			"plugin-dependency-closure requires exactly one of -package or -plugin")
@@ -64,6 +66,12 @@ func pluginDependencyClosureJSON(out io.Writer, packagePath, pluginID, workspace
 	if packagePath != "" && pluginID != "" {
 		return resultInvalidArgument(out, "plugin-dependency-closure",
 			"plugin-dependency-closure accepts only one of -package or -plugin: they name different inputs to the same walk")
+	}
+	// -version picks among declarations, so it has no meaning for package bytes.
+	// Ignoring it silently would let a caller believe they had selected a version.
+	if packagePath != "" && pluginVersion != "" {
+		return resultInvalidArgument(out, "plugin-dependency-closure",
+			"plugin-dependency-closure accepts -version only with -plugin: package bytes already fix the version")
 	}
 	if (workspacePath == "") == (worldPath == "") {
 		return resultInvalidArgument(out, "plugin-dependency-closure", "plugin-dependency-closure requires exactly one of -workspace or -world")
@@ -78,7 +86,7 @@ func pluginDependencyClosureJSON(out io.Writer, packagePath, pluginID, workspace
 	catalog := plugin.Catalog{Plugins: w.Plugins, Bundles: w.Bundles}
 
 	if pluginID != "" {
-		declared, err := findDeclaredPlugin(w.Plugins, pluginID)
+		declared, err := findDeclaredPlugin(w.Plugins, pluginID, pluginVersion)
 		if err != nil {
 			return resultInvalidArgument(out, "plugin-dependency-closure", err.Error())
 		}
@@ -123,21 +131,43 @@ func pluginDependencyClosureJSON(out io.Writer, packagePath, pluginID, workspace
 
 // findDeclaredPlugin reads a unique declaration from the supplied catalog.
 // It does not choose a version or fall back to another id.
-func findDeclaredPlugin(plugins []plugin.Definition, id string) (plugin.Definition, error) {
+// findDeclaredPlugin reads a declaration from the supplied catalog.
+//
+// # Why a version is needed
+//
+// A Workspace can declare the same plugin id at several versions. The loaded
+// catalog's order must never decide which one a reader walked: for -workspace the
+// loader normalizes the order, but for -world the decoded array keeps whatever
+// order the JSON had, so an order-based pick would answer differently depending
+// on the input path. This lookup therefore does not choose by position:
+//
+//   - version == "": only a unique declaration is accepted. Two versions are an
+//     ambiguity and are refused, so no order can pick the root.
+//   - version != "": the declaration with that exact version is selected; a
+//     version the catalog does not declare is refused by name.
+//
+// It does not fall back to another id or another version.
+func findDeclaredPlugin(plugins []plugin.Definition, id, version string) (plugin.Definition, error) {
 	var found plugin.Definition
 	matches := 0
 	for _, definition := range plugins {
-		if string(definition.ID) == id {
-			found = definition
-			matches++
+		if string(definition.ID) != id {
+			continue
 		}
+		if version != "" && definition.Version != version {
+			continue
+		}
+		found = definition
+		matches++
 	}
-	switch matches {
-	case 0:
-		return plugin.Definition{}, fmt.Errorf("plugin %s is not declared in the supplied catalog", id)
-	case 1:
+	if matches == 1 {
 		return found, nil
-	default:
-		return plugin.Definition{}, fmt.Errorf("plugin %s has multiple declarations in the supplied catalog: -plugin requires one unambiguous declaration", id)
 	}
+	if matches > 1 {
+		return plugin.Definition{}, fmt.Errorf("plugin %s has multiple declarations at version %q in the supplied catalog: -plugin requires one unambiguous declaration", id, version)
+	}
+	if version != "" {
+		return plugin.Definition{}, fmt.Errorf("plugin %s is not declared at version %q in the supplied catalog", id, version)
+	}
+	return plugin.Definition{}, fmt.Errorf("plugin %s is not declared in the supplied catalog", id)
 }
