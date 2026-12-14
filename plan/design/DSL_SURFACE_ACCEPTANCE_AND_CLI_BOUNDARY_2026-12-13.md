@@ -208,6 +208,18 @@ immutable/roleは拒否、Relationはnative `data`宣言のみ。
 - 判断に必要な問い: refuteの宣言が「読み取った行の集合」を指すのか「operatorの入力」を指すのか。
   どちらが正本かはOwner/設計の決定が前提。決定後に独立Expectedを写す。
 
+**製品側の明示理由（実測、2026-12-15）**: `internal/syntax/rule_authoring_validation.go`は、
+refute/confirmを拒否する理由をコードコメントで述べている（「refutationはwitnessされたcounterexampleが
+決定的だと言う。全行読み入力が無ければ規則は1レコードだけを読み、witnessすべき行が無い」／
+「a refutation is about the rows a rule reads」）。つまり製品の**規則適用モデル**は
+「per-record規則＝1レコードに問う」であり、その model では行集合flagが意味を持たない。
+
+本Referenceのper-record規則は、主語Dataの**行集合を1行ずつ評価して畳む**独自解釈
+（`decideEach`。全行成立なら`all-rows-hold`、反例で`counterexample-at-row-N`）。したがってD5の差は
+flag単体ではなく、**per-record規則の適用モデル**（1レコードか行集合か）の差に由来する。
+この差をどう扱うかがOwner判断の本体であり、flagだけを製品規則へ合わせると規則の答えの形
+（行を畳む／1レコード）も同時に決める必要がある。
+
 **選択肢Aを選んだ場合の見積り（実測ベース、2026-12-15）**
 
 対象は`fixtures/*.dsl`をloweringして集計した結果、**offending operatorは`sales.within`1つのみ**で、

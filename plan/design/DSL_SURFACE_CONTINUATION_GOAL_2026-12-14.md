@@ -85,7 +85,7 @@ TEIの標準データ型・データ構造・演算・意味Role・写像を発�
   本Surface（括弧省略Clojure系・`tei dsl`）とは別物。混同しない。
 ## 毎ラウンドの進め方
 
-1. `git fetch origin main` → rebase → `go build ./cmd/tei`。
+1. `git fetch origin main` → rebase → `go build ./cmd/tei` → `go run ./cmd/tei ael check -root . -format text`（変更前後でcleanを確認）。
 2. `go test ./reference/tei-dsl-surface/...`（375 PASS基準）、`go test ./reference/... -timeout 20m`（exit 0）。
 3. `go test ./cmd/tei -run 'TestDsl|TestAcceptedCommandsMatchDispatch|TestSharedFlagNamesFollowTheDispatchTable|TestCommandCatalogReadOnlyDiscovery|TestProjectedOneConceptWorkspaceValidates'`。
 4. drift guardの結果を確認し、製品変化があれば追随か範囲外化を行う。
