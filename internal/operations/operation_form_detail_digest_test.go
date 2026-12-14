@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"tei/internal/application"
 	"tei/internal/core"
 	"tei/internal/semantic"
 )
@@ -95,8 +96,36 @@ func TestDetailDigestCollisionRefusesAPIProjection(t *testing.T) {
 	world := collectionTestWorld(true)
 	world.Semantics[0].Capabilities[0].DetailGuard = semantic.DetailGuardDigest
 	const operationID = "order_entry.save_collection.sales.order"
-	if _, err := BuildOperationAPI(world, "order_entry", operationID); err != nil {
+	const route = "/orders/collection"
+	capability := world.Semantics[0].Capabilities[0].ID
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns,
+		application.Pattern{
+			ID:         "order_entry.collection_http",
+			Kind:       application.PatternCommand,
+			Capability: capability,
+			Interaction: &application.Interaction{
+				Commands: []application.InteractionCommand{{
+					Capability: capability,
+					Bindings: []application.InteractionBinding{{
+						Entry:      "http-api",
+						Route:      route,
+						Method:     "post",
+						BodyFormat: "json",
+					}},
+				}},
+			},
+		},
+	)
+	normal, err := BuildOperationAPI(world, "order_entry", operationID)
+	if err != nil {
 		t.Fatalf("unambiguous digest API: %v", err)
+	}
+	method, ok := normal.Paths[route]["post"]
+	if !ok || method.OperationID != operationID || normal.XTeiTransport.Binding != "http-api" {
+		t.Fatalf("normal collection API does not publish its declared POST: %+v", normal)
+	}
+	if len(normal.Components.Schemas) == 0 {
+		t.Fatal("normal collection API does not publish its schemas")
 	}
 	world.Semantics[0].Data[0].Attributes = append(world.Semantics[0].Data[0].Attributes,
 		semantic.Attribute{ID: "sales.order.detail_digest", Symbol: "detailDigest", TypeRef: "std.code"})
