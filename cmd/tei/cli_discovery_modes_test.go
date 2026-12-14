@@ -250,6 +250,8 @@ func TestDiscoveryModesAreAClosedAdvertisedSet(t *testing.T) {
 		resultModeAdoptionProgress: true, resultModeAdoptionActions: true,
 		resultModeAdoptionOverview: true, resultModeAdoptionEvidence: true,
 		resultModeAdoptionModel: true,
+		// project-index -trace returns one feature's path instead of the map.
+		resultModeTrace: true,
 	}
 	for _, record := range commandCatalog().Commands {
 		for _, mode := range record.Modes {

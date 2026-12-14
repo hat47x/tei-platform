@@ -674,11 +674,13 @@ tei decide -workspace examples/regulation-governance \
 `-values` では導出しない範囲一致のみを指定します。この合成記録での期待は
 `exception-covers` です（`cmd/tei/cli_decide_record_test.go`）。取消日は取得済みで値がない場合に
 空文字を明示し、キー欠落（未取得）とは区別します。取消日が承認より前、または評価時点
-以前なら承認事実の導出は不成立です。要求role等を
+以前なら承認事実の導出は不成立です。申請者・承認者が取得済みで値がない場合も不成立であり、
+未取得は判定不能のままです（他の規則で不成立が確定する場合を除く）。要求role等を
 含むSQL経路との全述語の意味一致は #8412 の未完了受入であり、実運用の認可を示す例ではありません。
 
 **`-format markdown` を付けると、どの入力が・どの規則から導かれたかがページに出ます。**
-上の記録で実物の `tei` を走らせた出力の一部です。
+上の記録で旧版の `tei` を走らせた出力の一部です。現在の宣言では
+`governance.exception.approved_by_is_stated` の直後に `governance.exception.requested_by_is_stated` が加わります。
 
 ```
 ## 導出した入力

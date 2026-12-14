@@ -1,14 +1,16 @@
 # 認証認可・組織・業務権限の標準合成 — 動的承認と代理の実装境界
 
 - **状態**：設計＋限定実装（2026-12-14）。合成Go試験、実CLIのfixture一往復、
-  実PostgreSQL 17.12での`ResolvePerson`三段（使い捨てDB・スキーマ分離）のPASSを含む。
-  実IdP・実ケース表・Effect・CLIのCI配線は**NOT RUN**。Ownerの意味受理は**NOT ACCEPTED**。
+  実PostgreSQL 17.12での`ResolvePerson`三段と組織Datasetの一スナップショット読み取り
+  （使い捨てDB・スキーマ分離）のPASSを含む。実IdP・本番の案件表制約・Effectは**NOT RUN**。
+  Ownerの意味受理は**NOT ACCEPTED**。
 - **Owner**：#3412（認証方式Provider適合契約）、#1043（Web要求経路・複数認証方式）、
   #2386（組織・所属・職務の標準意味契約）、#1174（Authority/Effect）、
   #5875（代理・再委任）、#2020（Tenant分離）、#1656（行・列Scope）、#2516（開示）。
 - **実装**：
   - `internal/security/orgaccess`（`ResolvePerson`、`ResolveCandidates`、`GrantDelegation`、
     `RevokeDelegation`、`ActiveDelegations`、`DecideApproval`）
+  - `internal/security/orgaccess/postgres`（配備固定の表からDatasetを一スナップショットで読む）
   - `tools/reference-org-access`（実CLI、Ed25519署名付きfixtureトークン、JSON結果）
 - **関連**：[IDENTITY_LINK_AND_ORGANIZATION_BINDING_2026-12](IDENTITY_LINK_AND_ORGANIZATION_BINDING_2026-12.md)、
   [ORGANIZATION_STAGED_MODELING_PLAN_2026-11](ORGANIZATION_STAGED_MODELING_PLAN_2026-11.md) S4/WU-09/WU-10、
@@ -144,7 +146,7 @@ Membershipは持たない。このスライスは**PersonとMembershipの対応�
 消さない。`ActiveDelegations`は現在有効な代理だけを返す。
 
 - 再委任なし（深さ0）。委任者が同じ役割の代理人であるとき`ErrDelegationChain`。
-- 循環は`ErrDelegationCycle`。2ノード・3ノードの循環を試験で固定する。
+- 循環は`ErrDelegationCycle`。2ノード・3ノードの循環を試験で固定する。**新しい委任の期間と重なる既存委任**を対象にし、asOf時点で未来の委任も含める（未来の委任が後で循環を閉じる経路を残さない）。
 - 期間は**閉区間** `[From, To]`。既存の受注支援のDG-08と同じ。
 - Scope（Case/Tenant）は記録だけ。空は制限なし。所属からTenantを推測しない。
 - 取消しのActor/Basisは必須だが、取り消す現在の権限は検証しない。Hostの現在Authorityが
@@ -286,16 +288,82 @@ GOTOOLCHAIN=go1.26.12 go run ./tools/reference-org-access \
 昇格させていないこと、また`legacyauthorization`のAdapterを置き換えていないことも
 同時に保つ。実DB・実Hostの認可経路は**NOT RUN**。
 
+### 9.3 組織Datasetの実表読み取り（2026-12-14）
+
+`internal/security/orgaccess/postgres.Loader` は、配備が固定した表から
+`Dataset`を`REPEATABLE READ`・`READ ONLY`の一取引で読む。表・列は配備の契約であり、
+要求本文から読まない。`SchemaSQL()`は参照用DDLで、適用は配備の移行手順が行う。
+
+ここで読むのは各表の可視行であり、同一スナップショットと必要範囲の完全性は別の条件である。
+参照実装は、配備によって候補導出に必要な全行と参照整合性が保証されることを前提とする。
+RLS・ビュー等の不可視行、欠損参照、別接続による読取り途中の更新の実DB対照は未検証。
+行が0件でも、必要範囲の完全性が未確認なら候補なしを確定しない。Scopeを絞る場合も必要な
+行と関係を満たす根拠が要る。Loaderはこれらの完全性を検査せず、権限を発行しない。
+
+`TestLoaderReadsTheOrganizationDatasetFromRealPostgres` を、PostgreSQL 17.12の
+使い捨てDB（スキーマは試験ごとに生成し終了時に`DROP SCHEMA`）で実行した。**PASS**
+（loader test 2.44s、package 5.43s）。責任経由と所属終端の追加対照も同じ実行でPASSした。
+
+| 確認 | 実表の入力 | 結果 |
+| --- | --- | --- |
+| Person/OrgUnit/Position/Membership/Occupancy/RoleAssignment/Responsibilityの読み取り | 3人・2 unit・1 position・3 membership（うち1件期限切れ）・1 occupancy・2 role・1 responsibility | 期待件数と順序のDataset（責任経由を含む） |
+| 期限切れ所属の除外 | 同じ有効approver roleを持つperson-01・03 | 所属終端直前は01・03、終端ちょうどとasOfでは01のみ |
+| 責任経由 | 有効な所属と責任を持つperson-02 | IncludeResponsibility時に01（role）・02（responsibility） |
+| 承認適格性 | 同じDatasetとケース（applicant=person-03） | `eligible/role` |
+| 読み取り元の欠落 | `role_assignment`表をDROP | 実行エラー（空の組織に丸めない） |
+| 未構成 | nil pool・不正schema | 読み取り前に拒否 |
+
+**この実行が確かめないこと**: 複数Host間の一貫性、大規模組織での全件読みの性能、
+配備の移行手順への組込み、Scope・参照整合性の保証、読取り途中の同時更新、
+実ケース表との接続、承認の実行。CIの
+`tei-auth-security-postgres-ci.yml`は`./internal/security/orgaccess/...`を走らせ、
+`TestResolvePersonAgainstRealPostgres`と
+`TestLoaderReadsTheOrganizationDatasetFromRealPostgres`の**各3回PASS**を要求し、
+SKIP・FAILを拒否する。**このHEADでのCI実行はNOT RUN**（ローカルの使い捨てDBのPASSだけを
+証拠にする）。
+
+### 9.4 案件固有モデルとのバインディング（2026-12-14）
+
+`tools/reference-order-assist-provider-offline/orgaccess_binding.go` は、既存の受注支援の
+`approval_case` / `credit_step` / `delegation` / 承認policyの値を、`orgaccess`の
+Person・組織role・Datasetへ写す参照Adapterである。
+
+| 入力（既存案件モデル） | 写像 | 未対応時の扱い |
+| --- | --- | --- |
+| `oapo.approval_case.case_id` / `quote_digest` / `tenant` / `policy_version` | `orgaccess.Case`の同名列 | 欠落は実行エラー |
+| `oapo.credit_step.amount_minor` | `Case.AmountMinor` | — |
+| `oapo.approval_case.applicant`（principal） | 配備の`PersonByPrincipal`でPersonへ | 未対応は**拒否ではなく実行エラー** |
+| policyの現在stage role | `OrgRoleByPolicyRole`で組織roleへ | 未対応は実行エラー |
+| caseの処理組織 | `HandlingUnitByCase`でOrgUnitへ | 未対応は実行エラー |
+| `oapo.delegation`の現在行 | `DelegationRecord`→`orgaccess.Delegation`（日付は閉区間の業務日） | principal/role未対応は実行エラー |
+
+`TestOrgAccessBindingMapsTheExistingApprovalModel` は、実在の
+`testdata/approval-policy-v1.json`（`discount-approval/v1`、stage `S1-manager` role `manager`）と
+合成Datasetを使い、role承認・代理承認（`onBehalfOf`付き）・本人不可・未対応マッピングの
+実行エラーを固定した。**PASS**（0.30s）。
+
+`orgaccess_binding_db.go` の `CaseDatabase` は、既存の`oapo.approval_case` /
+`oapo.credit_step` / `oapo.policy` / `oapo.delegation` を読み取り専用でSELECTし、配備固定の
+mapping schema（`person_principal` / `policy_role` / `case_handling_unit`）から
+`OrgAccessBinding`を組み立てる。`TestCaseDatabaseReadsTheExistingTablesAndMappings` を
+使い捨てPostgreSQL 17.12で実行し、**PASS**（0.40s）。caseの`quote_digest`・`tenant`・
+`amount_minor`・`policy_version`・`stage`、policy JSON、delegation行を実表から読み、
+role承認と代理承認（`onBehalfOf`付き）まで通した。
+
+**この実行が確かめないこと**: 本番`oapo`のRole・制約・履歴の完全性、`oapo.approval_action`の
+承認履歴・職務分掌（`Stage.Exclude`はstage IDの宣言で未接続）、承認の実行、Effect/Receipt。
+試験の`oapo`は**最小参照スキーマ**である。principalとPersonの対応は配備が決める。
+`approval_action`とEffectは**NOT RUN**。
+
 ## 10. NOT RUN / NOT ACCEPTED
 
 - **実IdP**。トークンは固定鍵のfixture。JWKSの取得・更新、鍵のTrust・失効、SAML、
   Authorization Code + PKCE、state/nonce、Session/Cookie/CSRFは未接続。
-- **実PostgreSQLの組織Data**。Identity Link／Person Link／組織Personの実在の三段は、
-  使い捨てDBの実表でPASSした（§9.1）。一方、Membership/Position/Occupancy/
-  RoleAssignment/Responsibilityを実表から読む`Dataset`の供給路は未実装であり、
-  候補導出と適格性はメモリ上の値入力だけである。CIへの配線はあるが、このHEADでの
-  実CI実行は未確認。
-- **実ケース表**。`oapo.approval_case`の列名・意味に合わせたが、実表の読取り・書込みは
+- **実PostgreSQLの組織Data**。Identity Link／Person Link／組織Personの実在の三段と、
+  Membership/Position/Occupancy/RoleAssignment/ResponsibilityのDataset読み取りは、
+  使い捨てDBの実表でPASSした（§9.1・§9.3）。残るのは大規模組織のScope選択、
+  複数Host間の一貫性、配備の移行手順への組込みであり、**NOT RUN**。
+- **実ケース表**。`oapo.approval_case` / `credit_step` / `policy` / `delegation`の最小参照スキーマからの読取りはPASSした（§9.4）。本番`oapo`の制約・Role・履歴、`approval_action`の現在の承認、書込みは
   していない。`HandlingUnit`の供給元も未決。
 - **承認の実行**。`oapo.approval_action`への書込み、Effect、Receipt、通知、ACK、
   担当者の引継ぎは未実装。
@@ -313,10 +381,9 @@ GOTOOLCHAIN=go1.26.12 go run ./tools/reference-org-access \
    `tools/reference-declared-mechanism-wiring`の基準に「参照CLIと試験だけが呼ぶ」と
    記録した。製品入口を足す場合は、既存の`cli_contract`・help・失敗コード・
    `authorityLimits`の契約に従い、第二の認可Engineを作らない。
-1. **実PostgreSQLのDataset読み取り**。既存の`orgperson/postgres`・`personlink/postgres`
-   と同じ形で、配備が固定した表からPerson/Membership/Position/Occupancy/
-   RoleAssignment/Responsibilityを読む。空DSNを拒否し、SKIPを合格にしない独立Expectedを
-   実PostgreSQLで走らせる。
+1. **実PostgreSQLのDataset読み取り（実装済み、§9.3）**。次は大規模組織で読むScopeの
+   選択（全件読みか、対象OrgUnit/Personに絞るか）と、複数Host間の一貫性・移行手順への
+   組込みを、実DeploymentのOwner判断で行う。
 2. **`security.authorize`との接続**。`orgaccess.Decision`を直接Grantにせず、既存の
    `legacyauthorization.Adapter`へ渡す現在の組織文脈（候補・代理・版）のResolverとして
    接続する。Grantの発行は既存Adapterだけが行う。

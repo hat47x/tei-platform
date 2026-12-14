@@ -79,6 +79,21 @@ func cloneStringSetMap(in map[string][]string) map[string][]string {
 // The declarations migrated so far. Each row is written once here; the
 // catalogue entry is versionCommandDecl.record() etc.
 var (
+	// aelCommandDecl publishes the AEL entry point in the read-only discovery
+	// catalogue. Effect "read-only" follows the catalogue's definition: it does
+	// not change canonical meaning. `ael verify` executes the command
+	// conditions the declaration names, so those commands can write; the Output
+	// text states that boundary instead of hiding it.
+	aelCommandDecl = cliCommandDecl{
+		Name:          "ael",
+		Effect:        "read-only",
+		Required:      []string{"no flags are required"},
+		Optional:      []string{"-root", "-declaration", "-format", "-fail-on", "-only"},
+		Output:        "json (check: tei.ael.check/v0; verify: tei.ael.verify/v0); text when -format text. verify runs the declared command conditions in the repository root, so the effect on files is theirs, and the report names what it actually ran.",
+		SchemaVersion: "tei.cli.ael/v0",
+		JSONContract:  "plain",
+	}
+
 	versionCommandDecl = cliCommandDecl{
 		Name:          "version",
 		Effect:        "read-only",
@@ -407,10 +422,11 @@ var (
 		Name:          "project-index",
 		Effect:        "read-only",
 		Required:      []string{"-workspace"},
-		Optional:      []string{"-format text: the reading order, purposes, first documents, references and findings for a first-time reader", "-json: the envelope spelling of -format json"},
-		Output:        "json; the feature tree, first-reading order, file ownership, declared and observed references, coverage, and findings from the Workspace's index.tei.md documents; an unindexed Workspace is a valid empty map, not an error. -format text writes the same projection for a reader",
+		Optional:      []string{"-format text: the reading order, purposes, first documents, references and findings for a first-time reader", "-format markdown: a reading-order section a README can carry", "-json: the envelope spelling of -format json", "-trace <feature-id>: project one feature's hierarchy path, entries, files, requirements, incoming and outgoing references, reading position and findings instead of the whole map", "-recorded <map.json>: compare a recorded project-index map with the current projection"},
+		Output:        "json; the feature tree, first-reading order, file ownership, declared and observed references, coverage, and findings from the Workspace's index.tei.md documents; an unindexed Workspace is a valid empty map, not an error. -format text writes the same projection for a reader. -format markdown writes a README section. -trace projects one feature's path; an unknown feature is an error, not an empty map. -recorded compares a recorded map with this projection; stale is not a process failure",
 		SchemaVersion: "tei.cli.project-index/v0",
 		JSONContract:  "enveloped",
+		Modes:         []string{resultModeTrace},
 	}
 
 	knowledgeContextCommandDecl = cliCommandDecl{

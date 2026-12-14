@@ -109,11 +109,11 @@ func GrantDelegation(existing []Delegation, request DelegationRequest, asOf time
 	}
 	// A cycle is stronger than a re-delegation: adding it would make the
 	// authority loop, not merely pass it one step further.
-	if delegationWouldCycle(existing, d, asOf) {
+	if delegationWouldCycle(existing, d) {
 		return nil, ErrDelegationCycle
 	}
 	for _, current := range existing {
-		if current.Revoked || !current.Contains(asOf) {
+		if current.Revoked || !delegationsOverlap(current, d) {
 			continue
 		}
 		if current.Agent == d.Grantor && current.Role == d.Role && current.Action == d.Action {
@@ -129,13 +129,26 @@ func GrantDelegation(existing []Delegation, request DelegationRequest, asOf time
 	return result, nil
 }
 
-func delegationWouldCycle(existing []Delegation, d Delegation, asOf time.Time) bool {
+func delegationsOverlap(a, b Delegation) bool {
+	if a.From.IsZero() || a.To.IsZero() || b.From.IsZero() || b.To.IsZero() {
+		return false
+	}
+	return !a.To.Before(b.From) && !a.From.After(b.To)
+}
+
+func delegationWouldCycle(existing []Delegation, d Delegation) bool {
 	adjacent := map[PersonID][]PersonID{}
 	for _, current := range existing {
-		if current.Revoked || !current.Contains(asOf) {
+		if current.Revoked {
 			continue
 		}
 		if current.Role != d.Role || current.Action != d.Action {
+			continue
+		}
+		// A future delegation that overlaps the new one can close a cycle
+		// later even when it is not active at asOf. Compare the periods, not
+		// just the current instant.
+		if !delegationsOverlap(current, d) {
 			continue
 		}
 		adjacent[current.Grantor] = append(adjacent[current.Grantor], current.Agent)
