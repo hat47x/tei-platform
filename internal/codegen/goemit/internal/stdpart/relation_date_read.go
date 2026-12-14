@@ -23,6 +23,11 @@ func normalizeRelationDay(text string) (string, error) {
 			if parsed.Hour() != 0 || parsed.Minute() != 0 || parsed.Second() != 0 || parsed.Nanosecond() != 0 {
 				return "", fmt.Errorf("the value has a time of day; a calendar date has none")
 			}
+			// The semantic calendar date contract excludes year zero, even
+			// though time.Parse accepts it.
+			if parsed.Year() == 0 {
+				return "", fmt.Errorf("the reader received %q as a date", text)
+			}
 			return parsed.Format("2006-01-02"), nil
 		}
 	}
