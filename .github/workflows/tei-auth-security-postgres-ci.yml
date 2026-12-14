@@ -5,7 +5,7 @@ name: TEI 認証・認可の実PostgreSQLスイート
 # 消費者の行の所有者（internal/security/consumerownrow/postgres）、
 # 権限委譲の不変条件と失効（tools/reference-order-assist-provider-offline）、
 # 消費者の行Scopeの配備一往復（tools/reference-consumer-own-row-deployment）、
-# Identity Link→Person Link→組織Personの三段（internal/security/orgaccess）。
+# Identity Link→Person Link→組織Personの三段と組織Dataset（internal/security/orgaccess）。
 # 本CIの試験スキーマは配備の適合性認証にはならない。
 
 on:
