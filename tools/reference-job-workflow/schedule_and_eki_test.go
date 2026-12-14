@@ -1,6 +1,7 @@
 package jobflow
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -313,6 +314,11 @@ func TestEKIAdmissionCannotReleaseDependentsOnResume(t *testing.T) {
 		t.Fatalf("expected admission and a blocked dependent: err=%v steps=%+v", err, first.Steps)
 	}
 
+	before, err := os.ReadFile(options.JournalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	options.Resume = true
 	options.Resolutions = map[string]string{"delegate": "applied"}
 	resumed, err := Run(context.Background(), options)
@@ -322,6 +328,13 @@ func TestEKIAdmissionCannotReleaseDependentsOnResume(t *testing.T) {
 	}
 	if files, err := filepath.Glob(filepath.Join(options.RunDirRoot, "*", "*", "steps", "check", "stdout.bin")); err != nil || len(files) != 0 {
 		t.Errorf("dependent command must not run: err=%v stdout=%v", err, files)
+	}
+	after, err := os.ReadFile(options.JournalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Error("refused resume changed the journal")
 	}
 	verified, err := Verify(VerifyOptions{SpecPath: options.SpecPath, JournalPath: options.JournalPath, RunKey: first.RunKey})
 	if err != nil || verified.OK || verified.Attempt != first.Attempt || verified.Verdict != first.Verdict {
