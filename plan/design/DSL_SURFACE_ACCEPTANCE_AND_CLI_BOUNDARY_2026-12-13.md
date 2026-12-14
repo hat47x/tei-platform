@@ -68,7 +68,7 @@
 | per運搬 | 製品`semantic.Validation`（row-scope規則） | `E_RULE_SCOPE`で明示拒否。推測しない | D3の受入条件を製品側運搬待ちとして固定 |
 | 構文参照文書 | #4169 parser宣言表からの参照文書生成 | **対応済み**: `TestDSLHeadsAreNotProductTopLevelDeclarations`が表と生成文書の両方でDSL頭の不在を固定 | READMEに境界を明記済み |
 | Studio一巡 | #4583 Studio自己生成 | **対応済み**: `TestProductLoaderDoesNotReadDSLFiles`が.dsl非読取を固定（Studio入力でもない） | READMEに境界を明記済み |
-| cmd/tei全件 | 既存suiteの負荷依存timeout | Dsl契約試験はPASS。全件はNOT COMPLETED | 完走手順（timeout・隔離・必須PASS名指し）を記録 |
+| cmd/tei全件 | 既存suiteの負荷依存timeout | **対応済み**: 完走手順をevidence §2.18に記録（必須PASSコア0.68s・全件は-timeout 25m・DSNゲート・環境依存失敗はclean base再現） | 全件結果はNOT COMPLETEDを成功としない |
 
 ## D1. `tei dsl` を `tei commands` のdiscovery catalogueへ載せるか
 
