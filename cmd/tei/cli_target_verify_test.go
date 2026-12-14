@@ -122,6 +122,11 @@ func TestTargetVerificationWithholdsTheGenerationWhenACaseDisagrees(t *testing.T
 	if report.Cases[0].Answers[0].Expected != "satisfied" || report.Cases[0].Answers[0].Actual != "not-satisfied" {
 		t.Fatalf("the mismatch does not name both answers: %+v", report.Cases[0].Answers[0])
 	}
+	// A consumer reading just the nested report must not see a success
+	// claim when the case answers disagree and no application was published.
+	if report.Boundary != targetVerificationFailedBoundary {
+		t.Fatalf("verification boundary=%q", report.Boundary)
+	}
 	if envelope.Result.Boundary != targetVerificationFailedBoundary {
 		t.Fatalf("boundary=%q", envelope.Result.Boundary)
 	}

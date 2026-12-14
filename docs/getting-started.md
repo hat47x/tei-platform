@@ -172,6 +172,8 @@ go run ./cmd/tei validate \
 
 `workspace-files`の各要素は`readByLoader`を持ちます。`true`はそのファイルのバイト列をLoad中にdomain loaderが読んだこと、`false`は管理対象だが解釈されていないことを示します。`workspace-files`の`sourceRootFindings`は、未知・存在しないsource rootを名指しします。`readByLoader:true`だけではParserの意味受理や整合性合格を意味しません。
 
+`standard-components` と `standard-bindings` は、プラグインの標準業務部品と、案件Applicationの属性への結合を宣言するsource rootです。Loaderは宣言を読むだけで、解決・プラグイン選択・意味受理は行いません。`tei standard-bindings -workspace <dir>` が両者を解決し、`resolved`/`partial`/`unresolved`と診断を返します。部品とBindingの構文は[標準業務部品の意味的バインディング](../plan/design/PLUGIN_SEMANTIC_BINDING_AND_STANDARD_COMPONENTS_2026-12.md)を参照してください。
+
 `validate -json`の応答には`sourceRootFindings`が入ります。`tei.workspace.yaml`の`sources`に存在しないrootがあれば`severity:"error"`（`ok:false`、終了コード1）、Loaderが解釈しない未知のrootなら`severity:"warning"`です。`workspace-files`に載るがLoaderが読まない近似名のファイル（`.tei.bak`・`Application.tei`など）も`file`付きのwarningとして返します。これらはCanonical Subjectを持たないため`diagnostics`ではなく別の欄です。
 
 `tei.workspace.yaml`はYAML全体ではなく、次の部分集合です。表に無い書き方は`WORKSPACE_LOAD_FAILED`（終了コード2）で拒否され、エラー文に行番号が付きます（2026-11-09から）。
@@ -188,8 +190,6 @@ go run ./cmd/tei validate \
 
 引用符の中のエスケープ（`\"`・`\n`など）は解釈しません。引用符を外した文字列をそのまま使うため、引用符内で同じ種類の引用符を使うときは値を引用符なしで書いてください。`#`を含む名前に空白の後ろの`#`を使うと、そこからコメントになります。`workspace: "scn #1"`のように引用符で囲むと、`#`以降も名前の一部として残ります。
 
-`standard-components` と `standard-bindings` は、プラグインの標準業務部品と、案件Applicationの属性への結合を宣言するsource rootです。Loaderは宣言を読むだけで、解決・プラグイン選択・意味受理は行いません。`tei standard-bindings -workspace <dir>` が両者を解決し、`resolved`/`partial`/`unresolved`と診断を返します。部品とBindingの構文は[標準業務部品の意味的バインディング](../plan/design/PLUGIN_SEMANTIC_BINDING_AND_STANDARD_COMPONENTS_2026-12.md)を参照してください。
-
 Workspaceがモデル要素を1つも宣言していない場合、`validate`は`WORKSPACE_DECLARES_NO_MODEL_ELEMENTS`（warning）を返します。`ok:true`のまま終了コード0ですが、`diagnostics`にこのwarningがあるため「宣言が読み込まれて検証を通った」と読み違えないでください。標準意味型（`std`）は宣言として数えません。
 
 `validate -json`の応答には`declarationCounts`が入ります。これはWorkspace自身が宣言した要素の件数で、プロセス内の標準意味型（`std`）を含みません。`ok:true`でも`declarationCounts.total`が`0`なら、そのWorkspaceはモデル要素を何も宣言していません。`model catalog`の応答にも同じ`declarationCounts`があります。標準定義だけの13件の`entries`は、利用者の宣言を意味しません。`model catalog`の各`entries`要素は、標準意味型（`std`）に属するものを`prelude:true`で示します（2026-11-08から）。`prelude`が無い要素が、Workspace自身の宣言です（#3347）。
@@ -204,7 +204,7 @@ Workspaceがモデル要素を1つも宣言していない場合、`validate`は
 
 `model catalog`の`modelRevision`は、管理対象Sourceのファイルpathと生バイトの組をsha256で並べた値です。**読み込んだWorldの内容の版ではありません。** 管理対象Sourceが1件も無いWorkspaceでは、空入力のSHA-256（`sha256:e3b0c442…b855`）になります。標準意味型（`std`）の`entries`は`modelRevision`の計算に入らないため、`entries`が0件でなくてもこの値になり得ます。空かどうかを判別するには、`modelRevision`ではなく`declarationCounts.total`を使ってください。`modelRevision`は「管理対象Sourceを1バイトも読まなかった」ことの証拠であり、モデルの同一性・受理・整合性の証拠ではありません。
 
-`validate -json`・`model catalog`・`inspect`・`trace`・`workspace-files`・`view -format json`・`source-index`・`knowledge-context`・`requirements`・`plugin-lock`・`plugin-resolve`・`plugin-runtime-plan`は、結果に`workspace`を返します。`-world`ファイルだけを入力したコマンドは、manifestを読んでいないため`workspace`を返しません。`name`は`tei.workspace.yaml`の`workspace:`に書かれた値、`formatVersion`はmanifestの版、`manifest.sha256`は読んだmanifestのバイトの照合値です。同じCanonical IDが複数のWorkspaceに別の意味で存在し得るため、`worldFingerprint`は内容の同一性を示しますが、どのWorkspaceかは示しません。両者を組み合わせて、結果の混在を防いでください。`workspace:`を書かないmanifestは読み込まれ、`name`は空になります（パスから名前を作りません）。これらは読んだ版の識別子であり、受理・権限・排他ロックではありません。`source-index`の参照一覧は、0件でも`[]`で返り、`null`にはなりません。
+`validate -json`・`model catalog`・`inspect`・`trace`・`workspace-files`・`project-index`・`view -format json`・`source-index`・`knowledge-context`・`requirements`・`plugin-lock`・`plugin-resolve`・`plugin-runtime-plan`は、結果に`workspace`を返します。`-world`ファイルだけを入力したコマンドは、manifestを読んでいないため`workspace`を返しません。`name`は`tei.workspace.yaml`の`workspace:`に書かれた値、`formatVersion`はmanifestの版、`manifest.sha256`は読んだmanifestのバイトの照合値です。同じCanonical IDが複数のWorkspaceに別の意味で存在し得るため、`worldFingerprint`は内容の同一性を示しますが、どのWorkspaceかは示しません。両者を組み合わせて、結果の混在を防いでください。`workspace:`を書かないmanifestは読み込まれ、`name`は空になります（パスから名前を作りません）。これらは読んだ版の識別子であり、受理・権限・排他ロックではありません。`source-index`の参照一覧は、0件でも`[]`で返り、`null`にはなりません。
 
 ```bash
 go run ./cmd/tei model catalog -workspace reference/workspace
@@ -490,7 +490,7 @@ tei target -workspace ./workspace -out ./generated-go \
 - 表に列の無い属性は「読んでいない値」、空のセルは「値を持たない記録」、`not-fetched` の語は「読んでいない値」として扱います（規則例を読む既存の意味と同じ）。
 - この実行が下げていない規則（例: 関係全体の規則）や、全行について述べる期待は `notChecked` に理由付きで並びます。**notChecked は一致ではありません。**
 - 一つでも不一致なら終了コード1・`TARGET_EXAMPLES_FAILED` で止まり、その生成物は公開しません。結果の `examples` にケースごとの期待・実際・一致を残します。
-- 例の表は生成後に同じパスから読み直します。生成と検証の間に別の書き手が Workspace を変えた場合、その差は検証結果に現れます（同一スナップショットの証明ではありません）。
+- `-verify-examples` と `-conformance` は、生成後に同じパスから例の表を読み直します。マニフェスト、管理対象の原文の版、選んだ規則の定義が生成時と一致することを確かめられなければ、例は実行せず、表の期待と答えの不一致とは別の理由を返します。これは二度の読取りの照合であり、全ファイルを同時に読んだ証明ではありません。前回の生成物を次回の原文に含めたくない場合は、出力先を管理対象の外に置きます。
 ### 既存ホストのディレクトリへ配置する
 
 生成物を、既に自分のファイルを持つホスト（既存プロジェクト）のディレクトリへ置くときは `-place` を使います。

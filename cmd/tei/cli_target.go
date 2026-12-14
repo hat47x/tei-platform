@@ -306,31 +306,19 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		}
 		verificationCases = cases
 	}
-	executable, err := verifyWorkspaceGeneratorExecutable(cli.workspace, generatorPinTargets[language], cli.generatorLock != "")
-	if err != nil {
-		return emitResult(out, resultFailure(targetCommand, resultCodeInvalidPluginLock, err), 2)
-	}
-	if executable != nil && cli.generatorLock != "" {
-		return resultInvalidArgument(out, targetCommand, "Workspace generator pin and -generator-lock cannot be used together")
-	}
-	if cli.language == "c" {
+	if language == "c" {
+		executable, err := verifyWorkspaceGeneratorExecutable(cli.workspace, generatorPinTargets[language], cli.generatorLock != "")
+		if err != nil {
+			return emitResult(out, resultFailure(targetCommand, resultCodeInvalidPluginLock, err), 2)
+		}
+		if executable != nil && cli.generatorLock != "" {
+			return resultInvalidArgument(out, targetCommand, "Workspace generator pin and -generator-lock cannot be used together")
+		}
 		return runTargetCommandC(cli, out, executable)
 	}
-	app, err := targetgen.Generate(targetgen.Options{
-		Root:  cli.workspace,
-		Rules: cli.rules,
-		// The command observes the checkout itself: the input record it
-		// writes names the commit and the changes that were not committed,
-		// which is what makes a generation from a working tree distinguishable
-		// from one from a committed revision.
-		ObserveCheckout: !cli.noCheckout,
-		ReaderID:        cli.reader,
-	})
+	app, code, err := generateGoTarget(cli)
 	if err != nil {
-		return emitResult(out, resultFailure(targetCommand, resultCodeWorkspaceLoadFailed, err), 2)
-	}
-	if executable != nil {
-		app.Input.ExternalInputs = append(app.Input.ExternalInputs, *executable)
+		return emitResult(out, resultFailure(targetCommand, code, err), 2)
 	}
 	if len(verificationCases.Cases) != 0 {
 		if err := validateVerificationSubjects(verificationCases, app.Rules); err != nil {
@@ -362,16 +350,7 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		if err := os.MkdirAll(parent, 0o755); err != nil {
 			return emitResult(out, resultFailure(targetCommand, resultCodeTargetBuildFailed, err), 1)
 		}
-		buildDir, err := os.MkdirTemp(parent, ".tei-target-build-")
-		if err != nil {
-			return emitResult(out, resultFailure(targetCommand, resultCodeTargetBuildFailed, err), 1)
-		}
-		defer os.RemoveAll(buildDir)
-		built, err := targetgen.Build(targetgen.BuildOptions{
-			Generation: app,
-			Dir:        buildDir,
-			ModulePath: cli.module,
-		})
+		built, err := buildGoTargetInScratch(cli, parent, app)
 		if err != nil {
 			return emitResult(out, resultFailure(targetCommand, resultCodeTargetBuildFailed, err), 1)
 		}
@@ -406,8 +385,7 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		if err != nil {
 			return emitResult(out, resultFailure(targetCommand, resultCodeWorkspaceLoadFailed, err), 2)
 		}
-		parent := filepath.Dir(filepath.Clean(cli.out))
-		verified, notChecked, err := verifyExamplesWithBuiltApplication(parent, binary, loaded, app.Rules)
+		verified, notChecked, err := verifyExamplesWithBuiltApplication(cli, binary, loaded, app)
 		if err != nil {
 			return emitResult(out, resultFailure(targetCommand, resultCodeTargetExamplesFailed, err), 1)
 		}
@@ -420,6 +398,7 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		}
 		examples = &report
 		if !verified.Passed() {
+			report.Boundary = targetExamplesFailedBoundary
 			result := targetResult{
 				Workspace: cli.workspace,
 				Rules:     targetRuleResults(app.Rules),
@@ -462,6 +441,7 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		}
 		verification = &report
 		if !verified.Passed() {
+			report.Boundary = targetVerificationFailedBoundary
 			result := targetResult{
 				Workspace:    cli.workspace,
 				Rules:        targetRuleResults(app.Rules),
@@ -530,6 +510,51 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 			len(result.SkippedRules)))
 	}
 	return emitResult(out, resultEnvelope(targetCommand, "generate", result), 0)
+}
+
+// Built retains the binary and module bytes. End this run's scratch lifetime
+// before reloading examples: the output parent can itself be a managed source.
+func buildGoTargetInScratch(cli targetCLIArgs, parent string, app targetgen.Application) (built targetgen.Built, err error) {
+	prefix := ".tei-target-build-"
+	if cli.conformance {
+		prefix = ".tei-conformance-build-"
+	}
+	dir, err := os.MkdirTemp(parent, prefix)
+	if err != nil {
+		return targetgen.Built{}, fmt.Errorf("make the build directory: %w", err)
+	}
+	defer func() {
+		if cleanupErr := os.RemoveAll(dir); cleanupErr != nil && err == nil && (cli.verifyExamples || cli.conformance) {
+			err = fmt.Errorf("remove the temporary build before rereading examples: %w", cleanupErr)
+		}
+	}()
+	return targetgen.Build(targetgen.BuildOptions{Generation: app, Dir: dir, ModulePath: cli.module})
+}
+
+// generateGoTarget observes the Workspace and its optional executable pin
+// afresh for each generation, including both runs of -conformance.
+func generateGoTarget(cli targetCLIArgs) (targetgen.Application, string, error) {
+	executable, err := verifyWorkspaceGeneratorExecutable(cli.workspace, generatorPinTargets["go"], false)
+	if err != nil {
+		return targetgen.Application{}, resultCodeInvalidPluginLock, err
+	}
+	app, err := targetgen.Generate(targetgen.Options{
+		Root:  cli.workspace,
+		Rules: cli.rules,
+		// The command observes the checkout itself: the input record it
+		// writes names the commit and the changes that were not committed,
+		// which is what makes a generation from a working tree distinguishable
+		// from one from a committed revision.
+		ObserveCheckout: !cli.noCheckout,
+		ReaderID:        cli.reader,
+	})
+	if err != nil {
+		return targetgen.Application{}, resultCodeWorkspaceLoadFailed, err
+	}
+	if executable != nil {
+		app.Input.ExternalInputs = append(app.Input.ExternalInputs, *executable)
+	}
+	return app, "", nil
 }
 
 // targetSkippedRules projects the Rules the default selection did not lower.

@@ -63,6 +63,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 		"direction", "mode", "offset", "limit", "expected-fingerprint",
 	},
 	"workspace-files":   {"workspace"},
+	"project-index":     {"workspace", "format", "json", "trace", "recorded"},
 	"recipes":           {"workspace", "application"},
 	"settings-sheets":   {"workspace"},
 	"messages":          {"workspace"},
@@ -164,6 +165,7 @@ var repeatableFlags = map[string]map[string]bool{
 	"adoption-plan":                          {"observed": true},
 	"graph":                                  {"nodes": true},
 	"run-plan":                               {"input": true, "operation-input": true},
+	"external-call":                          {"input": true, "path-param": true, "query-param": true},
 }
 
 // validateRepeatableArguments refuses a flag that was supplied more than once
@@ -296,6 +298,7 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 		"workspace": true, "subject-kind": true, "subject-id": true,
 	},
 	"workspace-files": {"workspace": true},
+	"project-index":   {"trace": true},
 	"recipes":         {"workspace": true, "application": true},
 	"settings-sheets": {"workspace": true},
 	"messages":        {"workspace": true},
