@@ -18,6 +18,7 @@ import (
 func pluginPackageConformanceJSON(
 	out io.Writer,
 	packagePath, currentPath, workspacePath, worldPath, environmentID string,
+	signaturePath string, trustedKeys []string, trustedDirectoryPath, revocationListPath string,
 	extraArgs int,
 ) (int, error) {
 	if packagePath == "" {
@@ -63,6 +64,16 @@ func pluginPackageConformanceJSON(
 	}
 
 	verification := plugin.VerifyPluginPackage(plugin.PackageVerifyInput{Bytes: raw})
+	// The aggregate report asks the same question about the same bytes as the
+	// entries it composes, so it accepts the same material and reads it with the
+	// same code. The signature stage answers it; the adoption and comparison
+	// stages are unchanged.
+	material, code, materialErr := loadPluginTrustMaterial("plugin-package-conformance", out, raw,
+		signaturePath, trustedKeys, trustedDirectoryPath, revocationListPath)
+	if code != 0 {
+		return code, materialErr
+	}
+	material.applyTo(&verification)
 	catalog := plugin.Catalog{Plugins: w.Plugins, Bundles: w.Bundles}
 	report := plugin.CheckPackageConformance(verification, currentPackage, catalog, environment)
 	return emitResult(out, resultEnvelopeWithWorkspace("plugin-package-conformance", "", report, identity), 0)

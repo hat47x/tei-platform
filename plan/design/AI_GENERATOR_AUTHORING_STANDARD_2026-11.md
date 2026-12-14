@@ -259,6 +259,8 @@ Conformanceが示すのは、「この契約、このfixture、このTarget成�
 
 ### 10.4 実装順と検収条件
 
+専用の生成器ロックから Workspace の共有ロックへ移す案と、移行時に確かめる発行記録の条件は [ADR-0050](../adr/0050-shared-plugin-lock-and-generation-record.md) に記します。
+
 正値規則Goの別モジュール試験は [#5787](https://github.com/hat47x/tei-platform/pull/5787)、診断・Trace・Manifestのdraft.1は [#5790](https://github.com/hat47x/tei-platform/pull/5790)、CLIのセルフビルド計画の引渡しは [#5786](https://github.com/hat47x/tei-platform/pull/5786)・[#5794](https://github.com/hat47x/tei-platform/pull/5794) が基準になる。以下はその先の受入案である。
 
 | 順 | 独立に観測すること | 失敗時の判断・担当 |

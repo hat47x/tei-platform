@@ -211,9 +211,10 @@ func TestGraphDiagramWalkSelectors(t *testing.T) {
 		t.Fatalf("want one path between the named subjects: %s", text)
 	}
 
-	args.Operation = "induced"
-	args.SubjectKind, args.SubjectID, args.ToSubjectKind, args.ToSubjectID, args.Direction = "", "", "", "", ""
-	args.Nodes = []string{"three-element-data:d:1"}
+	args = graphArgs{
+		DiagramPath: draft, Scope: "diagram-scope", Operation: "induced",
+		Nodes: []string{"three-element-data:d:1"},
+	}
 	envelope, text, code = runGraphDiagram(t, args)
 	if code != 0 {
 		t.Fatalf("induced exit=%d: %s", code, text)

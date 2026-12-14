@@ -172,6 +172,10 @@ func TestGrantScopeEpochAndOperationMismatch(t *testing.T) {
 		{"no-epochs", req, legacyauthorization.AuthorizationGrant{SubjectID: req.Scope.Subject, Action: req.Scope.Action, Resource: req.Scope.Resource}},
 		{"missing-source", req, func() legacyauthorization.AuthorizationGrant { g := fixtureGrant(req); g.Epochs.Source = ""; return g }()},
 		{"overflow-version", func() Request { r := req; r.ExpectedVersion = math.MaxUint64; return r }(), fixtureGrant(req)},
+		// #8350 の最小反例「未到達引数エラー」: 操作IDの欠落は呼出前の形状拒否であり、
+		// provider へ一度も到達しない（下の db.events の検査で観測する）。
+		{"empty-operation-id", func() Request { r := req; r.OperationID = ""; return r }(), fixtureGrant(req)},
+		{"blank-operation-id", func() Request { r := req; r.OperationID = "  "; return r }(), fixtureGrant(req)},
 	}
 	for _, item := range invalids {
 		t.Run(item.name, func(t *testing.T) {

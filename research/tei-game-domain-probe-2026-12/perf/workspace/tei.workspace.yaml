@@ -1,0 +1,11 @@
+workspace: tei_perf_domain_probe
+formatVersion: 1
+sources:
+  - semantic
+languages:
+  - tei.authoring/v1
+implementations:
+  - operator: perf.rule.value_non_negative
+    use: tei.number.non-negative
+  - operator: perf.rule.p95_within_budget
+    use: tei.number.at-most

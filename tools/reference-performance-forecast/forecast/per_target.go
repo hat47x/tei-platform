@@ -69,7 +69,24 @@ func CalibratePerTarget(obs []TrainObservation, lambda float64) (*Artifact, []Pe
 			SelectionRule: "minimum grouped 5-fold CV MedAPE; within 5% prefer prior, then global, then hybrid (lower complexity first)",
 		})
 	}
+	// Bind the same calibration provenance as Calibrate: per-target selection
+	// must be judged by the same independence and comparability rules, and an
+	// artifact with no provenance must not pass EvaluateHoldout.
 	artifact.TrainProfiles = len(obs)
+	artifact.TrainProfileIDs = make([]string, 0, len(obs))
+	artifact.TrainWorkloadFingerprints = make([]string, 0, len(obs))
+	artifact.TrainRunIDs = make([]string, 0)
+	artifact.EnvironmentFingerprint = obs[0].EnvironmentFingerprint
+	for _, ob := range obs {
+		artifact.TrainProfileIDs = append(artifact.TrainProfileIDs, ob.ProfileID)
+		artifact.TrainWorkloadFingerprints = append(artifact.TrainWorkloadFingerprints, ob.WorkloadFingerprint)
+		artifact.TrainRunIDs = append(artifact.TrainRunIDs, ob.RunIDs...)
+		if artifact.EnvironmentFingerprint == "" {
+			artifact.EnvironmentFingerprint = ob.EnvironmentFingerprint
+		} else if ob.EnvironmentFingerprint != "" && ob.EnvironmentFingerprint != artifact.EnvironmentFingerprint {
+			return nil, nil, fmt.Errorf("per-target calibration observations mix measurement environments")
+		}
+	}
 	return artifact, choices, nil
 }
 

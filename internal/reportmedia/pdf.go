@@ -723,16 +723,12 @@ func (l *pdfLayout) bytes(document Document) ([]byte, error) {
 	fontBold := add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>")
 	fontItalic := add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique /Encoding /WinAnsiEncoding >>")
 	_ = fontItalic
-	// An embedded font adds four objects. The first is the font file; it is
-	// written before the others, so the descriptor's /FontFile2 1 0 R is a
-	// reference to an object that already exists.
+	// The four font objects follow the reserved catalog, page tree and
+	// built-in fonts. The last object (Type0) is the page's font resource.
 	embedded := 0
 	if l.font != nil {
-		for _, body := range fontObjects(l.font) {
-			id := add(body)
-			if embedded == 0 {
-				embedded = id
-			}
+		for _, body := range fontObjects(l.font, len(objects)+1) {
+			embedded = add(body)
 		}
 	}
 

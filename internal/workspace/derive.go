@@ -20,7 +20,10 @@ type DerivedInput struct {
 	Value string
 	// Undecided is why the input stayed undecided.
 	Undecided string
-	// Rules are the rules that were evaluated, in written order.
+	// Rules are the rules the mark declares for this input, in written order.
+	// They are the declared references, not the set the evaluation reached:
+	// short-circuiting can leave a later declared rule unread, and #8141 carries
+	// the separate record of which rules were actually evaluated.
 	Rules []core.CanonicalID
 }
 
@@ -72,10 +75,9 @@ func DeriveInputs(loaded Result, table DecisionTable, record Record) (map[string
 			}
 			decision, err := validationeval.Decide(rule, RecordSource{Values: record}, operators)
 			if err != nil {
-				// The rule could not be decided from this record. It only
-				// leaves the input undecided: another rule may still say false.
-				undecided = fmt.Sprintf("rule %s could not be decided: %v", ruleID, err)
-				continue
+				// An observed evaluation error is not a missing value.
+				// Return it before a later false can hide it.
+				return nil, nil, fmt.Errorf("derive input %s from rule %s: %w", derivation.Input, ruleID, err)
 			}
 			if decision.Result == validationeval.ResultNotSatisfied {
 				falseRule = ruleID

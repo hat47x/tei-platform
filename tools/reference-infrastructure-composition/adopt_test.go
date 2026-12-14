@@ -135,6 +135,7 @@ func TestAdoptRefusals(t *testing.T) {
 		{"unknown target", []Observation{valid}, "azure", "ADOPT_TARGET_UNKNOWN"},
 		{"no observation", nil, "aws", "ADOPT_NO_OBSERVATION"},
 		{"bad schema", []Observation{{Format: "cloudformation", Schema: "other"}}, "aws", "ADOPT_OBSERVATION_UNREADABLE"},
+		{"conflicting content under one pin", adoptConflictingContent(t), "aws", "ADOPT_OBSERVATION_CONTENT_CONFLICT"},
 		{"missing format", []Observation{{Schema: ObservationSchema}}, "aws", "ADOPT_OBSERVATION_UNREADABLE"},
 	}
 	for _, c := range cases {
@@ -222,10 +223,24 @@ func TestAdoptDedupesCandidatesAndIsOrderIndependent(t *testing.T) {
 func TestAdoptRefusesConflictingSourcePin(t *testing.T) {
 	observation := observationFixture(t, "cloudformation", "existing/cloudformation/legacy.template.json")
 	conflicting := observation
+	conflicting.Assets = append([]Asset{}, observation.Assets...)
 	conflicting.Assets = append(conflicting.Assets, Asset{ID: "extra", Type: "extra"})
-	_, err := Adopt([]Observation{observation, conflicting}, "aws")
-	refusal, ok := err.(*Refusal)
-	if !ok || refusal.Code != "ADOPT_OBSERVATION_CONFLICTING_PIN" {
-		t.Fatalf("refusal = %#v", err)
+	for _, inputs := range [][]Observation{{observation, conflicting}, {conflicting, observation}} {
+		_, err := Adopt(inputs, "aws")
+		refusal, ok := err.(*Refusal)
+		if !ok || refusal.Code != "ADOPT_OBSERVATION_CONFLICTING_PIN" {
+			t.Fatalf("refusal = %#v", err)
+		}
 	}
+}
+
+// adoptConflictingContent builds two observations that share a pin but carry
+// different asset content with the same asset count.
+func adoptConflictingContent(t *testing.T) []Observation {
+	t.Helper()
+	observation := observationFixture(t, "cloudformation", "existing/cloudformation/legacy.template.json")
+	conflicting := observation
+	conflicting.Assets = append([]Asset{}, observation.Assets[:len(observation.Assets)-1]...)
+	conflicting.Assets = append(conflicting.Assets, Asset{ID: "replaced", Type: "replaced"})
+	return []Observation{observation, conflicting}
 }

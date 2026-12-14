@@ -85,6 +85,23 @@ type RelationAdoption struct {
 	StoredColumns []string `json:"storedColumns,omitempty"`
 	// MissingStoredColumns lists observed key columns the Mapping does not store.
 	MissingStoredColumns []string `json:"missingStoredColumns,omitempty"`
+	// DeclaredOnDelete is the delete-time related-row policy the accepted
+	// relation states, when one is declared and the relation is classified.
+	// Empty states none, which the database enforces as NO ACTION.
+	DeclaredOnDelete string `json:"declaredOnDelete,omitempty"`
+	// ObservedOnDelete is the delete action the database reports for this key.
+	// Empty states none, which the database enforces as NO ACTION.
+	ObservedOnDelete string `json:"observedOnDelete,omitempty"`
+	// DeleteActionMatched reports whether the declared policy and the enforced
+	// action agree. A mismatch does not change the coverage state (the columns
+	// are stored and the relation is declared), but it is visible here rather
+	// than hidden behind "modelled".
+	DeleteActionMatched *bool `json:"deleteActionMatched,omitempty"`
+	// UndeclaredOnUpdate is the update action the database enforces when the
+	// referenced key changes, when it is something other than NO ACTION. TEI's
+	// declaration language states no update-time related-row policy, so this is
+	// reported rather than compared or rewritten.
+	UndeclaredOnUpdate string `json:"undeclaredOnUpdate,omitempty"`
 	// Owner names the existing surfaces that carry the next step, when any do.
 	// See the table row's Owner for why this is a reference and not a review.
 	Owner []OwnerHandoff `json:"owner,omitempty"`
@@ -170,6 +187,9 @@ type acceptedRelation struct {
 	Relation      core.CanonicalID
 	Target        core.CanonicalID
 	Keys          []semantic.RelationKey
+	// OnDelete is the delete-time related-row policy the accepted relation
+	// states. Empty states none, which the database enforces as NO ACTION.
+	OnDelete string
 }
 
 // acceptedRelationIndex collects every accepted Relation, keyed by the table the
@@ -185,6 +205,7 @@ func acceptedRelationIndex(w ir.World) map[core.CanonicalID][]acceptedRelation {
 					Relation:      relation.ID,
 					Target:        relation.Target,
 					Keys:          append([]semantic.RelationKey(nil), relation.Keys...),
+					OnDelete:      relation.OnDelete,
 				})
 			}
 		}
@@ -258,6 +279,29 @@ func adoptRelation(
 
 	mapping, hasMapping := mappingByTable[fromTable]
 	declared, hasAccepted := matchAcceptedRelation(mapping, fk, acceptedRelations)
+
+	// The delete action the database enforces, normalized. Both sides go through
+	// the same normalizer, so an unstated policy and an observed NO ACTION are
+	// the same enforcement and never read as a difference.
+	observedAction := physical.EffectiveForeignKeyAction(fk.OnDelete)
+	row.ObservedOnDelete = observedAction
+	if hasAccepted {
+		row.DeclaredOnDelete = declared.OnDelete
+		matched := physical.EffectiveForeignKeyAction(declared.OnDelete) == observedAction
+		row.DeleteActionMatched = &matched
+		if !matched {
+			row.Reasons = append(row.Reasons, "declared-on-delete-differs-from-the-enforced-action")
+		} else if declared.OnDelete != "" {
+			row.Reasons = append(row.Reasons, "delete-action-matches-the-declaration")
+		}
+	}
+	// The update-time action has no declaration to compare with: TEI's
+	// declaration language states only on-delete. A non-default enforced action
+	// is therefore undeclared, not a match and not a change.
+	if updateAction := physical.EffectiveForeignKeyAction(fk.OnUpdate); updateAction != physical.OnDeleteNoAction {
+		row.UndeclaredOnUpdate = updateAction
+		row.Reasons = append(row.Reasons, "the-update-action-is-undeclared")
+	}
 
 	// Stored: the mapping declares relation storage whose columns cover the
 	// observed referencing columns.

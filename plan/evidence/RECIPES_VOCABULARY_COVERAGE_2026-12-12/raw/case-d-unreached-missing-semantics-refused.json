@@ -1,0 +1,8 @@
+{
+  "schemaVersion": "tei.cli.recipes/v0",
+  "ok": false,
+  "error": {
+    "code": "WORKSPACE_LOAD_FAILED",
+    "message": "C:\\Users\\yhata\\AppData\\Local\\Temp\\vocab-evidence\\case-d\\applications\\order-entry\\patterns\\orphan-browse.tei: browse pattern order_entry.orphan_browse requires data"
+  }
+}
