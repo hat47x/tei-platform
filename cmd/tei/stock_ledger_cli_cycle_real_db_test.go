@@ -986,6 +986,83 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 	if !strings.Contains(relationPage, `<td>stock.warehouse.stock.sku_unique</td><td class="answer-satisfied">satisfied</td>`) {
 		t.Fatalf("the screen does not show the relation answer in its own cell:\n%s", relationPage)
 	}
+
+	// A duplicate SKU inside the same warehouse is a counterexample the rule
+	// forbids. The physical unique constraint would reject the row before the
+	// rule ever reads it, so the constraint is lifted for this one read: the
+	// semantic rule answers from the rows, not from the constraint. The
+	// constraint definition is read back from the catalog and restored exactly.
+	var constraintDef string
+	if err := db.QueryRow(`select pg_get_constraintdef(oid) from pg_constraint
+		where conname = 'stock_items_warehouse_sku_key'`).Scan(&constraintDef); err != nil {
+		t.Fatalf("cannot read the physical unique constraint: %v", err)
+	}
+	if _, err := db.Exec(`alter table public.stock_items drop constraint stock_items_warehouse_sku_key`); err != nil {
+		t.Fatalf("cannot lift the physical unique constraint: %v", err)
+	}
+	t.Cleanup(func() {
+		var held int
+		if err := db.QueryRow(`select count(*) from pg_constraint where conname = 'stock_items_warehouse_sku_key'`).Scan(&held); err == nil && held == 0 {
+			_, _ = db.Exec(`delete from public.stock_items where stock_item_id = 14`)
+			_, _ = db.Exec(`alter table public.stock_items add constraint stock_items_warehouse_sku_key ` + constraintDef)
+		}
+	})
+	if _, err := db.Exec(`insert into public.stock_items
+		(stock_item_id, sku, on_hand, reserved, warehouse_id) values (14, 'SKU-A', 5, 0, 1)`); err != nil {
+		t.Fatalf("cannot insert the duplicate SKU row: %v", err)
+	}
+	var duplicateBody struct {
+		Coverage string            `json:"coverage"`
+		Answers  map[string]string `json:"answers"`
+		Reasons  map[string]string `json:"reasons"`
+	}
+	rawDuplicate := relationServer.get(t, "/relations?warehouse_id=1")
+	if err := json.Unmarshal([]byte(rawDuplicate), &duplicateBody); err != nil {
+		t.Fatalf("/relations did not answer JSON for the duplicate: %v (%s)", err, rawDuplicate)
+	}
+	if duplicateBody.Coverage != "complete" ||
+		duplicateBody.Answers["stock.warehouse.stock.sku_unique"] != "not-satisfied" ||
+		len(duplicateBody.Reasons) != 0 {
+		t.Fatalf("a duplicate SKU did not refute the relation rule: %s", rawDuplicate)
+	}
+	duplicatePage := relationServer.get(t, "/?warehouse_id=1")
+	if !strings.Contains(duplicatePage, `<td>stock.warehouse.stock.sku_unique</td><td class="answer-not-satisfied">not-satisfied</td>`) {
+		t.Fatalf("the screen does not show the refuted relation answer in its own cell:\n%s", duplicatePage)
+	}
+	if _, err := db.Exec(`delete from public.stock_items where stock_item_id = 14`); err != nil {
+		t.Fatalf("cannot remove the duplicate SKU row: %v", err)
+	}
+	if _, err := db.Exec(`alter table public.stock_items add constraint stock_items_warehouse_sku_key ` + constraintDef); err != nil {
+		t.Fatalf("cannot restore the physical unique constraint: %v", err)
+	}
+
+	// A relation read only in part cannot say "no two rows share a key": the
+	// answer is undecided with the reason, and the screen shows both in cells.
+	// Row-level security is the same physical condition the reader re-checks.
+	if _, err := db.Exec("alter table public.stock_items enable row level security"); err != nil {
+		t.Fatalf("cannot enable row level security for the relation read: %v", err)
+	}
+	rawPartial := relationServer.get(t, "/relations?warehouse_id=1")
+	partialPage := relationServer.get(t, "/?warehouse_id=1")
+	if _, err := db.Exec("alter table public.stock_items disable row level security"); err != nil {
+		t.Fatalf("cannot disable row level security after the relation read: %v", err)
+	}
+	var partialBody struct {
+		Coverage string            `json:"coverage"`
+		Answers  map[string]string `json:"answers"`
+		Reasons  map[string]string `json:"reasons"`
+	}
+	if err := json.Unmarshal([]byte(rawPartial), &partialBody); err != nil {
+		t.Fatalf("/relations did not answer JSON for the partial read: %v (%s)", err, rawPartial)
+	}
+	if partialBody.Coverage != "partial" ||
+		partialBody.Answers["stock.warehouse.stock.sku_unique"] != "undecided" ||
+		partialBody.Reasons["stock.warehouse.stock.sku_unique"] != "relation-partially-read" {
+		t.Fatalf("a partly read relation did not stay undecided with its reason: %s", rawPartial)
+	}
+	if !strings.Contains(partialPage, `<td>stock.warehouse.stock.sku_unique</td><td class="answer-undecided">undecided</td><td>relation-partially-read</td>`) {
+		t.Fatalf("the screen does not show the undecided relation answer and its reason in cells:\n%s", partialPage)
+	}
 	relationServer.stop()
 
 	// The default selection with the same named reader: the relation rule is
