@@ -46,7 +46,7 @@ go run ./tools/readme-bdd -discover -json
 | 欄 | 意味 |
 | --- | --- |
 | `exitCode` | 終了コードの完全一致 |
-| `exitNonZero` | 0以外であること（`exitCode` と排他） |
+| `exitNonZero` | 正常に終了して正の終了コードを返すこと（`exitCode` と排他）。終了コードを得られない異常終了はERROR |
 | `stdoutJSONSubset` | stdout全体をJSONとして読み、示した欄がすべて一致すること。列挙していない欄は契約に含めない |
 | `stdoutContains` / `stdoutNotContains` | 文字列の存在・不在 |
 | `stdoutEndsWith` | 末尾の空白を除いた末尾一致 |
@@ -68,7 +68,8 @@ go run ./tools/readme-bdd -discover -json
 
 - `status`: `PASS`・`FAIL`・`ERROR`。
 - `line`: ブロックの開始行。`sectionSha256`: 節全体のSHA-256。期待を変えたことが差分として見える。
-- `expected` / `actual`: 期待と実測（終了コード・stdout/stderrのSHA-256・末尾・バイト数）。
+- `expected` / `actual`: 期待と実測（終了コード・stdout/stderrの保持範囲のSHA-256・末尾・バイト数）。各streamは先頭4 MiBまで保持し、超過はFAILとする。超過時の末尾は保持部分の末尾で、全出力の証拠ではない。
+- コマンドの終了・期限到達後、子孫が出力パイプを保持する場合の待機を1秒に制限する。ErrWaitDelayはERRORとする。ただし非ゼロ終了ではGoのExitErrorが優先される場合があり、取得できた出力の照合は全出力の完全性を保証しない。プロセスツリー全体の停止・副作用の取消しも保証しない。
 - `failures`: 不一致の内訳。`error`: 実行不能・タイムアウトの理由。
 
 ## 試験

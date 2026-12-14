@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseValidDocument(t *testing.T) {
@@ -513,5 +515,62 @@ func TestJSONSubsetComparesExactNumbers(t *testing.T) {
 				t.Fatalf("failure does not identify the changed number: %v", failures)
 			}
 		})
+	}
+}
+
+func TestExitNonZeroDoesNotAcceptMissingExitCode(t *testing.T) {
+	expected := Expect{ExitNonZero: true}
+	if failures := compare(expected, Actual{ExitCode: -1}, "", "", false, false); len(failures) == 0 {
+		t.Fatal("abnormal termination must not satisfy an expected nonzero exit")
+	}
+	if failures := compare(expected, Actual{ExitCode: 2}, "", "", false, false); len(failures) != 0 {
+		t.Fatalf("normal nonzero exit rejected: %v", failures)
+	}
+}
+
+func TestCaseBoundsInheritedOutputPipe(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed := ParsedCase{Case: Case{
+		Argv: []string{executable, "-test.run=^TestBDDProcessHelper$", "--", "parent"},
+		TimeoutSeconds: 15,
+	}, CwdAbs: dir}
+	start := time.Now()
+	result := runCase(context.Background(), parsed)
+	if result.Status != "ERROR" || !strings.Contains(result.Error, "output pipes") {
+		t.Fatalf("result=%+v", result)
+	}
+	if time.Since(start) >= 10*time.Second {
+		t.Fatalf("output pipe remained blocked for %s", time.Since(start))
+	}
+}
+
+func TestBDDProcessHelper(t *testing.T) {
+	args := os.Args
+	if len(args) < 2 || args[len(args)-2] != "--" {
+		return
+	}
+	switch args[len(args)-1] {
+	case "parent":
+		executable, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		child := exec.Command(executable, "-test.run=^TestBDDProcessHelper$", "--", "child")
+		child.Stdout, child.Stderr = os.Stdout, os.Stderr
+		if err := child.Start(); err != nil {
+			t.Fatal(err)
+		}
+		if err := child.Process.Release(); err != nil {
+			t.Fatal(err)
+		}
+	case "child":
+		time.Sleep(12 * time.Second)
 	}
 }

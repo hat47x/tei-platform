@@ -120,6 +120,7 @@ func runCase(ctx context.Context, parsed ParsedCase) CaseResult {
 	stderr.max = 4 << 20
 	cmd := exec.CommandContext(runCtx, parsed.Argv[0], parsed.Argv[1:]...)
 	cmd.Dir = parsed.CwdAbs
+	cmd.WaitDelay = time.Second
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err := cmd.Run()
@@ -141,10 +142,24 @@ func runCase(ctx context.Context, parsed ParsedCase) CaseResult {
 		result.Error = fmt.Sprintf("timeout: %d秒を超えた", timeout)
 		return result
 	}
+	if runCtx.Err() != nil {
+		result.Error = fmt.Sprintf("command context: %v", runCtx.Err())
+		result.Actual.ExitCode = -1
+		return result
+	}
+	if errors.Is(err, exec.ErrWaitDelay) {
+		result.Error = "command output pipes did not close within the wait limit"
+		result.Actual.ExitCode = -1
+		return result
+	}
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
 			result.Actual.ExitCode = exitErr.ExitCode()
+			if !exitErr.Exited() || result.Actual.ExitCode < 0 {
+				result.Error = "command terminated without a normal exit code"
+				return result
+			}
 		} else {
 			result.Error = fmt.Sprintf("コマンドを実行できない: %v", err)
 			result.Actual.ExitCode = -1
@@ -169,8 +184,8 @@ func compare(expected Expect, actual Actual, stdout, stderr string, stdoutTrunca
 			failures = append(failures, fmt.Sprintf("exitCode: expected %d, actual %d", *expected.ExitCode, actual.ExitCode))
 		}
 	}
-	if expected.ExitNonZero && actual.ExitCode == 0 {
-		failures = append(failures, "exitNonZero: expected a non-zero exit code, actual 0")
+	if expected.ExitNonZero && actual.ExitCode <= 0 {
+		failures = append(failures, fmt.Sprintf("exitNonZero: expected a positive exit code, actual %d", actual.ExitCode))
 	}
 	if stdoutTruncated || stderrTruncated {
 		failures = append(failures, "output: captured output was truncated; reduce output before asserting")
