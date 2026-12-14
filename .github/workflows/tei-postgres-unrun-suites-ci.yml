@@ -641,9 +641,9 @@ jobs:
           # A Relation Query must actually run: the statement it builds joins
           # several tables, so only a server can tell a correct join from a
           # string that merely looks like one (#4120).
-          go test -count=1 -v -timeout 10m -run '^TestRelationQueryPostgresIntegration$|^TestTwoStepRelationQueryPostgresIntegration$|^TestManyToManyRelationQueryPostgresIntegration$' \
+          go test -count=1 -v -timeout 10m -run '^TestRelationQueryPostgresIntegration$|^TestTwoStepRelationQueryPostgresIntegration$|^TestManyToManyRelationQueryPostgresIntegration$|^TestBatchedRelationQueryPostgresIntegration$' \
             ./internal/driver/queryruntime/postgres | tee -a "$log"
-          for name in TestRelationQueryPostgresIntegration TestTwoStepRelationQueryPostgresIntegration TestManyToManyRelationQueryPostgresIntegration; do
+          for name in TestRelationQueryPostgresIntegration TestTwoStepRelationQueryPostgresIntegration TestManyToManyRelationQueryPostgresIntegration TestBatchedRelationQueryPostgresIntegration; do
             grep -Eq "^--- PASS: ${name} \\(" "$log" || {
               echo "the Relation Query ${name} was not read on real PostgreSQL" >&2
               exit 1
