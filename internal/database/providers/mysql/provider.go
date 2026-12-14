@@ -3,6 +3,7 @@ package mysql
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -113,11 +114,30 @@ func (p Provider) Introspect(ctx context.Context, instance environment.DatabaseI
 			continue
 		}
 		t := &snapshot.Tables[i]
-		if fkIndexNames[meta.Table+"."+meta.Name] {
+		if meta.Unique {
+			// STATISTICS also exposes prefix lengths. Check them before
+			// treating the index as the constraint reported by the catalog.
+			if _, err := indexKeys(meta); err != nil {
+				return physical.SchemaSnapshot{}, err
+			}
+			columns := keyColumns(meta)
+			matched := false
+			for _, constraint := range t.UniqueConstraints {
+				if constraint.Name != meta.Name {
+					continue
+				}
+				if !slices.Equal(constraint.Columns, columns) {
+					return physical.SchemaSnapshot{}, fmt.Errorf("mysql unique constraint %s on %s: catalog and index columns differ", meta.Name, meta.Table)
+				}
+				matched = true
+				break
+			}
+			if !matched {
+				t.UniqueConstraints = append(t.UniqueConstraints, physical.UniqueConstraint{Name: meta.Name, Columns: columns})
+			}
 			continue
 		}
-		if meta.Unique {
-			t.UniqueConstraints = append(t.UniqueConstraints, physical.UniqueConstraint{Name: meta.Name, Columns: keyColumns(meta)})
+		if fkIndexNames[meta.Table+"."+meta.Name] {
 			continue
 		}
 		if meta.Method != "" && !strings.EqualFold(meta.Method, "BTREE") {

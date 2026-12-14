@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -117,6 +118,9 @@ func desiredMySQLSnapshot() physical.SchemaSnapshot {
 			{Name: "flag", PhysicalType: "tinyint(1)", Nullable: true, Ordinal: 8},
 		},
 		PrimaryKey: []string{"order_id"},
+		UniqueConstraints: []physical.UniqueConstraint{{
+			Name: "orders_customer_uq", Columns: []string{"customer_name"},
+		}},
 	}
 	line := physical.Table{
 		Schema: fixtureDatabaseName,
@@ -129,6 +133,9 @@ func desiredMySQLSnapshot() physical.SchemaSnapshot {
 			{Name: "item_code", PhysicalType: "varchar(20)", Nullable: false, Ordinal: 4},
 		},
 		PrimaryKey: []string{"order_line_id"},
+		UniqueConstraints: []physical.UniqueConstraint{{
+			Name: "order_lines_item_uq", Columns: []string{"line_number", "item_code"},
+		}},
 		ForeignKeys: []physical.ForeignKey{{
 			Name:              "order_lines_order_fk",
 			Columns:           []string{"order_id"},
@@ -186,6 +193,24 @@ func TestMySQLGeneratedDDLAppliesAndConverges(t *testing.T) {
 	}
 
 	actual := introspectMySQL(t, db)
+	// Both catalog surfaces describe each unique key. Each must be present
+	// exactly once in the observation, with its declared column order.
+	for _, table := range actual.Tables {
+		var name string
+		var columns []string
+		switch table.Name {
+		case "orders":
+			name, columns = "orders_customer_uq", []string{"customer_name"}
+		case "order_lines":
+			name, columns = "order_lines_item_uq", []string{"line_number", "item_code"}
+		default:
+			t.Fatalf("unexpected observed table %s", table.Name)
+		}
+		if len(table.UniqueConstraints) != 1 || table.UniqueConstraints[0].Name != name ||
+			!slices.Equal(table.UniqueConstraints[0].Columns, columns) {
+			t.Fatalf("%s unique constraints=%+v, want exactly %s %v", table.Name, table.UniqueConstraints, name, columns)
+		}
+	}
 	converged, err := schemadiff.Compare(desired, actual)
 	if err != nil {
 		t.Fatal(err)
