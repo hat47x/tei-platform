@@ -35,6 +35,8 @@ go build -o tei ./cmd/tei
 
 `tei shell -script <file>` は、`tei` のコマンドを並べた各行を同じバイナリで実行し、`-workspace`／`-application` を宣言が受理するコマンドへ補った上で、実行した行を `-history` に再生可能なscriptとして書き出します（#6920のbatch reference。session server・読込みキャッシュ・対話clientは未実装）。
 
+mainが追加した `plugin-package-sign`・`plugin-trust-directory`・`plugin-revocation-list` は、読み取り専用の正準文書作成・署名の入口として `tei commands`（v0 discovery）と台帳に載ります。`collection-save` は業務データを書く入口なので既定の discovery には載せず、`tei command-catalog` と `tei commands -all` に未広告command（effect: write）としてflags付きで載ります。
+
 `tei dsl` はDSL Surfaceのread-only観測路です（P0-4、reference `tei-dsl-surface`）。`tei shell` はDSLの `:commands` を解釈しません。`tei dsl` は既定の `tei commands`（JSON契約）には載らず、`tei command-catalog` と `tei commands -all` に未広告commandとしてflags付きで載ります。`tei dsl` のCLI終了コードは上記の終了コード規約（0=満足、1=否定、2=引数・入力・source error）に従います。
 
 終了コードはLinuxの慣行に合わせます。0は成功、1は実行できたが答えが否定（不成立・対象なし・staleなど）または実行時失敗、2は呼出し側のargv・入力・workspaceが使えない、3は定期検査がnot currentです。失敗時の `error.code` と終了コードの対応は `tei command-catalog` の `exitCodes` に一覧があります。
