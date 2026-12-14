@@ -71,6 +71,8 @@ null 比較が false に化けない境界試験を追加し、`go test ./intern
 行集合集約 API が無いため未loweringで、集約の null/group 方針は共有 Expected で照合する
 残課題として §3 G-N2 に残す。
 
+**依存境界の修正（2026-12-15）**: 上記は旧候補の実測であり、本体から reference への直接依存は健全性検査により拒否された（run 49358033935）。現在の候補は `internal/semantic/scalar_comparison.go` に既読の float64 順序・真偽・空文字の値演算だけを置き、Notebook と DSL Surface の双方から呼ぶ。今後の行集合・集約の共通化も、本体が reference を import する形ではなく、意味の Owner を定めて双方が利用する形とする。型・未読/欠損・非有限値・宣言の受理、Provider の選択、精密十進数の評価はこの変更の対象外。新候補の正規 Go/CI は未検収。
+
 ### G-N3 shell / dsl / notebook / ipynb の境界とセッション契約
 
 - P0-2 は `tei shell` を CLI 実行器、`tei dsl -script` を DSL 解釈器と定めた。notebook は
