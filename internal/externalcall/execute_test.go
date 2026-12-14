@@ -2,6 +2,7 @@ package externalcall
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -233,5 +234,45 @@ func TestExecuteDoesNotFollowRedirects(t *testing.T) {
 	}
 	if atomic.LoadInt32(&targetHits) != 0 {
 		t.Fatalf("the redirect target was contacted %d times; the credential could leak", targetHits)
+	}
+}
+
+func TestExecuteObservesOnlyCompleteBoundedResponseBodies(t *testing.T) {
+	const limit = 4 * 1024 * 1024
+	valid := `{"orderId":"O-1","acceptedQuantity":3,"totalAmount":37.50}`
+	exact := valid + strings.Repeat(" ", limit-len(valid))
+	for _, tc := range []struct {
+		name string
+		body string
+		over bool
+	}{
+		{"exact limit", exact, false},
+		{"extra byte after valid prefix", exact + "!", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusCreated)
+				fmt.Fprint(w, tc.body)
+			}))
+			defer server.Close()
+			result, err := Execute(context.Background(), loadFixtureContract(t), loadFixtureBinding(t),
+				buildOrderPlan(t, server.URL), ExecuteOptions{Secret: "test-token"})
+			if err != nil || result.ExternalEffect != "unknown" {
+				t.Fatalf("unexpected result: %+v, error=%v", result, err)
+			}
+			if tc.over {
+				if result.Outcome != OutcomeTransportError || result.Response != nil ||
+					result.Retry.Policy != "lookup_first" || !strings.Contains(result.TransportError, "4194304-byte observation limit") {
+					t.Fatalf("an incomplete body was treated as a complete response: %+v", result)
+				}
+				return
+			}
+			wantDigest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(tc.body)))
+			if result.Outcome != OutcomeResponseReceived || result.Response == nil ||
+				result.Response.BodyDigest != wantDigest || result.Response.Conformance.Status != Conforms {
+				t.Fatalf("the complete response at the limit was not observed: %+v", result)
+			}
+		})
 	}
 }

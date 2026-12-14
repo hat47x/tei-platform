@@ -2,9 +2,11 @@ package externalcall
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -88,5 +90,44 @@ func TestPerformLookupRefusesMissingBindingLookup(t *testing.T) {
 	_, err := PerformLookup(context.Background(), loadFixtureContract(t), binding, plan, "test-token", nil)
 	if Code(err) != "LOOKUP_NOT_CONFIGURED" {
 		t.Fatalf("error code = %q (%v)", Code(err), err)
+	}
+}
+
+func TestLookupObservesOnlyCompleteBoundedResponseBodies(t *testing.T) {
+	const limit = 4 * 1024 * 1024
+	valid := `{"idempotencyKey":"K1","status":"completed"}`
+	exact := valid + strings.Repeat(" ", limit-len(valid))
+	for _, tc := range []struct {
+		name string
+		body string
+		over bool
+	}{
+		{"exact limit", exact, false},
+		{"extra byte after valid prefix", exact + "!", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprint(w, tc.body)
+			}))
+			defer server.Close()
+			result, err := PerformLookup(context.Background(), loadFixtureContract(t), lookupBindingAt(t, server.URL),
+				buildOrderPlan(t, server.URL), "test-token", nil)
+			if err != nil || result.ExternalEffect != "unknown" {
+				t.Fatalf("unexpected result: %+v, error=%v", result, err)
+			}
+			if tc.over {
+				if result.Outcome != OutcomeLookupError || result.Lookup != nil ||
+					!strings.Contains(result.TransportError, "4194304-byte observation limit") {
+					t.Fatalf("an incomplete inquiry body was treated as complete: %+v", result)
+				}
+				return
+			}
+			wantDigest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(tc.body)))
+			if result.Outcome != OutcomeLookupObserved || result.Lookup == nil ||
+				result.Lookup.BodyDigest != wantDigest || result.Lookup.Conformance.Status != Conforms {
+				t.Fatalf("the complete inquiry at the limit was not observed: %+v", result)
+			}
+		})
 	}
 }

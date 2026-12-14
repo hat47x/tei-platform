@@ -20,6 +20,19 @@ import (
 
 const maxResponseBytes = 4 << 20
 
+// readCompleteResponseBody refuses an incomplete observation rather than
+// reporting a digest or schema verdict for a truncated response.
+func readCompleteResponseBody(body io.Reader) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(body, maxResponseBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxResponseBytes {
+		return nil, fmt.Errorf("response body exceeds the %d-byte observation limit", maxResponseBytes)
+	}
+	return raw, nil
+}
+
 // ExecuteOptions carries the values the caller resolves at send time.
 type ExecuteOptions struct {
 	// Secret is the value read from the environment variable the binding
@@ -116,7 +129,7 @@ func Execute(ctx context.Context, contract operationsContract, binding Binding, 
 	}
 	defer response.Body.Close()
 
-	bodyBytes, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes))
+	bodyBytes, err := readCompleteResponseBody(response.Body)
 	if err != nil {
 		result.Outcome = OutcomeTransportError
 		result.Retry = Retry{Policy: lookupFirst, Reason: "the response body could not be read; the outcome of the external effect is unknown"}

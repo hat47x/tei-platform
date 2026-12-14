@@ -2,7 +2,6 @@ package externalcall
 
 import (
 	"context"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -72,7 +71,7 @@ func PerformLookup(ctx context.Context, contract operationsContract, binding Bin
 	}
 	defer response.Body.Close()
 
-	bodyBytes, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes))
+	bodyBytes, err := readCompleteResponseBody(response.Body)
 	if err != nil {
 		result.Outcome = OutcomeLookupError
 		result.Retry = Retry{Policy: notRetryable, Reason: "the inquiry response could not be read; retry the inquiry"}
