@@ -3,7 +3,7 @@
 - **位置づけ**: Referenceの限定実行記録。意味受理・製品CLI・実Provider・Workspace Load・
   self-buildの合格ではない。PASS / NOT RUN / UNVERIFIEDを本文で区別する。
 - **対象**: `reference/tei-dsl-surface/`（新規、`feat/p0-4-dsl-surface`）。
-- **base**: `origin/main` `a4434f1215`（2026-12-14にrebase）。
+- **base**: `origin/main` `918470bcfa`（2026-12-14にrebase）。
   本記録の実行時点でこのworktreeの変更は新規Reference・cmd/teiの`tei dsl`・本記録のみ。
 - **親／参照**: #4359、#2619、#2620、#4361、Musubi試作のMUS-03。
 - **実行環境**: Windows / `go version go1.27.0 windows/amd64`。
@@ -538,6 +538,27 @@ go test ./cmd/tei -count=1 -timeout 25m
   既存の環境依存失敗で、本Surfaceの変更に起因しない。**実行は完走するがPASSは環境ゲート**
   （browserツールチェーン・grant宣言・実DB DSN）であり、本環境では全件PASSを主張しない。
   確実に緑なのは上記の必須PASSコアである。
+
+### 2.19 一概念デモのEnd-to-End再検証（2026-12-14、base `918470bcfa`で再確認）
+
+少数の基本概念（type values・マクロ生成Data・Relation・Operator選択・Rule）を1つのSourceで
+表し、同じtyped rowsで判定する一概念デモを、製品CLIとstandaloneの両経路で再実測した:
+
+```bash
+tei validate -workspace fixtures/workspace-one-concept            # => ok / exit 0
+tei dsl -file fixtures/one-concept.dsl -rows fixtures/one-concept.rows.json -decide demo.pair.qty_positive -json
+# => {"rule":"demo.pair.qty_positive","state":"satisfied","reason":"all-rows-hold","coverage":"complete"} / exit 0
+tei dsl -workspace fixtures/workspace-one-concept -namespace demo -rows ... -script fixtures/one-concept.script
+# => satisfied＋sha256:... target=all / exit 0
+tei-dsl-shell -file fixtures/one-concept.dsl -rows fixtures/one-concept.rows.json -decide demo.pair.qty_positive
+# => satisfied all-rows-hold complete / exit 0
+tei-dsl-shell -file fixtures/one-concept.dsl -script <:rows-csv demo.pair fixtures/one-concept.rows.csv + :decide>
+# => satisfied / exit 0（CSV経路）
+```
+
+JSON行・CSV行の両方で同じ`satisfied`。製品validate・製品CLI観測路・standaloneが同じ意味を返す。
+注: `-rows`フラグはJSON専用（CSVはShellの`:rows-csv`で読む）。BOM付きscriptの先頭行は
+`only :commands are accepted`で拒否される（Shellの厳格なコマンド受理は正しい挙動）。
 
 ## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
 
