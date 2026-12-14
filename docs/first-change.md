@@ -107,10 +107,10 @@ fi
 
 ## 3. 規則を一つ足す
 
-単価が正の数であること、という規則を足す。触るファイルは三つである。
+単価が正の数であること、という規則を足す。確認するファイルは三つ。参照用作業領域では言語の指定が既にあるため、変更するのは規則の文書とApplicationの利用登録の二つである。
 
 ```bash
-# 登録先を先に検査し、問題がなければ三つの変更を行う
+# 登録先を先に検査し、問題がなければ規則と登録を追加し、必要な場合だけ言語も指定する
 (
   set -eu
   application="$TEI_FIRST_WORKSPACE/applications/order-entry/application.tei"
@@ -170,12 +170,23 @@ fi
     }
   }' "$application" > "$next"
   # 登録先が一意と分かってから、言語・規則・Applicationを変更する
-  # The copy may already name the authoring language (the reference
-  # Workspace does). Stating it twice would make the manifest unreadable,
-  # so the line is written only when the copy has no `languages:` section.
-  if ! grep -q 'languages:' "$TEI_FIRST_WORKSPACE/tei.workspace.yaml"; then
-    printf 'languages:\n  - tei.authoring/v1\n' >> "$TEI_FIRST_WORKSPACE/tei.workspace.yaml"
-  fi
+  # The Workspace reader trims indentation. A comment mentioning the key
+  # is not a declaration, and a failed read is not evidence of absence.
+  status=0
+  grep -E '^[[:space:]]*languages:' "$settings" > /dev/null || status=$?
+  case "$status" in
+    0) ;;
+    1)
+      # Keep the new section separate even if the last line lacks a newline.
+      last=$(tail -c 1 "$settings")
+      if [ -n "$last" ]; then printf '\n' >> "$TEI_FIRST_WORKSPACE/tei.workspace.yaml"; fi
+      printf 'languages:\n  - tei.authoring/v1\n' >> "$TEI_FIRST_WORKSPACE/tei.workspace.yaml"
+      ;;
+    *)
+      printf '言語設定を検査できません。作業領域を確認してください。\n' >&2
+      exit "$status"
+      ;;
+  esac
   cp testdata/destination-order-change/edit/unit-price.tei.md "$TEI_FIRST_WORKSPACE/semantic/sales/"
   mv "$next" "$application"
 )
