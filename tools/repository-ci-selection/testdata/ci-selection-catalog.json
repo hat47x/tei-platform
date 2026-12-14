@@ -243,9 +243,10 @@
     },
     {
       "workflow": "tei-effect-fence-postgres-ci.yml",
-      "pattern": "^TestGeneratedScreenFormSubmitsInARealBrowser$",
+      "pattern": "^TestGeneratedScreenFormSubmitsInARealBrowser$|^TestTwoBrowsersRacingTheSameDigestProduceOneCommitAndOneConflict$",
       "tests": [
-        "TestGeneratedScreenFormSubmitsInARealBrowser"
+        "TestGeneratedScreenFormSubmitsInARealBrowser",
+        "TestTwoBrowsersRacingTheSameDigestProduceOneCommitAndOneConflict"
       ]
     },
     {
