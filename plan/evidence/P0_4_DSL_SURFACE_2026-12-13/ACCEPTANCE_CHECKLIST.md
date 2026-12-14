@@ -8,7 +8,7 @@
 
 ## 統合面
 
-記録時点のreference testは**330 PASS**（`TestAcceptanceChecklistPassRowsNameATest`が各PASS行の試験名を検査）。
+記録時点のreference testは**331 PASS**（`TestAcceptanceChecklistPassRowsNameATest`が各PASS行の試験名を検査）。
 
 | 面 | 状態 | 根拠 | 主な試験 |
 | --- | --- | --- | --- |
@@ -60,7 +60,7 @@
 残る非Owner候補:
 
 1. D1〜D4判断材料の最終確認（整理済み・判断はOwner待ち）。
-2. 製品registryの新規実装が増えた際の語彙照合の追随（`TestReferenceImplementationNamesMatchProductBuiltins`）。
+2. 製品registry語彙照合の追随は**実装済み**（`TestProductBuiltinVocabularyIsClassified`が全47 builtinを carried13／not-carried34に分類し、新規builtinの未分類を検知）。
 
 ## 何を主張しないか
 
