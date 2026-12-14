@@ -108,7 +108,19 @@ func Scan(root string, doc *Document) (*Graph, error) {
 		return nil, fmt.Errorf("ael: go.mod declares module %q; this check implements %q", module, modulePath)
 	}
 
-	roots := doc.Roots
+	roots := make([]string, 0, len(doc.Roots))
+	for _, declared := range doc.Roots {
+		root, err := safeRelativePath(declared)
+		if err != nil {
+			return nil, fmt.Errorf("ael: root %q: %w", declared, err)
+		}
+		for _, previous := range roots {
+			if directoryWithin(root, previous) || directoryWithin(previous, root) {
+				return nil, fmt.Errorf("ael: overlapping scan roots %q and %q", previous, root)
+			}
+		}
+		roots = append(roots, root)
+	}
 	if len(roots) == 0 {
 		roots = []string{"."}
 	}
@@ -195,6 +207,33 @@ func readGoMod(root string) (string, []string, error) {
 
 func (g *Graph) scanRoot(scanRoot string, excludes []string) error {
 	absolute := filepath.Join(g.Root, filepath.FromSlash(scanRoot))
+	// WalkDir does not follow a directory symlink, but it would follow one
+	// in a parent of an explicitly selected root. Check each path component.
+	if scanRoot != "." {
+		current := g.Root
+		parts := strings.Split(scanRoot, "/")
+		for i, part := range parts {
+			current = filepath.Join(current, part)
+			info, err := os.Lstat(current)
+			if err != nil {
+				return fmt.Errorf("ael: scan root %q: %w", scanRoot, err)
+			}
+			if !info.IsDir() {
+				return fmt.Errorf("ael: scan root %q contains a non-directory or symbolic link: %s", scanRoot, current)
+			}
+			if i < len(parts)-1 {
+				relative := strings.Join(parts[:i+1], "/")
+				if skippedDirectoryNames[part] || excludedDir(relative, excludes) {
+					return fmt.Errorf("ael: scan root %q is inside excluded directory %q", scanRoot, relative)
+				}
+				if _, err := os.Stat(filepath.Join(current, "go.mod")); err == nil {
+					return fmt.Errorf("ael: scan root %q is inside nested module %q", scanRoot, relative)
+				} else if !os.IsNotExist(err) {
+					return fmt.Errorf("ael: inspect module boundary %q: %w", relative, err)
+				}
+			}
+		}
+	}
 	repositories := []string{}
 	err := filepath.WalkDir(absolute, func(current string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -209,6 +248,7 @@ func (g *Graph) scanRoot(scanRoot string, excludes []string) error {
 		}
 		relative = filepath.ToSlash(relative)
 		if relative == "." {
+			repositories = append(repositories, relative)
 			return nil
 		}
 		if skippedDirectoryNames[path.Base(relative)] {
@@ -223,6 +263,8 @@ func (g *Graph) scanRoot(scanRoot string, excludes []string) error {
 		if _, err := os.Stat(filepath.Join(current, "go.mod")); err == nil {
 			g.Scope.NestedModules = append(g.Scope.NestedModules, relative)
 			return filepath.SkipDir
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("ael: inspect module boundary %q: %w", relative, err)
 		}
 		repositories = append(repositories, relative)
 		return nil
@@ -288,7 +330,7 @@ func (g *Graph) scanPackage(dir string) error {
 			continue
 		}
 		found = true
-		relative := dir + "/" + entry.Name()
+		relative := path.Join(dir, entry.Name())
 		fileSet := token.NewFileSet()
 		parsed, err := parser.ParseFile(fileSet, filepath.Join(g.Root, filepath.FromSlash(relative)), nil, parser.ParseComments)
 		if err != nil {

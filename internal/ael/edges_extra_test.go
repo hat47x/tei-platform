@@ -1,6 +1,8 @@
 package ael
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -210,5 +212,67 @@ func TestParseRequiresEndOfJSONInput(t *testing.T) {
 				t.Fatalf("trailing content accepted: doc=%v err=%v", doc, err)
 			}
 		})
+	}
+}
+
+func TestScanIncludesRootPackageAndRefusesAmbiguousRoots(t *testing.T) {
+	root := writeRepo(t, map[string]string{
+		"root.go": "package root\n",
+		"internal/pkg/pkg.go": "package pkg\n",
+		"nested/go.mod": "module example.com/nested\n",
+		"nested/sub/sub.go": "package sub\n",
+		"ordinary.txt": "not a directory",
+	})
+	doc := parseDeclaration(t, `{
+		"version":"tei.ael/v0","name":"fixture",
+		"components":[{"id":"all","layer":"base","paths":["."]}],
+		"dependencies":{"layers":[{"id":"base","mayDependOn":[]}]}
+	}`)
+	graph, err := Scan(root, doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg := graph.ByImportPath["tei"]
+	if len(graph.Packages) != 2 || pkg == nil || len(pkg.Files) != 1 || pkg.Files[0].Path != "root.go" {
+		t.Fatalf("root package or coverage missing: %+v", graph.Packages)
+	}
+	if len(graph.Scope.NestedModules) != 1 || graph.Scope.NestedModules[0] != "nested" {
+		t.Fatalf("nested modules: %v", graph.Scope.NestedModules)
+	}
+	for _, tc := range []struct {
+		name string
+		roots []string
+		want string
+	}{
+		{"duplicate normalized", []string{"internal", "internal/."}, "overlapping scan roots"},
+		{"contained", []string{"internal/pkg", "internal"}, "overlapping scan roots"},
+		{"root includes child", []string{".", "internal"}, "overlapping scan roots"},
+		{"ordinary file", []string{"ordinary.txt"}, "non-directory"},
+		{"nested descendant", []string{"nested/sub"}, "nested module"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc.Roots = tc.roots
+			if graph, err := Scan(root, doc); err == nil || !strings.Contains(err.Error(), tc.want) || graph != nil {
+				t.Fatalf("graph=%v err=%v, want %q", graph, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestScanRefusesExplicitSymlinkRoots(t *testing.T) {
+	root := writeRepo(t, map[string]string{"real/pkg/pkg.go":"package pkg\n"})
+	if err := os.Symlink(filepath.Join(root, "real"), filepath.Join(root, "linked")); err != nil {
+		t.Skipf("cannot create directory symlink: %v", err)
+	}
+	doc := parseDeclaration(t, `{
+		"version":"tei.ael/v0","name":"fixture",
+		"components":[{"id":"all","layer":"base","paths":["."]}],
+		"dependencies":{"layers":[{"id":"base","mayDependOn":[]}]}
+	}`)
+	for _, selected := range []string{"linked", "linked/pkg"} {
+		doc.Roots = []string{selected}
+		if graph, err := Scan(root, doc); err == nil || !strings.Contains(err.Error(), "symbolic link") || graph != nil {
+			t.Fatalf("root %q: graph=%v err=%v", selected, graph, err)
+		}
 	}
 }
