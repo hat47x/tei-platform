@@ -197,6 +197,18 @@ func main() {
 		}
 		return
 	}
+	if command == "ael" {
+		// ael checks a repository against its declaration; it reads no
+		// Workspace and no World, and its -root is its own flag.
+		code, err := runAELCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "three-element" {
 		code, err := runThreeElementCommand(os.Args[2:], os.Stdout)
 		if err != nil {
