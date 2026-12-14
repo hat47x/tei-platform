@@ -315,15 +315,15 @@ func startOrResumeDecision(request Request, meaningRevision, inputDigest, inputR
 	// own claim (effect state and lookup requirement) from the note, so the
 	// published run says both "which attempt" and "how safe is a resume".
 	return runlog.Decision{
-		Action:     decision.Action,
-		Attempt:    decision.Attempt,
-		FenceEpoch: decision.FenceEpoch,
-		Reason:     decision.Reason,
-	}, resumeNoteValue{
-		EffectState:    decision.EffectState,
-		LookupRequired: decision.LookupRequired,
-		Unchecked:      notComparedEntries(decision.NotCompared),
-	}, nil
+			Action:     decision.Action,
+			Attempt:    decision.Attempt,
+			FenceEpoch: decision.FenceEpoch,
+			Reason:     decision.Reason,
+		}, resumeNoteValue{
+			EffectState:    decision.EffectState,
+			LookupRequired: decision.LookupRequired,
+			Unchecked:      notComparedEntries(decision.NotCompared),
+		}, nil
 }
 
 // notComparedEntries renders the decision's not-compared conditions as the
