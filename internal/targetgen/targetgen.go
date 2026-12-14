@@ -938,7 +938,8 @@ func Generate(opts Options) (Application, error) {
 	}
 	// The input record comes from the same Load the Rules were lowered from.
 	recordOptions := inputrecord.Options{
-		Root: opts.Root,
+		ObserveSelectedAuthoring: true,
+		Root:                     opts.Root,
 		Generator: record.GeneratorPin{
 			ID: Generation, Version: GenerationVersion,
 		},

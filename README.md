@@ -45,6 +45,8 @@ TEIでは、案件固有のデータモデルを含む分野固有の知識（�
 - [コアの管理領域](core/README.md)
 - [プラグインの管理領域](plugins/README.md)
 - [実行できる例](examples/README.md)
+- [試験入力と独立Expected](testdata/README.md)
+- [適合試験キットのケース](conformance/README.md)
 - [案件を始めるためのテンプレート](templates/README.md)
 - [上位文書（価値・将来像・原則）](product/README.md)
 - [製品要求](requirements/README.md)
@@ -62,6 +64,52 @@ go run ./cmd/tei validate -workspace reference/workspace
 ```
 
 小さい例から順に試す場合は[実行できる例](examples/README.md)をご覧ください。詳しくは[使い始める](docs/getting-started.md)をご覧ください。
+
+## 振る舞い仕様（README駆動BDD）
+
+この節は、TEIの入口が**成功したときだけ成功と読める**ことを、実行可能な例と独立Expectedで固定する。方法と限界は[README駆動BDD](docs/readme-driven-bdd.md)を参照する。次のコマンドで検査する。
+
+```bash
+go run ./tools/readme-bdd -readme README.md
+```
+
+| 制約ID | 業務上の制約 | 独立Expectedの由来 |
+| --- | --- | --- |
+| R1 | 参照Workspaceの検証が成功したときだけ、末尾に `ok` を出す | READMEの「まず動かす」と、既存の成功表示（2026-12-14に参照Workspaceで実測: 終了コード0・末尾`ok`） |
+| R2 | 読めないWorkspaceを成功や `ok` として扱わない | CLIの失敗契約（2026-12-14実測: 理由をstderrへ出して非0。`go run` は非0を1で返す） |
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "R1-valid-workspace",
+  "constraint": "R1",
+  "kind": "normal",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "validate", "-workspace", "reference/workspace"],
+  "timeoutSeconds": 300,
+  "expect": {
+    "exitCode": 0,
+    "stdoutEndsWith": "ok"
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "R2-missing-workspace",
+  "constraint": "R2",
+  "kind": "error",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "validate", "-workspace", "does-not-exist"],
+  "timeoutSeconds": 120,
+  "expect": {
+    "exitNonZero": true,
+    "stdoutEmpty": true,
+    "stderrContains": ["resolve Workspace root"]
+  }
+}
+```
 
 ## Studio PoC の読み取り機能
 
