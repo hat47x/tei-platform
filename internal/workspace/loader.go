@@ -734,8 +734,13 @@ func loadStandardComponents(root string, r *Result) error {
 			}
 			continue
 		}
+		key := "standard-component:"+string(component.ID)+"@"+component.Version
+		location := SourceLocation{File: relPath(root, path), Line: 1, Column: 1}
+		if previous, exists := r.Sources[key]; exists {
+			return fmt.Errorf("duplicate standard declaration %s: %s and %s", key, previous.File, location.File)
+		}
 		r.StandardComponents = append(r.StandardComponents, component)
-		r.Sources["standard-component:"+string(component.ID)+"@"+component.Version] = SourceLocation{File: relPath(root, path), Line: 1, Column: 1}
+		r.Sources[key] = location
 	}
 	return nil
 }
@@ -762,8 +767,13 @@ func loadStandardBindings(root string, r *Result) error {
 			}
 			continue
 		}
+		key := "standard-binding:"+string(binding.Application)+"@"+string(binding.Component)+"@"+binding.Version
+		location := SourceLocation{File: relPath(root, path), Line: 1, Column: 1}
+		if previous, exists := r.Sources[key]; exists {
+			return fmt.Errorf("duplicate standard declaration %s: %s and %s", key, previous.File, location.File)
+		}
 		r.StandardBindings = append(r.StandardBindings, binding)
-		r.Sources["standard-binding:"+string(binding.Application)+"@"+string(binding.Component)+"@"+binding.Version] = SourceLocation{File: relPath(root, path), Line: 1, Column: 1}
+		r.Sources[key] = location
 	}
 	return nil
 }
