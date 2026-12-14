@@ -297,6 +297,7 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 		"workspace": true, "subject-kind": true, "subject-id": true,
 	},
 	"workspace-files": {"workspace": true},
+	"project-index":   {"trace": true},
 	"recipes":         {"workspace": true, "application": true},
 	"settings-sheets": {"workspace": true},
 	"messages":        {"workspace": true},

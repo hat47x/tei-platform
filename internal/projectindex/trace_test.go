@@ -70,3 +70,44 @@ func TestTraceFeatureOfAnUnknownIDIsNotFound(t *testing.T) {
 		t.Fatal("unknown feature was found; the trace must not invent a unit")
 	}
 }
+
+func TestTraceFeaturePreservesIndexErrorsAndPathFindings(t *testing.T) {
+	idx := traceIndex()
+	idx.Findings = []projectindex.Finding{
+		{Code: "FEATURE_INDEX_PARENT_UNKNOWN", Severity: projectindex.SeverityError, Path: "semantic/index.tei.md"},
+		{Code: "FEATURE_INDEX_DUPLICATE_ID", Severity: projectindex.SeverityError, Path: "other/index.tei.md"},
+		{Code: "FEATURE_INDEX_REQUIRE_UNOBSERVED", Severity: projectindex.SeverityWarning, Path: "semantic/sales/index.tei.md"},
+		{Code: "FEATURE_INDEX_DEPENDENCY_UNDECLARED", Severity: projectindex.SeverityWarning, Path: "semantic/index.tei.md"},
+		{Code: "FEATURE_INDEX_FILE_UNOWNED", Severity: projectindex.SeverityWarning, Path: "other/unowned.tei.md"},
+	}
+	trace, found := idx.TraceFeature(core.MustCanonicalID("sales"))
+	if !found {
+		t.Fatal("sales was not found")
+	}
+	if len(trace.Findings) != 4 {
+		t.Fatalf("findings=%+v, want four retained findings", trace.Findings)
+	}
+	for i := range trace.Findings {
+		if trace.Findings[i].Code != idx.Findings[i].Code || trace.Findings[i].Path != idx.Findings[i].Path {
+			t.Fatalf("finding %d=%+v, want %+v", i, trace.Findings[i], idx.Findings[i])
+		}
+	}
+}
+
+func TestTraceIncomingIsFeatureEdgesNotAllSubjectUsers(t *testing.T) {
+	idx := traceIndex()
+	idx.References = []projectindex.Reference{
+		{From: "design", To: "sales", Kind: "feature", Declared: true},
+		{From: "design", To: "sales", Kind: "subject", Declared: true},
+		{From: "design", To: "sales.order", Kind: "subject", Observed: true},
+		{From: "sales", To: "design", Kind: "feature", Observed: true},
+	}
+	trace, found := idx.TraceFeature(core.MustCanonicalID("sales"))
+	if !found || len(trace.Incoming) != 1 || trace.Incoming[0].Kind != "feature" ||
+		trace.Incoming[0].From != "design" || !trace.Incoming[0].Declared {
+		t.Fatalf("incoming=%+v, want the single feature edge", trace.Incoming)
+	}
+	if len(trace.Outgoing) != 1 || trace.Outgoing[0].To != "design" {
+		t.Fatalf("outgoing=%+v", trace.Outgoing)
+	}
+}
