@@ -407,8 +407,8 @@ func TestReliabilityPageNamesTheDetectionExercises(t *testing.T) {
 	}
 	text := string(raw)
 	named := regexp.MustCompile("`Test[A-Za-z0-9_]+`").FindAllString(text, -1)
-	if len(named) < 8 {
-		t.Fatalf("reliability page names only %d tests", len(named))
+	if len(named) < 25 {
+		t.Fatalf("reliability page names only %d tests; the guard list is thinner than the verified claims", len(named))
 	}
 	defined := map[string]bool{}
 	for _, dir := range []string{".", filepath.Join("..", "..", "cmd", "tei"), filepath.Join("..", "..", "tools", "repository-plan-check")} {

@@ -20,6 +20,12 @@
 | Shell出力の形状 | `TestShellObservationsMatchTheExpectedOutput`・`TestShellRowsAndDecisionsMatchTheExpectedOutput` | 期待テキストの全行比較（fixtureと同時更新） | 2026-12-15 |
 | 計画索引・節索引・リンク | `TestPlanReadmesMentionEveryEntry`・`TestLargeDocumentsHaveASectionIndex`・`TestMarkdownRelativeLinksResolve`（tools） | 未登録文書・索引欠落・不在リンクでFAIL | 2026-12-15 |
 | AELの構成・依存・規約 | `go run ./cmd/tei ael check -root . -format text` | findings>0で非clean | 2026-12-15 |
+| 属性型の語彙（製品stdlib 12種） | `TestFixtureAttributeTypesAreProductTypes` | `fixtures/*.dsl`の属性型が製品stdlib型か宣言型でなければFAIL（`std.truth`→`std.boolean`修正の回帰） | 2026-12-15 |
+| D5/D6の境界観測（判断はしない） | `TestProjectabilityBoundariesAreReported`・`TestCleanSourceHasNoProjectabilityBoundary`・`TestShellReportsProjectabilityBoundary` | `refutes`の全行読み要求違反とnamespace外宣言を列挙。clean sourceは0件 | 2026-12-15 |
+| Musubi G-1（暗黙null除外 vs 明示Policy） | `TestMusubiExampleFromFixtures`・`TestMusubiNullExclusionRequiresExplicitPolicy` | 同じnull行で`absent as zero`は成立、無指定はundecidedを対比 | 2026-12-15 |
+| 少数概念で広範な要求 | `TestFewConceptsCoverBroadRequirements`・`TestFewConceptsDeclarations` | 7要求族を1 Sourceと手書きExpectedで固定 | 2026-12-15 |
+| 統合デモ（1 Sourceで全表層） | `TestIntegrationSourceCoversEverySurface` | 成立/反例/未読＋Shell＋製品Loader再読の判定一致 | 2026-12-15 |
+| 全fixtureの製品validate横断 | `TestEveryReferenceFixtureProjectsToAValidWorkspace` | 妥当はexit 0、境界は拒否理由文字列を要求（skipなし） | 2026-12-15 |
 
 ## この一覧の使い方
 
