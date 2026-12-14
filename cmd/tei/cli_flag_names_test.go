@@ -80,6 +80,7 @@ func TestAdvertisedFlagNamesAreTheAcceptedSet(t *testing.T) {
 		"settings-status":     true,
 		"source-status":       true,
 		"lifecycle-status":    true,
+		"ael":                 true,
 	}
 	for _, record := range commandCatalog().Commands {
 		if selfParsed[record.Name] {
