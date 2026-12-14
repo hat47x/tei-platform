@@ -115,9 +115,10 @@ func TestUnadoptedRolesNameWhereTheChoiceActuallyHappens(t *testing.T) {
 	}
 
 	// The target generator differs from those two: it is a build-input axis, and
-	// its executable pin IS already looked up from this Lock. The note must carry
-	// both halves, so the axis is not read as a plugin row and not read as
-	// disconnected either.
+	// its executable pin IS already looked up from this Lock — but the connection
+	// lives in the CLI layer, not in internal/targetgen. The note must carry all
+	// three halves, so the axis is not read as a plugin row, not read as
+	// disconnected, and not read as connected inside the generator package.
 	generator, ok := byTarget["target-generator"]
 	if !ok {
 		t.Fatal("the role table lost target-generator")
@@ -125,9 +126,9 @@ func TestUnadoptedRolesNameWhereTheChoiceActuallyHappens(t *testing.T) {
 	if generator.Status != RoleBuildInput {
 		t.Errorf("target-generator status=%q want %s", generator.Status, RoleBuildInput)
 	}
-	for _, want := range []string{"targetgen.Resolve", "generationInputs"} {
+	for _, want := range []string{"targetgen.Resolve", "generationInputs", "cli_target_shared_lock"} {
 		if !strings.Contains(generator.Note, want) {
-			t.Errorf("target-generator note must name %q (its mechanism and its existing pin): %s",
+			t.Errorf("target-generator note must name %q (its mechanism, its pin, and the layer that reads it): %s",
 				want, generator.Note)
 		}
 	}

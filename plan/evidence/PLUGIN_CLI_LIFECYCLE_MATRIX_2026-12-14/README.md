@@ -383,7 +383,13 @@ resultCodeTargetPlacementRefused     (cli_target_place.go)
 
 確認用の worktree は削除し、**P0-2 の branch は元の HEAD `4e516405c` のまま無変更**であることを確認した。
 
-## 7. 次の担当へ渡す判断
+## 8. 付随監査（語彙・role note）
+
+- [閉じた語彙の検査監査](audit-closed-values.md) — `plugin-*` の全語彙旗を全数確認した。本PRの3修正の後、未検査の残りは無い。当初は子エージェントへ委任したが報告前に失敗したため、私が引き取って実施した（子の出力は使っていない）。
+- [role表の note と実装の照合](audit-role-notes.md) — 中心的な主張4件（Language=resolveAuthoringLanguages、Operator=ResolveImplementations、TargetGenerator=targetgen.Resolve＋Lockピン、Operator/LanguageにLockピン無し）はすべてコードと一致。`test-diagnostic` の選択機構は**未特定**のままである。
+- [plugins.md と実装の食い違い監査](audit-docs-drift.md) — 子エージェントが作成し、**私が主要な指摘を実測で検証した**。8件のうち**2件を確定して文書を修正**（`-revocations` は3→6コマンド、conformance の `notEstablished` は12→14語）、**1件を棄却**（`plugin-lock` が `-plugin-lock` を拒否することは文書どおりで、子の指摘が誤り）、1件はニュアンス差で未確定、4件は未検証。**子の指摘をそのまま正本にしていない。**
+
+## 9. 次の担当へ渡す判断
 
 1. **#951**: `language-plugin`・`operator`・`test-diagnostic` を `CapabilityKind` として採用するか、`ExternalRequirement` や別軸のままにするか。採用しないなら、P0-3 の「共通基盤を完成」の定義をこの三つを除いた範囲へ書き換える。
 2. **#1251**: 選択済みProviderの実呼出しをCLIから一縦断（S2）。`plugin-runtime-plan` の計画を実行へ昇格させない境界を保つ。
