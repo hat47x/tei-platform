@@ -500,7 +500,7 @@ func (r Resources) rowComparisonBinding(rule semantic.Validation, attributeType 
 	}
 	implementation := r.implementations[rule.Operator]
 	binding := &goemit.RowComparisonBinding{ValueAttribute: rule.Attribute}
-	unary, day, presenceUnary, textUnary, textBinary := false, false, false, false, false
+	unary, day, presenceUnary, textUnary, textBinary, truthUnary := false, false, false, false, false, false
 	switch implementation {
 	case "tei.number.every-at-most":
 		binding.Kind, binding.LimitName = "every-at-most", "limit"
@@ -534,6 +534,14 @@ func (r Resources) rowComparisonBinding(rule semantic.Validation, attributeType 
 		binding.Kind, binding.LimitName, textBinary = "every-same-as", "other", true
 	case "tei.text.some-different-from":
 		binding.Kind, binding.LimitName, textBinary = "some-different-from", "other", true
+	case "tei.truth.every-is-true":
+		binding.Kind, truthUnary = "every-is-true", true
+	case "tei.truth.every-is-false":
+		binding.Kind, truthUnary = "every-is-false", true
+	case "tei.truth.some-is-true":
+		binding.Kind, truthUnary = "some-is-true", true
+	case "tei.truth.some-is-false":
+		binding.Kind, truthUnary = "some-is-false", true
 	case "tei.day.every-not-before":
 		binding.Kind, binding.LimitName, day = "every-not-before", "deadline", true
 	case "tei.day.every-not-after":
@@ -550,6 +558,9 @@ func (r Resources) rowComparisonBinding(rule semantic.Validation, attributeType 
 	}
 	if textUnary || textBinary {
 		return r.textRowBinding(rule, operator, binding, textBinary)
+	}
+	if truthUnary {
+		return truthRowBinding(rule, operator, binding, implementation)
 	}
 	if day {
 		// A day comparison reads a day of each row and its deadline or cut-off.
@@ -745,7 +756,7 @@ func (r Resources) lower(rule semantic.Validation) (goemit.Rule, error) {
 	case semantic.ValidationPositive:
 		return goemit.Rule{Validation: rule, AttributeType: attributeType}, nil
 	case semantic.ValidationOperator:
-		if implementation := r.implementations[rule.Operator]; implementation == "tei.number.every-at-most" || implementation == "tei.number.every-at-least" || implementation == "tei.number.some-above" || implementation == "tei.number.some-below" || implementation == "tei.number.every-non-negative" || implementation == "tei.number.every-non-zero" || implementation == "tei.number.some-zero" || implementation == "tei.number.some-negative" || implementation == "tei.day.every-not-before" || implementation == "tei.day.every-not-after" || implementation == "tei.day.some-before" || implementation == "tei.day.some-after" || implementation == "tei.presence.every-present" || implementation == "tei.presence.every-absent" || implementation == "tei.presence.some-present" || implementation == "tei.presence.some-absent" || implementation == "tei.text.every-non-empty" || implementation == "tei.text.some-empty" || implementation == "tei.text.every-same-as" || implementation == "tei.text.some-different-from" {
+		if implementation := r.implementations[rule.Operator]; implementation == "tei.number.every-at-most" || implementation == "tei.number.every-at-least" || implementation == "tei.number.some-above" || implementation == "tei.number.some-below" || implementation == "tei.number.every-non-negative" || implementation == "tei.number.every-non-zero" || implementation == "tei.number.some-zero" || implementation == "tei.number.some-negative" || implementation == "tei.day.every-not-before" || implementation == "tei.day.every-not-after" || implementation == "tei.day.some-before" || implementation == "tei.day.some-after" || implementation == "tei.presence.every-present" || implementation == "tei.presence.every-absent" || implementation == "tei.presence.some-present" || implementation == "tei.presence.some-absent" || implementation == "tei.text.every-non-empty" || implementation == "tei.text.some-empty" || implementation == "tei.text.every-same-as" || implementation == "tei.text.some-different-from" || implementation == "tei.truth.every-is-true" || implementation == "tei.truth.every-is-false" || implementation == "tei.truth.some-is-true" || implementation == "tei.truth.some-is-false" {
 			binding, err := r.rowComparisonBinding(rule, attributeType)
 			if err != nil {
 				return goemit.Rule{}, err
@@ -1213,6 +1224,40 @@ func (r Resources) textRowBinding(rule semantic.Validation, operator semantic.Op
 		return nil, fmt.Errorf("Rule %s names the absent mapping %q; a text comparison reads only `empty`", rule.ID, mapping)
 	}
 	binding.LimitAbsentAs = mapping
+	switch {
+	case operator.RefutesOnSomeRows && operator.ConfirmsOnSomeRows:
+		return nil, fmt.Errorf("Operator %s states both partial-read statements; a rule cannot be settled by both", operator.ID)
+	case operator.RefutesOnSomeRows:
+		binding.PartialWrite = "refutes on some rows"
+	case operator.ConfirmsOnSomeRows:
+		binding.PartialWrite = "confirms on some rows"
+	}
+	return binding, nil
+}
+
+// truthRowBinding resolves one truth row operator: one truth input over each
+// row. Only every-is-true reads the `false` mapping.
+func truthRowBinding(rule semantic.Validation, operator semantic.Operator, binding *goemit.RowComparisonBinding, implementation string) (*goemit.RowComparisonBinding, error) {
+	if rule.Relation == "" || len(rule.Inputs) != 0 {
+		return nil, fmt.Errorf("Rule %s is a truth row operator and must name one Relation and no input", rule.ID)
+	}
+	if len(operator.Inputs) != 1 || !operator.Inputs[0].OfEachRow || operator.Inputs[0].Type != semantic.OperatorInputTruth {
+		return nil, fmt.Errorf("Operator %s does not declare one truth input over each row", operator.ID)
+	}
+	if operator.Inputs[0].Name != "value" {
+		return nil, fmt.Errorf("Operator %s names its only input %q; a truth row operator reads the input named value", operator.ID, operator.Inputs[0].Name)
+	}
+	mapping := operator.Inputs[0].AbsentAs
+	if mapping == "" {
+		mapping = operator.AbsentAs
+	}
+	if implementation != "tei.truth.every-is-true" {
+		mapping = ""
+	}
+	if mapping != "" && mapping != "false" {
+		return nil, fmt.Errorf("Rule %s names the absent mapping %q; a truth row operator reads only `false`", rule.ID, mapping)
+	}
+	binding.ValueAbsentAs = mapping
 	switch {
 	case operator.RefutesOnSomeRows && operator.ConfirmsOnSomeRows:
 		return nil, fmt.Errorf("Operator %s states both partial-read statements; a rule cannot be settled by both", operator.ID)
