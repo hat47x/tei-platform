@@ -1,6 +1,7 @@
 {
   "internal/access": 6,
   "internal/adoption": 7,
+  "internal/ael": 1,
   "internal/application": 6,
   "internal/application/release": 2,
   "internal/applicationview": 2,
@@ -114,6 +115,7 @@
   "internal/plugin/inputprofile": 4,
   "internal/plugin/runtime": 50,
   "internal/plugin/transform": 15,
+  "internal/projectindex": 1,
   "internal/query": 20,
   "internal/query/analyzer": 2,
   "internal/query/standard": 2,
@@ -157,6 +159,7 @@
   "internal/settingsenv": 1,
   "internal/settingsop": 11,
   "internal/settingstartup": 2,
+  "internal/settingtype": 2,
   "internal/sourceacceptance": 2,
   "internal/sourceacceptance/hoststore": 14,
   "internal/sourceedit": 5,

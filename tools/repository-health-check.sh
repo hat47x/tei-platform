@@ -154,6 +154,12 @@ if [[ "$docs_only" == false ]]; then
       go run ./tools/repository-module-scope
   fi
   run_step "tei validate -workspace reference/workspace" workspace_valid
+  # AEL is TEI's own architecture contract. It reads the declaration and the
+  # source, and it fails when an import, a package or a named verification
+  # condition contradicts what the repository declared about itself. Running it
+  # here makes that contract part of every health check instead of a document
+  # that only a person remembers to read.
+  run_step "tei ael check -root ." go run ./cmd/tei ael check -root . -format text
 else
   # --docs-only: the plan/documentation checks. They read plan/ and docs/ rather
   # than Go packages, so a plan/docs-only change can break these while leaving
