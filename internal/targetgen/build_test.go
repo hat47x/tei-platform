@@ -122,15 +122,19 @@ func TestWorkspaceBecomesABuiltApplicationWithAClosure(t *testing.T) {
 		truncated, unpinned := opts, opts
 		truncated.Binary = built.Binary[:len(built.Binary)-1]
 		unpinned.Closure = &noDigest
-		for _, stale := range []targetgen.PublicationOptions{truncated, unpinned} {
-			stale.Replace = true
-			if _, err := app.PlanWithOptions(outDir, stale); err == nil ||
-				!strings.Contains(err.Error(), "executable does not match the build closure") {
-				t.Fatalf("planned mismatched executable (atomic=%v): %v", atomic, err)
+		for _, tc := range []struct {
+			opts targetgen.PublicationOptions
+			want string
+		}{
+			{truncated, "executable does not match the build closure"},
+			{unpinned, "build closure does not identify the published executable"},
+		} {
+			tc.opts.Replace = true
+			if _, err := app.PlanWithOptions(outDir, tc.opts); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("plan (atomic=%v): got %v, want %q", atomic, err, tc.want)
 			}
-			if _, err := app.PublishWithOptions(outDir, stale); err == nil ||
-				!strings.Contains(err.Error(), "executable does not match the build closure") {
-				t.Fatalf("published mismatched executable (atomic=%v): %v", atomic, err)
+			if _, err := app.PublishWithOptions(outDir, tc.opts); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("publish (atomic=%v): got %v, want %q", atomic, err, tc.want)
 			}
 			if !bytes.Equal(read(filepath.Join(outDir, targetgen.BinaryName)), built.Binary) ||
 				!bytes.Equal(read(manifestPath), before) {
