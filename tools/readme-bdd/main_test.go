@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -323,9 +324,82 @@ func TestExpectationComesFromReadmeNotOutput(t *testing.T) {
 	}
 }
 
+var repositoryReadmes = []string{"README.md", "tools/reference-hash-id/README.md"}
+
+func TestEveryReadmeWithBDDSectionIsRegistered(t *testing.T) {
+	root := repoRoot(t)
+	registered := map[string]bool{}
+	for _, rel := range repositoryReadmes {
+		registered[filepath.ToSlash(rel)] = true
+	}
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			if entry.Name() == ".git" || entry.Name() == "node_modules" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(entry.Name(), ".md") {
+			return nil
+		}
+		has, err := hasBDDSection(path)
+		if err != nil {
+			return fmt.Errorf("read %s: %w", path, err)
+		}
+		if !has {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if !registered[rel] {
+			t.Errorf("%s has a README-driven BDD section but is not in repositoryReadmes; add it so CI checks it", rel)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range repositoryReadmes {
+		has, err := hasBDDSection(filepath.Join(root, rel))
+		if err != nil {
+			t.Fatalf("registered README %s: %v", rel, err)
+		}
+		if !has {
+			t.Errorf("registered README %s has no README-driven BDD section", rel)
+		}
+	}
+}
+
+func hasBDDSection(path string) (bool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	text := strings.ReplaceAll(string(data), "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
+	text = strings.TrimPrefix(text, "\ufeff")
+	lines := strings.Split(text, "\n")
+	_, inFence, err := scanFences(lines)
+	if err != nil {
+		return false, err
+	}
+	for i, line := range lines {
+		if !inFence[i] && strings.TrimSpace(line) == sectionHeading {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func TestRepositoryReadmesPass(t *testing.T) {
 	root := repoRoot(t)
-	for _, rel := range []string{"tools/reference-hash-id/README.md", "README.md"} {
+	for _, rel := range repositoryReadmes {
 		rel := rel
 		t.Run(rel, func(t *testing.T) {
 			report, err := checkREADME(context.Background(), filepath.Join(root, rel), root, 300)

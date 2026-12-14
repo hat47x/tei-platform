@@ -74,7 +74,9 @@ gofmt -l tools/readme-bdd/*.go
 go vet ./tools/readme-bdd
 ```
 
-`main_test.go` は、正常な解析、節・表・JSON・ID・制約・cwd・argv・期待の各拒否、PASSとFAILの判定、非0終了の受理、READMEを書き換えないこと、リポジトリの実README（ルートと `tools/reference-hash-id`）の全例PASSを固定する。
+`main_test.go` は、正常な解析、節・表・JSON・ID・制約・cwd・argv・期待の各拒否、PASSとFAILの判定、非0終了の受理、READMEを書き換えないこと、JSON結果の形、リポジトリの実README（ルートと `tools/reference-hash-id`）の全例PASS、期待だけを書き換えたコピーのFAILを固定する。
+
+**新しいREADMEに節を足したら、`main_test.go` の `repositoryReadmes` へ登録する。** 節を持つREADMEが登録から漏れていると `TestEveryReadmeWithBDDSectionIsRegistered` が落ちる。CIで検査されない節を黙って増やさないための登録制である。
 
 ## 限界
 
