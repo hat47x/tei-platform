@@ -458,8 +458,11 @@ func ValidateBinding(b Binding) []ValidationError {
 	if _, ok := canonical(string(b.Component)); !ok {
 		add(invalid(DiagBindingDuplicate, string(b.Application), "binding component %q is not a canonical ID", b.Component))
 	}
-	if _, err := plugin.ParseVersion(b.Version); err != nil {
-		add(invalid(DiagComponentVersionMismatch, string(b.Component), "bound component version %q must be major.minor.patch", b.Version))
+	// Resolve permits an omitted version only for an unambiguous catalogue.
+	if b.Version != "" {
+		if _, err := plugin.ParseVersion(b.Version); err != nil {
+			add(invalid(DiagComponentVersionMismatch, string(b.Component), "bound component version %q must be major.minor.patch", b.Version))
+		}
 	}
 	if len(b.Items) == 0 {
 		add(invalid(DiagBindingItemsUnspecified, string(b.Application), "binding declares no item"))
