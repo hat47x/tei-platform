@@ -26,12 +26,12 @@ var identifier = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
 // Loader reads one fixed schema. Table and column names are part of the
 // deployment contract; they are not read from a request body.
 type Loader struct {
-	pool   *pgxpool.pool
+	pool   *pgxpool.Pool
 	schema string
 }
 
 // New validates the fixed schema name. It does not create tables.
-func New(pool *pgxpool.pool, schema string) (Loader, error) {
+func New(pool *pgxpool.Pool, schema string) (Loader, error) {
 	if pool == nil {
 		return Loader{}, fmt.Errorf("organization dataset loader needs a database pool")
 	}
