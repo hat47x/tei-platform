@@ -200,4 +200,18 @@ func TestEveryAdvertisedPluginCommandRuns(t *testing.T) {
 				name, envelope.Result.Source, out)
 		}
 	}
+
+	// The three commands share one -plugin flag, so its help text is the only
+	// place a reader learns what the flag means for each command. It must name
+	// every command that accepts it, or a reader is told about a subset.
+	helpCode, helpOut := run("plugin-dependency-closure", "-h")
+	if helpCode != 0 {
+		t.Fatalf("plugin-dependency-closure -h exited %d; the help text is the only place the shared flag is explained", helpCode)
+	}
+	for name := range declaredCases {
+		if !strings.Contains(string(helpOut), name) {
+			t.Errorf("the shared -plugin help text does not name %q, so a reader is told about only a subset:\n%s",
+				name, helpOut)
+		}
+	}
 }
