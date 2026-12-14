@@ -142,6 +142,21 @@ func AcquireJournalLock(path string) (release func() error, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve the journal: %w", err)
 	}
+	// A sibling lock cannot identify two different hardlink names for the
+	// same inode. Reject such journals rather than deriving independent locks.
+	existing, openErr := os.Open(path)
+	if openErr == nil {
+		linkErr := requireSingleJournalLink(existing)
+		closeErr := existing.Close()
+		if linkErr != nil {
+			return nil, newError("JOURNAL_LINK_INVALID", "%v", linkErr)
+		}
+		if closeErr != nil {
+			return nil, closeErr
+		}
+	} else if !errors.Is(openErr, os.ErrNotExist) {
+		return nil, openErr
+	}
 	lockPath := path + ".lock"
 	file, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {
@@ -170,6 +185,10 @@ func AppendJournal(path string, record Record) error {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_RDWR, 0o644)
 	if err != nil {
 		return fmt.Errorf("open the journal: %w", err)
+	}
+	if err := requireSingleJournalLink(file); err != nil {
+		_ = file.Close()
+		return newError("JOURNAL_LINK_INVALID", "%v", err)
 	}
 	payload := append(encoded, byte(10))
 	info, err := file.Stat()
