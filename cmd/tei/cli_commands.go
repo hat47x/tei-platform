@@ -88,6 +88,7 @@ var acceptedCommands = []string{
 	"operations",
 	"operations-manual",
 	"operations-timeline",
+	"project-index",
 	"rule-constraint-plan",
 	"run-plan",
 	"periods",

@@ -113,11 +113,13 @@ GOTOOLCHAIN=go1.26.12 go test ./internal/security/orgaccess -count=1
 - 実IdP・実Session・実Cookie/CSRFを伴うE2Eは**NOT RUN**。このパッケージは検証済み
   Identityを受け取るだけで、署名検証は呼出側（`oidclogin`等）の責務である。
 - 実PostgreSQLの組織Data（Person/Membership/Position/Occupancy/RoleAssignment/
-  Responsibility）からの読み取りは**NOT RUN**。このスライスは値入力のDatasetを読む。
-  ただし、Identity Link → Person Link → 組織Personの実在の三段は、既存の
+  Responsibility）からの読み取りは、`internal/security/orgaccess/postgres`のLoaderで
+  実装した。使い捨てPostgreSQL 17.12でDataset→候補→適格性の三段をPASSしている
+  （`TestLoaderReadsTheOrganizationDatasetFromRealPostgres`、`TEI_ORGACCESS_PG_DSN`）。
+  大規模組織のScope選択・複数Host間の一貫性・移行手順への組込みは**NOT RUN**。
+  また、Identity Link → Person Link → 組織Personの実在の三段も、既存の
   `identitylink/postgres`・`personlink/postgres`・`orgperson/postgres`を実表へ接続した
-  使い捨てPostgreSQL 17.12でPASSしている（`TestResolvePersonAgainstRealPostgres`、
-  `TEI_ORGACCESS_PG_DSN`を明示）。
+  使い捨てPostgreSQL 17.12でPASSしている（`TestResolvePersonAgainstRealPostgres`）。
 - 実ケース固有モデル（受注支援の`oapo.approval_case`等）との接続は**NOT RUN**。
   フィールド名と意味を合わせた参照CLIのfixtureまでである。
 - 承認の実行（`oapo.approval_action`への書込み、Effect、Receipt、通知）は**未実装**。
