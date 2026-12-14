@@ -30,6 +30,17 @@ VERSION_RE = re.compile(r"(\d+\.\d+\.\d+\.\d+)")
 APP_IMAGE = "tei-studio-desktop-webview-smoke.exe"
 
 
+def observed_workbench_assets(expected, observed):
+    """Compare observed paths, not the complete embedded or executed asset set."""
+    if not isinstance(observed, list) or any(not isinstance(p, str) for p in observed):
+        return {"status": "unknown", "missing": None, "unexpected_workbench": None}
+    paths = set(observed)
+    missing = sorted(expected - paths)
+    unexpected = sorted(p for p in paths - expected if p.startswith("/workbench/"))
+    return {"status": "missing" if missing else "observed",
+            "missing": missing, "unexpected_workbench": unexpected}
+
+
 def expected_workbench_digests(environ):
     """Ordinary smoke has no pins; generated smoke requires both valid pins."""
     bundle = environ.get("TEI_GENERATED_WORKBENCH_BUNDLE_SHA256")
@@ -48,6 +59,7 @@ def asset_response_matches(response, pathname, expected_digest):
     return (
         isinstance(response, dict)
         and not response.get("error")
+        and response.get("sameOrigin") is True
         and response.get("pathname") == pathname
         and response.get("sha256") == expected_digest
     )
@@ -642,7 +654,10 @@ return {
   xeadResult: document.querySelector('#xead-result')?.innerText ?? '',
   xeadSections: Array.from(document.querySelectorAll('#xead-result .xead-table')).map((section) => ({heading:section.querySelector('h3')?.textContent ?? '',items:Array.from(section.querySelectorAll('li')).map((item) => item.textContent)})),
   workspaceOptions: Array.from(document.querySelectorAll('#workspace option')).map((item) => ({value:item.value,label:item.textContent})),
-  assets: performance.getEntriesByType('resource').map((item) => new URL(item.name).pathname),
+  assets: performance.getEntriesByType('resource')
+    .map((item) => new URL(item.name))
+    .filter((url) => url.origin === window.location.origin)
+    .map((url) => url.pathname),
   readyState: document.readyState
 };
 """
@@ -681,8 +696,10 @@ return {
         if page_state.get("workspaceOptions") != expected_options:
             raise RuntimeError(f"Initial workspace option was not rendered: {page_state.get('workspaceOptions')!r}")
         expected_assets = {"/workbench/main.js", "/workbench/style.css", "/wails/runtime.js"}
-        if not expected_assets.issubset(set(page_state.get("assets", []))):
-            raise RuntimeError(f"Workbench did not load all embedded runtime assets: {page_state.get('assets')!r}")
+        asset_observation = observed_workbench_assets(expected_assets, page_state.get("assets"))
+        facts["workbench_asset_observation"] = asset_observation
+        if asset_observation["status"] != "observed":
+            raise RuntimeError(f"Workbench required asset observation failed: {asset_observation!r}")
         if page_state.get("editorEditable") != "false" or page_state.get("graphLabel") != "読取り専用グラフ":
             raise RuntimeError("Workbench source or graph is not marked read-only")
 
@@ -701,7 +718,9 @@ const done = arguments[arguments.length - 1];
   const digest = await crypto.subtle.digest('SHA-256', raw);
   const sha256 = Array.from(new Uint8Array(digest))
     .map(v => v.toString(16).padStart(2, '0')).join('');
-  done({ sha256, bytes: raw.byteLength, pathname: new URL(response.url).pathname });
+  const url = new URL(response.url);
+  done({ sha256, bytes: raw.byteLength, pathname: url.pathname,
+    sameOrigin: url.origin === window.location.origin });
 })().catch(error => done({ error: String(error) }));
 """
             bundle_response = webdriver_request(
