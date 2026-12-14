@@ -52,7 +52,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は327件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は329件、`--- FAIL` は0件（2026-12-13のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -490,6 +490,21 @@ go build ./cmd/tei                           # 成功（Build済みBinaryでtei 
 `go test ./cmd/tei -short` が515秒後に同じ症状（`FileNotFoundError`・grant警告）でFAILした。
 したがって全件FAILは今回の`tei dsl`追加に起因しない（**既存の環境依存**）。今回追加した
 `TestDslCommand*`と契約試験はPASS。`tei/reference/tei-dsl-surface`は約2.0s。
+
+### 2.17 射影Workspaceの製品validate通過（項目4進展）
+
+```bash
+./.scratch/tei.exe validate -workspace reference/tei-dsl-surface/fixtures/workspace-one-concept
+# => ok / exit 0
+```
+
+製品`tei validate`経路が射影one-concept Workspaceで2つの実バグを検出し、修正した:
+1. relation keyの裸local symbol（`key line_id -> id`）が未修飾で保存され、製品が
+   UNKNOWN_SEMANTIC_RELATION_KEY_SOURCE/TARGET_ATTRIBUTEで拒否。`lowerRelation`へ
+   `keyEndpoint`修飾を追加（sourceは所属Data、targetはtarget Dataで修飾）。
+2. key両端の型不一致（std.integer→demo.code）を製品がSEMANTIC_RELATION_KEY_TYPE_MISMATCHで
+   拒否。fixtureの`Line.line_id`を`demo.code`に揃えた。
+回帰は`TestOneConceptRelationKeysAreCanonical`・`TestOneConceptKeyEndpointsShareType`が固定。
 
 ## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
 

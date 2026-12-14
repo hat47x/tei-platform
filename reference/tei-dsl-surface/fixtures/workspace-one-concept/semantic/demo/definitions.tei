@@ -9,7 +9,7 @@ data Pair {
 }
 
 data Line {
-  attribute line_id type std.integer
+  attribute line_id type demo.code
   relation pair to demo.pair one
-    key line_id -> id
+    key demo.line.line_id -> demo.pair.id
 }

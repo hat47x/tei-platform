@@ -877,14 +877,14 @@ func (w *Workspace) lowerRelation(f Form, dataID, namespace string) (semantic.Re
 				diags = append(diags, errAt(k.form, "E_RELATION_KEY", "key takes <source attribute> -> <target attribute>"))
 				continue
 			}
-			src, ok := w.ResolveRef(k.values[0].Text)
-			if !ok {
-				diags = append(diags, errAt(k.values[0], "E_UNMAPPED", "key source %q is neither a canonical id nor a declared alias", k.values[0].Text))
+			src, dg := w.keyEndpoint(k.values[0].Text, dataID, k.values[0])
+			if dg != nil {
+				diags = append(diags, *dg)
 				continue
 			}
-			dst, ok := w.ResolveRef(k.values[2].Text)
-			if !ok {
-				diags = append(diags, errAt(k.values[2], "E_UNMAPPED", "key target %q is neither a canonical id nor a declared alias", k.values[2].Text))
+			dst, dg := w.keyEndpoint(k.values[2].Text, target, k.values[2])
+			if dg != nil {
+				diags = append(diags, *dg)
 				continue
 			}
 			rel.Keys = append(rel.Keys, semantic.RelationKey{SourceAttribute: core.CanonicalID(src), TargetAttribute: core.CanonicalID(dst)})
@@ -901,6 +901,27 @@ func (w *Workspace) lowerRelation(f Form, dataID, namespace string) (semantic.Re
 		return semantic.Relation{}, diags
 	}
 	return rel, nil
+}
+
+// keyEndpoint resolves one relation key endpoint. A declared alias or a
+// qualified canonical id is taken as written; a bare local symbol names an
+// attribute of the Data that owns this end of the key (the source Data for the
+// source attribute, the target Data for the target attribute). The product's
+// native grammar requires qualified ids, so a local symbol is qualified here
+// rather than stored as a single-segment "canonical" id the product would
+// reject as an unknown attribute.
+func (w *Workspace) keyEndpoint(text string, owner string, f Form) (string, *Diagnostic) {
+	if id, ok := w.Aliases[text]; ok {
+		return id, nil
+	}
+	if strings.Contains(text, ".") {
+		if id, ok := parseCanonical(text); ok {
+			return id, nil
+		}
+		d := errAt(f, "E_UNMAPPED", "key endpoint %q is not a canonical id", text)
+		return "", &d
+	}
+	return owner + "." + mustSegmentOr(text), nil
 }
 
 func relationShape(f Form) []string {
