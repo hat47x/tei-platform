@@ -1143,16 +1143,13 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestAReplacementDroppingSeveralKeysDeletesThemInOneStatement$|^TestASeveralNewKeysAreInsertedInOneStatement$|^TestTheBatchedWriteSendsOneInsertAndOneDeletePerChunk$",
+      "pattern": "^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$",
       "tests": [
-        "TestAReplacementDroppingSeveralKeysDeletesThemInOneStatement",
-        "TestASeveralNewKeysAreInsertedInOneStatement",
         "TestConcurrentDigestSavesIncludeAnEmptyReplacement",
         "TestConcurrentDigestSavesOnDifferentParentsBothApply",
         "TestConcurrentDigestSavesSerializeOnTheParentRow",
         "TestConcurrentExpectedStateUpdatesSerializeOnOneRow",
         "TestTheAdapterWritesAgainstRealPostgres",
-        "TestTheBatchedWriteSendsOneInsertAndOneDeletePerChunk",
         "TestTheReferenceCreatePathRunsAgainstRealPostgres"
       ]
     },

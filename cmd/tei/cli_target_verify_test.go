@@ -122,6 +122,11 @@ func TestTargetVerificationWithholdsTheGenerationWhenACaseDisagrees(t *testing.T
 	if report.Cases[0].Answers[0].Expected != "satisfied" || report.Cases[0].Answers[0].Actual != "not-satisfied" {
 		t.Fatalf("the mismatch does not name both answers: %+v", report.Cases[0].Answers[0])
 	}
+	// A consumer reading just the nested report must not see a success
+	// claim when the case answers disagree and no application was published.
+	if report.Boundary != targetVerificationFailedBoundary {
+		t.Fatalf("verification boundary=%q", report.Boundary)
+	}
 	if envelope.Result.Boundary != targetVerificationFailedBoundary {
 		t.Fatalf("boundary=%q", envelope.Result.Boundary)
 	}
@@ -178,9 +183,13 @@ func TestTargetVerificationRefusesAnExpectationThisRunDidNotLower(t *testing.T) 
 	  "cases": [{"name": "other rule", "record": {},
 	            "expect": {"sales.order_line.quantity_positive": "undecided"}}]
 	}`)
+	// Build prepares a sibling temporary directory under the output parent.
+	// Leaving that parent absent also observes whether build preparation began.
+	outParent := filepath.Join(t.TempDir(), "not-created")
+	outDir := filepath.Join(outParent, "app")
 	code, envelope := runTargetFailure(t,
 		"-workspace", workspaceRoot,
-		"-out", filepath.Join(t.TempDir(), "app"),
+		"-out", outDir,
 		"-module", "example.com/verified",
 		"-build", "-no-checkout",
 		"-rule", "sales.order_line.line_number_positive",
@@ -197,6 +206,55 @@ func TestTargetVerificationRefusesAnExpectationThisRunDidNotLower(t *testing.T) 
 	}
 	if envelope.Result.Verification != nil {
 		t.Fatal("a case refused before the build produced a verification report")
+	}
+	if _, err := os.Stat(outParent); !os.IsNotExist(err) {
+		t.Fatalf("a case refused before the build created the output parent: %v", err)
+	}
+	if _, err := os.Stat(outDir); !os.IsNotExist(err) {
+		t.Fatalf("a case refused before the build wrote the output: %v", err)
+	}
+}
+
+// A rule that answers from the relation as a whole cannot be asked one record.
+// The refusal happens before the build, with the subject named, so a caller does
+// not read a run that asked nothing as agreement.
+func TestTargetVerificationRefusesARelationWideRule(t *testing.T) {
+	workspaceRoot := referenceWorkspaceForVerification(t)
+	casesPath := writeVerificationCases(t, `{
+	  "schemaVersion": "tei.cli.target-verification/v0",
+	  "cases": [{"name": "relation answer", "record": {},
+	            "expect": {"sales.order.lines.line_number_unique": "satisfied"}}]
+	}`)
+	// Build prepares a sibling temporary directory under the output parent.
+	// Leaving that parent absent also observes whether build preparation began.
+	outParent := filepath.Join(t.TempDir(), "not-created")
+	outDir := filepath.Join(outParent, "app")
+	code, envelope := runTargetFailure(t,
+		"-workspace", workspaceRoot,
+		"-out", outDir,
+		"-module", "example.com/verified",
+		"-build", "-no-checkout",
+		"-reader", "sales_core/sales_core.order_line/find_by_order/sql/postgres",
+		"-rule", "sales.order.lines.line_number_unique",
+		"-verify", casesPath,
+	)
+	if code != 2 {
+		t.Fatalf("exit code=%d, want 2", code)
+	}
+	if envelope.Error == nil || envelope.Error.Code != resultCodeInvalidArgument {
+		t.Fatalf("error=%+v", envelope.Error)
+	}
+	if !strings.Contains(envelope.Error.Message, "answers from the relation as a whole") {
+		t.Fatalf("message=%q", envelope.Error.Message)
+	}
+	if envelope.Result.Verification != nil {
+		t.Fatal("a case refused before the build produced a verification report")
+	}
+	if _, err := os.Stat(outParent); !os.IsNotExist(err) {
+		t.Fatalf("a case refused before the build created the output parent: %v", err)
+	}
+	if _, err := os.Stat(outDir); !os.IsNotExist(err) {
+		t.Fatalf("a relation-wide case refused before the build wrote the output: %v", err)
 	}
 }
 
