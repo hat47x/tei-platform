@@ -115,6 +115,28 @@ func TestWorkspaceBecomesABuiltApplicationWithAClosure(t *testing.T) {
 			t.Fatalf("republish (atomic=%v): %v", atomic, err)
 		}
 		before := read(manifestPath)
+		// Plan and publish must both refuse an executable that the supplied
+		// closure does not identify, even on explicit replacement.
+		noDigest := built.Closure
+		noDigest.Binary = ""
+		truncated, unpinned := opts, opts
+		truncated.Binary = built.Binary[:len(built.Binary)-1]
+		unpinned.Closure = &noDigest
+		for _, stale := range []targetgen.PublicationOptions{truncated, unpinned} {
+			stale.Replace = true
+			if _, err := app.PlanWithOptions(outDir, stale); err == nil ||
+				!strings.Contains(err.Error(), "executable does not match the build closure") {
+				t.Fatalf("planned mismatched executable (atomic=%v): %v", atomic, err)
+			}
+			if _, err := app.PublishWithOptions(outDir, stale); err == nil ||
+				!strings.Contains(err.Error(), "executable does not match the build closure") {
+				t.Fatalf("published mismatched executable (atomic=%v): %v", atomic, err)
+			}
+			if !bytes.Equal(read(filepath.Join(outDir, targetgen.BinaryName)), built.Binary) ||
+				!bytes.Equal(read(manifestPath), before) {
+				t.Fatal("rejected publication changed the previous executable or manifest")
+			}
+		}
 		// Even explicit replacement must not publish a module that disagrees
 		// with the closure of the binary.
 		bad := opts

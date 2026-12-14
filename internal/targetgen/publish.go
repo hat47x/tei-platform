@@ -140,6 +140,9 @@ func (app Application) publication(dir string, opts PublicationOptions) (publish
 		if opts.Closure.Target != app.Input.Target || len(opts.Closure.Sources) != len(expected) {
 			return publish.Generation{}, fmt.Errorf("the build closure does not match the application target and file set")
 		}
+		if len(opts.Binary) != 0 && opts.Closure.Binary != record.Fingerprint(opts.Binary) {
+			return publish.Generation{}, fmt.Errorf("published executable does not match the build closure")
+		}
 		for _, source := range opts.Closure.Sources {
 			content, ok := expected[source.Path]
 			if !ok || source.SHA256 != record.DigestHex(content) {
