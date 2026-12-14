@@ -1,0 +1,54 @@
+{
+  "schemaVersion": "tei.cli.plugin-catalog-search/v0",
+  "ok": true,
+  "result": {
+    "schemaVersion": "tei.plugin-catalog.search/v0",
+    "query": {
+      "permissionKind": "secret"
+    },
+    "matches": [
+      {
+        "id": "tei.migration.atlas",
+        "version": "1.0.0",
+        "runtime": "process",
+        "sandbox": "required",
+        "artifactBound": true,
+        "capabilities": [
+          "deployment-executor migration.atlas",
+          "migration-provider migration.atlas"
+        ],
+        "external": [
+          "migration/tool/atlas"
+        ],
+        "permissions": [
+          "filesystem|read-write|migration-workdir",
+          "network|connect|database-endpoint",
+          "secret|read|database-credential"
+        ]
+      }
+    ],
+    "totalMatched": 1,
+    "omitted": 0,
+    "catalogSize": 8,
+    "notEstablished": [
+      "environment-selection",
+      "dependency-resolution",
+      "provider-binding-coverage",
+      "build-execution",
+      "publication-or-origin",
+      "publisher-signature",
+      "contract-conformance",
+      "consumer-adoption",
+      "runtime-authority",
+      "install-or-enable"
+    ]
+  },
+  "workspace": {
+    "name": "tei_reference",
+    "formatVersion": 1,
+    "manifest": {
+      "path": "tei.workspace.yaml",
+      "sha256": "sha256:c770586a3fe226c68a9ad50a27ca27cc9408745f3ecf32aa91094f1bd7a997a2"
+    }
+  }
+}

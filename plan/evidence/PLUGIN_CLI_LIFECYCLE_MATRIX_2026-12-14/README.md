@@ -179,6 +179,22 @@ contract-query-executor, migration-provider, editor-intelligence
 - **欠陥の再現**: この修正だけを外すと、`-capability-kind operator` が `exit=0 want=2` で FAIL し、stdout に `missingRequirements: ["operator database.memo"]` が出ることを実測。戻して `ok`。
 - `go test ./cmd/tei -run "TestPlugin|TestCatalogSearch|TestCandidateSet"` → `ok`。
 
+### 2.5 三つの軸すべてを同じように検査した
+
+`plugin-catalog-search` は閉じた語彙を**三つ**持つ。最初の実装はどれも検査していなかった。
+
+| 旗 | 閉じた語彙 | 語数 | 修正前 | 修正後 |
+| --- | --- | --- | --- | --- |
+| `-capability-kind` | `plugin.CapabilityKinds` | 7 | 語彙外→`ok:true`・0件 | `INVALID_ARGUMENT`・exit 2 |
+| `-runtime` | `plugin.RuntimeKinds` | 2 | 語彙外→`ok:true`・0件 | `INVALID_ARGUMENT`・exit 2 |
+| `-permission-kind` | `permission.Kind*`（filesystem/network/secret） | 3 | 語彙外→`ok:true`・0件 | `INVALID_ARGUMENT`・exit 2 |
+
+`-permission-kind` の実測: `secret`・`network`・`filesystem` は各1件で**変わらず**、`operator`・`bogus-permission` は拒否になった（[23](23-permission-kind-refused.json)・[24](24-permission-kind-valid.json)）。
+
+**呼び手が一つの軸の規則を覚えて、他の軸を推測しなくてよいようにした。** 三つとも同じ符号・同じ終了コード・同じ「閉じた集合を名指す」形で拒否する。
+
+`permission` には単独の `Kind.Valid()` が無い（`Spec.Validate()` が scope も含めて検証する）。種別だけを名指すフィルタのために **`permission.Kind*` の定数から語を導き**、第二の一覧は作らなかった。
+
 ## 3. 共通基盤の未成立箇所（role表の実測）
 
 `plugin-inventory` の `result.roles` を実バイナリから読み出した。**P0-3 が名指す五つの対象のうち、プラグイン契約として表せているのは一つだけである。**
