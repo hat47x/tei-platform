@@ -156,5 +156,77 @@ func TestTheBatchedWriteSendsOneInsertAndOneDeletePerChunk(t *testing.T) {
 	if stored != 1 {
 		t.Fatalf("stored rows=%d, want 1 (three removed, one inserted)", stored)
 	}
-	t.Logf("the batched replacement sent %d write statements and %d read statements", execsDelta, queriesDelta)
+	t.Logf("three removed and one inserted: %d write statements, %d read statements", execsDelta, queriesDelta)
+
+	// An empty replacement removes the set in ONE statement and writes nothing
+	// else (#1129). The digest of the current set is stated, so this is a
+	// legitimate empty save, not a refused input.
+	currentDigest, err := adapter.StoredDigest(ctx, "school.enrollment.save_all_direct", int64(1))
+	if err != nil {
+		t.Fatalf("read the digest before the empty replacement: %v", err)
+	}
+	beforeExecs, beforeQueries = execs.Load(), queries.Load()
+	empty, err := adapter.Invoke(ctx, "school.enrollment.save_all_direct", detailInput(currentDigest, nil))
+	if err != nil {
+		t.Fatalf("apply the empty replacement: %v", err)
+	}
+	if string(empty.Outcome) != "saved" {
+		t.Fatalf("empty outcome=%q, want saved", empty.Outcome)
+	}
+	execsDelta = execs.Load() - beforeExecs
+	queriesDelta = queries.Load() - beforeQueries
+	if execsDelta != 1 {
+		t.Fatalf("the empty replacement sent %d write statements, want 1 (one DELETE)", execsDelta)
+	}
+	if queriesDelta != 2 {
+		t.Fatalf("the empty replacement sent %d read statements, want 2 (lock and stored set)", queriesDelta)
+	}
+	if stored := countRows(t, db, ctx); stored != 0 {
+		t.Fatalf("stored rows=%d after the empty replacement, want 0", stored)
+	}
+	t.Logf("three removed by an empty replacement: %d write statements, %d read statements", execsDelta, queriesDelta)
+
+	// A replacement that only adds rows writes them in ONE statement: the
+	// multi-row INSERT is what the batching buys for the insert side.
+	emptyDigest, err := adapter.StoredDigest(ctx, "school.enrollment.save_all_direct", int64(1))
+	if err != nil {
+		t.Fatalf("read the empty-set digest: %v", err)
+	}
+	threeNew := []map[string]any{
+		{"school.enrollment.enrollment_id": int64(30), "school.enrollment.student_id": int64(520), "school.enrollment.status": "enrolled"},
+		{"school.enrollment.enrollment_id": int64(31), "school.enrollment.student_id": int64(521), "school.enrollment.status": "enrolled"},
+		{"school.enrollment.enrollment_id": int64(32), "school.enrollment.student_id": int64(522), "school.enrollment.status": "graded"},
+	}
+	beforeExecs, beforeQueries = execs.Load(), queries.Load()
+	added, err := adapter.Invoke(ctx, "school.enrollment.save_all_direct", detailInput(emptyDigest, threeNew))
+	if err != nil {
+		t.Fatalf("apply the insert-only replacement: %v", err)
+	}
+	if string(added.Outcome) != "saved" {
+		t.Fatalf("insert-only outcome=%q, want saved", added.Outcome)
+	}
+	execsDelta = execs.Load() - beforeExecs
+	queriesDelta = queries.Load() - beforeQueries
+	if execsDelta != 1 {
+		t.Fatalf("the insert-only replacement sent %d write statements, want 1 (one multi-row INSERT)", execsDelta)
+	}
+	if queriesDelta != 2 {
+		t.Fatalf("the insert-only replacement sent %d read statements, want 2", queriesDelta)
+	}
+	if stored := countRows(t, db, ctx); stored != 3 {
+		t.Fatalf("stored rows=%d after the insert-only replacement, want 3", stored)
+	}
+	t.Logf("three inserted at once: %d write statements, %d read statements", execsDelta, queriesDelta)
+}
+
+// countRows counts the detail rows of parent 1 through the same pool the
+// adapter wrote with, so the measure and the state come from one connection
+// configuration.
+func countRows(t *testing.T, db *sql.DB, ctx context.Context) int {
+	t.Helper()
+	var stored int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM public.enrollments WHERE course_id = 1`).Scan(&stored); err != nil {
+		t.Fatalf("count stored rows: %v", err)
+	}
+	return stored
 }
