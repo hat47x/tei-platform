@@ -110,7 +110,7 @@
 
 現状: **載せていない**（`TestDslIsAdvertisedButOutsideTheDiscoveryCatalogue`で固定）。
 usage lineには載るが、catalogueは`tei.cli.discovery/v0`のJSON契約（enveloped/plain）を
-約束する台帳であり、`tei dsl`の出力はテキストである。
+約束する台帳であり、`tei dsl`の出力はテキストである。**確認**: `tei commands`の出力に`dsl`は無い（実測）。
 
 | 選択肢 | 影響 | 受入条件 |
 | --- | --- | --- |
@@ -250,6 +250,8 @@ native属性宣言へ写す。`TestDataTableSourceLowersToTheSameNamespaceAsTheP
 | B. 現状の5列を維持 | native `data`宣言との役割分担が明確 | 現行テストのPASS維持 |
 
 判断に必要な問い: 表にRelation列を置くことが製品`ParseDataTable`の受理範囲（列の意味・重複・参照解決）として成立するか。
+- **判断前の確認（実測可能）**: `tei dsl -file fixtures/data-table-columns.tei.md -project-native`が
+  description/display/requiredを写す。列外（`value`）は製品Parserが`unknown column "value"`で拒否。
 
 **現在の境界固定（D4）**: `TestDataTableSourceLowersToTheSameNamespaceAsTheProductLoader`が
 表→data形式→製品Loaderの同値を固定し、`TestAttributeUnknownModifierIsRefused`が未知修飾の
@@ -370,7 +372,7 @@ declaring namespace"）。標準語彙のoperatorは**宣言せず**、manifest�
   一品名で報告する（Referenceの`Mismatch`をdiagnostic codeへ写す）。
 - 選択肢B: 不一致は`Mismatch`として返し、製品診断名との対応は`cmd/tei`／D2の射影層に置く。
 - 判断に必要な問い: 「期待 vs 実装」不一致の正本がどこか（製品の受理判断か、Referenceの
-  独立Expectedか）。また例示表の配置規則をReferenceも検査するか。決定後に独立Expectedを写す。
+  独立Expectedか）。また例示表の配置規則をReferenceも検査するか。決定後に独立Expectedを写す。**確認**: `tei dsl -file fixtures/sales.demo.dsl -script <script>`の`:check`で`ok`/`mismatch`を実測（§2.26）。
 
 **製品根拠の精密化（実測、2026-12-15）**: 製品の`TEI_OPERATOR_IMPLEMENTATION_MISMATCH`は
 `internal/semantic/validationeval/operator.go:451/519/614`（および`presence_operator.go:207`）で、
@@ -402,7 +404,7 @@ declaring namespace"）。標準語彙のoperatorは**宣言せず**、manifest�
 
 ## 最終確認日と改訂手順
 
-- 最終確認日: 2026-12-15（AEL check clean、reference 404 PASS、cmd横断PASS）。
+- 最終確認日: 2026-12-15（AEL check clean、reference 405 PASS、cmd横断PASS）。
 - 判断後の下書き: [DSL_SURFACE_DECISION_ACCEPTANCE_DRAFTS_2026-12-15.md](DSL_SURFACE_DECISION_ACCEPTANCE_DRAFTS_2026-12-15.md)。
 - 判断後の作業手順: [DSL_SURFACE_POST_DECISION_PROCEDURE_2026-12-15.md](DSL_SURFACE_POST_DECISION_PROCEDURE_2026-12-15.md)。
 - 改訂時: 再測定の5コマンドを実行し、索引・サマリ・evidenceの数値を同じ変更で更新する。

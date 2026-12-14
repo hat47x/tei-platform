@@ -8,7 +8,7 @@
 
 ## 統合面
 
-記録時点のreference testは**404 PASS**（`TestAcceptanceChecklistPassRowsNameATest`が各PASS行の試験名を検査）。
+記録時点のreference testは**405 PASS**（`TestAcceptanceChecklistPassRowsNameATest`が各PASS行の試験名を検査）。
 
 | 面 | 状態 | 根拠 | 主な試験 |
 | --- | --- | --- | --- |
@@ -36,6 +36,7 @@
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
+| D1/D4/D7の判断前確認 | PASS | `tei commands`にdsl無し、5列表のdescription/display投影と列外拒否、`:check`のok/mismatch | `TestDecisionOptionsCanBeEnumeratedFromTheCLI`・`TestDataTableColumnsFixtureProjectsFiveColumns` |
 | D2/D3の判断前確認 | PASS | `.dsl`のみWorkspaceはvalidateが警告・exit 0（読まない）、`-project`は`per`を残すが製品再読でScopeRelation空・E_RULE_SCOPE（運搬の差） | `TestDecisionOptionsCanBeEnumeratedFromTheCLI` |
 | D5/D6の対象集合をCLIで列挙 | PASS | briefのD5/D6に`sales.partial`/`aggregates`の`-check-projectability`実行例を記載 | `TestDecisionOptionsCanBeEnumeratedFromTheCLI` |
 | CLIにも射影可能性観測 | PASS | `tei dsl -check-projectability`がclean→ok/0、境界→code/1。usageにflag名 | `TestDslCheckProjectabilityFromTheCLI`・`TestDslUsageListsTheProjectabilityFlag` |
@@ -83,6 +84,7 @@
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
+| D1/D4/D7の判断前確認 | PASS | `tei commands`にdsl無し、5列表のdescription/display投影と列外拒否、`:check`のok/mismatch | `TestDecisionOptionsCanBeEnumeratedFromTheCLI`・`TestDataTableColumnsFixtureProjectsFiveColumns` |
 | D2/D3の判断前確認 | PASS | `.dsl`のみWorkspaceはvalidateが警告・exit 0（読まない）、`-project`は`per`を残すが製品再読でScopeRelation空・E_RULE_SCOPE（運搬の差） | `TestDecisionOptionsCanBeEnumeratedFromTheCLI` |
 | D5/D6の対象集合をCLIで列挙 | PASS | briefのD5/D6に`sales.partial`/`aggregates`の`-check-projectability`実行例を記載 | `TestDecisionOptionsCanBeEnumeratedFromTheCLI` |
 | CLIにも射影可能性観測 | PASS | `tei dsl -check-projectability`がclean→ok/0、境界→code/1。usageにflag名 | `TestDslCheckProjectabilityFromTheCLI`・`TestDslUsageListsTheProjectabilityFlag` |

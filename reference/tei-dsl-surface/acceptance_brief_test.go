@@ -521,6 +521,9 @@ func TestDecisionOptionsCanBeEnumeratedFromTheCLI(t *testing.T) {
 		"tei dsl -file fixtures/aggregates.demo.dsl -check-projectability",
 		"tei validate -workspace",
 		"tei dsl -file fixtures/concepts.demo.dsl -project",
+		"tei commands",
+		"tei dsl -file fixtures/data-table-columns.tei.md -project-native",
+		"tei dsl -file fixtures/sales.demo.dsl -script",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("brief does not name %q", want)

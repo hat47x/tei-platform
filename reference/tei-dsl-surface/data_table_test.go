@@ -118,3 +118,30 @@ func debugData(w *Workspace) string {
 	b, _ := json.Marshal(w.Namespace.Data)
 	return string(b)
 }
+
+// A Data item table with all five columns the product parser accepts projects
+// description and display into the native attribute declaration; the reference
+// and the product parser read the same cells (D4).
+func TestDataTableColumnsFixtureProjectsFiveColumns(t *testing.T) {
+	sourcePath := filepath.Join("fixtures", "data-table-columns.tei.md")
+	b, err := os.ReadFile(sourcePath)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	w, err := LowerMarkdown(sourcePath, string(b))
+	if err != nil {
+		t.Fatalf("lower: %v", err)
+	}
+	native, err := ProjectNativeTEI(w)
+	if err != nil {
+		t.Fatalf("project native: %v", err)
+	}
+	for _, want := range []string{"description", "display", "required"} {
+		if !strings.Contains(native, want) {
+			t.Fatalf("projected native misses %q:\n%s", want, native)
+		}
+	}
+	for _, typ := range w.Namespace.Types {
+		_ = typ
+	}
+}

@@ -11,7 +11,7 @@
 ## 0. 現在地の総括（2026-12-14、Round 255）
 
 **実証済み（このworktreeで測った事実）**
-- reference test: **404 PASS / 0 FAIL**（`go test ./reference/tei-dsl-surface/...`）。
+- reference test: **405 PASS / 0 FAIL**（`go test ./reference/tei-dsl-surface/...`）。
   `go test ./reference/... -timeout 20m`は**exit 0**。
 - 製品が出荷する**全47演算子**の意味を参照が実装（carried47 / not-carried0）。
   `TestProductBuiltinVocabularyIsClassified`が新規未分類builtinを検知する。
@@ -90,7 +90,7 @@ go test ./reference/tei-dsl-surface/... -count=1
 ```
 
 結果: `ok tei/reference/tei-dsl-surface` / `cmd/tei-dsl-shell [no test files]`。
-`--- PASS` は404件、`--- FAIL` は0件（2026-12-13〜14のこのworktree、`reference/tei-dsl-surface`）。
+`--- PASS` は405件、`--- FAIL` は0件（2026-12-13〜14のこのworktree、`reference/tei-dsl-surface`）。
 `cmd/tei`の契約試験（AcceptedCommandsMatchDispatch／SharedFlagNames／CommandCatalog／
 DslCommand）も成功。試験名（`-v`で確認）:
 
@@ -786,7 +786,26 @@ tei dsl -file fixtures/sales.partial.dsl -check-projectability        # product 
 `ScopeRelation`は空のままで、`CheckExamples`は`E_RULE_SCOPE`を返す
 （`TestProjectExamplesAllRowsForARowScopedRule`）。したがってD3の差は**構文受理の差ではなく
 意味への運搬の差**である: 製品authoringは`per`の綴りを受けても`semantic.Validation`へscopeを
-運ばない。この区別をD3の判断材料へ追記した。## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
+運ばない。この区別をD3の判断材料へ追記した。
+### 2.33 D1/D4/D7の判断前確認（2026-12-15 実測）
+
+**D1（catalogue掲載）**: `tei commands`の出力に`dsl`は**無い**（検索0件）。掲載の有無はこのコマンドで直接確かめられる。
+
+**D4（Data表の列）**: 製品`ParseDataTable`は**5列**（attribute/type/required/display/description）を読み、
+`<!-- tei: data Ticket in demo -->`の5列表で
+`attr demo.ticket.code type=std.text required=true display="コード" description="チケット番号"`を返す。
+本Referenceも同じ表からnative属性宣言へdescription/display/requiredを写す
+（`fixtures/data-table-columns.tei.md`・`TestDataTableColumnsFixtureProjectsFiveColumns`）。
+列外（例`value`）は製品Parserが
+`unknown column "value"; a Data item table has the columns attribute, type, required, display, description`
+で拒否する。Relationとvalue/max-length/immutable/roleは**どちらの表にも列が無い**。
+
+**D7（例示表の照合）**: `tei dsl -file fixtures/sales.demo.dsl -script <script>`の`:check`が、
+独立に手書きした表を`ok 3 checks`、反転表を`mismatch … expected=not-satisfied got=satisfied`で返す
+（§2.26の再掲。契約例vs実装の照合は未実装）。
+
+**D1/D4/D7の確認コマンド**: `tei commands`／`tei dsl -file fixtures/data-table-columns.tei.md -project-native`／
+`tei dsl -file fixtures/sales.demo.dsl -script <:checkを含むscript>`。## 3. 何を主張しないか（NOT RUN / UNVERIFIED）
 
 - **NOT RUN**: Workspace ManifestのSource選択・Language Plugin選択・Source Indexへの登録・
   byte span逆写像・`adoption`/`modelcases`/Shared Acceptance。`internal/workspace.Load`は
