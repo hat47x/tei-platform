@@ -285,6 +285,62 @@ func TestEKISubmissionRecordsAdmissionAndNotExecution(t *testing.T) {
 	}
 }
 
+func TestEKIAdmissionCannotReleaseDependentsOnResume(t *testing.T) {
+	server := newEKIStubServer(t, http.StatusAccepted, `{"schema":"eki.task-accepted/v1","task_id":"tsk_01","status":"queued",
+        "submitted_at":"2026-01-01T00:00:00Z","replayed":false,"request_fingerprint":"fp"}`)
+	defer server.Close()
+	t.Setenv("EKI_CONTROL_URL", server.URL)
+	t.Setenv("EKI_CONTROL_TOKEN", "test-token")
+	directory := t.TempDir()
+	// The dependent only reads an existing marker (the definition itself).
+	// If it runs, the helper succeeds and the runner captures its stdout.
+	body := fmt.Sprintf(`{
+  "schemaVersion": "tei.reference.job-workflow/v0",
+  "id": "delegation-resume",
+  "revision": "1",
+  "runKey": {"source": "fixed", "value": "eki-resume"},
+  "steps": [
+    {"id": "delegate", "kind": "eki", "eki": {"executor": "dev.example.transform", "cpuMillis": 1000, "memoryBytes": 268435456, "wallSeconds": 300, "outputBytesMax": 16777216, "networkBytesMax": 134217728}},
+    {"id": "check", "kind": "command", "dependsOn": ["delegate"], "program": %q,
+     "args": ["-test.run=^TestJobflowCommandHelper$"],
+     "env": {"JOBFLOW_HELPER": "1", "JOBFLOW_HELPER_MARKER": %q}}
+  ]
+}`, os.Args[0], filepath.Join(directory, "spec.json"))
+	options := Options{SpecPath: writeSpec(t, directory, "spec.json", body), BaseDir: directory,
+		JournalPath: filepath.Join(directory, "journal.jsonl"), RunDirRoot: filepath.Join(directory, "runs")}
+	first, err := Run(context.Background(), options)
+	if err != nil || first.OK || len(first.Steps) != 2 || first.Steps[0].Status != StepDelegated || first.Steps[1].Status != StepBlocked {
+		t.Fatalf("expected admission and a blocked dependent: err=%v steps=%+v", err, first.Steps)
+	}
+
+	options.Resume = true
+	options.Resolutions = map[string]string{"delegate": "applied"}
+	resumed, err := Run(context.Background(), options)
+	var refusal *TypedError
+	if !asTyped(err, &refusal) || refusal.Code != "EFFECT_UNKNOWN" || resumed.Verdict != VerdictRefused || resumed.OK {
+		t.Errorf("resolving submission as applied must not establish execution: err=%v verdict=%s", err, resumed.Verdict)
+	}
+	if files, err := filepath.Glob(filepath.Join(options.RunDirRoot, "*", "*", "steps", "check", "stdout.bin")); err != nil || len(files) != 0 {
+		t.Errorf("dependent command must not run: err=%v stdout=%v", err, files)
+	}
+	verified, err := Verify(VerifyOptions{SpecPath: options.SpecPath, JournalPath: options.JournalPath, RunKey: first.RunKey})
+	if err != nil || verified.OK || verified.Attempt != first.Attempt || verified.Verdict != first.Verdict {
+		t.Errorf("verify must still see the incomplete first attempt: err=%v ok=%t attempt=%d verdict=%s", err, verified.OK, verified.Attempt, verified.Verdict)
+	}
+}
+
+func TestInterruptedEKISubmissionCannotBeResolvedAsExecution(t *testing.T) {
+	for _, status := range []string{StepRunning, StepUnknown} {
+		prior := RunRecord{RunKey: "eki-interrupted", SpecDigest: "same", Verdict: VerdictRunning,
+			Steps: []StepRecord{{ID: "delegate", Kind: KindEKI, Status: status}}}
+		_, err := decideResume(Spec{}, prior.SpecDigest, prior, Options{Resume: true, Resolutions: map[string]string{"delegate": "applied"}})
+		var refusal *TypedError
+		if !asTyped(err, &refusal) || refusal.Code != "EFFECT_UNKNOWN" {
+			t.Errorf("status %s: an EKI submission is not an execution result: %v", status, err)
+		}
+	}
+}
+
 func TestEKISubmissionFailureIsTypedAndNotSuccess(t *testing.T) {
 	server := newEKIStubServer(t, 401, `{"code":"AUTHENTICATION_REQUIRED","detail":"missing"}`)
 	defer server.Close()
