@@ -1,0 +1,8 @@
+{
+  "schemaVersion": "tei.cli.plugin-catalog-search/v0",
+  "ok": false,
+  "error": {
+    "code": "INVALID_ARGUMENT",
+    "message": "unknown -capability-kind \"operator\"; accepted kinds are deployment-executor, observation-provider, evidence-provider, database-provider, contract-query-executor, migration-provider, editor-intelligence"
+  }
+}

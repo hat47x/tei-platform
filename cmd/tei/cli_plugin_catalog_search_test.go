@@ -154,15 +154,29 @@ func TestPluginCatalogSearchCLI(t *testing.T) {
 	}
 
 	// A selector that matches nothing is an empty successful result, not a
-	// failure: the catalog did not move.
+	// failure: the catalog did not move. The kind must be one the contract
+	// accepts and this fixture simply does not declare — `evidence-provider` is
+	// accepted and absent here. Using an unknown word for this case would
+	// conflate "nothing declares it" with "that word is not a kind" (P0-3, #951).
 	stdout, _ = run(0, "plugin-catalog-search", "-workspace", workspaceDir,
-		"-capability-kind", "no-such-kind")
+		"-capability-kind", string(plugin.CapabilityEvidenceProvider))
 	envelope, none := decode(stdout)
 	if !envelope.OK {
 		t.Fatalf("an empty result must stay ok: %+v", envelope)
 	}
 	if none.TotalMatched != 0 || len(none.Matches) != 0 {
 		t.Fatalf("unmatched selector returned %+v", none.Matches)
+	}
+
+	// A word outside the closed vocabulary is the other case: an input problem,
+	// not an empty answer. Keeping the two apart is what lets a reader ask about
+	// `operator` and learn that it is not a CapabilityKind, rather than concluding
+	// that no operator plugin is declared.
+	stdout, _ = run(2, "plugin-catalog-search", "-workspace", workspaceDir,
+		"-capability-kind", "no-such-kind")
+	envelope, _ = decode(stdout)
+	if envelope.OK || envelope.Error == nil || envelope.Error.Code != "INVALID_ARGUMENT" {
+		t.Fatalf("an unknown capability kind must be refused: %+v", envelope)
 	}
 
 	// Argument failures keep INVALID_ARGUMENT and exit 2.
