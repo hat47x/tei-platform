@@ -294,6 +294,12 @@ GOTOOLCHAIN=go1.26.12 go run ./tools/reference-org-access \
 `Dataset`を`REPEATABLE READ`・`READ ONLY`の一取引で読む。表・列は配備の契約であり、
 要求本文から読まない。`SchemaSQL()`は参照用DDLで、適用は配備の移行手順が行う。
 
+ここで読むのは各表の可視行であり、同一スナップショットと必要範囲の完全性は別の条件である。
+参照実装は、配備によって候補導出に必要な全行と参照整合性が保証されることを前提とする。
+RLS・ビュー等の不可視行、欠損参照、別接続による読取り途中の更新の実DB対照は未検証。
+行が0件でも、必要範囲の完全性が未確認なら候補なしを確定しない。Scopeを絞る場合も必要な
+行と関係を満たす根拠が要る。Loaderはこれらの完全性を検査せず、権限を発行しない。
+
 `TestLoaderReadsTheOrganizationDatasetFromRealPostgres` を、PostgreSQL 17.12の
 使い捨てDB（スキーマは試験ごとに生成し終了時に`DROP SCHEMA`）で実行した。**PASS**
 （loader test 2.44s、package 5.43s）。責任経由と所属終端の追加対照も同じ実行でPASSした。
@@ -308,7 +314,8 @@ GOTOOLCHAIN=go1.26.12 go run ./tools/reference-org-access \
 | 未構成 | nil pool・不正schema | 読み取り前に拒否 |
 
 **この実行が確かめないこと**: 複数Host間の一貫性、大規模組織での全件読みの性能、
-配備の移行手順への組込み、実ケース表との接続、承認の実行。CIの
+配備の移行手順への組込み、Scope・参照整合性の保証、読取り途中の同時更新、
+実ケース表との接続、承認の実行。CIの
 `tei-auth-security-postgres-ci.yml`は`./internal/security/orgaccess/...`を走らせ、
 `TestResolvePersonAgainstRealPostgres`と
 `TestLoaderReadsTheOrganizationDatasetFromRealPostgres`の**各3回PASS**を要求し、
