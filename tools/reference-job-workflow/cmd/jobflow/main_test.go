@@ -62,6 +62,17 @@ func TestExecuteIsAnAliasOfRun(t *testing.T) {
 	}
 }
 
+func TestEKIObserveIsAClientOfTheStoredAdmission(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"eki-observe"}, &stdout, &stderr)
+	if code != 2 {
+		t.Fatalf("eki-observe without -submission exit code %d, want 2", code)
+	}
+	if !strings.Contains(stderr.String(), "-submission") {
+		t.Fatalf("eki-observe did not report the missing submission: %s", stderr.String())
+	}
+}
+
 func TestStatusOnAnEmptyJournalIsEmptyNotAnError(t *testing.T) {
 	journal := filepath.Join(t.TempDir(), "journal.jsonl")
 	var stdout, stderr bytes.Buffer

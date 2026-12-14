@@ -1,6 +1,6 @@
 # reference-job-workflow: バッチ・ETL・ジョブ・ワークフローの参照実装
 
-決定的な ETL スライス・OS コマンド・`tei` CLI・EKI の Task 受理を、**一つのジョブ定義**の依存グラフとして順に実行する参照実装です。CLI は `design`・`run`（別名 `execute`）・`resume`・`verify`・`status`・`operate`・`tick`（スケジューリング）・`eki-diagnose` を持ちます。
+決定的な ETL スライス・OS コマンド・`tei` CLI・EKI の Task 受理を、**一つのジョブ定義**の依存グラフとして順に実行する参照実装です。CLI は `design`・`run`（別名 `execute`）・`resume`・`verify`・`status`・`operate`・`tick`（スケジューリング）・`eki-diagnose`・`eki-observe` を持ちます。
 
 **製品パッケージではありません。** ここでの合格は、業務結果の受理・Consumer の実読取・EKI Task の実行完了を意味しません。
 
@@ -23,6 +23,7 @@ go run ./tools/reference-job-workflow/cmd/jobflow status -journal run-journal.js
 go run ./tools/reference-job-workflow/cmd/jobflow operate -spec job.json -journal run-journal.jsonl -state-dir .jobflow-state
 go run ./tools/reference-job-workflow/cmd/jobflow tick   -spec job.json -journal run-journal.jsonl -state-dir .jobflow-state -dry-run
 go run ./tools/reference-job-workflow/cmd/jobflow eki-diagnose -spec job.json -contract <eki openapi.json>
+go run ./tools/reference-job-workflow/cmd/jobflow eki-observe -submission <run>/steps/<id>/eki-submission.json -url <ekicontrol> -json
 ```
 
 終了コード: `0` = 完了、`3` = 実行したが完了でない／拒否、`2` = 引数エラー、`1` = 実行エラー。`-json` を付けると、各入口は一つの JSON 文書を返します。
@@ -143,6 +144,8 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-diagnose -spec job.json -c
 
 `eki` step は `EKI_CONTROL_URL` と `EKI_CONTROL_TOKEN`（または `-eki-url`／`-eki-token-env`）で Control Plane に `POST /v1/tasks` し、`202 TaskAccepted` の `task_id`・`status`・`request_fingerprint` を `steps/<id>/eki-submission.json` に残します。`Idempotency-Key` は `job id + revision + step id + run key` の digest から作り、再試行でも同じ Task に収束させます。`eki` step は契約が必須とする五つの resource 上限（`cpuMillis`・`memoryBytes`・`wallSeconds`・`outputBytesMax`・`networkBytesMax`）を全部宣言しなければ設計時に拒否されます（この runner は予算を発明しません）。
 
+`eki.observe` を宣言すると、受理後に Task の公開状態を `timeout`・`interval` で照会し、最後に結果経路を一度だけ読み、`steps/<id>/eki-observation.json` に記録します。状態が terminal に届かない場合も結果経路を一度読みます（`409 RESULT_NOT_READY` は「まだ結果が無い」という事実で、推測より強い）。観測結果は `externalEffect: unknown`・`retryPolicy: lookup_first`・`acceptancePromotedToExecution: false` を持ち、**観測しても step の状態は `delegated` のまま**です。`eki-observe` は保存済みの受付票だけから同じ照会をやり直す単独入口です。
+
 **この版で正しくないこと:**
 
 - `parameters` を持つ step は設計時に拒否します。EKI は受理するが Worker へ配送しないため、入力の無い Task を「同じ仕事」として送らないためです。
@@ -158,6 +161,15 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-diagnose -spec job.json -c
 - jobflow の run は `partial`、`eki` step の状態は `delegated`。受理記録 `steps/delegate/eki-submission.json` は `httpStatus: 202` と `acceptanceIsNotExecution: true` を持つ。
 - 初回の送信は `400 INVALID_TASK_REQUEST resources... are required` で拒否され、5つの resource 上限が契約上必須であることを実測しました。runner は全欄の宣言を要求するようになりました。
 - **観測していないこと**: Worker への配送、固定コマンドの実行、`ResultClaim` の受理、Task の `completed` への遷移、結果 body の取得。pinned 版の起動経路は結果受理に接続されていません。
+
+### 受理後の状態照会（2026-12-15）
+
+同じ `eki-control`（`127.0.0.1:18443`）に対し、`observe` を宣言した `eki` step を実行しました。
+
+- `202 TaskAccepted` の後、公開状態を10回照会し、`queued` のまま terminal に届かないことを観測（Worker を配備していないため）。
+- 状態が terminal でないまま期限に達した後、結果経路を一度読み、**`409 RESULT_NOT_READY`** を記録。
+- step は `delegated`、run は `partial`。観測記録は `externalEffect: unknown`・`retryPolicy: lookup_first`・`acceptancePromotedToExecution: false`。後続 step は起動しない。
+- `501`（結果経路を持たない配備）と terminal 後の `409 RESULT_NOT_AVAILABLE` は合成試験で固定し、実配備では 409 の経路を実測した。
 
 ## 実 tei CLI での観測（2026-12-14）
 
@@ -176,7 +188,7 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-diagnose -spec job.json -c
 
 ## 独立 Expected と試験
 
-`examples/etl-first-slice/expected/order-summary.tsv` は実装出力から作っていません。`TestRunETLPublishesAndMatchesTheIndependentExpected` が、実スライスの公開一式と手書き期待の digest 一致を固定します。ほかに、定義の閉じた文法、循環、未知テンプレート、EKI parameters の拒否、完了 run の再開拒否、出力改変の検出、unknown 効果の再開停止と `-resolve`（`applied`／`not-applied` の両方）、running 記録の安全側の扱い、run ロック、`maxDuration`、末尾が切れた journal、失敗 attempt の verify 拒否、日次/interval tick の取りこぼしと失敗時の状態非前進、重なりロック、EKI 受理の `delegated`／`partial`、202 に必須欄が無い場合と 401 の unknown 記録を試験しています。
+`examples/etl-first-slice/expected/order-summary.tsv` は実装出力から作っていません。`TestRunETLPublishesAndMatchesTheIndependentExpected` が、実スライスの公開一式と手書き期待の digest 一致を固定します。ほかに、定義の閉じた文法、循環、未知テンプレート、EKI parameters の拒否、完了 run の再開拒否、出力改変の検出、unknown 効果の再開停止と `-resolve`（`applied`／`not-applied` の両方）、running 記録の安全側の扱い、run ロック、`maxDuration`、末尾が切れた journal、失敗 attempt の verify 拒否、日次/interval/cron tick の取りこぼしと失敗時の状態非前進、重なりロック、EKI 受理の `delegated`／`partial`、202 に必須欄が無い場合と 401 の unknown 記録、`observe` の terminal／409／501／状態期限切れ後の結果照会、受理が実行へ昇格しないことを試験しています。
 
 ```text
 go test ./tools/reference-job-workflow -count=1
