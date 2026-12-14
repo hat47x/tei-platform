@@ -1057,10 +1057,10 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 	}
 	if partialBody.Coverage != "partial" ||
 		partialBody.Answers["stock.warehouse.stock.sku_unique"] != "undecided" ||
-		partialBody.Reasons["stock.warehouse.stock.sku_unique"] != "relation-partially-read" {
+		partialBody.Reasons["stock.warehouse.stock.sku_unique"] != "relation-partially-read (relation stock.warehouse.stock / attribute stock.stock_item.sku)" {
 		t.Fatalf("a partly read relation did not stay undecided with its reason: %s", rawPartial)
 	}
-	if !strings.Contains(partialPage, `<td>stock.warehouse.stock.sku_unique</td><td class="answer-undecided">undecided</td><td>relation-partially-read</td>`) {
+	if !strings.Contains(partialPage, `<td>stock.warehouse.stock.sku_unique</td><td class="answer-undecided">undecided</td><td>relation-partially-read (relation stock.warehouse.stock / attribute stock.stock_item.sku)</td>`) {
 		t.Fatalf("the screen does not show the undecided relation answer and its reason in cells:\n%s", partialPage)
 	}
 	relationServer.stop()
