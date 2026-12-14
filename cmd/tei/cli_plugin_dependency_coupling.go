@@ -10,10 +10,27 @@ import (
 // pluginDependencyCouplingReport keeps the closure and the coupling projection
 // side by side: the closure says what resolves, the coupling says what each
 // resolved dependency brings. They answer different questions.
+//
+// # Why there are two input modes
+//
+// The coupling projection is a function of the closure, and the closure walker
+// accepts any declared Definition plus a Catalog. Only the CLI entry demanded
+// SB-1 package bytes, so a workspace that had merely declared a plugin could not
+// read its coupling at all. -plugin feeds the SAME walker and the SAME projection
+// from the workspace catalog: it adds a lookup, not a second resolver.
+//
+// Source names which input was walked, and Package/DeclaredPlugin say exactly
+// what that was, so a reader never has to guess which one ran.
 type pluginDependencyCouplingReport struct {
-	SchemaVersion string                    `json:"schemaVersion"`
-	Closure       plugin.DependencyClosure  `json:"closure"`
-	Coupling      plugin.DependencyCoupling `json:"coupling"`
+	SchemaVersion string `json:"schemaVersion"`
+	// Source is "package-bytes" or "declared-plugin".
+	Source string `json:"source"`
+	// Package is present only in package mode.
+	Package *plugin.PackageVerification `json:"package,omitempty"`
+	// DeclaredPlugin is present only in declared mode.
+	DeclaredPlugin *pluginDependencyClosureDeclared `json:"declaredPlugin,omitempty"`
+	Closure        plugin.DependencyClosure         `json:"closure"`
+	Coupling       plugin.DependencyCoupling        `json:"coupling"`
 }
 
 // pluginDependencyCouplingJSON serves `plugin-dependency-coupling`.
@@ -26,9 +43,17 @@ type pluginDependencyCouplingReport struct {
 // It is read-only and proposes no declaration change: the declaration language
 // has one requirement form today, and this report only makes its consequence
 // visible.
-func pluginDependencyCouplingJSON(out io.Writer, packagePath, workspacePath, worldPath string, extraArgs int) (int, error) {
-	if packagePath == "" {
-		return resultInvalidArgument(out, "plugin-dependency-coupling", "plugin-dependency-coupling requires -package")
+//
+// Exactly one of -package and -plugin selects the input. Neither mode selects an
+// environment or invokes anything.
+func pluginDependencyCouplingJSON(out io.Writer, packagePath, pluginID, workspacePath, worldPath string, extraArgs int) (int, error) {
+	if packagePath == "" && pluginID == "" {
+		return resultInvalidArgument(out, "plugin-dependency-coupling",
+			"plugin-dependency-coupling requires exactly one of -package or -plugin")
+	}
+	if packagePath != "" && pluginID != "" {
+		return resultInvalidArgument(out, "plugin-dependency-coupling",
+			"plugin-dependency-coupling accepts only one of -package or -plugin: they name different inputs to the same walk")
 	}
 	if (workspacePath == "") == (worldPath == "") {
 		return resultInvalidArgument(out, "plugin-dependency-coupling", "plugin-dependency-coupling requires exactly one of -workspace or -world")
@@ -36,11 +61,34 @@ func pluginDependencyCouplingJSON(out io.Writer, packagePath, workspacePath, wor
 	if extraArgs != 0 {
 		return resultInvalidArgument(out, "plugin-dependency-coupling", "plugin-dependency-coupling does not accept positional arguments")
 	}
-	raw, err := os.ReadFile(packagePath)
+	w, identity, err := loadWorldWithIdentity(worldPath, workspacePath)
 	if err != nil {
 		return resultLoadFailure(out, "plugin-dependency-coupling", err)
 	}
-	w, identity, err := loadWorldWithIdentity(worldPath, workspacePath)
+	catalog := plugin.Catalog{Plugins: w.Plugins, Bundles: w.Bundles}
+
+	if pluginID != "" {
+		declared, ok := findDeclaredPlugin(w.Plugins, pluginID)
+		if !ok {
+			return resultInvalidArgument(out, "plugin-dependency-coupling",
+				"plugin "+pluginID+" is not declared in this workspace: -plugin walks a declaration, so it must come from the workspace")
+		}
+		closure := plugin.ResolveDependencyClosure(declared, catalog)
+		coupling := plugin.ProjectDependencyCoupling(closure, catalog)
+		return emitResult(out, resultEnvelopeWithWorkspace("plugin-dependency-coupling", "", pluginDependencyCouplingReport{
+			SchemaVersion: resultSchemaVersion("plugin-dependency-coupling"),
+			Source:        "declared-plugin",
+			DeclaredPlugin: &pluginDependencyClosureDeclared{
+				ID:          string(declared.ID),
+				Version:     declared.Version,
+				Fingerprint: plugin.DefinitionFingerprint(declared),
+			},
+			Closure:  closure,
+			Coupling: coupling,
+		}, identity), 0)
+	}
+
+	raw, err := os.ReadFile(packagePath)
 	if err != nil {
 		return resultLoadFailure(out, "plugin-dependency-coupling", err)
 	}
@@ -49,13 +97,13 @@ func pluginDependencyCouplingJSON(out io.Writer, packagePath, workspacePath, wor
 		return resultInvalidArgument(out, "plugin-dependency-coupling",
 			"the package bytes were refused, so its declared dependencies were not walked")
 	}
-	catalog := plugin.Catalog{Plugins: w.Plugins, Bundles: w.Bundles}
 	closure := plugin.ResolveDependencyClosure(*verification.Definition, catalog)
 	coupling := plugin.ProjectDependencyCoupling(closure, catalog)
-	report := pluginDependencyCouplingReport{
+	return emitResult(out, resultEnvelopeWithWorkspace("plugin-dependency-coupling", "", pluginDependencyCouplingReport{
 		SchemaVersion: resultSchemaVersion("plugin-dependency-coupling"),
+		Source:        "package-bytes",
+		Package:       &verification,
 		Closure:       closure,
 		Coupling:      coupling,
-	}
-	return emitResult(out, resultEnvelopeWithWorkspace("plugin-dependency-coupling", "", report, identity), 0)
+	}, identity), 0)
 }

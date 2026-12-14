@@ -52,7 +52,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"plugin-dependency-closure":    {"package", "plugin", "workspace", "world"},
 	"plugin-package-materialize":   {"build-intent", "build-catalog", "out", "write"},
 	"plugin-version-compatibility": {"package"},
-	"plugin-dependency-coupling":   {"package", "workspace", "world"},
+	"plugin-dependency-coupling":   {"package", "plugin", "workspace", "world"},
 	"plugin-candidate-set":         {"package", "workspace", "world", "capability-kind", "capability-id"},
 	"external-candidates":          {"evidence-path", "tool-version", "observation-id", "relation-id", "expected-evidence-id", "expected-received-digest", "expected-source-revision"},
 	"inspect":                      {"workspace", "subject-kind", "subject-id", "expected-fingerprint"},

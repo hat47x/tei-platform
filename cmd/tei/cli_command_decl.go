@@ -265,8 +265,9 @@ var (
 	pluginDependencyCouplingCommandDecl = cliCommandDecl{
 		Name:          "plugin-dependency-coupling",
 		Effect:        "read-only",
-		Required:      []string{"-package", "exactly one of -workspace or -world"},
-		Output:        "json; for each resolved dependency, the capability keys it provides and the external requirements it drags in, so an author can see the vendor surface one plugin id binds them to; proposes no declaration change",
+		Required:      []string{"exactly one of -package or -plugin", "exactly one of -workspace or -world"},
+		Optional:      []string{"-package", "-plugin"},
+		Output:        "json; for each resolved dependency, the capability keys it provides and the external requirements it drags in, so an author can see the vendor surface one plugin id binds them to; `-package` walks verified package bytes, `-plugin` walks a plugin the workspace already declares; proposes no declaration change",
 		SchemaVersion: "tei.cli.plugin-dependency-coupling/v0",
 		JSONContract:  "enveloped",
 	}

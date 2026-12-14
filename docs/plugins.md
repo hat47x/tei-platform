@@ -730,6 +730,8 @@ tei plugin-version-compatibility -package <パッケージのパス>
 tei plugin-dependency-coupling -package <パッケージのパス> -workspace <作業領域>
 ```
 
+**`plugin-dependency-closure` と同じく、パッケージのバイト列を持たない場合は `-plugin <ID>` で Workspace が既に宣言しているプラグインの結び付きを読みます。** 両旗は**どちらか一方だけ**です（両方指定は `INVALID_ARGUMENT`・exit 2）。結果の `source` が `package-bytes` / `declared-plugin` を言い、宣言モードでは `declaredPlugin`（`id`・`version`・`fingerprint`）が入り **`package` は出ません**（パッケージ検証をしていないので、したように見せない）。**どちらのモードも同じ walker と投影を使い、第二の解決器を追加しません。**
+
 結果は`closure`（依存の閉包）と`coupling`（各依存が何を持ち込むか）の**別欄**です。`coupling.rows[]`の各行が、解決された依存1件について次を返します。
 
 | 欄 | 意味 |
