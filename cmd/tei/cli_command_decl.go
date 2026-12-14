@@ -246,8 +246,9 @@ var (
 	pluginDependencyClosureCommandDecl = cliCommandDecl{
 		Name:          "plugin-dependency-closure",
 		Effect:        "read-only",
-		Required:      []string{"-package", "exactly one of -workspace or -world"},
-		Output:        "json; the declared dependency closure of the package with every unsatisfied requirement and the path that reached it; uses the resolver's own version choice and adds no second selection",
+		Required:      []string{"exactly one of -package or -plugin", "exactly one of -workspace or -world"},
+		Optional:      []string{"-package", "-plugin"},
+		Output:        "json; the declared dependency closure with every unsatisfied requirement and the path that reached it; `-package` walks verified package bytes, `-plugin` walks a plugin the workspace already declares; both use the resolver's own version choice and add no second selection",
 		SchemaVersion: "tei.cli.plugin-dependency-closure/v0",
 		JSONContract:  "enveloped",
 	}

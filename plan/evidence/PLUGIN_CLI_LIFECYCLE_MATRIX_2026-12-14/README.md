@@ -396,6 +396,25 @@ resultCodeTargetPlacementRefused     (cli_target_place.go)
 - [記録された再現コマンドの再実行](repro-check.md) — 子エージェントが、`measure-install` と `measure-composition` に書かれた**再現コマンド15件を独立に再実行**した。**15件すべて「一致」・不一致0・実行できなかった0。** 唯一の差は記録時HEAD `d19cbcde4f` に対し実行時 `d62d7ca8db` で、記載の結果はそのまま成立した。**私はうち2件（candidate-set の `environment:""`・要件1件・候補 `tei.memo.store`、closure の `complete:true`・`direct:0`・`nodes:0`）を自分で実測して一致を確認した。**
 - [合成（composition）経路の実測](measure-composition.md) — 子エージェントが作成。`plugin-candidate-set` は**呼び手が名指した能力だけ**を返し（`environment:""` で環境要件を自動列挙しない）、closure は**パッケージ自身の宣言した依存**だけを辿る（memo.store は依存0なので `complete:true` は「環境が満たされた」ではない）。`plugin-resolve` の結果は `environment`・`plugins`・`capabilities` の3キーで **`resolver` も `notEstablished` も持たない**（私は実測で確認）。bundle と environment 宣言が合成を表す。**私は `plugin-resolve` のキーと `candidate-set` の無旗時の既定（`requirements:0`・`environment:""`）を実測で確認した。**
 
+## 8.2 新しい実装: `plugin-dependency-closure -plugin`（宣言済みプラグインの閉包）
+
+**G2（パッケージのバイト列を持たない宣言済みプラグインについて閉包を読めない）を解消した。** 設計判断と実装は私が行った。
+
+- 設計: 閉包の walker `plugin.ResolveDependencyClosure(root Definition, catalog Catalog)` は**元々 Definition と Catalog だけで動く**。CLI入口だけが SB-1 バイト列を要求していた。そこで `-plugin <canonical id>` を足し、Workspace が既に持つ宣言を引いて**同じ walker・同じ workspace catalog**へ渡す。**第二の解決器でも第二の版選択規則でもない**（追加は lookup 1つ）。
+- 実装: `cmd/tei/cli_plugin_dependency_closure.go`、`findDeclaredPlugin`、`source`（`package-bytes`/`declared-plugin`）と `declaredPlugin`（id・version・fingerprint）を報告に追加。`package` はポインタにして宣言モードでは出さない。`cli_command_decl.go`・`cli_flag_contract.go`・`main.go` の3面を更新。
+- 拒否: 両方指定・どちらも無し・**Workspace が宣言していないID**は `INVALID_ARGUMENT`・exit 2。宣言していないIDに空の閉包を返すと「依存が無い」と読めるため。
+- 試験: [`cli_plugin_dependency_closure_declared_test.go`](../../../cmd/tei/cli_plugin_dependency_closure_declared_test.go) が、**依存を1つ宣言する fixture** で `direct >= 1` と provider ノード到達を要求する（walk が実際に起きたことを確かめる）。パッケージモードの非回帰も同時に固定。
+- 実測: `reference/workspace` の `tei.migration.atlas` で `source=declared-plugin`・fingerprint `a39b77d70f4b…`・`complete:true`。パッケージモードは従来どおり `source=package-bytes`・`verified:true`。
+
+### 8.3 子エージェント（subagent_oss）の報告のうち、私が棄却したもの
+
+**2件の報告を採用しなかった。** 子の主張をそのまま正本にしない。
+
+1. **`oss-surface-impact` は「レポートを作成した」と報告したが、ファイルが存在しない**（`oss-surface-impact.md` は作業ツリーに無い）。報告の実在を確認できなかったため、内容を採用していない。
+2. 同子は「`-plugin` を足すと**失敗必至のテストが6つ**（`cli_plugin_dependency_closure_test.go`・`advertised_plugin_commands_run_test.go`・`cli_command_decl_execution_test.go`・`cli_plugin_lifecycle_matrix_test.go` ほか）」と主張したが、**実測では全PASS**だった（`TestPlugin|TestCatalogSearch|TestCandidateSet|TestAdvertised|TestCommandDecl|TestSelectedFlags|TestSharedFlag|TestDependencyClosure` → `ok`）。**棄却する。**
+
+採用した子: `oss-closure-analysis`（[oss-closure-feasibility.md](oss-closure-feasibility.md)）は、walker と catalog の再利用、環境選択が `notEstablished` に明記されている点をコードで示しており、**私の設計判断と一致**したため記録として残す。
+
 ## 9. 次の担当へ渡す判断
 
 1. **#951**: `language-plugin`・`operator`・`test-diagnostic` を `CapabilityKind` として採用するか、`ExternalRequirement` や別軸のままにするか。採用しないなら、P0-3 の「共通基盤を完成」の定義をこの三つを除いた範囲へ書き換える。

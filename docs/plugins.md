@@ -604,6 +604,16 @@ tei plugin-package-conformance -package <パッケージ> -workspace <作業領�
 tei plugin-dependency-closure -package <パッケージのパス> -workspace <作業領域>
 ```
 
+**パッケージのバイト列を持たない場合は `-plugin <ID>` で、Workspace が既に宣言しているプラグインの閉包を読みます。** `-package` と `-plugin` は**どちらか一方だけ**を指定します（両方指定は `INVALID_ARGUMENT`・exit 2。両者は同じ walk への別の入力なので、混ぜると何を歩いたか決まらない）。
+
+```bash
+tei plugin-dependency-closure -workspace <作業領域> -plugin <プラグインID>
+```
+
+結果の `source` が**どちらの入力を歩いたか**を言います（`package-bytes` または `declared-plugin`）。`declared-plugin` のときは `declaredPlugin`（`id`・`version`・`fingerprint`）が入り、`package` は出ません（**パッケージ検証をしていないので、したように見せない**）。**どちらのモードも同じ walker（`plugin.ResolveDependencyClosure`）と同じ Workspace catalog を使い、第二の解決器や第二の版選択規則を追加しません**（**私は実装 `cmd/tei/cli_plugin_dependency_closure.go` の `findDeclaredPlugin` と `plugin.ResolveDependencyClosure` 呼出しを読みました**）。**環境の選択はどちらのモードでも行いません**（`closure.notEstablished[]` が `environment-selection` を名指します）。
+
+**Workspace が宣言していない ID を `-plugin` に渡すと `INVALID_ARGUMENT`・exit 2 です**（**空の閉包を返すと「依存が無い」と読めるため**）。
+
 結果は`closure.nodes[]`に、そのパッケージが宣言する依存の閉包を**幅優先の順**で返します。各行は次の欄を持ちます。
 
 | 欄 | 意味 |
