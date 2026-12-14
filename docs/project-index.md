@@ -131,6 +131,7 @@ tei project-index -workspace <work-dir> -trace sales -format text
 
 参照:
   -> customer.customer (subject) 宣言・観測
+    根拠: semantic/sales/capability.tei:5
 ```
 
 - `-trace` を省略すると全体を表示します。明示的な空文字は終了コード2で拒否します。

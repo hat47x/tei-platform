@@ -70,6 +70,14 @@ func TestProjectIndexTraceProjectsTheFeatureReadingPath(t *testing.T) {
 	if edge["to"] != "customer.customer" || edge["kind"] != "subject" || edge["observed"] != true {
 		t.Fatalf("edge=%+v", edge)
 	}
+	evidence, _ := edge["evidence"].([]any)
+	if len(evidence) == 0 {
+		t.Fatalf("observed edge has no source evidence: %+v", edge)
+	}
+	first, _ := evidence[0].(map[string]any)
+	if first["path"] != "semantic/sales/capability.tei" {
+		t.Fatalf("unexpected evidence location: %+v", first)
+	}
 }
 
 func TestProjectIndexTraceOfARootListsChildren(t *testing.T) {
@@ -109,6 +117,7 @@ func TestProjectIndexTraceTextReadsLikeAPath(t *testing.T) {
 		"最初に読む:",
 		"semantic/sales/order.tei.md",
 		"-> customer.customer (subject) 宣言・観測",
+		"根拠: semantic/sales/capability.tei:",
 		"証明ではありません",
 	} {
 		if !strings.Contains(out.String(), want) {

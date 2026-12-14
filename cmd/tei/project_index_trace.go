@@ -117,15 +117,25 @@ func writeProjectIndexTraceText(out io.Writer, trace projectindex.Trace) error {
 	}
 	for _, reference := range trace.Outgoing {
 		fmt.Fprintf(&b, "  -> %s (%s) %s\n", reference.To, reference.Kind, referenceMark(reference))
+		for _, evidence := range reference.Evidence {
+			fmt.Fprintf(&b, "    根拠: %s:%d\n", evidence.Path, evidence.Range.Start.Line)
+		}
 	}
 	for _, reference := range trace.Incoming {
 		fmt.Fprintf(&b, "  <- %s (%s) %s\n", reference.From, reference.Kind, referenceMark(reference))
+		for _, evidence := range reference.Evidence {
+			fmt.Fprintf(&b, "    根拠: %s:%d\n", evidence.Path, evidence.Range.Start.Line)
+		}
 	}
 
 	if len(trace.Findings) > 0 {
 		fmt.Fprintf(&b, "\n読取り経路の指摘・索引全体のエラー:\n")
 		for _, finding := range trace.Findings {
-			fmt.Fprintf(&b, "  %s %s (%s): %s\n", finding.Severity, finding.Code, finding.Path, finding.Message)
+			place := finding.Path
+			if finding.Range != nil && finding.Range.Start.Line > 0 {
+				place = fmt.Sprintf("%s:%d", finding.Path, finding.Range.Start.Line)
+			}
+			fmt.Fprintf(&b, "  %s %s (%s): %s\n", finding.Severity, finding.Code, place, finding.Message)
 		}
 	} else {
 		fmt.Fprintf(&b, "\n読取り経路の指摘・索引全体のエラー: なし\n")
