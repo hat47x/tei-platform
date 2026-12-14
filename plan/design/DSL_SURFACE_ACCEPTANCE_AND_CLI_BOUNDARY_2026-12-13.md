@@ -12,6 +12,19 @@
   - `implement`と製品`BuiltinImplementations`／`ResolveImplementations`語彙の照合。
   - 製品CLI `tei dsl` のread-only観測路（受理・Grant・Provider選択へ未接続）。
 
+
+### 選択肢サマリ（判断の入口）
+
+| # | 選択肢（1行） | 影響（1行） |
+| --- | --- | --- |
+| D1 | A: catalogueへ載せる／B: 載せない（現状） | 載せる場合は`tei.cli.dsl/v0`のJSON契約を先に決める |
+| D2 | A: `.dsl`を製品Sourceにする／B: 参照のまま（現状） | Aは言語Plugin経路の採用（設計は評価待ち・#988） |
+| D3 | A: 製品`Validation`へscope関係を追加／B: 参照のまま（現状） | Aは評価・生成・画面へ波及する大きめの変更 |
+| D4 | A: 表に修飾・Relation列を追加（両側同時）／B: 現状の5列 | 片側拡張はしない（両側の独立Expectedが必要） |
+| D5 | A: refute/confirmを全行読み入力必須へ／B: 参照のper-record拡張を残す | Aは設計意図に沿うがper-record版の実演が消える（policy自体は残る） |
+| D6 | A: 宣言idをsource namespaceへ限定／B: 標準名宣言を許す（現状） | 集約族はReference固有のままで、製品射影は実装未提供で拒否 |
+| D7 | A: 不一致診断を参照へ／B: 射影層に置く／C: 契約例を宣言へ追加 | Cは新構文（製品の`TEI_OPERATOR_IMPLEMENTATION_MISMATCH`と同じ意味） |
+
 ## 判断材料の索引（D1〜D7）
 
 すべて**未判断**（Owner判断後に受入条件を独立Expectedへ写す）。状態欄は本worktreeの記録を示す。

@@ -1,0 +1,93 @@
+package dslsurface
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// The acceptance brief carries a decision index (D1..D7) and one section per
+// decision. This test keeps the two in step: a section added without an index
+// row, or an index row without a section, fails here instead of leaving the
+// material half-read.
+func TestAcceptanceBriefIndexMatchesDecisionSections(t *testing.T) {
+	path := filepath.Join("..", "..", "plan", "design", "DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read brief: %v", err)
+	}
+	text := string(raw)
+
+	sectionPattern := regexp.MustCompile(`(?m)^## (D[0-9]+)\.`)
+	indexPattern := regexp.MustCompile(`(?m)^\| (D[0-9]+) \|`)
+
+	sections := map[string]bool{}
+	for _, m := range sectionPattern.FindAllStringSubmatch(text, -1) {
+		sections[m[1]] = true
+	}
+	indexed := map[string]bool{}
+	for _, m := range indexPattern.FindAllStringSubmatch(text, -1) {
+		indexed[m[1]] = true
+	}
+	if len(sections) == 0 {
+		t.Fatalf("no decision sections found in the brief")
+	}
+	for id := range sections {
+		if !indexed[id] {
+			t.Fatalf("decision section %s has no index row", id)
+		}
+	}
+	for id := range indexed {
+		if !sections[id] {
+			t.Fatalf("index row %s has no decision section", id)
+		}
+	}
+	if len(sections) != len(indexed) {
+		t.Fatalf("sections=%d indexed=%d", len(sections), len(indexed))
+	}
+}
+
+// Every decision is still undecided: the brief is material for an owner, not an
+// accepted decision. A row that stops saying 未判断 must be reviewed with the
+// section's evidence before this test is relaxed.
+func TestAcceptanceBriefDecisionsRemainUndecided(t *testing.T) {
+	path := filepath.Join("..", "..", "plan", "design", "DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read brief: %v", err)
+	}
+	text := string(raw)
+	start := strings.Index(text, "## 判断材料の索引")
+	if start < 0 {
+		t.Fatalf("decision index section not found")
+	}
+	next := strings.Index(text[start+1:], "\n## ")
+	if next < 0 {
+		next = len(text) - start - 1
+	}
+	indexSection := text[start : start+1+next]
+	rowPattern := regexp.MustCompile(`(?m)^\| (D[0-9]+) \| (.+) \|`)
+	rows := 0
+	for _, m := range rowPattern.FindAllStringSubmatch(indexSection, -1) {
+		rows++
+		if !containsAny(m[2], "未判断") {
+			t.Fatalf("index row %s no longer reads as undecided: %s", m[1], m[2])
+		}
+	}
+	if rows == 0 {
+		t.Fatalf("no index rows found")
+	}
+}
+
+func containsAny(text string, words ...string) bool {
+	for _, word := range words {
+		for i := 0; i+len(word) <= len(text); i++ {
+			if text[i:i+len(word)] == word {
+				return true
+			}
+		}
+	}
+	return false
+}

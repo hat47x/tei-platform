@@ -36,6 +36,7 @@
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
+| 受入briefの索引と節の一致 | PASS | D索引行と`## D<N>.`節の集合が一致し、全行が「未判断」を保つ（判断材料の取りこぼし・暗黙採用を検知） | `TestAcceptanceBriefIndexMatchesDecisionSections`・`TestAcceptanceBriefDecisionsRemainUndecided` |
 | 部分読みpolicyのrow-scoped実証 | PASS | partial行でrefuteはnot-satisfied/partial、witness無しはundecided/partial（D5選Aでもpolicyは残る） | `TestRowScopedRefutationSettlesOnPartialRead` |
 | AEL check | clean（コマンド実行・単位試験ではない） | `go run ./cmd/tei ael check -root . -format text` が findings=0/errors=0/clean（exit 0） | 2026-12-15実行 |
 | Shellの`:check-projectability` | PASS | 境界ありは`product boundary <code>`＋ShellFalse、無しは`ok projectability`。help一覧にも登録 | `TestShellReportsProjectabilityBoundary`・`TestShellHelpListsEveryCommand` |
@@ -62,6 +63,7 @@
 | day族fixture独立Expected | PASS | `days.demo.dsl`＋`rows.days.json`＋`expected.days.json`：単一レコード反例と行スコープ成立/反例/witnessを1行集合で | `TestDaysFromFixtures` |
 | any行形（型付き操作） | PASS | `every-different-from`／`some-different-from`：∀/∃、未読undecided、空関係every成立·some反例 | `TestAnyEveryDifferentFrom`·`TestAnySomeDifferentFrom` |
 | Musubi worked example | PASS | sum（absent as zeroでnull除外再現）・mean（同じnullでundecided）・distinct・non-emptyを1 Relationで | `TestMusubiExampleFromFixtures` |
+| 受入briefの索引と節の一致 | PASS | D索引行と`## D<N>.`節の集合が一致し、全行が「未判断」を保つ（判断材料の取りこぼし・暗黙採用を検知） | `TestAcceptanceBriefIndexMatchesDecisionSections`・`TestAcceptanceBriefDecisionsRemainUndecided` |
 | 部分読みpolicyのrow-scoped実証 | PASS | partial行でrefuteはnot-satisfied/partial、witness無しはundecided/partial（D5選Aでもpolicyは残る） | `TestRowScopedRefutationSettlesOnPartialRead` |
 | AEL check | clean（コマンド実行・単位試験ではない） | `go run ./cmd/tei ael check -root . -format text` が findings=0/errors=0/clean（exit 0） | 2026-12-15実行 |
 | Shellの`:check-projectability` | PASS | 境界ありは`product boundary <code>`＋ShellFalse、無しは`ok projectability`。help一覧にも登録 | `TestShellReportsProjectabilityBoundary`・`TestShellHelpListsEveryCommand` |
