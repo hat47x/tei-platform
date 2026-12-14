@@ -642,7 +642,7 @@ native＋rule-authoringへ射影し、製品Workspaceとして再読して`satis
 （`TestOneConceptWorkspaceScriptTour`）。同じtyped rowsは`fixtures/one-concept.rows.csv`としても読め、
 `satisfied`を返す（`TestOneConceptCSVRowsDecideSatisfied`）。Shellの`:rows-csv`から読み込んでも
 同じruleが`satisfied`になる（`TestShellOneConceptCSVRowsCommand`）。
-1つの読み込み済みWorkspaceに対し`:show`群・`:why`・`:rows`・`:check-rows`・`:decide`・`:digest`が
+Shellの記述出力は`fixtures/concepts.script`＋`fixtures/expected.concepts.shell.txt`としても固定し、\n同じscriptの出力を全行比較する（`TestShellObservationsMatchTheExpectedOutput`。fixtureと期待文は同時に更新する）。\n1つの読み込み済みWorkspaceに対し`:show`群・`:why`・`:rows`・`:check-rows`・`:decide`・`:digest`が
 すべて答えることを`TestShellTourUsesTheCommonFoundation`が確認する（共通基盤の一巡）。
 `:show roles`はbinding一覧を**subject→role順**に並べて表示し（同一Workspaceで常に同じ順）、
 その後にrole別の`role-count`（`data`/`operator`/`rule`/`example`等）を表示する
