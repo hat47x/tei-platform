@@ -33,10 +33,17 @@ const historyTableDDLTest = `CREATE TABLE IF NOT EXISTS public.tei_migration_his
 	"applied_at" text NOT NULL DEFAULT '',
 	"tool" text NOT NULL,
 	"description" text NOT NULL DEFAULT '',
+	"server_identity" text NOT NULL DEFAULT '',
 	PRIMARY KEY ("database", "id")
 )`
 
 func historyTestDB(t *testing.T) *sql.DB {
+	t.Helper()
+	db, _ := historyTestDBWithDSN(t)
+	return db
+}
+
+func historyTestDBWithDSN(t *testing.T) (*sql.DB, string) {
 	t.Helper()
 	adminDSN := os.Getenv("TEI_TEST_POSTGRES_DSN")
 	if adminDSN == "" {
@@ -67,7 +74,7 @@ func historyTestDB(t *testing.T) *sql.DB {
 		t.Fatalf("database ping: %v", err)
 	}
 	t.Cleanup(func() { db.Close() })
-	return db
+	return db, u.String()
 }
 
 func ensureHistoryTableTest(ctx context.Context, db *sql.DB) error {

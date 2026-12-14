@@ -44,14 +44,14 @@ func hexOf(raw []byte) string {
 
 // fontObjects returns the objects that make up an embedded font, as bodies for
 // the PDF object table. It returns them in dependency order so the caller can add
-// them one after another and use the first id as the font resource.
+// them one after another and use the last id as the font resource.
 //
 // The objects are:
 //  1. the font file stream (/FontFile2),
 //  2. the font descriptor,
 //  3. the CIDFont,
 //  4. the Type0 font that the page resources name.
-func fontObjects(font *embeddedFont) []string {
+func fontObjects(font *embeddedFont, firstID int) []string {
 	name := effectiveFontName(font)
 
 	bbox := fmt.Sprintf("[%d %d %d %d]", font.BBox[0], font.BBox[1], font.BBox[2], font.BBox[3])
@@ -80,8 +80,8 @@ func fontObjects(font *embeddedFont) []string {
 
 	descriptor := fmt.Sprintf(
 		"<< /Type /FontDescriptor /FontName /%s /Flags %d /FontBBox %s /ItalicAngle %d "+
-			"/Ascent %d /Descent %d /CapHeight %d /StemV %d /FontFile2 1 0 R >>",
-		name, flags, bbox, italicAngle, font.Ascent, font.Descent, capHeight, stemV)
+			"/Ascent %d /Descent %d /CapHeight %d /StemV %d /FontFile2 %d 0 R >>",
+		name, flags, bbox, italicAngle, font.Ascent, font.Descent, capHeight, stemV, firstID)
 
 	// /W lists an advance for every glyph the document can draw. Listing all of
 	// them keeps the file self-describing and lets a viewer select and copy text
@@ -91,12 +91,12 @@ func fontObjects(font *embeddedFont) []string {
 	cidFont := fmt.Sprintf(
 		"<< /Type /Font /Subtype /CIDFontType2 /BaseFont /%s "+
 			"/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> "+
-			"/FontDescriptor 2 0 R /CIDToGIDMap /Identity /W %s >>",
-		name, widths)
+			"/FontDescriptor %d 0 R /CIDToGIDMap /Identity /W %s >>",
+		name, firstID+1, widths)
 
 	type0 := fmt.Sprintf(
-		"<< /Type /Font /Subtype /Type0 /BaseFont /%s /Encoding /Identity-H /DescendantFonts [3 0 R] >>",
-		name)
+		"<< /Type /Font /Subtype /Type0 /BaseFont /%s /Encoding /Identity-H /DescendantFonts [%d 0 R] >>",
+		name, firstID+2)
 
 	return []string{fontFile, descriptor, cidFont, type0}
 }

@@ -950,6 +950,25 @@ func BuiltinImplementations() []NamedImplementation {
 			},
 		},
 		{
+			// tei.day.before is the strict upper bound. Equality refutes it.
+			// The rule must supply both days; this implementation deliberately
+			// supplies no absent-value mapping. An open strict bound is not a
+			// substitute for the greatest calendar day.
+			ID:    "tei.day.before",
+			Input: semantic.OperatorInputDate,
+			Values: func(values map[string]semantic.OperatorValue) (bool, error) {
+				value, ok := values["value"]
+				if !ok || value.Kind() != semantic.OperatorInputDate {
+					return false, fmt.Errorf("before reads an input named \"value\" as a calendar day; the rule supplied no day")
+				}
+				cutoff, ok := values["cutoff"]
+				if !ok || cutoff.Kind() != semantic.OperatorInputDate {
+					return false, fmt.Errorf("before reads an input named \"cutoff\" as a calendar day; the rule supplied no day")
+				}
+				return value.Date.Compare(*cutoff.Date) < 0, nil
+			},
+		},
+		{
 			// tei.day.every-not-after decides "every row's day is not after the
 			// cut-off's day". It is the row form of tei.day.not-after: the same
 			// two days, asked of every row of a relation instead of one record.

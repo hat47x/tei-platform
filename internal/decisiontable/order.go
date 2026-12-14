@@ -365,6 +365,24 @@ type DecisionOrderedBatchRecord struct {
 	Ordered DecisionOrderedInference
 }
 
+// Counts counts the outcomes of the later decision, one per record.
+func (b DecisionOrderedBatch) Counts() DecisionBatchCounts {
+	var counts DecisionBatchCounts
+	for _, record := range b.Records {
+		switch record.Ordered.Inference.Outcome {
+		case DecisionMatched:
+			counts.Matched++
+		case DecisionNoMatch:
+			counts.NoMatch++
+		case DecisionConflict:
+			counts.Conflict++
+		case DecisionUndecided:
+			counts.Undecided++
+		}
+	}
+	return counts
+}
+
 // ApplyOrderedDecisionToRecords applies an ordered decision to every record.
 //
 // Each record is decided independently: a predecessor's answer for one record

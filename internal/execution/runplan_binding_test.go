@@ -56,7 +56,7 @@ func TestResumeUnderTheSameRevisionsProceeds(t *testing.T) {
 	if decision.Action != runlog.Resume {
 		t.Fatalf("action=%q; the same declaration must resume", decision.Action)
 	}
-	if len(results) != 2 || results[0].Status != "resolved" {
+	if len(results) != 2 || results[0].Status != "settled" {
 		t.Fatalf("results=%+v", results)
 	}
 	last := journal.records[len(journal.records)-1]

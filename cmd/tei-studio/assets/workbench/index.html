@@ -99,6 +99,16 @@
           <p id="xead-status" class="hint" role="status">未取得</p>
           <div id="xead-result" class="xead-result"></div>
         </section>
+        <section class="settings-view" aria-labelledby="settings-heading">
+          <div class="graph-head">
+            <h2 id="settings-heading">設定の表（設計）</h2>
+            <span class="tag">参照のみ</span>
+          </div>
+          <p class="hint">設計が宣言した設定の表を、持ち主の印と設計の初期値で表示します。design は設計の定数、operation は運用担当が保守する値、environment は配置先が供給する値です。稼働中の値・配置先の設定・秘密は読みません。初期値は読むための表示であり、編集は設計Sourceのエディタで行います。</p>
+          <button id="load-settings" type="button" aria-controls="settings-status settings-result">設定の表を読む</button>
+          <p id="settings-status" class="hint" role="status">未取得</p>
+          <div id="settings-result" class="xead-result"></div>
+        </section>
       </section>
       <aside class="inspector">
         <p class="eyebrow">操作と診断</p>

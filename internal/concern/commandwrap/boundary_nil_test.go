@@ -237,3 +237,50 @@ func (b *fakeBase) run(context.Context) (concern.Outcome, error) {
 	b.calls++
 	return concern.Outcome{EffectApplied: true}, nil
 }
+
+// F3 (#8328): the abnormal paths must observe Commit/Rollback = 0, not only
+// Base = 0. Two angles: a guard refusal stops before Begin (the wrapped unit of
+// work is never opened), and the wrapper's own defense never reaches a nil
+// transaction.
+func TestF3AGuardRefusalBeforeBeginObservesZeroBeginCommitAndRollback(t *testing.T) {
+	guardPlan, err := concern.Resolve([]concern.Contribution{
+		contribution(concern.KindTransaction, concern.JoinTransaction, concern.RoleBoundary, 0, true, testHandler{}),
+		contribution(concern.KindInspection, concern.JoinBeforeEffect, concern.RoleGuard, 10, true, testHandler{
+			err: businessRefusal{code: "F3_GUARD_REFUSAL"},
+		}),
+	})
+	if err != nil {
+		t.Fatalf("Resolve() error = %v", err)
+	}
+	unit := &fakeUnitOfWork{}
+	base := &fakeBase{}
+	engine := concern.Engine{Plan: guardPlan, UnitOfWork: UnitOfWork{Next: unit}, Sink: &captureSink{}}
+	_, runErr := engine.Run(context.Background(), concern.Operation{Name: "op"}, base.run)
+	if runErr == nil {
+		t.Fatal("Run() error = nil, want the guard refusal")
+	}
+	if base.calls != 0 {
+		t.Fatalf("the protected operation ran %d times, want 0", base.calls)
+	}
+	if unit.begins != 0 || unit.commits != 0 || unit.rollbacks != 0 {
+		t.Fatalf("begins=%d commits=%d rollbacks=%d, want 0/0/0: the refusal must stop before Begin", unit.begins, unit.commits, unit.rollbacks)
+	}
+}
+
+// F3: the wrapper defense keeps a nil (or typed nil) inner transaction from
+// panicking: Commit and Rollback return the refusal instead.
+func TestF3TheWrapperDefenseReturnsAnErrorInsteadOfPanickingOnANilTransaction(t *testing.T) {
+	var typedNil *fakeTransaction
+	cases := []wrappedTransaction{
+		{next: nil},
+		{next: typedNil},
+	}
+	for index, wrapper := range cases {
+		if commitErr := wrapper.Commit(context.Background()); commitErr == nil {
+			t.Fatalf("case %d: Commit() error = nil, want the defense refusal", index)
+		}
+		if rollbackErr := wrapper.Rollback(context.Background()); rollbackErr == nil {
+			t.Fatalf("case %d: Rollback() error = nil, want the defense refusal", index)
+		}
+	}
+}

@@ -7,9 +7,12 @@
 ```text
 examples/etl-first-slice/
 ├── input/orders.tsv      入力（受注の明細）
+├── input/rates.tsv       宣言データとして読む変換表
 ├── workspace/            TEIの宣言だけを置いた作業領域
 │   ├── tei.workspace.yaml
-│   └── semantic/etl/order-row.tei
+│   └── semantic/etl/order-row.tei   入力行の意味・品質rule
+│   └── semantic/etl/rate-row.tei    変換表の意味・品質rule
+│   └── semantic/etl/batch.tei       3段のcapability・出力Data・run-plan
 └── expected/order-summary.tsv  手で決めた期待（実装から独立）
 ```
 
@@ -47,13 +50,14 @@ go run ./tools/reference-etl-batch-slice/cmd/tei-etl-batch-slice \
 - 顧客ごとの数量・金額を、丸めを最後に一度だけ行って十進で出すこと。
 - 空セル（NULL）・取得できなかった行・0件の成功を**別の結果**として返すこと。
 - Workspaceが宣言した品質rule（`quantity_positive`）を読取った行に適用し、ゼロや負の数量で**要約を公開しない**こと。空セルは読取側の`undecided`のままで、0として評価されません。
+- 3段が`capability`、出力が`data`、意味が`run-plan etl.first_slice.batch`として**同じWorkspaceに宣言**され、`tei validate`が通り、参照実装がその宣言（操作順・`resume`・同時実行・業務キー・出力）を読み取り前に突き合わせること。食い違えば走らず、一致すれば宣言のIDと指紋が`run.json`に残ります。
 - 出力を一時領域から公開し、途中で失敗したときに部分ファイルを残さないこと。
 
 ## 5. この例で確かめられないこと
 
-- 実DB・REST/OData・メッセージからの取得。入力は固定のTSVだけです。
-- チャンク・ストリーミング・差分・増分（設計上の比較のみ）。
-- 再開・回復・外部Effect（W7）、EKI・既存Hostへの委任（W8）。
+- REST/OData・メッセージからの取得。入力は固定のTSVと、SQLite/実PostgreSQLからの読取（DSNゲート試験）です。
+- チャンク・ストリーミング・差分・増分（設計上の比較のみ。チャンクの有資格mergeは試験だけ）。
+- 再開・回復は**純粋変換級の判定と入口まで**（`-resume`はfencingの証明が無い限り`attempt-fence`で拒否）。失敗回復の照会（Receipt lookup）、他の三級、外部Effect（W7）、EKI・既存Hostへの委任（W8）は未実施。
 - CLIサブコマンド名は**正式採用していません**。実行入口は上の `go run` だけで、製品CLIの `acceptedCommands` には入れていません。
 
 ## 6. 関連する文書

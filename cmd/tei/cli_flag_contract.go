@@ -39,12 +39,16 @@ func selectedReadOnlyFlagError(out io.Writer, command string, err error) (int, e
 // parses its own arguments instead of the shared FlagSet.
 var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"plugin-inventory":             {"workspace", "world", "environment", "plugin-lock", "plugin", "diagnose"},
-	"plugin-plan":                  {"workspace", "world", "environment", "action", "plugin", "plugin-lock", "target-lock", "source-index", "package"},
+	"plugin-plan":                  {"workspace", "world", "environment", "action", "plugin", "plugin-lock", "target-lock", "source-index", "package", "signature", "trusted-key", "trusted-keys", "revocations"},
+	"plugin-plan-recheck":          {"plan", "workspace", "world", "package", "plugin-lock", "target-lock", "source-index", "signature", "trusted-key", "trusted-keys", "revocations"},
+	"plugin-package-sign":          {"package", "publisher", "key", "out", "signed-at"},
+	"plugin-trust-directory":       {"from", "entry", "out", "added-at"},
+	"plugin-revocation-list":       {"from", "revoked-key", "out", "revoked-at"},
 	"plugin-package-verify":        {"package", "expected-build-plan-fingerprint", "expected-definition-fingerprint", "expected-artifact-digest", "signature", "trusted-key", "trusted-keys", "revocations"},
-	"plugin-package-adoption":      {"package", "workspace", "world", "environment", "expected-build-plan-fingerprint"},
-	"plugin-package-switch":        {"current", "target", "workspace", "world", "environment"},
+	"plugin-package-adoption":      {"package", "workspace", "world", "environment", "expected-build-plan-fingerprint", "signature", "trusted-key", "trusted-keys", "revocations"},
+	"plugin-package-switch":        {"current", "target", "workspace", "world", "environment", "signature", "trusted-key", "trusted-keys", "revocations"},
 	"plugin-catalog-search":        {"workspace", "world", "plugin", "version", "capability-kind", "capability-id", "plugin-feature", "database-provider", "permission-kind", "runtime", "requires-plugin", "term", "catalog-limit"},
-	"plugin-package-conformance":   {"package", "current", "workspace", "world", "environment"},
+	"plugin-package-conformance":   {"package", "current", "workspace", "world", "environment", "signature", "trusted-key", "trusted-keys", "revocations"},
 	"plugin-dependency-closure":    {"package", "workspace", "world"},
 	"plugin-package-materialize":   {"build-intent", "build-catalog", "out", "write"},
 	"plugin-version-compatibility": {"package"},
@@ -93,7 +97,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 		"workspace", "run-plan", "input", "period-states", "period-state-file", "run-log",
 		"business-date", "time-zone", "holidays", "output-dsn", "lifecycle", "execute", "application", "operation-input", "store-dsn", "store-confirm", "grant-env",
 	},
-	"plugin-lock":         {"workspace", "world", "environment"},
+	"plugin-lock":         {"workspace", "world", "environment", "out", "pin-generator"},
 	"plugin-resolve":      {"workspace", "world", "environment", "plugin-lock", "diagnostic-candidates"},
 	"plugin-runtime-plan": {"workspace", "world", "environment", "plugin-lock"},
 	// `three-element` is deliberately absent. Its subcommands parse their own
@@ -347,7 +351,7 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 		"period-states": true, "period-state-file": true, "run-log": true,
 		"business-date": true, "time-zone": true, "holidays": true, "output-dsn": true, "lifecycle": true, "execute": true, "application": true, "operation-input": true, "store-dsn": true, "store-confirm": true, "grant-env": true,
 	},
-	"plugin-lock": {"workspace": true, "environment": true},
+	"plugin-lock": {"workspace": true, "environment": true, "out": true, "pin-generator": true},
 	"plugin-resolve": {
 		"workspace": true, "environment": true, "plugin-lock": true,
 	},

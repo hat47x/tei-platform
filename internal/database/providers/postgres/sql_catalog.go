@@ -12,7 +12,17 @@ import (
 // SQLCatalogReader is the standard-library adapter for a PostgreSQL connection.
 // TEI does not choose the concrete database/sql driver; applications/editor
 // assembly may use pgx/stdlib or another compatible driver.
-type SQLCatalogReader struct{ DB *sql.DB }
+// Queryer is the query surface the catalog reader needs. A connection and a
+// transaction both carry it, so the same reader observes a database from
+// outside a migration's transaction and from inside it — the observation a
+// version's based-on is checked against must see the same snapshot the
+// statements will run on (ADR-0049, decision 4).
+type Queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+type SQLCatalogReader struct{ DB Queryer }
 
 func (r SQLCatalogReader) Tables(ctx context.Context) ([]TableMeta, error) {
 	rows, err := r.DB.QueryContext(ctx, `

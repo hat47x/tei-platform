@@ -20,6 +20,7 @@ Status: **設計案（2026-12-09）。採用判断ではありません。** 製
 | 行集合の全件存在 | `operator`（presence of each row）＋`refutes on some rows`＋`per` | `tei.presence.every-present` | イベント列の全行に量がある |
 | 値の相違 | `operator`（any×2入力） | `tei.any.different-from` | 遷移の前後のモードが違う |
 | 値の一致 | `operator`（text×2入力） | `tei.text.same-as` | 停止理由の一致検査（禁止ではない） |
+| 要約の存在（SEI inquiry、第4ジャンル） | `operator`（presence入力） | `tei.presence.is-present` | inquiry記録9件すべてのsummaryにsatisfied。**書ける規則がこの1本だけ**という比重の実測（GAME-19）。引用の存在・整合・種別ごとの条件は全てDSL外で、probeの`Finding`が担う |
 | 列挙の照合 | 宣言の`std.code`列挙と実データの要素単位比較 | 宣言＋上流定数を読む照合試験 | stage_idの20トークン、stop_reasonの4値 |
 
 **いずれも製品に同梱のImplementationを選んで判定し、例の表の期待値は実装から写さず手で決めています。** 例の期待値を変えると`RULE_EXAMPLE_MISMATCH`で拒否されることを変異試験で確認しています。
@@ -78,7 +79,7 @@ fixtureに現れた3値からホスト種別の列挙を作ったところ、上
 
 ## 8. 実施済み・未実施
 
-実施したことは、5例・87試験のprobe実装と実測（3エンジン同値・異ジャンル実証・独立レビュー4回を含む）、本設計案の整理です。根拠の全文は[ゲーム領域probe README](../../research/tei-game-domain-probe-2026-12/README.md)と[研究ノート](../research/TEI_GAME_DOMAIN_PROBE_2026-12.md)を参照してください。
+実施したことは、**6例・99試験**のprobe実装と実測（3エンジン同値・**執筆・性能計測・SEI inquiryの異ジャンル3実証**・独立レビューを含む。GAME-19のSEI分は[PR #8343](https://github.com/hat47x/tei-platform/pull/8343)で統合）、本設計案の整理です。根拠の全文は[ゲーム領域probe README](../../research/tei-game-domain-probe-2026-12/README.md)と[研究ノート](../research/TEI_GAME_DOMAIN_PROBE_2026-12.md)を参照してください。
 
 未実施は次のとおりです。**ADR起案（採用判断）**、`validation`語彙の製品実装（本設計案は語彙追加を提案しない）、#2510のCorpusへの正式登録、Issueへの投稿、実Unity／実Unrealの実機検証、3種目以上のジャンル実証です。
 
