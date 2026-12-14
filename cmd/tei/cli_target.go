@@ -398,6 +398,7 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		}
 		examples = &report
 		if !verified.Passed() {
+			report.Boundary = targetExamplesFailedBoundary
 			result := targetResult{
 				Workspace: cli.workspace,
 				Rules:     targetRuleResults(app.Rules),
