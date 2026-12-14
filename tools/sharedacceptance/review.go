@@ -131,14 +131,23 @@ func buildReviewProjection(ev evaluation) ReviewProjection {
 	}
 	diagnosticCount := 0
 	evaluationCount := 0
+	addDiagnostic := func(label string, diagnostic Diagnostic) {
+		diagnosticCount++
+		item := label + ": " + diagnostic.Code + " - " + diagnostic.Message
+		if diagnostic.Subject != "" {
+			item += " (" + diagnostic.Subject + ")"
+		}
+		a3.Items = append(a3.Items, item)
+	}
 	for _, stage := range p.Stages {
 		for _, diagnostic := range stage.Diagnostics {
-			diagnosticCount++
-			item := stage.Name + ": " + diagnostic.Code + " - " + diagnostic.Message
-			if diagnostic.Subject != "" {
-				item += " (" + diagnostic.Subject + ")"
-			}
-			a3.Items = append(a3.Items, item)
+			addDiagnostic(stage.Name, diagnostic)
+		}
+	}
+	if len(p.ValidationWarnings) > 0 {
+		a3.Sources = append(a3.Sources, "preview.validationWarnings")
+		for _, warning := range p.ValidationWarnings {
+			addDiagnostic("validate warning", warning)
 		}
 	}
 	for _, evidence := range ev.candidate.Evidence {
