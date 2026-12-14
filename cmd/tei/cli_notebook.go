@@ -1,0 +1,769 @@
+package main
+
+// P0-4 (interactive data processing): `tei notebook`.
+//
+// A notebook is a Markdown document whose fenced `tei` cells are executed in
+// order against one session. The session binds values; later cells read them,
+// filter and aggregate tables, draw figures, and export what was computed. The
+// command is the CLI entrance to the same package an interactive Shell and a
+// Notebook runner would use, and it deliberately adds no second interpreter:
+// every cell is parsed by internal/notebook, not by this file.
+//
+// What this command is not: it cannot change a Workspace, it opens a database
+// read-only, and promotion writes files rather than deploying an application.
+// Those are the boundaries a trial surface must have before it can be trusted
+// with a formal report.
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"tei/internal/notebook"
+)
+
+// notebookSchemaVersion is the wire contract of the -json transcript.
+const notebookSchemaVersion = "tei.notebook/v1"
+
+// notebookPromotionSchema is the wire contract of the promotion manifest.
+const notebookPromotionSchema = "tei.notebook.promotion/v1"
+
+// notebookRun is everything one invocation produced, kept so -json, -html,
+// -xlsx, -record and -promote render the same run instead of re-executing it.
+type notebookRun struct {
+	title      string
+	cells      []notebook.RenderedCell
+	codeCells  []notebook.Cell
+	assertions []notebook.Assertion
+	session    *notebook.Session
+	err        error
+}
+
+// runNotebookCommand implements `tei notebook`.
+func runNotebookCommand(args []string, out io.Writer, errOut io.Writer) (int, error) {
+	fs, options, evalCells := notebookFlagSet()
+	fs.SetOutput(io.Discard)
+	fs.Usage = func() {}
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fmt.Fprint(out, notebookHelpText())
+			return 0, nil
+		}
+		fmt.Fprintf(errOut, "notebook: %v\n", err)
+		return 2, nil
+	}
+	if fs.NArg() != 0 {
+		fmt.Fprintf(errOut, "notebook does not accept positional arguments; use -file or -eval\n")
+		return 2, nil
+	}
+	if *options.file == "" && len(*evalCells) == 0 {
+		fmt.Fprintf(errOut, "notebook needs -file <notebook.md> or at least one -eval <cell>\n")
+		return 2, nil
+	}
+	if *options.record != "" && *options.file != "" {
+		// Recording a run of a notebook that already carries its code cells
+		// would append those cells to the same file, duplicating them on the
+		// next resume. -promote is the artifact path for a file run.
+		fmt.Fprintf(errOut, "notebook: -record is for -eval trials; use -promote for a -file run\n")
+		return 2, nil
+	}
+
+	run, session := executeNotebook(options, *evalCells)
+	defer session.Close()
+
+	if *options.transcript {
+		if err := writeNotebookTranscript(out, run, options); err != nil {
+			fmt.Fprintf(errOut, "notebook: %v\n", err)
+			return 2, nil
+		}
+	} else {
+		writeNotebookText(out, run)
+	}
+
+	if run.err != nil {
+		fmt.Fprintf(errOut, "notebook: %v\n", run.err)
+	}
+	assertionsOK := notebookAssertionsPassed(run.assertions)
+	if !assertionsOK {
+		for _, assertion := range run.assertions {
+			if assertion.Pass {
+				continue
+			}
+			fmt.Fprintf(errOut, "notebook: FAIL %s: actual=%s expected=%s\n",
+				assertion.Label, assertion.Actual.String(), assertion.Expected.String())
+		}
+	}
+	if run.err != nil {
+		// A cell that failed can still have produced a report; writing it is
+		// the caller's explicit choice, but the run itself exits invalid-input.
+		writeNotebookArtifacts(options, run, out, errOut)
+		return 2, nil
+	}
+	if code := writeNotebookArtifacts(options, run, out, errOut); code != 0 {
+		return code, nil
+	}
+	if !assertionsOK {
+		return 1, nil
+	}
+	return 0, nil
+}
+
+// notebookOptions is the parsed flag set. The zero values keep a trial run
+// silent about files: nothing is written unless the caller names a path.
+type notebookOptions struct {
+	file       *string
+	db         *string
+	title      *string
+	transcript *bool
+	html       *string
+	xlsx       *string
+	record     *string
+	promote    *string
+	keepGoing  *bool
+}
+
+// notebookEvalFlag is a repeatable -eval. A flag package String would silently
+// keep only the last cell, which would make a multi-cell trial lose its first
+// steps.
+type notebookEvalFlag []string
+
+func (f *notebookEvalFlag) String() string { return strings.Join(*f, "\n---\n") }
+func (f *notebookEvalFlag) Set(v string) error {
+	*f = append(*f, v)
+	return nil
+}
+
+func notebookFlagSet() (*flag.FlagSet, *notebookOptions, *notebookEvalFlag) {
+	fs := flag.NewFlagSet("notebook", flag.ContinueOnError)
+	options := &notebookOptions{}
+	options.file = fs.String("file", "", "execute the fenced tei cells of this Markdown notebook")
+	options.db = fs.String("db", "", "SQLite path or postgres:// DSN that sql() reads (read-only)")
+	options.title = fs.String("title", "", "report title; defaults to the notebook's first heading")
+	options.transcript = fs.Bool("json", false, "write the execution transcript as JSON")
+	options.html = fs.String("html", "", "write the executed notebook as one HTML report (no-clobber)")
+	options.xlsx = fs.String("xlsx", "", "write every bound table into one XLSX workbook (no-clobber)")
+	options.record = fs.String("record", "", "append the executed code cells to this notebook file")
+	options.promote = fs.String("promote", "", "write a reproducible artifact directory (notebook, report, workbook, manifest)")
+	options.keepGoing = fs.Bool("keep-going", false, "run later cells after a cell fails")
+	eval := &notebookEvalFlag{}
+	fs.Var(eval, "eval", "execute one cell given on the command line; repeatable")
+	return fs, options, eval
+}
+
+// executeNotebook parses the optional file, appends the -eval cells, and runs
+// one session over every code cell. Prose is kept for the HTML report and is
+// never executed.
+func executeNotebook(options *notebookOptions, evalCells []string) (notebookRun, *notebook.Session) {
+	run := notebookRun{title: *options.title}
+	baseDir := ""
+	if *options.file != "" {
+		absolute := *options.file
+		if resolved, err := filepath.Abs(absolute); err == nil {
+			absolute = resolved
+		}
+		baseDir = filepath.Dir(absolute)
+		data, err := os.ReadFile(*options.file)
+		if err != nil {
+			run.err = fmt.Errorf("read notebook %s: %w", *options.file, err)
+			return run, notebook.NewSession(notebook.SessionOptions{})
+		}
+		document, err := notebook.ParseNotebook(string(data))
+		if err != nil {
+			run.err = fmt.Errorf("%s: %w", *options.file, err)
+			return run, notebook.NewSession(notebook.SessionOptions{})
+		}
+		if run.title == "" {
+			run.title = document.Title
+		}
+		run.cells = append(run.cells, proseAndCodeCells(document)...)
+	}
+	for index, code := range evalCells {
+		line := index + 1
+		run.cells = append(run.cells, notebook.RenderedCell{Cell: notebook.Cell{Kind: notebook.CellCode, Text: code, Info: "tei", StartLine: line}})
+	}
+	if run.title == "" {
+		run.title = "notebook"
+	}
+
+	session := notebook.NewSession(notebook.SessionOptions{BaseDir: baseDir, DBPath: *options.db})
+	// Code cells are executed in document order. A failing cell records its
+	// error and stops the run unless -keep-going asked for continuation; an
+	// assertion false result does not stop it, so several checks can report.
+	for index := range run.cells {
+		cell := run.cells[index]
+		if cell.Cell.Kind != notebook.CellCode {
+			continue
+		}
+		if strings.TrimSpace(cell.Cell.Text) == "" {
+			continue
+		}
+		run.codeCells = append(run.codeCells, cell.Cell)
+		observations, err := session.Execute(cell.Cell.Text)
+		run.cells[index].Observations = observations
+		if err != nil {
+			run.cells[index].Error = err.Error()
+			if run.err == nil {
+				run.err = fmt.Errorf("cell at line %d: %w", cell.Cell.StartLine, err)
+			}
+			if !*options.keepGoing {
+				break
+			}
+		}
+	}
+	run.assertions = session.Assertions()
+	run.session = session
+	return run, session
+}
+
+// proseAndCodeCells turns a parsed notebook into rendered cells without
+// executing them. Execution fills the code cells' observations later.
+func proseAndCodeCells(document *notebook.Notebook) []notebook.RenderedCell {
+	cells := make([]notebook.RenderedCell, 0, len(document.Cells))
+	for _, cell := range document.Cells {
+		cells = append(cells, notebook.RenderedCell{Cell: cell})
+	}
+	return cells
+}
+
+// writeNotebookText prints the result of every statement. Assignments are
+// shown as a compact binding line because a CLI trial has no separate variable
+// inspector; tables are shown as pipe tables so their values are visible.
+func writeNotebookText(out io.Writer, run notebookRun) {
+	for _, cell := range run.cells {
+		if cell.Cell.Kind != notebook.CellCode {
+			continue
+		}
+		for _, observation := range cell.Observations {
+			if observation.Assignment {
+				switch observation.Value.Kind {
+				case notebook.KindTable:
+					fmt.Fprintf(out, "%s = %s\n", observation.Name, observation.Value.String())
+				default:
+					fmt.Fprintf(out, "%s = %s\n", observation.Name, observation.Value.String())
+				}
+				continue
+			}
+			fmt.Fprintln(out, notebookRender(observation.Value))
+		}
+		if cell.Error != "" {
+			fmt.Fprintf(out, "error: %s\n", cell.Error)
+		}
+	}
+}
+
+func notebookRender(value notebook.Value) string {
+	switch value.Kind {
+	case notebook.KindTable:
+		return renderNotebookTable(value.Table)
+	case notebook.KindFigure:
+		return fmt.Sprintf("[figure: svg %d bytes]", len(value.Figure))
+	}
+	return value.String()
+}
+
+func renderNotebookTable(table *notebook.Table) string {
+	if table == nil {
+		return "(null table)"
+	}
+	names := table.ColumnNames()
+	var out strings.Builder
+	out.WriteString("| ")
+	out.WriteString(strings.Join(names, " | "))
+	out.WriteString(" |\n|")
+	for range names {
+		out.WriteString(" --- |")
+	}
+	out.WriteString("\n")
+	for _, row := range table.Rows {
+		out.WriteString("| ")
+		for i, cell := range row {
+			if i > 0 {
+				out.WriteString(" | ")
+			}
+			out.WriteString(strings.ReplaceAll(cell.String(), "|", "\\|"))
+		}
+		out.WriteString(" |\n")
+	}
+	return strings.TrimRight(out.String(), "\n")
+}
+
+func notebookAssertionsPassed(assertions []notebook.Assertion) bool {
+	for _, assertion := range assertions {
+		if !assertion.Pass {
+			return false
+		}
+	}
+	return true
+}
+
+// writeNotebookArtifacts writes the requested files. Every writer is
+// no-clobber except -record, which is an explicit append to a notebook.
+func writeNotebookArtifacts(options *notebookOptions, run notebookRun, out io.Writer, errOut io.Writer) int {
+	if *options.html != "" {
+		document := notebook.HTMLDocument{Title: run.title, Cells: run.cells, Assertions: run.assertions}
+		if err := notebookWriteNew(*options.html, []byte(notebook.RenderHTML(document))); err != nil {
+			fmt.Fprintf(errOut, "notebook: %v\n", err)
+			return 2
+		}
+	}
+	if *options.xlsx != "" {
+		tables := notebookBoundTables(run)
+		if len(tables) == 0 {
+			fmt.Fprintf(errOut, "notebook: -xlsx needs at least one bound table\n")
+			return 2
+		}
+		if err := notebook.WriteXLSX(*options.xlsx, run.title, tables); err != nil {
+			fmt.Fprintf(errOut, "notebook: %v\n", err)
+			return 2
+		}
+	}
+	if *options.record != "" {
+		if err := notebookRecord(*options.record, run); err != nil {
+			fmt.Fprintf(errOut, "notebook: %v\n", err)
+			return 2
+		}
+	}
+	if *options.promote != "" {
+		if err := notebookPromote(*options.promote, run, options); err != nil {
+			fmt.Fprintf(errOut, "notebook: %v\n", err)
+			return 2
+		}
+	}
+	return 0
+}
+
+// notebookBoundTables lists the table bindings a -xlsx export carries. Scalar
+// bindings are not sheets: a workbook of one text value is not a spreadsheet.
+func notebookBoundTables(run notebookRun) []notebook.NamedTable {
+	// The run does not keep the session, so the tables are recovered from the
+	// assignment observations. This is the same value the cell saw, not a
+	// re-execution.
+	tables := make([]notebook.NamedTable, 0, 4)
+	seen := map[string]bool{}
+	for _, cell := range run.cells {
+		for _, observation := range cell.Observations {
+			if !observation.Assignment || observation.Value.Kind != notebook.KindTable || observation.Value.Table == nil {
+				continue
+			}
+			if seen[observation.Name] {
+				// A rebinding replaces the earlier value; only the final one is
+				// exported, because that is what the notebook left bound.
+				for i := range tables {
+					if tables[i].Name == observation.Name {
+						tables[i].Table = observation.Value.Table
+					}
+				}
+				continue
+			}
+			seen[observation.Name] = true
+			tables = append(tables, notebook.NamedTable{Name: observation.Name, Table: observation.Value.Table})
+		}
+	}
+	return tables
+}
+
+// notebookRecord appends the executed code cells to a Markdown notebook. The
+// file is the record of a trial; it is appended rather than overwritten because
+// a session may be recorded across several invocations.
+func notebookRecord(path string, run notebookRun) error {
+	var add strings.Builder
+	if _, err := os.Stat(path); err != nil {
+		if !os.IsNotExist(err) {
+			return fmt.Errorf("record %s: %w", path, err)
+		}
+		add.WriteString("# " + run.title + "\n\n")
+	} else {
+		add.WriteString("\n")
+	}
+	for _, cell := range run.codeCells {
+		add.WriteString("```tei\n")
+		add.WriteString(cell.Text)
+		if !strings.HasSuffix(cell.Text, "\n") {
+			add.WriteString("\n")
+		}
+		add.WriteString("```\n\n")
+	}
+	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	file, err := os.OpenFile(path, flags, 0o600)
+	if err != nil {
+		return fmt.Errorf("record %s: %w", path, err)
+	}
+	defer file.Close()
+	// On a new file, O_APPEND begins at zero, so the title above is the first
+	// content; on an existing file it is appended after the previous run.
+	if _, err := file.WriteString(add.String()); err != nil {
+		return fmt.Errorf("record %s: %w", path, err)
+	}
+	return nil
+}
+
+// notebookPromotionManifest is the machine-readable half of a promotion. It
+// names the files and the digests of the values and cells, so a later reader
+// can tell which trial produced the report without storing the database path.
+type notebookPromotionManifest struct {
+	SchemaVersion string                    `json:"schemaVersion"`
+	Command       string                    `json:"command"`
+	Title         string                    `json:"title"`
+	OK            bool                      `json:"ok"`
+	Cells         []string                  `json:"cells"`
+	Bindings      []notebookBindingManifest `json:"bindings,omitempty"`
+	Assertions    []notebookAssertionWire   `json:"assertions,omitempty"`
+	Files         []notebookFileManifest    `json:"files"`
+}
+
+type notebookBindingManifest struct {
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	Digest string `json:"digest,omitempty"`
+}
+
+type notebookFileManifest struct {
+	Name   string `json:"name"`
+	Digest string `json:"digest"`
+	Media  string `json:"media"`
+}
+
+// notebookPromote writes one directory a reader can open and compare. The
+// workbook is omitted when the run bound no table; the manifest still lists
+// what exists. A non-empty destination is refused, so a promotion cannot
+// overwrite an earlier accepted run.
+func notebookPromote(directory string, run notebookRun, options *notebookOptions) error {
+	if strings.TrimSpace(directory) == "" {
+		return fmt.Errorf("promote: directory is empty")
+	}
+	if run.err != nil {
+		// A promotion is an accepted artifact. Promoting a failed evaluation
+		// would publish a report whose cells did not all run; -html still
+		// writes the failed run when a reader wants to inspect it.
+		return fmt.Errorf("promote: the run failed (%v); fix the cell or use -html for a failure report", run.err)
+	}
+	if entries, err := os.ReadDir(directory); err == nil && len(entries) > 0 {
+		return fmt.Errorf("promote: %s is not empty; refusing to overwrite an existing artifact", directory)
+	} else if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("promote: %w", err)
+	}
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		return fmt.Errorf("promote: create directory: %w", err)
+	}
+
+	manifest := notebookPromotionManifest{
+		SchemaVersion: notebookPromotionSchema,
+		Command:       "notebook",
+		Title:         run.title,
+		OK:            true,
+	}
+	for _, cell := range run.codeCells {
+		manifest.Cells = append(manifest.Cells, cell.Text)
+	}
+	for _, table := range notebookBoundTables(run) {
+		manifest.Bindings = append(manifest.Bindings, notebookBindingManifest{
+			Name: table.Name, Kind: string(notebook.KindTable), Digest: table.Table.Digest(),
+		})
+	}
+	for _, observation := range run.cells {
+		for _, current := range observation.Observations {
+			if current.Assignment && current.Value.Kind != notebook.KindTable {
+				manifest.Bindings = append(manifest.Bindings, notebookBindingManifest{
+					Name: current.Name, Kind: string(current.Value.Kind),
+				})
+			}
+		}
+	}
+	for _, assertion := range run.assertions {
+		manifest.Assertions = append(manifest.Assertions, notebookAssertionWire{
+			Label: assertion.Label, Pass: assertion.Pass,
+			Actual: assertion.Actual.String(), Expected: assertion.Expected.String(),
+		})
+	}
+
+	htmlBytes := []byte(notebook.RenderHTML(notebook.HTMLDocument{
+		Title: run.title, Cells: run.cells, Assertions: run.assertions,
+	}))
+	if err := notebookWriteNew(filepath.Join(directory, "report.html"), htmlBytes); err != nil {
+		return err
+	}
+	manifest.Files = append(manifest.Files, notebookFileManifest{
+		Name: "report.html", Digest: notebookDigest(htmlBytes), Media: "text/html",
+	})
+
+	notebookBytes := []byte(notebookSourceFromRun(run))
+	if err := notebookWriteNew(filepath.Join(directory, "notebook.md"), notebookBytes); err != nil {
+		return err
+	}
+	manifest.Files = append(manifest.Files, notebookFileManifest{
+		Name: "notebook.md", Digest: notebookDigest(notebookBytes), Media: "text/markdown",
+	})
+
+	// Copy the data the cells loaded. Without this, a promoted notebook whose
+	// load("orders.csv") is relative would resolve inside the new directory,
+	// find nothing, and fail to replay. Only paths the session actually loaded
+	// are copied; the notebook cannot name a file to copy.
+	if run.session != nil {
+		for _, source := range run.session.LoadedFiles() {
+			bytes, err := os.ReadFile(source.Path)
+			if err != nil {
+				return fmt.Errorf("promote: copy loaded file %s: %w", source.Path, err)
+			}
+			relative := filepath.Clean(filepath.FromSlash(source.Name))
+			if filepath.IsAbs(relative) || strings.HasPrefix(relative, "..") {
+				return fmt.Errorf("promote: loaded file name %q is not relative", source.Name)
+			}
+			destination := filepath.Join(directory, relative)
+			if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
+				return fmt.Errorf("promote: create data directory: %w", err)
+			}
+			if err := notebookWriteNew(destination, bytes); err != nil {
+				return err
+			}
+			manifest.Files = append(manifest.Files, notebookFileManifest{
+				Name: filepath.ToSlash(relative), Digest: notebookDigest(bytes), Media: notebookMediaFor(relative),
+			})
+		}
+	}
+
+	tables := notebookBoundTables(run)
+	if len(tables) > 0 {
+		xlsxPath := filepath.Join(directory, "data.xlsx")
+		if err := notebook.WriteXLSX(xlsxPath, run.title, tables); err != nil {
+			return err
+		}
+		if bytes, err := os.ReadFile(xlsxPath); err == nil {
+			manifest.Files = append(manifest.Files, notebookFileManifest{
+				Name: "data.xlsx", Digest: notebookDigest(bytes), Media: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+			})
+		}
+	}
+
+	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return fmt.Errorf("promote manifest: %w", err)
+	}
+	manifestBytes = append(manifestBytes, '\n')
+	if err := notebookWriteNew(filepath.Join(directory, "manifest.json"), manifestBytes); err != nil {
+		return err
+	}
+	return nil
+}
+
+// notebookSourceFromRun writes the executed code back as a notebook. Prose is
+// not invented; only the cells that ran are kept, so the promoted source is a
+// replayable transcript rather than a copy of a document with replaced output.
+func notebookSourceFromRun(run notebookRun) string {
+	var out strings.Builder
+	out.WriteString("# " + run.title + "\n\n")
+	for _, cell := range run.codeCells {
+		out.WriteString("```tei\n")
+		out.WriteString(strings.TrimRight(cell.Text, "\n"))
+		out.WriteString("\n```\n\n")
+	}
+	return out.String()
+}
+
+func notebookDigest(bytes []byte) string {
+	sum := sha256.Sum256(bytes)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// notebookMediaFor names the media type of a copied data file by extension.
+// An unknown extension is application/octet-stream rather than a guess.
+func notebookMediaFor(path string) string {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".csv":
+		return "text/csv"
+	case ".tsv":
+		return "text/tab-separated-values"
+	case ".json":
+		return "application/json"
+	case ".md", ".markdown":
+		return "text/markdown"
+	case ".xlsx":
+		return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+	}
+	return "application/octet-stream"
+}
+
+// notebookWriteNew writes bytes to a path that must not exist. The existence
+// check is the kernel's: O_EXCL either creates a new file or reports that the
+// name is taken, so two concurrent runs cannot both write and leave a mixture.
+func notebookWriteNew(path string, bytes []byte) error {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		if os.IsExist(err) {
+			return fmt.Errorf("%s already exists; refusing to overwrite", path)
+		}
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	if _, err := file.Write(bytes); err != nil {
+		_ = file.Close()
+		_ = os.Remove(path)
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(path)
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	return nil
+}
+
+type notebookAssertionWire struct {
+	Label    string `json:"label"`
+	Pass     bool   `json:"pass"`
+	Actual   string `json:"actual"`
+	Expected string `json:"expected"`
+}
+
+// notebookTranscript is the -json document. It carries the values, not only
+// their text, so a consumer can re-use a table without re-running the cell.
+type notebookTranscript struct {
+	SchemaVersion string                   `json:"schemaVersion"`
+	Command       string                   `json:"command"`
+	Title         string                   `json:"title"`
+	OK            bool                     `json:"ok"`
+	Error         string                   `json:"error,omitempty"`
+	Cells         []notebookCellTranscript `json:"cells"`
+	Assertions    []notebookAssertionWire  `json:"assertions,omitempty"`
+}
+
+type notebookCellTranscript struct {
+	Kind         string                    `json:"kind"`
+	Line         int                       `json:"line"`
+	Info         string                    `json:"info,omitempty"`
+	Code         string                    `json:"code,omitempty"`
+	Error        string                    `json:"error,omitempty"`
+	Observations []notebookObservationWire `json:"observations,omitempty"`
+}
+
+type notebookObservationWire struct {
+	Statement  string          `json:"statement"`
+	Line       int             `json:"line"`
+	Assignment bool            `json:"assignment"`
+	Name       string          `json:"name,omitempty"`
+	Value      json.RawMessage `json:"value"`
+}
+
+func writeNotebookTranscript(out io.Writer, run notebookRun, options *notebookOptions) error {
+	document := notebookTranscript{
+		SchemaVersion: notebookSchemaVersion,
+		Command:       "notebook",
+		Title:         run.title,
+		OK:            run.err == nil && notebookAssertionsPassed(run.assertions),
+		Cells:         make([]notebookCellTranscript, 0, len(run.cells)),
+	}
+	if run.err != nil {
+		document.Error = run.err.Error()
+	}
+	for _, cell := range run.cells {
+		entry := notebookCellTranscript{
+			Kind: string(cell.Cell.Kind),
+			Line: cell.Cell.StartLine,
+			Info: cell.Cell.Info,
+		}
+		if cell.Cell.Kind == notebook.CellCode {
+			entry.Code = cell.Cell.Text
+		}
+		entry.Error = cell.Error
+		for _, observation := range cell.Observations {
+			value, err := notebookValueJSON(observation.Value)
+			if err != nil {
+				return err
+			}
+			entry.Observations = append(entry.Observations, notebookObservationWire{
+				Statement:  observation.Statement,
+				Line:       observation.Line,
+				Assignment: observation.Assignment,
+				Name:       observation.Name,
+				Value:      value,
+			})
+		}
+		document.Cells = append(document.Cells, entry)
+	}
+	for _, assertion := range run.assertions {
+		document.Assertions = append(document.Assertions, notebookAssertionWire{
+			Label: assertion.Label, Pass: assertion.Pass,
+			Actual: assertion.Actual.String(), Expected: assertion.Expected.String(),
+		})
+	}
+	encoder := json.NewEncoder(out)
+	encoder.SetIndent("", "  ")
+	return encoder.Encode(document)
+}
+
+// notebookValueJSON renders a value as its kind plus the data the kind needs.
+// A table keeps its columns and rows; a figure keeps its SVG, because a
+// consumer that wants the figure should not have to call chart() again.
+func notebookValueJSON(value notebook.Value) (json.RawMessage, error) {
+	type tableColumnWire struct {
+		Name string `json:"name"`
+		Kind string `json:"kind"`
+	}
+	type tableWire struct {
+		Columns []tableColumnWire `json:"columns"`
+		Rows    [][]any           `json:"rows"`
+	}
+	var payload any
+	switch value.Kind {
+	case notebook.KindTable:
+		table := value.Table
+		wire := tableWire{Columns: make([]tableColumnWire, 0), Rows: make([][]any, 0)}
+		if table != nil {
+			for _, column := range table.Columns {
+				wire.Columns = append(wire.Columns, tableColumnWire{Name: column.Name, Kind: string(column.Kind)})
+			}
+			for _, row := range table.Rows {
+				cells := make([]any, len(row))
+				for i, cell := range row {
+					cells[i] = notebookScalarJSON(cell)
+				}
+				wire.Rows = append(wire.Rows, cells)
+			}
+		}
+		payload = map[string]any{"kind": string(notebook.KindTable), "table": wire}
+	case notebook.KindFigure:
+		payload = map[string]any{"kind": string(notebook.KindFigure), "svg": value.Figure}
+	default:
+		payload = map[string]any{"kind": string(value.Kind), "value": notebookScalarJSON(value)}
+	}
+	bytes, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	return bytes, nil
+}
+
+func notebookScalarJSON(value notebook.Value) any {
+	switch value.Kind {
+	case notebook.KindNull:
+		return nil
+	case notebook.KindNumber:
+		return value.Number
+	case notebook.KindText:
+		return value.Text
+	case notebook.KindTruth:
+		return value.Truth
+	}
+	return value.String()
+}
+
+func notebookHelpText() string {
+	return "usage: tei notebook [-file <notebook.md>] [-eval <cell>]... [-db <path|dsn>]\n" +
+		"\t      [-json] [-html <path>] [-xlsx <path>] [-record <path>] [-promote <dir>]\n" +
+		"\t      [-title <title>] [-keep-going]\n" +
+		"\n" +
+		"A notebook is a Markdown document whose fenced `tei` cells run in order\n" +
+		"against one session. -eval adds a cell (repeatable) and may be used without\n" +
+		"-file. Cells bind values (`orders = load(\"orders.csv\")`), transform tables\n" +
+		"(`big = filter(orders, amount > 100)`), aggregate with summarize(), draw with\n" +
+		"chart(), check with expect()/assert(), and save with save(value, path).\n" +
+		"\n" +
+		"-db is opened read-only; sql(\"SELECT ...\") reads one table from it.\n" +
+		"-json writes the execution transcript; -html/-xlsx/-record/-promote write\n" +
+		"artifacts and never overwrite an existing one (-record appends on purpose).\n" +
+		"Exit: 0 success and assertions passed, 1 an assertion failed, 2 invalid input.\n"
+}

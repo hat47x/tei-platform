@@ -72,6 +72,7 @@ var acceptedCommands = []string{
 	"migration-apply",
 	"migration-fingerprint",
 	"model",
+	"notebook",
 	"normalize-postgres-plan",
 	"observed-index",
 	"okf-bundle",
