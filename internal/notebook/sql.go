@@ -14,6 +14,7 @@ import (
 	"database/sql"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -266,6 +267,10 @@ func queryTable(handle *sqlHandle, query string) (*Table, error) {
 	if err != nil {
 		return nil, fmt.Errorf("query columns: %w", err)
 	}
+	columnTypes, err := rows.ColumnTypes()
+	if err != nil {
+		return nil, fmt.Errorf("query column types: %w", err)
+	}
 	table := NewTable(names)
 	for rows.Next() {
 		values := make([]any, len(names))
@@ -278,7 +283,11 @@ func queryTable(handle *sqlHandle, query string) (*Table, error) {
 		}
 		row := make([]Value, len(names))
 		for i, value := range values {
-			row[i] = driverCell(value)
+			typeName := ""
+			if i < len(columnTypes) && columnTypes[i] != nil {
+				typeName = columnTypes[i].DatabaseTypeName()
+			}
+			row[i] = driverCellTyped(value, typeName)
 		}
 		table.Rows = append(table.Rows, row)
 	}
@@ -295,6 +304,40 @@ func queryTable(handle *sqlHandle, query string) (*Table, error) {
 // driverCell converts one scanned database value. Integers, real numbers,
 // booleans, byte strings and times get a notebook kind; anything else is its
 // text form.
+func driverCellTyped(value any, databaseType string) Value {
+	switch typed := value.(type) {
+	case string:
+		if numericDatabaseType(databaseType) {
+			if number, err := strconv.ParseFloat(strings.TrimSpace(typed), 64); err == nil {
+				return Number(number)
+			}
+		}
+		return TextValue(typed)
+	case []byte:
+		if numericDatabaseType(databaseType) {
+			if number, err := strconv.ParseFloat(strings.TrimSpace(string(typed)), 64); err == nil {
+				return Number(number)
+			}
+		}
+		return TextValue(string(typed))
+	default:
+		return driverCell(value)
+	}
+}
+
+// numericDatabaseType reports a declared numeric SQL type. The string alone is
+// not evidence: a text column "007" must stay text, so the conversion is
+// gated on the column type the driver reports.
+func numericDatabaseType(name string) bool {
+	upper := strings.ToUpper(name)
+	for _, fragment := range []string{"INT", "NUM", "DEC", "REAL", "FLOA", "DOUB", "MONEY"} {
+		if strings.Contains(upper, fragment) {
+			return true
+		}
+	}
+	return false
+}
+
 func driverCell(value any) Value {
 	switch typed := value.(type) {
 	case nil:

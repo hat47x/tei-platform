@@ -119,6 +119,11 @@ reportmedia の契約どおり拒否され、ファイルを残さない。図�
 - **作業**: 実 Excel/LibreOffice で XLSX を開き、実 PostgreSQL で `sql()` を実行し、
   実ブラウザで `-app` の JS を操作する。結果は `plan/evidence/` に記録する。
 - **受入**: 成功・失敗・未確認を分けて記録し、成功としない範囲を明記する。
+`n**実測（2026-12-15）**: [Consumer Acceptance](../evidence/NOTEBOOK_CONSUMER_ACCEPTANCE_2026-12-15/README.md)。
+実 Excel COM で 4 シートと `by_region!B7=165` を読み、実 Edge headless で
+`app.html` の JS が 3 option・5 行・2 図を描く DOM を確認し、隔離した実
+PostgreSQL 17 で `sql()` の SELECT・`sum`・`expect` を通した。実 Excel/LibreOffice
+の印刷、実 PDF 閲覧器、ブラウザの人手操作、`-xlsx-template` は未確認である。
 
 ### G-N8 main 統合と証拠
 

@@ -697,3 +697,21 @@ func TestSessionPercentileRejectsOutOfRange(t *testing.T) {
 		}
 	}
 }
+
+// TestDriverCellTypedReadsNumericTextAsNumber records the PostgreSQL numeric
+// case: the driver hands back text for NUMERIC, and the declared column type
+// is what makes it a number. A text column "007" must stay text.
+func TestDriverCellTypedReadsNumericTextAsNumber(t *testing.T) {
+	if value := driverCellTyped("10.5", "NUMERIC"); value.Kind != KindNumber || value.Number != 10.5 {
+		t.Fatalf("numeric value=%v", value)
+	}
+	if value := driverCellTyped("007", "TEXT"); value.Kind != KindText || value.Text != "007" {
+		t.Fatalf("text value=%v", value)
+	}
+	if value := driverCellTyped([]byte("20"), "DECIMAL"); value.Kind != KindNumber || value.Number != 20 {
+		t.Fatalf("decimal bytes=%v", value)
+	}
+	if value := driverCellTyped("not-a-number", "NUMERIC"); value.Kind != KindText {
+		t.Fatalf("unparseable numeric=%v", value)
+	}
+}
