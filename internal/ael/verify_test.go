@@ -91,8 +91,16 @@ func TestVerifyOnlyRunsTheNamedCondition(t *testing.T) {
 	if err != nil {
 		t.Fatalf("verify: %v", err)
 	}
+	if report.Kind != "tei.ael.verify/v0" {
+		t.Fatalf("report kind = %q, want tei.ael.verify/v0", report.Kind)
+	}
 	if report.Summary.Total != 2 || report.Summary.Passed != 1 || report.Summary.NotRun != 1 {
 		t.Fatalf("summary = %+v, want one pass and one not-run", report.Summary)
+	}
+	for _, run := range report.Results {
+		if run.ID == "first" && run.Status != VerifyNotRun {
+			t.Fatalf("unselected run = %s, want %s", run.Status, VerifyNotRun)
+		}
 	}
 }
 
