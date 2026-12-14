@@ -9,6 +9,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	"tei/internal/database"
 	callablequery "tei/internal/driver/queryruntime/callable"
 	"tei/internal/environment"
 	"tei/internal/query"
@@ -125,6 +126,58 @@ func TestDatabaseFunctionCallPostgresIntegration(t *testing.T) {
 	}
 	if len(second.Result.Rows) != 0 {
 		t.Fatalf("rows=%d with the wrong tenant, want 0", len(second.Result.Rows))
+	}
+
+	// Use the same real provider through the contract boundary, not just
+	// the physical parameter map. The logical input names intentionally
+	// differ from the function's parameter names.
+	contract := database.QueryContract{
+		Name: "find_customer",
+		Inputs: []database.QueryInput{
+			{Name: "id", Type: "customer.customer_id"},
+			{Name: "tenant", Type: "customer.tenant_code"},
+		},
+		Result:            "customer.customer",
+		ResultCardinality: database.QueryResultZeroOrOne,
+	}
+	executor := callablequery.Executor{
+		Provider:     environment.ProviderPostgres,
+		Form:         realization.DBExecutionFormDatabaseFunction,
+		Realizations: []realization.ContractQueryCallableRealization{realizationDef},
+		Runner:       callableRunner,
+	}
+	for _, tc := range []struct {
+		name, id, tenant, wantName string
+	}{
+		{"first_tenant", "C2", "T1", "Bob"},
+		{"second_tenant", "C3", "T2", "Carol"},
+		{"wrong_tenant", "C2", "T2", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := executor.ExecuteContractQuery(ctx, realizationDef.Target, contract, map[string]any{
+				"id": tc.id, "tenant": tc.tenant,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantName == "" {
+				if len(result.Rows) != 0 {
+					t.Fatalf("wrong tenant returned %d rows", len(result.Rows))
+				}
+				return
+			}
+			if len(result.Rows) != 1 {
+				t.Fatalf("rows=%d, want 1", len(result.Rows))
+			}
+			attrs := result.Rows[0].Attributes
+			if len(attrs) != 2 || attrs["customer.customer.customer_id"] != tc.id ||
+				attrs["customer.customer.name"] != tc.wantName {
+				t.Fatalf("semantic result=%v, want %s/%s", attrs, tc.id, tc.wantName)
+			}
+		})
+	}
+	if _, err := executor.ExecuteContractQuery(ctx, realizationDef.Target, contract, map[string]any{"id": "C2"}); err == nil {
+		t.Fatal("missing logical tenant input must be refused")
 	}
 
 	var _ callablequery.Runner = callableRunner
