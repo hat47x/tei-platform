@@ -807,6 +807,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"run-plan":                          {"application", "breakpoint", "business-date", "execute", "grant-env", "holidays", "lifecycle", "operation-input", "output-dsn", "store-confirm", "store-dsn", "period-state-file", "period-states", "run-log", "run-plan", "time-zone", "workspace"},
 	"rename-plan":                       {"apply", "new-name", "subject-id", "subject-kind", "workspace"},
 	"schema-diff":                       {"actual", "desired"},
+	"standard-bindings":                 {"bindings", "components", "pretty", "workspace"},
 	"solution-release-graph":            {"deployment", "solution", "version"},
 	// test-cases parses its own FlagSet before the shared flags, so it reads
 	// none of them.
