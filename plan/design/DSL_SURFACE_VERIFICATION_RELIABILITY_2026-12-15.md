@@ -1,0 +1,28 @@
+# DSL Surface の検証信頼性一覧（2026-12-15）
+
+- **位置づけ**: 提案。本Surfaceのガードが「何を守るか」「どう発火するか」を1ページに集めたもの。
+- 正本: [実行記録](../../plan/evidence/P0_4_DSL_SURFACE_2026-12-13/README.md)（reference 398 PASS）、
+  [判断材料](DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md)、
+  [Owner判断サマリ](DSL_SURFACE_OWNER_DECISIONS_2026-12-15.md)。
+- **原則**: 「ガードは検知するはず」ではなく、**合成入力で検知が発火すること**をテストで示す。
+
+## 守っていること（ガードと発火条件）
+
+| 守るもの | ガード | どう発火するか（検知演習） | 実測 |
+| --- | --- | --- | --- |
+| 製品builtin語彙の分類（47名） | `TestProductBuiltinVocabularyIsClassified` | 架空の未分類builtinとstale分類を合成idで検出（`TestVocabularyDriftDetectionFires`） | 2026-12-15 |
+| 判断材料の索引と節の一致 | `TestAcceptanceBriefIndexMatchesDecisionSections`・`TestAcceptanceBriefDecisionsRemainUndecided` | 節のみ・行のみの不一致を合成briefで検出（`TestDecisionIndexProblemsFires`） | 2026-12-15 |
+| PASS数の一元管理（evidenceが正本） | `TestPassCountIsConsistentAcrossRecords` | 古い数（396 vs 395）を拒否（`TestPassCountMismatchFires`） | 2026-12-15 |
+| 射影Workspaceの製品受理 | `TestProjectedOneConceptWorkspaceValidates`・`TestEveryReferenceFixtureProjectsToAValidWorkspace` | 型を`std.unknown`に壊した射影を製品validateがexit非0で拒否（`TestProjectedWorkspaceValidationRefusesABrokenProjection`） | 2026-12-15 |
+| 宣言と製品Parserの一致 | `TestDeclarationsAgreeWithTheProductParser`・`TestIntegrationDeclarationsAgreeWithTheProductParser` | 製品Parserで読み、type/data/attribute/relation/keyの事実を突合 | 2026-12-14 |
+| 規則と製品Loaderの同値 | `TestLoweredRulesMatchTheProductWorkspaceLoader`ほか同値性テスト | 射影→製品Loader→同じ判定 | 2026-12-14 |
+| 診断コードの網羅 | `TestDiagnosticCatalogueIsClassified`・`TestDiagnosticCasesProduceTheirCode`・`TestProducedDiagnosticCasesProduceTheirCode` | 非テストsourceの全`E_*`をcase実発生で分類（未分類はFAIL） | 2026-12-15 |
+| Shell出力の形状 | `TestShellObservationsMatchTheExpectedOutput`・`TestShellRowsAndDecisionsMatchTheExpectedOutput` | 期待テキストの全行比較（fixtureと同時更新） | 2026-12-15 |
+| 計画索引・節索引・リンク | `TestPlanReadmesMentionEveryEntry`・`TestLargeDocumentsHaveASectionIndex`・`TestMarkdownRelativeLinksResolve`（tools） | 未登録文書・索引欠落・不在リンクでFAIL | 2026-12-15 |
+| AELの構成・依存・規約 | `go run ./cmd/tei ael check -root . -format text` | findings>0で非clean | 2026-12-15 |
+
+## この一覧の使い方
+
+1. Owner提示時は本ページで「何がどう守られているか」を先に示し、詳細はevidence節番号へ案内する。
+2. ガードを弱める変更（削除・条件緩和）は、対応する検知演習も同時に更新する。
+3. 新しいガードを足すときは、**検知演習の行**も追加する（本ページが抜けを検知する）。

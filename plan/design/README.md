@@ -481,3 +481,4 @@ S1 realistic intent / candidate frontier
 | [`DSL_SURFACE_DECISION_ACCEPTANCE_DRAFTS_2026-12-15.md`](DSL_SURFACE_DECISION_ACCEPTANCE_DRAFTS_2026-12-15.md) | 判断後の受入条件下書き（追加試験名・期待の骨子・変更対象・置換/維持テスト・実行順序）。判断を先取りしない |
 | [`DSL_SURFACE_POST_DECISION_PROCEDURE_2026-12-15.md`](DSL_SURFACE_POST_DECISION_PROCEDURE_2026-12-15.md) | 判断後の作業手順（ブランチ／PR分割・同一ファイルの並列禁止・AEL・PASS数一致・NOT RUNの区別） |
 | [`DSL_SURFACE_REMAINING_WORK_2026-12-15.md`](DSL_SURFACE_REMAINING_WORK_2026-12-15.md) | 残作業の振り分け（本worktreeで可能A1〜A5／Owner判断B（D1〜D7・スカラScope）／環境前提C1〜C5）。完了の定義つき |
+| [`DSL_SURFACE_VERIFICATION_RELIABILITY_2026-12-15.md`](DSL_SURFACE_VERIFICATION_RELIABILITY_2026-12-15.md) | 検証信頼性の一覧（守るもの・ガード・発火条件・実測日）。「検知するはず」ではなく合成入力で発火を固定する原則と、一覧の使い方 |

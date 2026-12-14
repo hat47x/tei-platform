@@ -395,3 +395,35 @@ func TestPassCountMismatchFires(t *testing.T) {
 		t.Fatalf("a stale count was accepted")
 	}
 }
+
+// The reliability page lists the guards and how each is shown to fire. Every
+// detection exercise named there must exist as a test in this package or in
+// cmd/tei, so the page cannot cite a guard that was never exercised.
+func TestReliabilityPageNamesTheDetectionExercises(t *testing.T) {
+	path := filepath.Join("..", "..", "plan", "design", "DSL_SURFACE_VERIFICATION_RELIABILITY_2026-12-15.md")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read reliability page: %v", err)
+	}
+	text := string(raw)
+	named := regexp.MustCompile("`Test[A-Za-z0-9_]+`").FindAllString(text, -1)
+	if len(named) < 8 {
+		t.Fatalf("reliability page names only %d tests", len(named))
+	}
+	defined := map[string]bool{}
+	for _, dir := range []string{".", filepath.Join("..", "..", "cmd", "tei"), filepath.Join("..", "..", "tools", "repository-plan-check")} {
+		if err := collectTests(dir, defined); err != nil {
+			t.Fatalf("collect tests in %s: %v", dir, err)
+		}
+	}
+	var missing []string
+	for _, quoted := range named {
+		name := strings.Trim(quoted, "`")
+		if !defined[name] {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) > 0 {
+		t.Fatalf("reliability page names tests that do not exist: %v", missing)
+	}
+}
