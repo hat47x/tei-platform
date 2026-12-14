@@ -6,8 +6,8 @@ package notebook
 // of changing the database a notebook was pointed at.
 //
 // A connection error is a diagnostic a notebook may print into a report. It is
-// therefore redacted before it leaves this package: a DSN can carry a password,
-// and a failed connection must not copy that password into stderr, JSON or HTML.
+// therefore bounded at the driver boundary: a DSN or driver error can carry
+// secrets, and PostgreSQL driver text must not reach stderr, JSON or HTML.
 
 import (
 	"context"
@@ -63,16 +63,15 @@ func (s *Session) openDatabase() (*sqlHandle, error) {
 	}
 	path := s.dbPath
 	if isPostgresDSN(path) {
-		// PostgreSQL is reached over the network, not through the file
-		// confinement; its DSN is redacted for every error that leaves here.
-		display := redactDSN(path)
+		// Do not publish any part of a DSN or an arbitrary driver error.
+		const display = "PostgreSQL (connection details redacted)"
 		db, err := sql.Open("pgx", path)
 		if err != nil {
-			return nil, fmt.Errorf("open database %s: %w", display, redactError(err, path))
+			return nil, sqlDriverFailure(true, "open database", err)
 		}
 		if err := db.Ping(); err != nil {
 			_ = db.Close()
-			return nil, fmt.Errorf("open database %s: %w", display, redactError(err, path))
+			return nil, sqlDriverFailure(true, "connect to database", err)
 		}
 		s.db = &sqlHandle{db: db, postgres: true, display: display}
 		return s.db, nil
@@ -112,53 +111,15 @@ func sqliteURI(path string) string {
 	return uri.String()
 }
 
-// redactDSN removes the password from a PostgreSQL URL. The username and the
-// rest of the DSN stay, because those are what the reader needs to identify
-// which database failed.
-func redactDSN(dsn string) string {
-	parsed, err := url.Parse(dsn)
-	if err != nil {
-		return redactUserInfo(dsn)
+// sqlDriverFailure reports the stage, not arbitrary PostgreSQL driver text.
+// Drivers may echo raw or decoded connection options, server messages or
+// credentials supplied outside the URL. A fixed diagnostic is deliberately
+// less detailed but does not depend on guessing every secret representation.
+func sqlDriverFailure(postgres bool, stage string, err error) error {
+	if postgres {
+		return fmt.Errorf("%s: PostgreSQL driver error (connection details redacted)", stage)
 	}
-	if parsed.User != nil {
-		if _, hasPassword := parsed.User.Password(); hasPassword {
-			parsed.User = url.User(parsed.User.Username())
-		}
-	}
-	return parsed.String()
-}
-
-// redactUserInfo is the fallback for a DSN url.Parse cannot read: it removes
-// the text between "://" and the last "@" before the host.
-func redactUserInfo(dsn string) string {
-	scheme := strings.Index(dsn, "://")
-	if scheme < 0 {
-		return dsn
-	}
-	rest := dsn[scheme+3:]
-	at := strings.LastIndex(rest, "@")
-	slash := strings.Index(rest, "/")
-	if at <= 0 || (slash >= 0 && at > slash) {
-		return dsn
-	}
-	return dsn[:scheme+3] + "redacted" + rest[at:]
-}
-
-// redactError replaces the raw DSN and its password with the redacted form in
-// an error text. A driver may echo the DSN in a message the caller did not
-// choose to include.
-func redactError(err error, rawDSN string) error {
-	if err == nil {
-		return nil
-	}
-	message := err.Error()
-	message = strings.ReplaceAll(message, rawDSN, redactDSN(rawDSN))
-	if parsed, parseErr := url.Parse(rawDSN); parseErr == nil && parsed.User != nil {
-		if password, hasPassword := parsed.User.Password(); hasPassword && password != "" {
-			message = strings.ReplaceAll(message, password, "redacted")
-		}
-	}
-	return fmt.Errorf("%s", message)
+	return fmt.Errorf("%s: %w", stage, err)
 }
 
 // singleReadOnlyStatement refuses more than one statement and any statement
@@ -251,7 +212,7 @@ func queryTable(handle *sqlHandle, query string) (*Table, error) {
 	if handle.postgres {
 		transaction, err = handle.db.BeginTx(context, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
-			return nil, fmt.Errorf("begin read-only transaction: %w", err)
+			return nil, sqlDriverFailure(handle.postgres, "begin read-only transaction", err)
 		}
 		defer func() { _ = transaction.Rollback() }()
 		rows, err = transaction.QueryContext(context, query)
@@ -259,17 +220,17 @@ func queryTable(handle *sqlHandle, query string) (*Table, error) {
 		rows, err = handle.db.QueryContext(context, query)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("query: %w", err)
+		return nil, sqlDriverFailure(handle.postgres, "query", err)
 	}
 	defer rows.Close()
 
 	names, err := rows.Columns()
 	if err != nil {
-		return nil, fmt.Errorf("query columns: %w", err)
+		return nil, sqlDriverFailure(handle.postgres, "query columns", err)
 	}
 	columnTypes, err := rows.ColumnTypes()
 	if err != nil {
-		return nil, fmt.Errorf("query column types: %w", err)
+		return nil, sqlDriverFailure(handle.postgres, "query column types", err)
 	}
 	table := NewTable(names)
 	for rows.Next() {
@@ -279,7 +240,7 @@ func queryTable(handle *sqlHandle, query string) (*Table, error) {
 			pointers[i] = &values[i]
 		}
 		if err := rows.Scan(pointers...); err != nil {
-			return nil, fmt.Errorf("scan row %d: %w", len(table.Rows), err)
+			return nil, sqlDriverFailure(handle.postgres, fmt.Sprintf("scan row %d", len(table.Rows)), err)
 		}
 		row := make([]Value, len(names))
 		for i, value := range values {
@@ -292,7 +253,7 @@ func queryTable(handle *sqlHandle, query string) (*Table, error) {
 		table.Rows = append(table.Rows, row)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read rows: %w", err)
+		return nil, sqlDriverFailure(handle.postgres, "read rows", err)
 	}
 	table.inferColumnKinds()
 	if err := table.Validate(); err != nil {
