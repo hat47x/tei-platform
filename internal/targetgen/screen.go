@@ -82,7 +82,7 @@ func screenAttributesFor(rules []Rule) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, rule := range rules {
-		if rule.RelationUnique || rule.NoOverlap {
+		if rule.RelationUnique || rule.NoOverlap || rule.RowComparison {
 			continue
 		}
 		for _, attribute := range []string{rule.Attribute, rule.HighAttribute, rule.LimitAttribute, rule.FloorAttribute, rule.ComparedAttribute} {
@@ -151,7 +151,7 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	fmt.Fprintf(b, "var screenRules = []string{")
 	first := true
 	for _, rule := range rules {
-		if rule.RelationUnique || rule.NoOverlap {
+		if rule.RelationUnique || rule.NoOverlap || rule.RowComparison {
 			continue
 		}
 		if !first {
@@ -165,7 +165,7 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	fmt.Fprintf(b, "var screenRelationRules = []string{")
 	first = true
 	for _, rule := range rules {
-		if !rule.RelationUnique && !rule.NoOverlap {
+		if !rule.RelationUnique && !rule.NoOverlap && !rule.RowComparison {
 			continue
 		}
 		if !first {
@@ -275,7 +275,7 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("\t}\n")
 	hasRelationRules := false
 	for _, rule := range rules {
-		if rule.RelationUnique || rule.NoOverlap {
+		if rule.RelationUnique || rule.NoOverlap || rule.RowComparison {
 			hasRelationRules = true
 		}
 	}

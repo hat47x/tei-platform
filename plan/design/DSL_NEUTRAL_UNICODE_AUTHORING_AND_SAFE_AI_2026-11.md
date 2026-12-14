@@ -25,6 +25,7 @@
 - [12. Source修正・Command・効果観測・EKI委譲の一改訂資格（2026-11-03、現行コードの差分）](#12-source修正command効果観測eki委譲の一改訂資格2026-11-03現行コードの差分)
 - [13. Data Scriptから決定表への変換とImport／Schema変化の境界（2026-11-03・同一課題への実証集約）](#13-data-scriptから決定表への変換とimportschema変化の境界2026-11-03同一課題への実証集約)
 - [14. 実証の収束：P0aの限定PASSと一ScenarioからのCLI／Web検証（2026-11-03）](#14-実証の収束p0aの限定passと一scenarioからのcliweb検証2026-11-03)
+- [15. 字句診断と宣言配置の現在地（2026-12-13）](#15-字句診断と宣言配置の現在地2026-12-13)
 
 ## 0. 直近実装キュー：一つの意味・Scenario・生成入口を分けて確認する（2026-11-04）
 
@@ -557,3 +558,13 @@ else: SATISFIED
 **Ownerに残す決定**：正式なDSL Grammar、Unicode識別子Profile、Decision TableのHit Policy/短絡、Business DataからのEvent生成条件、P0bのSource束縛方式（同一Provider Read vs immutable Bundle）、Scenario Generator/実Providerの実装順。元SourceのSource Fidelityは維持。性能上、検証を編集・Build・実行前Action境界へ分配し、純粋Operatorの毎回実行時に全Source Parse/外部依存再取得を要求しない（横断計画#2667 §25）。
 
 **今回の状態**：第14節は、既存Issue/PR・実Goコード・そのexact HEAD Actionsから取得できた事実の**設計上の再整理のみ**。Source/DSL/Scenario Generator/Studio/Web GUI/Unicode Lexer/実外部Provider/EKIの新しい試験はこのPRでは**NOT RUN**。正式文法・Owner意味受理・main統合は保留。
+
+## 15. 字句診断と宣言配置の現在地（2026-12-13）
+
+#4169 の Owner 判断（2026-12-12）に合わせ、構文の発見性を二つの層で直した。
+
+- **字句の診断範囲**: 未知文字の `LexError` は1byteではなく **UTF-8 の rune 全体**を範囲にする（日本語・astral・CRLF直後）。invalid UTF-8 は文字が存在しないため1byte範囲で `unexpected byte 0xNN` と報告し、U+FFFD を捏造しない。**EOF** は zero-length の範囲で報告し、内容外を指さない（`internal/syntax/lexer.go`、独立Expected `lexer_rune_bounds_test.go`）。
+- **宣言の配置**: 語と置き場所の正本は `internal/syntax/parser.go` の `topLevelDeclarations`。誤ったファイルに書かれた既知の語は、その語を置ける場所を診断で名指す（未知の語は従来の汎用メッセージのまま）。
+- **構文の参照文書**: 同じ表から **`docs/syntax-reference.md` を生成**する（`tools/reference-syntax-reference`）。新しい `tei` CLI コマンドは足さない。文書と表の一致は `go test ./tools/reference-syntax-reference` が検査し、手作業の文書が表からずれない。
+
+未実行・限界: 実CLI／実LSP／実DBは NOT RUN。診断が下流のSource Index／LSPでどの座標に写されるかは、既存の各担当の契約に従う（この判断で第二の変換器は足さない）。
