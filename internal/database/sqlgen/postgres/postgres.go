@@ -65,6 +65,10 @@ func (d *Dialect) ParentRowLockStatement(table, column string, placeholder int) 
 	return fmt.Sprintf("SELECT %s FROM %s WHERE %s = $%d FOR UPDATE", column, table, column, placeholder), true
 }
 
+// CollectionBatchBindLimit bounds each VALUES or IN statement. The extended
+// protocol encodes the number of parameters as an unsigned 16-bit value.
+func (d *Dialect) CollectionBatchBindLimit() int { return 65535 }
+
 // PlaceholderStyle returns the PostgreSQL placeholder style ($1, $2, ...).
 func (d *Dialect) PlaceholderStyle() sqlgen.PlaceholderStyle {
 	return sqlgen.PlaceholderPositionalDollar

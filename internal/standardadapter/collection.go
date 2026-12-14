@@ -30,6 +30,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"tei/internal/database/sqlgen"
@@ -980,10 +981,6 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 			placeholders = append(placeholders, placeholder)
 			args = append(args, bound)
 		}
-		// One INSERT per new row is the fallback; the common case (every new
-		// row states the same columns) is batched below into a single multi-row
-		// VALUES statement (#1129 native SQL), so a large replacement does not
-		// pay one round trip per new key.
 		newRows = append(newRows, newRowInsert{
 			columns:      strings.Join(columns, ", "),
 			placeholders: strings.Join(placeholders, ", "),
@@ -1007,35 +1004,42 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 			grouped[row.columns] = append(grouped[row.columns], row)
 		}
 		for _, columns := range order {
-			group := grouped[columns]
-			if len(group) == 1 {
-				if _, err := tx.ExecContext(ctx,
-					fmt.Sprintf(`INSERT INTO %s (%s) VALUES (%s)`, detail.Table, columns, group[0].placeholders),
-					group[0].args...); err != nil {
-					return fmt.Errorf("insert detail row %d: %w", group[0].index+1, err)
-				}
-				continue
+			rows := grouped[columns]
+			// Every row binds its declared columns, including the parent.
+			size, err := collectionBatchSize(c.Dialect, len(rows[0].args), 0)
+			if err != nil {
+				return err
 			}
-			valueRows := make([]string, 0, len(group))
-			bound := make([]any, 0, len(group)*len(group[0].args))
-			position := 0
-			for _, row := range group {
-				placeholders := make([]string, 0, len(row.args))
-				for range row.args {
-					position++
-					placeholder, phErr := placeholderAt(c.Dialect, position)
-					if phErr != nil {
-						return fmt.Errorf("bind the batched detail insert: %w", phErr)
+			for group := range slices.Chunk(rows, size) {
+				if len(group) == 1 {
+					if _, err := tx.ExecContext(ctx,
+						fmt.Sprintf(`INSERT INTO %s (%s) VALUES (%s)`, detail.Table, columns, group[0].placeholders),
+						group[0].args...); err != nil {
+						return fmt.Errorf("insert detail row %d: %w", group[0].index+1, err)
 					}
-					placeholders = append(placeholders, placeholder)
+					continue
 				}
-				valueRows = append(valueRows, "("+strings.Join(placeholders, ", ")+")")
-				bound = append(bound, row.args...)
-			}
-			if _, err := tx.ExecContext(ctx,
-				fmt.Sprintf(`INSERT INTO %s (%s) VALUES %s`, detail.Table, columns, strings.Join(valueRows, ", ")),
-				bound...); err != nil {
-				return fmt.Errorf("insert %d detail rows: %w", len(group), err)
+				valueRows := make([]string, 0, len(group))
+				bound := make([]any, 0, len(group)*len(group[0].args))
+				position := 0
+				for _, row := range group {
+					placeholders := make([]string, 0, len(row.args))
+					for range row.args {
+						position++
+						placeholder, phErr := placeholderAt(c.Dialect, position)
+						if phErr != nil {
+							return fmt.Errorf("bind the batched detail insert: %w", phErr)
+						}
+						placeholders = append(placeholders, placeholder)
+					}
+					valueRows = append(valueRows, "("+strings.Join(placeholders, ", ")+")")
+					bound = append(bound, row.args...)
+				}
+				if _, err := tx.ExecContext(ctx,
+					fmt.Sprintf(`INSERT INTO %s (%s) VALUES %s`, detail.Table, columns, strings.Join(valueRows, ", ")),
+					bound...); err != nil {
+					return fmt.Errorf("insert %d detail rows: %w", len(group), err)
+				}
 			}
 		}
 	}
@@ -1044,12 +1048,8 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 	// row fails this statement; the whole transaction is rolled back by the
 	// caller, so no A-D row changes (owner decision 5, #6058).
 	//
-	// The removals are bound as ONE statement (#1129 / native SQL): the key
-	// list is part of the statement, so a replacement that drops many rows
-	// costs one round trip instead of one per row. The statement names the
-	// parent column as well, so a key that belongs to another parent cannot be
-	// deleted by a caller that resolved this parent. Every key is still bound
-	// as a declared value, never as text spliced into SQL.
+	// Each DELETE reserves one binding for the parent. Give every batch a
+	// stable set of keys and restart its placeholders at the parent.
 	var absent []string
 	for key := range stored {
 		if seen[key] {
@@ -1057,10 +1057,18 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 		}
 		absent = append(absent, key)
 	}
-	if len(absent) != 0 {
-		bound := make([]any, 0, len(absent)+1)
+	if len(absent) == 0 {
+		return nil
+	}
+	size, err := collectionBatchSize(c.Dialect, 1, 1)
+	if err != nil {
+		return err
+	}
+	slices.Sort(absent)
+	for keys := range slices.Chunk(absent, size) {
+		bound := make([]any, 0, len(keys)+1)
 		bound = append(bound, parentValue)
-		for _, key := range absent {
+		for _, key := range keys {
 			boundKey, bindErr := bindDeclaredValue(keyColumn, key)
 			if bindErr != nil {
 				return &CollectionInputError{Code: "COLLECTION_INPUT_VALUE_TYPE", Message: "the stored key " + key + ": " + bindErr.Error()}
@@ -1071,8 +1079,8 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 		if parentPhErr != nil {
 			return fmt.Errorf("bind the detail delete: %w", parentPhErr)
 		}
-		keyPlaceholders := make([]string, 0, len(absent))
-		for i := range absent {
+		keyPlaceholders := make([]string, 0, len(keys))
+		for i := range keys {
 			placeholder, phErr := placeholderAt(c.Dialect, i+2)
 			if phErr != nil {
 				return fmt.Errorf("bind the detail delete: %w", phErr)
@@ -1083,10 +1091,24 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 			fmt.Sprintf(`DELETE FROM %s WHERE %s = %s AND %s IN (%s)`,
 				detail.Table, parentColumn.Column, parentPlaceholder, keyColumn.Column, strings.Join(keyPlaceholders, ", ")),
 			bound...); err != nil {
-			return fmt.Errorf("delete %d detail row(s) of %s: %w", len(absent), parentColumn.Column, err)
+			return fmt.Errorf("delete %d detail row(s) of %s: %w", len(keys), parentColumn.Column, err)
 		}
 	}
 	return nil
+}
+
+// collectionBatchSize limits the SQL statement, not the replacement set.
+// Providers that do not advertise batching keep the single-row path.
+func collectionBatchSize(dialect Dialect, perRow, fixed int) (int, error) {
+	d, ok := dialect.(interface{ CollectionBatchBindLimit() int })
+	if !ok {
+		return 1, nil
+	}
+	limit := d.CollectionBatchBindLimit()
+	if perRow <= 0 || limit < fixed+perRow {
+		return 0, fmt.Errorf("one detail row needs %d parameters, exceeding the statement limit of %d", fixed+perRow, limit)
+	}
+	return (limit - fixed) / perRow, nil
 }
 
 // storedDetailRow is one stored detail row: its canonical value per mapping
