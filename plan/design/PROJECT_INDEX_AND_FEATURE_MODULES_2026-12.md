@@ -239,6 +239,7 @@ tei project-index -workspace <root>
 | CLI | `cmd/tei` の `TestProjectIndex*`、`TestDiscoverySchemaVersionsMatchActualResponses`、コマンド宣言と実行の契約試験。 |
 | 常設の例 | `testdata/project-index/` の `single-file`（未索引）、`one-feature`（一枚）、`nested`（親子と観測参照）。CLI 試験が `nested` の `startHere` と `references` を固定する。 |
 | 端末向けの入口 | `-format text`。`startHere`、参照、指摘、被覆を同じ投影から書く。 |
+| 死宣言ラチェット | `tools/reference-declared-mechanism-wiring` の基準を `internal/syntax: 61→62` に更新した。新しい `ParseFeatureIndexTable` は `loadAuthoringMarkdown` から呼ばれるが、その呼出元は authoring Provider の関数値であり、解析器は関数値をたどらない。これは配線済みの宣言を「死」と数える偽陽性であり、基準更新は判断の記録であって未使用の主張ではない。 |
 
 未実施（この文書を書いた時点）:
 
