@@ -1,10 +1,11 @@
 name: TEI 認証・認可の実PostgreSQLスイート
 
 # 認証・認可・権限管理の実DB試験を、SKIPを証拠にしないために名指しで実行する。
-# 対象は三つ。orgperson の供給口（internal/security/orgperson/postgres）、
+# 対象は四つ。orgperson の供給口（internal/security/orgperson/postgres）、
 # 消費者の行の所有者（internal/security/consumerownrow/postgres）、
 # 権限委譲の不変条件と失効（tools/reference-order-assist-provider-offline）、
-# 消費者の行Scopeの配備一往復（tools/reference-consumer-own-row-deployment）。
+# 消費者の行Scopeの配備一往復（tools/reference-consumer-own-row-deployment）、
+# Identity Link→Person Link→組織Personの三段（internal/security/orgaccess）。
 # 本CIの試験スキーマは配備の適合性認証にはならない。
 
 on:
@@ -20,6 +21,7 @@ on:
       - 'internal/security/orgperson/**'
       - 'internal/security/consumerownrow/**'
       - 'internal/security/personresolution/**'
+      - 'internal/security/orgaccess/**'
       - 'tools/reference-order-assist-provider-offline/**'
       - 'tools/reference-consumer-own-row-deployment/**'
       - 'reference/web-composition/go-host/**'
@@ -61,6 +63,7 @@ jobs:
       GOTOOLCHAIN: local
       TEI_ORGPERSON_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_orgperson?sslmode=disable
       TEI_ORGPERSON_PG_CONFIRM_ISOLATED: tei_orgperson
+      TEI_ORGACCESS_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_org_access?sslmode=disable
       TEI_CONSUMER_OWN_ROW_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_consumer_own_row?sslmode=disable
       TEI_CONSUMER_OWN_ROW_PG_CONFIRM_ISOLATED: tei_consumer_own_row
       TEI_CONSUMER_COLUMN_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_consumer_column?sslmode=disable
@@ -121,7 +124,18 @@ jobs:
           docker_id="$(docker ps --filter "ancestor=postgres:16" --format "{{.ID}}" | head -1)"
           docker exec "$docker_id" psql -U tei -d tei_consumer_own_row \
             -c 'CREATE DATABASE tei_consumer_column OWNER tei' \
-            -c 'CREATE DATABASE tei_consumer_read OWNER tei'
+            -c 'CREATE DATABASE tei_consumer_read OWNER tei' \
+            -c 'CREATE DATABASE tei_org_access OWNER tei'
+
+      - name: 組織アクセスの三段を実DBで検証する
+        shell: bash
+        run: |
+          set -euo pipefail
+          go vet ./internal/security/orgaccess
+          test -z "$(gofmt -l internal/security/orgaccess)"
+          # DSNが空だと実DBの試験はSKIPして緑に見える。ここで空を拒否する。
+          test -n "${TEI_ORGACCESS_PG_DSN:-}"
+          go test -race -count=3 -v ./internal/security/orgaccess -run 'TestResolvePersonAgainstRealPostgres' | tee "$RUNNER_TEMP/orgaccess-postgres-test.log"
 
       - name: 供給口と所有者の読み経路を実試験で検証する
         shell: bash
