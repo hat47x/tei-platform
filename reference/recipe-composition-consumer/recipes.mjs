@@ -297,6 +297,24 @@ export function projectRecipes(envelope) {
   }
 
   const byData = new Map(compositions.map(c => [c.data, c]));
+  // A composition is identified by Application AND Data: a workspace-wide
+  // report can hold the same Data under two Applications, and an index keyed by
+  // Data alone silently keeps only the last one. Keep the legacy byData for
+  // existing consumers and add the compound identity beside it (#1127 F7).
+  const byApplicationData = new Map(compositions.map(c => [c.application + "|" + c.data, c]));
+  // A repeated (Application, Data) is a diagnostic, not a second reading. Different
+  // Applications for the same Data are legitimate and keep their own rows (#1127 F7).
+  const problems = [];
+  {
+    const counts = new Map();
+    for (const composition of compositions) {
+      const key = composition.application + "|" + composition.data;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    for (const [key, count] of counts) {
+      if (count > 1) problems.push("DUPLICATE_COMPOSITION:" + key);
+    }
+  }
   return {
     schemaVersion: result.schemaVersion,
     application: result.application ?? "",
@@ -306,6 +324,8 @@ export function projectRecipes(envelope) {
     compositions,
     unreached,
     byData,
+    byApplicationData,
+    problems,
     // What a designer acts on: the distinct declarations to write.
     proposals,
     summary: {
