@@ -310,3 +310,30 @@ func TestMentionsEntryAndMissingReadme(t *testing.T) {
 		t.Fatalf("a missing README returned %q, want empty", got)
 	}
 }
+
+// A documented project may carry Git metadata without an origin (a prototype
+// kept as a local repository). The README still says it belongs at the root, so
+// the documented verdict has to win over the no-origin scratch verdict.
+func TestClassifyDocumentedLocalGitRepository(t *testing.T) {
+	path := newGitRepo(t, "")
+	got := classify(path, true, map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{filepath.Base(path): true})
+	if got.Kind != kindDocumented {
+		t.Fatalf("kind = %q, want %q", got.Kind, kindDocumented)
+	}
+	if got.violation() {
+		t.Fatalf("a documented local repository was reported as a violation: %s", got.Reason)
+	}
+}
+
+// The documented verdict must not excuse a second clone of the TEI repository:
+// the hazard is the second checkout, which the README cannot make safe.
+func TestClassifyDocumentedTeiCloneStaysAViolation(t *testing.T) {
+	path := newGitRepo(t, "https://github.com/hat47x/tei-platform.git")
+	got := classify(path, true, map[string]bool{"github.com/hat47x/tei-platform": true}, map[string]bool{}, map[string]bool{}, map[string]bool{filepath.Base(path): true})
+	if got.Kind != kindClone {
+		t.Fatalf("kind = %q, want %q", got.Kind, kindClone)
+	}
+	if !got.violation() {
+		t.Fatal("a documented second clone of the TEI repository was not reported as a violation")
+	}
+}
