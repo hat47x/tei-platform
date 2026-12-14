@@ -165,3 +165,31 @@ func TestD2DriverRejectsIncompleteFloatsAndUnmappedRaw(t *testing.T) {
 		t.Fatalf("preflight bypassed: error=%v called=%v", err, called)
 	}
 }
+
+func TestD2DriverChecksDeclaredTargetTypeBeforeDispatch(t *testing.T) {
+	r, _, p, proof := d2DriverFixture()
+	p.Rule.OutputType = "decimal"
+	p.Binding.TargetType = "decimal"
+	p.Offset = 0
+	calls := 0
+	executor := d2Executor(func(context.Context, query.EmbeddedSQL, application.DatabaseRequirement, map[string]any, int) (driver.BrowseQueryResult, bool, error) {
+		calls++
+		return driver.BrowseQueryResult{Raw: queryresult.RawResult{
+			Columns: []string{"product_id", "stock", "reserved"},
+			Rows:    [][]any{{"A", "100", "10"}},
+		}}, true, nil
+	})
+	allow := d2Authority(func(context.Context, core.CanonicalID) bool { return true })
+	got, err := r.ExecuteDerivedBrowseQuery(context.Background(), "inventory", "inventory.browse", executor, nil, p, proof, allow)
+	if err != nil || calls != 1 || len(got.Derived.Rows) != 1 ||
+		got.Derived.Rows[0].Values["inventory.product.available"] != (derivationref.Input{State: derivationref.Present, Decimal: "90"}) {
+		t.Fatalf("matching target: got %+v, err=%v, calls=%d", got.Derived, err, calls)
+	}
+
+	p.Binding.TargetType = "text"
+	got, err = r.ExecuteDerivedBrowseQuery(context.Background(), "inventory", "inventory.browse", executor, nil, p, proof, allow)
+	if !errors.Is(err, query.ErrDerivedUnsupported) || !errors.Is(err, derivationref.ErrType) ||
+		calls != 1 || len(got.Browse.Result.Raw.Rows) != 0 || len(got.Derived.Rows) != 0 {
+		t.Fatalf("mismatched target: got %+v, err=%v, calls=%d", got.Derived, err, calls)
+	}
+}
