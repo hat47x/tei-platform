@@ -160,11 +160,12 @@ JSONは `tei.ael.check/v0` で、`status` は `clean`、`warnings`、`violations
 
 ## TEI自身の開発への適用
 
-AELは、TEIの並列開発で次の三つの場面に使います。
+AELは、TEIの並列開発で次の四つの場面に使います。README駆動BDDはCLIの実際の振る舞いを独立Expectedで固定し、別ハーネスや適用先登録表を増やしません。全体ヘルスチェックは `tools/readme-bdd -discover` でREADME契約を発見・実行し、docs-onlyチェックとは分離します。検査方法と限界は[README駆動BDD](readme-driven-bdd.md)にあります。
 
 1. **変更を出す前の自己検査。** 開発者は、自分のworktreeで `go run ./cmd/tei ael check -root . -format text` を実行します。構成単位に属さないパッケージを足した、層の順序に反するimportを足した、宣言した検証条件のテストを消した、といった変更は、レビューに出す前にここで見つかります。
 2. **全体の健康確認。** [`tools/repository-health-check.sh`](../tools/repository-health-check.sh) は、`tei validate` の後に `tei ael check -root .` を実行します。コード変更を含む健康確認は、AELの宣言とソースが食い違えば失敗します。CIの健康確認はさらに `TEI_AEL_VERIFY=1` を設定して `tei ael verify -root .` を実行し、宣言したcommand条件を実際に走らせます。ローカルの健康確認は、実行環境がcommand条件を走らせられない場合に備えて、変数がなければverifyを実行せず「未実行」と表示します。
-3. **宣言そのものの変更。** 構成単位、層、規約、制約、検証条件を変えるときは、`ael/tei.ael.json` と `docs/ael.md` を同じ変更で更新し、`internal/ael` と `cmd/tei` の試験でその意味を固定します。
+3. **README駆動BDD。** [`ael/README.md`](../ael/README.md#振る舞い仕様readme駆動bdd) は、TEI自身の宣言がcleanとなることと、宣言が所有しないパッケージを`violations`・終了コード1で報告することを独立Expectedで固定します。リポジトリ全体の `readme-bdd -discover` が新しいREADMEを登録なしで拾い、AELのCLIを実行します。
+4. **宣言そのものの変更。** 構成単位、層、規約、制約、検証条件を変えるときは、`ael/tei.ael.json`、`ael/README.md`、`docs/ael.md` を同じ変更で更新し、`internal/ael`・`cmd/tei`の試験とREADME駆動BDDで意味を固定します。
 
 並列に作業する複数のセッションは、同じ `ael/tei.ael.json` を共有します。宣言を変える変更は、宣言と検査結果を同じ差分に含めてください。宣言を変えずにソースだけを変えた場合、その変更が宣言に反していれば、どのセッションの健康確認でも同じ場所で失敗します。これは、並列作業の衝突を早く見つけるための仕組みであり、レビューやOwnerの受理を置き換えるものではありません。
 
