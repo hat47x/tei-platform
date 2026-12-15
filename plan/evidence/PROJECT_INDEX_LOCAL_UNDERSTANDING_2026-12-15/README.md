@@ -56,6 +56,11 @@
 
 固定のfixtureを並べるのではなく、同じ木を段階的に育てて各段の投影を確かめる点が、この試験の主張である。100フィーチャ・深さ10の性能実測は設計文書 §10 にある（JSON 81,643 bytes、warm 405〜542 ms）。
 
+## 3b. この投影が届かない範囲（実測で確認した境界）
+
+- **生成成果物**。`-trace` の変更範囲は Source の読取りまでで、生成コード・生成アプリは含まない。現行の生成記録はパス・digest・writer・hook と入力記録のダイジェストだけを持ち、どの演算子・規則からそのファイルが生じたかを記録しない。`internal/codegen/record` の `Manifest`／`ManifestFile` を読んで確認した。生成物をこの投影へ足すには生成記録へ subject ID を足す別の設計判断が要る。
+- **`reference/workspace` への適用**。4つの意味領域（customer・repair-intake・sales・security）を持つ実在の参照作業領域だが、`reference/workspace` を読む試験が 210 ファイルあり、索引の追加はそれらの件数・指紋に波及する。適用範囲の判断を残した。
+
 ## 4. この記録が示さないこと
 
 - 意味の受理、Build、生成物、実行、Consumer の読取り。
