@@ -165,3 +165,45 @@ func TestCredentialRejectionDoesNotDiscloseTheToken(t *testing.T) {
 		t.Fatalf("status = %d, want 401", response.StatusCode)
 	}
 }
+
+func TestSameKeyWithDifferentInquiryIsRefused(t *testing.T) {
+	server, httpServer := testServer(t)
+	const key = "K-CONFLICT"
+	const original = `{"inquiry_id":"Q-1","item_code":"B-200","requested_quantity":1}`
+	if response := postInquiry(t, httpServer, testToken, key, original); response.StatusCode != http.StatusAccepted {
+		t.Fatalf("initial status = %d", response.StatusCode)
+	}
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"different inquiry", `{"inquiry_id":"Q-2","item_code":"B-200","requested_quantity":1}`},
+		{"different item", `{"inquiry_id":"Q-1","item_code":"A-100","requested_quantity":1}`},
+		{"different quantity", `{"inquiry_id":"Q-1","item_code":"B-200","requested_quantity":2}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			response := postInquiry(t, httpServer, testToken, key, tc.body)
+			if response.StatusCode != http.StatusConflict || response.Header.Get("X-Idempotent-Replayed") != "" {
+				t.Fatalf("changed inquiry: status=%d replay=%q", response.StatusCode, response.Header.Get("X-Idempotent-Replayed"))
+			}
+			var failure map[string]string
+			if err := json.NewDecoder(response.Body).Decode(&failure); err != nil || failure["code"] != "idempotency-conflict" {
+				t.Fatalf("conflict answer=%v err=%v", failure, err)
+			}
+		})
+	}
+	replay := postInquiry(t, httpServer, testToken, key, original)
+	if replay.StatusCode != http.StatusAccepted || replay.Header.Get("X-Idempotent-Replayed") != "true" {
+		t.Fatalf("original replay: status=%d replay=%q", replay.StatusCode, replay.Header.Get("X-Idempotent-Replayed"))
+	}
+	var echo map[string]any
+	if err := json.NewDecoder(replay.Body).Decode(&echo); err != nil ||
+		len(echo) != 3 || echo["inquiry_id"] != "Q-1" || echo["item_code"] != "B-200" || echo["requested_quantity"] != float64(1) {
+		t.Fatalf("original echo=%v err=%v", echo, err)
+	}
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	if len(server.received) != 1 || server.received[key] != (inquiryRecord{inquiryID: "Q-1", itemCode: "B-200", quantity: 1}) {
+		t.Fatalf("conflicts changed accepted records: %+v", server.received)
+	}
+}

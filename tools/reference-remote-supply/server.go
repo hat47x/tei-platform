@@ -163,13 +163,20 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	record := inquiryRecord{inquiryID: inquiryID, itemCode: itemCode, quantity: quantity}
 	s.mu.Lock()
-	if _, seen := s.received[key]; seen {
+	if previous, seen := s.received[key]; seen {
 		s.mu.Unlock()
-		// A repeated send of the same key did not create a second inquiry. The
-		// receiver, not the caller, states that this was a replay.
+		// Only the same inquiry is a replay. A different record must not
+		// receive a receipt that describes an inquiry we never accepted.
+		if previous != record {
+			writeJSON(w, http.StatusConflict, map[string]string{
+				"code": "idempotency-conflict", "message": "the key already identifies a different inquiry",
+			})
+			return
+		}
 		w.Header().Set("X-Idempotent-Replayed", "true")
-		writeJSON(w, http.StatusAccepted, inquiryEcho(inquiryID, itemCode, quantity))
+		writeJSON(w, http.StatusAccepted, inquiryEcho(previous.inquiryID, previous.itemCode, previous.quantity))
 		return
 	}
 	// The supplier's own business check lives here, undisclosed: whether the
@@ -181,7 +188,7 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	s.received[key] = inquiryRecord{inquiryID: inquiryID, itemCode: itemCode, quantity: quantity}
+	s.received[key] = record
 	s.mu.Unlock()
 
 	// 202 is the acceptance of the inquiry. It is not the business answer: the
