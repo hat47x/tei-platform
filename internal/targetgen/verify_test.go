@@ -135,6 +135,45 @@ func TestDecodeVerificationCasesRefusesRepeatedObjectMembers(t *testing.T) {
 	}
 }
 
+// Malformed Unicode must not turn distinct record or expectation keys into
+// one replacement character before the verifier can detect the collision.
+func TestDecodeVerificationCasesRefusesMalformedUnicode(t *testing.T) {
+	const prefix = `{"schemaVersion":"tei.cli.target-verification/v0","cases":[{"name":"a",`
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"high surrogate record key", prefix + `"record":{"\uD800":"old","\uFFFD":"new"},"expect":{"r":"satisfied"}}]}`, "unpaired Unicode surrogate"},
+		{"low surrogate expectation key", prefix + `"expect":{"\uFFFD":"not-satisfied","\uDC00":"satisfied"}}]}`, "unpaired Unicode surrogate"},
+		{"high surrogate literal replacement", prefix + `"record":{"\uD800":"old","�":"new"},"expect":{"r":"satisfied"}}]}`, "unpaired Unicode surrogate"},
+		{"invalid UTF-8 record key", prefix + `"record":{"` + string([]byte{0xff}) + `":"old","�":"new"},"expect":{"r":"satisfied"}}]}`, "not valid UTF-8"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := DecodeVerificationCases(strings.NewReader(tc.raw))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error=%v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestDecodeVerificationCasesKeepsValidUnicodeScalars(t *testing.T) {
+	cases := decodeCases(t, `{"schemaVersion":"tei.cli.target-verification/v0","cases":[
+		{"name":"pair and replacement","record":{"\uD83D\uDE00":"pair","\uFFFD":"replacement"},"expect":{"r":"satisfied"}},
+		{"name":"replacement alone","expect":{"�":"undecided"}}
+	]}`)
+	if len(cases.Cases) != 2 {
+		t.Fatalf("decoded unexpected cases: %+v", cases)
+	}
+	record := cases.Cases[0].Record
+	if len(record) != 2 || record["😀"] == nil || *record["😀"] != "pair" ||
+		record["�"] == nil || *record["�"] != "replacement" ||
+		len(cases.Cases[1].Expect) != 1 || cases.Cases[1].Expect["�"] != "undecided" {
+		t.Fatalf("decoded unexpected cases: %+v", cases)
+	}
+}
+
 func TestDecodeVerificationCasesKeepsObjectMemberScopeAndCase(t *testing.T) {
 	cases := decodeCases(t, `{"schemaVersion":"tei.cli.target-verification/v0","cases":[
 		{"name":"a","record":{"q":"1","Q":"2","r":null},"expect":{"r":"satisfied"}},
