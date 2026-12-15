@@ -217,7 +217,7 @@ go run ./cmd/tei model catalog -workspace reference/workspace -namespace sales
 
 - `path`：最上位から親までの経路
 - `children`・`siblings`：子と兄弟。`-limit`件（既定50、上限500）で切り、`total`・`omitted`・種類ごとの件数`kindCounts`を添える
-- `outgoing`・`incoming`：`coverage.derived`に挙がる種類の宣言参照。Relationの参照先、属性の型、Patternが使うData・Relation・Query・Capabilityに加え、規則が名指す属性・関係・比較先・グルーピング属性、能力の入出力と結末、導出型の基底型、Applicationが使う名前空間と規則、関係key対応の両側を、`role`で区別して返す。参照先のIDが存在しなければ`resolved:false`として残す
+- `outgoing`・`incoming`：`coverage.derived`に挙がる種類の宣言参照。Relationの参照先、属性の型、Patternが使うData・Relation・Query・Capabilityに加え、規則が名指す属性・関係・比較先・グルーピング属性・名前付き入力の属性、能力の入出力と結末、導出型の基底型、Applicationが使う名前空間と規則、関係key対応の両側を、`role`で区別して返す。参照先を一意に決められないときは`resolved:false`として残す。名前付き入力は`role=validation-input-attribute`と`inputName`で区別し、演算子の宣言と結び付かない場合も未解決として残す。定数は参照に含めない
 
 **同じ宣言を両方向から辿れます。** 規則が属性を制約していれば、属性の`incoming`にその規則が`validation-attribute`で現れ、規則の`outgoing`にも同じ属性が現れます。片方向だけを返すと、属性を見ている人が「この項目を制約する規則は無い」と読み、変更影響の起点を取り違えます（2026-12-02に修正）。
 

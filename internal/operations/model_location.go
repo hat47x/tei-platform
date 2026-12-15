@@ -5,7 +5,9 @@ import (
 	"sort"
 	"strings"
 
+	"tei/internal/core"
 	"tei/internal/ir"
+	"tei/internal/semantic"
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 )
@@ -68,13 +70,15 @@ type ModelKindCount struct {
 // ModelLocationLink is one declared reference between two subjects. Role names
 // what the reference means, because a relation target, an attribute type and a
 // pattern's data are different relations even when they look like one line in
-// a diagram. Resolved is false when the target ID names nothing in this World;
-// such a link is reported, not dropped.
+// a diagram. An unresolved link is reported, not dropped. For a named rule
+// input, resolution also requires an unambiguous operator signature binding.
 type ModelLocationLink struct {
 	Role     string              `json:"role"`
 	From     sourceindex.Subject `json:"from"`
 	To       sourceindex.Subject `json:"to"`
 	Resolved bool                `json:"resolved"`
+	// InputName identifies the explicit operator input, not the rule subject.
+	InputName string `json:"inputName,omitempty"`
 }
 
 // ModelLocationCoverage states which relation families this answer derives
@@ -145,6 +149,9 @@ const (
 	// LinkRoleValidationGroupBy is the attribute a rule groups rows by
 	// (Validation.GroupBy); no-overlap rules use it.
 	LinkRoleValidationGroupBy = "validation-group-by"
+	// LinkRoleValidationInputAttribute is an explicit named operand of a
+	// rule's operator. The implicit first input already has the subject edge.
+	LinkRoleValidationInputAttribute = "validation-input-attribute"
 	// LinkRoleCapabilityInput is a capability's declared input type
 	// (Capability.Inputs[].Type).
 	LinkRoleCapabilityInput = "capability-input"
@@ -182,6 +189,7 @@ var linkRoleList = []string{
 	LinkRoleValidationRelation,
 	LinkRoleValidationCompared,
 	LinkRoleValidationGroupBy,
+	LinkRoleValidationInputAttribute,
 	LinkRoleCapabilityInput,
 	LinkRoleCapabilityOutput,
 	LinkRoleCapabilityOutcome,
@@ -431,7 +439,7 @@ func boundedSlice(entries []ModelCatalogEntry, limit int) ModelLocationSlice {
 func declaredLinks(world ir.World, byKey map[sourceindex.Subject]ModelCatalogEntry, duplicated map[sourceindex.Subject]bool) []ModelLocationLink {
 	var links []ModelLocationLink
 	kinds := newDeclaredKindIndex(world)
-	add := func(role string, from sourceindex.Subject, toKind, toID string) {
+	addLink := func(role string, from sourceindex.Subject, toKind, toID, inputName string, bound bool) {
 		if toID == "" {
 			return
 		}
@@ -441,9 +449,13 @@ func declaredLinks(world ir.World, byKey map[sourceindex.Subject]ModelCatalogEnt
 		// reported as unresolved rather than silently bound to whichever
 		// declaration the catalog listed first.
 		_, inCatalog := byKey[to]
-		resolved := inCatalog && !duplicated[to] && !kinds.ambiguous(to.ID)
-		links = append(links, ModelLocationLink{Role: role, From: from, To: to, Resolved: resolved})
+		resolved := bound && inCatalog && !duplicated[to] && !kinds.ambiguous(to.ID)
+		links = append(links, ModelLocationLink{Role: role, From: from, To: to, Resolved: resolved, InputName: inputName})
 	}
+	add := func(role string, from sourceindex.Subject, toKind, toID string) {
+		addLink(role, from, toKind, toID, "", true)
+	}
+	var operators map[core.CanonicalID][]semantic.Operator
 	for _, ns := range world.Semantics {
 		for _, typ := range ns.Types {
 			add(LinkRoleTypeUnderlying, sourceindex.Subject{Kind: "semantic-type", ID: string(typ.ID)},
@@ -474,6 +486,32 @@ func declaredLinks(world ir.World, byKey map[sourceindex.Subject]ModelCatalogEnt
 			add(LinkRoleValidationRelation, rule, "semantic-relation", string(validation.Relation))
 			add(LinkRoleValidationCompared, rule, "semantic-attribute", string(validation.Compared))
 			add(LinkRoleValidationGroupBy, rule, "semantic-attribute", string(validation.GroupBy))
+			if validation.Kind != semantic.ValidationOperator || len(validation.Inputs) == 0 {
+				continue
+			}
+			if operators == nil {
+				operators = make(map[core.CanonicalID][]semantic.Operator)
+				for _, declarations := range world.Semantics {
+					for _, op := range declarations.Operators {
+						operators[op.ID] = append(operators[op.ID], op)
+					}
+				}
+			}
+			reads, err := semantic.ProjectRuleDirectReads(validation, operators[validation.Operator])
+			if err != nil || duplicated[rule] {
+				// Broken or ambiguous signatures do not make the written
+				// references disappear. Preserve their named, qualified targets
+				// without claiming these operands bind to the operator.
+				for _, assignment := range validation.Inputs {
+					if attribute := assignment.AttributeReference(); attribute != "" {
+						addLink(LinkRoleValidationInputAttribute, rule, "semantic-attribute", string(attribute), assignment.Name, false)
+					}
+				}
+				continue
+			}
+			for _, input := range reads.Inputs[1:] {
+				addLink(LinkRoleValidationInputAttribute, rule, "semantic-attribute", string(input.Attribute), input.Name, true)
+			}
 		}
 		for _, capability := range ns.Capabilities {
 			capSubject := sourceindex.Subject{Kind: "semantic-capability", ID: string(capability.ID)}
@@ -579,6 +617,9 @@ func sortLinks(links []ModelLocationLink) {
 		if a.From != b.From {
 			return a.From.Kind+"\x00"+a.From.ID < b.From.Kind+"\x00"+b.From.ID
 		}
-		return a.To.Kind+"\x00"+a.To.ID < b.To.Kind+"\x00"+b.To.ID
+		if a.To != b.To {
+			return a.To.Kind+"\x00"+a.To.ID < b.To.Kind+"\x00"+b.To.ID
+		}
+		return a.InputName < b.InputName
 	})
 }
