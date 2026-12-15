@@ -1,8 +1,10 @@
 package operations
 
 import (
+	"errors"
 	"fmt"
 	"sort"
+	"strings"
 
 	"tei/internal/application"
 	"tei/internal/core"
@@ -224,7 +226,10 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 	// The contract refuses a read whose inputs do not identify the record, so a
 	// consumer never receives a read that cannot select one row (#8563).
 	if operation.Kind == "read" {
-		keyIDs := recordKeyIDs(data, mapping)
+		keyIDs, err := RecordKey(data, mapping)
+		if err != nil {
+			return OperationContract{}, &ValidationFailure{Stage: StageLoad, Err: fmt.Errorf("operation %s: %w", operation.ID, err)}
+		}
 		if len(keyIDs) == 0 {
 			return OperationContract{}, &ValidationFailure{
 				Stage: StageLoad,
@@ -286,7 +291,13 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 		}
 		out.Outputs = append(out.Outputs, field)
 	}
-	for _, attributeID := range recordKeyIDs(data, mapping) {
+	keyIDs, err := RecordKey(data, mapping)
+	// A list names no row, so an ambiguous key only leaves its contract without
+	// a business key; every operation that addresses a row is refused.
+	if err != nil && operation.Kind != "list" {
+		return OperationContract{}, &ValidationFailure{Stage: StageLoad, Err: fmt.Errorf("operation %s: %w", operation.ID, err)}
+	}
+	for _, attributeID := range keyIDs {
 		field, err := fieldFromMapping(data, mapping, attributeID, true, true)
 		if err != nil {
 			return OperationContract{}, &ValidationFailure{
@@ -512,20 +523,31 @@ func capabilityFor(world ir.World, capabilityID core.CanonicalID) (semantic.Capa
 	return semantic.Capability{}, false
 }
 
-// recordKeyIDs is the ONE place the identifying key of a record is chosen: the
-// first candidate key by ID (an authored business identity), else the
-// persistence primary key (a physical decision). The surface and the contract
-// both read it, so the two cannot disagree about which attributes identify a
-// row. A list requires no key; a read requires every identifying input, which is
-// exactly what this function returns (#8563).
-func recordKeyIDs(data semantic.Data, mapping persistence.Mapping) []core.CanonicalID {
-	keys := append([]semantic.CandidateKey(nil), data.CandidateKeys...)
-	sort.Slice(keys, func(i, j int) bool { return keys[i].ID < keys[j].ID })
-	if len(keys) > 0 && len(keys[0].Attributes) > 0 {
-		return append([]core.CanonicalID(nil), keys[0].Attributes...)
+// RecordKey is the ONE place the identifying key of a record is chosen: the
+// only candidate key (an authored business identity), else, with none declared,
+// the persistence primary key (a physical decision). The surface, the contract,
+// the store and the adapter all read it, so no layer chooses again. No
+// declaration names one of several candidate keys as the identity, and neither
+// ID order nor declaration order is a reason to pick one, so several are
+// ambiguous (#8563, #2611).
+func RecordKey(data semantic.Data, mapping persistence.Mapping) ([]core.CanonicalID, error) {
+	if len(data.CandidateKeys) > 1 {
+		ids := make([]string, 0, len(data.CandidateKeys))
+		for _, key := range data.CandidateKeys {
+			ids = append(ids, string(key.ID))
+		}
+		sort.Strings(ids)
+		return nil, fmt.Errorf("%w: data %s declares %d candidate keys (%s) and no declaration says which one identifies a row",
+			ErrAmbiguousRecordKey, data.ID, len(ids), strings.Join(ids, ", "))
 	}
-	return append([]core.CanonicalID(nil), mapping.PrimaryKey...)
+	if len(data.CandidateKeys) == 1 && len(data.CandidateKeys[0].Attributes) > 0 {
+		return append([]core.CanonicalID(nil), data.CandidateKeys[0].Attributes...), nil
+	}
+	return append([]core.CanonicalID(nil), mapping.PrimaryKey...), nil
 }
+
+// ErrAmbiguousRecordKey reports a Data whose identifying key cannot be chosen.
+var ErrAmbiguousRecordKey = errors.New("ambiguous identity key")
 
 // updateScopeFor reads which attributes an update may change from the Database
 // Contract the application requires. The Database Contract already declares them
