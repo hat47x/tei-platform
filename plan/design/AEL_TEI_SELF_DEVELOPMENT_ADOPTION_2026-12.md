@@ -83,6 +83,24 @@
 
 判断: この制約はAELの新しい規則種別（コメント参照の検査）で扱わない。コメントの整合は既存の文書検査（`tools/repository-plan-check`）とREADME駆動BDDが持ち、AELはGoの構造に徹する。AELを巨大な開発管理システムへ膨らませないための方針である。
 
+### 既存機構との相互関係（2026-12-16整理）
+
+AELを他の機構と混同しないため、何がどの対象を扱うかを整理した。いずれも main の実物を読んで確認した。
+
+| 機構 | 扱う対象 | AELとの関係 |
+| --- | --- | --- |
+| `index.tei.md`（project-index） | Workspaceの意味Sourceの特徴・所有・参照・読み順。mainにあるファイルは `examples/` と `testdata/` 配下のみ | 無関係。AELはWorkspaceの意味Sourceを扱わず、リポジトリのGoパッケージを扱う。AELの宣言ファイルはWorkspaceの設計資産ではないので、indexの対象外 |
+| Source Index（`tei source-index`） | Workspaceが管理するSourceの版・位置・指紋 | 無関係。AELのスキャンは`go/build`と`go/parser`によるGoソース読み取りで、Source Indexの記録を使わない |
+| CI選択機構（`tools/repository-ci-selection` と `testdata/ci-selection-catalog.json`） | テスト名 → 実行ワークフローの対応（postgres-unrun-suites系） | 独立。AELはカタログへのテスト登録ではなく、`tools/repository-health-check.sh` の手順（`tei ael check`・`tei ael verify`・`readme-bdd -discover`）として組み込んだ |
+| `tei-repository-health-ci.yml` | `pull_request`/`push`（branches: [main]）、`paths-ignore: ['plan/**','docs/**']` | AELの検査が走る経路。Goパスの変更を含むPRで実行される。`plan/`・`docs/`のみの変更は対象外（#7070の軽量lane設計） |
+| `tei-docs-plan-ci.yml` | `plan/`・`docs/`のみの変更向け（`repository-health-check.sh --docs-only`） | AELは実行しない。`--docs-only`分支にcheck/verify/discoveryを置かない設計（#8835） |
+| `plan/NOW.md` | 製品到達点の優先順位 | AELは現れない。AELは到達点そのものではなく、多数並列開発で変更の適合性を継続確認するための基盤 |
+
+### 次の追補で確認すべきこと
+
+- `internal/`の下位分割は、実測した依存辺と設計文書の裏付けが揃ってから。本追記の時点では#8915の`packages`差分（599→597）以上の情報が出ていない。
+- AELの宣言を変更するPRでは、`go test ./internal/ael`と`go test -run TestAEL ./cmd/tei`を`tei ael verify`が実行する。CI（Linux）では実行でき、Windows実行環境ではcommand条件が`%TEMP%`で失敗することを記録済み。
+
 ## 根拠
 
 - `internal/ael`の試験: 宣言の拒否、被覆・重複、層違反、モジュール方針、規約、検証条件、出力パイプの待機、期限。
