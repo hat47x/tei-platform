@@ -245,6 +245,31 @@ func TestInspectAndTraceMatchAcrossRealProcesses(t *testing.T) {
 				if !bytes.Equal(cliJSON, mcpJSON) {
 					t.Fatalf("result differs:\nCLI=%s\nMCP=%s", cliJSON, mcpJSON)
 				}
+				if tc.tool == "tei_inspect_rule_dependencies" {
+					var projection struct {
+						SnapshotFingerprint string `json:"snapshotFingerprint"`
+					}
+					if err := json.Unmarshal(cliJSON, &projection); err != nil || projection.SnapshotFingerprint == "" {
+						t.Fatalf("missing snapshot fingerprint: %s, err=%v", cliJSON, err)
+					}
+					pinnedArgs := append(append([]string(nil), tc.cliArgs...), "-expected-fingerprint", projection.SnapshotFingerprint)
+					pinnedMCPArgs := make(map[string]any, len(tc.arguments)+1)
+					for key, value := range tc.arguments {
+						pinnedMCPArgs[key] = value
+					}
+					pinnedMCPArgs["expectedFingerprint"] = projection.SnapshotFingerprint
+					exit, ok, code, cliPinned := runCLIProcess(t, cli, pinnedArgs...)
+					isError, mcpCode, mcpPinned := runMCPProcess(t, root, tc.tool, pinnedMCPArgs)
+					if exit != 0 || !ok || code != "" || isError || mcpCode != "" || cliPinned == nil || mcpPinned == nil {
+						t.Fatalf("current snapshot refused: exit=%d ok=%v code=%q isError=%v mcpCode=%q", exit, ok, code, isError, mcpCode)
+					}
+					for _, pinned := range []any{cliPinned, mcpPinned} {
+						raw, err := json.Marshal(pinned)
+						if err != nil || !bytes.Equal(raw, cliJSON) {
+							t.Fatalf("pinned projection differs: %s, want %s, err=%v", raw, cliJSON, err)
+						}
+					}
+				}
 			}
 		})
 	}
