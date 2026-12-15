@@ -72,7 +72,8 @@ type ReaderCoverage struct {
 	Reason string
 	// A partial read can still name each detail. Its persistence key must
 	// not be inferred from the group, the period, or a column called "id".
-	detailKey []core.CanonicalID
+	detailKey       []core.CanonicalID
+	decimalKeyParts []bool
 	// PhysicalSchema and PhysicalTable are the qualified table the read is
 	// expected to come from.
 	PhysicalSchema string
@@ -278,6 +279,7 @@ func resolveReaderCoverage(loaded workspace.Result, sqlReading realization.Contr
 	}
 	if mapping != nil {
 		out.detailKey = append([]core.CanonicalID(nil), mapping.PrimaryKey...)
+		out.decimalKeyParts = mapping.DecimalKeyParts()
 	}
 	if !qualification.Complete {
 		return out

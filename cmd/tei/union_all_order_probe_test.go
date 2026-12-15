@@ -56,6 +56,7 @@ func TestAUnionAllReadIsPartialAndStopsOnTheRepeatedKey(t *testing.T) {
 		}
 	}
 	checkCompositeDetailKeys(t, binary, dsn, reader)
+	t.Run("decimal identity", func(t *testing.T) { checkDecimalDetailKeys(t, binary, dsn, reader) })
 }
 
 const repeatedDetailKey = "the Contract Query returned two rows with the same key"
@@ -87,24 +88,14 @@ func checkDetailReadError(t *testing.T, server *generatedServer, order, want str
 func checkCompositeDetailKeys(t *testing.T, binary, dsn, reader string) {
 	t.Helper()
 	root := noOverlapNullGroupWorkspace(t)
-	edit := func(path, old, replacement string) {
-		t.Helper()
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(replaceOnce(t, string(data), old, replacement)), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
 	base := filepath.Join(root, "databases", "sales-core")
 	mapping := filepath.Join(base, "persistence", "order-line.tei")
-	edit(mapping, "period_group storage varchar optional", "period_group storage varchar required")
-	edit(mapping, "    primary-key sales.order_line.order_line_id", `    primary-key sales.order_line.line_number
+	editDetailKeyFile(t, mapping, "period_group storage varchar optional", "period_group storage varchar required")
+	editDetailKeyFile(t, mapping, "    primary-key sales.order_line.order_line_id", `    primary-key sales.order_line.line_number
     primary-key sales.order_line.period_group
     primary-key sales.order_line.item_code`)
 	sqlPath := filepath.Join(base, "query-realizations", "order-line-find-by-order.sql")
-	edit(sqlPath, "FROM public.order_lines", "FROM public.order_lines JOIN (VALUES (1),(2)) AS copies(n) ON n = 1 OR order_id = 1212")
+	editDetailKeyFile(t, sqlPath, "FROM public.order_lines", "FROM public.order_lines JOIN (VALUES (1),(2)) AS copies(n) ON n = 1 OR order_id = 1212")
 
 	db := openIsolatedDatabase(t, dsn, noOverlapDatabase)
 	if _, err := db.Exec(`update public.order_lines set period_group = 'seed-' || order_line_id;
@@ -148,9 +139,79 @@ func checkCompositeDetailKeys(t *testing.T, binary, dsn, reader string) {
 
 	// A second column named line_number must not hide the repeated key
 	// behind the two different copy numbers.
-	edit(sqlPath, "    line_number,", "    line_number, copies.n AS line_number,")
-	edit(sqlPath, "ORDER BY line_number,", "ORDER BY public.order_lines.line_number,")
+	editDetailKeyFile(t, sqlPath, "    line_number,", "    line_number, copies.n AS line_number,")
+	editDetailKeyFile(t, sqlPath, "ORDER BY line_number,", "ORDER BY public.order_lines.line_number,")
 	ambiguous := startGeneratedServer(t, buildNoOverlapApplication(t, root, reader, noOverlapRuleID), dsn)
 	defer ambiguous.stop()
 	checkDetailReadError(t, ambiguous, "1212", "the Contract Query returned a repeated column name")
+}
+
+func editDetailKeyFile(t *testing.T, path, old, replacement string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(replaceOnce(t, string(data), old, replacement)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The same physical identifier can return at two scales. The code in the
+// other key position is text even when it looks like a number.
+func checkDecimalDetailKeys(t *testing.T, binary, dsn, reader string) {
+	t.Helper()
+	root := noOverlapWorkspace(t)
+	base := filepath.Join(root, "databases", "sales-core")
+	mapping := filepath.Join(base, "persistence", "order-line.tei")
+	editDetailKeyFile(t, mapping, "order_line_id storage int64", "order_line_id storage decimal")
+	editDetailKeyFile(t, mapping, "    primary-key sales.order_line.order_line_id", `    primary-key sales.order_line.item_code
+    primary-key sales.order_line.order_line_id`)
+	query := filepath.Join(base, "query-realizations", "order-line-find-by-order.sql")
+	const projection = "    CASE WHEN n = 2 THEN order_line_id::numeric(38,2) ELSE order_line_id END AS order_line_id,"
+	editDetailKeyFile(t, query, "    order_line_id,", projection)
+	editDetailKeyFile(t, query, "FROM public.order_lines", "FROM public.order_lines JOIN (VALUES (1),(2)) AS copies(n) ON n = 1 OR order_id IN (1220,1223)")
+	if v := runCLIProcessWithStreams(t, binary, "validate", "-workspace", root); v.code != 0 {
+		t.Fatalf("decimal key did not validate: %s%s", v.stdout, v.stderr)
+	}
+	db := openIsolatedDatabase(t, dsn, noOverlapDatabase)
+	createOrderLinesTable(t, db, orderLinesTableSpec{Extra: []string{"period_start date", "period_end date"}})
+	if _, err := db.Exec(`alter table public.order_lines drop constraint order_lines_pkey;
+		alter table public.order_lines alter column order_line_id type numeric;
+		alter table public.order_lines add primary key (item_code, order_line_id);
+		insert into public.order_lines (order_id, item_code, order_line_id, line_number,
+			quantity, unit_price, period_start, period_end)
+		select parent, code, id, 1, 1, 10, date '2026-04-01', date '2026-04-30'
+		from (values (1220,'A',1.0), (1221,'A',0.1), (1221,'A',0.1000000000000000000001),
+		             (1222,'007',7), (1222,'7',7), (1223,'A',2.00)) as fixture(parent,code,id)`); err != nil {
+		t.Fatal(err)
+	}
+	server := startGeneratedServer(t, buildNoOverlapApplication(t, root, reader, noOverlapRuleID, relationUniqueRuleID), dsn)
+	defer server.stop()
+	// Reject both 1.0/1.00 and 2.00/2.00 without exposing the key.
+	for _, order := range []string{"1220", "1223"} {
+		report, got := runRowScopedProductView(t, binary, root, order)
+		if got.code == 0 || report.Error == nil || report.Error.Message != repeatedDetailKey {
+			t.Fatalf("order %s: the view must refuse a repeated decimal key: %s", order, got.stdout)
+		}
+		checkDetailReadError(t, server, order, repeatedDetailKey)
+	}
+	for _, tc := range []struct{ order, first, second, periods string }{
+		{"1221", `["A","0.1"]`, `["A","0.1000000000000000000001"]`, "not-satisfied"},
+		{"1222", `["007","7"]`, `["7","7"]`, "undecided"},
+	} {
+		view, got := runRowScopedProductView(t, binary, root, tc.order)
+		body := fetchRelationAnswers(t, server, tc.order)
+		if got.code != 0 || view.Result == nil || len(view.Result.Rows) != 2 ||
+			view.Result.Coverage != "partial" || body.Coverage != "partial" ||
+			view.Result.PerRelation[noOverlapRuleID] != tc.periods || body.Answers[noOverlapRuleID] != tc.periods ||
+			view.Result.PerRelation[relationUniqueRuleID] != "not-satisfied" || body.Answers[relationUniqueRuleID] != "not-satisfied" {
+			t.Fatalf("order %s: two distinct details, view=%s generated=%+v", tc.order, got.stdout, body)
+		}
+		for _, label := range []string{tc.first, tc.second} {
+			if _, ok := view.Result.PerRow[label]; !ok {
+				t.Errorf("order %s lost original key %s: %v", tc.order, label, view.Result.Rows)
+			}
+		}
+	}
 }

@@ -283,3 +283,21 @@ func (m Mapping) RelationStorageByRelation(id core.CanonicalID) (RelationStorage
 	}
 	return RelationStorageMapping{}, false
 }
+
+// DecimalKeyParts reports the components of a declared primary key whose
+// identity follows exact decimal equality, not a provider's display scale.
+// A nil slice means there are none; otherwise positions follow PrimaryKey.
+func (m Mapping) DecimalKeyParts() []bool {
+	var parts []bool
+	for i, key := range m.PrimaryKey {
+		for _, column := range m.Columns {
+			if column.Attribute == key && column.Storage == StorageDecimal {
+				if parts == nil {
+					parts = make([]bool, len(m.PrimaryKey))
+				}
+				parts[i] = true
+			}
+		}
+	}
+	return parts
+}
