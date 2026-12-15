@@ -10,7 +10,7 @@
 | 問い | 実行 | 観測 | 判定 |
 | --- | --- | --- | --- |
 | `examples/decision-table` の `shipping-band.tei.md` を変えたい。所有単位と最初に読む文書は分かるか | `project-index -workspace examples/decision-table -trace sales.shipping -format text` | 所有ファイル4件、最初に読む3件、宣言する意味4件 | できた |
-| `sales.shipping_band` を変えたとき、この Load で観測される読取りはあるか | 同上 | 変更範囲は空。決定表の `decision of` は Source Index の参照として出ない | 一部。空の意味は分かるが、決定表の参照は出ない（限界を明記した） |
+| `sales.shipping_band` を変えたとき、この Load で観測される読取りはあるか | 同上 | 変更範囲に `sales.shipping_band <- sales.shipping・同じ単位 (使用) semantic/sales/shipping-band.tei.md:6` | できた（当初は空で、決定表の参照が出ない限界があった。下の §2 の 1 で解消） |
 | `customer.customer` を変えると、どの単位・ファイルが読むか | `project-index -workspace examples/project-index/nested -trace customer -format text` | `customer.customer <- sales (usage) semantic/sales/capability.tei:5` | できた |
 | `sales` は全体の何番目に読むか。先に読む単位は何か | `project-index -workspace examples/project-index/nested -format markdown` | 設計資産→顧客→販売の順、顧客の最初に読む文書も併記 | できた（番号を足して明確化） |
 | 索引に手で書く情報と、所有から自動で得られる情報は何か | 上記出力 | 所有ファイル・読み順・宣言する意味は投影が返す。意味の説明・順序の意図・外部参照は人が書く | できた |
@@ -19,7 +19,8 @@
 ## 2. 評価で見つかった不足と、このブランチで直したこと
 
 1. **変更範囲が見えなかった** — フィーチャを所有するだけでは「その意味を誰が読むか」が分からなかった。
-   → `-trace` に `declares`（所有ファイルが Source Index で宣言する意味ID）と `readers`（それを読む参照。読み手のフィーチャ・ファイル・位置）を追加した。決定表の `decision of`・散文・生成物・実行時 Consumer は含めないことを docs・設計・CLI契約に明記した。
+   → `-trace` に `declares`（所有ファイルが Source Index で宣言する意味ID）と `readers`（それを読む参照。読み手のフィーチャ・ファイル・位置）を追加した。散文・生成物・実行時 Consumer は含めないことを docs・設計・CLI契約に明記した。
+   → 当初は決定表の `decision of` も読まれず、変更範囲が空だった。委任評価の指摘の後、`Result.AllDecisionSubjectUsages` を足し、`decision of`・`after`・`derives ... from` の印を**道案内**として投影時に合成する形にした。記録された Source Index には入れない（印は Markdown コメント中のトークンで、改名・編集の対象として書き換えられないため。`Result.MarkdownRuleSubjectUsages` と同じ扱い）。
 2. **変更範囲の空が「未使用」と読めた** — 「Source Index が参照を観測していない。未使用や変更安全の証明ではない」と表示する形にした。
 3. **索引へ所有ファイルを書き写す二重記述** — `entry` 行が無いとき、所有する文書をパス順に並べた既定の読み順を `derived: true` として投影するようにした。`examples/decision-table` は実際に `entry` を全部削除し、同じ読み順を保ったまま索引を短くした。`examples/dispatch-reasons` は逆に、規則を先に読む順序を設計判断として `entry` 2行で宣言した。順序が設計判断のときだけ `entry` を書く、という使い分けを二つの既存資産で示している。
 4. **読み順番号が読み手に分かりにくい** — markdown の各項目に「読み順 n」を足し、trace の参照役割を日本語（使用・実装・オーサリング・導出）にした。
@@ -41,7 +42,7 @@
 ## 4. この記録が示さないこと
 
 - 意味の受理、Build、生成物、実行、Consumer の読取り。
-- 変更範囲の網羅性。Source Index が `usage` などとして参照を観測した範囲だけであり、決定表の `decision of`、散文、doc 内リンク、生成コード、実行時設定は含まない。
+- 変更範囲の網羅性。この Load が読んだ参照と、決定表の `decision of`・`after`・`derives ... from` だけであり、散文、doc 内リンク、生成コード、実行時設定、生成物は含まない。
 - 索引の自動更新。移動・改名に追随して `entry`/所有を書き換えることはしない。
 - 人間の合意や理解の完全性。評価は一つの読み取り専用エージェントの回答と、そこから直した表示の実測に限る。
 

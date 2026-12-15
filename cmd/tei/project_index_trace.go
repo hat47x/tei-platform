@@ -7,6 +7,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/projectindex"
+	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 )
 
@@ -34,6 +35,18 @@ func projectIndexTraceCommand(out io.Writer, workspacePath, worldPath, format, t
 	sources, err := workspace.BuildSourceIndex(workspacePath, result)
 	if err != nil {
 		return emitResult(out, resultFailure("project-index", resultCodeSourceIndexFailed, err), 2)
+	}
+	// A decision table names its operator, its predecessors and the rules that
+	// derive its inputs in a Markdown comment. Those tokens are kept out of the
+	// recorded Source Index (a plan must not claim it can rewrite them), so the
+	// change scope merges them here, the way the Source trace merges rule
+	// operand sites. Without this the table would answer for records while the
+	// projection said nothing reads the operator it is of.
+	if extra := result.AllDecisionSubjectUsages(); len(extra) > 0 {
+		merged := sources
+		merged.References = append(append([]sourceindex.Reference(nil), sources.References...), extra...)
+		merged.Normalize()
+		sources = merged
 	}
 	index := projectindex.Build(result.ManagedFiles, result.FeatureIndexes, sources)
 	trace, found := index.TraceFeatureWithSources(id, sources)

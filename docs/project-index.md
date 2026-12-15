@@ -139,7 +139,8 @@ tei project-index -workspace <work-dir> -trace sales -format text
 - 未知の feature ID は、空の地図ではなく `PROJECT_INDEX_FEATURE_UNKNOWN`（終了コード1）で返します。存在しない単位を作りません。
 - `-trace` と `-format text` の組は、同じ `Trace` を端末向けに書くだけです。第二の計算ではありません。
 - `incoming` は選択したフィーチャを宛先とする `kind: feature` の辺だけです。`outgoing` はそのフィーチャを始点とする既存の辺です。
-- `declares` は所有ファイルが Source Index で宣言している意味ID、`readers` はその意味を読む `usage` などの参照です。**変更範囲はこの Load の Source Index が観測した参照だけ**で、決定表の `decision of` の印、散文、生成物、実行時の Consumer は含みません。空は「読まれていない」ではなく「Source Index に参照が無い」と読みます。
+- `declares` は所有ファイルが Source Index で宣言している意味ID、`readers` はその意味を読む `usage` などの参照です。**変更範囲はこの Load が読んだ参照だけ**で、散文、生成物、実行時の Consumer は含みません。空は「読まれていない」ではなく「参照が無い」と読みます。
+- 決定表の `decision of <演算子>`、`after <演算子>`、`derives ... from <規則>` の印も `readers` に含めます。これらは Markdown のコメント中のトークンで、改名や編集の対象として書き換えられるものではないため、記録された Source Index には入れず、投影のときに Load の結果と合成します。**表が演算子を名指すことは、その表を書き換えられる資格ではありません。**
 - 参照は宣言とこの Load の Source Index の観測だけです。実行時に依存が満たされた証明ではありません。
 
 この投影は「どこから読むか」を答えます。実装済み・検証済み・実行時に依存が満たされることは答えません。それらは `tei validate`、`tei status`、実際の実行と、別の検証根拠で確かめます。

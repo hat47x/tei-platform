@@ -80,6 +80,47 @@ func TestProjectIndexTraceProjectsTheFeatureReadingPath(t *testing.T) {
 	}
 }
 
+func TestProjectIndexTraceCountsADecisionTableAsAReader(t *testing.T) {
+	root := filepath.Join(testRepositoryRoot(t), "examples", "decision-table")
+	var out bytes.Buffer
+	code, err := projectIndexTraceCommand(&out, root, "", "json", "sales.shipping", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
+	}
+	_, ok, result := decodeProjectIndexTrace(t, &out)
+	if !ok {
+		t.Fatalf("sales.shipping was not found: %s", out.String())
+	}
+	declares, _ := result["declares"].([]any)
+	found := false
+	for _, subject := range declares {
+		if subject == "sales.shipping_band" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("declares=%+v, want the operator sales.shipping_band", declares)
+	}
+	readers, _ := result["readers"].([]any)
+	if len(readers) != 1 {
+		t.Fatalf("readers=%+v, want the decision table reading the operator", readers)
+	}
+	reader, _ := readers[0].(map[string]any)
+	if reader["subject"] != "sales.shipping_band" || reader["feature"] != "sales.shipping" ||
+		reader["artifactPath"] != "semantic/sales/shipping-band.tei.md" || reader["role"] != "usage" {
+		t.Fatalf("reader=%+v", reader)
+	}
+
+	var text bytes.Buffer
+	code, err = projectIndexTraceCommand(&text, root, "", "text", "sales.shipping", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("text code=%d err=%v body=%s", code, err, text.String())
+	}
+	if !strings.Contains(text.String(), "sales.shipping_band <- sales.shipping・同じ単位 (使用) semantic/sales/shipping-band.tei.md") {
+		t.Fatalf("change scope does not show the decision table as a reader:\n%s", text.String())
+	}
+}
+
 func TestProjectIndexTraceShowsChangeScopeOfDeclaredMeaning(t *testing.T) {
 	root := filepath.Join(testRepositoryRoot(t), "testdata", "project-index", "nested")
 	var out bytes.Buffer

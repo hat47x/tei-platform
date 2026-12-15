@@ -45,6 +45,12 @@ func InspectSubjectSourcesFromLoad(loaded workspace.Result, idx sourceindex.Inde
 
 func traceSubjectSourcesFromLoad(loaded workspace.Result, idx sourceindex.Index, subject sourceindex.Subject) (SubjectSources, error) {
 	uses := loaded.MarkdownRuleSubjectUsages(subject)
+	// A decision table names its operator, the decisions it waits for, and the
+	// rules that derive its inputs in a Markdown comment. Those tokens are
+	// navigation sites too, and they are kept out of the recorded index for the
+	// same reason as rule operands: a plan must not claim it can rewrite them.
+	// Merge them at the consumer so "where is this used" sees the table.
+	uses = append(uses, loaded.DecisionSubjectUsages(subject)...)
 	// Normalize only these navigation references. The recorded index and
 	// the coverage used by edit plans must not acquire Markdown edits.
 	local := sourceindex.Index{References: append(uses, idx.ReferencesFor(subject)...)}
