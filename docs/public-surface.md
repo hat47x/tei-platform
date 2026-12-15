@@ -58,6 +58,138 @@ TEIの共通Hostなしで実行できること、生成したソースを別の�
 
 外部のGoプログラムから使えるSDKを出すかは、**決まっていません**。決まっているのは、CLI・MCP・HTTP API・Web・Desktopで共通の操作契約を使うという方針（[ADR-0048](../plan/adr/0048-shared-application-api-and-transport-adapters.md)、[#3419](https://github.com/hat47x/tei-platform/issues/3419)）です。SDKはその一つの入口になり得ますが、この文書はその約束をしません。
 
+## 振る舞い仕様（README駆動BDD）
+
+この節は、上の入口の約束を**実行可能な例**で固定する。外部の道具や生成AIは、ここに書いた戻りを `tei` の契約として読んでよい。方法と限界は[README駆動BDD](readme-driven-bdd.md)を参照する。次のコマンドで検査する。
+
+```bash
+go run ./tools/readme-bdd -readme docs/public-surface.md
+```
+
+例は `go run ./cmd/tei` で起動する。この文書が示す `./tei`（ビルド済みバイナリ）と同じ引数で、同じ応答を返す。`go run` は子プロセスの非0終了を終了コード1に写すため、**終了コードの値そのものは固定せず、非0であることだけを固定する**。
+
+| 制約ID | 業務上の制約 | 独立Expectedの由来 |
+| --- | --- | --- |
+| E1 | JSONを返す入口は、`schemaVersion` と `ok` を持つ封筒を返し、`ok` と終了コードは別の事実である | 本節「`tei` コマンドを外部から使う」と[CLI JSON出力の契約](../plan/design/CLI_JSON_OUTPUT_CONTRACT_2026-10.md)。2026-12-15に `version -json` と `validate -workspace reference/workspace -json` で実測 |
+| E2 | `tei commands` はすべてのコマンドの一覧ではなく、読み取り専用として公開している操作の一覧であり、各操作の必須引数・`effect`・`schemaVersion`・`writeFlags` を持つ | 本節「よくある誤解」と実測（`scope`・`validate`・`view` の各欄、2026-12-15） |
+| E3 | `tei help` は全体のヘルプを標準出力へ出し、終了コード0で終わる | 本節の記述と #6612（2026-12-15実測: 標準出力15行・終了コード0） |
+| E4 | 未知のコマンドは受理されず、標準出力へ結果を出さない | 本節「よくある誤解」の裏返しと実測（2026-12-15: 標準出力0行・stderrが未知の名前を名指す） |
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "E1-version-envelope",
+  "constraint": "E1",
+  "kind": "normal",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "version", "-json"],
+  "timeoutSeconds": 180,
+  "expect": {
+    "exitCode": 0,
+    "stdoutJSONSubset": {
+      "schemaVersion": "tei.cli.version/v1",
+      "ok": true,
+      "result": {
+        "schemaVersion": "tei.cli.version/v0",
+        "effect": "read-only"
+      }
+    }
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "E1-validate-envelope",
+  "constraint": "E1",
+  "kind": "normal",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "validate", "-workspace", "reference/workspace", "-json"],
+  "timeoutSeconds": 300,
+  "expect": {
+    "exitCode": 0,
+    "stdoutJSONSubset": {
+      "schemaVersion": "tei.cli.validate/v0",
+      "ok": true
+    }
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "E2-commands-discovery",
+  "constraint": "E2",
+  "kind": "normal",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "commands"],
+  "timeoutSeconds": 180,
+  "expect": {
+    "exitCode": 0,
+    "stdoutJSONSubset": {
+      "schemaVersion": "tei.cli.discovery/v0",
+      "scope": "selected-read-only-commands"
+    },
+    "stdoutJSONArrayContains": [
+      {
+        "path": "commands",
+        "match": {
+          "name": "validate",
+          "effect": "read-only",
+          "required": ["exactly one of -workspace or -world"],
+          "requiredFlags": ["workspace", "world"],
+          "schemaVersion": "tei.cli.validate/v0"
+        }
+      },
+      {
+        "path": "commands",
+        "match": {
+          "name": "view",
+          "effect": "read-only",
+          "requiredFlags": ["workspace", "application"],
+          "writeFlags": ["-operation-log", "-lifecycle-state"]
+        }
+      }
+    ]
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "E3-help-is-success",
+  "constraint": "E3",
+  "kind": "boundary",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "help"],
+  "timeoutSeconds": 180,
+  "expect": {
+    "exitCode": 0,
+    "stdoutContains": ["usage: tei ", "Run a command with `-h` to read its own flags"]
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "E4-unknown-command-is-not-accepted",
+  "constraint": "E4",
+  "kind": "error",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "definitely-unknown-command"],
+  "timeoutSeconds": 180,
+  "expect": {
+    "exitNonZero": true,
+    "stdoutEmpty": true,
+    "stderrContains": ["unknown command", "definitely-unknown-command"]
+  }
+}
+```
+
 ## 関連する文書
 
 - [実行できる例](../examples/README.md)：手を動かして確かめる例
