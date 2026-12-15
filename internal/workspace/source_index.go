@@ -208,7 +208,11 @@ func buildSourceIndex(root string, result Result, strict bool) (sourceindex.Inde
 		if !parsedSemantic[artifact.Path] {
 			continue
 		}
-		table := buildSemanticAnchorTable(content)
+		table, ok := anchorTables[artifact.Path]
+		if !ok {
+			table = buildSemanticAnchorTable(content)
+			anchorTables[artifact.Path] = table
+		}
 		if table.err != nil {
 			return sourceindex.Index{}, fmt.Errorf("source %s: %w", artifact.Path, table.err)
 		}
