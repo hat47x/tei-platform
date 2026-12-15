@@ -103,6 +103,7 @@ var acceptedCommands = []string{
 	"messages",
 	"solution-release-graph",
 	"source-index",
+	"standard-bindings",
 	"three-element",
 	"trace",
 	"type-storage",
@@ -791,6 +792,7 @@ func printHelp(out io.Writer, fs *flag.FlagSet, command string) {
 // changed dereference cannot leave this map behind.
 var sharedFlagNamesForDispatch = map[string][]string{
 	"dsl":                               {},
+	"standard-bindings":                 {"bindings", "components", "pretty", "workspace"},
 	"application-api":                   {"application", "out", "workspace"},
 	"application-release-compatibility": {"application", "deployment", "state", "version"},
 	"application-screen":                {"application", "command-base", "out", "workspace"},
