@@ -47,7 +47,7 @@ func TestRelationQuerySQLMatchesExplicitSQL(t *testing.T) {
 		t.Fatalf("BuildSelect error: %v", err)
 	}
 
-	expected := "SELECT orders.id, rel_0.name FROM orders LEFT JOIN customers AS rel_0 ON orders.customer_id = rel_0.id"
+	expected := "SELECT orders.id AS order_id, rel_0.name AS name FROM orders LEFT JOIN customers AS rel_0 ON orders.customer_id = rel_0.id"
 	if relationSQL.Statement != expected {
 		t.Errorf("Relation Query SQL does not match equivalent explicit SQL:\ngot:  %s\nwant: %s", relationSQL.Statement, expected)
 	}

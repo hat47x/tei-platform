@@ -161,7 +161,7 @@ func TestRelationQueryOnSQLiteJoinsThroughTheAlias(t *testing.T) {
 	}
 	// No ORDER BY is declared: compare a multiset, not the first row. The
 	// unmatched order must survive the default LEFT JOIN with a NULL name.
-	assertSQLiteRelationRows(t, result, map[[2]any]int{
+	assertSQLiteRelationRows(t, result, []string{"order_id", "name"}, map[[2]any]int{
 		{"O1", "Alice"}: 1,
 		{"O2", "Bob"}:   1,
 		{"O3", nil}:     1,
@@ -175,7 +175,7 @@ func TestRelationQueryOnSQLiteJoinsThroughTheAlias(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExecuteRelationQuery (many-to-many) error: %v", err)
 	}
-	assertSQLiteRelationRows(t, manyResult, map[[2]any]int{
+	assertSQLiteRelationRows(t, manyResult, []string{"order_id", "product_name"}, map[[2]any]int{
 		{"O1", "Pen"}:   1,
 		{"O1", "Paper"}: 1,
 		{"O2", "Pen"}:   1,
@@ -205,8 +205,8 @@ func TestRelationQueryOnSQLiteJoinsThroughTheAlias(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if !reflect.DeepEqual(got.Raw.Columns, []string{"id", "name"}) || !reflect.DeepEqual(got.Raw.Rows, tc.want) {
-						t.Fatalf("columns/rows = %v/%v, want [id name]/%v", got.Raw.Columns, got.Raw.Rows, tc.want)
+					if !reflect.DeepEqual(got.Raw.Columns, []string{"order_id", "name"}) || !reflect.DeepEqual(got.Raw.Rows, tc.want) {
+						t.Fatalf("columns/rows = %v/%v, want the DECLARED result column names [order_id name]/%v", got.Raw.Columns, got.Raw.Rows, tc.want)
 					}
 				})
 			}
@@ -238,8 +238,8 @@ func TestRelationQueryOnSQLiteJoinsThroughTheAlias(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if !reflect.DeepEqual(got.Raw.Columns, []string{"id", "name"}) || !reflect.DeepEqual(got.Raw.Rows, want) {
-					t.Fatalf("columns/rows = %v/%v, want [id name]/%v", got.Raw.Columns, got.Raw.Rows, want)
+				if !reflect.DeepEqual(got.Raw.Columns, []string{"order_id", "product_name"}) || !reflect.DeepEqual(got.Raw.Rows, want) {
+					t.Fatalf("columns/rows = %v/%v, want the DECLARED result column names [order_id product_name]/%v", got.Raw.Columns, got.Raw.Rows, want)
 				}
 			})
 		}
@@ -249,10 +249,10 @@ func TestRelationQueryOnSQLiteJoinsThroughTheAlias(t *testing.T) {
 
 // Both queries select the mapped physical columns id and name. Preserve
 // multiplicity, NULL, and every projected value without imposing row order.
-func assertSQLiteRelationRows(t *testing.T, result driver.RelationQueryResult, want map[[2]any]int) {
+func assertSQLiteRelationRows(t *testing.T, result driver.RelationQueryResult, wantColumns []string, want map[[2]any]int) {
 	t.Helper()
-	if !reflect.DeepEqual(result.Raw.Columns, []string{"id", "name"}) {
-		t.Fatalf("columns=%v, want [id name]", result.Raw.Columns)
+	if !reflect.DeepEqual(result.Raw.Columns, wantColumns) {
+		t.Fatalf("columns=%v, want the DECLARED result column names %v: the answer is keyed to the declaration, not to the database columns", result.Raw.Columns, wantColumns)
 	}
 	got := make(map[[2]any]int)
 	for _, row := range result.Raw.Rows {
