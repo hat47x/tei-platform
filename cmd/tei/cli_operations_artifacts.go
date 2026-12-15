@@ -21,7 +21,7 @@ func runOperationsCommand(workspacePath, applicationID, outPath string) error {
 	if workspacePath == "" {
 		return fmt.Errorf("operations requires -workspace")
 	}
-	surface, err := operations.SurfaceWorkspace(workspacePath, applicationID)
+	surface, err := operations.SurfaceWorkspaceWithStandardComponents(workspacePath, applicationID)
 	if err != nil {
 		return err
 	}
@@ -205,7 +205,7 @@ func runPeriodsCommand(workspacePath, applicationID, statesFlag, stateFile, adva
 			states[period] = state
 		}
 	}
-	surface, err := operations.SurfaceWorkspace(workspacePath, applicationID)
+	surface, err := operations.SurfaceWorkspaceWithStandardComponents(workspacePath, applicationID)
 	if err != nil {
 		return err
 	}
