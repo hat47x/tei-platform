@@ -107,7 +107,39 @@ func ParseStandardComponent(source string) (standardcomponent.Component, error) 
 			if err != nil {
 				return out, p.errAt(nameTok, "context requires a name")
 			}
-			out.Context = append(out.Context, standardcomponent.ContextItem{Name: nameTok.Text})
+			ctx := standardcomponent.ContextItem{Name: nameTok.Text}
+			if t, err := p.peek(); err == nil && t.Text == "kind" {
+				_, _ = p.next()
+				kindTok, err := p.expect(TokenIdent)
+				if err != nil {
+					return out, p.errAt(kindTok, "context kind requires a value")
+				}
+				ctx.Kind = kindTok.Text
+			}
+			out.Context = append(out.Context, ctx)
+		case "requires":
+			_, _ = p.next()
+			componentTok, err := p.expect(TokenIdent)
+			if err != nil {
+				return out, p.errAt(componentTok, "requires requires a component identity")
+			}
+			component, err := core.ParseCanonicalID(componentTok.Text)
+			if err != nil {
+				return out, p.errAt(componentTok, err.Error())
+			}
+			requirement := standardcomponent.ComponentRequirement{Component: component}
+			if t, err := p.peek(); err == nil && t.Kind == TokenIdent && strings.HasPrefix(t.Text, "v") {
+				version, err := p.parseDeclaredVersion("required component version")
+				if err != nil {
+					return out, err
+				}
+				requirement.Version = version
+			}
+			if t, err := p.peek(); err == nil && t.Text == "optional" {
+				_, _ = p.next()
+				requirement.Optional = true
+			}
+			out.Requires = append(out.Requires, requirement)
 		case "function":
 			_, _ = p.next()
 			fn, err := p.parseStandardFunction()
@@ -116,7 +148,7 @@ func ParseStandardComponent(source string) (standardcomponent.Component, error) 
 			}
 			out.Functions = append(out.Functions, fn)
 		default:
-			return out, p.errAt(t, "expected plugin, kind, item-group, context, function or }")
+			return out, p.errAt(t, "expected plugin, kind, requires, item-group, context, function or }")
 		}
 	}
 	if err := p.expectEOF(); err != nil {
@@ -135,6 +167,18 @@ func (p *Parser) parseItemGroup() (standardcomponent.ItemGroup, error) {
 		return out, p.errAt(nameTok, "item-group requires a name")
 	}
 	out.Name = nameTok.Text
+	if t, err := p.peek(); err == nil && t.Text == "data" {
+		_, _ = p.next()
+		dataTok, err := p.expect(TokenIdent)
+		if err != nil {
+			return out, p.errAt(dataTok, "item-group data requires a semantic Data identity")
+		}
+		data, err := core.ParseCanonicalID(dataTok.Text)
+		if err != nil {
+			return out, p.errAt(dataTok, err.Error())
+		}
+		out.Data = data
+	}
 	if _, err := p.expect(TokenLBrace); err != nil {
 		return out, err
 	}
@@ -300,8 +344,49 @@ func (p *Parser) parseStandardFunction() (standardcomponent.Function, error) {
 				return out, p.errAt(ctxTok, "context requires a name")
 			}
 			out.Context = append(out.Context, ctxTok.Text)
+		case "capability":
+			if seen["capability"] {
+				return out, p.errAt(t, "duplicate capability clause")
+			}
+			seen["capability"] = true
+			_, _ = p.next()
+			refTok, err := p.expect(TokenIdent)
+			if err != nil {
+				return out, p.errAt(refTok, "capability requires a semantic capability identity")
+			}
+			ref, err := core.ParseCanonicalID(refTok.Text)
+			if err != nil {
+				return out, p.errAt(refTok, err.Error())
+			}
+			out.Capability = ref
+		case "pattern":
+			if seen["pattern"] {
+				return out, p.errAt(t, "duplicate pattern clause")
+			}
+			seen["pattern"] = true
+			_, _ = p.next()
+			refTok, err := p.expect(TokenIdent)
+			if err != nil {
+				return out, p.errAt(refTok, "pattern requires an Application Pattern identity")
+			}
+			ref, err := core.ParseCanonicalID(refTok.Text)
+			if err != nil {
+				return out, p.errAt(refTok, err.Error())
+			}
+			out.Pattern = ref
+		case "validation":
+			_, _ = p.next()
+			refTok, err := p.expect(TokenIdent)
+			if err != nil {
+				return out, p.errAt(refTok, "validation requires a semantic validation identity")
+			}
+			ref, err := core.ParseCanonicalID(refTok.Text)
+			if err != nil {
+				return out, p.errAt(refTok, err.Error())
+			}
+			out.Validations = append(out.Validations, ref)
 		default:
-			return out, p.errAt(t, "expected intent, input, output, context or }")
+			return out, p.errAt(t, "expected intent, input, output, context, capability, pattern, validation or }")
 		}
 	}
 	return out, nil
@@ -384,12 +469,25 @@ func ParseStandardBinding(source string) (standardcomponent.Binding, error) {
 			if !ok || group == "" || item == "" {
 				return out, p.errAt(refTok, "item must be <group>.<item>")
 			}
+			t, err := p.peek()
+			if err != nil {
+				return out, err
+			}
+			if t.Text == "of" {
+				_, _ = p.next()
+				aliasTok, err := p.expect(TokenIdent)
+				if err != nil {
+					return out, p.errAt(aliasTok, "item of requires <group>.<item> or <component>/<group>.<item>")
+				}
+				out.Items = append(out.Items, standardcomponent.ItemBinding{Group: group, Item: item, Of: aliasTok.Text})
+				continue
+			}
 			if _, err := p.expect(TokenArrow); err != nil {
 				return out, err
 			}
 			attrTok, err := p.expect(TokenIdent)
 			if err != nil {
-				return out, p.errAt(attrTok, "item requires a semantic attribute")
+				return out, p.errAt(attrTok, "item requires a semantic attribute or of <alias>")
 			}
 			attribute, err := core.ParseCanonicalID(attrTok.Text)
 			if err != nil {
