@@ -298,7 +298,7 @@ type decisionDerivedReport struct {
 	Value                 string                           `json:"value,omitempty"`
 	Undecided             string                           `json:"undecided,omitempty"`
 	EvaluatedRules        []string                         `json:"evaluatedRules"`
-	UndecidedReasons      []decisionDerivedUndecidedReport  `json:"undecidedReasons,omitempty"`
+	UndecidedReasons      []decisionDerivedUndecidedReport `json:"undecidedReasons,omitempty"`
 	ReplacedByPredecessor string                           `json:"replacedByPredecessor,omitempty"`
 }
 
