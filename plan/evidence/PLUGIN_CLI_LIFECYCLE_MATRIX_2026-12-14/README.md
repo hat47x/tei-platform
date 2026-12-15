@@ -630,6 +630,18 @@ plugin-runtime-plan: 同上                                       requiredFlags=
 - **selection**: 製品コードは `Catalog.SelectedRequirements` 一箇所（本サイクルで2件を統合）。残る2箇所（inventory の direct-only・plugin_plan の fallback）は意図的で、コメントまたは文書で区別されている。
 - **version**: `CompatibleMajor` は `model.go:206` の一箇所。19箇所の呼び出しがすべて通る。`adoption.go` の `majorOf` は薄い wrapper（定義1・呼び出し1）。
 
+### 10.8 Lock 経路の選択判定監査
+
+[oss-lock-path-audit.md](oss-lock-path-audit.md) — 委任した子が失敗したため引き取って実施。
+
+- **Lock 経路は共有規則を使う**: `BuildLock`/`ReissueLock` は `ResolveEnvironment`、
+  `BuildLockScoped`/`ReissueLockScoped`/`UpdateRuntimeLockScoped` は
+  `DefinitionsSelectedBy` → `SelectedRequirements`。CLI 側は own predicate を持たない。
+- **bundle 経由の選択は Lock に載る**（実測）: plugin を直接指定せず bundle だけを
+  指名する Workspace で `tei plugin-lock` → `tei.auth.standard@1.0.0` が pin された。
+- **独自述語は見つからなかった**。選択は `Catalog.SelectedRequirements`、版は
+  `Catalog.CompatibleMajor` で一箇所。
+
 ## 12. 次の担当へ渡す判断
 
 1. **#951**: `language-plugin`・`operator`・`test-diagnostic` を `CapabilityKind` として採用するか、`ExternalRequirement` や別軸のままにするか。採用しないなら、P0-3 の「共通基盤を完成」の定義をこの三つを除いた範囲へ書き換える。
