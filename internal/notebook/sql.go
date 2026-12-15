@@ -22,6 +22,13 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+// Trial limits apply to one sql() invocation, not to an entire session.
+// The row limit bounds materialized rows, not database work or cell size.
+const (
+	notebookSQLTimeout = 60 * time.Second
+	notebookSQLMaxRows = 100_000
+)
+
 // sqlHandle is the lazily opened database behind a session. A notebook with no
 // sql() cell never opens a database.
 type sqlHandle struct {
@@ -43,6 +50,12 @@ func (h *sqlHandle) Close() error {
 // values actually read, because two drivers report different type names for
 // the same value.
 func (s *Session) SQL(query string) (*Table, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), notebookSQLTimeout)
+	defer cancel()
+	return s.sqlWithContext(ctx, query, notebookSQLMaxRows)
+}
+
+func (s *Session) sqlWithContext(ctx context.Context, query string, maxRows int) (*Table, error) {
 	if strings.TrimSpace(s.dbPath) == "" {
 		return nil, fmt.Errorf("sql() needs a database; pass -db <path or postgres://...> to tei notebook")
 	}
@@ -50,14 +63,17 @@ func (s *Session) SQL(query string) (*Table, error) {
 	if err != nil {
 		return nil, err
 	}
-	handle, err := s.openDatabase()
+	if err := ctx.Err(); err != nil {
+		return nil, sqlReadFailure(ctx, isPostgresDSN(s.dbPath), "sql()", err)
+	}
+	handle, err := s.openDatabase(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return queryTable(handle, normalized)
+	return queryTable(ctx, handle, normalized, maxRows)
 }
 
-func (s *Session) openDatabase() (*sqlHandle, error) {
+func (s *Session) openDatabase(ctx context.Context) (*sqlHandle, error) {
 	if s.db != nil {
 		return s.db, nil
 	}
@@ -69,9 +85,9 @@ func (s *Session) openDatabase() (*sqlHandle, error) {
 		if err != nil {
 			return nil, sqlDriverFailure(true, "open database", err)
 		}
-		if err := db.Ping(); err != nil {
+		if err := db.PingContext(ctx); err != nil {
 			_ = db.Close()
-			return nil, sqlDriverFailure(true, "connect to database", err)
+			return nil, sqlReadFailure(ctx, true, "connect to database", err)
 		}
 		s.db = &sqlHandle{db: db, postgres: true, display: display}
 		return s.db, nil
@@ -86,9 +102,9 @@ func (s *Session) openDatabase() (*sqlHandle, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open database %s: %w", resolved, err)
 	}
-	if err := db.Ping(); err != nil {
+	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("open database %s: %w", resolved, err)
+		return nil, sqlReadFailure(ctx, false, "connect to database", err)
 	}
 	s.db = &sqlHandle{db: db, display: resolved}
 	return s.db, nil
@@ -120,6 +136,15 @@ func sqlDriverFailure(postgres bool, stage string, err error) error {
 		return fmt.Errorf("%s: PostgreSQL driver error (connection details redacted)", stage)
 	}
 	return fmt.Errorf("%s: %w", stage, err)
+}
+
+// sqlReadFailure recognizes cancellation only from our own context, never
+// from untrusted PostgreSQL driver text.
+func sqlReadFailure(ctx context.Context, postgres bool, stage string, err error) error {
+	if contextErr := ctx.Err(); contextErr != nil {
+		return fmt.Errorf("%s: %w", stage, contextErr)
+	}
+	return sqlDriverFailure(postgres, stage, err)
 }
 
 // singleReadOnlyStatement refuses more than one statement and any statement
@@ -204,43 +229,48 @@ func firstKeyword(query string) string {
 // queryTable runs one query and converts every value to a notebook scalar.
 // A driver value the conversion does not know is kept as text rather than
 // dropped, so a reader sees what was actually returned.
-func queryTable(handle *sqlHandle, query string) (*Table, error) {
-	context := context.Background()
+func queryTable(ctx context.Context, handle *sqlHandle, query string, maxRows int) (*Table, error) {
 	var rows *sql.Rows
 	var err error
 	var transaction *sql.Tx
 	if handle.postgres {
-		transaction, err = handle.db.BeginTx(context, &sql.TxOptions{ReadOnly: true})
+		transaction, err = handle.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
-			return nil, sqlDriverFailure(handle.postgres, "begin read-only transaction", err)
+			return nil, sqlReadFailure(ctx, handle.postgres, "begin read-only transaction", err)
 		}
 		defer func() { _ = transaction.Rollback() }()
-		rows, err = transaction.QueryContext(context, query)
+		rows, err = transaction.QueryContext(ctx, query)
 	} else {
-		rows, err = handle.db.QueryContext(context, query)
+		rows, err = handle.db.QueryContext(ctx, query)
 	}
 	if err != nil {
-		return nil, sqlDriverFailure(handle.postgres, "query", err)
+		return nil, sqlReadFailure(ctx, handle.postgres, "query", err)
 	}
 	defer rows.Close()
 
 	names, err := rows.Columns()
 	if err != nil {
-		return nil, sqlDriverFailure(handle.postgres, "query columns", err)
+		return nil, sqlReadFailure(ctx, handle.postgres, "query columns", err)
 	}
 	columnTypes, err := rows.ColumnTypes()
 	if err != nil {
-		return nil, sqlDriverFailure(handle.postgres, "query column types", err)
+		return nil, sqlReadFailure(ctx, handle.postgres, "query column types", err)
 	}
 	table := NewTable(names)
 	for rows.Next() {
+		if err := ctx.Err(); err != nil {
+			return nil, sqlReadFailure(ctx, handle.postgres, "read rows", err)
+		}
+		if len(table.Rows) >= maxRows {
+			return nil, fmt.Errorf("sql(): result exceeds %d rows; narrow the SQL query", maxRows)
+		}
 		values := make([]any, len(names))
 		pointers := make([]any, len(names))
 		for i := range values {
 			pointers[i] = &values[i]
 		}
 		if err := rows.Scan(pointers...); err != nil {
-			return nil, sqlDriverFailure(handle.postgres, fmt.Sprintf("scan row %d", len(table.Rows)), err)
+			return nil, sqlReadFailure(ctx, handle.postgres, fmt.Sprintf("scan row %d", len(table.Rows)), err)
 		}
 		row := make([]Value, len(names))
 		for i, value := range values {
@@ -253,11 +283,17 @@ func queryTable(handle *sqlHandle, query string) (*Table, error) {
 		table.Rows = append(table.Rows, row)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, sqlDriverFailure(handle.postgres, "read rows", err)
+		return nil, sqlReadFailure(ctx, handle.postgres, "read rows", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, sqlReadFailure(ctx, handle.postgres, "read rows", err)
 	}
 	table.inferColumnKinds()
 	if err := table.Validate(); err != nil {
 		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, sqlReadFailure(ctx, handle.postgres, "read rows", err)
 	}
 	return table, nil
 }
