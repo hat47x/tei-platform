@@ -103,7 +103,7 @@ python3 -I tools/reference-first-web-two-unit-e1/inspect_artifact_exclusion.py \
   宣言は**レビュアーが表明する主張であり、証明ではない**。許可の比較は合成シンボルの入口でしか見ないので、付け替えの宣言だけで任意のパッケージへ許可を移せてしまう。そこで受理した宣言ごとに、検査を走らせた作業ツリー（`--repo-root`、既定は現在のディレクトリ）に対して次の機械的な最低限の確認をし、一つでも外れると失敗する（出力の `renameTreeProblems`）：旧のディレクトリに非テストの `.go` が一つも無い／新のディレクトリに非テストの `.go` がある／旧と新が同じ親ディレクトリにある（`tei/internal/security/...` の中での付け替えなど）。旧の公開APIが新にあることまでは確かめられない（旧は候補に無く、比較元の版はこのスクリプトから読めない）ので、新に何が入っているかは判定器ファイルの差分のレビューで確かめる。このリポジトリには CODEOWNERS が無く、レビュー必須の規則はこの検査では強制しない。
   #8532 の宣言（`decidedbinding` ← `identitylink`）は純粋な改名ではない。新しいパッケージは人物の結び付けのAPI（`person.go` の `ResolvePerson`・`ProvisionPerson`・`RevokePerson`・`SubjectFromIdentityLink`）も含むので、成果物に許される範囲は実質として広がる。この宣言は、その人物結び付けのコードが許可される結び付けパッケージの一部であることを意図したものだと表明する（オーナーが #8532 で決めた）。
   旧が比較元の許可に無い宣言のうち、比較元の判定器に無い新規の宣言は `stale` に載って失敗する。比較元に既にある同じ宣言は取り込み後の継承なので `staleInherited` の警告にとどめ、成功する。継承された宣言は、後のPRで消す。
-`effective_allowance.json` はレビュー用の記録で、`--write-allowance` で更新する。重複や一覧間の重なりは検査で拒否する。
+  `effective_allowance.json` はレビュー用の記録で、`--write-allowance` で更新する。重複や一覧間の重なりは検査で拒否する。
 - **Browser**：ディレクトリ内の全ファイルのbyte全体を、合成Credential（`*-secret`・Fixture path）、秘密鍵・クラウド鍵の形、DSN（`postgres://`等とkeyword形式）、サーバ限定のimport名、`sourceMappingURL`・`.map`ファイル、実行形式/WebAssemblyの先頭で走査する。
 - 出力JSONは、検査済みシンボル数、禁止ヒット数、許可リスト件数、Browserの走査ファイル数を含む。
 - **限界**：`nm`はリンクされたシンボルであり、到達可能性・実行は示さない。禁止リストは標準ライブラリと`tei/`配下に偏っており、第三者依存（外部module）の混入は範囲外である。Browser走査は固定パターンのbyte照合で、任意のsecretの不存在は証明しない。**エンコード回避（UTF-16、分割した文字列、base64、URLエンコード、大文字小文字の変更）は検出できない**。このため「実成果物で示す」より弱い主張（実成果物に対する既知パターンの静的観測）にとどまる。Browser内のsymlink（ファイル・ディレクトリ）は走査できないため、検出した時点で失敗にする。許可リストの混入は除去されていない。Builder/Lock、Acceptance、本番Provider・TLS・CSRFの証明ではない。
