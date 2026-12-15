@@ -31,6 +31,7 @@
 | 18 | [標準業務部品の適用と個別化](standard-components/README.md) | Goだけ | 一つのプラグイン標準部品（ログイン）を、二つのApplicationが別々のBindingで使う。共通の意味Data、案件ごとのDatabase alias・時計・optional項目の差を`tei standard-bindings`で読み、`resolved`と`partial`を区別する。**実Plugin・実DB・認証・Effectは未確認** |
 | 19 | [設計資産をフィーチャ単位へ広げる三つの段階](project-index/README.md) | Goだけ | 単一の`*.tei.md`（未索引）、索引一枚、親子三枚のWorkspaceを並べ、`tei project-index`の`mode`・読み順・宣言/観測参照・`-trace sales`の経路を比べる。**意味の受理・Build・実行は未確認** |
 | 20 | [公開契約として遠隔に問い合わせる（remote-supply）](remote-supply/README.md) | Goと出荷CLI・実HTTP | 業務Operation（capability＋command pattern＋`bind http-api`＋environmentのsecret）から `operation-api` が経路・型・security方式名を導出し、その公開文書を `external-contract` が取込み、`external-call` が実HTTPで送出・照会・再実行をjournalで判定する。`tools/reference-remote-supply` は**公開文書だけ**を見る供給側の実装。`composition` の同一契約をlocal実装と遠隔実装で満たす対比も試験で固定。**2xxは外部効果の証拠ではない。単位・期間・相手先の業務意味は文書が述べない** |
+| 21 | [標準業務部品を意味で合成する](standard-component-composition/README.md) | Goだけ | 項目群のData scope、同一部品・部品間のalias（1属性を共有）、`requires`による部品間接続、機能が名指すCapability/Pattern/Validationの合成を`tei standard-bindings`で読み、診断0件・`resolved`と`partial`・補完候補を確かめる。**実Plugin・実DB・認証・Effect・呼出しは未確認** |
 
 ## 投影コマンドを実演する例
 
