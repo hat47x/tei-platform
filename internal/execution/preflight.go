@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"tei/internal/command"
 	"tei/internal/core"
 	"tei/internal/ir"
 	"tei/internal/runlog"
@@ -100,8 +101,52 @@ type Preflight struct {
 	// Runnable is the one-line answer: the plan may start or resume now.
 	// A refusal or a blocked step makes it false. It is a declaration-time
 	// answer, not a reservation: another process may start the run first.
-	Runnable        bool     `json:"runnable"`
-	AuthorityLimits []string `json:"authorityLimits"`
+	Runnable bool `json:"runnable"`
+	// DeclaredRequirements names every capability declaration the configured
+	// execution environment does not supply (receipt required, detailGuard
+	// digest). It is reported for attended and unattended plans alike: a
+	// person reading the answer sees the declaration before running, and the
+	// runner stops an unattended run on it.
+	DeclaredRequirements []DeclaredRequirement `json:"declaredRequirements,omitempty"`
+	// Delegation is the per-step material a scheduler or an executor
+	// selection reads before it hands work to another execution
+	// environment: which execution class each operation falls into, and
+	// whether that work may be delegated to an environment that answers
+	// only "admitted". It is omitted when the World was not supplied, because
+	// "not read" must not be written as "nothing to delegate".
+	Delegation []DelegationStep `json:"delegation,omitempty"`
+	// Evidence states what a run of this plan would record, so a person
+	// deciding whether to run can see the record before it exists. It is
+	// derived from what the caller supplied, not from a flag this package
+	// invents: a journal is a journal, a lifecycle store is a store.
+	Evidence        RunEvidence `json:"evidence"`
+	AuthorityLimits []string    `json:"authorityLimits"`
+}
+
+// DelegationStep is one plan operation's delegation material.
+//
+// It is a projection: the class, the remote binding and the eligibility reason
+// are the ones the operation contract publishes, derived from the same
+// declarations by the same functions. A caller must not re-derive them
+// differently, so the profile names the operation rather than copying a second
+// rule set into the planner.
+type DelegationStep struct {
+	Operation string `json:"operation"`
+	Class     string `json:"class"`
+	// Eligible states whether work may be handed to an execution environment
+	// that answers only an admission. A declared data effect makes it
+	// ineligible: an admission is not proof the effect landed.
+	Eligible bool `json:"eligible"`
+	// Reason names what would be lost by delegating anyway, or why nothing
+	// is lost.
+	Reason string `json:"reason"`
+	// Entry names the declared remote binding entry, when the capability
+	// declares one. It is the declaration's own word.
+	Entry string `json:"entry,omitempty"`
+	// Lookup states how a resume of this step would be looked up, when the
+	// step declares a remote binding. A step that runs here has no external
+	// lookup: its receipt is the run journal and the command lifecycle.
+	Lookup *DelegationLookup `json:"lookup,omitempty"`
 }
 
 // PreflightRequest is what a preflight reads. Nothing here writes.
@@ -130,6 +175,22 @@ type PreflightRequest struct {
 	// answer sees the resolved state instead of having to run the lookup by
 	// hand. It must read only: the runner is the part that acts on an answer.
 	Resolve StepResolver
+	// World is the loaded declarations. It is read only to answer which
+	// capability declarations a plan step would trip over; a request without
+	// it reports no declared requirement, which is "not checked" rather than
+	// "nothing is declared".
+	World ir.World
+	// Supplied is what the caller states its execution environment provides.
+	// The zero value states nothing, and a capability declaring receipt or
+	// detailGuard is then reported as unsatisfied instead of assumed met.
+	Supplied SuppliedRequirements
+	// LifecycleStore, when set and Resolve is nil, is where recorded attempts
+	// are read from and where an executed run writes its receipts. The
+	// preflight derives the receipt key from its own run key and attempt
+	// (ReceiptKeys), so a reader built here and a writer built by the runner
+	// from Attempt name the same operation identically. Supplying Resolve
+	// instead keeps the caller in charge of the mapping.
+	LifecycleStore command.StageLifecycle
 }
 
 // PreflightRun decides what the plan would do, without doing it.
@@ -182,6 +243,19 @@ func PreflightRun(req PreflightRequest) (Preflight, error) {
 	out.Action = string(decision.Action)
 	out.Attempt = decision.Attempt
 	out.FenceEpoch = decision.FenceEpoch
+	out.Evidence = runEvidenceFor(out, req.Journal != nil, req.LifecycleStore != nil)
+	// The resolver asks about the attempt before this one: that is the attempt
+	// whose outcome is unknown. An attempt number below one means nothing has
+	// been sent yet, and the lifecycle then answers not-applied by having no
+	// record, which is correct and not a fabricated answer.
+	resolve := req.Resolve
+	if resolve == nil && req.LifecycleStore != nil {
+		lookupAttempt := decision.Attempt - 1
+		if lookupAttempt < 0 {
+			lookupAttempt = 0
+		}
+		resolve = ResolveFromLifecycle(req.LifecycleStore, ReceiptKeys(out.RunKey, lookupAttempt))
+	}
 	out.Decision = decision.Reason
 
 	// A refusal decided nothing about the operations. Listing them as ready
@@ -205,6 +279,17 @@ func PreflightRun(req PreflightRequest) (Preflight, error) {
 		unresolved = append([]string{}, last.Unresolved...)
 	}
 	out.PreconditionsChecked = plan.Autonomy == "unattended"
+
+	// The declared requirements are reported for every run, attended or not:
+	// a person reading the answer sees the declaration before running. The
+	// stop below applies them only where nobody is present to notice the gap.
+	out.DeclaredRequirements = DeclaredRequirementReport(req.World, plan, req.Supplied)
+	requirementStops := RequirementStops(req.World, plan, req.Supplied)
+	// The delegation material is a read-only projection of the same
+	// declarations. It is reported even for a refused run: a person deciding
+	// which work may leave this host needs the answer whatever the run's own
+	// decision is.
+	out.Delegation = DelegationStepsForPlan(req.World, plan)
 
 	for _, operation := range plan.Operations {
 		if containsStep(settled, string(operation)) {
@@ -234,8 +319,8 @@ func PreflightRun(req PreflightRequest) (Preflight, error) {
 			// answers are reported, not acted on: this preflight never settles
 			// a step, never clears the unresolved record, and never claims the
 			// run may proceed past it.
-			if req.Resolve != nil {
-				outcome, resolveErr := req.Resolve(context.Background(), operation)
+			if resolve != nil {
+				outcome, resolveErr := resolve(context.Background(), operation)
 				switch {
 				case resolveErr != nil:
 					detail := reasonUnresolvedEffect + " (the lookup failed: " + resolveErr.Error() + ")"
@@ -271,6 +356,22 @@ func PreflightRun(req PreflightRequest) (Preflight, error) {
 			continue
 		}
 		if out.PreconditionsChecked {
+			// A declared requirement the configured environment does not
+			// supply is a stop of its own, and it is asked before the
+			// caller's preconditions: the run would stop here whatever the
+			// period says, because reporting success without the receipt or
+			// the guard is the loss the declaration exists to prevent.
+			if requirementStops != nil {
+				if reason := requirementStops(operation); reason != "" {
+					out.Steps = append(out.Steps, PreflightStep{
+						Operation: string(operation),
+						Status:    StepBlocked,
+						Detail:    reason,
+					})
+					out.StopAt = string(operation)
+					continue
+				}
+			}
 			reason := reasonNoPreconditionCheck
 			if req.Preconditions != nil {
 				reason = req.Preconditions(operation)

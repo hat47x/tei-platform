@@ -54,6 +54,53 @@
 
 この結果の限界: 両テーマの変更は主にGoパッケージ内部と非Go資産（README・設計記録）にあり、AELは非Go資産を読まない。したがって「違反なし」は「Goの構成・依存・規約・制約の範囲で新しい違反なし」を意味し、テーマの内容の正しさや文書の整合を意味しない。今回の適用では、規則の追加も削除も必要と判断しなかった。将来、非Go資産の規約を検査する場合は、既存の文書・CI検査を再利用する新しい規則種別の設計が要る。
 
+### 並列開発への継続適用（2026-12-15追記、#8878 統合後の main で実測）
+
+#8805・#8835・#8878 を統合した main（この追記時点のHEAD）で、宣言・検査・CI接続の現在状態を実測した。
+
+| 確認したいこと | 実行したもの | 実測結果 |
+| --- | --- | --- |
+| 静的検査が main で通る | `tei ael check -root . -format text` | `packages=599 components=6 rules=11 findings=0 errors=0 warnings=0`、`status: clean`、終了コード0。`scope`は`files=6334 build-tagged-skipped=88 nestedModules=2` |
+| CIで検証条件が実行される | `.github/workflows/tei-repository-health-ci.yml` のrepository-healthジョブ記録 | `PASS tei ael check -root .`、`PASS tei ael verify -root .`（`TEI_AEL_VERIFY=1`）、`PASS readme-bdd -discover` を確認 |
+| Windows実行環境の制約 | 同一環境で `tei ael verify -root .` | `verifications=4 passed=2 failed=2 not-run=0`、終了コード1。失敗は2件のcommand条件（`go test ./internal/ael` と `go test -run TestAEL ./cmd/tei`）で、子プロセスの`%TEMP%`書き込みが拒否されるため。test-presence 2件は合格。健康確認スクリプトは変数がなければverifyを実行せず「未実行」と表示する（#8835の設計どおり） |
+| README駆動BDDの継続接続 | `go run ./tools/readme-bdd -discover -json` | 8 README・28例すべてPASS。`ael/README.md` の A1（宣言とソースの一致はclean）・A2（未所有パッケージは終了コード1と violations）を含む |
+
+引き続き他セッションのオープンPRへ同じ方法で適用した。baseとheadを別worktreeに取り、AELの検証条件が片側に存在しないため`verifications`を除いた同一宣言で実行した。
+
+| テーマ | PR | base | head | packages | findings (base → head) |
+| --- | --- | --- | --- | --- | --- |
+| 派生根拠の可視化（decide） | #8914 | `4f6a603357` | `75ab78e022` | 599 → 597 | 0件 → 0件 |
+| 表示文言解決部品の移動（targetgen） | #8915 | `4f6a603357` | `81216aef0e` | 599 → 597 | 0件 → 0件 |
+
+どちらも新しい違反は検出されなかった。`packages`が2件減るのは、#8915が`internal/messageresolve`を`tools/reference-first-web-target/messageresolve`へ移したことによる移動であり、検出対象の削除ではない。注意すべきは、この2件差がパッケージ総数の報告としてしか現れない点である。
+
+### AELが観測できない制約の実例（#8529）
+
+#8529は「内部実装を成果物の部品へ移す」変更である。AELの import 解析では、`internal/settingmaint/message_text.go`・`message_text_save.go`のimportはbase/headで同一（`fmt`・`tei/internal/core`・`tei/internal/messagedecl`）であり、import辺の変化は0件だった。制約として重要なのは、同じ2ファイルのdoc commentが「読み側は `internal/messageresolve`」から「読み側は `tools/reference-first-web-target/messageresolve`」へ書き換わった点である。AELはimport・記号・構成・規約を読み、コメントを読まないので、この責務境界の変化は検出しない。
+
+- 実例: `internal/settingmaint/message_text.go` のdoc commentが`tools/reference-first-web-target/messageresolve`を指す（PR #8529の差分）。
+- 反例（AELが観測するもの）: 同じPRの`tools/reference-first-web-target/` 15ファイルと`internal/settingmaint/` 3ファイルの移動そのものは、`packages`総数の変化としてAELに現れる。domain→toolingへのimport辺が新たに生じた場合は`AEL_FORBIDDEN_DEPENDENCY`で捕捉する（今回は発生していない）。
+
+判断: この制約はAELの新しい規則種別（コメント参照の検査）で扱わない。コメントの整合は既存の文書検査（`tools/repository-plan-check`）とREADME駆動BDDが持ち、AELはGoの構造に徹する。AELを巨大な開発管理システムへ膨らませないための方針である。
+
+### 既存機構との相互関係（2026-12-16整理）
+
+AELを他の機構と混同しないため、何がどの対象を扱うかを整理した。いずれも main の実物を読んで確認した。
+
+| 機構 | 扱う対象 | AELとの関係 |
+| --- | --- | --- |
+| `index.tei.md`（project-index） | Workspaceの意味Sourceの特徴・所有・参照・読み順。mainにあるファイルは `examples/` と `testdata/` 配下のみ | 無関係。AELはWorkspaceの意味Sourceを扱わず、リポジトリのGoパッケージを扱う。AELの宣言ファイルはWorkspaceの設計資産ではないので、indexの対象外 |
+| Source Index（`tei source-index`） | Workspaceが管理するSourceの版・位置・指紋 | 無関係。AELのスキャンは`go/build`と`go/parser`によるGoソース読み取りで、Source Indexの記録を使わない |
+| CI選択機構（`tools/repository-ci-selection` と `testdata/ci-selection-catalog.json`） | テスト名 → 実行ワークフローの対応（postgres-unrun-suites系） | 独立。AELはカタログへのテスト登録ではなく、`tools/repository-health-check.sh` の手順（`tei ael check`・`tei ael verify`・`readme-bdd -discover`）として組み込んだ |
+| `tei-repository-health-ci.yml` | `pull_request`/`push`（branches: [main]）、`paths-ignore: ['plan/**','docs/**']` | AELの検査が走る経路。Goパスの変更を含むPRで実行される。`plan/`・`docs/`のみの変更は対象外（#7070の軽量lane設計） |
+| `tei-docs-plan-ci.yml` | `plan/`・`docs/`のみの変更向け（`repository-health-check.sh --docs-only`） | AELは実行しない。`--docs-only`分支にcheck/verify/discoveryを置かない設計（#8835） |
+| `plan/NOW.md` | 製品到達点の優先順位 | AELは現れない。AELは到達点そのものではなく、多数並列開発で変更の適合性を継続確認するための基盤 |
+
+### 次の追補で確認すべきこと
+
+- `internal/`の下位分割は、実測した依存辺と設計文書の裏付けが揃ってから。本追記の時点では#8915の`packages`差分（599→597）以上の情報が出ていない。
+- AELの宣言を変更するPRでは、`go test ./internal/ael`と`go test -run TestAEL ./cmd/tei`を`tei ael verify`が実行する。CI（Linux）では実行でき、Windows実行環境ではcommand条件が`%TEMP%`で失敗することを記録済み。
+
 ## 根拠
 
 - `internal/ael`の試験: 宣言の拒否、被覆・重複、層違反、モジュール方針、規約、検証条件、出力パイプの待機、期限。
