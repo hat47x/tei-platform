@@ -196,9 +196,8 @@ func TestResolutionMappingRefusesAResolvedModelFromElsewhere(t *testing.T) {
 	}
 }
 
-// An open conflict leaves its identity out of the resolved model, so the diff
-// sees a Data removal -- which has no operation. Decision ① refuses the whole
-// candidate with the reason, instead of applying the expressible remainder.
+// An unresolved review is a reason to refuse the whole candidate, not a
+// request to remove an element that is absent from the resolved model.
 func TestResolutionMappingRefusesTheWholeCandidateOnAnOpenConflict(t *testing.T) {
 	base := mappingModel(mappingData("sales.order", "Order"))
 	ours := mappingModel(mappingData("sales.order", "Order (ours)"))
@@ -220,8 +219,51 @@ func TestResolutionMappingRefusesTheWholeCandidateOnAnOpenConflict(t *testing.T)
 	}
 	if inexpressible[0].Category != threeelement.DiffCategoryData ||
 		inexpressible[0].ID != "sales.order" ||
-		inexpressible[0].Reason != InexpressibleReasonDataRemoval {
-		t.Fatalf("inexpressible = %+v, want the data removal reason", inexpressible)
+		inexpressible[0].Reason != InexpressibleReasonConflictLeftOpen {
+		t.Fatalf("inexpressible = %+v, want the open conflict reason", inexpressible)
+	}
+}
+
+// A conflict that contributes no diff entry must still block an otherwise
+// expressible rename. Test actual merge/resolve results, not a fabricated list.
+func TestResolutionMappingRefusesOpenConflictAlongsideRename(t *testing.T) {
+	for _, tc := range []struct {
+		name, category, id string
+		change             func(ours, theirs *threeelement.ThreeElementModel)
+	}{
+		{"add-add", threeelement.DiffCategoryData, "sales.order_line", func(ours, theirs *threeelement.ThreeElementModel) {
+			ours.DataElements = append(ours.DataElements, mappingData("sales.order_line", "OrderLine"))
+			theirs.DataElements = append(theirs.DataElements, mappingData("sales.order_line", "OtherLine"))
+		}},
+		{"duplicate-identity", threeelement.DiffCategoryData, "sales.order_line", func(ours, theirs *threeelement.ThreeElementModel) {
+			ours.DataElements = append(ours.DataElements, mappingData("sales.order_line", "OrderLine"),
+				mappingData("sales.order_line", "OtherLine"))
+		}},
+		{"header", threeelement.DiffCategoryModel, "name", func(ours, theirs *threeelement.ThreeElementModel) {
+			ours.Name, theirs.Name = "Ours", "Theirs"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := mappingModel(mappingData("sales.order", "Order"))
+			ours := mappingModel(mappingData("sales.order", "order"))
+			theirs := mappingModel(mappingData("sales.order", "Order"))
+			tc.change(&ours, &theirs)
+			candidate, refused, resolution, err := mappingRun(t, base, ours, theirs, mappingDeclaration(base))
+			if err != nil {
+				t.Fatalf("map: %v", err)
+			}
+			if len(resolution.Unresolved) != 1 || resolution.Unresolved[0].Category != tc.category ||
+				resolution.Unresolved[0].ID != tc.id {
+				t.Fatalf("expected the open conflict: %+v", resolution.Unresolved)
+			}
+			if candidate.ID != "" || len(candidate.Delta) != 0 || len(candidate.Evidence) != 0 {
+				t.Fatalf("partial candidate escaped: %+v", candidate)
+			}
+			if len(refused) != 1 || refused[0].Category != tc.category || refused[0].ID != tc.id ||
+				refused[0].Reason != InexpressibleReasonConflictLeftOpen {
+				t.Fatalf("expected open conflict refusal: %+v", refused)
+			}
+		})
 	}
 }
 

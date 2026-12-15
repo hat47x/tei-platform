@@ -126,6 +126,8 @@ type InexpressibleDiff struct {
 // The closed reasons a diff can be inexpressible. Each names what is missing,
 // so lifting one later is a deliberate extension of the operation vocabulary.
 const (
+	// InexpressibleReasonConflictLeftOpen: no candidate may omit an unresolved review.
+	InexpressibleReasonConflictLeftOpen = "conflict-left-open"
 	// InexpressibleReasonDataRemoval: the 14 operations cannot delete a Data.
 	InexpressibleReasonDataRemoval = "data-removal-has-no-operation"
 	// InexpressibleReasonCategoryNoOperation: the category has no operation.
@@ -200,6 +202,19 @@ func MapResolutionToCandidate(
 	if threeelement.ModelFingerprint(resolved) != threeelement.ModelFingerprint(resolution.Resolved) {
 		return Candidate{}, nil, fmt.Errorf(
 			"the resolved model is not the one the resolution produced: the mapping does not apply a resolution to a different model")
+	}
+
+	// An open conflict may be absent from both models, or retain its base
+	// header value. A diff cannot establish that the review was settled.
+	if len(resolution.Unresolved) != 0 {
+		refused := make([]InexpressibleDiff, 0, len(resolution.Unresolved))
+		for _, open := range resolution.Unresolved {
+			refused = append(refused, InexpressibleDiff{
+				Category: open.Category, ID: open.ID, Reason: InexpressibleReasonConflictLeftOpen,
+			})
+		}
+		sortInexpressible(refused)
+		return Candidate{}, refused, nil
 	}
 
 	diff := threeelement.DiffModels(base, resolved)
