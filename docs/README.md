@@ -21,9 +21,11 @@
 | 要求と検証根拠のつながり | [上位の受け入れシナリオとの追跡関係](../plan/UPSTREAM_ACCEPTANCE_SCENARIO_TRACEABILITY.md) | [TEIの計画](../plan/README.md) |
 | 宣言をどこに書くか（構文の参照） | [構文の参照](syntax-reference.md) | [はじめてTEIを読む方へ](for-readers.md) |
 | 現在どこまで動くか | [現在の実装状況](status.md) | [TEIの計画](../plan/README.md) |
+| 構成・依存関係・実装規約・検証条件を宣言して検査する | [AELによる構成の宣言と検査](ael.md) | [全体構成](architecture.md) |
 | 実際に動かす | [TEIを動かす](getting-started.md) | [現在の実装状況](status.md) |
 | 小さい例から順に試す | [実行できる例](../examples/README.md) | [TEIを動かす](getting-started.md) |
 | 新しい案件を始める | [案件を始めるためのテンプレート](../templates/README.md) | [TEIを動かす](getting-started.md) |
+| 設計資産をフィーチャ単位に分け、初見者の読み順を得る | [設計資産をフィーチャ単位に分ける](project-index.md) | [設計資産のフィーチャ単位モジュール化](../plan/design/PROJECT_INDEX_AND_FEATURE_MODULES_2026-12.md) |
 | 自分のプログラムや道具から使う | [外から使える入口](public-surface.md) | [実行できる例](../examples/README.md) |
 | 規則を一つ足して答えが変わるのを確かめる | [はじめての一変更](first-change.md) | [いま進めること](../plan/NOW.md) |
 | 足した規則を書き換えて答えが変わるのを確かめる | [二回目の変更](second-change.md) | [はじめての一変更](first-change.md) |
@@ -33,6 +35,7 @@
 | 安全性と権限の境界 | [安全性](security.md) | [全体構成の読み方](architecture-reading-guide.md) |
 | 用語と命名 | [TEIの名称と共通用語](naming.md) | [TEIの考え方](overview.md) |
 | 文書の執筆と確認 | [TEI文書品質ガイド](documentation-quality.md) | [`AGENTS.md`](../AGENTS.md) |
+| READMEの約束を実行で確かめる | [README駆動BDD](readme-driven-bdd.md) | [`tools/readme-bdd`](../tools/readme-bdd/README.md) |
 | 仕様書の章立て・記入ひな形 | [仕様書の共通様式](specification-style.md) | [仕様書テンプレート](spec-templates/README.md) |
 | コミュニティと参加の仕方 | [コミュニティと参加について](community.md) | [`README.md`](../README.md) |
 | Linux署名鍵の管理経路の設計案 | [Linux署名鍵管理のHost契約](plugin-linux-signer-admin-audit.md) | [安全性](security.md) |

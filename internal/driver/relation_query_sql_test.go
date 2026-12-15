@@ -64,7 +64,7 @@ func TestBuildRelationQuerySQL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildSelect error: %v", err)
 	}
-	want := "SELECT orders.id, customers.name FROM orders LEFT JOIN customers AS cust ON orders.customer_id = customers.id"
+	want := "SELECT orders.id, cust.name FROM orders LEFT JOIN customers AS cust ON orders.customer_id = cust.id"
 	if sql.Statement != want {
 		t.Errorf("SQL = %q, want %q", sql.Statement, want)
 	}
@@ -123,7 +123,7 @@ func TestBuildRelationQuerySQLWithFiltersAndSorts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildSelect error: %v", err)
 	}
-	want := "SELECT orders.id, customers.name FROM orders LEFT JOIN customers AS rel_0 ON orders.customer_id = customers.id WHERE orders.status = 'active' AND customers.name IS NOT NULL ORDER BY orders.created_at DESC LIMIT 10 OFFSET 20"
+	want := "SELECT orders.id, rel_0.name FROM orders LEFT JOIN customers AS rel_0 ON orders.customer_id = rel_0.id WHERE orders.status = 'active' AND customers.name IS NOT NULL ORDER BY orders.created_at DESC LIMIT 10 OFFSET 20"
 	if sql.Statement != want {
 		t.Errorf("SQL = %q, want %q", sql.Statement, want)
 	}
@@ -153,6 +153,10 @@ func (d *fakeDialect) Select(_ context.Context, opts sqlgen.SelectOptions) (sqlg
 			for i, c := range j.On {
 				if i > 0 {
 					sb.WriteString(" AND ")
+				}
+				if strings.TrimSpace(c.Expression) != "" {
+					sb.WriteString(c.Expression)
+					continue
 				}
 				sb.WriteString(c.Column)
 				sb.WriteString(" = ")
@@ -265,7 +269,7 @@ func TestBuildRelationQuerySQLWithNullForeignKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildSelect error: %v", err)
 	}
-	want := "SELECT orders.id, customers.name FROM orders LEFT JOIN customers AS rel_0 ON orders.customer_id = customers.id"
+	want := "SELECT orders.id, rel_0.name FROM orders LEFT JOIN customers AS rel_0 ON orders.customer_id = rel_0.id"
 	if sql.Statement != want {
 		t.Errorf("SQL = %q, want %q", sql.Statement, want)
 	}

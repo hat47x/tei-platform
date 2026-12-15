@@ -172,6 +172,8 @@ go run ./cmd/tei validate \
 
 `workspace-files`の各要素は`readByLoader`を持ちます。`true`はそのファイルのバイト列をLoad中にdomain loaderが読んだこと、`false`は管理対象だが解釈されていないことを示します。`workspace-files`の`sourceRootFindings`は、未知・存在しないsource rootを名指しします。`readByLoader:true`だけではParserの意味受理や整合性合格を意味しません。
 
+`standard-components` と `standard-bindings` は、プラグインの標準業務部品と、案件Applicationの属性への結合を宣言するsource rootです。Loaderは宣言を読むだけで、解決・プラグイン選択・意味受理は行いません。`tei standard-bindings -workspace <dir>` が両者を解決し、`resolved`/`partial`/`unresolved`と診断を返します。部品とBindingの構文は[標準業務部品の意味的バインディング](../plan/design/PLUGIN_SEMANTIC_BINDING_AND_STANDARD_COMPONENTS_2026-12.md)を参照してください。
+
 `validate -json`の応答には`sourceRootFindings`が入ります。`tei.workspace.yaml`の`sources`に存在しないrootがあれば`severity:"error"`（`ok:false`、終了コード1）、Loaderが解釈しない未知のrootなら`severity:"warning"`です。`workspace-files`に載るがLoaderが読まない近似名のファイル（`.tei.bak`・`Application.tei`など）も`file`付きのwarningとして返します。これらはCanonical Subjectを持たないため`diagnostics`ではなく別の欄です。
 
 `tei.workspace.yaml`はYAML全体ではなく、次の部分集合です。表に無い書き方は`WORKSPACE_LOAD_FAILED`（終了コード2）で拒否され、エラー文に行番号が付きます（2026-11-09から）。
@@ -202,7 +204,7 @@ Workspaceがモデル要素を1つも宣言していない場合、`validate`は
 
 `model catalog`の`modelRevision`は、管理対象Sourceのファイルpathと生バイトの組をsha256で並べた値です。**読み込んだWorldの内容の版ではありません。** 管理対象Sourceが1件も無いWorkspaceでは、空入力のSHA-256（`sha256:e3b0c442…b855`）になります。標準意味型（`std`）の`entries`は`modelRevision`の計算に入らないため、`entries`が0件でなくてもこの値になり得ます。空かどうかを判別するには、`modelRevision`ではなく`declarationCounts.total`を使ってください。`modelRevision`は「管理対象Sourceを1バイトも読まなかった」ことの証拠であり、モデルの同一性・受理・整合性の証拠ではありません。
 
-`validate -json`・`model catalog`・`inspect`・`trace`・`workspace-files`・`view -format json`・`source-index`・`knowledge-context`・`requirements`・`plugin-lock`・`plugin-resolve`・`plugin-runtime-plan`は、結果に`workspace`を返します。`-world`ファイルだけを入力したコマンドは、manifestを読んでいないため`workspace`を返しません。`name`は`tei.workspace.yaml`の`workspace:`に書かれた値、`formatVersion`はmanifestの版、`manifest.sha256`は読んだmanifestのバイトの照合値です。同じCanonical IDが複数のWorkspaceに別の意味で存在し得るため、`worldFingerprint`は内容の同一性を示しますが、どのWorkspaceかは示しません。両者を組み合わせて、結果の混在を防いでください。`workspace:`を書かないmanifestは読み込まれ、`name`は空になります（パスから名前を作りません）。これらは読んだ版の識別子であり、受理・権限・排他ロックではありません。`source-index`の参照一覧は、0件でも`[]`で返り、`null`にはなりません。
+`validate -json`・`model catalog`・`inspect`・`trace`・`workspace-files`・`project-index`・`view -format json`・`source-index`・`knowledge-context`・`requirements`・`plugin-lock`・`plugin-resolve`・`plugin-runtime-plan`は、結果に`workspace`を返します。`-world`ファイルだけを入力したコマンドは、manifestを読んでいないため`workspace`を返しません。`name`は`tei.workspace.yaml`の`workspace:`に書かれた値、`formatVersion`はmanifestの版、`manifest.sha256`は読んだmanifestのバイトの照合値です。同じCanonical IDが複数のWorkspaceに別の意味で存在し得るため、`worldFingerprint`は内容の同一性を示しますが、どのWorkspaceかは示しません。両者を組み合わせて、結果の混在を防いでください。`workspace:`を書かないmanifestは読み込まれ、`name`は空になります（パスから名前を作りません）。これらは読んだ版の識別子であり、受理・権限・排他ロックではありません。`source-index`の参照一覧は、0件でも`[]`で返り、`null`にはなりません。
 
 ```bash
 go run ./cmd/tei model catalog -workspace reference/workspace
@@ -215,7 +217,7 @@ go run ./cmd/tei model catalog -workspace reference/workspace -namespace sales
 
 - `path`：最上位から親までの経路
 - `children`・`siblings`：子と兄弟。`-limit`件（既定50、上限500）で切り、`total`・`omitted`・種類ごとの件数`kindCounts`を添える
-- `outgoing`・`incoming`：`coverage.derived`に挙がる種類の宣言参照。Relationの参照先、属性の型、Patternが使うData・Relation・Query・Capabilityに加え、規則が名指す属性・関係・比較先・グルーピング属性、能力の入出力と結末、導出型の基底型、Applicationが使う名前空間と規則、関係key対応の両側を、`role`で区別して返す。参照先のIDが存在しなければ`resolved:false`として残す
+- `outgoing`・`incoming`：`coverage.derived`に挙がる種類の宣言参照。Relationの参照先、属性の型、Patternが使うData・Relation・Query・Capabilityに加え、規則が名指す属性・関係・比較先・グルーピング属性・名前付き入力の属性、能力の入出力と結末、導出型の基底型、Applicationが使う名前空間と規則、関係key対応の両側を、`role`で区別して返す。参照先を一意に決められないときは`resolved:false`として残す。名前付き入力は`role=validation-input-attribute`と`inputName`で区別し、演算子の宣言と結び付かない場合も未解決として残す。定数は参照に含めない
 
 **同じ宣言を両方向から辿れます。** 規則が属性を制約していれば、属性の`incoming`にその規則が`validation-attribute`で現れ、規則の`outgoing`にも同じ属性が現れます。片方向だけを返すと、属性を見ている人が「この項目を制約する規則は無い」と読み、変更影響の起点を取り違えます（2026-12-02に修正）。
 
@@ -229,10 +231,12 @@ go run ./cmd/tei model locate -workspace reference/workspace -subject-kind seman
 
 `model locate`の結果には、その要素と配下全体の要注意の件数`attention`も入ります（`model overview`と同じ数え方です）。`result.snapshotFingerprint`は`worldFingerprint`と`sourceIndexFingerprint`を1つにまとめた値で、`inspect`・`model overview`と同じWorkspaceなら同じ値を返します。もう一度読むときに`-expected-fingerprint`へ渡せます。渡した値と一致しない場合は`error.code=STALE_SNAPSHOT`・終了コード2で答えます。
 
+項目の `incoming` にある名前付き入力が `resolved:false` なら、その辺の `from.kind`・`from.id` を `tei inspect` の `-subject-kind`・`-subject-id` に、同じ応答の `result.snapshotFingerprint` を `-expected-fingerprint` に渡します。同じ作業領域を指定すると、`result.sources.references` から規則の宣言に戻れます。これは未解決の入力を調べる起点であり、入力が解決したことや、編集してよいことを示すものではありません。 `STALE_SNAPSHOT` なら、指紋を外さず `model locate` から読み直します。
+
 モデル全体の目次と、どこに問題があるかを先に見るには、`model overview`を使います（2026-11-10から）。最上位の要素（意味名前空間、Application、Query）を区画として並べ、区画ごとに次を返します。
 
 - `descendants`・`kindCounts`：配下の要素数と種類別の件数
-- `attention`：配下のどこかにある要注意の件数。validationのerror・warning、参照先が存在しない宣言参照（`role`別）、重複宣言、Source参照を辿れないWorkspace宣言要素を、別々に数えます。`needsAttention`はどれかが0でないときに`true`です
+- `attention`：配下のどこかにある要注意の件数。validationのerror・warning、未解決の宣言参照（参照先が見つからない、名前付き入力を演算子の署名に結び付けられない等。`role`別）、重複宣言、Source参照を辿れないWorkspace宣言要素を、別々に数えます。`needsAttention`はどれかが0でないときに`true`です
 
 区画の一覧は`-limit`件（既定100、上限1000）で切りますが、`totals`は切った区画も含めた合計です。どの要素にも属さないfinding（対象の無い診断、catalogに無い種類の診断、Source rootのfinding）は`unattributed`に残します。`totals`と`unattributed`のerror・warningを足すと、`model catalog`の`validation`の件数と一致します。`attention`は案内のための件数で、検証の合否ではありません。合否は`validation.ok`か`validate -json`で読みます。カスタム・Extension Slot、業務イベント・状態遷移の欠落、実装との対応、利用者ごとの開示判定はまだ集約していません（`coverage.notDerived`）。MCPの参照adapterでは`tei_model_overview`が同じ結果を返します。
 
@@ -488,7 +492,7 @@ tei target -workspace ./workspace -out ./generated-go \
 - 表に列の無い属性は「読んでいない値」、空のセルは「値を持たない記録」、`not-fetched` の語は「読んでいない値」として扱います（規則例を読む既存の意味と同じ）。
 - この実行が下げていない規則（例: 関係全体の規則）や、全行について述べる期待は `notChecked` に理由付きで並びます。**notChecked は一致ではありません。**
 - 一つでも不一致なら終了コード1・`TARGET_EXAMPLES_FAILED` で止まり、その生成物は公開しません。結果の `examples` にケースごとの期待・実際・一致を残します。
-- 例の表は生成後に同じパスから読み直します。生成と検証の間に別の書き手が Workspace を変えた場合、その差は検証結果に現れます（同一スナップショットの証明ではありません）。
+- `-verify-examples` と `-conformance` は、生成後に同じパスから例の表を読み直します。マニフェスト、管理対象の原文の版、選んだ規則の定義が生成時と一致することを確かめられなければ、例は実行せず、表の期待と答えの不一致とは別の理由を返します。これは二度の読取りの照合であり、全ファイルを同時に読んだ証明ではありません。前回の生成物を次回の原文に含めたくない場合は、出力先を管理対象の外に置きます。
 ### 既存ホストのディレクトリへ配置する
 
 生成物を、既に自分のファイルを持つホスト（既存プロジェクト）のディレクトリへ置くときは `-place` を使います。

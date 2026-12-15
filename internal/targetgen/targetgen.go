@@ -31,6 +31,7 @@ import (
 	"fmt"
 	"math/big"
 	"sort"
+	"strconv"
 	"strings"
 
 	"tei/internal/codegen/checkout"
@@ -135,8 +136,14 @@ type Rule struct {
 	// the comparison and the other fields carry its resolved inputs.
 	RowComparison bool
 	RowKind       string
+	ValueKind     string
+	OtherKind     string
 	LimitColumn   string
 	LimitValue    string
+	LowColumn     string
+	LowValue      string
+	HighColumn    string
+	HighValue     string
 	ValueAbsentAs string
 	LimitAbsentAs string
 	RowPolicy     string
@@ -354,6 +361,12 @@ func newSelectedRule(rule semantic.Validation, loweredRule goemit.Rule) Rule {
 		selected.RowKind = binding.Kind
 		selected.LimitColumn = string(binding.LimitAttribute)
 		selected.LimitValue = binding.LimitConstant
+		selected.ValueKind = binding.ValueKind
+		selected.OtherKind = binding.OtherKind
+		selected.LowColumn = string(binding.LowAttribute)
+		selected.LowValue = binding.LowConstant
+		selected.HighColumn = string(binding.HighAttribute)
+		selected.HighValue = binding.HighConstant
 		selected.ValueAbsentAs = binding.ValueAbsentAs
 		selected.LimitAbsentAs = binding.LimitAbsentAs
 		selected.RowPolicy = binding.PartialWrite
@@ -499,6 +512,7 @@ func (r Resources) rowComparisonBinding(rule semantic.Validation, attributeType 
 	}
 	implementation := r.implementations[rule.Operator]
 	binding := &goemit.RowComparisonBinding{ValueAttribute: rule.Attribute}
+	unary, day, presenceUnary, textUnary, textBinary, truthUnary, rangeRow, anyRow := false, false, false, false, false, false, false, false
 	switch implementation {
 	case "tei.number.every-at-most":
 		binding.Kind, binding.LimitName = "every-at-most", "limit"
@@ -508,11 +522,178 @@ func (r Resources) rowComparisonBinding(rule semantic.Validation, attributeType 
 		binding.Kind, binding.LimitName = "some-above", "limit"
 	case "tei.number.some-below":
 		binding.Kind, binding.LimitName = "some-below", "floor"
+	case "tei.number.every-non-negative":
+		binding.Kind, unary = "every-non-negative", true
+	case "tei.number.every-non-zero":
+		binding.Kind, unary = "every-non-zero", true
+	case "tei.number.some-zero":
+		binding.Kind, unary = "some-zero", true
+	case "tei.number.some-negative":
+		binding.Kind, unary = "some-negative", true
+	case "tei.presence.every-present":
+		binding.Kind, presenceUnary = "every-present", true
+	case "tei.presence.every-absent":
+		binding.Kind, presenceUnary = "every-absent", true
+	case "tei.presence.some-present":
+		binding.Kind, presenceUnary = "some-present", true
+	case "tei.presence.some-absent":
+		binding.Kind, presenceUnary = "some-absent", true
+	case "tei.text.every-non-empty":
+		binding.Kind, textUnary = "every-non-empty", true
+	case "tei.text.some-empty":
+		binding.Kind, textUnary = "some-empty", true
+	case "tei.text.every-same-as":
+		binding.Kind, binding.LimitName, textBinary = "every-same-as", "other", true
+	case "tei.text.some-different-from":
+		binding.Kind, binding.LimitName, textBinary = "some-different-from", "other", true
+	case "tei.truth.every-is-true":
+		binding.Kind, truthUnary = "every-is-true", true
+	case "tei.truth.every-is-false":
+		binding.Kind, truthUnary = "every-is-false", true
+	case "tei.truth.some-is-true":
+		binding.Kind, truthUnary = "some-is-true", true
+	case "tei.truth.some-is-false":
+		binding.Kind, truthUnary = "some-is-false", true
+	case "tei.number.every-within":
+		binding.Kind, rangeRow = "every-within", true
+	case "tei.number.some-outside":
+		binding.Kind, rangeRow = "some-outside", true
+	case "tei.any.every-same-as":
+		binding.Kind, binding.LimitName, anyRow = "any-every-same-as", "other", true
+	case "tei.any.every-different-from":
+		binding.Kind, binding.LimitName, anyRow = "any-every-different-from", "other", true
+	case "tei.any.some-same-as":
+		binding.Kind, binding.LimitName, anyRow = "any-some-same-as", "other", true
+	case "tei.any.some-different-from":
+		binding.Kind, binding.LimitName, anyRow = "any-some-different-from", "other", true
+	case "tei.day.every-not-before":
+		binding.Kind, binding.LimitName, day = "every-not-before", "deadline", true
+	case "tei.day.every-not-after":
+		binding.Kind, binding.LimitName, day = "every-not-after", "cutoff", true
+	case "tei.day.some-before":
+		binding.Kind, binding.LimitName, day = "some-before", "deadline", true
+	case "tei.day.some-after":
+		binding.Kind, binding.LimitName, day = "some-after", "cutoff", true
 	default:
 		return nil, fmt.Errorf("Rule %s selects %s, which is not a row-scoped comparison", rule.ID, implementation)
 	}
+	if presenceUnary {
+		return presenceRowBinding(rule, operator, binding)
+	}
+	if textUnary || textBinary {
+		return r.textRowBinding(rule, operator, binding, textBinary)
+	}
+	if truthUnary {
+		return truthRowBinding(rule, operator, binding, implementation)
+	}
+	if rangeRow {
+		return r.rangeRowBinding(rule, operator, binding, attributeType)
+	}
+	if anyRow {
+		return r.anyRowBinding(rule, operator, binding, attributeType)
+	}
+	if day {
+		// A day comparison reads a day of each row and its deadline or cut-off.
+		// The bound is a column of the same rows or one calendar day written in
+		// the rule, and the day implementations read `open` for an absent day.
+		if attributeType != "std.date" {
+			return nil, fmt.Errorf("Rule %s has non-date Attribute type %s for a day comparison", rule.ID, attributeType)
+		}
+		if len(rule.Inputs) != 1 {
+			return nil, fmt.Errorf("Rule %s must assign the %s input a day column or a calendar day", rule.ID, binding.LimitName)
+		}
+		if len(operator.Inputs) < 2 || !operator.Inputs[0].OfEachRow || operator.Inputs[0].Type != semantic.OperatorInputDate {
+			return nil, fmt.Errorf("Operator %s does not declare a first date input over each row", operator.ID)
+		}
+		limit := operator.Inputs[1]
+		if limit.Type != semantic.OperatorInputDate || limit.Name != binding.LimitName {
+			return nil, fmt.Errorf("Operator %s does not declare a %s date input", operator.ID, binding.LimitName)
+		}
+		assignment := findOperatorInputAssignment(rule, limit.Name)
+		if assignment == nil {
+			return nil, fmt.Errorf("Rule %s does not assign Operator %s input %q", rule.ID, operator.ID, limit.Name)
+		}
+		if parsed, err := core.ParseCanonicalID(assignment.Value); err == nil {
+			if _, declared := r.types[parsed]; !declared {
+				return nil, fmt.Errorf("Rule %s assigns %s input %q the Attribute %s, which the Workspace does not declare", rule.ID, operator.ID, limit.Name, parsed)
+			}
+			if r.rootType(r.types[parsed]) != "std.date" {
+				return nil, fmt.Errorf("Rule %s assigns %s input %q a non-date Attribute %s", rule.ID, operator.ID, limit.Name, parsed)
+			}
+			binding.LimitAttribute = parsed
+		} else {
+			if _, err := semantic.ParseCalendarDate(assignment.Value); err != nil {
+				return nil, fmt.Errorf("Rule %s assigns %s input %q the value %q, which is neither a date Attribute nor a calendar day", rule.ID, operator.ID, limit.Name, assignment.Value)
+			}
+			binding.LimitConstant = assignment.Value
+		}
+		// The every-day implementations read `open` for an absent day. The
+		// existential ones read no mapping: a witness cannot be a day the author
+		// never wrote.
+		valueAbsentAs := operator.Inputs[0].AbsentAs
+		if valueAbsentAs == "" {
+			valueAbsentAs = operator.AbsentAs
+		}
+		limitAbsentAs := limit.AbsentAs
+		if assignment.AbsentAs != "" {
+			limitAbsentAs = assignment.AbsentAs
+		}
+		if binding.Kind == "some-before" || binding.Kind == "some-after" {
+			valueAbsentAs, limitAbsentAs = "", ""
+		}
+		for _, mapping := range []string{valueAbsentAs, limitAbsentAs} {
+			if mapping == "" {
+				continue
+			}
+			if mapping != "open" {
+				return nil, fmt.Errorf("Rule %s names the absent mapping %q; a day comparison reads only `open`", rule.ID, mapping)
+			}
+		}
+		binding.ValueAbsentAs, binding.LimitAbsentAs = valueAbsentAs, limitAbsentAs
+		switch {
+		case operator.RefutesOnSomeRows && operator.ConfirmsOnSomeRows:
+			return nil, fmt.Errorf("Operator %s states both partial-read statements; a rule cannot be settled by both", operator.ID)
+		case operator.RefutesOnSomeRows:
+			binding.PartialWrite = "refutes on some rows"
+		case operator.ConfirmsOnSomeRows:
+			binding.PartialWrite = "confirms on some rows"
+		}
+		return binding, nil
+	}
 	if !isNumericRoot(attributeType) {
 		return nil, fmt.Errorf("Rule %s has non-numeric Attribute type %s for a row-scoped comparison", rule.ID, attributeType)
+	}
+	if unary {
+		// The unary operators read one column of each row and no bound, so the
+		// rule assigns no named input and the declaration has exactly one input.
+		if rule.Relation == "" || len(rule.Inputs) != 0 {
+			return nil, fmt.Errorf("Rule %s is a unary row operator and must name one Relation and no input", rule.ID)
+		}
+		if len(operator.Inputs) != 1 || !operator.Inputs[0].OfEachRow || operator.Inputs[0].Type != semantic.OperatorInputNumber {
+			return nil, fmt.Errorf("Operator %s does not declare one numeric input over each row", operator.ID)
+		}
+		input := operator.Inputs[0]
+		if input.Name != "value" {
+			return nil, fmt.Errorf("Operator %s names its only input %q; a unary row operator reads the input named value", operator.ID, input.Name)
+		}
+		// Only every-non-negative reads the `zero` mapping (its Absent function
+		// states it). The others read no mapping: a value the author never wrote
+		// cannot be the witness or the counterexample, so a stated mapping leaves
+		// the row as it was.
+		mapping := input.AbsentAs
+		if implementation != "tei.number.every-non-negative" || mapping != "zero" {
+			mapping = ""
+		}
+		binding.ValueAbsentAs = mapping
+		switch {
+		case operator.RefutesOnSomeRows && operator.ConfirmsOnSomeRows:
+			return nil, fmt.Errorf("Operator %s states both partial-read statements; a rule cannot be settled by both", operator.ID)
+		case operator.RefutesOnSomeRows:
+			binding.PartialWrite = "refutes on some rows"
+		case operator.ConfirmsOnSomeRows:
+			binding.PartialWrite = "confirms on some rows"
+		}
+		return binding, nil
 	}
 	if len(operator.Inputs) < 2 || !operator.Inputs[0].OfEachRow || operator.Inputs[0].Type != semantic.OperatorInputNumber {
 		return nil, fmt.Errorf("Operator %s does not declare a first numeric input over each row", operator.ID)
@@ -605,7 +786,7 @@ func (r Resources) lower(rule semantic.Validation) (goemit.Rule, error) {
 	case semantic.ValidationPositive:
 		return goemit.Rule{Validation: rule, AttributeType: attributeType}, nil
 	case semantic.ValidationOperator:
-		if implementation := r.implementations[rule.Operator]; implementation == "tei.number.every-at-most" || implementation == "tei.number.every-at-least" || implementation == "tei.number.some-above" || implementation == "tei.number.some-below" {
+		if implementation := r.implementations[rule.Operator]; implementation == "tei.number.every-at-most" || implementation == "tei.number.every-at-least" || implementation == "tei.number.some-above" || implementation == "tei.number.some-below" || implementation == "tei.number.every-non-negative" || implementation == "tei.number.every-non-zero" || implementation == "tei.number.some-zero" || implementation == "tei.number.some-negative" || implementation == "tei.day.every-not-before" || implementation == "tei.day.every-not-after" || implementation == "tei.day.some-before" || implementation == "tei.day.some-after" || implementation == "tei.presence.every-present" || implementation == "tei.presence.every-absent" || implementation == "tei.presence.some-present" || implementation == "tei.presence.some-absent" || implementation == "tei.text.every-non-empty" || implementation == "tei.text.some-empty" || implementation == "tei.text.every-same-as" || implementation == "tei.text.some-different-from" || implementation == "tei.truth.every-is-true" || implementation == "tei.truth.every-is-false" || implementation == "tei.truth.some-is-true" || implementation == "tei.truth.some-is-false" || implementation == "tei.number.every-within" || implementation == "tei.number.some-outside" || implementation == "tei.any.every-same-as" || implementation == "tei.any.every-different-from" || implementation == "tei.any.some-same-as" || implementation == "tei.any.some-different-from" {
 			binding, err := r.rowComparisonBinding(rule, attributeType)
 			if err != nil {
 				return goemit.Rule{}, err
@@ -938,7 +1119,8 @@ func Generate(opts Options) (Application, error) {
 	}
 	// The input record comes from the same Load the Rules were lowered from.
 	recordOptions := inputrecord.Options{
-		Root: opts.Root,
+		ObserveSelectedAuthoring: true,
+		Root:                     opts.Root,
 		Generator: record.GeneratorPin{
 			ID: Generation, Version: GenerationVersion,
 		},
@@ -979,4 +1161,273 @@ func Generate(opts Options) (Application, error) {
 		files = append(files, record.FileContent{Path: "reader.go", Content: readerFile})
 	}
 	return Application{Files: files, Input: input, Rules: chosen, Skipped: skipped, Emitted: out, Reader: reader, Warnings: warnings}, nil
+}
+
+// presenceRowBinding resolves one presence row operator: one presence input over
+// each row, no bound, no mapping and no named assignment.
+func presenceRowBinding(rule semantic.Validation, operator semantic.Operator, binding *goemit.RowComparisonBinding) (*goemit.RowComparisonBinding, error) {
+	if rule.Relation == "" || len(rule.Inputs) != 0 {
+		return nil, fmt.Errorf("Rule %s is a presence row operator and must name one Relation and no input", rule.ID)
+	}
+	if len(operator.Inputs) != 1 || !operator.Inputs[0].OfEachRow || operator.Inputs[0].Type != semantic.OperatorInputPresence {
+		return nil, fmt.Errorf("Operator %s does not declare one presence input over each row", operator.ID)
+	}
+	if operator.Inputs[0].Name != "value" {
+		return nil, fmt.Errorf("Operator %s names its only input %q; a presence row operator reads the input named value", operator.ID, operator.Inputs[0].Name)
+	}
+	if operator.Inputs[0].AbsentAs != "" || operator.AbsentAs != "" {
+		return nil, fmt.Errorf("Operator %s names an absent mapping; a presence row operator reads none", operator.ID)
+	}
+	switch {
+	case operator.RefutesOnSomeRows && operator.ConfirmsOnSomeRows:
+		return nil, fmt.Errorf("Operator %s states both partial-read statements; a rule cannot be settled by both", operator.ID)
+	case operator.RefutesOnSomeRows:
+		binding.PartialWrite = "refutes on some rows"
+	case operator.ConfirmsOnSomeRows:
+		binding.PartialWrite = "confirms on some rows"
+	}
+	return binding, nil
+}
+
+// textRowBinding resolves one text row operator: an emptiness over one column,
+// or a comparison of each row's text with another text (a column of the same
+// rows or one quoted text). Only every-same-as reads the `empty` mapping.
+func (r Resources) textRowBinding(rule semantic.Validation, operator semantic.Operator, binding *goemit.RowComparisonBinding, binary bool) (*goemit.RowComparisonBinding, error) {
+	if rule.Relation == "" {
+		return nil, fmt.Errorf("Rule %s reads rows but names no Relation", rule.ID)
+	}
+	if !binary {
+		if len(rule.Inputs) != 0 {
+			return nil, fmt.Errorf("Rule %s is a unary text row operator and must assign no input", rule.ID)
+		}
+		if len(operator.Inputs) != 1 || !operator.Inputs[0].OfEachRow || operator.Inputs[0].Type != semantic.OperatorInputText {
+			return nil, fmt.Errorf("Operator %s does not declare one text input over each row", operator.ID)
+		}
+		if operator.Inputs[0].Name != "value" {
+			return nil, fmt.Errorf("Operator %s names its only input %q; a text row operator reads the input named value", operator.ID, operator.Inputs[0].Name)
+		}
+		if operator.Inputs[0].AbsentAs != "" || operator.AbsentAs != "" {
+			return nil, fmt.Errorf("Operator %s names an absent mapping; an emptiness reads none", operator.ID)
+		}
+		return binding, nil
+	}
+	if len(rule.Inputs) != 1 {
+		return nil, fmt.Errorf("Rule %s must assign the other input a text column or a quoted text", rule.ID)
+	}
+	if len(operator.Inputs) < 2 || !operator.Inputs[0].OfEachRow || operator.Inputs[0].Type != semantic.OperatorInputText {
+		return nil, fmt.Errorf("Operator %s does not declare a first text input over each row", operator.ID)
+	}
+	other := operator.Inputs[1]
+	if other.Name != "other" {
+		return nil, fmt.Errorf("Operator %s does not declare an input named other", operator.ID)
+	}
+	if other.Type != semantic.OperatorInputText && other.Type != semantic.OperatorInputAny {
+		return nil, fmt.Errorf("Operator %s declares other as %s; a text comparison reads a text", operator.ID, other.Type)
+	}
+	assignment := findOperatorInputAssignment(rule, other.Name)
+	if assignment == nil {
+		return nil, fmt.Errorf("Rule %s does not assign Operator %s input %q", rule.ID, operator.ID, other.Name)
+	}
+	if parsed, err := core.ParseCanonicalID(assignment.Value); err == nil {
+		if _, declared := r.types[parsed]; !declared {
+			return nil, fmt.Errorf("Rule %s assigns %s input %q the Attribute %s, which the Workspace does not declare", rule.ID, operator.ID, other.Name, parsed)
+		}
+		binding.LimitAttribute = parsed
+	} else {
+		unquoted, err := strconv.Unquote(assignment.Value)
+		if err != nil {
+			return nil, fmt.Errorf("Rule %s assigns %s input %q the value %q, which is neither an Attribute nor a quoted text", rule.ID, operator.ID, other.Name, assignment.Value)
+		}
+		binding.LimitConstant = unquoted
+	}
+	mapping := other.AbsentAs
+	if assignment.AbsentAs != "" {
+		mapping = assignment.AbsentAs
+	}
+	if operator.AbsentAs != "" && mapping == "" {
+		mapping = operator.AbsentAs
+	}
+	if binding.Kind == "some-different-from" {
+		mapping = ""
+	}
+	if mapping != "" && mapping != "empty" {
+		return nil, fmt.Errorf("Rule %s names the absent mapping %q; a text comparison reads only `empty`", rule.ID, mapping)
+	}
+	binding.LimitAbsentAs = mapping
+	switch {
+	case operator.RefutesOnSomeRows && operator.ConfirmsOnSomeRows:
+		return nil, fmt.Errorf("Operator %s states both partial-read statements; a rule cannot be settled by both", operator.ID)
+	case operator.RefutesOnSomeRows:
+		binding.PartialWrite = "refutes on some rows"
+	case operator.ConfirmsOnSomeRows:
+		binding.PartialWrite = "confirms on some rows"
+	}
+	return binding, nil
+}
+
+// truthRowBinding resolves one truth row operator: one truth input over each
+// row. Only every-is-true reads the `false` mapping.
+func truthRowBinding(rule semantic.Validation, operator semantic.Operator, binding *goemit.RowComparisonBinding, implementation string) (*goemit.RowComparisonBinding, error) {
+	if rule.Relation == "" || len(rule.Inputs) != 0 {
+		return nil, fmt.Errorf("Rule %s is a truth row operator and must name one Relation and no input", rule.ID)
+	}
+	if len(operator.Inputs) != 1 || !operator.Inputs[0].OfEachRow || operator.Inputs[0].Type != semantic.OperatorInputTruth {
+		return nil, fmt.Errorf("Operator %s does not declare one truth input over each row", operator.ID)
+	}
+	if operator.Inputs[0].Name != "value" {
+		return nil, fmt.Errorf("Operator %s names its only input %q; a truth row operator reads the input named value", operator.ID, operator.Inputs[0].Name)
+	}
+	mapping := operator.Inputs[0].AbsentAs
+	if mapping == "" {
+		mapping = operator.AbsentAs
+	}
+	if implementation != "tei.truth.every-is-true" {
+		mapping = ""
+	}
+	if mapping != "" && mapping != "false" {
+		return nil, fmt.Errorf("Rule %s names the absent mapping %q; a truth row operator reads only `false`", rule.ID, mapping)
+	}
+	binding.ValueAbsentAs = mapping
+	switch {
+	case operator.RefutesOnSomeRows && operator.ConfirmsOnSomeRows:
+		return nil, fmt.Errorf("Operator %s states both partial-read statements; a rule cannot be settled by both", operator.ID)
+	case operator.RefutesOnSomeRows:
+		binding.PartialWrite = "refutes on some rows"
+	case operator.ConfirmsOnSomeRows:
+		binding.PartialWrite = "confirms on some rows"
+	}
+	return binding, nil
+}
+
+// rangeRowBinding resolves one range comparison: every row's value lies within
+// its low and high, or some row's value lies outside them. The bounds are
+// columns of the same rows or decimals written in the rule, and the evaluator
+// reads no absent mapping.
+func (r Resources) rangeRowBinding(rule semantic.Validation, operator semantic.Operator, binding *goemit.RowComparisonBinding, attributeType core.CanonicalID) (*goemit.RowComparisonBinding, error) {
+	if rule.Relation == "" {
+		return nil, fmt.Errorf("Rule %s reads rows but names no Relation", rule.ID)
+	}
+	if !isNumericRoot(attributeType) {
+		return nil, fmt.Errorf("Rule %s has non-numeric Attribute type %s for a range comparison", rule.ID, attributeType)
+	}
+	if len(operator.Inputs) < 3 || !operator.Inputs[0].OfEachRow || operator.Inputs[0].Type != semantic.OperatorInputNumber {
+		return nil, fmt.Errorf("Operator %s does not declare a first numeric input over each row", operator.ID)
+	}
+	if operator.Inputs[1].Name != "low" || operator.Inputs[1].Type != semantic.OperatorInputNumber {
+		return nil, fmt.Errorf("Operator %s does not declare a numeric input named low", operator.ID)
+	}
+	if operator.Inputs[2].Name != "high" || operator.Inputs[2].Type != semantic.OperatorInputNumber {
+		return nil, fmt.Errorf("Operator %s does not declare a numeric input named high", operator.ID)
+	}
+	bound := func(name string, input semantic.OperatorInputDeclaration, attribute *core.CanonicalID, constant *string) error {
+		assignment := findOperatorInputAssignment(rule, name)
+		if assignment == nil {
+			return fmt.Errorf("Rule %s does not assign Operator %s input %q", rule.ID, operator.ID, name)
+		}
+		if assignment.AbsentAs != "" || input.AbsentAs != "" || operator.AbsentAs != "" {
+			return fmt.Errorf("Rule %s names an absent mapping; a range comparison reads none", rule.ID)
+		}
+		if parsed, err := core.ParseCanonicalID(assignment.Value); err == nil {
+			if _, declared := r.types[parsed]; !declared {
+				return fmt.Errorf("Rule %s assigns %s input %q the Attribute %s, which the Workspace does not declare", rule.ID, operator.ID, name, parsed)
+			}
+			if !isNumericRoot(r.rootType(r.types[parsed])) {
+				return fmt.Errorf("Rule %s assigns %s input %q a non-numeric Attribute %s", rule.ID, operator.ID, name, parsed)
+			}
+			*attribute = parsed
+			return nil
+		}
+		if _, ok := new(big.Rat).SetString(assignment.Value); !ok {
+			return fmt.Errorf("Rule %s assigns %s input %q the value %q, which is neither an Attribute nor a decimal", rule.ID, operator.ID, name, assignment.Value)
+		}
+		*constant = assignment.Value
+		return nil
+	}
+	if err := bound("low", operator.Inputs[1], &binding.LowAttribute, &binding.LowConstant); err != nil {
+		return nil, err
+	}
+	if err := bound("high", operator.Inputs[2], &binding.HighAttribute, &binding.HighConstant); err != nil {
+		return nil, err
+	}
+	switch {
+	case operator.RefutesOnSomeRows && operator.ConfirmsOnSomeRows:
+		return nil, fmt.Errorf("Operator %s states both partial-read statements; a rule cannot be settled by both", operator.ID)
+	case operator.RefutesOnSomeRows:
+		binding.PartialWrite = "refutes on some rows"
+	case operator.ConfirmsOnSomeRows:
+		binding.PartialWrite = "confirms on some rows"
+	}
+	return binding, nil
+}
+
+// anyKindOf names the declared root type an any comparison reads.
+func anyKindOf(root core.CanonicalID) (string, bool) {
+	switch root {
+	case "std.integer", "std.decimal", "std.money":
+		return "number", true
+	case "std.date":
+		return "date", true
+	case "std.boolean":
+		return "truth", true
+	case "std.text", "std.code", "std.identifier":
+		return "text", true
+	}
+	return "", false
+}
+
+// anyRowBinding resolves one any comparison: each row's value and another value
+// of any declared type. The comparison keeps the type each value was read as, so
+// a number and a text that spell the same characters are different values.
+func (r Resources) anyRowBinding(rule semantic.Validation, operator semantic.Operator, binding *goemit.RowComparisonBinding, attributeType core.CanonicalID) (*goemit.RowComparisonBinding, error) {
+	if rule.Relation == "" || len(rule.Inputs) != 1 {
+		return nil, fmt.Errorf("Rule %s is an any comparison and must name one Relation and assign the other input", rule.ID)
+	}
+	valueKind, ok := anyKindOf(attributeType)
+	if !ok {
+		return nil, fmt.Errorf("Rule %s has type %s, which an any comparison does not read", rule.ID, attributeType)
+	}
+	binding.ValueKind = valueKind
+	if len(operator.Inputs) < 2 || !operator.Inputs[0].OfEachRow || operator.Inputs[0].Type != semantic.OperatorInputAny {
+		return nil, fmt.Errorf("Operator %s does not declare a first any input over each row", operator.ID)
+	}
+	other := operator.Inputs[1]
+	if other.Name != "other" || other.Type != semantic.OperatorInputAny {
+		return nil, fmt.Errorf("Operator %s does not declare an any input named other", operator.ID)
+	}
+	assignment := findOperatorInputAssignment(rule, other.Name)
+	if assignment == nil {
+		return nil, fmt.Errorf("Rule %s does not assign Operator %s input %q", rule.ID, operator.ID, other.Name)
+	}
+	if assignment.AbsentAs != "" || other.AbsentAs != "" || operator.AbsentAs != "" {
+		return nil, fmt.Errorf("Rule %s names an absent mapping; an any comparison reads none", rule.ID)
+	}
+	if parsed, err := core.ParseCanonicalID(assignment.Value); err == nil {
+		declared, ok := r.types[parsed]
+		if !ok {
+			return nil, fmt.Errorf("Rule %s assigns %s input %q the Attribute %s, which the Workspace does not declare", rule.ID, operator.ID, other.Name, parsed)
+		}
+		otherKind, ok := anyKindOf(r.rootType(declared))
+		if !ok {
+			return nil, fmt.Errorf("Rule %s assigns %s input %q a type an any comparison does not read", rule.ID, operator.ID, other.Name)
+		}
+		binding.OtherKind = otherKind
+		binding.LimitAttribute = parsed
+	} else if unquoted, err := strconv.Unquote(assignment.Value); err == nil {
+		binding.OtherKind, binding.LimitConstant = "text", unquoted
+	} else if value, ok := new(big.Rat).SetString(assignment.Value); ok {
+		binding.OtherKind, binding.LimitConstant = "number", value.RatString()
+	} else if assignment.Value == "true" || assignment.Value == "false" {
+		binding.OtherKind, binding.LimitConstant = "truth", assignment.Value
+	} else {
+		return nil, fmt.Errorf("Rule %s assigns %s input %q the value %q, which no declared type reads", rule.ID, operator.ID, other.Name, assignment.Value)
+	}
+	switch {
+	case operator.RefutesOnSomeRows && operator.ConfirmsOnSomeRows:
+		return nil, fmt.Errorf("Operator %s states both partial-read statements; a rule cannot be settled by both", operator.ID)
+	case operator.RefutesOnSomeRows:
+		binding.PartialWrite = "refutes on some rows"
+	case operator.ConfirmsOnSomeRows:
+		binding.PartialWrite = "confirms on some rows"
+	}
+	return binding, nil
 }
