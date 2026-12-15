@@ -723,6 +723,20 @@ func (r aliasResolver) resolve(component Component, binding Binding, group, item
 	}
 	seen[key] = true
 
+	// A binding row cannot establish a new component item. In particular,
+	// an alias must not resolve through an undeclared group or item even
+	// when a stray binding gives that name a usable attribute.
+	declared := false
+	for _, candidate := range component.ItemGroups {
+		if candidate.Name == group && groupHasItem(candidate, item) {
+			declared = true
+			break
+		}
+	}
+	if !declared {
+		return itemResolution{errCode: DiagBindingAliasUnknown, errReason: "alias-target-undeclared", errMessage: fmt.Sprintf("component %s does not declare item %s/%s", component.ID, group, item)}
+	}
+
 	var itemBinding ItemBinding
 	found := false
 	for _, candidate := range binding.Items {
