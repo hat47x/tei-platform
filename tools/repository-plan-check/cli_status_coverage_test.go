@@ -29,16 +29,24 @@
 // row exists — because wording is reviewed by people, while a missing row is
 // invisible.
 //
-// Scope, measured on 2026-12-13: this check covers the catalogue (59 names),
-// not the whole CLI surface. `acceptedCommands` in cmd/tei/cli_commands.go is
-// the set the CLI dispatches and the set the usage line and unknown-command
-// rejection read; it holds 97 names. The 65 dispatched-but-not-catalogued names
-// are subcommand entries and helper commands (`deployment-*`, `migration-*`,
-// `grants`, `workbench-model`, ...); 28 of those are not named in status.md
-// either. Extending this check to them would demand rows for internal helpers,
-// which status.md is not; so the check deliberately stops at the catalogue and
-// the difference is recorded in TEI_REPO_HYGIENE rather than silently assumed
-// to be empty.
+// Scope, measured on 2026-12-16: this check covers the catalogue (59 names), not
+// the whole CLI surface. `acceptedCommands` in cmd/tei/cli_commands.go plus
+// `helperDispatchedCommands` is what the usage line and the unknown-command
+// rejection read; measured together they hold 126 names. The 73 dispatched-but-
+// not-catalogued names are real command words (`deployment-*`, `migration-*`,
+// `grants`, `workbench-model`, `issue-grant`, `relation-query`, ...); 27 of them
+// are not named in status.md either. *
+// The catalogue also holds six display names (`model catalog`, `model overview`,
+// `model locate`, `model search`, `model document-draft`,
+// `model document-reconcile`) that a caller reaches as `tei model <name>`, not as
+// one argv token; the CLI dispatches them through `command == "model <name>"` in
+// cli_commands.go, so `tei model overview -workspace <dir>` answers (measured
+// exit 0 with the projection receipt). They must not be added to
+// acceptedCommands: doing so advertises an argv the dispatcher refuses.
+// * Extending this check to the 73 would demand rows for command words that
+// status.md is not; so the check deliberately stops at the catalogue and the
+// difference is recorded in TEI_REPO_HYGIENE rather than silently assumed to be
+// empty.
 package plancheck
 
 import (
