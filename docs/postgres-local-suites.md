@@ -32,6 +32,7 @@ for name in \
   tei_org_axis_e2e \
   tei_regulation_governance_e2e \
   tei_destination_order_e2e \
+  tei_studio_e2e \
   tei_fixture
 do
   createdb "$name"
