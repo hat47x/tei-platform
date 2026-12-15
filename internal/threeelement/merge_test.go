@@ -402,6 +402,35 @@ func TestMergeHandlesTheModelHeader(t *testing.T) {
 	if conflicted.Status != MergeStatusConflicted {
 		t.Fatalf("status = %q, want conflicted", conflicted.Status)
 	}
+	if conflicted.Merged.Name != base.Name {
+		t.Fatalf("unresolved name = %q, want base %q", conflicted.Merged.Name, base.Name)
+	}
+}
+
+func TestMergeHandlesEffectAsAHeaderDeclaration(t *testing.T) {
+	for _, tc := range []struct {
+		name                     string
+		base, ours, theirs, want string
+		status                   string
+	}{
+		{"theirs-clears", EffectReadOnly, EffectReadOnly, "", "", MergeResolutionTheirsOnly},
+		{"theirs-declares", "", "", EffectReadOnly, EffectReadOnly, MergeResolutionTheirsOnly},
+		{"ours-clears", EffectReadOnly, "", EffectReadOnly, "", MergeResolutionOursOnly},
+		{"both-declare", "", EffectReadOnly, EffectReadOnly, EffectReadOnly, MergeResolutionBothIdentical},
+		{"unchanged", EffectReadOnly, EffectReadOnly, EffectReadOnly, EffectReadOnly, MergeResolutionUnchanged},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base, ours, theirs := mergeFixture(), mergeFixture(), mergeFixture()
+			base.Effect, ours.Effect, theirs.Effect = tc.base, tc.ours, tc.theirs
+			result := MergeModels(base, ours, theirs)
+			if result.Status != MergeStatusClean || len(result.Conflicts) != 0 || result.Merged.Effect != tc.want {
+				t.Fatalf("effect merge = %+v, want clean with effect %q", result, tc.want)
+			}
+			if got := mergeResolutionFor(t, result, DiffCategoryModel, "effect").Status; got != tc.status {
+				t.Fatalf("effect resolution = %q, want %q", got, tc.status)
+			}
+		})
+	}
 }
 
 // Two runs over the same three documents produce the same result bytes. A merge
