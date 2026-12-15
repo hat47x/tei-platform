@@ -22,6 +22,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -297,7 +298,8 @@ func checkCase(dir string, file CaseFile, adapter Adapter) (CaseReport, error) {
 	if err != nil {
 		return report, err
 	}
-	output, genErr := adapter.Generate(design)
+	output, genErr := adapter.Generate(bytes.Clone(design))
+	output = snapshotOutput(output)
 	for _, check := range file.Checks {
 		switch check {
 		case CheckDiagnostics:
@@ -563,7 +565,8 @@ func checkDeterminism(adapter Adapter, design []byte, first Output, firstErr err
 	if firstErr != nil {
 		return CheckResult{Status: StatusFail, Detail: "the first generation did not produce output: " + firstErr.Error()}
 	}
-	second, err := adapter.Generate(design)
+	first = snapshotOutput(first)
+	second, err := adapter.Generate(bytes.Clone(design))
 	if err != nil {
 		return CheckResult{Status: StatusFail, Detail: "the second generation did not produce output: " + err.Error()}
 	}
@@ -618,7 +621,7 @@ func checkExecution(adapter Adapter, design []byte, output Output, genErr error,
 	if len(examples.Rows) == 0 {
 		return CheckResult{Status: StatusFail, Detail: "the examples file states no row"}
 	}
-	answers, err := adapter.Execute(design, output, examples)
+	answers, err := adapter.Execute(bytes.Clone(design), snapshotOutput(output), examples)
 	if err != nil {
 		return CheckResult{Status: StatusFail, Detail: "the built output did not run: " + err.Error()}
 	}
@@ -654,7 +657,7 @@ func checkIncremental(adapter Adapter, design []byte, full Output, genErr error)
 	if !ok {
 		return CheckResult{Status: StatusNotApplicable, Detail: "the generator declares no incremental mode"}
 	}
-	next, err := incremental.GenerateIncremental(design, full)
+	next, err := incremental.GenerateIncremental(bytes.Clone(design), snapshotOutput(full))
 	if err != nil {
 		return CheckResult{Status: StatusFail, Detail: "the incremental generation failed: " + err.Error()}
 	}
@@ -691,6 +694,18 @@ func checkIsolation(dir string, file CaseFile, before map[string]string, genErr 
 }
 
 // sortedFiles returns the output's files sorted by path.
+// snapshotOutput preserves the observations from a completed generation even
+// when the adapter reuses its slices or buffers on a later invocation.
+func snapshotOutput(output Output) Output {
+	output.Files = slices.Clone(output.Files)
+	for i := range output.Files {
+		output.Files[i].Content = bytes.Clone(output.Files[i].Content)
+	}
+	output.Diagnostics = slices.Clone(output.Diagnostics)
+	output.Symbols = slices.Clone(output.Symbols)
+	return output
+}
+
 func sortedFiles(files []File) []File {
 	out := append([]File(nil), files...)
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
