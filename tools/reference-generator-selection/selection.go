@@ -1067,23 +1067,30 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, selecti
 		wasmPath = filepath.Join(wasmDir, "candidate.wasm")
 		buildCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()
+		toolchain := goRuntimeVersion()
+		receipt.BuildEvidence = &BuildEvidence{
+			Language: LanguageWasm, Command: "GOOS=js GOARCH=wasm go build -trimpath -buildvcs=false",
+			Toolchain: toolchain, GOOS: "js", GOARCH: "wasm", CGOEnabled: "0",
+			SourceDigest: manifest.SourceDigest, 
+			BuildInputDigest: withGoBuildSources(wasmBuildInputDigest(source, toolchain), goInputs),
+			GoSourceFiles:   goInputs,
+			Reproducibility: "not-tested",
+		}
 		reproduced, err := buildWasmTwice(buildCtx, buildDir, wasmPath)
 		if err != nil {
-			return reject("wasm build is not reproducible: " + err.Error())
+			if errors.Is(err, errGoBuildDigestMismatch) {
+				receipt.BuildEvidence.Reproducibility = "mismatch"
+				return reject("wasm build is not reproducible: " + err.Error())
+			}
+			return reject("wasm build reproducibility check incomplete: " + err.Error())
 		}
 		binary, err := os.ReadFile(wasmPath)
 		if err != nil {
 			return CandidateReceipt{}, err
 		}
-		toolchain := goRuntimeVersion()
-		receipt.BuildEvidence = &BuildEvidence{
-			Language: LanguageWasm, Command: "GOOS=js GOARCH=wasm go build -trimpath -buildvcs=false",
-			Toolchain: toolchain, GOOS: "js", GOARCH: "wasm", CGOEnabled: "0",
-			SourceDigest: manifest.SourceDigest, BinaryDigest: digest(binary),
-			ReproducedDigest: reproduced, BuildInputDigest: withGoBuildSources(wasmBuildInputDigest(source, toolchain), goInputs),
-			GoSourceFiles:   goInputs,
-			Reproducibility: "path-independent-twice",
-		}
+		receipt.BuildEvidence.BinaryDigest = digest(binary)
+		receipt.BuildEvidence.ReproducedDigest = reproduced
+		receipt.BuildEvidence.Reproducibility = "path-independent-twice"
 		receipt.BinaryDigest = receipt.BuildEvidence.BinaryDigest
 	case LanguageWasi:
 		var version string
@@ -1107,23 +1114,30 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, selecti
 		wasmPath = filepath.Join(wasiDir, "candidate.wasm")
 		buildCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()
+		toolchain := goRuntimeVersion()
+		receipt.BuildEvidence = &BuildEvidence{
+			Language: LanguageWasi, Command: "GOOS=wasip1 GOARCH=wasm go build -trimpath -buildvcs=false",
+			Toolchain: toolchain, GOOS: "wasip1", GOARCH: "wasm", CGOEnabled: "0",
+			SourceDigest: manifest.SourceDigest, 
+			BuildInputDigest: withGoBuildSources(wasiBuildInputDigest(source, toolchain), goInputs),
+			GoSourceFiles:   goInputs,
+			Reproducibility: "not-tested",
+		}
 		reproduced, err := buildWasiTwice(buildCtx, buildDir, wasmPath)
 		if err != nil {
-			return reject("wasi build is not reproducible: " + err.Error())
+			if errors.Is(err, errGoBuildDigestMismatch) {
+				receipt.BuildEvidence.Reproducibility = "mismatch"
+				return reject("wasi build is not reproducible: " + err.Error())
+			}
+			return reject("wasi build reproducibility check incomplete: " + err.Error())
 		}
 		binary, err := os.ReadFile(wasmPath)
 		if err != nil {
 			return CandidateReceipt{}, err
 		}
-		toolchain := goRuntimeVersion()
-		receipt.BuildEvidence = &BuildEvidence{
-			Language: LanguageWasi, Command: "GOOS=wasip1 GOARCH=wasm go build -trimpath -buildvcs=false",
-			Toolchain: toolchain, GOOS: "wasip1", GOARCH: "wasm", CGOEnabled: "0",
-			SourceDigest: manifest.SourceDigest, BinaryDigest: digest(binary),
-			ReproducedDigest: reproduced, BuildInputDigest: withGoBuildSources(wasiBuildInputDigest(source, toolchain), goInputs),
-			GoSourceFiles:   goInputs,
-			Reproducibility: "path-independent-twice",
-		}
+		receipt.BuildEvidence.BinaryDigest = digest(binary)
+		receipt.BuildEvidence.ReproducedDigest = reproduced
+		receipt.BuildEvidence.Reproducibility = "path-independent-twice"
 		receipt.BinaryDigest = receipt.BuildEvidence.BinaryDigest
 	}
 
