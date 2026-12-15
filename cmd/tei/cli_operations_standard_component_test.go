@@ -16,7 +16,7 @@ import (
 // test naming a count that goes stale.
 func TestOperationsSurfaceShowsInjectedStandardFunctions(t *testing.T) {
 	root := filepath.Join("..", "..", "examples", "standard-component-composition")
-	surface, err := operations.SurfaceWorkspaceWithStandardComponents(root, "case_workbench")
+	surface, err := operations.SurfaceWorkspace(root, "case_workbench")
 	if err != nil {
 		t.Fatalf("deriving the surface failed: %v", err)
 	}
@@ -60,7 +60,7 @@ func TestOperationsSurfaceShowsInjectedStandardFunctions(t *testing.T) {
 // Pattern without a second lookup.
 func TestStandardComponentOriginIsSeparateFromDerived(t *testing.T) {
 	root := filepath.Join("..", "..", "examples", "standard-components")
-	surface, err := operations.SurfaceWorkspaceWithStandardComponents(root, "")
+	surface, err := operations.SurfaceWorkspace(root, "")
 	if err != nil {
 		t.Fatalf("deriving the surface failed: %v", err)
 	}
@@ -93,7 +93,7 @@ func TestStandardComponentOriginIsSeparateFromDerived(t *testing.T) {
 // exactly the same surface as before.
 func TestReferenceWorkspaceSurfaceIsUnchangedByStandardComponents(t *testing.T) {
 	root := filepath.Join("..", "..", "reference", "workspace")
-	withComponents, err := operations.SurfaceWorkspaceWithStandardComponents(root, "")
+	withComponents, err := operations.SurfaceWorkspace(root, "")
 	if err != nil {
 		t.Fatalf("deriving the surface failed: %v", err)
 	}

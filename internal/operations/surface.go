@@ -132,17 +132,16 @@ type SurfaceSummary struct {
 // It uses the existing loader, Source Index and fingerprint helpers, so the
 // surface is bound to the same normalized World as the other read-only
 // commands. It performs no write and records no acceptance.
+// SurfaceWorkspace reads a workspace root and derives its operation surface,
+// including the operations the workspace's standard business components inject.
+// It uses the existing loader, Source Index and fingerprint helpers, so the
+// surface is bound to the same normalized World as the other read-only
+// commands. It performs no write and records no acceptance.
+//
+// A workspace that declares no standard components gets the same surface this
+// function always produced: the projection adds nothing when there is nothing
+// to add.
 func SurfaceWorkspace(root, applicationFilter string) (OperationSurface, error) {
-	return SurfaceWorkspaceWithStandardComponents(root, applicationFilter)
-}
-
-// SurfaceWorkspaceWithStandardComponents reads a workspace root and derives
-// its operation surface, including the operations the workspace's standard
-// business components inject. It uses the existing loader, Source Index and
-// fingerprint helpers, so the surface is bound to the same normalized World as
-// the other read-only commands. It performs no write and records no
-// acceptance.
-func SurfaceWorkspaceWithStandardComponents(root, applicationFilter string) (OperationSurface, error) {
 	loaded, err := workspace.Load(root)
 	if err != nil {
 		return OperationSurface{}, &ValidationFailure{Stage: StageLoad, Err: err}
