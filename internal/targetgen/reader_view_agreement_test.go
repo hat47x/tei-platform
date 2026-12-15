@@ -58,7 +58,7 @@ func TestTheGeneratedApplicationAgreesWithTheProductReadPath(t *testing.T) {
 	if _, err := db.Exec(`insert into public.order_lines
 		(order_line_id, line_number, item_code, quantity, unit_price, order_id)
 		values (7, 20, 'B-200', 0, 250, 1001), (41, 10, 'A-100', 2, 100, 1001),
-		       (99, 0, 'C-300', 3, 500, 1002)`); err != nil {
+		       (99, 0, 'C-300', 3, 500, 1002), (23, 0, 'D-400', 0, 150, 1001)`); err != nil {
 		t.Fatalf("seed the rows: %v", err)
 	}
 
@@ -99,9 +99,9 @@ func TestTheGeneratedApplicationAgreesWithTheProductReadPath(t *testing.T) {
 		t.Fatalf("the generated application failed: %v\n%s", err, generatedOut)
 	}
 	// -read prints a position, not a key. For this fixture the declared
-	// ORDER BY line_number, order_line_id puts line 10 (key 41) before
-	// line 20 (key 7), unlike insertion order or ascending key order.
-	keyAtPosition := map[string]string{"1": "41", "2": "7"}
+	// ORDER BY line_number, order_line_id puts line 0 (key 23), line 10
+	// (key 41), then line 20 (key 7), unlike insertion or key order.
+	keyAtPosition := map[string]string{"1": "23", "2": "41", "3": "7"}
 	generated := map[string]map[string]string{}
 	for _, line := range strings.Split(strings.TrimSpace(string(generatedOut)), "\n") {
 		parts := strings.Split(line, "\t")
@@ -155,10 +155,11 @@ func TestTheGeneratedApplicationAgreesWithTheProductReadPath(t *testing.T) {
 
 	// Check both paths against the seed, not just against each other.
 	// Key 99 belongs to a different order and must not appear in either path.
-	// Both selected line numbers are positive; only key 7 has zero quantity.
-	// Key 99 alone fails the line-number rule, so even a same-size
-	// substitution cannot mimic the selected rows' answers.
+	// Key 23 fails both rules, 7 fails only quantity, and 41 passes both.
+	// Key 99 fails only line number, so even a same-size substitution
+	// cannot mimic any selected row's answers.
 	want := map[string]map[string]string{
+		"23": {quantityRule: "not-satisfied", numberRule: "not-satisfied"},
 		"41": {quantityRule: "satisfied", numberRule: "satisfied"},
 		"7":  {quantityRule: "not-satisfied", numberRule: "satisfied"},
 	}
