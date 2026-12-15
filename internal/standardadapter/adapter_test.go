@@ -15,6 +15,7 @@ import (
 	"tei/internal/database/persistence"
 	sqlitedialect "tei/internal/database/sqlgen/sqlite"
 	"tei/internal/ir"
+	"tei/internal/operations"
 	"tei/internal/realization"
 	"tei/internal/semantic"
 	"tei/internal/semantic/capabilityinvoke"
@@ -355,6 +356,7 @@ func TestUpdateRefusalNamesWhyNoContractCouldBeBuilt(t *testing.T) {
 		t.Fatal("a Data with two persistence mappings has no contract, so the update must be refused")
 	}
 	for _, want := range []string{
+		"the operation contract derives no writable scope",
 		"will not infer a write scope from the caller's input",
 		"more than one persistence mapping",
 	} {
@@ -368,6 +370,54 @@ func TestUpdateRefusalNamesWhyNoContractCouldBeBuilt(t *testing.T) {
 	}
 	if status != "active" {
 		t.Fatalf("a refused update must not write: status = %q, want %q", status, "active")
+	}
+}
+
+// TestUpdateRefusalKeepsTheUnderivedScopeReason covers the other refusal:
+// the operation contract exists, but its required Contract declares no writes.
+func TestUpdateRefusalKeepsTheUnderivedScopeReason(t *testing.T) {
+	world := testWorld()
+	world.Databases[0].Contracts[0].Writes = nil
+	const wantReason = "no required Contract of the target Datasource declares a writable attribute"
+	contract, err := operations.BuildOperationContract(world, "roster", "roster.update.school.student")
+	if err != nil {
+		t.Fatalf("the operation contract must still build: %v", err)
+	}
+	if contract.Binding != "school.student.save" || contract.UpdateScope == nil ||
+		contract.UpdateScope.Derived || !strings.Contains(contract.UpdateScope.Reason, wantReason) {
+		t.Fatalf("expected the bound update with an underived scope: %+v", contract)
+	}
+
+	writer, reader, _ := openTestDatabase(t)
+	if _, err := writer.Exec(`INSERT INTO students (student_id, full_name, status) VALUES (1, 'Ada Lovelace', 'active')`); err != nil {
+		t.Fatalf("seed row: %v", err)
+	}
+	adapter, err := standardadapter.New(world, writer, sqlitedialect.NewDialect(), "school_core")
+	if err != nil {
+		t.Fatalf("compose adapter: %v", err)
+	}
+	_, err = adapter.Invoke(context.Background(), "school.student.save", map[string]any{
+		"school.student.student_id": int64(1),
+		"school.student.status":     "graduated",
+	})
+	if err == nil {
+		t.Fatal("an underived scope must refuse the update")
+	}
+	for _, want := range []string{
+		"the operation contract derives no writable scope",
+		wantReason,
+		"will not infer a write scope from the caller's input",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("the refusal must contain %q: %v", want, err)
+		}
+	}
+	var status string
+	if err := reader.QueryRow(`SELECT status FROM students WHERE student_id = 1`).Scan(&status); err != nil {
+		t.Fatalf("independent read after refusal: %v", err)
+	}
+	if status != "active" {
+		t.Fatalf("a refused update must not write: status = %q, want active", status)
 	}
 }
 
