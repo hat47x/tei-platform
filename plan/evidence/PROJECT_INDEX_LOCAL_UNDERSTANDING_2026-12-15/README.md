@@ -43,6 +43,22 @@
 `TestProjectIndexTraceSummarisesALargeFeatureForAReader` が、要約された text と
 完全な JSON の両方を固定する。
 
+## 2d. 規則が読む属性が変更範囲に出ていなかった点と、その修正
+
+`examples/dispatch-reasons` の規則は `dispatch.shipment.held_on` と `hold_reason` を
+読み、その Data は同じ単位が所有します。それでも変更範囲には
+`hold-reason-rules.tei.md` の読取りが出ていませんでした。理由は、#8892/#8902 が
+Markdown の規則のトークンを**記録された Source Index に入れない**設計だからです
+（改名計画が書き換えられないトークンを被覆として主張しないため）。決定表の道案内は
+合成するようにしたのに、規則の道案内は合成していませんでした。
+
+`Result.AllMarkdownRuleSubjectUsages` を足し、#8902 の `MarkdownRuleSubjectUsages`
+（属性トークンと名前付き入力の解決）を全件へ広げて同じ合成経路へ入れました。新しい
+読み出しを作らず、既存の解決規則をそのまま使います。修正後は
+`hold-reason-rules.tei.md から 2 件` が同じ単位の中の参照として出ます。
+`TestAllMarkdownRuleSubjectUsages*` と `TestProjectIndexTraceCountsARulesAttributeTokensAsReaders`
+が、集約が単一 subject 版と同じ答えを返すこと、記録された Source Index に入らないことを固定します。
+
 ## 2c. 被覆の数字が読み手に合わない点と、その修正
 
 `examples/stock-ledger` は `semantic` のほかに `plugins`・`applications`・`databases`・

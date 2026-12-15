@@ -140,7 +140,8 @@ tei project-index -workspace <work-dir> -trace sales -format text
 - `-trace` と `-format text` の組は、同じ `Trace` を端末向けに書くだけです。第二の計算ではありません。
 - `incoming` は選択したフィーチャを宛先とする `kind: feature` の辺だけです。`outgoing` はそのフィーチャを始点とする既存の辺です。
 - `declares` は所有ファイルが Source Index で宣言している意味ID、`readers` はその意味を読む `usage` などの参照です。**変更範囲はこの Load が読んだ参照だけ**で、散文、生成物、実行時の Consumer は含みません。空は「読まれていない」ではなく「参照が無い」と読みます。
-- 決定表の `decision of <演算子>`、`after <演算子>`、`derives ... from <規則>` の印も `readers` に含めます。これらは Markdown のコメント中のトークンで、改名や編集の対象として書き換えられるものではないため、記録された Source Index には入れず、投影のときに Load の結果と合成します。**表が演算子を名指すことは、その表を書き換えられる資格ではありません。**
+- `.tei.md` に書いた規則が名指す属性・名前付き演算子入力も `readers` に含めます（#8902 の `MarkdownRuleSubjectUsages` を全件へ広げた `AllMarkdownRuleSubjectUsages`）。**この2種は記録された Source Index に入れず、投影のときに Load の結果と合成します。** 印は Markdown の中のトークンで、改名や編集の対象として機械が書き換えられるものではないためです。表・規則が意味を読むことは、その文書を書き換えられる資格ではありません。
+- 決定表の `decision of <演算子>`、`after <演算子>`、`derives ... from <規則>` の印も `readers` に含めます。**表が演算子を名指すことは、その表を書き換えられる資格ではありません。**
 - 被覆の数字は読み手に合わせて言い分けます。所有・未所有は**索引された root の中だけ**で数えるので、`plugins`・`applications`・`databases` などの root を持つ作業領域では「11/64 ファイルを所有」だけだと 53 ファイルに所有者が無いように読めます。text は `索引された root（semantic）の 11 ファイルをすべて所有（管理対象 64 ファイルのうち 53 は索引の対象外）` と、三つの数の関係を示します。JSON は従来どおり `managedFiles`・`ownedFiles`・`unowned` を返します。
 - `-format text` は、大きな単位でも読めるように要約します。**宣言する意味**は Data・型を名前で示し、属性は件数にまとめます（JSON は全IDを保ちます）。**変更範囲**は「この単位の外から読む箇所」を一件ずつ位置つきで示し、同じ単位の中の参照はファイルごとの件数にまとめます。数が多くても、最初に見るのは外からの読取りです。
 - 参照は宣言とこの Load の Source Index の観測だけです。実行時に依存が満たされた証明ではありません。

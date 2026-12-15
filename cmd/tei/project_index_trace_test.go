@@ -80,6 +80,47 @@ func TestProjectIndexTraceProjectsTheFeatureReadingPath(t *testing.T) {
 	}
 }
 
+func TestProjectIndexTraceCountsARulesAttributeTokensAsReaders(t *testing.T) {
+	// A rule written as Markdown names the attributes it reads. Those tokens are
+	// kept out of the recorded Source Index (a plan must not claim it can
+	// rewrite them), so the change scope has to merge them, the same way it
+	// merges the decision table's operator tokens. Without this the rule that
+	// reads an attribute this feature owns would be invisible.
+	root := filepath.Join(testRepositoryRoot(t), "examples", "dispatch-reasons")
+	var out bytes.Buffer
+	code, err := projectIndexTraceCommand(&out, root, "", "json", "dispatch.shipment", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("json code=%d err=%v body=%s", code, err, out.String())
+	}
+	_, ok, result := decodeProjectIndexTrace(t, &out)
+	if !ok {
+		t.Fatalf("dispatch.shipment was not found: %s", out.String())
+	}
+	readers, _ := result["readers"].([]any)
+	found := false
+	for _, item := range readers {
+		reader, _ := item.(map[string]any)
+		if reader["artifactPath"] == "semantic/dispatch/hold-reason-rules.tei.md" && reader["role"] == "usage" {
+			found = true
+			if subject, _ := reader["subject"].(string); subject == "" {
+				t.Fatalf("reader has no subject: %+v", reader)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("readers=%+v, want the Markdown rule's attribute token", readers)
+	}
+
+	var text bytes.Buffer
+	code, err = projectIndexTraceCommand(&text, root, "", "text", "dispatch.shipment", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("text code=%d err=%v body=%s", code, err, text.String())
+	}
+	if !strings.Contains(text.String(), "semantic/dispatch/hold-reason-rules.tei.md から") {
+		t.Fatalf("change scope does not count the Markdown rule as an internal reader:\n%s", text.String())
+	}
+}
+
 func TestProjectIndexTraceSummarisesALargeFeatureForAReader(t *testing.T) {
 	root := filepath.Join(testRepositoryRoot(t), "examples", "regulation-governance")
 	var text bytes.Buffer
