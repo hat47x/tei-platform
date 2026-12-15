@@ -86,10 +86,13 @@ README に節を置くと、索引やファイル構成を変えたときに古�
 **現在の投影と丸ごと比べ**、ずれていれば作り直すべき内容を示して落とします。
 マーカーの無い README は対象外なので、読み順を載せない選択は自由です。
 
-節は五つの実在例（`project-index/nested`・`decision-table`・`dispatch-reasons`・
-`regulation-governance`・`stock-ledger`）に置き、すべて投影と一致することを
-実測しました。`TestIndexBlockBindingReportsADrift` は、移動・行の追加・散文の
-書き換えという三つのずれを検査が実際に捕まえることを固定します。
+節は七つの実在例（`project-index/nested`・`decision-table`・`dispatch-reasons`・
+`regulation-governance`・`stock-ledger`・`shop-catalog`・`rental-fleet`）に置き、
+すべて投影と一致することを実測しました。`TestIndexBlockBindingReportsADrift` は、
+移動・行の追加・散文の書き換えという三つのずれを検査が実際に捕まえることを
+固定します。`shop-catalog` は節を足したことで README の見出しが十五に達し、
+`TestLargeDocumentsHaveASectionIndex` の上限に掛かるため、`## 節の索引` も併せて
+置きました（索引を足すと、その文書は読者が節で辿る文書になる）。
 
 これで索引の手動管理は「索引そのもの」と「README の節の作り直し」に減り、
 README の一覧を手で直す作業は無くなります。作り直しは同じコマンド一回です。
