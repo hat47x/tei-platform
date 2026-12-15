@@ -116,6 +116,18 @@ func (v Value) Field(name string) (Value, bool) {
 }
 
 func ParseJSON(raw []byte) (Value, error) {
+	return parseJSON(raw, true)
+}
+
+// ValidateJSONMembers checks JSON syntax, Unicode, depth and unique object
+// member names, without imposing the transform Value domain's requirement
+// that object names be nonempty. The caller owns its application schema.
+func ValidateJSONMembers(raw []byte) error {
+	_, err := parseJSON(raw, false)
+	return err
+}
+
+func parseJSON(raw []byte, materialize bool) (Value, error) {
 	if !utf8.Valid(raw) {
 		return Value{}, fmt.Errorf("JSON is not valid UTF-8")
 	}
@@ -124,7 +136,7 @@ func ParseJSON(raw []byte) (Value, error) {
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
-	value, err := decodeJSONValue(decoder, 0)
+	value, err := decodeJSONValue(decoder, 0, materialize)
 	if err != nil {
 		return Value{}, err
 	}
@@ -137,7 +149,7 @@ func ParseJSON(raw []byte) (Value, error) {
 	return value, nil
 }
 
-func decodeJSONValue(decoder *json.Decoder, depth int) (Value, error) {
+func decodeJSONValue(decoder *json.Decoder, depth int, materialize bool) (Value, error) {
 	if depth > 128 {
 		return Value{}, fmt.Errorf("JSON nesting exceeds 128 levels")
 	}
@@ -172,11 +184,13 @@ func decodeJSONValue(decoder *json.Decoder, depth int) (Value, error) {
 					return Value{}, fmt.Errorf("JSON object key %q is declared more than once", key)
 				}
 				seen[key] = struct{}{}
-				fieldValue, err := decodeJSONValue(decoder, depth+1)
+				fieldValue, err := decodeJSONValue(decoder, depth+1, materialize)
 				if err != nil {
 					return Value{}, err
 				}
-				fields = append(fields, Field{Name: key, Value: fieldValue})
+				if materialize {
+					fields = append(fields, Field{Name: key, Value: fieldValue})
+				}
 			}
 			closeToken, err := decoder.Token()
 			if err != nil {
@@ -185,15 +199,20 @@ func decodeJSONValue(decoder *json.Decoder, depth int) (Value, error) {
 			if closeToken != json.Delim('}') {
 				return Value{}, fmt.Errorf("JSON object is not terminated")
 			}
+			if !materialize {
+				return Null(), nil
+			}
 			return objectShared(fields)
 		case '[':
 			var values []Value
 			for decoder.More() {
-				item, err := decodeJSONValue(decoder, depth+1)
+				item, err := decodeJSONValue(decoder, depth+1, materialize)
 				if err != nil {
 					return Value{}, err
 				}
-				values = append(values, item)
+				if materialize {
+					values = append(values, item)
+				}
 			}
 			closeToken, err := decoder.Token()
 			if err != nil {
@@ -201,6 +220,9 @@ func decodeJSONValue(decoder *json.Decoder, depth int) (Value, error) {
 			}
 			if closeToken != json.Delim(']') {
 				return Value{}, fmt.Errorf("JSON array is not terminated")
+			}
+			if !materialize {
+				return Null(), nil
 			}
 			return arrayShared(values), nil
 		default:
