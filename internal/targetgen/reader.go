@@ -397,31 +397,33 @@ func (r Resources) ChooseReader(rules []Rule) (Reader, error) {
 // fillsAll reports whether this reader maps a column for every needed
 // Attribute.
 func (r Reader) fillsAll(needed map[core.CanonicalID]bool) bool {
+	filled := r.filledAttributes()
 	for attribute := range needed {
-		if !r.fills(attribute) {
+		if !filled[attribute] {
 			return false
 		}
 	}
 	return true
 }
 
-// fills reports whether this reader maps a column for one Attribute.
-func (r Reader) fills(attribute core.CanonicalID) bool {
+// filledAttributes indexes the mapped columns once per coverage check, so
+// checking multiple required attributes does not rescan every result column.
+func (r Reader) filledAttributes() map[core.CanonicalID]bool {
+	filled := map[core.CanonicalID]bool{}
 	for _, column := range r.Columns {
-		if column.Attribute == attribute {
-			return true
-		}
+		filled[column.Attribute] = true
 	}
-	return false
+	return filled
 }
 
 // unfilledAttributes names the needed Attributes this reader does not map a
 // column for, in a stable order. A refusal that names them tells the author
 // which Query to fix; one that does not leaves them to guess.
 func (r Reader) unfilledAttributes(needed map[core.CanonicalID]bool) []string {
+	filled := r.filledAttributes()
 	var missing []string
 	for attribute := range needed {
-		if !r.fills(attribute) {
+		if !filled[attribute] {
 			missing = append(missing, string(attribute))
 		}
 	}
@@ -486,9 +488,9 @@ func (r Resources) ChooseNamedReader(rules []Rule, readerID string) (Reader, err
 			if reader.ID != readerID {
 				continue
 			}
-			if !reader.fillsAll(needed) {
+			if missing := reader.unfilledAttributes(needed); len(missing) != 0 {
 				return Reader{}, fmt.Errorf("the named reader %s does not fill every Attribute the selected Rules read: %s",
-					readerID, strings.Join(reader.unfilledAttributes(needed), ", "))
+					readerID, strings.Join(missing, ", "))
 			}
 			return reader, nil
 		}
