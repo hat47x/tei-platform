@@ -17,15 +17,16 @@ import (
 // the two situations it is in.
 func TestTheUnownedRefusalNamesItsRemedy(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		create func(t *testing.T, dir string)
+		name      string
+		wantNotes bool
+		create    func(t *testing.T, dir string)
 	}{
-		{"a directory the caller created beforehand", func(t *testing.T, dir string) {
+		{"a directory the caller created beforehand", false, func(t *testing.T, dir string) {
 			if err := os.MkdirAll(dir, 0o755); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"a directory holding a file of the caller's own", func(t *testing.T, dir string) {
+		{"a directory holding a file of the caller's own", true, func(t *testing.T, dir string) {
 			if err := os.MkdirAll(dir, 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -50,12 +51,24 @@ func TestTheUnownedRefusalNamesItsRemedy(t *testing.T) {
 					t.Fatalf("the refusal does not name the remedy %q: %s", want, message)
 				}
 			}
-			// The refusal still leaves the directory alone.
-			if got, readErr := os.ReadFile(filepath.Join(dir, "notes.txt")); readErr == nil && string(got) != "mine\n" {
-				t.Fatalf("the refusal changed the caller's file: %q", got)
+			// Check the whole directory, not only the absence of main.go:
+			// deleting the caller's file or adding a manifest is also a change.
+			entries, readErr := os.ReadDir(dir)
+			if readErr != nil {
+				t.Fatalf("the refusal removed or made the directory unreadable: %v", readErr)
 			}
-			if _, statErr := os.Stat(filepath.Join(dir, "main.go")); !os.IsNotExist(statErr) {
-				t.Fatal("the refusal wrote a generated file")
+			if !tc.wantNotes {
+				if len(entries) != 0 {
+					t.Fatalf("the refusal changed the empty directory: %v", entries)
+				}
+				return
+			}
+			if len(entries) != 1 || entries[0].Name() != "notes.txt" || !entries[0].Type().IsRegular() {
+				t.Fatalf("the refusal changed the caller's directory entries: %v", entries)
+			}
+			got, readErr := os.ReadFile(filepath.Join(dir, "notes.txt"))
+			if readErr != nil || string(got) != "mine\n" {
+				t.Fatalf("the refusal changed or removed the caller's file: %q, err=%v", got, readErr)
 			}
 		})
 	}
