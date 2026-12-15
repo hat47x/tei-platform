@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"tei/internal/security/identitylink"
+	"tei/internal/security/decidedbinding"
 )
 
 var consumerExternal = ExternalSubject{
@@ -15,8 +15,8 @@ var consumerExternal = ExternalSubject{
 	Subject:    "oidc-consumer-3",
 }
 
-func consumerExternalIdentity() identitylink.ExternalIdentity {
-	return identitylink.ExternalIdentity{
+func consumerExternalIdentity() decidedbinding.ExternalIdentity {
+	return decidedbinding.ExternalIdentity{
 		ProviderID: consumerExternal.ProviderID,
 		Issuer:     consumerExternal.Issuer,
 		Subject:    consumerExternal.Subject,
@@ -27,11 +27,11 @@ func consumerExternalIdentity() identitylink.ExternalIdentity {
 // principal with no business subject.
 func TestConsumerRouteReadsAPrincipalOnlyConsumer(t *testing.T) {
 	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
-	store := identityLinkStoreFunc(func(context.Context, identitylink.ExternalIdentity) ([]identitylink.Link, error) {
-		return []identitylink.Link{{
+	store := identityLinkStoreFunc(func(context.Context, decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
+		return []decidedbinding.Link{{
 			ExternalIdentity: consumerExternalIdentity(),
 			PrincipalID:      "principal-consumer-3",
-			Scope:            identitylink.ScopePrincipalOnly,
+			Scope:            decidedbinding.ScopePrincipalOnly,
 		}}, nil
 	})
 	route := ConsumerRoute{Store: store, Now: func() time.Time { return now }}
@@ -64,11 +64,11 @@ func TestConsumerRouteReadsAPrincipalOnlyConsumer(t *testing.T) {
 // authority, and the boundary must not silently drop it either.
 func TestConsumerRouteRefusesABusinessSubjectLink(t *testing.T) {
 	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
-	store := identityLinkStoreFunc(func(context.Context, identitylink.ExternalIdentity) ([]identitylink.Link, error) {
-		return []identitylink.Link{{
+	store := identityLinkStoreFunc(func(context.Context, decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
+		return []decidedbinding.Link{{
 			ExternalIdentity: consumerExternalIdentity(),
 			PrincipalID:      "principal-employee-7",
-			Scope:            identitylink.ScopeBusinessSubject,
+			Scope:            decidedbinding.ScopeBusinessSubject,
 			SubjectID:        "subject-employee-7",
 		}}, nil
 	})
@@ -95,11 +95,11 @@ func TestConsumerRouteRefusesABusinessSubjectLink(t *testing.T) {
 // defect, not a denial the caller may retry against another identity.
 func TestConsumerRouteRefusesAnotherPrincipal(t *testing.T) {
 	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
-	store := identityLinkStoreFunc(func(context.Context, identitylink.ExternalIdentity) ([]identitylink.Link, error) {
-		return []identitylink.Link{{
+	store := identityLinkStoreFunc(func(context.Context, decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
+		return []decidedbinding.Link{{
 			ExternalIdentity: consumerExternalIdentity(),
 			PrincipalID:      "principal-consumer-4",
-			Scope:            identitylink.ScopePrincipalOnly,
+			Scope:            decidedbinding.ScopePrincipalOnly,
 		}}, nil
 	})
 	route := ConsumerRoute{Store: store, Now: func() time.Time { return now }}
@@ -121,25 +121,25 @@ func TestConsumerRouteRefusesAnotherPrincipal(t *testing.T) {
 // Owner is not consulted. A consumer with no link is not an error.
 func TestConsumerRouteTreatsAbsentRevokedAndExpiredAsOneDenial(t *testing.T) {
 	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
-	valid := identitylink.Link{
+	valid := decidedbinding.Link{
 		ExternalIdentity: consumerExternalIdentity(),
 		PrincipalID:      "principal-consumer-3",
-		Scope:            identitylink.ScopePrincipalOnly,
+		Scope:            decidedbinding.ScopePrincipalOnly,
 	}
 
 	cases := []struct {
 		name  string
-		links []identitylink.Link
+		links []decidedbinding.Link
 	}{
 		{name: "結び付きが無い", links: nil},
-		{name: "失効している", links: []identitylink.Link{rebaseConsumer(valid, func(l *identitylink.Link) { l.Revoked = true })}},
-		{name: "期限ちょうど", links: []identitylink.Link{rebaseConsumer(valid, func(l *identitylink.Link) { l.NotAfter = now })}},
-		{name: "期限を過ぎている", links: []identitylink.Link{rebaseConsumer(valid, func(l *identitylink.Link) { l.NotAfter = now.Add(-time.Minute) })}},
+		{name: "失効している", links: []decidedbinding.Link{rebaseConsumer(valid, func(l *decidedbinding.Link) { l.Revoked = true })}},
+		{name: "期限ちょうど", links: []decidedbinding.Link{rebaseConsumer(valid, func(l *decidedbinding.Link) { l.NotAfter = now })}},
+		{name: "期限を過ぎている", links: []decidedbinding.Link{rebaseConsumer(valid, func(l *decidedbinding.Link) { l.NotAfter = now.Add(-time.Minute) })}},
 	}
 
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			store := identityLinkStoreFunc(func(context.Context, identitylink.ExternalIdentity) ([]identitylink.Link, error) {
+			store := identityLinkStoreFunc(func(context.Context, decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
 				return tt.links, nil
 			})
 			route := ConsumerRoute{Store: store, Now: func() time.Time { return now }}
@@ -170,7 +170,7 @@ func TestConsumerRouteKeepsFailuresAsExecutionErrors(t *testing.T) {
 	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
 
 	storeFailure := ConsumerRoute{
-		Store: identityLinkStoreFunc(func(context.Context, identitylink.ExternalIdentity) ([]identitylink.Link, error) {
+		Store: identityLinkStoreFunc(func(context.Context, decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
 			return nil, errors.New("identity directory unavailable")
 		}),
 		Now: func() time.Time { return now },
@@ -184,11 +184,11 @@ func TestConsumerRouteKeepsFailuresAsExecutionErrors(t *testing.T) {
 	}
 
 	ownerFailure := ConsumerRoute{
-		Store: identityLinkStoreFunc(func(context.Context, identitylink.ExternalIdentity) ([]identitylink.Link, error) {
-			return []identitylink.Link{{
+		Store: identityLinkStoreFunc(func(context.Context, decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
+			return []decidedbinding.Link{{
 				ExternalIdentity: consumerExternalIdentity(),
 				PrincipalID:      "principal-consumer-3",
-				Scope:            identitylink.ScopePrincipalOnly,
+				Scope:            decidedbinding.ScopePrincipalOnly,
 			}}, nil
 		}),
 		Now: func() time.Time { return now },
@@ -208,7 +208,7 @@ func TestConsumerRouteKeepsFailuresAsExecutionErrors(t *testing.T) {
 // or principal is substituted.
 func TestConsumerRouteFailsClosed(t *testing.T) {
 	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
-	store := identityLinkStoreFunc(func(context.Context, identitylink.ExternalIdentity) ([]identitylink.Link, error) {
+	store := identityLinkStoreFunc(func(context.Context, decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
 		t.Fatal("the store must not be read when the request is incomplete")
 		return nil, nil
 	})
@@ -245,7 +245,7 @@ func TestConsumerRouteFailsClosed(t *testing.T) {
 // conclusions: the employee gets a business subject, the consumer gets none.
 func TestConsumerRouteAndBusinessPathSeparateTheSameStoredIdentity(t *testing.T) {
 	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
-	employeeIdentity := identitylink.ExternalIdentity{
+	employeeIdentity := decidedbinding.ExternalIdentity{
 		ProviderID: "corporate-idp",
 		Issuer:     "https://idp.example.test/tenant-a",
 		Subject:    "01H8-EXTERNAL-SUBJECT",
@@ -258,21 +258,21 @@ func TestConsumerRouteAndBusinessPathSeparateTheSameStoredIdentity(t *testing.T)
 	// A real store searches by the presented identity. Returning every link
 	// regardless of the query is a store defect that Resolve rejects, so this
 	// fixture filters to keep the test about the two paths.
-	stored := []identitylink.Link{
+	stored := []decidedbinding.Link{
 		{
 			ExternalIdentity: consumerExternalIdentity(),
 			PrincipalID:      "principal-consumer-3",
-			Scope:            identitylink.ScopePrincipalOnly,
+			Scope:            decidedbinding.ScopePrincipalOnly,
 		},
 		{
 			ExternalIdentity: employeeIdentity,
 			PrincipalID:      "principal-employee-7",
-			Scope:            identitylink.ScopeBusinessSubject,
+			Scope:            decidedbinding.ScopeBusinessSubject,
 			SubjectID:        "subject-employee-7",
 		},
 	}
-	store := identityLinkStoreFunc(func(_ context.Context, queried identitylink.ExternalIdentity) ([]identitylink.Link, error) {
-		var out []identitylink.Link
+	store := identityLinkStoreFunc(func(_ context.Context, queried decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
+		var out []decidedbinding.Link
 		for _, link := range stored {
 			if link.ExternalIdentity == queried {
 				out = append(out, link)
@@ -321,7 +321,7 @@ func TestConsumerRouteAndBusinessPathSeparateTheSameStoredIdentity(t *testing.T)
 	}
 }
 
-func rebaseConsumer(link identitylink.Link, mutate func(*identitylink.Link)) identitylink.Link {
+func rebaseConsumer(link decidedbinding.Link, mutate func(*decidedbinding.Link)) decidedbinding.Link {
 	out := link
 	mutate(&out)
 	return out

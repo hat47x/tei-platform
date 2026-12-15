@@ -5,20 +5,19 @@ import (
 	"testing"
 	"time"
 
-	"tei/internal/security/identitylink"
+	"tei/internal/security/decidedbinding"
 	"tei/internal/security/legacyauth"
 	"tei/internal/security/legacyauthorization"
-	"tei/internal/security/personlink"
 )
 
 // provisionStoreFunc は、ProvisionのAppendLinkを記録し、resolve側の保存先へ反
 // 映する偽の保存先である。実保存先と同じ契約（重複はduplicated）を持つ。
 type recordingResolveStore struct {
-	links []identitylink.Link
+	links []decidedbinding.Link
 }
 
-func (s *recordingResolveStore) FindByExternalIdentity(_ context.Context, identity identitylink.ExternalIdentity) ([]identitylink.Link, error) {
-	var out []identitylink.Link
+func (s *recordingResolveStore) FindByExternalIdentity(_ context.Context, identity decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
+	var out []decidedbinding.Link
 	for _, l := range s.links {
 		if l.ProviderID == identity.ProviderID && l.Issuer == identity.Issuer && l.Subject == identity.Subject {
 			out = append(out, l)
@@ -31,7 +30,7 @@ type recordingProvisionStore struct {
 	resolve *recordingResolveStore
 }
 
-func (s *recordingProvisionStore) AppendLink(_ context.Context, link identitylink.Link, _, _ string) (bool, error) {
+func (s *recordingProvisionStore) AppendLink(_ context.Context, link decidedbinding.Link, _, _ string) (bool, error) {
 	s.resolve.links = append(s.resolve.links, link)
 	return false, nil
 }
@@ -57,25 +56,25 @@ func (f ruleFunc) Evaluate(ctx context.Context, user legacyauth.User, action, re
 // であり、provisionはそこへ書き込まない。
 func TestProvisionMakesASubjectReachableButNeverGrantsAuthority(t *testing.T) {
 	fixedNow := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
-	subject := personlink.Subject{Kind: personlink.SubjectAuthorization, ID: "subject-order-editor"}
+	subject := decidedbinding.Subject{Kind: decidedbinding.SubjectAuthorization, ID: "subject-order-editor"}
 
 	// The provision: an operator links the external employee to the existing
 	// business subject, with actor and basis recorded.
 	resolve := &recordingResolveStore{}
 	provisioned := &recordingProvisionStore{resolve: resolve}
-	result, err := identitylink.Provision(context.Background(), provisioned, identitylink.ProvisionRequest{
-		External: identitylink.ExternalIdentity{
+	result, err := decidedbinding.ProvisionLink(context.Background(), provisioned, decidedbinding.LinkProvisionRequest{
+		External: decidedbinding.ExternalIdentity{
 			ProviderID: employeeExternal.ProviderID,
 			Issuer:     employeeExternal.Issuer,
 			Subject:    employeeExternal.Subject,
 		},
 		PrincipalID: "principal-employee-7",
-		Scope:       identitylink.ScopeBusinessSubject,
+		Scope:       decidedbinding.ScopeBusinessSubject,
 		SubjectID:   subject.ID,
 		Actor:       "hr-sync-job",
 		Basis:       "transfer-record-2026-12-09",
 	}, func() time.Time { return fixedNow })
-	if err != nil || result.Outcome != identitylink.ProvisionCreated {
+	if err != nil || result.Outcome != decidedbinding.ProvisionCreated {
 		t.Fatalf("provision outcome=%+v err=%v", result.Outcome, err)
 	}
 
@@ -88,8 +87,8 @@ func TestProvisionMakesASubjectReachableButNeverGrantsAuthority(t *testing.T) {
 
 	// 合成した経路: provisionで結び付いたsubjectは、人物の実在と勘定の有効性を
 	// 経てauthorizeへ届く。
-	personLinks := personLinkStoreFunc(func(_ context.Context, s personlink.Subject) ([]personlink.PersonLink, error) {
-		return []personlink.PersonLink{{Subject: s, PersonID: "person-0042"}}, nil
+	personLinks := personLinkStoreFunc(func(_ context.Context, s decidedbinding.Subject) ([]decidedbinding.PersonLink, error) {
+		return []decidedbinding.PersonLink{{Subject: s, PersonID: "person-0042"}}, nil
 	})
 	directory := orgDirectoryFunc(func(context.Context) (map[string]bool, error) {
 		return map[string]bool{"person-0042": true}, nil

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"tei/internal/security/identitylink"
+	"tei/internal/security/decidedbinding"
 	"tei/internal/security/legacyauth"
 	"tei/internal/security/legacyauthorization"
 )
@@ -36,24 +36,24 @@ func TestProvisionOverRealPostgresNeverTouchesTheLegacyStore(t *testing.T) {
 	})
 
 	// provisionを実行する。ScopeBusinessSubject で既存subjectへ結び付ける。
-	result, err := identitylink.Provision(ctx, provider, identitylink.ProvisionRequest{
-		External: identitylink.ExternalIdentity{
+	result, err := decidedbinding.ProvisionLink(ctx, provider, decidedbinding.LinkProvisionRequest{
+		External: decidedbinding.ExternalIdentity{
 			ProviderID: presented.ProviderID,
 			Issuer:     presented.Issuer,
 			Subject:    presented.Subject,
 		},
 		PrincipalID: "principal-employee-7",
-		Scope:       identitylink.ScopeBusinessSubject,
+		Scope:       decidedbinding.ScopeBusinessSubject,
 		SubjectID:   "subject-order-editor",
 		Actor:       "hr-sync-job",
 		Basis:       "transfer-record-2026-12-10",
 	}, nowClock(fixedNow))
-	if err != nil || result.Outcome != identitylink.ProvisionCreated {
+	if err != nil || result.Outcome != decidedbinding.ProvisionCreated {
 		t.Fatalf("provision outcome=%+v err=%v", result.Outcome, err)
 	}
 
 	// provision後: identitylinkの表には結び付きがあり、resolveで読める。
-	resolution, err := identitylink.Resolve(ctx, provider, presented, nowClock(fixedNow))
+	resolution, err := decidedbinding.ResolveLink(ctx, provider, presented, nowClock(fixedNow))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestProvisionOverRealPostgresNeverTouchesTheLegacyStore(t *testing.T) {
 	// 読み返せることの実測である。
 	var actor, basis string
 	if err := provider.Pool.QueryRow(ctx,
-		`SELECT recorded_by, recorded_basis FROM `+provider.TableName()+
+		`SELECT recorded_by, recorded_basis FROM `+provider.LinkTableName()+
 			` WHERE principal_id='principal-employee-7'`).Scan(&actor, &basis); err != nil {
 		t.Fatal(err)
 	}

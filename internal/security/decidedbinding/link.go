@@ -1,5 +1,5 @@
-// Package identitylink は、外部IdPが確認した識別子（発行者と主体IDの組）を、
-// アプリケーションのprincipal、および必要なら既存の業務認可subjectへ結び付ける。
+// 外部IdPが確認した識別子（発行者と主体IDの組）を、アプリケーションのprincipal、
+// および必要なら既存の業務認可subjectへ結び付ける使い方（Link）。
 //
 // ここで作るのは既存の二つの識別子の間の「結び付き」だけである。TEI User、
 // Person、Tenant、組織モデルの第二台帳を作らない。解決は権限を付与せず、
@@ -8,7 +8,8 @@
 //
 // 一つのStoreは一つの配備境界に属する。同じStoreを複数のTenant境界で共有しない。
 // Tenantは検証済みの資格情報からHostが決めるものであり、要求本文からは決めない。
-package identitylink
+
+package decidedbinding
 
 import (
 	"context"
@@ -68,100 +69,73 @@ type Link struct {
 	NotAfter time.Time
 }
 
-// Store は、既存の結び付きの保存先を読む境界である。
+// LinkStore は、既存の結び付きの保存先を読む境界である。
 //
 // 三つ組の完全一致で検索し、発行者の正規化・subjectの大小文字変換・
 // メールアドレスによる代替検索を行わない。Revokedのものも返す。失効の扱いは
-// Resolveへ集約し、保存先が独自に存在を隠さないようにする。
+// ResolveLinkへ集約し、保存先が独自に存在を隠さないようにする。
 //
-// 同じ三つ組に有効な結び付きが複数ある場合は、どれかを選ばず、Resolveが
+// 同じ三つ組に有効な結び付きが複数ある場合は、どれかを選ばず、ResolveLinkが
 // ErrAmbiguousLinkとして拒否できる形で返す。
-type Store interface {
+type LinkStore interface {
 	FindByExternalIdentity(context.Context, ExternalIdentity) ([]Link, error)
 }
-
-// Outcome は、結び付きの解決結果である。
-type Outcome string
-
-const (
-	// OutcomeLinked は、現在有効な結び付きが一意に決まったことを表す。
-	OutcomeLinked Outcome = "linked"
-	// OutcomeDenied は、結び付きを確定できなかったことを表す。
-	// 実行障害ではない。
-	OutcomeDenied Outcome = "denied"
-)
 
 // ReasonUnknownIdentity は、結び付きが無い、失効した、期限が切れた、
 // または別の発行者・別のsubjectだったことを、利用者へ区別せずに返す理由である。
 // 存在・失効・期限の区別は、未認証の要求元へ開示しない。
 const ReasonUnknownIdentity = "unknown_identity"
 
-// Resolution は、Resolveの結果である。OutcomeDeniedのとき理由は
+// LinkResolution は、ResolveLinkの結果である。OutcomeDeniedのとき理由は
 // ReasonUnknownIdentityに限り、どの原因だったかを区別しない。
-type Resolution struct {
+type LinkResolution struct {
 	Outcome Outcome
 	Reason  string
 	Link    Link
 }
 
 // Linked は、現在有効な結び付きが決まったかを返す。
-func (r Resolution) Linked() bool { return r.Outcome == OutcomeLinked }
+func (r LinkResolution) Linked() bool { return r.Outcome == OutcomeLinked }
 
-// Resolve は、提示された外部識別子に対応する現在の結び付きを決める。
+// ResolveLink は、提示された外部識別子に対応する現在の結び付きを決める。
 //
 // 返すerrorは実行エラーだけである。結び付きが無いこと・失効・期限切れは
 // OutcomeDeniedとして返し、errorへ変換しない。
 // 保存先の不整合（要求と異なる三つ組を返した、有効な結び付きが複数ある、
 // 結び付きの内容が不完全）は、業務上の拒否ではなく実行エラーとして返す。
-func Resolve(ctx context.Context, store Store, presented ExternalIdentity, now func() time.Time) (Resolution, error) {
+func ResolveLink(ctx context.Context, store LinkStore, presented ExternalIdentity, now func() time.Time) (LinkResolution, error) {
 	if ctx == nil {
-		return Resolution{}, errors.New("no context is specified to resolve an identity link")
+		return LinkResolution{}, errors.New("no context is specified to resolve an identity link")
 	}
 	if store == nil {
-		return Resolution{}, errors.New("no identity link store is specified")
+		return LinkResolution{}, errors.New("no identity link store is specified")
 	}
 	if now == nil {
 		// 時計を渡さない呼出しは、期限の判定を暗黙の現在時刻へ落とさない。
-		return Resolution{}, errors.New("no clock is specified to resolve an identity link")
+		return LinkResolution{}, errors.New("no clock is specified to resolve an identity link")
 	}
 	// 完全性のない提示値は、既定の主体や空の主体へ解決しない。
 	if err := validateExternalIdentity(presented); err != nil {
-		return Resolution{}, fmt.Errorf("presented external identity is incomplete: %w", err)
+		return LinkResolution{}, fmt.Errorf("presented external identity is incomplete: %w", err)
 	}
 
-	links, err := store.FindByExternalIdentity(ctx, presented)
+	link, found, err := resolveCurrent(ctx, "identity link", presented, store.FindByExternalIdentity,
+		func(link Link) ExternalIdentity { return link.ExternalIdentity }, now, ErrAmbiguousLink)
 	if err != nil {
-		return Resolution{}, fmt.Errorf("identity link store could not be read: %w", err)
+		return LinkResolution{}, err
 	}
-
-	current := make([]Link, 0, len(links))
-	for _, link := range links {
-		// 保存先が要求と異なる三つ組を返した場合は、その主体へ解決しない。
-		if link.ExternalIdentity != presented {
-			return Resolution{}, fmt.Errorf("identity link store returned a link for a different external identity")
-		}
-		if link.Revoked {
-			continue
-		}
-		if !link.NotAfter.IsZero() && !now().Before(link.NotAfter) {
-			continue
-		}
-		current = append(current, link)
+	if !found {
+		return LinkResolution{Outcome: OutcomeDenied, Reason: ReasonUnknownIdentity}, nil
 	}
-
-	switch len(current) {
-	case 0:
-		return Resolution{Outcome: OutcomeDenied, Reason: ReasonUnknownIdentity}, nil
-	case 1:
-	default:
-		return Resolution{}, fmt.Errorf("%w for the presented external identity", ErrAmbiguousLink)
-	}
-
-	link := current[0]
 	if err := validateLink(link); err != nil {
-		return Resolution{}, err
+		return LinkResolution{}, err
 	}
-	return Resolution{Outcome: OutcomeLinked, Link: link}, nil
+	return LinkResolution{Outcome: OutcomeLinked, Link: link}, nil
+}
+
+// isCurrent は、取り消されておらず期限内であることを返す。期限ちょうどは失効（半開区間）。
+func (l Link) isCurrent(now time.Time) bool {
+	return !l.Revoked && (l.NotAfter.IsZero() || now.Before(l.NotAfter))
 }
 
 func validateExternalIdentity(identity ExternalIdentity) error {
@@ -172,18 +146,6 @@ func validateExternalIdentity(identity ExternalIdentity) error {
 		return err
 	}
 	return validateComponent("subject identity", identity.Subject)
-}
-
-// validateComponent は空値と制御文字だけを拒否する。前後の空白を削って
-// 一致させることはしない。正規化は別の識別子を同じものにする。
-func validateComponent(name, value string) error {
-	if strings.TrimSpace(value) == "" {
-		return fmt.Errorf("%s is empty", name)
-	}
-	if strings.ContainsAny(value, "\x00\r\n") {
-		return fmt.Errorf("%s contains a control character", name)
-	}
-	return nil
 }
 
 func validateLink(link Link) error {

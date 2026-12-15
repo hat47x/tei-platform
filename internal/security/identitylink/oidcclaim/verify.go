@@ -18,7 +18,7 @@ import (
 	"fmt"
 	"time"
 
-	"tei/internal/security/identitylink"
+	"tei/internal/security/decidedbinding"
 )
 
 // ClockSkew は、exp・iat・nbf の判定に許す最大のずれである。
@@ -100,7 +100,7 @@ const (
 )
 
 // Verified は、照合に成功した結果である。IssuerとSubjectはclaimの値をそのまま持つ。
-// 正規化しない。identitylink.ExternalIdentity へそのまま渡せる。
+// 正規化しない。decidedbinding.ExternalIdentity へそのまま渡せる。
 type Verified struct {
 	Issuer  string
 	Subject string
@@ -113,8 +113,8 @@ type Verified struct {
 
 // Identity は、検証済みclaimをIdentity Linkの外部識別子へ写す。
 // ProviderIDは配備が選んだ認証Providerの識別子であり、このパッケージは知らない。
-func (v Verified) Identity(providerID string) identitylink.ExternalIdentity {
-	return identitylink.ExternalIdentity{
+func (v Verified) Identity(providerID string) decidedbinding.ExternalIdentity {
+	return decidedbinding.ExternalIdentity{
 		ProviderID: providerID,
 		Issuer:     v.Issuer,
 		Subject:    v.Subject,

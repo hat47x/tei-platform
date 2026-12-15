@@ -118,7 +118,7 @@ GOTOOLCHAIN=go1.26.12 go test ./internal/security/orgaccess -count=1
   （`TestLoaderReadsTheOrganizationDatasetFromRealPostgres`、`TEI_ORGACCESS_PG_DSN`）。
   大規模組織のScope選択・複数Host間の一貫性・移行手順への組込みは**NOT RUN**。
   また、Identity Link → Person Link → 組織Personの実在の三段も、既存の
-  `identitylink/postgres`・`personlink/postgres`・`orgperson/postgres`を実表へ接続した
+  `decidedbinding/postgres`・`orgperson/postgres`を実表へ接続した
   使い捨てPostgreSQL 17.12でPASSしている（`TestResolvePersonAgainstRealPostgres`）。
 - 実ケース固有モデル（受注支援の`oapo.approval_case`等）との接続は**NOT RUN**。
   フィールド名と意味を合わせた参照CLIのfixtureまでである。

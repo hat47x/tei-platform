@@ -7,9 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"tei/internal/security/identitylink"
+	"tei/internal/security/decidedbinding"
 	"tei/internal/security/orgperson"
-	"tei/internal/security/personlink"
 )
 
 // ReasonNoBusinessSubject is returned when a valid identity link closes at
@@ -50,10 +49,10 @@ type PersonResolution struct {
 // defects produce errors.
 func ResolvePerson(
 	ctx context.Context,
-	links identitylink.Store,
-	persons personlink.Store,
+	links decidedbinding.LinkStore,
+	persons decidedbinding.PersonStore,
 	directory orgperson.Directory,
-	identity identitylink.ExternalIdentity,
+	identity decidedbinding.ExternalIdentity,
 	now func() time.Time,
 ) (PersonResolution, error) {
 	if ctx == nil {
@@ -77,7 +76,7 @@ func ResolvePerson(
 		return PersonResolution{}, errors.New("orgaccess: external identity is incomplete")
 	}
 
-	resolution, err := identitylink.Resolve(ctx, links, identity, now)
+	resolution, err := decidedbinding.ResolveLink(ctx, links, identity, now)
 	if err != nil {
 		return PersonResolution{}, fmt.Errorf("orgaccess: resolve identity link: %w", err)
 	}
@@ -85,7 +84,7 @@ func ResolvePerson(
 		return PersonResolution{Outcome: PersonDenied, Reason: resolution.Reason}, nil
 	}
 	link := resolution.Link
-	if link.Scope != identitylink.ScopeBusinessSubject {
+	if link.Scope != decidedbinding.ScopeBusinessSubject {
 		return PersonResolution{
 			Outcome:     PersonDenied,
 			Reason:      ReasonNoBusinessSubject,
@@ -96,8 +95,8 @@ func ResolvePerson(
 		return PersonResolution{}, errors.New("orgaccess: business-subject identity link has no subject")
 	}
 
-	person, err := personlink.Resolve(ctx, persons, personlink.Subject{
-		Kind: personlink.SubjectAuthorization,
+	person, err := decidedbinding.ResolvePerson(ctx, persons, decidedbinding.Subject{
+		Kind: decidedbinding.SubjectAuthorization,
 		ID:   link.SubjectID,
 	}, now)
 	if err != nil {

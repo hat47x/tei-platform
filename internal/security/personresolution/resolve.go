@@ -1,7 +1,7 @@
-// Package personresolution は、personlink の解決と orgperson の存在確認を
+// Package personresolution は、decidedbinding ã®PersonLink の解決と orgperson の存在確認を
 // 一つの答えにまとめる。
 //
-// 二つの層は別々の問いに答える。personlink は「この認可subjectは誰か」を決め、
+// 二つの層は別々の問いに答える。decidedbinding ã®PersonLink は「この認可subjectは誰か」を決め、
 // orgperson は「その人物は組織モデルに実在するか」を確かめる。どちらか一方だけを
 // 呼ぶと、次の二つの誤りが起きる。
 //
@@ -16,7 +16,7 @@
 //
 //   - 所属（Membership）・役職・権限。人物が実在することは、その人が何をしてよいかを
 //     決めない。認可は既存の security.authorize（#1174）の責務である。
-//   - 人物の同一性。それは personlink の決定である。
+//   - 人物の同一性。それは decidedbinding ã®PersonLink の決定である。
 //   - 組織モデルの解釈。orgperson の責務である。
 package personresolution
 
@@ -26,8 +26,8 @@ import (
 	"fmt"
 	"time"
 
+	"tei/internal/security/decidedbinding"
 	"tei/internal/security/orgperson"
-	"tei/internal/security/personlink"
 )
 
 // Outcome は、一つの解決の結果である。
@@ -44,8 +44,8 @@ const (
 // 拒否の理由。利用者へは区別せずに返し、ログ・監査でだけ区別する。
 const (
 	// ReasonUnknownSubject は、結び付けが無い・失効・期限切れを区別せずに表す。
-	// personlink の ReasonUnknownSubject をそのまま使う。
-	ReasonUnknownSubject = personlink.ReasonUnknownSubject
+	// decidedbinding ã®PersonLink の ReasonUnknownSubject をそのまま使う。
+	ReasonUnknownSubject = decidedbinding.ReasonUnknownSubject
 	// ReasonPersonNotFound は、結び付けはあったが組織モデルに実在しないことを表す。
 	// これは**設定または組織Dataの不整合**であり、退職や誤登録の両方がありうる。
 	// どちらであっても業務上は「この人物は使えない」である。
@@ -67,7 +67,7 @@ func (r Result) Resolved() bool { return r.Outcome == OutcomeResolved }
 // Resolver は依存をまとめたものである。
 type Resolver struct {
 	// Links は認可subjectから人物への結び付けを解決する。
-	Links personlink.Store
+	Links decidedbinding.PersonStore
 	// Directory は組織モデルの人物集合を返す。
 	Directory orgperson.Directory
 	// Now は結び付けの期限判定に使う時計である。必須。
@@ -78,7 +78,7 @@ type Resolver struct {
 //
 // 順序は固定である。
 //
-//  1. personlink.Resolve で現在有効な結び付けを一つに決める。
+//  1. decidedbinding.ResolvePerson で現在有効な結び付けを一つに決める。
 //  2. orgperson.Check でその人物が組織モデルに実在することを確かめる。
 //
 // 1で決まらなければ2へ進まない（誰の存在を確かめるかが決まらないため）。
@@ -86,7 +86,7 @@ type Resolver struct {
 //
 // 返すerrorは実行エラーだけである。結び付けが無い・失効・期限切れ、
 // および人物が実在しないことは、OutcomeDenied として返す。
-func (r Resolver) Resolve(ctx context.Context, subject personlink.Subject) (Result, error) {
+func (r Resolver) Resolve(ctx context.Context, subject decidedbinding.Subject) (Result, error) {
 	if ctx == nil {
 		return Result{}, errors.New("no context is specified to resolve a person")
 	}
@@ -102,7 +102,7 @@ func (r Resolver) Resolve(ctx context.Context, subject personlink.Subject) (Resu
 	}
 
 	// 1. 誰か。決まらなければ、存在を確かめる対象が無い。
-	linkResolution, err := personlink.Resolve(ctx, r.Links, subject, r.Now)
+	linkResolution, err := decidedbinding.ResolvePerson(ctx, r.Links, subject, r.Now)
 	if err != nil {
 		return Result{}, fmt.Errorf("person link could not be resolved: %w", err)
 	}
@@ -125,7 +125,7 @@ func (r Resolver) Resolve(ctx context.Context, subject personlink.Subject) (Resu
 
 // ResolveRequest は、複数の認可subjectを一度に解決する要求である。
 type ResolveRequest struct {
-	Subjects []personlink.Subject
+	Subjects []decidedbinding.Subject
 }
 
 // ResolveAll は、複数の認可subjectを解決する。
@@ -133,11 +133,11 @@ type ResolveRequest struct {
 // 各subjectは独立に判定する。一つが拒否されても他は止めない。
 // 戻り値は入力と同じ順序で、拒否されたものは OutcomeDenied が入る。
 //
-// この関数は **subjectごとに personlink を読む**。orgperson の
+// この関数は **subjectごとに decidedbinding ã®PersonLink を読む**。orgperson の
 // CheckAll のように一度の読みにまとめないのは、subjectごとに結び付けの
 // 有無が違い、存在確認の対象集合が読む前には決まらないためである。
 // 一貫性の限界（読んでいる途中で組織Dataが変わりうる）は §5 に記録した。
-func (r Resolver) ResolveAll(ctx context.Context, subjects []personlink.Subject) ([]Result, error) {
+func (r Resolver) ResolveAll(ctx context.Context, subjects []decidedbinding.Subject) ([]Result, error) {
 	if ctx == nil {
 		return nil, errors.New("no context is specified to resolve persons")
 	}

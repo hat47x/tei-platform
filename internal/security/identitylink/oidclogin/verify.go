@@ -20,7 +20,7 @@ import (
 	"fmt"
 	"time"
 
-	"tei/internal/security/identitylink"
+	"tei/internal/security/decidedbinding"
 	"tei/internal/security/identitylink/oidcclaim"
 	"tei/internal/security/identitylink/oidcjws"
 )
@@ -43,8 +43,8 @@ type Config struct {
 
 // Verified は、検証に成功した結果である。
 type Verified struct {
-	// Identity は、identitylink.ExternalIdentity へそのまま渡せる。
-	Identity identitylink.ExternalIdentity
+	// Identity は、decidedbinding.ExternalIdentity へそのまま渡せる。
+	Identity decidedbinding.ExternalIdentity
 	// ExpiresAt はトークンの exp である。Sessionの寿命をこの値に合わせるかは
 	// HostのPolicyが決める。このパッケージは決めない。
 	ExpiresAt time.Time
@@ -110,7 +110,7 @@ func Verify(token string, config Config, now func() time.Time) (Verified, error)
 	}
 
 	return Verified{
-		Identity: identitylink.ExternalIdentity{
+		Identity: decidedbinding.ExternalIdentity{
 			ProviderID: config.ProviderID,
 			Issuer:     claimVerified.Issuer,
 			Subject:    claimVerified.Subject,

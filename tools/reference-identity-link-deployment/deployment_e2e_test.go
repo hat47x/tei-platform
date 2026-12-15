@@ -10,7 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"tei/internal/security/identitylink"
+	"tei/internal/security/decidedbinding"
 	orgpersonpostgres "tei/internal/security/orgperson/postgres"
 )
 
@@ -105,7 +105,7 @@ func TestIdentityLinkDeploymentServesProvisionAndResolveOverRealPostgres(t *test
 	if _, err := pool.Exec(ctx, `INSERT INTO `+schema+`.organization_person_probe (person_id) VALUES ('person-0042')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO `+personLinks.TableName()+` (subject_kind, subject_id, person_id, recorded_by, recorded_basis, recorded_at) VALUES ('authorization-subject', 'subject-order-editor', 'person-0042', 'hr-sync-job', 'probe-2026-12-10', now())`); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO `+personLinks.PersonTableName()+` (subject_kind, subject_id, person_id, recorded_by, recorded_basis, recorded_at) VALUES ('authorization-subject', 'subject-order-editor', 'person-0042', 'hr-sync-job', 'probe-2026-12-10', now())`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -155,7 +155,7 @@ func TestIdentityLinkDeploymentServesProvisionAndResolveOverRealPostgres(t *test
 
 	// DEP-IL-03: revoke on the store (the revoke route is the operator's next
 	// slice) and resolve returns 404 — 取り消された結び付きは経路へ届かない。
-	revoked, err := links.RevokeLink(ctx, identitylink.ExternalIdentity{ProviderID: "corp-idp", Issuer: "https://idp.example.test/tenant-a", Subject: "oidc-employee-7"}, "principal-employee-7", "hr-sync-job", "transfer-out-2026-12-10")
+	revoked, err := links.RevokeLink(ctx, decidedbinding.ExternalIdentity{ProviderID: "corp-idp", Issuer: "https://idp.example.test/tenant-a", Subject: "oidc-employee-7"}, "principal-employee-7", "hr-sync-job", "transfer-out-2026-12-10")
 	if err != nil || !revoked {
 		t.Fatalf("revoked=%v err=%v", revoked, err)
 	}

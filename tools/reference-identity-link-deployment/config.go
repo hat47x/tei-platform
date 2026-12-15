@@ -23,7 +23,7 @@ type config struct {
 		Table        string `json:"table"`
 		PersonColumn string `json:"personColumn"`
 	} `json:"person"`
-	// PersonLink is the personlink store's fixed table and columns: the
+	// PersonLink is the decidedbinding ã®PersonLink store's fixed table and columns: the
 	// subject → person links the person-resolution stage reads.
 	PersonLink struct {
 		Table         string `json:"table"`

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"tei/internal/security/identitylink"
+	"tei/internal/security/decidedbinding"
 )
 
 // ConsumerRoute is the read-only B2C path: a signed-in consumer reads their own
@@ -40,7 +40,7 @@ import (
 type ConsumerRoute struct {
 	// Store resolves the external identity to a link. It is the same Store the
 	// B2B path uses.
-	Store identitylink.Store
+	Store decidedbinding.LinkStore
 	// Now is the clock used for link expiry. It is required.
 	Now func() time.Time
 }
@@ -113,7 +113,7 @@ func (r ConsumerRoute) Read(ctx context.Context, request ConsumerReadRequest) (C
 		return ConsumerReadResult{}, errors.New("no verified application principal was supplied")
 	}
 
-	resolution, err := identitylink.Resolve(ctx, r.Store, identitylink.ExternalIdentity{
+	resolution, err := decidedbinding.ResolveLink(ctx, r.Store, decidedbinding.ExternalIdentity{
 		ProviderID: request.External.ProviderID,
 		Issuer:     request.External.Issuer,
 		Subject:    request.External.Subject,
@@ -129,7 +129,7 @@ func (r ConsumerRoute) Read(ctx context.Context, request ConsumerReadRequest) (C
 	// A consumer route must not reach a business subject. A business-subject
 	// link means this identity belongs on the B2B path; running it here would
 	// either grant business authority or silently drop it.
-	if link.Scope != identitylink.ScopePrincipalOnly {
+	if link.Scope != decidedbinding.ScopePrincipalOnly {
 		return ConsumerReadResult{}, fmt.Errorf("consumer route received a %q link; consumer reads require a principal-only link", link.Scope)
 	}
 	// The consumer reads their own data.

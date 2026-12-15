@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"tei/internal/security/identitylink"
+	"tei/internal/security/decidedbinding"
 	"tei/internal/security/identitylink/oidcjws"
 	"tei/internal/security/identitylink/oidclogin"
 )
@@ -82,7 +82,7 @@ func TestVerifyAcceptsASignedScopedToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a correctly signed token must verify: %v", err)
 	}
-	if verified.Identity != (identitylink.ExternalIdentity{
+	if verified.Identity != (decidedbinding.ExternalIdentity{
 		ProviderID: provider,
 		Issuer:     issuer,
 		Subject:    "01H8-EXTERNAL-SUBJECT",

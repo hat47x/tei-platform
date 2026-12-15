@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"tei/internal/security/identitylink"
+	"tei/internal/security/decidedbinding"
 	"tei/internal/security/identitylink/oidcjws"
 	"tei/internal/security/identitylink/oidclogin"
 )
@@ -67,7 +67,7 @@ func tokenVerifier(public ed25519.PublicKey) TokenSessionVerifier {
 			ClockSkew:      30 * time.Second,
 			Keys:           []oidcjws.Key{{Kid: "ed-1", Alg: oidcjws.AlgEdDSA, Public: public}},
 		},
-		PrincipalID: func(identity identitylink.ExternalIdentity) (string, error) {
+		PrincipalID: func(identity decidedbinding.ExternalIdentity) (string, error) {
 			if identity.Subject != "01H8-EXTERNAL-SUBJECT" {
 				return "", errNoPrincipal
 			}
@@ -209,7 +209,7 @@ func TestTokenSessionVerifierRefusesUnmappedIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	verifier := tokenVerifier(public)
-	verifier.PrincipalID = func(identitylink.ExternalIdentity) (string, error) {
+	verifier.PrincipalID = func(decidedbinding.ExternalIdentity) (string, error) {
 		return "", errNoPrincipal
 	}
 	if _, err := verifier.VerifySession(requestWithToken(signToken(t, tokenClaims(t, nil), private))); err == nil {
@@ -219,7 +219,7 @@ func TestTokenSessionVerifierRefusesUnmappedIdentity(t *testing.T) {
 	// A mapping that returns "" is also refused rather than producing an empty
 	// PrincipalID that later checks would have to catch.
 	emptyMapping := tokenVerifier(public)
-	emptyMapping.PrincipalID = func(identitylink.ExternalIdentity) (string, error) { return "", nil }
+	emptyMapping.PrincipalID = func(decidedbinding.ExternalIdentity) (string, error) { return "", nil }
 	if _, err := emptyMapping.VerifySession(requestWithToken(signToken(t, tokenClaims(t, nil), private))); err == nil {
 		t.Fatal("an empty mapped principal must not authenticate")
 	}
@@ -347,7 +347,7 @@ func TestTokenSessionVerifierDoesNotBypassTheHostIssuerCheck(t *testing.T) {
 	// The Host only accepts "corp-idp" -> tokenIssuer, but the adapter is told
 	// to report a different provider for the same verified token.
 	adapter := verifier
-	adapter.PrincipalID = func(identitylink.ExternalIdentity) (string, error) {
+	adapter.PrincipalID = func(decidedbinding.ExternalIdentity) (string, error) {
 		return "principal-employee-7", nil
 	}
 
