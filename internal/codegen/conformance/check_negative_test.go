@@ -101,3 +101,42 @@ func TestDeterminismCheckRejectsAGeneratorThatChangesItsOutput(t *testing.T) {
 		t.Fatalf("a failed first generation was reported deterministic: %+v", failed)
 	}
 }
+
+// A second generation is a separate invocation and may fail independently.
+type failingSecondOutputAdapter struct{ secondOutputAdapter }
+
+func (a failingSecondOutputAdapter) Generate([]byte) (Output, error) {
+	return Output{}, errProbe
+}
+
+func TestDeterminismCheckComparesPathsAndDiagnostics(t *testing.T) {
+	a := goFile("a.go", tabIndented)
+	b := goFile("b.go", tabIndented)
+	d1 := Diagnostic{Code: "FIRST", Message: "first diagnostic"}
+	d2 := Diagnostic{Code: "SECOND", Message: "second diagnostic"}
+	first := Output{Files: []File{a, b}, Diagnostics: []Diagnostic{d1, d2}}
+	for _, tc := range []struct {
+		name   string
+		second Output
+		status string
+		detail string
+	}{
+		{"file order only", Output{Files: []File{b, a}, Diagnostics: []Diagnostic{d1, d2}}, StatusPass, ""},
+		{"renamed file", Output{Files: []File{a, goFile("c.go", tabIndented)}, Diagnostics: []Diagnostic{d1, d2}}, StatusFail, "differ at"},
+		{"missing diagnostic", Output{Files: []File{a, b}, Diagnostics: []Diagnostic{d1}}, StatusFail, "different sizes"},
+		{"changed diagnostic code", Output{Files: []File{a, b}, Diagnostics: []Diagnostic{{Code: "OTHER", Message: d1.Message}, d2}}, StatusFail, "different diagnostics"},
+		{"changed diagnostic message", Output{Files: []File{a, b}, Diagnostics: []Diagnostic{{Code: d1.Code, Message: "changed"}, d2}}, StatusFail, "different diagnostics"},
+		{"reordered diagnostics", Output{Files: []File{a, b}, Diagnostics: []Diagnostic{d2, d1}}, StatusFail, "different diagnostics"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := checkDeterminism(secondOutputAdapter{second: tc.second}, []byte("design"), first, nil)
+			if got.Status != tc.status || !strings.Contains(got.Detail, tc.detail) {
+				t.Fatalf("determinism = %+v, want status %q and detail containing %q", got, tc.status, tc.detail)
+			}
+		})
+	}
+	failed := checkDeterminism(failingSecondOutputAdapter{}, []byte("design"), first, nil)
+	if failed.Status != StatusFail || !strings.Contains(failed.Detail, "the second generation did not produce output") {
+		t.Fatalf("second generation failure = %+v", failed)
+	}
+}
