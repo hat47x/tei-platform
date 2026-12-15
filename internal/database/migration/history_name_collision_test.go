@@ -91,7 +91,7 @@ func TestStructuredPlansCannotChangeTheReservedHistoryTable(t *testing.T) {
 			// A new apply must refuse it independently of the planner.
 			definition := migration.Definition{
 				ID: "m002", Database: empty.Database, Recovery: migration.RecoveryForwardFix,
-				Steps: []migration.Step{{Kind: migration.StepSchema, Change: &tc.change}},
+				Steps:        []migration.Step{{Kind: migration.StepSchema, Change: &tc.change}},
 				Realizations: []migration.Realization{{Provider: environment.ProviderPostgres, Statements: []string{tc.sql}}},
 			}
 			observed, executed := 0, 0
