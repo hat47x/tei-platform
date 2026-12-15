@@ -586,6 +586,18 @@ plugin-runtime-plan: 同上                                       requiredFlags=
 
 **修正は私の側で行っていない。** `requiredFlags` の形は discovery 契約（`tei.cli.discovery/v0`）の一部であり、多数のコマンドの広告が同時に変わる。**所有は #6961／P0-2 の台帳側**であり、単独で書き換えるべきではないと判断した。**この記録はその判断材料として残す。**
 
+## 10.4 AI/CLI利用者が「必要なPlugin」から「使い方」へ到達できるかの実測
+
+[measure-ai-discovery.md](measure-ai-discovery.md) — objective の「AIがCLIを介して必要なPluginと利用知識を発見できる体験」を実測した。当初 `oss-ai-discovery` 子へ委任したが報告もファイルも残さず終了したため、私が引き取った。
+
+**訂正して記している**: 初回は「使い方を返す欄が無い」と書いたが、それは `plugin-catalog-search` だけを見た誤り。`plugin-inventory -plugin <id>`（detail）は `capabilities[].actions`・`permissions`・`external[]`・`levels[]` を返し、「どのPluginがその能力を提供し、何をし、何の権限を要するか」は読める（実測: `tei.migration.atlas` → `deployment-executor`・action `database-release`・権限3件）。
+
+**残る隙間は Narrow された**:
+- `standard-bindings`（項目単位の結びつきを返す唯一のコマンド）が選抜入口 `tei commands` に無い。**ただし未広告は同族の投影群（`operation-api`・`data-linkage`・`event-envelope` など）全てに共通で、広告集合は意図的に選抜された部分集合（#6961 C3）。私が一 Command だけ足すべきではないと判断した。**
+- `documentReadPreflight` は selection の事実だけを答える。`disclosure`・`readEligibility` は実装で初期値のまま（欠陥ではなく設計。コメントが「publication eligibility として扱ってはならない」と明記）。
+
+**失敗時の復旧も実測した**: `reference/workspace` の複製を壊して `plugin-lock-status` を走らせ、解決不能（`^1`→`^2`）は `unresolved`・候補0件、解決可能（選択から1件外す）は `stale`・`plugin-not-selected`・候補1件（`issue-new-plugin-lock`、caveats は「この読み取りは発行も置換もしない」等）。復旧は既存機構へ接続している。
+
 ## 11. 次の担当へ渡す判断
 
 1. **#951**: `language-plugin`・`operator`・`test-diagnostic` を `CapabilityKind` として採用するか、`ExternalRequirement` や別軸のままにするか。採用しないなら、P0-3 の「共通基盤を完成」の定義をこの三つを除いた範囲へ書き換える。
