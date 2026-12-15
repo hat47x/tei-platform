@@ -42,6 +42,9 @@ type targetReaderSummary struct {
 	Inputs []targetReaderInput `json:"inputs"`
 	// Attributes are the Attributes the reader fills, sorted.
 	Attributes []string `json:"attributes"`
+	// HeaderDetailRelation names the Relation of the resolved header-detail
+	// binding, when known. It does not assert that the reader reads all its rows.
+	HeaderDetailRelation string `json:"headerDetailRelation,omitempty"`
 	// SQL is the declared SQL, so a caller can see what the reader reads.
 	SQL string `json:"sql"`
 }
@@ -116,6 +119,9 @@ func runTargetReadersCommand(args []string, out io.Writer) (int, error) {
 			Query:    reader.Query,
 			Provider: string(reader.Provider),
 			SQL:      reader.Source,
+		}
+		if reader.Coverage != nil {
+			summary.HeaderDetailRelation = string(reader.Coverage.Relation)
 		}
 		for _, input := range reader.Inputs {
 			summary.Inputs = append(summary.Inputs, targetReaderInput{
