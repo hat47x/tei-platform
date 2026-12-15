@@ -1,6 +1,7 @@
 package validation
 
 import (
+	"strings"
 	"testing"
 
 	"tei/internal/ir"
@@ -100,6 +101,88 @@ func TestSemanticOperatorInputAssignmentCodesAreProduced(t *testing.T) {
 			}
 		})
 	}
+
+	// A column of another record is no more available than an undeclared
+	// column, even when its name and numeric type match. A rule over rows
+	// still names the relation's target, not the single-record diagnostic.
+	for _, tc := range []struct {
+		name, high string
+		rows       bool
+		highType   semantic.OperatorInput
+		want       string
+	}{
+		{"decimal literal", "12.50", false, "number", ""},
+		{"quoted dotted text", "\"sales.order.limit\"", false, "text", ""},
+		{"presence literal", "absent", false, "presence", ""},
+		{"presence here", "sales.order_line.due", false, "presence", ""},
+		{"presence elsewhere", "sales.order.due", false, "presence", "SEMANTIC_VALIDATION_OPERATOR_INPUT_REQUIRES_SAME_DATA"},
+		{"same record", "sales.order_line.limit", false, "number", ""},
+		{"same attribute", "sales.order_line.quantity", false, "number", ""},
+		{"undeclared column", "sales.order_line.missing", false, "number", "UNKNOWN_SEMANTIC_VALIDATION_OPERATOR_INPUT_ATTRIBUTE"},
+		{"same type on another record", "sales.order.limit", false, "number", "SEMANTIC_VALIDATION_OPERATOR_INPUT_REQUIRES_SAME_DATA"},
+		{"wrong type here", "sales.order_line.limit", false, "date", "SEMANTIC_VALIDATION_OPERATOR_INPUT_TYPE_MISMATCH"},
+		{"wrong type elsewhere", "sales.order.limit", false, "date", "SEMANTIC_VALIDATION_OPERATOR_INPUT_REQUIRES_SAME_DATA"},
+		{"row column", "sales.order_line.limit", true, "number", ""},
+		{"undeclared row column", "sales.order_line.missing", true, "number", "SEMANTIC_VALIDATION_OPERATOR_INPUT_OUTSIDE_RELATION_TARGET"},
+		{"another record on a row rule", "sales.order.limit", true, "number", "SEMANTIC_VALIDATION_OPERATOR_INPUT_OUTSIDE_RELATION_TARGET"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := valid()
+			ns := &w.Semantics[0]
+			w.Semantics[1].Types = append(w.Semantics[1].Types, semantic.Type{ID: "std.date", Symbol: "Date", Kind: semantic.TypePrimitive})
+			ns.Data[0].Attributes = append(ns.Data[0].Attributes, semantic.Attribute{ID: "sales.order_line.due", Symbol: "due", TypeRef: "std.date"})
+			ns.Data = append(ns.Data, semantic.Data{
+				ID: "sales.order",
+				Attributes: []semantic.Attribute{
+					{ID: "sales.order.limit", Symbol: "limit", TypeRef: "std.decimal"},
+					{ID: "sales.order.due", Symbol: "due", TypeRef: "std.date"},
+				},
+				Relations: []semantic.Relation{{ID: "sales.order.lines", Symbol: "lines", Target: "sales.order_line", Cardinality: semantic.CardinalityMany}},
+			})
+			rule := &ns.Validations[0]
+			rule.Inputs[1].Value = tc.high
+			ns.Operators[0].Inputs[2].Type = tc.highType
+			if tc.rows {
+				ns.Operators[0].Inputs[0].OfEachRow = true
+				rule.Relation = "sales.order.lines"
+			}
+			got := Validate(w)
+			if tc.want == "" {
+				if len(got) != 0 {
+					t.Fatalf("valid input refused: %+v", got)
+				}
+				return
+			}
+			if len(got) != 1 || !HasErrors(got) || got[0].Code != tc.want {
+				t.Fatalf("want only %s, got %+v", tc.want, got)
+			}
+			d := got[0]
+			if d.Subject == nil || d.Subject.Kind != "semantic-validation" || d.Subject.ID != string(rule.ID) ||
+				!strings.Contains(d.Message, tc.high) || !strings.Contains(d.Message, "input \"high\"") ||
+				(!tc.rows && !strings.Contains(d.Message, string(rule.Operator))) {
+				t.Fatalf("refusal must identify the rule, input and column: %+v", d)
+			}
+		})
+	}
+
+	// A World can name the subject explicitly and leave another input
+	// unnamed. That input is bound as "value", including its column checks.
+	t.Run("implicit value input", func(t *testing.T) {
+		w := valid()
+		op := &w.Semantics[0].Operators[0]
+		op.InputName, op.Inputs[0].Name = "base", "base"
+		op.Inputs[2].Name = ""
+		op.Inputs[2].Type = semantic.OperatorInputDate
+		binding := &w.Semantics[0].Validations[0].Inputs[1]
+		binding.Name, binding.Value = "value", "sales.order_line.limit"
+		if got := Validate(w); len(got) != 1 || got[0].Code != "SEMANTIC_VALIDATION_OPERATOR_INPUT_TYPE_MISMATCH" {
+			t.Fatalf("implicit date input must reject a decimal column: %+v", got)
+		}
+		binding.Value = "sales.order_line.missing"
+		if got := Validate(w); len(got) != 1 || got[0].Code != "UNKNOWN_SEMANTIC_VALIDATION_OPERATOR_INPUT_ATTRIBUTE" {
+			t.Fatalf("implicit input must reject an unknown column: %+v", got)
+		}
+	})
 }
 
 // A conditional assignment must survive whole-World validation, not only
