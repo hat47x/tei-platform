@@ -61,8 +61,26 @@ orgaccessで不適格なら操作へ到達しない。組織Datasetはoapo trans
 実org Datasetとcase/policy/delegation表を読み、(1) manager適格→approval_actionが1行増えCaseがS2へ進む、
 (2) self-approval→operation未到達、(3) delegate適格→on_behalf_ofを記録、
 (4) noncandidate→operation未到達、(5) orgaccessはeligibleでもoapo runtime role不一致→
-`ErrNotAuthorized`・承認行は増えないが拒否audit eventは記録、を固定する。commit結果は
-`not-attempted`/`approval-committed`/`refusal-recorded`/`unknown`で区別する。
+`ErrNotAuthorized`・承認行は増えないが拒否audit eventは記録、を固定する。さらに、6番目のsubtestは別プロセスの実CLI argvを通し、実DBからCASE-5を読み、approval commit後のCaseを再読込する。commit結果は
+`not-attempted`/`approval-committed`/`refusal-recorded`/`unknown`で区別する。実行時の実験は、
+別プロセスで `go run ./cmd/tei-order-assist-offline approve` を起動し、org schema・mapping schema・
+case・actor・digest・as-ofを引数で渡し、DSNは`TEI_ORGACCESS_PG_DSN`環境変数から読む。`-confirm-case`
+が`-case`と完全一致しない要求は拒否する。成功時JSONでもeligibilityはpreflight-only、commitは既存Serverのnil応答後だけ
+`approval-committed`になる。DSNやcredentialをargvに直接置かず、明示された対象caseを確認して実行する。
+
+実行するCLIは次のとおり（DSN credentialは環境変数に置き、argvへ渡さない）。実運用では、承認対象case・digest・actor・配備mappingを確認してから使う。
+
+```sh
+TEI_ORGACCESS_PG_DSN="$APPROVED_ORDER_ASSIST_DSN" \
+  go run ./cmd/tei-order-assist-offline approve \
+  -org-schema <organization-schema> -mapping-schema <deployment-mapping-schema> \
+  -case CASE-1001 -actor principal-17 \
+  -if-match sha256:<quote-digest> \
+  -as-of 2026-12-15T00:00:00Z -confirm-case CASE-1001
+```
+
+`-confirm-case`は`-case`と完全一致必須。成功JSONはeligibilityを`preflight-only`、commitを`approval-committed`として別々に示す。orgaccess拒否は`not-attempted`、runtime拒否は`refusal-recorded`、結果不明は`unknown`。非0終了時は結果JSONとstderrを確認し、`unknown`を盲目的に再送しない。
+
 試験 `TestOrgAccessBindingMapsTheExistingApprovalModel` は `testdata/approval-policy-v1.json` と
 合成Datasetで、role承認・代理承認・本人不可・未対応の実行エラーを固定する。
 

@@ -1,10 +1,13 @@
 package orderassistoffline
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"testing"
 	"time"
 
@@ -28,6 +31,7 @@ func TestDecideThroughOrgAccessGatesTheExistingBusinessOperation(t *testing.T) {
 		t.Fatalf("connect: %v", err)
 	}
 	defer pool.Close()
+	requireOrgAccessDisposableDB(t, ctx, pool)
 	if _, err := pool.Exec(ctx, "DROP SCHEMA IF EXISTS oapo CASCADE"); err != nil {
 		t.Fatalf("drop oapo: %v", err)
 	}
@@ -85,6 +89,7 @@ func TestDecideThroughOrgAccessGatesTheExistingBusinessOperation(t *testing.T) {
 		{"CASE-2", "S2-sales-head"},
 		{"CASE-3", "S1-manager"},
 		{"CASE-4", "S1-manager"},
+		{"CASE-5", "S1-manager"},
 	} {
 		if _, err := pool.Exec(ctx, `INSERT INTO oapo.approval_case
 			(case_id, quote_id, quote_digest, policy_version, policy_digest, stage, status, opened_seq, applicant, tenant)
@@ -149,7 +154,7 @@ func TestDecideThroughOrgAccessGatesTheExistingBusinessOperation(t *testing.T) {
 		`INSERT INTO "` + mappingSchema + `".person_principal (principal_id, person_id) VALUES
 			('principal-manager', 'person-01'), ('principal-delegate', 'person-02'), ('principal-applicant', 'person-03'), ('principal-runtime-denied', 'person-01')`,
 		`INSERT INTO "` + mappingSchema + `".policy_role (policy_role, org_role) VALUES ('manager', 'approver'), ('sales-head', 'approver'), ('director', 'approver')`,
-		`INSERT INTO "` + mappingSchema + `".case_handling_unit (case_id, org_unit_id) VALUES ('CASE-1', 'unit-sales'), ('CASE-2', 'unit-sales'), ('CASE-3', 'unit-sales'), ('CASE-4', 'unit-sales')`,
+		`INSERT INTO "` + mappingSchema + `".case_handling_unit (case_id, org_unit_id) VALUES ('CASE-1', 'unit-sales'), ('CASE-2', 'unit-sales'), ('CASE-3', 'unit-sales'), ('CASE-4', 'unit-sales'), ('CASE-5', 'unit-sales')`,
 	} {
 		if _, err := pool.Exec(ctx, statement); err != nil {
 			t.Fatalf("mapping seed: %v", err)
@@ -268,6 +273,43 @@ func TestDecideThroughOrgAccessGatesTheExistingBusinessOperation(t *testing.T) {
 		}
 		if before.Stage != after.Stage || before.Status != after.Status || len(before.Actions) != len(after.Actions) {
 			t.Fatalf("runtime-refused approval action was applied: before=%+v after=%+v", before, after)
+		}
+	})
+
+	t.Run("real CLI argv reads and commits an eligible case", func(t *testing.T) {
+		command := exec.CommandContext(ctx, "go", "run", "./cmd/tei-order-assist-offline", "approve",
+			"-org-schema", mappingSchema,
+			"-mapping-schema", mappingSchema,
+			"-case", "CASE-5",
+			"-actor", "principal-manager",
+			"-if-match", "sha256:1001",
+			"-as-of", asOf.Format(time.RFC3339),
+			"-confirm-case", "CASE-5",
+		)
+		var stderr bytes.Buffer
+		command.Stderr = &stderr
+		stdout, err := command.Output()
+		if err != nil {
+			t.Fatalf("CLI exited: %v; stderr=%s", err, stderr.String())
+		}
+		var result approvalCLIResult
+		if err := json.Unmarshal(stdout, &result); err != nil {
+			t.Fatalf("decode CLI result %q: %v", stdout, err)
+		}
+		if result.CaseID != "CASE-5" || result.Actor != "principal-manager" || result.Stage != "S1-manager" {
+			t.Fatalf("CLI request identity: %+v", result)
+		}
+		if result.Decision.EligibilityScope != EligibilityPreflightOnly ||
+			result.Decision.Eligibility.Outcome != orgaccess.DecisionEligible ||
+			result.Decision.Commit != BusinessApprovalCommitted {
+			t.Fatalf("CLI did not return distinct preflight and commit: %+v", result.Decision)
+		}
+		after, err := server.Case(ctx, "CASE-5")
+		if err != nil {
+			t.Fatalf("read CLI-committed case: %v", err)
+		}
+		if len(after.Actions) != 1 || after.Stage != "S2-sales-head" || after.Actions[0].Actor != "principal-manager" {
+			t.Fatalf("CLI approval was not committed: %+v", after)
 		}
 	})
 
