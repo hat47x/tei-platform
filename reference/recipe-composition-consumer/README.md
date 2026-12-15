@@ -26,6 +26,7 @@
 
 | 拒否する応答 | 理由 |
 | --- | --- |
+| `compositions`・`unreached`・`proposals` のいずれかが欠落、`null`、または配列以外 | 現行の報告では、該当項目がない場合も `[]` を返す。情報の欠落を正常な0件と読み替えない |
 | `authorityLimits` に `composition-status-is-not-execution-authority` が無い | `usable` を実行許可と読み違えさせないため |
 | `usable` なのに `list` と `read` が揃っていない | `usable` の定義と矛盾する |
 | `blocked` なのに操作を報告している | 同上 |
