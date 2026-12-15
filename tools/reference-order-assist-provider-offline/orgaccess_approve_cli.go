@@ -43,6 +43,9 @@ func runApproval(args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("approve does not accept positional arguments")
+	}
 	dsn := strings.TrimSpace(os.Getenv("TEI_ORGACCESS_PG_DSN"))
 	for name, value := range map[string]string{
 		"TEI_ORGACCESS_PG_DSN": dsn, "-org-schema": *orgSchema, "-mapping-schema": *mappingSchema,
