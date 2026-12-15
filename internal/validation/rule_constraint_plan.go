@@ -193,7 +193,7 @@ func PlanRulePhysicalEnforcement(w ir.World) RuleConstraintPlanTable {
 			scope := relationScope(mapping, rule.Relation)
 			if constraintCovers(mapping, ruleAttributeSet(rule), scope) {
 				plan.Status = "enforced"
-				plan.Reason = "a physical unique constraint or unique index covers exactly the rule attributes, alone or with the parent key Relation Storage keeps for the relation"
+				plan.Reason = "a primary key, unique constraint, or unconditional attribute-only unique index covers exactly the rule attributes, alone or with the parent key Relation Storage keeps for the relation"
 				plan.Columns = storedColumnsInOrder(mapping, attributes)
 				out.Plans = append(out.Plans, plan)
 				continue

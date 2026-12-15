@@ -1,6 +1,7 @@
 package validation_test
 
 import (
+	"strings"
 	"testing"
 
 	"tei/internal/core"
@@ -171,5 +172,70 @@ func TestRulePhysicalEnforcementAcceptsParentScopedUnique(t *testing.T) {
 	otherRelation.Persistence[0].RelationStorage[0].Relation = "sales.order.other_lines"
 	if got := validation.ValidateRulePhysicalEnforcement(otherRelation); len(got) != 1 {
 		t.Fatalf("Relation Storage of another relation scoped the rule: %#v", got)
+	}
+}
+
+// The rule is carried by the same full-row declarations as a candidate key: a
+// primary key or an attribute-only Keys index counts, a partial or expression
+// index does not (#8288). The plan must reach the same verdict.
+func TestRuleEnforcementReadsOnlyFullRowUniqueDeclarations(t *testing.T) {
+	line := core.CanonicalID("sales.order_line.line_number")
+	lineKey := persistence.IndexKeyMapping{Attribute: line}
+	expression := &persistence.ProviderExpressionMapping{Provider: "postgres", Dialect: "postgresql", Source: "quantity > 0"}
+	index := func(i persistence.IndexMapping) func(*persistence.Mapping) {
+		i.Name, i.Unique = "uq", true
+		return func(m *persistence.Mapping) { m.Indexes = []persistence.IndexMapping{i} }
+	}
+	for name, tc := range map[string]struct {
+		declare  func(*persistence.Mapping)
+		enforced bool
+	}{
+		"primary key": {func(m *persistence.Mapping) { m.PrimaryKey = []core.CanonicalID{line} }, true},
+		"keys index":  {index(persistence.IndexMapping{Keys: []persistence.IndexKeyMapping{lineKey}}), true},
+		"partial attributes index": {
+			index(persistence.IndexMapping{Attributes: []core.CanonicalID{line}, Predicate: expression}), false,
+		},
+		"partial keys index": {
+			index(persistence.IndexMapping{Keys: []persistence.IndexKeyMapping{lineKey}, Predicate: expression}), false,
+		},
+		"expression key": {
+			index(persistence.IndexMapping{Keys: []persistence.IndexKeyMapping{lineKey, {Expression: expression}}}), false,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := enforcementWorld()
+			tc.declare(&w.Persistence[0])
+			warnings := len(validation.ValidateRulePhysicalEnforcement(w))
+			status := validation.PlanRulePhysicalEnforcement(w).Plans[0].Status
+			wantWarnings, wantStatus := 1, "proposed"
+			if tc.enforced {
+				wantWarnings, wantStatus = 0, "enforced"
+			}
+			if warnings != wantWarnings || status != wantStatus {
+				t.Fatalf("warnings=%d status=%q, want %d %q", warnings, status, wantWarnings, wantStatus)
+			}
+		})
+	}
+}
+
+// One table that refuses the duplicate says nothing about another table that
+// stores the same Data; a table that does not store the attribute has nothing
+// to refuse.
+func TestRuleEnforcementRequiresEveryStoringMapping(t *testing.T) {
+	line := core.CanonicalID("sales.order_line.line_number")
+	w := enforcementWorld()
+	second := enforcementWorld().Persistence[0]
+	second.ID, second.Database = "archive.order_line", "archive"
+	w.Persistence[0].UniqueConstraints = []persistence.UniqueConstraintMapping{{Name: "uq", Attributes: []core.CanonicalID{line}}}
+	w.Persistence = append(w.Persistence, second)
+
+	got := validation.ValidateRulePhysicalEnforcement(w)
+	if len(got) != 1 || !strings.Contains(got[0].Message, "persistence mapping archive.order_line of") {
+		t.Fatalf("diagnostics=%#v, want one naming only the uncovered mapping", got)
+	}
+
+	w.Persistence[1].Columns = w.Persistence[1].Columns[:1] // order_line_id only
+	if got := validation.ValidateRulePhysicalEnforcement(w); len(got) != 0 {
+		t.Fatalf("a table without the attribute was required to constrain it: %#v", got)
 	}
 }
