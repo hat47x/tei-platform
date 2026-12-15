@@ -377,7 +377,14 @@ func TestDiscoveryWriteFlagsMatchObservedFileEffects(t *testing.T) {
 
 	// A writer qualifies only after the cases above observe its file effects.
 	// rea-evidence is counted only while the command is registered.
+	// Qualify run-plan in the same ratchet using its observed journal effects.
+	runPlanQualified := t.Run("run-plan -execute", func(t *testing.T) {
+		checkRunPlanDiscoveryWriteFlag(t, binary)
+	})
 	qualified := map[string]bool{"view": true, "plugin-package-materialize": true, "plugin-package-sign": true, "plugin-trust-directory": true, "plugin-revocation-list": true, "plugin-lock": true}
+	if runPlanQualified {
+		qualified["run-plan"] = true
+	}
 	if commandIsRegistered("rea-evidence") {
 		qualified["rea-evidence"] = true
 	}
@@ -449,8 +456,8 @@ func containsString(values []string, want string) bool {
 
 // Discovery must identify the switch that can write a journal, not the
 // journal path flag, which is also used to read an earlier observation.
-func TestRunPlanDiscoveryMarksExecutionAsTheJournalWriteMode(t *testing.T) {
-	binary := sharedCLIBinary(t)
+func checkRunPlanDiscoveryWriteFlag(t *testing.T, binary string) {
+	t.Helper()
 	root := runPlanWorkspace(t, "attended", "checkpoint")
 	log := filepath.Join(t.TempDir(), "run.jsonl")
 	base := []string{"run-plan", "-workspace", root, "-run-plan", "monthly_close",
