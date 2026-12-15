@@ -1126,9 +1126,11 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestRelationQueryPostgresIntegration$|^TestTwoStepRelationQueryPostgresIntegration$|^TestManyToManyRelationQueryPostgresIntegration$|^TestBatchedRelationQueryPostgresIntegration$|^TestFilteredSortedPagedRelationQueryPostgresIntegration$",
+      "pattern": "^TestRelationQueryPostgresIntegration$|^TestTwoStepRelationQueryPostgresIntegration$|^TestManyToManyRelationQueryPostgresIntegration$|^TestBatchedRelationQueryPostgresIntegration$|^TestFilteredSortedPagedRelationQueryPostgresIntegration$|^TestDatabaseFunctionCallPostgresIntegration$|^TestCompositeKeyRelationQueryPostgresIntegration$",
       "tests": [
         "TestBatchedRelationQueryPostgresIntegration",
+        "TestCompositeKeyRelationQueryPostgresIntegration",
+        "TestDatabaseFunctionCallPostgresIntegration",
         "TestFilteredSortedPagedRelationQueryPostgresIntegration",
         "TestManyToManyRelationQueryPostgresIntegration",
         "TestRelationQueryPostgresIntegration",
@@ -1199,6 +1201,13 @@
         "TestThePostgresExecutorRefusesADuplicateCandidateKey",
         "TestThePostgresExecutorRefusesAnImmutableChange",
         "TestThePostgresExecutorRefusesAnOutOfDomainValue"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres$",
+      "tests": [
+        "TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres"
       ]
     },
     {
@@ -1952,6 +1961,7 @@
       "TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows",
       "TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase",
       "TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck",
+      "TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres",
       "TestTheViewAndTheGeneratedApplicationAgreeOnTypedRowSets",
       "TestTheViewPathStatesAReadAttemptAndDecidesTheMultiInputRule",
       "TestThreeOneRecordNumberImplementationsDecideRealPostgresRows",
