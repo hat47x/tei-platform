@@ -64,4 +64,31 @@ expect(total, 35, "postgres total")`)
 	if !session.AssertionsPassed() {
 		t.Fatalf("assertions=%v", session.Assertions())
 	}
+
+	// The numeric reader must distinguish values even when float64 cannot.
+	for _, query := range []string{
+		"SELECT 9007199254740992::bigint AS n",
+		"SELECT 9007199254740993::bigint AS n",
+		"SELECT 1.00000000000000001::numeric AS n",
+	} {
+		got, err := session.SQL(query)
+		if got != nil || err == nil || !strings.Contains(err.Error(), "supported precision") {
+			t.Fatalf("precision rejection: table=%v, error=%v", got, err)
+		}
+	}
+	got, err := session.SQL("SELECT 9007199254740991::bigint AS n, 0.1::numeric AS fraction, 9007199254740993::bigint::text AS original, '007'::text AS code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Height() != 1 || len(got.Rows[0]) != 4 {
+		t.Fatalf("unexpected shape: %v", got)
+	}
+	row := got.Rows[0]
+	if row[0].Kind != KindNumber || row[0].Number != 9007199254740991 ||
+		row[1].Kind != KindNumber || row[1].Number != 0.1 ||
+		row[2].Kind != KindText || row[2].Text != "9007199254740993" ||
+		row[3].Kind != KindText || row[3].Text != "007" {
+		t.Fatalf("unexpected precision witness: %v", row)
+	}
 }
+

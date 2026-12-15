@@ -13,6 +13,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math"
+	"math/big"
 	"net/url"
 	"strconv"
 	"strings"
@@ -278,7 +280,11 @@ func queryTable(ctx context.Context, handle *sqlHandle, query string, maxRows in
 			if i < len(columnTypes) && columnTypes[i] != nil {
 				typeName = columnTypes[i].DatabaseTypeName()
 			}
-			row[i] = driverCellTyped(value, typeName)
+			cell, err := checkedSQLCell(value, typeName)
+			if err != nil {
+				return nil, fmt.Errorf("sql(): row %d column %d: %w", len(table.Rows)+1, i+1, err)
+			}
+			row[i] = cell
 		}
 		table.Rows = append(table.Rows, row)
 	}
@@ -296,6 +302,61 @@ func queryTable(ctx context.Context, handle *sqlHandle, query string, maxRows in
 		return nil, sqlReadFailure(ctx, handle.postgres, "read rows", err)
 	}
 	return table, nil
+}
+
+// checkedSQLCell preserves the trial's float64 arithmetic, but refuses an
+// integer outside its safe integer range or a decimal whose shortest decimal
+// round trip changes the input. This is an ingestion guard, not exact decimal
+// arithmetic. Explicit SQL text projections retain the original spelling.
+func checkedSQLCell(value any, databaseType string) (Value, error) {
+	const maxSafeInteger int64 = 1<<53 - 1
+	refuse := func() (Value, error) {
+		return Value{}, fmt.Errorf("numeric value is outside the notebook's supported precision; cast to text to retain it")
+	}
+	switch v := value.(type) {
+	case int64:
+		if v < -maxSafeInteger || v > maxSafeInteger {
+			return refuse()
+		}
+	case int:
+		if int64(v) < -maxSafeInteger || int64(v) > maxSafeInteger {
+			return refuse()
+		}
+	}
+	cell := driverCellTyped(value, databaseType)
+	var raw string
+	switch v := value.(type) {
+	case string:
+		raw = v
+	case []byte:
+		raw = string(v)
+	default:
+		return cell, nil
+	}
+	if cell.Kind != KindNumber {
+		return cell, nil
+	}
+	raw = strings.TrimSpace(raw)
+	// Bound rational parsing work; long exact values can still be read as
+	// text. The parsed float alone is not an independent precision check.
+	if len(raw) > 512 || math.IsNaN(cell.Number) || math.IsInf(cell.Number, 0) {
+		return refuse()
+	}
+	if i := strings.IndexAny(raw, "eE"); i >= 0 {
+		exponent, err := strconv.Atoi(raw[i+1:])
+		if err != nil || exponent < -1024 || exponent > 1024 {
+			return refuse()
+		}
+	}
+	exact, ok := new(big.Rat).SetString(raw)
+	if !ok || (exact.IsInt() && exact.Num().BitLen() > 53) {
+		return refuse()
+	}
+	roundTrip, ok := new(big.Rat).SetString(strconv.FormatFloat(cell.Number, 'g', -1, 64))
+	if !ok || exact.Cmp(roundTrip) != 0 {
+		return refuse()
+	}
+	return cell, nil
 }
 
 // driverCell converts one scanned database value. Integers, real numbers,
