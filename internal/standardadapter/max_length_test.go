@@ -156,3 +156,72 @@ func TestMaxLengthAgainstRealPostgresCountsCodePoints(t *testing.T) {
 		t.Fatalf("err=%v, want an input error, not the database's own length error", err)
 	}
 }
+
+// Combining sequences and astral characters on real PostgreSQL: varchar(20)
+// counts code points, so 10 "e + U+0301" pairs (20 code points, 10 graphemes)
+// fit and 11 pairs (22) do not; 20 astral characters fit and 21 do not. The
+// expectations are computed from the database itself (char_length), not from
+// the adapter's counter, and a refusal must come from the adapter.
+func TestMaxLengthAgainstRealPostgresCombiningAndAstral(t *testing.T) {
+	dsn := os.Getenv("TEI_ADAPTER_PG_DSN")
+	if dsn == "" {
+		t.Skip("real PostgreSQL evidence unavailable: TEI_ADAPTER_PG_DSN unset")
+	}
+	if os.Getenv("TEI_ADAPTER_PG_CONFIRM_ISOLATED") != "tei_adapter_e2e" {
+		t.Fatal("refusing to create public.adapter_students without the explicit disposable database confirmation")
+	}
+	writer, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open writer: %v", err)
+	}
+	t.Cleanup(func() { writer.Close() })
+	ctx := context.Background()
+	if _, err := writer.ExecContext(ctx, `DROP TABLE IF EXISTS public.adapter_students`); err != nil {
+		t.Fatalf("drop leftover table: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = writer.ExecContext(context.Background(), `DROP TABLE IF EXISTS public.adapter_students`)
+	})
+	if _, err := writer.ExecContext(ctx, `CREATE TABLE public.adapter_students (
+		student_id bigint PRIMARY KEY, full_name varchar(20) NOT NULL, score bigint)`); err != nil {
+		t.Fatalf("create table: %v", err)
+	}
+	adapter, err := standardadapter.New(withMaxLength(pgTestWorld(), "school.student.full_name", 20), writer, standardadapter.PostgresDialect(), "school_core")
+	if err != nil {
+		t.Fatalf("compose adapter: %v", err)
+	}
+	cases := []struct {
+		name       string
+		value      string
+		dbCount    int
+		wantAccept bool
+	}{
+		{"10 combining pairs", strings.Repeat("e\u0301", 10), 20, true},
+		{"11 combining pairs", strings.Repeat("e\u0301", 11), 22, false},
+		{"20 astral", strings.Repeat("😀", 20), 20, true},
+		{"21 astral", strings.Repeat("😀", 21), 21, false},
+	}
+	for i, c := range cases {
+		var counted int
+		if err := writer.QueryRowContext(ctx, `SELECT char_length($1::text)`, c.value).Scan(&counted); err != nil || counted != c.dbCount {
+			t.Fatalf("%s: the database counts %d (err=%v), want %d", c.name, counted, err, c.dbCount)
+		}
+		_, err := adapter.Invoke(ctx, "school.student.register", map[string]any{
+			"school.student.student_id": int64(i + 1), "school.student.full_name": c.value})
+		var stored string
+		readErr := writer.QueryRowContext(ctx, `SELECT full_name FROM public.adapter_students WHERE student_id = $1`, i+1).Scan(&stored)
+		if c.wantAccept {
+			if err != nil || readErr != nil || stored != c.value {
+				t.Fatalf("%s: err=%v readErr=%v stored=%q, want stored unchanged", c.name, err, readErr, stored)
+			}
+			continue
+		}
+		var refusal *standardadapter.CollectionInputError
+		if !errors.As(err, &refusal) || refusal.Code != "INPUT_VALUE_EXCEEDS_MAX_LENGTH" {
+			t.Fatalf("%s: err=%v, want an input error, not the database's own length error", c.name, err)
+		}
+		if !errors.Is(readErr, sql.ErrNoRows) {
+			t.Fatalf("%s: a refused input left a row: %v", c.name, readErr)
+		}
+	}
+}
