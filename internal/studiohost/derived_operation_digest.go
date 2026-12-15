@@ -102,8 +102,9 @@ func (h *ReadOnly) StoredDerivedDigest(workspaceID, applicationID, operationID, 
 	}
 	trimmedApplication := strings.TrimSpace(applicationID)
 	trimmedOperation := strings.TrimSpace(operationID)
-	trimmedKey := strings.TrimSpace(parentKey)
-	if trimmedApplication == "" || trimmedOperation == "" || trimmedKey == "" {
+	// Reject a blank key, but do not normalize a nonblank identifier before
+	// the adapter can apply its declared storage type.
+	if trimmedApplication == "" || trimmedOperation == "" || strings.TrimSpace(parentKey) == "" {
 		return DigestResponse{Failure: businessRejection(
 			"INVALID_ARGUMENT",
 			"reading a detail-set digest requires the application ID, the operation ID, and the parent key value",
@@ -139,7 +140,7 @@ func (h *ReadOnly) StoredDerivedDigest(workspaceID, applicationID, operationID, 
 			"the derived operation declares no execution binding; no capability is wired to it",
 		)}
 	}
-	digest, err := resolver.StoredDigest(context.Background(), core.CanonicalID(named.Binding), trimmedKey)
+	digest, err := resolver.StoredDigest(context.Background(), core.CanonicalID(named.Binding), parentKey)
 	if err != nil {
 		return DigestResponse{Failure: businessRejection(
 			"DIGEST_UNREADABLE",
