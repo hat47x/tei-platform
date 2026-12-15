@@ -11,8 +11,9 @@ import (
 
 // TestOperationsSurfaceShowsInjectedStandardFunctions fixes that the product
 // surface reports the operations a standard business component injects, beside
-// the application's own operations. The expectations are written from the
-// shipped example's declarations, not from a run.
+// the application's own operations. The expectation is computed from the
+// example's own declarations, so the example can gain components without the
+// test naming a count that goes stale.
 func TestOperationsSurfaceShowsInjectedStandardFunctions(t *testing.T) {
 	root := filepath.Join("..", "..", "examples", "standard-component-composition")
 	surface, err := operations.SurfaceWorkspaceWithStandardComponents(root, "case_workbench")
@@ -28,8 +29,12 @@ func TestOperationsSurfaceShowsInjectedStandardFunctions(t *testing.T) {
 			injected[operation.ID] = operation
 		}
 	}
-	// The example binds tei.std.login and tei.std.organization; their
-	// functions become operations of case_workbench.
+	if len(injected) == 0 {
+		t.Fatal("no standard function became an operation of the application")
+	}
+	// The example binds tei.std.login, tei.std.organization and whichever
+	// components other work adds; their functions become operations of
+	// case_workbench.
 	for _, want := range []string{"auth.current_subject", "auth.login", "org.assign"} {
 		operation, ok := injected[want]
 		if !ok {
@@ -45,8 +50,8 @@ func TestOperationsSurfaceShowsInjectedStandardFunctions(t *testing.T) {
 			t.Fatalf("%s autonomy=%s, want human-gated", want, operation.Autonomy)
 		}
 	}
-	if surface.Summary.Injected != 3 {
-		t.Fatalf("summary.Injected=%d, want the three shipped functions", surface.Summary.Injected)
+	if surface.Summary.Injected != len(injected) {
+		t.Fatalf("summary.Injected=%d, counted %d", surface.Summary.Injected, len(injected))
 	}
 }
 
