@@ -47,5 +47,65 @@
     "shellBlocks": [9, 5],
     "teiInvocations": [8, 3],
     "note": "両手順が確認するSourceは同じ3パス。reference/workspaceには言語宣言があるため初回の変更対象は2パス、二回目は実装選択を含む3パス。言語宣言がない別の作業領域では初回も3パスになる。作業量をファイル数だけで比べない。 二回目のdeltaは旧規則unit_price_positiveと新規則unit_price_non_negativeを同じ受注・明細に対して対応付けた後の値の差である（値の変更1件）。完全一致キーで比較すると旧キー5件が消え、新キー5件が加わる。外部Consumerのキー互換性を示すものではない。delta自体は既存Go試験の照合対象外。"
+  },
+  "measuredObstacles": {
+    "scope": "初回の手順0〜5と二回目の手順1〜4を、公開手順だけを頼りに開発者が実際に通したときに止まった箇所の記録。所要時間・人的工数・生成AIの費用は含まない（それは別の測定）。件数は手順どおりに実行して止まった回数であり、回避策を探す時間は測っていない。修正済みは同じ試行で再実行して通ることを確かめた。この記録は #2018 の比較の入力であり、効果の測定ではない。",
+    "date": "2026-12-15",
+    "environment": "Windows 11、Go 1.26.12、実PostgreSQL 17.12、使い捨てDB tei_walk・tei_walk2・tei_stock_ledger_e2e",
+    "obstacles": [
+      {
+        "stage": "first-change 手順5",
+        "symptom": "-out の出力先を mkdir で先に作ってから tei target -build を実行すると TARGET_PUBLISH_FAILED（output directory holds no generation manifest）で止まる",
+        "firstUserRisk": "出力先を作ってから生成するのが自然な操作である。拒否の理由は正しいが、初回の利用者には次に何をすべきか分からない",
+        "remedy": "拒否のメッセージに『存在しない出力先を使うか、codegen-manifest.json を持つ出力先を使う』を追加し、手順書にも明記した。出力先の再利用可否は判定していない",
+        "status": "fixed",
+        "fix": "#8881"
+      },
+      {
+        "stage": "first-change 手順2",
+        "symptom": "手順0を飛ばした、または別のDBへ接続した状態で tei view -format json を実行すると ok:true・coverage:complete・rows:[] が無言で返り、その受注に明細が無いのか DB に初期データが無いのかを区別できない",
+        "firstUserRisk": "手順書が読めと指示するのはJSONであり、JSONに行数が無かった。text は rows 0 を出していた",
+        "remedy": "result.rowCount を追加し、-format text は0行のとき『この読みは1行も返さなかった』と述べる。手順書に、期待と違うときは検証用DBを先に疑うことと受注ごとの期待行数を書いた",
+        "status": "fixed",
+        "fix": "#8939"
+      },
+      {
+        "stage": "first-change 手順5",
+        "symptom": "生成画面の表は各行を row number（検索ごとの表示位置）だけで名指しし、明細の主キーを出していなかった。受注1001では主キー1・2・3が表示位置1・2・3と一致するため比較しても問題が見えず、受注1002では主キー4・5が表示位置1・2になり、CLIの key と画面の行番号が食い違って見える",
+        "firstUserRisk": "手順書は『行番号は表示位置、主キーは手順4で確認』と散文で注意するだけで、画面側に照合する手段が無かった",
+        "remedy": "生成画面の先頭列に persistence mapping の primary key を出し、表示位置をその次に残した。読めない主キーは not read、値なしは NULL と表示する。六段階の実DB試験で、Query変更後と reorder point 追加後に行の並びが逆転し主キーが表示位置と食い違うことを固定した",
+        "status": "fixed",
+        "fix": "#8939"
+      },
+      {
+        "stage": "first-change 手順3・second-change 手順3",
+        "symptom": "答えは規則ID（sales.order_line.quantity_positive など）を返すが、初回の手順書には、そのIDから原文のファイルと行へ辿る手段が書かれていなかった。二回目は属性での探索だけが書かれ、改名後の新しい規則IDをSource側で確かめる手段が無かった",
+        "firstUserRisk": "規則IDしか分からないときに、どのファイルのどこを開けばよいか分からない。改名後に古い規則が本当に消えたかをSourceで確かめられない",
+        "remedy": "既存の tei source-index を semantic-validation で使う手順を両方の手順書へ足した。初回は読んだ規則と自分が置いた規則、二回目は書き換え後の新しいIDを指し、旧IDは SUBJECT_NOT_FOUND で解決しない。semantic-validation を対象とした試験が一つも無かったため、実DB不要の3試験で固定した",
+        "status": "fixed",
+        "fix": "#8966 / #8969 / #8972"
+      },
+      {
+        "stage": "first-change 手順5",
+        "symptom": "生成アプリは起動し /healthz は 200 を返すが、接続先が空・解釈不能・未到達・表が無いのいずれかでは画面が行ではなくエラーを返す。初回の手順書はこの場合に何が出るかを書いていなかった",
+        "firstUserRisk": "画面に数字が出ないとき、手順の誤りか環境の誤りかを区別できない。エラー本文を読む前に作業領域や規則を疑ってしまう",
+        "remedy": "503（DBへ届いていない: 未設定・解釈不能・未到達）と 502（届いたが読み取り失敗）の分けを手順5に書き、本文が名指す原因を先に読むことを述べた。実DB不要の3ケース試験で、状態コードと本文が原因を分けることを固定した",
+        "status": "fixed",
+        "fix": "#8975"
+      },
+      {
+        "stage": "first-change 用意（Windows）",
+        "symptom": "生成された実行ファイルに拡張子が無いため PowerShell から ./tei や生成アプリを直接起動できない。PowerShell の > リダイレクトは UTF-16LE を書くため、そのまま psql -f へ渡すとSQLが空になる",
+        "firstUserRisk": "手順書はPOSIXのシェルで書かれており、Windowsでは同じ行がそのままでは動かない",
+        "remedy": "手順書にWindows向けの注意と回避（.exe を付けて起動、UTF-8で書き出す）を既に記載済み。今回の試行でもその記載どおりに回避できた",
+        "status": "documented-caveat",
+        "fix": "docs/first-change.md"
+      }
+    ],
+    "notCovered": [
+      "同じ検証用DBに対して手順0を再実行すると psql が relation already exists で止まる。新しい使い捨てDBを使う前提は手順書の『用意するもの』にあるが、この試行では再実行の回避そのものを測っていない",
+      "source-index が返す行を利用者が実際に開いて読んだかは測っていない。試験は返る位置が原文の当該行と一致することを固定するだけである",
+      "所要時間・人的介入回数・生成AIへ渡した文脈量。これらは #2018 の比較で測る対象であり、本記録は件数と症状だけを持つ"
+    ]
   }
 }

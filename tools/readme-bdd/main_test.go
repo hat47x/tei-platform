@@ -444,14 +444,17 @@ func TestDiscoveredRepositoryReadmesPass(t *testing.T) {
 	// This is a regression floor, not the discovery registry. New README
 	// sections and cases are still discovered without editing this test.
 	required := map[string][]string{
-		"README.md":                                {"R1-valid-workspace", "R2-missing-workspace"},
-		"tools/reference-hash-id/README.md":        {"H1-pinned-document", "H2-wrong-source-pin", "H3-authority-none"},
-		"tools/reference-planning-cpm/README.md":   {"P1-base-schedule", "P2-comparison-reported", "P3-cycle-is-not-zero"},
-		"examples/stock-ledger/README.md":          {"S1-ledger-validates", "S2-record-operation-effects", "S3-on-hand-in-transaction", "S4-data-linkage-declared"},
-		"examples/first-workspace/README.md":       {"W1-minimal-workspace-validates", "W2-source-location", "W3-world-normalized-meaning"},
-		"ael/README.md":                            {"A1-repository-clean", "A2-undeclared-package"},
-		"examples/regulation-governance/README.md": {"G1-exception-in-period-false", "G2-exception-all-true", "G3-regulation-does-not-apply", "G4-unknown-decision-is-refused", "G5-validate-declares-the-gap"},
-		"docs/public-surface.md":                   {"E1-version-envelope", "E1-validate-envelope", "E1-version-refusal-envelope", "E2-commands-discovery", "E3-help-is-success", "E4-unknown-command-is-not-accepted"},
+		"README.md":                                     {"R1-valid-workspace", "R2-missing-workspace"},
+		"tools/reference-hash-id/README.md":             {"H1-pinned-document", "H2-wrong-source-pin", "H3-authority-none"},
+		"tools/reference-planning-cpm/README.md":        {"P1-base-schedule", "P2-comparison-reported", "P3-cycle-is-not-zero"},
+		"examples/stock-ledger/README.md":               {"S1-ledger-validates", "S2-record-operation-effects", "S3-on-hand-in-transaction", "S4-data-linkage-declared"},
+		"examples/first-workspace/README.md":            {"W1-minimal-workspace-validates", "W2-source-location", "W3-world-normalized-meaning"},
+		"ael/README.md":                                 {"A1-repository-clean", "A2-undeclared-package"},
+		"examples/regulation-governance/README.md":      {"G1-exception-in-period-false", "G2-exception-all-true", "G3-regulation-does-not-apply", "G4-unknown-decision-is-refused", "G5-validate-declares-the-gap"},
+		"examples/project-index/README.md":              {"I1-unindexed-is-not-a-failure", "I2-one-index-makes-one-unit", "I3-nested-reading-order-and-reference", "I4-unknown-feature-is-refused"},
+		"tools/repository-workflow-inventory/README.md": {"V1-index-matches-workflows", "V2-index-says-it-is-generated"},
+		"examples/first-plugin/README.md":               {"F1-development-resolves-one-provider", "F2-inventory-keeps-the-unverified-gaps", "F3-inventory-does-not-claim-invocation"},
+		"docs/public-surface.md":                        {"E1-version-envelope", "E1-validate-envelope", "E1-version-refusal-envelope", "E2-commands-discovery", "E3-help-is-success", "E4-unknown-command-is-not-accepted"},
 	}
 	seen := map[string]map[string]bool{}
 	for _, path := range paths {

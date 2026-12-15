@@ -319,6 +319,111 @@ func TestCrossComponentAliasNeedsARequiresDeclaration(t *testing.T) {
 	}
 }
 
+// TestRequiredComponentChainsResolveThroughTheApplicationBindings fixes that
+// a component graph of any depth resolves through the bindings of one
+// Application: login is required by organization, organization by approval, and
+// each level reads the binding beside it. A broken level is named, and the
+// components that depend on it stay unresolved without a second resolver.
+func TestRequiredComponentChainsResolveThroughTheApplicationBindings(t *testing.T) {
+	login := standardcomponent.Component{
+		ID: "tei.std.login", Version: "1.0.0", Plugin: "tei.auth.standard", PluginVersion: "1.0.0", Kind: "login",
+		ItemGroups: []standardcomponent.ItemGroup{
+			{Name: "principal", Data: "auth.principal", Items: []standardcomponent.Item{
+				{Name: "subjectId", Type: "std.identifier", Required: true},
+			}},
+		},
+	}
+	organization := standardcomponent.Component{
+		ID: "tei.std.organization", Version: "1.0.0", Plugin: "tei.org.standard", PluginVersion: "1.0.0", Kind: "organization",
+		Requires: []standardcomponent.ComponentRequirement{{Component: "tei.std.login", Version: "1.0.0"}},
+		ItemGroups: []standardcomponent.ItemGroup{
+			{Name: "assignment", Data: "org.assignment", Items: []standardcomponent.Item{
+				{Name: "roleCode", Type: "std.identifier", Required: true},
+			}},
+			{Name: "subject", Data: "auth.principal", Items: []standardcomponent.Item{
+				{Name: "subjectId", Type: "std.identifier", Required: true},
+			}},
+		},
+	}
+	approval := standardcomponent.Component{
+		ID: "tei.std.approval", Version: "1.0.0", Plugin: "tei.authz.standard", PluginVersion: "1.0.0", Kind: "approval",
+		Requires: []standardcomponent.ComponentRequirement{{Component: "tei.std.organization", Version: "1.0.0"}},
+		ItemGroups: []standardcomponent.ItemGroup{
+			{Name: "person", Data: "org.person", Items: []standardcomponent.Item{
+				{Name: "personId", Type: "std.identifier", Required: true},
+			}},
+		},
+	}
+	bindings := []standardcomponent.Binding{
+		{
+			Application: "case_workbench", Component: "tei.std.login", Version: "1.0.0",
+			Items: []standardcomponent.ItemBinding{{Group: "principal", Item: "subjectId", Attribute: "auth.principal.principal_id"}},
+		},
+		{
+			Application: "case_workbench", Component: "tei.std.organization", Version: "1.0.0",
+			Items: []standardcomponent.ItemBinding{
+				{Group: "assignment", Item: "roleCode", Attribute: "org.assignment.role_code"},
+				{Group: "subject", Item: "subjectId", Of: "tei.std.login/principal.subjectId"},
+			},
+		},
+		{
+			Application: "case_workbench", Component: "tei.std.approval", Version: "1.0.0",
+			Items: []standardcomponent.ItemBinding{{Group: "person", Item: "personId", Attribute: "org.person.person_id"}},
+		},
+	}
+
+	// The whole chain resolves.
+	report, err := standardcomponent.Resolve(compositionWorld(),
+		[]standardcomponent.Component{login, organization, approval}, bindings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Diagnostics) != 0 {
+		t.Fatalf("diagnostics=%+v", report.Diagnostics)
+	}
+	for _, component := range []string{"tei.std.login", "tei.std.organization", "tei.std.approval"} {
+		if appOf(t, report, component).Status != standardcomponent.StatusResolved {
+			t.Fatalf("%s status=%s", component, appOf(t, report, component).Status)
+		}
+	}
+	// The cross-component alias resolves through two levels of requires.
+	subject := itemOf(t, appOf(t, report, "tei.std.organization"), "subject", "subjectId")
+	if !subject.Bound || subject.Attribute != "auth.principal.principal_id" {
+		t.Fatalf("alias across two levels=%+v", subject)
+	}
+
+	// Breaking the middle level makes the organization unresolved. The
+	// approval's requires stays resolved: a requires clause says the
+	// application binds that component, not that the binding's items resolve.
+	// Each binding's own status is its own report.
+	organizationBinding := bindings[1]
+	organizationBinding.Items = organizationBinding.Items[1:] // drop the alias
+	broken := []standardcomponent.Binding{bindings[0], organizationBinding, bindings[2]}
+	report, err = standardcomponent.Resolve(compositionWorld(),
+		[]standardcomponent.Component{login, organization, approval}, broken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if appOf(t, report, "tei.std.login").Status != standardcomponent.StatusResolved {
+		t.Fatal("the level nobody depends on should stay resolved")
+	}
+	organizationReport := appOf(t, report, "tei.std.organization")
+	if organizationReport.Status != standardcomponent.StatusUnresolved {
+		t.Fatalf("organization status=%s, want unresolved after losing its alias", organizationReport.Status)
+	}
+	approvalReport := appOf(t, report, "tei.std.approval")
+	if len(approvalReport.Requires) != 1 || approvalReport.Requires[0].Status != standardcomponent.StatusResolved {
+		t.Fatalf("approval requires=%+v, want the organization binding to stay bound", approvalReport.Requires)
+	}
+	if approvalReport.Requires[0].Binding != "case_workbench->tei.std.organization@1.0.0" {
+		t.Fatalf("approval requires=%+v", approvalReport.Requires)
+	}
+	if !hasDiagnosticCode(report.Diagnostics, standardcomponent.DiagBindingAliasUnresolved) &&
+		!hasDiagnosticCode(report.Diagnostics, standardcomponent.DiagRequiredItemUnbound) {
+		t.Fatalf("the broken level is not named: %+v", report.Diagnostics)
+	}
+}
+
 func TestRequiredComponentMustBeBoundForTheSameApplication(t *testing.T) {
 	orgComponent := standardcomponent.Component{
 		ID: "tei.std.organization", Version: "1.0.0", Plugin: "tei.org.standard", PluginVersion: "1.0.0", Kind: "organization",

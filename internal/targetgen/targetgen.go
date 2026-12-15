@@ -49,6 +49,13 @@ const Generation = "tei.targetgen/go-application/v0"
 // GenerationVersion identifies the built-in Go generator in input records.
 const GenerationVersion = "1.0.0"
 
+// GeneratorModule is the Go module that holds the generator. A generated
+// application must not link it: an artifact that did could not run on a Host
+// that does not have the TEI checkout. The build closure records that the
+// question was asked and answers it, and the build refuses an artifact that
+// links it.
+const GeneratorModule = "tei"
+
 // Options are the inputs of one generation.
 type Options struct {
 	// Root is the Workspace directory to load.

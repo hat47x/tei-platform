@@ -354,6 +354,19 @@ role承認と代理承認（`onBehalfOf`付き）まで通した。
 Effect/Receipt、通知、Host/HTTP実経路。試験の`oapo`は**最小参照スキーマ**である。
 principalとPersonの対応は配備が決める。
 
+**候補根拠の広げ方は配備が宣言する（2026-12-15）**: `OrgAccessBinding.Case`が既定で返すのは
+`ApprovalPolicy{RequiredRole}`だけであり、`IncludeResponsibility`（対象unitへの責任）と
+`IncludeSupervisor`（HandlingUnit内のPosition就任者）は既定で無効である。PR #8951が、
+`policy_role`の`include_responsibility` / `include_supervisor`（既定`false`）と
+`ApproverBasesByPolicyRole`でこれを**配備の明示宣言に限って**有効化できるようにした。
+宣言が無ければ従来どおりrole根拠だけで、既存配備の意味は変わらない。
+`TestOrgAccessBindingForwardsOptionalApproverBases`は、未宣言がrole根拠のままであること、
+`Responsibility`宣言が責任候補だけを、`Supervisor`宣言が上司候補だけを追加し互いに混同しないことを、
+期待値として`orgaccess`の規則（`eligible/responsibility`・`eligible/supervisor`・
+`ineligible/not_eligible`）で固定する。この拡張は**候補導出の幅**だけを変え、
+Grant・実行権限・commit保証を与えない。有効化の採否は#2386/#5875のOwner判断である。
+職務分掌（`Stage.Exclude`）は既存`Server.Decide`が取引内で`approval_action`を読み適用する（§9.5）。
+
 ### 9.5 候補・適格性・実行権限・業務Commitを分けて接続（2026-12-15）
 
 `Server.DecideThroughOrgAccessFromDatabase` は、既存`orgaccess/postgres.Loader`から実組織Datasetを読み、
@@ -408,6 +421,35 @@ commitするため、`refusal-recorded`は「この試行は承認行を書い�
 組織Membership/RoleAssignmentの更新とbusiness commitの原子性は保証しない。これは
 `#1174`/`#2386`のOwner受理と、実Hostでの原子的なAuthority integrationを要する未達事項である。
 
+### 9.6 承認の知識を標準業務部品として流通させる（2026-12-15）
+
+§9.1〜§9.5で扱った候補導出・承認適格性・代理・職務分掌・実行権限・Commitの区別を、
+`internal/standardcomponent`（PR #8875でmain統合済み）の**既存の意味宣言へ名前で結ぶ**形で部品化する。
+専用Binderも第二の承認Engineも作らない。
+
+PR #8954が`examples/standard-component-composition`へ`tei.std.approval`を追加する。
+
+| 部品の項目群 | 案件側のData | 意味 |
+| --- | --- | --- |
+| `approval_case` | `org.approval_case` | 承認対象の案件（quote_digest・applicant・tenant・amount_minor・policy_version・stage） |
+| `approval_action` | `org.approval_action` | 承認の記録（stage・decision・actor・on_behalf_of・business_date・valid） |
+| `delegation` | `org.delegation` | 委任（delegator・delegate・role・期間） |
+| `approver` | `org.assignment` | 承認候補を導く組織役割。`tei.std.organization/assignment.*`のaliasで属性を共有する |
+
+機能は`approval.derive_candidates`（query、Effectを宣言しないCapabilityを名指す）と
+`approval.decide`（command、`capability org.approval.decide`＋`pattern case_workbench.approve`＋
+`validation org.approval.actor_not_applicant`）。`requires`は`tei.std.organization`と`tei.std.login`。
+`go run ./cmd/tei standard-bindings -workspace examples/standard-component-composition`は
+終了コード0・診断0件で、`tei.std.approval`は`resolved`、`requires`2件と項目群4件もすべて`resolved`、
+`approval.decide`の`composition`は3件とも`declared`。既存の`tei.std.login`（`resolved`）と
+`tei.std.organization`（`partial`、optionalの`validTo`のみ未結合）は変更しない。
+
+**この部品化が意味しないこと**: `Injection: injected`は「宣言上、必須項目とContextが揃い、
+名指した既存宣言と矛盾しない」ことだけを意味する。承認できること・Grantがあること・
+Effectが出たこと・意味が受理されたことではない。`pluginAssociation`は`state=absent, selected=false`で、
+実Pluginの選択・導入・起動をしていない。§9.5の実行経路（`orgaccess`→`Server.Decide`→commit）は
+referenceツール側の成果であり、この部品はその**知識の宣言上の流通形**であってRuntime接続ではない。
+
 ## 10. NOT RUN / NOT ACCEPTED
 
 - **実IdP**。トークンは固定鍵のfixture。JWKSの取得・更新、鍵のTrust・失効、SAML、
@@ -427,12 +469,21 @@ commitするため、`refusal-recorded`は「この試行は承認行を書い�
   検証しない。金額上限と委任者の役割上限の整合も未検査。
 - **Tenantの意味**。Scope文字列の記録だけ。所属からのTenant導出はしない（WU-10）。
 - **Ownerの意味受理**。候補・適格・代理の規則の採否は#2386/#1174/#5875のOwner判断。
+- **標準業務部品の実行接続**。`tei.std.approval`（§9.6）は宣言上の結合だけを返す。機能の実行、
+  実Pluginの選択・導入・起動、Effect・Receipt、部品の意味受理は未接続。`injected`を実行許可や
+  承認成功と読まない。配備の実値mapping（principal→Person等）も引き続き配備が明示する。
 
 ## 11. 次の最小差分
 
 0. **製品CLI入口**。`tools/reference-order-assist-provider-offline approve`は実org Dataset・実oapo Case/policy/delegationを読み、orgaccess preflight→既存Server runtime authorization→approval_action/Case commitまで実CLIで通る（§9.5）。これはreference toolであり、**出荷`tei`コマンドには未接続**。製品入口を足す場合は、既存`cli_contract`・help・失敗コード・`authorityLimits`に従い、第二の認可Engineを作らない。
 1. **実PostgreSQLのDataset読み取り（実装済み、§9.3）**。次は大規模組織のScope（全件か対象OrgUnit/Personか）、複数Host間の一貫性、Deployment移行手順をOwner判断で扱う。
-2. **Plugin meaning bindingとの接続**。現在はdeployment mapping（principal→Person / policy role→org role / case→HandlingUnit）を明示入力としている。PR #8875の`standardcomponent`（Data-scope / alias / requires / capability / pattern / validation）と#951のPlugin Contract/Provider Conformanceは意味宣言/実装選択であり、現段階ではruntime actor valuesやauthorityを供給しない。既存のbinding declarationからこのmappingの一部を正準に導出できるか担当Ownerと照合する。利用者/actor値の対応は引き続き配備明示、Plugin名・contract適合・宣言roleだけで実Grantは発行しない。
+2. **Plugin meaning bindingとの接続**。PR #8875の`standardcomponent`へ承認を`tei.std.approval`として
+   接続した（§9.6、PR #8954）。これで候補導出・承認・代理・職務分掌の知識は**宣言上の部品**として
+   流通できる。残るのは次の二点である。(1) 配備の**実値**mapping（principal→Person / policy role→org role /
+   case→HandlingUnit）を既存のbinding declarationから正準に導出できるか。#8875と#951の
+   Plugin Contract/Provider Conformanceは意味宣言と実装選択であり、現段階ではruntime actor valuesや
+   authorityを供給しないため、値の対応は配備明示のままにする。(2) 部品の`injected`を実行へ接続する
+   Runtime経路は未接続であり、Plugin名・contract適合・宣言roleだけで実Grantは発行しない。
 3. **規程ガバナンスAdapter**。`governance.control.approvalRole`と規程の対象/版を`orgaccess`候補・適格へ結び、承認実行は既存`command`/`effectcommit`境界で行う。規程表・承認記録・外部Effectを二重化しない。
 4. **実IdP**。ローカルOSS IdPのJWKSを`oidcjws`の鍵集合へ供給し、鍵更新・失効の負例を実HTTP経路で確認する（#3412/#1043）。
 5. **原子的な現在Authority**。org Dataset snapshotと既存oapo transactionの間のTOCTOUを解くOwner受理済み機構が必要。実Effect直前の再評価、Dataset version pinningまたは一取引内Resolverを設計する（#1174/#2386）。

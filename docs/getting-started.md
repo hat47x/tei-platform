@@ -458,6 +458,7 @@ C99では両方のコマンドで `go` の代わりに `c` を指定します。
 `-conformance` は、出荷 Go Target Generator の検査を一回で走らせ、検査ごとの状態と理由を結果の `conformance` として返します。`-build` と `-module` が必要で、`-plan`・`-place`・`-verify`・`-verify-examples` とは併用しません。
 
 - `determinism`：同じ入力で二回生成し、生成物と入力記録が一致する
+- `reproducibility`：同じ生成を二回ビルドし、実行ファイルのバイト（`binaryDigest`）が一致する。`determinism` が生成物について述べるのに対し、こちらは成果物について述べる
 - `formatting`：生成した `.go` が gofmt 済みで、整形を二回かけても同じになる
 - `examples`：ビルドした実行物が、Workspace 自身の例の表が述べる期待に一致する（`-verify-examples` と同じ検査）
 - `incremental`：全面公開の manifest と、既存の公開世代を同じ生成で更新した manifest のバイトが一致する

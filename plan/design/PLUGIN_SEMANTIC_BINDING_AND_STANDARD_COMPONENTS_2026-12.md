@@ -181,6 +181,17 @@ item principal.subjectId of tei.std.login/subject.subjectId
 
 Contextは `kind`（`static`・`semantic`・`request`・`selection`・`operation`・`time`・`range`・`granularity`）を持てる。kindは値が何を位置づけるかの分類であり、解決規則を変えない。`application`・`semantic-scope`・`database-alias` の解決はkindと独立である。未知のkindは宣言検証で拒否する。
 
+### 3.13 操作面への投影
+
+注入された標準機能は、#1127の操作面（`tei operations`）に重ねます。`operations.DeriveOperationSurfaceWithStandardComponents` が、Applicationごとに injected な標準機能を1件の操作として加えます。第二の導出器は作りません。
+
+- **origin で由来を分ける**。`derived`（標準CRUDの導出）、`declared`（Application自身の宣言Pattern）、`standard-component`（部品から注入）の三つです。操作の識別子は標準機能 ID、target は部品 identity です。
+- **自律区分は合成したPatternの種別から読む**。`query` が browse/record/reference/header-detail と合成していれば `unattended`、`command` は `human-gated`、対応しない意図も `human-gated` です。機能名やintentの文字列だけで無人を断定しません。
+- **入力は結合済みの案件属性**。機能が入力群を持つ場合、その群で結合済みの属性を `inputs` に並べます。Bindingを二度導出しません。
+- **Effect と capability**。機能が `capability` を名指せば `binding` へ写し、その capability が宣言する Effect を `effects` へ写します。呼出しも効果も確認しません。
+- **gap で未成立を残す**。解決しないBinding、注入できない機能は `gaps` として報告します。宣言を動作する操作へ書き換えません。
+- **互換性**。`DeriveOperationSurface(world, filter)` は従来と同一で、`tei operations` は既定で標準部品を含めます。標準部品を宣言しないWorkspaceの投影は従来とバイト一致です（回帰試験が固定します）。
+
 ## 4. 解決の状態と診断
 
 | 状態 | 条件 |
@@ -244,7 +255,7 @@ Contextは `kind`（`static`・`semantic`・`request`・`selection`・`operation
 1. **DSL/loader**：`component` 宣言とApplication側の `bind standard-component` をParserへ追加し、`standard-components` と `standard-bindings` のsource rootからWorkspaceへ読む。**実装済み**。新しいCore概念ではなく、Application/Plugin宣言の外側の読み取り宣言として扱う。
 2. **Plugin定義との照合**：Reportの `pluginAssociation` が、部品が名指すPluginの定義と版、Environmentの選択宣言を読み取り専用で示す。**実装済み**。同一IDの宣言版は `declaredVersions` に重複なく文字列順で示し、完全一致版があれば `declaredVersion` にその版を示す。不一致で候補が一版だけならその版を示し、複数なら単一の `declaredVersion` を示さない。`selected` はEnvironmentの互換major要求の存在を示すもので、実際の版選択・導入の判定や実行許可ではない。
 3. **CLI**：`tei standard-bindings -workspace …` がWorkspaceの宣言を使い、`-components`/`-bindings` の両方を渡した場合はJSONを使う。`unresolved`のBindingが無く診断0件なら終了コード0、`unresolved`があれば1、入力不備は2（`partial`は0側）。**実装済み**。
-4. **Standard Recipe / Function Patternとの接続**：#1127の標準機能導出と#2506のFunction Data Contextへ、注入された機能を同じOperation Surfaceで見せる。第二の導出器を作らない。**未実施**。
+4. **Standard Recipe / Function Patternとの接続**：#1127の標準機能導出と#2506のFunction Data Contextへ、注入された機能を同じOperation Surfaceで見せる。第二の導出器を作らない。**実装済み**（`operations.DeriveOperationSurfaceWithStandardComponents`。§3.13）。
 5. **Plugin Lockとの関係**：部品の版はPlugin Lockとは別の意味契約として固定する。同じPlugin版でも部品宣言が変わればBindingの再確認が必要になる。**未決**。
 
 この順序は提案であり、DSLの構文・所有権・CLI名は未決である。
@@ -262,6 +273,7 @@ Contextは `kind`（`static`・`semantic`・`request`・`selection`・`operation
 - `requires` の必須部品が無い・未解決・版違いの場合に診断され、`optional` は`optional-absent`として残り解決を止めない。
 - 機能が名指すCapability・Pattern・Validationの存在と適合を読み、未知または不適合なら`injected`にしない。Patternの種別と`intent`の不適合を名指す。
 - 未結合項目の補完候補が同じData・型・roleから返り、状態を変えない。
+- 注入済み機能が操作面に `origin: standard-component` で現れ、自律区分は合成Patternの種別から決まる。`query`＋browseは`unattended`、`command`は`human-gated`。標準部品を宣言しないWorkspaceの投影は従来と一致する。
 - 同じ入力から同じJSONのReportを返す。
 - `AuthorityLimits` が、選択・実行許可・意味受理を主張しないことを応答に残す。
 

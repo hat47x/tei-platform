@@ -44,12 +44,28 @@ type DelegationRecord struct {
 	Revoked        bool
 }
 
+// ApproverBases optionally widens how one policy role's approval candidates are
+// derived. The zero value keeps the organization-role basis only, so a
+// deployment that says nothing keeps the behaviour it had before this option
+// existed. These flags widen *candidate derivation* only: they never grant
+// authority, and the existing runtime checks still run.
+type ApproverBases struct {
+	// Responsibility admits a person who holds an active Responsibility for the
+	// case's handling unit.
+	Responsibility bool
+	// Supervisor admits the supervisor chain above the case's handling unit.
+	Supervisor bool
+}
+
 // OrgAccessBinding is the deployment's mapping from the case model to the
 // organization model. Missing mappings are configuration errors, not denials.
 type OrgAccessBinding struct {
 	PersonByPrincipal   map[string]orgaccess.PersonID
 	OrgRoleByPolicyRole map[string]orgaccess.RoleID
 	HandlingUnitByCase  map[string]orgaccess.OrgUnitID
+	// ApproverBasesByPolicyRole optionally adds responsibility and supervisor
+	// candidate bases per policy role. An absent entry means role-only.
+	ApproverBasesByPolicyRole map[string]ApproverBases
 }
 
 func (b OrgAccessBinding) person(principal, field string) (orgaccess.PersonID, error) {
@@ -112,6 +128,14 @@ func (b OrgAccessBinding) Case(record ApprovalCaseRecord, policy Policy) (orgacc
 	if err != nil {
 		return orgaccess.Case{}, orgaccess.ApprovalPolicy{}, err
 	}
+	approvalPolicy := orgaccess.ApprovalPolicy{RequiredRole: requiredRole}
+	// The deployment may widen candidate derivation for this policy role. An
+	// absent entry keeps role-only selection, so this option never changes a
+	// deployment that does not opt in.
+	if bases, ok := b.ApproverBasesByPolicyRole[current.Role]; ok {
+		approvalPolicy.IncludeResponsibility = bases.Responsibility
+		approvalPolicy.IncludeSupervisor = bases.Supervisor
+	}
 	return orgaccess.Case{
 		ID:            orgaccess.CaseID(record.CaseID),
 		QuoteDigest:   record.QuoteDigest,
@@ -120,7 +144,7 @@ func (b OrgAccessBinding) Case(record ApprovalCaseRecord, policy Policy) (orgacc
 		AmountMinor:   record.AmountMinor,
 		HandlingUnit:  unit,
 		PolicyVersion: record.PolicyVersion,
-	}, orgaccess.ApprovalPolicy{RequiredRole: requiredRole}, nil
+	}, approvalPolicy, nil
 }
 
 // Delegations maps the oapo delegation rows to orgaccess. A row whose

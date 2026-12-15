@@ -1,6 +1,6 @@
 # README駆動BDD：約束・具体例・独立Expected・実装・試験を一つの節に結び付ける
 
-状態：提案し、`tools/readme-bdd` と八つの文書（READMEと入口文書）で実装した垂直切片。意味受理・実行許可を得たことを示す文書ではない。
+状態：提案し、`tools/readme-bdd` と十一の文書（READMEと入口文書）で実装した垂直切片。意味受理・実行許可を得たことを示す文書ではない。
 
 ## 1. 目的
 
@@ -117,6 +117,9 @@ PASS（ただし意味受理・権限は別）
 - [`examples/regulation-governance/README.md`](../examples/regulation-governance/README.md#振る舞い仕様readme駆動bdd)：決定表が名指した行の答えをCLIが返し、存在しない決定表を既定の答えで埋めずに拒否し、表が証明できない範囲を `DECISION_UNPROVED` として隠さずに報告すること。
 - [`ael/README.md`](../ael/README.md#振る舞い仕様readme駆動bdd)：TEI自身のAEL宣言が現在のソースと一致したときだけ `clean` を返し、宣言が所有しないパッケージを `violations`・終了コード1で報告して成功と読ませないこと。
 - [`docs/public-surface.md`](public-surface.md#振る舞い仕様readme駆動bdd)：外部から使う入口が、`schemaVersion` と `ok` を持つJSON封筒を返し、`tei commands` が読み取り専用操作の一覧と必須引数・`writeFlags` を示し、`tei help` が成功し、未知のコマンドが結果を出さないこと。
+- [`examples/project-index/README.md`](../examples/project-index/README.md#振る舞い仕様readme駆動bdd)：索引の無い段階は `unindexed` で失敗ではなく、索引を足すと `indexed` になり、親子三枚では読み順と宣言・観測の一致した参照を返し、存在しないフィーチャを空の地図で表さないこと。
+- [`tools/repository-workflow-inventory/README.md`](../tools/repository-workflow-inventory/README.md#振る舞い仕様readme駆動bdd)：コミット済みの索引がワークフローからの生成物と一致したときだけ `ok` を出し、索引自身が「生成物であり手で編集しない」ことと作り直すコマンドを述べること。
+- [`examples/first-plugin/README.md`](../examples/first-plugin/README.md#振る舞い仕様readme駆動bdd)：環境の解決が宣言したプラグインと提供能力を返し、棚卸が未確認の理由を残し、導入・有効化・実呼出し・実効果を扱わないことを欄として明示すること。
 
 これらの例はデータベース・ネットワーク・ブラウザを必要としない。実PostgreSQLの受入は、別の手順と独立Expectedが担う。この仕組みを実DBの受入へ広げる場合は、DSNやSKIPの扱いを[実PostgreSQLスイートのローカル実行](postgres-local-suites.md)に従わせ、未実行をPASSと表示しない。全体ヘルスチェックの`readme-bdd -discover`は、この節を持つ文書を登録なしで見つけて実行する。docs-onlyの検査経路ではBDDの実行を保証しない。
 
@@ -128,7 +131,7 @@ PASS（ただし意味受理・権限は別）
 - タイムアウトはERRORとする。コマンドの終了・期限到達後に子孫が出力パイプを保持する場合、待機を1秒に制限し、ErrWaitDelayはERRORとする。ただし非ゼロ終了でExitErrorが優先される場合は全出力の取得を保証しない。プロセスツリー全体の停止や副作用の取消しも保証しない。
 - WindowsとLinuxで同じargvが同じ意味になることは、例ごとに確かめる。シェルを介さないため、引用符の解釈差は持ち込まないが、パス区切りと実行ファイル名の差は残る。
 - READMEの節を弱める変更（例の削除、期待の緩和）は、このツールだけでは防げない。既存例の名指し回帰下限と、制約・期待の変更レビューで検出する。新しい適用先を実行するための登録は不要である。
-- `-discover` は `.git`・`node_modules`・`.scratch`・`.tmp`・`.local` を探索しない。探索対象はリポジトリ内の通常ファイルのMarkdownに限り、Markdownのシンボリックリンクなどは拒否する。ディレクトリのリンクは辿らない。ローカル探索は未追跡ファイルも含むため、信頼済みの作業ツリーでのみ実行する。CIは信頼するcheckoutを対象とする。ファイル種別の検査はコマンドの隔離や同時変更の防止ではない。既存8適用先の28例は回帰下限として名指しし、新しい適用先の実行登録には使わない。
+- `-discover` は `.git`・`node_modules`・`.scratch`・`.tmp`・`.local` を探索しない。探索対象はリポジトリ内の通常ファイルのMarkdownに限り、Markdownのシンボリックリンクなどは拒否する。ディレクトリのリンクは辿らない。ローカル探索は未追跡ファイルも含むため、信頼済みの作業ツリーでのみ実行する。CIは信頼するcheckoutを対象とする。ファイル種別の検査はコマンドの隔離や同時変更の防止ではない。既存11適用先の37例は回帰下限として名指しし、新しい適用先の実行登録には使わない。
 - **節のブロックは標準入力を渡せない。** `argv` だけで完結する観測に限る。対話の入力を要する入口（`tools/reference-mcp-readonly-adapter` など）は、この節の形では駆動できない。
 - **節はリポジトリ内へ書く観測を置けない。** 出力先を必要とする例（`-out` を取るコマンド）は、書き先が作業ツリーの外にある場合にだけ置ける。リポジトリ内へ書くと、健康確認の実行後検査（作業ツリーが清潔であること）と衝突する。書き先を伴う例は、既存の受入試験が担う。
 

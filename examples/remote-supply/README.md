@@ -52,6 +52,89 @@ go run ./cmd/tei external-utilization -document examples/remote-supply/published
 | `environments/dev/environment.tei` | database-instance・bind・`resource secret` |
 | `published/supply-answers.openapi.json` | 出荷CLIが導出した公開文書（手で編集しない。同和試験が守る） |
 
+## 振る舞い仕様（README駆動BDD）
+
+この例の実行面（`operation-contract` の `execution`）が、結合宣言と作用宣言から何を導出し、何を導出しないかを実argvで固定します。期待は宣言から書いたもので、実装の出力を写したものではありません。
+
+| 制約ID | 業務上の制約 | 独立Expectedの由来 |
+| --- | --- | --- |
+| C1 | 宣言された遠隔bindingが実行面に載り、経路・動詞・secret名（値ではない）が契約から読める | `patterns/answer-request.tei` の `bind http-api` の値 |
+| C2 | 作用と遠隔の両方を一語で隠さない。効果が不明なときの扱いは共有語彙の `lookup-first`、再試行の級は境界が決め試行回数は未宣言 | capability の `effect create supply.inquiry`、外部呼出しの不明効果の規約、実行境界の失敗分類 |
+| C3 | 存在しない操作は拒否し、空の契約や既定の答えで成功を装わない | 未知の操作IDは契約を作れない |
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "C1-declared-binding",
+  "constraint": "C1",
+  "kind": "normal",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "operation-contract", "-workspace", "examples/remote-supply", "-application", "remote_supply", "-operation", "remote_supply.create.supply.inquiry"],
+  "timeoutSeconds": 180,
+  "expect": {
+    "exitCode": 0,
+    "stdoutJSONSubset": {
+      "execution": {
+        "delegation": {
+          "mode": "declared",
+          "entry": "http-api",
+          "route": "/supply/answers",
+          "method": "post",
+          "secretRef": "supply-api-credential"
+        }
+      }
+    }
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "C2-effect-and-class",
+  "constraint": "C2",
+  "kind": "normal",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "operation-contract", "-workspace", "examples/remote-supply", "-application", "remote_supply", "-operation", "remote_supply.create.supply.inquiry"],
+  "timeoutSeconds": 180,
+  "expect": {
+    "exitCode": 0,
+    "stdoutJSONSubset": {
+      "execution": {
+        "class": "business-effect+external-call",
+        "effect": {
+          "mode": "declared",
+          "kind": "create",
+          "unknownPolicy": "lookup-first"
+        },
+        "retry": {
+          "policy": "boundary-classified",
+          "attempts": "not-declared"
+        }
+      }
+    }
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "C3-unknown-operation",
+  "constraint": "C3",
+  "kind": "error",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "operation-contract", "-workspace", "examples/remote-supply", "-application", "remote_supply", "-operation", "remote_supply.create.supply.nonexistent"],
+  "timeoutSeconds": 180,
+  "expect": {
+    "exitNonZero": true,
+    "stdoutEmpty": true
+  }
+}
+```
+
+この節が言うのは観測した範囲の一致だけです。遠隔への実送出・受領・結果受理、配備、認可、および実行面を委譲の許可として使えることは、下の「示さないこと」に残ります。
+
 ## この例が示さないこと
 
 - **外部効果の成立**: 2xx・照会応答は外部で何が起きたかの証拠ではありません。確定結果の意味受理はOwnerの判断です。

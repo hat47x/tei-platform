@@ -133,6 +133,35 @@ type CapabilityStepRunner struct {
 	// name. One map serves the whole plan: an operation that takes `order`
 	// reads `order`, the same spelling the single-command path uses.
 	Values map[string]string
+	// Receipt, when configured, records each step's attempt in a durable
+	// lifecycle, keyed by the run, the operation and the attempt. A later
+	// lookup reads the same store, so a step that ended without saying whether
+	// its effect landed leaves a record the next attempt can consult.
+	Receipt LifecycleReceipt
+}
+
+// invoke runs one step through the command boundary, recording the attempt in
+// the receipt store when one is configured.
+//
+// The receipt is written before the boundary runs, so an attempt that ends
+// without a recorded outcome still has a dispatched record to explain it. The
+// wording of the lifecycle stages is the boundary's, not a new set here: it
+// records dispatched, then observed or unknown exactly as the single-command
+// path does.
+func (r CapabilityStepRunner) invoke(ctx context.Context, request command.Request) (command.Result, error) {
+	if !r.Receipt.Configured() {
+		return r.Invoker.Invoke(ctx, request)
+	}
+	tracked := command.LifecycleInvoker{Invoker: r.Invoker, Lifecycle: r.Receipt.Store}
+	// Takeover stays false: this attempt's command id has not been dispatched
+	// before, because the attempt number is part of the id. A plan attempt
+	// that follows a clean rejection is a new command, not a takeover of
+	// the rejected one.
+	return tracked.Invoke(ctx, request, command.DispatchOptions{
+		CommandID:  r.Receipt.CommandID(core.CanonicalID(request.Capability)),
+		Owner:      r.Receipt.Owner,
+		Generation: r.Receipt.Generation,
+	})
 }
 
 // readsFor returns what the step read, for the inputs the capability declares.
@@ -185,7 +214,7 @@ func (r CapabilityStepRunner) StepFunc() StepFunc {
 			result.Detail = err.Error()
 			return result
 		}
-		invocation, err := r.Invoker.Invoke(ctx, request)
+		invocation, err := r.invoke(ctx, request)
 		if err != nil {
 			var execErr *command.ExecutionError
 			if asExecutionError(err, &execErr) && execErr.EffectUnknown {
@@ -263,6 +292,18 @@ type PlanRunRequest struct {
 	// Resolve, when set, is asked about recorded-unresolved operations before
 	// they would run again.
 	Resolve StepResolver
+	// World is the loaded declarations, read only to answer which capability
+	// declarations the plan's steps would trip over.
+	World ir.World
+	// Supplied states what the configured execution environment provides for
+	// the declared requirements. The zero value states nothing, and an
+	// unattended run then stops before a step whose capability declares
+	// receipt or detailGuard instead of reporting success without them.
+	Supplied SuppliedRequirements
+	// Receipt, when configured, records each step's attempt in a durable
+	// lifecycle keyed by run, operation and attempt. The same store answers a
+	// later lookup, so the record a retry consults is the record this run left.
+	Receipt LifecycleReceipt
 }
 
 // PlanRunResult is what one executed run answered: the decision the journal
@@ -293,6 +334,11 @@ type PlanRunResult struct {
 // the Journal the caller supplied; a run that never runs a step records
 // nothing.
 func RunPlanThroughCommands(req PlanRunRequest) (runlog.Decision, []StepResult, error) {
-	step := CapabilityStepRunner{Commands: req.Commands, Invoker: req.Invoker, Values: req.Values}
-	return RunPlanWithBreakpoints(context.Background(), req.Plan, req.KeyValues, req.Journal, step.StepFunc(), req.Preconditions, req.Resolve, req.Binding, req.Breakpoints)
+	step := CapabilityStepRunner{Commands: req.Commands, Invoker: req.Invoker, Values: req.Values, Receipt: req.Receipt}
+	// The declared requirements ride the same stop hook as the caller's
+	// preconditions and the breakpoints. One hook answers every stop in
+	// order, so a run cannot be stopped by one mechanism and started by
+	// another: combineStops keeps the caller's reason first.
+	preconditions := combineStops(req.Preconditions, RequirementStops(req.World, req.Plan, req.Supplied))
+	return RunPlanWithBreakpoints(context.Background(), req.Plan, req.KeyValues, req.Journal, step.StepFunc(), preconditions, req.Resolve, req.Binding, req.Breakpoints)
 }

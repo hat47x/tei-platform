@@ -34,7 +34,17 @@ worktree `tei-wt-shortage15`、branch `feat/supply-coverage-1215`、base `7e435a
 
 **発見（Owner判断候補）**: `effectcommit` は認可拒否と業務拒否（`ErrBusinessDenied`）を同じ `StatusDenied` で返す。結果だけから原因を区別できないため、消費側は自分の現在の認可状態で分類する必要がある。拒否の原因を結果に載せるかは未決判断であり、参照実装はその穴を記録するだけで新しい欄を追加していない。
 
+## 追加の検証（再帰的合成＝2段の連鎖）
+
+| 検査 | 結果 |
+| --- | --- |
+| 第1段の合計 = 自社在庫3 + 上流引用2 = 5（独立Expected）。下流へ公開する本文は合計だけで、上流の数量・供給者名を含まない | PASS |
+| 上流が取得不能・古い・期限切れ・識別違い・観測時刻なしのいずれでも第1段は拒否（自社在庫3で代替しない） | PASS（5サブケース） |
+| 実HTTP連鎖: buyer→第1段→第2段で合計5、不足4を覆う。被覆する引用は `ErrQuotationExceedsShortage` で拒否され、消費側が自分で上限を決めて残0にする | PASS |
+| 上流失敗時は下流へ拒否として伝わり、上流呼出しは1回のみ（別Providerへの無条件切替なし） | PASS |
+
 ## 区別を運ぶ欄
+
 
 
 - **供給回答と発注**: 回答は `lookup-observed` の観測。発注は別capability `purchase.purchase_request.request` で、effectcommit の Receipt（OperationID・RequestHash）を運ぶ。回答だけでは発注入力が揃わない（消費者の判断が要る）。

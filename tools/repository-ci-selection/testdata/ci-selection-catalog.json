@@ -915,13 +915,15 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestMultipleInputOperatorDecidesRealPostgresRows$|^TestMultipleInputOperatorDataRangeIsAnEvaluationError$|^TestMultipleInputOperatorWithoutASelectionIsRefused$|^TestRowScopedOperatorRuleIsAnsweredPerRelationFromPostgres$|^TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead$",
+      "pattern": "^TestMultipleInputOperatorDecidesRealPostgresRows$|^TestMultipleInputOperatorDataRangeIsAnEvaluationError$|^TestMultipleInputOperatorWithoutASelectionIsRefused$|^TestRowScopedOperatorRuleIsAnsweredPerRelationFromPostgres$|^TestTheViewStatesHowManyRowsItRead$|^TestTheGeneratedScreenNamesEachRowByItsKey$|^TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead$",
       "tests": [
         "TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead",
         "TestMultipleInputOperatorDataRangeIsAnEvaluationError",
         "TestMultipleInputOperatorDecidesRealPostgresRows",
         "TestMultipleInputOperatorWithoutASelectionIsRefused",
-        "TestRowScopedOperatorRuleIsAnsweredPerRelationFromPostgres"
+        "TestRowScopedOperatorRuleIsAnsweredPerRelationFromPostgres",
+        "TestTheGeneratedScreenNamesEachRowByItsKey",
+        "TestTheViewStatesHowManyRowsItRead"
       ]
     },
     {
@@ -1957,6 +1959,7 @@
       "TestTheGeneratedApplicationAgreesWithTheViewOnPartialExistentialReads",
       "TestTheGeneratedApplicationAgreesWithTheViewOnRelationUnique",
       "TestTheGeneratedApplicationAgreesWithTheViewOnTheNumberDuals",
+      "TestTheGeneratedScreenNamesEachRowByItsKey",
       "TestTheMigrationRoleFromObservationToAppliedDeclaration",
       "TestTheObservedDeleteActionIsComparedAndChangedByARealPlan",
       "TestTheObservedUpdateActionIsReportedAsUndeclared",
@@ -1976,6 +1979,7 @@
       "TestTheViewAndTheGeneratedApplicationAgreeOnTypedRowSets",
       "TestTheViewAndTheGeneratedApplicationAgreeOnUnaryRowOperators",
       "TestTheViewPathStatesAReadAttemptAndDecidesTheMultiInputRule",
+      "TestTheViewStatesHowManyRowsItRead",
       "TestThreeOneRecordNumberImplementationsDecideRealPostgresRows",
       "TestTruthExistentialDualsDecidePartialReadsFromPostgres",
       "TestTruthExistentialDualsDecidePartialReadsFromPostgres/order_1060",
