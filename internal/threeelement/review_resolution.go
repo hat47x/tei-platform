@@ -70,8 +70,8 @@ type UnresolvedReview struct {
 type ReviewResolution struct {
 	SchemaVersion string `json:"schemaVersion"`
 	// Resolved is the proposal with the unanimously reviewed identities applied.
-	// The identities that stayed open are absent from it, as they are from the
-	// merged model they came from.
+	// Conflicted elements that stayed open are absent; conflicted header
+	// fields retain their base values, as in the merged model.
 	Resolved ThreeElementModel `json:"resolved"`
 	// Applied lists the identities the reviews settled, in identity order.
 	Applied []AppliedReview `json:"applied"`
@@ -176,9 +176,9 @@ func ResolveReviews(merge MergeResult, ours, theirs ThreeElementModel, aggregati
 				Choice: ReviewChoiceKeepTheirs, Consensus: identity.Consensus,
 			})
 		case ReviewConsensusOmit:
-			// The reviewers agreed to leave the identity out. The merged model
-			// already omits it, so nothing is copied; the decision is recorded so
-			// a reader knows the conflict was closed rather than missed.
+			// Omit takes neither side. The merged model already omits a
+			// conflicted element or retains a conflicted header's base value.
+			// Record that choice without copying either side.
 			resolution.Applied = append(resolution.Applied, AppliedReview{
 				Category: conflict.Category, ID: conflict.ID,
 				Choice: ReviewChoiceOmit, Consensus: identity.Consensus,
@@ -213,6 +213,20 @@ func ResolveReviews(merge MergeResult, ours, theirs ThreeElementModel, aggregati
 // be a guess. An identity the side does not declare at all is also refused.
 func applyDeclaration(target *ThreeElementModel, category, id string, side ThreeElementModel) bool {
 	switch category {
+	case DiffCategoryModel:
+		switch id {
+		case "modelId":
+			target.ModelID = side.ModelID
+		case "name":
+			target.Name = side.Name
+		case "description":
+			target.Description = side.Description
+		case "effect":
+			target.Effect = side.Effect
+		default:
+			return false
+		}
+		return true
 	case DiffCategoryData:
 		found := 0
 		var element DataElement
