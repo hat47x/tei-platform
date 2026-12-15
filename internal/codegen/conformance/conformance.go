@@ -337,16 +337,24 @@ func checkCase(dir string, file CaseFile, adapter Adapter) (CaseReport, error) {
 	if listsCheck(file.Checks, CheckIsolation) {
 		report.Checks[CheckIsolation] = checkIsolation(dir, required, before, genErr)
 	}
-	report.Pass = len(report.Checks) != 0
-	for _, result := range report.Checks {
+	report.Pass = checksPassed(report.Checks)
+	return report, nil
+}
+
+// checksPassed requires at least one observed success. An inapplicable check
+// does not fail an otherwise successful case, but cannot certify it alone.
+func checksPassed(checks map[string]CheckResult) bool {
+	passed := false
+	for _, result := range checks {
 		switch result.Status {
-		case StatusPass, StatusNotApplicable:
+		case StatusPass:
+			passed = true
+		case StatusNotApplicable:
 		default:
-			// A failure and a check that did not run are both not a pass.
-			report.Pass = false
+			return false
 		}
 	}
-	return report, nil
+	return passed
 }
 
 // defaults fills the conventional file names a case may omit.

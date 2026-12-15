@@ -32,7 +32,7 @@ conformance/<部品>/cases/<番号-名前>/
 | `isolation` | 最初の生成前と全 Adapter 呼出しの終了後で、`case.json`・指定の design・examples・diagnostics ファイルと expected ツリー内のファイルのパス・内容を比較する。`checks` 内の記載位置には依存しない | 観測対象ファイルの追加・削除・内容の差、または最終観測時の読取り失敗 |
 
 - 各検査の状態は `pass`・`fail`・`not-applicable`（宣言済みで対象外）・`not-run`（実行できなかった）。`not-run` は PASS ではない。
-- ケース全体の `pass` は、適用した検査がすべて `pass` で、`not-run` がないこと。`not-applicable` は宣言があるときだけ許す。
+- ケース全体の `pass` は、実際に `pass` となった検査が少なくとも一件あり、残る検査がすべて `pass` または `not-applicable` であること。全件が適用外の場合は成功の証拠がないため、個々の状態を変えずにケース全体の `pass` を false とする。`fail`・`not-run` が一件でもあれば全体は成功しない。
 
 ## 3. 入口
 
