@@ -368,14 +368,52 @@ def effective_allowance(policy=None, packages=None):
     return allowance
 
 
-def compare_allowance(before, after):
-    """Lists "profile package kind" entries that after adds or drops."""
-    def flat(allowance):
+# Reviewed package renames: {new package: old package}. A pure rename moves the
+# same allowance to a new import path, which the entry-wise comparison below
+# cannot tell from a widening. A declaration here (a diff in this gate file,
+# reviewed like any policy change) is honoured by compare_allowance only when
+# the candidate allowance of `new` equals the base allowance of `old` exactly
+# and `old` is gone; anything else stays a plain widening. Once the rename is
+# merged, `old` is no longer in the base allowance and the entry is stale:
+# --compare-to-policy fails until it is removed.
+PACKAGE_RENAMES = {
+    "tei/internal/security/decidedbinding": "tei/internal/security/identitylink",  # #8532
+}
+
+
+def _consumable_renames(before, after, renames):
+    """{new: old} of the declarations that are a pure, one-to-one rename."""
+    def packages(allowance):
+        return {pkg for table in allowance.values() for pkg in table}
+    def view(allowance, pkg):
+        return {profile: set(table.get(pkg, ())) for profile, table in allowance.items()}
+    before_pkgs, after_pkgs = packages(before), packages(after)
+    profiles = set(before) | set(after)
+    olds = list(renames.values())
+    return {new: old for new, old in sorted(renames.items())
+            if olds.count(old) == 1 and new != old
+            and old in before_pkgs and old not in after_pkgs and new not in before_pkgs
+            and all(view(after, new).get(p, set()) == view(before, old).get(p, set())
+                    for p in profiles)}
+
+
+def compare_allowance(before, after, renames=None):
+    """Lists "profile package kind" entries that after adds or drops.
+
+    Declared renames that satisfy _consumable_renames are removed from both
+    sides and reported under "renamed" as "new <- old"; "stale" lists
+    declarations whose old package is not in the base allowance at all."""
+    def flat(allowance, skip):
         return {"%s %s %s" % (profile, pkg, kind)
                 for profile, table in allowance.items()
-                for pkg, kinds in table.items() for kind in kinds}
-    old, new = flat(before), flat(after)
-    return {"widened": sorted(new - old), "narrowed": sorted(old - new)}
+                for pkg, kinds in table.items() if pkg not in skip for kind in kinds}
+    renames = renames or {}
+    used = _consumable_renames(before, after, renames)
+    old, new = flat(before, set(used.values())), flat(after, set(used))
+    base_pkgs = {pkg for table in before.values() for pkg in table}
+    return {"widened": sorted(new - old), "narrowed": sorted(old - new),
+            "renamed": sorted("%s <- %s" % item for item in used.items()),
+            "stale": sorted("%s <- %s" % (n, o) for n, o in renames.items() if o not in base_pkgs)}
 
 
 def load_allowance(path=ALLOWANCE_PATH):
@@ -519,9 +557,10 @@ def main(argv=None):
         candidate = globals()
         packages = allowance_packages(baseline) | allowance_packages(candidate)
         diff = compare_allowance(effective_allowance(baseline, packages),
-                                 effective_allowance(candidate, packages))
+                                 effective_allowance(candidate, packages),
+                                 candidate["PACKAGE_RENAMES"])
         print(json.dumps(diff, indent=2))
-        return int(bool(diff["widened"]))
+        return int(bool(diff["widened"] or diff["stale"]))
     if args.write_allowance:
         text = json.dumps(effective_allowance(), indent=2, sort_keys=True) + "\n"
         with open(args.write_allowance, "w", encoding="utf-8", newline="\n") as handle:
