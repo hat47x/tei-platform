@@ -13,6 +13,8 @@ func TestFunctionValidationDirectReadsMustBeBound(t *testing.T) {
 	const start = "org.assignment.valid_from"
 	const end = "org.assignment.valid_to"
 	const group = "org.assignment.role_code"
+	const grouping = "org.assignment.group_code"
+	const relation = "org.person.assignments"
 	const ruleID = "org.assignment.check_period"
 	operator := semantic.Operator{
 		ID: "org.check_presence", Input: semantic.OperatorInputPresence,
@@ -27,6 +29,7 @@ func TestFunctionValidationDirectReadsMustBeBound(t *testing.T) {
 		rule      semantic.Validation
 		operators []semantic.Operator
 		bindEnd   bool
+		bindGroup bool
 		want      string
 	}{
 		{
@@ -41,8 +44,13 @@ func TestFunctionValidationDirectReadsMustBeBound(t *testing.T) {
 		},
 		{
 			name: "group missing from function",
-			rule: semantic.Validation{ID: ruleID, Kind: semantic.ValidationNoOverlap, Attribute: start, Compared: end, GroupBy: "org.person.name", Relation: "org.person.assignments"},
-			bindEnd: true, want: "org.person.name",
+			rule: semantic.Validation{ID: ruleID, Kind: semantic.ValidationNoOverlap, Attribute: start, Compared: end, GroupBy: grouping, Relation: relation},
+			bindEnd: true, want: grouping,
+		},
+		{
+			name: "group and comparison bound",
+			rule: semantic.Validation{ID: ruleID, Kind: semantic.ValidationNoOverlap, Attribute: start, Compared: end, GroupBy: grouping, Relation: relation},
+			bindEnd: true, bindGroup: true,
 		},
 		{
 			name: "operator secondary attribute missing",
@@ -69,13 +77,28 @@ func TestFunctionValidationDirectReadsMustBeBound(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			world := compositionWorld()
+			// The grouping attribute belongs to the same detail Data as the
+			// compared dates. The relation is declared even when its read
+			// has not been qualified.
+			world.Semantics[2].Data[0].Relations = append(world.Semantics[2].Data[0].Relations, semantic.Relation{
+				ID: relation, Symbol: "assignments", Target: "org.assignment", Cardinality: semantic.CardinalityMany,
+			})
+			world.Semantics[2].Data[1].Attributes = append(world.Semantics[2].Data[1].Attributes, semantic.Attribute{
+				ID: grouping, Symbol: "groupCode", TypeRef: "std.identifier",
+			})
 			world.Semantics[2].Validations = []semantic.Validation{tc.rule}
 			world.Semantics[2].Operators = tc.operators
 			components := compositionComponents()
+			components[1].ItemGroups[1].Items = append(components[1].ItemGroups[1].Items, standardcomponent.Item{
+				Name: "groupCode", Type: "std.identifier",
+			})
 			components[1].Functions[0].Validations = []core.CanonicalID{ruleID}
 			bindings := compositionBindings()
 			if tc.bindEnd {
 				bindings[1].Items = append(bindings[1].Items, standardcomponent.ItemBinding{Group: "assignment", Item: "validTo", Attribute: end})
+			}
+			if tc.bindGroup {
+				bindings[1].Items = append(bindings[1].Items, standardcomponent.ItemBinding{Group: "assignment", Item: "groupCode", Attribute: grouping})
 			}
 			report, err := standardcomponent.Resolve(world, components, bindings)
 			if err != nil {
@@ -89,6 +112,9 @@ func TestFunctionValidationDirectReadsMustBeBound(t *testing.T) {
 				if tc.want == "" {
 					if fn.Injection != "injected" || composition.Status != "declared" {
 						t.Fatalf("complete direct bindings refused: %+v", fn)
+					}
+					if tc.rule.Relation != "" && !strings.Contains(composition.Detail, "read not qualified") {
+						t.Fatalf("a declared relation was mistaken for a qualified read: %+v", composition)
 					}
 				} else if fn.Injection == "injected" || composition.Status == "declared" ||
 					!strings.Contains(composition.Detail, tc.want) ||
