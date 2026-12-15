@@ -431,6 +431,11 @@ func validateCase(c Case) error {
 	if !c.Expect.hasOutputAssertion() {
 		return fmt.Errorf("終了コードだけの期待は拒否する（出力の期待を一つ以上置く）")
 	}
+	for _, a := range c.Expect.StdoutJSONArrayContains {
+		if err := validateJSONArrayContains(a); err != nil {
+			return err
+		}
+	}
 	for _, s := range c.Expect.StdoutContains {
 		if s == "" {
 			return fmt.Errorf("stdoutContainsに空文字を置かない")
@@ -445,6 +450,24 @@ func validateCase(c Case) error {
 		if s == "" {
 			return fmt.Errorf("stderrContainsに空文字を置かない")
 		}
+	}
+	return nil
+}
+
+func validateJSONArrayContains(a JSONArrayContains) error {
+	if a.Path == "" {
+		return fmt.Errorf("stdoutJSONArrayContainsのpathが空")
+	}
+	if strings.ContainsAny(a.Path, "[]") {
+		return fmt.Errorf("stdoutJSONArrayContainsのpathに配列索引やワイルドカードを書かない: %q", a.Path)
+	}
+	for _, segment := range strings.Split(a.Path, ".") {
+		if segment == "" {
+			return fmt.Errorf("stdoutJSONArrayContainsのpathに空の区切りがある: %q", a.Path)
+		}
+	}
+	if len(a.Match) == 0 {
+		return fmt.Errorf("stdoutJSONArrayContainsのmatchが空（path %q）", a.Path)
 	}
 	return nil
 }
