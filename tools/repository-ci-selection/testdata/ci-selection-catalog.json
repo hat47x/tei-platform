@@ -1177,10 +1177,10 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestASaveLeavesColumnsTheModelDoesNotDeclareUntouched$|^TestASaveComposesWithTheExistingTablesOwnMechanisms$|^TestADetailSetWithACalendarDayIsReadableAndSavable$|^TestADetailSetWithADeclaredJSONIsReadable$",
+      "pattern": "^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestASaveLeavesColumnsTheModelDoesNotDeclareUntouched$|^TestASaveComposesWithTheExistingTablesOwnMechanisms$|^TestADetailSetWithACalendarDayIsReadableAndSavable$|^TestADetailSetWithADeclaredJSONIsReadableAndSavable$",
       "tests": [
         "TestADetailSetWithACalendarDayIsReadableAndSavable",
-        "TestADetailSetWithADeclaredJSONIsReadable",
+        "TestADetailSetWithADeclaredJSONIsReadableAndSavable",
         "TestASaveComposesWithTheExistingTablesOwnMechanisms",
         "TestASaveLeavesColumnsTheModelDoesNotDeclareUntouched",
         "TestConcurrentDigestSavesIncludeAnEmptyReplacement",
