@@ -718,6 +718,18 @@ func main() {
 		}
 		os.Exit(code)
 	}
+	// #8509: some envelope commands (the plugin-* ones) dispatch below, before the shared check further
+	// down, so a flag outside the accept table was silently ignored. Refuse it
+	// here with the same envelope the shared check uses.
+	if isResultEnvelopeCommand(command) {
+		if err := validateSelectedReadOnlyFlags(fs, command); err != nil {
+			code, writeErr := emitResult(os.Stdout, resultFailure(command, resultCodeInvalidArgument, err), 2)
+			if writeErr != nil {
+				fmt.Fprintln(os.Stderr, writeErr)
+			}
+			os.Exit(code)
+		}
+	}
 
 	// external-contract reads one external API document without loading a
 	// workspace or a derived World: the document is a file on disk.
