@@ -38,6 +38,7 @@ var standardBusinessRoles = map[core.CanonicalID][]string{
 	"numbering": {
 		"numbering-counter", "numbering-digits", "numbering-prefix",
 		"numbering-check", "numbering-overflow",
+		"numbering-date-part", "numbering-reset", "numbering-gaps",
 	},
 	"holiday": {"holiday-date"},
 	// Settings are listed after the business binders, so a reader sees a Data

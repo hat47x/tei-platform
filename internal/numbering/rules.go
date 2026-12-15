@@ -3,6 +3,7 @@ package numbering
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"tei/internal/core"
 	"tei/internal/ir"
@@ -10,7 +11,7 @@ import (
 
 // Rules describe one numbering Data with several rules: the identity role, the
 // contract roles, and the rows. It joins what a caller otherwise combines by
-// hand: pick the rows of one rule, bind the contract and the state, and reserve.
+// hand: pick the rows of one rule, bind the contract and the state, and issue.
 //
 // X-TEA read one row by IDNUMBER out of a table that held every rule
 // (D:Session.java L1985–1994). The row's values and the rule's identity came from
@@ -53,27 +54,13 @@ func (r Rules) BindRule(ruleID string) (Contract, State, error) {
 	return r.Declaration.Bind(rows[0])
 }
 
-// ReserveRule issues the next number of one rule inside the caller's transaction.
-// It is BindRule followed by ReserveInTransaction, so a caller does not hold the
-// contract and the state between two steps.
-func (r Rules) ReserveRule(ctx context.Context, store CounterStore, unitOfWork UnitOfWork, ruleID string) (*IssuedReservation, error) {
+// IssueRule issues the next number of one rule. It is BindRule followed by
+// Contract.Issue. The store is the counter's home, so the counter read from the
+// row is not passed on.
+func (r Rules) IssueRule(ctx context.Context, store CounterStore, ruleID string, businessDate time.Time) (string, error) {
 	contract, _, err := r.BindRule(ruleID)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	// The store is the counter's home, so the state read from the row is not
-	// passed to Reserve: Reserve loads the current counter itself, which is what
-	// makes a concurrent change visible.
-	return contract.ReserveInTransaction(ctx, store, unitOfWork, ruleID)
-}
-
-// ReserveRuleWithoutTransaction issues the next number of one rule without a
-// transaction. It exists for a caller that already holds one and cannot share it
-// with the numbering package; the caller then owns committing both.
-func (r Rules) ReserveRuleWithoutTransaction(ctx context.Context, store CounterStore, ruleID string) (string, *Reservation, error) {
-	contract, _, err := r.BindRule(ruleID)
-	if err != nil {
-		return "", nil, err
-	}
-	return contract.Reserve(ctx, store, ruleID)
+	return contract.Issue(ctx, store, ruleID, businessDate)
 }

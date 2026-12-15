@@ -33,6 +33,9 @@ var rolePrimitives = map[string]string{
 	"numbering-prefix":             "",
 	"numbering-check":              "",
 	"numbering-overflow":           "",
+	"numbering-date-part":          "",
+	"numbering-reset":              "",
+	"numbering-gaps":               "",
 	"holiday-date":                 "date",
 	"holiday-calendar":             "",           // any type: a calendar identity is a code or text
 	"setting-key":                  "identifier", // a setting is named by an identifier

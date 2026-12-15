@@ -2,8 +2,10 @@ package numbering_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
+	"tei/internal/failure"
 	"tei/internal/numbering"
 )
 
@@ -27,25 +29,31 @@ func TestNextIssuesInOrder(t *testing.T) {
 	}
 }
 
-// TestOverflowStopsByDefault checks that the default is to stop at the limit.
-// X-TEA wrapped to 1 (D:Session.java L2061–2100), which reissues used numbers.
-func TestOverflowStopsByDefault(t *testing.T) {
-	contract := numbering.Contract{Digits: 1}
-	if _, _, err := contract.Next(numbering.State{Current: 9}); !errors.Is(err, numbering.ErrNumbering) {
+// TestFullCounterIsABusinessRefusal checks the refusal at the limit: two digits
+// at 99 answer sequence-exhausted, not a technical fault and not 1.
+func TestFullCounterIsABusinessRefusal(t *testing.T) {
+	_, state, err := numbering.Contract{Digits: 2}.Next(numbering.State{Current: 99})
+	refusal, ok := failure.AsFailure(err)
+	if !ok || refusal.Kind() != failure.BusinessRejection || refusal.FailureCode() != "sequence-exhausted" ||
+		refusal.Retryable() != failure.NotRetryable || refusal.HasEffectUnknown() {
 		t.Fatalf("err=%v", err)
+	}
+	if errors.Is(err, numbering.ErrNumbering) || state.Current != 99 {
+		t.Fatalf("err=%v state=%+v", err, state)
 	}
 }
 
-// TestOverflowWrapIsChosen checks that wrapping is available only when a
-// declaration asks for it, and that asking for it is visible in the state.
-func TestOverflowWrapIsChosen(t *testing.T) {
-	contract := numbering.Contract{Digits: 1, Overflow: numbering.OverflowWrap}
-	value, state, err := contract.Next(numbering.State{Current: 9})
-	if err != nil {
-		t.Fatal(err)
+// TestWrapIsADesignErrorWithAMigration checks that a wrap declaration issues
+// nothing and says what to write instead.
+func TestWrapIsADesignErrorWithAMigration(t *testing.T) {
+	_, _, err := numbering.Contract{Digits: 1, Overflow: "wrap"}.Next(numbering.State{Current: 9})
+	if !errors.Is(err, numbering.ErrNumbering) || failure.IsBusinessRejection(err) {
+		t.Fatalf("err=%v", err)
 	}
-	if value != "1" || state.Current != 1 {
-		t.Fatalf("value=%q state=%+v", value, state)
+	for _, want := range []string{`"wrap" is no longer supported`, "sequence-exhausted", "numbering-reset", "numbering-digits"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("the diagnostic does not mention %q: %v", want, err)
+		}
 	}
 }
 
@@ -119,8 +127,8 @@ func TestNextValueReservesWithoutFormatting(t *testing.T) {
 	if value != 42 || state.Current != 42 {
 		t.Fatalf("value=%d state=%+v", value, state)
 	}
-	stop := numbering.Contract{Digits: 1}
-	if _, _, err := stop.NextValue(numbering.State{Current: 9}); !errors.Is(err, numbering.ErrNumbering) {
+	full := numbering.Contract{Digits: 1}
+	if _, _, err := full.NextValue(numbering.State{Current: 9}); !failure.IsBusinessRejection(err) {
 		t.Fatalf("err=%v", err)
 	}
 }
