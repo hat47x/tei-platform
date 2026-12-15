@@ -73,6 +73,17 @@ func LoadWorkspace(root, namespace string) (*Workspace, error) {
 		tables = append(tables, table)
 	}
 	w.AttachExamples(tables)
+
+	// Attach the product's canonical Source Index. The index is the authority
+	// for where a declaration is written; a review surface cites it rather than
+	// restating a position from its own reading. The build is best-effort by
+	// design: a Workspace the loader accepted but whose index cannot be built
+	// still loads, and the explanation then says citations=reader rather than
+	// showing a position it cannot back.
+	index, indexErr := workspace.BuildSourceIndex(root, result)
+	if indexErr == nil {
+		w.SourceIndex = &index
+	}
 	return w, nil
 }
 

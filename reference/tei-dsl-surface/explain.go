@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"tei/internal/semantic"
+	"tei/internal/sourceindex"
 )
 
 // ExplainedForm is one top-level reader form before lowering.
@@ -40,21 +41,34 @@ type ExplainedDeclaration struct {
 	Line    int      `json:"line"`
 	Col     int      `json:"col"`
 	Keys    []string `json:"keys,omitempty"`
+	// Implementation is the implementation selected for this operator, when
+	// the Workspace declares one. It is carried on every row and set only for
+	// an operator, because a selection is the contract and the implementation
+	// read together: a reviewer who sees only the contract cannot tell what
+	// would run. An empty value means nothing is selected.
+	Implementation string         `json:"implementation,omitempty"`
+	Citation       SourceCitation `json:"citation"`
 }
 
 // ExplainedRule is the reviewable form of one rule: subject, operator,
 // selected implementation, scope and input bindings, with the source position.
+//
+// Line and Col are the position this surface read the rule at. When the packet
+// was produced from a product Workspace, Citation carries the canonical Source
+// Index record instead and Line/Col stay zero: a reader must not take a
+// position from a surface that does not own one.
 type ExplainedRule struct {
-	ID             string   `json:"id"`
-	Subject        string   `json:"subject"`
-	Attribute      string   `json:"attribute"`
-	Operator       string   `json:"operator"`
-	Implementation string   `json:"implementation,omitempty"`
-	ScopeRelation  string   `json:"scopeRelation,omitempty"`
-	GroupBy        string   `json:"groupBy,omitempty"`
-	Inputs         []string `json:"inputs,omitempty"`
-	Line           int      `json:"line"`
-	Col            int      `json:"col"`
+	ID             string         `json:"id"`
+	Subject        string         `json:"subject"`
+	Attribute      string         `json:"attribute"`
+	Operator       string         `json:"operator"`
+	Implementation string         `json:"implementation,omitempty"`
+	ScopeRelation  string         `json:"scopeRelation,omitempty"`
+	GroupBy        string         `json:"groupBy,omitempty"`
+	Inputs         []string       `json:"inputs,omitempty"`
+	Line           int            `json:"line"`
+	Col            int            `json:"col"`
+	Citation       SourceCitation `json:"citation"`
 }
 
 // ExplainedType is one type declaration and its underlying chain.
@@ -76,6 +90,12 @@ type Explanation struct {
 	Types        []ExplainedType        `json:"types,omitempty"`
 	Expansions   []MacroExpansion       `json:"expansions,omitempty"`
 	Diagnostics  []Diagnostic           `json:"diagnostics,omitempty"`
+	// Citations states where the packet's positions come from. "reader" means
+	// the surface read the source itself and its line/column is the authored
+	// position. "source-index" means the product's canonical Source Index
+	// supplied the position and the packet only cites it. An explanation that
+	// mixes the two says so here rather than leaving a reader to guess.
+	Citations string `json:"citations,omitempty"`
 }
 
 // ExplainSource explains one source. Reader or lowering diagnostics are part
@@ -84,7 +104,7 @@ type Explanation struct {
 func ExplainSource(source []byte) Explanation {
 	forms, readErr := Read(source)
 	if readErr != nil {
-		explanation := Explanation{Forms: explainForms(forms)}
+		explanation := Explanation{Forms: explainForms(forms), Citations: "reader"}
 		if diagnostics, ok := readErr.(*Diagnostics); ok {
 			explanation.Diagnostics = append(explanation.Diagnostics, diagnostics.Sorted()...)
 		} else {
@@ -99,7 +119,10 @@ func ExplainSource(source []byte) Explanation {
 // (or a Markdown region) passes the combined forms, so a refused multi-file
 // source is explained the same way a single-file source is.
 func ExplainForms(forms []Form) Explanation {
-	explanation := Explanation{Forms: explainForms(forms)}
+	// Citations is set on every return path: a refused source must also say
+	// where its positions come from, or a reader cannot tell whether to open a
+	// file or trust the packet.
+	explanation := Explanation{Forms: explainForms(forms), Citations: "reader"}
 	expanded, expansions, expansionDiags := ExpandWithProvenance(forms)
 	explanation.Expansions = expansions
 	if len(expansionDiags) > 0 {
@@ -115,11 +138,16 @@ func ExplainForms(forms []Form) Explanation {
 		}
 		return explanation
 	}
-	return explainWorkspace(workspace, explanation.Forms, expansions)
+	return explainWorkspace(workspace, explanation.Forms, expansions, "reader")
 }
 
 // ExplainWorkspace explains an already lowered Workspace. The Shell uses this
 // path because it keeps the Workspace, not the source bytes.
+//
+// When the Workspace carries a Source Index (LoadWorkspace attaches one), the
+// packet cites that index for every subject it carries and says
+// citations=source-index. When it does not, the packet's line/column comes from
+// the surface's own reading and says citations=reader.
 func ExplainWorkspace(workspace *Workspace) Explanation {
 	// The authored forms are what the author wrote; the expanded Forms carry
 	// the call site span but not the macro declarations. A Workspace lowered
@@ -132,11 +160,15 @@ func ExplainWorkspace(workspace *Workspace) Explanation {
 		forms = workspace.AuthoredForms
 		_, trace, _ = ExpandWithProvenance(workspace.AuthoredForms)
 	}
-	return explainWorkspace(workspace, explainForms(forms), trace)
+	citations := "reader"
+	if workspace.SourceIndex != nil {
+		citations = "source-index"
+	}
+	return explainWorkspace(workspace, explainForms(forms), trace, citations)
 }
 
-func explainWorkspace(workspace *Workspace, forms []ExplainedForm, expansions []MacroExpansion) Explanation {
-	explanation := Explanation{Forms: forms}
+func explainWorkspace(workspace *Workspace, forms []ExplainedForm, expansions []MacroExpansion, citations string) Explanation {
+	explanation := Explanation{Forms: forms, Citations: citations}
 	if workspace == nil {
 		explanation.Diagnostics = []Diagnostic{{Code: "E_LOWER", Message: "no lowered workspace"}}
 		return explanation
@@ -146,7 +178,14 @@ func explainWorkspace(workspace *Workspace, forms []ExplainedForm, expansions []
 		sum := sha256.Sum256([]byte(canonical))
 		explanation.Digest = "sha256:" + hex.EncodeToString(sum[:])
 	}
-	explanation.Declarations = explainDeclarations(workspace.Roles)
+	explanation.Declarations = explainDeclarations(workspace.Roles, workspace.SourceIndex)
+	// A loaded Workspace keeps its role list minimal by design: the rules and
+	// their subjects. The namespaces's other declarations are still what a
+	// reviewer must see, and the product's Source Index carries them. They are
+	// added here, in the explanation, rather than in Workspace.Roles: the
+	// explanation is a view, and the role model stays the surface's own.
+	explanation.Declarations = append(explanation.Declarations,
+		indexDefinitionDeclarations(workspace, explanation.Declarations)...)
 	for _, rule := range workspace.Rules {
 		inputs := make([]string, 0, len(rule.Inputs))
 		for _, input := range rule.Inputs {
@@ -175,6 +214,7 @@ func explainWorkspace(workspace *Workspace, forms []ExplainedForm, expansions []
 			Inputs:         inputs,
 			Line:           rule.Source.Line,
 			Col:            rule.Source.Col,
+			Citation:       SourceIndexCite(workspace.SourceIndex, "semantic-validation", string(rule.Rule.ID)),
 		})
 	}
 	explanation.Types = explainTypes(workspace.Namespace.Types)
@@ -203,15 +243,22 @@ func explainForms(forms []Form) []ExplainedForm {
 	return out
 }
 
-func explainDeclarations(roles []RoleBinding) []ExplainedDeclaration {
+func explainDeclarations(roles []RoleBinding, index *sourceindex.Index) []ExplainedDeclaration {
 	out := make([]ExplainedDeclaration, 0, len(roles))
 	for _, role := range roles {
+		// A role binding's subject is a canonical identity this surface
+		// recorded. The index's kinds for the same identity are the ones the
+		// product parser anchors, so a data subject is cited as
+		// semantic-data and a rule subject as semantic-validation. A subject
+		// the index does not carry is cited absent, never approximated.
+		kind := roleSubjectKind(role)
 		out = append(out, ExplainedDeclaration{
-			Subject: role.Subject,
-			Role:    role.Role,
-			Line:    role.Source.Line,
-			Col:     role.Source.Col,
-			Keys:    append([]string(nil), role.Keys...),
+			Subject:  role.Subject,
+			Role:     role.Role,
+			Line:     role.Source.Line,
+			Col:      role.Source.Col,
+			Keys:     append([]string(nil), role.Keys...),
+			Citation: SourceIndexCite(index, kind, role.Subject),
 		})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
@@ -224,6 +271,89 @@ func explainDeclarations(roles []RoleBinding) []ExplainedDeclaration {
 		return out[i].Subject < out[j].Subject
 	})
 	return out
+}
+
+// indexDefinitionDeclarations lists the workspace's declared data, types and
+// operators with their canonical citation, for the subjects no role binding
+// already covers. The role model stays minimal by design (TestLoadWorkspace
+// RolesAreMinimalByDesign pins that), while the packet still answers "what does
+// this Workspace declare", which is the first question a reviewer asks.
+//
+// Every row is cited from the index; a subject the index does not carry is
+// omitted rather than listed with an invented position.
+func indexDefinitionDeclarations(workspace *Workspace, existing []ExplainedDeclaration) []ExplainedDeclaration {
+	if workspace.SourceIndex == nil {
+		return nil
+	}
+	// Coverage is counted by declaration kind, not by subject: a subject that
+	// only appears as a rule-subject use has no declaration row yet, and the
+	// one this function adds is what makes it visible. A subject that already
+	// has a rule or example row is left alone: this function adds no second row
+	// for a subject the reader can already see declared.
+	covered := map[string]bool{}
+	for _, declaration := range existing {
+		switch declaration.Role {
+		case RoleData, RoleType, RoleOperator, RoleRule, RoleExample:
+			covered[declaration.Subject] = true
+		}
+	}
+	var out []ExplainedDeclaration
+	add := func(kind, id, role string) {
+		if covered[id] {
+			return
+		}
+		citation := SourceIndexCite(workspace.SourceIndex, kind, id)
+		if !citation.Found {
+			return
+		}
+		covered[id] = true
+		row := ExplainedDeclaration{
+			Subject:  id,
+			Role:     role,
+			Citation: citation,
+		}
+		// An operator's selected implementation travels with it: a contract
+		// without the implementation is half of what a reviewer needs to judge
+		// whether the operator says what the business means.
+		if role == RoleOperator {
+			row.Implementation = workspace.Implementations[id]
+		}
+		out = append(out, row)
+	}
+	for _, element := range workspace.Namespace.Data {
+		add("semantic-data", string(element.ID), RoleData)
+	}
+	for _, declared := range workspace.Namespace.Types {
+		add("semantic-type", string(declared.ID), RoleType)
+	}
+	for id := range workspace.Operators {
+		add("semantic-operator", id, RoleOperator)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Subject < out[j].Subject })
+	return out
+}
+
+// roleSubjectKind names the index kind a role binding's subject is cited
+// under. The surface's roles are its own vocabulary; the index's kinds are the
+// product parser's. The mapping is written out so a reader can see which
+// surface role cites which index kind, and a subject with no index kind is
+// cited absent rather than forced into one.
+func roleSubjectKind(role RoleBinding) string {
+	switch role.Role {
+	case RoleData, RoleExample:
+		return "semantic-data"
+	case RoleRule:
+		return "semantic-validation"
+	case "rule-subject":
+		return "semantic-data"
+	case RoleOperator, RoleImplementation, RoleMapping:
+		return "semantic-operator"
+	case RoleRelation:
+		return "semantic-relation"
+	case RoleType:
+		return "semantic-type"
+	}
+	return "semantic"
 }
 
 func explainTypes(types []semantic.Type) []ExplainedType {
@@ -269,6 +399,9 @@ func (e Explanation) Markdown() string {
 	if e.Digest != "" {
 		out.WriteString("- meaning digest: `" + e.Digest + "`\n")
 	}
+	if e.Citations != "" {
+		out.WriteString("- positions come from: " + e.Citations + "\n")
+	}
 	out.WriteString("\n## Reader forms\n\n| line | col | head | kind | children |\n| --- | --- | --- | --- | --- |\n")
 	for _, form := range e.Forms {
 		fmt.Fprintf(&out, "| %d | %d | `%s` | %s | %d |\n", form.Line, form.Col, form.Head, form.Kind, form.Children)
@@ -290,7 +423,7 @@ func (e Explanation) Markdown() string {
 		}
 	}
 	if len(e.Rules) > 0 {
-		out.WriteString("\n## Rules\n\n| line | rule | subject | operator | implementation | scope | inputs |\n| --- | --- | --- | --- | --- | --- | --- |\n")
+		out.WriteString("\n## Rules\n\n| line | rule | subject | operator | implementation | scope | inputs | source |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n")
 		for _, rule := range e.Rules {
 			implementation := rule.Implementation
 			if implementation == "" {
@@ -300,14 +433,14 @@ func (e Explanation) Markdown() string {
 			if scope == "" {
 				scope = "(not scoped)"
 			}
-			fmt.Fprintf(&out, "| %d | `%s` | `%s.%s` | `%s` | `%s` | `%s` | %s |\n",
-				rule.Line, rule.ID, rule.Subject, rule.Attribute, rule.Operator, implementation, scope, strings.Join(rule.Inputs, "; "))
+			fmt.Fprintf(&out, "| %d | `%s` | `%s` | `%s` | `%s` | `%s` | %s | %s |\n",
+				rule.Line, rule.ID, ruleAttributeText(rule), rule.Operator, implementation, scope, strings.Join(rule.Inputs, "; "), citationSummary(rule.Citation))
 		}
 	}
 	if len(e.Declarations) > 0 {
-		out.WriteString("\n## Declarations and source positions\n\n| line | col | subject | role | keys |\n| --- | --- | --- | --- | --- |\n")
+		out.WriteString("\n## Declarations and source positions\n\n| line | col | subject | role | implementation | keys | source |\n| --- | --- | --- | --- | --- | --- | --- |\n")
 		for _, declaration := range e.Declarations {
-			fmt.Fprintf(&out, "| %d | %d | `%s` | %s | %s |\n", declaration.Line, declaration.Col, declaration.Subject, declaration.Role, strings.Join(declaration.Keys, ", "))
+			fmt.Fprintf(&out, "| %d | %d | `%s` | %s | %s | %s | %s |\n", declaration.Line, declaration.Col, declaration.Subject, declaration.Role, declarationImplementationText(declaration), strings.Join(declaration.Keys, ", "), citationSummary(declaration.Citation))
 		}
 	}
 	if len(e.Types) > 0 {
@@ -354,4 +487,29 @@ func constantText(v TypedValue) string {
 // FormatTypedNumber renders a number without losing precision.
 func FormatTypedNumber(f float64) string {
 	return strconv.FormatFloat(f, 'g', -1, 64)
+}
+
+// ruleAttributeText renders the subject attribute of a rule. The attribute
+// carries the full canonical path (`demo.ticket.qty`), so prefixing it with the
+// subject again would print `demo.ticket.demo.ticket.qty` and make a reader
+// count a data path that does not exist. An empty attribute falls back to the
+// subject so a rule that names none still says what it is about.
+func ruleAttributeText(rule ExplainedRule) string {
+	if strings.TrimSpace(rule.Attribute) != "" {
+		return rule.Attribute
+	}
+	return rule.Subject
+}
+
+// declarationImplementationText renders an operator row's selected
+// implementation. Only an operator row carries one; every other row is blank so
+// the column says nothing about a subject that has no implementation to name.
+func declarationImplementationText(declaration ExplainedDeclaration) string {
+	if declaration.Implementation == "" {
+		if declaration.Role == RoleOperator {
+			return "(not selected)"
+		}
+		return ""
+	}
+	return "`" + declaration.Implementation + "`"
 }

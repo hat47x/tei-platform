@@ -6,6 +6,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/semantic"
+	"tei/internal/sourceindex"
 )
 
 // Role names the purpose a declaration gives to one data structure. Roles are
@@ -99,6 +100,11 @@ type Workspace struct {
 	// declarations and calls are gone after expansion. Nil means the caller
 	// built this Workspace without keeping the authored forms.
 	AuthoredForms []Form
+	// SourceIndex is the product's canonical Source Index for this Workspace,
+	// attached by LoadWorkspace. It is the authority for where a declaration is
+	// written: a review surface cites it instead of restating a position. Nil
+	// means no index was attached and no citation can be made.
+	SourceIndex *sourceindex.Index
 }
 
 // LowerSource reads and lowers one file and stamps its path into the stored

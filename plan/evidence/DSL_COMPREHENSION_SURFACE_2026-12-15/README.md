@@ -36,6 +36,12 @@ Implementations・型のvalues/underlying・マクロtrace・診断）を1つの
 
 | 製品 Workspace（`reference/workspace` namespace sales）の説明 | PASS（境界明記） | `tei dsl -workspace ... -explain` が規則3件の ID・subject を canonical で答え、operator 未運搬を `(not selected)`・位置不明を line 0 と**推測せずに**名指す。READMEに境界を記録 |
 
+| 製品 Source Index の引用（第二の正本回避） | PASS | `TestExplainWorkspaceCitesTheCanonicalIndex`・`TestVerifyProvenanceReportsStaleContent`・`TestSourceIndexCiteIsAbsentForAnUnknownSubject`・`TestCitationAgreesWithTheCanonicalIndex`。artifact パス・byte fingerprint・byte range・role を引用し、Surface 自身の行・列は `source-index` パスでは 0 のまま。未知 subject は近似せず absent。変更された artifact は `STALE_FINGERPRINT` を返す |
+| operator の contract＋implementation 同時表示 | PASS | `TestExplainShowsOperatorImplementationsFromTheWorkspace`。実 Workspace の `sales.code_at_most_length` に `tei.text.at-most-length` と canonical 引用（`semantic/sales/predicates.tei.md`）を確認 |
+| reader パスの position は自前のまま | PASS | `TestExplainSourceKeepsReaderPositionsOnTheReaderPath`。`citations=reader` で行・列を持ち、index 引用を作らない。拒否 Source でも出典を書く |
+| usage 数で編集影響を示す | PASS | `TestExplainWorkspaceCitesDataSubjectsAndUsages`。属性の usage を index から数え、引用の usage 数と一致させる |
+| 宣言一覧に data/type/operator を含む | PASS | `TestExplainWorkspaceCitesDataSubjectsAndUsages`（data）。role モデルは minimal のまま（`TestLoadWorkspaceRolesAreMinimalByDesign` が既有契約を固定）、説明面側で補う |
+
 ## 未実施・未確認
 
 - 数式・Graph・関数チェーンを**1つの carrier で**表す合成 fixture は未作成（次の作業）。
@@ -68,3 +74,17 @@ Implementations・型のvalues/underlying・マクロtrace・診断）を1つの
 
 Lean 4 等の形式検証は、この説明面が示す「意味の対応」（規則 ↔ canonical ID ↔
 implementation）を検証対象として選ぶ段階で初めて意味を持つため、Owner判断を待つ。
+
+## Source Index 協調の結論（#8902・#8904 との関係）
+
+#8902（Markdown 規則の副オペランドから原文を辿る）と #8904（規則の名前付き入力を項目から逆引き）は、
+いずれも「正本はどこか」を問う修正である。説明面は同じ問いへ答えるため、**自分で位置を持たない**。
+
+- 位置・identity の正本: `internal/sourceindex`（artifact fingerprint・Reference・Role・Range.Validate）
+- 説明面の仕事: その引用を、rule・operator・implementation・inputs・macro provenance・型 chain・診断と
+  同じパケットに並べ、初見のreaderが1回の読まれで済むようにすること
+-  したがって説明面は Viewer であり Registry ではない。VerifyProvenance は「パケットが bytes と
+  合っているか」を返すだけで、Source の正否は判断しない
+
+残る往復: `tei dsl -explain` の引用と `tei source-index -subject-kind/-subject-id` の応答が
+同一 subject で一致すること。実バイナリでの突き合わせは未実施（同一 index を読む Go 試験で固定済み）。

@@ -923,11 +923,26 @@ Shell の `:explain [file]` と製品 CLI の `tei dsl -explain [-json]` がこ�
 入口である。`-explain` は `-decide`/`-project` より先に答え、拒否された Source も
 診断付きで出力して exit 1 を返す。
 
-**`-workspace` の境界**: 製品 Workspace を読んだ場合、説明面は lowered view だけを
-持つ。製品の validation は operator 選択・implementation・Source位置をこの参照
-Workspace に運ばないため、規則表では operator が空・`(not selected)`・line 0 と
-**推測せずに名指す**。これは説明面が参照 Workspace に無い情報を作らないための
-境界であり、規則の ID と subject は canonical のまま答える。
+**位置は製品の Source Index を引用する（第二の意味正本にしない）**: 製品 Workspace を
+読んだ場合、説明面は製品の正本である `internal/sourceindex` から artifact の
+workspace 相対パス・そのバイトの fingerprint・index が記録した byte range・
+index が付けた role を**引用**する。説明面は位置を持たず、意味も持たない。
+
+- index が subject を持っていれば引用する。**無ければ近似せず absent と書く。**
+  説明面が第二の index になることを避けるためである。
+- usage 数は引用に載る。定義を編集する前に「どこから読まれているか」を示すためである。
+- `Explanation.VerifyProvenance(read)` は引用を bytes と照合する。artifact の
+  fingerprint が変われば `STALE_FINGERPRINT`、range が内容に収まらなければ
+  `STALE_RANGE`、読めなければ `UNREADABLE_ARTIFACT`。**Source が変わったパケットを
+  古いまま信じない**ためのガードで、Source が誤っているとは言わない。index 自身の
+  検証規則（`Range.Validate`・`Fingerprint`）をそのまま使う。
+- Surface 自身が Source を読んだ経路（`-file`）では、行・列は Surface が読んだ
+  authored position のまま。パケットは `citations` 欄で出典を明示する
+  （`reader`=自分で読んだ／`source-index`=製品の index を引用）。
+
+**operator は contract と implementation を一緒に表示する**。実装だけを見せても
+contract だけを見せても、業務の意味が実現と合っているか判断できないためである。
+選択が無い operator は `(not selected)` と名指す。
 
 ## 実行結果（2026-12-13、このworktree）
 
