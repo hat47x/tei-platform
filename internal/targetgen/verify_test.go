@@ -369,3 +369,38 @@ func TestVerifyCasesRefusesAnExpectationThisRunDidNotLower(t *testing.T) {
 		t.Fatalf("error=%v", err)
 	}
 }
+
+func TestDecodeVerificationCasesKeepsEmptyRecordMember(t *testing.T) {
+	cases := decodeCases(t, `{"schemaVersion":"tei.cli.target-verification/v0","cases":[
+		{"name":"a","record":{"":"extra","q":"5","literal":"\\uD800"},"expect":{"r":"satisfied"}}
+	]}`)
+	record := cases.Cases[0].Record
+	if len(record) != 3 || record[""] == nil || *record[""] != "extra" ||
+		record["q"] == nil || *record["q"] != "5" ||
+		record["literal"] == nil || *record["literal"] != `\uD800` {
+		t.Fatalf("record changed: %+v", record)
+	}
+	raw, err := cases.Cases[0].RecordJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]*string
+	if err := json.Unmarshal(raw, &decoded); err != nil || decoded[""] == nil || *decoded[""] != "extra" {
+		t.Fatalf("record JSON lost the extra key: %s, %v", raw, err)
+	}
+}
+
+func TestDecodeVerificationCasesRefusesEmptyMemberCollisionsAndExpectations(t *testing.T) {
+	const prefix = `{"schemaVersion":"tei.cli.target-verification/v0","cases":[{"name":"a",`
+	for _, tc := range []struct {
+		raw  string
+		want string
+	}{
+		{prefix + `"record":{"":"old","":"new"},"expect":{"r":"satisfied"}}]}`, "declared more than once"},
+		{prefix + `"expect":{"":"satisfied"}}]}`, "unnamed Rule"},
+	} {
+		if _, err := DecodeVerificationCases(strings.NewReader(tc.raw)); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("error=%v, want %q", err, tc.want)
+		}
+	}
+}

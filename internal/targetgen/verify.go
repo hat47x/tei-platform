@@ -81,13 +81,13 @@ func DecodeVerificationCases(r io.Reader) (VerificationCases, error) {
 	}
 	// The typed decoder rejects unknown fields, but encoding/json accepts
 	// repeated object members and silently keeps the last value. Use the
-	// existing strict value parser on the original bytes before accepting
-	// any record or expectation. Keep the typed decoder's diagnostics above.
-	value, err := transform.ParseJSON(raw)
-	if err != nil {
+	// shared JSON member validator on the original bytes before accepting
+	// any record or expectation. The transform Value domain's nonempty field
+	// constraint is not part of the record input contract.
+	if err := transform.ValidateJSONMembers(raw); err != nil {
 		return VerificationCases{}, fmt.Errorf("read verification cases: %w", err)
 	}
-	if err := rejectVerificationFieldAliases(value); err != nil {
+	if err := rejectVerificationFieldAliases(raw); err != nil {
 		return VerificationCases{}, fmt.Errorf("read verification cases: %w", err)
 	}
 	if cases.SchemaVersion != VerificationCasesSchema {
@@ -125,12 +125,14 @@ func DecodeVerificationCases(r io.Reader) (VerificationCases, error) {
 // Only the root and case objects decode into structs. Their field names
 // match case-insensitively in encoding/json; the keys inside record and
 // expect are business IDs and must retain exact string identity.
-func rejectVerificationFieldAliases(value transform.Value) error {
-	check := func(object transform.Value, names ...string) error {
+func rejectVerificationFieldAliases(raw []byte) error {
+	// Exact duplicates and malformed Unicode have already been rejected.
+	// RawMessage maps retain the spelling of the remaining member names.
+	check := func(object map[string]json.RawMessage, names ...string) error {
 		seen := map[string]bool{}
-		for _, field := range object.Object {
+		for field := range object {
 			for _, name := range names {
-				if !strings.EqualFold(field.Name, name) {
+				if !strings.EqualFold(field, name) {
 					continue
 				}
 				if seen[name] {
@@ -141,12 +143,20 @@ func rejectVerificationFieldAliases(value transform.Value) error {
 		}
 		return nil
 	}
-	if err := check(value, "schemaVersion", "cases"); err != nil {
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &root); err != nil {
 		return err
 	}
-	for _, field := range value.Object {
-		if strings.EqualFold(field.Name, "cases") {
-			for _, one := range field.Value.Array {
+	if err := check(root, "schemaVersion", "cases"); err != nil {
+		return err
+	}
+	for field, value := range root {
+		if strings.EqualFold(field, "cases") {
+			var cases []map[string]json.RawMessage
+			if err := json.Unmarshal(value, &cases); err != nil {
+				return err
+			}
+			for _, one := range cases {
 				if err := check(one, "name", "record", "expect"); err != nil {
 					return err
 				}
