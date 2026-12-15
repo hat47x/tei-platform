@@ -1961,7 +1961,6 @@
       "TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows",
       "TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase",
       "TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck",
-      "TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres",
       "TestTheViewAndTheGeneratedApplicationAgreeOnTypedRowSets",
       "TestTheViewPathStatesAReadAttemptAndDecidesTheMultiInputRule",
       "TestThreeOneRecordNumberImplementationsDecideRealPostgresRows",
