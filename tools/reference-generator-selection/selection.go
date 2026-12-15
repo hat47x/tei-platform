@@ -925,8 +925,11 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, selecti
 		defer cancel()
 		reproduced, err := buildCandidateTwice(buildCtx, buildDir, binaryPath)
 		if err != nil {
-			receipt.BuildEvidence.Reproducibility = "mismatch"
-			return reject("build is not reproducible: " + err.Error())
+			if errors.Is(err, errGoBuildDigestMismatch) {
+				receipt.BuildEvidence.Reproducibility = "mismatch"
+				return reject("build is not reproducible: " + err.Error())
+			}
+			return reject("build reproducibility check incomplete: " + err.Error())
 		}
 		receipt.BuildEvidence.ReproducedDigest = reproduced
 		receipt.BuildEvidence.Reproducibility = "path-independent-twice"
@@ -1222,7 +1225,7 @@ func buildGoFiles(ctx context.Context, goCommand string, env []string, dir, bina
 	build.Env = env
 	out, err := build.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("%v: %s", err, out)
+		return fmt.Errorf("%w: %s", err, out)
 	}
 	return nil
 }
@@ -1250,6 +1253,8 @@ func goSourceFiles(dir string) ([]string, error) {
 	sort.Strings(files)
 	return files, nil
 }
+
+var errGoBuildDigestMismatch = errors.New("Go build digest mismatch")
 
 // buildCandidateTwice builds the same source twice with path-independent flags
 // and returns the second digest. The second build uses a copy of the Go sources
@@ -1288,7 +1293,7 @@ func buildCandidateTwice(ctx context.Context, dir, binaryPath string) (string, e
 	}
 	firstDigest, secondDigest := digest(first), digest(second)
 	if firstDigest != secondDigest {
-		return secondDigest, fmt.Errorf("path-dependent build: first %s, second %s", firstDigest, secondDigest)
+		return secondDigest, fmt.Errorf("%w: path-dependent build: first %s, second %s", errGoBuildDigestMismatch, firstDigest, secondDigest)
 	}
 	return secondDigest, nil
 }
