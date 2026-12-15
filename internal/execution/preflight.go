@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"tei/internal/command"
 	"tei/internal/core"
 	"tei/internal/ir"
 	"tei/internal/runlog"
@@ -174,6 +175,13 @@ type PreflightRequest struct {
 	// The zero value states nothing, and a capability declaring receipt or
 	// detailGuard is then reported as unsatisfied instead of assumed met.
 	Supplied SuppliedRequirements
+	// LifecycleStore, when set and Resolve is nil, is where recorded attempts
+	// are read from and where an executed run writes its receipts. The
+	// preflight derives the receipt key from its own run key and attempt
+	// (ReceiptKeys), so a reader built here and a writer built by the runner
+	// from Attempt name the same operation identically. Supplying Resolve
+	// instead keeps the caller in charge of the mapping.
+	LifecycleStore command.StageLifecycle
 }
 
 // PreflightRun decides what the plan would do, without doing it.
@@ -226,6 +234,18 @@ func PreflightRun(req PreflightRequest) (Preflight, error) {
 	out.Action = string(decision.Action)
 	out.Attempt = decision.Attempt
 	out.FenceEpoch = decision.FenceEpoch
+	// The resolver asks about the attempt before this one: that is the attempt
+	// whose outcome is unknown. An attempt number below one means nothing has
+	// been sent yet, and the lifecycle then answers not-applied by having no
+	// record, which is correct and not a fabricated answer.
+	resolve := req.Resolve
+	if resolve == nil && req.LifecycleStore != nil {
+		lookupAttempt := decision.Attempt - 1
+		if lookupAttempt < 0 {
+			lookupAttempt = 0
+		}
+		resolve = ResolveFromLifecycle(req.LifecycleStore, ReceiptKeys(out.RunKey, lookupAttempt))
+	}
 	out.Decision = decision.Reason
 
 	// A refusal decided nothing about the operations. Listing them as ready
@@ -289,8 +309,8 @@ func PreflightRun(req PreflightRequest) (Preflight, error) {
 			// answers are reported, not acted on: this preflight never settles
 			// a step, never clears the unresolved record, and never claims the
 			// run may proceed past it.
-			if req.Resolve != nil {
-				outcome, resolveErr := req.Resolve(context.Background(), operation)
+			if resolve != nil {
+				outcome, resolveErr := resolve(context.Background(), operation)
 				switch {
 				case resolveErr != nil:
 					detail := reasonUnresolvedEffect + " (the lookup failed: " + resolveErr.Error() + ")"
