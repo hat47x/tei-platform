@@ -43,6 +43,20 @@
 `TestProjectIndexTraceSummarisesALargeFeatureForAReader` が、要約された text と
 完全な JSON の両方を固定する。
 
+## 2c. 被覆の数字が読み手に合わない点と、その修正
+
+`examples/stock-ledger` は `semantic` のほかに `plugins`・`applications`・`databases`・
+`environments` も読みますが、フィーチャ索引が読むのは `semantic` だけです。以前の
+       被覆: 5/42 ファイルを所有
+は、読者に「37 ファイルに所有者が無い」と読ませます。実際には所有・未所有は
+索引された root の中だけで数えており、37 は索引の対象外です。三つの数が合わない
+表示は、無い欠落を探させる点で局所理解を損ないます。
+
+そこで text を
+       被覆: 索引された root（semantic）の 5 ファイルをすべて所有（管理対象 42 ファイルのうち 37 は索引の対象外）
+に変えた。JSON の `managedFiles`・`ownedFiles`・`unowned` は変えない。
+`TestProjectIndexCoverageTextSaysWhichManagedFilesTheIndexDoesNotCover` が固定する。
+
 ## 3. 単一ファイルから入れ子への成長
 
 `cmd/tei/project_index_growth_test.go` の `TestProjectIndexGrowsOneFileIntoAFeatureTree` が、**同じ作業領域**で次を順に行い、各段で読み直す。
@@ -59,7 +73,9 @@
 ## 3b. この投影が届かない範囲（実測で確認した境界）
 
 - **生成成果物**。`-trace` の変更範囲は Source の読取りまでで、生成コード・生成アプリは含まない。現行の生成記録はパス・digest・writer・hook と入力記録のダイジェストだけを持ち、どの演算子・規則からそのファイルが生じたかを記録しない。`internal/codegen/record` の `Manifest`／`ManifestFile` を読んで確認した。生成物をこの投影へ足すには生成記録へ subject ID を足す別の設計判断が要る。
-- **`reference/workspace` への適用**。4つの意味領域（customer・repair-intake・sales・security）を持つ実在の参照作業領域だが、`reference/workspace` を読む試験が 210 ファイルあり、索引の追加はそれらの件数・指紋に波及する。適用範囲の判断を残した。
+- **`reference/workspace` への適用**（測って見送った）。4つの意味領域（customer・repair-intake・sales・security、semantic 7ファイル）に索引を足すと、投影は期待どおり働いた。4フィーチャが立ち、`repair.intake`→`customer` と `sales`→`customer` の**観測された**依存が2件出て、`requires` を宣言すると警告が消え、宣言・観測の両方が立った。つまり索引の機能面では成立する。
+  見送った理由は実測した波及: 索引を足した状態で関連パッケージを走らせると5件が落ちた。内訳は (a) `TestLoadReferenceWorkspaceFingerprintIsStable` の計算済み指紋1件（この試験は「正当な変更なら再計算して変更で説明する」手順を持つ）、(b) 4件は `reference/workspace` を「索引の無い作業領域」の見本として使っている試験で、役割の入れ替えが要る。加えて `reference/workspace` の `modelRevision` を固定した golden が他所にあるかは測り切っていない。この未測定の波及を残したまま参照作業領域を書き換えると、他担当の golden を理由不明に動かすため、適用範囲の判断として見送り、測った内訳をここに残す。
+  代替として `examples/stock-ledger`（`semantic` のほか `plugins`・`applications`・`databases`・`environments` も読む = 索引対象外のファイルを持つ実在資産）へ適用し、索引の追加が既存の消費側（`tools/reference-stock-movement-slice`・`tools/readme-bdd`・`internal/studiohost`・`cmd/tei`）を壊さないことを確かめた。
 
 ## 4. この記録が示さないこと
 

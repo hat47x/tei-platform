@@ -205,12 +205,45 @@ func TestProjectIndexTextIsTheFirstTimeReaderPath(t *testing.T) {
 		"3. [sales] 販売",
 		"最初に読む: semantic/sales/order.tei.md",
 		"sales -> customer.customer (subject) 宣言・観測",
-		"被覆: 6/6 ファイルを所有",
+		"被覆: 索引された root（semantic）の 6 ファイルをすべて所有",
 		"証明ではありません",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("text output does not contain %q:\n%s", want, out.String())
 		}
+	}
+}
+
+func TestProjectIndexCoverageTextSaysWhichManagedFilesTheIndexDoesNotCover(t *testing.T) {
+	// A Workspace with source roots the index does not read (plugins,
+	// applications, databases...) has more managed files than owned ones.
+	// Reporting "5/42 owned" reads as 37 files nobody owns; the text names the
+	// split so a reader does not go looking for 37 missing owners.
+	root := filepath.Join(testRepositoryRoot(t), "examples", "stock-ledger")
+	var out bytes.Buffer
+	code, err := projectIndexCommand(&out, root, "", "text", "", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
+	}
+	for _, want := range []string{
+		"被覆: 索引された root（semantic）の",
+		"をすべて所有",
+		"は索引の対象外",
+		"索引された root に所有者の無いファイルは無い",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("coverage text lacks %q:\n%s", want, out.String())
+		}
+	}
+	// The three numbers must reconcile: owned + outside + unowned = managed.
+	line := ""
+	for _, candidate := range strings.Split(out.String(), "\n") {
+		if strings.Contains(candidate, "被覆:") {
+			line = candidate
+		}
+	}
+	if !strings.Contains(line, "42") {
+		t.Fatalf("coverage line does not name the managed count: %q", line)
 	}
 }
 

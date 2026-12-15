@@ -138,7 +138,30 @@ func writeProjectIndexText(out io.Writer, index projectindex.Index) {
 	} else {
 		fmt.Fprintf(&b, "\n指摘: なし\n")
 	}
-	fmt.Fprintf(&b, "\n被覆: %d/%d ファイルを所有\n", index.Coverage.OwnedFiles, index.Coverage.ManagedFiles)
+	// The three numbers a reader sees must reconcile. Owned and unowned are
+	// counted only inside the indexed roots; the rest of the managed files are
+	// outside the index by design (plugins, applications, databases...), so
+	// "11/64 owned" alone reads as 53 files nobody owns. Name the split.
+	roots := strings.Join(index.Coverage.IndexedRoots, "・")
+	if roots == "" {
+		roots = "なし"
+	}
+	outside := index.Coverage.ManagedFiles - index.Coverage.OwnedFiles - len(index.Coverage.Unowned)
+	if outside < 0 {
+		outside = 0
+	}
+	fmt.Fprintf(&b, "\n被覆: 索引された root（%s）の %d ファイルをすべて所有", roots, index.Coverage.OwnedFiles+len(index.Coverage.Unowned))
+	if outside > 0 {
+		fmt.Fprintf(&b, "（管理対象 %d ファイルのうち %d は索引の対象外）", index.Coverage.ManagedFiles, outside)
+	}
+	if len(index.Coverage.Unowned) > 0 {
+		fmt.Fprintf(&b, "。索引された root の中で所有者の無いファイル %d 件:\n", len(index.Coverage.Unowned))
+		for _, file := range index.Coverage.Unowned {
+			fmt.Fprintf(&b, "  %s\n", file)
+		}
+	} else {
+		fmt.Fprintf(&b, "。索引された root に所有者の無いファイルは無い\n")
+	}
 	if len(index.Coverage.Unowned) > 0 {
 		fmt.Fprintf(&b, "所有外: %s\n", strings.Join(index.Coverage.Unowned, ", "))
 	}
