@@ -76,6 +76,11 @@ type ReaderCoverage struct {
 	PhysicalTable  string
 	// DeclaredColumns are the persistence columns the table must hold.
 	DeclaredColumns []string
+	// KeyAttributes are the Attributes the persistence mapping names as
+	// identifying a row. The screen shows them beside the display position, so
+	// a person can match a row to the key the command line prints. It is empty
+	// when the mapping states no primary key.
+	KeyAttributes []core.CanonicalID
 }
 
 // ReaderInput is one parameter the SQL takes and the input that fills it.
@@ -290,6 +295,11 @@ func resolveReaderCoverage(loaded workspace.Result, sqlReading realization.Contr
 			out.DeclaredColumns = append(out.DeclaredColumns, column.Column)
 		}
 	}
+	// The persistence mapping names the Attributes that identify a row. The
+	// generated screen shows them so a person can match a displayed row to the
+	// key the command line prints: the display position is where the row landed
+	// in this search, which is not the key.
+	out.KeyAttributes = append([]core.CanonicalID(nil), mapping.PrimaryKey...)
 	return out
 }
 
