@@ -323,6 +323,14 @@ func checkedSQLCell(value any, databaseType string) (Value, error) {
 		if int64(v) < -maxSafeInteger || int64(v) > maxSafeInteger {
 			return refuse()
 		}
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return refuse()
+		}
+	case float32:
+		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+			return refuse()
+		}
 	}
 	var raw string
 	switch v := value.(type) {

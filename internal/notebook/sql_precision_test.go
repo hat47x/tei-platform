@@ -1,6 +1,7 @@
 package notebook
 
 import (
+	"math"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -22,6 +23,12 @@ func TestSQLCellPrecisionBoundary(t *testing.T) {
 		{"positive overflow", "1e309", "NUMERIC"},
 		{"negative overflow bytes", []byte("-1e309"), "DECIMAL"},
 		{"nonfinite", "NaN", "NUMERIC"},
+		{"float64 NaN", math.NaN(), "FLOAT8"},
+		{"float64 positive infinity", math.Inf(1), "DOUBLE PRECISION"},
+		{"float64 negative infinity", math.Inf(-1), "REAL"},
+		{"float32 NaN", float32(math.NaN()), "FLOAT4"},
+		{"float32 positive infinity", float32(math.Inf(1)), "REAL"},
+		{"float32 negative infinity", float32(math.Inf(-1)), "REAL"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := checkedSQLCell(tc.raw, tc.typ); err == nil || !strings.Contains(err.Error(), "supported precision") {
@@ -44,6 +51,10 @@ func TestSQLCellPrecisionBoundary(t *testing.T) {
 		{"1e309", "TEXT", TextValue("1e309")},
 		{"not-a-number", "NUMERIC", TextValue("not-a-number")},
 		{nil, "NUMERIC", Null()},
+		{float64(0.1), "FLOAT8", Number(0.1)},
+		{float32(0.5), "FLOAT4", Number(0.5)},
+		{"NaN", "TEXT", TextValue("NaN")},
+		{"Infinity", "TEXT", TextValue("Infinity")},
 	} {
 		got, err := checkedSQLCell(tc.raw, tc.typ)
 		if err != nil || !got.Equal(tc.want) {

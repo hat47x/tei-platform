@@ -71,6 +71,12 @@ expect(total, 35, "postgres total")`)
 		"SELECT 9007199254740993::bigint AS n",
 		"SELECT 1.00000000000000001::numeric AS n",
 		"SELECT 1e309::numeric AS n",
+		"SELECT 'NaN'::double precision AS n",
+		"SELECT 'Infinity'::double precision AS n",
+		"SELECT '-Infinity'::double precision AS n",
+		"SELECT 'NaN'::real AS n",
+		"SELECT 'Infinity'::real AS n",
+		"SELECT '-Infinity'::real AS n",
 	} {
 		got, err := session.SQL(query)
 		if got != nil || err == nil || !strings.Contains(err.Error(), "supported precision") {
@@ -90,6 +96,15 @@ expect(total, 35, "postgres total")`)
 		row[2].Kind != KindText || row[2].Text != "9007199254740993" ||
 		row[3].Kind != KindText || row[3].Text != "007" {
 		t.Fatalf("unexpected precision witness: %v", row)
+	}
+	finite, err := session.SQL("SELECT 0.5::real AS r, 0.1::double precision AS d, ('NaN'::double precision)::text AS n, ('Infinity'::double precision)::text AS i")
+	if err != nil || finite == nil || finite.Height() != 1 || finite.Width() != 4 {
+		t.Fatalf("finite and text projection: table=%v, error=%v", finite, err)
+	}
+	for i, want := range []Value{Number(0.5), Number(0.1), TextValue("NaN"), TextValue("Infinity")} {
+		if !finite.Cell(0, i).Equal(want) {
+			t.Fatalf("column %d: got %v, want %v", i, finite.Cell(0, i), want)
+		}
 	}
 	assertSQLPrecisionPublication(t, session)
 }
