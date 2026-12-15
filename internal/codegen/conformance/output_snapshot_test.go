@@ -333,3 +333,60 @@ func TestCaseIsolationObservesAllAdapterCalls(t *testing.T) {
 		})
 	}
 }
+
+func TestRunDirIsolationPreservesCaseManifest(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(string) error
+		want   string
+	}{
+		{"unchanged", func(string) error { return nil }, StatusPass},
+		{"rewrite", func(path string) error {
+			return os.WriteFile(path, []byte("changed"), 0o600)
+		}, StatusFail},
+		{"remove", os.Remove, StatusFail},
+		{"replace with directory", func(path string) error {
+			if err := os.Remove(path); err != nil {
+				return err
+			}
+			return os.Mkdir(path, 0o700)
+		}, StatusFail},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, "001")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for path, content := range map[string]string{
+				"case.json":         `{"schema":"tei.codegen.conformance-case/draft.1","generator":"snapshot-probe","checks":["isolation"]}`,
+				"design.json":       "design",
+				"diagnostics.jsonl": "",
+				"examples.json":     `{"schema":"tei.codegen.conformance-examples/draft.1","rows":[]}`,
+			} {
+				if err := os.WriteFile(filepath.Join(dir, path), []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			calls := 0
+			adapter := snapshotProbeAdapter{generate: func([]byte) (Output, error) {
+				calls++
+				if err := tc.change(filepath.Join(dir, "case.json")); err != nil {
+					t.Fatal(err)
+				}
+				return Output{}, nil
+			}}
+			report, err := RunDir(root, adapter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if calls != 1 || len(report.Cases) != 1 || report.Pass != (tc.want == StatusPass) {
+				t.Fatalf("calls=%d report=%+v, want %s", calls, report, tc.want)
+			}
+			got := report.Cases[0].Checks[CheckIsolation]
+			if got.Status != tc.want {
+				t.Fatalf("isolation = %+v, want %s", got, tc.want)
+			}
+		})
+	}
+}

@@ -465,7 +465,7 @@ func loadDiagnostics(path string) ([]Diagnostic, error) {
 // snapshotInputs hashes the case's input files before the generator runs, so
 // the isolation check can report a generator that changed them.
 func snapshotInputs(dir string, file CaseFile) (map[string]string, error) {
-	paths := []string{file.Design, file.Examples, file.Diagnostics, filepath.ToSlash(file.Expected)}
+	paths := []string{"case.json", file.Design, file.Examples, file.Diagnostics, filepath.ToSlash(file.Expected)}
 	hashes := map[string]string{}
 	for _, path := range paths {
 		abs := filepath.Join(dir, filepath.FromSlash(path))
