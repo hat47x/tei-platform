@@ -138,6 +138,10 @@ type DelegationStep struct {
 	// Entry names the declared remote binding entry, when the capability
 	// declares one. It is the declaration's own word.
 	Entry string `json:"entry,omitempty"`
+	// Lookup states how a resume of this step would be looked up, when the
+	// step declares a remote binding. A step that runs here has no external
+	// lookup: its receipt is the run journal and the command lifecycle.
+	Lookup *DelegationLookup `json:"lookup,omitempty"`
 }
 
 // PreflightRequest is what a preflight reads. Nothing here writes.

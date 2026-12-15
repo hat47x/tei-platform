@@ -52,6 +52,7 @@ func DelegationStepsForPlan(world ir.World, plan semantic.RunPlan) []DelegationS
 			Eligible:  profile.Eligible,
 			Reason:    profile.EligibilityReason,
 			Entry:     profile.Delegation.Entry,
+			Lookup:    lookupFor(profile.Delegation.Entry),
 		})
 	}
 	return out
