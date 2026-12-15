@@ -95,7 +95,6 @@
   "internal/index": 2,
   "internal/inspectoradapter": 15,
   "internal/jsonl": 1,
-  "internal/messageresolve": 10,
   "internal/modelcases": 14,
   "internal/modelref": 25,
   "internal/modelref/sourcebridge": 1,

@@ -229,7 +229,7 @@ RUNTIME_EXPECTED = (
     # Neither pulls the Workspace loader or the syntax parser: the frozen-World
     # closure check (tei/internal/(workspace|syntax) absent) still passes.
     "tei/internal/messagedecl",
-    "tei/internal/messageresolve",
+    "tei/tools/reference-first-web-target/messageresolve",
     "tei/tools/reference-first-web-target/sharedprojection",
 )
 # Sanity: the binary must really be a linked Go program with the runtime core.
