@@ -254,6 +254,34 @@ func TestGoTwoBuildComparisonRequiresBothArtifacts(t *testing.T) {
 	}
 }
 
+func TestGoTwoBuildComparisonRejectsPreexistingArtifacts(t *testing.T) {
+	for _, suffix := range []string{"", ".second"} {
+		t.Run("existing output"+suffix, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			out := filepath.Join(t.TempDir(), "out")
+			const old = "old output"
+			if err := os.WriteFile(out+suffix, []byte(old), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			build := func(context.Context, string, string) error {
+				t.Fatal("must not build over a preexisting artifact")
+				return nil
+			}
+			got, err := buildGoCandidateTwice(context.Background(), dir, out, build)
+			if !errors.Is(err, os.ErrExist) || errors.Is(err, errGoBuildDigestMismatch) || got != "" {
+				t.Fatalf("expected incomplete comparison: digest=%q err=%v", got, err)
+			}
+			content, err := os.ReadFile(out + suffix)
+			if err != nil || string(content) != old {
+				t.Fatalf("preexisting output changed: %q, %v", content, err)
+			}
+		})
+	}
+}
+
 func TestGoBuildPreservesCancelledContext(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nfunc main() {}\n"), 0o600); err != nil {
