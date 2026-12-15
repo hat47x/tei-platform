@@ -358,7 +358,7 @@ func driverCell(value any) Value {
 	case []byte:
 		return TextValue(string(typed))
 	case time.Time:
-		return TextValue(typed.UTC().Format(time.RFC3339))
+		return TextValue(typed.UTC().Format(time.RFC3339Nano))
 	default:
 		return TextValue(fmt.Sprint(typed))
 	}

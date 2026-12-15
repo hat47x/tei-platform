@@ -62,3 +62,21 @@ func TestSQLReadCanceledOrExpiredContextReturnsNoTable(t *testing.T) {
 		}
 	}
 }
+
+func TestSQLDriverTimeKeepsFractionalSeconds(t *testing.T) {
+	zone := time.FixedZone("JST", 9*60*60)
+	for _, tc := range []struct {
+		nanoseconds int
+		want        string
+	}{
+		{0, "2026-04-01T00:00:00Z"},
+		{1000, "2026-04-01T00:00:00.000001Z"},
+		{123456789, "2026-04-01T00:00:00.123456789Z"},
+	} {
+		value := time.Date(2026, 4, 1, 9, 0, 0, tc.nanoseconds, zone)
+		got := driverCellTyped(value, "TIMESTAMPTZ")
+		if got.Kind != KindText || got.Text != tc.want {
+			t.Errorf("time %v: got %+v, want text %q", value, got, tc.want)
+		}
+	}
+}
