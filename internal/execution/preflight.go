@@ -107,7 +107,36 @@ type Preflight struct {
 	// person reading the answer sees the declaration before running, and the
 	// runner stops an unattended run on it.
 	DeclaredRequirements []DeclaredRequirement `json:"declaredRequirements,omitempty"`
-	AuthorityLimits      []string              `json:"authorityLimits"`
+	// Delegation is the per-step material a scheduler or an executor
+	// selection reads before it hands work to another execution
+	// environment: which execution class each operation falls into, and
+	// whether that work may be delegated to an environment that answers
+	// only "admitted". It is omitted when the World was not supplied, because
+	// "not read" must not be written as "nothing to delegate".
+	Delegation      []DelegationStep `json:"delegation,omitempty"`
+	AuthorityLimits []string         `json:"authorityLimits"`
+}
+
+// DelegationStep is one plan operation's delegation material.
+//
+// It is a projection: the class, the remote binding and the eligibility reason
+// are the ones the operation contract publishes, derived from the same
+// declarations by the same functions. A caller must not re-derive them
+// differently, so the profile names the operation rather than copying a second
+// rule set into the planner.
+type DelegationStep struct {
+	Operation string `json:"operation"`
+	Class     string `json:"class"`
+	// Eligible states whether work may be handed to an execution environment
+	// that answers only an admission. A declared data effect makes it
+	// ineligible: an admission is not proof the effect landed.
+	Eligible bool `json:"eligible"`
+	// Reason names what would be lost by delegating anyway, or why nothing
+	// is lost.
+	Reason string `json:"reason"`
+	// Entry names the declared remote binding entry, when the capability
+	// declares one. It is the declaration's own word.
+	Entry string `json:"entry,omitempty"`
 }
 
 // PreflightRequest is what a preflight reads. Nothing here writes.
@@ -226,6 +255,11 @@ func PreflightRun(req PreflightRequest) (Preflight, error) {
 	// stop below applies them only where nobody is present to notice the gap.
 	out.DeclaredRequirements = DeclaredRequirementReport(req.World, plan, req.Supplied)
 	requirementStops := RequirementStops(req.World, plan, req.Supplied)
+	// The delegation material is a read-only projection of the same
+	// declarations. It is reported even for a refused run: a person deciding
+	// which work may leave this host needs the answer whatever the run's own
+	// decision is.
+	out.Delegation = DelegationStepsForPlan(req.World, plan)
 
 	for _, operation := range plan.Operations {
 		if containsStep(settled, string(operation)) {
