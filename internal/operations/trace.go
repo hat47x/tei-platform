@@ -30,12 +30,48 @@ func TraceSubjectSources(root string, subject sourceindex.Subject) (SubjectSourc
 	if err != nil {
 		return SubjectSources{}, err
 	}
-	return TraceSubjectSourcesFromIndex(idx, subject)
+	return traceSubjectSourcesFromLoad(loaded, idx, subject)
 }
 
-// TraceSubjectSourcesFromIndex is the same read-only operation over a
-// previously projected index. The CLI may request the full index or one
-// subject without loading and rebuilding the Workspace a second time.
+// InspectSubjectSourcesFromLoad resolves the canonical subject before
+// projecting its read-only navigation sites from the same Load and index.
+// A usage alone never proves the attribute exists.
+func InspectSubjectSourcesFromLoad(loaded workspace.Result, idx sourceindex.Index, subject sourceindex.Subject) (SubjectSources, error) {
+	if _, err := inspectCanonical(loaded.World, subject); err != nil {
+		return SubjectSources{}, err
+	}
+	return traceSubjectSourcesFromLoad(loaded, idx, subject)
+}
+
+func traceSubjectSourcesFromLoad(loaded workspace.Result, idx sourceindex.Index, subject sourceindex.Subject) (SubjectSources, error) {
+	uses := loaded.MarkdownRuleSubjectUsages(subject)
+	if len(uses) == 0 {
+		return TraceSubjectSourcesFromIndex(idx, subject)
+	}
+	// Normalize only these navigation references. The recorded index and
+	// the coverage used by edit plans must not acquire Markdown edits.
+	local := sourceindex.Index{References: append(uses, idx.ReferencesFor(subject)...)}
+	local.Normalize()
+	local.Artifacts = idx.Artifacts
+	// Bind the ranges and artifact fingerprints to the same Load. A later
+	// edit can move the token while keeping its spelling and meaning.
+	seen := make(map[string]bool, len(idx.Artifacts))
+	if err := local.Validate(func(path string) ([]byte, error) {
+		seen[path] = true
+		return workspace.ReadSourceFromLoad(loaded, path)
+	}); err != nil {
+		return SubjectSources{}, &InspectionError{Code: InspectionStaleSnapshot, Message: err.Error()}
+	}
+	for _, file := range loaded.ManagedFiles {
+		if !seen[file.Path] {
+			return SubjectSources{}, &InspectionError{Code: InspectionStaleSnapshot, Message: fmt.Sprintf("source %q is absent from the index", file.Path)}
+		}
+	}
+	return TraceSubjectSourcesFromIndex(local, subject)
+}
+
+// TraceSubjectSourcesFromIndex filters only the recorded index. Navigation
+// sites that require language-specific Load anchors are not stored there.
 func TraceSubjectSourcesFromIndex(idx sourceindex.Index, subject sourceindex.Subject) (SubjectSources, error) {
 	if err := validateTraceSubject(subject); err != nil {
 		return SubjectSources{}, err
