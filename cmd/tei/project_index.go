@@ -97,6 +97,10 @@ func writeProjectIndexText(out io.Writer, index projectindex.Index) {
 		fmt.Fprintf(&b, "   %s\n", step.Summary)
 		fmt.Fprintf(&b, "   索引: %s\n", step.File)
 		for _, entry := range step.Entries {
+			if entry.Derived {
+				fmt.Fprintf(&b, "   最初に読む（所有から導出）: %s\n", entry.Path)
+				continue
+			}
 			fmt.Fprintf(&b, "   最初に読む: %s\n", entry.Path)
 		}
 	}
@@ -155,10 +159,14 @@ func writeProjectIndexMarkdown(out io.Writer, index projectindex.Index) {
 		io.WriteString(out, b.String())
 		return
 	}
-	for _, step := range index.StartHere {
+	for i, step := range index.StartHere {
 		indent := strings.Repeat("  ", step.Depth)
-		fmt.Fprintf(&b, "%s- [%s](%s) — %s\n", indent, step.Title, step.File, step.Summary)
+		fmt.Fprintf(&b, "%s- [%s](%s) — %s（読み順 %d）\n", indent, step.Title, step.File, step.Summary, i+1)
 		for _, entry := range step.Entries {
+			if entry.Derived {
+				fmt.Fprintf(&b, "%s  - 最初に読む（所有から導出）: [%s](%s)\n", indent, entry.Path, entry.Path)
+				continue
+			}
 			fmt.Fprintf(&b, "%s  - 最初に読む: [%s](%s)\n", indent, entry.Path, entry.Path)
 		}
 	}
