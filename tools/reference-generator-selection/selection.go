@@ -1239,6 +1239,9 @@ func buildGoFiles(ctx context.Context, goCommand string, env []string, dir, bina
 	build.Env = env
 	out, err := build.CombinedOutput()
 	if err != nil {
+		if cause := ctx.Err(); cause != nil {
+			return fmt.Errorf("%w: %w: %s", cause, err, out)
+		}
 		return fmt.Errorf("%w: %s", err, out)
 	}
 	return nil
