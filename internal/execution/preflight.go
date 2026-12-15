@@ -100,8 +100,14 @@ type Preflight struct {
 	// Runnable is the one-line answer: the plan may start or resume now.
 	// A refusal or a blocked step makes it false. It is a declaration-time
 	// answer, not a reservation: another process may start the run first.
-	Runnable        bool     `json:"runnable"`
-	AuthorityLimits []string `json:"authorityLimits"`
+	Runnable bool `json:"runnable"`
+	// DeclaredRequirements names every capability declaration the configured
+	// execution environment does not supply (receipt required, detailGuard
+	// digest). It is reported for attended and unattended plans alike: a
+	// person reading the answer sees the declaration before running, and the
+	// runner stops an unattended run on it.
+	DeclaredRequirements []DeclaredRequirement `json:"declaredRequirements,omitempty"`
+	AuthorityLimits      []string              `json:"authorityLimits"`
 }
 
 // PreflightRequest is what a preflight reads. Nothing here writes.
@@ -130,6 +136,15 @@ type PreflightRequest struct {
 	// answer sees the resolved state instead of having to run the lookup by
 	// hand. It must read only: the runner is the part that acts on an answer.
 	Resolve StepResolver
+	// World is the loaded declarations. It is read only to answer which
+	// capability declarations a plan step would trip over; a request without
+	// it reports no declared requirement, which is "not checked" rather than
+	// "nothing is declared".
+	World ir.World
+	// Supplied is what the caller states its execution environment provides.
+	// The zero value states nothing, and a capability declaring receipt or
+	// detailGuard is then reported as unsatisfied instead of assumed met.
+	Supplied SuppliedRequirements
 }
 
 // PreflightRun decides what the plan would do, without doing it.
@@ -206,6 +221,12 @@ func PreflightRun(req PreflightRequest) (Preflight, error) {
 	}
 	out.PreconditionsChecked = plan.Autonomy == "unattended"
 
+	// The declared requirements are reported for every run, attended or not:
+	// a person reading the answer sees the declaration before running. The
+	// stop below applies them only where nobody is present to notice the gap.
+	out.DeclaredRequirements = DeclaredRequirementReport(req.World, plan, req.Supplied)
+	requirementStops := RequirementStops(req.World, plan, req.Supplied)
+
 	for _, operation := range plan.Operations {
 		if containsStep(settled, string(operation)) {
 			out.Steps = append(out.Steps, PreflightStep{
@@ -271,6 +292,22 @@ func PreflightRun(req PreflightRequest) (Preflight, error) {
 			continue
 		}
 		if out.PreconditionsChecked {
+			// A declared requirement the configured environment does not
+			// supply is a stop of its own, and it is asked before the
+			// caller's preconditions: the run would stop here whatever the
+			// period says, because reporting success without the receipt or
+			// the guard is the loss the declaration exists to prevent.
+			if requirementStops != nil {
+				if reason := requirementStops(operation); reason != "" {
+					out.Steps = append(out.Steps, PreflightStep{
+						Operation: string(operation),
+						Status:    StepBlocked,
+						Detail:    reason,
+					})
+					out.StopAt = string(operation)
+					continue
+				}
+			}
 			reason := reasonNoPreconditionCheck
 			if req.Preconditions != nil {
 				reason = req.Preconditions(operation)

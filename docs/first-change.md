@@ -99,7 +99,7 @@ fi
   -input order_id=1001 -format json
 ```
 
-受注1001の結果を確認したら、上のコマンドの `-input order_id=1001` だけを `-input order_id=1002`、次に `-input order_id=1003` に替えて実行する。受注ごとに、`result.rows` の `key`（明細の主キー）、`result.perRow`（行ごとの答え）、`result.coverage`（取得範囲）、`result.perRelation`（明細全体の答え）を記録する。次の表はこの検証用データを全件読めた場合の期待である。
+受注1001の結果を確認したら、上のコマンドの `-input order_id=1001` だけを `-input order_id=1002`、次に `-input order_id=1003` に替えて実行する。受注ごとに、`result.rows` の `key`（明細の主キー）、`result.perRow`（行ごとの答え）、`result.coverage`（取得範囲）、`result.perRelation`（明細全体の答え）、`result.rowCount`（この読みが返した行数）を記録する。次の表はこの検証用データを全件読めた場合の期待である。**`result.rowCount` が期待と違うときは、作業領域や規則ではなく検証用DBを先に疑う。** 手順0を飛ばした、別のDBへ接続した、初期データを入れる前のDBを見ている、のいずれかである。`rows 0` は「その受注に明細がない」と「DBに明細がない」の両方で出るので、手順2の期待表（受注1001は3行）と突き合わせて区別する。`-format text` は同じ行数を `rows N` と表示し、0行のときは `note this read returned no row` でその旨を述べる。
 
 | 受注 | 明細の主キー | 数量が正か（`sales.order_line.quantity_positive`） | 明細番号が一意か（`sales.order.lines.line_number_unique`） |
 | --- | --- | --- | --- |
@@ -265,7 +265,7 @@ PY
 )
 ```
 
-ブラウザで [受注1001](http://127.0.0.1:8080/?order_id=1001) を開く。3行のうち、数量が0の行では `quantity_positive` だけが、単価が0の行では `unit_price_positive` だけが `not-satisfied` になる。[受注1002](http://127.0.0.1:8080/?order_id=1002) は2行とも両方が `satisfied`、[受注1003](http://127.0.0.1:8080/?order_id=1003) は `No rows.` になる。行番号は検索ごとの表示位置で、明細の主キーは手順4の結果で確認する。画面が示すのは取得した行の判定だけで、全件取得や明細番号の一意性は保証しない。
+ブラウザで [受注1001](http://127.0.0.1:8080/?order_id=1001) を開く。3行のうち、数量が0の行では `quantity_positive` だけが、単価が0の行では `unit_price_positive` だけが `not-satisfied` になる。[受注1002](http://127.0.0.1:8080/?order_id=1002) は2行とも両方が `satisfied`、[受注1003](http://127.0.0.1:8080/?order_id=1003) は `No rows.` になる。**表の最初の列は明細の主キー（`sales.order_line.order_line_id`）で、その次の `row number` は検索ごとの表示位置である。** 受注1001では主キー1・2・3が表示位置1・2・3と一致するため区別がつかないが、受注1002では主キー4・5が表示位置1・2になる。手順4の `key` と同じ数が最初の列に出ていることを確かめれば、CLIと画面が同じ行を読んでいることが分かる。主キーを読めなかった行は、その列に `not read` または `NULL` と出る（値の有無と、そもそも読めたかは別である）。画面が示すのは取得した行の判定だけで、全件取得や明細番号の一意性は保証しない。
 
 確認後は端末で Ctrl+C を押す。生成物は一時ディレクトリごと片付け、手順3の編集は残す。`-no-checkout` を指定したため、生成記録にコミットは含まれない。起動前の照合は生成時のバイト列との一致を確かめるもので、発行者の署名を検証するものではない。
 

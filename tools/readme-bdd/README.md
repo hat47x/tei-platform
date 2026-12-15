@@ -85,7 +85,7 @@ go vet ./tools/readme-bdd
 
 `main_test.go` は、正常な解析、節・表・JSON・ID・制約・cwd・argv・期待の各拒否、PASSとFAILの判定、非0終了の受理、READMEを書き換えないこと、JSON結果の形、`stdoutJSONArrayContains` の一致・不一致・配列でない・path欠落・空配列・厳密数値、`-discover` の探索範囲と0件時の失敗、リポジトリで見つかった全READMEの全例PASS、期待だけを書き換えたコピーのFAILを固定する。
 
-**新しい文書に節を足すと、`-discover` と `TestDiscoveredRepositoryReadmesPass` が自動で拾う。** 実行対象の登録一覧は無い。既存8適用先の28例は検証範囲が縮まらないよう回帰下限として名指しする。節を持つ文書が一つも見つからない場合や、節の解析に失敗する場合は、検査対象0件の成功ではなく失敗になる。
+**新しい文書に節を足すと、`-discover` と `TestDiscoveredRepositoryReadmesPass` が自動で拾う。** 実行対象の登録一覧は無い。既存11適用先の37例は検証範囲が縮まらないよう回帰下限として名指しする。節を持つ文書が一つも見つからない場合や、節の解析に失敗する場合は、検査対象0件の成功ではなく失敗になる。
 全体ヘルスチェックは発見した契約を実行するが、docs-onlyの検査経路ではBDDの実行を保証しない。
 
 ## 限界
