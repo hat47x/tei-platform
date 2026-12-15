@@ -105,16 +105,40 @@ type ExecutionEvidenceContract struct {
 }
 
 // ExecutionDelegation is where an execution may be handed to another
-// execution environment. TEI has no declaration for that here, and an
-// admission is not an execution.
+// execution environment. It is derived from the same declaration the
+// operation-api projection reads: a capability's command pattern that declares
+// `bind http-api` names a remote realization, so the fact is stated once and
+// copied here rather than declared twice.
+//
+// A remote binding is still not an execution: an admission is not an
+// execution result, and the contract says so in its reason.
 type ExecutionDelegation struct {
-	ExternalExecution string `json:"externalExecution"`
-	Reason            string `json:"reason"`
+	// Mode is "not-derived" when no declaration names an external execution
+	// environment, and "declared" when a command pattern binds one.
+	Mode string `json:"mode"`
+	// Entry names the binding entry (http-api) when one is declared. It is the
+	// declaration's own word, not a transport derived from the operation kind.
+	Entry string `json:"entry,omitempty"`
+	// Route and Method are the declared endpoint. They are copied from the
+	// binding, which the operation-api projection also reads, so the two
+	// cannot disagree.
+	Route  string `json:"route,omitempty"`
+	Method string `json:"method,omitempty"`
+	// SecretRef is the name of the environment secret that carries the
+	// credential. It is a name, never the value.
+	SecretRef string `json:"secretRef,omitempty"`
+	Reason    string `json:"reason"`
 }
 
-// operationExecutionFor derives the execution face of one operation. It
-// returns nil when the operation is not bound to a capability that any
-// run-plan names: absence means "no declared plan", not "no execution".
+// operationExecutionFor derives the execution face of one operation.
+//
+// The face is present when the operation has something to say about execution:
+// a run-plan names its capability, its command pattern declares an external
+// execution environment, or the capability declares a receipt or a detail
+// guard. Otherwise it is absent, and absence means "no execution declaration
+// belongs to this operation", not "no execution happens". Plans is empty when
+// only the non-plan facts apply, which states "no declared plan" instead of
+// hiding the other facts with it.
 func operationExecutionFor(world ir.World, operation Operation) *OperationExecution {
 	if operation.Binding == "" {
 		return nil
@@ -138,11 +162,16 @@ func operationExecutionFor(world ir.World, operation Operation) *OperationExecut
 			plans = append(plans, executionPlanContract(world, plan, positions))
 		}
 	}
-	if len(plans) == 0 {
-		return nil
-	}
 	sort.Slice(plans, func(i, j int) bool { return plans[i].Plan < plans[j].Plan })
 	effect := executionEffectContract(capability)
+	delegation := executionDelegationFor(world, operation.Binding)
+	if len(plans) == 0 && delegation.Mode != "declared" &&
+		capability.Receipt != semantic.ReceiptRequired && capability.DetailGuard != semantic.DetailGuardDigest {
+		return nil
+	}
+	if plans == nil {
+		plans = []ExecutionPlanContract{}
+	}
 	return &OperationExecution{
 		SchemaVersion: OperationExecutionSchemaVersion,
 		Plans:         plans,
@@ -155,11 +184,8 @@ func operationExecutionFor(world ir.World, operation Operation) *OperationExecut
 			Derived: false,
 			Reason:  "no declaration states CPU, memory, wall time, disk or transfer limits for this operation; a scheduler or host supplies them",
 		},
-		Evidence: executionEvidenceFor(capability),
-		Delegation: ExecutionDelegation{
-			ExternalExecution: "not-derived",
-			Reason:            "no declaration names an external execution environment for this operation; an admission from such an environment would still not be an execution result",
-		},
+		Evidence:   executionEvidenceFor(capability),
+		Delegation: delegation,
 		AuthorityLimits: []string{
 			"execution-contract-is-not-execution-authority",
 			"plan-membership-does-not-grant-scheduling-or-resource-reservation",
@@ -167,6 +193,28 @@ func operationExecutionFor(world ir.World, operation Operation) *OperationExecut
 			"unknown-effect-uses-the-shared-lookup-first-policy",
 			"retry-resource-and-receipt-fields-do-not-prove-execution",
 		},
+	}
+}
+
+// executionDelegationFor reports whether the operation's command pattern
+// declares an external execution environment. It reuses the binding lookup the
+// operation-api projection already performs, so a route and method here and in
+// the OpenAPI projection are the same values from the same declaration.
+func executionDelegationFor(world ir.World, bindingID string) ExecutionDelegation {
+	binding := httpBindingForCapability(world, bindingID)
+	if binding == nil {
+		return ExecutionDelegation{
+			Mode:   "not-derived",
+			Reason: "no declaration names an external execution environment for this operation; an admission from such an environment would still not be an execution result",
+		}
+	}
+	return ExecutionDelegation{
+		Mode:      "declared",
+		Entry:     binding.Entry,
+		Route:     binding.Route,
+		Method:    binding.Method,
+		SecretRef: binding.SecretRef,
+		Reason:    "the command pattern of this capability declares this binding; it names where the work is handed to, not that the work ran, and an admission from it is still not an execution result",
 	}
 }
 

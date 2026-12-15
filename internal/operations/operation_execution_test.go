@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"tei/internal/application"
 	"tei/internal/core"
 	"tei/internal/ir"
 	"tei/internal/semantic"
@@ -92,7 +93,7 @@ func TestOperationContractCarriesTheRunPlanExecutionFace(t *testing.T) {
 	if contract.Execution.Resources.Derived {
 		t.Fatalf("resource limits were invented: %+v", contract.Execution.Resources)
 	}
-	if contract.Execution.Delegation.ExternalExecution != "not-derived" {
+	if contract.Execution.Delegation.Mode != "not-derived" {
 		t.Fatalf("external execution was invented: %+v", contract.Execution.Delegation)
 	}
 	if !containsAuthorityLimit(contract.Execution.AuthorityLimits, "external-admission-is-not-execution") {
@@ -149,6 +150,71 @@ func TestMultiplePlansAreReportedSeparately(t *testing.T) {
 	}
 	if contract.Execution.Plans[0].Plan != "sales.customer.audit" || contract.Execution.Plans[1].Plan != "sales.customer.close" {
 		t.Fatalf("plans are not deterministically ordered: %+v", contract.Execution.Plans)
+	}
+}
+
+// declaredDelegationWorld adds the `bind http-api` declaration to the
+// operation's command pattern, the same declaration the operation-api
+// projection reads for its x-tei-transport section.
+func declaredDelegationWorld() ir.World {
+	world := executionContractWorld()
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID:         "app.register_command",
+		Kind:       application.PatternCommand,
+		Capability: "sales.customer.register",
+		Interaction: &application.Interaction{Commands: []application.InteractionCommand{{
+			Capability: "sales.customer.register",
+			Bindings: []application.InteractionBinding{{
+				Entry:      "http-api",
+				Route:      "/customers",
+				Method:     "post",
+				BodyFormat: "json",
+				SecretRef:  "customer-api-credential",
+			}},
+		}}},
+	})
+	return world
+}
+
+// TestDeclaredDelegationIsReadFromTheSameBindingTheAPIDs tests that a remote
+// realization declared once is reported by the execution face with the same
+// route, method and secret *name* the operation-api projection publishes.
+func TestDeclaredDelegationIsReadFromTheSameBindingTheAPIDs(t *testing.T) {
+	contract, err := BuildOperationContract(declaredDelegationWorld(), "app", "app.create.sales.customer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if contract.Execution == nil {
+		t.Fatal("no execution face")
+	}
+	delegation := contract.Execution.Delegation
+	if delegation.Mode != "declared" {
+		t.Fatalf("delegation=%+v, want a declared remote binding", delegation)
+	}
+	if delegation.Entry != "http-api" || delegation.Route != "/customers" || delegation.Method != "post" {
+		t.Fatalf("delegation=%+v, want the binding's own entry, route and method", delegation)
+	}
+	if delegation.SecretRef != "customer-api-credential" {
+		t.Fatalf("secretRef=%q, want the declared secret name", delegation.SecretRef)
+	}
+	if !strings.Contains(delegation.Reason, "still not an execution result") {
+		t.Fatalf("the reason does not keep the admission/execution line: %q", delegation.Reason)
+	}
+}
+
+// TestAnOperationWithoutABindingReportsNoDelegation fixes the gap side: no
+// declaration means a reason, not an invented endpoint.
+func TestAnOperationWithoutABindingReportsNoDelegation(t *testing.T) {
+	contract, err := BuildOperationContract(executionContractWorld(), "app", "app.create.sales.customer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	delegation := contract.Execution.Delegation
+	if delegation.Mode != "not-derived" {
+		t.Fatalf("delegation=%+v, want not-derived", delegation)
+	}
+	if delegation.Entry != "" || delegation.Route != "" || delegation.Method != "" || delegation.SecretRef != "" {
+		t.Fatalf("delegation=%+v invented a binding", delegation)
 	}
 }
 
