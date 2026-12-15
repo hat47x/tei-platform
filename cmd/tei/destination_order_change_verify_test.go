@@ -94,6 +94,9 @@ func TestDestinationOrderChangeVerifiesBoundaryInputsOfTheSecondChange(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !strings.HasSuffix(string(body), "\n") {
+		body = append(body, '\n')
+	}
 	body = append(body, "  - operator: sales.non_negative\n    use: tei.number.non-negative\n"...)
 	if err := os.WriteFile(manifest, body, 0o644); err != nil {
 		t.Fatal(err)
