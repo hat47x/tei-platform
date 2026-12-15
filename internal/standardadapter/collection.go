@@ -734,6 +734,12 @@ func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail
 	// row text), explicit expressions (a decimal is read as its exact text so
 	// the provider cannot round it), and the declared identifier key for the
 	// order.
+	//
+	// A date and a moment are read as their text for the same reason: the one
+	// canonical form takes the text of those storages, and PostgreSQL hands a
+	// `date` column back as a `time.Time`. Reading the column as text is what
+	// makes a detail set that declares a calendar day usable at all; it is the
+	// same rule the decimal already followed, not a new one.
 	columns := make([]detaildigest.Column, 0, len(detail.Columns))
 	selects := make([]string, 0, len(detail.Columns))
 	for _, column := range detail.Columns {
@@ -743,7 +749,7 @@ func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail
 			Precision: column.Precision,
 			Scale:     column.Scale,
 		})
-		if column.Storage == persistence.StorageDecimal {
+		if readsAsText(column.Storage) {
 			selects = append(selects, column.Column+"::text")
 			continue
 		}
@@ -1001,6 +1007,22 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 	return nil
 }
 
+// readsAsText reports whether the adapter reads a declared column as its text.
+//
+// The canonical form of a value is text, so a storage whose database type
+// cannot be handed over as a Go string without the provider deciding its shape
+// has to be read as text: a decimal would otherwise arrive rounded to a
+// provider type, and a `date` would arrive as a `time.Time` the calendar-day
+// form refuses (decision section 7).
+func readsAsText(storage persistence.StorageType) bool {
+	switch storage {
+	case persistence.StorageDecimal, persistence.StorageDate, persistence.StorageDateTimeTZ:
+		return true
+	default:
+		return false
+	}
+}
+
 // storedDetailRow is one stored detail row: its canonical value per mapping
 // column, with nil meaning SQL NULL.
 type storedDetailRow struct {
@@ -1014,6 +1036,10 @@ type storedDetailRow struct {
 func (c *CollectionAdapter) readStoredDetailRows(ctx context.Context, tx *sql.Tx, detail persistence.Mapping, detailFK core.CanonicalID, parentValue any, parentCanonical *string) (map[string]storedDetailRow, error) {
 	selects := make([]string, 0, len(detail.Columns))
 	for _, column := range detail.Columns {
+		if readsAsText(column.Storage) {
+			selects = append(selects, column.Column+"::text")
+			continue
+		}
 		selects = append(selects, column.Column)
 	}
 	parentColumn, ok := columnMappingForAttribute(detail, detailFK)
