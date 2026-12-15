@@ -64,6 +64,43 @@ func TestTraceFeatureOfARootListsItsChildren(t *testing.T) {
 	}
 }
 
+func TestTraceFeatureWithSourcesListsDeclaredMeaningAndReaders(t *testing.T) {
+	managed := []workspace.ManagedFile{
+		{Path: "semantic/index.tei.md", SourceRoot: "semantic"},
+		{Path: "semantic/design/reader.tei.md", SourceRoot: "semantic"},
+		{Path: "semantic/sales/index.tei.md", SourceRoot: "semantic"},
+		{Path: "semantic/sales/order.tei.md", SourceRoot: "semantic"},
+	}
+	indexes := []workspace.FeatureIndex{
+		{ID: "design", Title: "設計資産", Summary: "入口", File: "semantic/index.tei.md", Dir: "semantic"},
+		{ID: "sales", Title: "販売", Summary: "受注", File: "semantic/sales/index.tei.md", Dir: "semantic/sales",
+			HasParent: true, Parent: "design"},
+	}
+	sources := sourceindex.Index{References: []sourceindex.Reference{
+		{Subject: sourceindex.Subject{Kind: "semantic-data", ID: "sales.order"}, ArtifactPath: "semantic/sales/order.tei.md", Role: sourceindex.RoleDefinition},
+		{Subject: sourceindex.Subject{Kind: "semantic-attribute", ID: "sales.order.id"}, ArtifactPath: "semantic/sales/order.tei.md", Role: sourceindex.RoleDefinition},
+		{Subject: sourceindex.Subject{Kind: "semantic-data", ID: "sales.order"}, ArtifactPath: "semantic/design/reader.tei.md", Role: sourceindex.RoleUsage},
+		{Subject: sourceindex.Subject{Kind: "semantic-data", ID: "sales.order"}, ArtifactPath: "semantic/sales/order.tei.md", Role: sourceindex.RoleUsage},
+	}}
+	idx := projectindex.Build(managed, indexes, sources)
+	trace, found := idx.TraceFeatureWithSources(core.MustCanonicalID("sales"), sources)
+	if !found {
+		t.Fatal("sales was not found")
+	}
+	if len(trace.Declares) != 2 || trace.Declares[0] != "sales.order" || trace.Declares[1] != "sales.order.id" {
+		t.Fatalf("declares=%+v", trace.Declares)
+	}
+	if len(trace.Readers) != 2 {
+		t.Fatalf("readers=%+v", trace.Readers)
+	}
+	if trace.Readers[0].Feature != "design" || trace.Readers[0].ArtifactPath != "semantic/design/reader.tei.md" {
+		t.Fatalf("first reader=%+v", trace.Readers[0])
+	}
+	if trace.Readers[1].Feature != "sales" || trace.Readers[1].ArtifactPath != "semantic/sales/order.tei.md" {
+		t.Fatalf("second reader=%+v", trace.Readers[1])
+	}
+}
+
 func TestTraceFeatureOfAnUnknownIDIsNotFound(t *testing.T) {
 	idx := traceIndex()
 	if _, found := idx.TraceFeature(core.MustCanonicalID("unknown")); found {
