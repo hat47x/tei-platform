@@ -80,8 +80,16 @@ func (e Executor) ExecuteBrowseQuery(
 
 	columns, err := rows.Columns()
 	if err != nil {
-		return driver.BrowseQueryResult{}, fmt.Errorf("Query %sのresult列を取得できません: %w", q.ID, err)
+		return driver.BrowseQueryResult{}, fmt.Errorf("Query %s: %w", q.ID, err)
 	}
+	// The Browse read is the same read of the same column type: a `date` column
+	// reaches it as a moment too, so the calendar-day conversion the Contract
+	// Query runner applies belongs here as well (decision section 7).
+	columnTypes, err := rows.ColumnTypes()
+	if err != nil {
+		return driver.BrowseQueryResult{}, fmt.Errorf("Query %s: %w", q.ID, err)
+	}
+	isCalendarDay := calendarDayColumns(columnTypes)
 
 	rawRows := make([][]any, 0)
 	for rows.Next() {
@@ -96,6 +104,7 @@ func (e Executor) ExecuteBrowseQuery(
 		for i, value := range values {
 			values[i] = stabilizeRawValue(value)
 		}
+		calendarDayValues(values, isCalendarDay)
 		rawRows = append(rawRows, values)
 	}
 	if err := rows.Err(); err != nil {
@@ -226,6 +235,17 @@ func (e Executor) executeResolvedRelationQuery(ctx context.Context, sql string, 
 	if err != nil {
 		return driver.RelationQueryResult{}, err
 	}
+	// A `date` column reaches the read as a moment, but the reader of a
+	// calendar day takes YYYY-MM-DD text (decision section 7). The Contract
+	// Query runner already converts it where the column type is known; the
+	// Relation Query read is the same read of the same column type, so it
+	// applies the same conversion. Without this the SAME declared day answers
+	// as a moment here and as text through the other path.
+	columnTypes, err := rows.ColumnTypes()
+	if err != nil {
+		return driver.RelationQueryResult{}, err
+	}
+	isCalendarDay := calendarDayColumns(columnTypes)
 
 	rawRows := make([][]any, 0)
 	for rows.Next() {
@@ -240,6 +260,7 @@ func (e Executor) executeResolvedRelationQuery(ctx context.Context, sql string, 
 		for i, value := range values {
 			values[i] = stabilizeRawValue(value)
 		}
+		calendarDayValues(values, isCalendarDay)
 		rawRows = append(rawRows, values)
 	}
 	if err := rows.Err(); err != nil {
