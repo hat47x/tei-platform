@@ -144,6 +144,9 @@ func readBrowseRows(
 		return browseRead{}, err
 	}
 
+	if err := verifyViewRuleInputOwners(rules, operators.Declared, *resolved.Data, relation, "browse"); err != nil {
+		return browseRead{}, err
+	}
 	dsn := os.Getenv("TEI_VIEW_PG_DSN")
 	if dsn == "" {
 		return browseRead{}, fmt.Errorf("TEI_VIEW_PG_DSN must be set outside the Workspace")
