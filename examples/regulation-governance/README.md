@@ -347,3 +347,15 @@ go run ./cmd/tei project-index -workspace examples/regulation-governance -trace 
 `-trace governance` の変更範囲には、決定表が `decision of` の印で名指す演算子と、
 `derives ... from` で名指す規則が道案内として現れます。この道案内は Markdown の
 コメント中のトークンであり、記録された Source Index には入りません。
+
+<!-- project-index:start -->
+## 設計資産の読み順
+
+- [規程ガバナンス](semantic/governance/index.tei.md) — 規程・条項・方針・統制・適用範囲・期限付き例外・承認の意味と、例外が義務を覆うかを決める決定表。（読み順 1）
+  - 最初に読む: [semantic/governance/regulations.tei](semantic/governance/regulations.tei)
+  - 最初に読む: [semantic/governance/governance-rules.tei.md](semantic/governance/governance-rules.tei.md)
+  - 最初に読む: [semantic/governance/operators.tei.md](semantic/governance/operators.tei.md)
+  - 最初に読む: [semantic/governance/applicability.tei.md](semantic/governance/applicability.tei.md)
+  - 最初に読む: [semantic/governance/exception-coverage.tei.md](semantic/governance/exception-coverage.tei.md)
+  - 最初に読む: [semantic/governance/change-reverify.tei.md](semantic/governance/change-reverify.tei.md)
+<!-- project-index:end -->
