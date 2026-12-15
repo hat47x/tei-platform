@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"unicode/utf8"
+
+	"tei/internal/jsonunicode"
 )
 
 // captureLookupTransport captures only bytes actually read by PerformLookup.
@@ -44,6 +46,9 @@ func readSupplyAnswer(raw []byte, digest, item string) (supplyAnswer, error) {
 	}
 	if !utf8.Valid(raw) {
 		return answer, fmt.Errorf("answer is not valid UTF-8")
+	}
+	if err := jsonunicode.RejectUnpairedSurrogates(raw); err != nil {
+		return answer, err
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	start, err := dec.Token()
@@ -144,6 +149,33 @@ func TestObservedAnswer(t *testing.T) {
 			}
 			if hits.Load() != 1 {
 				t.Fatal(hits.Load())
+			}
+		})
+	}
+}
+
+// Distinct wire strings must not alias an otherwise valid inquiry item.
+func TestObservedAnswerUnicodeIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name, encoded, item string
+		wantErr             bool
+	}{
+		{"explicit replacement", `"\ufffd"`, "�", false},
+		{"unpaired high", `"\ud800"`, "�", true},
+		{"unpaired low", `"\udc00"`, "�", true},
+		{"paired", `"\ud83d\ude00"`, "😀", false},
+		{"literal escape", `"\\ud800"`, `\ud800`, false},
+		{"high then scalar", `"\ud800\u0041"`, "�A", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte(fmt.Sprintf(`{"item_code":%s,"available_quantity":5,"ship_on":"2026-12-18"}`, tc.encoded))
+			digest := fmt.Sprintf("sha256:%x", sha256.Sum256(raw))
+			got, err := readSupplyAnswer(raw, digest, tc.item)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("answer = %+v, err = %v, want error %v", got, err, tc.wantErr)
+			}
+			if !tc.wantErr && got.ItemCode != tc.item {
+				t.Fatalf("item = %q, want %q", got.ItemCode, tc.item)
 			}
 		})
 	}
