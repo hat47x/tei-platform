@@ -125,6 +125,65 @@ func TestTickRecordedCompletionRestoresScheduleWithoutRerun(t *testing.T) {
 	}
 }
 
+func TestTickCatchUpDoesNotCountRecordedCompletionAsNew(t *testing.T) {
+	specPath := schedulerSpec(t,
+		`{"kind": "daily", "at": "02:30", "timeZone": "UTC", "catchUp": true}`,
+		`{"source": "business-date"}`,
+		`{"id": "print", "kind": "command", "program": "go", "args": ["version"]}`)
+	base := filepath.Dir(specPath)
+	last := time.Date(2026, 1, 1, 2, 30, 0, 0, time.UTC)
+	now := last.AddDate(0, 0, 1)
+	options := TickOptions{
+		SpecPath: specPath, BaseDir: base, JournalPath: filepath.Join(base, "journal.jsonl"),
+		RunDirRoot: filepath.Join(base, "runs"), StateDir: base,
+		Now: func() time.Time { return now },
+	}
+	statePath := filepath.Join(base, "schedule-state.json")
+	oldState := scheduleState{SchemaVersion: scheduleStateSchemaVersion, SpecID: "scheduled-probe", LastDue: last}
+	if err := writeScheduleState(statePath, oldState); err != nil {
+		t.Fatal(err)
+	}
+	first, err := Tick(context.Background(), options)
+	if err != nil || !first.OK || len(first.Runs) != 1 || first.Runs[0].Verdict != VerdictComplete {
+		t.Fatalf("first completion: %+v, err=%v", first, err)
+	}
+	before, err := os.ReadFile(options.JournalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Recover from a stale schedule state without discarding the run journal.
+	if err := writeScheduleState(statePath, oldState); err != nil {
+		t.Fatal(err)
+	}
+	now = last.AddDate(0, 0, 2)
+	mixed, err := Tick(context.Background(), options)
+	if err != nil || mixed.OK || len(mixed.Runs) != 2 ||
+		mixed.Runs[0].Outcome != "skipped" || mixed.Runs[0].RunKey != first.Runs[0].RunKey ||
+		mixed.Runs[1].Outcome != "ran" || mixed.Runs[1].Verdict != VerdictComplete ||
+		mixed.Runs[1].RunKey == first.Runs[0].RunKey {
+		t.Fatalf("recorded and new completions must stay distinct: %+v, err=%v", mixed, err)
+	}
+	after, err := os.ReadFile(options.JournalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(after, before) || len(after) <= len(before) {
+		t.Fatal("the journal must preserve the prior history and append the new run")
+	}
+	oldRecord, found, err := OpenJournal(options.JournalPath).LastForRunKey(first.Runs[0].RunKey)
+	if err != nil || !found || oldRecord.Attempt != first.Runs[0].Attempt || oldRecord.Verdict != VerdictComplete {
+		t.Fatalf("prior completion was not preserved: %+v, found=%t, err=%v", oldRecord, found, err)
+	}
+	state, err := readScheduleState(statePath)
+	if err != nil || state == nil || !state.LastDue.Equal(now) || state.LastRunKey != mixed.Runs[1].RunKey {
+		t.Fatalf("schedule did not advance to the new completion: %+v, err=%v", state, err)
+	}
+	again, err := Tick(context.Background(), options)
+	if err != nil || !again.OK || len(again.Due) != 0 || len(again.Runs) != 0 {
+		t.Fatalf("restored schedule must have no due occurrence: %+v, err=%v", again, err)
+	}
+}
+
 func TestTickCatchUpDoesNotHideAnEarlierFailure(t *testing.T) {
 	specPath := schedulerSpec(t,
 		`{"kind": "daily", "at": "02:30", "timeZone": "UTC", "catchUp": true}`,
