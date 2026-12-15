@@ -934,8 +934,17 @@ func writeDestinationReadText(out io.Writer, read destinationRead) (int, error) 
 			return 2, err
 		}
 	}
-	if _, err := fmt.Fprintf(out, "rows %d\n", len(read.Rows)); err != nil {
+	if _, err := fmt.Fprintf(out, "rows %d\n", read.RowCount); err != nil {
 		return 2, err
+	}
+	// A read that returned no row at all is worth naming: a first run whose
+	// database never received the seed reaches this line with 0 rows, and the
+	// rules it prints afterwards are about an empty relation rather than about
+	// rows the caller expected to see.
+	if read.RowCount == 0 {
+		if _, err := fmt.Fprintln(out, "note this read returned no row; if you expected rows, check that the database received the seed and that the -input value names a row that exists"); err != nil {
+			return 2, err
+		}
 	}
 	for _, row := range read.Rows {
 		if _, err := fmt.Fprintf(out, "row %s\n", row.Key); err != nil {
