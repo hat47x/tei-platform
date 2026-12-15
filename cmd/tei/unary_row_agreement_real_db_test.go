@@ -212,22 +212,28 @@ func unaryRowAgreementFixture(t *testing.T) (binary, dsn string) {
 		(2, 4002, 1, 'A-100', 2, 10),
 		(3, 4002, 2, 'B-200', 3, 20),
 		(4, 4004, 1, 'A-100', 1, null),
-		(5, 4005, 1, 'A-100', null, 7)`); err != nil {
+		(5, 4005, 1, 'A-100', null, 7),
+		(6, 4006, 1, 'A-100', null, null),
+		(7, 4006, 2, 'B-200', 0, -5),
+		(8, 4007, 1, 'A-100', -2, 0)`); err != nil {
 		t.Fatalf("cannot seed the amount rows: %v", err)
 	}
 	// The seed is the source of the expectations, so a change to it shows up as
 	// a wrong expectation rather than as a silently different read.
-	var empty, nullPrice, nullQuantity int
+	var empty, nullPrice, nullQuantity, mixedNull, mixedWitness, negativeQuantity int
 	if err := db.QueryRow(`select
 			count(*) filter (where order_id = 4003),
 			count(*) filter (where order_id = 4004 and unit_price is null),
-			count(*) filter (where order_id = 4005 and quantity is null)
-		from public.order_lines`).Scan(&empty, &nullPrice, &nullQuantity); err != nil {
+			count(*) filter (where order_id = 4005 and quantity is null),
+			count(*) filter (where order_id = 4006 and quantity is null and unit_price is null),
+			count(*) filter (where order_id = 4006 and quantity = 0 and unit_price < 0),
+			count(*) filter (where order_id = 4007 and quantity < 0 and unit_price = 0)
+		from public.order_lines`).Scan(&empty, &nullPrice, &nullQuantity, &mixedNull, &mixedWitness, &negativeQuantity); err != nil {
 		t.Fatal(err)
 	}
-	if empty != 0 || nullPrice != 1 || nullQuantity != 1 {
-		t.Fatalf("the seeded rows state empty=%d nullPrice=%d nullQuantity=%d, want 0/1/1",
-			empty, nullPrice, nullQuantity)
+	if empty != 0 || nullPrice != 1 || nullQuantity != 1 || mixedNull != 1 || mixedWitness != 1 || negativeQuantity != 1 {
+		t.Fatalf("the seeded rows state empty=%d nullPrice=%d nullQuantity=%d mixedNull=%d mixedWitness=%d negativeQuantity=%d, want 0/1/1/1/1/1",
+			empty, nullPrice, nullQuantity, mixedNull, mixedWitness, negativeQuantity)
 	}
 	return buildCLIForLifecycle(t), dsn
 }
@@ -299,6 +305,24 @@ func unaryRowAgreementExpectations() []unaryRowExpectation {
 		}, reasons: map[string]string{
 			unaryQuantityEveryNonZero: "value-null",
 			unaryQuantitySomeZero:     "value-null",
+		}},
+		{order: "4006", answers: map[string]string{
+			// A null row cannot erase a decisive counterexample or witness
+			// in another row of the same complete relation.
+			unaryPriceEveryNonNegative:      "not-satisfied",
+			unaryPriceEveryNonNegativeZero:  "not-satisfied",
+			unaryQuantityEveryNonZero:       "not-satisfied",
+			unaryQuantitySomeZero:           "satisfied",
+			unaryPriceEveryNonNegativeRules: "satisfied",
+		}},
+		{order: "4007", answers: map[string]string{
+			// A negative quantity is nonzero; an explicit zero price is
+			// nonnegative and is not a negative-price witness.
+			unaryPriceEveryNonNegative:      "satisfied",
+			unaryPriceEveryNonNegativeZero:  "satisfied",
+			unaryQuantityEveryNonZero:       "satisfied",
+			unaryQuantitySomeZero:           "not-satisfied",
+			unaryPriceEveryNonNegativeRules: "not-satisfied",
 		}},
 	}
 }
