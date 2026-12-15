@@ -1177,7 +1177,7 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestASaveLeavesColumnsTheModelDoesNotDeclareUntouched$|^TestASaveComposesWithTheExistingTablesOwnMechanisms$|^TestADetailSetWithACalendarDayIsReadableAndSavable$|^TestADetailSetWithADeclaredJSONIsReadableAndSavable$|^TestADetailSetCanDeclareEveryStorageTheCanonicalFormSupports$",
+      "pattern": "^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestASaveLeavesColumnsTheModelDoesNotDeclareUntouched$|^TestASaveComposesWithTheExistingTablesOwnMechanisms$|^TestADetailSetWithACalendarDayIsReadableAndSavable$|^TestADetailSetWithADeclaredJSONIsReadableAndSavable$|^TestADetailSetCanDeclareEveryStorageTheCanonicalFormSupports$|^TestTheSameDetailSetDigestsTheSameOnTwoProviders$",
       "tests": [
         "TestADetailSetCanDeclareEveryStorageTheCanonicalFormSupports",
         "TestADetailSetWithACalendarDayIsReadableAndSavable",
@@ -1189,7 +1189,8 @@
         "TestConcurrentDigestSavesSerializeOnTheParentRow",
         "TestConcurrentExpectedStateUpdatesSerializeOnOneRow",
         "TestTheAdapterWritesAgainstRealPostgres",
-        "TestTheReferenceCreatePathRunsAgainstRealPostgres"
+        "TestTheReferenceCreatePathRunsAgainstRealPostgres",
+        "TestTheSameDetailSetDigestsTheSameOnTwoProviders"
       ]
     },
     {

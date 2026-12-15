@@ -1013,11 +1013,16 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 // cannot be handed over as a Go string without the provider deciding its shape
 // has to be read as text: a decimal would otherwise arrive rounded to a
 // provider type, a `date` would arrive as a `time.Time` the calendar-day form
-// refuses (decision section 7), and a `jsonb` arrives as bytes.
+// refuses (decision section 7), a `jsonb` arrives as bytes, and a boolean
+// arrives as a Go bool here but as int64 on SQLite, whose realization declares a
+// boolean as an INTEGER.
 //
 // The text of a jsonb is the database's own normal form of the VALUE (key order
 // and whitespace settled by jsonb itself), not a rendering of the session, so it
-// is stable across environments and safe to hash.
+// is stable across environments and safe to hash. A boolean read as text is
+// "true"/"false" on PostgreSQL and "1"/"0" on SQLite; the canonical form already
+// settles both spellings to one value, which is what makes the two providers
+// agree.
 //
 // A MOMENT (StorageDateTimeTZ) is deliberately NOT here. PostgreSQL renders a
 // timestamptz as text in the SESSION's timezone (measured: an instant stated as
@@ -1028,7 +1033,7 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 // form for a moment is not defined yet.
 func readsAsText(storage persistence.StorageType) bool {
 	switch storage {
-	case persistence.StorageDecimal, persistence.StorageDate, persistence.StorageJSON:
+	case persistence.StorageDecimal, persistence.StorageDate, persistence.StorageJSON, persistence.StorageBoolean:
 		return true
 	default:
 		return false
