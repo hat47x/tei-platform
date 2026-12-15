@@ -248,7 +248,9 @@ tei project-index -workspace <root> -trace <feature-id>
 | 一単位の追跡 | `internal/projectindex` の `TraceFeature` 試験（経路・子・読み順・未知ID）。`cmd/tei` の `TestProjectIndexTrace*` が `nested` の `sales` 経路、design の子、text 表示、未知IDの終了コード1、非canonical IDの終了コード2、常設例の経路を固定する。 |
 | 段階的な例 | `examples/project-index/` の `single-file`（未索引）、`one-feature`（一枚）、`nested`（親子と観測参照）を並べ、初見者が差分を読める。`cmd/tei` の試験が常設例の `sales` 経路を固定する。 |
 | README 向けの節 | `-format markdown`。マーカー、固定見出し、workspace 相対リンクを `TestProjectIndexMarkdown*` が固定する。 |
-| 記録との照合 | `-recorded`。`TestProjectIndexRecorded*` と `TestCompareProjectIndexes*` が current、feature-added、feature-moved、entry-modified、source-added、foreign snapshot、unchecked を固定する。 |
+| 記録との照合 | `-recorded`。`TestProjectIndexRecorded*` と `TestCompareProjectIndexes*` が current、feature-added、feature-moved、entry-modified、source-added、foreign snapshot、unchecked を固定する。導出した読み順は著者の`entry`変更として二重計上しない（`TestDerivedEntriesDoNotCountAsAuthoredReadingOrderChanges`）。 |
+| 成長 | `TestProjectIndexGrowsOneFileIntoAFeatureTree` が同じ作業領域で S0（索引なし）→S1（一枚）→S2（入れ子）→S3（二段目の入れ子）を実際に Load し、各段の所有と読み順を固定する。 |
+| 局所理解 | `plan/evidence/PROJECT_INDEX_LOCAL_UNDERSTANDING_2026-12-15/` に、実CLI出力だけを根拠にした6問の評価と、そこから直した表示を記録する。 |
 | 死宣言ラチェット | `tools/reference-declared-mechanism-wiring` の基準を `internal/syntax: 61→62` に更新した。新しい `ParseFeatureIndexTable` は `loadAuthoringMarkdown` から呼ばれるが、その呼出元は authoring Provider の関数値であり、解析器は関数値をたどらない。これは配線済みの宣言を「死」と数える偽陽性であり、基準更新は判断の記録であって未使用の主張ではない。 |
 
 実測（2026-12-15、Windows、`go build` した単一バイナリ、生成した 100 フィーチャ・深さ10の作業領域＝`index.tei.md` 100枚、他ファイルなし）:
