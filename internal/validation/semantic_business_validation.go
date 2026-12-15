@@ -892,7 +892,7 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 				// authoring surface sees one source at a time. This is the first
 				// place that holds both, so it is where an assignment naming an
 				// input the operator does not take, a declared input left
-				// unassigned, and a second binding of the subject are refused.
+				// unassigned, and a second binding of any input are refused.
 				if len(operator.Inputs) > 0 {
 					declaredInputNames := make(map[string]bool, len(operator.Inputs))
 					for _, input := range operator.Inputs {
@@ -902,8 +902,8 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 						}
 						declaredInputNames[name] = true
 					}
-					assignedInputs := make(map[string]bool, len(rule.Inputs))
-					for _, assignment := range rule.Inputs {
+					firstAssignment := make(map[string]int, len(rule.Inputs))
+					for index, assignment := range rule.Inputs {
 						if !declaredInputNames[assignment.Name] {
 							out = append(out, errFor(
 								ruleSubject,
@@ -922,7 +922,19 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 							))
 							continue
 						}
-						assignedInputs[assignment.Name] = true
+						// A received World may bypass the authoring parser. Point
+						// to both entries, without choosing either value or hiding
+						// an independent type or column error on the other one.
+						if first, duplicate := firstAssignment[assignment.Name]; duplicate {
+							out = append(out, errFor(
+								ruleSubject,
+								"SEMANTIC_VALIDATION_OPERATOR_INPUT_DOUBLE_BOUND",
+								"operator semantic validation %s assigns operator %s input %q at both inputs[%d] and inputs[%d]; assign it only once",
+								rule.ID, rule.Operator, assignment.Name, first, index,
+							))
+						} else {
+							firstAssignment[assignment.Name] = index
+						}
 						// The value an assignment states is read in the type its
 						// declaration gives (section 8.3). The authoring surface
 						// checks this when the operator is declared in the same
@@ -985,7 +997,7 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 						if name == "" {
 							name = "value"
 						}
-						if !assignedInputs[name] {
+						if _, assigned := firstAssignment[name]; !assigned {
 							out = append(out, errFor(
 								ruleSubject,
 								"SEMANTIC_VALIDATION_OPERATOR_INPUT_UNASSIGNED",
