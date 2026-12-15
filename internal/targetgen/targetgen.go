@@ -49,6 +49,13 @@ const Generation = "tei.targetgen/go-application/v0"
 // GenerationVersion identifies the built-in Go generator in input records.
 const GenerationVersion = "1.0.0"
 
+// GeneratorModule is the Go module that holds the generator. A generated
+// application must not link it: an artifact that did could not run on a Host
+// that does not have the TEI checkout. The build closure records that the
+// question was asked and answers it, and the build refuses an artifact that
+// links it.
+const GeneratorModule = "tei"
+
 // Options are the inputs of one generation.
 type Options struct {
 	// Root is the Workspace directory to load.
@@ -176,12 +183,57 @@ type Application struct {
 }
 
 // SkippedRule is one Rule the default selection did not lower, with the reason
-// the generator gave. It is reported so a caller that omitted -rule can see
-// which rules its application does not carry.
+// the generator gave and a machine-readable Code for it. It is reported so a
+// caller that omitted -rule can see which rules its application does not carry.
+//
+// The Code is what a caller branches on. The Reason is prose for a person: a
+// caller that matched the sentence would break the day the wording is improved,
+// and a rule that was skipped must stay visible as skipped rather than being
+// read as a rule that was answered "undecided".
 type SkippedRule struct {
 	ID     string
 	Reason string
+	// Code names why the Rule was not lowered. It is one of the SkipCode
+	// values below.
+	Code string
 }
+
+// RuleNotLowerableError is the refusal a generation gives when the caller named
+// a Rule this target does not lower. Naming a Rule and getting nothing for it is
+// an error rather than a skip: a caller that asked for that Rule has to hear it.
+//
+// It carries the Rule, the reason and a Code so a caller can report which Rule
+// to fix and what kind of fix it is, and the CLI maps it to
+// TARGET_RULE_NOT_LOWERABLE, so the refusal is machine-readable on both sides.
+type RuleNotLowerableError struct {
+	ID     string
+	Reason string
+	// Code is one of the SkipCode values: the same vocabulary a SkippedRule
+	// carries, so a caller has one set of words for why a Rule is not in the
+	// application whether it was skipped or refused.
+	Code string
+}
+
+func (e RuleNotLowerableError) Error() string {
+	return fmt.Sprintf("Rule %s cannot be lowered to this target: %s", e.ID, e.Reason)
+}
+
+// The codes a SkippedRule can carry. They are the words a caller sees in the
+// CLI's envelope, so a caller has one vocabulary to branch on.
+const (
+	// SkipRelationRuleNeedsReader means a relation rule was asked for without
+	// a reader whose header-detail binding covers its relation. The rule is
+	// lowerable; the read that answers it was not named.
+	SkipRelationRuleNeedsReader = "RELATION_RULE_NEEDS_READER"
+	// SkipReaderMissingAttribute means the named reader does not bring back
+	// every Attribute the Rule reads, so the application would answer
+	// "undecided" for every row it read.
+	SkipReaderMissingAttribute = "READER_MISSING_ATTRIBUTE"
+	// SkipRuleNotLowerable means the lowering refused this Rule for a reason
+	// that is about the Rule's own declaration (an unresolved reference, a
+	// shape no target realizes, a type it does not read). The Reason names it.
+	SkipRuleNotLowerable = "RULE_NOT_LOWERABLE"
+)
 
 // Resources are the Workspace facts a generation needs resolved before it can
 // lower anything: the Rules by ID, the type of every Attribute, and the
@@ -298,12 +350,17 @@ func (r Resources) Select(opts Options) ([]Rule, []goemit.Rule, []SkippedRule, e
 		loweredRule, err := r.lower(rule)
 		if err != nil {
 			if len(opts.Rules) != 0 {
-				return nil, nil, nil, err
+				// The caller named this Rule, so it is not a skip: the
+				// generation is refused, and the refusal carries the Rule and
+				// the reason so a caller can report which Rule to fix. A
+				// RuleNotLowerableError is also what the CLI maps to its own
+				// code, so the refusal is machine-readable on both sides.
+				return nil, nil, nil, RuleNotLowerableError{ID: string(rule.ID), Reason: err.Error(), Code: SkipRuleNotLowerable}
 			}
 			// Selecting every realizable Rule may skip the kinds this
 			// generator does not lower. The skip is reported with its reason;
 			// naming one is still an error above.
-			skipped = append(skipped, SkippedRule{ID: string(rule.ID), Reason: err.Error()})
+			skipped = append(skipped, SkippedRule{ID: string(rule.ID), Reason: err.Error(), Code: SkipRuleNotLowerable})
 			continue
 		}
 		if (loweredRule.Relation != nil || loweredRule.Overlap != nil || loweredRule.RowComparison != nil) && len(opts.Rules) == 0 {
@@ -312,7 +369,8 @@ func (r Resources) Select(opts Options) ([]Rule, []goemit.Rule, []SkippedRule, e
 			// selection. The default selection therefore leaves it out and
 			// says so; naming it with the reader is the supported path.
 			skipped = append(skipped, SkippedRule{ID: string(rule.ID),
-				Reason: "relation-unique, no-overlap and row-set comparison rules are lowered only when named with -rule, because the reader that covers the relation is chosen after the selection"})
+				Reason: "relation-unique, no-overlap and row-set comparison rules are lowered only when named with -rule, because the reader that covers the relation is chosen after the selection",
+				Code:   SkipRelationRuleNeedsReader})
 			continue
 		}
 		selected := newSelectedRule(rule, loweredRule)
@@ -420,14 +478,15 @@ func (r Resources) SelectForReader(reader Reader) ([]Rule, []goemit.Rule, []Skip
 		}
 		loweredRule, err := r.lower(rule)
 		if err != nil {
-			skipped = append(skipped, SkippedRule{ID: string(rule.ID), Reason: err.Error()})
+			skipped = append(skipped, SkippedRule{ID: string(rule.ID), Reason: err.Error(), Code: SkipRuleNotLowerable})
 			continue
 		}
 		selected := newSelectedRule(rule, loweredRule)
 		if selected.RelationUnique || selected.NoOverlap || selected.RowComparison {
 			if reader.Coverage == nil || string(reader.Coverage.Relation) != selected.Relation {
 				skipped = append(skipped, SkippedRule{ID: selected.ID, Reason: fmt.Sprintf(
-					"reader %s does not carry a header-detail coverage of %s, so it cannot answer the relation as a whole", reader.ID, selected.Relation)})
+					"reader %s does not carry a header-detail coverage of %s, so it cannot answer the relation as a whole", reader.ID, selected.Relation),
+					Code: SkipRelationRuleNeedsReader})
 				continue
 			}
 		}
@@ -445,7 +504,8 @@ func (r Resources) SelectForReader(reader Reader) ([]Rule, []goemit.Rule, []Skip
 			}
 			sort.Strings(missing)
 			skipped = append(skipped, SkippedRule{ID: selected.ID, Reason: fmt.Sprintf(
-				"reader %s does not fill the Attribute(s) %s this rule reads", reader.ID, strings.Join(missing, ", "))})
+				"reader %s does not fill the Attribute(s) %s this rule reads", reader.ID, strings.Join(missing, ", ")),
+				Code: SkipReaderMissingAttribute})
 			continue
 		}
 		chosen = append(chosen, selected)
@@ -1111,10 +1171,12 @@ func Generate(opts Options) (Application, error) {
 			continue
 		}
 		if reader == nil {
-			return Application{}, fmt.Errorf("Rule %s reads the rows of %s, but this generation has no reader; name one whose header-detail binding covers that relation", rule.ID, rule.Relation)
+			return Application{}, RuleNotLowerableError{ID: rule.ID, Code: SkipRelationRuleNeedsReader, Reason: fmt.Sprintf(
+				"this generation has no reader whose header-detail binding covers %s", rule.Relation)}
 		}
 		if reader.Coverage == nil || string(reader.Coverage.Relation) != rule.Relation {
-			return Application{}, fmt.Errorf("Rule %s reads the rows of %s, but reader %s does not declare a header-detail binding covering that relation with a resolved coverage", rule.ID, rule.Relation, reader.ID)
+			return Application{}, RuleNotLowerableError{ID: rule.ID, Code: SkipRelationRuleNeedsReader, Reason: fmt.Sprintf(
+				"reader %s does not declare a header-detail binding covering %s with a resolved coverage", reader.ID, rule.Relation)}
 		}
 	}
 	// The input record comes from the same Load the Rules were lowered from.
