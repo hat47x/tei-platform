@@ -21,7 +21,7 @@
 1. **変更範囲が見えなかった** — フィーチャを所有するだけでは「その意味を誰が読むか」が分からなかった。
    → `-trace` に `declares`（所有ファイルが Source Index で宣言する意味ID）と `readers`（それを読む参照。読み手のフィーチャ・ファイル・位置）を追加した。決定表の `decision of`・散文・生成物・実行時 Consumer は含めないことを docs・設計・CLI契約に明記した。
 2. **変更範囲の空が「未使用」と読めた** — 「Source Index が参照を観測していない。未使用や変更安全の証明ではない」と表示する形にした。
-3. **索引へ所有ファイルを書き写す二重記述** — `entry` 行が無いとき、所有する文書をパス順に並べた既定の読み順を `derived: true` として投影するようにした。`examples/decision-table` は実際に `entry` を全部削除し、同じ読み順を保ったまま索引を短くした。順序が設計判断のときだけ `entry` を書く。
+3. **索引へ所有ファイルを書き写す二重記述** — `entry` 行が無いとき、所有する文書をパス順に並べた既定の読み順を `derived: true` として投影するようにした。`examples/decision-table` は実際に `entry` を全部削除し、同じ読み順を保ったまま索引を短くした。`examples/dispatch-reasons` は逆に、規則を先に読む順序を設計判断として `entry` 2行で宣言した。順序が設計判断のときだけ `entry` を書く、という使い分けを二つの既存資産で示している。
 4. **読み順番号が読み手に分かりにくい** — markdown の各項目に「読み順 n」を足し、trace の参照役割を日本語（使用・実装・オーサリング・導出）にした。
 5. **`-recorded` が導出した読み順を著者の変更として二重計上し得た** — 差分比較は `entry` 行（`declaredEntry`）だけを比べ、所有の変化は `source-added`/`source-removed` が担うようにした。試験 `TestDerivedEntriesDoNotCountAsAuthoredReadingOrderChanges` で固定。
 
