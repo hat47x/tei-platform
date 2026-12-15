@@ -22,7 +22,20 @@ worktree `tei-wt-shortage15`、branch `feat/supply-coverage-1215`、base `7e435a
 
 `go test ./tools/reference-remote-supply` 全体もPASS。`ael check` は変更前後で findings=0。
 
+## 追加の検証（実行権限・鮮度・実現方式の一致）
+
+| 検査 | 結果 |
+| --- | --- |
+| 認可失効は境界前に消費側で拒否（境界begins=0）、境界の`StatusDenied`と業務拒否の`StatusDenied`が同一であることを記録 | PASS |
+| 版競合（同一OperationID・異内容）→`resource-conflict`、拒否と読まない | PASS |
+| 拒否時に確定記録も版も変わらない | PASS |
+| 鮮度: 古い観測（1時間前・上限30分）を拒否、新しい観測（5分前）を受理、未来時刻を拒否、再照会の値で不足4→残2 | PASS |
+| local実装と遠隔供給者が同じ照会に同じ可用数を返し、残り不足が一致 | PASS |
+
+**発見（Owner判断候補）**: `effectcommit` は認可拒否と業務拒否（`ErrBusinessDenied`）を同じ `StatusDenied` で返す。結果だけから原因を区別できないため、消費側は自分の現在の認可状態で分類する必要がある。拒否の原因を結果に載せるかは未決判断であり、参照実装はその穴を記録するだけで新しい欄を追加していない。
+
 ## 区別を運ぶ欄
+
 
 - **供給回答と発注**: 回答は `lookup-observed` の観測。発注は別capability `purchase.purchase_request.request` で、effectcommit の Receipt（OperationID・RequestHash）を運ぶ。回答だけでは発注入力が揃わない（消費者の判断が要る）。
 - **計算と外部作用**: 不足算術は参照関数。effectcommit だけが「確定」を運ぶ。
