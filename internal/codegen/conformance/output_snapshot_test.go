@@ -1,6 +1,9 @@
 package conformance
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
 // The adapter may retain its previous output and reuse its backing storage.
 // Its next invocation must not rewrite the kit's earlier observation.
@@ -100,5 +103,67 @@ func TestOutputSnapshotAndCheckInputsKeepTheOriginalObservation(t *testing.T) {
 	assertOriginal(t)
 	if string(design) != "design" {
 		t.Fatalf("a check changed the design: %q", design)
+	}
+}
+
+type exampleMutationAdapter struct {
+	snapshotProbeAdapter
+	execute func(Examples) []ExampleAnswers
+}
+
+func (a exampleMutationAdapter) Execute(_ []byte, _ Output, examples Examples) ([]ExampleAnswers, error) {
+	return a.execute(examples), nil
+}
+
+func TestExecutionKeepsIndependentExampleExpectations(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(*Example)
+		answer ExampleAnswers
+		want   string
+	}{
+		{"honest", func(*Example) {}, ExampleAnswers{Name: "one", Answers: map[string]string{"rule": "satisfied"}}, StatusPass},
+		{"rewrite expectation", func(row *Example) { row.Expect["rule"] = "wrong" }, ExampleAnswers{Name: "one", Answers: map[string]string{"rule": "wrong"}}, StatusFail},
+		{"erase expectation", func(row *Example) { delete(row.Expect, "rule") }, ExampleAnswers{Name: "one"}, StatusFail},
+		{"replace row name", func(row *Example) { row.Name = "other" }, ExampleAnswers{Name: "other", Answers: map[string]string{"rule": "satisfied"}}, StatusFail},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			original := "input"
+			examples := Examples{Rows: []Example{{
+				Name: "one",
+				Values: map[string]*string{"value": &original, "null": nil},
+				Expect: map[string]string{"rule": "satisfied"},
+			}}}
+			adapter := exampleMutationAdapter{execute: func(received Examples) []ExampleAnswers {
+				row := &received.Rows[0]
+				if row.Values["value"] == nil || *row.Values["value"] != "input" {
+					t.Fatalf("adapter did not receive the declared input: %+v", row.Values)
+				}
+				if v, ok := row.Values["null"]; !ok || v != nil {
+					t.Fatal("explicit NULL was not preserved")
+				}
+				if _, ok := row.Values["missing"]; ok {
+					t.Fatal("an unfetched input was invented")
+				}
+				*row.Values["value"] = "changed"
+				delete(row.Values, "null")
+				row.Values["missing"] = nil
+				tc.mutate(row)
+				return []ExampleAnswers{tc.answer}
+			}}
+			got := checkExecution(adapter, []byte("design"), Output{}, nil, examples)
+			if got.Status != tc.want {
+				t.Fatalf("execution = %+v, want %q", got, tc.want)
+			}
+			want := "input"
+			expected := Examples{Rows: []Example{{
+				Name: "one",
+				Values: map[string]*string{"value": &want, "null": nil},
+				Expect: map[string]string{"rule": "satisfied"},
+			}}}
+			if !reflect.DeepEqual(examples, expected) {
+				t.Fatalf("adapter changed the independent examples: %+v", examples)
+			}
+		})
 	}
 }
