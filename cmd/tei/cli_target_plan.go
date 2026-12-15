@@ -92,6 +92,7 @@ func runTargetPlanCommand(cli targetCLIArgs, app targetgen.Application, out io.W
 		Plan:          &plan,
 		Boundary:      targetPlanBoundaryFor(cli.place),
 	}
+	reportTargetSkippedRules(&result, app)
 	return emitResult(out, resultEnvelope(targetCommand, "plan", result), 0)
 }
 

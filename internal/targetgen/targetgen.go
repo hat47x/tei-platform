@@ -369,7 +369,7 @@ func (r Resources) Select(opts Options) ([]Rule, []goemit.Rule, []SkippedRule, e
 			// selection. The default selection therefore leaves it out and
 			// says so; naming it with the reader is the supported path.
 			skipped = append(skipped, SkippedRule{ID: string(rule.ID),
-				Reason: "relation-unique, no-overlap and row-set comparison rules are lowered only when named with -rule, because the reader that covers the relation is chosen after the selection",
+				Reason: fmt.Sprintf("relation-unique, no-overlap and row-set comparison rules are skipped by default unless a reader is explicitly selected with -reader; choose a reader with a header-detail binding for %s and the required columns (optionally add -rule to narrow the selection)", rule.Relation),
 				Code:   SkipRelationRuleNeedsReader})
 			continue
 		}

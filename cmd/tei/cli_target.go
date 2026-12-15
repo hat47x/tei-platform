@@ -505,15 +505,7 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		Examples:      examples,
 		Boundary:      targetResultBoundary(cli.place, cli.verifyExamples),
 	}
-	result.SkippedRules = targetSkippedRules(app)
-	if len(result.SkippedRules) != 0 {
-		// The default selection takes every rule the generator can realize and
-		// reports the rest: a caller that omitted -rule can see which rules its
-		// application does not carry instead of inferring it from the rule list.
-		result.Warnings = append(result.Warnings, fmt.Sprintf(
-			"%d rule(s) were not lowered because the Go application target does not lower them; see skippedRules",
-			len(result.SkippedRules)))
-	}
+	reportTargetSkippedRules(&result, app)
 	return emitResult(out, resultEnvelope(targetCommand, "generate", result), 0)
 }
 
@@ -569,6 +561,18 @@ func generateGoTarget(cli targetCLIArgs) (targetgen.Application, string, error) 
 		app.Input.ExternalInputs = append(app.Input.ExternalInputs, *executable)
 	}
 	return app, "", nil
+}
+
+func reportTargetSkippedRules(result *targetResult, app targetgen.Application) {
+	result.SkippedRules = targetSkippedRules(app)
+	if len(result.SkippedRules) != 0 {
+		// The default selection takes every rule the generator can realize and
+		// reports the rest: a caller that omitted -rule can see which rules its
+		// application does not carry instead of inferring it from the rule list.
+		result.Warnings = append(result.Warnings, fmt.Sprintf(
+			"%d rule(s) were not lowered for this rule selection; see skippedRules for details",
+			len(result.SkippedRules)))
+	}
 }
 
 // targetSkippedRules projects the Rules the default selection did not lower.
