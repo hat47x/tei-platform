@@ -56,6 +56,7 @@
 | [`reference-rule-candidate-discovery/`](../reference-rule-candidate-discovery/) | 入出力例から複数の規則仮説を提示し、境界例で割れる点を示す読取り専用の参照 |
 | [`reference-runtime-change-instruction/`](../reference-runtime-change-instruction/) | 動作中の画面からの変更指示を設計対象へ結び付け、見た目・業務規則・認可の変更を分ける参照 |
 | [`reference-scenario-state-diff/`](../reference-scenario-state-diff/) | 型付きDataset/Snapshotの検証と、Scenario期待値・観測の差の読取り専用参照 |
+| [`reference-standard-component-binding/`](../reference-standard-component-binding/) | プラグインの標準業務部品（ログイン・組織・ワークフロー・ジョブ）を案件のSemantic属性へ結ぶ項目群・Context・標準機能注入の参照。解決・診断・Plugin定義/Environment選択の読取りを確認し、実Plugin・実行権限・意味受理は扱わない |
 | [`reference-scoped-query-preflight/`](../reference-scoped-query-preflight/) | 認可済み行スコープを物理SQLへ適用できるかを実行前に判定する参照 |
 | [`reference-tool-neutral-development/`](../reference-tool-neutral-development/) | 特定の開発道具
 | [`reference-unit-conversion/`](../reference-unit-conversion/) | 数量族の操作の参照実装。宣言された換算係数で2つの単位の間を換算し、係数の未宣言と単位種の不一致を計算せずに拒否する（#4660 TA-05 の還元） |に依存しない作業経路の確認 |

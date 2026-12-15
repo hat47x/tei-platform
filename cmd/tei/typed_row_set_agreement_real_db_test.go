@@ -103,7 +103,15 @@ func typedRowSetWorkspace(t *testing.T) string {
 		"rule sales.order_line.quantity_within_2_10:\n" +
 		"  sales.order_line.quantity is sales.every_within low: 2 high: 10 per sales.order.lines\n\n" +
 		"rule sales.order_line.quantity_outside_2_10:\n" +
-		"  sales.order_line.quantity is sales.some_outside low: 2 high: 10 per sales.order.lines\n" +
+		"  sales.order_line.quantity is sales.some_outside low: 2 high: 10 per sales.order.lines\n\n" +
+		"operator sales.any_every_same_as:\n" +
+		"  takes value: any of each row\n" +
+		"  takes other: any\n" +
+		"  refutes on some rows\n\n" +
+		"rule sales.order_line.quantity_same_as_ten:\n" +
+		"  sales.order_line.quantity is sales.any_every_same_as other: 10 per sales.order.lines\n\n" +
+		"rule sales.order_line.quantity_same_as_item_code:\n" +
+		"  sales.order_line.quantity is sales.any_every_same_as other: sales.order_line.item_code per sales.order.lines\n" +
 		"```\n"
 	if err := os.WriteFile(filepath.Join(root, "semantic", "sales", "zz-typed-row-set.tei.md"), []byte(document), 0o644); err != nil {
 		t.Fatal(err)
@@ -122,7 +130,8 @@ func typedRowSetWorkspace(t *testing.T) string {
 		"  - operator: sales.every_is_true\n    use: tei.truth.every-is-true\n" +
 		"  - operator: sales.some_is_false\n    use: tei.truth.some-is-false\n" +
 		"  - operator: sales.every_within\n    use: tei.number.every-within\n" +
-		"  - operator: sales.some_outside\n    use: tei.number.some-outside\n"
+		"  - operator: sales.some_outside\n    use: tei.number.some-outside\n" +
+		"  - operator: sales.any_every_same_as\n    use: tei.any.every-same-as\n"
 	if err := os.WriteFile(manifest, []byte(string(manifestData)+addition), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +154,9 @@ func typedRowSetWorkspace(t *testing.T) string {
 		"    uses validation sales.order.lines.every_line_settled\n"+
 		"    uses validation sales.order.lines.some_line_unsettled\n"+
 		"    uses validation sales.order_line.quantity_within_2_10\n"+
-		"    uses validation sales.order_line.quantity_outside_2_10\n", 1)
+		"    uses validation sales.order_line.quantity_outside_2_10\n"+
+		"    uses validation sales.order_line.quantity_same_as_ten\n"+
+		"    uses validation sales.order_line.quantity_same_as_item_code\n", 1)
 	if err := os.WriteFile(applicationPath, []byte(edited), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -174,6 +185,8 @@ func TestTheViewAndTheGeneratedApplicationAgreeOnTypedRowSets(t *testing.T) {
 		"sales.order.lines.some_line_unsettled",
 		"sales.order_line.quantity_within_2_10",
 		"sales.order_line.quantity_outside_2_10",
+		"sales.order_line.quantity_same_as_ten",
+		"sales.order_line.quantity_same_as_item_code",
 	}
 	application := buildNoOverlapApplication(t, root,
 		"sales_core/sales_core.order_line/find_by_order/sql/postgres", rules...)
@@ -188,52 +201,60 @@ func TestTheViewAndTheGeneratedApplicationAgreeOnTypedRowSets(t *testing.T) {
 		reasons map[string]string
 	}{
 		{"4701", map[string]string{
-			"sales.order_line.shipped_not_before_april": "satisfied",
-			"sales.order_line.shipped_not_after_april":  "not-satisfied",
-			"sales.order.lines.every_line_present":      "satisfied",
-			"sales.order.lines.some_line_absent":        "not-satisfied",
-			"sales.order.lines.item_code_non_empty":     "satisfied",
-			"sales.order.lines.item_code_same_as_m100":  "satisfied",
-			"sales.order.lines.every_line_settled":      "not-satisfied",
-			"sales.order.lines.some_line_unsettled":     "satisfied",
-			"sales.order_line.quantity_within_2_10":     "satisfied",
-			"sales.order_line.quantity_outside_2_10":    "not-satisfied",
+			"sales.order_line.shipped_not_before_april":   "satisfied",
+			"sales.order_line.shipped_not_after_april":    "not-satisfied",
+			"sales.order.lines.every_line_present":        "satisfied",
+			"sales.order.lines.some_line_absent":          "not-satisfied",
+			"sales.order.lines.item_code_non_empty":       "satisfied",
+			"sales.order.lines.item_code_same_as_m100":    "satisfied",
+			"sales.order.lines.every_line_settled":        "not-satisfied",
+			"sales.order.lines.some_line_unsettled":       "satisfied",
+			"sales.order_line.quantity_within_2_10":       "satisfied",
+			"sales.order_line.quantity_outside_2_10":      "not-satisfied",
+			"sales.order_line.quantity_same_as_ten":       "satisfied",
+			"sales.order_line.quantity_same_as_item_code": "not-satisfied",
 		}, nil},
 		{"4702", map[string]string{
-			"sales.order_line.shipped_not_before_april": "not-satisfied",
-			"sales.order_line.shipped_not_after_april":  "satisfied",
-			"sales.order.lines.every_line_present":      "satisfied",
-			"sales.order.lines.some_line_absent":        "not-satisfied",
-			"sales.order.lines.item_code_non_empty":     "satisfied",
-			"sales.order.lines.item_code_same_as_m100":  "not-satisfied",
-			"sales.order.lines.every_line_settled":      "satisfied",
-			"sales.order.lines.some_line_unsettled":     "not-satisfied",
-			"sales.order_line.quantity_within_2_10":     "satisfied",
-			"sales.order_line.quantity_outside_2_10":    "not-satisfied",
+			"sales.order_line.shipped_not_before_april":   "not-satisfied",
+			"sales.order_line.shipped_not_after_april":    "satisfied",
+			"sales.order.lines.every_line_present":        "satisfied",
+			"sales.order.lines.some_line_absent":          "not-satisfied",
+			"sales.order.lines.item_code_non_empty":       "satisfied",
+			"sales.order.lines.item_code_same_as_m100":    "not-satisfied",
+			"sales.order.lines.every_line_settled":        "satisfied",
+			"sales.order.lines.some_line_unsettled":       "not-satisfied",
+			"sales.order_line.quantity_within_2_10":       "satisfied",
+			"sales.order_line.quantity_outside_2_10":      "not-satisfied",
+			"sales.order_line.quantity_same_as_ten":       "not-satisfied",
+			"sales.order_line.quantity_same_as_item_code": "not-satisfied",
 		}, nil},
 		{"4703", map[string]string{
-			"sales.order_line.shipped_not_before_april": "satisfied",
-			"sales.order_line.shipped_not_after_april":  "satisfied",
-			"sales.order.lines.every_line_present":      "satisfied",
-			"sales.order.lines.some_line_absent":        "not-satisfied",
-			"sales.order.lines.item_code_non_empty":     "satisfied",
-			"sales.order.lines.item_code_same_as_m100":  "satisfied",
-			"sales.order.lines.every_line_settled":      "satisfied",
-			"sales.order.lines.some_line_unsettled":     "not-satisfied",
-			"sales.order_line.quantity_within_2_10":     "satisfied",
-			"sales.order_line.quantity_outside_2_10":    "not-satisfied",
+			"sales.order_line.shipped_not_before_april":   "satisfied",
+			"sales.order_line.shipped_not_after_april":    "satisfied",
+			"sales.order.lines.every_line_present":        "satisfied",
+			"sales.order.lines.some_line_absent":          "not-satisfied",
+			"sales.order.lines.item_code_non_empty":       "satisfied",
+			"sales.order.lines.item_code_same_as_m100":    "satisfied",
+			"sales.order.lines.every_line_settled":        "satisfied",
+			"sales.order.lines.some_line_unsettled":       "not-satisfied",
+			"sales.order_line.quantity_within_2_10":       "satisfied",
+			"sales.order_line.quantity_outside_2_10":      "not-satisfied",
+			"sales.order_line.quantity_same_as_ten":       "satisfied",
+			"sales.order_line.quantity_same_as_item_code": "satisfied",
 		}, nil},
 		{"4704", map[string]string{
-			"sales.order_line.shipped_not_before_april": "undecided",
-			"sales.order_line.shipped_not_after_april":  "undecided",
-			"sales.order.lines.every_line_present":      "not-satisfied",
-			"sales.order.lines.some_line_absent":        "satisfied",
-			"sales.order.lines.item_code_non_empty":     "satisfied",
-			"sales.order.lines.item_code_same_as_m100":  "satisfied",
-			"sales.order.lines.every_line_settled":      "undecided",
-			"sales.order.lines.some_line_unsettled":     "undecided",
-			"sales.order_line.quantity_within_2_10":     "satisfied",
-			"sales.order_line.quantity_outside_2_10":    "not-satisfied",
+			"sales.order_line.shipped_not_before_april":   "undecided",
+			"sales.order_line.shipped_not_after_april":    "undecided",
+			"sales.order.lines.every_line_present":        "not-satisfied",
+			"sales.order.lines.some_line_absent":          "satisfied",
+			"sales.order.lines.item_code_non_empty":       "satisfied",
+			"sales.order.lines.item_code_same_as_m100":    "satisfied",
+			"sales.order.lines.every_line_settled":        "undecided",
+			"sales.order.lines.some_line_unsettled":       "undecided",
+			"sales.order_line.quantity_within_2_10":       "satisfied",
+			"sales.order_line.quantity_outside_2_10":      "not-satisfied",
+			"sales.order_line.quantity_same_as_ten":       "satisfied",
+			"sales.order_line.quantity_same_as_item_code": "not-satisfied",
 		}, map[string]string{
 			"sales.order_line.shipped_not_before_april": "value-null (attribute sales.order_line.shipped_on)",
 			"sales.order_line.shipped_not_after_april":  "value-null (attribute sales.order_line.shipped_on)",
