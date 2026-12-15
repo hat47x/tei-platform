@@ -53,12 +53,18 @@ type OperationContract struct {
 	DetailSet *DetailSetContract `json:"detailSet,omitempty"`
 	// Concurrency names how a concurrent change is detected; empty means the
 	// contract derived no method, which is a gap rather than "last write wins".
-	Concurrency     string            `json:"concurrency,omitempty"`
-	Outcomes        []ContractOutcome `json:"outcomes,omitempty"`
-	Binding         string            `json:"binding,omitempty"`
-	Autonomy        string            `json:"autonomy,omitempty"`
-	Basis           string            `json:"basis,omitempty"`
-	AuthorityLimits []string          `json:"authorityLimits"`
+	Concurrency string            `json:"concurrency,omitempty"`
+	Outcomes    []ContractOutcome `json:"outcomes,omitempty"`
+	Binding     string            `json:"binding,omitempty"`
+	Autonomy    string            `json:"autonomy,omitempty"`
+	Basis       string            `json:"basis,omitempty"`
+	// Execution is the execution face of this operation: run-plan membership,
+	// order, dependencies, resume, effect and unknown-effect policy, retry,
+	// resources, evidence and delegation. It is derived only from declarations
+	// that already exist; absence means the operation is not named by a
+	// run-plan, not that it cannot be executed.
+	Execution       *OperationExecution `json:"execution,omitempty"`
+	AuthorityLimits []string            `json:"authorityLimits"`
 }
 
 // DetailSetContract is the multi-level half of a save_collection operation.
@@ -311,6 +317,7 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 	// The attribute facets are derived last: editability reads the update scope,
 	// which is already stated above, so the facet and the scope cannot disagree.
 	out.AttributeContract = attributeContractFor(world, out, data)
+	out.Execution = operationExecutionFor(world, operation)
 	return out, nil
 }
 

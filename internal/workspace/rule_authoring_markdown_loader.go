@@ -7,6 +7,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/semantic"
+	"tei/internal/sourceindex"
 	"tei/internal/syntax"
 )
 
@@ -17,6 +18,23 @@ type loadSourceAnchor struct {
 	File  string
 	Start int
 	End   int
+	// The constrained attribute is a navigable use, not a second declaration
+	// or evidence that a rename can rewrite this language.
+	ruleSubject *sourceindex.Reference
+}
+
+// MarkdownRuleSubjectUsages reports only the subject token of each accepted
+// rule. It does not infer reads from examples, prose or operator inputs.
+func (r Result) MarkdownRuleSubjectUsages(subject sourceindex.Subject) []sourceindex.Reference {
+	var uses []sourceindex.Reference
+	if subject.Kind == "semantic-attribute" {
+		for _, anchor := range r.sourceAnchors {
+			if use := anchor.ruleSubject; use != nil && use.Subject == subject {
+				uses = append(uses, *use)
+			}
+		}
+	}
+	return uses
 }
 
 func joinWorkspacePath(root, slashPath string) string {
@@ -654,7 +672,14 @@ func mergeAuthoringMarkdown(root string, r *Result, filename string, regions []s
 		}
 		for i, validation := range region.Rules.Value.Validations {
 			r.World.Semantics[idx].Validations = append(r.World.Semantics[idx].Validations, validation)
-			record("semantic-validation:"+string(validation.ID), file.Rules[i].IDSpan)
+			key := "semantic-validation:" + string(validation.ID)
+			record(key, file.Rules[i].IDSpan)
+			anchor := r.sourceAnchors[key]
+			anchor.ruleSubject = &sourceindex.Reference{
+				Subject:      sourceindex.Subject{Kind: "semantic-attribute", ID: string(validation.Attribute)},
+				ArtifactPath: relative, Range: sourceRange(file.Rules[i].SubjectSpan), Role: sourceindex.RoleUsage,
+			}
+			r.sourceAnchors[key] = anchor
 			definitions++
 		}
 		for i, operator := range region.Rules.Value.Operators {

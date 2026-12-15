@@ -449,6 +449,7 @@ func TestDiscoveredRepositoryReadmesPass(t *testing.T) {
 		"tools/reference-planning-cpm/README.md": {"P1-base-schedule", "P2-comparison-reported", "P3-cycle-is-not-zero"},
 		"examples/stock-ledger/README.md":        {"S1-ledger-validates", "S2-record-operation-effects", "S3-on-hand-in-transaction", "S4-data-linkage-declared"},
 		"examples/first-workspace/README.md":     {"W1-minimal-workspace-validates", "W2-source-location", "W3-world-normalized-meaning"},
+		"ael/README.md":                          {"A1-repository-clean", "A2-undeclared-package"},
 	}
 	seen := map[string]map[string]bool{}
 	for _, path := range paths {

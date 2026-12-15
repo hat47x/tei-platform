@@ -168,6 +168,11 @@ if [[ "$docs_only" == false ]]; then
   else
     printf 'tei ael verify skipped: set TEI_AEL_VERIFY=1 to run the declaration\x27s command conditions\n' >&2
   fi
+  # README-driven BDD makes the human-readable contract runnable with its
+  # independently authored Expected. Discover the full repo set so adding an
+  # eligible README cannot silently escape CI; this runs only in the full/code
+  # health path, not the docs-only plan checks.
+  run_step "readme-bdd -discover (all README contracts)" go run ./tools/readme-bdd -discover -json
 else
   # --docs-only: the plan/documentation checks. They read plan/ and docs/ rather
   # than Go packages, so a plan/docs-only change can break these while leaving
