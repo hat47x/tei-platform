@@ -1175,12 +1175,13 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestMaxLengthAgainstRealPostgresCountsCodePoints$",
+      "pattern": "^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestMaxLengthAgainstRealPostgres(CountsCodePoints|CombiningAndAstral)$",
       "tests": [
         "TestConcurrentDigestSavesIncludeAnEmptyReplacement",
         "TestConcurrentDigestSavesOnDifferentParentsBothApply",
         "TestConcurrentDigestSavesSerializeOnTheParentRow",
         "TestConcurrentExpectedStateUpdatesSerializeOnOneRow",
+        "TestMaxLengthAgainstRealPostgresCombiningAndAstral",
         "TestMaxLengthAgainstRealPostgresCountsCodePoints",
         "TestTheAdapterWritesAgainstRealPostgres",
         "TestTheReferenceCreatePathRunsAgainstRealPostgres"
