@@ -39,6 +39,24 @@ func TestGeneratedScreenFormReachesTheReceiptRoute(t *testing.T) {
 	_, runner, grant := newAggregateFixture(t, dsn)
 
 	world, _ := loadWorld(t)
+	// The shared fixture declares two capabilities that can replace the same
+	// relation (school.enrollment.save_all and save_all_direct). The derivation
+	// refuses to choose one by ID (#8095 S-8095-ID1, fail-closed), so the
+	// shipped workspace derives no collection operation. This HTTP case needs
+	// ONE derivable collection operation: it removes the direct capability from
+	// an in-memory copy of the World (the shipped workspace stays unchanged;
+	// case12/13 still exercise save_all_direct directly).
+	withoutDirect := world
+	for i := range withoutDirect.Semantics {
+		caps := withoutDirect.Semantics[i].Capabilities[:0:0]
+		for _, capability := range withoutDirect.Semantics[i].Capabilities {
+			if capability.ID != "school.enrollment.save_all_direct" {
+				caps = append(caps, capability)
+			}
+		}
+		withoutDirect.Semantics[i].Capabilities = caps
+	}
+	world = withoutDirect
 	ensureTables(t, writer, world)
 	seedCoursesAndEnrollments(t, writer)
 
