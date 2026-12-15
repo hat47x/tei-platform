@@ -4,16 +4,15 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"tei/internal/composition"
 	"tei/internal/externalcall"
@@ -132,38 +131,18 @@ func remoteRealization(t *testing.T, baseURL, token string) func(context.Context
 		if err != nil {
 			return supplyAnswer{}, fmt.Errorf("plan the inquiry result: %w", err)
 		}
-		observed, err := externalcall.PerformLookup(ctx, contract, binding, lookupPlan, token, nil)
+		// Capture the bytes read by the one bounded lookup, rather than making
+		// a second request whose answer might not match the observation.
+		capture := &captureLookupTransport{}
+		client := &http.Client{Transport: capture, Timeout: time.Duration(binding.TimeoutMS) * time.Millisecond}
+		observed, err := externalcall.PerformLookup(ctx, contract, binding, lookupPlan, token, client)
 		if err != nil {
 			return supplyAnswer{}, fmt.Errorf("inquire the result: %w", err)
 		}
-		if observed.Outcome != externalcall.OutcomeLookupObserved || observed.Lookup == nil {
+		if observed.Outcome != externalcall.OutcomeLookupObserved || observed.Lookup == nil || observed.Lookup.Status != http.StatusOK {
 			return supplyAnswer{}, fmt.Errorf("result inquiry outcome %s", observed.Outcome)
 		}
-		// The answer body is the receiver's business result. Reading it is the
-		// caller's own act against the disclosed endpoint; the observation
-		// above (status, digest, conformance) is what externalcall reports.
-		answerURL, err := url.Parse(strings.ReplaceAll(baseURL, "PLACEHOLDER", "") + strings.ReplaceAll(binding.Lookup.Path, "{idempotencyKey}", key))
-		if err != nil {
-			return supplyAnswer{}, fmt.Errorf("answer url: %w", err)
-		}
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, answerURL.String(), nil)
-		if err != nil {
-			return supplyAnswer{}, err
-		}
-		request.Header.Set("Authorization", "Bearer "+token)
-		response, err := http.DefaultClient.Do(request)
-		if err != nil {
-			return supplyAnswer{}, fmt.Errorf("read the answer: %w", err)
-		}
-		defer response.Body.Close()
-		if response.StatusCode != http.StatusOK {
-			return supplyAnswer{}, fmt.Errorf("answer status %d", response.StatusCode)
-		}
-		var answer supplyAnswer
-		if err := json.NewDecoder(response.Body).Decode(&answer); err != nil {
-			return supplyAnswer{}, fmt.Errorf("decode the answer: %w", err)
-		}
-		return answer, nil
+		return readSupplyAnswer(capture.body.Bytes(), observed.Lookup.BodyDigest, inquiry.ItemCode)
 	}
 }
 
@@ -263,9 +242,13 @@ func TestTheSameContractIsServedLocallyAndRemotely(t *testing.T) {
 		if localBinding.ProviderID != "supply-local" {
 			t.Fatalf("local binding = %+v", localBinding)
 		}
+		before := server.Hits()
 		remoteAnswer, remoteBinding, err := remote.Invoke(context.Background(), inquiry)
 		if err != nil {
 			t.Fatalf("remote %s: %v", item, err)
+		}
+		if got := server.Hits() - before; got != 2 {
+			t.Fatalf("remote requests = %d, want one send and one lookup", got)
 		}
 		if remoteAnswer != want {
 			t.Fatalf("remote answer = %+v, want the same business answer as local", remoteAnswer)
