@@ -91,3 +91,12 @@ go run ./cmd/tei project-index -workspace examples/decision-table -trace sales.s
 トークンではないため、記録された Source Index には入れていません。`-trace` が
 Load の結果と一緒に合成して表示します。決定表が答えを返すことと、その表を
 書き換えられることは別です。
+
+<!-- project-index:start -->
+## 設計資産の読み順
+
+- [送料区分](semantic/sales/index.tei.md) — 購入額から送料の区分を決める演算子と決定表。（読み順 1）
+  - 最初に読む（所有から導出）: [semantic/sales/operators.tei.md](semantic/sales/operators.tei.md)
+  - 最初に読む（所有から導出）: [semantic/sales/shipping-band.tei.md](semantic/sales/shipping-band.tei.md)
+  - 最初に読む（所有から導出）: [semantic/sales/shipping.tei](semantic/sales/shipping.tei)
+<!-- project-index:end -->

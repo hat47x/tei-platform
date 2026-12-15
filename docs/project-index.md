@@ -164,8 +164,9 @@ tei project-index -workspace <work-dir> -trace sales -format text
 
 - 開始・終了マーカーの間だけを丸ごと差し替えられます。周りの散文は触りません。
 - リンクは**作業領域のルートからの相対パス**です。README を別のディレクトリへ置く場合は、リンクの基準を読み手が調整してください。
-- 見出しは `## 設計資産の読み順` で、README-BDD の BDD 節とは別の見出しです。同じ README に併存させる前提で、BDD の節探索にこの節を BDD として読ませません。README-BDD 側の実装（#8817）との結合試験はまだ行っていません。
-- 生成した節は投影です。索引を直したら再生成し、古い節を残さないでください。
+- 見出しは `## 設計資産の読み順` で、README-BDD の BDD 節とは別の見出しです。同じ README に併存させる前提で、BDD の節探索にこの節を BDD として読ませません。
+- **節が古くなったことは検査で分かります。** `cmd/tei/project_index_readme_test.go` の `TestEveryIndexBlockInTheExamplesIsTheCurrentProjection` が、`examples/` 配下で `tei.workspace.yaml` と隣り合う README の `project-index:start`／`end` の間を**現在の投影と丸ごと比べ**、ずれていれば作り直すべき内容を示して落ちます。マーカーの無い README は対象外なので、読み順を載せない選択は自由です。
+- 生成した節は投影です。索引を直したら同じコマンドで作り直してください。手で書き足した行は検査で落ちます。
 
 ### 記録した地図と比べる
 
