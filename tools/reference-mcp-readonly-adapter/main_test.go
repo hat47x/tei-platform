@@ -26,11 +26,11 @@ func referenceWorkspace(t *testing.T) string {
 	return root
 }
 
-// The adapter must expose exactly the six read-only operations and no other
+// The adapter must expose exactly the seven read-only operations and no other
 // tool, so a client cannot reach a write, acceptance, deployment, or grant path
 // through it (#3400).
 func TestAdapterAdvertisesOnlyReadOnlyOperations(t *testing.T) {
-	want := []string{"tei_model_catalog", "tei_model_locate", "tei_model_overview", "tei_inspect", "tei_trace", "tei_validate"}
+	want := []string{"tei_model_catalog", "tei_model_locate", "tei_model_overview", "tei_inspect", "tei_inspect_rule_dependencies", "tei_trace", "tei_validate"}
 	tools := toolList()
 	if len(tools) != len(want) {
 		t.Fatalf("tool count = %d, want %d", len(tools), len(want))

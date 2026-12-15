@@ -25,6 +25,8 @@ import (
 	"sort"
 	"strings"
 
+	"tei/internal/core"
+	"tei/internal/inspectoradapter"
 	"tei/internal/modelref"
 	"tei/internal/operations"
 	"tei/internal/sourceindex"
@@ -389,6 +391,20 @@ func toolList() []tool {
 			},
 		},
 		{
+			Name:        "tei_inspect_rule_dependencies",
+			Description: "Read declared direct rule dependencies in the fixed local Workspace (same result as `tei inspect-rule-dependencies`; not actual reads or disclosure permission).",
+			InputSchema: map[string]any{
+				"type":                 "object",
+				"required":             []string{"subjectKind", "subjectId"},
+				"additionalProperties": false,
+				"properties": map[string]any{
+					"subjectKind":         map[string]any{"type": "string", "enum": []string{"semantic-validation"}},
+					"subjectId":           map[string]any{"type": "string", "minLength": 1},
+					"expectedFingerprint": map[string]any{"type": "string", "minLength": 1},
+				},
+			},
+		},
+		{
 			Name:        "tei_trace",
 			Description: "Trace declared direct references of one subject (same result as `tei trace`).",
 			InputSchema: map[string]any{
@@ -579,6 +595,8 @@ func dispatch(name string, arguments map[string]json.RawMessage, workspace strin
 			return errorEnvelope("tei.cli.inspect/v0", err), true, nil
 		}
 		return okEnvelope("tei.cli.inspect/v0", result), false, nil
+	case "tei_inspect_rule_dependencies":
+		return readRuleDependencies(arguments, workspace, inspectoradapter.NewLocalInspectorHost)
 	case "tei_trace":
 		if err := rejectUnknownArguments(arguments, "scope", "subjectKind", "subjectId",
 			"direction", "mode", "offset", "limit", "expectedFingerprint"); err != nil {
@@ -628,6 +646,41 @@ func dispatch(name string, arguments map[string]json.RawMessage, workspace strin
 	default:
 		return nil, false, fmt.Errorf("unknown tool %q", name)
 	}
+}
+
+// readRuleDependencies uses the same selected-reader and limited projection
+// as the CLI. The root is Host-supplied, never an argument of the tool.
+// This reference stdio route assumes the local caller is already entitled
+// to the opened Workspace; it does not authorize external disclosure.
+func readRuleDependencies(arguments map[string]json.RawMessage, workspace string, compose func() (*inspectoradapter.LocalInspectorHost, error)) (any, bool, error) {
+	const schema = "tei.cli.inspect-rule-dependencies/v0"
+	if err := rejectUnknownArguments(arguments, "subjectKind", "subjectId", "expectedFingerprint"); err != nil {
+		return nil, false, err
+	}
+	kind, id, err := requireSubject(arguments)
+	if err != nil {
+		return nil, false, err
+	}
+	if kind != "semantic-validation" || strings.TrimSpace(id) != id {
+		return nil, false, fmt.Errorf("rule dependencies require an exact semantic-validation subject")
+	}
+	expected, err := optionalString(arguments, "expectedFingerprint", "")
+	if err != nil {
+		return nil, false, err
+	}
+	var reader inspectoradapter.RuleDependencyReader
+	host, err := compose()
+	if err == nil && host != nil {
+		selected, bindErr := host.BindRuleDependencies(workspace)
+		if bindErr == nil {
+			reader = selected
+		}
+	}
+	value, failure := inspectoradapter.ReadRuleDependencyProjection(reader, core.CanonicalID(id), expected)
+	if failure != nil {
+		return operationFailureEnvelope(schema, failure.Code, failure.Message), true, nil
+	}
+	return okEnvelope(schema, value), false, nil
 }
 
 // operationFailureEnvelope carries a typed operation failure that is not a load
