@@ -181,6 +181,37 @@ func TestRelationQueryOnSQLiteJoinsThroughTheAlias(t *testing.T) {
 		{"O2", "Pen"}:   1,
 		{"O3", nil}:     1,
 	})
+
+	// Batch is an internal fetch boundary, not an ordering guarantee. Use
+	// explicit ordering and no declared page to isolate column preservation.
+	for _, tc := range []struct {
+		name   string
+		filter string
+		want   [][]any
+	}{
+		{"empty", "orders.id = 'absent'", [][]any{}},
+		{"exact batch", "orders.id <= 'O2'", [][]any{{"O1", "Alice"}, {"O2", "Bob"}}},
+		{"short last batch", "orders.id <= 'O3'", [][]any{{"O1", "Alice"}, {"O2", "Bob"}, {"O3", nil}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, mode := range []query.RelationFetchMode{query.RelationFetchModeEager, query.RelationFetchModeBatch} {
+				t.Run(string(mode), func(t *testing.T) {
+					q := single
+					q.Query.FetchMode = mode
+					q.Query.BatchSize = 2
+					q.Query.Filters = []query.Filter{{Expression: tc.filter}}
+					q.Query.Sorts = []query.Sort{{Expression: "orders.id asc"}}
+					got, err := executor.ExecuteRelationQuery(ctx, q, application.DatabaseRequirement{TargetDatabase: "master_data"}, nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !reflect.DeepEqual(got.Raw.Columns, []string{"id", "name"}) || !reflect.DeepEqual(got.Raw.Rows, tc.want) {
+						t.Fatalf("columns/rows = %v/%v, want [id name]/%v", got.Raw.Columns, got.Raw.Rows, tc.want)
+					}
+				})
+			}
+		})
+	}
 }
 
 // Both queries select the mapped physical columns id and name. Preserve
