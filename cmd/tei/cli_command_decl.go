@@ -1,5 +1,7 @@
 package main
 
+import "strings"
+
 // cliCommandDecl is the single declaration of one advertised command (#6961
 // order 4). It is the same information cliCommandRecord publishes, written once:
 // the prose rules, the output and the closed value sets live here, and the
@@ -147,7 +149,7 @@ var (
 	threeElementCommandDecl = cliCommandDecl{
 		Name:          "three-element",
 		Effect:        "read-only",
-		Required:      []string{"a subcommand: dev-check|diagnose-progress|check-rows|persistence|test-data|diagnose|validate|crud|crud-snapshot|crud-cell|cross-reference|diff|obligation-regression|obligations|impact|merge|rea-intake|rea-candidates|rea-compare"},
+		Required:      []string{"a subcommand: " + strings.Join(threeElementSubcommandNames(), "|")},
 		Optional:      []string{"flags are specific to each subcommand; consult its help"},
 		Output:        "json",
 		SchemaVersion: "tei.cli.three-element/v0",
