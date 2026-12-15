@@ -85,5 +85,10 @@ func runThreeElementMerge(args []string, out io.Writer) (int, error) {
 		OKScope:       threeelement.OKScopeMergeProposedOnly,
 		Result:        merge,
 	}
+	// Preserve the proposal for inspection, but do not signal a successful
+	// validation to a caller using the exit code as a gate.
+	if len(merge.InputProblems) != 0 {
+		return writeThreeElementResponse(out, response, 1)
+	}
 	return writeThreeElementResponse(out, response, 0)
 }
