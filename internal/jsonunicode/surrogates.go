@@ -23,7 +23,7 @@ func RejectUnpairedSurrogates(raw []byte) error {
 			if i+6 > len(raw) {
 				return fmt.Errorf("JSON contains an incomplete Unicode escape")
 			}
-			first, ok := jsonHex16(raw[i+2 : i+6])
+			first, ok := Hex16(raw[i+2 : i+6])
 			if !ok {
 				return fmt.Errorf("JSON contains an invalid Unicode escape")
 			}
@@ -32,7 +32,7 @@ func RejectUnpairedSurrogates(raw []byte) error {
 				if i+12 > len(raw) || raw[i+6] != '\\' || raw[i+7] != 'u' {
 					return fmt.Errorf("JSON contains an unpaired Unicode surrogate escape")
 				}
-				second, ok := jsonHex16(raw[i+8 : i+12])
+				second, ok := Hex16(raw[i+8 : i+12])
 				if !ok || second < 0xdc00 || second > 0xdfff {
 					return fmt.Errorf("JSON contains an unpaired Unicode surrogate escape")
 				}
@@ -47,7 +47,11 @@ func RejectUnpairedSurrogates(raw []byte) error {
 	return nil
 }
 
-func jsonHex16(raw []byte) (uint16, bool) {
+// Hex16 reads one four-character lowercase/uppercase hexadecimal \uXXXX body.
+// Callers that measure escape spellings byte by byte (the transform Source
+// budget) share this reading with the surrogate rejection so the two cannot
+// disagree about which spellings are valid escapes.
+func Hex16(raw []byte) (uint16, bool) {
 	if len(raw) != 4 {
 		return 0, false
 	}
