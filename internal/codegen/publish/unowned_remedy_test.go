@@ -12,8 +12,8 @@ import (
 
 // A first-time caller that creates the output directory before running the
 // command meets this refusal. The message must say what to do about it: use a
-// directory that does not exist yet, or one that already holds a generation's
-// manifest. Naming only the missing file leaves the caller guessing which of
+// directory that does not exist yet, or one with valid records from a
+// previous generation. Naming only the missing file leaves the caller guessing which of
 // the two situations it is in.
 func TestTheUnownedRefusalNamesItsRemedy(t *testing.T) {
 	for _, tc := range []struct {
@@ -45,7 +45,9 @@ func TestTheUnownedRefusalNamesItsRemedy(t *testing.T) {
 			message := err.Error()
 			for _, want := range []string{
 				"does not exist yet",
+				"valid records from a previous generation",
 				publish.ManifestName,
+				"do not create a manifest by hand",
 			} {
 				if !strings.Contains(message, want) {
 					t.Fatalf("the refusal does not name the remedy %q: %s", want, message)
