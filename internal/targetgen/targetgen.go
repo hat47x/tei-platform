@@ -307,12 +307,10 @@ func (r Resources) Select(opts Options) ([]Rule, []goemit.Rule, []SkippedRule, e
 			continue
 		}
 		if (loweredRule.Relation != nil || loweredRule.Overlap != nil || loweredRule.RowComparison != nil) && len(opts.Rules) == 0 {
-			// A relation rule is answered from every row of one relation, and
-			// the reader that covers that relation is chosen after the
-			// selection. The default selection therefore leaves it out and
-			// says so; naming it with the reader is the supported path.
+			// Without a reader selected first, this default selection cannot
+			// know which relation rules the eventual reader can serve.
 			skipped = append(skipped, SkippedRule{ID: string(rule.ID),
-				Reason: "relation-unique, no-overlap and row-set comparison rules are lowered only when named with -rule, because the reader that covers the relation is chosen after the selection"})
+				Reason: fmt.Sprintf("relation-unique, no-overlap and row-set comparison rules are skipped by default unless a reader is selected first; use -reader to name a reader with a header-detail binding for %s and the required columns (optionally add -rule to narrow the selection)", rule.Relation)})
 			continue
 		}
 		selected := newSelectedRule(rule, loweredRule)
