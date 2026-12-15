@@ -18,6 +18,8 @@ func TestSQLCellPrecisionBoundary(t *testing.T) {
 		{"decimal rounded to one", "1.00000000000000001", "NUMERIC"},
 		{"decimal bytes", []byte("0.123456789012345678901"), "DECIMAL"},
 		{"underflow", "1e-324", "NUMERIC"},
+		{"positive overflow", "1e309", "NUMERIC"},
+		{"negative overflow bytes", []byte("-1e309"), "DECIMAL"},
 		{"nonfinite", "NaN", "NUMERIC"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -38,6 +40,8 @@ func TestSQLCellPrecisionBoundary(t *testing.T) {
 		{"1e-3", "NUMERIC", Number(0.001)},
 		{"9007199254740993", "TEXT", TextValue("9007199254740993")},
 		{"007", "TEXT", TextValue("007")},
+		{"1e309", "TEXT", TextValue("1e309")},
+		{"not-a-number", "NUMERIC", TextValue("not-a-number")},
 		{nil, "NUMERIC", Null()},
 	} {
 		got, err := checkedSQLCell(tc.raw, tc.typ)
