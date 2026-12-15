@@ -48,6 +48,23 @@ func TestQuantityStatus(t *testing.T) {
 }
 `
 
+// The receiving application, not the emitter, binds fields to rule arguments.
+const addedRuleCaller = `package host
+
+import (
+	"math/big"
+	"example.com/generated/internal/rules"
+)
+
+type Line struct {
+	Quantity, UnitPrice *big.Rat
+}
+
+func LineStatus(line Line) (quantity, unitPrice string) {
+	return QuantityStatus(line.Quantity), string(rules.CheckUnitPriceIsPositive(line.UnitPrice))
+}
+`
+
 const addedRuleCallerTest = `package host
 
 import (
@@ -69,6 +86,27 @@ func TestAddedUnitPriceRule(t *testing.T) {
 		if got := string(rules.CheckUnitPriceIsPositive(c.value)); got != c.want {
 			t.Fatalf("unit price %v: got %s, want %s", c.value, got, c.want)
 		}
+	}
+}
+
+func TestLineStatus(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		line Line
+		quantity, price string
+	}{
+		{"zero-price", Line{big.NewRat(1, 100), big.NewRat(0, 1)}, "satisfied", "not-satisfied"},
+		{"zero-quantity", Line{big.NewRat(0, 1), big.NewRat(100, 1)}, "not-satisfied", "satisfied"},
+		{"missing-quantity", Line{nil, big.NewRat(100, 1)}, "undecided", "satisfied"},
+		{"missing-price", Line{big.NewRat(1, 100), nil}, "satisfied", "undecided"},
+		{"negative-price", Line{big.NewRat(1, 100), big.NewRat(-1, 100)}, "satisfied", "not-satisfied"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			q, p := LineStatus(c.line)
+			if q != c.quantity || p != c.price {
+				t.Fatalf("quantity=%s price=%s, want %s/%s", q, p, c.quantity, c.price)
+			}
+		})
 	}
 }
 `
@@ -117,6 +155,9 @@ func TestAnExistingGoPackageCanImportAndExtendEmittedRules(t *testing.T) {
 		if err := os.WriteFile(path, content, 0o600); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "price.go"), []byte(addedRuleCaller), 0o600); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "price_test.go"), []byte(addedRuleCallerTest), 0o600); err != nil {
 		t.Fatal(err)
