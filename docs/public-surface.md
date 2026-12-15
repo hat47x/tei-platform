@@ -68,10 +68,12 @@ go run ./tools/readme-bdd -readme docs/public-surface.md
 
 例は `go run ./cmd/tei` で起動する。この文書が示す `./tei`（ビルド済みバイナリ）と同じ引数で、同じ応答を返す。`go run` は子プロセスの非0終了を終了コード1に写すため、**終了コードの値そのものは固定せず、非0であることだけを固定する**。
 
+`world` の生JSONや `commands` の一覧、`help` のテキストは封筒形式とは別の契約です。`ok: true` でも警告が残る場合があり、終了コードだけから業務上の意味を判断しません。
+
 | 制約ID | 業務上の制約 | 独立Expectedの由来 |
 | --- | --- | --- |
-| E1 | JSONを返す入口は、`schemaVersion` と `ok` を持つ封筒を返し、`ok` と終了コードは別の事実である | 本節「`tei` コマンドを外部から使う」と[CLI JSON出力の契約](../plan/design/CLI_JSON_OUTPUT_CONTRACT_2026-10.md)。2026-12-15に `version -json` と `validate -workspace reference/workspace -json` で実測 |
-| E2 | `tei commands` はすべてのコマンドの一覧ではなく、読み取り専用として公開している操作の一覧であり、各操作の必須引数・`effect`・`schemaVersion`・`writeFlags` を持つ | 本節「よくある誤解」と実測（`scope`・`validate`・`view` の各欄、2026-12-15） |
+| E1 | 封筒形式を宣言するJSON入口は、`schemaVersion` と `ok` を返す。成功だけでなく拒否時の `ok` と終了状態も確認する | 本節「`tei` コマンドを外部から使う」と[CLI JSON出力の契約](../plan/design/CLI_JSON_OUTPUT_CONTRACT_2026-10.md)。2026-12-15に `version -json` と `validate -workspace reference/workspace -json` で実測。`version -json -x` の拒否は同契約の #6961 と `TestVersionCommandRejectsUnknownArguments` に基づく |
+| E2 | `tei commands` はすべてのコマンドの一覧ではなく、読み取り専用として公開している操作の一覧であり、各操作の必須引数・`effect`・`schemaVersion`・`writeFlags` を持つ | 本節「よくある誤解」と[CLI JSON出力の契約](../plan/design/CLI_JSON_OUTPUT_CONTRACT_2026-10.md)、実測（`scope`・`validate`・`view` の各欄、2026-12-15） |
 | E3 | `tei help` は全体のヘルプを標準出力へ出し、終了コード0で終わる | 本節の記述と #6612（2026-12-15実測: 標準出力15行・終了コード0） |
 | E4 | 未知のコマンドは受理されず、標準出力へ結果を出さない | 本節「よくある誤解」の裏返しと実測（2026-12-15: 標準出力0行・stderrが未知の名前を名指す） |
 
@@ -112,6 +114,35 @@ go run ./tools/readme-bdd -readme docs/public-surface.md
     "stdoutJSONSubset": {
       "schemaVersion": "tei.cli.validate/v0",
       "ok": true
+    }
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "E1-version-refusal-envelope",
+  "constraint": "E1",
+  "kind": "error",
+  "cwd": ".",
+  "argv": [
+    "go",
+    "run",
+    "./cmd/tei",
+    "version",
+    "-json",
+    "-x"
+  ],
+  "timeoutSeconds": 180,
+  "expect": {
+    "exitNonZero": true,
+    "stdoutJSONSubset": {
+      "schemaVersion": "tei.cli.version/v1",
+      "ok": false,
+      "error": {
+        "code": "INVALID_ARGUMENT"
+      }
     }
   }
 }
