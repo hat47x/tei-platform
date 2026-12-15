@@ -12,7 +12,7 @@ import (
 // resolveの経路で「見つからない」に戻る。取り消し・失効・結び付き無しは区別
 // できず、一つの拒否になる（resolveの契約）。
 //
-// 前提（PG-DB-01の契約、#8341）: provisionはidentitylinkの表だけを書く。取り消
+// 前提（PG-DB-01の契約、#8341）: provisionはidentity_linkの表だけを書く。取り消
 // しも同じ表のrevoked欄を立てるだけである。既存システム側のUser表（authorize
 // のSubjectStoreが読む保存先）には何も書かない。よって、取り消された結び付き
 // は authorize へ届かない — 届く前に「見つからない」で止まる。

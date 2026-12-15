@@ -153,7 +153,9 @@ func TestCompetingBindingsOfOneSubjectStaySeparate(t *testing.T) {
 // beside a current row, read back through the merged component without a
 // unique-key collision, and applying the declaration again changes nothing.
 func TestOldRecordsReadBackAndRepeatedDeclarationLeavesThemUnchanged(t *testing.T) {
-	provider := openProvider(t)
+	// The tables come from the pre-merge declaration; only then is SchemaSQL applied.
+	provider := openEmptyProvider(t)
+	applyOldSchema(t, provider)
 	ctx := context.Background()
 	at := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
 	recorded := time.Date(2026, 1, 5, 9, 0, 0, 0, time.UTC)

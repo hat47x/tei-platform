@@ -11,7 +11,7 @@ import (
 )
 
 // legacySubjectStoreFunc は、既存システム側のUser表を模すSubjectStoreである。
-// provisionの書き込むidentitylinkの表とは別の保存先を模し、**provisionが決し
+// provisionの書き込むidentity_linkの表とは別の保存先を模し、**provisionが決し
 // て書かない**ことを実測で固定するための偽物である。
 type legacySubjectStoreFunc func(context.Context, string) (legacyauth.User, bool, error)
 
@@ -19,10 +19,10 @@ func (f legacySubjectStoreFunc) FindBySubject(ctx context.Context, subject strin
 	return f(ctx, subject)
 }
 
-// PG-DB-01: provisionはidentitylinkの表だけを書き、既存システム側のUser表を
+// PG-DB-01: provisionはidentity_linkの表だけを書き、既存システム側のUser表を
 // 書かない。provisionで結び付いたsubjectは、既存システム側にrecordが無ければ
 // authorizeで拒否される（Authority/Effectモデルの迂回が無いことの実DB実測）。
-// PG-DB-02: provisionのActor・Basisはidentitylinkの表に記録され、監査として
+// PG-DB-02: provisionのActor・Basisはidentity_linkの表に記録され、監査として
 // 読める。
 func TestProvisionOverRealPostgresNeverTouchesTheLegacyStore(t *testing.T) {
 	provider := openProvider(t)
@@ -52,7 +52,7 @@ func TestProvisionOverRealPostgresNeverTouchesTheLegacyStore(t *testing.T) {
 		t.Fatalf("provision outcome=%+v err=%v", result.Outcome, err)
 	}
 
-	// provision後: identitylinkの表には結び付きがあり、resolveで読める。
+	// provision後: identity_linkの表には結び付きがあり、resolveで読める。
 	resolution, err := decidedbinding.ResolveLink(ctx, provider, presented, nowClock(fixedNow))
 	if err != nil {
 		t.Fatal(err)
@@ -74,7 +74,7 @@ func TestProvisionOverRealPostgresNeverTouchesTheLegacyStore(t *testing.T) {
 		t.Fatal("authorize must fail when the legacy store has no record, even after provision")
 	}
 
-	// PG-DB-02: Actor・Basisはidentitylinkの表に記録されている。監査として
+	// PG-DB-02: Actor・Basisはidentity_linkの表に記録されている。監査として
 	// 読み返せることの実測である。
 	var actor, basis string
 	if err := provider.Pool.QueryRow(ctx,

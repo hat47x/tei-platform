@@ -70,6 +70,8 @@ type table struct {
 	checks    []string
 	// noun は、エラー文に使う使い方の名前である。
 	noun string
+	// currentIndex と reverseIndex は、統合前から配備にある索引の名前である。変えると再適用で二重に作られる。
+	currentIndex, reverseIndex string
 }
 
 var (
@@ -91,7 +93,8 @@ var (
 				recorded_by <> '' AND recorded_basis <> '' AND recorded_by <> principal_id
 			)`,
 		},
-		noun: "identity link",
+		noun:         "identity link",
+		currentIndex: "identity_link_current_external", reverseIndex: "identity_link_by_principal",
 	}
 	personTable = table{
 		name:   "person_link",
@@ -107,17 +110,10 @@ var (
 				recorded_basis <> '' AND recorded_by <> subject_id
 			)`,
 		},
-		noun: "person link",
+		noun:         "person link",
+		currentIndex: "person_link_current_subject", reverseIndex: "person_link_by_person",
 	}
 )
-
-// current は、現在有効な行の鍵の一意索引の名前である。
-func (t table) currentIndex() string {
-	if t.name == "identity_link" {
-		return "identity_link_current_external"
-	}
-	return "person_link_current_subject"
-}
 
 func (p Provider) qualified(t table) string { return p.Schema + "." + t.name }
 
@@ -158,12 +154,12 @@ func (p Provider) schemaSQL(t table) []string {
 		`CREATE TABLE IF NOT EXISTS ` + name + ` (` + strings.Join(columns, ",\n\t\t\t") + `)`,
 		// 取り消されていない行だけを対象にする。期限切れの行は残すが、
 		// 期限の判定はここへ持ち込まない（time と timestamptz の境界は解決側が持つ）。
-		`CREATE UNIQUE INDEX IF NOT EXISTS ` + t.currentIndex() + `
+		`CREATE UNIQUE INDEX IF NOT EXISTS ` + t.currentIndex + `
 			ON ` + name + ` (` + strings.Join(t.keys, ", ") + `)
 			WHERE revoked = false`,
 		// 結び付け先からの逆引き（この主体・この人物に結び付いた複数の行）のための索引。
 		// 多対一は許すが、現在有効で一意なのは鍵の側だけである。
-		`CREATE INDEX IF NOT EXISTS ` + t.name + `_by_` + t.values[0] + `
+		`CREATE INDEX IF NOT EXISTS ` + t.reverseIndex + `
 			ON ` + name + ` (` + t.values[0] + `)`,
 	}
 }
