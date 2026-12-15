@@ -154,4 +154,40 @@ func TestSourceIndexMarkdownRuleSubjectStaysWithItsLoad(t *testing.T) {
 	if !errors.As(err, &stale) || stale.Code != operations.InspectionStaleSnapshot {
 		t.Fatalf("mixed revisions: got %v, want STALE_SNAPSHOT", err)
 	}
+
+	// A later version removes the Markdown rule and moves the native source.
+	// The attribute itself still exists in both versions.
+	if err := os.Remove(filepath.Join(root, path)); err != nil {
+		t.Fatal(err)
+	}
+	const native = "semantic/sales/order.tei"
+	writeWorkspaceFile(t, root, native, "\n"+readRenameFile(t, root, native))
+	without, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withoutIndex, err := workspace.BuildSourceIndexFromLoad(root, without)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clean, err := operations.InspectSubjectSourcesFromLoad(without, withoutIndex, subject)
+	if err != nil || len(clean.References) != 2 {
+		t.Fatalf("same version without Markdown: %+v, %v", clean, err)
+	}
+	for _, mixed := range []struct {
+		name   string
+		loaded workspace.Result
+		index  sourceindex.Index
+	}{
+		{"without rule load, with rule index", without, before},
+		{"with rule load, without rule index", old, withoutIndex},
+	} {
+		t.Run(mixed.name, func(t *testing.T) {
+			_, err := operations.InspectSubjectSourcesFromLoad(mixed.loaded, mixed.index, subject)
+			var stale *operations.InspectionError
+			if !errors.As(err, &stale) || stale.Code != operations.InspectionStaleSnapshot {
+				t.Fatalf("mixed revisions: got %v, want STALE_SNAPSHOT", err)
+			}
+		})
+	}
 }

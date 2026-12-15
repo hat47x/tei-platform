@@ -45,16 +45,14 @@ func InspectSubjectSourcesFromLoad(loaded workspace.Result, idx sourceindex.Inde
 
 func traceSubjectSourcesFromLoad(loaded workspace.Result, idx sourceindex.Index, subject sourceindex.Subject) (SubjectSources, error) {
 	uses := loaded.MarkdownRuleSubjectUsages(subject)
-	if len(uses) == 0 {
-		return TraceSubjectSourcesFromIndex(idx, subject)
-	}
 	// Normalize only these navigation references. The recorded index and
 	// the coverage used by edit plans must not acquire Markdown edits.
 	local := sourceindex.Index{References: append(uses, idx.ReferencesFor(subject)...)}
 	local.Normalize()
 	local.Artifacts = idx.Artifacts
-	// Bind the ranges and artifact fingerprints to the same Load. A later
-	// edit can move the token while keeping its spelling and meaning.
+	// Bind the ranges and artifact fingerprints to the same Load even if
+	// no Markdown usage exists: an added or removed rule is also a revision
+	// change. A later edit can move a token without changing its meaning.
 	seen := make(map[string]bool, len(idx.Artifacts))
 	if err := local.Validate(func(path string) ([]byte, error) {
 		seen[path] = true
@@ -66,6 +64,9 @@ func traceSubjectSourcesFromLoad(loaded workspace.Result, idx sourceindex.Index,
 		if !seen[file.Path] {
 			return SubjectSources{}, &InspectionError{Code: InspectionStaleSnapshot, Message: fmt.Sprintf("source %q is absent from the index", file.Path)}
 		}
+	}
+	if len(uses) == 0 {
+		return TraceSubjectSourcesFromIndex(idx, subject)
 	}
 	return TraceSubjectSourcesFromIndex(local, subject)
 }
