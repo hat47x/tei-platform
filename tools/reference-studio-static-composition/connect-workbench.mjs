@@ -254,12 +254,13 @@ export const WORKBENCH_RECIPES_COMPOSITION_APPLICATION_CLOSURE = Object.freeze({
 // #8911: settings projection lifetime and its fail-closed Reader. The prior
 // composition pin stays immutable; the new source and its regression tests
 // are named explicitly rather than permitting an arbitrary checkout.
-export const WORKBENCH_SETTINGS_SCOPE_HEAD = 'ad34aa5be72fd2a5184c9be2a0b19e4ee5cd8756';
+// Supersedes the unmerged #8911 candidate after the secret-mark type review.
+export const WORKBENCH_SETTINGS_SCOPE_HEAD = 'd2a2796b1c3e2508881d489e15eac3eebc89775b';
 export const WORKBENCH_SETTINGS_SCOPE_MAIN_BLOB = '8554577dba3b05f7a3343e38febc44fbc48606cb';
 export const WORKBENCH_SETTINGS_SCOPE_CLOSURE = Object.freeze({
   ...WORKBENCH_RECIPES_COMPOSITION_APPLICATION_CLOSURE,
-  'reference/tei-studio-workbench/settings-design-view.ts': '39add5b98ae7557eb586bb82ca652114816377c6',
-  'reference/tei-studio-workbench/settings-design-view.test.mjs': '858dc969b9f9f7ca69504f30eecd37f8eaebfe84',
+  'reference/tei-studio-workbench/settings-design-view.ts': '3fd7dd3150dc17e734421b763b9855d2bdf6024a',
+  'reference/tei-studio-workbench/settings-design-view.test.mjs': '6e6109317866fa86914c7852a1381f3b54cc7bb6',
   'reference/tei-studio-workbench/responses.wiring-contract.test.mjs': 'c7373679800040244576fecbda5a6703a5080248',
   'reference/tei-studio-workbench/responses.workspace-switch.test.mjs': 'bc9e633d22f5612cc3349932e1640f86366872a5',
 });
