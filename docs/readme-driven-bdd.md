@@ -1,6 +1,6 @@
 # README駆動BDD：約束・具体例・独立Expected・実装・試験を一つの節に結び付ける
 
-状態：提案し、`tools/readme-bdd` と四つのREADMEで実装した垂直切片。意味受理・実行許可を得たことを示す文書ではない。
+状態：提案し、`tools/readme-bdd` と五つのREADMEで実装した垂直切片。意味受理・実行許可を得たことを示す文書ではない。
 
 ## 1. 目的
 
@@ -111,6 +111,7 @@ PASS（ただし意味受理・権限は別）
 - [`tools/reference-hash-id/README.md`](../tools/reference-hash-id/README.md#振る舞い仕様readme駆動bdd)：同じ入力から同じIDを返し、呼出し側の固定値が違えば拒否し、結果が保存・権限でないこと。
 - [`tools/reference-planning-cpm/README.md`](../tools/reference-planning-cpm/README.md#振る舞い仕様readme駆動bdd)：計画の日程が手計算の独立Expectedと一致したときだけ `computed` を出し、循環を `rejected` として名指し、完了欄を0で埋めないこと。
 - [`examples/stock-ledger/README.md`](../examples/stock-ledger/README.md#振る舞い仕様readme駆動bdd)：在庫台帳の宣言が検証を通り、入出庫の操作が四つのeffect ruleを介し、現在高の更新が同一取引・指定能力経由・拒否時に全体取消であり、Data連携がProviderを`postgres`/`development`に限定してhost・到達性を`not-derived`のまま保つこと。
+- [`examples/first-workspace/README.md`](../examples/first-workspace/README.md#振る舞い仕様readme駆動bdd)：最小限の作業領域がGoの開発ツールだけで検証を通り、意味の所在の問い合わせが定義位置・範囲・指紋を返し、`world` が正規化された意味を物理パスを混ぜずに返すこと。
 
 いずれもデータベース・ネットワーク・ブラウザを必要としない。実PostgreSQLの受入は、別の手順と独立Expectedが担う。この仕組みを実DBの受入へ広げる場合は、DSNやSKIPの扱いを[実PostgreSQLスイートのローカル実行](postgres-local-suites.md)に従わせ、未実行をPASSと表示しない。
 
