@@ -133,6 +133,76 @@ func TestStandardBindingsCommandReadsTheIndividualizationExample(t *testing.T) {
 	}
 }
 
+func TestStandardBindingsCommandReadsTheCompositionExample(t *testing.T) {
+	workspacePath := filepath.Join("..", "..", "examples", "standard-component-composition")
+	var out bytes.Buffer
+	code, err := runStandardBindingsCommand(workspacePath, "", "", true, &out)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if code != 0 {
+		t.Fatalf("exit=%d, want 0; report=%s", code, out.String())
+	}
+	var report standardcomponent.Report
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Diagnostics) != 0 {
+		t.Fatalf("diagnostics=%+v", report.Diagnostics)
+	}
+	if len(report.Applications) != 2 {
+		t.Fatalf("applications=%d, want login and organization", len(report.Applications))
+	}
+	for _, app := range report.Applications {
+		switch app.Component {
+		case "tei.std.login":
+			if app.Status != standardcomponent.StatusResolved {
+				t.Fatalf("login status=%s", app.Status)
+			}
+		case "tei.std.organization":
+			if app.Status != standardcomponent.StatusPartial {
+				t.Fatalf("organization status=%s, want partial for the unbound optional validTo", app.Status)
+			}
+			if len(app.Requires) != 1 || app.Requires[0].Status != standardcomponent.StatusResolved ||
+				app.Requires[0].Binding != "case_workbench->tei.std.login@1.0.0" {
+				t.Fatalf("organization requires=%+v", app.Requires)
+			}
+		default:
+			t.Fatalf("unexpected component %s", app.Component)
+		}
+		for _, fn := range app.Functions {
+			if fn.Injection != "injected" {
+				t.Fatalf("%s/%s not injected: %+v", app.Component, fn.ID, fn)
+			}
+			if len(fn.Composition) == 0 {
+				t.Fatalf("%s/%s names no composition", app.Component, fn.ID)
+			}
+			for _, composition := range fn.Composition {
+				if composition.Status != "declared" {
+					t.Fatalf("%s/%s composition=%+v", app.Component, fn.ID, composition)
+				}
+			}
+		}
+	}
+	// The optional validTo is unbound and carries candidates that are not
+	// bindings.
+	org := report.Applications[0]
+	if org.Component != "tei.std.organization" {
+		org = report.Applications[1]
+	}
+	proposals := 0
+	for _, group := range org.ItemGroups {
+		for _, item := range group.Items {
+			if !item.Bound && len(item.Proposals) > 0 {
+				proposals++
+			}
+		}
+	}
+	if proposals != 1 {
+		t.Fatalf("proposals on unbound items=%d, want the optional validTo only", proposals)
+	}
+}
+
 func TestStandardBindingsCommandRequiresAWorkspace(t *testing.T) {
 	if _, err := runStandardBindingsCommand("", "", "", true, &bytes.Buffer{}); err == nil {
 		t.Fatal("missing workspace must be refused")
