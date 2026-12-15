@@ -12,6 +12,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -706,6 +707,84 @@ func TestTheCLIRunsACollectionSaveThroughTheStudioComposition(t *testing.T) {
 		}
 		if refusal.SchemaVersion != "tei.cli.collection-save/v0" || refusal.OK {
 			t.Fatalf("refusal envelope = %+v", refusal)
+		}
+	})
+
+	t.Run("the Studio digest binds the declared parent key type", func(t *testing.T) {
+		// Independent expected bytes for a single row in declaration order.
+		digestOf := func(row string) string {
+			return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(row+"\n")))
+		}
+		const line7 = `{"sales.order_line.order_line_id":"102","sales.order_line.order_id":"7","sales.order_line.quantity":"3","sales.order_line.amount":"6"}`
+		// Seed a nonempty set even when this subtest runs on its own.
+		if _, err := db.ExecContext(ctx, `insert into public.xtea_orders values (7, 'open', '2026-12-10');
+			insert into public.xtea_order_lines values (102, 7, 3, 6)`); err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range []string{"007", "7", " 7 "} {
+			got, err := entry.Digests().StoredDigest(ctx, capabilityID, key)
+			if err != nil || got != digestOf(line7) {
+				t.Errorf("integer parent %q: digest = %s, err = %v, want the row for 7", key, got, err)
+			}
+		}
+
+		// Keep the same operation and relation, but give their keys text
+		// storage in a separate copy of the workspace and separate tables.
+		root := xteaStoreWorkspace(t)
+		edit := strings.NewReplacer("-> order_id storage int64", "-> order_id storage varchar",
+			"public.xtea_", "public.xtea_text_")
+		for _, name := range []string{"order.tei", "order_line.tei", "payment.tei"} {
+			path := filepath.Join(root, "databases", "sales-core", "persistence", name)
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(edit.Replace(string(raw))), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := db.ExecContext(ctx, `
+			create table public.xtea_text_orders (order_id varchar(32) primary key, status varchar(32) not null, order_date date not null);
+			create table public.xtea_text_order_lines (order_line_id bigint primary key,
+				order_id varchar(32) not null references public.xtea_text_orders(order_id), quantity numeric not null, amount numeric);
+			insert into public.xtea_text_orders values ('007', 'open', '2026-12-10'), ('7', 'open', '2026-12-10'), (' 7 ', 'open', '2026-12-10');
+			insert into public.xtea_text_order_lines values (101, '007', 2, 4), (102, '7', 3, 6), (103, ' 7 ', 4, 8)`); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_, _ = db.ExecContext(ctx, `drop table public.xtea_text_order_lines, public.xtea_text_orders`)
+		})
+		model, err := workspace.Load(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		textEntry, err := writeentry.Compose(ctx, dsn, model.World)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer textEntry.Close()
+		host, err := studiohost.NewReadOnly([]string{root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		host.Execution = textEntry.Service()
+		for key, row := range map[string]string{
+			"007": `{"sales.order_line.order_line_id":"101","sales.order_line.order_id":"007","sales.order_line.quantity":"2","sales.order_line.amount":"4"}`,
+			"7":   line7,
+			" 7 ": `{"sales.order_line.order_line_id":"103","sales.order_line.order_id":" 7 ","sales.order_line.quantity":"4","sales.order_line.amount":"8"}`,
+		} {
+			response := host.StoredDerivedDigest("workspace-1", "order_entry", operationID, key)
+			if !response.OK || response.Value == nil {
+				t.Fatalf("read text parent %q: %+v", key, response.Failure)
+			}
+			want := digestOf(row)
+			if response.Value.Digest != want {
+				t.Errorf("text parent %q: digest = %s, want %s", key, response.Value.Digest, want)
+			}
+		}
+		blank := host.StoredDerivedDigest("workspace-1", "order_entry", operationID, " \t ")
+		if blank.OK || blank.Value != nil || blank.Failure == nil || blank.Failure.Code != "INVALID_ARGUMENT" {
+			t.Fatalf("blank parent key must be refused: %+v", blank)
 		}
 	})
 }
