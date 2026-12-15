@@ -209,22 +209,30 @@ func TestInspectAndTraceMatchAcrossRealProcesses(t *testing.T) {
 
 	for _, tc := range fixtures {
 		t.Run(tc.name, func(t *testing.T) {
-			_, cliOK, cliCode, cliResult := runCLIProcess(t, cli, tc.cliArgs...)
+			exit, cliOK, cliCode, cliResult := runCLIProcess(t, cli, tc.cliArgs...)
 			mcpIsError, mcpCode, mcpResult := runMCPProcess(t, root, tc.tool, tc.arguments)
 
-			// A failure is a failure on both entrances, and the stable code is
-			// the same string. The CLI exit code and the MCP isError flag are
-			// the entrance's own way of saying it, so they are not compared.
+			// Agreement alone is insufficient: two broken entrances could
+			// return the same failure for a success case. Pin the expected
+			// outcome independently before comparing the values.
 			if cliOK == mcpIsError {
 				t.Fatalf("ok/isError disagree: CLI ok=%v MCP isError=%v", cliOK, mcpIsError)
 			}
 			if cliCode != mcpCode {
 				t.Fatalf("failure code differs: CLI=%q MCP=%q", cliCode, mcpCode)
 			}
-			if tc.wantCode != "" && cliCode != tc.wantCode {
-				t.Fatalf("failure code=%q, want %q", cliCode, tc.wantCode)
-			}
-			if tc.wantCode == "" {
+			if tc.wantCode != "" {
+				if exit == 0 || cliOK || !mcpIsError || cliCode != tc.wantCode ||
+					cliResult != nil || mcpResult != nil {
+					t.Fatalf("expected refusal %q: exit=%d CLI ok=%v code=%q result=%v MCP isError=%v result=%v",
+						tc.wantCode, exit, cliOK, cliCode, cliResult, mcpIsError, mcpResult)
+				}
+			} else {
+				if exit != 0 || !cliOK || mcpIsError || cliCode != "" ||
+					cliResult == nil || mcpResult == nil {
+					t.Fatalf("expected success: exit=%d CLI ok=%v code=%q result=%v MCP isError=%v result=%v",
+						exit, cliOK, cliCode, cliResult, mcpIsError, mcpResult)
+				}
 				// The success value must be identical, not merely similar.
 				cliJSON, err := json.Marshal(cliResult)
 				if err != nil {
