@@ -389,10 +389,12 @@ func assignEntries(features []Feature, byID map[core.CanonicalID]int, accepted [
 	// the reading order only when the order itself is a decision (a rule before
 	// its examples, a contract before its store). Duplicating the owned file
 	// list as entry rows is therefore optional, not required maintenance.
-	for i := range features {
-		if len(features[i].Entries) > 0 {
+	for _, index := range accepted {
+		// Rejected authored rows are not an omitted reading order.
+		if len(index.Entries) > 0 {
 			continue
 		}
+		i := byID[index.ID]
 		var derived []string
 		for _, file := range features[i].Files {
 			if file == features[i].File {
