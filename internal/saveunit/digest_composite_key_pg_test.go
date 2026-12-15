@@ -131,7 +131,7 @@ func TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute(t *testing.T) {
 		Relation:  "comp.order.lines",
 		Target:    "comp.line",
 		Parent:    "comp.order",
-		ParentKey: "order_id=1",
+		ParentKey: compositeOrderKey("1"),
 	}
 
 	// The physical rows arrive in the order the statements were written, which is
@@ -193,4 +193,8 @@ func TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute(t *testing.T) {
 	if again != got {
 		t.Fatalf("a different physical order changed the digest: %s -> %s", got, again)
 	}
+}
+
+func compositeOrderKey(id string) string {
+	return saveunit.EncodeKey(saveunit.KeyValue{Attribute: "comp.order.order_id", Value: id})
 }
