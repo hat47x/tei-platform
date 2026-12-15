@@ -2,11 +2,11 @@ package targetgen_test
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
 	"testing"
 
@@ -57,7 +57,7 @@ func TestTheGeneratedApplicationAgreesWithTheProductReadPath(t *testing.T) {
 	}
 	if _, err := db.Exec(`insert into public.order_lines
 		(order_line_id, line_number, item_code, quantity, unit_price, order_id)
-		values (1, 1, 'A-100', 2, 100, 1001), (2, 2, 'B-200', 0, 250, 1001)`); err != nil {
+		values (7, 20, 'B-200', 0, 250, 1001), (41, 10, 'A-100', 2, 100, 1001)`); err != nil {
 		t.Fatalf("seed the rows: %v", err)
 	}
 
@@ -65,10 +65,9 @@ func TestTheGeneratedApplicationAgreesWithTheProductReadPath(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "tei.workspace.yaml")); err != nil {
 		t.Skipf("the reference Workspace is unavailable: %v", err)
 	}
-	rules := []string{
-		"sales.order_line.quantity_positive",
-		"sales.order_line.line_number_positive",
-	}
+	const quantityRule = "sales.order_line.quantity_positive"
+	const numberRule = "sales.order_line.line_number_positive"
+	rules := []string{quantityRule, numberRule}
 	const readerID = "sales_core/sales_core.order_line/find_by_order/sql/postgres"
 	app, err := targetgen.Generate(targetgen.Options{
 		Root: root, Rules: rules, ReaderID: readerID,
@@ -98,14 +97,28 @@ func TestTheGeneratedApplicationAgreesWithTheProductReadPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the generated application failed: %v\n%s", err, generatedOut)
 	}
-	// The generated application prints "row<TAB>rule<TAB>answer".
-	generated := map[string]string{}
+	// -read prints a position, not a key. For this fixture the declared
+	// ORDER BY line_number, order_line_id puts line 10 (key 41) before
+	// line 20 (key 7), unlike insertion order or ascending key order.
+	keyAtPosition := map[string]string{"1": "41", "2": "7"}
+	generated := map[string]map[string]string{}
 	for _, line := range strings.Split(strings.TrimSpace(string(generatedOut)), "\n") {
 		parts := strings.Split(line, "\t")
 		if len(parts) != 3 {
 			t.Fatalf("the generated application printed a line the test does not read: %q", line)
 		}
-		generated[parts[0]+"|"+parts[1]] = parts[2]
+		key, ok := keyAtPosition[parts[0]]
+		if !ok {
+			t.Fatalf("unexpected generated row position %q", parts[0])
+		}
+		rule, answer := parts[1], parts[2]
+		if generated[key] == nil {
+			generated[key] = map[string]string{}
+		}
+		if _, repeated := generated[key][rule]; repeated {
+			t.Fatalf("duplicate generated answer for key %s, rule %s", key, rule)
+		}
+		generated[key][rule] = answer
 	}
 
 	// The product's own read path, over the same connection and environment.
@@ -139,35 +152,22 @@ func TestTheGeneratedApplicationAgreesWithTheProductReadPath(t *testing.T) {
 		t.Fatalf("tei view reported %+v", envelope.Error)
 	}
 
-	// The product reports one answer per row key. The generated application
-	// numbers its rows from 1 in result order, which is the order the
-	// declared SQL's ORDER BY produces.
-	viewPerRow := []string{}
-	for key, answers := range envelope.Result.PerRow {
-		for rule, answer := range answers {
-			viewPerRow = append(viewPerRow, key+"|"+rule+"|"+answer)
+	// Check both paths against the seed, not just against each other.
+	// Both line numbers are positive; only key 7 has zero quantity.
+	want := map[string]map[string]string{
+		"41": {quantityRule: "satisfied", numberRule: "satisfied"},
+		"7":  {quantityRule: "not-satisfied", numberRule: "satisfied"},
+	}
+	perRow := envelope.Result.PerRow
+	if len(generated) != len(want) || len(perRow) != len(want) {
+		t.Fatalf("row counts: generated %d, tei view %d, want %d", len(generated), len(perRow), len(want))
+	}
+	for key, expected := range want {
+		if got := generated[key]; !maps.Equal(got, expected) {
+			t.Errorf("generated answers for key %s: got %v, want %v", key, got, expected)
 		}
-	}
-	sort.Strings(viewPerRow)
-	generatedList := []string{}
-	for key, answer := range generated {
-		generatedList = append(generatedList, key+"|"+answer)
-	}
-	sort.Strings(generatedList)
-
-	if len(viewPerRow) == 0 {
-		t.Fatalf("tei view decided no Rule: %+v", envelope.Result)
-	}
-	// Both paths decide the same Rules for the same rows, with the same
-	// answers. A mismatch names the row and the Rule.
-	if len(generatedList) != len(viewPerRow) {
-		t.Fatalf("the two paths decided a different number of answers:\n  generated: %v\n  view:      %v",
-			generatedList, viewPerRow)
-	}
-	for i := range generatedList {
-		if generatedList[i] != viewPerRow[i] {
-			t.Fatalf("the two paths disagree at answer %d:\n  generated: %s\n  view:      %s",
-				i, generatedList[i], viewPerRow[i])
+		if got := perRow[key]; !maps.Equal(got, expected) {
+			t.Errorf("tei view answers for key %s: got %v, want %v", key, got, expected)
 		}
 	}
 }
