@@ -70,6 +70,7 @@ expect(total, 35, "postgres total")`)
 		"SELECT 9007199254740992::bigint AS n",
 		"SELECT 9007199254740993::bigint AS n",
 		"SELECT 1.00000000000000001::numeric AS n",
+		"SELECT 1e309::numeric AS n",
 	} {
 		got, err := session.SQL(query)
 		if got != nil || err == nil || !strings.Contains(err.Error(), "supported precision") {

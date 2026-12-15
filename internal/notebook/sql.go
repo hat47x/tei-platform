@@ -12,6 +12,7 @@ package notebook
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"math"
 	"math/big"
@@ -323,7 +324,6 @@ func checkedSQLCell(value any, databaseType string) (Value, error) {
 			return refuse()
 		}
 	}
-	cell := driverCellTyped(value, databaseType)
 	var raw string
 	switch v := value.(type) {
 	case string:
@@ -331,8 +331,14 @@ func checkedSQLCell(value any, databaseType string) (Value, error) {
 	case []byte:
 		raw = string(v)
 	default:
-		return cell, nil
+		return driverCellTyped(value, databaseType), nil
 	}
+	if numericDatabaseType(databaseType) {
+		if _, err := strconv.ParseFloat(strings.TrimSpace(raw), 64); errors.Is(err, strconv.ErrRange) {
+			return refuse()
+		}
+	}
+	cell := driverCellTyped(value, databaseType)
 	if cell.Kind != KindNumber {
 		return cell, nil
 	}
