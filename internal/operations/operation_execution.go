@@ -3,6 +3,7 @@ package operations
 import (
 	"sort"
 
+	"tei/internal/businesscalendar"
 	"tei/internal/core"
 	"tei/internal/ir"
 	"tei/internal/semantic"
@@ -32,19 +33,33 @@ type OperationExecution struct {
 // ExecutionPlanContract is one run-plan that contains this operation's
 // binding capability.
 type ExecutionPlanContract struct {
-	Plan          string   `json:"plan"`
-	Position      int      `json:"position"`
-	Operations    []string `json:"operations"`
-	DependsOn     []string `json:"dependsOn,omitempty"`
-	Key           []string `json:"key,omitempty"`
-	Resume        string   `json:"resume,omitempty"`
-	Concurrency   string   `json:"concurrency,omitempty"`
-	Autonomy      string   `json:"autonomy,omitempty"`
-	Outputs       []string `json:"outputs,omitempty"`
-	Period        string   `json:"period,omitempty"`
-	Calendar      string   `json:"calendar,omitempty"`
-	DueTime       string   `json:"dueTime"`
-	DueTimeReason string   `json:"dueTimeReason"`
+	Plan          string               `json:"plan"`
+	Position      int                  `json:"position"`
+	Operations    []string             `json:"operations"`
+	DependsOn     []string             `json:"dependsOn,omitempty"`
+	Key           []string             `json:"key,omitempty"`
+	Resume        string               `json:"resume,omitempty"`
+	Concurrency   string               `json:"concurrency,omitempty"`
+	Autonomy      string               `json:"autonomy,omitempty"`
+	Outputs       []string             `json:"outputs,omitempty"`
+	PeriodKeys    []ExecutionPeriodKey `json:"periodKeys,omitempty"`
+	Period        string               `json:"period,omitempty"`
+	Calendar      string               `json:"calendar,omitempty"`
+	DueTime       string               `json:"dueTime"`
+	DueTimeReason string               `json:"dueTimeReason"`
+}
+
+// ExecutionPeriodKey reports the declarations claiming one key attribute.
+// Candidates are declaration facts, not proof that a schedule can be derived.
+type ExecutionPeriodKey struct {
+	Key        string                     `json:"key"`
+	State      string                     `json:"state"`
+	Candidates []ExecutionPeriodCandidate `json:"candidates,omitempty"`
+}
+
+type ExecutionPeriodCandidate struct {
+	Period   string `json:"period"`
+	Calendar string `json:"calendar,omitempty"`
 }
 
 // ExecutionEffectContract is what the operation's capability declares about
@@ -186,11 +201,30 @@ func executionPlanContract(world ir.World, plan semantic.RunPlan, position int) 
 	if position > 0 {
 		out.DependsOn = canonicalStrings(plan.Operations[:position])
 	}
-	if len(plan.Key) > 0 {
-		if period, calendar, ok := periodForBusinessDate(world, plan.Key[0]); ok {
-			out.Period = period
-			out.Calendar = calendar
+	var candidates []ExecutionPeriodCandidate
+	for _, key := range plan.Key {
+		item := ExecutionPeriodKey{Key: string(key), State: "not-declared"}
+		for _, period := range businesscalendar.PeriodsForBusinessDate(world, key) {
+			item.Candidates = append(item.Candidates, ExecutionPeriodCandidate{
+				Period: string(period.ID), Calendar: string(period.Calendar),
+			})
 		}
+		switch len(item.Candidates) {
+		case 1:
+			item.State = "unique"
+		default:
+			if len(item.Candidates) > 1 {
+				item.State = "ambiguous"
+			}
+		}
+		out.PeriodKeys = append(out.PeriodKeys, item)
+		candidates = append(candidates, item.Candidates...)
+	}
+	// The singular projection is available only if there is exactly one
+	// candidate across all keys. Do not silently select among periods.
+	if len(candidates) == 1 {
+		out.Period = candidates[0].Period
+		out.Calendar = candidates[0].Calendar
 	}
 	return out
 }
@@ -201,20 +235,6 @@ func canonicalStrings(ids []core.CanonicalID) []string {
 		out = append(out, string(id))
 	}
 	return out
-}
-
-// periodForBusinessDate finds the period whose business date is one of the
-// plan's key attributes. An empty calendar stays empty: the period did not
-// declare one, so the contract must not assume a default.
-func periodForBusinessDate(world ir.World, key core.CanonicalID) (string, string, bool) {
-	for _, namespace := range world.Semantics {
-		for _, period := range namespace.Periods {
-			if period.BusinessDate == key {
-				return string(period.ID), string(period.Calendar), true
-			}
-		}
-	}
-	return "", "", false
 }
 
 func executionEffectContract(capability semantic.Capability) ExecutionEffectContract {

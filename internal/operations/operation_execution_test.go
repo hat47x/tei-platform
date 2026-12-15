@@ -1,6 +1,7 @@
 package operations
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -156,4 +157,80 @@ func containsAuthorityLimit(limits []string, wanted string) bool {
 		}
 	}
 	return false
+}
+
+func TestExecutionPlanReportsPeriodCandidatesForEveryKey(t *testing.T) {
+	const (
+		other core.CanonicalID = "sales.customer.customer_id"
+		day   core.CanonicalID = "sales.customer.business_date"
+		end   core.CanonicalID = "sales.customer.end_date"
+	)
+	world := executionContractWorld()
+	plan := world.Semantics[0].RunPlans[0]
+	month := semantic.Period{ID: "sales.month", BusinessDate: day, Calendar: "sales.calendar"}
+	year := semantic.Period{ID: "sales.year", BusinessDate: day}
+	closing := semantic.Period{ID: "sales.closing", BusinessDate: end}
+	for _, tc := range []struct {
+		name     string
+		keys     []core.CanonicalID
+		periods  []semantic.Period
+		want     []ExecutionPeriodKey
+		singular string
+		calendar string
+	}{
+		{
+			name: "non-date then date",
+			keys: []core.CanonicalID{other, day},
+			periods: []semantic.Period{month},
+			want: []ExecutionPeriodKey{
+				{Key: string(other), State: "not-declared"},
+				{Key: string(day), State: "unique", Candidates: []ExecutionPeriodCandidate{{Period: "sales.month", Calendar: "sales.calendar"}}},
+			},
+			singular: "sales.month", calendar: "sales.calendar",
+		},
+		{
+			name: "two date keys",
+			keys: []core.CanonicalID{day, end},
+			periods: []semantic.Period{closing, month},
+			want: []ExecutionPeriodKey{
+				{Key: string(day), State: "unique", Candidates: []ExecutionPeriodCandidate{{Period: "sales.month", Calendar: "sales.calendar"}}},
+				{Key: string(end), State: "unique", Candidates: []ExecutionPeriodCandidate{{Period: "sales.closing"}}},
+			},
+		},
+		{
+			name: "ambiguous in reverse declaration order",
+			keys: []core.CanonicalID{day},
+			periods: []semantic.Period{year, month},
+			want: []ExecutionPeriodKey{
+				{Key: string(day), State: "ambiguous", Candidates: []ExecutionPeriodCandidate{{Period: "sales.month", Calendar: "sales.calendar"}, {Period: "sales.year"}}},
+			},
+		},
+		{
+			name: "unique period without calendar",
+			keys: []core.CanonicalID{end},
+			periods: []semantic.Period{closing},
+			want: []ExecutionPeriodKey{
+				{Key: string(end), State: "unique", Candidates: []ExecutionPeriodCandidate{{Period: "sales.closing"}}},
+			},
+			singular: "sales.closing",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan.Key = tc.keys
+			world.Semantics[0].Periods = tc.periods
+			got := executionPlanContract(world, plan, 0)
+			if !reflect.DeepEqual(got.PeriodKeys, tc.want) || got.Period != tc.singular || got.Calendar != tc.calendar {
+				t.Fatalf("period keys=%+v period=%q calendar=%q, want %+v %q %q", got.PeriodKeys, got.Period, got.Calendar, tc.want, tc.singular, tc.calendar)
+			}
+			// The candidate order cannot depend on namespace/declaration order.
+			reversed := append([]semantic.Period(nil), tc.periods...)
+			for i, j := 0, len(reversed)-1; i < j; i, j = i+1, j-1 {
+				reversed[i], reversed[j] = reversed[j], reversed[i]
+			}
+			world.Semantics[0].Periods = reversed
+			if other := executionPlanContract(world, plan, 0); !reflect.DeepEqual(got, other) {
+				t.Fatalf("reordering period declarations changed the projection: %+v", other)
+			}
+		})
+	}
 }
