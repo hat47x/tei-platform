@@ -1,0 +1,344 @@
+package dslsurface
+
+// Explanation is the comprehension projection of one lowered source: what the
+// reader saw, what the declarations mean, where each one came from, which
+// macro calls generated which declarations, and which checks failed. It adds
+// no new grammar and no second meaning: every field is read from the existing
+// reader forms, lowered Workspace, role bindings and diagnostics.
+//
+// The projection exists for the reader who did not write the source. A
+// generated DSL can be lowered correctly and still be hard to review. The
+// explanation keeps the three facts that review needs together: the authored
+// position, the canonical meaning identifier, and the expansion that produced
+// it.
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+
+	"tei/internal/semantic"
+)
+
+// ExplainedForm is one top-level reader form before lowering.
+type ExplainedForm struct {
+	Head     string `json:"head,omitempty"`
+	Kind     string `json:"kind"`
+	Line     int    `json:"line"`
+	Col      int    `json:"col"`
+	Children int    `json:"children"`
+}
+
+// ExplainedDeclaration is one role binding: a subject and the role the source
+// declared it with, plus the authored position.
+type ExplainedDeclaration struct {
+	Subject string   `json:"subject"`
+	Role    string   `json:"role"`
+	Line    int      `json:"line"`
+	Col     int      `json:"col"`
+	Keys    []string `json:"keys,omitempty"`
+}
+
+// ExplainedRule is the reviewable form of one rule: subject, operator,
+// selected implementation, scope and input bindings, with the source position.
+type ExplainedRule struct {
+	ID             string   `json:"id"`
+	Subject        string   `json:"subject"`
+	Attribute      string   `json:"attribute"`
+	Operator       string   `json:"operator"`
+	Implementation string   `json:"implementation,omitempty"`
+	ScopeRelation  string   `json:"scopeRelation,omitempty"`
+	GroupBy        string   `json:"groupBy,omitempty"`
+	Inputs         []string `json:"inputs,omitempty"`
+	Line           int      `json:"line"`
+	Col            int      `json:"col"`
+}
+
+// ExplainedType is one type declaration and its underlying chain.
+type ExplainedType struct {
+	ID     string   `json:"id"`
+	Kind   string   `json:"kind"`
+	Chain  []string `json:"chain,omitempty"`
+	Values []string `json:"values,omitempty"`
+	Cycle  bool     `json:"cycle,omitempty"`
+}
+
+// Explanation is the whole comprehension projection.
+type Explanation struct {
+	Namespace    string                 `json:"namespace,omitempty"`
+	Digest       string                 `json:"digest,omitempty"`
+	Forms        []ExplainedForm        `json:"forms,omitempty"`
+	Declarations []ExplainedDeclaration `json:"declarations,omitempty"`
+	Rules        []ExplainedRule        `json:"rules,omitempty"`
+	Types        []ExplainedType        `json:"types,omitempty"`
+	Expansions   []MacroExpansion       `json:"expansions,omitempty"`
+	Diagnostics  []Diagnostic           `json:"diagnostics,omitempty"`
+}
+
+// ExplainSource explains one source. Reader or lowering diagnostics are part
+// of the explanation: a review of a refused source must still show where the
+// refusal is and what the reader had understood before it.
+func ExplainSource(source []byte) Explanation {
+	explanation := Explanation{}
+	forms, readErr := Read(source)
+	explanation.Forms = explainForms(forms)
+	if readErr != nil {
+		if diagnostics, ok := readErr.(*Diagnostics); ok {
+			explanation.Diagnostics = append(explanation.Diagnostics, diagnostics.Sorted()...)
+		} else {
+			explanation.Diagnostics = append(explanation.Diagnostics, Diagnostic{Code: "E_READ", Message: readErr.Error()})
+		}
+		return explanation
+	}
+	explanation.Forms = explainForms(forms)
+	expanded, expansions, expansionDiags := ExpandWithProvenance(forms)
+	explanation.Expansions = expansions
+	if len(expansionDiags) > 0 {
+		explanation.Diagnostics = append(explanation.Diagnostics, expansionDiags...)
+		return explanation
+	}
+	workspace, err := Lower(expanded)
+	if err != nil {
+		if diagnostics, ok := err.(*Diagnostics); ok {
+			explanation.Diagnostics = append(explanation.Diagnostics, diagnostics.Sorted()...)
+		} else {
+			explanation.Diagnostics = append(explanation.Diagnostics, Diagnostic{Code: "E_LOWER", Message: err.Error()})
+		}
+		return explanation
+	}
+	return explainWorkspace(workspace, explanation.Forms, expansions)
+}
+
+// ExplainWorkspace explains an already lowered Workspace. The Shell uses this
+// path because it keeps the Workspace, not the source bytes.
+func ExplainWorkspace(workspace *Workspace) Explanation {
+	var trace []MacroExpansion
+	if workspace != nil && len(workspace.AuthoredForms) > 0 {
+		_, trace, _ = ExpandWithProvenance(workspace.AuthoredForms)
+	}
+	return explainWorkspace(workspace, explainForms(workspace.Forms), trace)
+}
+
+func explainWorkspace(workspace *Workspace, forms []ExplainedForm, expansions []MacroExpansion) Explanation {
+	explanation := Explanation{Forms: forms}
+	if workspace == nil {
+		explanation.Diagnostics = []Diagnostic{{Code: "E_LOWER", Message: "no lowered workspace"}}
+		return explanation
+	}
+	explanation.Namespace = string(workspace.Namespace.ID)
+	if canonical, err := workspace.CanonicalJSON(); err == nil {
+		sum := sha256.Sum256([]byte(canonical))
+		explanation.Digest = "sha256:" + hex.EncodeToString(sum[:])
+	}
+	explanation.Declarations = explainDeclarations(workspace.Roles)
+	for _, rule := range workspace.Rules {
+		inputs := make([]string, 0, len(rule.Inputs))
+		for _, input := range rule.Inputs {
+			text := input.Name + "="
+			if input.Ref != "" {
+				text += input.Ref
+			} else if input.Constant != nil {
+				text += constantText(*input.Constant)
+			}
+			if input.AbsentAs != "" {
+				text += " absent as " + input.AbsentAs
+			}
+			if input.IfPresent {
+				text += " if-present"
+			}
+			inputs = append(inputs, text)
+		}
+		explanation.Rules = append(explanation.Rules, ExplainedRule{
+			ID:             string(rule.Rule.ID),
+			Subject:        rule.Subject,
+			Attribute:      rule.Attribute,
+			Operator:       rule.OperatorID,
+			Implementation: workspace.Implementations[rule.OperatorID],
+			ScopeRelation:  rule.ScopeRelation,
+			GroupBy:        rule.GroupBy,
+			Inputs:         inputs,
+			Line:           rule.Source.Line,
+			Col:            rule.Source.Col,
+		})
+	}
+	explanation.Types = explainTypes(workspace.Namespace.Types)
+	explanation.Expansions = expansions
+	sort.SliceStable(explanation.Rules, func(i, j int) bool {
+		if explanation.Rules[i].Line != explanation.Rules[j].Line {
+			return explanation.Rules[i].Line < explanation.Rules[j].Line
+		}
+		return explanation.Rules[i].Col < explanation.Rules[j].Col
+	})
+	return explanation
+}
+
+func explainForms(forms []Form) []ExplainedForm {
+	out := make([]ExplainedForm, 0, len(forms))
+	for _, form := range forms {
+		head, _ := form.Head()
+		out = append(out, ExplainedForm{
+			Head:     head,
+			Kind:     form.Kind.String(),
+			Line:     form.Line,
+			Col:      form.Col,
+			Children: len(form.Children),
+		})
+	}
+	return out
+}
+
+func explainDeclarations(roles []RoleBinding) []ExplainedDeclaration {
+	out := make([]ExplainedDeclaration, 0, len(roles))
+	for _, role := range roles {
+		out = append(out, ExplainedDeclaration{
+			Subject: role.Subject,
+			Role:    role.Role,
+			Line:    role.Source.Line,
+			Col:     role.Source.Col,
+			Keys:    append([]string(nil), role.Keys...),
+		})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Line != out[j].Line {
+			return out[i].Line < out[j].Line
+		}
+		if out[i].Col != out[j].Col {
+			return out[i].Col < out[j].Col
+		}
+		return out[i].Subject < out[j].Subject
+	})
+	return out
+}
+
+func explainTypes(types []semantic.Type) []ExplainedType {
+	byID := map[string]semantic.Type{}
+	for _, t := range types {
+		byID[string(t.ID)] = t
+	}
+	out := make([]ExplainedType, 0, len(types))
+	for _, t := range types {
+		entry := ExplainedType{ID: string(t.ID), Kind: string(t.Kind), Values: append([]string(nil), t.Values...)}
+		current := t
+		seen := map[string]bool{}
+		for current.Underlying != "" {
+			if seen[string(current.ID)] {
+				entry.Cycle = true
+				break
+			}
+			seen[string(current.ID)] = true
+			entry.Chain = append(entry.Chain, string(current.Underlying))
+			next, ok := byID[string(current.Underlying)]
+			if !ok {
+				break
+			}
+			current = next
+		}
+		out = append(out, entry)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+// Markdown renders the explanation as a review packet. It is deliberately
+// plain: a first-time reader can follow the source position, the canonical
+// meaning, and the macro expansion without reading the implementation.
+func (e Explanation) Markdown() string {
+	var out strings.Builder
+	out.WriteString("# DSL explanation\n\n")
+	if e.Namespace == "" {
+		out.WriteString("- namespace: (not lowered)\n")
+	} else {
+		out.WriteString("- namespace: `" + e.Namespace + "`\n")
+	}
+	if e.Digest != "" {
+		out.WriteString("- meaning digest: `" + e.Digest + "`\n")
+	}
+	out.WriteString("\n## Reader forms\n\n| line | col | head | kind | children |\n| --- | --- | --- | --- | --- |\n")
+	for _, form := range e.Forms {
+		fmt.Fprintf(&out, "| %d | %d | `%s` | %s | %d |\n", form.Line, form.Col, form.Head, form.Kind, form.Children)
+	}
+	if len(e.Diagnostics) > 0 {
+		out.WriteString("\n## Diagnostics\n\n| line | col | code | message |\n| --- | --- | --- | --- |\n")
+		for _, diagnostic := range e.Diagnostics {
+			fmt.Fprintf(&out, "| %d | %d | `%s` | %s |\n", diagnostic.Line, diagnostic.Col, diagnostic.Code, diagnostic.Message)
+		}
+	}
+	if len(e.Expansions) > 0 {
+		out.WriteString("\n## Macro expansions\n\n| call line | macro | round | generated |\n| --- | --- | --- | --- |\n")
+		for _, expansion := range e.Expansions {
+			heads := make([]string, 0, len(expansion.Generated))
+			for _, generated := range expansion.Generated {
+				heads = append(heads, generated.Head)
+			}
+			fmt.Fprintf(&out, "| %d | `%s` | %d | %s |\n", expansion.Line, expansion.Macro, expansion.Round, strings.Join(heads, ", "))
+		}
+	}
+	if len(e.Rules) > 0 {
+		out.WriteString("\n## Rules\n\n| line | rule | subject | operator | implementation | scope | inputs |\n| --- | --- | --- | --- | --- | --- | --- |\n")
+		for _, rule := range e.Rules {
+			implementation := rule.Implementation
+			if implementation == "" {
+				implementation = "(not selected)"
+			}
+			scope := rule.ScopeRelation
+			if scope == "" {
+				scope = "(not scoped)"
+			}
+			fmt.Fprintf(&out, "| %d | `%s` | `%s.%s` | `%s` | `%s` | `%s` | %s |\n",
+				rule.Line, rule.ID, rule.Subject, rule.Attribute, rule.Operator, implementation, scope, strings.Join(rule.Inputs, "; "))
+		}
+	}
+	if len(e.Declarations) > 0 {
+		out.WriteString("\n## Declarations and source positions\n\n| line | col | subject | role | keys |\n| --- | --- | --- | --- | --- |\n")
+		for _, declaration := range e.Declarations {
+			fmt.Fprintf(&out, "| %d | %d | `%s` | %s | %s |\n", declaration.Line, declaration.Col, declaration.Subject, declaration.Role, strings.Join(declaration.Keys, ", "))
+		}
+	}
+	if len(e.Types) > 0 {
+		out.WriteString("\n## Types\n\n| type | kind | chain | values | cycle |\n| --- | --- | --- | --- | --- |\n")
+		for _, t := range e.Types {
+			cycle := ""
+			if t.Cycle {
+				cycle = "cycle"
+			}
+			fmt.Fprintf(&out, "| `%s` | %s | %s | %s | %s |\n", t.ID, t.Kind, strings.Join(t.Chain, " -> "), strings.Join(t.Values, ", "), cycle)
+		}
+	}
+	out.WriteString("\n## What to check before accepting\n\n")
+	if len(e.Diagnostics) > 0 {
+		out.WriteString("- Fix the diagnostics first. A refused source has no accepted meaning.\n")
+	}
+	out.WriteString("- For every rule: does the subject attribute, operator and selected implementation express the intended business statement?\n")
+	if len(e.Expansions) > 0 {
+		out.WriteString("- For every macro call: do the generated declarations match the declarations you meant, and is the call site the one you would edit?\n")
+	}
+	out.WriteString("- For every generated declaration: is the canonical meaning ID the subject you intended, not merely a similar symbol?\n")
+	return out.String()
+}
+
+// constantText renders one typed constant for the rule input list. The kinds
+// are the reader's closed vocabulary, so the rendering is exhaustive.
+func constantText(v TypedValue) string {
+	switch v.Kind {
+	case ValueNumber:
+		return FormatTypedNumber(v.Number)
+	case ValueText:
+		return strconv.Quote(v.Text)
+	case ValueTruth:
+		if v.Truth {
+			return "true"
+		}
+		return "false"
+	case ValueDate:
+		return v.Text
+	}
+	return string(v.Kind)
+}
+
+// FormatTypedNumber renders a number without losing precision.
+func FormatTypedNumber(f float64) string {
+	return strconv.FormatFloat(f, 'g', -1, 64)
+}

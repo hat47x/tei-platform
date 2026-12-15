@@ -93,6 +93,12 @@ type Workspace struct {
 	// can append another source and lower again; a Workspace loaded through
 	// workspace.Load has no forms and cannot be extended this way.
 	Forms []Form
+	// AuthoredForms is the source as the author wrote it, before macro
+	// expansion. A review surface uses it to show which macro call produced
+	// which declaration; Forms alone cannot answer that, because the macro
+	// declarations and calls are gone after expansion. Nil means the caller
+	// built this Workspace without keeping the authored forms.
+	AuthoredForms []Form
 }
 
 // LowerSource reads and lowers one file and stamps its path into the stored
@@ -348,6 +354,7 @@ func Lower(forms []Form) (*Workspace, error) {
 		}
 	}
 	w.Forms = expanded
+	w.AuthoredForms = forms
 	return w, nil
 }
 

@@ -1,7 +1,6 @@
 package dslsurface
 
 import (
-	"strconv"
 	"strings"
 )
 
@@ -33,57 +32,9 @@ const maxMacroRounds = 32
 const maxMacroForms = 4096
 
 func expandMacros(forms []Form) ([]Form, []Diagnostic) {
-	defs := map[string]macroDef{}
-	var diags []Diagnostic
-	for _, f := range forms {
-		head, ok := f.Head()
-		if !ok || head != "macro" {
-			continue
-		}
-		def, dg := parseMacro(f)
-		if dg != nil {
-			diags = append(diags, *dg)
-			continue
-		}
-		if _, exists := defs[def.name]; exists {
-			diags = append(diags, errAt(f, "E_DUPLICATE_MACRO", "macro %q is declared twice", def.name))
-			continue
-		}
-		defs[def.name] = def
-	}
-	if len(diags) > 0 {
-		return nil, diags
-	}
-
-	work := forms
-	if !callsMacro(work, defs) {
-		return work, nil
-	}
-	for round := 0; round < maxMacroRounds; round++ {
-		out, roundDiags := expandOnce(work, defs)
-		if len(roundDiags) > 0 {
-			return nil, roundDiags
-		}
-		work = out
-		if len(work) > maxMacroForms {
-			return nil, []Diagnostic{{Code: "E_MACRO_EXPLOSION", Message: "macro expansion generated " + strconv.Itoa(len(work)) + " forms, more than the limit " + strconv.Itoa(maxMacroForms) + "; a template cannot multiply its calls without bound"}}
-		}
-		if !callsMacro(work, defs) {
-			return work, nil
-		}
-	}
-	var names []string
-	seen := map[string]bool{}
-	for _, f := range work {
-		head, _ := f.Head()
-		if _, isMacro := defs[head]; isMacro && !seen[head] {
-			seen[head] = true
-			names = append(names, head)
-		}
-	}
-	return nil, []Diagnostic{{Code: "E_MACRO_RECURSION", Message: "macros still expand after " + strconv.Itoa(maxMacroRounds) + " rounds: " + strings.Join(names, ", ") + "; a macro template cannot call itself, directly or through another macro"}}
+	expanded, _, diags := ExpandWithProvenance(forms)
+	return expanded, diags
 }
-
 func itoa(n int) string {
 	if n == 0 {
 		return "0"
@@ -105,39 +56,6 @@ func callsMacro(forms []Form, defs map[string]macroDef) bool {
 	}
 	return false
 }
-
-// expandOnce expands every macro call one step. Macro declarations are dropped;
-// a call to a macro defined by another source expands the same way.
-func expandOnce(forms []Form, defs map[string]macroDef) ([]Form, []Diagnostic) {
-	var diags []Diagnostic
-	var out []Form
-	for _, f := range forms {
-		head, ok := f.Head()
-		if !ok {
-			out = append(out, f)
-			continue
-		}
-		if head == "macro" {
-			continue
-		}
-		def, isMacro := defs[head]
-		if !isMacro {
-			out = append(out, f)
-			continue
-		}
-		expanded, dg := expandCall(def, f)
-		if dg != nil {
-			diags = append(diags, *dg)
-			continue
-		}
-		out = append(out, expanded...)
-	}
-	if len(diags) > 0 {
-		return nil, diags
-	}
-	return out, nil
-}
-
 func parseMacro(f Form) (macroDef, *Diagnostic) {
 	d, dg := newDecl(f)
 	if dg != nil {

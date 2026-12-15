@@ -1,0 +1,237 @@
+package dslsurface
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// fixtureBytes reads a fixture from the package's own fixtures directory, so
+// the explanation tests review the same source the other tests lower.
+func fixtureBytes(t *testing.T, name string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("fixtures", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// TestExplainSourceNamesTheReaderForms fixes the comprehension projection
+// against the integration fixture: the reader saw one namespace, one type, one
+// macro, one macro call, one data, several operators and rules.
+func TestExplainSourceNamesTheReaderForms(t *testing.T) {
+	explanation := ExplainSource(fixtureBytes(t, "integration.demo.dsl"))
+	if len(explanation.Diagnostics) != 0 {
+		t.Fatalf("diagnostics=%v", explanation.Diagnostics)
+	}
+	if explanation.Namespace != "demo" {
+		t.Fatalf("namespace=%q", explanation.Namespace)
+	}
+	heads := map[string]int{}
+	for _, form := range explanation.Forms {
+		heads[form.Head]++
+	}
+	for head, want := range map[string]int{
+		"namespace": 1,
+		"type":      1,
+		"macro":     1,
+		"defline":   1,
+		"data":      1,
+		"rule":      6,
+	} {
+		if heads[head] != want {
+			t.Errorf("reader form %q count=%d want %d (all=%v)", head, heads[head], want, heads)
+		}
+	}
+	// Every form carries the position the reader can look up.
+	for _, form := range explanation.Forms {
+		if form.Line <= 0 {
+			t.Errorf("form %q has no line", form.Head)
+		}
+	}
+	if !strings.HasPrefix(explanation.Digest, "sha256:") {
+		t.Fatalf("digest=%q", explanation.Digest)
+	}
+}
+
+// TestExplainSourceRecordsMacroProvenance fixes the expansion trace: the
+// defline call generated the demo.line data, and the call site is the authored
+// line, not a generated line.
+func TestExplainSourceRecordsMacroProvenance(t *testing.T) {
+	explanation := ExplainSource(fixtureBytes(t, "integration.demo.dsl"))
+	if len(explanation.Expansions) != 1 {
+		t.Fatalf("expansions=%d want 1", len(explanation.Expansions))
+	}
+	expansion := explanation.Expansions[0]
+	if expansion.Macro != "defline" {
+		t.Fatalf("macro=%q", expansion.Macro)
+	}
+	if expansion.Round != 0 {
+		t.Fatalf("round=%d", expansion.Round)
+	}
+	if len(expansion.Generated) != 1 {
+		t.Fatalf("generated=%d want 1", len(expansion.Generated))
+	}
+	if expansion.Generated[0].Head != "data" {
+		t.Fatalf("generated head=%q", expansion.Generated[0].Head)
+	}
+	// The call site and the generated form inherit the same span, so the
+	// explanation shows the line the author wrote, not a synthetic position.
+	if expansion.Generated[0].Line != expansion.Line {
+		t.Fatalf("generated line=%d call line=%d", expansion.Generated[0].Line, expansion.Line)
+	}
+	// The authored view keeps the macro declaration and the call, because the
+	// reader saw both; the generated demo.line data is only in the trace.
+	for _, form := range explanation.Forms {
+		if form.Head == "data" && form.Line == expansion.Line {
+			t.Errorf("the generated data form appears in the authored view")
+		}
+	}
+}
+
+// TestExplainSourceShowsRuleMeaning fixes the rule table: subject, operator,
+// selected implementation, scope and inputs are the facts a reviewer checks.
+func TestExplainSourceShowsRuleMeaning(t *testing.T) {
+	explanation := ExplainSource(fixtureBytes(t, "integration.demo.dsl"))
+	if len(explanation.Rules) != 6 {
+		t.Fatalf("rules=%d want 6", len(explanation.Rules))
+	}
+	// Rules are in source order, so a reviewer reads the table top-down.
+	for i := 1; i < len(explanation.Rules); i++ {
+		if explanation.Rules[i-1].Line > explanation.Rules[i].Line {
+			t.Fatalf("rule %d (%s) sorts after rule %d (%s)",
+				i-1, explanation.Rules[i-1].ID, i, explanation.Rules[i].ID)
+		}
+	}
+	byID := map[string]ExplainedRule{}
+	for _, rule := range explanation.Rules {
+		byID[rule.ID] = rule
+	}
+	qty, ok := byID["demo.ticket.qty_at_most"]
+	if !ok {
+		t.Fatalf("rules=%v", explanation.Rules)
+	}
+	if qty.Subject != "demo.ticket" || qty.Attribute != "demo.ticket.qty" {
+		t.Fatalf("subject=%q attribute=%q", qty.Subject, qty.Attribute)
+	}
+	if qty.Operator != "demo.at_most" {
+		t.Fatalf("operator=%q", qty.Operator)
+	}
+	if qty.Implementation != "tei.number.at-most" {
+		t.Fatalf("implementation=%q", qty.Implementation)
+	}
+	// qty_at_most binds limit to an attribute; the input list names the
+	// canonical references, which is what a reviewer checks against the rule
+	// subject.
+	joinedQty := strings.Join(qty.Inputs, "; ")
+	if !strings.Contains(joinedQty, "value=demo.ticket.qty") || !strings.Contains(joinedQty, "limit=demo.ticket.cap") {
+		t.Fatalf("qty inputs=%v", qty.Inputs)
+	}
+	note, ok := byID["demo.ticket.note_short"]
+	if !ok {
+		t.Fatalf("note_short missing")
+	}
+	if !strings.Contains(strings.Join(note.Inputs, "; "), "limit=8") {
+		t.Fatalf("note inputs=%v", note.Inputs)
+	}
+	// The row-scoped rule carries its scope relation, which is the fact a
+	// reviewer needs to see that this rule is decided per relation row.
+	line, ok := byID["demo.line.qty_at_most"]
+	if !ok {
+		t.Fatalf("line qty_at_most missing")
+	}
+	if line.ScopeRelation != "demo.ticket.lines" {
+		t.Fatalf("scope=%q", line.ScopeRelation)
+	}
+}
+
+// TestExplainSourceShowsTypeChainsAndValues fixes the type table: values and
+// the underlying chain are what make a type checkable by eye.
+func TestExplainSourceShowsTypeChainsAndValues(t *testing.T) {
+	explanation := ExplainSource(fixtureBytes(t, "integration.demo.dsl"))
+	if len(explanation.Types) != 1 {
+		t.Fatalf("types=%d want 1", len(explanation.Types))
+	}
+	grade := explanation.Types[0]
+	if grade.ID != "demo.grade" {
+		t.Fatalf("type=%q", grade.ID)
+	}
+	if strings.Join(grade.Values, ",") != "A,B" {
+		t.Fatalf("values=%v", grade.Values)
+	}
+	if len(grade.Chain) != 1 || grade.Chain[0] != "std.text" {
+		t.Fatalf("chain=%v", grade.Chain)
+	}
+	if grade.Cycle {
+		t.Fatal("a one-link chain is not a cycle")
+	}
+}
+
+// TestExplainSourceKeepsDiagnosticsForARefusedSource fixes the review path for
+// a refused source: the explanation still shows the reader forms and the
+// diagnostics, so the author can fix the source from the packet alone.
+func TestExplainSourceKeepsDiagnosticsForARefusedSource(t *testing.T) {
+	source := []byte("namespace demo\n\ndata Broken\n  attribute qty std.decimal\n  unknownkey value\n")
+	explanation := ExplainSource(source)
+	if len(explanation.Diagnostics) == 0 {
+		t.Fatal("a refused source produced no diagnostics")
+	}
+	for _, diagnostic := range explanation.Diagnostics {
+		if diagnostic.Line <= 0 {
+			t.Fatalf("diagnostic %s has no line", diagnostic.Code)
+		}
+	}
+	if len(explanation.Rules) != 0 {
+		t.Fatalf("rules=%v", explanation.Rules)
+	}
+	markdown := explanation.Markdown()
+	if !strings.Contains(markdown, "Fix the diagnostics first") {
+		t.Fatalf("markdown does not lead with the diagnostics:\n%s", markdown)
+	}
+}
+
+// TestExplainMarkdownIsDeterministicAndComplete checks the review packet:
+// the same source yields the same packet, and the packet carries the three
+// facts review needs together.
+func TestExplainMarkdownIsDeterministicAndComplete(t *testing.T) {
+	source := fixtureBytes(t, "integration.demo.dsl")
+	first := ExplainSource(source).Markdown()
+	second := ExplainSource(source).Markdown()
+	if first != second {
+		t.Fatal("two explanations of one source differ")
+	}
+	for _, want := range []string{
+		"## Reader forms",
+		"## Macro expansions",
+		"## Rules",
+		"## Types",
+		"`demo.ticket.qty_at_most`",
+		"`tei.number.at-most`",
+		"## What to check before accepting",
+	} {
+		if !strings.Contains(first, want) {
+			t.Errorf("packet lacks %q", want)
+		}
+	}
+}
+
+// TestExplainWorkspaceWithoutFormsIsStillUseful pins the Shell path: a
+// Workspace loaded through workspace.Load keeps its own forms, and a caller
+// that explains it gets the same rule table as from the source.
+func TestExplainWorkspaceWithoutFormsIsStillUseful(t *testing.T) {
+	workspace, err := LowerSource("integration.demo.dsl", fixtureBytes(t, "integration.demo.dsl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	explanation := ExplainWorkspace(workspace)
+	if explanation.Namespace != "demo" || len(explanation.Rules) != 6 {
+		t.Fatalf("namespace=%q rules=%d", explanation.Namespace, len(explanation.Rules))
+	}
+	// The Shell's workspace keeps the authored forms, so the expansion trace
+	// is available on this path too.
+	if len(explanation.Expansions) != 1 {
+		t.Fatalf("expansions=%d", len(explanation.Expansions))
+	}
+}

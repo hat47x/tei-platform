@@ -536,7 +536,15 @@ rule demo.d.r
 
 // diagnosticNotYetExercised lists codes that no case above produces yet. An
 // entry that gains a case must be removed from here.
-var diagnosticNotYetExercised = map[string]string{}
+// diagnosticNotYetExercised lists the codes the explanation surface emits on
+// its defensive branches. ExplainSource wraps the reader and the lowering, and
+// both always return *Diagnostics on a real refusal, so these wrappers are not
+// reachable from a source input; a producing case would only assert the
+// wrapper itself.
+var diagnosticNotYetExercised = map[string]string{
+	"E_READ":  "explain.go: Read returning a non-Diagnostics error; Read always returns *Diagnostics",
+	"E_LOWER": "explain.go: Lower returning a non-Diagnostics error, and the nil-Workspace guard",
+}
 
 func lowerError(t *testing.T, src string) *Diagnostics {
 	t.Helper()
