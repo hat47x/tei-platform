@@ -2,6 +2,7 @@ package goemit
 
 import (
 	"fmt"
+	"math/big"
 
 	"tei/internal/core"
 	"tei/internal/semantic"
@@ -48,6 +49,16 @@ type RowComparisonBinding struct {
 	LimitConstant string
 	// LimitName is "limit" or "floor", the input name the operator reads.
 	LimitName string
+	// LowAttribute and HighAttribute are the range columns of a within or
+	// outside comparison. A constant the rule wrote fills the matching *Constant.
+	LowAttribute  core.CanonicalID
+	LowConstant   string
+	HighAttribute core.CanonicalID
+	HighConstant  string
+	// ValueKind and OtherKind are the declared types an any comparison reads
+	// (number, date, text or truth). They are empty for every other kind.
+	ValueKind string
+	OtherKind string
 	// ValueAbsentAs and LimitAbsentAs are the mappings the rule names for a
 	// row that holds no value; both are empty or "zero".
 	ValueAbsentAs string
@@ -83,6 +94,19 @@ func resolveRowComparisonRule(rule Rule) (rowComparisonRule, error) {
 	}
 	switch binding.Kind {
 	case "every-at-most", "every-at-least", "some-above", "some-below":
+	case "any-every-same-as", "any-every-different-from", "any-some-same-as", "any-some-different-from":
+		// An any comparison reads each row's value and another value of any
+		// declared type; a number and a text that spell the same characters are
+		// different values.
+		if len(v.Inputs) != 1 {
+			return reject("an any comparison requires the other input assignment it reads")
+		}
+	case "every-within", "some-outside":
+		// A range comparison reads the value and its low and high bounds, each
+		// a column of the same rows or a decimal written in the rule.
+		if len(v.Inputs) != 2 {
+			return reject("a range comparison requires the low and high input assignments it reads")
+		}
 	case "every-not-before", "every-not-after", "some-before", "some-after":
 		// A day comparison reads a day of each row and a deadline or cut-off,
 		// which may be a column of the same rows or one calendar day written in
@@ -162,6 +186,53 @@ func resolveRowComparisonRule(rule Rule) (rowComparisonRule, error) {
 			}
 			_ = day
 		}
+	} else if isAnyRowKind(binding.Kind) {
+		if binding.LimitName != "other" {
+			return reject("requires the other input the any comparison reads")
+		}
+		if binding.LimitAttribute == "" && binding.LimitConstant == "" {
+			return reject("requires an any column or a constant value")
+		}
+		if binding.LimitAttribute != "" && binding.LimitConstant != "" {
+			return reject("binds both an any column and a constant value")
+		}
+		if binding.LimitAttribute != "" {
+			if parsed, err := core.ParseCanonicalID(string(binding.LimitAttribute)); err != nil || parsed != binding.LimitAttribute {
+				return reject("requires a canonical any column")
+			}
+		}
+		if binding.ValueKind != "" && !isAnyKind(binding.ValueKind) {
+			return reject("the value kind is not a type an any comparison reads")
+		}
+		if binding.OtherKind != "" && !isAnyKind(binding.OtherKind) {
+			return reject("the other kind is not a type an any comparison reads")
+		}
+	} else if isRangeRowKind(binding.Kind) {
+		checkBound := func(name string, attribute core.CanonicalID, constant string) (bool, error) {
+			if attribute == "" && constant == "" {
+				return false, fmt.Errorf("requires a %s column or a decimal constant", name)
+			}
+			if attribute != "" && constant != "" {
+				return false, fmt.Errorf("binds both a %s column and a %s constant", name, name)
+			}
+			if attribute != "" {
+				if parsed, err := core.ParseCanonicalID(string(attribute)); err != nil || parsed != attribute {
+					return false, fmt.Errorf("requires a canonical %s column", name)
+				}
+			}
+			if constant != "" {
+				if _, ok := new(big.Rat).SetString(constant); !ok {
+					return false, fmt.Errorf("the %s bound is not a decimal", name)
+				}
+			}
+			return true, nil
+		}
+		if _, err := checkBound("low", binding.LowAttribute, binding.LowConstant); err != nil {
+			return reject(err.Error())
+		}
+		if _, err := checkBound("high", binding.HighAttribute, binding.HighConstant); err != nil {
+			return reject(err.Error())
+		}
 	} else if isTextBinaryKind(binding.Kind) {
 		// The text comparisons read a text named other: a column of the same
 		// rows or one quoted text written in the rule.
@@ -198,6 +269,12 @@ func resolveRowComparisonRule(rule Rule) (rowComparisonRule, error) {
 			continue
 		}
 		switch {
+		case isAnyRowKind(binding.Kind):
+			return reject("an any comparison reads no absent mapping")
+		case isRangeRowKind(binding.Kind):
+			// A range comparison reads no absent mapping: the evaluator states
+			// none, so a stated mapping stays as it was read.
+			return reject("a range comparison reads no absent mapping")
 		case isTruthRowKind(binding.Kind):
 			// The truth readings state `false` for an absent truth only in the
 			// every-is-true implementation.
@@ -268,6 +345,12 @@ func rowComparisonFile(packageName string, rule Rule, names ruleNames, resolved 
 	}
 	if isTruthRowKind(b.Kind) {
 		return truthRowFile(packageName, rule, names, resolved)
+	}
+	if isRangeRowKind(b.Kind) {
+		return rangeRowFile(packageName, rule, names, resolved)
+	}
+	if isAnyRowKind(b.Kind) {
+		return anyRowFile(packageName, rule, names, resolved)
 	}
 	if isDayRowKind(b.Kind) {
 		return dayRowFile(packageName, rule, names, resolved)
@@ -1122,6 +1205,335 @@ func %[3]s(values []TruthReading, coverage, partialWrite string) (Result, string
 	}
 	if answer != settling && reason != "" {
 		return Undecided, reason, %[6]q, nil
+	}
+	if answer == settling && partialWrite != "" {
+		if answer == "no" {
+			return NotSatisfied, "", "", nil
+		}
+		return Satisfied, "", "", nil
+	}
+	if coverage == "complete" {
+		if answer == "no" {
+			return NotSatisfied, "", "", nil
+		}
+		return Satisfied, "", "", nil
+	}
+	return Undecided, "relation-partially-read", %[6]q, nil
+}
+`
+
+// isRangeRowKind reports whether the operator compares each row's value with a
+// low and a high bound.
+func isRangeRowKind(kind string) bool {
+	switch kind {
+	case "every-within", "some-outside":
+		return true
+	}
+	return false
+}
+
+// rangeRowFile builds the decision and the check of one range comparison: every
+// row's value lies within its low and high, or some row's value lies outside
+// them. A row whose low is above its high is a wrong specification and is
+// reported, not compared.
+func rangeRowFile(packageName string, rule Rule, names ruleNames, resolved rowComparisonRule) ([]byte, error) {
+	v := rule.Validation
+	b := resolved.binding
+	meaning := "every row's value is within its low and high"
+	every := "true"
+	if b.Kind == "some-outside" {
+		meaning = "some row's value is outside its low and high"
+		every = "false"
+	}
+	lowAbout := string(b.LowAttribute)
+	if lowAbout == "" {
+		lowAbout = string(b.ValueAttribute)
+	}
+	highAbout := string(b.HighAttribute)
+	if highAbout == "" {
+		highAbout = string(b.ValueAttribute)
+	}
+	source := fmt.Sprintf(rangeRowSource, packageName, names.Decision, names.Check,
+		v.ID, v.Relation, string(b.ValueAttribute), lowAbout, highAbout,
+		meaning, b.PartialWrite, every)
+	return withHeader(fmt.Sprintf("// Code generated by TEI from %s; DO NOT EDIT.", v.ID), []byte(source))
+}
+
+const rangeRowSource = `package %s
+
+import "fmt"
+
+// %[2]s reports whether one row decides the comparison: a value below its low
+// or above its high. A row that was not read decides nothing, so a decisive row
+// is found even when another row cannot be compared.
+func %[2]s(values, lows, highs []NumberReading) (bool, error) {
+	if len(values) != len(lows) || len(values) != len(highs) {
+		return false, fmt.Errorf("range comparison reads %%d value rows, %%d low rows and %%d high rows; all are columns of the same rows", len(values), len(lows), len(highs))
+	}
+	for i := range values {
+		for _, reading := range []NumberReading{values[i], lows[i], highs[i]} {
+			if err := CheckNumberReading(reading); err != nil {
+				return false, err
+			}
+		}
+		value, low, high := values[i], lows[i], highs[i]
+		if low.State != "present" || high.State != "present" {
+			continue
+		}
+		if low.Value.Cmp(high.Value) > 0 {
+			return false, fmt.Errorf("row %%d states low (%%s) above high (%%s); the range specification is wrong", i, low.Value.RatString(), high.Value.RatString())
+		}
+		if value.State != "present" {
+			continue
+		}
+		if value.Value.Cmp(low.Value) < 0 || value.Value.Cmp(high.Value) > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// %[3]s decides rule %[4]s: %[9]s over the rows of %[5]s.
+// Value is %[6]s, the low bound %[7]s and the high bound %[8]s. The answer needs
+// the coverage of the read and the operator's statement about a partly read
+// relation (%[10]q).
+func %[3]s(values, lows, highs []NumberReading, coverage, partialWrite string) (Result, string, string, error) {
+	switch coverage {
+	case "complete", "partial", "unestablished":
+	default:
+		return "", "", "", fmt.Errorf("range comparison received the unknown coverage %%q", coverage)
+	}
+	if partialWrite != "" && partialWrite != "refutes on some rows" && partialWrite != "confirms on some rows" {
+		return "", "", "", fmt.Errorf("range comparison received the unknown partial-read statement %%q", partialWrite)
+	}
+	if len(values) != len(lows) || len(values) != len(highs) {
+		return "", "", "", fmt.Errorf("range comparison reads %%d value rows, %%d low rows and %%d high rows; all are columns of the same rows", len(values), len(lows), len(highs))
+	}
+	decisive, err := %[2]s(values, lows, highs)
+	if err != nil {
+		return "", "", "", err
+	}
+	// A row that cannot be compared keeps its own reason; the first such row in
+	// read order is reported. The value is looked at before the bounds.
+	reason, about := "", ""
+	for i := range values {
+		if values[i].State == "present" {
+			continue
+		}
+		reason = "value-" + values[i].State
+		about = %[6]q
+		break
+	}
+	if reason == "" {
+		for i := range lows {
+			if lows[i].State == "present" {
+				continue
+			}
+			reason = "value-" + lows[i].State
+			about = %[7]q
+			break
+		}
+	}
+	if reason == "" {
+		for i := range highs {
+			if highs[i].State == "present" {
+				continue
+			}
+			reason = "value-" + highs[i].State
+			about = %[8]q
+			break
+		}
+	}
+	every := %[11]s
+	answer := "maybe"
+	if decisive {
+		if every {
+			answer = "no"
+		} else {
+			answer = "yes"
+		}
+	} else if reason == "" {
+		if every {
+			answer = "yes"
+		} else {
+			answer = "no"
+		}
+	}
+	if answer == "maybe" {
+		return Undecided, reason, about, nil
+	}
+	settling := ""
+	switch partialWrite {
+	case "refutes on some rows":
+		settling = "no"
+	case "confirms on some rows":
+		settling = "yes"
+	}
+	if answer != settling && reason != "" {
+		return Undecided, reason, about, nil
+	}
+	if answer == settling && partialWrite != "" {
+		if answer == "no" {
+			return NotSatisfied, "", "", nil
+		}
+		return Satisfied, "", "", nil
+	}
+	if coverage == "complete" {
+		if answer == "no" {
+			return NotSatisfied, "", "", nil
+		}
+		return Satisfied, "", "", nil
+	}
+	return Undecided, "relation-partially-read", %[6]q, nil
+}
+`
+
+// isAnyRowKind reports whether the operator compares values of any declared
+// type.
+func isAnyRowKind(kind string) bool {
+	switch kind {
+	case "any-every-same-as", "any-every-different-from", "any-some-same-as", "any-some-different-from":
+		return true
+	}
+	return false
+}
+
+// isAnyKind reports whether a root type is one an any comparison can read.
+func isAnyKind(kind string) bool {
+	switch kind {
+	case "number", "date", "text", "truth":
+		return true
+	}
+	return false
+}
+
+// anyRowFile builds the decision and the check of one any comparison: every row's
+// value is the same as its other value, or differs from it, or one row is. Two
+// values read as different kinds are never the same, even when they spell the
+// same characters.
+func anyRowFile(packageName string, rule Rule, names ruleNames, resolved rowComparisonRule) ([]byte, error) {
+	v := rule.Validation
+	b := resolved.binding
+	predicate := "!SameAny(value, other)"
+	meaning := "every row's value is the same as its other value"
+	every := "true"
+	switch b.Kind {
+	case "any-every-different-from":
+		predicate = "SameAny(value, other)"
+		meaning = "every row's value differs from its other value"
+	case "any-some-same-as":
+		predicate = "SameAny(value, other)"
+		meaning = "some row's value is the same as its other value"
+		every = "false"
+	case "any-some-different-from":
+		meaning = "some row's value differs from its other value"
+		every = "false"
+	}
+	otherAbout := string(b.LimitAttribute)
+	if otherAbout == "" {
+		otherAbout = string(b.ValueAttribute)
+	}
+	source := fmt.Sprintf(anyRowSource, packageName, names.Decision, names.Check,
+		v.ID, v.Relation, string(b.ValueAttribute), otherAbout, predicate, meaning, b.PartialWrite, every)
+	return withHeader(fmt.Sprintf("// Code generated by TEI from %s; DO NOT EDIT.", v.ID), []byte(source))
+}
+
+const anyRowSource = `package %s
+
+import "fmt"
+
+// %[2]s reports whether one row decides the comparison: values that are the
+// same, or that differ, depending on the direction. A row that was not read
+// decides nothing, so a decisive row is found even when another row is unknown.
+func %[2]s(values, others []AnyReading) (bool, error) {
+	if len(values) != len(others) {
+		return false, fmt.Errorf("any comparison reads %%d value rows and %%d other rows; both are columns of the same rows", len(values), len(others))
+	}
+	for i := range values {
+		value, other := values[i], others[i]
+		if err := CheckAnyReading(value); err != nil {
+			return false, err
+		}
+		if err := CheckAnyReading(other); err != nil {
+			return false, err
+		}
+		if value.State != "present" || other.State != "present" {
+			continue
+		}
+		if %[8]s {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// %[3]s decides rule %[4]s: %[9]s over the rows of %[5]s.
+// Value is %[6]s and the compared value is %[7]s. The answer needs the coverage
+// of the read and the operator's statement about a partly read relation (%[10]q).
+func %[3]s(values, others []AnyReading, coverage, partialWrite string) (Result, string, string, error) {
+	switch coverage {
+	case "complete", "partial", "unestablished":
+	default:
+		return "", "", "", fmt.Errorf("any comparison received the unknown coverage %%q", coverage)
+	}
+	if partialWrite != "" && partialWrite != "refutes on some rows" && partialWrite != "confirms on some rows" {
+		return "", "", "", fmt.Errorf("any comparison received the unknown partial-read statement %%q", partialWrite)
+	}
+	if len(values) != len(others) {
+		return "", "", "", fmt.Errorf("any comparison reads %%d value rows and %%d other rows; both are columns of the same rows", len(values), len(others))
+	}
+	decisive, err := %[2]s(values, others)
+	if err != nil {
+		return "", "", "", err
+	}
+	// A row that was not read keeps its own reason; the first such row in read
+	// order is reported. The value is looked at before the other value.
+	reason, about := "", ""
+	for i := range values {
+		if values[i].State == "present" {
+			continue
+		}
+		reason = "value-" + values[i].State
+		about = %[6]q
+		break
+	}
+	if reason == "" {
+		for i := range others {
+			if others[i].State == "present" {
+				continue
+			}
+			reason = "value-" + others[i].State
+			about = %[7]q
+			break
+		}
+	}
+	every := %[11]s
+	answer := "maybe"
+	if decisive {
+		if every {
+			answer = "no"
+		} else {
+			answer = "yes"
+		}
+	} else if reason == "" {
+		if every {
+			answer = "yes"
+		} else {
+			answer = "no"
+		}
+	}
+	if answer == "maybe" {
+		return Undecided, reason, about, nil
+	}
+	settling := ""
+	switch partialWrite {
+	case "refutes on some rows":
+		settling = "no"
+	case "confirms on some rows":
+		settling = "yes"
+	}
+	if answer != settling && reason != "" {
+		return Undecided, reason, about, nil
 	}
 	if answer == settling && partialWrite != "" {
 		if answer == "no" {
