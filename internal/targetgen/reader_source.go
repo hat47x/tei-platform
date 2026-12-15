@@ -27,9 +27,9 @@ func readerSource(reader Reader, rules []Rule) ([]byte, error) {
 	}
 	var keyColumns []string
 	for _, rule := range rules {
-		if rule.NoOverlap {
+		if rule.needsDistinctDetails() {
 			var err error
-			keyColumns, err = reader.periodKeyColumns()
+			keyColumns, err = reader.detailKeyColumns()
 			if err != nil {
 				return nil, err
 			}
@@ -307,8 +307,8 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 		}
 `)
 	if len(keyColumns) != 0 {
-		b.WriteString(`		// Two occurrences of one detail are not two periods. Compare
-		// typed components before formatting the cells for the Rules.
+		b.WriteString(`		// A repeated detail cannot witness a conflict with itself.
+		// Compare typed components before formatting the cells for the Rules.
 		var key detailKey
 		for i, name := range keyColumns {
 			cell := cells[position[name]]

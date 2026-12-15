@@ -302,17 +302,17 @@ func resolveReaderCoverage(loaded workspace.Result, sqlReading realization.Contr
 	return out
 }
 
-// periodKeyColumns resolves the ordered key of the detail, not the item
-// whose periods are grouped. Each component needs exactly one result column.
-func (r Reader) periodKeyColumns() ([]string, error) {
+// detailKeyColumns resolves the identity of a detail, not the value tested
+// for uniqueness or the group of a period. Preserve the declared key order.
+func (r Reader) detailKeyColumns() ([]string, error) {
 	if r.Coverage == nil || len(r.Coverage.detailKey) == 0 {
-		return nil, fmt.Errorf("reader %s needs a declared detail key to compare periods", r.ID)
+		return nil, fmt.Errorf("reader %s needs a declared detail key to compare distinct details", r.ID)
 	}
 	mapped := make(map[core.CanonicalID]string, len(r.Columns))
 	seen := make(map[string]bool, len(r.Columns))
 	for _, col := range r.Columns {
 		if seen[col.Column] || mapped[col.Attribute] != "" {
-			return nil, fmt.Errorf("reader %s needs unambiguous result columns to compare periods", r.ID)
+			return nil, fmt.Errorf("reader %s needs unambiguous result columns to compare distinct details", r.ID)
 		}
 		seen[col.Column] = true
 		mapped[col.Attribute] = col.Column
