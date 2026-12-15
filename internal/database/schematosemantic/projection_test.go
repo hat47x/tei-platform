@@ -4,8 +4,11 @@ import (
 	"testing"
 	"time"
 
+	"tei/internal/core"
+	"tei/internal/database/persistence"
 	"tei/internal/database/physical"
 	"tei/internal/database/schematosemantic"
+	"tei/internal/operations"
 	"tei/internal/semantic"
 )
 
@@ -335,5 +338,35 @@ func TestProjectSchemaDiffIntegration(t *testing.T) {
 	impact := schematosemantic.ComputeDiffImpact(oldSnap, newSnap)
 	if len(impact.AddedColumns) != 1 || impact.AddedColumns[0] != "public.products.price" {
 		t.Fatalf("diff impact=%#v", impact)
+	}
+}
+
+// An imported table with a primary key and a UNIQUE emits two candidate keys.
+// The row identity is still the primary key, not an ambiguity (#8563).
+func TestProjectedPrimaryKeyPlusUniqueHasThePrimaryKeyAsRecordKey(t *testing.T) {
+	snap := physical.SchemaSnapshot{
+		Database: "sales", CapturedAt: "2026-11-11T00:00:00Z", Fingerprint: "fp-1",
+		Tables: []physical.Table{{
+			Schema: "public", Name: "products",
+			Columns: []physical.Column{
+				{Name: "product_id", PhysicalType: "int", Ordinal: 1},
+				{Name: "sku", PhysicalType: "text", Ordinal: 2},
+			},
+			PrimaryKey:        []string{"product_id"},
+			UniqueConstraints: []physical.UniqueConstraint{{Name: "uq_sku", Columns: []string{"sku"}}},
+		}},
+	}
+	result, err := schematosemantic.Project(snap, schematosemantic.DefaultOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := result.Namespace.Data[0]
+	if len(data.CandidateKeys) != 2 {
+		t.Fatalf("candidate keys=%#v", data.CandidateKeys)
+	}
+	mapping := persistence.Mapping{PrimaryKey: []core.CanonicalID{"public_products_product_id"}}
+	got, err := operations.RecordKey(data, mapping)
+	if err != nil || len(got) != 1 || got[0] != "public_products_product_id" {
+		t.Fatalf("RecordKey=%v err=%v, want the primary key", got, err)
 	}
 }

@@ -349,6 +349,10 @@ func (a *Adapter) mappingFor(data core.CanonicalID) (persistence.Mapping, error)
 // input actually carries, in mapping order, so the statement does not depend on
 // map iteration order.
 func (a *Adapter) create(ctx context.Context, declaration semantic.Capability, mapping persistence.Mapping, values map[string]any, words Outcomes) (capabilityinvoke.BusinessResult, error) {
+	// A row inserted under a key this adapter cannot address would be written under a different identity (#8563).
+	if err := requirePrimaryKeyIdentity(a.World, mapping); err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
 	columns := make([]string, 0, len(mapping.Columns))
 	args := make([]string, 0, len(mapping.Columns))
 	bound := make(map[string]any, len(mapping.Columns))
