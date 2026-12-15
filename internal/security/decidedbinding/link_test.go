@@ -1,4 +1,4 @@
-package identitylink_test
+package decidedbinding_test
 
 import (
 	"context"
@@ -6,12 +6,12 @@ import (
 	"testing"
 	"time"
 
-	"tei/internal/security/identitylink"
+	"tei/internal/security/decidedbinding"
 )
 
-type storeFunc func(context.Context, identitylink.ExternalIdentity) ([]identitylink.Link, error)
+type storeFunc func(context.Context, decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error)
 
-func (f storeFunc) FindByExternalIdentity(ctx context.Context, identity identitylink.ExternalIdentity) ([]identitylink.Link, error) {
+func (f storeFunc) FindByExternalIdentity(ctx context.Context, identity decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
 	return f(ctx, identity)
 }
 
@@ -21,7 +21,7 @@ func fixedClock(at time.Time) func() time.Time {
 
 // The presented identity is deliberately not used as a key for the expected
 // values below. Each expectation is written out from the fixture by hand.
-var presented = identitylink.ExternalIdentity{
+var presented = decidedbinding.ExternalIdentity{
 	ProviderID: "corp-idp",
 	Issuer:     "https://idp.example.test/tenant-a",
 	Subject:    "01H8-EXTERNAL-SUBJECT",
@@ -32,52 +32,52 @@ func TestResolveSeparatesBusinessSubjectLinksFromPrincipalOnlyLinks(t *testing.T
 
 	cases := []struct {
 		name       string
-		links      []identitylink.Link
+		links      []decidedbinding.Link
 		wantLinked bool
-		wantScope  identitylink.Scope
+		wantScope  decidedbinding.Scope
 		wantPrinc  string
 		wantSubj   string
 	}{
 		{
 			name: "B2Bの従業員は業務subjectへ届く",
-			links: []identitylink.Link{{
+			links: []decidedbinding.Link{{
 				ExternalIdentity: presented,
 				PrincipalID:      "principal-employee-7",
-				Scope:            identitylink.ScopeBusinessSubject,
+				Scope:            decidedbinding.ScopeBusinessSubject,
 				SubjectID:        "subject-employee-7",
 			}},
 			wantLinked: true,
-			wantScope:  identitylink.ScopeBusinessSubject,
+			wantScope:  decidedbinding.ScopeBusinessSubject,
 			wantPrinc:  "principal-employee-7",
 			wantSubj:   "subject-employee-7",
 		},
 		{
 			name: "B2Cの消費者はprincipalだけで閉じる",
-			links: []identitylink.Link{{
+			links: []decidedbinding.Link{{
 				ExternalIdentity: presented,
 				PrincipalID:      "principal-consumer-3",
-				Scope:            identitylink.ScopePrincipalOnly,
+				Scope:            decidedbinding.ScopePrincipalOnly,
 			}},
 			wantLinked: true,
-			wantScope:  identitylink.ScopePrincipalOnly,
+			wantScope:  decidedbinding.ScopePrincipalOnly,
 			wantPrinc:  "principal-consumer-3",
 		},
 	}
 
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			store := storeFunc(func(_ context.Context, got identitylink.ExternalIdentity) ([]identitylink.Link, error) {
+			store := storeFunc(func(_ context.Context, got decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
 				if got != presented {
 					t.Fatalf("store searched for %#v", got)
 				}
 				return tt.links, nil
 			})
 
-			resolution, err := identitylink.Resolve(context.Background(), store, presented, fixedClock(now))
+			resolution, err := decidedbinding.ResolveLink(context.Background(), store, presented, fixedClock(now))
 			if err != nil {
 				t.Fatalf("a stored link must resolve without an execution error: %v", err)
 			}
-			if resolution.Linked() != tt.wantLinked || resolution.Outcome != identitylink.OutcomeLinked {
+			if resolution.Linked() != tt.wantLinked || resolution.Outcome != decidedbinding.OutcomeLinked {
 				t.Fatalf("resolution=%#v want linked=%v", resolution, tt.wantLinked)
 			}
 			if resolution.Link.Scope != tt.wantScope {
@@ -98,39 +98,39 @@ func TestResolveSeparatesBusinessSubjectLinksFromPrincipalOnlyLinks(t *testing.T
 // reason, leaks whether an account exists to an unauthenticated caller.
 func TestResolveReportsAbsentRevokedAndExpiredLinksAsTheSameDenial(t *testing.T) {
 	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
-	valid := identitylink.Link{
+	valid := decidedbinding.Link{
 		ExternalIdentity: presented,
 		PrincipalID:      "principal-employee-7",
-		Scope:            identitylink.ScopeBusinessSubject,
+		Scope:            decidedbinding.ScopeBusinessSubject,
 		SubjectID:        "subject-employee-7",
 	}
 
 	cases := []struct {
 		name  string
-		links []identitylink.Link
+		links []decidedbinding.Link
 	}{
 		{name: "結び付きが無い", links: nil},
-		{name: "失効している", links: []identitylink.Link{rebase(valid, func(l *identitylink.Link) { l.Revoked = true })}},
-		{name: "期限と同時刻", links: []identitylink.Link{rebase(valid, func(l *identitylink.Link) { l.NotAfter = now })}},
-		{name: "期限を過ぎている", links: []identitylink.Link{rebase(valid, func(l *identitylink.Link) { l.NotAfter = now.Add(-time.Minute) })}},
+		{name: "失効している", links: []decidedbinding.Link{rebase(valid, func(l *decidedbinding.Link) { l.Revoked = true })}},
+		{name: "期限と同時刻", links: []decidedbinding.Link{rebase(valid, func(l *decidedbinding.Link) { l.NotAfter = now })}},
+		{name: "期限を過ぎている", links: []decidedbinding.Link{rebase(valid, func(l *decidedbinding.Link) { l.NotAfter = now.Add(-time.Minute) })}},
 	}
 
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			store := storeFunc(func(context.Context, identitylink.ExternalIdentity) ([]identitylink.Link, error) {
+			store := storeFunc(func(context.Context, decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
 				return tt.links, nil
 			})
-			resolution, err := identitylink.Resolve(context.Background(), store, presented, fixedClock(now))
+			resolution, err := decidedbinding.ResolveLink(context.Background(), store, presented, fixedClock(now))
 			if err != nil {
 				t.Fatalf("a business denial must not become an execution error: %v", err)
 			}
-			if resolution.Outcome != identitylink.OutcomeDenied {
-				t.Fatalf("outcome=%q want=%q", resolution.Outcome, identitylink.OutcomeDenied)
+			if resolution.Outcome != decidedbinding.OutcomeDenied {
+				t.Fatalf("outcome=%q want=%q", resolution.Outcome, decidedbinding.OutcomeDenied)
 			}
-			if resolution.Reason != identitylink.ReasonUnknownIdentity {
-				t.Fatalf("reason=%q want=%q", resolution.Reason, identitylink.ReasonUnknownIdentity)
+			if resolution.Reason != decidedbinding.ReasonUnknownIdentity {
+				t.Fatalf("reason=%q want=%q", resolution.Reason, decidedbinding.ReasonUnknownIdentity)
 			}
-			if resolution.Link != (identitylink.Link{}) {
+			if resolution.Link != (decidedbinding.Link{}) {
 				t.Fatalf("a denied resolution must not carry a link: %#v", resolution.Link)
 			}
 		})
@@ -141,28 +141,28 @@ func TestResolveReportsAbsentRevokedAndExpiredLinksAsTheSameDenial(t *testing.T)
 // NotAfter and denies at and after it.
 func TestResolveUsesTheSuppliedClockForTheLinkExpiry(t *testing.T) {
 	notAfter := time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)
-	link := identitylink.Link{
+	link := decidedbinding.Link{
 		ExternalIdentity: presented,
 		PrincipalID:      "principal-employee-7",
-		Scope:            identitylink.ScopeBusinessSubject,
+		Scope:            decidedbinding.ScopeBusinessSubject,
 		SubjectID:        "subject-employee-7",
 		NotAfter:         notAfter,
 	}
-	store := storeFunc(func(context.Context, identitylink.ExternalIdentity) ([]identitylink.Link, error) {
-		return []identitylink.Link{link}, nil
+	store := storeFunc(func(context.Context, decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
+		return []decidedbinding.Link{link}, nil
 	})
 
-	before, err := identitylink.Resolve(context.Background(), store, presented, fixedClock(notAfter.Add(-time.Nanosecond)))
+	before, err := decidedbinding.ResolveLink(context.Background(), store, presented, fixedClock(notAfter.Add(-time.Nanosecond)))
 	if err != nil || !before.Linked() {
 		t.Fatalf("before expiry: resolution=%#v err=%v", before, err)
 	}
 
-	at, err := identitylink.Resolve(context.Background(), store, presented, fixedClock(notAfter))
+	at, err := decidedbinding.ResolveLink(context.Background(), store, presented, fixedClock(notAfter))
 	if err != nil {
 		t.Fatalf("at expiry the denial must be a business outcome, not an error: %v", err)
 	}
-	if at.Outcome != identitylink.OutcomeDenied {
-		t.Fatalf("at expiry outcome=%q want=%q", at.Outcome, identitylink.OutcomeDenied)
+	if at.Outcome != decidedbinding.OutcomeDenied {
+		t.Fatalf("at expiry outcome=%q want=%q", at.Outcome, decidedbinding.OutcomeDenied)
 	}
 }
 
@@ -170,39 +170,39 @@ func TestResolveUsesTheSuppliedClockForTheLinkExpiry(t *testing.T) {
 // must be fixed, not a case where either principal may be chosen.
 func TestResolveRefusesToChooseBetweenTwoCurrentLinks(t *testing.T) {
 	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
-	first := identitylink.Link{
+	first := decidedbinding.Link{
 		ExternalIdentity: presented,
 		PrincipalID:      "principal-a",
-		Scope:            identitylink.ScopePrincipalOnly,
+		Scope:            decidedbinding.ScopePrincipalOnly,
 	}
-	second := identitylink.Link{
+	second := decidedbinding.Link{
 		ExternalIdentity: presented,
 		PrincipalID:      "principal-b",
-		Scope:            identitylink.ScopePrincipalOnly,
+		Scope:            decidedbinding.ScopePrincipalOnly,
 	}
 
 	cases := []struct {
 		name  string
-		links []identitylink.Link
+		links []decidedbinding.Link
 		// wantErr is true when the store defect must surface as an execution error.
 		wantErr bool
 	}{
-		{name: "有効な結び付きが二つ", links: []identitylink.Link{first, second}, wantErr: true},
+		{name: "有効な結び付きが二つ", links: []decidedbinding.Link{first, second}, wantErr: true},
 		{
 			name:    "一つが失効していれば一意に決まる",
-			links:   []identitylink.Link{first, rebase(second, func(l *identitylink.Link) { l.Revoked = true })},
+			links:   []decidedbinding.Link{first, rebase(second, func(l *decidedbinding.Link) { l.Revoked = true })},
 			wantErr: false,
 		},
 	}
 
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			store := storeFunc(func(context.Context, identitylink.ExternalIdentity) ([]identitylink.Link, error) {
+			store := storeFunc(func(context.Context, decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
 				return tt.links, nil
 			})
-			_, err := identitylink.Resolve(context.Background(), store, presented, fixedClock(now))
+			_, err := decidedbinding.ResolveLink(context.Background(), store, presented, fixedClock(now))
 			if tt.wantErr {
-				if !errors.Is(err, identitylink.ErrAmbiguousLink) {
+				if !errors.Is(err, decidedbinding.ErrAmbiguousLink) {
 					t.Fatalf("err=%v want ErrAmbiguousLink", err)
 				}
 				return
@@ -221,15 +221,15 @@ func TestResolveRejectsAStoreThatReturnsAnotherExternalIdentity(t *testing.T) {
 	other := presented
 	other.Issuer = "https://idp.example.test/tenant-b"
 
-	store := storeFunc(func(context.Context, identitylink.ExternalIdentity) ([]identitylink.Link, error) {
-		return []identitylink.Link{{
+	store := storeFunc(func(context.Context, decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
+		return []decidedbinding.Link{{
 			ExternalIdentity: other,
 			PrincipalID:      "principal-b",
-			Scope:            identitylink.ScopePrincipalOnly,
+			Scope:            decidedbinding.ScopePrincipalOnly,
 		}}, nil
 	})
 
-	if _, err := identitylink.Resolve(context.Background(), store, presented, fixedClock(now)); err == nil {
+	if _, err := decidedbinding.ResolveLink(context.Background(), store, presented, fixedClock(now)); err == nil {
 		t.Fatal("a link for another issuer must not resolve the presented identity")
 	}
 }
@@ -241,47 +241,47 @@ func TestResolveRejectsLinksWhoseScopeDoesNotMatchTheirContents(t *testing.T) {
 
 	cases := []struct {
 		name string
-		link identitylink.Link
+		link decidedbinding.Link
 	}{
 		{
 			name: "principalのみなのにsubjectを持つ",
-			link: identitylink.Link{
+			link: decidedbinding.Link{
 				ExternalIdentity: presented,
 				PrincipalID:      "principal-consumer-3",
-				Scope:            identitylink.ScopePrincipalOnly,
+				Scope:            decidedbinding.ScopePrincipalOnly,
 				SubjectID:        "subject-employee-7",
 			},
 		},
 		{
 			name: "業務subjectが空",
-			link: identitylink.Link{
+			link: decidedbinding.Link{
 				ExternalIdentity: presented,
 				PrincipalID:      "principal-employee-7",
-				Scope:            identitylink.ScopeBusinessSubject,
+				Scope:            decidedbinding.ScopeBusinessSubject,
 			},
 		},
 		{
 			name: "scopeが無い",
-			link: identitylink.Link{
+			link: decidedbinding.Link{
 				ExternalIdentity: presented,
 				PrincipalID:      "principal-employee-7",
 			},
 		},
 		{
 			name: "principalが無い",
-			link: identitylink.Link{
+			link: decidedbinding.Link{
 				ExternalIdentity: presented,
-				Scope:            identitylink.ScopePrincipalOnly,
+				Scope:            decidedbinding.ScopePrincipalOnly,
 			},
 		},
 	}
 
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			store := storeFunc(func(context.Context, identitylink.ExternalIdentity) ([]identitylink.Link, error) {
-				return []identitylink.Link{tt.link}, nil
+			store := storeFunc(func(context.Context, decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
+				return []decidedbinding.Link{tt.link}, nil
 			})
-			if _, err := identitylink.Resolve(context.Background(), store, presented, fixedClock(now)); err == nil {
+			if _, err := decidedbinding.ResolveLink(context.Background(), store, presented, fixedClock(now)); err == nil {
 				t.Fatal("an inconsistent link must not resolve")
 			}
 		})
@@ -292,53 +292,53 @@ func TestResolveRejectsLinksWhoseScopeDoesNotMatchTheirContents(t *testing.T) {
 // substituted for an omitted one.
 func TestResolveFailsClosedOnMissingInputs(t *testing.T) {
 	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
-	store := storeFunc(func(context.Context, identitylink.ExternalIdentity) ([]identitylink.Link, error) {
+	store := storeFunc(func(context.Context, decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
 		t.Fatal("the store must not be read when the request is incomplete")
 		return nil, nil
 	})
 
 	incomplete := []struct {
 		name     string
-		present  identitylink.ExternalIdentity
-		store    identitylink.Store
+		present  decidedbinding.ExternalIdentity
+		store    decidedbinding.LinkStore
 		clock    func() time.Time
 		wantRead bool
 	}{
-		{name: "providerが空", present: identitylink.ExternalIdentity{Issuer: presented.Issuer, Subject: presented.Subject}, store: store, clock: fixedClock(now)},
-		{name: "issuerが空", present: identitylink.ExternalIdentity{ProviderID: presented.ProviderID, Subject: presented.Subject}, store: store, clock: fixedClock(now)},
-		{name: "subjectが空", present: identitylink.ExternalIdentity{ProviderID: presented.ProviderID, Issuer: presented.Issuer}, store: store, clock: fixedClock(now)},
-		{name: "subjectが空白だけ", present: identitylink.ExternalIdentity{ProviderID: presented.ProviderID, Issuer: presented.Issuer, Subject: "  "}, store: store, clock: fixedClock(now)},
-		{name: "issuerに改行", present: identitylink.ExternalIdentity{ProviderID: presented.ProviderID, Issuer: "https://idp.example.test/\r\n", Subject: presented.Subject}, store: store, clock: fixedClock(now)},
+		{name: "providerが空", present: decidedbinding.ExternalIdentity{Issuer: presented.Issuer, Subject: presented.Subject}, store: store, clock: fixedClock(now)},
+		{name: "issuerが空", present: decidedbinding.ExternalIdentity{ProviderID: presented.ProviderID, Subject: presented.Subject}, store: store, clock: fixedClock(now)},
+		{name: "subjectが空", present: decidedbinding.ExternalIdentity{ProviderID: presented.ProviderID, Issuer: presented.Issuer}, store: store, clock: fixedClock(now)},
+		{name: "subjectが空白だけ", present: decidedbinding.ExternalIdentity{ProviderID: presented.ProviderID, Issuer: presented.Issuer, Subject: "  "}, store: store, clock: fixedClock(now)},
+		{name: "issuerに改行", present: decidedbinding.ExternalIdentity{ProviderID: presented.ProviderID, Issuer: "https://idp.example.test/\r\n", Subject: presented.Subject}, store: store, clock: fixedClock(now)},
 		{name: "storeが無い", present: presented, store: nil, clock: fixedClock(now)},
 		{name: "clockが無い", present: presented, store: store, clock: nil},
 	}
 
 	for _, tt := range incomplete {
 		t.Run(tt.name, func(t *testing.T) {
-			if _, err := identitylink.Resolve(context.Background(), tt.store, tt.present, tt.clock); err == nil {
+			if _, err := decidedbinding.ResolveLink(context.Background(), tt.store, tt.present, tt.clock); err == nil {
 				t.Fatal("an incomplete resolution request must be refused")
 			}
 		})
 	}
 
 	// A nil context must be refused before the store is used.
-	if _, err := identitylink.Resolve(nil, store, presented, fixedClock(now)); err == nil {
+	if _, err := decidedbinding.ResolveLink(nil, store, presented, fixedClock(now)); err == nil {
 		t.Fatal("a missing context must be refused")
 	}
 }
 
-// Store failures are execution errors, never business denials. A database
+// LinkStore failures are execution errors, never business denials. A database
 // outage must not read as "this person has no account".
 func TestResolveKeepsStoreFailuresAsExecutionErrors(t *testing.T) {
 	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
-	store := storeFunc(func(context.Context, identitylink.ExternalIdentity) ([]identitylink.Link, error) {
+	store := storeFunc(func(context.Context, decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
 		return nil, errors.New("identity link database unavailable")
 	})
-	resolution, err := identitylink.Resolve(context.Background(), store, presented, fixedClock(now))
+	resolution, err := decidedbinding.ResolveLink(context.Background(), store, presented, fixedClock(now))
 	if err == nil {
 		t.Fatalf("a store failure must be an execution error, got %#v", resolution)
 	}
-	if resolution.Outcome == identitylink.OutcomeDenied {
+	if resolution.Outcome == decidedbinding.OutcomeDenied {
 		t.Fatal("a store failure must not be reported as a business denial")
 	}
 }
@@ -347,31 +347,31 @@ func TestResolveKeepsStoreFailuresAsExecutionErrors(t *testing.T) {
 // trailing slashes or case would merge identities from different issuers.
 func TestResolveDoesNotNormaliseTheIssuerOrSubject(t *testing.T) {
 	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
-	variants := []identitylink.ExternalIdentity{
+	variants := []decidedbinding.ExternalIdentity{
 		{ProviderID: presented.ProviderID, Issuer: presented.Issuer + "/", Subject: presented.Subject},
 		{ProviderID: presented.ProviderID, Issuer: presented.Issuer, Subject: "01h8-external-subject"},
 		{ProviderID: presented.ProviderID, Issuer: "HTTPS://IDP.EXAMPLE.TEST/TENANT-A", Subject: presented.Subject},
 	}
 
 	for _, variant := range variants {
-		store := storeFunc(func(_ context.Context, got identitylink.ExternalIdentity) ([]identitylink.Link, error) {
+		store := storeFunc(func(_ context.Context, got decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
 			if got != variant {
 				t.Fatalf("store searched for %#v want %#v", got, variant)
 			}
 			// The stored link belongs to the original spelling only.
-			return []identitylink.Link{{
+			return []decidedbinding.Link{{
 				ExternalIdentity: presented,
 				PrincipalID:      "principal-employee-7",
-				Scope:            identitylink.ScopePrincipalOnly,
+				Scope:            decidedbinding.ScopePrincipalOnly,
 			}}, nil
 		})
-		if _, err := identitylink.Resolve(context.Background(), store, variant, fixedClock(now)); err == nil {
+		if _, err := decidedbinding.ResolveLink(context.Background(), store, variant, fixedClock(now)); err == nil {
 			t.Fatalf("variant %#v must not resolve the original identity", variant)
 		}
 	}
 }
 
-func rebase(link identitylink.Link, mutate func(*identitylink.Link)) identitylink.Link {
+func rebase(link decidedbinding.Link, mutate func(*decidedbinding.Link)) decidedbinding.Link {
 	out := link
 	mutate(&out)
 	return out

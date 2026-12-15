@@ -25,7 +25,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	ownerpostgres "tei/internal/security/consumerownrow/postgres"
-	identitylinkpostgres "tei/internal/security/identitylink/postgres"
+	decidedbindingpostgres "tei/internal/security/decidedbinding/postgres"
 )
 
 // configSchema names the configuration document this command reads.
@@ -111,31 +111,31 @@ func readConfig(path string) (config, error) {
 
 // assemble opens one pool and builds every store from it. The pool is shared:
 // one connection per store would make one outage look like three.
-func assemble(dsn string, c config) (*pgxpool.Pool, identitylinkpostgres.Provider, ownerpostgres.OwnerTable, *ownerpostgres.ColumnTable, *ownerpostgres.ReadTable, error) {
+func assemble(dsn string, c config) (*pgxpool.Pool, decidedbindingpostgres.Provider, ownerpostgres.OwnerTable, *ownerpostgres.ColumnTable, *ownerpostgres.ReadTable, error) {
 	pool, err := pgxpool.New(context.Background(), dsn)
 	if err != nil {
-		return nil, identitylinkpostgres.Provider{}, ownerpostgres.OwnerTable{}, nil, nil, fmt.Errorf("the deployment database could not be opened: %w", err)
+		return nil, decidedbindingpostgres.Provider{}, ownerpostgres.OwnerTable{}, nil, nil, fmt.Errorf("the deployment database could not be opened: %w", err)
 	}
 	if err := pool.Ping(context.Background()); err != nil {
 		pool.Close()
-		return nil, identitylinkpostgres.Provider{}, ownerpostgres.OwnerTable{}, nil, nil, fmt.Errorf("the deployment database could not be reached: %w", err)
+		return nil, decidedbindingpostgres.Provider{}, ownerpostgres.OwnerTable{}, nil, nil, fmt.Errorf("the deployment database could not be reached: %w", err)
 	}
-	links, err := identitylinkpostgres.New(pool, c.Schema)
+	links, err := decidedbindingpostgres.New(pool, c.Schema)
 	if err != nil {
 		pool.Close()
-		return nil, identitylinkpostgres.Provider{}, ownerpostgres.OwnerTable{}, nil, nil, fmt.Errorf("the identity link store could not be built: %w", err)
+		return nil, decidedbindingpostgres.Provider{}, ownerpostgres.OwnerTable{}, nil, nil, fmt.Errorf("the identity link store could not be built: %w", err)
 	}
 	owners, err := ownerpostgres.New(pool, c.Schema, c.OwnerRow.Table, c.OwnerRow.ResourceColumn, c.OwnerRow.OwnerColumn)
 	if err != nil {
 		pool.Close()
-		return nil, identitylinkpostgres.Provider{}, ownerpostgres.OwnerTable{}, nil, nil, fmt.Errorf("the owner table could not be built: %w", err)
+		return nil, decidedbindingpostgres.Provider{}, ownerpostgres.OwnerTable{}, nil, nil, fmt.Errorf("the owner table could not be built: %w", err)
 	}
 	var columns *ownerpostgres.ColumnTable
 	if c.ColumnRow != nil {
 		ct, err := ownerpostgres.NewColumnTable(pool, c.Schema, c.ColumnRow.Table, c.ColumnRow.PrincipalColumn, c.ColumnRow.ResourceColumn, c.ColumnRow.ColumnColumn)
 		if err != nil {
 			pool.Close()
-			return nil, identitylinkpostgres.Provider{}, ownerpostgres.OwnerTable{}, nil, nil, fmt.Errorf("the column table could not be built: %w", err)
+			return nil, decidedbindingpostgres.Provider{}, ownerpostgres.OwnerTable{}, nil, nil, fmt.Errorf("the column table could not be built: %w", err)
 		}
 		columns = &ct
 	}
@@ -144,7 +144,7 @@ func assemble(dsn string, c config) (*pgxpool.Pool, identitylinkpostgres.Provide
 		rt, err := ownerpostgres.NewReadTable(pool, c.Schema, c.ProviderRead.Table, c.ProviderRead.ResourceColumn, c.ProviderRead.PayloadColumn)
 		if err != nil {
 			pool.Close()
-			return nil, identitylinkpostgres.Provider{}, ownerpostgres.OwnerTable{}, nil, nil, fmt.Errorf("the read table could not be built: %w", err)
+			return nil, decidedbindingpostgres.Provider{}, ownerpostgres.OwnerTable{}, nil, nil, fmt.Errorf("the read table could not be built: %w", err)
 		}
 		reads = &rt
 	}
@@ -153,8 +153,8 @@ func assemble(dsn string, c config) (*pgxpool.Pool, identitylinkpostgres.Provide
 
 // schemaSQL collects the SQL every store requires. Applying it is the
 // deployment's migration procedure, not this command's job.
-func schemaSQL(links identitylinkpostgres.Provider) []string {
-	return links.SchemaSQL()
+func schemaSQL(links decidedbindingpostgres.Provider) []string {
+	return links.LinkSchemaSQL()
 }
 
 // dsnEnv names the environment variable that carries the PostgreSQL

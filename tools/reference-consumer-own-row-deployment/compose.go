@@ -8,7 +8,7 @@ import (
 	"time"
 
 	ownerpostgres "tei/internal/security/consumerownrow/postgres"
-	identitylinkpostgres "tei/internal/security/identitylink/postgres"
+	decidedbindingpostgres "tei/internal/security/decidedbinding/postgres"
 	webcomposition "tei/reference/web-composition/go-host"
 )
 
@@ -25,7 +25,7 @@ import (
 // The audit is a parameter because the two callers report it differently: the
 // server logs it to stderr, the test discards it. Everything else is shared.
 func composeHandler(
-	links identitylinkpostgres.Provider,
+	links decidedbindingpostgres.Provider,
 	owners ownerpostgres.OwnerTable,
 	columns *ownerpostgres.ColumnTable,
 	reads *ownerpostgres.ReadTable,

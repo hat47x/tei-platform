@@ -6,10 +6,9 @@ import (
 	"fmt"
 	"time"
 
-	"tei/internal/security/identitylink"
+	"tei/internal/security/decidedbinding"
 	"tei/internal/security/legacyauthorization"
 	"tei/internal/security/orgperson"
-	"tei/internal/security/personlink"
 	"tei/internal/security/personresolution"
 )
 
@@ -18,8 +17,8 @@ import (
 //
 // 経路は次の三段で、順序は呼出側が選べない。
 //
-//  1. identitylink: 外部IdPの主体 → 既存の業務認可subject
-//  2. personlink:   業務認可subject → 組織Person
+//  1. decidedbinding ã®Link: 外部IdPの主体 → 既存の業務認可subject
+//  2. decidedbinding ã®PersonLink:   業務認可subject → 組織Person
 //  3. orgperson:    そのPersonが組織モデルに実在するか
 //
 // 2と3は personresolution が一続きで行う。`internal/security/personresolution`
@@ -41,8 +40,8 @@ import (
 // は実行エラーとして残る。「この人は組織に居ない」という結論を、障害のために
 // 出してはいけない。
 func NewPersonResolvedSubjectLinks(
-	store identitylink.Store,
-	links personlink.Store,
+	store decidedbinding.LinkStore,
+	links decidedbinding.PersonStore,
 	directory orgperson.Directory,
 	now func() time.Time,
 ) (SubjectLinkLookup, error) {
@@ -57,7 +56,7 @@ func NewPersonResolvedSubjectLinks(
 		Now:       now,
 	}
 	return func(ctx context.Context, source ExternalSubject) (SubjectLink, bool, error) {
-		resolution, err := identitylink.Resolve(ctx, store, identitylink.ExternalIdentity{
+		resolution, err := decidedbinding.ResolveLink(ctx, store, decidedbinding.ExternalIdentity{
 			ProviderID: source.ProviderID,
 			Issuer:     source.Issuer,
 			Subject:    source.Subject,
@@ -100,8 +99,8 @@ func NewPersonResolvedSubjectLinks(
 // **B2Cの配備はこの関数を使ってはならない。** 消費者に勘定記録も組織Personも
 // 要求するのは、B2Cが Membership を前提にしないという条件を壊す。
 func ComposeBusinessSubjectLinksWithPerson(
-	store identitylink.Store,
-	links personlink.Store,
+	store decidedbinding.LinkStore,
+	links decidedbinding.PersonStore,
 	directory orgperson.Directory,
 	accounts legacyauthorization.SubjectStore,
 	now func() time.Time,

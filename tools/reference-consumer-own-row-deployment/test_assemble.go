@@ -4,13 +4,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	ownerpostgres "tei/internal/security/consumerownrow/postgres"
-	identitylinkpostgres "tei/internal/security/identitylink/postgres"
+	decidedbindingpostgres "tei/internal/security/decidedbinding/postgres"
 	webcomposition "tei/reference/web-composition/go-host"
 )
 
 // newLinksForTest builds the identity link store the same way assemble does.
-func newLinksForTest(pool *pgxpool.Pool, schema string) (identitylinkpostgres.Provider, error) {
-	return identitylinkpostgres.New(pool, schema)
+func newLinksForTest(pool *pgxpool.Pool, schema string) (decidedbindingpostgres.Provider, error) {
+	return decidedbindingpostgres.New(pool, schema)
 }
 
 // newOwnersForTest builds the owner table the same way assemble does.
@@ -22,7 +22,7 @@ func newOwnersForTest(pool *pgxpool.Pool, schema, table, resourceColumn, ownerCo
 // calling the same composeHandler, not by copying its wiring. The E2E test calls
 // it so the test owns the listener instead of a port.
 func buildHandler(
-	links identitylinkpostgres.Provider,
+	links decidedbindingpostgres.Provider,
 	owners ownerpostgres.OwnerTable,
 	columns *ownerpostgres.ColumnTable,
 	reads *ownerpostgres.ReadTable,

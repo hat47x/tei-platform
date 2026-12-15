@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"tei/internal/security/identitylink"
+	"tei/internal/security/decidedbinding"
 )
 
 // consumerTestIdentity is the consumer the token will describe.
@@ -40,11 +40,11 @@ func consumerTokenClaims(t *testing.T, mutate func(map[string]any)) []byte {
 func consumerHandlerFor(
 	t *testing.T,
 	public ed25519.PublicKey,
-	stored []identitylink.Link,
+	stored []decidedbinding.Link,
 ) (ConsumerHandler, *[]ConsumerAuditRecord, *int) {
 	t.Helper()
-	store := identityLinkStoreFunc(func(_ context.Context, queried identitylink.ExternalIdentity) ([]identitylink.Link, error) {
-		var out []identitylink.Link
+	store := identityLinkStoreFunc(func(_ context.Context, queried decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
+		var out []decidedbinding.Link
 		for _, link := range stored {
 			if link.ExternalIdentity == queried {
 				out = append(out, link)
@@ -54,7 +54,7 @@ func consumerHandlerFor(
 	})
 	clock := func() time.Time { return tokenNow }
 	verifier := tokenVerifier(public)
-	verifier.PrincipalID = func(identitylink.ExternalIdentity) (string, error) {
+	verifier.PrincipalID = func(decidedbinding.ExternalIdentity) (string, error) {
 		return "principal-consumer-3", nil
 	}
 
@@ -80,15 +80,15 @@ func consumerHandlerFor(
 	return handler, audits, bodyCalls
 }
 
-func principalOnlyLink() identitylink.Link {
-	return identitylink.Link{
-		ExternalIdentity: identitylink.ExternalIdentity{
+func principalOnlyLink() decidedbinding.Link {
+	return decidedbinding.Link{
+		ExternalIdentity: decidedbinding.ExternalIdentity{
 			ProviderID: tokenProvider,
 			Issuer:     tokenIssuer,
 			Subject:    consumerTestSubject,
 		},
 		PrincipalID: "principal-consumer-3",
-		Scope:       identitylink.ScopePrincipalOnly,
+		Scope:       decidedbinding.ScopePrincipalOnly,
 	}
 }
 
@@ -107,7 +107,7 @@ func TestConsumerHandlerRunsTheWholeChain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler, audits, bodyCalls := consumerHandlerFor(t, public, []identitylink.Link{principalOnlyLink()})
+	handler, audits, bodyCalls := consumerHandlerFor(t, public, []decidedbinding.Link{principalOnlyLink()})
 	if err := handler.Validate(); err != nil {
 		t.Fatalf("a fully wired handler must validate: %v", err)
 	}
@@ -145,10 +145,10 @@ func TestConsumerHandlerStopsAtAnUnverifiedToken(t *testing.T) {
 
 	storeRead := 0
 	ownerCalled := 0
-	base, _, bodyCalls := consumerHandlerFor(t, public, []identitylink.Link{principalOnlyLink()})
+	base, _, bodyCalls := consumerHandlerFor(t, public, []decidedbinding.Link{principalOnlyLink()})
 	// Wrap the store and the Owner so the test can prove neither ran.
 	wrapped := base
-	wrapped.Route.Store = identityLinkStoreFunc(func(ctx context.Context, q identitylink.ExternalIdentity) ([]identitylink.Link, error) {
+	wrapped.Route.Store = identityLinkStoreFunc(func(ctx context.Context, q decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
 		storeRead++
 		return base.Route.Store.FindByExternalIdentity(ctx, q)
 	})
@@ -181,17 +181,17 @@ func TestConsumerHandlerRefusesABusinessSubjectIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	business := identitylink.Link{
-		ExternalIdentity: identitylink.ExternalIdentity{
+	business := decidedbinding.Link{
+		ExternalIdentity: decidedbinding.ExternalIdentity{
 			ProviderID: tokenProvider,
 			Issuer:     tokenIssuer,
 			Subject:    consumerTestSubject,
 		},
 		PrincipalID: "principal-employee-7",
-		Scope:       identitylink.ScopeBusinessSubject,
+		Scope:       decidedbinding.ScopeBusinessSubject,
 		SubjectID:   "subject-employee-7",
 	}
-	handler, audits, bodyCalls := consumerHandlerFor(t, public, []identitylink.Link{business})
+	handler, audits, bodyCalls := consumerHandlerFor(t, public, []decidedbinding.Link{business})
 	ownerCalled := 0
 	handler.OwnerScope = func(context.Context, ConsumerPrincipal) (ConsumerScope, error) {
 		ownerCalled++
@@ -262,7 +262,7 @@ func TestConsumerHandlerRefusesWhenIncomplete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	good, _, _ := consumerHandlerFor(t, public, []identitylink.Link{principalOnlyLink()})
+	good, _, _ := consumerHandlerFor(t, public, []decidedbinding.Link{principalOnlyLink()})
 
 	cases := []struct {
 		name     string
@@ -300,7 +300,7 @@ func TestConsumerHandlerLetsTheOwnerRefuse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler, audits, bodyCalls := consumerHandlerFor(t, public, []identitylink.Link{principalOnlyLink()})
+	handler, audits, bodyCalls := consumerHandlerFor(t, public, []decidedbinding.Link{principalOnlyLink()})
 	handler.OwnerScope = func(context.Context, ConsumerPrincipal) (ConsumerScope, error) {
 		return ConsumerScope{}, errNoPrincipal
 	}
@@ -326,7 +326,7 @@ func TestConsumerHandlerReVerifiesEveryRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	var current = tokenNow
-	handler, _, bodyCalls := consumerHandlerFor(t, public, []identitylink.Link{principalOnlyLink()})
+	handler, _, bodyCalls := consumerHandlerFor(t, public, []decidedbinding.Link{principalOnlyLink()})
 	handler.Verifier.Now = func() time.Time { return current }
 	handler.Route.Now = func() time.Time { return current }
 

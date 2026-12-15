@@ -5,21 +5,20 @@ import (
 	"errors"
 	"testing"
 
-	"tei/internal/security/identitylink"
-	"tei/internal/security/personlink"
+	"tei/internal/security/decidedbinding"
 	"tei/internal/security/personresolution"
 )
 
 // businessLink は、既存業務認可subjectまで届く結び付けである。
-func businessLink(subjectID string) identitylink.Link {
-	return identitylink.Link{
-		ExternalIdentity: identitylink.ExternalIdentity{
+func businessLink(subjectID string) decidedbinding.Link {
+	return decidedbinding.Link{
+		ExternalIdentity: decidedbinding.ExternalIdentity{
 			ProviderID: "corporate-idp",
 			Issuer:     "https://idp.example.invalid/tenant-a",
 			Subject:    "oidc-employee-7",
 		},
 		PrincipalID: "principal-employee-7",
-		Scope:       identitylink.ScopeBusinessSubject,
+		Scope:       decidedbinding.ScopeBusinessSubject,
 		SubjectID:   subjectID,
 	}
 }
@@ -27,17 +26,17 @@ func businessLink(subjectID string) identitylink.Link {
 // countingLinkStore は、呼ばれた回数を数える。它で「B2Cの経路が人物の保存先を
 // 読まない」ことを、返回值ではなく観察で確かめる。
 type countingLinkStore struct {
-	links []personlink.PersonLink
+	links []decidedbinding.PersonLink
 	err   error
 	calls int
 }
 
-func (s *countingLinkStore) FindBySubject(_ context.Context, subject personlink.Subject) ([]personlink.PersonLink, error) {
+func (s *countingLinkStore) FindBySubject(_ context.Context, subject decidedbinding.Subject) ([]decidedbinding.PersonLink, error) {
 	s.calls++
 	if s.err != nil {
 		return nil, s.err
 	}
-	var out []personlink.PersonLink
+	var out []decidedbinding.PersonLink
 	for _, link := range s.links {
 		if link.Subject == subject {
 			out = append(out, link)
@@ -74,8 +73,8 @@ func TestResolveLinkDecidesFromTheIdentityLinkToTheOrganizationPerson(t *testing
 	cases := []struct {
 		id          string
 		name        string
-		link        identitylink.Link
-		personLinks []personlink.PersonLink
+		link        decidedbinding.Link
+		personLinks []decidedbinding.PersonLink
 		directory   map[string]bool
 		wantOutcome personresolution.Outcome
 		wantReason  string
@@ -88,7 +87,7 @@ func TestResolveLinkDecidesFromTheIdentityLinkToTheOrganizationPerson(t *testing
 			id:          "IR-01",
 			name:        "業務subjectの結び付きと実在する人物",
 			link:        businessLink("subject-order-editor"),
-			personLinks: []personlink.PersonLink{current("person-0042")},
+			personLinks: []decidedbinding.PersonLink{current("person-0042")},
 			directory:   map[string]bool{"person-0042": true},
 			wantOutcome: personresolution.OutcomeResolved,
 			wantPerson:  "person-0042",
@@ -98,7 +97,7 @@ func TestResolveLinkDecidesFromTheIdentityLinkToTheOrganizationPerson(t *testing
 		{
 			id:          "IR-02",
 			name:        "principal-onlyの消費者",
-			link:        identitylink.Link{Scope: identitylink.ScopePrincipalOnly, PrincipalID: "principal-consumer-3"},
+			link:        decidedbinding.Link{Scope: decidedbinding.ScopePrincipalOnly, PrincipalID: "principal-consumer-3"},
 			directory:   map[string]bool{"person-0042": true},
 			wantOutcome: personresolution.OutcomeDenied,
 			wantReason:  personresolution.ReasonNoBusinessSubject,
@@ -119,7 +118,7 @@ func TestResolveLinkDecidesFromTheIdentityLinkToTheOrganizationPerson(t *testing
 			id:          "IR-04",
 			name:        "人物が組織モデルに実在しない",
 			link:        businessLink("subject-order-editor"),
-			personLinks: []personlink.PersonLink{current("person-0042")},
+			personLinks: []decidedbinding.PersonLink{current("person-0042")},
 			directory:   map[string]bool{"person-9999": true},
 			wantOutcome: personresolution.OutcomeDenied,
 			wantReason:  personresolution.ReasonPersonNotFound,
@@ -192,7 +191,7 @@ func TestResolveLinkKeepsStoreFailuresAsExecutionErrors(t *testing.T) {
 func TestResolveLinkKeepsDirectoryFailuresAsExecutionErrors(t *testing.T) {
 	failure := errors.New("the organization directory is unavailable")
 	resolver := personresolution.IdentityResolver{
-		Links:     &countingLinkStore{links: []personlink.PersonLink{current("person-0042")}},
+		Links:     &countingLinkStore{links: []decidedbinding.PersonLink{current("person-0042")}},
 		Directory: &countingDirectory{err: failure},
 		Now:       clock(now),
 	}
@@ -211,7 +210,7 @@ func TestResolveLinkKeepsDirectoryFailuresAsExecutionErrors(t *testing.T) {
 // IR-06: 業務subjectを名乗るのにsubjectを持たない結び付きは、記録の不整合であり
 // 拒否ではない。拒否に丸めると、壊れた記録が「その人は居ない」に化ける。
 func TestResolveLinkRefusesAnInconsistentBusinessSubjectLink(t *testing.T) {
-	links := &countingLinkStore{links: []personlink.PersonLink{current("person-0042")}}
+	links := &countingLinkStore{links: []decidedbinding.PersonLink{current("person-0042")}}
 	resolver := personresolution.IdentityResolver{
 		Links:     links,
 		Directory: &countingDirectory{ids: map[string]bool{"person-0042": true}},
@@ -258,7 +257,7 @@ func TestResolveLinkRefusesAnUnwiredResolver(t *testing.T) {
 
 // IR-08: context が無い時は、保存先を読む前に拒否する。
 func TestResolveLinkRefusesWithoutAContext(t *testing.T) {
-	links := &countingLinkStore{links: []personlink.PersonLink{current("person-0042")}}
+	links := &countingLinkStore{links: []decidedbinding.PersonLink{current("person-0042")}}
 	resolver := personresolution.IdentityResolver{
 		Links:     links,
 		Directory: &countingDirectory{ids: map[string]bool{"person-0042": true}},
@@ -276,7 +275,7 @@ func TestResolveLinkRefusesWithoutAContext(t *testing.T) {
 // 解決の結果は人物識別子だけを運ぶ。所属・役職・権限を読む余地を残さない。
 func TestResolveLinkResultCarriesNoAuthority(t *testing.T) {
 	resolver := personresolution.IdentityResolver{
-		Links:     &countingLinkStore{links: []personlink.PersonLink{current("person-0042")}},
+		Links:     &countingLinkStore{links: []decidedbinding.PersonLink{current("person-0042")}},
 		Directory: &countingDirectory{ids: map[string]bool{"person-0042": true}},
 		Now:       clock(now),
 	}

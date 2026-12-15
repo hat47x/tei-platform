@@ -6,14 +6,14 @@ import (
 	"testing"
 	"time"
 
+	"tei/internal/security/decidedbinding"
 	"tei/internal/security/orgperson"
-	"tei/internal/security/personlink"
 	"tei/internal/security/personresolution"
 )
 
-type linkStoreFunc func(context.Context, personlink.Subject) ([]personlink.PersonLink, error)
+type linkStoreFunc func(context.Context, decidedbinding.Subject) ([]decidedbinding.PersonLink, error)
 
-func (f linkStoreFunc) FindBySubject(ctx context.Context, subject personlink.Subject) ([]personlink.PersonLink, error) {
+func (f linkStoreFunc) FindBySubject(ctx context.Context, subject decidedbinding.Subject) ([]decidedbinding.PersonLink, error) {
 	return f(ctx, subject)
 }
 
@@ -31,9 +31,9 @@ func directory(ids ...string) directoryFunc {
 	}
 }
 
-func linksIn(links ...personlink.PersonLink) linkStoreFunc {
-	return func(_ context.Context, subject personlink.Subject) ([]personlink.PersonLink, error) {
-		var out []personlink.PersonLink
+func linksIn(links ...decidedbinding.PersonLink) linkStoreFunc {
+	return func(_ context.Context, subject decidedbinding.Subject) ([]decidedbinding.PersonLink, error) {
+		var out []decidedbinding.PersonLink
 		for _, link := range links {
 			if link.Subject == subject {
 				out = append(out, link)
@@ -47,12 +47,12 @@ func clock(at time.Time) func() time.Time { return func() time.Time { return at 
 
 var (
 	now     = time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
-	subject = personlink.Subject{Kind: personlink.SubjectAuthorization, ID: "subject-order-editor"}
-	other   = personlink.Subject{Kind: personlink.SubjectAuthorization, ID: "subject-viewer"}
+	subject = decidedbinding.Subject{Kind: decidedbinding.SubjectAuthorization, ID: "subject-order-editor"}
+	other   = decidedbinding.Subject{Kind: decidedbinding.SubjectAuthorization, ID: "subject-viewer"}
 )
 
-func current(personID string) personlink.PersonLink {
-	return personlink.PersonLink{Subject: subject, PersonID: personID}
+func current(personID string) decidedbinding.PersonLink {
+	return decidedbinding.PersonLink{Subject: subject, PersonID: personID}
 }
 
 // The whole point: a link that resolves but names a person who is not in the
@@ -155,9 +155,9 @@ func TestResolveDistinguishesTheTwoDenialsForOperators(t *testing.T) {
 
 // An expired or revoked link behaves like no link: the person is not current.
 func TestResolveTreatsExpiredAndRevokedAsUnknown(t *testing.T) {
-	expired := personlink.PersonLink{Subject: subject, PersonID: "person-0042", NotAfter: now}
-	revoked := personlink.PersonLink{Subject: subject, PersonID: "person-0042", Revoked: true}
-	for name, link := range map[string]personlink.PersonLink{"期限ちょうど": expired, "失効": revoked} {
+	expired := decidedbinding.PersonLink{Subject: subject, PersonID: "person-0042", NotAfter: now}
+	revoked := decidedbinding.PersonLink{Subject: subject, PersonID: "person-0042", Revoked: true}
+	for name, link := range map[string]decidedbinding.PersonLink{"期限ちょうど": expired, "失効": revoked} {
 		t.Run(name, func(t *testing.T) {
 			dirRead := 0
 			resolver := personresolution.Resolver{
@@ -185,7 +185,7 @@ func TestResolveTreatsExpiredAndRevokedAsUnknown(t *testing.T) {
 // Store and directory failures are execution errors, never denials.
 func TestResolveKeepsFailuresAsExecutionErrors(t *testing.T) {
 	linkFailure := personresolution.Resolver{
-		Links: linkStoreFunc(func(context.Context, personlink.Subject) ([]personlink.PersonLink, error) {
+		Links: linkStoreFunc(func(context.Context, decidedbinding.Subject) ([]decidedbinding.PersonLink, error) {
 			return nil, errors.New("person link store unavailable")
 		}),
 		Directory: directory("person-0042"),
@@ -247,13 +247,13 @@ func TestResolverRequiresConfiguration(t *testing.T) {
 func TestResolveAllKeepsOrderAndJudgesEachIndependently(t *testing.T) {
 	resolver := personresolution.Resolver{
 		Links: linksIn(
-			personlink.PersonLink{Subject: subject, PersonID: "person-0042"},
-			personlink.PersonLink{Subject: other, PersonID: "person-gone"},
+			decidedbinding.PersonLink{Subject: subject, PersonID: "person-0042"},
+			decidedbinding.PersonLink{Subject: other, PersonID: "person-gone"},
 		),
 		Directory: directory("person-0042"),
 		Now:       clock(now),
 	}
-	results, err := resolver.ResolveAll(context.Background(), []personlink.Subject{other, subject})
+	results, err := resolver.ResolveAll(context.Background(), []decidedbinding.Subject{other, subject})
 	if err != nil {
 		t.Fatalf("ResolveAll: %v", err)
 	}
@@ -274,17 +274,17 @@ func TestResolveAllKeepsOrderAndJudgesEachIndependently(t *testing.T) {
 func TestResolveAllFailsWhollyOnAnExecutionError(t *testing.T) {
 	calls := 0
 	resolver := personresolution.Resolver{
-		Links: linkStoreFunc(func(_ context.Context, s personlink.Subject) ([]personlink.PersonLink, error) {
+		Links: linkStoreFunc(func(_ context.Context, s decidedbinding.Subject) ([]decidedbinding.PersonLink, error) {
 			calls++
 			if calls == 2 {
 				return nil, errors.New("store went away")
 			}
-			return []personlink.PersonLink{{Subject: s, PersonID: "person-0042"}}, nil
+			return []decidedbinding.PersonLink{{Subject: s, PersonID: "person-0042"}}, nil
 		}),
 		Directory: directory("person-0042"),
 		Now:       clock(now),
 	}
-	results, err := resolver.ResolveAll(context.Background(), []personlink.Subject{subject, other})
+	results, err := resolver.ResolveAll(context.Background(), []decidedbinding.Subject{subject, other})
 	if err == nil {
 		t.Fatalf("a mid-batch failure must be an execution error, got %#v", results)
 	}

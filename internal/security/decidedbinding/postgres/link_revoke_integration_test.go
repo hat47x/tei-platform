@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"tei/internal/security/identitylink"
+	"tei/internal/security/decidedbinding"
 )
 
 // RL-01〜03: 結び付きの取り消しと認可経路の接続。取り消された結び付きは、
@@ -22,20 +22,20 @@ func TestRevokeLinkMakesTheSubjectUnreachable(t *testing.T) {
 	fixedNow := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
 
 	// provision: 業務subjectへ届く結び付けを一つ作る。
-	result, err := identitylink.Provision(ctx, provider, identitylink.ProvisionRequest{
+	result, err := decidedbinding.ProvisionLink(ctx, provider, decidedbinding.LinkProvisionRequest{
 		External:    presented,
 		PrincipalID: "principal-employee-7",
-		Scope:       identitylink.ScopeBusinessSubject,
+		Scope:       decidedbinding.ScopeBusinessSubject,
 		SubjectID:   "subject-order-editor",
 		Actor:       "hr-sync-job",
 		Basis:       "transfer-record-2026-12-10",
 	}, nowClock(fixedNow))
-	if err != nil || result.Outcome != identitylink.ProvisionCreated {
+	if err != nil || result.Outcome != decidedbinding.ProvisionCreated {
 		t.Fatalf("provision outcome=%+v err=%v", result.Outcome, err)
 	}
 
 	// 取り消しの前: resolveは結び付きを返す。
-	resolution, err := identitylink.Resolve(ctx, provider, presented, nowClock(fixedNow))
+	resolution, err := decidedbinding.ResolveLink(ctx, provider, presented, nowClock(fixedNow))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestRevokeLinkMakesTheSubjectUnreachable(t *testing.T) {
 
 	// 取り消しの後: resolveは「見つからない」を返す。取り消されたことは
 	// 経路の呼出側からは区別できない（resolveの契約）。
-	resolution, err = identitylink.Resolve(ctx, provider, presented, nowClock(fixedNow))
+	resolution, err = decidedbinding.ResolveLink(ctx, provider, presented, nowClock(fixedNow))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestRevokeLinkMakesTheSubjectUnreachable(t *testing.T) {
 	var revokedBy, revokedBasis string
 	var revokedFlag bool
 	if err := provider.Pool.QueryRow(ctx,
-		`SELECT revoked, revoked_by, revoked_basis FROM `+provider.TableName()+
+		`SELECT revoked, revoked_by, revoked_basis FROM `+provider.LinkTableName()+
 			` WHERE principal_id='principal-employee-7'`).Scan(&revokedFlag, &revokedBy, &revokedBasis); err != nil {
 		t.Fatal(err)
 	}

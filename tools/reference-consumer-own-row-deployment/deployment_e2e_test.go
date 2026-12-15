@@ -18,7 +18,7 @@ import (
 
 	ownerpostgres "tei/internal/security/consumerownrow/postgres"
 
-	"tei/internal/security/identitylink"
+	"tei/internal/security/decidedbinding"
 )
 
 // 実DBの契約。専用の使い捨てデータベースを要求する。SKIPは証拠ではない。
@@ -171,7 +171,7 @@ func TestDeploymentServesTheOwnRowOverRealPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, statement := range links.SchemaSQL() {
+	for _, statement := range links.LinkSchemaSQL() {
 		if _, err := pool.Exec(ctx, statement); err != nil {
 			t.Fatalf("schema statement failed: %v", err)
 		}
@@ -183,19 +183,19 @@ func TestDeploymentServesTheOwnRowOverRealPostgres(t *testing.T) {
 
 	// The deployment data: one current consumer link, and three resource rows.
 	principalID := c.PrincipalID
-	linkRequest := identitylink.ProvisionRequest{
-		External: identitylink.ExternalIdentity{
+	linkRequest := decidedbinding.LinkProvisionRequest{
+		External: decidedbinding.ExternalIdentity{
 			ProviderID: c.ConsumerLink.ProviderID,
 			Issuer:     c.ConsumerLink.Issuer,
 			Subject:    c.ConsumerLink.Subject,
 		},
 		PrincipalID: principalID,
-		Scope:       identitylink.ScopePrincipalOnly,
+		Scope:       decidedbinding.ScopePrincipalOnly,
 		Actor:       "hr-sync-job",
 		Basis:       "deployment-2026-12-08",
 	}
-	result, err := identitylink.Provision(ctx, links, linkRequest, time.Now)
-	if err != nil || result.Outcome != identitylink.ProvisionCreated {
+	result, err := decidedbinding.ProvisionLink(ctx, links, linkRequest, time.Now)
+	if err != nil || result.Outcome != decidedbinding.ProvisionCreated {
 		t.Fatalf("the consumer link could not be recorded: outcome=%+v err=%v", result.Outcome, err)
 	}
 	for _, row := range [][2]string{
