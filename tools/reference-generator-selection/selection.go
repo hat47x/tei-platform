@@ -1260,6 +1260,10 @@ var errGoBuildDigestMismatch = errors.New("Go build digest mismatch")
 // and returns the second digest. The second build uses a copy of the Go sources
 // in a different directory, so a path-dependent build is rejected.
 func buildCandidateTwice(ctx context.Context, dir, binaryPath string) (string, error) {
+	return buildGoCandidateTwice(ctx, dir, binaryPath, buildCandidate)
+}
+
+func buildGoCandidateTwice(ctx context.Context, dir, binaryPath string, build func(context.Context, string, string) error) (string, error) {
 	firstDir, err := os.MkdirTemp("", "tei-generator-repro-a-*")
 	if err != nil {
 		return "", err
@@ -1276,7 +1280,7 @@ func buildCandidateTwice(ctx context.Context, dir, binaryPath string) (string, e
 	if err := copyGoSources(dir, secondDir); err != nil {
 		return "", err
 	}
-	if err := buildCandidate(ctx, firstDir, binaryPath); err != nil {
+	if err := build(ctx, firstDir, binaryPath); err != nil {
 		return "", err
 	}
 	first, err := os.ReadFile(binaryPath)
@@ -1284,7 +1288,7 @@ func buildCandidateTwice(ctx context.Context, dir, binaryPath string) (string, e
 		return "", err
 	}
 	secondPath := binaryPath + ".second"
-	if err := buildCandidate(ctx, secondDir, secondPath); err != nil {
+	if err := build(ctx, secondDir, secondPath); err != nil {
 		return "", err
 	}
 	second, err := os.ReadFile(secondPath)
