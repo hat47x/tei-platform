@@ -21,6 +21,7 @@ import (
 	"go/format"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -663,7 +664,8 @@ func checkExecution(adapter Adapter, design []byte, output Output, genErr error,
 		if answers[i].Name != "" && answers[i].Name != row.Name {
 			return CheckResult{Status: StatusFail, Detail: fmt.Sprintf("row %d is %q, expected %q", i+1, answers[i].Name, row.Name)}
 		}
-		for symbol, want := range row.Expect {
+		for _, symbol := range slices.Sorted(maps.Keys(row.Expect)) {
+			want := row.Expect[symbol]
 			got, ok := answers[i].Answers[symbol]
 			if !ok {
 				return CheckResult{Status: StatusFail, Detail: fmt.Sprintf("row %q printed no answer for %s", row.Name, symbol)}
@@ -712,8 +714,8 @@ func checkIsolation(dir string, file CaseFile, before map[string]string, genErr 
 	if len(after) != len(before) {
 		return CheckResult{Status: StatusFail, Detail: "the generator added or removed a case input"}
 	}
-	for path, hash := range before {
-		if after[path] != hash {
+	for _, path := range slices.Sorted(maps.Keys(before)) {
+		if after[path] != before[path] {
 			return CheckResult{Status: StatusFail, Detail: path + " changed during the generation"}
 		}
 	}
