@@ -173,6 +173,30 @@ tei project-index -workspace <work-dir> -trace sales -format text
 - **節が古くなったことは検査で分かります。** `cmd/tei/project_index_readme_test.go` の `TestEveryIndexBlockInTheExamplesIsTheCurrentProjection` が、`examples/` 配下で `tei.workspace.yaml` と隣り合う README の `project-index:start`／`end` の間を**現在の投影と丸ごと比べ**、ずれていれば作り直すべき内容を示して落ちます。マーカーの無い README は対象外なので、読み順を載せない選択は自由です。
 - 生成した節は投影です。索引を直したら同じコマンドで作り直してください。手で書き足した行は検査で落ちます。
 
+### 索引が無いときに、次に置く場所を知る
+
+索引の無い作業領域は正常ですが、大きな設計資産では「索引は任意です」だけでは
+次の一歩が分かりません。`-format text` は、索引を置けるディレクトリと
+そのファイル数を並べます。
+
+```
+索引の候補（`.tei`／`.tei.md` を持つディレクトリ。source root: semantic）:
+  semantic/customer（1 件）
+  semantic/repair-intake（1 件）
+  semantic/sales（3 件）
+  semantic/security（2 件）
+一つ置くと、そのディレクトリが一つの単位になり、所有と読み順が投影されます。
+```
+
+候補は**索引が実際に読まれる root に限ります**。`reference/workspace` の
+`applications/order-entry/patterns` に `index.tei.md` を置く実験では、
+投影は `unindexed` のままで読まれませんでした。索引は `.tei.md` を読む
+authoring の root にだけ置けるので、`.tei.md` を持つ root だけを候補にします
+（`.tei` しか無い root では「候補なし」と明示します）。候補は**助言であって
+フィーチャではありません**。`index.tei.md` が宣言するまで、そのディレクトリは
+単位になりません。JSON の契約は変わりません。
+
+
 ### 記録した地図と比べる
 
 ```text

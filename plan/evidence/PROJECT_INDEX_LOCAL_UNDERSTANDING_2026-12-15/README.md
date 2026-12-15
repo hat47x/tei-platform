@@ -97,6 +97,31 @@ README に節を置くと、索引やファイル構成を変えたときに古�
 これで索引の手動管理は「索引そのもの」と「README の節の作り直し」に減り、
 README の一覧を手で直す作業は無くなります。作り直しは同じコマンド一回です。
 
+## 2f. 索引が無いときに、次に置く場所を知る
+
+`reference/workspace` の投影は `未索引 (unindexed)` と `管理対象ファイル: 60 件` しか
+返さず、大きな設計資産の読み手には次の一歩がありませんでした。そこで `-format text` が
+**索引を置けるディレクトリとファイル数**を候補として並べるようにしました。
+
+```
+索引の候補（`.tei`／`.tei.md` を持つディレクトリ。source root: semantic）:
+  semantic/customer（1 件）
+  semantic/repair-intake（1 件）
+  semantic/sales（3 件）
+  semantic/security（2 件）
+```
+
+最初は全 root のディレクトリを出しましたが、それは誤った案内でした。
+`reference/workspace` の `applications/order-entry/patterns` に `index.tei.md` を置く
+実験をすると、投影は `unindexed` のままで**読まれません**。索引は `.tei.md` を読む
+authoring の root にだけ置けるので、候補もその root に限りました。`.tei` しか無い root
+では「候補なし」と明示します（推測で置き場所を作らない）。
+
+`TestUnindexedTextNamesTheDirectoriesThatCouldCarryAnIndex` が、候補が正しく
+`semantic` の四つを出し、`applications/order-entry` や `databases/sales-core` を
+出さないことを固定します。`TestUnindexedTextSaysWhenNoRootCanCarryAnIndex` が、
+`.tei.md` の無い作業領域で「候補なし」を返すことを固定します。
+
 ## 3. 単一ファイルから入れ子への成長
 
 `cmd/tei/project_index_growth_test.go` の `TestProjectIndexGrowsOneFileIntoAFeatureTree` が、**同じ作業領域**で次を順に行い、各段で読み直す。

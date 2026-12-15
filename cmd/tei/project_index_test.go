@@ -258,6 +258,55 @@ func TestProjectIndexTextForAnUnindexedWorkspaceSaysItIsValid(t *testing.T) {
 	}
 }
 
+func TestUnindexedTextNamesTheDirectoriesThatCouldCarryAnIndex(t *testing.T) {
+	// "There is no index and one is optional" leaves a reader of a large asset
+	// with nowhere to start. The units are the directories holding the design
+	// sources, so naming them turns adding an index into one step per unit.
+	var out bytes.Buffer
+	code, err := projectIndexCommand(&out, filepath.Join("..", "..", "reference", "workspace"), "", "text", "", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
+	}
+	for _, want := range []string{
+		"索引の候補",
+		"source root: semantic",
+		"semantic/customer（1 件）",
+		"semantic/repair-intake（1 件）",
+		"semantic/sales（3 件）",
+		"semantic/security（2 件）",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("candidate text lacks %q:\n%s", want, out.String())
+		}
+	}
+	// Only the root the authoring language reads can carry an index: a probe
+	// that placed index.tei.md under applications/order-entry/patterns of this
+	// same Workspace was not read. Suggesting those directories would send a
+	// reader to write an index nothing reads.
+	for _, unwanted := range []string{"applications/order-entry", "databases/sales-core", "plugins/"} {
+		if strings.Contains(out.String(), unwanted) {
+			t.Fatalf("candidates include %q, which is not a root the index is read from:\n%s", unwanted, out.String())
+		}
+	}
+}
+
+func TestUnindexedTextSaysWhenNoRootCanCarryAnIndex(t *testing.T) {
+	// A root with only `.tei` files has no file the Markdown authoring loader
+	// reads, so no root is known to read an index. Claiming candidates there
+	// would be a guess about where the loader runs.
+	root := writeProjectIndexWorkspace(t, map[string]string{
+		"semantic/order.tei": "namespace sales\n\ntype OrderId from std.identifier\n",
+	})
+	var out bytes.Buffer
+	code, err := projectIndexCommand(&out, root, "", "text", "", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
+	}
+	if !strings.Contains(out.String(), "索引の候補: なし") {
+		t.Fatalf("text output claims candidates where none can be read:\n%s", out.String())
+	}
+}
+
 func TestProjectIndexMarkdownCarriesAReplaceableReadingOrder(t *testing.T) {
 	root := filepath.Join(testRepositoryRoot(t), "testdata", "project-index", "nested")
 	var out bytes.Buffer
