@@ -71,14 +71,15 @@ func TestTargetPlanReportsRulesTheDefaultSelectionSkipped(t *testing.T) {
 	const selectedRule = "sales.order_line.quantity_positive"
 	const reader = "sales_core/sales_core.order_line/find_by_order/sql/postgres"
 	for _, tc := range []struct {
-		name        string
-		flags       []string
-		wantSkipped int
+		name         string
+		flags        []string
+		wantSkipped  int
+		wantRelation bool
 	}{
 		{name: "default", wantSkipped: 1},
 		{name: "place", flags: []string{"-place"}, wantSkipped: 1},
 		{name: "named rule", flags: []string{"-rule", selectedRule}},
-		{name: "reader covers every rule", flags: []string{"-reader", reader}},
+		{name: "reader covers every rule", flags: []string{"-reader", reader}, wantRelation: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dest := filepath.Join(t.TempDir(), "out")
@@ -109,9 +110,19 @@ func TestTargetPlanReportsRulesTheDefaultSelectionSkipped(t *testing.T) {
 			if got := len(plan.Result.SkippedRules); got != tc.wantSkipped {
 				t.Fatalf("plan skipped %d rules, want %d; generation skips: %+v", got, tc.wantSkipped, actual.Result.SkippedRules)
 			}
-			if tc.wantSkipped != 0 && (plan.Result.SkippedRules[0].ID != skippedRule ||
-				!strings.Contains(plan.Result.SkippedRules[0].Reason, "relation-unique")) {
-				t.Fatalf("plan must name the default-omitted rule and its reason: %+v", plan.Result.SkippedRules)
+			if tc.wantSkipped != 0 {
+				skip := plan.Result.SkippedRules[0]
+				if skip.ID != skippedRule || !strings.Contains(skip.Reason, "relation-unique") ||
+					!strings.Contains(skip.Reason, "use -reader") || !strings.Contains(skip.Reason, "header-detail binding for sales.order.lines") {
+					t.Fatalf("plan must name the omitted rule and how to select a reader for it: %+v", skip)
+				}
+			}
+			var hasRelation bool
+			for _, rule := range plan.Result.Rules {
+				hasRelation = hasRelation || rule.ID == skippedRule
+			}
+			if hasRelation != tc.wantRelation {
+				t.Fatalf("plan contains %s = %t, want %t: %+v", skippedRule, hasRelation, tc.wantRelation, plan.Result.Rules)
 			}
 			if !slices.Equal(plan.Result.SkippedRules, actual.Result.SkippedRules) ||
 				!slices.Equal(plan.Result.Warnings, actual.Result.Warnings) {
@@ -134,4 +145,21 @@ func TestTargetPlanReportsRulesTheDefaultSelectionSkipped(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("named relation alone cannot replace a reader", func(t *testing.T) {
+		dest := filepath.Join(t.TempDir(), "out")
+		out := runCLIProcessWithStreams(t, sharedCLIBinary(t), "target", "-workspace", root,
+			"-out", dest, "-no-checkout", "-plan", "-rule", skippedRule)
+		var envelope targetEnvelope
+		err := json.Unmarshal([]byte(out.stdout), &envelope)
+		if out.code != 2 || err != nil || envelope.OK || envelope.Error == nil ||
+			envelope.Error.Code != "WORKSPACE_LOAD_FAILED" ||
+			!strings.Contains(envelope.Error.Message, "Rule "+skippedRule) ||
+			!strings.Contains(envelope.Error.Message, "has no reader") {
+			t.Fatalf("naming the rule alone must refuse without a reader: code=%d %s%s", out.code, out.stdout, out.stderr)
+		}
+		if _, err := os.Lstat(dest); !os.IsNotExist(err) {
+			t.Fatalf("a refused plan must not create the destination: %v", err)
+		}
+	})
 }
