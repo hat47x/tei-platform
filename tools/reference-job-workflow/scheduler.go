@@ -173,6 +173,7 @@ func Tick(ctx context.Context, options TickOptions) (TickReport, error) {
 
 	journal := OpenJournal(options.JournalPath)
 	failedOccurrence := false
+	skippedOccurrence := false
 	for _, occurrence := range occurrences {
 		runOptions := Options{
 			SpecPath: options.SpecPath, BaseDir: options.BaseDir,
@@ -195,11 +196,11 @@ func Tick(ctx context.Context, options TickOptions) (TickReport, error) {
 			var typed *TypedError
 			if errors.As(runErr, &typed) && (typed.Code == "RUN_COMPLETED" || typed.Code == "RUN_KEY_ALREADY_RECORDED") {
 				entry.Outcome = "skipped"
+				skippedOccurrence = true
 				entry.Note = "the run key already has a recorded attempt: " + typed.Message
 			} else {
 				entry.Outcome = "failed"
 				entry.Note = runErr.Error()
-				report.OK = false
 				failedOccurrence = true
 			}
 		} else {
@@ -207,7 +208,6 @@ func Tick(ctx context.Context, options TickOptions) (TickReport, error) {
 			entry.Attempt = runReport.Attempt
 			entry.Verdict = runReport.Verdict
 			if runReport.Verdict != VerdictComplete {
-				report.OK = false
 				failedOccurrence = true
 			}
 		}
@@ -234,7 +234,8 @@ func Tick(ctx context.Context, options TickOptions) (TickReport, error) {
 		d := occurrences[0].DueAt
 		report.NextDue = &d
 	}
-	report.OK = report.OK && report.Error == nil
+	// A recorded key may advance the schedule without proving a new completion.
+	report.OK = !failedOccurrence && !skippedOccurrence && report.Error == nil
 	return report, nil
 }
 
