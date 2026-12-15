@@ -118,7 +118,7 @@
   "internal/projectindex": 2,
   "internal/query": 20,
   "internal/query/analyzer": 2,
-  "internal/query/standard": 3,
+  "internal/query/standard": 2,
   "internal/reacandidate": 13,
   "internal/realization": 13,
   "internal/realization/derivationbinding": 3,

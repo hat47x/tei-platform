@@ -596,3 +596,26 @@ func TestBuildRelationQuerySQLWithBetweenTemporalFilter(t *testing.T) {
 		t.Errorf("SQL missing temporal BETWEEN: %s", sql.Statement)
 	}
 }
+
+func TestRelationQuerySortStatesCollationAndNulls(t *testing.T) {
+	b := RelationQuerySQL{
+		Resolved: query.ResolvedRelationQuery{
+			Query: query.RelationQuery{Sorts: []query.Sort{
+				{Expression: "orders.name desc nulls last"}, {Expression: "orders.id"},
+			}},
+			RootData: semantic.Data{ID: "sales.order"},
+		},
+		Mappings: []persistence.Mapping{{SemanticData: "sales.order", Table: "orders", Columns: []persistence.ColumnMapping{
+			{Attribute: "sales.order.name", Column: "name", Storage: persistence.StorageVarchar},
+			{Attribute: "sales.order.id", Column: "id", Storage: persistence.StorageInt64},
+		}}},
+	}
+	got, err := b.buildOrderBy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []sqlgen.OrderClause{{Column: "orders.name", Desc: true, Nulls: "LAST", Text: true}, {Column: "orders.id"}}
+	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("order = %+v, want %+v", got, want)
+	}
+}
