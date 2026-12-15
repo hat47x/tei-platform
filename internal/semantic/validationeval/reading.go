@@ -613,6 +613,18 @@ func decide(rule semantic.Validation, source StatefulSource, operators Operators
 		if err := semantic.CheckConditionalInput(rule, contract); err != nil {
 			return Decision{}, err
 		}
+		// A direct caller may supply a rule that never went through the
+		// authoring parser. No reader may choose the first of two bindings,
+		// even if their values agree. Different inputs may share a column.
+		if len(rule.Inputs) > 1 {
+			seen := make(map[string]bool, len(rule.Inputs))
+			for _, assignment := range rule.Inputs {
+				if seen[assignment.Name] {
+					return Decision{}, fmt.Errorf("semantic validation %s assigns operator %s input %q twice", rule.ID, rule.Operator, assignment.Name)
+				}
+				seen[assignment.Name] = true
+			}
+		}
 		inputs := contractInputs(contract)
 		// A rule whose operator declares an input read over every row of a
 		// relation is asked of those rows, not of one record (decision section
