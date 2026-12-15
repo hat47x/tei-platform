@@ -5,6 +5,7 @@ import (
 
 	"tei/internal/businesscalendar"
 	"tei/internal/core"
+	"tei/internal/failure"
 	"tei/internal/ir"
 	"tei/internal/semantic"
 )
@@ -120,11 +121,27 @@ type ExecutionEffectContract struct {
 	UnknownPolicyBasis string `json:"unknownPolicyBasis"`
 }
 
-// ExecutionRetryContract is the retry face. The operation contract has no
-// declaration of attempts or backoff, so it reports the gap instead of
-// inventing a policy.
+// ExecutionRetryContract is the retry face, split into the two decisions that
+// belong to different owners.
+//
+// The per-failure class is already decided by the command boundary, which
+// classifies every failure into the shared vocabulary in internal/failure
+// (retryable, not_retryable, lookup_first, the last when an effect may have
+// landed). The number of attempts and any backoff are declared nowhere: a
+// scheduler, a host or an operator supplies them. Calling the whole question
+// "not-derived" would hide the half that is already answered, and calling it
+// declared would claim a policy no declaration states.
 type ExecutionRetryContract struct {
-	Policy      string `json:"policy"`
+	// Policy names who decides. "boundary-classified" means the class comes
+	// from the execution boundary's failure classification; there is no
+	// operation-level retry policy to read.
+	Policy string `json:"policy"`
+	// Vocabulary lists the closed set of classes the boundary can answer.
+	// They are the shared failure vocabulary, not a new one.
+	Vocabulary []string `json:"vocabulary"`
+	// Attempts states where the attempt budget lives: it is not declared for
+	// this operation, so the scheduler or host supplies it.
+	Attempts    string `json:"attempts"`
 	MaxAttempts int    `json:"maxAttempts,omitempty"`
 	Reason      string `json:"reason"`
 }
@@ -224,8 +241,11 @@ func operationExecutionFor(world ir.World, operation Operation) *OperationExecut
 		ClassBasis:    classBasis,
 		Effect:        effect,
 		Retry: ExecutionRetryContract{
-			Policy: "not-derived",
-			Reason: "no declaration states a retry count, backoff or retryable class for this operation; a caller must not infer one from the run-plan",
+			Policy:      "boundary-classified",
+			Vocabulary:  retryVocabulary(),
+			Attempts:    "not-declared",
+			MaxAttempts: 0,
+			Reason:      "the class of a failure is decided by the command boundary, which classifies it into the shared failure vocabulary (retryable, not_retryable, lookup_first when an effect may have landed); the number of attempts and any backoff are declared nowhere, so a scheduler or host supplies them",
 		},
 		Resources: ExecutionResourceContract{
 			Derived: false,
@@ -240,6 +260,19 @@ func operationExecutionFor(world ir.World, operation Operation) *OperationExecut
 			"unknown-effect-uses-the-shared-lookup-first-policy",
 			"retry-resource-and-receipt-fields-do-not-prove-execution",
 		},
+	}
+}
+
+// retryVocabulary returns the closed set of failure classes the command
+// boundary can answer, in the order the shared vocabulary declares them. The
+// values are the ones internal/failure defines; this function only names them
+// for a reader of the contract, so the contract cannot drift into a second
+// vocabulary.
+func retryVocabulary() []string {
+	return []string{
+		string(failure.Retryable),
+		string(failure.NotRetryable),
+		string(failure.LookupFirst),
 	}
 }
 

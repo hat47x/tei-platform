@@ -221,6 +221,10 @@ Applicationへの登録先が見つからない、複数ある、または追加
 
 ここでは、あらかじめ用意された`unit-price.tei.md`をコピーする。この手順で確かめるのは、規則を追加し、CLIとWeb画面で結果を確認できるかどうかである。DSLを自力で読み解き、規則と例を一から書けるかは、[#2018](https://github.com/hat47x/tei-platform/issues/2018)で別に評価する。
 
+追加する前に、**手順2で読んだ答えの規則が、どのファイルの何行目に書かれているかを確かめられる**。`./tei source-index -workspace "$TEI_FIRST_WORKSPACE" -subject-kind semantic-validation -subject-id sales.order_line.quantity_positive` は、`semantic/sales/validation.tei` を指し、その規則が書かれた行（`line`）と桁（`column`）を返す。返る行を開くと `validation sales.order_line.quantity_positive positive {` があり、答えの元になった文がある。規則のIDしか分からないときに、原文へ辿る手段はこれである。今回追加する`unit-price.tei.md`も、既存の規則と同じ`semantic/sales/`の下に置く。
+
+置いた後も同じ手段で確かめられる。`sales.order_line.unit_price_positive` を `-subject-id` に渡すと、`semantic/sales/unit-price.tei.md` の8行目を指す。そこが `rule sales.order_line.unit_price_positive:` の行であり、**置いた場所と、`tei validate` が読む場所が同じである**ことを、覚えではなく返り値で確かめられる。
+
 ## 4. 確かめて、読み直す
 
 ```bash
