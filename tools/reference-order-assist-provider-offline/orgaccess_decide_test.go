@@ -292,6 +292,15 @@ func TestDecideThroughOrgAccessGatesTheExistingBusinessOperation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CLI exited: %v; stderr=%s", err, stderr.String())
 		}
+		var wire map[string]any
+		if err := json.Unmarshal(stdout, &wire); err != nil {
+			t.Fatalf("decode CLI JSON envelope %q: %v", stdout, err)
+		}
+		decisionWire, ok := wire["decision"].(map[string]any)
+		if !ok || decisionWire["eligibilityScope"] != string(EligibilityPreflightOnly) ||
+			decisionWire["commit"] != string(BusinessApprovalCommitted) {
+			t.Fatalf("CLI JSON lacks distinct lower-camel eligibility/commit fields: %s", stdout)
+		}
 		var result approvalCLIResult
 		if err := json.Unmarshal(stdout, &result); err != nil {
 			t.Fatalf("decode CLI result %q: %v", stdout, err)

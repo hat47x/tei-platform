@@ -40,12 +40,12 @@ const (
 // approval attempt. Eligibility is not a Grant or a commit receipt. Before and
 // After are independent case reads, not the transaction snapshot itself.
 type OrgAccessDecisionOutcome struct {
-	Candidates       orgaccess.CandidateSet
-	Eligibility      orgaccess.Decision
-	EligibilityScope OrgAccessEligibilityScope
-	Commit           BusinessCommitStatus
-	Before           *CaseState
-	After            *CaseState
+	Candidates       orgaccess.CandidateSet    `json:"candidates"`
+	Eligibility      orgaccess.Decision        `json:"eligibility"`
+	EligibilityScope OrgAccessEligibilityScope `json:"eligibilityScope"`
+	Commit           BusinessCommitStatus      `json:"commit"`
+	Before           *CaseState                `json:"before,omitempty"`
+	After            *CaseState                `json:"after,omitempty"`
 }
 
 // OrganizationDatasetLoader is the existing orgaccess PostgreSQL loader

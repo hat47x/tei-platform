@@ -405,7 +405,7 @@ CLIはDSNを`TEI_ORGACCESS_PG_DSN`環境変数から読み、`-confirm-case`を`
 
 0. **製品CLI入口**。`tools/reference-order-assist-provider-offline approve`は実org Dataset・実oapo Case/policy/delegationを読み、orgaccess preflight→既存Server runtime authorization→approval_action/Case commitまで実CLIで通る（§9.5）。これはreference toolであり、**出荷`tei`コマンドには未接続**。製品入口を足す場合は、既存`cli_contract`・help・失敗コード・`authorityLimits`に従い、第二の認可Engineを作らない。
 1. **実PostgreSQLのDataset読み取り（実装済み、§9.3）**。次は大規模組織のScope（全件か対象OrgUnit/Personか）、複数Host間の一貫性、Deployment移行手順をOwner判断で扱う。
-2. **Plugin meaning bindingとの接続**。現在はdeployment mapping（principal→Person / policy role→org role / case→HandlingUnit）を明示入力としている。#951のPlugin Contract/Provider解決から、このmappingを既存の意味バインディングへ接続できるか、担当Ownerと照合する。Plugin名・contract適合・宣言roleだけで実Grantは発行しない。
+2. **Plugin meaning bindingとの接続**。現在はdeployment mapping（principal→Person / policy role→org role / case→HandlingUnit）を明示入力としている。PR #8875の`standardcomponent`（Data-scope / alias / requires / capability / pattern / validation）と#951のPlugin Contract/Provider Conformanceは意味宣言/実装選択であり、現段階ではruntime actor valuesやauthorityを供給しない。既存のbinding declarationからこのmappingの一部を正準に導出できるか担当Ownerと照合する。利用者/actor値の対応は引き続き配備明示、Plugin名・contract適合・宣言roleだけで実Grantは発行しない。
 3. **規程ガバナンスAdapter**。`governance.control.approvalRole`と規程の対象/版を`orgaccess`候補・適格へ結び、承認実行は既存`command`/`effectcommit`境界で行う。規程表・承認記録・外部Effectを二重化しない。
 4. **実IdP**。ローカルOSS IdPのJWKSを`oidcjws`の鍵集合へ供給し、鍵更新・失効の負例を実HTTP経路で確認する（#3412/#1043）。
 5. **原子的な現在Authority**。org Dataset snapshotと既存oapo transactionの間のTOCTOUを解くOwner受理済み機構が必要。実Effect直前の再評価、Dataset version pinningまたは一取引内Resolverを設計する（#1174/#2386）。
