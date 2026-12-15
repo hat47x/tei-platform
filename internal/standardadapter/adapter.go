@@ -40,6 +40,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
+	"tei/internal/database/realization"
 	"tei/internal/database/sqlgen"
 	postgresdialect "tei/internal/database/sqlgen/postgres"
 	"tei/internal/ir"
@@ -347,6 +348,7 @@ func (a *Adapter) mappingFor(data core.CanonicalID) (persistence.Mapping, error)
 // input actually carries, in mapping order, so the statement does not depend on
 // map iteration order.
 func (a *Adapter) create(ctx context.Context, declaration semantic.Capability, mapping persistence.Mapping, values map[string]any, words Outcomes) (capabilityinvoke.BusinessResult, error) {
+	attributes := realization.SemanticAttributeIndex(a.World)
 	columns := make([]string, 0, len(mapping.Columns))
 	args := make([]string, 0, len(mapping.Columns))
 	bound := make(map[string]any, len(mapping.Columns))
@@ -357,6 +359,9 @@ func (a *Adapter) create(ctx context.Context, declaration semantic.Capability, m
 			// default. A required column with no value is the schema's
 			// refusal, not this adapter's, so it is not silently filled.
 			continue
+		}
+		if err := checkMaxLength(attributes, column.Attribute, value, ""); err != nil {
+			return capabilityinvoke.BusinessResult{}, err
 		}
 		columns = append(columns, column.Column)
 		args = append(args, column.Column)
@@ -439,6 +444,7 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 		allowed[attribute] = true
 	}
 
+	attributes := realization.SemanticAttributeIndex(a.World)
 	assignments := map[string]any{}
 	where, err := a.keyConditions(mapping, values)
 	if err != nil {
@@ -461,6 +467,9 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 			return capabilityinvoke.BusinessResult{}, fmt.Errorf(
 				"update of %s names %s, which the derived update scope does not include (scope: %s)",
 				mapping.SemanticData, column.Attribute, scopeAttributesText(scope.Attributes))
+		}
+		if err := checkMaxLength(attributes, column.Attribute, value, ""); err != nil {
+			return capabilityinvoke.BusinessResult{}, err
 		}
 		assignments[column.Column] = value
 	}
