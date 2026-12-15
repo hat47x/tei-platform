@@ -30,12 +30,14 @@
   "expect": {
     "exitCode": 0,
     "stdoutJSONSubset": {
+      "kind": "tei.ael.check/v0",
       "status": "clean",
       "summary": {
         "errors": 0,
         "warnings": 0,
         "findings": 0
-      }
+      },
+      "findings": []
     }
   }
 }
@@ -52,14 +54,36 @@
   "timeoutSeconds": 300,
   "expect": {
     "exitCode": 1,
-    "stdoutContains": ["AEL_PACKAGE_NOT_IN_COMPONENT"],
     "stdoutJSONSubset": {
+      "kind": "tei.ael.check/v0",
       "status": "violations",
       "summary": {
         "errors": 1,
+        "warnings": 1,
         "findings": 2
       }
-    }
+    },
+    "stdoutJSONArrayContains": [
+      {
+        "path": "findings",
+        "match": {
+          "code": "AEL_PACKAGE_NOT_IN_COMPONENT",
+          "severity": "error",
+          "rule": "components",
+          "package": "tei/loose",
+          "file": "loose"
+        }
+      },
+      {
+        "path": "findings",
+        "match": {
+          "code": "AEL_COMPONENT_EMPTY",
+          "severity": "warning",
+          "rule": "components",
+          "component": "owned"
+        }
+      }
+    ]
   }
 }
 ```
