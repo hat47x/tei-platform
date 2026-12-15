@@ -272,3 +272,64 @@ func TestCaseKeepsTheFirstObservationAcrossChecks(t *testing.T) {
 		})
 	}
 }
+
+func TestCaseIsolationObservesAllAdapterCalls(t *testing.T) {
+	for _, order := range []struct {
+		name   string
+		checks []string
+	}{
+		{"isolation first", []string{CheckIsolation, CheckExecution}},
+		{"isolation last", []string{CheckExecution, CheckIsolation}},
+	} {
+		t.Run(order.name, func(t *testing.T) {
+			for _, change := range []bool{false, true} {
+				name := "unchanged input"
+				if change {
+					name = "changed input"
+				}
+				t.Run(name, func(t *testing.T) {
+					dir := t.TempDir()
+					for path, content := range map[string]string{
+						"design.json":      "design",
+						"diagnostics.jsonl": "",
+						"examples.json":    `{"schema":"tei.codegen.conformance-examples/draft.1","rows":[{"name":"one","expect":{"rule":"satisfied"}}]}`,
+					} {
+						if err := os.WriteFile(filepath.Join(dir, path), []byte(content), 0o600); err != nil {
+							t.Fatal(err)
+						}
+					}
+					calls := 0
+					adapter := exampleMutationAdapter{
+						snapshotProbeAdapter: snapshotProbeAdapter{generate: func([]byte) (Output, error) {
+							return Output{}, nil
+						}},
+						execute: func(Examples) []ExampleAnswers {
+							calls++
+							if change {
+								if err := os.WriteFile(filepath.Join(dir, "examples.json"), []byte("changed"), 0o600); err != nil {
+									t.Fatal(err)
+								}
+							}
+							return []ExampleAnswers{{Name: "one", Answers: map[string]string{"rule": "satisfied"}}}
+						},
+					}
+					report, err := checkCase(dir, CaseFile{Checks: order.checks}, adapter)
+					if err != nil {
+						t.Fatal(err)
+					}
+					want := StatusPass
+					if change {
+						want = StatusFail
+					}
+					if calls != 1 || report.Pass != !change || len(report.Checks) != 2 || report.Checks[CheckExecution].Status != StatusPass {
+						t.Fatalf("calls=%d report=%+v, changed=%v", calls, report, change)
+					}
+					got := report.Checks[CheckIsolation]
+					if got.Status != want || (change && !strings.Contains(got.Detail, "examples.json changed")) {
+						t.Fatalf("isolation = %+v, want %s", got, want)
+					}
+				})
+			}
+		})
+	}
+}
