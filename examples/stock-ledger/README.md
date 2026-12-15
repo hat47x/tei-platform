@@ -365,3 +365,24 @@ go run ./tools/readme-bdd -readme examples/stock-ledger/README.md
   }
 }
 ```
+
+## この例のフィーチャ索引
+
+`semantic/stock/index.tei.md` は、この例の四つの設計資産（在庫の記録と三つの規則）を
+一つのフィーチャ `stock` としてまとめ、読み順を `entry` で宣言しています。
+
+```sh
+go run ./cmd/tei project-index -workspace examples/stock-ledger
+go run ./cmd/tei project-index -workspace examples/stock-ledger -trace stock -format text
+```
+
+この作業領域は `semantic` のほかに `plugins`・`applications`・`databases`・`environments`
+も読みますが、フィーチャ索引が読むのは `semantic` だけです。`-format text` の被覆は
+その区別を数字で示します。
+
+```
+被覆: 索引された root（semantic）の 5 ファイルをすべて所有（管理対象 42 ファイルのうち 37 は索引の対象外）
+```
+
+索引は意味の正本ではありません。規則の定義はそれぞれの Source にあり、
+`tei validate` の答えは索引を足しても変わりません。
