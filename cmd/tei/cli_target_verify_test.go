@@ -187,6 +187,7 @@ func TestTargetVerificationRefusesRepeatedJSONMembersBeforeBuild(t *testing.T) {
 	}{
 		{"record", prefix + `"record":{"` + quantity + `":"0","` + quantity + `":"5"},"expect":{"` + rule + `":"satisfied"}}]}`},
 		{"expect", prefix + `"record":{"` + quantity + `":"5"},"expect":{"` + rule + `":"not-satisfied","` + rule + `":"satisfied"}}]}`},
+		{"expect alias", prefix + `"record":{"` + quantity + `":"5"},"expect":{"` + rule + `":"not-satisfied"},"EXPECT":{"` + rule + `":"satisfied"}}]}`},
 		{"escaped record member", prefix + `"record":{"` + quantity + `":"0","sales.order_line.\u0071uantity":"5"},"expect":{"` + rule + `":"satisfied"}}]}`},
 	} {
 		t.Run(one.name, func(t *testing.T) {
