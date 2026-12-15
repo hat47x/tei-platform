@@ -141,10 +141,16 @@ func (s *Server) DecideThroughOrgAccess(
 		return outcome, err
 	}
 	outcome.Before = &before
-	// Once the operation is invoked, an error is not proof of rollback:
-	// Server.Decide can commit a refusal event before returning the refusal,
-	// and a transport/commit error may leave the caller uncertain. Treat every
-	// error as unknown at this wrapper boundary; do not invite blind retries.
+	// The status is raised to "unknown" *before* the operation is invoked, so a
+	// crash mid-invocation cannot be misread as "not-attempted".
+	//
+	// Server.Decide's refuse helper commits a decision-refused event before it
+	// returns one of the business sentinels in isCommittedRefusal, so those
+	// errors mean the refusal audit record exists while no approval_action was
+	// written. Any other error may have left the transaction outcome uncertain,
+	// and must not be read as either a committed refusal or a clean rollback.
+	// Neither case licenses a blind retry: re-run the same operation only after
+	// an independent lookup of the case's current actions.
 	outcome.Commit = BusinessCommitUnknown
 	if err := s.Decide(ctx, d); err != nil {
 		if isCommittedRefusal(err) {

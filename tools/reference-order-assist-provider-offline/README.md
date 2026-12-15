@@ -61,8 +61,21 @@ orgaccessで不適格なら操作へ到達しない。組織Datasetはoapo trans
 実org Datasetとcase/policy/delegation表を読み、(1) manager適格→approval_actionが1行増えCaseがS2へ進む、
 (2) self-approval→operation未到達、(3) delegate適格→on_behalf_ofを記録、
 (4) noncandidate→operation未到達、(5) orgaccessはeligibleでもoapo runtime role不一致→
-`ErrNotAuthorized`・承認行は増えないが拒否audit eventは記録、を固定する。さらに、6番目のsubtestは別プロセスの実CLI argvを通し、実DBからCASE-5を読み、approval commit後のCaseを再読込する。commit結果は
-`not-attempted`/`approval-committed`/`refusal-recorded`/`unknown`で区別する。実行時の実験は、
+`ErrNotAuthorized`・承認行は増えないが拒否audit eventは記録、を固定する。さらに、6番目のsubtestは別プロセスの実CLI argvを通し、実DBからCASE-5を読み、approval commit後のCaseを再読込する。7番目は、既存`Server.Decide`が受理後にDB障害で落ちた場合を固定する。commit結果は
+`not-attempted`/`approval-committed`/`refusal-recorded`/`unknown`で区別する。
+
+commit状態の意味を混同しない:
+
+| 状態 | 意味 | 誤って読んではいけないこと |
+| --- | --- | --- |
+| `not-attempted` | preflight（org-access・配備mapping・oapo case読取り）で止まり、既存`Server.Decide`を一度も呼んでいない | 「処理は成功した」「副作用は無い」 |
+| `approval-committed` | `Server.Decide`がnilを返した。承認取引はcommit済み | 外部Effect、通知、Receiptの受領 |
+| `refusal-recorded` | `Server.Decide`の拒否eventがcommitされ、承認行は書かれていない | 「何も起きなかった」（拒否記録は残る）。また一部の拒否は**承認行を書いたうえで取り消す**（下記） |
+| `unknown` | 既存`Server.Decide`を呼んだが、拒否sentinel以外のerrorで終わった。commit可否は不明 | 「失敗したので再送してよい」 |
+
+**`refusal-recorded`の意味**：`Server.Decide`の12の拒否sentinelはすべて、承認行のINSERTより**前**に`refuse`経由で返る（`approval.go`の`refuse(Err...)`呼出しは`recordEvent`と`INSERT INTO oapo.approval_action`より前）。`refuse`は`decision-refused`eventだけをcommitするため、`refusal-recorded`は「この試行は承認行を書いていない」ことを意味する。ただし**承認行が増えないこと**と**以前の承認が有効なままであること**は別で、後者の保証はここではしない。`sendback`は承認行のINSERTと以前の承認の無効化を行う**成功する業務操作**であり、拒否ではない。本Referenceの`DecideThroughOrgAccess`が対象とするのは`approve`だけであり、`not-attempted`/`unknown`のどちらでも**結果照会なしに再送しない**ことを呼出側の条件とする。
+
+実行時の実験は、
 別プロセスで `go run ./cmd/tei-order-assist-offline approve` を起動し、org schema・mapping schema・
 case・actor・digest・as-ofを引数で渡し、DSNは`TEI_ORGACCESS_PG_DSN`環境変数から読む。`-confirm-case`
 が`-case`と完全一致しない要求は拒否する。成功時JSONでもeligibilityはpreflight-only、commitは既存Serverのnil応答後だけ

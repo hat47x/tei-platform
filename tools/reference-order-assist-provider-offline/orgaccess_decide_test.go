@@ -327,6 +327,54 @@ func TestDecideThroughOrgAccessGatesTheExistingBusinessOperation(t *testing.T) {
 	}, asOf); err == nil {
 		t.Fatal("non-approve should be refused before the business operation")
 	}
+
+	// A non-refusal failure inside the existing operation must be reported as
+	// "unknown", never as "not-attempted" and never as a commit. The quote table
+	// is removed last so the existing Decide fails on a plain database error
+	// after its case-level checks and before any approval_action write.
+	t.Run("unknown after the operation was reached", func(t *testing.T) {
+		// CASE-3 holds only a refused attempt so far, so the baseline is 0.
+		var before int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM oapo.approval_action WHERE case_id='CASE-3'`).Scan(&before); err != nil {
+			t.Fatalf("count approval actions before: %v", err)
+		}
+		if _, err := pool.Exec(ctx, "DROP TABLE oapo.quote"); err != nil {
+			t.Fatalf("drop quote table: %v", err)
+		}
+		outcome, err := server.DecideThroughOrgAccessFromDatabase(ctx, db, binding, organization, Decision{
+			CaseID: "CASE-3", Stage: "S1-manager", Actor: "principal-runtime-denied", Decision: "approve", IfMatch: "sha256:1001",
+		}, asOf)
+		if err == nil {
+			t.Fatal("expected the operation to fail without the quote table")
+		}
+		if outcome.Commit != BusinessCommitUnknown {
+			t.Fatalf("a mid-operation failure must not claim a clean status: %+v", outcome)
+		}
+		if outcome.Before == nil {
+			t.Fatal("the outcome must show the operation was reached before it failed")
+		}
+		if outcome.After != nil {
+			t.Fatalf("a failed operation must not report an after-read: %+v", outcome.After)
+		}
+		var after int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM oapo.approval_action WHERE case_id='CASE-3'`).Scan(&after); err != nil {
+			t.Fatalf("count approval actions after: %v", err)
+		}
+		if after != before {
+			t.Fatalf("the failed operation wrote approval actions: before=%d after=%d", before, after)
+		}
+		raw, err := json.Marshal(outcome)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wire map[string]any
+		if err := json.Unmarshal(raw, &wire); err != nil {
+			t.Fatal(err)
+		}
+		if wire["commit"] != "unknown" {
+			t.Fatalf("JSON must report the unknown status: %s", raw)
+		}
+	})
 }
 
 type failedOrganizationDatasetLoader struct {

@@ -365,15 +365,29 @@ CaseDatabaseから既存`oapo` Case/policy/delegationと配備mappingを読み�
 | 状態 | `EligibilityScope` | `Commit` | 業務への作用 |
 | --- | --- | --- | --- |
 | 候補者でない／本人不可 | `preflight-only` | `not-attempted` | `Server.Decide`を呼ばない。approval_action/Caseに触れない |
+| preflight（Dataset読取り・mapping・oapo case読取り）で停止 | 空（Eligibility未確定） | `not-attempted` | 同上。**eligibilityを発明しない** |
 | 組織適格だが既存oapo runtime roleが無い | `preflight-only` | `refusal-recorded` | 既存`Server.Decide`が拒否eventを記録して返す。承認action/Caseは変えない |
 | 組織適格・既存runtime role/delegationも許可 | `preflight-only` | `approval-committed` | 既存`Server.Decide`がapproval_actionを追加し、Case stage/statusを同一取引で更新 |
-| DB/commit等、拒否sentinelでない操作エラー | `preflight-only` | `unknown` | 結果照会なしに盲目的な再試行をしない |
+| 既存`Server.Decide`を呼んだ後の拒否sentinel以外のerror | `preflight-only` | `unknown` | 結果照会なしに盲目的な再試行をしない |
+
+**状態を昇格する順序が保証するもの**: `Commit`は`Server.Decide`を呼ぶ**直前**に`unknown`へ上げ、
+nil応答の後だけ`approval-committed`にする。したがって、呼出し中に落ちた試行が`not-attempted`と
+誤読されることはない。`not-attempted`は「既存操作を一度も呼んでいない」ことだけを意味する。
+
+**`refusal-recorded`の検証**: `approval.go`の`refuse(Err...)`呼出し12件はすべて、`recordEvent("decision")`と
+`INSERT INTO oapo.approval_action`より**前**に返る。`refuse`closer自身が`decision-refused`eventを
+commitするため、`refusal-recorded`は「この試行は承認行を書いていない」ことを意味する。
+一方`sendback`は承認行のINSERTと以前の承認の無効化を行う**成功する業務操作**であり、拒否sentinelではない。
+`isCommittedRefusal`が列挙しない`ErrUnmappedStage`(MigrateCaseが直接`fmt.Errorf`で返しrollbackする)や
+`ErrDelegationCycle/Chain/Amplification/Revoked`(`Decide`ではなく付与・取消し経路が返す)は、
+この分類に含めない。この除外は**正しい**。
 
 `TestDecideThroughOrgAccessGatesTheExistingBusinessOperation` を使い捨てPostgreSQL 17.12で
 実行し、**PASS**（実org Datasetとoapo表を読取り、managerのapproval commit、self-approvalとnoncandidateの
 未到達、delegateのon_behalf_of記録、orgaccess適格でも既存runtime authorizerが拒否され承認行は増えない一方で
-`decision-refused`監査eventはcommit、さらに別プロセスの実CLI argvがCASE-5を承認して再読込確認、の6 subtest）。
-CLIはDSNを`TEI_ORGACCESS_PG_DSN`環境変数から読み、`-confirm-case`を`-case`と完全一致させる。
+`decision-refused`監査eventはcommit、別プロセスの実CLI argvがCASE-5を承認して再読込確認、
+既存`Server.Decide`が受理後にDB障害で落ちた場合に`unknown`・`Before`あり・`After`なし・承認行増なしを確認、
+の7 subtest）。CLIはDSNを`TEI_ORGACCESS_PG_DSN`環境変数から読み、`-confirm-case`を`-case`と完全一致させる。
 
 **鮮度の限界**: org Datasetとoapo case/policy/delegationの読み取り、およびorg-access preflightと
 `Server.Decide`の間には単一Snapshotを保証しない。したがって返却APIは`EligibilityScope="preflight-only"`
