@@ -166,6 +166,8 @@ item principal.subjectId of tei.std.login/subject.subjectId
 
 **専用Binderを増やさない。** 新しい標準業務領域を足すときも、Capability・Pattern・Validation・Query・Operatorという既存の意味契約へ名前で接続する。領域ごとの専用解釈器を追加しない。
 
+**Data Scriptは所有しない。** データ側の規則は既存の意味Validation（とそのOwner #1129のData Script）が持ち、本機構はそのIDを`validation`で参照して「機能が読む属性に適用されるか」だけを確かめる。Data Scriptの構文・保存・実行段階をこの機構で作り直さない。スクリプトの適用条件が機能の項目群と対応しない場合は、その参照を未解決として残す。
+
 ### 3.11 不足項目の補完候補
 
 未結合の項目には、同じWorldの既存属性から**候補**を返す（`proposals`）。候補は項目群のData・要求型・roleを満たす属性で、既に他の項目へ結合済みの属性は「alias候補」として理由に記す。
