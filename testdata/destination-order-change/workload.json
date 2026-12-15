@@ -78,6 +78,14 @@
         "fix": "#8939"
       },
       {
+        "stage": "first-change 手順3・second-change 手順3",
+        "symptom": "答えは規則ID（sales.order_line.quantity_positive など）を返すが、初回の手順書には、そのIDから原文のファイルと行へ辿る手段が書かれていなかった。二回目は属性での探索だけが書かれ、改名後の新しい規則IDをSource側で確かめる手段が無かった",
+        "firstUserRisk": "規則IDしか分からないときに、どのファイルのどこを開けばよいか分からない。改名後に古い規則が本当に消えたかをSourceで確かめられない",
+        "remedy": "既存の tei source-index を semantic-validation で使う手順を両方の手順書へ足した。初回は読んだ規則と自分が置いた規則、二回目は書き換え後の新しいIDを指し、旧IDは SUBJECT_NOT_FOUND で解決しない。semantic-validation を対象とした試験が一つも無かったため、実DB不要の3試験で固定した",
+        "status": "fixed",
+        "fix": "#8966 / #8969 / #8972"
+      },
+      {
         "stage": "first-change 用意（Windows）",
         "symptom": "生成された実行ファイルに拡張子が無いため PowerShell から ./tei や生成アプリを直接起動できない。PowerShell の > リダイレクトは UTF-16LE を書くため、そのまま psql -f へ渡すとSQLが空になる",
         "firstUserRisk": "手順書はPOSIXのシェルで書かれており、Windowsでは同じ行がそのままでは動かない",
@@ -88,6 +96,7 @@
     ],
     "notCovered": [
       "同じ検証用DBに対して手順0を再実行すると psql が relation already exists で止まる。新しい使い捨てDBを使う前提は手順書の『用意するもの』にあるが、この試行では再実行の回避そのものを測っていない",
+      "source-index が返す行を利用者が実際に開いて読んだかは測っていない。試験は返る位置が原文の当該行と一致することを固定するだけである",
       "所要時間・人的介入回数・生成AIへ渡した文脈量。これらは #2018 の比較で測る対象であり、本記録は件数と症状だけを持つ"
     ]
   }
