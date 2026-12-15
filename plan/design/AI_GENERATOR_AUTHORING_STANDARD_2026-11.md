@@ -203,7 +203,7 @@ Conformanceが示すのは、「この契約、このfixture、このTarget成�
 
 ### 10.2.1 採番の宣言と確定単位
 
-**状態**：横断レビューと実DBの検証を反映した設計案。採用判断は [#5798](https://github.com/hat47x/tei-platform/issues/5798) の記録と照合する。
+**状態**：2026-12-12 の[オーナー判断](https://github.com/hat47x/tei-platform/issues/5798)で、桁あふれの業務拒否、折り返しの廃止、`reset`・`date-part`・`gaps` の宣言と確定単位、一操作一業務日付を採用した。`internal/numbering` はこの判断に合わせた（`Contract.Issue`）。`*.tei.md` の構文と生成部品は未実装である。
 
 2026-12-02 に改めた。[#5798 の横断レビュー](https://github.com/hat47x/tei-platform/issues/5798#issuecomment-7318029084)の指摘を受け、受注確定の縦の検証二つ（統合済み [#6565](https://github.com/hat47x/tei-platform/pull/6565)、一括確定の [#6755](https://github.com/hat47x/tei-platform/pull/6755)）で実PostgreSQLに当てた結果を反映した。前の版は `gaps`・`reset` の既定を方式セットに置いていた。
 
