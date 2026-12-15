@@ -617,6 +617,12 @@ plugin-runtime-plan: 同上                                       requiredFlags=
 - **機能に必要な Plugin を外す復旧も拒否される。** `editor.sql_analysis` に必要な editor-intelligence を外すと `ENVIRONMENT_FEATURE_PLUGIN_MISSING` で拒否する。
 - 非対称: `plugin-lock-status` は不正な宣言に対しても drift を報告するが、`plugin-lock` は検証で拒否する。**検出は寛容、再発行は厳格**であり、これは意図的である。
 
+### 10.6 別セッション（authz/organization slice）からの照会への回答
+
+[coordination-authz-orgaccess-2026-12-15.md](coordination-authz-orgaccess-2026-12-15.md) — 「deployment mapping principal→Person, policy-role→org-role, case→handling unit を供給できる最小の Plugin semantic-binding/explicit-wiring 契約はどれか、第二の registry/authority を作らずに」という照会への回答。
+
+**結論**: 最小の契約は `standard-component` の `item` 結合（`internal/standardcomponent`）であり、第二の registry は要らない。ただし principal→Person は `item` で表せ、**policy-role→org-role と case→handling unit は別の型**なので `item` では無理に表さず、(c) orgaccess 適用側で候補集合を返す案を推奨した。参照 operation は tools レベルで閉じず Issue/Owner に結び付けるべき、という理由付き。
+
 ## 12. 次の担当へ渡す判断
 
 1. **#951**: `language-plugin`・`operator`・`test-diagnostic` を `CapabilityKind` として採用するか、`ExternalRequirement` や別軸のままにするか。採用しないなら、P0-3 の「共通基盤を完成」の定義をこの三つを除いた範囲へ書き換える。
