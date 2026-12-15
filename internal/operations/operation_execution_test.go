@@ -42,7 +42,7 @@ func TestOperationContractCarriesTheRunPlanExecutionFace(t *testing.T) {
 		t.Fatalf("plans=%+v", contract.Execution.Plans)
 	}
 	plan := contract.Execution.Plans[0]
-	if plan.Plan != "sales.customer.close" || plan.Position != 0 {
+	if plan.Plan != "sales.customer.close" || plan.Position == nil || *plan.Position != 0 {
 		t.Fatalf("plan=%+v", plan)
 	}
 	if plan.Resume != "checkpoint" || plan.Concurrency != "singleton" || plan.Autonomy != "attended" {
@@ -91,7 +91,7 @@ func TestTheSecondPlanOperationNamesTheFirstAsItsDependency(t *testing.T) {
 		t.Fatalf("execution=%+v", contract.Execution)
 	}
 	plan := contract.Execution.Plans[0]
-	if plan.Position != 1 || len(plan.DependsOn) != 1 || plan.DependsOn[0] != "sales.customer.register" {
+	if plan.Position == nil || *plan.Position != 1 || len(plan.DependsOn) != 1 || plan.DependsOn[0] != "sales.customer.register" {
 		t.Fatalf("the update's declared position/dependency was not carried: %+v", plan)
 	}
 	if contract.Execution.Effect.Kind != "update" {
@@ -218,7 +218,7 @@ func TestExecutionPlanReportsPeriodCandidatesForEveryKey(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			plan.Key = tc.keys
 			world.Semantics[0].Periods = tc.periods
-			got := executionPlanContract(world, plan, 0)
+			got := executionPlanContract(world, plan, []int{0})
 			if !reflect.DeepEqual(got.PeriodKeys, tc.want) || got.Period != tc.singular || got.Calendar != tc.calendar {
 				t.Fatalf("period keys=%+v period=%q calendar=%q, want %+v %q %q", got.PeriodKeys, got.Period, got.Calendar, tc.want, tc.singular, tc.calendar)
 			}
@@ -228,7 +228,7 @@ func TestExecutionPlanReportsPeriodCandidatesForEveryKey(t *testing.T) {
 				reversed[i], reversed[j] = reversed[j], reversed[i]
 			}
 			world.Semantics[0].Periods = reversed
-			if other := executionPlanContract(world, plan, 0); !reflect.DeepEqual(got, other) {
+			if other := executionPlanContract(world, plan, []int{0}); !reflect.DeepEqual(got, other) {
 				t.Fatalf("reordering period declarations changed the projection: %+v", other)
 			}
 		})
@@ -275,6 +275,48 @@ func TestExecutionReceiptAgreesWithTheCollectionContract(t *testing.T) {
 			}
 			if tc.require && !strings.Contains(got.Reason, "not evidence that either was recorded") {
 				t.Fatalf("receipt requirement is not qualified: %q", got.Reason)
+			}
+		})
+	}
+}
+
+func TestRepeatedCapabilityPositionsDoNotClaimDistinctExecutionSteps(t *testing.T) {
+	world := executionContractWorld()
+	world.Semantics[0].RunPlans[0].Operations = []core.CanonicalID{
+		"sales.customer.register", "sales.customer.rename", "sales.customer.register",
+	}
+	for _, tc := range []struct {
+		operation string
+		positions []int
+		singular  bool
+		depends   []string
+	}{
+		{"app.create.sales.customer", []int{0, 2}, false, nil},
+		{"app.update.sales.customer", []int{1}, true, []string{"sales.customer.register"}},
+	} {
+		t.Run(tc.operation, func(t *testing.T) {
+			contract, err := BuildOperationContract(world, "app", core.CanonicalID(tc.operation))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if contract.Execution == nil || len(contract.Execution.Plans) != 1 {
+				t.Fatalf("execution = %+v, want one plan", contract.Execution)
+			}
+			plan := contract.Execution.Plans[0]
+			if !reflect.DeepEqual(plan.Positions, tc.positions) ||
+				!reflect.DeepEqual(plan.DependsOn, tc.depends) {
+				t.Fatalf("positions=%v dependsOn=%v, want %v / %v", plan.Positions, plan.DependsOn, tc.positions, tc.depends)
+			}
+			if tc.singular {
+				if plan.Position == nil || *plan.Position != tc.positions[0] {
+					t.Fatalf("position=%v, want %d", plan.Position, tc.positions[0])
+				}
+			} else if plan.Position != nil {
+				t.Fatalf("ambiguous occurrence has a singular position: %d", *plan.Position)
+			}
+			if !reflect.DeepEqual(plan.RepeatedCapabilities, []string{"sales.customer.register"}) ||
+				!strings.Contains(plan.StepIdentityReason, "not occurrence") {
+				t.Fatalf("the repeated capability's identity limitation was hidden: %+v", plan)
 			}
 		})
 	}

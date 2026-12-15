@@ -33,20 +33,23 @@ type OperationExecution struct {
 // ExecutionPlanContract is one run-plan that contains this operation's
 // binding capability.
 type ExecutionPlanContract struct {
-	Plan          string               `json:"plan"`
-	Position      int                  `json:"position"`
-	Operations    []string             `json:"operations"`
-	DependsOn     []string             `json:"dependsOn,omitempty"`
-	Key           []string             `json:"key,omitempty"`
-	Resume        string               `json:"resume,omitempty"`
-	Concurrency   string               `json:"concurrency,omitempty"`
-	Autonomy      string               `json:"autonomy,omitempty"`
-	Outputs       []string             `json:"outputs,omitempty"`
-	PeriodKeys    []ExecutionPeriodKey `json:"periodKeys,omitempty"`
-	Period        string               `json:"period,omitempty"`
-	Calendar      string               `json:"calendar,omitempty"`
-	DueTime       string               `json:"dueTime"`
-	DueTimeReason string               `json:"dueTimeReason"`
+	Plan                 string               `json:"plan"`
+	Position             *int                 `json:"position,omitempty"`
+	Positions            []int                `json:"positions"`
+	Operations           []string             `json:"operations"`
+	DependsOn            []string             `json:"dependsOn,omitempty"`
+	RepeatedCapabilities []string             `json:"repeatedCapabilities,omitempty"`
+	StepIdentityReason   string               `json:"stepIdentityReason,omitempty"`
+	Key                  []string             `json:"key,omitempty"`
+	Resume               string               `json:"resume,omitempty"`
+	Concurrency          string               `json:"concurrency,omitempty"`
+	Autonomy             string               `json:"autonomy,omitempty"`
+	Outputs              []string             `json:"outputs,omitempty"`
+	PeriodKeys           []ExecutionPeriodKey `json:"periodKeys,omitempty"`
+	Period               string               `json:"period,omitempty"`
+	Calendar             string               `json:"calendar,omitempty"`
+	DueTime              string               `json:"dueTime"`
+	DueTimeReason        string               `json:"dueTimeReason"`
 }
 
 // ExecutionPeriodKey reports the declarations claiming one key attribute.
@@ -123,17 +126,16 @@ func operationExecutionFor(world ir.World, operation Operation) *OperationExecut
 	var plans []ExecutionPlanContract
 	for _, namespace := range world.Semantics {
 		for _, plan := range namespace.RunPlans {
-			position := -1
+			var positions []int
 			for index, operationID := range plan.Operations {
 				if string(operationID) == operation.Binding {
-					position = index
-					break
+					positions = append(positions, index)
 				}
 			}
-			if position < 0 {
+			if len(positions) == 0 {
 				continue
 			}
-			plans = append(plans, executionPlanContract(world, plan, position))
+			plans = append(plans, executionPlanContract(world, plan, positions))
 		}
 	}
 	if len(plans) == 0 {
@@ -185,10 +187,10 @@ func executionEvidenceFor(capability semantic.Capability) ExecutionEvidenceContr
 	return out
 }
 
-func executionPlanContract(world ir.World, plan semantic.RunPlan, position int) ExecutionPlanContract {
+func executionPlanContract(world ir.World, plan semantic.RunPlan, positions []int) ExecutionPlanContract {
 	out := ExecutionPlanContract{
 		Plan:          string(plan.ID),
-		Position:      position,
+		Positions:     append([]int(nil), positions...),
 		Operations:    canonicalStrings(plan.Operations),
 		Key:           canonicalStrings(plan.Key),
 		Resume:        plan.Resume,
@@ -198,8 +200,27 @@ func executionPlanContract(world ir.World, plan semantic.RunPlan, position int) 
 		DueTime:       "not-derived",
 		DueTimeReason: "the run-plan declares which run a business date identifies, not when it starts; a scheduler or operator supplies the due time",
 	}
-	if position > 0 {
-		out.DependsOn = canonicalStrings(plan.Operations[:position])
+	// A single occurrence has one position and preceding sequence. With
+	// multiple occurrences the singular fields would silently choose a step.
+	if len(positions) == 1 {
+		position := positions[0]
+		out.Position = &position
+		if position > 0 {
+			out.DependsOn = canonicalStrings(plan.Operations[:position])
+		}
+	}
+	counts := make(map[core.CanonicalID]int)
+	for _, capability := range plan.Operations {
+		counts[capability]++
+	}
+	for capability, count := range counts {
+		if count > 1 {
+			out.RepeatedCapabilities = append(out.RepeatedCapabilities, string(capability))
+		}
+	}
+	sort.Strings(out.RepeatedCapabilities)
+	if len(out.RepeatedCapabilities) > 0 {
+		out.StepIdentityReason = "the plan repeats a capability; the run log identifies steps by capability ID, not occurrence. These positions describe the declaration, not independently identifiable execution steps."
 	}
 	var candidates []ExecutionPeriodCandidate
 	for _, key := range plan.Key {
