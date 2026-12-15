@@ -1071,7 +1071,7 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, selecti
 		receipt.BuildEvidence = &BuildEvidence{
 			Language: LanguageWasm, Command: "GOOS=js GOARCH=wasm go build -trimpath -buildvcs=false",
 			Toolchain: toolchain, GOOS: "js", GOARCH: "wasm", CGOEnabled: "0",
-			SourceDigest: manifest.SourceDigest, 
+			SourceDigest:     manifest.SourceDigest,
 			BuildInputDigest: withGoBuildSources(wasmBuildInputDigest(source, toolchain), goInputs),
 			GoSourceFiles:   goInputs,
 			Reproducibility: "not-tested",
@@ -1118,7 +1118,7 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, selecti
 		receipt.BuildEvidence = &BuildEvidence{
 			Language: LanguageWasi, Command: "GOOS=wasip1 GOARCH=wasm go build -trimpath -buildvcs=false",
 			Toolchain: toolchain, GOOS: "wasip1", GOARCH: "wasm", CGOEnabled: "0",
-			SourceDigest: manifest.SourceDigest, 
+			SourceDigest:     manifest.SourceDigest,
 			BuildInputDigest: withGoBuildSources(wasiBuildInputDigest(source, toolchain), goInputs),
 			GoSourceFiles:   goInputs,
 			Reproducibility: "not-tested",
