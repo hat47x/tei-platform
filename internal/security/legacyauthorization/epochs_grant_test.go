@@ -35,7 +35,7 @@ func (f epochReaderFunc) ReadAuthorizationEpochs(ctx context.Context, input lega
 // Effect段（effectcommit）は、版が無い・ゼロのGrantを拒否する。この二つで、
 // provision経路がEffect段へ届く経路が無いことを合成で固定する。
 //
-// 前提（PG-01〜04・PG-DB-01・02の契約）: provisionはidentitylinkの表だけを書き、
+// 前提（PG-01〜04・PG-DB-01・02の契約）: provisionはidentity_linkの表だけを書き、
 // legacy側のUser表と認可正本の表には書かない。よって、provisionだけを行った配
 // 置では、EpochReaderが読む版は存在しない。
 type epochFixture struct {

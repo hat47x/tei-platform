@@ -1,10 +1,10 @@
 # personresolution
 
-`personlink` の解決と `orgperson` の存在確認を、**一つの答え**にまとめる。
+`decidedbinding.ResolvePerson` の解決と `orgperson` の存在確認を、**一つの答え**にまとめる。
 
 ## なぜ一つの関数にするか
 
-二つの層は別々の問いに答える。`personlink` は「この認可subjectは誰か」を決め、`orgperson` は「その人物は組織モデルに実在するか」を確かめる。どちらか一方だけを呼ぶと、次の二つの誤りが起きる。
+二つの層は別々の問いに答える。`decidedbinding.ResolvePerson` は「この認可subjectは誰か」を決め、`orgperson` は「その人物は組織モデルに実在するか」を確かめる。どちらか一方だけを呼ぶと、次の二つの誤りが起きる。
 
 | 呼ばないもの | 何が起きるか |
 | --- | --- |
@@ -13,7 +13,7 @@
 
 ```
 Resolve(subject)
-  1. personlink.Resolve — 現在有効な結び付けを一つに決める
+  1. decidedbinding.ResolvePerson — 現在有効な結び付けを一つに決める
   2. orgperson.Check   — その人物が組織モデルに実在するかを確かめる
 ```
 
@@ -44,7 +44,7 @@ Resolve(subject)
 
 **途中で実行エラーが出たら全体を失敗させる**（部分的なリストを返さない）。部分リストは「これらのsubjectには人物が無い」という誤った業務判断に見えるため。
 
-`ResolveAll` は subject ごとに `personlink` を読む。`orgperson.CheckAll` のように一度の読みにまとめないのは、subject ごとに結び付けの有無が違い、**存在確認の対象集合が読む前には決まらない**ためである。
+`ResolveAll` は subject ごとに `decidedbinding.ResolvePerson` を読む。`orgperson.CheckAll` のように一度の読みにまとめないのは、subject ごとに結び付けの有無が違い、**存在確認の対象集合が読む前には決まらない**ためである。
 
 ## 変異試験で確認したこと
 
@@ -61,7 +61,7 @@ Resolve(subject)
 | 決めないこと | 誰が決めるか |
 | --- | --- |
 | 所属（Membership）・役職・権限 | 既存の認可Store / `security.authorize`（#1174） |
-| 人物の同一性 | `personlink` の決定 |
+| 人物の同一性 | `decidedbinding.ResolvePerson` の決定 |
 | 組織モデルの解釈 | `orgperson` |
 | 認可 | Hostの現在Grant（#1174） |
 
