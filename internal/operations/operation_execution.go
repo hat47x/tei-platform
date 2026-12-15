@@ -116,7 +116,7 @@ func operationExecutionFor(world ir.World, operation Operation) *OperationExecut
 	if operation.Binding == "" {
 		return nil
 	}
-	capability, ok := findCapability(world, core.CanonicalID(operation.Binding))
+	capability, ok := capabilityFor(world, core.CanonicalID(operation.Binding))
 	if !ok {
 		return nil
 	}
@@ -153,13 +153,7 @@ func operationExecutionFor(world ir.World, operation Operation) *OperationExecut
 			Derived: false,
 			Reason:  "no declaration states CPU, memory, wall time, disk or transfer limits for this operation; a scheduler or host supplies them",
 		},
-		Evidence: ExecutionEvidenceContract{
-			Journal:  "run-log",
-			Attempts: "run-plan-runner",
-			Receipt:  "not-declared",
-			Outputs:  "declared-names-only",
-			Reason:   "the run log records attempts and the plan's declared output names; an observed output digest or a confirmed-result receipt is a separate observation, not supplied by this contract",
-		},
+		Evidence: executionEvidenceFor(capability),
 		Delegation: ExecutionDelegation{
 			ExternalExecution: "not-derived",
 			Reason:            "no declaration names an external execution environment for this operation; an admission from such an environment would still not be an execution result",
@@ -169,20 +163,26 @@ func operationExecutionFor(world ir.World, operation Operation) *OperationExecut
 			"plan-membership-does-not-grant-scheduling-or-resource-reservation",
 			"external-admission-is-not-execution",
 			"unknown-effect-uses-the-shared-lookup-first-policy",
-			"retry-resource-and-receipt-fields-state-their-own-absence",
+			"retry-resource-and-receipt-fields-do-not-prove-execution",
 		},
 	}
 }
 
-func findCapability(world ir.World, id core.CanonicalID) (semantic.Capability, bool) {
-	for _, namespace := range world.Semantics {
-		for _, capability := range namespace.Capabilities {
-			if capability.ID == id {
-				return capability, true
-			}
-		}
+// executionEvidenceFor reports requirements and record locations, never
+// claims that a particular attempt produced a receipt or an output.
+func executionEvidenceFor(capability semantic.Capability) ExecutionEvidenceContract {
+	out := ExecutionEvidenceContract{
+		Journal:  "run-log",
+		Attempts: "run-plan-runner",
+		Receipt:  "not-declared",
+		Outputs:  "declared-names-only",
+		Reason:   "the run log records attempts; output names belong to the plan declaration. An observed output digest or a confirmed-result receipt is separate evidence, not supplied by this contract.",
 	}
-	return semantic.Capability{}, false
+	if capability.Receipt == semantic.ReceiptRequired {
+		out.Receipt = "required"
+		out.Reason += " The bound capability declares receipt required; this is a requirement for an operation identity and confirmed-result record, not evidence that either was recorded."
+	}
+	return out
 }
 
 func executionPlanContract(world ir.World, plan semantic.RunPlan, position int) ExecutionPlanContract {

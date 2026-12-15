@@ -234,3 +234,48 @@ func TestExecutionPlanReportsPeriodCandidatesForEveryKey(t *testing.T) {
 		})
 	}
 }
+
+func TestExecutionReceiptAgreesWithTheCollectionContract(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		require bool
+		want    string
+	}{
+		{"undeclared", false, "not-declared"},
+		{"required", true, "required"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			world := collectionTestWorld(true)
+			capability := &world.Semantics[0].Capabilities[0]
+			if tc.require {
+				capability.Receipt = semantic.ReceiptRequired
+			}
+			world.Semantics[0].RunPlans = []semantic.RunPlan{{
+				ID:         "sales.order.save_plan",
+				Operations: []core.CanonicalID{capability.ID},
+				Key:        []core.CanonicalID{"sales.order.order_id"},
+			}}
+			contract, err := BuildOperationContract(world, "order_entry", "order_entry.save_collection.sales.order")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if contract.DetailSet == nil || contract.DetailSet.Receipt != tc.require {
+				t.Fatalf("detail receipt = %+v, want required=%t", contract.DetailSet, tc.require)
+			}
+			if contract.Execution == nil {
+				t.Fatal("the collection operation has no execution projection")
+			}
+			got := contract.Execution.Evidence
+			if got.Receipt != tc.want || got.Journal != "run-log" || got.Outputs != "declared-names-only" {
+				t.Fatalf("evidence = %+v, want receipt=%q and declared outputs only", got, tc.want)
+			}
+			if !strings.Contains(got.Reason, "output names belong to the plan declaration") ||
+				!strings.Contains(got.Reason, "separate evidence, not supplied by this contract") {
+				t.Fatalf("evidence reason conflates a declaration and observation: %q", got.Reason)
+			}
+			if tc.require && !strings.Contains(got.Reason, "not evidence that either was recorded") {
+				t.Fatalf("receipt requirement is not qualified: %q", got.Reason)
+			}
+		})
+	}
+}
