@@ -619,6 +619,7 @@ jobs:
       # The suites create their own tables and drop their own schemas; separate
       # databases keep them from seeing each other's relations.
       - name: 使い捨てデータベースを作成
+        id: postgres_setup
         shell: bash
         run: |
           set -euo pipefail
@@ -743,12 +744,6 @@ jobs:
             -run 'TestTheGeneratedApplicationReadsRealRows|TestTheGeneratedApplicationRefusesWithoutAConnectionString|TestTheGeneratedApplicationRefusesAMissingRequiredInput|TestTheGeneratedApplicationAgreesWithTheProductReadPath|TestTheGeneratedServerReadsRealRowsOverHTTP|TestTheGeneratedServerWithoutAReaderOffersNoRead|TestTheGeneratedApplicationRefusesAnotherDatabase' \
             ./internal/targetgen | tee -a "$log"
 
-          # The Studio entrance writes a derived row against a real PostgreSQL
-          # and reads it back through an independent pool.
-          # BEGIN generated: ci-selection run "^TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres$"
-          go test -count=1 -v -timeout 10m -run '^TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres$' \
-            ./internal/studiohost | tee -a "$log"
-          # END generated: ci-selection run "^TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres$"
 
       - name: 横断関心パッケージの整形・vet・合成試験
         shell: bash
@@ -868,7 +863,23 @@ jobs:
           go test -count=1 -v -timeout 10m -run '^TestFirstChangeWalkthroughWebUsesEditedWorkspace$|^TestFirstChangeGuideExecutesLiteralRuleEdit$|^TestFirstChangeGuideSetupFailsClosed$|^TestFirstChangeGuideSQLSetupIsAtomicInPostgres$' \
             ./tools/reference-first-web-target | tee -a "$log"
 
+      - name: Studio入口の実PostgreSQL派生書込みを独立検証
+        if: ${{ !cancelled() && steps.postgres_setup.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${TEI_STUDIO_PG_DSN:-}"
+          test "${TEI_STUDIO_PG_CONFIRM_ISOLATED:-}" = tei_studio_e2e
+          log="$RUNNER_TEMP/go-test.log"
+          # The Studio entrance writes a derived row against a real PostgreSQL
+          # and reads it back through an independent pool.
+          # BEGIN generated: ci-selection run "^TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres$"
+          go test -count=1 -v -timeout 10m -run '^TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres$' \
+            ./internal/studiohost | tee -a "$log"
+          # END generated: ci-selection run "^TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres$"
+
       - name: SKIPとFAILの検証
+        if: ${{ !cancelled() && steps.postgres_setup.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
