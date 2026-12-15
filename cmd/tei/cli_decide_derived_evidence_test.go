@@ -110,7 +110,7 @@ func TestDecisionDerivedEvidenceDoesNotMisattributeBoundInput(t *testing.T) {
 	derived := []workspace.DerivedInput{{
 		Input:          "period",
 		Rules:          []core.CanonicalID{"example.first", "example.second"},
-		EvaluatedRules: []core.CanonicalID{"example.first"},
+		EvaluatedRules: []core.CanonicalID{"example.first", "example.second"},
 		Undecided:      "rule example.first is undecided",
 		UndecidedReasons: []workspace.DerivedUndecidedReason{{
 			Rule:  "example.first",
@@ -136,7 +136,7 @@ func TestDecisionDerivedEvidenceDoesNotMisattributeBoundInput(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			report := makeDecisionReport(workspace.DecisionTable{}, tc.inference, tc.before, derived)
 			got := report.Derived[0]
-			if got.ReplacedByPredecessor != tc.wantSource || !reflect.DeepEqual(got.Rules, []string{"example.first", "example.second"}) || !reflect.DeepEqual(got.EvaluatedRules, []string{"example.first"}) || len(got.UndecidedReasons) != 1 {
+			if got.ReplacedByPredecessor != tc.wantSource || !reflect.DeepEqual(got.Rules, []string{"example.first", "example.second"}) || !reflect.DeepEqual(got.EvaluatedRules, []string{"example.first", "example.second"}) || len(got.UndecidedReasons) != 1 {
 				t.Fatalf("wrong local derivation/source: %+v", got)
 			}
 			var out bytes.Buffer
@@ -151,5 +151,42 @@ func TestDecisionDerivedEvidenceDoesNotMisattributeBoundInput(t *testing.T) {
 				t.Fatalf("final explanation = %q, want %q", out.String(), want)
 			}
 		})
+	}
+}
+
+func TestDecideRecordProjectsShortCircuitWithoutInventingReasons(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "record.json")
+	raw := []byte(`{
+		"governance.exception.valid_from":"2026-04-01",
+		"governance.exception.valid_to":"2026-06-30",
+		"governance.exception.revoked_on":"",
+		"governance.exception.approved_on":"",
+		"governance.exception.approved_by":"tanaka",
+		"governance.exception.requested_by":"sato",
+		"governance.exception.evaluated_on":"2026-05-01"
+	}`)
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"-workspace", derivedExampleWorkspace, "-operator", derivedOperator, "-record", path, "-values", "exception_scope_matches=true"}
+	response := decodeV1Response(t, []byte(runDerivedDecide(t, append(args, "-format", "json")...)))
+	var report decisionReport
+	if err := json.Unmarshal(response.Result, &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Outcome != "matched" || unquoteDecisionText(report.Answer) != "control-required" {
+		t.Fatalf("wrong decision: %+v", report)
+	}
+	if len(report.Derived) != 2 || report.Derived[0].Input != "exception_granted" {
+		t.Fatalf("missing approval derivation: %+v", report.Derived)
+	}
+	got := report.Derived[0]
+	if got.Value != "false" || !reflect.DeepEqual(got.Rules, derivedGrantedRules) || !reflect.DeepEqual(got.EvaluatedRules, []string{"governance.exception.approved_on_is_stated"}) || got.Undecided != "" || len(got.UndecidedReasons) != 0 {
+		t.Fatalf("short-circuit evidence is not the observed prefix: %+v", got)
+	}
+	page := runDerivedDecide(t, append(args, "-format", "markdown")...)
+	want := "- `exception_granted` の実際の評価範囲: `governance.exception.approved_on_is_stated`\n"
+	if !strings.Contains(page, want) || strings.Contains(page, "- `exception_granted` の導出時の理由:") {
+		t.Fatalf("wrong short-circuit explanation: %s", page)
 	}
 }
