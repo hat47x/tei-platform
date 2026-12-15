@@ -50,11 +50,17 @@ export TEI_VIEW_PG_DSN='postgres://<利用者>@localhost:5432/<空のデータ�
 
 ## 0. 表を作り、明細を入れる
 
+`TEI_VIEW_PG_DSN` が空だと `psql` が `PGDATABASE` などの既定の接続先を使うことがあるため、表を作ってよい空の検証用DBを明示する。
+
 表を作るSQLは、保存の定義から出す。第一Webの受注一覧は親の`orders`表を読むので、受注3件と明細5行をともに投入する。DDLを生成してから、表の作成と初期データの投入を一つのトランザクションで実行する。生成・実行のどちらかが失敗した場合はDBへの変更を確定しない。下のシェルブロックがエラーで終わったら、手順1へ進まず、原因を確認する。SQLの一時ファイルは終了時に削除する。
 
 ```bash
 (
 set -eu
+case "${TEI_VIEW_PG_DSN-}" in
+  *[![:space:]]*) ;;
+  *) printf '%s\n' 'TEI_VIEW_PG_DSN に検証用DBの接続先を指定してください。' >&2; exit 1 ;;
+esac
 schema_sql="$(mktemp)"
 trap 'rm -f "$schema_sql"' 0
 ./tei desired-schema -workspace reference/workspace -database sales_core -provider postgres -format sql > "$schema_sql"
