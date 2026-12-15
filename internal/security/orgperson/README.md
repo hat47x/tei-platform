@@ -1,10 +1,10 @@
 # orgperson
 
-`personlink` が返した `person_id` が、実際の組織モデルに存在するかを確かめる。
+`decidedbinding.ResolvePerson` が返した `person_id` が、実際の組織モデルに存在するかを確かめる。
 
 ## なぜ必要か
 
-`personlink` は `person_id` を**不透明な文字列**として保存し、組織Dataを解釈しない（意図的な境界）。組織モデルを所有するのは [#2386](https://github.com/hat47x/tei-platform/issues/2386) のOwnerである。
+`decidedbinding.ResolvePerson` は `person_id` を**不透明な文字列**として保存し、組織Dataを解釈しない（意図的な境界）。組織モデルを所有するのは [#2386](https://github.com/hat47x/tei-platform/issues/2386) のOwnerである。
 
 しかし「存在しない人物へ結び付いている」ことに誰も気づかないまま進むと、所属や権限の判断が**空の人物**に対して行われる。この層は**存在確認だけ**を行う。
 
@@ -13,7 +13,7 @@
 | 決めないこと | 誰が決めるか |
 | --- | --- |
 | 所属（Membership）・役職・権限 | 既存の認可Store / 組織モデルのOwner |
-| 人物の同一性（同じ人物か） | `personlink` の決定 |
+| 人物の同一性（同じ人物か） | `decidedbinding.ResolvePerson` の決定 |
 | 認可 | Hostの現在Grant（#1174） |
 | 認証 | IdP（#3412） |
 
@@ -59,6 +59,6 @@
 - **実Data（DB）からの `PersonValues` 供給**。現在は試験で供給する。
 - 組織モデルの複数版・時点（`validFrom`/`knownFrom`）を跨いだ存在確認。現在の `World` は一つの読みの集合を扱う。
 - 人事システム（HR）からの同期。
-- `personlink.Resolve` との自動合成（呼出側が順に呼ぶ）。組み合わせた経路の試験は未実装。
+- `decidedbinding.ResolvePerson` との自動合成（呼出側が順に呼ぶ）。組み合わせた経路の試験は未実装。
 
 設計の全体は [`plan/design/IDENTITY_LINK_AND_ORGANIZATION_BINDING_2026-12.md`](../../../plan/design/IDENTITY_LINK_AND_ORGANIZATION_BINDING_2026-12.md) を参照。

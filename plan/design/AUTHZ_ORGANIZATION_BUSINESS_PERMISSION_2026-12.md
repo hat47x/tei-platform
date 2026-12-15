@@ -68,8 +68,8 @@
 | 段 | 既存の実装 | このスライスが足すもの |
 | --- | --- | --- |
 | トークン検証 | `identitylink/oidclogin`（署名→claimの順序固定） | 参照CLIでの実Ed25519署名のfixture検証 |
-| Identity Link | `identitylink`（三つ組・Scope・期限・重複拒否） | なし（そのまま呼ぶ） |
-| Person Link | `personlink`（業務subject→Person、推測禁止） | なし（そのまま呼ぶ） |
+| Identity Link | `decidedbinding.ResolveLink`（三つ組・Scope・期限・重複拒否） | なし（そのまま呼ぶ） |
+| Person Link | `decidedbinding.ResolvePerson`（業務subject→Person、推測禁止） | なし（そのまま呼ぶ） |
 | 組織Personの実在 | `orgperson.Check` | なし（そのまま呼ぶ） |
 | 所属・職務 | `reference/org-headless-workspace` の Person/Membership/Position/Occupancy | as-ofの値入力Datasetと候補導出 |
 | 役割・責任 | `reference/org-staged-axis` の RoleAssignment/Responsibility | 承認候補への限定的な読み取り |

@@ -9,8 +9,8 @@
 
 ```
 検証済み外部Identity（oidclogin等）
-  → identitylink.Resolve     業務subject
-  → personlink.Resolve      組織Person
+  → decidedbinding.ResolveLink     業務subject
+  → decidedbinding.ResolvePerson   組織Person
   → orgperson.Check         組織に実在
   → Membership / Position / Occupancy / RoleAssignment / Responsibility（as-of）
   → 動的承認候補の導出（読み取り専用）

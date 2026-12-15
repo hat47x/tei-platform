@@ -4,8 +4,8 @@
 //
 // この配備参照は、provisionがHost経路の内側で動くことを実測する。provisionは
 // 演operatorの決定（actor・basis付き）であり、resolveは既存の三段合成
-// （decidedbinding ã®Link → decidedbinding ã®PersonLink → orgperson）である。両方ともidentitylinkの表
-// を読むが、provisionだけが書く。Authority（security.authorize）を作らない。
+// （decidedbinding.ResolveLink → decidedbinding.ResolvePerson → orgperson）である。両方とも
+// identity_linkの表とperson_linkの表を読むが、provisionだけが書く。Authority（security.authorize）を作らない。
 package main
 
 import (
