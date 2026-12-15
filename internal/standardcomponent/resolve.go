@@ -38,6 +38,7 @@ type worldIndex struct {
 	types        map[core.CanonicalID]semantic.Type
 	capabilities map[core.CanonicalID]semantic.Capability
 	validations  map[core.CanonicalID]semantic.Validation
+	operators    []semantic.Operator
 }
 
 type appInfo struct {
@@ -92,6 +93,7 @@ func indexWorld(world ir.World) worldIndex {
 		for _, capability := range ns.Capabilities {
 			out.capabilities[capability.ID] = capability
 		}
+		out.operators = append(out.operators, ns.Operators...)
 		for _, validation := range ns.Validations {
 			out.validations[validation.ID] = validation
 		}
@@ -664,14 +666,45 @@ func resolveOne(world ir.World, idx worldIndex, plan bindingPlan, plansByPair ma
 				usable = false
 				addDiag(DiagFunctionValidationUnknown, fmt.Sprintf("%s/%s", b.Application, fn.ID),
 					"function %s names validation %s which the World does not declare", fn.ID, validationID)
-			} else if !boundAttributes[validation.Attribute] {
-				composition.Status = "attribute-unbound"
-				composition.Detail = fmt.Sprintf("validation applies to %s, which the function's groups do not bind", validation.Attribute)
-				usable = false
-				addDiag(DiagFunctionValidationUnbound, fmt.Sprintf("%s/%s/%s", b.Application, fn.ID, validationID),
-					"function %s names validation %s but its attribute %s is not bound by the input/output groups", fn.ID, validationID, validation.Attribute)
 			} else {
-				composition.Detail = "attribute " + string(validation.Attribute)
+				reads, err := semantic.ProjectRuleDirectReads(validation, idx.operators)
+				if err != nil {
+					composition.Status = "dependency-unresolved"
+					composition.Detail = "the validation's direct reads cannot be resolved"
+					usable = false
+					addDiag(DiagFunctionValidationUnbound, fmt.Sprintf("%s/%s/%s", b.Application, fn.ID, validationID),
+						"function %s names validation %s whose direct reads cannot be resolved", fn.ID, validationID)
+				} else {
+					// Reuse the semantic read projection: literal inputs do not
+					// name attributes. A declaration match does not qualify a
+					// relation's actual reads or coverage.
+					attributes := []core.CanonicalID{reads.Attribute, reads.Compared, reads.GroupBy}
+					for _, input := range reads.Inputs {
+						if !input.IsLiteral {
+							attributes = append(attributes, input.Attribute)
+						}
+					}
+					var missing []string
+					seen := map[core.CanonicalID]bool{}
+					for _, attribute := range attributes {
+						if attribute != "" && !seen[attribute] && !boundAttributes[attribute] {
+							missing = append(missing, string(attribute))
+						}
+						seen[attribute] = true
+					}
+					if len(missing) != 0 {
+						composition.Status = "attribute-unbound"
+						composition.Detail = "unbound direct attributes: " + strings.Join(missing, ", ")
+						usable = false
+						addDiag(DiagFunctionValidationUnbound, fmt.Sprintf("%s/%s/%s", b.Application, fn.ID, validationID),
+							"function %s names validation %s but its direct attributes %s are not bound by the input/output groups", fn.ID, validationID, strings.Join(missing, ", "))
+					} else {
+						composition.Detail = "direct attributes bound"
+						if reads.Relation != "" {
+							composition.Detail += "; relation " + string(reads.Relation) + " read not qualified"
+						}
+					}
+				}
 			}
 			fnReport.Composition = append(fnReport.Composition, composition)
 		}
