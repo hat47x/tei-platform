@@ -1,0 +1,3 @@
+contract sales_core.order v1.0 {
+    write sales.order.status
+}

@@ -14,6 +14,8 @@
 | `sales.order` に `effect update` の能力はあるが、ライフサイクルの宣言が無い | `retire` が `missing-input` | 状態遷移の意図はあるが、製品側にライフサイクルの宣言がまだ無い |
 | `sales_archive` を `access write` で使う | `list` が `conflict`（`create`・`update` は導出する） | 書込み専用の経路から読めない |
 
+`sales_core` の `ledger` 側には、更新範囲を導出するための最小の Database Contract（`write sales.order.status` のみ）と `requires` を置いています。これは負例の期待（上表・下の `operations`/`gaps`）を変えず、実行側（`internal/studiohost` の実PostgreSQL試験）が更新範囲を導出できるようにするためです。
+
 ## 宣言の構成
 
 sales.order.cancel は applications/ledger/realizations/cancel-order.tei で実現済みです。束縛（binding）の解決と、実行へ進むための前提になります。

@@ -4,6 +4,9 @@ application ledger {
     database sales {
         target sales_core
         access read-write
+        requires {
+            contract sales_core.order ^1
+        }
     }
 
     database archive {
