@@ -75,7 +75,3 @@ go run ./tools/reference-declared-mechanism-wiring -write-baseline tools/referen
 **件数が減ったら通る**——配線するのは良い変化であり、基準は次の再生成で追いつく。
 **基準の件数は水位であって dead の断言ではない**（interface 経由の偽陽性を含む）。
 ラチェットが守るのは**向き**である: 水位は決断なしには上がらない。
-
-### 水位を上げた記録
-
-- `internal/query/standard` 2 → 3（[#5800](https://github.com/hat47x/tei-platform/issues/5800)）: `CheckOrderNulls` は、NULL になり得る並びのキーに `NULLS FIRST/LAST` が無いことを `ORDER_NULLS_UNSPECIFIED` として返す設計時の検査である。interface 経由の偽陽性ではなく、実際に本番の呼出し元がまだ無い。標準の問合せを列の NOT NULL 情報と結び付ける呼出し側（スキーマを持つ側）の接続が未実施のため、接続するときにこの件数を戻す。

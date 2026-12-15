@@ -32,12 +32,16 @@ func TestTextOrderClauseNamesTheCollation(t *testing.T) {
 	}
 }
 
-// MySQL has no decided code-point collation, so it refuses rather than order by default.
-func TestTextOrderClauseIsRefusedWhereNoCollationIsDecided(t *testing.T) {
-	_, err := mysql.NewDialect().Select(context.Background(), sqlgen.SelectOptions{
+// #5800 decides code-point ordering for PostgreSQL and SQLite only; MySQL keeps
+// writing the key as is, so a text ordering that worked before still works.
+func TestTextOrderClauseLeavesMySQLUnchanged(t *testing.T) {
+	q, err := mysql.NewDialect().Select(context.Background(), sqlgen.SelectOptions{
 		Table: "t", Columns: []string{"id"}, OrderBy: []sqlgen.OrderClause{{Column: "name", Text: true}},
 	})
-	if err == nil {
-		t.Fatal("expected a refusal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(q.Statement, "ORDER BY name") {
+		t.Fatalf("statement = %q", q.Statement)
 	}
 }
