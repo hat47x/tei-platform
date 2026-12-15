@@ -12,6 +12,7 @@
 | `expected-before.json` | 変更の前に、受注ごと・行ごとに出る規則の答え |
 | `expected-after.json` | 変更の後の答え。二回目の手順の出発点でもある |
 | `expected-rewrite-after.json` | 二回目の手順（既存規則の書換え）の後の答え。正の規則の鍵が`unit_price_non_negative`に変わり、単価0の明細が`satisfied`になる |
+| `verify/first-change.json`, `verify/second-change.json` | `tei target -build -verify`が作るアプリケーションへ、境界の入力（数量0、単価0、負の値、nullと未取得）を一件ずつ尋ねる質問と、規則の文面から手で決めた答え。初回後は`unit_price_positive`、二回目後は`unit_price_non_negative`を固定する（[試験](../../cmd/tei/destination_order_change_verify_test.go)） |
 | `workload.json` | 初回と二回目の**比較用の記録**（変更するSource、手順書全体のbashブロック数・`./tei `を含む行数、手書き期待の件数）。記載数は初回の別の移行手順（手順6）を含むため、手順0〜5の実行回数ではない。`tools/reference-first-web-target/change_workload_test.go` が記載数・期待件数・対象Sourceの変更を照合する。deltaの値の変化と回答キーの入替の区別はJSONのnoteを参照（deltaは試験の照合対象外）。所要時間・人的工数・費用は含まない |
 
 ## 状態
