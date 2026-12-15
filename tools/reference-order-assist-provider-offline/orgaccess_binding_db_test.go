@@ -13,6 +13,23 @@ import (
 	"tei/internal/security/orgaccess"
 )
 
+const orgAccessConfirmEnv = "TEI_ORGACCESS_PG_CONFIRM_ISOLATED"
+const orgAccessConfirmDB = "tei_org_access"
+
+func requireOrgAccessDisposableDB(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
+	t.Helper()
+	if got := os.Getenv(orgAccessConfirmEnv); got != orgAccessConfirmDB {
+		t.Fatalf("%s must be %q before a test may replace oapo schema (got %q)", orgAccessConfirmEnv, orgAccessConfirmDB, got)
+	}
+	var db string
+	if err := pool.QueryRow(ctx, `SELECT current_database()`).Scan(&db); err != nil {
+		t.Fatalf("read database identity: %v", err)
+	}
+	if db != orgAccessConfirmDB {
+		t.Fatalf("connected database is %q; refusing destructive fixture operations", db)
+	}
+}
+
 func TestCaseDatabaseReadsTheExistingTablesAndMappings(t *testing.T) {
 	dsn := os.Getenv("TEI_ORGACCESS_PG_DSN")
 	if dsn == "" {
@@ -24,9 +41,10 @@ func TestCaseDatabaseReadsTheExistingTablesAndMappings(t *testing.T) {
 		t.Fatalf("connect: %v", err)
 	}
 	defer pool.Close()
+	requireOrgAccessDisposableDB(t, ctx, pool)
 
-	// oapo is a fixed schema in the order-assist reference; this test owns a
-	// disposable database and recreates it. The adapter does not create it.
+	// oapo is a fixed schema in the order-assist reference; this test owns the
+	// specifically confirmed disposable database and recreates the schema.
 	if _, err := pool.Exec(ctx, "DROP SCHEMA IF EXISTS oapo CASCADE"); err != nil {
 		t.Fatalf("drop oapo: %v", err)
 	}
