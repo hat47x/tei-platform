@@ -111,11 +111,30 @@ func TestParseStandardBindingWithAliasOf(t *testing.T) {
 }
 
 func TestParseStandardBindingRejectsBothAttributeAndAlias(t *testing.T) {
-	_, err := syntax.ParseStandardComponent(`bind standard-component tei.std.login v1.0.0 {
-    application case_workbench
-    item principal.subjectId -> auth.principal.principal_id of principal.principalId
-}`)
-	if err == nil {
-		t.Fatal("both -> and of were accepted")
+	const prefix = "bind standard-component tei.std.login v1.0.0 { application case_workbench item principal.subjectId "
+	for _, tc := range []struct {
+		name, clause, attribute, alias string
+		wantErr                        bool
+	}{
+		{"attribute only", "-> auth.principal.principal_id", "auth.principal.principal_id", "", false},
+		{"alias only", "of principal.principalId", "", "principal.principalId", false},
+		{"attribute then alias", "-> auth.principal.principal_id of principal.principalId", "", "", true},
+		{"alias then attribute", "of principal.principalId -> auth.principal.principal_id", "", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			binding, err := syntax.ParseStandardBinding(prefix + tc.clause + " }")
+			if tc.wantErr {
+				if err == nil {
+					t.Fatal("both -> and of were accepted")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("valid single binding refused: %v", err)
+			}
+			if len(binding.Items) != 1 || string(binding.Items[0].Attribute) != tc.attribute || binding.Items[0].Of != tc.alias {
+				t.Fatalf("binding items=%+v", binding.Items)
+			}
+		})
 	}
 }
