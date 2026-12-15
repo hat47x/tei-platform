@@ -26,14 +26,21 @@ func TestTheViewStatesHowManyRowsItRead(t *testing.T) {
 	if dsn == "" {
 		t.Skip("TEI_VIEW_PG_DSN is unset; the zero-row view report is not checked against PostgreSQL")
 	}
-	if os.Getenv("TEI_VIEW_PG_CONFIRM_ISOLATED") == "" {
-		t.Skip("TEI_VIEW_PG_CONFIRM_ISOLATED is unset; refusing to write rows into an unnamed database")
-	}
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
+	// The test drops and creates a table, so it runs only against the database
+	// the caller named: the confirmation must be the database this test is
+	// actually connected to, not any non-empty string.
+	var connected string
+	if err := db.QueryRow("select current_database()").Scan(&connected); err != nil {
+		t.Fatalf("cannot name the database this test is connected to: %v", err)
+	}
+	if os.Getenv("TEI_VIEW_PG_CONFIRM_ISOLATED") != connected {
+		t.Fatalf("refusing to modify database %q without the confirmation %q in TEI_VIEW_PG_CONFIRM_ISOLATED", connected, connected)
+	}
 
 	// The table exists with the columns the declared Query reads, and holds no
 	// row for the order the caller asks about. This is what a first run looks
