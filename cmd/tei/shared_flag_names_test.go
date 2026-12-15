@@ -303,7 +303,9 @@ func discoveryCatalogueNames() map[string]bool {
 func ownFlagSetHelpCommands() map[string]bool {
 	return map[string]bool{
 		"commands":                               true, // usage line only; no arguments by contract
+		"ael":                                    true, // aelCheckFlagSet / aelVerifyFlagSet
 		"business-procedure":                     true, // businessProcedureFlagSet
+		"collection-save":                        true, // collectionSaveFlagSet
 		"db-introspect":                          true, // dedicated branch
 		"decide":                                 true, // catalogued; dedicated branch
 		"decisions":                              true, // catalogued; dedicated branch

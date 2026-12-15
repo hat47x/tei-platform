@@ -97,3 +97,45 @@ func TestInspectCRUDCellAtSnapshotRejectsAmbiguousKindIdentity(t *testing.T) {
 		t.Fatalf("duplicated Data identity was silently accepted: %v", err)
 	}
 }
+
+func TestInspectCRUDCellAtSnapshotRejectsDanglingEndpointsButKeepsDiagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		hasFunction bool
+		hasData     bool
+	}{
+		{"missing-data", true, false},
+		{"missing-function", false, true},
+		{"missing-both", false, false},
+		{"both-present", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			model := NewThreeElementModel("dangling", "Dangling")
+			if tc.hasFunction {
+				model.FunctionElements = []FunctionElement{{ID: "submit", Name: "Submit"}}
+			}
+			if tc.hasData {
+				model.DataElements = []DataElement{{ID: "order", Name: "Order"}}
+			}
+			model.CRUDDefinitions = []CRUDDefinition{{ID: "declared", FunctionID: "submit", DataID: "order", Read: true}}
+			projection := GenerateCRUDSnapshotProjection(model)
+			if len(projection.Rows) != 1 || len(projection.Origins) != 1 {
+				t.Fatalf("diagnostic projection lost a declared pair: %+v", projection)
+			}
+			row, origin := projection.Rows[0], projection.Origins[0]
+			if row.FunctionID != "submit" || row.DataID != "order" || !row.Read ||
+				origin.FunctionID != "submit" || origin.DataID != "order" ||
+				len(origin.Facts) != 1 || origin.Facts[0].DefinitionID != "declared" {
+				t.Fatalf("diagnostic facts changed: row=%+v origin=%+v", row, origin)
+			}
+			got, err := InspectCRUDCellAtSnapshot(model, projection.ModelFingerprint, "submit", "order")
+			if tc.hasFunction && tc.hasData {
+				if err != nil || !got.Row.Read || len(got.Facts) != 1 {
+					t.Fatalf("valid endpoints must remain inspectable: %+v, %v", got, err)
+				}
+			} else if !errors.Is(err, ErrCRUDCellNotFound) || got.ModelFingerprint != "" || len(got.Facts) != 0 {
+				t.Fatalf("dangling endpoints must not qualify a target: %+v, %v", got, err)
+			}
+		})
+	}
+}

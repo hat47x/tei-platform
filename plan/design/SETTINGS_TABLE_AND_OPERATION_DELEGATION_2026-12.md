@@ -97,6 +97,18 @@
 | `secret`（列） | `yes` または `no` | `no` |
 | `note`（列） | 説明 | なし |
 
+#### 運用の表の配置先（採用・実装待ち）
+
+運用の表をどの論理 DB に置くかは、設定表の宣言から、その表を使う Application の既存の `DatabaseRequirement.Alias` を指定して決める（[#8284 の判断](https://github.com/hat47x/tei-platform/issues/8284#issuecomment-7646531117)、2026-12-12）。設定表専用の DB や別の宣言言語は設けない。
+
+- Application の論理 DB が一つなら、指定を省略してもその DB に置く。二つ以上なら配置先を明示する。指定がないときや、指定した Alias が Application にないときは、構成の検査で拒否する。配置できる DB がない場合も拒否する。
+- 表の名前空間から DB を推定したり、候補の DB すべてに同じ表を作ったりしない。配置先の論理 DB だけを、表の生成・初期行の移行・稼働中の読取りと保守の共通の参照先にする。
+- 配置時の接続先と資格情報の鍵は、既存の binding と [ADR-0049](../adr/0049-native-versioned-migration-and-deployment-scope.md) の決定5に従う。実行用と移行用の資格情報を分けるのは、[#8284 の判断](https://github.com/hat47x/tei-platform/issues/8284#issuecomment-7647007565) による。設定の読取りや保守に使う Store は実行用の接続を使い、移行用の資格情報は使わない。
+
+配置先の論理 DB の目標スキーマ（desired snapshot）に、運用の表を通常の業務テーブルと同じく含める。差分計画の後に DDL を追加したり、観測から設定表を除外したりしない。初期行は存在しないキーだけに追加し、既存の値は上書きしない。宣言から消えたキーの行も自動では削除しない（[#8284 の移行方式の訂正](https://github.com/hat47x/tei-platform/issues/8284#issuecomment-7647096762)）。
+
+この規則は運用の表に適用する。運用の表を持たない設計の経路は変えない。表の構造の適合性と版の適用は既存の移行経路で確かめる。配置先の指定を読み取る具体的な構文と、構成検査・移行・実行時の接続は、今後の実装で揃える。
+
 ### 4.4 規則
 
 | 規則 | 内容 |
@@ -234,12 +246,12 @@
 
 **まだ動かない。**
 
-- 委譲した値・本文の DB 表・保守画面・初期行の移行の**判定層と生成層は動く**：ストア表の CREATE TABLE の生成（`internal/settingseed` の `GenerateTable`。表名は設定表の canonical ID、列は setting/value、主キーは setting、**IF NOT EXISTS で再適用が運用担当が満たした表を壊さない**）、初期行の移行文の生成（`Generate`、`ON CONFLICT DO NOTHING` で既存行を更新しない）、両方の移行定義への組み込み（`AppendToDefinition`。**CREATE TABLE が先に着地し、行がその後に挿入される**。初期値の無い表は表だけ作る——保守画面は運用担当が何も記入する前にストアの存在を要する）、保守の書き込み規則（`internal/settingmaint`、宣言された項目だけ・必須は空にできない・秘密は画面から書けない）。生成した画面・CLI の取込みがこの判定を通る形は次の作業である。
+- 委譲した値・本文の DB 表・保守画面・初期行の移行には局所的な部品がある。`internal/settingseed` の `GenerateTable` と `AppendToDefinition` は従来の DDL 後付け方式の部品であり、§4.3 の採用判断ではこの接続方式を使わない。設定表を配置先の desired に含め、既存の差分計画で表を作る形への変更は未完了である。初期行の SQL 生成（`Generate`、`ON CONFLICT DO NOTHING`）と保守の書き込み規則（`internal/settingmaint`、宣言された項目だけ・必須は空にできない・秘密は画面から書けない）は利用する。実 DB での移行・保守・業務操作への接続は未検収。
 - **環境持ち主の起動時検査は `internal/settingstartup` にあり、参照Web Targetの起動関数が使っている**。ポートを開く前に展開先の環境値を解決し、必須不足・経路を保証しない秘密で起動しない。**任意の生成器が同じ検査を呼べる形になった**が、参照 Target 以外の生成器はまだ呼んでいない。frozen-World build は Workspace を持たないため `FrozenWorld` として「検査しなかった」を返す（黙って飛ばすと「合格した」と見分けがつかない）。
 - 稼働中の値の読取りは `internal/settingsop` で動く。参照 Target 側には**操作単位のリーダー**（`tools/reference-first-web-target/operation_settings.go`）があり、**一つの操作の間は同じ時点の値を返す**。期限内に再読取りせず、期限が来たときだけ読み直す。**health 経路は、この値を読めなければ `503` を返す**（値を配給できないまま「健康」と答えるのは、呼出し側に嘘をつくことになるため）。リーダーは **leaf 型**（`internal/settingsop.Sheet`）を受け取るので、Workspace ローダーを除外した固定World build にも載る（#6871 と同じ形）。再読取りの**判定**（`DueFor`・`DueAll`・`FreshnessFor`・`FreshnessAll`）も動くが、**タイマー・goroutine・停止経路は未実装**である（Host の持ち物であり、このパッケージは何も実行しない）。
 - 稼働中の**本文**（委譲した言語列の現在の本文）を読む経路は `internal/messageresolve` で動く。`CurrentText` は**設計が委譲した列だけ**をストアから読み、委譲していない列をストアに読ませない（運用担当が設計の固定値を変えられては困る）。`DisplayText` は言語解決と委譲本文の置換えを結ぶ。**設計が初期本文を表示し続けることは、運用担当の訂正を見えなくすることになるため、ストアの失敗は表示を止める**。ただし参照 Target の HTTP 経路への接続はまだない。
 - **`messageresolve` の leaf 化は完了した**。leaf 型 `Table`・`Language`・`Message` は **`internal/messagedecl`** に置く（resolver が読み、ローダーが投影する形。両者が互いを import しない独立パッケージにする）。resolver（言語解決・委譲本文の両方）はこの形だけを受け、`workspace.Result.ProjectMessageTables()` が読み込み側の形を投影する。実測：`go list -deps ./internal/messageresolve/` は `tei/internal/core`・`tei/internal/messagedecl`・`tei/internal/settingsop` のみ。**この独立パッケージが要る理由**：resolver が `golang.org/x/text`（言語照合）を使うため、`messageresolve` を leaf 型だけのパッケージから直接見せると、`workspace` → `messageresolve` → `x/text` の依存が `internal/operations` の**外部モジュール禁止**（`TestOperationsDoNotDependOnTransportsOrHosts`）に抵触する。`messagedecl` を挟むことで、operations 境界は leaf 型と core だけに触れる。実測：境界検査は通る。**残る作業は、投影された leaf 表を参照 Target に載せて `DisplayText` を HTTP 経路から呼ぶこと**（`OperationDeclarations` と同じ起動入力経路で運べる）。
-- 宣言された型に対する環境値の実際の型検査は未実装である（意味モデルの型読者を使う別の作業）。起動時検査は存在と経路だけを見る。
+- 宣言された型に対する環境値の**実際の型検査は動く**（`internal/settingtype`。呼出し側——参照 Target の起動関数——が解決済みの値を読者に渡し、宣言された型として読めない値は起動の拒否になる。診断は設定名と型と形の説明を名指し、**値そのものは絶対に引用しない**——秘密の値が起動の失敗メッセージに漏れない。辞書に無い型は設計の読み取りの時点で拒否され、読者は未知の型も拒否する防御の二重を持つ。`settingsenv` と `settingstartup` は読者を import しない——依存の向きは呼出し側が reader を渡す形で保たれる）。
 - 秘密の実際の配送（secret manager・ファイル注入）とその監査は未実装である。`settingsenv` は経路の保証を受け取るだけで、配送はしない。
 - 言語資源の**言語タグの照合**は `internal/messageresolve/language.go` で動く。要求タグを BCP 47 の規則で宣言列と照合し、一致の程度を三つに分ける（`exact`／`sublanguage`／不一致）。**文字体系（`zh-Hans` と `zh-Hant`）は sublanguage ではなく別の言語**として扱う。書き方が違うのではなく、書かれた形が違うため。`ResolveForLanguage` がこの照合を使い、`sublanguage` の答えには `OutcomeSublanguage` を付ける（呼出し側が「完全には要求どおりでない」を利用者に示せるように）。壊れたタグは `bad-language` で拒否する（typo が黙って「見つからない」にならないように）。同じ言語に二つの列があれば拒否する（どちらか一方を選ぶ規則がない）。確認状態（未承認の訳文を表示しない）は未実装である。
 - 形B（行を持つ関係的な表）は未着手である。
@@ -273,6 +285,7 @@
 | メッセージ ID を運用で消せる | コードが参照する ID が無くなり、画面に ID がそのまま出る | 列だけ委譲した表は行を消せない |
 | 運用で直した本文から置換えの名前が消える | 不足数が伝わらない | 置換えの名前の集合を保存時に検査する（未実装） |
 | 移行が初期の行で稼働中の税率を上書きする | 運用担当の改定が消える | 委譲した列は、キーがあれば変えない（未実装） |
+| 設定表を目標スキーマに含めず、差分計画の後で表を作る | 次の計画で余分な表と判定される | 配置先の desired に含める。PostgreSQL と SQLite の実 DB で計画・適用・再観測を行い、二回目の計画が空で運用値が保持されることを検収する（未実証） |
 | 有効な税率の行が無い日に 0 で計算する | 税額が 0 になる | 参照先が無いときの読み方を必須にし、0 で補わない |
 | 一つの受注の明細の途中で税率が読み直される | 明細ごとに違う税率になる | 一つの操作の中では同じ時点の値を読む |
 | 区分を運用の表にしてしまう | コードの分岐に無い値が入り、状態遷移が壊れる | 区分は設計に限る |

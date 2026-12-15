@@ -37,6 +37,7 @@ import (
 	"tei/internal/index"
 	"tei/internal/ir"
 	"tei/internal/modelref"
+	"tei/internal/operations"
 	"tei/internal/plugin"
 	pluginruntime "tei/internal/plugin/runtime"
 	"tei/internal/query/analyzer"
@@ -114,6 +115,16 @@ func main() {
 		}
 		return
 	}
+	if command == "collection-save" {
+		code, err := runCollectionSaveCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "view" {
 		code, err := runViewCommand(os.Args[2:], os.Stdout)
 		if err != nil {
@@ -178,6 +189,18 @@ func main() {
 		// Dispatched early: its inputs are its own flags (-workspace), not the
 		// shared -workspace/-environment set other commands parse.
 		code, err := runTestCasesCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "ael" {
+		// ael checks a repository against its declaration; it reads no
+		// Workspace and no World, and its -root is its own flag.
+		code, err := runAELCommand(os.Args[2:], os.Stdout)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -377,6 +400,9 @@ func main() {
 	}
 	worldPath := fs.String("world", "", "normalized M0 IR JSON")
 	workspacePath := fs.String("workspace", "", "TEI workspace directory")
+	standardComponentsPath := fs.String("components", "", "standard-bindings: JSON file holding standard components")
+	standardBindingsPath := fs.String("bindings", "", "standard-bindings: JSON file holding application bindings")
+	standardBindingsPretty := fs.Bool("pretty", true, "standard-bindings: indent the JSON report")
 	opsManualGovernanceWorkspace := fs.String("governance-workspace", "", "operations-manual: optional regulation-governance Workspace read to resolve approval, exception, control and decision references (read-only; no authority is granted)")
 	reaEvidencePath := fs.String("analysis-output", "", "rea-evidence: saved external analysis output (raw bytes as received)")
 	reaViewPath := fs.String("view", "", "rea-evidence: saved view delivery to inspect")
@@ -388,6 +414,7 @@ func main() {
 	reaRequestOut := fs.String("request-out", "", "rea-evidence: write the derived view request here")
 	reaToolPath := fs.String("tool-path", "", "rea-evidence: explicit external tool path; otherwise PATH is probed")
 	jsonValidation := fs.Bool("json", false, "machine-readable JSON for validate -workspace")
+	projectIndexRecorded := fs.String("recorded", "", "project-index: JSON map recorded from an earlier `tei project-index`; compares it with the current projection")
 	pluginDiagnostic := fs.Bool("diagnostic-candidates", false, "show unvalidated plugin candidates; never authorizes execution")
 	subjectKind := fs.String("subject-kind", "", "Source Index subject kind")
 	subjectID := fs.String("subject-id", "", "Source Index subject ID")
@@ -488,7 +515,8 @@ func main() {
 	graphSemanticIntent := fs.String("intent", "", "graph -edit: file holding a JSON semantic intent to propose")
 	graphEditMode := fs.Bool("edit", false, "graph: answer an edit (needs -placement plus -layout-ops or -intent)")
 	providerName := fs.String("provider", "", "database provider")
-	desiredSchemaFormat := fs.String("format", "json", "desired-schema: json for the schema snapshot, sql for the statements that create it")
+	desiredSchemaFormat := fs.String("format", "json", "desired-schema: json for the schema snapshot, sql for the statements that create it; project-index: json or text")
+	projectIndexTrace := fs.String("trace", "", "project-index: feature ID whose reading path is projected instead of the whole feature map")
 	migrationVersion := fs.String("version", "", "migration version/id")
 	applicationID := fs.String("application", "", "application canonical ID")
 	// The per-operation contract needs one derived operation, not a whole surface:
@@ -496,8 +524,22 @@ func main() {
 	// declared", so it is a required argument of that command (#1127).
 	operationFlag := fs.String("operation", "", "operation-contract/operation-form/operation-dialogue/operation-api: derived operation ID")
 	// external-contract reads a file, never a URL: fetching an external API
-	// document is a separate decision from reading one.
-	externalDocumentPath := fs.String("document", "", "external-contract: path to the external API document (read, never fetched)")
+	// document is a separate decision from reading one. external-call reuses
+	// the same document flag to select the operation it sends.
+	externalDocumentPath := fs.String("document", "", "external-contract/-utilization/-call: path to the external API document (read, never fetched)")
+	externalBindingPath := fs.String("binding", "", "external-call: Binding JSON naming the base URL, credential env, timeout, idempotency header and lookup")
+	// -request is shared with rea-evidence: both name one JSON file to read.
+	// The dispatch reads *reaRequestPath directly so the shared-flag derivation
+	// sees the binding rather than an alias that is not a flag.
+	externalIdempotencyKey := fs.String("idempotency-key", "", "external-call: the key sent in the binding's idempotency header; required for -lookup and -rerun")
+	externalJournalPath := fs.String("journal", "", "external-call: append one attempt record here and read prior attempts from it")
+	externalLookup := fs.Bool("lookup", false, "external-call: inquire about the attempt with -idempotency-key instead of sending the operation")
+	externalRerun := fs.Bool("rerun", false, "external-call: send the same operation with the same key, after checking the journal's prior attempt")
+	externalDryRun := fs.Bool("dry-run", false, "external-call: build and report the request without contacting the host")
+	var externalPathParams stringList
+	var externalQueryParams stringList
+	fs.Var(&externalPathParams, "path-param", "external-call: a path parameter as name=value; repeatable")
+	fs.Var(&externalQueryParams, "query-param", "external-call: a declared query parameter as name=value; repeatable")
 	// The form's output format is its own flag: the CLI already uses -format for
 	// desired-schema's SQL rendering, and one flag for two commands would make
 	// `desired-schema -format html` silently accepted.
@@ -599,10 +641,21 @@ func main() {
 	pluginInventoryDiagnose := fs.Bool("diagnose", false, "plugin-inventory: report only rows that carry a reason code")
 	pluginPlanTargetLock := fs.String("target-lock", "", "plugin-plan: target resolved plugin lock JSON (update)")
 	pluginPlanSourceIndex := fs.String("source-index", "", "plugin-plan: optional source-index file whose fingerprint binds the plan snapshot")
+	pluginPlanRecheckPath := fs.String("recheck-plan", "", "plugin-plan-recheck: the recorded plan JSON (the CLI output or its result) to recheck against the facts that hold now; -plan is the same path for this command")
 	pluginPackageVerifyPath := fs.String("package", "", "plugin-package-verify: exact SB-1 package bytes to verify; plugin-plan -action install: the verified package the plan would add")
 	materializeIntentPath := fs.String("build-intent", "", "plugin-package-materialize: BuildIntent JSON that names the plugin and its sources")
 	materializeCatalogPath := fs.String("build-catalog", "", "plugin-package-materialize: build catalog JSON; its directory is the source root")
 	materializeWrite := fs.Bool("write", true, "plugin-package-materialize: write -out; false is a dry run that still re-reads and verifies")
+	packageSignKeyPath := fs.String("key", "", "plugin-package-sign: file of hex ed25519 signing key (32-byte seed or 64-byte private key); the key is read, never echoed")
+	packageSignPublisher := fs.String("publisher", "", "plugin-package-sign: the publisher name the signature declares")
+	packageSignSignedAt := fs.String("signed-at", "", "plugin-package-sign: RFC3339 time to record; omitted means now (UTC). It is a record, never a check")
+	trustDirectoryFromPath := fs.String("from", "", "plugin-trust-directory / plugin-revocation-list: an existing canonical document to carry forward")
+	trustDirectoryAddedAt := fs.String("added-at", "", "plugin-trust-directory: RFC3339 time to record for the added entries; omitted means now (UTC). It is a record, never a check")
+	revocationListRevokedAt := fs.String("revoked-at", "", "plugin-revocation-list: RFC3339 time to record for the added keys; omitted means now (UTC). It is a record, never a check")
+	var trustDirectoryEntries pathList
+	fs.Var(&trustDirectoryEntries, "entry", "plugin-trust-directory: publisher=hexkey pairs the caller vouches for; repeatable")
+	var revocationListKeys pathList
+	fs.Var(&revocationListKeys, "revoked-key", "plugin-revocation-list: hex or publisher=hex keys the caller withdraws; repeatable")
 	pluginPackageExpectedPlan := fs.String("expected-build-plan-fingerprint", "", "plugin-package-verify: build plan fingerprint the package must declare")
 	pluginPackageExpectedDefinition := fs.String("expected-definition-fingerprint", "", "plugin-package-verify: definition fingerprint the package must declare")
 	pluginPackageExpectedDigest := fs.String("expected-artifact-digest", "", "plugin-package-verify: sha256 digest the package bytes must have")
@@ -680,6 +733,36 @@ func main() {
 		return
 	}
 
+	// external-call sends one operation from the same document external-contract
+	// reads. It needs no Workspace or World, so it is dispatched before the
+	// shared guard for the same reason external-contract is.
+	if command == "external-call" {
+		if fs.NArg() != 0 {
+			fmt.Fprintln(os.Stderr, "external-call accepts no positional arguments")
+			os.Exit(2)
+		}
+		code, err := runExternalCallCommand(os.Stdout, externalCallArgs{
+			documentPath:   *externalDocumentPath,
+			bindingPath:    *externalBindingPath,
+			operation:      *operationFlag,
+			requestPath:    *reaRequestPath,
+			idempotencyKey: *externalIdempotencyKey,
+			journalPath:    *externalJournalPath,
+			outPath:        *artifactOutDir,
+			inputs:         []string(runPlanInputPairs),
+			pathParams:     []string(externalPathParams),
+			queryParams:    []string(externalQueryParams),
+			lookup:         *externalLookup,
+			rerun:          *externalRerun,
+			dryRun:         *externalDryRun,
+		})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+		return
+	}
+
 	// rea-evidence reads one saved external analysis output without loading a workspace.
 	if command == "rea-evidence" {
 		code, err := reaEvidenceJSON(os.Stdout, reaEvidenceOuterArgs{
@@ -693,6 +776,30 @@ func main() {
 			requestOut:          *reaRequestOut,
 			toolPath:            *reaToolPath,
 		}, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
+	if command == "plugin-trust-directory" {
+		code, err := pluginTrustDirectoryJSON(os.Stdout, *trustDirectoryFromPath, trustDirectoryEntries, *artifactOutDir, *trustDirectoryAddedAt, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
+	if command == "plugin-revocation-list" {
+		code, err := pluginRevocationListJSON(os.Stdout, *trustDirectoryFromPath, revocationListKeys, *artifactOutDir, *revocationListRevokedAt, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
+	if command == "plugin-package-sign" {
+		code, err := pluginPackageSignJSON(os.Stdout, *pluginPackageVerifyPath, *packageSignPublisher, *packageSignKeyPath, *artifactOutDir, *packageSignSignedAt, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -986,16 +1093,22 @@ func main() {
 		}
 	}
 	if *jsonValidation {
-		if command != "validate" {
-			fmt.Fprintln(os.Stderr, "-json is supported only for validate -workspace")
-			os.Exit(2)
-		}
-		if *workspacePath == "" || *worldPath != "" || fs.NArg() != 0 {
-			code, err := invalidJSONValidationArguments(os.Stdout)
-			if err != nil {
-				fmt.Fprintln(os.Stderr, err)
+		switch command {
+		case "validate":
+			if *workspacePath == "" || *worldPath != "" || fs.NArg() != 0 {
+				code, err := invalidJSONValidationArguments(os.Stdout)
+				if err != nil {
+					fmt.Fprintln(os.Stderr, err)
+				}
+				os.Exit(code)
 			}
-			os.Exit(code)
+		case "project-index":
+			// project-index answers JSON by default and accepts -json as the
+			// older spelling of the same request. Its own dispatch checks the
+			// Workspace argument and writes the envelope.
+		default:
+			fmt.Fprintln(os.Stderr, "-json is supported only for validate -workspace and project-index")
+			os.Exit(2)
 		}
 	}
 	if command == "trace" {
@@ -1111,6 +1224,23 @@ func main() {
 		}
 		return
 	}
+	if command == "plugin-plan-recheck" {
+		// The recorded plan is what `plugin-plan` and `observed-index` already
+		// read as -plan. The recheck reads the same flag through the same shared
+		// list rather than a second name, so one word means one path (#2332).
+		recordedPlanPath := *pluginPlanRecheckPath
+		if recordedPlanPath == "" && len(planPaths) > 0 {
+			recordedPlanPath = planPaths[0]
+		}
+		code, err := pluginPlanRecheckJSON(os.Stdout, recordedPlanPath, *workspacePath, *worldPath, *pluginPackageVerifyPath, *pluginPackageSignaturePath, pluginTrustedKeys, *pluginTrustedKeysPath, *pluginRevocationsPath, *pluginLockPath, *pluginPlanTargetLock, *pluginPlanSourceIndex, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "plugin-plan" {
 		code, err := pluginPlanJSON(os.Stdout, *workspacePath, *worldPath, *environmentID, *actionID, *pluginInventoryID, *pluginLockPath, *pluginPlanTargetLock, *pluginPlanSourceIndex, *pluginPackageVerifyPath, *pluginPackageSignaturePath, pluginTrustedKeys, *pluginTrustedKeysPath, *pluginRevocationsPath, fs.NArg())
 		if err != nil {
@@ -1133,6 +1263,52 @@ func main() {
 	}
 	if command == "source-index" {
 		code, err := sourceIndexJSON(os.Stdout, *workspacePath, *worldPath, *subjectKind, *subjectID, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "standard-bindings" {
+		code, err := runStandardBindingsCommand(*workspacePath, *standardComponentsPath, *standardBindingsPath, *standardBindingsPretty, os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+
+	if command == "project-index" {
+		// -json is the older envelope spelling; -format text is the reader
+		// form. An explicit -json selects JSON, exactly as every other
+		// enveloped command answers -json.
+		format := *desiredSchemaFormat
+		if *jsonValidation {
+			format = "json"
+		}
+		if *projectIndexTrace != "" && *projectIndexRecorded != "" {
+			code, err := resultInvalidArgument(os.Stdout, "project-index", "-recorded and -trace cannot be combined; compare the whole map or trace one feature")
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+			}
+			os.Exit(code)
+		}
+		if *projectIndexTrace != "" {
+			code, err := projectIndexTraceCommand(os.Stdout, *workspacePath, *worldPath, format, *projectIndexTrace, fs.NArg())
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+			}
+			if code != 0 {
+				os.Exit(code)
+			}
+			return
+		}
+		code, err := projectIndexCommand(os.Stdout, *workspacePath, *worldPath, format, *projectIndexRecorded, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -1675,6 +1851,10 @@ func main() {
 		return
 	case "validate":
 		ds := validation.Validate(w)
+		// A derived operation whose kind is outside the closed set is not read
+		// as a standard operation: the check refuses it with the same validation
+		// envelope as the other findings (ADR-0051 §2.5, #8534).
+		ds = append(ds, operations.OperationKindDiagnostics(w)...)
 		hasErr := false
 		for _, d := range ds {
 			fmt.Printf("%s\t%s\t%s\n", d.Severity, d.Code, d.Message)
