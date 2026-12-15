@@ -292,6 +292,9 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 	}
 `)
 		fmt.Fprintf(&b, "\tkeyColumns := %#v\n", keyColumns)
+		if reader.Coverage.decimalKeyParts != nil {
+			fmt.Fprintf(&b, "\tdecimalParts := %#v\n", reader.Coverage.decimalKeyParts)
+		}
 		fmt.Fprintf(&b, "\ttype detailKey [%d]struct{ kind, value string }\n", len(keyColumns))
 		b.WriteString("\tseen := make(map[detailKey]struct{})\n")
 	}
@@ -316,7 +319,25 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 				rows.Close()
 				return readerRead{}, fmt.Errorf("the Contract Query returned a null detail key")
 			}
-			key[i].kind = fmt.Sprintf("%T", cell)
+`)
+		if reader.Coverage.decimalKeyParts != nil {
+			b.WriteString(`			if decimalParts[i] {
+				// Only exact values may name a decimal key. Formatting a
+				// binary float first would hide the loss of precision.
+				switch cell.(type) {
+				case int64, int32, int, []byte, string:
+					n, err := ParseDecimal(formatCell(cell))
+					if err == nil {
+						key[i].kind, key[i].value = "number", n.RatString()
+						continue
+					}
+				}
+				rows.Close()
+				return readerRead{}, fmt.Errorf("the Contract Query returned a detail key that is not an exact decimal")
+			}
+`)
+		}
+		b.WriteString(`			key[i].kind = fmt.Sprintf("%T", cell)
 			key[i].value = fmt.Sprint(cell)
 		}
 		if _, duplicate := seen[key]; duplicate {
