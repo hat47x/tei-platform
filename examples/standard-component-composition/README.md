@@ -11,9 +11,25 @@
 | 項目群のData scope | `item-group person data org.person` | その群の属性は指定Dataのものだけ |
 | 同一部品alias | loginの`subject.subjectId of principal.principalId` | 一つの属性を二つの項目が共有し、`aliasOf`が参照元を示す |
 | 部品間aliasとrequires | organizationの`principal.subjectId of tei.std.login/subject.subjectId`、`requires tei.std.login v1.0.0` | 別部品のBindingから同じ属性を引き、`requires`が`resolved`になる |
-| 機能の合成 | loginの`capability auth.session.start`・`validation auth.session.started_at_required`、organizationの`pattern case_workbench.assign` | `composition`が`declared`で、機能は`injected` |
+| 機能の合成 | loginの`capability auth.session.start`・`validation auth.session.started_at_required`、organizationの`pattern case_workbench.assign`、approvalの`capability org.approval.decide`・`pattern case_workbench.approve`・`validation org.approval.actor_not_applicant` | `composition`が`declared`で、機能は`injected` |
 
 部品の宣言は一つのまま、案件が変えるのはBindingと、案件側の意味Data・Database alias・時計だけである。
+
+## 承認の知識を部品として流通させる
+
+`tei.std.approval` は、このセッションで実装した承認・代理・職務分掌の知識を、**既存の意味宣言へ名前で接続**して
+部品にする。専用のBinderや第二の承認Engineは作らない。
+
+| 部品の項目群 | 案件側のData | 意味 |
+| --- | --- | --- |
+| `approval_case` | `org.approval_case` | 承認対象の案件（見積照合値・申請者・Tenant・金額・規程版・現在段） |
+| `approval_action` | `org.approval_action` | 承認の記録（段・決定・実行者・代理・業務日・有効性） |
+| `delegation` | `org.delegation` | 委任（委任者・代理人・役割・期間） |
+| `approver` | `org.assignment` | 承認候補を導く組織役割（organizationの項目をaliasで共有） |
+
+部品の機能は二つ。`approval.derive_candidates` は候補導出（query、Effectなし）、
+`approval.decide` は承認の決定（command、`effect create org.approval_action`）。
+どちらも**宣言上の接続**であり、実行許可・Grant・Effect・Receiptではない。
 
 ## 実行
 
@@ -25,6 +41,10 @@ go run ./cmd/tei standard-bindings -workspace examples/standard-component-compos
 
 - `tei.std.login` は `resolved`、`requires` は空、`auth.login` の `composition` は capability と validation の2件で `declared`。
 - `tei.std.organization` は `partial`（optional の `validTo` だけが未結合）、`requires` は `tei.std.login` が `resolved` で `binding` は `case_workbench->tei.std.login@1.0.0`。`org.assign` の `composition` は pattern の1件。
+- `tei.std.approval` は `resolved`。`requires` は `tei.std.organization` と `tei.std.login` の2件で、どちらも `resolved`。
+  4つの項目群はすべて `resolved`。`approval.decide` の `composition` は capability `org.approval.decide`・
+  pattern `case_workbench.approve`・validation `org.approval.actor_not_applicant` の3件で `declared`。
+  `approval.derive_candidates` は Effectを宣言しない capability `org.approval.derive_candidates` を名指す。
 - 診断は0件、終了コード0。
 - `validTo` の `proposals` には `org.assignment` の `std.date` 属性が候補として並ぶ（結合ではない）。
 
