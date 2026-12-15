@@ -160,9 +160,9 @@ item principal.subjectId of tei.std.login/subject.subjectId
 | --- | --- |
 | `capability <id>` | Worldに意味Capabilityがあるか。Effectの有無を応答に写す。無ければ`STANDARD_BINDING_CAPABILITY_UNKNOWN` |
 | `pattern <id>` | ApplicationがPatternを宣言しているか。`intent`との適合（queryはbrowse/record/reference/header-detail、commandはcommand）を見る。不適合は`STANDARD_BINDING_PATTERN_INTENT_MISMATCH` |
-| `validation <id>` | Worldに意味Validationがあるか。その属性が機能の入力・出力群のいずれかで結合されているか。未結合は`STANDARD_BINDING_VALIDATION_ATTRIBUTE_UNBOUND` |
+| `validation <id>` | Worldに意味Validationがあるか。既存の`semantic.ProjectRuleDirectReads`で直接読む属性（対象属性・比較属性・GroupBy・Operator入力のうち属性）を求め、そのすべてが機能の入力・出力群で結合されているか。リテラル入力は属性として数えない。未結合は`STANDARD_BINDING_VALIDATION_ATTRIBUTE_UNBOUND`、Operator規則の参照が解決できない場合は`dependency-unresolved`として注入しない |
 
-合成の結果は `FunctionReport.composition` に `kind`・`id`・`status`・`detail` として載る。`status: declared` は「宣言が存在し、この機能の項目と矛盾しない」であり、適合試験や実行権限ではない。合成できない参照がある機能は `injected` にしない。
+合成の結果は `FunctionReport.composition` に `kind`・`id`・`status`・`detail` として載る。`status: declared` は「宣言が存在し、この機能の項目と矛盾しない」であり、適合試験や実行権限ではない。合成できない参照がある機能は `injected` にしない。ValidationがRelationを名指す場合、そのRelationの実際の読み取り・被覆はqualifyしない（`detail`に「relation read not qualified」と残す）。宣言上の直接属性の一致を、関係全体の整合や実行時の読み取りの証明へ広げない。
 
 **専用Binderを増やさない。** 新しい標準業務領域を足すときも、Capability・Pattern・Validation・Query・Operatorという既存の意味契約へ名前で接続する。領域ごとの専用解釈器を追加しない。
 

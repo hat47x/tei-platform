@@ -78,6 +78,7 @@ DSLから解決までの確認:
 - `examples/standard-component-composition` は同じ内容を例として出荷し、READMEに期待応答を書く。
 - `go run ./cmd/tei standard-bindings -workspace examples/standard-component-composition -pretty=false` は終了コード0、診断0件、`tei.std.login: resolved`、`tei.std.organization: partial`（optionalの`validTo`のみ未結合）、`requires` は `case_workbench->tei.std.login@1.0.0` で `resolved`、各機能は `injected` で `composition` が `declared`。
 - 未結合の`validTo`には`org.assignment`の`std.date`属性が`proposals`として並び、結合状態は`partial`のまま。
+- `validation` の合成は既存`semantic.ProjectRuleDirectReads`を再利用し、対象属性・比較属性・GroupBy・Operator入力の属性を求めて、機能の入出力群での結合を確かめる。リテラル入力は属性として数えない。Operator規則の参照が解決できない場合は`dependency-unresolved`として注入しない。Relationを名指すValidationの実際の読み取り・被覆はqualifyせず、`detail`に残す。
 
 試験:
 
