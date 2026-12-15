@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -188,10 +189,16 @@ func TestGeneratedScreenFormReachesTheReceiptRoute(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get the generated screen: %v", err)
 	}
-	doc := make([]byte, 1<<20)
-	n, _ := response.Body.Read(doc)
+	const maxPageBytes = 1 << 20
+	doc, err := io.ReadAll(io.LimitReader(response.Body, maxPageBytes+1))
 	response.Body.Close()
-	page := string(doc[:n])
+	if err != nil {
+		t.Fatalf("read the generated screen: %v", err)
+	}
+	if len(doc) > maxPageBytes {
+		t.Fatal("the generated screen exceeds the test read limit")
+	}
+	page := string(doc)
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("the generated screen answered %d", response.StatusCode)
 	}
@@ -281,6 +288,19 @@ func TestGeneratedScreenFormReachesTheReceiptRoute(t *testing.T) {
 	}
 	if currentName() != unknownName || readDetailDigest(t, reader, 1) != digest || receiptCount() != unknownReceipts {
 		t.Fatal("the unknown operation changed the header, detail digest, or receipt count")
+	}
+
+	// A correct operation ID is still not permission to submit by GET.
+	wrongMethod, err := http.Get(saveAction + "?" + form.Encode())
+	if err != nil {
+		t.Fatalf("get the command route: %v", err)
+	}
+	wrongMethod.Body.Close()
+	if wrongMethod.StatusCode != http.StatusMethodNotAllowed || wrongMethod.Header.Get("Allow") != http.MethodPost {
+		t.Fatalf("GET command: status=%d Allow=%q, want 405 POST", wrongMethod.StatusCode, wrongMethod.Header.Get("Allow"))
+	}
+	if currentName() != unknownName || readDetailDigest(t, reader, 1) != digest || receiptCount() != unknownReceipts {
+		t.Fatal("the wrong method changed the header, detail digest, or receipt count")
 	}
 
 	code, body := post(saveAction, form)
