@@ -8,6 +8,8 @@ import (
 	"io"
 	"sort"
 	"strings"
+
+	"tei/internal/plugin/transform"
 )
 
 // VerificationCasesSchema identifies the file a caller names with `-verify`.
@@ -76,6 +78,13 @@ func DecodeVerificationCases(r io.Reader) (VerificationCases, error) {
 	}
 	if _, err := decoder.Token(); err != io.EOF {
 		return VerificationCases{}, fmt.Errorf("verification cases carry data after the document")
+	}
+	// The typed decoder rejects unknown fields, but encoding/json accepts
+	// repeated object members and silently keeps the last value. Use the
+	// existing strict value parser on the original bytes before accepting
+	// any record or expectation. Keep the typed decoder's diagnostics above.
+	if _, err := transform.ParseJSON(raw); err != nil {
+		return VerificationCases{}, fmt.Errorf("read verification cases: %w", err)
 	}
 	if cases.SchemaVersion != VerificationCasesSchema {
 		return VerificationCases{}, fmt.Errorf("verification cases schemaVersion %q, want %q", cases.SchemaVersion, VerificationCasesSchema)
