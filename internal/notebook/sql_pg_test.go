@@ -91,5 +91,6 @@ expect(total, 35, "postgres total")`)
 		row[3].Kind != KindText || row[3].Text != "007" {
 		t.Fatalf("unexpected precision witness: %v", row)
 	}
+	assertSQLPrecisionPublication(t, session)
 }
 
