@@ -1,6 +1,7 @@
 package studiohost_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -158,5 +159,23 @@ func TestSettingsDesignViewOfAnEmptyWorkspaceIsEmpty(t *testing.T) {
 	view := studiohost.BuildSettingsDesignView(loaded)
 	if len(view.Tables) != 0 {
 		t.Fatalf("tables=%d, want 0", len(view.Tables))
+	}
+	// The Workbench requires an array. A nil slice also has length zero,
+	// but encodes as null and would make a successful empty view look invalid.
+	raw, err := json.Marshal(studiohost.SettingsDesignViewResponse{OK: true, Value: &view})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire struct {
+		OK    bool `json:"ok"`
+		Value struct {
+			Tables json.RawMessage `json:"tables"`
+		} `json:"value"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if !wire.OK || string(wire.Value.Tables) != "[]" {
+		t.Fatalf("empty design view must be a successful empty array, got %s", raw)
 	}
 }
