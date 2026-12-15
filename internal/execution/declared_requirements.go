@@ -1,8 +1,6 @@
 package execution
 
 import (
-	"fmt"
-	"sort"
 	"strings"
 
 	"tei/internal/core"
@@ -32,13 +30,6 @@ type SuppliedRequirements struct {
 	// DetailSetDigest is true when the configured path compares the caller's
 	// detail-set digest before applying a multi-level save.
 	DetailSetDigest bool
-}
-
-// IsStated reports whether the caller stated anything at all. A caller that
-// stated nothing has not answered the question, which is different from
-// answering "yes".
-func (s SuppliedRequirements) IsStated() bool {
-	return s.OperationIdentity || s.DetailSetDigest
 }
 
 // declaredRequirementReason returns why the step may not run, when the bound
@@ -166,34 +157,4 @@ func RequirementStops(world ir.World, plan semantic.RunPlan, supplied SuppliedRe
 	return func(operation core.CanonicalID) string {
 		return reasons[operation]
 	}
-}
-
-// DeclaredRequirementOperations lists the operations of a plan whose
-// declarations are not satisfied, in declaration order. It is the stable
-// form a report and a test compare, where a map's iteration order would not
-// be.
-func DeclaredRequirementOperations(world ir.World, plan semantic.RunPlan, supplied SuppliedRequirements) []string {
-	var out []string
-	seen := map[string]bool{}
-	for _, operation := range plan.Operations {
-		if seen[string(operation)] {
-			continue
-		}
-		if requirementForOperation(world, operation, supplied) != "" {
-			out = append(out, string(operation))
-			seen[string(operation)] = true
-		}
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i] < out[j] })
-	return out
-}
-
-// formatRequirements is the one-line rendering a refusal uses, so a caller
-// that reports every unsatisfied operation names them in one sentence.
-func formatRequirements(operations []string) string {
-	if len(operations) == 0 {
-		return ""
-	}
-	return fmt.Sprintf("%d operation(s) declare a requirement the configured execution environment does not supply: %s",
-		len(operations), strings.Join(operations, ", "))
 }
