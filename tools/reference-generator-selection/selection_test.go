@@ -121,6 +121,24 @@ func TestContractWithUnknownAcceptedAttributeIsRejected(t *testing.T) {
 }
 
 func TestGoBuildFailureLeavesReproducibilityNotTested(t *testing.T) {
+	for _, language := range []string{LanguageGo, LanguageWasm, LanguageWasi} {
+		t.Run(language, func(t *testing.T) {
+			switch language {
+			case LanguageWasm:
+				if _, _, _, available := resolveWasmRuntime(); !available {
+					t.Skip("WASM runtime unavailable")
+				}
+			case LanguageWasi:
+				if _, _, available := resolveWasiRuntime(); !available {
+					t.Skip("WASI runtime unavailable")
+				}
+			}
+			testGoTargetBuildFailure(t, language)
+		})
+	}
+}
+
+func testGoTargetBuildFailure(t *testing.T, language string) {
 	workspaceDir, contract, fixtures, _ := paths(t)
 	temp := t.TempDir()
 	dir := filepath.Join(temp, "broken")
@@ -131,7 +149,7 @@ func TestGoBuildFailureLeavesReproducibilityNotTested(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "main.go"), source, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	manifest := `{"schema":"tei.reference.generator-candidate/v0","id":"broken","origin":"template","source":"main.go","sourceDigest":"` + digest(source) + `"}`
+	manifest := `{"schema":"tei.reference.generator-candidate/v0","id":"broken","origin":"template","language":"` + language + `","source":"main.go","sourceDigest":"` + digest(source) + `"}`
 	if err := os.WriteFile(filepath.Join(dir, "candidate.json"), []byte(manifest), 0o600); err != nil {
 		t.Fatal(err)
 	}
