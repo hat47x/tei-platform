@@ -721,7 +721,7 @@ func TestTheCLIRunsACollectionSaveThroughTheStudioComposition(t *testing.T) {
 			insert into public.xtea_order_lines values (102, 7, 3, 6)`); err != nil {
 			t.Fatal(err)
 		}
-		for _, key := range []string{"007", "7"} {
+		for _, key := range []string{"007", "7", " 7 "} {
 			got, err := entry.Digests().StoredDigest(ctx, capabilityID, key)
 			if err != nil || got != digestOf(line7) {
 				t.Errorf("integer parent %q: digest = %s, err = %v, want the row for 7", key, got, err)
@@ -747,8 +747,8 @@ func TestTheCLIRunsACollectionSaveThroughTheStudioComposition(t *testing.T) {
 			create table public.xtea_text_orders (order_id varchar(32) primary key, status varchar(32) not null, order_date date not null);
 			create table public.xtea_text_order_lines (order_line_id bigint primary key,
 				order_id varchar(32) not null references public.xtea_text_orders(order_id), quantity numeric not null, amount numeric);
-			insert into public.xtea_text_orders values ('007', 'open', '2026-12-10'), ('7', 'open', '2026-12-10');
-			insert into public.xtea_text_order_lines values (101, '007', 2, 4), (102, '7', 3, 6)`); err != nil {
+			insert into public.xtea_text_orders values ('007', 'open', '2026-12-10'), ('7', 'open', '2026-12-10'), (' 7 ', 'open', '2026-12-10');
+			insert into public.xtea_text_order_lines values (101, '007', 2, 4), (102, '7', 3, 6), (103, ' 7 ', 4, 8)`); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() {
@@ -771,6 +771,7 @@ func TestTheCLIRunsACollectionSaveThroughTheStudioComposition(t *testing.T) {
 		for key, row := range map[string]string{
 			"007": `{"sales.order_line.order_line_id":"101","sales.order_line.order_id":"007","sales.order_line.quantity":"2","sales.order_line.amount":"4"}`,
 			"7":   line7,
+			" 7 ": `{"sales.order_line.order_line_id":"103","sales.order_line.order_id":" 7 ","sales.order_line.quantity":"4","sales.order_line.amount":"8"}`,
 		} {
 			response := host.StoredDerivedDigest("workspace-1", "order_entry", operationID, key)
 			if !response.OK || response.Value == nil {
@@ -780,6 +781,10 @@ func TestTheCLIRunsACollectionSaveThroughTheStudioComposition(t *testing.T) {
 			if response.Value.Digest != want {
 				t.Errorf("text parent %q: digest = %s, want %s", key, response.Value.Digest, want)
 			}
+		}
+		blank := host.StoredDerivedDigest("workspace-1", "order_entry", operationID, " \t ")
+		if blank.OK || blank.Value != nil || blank.Failure == nil || blank.Failure.Code != "INVALID_ARGUMENT" {
+			t.Fatalf("blank parent key must be refused: %+v", blank)
 		}
 	})
 }
