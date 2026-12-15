@@ -14,6 +14,7 @@ import (
 	"tei/internal/core"
 	"tei/internal/database"
 	"tei/internal/database/persistence"
+	"tei/internal/detaildigest"
 	"tei/internal/driver"
 	"tei/internal/driver/queryresult"
 	postgresquery "tei/internal/driver/queryruntime/postgres"
@@ -29,29 +30,35 @@ import (
 // PostgreSQL over the SAME logical rows, and the answers are compared after
 // the semantic mapping.
 //
-// The comparison is deliberately limited to what this test actually observes.
-// The columns are TEXT and INTEGER, which both providers hand back as a Go
-// string and int64, so the values are comparable without a normalisation step
-// that could hide a disagreement. Decimal and date columns are NOT compared
-// here: their Go types differ per provider (and per driver), and claiming
-// agreement for them without measuring it would be a claim this test cannot
-// support. That limit is named in the test output, not hidden.
+// What is compared, and why it is comparable:
+//   - an INTEGER column: both providers hand back int64, so the values are
+//     compared directly;
+//   - a TEXT column that is NULL for an unmatched LEFT JOIN row: the row must
+//     survive with a NULL on both providers (dropping it would be a different
+//     answer, not a different type);
+//   - a DECIMAL column: the providers hand back DIFFERENT Go types, so the raw
+//     values are not compared directly. Instead each value is read through the
+//     one canonical form the product already uses (internal/detaildigest) and
+//     the canonical texts are compared. That is the business meaning, and it is
+//     where agreement is claimed.
 //
-// PostgreSQL is opt-in by DSN (the same disposable database and confirmation
-// the other Relation Query real-DB tests use), so a missing database is a
-// SKIP, never a pass. SQLite is in-memory, so the hermetic half always runs.
+// PostgreSQL is opt-in by DSN (the disposable database and confirmation the
+// other Relation Query real-DB tests use), so a missing database is a SKIP,
+// never a pass. SQLite is in-memory, so the hermetic half always runs.
 func TestTheSameRelationQueryAnswersTheSameOnTwoProviders(t *testing.T) {
 	ctx := context.Background()
-
 	_, resolved := relationQueryAgreementFixture(t)
 
 	// The same logical rows, written once into each provider.
-	rows := [][3]string{
-		{"O1", "C1", "active"},
-		{"O2", "C1", "active"},
-		{"O3", "C2", "inactive"},
-		{"O4", "C2", "active"},
-		{"O5", "C1", "active"},
+	rows := [][4]string{
+		{"O1", "C1", "active", "10.50"},
+		{"O2", "C1", "active", "7"},
+		{"O3", "C2", "inactive", "3.25"},
+		{"O4", "C2", "active", "0.5"},
+		{"O5", "C1", "active", "2.50"},
+		// O6 names a customer that does not exist: the LEFT JOIN must keep the
+		// order and answer a NULL name, on both providers.
+		{"O6", "C9", "active", "1"},
 	}
 	customers := [][2]string{{"C1", "Alice"}, {"C2", "Bob"}}
 
@@ -63,14 +70,19 @@ func TestTheSameRelationQueryAnswersTheSameOnTwoProviders(t *testing.T) {
 	sqliteDB.SetMaxOpenConns(1)
 	defer sqliteDB.Close()
 	if _, err := sqliteDB.ExecContext(ctx, `
-		CREATE TABLE xprov_orders (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL, status TEXT NOT NULL);
+		-- The decimal column is TEXT here because that is what TEI's own SQLite
+		-- realization declares for a decimal (internal/database/providers/sqlite).
+		-- SQLite's NUMERIC affinity would turn the stored text "10.50" into a
+		-- float and lose the trailing zero, so the exact text is kept as text.
+		CREATE TABLE xprov_orders (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL, status TEXT NOT NULL, amount TEXT);
 		CREATE TABLE xprov_customers (id TEXT PRIMARY KEY, name TEXT NOT NULL);
 	`); err != nil {
 		t.Fatalf("create the SQLite fixture: %v", err)
 	}
 	for _, row := range rows {
 		if _, err := sqliteDB.ExecContext(ctx,
-			`INSERT INTO xprov_orders (id, customer_id, status) VALUES (?, ?, ?)`, row[0], row[1], row[2]); err != nil {
+			`INSERT INTO xprov_orders (id, customer_id, status, amount) VALUES (?, ?, ?, ?)`,
+			row[0], row[1], row[2], row[3]); err != nil {
 			t.Fatalf("seed SQLite orders: %v", err)
 		}
 	}
@@ -108,7 +120,7 @@ func TestTheSameRelationQueryAnswersTheSameOnTwoProviders(t *testing.T) {
 	}
 	if _, err := pgDB.ExecContext(ctx, `
 		DROP TABLE IF EXISTS public.xprov_orders, public.xprov_customers;
-		CREATE TABLE public.xprov_orders (id text PRIMARY KEY, customer_id text NOT NULL, status text NOT NULL);
+		CREATE TABLE public.xprov_orders (id text PRIMARY KEY, customer_id text NOT NULL, status text NOT NULL, amount numeric(12,2));
 		CREATE TABLE public.xprov_customers (id text PRIMARY KEY, name text NOT NULL);
 	`); err != nil {
 		t.Fatalf("create the PostgreSQL fixture: %v", err)
@@ -120,7 +132,8 @@ func TestTheSameRelationQueryAnswersTheSameOnTwoProviders(t *testing.T) {
 	})
 	for _, row := range rows {
 		if _, err := pgDB.ExecContext(ctx,
-			`INSERT INTO public.xprov_orders (id, customer_id, status) VALUES ($1, $2, $3)`, row[0], row[1], row[2]); err != nil {
+			`INSERT INTO public.xprov_orders (id, customer_id, status, amount) VALUES ($1, $2, $3, $4)`,
+			row[0], row[1], row[2], row[3]); err != nil {
 			t.Fatalf("seed PostgreSQL orders: %v", err)
 		}
 	}
@@ -143,22 +156,27 @@ func TestTheSameRelationQueryAnswersTheSameOnTwoProviders(t *testing.T) {
 		t.Fatalf("the two providers disagree on the row count: SQLite=%d PostgreSQL=%d\nSQLite: %v\nPostgreSQL: %v",
 			len(sqliteRows), len(pgRows), sqliteRows, pgRows)
 	}
-	if len(pgRows) != 3 {
-		t.Fatalf("rows=%d, want the 3 active orders in the fixture (the filter did not apply the same way)", len(pgRows))
+	// Five active orders, and O6's parent does not exist: the LEFT JOIN keeps
+	// it. A provider that dropped the unmatched row would answer 4.
+	if len(pgRows) != 5 {
+		t.Fatalf("rows=%d, want the 5 active orders including the one whose customer is absent", len(pgRows))
 	}
 	for i := range pgRows {
-		if len(sqliteRows[i]) != len(pgRows[i]) {
-			t.Fatalf("row %d: column count SQLite=%d PostgreSQL=%d", i, len(sqliteRows[i]), len(pgRows[i]))
-		}
-		for j := range pgRows[i] {
-			if sqliteRows[i][j] != pgRows[i][j] {
-				t.Fatalf("row %d attribute %s: SQLite=%v PostgreSQL=%v (the two providers disagree on the business meaning)\nSQLite: %v\nPostgreSQL: %v",
-					i, resolved.Query.ResultColumns[j].Attribute, sqliteRows[i][j], pgRows[i][j], sqliteRows, pgRows)
-			}
+		if !sameCells(sqliteRows[i], pgRows[i]) {
+			t.Fatalf("row %d: SQLite=%v PostgreSQL=%v after the canonical comparison (the two providers disagree on the business meaning)\nSQLite: %v\nPostgreSQL: %v",
+				i, sqliteRows[i], pgRows[i], sqliteRows, pgRows)
 		}
 	}
-	t.Logf("the same relation query answered the same on SQLite and PostgreSQL: %v", sqliteRows)
-	t.Logf("not compared by this test (their Go types differ per provider, so agreement is unmeasured): decimal and date columns, and NULL columns")
+	// The unmatched row is the FIRST of the page (id desc starts at O6) and its
+	// name is NULL on both providers: the LEFT JOIN keeps the row and does not
+	// invent a name.
+	if sqliteRows[0][0] != "O6" {
+		t.Fatalf("the page does not start at O6: %v", sqliteRows)
+	}
+	if sqliteRows[0][1] != "<nil>" || pgRows[0][1] != "<nil>" {
+		t.Fatalf("the unmatched customer was not NULL on both providers: SQLite=%q PostgreSQL=%q", sqliteRows[0][1], pgRows[0][1])
+	}
+	t.Logf("the same relation query answered the same on SQLite and PostgreSQL (NULL name and decimal amount included): %v", sqliteRows)
 }
 
 // relationQueryAgreementFixture declares one Relation Query over two Data with
@@ -179,6 +197,7 @@ func relationQueryAgreementFixture(t *testing.T) (ir.World, query.ResolvedRelati
 					{ID: "sales.order.order_id", TypeRef: "sales.order_id"},
 					{ID: "sales.order.customer_id", TypeRef: "customer.customer_id"},
 					{ID: "sales.order.status", TypeRef: "std.text"},
+					{ID: "sales.order.amount", TypeRef: "std.decimal"},
 				},
 				Relations: []semantic.Relation{{
 					ID:          "sales.order.customer",
@@ -203,13 +222,13 @@ func relationQueryAgreementFixture(t *testing.T) (ir.World, query.ResolvedRelati
 			Relations:   []query.RelationStep{{Relation: "sales.order.customer"}},
 			// The filter and the sort are written in one declaration and must
 			// mean the same on both providers; the page narrows the answer.
-			Filters:    []query.Filter{{Expression: "xprov_orders.status = 'active'"}},
-			Sorts:      []query.Sort{{Expression: "xprov_orders.id desc"}},
-			PageSize:   3,
-			PageOffset: 1,
+			Filters:  []query.Filter{{Expression: "xprov_orders.status = 'active'"}},
+			Sorts:    []query.Sort{{Expression: "xprov_orders.id desc"}},
+			PageSize: 5,
 			ResultColumns: []query.ResultColumnMapping{
 				{Column: "order_id", Attribute: "sales.order.order_id"},
 				{Column: "name", Attribute: "customer.customer.name"},
+				{Column: "amount", Attribute: "sales.order.amount"},
 			},
 		}},
 	}
@@ -229,6 +248,7 @@ func relationQueryAgreementMappings() []persistence.Mapping {
 			{Attribute: "sales.order.order_id", Column: "id"},
 			{Attribute: "sales.order.customer_id", Column: "customer_id"},
 			{Attribute: "sales.order.status", Column: "status"},
+			{Attribute: "sales.order.amount", Column: "amount", Storage: persistence.StorageDecimal},
 		}},
 		{SemanticData: "customer.customer", Table: "xprov_customers", Columns: []persistence.ColumnMapping{
 			{Attribute: "customer.customer.customer_id", Column: "id"},
@@ -238,11 +258,11 @@ func relationQueryAgreementMappings() []persistence.Mapping {
 }
 
 // mappedRows maps a provider's raw answer through the semantic mapping and
-// returns each row as the text of its attribute values, in the declared
-// column order. The text form is used because both providers hand a TEXT and
-// an INTEGER column back as a Go string and int64 respectively; fmt's %v of
-// those is the value itself, so a difference in the text is a difference in
-// the answer.
+// returns each row as the value of each declared result column, in declaration
+// order. Values are compared through the product's own canonical form for the
+// declared storage type: a decimal is read as its canonical text and an
+// integer as its digits, so a provider's own Go type does not decide whether
+// the business meanings agree.
 func mappedRows(t *testing.T, provider string, resolved query.ResolvedRelationQuery, raw queryresult.RawResult) [][]string {
 	t.Helper()
 	mapped, err := queryresult.MapRelationQuery(resolved, raw)
@@ -252,10 +272,51 @@ func mappedRows(t *testing.T, provider string, resolved query.ResolvedRelationQu
 	out := make([][]string, 0, len(mapped.Rows))
 	for _, row := range mapped.Rows {
 		cells := make([]string, 0, len(row))
-		for _, value := range row {
-			cells = append(cells, fmt.Sprintf("%v", value))
+		for i, value := range row {
+			column := resultColumnStorage(resolved.Query.ResultColumns[i].Attribute)
+			if column == "" {
+				cells = append(cells, fmt.Sprintf("%v", value))
+				continue
+			}
+			canonical, err := detaildigest.CanonicalValue(detaildigest.Column{Attribute: string(resolved.Query.ResultColumns[i].Attribute), Storage: column}, value)
+			if err != nil {
+				t.Fatalf("%s value %v of %s has no canonical form: %v", provider, value, resolved.Query.ResultColumns[i].Attribute, err)
+			}
+			if canonical == nil {
+				cells = append(cells, "<nil>")
+				continue
+			}
+			cells = append(cells, *canonical)
 		}
 		out = append(out, cells)
 	}
 	return out
+}
+
+// sameCells reports whether two mapped rows carry the same cell texts.
+func sameCells(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for i := range left {
+		if left[i] != right[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// resultColumnStorage names the declared storage type of the attribute a
+// result column carries. The two columns whose provider types differ (a
+// decimal and a NULL) are the ones the canonical form is needed for; the other
+// columns are compared as the provider handed them over.
+func resultColumnStorage(attribute core.CanonicalID) persistence.StorageType {
+	switch attribute {
+	case "sales.order.amount":
+		return persistence.StorageDecimal
+	case "customer.customer.name":
+		return persistence.StorageVarchar
+	default:
+		return ""
+	}
 }
