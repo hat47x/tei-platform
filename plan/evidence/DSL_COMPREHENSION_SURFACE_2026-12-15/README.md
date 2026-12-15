@@ -34,6 +34,8 @@ Implementations・型のvalues/underlying・マクロtrace・診断）を1つの
 
 | 3つの綴り（indented/parenthesized/macro）の意味一致 | PASS | `TestExplainSurfaceSpellingsAgreeOnTheMeaning`。同じ carrier の3綴りが同じ規則表（rule ID・operator・implementation）にloweringされることを独立Expectedで照合。macro綴りは展開traceでその過程を示す。統合可能性（表・マクロ・型チェーン・関数チェーンが1つの説明面で読める）の実証 |
 
+| 製品 Workspace（`reference/workspace` namespace sales）の説明 | PASS（境界明記） | `tei dsl -workspace ... -explain` が規則3件の ID・subject を canonical で答え、operator 未運搬を `(not selected)`・位置不明を line 0 と**推測せずに**名指す。READMEに境界を記録 |
+
 ## 未実施・未確認
 
 - 数式・Graph・関数チェーンを**1つの carrier で**表す合成 fixture は未作成（次の作業）。

@@ -923,6 +923,12 @@ Shell の `:explain [file]` と製品 CLI の `tei dsl -explain [-json]` がこ�
 入口である。`-explain` は `-decide`/`-project` より先に答え、拒否された Source も
 診断付きで出力して exit 1 を返す。
 
+**`-workspace` の境界**: 製品 Workspace を読んだ場合、説明面は lowered view だけを
+持つ。製品の validation は operator 選択・implementation・Source位置をこの参照
+Workspace に運ばないため、規則表では operator が空・`(not selected)`・line 0 と
+**推測せずに名指す**。これは説明面が参照 Workspace に無い情報を作らないための
+境界であり、規則の ID と subject は canonical のまま答える。
+
 ## 実行結果（2026-12-13、このworktree）
 
 - `go test ./reference/tei-dsl-surface/...` — PASS（reader/lowering/macro/ops/shell/equivalence/refusal）。
