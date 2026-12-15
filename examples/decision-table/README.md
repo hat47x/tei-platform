@@ -82,6 +82,12 @@ go run ./cmd/tei project-index -workspace examples/decision-table -trace sales.s
 それぞれの Source にあります。
 
 この例の決定表は `<!-- tei: decision of sales.shipping_band ... -->` の印で演算子を
-名指しますが、現在の Source Index は決定表の参照を `usage` として索引していません。
-そのため `-trace sales.shipping` の変更範囲は「Source Index で観測された読取りなし」
-と表示されます。表が演算子を読んでいないという意味ではありません。
+名指しており、`-trace sales.shipping` の変更範囲に
+`sales.shipping_band <- sales.shipping・同じ単位 (使用) semantic/sales/shipping-band.tei.md:6`
+として現れます。同じ単位が読んでいるので、変更範囲では「同じ単位」と添えます。
+
+この参照は**読取りの道案内**であり、決定表を書き換える計画の資格ではありません。
+印は Markdown のコメントの中にあり、改名や編集の対象として機械が書き換えられる
+トークンではないため、記録された Source Index には入れていません。`-trace` が
+Load の結果と一緒に合成して表示します。決定表が答えを返すことと、その表を
+書き換えられることは別です。

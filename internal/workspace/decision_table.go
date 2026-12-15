@@ -424,6 +424,10 @@ func resolveDecisionTables(r *Result) error {
 		}
 		if !rejected {
 			r.DecisionTables = append(r.DecisionTables, resolved)
+			// The navigation references are recorded only for a table the Load
+			// accepted: a refused table stops the Load, so its tokens are not
+			// facts about this Workspace.
+			r.recordDecisionSubjectUsages(pending.relative, resolved)
 		}
 	}
 	r.pendingDecisionTables = nil
