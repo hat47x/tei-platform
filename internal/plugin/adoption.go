@@ -224,7 +224,7 @@ func CheckPackageAdoption(verification PackageVerification, catalog Catalog, env
 		Plugins: append(append([]Definition(nil), catalog.Plugins...), definition),
 		Bundles: append([]Bundle(nil), catalog.Bundles...),
 	}
-	resolved, resolveErr := augmented.ResolveEnvironmentWithCapabilities(env, augmented.definitionsSelectedBy(env))
+	resolved, resolveErr := augmented.ResolveEnvironmentWithCapabilities(env, augmented.DefinitionsSelectedBy(env))
 	if resolveErr != nil {
 		for _, diagnostic := range ResolveDiagnostics(resolveErr) {
 			out.Blockers = append(out.Blockers, AdoptionBlocker{

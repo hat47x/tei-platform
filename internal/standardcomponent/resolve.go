@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"tei/internal/core"
+	"tei/internal/environment"
 	"tei/internal/ir"
 	"tei/internal/plugin"
 	"tei/internal/semantic"
@@ -564,30 +565,53 @@ func associatePlugin(world ir.World, component Component) PluginAssociation {
 	} else if len(out.DeclaredVersions) == 1 {
 		out.DeclaredVersion = out.DeclaredVersions[0]
 	}
+	// Whether an environment selects this plugin is decided by the plugin
+	// contract itself, not by a predicate re-derived here. This originally scanned
+	// environment.Plugins for a matching id + CompatibleMajor, which is blind to
+	// bundles: the plugin contract expands bundles and so reported a
+	// bundle-selected plugin as selected while this report said it was not. Two
+	// answers to one question is the divergence the "no second resolver" rule
+	// forbids, so the expansion comes from SelectedRequirements and the major is
+	// checked on the DECLARED requirement, never on the loaded definition: a
+	// component pinned to a major the environment never asked for is not the
+	// version it would get.
 	wantMajor := 0
 	if v, err := plugin.ParseVersion(component.PluginVersion); err == nil {
 		wantMajor = v[0]
 	}
 	selected := map[core.CanonicalID]bool{}
+	catalog := plugin.Catalog{Plugins: world.Plugins, Bundles: world.Bundles}
 	for _, env := range world.Environments {
-		for _, requirement := range env.Plugins {
-			if requirement.ID != component.Plugin {
-				continue
-			}
-			if wantMajor != 0 && requirement.CompatibleMajor != wantMajor {
-				continue
-			}
-			if !selected[env.ID] {
-				selected[env.ID] = true
-				out.Selected = true
-				out.SelectedEnvironments = append(out.SelectedEnvironments, env.ID)
-			}
+		if !environmentDeclaresPlugin(catalog, env, component.Plugin, wantMajor) {
+			continue
+		}
+		if !selected[env.ID] {
+			selected[env.ID] = true
+			out.Selected = true
+			out.SelectedEnvironments = append(out.SelectedEnvironments, env.ID)
 		}
 	}
 	sort.Slice(out.SelectedEnvironments, func(i, j int) bool {
 		return out.SelectedEnvironments[i] < out.SelectedEnvironments[j]
 	})
 	return out
+}
+
+// environmentDeclaresPlugin reports whether the plugin contract's own selection
+// rule puts pluginID inside this environment's selected set, at the major the
+// component declares. The major is read from the environment's DECLARED
+// requirement, which is what "the environment asked for" means; the version the
+// catalog happens to carry is a different fact and must not decide this.
+func environmentDeclaresPlugin(catalog plugin.Catalog, env environment.Environment, pluginID core.CanonicalID, wantMajor int) bool {
+	for _, requirement := range catalog.SelectedRequirements(env) {
+		if requirement.Plugin != pluginID {
+			continue
+		}
+		if wantMajor == 0 || requirement.CompatibleMajor == wantMajor {
+			return true
+		}
+	}
+	return false
 }
 
 func groupHasItem(group ItemGroup, name string) bool {
