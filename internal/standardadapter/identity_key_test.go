@@ -24,7 +24,8 @@ func requireUnsupported(t *testing.T, err error) {
 // keys, are refused instead of writing by the primary key (#8563).
 func TestUpdateIsRefusedWhenTheContractKeyIsNotThePrimaryKey(t *testing.T) {
 	name := semantic.CandidateKey{ID: "school.student.by_name", Attributes: []core.CanonicalID{"school.student.full_name"}}
-	id := semantic.CandidateKey{ID: "school.student.by_id", Attributes: []core.CanonicalID{"school.student.student_id"}}
+	// Neither is the physical primary key (student_id), so the two are ambiguous.
+	id := semantic.CandidateKey{ID: "school.student.by_score", Attributes: []core.CanonicalID{"school.student.score"}}
 	for _, keys := range [][]semantic.CandidateKey{{name}, {id, name}} {
 		writer, reader, _ := openTestDatabase(t)
 		if _, err := writer.Exec(`INSERT INTO students (student_id, full_name, status) VALUES (1, 'Ada', 'active')`); err != nil {
@@ -63,4 +64,30 @@ func TestCollectionSaveIsRefusedWhenTheParentContractKeyIsNotThePrimaryKey(t *te
 	}
 	_, err = adapter.StoredDigest(context.Background(), "school.enrollment.save_all_direct", int64(1))
 	requireUnsupported(t, err)
+}
+
+// A create under a contract key other than the primary key is refused too; it
+// must not insert a row the adapter cannot address by that key (#8563).
+func TestCreateIsRefusedWhenTheContractKeyIsNotThePrimaryKey(t *testing.T) {
+	name := semantic.CandidateKey{ID: "school.student.by_name", Attributes: []core.CanonicalID{"school.student.full_name"}}
+	// Neither is the physical primary key (student_id), so the two are ambiguous.
+	id := semantic.CandidateKey{ID: "school.student.by_score", Attributes: []core.CanonicalID{"school.student.score"}}
+	for _, keys := range [][]semantic.CandidateKey{{name}, {id, name}} {
+		writer, reader, _ := openTestDatabase(t)
+		world := testWorld()
+		world.Semantics[0].Data[0].CandidateKeys = keys
+		adapter, err := standardadapter.New(world, writer, sqlitedialect.NewDialect(), "school_core")
+		if err != nil {
+			t.Fatalf("compose adapter: %v", err)
+		}
+		_, err = adapter.Invoke(context.Background(), "school.student.register", map[string]any{
+			"school.student.student_id": int64(1),
+			"school.student.full_name":  "Ada",
+		})
+		requireUnsupported(t, err)
+		var n int
+		if err := reader.QueryRow(`SELECT COUNT(*) FROM students`).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("rows=%d err=%v, want none inserted", n, err)
+		}
+	}
 }

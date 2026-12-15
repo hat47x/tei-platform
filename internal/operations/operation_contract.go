@@ -532,6 +532,18 @@ func capabilityFor(world ir.World, capabilityID core.CanonicalID) (semantic.Capa
 // ambiguous (#8563, #2611).
 func RecordKey(data semantic.Data, mapping persistence.Mapping) ([]core.CanonicalID, error) {
 	if len(data.CandidateKeys) > 1 {
+		// The physical primary key is itself a declaration of the identity. When
+		// it is one of several candidates (a schema import emits the primary key
+		// and every UNIQUE), it is the identity; no candidate is chosen by order.
+		var primary []core.CanonicalID
+		for _, key := range data.CandidateKeys {
+			if sameAttributes(key.Attributes, mapping.PrimaryKey) {
+				primary = append(primary, key.Attributes...)
+			}
+		}
+		if len(primary) > 0 && len(primary) == len(mapping.PrimaryKey) {
+			return primary, nil
+		}
 		ids := make([]string, 0, len(data.CandidateKeys))
 		for _, key := range data.CandidateKeys {
 			ids = append(ids, string(key.ID))
@@ -722,4 +734,20 @@ func ruleForValidation(rule semantic.Validation) ContractRule {
 		GroupBy:   rule.GroupBy,
 		Relation:  rule.Relation,
 	}
+}
+
+// sameAttributes compares two keys as sets; attribute order is not identity.
+func sameAttributes(a, b []core.CanonicalID) bool {
+	if len(a) == 0 || len(a) != len(b) {
+		return false
+	}
+	x, y := append([]core.CanonicalID(nil), a...), append([]core.CanonicalID(nil), b...)
+	sort.Slice(x, func(i, j int) bool { return x[i] < x[j] })
+	sort.Slice(y, func(i, j int) bool { return y[i] < y[j] })
+	for i := range x {
+		if x[i] != y[i] {
+			return false
+		}
+	}
+	return true
 }

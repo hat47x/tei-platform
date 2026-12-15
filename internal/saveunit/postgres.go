@@ -1403,7 +1403,7 @@ func (s *PostgresStore) CandidateKeyConflict(data core.CanonicalID, values map[c
 		// The physical primary key is enforced by the database, which reports it
 		// as RECORD_EXISTS. Every other candidate key is read here; a create has
 		// no row of its own to exclude, even when that key is its identity.
-		if len(candidate) == 0 || slices.Equal(candidate, entry.Mapping.PrimaryKey) {
+		if len(candidate) == 0 || sameAttributeSet(candidate, entry.Mapping.PrimaryKey) {
 			continue
 		}
 		conditions := make([]string, 0, len(candidate))
@@ -1528,4 +1528,13 @@ func isPostgresUniqueViolation(err error) bool {
 		strings.Contains(message, "duplicate key") ||
 		strings.Contains(message, "重複したキー値") ||
 		strings.Contains(message, "一意性制約")
+}
+
+// sameAttributeSet compares keys as sets: a key's attribute order is not part of
+// what it identifies.
+func sameAttributeSet(a, b []core.CanonicalID) bool {
+	a, b = slices.Clone(a), slices.Clone(b)
+	slices.Sort(a)
+	slices.Sort(b)
+	return slices.Equal(a, b)
 }
