@@ -367,6 +367,13 @@ func readEnvironmentRowsWithDeciderAndTables(
 		Declared:        resolver.Operators(),
 		Implementations: implementations,
 	}
+	rules, err := resolver.ResolveApplicationValidations(appID)
+	if err != nil {
+		return destinationRead{}, err
+	}
+	if err := verifyViewRuleInputOwners(rules, operators.Declared, prepared.Relation.Target, prepared.Relation.Relation, "header-detail"); err != nil {
+		return destinationRead{}, err
+	}
 	dsn := os.Getenv("TEI_VIEW_PG_DSN")
 	if dsn == "" {
 		return destinationRead{}, fmt.Errorf("TEI_VIEW_PG_DSN must be set outside the Workspace")
@@ -456,10 +463,6 @@ func readEnvironmentRowsWithDeciderAndTables(
 		declaration.Checked = qualification.Complete
 	}
 	detail, err := validationread.FromHeaderDetail(world.Semantics, execution.Execution, coverage)
-	if err != nil {
-		return destinationRead{}, err
-	}
-	rules, err := resolver.ResolveApplicationValidations(appID)
 	if err != nil {
 		return destinationRead{}, err
 	}
