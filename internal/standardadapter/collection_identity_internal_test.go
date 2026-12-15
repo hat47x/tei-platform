@@ -112,7 +112,7 @@ func TestAKeyShapeTheAdapterCannotMatchIsRefused(t *testing.T) {
 		{"composite primary key", mapping("school.enrollment.enrollment_id", "school.enrollment.student_id"), "COLLECTION_INPUT_KEY_COMPOSITE"},
 	}
 	for _, testCase := range cases {
-		err := validateDetailRows(testCase.detail, "school.enrollment.course_id", int64(1), []any{row})
+		err := validateDetailRows(testCase.detail, "school.enrollment.course_id", int64(1), []any{row}, nil)
 		var collectionErr *CollectionInputError
 		if !errors.As(err, &collectionErr) {
 			t.Fatalf("%s: error=%v, want a CollectionInputError", testCase.name, err)
