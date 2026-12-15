@@ -181,6 +181,9 @@ func (d *Dialect) Select(ctx context.Context, opts sqlgen.SelectOptions) (sqlgen
 	if len(opts.OrderBy) > 0 {
 		sb.WriteString(" ORDER BY ")
 		for i, o := range opts.OrderBy {
+			if o.Text {
+				return sqlgen.SQL{}, fmt.Errorf("code-point text ordering is not decided for MySQL")
+			}
 			if i > 0 {
 				sb.WriteString(", ")
 			}
