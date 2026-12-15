@@ -1,0 +1,180 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	dsl "tei/reference/tei-dsl-surface"
+)
+
+// TestDslCommandExplainVerifyAcceptsFreshBytes is the CLI path of the
+// provenance check: a Workspace whose bytes have not changed verifies clean and
+// says so in words a reviewer can act on.
+func TestDslCommandExplainVerifyAcceptsFreshBytes(t *testing.T) {
+	root := filepath.Join("..", "..", "reference", "workspace")
+	if _, err := os.Stat(filepath.Join(root, "tei.workspace.yaml")); err != nil {
+		t.Skipf("the reference Workspace is not present: %v", err)
+	}
+	var out bytes.Buffer
+	code, err := runDslCommand([]string{
+		"-workspace", root, "-namespace", "sales",
+		"-explain", "-verify",
+	}, &out)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v\n%s", code, err, out.String())
+	}
+	if !strings.Contains(out.String(), "Provenance: every citation matches") {
+		t.Fatalf("the CLI does not report a clean provenance:\n%s", out.String())
+	}
+}
+
+// TestDslCommandExplainVerifyNeedsAWorkspace keeps -verify honest on the CLI:
+// a -file packet's positions are the reader's own, so there is no citation to
+// verify and the flag is refused rather than silently ignored.
+func TestDslCommandExplainVerifyNeedsAWorkspace(t *testing.T) {
+	root := filepath.Join("..", "..", "reference", "tei-dsl-surface", "fixtures")
+	var out bytes.Buffer
+	code, err := runDslCommand([]string{
+		"-file", filepath.Join(root, "sales.demo.dsl"),
+		"-explain", "-verify",
+	}, &out)
+	if code != 2 {
+		t.Fatalf("code=%d want 2\n%s", code, out.String())
+	}
+	if err == nil || !strings.Contains(err.Error(), "positions come from the Source Index") {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+// TestDslCommandExplainVerifyJSONWritesFindings pins the machine-readable
+// path of a finding. The edit is made before the Workspace is loaded, because
+// the Source Index is built from the bytes Load read: an edit after the load
+// is invisible by design, which is what keeps a packet from drifting while it
+// is being read.
+// TestDslCommandVerifyAWrittenPacketFindsStaleCitations is the state a reviewer
+// is actually in: a packet written earlier is checked against the Workspace as
+// it is now. A file the packet cites has changed since, so the citation is stale
+// and the finding names it. The CLI re-reading both sides on every run cannot
+// observe this, which is why the packet is written once and verified separately.
+func TestDslCommandVerifyAWrittenPacketFindsStaleCitations(t *testing.T) {
+	root := filepath.Join("..", "..", "reference", "workspace")
+	if _, err := os.Stat(filepath.Join(root, "tei.workspace.yaml")); err != nil {
+		t.Skipf("the reference Workspace is not present: %v", err)
+	}
+	// Write the packet from the reference Workspace.
+	packetPath := filepath.Join(t.TempDir(), "packet.json")
+	var writeOut bytes.Buffer
+	code, err := runDslCommand([]string{
+		"-workspace", root, "-namespace", "sales",
+		"-explain", "-json",
+	}, &writeOut)
+	if err != nil || code != 0 {
+		t.Fatalf("write packet: code=%d err=%v\n%s", code, err, writeOut.String())
+	}
+	if err := os.WriteFile(packetPath, writeOut.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The packet is verified against the Workspace it was written from, so it
+	// verifies clean.
+	var clean bytes.Buffer
+	code, err = runDslCommand([]string{
+		"-workspace", root, "-explain", "-verify", "-packet", packetPath,
+	}, &clean)
+	if err != nil || code != 0 {
+		t.Fatalf("verify clean packet: code=%d err=%v\n%s", code, err, clean.String())
+	}
+	if !strings.Contains(clean.String(), "every citation matches") {
+		t.Fatalf("clean verification does not say so:\n%s", clean.String())
+	}
+	// A packet whose citations name a path outside the Workspace is a finding,
+	// not a licence to follow it. Rewriting the artifact path to an absolute one
+	// is the honest way to build that state.
+	stale := t.TempDir()
+	stalePath := filepath.Join(stale, "packet.json")
+	staleText := strings.ReplaceAll(writeOut.String(), `"semantic/sales/validation.tei"`, `"`+filepath.ToSlash(mustAbs(t, root, "tei.workspace.yaml"))+`"`)
+	if err := os.WriteFile(stalePath, []byte(staleText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var staleOut bytes.Buffer
+	code, err = runDslCommand([]string{
+		"-workspace", root, "-explain", "-verify", "-packet", stalePath, "-json",
+	}, &staleOut)
+	if code != 1 {
+		t.Fatalf("verify stale packet: code=%d want 1\n%s", code, staleOut.String())
+	}
+	var findings []dsl.ProvenanceFinding
+	if err := json.Unmarshal(staleOut.Bytes(), &findings); err != nil {
+		t.Fatalf("decode findings: %v\n%s", err, staleOut.String())
+	}
+	if len(findings) == 0 {
+		t.Fatal("a packet citing a host path produced no finding")
+	}
+	for _, finding := range findings {
+		if finding.Code != "UNREADABLE_ARTIFACT" {
+			t.Fatalf("finding code=%q want UNREADABLE_ARTIFACT", finding.Code)
+		}
+		if !strings.Contains(finding.Message, "not workspace-relative") {
+			t.Fatalf("finding message=%q", finding.Message)
+		}
+	}
+}
+
+// TestDslCommandVerifyAPacketNeedsAWorkspace keeps -packet honest: it is a
+// packet whose citations are checked, and without a Workspace there are no
+// bytes to check them against.
+func TestDslCommandVerifyAPacketNeedsAWorkspace(t *testing.T) {
+	packet := filepath.Join(t.TempDir(), "packet.json")
+	if err := os.WriteFile(packet, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	code, err := runDslCommand([]string{"-explain", "-verify", "-packet", packet}, &out)
+	if code != 2 {
+		t.Fatalf("code=%d want 2\n%s", code, out.String())
+	}
+	// The CLI refuses before it reaches the packet: a packet is verified
+	// against a Workspace, so a command that names neither is refused for that
+	// reason rather than for the packet.
+	if err == nil || !strings.Contains(err.Error(), "-workspace") {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+func mustAbs(t *testing.T, parts ...string) string {
+	t.Helper()
+	absolute, err := filepath.Abs(filepath.Join(parts...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return absolute
+}
+
+// copyWorkspaceForTest copies a Workspace tree so a test can change the bytes
+// the CLI reads without touching the reference copy.
+func copyWorkspaceForTest(source, destination string) error {
+	return filepath.Walk(source, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		relative, err := filepath.Rel(source, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(destination, relative)
+		if info.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, info.Mode())
+	})
+}

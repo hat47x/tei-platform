@@ -40,6 +40,7 @@ Implementations・型のvalues/underlying・マクロtrace・診断）を1つの
 | operator の contract＋implementation 同時表示 | PASS | `TestExplainShowsOperatorImplementationsFromTheWorkspace`。実 Workspace の `sales.code_at_most_length` に `tei.text.at-most-length` と canonical 引用（`semantic/sales/predicates.tei.md`）を確認 |
 | reader パスの position は自前のまま | PASS | `TestExplainSourceKeepsReaderPositionsOnTheReaderPath`。`citations=reader` で行・列を持ち、index 引用を作らない。拒否 Source でも出典を書く |
 | usage 数で編集影響を示す | PASS | `TestExplainWorkspaceCitesDataSubjectsAndUsages`。属性の usage を index から数え、引用の usage 数と一致させる |
+| 引用の provenance 照合（Shell・CLI） | PASS | `TestShellExplainVerify*` 5件＋`TestDslCommandVerifyAWrittenPacketFindsStaleCitations`。`-explain -json` で書いたパケットを後から `-verify` し、escape path を拒否。CLI は起動ごとに index と bytes を読み直すため「書いた時点のパケット vs 今の Workspace」は `-packet` 経路のみ |
 | 宣言一覧に data/type/operator を含む | PASS | `TestExplainWorkspaceCitesDataSubjectsAndUsages`（data）。role モデルは minimal のまま（`TestLoadWorkspaceRolesAreMinimalByDesign` が既有契約を固定）、説明面側で補う |
 
 ## 未実施・未確認

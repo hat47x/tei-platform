@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -25,7 +26,13 @@ type Shell struct {
 	Workspace *Workspace
 	Rows      Rows
 	Out       io.Writer
-	quit      bool
+	// Root is the Workspace directory a loaded Workspace was read from. It is
+	// what makes `:explain -verify` able to open the artifacts the Source
+	// Index cites: the index records workspace-relative paths, and a Shell
+	// without a root cannot check a citation against its bytes. Empty means
+	// verification is refused rather than guessed from the working directory.
+	Root string
+	quit bool
 }
 
 // ShellExit reports the most severe outcome of a script. 0 is success, 1 a
@@ -108,7 +115,7 @@ func (s *Shell) Run(in io.Reader) (ShellExit, error) {
 // checks the line against the commands the Shell actually has.
 var shellHelpCommands = []string{
 	":show rules|roles|operators|implementations|data|types|mappings|namespace|examples",
-	":explain [file]",
+	":explain [file] [-verify]",
 	":why <rule>",
 	":check-roles",
 	":check-references",
@@ -931,12 +938,26 @@ func canonicalJSON(v any) (string, error) {
 // source instead, which is the review path for a source that was refused: the
 // diagnostics appear in the packet with their positions.
 func (s *Shell) explain(fields []string) (ShellExit, error) {
-	if len(fields) > 2 {
-		return ShellError, fmt.Errorf(":explain takes an optional source file")
+	if len(fields) > 3 {
+		return ShellError, fmt.Errorf(":explain takes an optional source file and an optional -verify")
+	}
+	verify := false
+	path := ""
+	for _, field := range fields[1:] {
+		switch {
+		case field == "-verify":
+			verify = true
+		case strings.HasPrefix(field, "-"):
+			return ShellError, fmt.Errorf(":explain does not accept %q; it takes a source file and -verify", field)
+		case path == "":
+			path = field
+		default:
+			return ShellError, fmt.Errorf(":explain takes only one source file")
+		}
 	}
 	var explanation Explanation
-	if len(fields) == 2 {
-		data, err := os.ReadFile(fields[1])
+	if path != "" {
+		data, err := os.ReadFile(path)
 		if err != nil {
 			return ShellError, err
 		}
@@ -948,5 +969,52 @@ func (s *Shell) explain(fields []string) (ShellExit, error) {
 	if len(explanation.Diagnostics) > 0 {
 		return ShellError, fmt.Errorf("the explained source is refused; the diagnostics are in the packet above")
 	}
+	if verify {
+		findings, err := s.verifyProvenance(explanation)
+		if err != nil {
+			return ShellError, err
+		}
+		if len(findings) == 0 {
+			fmt.Fprintln(s.Out, "\nProvenance: every citation matches the bytes it cites.")
+			return ShellOK, nil
+		}
+		fmt.Fprintf(s.Out, "\n## Provenance findings\n\n| artifact | subject | code | message |\n| --- | --- | --- | --- |\n")
+		for _, finding := range findings {
+			fmt.Fprintf(s.Out, "| %s | `%s:%s` | `%s` | %s |\n",
+				finding.ArtifactPath, finding.SubjectKind, finding.SubjectID, finding.Code, finding.Message)
+		}
+		return ShellError, fmt.Errorf("%d citation(s) no longer match the bytes; the packet above is stale", len(findings))
+	}
 	return ShellOK, nil
+}
+
+// verifyProvenance checks the packet's citations against the Workspace's own
+// bytes. The reader is rooted at the Workspace directory the index's relative
+// paths assume; a Shell with no Root refuses instead of guessing a root from
+// the working directory, because a wrong root would report every citation stale
+// and send a reviewer to look for an edit that never happened.
+func (s *Shell) verifyProvenance(explanation Explanation) ([]ProvenanceFinding, error) {
+	if explanation.Citations != "source-index" {
+		return nil, fmt.Errorf("-verify needs a packet whose positions come from the Source Index, got %q", explanation.Citations)
+	}
+	root := s.Root
+	if root == "" {
+		root = s.Workspace.Root
+	}
+	if root == "" {
+		return nil, fmt.Errorf("-verify needs the Workspace directory the index's relative paths assume; this Shell has none")
+	}
+	read := func(path string) ([]byte, error) {
+		// The index records workspace-relative paths. One that escapes the
+		// root is refused rather than read: a citation pointing outside the
+		// Workspace is a finding, not a licence to follow it. An absolute path
+		// is one of those, including a Windows drive path, and so is a
+		// leading "/" that a POSIX reader would accept.
+		clean := strings.ReplaceAll(strings.TrimSpace(path), "\\", "/")
+		if clean == "" || strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, "../") || clean == ".." || filepath.IsAbs(filepath.FromSlash(clean)) {
+			return nil, fmt.Errorf("artifact path %q is not workspace-relative", path)
+		}
+		return os.ReadFile(filepath.Join(root, filepath.FromSlash(clean)))
+	}
+	return explanation.VerifyProvenance(read), nil
 }

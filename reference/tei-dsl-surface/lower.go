@@ -105,6 +105,11 @@ type Workspace struct {
 	// written: a review surface cites it instead of restating a position. Nil
 	// means no index was attached and no citation can be made.
 	SourceIndex *sourceindex.Index
+	// Root is the Workspace directory this view was loaded from, recorded by
+	// LoadWorkspace. It lets a review surface read the artifacts the Source
+	// Index cites, whose paths are workspace-relative. Empty means the
+	// Workspace was not loaded from a directory.
+	Root string
 }
 
 // LowerSource reads and lowers one file and stamps its path into the stored

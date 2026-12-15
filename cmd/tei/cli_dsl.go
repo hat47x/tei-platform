@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	dsl "tei/reference/tei-dsl-surface"
@@ -25,6 +26,57 @@ func (f *dslFilesFlag) Set(value string) error {
 // reference Shell's exit codes (0 satisfied/all matched, 1 not-satisfied/
 // mismatch, 2 undecided, 3 refused). The reference package is a candidate, so
 // this command is an observation path, not an admission path.
+// verifySavedPacket reads one written -explain packet and checks its citations
+// against the Workspace bytes as they are now. A packet that cites bytes the
+// Workspace no longer holds is stale: the reviewer must not act on it, and the
+// findings name which citations moved.
+func verifySavedPacket(packetPath, workspaceRoot string, jsonOut bool, out io.Writer) (int, error) {
+	data, err := os.ReadFile(packetPath)
+	if err != nil {
+		return 2, fmt.Errorf("read packet %s: %w", packetPath, err)
+	}
+	var packet dsl.Explanation
+	if err := json.Unmarshal(data, &packet); err != nil {
+		return 2, fmt.Errorf("decode packet %s: %w", packetPath, err)
+	}
+	findings := packet.VerifyProvenance(dslWorkspaceReader(workspaceRoot))
+	if len(findings) == 0 {
+		if !jsonOut {
+			fmt.Fprintln(out, "\nProvenance: every citation matches the bytes it cites.")
+		}
+		return 0, nil
+	}
+	if jsonOut {
+		encoder := json.NewEncoder(out)
+		encoder.SetIndent("", "  ")
+		if err := encoder.Encode(findings); err != nil {
+			return 3, err
+		}
+		return 1, nil
+	}
+	fmt.Fprintf(out, "\n## Provenance findings\n\n| artifact | subject | code | message |\n| --- | --- | --- | --- |\n")
+	for _, finding := range findings {
+		fmt.Fprintf(out, "| %s | `%s:%s` | `%s` | %s |\n",
+			finding.ArtifactPath, finding.SubjectKind, finding.SubjectID, finding.Code, finding.Message)
+	}
+	return 1, nil
+}
+
+// dslWorkspaceReader returns a reader that opens the artifacts a -workspace
+// packet cites. The paths the Source Index records are workspace-relative; one
+// that is absolute or escapes the root is refused rather than read, so a
+// citation pointing outside the Workspace is a finding and not a licence to
+// follow it.
+func dslWorkspaceReader(root string) func(string) ([]byte, error) {
+	return func(path string) ([]byte, error) {
+		clean := strings.ReplaceAll(strings.TrimSpace(path), "\\", "/")
+		if clean == "" || strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, "../") || clean == ".." || filepath.IsAbs(filepath.FromSlash(clean)) {
+			return nil, fmt.Errorf("artifact path %q is not workspace-relative", path)
+		}
+		return os.ReadFile(filepath.Join(root, filepath.FromSlash(clean)))
+	}
+}
+
 func runDslCommand(args []string, out io.Writer) (int, error) {
 	fs := flag.NewFlagSet("dsl", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -41,6 +93,8 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 	projectExamples := fs.Bool("project-examples", false, "write example tables as tei: example Markdown and exit")
 	checkProjectability := fs.Bool("check-projectability", false, "list declarations the product rule-authoring surface would refuse and exit")
 	explain := fs.Bool("explain", false, "print the comprehension packet: reader forms, rules, types, macro provenance and diagnostics; exits before -decide/-project")
+	verifyProvenance := fs.Bool("verify", false, "with -explain on a -workspace load: check every citation against the Workspace bytes and report stale ones")
+	packetPath := fs.String("packet", "", "verify a written -explain packet (JSON) against the Workspace bytes instead of a fresh one")
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			fmt.Fprint(out, dslUsageText())
@@ -90,6 +144,21 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 			ws.AttachExamples(tables)
 		}
 	}
+	// A written packet is verified against the Workspace as it is now: this is
+	// the state a reviewer is actually in, because a packet saved yesterday
+	// cites bytes that may have changed since. The CLI re-reading both sides on
+	// every run cannot observe that, so the packet is read from its file and
+	// only the Workspace bytes are read fresh.
+	if *verifyProvenance && *packetPath != "" {
+		if !*explain {
+			return 2, fmt.Errorf("-packet needs -explain, because it is an -explain packet")
+		}
+		if *workspaceRoot == "" {
+			return 2, fmt.Errorf("-packet needs -workspace, whose bytes the packet's citations are checked against")
+		}
+		return verifySavedPacket(*packetPath, *workspaceRoot, *jsonOut, out)
+	}
+
 	if *explain {
 		// Observation only: the packet is a review aid, not an admission path.
 		// A refused source is still explained, because the packet is how the
@@ -111,6 +180,44 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 			fmt.Fprint(out, packet.Markdown())
 		}
 		if len(packet.Diagnostics) > 0 {
+			return 1, nil
+		}
+		// -verify checks the packet's citations against the Workspace bytes.
+		// It is only meaningful on a packet whose positions come from the
+		// Source Index, which is the -workspace path.
+		if *verifyProvenance {
+			if len(authoredForms) > 0 {
+				return 2, fmt.Errorf("-verify needs a packet whose positions come from the Source Index; -file reads the source itself")
+			}
+			root := ""
+			if *workspaceRoot != "" {
+				root = *workspaceRoot
+			} else {
+				root = ws.Root
+			}
+			if root == "" {
+				return 2, fmt.Errorf("-verify needs the Workspace directory; pass -workspace")
+			}
+			findings := packet.VerifyProvenance(dslWorkspaceReader(root))
+			if len(findings) == 0 {
+				if !*jsonOut {
+					fmt.Fprintln(out, "\nProvenance: every citation matches the bytes it cites.")
+				}
+				return 0, nil
+			}
+			if *jsonOut {
+				encoder := json.NewEncoder(out)
+				encoder.SetIndent("", "  ")
+				if err := encoder.Encode(findings); err != nil {
+					return 3, err
+				}
+				return 1, nil
+			}
+			fmt.Fprintf(out, "\n## Provenance findings\n\n| artifact | subject | code | message |\n| --- | --- | --- | --- |\n")
+			for _, finding := range findings {
+				fmt.Fprintf(out, "| %s | `%s:%s` | `%s` | %s |\n",
+					finding.ArtifactPath, finding.SubjectKind, finding.SubjectID, finding.Code, finding.Message)
+			}
 			return 1, nil
 		}
 		return 0, nil

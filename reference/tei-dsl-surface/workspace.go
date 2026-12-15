@@ -36,7 +36,11 @@ func LoadWorkspace(root, namespace string) (*Workspace, error) {
 		return nil, &Diagnostics{Items: []Diagnostic{{Code: "E_WORKSPACE_NAMESPACE", Message: fmt.Sprintf("the Workspace declares no semantic namespace %q", namespace)}}}
 	}
 
-	w := &Workspace{
+	//
+	// The returned Workspace records Root, so a review surface can read the
+	// artifacts its Source Index cites. Root is the loader's own argument, not
+	// a second resolution rule.
+	w := &Workspace{Root: root,
 		Namespace:       *product,
 		Aliases:         map[string]string{},
 		Operators:       map[string]semantic.Operator{},

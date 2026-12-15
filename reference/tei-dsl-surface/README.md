@@ -936,6 +936,13 @@ index が付けた role を**引用**する。説明面は位置を持たず、�
   `STALE_RANGE`、読めなければ `UNREADABLE_ARTIFACT`。**Source が変わったパケットを
   古いまま信じない**ためのガードで、Source が誤っているとは言わない。index 自身の
   検証規則（`Range.Validate`・`Fingerprint`）をそのまま使う。
+
+**CLI では `-explain -json` で書いたパケットを `-explain -verify -packet <file>` で
+後から照合する。** CLI は起動ごとに index も bytes も読み直すため、「書いた時点の
+パケット」と「今の Workspace」を比べられるのはこの経路だけである。Shell の
+`:explain -verify` は同一セッション内で照合する。**引用の artifact パスが絶対パスや
+Workspace 外を指す場合は拒否する**（読まない）。Chrome/path の escape は findings であり、
+追うための licence ではない。
 - Surface 自身が Source を読んだ経路（`-file`）では、行・列は Surface が読んだ
   authored position のまま。パケットは `citations` 欄で出典を明示する
   （`reader`=自分で読んだ／`source-index`=製品の index を引用）。
@@ -943,6 +950,13 @@ index が付けた role を**引用**する。説明面は位置を持たず、�
 **operator は contract と implementation を一緒に表示する**。実装だけを見せても
 contract だけを見せても、業務の意味が実現と合っているか判断できないためである。
 選択が無い operator は `(not selected)` と名指す。
+
+**実測例（`tei dsl -workspace reference/workspace -namespace sales -explain -verify`）**:
+全 citation が bytes と一致することを確認。`:explain -verify` が関連する
+`TestShellExplainVerify*`（fresh bytes の確認・stale artifact の報告・未index
+パケットの拒否・root 無しの拒否・escape path の拒否）と、
+CLI の `TestDslCommandVerifyAWrittenPacketFindsStaleCitations`（書いたパケットを
+後から照合し、host path を拒否する）で固定している。
 
 ## 実行結果（2026-12-13、このworktree）
 
