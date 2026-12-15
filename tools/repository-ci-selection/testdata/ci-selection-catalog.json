@@ -1177,8 +1177,9 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestASaveLeavesColumnsTheModelDoesNotDeclareUntouched$",
+      "pattern": "^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestASaveLeavesColumnsTheModelDoesNotDeclareUntouched$|^TestASaveComposesWithTheExistingTablesOwnMechanisms$",
       "tests": [
+        "TestASaveComposesWithTheExistingTablesOwnMechanisms",
         "TestASaveLeavesColumnsTheModelDoesNotDeclareUntouched",
         "TestConcurrentDigestSavesIncludeAnEmptyReplacement",
         "TestConcurrentDigestSavesOnDifferentParentsBothApply",
