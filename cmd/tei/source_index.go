@@ -88,11 +88,10 @@ func buildSourceIndexInspection(root, subjectKind, subjectID string) (any, strin
 	// an unknown subject returns zero references. Reuse the existing canonical
 	// inspection on this SAME Load and Index before returning a successful
 	// subject view. Do not infer existence from paths or reference count.
-	inspection, err := operations.InspectionFromLoad(result, index, sourceindex.Subject{Kind: kind, ID: id})
+	subjects, err := operations.InspectSubjectSourcesFromLoad(result, index, sourceindex.Subject{Kind: kind, ID: id})
 	if err != nil {
 		return nil, "", err
 	}
-	subjects := inspection.Sources
 	// A subject with no Source references leaves References nil; write [] so
 	// both modes answer an empty list the same way (#3456).
 	if subjects.References == nil {

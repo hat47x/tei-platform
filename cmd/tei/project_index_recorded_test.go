@@ -5,6 +5,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/projectindex"
+	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 )
 
@@ -12,7 +13,8 @@ func recordedFeatureForTest(id, file, dir string, entries, requires, files []str
 	feature := recordedFeature{ID: id, File: file, Dir: dir, Files: files}
 	for _, entry := range entries {
 		feature.Entries = append(feature.Entries, struct {
-			Path string `json:"path"`
+			Path    string `json:"path"`
+			Derived bool   `json:"derived"`
 		}{Path: entry})
 	}
 	for _, require := range requires {
@@ -145,6 +147,61 @@ func TestCompareProjectIndexesNamesEachStructuralDifference(t *testing.T) {
 			t.Fatalf("workspace=%+v", report.Workspace)
 		}
 	})
+}
+
+func TestDerivedEntriesDoNotCountAsAuthoredReadingOrderChanges(t *testing.T) {
+	managed := []workspace.ManagedFile{
+		{Path: "semantic/sales/index.tei.md", SourceRoot: "semantic"},
+		{Path: "semantic/sales/order.tei.md", SourceRoot: "semantic"},
+		{Path: "semantic/sales/rules.tei.md", SourceRoot: "semantic"},
+	}
+	indexes := []workspace.FeatureIndex{
+		{ID: "sales", Title: "販売", Summary: "販売。", File: "semantic/sales/index.tei.md", Dir: "semantic/sales"},
+	}
+	current := projectindex.Build(managed, indexes, sourceindex.Index{})
+	recorded := projectIndexRecordedFromBuild(t, current)
+	// Ownership grew: the recorded map had no rules document, so the derived
+	// reading order grows with it. The comparison must name the ownership change
+	// (source-added) once, not that plus an entry-added for the same file.
+	recorded.Features[0].Files = []string{"semantic/sales/index.tei.md"}
+	report := compareProjectIndexes(recorded, current, identityForTest("w", "sha256:manifest"))
+	var codes []projectIndexDriftKind
+	for _, drift := range report.Drifts {
+		codes = append(codes, drift.Kind)
+	}
+	if len(codes) != 2 || codes[0] != projectIndexSourceAdded || codes[1] != projectIndexSourceAdded {
+		t.Fatalf("drifts=%+v, want two ownership additions and no entry drift", report.Drifts)
+	}
+	for _, drift := range report.Drifts {
+		if drift.Kind == projectIndexEntryAdded || drift.Kind == projectIndexEntryModified {
+			t.Fatalf("a derived entry was compared as an authored row: %+v", drift)
+		}
+	}
+}
+
+func projectIndexRecordedFromBuild(t *testing.T, index projectindex.Index) recordedProjectIndex {
+	t.Helper()
+	recorded := recordedProjectIndex{Mode: index.Mode, Coverage: struct {
+		ManagedFiles int `json:"managedFiles"`
+	}{ManagedFiles: index.Coverage.ManagedFiles}}
+	for _, feature := range index.Features {
+		row := recordedFeature{
+			ID: string(feature.ID), Title: feature.Title, Summary: feature.Summary,
+			File: feature.File, Dir: feature.Dir, Depth: feature.Depth, Files: feature.Files,
+		}
+		if feature.Parent != nil {
+			parent := string(*feature.Parent)
+			row.Parent = &parent
+		}
+		for _, entry := range feature.Entries {
+			row.Entries = append(row.Entries, struct {
+				Path    string `json:"path"`
+				Derived bool   `json:"derived"`
+			}{Path: entry.Path, Derived: entry.Derived})
+		}
+		recorded.Features = append(recorded.Features, row)
+	}
+	return recorded
 }
 
 func TestCompareProjectIndexesWithoutIdentityDoesNotClaimBelonging(t *testing.T) {

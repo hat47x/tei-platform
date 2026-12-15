@@ -20,6 +20,8 @@ var KnownWorkspaceSourceRoots = []string{
 	"databases",
 	"environments",
 	"releases",
+	"standard-components",
+	"standard-bindings",
 }
 
 func knownWorkspaceSourceRoot(name string) bool {

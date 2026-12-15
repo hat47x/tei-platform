@@ -738,6 +738,13 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestBothEntrancesAnswerTheSameContractRefusal$",
+      "tests": [
+        "TestBothEntrancesAnswerTheSameContractRefusal"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
       "pattern": "^TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement$|^TestCLIAppliesADeclaredEffectToRealPostgres$|^TestCallableFunctionReadsRealPostgresThroughTheComposedExecutor$|^TestCallableRealizationReadsThroughTheProductViewPath$|^TestCheckRowsJudgesARelationsOwnRowsFromTheCli$|^TestCheckRowsStatesTheDatabaseBoundItApplied$|^TestDBCallBindsTypedDateInputOnRealPostgres$|^TestDBCallBindsTypedDecimalInputOnRealPostgres$|^TestDBCallReadsAndRefusesAWriteThroughReadOnlyTransaction$|^TestDBCallablesChecksDeclarationsAgainstRealPostgres$|^TestDBCallablesListsExistingRoutinesOnRealPostgres$|^TestDBMeasureCommandMeasuresBothFormsOnRealPostgres$|^TestPlanningADeleteActionChangeNeedsTheObservationAwareEntryPoint$|^TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings$|^TestTEIsOwnStoreWritesRowsItsOwnRowCheckReads$|^TestTheCLIConfirmsTheResultInTheSameTransaction$|^TestTheCLIRunsACollectionSaveThroughTheStudioComposition$|^TestTheCollisionIsRefusedFromARealPostgresCatalog$|^TestTheReceiptIdentityNamesTheWholeTarget$|^TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows$|^TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase$|^TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck$",
       "tests": [
         "TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement",

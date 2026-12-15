@@ -44,3 +44,16 @@ Cortex-M0+ の命令列でも例の表と同じ答えを返します
 - **実機への書き込みと実行。** ボードは接続しておらず、スケッチは書き込んでいません。
 - **実データベース。** この例はデータを宣言するだけで、読み取りの実装を持ちません。
 - **理由の文が妥当かどうか。** 規則は値の有無だけを述べます。
+
+## この例のフィーチャ索引
+
+`semantic/dispatch/index.tei.md` は、規則と Data を一つのフィーチャ `dispatch.shipment`
+としてまとめ、規則を先に読む順序を `entry` で宣言しています。
+
+```bash
+go run ./cmd/tei validate -workspace examples/dispatch-reasons
+go run ./cmd/tei project-index -workspace examples/dispatch-reasons -trace dispatch.shipment -format text
+```
+
+索引は意味の正本ではありません。規則と Data の定義はそれぞれの Source にあり、
+`validate` の答えは索引を足しても変わりません。

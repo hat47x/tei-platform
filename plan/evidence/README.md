@@ -2,6 +2,7 @@
 
 要求が受け入れシナリオや検証根拠にどう結び付くかを整理する文書を置きます。要求そのものは[`requirements/`](../../requirements/README.md)、段階判定の記録と実行手順は[`gate/`](../gate/README.md)、現在の実装状況は[`docs/status.md`](../../docs/status.md)を参照してください。
 
+- [フィーチャ索引が局所理解と索引の手動管理をどこまで減らすかの実測](PROJECT_INDEX_LOCAL_UNDERSTANDING_2026-12-15/README.md)（`examples/decision-table`・`examples/dispatch-reasons`・`examples/project-index/nested` で `-trace`/`-format markdown` の出力だけを根拠に6問を評価。変更範囲（`declares`/`readers`）の追加、空の意味の明示、`entry` 省略時の読み順導出（`derived`）、`-recorded` の二重計上防止を実装。S0→S3 の成長試験を含む。意味受理・Build・実行・Consumer読取りは示さない）
 - [標準業務部品の意味的バインディング実装・検証記録](PLUGIN_STANDARD_COMPONENT_BINDING_2026-12-14/README.md)（部品・項目群・Context・標準機能注入のDSL/loaderと製品CLI。4部品8機能のfixture、Workspace宣言のみの経路、診断被覆を確認。実Plugin選択・実DB・Effect・意味受理は未確認。委任先CrowLLMの失敗も記録）
 
 - [U13 http-api結合の往復を実CLIで通した](U13_HTTP_BINDING_ROUNDTRIP_2026-12-10/README.md)（合成Workspaceの`tei validate` ok、`tei operation-api`が経路を導出。参照Workspaceはeffectを宣言しないためnot-derivedのままが正）
