@@ -286,6 +286,8 @@ $env:TEI_TARGET_ADDR = '127.0.0.1:8080'
 
 また、`-build` は OS の一時ディレクトリに作業用ディレクトリを作る。**そのディレクトリ作成が拒否される環境では `TARGET_BUILD_FAILED`（`mkdir …: Access is denied.`）で止まる。** これは宣言や生成器の不具合ではなく、一時ディレクトリの書込み許可の問題である。書込みを許可された場所を `TMP` / `TEMP` に指定して再実行する（例: 作業領域の下）。
 
+ **`-out` の出力先は、コマンドを実行する時点で存在しない名前にする。** 生成はそこへ `codegen-manifest.json` を書いて初めて「自分の世代」だと分かるようにする。先に `mkdir` などで出力先を作ってから実行すると、中身の有無に関わらず `TARGET_PUBLISH_FAILED`（`output directory holds no generation manifest`）で止まる。拒む理由は「この場所が前回の生成物かどうかを判定できない」ためで、**エラーの文章に対処（存在しない出力先を使うか、既に `codegen-manifest.json` を持つ出力先を使う）が書かれている。** 既存の生成へ再生成するときは `-replace` を付ける。上のブロックでは `mktemp -d` が作った作業用ディレクトリの下に `out` を作るため、`out` 自身は存在しない。
+
 実測（2026-12-14、Windows・実PostgreSQL 17.12）: `TMP` を作業領域へ移すと生成とビルドが通り、`binaryDigest` は一致した。起動した画面の受注1001は3行で、数量0の行は `quantity_positive` のみ、単価0の行は `unit_price_positive` のみが `not-satisfied`、受注1002は2行とも両方 `satisfied`、受注1003は `No rows.` だった。これは開発者による手順の動作確認であり、**[初回利用者による完走の受入](#初回利用者による完走の受入)ではない**。
 
 
