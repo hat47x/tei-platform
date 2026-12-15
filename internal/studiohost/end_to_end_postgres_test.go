@@ -12,6 +12,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"tei/internal/driver"
+	"tei/internal/operations"
 	"tei/internal/realization"
 	"tei/internal/semantic/capabilityinvoke"
 	"tei/internal/standardadapter"
@@ -108,6 +109,53 @@ func executionWorkspaceRoot(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return dst
+}
+
+// Check the two fixture meanings without PostgreSQL credentials. The real
+// database test below additionally observes the effect through the Studio entrance.
+func TestExecutionWorkspaceDerivesOnlyTheDeclaredStatusWrite(t *testing.T) {
+	const application = "ledger"
+	const operation = "ledger.update.sales.order"
+	original := referenceWorkspaceRoot(t)
+	appPath := filepath.Join(original, "applications", "ledger", "application.tei")
+	before, err := os.ReadFile(appPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := executionWorkspaceRoot(t)
+	if root == original {
+		t.Fatal("execution workspace must be a separate copy")
+	}
+	after, err := os.ReadFile(appPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Fatal("building the execution workspace changed the reference application")
+	}
+
+	negative, err := workspace.Load(original)
+	if err != nil {
+		t.Fatalf("load reference fixture: %v", err)
+	}
+	if _, err := operations.BuildOperationContract(negative.World, application, operation); err == nil ||
+		!strings.Contains(err.Error(), "more than one persistence mapping reachable") {
+		t.Fatalf("reference fixture must still refuse ambiguous storage: %v", err)
+	}
+
+	execution, err := workspace.Load(root)
+	if err != nil {
+		t.Fatalf("load execution fixture: %v", err)
+	}
+	contract, err := operations.BuildOperationContract(execution.World, application, operation)
+	if err != nil {
+		t.Fatalf("derive execution contract: %v", err)
+	}
+	scope := contract.UpdateScope
+	if scope == nil || !scope.Derived || len(scope.Attributes) != 1 ||
+		scope.Attributes[0] != "sales.order.status" {
+		t.Fatalf("update scope = %+v, want only sales.order.status", scope)
+	}
 }
 
 // singleAdapter hands one adapter to every binding, which is what a Host with a
