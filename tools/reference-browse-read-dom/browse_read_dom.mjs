@@ -80,8 +80,14 @@ try {
     // display position second; a page without that key column carries only
     // the position. Both are read from the header row, so the adapter follows
     // the page rather than assuming one leading cell.
+    // Three shapes are possible: a page that names only the display position
+    // (`row number` first, no key), a page that names the key and then the
+    // position, and a page that names the key with no position column at all.
+    // The identity cells are the leading headers that are not the Query's
+    // values, so they are read from the header row rather than assumed.
     const positionIndex = headers.indexOf("row number");
-    const leadingCount = positionIndex > 0 ? positionIndex + 1 : 1;
+    const leadingCount = positionIndex >= 0 ? positionIndex + 1 : 1;
+    const namesKey = positionIndex !== 0;
     const rows = Array.from(document.querySelectorAll("tbody tr")).map((tr) => {
       const cells = Array.from(tr.querySelectorAll("td"));
       // The answer columns carry a class; the columns the Query selected do
@@ -91,8 +97,8 @@ try {
       const answerCells = Array.from(tr.querySelectorAll("td[class^='answer-']"));
       const valueCount = cells.length - answerCells.length;
       return {
-        key: leadingCount > 1 && cells.length > 0 ? cells[0].textContent.trim() : "",
-        position: cells.length > 0 ? cells[Math.max(0, positionIndex)].textContent.trim() : "",
+        key: namesKey && cells.length > 0 ? cells[0].textContent.trim() : "",
+        position: positionIndex >= 0 && cells.length > 0 ? cells[positionIndex].textContent.trim() : "",
         values: cells.slice(leadingCount, valueCount).map((td) => td.textContent.trim()),
         answers: answerCells.map((td) => {
           const reason = td.querySelector(".reason");
