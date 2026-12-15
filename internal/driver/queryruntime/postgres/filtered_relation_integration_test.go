@@ -151,10 +151,9 @@ func TestFilteredSortedPagedRelationQueryPostgresIntegration(t *testing.T) {
 	// Raw.Columns are the SQL column names the server returned (the mapped
 	// column names are the query result layer's, not the executor's), so the
 	// executor's statement is checked by the tables' column names here.
-	if len(execution.Raw.Columns) != 2 || execution.Raw.Columns[0] != "id" || execution.Raw.Columns[1] != "name" {
-		t.Fatalf("columns=%v, want the SQL column names [id name]", execution.Raw.Columns)
+	if len(execution.Raw.Columns) != 2 || execution.Raw.Columns[0] != "order_id" || execution.Raw.Columns[1] != "name" {
+		t.Fatalf("columns=%v, want the DECLARED result column names [order_id name]", execution.Raw.Columns)
 	}
-
 	// The same statement written explicitly: four active orders, newest first,
 	// offset one, two rows.
 	rows, err := db.QueryContext(ctx, `

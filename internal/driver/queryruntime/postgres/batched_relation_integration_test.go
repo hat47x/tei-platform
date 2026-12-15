@@ -149,9 +149,9 @@ func TestBatchedRelationQueryPostgresIntegration(t *testing.T) {
 	if len(execution.Raw.Rows) != 3 {
 		t.Fatalf("batched read returned %d rows, want 3", len(execution.Raw.Rows))
 	}
-	wantColumns := []string{"id", "name"}
+	wantColumns := []string{"order_id", "name"}
 	if !reflect.DeepEqual(execution.Raw.Columns, wantColumns) {
-		t.Fatalf("columns = %v, want %v", execution.Raw.Columns, wantColumns)
+		t.Fatalf("columns = %v, want the DECLARED result column names %v: the answer is keyed to the declaration, not to the database columns", execution.Raw.Columns, wantColumns)
 	}
 	if want := [][]any{{"O1", "Alice"}, {"O2", "Alice"}, {"O3", "Bob"}}; !reflect.DeepEqual(execution.Raw.Rows, want) {
 		t.Fatalf("rows = %v, want %v", execution.Raw.Rows, want)

@@ -63,7 +63,7 @@ func (b *RelationQuerySQL) buildColumns(mappings []persistence.Mapping) ([]strin
 	var cols []string
 	rootTable := persistenceTable(b.Resolved.RootData.ID, mappings)
 	for _, col := range b.Resolved.Query.ResultColumns {
-		table, column, err := lookupColumn(col.Attribute, mappings)
+		_, column, err := lookupColumn(col.Attribute, mappings)
 		if err != nil {
 			return nil, err
 		}
@@ -73,14 +73,22 @@ func (b *RelationQuerySQL) buildColumns(mappings []persistence.Mapping) ([]strin
 		if dataID := dataOfAttribute(col.Attribute, mappings); dataID != "" {
 			qualifier = b.qualifierFor(dataID, mappings)
 		}
-		fragments := []string{table, column}
-		_ = fragments
 		ref := fmt.Sprintf("%s.%s", qualifier, column)
-		if seen[ref] {
+		// The statement names its result columns after the DECLARED result
+		// columns, not after the database columns. Without the alias a joined
+		// query hands back "id"/"name" while the semantic mapping that turns the
+		// answer into attribute values looks for "order_id"/"name", so a real
+		// execution could not be mapped at all. The alias is the seam where the
+		// declaration and the database column meet.
+		name, nameErr := resultColumnName(col.Column)
+		if nameErr != nil {
+			return nil, nameErr
+		}
+		if seen[name] {
 			continue
 		}
-		seen[ref] = true
-		cols = append(cols, ref)
+		seen[name] = true
+		cols = append(cols, fmt.Sprintf("%s AS %s", ref, name))
 	}
 	if len(cols) == 0 {
 		return nil, fmt.Errorf("relation query %s has no resolvable result columns", b.Resolved.Query.ID)
@@ -319,6 +327,30 @@ func (b *RelationQuerySQL) buildOrderBy() ([]sqlgen.OrderClause, error) {
 		})
 	}
 	return orderBy, nil
+}
+
+// resultColumnName validates the name a result column is answered under and
+// returns it unchanged when it is a safe bare identifier. The name is written
+// into the statement as text, so it is checked rather than quoted: a name that
+// is not a plain identifier could not be trusted in either dialect without a
+// quoting rule this builder does not have, and refusing it keeps the caller's
+// declaration from putting arbitrary text where a column alias belongs.
+func resultColumnName(name string) (string, error) {
+	if name == "" {
+		return "", fmt.Errorf("a result column states no name; the answer could not be keyed to the declaration")
+	}
+	for i, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r == '_':
+		case r >= '0' && r <= '9':
+			if i == 0 {
+				return "", fmt.Errorf("result column name %q starts with a digit; the alias would not be a plain identifier in every dialect", name)
+			}
+		default:
+			return "", fmt.Errorf("result column name %q holds %q; a result column alias must be a plain identifier (letters, digits, underscore)", name, r)
+		}
+	}
+	return name, nil
 }
 
 func persistenceTable(dataID core.CanonicalID, mappings []persistence.Mapping) string {

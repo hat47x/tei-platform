@@ -604,9 +604,10 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "TestStandardCRUDUpdateAgainstIsolatedPostgres",
+      "pattern": "TestStandardCRUDUpdateAgainstIsolatedPostgres|^TestTheSameRelationQueryAnswersTheSameOnTwoProviders$",
       "tests": [
-        "TestStandardCRUDUpdateAgainstIsolatedPostgres"
+        "TestStandardCRUDUpdateAgainstIsolatedPostgres",
+        "TestTheSameRelationQueryAnswersTheSameOnTwoProviders"
       ]
     },
     {
