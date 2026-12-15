@@ -98,6 +98,7 @@ func commandCatalog() cliCommandCatalog {
 		modelDocumentDraftCommandDecl.record(),
 		modelDocumentReconcileCommandDecl.record(),
 		workspaceFilesCommandDecl.record(),
+		projectIndexCommandDecl.record(),
 		recipesCommandDecl.record(),
 		settingsSheetsCommandDecl.record(),
 		messagesCommandDecl.record(),
@@ -152,6 +153,7 @@ func commandCatalog() cliCommandCatalog {
 		reaEvidenceCommandDecl.record(),
 		adoptionPlanCommandDecl.record(),
 		graphCommandDecl.record(),
+		aelCommandDecl.record(),
 	}
 	fillFlagNameSets(commands)
 	fillSubcommandSets(commands)
@@ -171,7 +173,11 @@ var selfParsedFlagNames = map[string]struct {
 }{
 	// The parent command dispatches to per-subcommand parsers before the shared
 	// FlagSet exists. It has no global flag grammar; see each subcommand's help.
-	"three-element":            {nil, nil},
+	"three-element": {nil, nil},
+	// ael parses its own FlagSet before the shared one exists. Every flag is
+	// optional: check defaults to the repository root and the declaration path
+	// under it, and verify without -only runs the whole set.
+	"ael":                      {nil, []string{"root", "declaration", "format", "fail-on", "only"}},
 	"business-procedure":       {[]string{"workspace", "procedure"}, nil},
 	"external-candidates":      {[]string{"evidence-path", "tool-version", "observation-id", "relation-id"}, []string{"expected-evidence-id", "expected-received-digest", "expected-source-revision"}},
 	"model catalog":            {[]string{"workspace"}, []string{"namespace"}},

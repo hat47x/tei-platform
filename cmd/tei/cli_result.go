@@ -141,6 +141,10 @@ const (
 	resultModeReview        = "review"
 	resultModeBundle        = "bundle"
 	resultModeConcept       = "concept"
+	// resultModeTrace selects one feature's reading path from the project-index
+	// map. It is a different result shape from the whole map, so it is part of
+	// the advertised contract.
+	resultModeTrace = "trace"
 	// resultModeInventoryDetail selects one plugin's row plus the report-level
 	// context; resultModeInventoryDiagnose restricts the report to rows that
 	// carry a reason code. Both are plugin-inventory shapes (#4376).
@@ -177,7 +181,7 @@ const (
 // separate contract decision recorded on #2354.
 func isResultEnvelopeCommand(command string) bool {
 	switch command {
-	case "workspace-files", "source-index", "requirements", "okf-bundle", "operations-manual",
+	case "workspace-files", "project-index", "source-index", "requirements", "okf-bundle", "operations-manual",
 		"plugin-lock", "plugin-resolve", "plugin-runtime-plan", "plugin-inventory",
 		"plugin-plan", "plugin-plan-recheck", "plugin-package-sign", "plugin-trust-directory", "plugin-revocation-list", "plugin-package-verify", "plugin-package-adoption", "plugin-package-switch",
 		"plugin-catalog-search", "plugin-package-conformance", "plugin-dependency-closure",

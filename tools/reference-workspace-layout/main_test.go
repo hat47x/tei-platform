@@ -337,3 +337,30 @@ func TestClassifyDocumentedTeiCloneStaysAViolation(t *testing.T) {
 		t.Fatal("a documented second clone of the TEI repository was not reported as a violation")
 	}
 }
+
+// TestMentionsEntryRequiresPathBoundary pins the boundary rule: a short root
+// directory name must not match the tail of another entry's path ("ta" inside
+// "data/"), while the shapes a README actually writes still count.
+func TestMentionsEntryRequiresPathBoundary(t *testing.T) {
+	cases := []struct {
+		name   string
+		readme string
+		base   string
+		want   bool
+	}{
+		{"link", "| research | [`algocompose/`](algocompose/) |", "algocompose", true},
+		{"table cell", "| `perf-forecast/` | prototype |", "perf-forecast", true},
+		{"plain prose", "see shellgei-data/ for the corpus", "shellgei-data", true},
+		{"start of text", "X-TEA/ holds the upstream corpus", "X-TEA", true},
+		{"tail of another entry", "| `data/` | data directory |", "ta", false},
+		{"prefix of another entry", "| `algocompose/` | research |", "algo", false},
+		{"absent", "no projects named here", "absent", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := mentionsEntry(tc.readme, tc.base); got != tc.want {
+				t.Fatalf("mentionsEntry(%q, %q) = %v, want %v", tc.readme, tc.base, got, tc.want)
+			}
+		})
+	}
+}

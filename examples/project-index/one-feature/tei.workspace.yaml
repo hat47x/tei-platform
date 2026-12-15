@@ -1,0 +1,6 @@
+workspace: project_index_one_feature
+formatVersion: 1
+sources:
+  - semantic
+languages:
+  - tei.authoring/v1

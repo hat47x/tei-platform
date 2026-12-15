@@ -17,6 +17,7 @@ on:
       - reference/tei-rule-shape/**
       - internal/codegen/goemit/**
       - internal/codegen/workspaceinput/**
+      - internal/codegen/conformance/**
       - tools/reference-rule-go-generator/**
       - tools/reference-rule-shape-stage-reentry/**
       - tools/reference-go-build-with-supply/**
@@ -61,7 +62,12 @@ jobs:
           set -euo pipefail
           py="$(command -v python || command -v python3)"
           "$py" -B tools/reference-rule-shape-stage-reentry/stage_reentry.py --self-test
-          go test -count=1 ./tools/reference-rule-go-generator/ ./internal/codegen/goemit/ ./internal/codegen/workspaceinput/
+          # The conformance kit is a generator test kit (#5776): its cases fix the
+          # expected output, the diagnostics and the example answers, and it must
+          # refuse a case whose expected output disagrees. It runs here because this
+          # job already triggers on internal/codegen changes; before this line the
+          # kit's tests were selected by no workflow at all.
+          go test -count=1 ./tools/reference-rule-go-generator/ ./internal/codegen/goemit/ ./internal/codegen/workspaceinput/ ./internal/codegen/conformance/...
 
       - name: Stage1 and Stage2 generate from the changed definition
         shell: bash

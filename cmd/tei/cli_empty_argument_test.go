@@ -37,6 +37,7 @@ func TestEmptyStringArgumentsAreRejected(t *testing.T) {
 		"trace":             {"mode", "direction", "expected-fingerprint", "scope", "subject-kind", "subject-id"},
 		"inspect":           {"subject-kind", "subject-id"},
 		"source-index":      {"subject-kind"},
+		"project-index":     {"trace"},
 		"okf-bundle":        {"root", "concept", "workspace", "expected-bundle-revision"},
 		"knowledge-context": {"disclose"},
 		"plugin-lock":       {"environment"},
@@ -167,6 +168,13 @@ func TestEmptyStringArgumentsInBuiltProcess(t *testing.T) {
 			!strings.Contains(stdout, flag+" must not be an empty string") {
 			t.Fatalf("%s empty string: exit=%d %q", flag, code, stdout)
 		}
+	}
+	project := []string{"project-index", "-workspace", filepath.Join(testRepositoryRoot(t), "testdata", "project-index", "nested")}
+	if code, stdout := run(project...); code != 0 || !strings.Contains(stdout, `"indexed"`) {
+		t.Fatalf("omitted project-index -trace: exit=%d %q", code, stdout)
+	}
+	if code, stdout := run(append(project, "-trace", "")...); code != 2 || !strings.Contains(stdout, "INVALID_ARGUMENT") || !strings.Contains(stdout, "-trace must not be an empty string") {
+		t.Fatalf("empty project-index -trace: exit=%d %q", code, stdout)
 	}
 	// model catalog uses its own FlagSet; the rule still applies.
 	if code, stdout := run("model", "catalog", "-workspace", filepath.Join(testRepositoryRoot(t), "reference", "workspace"), "-namespace", ""); code != 2 ||

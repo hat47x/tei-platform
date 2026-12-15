@@ -1,3 +1,7 @@
+// Package identity holds the single Go implementation of the minimal logical
+// identifier, reference, numeric version and default name derivation that the
+// rest of TEI shares. The current rules are preserved here; this package does
+// not settle the identifier model a future Service Contract would use.
 package identity
 
 import (

@@ -36,7 +36,7 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader) ([]byte, erro
 		if !ok {
 			return nil, fmt.Errorf("Rule %s was selected but produced no generated function", rule.ID)
 		}
-		entry := callerEntry{Rule: rule, Check: trace.Check, Within: trace.WithinHigh != "", Presence: rule.Presence, RequiredIf: rule.RequiredIf}
+		entry := callerEntry{Rule: rule, Check: trace.Check, Within: trace.WithinHigh != "", ReadsPresence: rule.Presence || rule.RequiredIf}
 		if rule.RelationUnique || rule.NoOverlap || rule.RowComparison {
 			relationEntries = append(relationEntries, entry)
 			continue
@@ -64,6 +64,7 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader) ([]byte, erro
 		b.WriteString("\t\"html/template\"\n")
 		b.WriteString("\t\"io\"\n")
 		b.WriteString("\t\"math/big\"\n")
+		b.WriteString("\t\"net\"\n")
 		b.WriteString("\t\"net/http\"\n")
 		b.WriteString("\t\"os\"\n")
 		b.WriteString("\t\"sort\"\n")
@@ -76,6 +77,7 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader) ([]byte, erro
 		b.WriteString("\t\"fmt\"\n")
 		b.WriteString("\t\"io\"\n")
 		b.WriteString("\t\"math/big\"\n")
+		b.WriteString("\t\"net\"\n")
 		b.WriteString("\t\"net/http\"\n")
 		b.WriteString("\t\"os\"\n")
 		b.WriteString("\t\"sort\"\n")
@@ -143,7 +145,7 @@ func readRecord(input io.Reader) (record, error) {
 	b.WriteString("\t\tfmt.Fprintln(os.Stderr, \"invalid record:\", err)\n")
 	b.WriteString("\t\tos.Exit(1)\n")
 	b.WriteString("\t}\n")
-	b.WriteString("\tresults := evaluate(row)\n")
+	b.WriteString("\tresults, _ := evaluate(row)\n")
 	b.WriteString("\tid := make([]string, 0, len(results))\n")
 	b.WriteString("\tfor rule := range results {\n")
 	b.WriteString("\t\tid = append(id, rule)\n")
@@ -191,7 +193,7 @@ func readRecord(input io.Reader) (record, error) {
 		b.WriteString("\t}\n")
 		b.WriteString("\trows := reading.Rows\n")
 		b.WriteString("\tfor i, row := range rows {\n")
-		b.WriteString("\t\tresults := evaluate(recordOf(row))\n")
+		b.WriteString("\t\tresults, _ := evaluate(recordOf(row))\n")
 		b.WriteString("\t\tid := make([]string, 0, len(results))\n")
 		b.WriteString("\t\tfor rule := range results {\n")
 		b.WriteString("\t\t\tid = append(id, rule)\n")
@@ -215,27 +217,29 @@ func readRecord(input io.Reader) (record, error) {
 		b.WriteString("\treturn text, \"\", false\n")
 		b.WriteString("}\n\n")
 	}
-	b.WriteString("// evaluate asks every generated Rule about the same record.\n")
-	b.WriteString("func evaluate(row record) map[string]string {\n")
+	b.WriteString("// evaluate asks every generated Rule about the same record. It returns the\n")
+	b.WriteString("// answers and, for each Rule that answered undecided, the reason the product\n")
+	b.WriteString("// read reports for the same record.\n")
+	b.WriteString("func evaluate(row record) (map[string]string, map[string]string) {\n")
 	b.WriteString("\tresults := make(map[string]string, ")
 	fmt.Fprintf(&b, "%d)\n", len(entries))
+	b.WriteString("\treasons := make(map[string]string, ")
+	fmt.Fprintf(&b, "%d)\n", len(entries))
 	for _, e := range entries {
-		fmt.Fprintf(&b, "\tresults[%q] = ", e.Rule.ID)
+		fmt.Fprintf(&b, "\tresults[%q], reasons[%q] = ", e.Rule.ID, e.Rule.ID)
 		if e.Rule.LimitAttribute != "" {
 			fmt.Fprintf(&b, "readAtMost(%q, %q, %q, %q, row, %s)\n", e.Rule.Attribute, e.Rule.AttributeType, e.Rule.LimitAttributeType, e.Rule.LimitAttribute, e.Check)
 		} else if e.Rule.FloorAttribute != "" {
 			fmt.Fprintf(&b, "readAtLeast(%q, %q, %q, %q, row, %s)\n", e.Rule.Attribute, e.Rule.AttributeType, e.Rule.FloorAttributeType, e.Rule.FloorAttribute, e.Check)
-		} else if e.RequiredIf {
-			fmt.Fprintf(&b, "readRequiredIf(%q, %q, row, %s)\n", e.Rule.Attribute, e.Rule.ComparedAttribute, e.Check)
-		} else if e.Presence {
-			fmt.Fprintf(&b, "readPresence(%q, row, %s)\n", e.Rule.Attribute, e.Check)
+		} else if e.ReadsPresence {
+			fmt.Fprintf(&b, "readPresence(row, %s)\n", e.Check)
 		} else if e.Within {
 			fmt.Fprintf(&b, "readWithin(%q, %q, %q, row, %s)\n", e.Rule.AttributeType, e.Rule.HighAttributeType, e.Rule.HighAttribute, e.Check)
 		} else {
 			fmt.Fprintf(&b, "readPositive(%q, %q, row, %s)\n", e.Rule.Attribute, e.Rule.AttributeType, e.Check)
 		}
 	}
-	b.WriteString("\treturn results\n")
+	b.WriteString("\treturn results, reasons\n")
 	b.WriteString("}\n\n")
 	if len(relationEntries) != 0 {
 		writeRelationEmitter(&b, relationEntries)
@@ -287,11 +291,18 @@ func readRecord(input io.Reader) (record, error) {
 		b.WriteString("\t\tw.Header().Set(\"TEI-Coverage-Why\", reading.Why)\n")
 		b.WriteString("\t\trows := reading.Rows\n")
 		b.WriteString("\t\tanswers := make([]map[string]string, 0, len(rows))\n")
+		b.WriteString("\t\trowReasons := make([]map[string]string, 0, len(rows))\n")
 		b.WriteString("\t\tfor _, row := range rows {\n")
-		b.WriteString("\t\t\tanswers = append(answers, evaluate(recordOf(row)))\n")
+		b.WriteString("\t\t\trowAnswers, reasons := evaluate(recordOf(row))\n")
+		b.WriteString("\t\t\tanswers = append(answers, rowAnswers)\n")
+		b.WriteString("\t\t\trowReasons = append(rowReasons, reasons)\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tbody := any(answers)\n")
+		b.WriteString("\t\tif r.URL.Query().Get(\"reasons\") == \"1\" {\n")
+		b.WriteString("\t\t\tbody = map[string]any{\"coverage\": reading.Coverage, \"why\": reading.Why, \"answers\": answers, \"reasons\": rowReasons}\n")
 		b.WriteString("\t\t}\n")
 		b.WriteString("\t\tw.Header().Set(\"Content-Type\", \"application/json\")\n")
-		b.WriteString("\t\tif err := json.NewEncoder(w).Encode(answers); err != nil {\n")
+		b.WriteString("\t\tif err := json.NewEncoder(w).Encode(body); err != nil {\n")
 		b.WriteString("\t\t\thttp.Error(w, err.Error(), http.StatusInternalServerError)\n")
 		b.WriteString("\t\t}\n")
 		b.WriteString("\t})\n")
@@ -364,14 +375,24 @@ func serve() {
 			http.Error(w, "invalid record: "+err.Error(), http.StatusBadRequest)
 			return
 		}
+		answers, reasons := evaluate(row)
+		body := any(answers)
+		if r.URL.Query().Get("reasons") == "1" {
+			body = map[string]any{"answers": answers, "reasons": reasons}
+		}
 		w.Header().Set("Content-Type", "application/json")
 		encoder := json.NewEncoder(w)
-		if err := encoder.Encode(evaluate(row)); err != nil {
+		if err := encoder.Encode(body); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
 	})
-	fmt.Fprintln(os.Stderr, "serving on", addr)
-	if err := http.ListenAndServe(addr, mux); err != nil {
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	fmt.Fprintln(os.Stderr, "serving on", listener.Addr().String())
+	if err := http.Serve(listener, mux); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -385,16 +406,22 @@ func serve() {
 		writeScreenHandler(&b, reader, rules)
 	}
 	b.WriteString(`// readPositive reads one attribute and evaluates the generated check.
-// A value the record does not hold, or holds as null, is undecided; so is a
-// value the declared type cannot carry.
-func readPositive(attribute, attributeType string, row record, check func(*big.Rat) Result) string {
+// A value the record does not hold, or holds as null, is undecided and keeps
+// the reason the product read reports for the same attribute.
+func readPositive(attribute, attributeType string, row record, check func(*big.Rat) Result) (string, string) {
 	value, state := row.number(attribute, attributeType)
 	switch state {
 	case "present":
-		return string(check(value))
+		return string(check(value)), ""
 	default:
-		return string(Undecided)
+		return string(Undecided), rowReason("value-"+state, attribute)
 	}
+}
+
+// rowReason renders the undecided reason of one row rule the way the product
+// read reports it: the reason word and the attribute it is about.
+func rowReason(reason, attribute string) string {
+	return fmt.Sprintf("%s (attribute %s)", reason, attribute)
 }
 // number returns the value of attribute and how the record holds it. The
 // declared type decides which parser reads the value, so a value the type
@@ -429,21 +456,37 @@ func (r record) number(attribute, attributeType string) (*big.Rat, string) {
 `)
 	if hasAtMost(entries) {
 		b.WriteString(`
-// readAtMost reads the value and limit using their declared types.
-func readAtMost(valueAttribute, valueType, limitType, limitAttribute string, row record, check func(*big.Rat, *big.Rat) Result) string {
-	value, _ := row.number(valueAttribute, valueType)
-	limit, _ := row.number(limitAttribute, limitType)
-	return string(check(value, limit))
+// readAtMost reads the value and limit using their declared types. The first
+// input that cannot be compared keeps its own reason, in the order the
+// declaration lists the inputs.
+func readAtMost(valueAttribute, valueType, limitType, limitAttribute string, row record, check func(*big.Rat, *big.Rat) Result) (string, string) {
+	value, valueState := row.number(valueAttribute, valueType)
+	if valueState != "present" {
+		return string(Undecided), rowReason("value-"+valueState, valueAttribute)
+	}
+	limit, limitState := row.number(limitAttribute, limitType)
+	if limitState != "present" {
+		return string(Undecided), rowReason("value-"+limitState, limitAttribute)
+	}
+	return string(check(value, limit)), ""
 }
 `)
 	}
 	if hasAtLeast(entries) {
 		b.WriteString(`
-// readAtLeast reads the value and floor using their declared types.
-func readAtLeast(valueAttribute, valueType, floorType, floorAttribute string, row record, check func(*big.Rat, *big.Rat) Result) string {
-	value, _ := row.number(valueAttribute, valueType)
-	floor, _ := row.number(floorAttribute, floorType)
-	return string(check(value, floor))
+// readAtLeast reads the value and floor using their declared types. The first
+// input that cannot be compared keeps its own reason, in the order the
+// declaration lists the inputs.
+func readAtLeast(valueAttribute, valueType, floorType, floorAttribute string, row record, check func(*big.Rat, *big.Rat) Result) (string, string) {
+	value, valueState := row.number(valueAttribute, valueType)
+	if valueState != "present" {
+		return string(Undecided), rowReason("value-"+valueState, valueAttribute)
+	}
+	floor, floorState := row.number(floorAttribute, floorType)
+	if floorState != "present" {
+		return string(Undecided), rowReason("value-"+floorState, floorAttribute)
+	}
+	return string(check(value, floor)), ""
 }
 `)
 	}
@@ -455,32 +498,46 @@ func readAtLeast(valueAttribute, valueType, floorType, floorAttribute string, ro
 // readWithin reads the attributes a generated within check binds and evaluates
 // it with a known Read Attempt. The value and its upper bound may have
 // different declared types, so each is read with its own parser.
-func readWithin(valueType, highType, highAttribute string, row record, check func(func(string) (WithinReading, error)) (Result, string, error)) string {
+func readWithin(valueType, highType, highAttribute string, row record, check func(func(string) (WithinReading, error)) (Result, string, error)) (string, string) {
+	// firstMissing names the first bound attribute the record does not hold, in
+	// the order the check reads them, so an undecided answer keeps that
+	// attribute's own reason.
+	firstMissing := ""
 	read := func(attribute string) (WithinReading, error) {
 		typ := valueType
 		if attribute == highAttribute {
 			typ = highType
 		}
 		value, state := row.number(attribute, typ)
+		if state != "present" && firstMissing == "" {
+			firstMissing = attribute
+		}
 		return WithinReading{State: state, Value: value, Attempt: "application", AttemptKnown: true}, nil
 	}
-	result, _, err := check(read)
+	result, reason, err := check(read)
 	if err != nil {
-		return "error:" + err.Error()
+		return "error:" + err.Error(), ""
 	}
-	return string(result)
+	if result == Undecided && reason != "" && firstMissing != "" {
+		return string(result), rowReason(reason, firstMissing)
+	}
+	return string(result), ""
 }
 `)
 	}
 	if hasPresence(entries) {
 		b.WriteString(`
-// readPresence reports whether the attribute was read and holds a value.
-// A missing key was never fetched; a nil value was read and holds null.
-func readPresence(attribute string, row record, check func(func(string) (PresenceReading, error)) (Result, string, error)) string {
+// readPresence follows the check's own read order. In particular, required-if
+// asks for the trigger first. A null is a fetched value, not a missing key.
+func readPresence(row record, check func(func(string) (PresenceReading, error)) (Result, string, error)) (string, string) {
+	firstMissing := ""
 	read := func(name string) (PresenceReading, error) {
 		value, fetched := row[name]
 		switch {
 		case !fetched:
+			if firstMissing == "" {
+				firstMissing = name
+			}
 			return PresenceReading{State: "not-fetched"}, nil
 		case value == nil:
 			return PresenceReading{State: "null"}, nil
@@ -488,36 +545,14 @@ func readPresence(attribute string, row record, check func(func(string) (Presenc
 			return PresenceReading{State: "present"}, nil
 		}
 	}
-	result, _, err := check(read)
+	result, reason, err := check(read)
 	if err != nil {
-		return "error:" + err.Error()
+		return "error:" + err.Error(), ""
 	}
-	return string(result)
-}
-`)
+	if result == Undecided && reason != "" && firstMissing != "" {
+		return string(result), rowReason(reason, firstMissing)
 	}
-	if hasRequiredIf(entries) {
-		b.WriteString(`
-// readRequiredIf reports the presence of the required attribute and of the
-// attribute that triggers it. A missing key was never fetched; a nil value was
-// read and holds null.
-func readRequiredIf(requiredAttribute, triggerAttribute string, row record, check func(func(string) (PresenceReading, error)) (Result, string, error)) string {
-	read := func(name string) (PresenceReading, error) {
-		value, fetched := row[name]
-		switch {
-		case !fetched:
-			return PresenceReading{State: "not-fetched"}, nil
-		case value == nil:
-			return PresenceReading{State: "null"}, nil
-		default:
-			return PresenceReading{State: "present"}, nil
-		}
-	}
-	result, _, err := check(read)
-	if err != nil {
-		return "error:" + err.Error()
-	}
-	return string(result)
+	return string(result), ""
 }
 `)
 	}
@@ -533,11 +568,29 @@ func readRequiredIf(requiredAttribute, triggerAttribute string, row record, chec
 // only the reader helpers it needs, so a build that carries one kind never
 // mentions a type the program does not define.
 func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
-	hasKey, hasOverlap, hasRow := false, false, false
+	hasKey, hasOverlap, hasRow, hasDay, hasPresenceRow, hasTextRow, hasTruthRow, hasRange, hasAny := false, false, false, false, false, false, false, false, false
 	for _, entry := range relationEntries {
 		switch {
 		case entry.Rule.RowComparison:
 			hasRow = true
+			if isDayRowKind(entry.Rule.RowKind) {
+				hasDay = true
+			}
+			if isPresenceRowKind(entry.Rule.RowKind) {
+				hasPresenceRow = true
+			}
+			if isTextRowKind(entry.Rule.RowKind) {
+				hasTextRow = true
+			}
+			if isTruthRowKind(entry.Rule.RowKind) {
+				hasTruthRow = true
+			}
+			if isRangeRowKind(entry.Rule.RowKind) {
+				hasRange = true
+			}
+			if isAnyRowKind(entry.Rule.RowKind) {
+				hasAny = true
+			}
 		case entry.Rule.NoOverlap:
 			hasOverlap = true
 		default:
@@ -545,7 +598,7 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 		}
 	}
 
-	structFields := []string{"\tID string\n", "\tKind string\n"}
+	structFields := []string{"\tID string\n", "\tKind string\n", "\tRelation string\n"}
 	if hasKey {
 		structFields = append(structFields, "\tAttribute string\n",
 			"\tKeyCheck func([]RelationKeyReading, string) (Result, string, error)\n")
@@ -556,11 +609,40 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 			"\tOpenEnded bool\n", "\tGrouped bool\n",
 			"\tOverlapCheck func([]PeriodRow, string, bool, bool) (Result, string, string, error)\n")
 	}
-	if hasRow {
+	if hasRow || hasDay || hasPresenceRow || hasTextRow || hasTruthRow || hasRange || hasAny {
 		structFields = append(structFields,
 			"\tValueColumn string\n", "\tLimitColumn string\n", "\tLimitValue string\n",
-			"\tValueAbsentAs string\n", "\tLimitAbsentAs string\n", "\tRowPolicy string\n",
+			"\tValueAbsentAs string\n", "\tLimitAbsentAs string\n", "\tRowPolicy string\n")
+	}
+	if hasRange {
+		structFields = append(structFields,
+			"\tLowColumn string\n", "\tLowValue string\n", "\tHighColumn string\n", "\tHighValue string\n",
+			"\tRangeCheck func([]NumberReading, []NumberReading, []NumberReading, string, string) (Result, string, string, error)\n")
+	}
+	if hasAny {
+		structFields = append(structFields,
+			"\tValueKind string\n", "\tOtherKind string\n",
+			"\tAnyCheck func([]AnyReading, []AnyReading, string, string) (Result, string, string, error)\n")
+	}
+	if hasRow {
+		structFields = append(structFields,
 			"\tRowCheck func([]NumberReading, []NumberReading, string, string) (Result, string, string, error)\n")
+	}
+	if hasDay {
+		structFields = append(structFields,
+			"\tDayCheck func([]RelationDateReading, []RelationDateReading, string, string) (Result, string, string, error)\n")
+	}
+	if hasPresenceRow {
+		structFields = append(structFields,
+			"\tPresenceCheck func([]PresenceReading, string, string) (Result, string, string, error)\n")
+	}
+	if hasTextRow {
+		structFields = append(structFields,
+			"\tTextCheck func([]TextReading, []TextReading, string, string) (Result, string, string, error)\n")
+	}
+	if hasTruthRow {
+		structFields = append(structFields,
+			"\tTruthCheck func([]TruthReading, string, string) (Result, string, string, error)\n")
 	}
 	b.WriteString("// relationRule is one relation rule this build answers.\n")
 	b.WriteString("type relationRule struct {\n")
@@ -573,19 +655,89 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 	for _, entry := range relationEntries {
 		switch {
 		case entry.Rule.RowComparison:
-			fmt.Fprintf(b, "\t{ID: %q, Kind: %q, ValueColumn: %q, LimitColumn: %q, LimitValue: %q, ValueAbsentAs: %q, LimitAbsentAs: %q, RowPolicy: %q, RowCheck: %s},\n",
-				entry.Rule.ID, entry.Rule.RowKind, entry.Rule.Attribute, entry.Rule.LimitColumn,
+			if isDayRowKind(entry.Rule.RowKind) {
+				fmt.Fprintf(b, "\t{ID: %q, Kind: %q, Relation: %q, ValueColumn: %q, LimitColumn: %q, LimitValue: %q, ValueAbsentAs: %q, LimitAbsentAs: %q, RowPolicy: %q, DayCheck: %s},\n",
+					entry.Rule.ID, entry.Rule.RowKind, entry.Rule.Relation, entry.Rule.Attribute, entry.Rule.LimitColumn,
+					entry.Rule.LimitValue, entry.Rule.ValueAbsentAs, entry.Rule.LimitAbsentAs,
+					entry.Rule.RowPolicy, entry.Check)
+				continue
+			}
+			if isPresenceRowKind(entry.Rule.RowKind) {
+				fmt.Fprintf(b, "\t{ID: %q, Kind: %q, Relation: %q, ValueColumn: %q, RowPolicy: %q, PresenceCheck: %s},\n",
+					entry.Rule.ID, entry.Rule.RowKind, entry.Rule.Relation, entry.Rule.Attribute,
+					entry.Rule.RowPolicy, entry.Check)
+				continue
+			}
+			if isTextRowKind(entry.Rule.RowKind) {
+				fmt.Fprintf(b, "\t{ID: %q, Kind: %q, Relation: %q, ValueColumn: %q, LimitColumn: %q, LimitValue: %q, LimitAbsentAs: %q, RowPolicy: %q, TextCheck: %s},\n",
+					entry.Rule.ID, entry.Rule.RowKind, entry.Rule.Relation, entry.Rule.Attribute, entry.Rule.LimitColumn,
+					entry.Rule.LimitValue, entry.Rule.LimitAbsentAs,
+					entry.Rule.RowPolicy, entry.Check)
+				continue
+			}
+			if isTruthRowKind(entry.Rule.RowKind) {
+				fmt.Fprintf(b, "\t{ID: %q, Kind: %q, Relation: %q, ValueColumn: %q, ValueAbsentAs: %q, RowPolicy: %q, TruthCheck: %s},\n",
+					entry.Rule.ID, entry.Rule.RowKind, entry.Rule.Relation, entry.Rule.Attribute,
+					entry.Rule.ValueAbsentAs, entry.Rule.RowPolicy, entry.Check)
+				continue
+			}
+			if isRangeRowKind(entry.Rule.RowKind) {
+				fmt.Fprintf(b, "\t{ID: %q, Kind: %q, Relation: %q, ValueColumn: %q, LowColumn: %q, LowValue: %q, HighColumn: %q, HighValue: %q, RowPolicy: %q, RangeCheck: %s},\n",
+					entry.Rule.ID, entry.Rule.RowKind, entry.Rule.Relation, entry.Rule.Attribute,
+					entry.Rule.LowColumn, entry.Rule.LowValue, entry.Rule.HighColumn, entry.Rule.HighValue,
+					entry.Rule.RowPolicy, entry.Check)
+				continue
+			}
+			if isAnyRowKind(entry.Rule.RowKind) {
+				fmt.Fprintf(b, "\t{ID: %q, Kind: %q, Relation: %q, ValueColumn: %q, ValueKind: %q, LimitColumn: %q, LimitValue: %q, OtherKind: %q, RowPolicy: %q, AnyCheck: %s},\n",
+					entry.Rule.ID, entry.Rule.RowKind, entry.Rule.Relation, entry.Rule.Attribute,
+					entry.Rule.ValueKind, entry.Rule.LimitColumn, entry.Rule.LimitValue, entry.Rule.OtherKind,
+					entry.Rule.RowPolicy, entry.Check)
+				continue
+			}
+			fmt.Fprintf(b, "\t{ID: %q, Kind: %q, Relation: %q, ValueColumn: %q, LimitColumn: %q, LimitValue: %q, ValueAbsentAs: %q, LimitAbsentAs: %q, RowPolicy: %q, RowCheck: %s},\n",
+				entry.Rule.ID, entry.Rule.RowKind, entry.Rule.Relation, entry.Rule.Attribute, entry.Rule.LimitColumn,
 				entry.Rule.LimitValue, entry.Rule.ValueAbsentAs, entry.Rule.LimitAbsentAs,
 				entry.Rule.RowPolicy, entry.Check)
 		case entry.Rule.NoOverlap:
-			fmt.Fprintf(b, "\t{ID: %q, Kind: \"no-overlap\", Start: %q, End: %q, Group: %q, OpenEnded: %t, Grouped: %t, OverlapCheck: %s},\n",
-				entry.Rule.ID, entry.Rule.OverlapStart, entry.Rule.OverlapEnd, entry.Rule.OverlapGroup,
+			fmt.Fprintf(b, "\t{ID: %q, Kind: \"no-overlap\", Relation: %q, Start: %q, End: %q, Group: %q, OpenEnded: %t, Grouped: %t, OverlapCheck: %s},\n",
+				entry.Rule.ID, entry.Rule.Relation, entry.Rule.OverlapStart, entry.Rule.OverlapEnd, entry.Rule.OverlapGroup,
 				entry.Rule.OpenEnded, entry.Rule.Grouped, entry.Check)
 		default:
-			fmt.Fprintf(b, "\t{ID: %q, Kind: \"relation-unique\", Attribute: %q, KeyCheck: %s},\n",
-				entry.Rule.ID, entry.Rule.RelationKey, entry.Check)
+			fmt.Fprintf(b, "\t{ID: %q, Kind: \"relation-unique\", Relation: %q, Attribute: %q, KeyCheck: %s},\n",
+				entry.Rule.ID, entry.Rule.Relation, entry.Rule.RelationKey, entry.Check)
 		}
 	}
+	b.WriteString("}\n\n")
+	b.WriteString("// relationReason renders one undecided reason the way the product read\n")
+	b.WriteString("// reports it: the reason word and the attribute, or the relation and the\n")
+	b.WriteString("// attribute, it is about. The generated application and `tei view` therefore\n")
+	b.WriteString("// say the same sentence for the same reason.\n")
+	b.WriteString("func relationReason(reason, about, relation string) string {\n")
+	b.WriteString("\tif reason == \"\" {\n")
+	b.WriteString("\t\treturn \"\"\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tif relation == \"\" {\n")
+	b.WriteString("\t\treturn fmt.Sprintf(\"%s (attribute %s)\", reason, about)\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\treturn fmt.Sprintf(\"%s (relation %s / attribute %s)\", reason, relation, about)\n")
+	b.WriteString("}\n\n")
+	b.WriteString("// relationReasonScope is the relation a reason names. A relation rule whose\n")
+	b.WriteString("// answer is about the relation as a whole names it for every reason; a\n")
+	b.WriteString("// row-set comparison names it only when the reason is about the relation\n")
+	b.WriteString("// rather than about one row's value.\n")
+	b.WriteString("func relationReasonScope(reason, relation, kind string) string {\n")
+	b.WriteString("\tif reason == \"\" || relation == \"\" {\n")
+	b.WriteString("\t\treturn \"\"\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tif kind == \"no-overlap\" || kind == \"relation-unique\" {\n")
+	b.WriteString("\t\treturn relation\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tswitch reason {\n")
+	b.WriteString("\tcase \"relation-partially-read\", \"relation-key-not-fetched\", \"relation-key-null\":\n")
+	b.WriteString("\t\treturn relation\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\treturn \"\"\n")
 	b.WriteString("}\n\n")
 
 	if hasOverlap {
@@ -661,6 +813,203 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 		b.WriteString("}\n\n")
 	}
 
+	if hasDay {
+		b.WriteString("// readDayColumn reads one date column as normalised days. A day the\n")
+		b.WriteString("// database returned in another layout is an error, not a day this reader\n")
+		b.WriteString("// invented. An absent day is read as `open` only when the declaration says\n")
+		b.WriteString("// so, and open is the far end for the direction the rule asks.\n")
+		b.WriteString("func readDayColumn(rows []readerRow, attribute, absentAs, openDay string) ([]RelationDateReading, error) {\n")
+		b.WriteString("\tcolumn := make([]RelationDateReading, 0, len(rows))\n")
+		b.WriteString("\tfor _, row := range rows {\n")
+		b.WriteString("\t\tvalue, fetched := row[attribute]\n")
+		b.WriteString("\t\tif !fetched {\n")
+		b.WriteString("\t\t\tcolumn = append(column, RelationDateReading{State: \"not-fetched\"})\n")
+		b.WriteString("\t\t\tcontinue\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tif value == nil {\n")
+		b.WriteString("\t\t\tif absentAs == \"open\" {\n")
+		b.WriteString("\t\t\t\tcolumn = append(column, RelationDateReading{State: \"present\", Day: openDay})\n")
+		b.WriteString("\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tcolumn = append(column, RelationDateReading{State: \"null\"})\n")
+		b.WriteString("\t\t\tcontinue\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tday, err := normalizeRelationDay(*value)\n")
+		b.WriteString("\t\tif err != nil {\n")
+		b.WriteString("\t\t\treturn nil, fmt.Errorf(\"day comparison reads %s: %w\", attribute, err)\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tcolumn = append(column, RelationDateReading{State: \"present\", Day: day})\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\treturn column, nil\n")
+		b.WriteString("}\n\n")
+		b.WriteString("// constantDays fills one calendar day over every row: a constant is\n")
+		b.WriteString("// present in each row and cannot be absent.\n")
+		b.WriteString("func constantDays(text string, width int) []RelationDateReading {\n")
+		b.WriteString("\tday, err := normalizeRelationDay(text)\n")
+		b.WriteString("\tif err != nil {\n")
+		b.WriteString("\t\tday = text\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\tcolumn := make([]RelationDateReading, 0, width)\n")
+		b.WriteString("\tfor i := 0; i < width; i++ {\n")
+		b.WriteString("\t\tcolumn = append(column, RelationDateReading{State: \"present\", Day: day})\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\treturn column\n")
+		b.WriteString("}\n\n")
+		b.WriteString("// openDay is the day an absent day reads as, when the declaration says `open`:\n")
+		b.WriteString("// the earliest day leaves a lower bound empty, the last day an upper one.\n")
+		b.WriteString("func openDay(kind string) string {\n")
+		b.WriteString("\tswitch kind {\n")
+		b.WriteString("\tcase \"every-not-before\", \"some-before\":\n")
+		b.WriteString("\t\treturn \"0001-01-01\"\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\treturn \"9999-12-31\"\n")
+		b.WriteString("}\n\n")
+	}
+
+	if hasPresenceRow {
+		b.WriteString("// readPresenceColumn reads whether each row holds a value. A missing key\n")
+		b.WriteString("// was never fetched; a nil value was read and holds no value. The two\n")
+		b.WriteString("// states stay apart, because only one of them is about the data.\n")
+		b.WriteString("func readPresenceColumn(rows []readerRow, attribute string) []PresenceReading {\n")
+		b.WriteString("\tcolumn := make([]PresenceReading, 0, len(rows))\n")
+		b.WriteString("\tfor _, row := range rows {\n")
+		b.WriteString("\t\tvalue, fetched := row[attribute]\n")
+		b.WriteString("\t\tswitch {\n")
+		b.WriteString("\t\tcase !fetched:\n")
+		b.WriteString("\t\t\tcolumn = append(column, PresenceReading{State: \"not-fetched\"})\n")
+		b.WriteString("\t\tcase value == nil:\n")
+		b.WriteString("\t\t\tcolumn = append(column, PresenceReading{State: \"null\"})\n")
+		b.WriteString("\t\tdefault:\n")
+		b.WriteString("\t\t\tcolumn = append(column, PresenceReading{State: \"present\"})\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\treturn column\n")
+		b.WriteString("}\n\n")
+	}
+	if hasTextRow {
+		b.WriteString("// readTextColumn reads one text column. A missing key was never fetched;\n")
+		b.WriteString("// a nil value was read and holds no text. An absent text is read as the\n")
+		b.WriteString("// empty text only when the declaration says `absent as empty`.\n")
+		b.WriteString("func readTextColumn(rows []readerRow, attribute, absentAs string) []TextReading {\n")
+		b.WriteString("\tcolumn := make([]TextReading, 0, len(rows))\n")
+		b.WriteString("\tfor _, row := range rows {\n")
+		b.WriteString("\t\tvalue, fetched := row[attribute]\n")
+		b.WriteString("\t\tswitch {\n")
+		b.WriteString("\t\tcase !fetched:\n")
+		b.WriteString("\t\t\tcolumn = append(column, TextReading{State: \"not-fetched\"})\n")
+		b.WriteString("\t\tcase value == nil:\n")
+		b.WriteString("\t\t\tif absentAs == \"empty\" {\n")
+		b.WriteString("\t\t\t\tcolumn = append(column, TextReading{State: \"present\"})\n")
+		b.WriteString("\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tcolumn = append(column, TextReading{State: \"null\"})\n")
+		b.WriteString("\t\tdefault:\n")
+		b.WriteString("\t\t\tcolumn = append(column, TextReading{State: \"present\", Text: *value})\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\treturn column\n")
+		b.WriteString("}\n\n")
+		b.WriteString("// constantTexts fills one text constant over every row: a constant is\n")
+		b.WriteString("// present in each row and cannot be absent.\n")
+		b.WriteString("func constantTexts(text string, width int) []TextReading {\n")
+		b.WriteString("\tcolumn := make([]TextReading, 0, width)\n")
+		b.WriteString("\tfor i := 0; i < width; i++ {\n")
+		b.WriteString("\t\tcolumn = append(column, TextReading{State: \"present\", Text: text})\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\treturn column\n")
+		b.WriteString("}\n\n")
+	}
+
+	if hasTruthRow {
+		b.WriteString("// readTruthColumn reads one truth column. A missing key was never fetched;\n")
+		b.WriteString("// a nil value was read and holds no truth. A truth the database returned in\n")
+		b.WriteString("// another spelling is an error, not a truth this reader guessed.\n")
+		b.WriteString("func readTruthColumn(rows []readerRow, attribute, absentAs string) ([]TruthReading, error) {\n")
+		b.WriteString("\tcolumn := make([]TruthReading, 0, len(rows))\n")
+		b.WriteString("\tfor _, row := range rows {\n")
+		b.WriteString("\t\tvalue, fetched := row[attribute]\n")
+		b.WriteString("\t\tswitch {\n")
+		b.WriteString("\t\tcase !fetched:\n")
+		b.WriteString("\t\t\tcolumn = append(column, TruthReading{State: \"not-fetched\"})\n")
+		b.WriteString("\t\tcase value == nil:\n")
+		b.WriteString("\t\t\tif absentAs == \"false\" {\n")
+		b.WriteString("\t\t\t\tcolumn = append(column, TruthReading{State: \"present\"})\n")
+		b.WriteString("\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tcolumn = append(column, TruthReading{State: \"null\"})\n")
+		b.WriteString("\t\tdefault:\n")
+		b.WriteString("\t\t\tswitch *value {\n")
+		b.WriteString("\t\t\tcase \"true\", \"t\", \"1\":\n")
+		b.WriteString("\t\t\t\tcolumn = append(column, TruthReading{State: \"present\", Truth: true})\n")
+		b.WriteString("\t\t\tcase \"false\", \"f\", \"0\":\n")
+		b.WriteString("\t\t\t\tcolumn = append(column, TruthReading{State: \"present\"})\n")
+		b.WriteString("\t\t\tdefault:\n")
+		b.WriteString("\t\t\t\treturn nil, fmt.Errorf(\"truth comparison reads %s: %q is not a truth\", attribute, *value)\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\treturn column, nil\n")
+		b.WriteString("}\n\n")
+	}
+
+	if hasAny {
+		b.WriteString("// normalizeAny writes one value of an any input the one way the comparison\n")
+		b.WriteString("// compares it. A value the declared type cannot carry is an error, not a\n")
+		b.WriteString("// value this reader guessed.\n")
+		b.WriteString("func normalizeAny(text, kind string) (string, error) {\n")
+		b.WriteString("\tswitch kind {\n")
+		b.WriteString("\tcase \"number\":\n")
+		b.WriteString("\t\tvalue, err := ParseDecimal(text)\n")
+		b.WriteString("\t\tif err != nil {\n")
+		b.WriteString("\t\t\treturn \"\", err\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\treturn value.RatString(), nil\n")
+		b.WriteString("\tcase \"date\":\n")
+		b.WriteString("\t\treturn normalizeRelationDay(text)\n")
+		b.WriteString("\tcase \"truth\":\n")
+		b.WriteString("\t\tswitch text {\n")
+		b.WriteString("\t\tcase \"true\", \"t\", \"1\":\n")
+		b.WriteString("\t\t\treturn \"true\", nil\n")
+		b.WriteString("\t\tcase \"false\", \"f\", \"0\":\n")
+		b.WriteString("\t\t\treturn \"false\", nil\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\treturn \"\", fmt.Errorf(\"any comparison reads %q as a truth\", text)\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\treturn text, nil\n")
+		b.WriteString("}\n\n")
+		b.WriteString("// readAnyColumn reads one any column, keeping the type each value was read\n")
+		b.WriteString("// as. The kind comes from the declared type of the Attribute.\n")
+		b.WriteString("func readAnyColumn(rows []readerRow, attribute, kind string) ([]AnyReading, error) {\n")
+		b.WriteString("\tcolumn := make([]AnyReading, 0, len(rows))\n")
+		b.WriteString("\tfor _, row := range rows {\n")
+		b.WriteString("\t\tvalue, fetched := row[attribute]\n")
+		b.WriteString("\t\tif !fetched {\n")
+		b.WriteString("\t\t\tcolumn = append(column, AnyReading{State: \"not-fetched\"})\n")
+		b.WriteString("\t\t\tcontinue\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tif value == nil {\n")
+		b.WriteString("\t\t\tcolumn = append(column, AnyReading{State: \"null\"})\n")
+		b.WriteString("\t\t\tcontinue\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tcanonical, err := normalizeAny(*value, kind)\n")
+		b.WriteString("\t\tif err != nil {\n")
+		b.WriteString("\t\t\treturn nil, fmt.Errorf(\"any comparison reads %s: %w\", attribute, err)\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tcolumn = append(column, AnyReading{State: \"present\", Kind: kind, Canonical: canonical})\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\treturn column, nil\n")
+		b.WriteString("}\n\n")
+		b.WriteString("// constantAny fills one any constant over every row: a constant is present\n")
+		b.WriteString("// in each row and cannot be absent.\n")
+		b.WriteString("func constantAny(kind, canonical string, width int) []AnyReading {\n")
+		b.WriteString("\tcolumn := make([]AnyReading, 0, width)\n")
+		b.WriteString("\tfor i := 0; i < width; i++ {\n")
+		b.WriteString("\t\tcolumn = append(column, AnyReading{State: \"present\", Kind: kind, Canonical: canonical})\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\treturn column\n")
+		b.WriteString("}\n\n")
+	}
+
 	b.WriteString("// evaluateRelations asks every relation rule about the rows one read\n")
 	b.WriteString("// returned. A counterexample that was seen settles the rule; \"none\" is\n")
 	b.WriteString("// satisfied only when the read covered every row of the relation.\n")
@@ -669,8 +1018,173 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 	b.WriteString("\treasons := make(map[string]string, len(relationRules))\n")
 	b.WriteString("\tabouts := make(map[string]string, len(relationRules))\n")
 	b.WriteString("\tfor _, rule := range relationRules {\n")
+	if hasAny {
+		b.WriteString("\t\tif rule.Kind == \"any-every-same-as\" || rule.Kind == \"any-every-different-from\" || rule.Kind == \"any-some-same-as\" || rule.Kind == \"any-some-different-from\" {\n")
+		b.WriteString("\t\t\tvalues, err := readAnyColumn(rows, rule.ValueColumn, rule.ValueKind)\n")
+		b.WriteString("\t\t\tif err != nil {\n")
+		b.WriteString("\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
+		b.WriteString("\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tvar others []AnyReading\n")
+		b.WriteString("\t\t\tif rule.LimitColumn != \"\" {\n")
+		b.WriteString("\t\t\t\tothers, err = readAnyColumn(rows, rule.LimitColumn, rule.OtherKind)\n")
+		b.WriteString("\t\t\t\tif err != nil {\n")
+		b.WriteString("\t\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
+		b.WriteString("\t\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t\t}\n")
+		b.WriteString("\t\t\t} else {\n")
+		b.WriteString("\t\t\t\tothers = constantAny(rule.OtherKind, rule.LimitValue, len(rows))\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tresult, reason, about, err := rule.AnyCheck(values, others, coverage, rule.RowPolicy)\n")
+		b.WriteString("\t\t\tif err != nil {\n")
+		b.WriteString("\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
+		b.WriteString("\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tanswers[rule.ID] = string(result)\n")
+		b.WriteString("\t\t\tif reason != \"\" {\n")
+		b.WriteString("\t\t\t\treasons[rule.ID] = relationReason(reason, about, relationReasonScope(reason, rule.Relation, rule.Kind))\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tif about != \"\" {\n")
+		b.WriteString("\t\t\t\tabouts[rule.ID] = about\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tcontinue\n")
+		b.WriteString("\t\t}\n")
+	}
+	if hasRange {
+		b.WriteString("\t\tif rule.Kind == \"every-within\" || rule.Kind == \"some-outside\" {\n")
+		b.WriteString("\t\t\tvalues, err := readNumberColumn(rows, rule.ValueColumn, \"\")\n")
+		b.WriteString("\t\t\tif err != nil {\n")
+		b.WriteString("\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
+		b.WriteString("\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tlows := constantNumbers(rule.LowValue, len(rows))\n")
+		b.WriteString("\t\t\tif rule.LowColumn != \"\" {\n")
+		b.WriteString("\t\t\t\tlows, err = readNumberColumn(rows, rule.LowColumn, \"\")\n")
+		b.WriteString("\t\t\t\tif err != nil {\n")
+		b.WriteString("\t\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
+		b.WriteString("\t\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t\t}\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\thighs := constantNumbers(rule.HighValue, len(rows))\n")
+		b.WriteString("\t\t\tif rule.HighColumn != \"\" {\n")
+		b.WriteString("\t\t\t\thighs, err = readNumberColumn(rows, rule.HighColumn, \"\")\n")
+		b.WriteString("\t\t\t\tif err != nil {\n")
+		b.WriteString("\t\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
+		b.WriteString("\t\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t\t}\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tresult, reason, about, err := rule.RangeCheck(values, lows, highs, coverage, rule.RowPolicy)\n")
+		b.WriteString("\t\t\tif err != nil {\n")
+		b.WriteString("\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
+		b.WriteString("\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tanswers[rule.ID] = string(result)\n")
+		b.WriteString("\t\t\tif reason != \"\" {\n")
+		b.WriteString("\t\t\t\treasons[rule.ID] = relationReason(reason, about, relationReasonScope(reason, rule.Relation, rule.Kind))\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tif about != \"\" {\n")
+		b.WriteString("\t\t\t\tabouts[rule.ID] = about\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tcontinue\n")
+		b.WriteString("\t\t}\n")
+	}
+	if hasTruthRow {
+		b.WriteString("\t\tif rule.Kind == \"every-is-true\" || rule.Kind == \"every-is-false\" || rule.Kind == \"some-is-true\" || rule.Kind == \"some-is-false\" {\n")
+		b.WriteString("\t\t\tvalues, err := readTruthColumn(rows, rule.ValueColumn, rule.ValueAbsentAs)\n")
+		b.WriteString("\t\t\tif err != nil {\n")
+		b.WriteString("\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
+		b.WriteString("\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tresult, reason, about, err := rule.TruthCheck(values, coverage, rule.RowPolicy)\n")
+		b.WriteString("\t\t\tif err != nil {\n")
+		b.WriteString("\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
+		b.WriteString("\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tanswers[rule.ID] = string(result)\n")
+		b.WriteString("\t\t\tif reason != \"\" {\n")
+		b.WriteString("\t\t\t\treasons[rule.ID] = relationReason(reason, about, relationReasonScope(reason, rule.Relation, rule.Kind))\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tif about != \"\" {\n")
+		b.WriteString("\t\t\t\tabouts[rule.ID] = about\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tcontinue\n")
+		b.WriteString("\t\t}\n")
+	}
+	if hasTextRow {
+		b.WriteString("\t\tif rule.Kind == \"every-non-empty\" || rule.Kind == \"some-empty\" || rule.Kind == \"every-same-as\" || rule.Kind == \"some-different-from\" {\n")
+		b.WriteString("\t\t\tvalues := readTextColumn(rows, rule.ValueColumn, rule.ValueAbsentAs)\n")
+		b.WriteString("\t\t\tvar others []TextReading\n")
+		b.WriteString("\t\t\tif rule.Kind == \"every-same-as\" || rule.Kind == \"some-different-from\" {\n")
+		b.WriteString("\t\t\t\tothers = constantTexts(rule.LimitValue, len(rows))\n")
+		b.WriteString("\t\t\t\tif rule.LimitColumn != \"\" {\n")
+		b.WriteString("\t\t\t\t\tothers = readTextColumn(rows, rule.LimitColumn, rule.LimitAbsentAs)\n")
+		b.WriteString("\t\t\t\t}\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tresult, reason, about, err := rule.TextCheck(values, others, coverage, rule.RowPolicy)\n")
+		b.WriteString("\t\t\tif err != nil {\n")
+		b.WriteString("\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
+		b.WriteString("\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tanswers[rule.ID] = string(result)\n")
+		b.WriteString("\t\t\tif reason != \"\" {\n")
+		b.WriteString("\t\t\t\treasons[rule.ID] = relationReason(reason, about, relationReasonScope(reason, rule.Relation, rule.Kind))\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tif about != \"\" {\n")
+		b.WriteString("\t\t\t\tabouts[rule.ID] = about\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tcontinue\n")
+		b.WriteString("\t\t}\n")
+	}
+	if hasPresenceRow {
+		b.WriteString("\t\tif rule.Kind == \"every-present\" || rule.Kind == \"every-absent\" || rule.Kind == \"some-present\" || rule.Kind == \"some-absent\" {\n")
+		b.WriteString("\t\t\tvalues := readPresenceColumn(rows, rule.ValueColumn)\n")
+		b.WriteString("\t\t\tresult, reason, about, err := rule.PresenceCheck(values, coverage, rule.RowPolicy)\n")
+		b.WriteString("\t\t\tif err != nil {\n")
+		b.WriteString("\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
+		b.WriteString("\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tanswers[rule.ID] = string(result)\n")
+		b.WriteString("\t\t\tif reason != \"\" {\n")
+		b.WriteString("\t\t\t\treasons[rule.ID] = relationReason(reason, about, relationReasonScope(reason, rule.Relation, rule.Kind))\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tif about != \"\" {\n")
+		b.WriteString("\t\t\t\tabouts[rule.ID] = about\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tcontinue\n")
+		b.WriteString("\t\t}\n")
+	}
+	if hasDay {
+		b.WriteString("\t\tif rule.Kind == \"every-not-before\" || rule.Kind == \"every-not-after\" || rule.Kind == \"some-before\" || rule.Kind == \"some-after\" {\n")
+		b.WriteString("\t\t\tvalues, err := readDayColumn(rows, rule.ValueColumn, rule.ValueAbsentAs, openDay(rule.Kind))\n")
+		b.WriteString("\t\t\tif err != nil {\n")
+		b.WriteString("\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
+		b.WriteString("\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tbounds := constantDays(rule.LimitValue, len(rows))\n")
+		b.WriteString("\t\t\tif rule.LimitColumn != \"\" {\n")
+		b.WriteString("\t\t\t\tbounds, err = readDayColumn(rows, rule.LimitColumn, rule.LimitAbsentAs, openDay(rule.Kind))\n")
+		b.WriteString("\t\t\t\tif err != nil {\n")
+		b.WriteString("\t\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
+		b.WriteString("\t\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t\t}\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tresult, reason, about, err := rule.DayCheck(values, bounds, coverage, rule.RowPolicy)\n")
+		b.WriteString("\t\t\tif err != nil {\n")
+		b.WriteString("\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
+		b.WriteString("\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tanswers[rule.ID] = string(result)\n")
+		b.WriteString("\t\t\tif reason != \"\" {\n")
+		b.WriteString("\t\t\t\treasons[rule.ID] = relationReason(reason, about, relationReasonScope(reason, rule.Relation, rule.Kind))\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tif about != \"\" {\n")
+		b.WriteString("\t\t\t\tabouts[rule.ID] = about\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tcontinue\n")
+		b.WriteString("\t\t}\n")
+	}
 	if hasRow {
-		b.WriteString("\t\tif rule.Kind == \"every-at-most\" || rule.Kind == \"every-at-least\" || rule.Kind == \"some-above\" || rule.Kind == \"some-below\" {\n")
+		b.WriteString("\t\tif rule.Kind == \"every-at-most\" || rule.Kind == \"every-at-least\" || rule.Kind == \"some-above\" || rule.Kind == \"some-below\" || rule.Kind == \"every-non-negative\" || rule.Kind == \"every-non-zero\" || rule.Kind == \"some-zero\" || rule.Kind == \"some-negative\" {\n")
 		b.WriteString("\t\t\tvalues, err := readNumberColumn(rows, rule.ValueColumn, rule.ValueAbsentAs)\n")
 		b.WriteString("\t\t\tif err != nil {\n")
 		b.WriteString("\t\t\t\tanswers[rule.ID] = \"error:\" + err.Error()\n")
@@ -691,7 +1205,7 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 		b.WriteString("\t\t\t}\n")
 		b.WriteString("\t\t\tanswers[rule.ID] = string(result)\n")
 		b.WriteString("\t\t\tif reason != \"\" {\n")
-		b.WriteString("\t\t\t\treasons[rule.ID] = reason\n")
+		b.WriteString("\t\t\t\treasons[rule.ID] = relationReason(reason, about, relationReasonScope(reason, rule.Relation, rule.Kind))\n")
 		b.WriteString("\t\t\t}\n")
 		b.WriteString("\t\t\tif about != \"\" {\n")
 		b.WriteString("\t\t\t\tabouts[rule.ID] = about\n")
@@ -732,7 +1246,7 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 		b.WriteString("\t\t\t}\n")
 		b.WriteString("\t\t\tanswers[rule.ID] = string(result)\n")
 		b.WriteString("\t\t\tif reason != \"\" {\n")
-		b.WriteString("\t\t\t\treasons[rule.ID] = reason\n")
+		b.WriteString("\t\t\t\treasons[rule.ID] = relationReason(reason, about, relationReasonScope(reason, rule.Relation, rule.Kind))\n")
 		b.WriteString("\t\t\t}\n")
 		b.WriteString("\t\t\tif about != \"\" {\n")
 		b.WriteString("\t\t\t\tabouts[rule.ID] = about\n")
@@ -760,7 +1274,7 @@ func writeRelationEmitter(b *bytes.Buffer, relationEntries []callerEntry) {
 		b.WriteString("\t\t}\n")
 		b.WriteString("\t\tanswers[rule.ID] = string(result)\n")
 		b.WriteString("\t\tif reason != \"\" {\n")
-		b.WriteString("\t\t\treasons[rule.ID] = reason\n")
+		b.WriteString("\t\t\treasons[rule.ID] = relationReason(reason, rule.Attribute, relationReasonScope(reason, rule.Relation, rule.Kind))\n")
 		b.WriteString("\t\t}\n")
 	}
 	b.WriteString("\t}\n")
@@ -787,18 +1301,7 @@ func hasAtLeast(entries []callerEntry) bool {
 
 func hasPresence(entries []callerEntry) bool {
 	for _, entry := range entries {
-		if entry.Presence {
-			return true
-		}
-	}
-	return false
-}
-
-// hasRequiredIf reports whether an emitted check reads two attributes to decide
-// a required-if rule.
-func hasRequiredIf(entries []callerEntry) bool {
-	for _, entry := range entries {
-		if entry.RequiredIf {
+		if entry.ReadsPresence {
 			return true
 		}
 	}
@@ -828,11 +1331,68 @@ func hasInteger(entries []callerEntry) bool {
 	return false
 }
 
+// isDayRowKind reports whether a row comparison reads a day of each row and
+// compares it with the row's deadline or cut-off.
+func isDayRowKind(kind string) bool {
+	switch kind {
+	case "every-not-before", "every-not-after", "some-before", "some-after":
+		return true
+	}
+	return false
+}
+
+// isPresenceRowKind reports whether a row comparison asks, of every row,
+// whether the row holds a value.
+func isPresenceRowKind(kind string) bool {
+	switch kind {
+	case "every-present", "every-absent", "some-present", "some-absent":
+		return true
+	}
+	return false
+}
+
+// isTextRowKind reports whether a row comparison reads texts of the relation.
+func isTextRowKind(kind string) bool {
+	switch kind {
+	case "every-non-empty", "some-empty", "every-same-as", "some-different-from":
+		return true
+	}
+	return false
+}
+
+// isAnyRowKind reports whether a row comparison compares values of any declared
+// type.
+func isAnyRowKind(kind string) bool {
+	switch kind {
+	case "any-every-same-as", "any-every-different-from", "any-some-same-as", "any-some-different-from":
+		return true
+	}
+	return false
+}
+
+// isRangeRowKind reports whether a row comparison reads a low and a high bound.
+func isRangeRowKind(kind string) bool {
+	switch kind {
+	case "every-within", "some-outside":
+		return true
+	}
+	return false
+}
+
+// isTruthRowKind reports whether a row comparison asks, of every row, whether
+// the row's truth is true or false.
+func isTruthRowKind(kind string) bool {
+	switch kind {
+	case "every-is-true", "every-is-false", "some-is-true", "some-is-false":
+		return true
+	}
+	return false
+}
+
 // callerEntry is one Rule the generated caller asks about.
 type callerEntry struct {
-	Rule       Rule
-	Check      string
-	Within     bool
-	Presence   bool
-	RequiredIf bool
+	Rule          Rule
+	Check         string
+	Within        bool
+	ReadsPresence bool
 }

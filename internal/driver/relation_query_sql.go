@@ -67,10 +67,15 @@ func (b *RelationQuerySQL) buildColumns(mappings []persistence.Mapping) ([]strin
 		if err != nil {
 			return nil, err
 		}
-		if table == "" {
-			table = rootTable
+		// The qualifier comes from the Data the attribute belongs to: a joined
+		// Data is only reachable through the alias its JOIN introduced.
+		qualifier := rootTable
+		if dataID := dataOfAttribute(col.Attribute, mappings); dataID != "" {
+			qualifier = b.qualifierFor(dataID, mappings)
 		}
-		ref := fmt.Sprintf("%s.%s", table, column)
+		fragments := []string{table, column}
+		_ = fragments
+		ref := fmt.Sprintf("%s.%s", qualifier, column)
 		if seen[ref] {
 			continue
 		}
@@ -87,6 +92,13 @@ func (b *RelationQuerySQL) buildJoins(mappings []persistence.Mapping) ([]sqlgen.
 	var joins []sqlgen.JoinClause
 	for i, step := range b.Resolved.Steps {
 		if step.JoinTable != "" {
+			// A many-to-many step reaches its target THROUGH the join table:
+			// the source is joined to the join table by the key whose source
+			// attribute belongs to the source Data, and the target is joined to
+			// the join table by the key whose source attribute belongs to the
+			// TARGET Data. Which key is which is read from the attributes, not
+			// from the order they were listed in, and every reference is a
+			// column of the mapped table (never the attribute name).
 			joinTable := persistenceTable(core.CanonicalID(step.JoinTable), mappings)
 			if joinTable == "" {
 				return nil, fmt.Errorf("no persistence mapping for join table %s in step %d", step.JoinTable, i)
@@ -95,13 +107,65 @@ func (b *RelationQuerySQL) buildJoins(mappings []persistence.Mapping) ([]sqlgen.
 			if step.Step.Alias != "" {
 				alias = step.Step.Alias
 			}
+			targetAlias := fmt.Sprintf("rel_%d_target", i)
+			var sourceJoin, targetJoin []sqlgen.Condition
+			keyed := map[core.CanonicalID]bool{}
+			for _, key := range step.Relation.Keys {
+				side := dataOfAttribute(key.SourceAttribute, mappings)
+				joinTableColumn, _, err := lookupColumn(key.TargetAttribute, mappings)
+				joinTableData := dataOfAttribute(key.TargetAttribute, mappings)
+				if err != nil {
+					return nil, err
+				}
+				if joinTableData != "" && joinTableData != core.CanonicalID(step.JoinTable) {
+					return nil, fmt.Errorf("relation %s key %s does not name a column of the join table %s", step.Relation.ID, key.TargetAttribute, step.JoinTable)
+				}
+				_ = joinTableColumn
+				switch side {
+				case step.Source.ID:
+					_, sourceColumn, err := lookupColumn(key.SourceAttribute, mappings)
+					if err != nil {
+						return nil, err
+					}
+					_, targetColumn, err := lookupColumn(key.TargetAttribute, mappings)
+					if err != nil {
+						return nil, err
+					}
+					sourceJoin = append(sourceJoin, sqlgen.Condition{
+						Expression: fmt.Sprintf("%s.%s = %s.%s", b.qualifierFor(step.Source.ID, mappings), sourceColumn, alias, targetColumn),
+						LogicalOp:  "AND",
+					})
+					keyed[step.Source.ID] = true
+				case step.Target.ID:
+					_, joinColumn, err := lookupColumn(key.TargetAttribute, mappings)
+					if err != nil {
+						return nil, err
+					}
+					_, targetColumn, err := lookupColumn(key.SourceAttribute, mappings)
+					if err != nil {
+						return nil, err
+					}
+					targetJoin = append(targetJoin, sqlgen.Condition{
+						Expression: fmt.Sprintf("%s.%s = %s.%s", alias, joinColumn, targetAlias, targetColumn),
+						LogicalOp:  "AND",
+					})
+					keyed[step.Target.ID] = true
+				default:
+					return nil, fmt.Errorf("relation %s key %s->%s belongs to neither the source %s nor the target %s through the join table %s",
+						step.Relation.ID, key.SourceAttribute, key.TargetAttribute, step.Source.ID, step.Target.ID, step.JoinTable)
+				}
+			}
+			if !keyed[step.Source.ID] || !keyed[step.Target.ID] {
+				return nil, fmt.Errorf("relation %s through join table %s does not key both the source %s and the target %s",
+					step.Relation.ID, step.JoinTable, step.Source.ID, step.Target.ID)
+			}
+			sourceJoin[0].LogicalOp = ""
+			targetJoin[0].LogicalOp = ""
 			joins = append(joins, sqlgen.JoinClause{
 				Kind:  "LEFT",
 				Table: joinTable,
 				Alias: alias,
-				On: []sqlgen.Condition{
-					{Column: fmt.Sprintf("%s.%s", persistenceTable(step.Source.ID, mappings), lookupSourceKey(step.Relation.Keys)), Operator: "=", Value: fmt.Sprintf("%s.%s", alias, lookupTargetKey(step.Relation.Keys))},
-				},
+				On:    sourceJoin,
 			})
 			targetTable := persistenceTable(step.Target.ID, mappings)
 			if targetTable == "" {
@@ -110,10 +174,8 @@ func (b *RelationQuerySQL) buildJoins(mappings []persistence.Mapping) ([]sqlgen.
 			joins = append(joins, sqlgen.JoinClause{
 				Kind:  "LEFT",
 				Table: targetTable,
-				Alias: fmt.Sprintf("rel_%d_target", i),
-				On: []sqlgen.Condition{
-					{Column: fmt.Sprintf("%s.%s", alias, lookupTargetKey(step.Relation.Keys)), Operator: "=", Value: fmt.Sprintf("%s.%s", targetTable, lookupSourceKey(step.Relation.Keys))},
-				},
+				Alias: targetAlias,
+				On:    targetJoin,
 			})
 			continue
 		}
@@ -200,13 +262,12 @@ func (b *RelationQuerySQL) buildJoinCondition(step query.ResolvedRelationStep, m
 		if srcTable == "" || tgtTable == "" {
 			return nil, fmt.Errorf("missing persistence mapping for join between %s and %s", step.Source.ID, step.Target.ID)
 		}
-		srcRef := fmt.Sprintf("%s.%s", srcTable, srcCol)
-		tgtRef := fmt.Sprintf("%s.%s", tgtTable, tgtCol)
+		// A join compares two columns, so it is written as a raw expression:
+		// the structured Column/Operator/Value form binds Value as a query
+		// parameter, which turns the join into "column = $n".
 		conditions = append(conditions, sqlgen.Condition{
-			Column:    srcRef,
-			Operator:  "=",
-			Value:     tgtRef,
-			LogicalOp: "AND",
+			Expression: fmt.Sprintf("%s.%s = %s.%s", b.qualifierFor(step.Source.ID, mappings), srcCol, b.qualifierFor(step.Target.ID, mappings), tgtCol),
+			LogicalOp:  "AND",
 		})
 	}
 	if len(conditions) == 0 {
@@ -278,6 +339,57 @@ func lookupColumn(attr core.CanonicalID, mappings []persistence.Mapping) (table,
 		}
 	}
 	return "", "", fmt.Errorf("no persistence mapping for attribute %s", attr)
+}
+
+// stepAlias is the SQL alias a step's joined Data is reachable through. A
+// step without a join table joins the target data directly under this alias;
+// a step with a join table first joins the join table under it and then the
+// target data under rel_<i>_target.
+func stepAlias(i int, step query.ResolvedRelationStep) string {
+	if step.Step.Alias != "" {
+		return step.Step.Alias
+	}
+	return fmt.Sprintf("rel_%d", i)
+}
+
+// qualifierFor returns the expression a result column of dataID is read
+// through: the root data is named by its table, and a joined data by the alias
+// the FROM clause gave it. Referring to a joined table by its own name is
+// invalid SQL once the join states an alias, which is why the column list and
+// the join conditions share this one resolution.
+func (b *RelationQuerySQL) qualifierFor(dataID core.CanonicalID, mappings []persistence.Mapping) string {
+	if dataID == b.Resolved.RootData.ID {
+		return persistenceTable(dataID, mappings)
+	}
+	for i, step := range b.Resolved.Steps {
+		alias := stepAlias(i, step)
+		if step.JoinTable != "" {
+			if core.CanonicalID(step.JoinTable) == dataID {
+				return alias
+			}
+			if step.Target.ID == dataID {
+				return fmt.Sprintf("rel_%d_target", i)
+			}
+			continue
+		}
+		if step.Target.ID == dataID {
+			return alias
+		}
+	}
+	return persistenceTable(dataID, mappings)
+}
+
+// dataOfAttribute names the Data that declares one attribute, so a column
+// reference can be read through the alias of the Data it belongs to.
+func dataOfAttribute(attr core.CanonicalID, mappings []persistence.Mapping) core.CanonicalID {
+	for _, m := range mappings {
+		for _, col := range m.Columns {
+			if col.Attribute == attr {
+				return m.SemanticData
+			}
+		}
+	}
+	return ""
 }
 
 func intPtr(n int) *int {

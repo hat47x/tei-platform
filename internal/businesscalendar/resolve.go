@@ -2,10 +2,12 @@ package businesscalendar
 
 import (
 	"fmt"
+	"sort"
 	"time"
 
 	"tei/internal/core"
 	"tei/internal/ir"
+	"tei/internal/semantic"
 )
 
 // Declaration is the part of the runtime calendar that comes from the semantic
@@ -80,4 +82,25 @@ func PeriodCalendar(world ir.World, periodID core.CanonicalID) (core.CanonicalID
 		}
 	}
 	return "", fmt.Errorf("period %s is not declared", periodID)
+}
+
+// PeriodsForBusinessDate lists the declarations that claim an attribute as
+// their business date. It does not choose a period or derive a schedule key.
+// Both the execution and operation-contract readers use these same candidates.
+func PeriodsForBusinessDate(world ir.World, attribute core.CanonicalID) []semantic.Period {
+	var periods []semantic.Period
+	for _, namespace := range world.Semantics {
+		for _, period := range namespace.Periods {
+			if period.BusinessDate == attribute {
+				periods = append(periods, period)
+			}
+		}
+	}
+	sort.Slice(periods, func(i, j int) bool {
+		if periods[i].ID != periods[j].ID {
+			return periods[i].ID < periods[j].ID
+		}
+		return periods[i].Calendar < periods[j].Calendar
+	})
+	return periods
 }

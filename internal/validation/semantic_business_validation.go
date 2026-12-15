@@ -871,6 +871,7 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 					))
 					continue
 				}
+				singleRecord := attributeExists && rule.Relation == "" && !operatorReadsEachRow(operator)
 				if err := semantic.CheckConditionalInput(rule, operator); err != nil {
 					out = append(out, errFor(ruleSubject, "SEMANTIC_VALIDATION_OPERATOR_INPUT_CONDITION_UNSUPPORTED", "%v", err))
 				}
@@ -941,14 +942,10 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 								))
 							}
 						}
-						// An attribute reference names a column, and the input
-						// reads that column in the type its declaration gives. A
-						// column of another type is refused here rather than at
-						// the first read, which fails the whole read instead of
-						// naming the declaration (#4359). The rule for the type
-						// is the subject's own rule, so one place decides which
-						// column types an input reads.
-						if declared != nil && isCanonicalReference(assignment.Value) {
+						// For one record, check ownership before typing the column
+						// below. Otherwise an unavailable column with a different
+						// type would also be reported as a type error.
+						if !singleRecord && declared != nil && isCanonicalReference(assignment.Value) {
 							if column, err := core.ParseCanonicalID(assignment.Value); err == nil {
 								if columnAttribute, present := attributes[column]; present {
 									if refusal := subjectAttributeTypeIssue(declared.Type, columnAttribute.TypeRef,
@@ -1110,11 +1107,41 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 						if err != nil {
 							continue
 						}
+						var inputType semantic.OperatorInput
+						if singleRecord {
+							// Resolve the same implicit "value" name as the signature check.
+							input := operatorInputByName(operator, assignment.Name)
+							if input == nil || assignment.Name == ruleSubjectInputName(operator) {
+								continue // the signature check already refused this assignment
+							}
+							inputType = input.Type
+						} else {
+							inputType = declaredInputType(operator, assignment.Name)
+						}
+						// A record supplies only its own columns. Check ownership
+						// before the type: another record's column is unavailable
+						// even when its type and local name match (#4359).
 						columnAttribute, present := attributes[column]
 						if !present {
-							continue // an unknown column is reported elsewhere
+							if singleRecord {
+								out = append(out, errFor(
+									ruleSubject,
+									"UNKNOWN_SEMANTIC_VALIDATION_OPERATOR_INPUT_ATTRIBUTE",
+									"operator semantic validation %s reads operator %s input %q from unknown attribute %s; use a column of the same record or a constant",
+									rule.ID, rule.Operator, assignment.Name, column,
+								))
+							}
+							continue
 						}
-						inputType := declaredInputType(operator, assignment.Name)
+						if singleRecord && attributeOwners[column] != attributeOwners[rule.Attribute] {
+							out = append(out, errFor(
+								ruleSubject,
+								"SEMANTIC_VALIDATION_OPERATOR_INPUT_REQUIRES_SAME_DATA",
+								"operator semantic validation %s reads operator %s input %q from %s, which belongs to %s; use a column of %s or a constant",
+								rule.ID, rule.Operator, assignment.Name, column, attributeOwners[column], attributeOwners[rule.Attribute],
+							))
+							continue
+						}
 						if inputType == semantic.OperatorInputNumber && !isNumericType(columnAttribute.TypeRef) {
 							if !rowScopedNumericsAreChecked {
 								out = append(out, errFor(

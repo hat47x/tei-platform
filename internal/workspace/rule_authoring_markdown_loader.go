@@ -7,6 +7,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/semantic"
+	"tei/internal/sourceindex"
 	"tei/internal/syntax"
 )
 
@@ -17,6 +18,80 @@ type loadSourceAnchor struct {
 	File  string
 	Start int
 	End   int
+	// These are navigation sites, not proof of edit coverage. The
+	// operator signature can be in a document loaded after the rule.
+	ruleAttributes []syntax.RuleReference
+	ruleInputs     []syntax.RuleInputAssignment
+}
+
+// inputSpans selects authored tokens by their original value before resolving
+// any operator. A later change to a World assignment cannot relabel those
+// bytes. Equal values assigned to different names retain separate spans.
+func (a loadSourceAnchor) inputSpans(value string) map[string]syntax.Anchor {
+	var spans map[string]syntax.Anchor
+	for i := range a.ruleInputs {
+		input := &a.ruleInputs[i]
+		if input.Value == value {
+			if spans == nil {
+				spans = make(map[string]syntax.Anchor)
+			}
+			spans[input.Name] = input.ValueSpan
+		}
+	}
+	return spans
+}
+
+// MarkdownRuleSubjectUsages reports only authored attribute tokens. A named
+// value needs the complete operator contract; its spelling is not evidence.
+func (r Result) MarkdownRuleSubjectUsages(subject sourceindex.Subject) []sourceindex.Reference {
+	if subject.Kind != "semantic-attribute" || len(r.sourceAnchors) == 0 {
+		return nil
+	}
+	var operators []semantic.Operator
+	var uses []sourceindex.Reference
+	for _, ns := range r.World.Semantics {
+		for _, rule := range ns.Validations {
+			anchor, ok := r.sourceAnchors["semantic-validation:"+string(rule.ID)]
+			if !ok {
+				continue
+			}
+			use := func(span syntax.Anchor) {
+				uses = append(uses, sourceindex.Reference{
+					Subject: subject, ArtifactPath: anchor.File,
+					Range: sourceRange(span), Role: sourceindex.RoleUsage,
+				})
+			}
+			for _, attr := range anchor.ruleAttributes {
+				if attr.Text == subject.ID {
+					use(attr.Anchor)
+				}
+			}
+			spans := anchor.inputSpans(subject.ID)
+			if len(spans) == 0 {
+				continue
+			}
+			if operators == nil {
+				operators = []semantic.Operator{}
+				for _, ns := range r.World.Semantics {
+					operators = append(operators, ns.Operators...)
+				}
+			}
+			reads, err := semantic.ProjectRuleDirectReads(rule, operators)
+			if err != nil {
+				// Navigation does not validate a World. Keep the explicit
+				// subject, but never guess a binding for an unresolved rule.
+				continue
+			}
+			for _, input := range reads.Inputs {
+				// Signature order need not match assignment order. The
+				// implicit subject has no named assignment in the source.
+				if span, ok := spans[input.Name]; ok && !input.IsLiteral && string(input.Attribute) == subject.ID {
+					use(span)
+				}
+			}
+		}
+	}
+	return uses
 }
 
 func joinWorkspacePath(root, slashPath string) string {
@@ -62,6 +137,8 @@ func loadAuthoringMarkdown(root string, r *Result, filename string, src []byte) 
 	var exampleTables []syntax.RuleExampleAuthoring
 	var settingsTables []syntax.SettingSheetAuthoring
 	var messageTables []syntax.MessageTableAuthoring
+	var featureIndexes []syntax.FeatureIndexAuthoring
+	relative := relPath(root, filename)
 	for _, table := range document.Tables {
 		// The first word of the mark says what the table defines.
 		switch table.Words[0].Text {
@@ -115,18 +192,44 @@ func loadAuthoringMarkdown(root string, r *Result, filename string, src []byte) 
 				return 0, 0, r.collectSourceError(filename, err)
 			}
 			exampleTables = append(exampleTables, parsed)
+		case "feature":
+			// A feature index is not meaning: it names a unit of the design
+			// assets and its reading order. It is read here so the index
+			// document is still a TEI Markdown source, but it adds no World
+			// element. The file name is checked rather than inferred: an index
+			// anywhere else would make "where does this feature start" a
+			// corpus search.
+			if filepath.Base(filename) != featureIndexFileName {
+				return 0, 0, r.collectSourceError(filename, &syntax.ParseError{
+					Pos: table.Mark.Start, End: table.Mark.End,
+					Msg: "a feature index must be a file named " + featureIndexFileName + "; this feature mark is in " + filepath.Base(filename),
+				})
+			}
+			if len(featureIndexes) > 0 {
+				return 0, 0, r.collectSourceError(filename, &syntax.ParseError{
+					Pos: table.Mark.Start, End: table.Mark.End,
+					Msg: "a document declares more than one feature index; one index.tei.md names one feature",
+				})
+			}
+			parsed, err := syntax.ParseFeatureIndexTable(table)
+			if err != nil {
+				return 0, 0, r.collectSourceError(filename, err)
+			}
+			featureIndexes = append(featureIndexes, parsed)
 		default:
 			return 0, 0, r.collectSourceError(filename, &syntax.ParseError{Pos: table.Mark.Start, End: table.Mark.End,
-				Msg: "unknown tei mark; a table is marked <!-- tei: data <Name> in <namespace> -->, <!-- tei: settings <name> [owner=<owner>] [refresh=<when>] -->, <!-- tei: messages <name> [editable=text@<lang>,...] [refresh=<when>] -->, <!-- tei: cases of <operator> -->, <!-- tei: example of <data> --> or <!-- tei: decision of <operator> unique -->"})
+				Msg: "unknown tei mark; a table is marked <!-- tei: data <Name> in <namespace> -->, <!-- tei: settings <name> [owner=<owner>] [refresh=<when>] -->, <!-- tei: messages <name> [editable=text@<lang>,...] [refresh=<when>] -->, <!-- tei: cases of <operator> -->, <!-- tei: example of <data> -->, <!-- tei: decision of <operator> unique --> or <!-- tei: feature <feature-id> -->"})
 		}
 	}
 	regionCount, definitions, err := mergeAuthoringMarkdown(root, r, filename, regions, tables)
 	if err != nil {
 		return 0, 0, err
 	}
+	for _, authoring := range featureIndexes {
+		r.FeatureIndexes = append(r.FeatureIndexes, featureIndexOf(relative, authoring))
+	}
 	// Examples are attached after every source is read, because the operator
 	// may be declared in a document that is read later.
-	relative := relPath(root, filename)
 	for _, table := range caseTables {
 		r.pendingOperatorCases = append(r.pendingOperatorCases, pendingOperatorCases{
 			filename: filename, relative: relative, table: table,
@@ -168,8 +271,8 @@ func loadAuthoringMarkdown(root string, r *Result, filename string, src []byte) 
 	for _, table := range messageTables {
 		r.MessageTables = append(r.MessageTables, messageTableOf(relative, table))
 	}
-	return regionCount + len(caseTables) + rows + len(exampleTables) + len(decisionTables) + len(settingsTables) + len(messageTables),
-		definitions + len(caseTables) + rows + len(decisionTables) + len(settingsTables) + len(messageTables), nil
+	return regionCount + len(caseTables) + rows + len(exampleTables) + len(decisionTables) + len(settingsTables) + len(messageTables) + len(featureIndexes),
+		definitions + len(caseTables) + rows + len(decisionTables) + len(settingsTables) + len(messageTables) + len(featureIndexes), nil
 }
 
 // pendingOperatorCases is a case table read during Load and not yet attached
@@ -626,7 +729,18 @@ func mergeAuthoringMarkdown(root string, r *Result, filename string, regions []s
 		}
 		for i, validation := range region.Rules.Value.Validations {
 			r.World.Semantics[idx].Validations = append(r.World.Semantics[idx].Validations, validation)
-			record("semantic-validation:"+string(validation.ID), file.Rules[i].IDSpan)
+			key := "semantic-validation:" + string(validation.ID)
+			record(key, file.Rules[i].IDSpan)
+			anchor := r.sourceAnchors[key]
+			rule := file.Rules[i]
+			anchor.ruleAttributes = []syntax.RuleReference{rule.Subject}
+			for _, ref := range []*syntax.RuleReference{rule.Compared, rule.PeriodEnd, rule.GroupBy} {
+				if ref != nil {
+					anchor.ruleAttributes = append(anchor.ruleAttributes, *ref)
+				}
+			}
+			anchor.ruleInputs = rule.Inputs
+			r.sourceAnchors[key] = anchor
 			definitions++
 		}
 		for i, operator := range region.Rules.Value.Operators {

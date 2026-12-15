@@ -16,6 +16,7 @@ import (
 	"tei/internal/plugin/implementation"
 	"tei/internal/semantic"
 	"tei/internal/sourceindex"
+	"tei/internal/standardcomponent"
 	"tei/internal/stdlib"
 	"tei/internal/syntax"
 )
@@ -96,6 +97,16 @@ type Result struct {
 	// of the World: a display text is not a business rule, and a translation
 	// change must not read as a model change.
 	MessageTables []MessageTable
+	// StandardComponents and StandardBindings are declarations read from the
+	// `standard-components` and `standard-bindings` source roots. They are not
+	// part of the Canonical World: a binding names which case attribute fills a
+	// plugin-declared item, and does not change the Data, the item or the rule.
+	StandardComponents []standardcomponent.Component
+	StandardBindings   []standardcomponent.Binding
+	// FeatureIndexes are the feature indexes of the Workspace, in source order.
+	// They are not part of the World: an index names design units and their
+	// reading order; it defines no meaning.
+	FeatureIndexes []FeatureIndex
 
 	// Private, transient read provenance. Not part of Canonical World or a
 	// serialized Source Index; only Load may populate this snapshot.
@@ -374,6 +385,14 @@ func loadWithStackHooks(root string, visiting map[string]bool, hooks loadHooks) 
 				return Result{}, err
 			}
 			if err := loadHeaderDetailContractQueryBindings(root, &r); err != nil {
+				return Result{}, err
+			}
+		case "standard-components":
+			if err := loadStandardComponents(root, &r); err != nil {
+				return Result{}, err
+			}
+		case "standard-bindings":
+			if err := loadStandardBindings(root, &r); err != nil {
 				return Result{}, err
 			}
 		case "databases":
@@ -692,6 +711,73 @@ func loadBundles(root string, r *Result) error {
 		}
 		r.World.Bundles = append(r.World.Bundles, b)
 		r.Sources["bundle:"+string(b.ID)+"@"+b.Version] = SourceLocation{File: relPath(root, path), Line: 1, Column: 1}
+	}
+	return nil
+}
+
+// loadStandardComponents reads the `standard-components` root. The declaration
+// is a plugin's standard business part: its item groups, Context and injected
+// functions. The loader reads it verbatim; it does not select a plugin, accept
+// the declaration or resolve it against an Application.
+func loadStandardComponents(root string, r *Result) error {
+	files, err := listPinnedDomainSources(root, r, "standard-components", func(name string) bool {
+		return strings.HasSuffix(name, ".tei")
+	})
+	if err != nil {
+		return err
+	}
+	for _, path := range files {
+		src, err := readSourceForLoad(root, r, path)
+		if err != nil {
+			return err
+		}
+		component, err := syntax.ParseStandardComponent(string(src))
+		if err != nil {
+			if err := r.collectSourceError(path, err); err != nil {
+				return err
+			}
+			continue
+		}
+		key := "standard-component:" + string(component.ID) + "@" + component.Version
+		location := SourceLocation{File: relPath(root, path), Line: 1, Column: 1}
+		if previous, exists := r.Sources[key]; exists {
+			return fmt.Errorf("duplicate standard declaration %s: %s and %s", key, previous.File, location.File)
+		}
+		r.StandardComponents = append(r.StandardComponents, component)
+		r.Sources[key] = location
+	}
+	return nil
+}
+
+// loadStandardBindings reads the `standard-bindings` root. A binding names the
+// case's semantic attribute for each plugin item and the Context values. It is
+// not part of the Canonical World and does not accept either side.
+func loadStandardBindings(root string, r *Result) error {
+	files, err := listPinnedDomainSources(root, r, "standard-bindings", func(name string) bool {
+		return strings.HasSuffix(name, ".tei")
+	})
+	if err != nil {
+		return err
+	}
+	for _, path := range files {
+		src, err := readSourceForLoad(root, r, path)
+		if err != nil {
+			return err
+		}
+		binding, err := syntax.ParseStandardBinding(string(src))
+		if err != nil {
+			if err := r.collectSourceError(path, err); err != nil {
+				return err
+			}
+			continue
+		}
+		key := "standard-binding:" + string(binding.Application) + "@" + string(binding.Component) + "@" + binding.Version
+		location := SourceLocation{File: relPath(root, path), Line: 1, Column: 1}
+		if previous, exists := r.Sources[key]; exists {
+			return fmt.Errorf("duplicate standard declaration %s: %s and %s", key, previous.File, location.File)
+		}
+		r.StandardBindings = append(r.StandardBindings, binding)
+		r.Sources[key] = location
 	}
 	return nil
 }

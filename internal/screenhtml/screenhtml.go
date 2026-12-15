@@ -48,7 +48,7 @@ textarea{font-family:ui-monospace,Menlo,Consolas,monospace}
 {{range .Forms}}
 <h3>{{.Heading}}</h3>
 <form method="{{.Method}}" action="{{.Action}}" id="{{.OperationID}}">{{if eq .Method "post"}}<button type="submit">送信</button>{{end}}
-{{range .Controls}}<label><span>{{.Label}}</span>{{if eq .Kind "detail-set"}}<textarea name="{{.Name}}" rows="4"{{if .Required}} required{{end}}{{if .ReadOnly}} readonly{{end}}></textarea>{{else if .Values}}<select name="{{.Name}}"{{if .Required}} required{{end}}{{if .ReadOnly}} disabled{{end}}>{{range .Values}}<option value="{{.}}">{{.}}</option>{{end}}</select>{{else}}<input name="{{.Name}}" type="{{.Kind}}"{{if .Required}} required{{end}}{{if .ReadOnly}} readonly{{end}}>{{end}}</label>
+{{range .Controls}}<label><span>{{.Label}}</span>{{if eq .Kind "detail-set"}}<textarea name="{{.Name}}" rows="4"{{if .Required}} required{{end}}{{if .ReadOnly}} readonly{{end}}></textarea>{{else if .Values}}<select name="{{.Name}}"{{if .Required}} required{{end}}{{if .ReadOnly}} disabled{{end}}><option value="" selected{{if .Required}} disabled{{end}}>未選択</option>{{range .Values}}<option value="{{.}}">{{.}}</option>{{end}}</select>{{else}}<input name="{{.Name}}" type="{{.Kind}}"{{if .Required}} required{{end}}{{if .ReadOnly}}{{if eq .Kind "checkbox"}} disabled{{else}} readonly{{end}}{{end}}>{{end}}</label>
 {{end}}</form>
 {{if .Outcomes}}<p class="outcomes">確定結果: {{range .Outcomes}}<code>{{.}}</code> {{end}}</p>{{end}}
 {{if .Rules}}<p class="rules">規則: {{range .Rules}}<code>{{.}}</code> {{end}}</p>{{end}}

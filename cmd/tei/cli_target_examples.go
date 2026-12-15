@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
+	"tei/internal/codegen/inputrecord"
 	"tei/internal/semantic"
 	"tei/internal/targetgen"
 	"tei/internal/workspace"
@@ -153,14 +155,36 @@ func reportExamples(loaded workspace.Result, rules []targetgen.Rule, run func([]
 	return verified, notChecked, nil
 }
 
+// The example tables can be in files other than the Rule declarations.
+// Compare the managed revision as well as the manifest and the selected Rules.
+// This checks two observations, not an atomic read or a generation attempt.
+func checkTargetExampleInputs(root string, loaded workspace.Result, app targetgen.Application) error {
+	ids := make([]string, len(app.Rules))
+	for i, rule := range app.Rules {
+		ids[i] = rule.ID
+	}
+	observed, err := inputrecord.ObserveRules(loaded, root, ids)
+	if err != nil {
+		return fmt.Errorf("cannot confirm the Workspace inputs for the examples; no example rows were run")
+	}
+	if observed.Workspace != app.Input.Workspace || observed.SourceRevision != app.Input.SourceRevision ||
+		!slices.Equal(observed.Rules, app.Input.Rules) {
+		return fmt.Errorf("the Workspace inputs for the examples differ from the generation; no example rows were run")
+	}
+	return nil
+}
+
 // verifyExamplesWithBuiltApplication runs the executable this run built on the
 // Workspace's example records, from a scratch directory beside the output
 // directory. The generation itself is not touched.
-func verifyExamplesWithBuiltApplication(parent string, binary []byte, loaded workspace.Result, rules []targetgen.Rule) (targetgen.VerificationResult, []targetExampleNotChecked, error) {
+func verifyExamplesWithBuiltApplication(cli targetCLIArgs, binary []byte, loaded workspace.Result, app targetgen.Application) (targetgen.VerificationResult, []targetExampleNotChecked, error) {
+	if err := checkTargetExampleInputs(cli.workspace, loaded, app); err != nil {
+		return targetgen.VerificationResult{}, nil, err
+	}
 	if len(binary) == 0 {
 		return targetgen.VerificationResult{}, nil, fmt.Errorf("example verification needs the executable the build produced, and the build produced none")
 	}
-	absoluteParent, err := filepath.Abs(parent)
+	absoluteParent, err := filepath.Abs(filepath.Dir(filepath.Clean(cli.out)))
 	if err != nil {
 		return targetgen.VerificationResult{}, nil, fmt.Errorf("resolve the directory for the example verification: %w", err)
 	}
@@ -173,7 +197,7 @@ func verifyExamplesWithBuiltApplication(parent string, binary []byte, loaded wor
 	if err != nil {
 		return targetgen.VerificationResult{}, nil, err
 	}
-	return reportExamples(loaded, rules, run)
+	return reportExamples(loaded, app.Rules, run)
 }
 
 // sortInts sorts a small slice of row indexes.

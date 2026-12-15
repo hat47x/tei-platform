@@ -178,6 +178,8 @@ tei operations-manual -root <手順書ディレクトリ> -workspace <Workspace>
 
 `-governance-workspace` を渡さない場合、**同じ「読んでいない」が2つのフィールドに別のコードで入る**（契約試験 `TestGovernanceNotReadCodesDistinguishTheirFields`）：`consistency.notEvaluated` には `governance-workspace-not-read`（比較が規程参照を解決できなかった）、`context.notDerived` と封筒の要約 `notEvaluated` には `governance-not-read`（根拠が規程の事実を持たない）。決定表の gap は報告しない。「読んでいない」と「宣言が無い」を混ぜない。
 
+規程の宣言を読んだ場合は `context.governance` にも既存の規程Workspaceの三指紋を保持する。`consistency` と `context` の `governanceVersionCoverage` は手順書の `manualRevision` と規程Workspaceの三指紋の識別がそろった範囲だけを示す。片方の版が欠ければ `unestablished` とし、対象となる規程のstepは比較結果・citationの `comparisonCoverage:unestablished` を返し、citationを宣言済みにしない。規程Workspace未指定の決定表の理由コードは従来のまま。`complete` は版の識別に限り、実際の規程の版・条項・Bindingの取得や実行を意味しない。規程記録を読んでいないことを `governance-clause-records-not-read` で明示する。散文のインライン参照も、規程Workspaceだけで解決できる場合は同じ版の条件に従い、未確立時は `comparisonCoverage:unestablished` とする。主Workspaceで解決できる参照にはこの条件を課さず、散文を手順の被覆には数えない。
+
 **この接続が言わないこと**：承認・例外・統制の実権限・署名・Grant・失効の現在性は観測しない。`approval` などの step を「承認済み」と読まない。決定表の評価もこのコマンドでは実行しない。
 ## SHO の手順書も同じ形で読める
 

@@ -50,11 +50,13 @@
 | [`reference-read-consistency/`](../reference-read-consistency/) | 一回の導出評価の入力読取り整合・Snapshot保証・競合時の失敗境界を合成入力で判定する読取り専用の参照（#1708） |
 | [`reference-realization-compliance/`](../reference-realization-compliance/) | 規則が宣言する業務意味と実現の型・NULL方針・丸め・等価性の適合を合成fixtureで検査する読取り専用の参照（#1694） |
 | [`reference-regulation-governance/`](../reference-regulation-governance/) | 組織規程・業務方針・内部統制・適用範囲・期限付き例外・承認をTEIのData・Rule・決定表で書き、適用範囲と例外被覆の判断をモデルの決定表へ渡すread-onlyの参照。規程変更の影響分析、製品Validatorを使う事前検証、承認と失効の状態管理を同じパケットで実行する。合成パケットのみで、実DB・実承認権限・実署名は未接続 |
+| [`reference-org-access/`](../reference-org-access/) | 検証済みIdPトークン→Identity Link→Person Link→組織Person→所属・役割→動的承認候補→承認適格性を一往復し、代理のScope・上限・本人不可・職務分掌・版固定を実CLIで確かめる参照。実DBの三段はPASS、実IdP・実組織Dataset・実ケース表は未接続 |
 | [`reference-relation-aggregate/`](../reference-relation-aggregate/) | Relation集合の重複計上・空集合・NULL要素・不完全取得の意味境界を合成入力で判定する読取り専用の参照（#1706） |
 | [`reference-rule-binding/`](../reference-rule-binding/) | 導出規則の適用先解決・競合・案件上書きを合成入力で判定する読取り専用の参照（#1692） |
 | [`reference-rule-candidate-discovery/`](../reference-rule-candidate-discovery/) | 入出力例から複数の規則仮説を提示し、境界例で割れる点を示す読取り専用の参照 |
 | [`reference-runtime-change-instruction/`](../reference-runtime-change-instruction/) | 動作中の画面からの変更指示を設計対象へ結び付け、見た目・業務規則・認可の変更を分ける参照 |
 | [`reference-scenario-state-diff/`](../reference-scenario-state-diff/) | 型付きDataset/Snapshotの検証と、Scenario期待値・観測の差の読取り専用参照 |
+| [`reference-standard-component-binding/`](../reference-standard-component-binding/) | プラグインの標準業務部品（ログイン・組織・ワークフロー・ジョブ）を案件のSemantic属性へ結ぶ項目群・Context・標準機能注入の参照。解決・診断・Plugin定義/Environment選択の読取りを確認し、実Plugin・実行権限・意味受理は扱わない |
 | [`reference-scoped-query-preflight/`](../reference-scoped-query-preflight/) | 認可済み行スコープを物理SQLへ適用できるかを実行前に判定する参照 |
 | [`reference-tool-neutral-development/`](../reference-tool-neutral-development/) | 特定の開発道具
 | [`reference-unit-conversion/`](../reference-unit-conversion/) | 数量族の操作の参照実装。宣言された換算係数で2つの単位の間を換算し、係数の未宣言と単位種の不一致を計算せずに拒否する（#4660 TA-05 の還元） |に依存しない作業経路の確認 |

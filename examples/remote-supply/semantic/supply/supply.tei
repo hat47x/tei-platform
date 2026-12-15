@@ -1,0 +1,19 @@
+namespace supply
+
+data Inquiry {
+    attribute inquiry_id type std.identifier
+    attribute item_code type std.code
+    attribute requested_quantity type std.integer
+}
+
+data Answer {
+    attribute item_code type std.code
+    attribute available_quantity type std.integer
+    attribute ship_on type std.date
+}
+
+capability supply.answer.request {
+    input inquiry supply.inquiry
+    output supply.answer
+    effect create supply.inquiry
+}

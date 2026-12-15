@@ -85,7 +85,18 @@ A15e-7 は「`value` は (a) DDLの`DEFAULT`、(b) 値域の検査、(c) 表示�
 - `value` を**唯一の許容値**（CHECK）と読むと、`tei validate` が受理済みのWorkspaceの書き込みを新たに拒否することになり、既存の意味を変える。A15e-7 の観測では値域検査は `Type.Values` を見ており、`value` は見ていない。
 - 残る意味は「新規入力の初期値の提案」であり、画面・APIの `default` として使える。ただし**保存値の既定でも、許容値の制約でもない**ことを権限限界に明記する。
 
-**まだ実装していないこと（この決定が主張しないこと）**：DDLへの `DEFAULT` 出力、`value` を許容値として検査する物理制約、`value` を読む実行時検査は、いずれも未実装である。決定したのは**契約上の意味**であり、DBの強制ではない。
+**まだ実装していないこと（この決定が主張しないこと）**：DDLへの `DEFAULT` 出力、`value` を許容値として検査する物理制約（ほかの値をDBが拒否すること）、`value` を読む実行時検査は、いずれも未実装である。決定したのは**契約上の意味**であり、DBの強制ではない。
+
+### 6.1 宣言値の妥当性は `tei validate` で一度だけ検査する（#8132 判断5・実装済み）
+
+`value` は初期値の提案だが、提案がその型の値でなければ、画面・API・DDLがそれぞれ違う判断で直すことになる。そこで**意味の層で一度だけ**検査する（`internal/validation/attribute_value_clause.go`）。
+
+- 宣言型が値の語彙を述べているとき（別名の継承を含む。`semantic.EffectiveTypeValues`）、`value` はその語彙のいずれかでなければならない。診断 `ATTRIBUTE_VALUE_OUTSIDE_DECLARED_VOCABULARY`。
+- `max-length` を述べているとき、`value` はその文字数（Unicodeの符号位置）以内でなければならない。診断 `ATTRIBUTE_VALUE_EXCEEDS_DECLARED_MAX_LENGTH`。
+- 別名が自分の値を持つなら、基底の語彙を混ぜない。継承は「別名が値を述べていない」ときだけ行う。この読取りでは空のValuesを未宣言として扱い、許容値が明示的に空集合であることは表現しない。
+- 診断の重さは **error**。リポジトリ内のWorkspace（`reference/workspace`・`reference/model-driven-pattern/workspace`・`examples/xtea-lowcode`・`testdata/model-test-cases/workspace`）を `tei validate` で確認し、`value` 句の範囲外は0件だった（判断5の条件）。リポジトリ外のWorkspaceは未確認。
+
+この検査は**提案値の妥当性**であり、属性がほかの値を保存できないことを意味しない。許容値の物理制約（CHECK）と、DDL `DEFAULT` への運搬は引き続き未実装である。
 
 ## 7. 受入
 
@@ -93,6 +104,7 @@ A15e-7 は「`value` は (a) DDLの`DEFAULT`、(b) 値域の検査、(c) 表示�
 - **消費者間の一致**：`TestTheSameAttributeContractReachesTheFormTheAPIAndTheDialogue` が、同じWorldからフォーム・API・対話を導出し、フォームのfacetが契約と同一であること、APIの `default`／`enum`／`maxLength`／`x-tei-editable` がfacetに追随すること、対話スロットの `default`／`maxLength`／`checks` が追随することを確かめる。`cmd/tei/cli_attribute_contract_surfaces_test.go` は、**出荷する3コマンド関数**を実行して同じ一致を確かめる。
 - **宣言変更の負例**：`TestAnInitialValueDeclarationMovesTheFacetTheFormAndTheAPI` が、`value` 句を1つ消すと、契約・フォーム・APIのすべてから初期値が消えることを確かめる（どれかが自前で持てば落ちる）。
 - **APIの独立Expected**：`internal/operations/testdata/operation_api_reference_update.json` に、更新の業務キーが編集不可であることとその理由を手書きで加えた。
+- **宣言値の独立Expected**（§6.1）：`internal/validation/attribute_value_clause_test.go` が、語彙内・語彙外・継承・狭めた別名・明示空文字の初期値・`max-length`（符号位置）・値句なし・違反した規則ごとに1診断を、手書きの型と属性から固定する。`internal/semantic/effective_type_values_test.go` は継承の読み（自分の値を優先・空のValuesは未宣言として継承・循環で止まる）を固定し、`internal/operations/inherited_value_vocabulary_test.go` は同じ継承値が属性契約・フォーム・APIへ届くことを確かめる。
 - **GUI側の一致**：`internal/studiohost/operation_form_attribute_contract_test.go` が、Studioホストの `ViewOperationForm` を実行し、返る各フィールドの `attributeContract` が参照Workspaceの操作契約のfacetと**JSONバイト一致**することを固定する（画面がfacetを独自導出する経路を閉じる）。ただしStudioの**描画計画**への適用はまだで、[#8010](https://github.com/hat47x/tei-platform/issues/8010) に分けた。
 - **画面の初期値の5状態**：`cmd/tei-studio/test/operation-form.test.mjs` の `the initial-value column keeps the five answers distinct` が、宣言値・明示空・宣言なし・適用対象外（create以外）・facetなしを区別し、宣言値以外は入力へ補完しないことを固定する（#8132 PR3）。
 - **統合**：PR [#7969](https://github.com/hat47x/tei-platform/pull/7969) のCIは全26チェックpass（`repository-health` 18m12s、`reference-self-build` 7m51s、実PostgreSQL 4ジョブ、WebView2 smokeを含む）。`mergeStateStatus: CLEAN` を確認してmainへ統合した（merge `a589b62329`）。

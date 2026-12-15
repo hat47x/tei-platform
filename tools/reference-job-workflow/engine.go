@@ -1,0 +1,849 @@
+package jobflow
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+// RunSchemaVersion is the envelope version of a design or run report.
+const RunSchemaVersion = "tei.reference.job-workflow.run/v0"
+
+// Options is one invocation of the reference runner. The zero value is not a
+// valid invocation: a caller names the definition and the journal it wants the
+// attempt recorded in.
+type Options struct {
+	SpecPath     string
+	BaseDir      string
+	RunKey       string
+	BusinessDate string
+	JournalPath  string
+	RunDirRoot   string
+	TeiBinary    string
+	EKIURL       string
+	EKITokenEnv  string
+	Resume       bool
+	Resolutions  map[string]string
+	Now          func() time.Time
+	TeiStepEnv   []string
+	MaxDuration  time.Duration
+}
+
+func (o Options) now() time.Time {
+	if o.Now != nil {
+		return o.Now()
+	}
+	return time.Now()
+}
+
+// DesignReport is the read-only answer to "what would this definition do?".
+// It executes nothing and writes no journal.
+type DesignReport struct {
+	SchemaVersion   string           `json:"schemaVersion"`
+	Mode            string           `json:"mode"`
+	OK              bool             `json:"ok"`
+	JobID           string           `json:"jobId"`
+	Revision        string           `json:"revision"`
+	SpecDigest      string           `json:"specDigest"`
+	SpecRawDigest   string           `json:"specRawDigest"`
+	RunKey          DesignRunKey     `json:"runKey"`
+	Schedule        *ScheduleSummary `json:"schedule,omitempty"`
+	Order           []string         `json:"order"`
+	Levels          [][]string       `json:"levels"`
+	Steps           []DesignStep     `json:"steps"`
+	Warnings        []string         `json:"warnings,omitempty"`
+	Unchecked       []string         `json:"unchecked,omitempty"`
+	AuthorityLimits []string         `json:"authorityLimits"`
+	Error           *Failure         `json:"error,omitempty"`
+}
+
+// DesignRunKey says how the run key is chosen and whether a caller must supply
+// the business date.
+type DesignRunKey struct {
+	Source               string `json:"source"`
+	Value                string `json:"value,omitempty"`
+	RequiresBusinessDate bool   `json:"requiresBusinessDate"`
+}
+
+// ScheduleSummary is the design-time schedule reading.
+type ScheduleSummary struct {
+	Kind     string `json:"kind"`
+	Every    string `json:"every,omitempty"`
+	At       string `json:"at,omitempty"`
+	Cron     string `json:"cron,omitempty"`
+	TimeZone string `json:"timeZone,omitempty"`
+	CatchUp  bool   `json:"catchUp,omitempty"`
+	Overlap  string `json:"overlap,omitempty"`
+}
+
+// DesignStep is one step with its resolved paths. The resolution is against the
+// definition's directory; it is what the runner would use.
+type DesignStep struct {
+	ID        string            `json:"id"`
+	Kind      string            `json:"kind"`
+	DependsOn []string          `json:"dependsOn,omitempty"`
+	Resolved  map[string]string `json:"resolved,omitempty"`
+	Outputs   []Output          `json:"outputs,omitempty"`
+	Timeout   string            `json:"timeout,omitempty"`
+	Shell     bool              `json:"shell,omitempty"`
+}
+
+// Failure is the typed error envelope every report uses. A failure is not a
+// verdict: a refused run has a verdict and may have no failure.
+type Failure struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// RunReport is one attempt's answer.
+type RunReport struct {
+	SchemaVersion   string         `json:"schemaVersion"`
+	Mode            string         `json:"mode"`
+	OK              bool           `json:"ok"`
+	Verdict         string         `json:"verdict"`
+	RunKey          string         `json:"runKey"`
+	Attempt         int            `json:"attempt"`
+	ResumeOf        int            `json:"resumeOf,omitempty"`
+	SpecID          string         `json:"specId"`
+	SpecRevision    string         `json:"specRevision"`
+	SpecDigest      string         `json:"specDigest"`
+	BusinessDate    string         `json:"businessDate,omitempty"`
+	RunDir          string         `json:"runDir"`
+	JournalPath     string         `json:"journalPath,omitempty"`
+	Steps           []StepRecord   `json:"steps"`
+	Outputs         []OutputRecord `json:"outputs,omitempty"`
+	Error           string         `json:"error,omitempty"`
+	Unchecked       []string       `json:"unchecked,omitempty"`
+	AuthorityLimits []string       `json:"authorityLimits"`
+}
+
+// authorityLimits is repeated on every answer so a reader does not treat an
+// exit code as a business result.
+var authorityLimits = []string{
+	"an-exit-code-is-not-a-business-result",
+	"a-verified-publication-is-not-a-consumer-read",
+	"design-is-not-an-admission-or-reservation",
+	"the-tei-job-command-name-is-not-adopted",
+	"no-real-database-was-read-or-written-by-this-reference",
+}
+
+func failureReport(code, format string, args ...any) RunReport {
+	return RunReport{
+		SchemaVersion:   RunSchemaVersion,
+		Mode:            "run",
+		OK:              false,
+		Verdict:         VerdictRefused,
+		Error:           fmt.Sprintf(format, args...),
+		AuthorityLimits: authorityLimits,
+	}
+}
+
+// Design validates a definition and reports the plan without side effects.
+func Design(options Options) (DesignReport, error) {
+	spec, raw, specPath, err := loadFrom(options)
+	if err != nil {
+		return DesignReport{SchemaVersion: RunSchemaVersion, Mode: "design", Error: failureFrom(err), AuthorityLimits: authorityLimits}, err
+	}
+	digest, err := spec.Digest()
+	if err != nil {
+		return DesignReport{}, err
+	}
+	order, levels, err := spec.Order()
+	if err != nil {
+		return DesignReport{}, err
+	}
+	baseDir := baseDirOf(options, specPath)
+	report := DesignReport{
+		SchemaVersion:   RunSchemaVersion,
+		Mode:            "design",
+		OK:              true,
+		JobID:           spec.ID,
+		Revision:        spec.Revision,
+		SpecDigest:      digest,
+		SpecRawDigest:   RawDigest(raw),
+		Order:           order,
+		Levels:          levels,
+		Warnings:        spec.Warnings(),
+		AuthorityLimits: authorityLimits,
+	}
+	report.RunKey = DesignRunKey{
+		Source:               normalizedRunKeySource(spec),
+		Value:                spec.RunKey.Value,
+		RequiresBusinessDate: spec.RunKey.Source == RunKeyBusinessDate && spec.RunKey.Value == "",
+	}
+	if spec.Schedule != nil {
+		report.Schedule = &ScheduleSummary{
+			Kind: spec.Schedule.Kind, Every: spec.Schedule.Every, At: spec.Schedule.At, Cron: spec.Schedule.Cron,
+			TimeZone: spec.Schedule.TimeZone, CatchUp: spec.Schedule.CatchUp, Overlap: spec.Schedule.Overlap,
+		}
+	}
+	for _, step := range spec.Steps {
+		resolved := map[string]string{}
+		for field, value := range stepResolvedFields(step) {
+			if value == "" {
+				continue
+			}
+			if strings.Contains(value, "{{") {
+				// A runtime placeholder is not resolved by `design`: it names
+				// a value that only exists when an attempt runs. Resolving it
+				// against the definition directory would report a path that
+				// the run will never use.
+				resolved[field] = value
+				continue
+			}
+			path, resolveErr := spec.ResolvePath(value, baseDir)
+			if resolveErr != nil {
+				return DesignReport{}, fmt.Errorf("step %q %s: %w", step.ID, field, resolveErr)
+			}
+			resolved[field] = path
+		}
+		report.Steps = append(report.Steps, DesignStep{
+			ID: step.ID, Kind: step.Kind, DependsOn: step.DependsOn, Resolved: resolved,
+			Outputs: step.Outputs, Timeout: step.Timeout, Shell: step.Shell,
+		})
+	}
+	if spec.Schedule == nil {
+		report.Unchecked = append(report.Unchecked, "no-schedule-declared")
+	}
+	if spec.Limits.MaxSteps == 0 {
+		report.Unchecked = append(report.Unchecked, "step-count-is-not-bounded")
+	}
+	if spec.Limits.MaxDuration == "" {
+		report.Unchecked = append(report.Unchecked, "run-duration-is-not-bounded")
+	}
+	sort.Strings(report.Unchecked)
+	return report, nil
+}
+
+func stepResolvedFields(step Step) map[string]string {
+	return map[string]string{
+		"workspace": step.Workspace,
+		"input":     step.Input,
+		"rates":     step.Rates,
+		"expected":  step.Expected,
+		"outDir":    step.OutDir,
+		"dir":       step.Dir,
+	}
+}
+
+func normalizedRunKeySource(spec Spec) string {
+	if spec.RunKey.Source == "" {
+		return RunKeyFixed
+	}
+	return spec.RunKey.Source
+}
+
+func loadFrom(options Options) (Spec, []byte, string, error) {
+	if strings.TrimSpace(options.SpecPath) == "" {
+		return Spec{}, nil, "", fmt.Errorf("a job definition path is required")
+	}
+	specPath, err := filepath.Abs(options.SpecPath)
+	if err != nil {
+		return Spec{}, nil, "", fmt.Errorf("resolve the job definition path: %w", err)
+	}
+	spec, raw, err := LoadSpec(specPath)
+	if err != nil {
+		return Spec{}, raw, specPath, err
+	}
+	return spec, raw, specPath, nil
+}
+
+func baseDirOf(options Options, specPath string) string {
+	if options.BaseDir != "" {
+		if abs, err := filepath.Abs(options.BaseDir); err == nil {
+			return abs
+		}
+		return options.BaseDir
+	}
+	return filepath.Dir(specPath)
+}
+
+func failureFrom(err error) *Failure {
+	code := "JOB_DEFINITION_INVALID"
+	var typed *TypedError
+	if asTyped(err, &typed) {
+		code = typed.Code
+	}
+	return &Failure{Code: code, Message: err.Error()}
+}
+
+// TypedError carries a stable code alongside the message, so a refusal can be
+// read by a machine without matching prose.
+type TypedError struct {
+	Code    string
+	Message string
+}
+
+func (e *TypedError) Error() string { return e.Message }
+
+func asTyped(err error, target **TypedError) bool {
+	for err != nil {
+		if typed, ok := err.(*TypedError); ok {
+			*target = typed
+			return true
+		}
+		type unwrapper interface{ Unwrap() error }
+		unwrapped, ok := err.(unwrapper)
+		if !ok {
+			return false
+		}
+		err = unwrapped.Unwrap()
+	}
+	return false
+}
+
+func refused(code, format string, args ...any) error {
+	return &TypedError{Code: code, Message: fmt.Sprintf(format, args...)}
+}
+
+// Run executes one attempt. A refusal is returned as an error with a stable
+// code; a run that happened is reported even when its verdict is not complete,
+// so a caller reads the steps instead of a collapsed error.
+func Run(ctx context.Context, options Options) (RunReport, error) {
+	spec, raw, specPath, err := loadFrom(options)
+	if err != nil {
+		return failureReport("JOB_DEFINITION_INVALID", "%v", err), err
+	}
+	digest, err := spec.Digest()
+	if err != nil {
+		return failureReport("JOB_DIGEST_FAILED", "%v", err), err
+	}
+	baseDir := baseDirOf(options, specPath)
+	if bound := runDurationBound(spec, options.MaxDuration); bound > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, bound)
+		defer cancel()
+	}
+	runKey, businessDate, err := resolveRunKey(spec, options)
+	if err != nil {
+		return failureReport("RUN_KEY_INVALID", "%v", err), err
+	}
+	if spec.Limits.MaxSteps > 0 && len(spec.Steps) > spec.Limits.MaxSteps {
+		err := refused("STEP_LIMIT_EXCEEDED", "the definition declares %d steps, limits.maxSteps is %d", len(spec.Steps), spec.Limits.MaxSteps)
+		return failureReport("STEP_LIMIT_EXCEEDED", "%v", err), err
+	}
+
+	journal := OpenJournal(options.JournalPath)
+	if options.JournalPath == "" {
+		err := refused("JOURNAL_REQUIRED", "a run must be recorded in a journal (-journal); without it a later attempt cannot tell what happened")
+		return failureReport("JOURNAL_REQUIRED", "%v", err), err
+	}
+	// One attempt per journal at a time. Without this, two concurrent resumes
+	// can both read the same prior record, choose the same attempt number and
+	// execute the same effects into the same directory.
+	var runLock RunLock
+	if options.JournalPath != "" {
+		lock, held, _, lockErr := AcquireLockFile(options.JournalPath+".run.lock", runKey, 24*time.Hour)
+		if lockErr != nil {
+			err := refused("RUN_LOCK_FAILED", "take the run lock: %v", lockErr)
+			return failureReport("RUN_LOCK_FAILED", "%v", err), err
+		}
+		if held {
+			err := refused("RUN_LOCKED", "another attempt is already running against the journal %q", options.JournalPath)
+			return failureReport("RUN_LOCKED", "%v", err), err
+		}
+		runLock = lock
+		defer runLock.Release()
+	}
+	prior, hasPrior, err := journal.LastForRunKey(runKey)
+	if err != nil {
+		return failureReport("JOURNAL_UNREADABLE", "%v", err), err
+	}
+
+	attempt := 1
+	resumeOf := 0
+	carried := map[string]StepRecord{}
+	restart := map[string]bool{}
+	if hasPrior {
+		decision, decisionErr := decideResume(spec, digest, prior, options)
+		if decisionErr != nil {
+			report := failureReport("", "%v", decisionErr)
+			if typed := (*TypedError)(nil); asTyped(decisionErr, &typed) {
+				report.Verdict = VerdictRefused
+				report.Error = typed.Message
+			}
+			report.RunKey = runKey
+			report.SpecID = spec.ID
+			report.SpecRevision = spec.Revision
+			report.SpecDigest = digest
+			report.JournalPath = options.JournalPath
+			return report, decisionErr
+		}
+		if !options.Resume {
+			err := refused("RUN_KEY_ALREADY_RECORDED", "run %q already has attempt %d (verdict %s); a new run with the same key is refused without -resume, so a completed or unfinished attempt is not silently repeated", runKey, prior.Attempt, prior.Verdict)
+			report := failureReport("RUN_KEY_ALREADY_RECORDED", "%v", err)
+			report.RunKey = runKey
+			report.SpecID = spec.ID
+			report.SpecRevision = spec.Revision
+			report.SpecDigest = digest
+			report.JournalPath = options.JournalPath
+			report.ResumeOf = prior.Attempt
+			return report, err
+		}
+		attempt = prior.Attempt + 1
+		resumeOf = prior.Attempt
+		carried = decision.carried
+		restart = decision.restart
+	}
+
+	runDir := filepath.Join(runRootOf(options, baseDir), sanitizeRunKey(runKey), fmt.Sprintf("attempt-%d", attempt))
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		return failureReport("RUN_DIR_FAILED", "create the run directory: %v", err), err
+	}
+	execution := &runExecution{
+		options: options, spec: spec, specDigest: digest, baseDir: baseDir,
+		runKey: runKey, businessDate: businessDate, runDir: runDir,
+		attempt: attempt, resumeOf: resumeOf, now: options.now, journal: journal,
+		carried: carried, restart: restart, startedAt: options.now(),
+	}
+	return execution.run(ctx, raw)
+}
+
+type resumeDecision struct {
+	carried map[string]StepRecord
+	restart map[string]bool
+}
+
+func decideResume(spec Spec, digest string, prior RunRecord, options Options) (resumeDecision, error) {
+	if prior.Verdict == VerdictComplete {
+		return resumeDecision{}, refused("RUN_COMPLETED", "run %q attempt %d is already complete; a completed run is not resumed", prior.RunKey, prior.Attempt)
+	}
+	if prior.SpecDigest != digest {
+		return resumeDecision{}, refused("DEFINITION_CHANGED", "run %q was recorded under definition digest %s, the current definition is %s; the same run key is not resumed across a changed definition", prior.RunKey, prior.SpecDigest, digest)
+	}
+	decision := resumeDecision{carried: map[string]StepRecord{}, restart: map[string]bool{}}
+	var unknown []string
+	for _, step := range prior.Steps {
+		switch step.Status {
+		case StepSucceeded:
+			decision.carried[step.ID] = step
+		case StepUnknown, StepRunning, StepDelegated:
+			// A step recorded as running, unknown or delegated may have
+			// applied its effect before the journal got the next record. It is
+			// treated exactly like an unknown step: a resolution is required
+			// unless the step is a pure conversion that can safely run again.
+			resolution := strings.TrimSpace(options.Resolutions[step.ID])
+			switch resolution {
+			case "applied":
+				if step.Kind == KindEKI {
+					// Resolving the submission cannot prove the delegated task ran.
+					return resumeDecision{}, refused("EFFECT_UNKNOWN", "EKI step %q has no observed execution result; resolving submission as applied does not complete the task", step.ID)
+				}
+				step.Status = StepSucceeded
+				step.Detail = "resolved-applied"
+				// The lookup answered the question the "unknown" state
+				// existed for. Keeping EffectState unknown here would make
+				// the carried-step check refuse the very resolution the
+				// operator supplied.
+				step.EffectState = "resolved-applied"
+				decision.carried[step.ID] = step
+			case "not-applied":
+				decision.restart[step.ID] = true
+			default:
+				if step.Kind == KindETL {
+					// The ETL slice is a pure conversion; rerunning it is safe
+					// and its publication refuses to overwrite different bytes.
+					decision.restart[step.ID] = true
+					continue
+				}
+				unknown = append(unknown, step.ID)
+			}
+		}
+	}
+	if len(unknown) > 0 {
+		sort.Strings(unknown)
+		return resumeDecision{}, refused("EFFECT_UNKNOWN", "run %q has steps whose earlier attempt ended without saying whether the effect was applied: %s; look each one up and pass -resolve <step>=applied|not-applied before resuming", prior.RunKey, strings.Join(unknown, ", "))
+	}
+	for id := range options.Resolutions {
+		foundStep := false
+		for _, step := range prior.Steps {
+			if step.ID == id {
+				foundStep = true
+				break
+			}
+		}
+		if !foundStep {
+			return resumeDecision{}, refused("RESOLVE_UNKNOWN_STEP", "-resolve names step %q, which is not in run %q attempt %d", id, prior.RunKey, prior.Attempt)
+		}
+	}
+	// A carried step is only carried if what it produced is still there and
+	// still the same bytes. Carrying a step whose output changed would let the
+	// resumed run report work it did not observe.
+	for id, step := range decision.carried {
+		if step.EffectState == "unknown" {
+			return resumeDecision{}, refused("EFFECT_UNKNOWN", "step %q is carried but its effect state is unknown", id)
+		}
+		for _, output := range step.Outputs {
+			if output.Error != "" {
+				return resumeDecision{}, refused("OUTPUT_CHANGED", "step %q output %q was not observed in the earlier attempt (%s); it is not carried", id, output.Name, output.Error)
+			}
+			observed, observeErr := observeOutput(output.Name, output.Path)
+			if observeErr != nil {
+				return resumeDecision{}, refused("OUTPUT_CHANGED", "step %q output %q cannot be re-observed (%s); it is not carried", id, output.Name, observeErr)
+			}
+			if observed.Digest != output.Digest || observed.Bytes != output.Bytes {
+				return resumeDecision{}, refused("OUTPUT_CHANGED", "step %q output %q changed since attempt %d; it is not carried", id, output.Name, prior.Attempt)
+			}
+		}
+	}
+	return decision, nil
+}
+
+func resolveRunKey(spec Spec, options Options) (string, string, error) {
+	if options.RunKey != "" {
+		if strings.ContainsAny(options.RunKey, `/\:*?"<>|`) || strings.Contains(options.RunKey, "..") {
+			return "", "", fmt.Errorf("run key %q contains a path separator or traversal", options.RunKey)
+		}
+		return options.RunKey, options.BusinessDate, nil
+	}
+	if normalizedRunKeySource(spec) == RunKeyFixed {
+		return spec.RunKey.Value, "", nil
+	}
+	date := options.BusinessDate
+	if date == "" {
+		date = spec.RunKey.Value
+	}
+	if date == "" {
+		return "", "", refused("BUSINESS_DATE_REQUIRED", "runKey.source is business-date and the definition names no date; pass -business-date YYYY-MM-DD")
+	}
+	parsed, err := time.Parse("2006-01-02", date)
+	if err != nil {
+		return "", "", fmt.Errorf("business date %q is not YYYY-MM-DD: %w", date, err)
+	}
+	return parsed.Format("2006-01-02"), date, nil
+}
+
+func runDurationBound(spec Spec, option time.Duration) time.Duration {
+	bound := option
+	if spec.Limits.MaxDuration != "" {
+		if declared, err := time.ParseDuration(spec.Limits.MaxDuration); err == nil {
+			if bound == 0 || declared < bound {
+				bound = declared
+			}
+		}
+	}
+	return bound
+}
+
+func runRootOf(options Options, baseDir string) string {
+	if options.RunDirRoot != "" {
+		if abs, err := filepath.Abs(options.RunDirRoot); err == nil {
+			return abs
+		}
+		return options.RunDirRoot
+	}
+	return filepath.Join(baseDir, "runs")
+}
+
+func sanitizeRunKey(runKey string) string {
+	replacer := strings.NewReplacer("/", "_", `\`, "_", ":", "_", "*", "_", "?", "_", `"`, "_", "<", "_", ">", "_", "|", "_")
+	cleaned := replacer.Replace(runKey)
+	// Windows treats trailing dots/spaces as aliases, and its file system is
+	// case-insensitive. A digest suffix keeps distinct run keys in distinct
+	// directories, so "run" and "run." or "Run" cannot overwrite each other.
+	cleaned = strings.TrimRight(cleaned, ". ")
+	if cleaned == "" {
+		cleaned = "run"
+	}
+	reserved := map[string]bool{"con": true, "prn": true, "aux": true, "nul": true,
+		"com1": true, "com2": true, "com3": true, "com4": true, "com5": true,
+		"com6": true, "com7": true, "com8": true, "com9": true,
+		"lpt1": true, "lpt2": true, "lpt3": true, "lpt4": true, "lpt5": true,
+		"lpt6": true, "lpt7": true, "lpt8": true, "lpt9": true}
+	if reserved[strings.ToLower(cleaned)] {
+		cleaned = "_" + cleaned
+	}
+	sum := sha256.Sum256([]byte(runKey))
+	return cleaned + "-" + hex.EncodeToString(sum[:6])
+}
+
+type runExecution struct {
+	options      Options
+	spec         Spec
+	specDigest   string
+	baseDir      string
+	runKey       string
+	businessDate string
+	runDir       string
+	attempt      int
+	resumeOf     int
+	startedAt    time.Time
+	now          func() time.Time
+	journal      Journal
+	carried      map[string]StepRecord
+	restart      map[string]bool
+	states       map[string]StepRecord
+	order        []string
+}
+
+func (e *runExecution) run(ctx context.Context, raw []byte) (RunReport, error) {
+	steps, err := e.spec.SortSteps()
+	if err != nil {
+		return failureReport("JOB_ORDER_FAILED", "%v", err), err
+	}
+	e.states = make(map[string]StepRecord, len(steps))
+	for _, step := range steps {
+		if record, ok := e.carried[step.ID]; ok {
+			record.Status = StepSucceeded
+			e.states[step.ID] = record
+			continue
+		}
+		e.states[step.ID] = StepRecord{ID: step.ID, Kind: step.Kind, Status: StepNotReached}
+	}
+	e.order = make([]string, 0, len(steps))
+
+	record := e.baseRecord()
+	record.Steps = e.stepRecords()
+	if err := e.journal.Append(record); err != nil {
+		return failureReport("JOURNAL_WRITE_FAILED", "record the attempt start: %v", err), err
+	}
+
+	var firstError string
+	for _, step := range steps {
+		if ctx.Err() != nil {
+			firstError = "context cancelled"
+			break
+		}
+		state := e.states[step.ID]
+		if state.Status == StepSucceeded {
+			record.Steps = e.stepRecords()
+			if err := e.journal.Append(record); err != nil {
+				return failureReport("JOURNAL_WRITE_FAILED", "record the carried step: %v", err), err
+			}
+			continue
+		}
+		if reason := e.dependencyBlocked(step); reason != "" {
+			state.Status = StepBlocked
+			state.Detail = reason
+			e.states[step.ID] = state
+			e.order = append(e.order, step.ID)
+			if firstError == "" {
+				firstError = reason
+			}
+			record.Steps = e.stepRecords()
+			if err := e.journal.Append(record); err != nil {
+				return failureReport("JOURNAL_WRITE_FAILED", "record the blocked step: %v", err), err
+			}
+			continue
+		}
+		state.Status = StepRunning
+		state.StartedAt = e.now()
+		e.states[step.ID] = state
+		record.Steps = e.stepRecords()
+		if err := e.journal.Append(record); err != nil {
+			return failureReport("JOURNAL_WRITE_FAILED", "record the running step: %v", err), err
+		}
+
+		started := e.now()
+		outcome := e.executeStep(ctx, step)
+		final := StepRecord{
+			ID: step.ID, Kind: step.Kind, Status: outcome.status,
+			StartedAt: started, FinishedAt: e.now(), DurationMS: e.now().Sub(started).Milliseconds(),
+			Detail: outcome.detail, ExitCode: outcome.exitCode,
+			Outputs: outcome.outputs, Diagnostics: outcome.diagnostics, EffectState: outcome.effectState,
+			PublicationDir: outcome.publicationDir,
+		}
+		if final.Status == StepFailed && outcome.effectState == "unknown" {
+			final.Status = StepUnknown
+		}
+		e.states[step.ID] = final
+		e.order = append(e.order, step.ID)
+		if final.Status != StepSucceeded && final.Status != StepDelegated && firstError == "" {
+			if final.Detail != "" {
+				firstError = fmt.Sprintf("step %q %s: %s", step.ID, final.Status, final.Detail)
+			} else {
+				firstError = fmt.Sprintf("step %q %s", step.ID, final.Status)
+			}
+		}
+		record.Steps = e.stepRecords()
+		if err := e.journal.Append(record); err != nil {
+			return failureReport("JOURNAL_WRITE_FAILED", "record the finished step: %v", err), err
+		}
+		if final.Status == StepUnknown || final.Status == StepFailed {
+			// A failed or unknown step stops the run: later steps are not
+			// reached, and saying so is different from having tried them.
+			break
+		}
+	}
+
+	verdict := VerdictComplete
+	delegated := false
+	if firstError != "" {
+		verdict = VerdictFailed
+	}
+	for _, state := range e.states {
+		if state.Status == StepUnknown {
+			verdict = VerdictFailed
+		}
+		if state.Status == StepDelegated {
+			delegated = true
+		}
+	}
+	if delegated && verdict == VerdictComplete {
+		// A workflow whose step was only admitted by an external execution
+		// environment is not complete: the work itself was not observed.
+		verdict = VerdictPartial
+	}
+	record = e.baseRecord()
+	record.Verdict = verdict
+	record.FinishedAt = e.now()
+	record.Steps = e.stepRecords()
+	record.Outputs = e.allOutputs()
+	if firstError != "" {
+		record.Error = firstError
+	}
+	if err := e.journal.Append(record); err != nil {
+		return failureReport("JOURNAL_WRITE_FAILED", "record the final verdict: %v", err), err
+	}
+
+	report := RunReport{
+		SchemaVersion:   RunSchemaVersion,
+		Mode:            "run",
+		OK:              verdict == VerdictComplete,
+		Verdict:         verdict,
+		RunKey:          e.runKey,
+		Attempt:         e.attempt,
+		ResumeOf:        e.resumeOf,
+		SpecID:          e.spec.ID,
+		SpecRevision:    e.spec.Revision,
+		SpecDigest:      e.specDigest,
+		BusinessDate:    e.businessDate,
+		RunDir:          e.runDir,
+		JournalPath:     e.options.JournalPath,
+		Steps:           e.stepRecords(),
+		Outputs:         e.allOutputs(),
+		Error:           firstError,
+		Unchecked:       e.unchecked(),
+		AuthorityLimits: authorityLimits,
+	}
+	return report, nil
+}
+
+func (e *runExecution) baseRecord() RunRecord {
+	return RunRecord{
+		SchemaVersion: JournalSchemaVersion,
+		RunKey:        e.runKey,
+		SpecID:        e.spec.ID,
+		SpecRevision:  e.spec.Revision,
+		SpecDigest:    e.specDigest,
+		BusinessDate:  e.businessDate,
+		RunDir:        e.runDir,
+		Attempt:       e.attempt,
+		StartedAt:     e.startedAt,
+		Verdict:       VerdictRunning,
+		ResumeOf:      e.resumeOf,
+	}
+}
+
+func (e *runExecution) stepRecords() []StepRecord {
+	records := make([]StepRecord, 0, len(e.spec.Steps))
+	for _, id := range e.declaredOrder() {
+		records = append(records, e.states[id])
+	}
+	return records
+}
+
+func (e *runExecution) declaredOrder() []string {
+	// Dependency order, with not-yet-reached steps after executed ones so a
+	// reader sees progress in the order it happened.
+	var order []string
+	seen := map[string]bool{}
+	for _, id := range e.order {
+		if !seen[id] {
+			order = append(order, id)
+			seen[id] = true
+		}
+	}
+	for _, step := range e.spec.Steps {
+		if !seen[step.ID] {
+			order = append(order, step.ID)
+			seen[step.ID] = true
+		}
+	}
+	return order
+}
+
+func (e *runExecution) dependencyBlocked(step Step) string {
+	for _, dep := range step.DependsOn {
+		state, ok := e.states[dep]
+		if !ok {
+			return fmt.Sprintf("dependency %q is not declared", dep)
+		}
+		if state.Status == StepSucceeded {
+			continue
+		}
+		return fmt.Sprintf("dependency %q is %s", dep, state.Status)
+	}
+	return ""
+}
+
+func (e *runExecution) allOutputs() []OutputRecord {
+	var outputs []OutputRecord
+	for _, step := range e.spec.Steps {
+		for _, output := range e.states[step.ID].Outputs {
+			outputs = append(outputs, output)
+		}
+	}
+	return outputs
+}
+
+func (e *runExecution) unchecked() []string {
+	var unchecked []string
+	if e.spec.Schedule == nil {
+		unchecked = append(unchecked, "no-schedule-declared")
+	}
+	for _, step := range e.spec.Steps {
+		if step.Kind == KindETL && step.Expected == "" {
+			unchecked = append(unchecked, "expected-not-declared:"+step.ID)
+		}
+	}
+	return unchecked
+}
+
+// observeOutput measures one file. The digest is over the bytes on disk now, so
+// a verifier re-running this check has an independent observation.
+func observeOutput(name, path string) (OutputRecord, error) {
+	record := OutputRecord{Name: name, Path: path}
+	info, err := os.Stat(path)
+	if err != nil {
+		record.Error = err.Error()
+		return record, err
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		record.Error = err.Error()
+		return record, err
+	}
+	defer file.Close()
+	sum := sha256.New()
+	written, err := io.Copy(sum, file)
+	if err != nil {
+		record.Error = err.Error()
+		return record, err
+	}
+	record.Bytes = written
+	record.Digest = "sha256:" + hex.EncodeToString(sum.Sum(nil))
+	if info.IsDir() {
+		record.Error = "is a directory"
+		return record, fmt.Errorf("%s is a directory", path)
+	}
+	return record, nil
+}
+
+// writeJSON writes one indented JSON document. It is used for the per-step
+// output envelope (stdout, stderr, exit) and for the run report.
+func writeJSON(path string, value any) error {
+	encoded, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(encoded, '\n'), 0o644)
+}

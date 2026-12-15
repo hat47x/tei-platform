@@ -8,7 +8,7 @@
 
 ## 用意するもの
 
-Go、PostgreSQL（`psql`を含む）、Git、およびGitの履歴を参照できるこのリポジトリの作業コピー。手順5ではPython 3と、生成物をビルドするためのGoモジュールのキャッシュまたは取得環境も使う。補足の参照フォームは`git rev-parse HEAD`を使うため、ZIPを展開しただけのファイル一式では実行できない。**`go`・`psql`・`git`・`awk`は、手順0〜5を実行するシェルから呼び出せることを先に確かめる。**WSLを使う場合、Windows側にインストールしたGoやpsqlはWSL内からは見えないため、WSL内にもGoを入れるか、WSLではなくWindowsのシェルで実行する。以下のコマンドは`awk`を使うPOSIXシェル向けである。Windowsでは、掲載した手順をそのまま実行するにはWSLなどのPOSIXシェルを使う。PowerShellからの個々のCLI呼出しはWindowsの実PostgreSQL 17で確認した記録があるが、手順1・3のシェルブロックや環境変数の指定はPowerShell構文へ置き換える必要がある。以下はSQL出力の文字コードに関する補足であり、PowerShell用の完全な手順ではない。
+Go（`go.mod`の`go`行以上の版。`GOTOOLCHAIN=local`では足りないと失敗し、既定の`auto`でも自動取得にネットワークが要る。詳しくは[getting-started.md](getting-started.md)）、PostgreSQL（`psql`を含む）、Git、およびGitの履歴を参照できるこのリポジトリの作業コピー。手順5では`tei target -build`が`go`を呼ぶため、手順5を実行するシェルでも`go`がPATHに無いと`TARGET_BUILD_FAILED`で止まる。手順5では生成物をビルドするためのGoモジュールのキャッシュまたは取得環境も使う。補足の参照フォームは`git rev-parse HEAD`を使うため、ZIPを展開しただけのファイル一式では実行できない。**`go`・`psql`・`git`・`awk`・`mktemp`は、手順0〜5を実行するシェルから呼び出せることを先に確かめる。**`python3`は手順5の照合だけで使う。手順5を掲載どおりに実行するには、同じPOSIXシェルから `python3 -c 'print(1)'` が成功することも確認する。WindowsのMicrosoft Storeのスタブなど、Pythonを実行できない場合は、実際に利用できるPython 3をその環境に用意してから進む。後述のPowerShellによる照合例は、別途保持した生成物を確認するための参考であり、POSIXブロックの一部をそのまま置き換える手順ではない。WSLを使う場合、Windows側にインストールしたGoやpsqlはWSL内からは見えないため、WSL内にもGoを入れるか、WSLではなくWindowsのシェルで実行する。以下のコマンドは`awk`を使うPOSIXシェル向けである。Windowsでは、掲載した手順をそのまま実行するにはWSLなどのPOSIXシェルを使う。PowerShellからの個々のCLI呼出しはWindowsの実PostgreSQL 17で確認した記録があるが、手順1・3のシェルブロックや環境変数の指定はPowerShell構文へ置き換える必要がある。以下はSQL出力の文字コードに関する補足であり、PowerShell用の完全な手順ではない。
 
 **Windows PowerShell 5.1の`>`は既定でUTF-16LEで書く。** PowerShellの版によってリダイレクトの挙動は異なる。 そのため手順0の
 
@@ -99,18 +99,24 @@ fi
   -input order_id=1001 -format json
 ```
 
-`result.rows`に読んだ3行が、`result.perRow`に行ごとの規則の答えが出る。行は`key`（明細の主キー）で指す。数量が0の明細（`key` 2）は、`sales.order_line.quantity_positive`が`not-satisfied`になる。`result.perRelation`は受注一件の明細すべてに一度尋ねる規則の答えで、明細番号が重なっているので`not-satisfied`になる。
+受注1001の結果を確認したら、上のコマンドの `-input order_id=1001` だけを `-input order_id=1002`、次に `-input order_id=1003` に替えて実行する。受注ごとに、`result.rows` の `key`（明細の主キー）、`result.perRow`（行ごとの答え）、`result.coverage`（取得範囲）、`result.perRelation`（明細全体の答え）を記録する。次の表はこの検証用データを全件読めた場合の期待である。
 
-受注1002では、選択したQueryと保存定義の対応に加え、同じ読取トランザクション内で物理表のRLS・継承・種類を確認できた場合に、明細番号の一意が`satisfied`になる。`covers sales.order.lines`という宣言だけでは全件取得を証明できない。行を落とすQueryや全件性を確認できない表では`partial`となり、成立は断定しない。
+| 受注 | 明細の主キー | 数量が正か（`sales.order_line.quantity_positive`） | 明細番号が一意か（`sales.order.lines.line_number_unique`） |
+| --- | --- | --- | --- |
+| 1001 | 1・2・3 | 数量0の主キー2だけ `not-satisfied` | 明細番号2が重なるため `not-satisfied` |
+| 1002 | 4・5 | 2行とも `satisfied` | `satisfied` |
+| 1003 | なし | 行ごとの答えはない | 重複する明細がないため `satisfied` |
 
-**受注1003（明細が0行）は`rows`が空で、`result.perRelation`の`sales.order.lines.line_number_unique`は`satisfied`になる。**これは「明細が1行も無いので、重複した明細番号も無い」という意味であり、**データを検証した結果ではない。**空の対象集合に対する一意性は、反例が無いために成立と答える。「行が無い」ことと「一意であることを確かめた」ことを混同しないため、`rows`が0行であることを必ず一緒に読む。
+**0行と表示されても、明細がないとは限らない。** `result.coverage` が `complete` なら、受注1003の明細は空で、一意性の反例はない。`partial` なら、見えない行に重複があるかもしれない。重複が見つからなければ、0行でも一意性は `undecided` となる。`result.perRelationUndecided` の理由も記録する。逆に、受注1001のように重複を実際に読めた場合は、部分取得でも `not-satisfied` と判断できる。
+
+`covers sales.order.lines` という宣言だけでは全件取得を証明できない。選択したQueryと保存定義の対応に加え、同じ読取トランザクション内で物理表のRLS・継承・種類を確認する。
 
 ## 3. 規則を一つ足す
 
-単価が正の数であること、という規則を足す。触るファイルは三つである。
+単価が正の数であること、という規則を足す。確認するファイルは三つ。参照用作業領域では言語の指定が既にあるため、変更するのは規則の文書とApplicationの利用登録の二つである。
 
 ```bash
-# 登録先を先に検査し、問題がなければ三つの変更を行う
+# 登録先を先に検査し、問題がなければ規則と登録を追加し、必要な場合だけ言語も指定する
 (
   set -eu
   application="$TEI_FIRST_WORKSPACE/applications/order-entry/application.tei"
@@ -170,12 +176,23 @@ fi
     }
   }' "$application" > "$next"
   # 登録先が一意と分かってから、言語・規則・Applicationを変更する
-  # The copy may already name the authoring language (the reference
-  # Workspace does). Stating it twice would make the manifest unreadable,
-  # so the line is written only when the copy has no `languages:` section.
-  if ! grep -q 'languages:' "$TEI_FIRST_WORKSPACE/tei.workspace.yaml"; then
-    printf 'languages:\n  - tei.authoring/v1\n' >> "$TEI_FIRST_WORKSPACE/tei.workspace.yaml"
-  fi
+  # The Workspace reader trims indentation. A comment mentioning the key
+  # is not a declaration, and a failed read is not evidence of absence.
+  status=0
+  grep -E '^[[:space:]]*languages:' "$settings" > /dev/null || status=$?
+  case "$status" in
+    0) ;;
+    1)
+      # Keep the new section separate even if the last line lacks a newline.
+      last=$(tail -c 1 "$settings")
+      if [ -n "$last" ]; then printf '\n' >> "$TEI_FIRST_WORKSPACE/tei.workspace.yaml"; fi
+      printf 'languages:\n  - tei.authoring/v1\n' >> "$TEI_FIRST_WORKSPACE/tei.workspace.yaml"
+      ;;
+    *)
+      printf '言語設定を検査できません。作業領域を確認してください。\n' >&2
+      exit "$status"
+      ;;
+  esac
   cp testdata/destination-order-change/edit/unit-price.tei.md "$TEI_FIRST_WORKSPACE/semantic/sales/"
   mv "$next" "$application"
 )
@@ -212,9 +229,9 @@ Applicationへの登録先が見つからない、複数ある、または追加
 
 `ok`で終わる。参照用の作業領域に残るRelease契約の警告は、今回追加した規則の失敗を意味しない。例の表の`not-satisfied`を`satisfied`へ書き換えてもう一度実行すると、`RULE_EXAMPLE_MISMATCH`で止まる。例と規則が食い違っていることを、文書の段階で見つけている。この失敗を試した場合は、`semantic/sales/unit-price.tei.md` の単価0の例を元の `not-satisfied` に戻し、上の `tei validate` を再実行して `ok` を確認してから先へ進む。二回目の変更も、この検証を通過した作業領域から始める。
 
-手順2と同じコマンドをもう一度打つ。同じ行に対して、単価が0の明細（`key` 3）に`sales.order_line.unit_price_positive: not-satisfied`が増えている。データベースもプログラムも変えていない。
+手順2と同じように受注1001・1002・1003を一件ずつ読み直す。変更前と同じ主キーで照合すると、追加した規則 `sales.order_line.unit_price_positive` は受注1001の単価0の明細（`key` 3）だけが `not-satisfied` で、ほかの4行は `satisfied` となる。受注1003には行ごとの答えは増えない。数量の判定と明細番号の一意性は変わらない。データベースもプログラムも変えていない。
 
-期待する答えの全体は[`testdata/destination-order-change/`](../testdata/destination-order-change/README.md)にある。
+実際に記録した結果を、手書きの期待値（[追加前](../testdata/destination-order-change/expected-before.json)・[追加後](../testdata/destination-order-change/expected-after.json)）と照合する。期待値の `perLine` はCLIの `perRow`、`perOrder` は `perRelation` に対応する（[期待の読み方](../testdata/destination-order-change/README.md#期待の読み方)）。
 
 ## 5. Webの画面で同じ答えを見る
 
@@ -254,8 +271,10 @@ PY
 
 **Windowsで手順5を実行する場合の二点。** 生成される実行ファイルは Windows でも名前が `target-app` で、**拡張子 `.exe` が付かない**。中身は Windows の実行形式（先頭が `MZ`）だが、PowerShell からは拡張子なしの名前では起動できないため、照合したバイト列を `app.exe` などの名前で写してから起動する。上の POSIX ブロックの `"$work/app" -serve` はそのままでは貼り付けられない。
 
+この照合例は、別途生成した `build.json` と `out/target-app` が残っているディレクトリを、PowerShellの `$work` に設定した状態で使う。上のPOSIXブロックは終了時に `trap` で一時ディレクトリを削除するため、Pythonの照合に失敗した後、その一時ディレクトリをこの例で使い直すことはできない。
+
 ```powershell
-# 照合は上の python3 の代わりに PowerShell でも行える（例）
+# 別途保持した生成物を PowerShell で照合する例
 $expected = (Get-Content "$work\build.json" -Raw | ConvertFrom-Json).result.binaryDigest
 $bytes = [System.IO.File]::ReadAllBytes("$work\out\target-app")
 $sha = [System.Security.Cryptography.SHA256]::Create()
@@ -268,6 +287,8 @@ $env:TEI_TARGET_ADDR = '127.0.0.1:8080'
 ```
 
 また、`-build` は OS の一時ディレクトリに作業用ディレクトリを作る。**そのディレクトリ作成が拒否される環境では `TARGET_BUILD_FAILED`（`mkdir …: Access is denied.`）で止まる。** これは宣言や生成器の不具合ではなく、一時ディレクトリの書込み許可の問題である。書込みを許可された場所を `TMP` / `TEMP` に指定して再実行する（例: 作業領域の下）。
+
+**初回生成の `-out` は、コマンドを実行する時点で存在しない名前にする。** 生成はそこへ `codegen-manifest.json` を書いて初めて「自分の世代」だと分かるようにする。先に `mkdir` などで出力先を作ってから実行すると、中身の有無に関わらず `TARGET_PUBLISH_FAILED`（`output directory holds no generation manifest`）で止まる。拒む理由は「この場所が前回の生成物かどうかを判定できない」ためで、**エラーの文章に対処（存在しない出力先を使うか、正当な生成記録のある既存出力先を使う）が書かれている。** `codegen-manifest.json` を手作業で作って拒否を回避しない。前回の生成物が未編集なら、既存の出力先へ通常どおり再生成できる。生成後に編集したファイルがある場合は差分を確認し、別の出力先を使うか、その編集を上書きしてよいと明示的に判断した場合に限って `-replace` を付ける。上のブロックでは `mktemp -d` が作った作業用ディレクトリの下に `out` を作るため、`out` 自身は存在しない。
 
 実測（2026-12-14、Windows・実PostgreSQL 17.12）: `TMP` を作業領域へ移すと生成とビルドが通り、`binaryDigest` は一致した。起動した画面の受注1001は3行で、数量0の行は `quantity_positive` のみ、単価0の行は `unit_price_positive` のみが `not-satisfied`、受注1002は2行とも両方 `satisfied`、受注1003は `No rows.` だった。これは開発者による手順の動作確認であり、**[初回利用者による完走の受入](#初回利用者による完走の受入)ではない**。
 

@@ -74,6 +74,38 @@ func TestHealthIsUnavailableWhenOperationSettingsCannotBeRead(t *testing.T) {
 	}
 }
 
+// Immediate settings are read again even when two requests arrive within
+// one clock tick. The health route must not report a previous success after
+// a required setting has disappeared.
+func TestHealthRereadsImmediateSettingsOnEveryRequest(t *testing.T) {
+	sheets := []settingsop.Sheet{
+		operationSheet("sales.return_reason", settingsop.ReadModeImmediate, 0,
+			settingsop.Setting{Name: "damaged", Type: "std.text", Required: true}),
+	}
+	store := settingsop.MapStore{"sales.return_reason": {"damaged": "破損"}}
+	operation, err := newOperationSettings(sheets, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := healthServerWithOperationSettings(t, operation)
+	readHealth := func(want int) {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		server.handleHealth(recorder, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+		if recorder.Code != want {
+			t.Fatalf("health status=%d, want %d", recorder.Code, want)
+		}
+		if strings.Contains(recorder.Body.String(), "破損") {
+			t.Fatal("health response included a setting value")
+		}
+	}
+	readHealth(http.StatusOK)
+	delete(store["sales.return_reason"], "damaged")
+	readHealth(http.StatusServiceUnavailable)
+	store["sales.return_reason"]["damaged"] = "破損"
+	readHealth(http.StatusOK)
+}
+
 // The reader is attached through an option, so a Target that declares no
 // operation-owned settings keeps the field nil and answers healthy.
 func TestWithOperationSettingsAttachesTheReader(t *testing.T) {

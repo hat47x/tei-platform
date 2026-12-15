@@ -45,6 +45,11 @@ type Detail struct {
 	coverage validationeval.Coverage
 	rows     []driver.ContractQueryRow
 	kinds    map[core.CanonicalID]valueKind
+	// typeRefs and types let the any reader type a value from the declared
+	// type of the attribute it was read from, the same authority the other
+	// readers use.
+	typeRefs map[core.CanonicalID]core.CanonicalID
+	types    map[core.CanonicalID]semantic.Type
 	// attempt identifies the read these rows came from. Every attribute of
 	// every row was read in this one attempt, so a rule that reads two
 	// attributes of one row reads them from this same attempt. It is opaque:
@@ -95,8 +100,10 @@ func NewDetail(semantics []semantic.Namespace, relation semantic.Relation, targe
 			types[typ.ID] = typ
 		}
 	}
+	typeRefs := make(map[core.CanonicalID]core.CanonicalID, len(target.Attributes))
 	kinds := make(map[core.CanonicalID]valueKind, len(target.Attributes))
 	for _, attribute := range target.Attributes {
+		typeRefs[attribute.ID] = attribute.TypeRef
 		switch {
 		case semantic.IsNumberType(types, attribute.TypeRef):
 			kinds[attribute.ID] = kindNumber
@@ -118,6 +125,8 @@ func NewDetail(semantics []semantic.Namespace, relation semantic.Relation, targe
 		coverage: coverage,
 		rows:     rows,
 		kinds:    kinds,
+		typeRefs: typeRefs,
+		types:    types,
 		attempt:  readAttemptIdentity(),
 	}, nil
 }
@@ -240,43 +249,6 @@ func parseTruth(text string) (bool, error) {
 		return false, nil
 	}
 	return false, fmt.Errorf("%q is not written true or false", text)
-}
-
-// anyValue reads a value of an attribute as the type the driver handed it back
-// in. The type is what the driver returned, not what the value looks like: a
-// driver's `int64` is a number and its `bool` is a truth, so no guessing is
-// involved and the value keeps the type it arrived with (section 8.4).
-//
-// A text is the one case where the driver's own type does not decide, because a
-// driver may hand back the text of a column for any of the types. A text that
-// reads as a number or as a truth is refused rather than resolved by picking
-// one, which is the same refusal section 8.3 makes for an example cell.
-func anyValue(value any) (semantic.AnyValue, error) {
-	switch v := value.(type) {
-	case *big.Rat:
-		return semantic.AnyValue{Type: semantic.OperatorInputNumber, Number: v}, nil
-	case semantic.CalendarDate:
-		if v.IsZero() {
-			return semantic.AnyValue{}, fmt.Errorf("the zero calendar date is not a date")
-		}
-		day := v
-		return semantic.AnyValue{Type: semantic.OperatorInputDate, Date: &day}, nil
-	case bool:
-		return semantic.AnyValue{Type: semantic.OperatorInputTruth, Truth: &v}, nil
-	case string, []byte:
-		spelled, err := text(value)
-		if err != nil {
-			return semantic.AnyValue{}, err
-		}
-		if _, err := semantic.ParseOperatorCaseValue(spelled); err == nil {
-			return semantic.AnyValue{}, fmt.Errorf("%q is read as both a text and a number; a value of an `any` input says its type with quotes", spelled)
-		}
-		if _, err := semantic.ParseOperatorTruthValue(spelled); err == nil {
-			return semantic.AnyValue{}, fmt.Errorf("%q is read as both a text and a truth; a value of an `any` input says its type with quotes", spelled)
-		}
-		return semantic.AnyValue{Type: semantic.OperatorInputText, Text: &spelled}, nil
-	}
-	return semantic.AnyValue{}, fmt.Errorf("a %T is not a value of any type this program reads", value)
 }
 
 // key is what two values of one attribute are compared by. Numbers are
@@ -426,11 +398,34 @@ func (d *Detail) readAny(index int, attribute core.CanonicalID) (validationeval.
 	case value == nil:
 		return validationeval.AnyReading{State: validationeval.ValueNull}, nil
 	}
-	any, err := anyValue(value)
-	if err != nil {
-		return validationeval.AnyReading{}, fmt.Errorf("row %d, %s: %w", index, attribute, err)
+	// The declared type of the attribute decides how the value is one value of
+	// one type. A number column is a number however the driver spelled it, and
+	// a truth column is a truth; a text column is a text even when its text
+	// spells a number. This is the same authority the other readers use, so a
+	// value of an any input keeps the declared type rather than a guess from
+	// the spelling.
+	var typed semantic.AnyValue
+	switch {
+	case kind == kindNumber:
+		n, err := number(value)
+		if err != nil {
+			return validationeval.AnyReading{}, fmt.Errorf("row %d, %s: %w", index, attribute, err)
+		}
+		typed = semantic.AnyValue{Type: semantic.OperatorInputNumber, Number: n}
+	case semantic.IsTruthType(d.types, d.typeRefs[attribute]):
+		b, err := truth(value)
+		if err != nil {
+			return validationeval.AnyReading{}, fmt.Errorf("row %d, %s: %w", index, attribute, err)
+		}
+		typed = semantic.AnyValue{Type: semantic.OperatorInputTruth, Truth: &b}
+	default:
+		s, err := text(value)
+		if err != nil {
+			return validationeval.AnyReading{}, fmt.Errorf("row %d, %s: %w", index, attribute, err)
+		}
+		typed = semantic.AnyValue{Type: semantic.OperatorInputText, Text: &s}
 	}
-	return validationeval.AnyReading{State: validationeval.ValuePresent, Value: any}, nil
+	return validationeval.AnyReading{State: validationeval.ValuePresent, Value: typed}, nil
 }
 
 func (d *Detail) readKey(index int, attribute core.CanonicalID) (validationeval.KeyReading, error) {

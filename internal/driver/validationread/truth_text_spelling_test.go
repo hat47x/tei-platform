@@ -97,13 +97,15 @@ func TestATruthInATextColumnIsSpelledTrueOrFalse(t *testing.T) {
 	}
 }
 
-// TestAJSONTruthIsReadAsATruthAndRefusedAsAny pins the corrected note on
+// TestAJSONTruthIsReadAsATruthAndAsAny pins the corrected note on
 // std.boolean × json. Measured: a jsonb `true` reaches a Go caller as bytes
 // holding the bare word `true`; the truth reader accepts it, and an `any` input
-// refuses it because the bare word reads as both a text and a truth.
+// reads it as a truth too: the declared type of the attribute decides how its
+// value is read, and a bare word is ambiguous only where no declared type is
+// available.
 //
 // The table used to say the opposite (that JSON was readable only as `any`).
-func TestAJSONTruthIsReadAsATruthAndRefusedAsAny(t *testing.T) {
+func TestAJSONTruthIsReadAsATruthAndAsAny(t *testing.T) {
 	for _, c := range []struct {
 		bytes []byte
 		want  bool
@@ -125,9 +127,18 @@ func TestAJSONTruthIsReadAsATruthAndRefusedAsAny(t *testing.T) {
 		if reading.Value != c.want {
 			t.Errorf("%q read as %v, want %v", c.bytes, reading.Value, c.want)
 		}
-		// The `any` input refuses it: a bare word is both a text and a truth.
-		if _, err := one.ReadAny(truthTextAttribute); err == nil {
-			t.Errorf("%q was read as any; the note says a bare word is ambiguous there", c.bytes)
+		// The `any` reader reads it as the declared truth, the same value the
+		// truth reader gave: the declared type of the attribute decides, not the
+		// spelling. A bare word is ambiguous only where no declared type is
+		// available (an example cell).
+		anyReading, err := one.ReadAny(truthTextAttribute)
+		if err != nil {
+			t.Errorf("%q was refused as any: %v", c.bytes, err)
+			continue
+		}
+		if anyReading.State != "present" || anyReading.Value.Type != "truth" ||
+			anyReading.Value.Truth == nil || *anyReading.Value.Truth != c.want {
+			t.Errorf("%q read as any %+v, want the truth %v", c.bytes, anyReading, c.want)
 		}
 	}
 }

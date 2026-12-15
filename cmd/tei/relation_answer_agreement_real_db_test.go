@@ -29,6 +29,7 @@ func TestTheGeneratedApplicationAgreesWithTheViewOnNoOverlap(t *testing.T) {
 	// The hand-written expectation for the seeded orders. The view and the
 	// generated application must both answer this, and they must agree with
 	// each other on the open reason.
+	viewReasons := map[string]string{}
 	for _, tc := range []struct {
 		order, state, reason string
 	}{
@@ -54,7 +55,9 @@ func TestTheGeneratedApplicationAgreesWithTheViewOnNoOverlap(t *testing.T) {
 			t.Fatalf("order %s view %s=%q (present=%t), independently expected %q",
 				tc.order, noOverlapRuleID, viewAnswer, present, tc.state)
 		}
-		if reason, held := read.PerRelationUndecided[noOverlapRuleID]; held != (tc.reason != "") || (held && !strings.HasPrefix(reason, tc.reason)) {
+		reason, held := read.PerRelationUndecided[noOverlapRuleID]
+		viewReasons[tc.order] = reason
+		if held != (tc.reason != "") || (held && !strings.HasPrefix(reason, tc.reason)) {
 			t.Fatalf("order %s view reason=(%q,%t), expected %q", tc.order, reason, held, tc.reason)
 		}
 	}
@@ -87,13 +90,16 @@ func TestTheGeneratedApplicationAgreesWithTheViewOnNoOverlap(t *testing.T) {
 		if tc.reason == "" && (len(body.Reasons) != 0 || len(body.Abouts) != 0) {
 			t.Fatalf("order %s decided answer carries reasons/abouts: %v %v", tc.order, body.Reasons, body.Abouts)
 		}
-		if tc.reason != "" && body.Reasons[noOverlapRuleID] != tc.reason {
-			t.Fatalf("order %s generated reason=%q, independently expected %q", tc.order, body.Reasons[noOverlapRuleID], tc.reason)
+		if tc.reason != "" && body.Reasons[noOverlapRuleID] != viewReasons[tc.order] {
+			t.Fatalf("order %s generated reason=%q, the view reports %q; the two reads must say the same sentence",
+				tc.order, body.Reasons[noOverlapRuleID], viewReasons[tc.order])
 		}
 		if tc.about != "" && body.Abouts[noOverlapRuleID] != tc.about {
 			t.Fatalf("order %s generated about=%q, independently expected %q", tc.order, body.Abouts[noOverlapRuleID], tc.about)
 		}
 	}
+
+	checkPeriodDayReading(t, cliBinary, root, dsn, server)
 
 	// The partly read relation. Without the `covers` declaration the Query
 	// still runs, but the view and the generated application both report
@@ -148,13 +154,57 @@ func TestTheGeneratedApplicationAgreesWithTheViewOnNoOverlap(t *testing.T) {
 			t.Fatalf("order %s generated partial %s=%q, independently expected %q",
 				tc.order, noOverlapRuleID, body.Answers[noOverlapRuleID], tc.state)
 		}
-		if tc.reason != "" && body.Reasons[noOverlapRuleID] != tc.reason {
-			t.Fatalf("order %s generated partial reason=%q, independently expected %q",
-				tc.order, body.Reasons[noOverlapRuleID], tc.reason)
+		if tc.reason != "" && body.Reasons[noOverlapRuleID] != read.PerRelationUndecided[noOverlapRuleID] {
+			t.Fatalf("order %s generated partial reason=%q, the view reports %q; the two reads must say the same sentence",
+				tc.order, body.Reasons[noOverlapRuleID], read.PerRelationUndecided[noOverlapRuleID])
 		}
 		if tc.about != "" && body.Abouts[noOverlapRuleID] != tc.about {
 			t.Fatalf("order %s generated partial about=%q, independently expected %q",
 				tc.order, body.Abouts[noOverlapRuleID], tc.about)
+		}
+	}
+}
+
+// A driver can represent a date as a timestamp at midnight. Keep the same
+// rows, query and generated binary, but give one start in each of orders 1201
+// and 1202 a time of day. Dropping the time would invent opposite answers
+// (overlapping and apart); neither is a valid reading of a calendar day.
+func checkPeriodDayReading(t *testing.T, cli, root, dsn string, server *generatedServer) {
+	t.Helper()
+	db := openIsolatedDatabase(t, dsn, noOverlapDatabase)
+	if _, err := db.Exec(`alter table public.order_lines alter column period_start
+		type timestamp without time zone using period_start + case order_line_id
+			when 4 then time '12:00:00'
+			when 6 then time '00:00:00.000001'
+			else time '00:00:00'
+		end`); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if _, err := db.Exec(`alter table public.order_lines alter column period_start
+			type date using period_start::date`); err != nil {
+			t.Errorf("restore the date column: %v", err)
+		}
+	}()
+
+	// Both starts of order 1200 are still whole days. The periods share April 15.
+	report, got := runRowScopedProductView(t, cli, root, "1200")
+	body := fetchRelationAnswers(t, server, "1200")
+	if got.code != 0 || report.Result == nil || report.Result.PerRelation[noOverlapRuleID] != "not-satisfied" ||
+		body.Coverage != "complete" || body.Answers[noOverlapRuleID] != "not-satisfied" {
+		t.Fatalf("midnight must still name its own day: view=%s generated=%+v", got.stdout, body)
+	}
+
+	for _, order := range []string{"1201", "1202"} {
+		report, got := runRowScopedProductView(t, cli, root, order)
+		if got.code == 0 || report.Error == nil || report.Error.Code != "VIEW_EXECUTION_FAILED" ||
+			!strings.Contains(report.Error.Message, noOverlapStartAttribute) || !strings.Contains(report.Error.Message, "has a time of day") {
+			t.Errorf("order %s: expected the view to refuse a start with a time of day, got %s", order, got.stdout)
+		}
+		body := fetchRelationAnswers(t, server, order)
+		answer := body.Answers[noOverlapRuleID]
+		if body.Coverage != "complete" || !strings.HasPrefix(answer, "error:") || !strings.Contains(answer, "has a time of day") {
+			t.Errorf("order %s: a complete read cannot turn a time into a day, got %+v", order, body)
 		}
 	}
 }
@@ -166,6 +216,7 @@ const noOverlapEndAttribute = "sales.order_line.period_end"
 
 type relationAnswerBody struct {
 	Coverage string            `json:"coverage"`
+	Why      string            `json:"why"`
 	Answers  map[string]string `json:"answers"`
 	Reasons  map[string]string `json:"reasons"`
 	Abouts   map[string]string `json:"abouts"`

@@ -11,7 +11,7 @@ import (
 // supplied by the caller.
 //
 // The Expected rules below are written from the example's authored mark, before
-// the command is run: `exception_granted` is derived from seven rules in the
+// the command is run: `exception_granted` is derived from eight rules in the
 // order the mark writes them, and `exception_in_period` from two.
 func TestTheTablePageStatesTheDeclaredDerivation(t *testing.T) {
 	var out bytes.Buffer

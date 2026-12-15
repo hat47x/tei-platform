@@ -223,6 +223,13 @@ func TestDiscoverySchemaVersionsMatchActualResponses(t *testing.T) {
 		}
 		assertAdvertisedVersion(t, "workspace-files", decode(t, &out))
 	})
+	t.Run("project-index", func(t *testing.T) {
+		var out bytes.Buffer
+		if code, err := projectIndexCommand(&out, root, "", "json", "", 0); err != nil || code != 0 {
+			t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
+		}
+		assertAdvertisedVersion(t, "project-index", decode(t, &out))
+	})
 	t.Run("inspect", func(t *testing.T) {
 		var out bytes.Buffer
 		if code, err := inspectWorkspaceJSON(&out, root, "", "semantic-data", "sales.order", 0); err != nil || code != 0 {

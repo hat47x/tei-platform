@@ -1,0 +1,13 @@
+{
+  "schemaVersion": "tei.cli.target-verification/v0",
+  "cases": [
+    {"name": "unit price 0 is not satisfied",
+     "record": {"sales.order_line.quantity": "1", "sales.order_line.unit_price": "0"},
+     "expect": {"sales.order_line.quantity_positive": "satisfied",
+                "sales.order_line.unit_price_positive": "not-satisfied"}},
+    {"name": "quantity 0 is not satisfied",
+     "record": {"sales.order_line.quantity": "0", "sales.order_line.unit_price": "100"},
+     "expect": {"sales.order_line.quantity_positive": "not-satisfied",
+                "sales.order_line.unit_price_positive": "satisfied"}}
+  ]
+}

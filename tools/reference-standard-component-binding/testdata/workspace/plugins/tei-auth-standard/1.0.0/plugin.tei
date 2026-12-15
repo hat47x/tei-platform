@@ -1,0 +1,3 @@
+plugin tei.auth.standard v1.0.0 {
+    runtime builtin
+}

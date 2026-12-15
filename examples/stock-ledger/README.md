@@ -100,7 +100,7 @@ effect-rule stock.movement.records_on_hand {
 
 **`stage in-transaction` は読み方である。** 効果-commit 境界の `RunEffect` は `after-commit` と `compensation` だけを扱い、`in-transaction` は拒否する（`which the transaction already covers`）。つまりこの規則は、**能力自身の実装が同じ取引の中で行う**ことを宣言するもので、製品が後から適用するものではない。宣言は次の2つの投影で読める。
 
-- `tei operations -workspace examples/stock-ledger -application stock_ledger` → `stock_ledger.create.stock.movement` が `effectRules: ["stock.movement.records_on_hand"]` を持つ。
+- `tei operations -workspace examples/stock-ledger -application stock_ledger` → `stock_ledger.create.stock.movement` が `effectRules: ["stock.movement.records_on_hand", "stock.movement.fulfills_waiting", "stock.movement.consumes_reservation", "stock.movement.projects_last_movement"]` を持つ（2026-12-15に実CLIで実測。記録・引当待ちの消化・引当の消費・最終移動の投影の四つ）。
 - `tei integration-surface -workspace examples/stock-ledger` → `stage: in-transaction`・`viaCapability: stock.stock_item.apply_movement`・`onFailure: reject` を持つ接続として出る。宛先・認証・再試行は `not-derived` のままである（規則は「何が・いつ・どの能力を介して」だけを述べ、宛先を決めない）。
 - `tei data-linkage -workspace examples/stock-ledger` → 別名 `stock` が `stock.movement`・`stock.stock_item` の2つのDataに届き、**選ばれているProviderとそれを選んだenvironment**を返す。`host`・`reachable` は `not-derived` のままである（宣言は格納先とProviderを述べるが、そのinstanceを提供するhostも到達性も述べていない）。
 
@@ -200,3 +200,168 @@ go test ./cmd/tei -run TestStockLedgerSixStageCycleThroughTheProductCLI -count=1
 **確定後に動く派生も足した**: 在庫行の投影 `lastMovementOn`（この行に最後に記録された入出庫の日付）は、原子性に関わらない値なので、`stage after-commit` で宣言する——記録の確定の後に別の取引で写り、派生が失敗しても記録の確定は戻らない（製品の effectlog の受領に失敗が記録され、独立した観測が可視性を確かめる。実測は [`tools/reference-stock-movement-slice`](../../tools/reference-stock-movement-slice/README.md) の「確定後に動く派生」にある）。
 
 **ライフサイクルの残り2面（#6085 の後に足した）**: 出荷が引当を消費する（`movement` がどの引当を出荷したかを名指すと、現在高と引当を同じ取引で一緒に減らし `fulfilled` にする——`effect rule stock.movement.consumes_reservation`）と、解放が待ちを繰り上げる（解放で生まれた空きを、同じ取引の中で受付順の待ちに渡す——`effect rule stock.reservation.release.fulfills_waiting`）。**受注側（確定）と在庫側の鎖の継ぎ目はここで閉じる**: 受注が確定して引当を置き、出荷がその引当を消費するとき、両側の帳票は一枚の取引の中で一致する。受注側の application とこの台帳を横断 effect rule でつなぐ作業は、この継ぎ目に接続する位置として残してある。
+
+## 振る舞い仕様（README駆動BDD）
+
+この節は、在庫台帳の**業務上の宣言と、製品CLIが投影する振る舞い**を、実DBを必要としない範囲で固定する。方法と限界は[README駆動BDD](../../docs/readme-driven-bdd.md)を参照する。次のコマンドで検査する。
+
+```bash
+go run ./tools/readme-bdd -readme examples/stock-ledger/README.md
+```
+
+| 制約ID | 業務上の制約 | 独立Expectedの由来 |
+| --- | --- | --- |
+| S1 | 在庫台帳の宣言は製品の検証を通る | `tei validate` の成功契約（2026-12-15に実測: 終了コード0・末尾`ok`） |
+| S2 | 入出庫の記録は、記録・現在高・引当待ち・引当消費・最終移動の四つのeffect ruleを介し、業務キーと前提条件を持つ | `tei operations` の実測（2026-12-15。本README §現在高は入出庫と一緒に動く・§使っていない標準機構の記述） |
+| S3 | 現在高の更新は `in-transaction`・`stock.stock_item.apply_movement` 経由・`on-failure reject` であり、宛先・認証・再試行を発明しない | `tei integration-surface` の実測（2026-12-15: `records_on_hand` 接続と `not-derived` の配送欄） |
+| S4 | 別名 `stock` は入出庫と在庫行の2 Data・2表に届き、Providerは`postgres`/`development`、hostと到達性は`not-derived`である | `tei data-linkage` の実測（2026-12-15。本README §現在高は入出庫と一緒に動く） |
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "S1-ledger-validates",
+  "constraint": "S1",
+  "kind": "normal",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "validate", "-workspace", "examples/stock-ledger"],
+  "timeoutSeconds": 300,
+  "expect": {
+    "exitCode": 0,
+    "stdoutEndsWith": "ok"
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "S2-record-operation-effects",
+  "constraint": "S2",
+  "kind": "normal",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "operations", "-workspace", "examples/stock-ledger", "-application", "stock_ledger"],
+  "timeoutSeconds": 300,
+  "expect": {
+    "exitCode": 0,
+    "stdoutJSONSubset": {
+      "schemaVersion": "tei.operations.operation-surface/v0",
+      "effect": "read-only",
+      "application": "stock_ledger"
+    },
+    "stdoutJSONArrayContains": [
+      {
+        "path": "operations",
+        "match": {
+          "id": "stock_ledger.create.stock.movement",
+          "kind": "create",
+          "target": "stock.movement",
+          "origin": "overridden",
+          "overriddenBy": "stock_ledger.record_movement",
+          "binding": "stock.movement.record",
+          "autonomy": "attended",
+          "effects": ["create:stock.movement"],
+          "preconditions": ["stock.movement.moved_on_not_after_counted_on", "stock.movement.quantity_positive"],
+          "effectRules": [
+            "stock.movement.records_on_hand",
+            "stock.movement.fulfills_waiting",
+            "stock.movement.consumes_reservation",
+            "stock.movement.projects_last_movement"
+          ]
+        }
+      }
+    ]
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "S3-on-hand-in-transaction",
+  "constraint": "S3",
+  "kind": "boundary",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "integration-surface", "-workspace", "examples/stock-ledger"],
+  "timeoutSeconds": 300,
+  "expect": {
+    "exitCode": 0,
+    "stdoutJSONSubset": {
+      "schemaVersion": "tei.operations.integration-surface/v0",
+      "effect": "read-only"
+    },
+    "stdoutJSONArrayContains": [
+      {
+        "path": "connections",
+        "match": {
+          "ruleId": "stock.movement.records_on_hand",
+          "trigger": "stock.movement.record",
+          "stage": "in-transaction",
+          "effectKind": "update",
+          "effectData": "stock.stock_item",
+          "viaCapability": "stock.stock_item.apply_movement",
+          "onFailure": "reject",
+          "delivery": {
+            "destination": "not-derived",
+            "messageFormat": "not-derived",
+            "authentication": "not-derived",
+            "retry": "not-derived",
+            "idempotencyKey": "not-derived",
+            "deliveryReceipt": "not-derived"
+          }
+        }
+      }
+    ]
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "S4-data-linkage-declared",
+  "constraint": "S4",
+  "kind": "normal",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "data-linkage", "-workspace", "examples/stock-ledger"],
+  "timeoutSeconds": 300,
+  "expect": {
+    "exitCode": 0,
+    "stdoutJSONSubset": {
+      "schemaVersion": "tei.operations.data-linkage/v0",
+      "effect": "read-only"
+    },
+    "stdoutJSONArrayContains": [
+      {
+        "path": "links",
+        "match": {
+          "data": "stock.movement",
+          "table": "public.stock_movements",
+          "targetDatabase": "stock_core",
+          "access": "read-write",
+          "provider": {
+            "selected": "postgres",
+            "environment": "development",
+            "host": "not-derived",
+            "reachable": "not-derived"
+          }
+        }
+      },
+      {
+        "path": "links",
+        "match": {
+          "data": "stock.stock_item",
+          "table": "public.stock_items",
+          "targetDatabase": "stock_core",
+          "access": "read-write",
+          "provider": {
+            "selected": "postgres",
+            "environment": "development",
+            "host": "not-derived",
+            "reachable": "not-derived"
+          }
+        }
+      }
+    ]
+  }
+}
+```
