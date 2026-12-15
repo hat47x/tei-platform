@@ -109,6 +109,13 @@ func Resolve(world ir.World, dataID core.CanonicalID) (Declaration, error) {
 // read the same way, so a caller does not have to repeat them. A row that asks
 // for a wrap, or leaves reset or gaps empty, is a design error.
 func (d Declaration) Bind(row map[core.CanonicalID]string) (Contract, State, error) {
+	// A legacy row asks for a wrap and also lacks reset and gaps: say how to
+	// migrate first, so the one message is not hidden behind the others.
+	if d.Overflow != "" {
+		if err := refuseWrap(Overflow(row[d.Overflow])); err != nil {
+			return Contract{}, State{}, fmt.Errorf("numbering row: %w", err)
+		}
+	}
 	digits, err := parseInt(row[d.Digits], "digit width")
 	if err != nil {
 		return Contract{}, State{}, fmt.Errorf("numbering row: %s: %w", d.Digits, err)

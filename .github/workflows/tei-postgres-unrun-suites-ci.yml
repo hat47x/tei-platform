@@ -1130,6 +1130,7 @@ jobs:
             'TestPGTwoConnectionsApplyExactlyOneUpdate'
             'TestPlanningADeleteActionChangeNeedsTheObservationAwareEntryPoint'
             'TestPostgresDataExecutorAgainstIsolatedPostgres'
+            'TestPostgresConcurrentIssuersGetDistinctNumbers'
             'TestPostgresGapsDecideWhatABusinessRollbackKeeps'
             'TestPostgresLoadRequiresARuleID'
             'TestPostgresReadRunnerAnswersTheRowsPostgreSQLReturned'

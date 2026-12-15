@@ -197,3 +197,20 @@ func TestBindReportsUnparsableValues(t *testing.T) {
 		}
 	}
 }
+
+// TestBindSaysHowToMigrateALegacyWrapRowInOneStep checks that a row that asks
+// for a wrap in any capitalisation, and also lacks reset and gaps and a counter,
+// gets the migration message rather than a message about the missing columns.
+func TestBindSaysHowToMigrateALegacyWrapRowInOneStep(t *testing.T) {
+	declaration, err := numbering.Resolve(numberingWorld(), "seq.number")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, overflow := range []string{"wrap", "WRAP", "Wrap"} {
+		row := map[core.CanonicalID]string{"seq.number.digits": "4", "seq.number.overflow": overflow}
+		_, _, err := declaration.Bind(row)
+		if !errors.Is(err, numbering.ErrNumbering) || !strings.Contains(err.Error(), `"wrap" is no longer supported`) {
+			t.Fatalf("%s: err=%v", overflow, err)
+		}
+	}
+}
