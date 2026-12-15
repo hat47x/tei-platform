@@ -96,16 +96,20 @@ func TestStockCountListReadsRealPostgresThroughTheProductCLI(t *testing.T) {
 	// values arrive under their attribute names, with a state per field; the
 	// tests read the present ones and compare them with the Seed.
 	wantKeys := []string{"201", "202", "204"}
+	// counted_on is a calendar day, and the reader of a calendar day takes
+	// YYYY-MM-DD text (decision section 7): a moment's day depends on a zone
+	// the record does not hold, so the day is what the read answers. The
+	// comment above already states the meaning as "counted on 2026-11-30".
 	wantRows := map[string]map[string]string{
 		"201": {"stock.stock_count.sku": "SKU-A",
 			"stock.stock_count.counted_quantity": "135",
-			"stock.stock_count.counted_on":       "2026-11-30T00:00:00Z"},
+			"stock.stock_count.counted_on":       "2026-11-30"},
 		"202": {"stock.stock_count.sku": "SKU-B",
 			"stock.stock_count.counted_quantity": "0",
-			"stock.stock_count.counted_on":       "2026-11-30T00:00:00Z"},
+			"stock.stock_count.counted_on":       "2026-11-30"},
 		"204": {"stock.stock_count.sku": "SKU-A",
 			"stock.stock_count.counted_quantity": "-3",
-			"stock.stock_count.counted_on":       "2026-11-30T00:00:00Z"},
+			"stock.stock_count.counted_on":       "2026-11-30"},
 	}
 
 	got := runCLIProcessWithStreams(t, binary,
