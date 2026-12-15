@@ -1,0 +1,18 @@
+namespace auth
+
+data Principal {
+    attribute principalId type std.identifier
+    attribute displayName type std.text
+}
+
+data Credential {
+    attribute principalId type std.identifier
+    attribute secret type std.text
+        role credential-secret
+}
+
+data Session {
+    attribute sessionId type std.identifier
+    attribute principalId type std.identifier
+    attribute startedAt type std.datetime
+}
