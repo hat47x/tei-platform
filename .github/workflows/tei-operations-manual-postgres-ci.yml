@@ -112,6 +112,9 @@ jobs:
             echo "the real PostgreSQL read skipped; the DSN did not reach the test" >&2
             exit 1
           fi
+          # A successful go test with no matching tests is not evidence.
+          grep -Eq -- '^--- PASS: TestManualExpectationsOnRealPostgresRowsRecordWhatWasObserved \(' "$log"
+          grep -Fq -- 'manual-observation-json:' "$log"
       - name: 失敗時もログを残す
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

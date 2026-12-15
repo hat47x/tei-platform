@@ -74,15 +74,40 @@ const (
 	resultCodePluginPlanFailed    = "PLUGIN_RUNTIME_PLAN_FAILED"
 	resultCodeUnknownEnvironment  = "UNKNOWN_ENVIRONMENT"
 	resultCodeInvalidPluginLock   = "INVALID_PLUGIN_LOCK"
-	resultCodeKnowledgeFailed     = "KNOWLEDGE_BUILD_FAILED"
+	// resultCodeInvalidPlanDigest means the recorded plan does not carry the
+	// digest of its own content: it is not a plan as the planner produced it,
+	// so rechecking its facts would be checking something else.
+	resultCodeInvalidPlanDigest = "INVALID_PLAN_DIGEST"
+	resultCodeKnowledgeFailed   = "KNOWLEDGE_BUILD_FAILED"
 	// resultCodeTargetBuildFailed is for a generation whose build did not
 	// finish. It is not resultCodeWorkspaceLoadFailed: the workspace was
 	// read, and the failure is in the build of what was lowered.
 	resultCodeTargetBuildFailed = "TARGET_BUILD_FAILED"
+	// resultCodeTargetClosureUnverified is for a build whose dependency closure
+	// could not be recorded. The caller asked for a verified closure and the
+	// build report carries none; a generated reader's module graph is
+	// verified against go.sum rather than refused.
+	resultCodeTargetClosureUnverified = "TARGET_CLOSURE_UNVERIFIED"
+	// resultCodeTargetConformanceFailed is for a conformance run whose checks
+	// did not all pass. The report names each check that did not.
+	resultCodeTargetConformanceFailed = "TARGET_CONFORMANCE_FAILED"
+	// resultCodeTargetExamplesFailed is for a generation that was lowered and
+	// built but whose executable did not answer the Workspace's own example
+	// tables. Nothing was published.
+	resultCodeTargetExamplesFailed = "TARGET_EXAMPLES_FAILED"
 	// resultCodeTargetPublishFailed is for a generation that was lowered but
 	// could not be written, for instance because the published files were
 	// changed after they were written.
 	resultCodeTargetPublishFailed = "TARGET_PUBLISH_FAILED"
+	// resultCodeTargetVerificationFailed is for a generation that was lowered
+	// and built but whose executable did not answer the caller's cases as the
+	// caller expected. Nothing was published: an unconfirmed executable is not
+	// placed into the output directory.
+	resultCodeTargetVerificationFailed = "TARGET_VERIFICATION_FAILED"
+	// resultCodeTargetPlacementRefused is for a placement that would write a
+	// member path the Host directory already holds outside a generation. The
+	// caller decides what to do with its own file; nothing was written.
+	resultCodeTargetPlacementRefused = "TARGET_PLACEMENT_REFUSED"
 	// resultCodeMigrationScopeRefused is for a plan this command will not
 	// apply: the database it names is not the one the caller confirmed, its
 	// provider is not PostgreSQL, or it drops something without the caller
@@ -116,6 +141,10 @@ const (
 	resultModeReview        = "review"
 	resultModeBundle        = "bundle"
 	resultModeConcept       = "concept"
+	// resultModeTrace selects one feature's reading path from the project-index
+	// map. It is a different result shape from the whole map, so it is part of
+	// the advertised contract.
+	resultModeTrace = "trace"
 	// resultModeInventoryDetail selects one plugin's row plus the report-level
 	// context; resultModeInventoryDiagnose restricts the report to rows that
 	// carry a reason code. Both are plugin-inventory shapes (#4376).
@@ -152,9 +181,9 @@ const (
 // separate contract decision recorded on #2354.
 func isResultEnvelopeCommand(command string) bool {
 	switch command {
-	case "workspace-files", "source-index", "requirements", "okf-bundle", "operations-manual",
+	case "workspace-files", "project-index", "source-index", "requirements", "okf-bundle", "operations-manual",
 		"plugin-lock", "plugin-resolve", "plugin-runtime-plan", "plugin-inventory",
-		"plugin-plan", "plugin-package-verify", "plugin-package-adoption", "plugin-package-switch",
+		"plugin-plan", "plugin-plan-recheck", "plugin-package-sign", "plugin-trust-directory", "plugin-revocation-list", "plugin-package-verify", "plugin-package-adoption", "plugin-package-switch",
 		"plugin-catalog-search", "plugin-package-conformance", "plugin-dependency-closure",
 		"plugin-package-materialize", "plugin-version-compatibility", "plugin-dependency-coupling",
 		"plugin-candidate-set",

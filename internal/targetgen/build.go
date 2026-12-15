@@ -59,8 +59,10 @@ type BuildOptions struct {
 // The build is the ordinary `go build`: the generated source needs nothing but
 // the standard library, and closing it that way is what makes the result a
 // target application rather than a reference. Build does not add a dependency
-// to make the build work; a build that needs one fails, and buildclosure
-// refuses to record a closure it cannot account for.
+// to make the build work. A generated reader names the driver module the
+// repository states, and the closure verifies that graph against go.sum
+// offline; a build that needs a module the closure cannot verify fails rather
+// than being reported with an empty closure.
 func Build(opts BuildOptions) (Built, error) {
 	if len(opts.Generation.Files) == 0 {
 		return Built{}, fmt.Errorf("build needs a generation with files")
@@ -188,24 +190,14 @@ func Build(opts BuildOptions) (Built, error) {
 		Sources:   opts.Generation.Files,
 		Toolchain: toolchain,
 		Binary:    binaryPath,
+		// A generated reader imports the driver module; the closure verifies
+		// that graph against go.sum with go mod verify and names the modules
+		// the build compiled. A standard-library application requires no
+		// module and states that by listing none.
+		VerifyModules: opts.Generation.Reader != nil,
+		GoExecutable:  goExe,
 	})
 	if err != nil {
-		// A generated reader depends on a driver module, and the build closure
-		// deliberately refuses a module with external requirements: it does
-		// not verify a module graph, so it cannot claim one. The build itself
-		// is still real, so the binary is reported and the closure is left
-		// empty with the reason, rather than the whole build failing or a
-		// closure being invented.
-		if opts.Generation.Reader != nil {
-			return Built{
-				Application:  opts.Generation,
-				Binary:       binary,
-				BinaryDigest: record.Fingerprint(binary),
-				GoMod:        moduleRaw,
-				GoSum:        sumRaw,
-				Dir:          dir,
-			}, nil
-		}
 		return Built{}, fmt.Errorf("record the build closure: %w", err)
 	}
 	return Built{

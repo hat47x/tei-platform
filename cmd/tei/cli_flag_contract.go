@@ -40,6 +40,10 @@ func selectedReadOnlyFlagError(out io.Writer, command string, err error) (int, e
 var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"plugin-inventory":             {"workspace", "world", "environment", "plugin-lock", "plugin", "diagnose"},
 	"plugin-plan":                  {"workspace", "world", "environment", "action", "plugin", "plugin-lock", "target-lock", "source-index", "package", "signature", "trusted-key", "trusted-keys", "revocations"},
+	"plugin-plan-recheck":          {"plan", "workspace", "world", "package", "plugin-lock", "target-lock", "source-index", "signature", "trusted-key", "trusted-keys", "revocations"},
+	"plugin-package-sign":          {"package", "publisher", "key", "out", "signed-at"},
+	"plugin-trust-directory":       {"from", "entry", "out", "added-at"},
+	"plugin-revocation-list":       {"from", "revoked-key", "out", "revoked-at"},
 	"plugin-package-verify":        {"package", "expected-build-plan-fingerprint", "expected-definition-fingerprint", "expected-artifact-digest", "signature", "trusted-key", "trusted-keys", "revocations"},
 	"plugin-package-adoption":      {"package", "workspace", "world", "environment", "expected-build-plan-fingerprint", "signature", "trusted-key", "trusted-keys", "revocations"},
 	"plugin-package-switch":        {"current", "target", "workspace", "world", "environment", "signature", "trusted-key", "trusted-keys", "revocations"},
@@ -59,6 +63,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 		"direction", "mode", "offset", "limit", "expected-fingerprint",
 	},
 	"workspace-files":   {"workspace"},
+	"project-index":     {"workspace", "format", "json", "trace", "recorded"},
 	"recipes":           {"workspace", "application"},
 	"settings-sheets":   {"workspace"},
 	"messages":          {"workspace"},
@@ -160,6 +165,7 @@ var repeatableFlags = map[string]map[string]bool{
 	"adoption-plan":                          {"observed": true},
 	"graph":                                  {"nodes": true},
 	"run-plan":                               {"input": true, "operation-input": true},
+	"external-call":                          {"input": true, "path-param": true, "query-param": true},
 }
 
 // validateRepeatableArguments refuses a flag that was supplied more than once
@@ -292,6 +298,7 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 		"workspace": true, "subject-kind": true, "subject-id": true,
 	},
 	"workspace-files": {"workspace": true},
+	"project-index":   {"trace": true},
 	"recipes":         {"workspace": true, "application": true},
 	"settings-sheets": {"workspace": true},
 	"messages":        {"workspace": true},
