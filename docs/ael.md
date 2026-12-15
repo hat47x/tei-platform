@@ -137,13 +137,15 @@ JSONは `tei.ael.check/v0` で、`status` は `clean`、`warnings`、`violations
 
 ## 現在の宣言が検査していること
 
-2026年12月15日に、`origin/ael/tei-self-development-main`（`origin/main`を統合済み）から切ったこのブランチで `go run ./cmd/tei ael check -root . -format text` を実行し、`packages=595 components=6 rules=11 findings=0 errors=0 warnings=0`、`status: clean`、終了コード0を観測しました。`scope` は `files=6261`、`filesExcludedByBuildConstraints=88`、`nestedModules=2` でした。これは「宣言した十一の規則に反する指摘がない」という意味であり、TEIの品質全体の証明ではありません。
+2026年12月16日に、`origin/main`から切ったこのブランチで `go run ./cmd/tei ael check -root . -format text` を実行し、`packages=670 components=7 rules=11 findings=0 errors=0 warnings=0`、`status: clean`、終了コード0を観測しました。`scope` は `roots=["."]`、`files=6762`、`filesExcludedByBuildConstraints=101`、`nestedModules=3` でした。これは「宣言した十一の規則に反する指摘がない」という意味であり、TEIの品質全体の証明ではありません。
 
-この変更を作る途中、開発ブランチでの実行で`plugins/reference-cognition-choice`にテストファイルがないという警告が一つ出ました。AELの警告は隠さずに件数と場所を出すので、この負債は`choice_test.go`を足して解消し、その後の実行で警告0を確認しました。宣言した規約が実際の負債を見つけ、直した後に再検査で消えることを、この順序で記録しています。
+`roots` はリポジトリ直下です。これにより、被覆規則そのものが「読まれていないGoパッケージがない」ことを保証します。以前は`cmd`・`core`・`internal`・`plugins`・`tools`の五つのrootを名指していましたが、`reference/`・`research/`・`examples/`・`plan/`・`spikes/`・`templates/`・`tmp_repro/`（合わせて483ファイル）は読んでおらず、それらの樹が`tei/internal`を760回importしている事実は見えていませんでした。
 
-また、entry層からtoolingへの依存を禁止する案を試したところ、`cmd/tei/cli_etl_batch.go`ほかが`tei/tools`をimportしていることをAELが名指ししました。これは実在する依存であり、宣言を直して依存を消すまでの変更ではないため、entryがtoolingを使える現状を宣言に残し、禁止案は採用していません。検査は、規則を厳しくすると実在の辺が出ることを示しています。
+この変更を作る途中で、完全な被覆が初めて実辺を出しました。`tools/`から`reference/`へ48件、`reference/`から`tools/`へ4件の相互import、`domain`のテストから`reference/`へ1件、所有単位のない`tmp_repro`が1件です。相互importは開発側の二つの樹の実際の姿として`tooling`と`reference`を双方向に許可する層で表現し、`domain→reference`の1件は製品の試験が参照実装を証人として読む例として`allowedEdges`に理由つきで記録し、`tmp_repro`は`reference`構成単位のパスへ加えました。規則を緩めて違反を隠すのではなく、実在の辺を宣言の言葉で表現しています。
 
-現在の六つの構成単位は次のとおりです。`internal/`は一つではなく、宣言自身の検査器（`architecture-checker`）を除いた製品実装（`domain`）と、その検査器に分かれています。`architecture-checker`は実測でTEIのどのパッケージもimportしておらず、importするのは`cmd/tei`だけです。
+以前の記録として、`plugins/reference-cognition-choice`にテストファイルがない警告が出たときは`choice_test.go`を足して解消し、entry層からtoolingへの依存を禁止する案は`cmd/tei/cli_etl_batch.go`ほかの実在するimportが出たため採用しませんでした。いずれも、警告と違反を隠さず件数と場所で示しています。
+
+現在の七つの構成単位は次のとおりです。`internal/`は一つではなく、宣言自身の検査器（`architecture-checker`）を除いた製品実装（`domain`）と、その検査器に分かれています。`architecture-checker`は実測でTEIのどのパッケージもimportしておらず、importするのは`cmd/tei`だけです。
 
 | 構成単位 | 層 | パス | 役割 |
 | --- | --- | --- | --- |
@@ -151,12 +153,17 @@ JSONは `tei.ael.check/v0` で、`status` は `clean`、`warnings`、`violations
 | `core` | core | `core` | 他のすべてが使える最小の共通型 |
 | `domain` | domain | `internal`（`internal/ael`を除く） | 製品の意味・ソース・永続化・投影・生成 |
 | `architecture-checker` | tooling | `internal/ael` | AELの宣言読み取りと検査。開発用であり製品ではない |
+| `reference` | reference | `reference`・`research`・`examples`・`plan`・`spikes`・`templates`・`tmp_repro` | 参照実装・研究・例・証拠生成・再現プログラム |
 | `plugin` | plugin | `plugins` | 読み込めるプラグイン |
-| `tooling` | tooling | `tools` | 参照実装とリポジトリ検査 |
+| `tooling` | tooling | `tools` | リポジトリ検査 |
 
 構成単位は`exclude`で、自分のパスの中の部分木を別の構成単位へ明け渡せます。`domain`は`internal`全体を持ちますが、`internal/ael`だけを`architecture-checker`へ渡しています。除外は`paths`の外を指せません。除外がない場合、二つの構成単位が同じパッケージを持つと`AEL_COMPONENT_OVERLAP`になります。
 
-層の順序は、entry → domain/plugin/tooling → core です。製品（domain、plugin、core）は`tei/tools`をimportできません。`core`は`os.Exit`と`log.Fatal`を呼べず、`plugin`も`os.Exit`を呼べません。`domain`の`os.Exit`は既知の負債として警告で報告します。`core`と`plugin`の各パッケージにはパッケージコメントとテストファイルを求めます。検査自身の拒否とCLIの契約は、名指した二つのテストの存在で固定し、加えて`go test ./internal/ael`と`go test -run TestAEL ./cmd/tei`を`verify`の実行条件として宣言しています。
+層の順序は、entry → domain/plugin/tooling/reference → core です。製品（domain、plugin、core）は`tei/tools`をimportできません。`core`は`os.Exit`と`log.Fatal`を呼べず、`plugin`も`os.Exit`を呼べません。`domain`の`os.Exit`は既知の負債として警告で報告します。`core`と`plugin`の各パッケージにはパッケージコメントとテストファイルを求めます。検査自身の拒否とCLIの契約は、名指した二つのテストの存在で固定し、加えて`go test ./internal/ael`と`go test -run TestAEL ./cmd/tei`を`verify`の実行条件として宣言しています。
+
+層で表せない一対の構成単位だけを`allowedEdges`に書きます。各辺は`reason`を持ち、なぜ層の順序では表現できないかを読み手に示します。辺が増えたら、本当に層の分け方が足りないのかを先に確かめてください。
+
+制約の`includeTests`は既定が種別によって異なります。importの制約（`forbidden-import`）は消費者がコンパイルするライブラリについてのもので、テストのimportもテストバイナリへコンパイルされるため既定でtrueです。記号の制約（`forbidden-symbol`）は作成コードの決定についてのもので、テストは何も決定しないため既定でfalseです。明示的な指定はどちらも行えます。製品のライブラリだけに制約をかけたい場合は、`forbidden-import`に`includeTests: false`を指定します。
 
 ## TEI自身の開発への適用
 
