@@ -2,7 +2,8 @@
 
 - **状態**：設計と限定実装（2026-12-06更新）。合成Go試験のみ。実IdP・実Directory・実DB・実Host E2Eは**NOT RUN**。
 - **Owner**：#3412（認証方式Provider適合契約）、#1043（Web要求経路と複数認証方式）、#68（既存認証Compatibility）、#2386（組織・所属の標準意味契約）、#1656（行・列Scope）、#1174（Authority/Effect）、#2516（用途別開示）、#2845（監査記録の保存・保持・署名）。
-- **実装**：`internal/security/identitylink`（`link.go` 解決、`provision.go` 作成・取り消し、`ledger.go` 履歴）、`internal/security/personresolution/identity.go`（Identity Link → 組織Person、§3.11）、`reference/web-composition/go-host/identity_link_adapter.go`、`reference/web-composition/go-host/person_subject_links.go`（B2Bの人物ゲート、§3.11）。
+- **方針**：外部IdPの主体の結び付け（旧 `identitylink`）と認可subject→Personの結び付け（旧 `personlink`）は、一つの「決定された結び付け」の部品 `internal/security/decidedbinding` へ統合した（#8532、[#7160](https://github.com/hat47x/tei-platform/issues/7160) の判断 1）。共通にするのは一意性・期限・取消しの追記・決定（`Actor`/`Basis`）の不変条件だけで、主体の種類（`SubjectKind`）と組織の範囲（Provider・Issuer）は一つの鍵へ潰さず、使い方ごとの型と表に分ける。`personresolution`・`orgperson` は人物の解決という別の責務であり、この部品に含めない（[#7760](https://github.com/hat47x/tei-platform/issues/7760)）。
+- **実装**：`internal/security/decidedbinding`（`binding.go` 共通の規則、`link.go` 解決、`link_provision.go` 作成・取り消し、`link_ledger.go` 履歴、`person.go` 認可subject→Person、`postgres/` 二つの表の宣言と保存）、`internal/security/personresolution/identity.go`（Identity Link → 組織Person、§3.11）、`reference/web-composition/go-host/identity_link_adapter.go`、`reference/web-composition/go-host/person_subject_links.go`（B2Bの人物ゲート、§3.11）。
 - **関連**：[ADR-0019](../adr/0019-authentication-capability-boundary.md)、[ADR-0044](../adr/0044-authentication-not-a-core-concern.md)、[LEGACY_AUTH_V1_DESIGN](LEGACY_AUTH_V1_DESIGN.md)、[WEB_APPLICATION_COMPOSITION_DESIGN](WEB_APPLICATION_COMPOSITION_DESIGN.md)、[ORGANIZATION_STAGED_MODELING_PLAN_2026-11](ORGANIZATION_STAGED_MODELING_PLAN_2026-11.md) §10.13。
 
 ## 1. 何を決め、何を決めないか
@@ -37,7 +38,7 @@ B2Cの利用者は組織のMembershipを持たない（[製品計画](../../plan
 
 ### 3.1 解決（読取り側）— `link.go`
 
-`internal/security/identitylink`（Core非依存。`internal/core`も`semantic`もimportしない）：
+`internal/security/decidedbinding`（Core非依存。`internal/core`も`semantic`もimportしない）：
 
 | 型・関数 | 保証 | 保証しないこと |
 | --- | --- | --- |
@@ -123,7 +124,7 @@ B2Cは組織のMembershipを前提にしない。B2Bの経路（`NewCanonicalAct
 | 取り消しは外部識別子とprincipalの組を要求する | `UPDATE ... WHERE principal_id = $6 AND revoked = false`。0行なら同一外部識別子の行を引いてprincipal不一致を実行エラーにする | **PASS**（実PostgreSQL 16、CI `postgres-conformance`） |
 | 取り消し後も行を残す | `revoked = true` の更新のみ。行を消さない | **PASS**（同上） |
 
-**実PostgreSQLでの確認範囲。** CI `tei-identity-link-postgres-ci.yml` の `postgres-conformance` が、PostgreSQL 16のサービスコンテナに対して `-race -count=3` で走り、次を確認した（2026-12-02、run 46793989960）。
+**実PostgreSQLでの確認範囲。** CI `tei-decided-binding-postgres-ci.yml` の `postgres-conformance` が、PostgreSQL 16のサービスコンテナに対して `-race -count=3` で走り、次を確認した（2026-12-02、run 46793989960）。
 
 | 実DB試験 | 何を確かめたか |
 | --- | --- |
@@ -244,15 +245,15 @@ IDトークン → 検証済みPrincipal → Identity Link → Ownerのscope →
 
 **未確認**：これは `httptest` と合成のトークン・合成のOwnerによる試験である。実ブラウザ、実IdPのトークン、実DBの行・列Scope、Cookie/CSRFは**NOT RUN**（#1043 / #1656 / #2516）。
 
-### 3.10 認可subjectと組織Personの橋 — `personlink/link.go`
+### 3.10 認可subjectと組織Personの橋 — `decidedbinding/person.go`
 
-`identitylink` は外部IdPの主体とアプリのprincipalを結ぶ。しかし組織モデルの **Person は業務上の人物**であり、その二つは別の識別子である。**氏名・メール・従業員番号・部署コードの一致から Person を同定してはならない**（同名の別人、退職→再入社での番号再利用、複数アカウント）。
+`decidedbinding` の Link（旧 `identitylink`）は外部IdPの主体とアプリのprincipalを結ぶ。しかし組織モデルの **Person は業務上の人物**であり、その二つは別の識別子である。**氏名・メール・従業員番号・部署コードの一致から Person を同定してはならない**（同名の別人、退職→再入社での番号再利用、複数アカウント）。
 
-`personlink` は**「同じ人物だ」と誰かが決定した記録**だけを扱う。
+PersonLink（旧 `personlink`）は**「同じ人物だ」と誰かが決定した記録**だけを扱う。
 
 | 識別子 | 誰が決めるか | この層での扱い |
 | --- | --- | --- |
-| 外部IdPの主体（`iss`+`sub`） | IdP | 扱わない（`identitylink`） |
+| 外部IdPの主体（`iss`+`sub`） | IdP | 扱わない（`decidedbinding` の Link） |
 | アプリのprincipal | Hostの対応付け | 扱わない |
 | 認可subject | 既存の認可Store | **この層の鍵** |
 | 組織のPerson | 組織モデルのOwner | **この層が返す値** |
@@ -261,7 +262,7 @@ IDトークン → 検証済みPrincipal → Identity Link → Ownerのscope →
 
 **`SubjectFromIdentityLink` は写しであって同定ではない。** `business-subject` の結び付けが返した `SubjectID` を認可subjectとして写せるだけで、`principal-only` は拒否する。**Identity Link があることは、Person が決まったことを意味しない**（`TestIdentityLinkAloneDoesNotResolveAPerson` がその分離を固定する）。
 
-不変条件は `identitylink` と同じ形にした：一意性（二つは `ErrAmbiguousPerson`）、不在・失効・期限切れを区別しない一つの拒否、保存先障害は実行エラー、作成・取り消しは `Actor` と `Basis` を要求、`Actor == Subject.ID` を拒否、`NotAfter` ちょうどは失効。
+不変条件は Link と**同じ部品の二つの使い方**として共有する（`decidedbinding/binding.go` の一か所に書き、Link と PersonLink がそれを呼ぶ）：一意性（二つは `ErrAmbiguousPerson`）、不在・失効・期限切れを区別しない一つの拒否、保存先障害は実行エラー、作成・取り消しは `Actor` と `Basis` を要求、`Actor == Subject.ID` を拒否、`NotAfter` ちょうどは失効。
 
 **独立Expected**（`link_test.go`、13件）：Person識別子だけを返す1、不在/失効/期限3種の同一拒否1、複数現行の拒否と片方失効での一意化1、別Subjectを返す保存先1、不完全入力7、保存先障害1、決定の記録1、未決定要求の拒否8、重複拒否1、取り消しの冪等1、取り消しの未決定拒否5、写しの条件1、Identity LinkだけではPersonが決まらない1。
 
@@ -333,7 +334,7 @@ IDトークン → 検証済みPrincipal → Identity Link → Ownerのscope →
 - **実Directory（実PostgreSQL・実組織Data）からの人物集合の供給は NOT ACCEPTED。** `orgperson.Directory` の実装は `orgperson.World` で、`PersonValues`（人物識別子の集合）を**呼び出し側が外から渡す**。その供給口を作るコードは**リポジトリに存在しない**。つまり人物の実在確認は、実データと結ばせて初めて意味を持つ。
 - **`reference/org-headless-workspace` は Membership だけ永続化する**（`databases/org-store/persistence/membership.tei`）。Person の行は保存されないので、このワークスペースだけを実Dataの供給元にしても人物の集合は得られない。**Person の永続化は #2386 のOwner**であり、このスライスはそれを決めない。
 - **実IdP・実Host（`net/http`）・実Session・実Cookie/CSRF を伴うE2Eは NOT RUN**（#1043）。IDトークンの検証は `oidclogin`（§3.7）までで、この人物ゲートはHostの合成試験で確かめただけである。
-- **複数Host・複数プロセス間の挙動は NOT RUN。** 人物の保存先には `personlink/postgres` があるが、この経路での実DB試験は走らせていない。
+- **複数Host・複数プロセス間の挙動は NOT RUN。** 人物の保存先には `decidedbinding/postgres` の `person_link` 表があるが、この経路での実DB試験は走らせていない。
 - **Ownerの意味受理は NOT ACCEPTED。** 「人物が組織モデルに居ないなら、認可へ進まない」のはこの設計が主張する意味である。業務として受け入れるかは #2386 と #1174 のOwnerが判断する。本スライスはその判断を代行しない。
 
 ### 3.12 以降の追加スライス（2026-12-05〜08、別PR）
@@ -397,7 +398,7 @@ B2Cの読み経路の機構（行Scope → Provider読み → 列Scope）が揃�
 
 ## 4. 独立Expected（このPRで実行したもの）
 
-`go test ./internal/security/identitylink/ ./reference/web-composition/go-host/` で通る、実装から独立した期待：
+`go test ./internal/security/decidedbinding/ ./reference/web-composition/go-host/` で通る、実装から独立した期待：
 
 | ID | 入力 | 期待 |
 | --- | --- | --- |
@@ -448,6 +449,6 @@ B2Cの読み経路の機構（行Scope → Provider読み → 列Scope）が揃�
 2. **B2C**: `ConsumerRoute.Read` は `ConsumerHandler` で実HTTP経路へ接続した（§3.9）。次は Owner の scope を実DBの行・列Scope（[#1656](https://github.com/hat47x/tei-platform/issues/1656)）へ繋ぎ、合成のOwnerを実ProviderのReadへ置き換える。**まだ未接続**。
 3. **外部IdP**: 実IdP（またはローカルOSS IdP）で #3412 AP-03 の負例を確認する。JWKSの取得と鍵更新は `oidcjws` の鍵集合を差し替える形で接続する。ここで初めて `Issuer` が「実際に検証された」意味を持つ。
 4. **Cookie/CSRF**: `VerifyCSRF` を実トークン方式へ置き換える。現在は合成関数。#1043。
-5. **組織連携**: `personlink`（§3.10）で認可subject→Personの橋を置いた。次は (a) 永続化を `identitylink/postgres` と同じ形で足す、(b) 解決した `person_id` を `reference/org-headless-workspace` の実Dataと照合して実在を確かめる、(c) 人事の所属をこの結び付きから導出しないことを実Source 1件で固定する。所属は Person の先にある既存認可の判断であり、どちらのlink層も所属を持たない。**まだ未接続**。
+5. **組織連携**: `personlink`（§3.10）で認可subject→Personの橋を置いた。次は (a) 永続化は `decidedbinding/postgres` の `person_link` 表で足した、(b) 解決した `person_id` を `reference/org-headless-workspace` の実Dataと照合して実在を確かめる、(c) 人事の所属をこの結び付きから導出しないことを実Source 1件で固定する。所属は Person の先にある既存認可の判断であり、どちらのlink層も所属を持たない。**まだ未接続**。
    - **(b) は §3.11 で半分進んだ。** B2BのHost経路に「組織Personの実在」を入れる合成（`NewPersonResolvedSubjectLinks`）と、`Identity Link → 人物` の解決（`personresolution.IdentityResolver`）を追加し、合成試験と変異試験で確かめた（**試験だけ**）。**残りは供給口である。** `orgperson.Directory` に渡す人物集合を実Dataから得る経路が無い。`reference/org-headless-workspace` は Membership だけを永続化するので、そのままでは人物の集合が得られる所が無い。Person の永続化（#2386 のOwner）か、既存Directory（AD/LDAP/Graph/SCIM/HR）からの人物供給（§5、#5875）のどちらを採るかはOwnerの判断であり、この設計では決めない。**どちらの選択でも、このスライスの差分（人物のゲートをHostへ入れること）は変わらない。**
    - **(c) は型と戻り値で部分的に固定した。** `personresolution.Result` は人物識別子だけを運び、所属・役職・権限の項目を持たない。`NewPersonResolvedSubjectLinks` も `SubjectLink`（principal と業務subject）だけを返す。**実Source 1件による固定は NOT RUN**。

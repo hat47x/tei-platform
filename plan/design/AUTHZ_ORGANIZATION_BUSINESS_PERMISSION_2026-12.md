@@ -260,7 +260,7 @@ GOTOOLCHAIN=go1.26.12 go run ./tools/reference-org-access \
 
 | 確認 | 実装 | 結果 |
 | --- | --- | --- |
-| Identity Link → Person Link → 組織Personの実在 | `identitylink/postgres.Provider`・`personlink/postgres.Provider`・`orgperson/postgres.Directory`を実表へ接続し、`ResolvePerson`を呼ぶ | `resolved/person-01` |
+| Identity Link → Person Link → 組織Personの実在 | `decidedbinding/postgres.Provider`・`orgperson/postgres.Directory`を実表へ接続し、`ResolvePerson`を呼ぶ | `resolved/person-01` |
 | Identity Linkの取り消し | 実表の`revoked=true` | 次の解決で`denied/unknown_identity` |
 | `NotAfter`ちょうど | 実表の`not_after = asOf` | `denied`（半開区間） |
 | Personが組織に不在 | 実表の人物集合に無い`person-absent` | `denied/person_not_in_organization` |
