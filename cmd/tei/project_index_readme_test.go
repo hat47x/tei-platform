@@ -76,6 +76,33 @@ func TestEveryIndexBlockInTheExamplesIsTheCurrentProjection(t *testing.T) {
 	t.Logf("verified %d example README index blocks against the projection", checked)
 }
 
+// TestTheDocumentedIndexBlockIsTheNestedExampleProjection keeps the manual's
+// example honest. The manual shows a block readers copy, so it must be the
+// current projection of a real example, not a hand-written copy that drifts
+// the moment the example changes.
+func TestTheDocumentedIndexBlockIsTheNestedExampleProjection(t *testing.T) {
+	manual := filepath.Join(testRepositoryRoot(t), "docs", "project-index.md")
+	document, err := os.ReadFile(manual)
+	if err != nil {
+		t.Fatalf("read the manual: %v", err)
+	}
+	block, ok := readIndexBlock(string(document))
+	if !ok {
+		t.Fatalf("%s no longer shows an index block; the example was removed without a replacement", manual)
+	}
+	dir := filepath.Join(testRepositoryRoot(t), "examples", "project-index", "nested")
+	var out bytes.Buffer
+	code, cmdErr := projectIndexCommand(&out, dir, "", "markdown", "", 0)
+	if cmdErr != nil || code != 0 {
+		t.Fatalf("code=%d err=%v body=%s", code, cmdErr, out.String())
+	}
+	generated := strings.TrimSpace(out.String())
+	if block != generated {
+		t.Fatalf("%s shows a stale index block:\n--- manual ---\n%s\n--- projection ---\n%s",
+			manual, block, generated)
+	}
+}
+
 // TestIndexBlockBindingReportsADrift pins that the comparison above is exact
 // enough to catch the drift it exists for: a moved file, an added feature, or
 // hand-edited prose inside the block.
