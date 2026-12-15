@@ -290,9 +290,9 @@ func TestCaseIsolationObservesAllAdapterCalls(t *testing.T) {
 				t.Run(name, func(t *testing.T) {
 					dir := t.TempDir()
 					for path, content := range map[string]string{
-						"design.json":      "design",
+						"design.json":       "design",
 						"diagnostics.jsonl": "",
-						"examples.json":    `{"schema":"tei.codegen.conformance-examples/draft.1","rows":[{"name":"one","expect":{"rule":"satisfied"}}]}`,
+						"examples.json":     `{"schema":"tei.codegen.conformance-examples/draft.1","rows":[{"name":"one","expect":{"rule":"satisfied"}}]}`,
 					} {
 						if err := os.WriteFile(filepath.Join(dir, path), []byte(content), 0o600); err != nil {
 							t.Fatal(err)
