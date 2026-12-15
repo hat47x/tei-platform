@@ -328,3 +328,61 @@ func TestDecideThroughOrgAccessGatesTheExistingBusinessOperation(t *testing.T) {
 		t.Fatal("non-approve should be refused before the business operation")
 	}
 }
+
+type failedOrganizationDatasetLoader struct {
+	err error
+}
+
+func (loader failedOrganizationDatasetLoader) LoadDataset(context.Context) (orgaccess.Dataset, error) {
+	return orgaccess.Dataset{}, loader.err
+}
+
+func TestOrgAccessPreflightErrorsDoNotAttemptCommit(t *testing.T) {
+	ctx := context.Background()
+	// No connection is opened: these branches must return before using a pool.
+	server := &Server{Pool: new(pgxpool.Pool)}
+	loadFailure := errors.New("organization dataset unavailable")
+	for _, tc := range []struct {
+		name string
+		call func() (OrgAccessDecisionOutcome, error)
+	}{
+		{"missing pool", func() (OrgAccessDecisionOutcome, error) {
+			return (&Server{}).DecideThroughOrgAccessFromDatabase(ctx, CaseDatabase{}, OrgAccessBinding{}, nil, Decision{}, time.Time{})
+		}},
+		{"missing loader", func() (OrgAccessDecisionOutcome, error) {
+			return server.DecideThroughOrgAccessFromDatabase(ctx, CaseDatabase{}, OrgAccessBinding{}, nil, Decision{}, time.Time{})
+		}},
+		{"dataset failure", func() (OrgAccessDecisionOutcome, error) {
+			return server.DecideThroughOrgAccessFromDatabase(ctx, CaseDatabase{}, OrgAccessBinding{}, failedOrganizationDatasetLoader{err: loadFailure}, Decision{Decision: "approve"}, time.Time{})
+		}},
+		{"missing pool for value input", func() (OrgAccessDecisionOutcome, error) {
+			return (&Server{}).DecideThroughOrgAccess(ctx, CaseDatabase{}, OrgAccessBinding{}, orgaccess.Dataset{}, Decision{}, time.Time{})
+		}},
+		{"unsupported decision", func() (OrgAccessDecisionOutcome, error) {
+			return server.DecideThroughOrgAccess(ctx, CaseDatabase{}, OrgAccessBinding{}, orgaccess.Dataset{}, Decision{Decision: "sendback"}, time.Time{})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := tc.call()
+			if err == nil || got.Commit != BusinessNotAttempted ||
+				got.EligibilityScope != "" || got.Eligibility.Outcome != "" ||
+				got.Before != nil || got.After != nil {
+				t.Fatalf("preflight error must not invent eligibility or a commit: %+v, err=%v", got, err)
+			}
+			if tc.name == "dataset failure" && !errors.Is(err, loadFailure) {
+				t.Fatalf("dataset error cause was lost: %v", err)
+			}
+			raw, err := json.Marshal(got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var wire map[string]any
+			if err := json.Unmarshal(raw, &wire); err != nil {
+				t.Fatal(err)
+			}
+			if wire["commit"] != "not-attempted" {
+				t.Fatalf("preflight commit evidence is missing from JSON: %s", raw)
+			}
+		})
+	}
+}

@@ -68,11 +68,11 @@ func (s *Server) DecideThroughOrgAccessFromDatabase(
 	asOf time.Time,
 ) (OrgAccessDecisionOutcome, error) {
 	if ctx == nil || s == nil || s.Pool == nil || organization == nil {
-		return OrgAccessDecisionOutcome{}, fmt.Errorf("org-access database binding needs a context, server pool and organization Dataset loader")
+		return OrgAccessDecisionOutcome{Commit: BusinessNotAttempted}, fmt.Errorf("org-access database binding needs a context, server pool and organization Dataset loader")
 	}
 	dataset, err := organization.LoadDataset(ctx)
 	if err != nil {
-		return OrgAccessDecisionOutcome{}, fmt.Errorf("load organization Dataset: %w", err)
+		return OrgAccessDecisionOutcome{Commit: BusinessNotAttempted}, fmt.Errorf("load organization Dataset: %w", err)
 	}
 	return s.DecideThroughOrgAccess(ctx, db, binding, dataset, d, asOf)
 }
@@ -95,26 +95,26 @@ func (s *Server) DecideThroughOrgAccess(
 	asOf time.Time,
 ) (OrgAccessDecisionOutcome, error) {
 	if ctx == nil || s == nil || s.Pool == nil {
-		return OrgAccessDecisionOutcome{}, fmt.Errorf("org-access decision needs a server pool")
+		return OrgAccessDecisionOutcome{Commit: BusinessNotAttempted}, fmt.Errorf("org-access decision needs a server pool")
 	}
 	if d.Decision != "approve" {
-		return OrgAccessDecisionOutcome{}, fmt.Errorf("org-access decision supports approve only, got %q", d.Decision)
+		return OrgAccessDecisionOutcome{Commit: BusinessNotAttempted}, fmt.Errorf("org-access decision supports approve only, got %q", d.Decision)
 	}
 	record, policy, delegationRecords, err := db.LoadCase(ctx, d.CaseID)
 	if err != nil {
-		return OrgAccessDecisionOutcome{}, err
+		return OrgAccessDecisionOutcome{Commit: BusinessNotAttempted}, err
 	}
 	approvalCase, approvalPolicy, err := binding.Case(record, policy)
 	if err != nil {
-		return OrgAccessDecisionOutcome{}, err
+		return OrgAccessDecisionOutcome{Commit: BusinessNotAttempted}, err
 	}
 	delegations, err := binding.Delegations(delegationRecords)
 	if err != nil {
-		return OrgAccessDecisionOutcome{}, err
+		return OrgAccessDecisionOutcome{Commit: BusinessNotAttempted}, err
 	}
 	person, ok := binding.PersonByPrincipal[d.Actor]
 	if !ok || person == "" {
-		return OrgAccessDecisionOutcome{}, fmt.Errorf("org-access decision: actor principal %q has no Person mapping", d.Actor)
+		return OrgAccessDecisionOutcome{Commit: BusinessNotAttempted}, fmt.Errorf("org-access decision: actor principal %q has no Person mapping", d.Actor)
 	}
 	eligibility, err := orgaccess.DecideApproval(dataset, delegations, orgaccess.ApprovalRequest{
 		Case:                approvalCase,
@@ -125,7 +125,7 @@ func (s *Server) DecideThroughOrgAccess(
 		AsOf:                asOf,
 	})
 	if err != nil {
-		return OrgAccessDecisionOutcome{}, err
+		return OrgAccessDecisionOutcome{Commit: BusinessNotAttempted}, err
 	}
 	outcome := OrgAccessDecisionOutcome{
 		Candidates:       eligibility.Candidates,
