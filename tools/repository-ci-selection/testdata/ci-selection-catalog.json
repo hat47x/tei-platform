@@ -250,8 +250,9 @@
     },
     {
       "workflow": "tei-effect-fence-postgres-ci.yml",
-      "pattern": "^TestGeneratedScreenFormSubmitsInARealBrowser$|^TestTwoBrowsersRacingTheSameDigestProduceOneCommitAndOneConflict$",
+      "pattern": "^TestGeneratedScreenFormReachesTheReceiptRoute$|^TestGeneratedScreenFormSubmitsInARealBrowser$|^TestTwoBrowsersRacingTheSameDigestProduceOneCommitAndOneConflict$",
       "tests": [
+        "TestGeneratedScreenFormReachesTheReceiptRoute",
         "TestGeneratedScreenFormSubmitsInARealBrowser",
         "TestTwoBrowsersRacingTheSameDigestProduceOneCommitAndOneConflict"
       ]
@@ -733,6 +734,13 @@
         "TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders",
         "TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders",
         "TestD1TheSameRequirementAnswersTheSameOnPostgreSQL"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestBothEntrancesAnswerTheSameContractRefusal$",
+      "tests": [
+        "TestBothEntrancesAnswerTheSameContractRefusal"
       ]
     },
     {
