@@ -1275,7 +1275,8 @@ var errGoBuildDigestMismatch = errors.New("Go build digest mismatch")
 
 // buildCandidateTwice builds the same source twice with path-independent flags
 // and returns the second digest. The second build uses a copy of the Go sources
-// in a different directory, so a path-dependent build is rejected.
+// in a different directory. Differing outputs are rejected without attributing
+// the difference to a particular cause.
 func buildCandidateTwice(ctx context.Context, dir, binaryPath string) (string, error) {
 	return buildGoCandidateTwice(ctx, dir, binaryPath, buildCandidate)
 }
@@ -1314,7 +1315,7 @@ func buildGoCandidateTwice(ctx context.Context, dir, binaryPath string, build fu
 	}
 	firstDigest, secondDigest := digest(first), digest(second)
 	if firstDigest != secondDigest {
-		return secondDigest, fmt.Errorf("%w: path-dependent build: first %s, second %s", errGoBuildDigestMismatch, firstDigest, secondDigest)
+		return secondDigest, fmt.Errorf("%w: first %s, second %s", errGoBuildDigestMismatch, firstDigest, secondDigest)
 	}
 	return secondDigest, nil
 }
