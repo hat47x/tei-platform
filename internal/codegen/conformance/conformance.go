@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"go/format"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -245,6 +246,23 @@ func RunDir(root string, adapter Adapter) (Report, error) {
 	return report, nil
 }
 
+// decodeConformanceJSON accepts exactly one value, including trailing whitespace.
+func decodeConformanceJSON(r io.Reader, target any) error {
+	decoder := json.NewDecoder(r)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return err
+	}
+	var extra json.RawMessage
+	if err := decoder.Decode(&extra); err != io.EOF {
+		if err == nil {
+			return fmt.Errorf("unexpected additional JSON value")
+		}
+		return fmt.Errorf("invalid trailing JSON: %w", err)
+	}
+	return nil
+}
+
 // checkCase runs the checks one case asks for.
 func checkCase(dir string, file CaseFile, adapter Adapter) (CaseReport, error) {
 	report := CaseReport{Dir: relDir(dir), Checks: map[string]CheckResult{}}
@@ -282,9 +300,7 @@ func checkCase(dir string, file CaseFile, adapter Adapter) (CaseReport, error) {
 		return report, err
 	}
 	var examples Examples
-	decoder := json.NewDecoder(bytes.NewReader(examplesRaw))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&examples); err != nil {
+	if err := decodeConformanceJSON(bytes.NewReader(examplesRaw), &examples); err != nil {
 		return report, fmt.Errorf("%s: decode examples: %w", required.Examples, err)
 	}
 	if examples.Schema != ExamplesSchema {
@@ -356,9 +372,7 @@ func loadCaseFile(dir string) (CaseFile, error) {
 		return CaseFile{}, err
 	}
 	var file CaseFile
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&file); err != nil {
+	if err := decodeConformanceJSON(bytes.NewReader(raw), &file); err != nil {
 		return CaseFile{}, fmt.Errorf("decode case.json: %w", err)
 	}
 	if file.Schema != CaseSchema {
@@ -440,9 +454,7 @@ func loadDiagnostics(path string) ([]Diagnostic, error) {
 			continue
 		}
 		var one Diagnostic
-		decoder := json.NewDecoder(strings.NewReader(line))
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&one); err != nil {
+		if err := decodeConformanceJSON(strings.NewReader(line), &one); err != nil {
 			return nil, fmt.Errorf("diagnostics line %q: %w", line, err)
 		}
 		diagnostics = append(diagnostics, one)
