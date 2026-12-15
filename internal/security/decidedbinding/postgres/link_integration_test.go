@@ -18,6 +18,25 @@ import (
 // asks a deployment to embed. Nothing here applies production migrations.
 func openProvider(t *testing.T) Provider {
 	t.Helper()
+	provider := openEmptyProvider(t)
+	ctx := context.Background()
+	for _, statement := range provider.SchemaSQL() {
+		if _, err := provider.Pool.Exec(ctx, statement); err != nil {
+			t.Fatalf("schema statement failed: %v", err)
+		}
+	}
+	// Re-applying the same SQL must be harmless; a deployment may run it twice.
+	for _, statement := range provider.SchemaSQL() {
+		if _, err := provider.Pool.Exec(ctx, statement); err != nil {
+			t.Fatalf("idempotent schema statement failed: %v", err)
+		}
+	}
+	return provider
+}
+
+// openEmptyProvider creates the disposable schema only; no table exists yet.
+func openEmptyProvider(t *testing.T) Provider {
+	t.Helper()
 	dsn := os.Getenv("TEI_DECIDED_BINDING_POSTGRES_DSN")
 	if dsn == "" {
 		t.Skip("実PostgreSQLの検証は TEI_DECIDED_BINDING_POSTGRES_DSN がある場合のみ実行")
@@ -47,17 +66,6 @@ func openProvider(t *testing.T) Provider {
 	provider, err := New(pool, schema)
 	if err != nil {
 		t.Fatal(err)
-	}
-	for _, statement := range provider.SchemaSQL() {
-		if _, err := pool.Exec(ctx, statement); err != nil {
-			t.Fatalf("schema statement failed: %v", err)
-		}
-	}
-	// Re-applying the same SQL must be harmless; a deployment may run it twice.
-	for _, statement := range provider.SchemaSQL() {
-		if _, err := pool.Exec(ctx, statement); err != nil {
-			t.Fatalf("idempotent schema statement failed: %v", err)
-		}
 	}
 	return provider
 }
