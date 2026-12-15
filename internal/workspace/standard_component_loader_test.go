@@ -14,6 +14,9 @@ func TestLoadStandardComponentsAndBindings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
+	if len(loaded.SourceRootFindings) != 0 {
+		t.Fatalf("recognized standard roots reported as unread: %+v", loaded.SourceRootFindings)
+	}
 	if len(loaded.StandardComponents) != 1 {
 		t.Fatalf("components=%d, want 1", len(loaded.StandardComponents))
 	}
