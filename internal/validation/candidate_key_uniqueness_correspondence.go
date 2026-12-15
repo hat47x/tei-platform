@@ -2,6 +2,7 @@ package validation
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -28,6 +29,10 @@ import (
 // `primary-key`, so the PRIMARY KEY carries it and no unique constraint names it.
 // Counting a non-unique index instead would accept a combination the database
 // lets repeat.
+//
+// The declaration also has to be over required columns: a database admits any
+// number of rows with no value in a UNIQUE column, so those rows are not
+// identified. This holds even where NULLs are declared not distinct.
 //
 // Measured: a Data whose `candidate-key OrderCode` holds `field sales.order.code`,
 // mapped with no primary key over it and no unique constraint, validates `ok`;
@@ -71,48 +76,14 @@ func ValidateCandidateKeyUniquenessCorrespondence(w ir.World) []Diagnostic {
 			}
 			for _, mapping := range mappings {
 				stored := map[core.CanonicalID]bool{}
+				optional := map[core.CanonicalID]bool{}
 				for _, column := range mapping.Columns {
 					stored[column.Attribute] = true
+					optional[column.Attribute] = column.Nullability != persistence.Required
 				}
 				declared := map[string]bool{}
-				// Three physical declarations can carry a candidate key's
-				// uniqueness, and all three must count. Reading only one of them
-				// reports a key the database does enforce as unenforced — measured:
-				// `examples/shop-catalog` declares `candidate-key OrderKey` over
-				// `shop.order.order_id` and maps that attribute as `primary-key`,
-				// so the key is enforced by the PRIMARY KEY and no unique
-				// constraint names it.
-				if len(mapping.PrimaryKey) > 0 {
-					declared[attributeSetKey(mapping.PrimaryKey)] = true
-				}
-				for _, constraint := range mapping.UniqueConstraints {
-					declared[attributeSetKey(constraint.Attributes)] = true
-				}
-				for _, index := range mapping.Indexes {
-					// Partial indexes do not cover every row. Expression keys
-					// must not be dropped from a composite key: that would make
-					// a wider unique index look like a narrower unique constraint.
-					if !index.Unique || index.Predicate != nil {
-						continue
-					}
-					if len(index.Keys) == 0 {
-						declared[attributeSetKey(index.Attributes)] = true
-						continue
-					}
-					if len(index.Attributes) != 0 {
-						// Invalid mixed key representations are diagnosed separately.
-						continue
-					}
-					keys := make([]core.CanonicalID, 0, len(index.Keys))
-					for _, key := range index.Keys {
-						if key.Attribute == "" || key.Expression != nil {
-							break
-						}
-						keys = append(keys, key.Attribute)
-					}
-					if len(keys) == len(index.Keys) {
-						declared[attributeSetKey(keys)] = true
-					}
+				for _, attributes := range fullRowUniqueSets(mapping) {
+					declared[attributeSetKey(attributes)] = true
 				}
 				for _, key := range data.CandidateKeys {
 					if len(key.Attributes) == 0 {
@@ -125,20 +96,66 @@ func ValidateCandidateKeyUniquenessCorrespondence(w ir.World) []Diagnostic {
 						// its own coverage checks already speak about.
 						continue
 					}
+					names := strings.Join(attributeNames(key.Attributes), " and ")
+					message := fmt.Sprintf(
+						"candidate key %s states that %s identifies a row, but the declared primary key, unique constraints, and unconditional attribute-only unique indexes in table %s do not establish uniqueness for that combination",
+						key.ID, names, mapping.Table)
 					if declared[attributeSetKey(key.Attributes)] {
-						continue
+						if !slices.ContainsFunc(key.Attributes, func(a core.CanonicalID) bool { return optional[a] }) {
+							continue
+						}
+						message = fmt.Sprintf(
+							"candidate key %s states that %s identifies a row, but table %s declares it unique over an optional column; a row with no value there is not identified",
+							key.ID, names, mapping.Table)
 					}
 					keySubject := subject.Subject{Kind: "semantic-candidate-key", ID: string(key.ID)}
 					out = append(out, Diagnostic{
 						Code:     "CANDIDATE_KEY_NOT_CARRIED_BY_STORAGE",
 						Severity: Warning,
-						Message: fmt.Sprintf(
-							"candidate key %s states that %s identifies a row, but the declared primary key, unique constraints, and unconditional attribute-only unique indexes in table %s do not establish uniqueness for that combination",
-							key.ID, strings.Join(attributeNames(key.Attributes), " and "), mapping.Table),
-						Subject: &keySubject,
+						Message:  message,
+						Subject:  &keySubject,
 					})
 				}
 			}
+		}
+	}
+	return out
+}
+
+// fullRowUniqueSets lists the attribute sets the mapping declares unique over
+// every row: the primary key, unique constraints, and unique indexes without a
+// predicate or expression key. A partial index does not cover every row, and
+// dropping an expression key would make a wider index look like a narrower
+// constraint. Nullability is the caller's concern.
+func fullRowUniqueSets(mapping persistence.Mapping) [][]core.CanonicalID {
+	var out [][]core.CanonicalID
+	if len(mapping.PrimaryKey) > 0 {
+		out = append(out, mapping.PrimaryKey)
+	}
+	for _, constraint := range mapping.UniqueConstraints {
+		out = append(out, constraint.Attributes)
+	}
+	for _, index := range mapping.Indexes {
+		if !index.Unique || index.Predicate != nil {
+			continue
+		}
+		if len(index.Keys) == 0 {
+			out = append(out, index.Attributes)
+			continue
+		}
+		if len(index.Attributes) != 0 {
+			// Invalid mixed key representations are diagnosed separately.
+			continue
+		}
+		keys := make([]core.CanonicalID, 0, len(index.Keys))
+		for _, key := range index.Keys {
+			if key.Attribute == "" || key.Expression != nil {
+				break
+			}
+			keys = append(keys, key.Attribute)
+		}
+		if len(keys) == len(index.Keys) {
+			out = append(out, keys)
 		}
 	}
 	return out
