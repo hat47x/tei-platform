@@ -207,15 +207,14 @@ func TestResolutionWithAnOpenConflictProducesNoCandidate(t *testing.T) {
 	if len(inexpressible) == 0 {
 		t.Fatal("the open conflict produced no inexpressible reason")
 	}
-	// The removal reason is the one that blocks: Data removal has no operation
-	// in the acceptance boundary's closed vocabulary.
+	// The actual blocker is the unresolved conflict, not an inferred removal.
 	found := false
 	for _, entry := range inexpressible {
-		if entry.Reason == InexpressibleReasonDataRemoval {
+		if entry.Reason == InexpressibleReasonConflictLeftOpen {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("inexpressible = %+v, want the data-removal reason", inexpressible)
+		t.Fatalf("inexpressible = %+v, want conflict-left-open", inexpressible)
 	}
 }
