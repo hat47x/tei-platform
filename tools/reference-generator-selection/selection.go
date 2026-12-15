@@ -1281,7 +1281,16 @@ func buildCandidateTwice(ctx context.Context, dir, binaryPath string) (string, e
 	return buildGoCandidateTwice(ctx, dir, binaryPath, buildCandidate)
 }
 
+// buildGoCandidateTwice requires fresh output paths in a caller-owned directory.
 func buildGoCandidateTwice(ctx context.Context, dir, binaryPath string, build func(context.Context, string, string) error) (string, error) {
+	secondPath := binaryPath + ".second"
+	for _, output := range []string{binaryPath, secondPath} {
+		if _, err := os.Lstat(output); err == nil {
+			return "", fmt.Errorf("build output already exists: %w", os.ErrExist)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+	}
 	firstDir, err := os.MkdirTemp("", "tei-generator-repro-a-*")
 	if err != nil {
 		return "", err
@@ -1305,7 +1314,6 @@ func buildGoCandidateTwice(ctx context.Context, dir, binaryPath string, build fu
 	if err != nil {
 		return "", err
 	}
-	secondPath := binaryPath + ".second"
 	if err := build(ctx, secondDir, secondPath); err != nil {
 		return "", err
 	}
