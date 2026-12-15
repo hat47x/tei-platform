@@ -16,6 +16,7 @@ package remotesupply
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -108,10 +109,10 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var body map[string]any
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	body, err := decodeInquiryBody(r.Body)
+	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"code": "invalid-body", "message": "the request body is not a JSON object",
+			"code": "invalid-body", "message": "the request body must be one JSON object with unique field names",
 		})
 		return
 	}
@@ -229,6 +230,42 @@ func inquiryEcho(inquiryID, itemCode string, quantity int) map[string]any {
 		"item_code":          itemCode,
 		"requested_quantity": quantity,
 	}
+}
+
+// decodeInquiryBody reads one complete object. Token reads decode escaped
+// member names before comparison, so two spellings of one key cannot
+// overwrite each other. The published inquiry's values are scalar; their
+// declared types are checked by handlePost before any record is stored.
+func decodeInquiryBody(reader io.Reader) (map[string]any, error) {
+	decoder := json.NewDecoder(reader)
+	open, err := decoder.Token()
+	if err != nil || open != json.Delim('{') {
+		return nil, fmt.Errorf("expected a JSON object")
+	}
+	body := map[string]any{}
+	for decoder.More() {
+		token, err := decoder.Token()
+		name, ok := token.(string)
+		if err != nil || !ok {
+			return nil, fmt.Errorf("expected a JSON member name")
+		}
+		if _, exists := body[name]; exists {
+			return nil, fmt.Errorf("duplicate JSON member")
+		}
+		var value any
+		if err := decoder.Decode(&value); err != nil {
+			return nil, fmt.Errorf("invalid JSON member value")
+		}
+		body[name] = value
+	}
+	closeToken, err := decoder.Token()
+	if err != nil || closeToken != json.Delim('}') {
+		return nil, fmt.Errorf("expected the end of a JSON object")
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil, fmt.Errorf("unexpected content after the JSON object")
+	}
+	return body, nil
 }
 
 func jsonInteger(value any) (int, bool) {

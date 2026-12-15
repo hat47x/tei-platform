@@ -207,3 +207,60 @@ func TestSameKeyWithDifferentInquiryIsRefused(t *testing.T) {
 		t.Fatalf("conflicts changed accepted records: %+v", server.received)
 	}
 }
+
+func TestInvalidJSONCannotCreateOrReplayAnInquiry(t *testing.T) {
+	server, httpServer := testServer(t)
+	const valid = `{"inquiry_id":"Q-1","item_code":"A-100","requested_quantity":3}`
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"second object", valid + `{}`},
+		{"trailing invalid bytes", valid + `xyz`},
+		{"duplicate item", `{"inquiry_id":"Q-1","item_code":"B-200","item_code":"A-100","requested_quantity":3}`},
+		{"duplicate quantity", `{"inquiry_id":"Q-1","item_code":"A-100","requested_quantity":1,"requested_quantity":3}`},
+		{"escaped duplicate name", `{"inquiry_id":"Q-1","item_code":"B-200","item_\u0063ode":"A-100","requested_quantity":3}`},
+		{"null object", `null`},
+		{"array", `[` + valid + `]`},
+		{"truncated object", strings.TrimSuffix(valid, "}")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			key := "K-" + strings.ReplaceAll(tc.name, " ", "-")
+			checkRefusal := func() {
+				t.Helper()
+				response := postInquiry(t, httpServer, testToken, key, tc.body)
+				if response.StatusCode != http.StatusBadRequest || response.Header.Get("X-Idempotent-Replayed") != "" {
+					t.Fatalf("invalid JSON: status=%d replay=%q", response.StatusCode, response.Header.Get("X-Idempotent-Replayed"))
+				}
+				var failure map[string]string
+				if err := json.NewDecoder(response.Body).Decode(&failure); err != nil || failure["code"] != "invalid-body" {
+					t.Fatalf("invalid JSON response=%v err=%v", failure, err)
+				}
+			}
+			checkRefusal()
+			lookup, err := authenticatedGet(httpServer, testToken, "/supply/answers/"+key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lookup.Body.Close()
+			if lookup.StatusCode != http.StatusNotFound {
+				t.Fatalf("invalid JSON left a record: status=%d", lookup.StatusCode)
+			}
+			first := postInquiry(t, httpServer, testToken, key, valid+" \n\t")
+			if first.StatusCode != http.StatusAccepted || first.Header.Get("X-Idempotent-Replayed") != "" {
+				t.Fatalf("valid first send: status=%d replay=%q", first.StatusCode, first.Header.Get("X-Idempotent-Replayed"))
+			}
+			checkRefusal()
+			replay := postInquiry(t, httpServer, testToken, key, valid)
+			if replay.StatusCode != http.StatusAccepted || replay.Header.Get("X-Idempotent-Replayed") != "true" {
+				t.Fatalf("valid replay: status=%d replay=%q", replay.StatusCode, replay.Header.Get("X-Idempotent-Replayed"))
+			}
+			server.mu.Lock()
+			record := server.received[key]
+			server.mu.Unlock()
+			if record != (inquiryRecord{inquiryID: "Q-1", itemCode: "A-100", quantity: 3}) {
+				t.Fatalf("invalid JSON changed the accepted record: %+v", record)
+			}
+		})
+	}
+}
