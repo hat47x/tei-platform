@@ -364,12 +364,43 @@ def smoke_workbench(browser, base_url):
             f"{label} changed the read-only Editor text"
         )
 
+    # The reference Workspace declares no settings tables. A real Host read
+    # must display a successful empty result, not a transport/shape error.
+    # Keep the expected value independent of the returned JSON.
+    settings_method = "main.StudioBridge.SettingsDesignView"
+    settings_calls_before = sum(method == settings_method for method, _ in calls)
+    assert settings_calls_before == 0, "settings were read without an explicit request"
+    assert page.locator("#settings-status").inner_text() == "未取得"
+    assert page.locator("#settings-result").inner_text() == ""
+    with page.expect_response(
+        lambda response: has_runtime_method(response, settings_method),
+        timeout=10_000,
+    ) as settings_response:
+        page.locator("#load-settings").click()
+    assert runtime_call(settings_response.value.request) == (
+        settings_method, ["workspace-1"]
+    )
+    settings_view = successful_response(settings_response.value)["value"]
+    assert settings_view["tables"] == [], "expected a successful empty settings array"
+    page.wait_for_function(
+        """document.querySelector('#settings-status')?.textContent
+        === '読取完了：設定の表 0件'""",
+        timeout=10_000,
+    )
+    assert page.locator("#settings-result").inner_text() == (
+        "この作業領域は設定の表を宣言していません。"
+    )
+    assert page.locator("#settings-result table").count() == 0
+    assert sum(method == settings_method for method, _ in calls) == 1
+    print("Settings design view: explicit read, zero declarations, successful empty DOM")
+
     readonly_methods = {
         "main.StudioBridge.ListWorkspaces",
         "main.StudioBridge.CatalogWorkspace",
         "main.StudioBridge.ValidateWorkspace",
         "main.StudioBridge.InspectSubject",
         "main.StudioBridge.ObserveXead",
+        settings_method,
     }
     unexpected_methods = sorted({method for method, _args in calls} - readonly_methods)
     assert not unexpected_methods, (
