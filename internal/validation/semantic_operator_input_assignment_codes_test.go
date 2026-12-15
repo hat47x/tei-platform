@@ -266,6 +266,36 @@ func TestConditionalDateInputWorldValidation(t *testing.T) {
 	if diagnostics := Validate(world); len(diagnostics) != 0 {
 		t.Fatalf("conditional and plain comparisons were not distinguished: %+v", diagnostics)
 	}
+	// IfPresent controls the treatment of an absent value, not whether a
+	// column is declared and available in this record.
+	for _, tc := range []struct {
+		column string
+		want   string
+	}{
+		{"sales.order_line.missing", "UNKNOWN_SEMANTIC_VALIDATION_OPERATOR_INPUT_ATTRIBUTE"},
+		{"sales.order.cutoff", "SEMANTIC_VALIDATION_OPERATOR_INPUT_REQUIRES_SAME_DATA"},
+	} {
+		t.Run("conditional "+tc.column, func(t *testing.T) {
+			w := valid()
+			ns := &w.Semantics[0]
+			ns.Data = append(ns.Data, semantic.Data{
+				ID: "sales.order",
+				Attributes: []semantic.Attribute{
+					{ID: "sales.order.cutoff", Symbol: "cutoff", TypeRef: "std.date"},
+				},
+			})
+			ns.Validations[0].Inputs[0].Value = tc.column
+			got := Validate(w)
+			if len(got) != 1 || got[0].Code != tc.want || got[0].Severity != Error {
+				t.Fatalf("want only %s, got %+v", tc.want, got)
+			}
+			d := got[0]
+			if d.Subject == nil || d.Subject.ID != "sales.order_line.before_cutoff" ||
+				!strings.Contains(d.Message, tc.column) || !strings.Contains(d.Message, "input \"cutoff\"") {
+				t.Fatalf("refusal must identify the conditional input and column: %+v", d)
+			}
+		})
+	}
 	for _, tc := range []struct {
 		name   string
 		mutate func(*semantic.Validation)
