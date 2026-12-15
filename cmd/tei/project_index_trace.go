@@ -37,15 +37,22 @@ func projectIndexTraceCommand(out io.Writer, workspacePath, worldPath, format, t
 	if err != nil {
 		return emitResult(out, resultFailure("project-index", resultCodeSourceIndexFailed, err), 2)
 	}
-	// A decision table names its operator, its predecessors and the rules that
-	// derive its inputs in a Markdown comment. Those tokens are kept out of the
-	// recorded Source Index (a plan must not claim it can rewrite them), so the
-	// change scope merges them here, the way the Source trace merges rule
-	// operand sites. Without this the table would answer for records while the
-	// projection said nothing reads the operator it is of.
-	if extra := result.AllDecisionSubjectUsages(); len(extra) > 0 {
+	// Two kinds of navigation site are recorded by Load but deliberately kept
+	// out of the recorded Source Index, because a Markdown token must not be
+	// claimed as rewritable by an edit plan:
+	//   - a decision table names its operator, its predecessors and the rules
+	//     that derive its inputs in a Markdown comment;
+	//   - a rule written as Markdown names the attributes and named operator
+	//     inputs it reads.
+	// The change scope merges both here, the way the Source trace merges rule
+	// operand sites. Without this a table would answer for records while the
+	// projection said nothing reads the operator it is of, and a rule's own
+	// reads of the attributes this feature owns would be invisible.
+	navigation := result.AllDecisionSubjectUsages()
+	navigation = append(navigation, result.AllMarkdownRuleSubjectUsages()...)
+	if len(navigation) > 0 {
 		merged := sources
-		merged.References = append(append([]sourceindex.Reference(nil), sources.References...), extra...)
+		merged.References = append(append([]sourceindex.Reference(nil), sources.References...), navigation...)
 		merged.Normalize()
 		sources = merged
 	}
