@@ -53,10 +53,24 @@ func traceSubjectSourcesFromLoad(loaded workspace.Result, idx sourceindex.Index,
 	// Bind the ranges and artifact fingerprints to the same Load even if
 	// no Markdown usage exists: an added or removed rule is also a revision
 	// change. A later edit can move a token without changing its meaning.
+	// Validate requests a file again for each reference. Keep one copy
+	// per referenced file for this call only, not one per rule or a copy
+	// of every managed asset.
+	referenced := make(map[string][]byte)
+	for _, ref := range local.References {
+		referenced[ref.ArtifactPath] = nil
+	}
 	seen := make(map[string]bool, len(idx.Artifacts))
 	if err := local.Validate(func(path string) ([]byte, error) {
+		if data := referenced[path]; data != nil {
+			return data, nil
+		}
 		seen[path] = true
-		return workspace.ReadSourceFromLoad(loaded, path)
+		data, err := workspace.ReadSourceFromLoad(loaded, path)
+		if _, keep := referenced[path]; keep {
+			referenced[path] = data
+		}
+		return data, err
 	}); err != nil {
 		return SubjectSources{}, &InspectionError{Code: InspectionStaleSnapshot, Message: err.Error()}
 	}
