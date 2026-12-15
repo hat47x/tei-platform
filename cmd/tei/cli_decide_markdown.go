@@ -36,8 +36,8 @@ func writeDecisionMarkdown(out io.Writer, table workspace.DecisionTable, report 
 		// The derivation is stated before the rows it fed, so a reader meets the
 		// declared rules before the values those rules produced. The rules are
 		// the mark's declared references in written order: a rule that stopped
-		// the conjunction may have left later declared rules unread, and the
-		// page does not claim which rules were evaluated (#8141).
+		// the conjunction may have left later declared rules unread. The actual
+		// evaluation range and local undecided causes are separate.
 		page.WriteString("\n## 導出した入力\n\n")
 		page.WriteString("この表の mark が導出を宣言した入力です。規則は mark に書いた順で、値はその導出が決めた値です。\n\n")
 		for _, derived := range report.Derived {
@@ -47,6 +47,14 @@ func writeDecisionMarkdown(out io.Writer, table workspace.DecisionTable, report 
 				rules = append(rules, workspace.MarkdownReportCode(rule))
 			}
 			fmt.Fprintf(&page, "- %s の宣言された規則: %s\n", input, strings.Join(rules, "、"))
+			evaluated := make([]string, 0, len(derived.EvaluatedRules))
+			for _, rule := range derived.EvaluatedRules {
+				evaluated = append(evaluated, workspace.MarkdownReportCode(rule))
+			}
+			fmt.Fprintf(&page, "- %s の実際の評価範囲: %s\n", input, strings.Join(evaluated, "、"))
+			if derived.ReplacedByPredecessor != "" {
+				fmt.Fprintf(&page, "- %s の最終判定での入力元: 前段 %s（この導出結果とは別です）\n", input, workspace.MarkdownReportCode(derived.ReplacedByPredecessor))
+			}
 			if derived.Value != "" {
 				fmt.Fprintf(&page, "- %s の導出の値: %s\n", input, workspace.MarkdownReportCode(derived.Value))
 				continue
@@ -56,6 +64,13 @@ func writeDecisionMarkdown(out io.Writer, table workspace.DecisionTable, report 
 				cause = "理由は記録されていません"
 			}
 			fmt.Fprintf(&page, "- %s の導出: 判定できない（%s）\n", input, decisionMarkdownEscape(cause))
+			for _, reason := range derived.UndecidedReasons {
+				fmt.Fprintf(&page, "- %s の導出時の理由: %s、規則 %s、属性 %s", input, workspace.MarkdownReportCode(reason.Reason), workspace.MarkdownReportCode(reason.Rule), workspace.MarkdownReportCode(reason.Attribute))
+				if reason.Relation != "" {
+					fmt.Fprintf(&page, "、関連 %s", workspace.MarkdownReportCode(reason.Relation))
+				}
+				page.WriteString("\n")
+			}
 		}
 	}
 	if len(report.Reasons) > 0 {
