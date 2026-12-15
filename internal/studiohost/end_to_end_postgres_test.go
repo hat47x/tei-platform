@@ -21,7 +21,11 @@ import (
 
 // This is the END-TO-END evidence the long-running goal asks for: the Studio
 // entrance a screen calls, through the driver chain a CLI also uses, into a real
-// PostgreSQL database, using the REAL reference workspace's declarations.
+// PostgreSQL database, using a copy of the reference workspace's declarations.
+// The unmodified fixture cannot run ExecuteDerivedOperation: sales.order has two
+// persistence targets, so no write scope can be derived (issue #8872,
+// https://github.com/hat47x/tei-platform/issues/8872). To test the update entrance
+// this test uses a copy without that ambiguity (see executionWorkspaceRoot).
 //
 // Every earlier piece was tested on its own:
 //   - standardadapter wrote rows (SQLite, then real PostgreSQL);
@@ -128,7 +132,7 @@ func TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres(t *testing.T) {
 	root := executionWorkspaceRoot(t)
 	loaded, err := workspace.Load(root)
 	if err != nil {
-		t.Fatalf("load reference standard-crud: %v", err)
+		t.Fatalf("load execution workspace copy of standard-crud: %v", err)
 	}
 
 	writer, err := sql.Open("pgx", dsn)
