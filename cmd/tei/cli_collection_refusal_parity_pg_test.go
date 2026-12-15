@@ -15,16 +15,14 @@ import (
 	"tei/internal/writeentry"
 )
 
-// TestBothEntrancesAnswerTheSameContractRefusal is the non-duplication check
+// TestBothEntrancesAnswerTheSameContractRefusal is a behavior parity check
 // for the business rules of a detail-set save (#8363's rule set): the Studio
 // screen entrance (a UI) and the CLI entrance (an API/batch caller) must answer
-// the SAME COLLECTION_INPUT_* code for the SAME record, and neither entrance may
-// re-declare the rule.
+// the SAME COLLECTION_INPUT_* code for the SAME record without changing the database.
 //
-// Both entrances run one composition (writeentry.Compose, which the Studio and
-// the CLI share), so a rule change can only land in one place - but that
-// property is worth measuring rather than assuming, because a future
-// composition or a duplicated check would otherwise pass silently.
+// Both entrances are designed to share writeentry.Compose. This test checks
+// observed refusal parity, not the absence of duplicated implementation;
+// two copies of the same rule could still pass it.
 func TestBothEntrancesAnswerTheSameContractRefusal(t *testing.T) {
 	const databaseName = "tei_command_pg_e2e"
 	dsn := os.Getenv("TEI_COMMAND_STORE_PG_DSN")
@@ -132,9 +130,36 @@ func TestBothEntrancesAnswerTheSameContractRefusal(t *testing.T) {
 		return code, stdout.String()
 	}
 
-	// The Studio entrance answers first, so the CLI's answer is not the
-	// consequence of the Studio run having already changed the set.
-	before := lineCountOf(t, db)
+	// Compare independent database values, not just row counts: a refusal
+	// must not replace a row, change its values, or update the parent.
+	assertUnchanged := func(entrance string) {
+		t.Helper()
+		var parents, lines int
+		if err := db.QueryRowContext(ctx, "select count(*) from public.xtea_orders").Scan(&parents); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.QueryRowContext(ctx, "select count(*) from public.xtea_order_lines").Scan(&lines); err != nil {
+			t.Fatal(err)
+		}
+		if parents != 1 || lines != 1 {
+			t.Fatalf("%s: parent/detail counts = %d/%d, want 1/1", entrance, parents, lines)
+		}
+		var orderID, lineID, lineParent int64
+		var status, date, quantity, amount string
+		if err := db.QueryRowContext(ctx, "select order_id, status, order_date::text from public.xtea_orders").Scan(&orderID, &status, &date); err != nil {
+			t.Fatal(err)
+		}
+		if orderID != 9101 || status != "open" || date != "2026-12-10" {
+			t.Fatalf("%s: parent = %d/%s/%s, want 9101/open/2026-12-10", entrance, orderID, status, date)
+		}
+		if err := db.QueryRowContext(ctx, "select order_line_id, order_id, quantity::text, amount::text from public.xtea_order_lines").Scan(&lineID, &lineParent, &quantity, &amount); err != nil {
+			t.Fatal(err)
+		}
+		if lineID != 7000 || lineParent != 9101 || quantity != "1" || amount != "1" {
+			t.Fatalf("%s: detail = %d/%d/%s/%s, want 7000/9101/1/1", entrance, lineID, lineParent, quantity, amount)
+		}
+	}
+	assertUnchanged("before either entrance")
 	studio := host.ExecuteDerivedOperation(workspaceRef, "order_entry", operationID, refusalRecord)
 	if studio.OK {
 		t.Fatalf("the Studio entrance accepted a record that names a different parent: %+v", studio)
@@ -146,9 +171,7 @@ func TestBothEntrancesAnswerTheSameContractRefusal(t *testing.T) {
 	if !strings.Contains(studio.Failure.Message, businessCode) {
 		t.Fatalf("the Studio refusal does not name %s: %+v", businessCode, studio.Failure)
 	}
-	if after := lineCountOf(t, db); after != before {
-		t.Fatalf("the Studio refusal changed the set: %d -> %d", before, after)
-	}
+	assertUnchanged("Studio")
 
 	cliCode, cliOut := runCLI()
 	if cliCode == 0 {
@@ -157,12 +180,10 @@ func TestBothEntrancesAnswerTheSameContractRefusal(t *testing.T) {
 	if !strings.Contains(cliOut, businessCode) {
 		t.Fatalf("the CLI refusal does not name %s: %s", businessCode, cliOut)
 	}
-	if after := lineCountOf(t, db); after != before {
-		t.Fatalf("the CLI refusal changed the set: %d -> %d", before, after)
-	}
+	assertUnchanged("CLI")
 
 	// The envelopes differ (each entrance has its own failure vocabulary) but
-	// the business rule's code is identical, which is the non-duplication
-	// claim: one rule answers both, and neither entrance restates it.
+	// the business rule's code is identical for this input. This observation
+	// alone cannot prove that the rule has only one implementation.
 	t.Logf("both entrances refuse the same record with %s: Studio failure code=%q", businessCode, studio.Failure.Code)
 }
