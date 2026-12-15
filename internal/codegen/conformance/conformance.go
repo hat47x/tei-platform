@@ -621,6 +621,11 @@ func checkExecution(adapter Adapter, design []byte, output Output, genErr error,
 	if len(examples.Rows) == 0 {
 		return CheckResult{Status: StatusFail, Detail: "the examples file states no row"}
 	}
+	for i, row := range examples.Rows {
+		if len(row.Expect) == 0 {
+			return CheckResult{Status: StatusFail, Detail: fmt.Sprintf("example row %d (%q) states no expected answer", i+1, row.Name)}
+		}
+	}
 	answers, err := adapter.Execute(bytes.Clone(design), snapshotOutput(output), snapshotExamples(examples))
 	if err != nil {
 		return CheckResult{Status: StatusFail, Detail: "the built output did not run: " + err.Error()}
