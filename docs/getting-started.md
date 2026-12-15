@@ -223,7 +223,9 @@ go run ./cmd/tei model catalog -workspace reference/workspace -namespace sales
 
 **`tei trace`とは辺の集合が違います。** `locate`は`coverage.derived`の族だけを歩き、`trace`はDerived Indexの依存辺（`maps-column`・`reads`・`writes`・`realizes`など）を返します。重なりはありますが、どちらも他方の上位集合ではありません。同じSubjectで行数が違っても、片方が誤りとは限りません。
 
-`coverage.notDerived`に挙がる関係（業務イベントの流れ、状態遷移、Queryのデータ依存、実装・試験との対応）は、まだ導出していません。`incoming`が空でも「その種類の関係が無い」とは読まないでください。存在しない要素は`SUBJECT_NOT_FOUND`、重複宣言された要素は`SUBJECT_AMBIGUOUS`（どちらも終了コード1）で返し、どちらかの宣言を選んで位置を答えることはしません。`worldFingerprint`・`sourceIndexFingerprint`・`modelRevision`は`model catalog`と同じ読込みから出るため、図表とこの結果が同じ版かを照合できます。MCPの参照adapterでは`tei_model_locate`が同じ結果を返します。設計上の位置づけは[三要素Method §19.8](../plan/design/THREE_ELEMENT_METHOD_DIAGRAM_CONTRACT_2026-10.md)を参照してください。
+`coverage.notDerived`に挙がる関係（業務イベントの流れ、状態遷移、Queryのデータ依存、実装・試験との対応）は、まだ導出していません。`incoming`が空でも「その種類の関係が無い」とは読まないでください。読み込んだモデルに対象が見つからなければ`SUBJECT_NOT_FOUND`、重複宣言された要素は`SUBJECT_AMBIGUOUS`（どちらも終了コード1）で返し、どちらかの宣言を選んで位置を答えることはしません。`worldFingerprint`・`sourceIndexFingerprint`・`modelRevision`は`model catalog`と同じ読込みから出るため、図表とこの結果が同じ版かを照合できます。MCPの参照adapterでは`tei_model_locate`が同じ結果を返します。設計上の位置づけは[三要素Method §19.8](../plan/design/THREE_ELEMENT_METHOD_DIAGRAM_CONTRACT_2026-10.md)を参照してください。
+
+`SUBJECT_NOT_FOUND` は、元ファイルから宣言が消えた証明ではありません。宣言があるはずなら、`tei validate -workspace <作業領域> -json` の `sourceRootFindings` を確認してください。終了コード0でも、読み込まれない配置やファイル名が警告に出ることがあります。構文エラーで作業領域を読めない場合、`model locate` と `inspect` は `WORKSPACE_LOAD_FAILED`（終了コード2）を返します。
 
 ```bash
 go run ./cmd/tei model locate -workspace reference/workspace -subject-kind semantic-data -subject-id sales.order
