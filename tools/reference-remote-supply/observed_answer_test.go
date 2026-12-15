@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"unicode/utf8"
 )
 
 // captureLookupTransport captures only bytes actually read by PerformLookup.
@@ -40,6 +41,9 @@ func readSupplyAnswer(raw []byte, digest, item string) (supplyAnswer, error) {
 	sum := sha256.Sum256(raw)
 	if digest != "sha256:"+hex.EncodeToString(sum[:]) {
 		return answer, fmt.Errorf("answer observation digest mismatch")
+	}
+	if !utf8.Valid(raw) {
+		return answer, fmt.Errorf("answer is not valid UTF-8")
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	start, err := dec.Token()
@@ -99,6 +103,8 @@ func TestObservedAnswer(t *testing.T) {
 		wrongDigest, wantErr bool
 	}{
 		{"valid", valid, false, false},
+		{"valid Unicode", `{"item_code":"A-100","available_quantity":5,"ship_on":"日本語\ufffd"}`, false, false},
+		{"invalid UTF-8", "{\"item_code\":\"A-100\",\"available_quantity\":5,\"ship_on\":\"\xff\"}", false, true},
 		{"mismatch", valid, true, true},
 		{"missing", `{}`, false, true},
 		{"null", `null`, false, true},
