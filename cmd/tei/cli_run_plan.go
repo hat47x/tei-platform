@@ -96,6 +96,24 @@ type runPlanInputs struct {
 	// unresolved operation would conclude; without it such operations stay
 	// blocked and the preflight says a lookup is needed.
 	LifecyclePath string
+	// LookupBindingPath, when set with -lookup-binding, names the external
+	// call Binding JSON a delegated operation's result inquiry uses. It is the
+	// caller's own choice of base URL, credential environment name, timeout and
+	// lookup path; the document does not carry them.
+	LookupBindingPath string
+	// LookupDocumentPath names the published contract the binding's lookup
+	// request belongs to.
+	LookupDocumentPath string
+	// LookupOperation names the imported operation whose result inquiry the
+	// lookup addresses. A one-operation document needs no name.
+	LookupOperation string
+	// LookupKeyTemplate spells the identity an earlier attempt sent under.
+	// {operation} and {runKey} are the two facts the command knows.
+	LookupKeyTemplate string
+	// LookupObservedMeans is the caller's statement about what an observed
+	// inquiry answer means for the earlier attempt's effect: blocked (the
+	// default, which reports the undecided question), applied, or not-applied.
+	LookupObservedMeans string
 	// BusinessDate derives the key values from a business date instead of
 	// reading them from -input. A scheduler knows the date it is firing for,
 	// not the fiscal month and sequence that date identifies; the calendar
@@ -235,7 +253,7 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 			PlanRevision:   planRevision,
 			SourceRevision: sourceFingerprint,
 		},
-		Resolve:        runPlanResolver(inputs.LifecyclePath),
+		Resolve:        runPlanResolve(loaded.World, plan, inputs, keyValues),
 		World:          loaded.World,
 		Supplied:       supplied,
 		LifecycleStore: runPlanLifecycleStore(inputs.LifecyclePath),
@@ -314,7 +332,7 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 				PlanRevision:   planRevision,
 				SourceRevision: sourceFingerprint,
 			},
-			Resolve:     runPlanResolver(inputs.LifecyclePath),
+			Resolve:     runPlanResolve(loaded.World, plan, inputs, keyValues),
 			Breakpoints: inputs.Breakpoints,
 			Supplied:    supplied,
 			Receipt:     runPlanReceipt(inputs.LifecyclePath, preflight.Attempt, plan, keyValues),
