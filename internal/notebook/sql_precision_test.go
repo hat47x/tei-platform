@@ -1,6 +1,7 @@
 package notebook
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -48,5 +49,47 @@ func TestSQLCellPrecisionBoundary(t *testing.T) {
 		if err != nil || !got.Equal(tc.want) {
 			t.Fatalf("input %v: got %v, error %v, want %v", tc.raw, got, err, tc.want)
 		}
+	}
+}
+
+func TestSQLPrecisionFailureDoesNotPublishPartialBinding(t *testing.T) {
+	dir := t.TempDir()
+	createSQLiteFixture(t, filepath.Join(dir, "sales.db"))
+	session := NewSession(SessionOptions{BaseDir: dir, DBPath: "sales.db"})
+	defer session.Close()
+	assertSQLPrecisionPublication(t, session)
+}
+
+// Both engines can read the same integer fixture without creating tables.
+// The first row is safe; only the second row makes the result invalid.
+func assertSQLPrecisionPublication(t *testing.T, session *Session) {
+	t.Helper()
+	const bad = "SELECT 1 AS n UNION ALL SELECT 9007199254740993 ORDER BY n"
+	if got, err := session.SQL(bad); got != nil || err == nil || !strings.Contains(err.Error(), "row 2 column 1") {
+		t.Fatalf("late precision rejection: table=%v, error=%v", got, err)
+	}
+	if _, err := session.Execute("kept = 7"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"kept", "fresh"} {
+		observations, err := session.Execute(name + ` = sql("` + bad + `")`)
+		if err == nil || !strings.Contains(err.Error(), "supported precision") || len(observations) != 0 {
+			t.Fatalf("binding %s: observations=%v, error=%v", name, observations, err)
+		}
+	}
+	if got, ok := session.Binding("kept"); !ok || !got.Equal(Number(7)) {
+		t.Fatalf("prior binding changed: %v, exists=%v", got, ok)
+	}
+	if _, ok := session.Binding("fresh"); ok {
+		t.Fatal("failed read published a new binding")
+	}
+	const textQuery = "SELECT CAST(9007199254740992 AS TEXT) AS n UNION ALL SELECT CAST(9007199254740993 AS TEXT) ORDER BY n"
+	got, err := session.SQL(textQuery)
+	if err != nil || got == nil || got.Height() != 2 || got.Width() != 1 {
+		t.Fatalf("explicit text projection: table=%v, error=%v", got, err)
+	}
+	if !got.Cell(0, 0).Equal(TextValue("9007199254740992")) ||
+		!got.Cell(1, 0).Equal(TextValue("9007199254740993")) {
+		t.Fatalf("adjacent integers lost their identity: %v", got.Rows)
 	}
 }
