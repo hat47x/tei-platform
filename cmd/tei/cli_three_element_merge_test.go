@@ -160,3 +160,61 @@ func TestMergeCommandRequiresAllThreeInputs(t *testing.T) {
 		}
 	}
 }
+
+// Distinct identities can merge without conflict yet violate a reference in
+// the combined model. All three input documents are valid on their own.
+func TestMergeCommandReportsInvalidCombinedModel(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		target string
+		exit   int
+	}{
+		{"removed-target", "order", 1},
+		{"retained-target", "customer", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			base := writeMergeFixture(t, dir, "base", nil)
+			ours := writeMergeFixture(t, dir, "ours", func(m *threeelement.ThreeElementModel) {
+				m.DataElements = m.DataElements[1:]
+			})
+			theirs := writeMergeFixture(t, dir, "theirs", func(m *threeelement.ThreeElementModel) {
+				m.FunctionElements = []threeelement.FunctionElement{{
+					ID: "lookup", Name: "Lookup",
+					Operations: []threeelement.FunctionOperation{{DataID: tc.target, Operations: "R"}},
+				}}
+			})
+
+			var out bytes.Buffer
+			exit, err := runThreeElementCommand([]string{"merge", "-base", base, "-ours", ours, "-theirs", theirs}, &out)
+			if err != nil || exit != tc.exit {
+				t.Fatalf("merge exit=%d err=%v, want %d: %s", exit, err, tc.exit, out.String())
+			}
+			var envelope mergeEnvelope
+			if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
+				t.Fatalf("decode merge: %v: %s", err, out.String())
+			}
+			if !envelope.OK || envelope.OKScope != threeelement.OKScopeMergeProposedOnly ||
+				envelope.Result.Status != threeelement.MergeStatusClean || len(envelope.Result.Conflicts) != 0 {
+				t.Fatalf("expected a produced, conflict-free proposal: %+v", envelope)
+			}
+			merged := envelope.Result.Merged
+			if len(merged.DataElements) != 1 || merged.DataElements[0].ID != "customer" ||
+				len(merged.FunctionElements) != 1 || merged.FunctionElements[0].ID != "lookup" ||
+				len(merged.FunctionElements[0].Operations) != 1 || merged.FunctionElements[0].Operations[0].DataID != tc.target {
+				t.Fatalf("merge did not preserve the independent changes: %+v", merged)
+			}
+			problems := envelope.Result.InputProblems
+			if tc.exit == 0 {
+				if len(problems) != 0 {
+					t.Fatalf("valid merged model has problems: %+v", problems)
+				}
+				return
+			}
+			if len(problems) != 1 || problems[0].Side != "merged" ||
+				len(problems[0].Codes) != 1 || problems[0].Codes[0] != "UNKNOWN_OPERATION_TARGET" {
+				t.Fatalf("expected only the merged model's unknown target error: %+v", problems)
+			}
+		})
+	}
+}
