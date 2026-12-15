@@ -85,10 +85,13 @@ func runThreeElementMerge(args []string, out io.Writer) (int, error) {
 		OKScope:       threeelement.OKScopeMergeProposedOnly,
 		Result:        merge,
 	}
-	// Preserve the proposal for inspection, but do not signal a successful
-	// validation to a caller using the exit code as a gate.
-	if len(merge.InputProblems) != 0 {
-		return writeThreeElementResponse(out, response, 1)
+	// Preserve the proposal for inspection. Only a structural error in
+	// the combined model refuses the gate; input-side diagnostics alone
+	// retain the report-only behavior.
+	for _, problem := range merge.InputProblems {
+		if problem.Side == "merged" {
+			return writeThreeElementResponse(out, response, 3)
+		}
 	}
 	return writeThreeElementResponse(out, response, 0)
 }
