@@ -118,3 +118,37 @@ func TestContractWithUnknownAcceptedAttributeIsRejected(t *testing.T) {
 		t.Fatal("contract with an unknown accepted attribute was accepted")
 	}
 }
+
+func TestGoBuildFailureLeavesReproducibilityNotTested(t *testing.T) {
+	workspaceDir, contract, fixtures, _ := paths(t)
+	temp := t.TempDir()
+	dir := filepath.Join(temp, "broken")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	source := []byte("package main\nfunc main() { undefinedFunction() }\n")
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), source, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"schema":"tei.reference.generator-candidate/v0","id":"broken","origin":"template","source":"main.go","sourceDigest":"` + digest(source) + `"}`
+	if err := os.WriteFile(filepath.Join(dir, "candidate.json"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := Select(context.Background(), workspaceDir, contract, fixtures, temp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(receipt.Candidates) != 1 {
+		t.Fatalf("expected one candidate: %+v", receipt)
+	}
+	got := receipt.Candidates[0]
+	if got.Passed || got.BuildEvidence == nil || got.BuildEvidence.Reproducibility != "not-tested" {
+		t.Fatalf("failed build must not be reported as a digest mismatch: %+v", got)
+	}
+	if !strings.Contains(got.RejectReason, "build reproducibility check incomplete") {
+		t.Fatalf("unexpected rejection reason: %s", got.RejectReason)
+	}
+	if len(got.Results) != 0 {
+		t.Fatalf("failed build must not execute fixtures: %+v", got.Results)
+	}
+}
