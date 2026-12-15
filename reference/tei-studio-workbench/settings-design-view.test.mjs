@@ -107,6 +107,27 @@ test("readSettingsDesignView refuses a row with a non-boolean hasInitial", () =>
   assert.equal(readSettingsDesignView(broken), null);
 });
 
+test("readSettingsDesignView refuses secret initial values instead of displaying them", () => {
+  for (const row of [
+    { ...view.tables[1].rows[1], hasInitial: true, initial: "synthetic-test-value" },
+    { ...view.tables[1].rows[1], initial: "synthetic-test-value" },
+    { ...view.tables[1].rows[1], hasInitial: true },
+  ]) {
+    const broken = { ...view, tables: [{ ...view.tables[1], rows: [row] }] };
+    assert.equal(readSettingsDesignView(broken), null);
+  }
+  const read = readSettingsDesignView(view);
+  assert.equal(read.tables[1].rows[1].initial, undefined);
+  assert.equal(read.tables[1].rows[1].hasInitial, false);
+});
+
+test("readSettingsDesignView refuses missing Owner acceptance limit", () => {
+  assert.throws(
+    () => readSettingsDesignView({ ...view, authorityLimits: limits.slice(0, 3) }),
+    /SETTINGS_DESIGN_VIEW_LIMITS_DROPPED/,
+  );
+});
+
 test("ownerBadgeLabel keeps the design's three words apart", () => {
   assert.equal(ownerBadgeLabel("design"), "設計の定数");
   assert.equal(ownerBadgeLabel("operation"), "運用が保守");
