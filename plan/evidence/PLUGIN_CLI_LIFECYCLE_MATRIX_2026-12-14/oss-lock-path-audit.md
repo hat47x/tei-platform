@@ -62,7 +62,34 @@ development: 1 plugins
 
 **`CompatibleMajor` は `model.go:206` の一箇所。19箇所の呼び出しが通る。**
 
-## 4. したがって
+## 4. 全 Catalog 構成の確認（Bundles 落としの有無）
+
+`SelectedRequirements` が bundle 展開するには `Catalog.Bundles` が必要である。
+そこで **`plugin.Catalog{Plugins: …}` を Bundles 無しで組んでいないか** を
+`internal/` 配下で全grepした。
+
+**製品コードの11箇所すべてが `Bundles` を含む:**
+
+| ファイル:行 |
+| --- |
+| `internal/index/index.go:277` |
+| `internal/dependency/derive.go:60` |
+| `internal/driver/header_detail_contract_query_environment.go:61` |
+| `internal/execution/permissions.go:70` |
+| `internal/driver/reference_contract_query_environment.go:94` |
+| `internal/plugin/management/inventory.go:237` |
+| `internal/operations/plugin_plan.go:496` |
+| `internal/standardcomponent/resolve.go:982` |
+| `internal/validation/validation.go:164` |
+| （＋試験2件） |
+
+`reference/runtime-packaging/workspace_probe*.go` に Bundles 無しの構成が2箇所
+あるが、**参照ツールであり、かつその fixture は bundle を使わない**ため
+bundle 落としの実害はない。
+
+**結論**: 製品コードに `Catalog{Bundles}` 落としは無い。
+
+## 5. したがって
 
 選択・版判定は **製品コード全体で一箇所**:
 - selection → `Catalog.SelectedRequirements`
