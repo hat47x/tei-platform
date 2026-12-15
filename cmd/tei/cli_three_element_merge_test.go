@@ -169,7 +169,7 @@ func TestMergeCommandReportsInvalidCombinedModel(t *testing.T) {
 		target string
 		exit   int
 	}{
-		{"removed-target", "order", 1},
+		{"removed-target", "order", 3},
 		{"retained-target", "customer", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -216,5 +216,74 @@ func TestMergeCommandReportsInvalidCombinedModel(t *testing.T) {
 				t.Fatalf("expected only the merged model's unknown target error: %+v", problems)
 			}
 		})
+	}
+}
+
+// An invalid input can be repaired by the independent change in the merge.
+// The input diagnostic is still reported, without refusing the valid result.
+func TestMergeCommandReportsInputProblemWhenCombinedModelIsValid(t *testing.T) {
+	dir := t.TempDir()
+	base := writeMergeFixture(t, dir, "base", nil)
+	ours := writeMergeFixture(t, dir, "ours", func(m *threeelement.ThreeElementModel) {
+		m.FunctionElements = []threeelement.FunctionElement{{
+			ID: "lookup", Name: "Lookup",
+			Operations: []threeelement.FunctionOperation{{DataID: "product", Operations: "R"}},
+		}}
+	})
+	theirs := writeMergeFixture(t, dir, "theirs", func(m *threeelement.ThreeElementModel) {
+		m.DataElements = append(m.DataElements, threeelement.DataElement{ID: "product", Name: "Product"})
+	})
+
+	envelope := runMerge(t, "-base", base, "-ours", ours, "-theirs", theirs)
+	if !envelope.OK || envelope.Result.Status != threeelement.MergeStatusClean || len(envelope.Result.Conflicts) != 0 {
+		t.Fatalf("expected a produced, conflict-free proposal: %+v", envelope)
+	}
+	problems := envelope.Result.InputProblems
+	if len(problems) != 1 || problems[0].Side != "ours" ||
+		len(problems[0].Codes) != 1 || problems[0].Codes[0] != "UNKNOWN_OPERATION_TARGET" {
+		t.Fatalf("expected only the original input problem: %+v", problems)
+	}
+	if !threeelement.ValidateModel(envelope.Result.Merged).OK {
+		t.Fatalf("the merged model was not repaired: %+v", envelope.Result.Merged)
+	}
+}
+
+// An unresolved element may leave a reference invalid in the proposal. Keep
+// the conflict and the merged diagnostic distinct and return the proposal.
+func TestMergeCommandKeepsConflictAndMergedProblemDistinct(t *testing.T) {
+	dir := t.TempDir()
+	addLookup := func(m *threeelement.ThreeElementModel) {
+		m.FunctionElements = []threeelement.FunctionElement{{
+			ID: "lookup", Name: "Lookup",
+			Operations: []threeelement.FunctionOperation{{DataID: "order", Operations: "R"}},
+		}}
+	}
+	base := writeMergeFixture(t, dir, "base", addLookup)
+	ours := writeMergeFixture(t, dir, "ours", func(m *threeelement.ThreeElementModel) {
+		addLookup(m)
+		m.DataElements[0].Name = "Ours order"
+	})
+	theirs := writeMergeFixture(t, dir, "theirs", func(m *threeelement.ThreeElementModel) {
+		addLookup(m)
+		m.DataElements[0].Name = "Theirs order"
+	})
+
+	var out bytes.Buffer
+	exit, err := runThreeElementCommand([]string{"merge", "-base", base, "-ours", ours, "-theirs", theirs}, &out)
+	if err != nil || exit != 3 {
+		t.Fatalf("merge exit=%d err=%v, want 3: %s", exit, err, out.String())
+	}
+	var envelope mergeEnvelope
+	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if !envelope.OK || envelope.Result.Status != threeelement.MergeStatusConflicted ||
+		len(envelope.Result.Conflicts) != 1 || envelope.Result.Conflicts[0].ID != "order" {
+		t.Fatalf("expected one unresolved order conflict: %+v", envelope)
+	}
+	problems := envelope.Result.InputProblems
+	if len(problems) != 1 || problems[0].Side != "merged" ||
+		len(problems[0].Codes) != 1 || problems[0].Codes[0] != "UNKNOWN_OPERATION_TARGET" {
+		t.Fatalf("expected one merged problem, separate from the conflict: %+v", problems)
 	}
 }
