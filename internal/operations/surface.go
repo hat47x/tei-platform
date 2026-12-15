@@ -11,6 +11,7 @@ import (
 	"tei/internal/ir"
 	"tei/internal/semantic"
 	"tei/internal/sourceindex"
+	"tei/internal/standardcomponent"
 	"tei/internal/workspace"
 )
 
@@ -118,6 +119,10 @@ type SurfaceSummary struct {
 	// Overridden counts operations a declared Pattern replaced. The replaced
 	// operation keeps its entry but is no longer "derived".
 	Overridden int `json:"overridden"`
+	// Injected counts the operations an application gains from a standard
+	// business component. They are derived from the component's bindings, not
+	// from the application's own persistence mappings.
+	Injected   int `json:"injected"`
 	Unattended int `json:"unattended"`
 	Gaps       int `json:"gaps"`
 	Conflicts  int `json:"conflicts"`
@@ -128,6 +133,16 @@ type SurfaceSummary struct {
 // surface is bound to the same normalized World as the other read-only
 // commands. It performs no write and records no acceptance.
 func SurfaceWorkspace(root, applicationFilter string) (OperationSurface, error) {
+	return SurfaceWorkspaceWithStandardComponents(root, applicationFilter)
+}
+
+// SurfaceWorkspaceWithStandardComponents reads a workspace root and derives
+// its operation surface, including the operations the workspace's standard
+// business components inject. It uses the existing loader, Source Index and
+// fingerprint helpers, so the surface is bound to the same normalized World as
+// the other read-only commands. It performs no write and records no
+// acceptance.
+func SurfaceWorkspaceWithStandardComponents(root, applicationFilter string) (OperationSurface, error) {
 	loaded, err := workspace.Load(root)
 	if err != nil {
 		return OperationSurface{}, &ValidationFailure{Stage: StageLoad, Err: err}
@@ -140,7 +155,8 @@ func SurfaceWorkspace(root, applicationFilter string) (OperationSurface, error) 
 	if err != nil {
 		return OperationSurface{}, err
 	}
-	out := DeriveOperationSurface(loaded.World, applicationFilter)
+	out := DeriveOperationSurfaceWithStandardComponents(
+		loaded.World, applicationFilter, loaded.StandardComponents, loaded.StandardBindings)
 	out.WorldFingerprint = worldFP
 	out.ModelRevision = sourceindex.ModelRevision(idx)
 	return out, nil
@@ -149,7 +165,25 @@ func SurfaceWorkspace(root, applicationFilter string) (OperationSurface, error) 
 // DeriveOperationSurface derives the standard operations of every application
 // from the accepted meaning. The result is deterministic: inputs are sorted and
 // no map iteration order or file enumeration order reaches the output.
+//
+// It derives only the standard CRUD and declared-Pattern operations. A
+// workspace that also declares standard business components uses
+// DeriveOperationSurfaceWithStandardComponents so the injected functions
+// appear beside the derived ones.
 func DeriveOperationSurface(world ir.World, applicationFilter string) OperationSurface {
+	return DeriveOperationSurfaceWithStandardComponents(world, applicationFilter, nil, nil)
+}
+
+// DeriveOperationSurfaceWithStandardComponents derives the same surface as
+// DeriveOperationSurface and adds the operations an application gains from
+// standard business components. The two sets are kept apart by Origin, so a
+// reader can tell a derived CRUD operation from an injected standard function.
+func DeriveOperationSurfaceWithStandardComponents(
+	world ir.World,
+	applicationFilter string,
+	components []standardcomponent.Component,
+	bindings []standardcomponent.Binding,
+) OperationSurface {
 	out := OperationSurface{
 		SchemaVersion: OperationSurfaceSchemaVersion,
 		Effect:        "read-only",
@@ -169,6 +203,7 @@ func DeriveOperationSurface(world ir.World, applicationFilter string) OperationS
 			"autonomy-class-does-not-grant-runtime-authority",
 			"declared-pattern-links-are-readings-not-execution-authority",
 			"declared-pattern-effects-are-not-read-from-interaction-hooks",
+			"standard-component-operations-are-injected-declarations-not-runtime-grants",
 		},
 	}
 
@@ -187,6 +222,10 @@ func DeriveOperationSurface(world ir.World, applicationFilter string) OperationS
 		ops = append(ops, collectionOps...)
 		appGaps = append(appGaps, collectionGaps...)
 		ops, appGaps, appConflicts := applyDeclaredPatternLinks(world, app, index, ops, appGaps)
+		standardOps, standardGaps, standardConflicts := DeriveStandardComponentOperations(world, components, bindings, string(app.ID))
+		ops = append(ops, standardOps...)
+		appGaps = append(appGaps, standardGaps...)
+		appConflicts = append(appConflicts, standardConflicts...)
 		out.Operations = append(out.Operations, ops...)
 		gaps = append(gaps, appGaps...)
 		conflicts = append(conflicts, appConflicts...)
@@ -557,8 +596,10 @@ func operationKindRank(kind string) int {
 		return 3
 	case "retire":
 		return 4
-	default:
+	case standardFunctionKind:
 		return 5
+	default:
+		return 6
 	}
 }
 
@@ -603,6 +644,8 @@ func summarize(surface OperationSurface) SurfaceSummary {
 			summary.Derived++
 		case "declared":
 			summary.Declared++
+		case OriginStandardComponent:
+			summary.Injected++
 		case "overridden":
 			summary.Overridden++
 		}
