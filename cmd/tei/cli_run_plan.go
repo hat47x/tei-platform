@@ -235,9 +235,10 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 			PlanRevision:   planRevision,
 			SourceRevision: sourceFingerprint,
 		},
-		Resolve:  runPlanResolver(inputs.LifecyclePath),
-		World:    loaded.World,
-		Supplied: supplied,
+		Resolve:        runPlanResolver(inputs.LifecyclePath),
+		World:          loaded.World,
+		Supplied:       supplied,
+		LifecycleStore: runPlanLifecycleStore(inputs.LifecyclePath),
 	})
 	if err != nil {
 		return emitResult(out, resultFailure("run-plan", "RUN_PLAN_PREFLIGHT_FAILED", err), 1)
@@ -316,6 +317,7 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 			Resolve:     runPlanResolver(inputs.LifecyclePath),
 			Breakpoints: inputs.Breakpoints,
 			Supplied:    supplied,
+			Receipt:     runPlanReceipt(inputs.LifecyclePath, preflight.Attempt, plan, keyValues),
 		})
 		if runErr != nil {
 			return emitResult(out, resultFailure("run-plan", "RUN_PLAN_EXECUTE_FAILED", runErr), 1)
@@ -359,6 +361,10 @@ type runPlanExecuteInputs struct {
 	// capability declarations the plan's steps carry. The caller of this
 	// function knows what it wired; the runner never guesses it.
 	Supplied execution.SuppliedRequirements
+	// Receipt, when configured, records each step's attempt in the durable
+	// lifecycle and keys it by run, operation and attempt, the same key the
+	// lookup uses.
+	Receipt execution.LifecycleReceipt
 }
 
 // runPlanExecute runs the plan through the command boundary with the reference
@@ -396,6 +402,7 @@ func runPlanExecute(inputs runPlanExecuteInputs) (execution.PlanRunResult, error
 		Resolve:       inputs.Resolve,
 		World:         inputs.World,
 		Supplied:      inputs.Supplied,
+		Receipt:       inputs.Receipt,
 	})
 	if err != nil {
 		return execution.PlanRunResult{}, err

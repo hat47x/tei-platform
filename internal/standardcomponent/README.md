@@ -86,3 +86,15 @@ bind standard-component tei.std.login v1.0.0 {
 
 `tei standard-bindings -workspace <dir>` がWorkspaceの宣言を解決します。`-components` と `-bindings` の両方をJSONで渡す経路もあります。`unresolved`のBindingが無く診断0件なら終了コード0、`unresolved`があれば1、入力不備なら2です（`partial`は必須項目とContextが揃っており0側です）。
 
+## 操作面への投影
+
+解決済みの注入機能は、製品の操作面 `tei operations` にも現れます。`operations.DeriveOperationSurfaceWithStandardComponents`（`tei operations` が既定で使う）が、Applicationごとに injected な標準機能を1件の操作として重ねます。
+
+- `origin: standard-component` が、標準CRUDの導出（`derived`）とApplication自身の宣言Pattern（`declared`）とを区別します。
+- 自律区分は、機能が合成するPatternの種別から読みます。`query` が browse/record/reference/header-detail と合成すれば `unattended`、`command` は `human-gated`、対応しない意図も `human-gated` です（推測しません）。
+- 機能が入力群を持つ場合、その群で結合済みの案件属性を `inputs` に並べます。Bindingを再度導出しません。
+- 解決しないBinding、注入できない機能は `gaps` として報告します。宣言を動作する操作へ書き換えません。
+- `summary.injected` が件数を数えます。
+
+`reference/workspace` のように標準部品を宣言しないWorkspaceでは、投影は従来と同一です（`tei operations` の回帰試験が固定します）。
+
