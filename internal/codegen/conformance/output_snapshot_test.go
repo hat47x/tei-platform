@@ -1,6 +1,8 @@
 package conformance
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -200,6 +202,72 @@ func TestExecutionRequiresIndependentExpectedAnswersBeforeRunning(t *testing.T) 
 				}
 			} else if calls != 1 {
 				t.Fatalf("valid examples were not executed exactly once: calls=%d", calls)
+			}
+		})
+	}
+}
+
+func TestCaseKeepsTheFirstObservationAcrossChecks(t *testing.T) {
+	for _, change := range []bool{false, true} {
+		name := "identical reuse"
+		if change {
+			name = "changed reuse"
+		}
+		t.Run(name, func(t *testing.T) {
+			for _, order := range []struct {
+				name   string
+				checks []string
+			}{
+				{"determinism first", []string{CheckDeterminism, CheckExecution, CheckOutput, CheckDiagnostics, CheckIsolation}},
+				{"execution first", []string{CheckExecution, CheckDeterminism, CheckOutput, CheckDiagnostics, CheckIsolation}},
+			} {
+				t.Run(order.name, func(t *testing.T) {
+					dir := t.TempDir()
+					if err := os.Mkdir(filepath.Join(dir, "expected"), 0o755); err != nil {
+						t.Fatal(err)
+					}
+					for path, content := range map[string]string{
+						"design.json":          "design",
+						"expected/a.go.golden": "original",
+						"diagnostics.jsonl":    `{"code":"FIRST","message":"first"}`,
+						"examples.json":        `{"schema":"tei.codegen.conformance-examples/draft.1","rows":[{"name":"one","expect":{"rule":"satisfied"}}]}`,
+					} {
+						if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(path)), []byte(content), 0o600); err != nil {
+							t.Fatal(err)
+						}
+					}
+					shared := snapshotProbeOutput()
+					calls := 0
+					adapter := snapshotProbeAdapter{generate: func(input []byte) (Output, error) {
+						calls++
+						if string(input) != "design" {
+							t.Fatalf("generation %d received %q instead of the original design", calls, input)
+						}
+						input[0] = 'X'
+						if calls == 2 && change {
+							shared.Files[0].Content[0] = 'X'
+							shared.Files[0].Path = "other.go"
+							shared.Diagnostics[0].Code = "OTHER"
+						}
+						return shared, nil
+					}}
+					report, err := checkCase(dir, CaseFile{Checks: order.checks}, adapter)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if calls != 2 || len(report.Checks) != len(order.checks) || report.Pass != !change {
+						t.Fatalf("calls=%d report=%+v, changed=%v", calls, report, change)
+					}
+					for _, check := range order.checks {
+						want := StatusPass
+						if check == CheckDeterminism && change {
+							want = StatusFail
+						}
+						if got := report.Checks[check]; got.Status != want {
+							t.Errorf("%s = %+v, want %s", check, got, want)
+						}
+					}
+				})
 			}
 		})
 	}
