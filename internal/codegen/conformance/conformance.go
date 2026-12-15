@@ -314,9 +314,12 @@ func checkCase(dir string, file CaseFile, adapter Adapter) (CaseReport, error) {
 			report.Checks[CheckExecution] = checkExecution(adapter, design, output, genErr, examples)
 		case CheckIncremental:
 			report.Checks[CheckIncremental] = checkIncremental(adapter, design, output, genErr)
-		case CheckIsolation:
-			report.Checks[CheckIsolation] = checkIsolation(dir, required, before, genErr)
 		}
+	}
+	// Observe isolation only after every adapter invocation has finished,
+	// regardless of where the case listed the isolation check.
+	if listsCheck(file.Checks, CheckIsolation) {
+		report.Checks[CheckIsolation] = checkIsolation(dir, required, before, genErr)
 	}
 	report.Pass = len(report.Checks) != 0
 	for _, result := range report.Checks {
