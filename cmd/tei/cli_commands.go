@@ -102,6 +102,7 @@ var acceptedCommands = []string{
 	"messages",
 	"solution-release-graph",
 	"source-index",
+	"standard-bindings",
 	"three-element",
 	"trace",
 	"type-storage",
@@ -789,6 +790,7 @@ func printHelp(out io.Writer, fs *flag.FlagSet, command string) {
 // and fails when the two disagree, so a newly dispatched command or a
 // changed dereference cannot leave this map behind.
 var sharedFlagNamesForDispatch = map[string][]string{
+	"standard-bindings":                 {"bindings", "components", "pretty", "workspace"},
 	"application-api":                   {"application", "out", "workspace"},
 	"application-release-compatibility": {"application", "deployment", "state", "version"},
 	"application-screen":                {"application", "command-base", "out", "workspace"},

@@ -1,0 +1,3 @@
+plugin tei.org.standard v1.0.0 {
+    runtime builtin
+}
