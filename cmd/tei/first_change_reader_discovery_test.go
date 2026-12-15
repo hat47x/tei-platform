@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,22 +17,14 @@ type declaredReader struct {
 	Database string `json:"database"`
 	Provider string `json:"provider"`
 	Inputs   []struct {
-		Input     string `json:"input"`
 		Parameter string `json:"parameter"`
 		Nullable  bool   `json:"nullable"`
 	} `json:"inputs"`
 	Attributes []string `json:"attributes"`
 }
 
-// The first change's step 5 asks the reader to pass a long `-reader` ID. That ID
-// is not derivable from the guide's text alone; the Workspace declares it. The
-// guide therefore sends the reader to `tei target-readers` before the command.
-//
-// This test fixes the claim the guide makes: the ID the guide passes is one the
-// command lists, the listed ID takes `order_id` (the input the read step uses),
-// and it fills the Attributes the two selected Rules read. The expectations are
-// read from the command's declaration output and from the guide's text; the ID
-// itself is not hard-coded here.
+// The first change must point to the Reader listed by target-readers and
+// supply the query parameters its generated Web page actually accepts.
 func TestTheFirstChangeNamesAReaderTheWorkspaceDeclares(t *testing.T) {
 	binary := buildCLIForLifecycle(t)
 	workspace := filepath.Join("..", "..", "reference", "workspace")
@@ -39,21 +32,65 @@ func TestTheFirstChangeNamesAReaderTheWorkspaceDeclares(t *testing.T) {
 		t.Skipf("the reference Workspace is unavailable: %v", err)
 	}
 
-	// The `-reader` value the guide tells the reader to pass. The guide may
-	// restate it, so every value it passes is collected and checked.
 	guide, err := os.ReadFile(filepath.Join("..", "..", "docs", "first-change.md"))
 	if err != nil {
 		t.Fatalf("read the guide: %v", err)
 	}
-	matches := regexp.MustCompile(`-reader\s+(\S+)`).FindAllStringSubmatch(string(guide), -1)
-	if len(matches) == 0 {
-		t.Fatal("the guide no longer passes a -reader value, so this test cannot check the one it names")
+	_, step, found := strings.Cut(strings.ReplaceAll(string(guide), "\r\n", "\n"), "\n## 5. ")
+	if !found {
+		t.Fatal("cannot locate step 5 in the first-change guide")
 	}
-	guideReaderIDs := map[string]bool{}
-	for _, match := range matches {
-		if id := strings.Trim(strings.TrimSpace(match[1]), `"'\`); id != "" {
-			guideReaderIDs[id] = true
+	step, _, _ = strings.Cut(step, "\n## ")
+	prose, fenced, found := strings.Cut(step, "\n```bash\n")
+	if !found {
+		t.Fatal("step 5 must contain a bash block")
+	}
+	command, examples, found := strings.Cut(fenced, "\n```\n")
+	if !found {
+		t.Fatal("step 5 bash block is not closed")
+	}
+	matches := regexp.MustCompile(`(?m)^[ \t]*-reader[ \t]+([^\s\\]+)`).FindAllStringSubmatch(command, -1)
+	if len(matches) != 1 {
+		t.Fatalf("step 5 must select exactly one -reader, got %v", matches)
+	}
+	guideID := strings.Trim(matches[0][1], `"'`)
+	const discovery = `./tei target-readers -workspace "$TEI_FIRST_WORKSPACE"`
+	var hasDiscovery bool
+	for _, paragraph := range strings.Split(prose, "\n\n") {
+		if strings.Contains(paragraph, "`"+discovery+"`") && strings.Contains(paragraph, "`"+guideID+"`") {
+			hasDiscovery = true
+			break
 		}
+	}
+	if !hasDiscovery {
+		t.Fatalf("step 5 must name %s in the paragraph that shows how to list Readers", guideID)
+	}
+
+	// Read the actual links, not an order_id constant from the CLI example
+	// in a different step. The generated page looks up Parameter, not Input.
+	links := regexp.MustCompile(`\]\((https?://[^\s)]+)\)`).FindAllStringSubmatch(examples, -1)
+	queries := map[string]url.Values{}
+	for _, link := range links {
+		u, err := url.Parse(link[1])
+		if err != nil {
+			t.Fatalf("parse link %q: %v", link[1], err)
+		}
+		if u.Hostname() != "127.0.0.1" || u.Path != "/" {
+			continue
+		}
+		params, err := url.ParseQuery(u.RawQuery)
+		if err != nil || len(params) == 0 {
+			t.Fatalf("step 5 browser example %q has invalid or empty query parameters: %v", link[1], err)
+		}
+		for key, values := range params {
+			if len(values) != 1 || values[0] == "" {
+				t.Fatalf("step 5 browser example %q must give one non-empty value for %q", link[1], key)
+			}
+		}
+		queries[link[1]] = params
+	}
+	if len(queries) != 3 {
+		t.Fatalf("step 5 must have three distinct browser examples, got %v", queries)
 	}
 
 	run := runCLIProcessWithStreams(t, binary, "target-readers", "-workspace", workspace)
@@ -73,59 +110,66 @@ func TestTheFirstChangeNamesAReaderTheWorkspaceDeclares(t *testing.T) {
 	if !report.OK || report.Mode != "declared" {
 		t.Fatalf("target-readers did not answer a declared list: ok=%t mode=%q", report.OK, report.Mode)
 	}
-	if len(report.Result.Readers) < 2 {
-		t.Fatalf("the reference Workspace declares %d reader(s); the guide's choice between readers is only checked when more than one is declared",
-			len(report.Result.Readers))
-	}
-
 	byID := map[string]declaredReader{}
 	for _, reader := range report.Result.Readers {
 		byID[reader.ID] = reader
 	}
-	for id := range guideReaderIDs {
-		if _, declared := byID[id]; !declared {
-			t.Fatalf("the guide passes -reader %s, which the Workspace does not declare; declared: %v",
-				id, report.Result.Readers)
+	reader, declared := byID[guideID]
+	if !declared {
+		t.Fatalf("step 5 selects %q, which target-readers did not list", guideID)
+	}
+	for link, params := range queries {
+		missing, unknown := readerQueryDifferences(reader, params)
+		if len(missing) != 0 || len(unknown) != 0 {
+			t.Fatalf("step 5 URL %s does not match Reader %s: missing required inputs=%v; undeclared parameters=%v",
+				link, guideID, missing, unknown)
 		}
 	}
 
-	// The reader the read step uses takes `order_id`, and it fills the two
-	// Attributes the two Rules read. A reader that filled neither could still
-	// generate an app, but every answer would be undecided.
-	for id := range guideReaderIDs {
-		reader := byID[id]
-		inputs := map[string]bool{}
-		for _, input := range reader.Inputs {
-			inputs[input.Input] = true
+	// The fixture must include a competing Reader which needs a further
+	// parameter, not just another ID for the same request shape.
+	var hasCompetingReader bool
+	for id, other := range byID {
+		if id == guideID {
+			continue
 		}
-		if !inputs["order_id"] {
-			t.Fatalf("the guide's reader %s takes %v, but step 2 reads with -input order_id", id, reader.Inputs)
-		}
-		attributes := map[string]bool{}
-		for _, attribute := range reader.Attributes {
-			attributes[attribute] = true
-		}
-		for _, ruleAttribute := range []string{"sales.order_line.quantity", "sales.order_line.unit_price"} {
-			if !attributes[ruleAttribute] {
-				t.Fatalf("the guide's reader %s does not fill %s, which a selected Rule reads", id, ruleAttribute)
+		for _, params := range queries {
+			missing, _ := readerQueryDifferences(other, params)
+			if len(missing) != 0 {
+				hasCompetingReader = true
 			}
 		}
-		if reader.Database == "" || reader.Query == "" || reader.Provider == "" {
-			t.Fatalf("the guide's reader %s does not state its database, query and provider: %+v", id, reader)
-		}
+	}
+	if !hasCompetingReader {
+		t.Fatal("no other Reader requires a parameter not given in the step 5 URLs")
 	}
 
-	// The list must be a list: a second reader with different inputs is declared
-	// too, so "the ID appears in the output" is not true for every string.
-	distinctInputs := map[string]bool{}
-	for _, reader := range report.Result.Readers {
-		key := ""
-		for _, input := range reader.Inputs {
-			key += input.Input + "\n"
+	attributes := map[string]bool{}
+	for _, attribute := range reader.Attributes {
+		attributes[attribute] = true
+	}
+	for _, ruleAttribute := range []string{"sales.order_line.quantity", "sales.order_line.unit_price"} {
+		if !attributes[ruleAttribute] {
+			t.Fatalf("the guide's Reader %s does not fill %s, which a selected Rule reads", guideID, ruleAttribute)
 		}
-		distinctInputs[key] = true
 	}
-	if len(distinctInputs) < 2 {
-		t.Fatalf("every declared reader takes the same inputs (%v), so the reference Workspace would not exercise the choice", distinctInputs)
+	if reader.Database == "" || reader.Query == "" || reader.Provider == "" {
+		t.Fatalf("the guide's Reader %s does not state its database, query and provider: %+v", guideID, reader)
 	}
+}
+
+func readerQueryDifferences(reader declaredReader, params url.Values) (missing, unknown []string) {
+	known := map[string]bool{}
+	for _, input := range reader.Inputs {
+		known[input.Parameter] = true
+		if !input.Nullable && !params.Has(input.Parameter) {
+			missing = append(missing, input.Parameter)
+		}
+	}
+	for parameter := range params {
+		if !known[parameter] {
+			unknown = append(unknown, parameter)
+		}
+	}
+	return missing, unknown
 }
