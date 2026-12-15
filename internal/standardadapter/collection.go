@@ -1012,8 +1012,12 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 // The canonical form of a value is text, so a storage whose database type
 // cannot be handed over as a Go string without the provider deciding its shape
 // has to be read as text: a decimal would otherwise arrive rounded to a
-// provider type, and a `date` would arrive as a `time.Time` the calendar-day
-// form refuses (decision section 7).
+// provider type, a `date` would arrive as a `time.Time` the calendar-day form
+// refuses (decision section 7), and a `jsonb` arrives as bytes.
+//
+// The text of a jsonb is the database's own normal form of the VALUE (key order
+// and whitespace settled by jsonb itself), not a rendering of the session, so it
+// is stable across environments and safe to hash.
 //
 // A MOMENT (StorageDateTimeTZ) is deliberately NOT here. PostgreSQL renders a
 // timestamptz as text in the SESSION's timezone (measured: an instant stated as
@@ -1024,7 +1028,7 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 // form for a moment is not defined yet.
 func readsAsText(storage persistence.StorageType) bool {
 	switch storage {
-	case persistence.StorageDecimal, persistence.StorageDate:
+	case persistence.StorageDecimal, persistence.StorageDate, persistence.StorageJSON:
 		return true
 	default:
 		return false
