@@ -21,9 +21,23 @@ Application 側の `Binding` は、どの項目群のどの項目を、どの Se
 - 項目群ごとの `resolved` / `partial` / `unresolved`。required 項目が結ばれなければ `unresolved`、optional だけが未結合なら `partial`。
 - Application 全体の状態。要求された Context が解決できなければ `unresolved`、必須項目・機能が揃えば `resolved`。
 - 注入される標準機能と、その入力・出力に結ばれた属性、Context の値と出所。
-- 診断。未知の部品・版不一致・未知の項目群/項目/属性・Application の semantic scope 外・型/role 不一致・必須項目欠落・Context 不在を、コードと subject で返す。
+- 機能が名指す既存宣言（Capability・Pattern・Validation）の `composition`（存在と適合だけ）。
+- `requires` の部品が同じ Application の Binding で解決したか（`resolved` / `optional-absent` / `unresolved`）。
+- 未結合項目の補完候補（`proposals`）。候補は結合ではなく、状態を変えない。
+- 診断。未知の部品・版不一致・未知の項目群/項目/属性・Application の semantic scope 外・型/role 不一致・必須項目欠落・Context 不在・alias の循環/未解決・`requires` 不在・合成参照の不適合を、コードと subject で返す。
 
-`Injection: injected` は「宣言上、必須の項目と Context が揃った」ことだけを意味します。プラグインの選択・導入・解決・実行許可・Effect・意味受理ではありません。`AuthorityLimits` がこの境界を応答自身に残します。
+`Injection: injected` は「宣言上、必須の項目と Context が揃い、名指した既存宣言と矛盾しない」ことだけを意味します。プラグインの選択・導入・解決・実行許可・Effect・意味受理ではありません。`AuthorityLimits` がこの境界を応答自身に残します。
+
+## 意味を複製しない結合
+
+- **項目群の Data scope**：`item-group principal data auth.principal { ... }` のようにDataを宣言すると、その群の属性はそのDataのものに限られます。別Dataの属性は `STANDARD_BINDING_GROUP_DATA_MISMATCH`。
+- **alias**：同じ値を二つの項目が要求するときは、属性を複製せず `item subject.subjectId of principal.principalId` と書きます。`of <component>/<group>.<item>` は `requires` で宣言した部品の結合項目を指します。解決後の属性は1件で、`aliasOf` が参照元を示します。
+- **型**：要求型と属性型は完全一致が原則です。基底型だけが一致する場合は `STANDARD_BINDING_ITEM_TYPE_ALIAS_MISMATCH` として別名型の差を名指し、自動受理はしません。
+- **部品間接続**：`requires tei.std.login v1.0.0` で別部品を前提にできます。必須の要求が同じApplicationで解決しなければ依存部品も`unresolved`。`optional` は `optional-absent` として残り、解決を止めません。
+- **機能の合成**：`function auth.login { ... capability auth.session.start validation auth.session.started_at_required }`。存在と適合を読むだけで、呼出しもEffectも行いません。
+- **Context kind**：`context clock kind time`。値が何を位置づけるかの分類で、解決規則は変わりません。
+
+専用のBinderは増やしません。新しい標準業務領域も、既存のCapability・Pattern・Validation・Query・Operatorへ名前で接続します。
 
 ## 境界
 

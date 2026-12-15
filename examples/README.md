@@ -30,6 +30,7 @@
 | 15 | [非機能要件からのインフラ構成](infrastructure-composition/README.md) | Goだけ | 固定した非機能要件シートから、対象（AWS・GCP・オンプレミス）別の構成案と構成図、CloudFormation・Terraform・CDKの骨格を作り、既存資産を読み戻す。判定は宣言表に基づき**測定ではない**。生成は配備ではなく、取り込みは権威の移転ではない |
 | 18 | [標準業務部品の適用と個別化](standard-components/README.md) | Goだけ | 一つのプラグイン標準部品（ログイン）を、二つのApplicationが別々のBindingで使う。共通の意味Data、案件ごとのDatabase alias・時計・optional項目の差を`tei standard-bindings`で読み、`resolved`と`partial`を区別する。**実Plugin・実DB・認証・Effectは未確認** |
 | 19 | [設計資産をフィーチャ単位へ広げる三つの段階](project-index/README.md) | Goだけ | 単一の`*.tei.md`（未索引）、索引一枚、親子三枚のWorkspaceを並べ、`tei project-index`の`mode`・読み順・宣言/観測参照・`-trace sales`の経路を比べる。**意味の受理・Build・実行は未確認** |
+| 20 | [標準業務部品を意味で合成する](standard-component-composition/README.md) | Goだけ | 項目群のData scope、同一部品・部品間のalias（1属性を共有）、`requires`による部品間接続、機能が名指すCapability/Pattern/Validationの合成を`tei standard-bindings`で読み、診断0件・`resolved`と`partial`・補完候補を確かめる。**実Plugin・実DB・認証・Effect・呼出しは未確認** |
 
 ## 投影コマンドを実演する例
 

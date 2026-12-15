@@ -1,0 +1,3 @@
+﻿pattern case_workbench.assign command {
+    capability org.assign
+}
