@@ -12,7 +12,8 @@ func recordedFeatureForTest(id, file, dir string, entries, requires, files []str
 	feature := recordedFeature{ID: id, File: file, Dir: dir, Files: files}
 	for _, entry := range entries {
 		feature.Entries = append(feature.Entries, struct {
-			Path string `json:"path"`
+			Path    string `json:"path"`
+			Derived bool   `json:"derived"`
 		}{Path: entry})
 	}
 	for _, require := range requires {

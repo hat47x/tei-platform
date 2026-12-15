@@ -114,7 +114,7 @@ S0 を正常とすることは、索引の導入が「全ファイルを一度�
 | `title` | 1（必須） | 人が読むフィーチャ名。空でない。 |
 | `summary` | 1（必須） | 何のための単位か。初見者が自分に関係あるかを判断できる文。空でない。 |
 | `parent` | 0 または 1 | 別のフィーチャ ID。 |
-| `entry` | 0 以上 | 索引ディレクトリからの相対パス。最初に読む文書。 |
+| `entry` | 0 以上 | 索引ディレクトリからの相対パス。最初に読む文書。0 行なら、所有する文書をパス順に読む既定の順序を投影が導出し、`derived: true` を付ける。 |
 | `requires` | 0 以上 | フィーチャ ID または意味 ID。 |
 
 拒否するもの:
@@ -213,12 +213,12 @@ tei project-index -workspace <root> -trace <feature-id>
 - `-format json`（既定）は封筒、`-format text` は §8 の読み順を端末向けに書く。テキストも同じ Load・同じ Source Index・同じ `projectindex.Build` の投影であり、第二の計算ではない。
 - `-trace <feature-id>` は、同じ `Index` から一つの単位の経路を返す。`feature`、根からの `path`、`children`、`incoming`／`outgoing`、`readingOrder`（`startHere` での1始まり。含まれない場合はJSONで省略し `inStartHere:false`）、経路上の `findings` と索引全体のエラー を含む。未知の ID は空の木ではなく `PROJECT_INDEX_FEATURE_UNKNOWN`（終了コード1）で返す。
 - `-json` は既存の封筒コマンドと同じ綴りとして受け、`-format json` と同じ結果を返す。
-- `incoming` は宛先が選択したフィーチャIDで `kind: feature` の既存辺だけを返す。所有するSubjectの全利用者一覧ではない。`outgoing` は選択したフィーチャを始点とする既存辺を返す。
+- `incoming` は宛先が選択したフィーチャIDで `kind: feature` の既存辺だけを返す。`outgoing` は選択したフィーチャを始点とする既存辺を返す。`-trace` は Source Index から `declares`（所有ファイルが宣言する意味ID）と `readers`（その意味を読む参照）も返す。**変更範囲は Source Index が観測した参照に限り、決定表の `decision of`、散文、生成物、実行時 Consumer を含まない。空は未使用ではなく未観測である。**
 - `-format markdown` は、README に差し込める独立節を `<!-- project-index:start -->` と `<!-- project-index:end -->` で囲んで返す。リンクは作業領域ルート基準。README-BDD の BDD 節とは別の見出しであり、同ファイルに併存させる。README-BDD 実装（#8817）との結合試験は未実施。
 - `-recorded <map.json>` は、`tei project-index` が書いた封筒または `result` を読み、現在の投影と比べる。`status` は `current` か `stale`、差分は `workspace-identity-moved`・`feature-*`・`entry-*`・`requires-changed`・`source-*`。`status: stale` も終了コード0で、現在性の差をプロセスの失敗と混ぜない。地図はパスを持ちバイト指紋を持たないため、同一パスの内容変更は `unchecked` に残し、バイトの現在性は `tei source-status` が担当する。
 - 封筒は `schemaVersion: tei.cli.project-index/v0`、`ok`、`result`。`-trace` の `mode` は `trace`。
 - 全体投影の `result.mode` は `indexed` または `unindexed`。一単位投影では封筒の `mode` が `trace` となり、`result.mode` は持たない。
-- `result.features` は索引のファイル順。各要素は `id`、`title`、`summary`、`file`、`dir`、`parent`、`parentSource`、`depth`、`entries`、`requires`、`files`、`children`。
+- `result.features` は索引のファイル順。各要素は `id`、`title`、`summary`、`file`、`dir`、`parent`、`parentSource`、`depth`、`entries`、`requires`、`files`、`children`。`entries` の各要素は `path` と、`entry` 行由来なら `declaredEntry: true`、所有から導出したなら `derived: true` を持つ。
 - `result.references` は依存辺の一覧。`kind` は `feature` または `subject`。`declared: false, observed: true` は、`requires` に無いがこの Load で観測した単位依存であり、警告と対で載る。
 - `result.findings` は `code`、`severity`、`message`、`path`、任意の `range`。エラーを先に、パスと位置で安定に並べる。
 - `result.coverage` は `indexedRoots`、`managedFiles`、`ownedFiles`、`unowned`。
