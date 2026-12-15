@@ -1073,8 +1073,8 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, selecti
 			Toolchain: toolchain, GOOS: "js", GOARCH: "wasm", CGOEnabled: "0",
 			SourceDigest:     manifest.SourceDigest,
 			BuildInputDigest: withGoBuildSources(wasmBuildInputDigest(source, toolchain), goInputs),
-			GoSourceFiles:   goInputs,
-			Reproducibility: "not-tested",
+			GoSourceFiles:    goInputs,
+			Reproducibility:  "not-tested",
 		}
 		reproduced, err := buildWasmTwice(buildCtx, buildDir, wasmPath)
 		if err != nil {
@@ -1120,8 +1120,8 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, selecti
 			Toolchain: toolchain, GOOS: "wasip1", GOARCH: "wasm", CGOEnabled: "0",
 			SourceDigest:     manifest.SourceDigest,
 			BuildInputDigest: withGoBuildSources(wasiBuildInputDigest(source, toolchain), goInputs),
-			GoSourceFiles:   goInputs,
-			Reproducibility: "not-tested",
+			GoSourceFiles:    goInputs,
+			Reproducibility:  "not-tested",
 		}
 		reproduced, err := buildWasiTwice(buildCtx, buildDir, wasmPath)
 		if err != nil {
