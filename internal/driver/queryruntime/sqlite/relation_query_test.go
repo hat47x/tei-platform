@@ -212,6 +212,39 @@ func TestRelationQueryOnSQLiteJoinsThroughTheAlias(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("many to many duplicate projection across batches", func(t *testing.T) {
+		// P1 and P3 are distinct products with the same projected name.
+		// Keep both relation rows when their identical projections straddle
+		// the boundary between the first and second batch.
+		if _, err := db.ExecContext(ctx, `
+			INSERT INTO products (id, name) VALUES ('P3','Pen');
+			INSERT INTO order_products (order_id, product_id) VALUES ('O1','P3');
+		`); err != nil {
+			t.Fatal(err)
+		}
+		want := [][]any{{"O1", "Paper"}, {"O1", "Pen"}, {"O1", "Pen"}, {"O2", "Pen"}, {"O3", nil}}
+		for _, mode := range []query.RelationFetchMode{query.RelationFetchModeEager, query.RelationFetchModeBatch} {
+			t.Run(string(mode), func(t *testing.T) {
+				q := many
+				q.Query.FetchMode = mode
+				q.Query.BatchSize = 2
+				q.Query.Sorts = []query.Sort{
+					{Expression: "orders.id asc"},
+					{Expression: "rel_0_target.name asc"},
+					{Expression: "rel_0_target.id asc"},
+				}
+				got, err := executor.ExecuteRelationQuery(ctx, q, application.DatabaseRequirement{TargetDatabase: "master_data"}, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(got.Raw.Columns, []string{"id", "name"}) || !reflect.DeepEqual(got.Raw.Rows, want) {
+					t.Fatalf("columns/rows = %v/%v, want [id name]/%v", got.Raw.Columns, got.Raw.Rows, want)
+				}
+			})
+		}
+	})
+
 }
 
 // Both queries select the mapped physical columns id and name. Preserve
