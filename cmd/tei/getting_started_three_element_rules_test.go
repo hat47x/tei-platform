@@ -17,6 +17,8 @@ func TestGettingStartedSaysStructuralProblemsDoNotChangeTheExitCode(t *testing.T
 		"`dev-check -gate`", "`result.mergeBlocking`",
 		"`obligation-regression -gate`", "`removed`",
 		"`result.gateRefused`", "`ok:true`",
+		"`dev-check -gate` の終了コード0は、行に問題がないという意味ではありません",
+		"`result.clean` は `false`", "`result.rowViolations`",
 		"`ok:false` を終了コードで判定しないでください",
 		"`severity:\"error\"`",
 	} {
