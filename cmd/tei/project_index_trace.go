@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 
 	"tei/internal/core"
@@ -128,17 +129,75 @@ func writeProjectIndexTraceText(out io.Writer, trace projectindex.Trace) error {
 	}
 
 	if len(trace.Declares) > 0 {
-		fmt.Fprintf(&b, "\n宣言する意味:\n")
+		// A large unit declares every attribute of every Data. Listing all of
+		// them is a wall of identifiers a reader cannot use; the questions a
+		// change starts from are "which Data and types does this unit own" and
+		// "how far does it reach". The Data and type identities are named,
+		// attribute-level ones are counted, and the JSON keeps every ID for a
+		// machine consumer.
+		own := []string{}
+		attributes := map[string]int{}
+		other := []string{}
 		for _, subject := range trace.Declares {
+			switch {
+			case strings.HasSuffix(subject, ".id") || strings.Count(subject, ".") >= 2:
+				owner := subject
+				if i := strings.LastIndexByte(subject, '.'); i > 0 {
+					owner = subject[:i]
+				}
+				attributes[owner]++
+			case strings.Count(subject, ".") <= 1:
+				own = append(own, subject)
+			default:
+				other = append(other, subject)
+			}
+		}
+		fmt.Fprintf(&b, "\n宣言する意味（Data・型）:\n")
+		if len(own) == 0 {
+			fmt.Fprintf(&b, "  なし\n")
+		}
+		for _, subject := range own {
+			if count := attributes[subject]; count > 0 {
+				fmt.Fprintf(&b, "  %s（属性 %d 件）\n", subject, count)
+				delete(attributes, subject)
+				continue
+			}
+			fmt.Fprintf(&b, "  %s\n", subject)
+		}
+		// An attribute of a Data the unit does not otherwise declare is still
+		// named: its owner is not in the list above, so counting it under a
+		// heading the reader cannot find would lose it.
+		var owners []string
+		for owner := range attributes {
+			owners = append(owners, owner)
+		}
+		sort.Strings(owners)
+		for _, owner := range owners {
+			fmt.Fprintf(&b, "  %s の属性 %d 件\n", owner, attributes[owner])
+		}
+		for _, subject := range other {
 			fmt.Fprintf(&b, "  %s\n", subject)
 		}
 	}
 
-	fmt.Fprintf(&b, "\n変更範囲（この単位が宣言する意味を読む箇所）:\n")
-	if len(trace.Readers) == 0 {
-		fmt.Fprintf(&b, "  なし（この Load の Source Index が参照を観測していない。未使用や変更安全の証明ではない）\n")
-	}
+	// The question a change starts from is "what outside this unit reads it".
+	// References inside the unit are real, but they are not change scope for a
+	// reader deciding whether a change is local, and a large unit has dozens.
+	// Group them by file and keep the cross-unit ones one by one with their
+	// position.
+	var outside, inside []projectindex.SubjectReader
 	for _, reader := range trace.Readers {
+		if reader.Feature == trace.Feature.ID {
+			inside = append(inside, reader)
+			continue
+		}
+		outside = append(outside, reader)
+	}
+	fmt.Fprintf(&b, "\n変更範囲（この単位の外から読む箇所）:\n")
+	if len(outside) == 0 {
+		fmt.Fprintf(&b, "  なし（この単位の外に、Source Index が観測した読取りは無い。未使用や変更安全の証明ではない）\n")
+	}
+	for _, reader := range outside {
 		place := reader.ArtifactPath
 		if reader.HasRange && reader.Range.Start.Line > 0 {
 			place = fmt.Sprintf("%s:%d", reader.ArtifactPath, reader.Range.Start.Line)
@@ -147,10 +206,22 @@ func writeProjectIndexTraceText(out io.Writer, trace projectindex.Trace) error {
 		if who == "" {
 			who = "所有フィーチャなし"
 		}
-		if reader.Feature == trace.Feature.ID {
-			who += "・同じ単位"
-		}
 		fmt.Fprintf(&b, "  %s <- %s (%s) %s\n", reader.Subject, who, readerRole(reader.Role), place)
+	}
+	if len(inside) > 0 {
+		byFile := map[string]int{}
+		var files []string
+		for _, reader := range inside {
+			if byFile[reader.ArtifactPath] == 0 {
+				files = append(files, reader.ArtifactPath)
+			}
+			byFile[reader.ArtifactPath]++
+		}
+		sort.Strings(files)
+		fmt.Fprintf(&b, "\n同じ単位の中の参照 %d 件（変更の影響はこの単位に閉じる）:\n", len(inside))
+		for _, file := range files {
+			fmt.Fprintf(&b, "  %s から %d 件\n", file, byFile[file])
+		}
 	}
 
 	fmt.Fprintf(&b, "\n参照:\n")

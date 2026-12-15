@@ -26,6 +26,23 @@
 4. **読み順番号が読み手に分かりにくい** — markdown の各項目に「読み順 n」を足し、trace の参照役割を日本語（使用・実装・オーサリング・導出）にした。
 5. **`-recorded` が導出した読み順を著者の変更として二重計上し得た** — 差分比較は `entry` 行（`declaredEntry`）だけを比べ、所有の変化は `source-added`/`source-removed` が担うようにした。試験 `TestDerivedEntriesDoNotCountAsAuthoredReadingOrderChanges` で固定。
 
+## 2b. 大規模な単位で読めなくなった点と、その修正
+
+`examples/regulation-governance`（実在の設計資産。semantic 6ファイル、Data 12件、
+属性 70超）へ索引を適用したところ、`-trace governance -format text` は
+**宣言する意味を70行**、**変更範囲を43行**並べ、すべてが「同じ単位」でした。
+
+- 最初の問いは「この単位の外で何が壊れるか」なのに、その答え（なし）が大量の
+  内部参照の後ろに隠れていた。内部参照は変更の影響が単位に閉じるので、
+  読者が最初に見る情報ではない。
+- 属性IDの列挙は機械には有用だが、人が読む入口としては使えない。
+
+そこで `-format text` を要約する形にした。Data・型は名前で示し属性は件数、
+変更範囲は「単位の外から読む箇所」を一件ずつ位置つきで示し、同じ単位の中の
+参照はファイルごとの件数へまとめる。JSON は全ID・全位置を保つ。
+`TestProjectIndexTraceSummarisesALargeFeatureForAReader` が、要約された text と
+完全な JSON の両方を固定する。
+
 ## 3. 単一ファイルから入れ子への成長
 
 `cmd/tei/project_index_growth_test.go` の `TestProjectIndexGrowsOneFileIntoAFeatureTree` が、**同じ作業領域**で次を順に行い、各段で読み直す。

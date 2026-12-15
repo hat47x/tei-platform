@@ -328,3 +328,22 @@ go test ./tools/reference-regulation-governance \
 - 決定表の書き方: [`docs/decision-table-authoring.md`](../../docs/decision-table-authoring.md)
 - 決定表の設計記録: [`plan/design/BRMS_DECISION_ANALYSIS_INTEGRATION_2026-11.md`](../../plan/design/BRMS_DECISION_ANALYSIS_INTEGRATION_2026-11.md)
 - 意味と非主張の設計: [`plan/design/REGULATION_GOVERNANCE_MODEL_AND_EXECUTION_2026-12.md`](../../plan/design/REGULATION_GOVERNANCE_MODEL_AND_EXECUTION_2026-12.md)
+
+## この例のフィーチャ索引
+
+`semantic/governance/index.tei.md` は、この例の六つの設計資産（型と記録の形、規則、
+決定表が読む入力の宣言、三つの決定表）を一つのフィーチャ `governance` としてまとめ、
+読み順を `entry` で宣言しています。
+
+```sh
+go run ./cmd/tei project-index -workspace examples/regulation-governance
+go run ./cmd/tei project-index -workspace examples/regulation-governance -trace governance -format text
+```
+
+読み順を `entry` に書いたのは、順序自体が設計判断だからです。所有ファイルから
+パス順に導出すると `applicability` から始まり、何を縛る規則なのかが先に来ません。
+規則は「記録の形」を、決定表は「判断」を述べ、どちらも同じ単位が所有します。
+
+`-trace governance` の変更範囲には、決定表が `decision of` の印で名指す演算子と、
+`derives ... from` で名指す規則が道案内として現れます。この道案内は Markdown の
+コメント中のトークンであり、記録された Source Index には入りません。
