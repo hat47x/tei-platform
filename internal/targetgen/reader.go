@@ -279,7 +279,7 @@ func resolveReaderCoverage(loaded workspace.Result, sqlReading realization.Contr
 	}
 	if mapping != nil {
 		out.detailKey = append([]core.CanonicalID(nil), mapping.PrimaryKey...)
-		out.decimalKeyParts = mapping.DecimalKeyParts()
+		out.decimalKeyParts = persistence.DecimalKeyParts(*mapping)
 	}
 	if !qualification.Complete {
 		return out

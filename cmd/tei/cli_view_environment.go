@@ -325,7 +325,7 @@ func readEnvironmentRowsWithDeciderAndTables(
 	}
 
 	keyAttributes := keyMapping.PrimaryKey
-	decimalParts := keyMapping.DecimalKeyParts()
+	decimalParts := persistence.DecimalKeyParts(keyMapping)
 	var selected *environment.Environment
 	for i := range world.Environments {
 		if world.Environments[i].ID == envID {
