@@ -207,6 +207,20 @@ func TestTickCatchUpDoesNotHideAnEarlierFailure(t *testing.T) {
 	if err != nil || report.OK || len(report.Runs) != 2 || report.Runs[0].Verdict != VerdictFailed || report.Runs[1].Verdict != VerdictComplete {
 		t.Fatalf("a later completion must not mask a failed occurrence: %+v, err=%v", report, err)
 	}
+	if report.NextDue == nil || !report.NextDue.Equal(last.AddDate(0, 0, 1)) {
+		t.Fatalf("the unresolved occurrence must remain next due: %v", report.NextDue)
+	}
+	stored, err := readScheduleState(filepath.Join(base, "schedule-state.json"))
+	if err != nil || stored == nil || !stored.LastDue.Equal(last) || stored.LastRunKey != state.LastRunKey {
+		t.Fatalf("schedule state advanced across a failed occurrence: %+v, err=%v", stored, err)
+	}
+	journal := OpenJournal(filepath.Join(base, "journal.jsonl"))
+	for _, run := range report.Runs {
+		record, found, err := journal.LastForRunKey(run.RunKey)
+		if err != nil || !found || record.Verdict != run.Verdict {
+			t.Fatalf("occurrence %s: journal must preserve %q, found=%t verdict=%q err=%v", run.RunKey, run.Verdict, found, record.Verdict, err)
+		}
+	}
 }
 
 func TestTickRefusesAManualSchedule(t *testing.T) {
