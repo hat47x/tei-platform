@@ -150,15 +150,20 @@ tei project-index -workspace <work-dir> -trace sales -format text
 
 ### README に差し込む
 
-`-format markdown` は、README にそのまま置ける独立した節を返します。
+`-format markdown` は、README にそのまま置ける独立した節を返します。次は
+`examples/project-index/nested` の実際の出力で、その README に載っているものと同じです
+（`TestTheDocumentedIndexBlockIsTheNestedExampleProjection` が、この節が現在の投影と
+一致することを検査します）。
 
 ```markdown
 <!-- project-index:start -->
 ## 設計資産の読み順
 
-- [設計資産](semantic/index.tei.md) — 販売と顧客の意味をまとめた作業領域の入口。
-  - [顧客](semantic/customer/index.tei.md) — 顧客の識別子と名前の意味。
+- [設計資産](semantic/index.tei.md) — 販売と顧客の意味をまとめた作業領域の入口。（読み順 1）
+  - [顧客](semantic/customer/index.tei.md) — 顧客の識別子と名前の意味。（読み順 2）
     - 最初に読む: [semantic/customer/customer.tei.md](semantic/customer/customer.tei.md)
+  - [販売](semantic/sales/index.tei.md) — 受注と、受注が読む顧客の意味をまとめる。（読み順 3）
+    - 最初に読む: [semantic/sales/order.tei.md](semantic/sales/order.tei.md)
 <!-- project-index:end -->
 ```
 

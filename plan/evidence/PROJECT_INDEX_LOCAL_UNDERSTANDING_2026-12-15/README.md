@@ -110,8 +110,13 @@ README の一覧を手で直す作業は無くなります。作り直しは同�
 ## 3b. この投影が届かない範囲（実測で確認した境界）
 
 - **生成成果物**。`-trace` の変更範囲は Source の読取りまでで、生成コード・生成アプリは含まない。現行の生成記録はパス・digest・writer・hook と入力記録のダイジェストだけを持ち、どの演算子・規則からそのファイルが生じたかを記録しない。`internal/codegen/record` の `Manifest`／`ManifestFile` を読んで確認した。生成物をこの投影へ足すには生成記録へ subject ID を足す別の設計判断が要る。
-- **`reference/workspace` への適用**（測って見送った）。4つの意味領域（customer・repair-intake・sales・security、semantic 7ファイル）に索引を足すと、投影は期待どおり働いた。4フィーチャが立ち、`repair.intake`→`customer` と `sales`→`customer` の**観測された**依存が2件出て、`requires` を宣言すると警告が消え、宣言・観測の両方が立った。つまり索引の機能面では成立する。
-  見送った理由は実測した波及: 索引を足した状態で関連パッケージを走らせると5件が落ちた。内訳は (a) `TestLoadReferenceWorkspaceFingerprintIsStable` の計算済み指紋1件（この試験は「正当な変更なら再計算して変更で説明する」手順を持つ）、(b) 4件は `reference/workspace` を「索引の無い作業領域」の見本として使っている試験で、役割の入れ替えが要る。加えて `reference/workspace` の `modelRevision` を固定した golden が他所にあるかは測り切っていない。この未測定の波及を残したまま参照作業領域を書き換えると、他担当の golden を理由不明に動かすため、適用範囲の判断として見送り、測った内訳をここに残す。
+- **`reference/workspace` への適用**（測って見送った）。4つの意味領域（customer・repair-intake・sales・security、semantic 7ファイル）に索引を足すと、投影は期待どおり働く。4フィーチャが立ち、`repair.intake`→`customer` と `sales`→`customer` の**観測された**依存が2件出て、`requires` を宣言すると警告が消え、宣言・観測の両方が立つ（`FEATURE_INDEX_REQUIRE_AMBIGUOUS` は `customer` がフィーチャIDと宣言済みsubject IDを兼ねるため出る。設計 §7.1 の想定どおり）。
+  見送った理由は、`internal/workspace` と `internal/operations` の全体を走らせて測った波及である。落ちたのは次の4種:
+  1. `TestLoadReferenceWorkspaceFingerprintIsStable` — 計算済み指紋。この試験は「正当な変更なら再計算して変更で説明する」手順を持つので、それ自体は更新できる。
+  2. **`internal/operations/testdata/operation_api_reference_update.json`** — `modelRevision` `sha256:cca402e2…` を固定した**独立した期待値**。`TestOperationAPIMatchesTheIndependentExpected` が投影全体をこの期待と比べる。期待値を現在の出力へ合わせて書き換えるのは、独立した期待値の意味を壊す行為であり、この変更では行わない。
+  3. `reference/workspace` を「索引の無い作業領域」の見本にしている project-index の試験4件（`TestProjectIndexUnindexedWorkspaceIsAValidEmptyMap`・`TestProjectIndexTextForAnUnindexedWorkspaceSaysItIsValid`・`TestProjectIndexMarkdownUnindexedSaysWhatIsMissing`・`TestProjectIndexTextIsTheFirstTimeReaderPath` の周辺）。役割の入れ替えが要る。
+  4. 過去の証拠記録が同じ `modelRevision` を写している（`plan/evidence/…/raw/*.json`）。これは履歴であり書き換えない。
+  つまり **参照作業領域に索引を足すことは、独立した期待値の更新を要求する**。これは索引の機能不足ではなく、基準となる作業領域の同一性を変える設計判断であり、所有者の判断が要る。測った内訳をここに残し、代替として `examples/stock-ledger`（索引対象外の root を持つ実在資産）へ適用して、既存の消費側を壊さないことを確かめた。
   代替として `examples/stock-ledger`（`semantic` のほか `plugins`・`applications`・`databases`・`environments` も読む = 索引対象外のファイルを持つ実在資産）へ適用し、索引の追加が既存の消費側（`tools/reference-stock-movement-slice`・`tools/readme-bdd`・`internal/studiohost`・`cmd/tei`）を壊さないことを確かめた。
 
 ## 4. この記録が示さないこと
