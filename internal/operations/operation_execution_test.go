@@ -1,6 +1,7 @@
 package operations
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -35,8 +36,25 @@ func TestOperationContractCarriesTheRunPlanExecutionFace(t *testing.T) {
 	if contract.Execution == nil {
 		t.Fatal("the create operation is in a run-plan but the contract carries no execution face")
 	}
-	if contract.Execution.SchemaVersion != OperationExecutionSchemaVersion {
-		t.Fatalf("schemaVersion=%q", contract.Execution.SchemaVersion)
+	// Pin the public schema independently of the implementation constant.
+	const wantSchema = "tei.operations.operation-execution/v0"
+	if contract.Execution.SchemaVersion != wantSchema {
+		t.Fatalf("schemaVersion=%q, want %q", contract.Execution.SchemaVersion, wantSchema)
+	}
+	wire, err := json.Marshal(contract)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var envelope struct {
+		Execution struct {
+			SchemaVersion string `json:"schemaVersion"`
+		} `json:"execution"`
+	}
+	if err := json.Unmarshal(wire, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if envelope.Execution.SchemaVersion != wantSchema {
+		t.Fatalf("JSON execution.schemaVersion=%q, want %q", envelope.Execution.SchemaVersion, wantSchema)
 	}
 	if len(contract.Execution.Plans) != 1 {
 		t.Fatalf("plans=%+v", contract.Execution.Plans)
