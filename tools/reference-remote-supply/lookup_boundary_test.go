@@ -27,12 +27,16 @@ func TestRemoteRealizationConsumesOneBoundedLookup(t *testing.T) {
 		{"null answer", http.StatusOK, `null`, true},
 		{"wrong item", http.StatusOK, `{"item_code":"B-200","available_quantity":5,"ship_on":"2026-12-18"}`, true},
 		{"trailing object", http.StatusOK, valid + `{}`, true},
+		{"truncated HTTP body", http.StatusOK, valid, true},
+		{"cancelled body read", http.StatusOK, valid, true},
 		{"no content", http.StatusNoContent, "", true},
 		{"not found", http.StatusNotFound, `{}`, true},
 		{"redirect", http.StatusFound, "", true},
 		{"oversize", http.StatusOK, valid + strings.Repeat(" ", 4<<20), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
 			supplier := NewServer(testToken, Inventory{"A-100": {Available: 5, ShipOn: "2026-12-18"}})
 			post := supplier.Handler()
 			var sends, lookups, unexpected atomic.Int32
@@ -55,9 +59,17 @@ func TestRemoteRealizationConsumesOneBoundedLookup(t *testing.T) {
 						w.Header().Set("Location", "/unexpected")
 					}
 					w.Header().Set("Content-Type", "application/json")
+					if tc.name == "truncated HTTP body" || tc.name == "cancelled body read" {
+						// A complete JSON prefix is still not a complete HTTP body.
+						w.Header().Set("Content-Length", fmt.Sprint(len(tc.body)+1))
+					}
 					w.WriteHeader(tc.status)
 					if tc.body != "" {
 						fmt.Fprint(w, tc.body)
+					}
+					if tc.name == "cancelled body read" {
+						w.(http.Flusher).Flush()
+						cancel()
 					}
 				default:
 					unexpected.Add(1)
@@ -66,7 +78,7 @@ func TestRemoteRealizationConsumesOneBoundedLookup(t *testing.T) {
 			}))
 			defer server.Close()
 			invoke := remoteRealization(t, server.URL, testToken)
-			got, err := invoke(context.Background(), supplyInquiry{
+			got, err := invoke(ctx, supplyInquiry{
 				InquiryID: "Q-1", ItemCode: "A-100", RequestedQuantity: 3,
 			})
 			if (err != nil) != tc.wantErr {
