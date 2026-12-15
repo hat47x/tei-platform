@@ -215,6 +215,17 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 	if err != nil {
 		return emitResult(out, resultFailure("run-plan", "RUN_PLAN_PREFLIGHT_FAILED", err), 1)
 	}
+	// The requirements the declarations place on the binding, and what this
+	// command's execution environment supplies for them. The statement is
+	// made here because this is the only place that knows what it wired: the
+	// run log is the operation identity and confirmed-result record for plan
+	// steps, and no plan step compares a detail-set digest, so a capability
+	// declaring detailGuard is refused with that named instead of being run
+	// and reported as succeeded.
+	supplied := execution.SuppliedRequirements{
+		OperationIdentity: strings.TrimSpace(inputs.RunLogPath) != "",
+		DetailSetDigest:   false,
+	}
 	preflight, err := execution.PreflightRun(execution.PreflightRequest{
 		Plan:          plan,
 		KeyValues:     keyValues,
@@ -224,7 +235,10 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 			PlanRevision:   planRevision,
 			SourceRevision: sourceFingerprint,
 		},
-		Resolve: runPlanResolver(inputs.LifecyclePath),
+		Resolve:        runPlanResolver(inputs.LifecyclePath),
+		World:          loaded.World,
+		Supplied:       supplied,
+		LifecycleStore: runPlanLifecycleStore(inputs.LifecyclePath),
 	})
 	if err != nil {
 		return emitResult(out, resultFailure("run-plan", "RUN_PLAN_PREFLIGHT_FAILED", err), 1)
@@ -302,6 +316,8 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 			},
 			Resolve:     runPlanResolver(inputs.LifecyclePath),
 			Breakpoints: inputs.Breakpoints,
+			Supplied:    supplied,
+			Receipt:     runPlanReceipt(inputs.LifecyclePath, preflight.Attempt, plan, keyValues),
 		})
 		if runErr != nil {
 			return emitResult(out, resultFailure("run-plan", "RUN_PLAN_EXECUTE_FAILED", runErr), 1)
@@ -341,6 +357,14 @@ type runPlanExecuteInputs struct {
 	Authorizer command.Authorizer
 	Binding    runlog.Binding
 	Resolve    execution.StepResolver
+	// Supplied states what this run's execution environment provides for the
+	// capability declarations the plan's steps carry. The caller of this
+	// function knows what it wired; the runner never guesses it.
+	Supplied execution.SuppliedRequirements
+	// Receipt, when configured, records each step's attempt in the durable
+	// lifecycle and keys it by run, operation and attempt, the same key the
+	// lookup uses.
+	Receipt execution.LifecycleReceipt
 }
 
 // runPlanExecute runs the plan through the command boundary with the reference
@@ -376,6 +400,9 @@ func runPlanExecute(inputs runPlanExecuteInputs) (execution.PlanRunResult, error
 		Breakpoints:   breakpointList(inputs.Breakpoints),
 		Binding:       inputs.Binding,
 		Resolve:       inputs.Resolve,
+		World:         inputs.World,
+		Supplied:      inputs.Supplied,
+		Receipt:       inputs.Receipt,
 	})
 	if err != nil {
 		return execution.PlanRunResult{}, err

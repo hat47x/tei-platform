@@ -172,9 +172,14 @@ type targetRuleResult struct {
 	File      string `json:"file"`
 }
 
-// targetSkippedRule is one rule the default selection did not lower.
+// targetSkippedRule is one rule the default selection did not lower. Code is
+// the machine-readable reason a caller branches on; Reason is prose for a
+// person. A skipped rule is not a rule that answered "undecided": the
+// application does not carry it at all, and the caller has to be able to see
+// that without matching a sentence.
 type targetSkippedRule struct {
 	ID     string `json:"id"`
+	Code   string `json:"code"`
 	Reason string `json:"reason"`
 }
 
@@ -549,6 +554,15 @@ func generateGoTarget(cli targetCLIArgs) (targetgen.Application, string, error) 
 		ReaderID:        cli.reader,
 	})
 	if err != nil {
+		var notLowerable targetgen.RuleNotLowerableError
+		if errors.As(err, &notLowerable) {
+			// The Workspace was read and the caller named this Rule, so the
+			// refusal is about the Rule's own declaration. It gets its own code
+			// instead of WORKSPACE_LOAD_FAILED, so a caller can tell "the
+			// Workspace would not load" from "this target cannot realize the
+			// Rule you named".
+			return targetgen.Application{}, resultCodeTargetRuleNotLowerable, err
+		}
 		return targetgen.Application{}, resultCodeWorkspaceLoadFailed, err
 	}
 	if executable != nil {
@@ -561,7 +575,7 @@ func generateGoTarget(cli targetCLIArgs) (targetgen.Application, string, error) 
 func targetSkippedRules(app targetgen.Application) []targetSkippedRule {
 	skipped := make([]targetSkippedRule, 0, len(app.Skipped))
 	for _, one := range app.Skipped {
-		skipped = append(skipped, targetSkippedRule{ID: one.ID, Reason: one.Reason})
+		skipped = append(skipped, targetSkippedRule{ID: one.ID, Code: one.Code, Reason: one.Reason})
 	}
 	return skipped
 }

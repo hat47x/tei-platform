@@ -8,7 +8,7 @@
 
 ## 用意するもの
 
-Go、PostgreSQL（`psql`を含む）、Git、およびGitの履歴を参照できるこのリポジトリの作業コピー。手順5ではPython 3と、生成物をビルドするためのGoモジュールのキャッシュまたは取得環境も使う。補足の参照フォームは`git rev-parse HEAD`を使うため、ZIPを展開しただけのファイル一式では実行できない。**`go`・`psql`・`git`・`awk`は、手順0〜5を実行するシェルから呼び出せることを先に確かめる。**WSLを使う場合、Windows側にインストールしたGoやpsqlはWSL内からは見えないため、WSL内にもGoを入れるか、WSLではなくWindowsのシェルで実行する。以下のコマンドは`awk`を使うPOSIXシェル向けである。Windowsでは、掲載した手順をそのまま実行するにはWSLなどのPOSIXシェルを使う。PowerShellからの個々のCLI呼出しはWindowsの実PostgreSQL 17で確認した記録があるが、手順1・3のシェルブロックや環境変数の指定はPowerShell構文へ置き換える必要がある。以下はSQL出力の文字コードに関する補足であり、PowerShell用の完全な手順ではない。
+Go（`go.mod`の`go`行以上の版。`GOTOOLCHAIN=local`では足りないと失敗し、既定の`auto`でも自動取得にネットワークが要る。詳しくは[getting-started.md](getting-started.md)）、PostgreSQL（`psql`を含む）、Git、およびGitの履歴を参照できるこのリポジトリの作業コピー。手順5では`tei target -build`が`go`を呼ぶため、手順5を実行するシェルでも`go`がPATHに無いと`TARGET_BUILD_FAILED`で止まる。手順5では生成物をビルドするためのGoモジュールのキャッシュまたは取得環境も使う。補足の参照フォームは`git rev-parse HEAD`を使うため、ZIPを展開しただけのファイル一式では実行できない。**`go`・`psql`・`git`・`awk`・`mktemp`は、手順0〜5を実行するシェルから呼び出せることを先に確かめる。**`python3`は手順5の照合だけで使う。手順5を掲載どおりに実行するには、同じPOSIXシェルから `python3 -c 'print(1)'` が成功することも確認する。WindowsのMicrosoft Storeのスタブなど、Pythonを実行できない場合は、実際に利用できるPython 3をその環境に用意してから進む。後述のPowerShellによる照合例は、別途保持した生成物を確認するための参考であり、POSIXブロックの一部をそのまま置き換える手順ではない。WSLを使う場合、Windows側にインストールしたGoやpsqlはWSL内からは見えないため、WSL内にもGoを入れるか、WSLではなくWindowsのシェルで実行する。以下のコマンドは`awk`を使うPOSIXシェル向けである。Windowsでは、掲載した手順をそのまま実行するにはWSLなどのPOSIXシェルを使う。PowerShellからの個々のCLI呼出しはWindowsの実PostgreSQL 17で確認した記録があるが、手順1・3のシェルブロックや環境変数の指定はPowerShell構文へ置き換える必要がある。以下はSQL出力の文字コードに関する補足であり、PowerShell用の完全な手順ではない。
 
 **Windows PowerShell 5.1の`>`は既定でUTF-16LEで書く。** PowerShellの版によってリダイレクトの挙動は異なる。 そのため手順0の
 
@@ -99,7 +99,7 @@ fi
   -input order_id=1001 -format json
 ```
 
-受注1001の結果を確認したら、上のコマンドの `-input order_id=1001` だけを `-input order_id=1002`、次に `-input order_id=1003` に替えて実行する。受注ごとに、`result.rows` の `key`（明細の主キー）、`result.perRow`（行ごとの答え）、`result.coverage`（取得範囲）、`result.perRelation`（明細全体の答え）を記録する。次の表はこの検証用データを全件読めた場合の期待である。
+受注1001の結果を確認したら、上のコマンドの `-input order_id=1001` だけを `-input order_id=1002`、次に `-input order_id=1003` に替えて実行する。受注ごとに、`result.rows` の `key`（明細の主キー）、`result.perRow`（行ごとの答え）、`result.coverage`（取得範囲）、`result.perRelation`（明細全体の答え）、`result.rowCount`（この読みが返した行数）を記録する。次の表はこの検証用データを全件読めた場合の期待である。**`result.rowCount` が期待と違うときは、作業領域や規則ではなく検証用DBを先に疑う。** 手順0を飛ばした、別のDBへ接続した、初期データを入れる前のDBを見ている、のいずれかである。`rows 0` は「その受注に明細がない」と「DBに明細がない」の両方で出るので、手順2の期待表（受注1001は3行）と突き合わせて区別する。`-format text` は同じ行数を `rows N` と表示し、0行のときは `note this read returned no row` でその旨を述べる。
 
 | 受注 | 明細の主キー | 数量が正か（`sales.order_line.quantity_positive`） | 明細番号が一意か（`sales.order.lines.line_number_unique`） |
 | --- | --- | --- | --- |
@@ -219,7 +219,11 @@ Applicationへの登録先が見つからない、複数ある、または追加
 
 この手順で行うのは、既存規則の書換えではなく**新しい規則の追加**である。確認するのは、言語の指定、規則を記した設計文書、Applicationの利用登録の3ファイル。言語の指定が既にあれば実際に変更するのは残りの2ファイルである。通常開発との作業量の比較では、確認したファイルと変更したファイルを区別する。既存規則と例だけを書き換える二回目以降の変更は、別の受入として評価する。
 
-ここでは、あらかじめ用意された`unit-price.tei.md`をコピーする。この手順で確かめるのは、規則を追加し、CLIとWeb画面で結果を確認できるかどうかである。DSLを自力で読み解き、規則と例を一から書けるかは、[#2018](https://github.com/hat47x/tei-platform/issues/2018)で別に評価する。
+ここでは、あらかじめ用意された`unit-price.tei.md`をコピーする。この手順で確かめるのは、規則を追加し、CLIとWeb画面で結果を確認できるかどうかである。DSLを自力で読み解き、規則と例を一から書けるかは、[#2018](https://github.com/hat47x/tei-platform/issues/2018)で別に評価する。その比較で何をどう測るかは[受注の一変更を比較するための測定手順](first-change-measurement-protocol.md)に結果より先に固定してある。
+
+追加する前に、**手順2で読んだ答えの規則が、どのファイルの何行目に書かれているかを確かめられる**。`./tei source-index -workspace "$TEI_FIRST_WORKSPACE" -subject-kind semantic-validation -subject-id sales.order_line.quantity_positive` は、`semantic/sales/validation.tei` を指し、その規則が書かれた行（`line`）と桁（`column`）を返す。返る行を開くと `validation sales.order_line.quantity_positive positive {` があり、答えの元になった文がある。規則のIDしか分からないときに、原文へ辿る手段はこれである。今回追加する`unit-price.tei.md`も、既存の規則と同じ`semantic/sales/`の下に置く。
+
+置いた後も同じ手段で確かめられる。`sales.order_line.unit_price_positive` を `-subject-id` に渡すと、`semantic/sales/unit-price.tei.md` の8行目を指す。そこが `rule sales.order_line.unit_price_positive:` の行であり、**置いた場所と、`tei validate` が読む場所が同じである**ことを、覚えではなく返り値で確かめられる。
 
 ## 4. 確かめて、読み直す
 
@@ -265,14 +269,19 @@ PY
 )
 ```
 
-ブラウザで [受注1001](http://127.0.0.1:8080/?order_id=1001) を開く。3行のうち、数量が0の行では `quantity_positive` だけが、単価が0の行では `unit_price_positive` だけが `not-satisfied` になる。[受注1002](http://127.0.0.1:8080/?order_id=1002) は2行とも両方が `satisfied`、[受注1003](http://127.0.0.1:8080/?order_id=1003) は `No rows.` になる。行番号は検索ごとの表示位置で、明細の主キーは手順4の結果で確認する。画面が示すのは取得した行の判定だけで、全件取得や明細番号の一意性は保証しない。
+ブラウザで [受注1001](http://127.0.0.1:8080/?order_id=1001) を開く。3行のうち、数量が0の行では `quantity_positive` だけが、単価が0の行では `unit_price_positive` だけが `not-satisfied` になる。[受注1002](http://127.0.0.1:8080/?order_id=1002) は2行とも両方が `satisfied`、[受注1003](http://127.0.0.1:8080/?order_id=1003) は `No rows.` になる。**表の最初の列は明細の主キー（`sales.order_line.order_line_id`）で、その次の `row number` は検索ごとの表示位置である。** 受注1001では主キー1・2・3が表示位置1・2・3と一致するため区別がつかないが、受注1002では主キー4・5が表示位置1・2になる。手順4の `key` と同じ数が最初の列に出ていることを確かめれば、CLIと画面が同じ行を読んでいることが分かる。主キーを読めなかった行は、その列に `not read` または `NULL` と出る（値の有無と、そもそも読めたかは別である）。画面が示すのは取得した行の判定だけで、全件取得や明細番号の一意性は保証しない。
+
+**画面が行ではなくエラーを返すときは、状態コードが原因の種類を分けている。** 503 はDBへ届いていない（TEI_TARGET_PG_DSN が空、接続先が解釈できない、接続できない）。502 はDBへは届いたが読み取りが失敗した（表や列が無い、SQLが拒否された）。本文には 
+eeds a PostgreSQL connection in TEI_TARGET_PG_DSN のような対処の分かる文が入るので、まずその文を読む。状態コードだけで判断せず、本文が名指す原因を確かめる。
 
 確認後は端末で Ctrl+C を押す。生成物は一時ディレクトリごと片付け、手順3の編集は残す。`-no-checkout` を指定したため、生成記録にコミットは含まれない。起動前の照合は生成時のバイト列との一致を確かめるもので、発行者の署名を検証するものではない。
 
 **Windowsで手順5を実行する場合の二点。** 生成される実行ファイルは Windows でも名前が `target-app` で、**拡張子 `.exe` が付かない**。中身は Windows の実行形式（先頭が `MZ`）だが、PowerShell からは拡張子なしの名前では起動できないため、照合したバイト列を `app.exe` などの名前で写してから起動する。上の POSIX ブロックの `"$work/app" -serve` はそのままでは貼り付けられない。
 
+この照合例は、別途生成した `build.json` と `out/target-app` が残っているディレクトリを、PowerShellの `$work` に設定した状態で使う。上のPOSIXブロックは終了時に `trap` で一時ディレクトリを削除するため、Pythonの照合に失敗した後、その一時ディレクトリをこの例で使い直すことはできない。
+
 ```powershell
-# 照合は上の python3 の代わりに PowerShell でも行える（例）
+# 別途保持した生成物を PowerShell で照合する例
 $expected = (Get-Content "$work\build.json" -Raw | ConvertFrom-Json).result.binaryDigest
 $bytes = [System.IO.File]::ReadAllBytes("$work\out\target-app")
 $sha = [System.Security.Cryptography.SHA256]::Create()
@@ -285,6 +294,8 @@ $env:TEI_TARGET_ADDR = '127.0.0.1:8080'
 ```
 
 また、`-build` は OS の一時ディレクトリに作業用ディレクトリを作る。**そのディレクトリ作成が拒否される環境では `TARGET_BUILD_FAILED`（`mkdir …: Access is denied.`）で止まる。** これは宣言や生成器の不具合ではなく、一時ディレクトリの書込み許可の問題である。書込みを許可された場所を `TMP` / `TEMP` に指定して再実行する（例: 作業領域の下）。
+
+**初回生成の `-out` は、コマンドを実行する時点で存在しない名前にする。** 生成はそこへ `codegen-manifest.json` を書いて初めて「自分の世代」だと分かるようにする。先に `mkdir` などで出力先を作ってから実行すると、中身の有無に関わらず `TARGET_PUBLISH_FAILED`（`output directory holds no generation manifest`）で止まる。拒む理由は「この場所が前回の生成物かどうかを判定できない」ためで、**エラーの文章に対処（存在しない出力先を使うか、正当な生成記録のある既存出力先を使う）が書かれている。** `codegen-manifest.json` を手作業で作って拒否を回避しない。前回の生成物が未編集なら、既存の出力先へ通常どおり再生成できる。生成後に編集したファイルがある場合は差分を確認し、別の出力先を使うか、その編集を上書きしてよいと明示的に判断した場合に限って `-replace` を付ける。上のブロックでは `mktemp -d` が作った作業用ディレクトリの下に `out` を作るため、`out` 自身は存在しない。
 
 実測（2026-12-14、Windows・実PostgreSQL 17.12）: `TMP` を作業領域へ移すと生成とビルドが通り、`binaryDigest` は一致した。起動した画面の受注1001は3行で、数量0の行は `quantity_positive` のみ、単価0の行は `unit_price_positive` のみが `not-satisfied`、受注1002は2行とも両方 `satisfied`、受注1003は `No rows.` だった。これは開発者による手順の動作確認であり、**[初回利用者による完走の受入](#初回利用者による完走の受入)ではない**。
 

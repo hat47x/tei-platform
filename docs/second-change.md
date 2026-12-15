@@ -20,6 +20,9 @@
 
 参照用の作業領域には言語宣言がある。初回は規則の文書とApplicationの2ファイルを変更し、今回はその2ファイルに加え、非負演算子の実装を選ぶために `tei.workspace.yaml` も変更する。
 
+変更前に単価を使う規則を探すなら、初回を終えた作業領域で `./tei source-index -workspace "$TEI_FIRST_WORKSPACE" -subject-kind semantic-attribute -subject-id sales.order_line.unit_price` を実行する。
+`result.references` の `definition` は項目の定義、`usage` は規則で使っている位置を示す。この例では `semantic/sales/unit-price.tei.md` の9行目が該当し、手順1の後に同じ照会をすると15行目を指す。場所の確認は読取り専用であり、他に直す箇所がないことや、一括改名できることは意味しない。
+
 ## 1. 規則と例を書き換える
 
 次のシェルブロックは、初回手順で作った使い捨ての作業領域に対する再現用です。規則文書を例のファイル全体で置き換えるため、独自の規則やメモを書き足した文書には使わないでください。通常の案件では、エディターで上の3箇所（規則と例、Applicationの利用登録、manifestの既存`implementations:`節）だけを変更し、Gitの差分を確認してから手順2・3へ進みます。manifestの末尾への追記は、この例では`implementations:`が最後にあるため成立します。
@@ -141,6 +144,8 @@ rule sales.order_line.unit_price_non_negative:
 ```
 
 初回の手順の読み直しと同じコマンドを、書き換え後の作業領域でそのまま実行する。単価0の明細（`key` 3）が、`sales.order_line.unit_price_non_negative`として`satisfied`になる。規則の名前が変わったので、答えの鍵も`unit_price_positive`から`unit_price_non_negative`に変わる。**古い鍵の答えが残っていれば、それは古い規則がまだ使われているということである。**
+
+同じことをSource側でも確かめられる。書き換え後の作業領域で `./tei source-index -workspace "$TEI_FIRST_WORKSPACE" -subject-kind semantic-validation -subject-id sales.order_line.unit_price_positive` は `SUBJECT_NOT_FOUND` で終わり、古い規則がもう存在しないことを述べる。新しいID `sales.order_line.unit_price_non_negative` を渡すと `semantic/sales/unit-price.tei.md` を指し、その規則を書いた行（14行目、`rule sales.order_line.unit_price_non_negative:` の行）を返す。答えの鍵とSourceの両方で、書き換えが着いたことを確かめられる。
 
 書き換え後の全体の答えは、[`testdata/destination-order-change/expected-rewrite-after.json`](../testdata/destination-order-change/README.md)にある。初回の`expected-after.json`と並べて読むと、変わったのは単価の規則の名前と、単価0の明細1行の答えだけである。数量の規則と明細番号の規則は、この書き換えでは触れていないので答えも変わらない。
 
