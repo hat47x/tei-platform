@@ -750,7 +750,7 @@ func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail
 			Scale:     column.Scale,
 		})
 		if readsAsText(column.Storage) {
-			selects = append(selects, column.Column+"::text")
+			selects = append(selects, "CAST("+column.Column+" AS TEXT)")
 			continue
 		}
 		selects = append(selects, column.Column)
@@ -1049,7 +1049,7 @@ func (c *CollectionAdapter) readStoredDetailRows(ctx context.Context, tx *sql.Tx
 	selects := make([]string, 0, len(detail.Columns))
 	for _, column := range detail.Columns {
 		if readsAsText(column.Storage) {
-			selects = append(selects, column.Column+"::text")
+			selects = append(selects, "CAST("+column.Column+" AS TEXT)")
 			continue
 		}
 		selects = append(selects, column.Column)
