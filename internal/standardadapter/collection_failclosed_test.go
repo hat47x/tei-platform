@@ -80,6 +80,29 @@ func TestACollectionWithoutADeclaredCorrespondenceIsRefused(t *testing.T) {
 	}
 }
 
+// The empty set has no rows on which a late type check could fail.
+func TestStoredDigestRefusesAnUnusableParentKeyBeforeReadingRows(t *testing.T) {
+	writer, _ := openCollectionDatabase(t)
+	for _, tc := range []struct {
+		storage persistence.StorageType
+		key     string
+		want    string
+	}{
+		{"", "007", "invalid storage"},
+		{"numberish", "007", "invalid storage"},
+		{persistence.StorageInt64, "7x", "DETAIL_DIGEST_VALUE_TYPE"},
+		{persistence.StorageInt64, "9223372036854775808", "DETAIL_DIGEST_VALUE_TYPE"},
+	} {
+		world := collectionWorld()
+		world.Persistence[1].Columns[1].Storage = tc.storage // school.enrollment.course_id
+		adapter := newCollectionWorld(t, world, writer, sqlitedialect.NewDialect())
+		_, err := adapter.StoredDigest(context.Background(), "school.enrollment.save_all_direct", tc.key)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("storage %q key %q: got %v, want %q", tc.storage, tc.key, err, tc.want)
+		}
+	}
+}
+
 // TestACompositeParentKeyIsRefused fixes that a composite parent primary key
 // is refused rather than silently identified by its first attribute.
 func TestACompositeParentKeyIsRefused(t *testing.T) {
