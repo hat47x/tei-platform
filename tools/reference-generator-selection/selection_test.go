@@ -253,3 +253,19 @@ func TestGoTwoBuildComparisonRequiresBothArtifacts(t *testing.T) {
 		})
 	}
 }
+
+func TestGoBuildPreservesCancelledContext(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nfunc main() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := buildCandidate(ctx, dir, filepath.Join(dir, "out"))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancellation cause, got %v", err)
+	}
+	if errors.Is(err, errGoBuildDigestMismatch) {
+		t.Fatalf("cancellation must not be classified as mismatch: %v", err)
+	}
+}
