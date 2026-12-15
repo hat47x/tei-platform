@@ -112,7 +112,8 @@ type recordedFeature struct {
 	Parent  *string `json:"parent"`
 	Depth   int     `json:"depth"`
 	Entries []struct {
-		Path string `json:"path"`
+		Path    string `json:"path"`
+		Derived bool   `json:"derived"`
 	} `json:"entries"`
 	Requires []struct {
 		ID   string `json:"id"`
@@ -221,6 +222,11 @@ func compareProjectIndexes(recorded recordedProjectIndex, current projectindex.I
 	for _, feature := range current.Features {
 		entries := make([]string, 0, len(feature.Entries))
 		for _, entry := range feature.Entries {
+			// A derived entry is not an authored row; the ownership comparison
+			// (files) is what reports a derived reading order changing.
+			if entry.Derived {
+				continue
+			}
 			entries = append(entries, entry.Path)
 		}
 		requires := make([]string, 0, len(feature.Requires))
@@ -237,6 +243,11 @@ func compareProjectIndexes(recorded recordedProjectIndex, current projectindex.I
 	for _, feature := range recorded.Features {
 		entries := make([]string, 0, len(feature.Entries))
 		for _, entry := range feature.Entries {
+			// A derived entry is not an authored row; the ownership comparison
+			// (files) is what reports a derived reading order changing.
+			if entry.Derived {
+				continue
+			}
 			entries = append(entries, entry.Path)
 		}
 		requires := make([]string, 0, len(feature.Requires))

@@ -69,7 +69,8 @@ type projectindexResult struct {
 		ParentSource string `json:"parentSource"`
 		Depth        int    `json:"depth"`
 		Entries      []struct {
-			Path string `json:"path"`
+			Path    string `json:"path"`
+			Derived bool   `json:"derived"`
 		} `json:"entries"`
 		Files []string `json:"files"`
 	} `json:"features"`
@@ -157,7 +158,8 @@ type projectindexResultFeature = struct {
 	ParentSource string `json:"parentSource"`
 	Depth        int    `json:"depth"`
 	Entries      []struct {
-		Path string `json:"path"`
+		Path    string `json:"path"`
+		Derived bool   `json:"derived"`
 	} `json:"entries"`
 	Files []string `json:"files"`
 }
@@ -376,6 +378,37 @@ func TestProjectIndexRecordedRefusesAForeignSnapshot(t *testing.T) {
 	code, err := projectIndexCommand(&out, root, "", "json", path, 0)
 	if err != nil || code != 2 || !strings.Contains(out.String(), "INVALID_ARGUMENT") {
 		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
+	}
+}
+
+func TestProjectIndexReadsTheShippedDecisionTableFeature(t *testing.T) {
+	root := filepath.Join(testRepositoryRoot(t), "examples", "decision-table")
+	var out bytes.Buffer
+	code, err := projectIndexCommand(&out, root, "", "json", "", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
+	}
+	_, result := decodeProjectIndex(t, &out)
+	if result.Mode != "indexed" || len(result.Features) != 1 {
+		t.Fatalf("result=%+v", result)
+	}
+	feature := result.Features[0]
+	if feature.ID != "sales.shipping" || len(feature.Entries) != 3 || len(feature.Files) != 4 {
+		t.Fatalf("feature=%+v", feature)
+	}
+	// The example states no entry rows: the reading order is derived from the
+	// files this unit owns, so the index does not duplicate the file list.
+	for i, want := range []string{
+		"semantic/sales/operators.tei.md",
+		"semantic/sales/shipping-band.tei.md",
+		"semantic/sales/shipping.tei",
+	} {
+		if feature.Entries[i].Path != want || !feature.Entries[i].Derived {
+			t.Fatalf("reading order[%d]=%+v, want derived %s", i, feature.Entries[i], want)
+		}
+	}
+	if len(result.StartHere) != 1 || result.StartHere[0].ID != "sales.shipping" {
+		t.Fatalf("startHere=%+v", result.StartHere)
 	}
 }
 

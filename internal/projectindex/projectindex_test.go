@@ -238,6 +238,76 @@ func TestAParentCycleIsBrokenAndReported(t *testing.T) {
 	}
 }
 
+func TestAnIndexWithoutEntryRowsDerivesTheReadingOrderFromOwnership(t *testing.T) {
+	index := Build(
+		files("semantic/sales/index.tei.md", "semantic/sales/order.tei.md", "semantic/sales/rules.tei.md", "semantic/sales/notes.md"),
+		[]workspace.FeatureIndex{indexAt("semantic/sales/index.tei.md", "sales", "販売", "販売。", "", nil, nil)},
+		sourceindex.Index{},
+	)
+	sales := featureByID(t, index, "sales")
+	if len(sales.Entries) != 3 {
+		t.Fatalf("entries=%+v, want the two documents and the notes file, not the index", sales.Entries)
+	}
+	want := []string{"semantic/sales/notes.md", "semantic/sales/order.tei.md", "semantic/sales/rules.tei.md"}
+	for i, path := range want {
+		if sales.Entries[i].Path != path || !sales.Entries[i].Derived || sales.Entries[i].DeclaredEntry {
+			t.Fatalf("entry[%d]=%+v, want derived %s", i, sales.Entries[i], path)
+		}
+	}
+	for _, finding := range index.Findings {
+		if finding.Code == "FEATURE_INDEX_ENTRY_MISSING" || finding.Code == "FEATURE_INDEX_ENTRY_NOT_OWNED" {
+			t.Fatalf("a derived entry produced an authored-entry finding: %+v", finding)
+		}
+	}
+}
+
+func TestADeclaredEntryRowWinsOverTheDerivedOrder(t *testing.T) {
+	index := Build(
+		files("semantic/sales/index.tei.md", "semantic/sales/order.tei.md", "semantic/sales/rules.tei.md"),
+		[]workspace.FeatureIndex{indexAt("semantic/sales/index.tei.md", "sales", "販売", "販売。", "", []string{"rules.tei.md"}, nil)},
+		sourceindex.Index{},
+	)
+	sales := featureByID(t, index, "sales")
+	if len(sales.Entries) != 1 || sales.Entries[0].Path != "semantic/sales/rules.tei.md" ||
+		!sales.Entries[0].DeclaredEntry || sales.Entries[0].Derived {
+		t.Fatalf("entries=%+v, want the one declared row to stand alone", sales.Entries)
+	}
+}
+
+func TestRejectedEntryRowsDoNotBecomeDerivedReadingOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		path string
+		code string
+	}{
+		{"missing", "missing.tei.md", "FEATURE_INDEX_ENTRY_MISSING"},
+		{"outside", "../shared.tei.md", "FEATURE_INDEX_ENTRY_OUTSIDE"},
+		{"child-owned", "pricing/price.tei.md", "FEATURE_INDEX_ENTRY_NOT_OWNED"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			index := Build(
+				files("semantic/shared.tei.md", "semantic/sales/index.tei.md", "semantic/sales/order.tei.md", "semantic/sales/pricing/index.tei.md", "semantic/sales/pricing/price.tei.md"),
+				[]workspace.FeatureIndex{
+					indexAt("semantic/sales/index.tei.md", "sales", "販売", "販売。", "", []string{tc.path}, nil),
+					indexAt("semantic/sales/pricing/index.tei.md", "pricing", "価格", "価格。", "", nil, nil),
+				},
+				sourceindex.Index{},
+			)
+			sales := featureByID(t, index, "sales")
+			if len(sales.Entries) != 0 {
+				t.Fatalf("rejected authored row must not be replaced with derived entries: %+v", sales.Entries)
+			}
+			if len(findingsByCode(index, tc.code)) != 1 {
+				t.Fatalf("findings=%+v, want %s", index.Findings, tc.code)
+			}
+			pricing := featureByID(t, index, "pricing")
+			if len(pricing.Entries) != 1 || !pricing.Entries[0].Derived || pricing.Entries[0].Path != "semantic/sales/pricing/price.tei.md" {
+				t.Fatalf("omitted child entry must still be derived: %+v", pricing.Entries)
+			}
+		})
+	}
+}
+
 func TestEntriesMustExistAndBelongToTheFeature(t *testing.T) {
 	index := Build(
 		files("semantic/index.tei.md", "semantic/shared.tei.md", "semantic/sales/index.tei.md", "semantic/sales/order.tei.md", "semantic/sales/pricing/index.tei.md", "semantic/sales/pricing/price.tei.md"),

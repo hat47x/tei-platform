@@ -1,0 +1,276 @@
+package operations
+
+import (
+	"sort"
+
+	"tei/internal/businesscalendar"
+	"tei/internal/core"
+	"tei/internal/ir"
+	"tei/internal/semantic"
+)
+
+// OperationExecutionSchemaVersion identifies the execution half of the
+// operation contract. It is a read-only projection of the declarations an
+// operation already has: run-plan membership, order, key, resume and autonomy.
+// It does not add a scheduler, a resource reservation or an execution engine.
+const OperationExecutionSchemaVersion = "tei.operations.operation-execution/v0"
+
+// OperationExecution is the execution face of one operation contract. The
+// operation may belong to zero plans (then Execution is absent), one plan, or
+// several. Each plan is reported separately: a contract must not silently pick
+// one plan when two declarations place the operation differently.
+type OperationExecution struct {
+	SchemaVersion   string                    `json:"schemaVersion"`
+	Plans           []ExecutionPlanContract   `json:"plans"`
+	Effect          ExecutionEffectContract   `json:"effect"`
+	Retry           ExecutionRetryContract    `json:"retry"`
+	Resources       ExecutionResourceContract `json:"resources"`
+	Evidence        ExecutionEvidenceContract `json:"evidence"`
+	Delegation      ExecutionDelegation       `json:"delegation"`
+	AuthorityLimits []string                  `json:"authorityLimits"`
+}
+
+// ExecutionPlanContract is one run-plan that contains this operation's
+// binding capability.
+type ExecutionPlanContract struct {
+	Plan                 string               `json:"plan"`
+	Position             *int                 `json:"position,omitempty"`
+	Positions            []int                `json:"positions"`
+	Operations           []string             `json:"operations"`
+	DependsOn            []string             `json:"dependsOn,omitempty"`
+	RepeatedCapabilities []string             `json:"repeatedCapabilities,omitempty"`
+	StepIdentityReason   string               `json:"stepIdentityReason,omitempty"`
+	Key                  []string             `json:"key,omitempty"`
+	Resume               string               `json:"resume,omitempty"`
+	Concurrency          string               `json:"concurrency,omitempty"`
+	Autonomy             string               `json:"autonomy,omitempty"`
+	Outputs              []string             `json:"outputs,omitempty"`
+	PeriodKeys           []ExecutionPeriodKey `json:"periodKeys,omitempty"`
+	Period               string               `json:"period,omitempty"`
+	Calendar             string               `json:"calendar,omitempty"`
+	DueTime              string               `json:"dueTime"`
+	DueTimeReason        string               `json:"dueTimeReason"`
+}
+
+// ExecutionPeriodKey reports the declarations claiming one key attribute.
+// Candidates are declaration facts, not proof that a schedule can be derived.
+type ExecutionPeriodKey struct {
+	Key        string                     `json:"key"`
+	State      string                     `json:"state"`
+	Candidates []ExecutionPeriodCandidate `json:"candidates,omitempty"`
+}
+
+type ExecutionPeriodCandidate struct {
+	Period   string `json:"period"`
+	Calendar string `json:"calendar,omitempty"`
+}
+
+// ExecutionEffectContract is what the operation's capability declares about
+// its effect. A run that ends without saying whether the effect landed is
+// always lookup-first; it is never rounded to success or to no effect.
+type ExecutionEffectContract struct {
+	Mode               string `json:"mode"`
+	Kind               string `json:"kind,omitempty"`
+	Data               string `json:"data,omitempty"`
+	UnknownPolicy      string `json:"unknownPolicy"`
+	UnknownPolicyBasis string `json:"unknownPolicyBasis"`
+}
+
+// ExecutionRetryContract is the retry face. The operation contract has no
+// declaration of attempts or backoff, so it reports the gap instead of
+// inventing a policy.
+type ExecutionRetryContract struct {
+	Policy      string `json:"policy"`
+	MaxAttempts int    `json:"maxAttempts,omitempty"`
+	Reason      string `json:"reason"`
+}
+
+// ExecutionResourceContract is the resource face. No declaration supplies
+// CPU, memory, wall time or disk limits for one operation, so none are
+// invented.
+type ExecutionResourceContract struct {
+	Derived bool   `json:"derived"`
+	Reason  string `json:"reason"`
+}
+
+// ExecutionEvidenceContract names the evidence an execution plan can leave and
+// the evidence it cannot. It distinguishes the run log from a receipt, and a
+// declared output name from an observed output digest.
+type ExecutionEvidenceContract struct {
+	Journal  string `json:"journal"`
+	Attempts string `json:"attempts"`
+	Receipt  string `json:"receipt"`
+	Outputs  string `json:"outputs"`
+	Reason   string `json:"reason"`
+}
+
+// ExecutionDelegation is where an execution may be handed to another
+// execution environment. TEI has no declaration for that here, and an
+// admission is not an execution.
+type ExecutionDelegation struct {
+	ExternalExecution string `json:"externalExecution"`
+	Reason            string `json:"reason"`
+}
+
+// operationExecutionFor derives the execution face of one operation. It
+// returns nil when the operation is not bound to a capability that any
+// run-plan names: absence means "no declared plan", not "no execution".
+func operationExecutionFor(world ir.World, operation Operation) *OperationExecution {
+	if operation.Binding == "" {
+		return nil
+	}
+	capability, ok := capabilityFor(world, core.CanonicalID(operation.Binding))
+	if !ok {
+		return nil
+	}
+	var plans []ExecutionPlanContract
+	for _, namespace := range world.Semantics {
+		for _, plan := range namespace.RunPlans {
+			var positions []int
+			for index, operationID := range plan.Operations {
+				if string(operationID) == operation.Binding {
+					positions = append(positions, index)
+				}
+			}
+			if len(positions) == 0 {
+				continue
+			}
+			plans = append(plans, executionPlanContract(world, plan, positions))
+		}
+	}
+	if len(plans) == 0 {
+		return nil
+	}
+	sort.Slice(plans, func(i, j int) bool { return plans[i].Plan < plans[j].Plan })
+	effect := executionEffectContract(capability)
+	return &OperationExecution{
+		SchemaVersion: OperationExecutionSchemaVersion,
+		Plans:         plans,
+		Effect:        effect,
+		Retry: ExecutionRetryContract{
+			Policy: "not-derived",
+			Reason: "no declaration states a retry count, backoff or retryable class for this operation; a caller must not infer one from the run-plan",
+		},
+		Resources: ExecutionResourceContract{
+			Derived: false,
+			Reason:  "no declaration states CPU, memory, wall time, disk or transfer limits for this operation; a scheduler or host supplies them",
+		},
+		Evidence: executionEvidenceFor(capability),
+		Delegation: ExecutionDelegation{
+			ExternalExecution: "not-derived",
+			Reason:            "no declaration names an external execution environment for this operation; an admission from such an environment would still not be an execution result",
+		},
+		AuthorityLimits: []string{
+			"execution-contract-is-not-execution-authority",
+			"plan-membership-does-not-grant-scheduling-or-resource-reservation",
+			"external-admission-is-not-execution",
+			"unknown-effect-uses-the-shared-lookup-first-policy",
+			"retry-resource-and-receipt-fields-do-not-prove-execution",
+		},
+	}
+}
+
+// executionEvidenceFor reports requirements and record locations, never
+// claims that a particular attempt produced a receipt or an output.
+func executionEvidenceFor(capability semantic.Capability) ExecutionEvidenceContract {
+	out := ExecutionEvidenceContract{
+		Journal:  "run-log",
+		Attempts: "run-plan-runner",
+		Receipt:  "not-declared",
+		Outputs:  "declared-names-only",
+		Reason:   "the run log records attempts; output names belong to the plan declaration. An observed output digest or a confirmed-result receipt is separate evidence, not supplied by this contract.",
+	}
+	if capability.Receipt == semantic.ReceiptRequired {
+		out.Receipt = "required"
+		out.Reason += " The bound capability declares receipt required; this is a requirement for an operation identity and confirmed-result record, not evidence that either was recorded."
+	}
+	return out
+}
+
+func executionPlanContract(world ir.World, plan semantic.RunPlan, positions []int) ExecutionPlanContract {
+	out := ExecutionPlanContract{
+		Plan:          string(plan.ID),
+		Positions:     append([]int(nil), positions...),
+		Operations:    canonicalStrings(plan.Operations),
+		Key:           canonicalStrings(plan.Key),
+		Resume:        plan.Resume,
+		Concurrency:   plan.Concurrency,
+		Autonomy:      plan.Autonomy,
+		Outputs:       canonicalStrings(plan.Outputs),
+		DueTime:       "not-derived",
+		DueTimeReason: "the run-plan declares which run a business date identifies, not when it starts; a scheduler or operator supplies the due time",
+	}
+	// A single occurrence has one position and preceding sequence. With
+	// multiple occurrences the singular fields would silently choose a step.
+	if len(positions) == 1 {
+		position := positions[0]
+		out.Position = &position
+		if position > 0 {
+			out.DependsOn = canonicalStrings(plan.Operations[:position])
+		}
+	}
+	counts := make(map[core.CanonicalID]int)
+	for _, capability := range plan.Operations {
+		counts[capability]++
+	}
+	for capability, count := range counts {
+		if count > 1 {
+			out.RepeatedCapabilities = append(out.RepeatedCapabilities, string(capability))
+		}
+	}
+	sort.Strings(out.RepeatedCapabilities)
+	if len(out.RepeatedCapabilities) > 0 {
+		out.StepIdentityReason = "the plan repeats a capability; the run log identifies steps by capability ID, not occurrence. These positions describe the declaration, not independently identifiable execution steps."
+	}
+	var candidates []ExecutionPeriodCandidate
+	for _, key := range plan.Key {
+		item := ExecutionPeriodKey{Key: string(key), State: "not-declared"}
+		for _, period := range businesscalendar.PeriodsForBusinessDate(world, key) {
+			item.Candidates = append(item.Candidates, ExecutionPeriodCandidate{
+				Period: string(period.ID), Calendar: string(period.Calendar),
+			})
+		}
+		switch len(item.Candidates) {
+		case 1:
+			item.State = "unique"
+		default:
+			if len(item.Candidates) > 1 {
+				item.State = "ambiguous"
+			}
+		}
+		out.PeriodKeys = append(out.PeriodKeys, item)
+		candidates = append(candidates, item.Candidates...)
+	}
+	// The singular projection is available only if there is exactly one
+	// candidate across all keys. Do not silently select among periods.
+	if len(candidates) == 1 {
+		out.Period = candidates[0].Period
+		out.Calendar = candidates[0].Calendar
+	}
+	return out
+}
+
+func canonicalStrings(ids []core.CanonicalID) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, string(id))
+	}
+	return out
+}
+
+func executionEffectContract(capability semantic.Capability) ExecutionEffectContract {
+	effect := ExecutionEffectContract{
+		Mode:               "none",
+		UnknownPolicy:      "not-applicable",
+		UnknownPolicyBasis: "the capability declares no data effect",
+	}
+	if capability.Effect == nil {
+		return effect
+	}
+	effect.Mode = "declared"
+	effect.Kind = string(capability.Effect.Kind)
+	effect.Data = string(capability.Effect.Data)
+	effect.UnknownPolicy = "lookup-first"
+	effect.UnknownPolicyBasis = "a declared effect that ends without a known outcome is looked up before reprocessing; an admission or a completed status alone is not an applied effect"
+	return effect
+}

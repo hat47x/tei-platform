@@ -80,6 +80,49 @@ func TestProjectIndexTraceProjectsTheFeatureReadingPath(t *testing.T) {
 	}
 }
 
+func TestProjectIndexTraceShowsChangeScopeOfDeclaredMeaning(t *testing.T) {
+	root := filepath.Join(testRepositoryRoot(t), "testdata", "project-index", "nested")
+	var out bytes.Buffer
+	code, err := projectIndexTraceCommand(&out, root, "", "json", "customer", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
+	}
+	_, ok, result := decodeProjectIndexTrace(t, &out)
+	if !ok {
+		t.Fatalf("customer was not found: %s", out.String())
+	}
+	declares, _ := result["declares"].([]any)
+	found := false
+	for _, subject := range declares {
+		if subject == "customer.customer" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("declares=%+v, want customer.customer", declares)
+	}
+	readers, _ := result["readers"].([]any)
+	if len(readers) != 1 {
+		t.Fatalf("readers=%+v, want the sales capability reading customer.customer", readers)
+	}
+	reader, _ := readers[0].(map[string]any)
+	if reader["subject"] != "customer.customer" || reader["feature"] != "sales" ||
+		reader["artifactPath"] != "semantic/sales/capability.tei" || reader["role"] != "usage" {
+		t.Fatalf("reader=%+v", reader)
+	}
+
+	var text bytes.Buffer
+	code, err = projectIndexTraceCommand(&text, root, "", "text", "customer", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("text code=%d err=%v body=%s", code, err, text.String())
+	}
+	for _, want := range []string{"宣言する意味:", "customer.customer", "変更範囲", "customer.customer <- sales"} {
+		if !strings.Contains(text.String(), want) {
+			t.Fatalf("change-scope text lacks %q:\n%s", want, text.String())
+		}
+	}
+}
+
 func TestProjectIndexTraceOfARootListsChildren(t *testing.T) {
 	root := filepath.Join(testRepositoryRoot(t), "testdata", "project-index", "nested")
 	var out bytes.Buffer
