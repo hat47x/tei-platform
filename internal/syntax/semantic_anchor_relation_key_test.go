@@ -6,8 +6,8 @@ import (
 )
 
 // A relation's `key a -> b` names two attributes that are declared elsewhere.
-// The value parser reads them into semantic.Relation.Keys; the anchor pass used
-// to read past them with skipSemanticRelationKeys, which discarded both tokens.
+// The value parser reads them into semantic.Relation.Keys; the parser records
+// both tokens as anchors while reading them.
 // The Source Index therefore knew where an attribute is declared and where a
 // rule reads it, but not where a relation joins on it — and a rename of either
 // side of the join had no use site to update.
