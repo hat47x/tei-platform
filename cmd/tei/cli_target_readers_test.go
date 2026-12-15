@@ -251,7 +251,7 @@ func TestTargetReadersReportHeaderDetailRelationWithoutQualifyingTheRead(t *test
 				t.Fatalf("expected a read-only plan for the rule with the named reader: %s", got.stdout)
 			}
 		} else if envelope.OK || envelope.Error == nil ||
-			!strings.Contains(envelope.Error.Message, "does not declare a header-detail binding covering that relation") {
+			envelope.Error.Code != resultCodeTargetRuleNotLowerable || !strings.Contains(envelope.Error.Message, "covering "+relation+" ") {
 			t.Fatalf("expected the reader-specific plan refusal: %s", got.stdout)
 		}
 		if _, err := os.Lstat(dest); !os.IsNotExist(err) {
