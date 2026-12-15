@@ -205,6 +205,74 @@ func TestTheRunnerStopsOnAnUnsatisfiedDeclarationThroughCommands(t *testing.T) {
 	}
 }
 
+// TestEveryUnsatisfiedOperationIsReported fixes that a plan with more than one
+// unsatisfied declaration names all of them, not just the first: a report that
+// stopped at the first would let a reader think the rest are fine.
+func TestEveryUnsatisfiedOperationIsReported(t *testing.T) {
+	world := requirementWorld()
+	plan := requirementPlan("sales.with_receipt", "sales.plain", "sales.with_guard")
+	got := execution.DeclaredRequirementReport(world, plan, execution.SuppliedRequirements{})
+	if len(got) != 2 {
+		t.Fatalf("report=%+v, want both unsatisfied operations", got)
+	}
+	if got[0].Operation != "sales.with_receipt" || got[1].Operation != "sales.with_guard" {
+		t.Fatalf("report order=%v, want declaration order", []string{got[0].Operation, got[1].Operation})
+	}
+	if got[0].Supplied || got[1].Supplied {
+		t.Fatalf("a reported requirement claimed to be supplied: %+v", got)
+	}
+}
+
+// TestAnUnresolvedStepIsAskedBeforeTheRequirementStop fixes the order the two
+// callers share: an earlier attempt that ended without saying whether its
+// effect landed is asked about first, because the lookup is what tells the run
+// whether the step is already done. Only a step that would otherwise run is
+// refused for an unsatisfied declaration.
+func TestAnUnresolvedStepIsAskedBeforeTheRequirementStop(t *testing.T) {
+	world := requirementWorld()
+	plan := requirementPlan("sales.with_guard")
+	journal := runlog.File{Path: t.TempDir() + "/run.jsonl"}
+	// An earlier attempt recorded the guarded step as unresolved.
+	if err := journal.Append(runlog.Record{
+		RunKey:     runlog.RunKey(string(plan.ID), []string{"2026-10"}),
+		PlanID:     string(plan.ID),
+		Key:        []string{"2026-10"},
+		Attempt:    1,
+		FenceEpoch: 1,
+		Status:     runlog.Failed,
+		Unresolved: []string{"sales.with_guard"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := execution.PreflightRun(execution.PreflightRequest{
+		Plan:          plan,
+		KeyValues:     []string{"2026-10"},
+		Journal:       journal,
+		World:         world,
+		Supplied:      execution.SuppliedRequirements{},
+		Preconditions: func(core.CanonicalID) string { return "" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Steps) != 1 {
+		t.Fatalf("steps=%+v", out.Steps)
+	}
+	// The unresolved effect is the reason reported: the lookup decides whether
+	// the step is already done, so the requirement gap is not what stops it
+	// here. Both are named in the answer when both apply.
+	if out.Steps[0].Status != execution.StepBlocked {
+		t.Fatalf("status=%q, want blocked on the unresolved effect", out.Steps[0].Status)
+	}
+	if !strings.Contains(out.Steps[0].Detail, "look") && !strings.Contains(out.Steps[0].Detail, "resolver") && !strings.Contains(out.Steps[0].Detail, "lookup") {
+		t.Fatalf("the blocked step does not name the lookup: %q", out.Steps[0].Detail)
+	}
+	// The requirement is still reported, so a reader sees both facts.
+	if len(out.DeclaredRequirements) != 1 {
+		t.Fatalf("the declaration is no longer reported: %+v", out.DeclaredRequirements)
+	}
+}
+
 // TestDeclarationOnlyWhenTheWorldIsGiven fixes the "not checked" rule: a
 // request without the World reports nothing, because "no declaration was
 // seen" must not be written as "nothing is declared".
