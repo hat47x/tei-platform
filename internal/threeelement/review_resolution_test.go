@@ -369,4 +369,35 @@ func TestResolveReviewsHandlesConflictedHeaderFields(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("mixed-choices", func(t *testing.T) {
+		aggregation, err := AggregateReviews(merge, []MergeReview{{Reviewer: "reviewer", Decisions: []ReviewDecision{
+			{Category: DiffCategoryModel, ID: "modelId", Choice: ReviewChoiceKeepOurs},
+			{Category: DiffCategoryModel, ID: "name", Choice: ReviewChoiceKeepTheirs},
+			{Category: DiffCategoryModel, ID: "description", Choice: ReviewChoiceOmit},
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		resolution, err := ResolveReviews(merge, ours, theirs, aggregation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := resolution.Resolved; got.ModelID != "ours-model" || got.Name != "Theirs name" || got.Description != "Base description" {
+			t.Fatalf("mixed header choices resolved to %+v", got)
+		}
+		if len(resolution.Applied) != 3 || len(resolution.Unresolved) != 0 {
+			t.Fatalf("applied=%+v unresolved=%+v", resolution.Applied, resolution.Unresolved)
+		}
+		want := map[string]string{"modelId": ReviewChoiceKeepOurs, "name": ReviewChoiceKeepTheirs, "description": ReviewChoiceOmit}
+		for _, applied := range resolution.Applied {
+			if applied.Category != DiffCategoryModel || want[applied.ID] != applied.Choice {
+				t.Fatalf("unexpected applied review: %+v", applied)
+			}
+			delete(want, applied.ID)
+		}
+		if len(want) != 0 {
+			t.Fatalf("missing applied choices: %+v", want)
+		}
+	})
 }
