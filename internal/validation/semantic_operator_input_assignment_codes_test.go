@@ -1,6 +1,7 @@
 package validation
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -164,6 +165,36 @@ func TestSemanticOperatorInputAssignmentCodesAreProduced(t *testing.T) {
 			}
 		})
 	}
+
+	// Diagnose the signature before looking up an attribute that cannot
+	// be read through that input at all. Keep all required inputs assigned
+	// so that an unassigned-input error cannot obscure this contrast.
+	t.Run("signature before column ownership", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			want string
+		}{
+			{"nope", "SEMANTIC_VALIDATION_OPERATOR_INPUT_UNDECLARED"},
+			{"value", "SEMANTIC_VALIDATION_OPERATOR_INPUT_DOUBLE_BOUND"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				w := valid()
+				rule := &w.Semantics[0].Validations[0]
+				rule.Inputs = append(rule.Inputs, semantic.ValidationInputAssignment{
+					Name: tc.name, Value: "sales.order_line.missing",
+				})
+				got := Validate(w)
+				if len(got) != 1 || !HasErrors(got) || got[0].Code != tc.want {
+					t.Fatalf("want only %s, got %+v", tc.want, got)
+				}
+				d := got[0]
+				if d.Subject == nil || d.Subject.Kind != "semantic-validation" || d.Subject.ID != string(rule.ID) ||
+					!strings.Contains(d.Message, "input "+strconv.Quote(tc.name)) {
+					t.Fatalf("signature refusal must identify the rule and input: %+v", d)
+				}
+			})
+		}
+	})
 
 	// A World can name the subject explicitly and leave another input
 	// unnamed. That input is bound as "value", including its column checks.
