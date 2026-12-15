@@ -2,6 +2,7 @@ package generatorselection
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -150,5 +151,52 @@ func TestGoBuildFailureLeavesReproducibilityNotTested(t *testing.T) {
 	}
 	if len(got.Results) != 0 {
 		t.Fatalf("failed build must not execute fixtures: %+v", got.Results)
+	}
+}
+
+func TestGoTwoBuildComparison(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		failAt       int
+		second       string
+		wantMismatch bool
+	}{
+		{name: "first failure", failAt: 1},
+		{name: "second failure", failAt: 2},
+		{name: "equal", second: "first"},
+		{name: "different", second: "different", wantMismatch: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			failure := errors.New("build failed")
+			build := func(_ context.Context, _ string, output string) error {
+				calls++
+				if calls == tc.failAt {
+					return failure
+				}
+				content := "first"
+				if calls == 2 {
+					content = tc.second
+				}
+				return os.WriteFile(output, []byte(content), 0o600)
+			}
+			got, err := buildGoCandidateTwice(context.Background(), dir, filepath.Join(t.TempDir(), "out"), build)
+			if errors.Is(err, errGoBuildDigestMismatch) != tc.wantMismatch {
+				t.Fatalf("unexpected mismatch classification: %v", err)
+			}
+			if tc.failAt != 0 {
+				if !errors.Is(err, failure) || calls != tc.failAt || got != "" {
+					t.Fatalf("unexpected incomplete build: digest=%q calls=%d err=%v", got, calls, err)
+				}
+				return
+			}
+			if (err != nil) != tc.wantMismatch || calls != 2 || got != digest([]byte(tc.second)) {
+				t.Fatalf("unexpected comparison: digest=%q calls=%d err=%v", got, calls, err)
+			}
+		})
 	}
 }
