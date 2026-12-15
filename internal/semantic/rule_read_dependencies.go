@@ -48,6 +48,20 @@ type RuleDirectReads struct {
 	Inputs            []RuleInputRead `json:"inputs,omitempty"`
 }
 
+// AttributeReference returns the qualified attribute an assignment names.
+// It preserves the distinction from dotted decimal and quoted text literals.
+// This establishes neither signature binding nor a declared target.
+func (a ValidationInputAssignment) AttributeReference() core.CanonicalID {
+	if !strings.Contains(a.Value, ".") {
+		return ""
+	}
+	attribute, err := core.ParseCanonicalID(a.Value)
+	if err != nil {
+		return ""
+	}
+	return attribute
+}
+
 // ProjectRuleDirectReads projects the direct references of a validated rule.
 // The caller supplies the complete set of declared operator contracts from
 // the selected World; missing and ambiguous declarations are errors, not an
@@ -154,15 +168,7 @@ func ProjectRuleDirectReads(rule Validation, declared []Operator) (RuleDirectRea
 			}
 			reading.AbsentAs = assignment.AbsentAs
 			reading.IfPresent = assignment.IfPresent
-			// The authoring and World validators treat only qualified
-			// CanonicalIDs as attribute references. A decimal literal may
-			// contain a dot, and the word "true" is also a valid bare ID;
-			// neither fact may change the read dependency.
-			if strings.Contains(assignment.Value, ".") {
-				if attribute, err := core.ParseCanonicalID(assignment.Value); err == nil {
-					reading.Attribute = attribute
-				}
-			}
+			reading.Attribute = assignment.AttributeReference()
 			if reading.Attribute == "" {
 				if input.Type == OperatorInputPresence {
 					// Presence has its own two literal words: its value
