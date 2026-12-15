@@ -88,14 +88,14 @@ TEIでは、閉めを**宣言**に移します。
 | 通貨 | `currency-rate-currency`・`currency-rate-fiscal-year`・`currency-rate-month-sequence`・`currency-rate-middle` | 必須 |
 | 通貨 | `currency-rate-buying`・`currency-rate-selling` | 任意 |
 | 通貨 | `currency-rate-fallback` | 任意（値は`none`か`annual`。行ごとに一致させる） |
-| 採番 | `numbering-counter`・`numbering-digits` | 必須 |
-| 採番 | `numbering-prefix`・`numbering-check`・`numbering-overflow` | 任意 |
+| 採番 | `numbering-counter`・`numbering-digits`・`numbering-reset`・`numbering-gaps` | 必須 |
+| 採番 | `numbering-prefix`・`numbering-check`・`numbering-date-part`・`numbering-overflow`（空か`stop`だけ） | 任意 |
 | 採番 | `numbering-rule` | 任意（複数規則を1つのDataに置く場合） |
 | 休日 | `holiday-date` | 必須（休日Dataを宣言する場合） |
 | 休日 | `holiday-calendar` | 任意（複数の暦が1つのDataを共有する場合。型が値域を宣言していれば、宣言外の識別は報告される） |
 
 - 必須の役割が欠けたDataは結合で拒否され、欠けた役割名が報告されます。
-- 任意の役割は、列が空なら契約の既定（接頭辞なし・検査数字なし・停止など）のままです。空欄から別の規則を推測しません。
+- 任意の役割は、列が空なら契約の既定（接頭辞なし・検査数字なし・日付部分なしなど）のままです。空欄から別の規則を推測しません。
 - 語彙の追加は`internal/validation/validation.go`の`attributeRoles`に置き、綴りの誤りは引き続き`SEMANTIC_ATTRIBUTE_ROLE_UNSUPPORTED`で報告します。
 - 役割が要求するプリミティブ型（`date`・`decimal`・`integer`）は`internal/validation/attribute_role_type.go`の`rolePrimitives`に置きます。宣言の型が要求と違う場合は`SEMANTIC_ATTRIBUTE_ROLE_TYPE_MISMATCH`で報告し、別名（`type X from Y`）は下地まで辿って判定します。型名と役割名のどちらも「何でも受理する」ことはしません。
 
@@ -181,8 +181,8 @@ X-TEAの採番は、表の行・桁・接頭辞・チェックディジット・
 | 桁あふれ | 上限に達したときの扱い（停止・巻き戻し） | 1へ戻る（**巻き戻し**） |
 | 検査数字 | 付すか、方式は何か | モジュラス10 |
 
-- **桁あふれの巻き戻しは危険**です。TEIの既定は「停止」にし、巻き戻しは宣言で選ぶ形にします。X-TEAの既定（巻き戻し）は、一意性を壊します。
-- 採番の発行は、取引の中で行い、失敗時に取り消せるようにします。X-TEAは`commit`の外側で更新する経路がありました。`internal/numbering`は`Reserve`で予約し、`Commit`で確定、`Release`でカウンタを戻します。予約の間に別の呼出しが発行した場合は`ErrNumberingConflict`で報告し、後続の発行を上書きしません。`ReserveInTransaction`は番号の発行と呼出し側の変更を同じ取引に入れ、取引Commitが失敗したらカウンタを戻します。
+- **桁あふれは業務拒否**（`sequence-exhausted`）です。巻き戻し（`wrap`）は廃止しました（[#5798](https://github.com/hat47x/tei-platform/issues/5798)の2026-12-12の判断）。`numbering-overflow`に`wrap`を書いた行は設計のエラーになり、移行の方法を診断に示します。X-TEAの既定（巻き戻し）は、一意性を壊します。
+- 採番の発行は`Contract.Issue`で行い、操作が一度だけ固定した業務日付を受け取ります。区切り（`reset`）の期と日付部分は、この日付から作ります。`gaps: not-allowed`は業務の取引に参加するストア（`numberingsqlite.InTx`、`numberingpostgres`の`Store.InTx`）で発行し、取消しでカウンタも戻ります。`gaps: allowed`は単独で確定するストアで発行し、欠番を許します。宣言とストアが合わなければ発行を拒否します。補償（書戻し）は使いません。
 
 ### 3.6 日付の数え方は列挙にする
 
@@ -222,7 +222,7 @@ X-TEAの`setVariant`・`setUserValueOf`は、スクリプトから任意の値�
 | 2. 期間との結び付き | `period`の`calendar`、`internal/businesscalendar` | 期間が従う暦を名指す（未知・別名前空間は拒否） | [暦からの日付導出](../evidence/XTEA_LOWCODE_CALENDAR_CALCULATION_2026-11.md)、[期間キーの導出](../evidence/XTEA_LOWCODE_PERIOD_KEY_2026-11.md) |
 | 3. 税 | `internal/taxrate` | `tax-applies-from`・`tax-applies-until`・`tax-category`・`tax-value`・`tax-rounding` | [税率の適用期間と端数処理](../evidence/XTEA_LOWCODE_TAX_RATE_2026-11.md)、[Data結合](../evidence/XTEA_LOWCODE_TAX_RATE_BINDING_2026-11.md) |
 | 4. 通貨 | `internal/currencyrate`（年次フォールバックは`currency-rate-fallback`の宣言で選ぶ） | `currency-rate-currency`・`-fiscal-year`・`-month-sequence`・`-middle`・`-buying`・`-selling`・`-fallback` | [通貨換算の率の種類と方向](../evidence/XTEA_LOWCODE_CURRENCY_RATE_2026-11.md)、[Data結合](../evidence/XTEA_LOWCODE_CURRENCY_BINDING_2026-11.md) |
-| 5. 採番 | `internal/numbering`（`ReserveInTransaction`で取引に参加） | `numbering-counter`・`numbering-digits`・`numbering-prefix`・`numbering-check`・`numbering-overflow` | [採番の契約](../evidence/XTEA_LOWCODE_NUMBERING_2026-11.md)、[Data結合](../evidence/XTEA_LOWCODE_NUMBERING_BINDING_2026-11.md) |
+| 5. 採番 | `internal/numbering`（`Contract.Issue`。`gaps: not-allowed`は`InTx`のストアで取引に参加） | `numbering-counter`・`numbering-digits`・`numbering-prefix`・`numbering-check`・`numbering-overflow`・`numbering-date-part`・`numbering-reset`・`numbering-gaps` | [採番の契約](../evidence/XTEA_LOWCODE_NUMBERING_2026-11.md)、[Data結合](../evidence/XTEA_LOWCODE_NUMBERING_BINDING_2026-11.md) |
 | 6. 利用者設定 | `internal/usersetting`（`Resolve`・`Bind`・`Settings.Value`・`Table.Change`・`Table.Apply`・`Table.ApplyAudited`・`AuditedStore`） | `setting-key`・`setting-value`・`setting-user` | [読み取りの確認](../evidence/XTEA_LOWCODE_USER_SETTINGS_2026-11.md)、[書込みの確認](../evidence/XTEA_LOWCODE_USER_SETTINGS_WRITE_2026-11.md)、[変更監査](../evidence/XTEA_LOWCODE_USER_SETTINGS_AUDIT_2026-11.md) |
 
 三段の分け方には理由があります。
