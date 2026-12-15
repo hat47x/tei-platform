@@ -102,9 +102,12 @@ func runMCPProcess(t *testing.T, root, tool string, arguments map[string]any) (b
 	if response.Error != nil {
 		t.Fatalf("adapter answered a protocol error, not a tool result: %s", stdout.String())
 	}
+	if response.Result == nil || len(response.Result.Content) != 1 || response.Result.Content[0].Type != "text" {
+		t.Fatalf("expected one text tool result: %s", stdout.String())
+	}
 	var doc struct {
-		OK     bool `json:"ok"`
-		Result any  `json:"result"`
+		OK     *bool `json:"ok"`
+		Result any   `json:"result"`
 		Error  *struct {
 			Code string `json:"code"`
 		} `json:"error"`
@@ -115,6 +118,11 @@ func runMCPProcess(t *testing.T, root, tool string, arguments map[string]any) (b
 	failure := ""
 	if doc.Error != nil {
 		failure = doc.Error.Code
+	}
+	if doc.OK == nil || *doc.OK == response.Result.IsError ||
+		(*doc.OK && (doc.Error != nil || doc.Result == nil)) ||
+		(!*doc.OK && (doc.Error == nil || failure == "" || doc.Result != nil)) {
+		t.Fatalf("tool envelope disagrees with its result: %s", stdout.String())
 	}
 	return response.Result.IsError, failure, doc.Result
 }
@@ -222,6 +230,15 @@ func TestInspectAndTraceMatchAcrossRealProcesses(t *testing.T) {
 				t.Fatalf("failure code differs: CLI=%q MCP=%q", cliCode, mcpCode)
 			}
 			if tc.wantCode != "" {
+				if tc.tool == "tei_inspect_rule_dependencies" {
+					wantExit := 2
+					if tc.wantCode == "SUBJECT_NOT_FOUND" {
+						wantExit = 1
+					}
+					if exit != wantExit {
+						t.Fatalf("rule dependency refusal %s: exit=%d, want %d", tc.wantCode, exit, wantExit)
+					}
+				}
 				if exit == 0 || cliOK || !mcpIsError || cliCode != tc.wantCode ||
 					cliResult != nil || mcpResult != nil {
 					t.Fatalf("expected refusal %q: exit=%d CLI ok=%v code=%q result=%v MCP isError=%v result=%v",
