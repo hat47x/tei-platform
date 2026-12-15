@@ -39,6 +39,9 @@ func (p *Parser) parseSemanticRelationKeys() ([]semantic.RelationKey, error) {
 			return nil, p.errAt(targetTok, err.Error())
 		}
 
+		// Both sides name attributes declared elsewhere, so they are usages.
+		p.addAnchor("semantic-attribute", source, sourceTok, true)
+		p.addAnchor("semantic-attribute", target, targetTok, true)
 		keys = append(keys, semantic.RelationKey{
 			SourceAttribute: source,
 			TargetAttribute: target,
