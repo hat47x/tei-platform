@@ -1767,42 +1767,7 @@ func wasmBuildInputDigest(source []byte, toolchain string) string {
 }
 
 func buildWasmTwice(ctx context.Context, dir, wasmPath string) (string, error) {
-	firstDir, err := os.MkdirTemp("", "tei-wasm-repro-a-*")
-	if err != nil {
-		return "", err
-	}
-	defer os.RemoveAll(firstDir)
-	secondDir, err := os.MkdirTemp("", "tei-wasm-repro-b-*")
-	if err != nil {
-		return "", err
-	}
-	defer os.RemoveAll(secondDir)
-	if err := copyGoSources(dir, firstDir); err != nil {
-		return "", err
-	}
-	if err := copyGoSources(dir, secondDir); err != nil {
-		return "", err
-	}
-	if err := buildWasmCandidate(ctx, firstDir, wasmPath); err != nil {
-		return "", err
-	}
-	first, err := os.ReadFile(wasmPath)
-	if err != nil {
-		return "", err
-	}
-	secondPath := wasmPath + ".second"
-	if err := buildWasmCandidate(ctx, secondDir, secondPath); err != nil {
-		return "", err
-	}
-	second, err := os.ReadFile(secondPath)
-	if err != nil {
-		return "", err
-	}
-	firstDigest, secondDigest := digest(first), digest(second)
-	if firstDigest != secondDigest {
-		return secondDigest, fmt.Errorf("first %s, second %s", firstDigest, secondDigest)
-	}
-	return secondDigest, nil
+	return buildGoCandidateTwice(ctx, dir, wasmPath, buildWasmCandidate)
 }
 
 func buildWasmCandidate(ctx context.Context, dir, outputPath string) error {
@@ -1837,42 +1802,7 @@ func wasiBuildInputDigest(source []byte, toolchain string) string {
 }
 
 func buildWasiTwice(ctx context.Context, dir, wasmPath string) (string, error) {
-	firstDir, err := os.MkdirTemp("", "tei-wasi-repro-a-*")
-	if err != nil {
-		return "", err
-	}
-	defer os.RemoveAll(firstDir)
-	secondDir, err := os.MkdirTemp("", "tei-wasi-repro-b-*")
-	if err != nil {
-		return "", err
-	}
-	defer os.RemoveAll(secondDir)
-	if err := copyGoSources(dir, firstDir); err != nil {
-		return "", err
-	}
-	if err := copyGoSources(dir, secondDir); err != nil {
-		return "", err
-	}
-	if err := buildWasiCandidate(ctx, firstDir, wasmPath); err != nil {
-		return "", err
-	}
-	first, err := os.ReadFile(wasmPath)
-	if err != nil {
-		return "", err
-	}
-	secondPath := wasmPath + ".second"
-	if err := buildWasiCandidate(ctx, secondDir, secondPath); err != nil {
-		return "", err
-	}
-	second, err := os.ReadFile(secondPath)
-	if err != nil {
-		return "", err
-	}
-	firstDigest, secondDigest := digest(first), digest(second)
-	if firstDigest != secondDigest {
-		return secondDigest, fmt.Errorf("first %s, second %s", firstDigest, secondDigest)
-	}
-	return secondDigest, nil
+	return buildGoCandidateTwice(ctx, dir, wasmPath, buildWasiCandidate)
 }
 
 func buildWasiCandidate(ctx context.Context, dir, outputPath string) error {
