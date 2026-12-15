@@ -165,11 +165,13 @@ RUNTIME_EXPECTED = (
     "tei/internal/semantic/validationeval",
     "tei/reference/web-composition/go-host",
     # web-composition/go-host verifies an identity link itself: it imports
-    # tei/internal/security/identitylink and .../identitylink/oidclogin, so the
+    # tei/internal/security/decidedbinding (the merged identity-link and
+    # person-link component, #8532) and .../identitylink/oidclogin, so the
     # API-only build links those and their JWS/claim helpers transitively.
-    # Measured on origin/main befd5b209f: `go list -deps -tags
+    # Measured on origin/main befd5b209f (before the merge, the first line was
+    # tei/internal/security/identitylink): `go list -deps -tags
     # tei_order_only,tei_api_only ./tools/reference-first-web-target` lists
-    #   tei/internal/security/identitylink
+    #   tei/internal/security/decidedbinding
     #   tei/internal/security/identitylink/oidcclaim
     #   tei/internal/security/identitylink/oidcjws
     #   tei/internal/security/identitylink/oidclogin
@@ -179,7 +181,7 @@ RUNTIME_EXPECTED = (
     # the API uses them to verify an identity link.
     # INTERIM (#6963 class b): the artifact should not need tei/internal for
     # this; migration and removal from this list: #7760.
-    "tei/internal/security/identitylink",
+    "tei/internal/security/decidedbinding",
     "tei/internal/security/identitylink/oidcclaim",
     "tei/internal/security/identitylink/oidcjws",
     "tei/internal/security/identitylink/oidclogin",
