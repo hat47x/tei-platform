@@ -197,7 +197,7 @@ func CheckPackageAdoption(verification PackageVerification, catalog Catalog, env
 	}
 
 	// 1. How the environment names this package.
-	selection := environmentSelection(env, definition.ID, definition.Version)
+	selection := environmentSelection(catalog, env, definition.ID, definition.Version)
 	out.Selection = selection
 	if !selection.Selected {
 		out.Blockers = append(out.Blockers, AdoptionBlocker{
@@ -317,10 +317,16 @@ func definitionFromVerification(v PackageVerification) Definition {
 	return d
 }
 
-func environmentSelection(env environment.Environment, id core.CanonicalID, packageVersion string) AdoptionSelection {
+func environmentSelection(catalog Catalog, env environment.Environment, id core.CanonicalID, packageVersion string) AdoptionSelection {
 	out := AdoptionSelection{PackageMajor: majorOf(packageVersion)}
-	for _, req := range env.Plugins {
-		if req.ID != id {
+	// Selection is read from the catalog's own expansion so a bundle-named plugin
+	// counts as selected. Reading environment.Plugins here alone reported selected
+	// false for a plugin the environment does select, and the adoption decision
+	// then blocked with ADOPTION_ENVIRONMENT_DOES_NOT_SELECT. That is the same
+	// bundle-blind predicate removed from the semantic-binding foundation and from
+	// the lock path; the one expansion rule is Catalog.SelectedRequirements.
+	for _, req := range catalog.SelectedRequirements(env) {
+		if req.Plugin != id {
 			continue
 		}
 		out.Selected = true
