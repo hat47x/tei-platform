@@ -219,7 +219,7 @@ Applicationへの登録先が見つからない、複数ある、または追加
 
 この手順で行うのは、既存規則の書換えではなく**新しい規則の追加**である。確認するのは、言語の指定、規則を記した設計文書、Applicationの利用登録の3ファイル。言語の指定が既にあれば実際に変更するのは残りの2ファイルである。通常開発との作業量の比較では、確認したファイルと変更したファイルを区別する。既存規則と例だけを書き換える二回目以降の変更は、別の受入として評価する。
 
-ここでは、あらかじめ用意された`unit-price.tei.md`をコピーする。この手順で確かめるのは、規則を追加し、CLIとWeb画面で結果を確認できるかどうかである。DSLを自力で読み解き、規則と例を一から書けるかは、[#2018](https://github.com/hat47x/tei-platform/issues/2018)で別に評価する。
+ここでは、あらかじめ用意された`unit-price.tei.md`をコピーする。この手順で確かめるのは、規則を追加し、CLIとWeb画面で結果を確認できるかどうかである。DSLを自力で読み解き、規則と例を一から書けるかは、[#2018](https://github.com/hat47x/tei-platform/issues/2018)で別に評価する。その比較で何をどう測るかは[受注の一変更を比較するための測定手順](first-change-measurement-protocol.md)に結果より先に固定してある。
 
 追加する前に、**手順2で読んだ答えの規則が、どのファイルの何行目に書かれているかを確かめられる**。`./tei source-index -workspace "$TEI_FIRST_WORKSPACE" -subject-kind semantic-validation -subject-id sales.order_line.quantity_positive` は、`semantic/sales/validation.tei` を指し、その規則が書かれた行（`line`）と桁（`column`）を返す。返る行を開くと `validation sales.order_line.quantity_positive positive {` があり、答えの元になった文がある。規則のIDしか分からないときに、原文へ辿る手段はこれである。今回追加する`unit-price.tei.md`も、既存の規則と同じ`semantic/sales/`の下に置く。
 
