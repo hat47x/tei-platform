@@ -21,14 +21,24 @@ func CompareApplicationSchema(desired, actual physical.SchemaSnapshot, provider 
 	isHistory := func(table physical.Table) bool {
 		return table.Name == MigrationHistoryTable && (table.Schema == "" || table.Schema == "public")
 	}
+	// The diff keys tables by a normalized qualified name, which the SQL
+	// renderer uses as its target. A different observed or declared spelling
+	// must not become a CREATE or DROP of the real history table.
+	collidesWithHistory := func(table physical.Table) bool {
+		name := strings.ToLower(strings.TrimSpace(table.QualifiedName()))
+		return name == MigrationHistoryTable || name == "public."+MigrationHistoryTable
+	}
 	for _, table := range desired.Tables {
-		if isHistory(table) {
-			return schemadiff.Diff{}, fmt.Errorf("public.%s is reserved for migration history", MigrationHistoryTable)
+		if collidesWithHistory(table) {
+			return schemadiff.Diff{}, fmt.Errorf("public.%s is reserved for migration history: desired table %q collides with it", MigrationHistoryTable, table.QualifiedName())
 		}
 	}
 	tables := make([]physical.Table, 0, len(actual.Tables))
 	for _, table := range actual.Tables {
 		if !isHistory(table) {
+			if collidesWithHistory(table) {
+				return schemadiff.Diff{}, fmt.Errorf("observed table %q cannot be distinguished from the reserved migration history table by schema comparison", table.QualifiedName())
+			}
 			tables = append(tables, table)
 			continue
 		}
