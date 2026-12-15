@@ -87,8 +87,17 @@ func TestOperationContractCarriesTheRunPlanExecutionFace(t *testing.T) {
 	if contract.Execution.Effect.UnknownPolicy != "lookup-first" {
 		t.Fatalf("unknown effect policy=%q; a declared effect that ends without a known outcome must be looked up", contract.Execution.Effect.UnknownPolicy)
 	}
-	if contract.Execution.Retry.Policy != "not-derived" || contract.Execution.Retry.MaxAttempts != 0 {
-		t.Fatalf("a retry policy was invented: %+v", contract.Execution.Retry)
+	// Retry is split by owner: the failure class comes from the command
+	// boundary's shared vocabulary, and the attempt budget is declared
+	// nowhere. Neither half may be fabricated into the other.
+	if contract.Execution.Retry.Policy != "boundary-classified" || contract.Execution.Retry.MaxAttempts != 0 {
+		t.Fatalf("the retry face is not split as declared: %+v", contract.Execution.Retry)
+	}
+	if contract.Execution.Retry.Attempts != "not-declared" {
+		t.Fatalf("an attempt budget was invented: %+v", contract.Execution.Retry)
+	}
+	if want := []string{"retryable", "not_retryable", "lookup_first"}; !reflect.DeepEqual(contract.Execution.Retry.Vocabulary, want) {
+		t.Fatalf("retry vocabulary=%v, want the shared %v", contract.Execution.Retry.Vocabulary, want)
 	}
 	if contract.Execution.Resources.Derived {
 		t.Fatalf("resource limits were invented: %+v", contract.Execution.Resources)
