@@ -9,6 +9,7 @@ on:
     types: [opened, reopened, synchronize]
     paths:
       - '.github/workflows/tei-mysql-suites-ci.yml'
+      - 'cmd/tei/cli_db_introspect.go'
       - 'internal/database/providers/mysql/**'
       - 'internal/driver/queryruntime/mysql/**'
       - 'internal/driver/validationread/**'
@@ -102,6 +103,38 @@ jobs:
             grep -E -- '^[[:space:]]*--- FAIL:' "$log" >&2
             exit 1
           fi
+      - name: 実CLIからMySQLの物理スキーマを読む
+        shell: bash
+        env:
+          MYSQL_FIXTURE_CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          set -euo pipefail
+          fixture_sql() {
+            docker exec "$MYSQL_FIXTURE_CONTAINER" mysql -uroot -plocal_fixture_only tei_mysql_e2e -e "$1"
+          }
+          test -n "$MYSQL_FIXTURE_CONTAINER"
+          trap 'fixture_sql "DROP TABLE IF EXISTS cli_introspection_probe"' EXIT
+          fixture_sql 'CREATE TABLE cli_introspection_probe (id BIGINT NOT NULL PRIMARY KEY, tenant VARCHAR(20) NOT NULL, code VARCHAR(20) NOT NULL, UNIQUE KEY uq_tenant_code (tenant, code))'
+          binary="$RUNNER_TEMP/tei-mysql-cli"
+          snapshot="$RUNNER_TEMP/mysql-cli-snapshot.json"
+          go build -o "$binary" ./cmd/tei
+          "$binary" db-introspect -provider mysql -database probe.mysql -dsn 'root:local_fixture_only@tcp(127.0.0.1:55433)/tei_mysql_e2e?parseTime=false&loc=UTC' -snapshot-out "$snapshot"
+          python3 - "$snapshot" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as source:
+              snapshot = json.load(source)
+          assert snapshot["database"] == "probe.mysql", snapshot
+          tables = [table for table in snapshot["tables"] if table["name"] == "cli_introspection_probe"]
+          assert len(tables) == 1, tables
+          table = tables[0]
+          assert table["schema"] == "tei_mysql_e2e", table
+          assert [col["name"] for col in table["columns"]] == ["id", "tenant", "code"], table
+          assert table["primaryKey"] == ["id"], table
+          assert table["uniqueConstraints"] == [{"name": "uq_tenant_code", "columns": ["tenant", "code"]}], table
+          print("actual TEI CLI MySQL physical introspection: PASS")
+          PY
       - name: MySQL Contract Query Runner の実MySQL試験
         shell: bash
         run: |

@@ -10,6 +10,8 @@ import (
 	"os"
 	"strings"
 
+	_ "github.com/go-sql-driver/mysql"
+
 	"tei/internal/core"
 	"tei/internal/database/physical"
 	"tei/internal/database/provider"
