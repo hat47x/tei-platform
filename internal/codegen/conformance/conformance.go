@@ -621,7 +621,7 @@ func checkExecution(adapter Adapter, design []byte, output Output, genErr error,
 	if len(examples.Rows) == 0 {
 		return CheckResult{Status: StatusFail, Detail: "the examples file states no row"}
 	}
-	answers, err := adapter.Execute(bytes.Clone(design), snapshotOutput(output), examples)
+	answers, err := adapter.Execute(bytes.Clone(design), snapshotOutput(output), snapshotExamples(examples))
 	if err != nil {
 		return CheckResult{Status: StatusFail, Detail: "the built output did not run: " + err.Error()}
 	}
@@ -693,7 +693,6 @@ func checkIsolation(dir string, file CaseFile, before map[string]string, genErr 
 	return CheckResult{Status: StatusPass}
 }
 
-// sortedFiles returns the output's files sorted by path.
 // snapshotOutput preserves the observations from a completed generation even
 // when the adapter reuses its slices or buffers on a later invocation.
 func snapshotOutput(output Output) Output {
@@ -706,6 +705,36 @@ func snapshotOutput(output Output) Output {
 	return output
 }
 
+// snapshotExamples separates the adapter's input from the independent expected
+// answers. A nil value is a read NULL; an absent map key is not fetched.
+func snapshotExamples(examples Examples) Examples {
+	examples.Rows = slices.Clone(examples.Rows)
+	for i := range examples.Rows {
+		row := &examples.Rows[i]
+		if row.Values != nil {
+			values := make(map[string]*string, len(row.Values))
+			for name, value := range row.Values {
+				if value == nil {
+					values[name] = nil
+					continue
+				}
+				copied := *value
+				values[name] = &copied
+			}
+			row.Values = values
+		}
+		if row.Expect != nil {
+			expect := make(map[string]string, len(row.Expect))
+			for name, answer := range row.Expect {
+				expect[name] = answer
+			}
+			row.Expect = expect
+		}
+	}
+	return examples
+}
+
+// sortedFiles returns the output's files sorted by path.
 func sortedFiles(files []File) []File {
 	out := append([]File(nil), files...)
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
