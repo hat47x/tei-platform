@@ -73,6 +73,27 @@ Markdown の規則のトークンを**記録された Source Index に入れな�
 に変えた。JSON の `managedFiles`・`ownedFiles`・`unowned` は変えない。
 `TestProjectIndexCoverageTextSaysWhichManagedFilesTheIndexDoesNotCover` が固定する。
 
+## 2e. README に載せた読み順を、手で保守しない
+
+`-format markdown` は README に差し込める節を返しますが、設計文書には
+「README-BDD 実装（#8817）との結合試験は未実施」と残っていました。未実施のまま
+README に節を置くと、索引やファイル構成を変えたときに古い読み順が残り、
+**投影と README が食い違う**状態を読者が信じます。
+
+そこで、節を載せた README を投影と突き合わせる検査を足しました。
+`TestEveryIndexBlockInTheExamplesIsTheCurrentProjection` が `examples/` 配下の
+`tei.workspace.yaml` を歩き、隣の README の `project-index:start`／`end` の間を
+**現在の投影と丸ごと比べ**、ずれていれば作り直すべき内容を示して落とします。
+マーカーの無い README は対象外なので、読み順を載せない選択は自由です。
+
+節は五つの実在例（`project-index/nested`・`decision-table`・`dispatch-reasons`・
+`regulation-governance`・`stock-ledger`）に置き、すべて投影と一致することを
+実測しました。`TestIndexBlockBindingReportsADrift` は、移動・行の追加・散文の
+書き換えという三つのずれを検査が実際に捕まえることを固定します。
+
+これで索引の手動管理は「索引そのもの」と「README の節の作り直し」に減り、
+README の一覧を手で直す作業は無くなります。作り直しは同じコマンド一回です。
+
 ## 3. 単一ファイルから入れ子への成長
 
 `cmd/tei/project_index_growth_test.go` の `TestProjectIndexGrowsOneFileIntoAFeatureTree` が、**同じ作業領域**で次を順に行い、各段で読み直す。
