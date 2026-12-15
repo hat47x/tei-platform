@@ -287,3 +287,5 @@ tei project-index -workspace <root> -trace <feature-id>
 ### Trace の静的到達性検査
 
 `cmd/tei/project_index_trace.go` は `projectindex.Build` の戻り値を `index` に束縛し、`index.TraceFeature(id)` を実際に呼ぶ。既存の declared-mechanism-wiring 検査はレシーバーの型を追跡しないため、この別パッケージのメソッド呼出しを到達として数えない（run 49331678497）。その観測限界として `internal/projectindex` の基準を 1 とする。CLI の Trace 回帰試験は維持し、未使用宣言を追加で許容する判断ではない。
+
+2026-12-15 の変更範囲投影（#8868、run 49442754956）では、製品 CLI が `index.TraceFeatureWithSources(id, sources)` を呼び、同メソッドが `idx.TraceFeature(id)` を呼ぶ。現行 AST 検査はこのレシーバー経由の二つの辺を解決できない。既存の `TraceFeature` と追加の `TraceFeatureWithSources` はともに製品経路に接続されているため、当該 package の基準を 1 から 2 に更新する。変更範囲の CLI 回帰試験を保持し、他の package の基準・検査器・製品処理は変更しない。型付き到達性検査の改善は #6105 の横断課題とし、新 HEAD の正規 CI による検収を要する。
