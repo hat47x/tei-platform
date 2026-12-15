@@ -598,7 +598,26 @@ plugin-runtime-plan: 同上                                       requiredFlags=
 
 **失敗時の復旧も実測した**: `reference/workspace` の複製を壊して `plugin-lock-status` を走らせ、解決不能（`^1`→`^2`）は `unresolved`・候補0件、解決可能（選択から1件外す）は `stale`・`plugin-not-selected`・候補1件（`issue-new-plugin-lock`、caveats は「この読み取りは発行も置換もしない」等）。復旧は既存機構へ接続している。
 
-## 11. 次の担当へ渡す判断
+### 10.5 失敗時の復旧が「読取」でなく「成立する」ことを実測・固定した
+
+`measure-ai-discovery.md` の失敗時復旧を、**検出だけでなく復旧の成立まで**実測した（`reference/workspace` の複製を使う）。
+
+| 手順 | コマンド | 結果 |
+| --- | --- | --- |
+| 1. 基線 | `plugin-lock-status` | `status=current`・`drifts=0` |
+| 2. 壊す（同じ ID の版の定義内容を変更） | `plugin-lock-status` | **`status=stale`**・drift **`plugin-fingerprint-moved`**（`tei.database.postgres`）・候補1件 |
+| 3. 復旧（候補が名指す経路） | `plugin-lock -workspace <ws> -out <ws>/.tei/plugin-lock.json` | **exit 0**・8プラグインを pin |
+| 4. 確かめる | `plugin-lock-status` | **`status=current`**・`drifts=0`・候補0件 |
+
+**したがって失敗時の復旧は「計画や読取に留まる」のではなく、既存機構（検出→候補→再発行→確認）で実際に成立する。** これを [`cli_plugin_lock_recovery_test.go`](../../../cmd/tei/cli_plugin_lock_recovery_test.go) の `TestPluginLockRecoveryIssuesANewLockAndBecomesCurrent` で固定した。既存の `TestPluginLockStatusReportsAFingerprintMove` は**検出まで**で止まっており、復旧が成立するかは未検証だったため、この全行程の試験を足した。
+
+**途中で測った副次的な所見（いずれも正しい設計の表れ）**:
+- **空白だけの変更では drift は生じない。** 指紋はバイト列ではなく意味で、空白の編集で不要な drift を作らない。
+- **不正な宣言への復旧は拒否される。** `provider postgres_v2` のように不正な値へ変えると `plugin-lock` は `INVALID_PLUGIN_DATABASE_PROVIDER_SUPPORT` で拒否する（復旧が不正な Workspace を洗い落とせない）。
+- **機能に必要な Plugin を外す復旧も拒否される。** `editor.sql_analysis` に必要な editor-intelligence を外すと `ENVIRONMENT_FEATURE_PLUGIN_MISSING` で拒否する。
+- 非対称: `plugin-lock-status` は不正な宣言に対しても drift を報告するが、`plugin-lock` は検証で拒否する。**検出は寛容、再発行は厳格**であり、これは意図的である。
+
+## 12. 次の担当へ渡す判断
 
 1. **#951**: `language-plugin`・`operator`・`test-diagnostic` を `CapabilityKind` として採用するか、`ExternalRequirement` や別軸のままにするか。採用しないなら、P0-3 の「共通基盤を完成」の定義をこの三つを除いた範囲へ書き換える。
 2. **#1251**: 選択済みProviderの実呼出しをCLIから一縦断（S2）。`plugin-runtime-plan` の計画を実行へ昇格させない境界を保つ。
