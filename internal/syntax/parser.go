@@ -42,6 +42,9 @@ type Parser struct {
 	// anchors as it reads each subject token (ParseSemanticFileAnchored).
 	collect bool
 	anchors []SubjectAnchor
+	// anchorErr is the first rejection only the anchored read made (see
+	// parseSemanticFunctionalDependency); the plain parse never sets it.
+	anchorErr error
 }
 
 func NewParser(src string) *Parser { return &Parser{lx: NewLexer(src)} }

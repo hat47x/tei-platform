@@ -35,6 +35,9 @@ func ParseSemanticFileAnchored(src string) (SemanticAnchored, error) {
 	if err != nil {
 		return SemanticAnchored{}, err
 	}
+	if p.anchorErr != nil {
+		return SemanticAnchored{}, p.anchorErr
+	}
 	return SemanticAnchored{Value: value, Anchors: p.anchors}, nil
 }
 

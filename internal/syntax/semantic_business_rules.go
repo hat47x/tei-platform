@@ -134,6 +134,14 @@ func (p *Parser) parseSemanticFunctionalDependency(dataID core.CanonicalID) (sem
 			if err != nil {
 				return semantic.FunctionalDependency{}, err
 			}
+			// The source anchor reader used one seen set for both members, so the
+			// anchored read (Source Index) has always rejected an attribute that is
+			// both determinant and dependent; the plain parse accepts it. Keep that
+			// acceptance and diagnostic: record it, and report it once the parse
+			// succeeded, as the old second pass did.
+			if p.collect && p.anchorErr == nil && determinants[attr] {
+				p.anchorErr = fmt.Errorf("duplicate rule attribute %s", attr)
+			}
 			fd.Dependents = append(fd.Dependents, attr)
 		default:
 			return semantic.FunctionalDependency{}, p.errAt(t, "expected determinant or dependent")
