@@ -16,7 +16,7 @@ import (
 	"tei/internal/standardadapter"
 )
 
-// TestADetailSetWithADeclaredJSONIsReadable is the JSON arm of the same
+// TestADetailSetWithADeclaredJSONIsReadableAndSavable is the JSON arm of the same
 // question the calendar-day test asks: does the adapter's own SELECT hand a
 // declared column over in the shape the one canonical form takes?
 //
@@ -24,7 +24,7 @@ import (
 // StorageJSON takes text. If the adapter reads the raw column, a detail set
 // that declares a JSON attribute cannot be digested, and no digest-guarded save
 // of such a set can run.
-func TestADetailSetWithADeclaredJSONIsReadable(t *testing.T) {
+func TestADetailSetWithADeclaredJSONIsReadableAndSavable(t *testing.T) {
 	dsn := os.Getenv("TEI_CONCURRENT_PG_DSN")
 	if dsn == "" {
 		t.Skip("declared JSON detail evidence unavailable: TEI_CONCURRENT_PG_DSN unset")
@@ -79,7 +79,35 @@ func TestADetailSetWithADeclaredJSONIsReadable(t *testing.T) {
 	if !strings.HasPrefix(digest, "sha256:") {
 		t.Fatalf("digest=%q, want a sha256 value", digest)
 	}
-	t.Logf("a detail set with a declared JSON attribute was digested: %s", digest)
+
+	// The write side of the same question: the caller states the JSON value as
+	// text and the row is written and read back. A read-only fix would leave the
+	// save half of the operation unmeasured.
+	result, err := adapter.Invoke(ctx, "school.enrollment.save_all_direct", map[string]any{
+		"school.course.course_id": int64(1),
+		"detail_digest":           digest,
+		"school.course.enrollments": []any{map[string]any{
+			"school.enrollment.enrollment_id": int64(10),
+			"school.enrollment.student_id":    int64(500),
+			"school.enrollment.status":        "graded",
+			"school.enrollment.detail":        `{"grade":"A"}`,
+		}},
+	})
+	if err != nil {
+		t.Fatalf("saving a detail set with a declared JSON attribute failed: %v", err)
+	}
+	if string(result.Outcome) != "saved" {
+		t.Fatalf("outcome=%q, want saved", result.Outcome)
+	}
+	var storedDetail, storedStatus string
+	if err := reader.QueryRowContext(ctx,
+		`SELECT detail::text, status FROM public.json_enrollments WHERE enrollment_id = 10`).Scan(&storedDetail, &storedStatus); err != nil {
+		t.Fatalf("read the stored row: %v", err)
+	}
+	if !strings.Contains(storedDetail, `"A"`) || storedStatus != "graded" {
+		t.Fatalf("stored detail=%q status=%q, want the stated JSON and graded", storedDetail, storedStatus)
+	}
+	t.Logf("a detail set with a declared JSON attribute was digested and saved: %s", digest)
 }
 
 // jsonCollectionWorld is the collection fixture with one JSON attribute added
