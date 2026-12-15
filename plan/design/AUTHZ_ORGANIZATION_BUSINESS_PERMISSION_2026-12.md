@@ -350,10 +350,63 @@ mapping schema（`person_principal` / `policy_role` / `case_handling_unit`）か
 `amount_minor`・`policy_version`・`stage`、policy JSON、delegation行を実表から読み、
 role承認と代理承認（`onBehalfOf`付き）まで通した。
 
-**この実行が確かめないこと**: 本番`oapo`のRole・制約・履歴の完全性、`oapo.approval_action`の
-承認履歴・職務分掌（`Stage.Exclude`はstage IDの宣言で未接続）、承認の実行、Effect/Receipt。
-試験の`oapo`は**最小参照スキーマ**である。principalとPersonの対応は配備が決める。
-`approval_action`とEffectは**NOT RUN**。
+**この実行が確かめないこと**: 本番`oapo`のRole・制約・履歴の完全性、
+Effect/Receipt、通知、Host/HTTP実経路。試験の`oapo`は**最小参照スキーマ**である。
+principalとPersonの対応は配備が決める。
+
+### 9.5 候補・適格性・実行権限・業務Commitを分けて接続（2026-12-15）
+
+`Server.DecideThroughOrgAccessFromDatabase` は、既存`orgaccess/postgres.Loader`から実組織Datasetを読み、
+CaseDatabaseから既存`oapo` Case/policy/delegationと配備mappingを読み、`orgaccess`を明示的な
+**preflight**として加える。値入力版`Server.DecideThroughOrgAccess`は合成入力用に残す。
+順序は候補導出→承認適格性→既存実行権限→既存の同一DB取引の業務操作である。
+候補・適格性からGrantは発行しない。
+
+| 状態 | `EligibilityScope` | `Commit` | 業務への作用 |
+| --- | --- | --- | --- |
+| 候補者でない／本人不可 | `preflight-only` | `not-attempted` | `Server.Decide`を呼ばない。approval_action/Caseに触れない |
+| preflight（Dataset読取り・mapping・oapo case読取り）で停止 | 空（Eligibility未確定） | `not-attempted` | 同上。**eligibilityを発明しない** |
+| 組織適格だが既存oapo runtime roleが無い | `preflight-only` | `refusal-recorded` | 既存`Server.Decide`が拒否eventを記録して返す。承認action/Caseは変えない |
+| 組織適格・既存runtime role/delegationも許可 | `preflight-only` | `approval-committed` | 既存`Server.Decide`がapproval_actionを追加し、Case stage/statusを同一取引で更新 |
+| 既存`Server.Decide`を呼んだ後の拒否sentinel以外のerror | `preflight-only` | `unknown` | 結果照会なしに盲目的な再試行をしない |
+
+**状態を昇格する順序が保証するもの**: `Commit`は`Server.Decide`を呼ぶ**直前**に`unknown`へ上げ、
+nil応答の後だけ`approval-committed`にする。したがって、呼出し中に落ちた試行が`not-attempted`と
+誤読されることはない。`not-attempted`は「既存操作を一度も呼んでいない」ことだけを意味する。
+
+**`refusal-recorded`の検証**: `approval.go`の`refuse(Err...)`呼出し12件はすべて、`recordEvent("decision")`と
+`INSERT INTO oapo.approval_action`より**前**に返る。`refuse`closer自身が`decision-refused`eventを
+commitするため、`refusal-recorded`は「この試行は承認行を書いていない」ことを意味する。
+一方`sendback`は承認行のINSERTと以前の承認の無効化を行う**成功する業務操作**であり、拒否sentinelではない。
+`isCommittedRefusal`が列挙しない`ErrUnmappedStage`(MigrateCaseが直接`fmt.Errorf`で返しrollbackする)や
+`ErrDelegationCycle/Chain/Amplification/Revoked`(`Decide`ではなく付与・取消し経路が返す)は、
+この分類に含めない。この除外は**正しい**。
+
+`TestDecideThroughOrgAccessGatesTheExistingBusinessOperation` を使い捨てPostgreSQL 17.12で
+実行し、**PASS**（実org Datasetとoapo表を読取り、managerのapproval commit、self-approvalとnoncandidateの
+未到達、delegateのon_behalf_of記録、orgaccess適格でも既存runtime authorizerが拒否され承認行は増えない一方で
+`decision-refused`監査eventはcommit、別プロセスの実CLI argvがCASE-5を承認して再読込確認、
+既存`Server.Decide`が受理後にDB障害で落ちた場合に`unknown`・`Before`あり・`After`なし・承認行増なしを確認、
+の7 subtest）。CLIはDSNを`TEI_ORGACCESS_PG_DSN`環境変数から読み、`-confirm-case`を`-case`と完全一致させる。
+
+**判定後の組織の変化（反例として固定）**: 8番目のsubtestが、Dataset snapshotを取った後に
+`membership`を期限切れへ更新し、二つの経路を対照する。
+
+| 経路 | 組織変更の観測 | 結果 |
+| --- | --- | --- |
+| 値入力版（古いDataset）へ同じsnapshotを渡す | しない | `eligible`→既存`Server.Decide`が実行され**commit**（望ましい挙動ではない） |
+| DB読取り版（組織表を再読取り） | する | `ineligible/not_eligible`、`approval_action`は増えない |
+
+この対照が示すのは二点である。(1)`orgaccess`の所属ゲート自体は正しく、変更後の組織で候補が消える。
+(2) 残る限界は**snapshotの鮮度**だけで、呼出側が古い値Datasetを渡すと検出しない。したがって
+`EligibilityScope="preflight-only"`は結果にも含める値であり、`eligible`をcommit保証として読ませない。
+組織変更と業務commitの原子的統合は**未達**（#1174/#2386のOwner判断）。
+
+**鮮度の限界**: org Datasetとoapo case/policy/delegationの読み取り、およびorg-access preflightと
+`Server.Decide`の間には単一Snapshotを保証しない。したがって返却APIは`EligibilityScope="preflight-only"`
+を結果にも含め、既存`Server.Decide`はCase/quote/stage/role/delegation/SoDを取引内で再検査する。
+組織Membership/RoleAssignmentの更新とbusiness commitの原子性は保証しない。これは
+`#1174`/`#2386`のOwner受理と、実Hostでの原子的なAuthority integrationを要する未達事項である。
 
 ## 10. NOT RUN / NOT ACCEPTED
 
@@ -365,10 +418,11 @@ role承認と代理承認（`onBehalfOf`付き）まで通した。
   複数Host間の一貫性、配備の移行手順への組込みであり、**NOT RUN**。
 - **実ケース表**。`oapo.approval_case` / `credit_step` / `policy` / `delegation`の最小参照スキーマからの読取りはPASSした（§9.4）。本番`oapo`の制約・Role・履歴、`approval_action`の現在の承認、書込みは
   していない。`HandlingUnit`の供給元も未決。
-- **承認の実行**。`oapo.approval_action`への書込み、Effect、Receipt、通知、ACK、
-  担当者の引継ぎは未実装。
-- **現在Grantとの接続**。承認適格性は`security.authorize`を呼ばず、Grantも発行しない。
-  実Effectの直前の現在Authority検査は#1174のOwner。
+- **承認の実行**。使い捨ての最小`oapo`参照スキーマ上では、実CLI process（`go run ./cmd/tei-order-assist-offline approve`）から`DecideThroughOrgAccessFromDatabase`を呼び、既存`Server.Decide`へ到達し、approval_actionとCaseの変更を確認した（§9.5）。本番の`oapo`スキーマ制約・製品`tei` CLI/Host経路・Effect/Receipt・通知/ACK・担当者引継ぎは未接続。
+- **現在Grantとの接続**。`orgaccess`適格性は`security.authorize`のGrantではなくpreflight。
+  既存`Server.Decide`のruntime role/delegationが二段目の実行権限として残る。組織状態と
+  business commitの原子的な同一Snapshotおよび実Effect直前の現在Authority連結は、#1174/#2386
+  のOwner判断が必要で未実装。**preflight適格からcommitを保証しない。**
 - **代理の現在権限**。委任・取消しのActor/Basisは記録するが、その権限の真正性は
   検証しない。金額上限と委任者の役割上限の整合も未検査。
 - **Tenantの意味**。Scope文字列の記録だけ。所属からのTenant導出はしない（WU-10）。
@@ -376,21 +430,10 @@ role承認と代理承認（`onBehalfOf`付き）まで通した。
 
 ## 11. 次の最小差分
 
-0. **製品CLI入口**。このスライスのCLIは`tools/reference-org-access`であり、`tei`本体の
-   コマンドではない。`orgaccess`の宣言のうち製品コマンドから到達しないものは、
-   `tools/reference-declared-mechanism-wiring`の基準に「参照CLIと試験だけが呼ぶ」と
-   記録した。製品入口を足す場合は、既存の`cli_contract`・help・失敗コード・
-   `authorityLimits`の契約に従い、第二の認可Engineを作らない。
-1. **実PostgreSQLのDataset読み取り（実装済み、§9.3）**。次は大規模組織で読むScopeの
-   選択（全件読みか、対象OrgUnit/Personに絞るか）と、複数Host間の一貫性・移行手順への
-   組込みを、実DeploymentのOwner判断で行う。
-2. **`security.authorize`との接続**。`orgaccess.Decision`を直接Grantにせず、既存の
-   `legacyauthorization.Adapter`へ渡す現在の組織文脈（候補・代理・版）のResolverとして
-   接続する。Grantの発行は既存Adapterだけが行う。
-3. **規程ガバナンスの承認role Adapter**。`governance.control.approvalRole`の文字を
-   `orgaccess`の候補・適格へ解決し、既存の`command`/`effectcommit`境界で承認を実行する。
-   新しい承認Engine・Status Enumを作らない。
-4. **実IdP**。ローカルOSS IdPのJWKSを`oidcjws`の鍵集合へ供給し、鍵更新・失効の負例を
-   実HTTP経路で確認する（#3412/#1043）。
-5. **代理の役割上限**。委任の金額上限が委任者の役割上限を超えないことを、役割上限の
-   Owner（#5875）と合わせて検査する。
+0. **製品CLI入口**。`tools/reference-order-assist-provider-offline approve`は実org Dataset・実oapo Case/policy/delegationを読み、orgaccess preflight→既存Server runtime authorization→approval_action/Case commitまで実CLIで通る（§9.5）。これはreference toolであり、**出荷`tei`コマンドには未接続**。製品入口を足す場合は、既存`cli_contract`・help・失敗コード・`authorityLimits`に従い、第二の認可Engineを作らない。
+1. **実PostgreSQLのDataset読み取り（実装済み、§9.3）**。次は大規模組織のScope（全件か対象OrgUnit/Personか）、複数Host間の一貫性、Deployment移行手順をOwner判断で扱う。
+2. **Plugin meaning bindingとの接続**。現在はdeployment mapping（principal→Person / policy role→org role / case→HandlingUnit）を明示入力としている。PR #8875の`standardcomponent`（Data-scope / alias / requires / capability / pattern / validation）と#951のPlugin Contract/Provider Conformanceは意味宣言/実装選択であり、現段階ではruntime actor valuesやauthorityを供給しない。既存のbinding declarationからこのmappingの一部を正準に導出できるか担当Ownerと照合する。利用者/actor値の対応は引き続き配備明示、Plugin名・contract適合・宣言roleだけで実Grantは発行しない。
+3. **規程ガバナンスAdapter**。`governance.control.approvalRole`と規程の対象/版を`orgaccess`候補・適格へ結び、承認実行は既存`command`/`effectcommit`境界で行う。規程表・承認記録・外部Effectを二重化しない。
+4. **実IdP**。ローカルOSS IdPのJWKSを`oidcjws`の鍵集合へ供給し、鍵更新・失効の負例を実HTTP経路で確認する（#3412/#1043）。
+5. **原子的な現在Authority**。org Dataset snapshotと既存oapo transactionの間のTOCTOUを解くOwner受理済み機構が必要。実Effect直前の再評価、Dataset version pinningまたは一取引内Resolverを設計する（#1174/#2386）。
+6. **代理の役割上限**。委任の金額上限が委任者の役割上限を超えないことを、#5875のOwner判断と合わせて検査する。
