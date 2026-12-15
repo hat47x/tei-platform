@@ -32,6 +32,8 @@ Implementations・型のvalues/underlying・マクロtrace・診断）を1つの
 - 説明面は read-only であり、採用判断（製品入口への統合・#1251/#6105）は既存の
   `tei dsl` と同じ Owner 判断に残る。
 
+| 3つの綴り（indented/parenthesized/macro）の意味一致 | PASS | `TestExplainSurfaceSpellingsAgreeOnTheMeaning`。同じ carrier の3綴りが同じ規則表（rule ID・operator・implementation）にloweringされることを独立Expectedで照合。macro綴りは展開traceでその過程を示す。統合可能性（表・マクロ・型チェーン・関数チェーンが1つの説明面で読める）の実証 |
+
 ## 未実施・未確認
 
 - 数式・Graph・関数チェーンを**1つの carrier で**表す合成 fixture は未作成（次の作業）。

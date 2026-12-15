@@ -235,3 +235,50 @@ func TestExplainWorkspaceWithoutFormsIsStillUseful(t *testing.T) {
 		t.Fatalf("expansions=%d", len(explanation.Expansions))
 	}
 }
+
+// TestExplainSurfaceSpellingsAgreeOnTheMeaning is the integration check for
+// the three spellings of one carrier: indented, parenthesized and macro
+// sources lower to the same rules, so a reviewer reads the same rule table
+// whichever spelling the generating AI chose. The reader forms differ (that
+// is the spelling), the meaning does not.
+func TestExplainSurfaceSpellingsAgreeOnTheMeaning(t *testing.T) {
+	type ruleKey struct {
+		id       string
+		operator string
+	}
+	var tables []map[ruleKey]ExplainedRule
+	var macroExpansions int
+	for _, name := range []string{"indented.dsl", "parenthesized.dsl", "macro.dsl"} {
+		explanation := ExplainSource(fixtureBytes(t, filepath.Join("surfaces", name)))
+		if len(explanation.Diagnostics) != 0 {
+			t.Fatalf("%s: diagnostics=%v", name, explanation.Diagnostics)
+		}
+		table := map[ruleKey]ExplainedRule{}
+		for _, rule := range explanation.Rules {
+			table[ruleKey{id: rule.ID, operator: rule.Operator}] = rule
+		}
+		tables = append(tables, table)
+		if name == "macro.dsl" {
+			macroExpansions = len(explanation.Expansions)
+		}
+	}
+	for i := 1; i < len(tables); i++ {
+		if len(tables[i]) != len(tables[0]) {
+			t.Fatalf("spelling %d has %d rules, first has %d", i, len(tables[i]), len(tables[0]))
+		}
+		for key, rule := range tables[i] {
+			first, ok := tables[0][key]
+			if !ok {
+				t.Fatalf("spelling %d has rule %v the first spelling lacks", i, key)
+			}
+			if first.Implementation != rule.Implementation {
+				t.Fatalf("rule %v implementation %q vs %q", key, first.Implementation, rule.Implementation)
+			}
+		}
+	}
+	// The macro spelling reaches the same meaning through expansion, and the
+	// packet says so: the reviewer sees which declarations were generated.
+	if macroExpansions != 1 {
+		t.Fatalf("macro expansions=%d want 1", macroExpansions)
+	}
+}
