@@ -544,3 +544,42 @@ func TestCompositionDiagnosticVocabularyIsStable(t *testing.T) {
 		}
 	}
 }
+
+func TestAliasCannotUseAnUndeclaredItem(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		group string
+		item  string
+	}{
+		{"unknown group", "ghost", "principalId"},
+		{"unknown item", "principal", "ghost"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, cross := range []bool{false, true} {
+				components := compositionComponents()
+				bindings := compositionBindings()
+				// A stray binding has the right attribute and type, but its
+				// name does not exist in the component declaration.
+				bindings[0].Items = append(bindings[0].Items, standardcomponent.ItemBinding{
+					Group: tc.group, Item: tc.item, Attribute: "auth.principal.principal_id",
+				})
+				component, group, item := "tei.std.login", "subject", "subjectId"
+				if cross {
+					bindings[1].Items[5].Of = "tei.std.login/" + tc.group + "." + tc.item
+					component, group, item = "tei.std.organization", "principal", "subjectId"
+				} else {
+					bindings[0].Items[2].Of = tc.group + "." + tc.item
+				}
+				report, err := standardcomponent.Resolve(compositionWorld(), components, bindings)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := itemOf(t, appOf(t, report, component), group, item)
+				if got.Bound || got.Status != standardcomponent.StatusUnresolved ||
+					!hasDiagnosticCode(report.Diagnostics, standardcomponent.DiagBindingAliasUnknown) {
+					t.Errorf("cross=%t: undeclared alias target accepted: %+v; diagnostics=%+v", cross, got, report.Diagnostics)
+				}
+			}
+		})
+	}
+}
