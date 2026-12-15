@@ -93,6 +93,9 @@ export function readSettingsDesignView(
       if (typeof r.name !== "string" || typeof r.type !== "string") return null;
       if (typeof r.required !== "boolean" || typeof r.hasInitial !== "boolean")
         return null;
+      // The optional secret mark must not coerce an invalid value to false.
+      if (r.secret !== undefined && typeof r.secret !== "boolean")
+        return null;
       // A secret row may describe the field, not carry its initial value.
       if (r.secret === true && (r.hasInitial || r.initial !== undefined))
         return null;

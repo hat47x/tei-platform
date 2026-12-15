@@ -19479,6 +19479,8 @@ function readSettingsDesignView(raw) {
       if (typeof r.name !== "string" || typeof r.type !== "string") return null;
       if (typeof r.required !== "boolean" || typeof r.hasInitial !== "boolean")
         return null;
+      if (r.secret !== void 0 && typeof r.secret !== "boolean")
+        return null;
       if (r.secret === true && (r.hasInitial || r.initial !== void 0))
         return null;
       rows.push({
