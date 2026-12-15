@@ -1,7 +1,7 @@
-name: TEI Identity Link 実PostgreSQL検証
+name: TEI 決定された結び付け 実PostgreSQL検証
 
-# 外部IdPの主体とアプリケーション主体の結び付けを、実PostgreSQLの1表へ保存し、
-# 一意性・取り消し・解決を実DBで照合する。
+# 外部IdPの主体とアプリケーション主体の結び付け、および認可subjectと組織Personの結び付けを、
+# 実PostgreSQLの表へ保存し、一意性・取り消し・解決・範囲の分離・競合を実DBで照合する。
 # 本CIの試験スキーマは配備の適合性認証にはならない。
 
 on:
@@ -9,15 +9,15 @@ on:
     branches: [main]
     types: [opened, reopened, synchronize, ready_for_review]
     paths:
-      - 'internal/security/identitylink/**'
-      - '.github/workflows/tei-identity-link-postgres-ci.yml'
+      - 'internal/security/decidedbinding/**'
+      - '.github/workflows/tei-decided-binding-postgres-ci.yml'
       - 'go.mod'
       - 'go.sum'
   push:
     branches: [main]
     paths:
-      - 'internal/security/identitylink/**'
-      - '.github/workflows/tei-identity-link-postgres-ci.yml'
+      - 'internal/security/decidedbinding/**'
+      - '.github/workflows/tei-decided-binding-postgres-ci.yml'
       - 'go.mod'
       - 'go.sum'
 
@@ -25,7 +25,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: tei-identity-link-postgres-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: tei-decided-binding-postgres-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -38,11 +38,11 @@ jobs:
         env:
           POSTGRES_USER: tei
           POSTGRES_PASSWORD: tei_integration_only
-          POSTGRES_DB: tei_identity_link
+          POSTGRES_DB: tei_decided_binding
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U tei -d tei_identity_link"
+          --health-cmd "pg_isready -U tei -d tei_decided_binding"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -51,7 +51,7 @@ jobs:
       GOWORK: off
       GOFLAGS: ''
       GOTOOLCHAIN: local
-      TEI_IDENTITY_LINK_POSTGRES_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_identity_link?sslmode=disable
+      TEI_DECIDED_BINDING_POSTGRES_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_decided_binding?sslmode=disable
       PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - name: 検証対象を取得
@@ -87,12 +87,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          go vet ./internal/security/identitylink/...
-          test -z "$(gofmt -l internal/security/identitylink)"
+          go vet ./internal/security/decidedbinding/...
+          test -z "$(gofmt -l internal/security/decidedbinding)"
           # DSNが空だと実DBの試験はSKIPして緑に見える。ここで空を拒否する。
-          test -n "${TEI_IDENTITY_LINK_POSTGRES_DSN:-}"
-          log="$RUNNER_TEMP/identity-link-test.log"
-          go test -race -count=3 -v ./internal/security/identitylink/... | tee "$log"
+          test -n "${TEI_DECIDED_BINDING_POSTGRES_DSN:-}"
+          log="$RUNNER_TEMP/decided-binding-test.log"
+          go test -race -count=3 -v ./internal/security/decidedbinding/... | tee "$log"
           # 主張した性質を、名前ごとにPASS行が在ることで確かめる。
           # この一覧は、このコマンドが実際に走らせる package の試験だけを名指す。
           # 別 package の試験名を混ぜると、実DBが緑でもこの検査だけが落ちる。
@@ -103,6 +103,16 @@ jobs:
             'TestProviderSchemaRejectsInconsistentRows'
             'TestProviderExpiredLinksDoNotBlockAndStayIndistinguishable'
             'TestProviderFailsClosedWhenNotConfigured'
+            'TestPersonProviderRefusesASecondCurrentPersonLink'
+            'TestPersonProviderSerialisesConcurrentProvisioning'
+            'TestPersonProviderRevocationTakesEffectAndRequiresTheMatchingPerson'
+            'TestPersonProviderSchemaRejectsInconsistentRows'
+            'TestPersonProviderExpiredLinksOccupyTheSlotUntilRevoked'
+            'TestPersonProviderDoesNotInterpretTheOrganizationModel'
+            'TestPersonProviderKeepsStoreFailuresAsExecutionErrors'
+            'TestSameIdentifierInAnotherScopeOrUseDoesNotCollide'
+            'TestCompetingBindingsOfOneSubjectStaySeparate'
+            'TestOldRecordsReadBackAndRepeatedDeclarationLeavesThemUnchanged'
             'TestLedgerSerialisesConcurrentProvisioning'
             'TestLedgerRejectsASecondCurrentLinkAndRevocationTakesEffect'
             'TestLedgerRevocationRequiresTheMatchingPrincipal'
@@ -110,6 +120,11 @@ jobs:
             'TestProvisionRefusesADuplicateWithoutAnError'
             'TestProvisionRecordsWhoDecidedAndWhy'
             'TestResolveSeparatesBusinessSubjectLinksFromPrincipalOnlyLinks'
+            'TestPersonResolveReturnsTheOrganizationPersonOnly'
+            'TestPersonResolveRefusesTwoCurrentPersons'
+            'TestPersonProvisionRecordsADecision'
+            'TestPersonSubjectFromIdentityLinkOnlyCopiesABusinessSubject'
+            'TestPersonIdentityLinkAloneDoesNotResolveAPerson'
           )
           for name in "${required[@]}"; do
             grep -Eq -- "^[[:space:]]*--- PASS: ${name} \(" "$log" || { echo "required test did not PASS: ${name}" >&2; exit 1; }

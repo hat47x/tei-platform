@@ -100,11 +100,11 @@
       "code",
       "type-descriptor"
     ],
-    "tei/internal/security/effectcommit/postgres": [
+    "tei/internal/security/decidedbinding": [
       "code",
       "type-descriptor"
     ],
-    "tei/internal/security/identitylink": [
+    "tei/internal/security/effectcommit/postgres": [
       "code",
       "type-descriptor"
     ],
@@ -285,11 +285,11 @@
       "code",
       "type-descriptor"
     ],
-    "tei/internal/security/effectcommit/postgres": [
+    "tei/internal/security/decidedbinding": [
       "code",
       "type-descriptor"
     ],
-    "tei/internal/security/identitylink": [
+    "tei/internal/security/effectcommit/postgres": [
       "code",
       "type-descriptor"
     ],
