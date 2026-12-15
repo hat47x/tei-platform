@@ -50,9 +50,9 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 <div class="coverage"><strong>coverage: {{.Coverage}}</strong> — {{.CoverageWhy}}</div>
 {{if .Rows}}<div class="scroll">
 <table>
-<thead><tr><th>row number</th>{{range .Columns}}<th>{{.}}</th>{{end}}{{range .Rules}}<th>{{.}}</th>{{end}}</tr></thead>
+<thead><tr>{{range .Keys}}<th class="key">{{.}}</th>{{end}}<th>row number</th>{{range .Columns}}<th>{{.}}</th>{{end}}{{range .Rules}}<th>{{.}}</th>{{end}}</tr></thead>
 <tbody>
-{{range .Rows}}<tr><td>{{.Position}}</td>{{range .Values}}<td>{{.}}</td>{{end}}{{range .Answers}}<td class="answer-{{.State}}">{{.State}}</td>{{end}}</tr>
+{{range .Rows}}<tr>{{range .Keys}}<td class="key">{{.}}</td>{{end}}<td>{{.Position}}</td>{{range .Values}}<td>{{.}}</td>{{end}}{{range .Answers}}<td class="answer-{{.State}}">{{.State}}</td>{{end}}</tr>
 {{end}}</tbody>
 </table>
 </div>
@@ -126,6 +126,11 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("\tCoverage    string\n")
 	b.WriteString("\tCoverageWhy string\n")
 	b.WriteString("\tColumns     []string\n")
+	b.WriteString("\t// Keys are the Attributes the persistence mapping names as identifying\n")
+	b.WriteString("\t// a row, in the order the mapping lists them. The page shows them before\n")
+	b.WriteString("\t// the display position so a person can match a row to the key the\n")
+	b.WriteString("\t// command line prints.\n")
+	b.WriteString("\tKeys        []string\n")
 	b.WriteString("\tRules       []string\n")
 	b.WriteString("\tRelations   []screenRelation\n")
 	b.WriteString("\tRows        []screenRow\n")
@@ -148,6 +153,7 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("// Rules read, and one answer per Rule.\n")
 	b.WriteString("type screenRow struct {\n")
 	b.WriteString("\tPosition string\n")
+	b.WriteString("\tKeys    []string\n")
 	b.WriteString("\tValues  []string\n")
 	b.WriteString("\tAnswers []screenAnswer\n")
 	b.WriteString("}\n\n")
@@ -193,6 +199,22 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	}
 	b.WriteString("}\n\n")
 
+	// The key columns are decided when the application is generated, so the page
+	// cannot show a key this build's mapping did not name.
+	b.WriteString("// screenKeyAttributes are the Attributes the persistence mapping names as\n")
+	b.WriteString("// identifying a row. The page shows them before the display position.\n")
+	b.WriteString("var screenKeyAttributes = []string{")
+	firstKey := true
+	if reader.Coverage != nil {
+		for _, key := range reader.Coverage.KeyAttributes {
+			if !firstKey {
+				b.WriteString(", ")
+			}
+			firstKey = false
+			fmt.Fprintf(b, "%s", quote(string(key)))
+		}
+	}
+	b.WriteString("}\n\n")
 	b.WriteString("// screenTemplateSource is the page itself. It follows the DOM contract the\n")
 	b.WriteString("// product's own browse page uses, so a browser adapter observes both the\n")
 	b.WriteString("// same way: a header row of columns, a row number cell, answer cells carrying\n")
@@ -263,6 +285,7 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("\t\tCoverage:    reading.Coverage,\n")
 	b.WriteString("\t\tCoverageWhy: reading.Why,\n")
 	b.WriteString("\t\tColumns:     screenAttributes,\n")
+	b.WriteString("\t\tKeys:        screenKeyAttributes,\n")
 	b.WriteString("\t\tRules:       screenRules,\n")
 	fmt.Fprintf(b, "\t\tMeta: []string{\n")
 	fmt.Fprintf(b, "\t\t\t%s,\n", quote("reader: "+reader.ID))
@@ -273,6 +296,20 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("\t}\n")
 	b.WriteString("\tfor index, row := range rows {\n")
 	b.WriteString("\t\tpageRow := screenRow{Position: strconv.Itoa(index + 1)}\n")
+	b.WriteString("\t\t// A key the record does not hold is shown as a missing key rather\n")
+	b.WriteString("\t\t// than as an empty cell: the page must not suggest a key it did not\n")
+	b.WriteString("\t\t// read. That is a fact about the read, not about the row.\n")
+	b.WriteString("\t\tfor _, attribute := range screenKeyAttributes {\n")
+	b.WriteString("\t\t\tkey := \"not read\"\n")
+	b.WriteString("\t\t\tif cell, ok := row[attribute]; ok {\n")
+	b.WriteString("\t\t\t\tif cell == nil {\n")
+	b.WriteString("\t\t\t\t\tkey = \"NULL\"\n")
+	b.WriteString("\t\t\t\t} else {\n")
+	b.WriteString("\t\t\t\t\tkey = *cell\n")
+	b.WriteString("\t\t\t\t}\n")
+	b.WriteString("\t\t\t}\n")
+	b.WriteString("\t\t\tpageRow.Keys = append(pageRow.Keys, key)\n")
+	b.WriteString("\t\t}\n")
 	b.WriteString("\t\tfor _, attribute := range screenAttributes {\n")
 	b.WriteString("\t\t\tvalue := \"NULL\"\n")
 	b.WriteString("\t\t\tif cell := row[attribute]; cell != nil {\n")
