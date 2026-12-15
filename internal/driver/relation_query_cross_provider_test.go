@@ -50,15 +50,15 @@ func TestTheSameRelationQueryAnswersTheSameOnTwoProviders(t *testing.T) {
 	_, resolved := relationQueryAgreementFixture(t)
 
 	// The same logical rows, written once into each provider.
-	rows := [][4]string{
-		{"O1", "C1", "active", "10.50"},
-		{"O2", "C1", "active", "7"},
-		{"O3", "C2", "inactive", "3.25"},
-		{"O4", "C2", "active", "0.5"},
-		{"O5", "C1", "active", "2.50"},
+	rows := [][5]string{
+		{"O1", "C1", "active", "10.50", "2026-12-01"},
+		{"O2", "C1", "active", "7", "2026-12-02"},
+		{"O3", "C2", "inactive", "3.25", "2026-12-03"},
+		{"O4", "C2", "active", "0.5", "2026-12-04"},
+		{"O5", "C1", "active", "2.50", "2026-12-05"},
 		// O6 names a customer that does not exist: the LEFT JOIN must keep the
 		// order and answer a NULL name, on both providers.
-		{"O6", "C9", "active", "1"},
+		{"O6", "C9", "active", "1", "2026-12-06"},
 	}
 	customers := [][2]string{{"C1", "Alice"}, {"C2", "Bob"}}
 
@@ -74,15 +74,15 @@ func TestTheSameRelationQueryAnswersTheSameOnTwoProviders(t *testing.T) {
 		-- realization declares for a decimal (internal/database/providers/sqlite).
 		-- SQLite's NUMERIC affinity would turn the stored text "10.50" into a
 		-- float and lose the trailing zero, so the exact text is kept as text.
-		CREATE TABLE xprov_orders (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL, status TEXT NOT NULL, amount TEXT);
+		CREATE TABLE xprov_orders (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL, status TEXT NOT NULL, amount TEXT, order_date TEXT);
 		CREATE TABLE xprov_customers (id TEXT PRIMARY KEY, name TEXT NOT NULL);
 	`); err != nil {
 		t.Fatalf("create the SQLite fixture: %v", err)
 	}
 	for _, row := range rows {
 		if _, err := sqliteDB.ExecContext(ctx,
-			`INSERT INTO xprov_orders (id, customer_id, status, amount) VALUES (?, ?, ?, ?)`,
-			row[0], row[1], row[2], row[3]); err != nil {
+			`INSERT INTO xprov_orders (id, customer_id, status, amount, order_date) VALUES (?, ?, ?, ?, ?)`,
+			row[0], row[1], row[2], row[3], row[4]); err != nil {
 			t.Fatalf("seed SQLite orders: %v", err)
 		}
 	}
@@ -120,7 +120,7 @@ func TestTheSameRelationQueryAnswersTheSameOnTwoProviders(t *testing.T) {
 	}
 	if _, err := pgDB.ExecContext(ctx, `
 		DROP TABLE IF EXISTS public.xprov_orders, public.xprov_customers;
-		CREATE TABLE public.xprov_orders (id text PRIMARY KEY, customer_id text NOT NULL, status text NOT NULL, amount numeric(12,2));
+		CREATE TABLE public.xprov_orders (id text PRIMARY KEY, customer_id text NOT NULL, status text NOT NULL, amount numeric(12,2), order_date date);
 		CREATE TABLE public.xprov_customers (id text PRIMARY KEY, name text NOT NULL);
 	`); err != nil {
 		t.Fatalf("create the PostgreSQL fixture: %v", err)
@@ -132,8 +132,8 @@ func TestTheSameRelationQueryAnswersTheSameOnTwoProviders(t *testing.T) {
 	})
 	for _, row := range rows {
 		if _, err := pgDB.ExecContext(ctx,
-			`INSERT INTO public.xprov_orders (id, customer_id, status, amount) VALUES ($1, $2, $3, $4)`,
-			row[0], row[1], row[2], row[3]); err != nil {
+			`INSERT INTO public.xprov_orders (id, customer_id, status, amount, order_date) VALUES ($1, $2, $3, $4, $5)`,
+			row[0], row[1], row[2], row[3], row[4]); err != nil {
 			t.Fatalf("seed PostgreSQL orders: %v", err)
 		}
 	}
@@ -198,6 +198,7 @@ func relationQueryAgreementFixture(t *testing.T) (ir.World, query.ResolvedRelati
 					{ID: "sales.order.customer_id", TypeRef: "customer.customer_id"},
 					{ID: "sales.order.status", TypeRef: "std.text"},
 					{ID: "sales.order.amount", TypeRef: "std.decimal"},
+					{ID: "sales.order.order_date", TypeRef: "std.date"},
 				},
 				Relations: []semantic.Relation{{
 					ID:          "sales.order.customer",
@@ -229,6 +230,7 @@ func relationQueryAgreementFixture(t *testing.T) (ir.World, query.ResolvedRelati
 				{Column: "order_id", Attribute: "sales.order.order_id"},
 				{Column: "name", Attribute: "customer.customer.name"},
 				{Column: "amount", Attribute: "sales.order.amount"},
+				{Column: "order_date", Attribute: "sales.order.order_date"},
 			},
 		}},
 	}
@@ -249,6 +251,7 @@ func relationQueryAgreementMappings() []persistence.Mapping {
 			{Attribute: "sales.order.customer_id", Column: "customer_id"},
 			{Attribute: "sales.order.status", Column: "status"},
 			{Attribute: "sales.order.amount", Column: "amount", Storage: persistence.StorageDecimal},
+			{Attribute: "sales.order.order_date", Column: "order_date", Storage: persistence.StorageDate},
 		}},
 		{SemanticData: "customer.customer", Table: "xprov_customers", Columns: []persistence.ColumnMapping{
 			{Attribute: "customer.customer.customer_id", Column: "id"},
@@ -316,6 +319,8 @@ func resultColumnStorage(attribute core.CanonicalID) persistence.StorageType {
 		return persistence.StorageDecimal
 	case "customer.customer.name":
 		return persistence.StorageVarchar
+	case "sales.order.order_date":
+		return persistence.StorageDate
 	default:
 		return ""
 	}
