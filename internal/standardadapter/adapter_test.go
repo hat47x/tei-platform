@@ -306,6 +306,71 @@ func TestAColumnOutsideTheDerivedScopeIsRefused(t *testing.T) {
 	}
 }
 
+// TestUpdateRefusalNamesWhyNoContractCouldBeBuilt fixes that the refusal keeps
+// the cause. A Data stored by two persistence mappings makes the operation
+// contract unbuildable ("more than one persistence mapping"); the adapter still
+// refuses to write, and the error now says why instead of only "derives no
+// writable scope".
+func TestUpdateRefusalNamesWhyNoContractCouldBeBuilt(t *testing.T) {
+	world := testWorld()
+	// The adapter targets school_core, so it resolves its own mapping; the second
+	// mapping lives in another Database the Application also reaches by alias.
+	second := world.Persistence[0]
+	second.ID = "school_archive.student"
+	second.Database = "school_archive"
+	second.Table = "students_archive"
+	world.Persistence = append(world.Persistence, second)
+	world.Applications[0].Databases = append(world.Applications[0].Databases, application.DatabaseRequirement{
+		Alias:          "archive",
+		TargetDatabase: "school_archive",
+		Access:         "read-write",
+		RequiredContracts: []database.ContractRequirement{{
+			ContractID:      "school_archive.student",
+			CompatibleMajor: 1,
+		}},
+	})
+	world.Databases = append(world.Databases, database.Database{
+		ID: "school_archive",
+		Contracts: []database.Contract{{
+			ID:      "school_archive.student",
+			Version: database.ContractVersion{Major: 1},
+			Reads:   []core.CanonicalID{"school.student"},
+			Writes:  []core.CanonicalID{"school.student.status"},
+		}},
+	})
+
+	writer, reader, _ := openTestDatabase(t)
+	if _, err := writer.Exec(`INSERT INTO students (student_id, full_name, status) VALUES (1, 'Ada Lovelace', 'active')`); err != nil {
+		t.Fatalf("seed row: %v", err)
+	}
+	adapter, err := standardadapter.New(world, writer, sqlitedialect.NewDialect(), "school_core")
+	if err != nil {
+		t.Fatalf("compose adapter: %v", err)
+	}
+	_, err = adapter.Invoke(context.Background(), "school.student.save", map[string]any{
+		"school.student.student_id": int64(1),
+		"school.student.status":     "graduated",
+	})
+	if err == nil {
+		t.Fatal("a Data with two persistence mappings has no contract, so the update must be refused")
+	}
+	for _, want := range []string{
+		"will not infer a write scope from the caller's input",
+		"more than one persistence mapping",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("the refusal must contain %q: %v", want, err)
+		}
+	}
+	var status string
+	if err := reader.QueryRow(`SELECT status FROM students WHERE student_id = 1`).Scan(&status); err != nil {
+		t.Fatalf("read back: %v", err)
+	}
+	if status != "active" {
+		t.Fatalf("a refused update must not write: status = %q, want %q", status, "active")
+	}
+}
+
 // TestUpdateWithExpectedStateRefusesAStaleCaller fixes the contract's
 // `concurrency: expected-state`: a caller that states the value it read gets a
 // `conflict` when the stored value moved, and the row keeps the other writer's
