@@ -443,16 +443,17 @@ class BrowserScanTests(unittest.TestCase):
 
 
 class EffectiveAllowanceTests(unittest.TestCase):
+    """#6963 C3: what the judge accepts per profile x package x symbol kind.
+
+    Each case edits the tables the way a PR would and compares the measured
+    allowance with the reviewed snapshot (effective_allowance.json)."""
+
     def setUp(self):
         # SOURCE is its own base here; the live rename declaration (old not in
         # its own allowance) would be reported stale, so these tests run without it.
         patcher = mock.patch.object(module, "PACKAGE_RENAMES", {})
         patcher.start()
         self.addCleanup(patcher.stop)
-    """#6963 C3: what the judge accepts per profile x package x symbol kind.
-
-    Each case edits the tables the way a PR would and compares the measured
-    allowance with the reviewed snapshot (effective_allowance.json)."""
 
     def edited(self, **tables):
         with mock.patch.multiple(module, **tables):
@@ -536,8 +537,8 @@ class PackageRenameTests(unittest.TestCase):
             json_api[self.OLD] = self.BOTH
         return {"json-api": json_api, "frozen-world": frozen}
 
-    def diff(self, before, after, renames):
-        return module.compare_allowance(before, after, renames)
+    def diff(self, before, after, renames, base_renames=None):
+        return module.compare_allowance(before, after, renames, base_renames)
 
     def test_undeclared_rename_is_a_widening(self):
         d = self.diff(self.base(), self.cands(), {})
@@ -586,30 +587,83 @@ class PackageRenameTests(unittest.TestCase):
         self.assertEqual(d["stale"], ["%s <- %s" % (self.NEW, self.OLD)])
         self.assertTrue(d["widened"])
 
-    def test_main_accepts_a_rename_and_rejects_a_widening(self):
-        pkg = "tei/internal/settingsop"
-        runtime = tuple(p for p in module.RUNTIME_EXPECTED if p != pkg)
-        with tempfile.TemporaryDirectory() as directory:
-            # The "base" is this inspector with `pkg` present; the candidate is
-            # the module state patched below.
-            renamed = "tei/internal/settingsop2"
-            with mock.patch.multiple(module, RUNTIME_EXPECTED=runtime + (renamed,),
-                                     PACKAGE_RENAMES={renamed: pkg}), \
-                    mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-                self.assertEqual(module.main(["--compare-to-policy", str(SOURCE)]), 0)
-            self.assertIn(renamed + " <- " + pkg, out.getvalue())
-            with mock.patch.multiple(module, RUNTIME_EXPECTED=runtime + (renamed,),
-                                     PACKAGE_RENAMES={}), \
-                    mock.patch("sys.stdout", new_callable=io.StringIO):
-                self.assertEqual(module.main(["--compare-to-policy", str(SOURCE)]), 1)
+    def tree(self, directory, old_files=(), new_files=("a.go",), old="internal/security/old",
+             new="internal/security/new"):
+        for rel, names in ((old, old_files), (new, new_files)):
+            os.makedirs(os.path.join(directory, rel), exist_ok=True)
+            for name in names:
+                Path(directory, rel, name).write_text("package x\n")
 
-    def test_main_fails_on_a_stale_declaration(self):
-        # SOURCE as the base cannot contain `old` once a rename has been merged;
-        # a declaration whose old is not in the base allowance must be removed.
+    def main_rename(self, directory, renamed, pkg, renames):
+        runtime = tuple(p for p in module.RUNTIME_EXPECTED if p != pkg)
+        with mock.patch.multiple(module, RUNTIME_EXPECTED=runtime + (renamed,), PACKAGE_RENAMES=renames), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            code = module.main(["--compare-to-policy", str(SOURCE), "--repo-root", directory])
+        return code, out.getvalue()
+
+    SETTING = "tei/internal/settingsop"
+
+    def test_main_accepts_a_rename_and_rejects_a_widening(self):
+        renamed = "tei/internal/settingsop2"
+        with tempfile.TemporaryDirectory() as d:
+            self.tree(d, old="internal/settingsop", new="internal/settingsop2")
+            code, out = self.main_rename(d, renamed, self.SETTING, {renamed: self.SETTING})
+            self.assertEqual(code, 0)
+            self.assertIn(renamed + " <- " + self.SETTING, out)
+            self.assertEqual(self.main_rename(d, renamed, self.SETTING, {})[0], 1)
+
+    def test_main_rejects_a_swap_to_a_new_path_without_moving_files(self):
+        # The one-line dict swap: the old directory still holds its code and
+        # the new one does not exist.
+        renamed = "tei/internal/evil/dbdriver"
+        pkg = "tei/internal/settingtype"
+        with tempfile.TemporaryDirectory() as d:
+            self.tree(d, old_files=("a.go",), new_files=(), old="internal/settingtype",
+                      new="internal/evil/dbdriver")
+            code, out = self.main_rename(d, renamed, pkg, {renamed: pkg})
+        self.assertEqual(code, 1)
+        self.assertIn("still has non-test .go files", out)
+        self.assertIn("new package has no non-test .go files", out)
+        self.assertIn("same parent directory", out)
+
+    def test_tree_checks_each_fail_alone(self):
+        new, old = "tei/internal/security/new", "tei/internal/security/old"
+        with tempfile.TemporaryDirectory() as d:
+            self.tree(d, old_files=("a.go",))
+            self.assertEqual(len(module.rename_tree_problems({new: old}, d)), 1)
+            self.assertIn("old package still", module.rename_tree_problems({new: old}, d)[0])
+        with tempfile.TemporaryDirectory() as d:
+            self.tree(d, new_files=("a_test.go",))  # test files do not count
+            self.assertIn("new package has no", module.rename_tree_problems({new: old}, d)[0])
+        with tempfile.TemporaryDirectory() as d:
+            self.tree(d, old="internal/a/old", new="internal/b/new")
+            problems = module.rename_tree_problems({"tei/internal/b/new": "tei/internal/a/old"}, d)
+            self.assertEqual(len(problems), 1)
+            self.assertIn("same parent directory", problems[0])
+        with tempfile.TemporaryDirectory() as d:
+            self.tree(d)
+            self.assertEqual(module.rename_tree_problems({new: old}, d), [])
+
+    def test_main_fails_on_a_new_stale_declaration(self):
+        # A declaration that is new relative to the base and whose old is not
+        # allowed in the base must be removed.
         with mock.patch.object(module, "PACKAGE_RENAMES", {"tei/internal/x": "tei/internal/not-allowed"}), \
                 mock.patch("sys.stdout", new_callable=io.StringIO) as out:
             self.assertEqual(module.main(["--compare-to-policy", str(SOURCE)]), 1)
         self.assertIn("not-allowed", out.getvalue())
+
+    def test_inherited_declaration_does_not_fail_an_unrelated_candidate(self):
+        d = self.diff({"json-api": {}}, {"json-api": {}}, {self.NEW: self.OLD}, {self.NEW: self.OLD})
+        self.assertEqual((d["stale"], d["widened"]), ([], []))
+        self.assertEqual(d["staleInherited"], ["%s <- %s" % (self.NEW, self.OLD)])
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory, "base.py")
+            base.write_text(SOURCE.read_text(encoding="utf-8") + "\nPACKAGE_RENAMES = {'tei/internal/x': 'tei/internal/gone'}\n",
+                            encoding="utf-8")
+            with mock.patch.object(module, "PACKAGE_RENAMES", {"tei/internal/x": "tei/internal/gone"}), \
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(module.main(["--compare-to-policy", str(base)]), 0)
+            self.assertIn("staleInherited", out.getvalue())
 
 
 if __name__ == "__main__":

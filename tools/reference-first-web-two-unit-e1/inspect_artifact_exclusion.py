@@ -373,12 +373,59 @@ def effective_allowance(policy=None, packages=None):
 # cannot tell from a widening. A declaration here (a diff in this gate file,
 # reviewed like any policy change) is honoured by compare_allowance only when
 # the candidate allowance of `new` equals the base allowance of `old` exactly
-# and `old` is gone; anything else stays a plain widening. Once the rename is
-# merged, `old` is no longer in the base allowance and the entry is stale:
-# --compare-to-policy fails until it is removed.
+# and `old` is gone; anything else stays a plain widening.
+#
+# The declaration is a reviewer-attested assertion, NOT a proof that the code
+# moved. The gate only adds mechanical sanity checks against the candidate tree
+# (rename_tree_problems): `old` has no non-test .go file, `new` has some, and
+# both share the same parent directory. It cannot compare the exported API of
+# old and new (old is gone from the candidate and the base revision is not
+# readable here), so the reviewer of the diff of this file must confirm what the
+# new package contains. The repository has no CODEOWNERS file; no owner-review
+# rule is enforced by this gate.
+# #8532: the new package also contains the person-binding API (person.go:
+# ResolvePerson, ProvisionPerson, RevokePerson, SubjectFromIdentityLink), so the
+# allowance widens in substance, not as a pure rename. The owner decided that
+# in #8532; the declaration attests that this code is intentionally part of the
+# allowed binding package.
+#
+# Cleanup: after the rename is merged the base allowance no longer holds `old`.
+# The inherited entry is then only a warning ("staleInherited"); remove it in a
+# later PR. An entry that is new relative to the base policy and whose `old` is
+# not in the base allowance fails ("stale").
 PACKAGE_RENAMES = {
     "tei/internal/security/decidedbinding": "tei/internal/security/identitylink",  # #8532
 }
+
+
+def _go_files(root, package):
+    """Non-test .go files directly in the directory of a `tei/...` package."""
+    if not package.startswith("tei/") or ".." in package.split("/"):
+        return None
+    directory = os.path.join(root, *package[4:].split("/"))
+    if not os.path.isdir(directory):
+        return []
+    return sorted(n for n in os.listdir(directory)
+                  if n.endswith(".go") and not n.endswith("_test.go")
+                  and os.path.isfile(os.path.join(directory, n)))
+
+
+def rename_tree_problems(renames, root="."):
+    """Sanity checks of declared renames against the candidate tree at root."""
+    problems = []
+    for new, old in sorted(renames.items()):
+        old_files, new_files = _go_files(root, old), _go_files(root, new)
+        if old_files is None or new_files is None:
+            problems.append("%s <- %s: not a tei/ package path" % (new, old))
+            continue
+        if old_files:
+            problems.append("%s <- %s: old package still has non-test .go files: %s"
+                            % (new, old, ", ".join(old_files)))
+        if not new_files:
+            problems.append("%s <- %s: new package has no non-test .go files" % (new, old))
+        if old.rpartition("/")[0] != new.rpartition("/")[0]:
+            problems.append("%s <- %s: a rename must stay within the same parent directory" % (new, old))
+    return problems
 
 
 def _consumable_renames(before, after, renames):
@@ -397,23 +444,28 @@ def _consumable_renames(before, after, renames):
                     for p in profiles)}
 
 
-def compare_allowance(before, after, renames=None):
+def compare_allowance(before, after, renames=None, base_renames=None):
     """Lists "profile package kind" entries that after adds or drops.
 
     Declared renames that satisfy _consumable_renames are removed from both
-    sides and reported under "renamed" as "new <- old"; "stale" lists
-    declarations whose old package is not in the base allowance at all."""
+    sides and reported under "renamed" as "new <- old". A declaration whose old
+    package is not in the base allowance is "stale" (failing) when it is new
+    relative to base_renames, else "staleInherited" (a warning)."""
     def flat(allowance, skip):
         return {"%s %s %s" % (profile, pkg, kind)
                 for profile, table in allowance.items()
                 for pkg, kinds in table.items() if pkg not in skip for kind in kinds}
     renames = renames or {}
+    base_renames = base_renames or {}
     used = _consumable_renames(before, after, renames)
     old, new = flat(before, set(used.values())), flat(after, set(used))
     base_pkgs = {pkg for table in before.values() for pkg in table}
     return {"widened": sorted(new - old), "narrowed": sorted(old - new),
             "renamed": sorted("%s <- %s" % item for item in used.items()),
-            "stale": sorted("%s <- %s" % (n, o) for n, o in renames.items() if o not in base_pkgs)}
+            "stale": sorted("%s <- %s" % (n, o) for n, o in renames.items()
+                            if o not in base_pkgs and base_renames.get(n) != o),
+            "staleInherited": sorted("%s <- %s" % (n, o) for n, o in renames.items()
+                                     if o not in base_pkgs and base_renames.get(n) == o)}
 
 
 def load_allowance(path=ALLOWANCE_PATH):
@@ -543,6 +595,8 @@ def main(argv=None):
                            help="write the measured effective allowance and exit")
     allowance.add_argument("--compare-to-policy", metavar="PATH",
                            help="fail on widening relative to an inspector from a trusted base checkout")
+    parser.add_argument("--repo-root", default=".",
+                        help="checked-out candidate tree used to sanity-check renames (default: cwd)")
     parser.add_argument("--profile", choices=PROFILES, default="json-api")
     parser.add_argument("--go", default=os.environ.get("TEI_GO", "go"))
     parser.add_argument("--out", help="write the JSON receipt here too")
@@ -558,9 +612,12 @@ def main(argv=None):
         packages = allowance_packages(baseline) | allowance_packages(candidate)
         diff = compare_allowance(effective_allowance(baseline, packages),
                                  effective_allowance(candidate, packages),
-                                 candidate["PACKAGE_RENAMES"])
+                                 candidate["PACKAGE_RENAMES"], baseline.get("PACKAGE_RENAMES", {}))
+        used = {tuple(item.split(" <- ")) for item in diff["renamed"]}
+        diff["renameTreeProblems"] = rename_tree_problems(
+            {new: old for new, old in used}, args.repo_root)
         print(json.dumps(diff, indent=2))
-        return int(bool(diff["widened"] or diff["stale"]))
+        return int(bool(diff["widened"] or diff["stale"] or diff["renameTreeProblems"]))
     if args.write_allowance:
         text = json.dumps(effective_allowance(), indent=2, sort_keys=True) + "\n"
         with open(args.write_allowance, "w", encoding="utf-8", newline="\n") as handle:
