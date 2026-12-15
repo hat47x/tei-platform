@@ -389,6 +389,19 @@ commitするため、`refusal-recorded`は「この試行は承認行を書い�
 既存`Server.Decide`が受理後にDB障害で落ちた場合に`unknown`・`Before`あり・`After`なし・承認行増なしを確認、
 の7 subtest）。CLIはDSNを`TEI_ORGACCESS_PG_DSN`環境変数から読み、`-confirm-case`を`-case`と完全一致させる。
 
+**判定後の組織の変化（反例として固定）**: 8番目のsubtestが、Dataset snapshotを取った後に
+`membership`を期限切れへ更新し、二つの経路を対照する。
+
+| 経路 | 組織変更の観測 | 結果 |
+| --- | --- | --- |
+| 値入力版（古いDataset）へ同じsnapshotを渡す | しない | `eligible`→既存`Server.Decide`が実行され**commit**（望ましい挙動ではない） |
+| DB読取り版（組織表を再読取り） | する | `ineligible/not_eligible`、`approval_action`は増えない |
+
+この対照が示すのは二点である。(1)`orgaccess`の所属ゲート自体は正しく、変更後の組織で候補が消える。
+(2) 残る限界は**snapshotの鮮度**だけで、呼出側が古い値Datasetを渡すと検出しない。したがって
+`EligibilityScope="preflight-only"`は結果にも含める値であり、`eligible`をcommit保証として読ませない。
+組織変更と業務commitの原子的統合は**未達**（#1174/#2386のOwner判断）。
+
 **鮮度の限界**: org Datasetとoapo case/policy/delegationの読み取り、およびorg-access preflightと
 `Server.Decide`の間には単一Snapshotを保証しない。したがって返却APIは`EligibilityScope="preflight-only"`
 を結果にも含め、既存`Server.Decide`はCase/quote/stage/role/delegation/SoDを取引内で再検査する。

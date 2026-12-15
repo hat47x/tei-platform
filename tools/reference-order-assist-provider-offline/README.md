@@ -94,6 +94,16 @@ TEI_ORGACCESS_PG_DSN="$APPROVED_ORDER_ASSIST_DSN" \
 
 `-confirm-case`は`-case`と完全一致必須。成功JSONはeligibilityを`preflight-only`、commitを`approval-committed`として別々に示す。orgaccess拒否は`not-attempted`、runtime拒否は`refusal-recorded`、結果不明は`unknown`。非0終了時は結果JSONとstderrを確認し、`unknown`を盲目的に再送しない。
 
+### 組織の変化とpreflightの限界（独立Expectedで固定）
+
+判定後の**組織の変化**は、この参照実装では保証しない。`TestDecideThroughOrgAccessGatesTheExistingBusinessOperation`の
+8番目のsubtestが、その限界を反例として固定する。
+
+- 直前のDataset snapshotでは`person-01`が候補であり、そのsnapshotを値入力版へ渡すと既存`Server.Decide`が実行されcommitされる（**望ましい挙動ではない**）。
+- 同じ要求をDB読取り版（`DecideThroughOrgAccessFromDatabase`）へ渡すと、組織表の変更を再読取りして`ineligible/not_eligible`になり、`approval_action`は増えない。
+
+この対照は二つを同時に示す。(1) `orgaccess`の所属ゲート自体は正しく機能する。(2) 限界は**snapshotの鮮度**だけであり、呼出側が古い値Datasetを渡すと検出しない。したがって`EligibilityScope="preflight-only"`は飾りではなく、この限界を結果にも明示するための値である。組織変更と業務commitの原子的な統合は**未達**（#1174/#2386のOwner判断）で、値入力版を使う呼出側は自ら現在性を担保する必要がある。
+
 試験 `TestOrgAccessBindingMapsTheExistingApprovalModel` は `testdata/approval-policy-v1.json` と
 合成Datasetで、role承認・代理承認・本人不可・未対応の実行エラーを固定する。
 

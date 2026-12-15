@@ -90,6 +90,8 @@ func TestDecideThroughOrgAccessGatesTheExistingBusinessOperation(t *testing.T) {
 		{"CASE-3", "S1-manager"},
 		{"CASE-4", "S1-manager"},
 		{"CASE-5", "S1-manager"},
+		{"CASE-6", "S1-manager"},
+		{"CASE-7", "S1-manager"},
 	} {
 		if _, err := pool.Exec(ctx, `INSERT INTO oapo.approval_case
 			(case_id, quote_id, quote_digest, policy_version, policy_digest, stage, status, opened_seq, applicant, tenant)
@@ -154,7 +156,7 @@ func TestDecideThroughOrgAccessGatesTheExistingBusinessOperation(t *testing.T) {
 		`INSERT INTO "` + mappingSchema + `".person_principal (principal_id, person_id) VALUES
 			('principal-manager', 'person-01'), ('principal-delegate', 'person-02'), ('principal-applicant', 'person-03'), ('principal-runtime-denied', 'person-01')`,
 		`INSERT INTO "` + mappingSchema + `".policy_role (policy_role, org_role) VALUES ('manager', 'approver'), ('sales-head', 'approver'), ('director', 'approver')`,
-		`INSERT INTO "` + mappingSchema + `".case_handling_unit (case_id, org_unit_id) VALUES ('CASE-1', 'unit-sales'), ('CASE-2', 'unit-sales'), ('CASE-3', 'unit-sales'), ('CASE-4', 'unit-sales'), ('CASE-5', 'unit-sales')`,
+		`INSERT INTO "` + mappingSchema + `".case_handling_unit (case_id, org_unit_id) VALUES ('CASE-1', 'unit-sales'), ('CASE-2', 'unit-sales'), ('CASE-3', 'unit-sales'), ('CASE-4', 'unit-sales'), ('CASE-5', 'unit-sales'), ('CASE-6', 'unit-sales'), ('CASE-7', 'unit-sales')`,
 	} {
 		if _, err := pool.Exec(ctx, statement); err != nil {
 			t.Fatalf("mapping seed: %v", err)
@@ -319,6 +321,64 @@ func TestDecideThroughOrgAccessGatesTheExistingBusinessOperation(t *testing.T) {
 		}
 		if len(after.Actions) != 1 || after.Stage != "S2-sales-head" || after.Actions[0].Actor != "principal-manager" {
 			t.Fatalf("CLI approval was not committed: %+v", after)
+		}
+	})
+
+	t.Run("organization changes after the snapshot are a documented preflight gap", func(t *testing.T) {
+		// Capture the organization snapshot BEFORE the change. This value-input
+		// variant is the only way to observe the window: the database variant
+		// re-reads the tables inside the same call.
+		stale := bindingDataset()
+
+		// person-01 loses the current affiliation that the candidate gate needs.
+		if _, err := pool.Exec(ctx, `UPDATE "`+mappingSchema+`".membership
+			SET valid_to = '2025-06-01' WHERE person_id = 'person-01'`); err != nil {
+			t.Fatalf("expire membership: %v", err)
+		}
+
+		// 1. The stale snapshot still says person-01 is a candidate, so the
+		//    existing business operation runs and commits. This is the gap, not
+		//    a desired behaviour; the assertion exists so the limitation cannot
+		//    be silently upgraded to a guarantee later.
+		gap, err := server.DecideThroughOrgAccess(ctx, db, binding, stale, Decision{
+			CaseID: "CASE-6", Stage: "S1-manager", Actor: "principal-manager", Decision: "approve", IfMatch: "sha256:1001",
+		}, asOf)
+		if err != nil {
+			t.Fatalf("stale preflight should still reach the operation: %v", err)
+		}
+		if gap.Commit != BusinessApprovalCommitted || gap.Eligibility.Outcome != orgaccess.DecisionEligible {
+			t.Fatalf("stale preflight outcome: %+v", gap)
+		}
+		if gap.EligibilityScope != EligibilityPreflightOnly {
+			t.Fatalf("the wrapper must label this result as preflight-only: %+v", gap.EligibilityScope)
+		}
+
+		// 2. The database variant re-reads the organization tables, so the same
+		//    request is now refused before the operation. orgaccess itself is
+		//    correct; the gap is only the freshness of a caller-supplied value.
+		fresh, err := server.DecideThroughOrgAccessFromDatabase(ctx, db, binding, organization, Decision{
+			CaseID: "CASE-7", Stage: "S1-manager", Actor: "principal-manager", Decision: "approve", IfMatch: "sha256:1001",
+		}, asOf)
+		if err != nil {
+			t.Fatalf("fresh preflight: %v", err)
+		}
+		if fresh.Commit != BusinessNotAttempted || fresh.Eligibility.Outcome != orgaccess.DecisionIneligible ||
+			fresh.Eligibility.Reason != orgaccess.ReasonNotEligible {
+			t.Fatalf("fresh preflight should refuse after the organization change: %+v", fresh)
+		}
+		var freshActions int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM oapo.approval_action WHERE case_id='CASE-7'`).Scan(&freshActions); err != nil {
+			t.Fatalf("count CASE-7 actions: %v", err)
+		}
+		if freshActions != 0 {
+			t.Fatalf("fresh refusal wrote an approval action: %d", freshActions)
+		}
+
+		// Restore the affiliation so the following subtests keep their own
+		// independent precondition (person-01 must still be a candidate there).
+		if _, err := pool.Exec(ctx, `UPDATE "`+mappingSchema+`".membership
+			SET valid_to = NULL WHERE person_id = 'person-01'`); err != nil {
+			t.Fatalf("restore membership: %v", err)
 		}
 	})
 
