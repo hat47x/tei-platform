@@ -48,8 +48,7 @@ func projectIndexTraceCommand(out io.Writer, workspacePath, worldPath, format, t
 	// operand sites. Without this a table would answer for records while the
 	// projection said nothing reads the operator it is of, and a rule's own
 	// reads of the attributes this feature owns would be invisible.
-	navigation := result.AllDecisionSubjectUsages()
-	navigation = append(navigation, result.AllMarkdownRuleSubjectUsages()...)
+	navigation := result.AllNavigationReferences()
 	if len(navigation) > 0 {
 		merged := sources
 		merged.References = append(append([]sourceindex.Reference(nil), sources.References...), navigation...)

@@ -85,3 +85,33 @@ func (r Result) AllDecisionSubjectUsages() []sourceindex.Reference {
 	}
 	return append([]sourceindex.Reference(nil), r.decisionUsages...)
 }
+
+// navigationReferences are the two kinds of site Load records but keeps out of
+// the recorded Source Index: a decision table naming its operator, its
+// predecessors and the rules that derive its inputs, and a rule written as
+// Markdown naming the attributes and named operator inputs it reads.
+//
+// They are one set, not two, because a consumer that asks "who reads this
+// subject" must see both. The round that added the decision table's sites
+// merged them only there and left the rule's sites out, which read as "nothing
+// reads this attribute". Keeping the definition here means a third kind is
+// added in one place instead of a consumer.
+
+// NavigationReferencesFor returns every navigation site Load recorded for one
+// subject. It is a read-only projection: the references stay out of the
+// recorded Source Index, so no edit plan may claim they can be rewritten.
+func (r Result) NavigationReferencesFor(subject sourceindex.Subject) []sourceindex.Reference {
+	uses := r.DecisionSubjectUsages(subject)
+	uses = append(uses, r.MarkdownRuleSubjectUsages(subject)...)
+	return uses
+}
+
+// AllNavigationReferences returns every navigation site Load recorded, in the
+// order the sites were accepted. A caller that projects one unit's change scope
+// needs all of them: which subjects the unit declares is known only after the
+// projection runs.
+func (r Result) AllNavigationReferences() []sourceindex.Reference {
+	uses := r.AllDecisionSubjectUsages()
+	uses = append(uses, r.AllMarkdownRuleSubjectUsages()...)
+	return uses
+}
