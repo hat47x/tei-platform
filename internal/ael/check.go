@@ -319,7 +319,7 @@ func checkConstraints(doc *Document, graph *Graph, matches map[string][]string) 
 				if file.Generated && !constraint.IncludeGenerated {
 					continue
 				}
-				if strings.HasSuffix(file.Name, "_test.go") && !constraint.IncludeTests {
+				if strings.HasSuffix(file.Name, "_test.go") && !constraint.includesTests() {
 					continue
 				}
 				switch constraint.Kind {
@@ -361,6 +361,18 @@ func (c Constraint) matchesImport(imported string) bool {
 		return imported == c.Import || strings.HasPrefix(imported, c.Import+"/")
 	}
 	return imported == c.Import
+}
+
+// includesTests reports whether the constraint applies to *_test.go files.
+// The default is kind-dependent: an import constraint is about the library a
+// consumer compiles, so it also reads the tests' imports (a test still
+// compiles), while a symbol constraint is about a decision the authoring code
+// makes, so tests decide nothing.
+func (c Constraint) includesTests() bool {
+	if c.IncludeTests == nil {
+		return c.Kind == "forbidden-import"
+	}
+	return *c.IncludeTests
 }
 
 // SeverityOrDefault keeps constraints that do not name a severity at the
