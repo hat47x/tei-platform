@@ -574,3 +574,27 @@ func TestNamedSingleInputExampleReachesTheImplementation(t *testing.T) {
 		t.Fatalf("a named single input example was refused: %v", err)
 	}
 }
+
+func TestDuplicateInputDeclarationStopsBeforeOperatorReads(t *testing.T) {
+	// This is a single assignment to a name declared twice. It is not a
+	// duplicate assignment and shouldn't be diagnosed at the consuming rule.
+	contract := withinContract
+	contract.Inputs = []semantic.OperatorInputDeclaration{
+		{Name: "value", Type: semantic.OperatorInputNumber},
+		{Name: "high", Type: semantic.OperatorInputNumber},
+		{Name: "high", Type: semantic.OperatorInputNumber},
+	}
+	rule := discountInRange
+	rule.Inputs = []semantic.ValidationInputAssignment{{Name: "high", Value: "100"}}
+	source := &readByAttributeSource{
+		values: map[string]*big.Rat{string(rule.Attribute): big.NewRat(50, 1)},
+	}
+	operators := validationeval.Operators{
+		Declared: []semantic.Operator{contract}, Implementations: []validationeval.OperatorImplementation{withinImplementation},
+	}
+	result, err := validationeval.EvaluateWithOperators(rule, source, operators)
+	if err == nil || !strings.Contains(err.Error(), `operator sales.within: input "high" is declared at both inputs[1] and inputs[2]`) ||
+		result != "" || len(source.calls) != 0 {
+		t.Fatalf("want definition refusal before data reads; result=%q error=%v reads=%v", result, err, source.calls)
+	}
+}

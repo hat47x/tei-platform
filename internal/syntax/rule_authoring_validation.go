@@ -71,7 +71,30 @@ func RuleNamespace(file RuleAuthoringFile) (semantic.Namespace, []RuleConversion
 	declaredInputs := declaredOperatorInputs(file.Operators)
 	declaredMappings := declaredOperatorMappings(file.Operators)
 	declaredRowScoped := declaredRowScopedOperators(file)
+	invalidInputNames := map[core.CanonicalID]bool{}
+	for _, operator := range file.Operators {
+		if len(operator.Inputs) < 2 {
+			continue
+		}
+		names := make([]semantic.OperatorInputDeclaration, len(operator.Inputs))
+		for i, input := range operator.Inputs {
+			names[i].Name = input.Name
+		}
+		for _, collision := range semantic.OperatorInputNameCollisions(names) {
+			invalidInputNames[operator.ID] = true
+			input := operator.Inputs[collision.NextIndex]
+			issues = append(issues, RuleConversionIssue{
+				RuleID: operator.ID, Span: input.NameSpan,
+				Msg: collision.String(),
+			})
+		}
+	}
 	for _, rule := range file.Rules {
+		// Do not infer assignment errors from a signature without unique
+		// input names. The refused-declaration pass locates dependent rules.
+		if rule.Operator != nil && invalidInputNames[core.CanonicalID(rule.Operator.Text)] {
+			continue
+		}
 		validation, issue := ruleToValidationWithInputs(rule, declaredInputs, declaredMappings, declaredRowScoped)
 		if issue != nil {
 			issues = append(issues, *issue)
@@ -214,6 +237,9 @@ func RuleNamespace(file RuleAuthoringFile) (semantic.Namespace, []RuleConversion
 		if anyInputReadsEachRow(declarations) && operator.ID != "" {
 			// The scope check is made where the rule is converted, so a rule
 			// without `per <relation>` is refused there rather than here.
+		}
+		if invalidInputNames[operator.ID] {
+			continue
 		}
 		out.Operators = append(out.Operators, semantic.Operator{
 			ID: operator.ID, Symbol: operator.Symbol, Input: input,

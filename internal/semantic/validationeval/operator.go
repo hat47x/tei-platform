@@ -184,6 +184,10 @@ func CheckImplementationMatchesContract(contract semantic.Operator, implementati
 		return fmt.Errorf("operator %s is declared to take %s, but its implementation takes %s", contract.ID, contract.Input, implementation.Input)
 	}
 
+	if collisions := semantic.OperatorInputNameCollisions(contract.Inputs); len(collisions) != 0 {
+		return fmt.Errorf("operator %s: %s", contract.ID, collisions[0])
+	}
+
 	// Reject an implementation that does not match the shape of the declaration.
 	// A declaration that reads a column of the rows is decided over those rows;
 	// any other declaration is decided from the values of one record, whether it
