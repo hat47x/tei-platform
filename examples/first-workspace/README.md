@@ -84,3 +84,99 @@ go run ./cmd/tei validate -workspace /tmp/tei-first
 この例で扱うのは、(a) 独立した作業領域の作成、(b) 一か所の編集、(c) ソースの位置と正本となる意味の確認、(d) 不正な参照の検出と修正です。回帰テストは`go test ./internal/workspace -run TestFirstModelChange -count=1`で実行できます。実際の`tei`コマンドをビルドし、正常状態から編集、エラー、修正までを確認するテストは`go test ./cmd/tei -run TestFirstModelChangeCLIEndToEnd -count=1`です。
 
 次の課題は、利用者が作った同じ作業領域から、標準的な登録・参照・更新・削除、検索画面、データを扱えるようにすること（#1127）です。その際の操作数、手入力する箇所、修正に要する時間を、外部の利用者にも測れるようにします。定義の検証が成功しても、業務で利用できるとまでは主張しません。
+
+## 振る舞い仕様（README駆動BDD）
+
+この節は、§1の三つのコマンドが**Goの開発ツールだけで**何を返すかを、実行可能な例と独立Expectedで固定する。方法と限界は[README駆動BDD](../../docs/readme-driven-bdd.md)を参照する。次のコマンドで検査する。
+
+```bash
+go run ./tools/readme-bdd -readme examples/first-workspace/README.md
+```
+
+| 制約ID | 業務上の制約 | 独立Expectedの由来 |
+| --- | --- | --- |
+| W1 | 最小限の作業領域は、認証情報・DB・外部プラグインなしで検証を通り、成功時だけ `ok` を出す | §1と、`examples/first-workspace` の三つの正本ファイル（2026-12-15に実測） |
+| W2 | 意味の所在を問うと、定義ファイルの相対パス・指紋・定義位置が返る | §1の約束と `semantic/intake/request.tei` の原文（3行6列が `Request` の開始位置。指紋の値は実装に依存するため欄の存在だけを固定する） |
+| W3 | `world` は正規化された意味を返し、作業領域の物理パスを意味の正本に混ぜない | §1の約束と `semantic/intake/request.tei`・`applications/request-log/application.tei` の宣言 |
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "W1-minimal-workspace-validates",
+  "constraint": "W1",
+  "kind": "normal",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "validate", "-workspace", "examples/first-workspace"],
+  "timeoutSeconds": 300,
+  "expect": {
+    "exitCode": 0,
+    "stdoutEndsWith": "ok"
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "W2-source-location",
+  "constraint": "W2",
+  "kind": "normal",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "source-index", "-workspace", "examples/first-workspace", "-subject-kind", "semantic-data", "-subject-id", "intake.request"],
+  "timeoutSeconds": 300,
+  "expect": {
+    "exitCode": 0,
+    "stdoutJSONSubset": {
+      "schemaVersion": "tei.cli.source-index/v0",
+      "ok": true,
+      "mode": "subject",
+      "result": {
+        "subject": {"kind": "semantic-data", "id": "intake.request"},
+        "workspace": {"name": "first_model_change", "formatVersion": 1}
+      }
+    },
+    "stdoutJSONArrayContains": [
+      {
+        "path": "result.artifacts",
+        "match": {"path": "semantic/intake/request.tei", "format": "tei"}
+      },
+      {
+        "path": "result.references",
+        "match": {
+          "artifactPath": "semantic/intake/request.tei",
+          "role": "definition",
+          "range": {"start": {"line": 3, "column": 6}, "end": {"line": 3, "column": 13}}
+        }
+      }
+    ]
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "W3-world-normalized-meaning",
+  "constraint": "W3",
+  "kind": "boundary",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "world", "-workspace", "examples/first-workspace"],
+  "timeoutSeconds": 300,
+  "expect": {
+    "exitCode": 0,
+    "stdoutJSONArrayContains": [
+      {"path": "applications", "match": {"id": "request_log", "semanticUses": ["intake"]}},
+      {"path": "semantics", "match": {"id": "intake"}}
+    ],
+    "stdoutContains": [
+      "\"id\": \"intake.request\"",
+      "\"symbol\": \"Request\"",
+      "\"id\": \"intake.request.request_id\"",
+      "\"type\": \"std.identifier\"",
+      "\"id\": \"intake.request.status\"",
+      "\"type\": \"std.code\""
+    ],
+    "stdoutNotContains": ["examples/first-workspace"]
+  }
+}
+```
