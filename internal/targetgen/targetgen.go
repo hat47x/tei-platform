@@ -431,6 +431,12 @@ func (r Resources) SelectForReader(reader Reader) ([]Rule, []goemit.Rule, []Skip
 				continue
 			}
 		}
+		if selected.NoOverlap {
+			if _, err := reader.periodKeyColumns(); err != nil {
+				skipped = append(skipped, SkippedRule{ID: selected.ID, Reason: err.Error()})
+				continue
+			}
+		}
 		needed := selectedAttributes(selected)
 		if !reader.fillsAll(needed) {
 			var missing []string

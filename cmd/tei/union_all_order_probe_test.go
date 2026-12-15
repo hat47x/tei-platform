@@ -1,28 +1,20 @@
 package main
 
 import (
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
-// In the `UNION` test the second SELECT returns the same rows as the first, so
-// `UNION ALL` repeats every key. The product refused it with
-// "the Contract Query returned two rows with the key 1", and the earlier commit
-// recorded that as "the key check stops the read before the shape is judged".
-//
-// Reading the order in cmd/tei/cli_view_environment.go shows that is backwards:
-// `validationread.FromHeaderDetail` is called first (line 432) and it accepts the
-// coverage it is given, so the shape is judged before any row is keyed; the
-// duplicate-key check runs afterwards (line 462) while the rows are being
-// collected. The refusal is therefore a statement about the *rows a partial read
-// returned*, not a shortcut past the shape judgement.
-//
-// This test fixes that order so the two are not confused again: a `UNION ALL`
-// read must be reported as partial, and what stops it is the repeated key, named
-// as such. The expectation comes from the SQL and the product's own key rule
-// (one row per key), not from the error text.
+// UNION ALL repeats each detail. The product first qualifies the read as
+// partial, then refuses the repeated key while collecting the rows. Generated
+// readers must also refuse the read before reporting a period conflict.
 func TestAUnionAllReadIsPartialAndStopsOnTheRepeatedKey(t *testing.T) {
-	binary, _ := noOverlapFixture(t)
+	binary, dsn := noOverlapFixture(t)
 	root := noOverlapUnionAllWorkspace(t)
 	if validated := runCLIProcessWithStreams(t, binary, "validate", "-workspace", root); validated.code != 0 {
 		t.Fatalf("the Workspace carrying UNION ALL did not validate: %s%s", validated.stdout, validated.stderr)
@@ -32,7 +24,7 @@ func TestAUnionAllReadIsPartialAndStopsOnTheRepeatedKey(t *testing.T) {
 	// failure's shape: it names the repeated key, which means the rows were
 	// returned and keyed, so the coverage had already been accepted as partial
 	// rather than refused.
-	report, got := runRowScopedProductView(t, binary, root, "1200")
+	report, got := runRowScopedProductView(t, binary, root, "1202")
 	if got.code == 0 {
 		t.Fatalf("UNION ALL returned each key twice but the CLI succeeded: %+v", report.Result)
 	}
@@ -40,9 +32,104 @@ func TestAUnionAllReadIsPartialAndStopsOnTheRepeatedKey(t *testing.T) {
 	if !strings.Contains(body, "two rows with the key") {
 		t.Fatalf("the failure does not name the repeated key, so it is not the key rule that stopped it:\n%s", body)
 	}
-	// The failure is the key rule, not a refusal of the partial read: the
-	// message names a key, and it does not say the read was refused as partial.
-	if strings.Contains(body, "VIEW_EXECUTION_FAILED") && !strings.Contains(body, "two rows with the key") {
-		t.Fatalf("the read was refused for another reason:\n%s", body)
+
+	// 1202's two real periods are apart. Comparing a line to a second
+	// occurrence of itself must not turn this into an observed overlap.
+	const reader = "sales_core/sales_core.order_line/find_by_order/sql/postgres"
+	server := startGeneratedServer(t, buildNoOverlapApplication(t, root, reader, noOverlapRuleID, "sales.order_line.quantity_positive"), dsn)
+	defer server.stop()
+	checkPeriodReadError(t, server, "1202", repeatedPeriodKey)
+	checkCompositePeriodKeys(t, binary, dsn, reader)
+}
+
+const repeatedPeriodKey = "the Contract Query returned two rows with the same key"
+
+func checkPeriodReadError(t *testing.T, server *generatedServer, order, want string) {
+	t.Helper()
+	// A mixed application serves the same read to the relation, rows and
+	// screen. A failed read must not leak the key through any of them.
+	client := &http.Client{Timeout: 20 * time.Second}
+	for _, path := range []string{"/relations", "/read", "/"} {
+		resp, err := client.Get(server.url + path + "?order_id=" + order)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusBadGateway || strings.TrimSpace(string(body)) != want {
+			t.Errorf("order %s %s: expected a redacted read error %q, got %d %s", order, path, want, resp.StatusCode, body)
+		}
 	}
+}
+
+// Use the same period and the same order_line_id throughout. Identity comes
+// from the declared key (line_number, period_group, item_code), not an ID
+// guessed from a column name, a group, or the period values.
+func checkCompositePeriodKeys(t *testing.T, binary, dsn, reader string) {
+	t.Helper()
+	root := noOverlapNullGroupWorkspace(t)
+	edit := func(path, old, replacement string) {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(replaceOnce(t, string(data), old, replacement)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base := filepath.Join(root, "databases", "sales-core")
+	mapping := filepath.Join(base, "persistence", "order-line.tei")
+	edit(mapping, "period_group storage varchar optional", "period_group storage varchar required")
+	edit(mapping, "    primary-key sales.order_line.order_line_id", `    primary-key sales.order_line.line_number
+    primary-key sales.order_line.period_group
+    primary-key sales.order_line.item_code`)
+	sqlPath := filepath.Join(base, "query-realizations", "order-line-find-by-order.sql")
+	edit(sqlPath, "FROM public.order_lines", "FROM public.order_lines JOIN (VALUES (1),(2)) AS copies(n) ON n = 1 OR order_id = 1212")
+
+	db := openIsolatedDatabase(t, dsn, noOverlapDatabase)
+	if _, err := db.Exec(`update public.order_lines set period_group = 'seed-' || order_line_id;
+		alter table public.order_lines drop constraint order_lines_pkey,
+			add primary key (line_number, period_group, item_code);
+		insert into public.order_lines (order_line_id, order_id, line_number, period_group,
+			item_code, quantity, unit_price, period_start, period_end)
+		select 21, parent, line, grp, item, 1, 10, date '2026-04-01', date '2026-04-30'
+		from (values (1210,1,'group','A'), (1210,1,'group','B'),
+		             (1211,1,'a/b','c'), (1211,1,'a','b/c'),
+		             (1212,1,'private','private'),
+		             (1213,1,'other','C'), (1213,2,'other','C'),
+		             (1214,1,'north','D'), (1214,1,'south','D')) as fixture(parent,line,grp,item)`); err != nil {
+		t.Fatal(err)
+	}
+	server := startGeneratedServer(t, buildNoOverlapApplication(t, root, reader, noOverlapRuleID), dsn)
+	defer server.stop()
+	for _, tc := range []struct{ order, want string }{
+		{"1210", "not-satisfied"}, // distinct last components, same group and days
+		{"1211", "undecided"},     // distinct groups even though joining their keys by slash would collide
+		{"1213", "not-satisfied"}, // distinct first components, same group and days
+		{"1214", "undecided"},     // distinct middle components, different groups
+	} {
+		report, got := runRowScopedProductView(t, binary, root, tc.order)
+		body := fetchRelationAnswers(t, server, tc.order)
+		if got.code != 0 || report.Result == nil || report.Result.Coverage != "partial" ||
+			report.Result.PerRelation[noOverlapRuleID] != tc.want || body.Coverage != "partial" || body.Answers[noOverlapRuleID] != tc.want {
+			t.Errorf("order %s: expected partial/%s, view=%s generated=%+v", tc.order, tc.want, got.stdout, body)
+		}
+	}
+	report, got := runRowScopedProductView(t, binary, root, "1212")
+	if got.code == 0 || report.Error == nil || !strings.Contains(report.Error.Message, "two rows with the key") {
+		t.Fatalf("the view must refuse a repeated composite key, got %s", got.stdout)
+	}
+	checkPeriodReadError(t, server, "1212", repeatedPeriodKey)
+
+	// A second column named line_number must not hide the repeated key
+	// behind the two different copy numbers.
+	edit(sqlPath, "    line_number,", "    line_number, copies.n AS line_number,")
+	edit(sqlPath, "ORDER BY line_number,", "ORDER BY public.order_lines.line_number,")
+	ambiguous := startGeneratedServer(t, buildNoOverlapApplication(t, root, reader, noOverlapRuleID), dsn)
+	defer ambiguous.stop()
+	checkPeriodReadError(t, ambiguous, "1212", "the Contract Query returned a repeated column name")
 }

@@ -70,6 +70,9 @@ type ReaderCoverage struct {
 	Basis string
 	// Reason says, when not Complete, the first condition that failed.
 	Reason string
+	// A partial read can still name each detail. Its persistence key must
+	// not be inferred from the group, the period, or a column called "id".
+	detailKey []core.CanonicalID
 	// PhysicalSchema and PhysicalTable are the qualified table the read is
 	// expected to come from.
 	PhysicalSchema string
@@ -257,9 +260,6 @@ func resolveReaderCoverage(loaded workspace.Result, sqlReading realization.Contr
 	if qualification.Complete {
 		out.Status = "complete"
 	}
-	if !qualification.Complete {
-		return out
-	}
 	var mapping *persistence.Mapping
 	for i := range loaded.World.Persistence {
 		candidate := &loaded.World.Persistence[i]
@@ -267,11 +267,20 @@ func resolveReaderCoverage(loaded workspace.Result, sqlReading realization.Contr
 			continue
 		}
 		if mapping != nil {
+			if !qualification.Complete {
+				return out // no unique key authority; keep the original coverage reason
+			}
 			out.Complete, out.Basis = false, ""
 			out.Reason = fmt.Sprintf("database %s declares more than one persistence mapping of %s", binding.Target.Database, targetData)
 			return out
 		}
 		mapping = candidate
+	}
+	if mapping != nil {
+		out.detailKey = append([]core.CanonicalID(nil), mapping.PrimaryKey...)
+	}
+	if !qualification.Complete {
+		return out
 	}
 	if mapping == nil || mapping.Table == "" {
 		out.Complete, out.Basis = false, ""
@@ -291,6 +300,31 @@ func resolveReaderCoverage(loaded workspace.Result, sqlReading realization.Contr
 		}
 	}
 	return out
+}
+
+// periodKeyColumns resolves the ordered key of the detail, not the item
+// whose periods are grouped. Each component needs exactly one result column.
+func (r Reader) periodKeyColumns() ([]string, error) {
+	if r.Coverage == nil || len(r.Coverage.detailKey) == 0 {
+		return nil, fmt.Errorf("reader %s needs a declared detail key to compare periods", r.ID)
+	}
+	mapped := make(map[core.CanonicalID]string, len(r.Columns))
+	seen := make(map[string]bool, len(r.Columns))
+	for _, col := range r.Columns {
+		if seen[col.Column] || mapped[col.Attribute] != "" {
+			return nil, fmt.Errorf("reader %s needs unambiguous result columns to compare periods", r.ID)
+		}
+		seen[col.Column] = true
+		mapped[col.Attribute] = col.Column
+	}
+	names := make([]string, len(r.Coverage.detailKey))
+	for i, key := range r.Coverage.detailKey {
+		names[i] = mapped[key]
+		if names[i] == "" {
+			return nil, fmt.Errorf("reader %s does not return detail key attribute %s", r.ID, key)
+		}
+	}
+	return names, nil
 }
 
 // DeclaredReaders returns the PostgreSQL readers the Workspace declares. It is
