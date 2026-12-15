@@ -816,6 +816,8 @@ async function loadWorkspace() {
   pinnedVersion = null;
   element("xead-result").replaceChildren();
   element("xead-status").textContent = "未取得";
+  element("settings-result").replaceChildren();
+  element("settings-status").textContent = "未取得";
   commandContext = panel.beginContext();
   ++inspectionEpoch;
   selected = null;

@@ -49,6 +49,7 @@ export const EXPECTED_LIMIT_PHRASES = [
   "no current operational value",
   "read-only",
   "the initial value is design data",
+  "authoring candidate; this view is not accepted meaning and carries no Owner acceptance",
 ] as const;
 
 // OWNER_MARKS are the three words the design writes in `owner=`.
@@ -91,6 +92,9 @@ export function readSettingsDesignView(
       const r = row as Record<string, unknown>;
       if (typeof r.name !== "string" || typeof r.type !== "string") return null;
       if (typeof r.required !== "boolean" || typeof r.hasInitial !== "boolean")
+        return null;
+      // A secret row may describe the field, not carry its initial value.
+      if (r.secret === true && (r.hasInitial || r.initial !== undefined))
         return null;
       rows.push({
         name: r.name,
