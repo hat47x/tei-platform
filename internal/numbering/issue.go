@@ -80,7 +80,8 @@ func (e *Exhausted) HasEffectUnknown() bool { return false }
 var _ failure.Failure = (*Exhausted)(nil)
 
 // ErrNumberingConflict reports that the counter changed between the read and the
-// write. X-TEA wrote the counter back with an optimistic check on UPDCOUNTER and
+// write. Issue re-reads and retries it (bounded) for a store that commits on its
+// own, so a caller sees it only when the bound is exhausted or on a joined store. X-TEA wrote the counter back with an optimistic check on UPDCOUNTER and
 // never inspected the result (D:Session.java L1995–2002), so a concurrent caller
 // silently lost the issuance and two records could carry the same number. Here a
 // conflict is reported, and the caller decides whether to retry.
@@ -125,7 +126,8 @@ func (c Contract) Issue(ctx context.Context, store CounterStore, ruleID string, 
 	if store == nil {
 		return "", fmt.Errorf("%w: no counter store is configured", ErrNumbering)
 	}
-	if _, joined := store.(JoinedStore); joined != (c.Gaps == GapsNotAllowed) {
+	_, joined := store.(JoinedStore)
+	if joined != (c.Gaps == GapsNotAllowed) {
 		return "", fmt.Errorf("%w: rule %q declares gaps %s: not-allowed needs a store joined to the business transaction, allowed a store that commits on its own", ErrNumbering, ruleID, c.Gaps)
 	}
 	if ruleID == "" || strings.Contains(ruleID, "|") {
@@ -133,6 +135,11 @@ func (c Contract) Issue(ctx context.Context, store CounterStore, ruleID string, 
 	}
 	if businessDate.IsZero() {
 		return "", fmt.Errorf("%w: rule %q: no business date is given", ErrNumbering, ruleID)
+	}
+	// The period key and the date part read the calendar fields of the date, which
+	// depend on its Location; one instant in two zones would open two counters.
+	if businessDate.Location() != time.UTC {
+		return "", fmt.Errorf("%w: rule %q: the business date must be in UTC (it is a calendar date, not an instant), got %s", ErrNumbering, ruleID, businessDate.Location())
 	}
 
 	key := ruleID
@@ -154,27 +161,44 @@ func (c Contract) Issue(ctx context.Context, store CounterStore, ruleID string, 
 		datePart = businessDate.Format("20060102")
 	}
 
-	state, version, err := store.Load(ctx, key)
-	if err != nil {
-		return "", fmt.Errorf("load counter %q: %w", key, err)
+	// A store that commits on its own can lose a race between its Load and Save
+	// to another issuer of the same counter. Nothing was written then, so the
+	// issuance is read again; a joined store holds a lock and never loses it.
+	attempts := 1
+	if !joined {
+		attempts = maxIssueAttempts
 	}
-	value, next, err := c.NextValue(state)
-	if err != nil {
-		var exhausted *Exhausted
-		if errors.As(err, &exhausted) {
-			exhausted.Rule = ruleID
+	for attempt := 1; ; attempt++ {
+		state, version, err := store.Load(ctx, key)
+		if err != nil {
+			return "", fmt.Errorf("load counter %q: %w", key, err)
 		}
-		return "", err
+		value, next, err := c.NextValue(state)
+		if err != nil {
+			var exhausted *Exhausted
+			if errors.As(err, &exhausted) {
+				exhausted.Rule = ruleID
+			}
+			return "", err
+		}
+		number, err := c.format(datePart, value)
+		if err != nil {
+			return "", err
+		}
+		err = store.Save(ctx, key, version, next)
+		if err == nil {
+			return number, nil
+		}
+		if !errors.Is(err, ErrNumberingConflict) || attempt >= attempts {
+			return "", fmt.Errorf("advance counter %q: %w", key, err)
+		}
 	}
-	number, err := c.format(datePart, value)
-	if err != nil {
-		return "", err
-	}
-	if err := store.Save(ctx, key, version, next); err != nil {
-		return "", fmt.Errorf("advance counter %q: %w", key, err)
-	}
-	return number, nil
 }
+
+// maxIssueAttempts bounds the re-reads of a store that commits on its own. Each
+// lost race means another issuer advanced the counter, so the bound is the number
+// of issuers that can overtake one call; beyond it the conflict is reported.
+const maxIssueAttempts = 64
 
 // MemoryCounterStore keeps counters in memory with versions, for tests and for a
 // reference wiring. It is not durable and joins no transaction.

@@ -4,6 +4,18 @@
 //
 // A declared rule is issued with Contract.Issue: it takes the operation's one
 // business date and a CounterStore whose commit unit matches the declared gaps.
+// The business date is a calendar date held in UTC: the period key and the date
+// part read its calendar fields, so a date in another Location is refused rather
+// than read as another day. Concurrent issuers of a rule on a store that commits
+// on its own re-read after a lost race (bounded), so they get distinct numbers.
+//
+// A reset restarts the counter, so the same number is issued again in the next
+// period. With a date part that is a design error when the date part is coarser
+// than the reset period (reset monthly with date part year). With no date part
+// the repeat is the declared meaning of the reset (#5798: 2026-12-31 gives 6 and
+// 2027-01-01 gives 1); uniqueness across periods is then the declaration's to
+// keep, for example through a prefix or by reading the number together with its
+// business date.
 //
 // X-TEA's Session.getNextNumber read a row, formatted the current value with a
 // digit count and a prefix, optionally appended a modulus-10 check digit, then
@@ -20,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 )
 
 // Overflow is the value a numbering-overflow column may carry. A counter never
@@ -83,10 +96,11 @@ func (c Contract) validate() error {
 	default:
 		return fmt.Errorf("%w: unsupported check digit %q", ErrNumbering, c.CheckDigit)
 	}
+	if err := refuseWrap(c.Overflow); err != nil {
+		return err
+	}
 	switch c.Overflow {
 	case "", OverflowStop:
-	case "wrap":
-		return fmt.Errorf(`%w: numbering-overflow "wrap" is no longer supported, because a wrapped counter reissues used numbers: remove the value (or write "stop"), so that a full counter is refused as sequence-exhausted; if the sequence must restart, declare numbering-reset (yearly, monthly, or daily) with numbering-date-part, otherwise widen numbering-digits`, ErrNumbering)
 	default:
 		return fmt.Errorf("%w: unsupported overflow behaviour %q", ErrNumbering, c.Overflow)
 	}
@@ -100,12 +114,35 @@ func (c Contract) validate() error {
 	default:
 		return fmt.Errorf("%w: unsupported reset %q", ErrNumbering, c.Reset)
 	}
+	// A date part longer-lived than the reset period repeats numbers: reset
+	// monthly with date part year gives 2026001 in January and again in February.
+	// With no date part the number repeats across periods too, and that is the
+	// declared meaning of a reset (#5798: 2026-12-31 is 6, 2027-01-01 is 1); the
+	// declaration owns uniqueness then, e.g. by also keying on the period.
+	if c.DatePart != DatePartNone && c.Reset != "" && c.Reset != ResetNever && resetSpan[c.Reset] < datePartSpan[c.DatePart] {
+		return fmt.Errorf("%w: reset %s restarts the counter inside one %s, so the number would repeat: declare a date part no coarser than the reset period (or reset never)", ErrNumbering, c.Reset, c.DatePart)
+	}
 	switch c.Gaps {
 	case "", GapsAllowed, GapsNotAllowed:
 	default:
 		return fmt.Errorf("%w: unsupported gaps policy %q", ErrNumbering, c.Gaps)
 	}
 	return nil
+}
+
+// resetSpan and datePartSpan order the periods by length: day, month, year.
+var (
+	resetSpan    = map[Reset]int{ResetDaily: 1, ResetMonthly: 2, ResetYearly: 3}
+	datePartSpan = map[DatePart]int{DatePartDay: 1, DatePartMonth: 2, DatePartYear: 3}
+)
+
+// refuseWrap reports a declaration that still asks for a wrap, however it is
+// capitalised, with how to migrate.
+func refuseWrap(overflow Overflow) error {
+	if !strings.EqualFold(string(overflow), "wrap") {
+		return nil
+	}
+	return fmt.Errorf(`%w: numbering-overflow "wrap" is no longer supported, because a wrapped counter reissues used numbers: remove the value (or write "stop"), so that a full counter is refused as sequence-exhausted; if the sequence must restart, declare numbering-reset (yearly, monthly, or daily) with numbering-date-part, otherwise widen numbering-digits`, ErrNumbering)
 }
 
 // Limit is the largest value the width holds.

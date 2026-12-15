@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -228,5 +229,39 @@ func TestLoadRequiresARuleID(t *testing.T) {
 	}
 	if err := store.Save(context.Background(), "", 0, numbering.State{Current: 1}); err == nil {
 		t.Fatal("an empty rule id was accepted by Save")
+	}
+}
+
+// TestConcurrentIssuersGetDistinctNumbers checks that eight issuers of one rule on a store that commits on its
+// own all succeed and get exactly 1..8: a lost race between a read and a write is
+// retried, not reported. The expected numbers are written out, not read from the
+// store.
+func TestConcurrentIssuersGetDistinctNumbers(t *testing.T) {
+	store := openStore(t)
+	ctx := context.Background()
+	contract := numbering.Contract{Digits: 3, Reset: numbering.ResetNever, Gaps: numbering.GapsAllowed}
+	const issuers = 8
+	numbers := make([]string, issuers)
+	errs := make([]error, issuers)
+	var wg sync.WaitGroup
+	for i := 0; i < issuers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			numbers[i], errs[i] = contract.Issue(ctx, store, "order", time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC))
+		}()
+	}
+	wg.Wait()
+	got := map[string]bool{}
+	for i := range numbers {
+		if errs[i] != nil {
+			t.Fatalf("issuer %d: %v", i, errs[i])
+		}
+		got[numbers[i]] = true
+	}
+	for _, want := range []string{"001", "002", "003", "004", "005", "006", "007", "008"} {
+		if !got[want] {
+			t.Fatalf("numbers %v lack %s", numbers, want)
+		}
 	}
 }

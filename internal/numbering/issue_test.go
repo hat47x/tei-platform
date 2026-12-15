@@ -3,6 +3,8 @@ package numbering_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -141,5 +143,93 @@ func TestIssueRefusesWhatItCannotHonour(t *testing.T) {
 	}
 	if number, err := notAllowed.Issue(ctx, joined, "order", date); err != nil || number != "001" {
 		t.Fatalf("number=%q err=%v", number, err)
+	}
+}
+
+// TestIssueRefusesADatePartCoarserThanTheResetPeriod checks that a number cannot
+// repeat because its date part outlives the counter: monthly with a year prints
+// 2026001 in January and again in February. Equal or finer date parts, and reset
+// never, are accepted.
+func TestIssueRefusesADatePartCoarserThanTheResetPeriod(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		reset  numbering.Reset
+		part   numbering.DatePart
+		refuse bool
+	}{
+		{numbering.ResetMonthly, numbering.DatePartYear, true},
+		{numbering.ResetDaily, numbering.DatePartYear, true},
+		{numbering.ResetDaily, numbering.DatePartMonth, true},
+		{numbering.ResetYearly, numbering.DatePartYear, false},
+		{numbering.ResetYearly, numbering.DatePartMonth, false},
+		{numbering.ResetMonthly, numbering.DatePartMonth, false},
+		{numbering.ResetDaily, numbering.DatePartDay, false},
+		{numbering.ResetNever, numbering.DatePartYear, false},
+		{numbering.ResetYearly, numbering.DatePartNone, false}, // 2026-12-31 is 6, 2027-01-01 is 1 (#5798)
+	}
+	for _, c := range cases {
+		contract := allowed(3, c.reset)
+		contract.DatePart = c.part
+		store := numbering.NewMemoryCounterStore()
+		_, err := contract.Issue(ctx, store, "order", day("2026-11-24"))
+		if c.refuse != errors.Is(err, numbering.ErrNumbering) || (!c.refuse && err != nil) {
+			t.Fatalf("reset %s date part %q: err=%v", c.reset, c.part, err)
+		}
+		if _, version, _ := store.Load(ctx, "order|2026"); c.refuse && version != 0 {
+			t.Fatalf("reset %s date part %q: a refused issuance wrote", c.reset, c.part)
+		}
+	}
+}
+
+// TestIssueRefusesABusinessDateNotInUTC checks that one instant does not open a
+// different counter or print a different date depending on the zone it is
+// written in: 2026-12-31 23:30 UTC is 2027-01-01 08:30 in Tokyo.
+func TestIssueRefusesABusinessDateNotInUTC(t *testing.T) {
+	ctx := context.Background()
+	instant := time.Date(2026, 12, 31, 23, 30, 0, 0, time.UTC)
+	contract := allowed(3, numbering.ResetYearly)
+	contract.DatePart = numbering.DatePartYear
+	store := numbering.NewMemoryCounterStore()
+	if number, err := contract.Issue(ctx, store, "order", instant); err != nil || number != "2026001" {
+		t.Fatalf("utc: %q err=%v", number, err)
+	}
+	tokyo := instant.In(time.FixedZone("JST", 9*3600))
+	if number, err := contract.Issue(ctx, store, "order", tokyo); !errors.Is(err, numbering.ErrNumbering) || number != "" {
+		t.Fatalf("tokyo: %q err=%v", number, err)
+	}
+	if state, _, _ := store.Load(ctx, "order|2027"); state.Current != 0 {
+		t.Fatal("the other zone opened a counter of its own")
+	}
+}
+
+// TestConcurrentIssuersOfOneRuleGetDistinctNumbers checks that a store that
+// commits on its own does not surface the lost race: eight issuers all succeed
+// and the numbers are exactly 1..8.
+func TestConcurrentIssuersOfOneRuleGetDistinctNumbers(t *testing.T) {
+	ctx := context.Background()
+	store := numbering.NewMemoryCounterStore()
+	const issuers = 8
+	numbers := make([]string, issuers)
+	errs := make([]error, issuers)
+	var wg sync.WaitGroup
+	for i := 0; i < issuers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			numbers[i], errs[i] = allowed(3, numbering.ResetNever).Issue(ctx, store, "order", day("2026-11-24"))
+		}()
+	}
+	wg.Wait()
+	seen := map[string]bool{}
+	for i := range numbers {
+		if errs[i] != nil {
+			t.Fatalf("issuer %d: %v", i, errs[i])
+		}
+		seen[numbers[i]] = true
+	}
+	for want := 1; want <= issuers; want++ {
+		if !seen[fmt.Sprintf("%03d", want)] {
+			t.Fatalf("numbers %v are not 1..%d", numbers, issuers)
+		}
 	}
 }

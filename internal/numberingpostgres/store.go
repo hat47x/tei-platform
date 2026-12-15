@@ -36,9 +36,11 @@ type Store struct {
 //
 // The same invariant the SQLite store holds is kept here, but by a different
 // mechanism: SQLite relies on _txlock=immediate and one connection to keep two
-// writers apart, while PostgreSQL relies on the conditional WHERE clause alone.
-// There is therefore no need for a single connection, and the pool is left at its
-// default.
+// writers apart. PostgreSQL keeps a store that commits on its own apart with the
+// conditional WHERE clause on the version (numbering.Contract.Issue re-reads
+// after a lost race), and a store joined by InTx with a row lock (SELECT ... FOR
+// UPDATE) held until the business transaction ends. There is therefore no need
+// for a single connection, and the pool is left at its default.
 func Open(ctx context.Context, dsn, table string) (*Store, error) {
 	if dsn == "" {
 		return nil, fmt.Errorf("numbering store: postgres dsn is required")
