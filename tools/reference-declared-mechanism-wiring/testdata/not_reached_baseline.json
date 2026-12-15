@@ -115,7 +115,7 @@
   "internal/plugin/inputprofile": 4,
   "internal/plugin/runtime": 50,
   "internal/plugin/transform": 15,
-  "internal/projectindex": 1,
+  "internal/projectindex": 2,
   "internal/query": 20,
   "internal/query/analyzer": 2,
   "internal/query/standard": 2,

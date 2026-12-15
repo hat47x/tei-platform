@@ -77,6 +77,8 @@ var ErrEdited = errors.New("published generation was changed after it was writte
 
 // ErrUnowned marks a refusal to write into a directory that exists without a
 // manifest, so Publish cannot tell whether its contents are a generation's.
+// The refusal names its remedy: a first generation writes into a directory that
+// does not exist yet, or one with valid records from a previous generation.
 var ErrUnowned = errors.New("output directory holds no generation manifest")
 
 // Publish writes gen into dir.
@@ -173,7 +175,13 @@ func readPrevious(dir string) (record.Manifest, record.InputRecord, bool, error)
 	raw, err := os.ReadFile(filepath.Join(dir, ManifestName))
 	if err != nil {
 		if os.IsNotExist(err) {
-			return record.Manifest{}, record.InputRecord{}, false, fmt.Errorf("%w: %s", ErrUnowned, dir)
+			// The caller is told what to do, not only what is missing: a first
+			// generation needs a directory that does not exist yet, or one that
+			// has valid records from a previous generation. Naming only the missing
+			// file leaves a first-time caller guessing which of the two it has.
+			return record.Manifest{}, record.InputRecord{}, false,
+				fmt.Errorf("%w: %s; name an output directory that does not exist yet, or reuse an output directory with valid records from a previous generation (including %s); do not create a manifest by hand",
+					ErrUnowned, dir, ManifestName)
 		}
 		return record.Manifest{}, record.InputRecord{}, false, err
 	}

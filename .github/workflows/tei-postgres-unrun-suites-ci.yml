@@ -30,6 +30,7 @@ on:
       - 'cmd/tei/cli_view.go'
       - 'cmd/tei/cli_collection_save.go'
       - 'cmd/tei/cli_collection_save_pg_test.go'
+      - 'cmd/tei/cli_collection_refusal_parity_pg_test.go'
       - 'cmd/tei/cli_collection_save_receipt_pg_test.go'
       - 'cmd/tei/cli_collection_receipt_identity_pg_test.go'
       - 'cmd/tei/undecided_read_attempt_real_db_test.go'
@@ -652,6 +653,19 @@ jobs:
             ./internal/driver/validationread | tee -a "$log"
           go test -count=1 -v -timeout 10m -run 'TestStandardCRUDUpdateAgainstIsolatedPostgres' \
             ./internal/driver | tee -a "$log"
+          # The business rules of a detail-set save answer BOTH entrances (the
+          # Studio screen and the CLI): the same record must produce the same
+          # COLLECTION_INPUT_* code, so no entrance re-declares the rule.
+          go test -count=1 -v -timeout 10m -run '^TestBothEntrancesAnswerTheSameContractRefusal$' \
+            ./cmd/tei | tee -a "$log"
+          grep -Eq '^--- PASS: TestBothEntrancesAnswerTheSameContractRefusal \(' "$log" || {
+            echo 'the Studio and CLI entrances did not answer the same contract refusal' >&2
+            exit 1
+          }
+          if grep -Eq '^[[:space:]]*--- SKIP: TestBothEntrancesAnswerTheSameContractRefusal' "$log"; then
+            echo 'the entrance parity test skipped; the DSN did not reach it' >&2
+            exit 1
+          fi
           # A Relation Query must actually run: the statement it builds joins
           # several tables, so only a server can tell a correct join from a
           # string that merely looks like one (#4120).
