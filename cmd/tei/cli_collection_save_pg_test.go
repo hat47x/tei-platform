@@ -154,7 +154,7 @@ func TestTheCLIRunsACollectionSaveThroughTheStudioComposition(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &report); err != nil {
 			t.Fatalf("invalid CLI JSON: %v (%s)", err, out)
 		}
-		if report.SchemaVersion != "tei.cli.collection-save/v0" {
+		if report.SchemaVersion != "tei.cli.collection-save/v1" {
 			t.Fatalf("schemaVersion=%q", report.SchemaVersion)
 		}
 		if !report.OK {
@@ -674,6 +674,53 @@ func TestTheCLIRunsACollectionSaveThroughTheStudioComposition(t *testing.T) {
 		}
 	})
 
+	t.Run("a failed commit is an unknown effect and a refusal before the write is not", func(t *testing.T) {
+		// A deferred constraint trigger fails at COMMIT and nowhere earlier. The
+		// client cannot tell that from a lost answer, so it must not report a
+		// refusal.
+		for _, statement := range []string{
+			`create function public.xtea_fail_at_commit() returns trigger language plpgsql as $$ begin raise exception 'refused at commit'; end $$`,
+			`create constraint trigger xtea_fail_at_commit after insert on public.xtea_order_lines deferrable initially deferred for each row execute function public.xtea_fail_at_commit()`,
+		} {
+			if _, err := db.ExecContext(ctx, statement); err != nil {
+				t.Fatalf("install the commit failure: %v", err)
+			}
+		}
+		defer func() {
+			if _, err := db.ExecContext(ctx, `drop function public.xtea_fail_at_commit() cascade`); err != nil {
+				t.Errorf("remove the commit failure: %v", err)
+			}
+		}()
+		type refusal struct {
+			Code          string `json:"code"`
+			Retryable     string `json:"retryable"`
+			EffectUnknown bool   `json:"effectUnknown"`
+		}
+		save := func(rows ...map[string]any) (int, refusal, string) {
+			code, out := run(t, "collection-save",
+				"-workspace", workspacePath,
+				"-operation", operationID,
+				"-record", recordOf(readDigest("9101"), rows...))
+			var report struct {
+				Error refusal `json:"error"`
+			}
+			if err := json.Unmarshal([]byte(out), &report); err != nil {
+				t.Fatalf("invalid CLI JSON: %v (%s)", err, out)
+			}
+			return code, report.Error, out
+		}
+
+		code, got, out := save(map[string]any{"sales.order_line.order_line_id": int64(7901), "sales.order_line.quantity": "1", "sales.order_line.amount": "1"})
+		if code != 2 || got != (refusal{Code: "COMMAND_EFFECT_UNKNOWN", Retryable: "lookup_first", EffectUnknown: true}) {
+			t.Fatalf("a failed commit answered exit=%d %s", code, out)
+		}
+
+		code, got, out = save(map[string]any{"sales.order_line.no_such_attribute": "1"})
+		if code != 1 || got != (refusal{Code: "COLLECTION_SAVE_FAILED"}) {
+			t.Fatalf("a refusal before the write answered exit=%d %s", code, out)
+		}
+	})
+
 	t.Run("an operation without a detail set refuses the rows", func(t *testing.T) {
 		code, out := run(t, "collection-save",
 			"-workspace", workspacePath,
@@ -705,7 +752,7 @@ func TestTheCLIRunsACollectionSaveThroughTheStudioComposition(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &refusal); err != nil {
 			t.Fatalf("invalid refusal JSON: %v (%s)", err, out)
 		}
-		if refusal.SchemaVersion != "tei.cli.collection-save/v0" || refusal.OK {
+		if refusal.SchemaVersion != "tei.cli.collection-save/v1" || refusal.OK {
 			t.Fatalf("refusal envelope = %+v", refusal)
 		}
 	})
