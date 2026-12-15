@@ -2,6 +2,7 @@ package okf
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -140,5 +141,25 @@ func TestStructuralBundleWithComputationAndLogs(t *testing.T) {
 		if concept.Path == "attesters/sql_equality.py" {
 			t.Fatal("a non-Markdown file must not be read as a concept")
 		}
+	}
+}
+
+func TestFootnotesFollowFirstUseThenUncitedDefinitions(t *testing.T) {
+	body := "[^prior]: defined before use\n" +
+		"[^unused-z]: no citation\n" +
+		"Cost[^z][^a], again[^z].\n" +
+		"See[^prior] or [^missing].\n" +
+		"[^a]: second\n[^z]: first\n" +
+		"[^unused-a]: also uncited\n[^unused-z]: repeated definition\n"
+	want := []bodyFootnote{
+		{Label: "z", Uses: 2, Defined: true, Line: 10},
+		{Label: "a", Uses: 1, Defined: true, Line: 10},
+		{Label: "prior", Uses: 1, Defined: true, Line: 11},
+		{Label: "missing", Uses: 1, Line: 11},
+		{Label: "unused-z", Defined: true},
+		{Label: "unused-a", Defined: true},
+	}
+	if got := scanBody(body, 8).Footnotes; !slices.Equal(got, want) {
+		t.Fatalf("footnotes = %+v, want %+v", got, want)
 	}
 }
