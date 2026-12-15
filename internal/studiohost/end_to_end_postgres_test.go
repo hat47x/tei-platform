@@ -3,8 +3,10 @@ package studiohost_test
 import (
 	"context"
 	"database/sql"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -43,6 +45,67 @@ func referenceWorkspaceRoot(t *testing.T) string {
 	return root
 }
 
+// executionWorkspaceRoot copies the standard-crud negative fixture and edits the
+// copy into a workspace a write can run against. The fixture itself stays the
+// negative it documents: it stores sales.order in two databases (the second is a
+// write-only archive) and declares no Contract, so no update scope can derive.
+// The copy drops the archive alias and requires a Contract that writes only the
+// attributes this test updates.
+func executionWorkspaceRoot(t *testing.T) string {
+	t.Helper()
+	src := referenceWorkspaceRoot(t)
+	dst := filepath.Join(t.TempDir(), "workspace")
+	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, 0o644)
+	})
+	if err != nil {
+		t.Fatalf("copy fixture: %v", err)
+	}
+
+	appPath := filepath.Join(dst, "applications", "ledger", "application.tei")
+	raw, err := os.ReadFile(appPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	archive := "\n    database archive {\n        target sales_archive\n        access write\n    }\n"
+	salesAccess := "        target sales_core\n        access read-write\n"
+	if strings.Count(text, archive) != 1 || strings.Count(text, salesAccess) != 1 {
+		t.Fatalf("the fixture's ledger application no longer has the shape this test edits:\n%s", text)
+	}
+	text = strings.Replace(text, archive, "", 1)
+	text = strings.Replace(text, salesAccess,
+		salesAccess+"        requires {\n            contract sales_core.order ^1\n        }\n", 1)
+	if err := os.WriteFile(appPath, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	contracts := filepath.Join(dst, "databases", "sales-core", "contracts")
+	if err := os.MkdirAll(contracts, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	contract := "contract sales_core.order v1.0 {\n    write sales.order.status\n}\n"
+	if err := os.WriteFile(filepath.Join(contracts, "order.tei"), []byte(contract), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dst
+}
+
 // singleAdapter hands one adapter to every binding, which is what a Host with a
 // single writable database composes.
 type singleAdapter struct{ adapter *standardadapter.Adapter }
@@ -62,7 +125,7 @@ func TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres(t *testing.T) {
 		t.Fatal("refusing to create public.orders without the explicit disposable database confirmation")
 	}
 
-	root := referenceWorkspaceRoot(t)
+	root := executionWorkspaceRoot(t)
 	loaded, err := workspace.Load(root)
 	if err != nil {
 		t.Fatalf("load reference standard-crud: %v", err)
