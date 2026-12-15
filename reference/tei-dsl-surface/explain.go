@@ -82,10 +82,9 @@ type Explanation struct {
 // of the explanation: a review of a refused source must still show where the
 // refusal is and what the reader had understood before it.
 func ExplainSource(source []byte) Explanation {
-	explanation := Explanation{}
 	forms, readErr := Read(source)
-	explanation.Forms = explainForms(forms)
 	if readErr != nil {
+		explanation := Explanation{Forms: explainForms(forms)}
 		if diagnostics, ok := readErr.(*Diagnostics); ok {
 			explanation.Diagnostics = append(explanation.Diagnostics, diagnostics.Sorted()...)
 		} else {
@@ -93,7 +92,14 @@ func ExplainSource(source []byte) Explanation {
 		}
 		return explanation
 	}
-	explanation.Forms = explainForms(forms)
+	return ExplainForms(forms)
+}
+
+// ExplainForms explains already-read forms. A caller that read several files
+// (or a Markdown region) passes the combined forms, so a refused multi-file
+// source is explained the same way a single-file source is.
+func ExplainForms(forms []Form) Explanation {
+	explanation := Explanation{Forms: explainForms(forms)}
 	expanded, expansions, expansionDiags := ExpandWithProvenance(forms)
 	explanation.Expansions = expansions
 	if len(expansionDiags) > 0 {
@@ -115,11 +121,18 @@ func ExplainSource(source []byte) Explanation {
 // ExplainWorkspace explains an already lowered Workspace. The Shell uses this
 // path because it keeps the Workspace, not the source bytes.
 func ExplainWorkspace(workspace *Workspace) Explanation {
+	// The authored forms are what the author wrote; the expanded Forms carry
+	// the call site span but not the macro declarations. A Workspace lowered
+	// from a source keeps both, so the packet shows the authored view and the
+	// expansion trace together. A Workspace loaded by the product loader keeps
+	// neither and explains its lowered view only.
+	forms := workspace.Forms
 	var trace []MacroExpansion
-	if workspace != nil && len(workspace.AuthoredForms) > 0 {
+	if len(workspace.AuthoredForms) > 0 {
+		forms = workspace.AuthoredForms
 		_, trace, _ = ExpandWithProvenance(workspace.AuthoredForms)
 	}
-	return explainWorkspace(workspace, explainForms(workspace.Forms), trace)
+	return explainWorkspace(workspace, explainForms(forms), trace)
 }
 
 func explainWorkspace(workspace *Workspace, forms []ExplainedForm, expansions []MacroExpansion) Explanation {

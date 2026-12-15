@@ -204,3 +204,80 @@ func TestDslCommandRefusesBadArguments(t *testing.T) {
 		t.Fatalf("code=%d err=%v", code, err)
 	}
 }
+
+// TestDslCommandExplainsASource drives `tei dsl -explain` on the integration
+// fixture. The expected substrings are written here: the packet must show the
+// authored macro call (not the generated data) in the reader forms, the
+// expansion that produced the generated data, and a rule with its selected
+// implementation. Exit 0: the source is not refused.
+func TestDslCommandExplainsASource(t *testing.T) {
+	root := filepath.Join("..", "..", "reference", "tei-dsl-surface", "fixtures")
+	var out bytes.Buffer
+	code, err := runDslCommand([]string{
+		"-file", filepath.Join(root, "integration.demo.dsl"),
+		"-explain",
+	}, &out)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v", code, err)
+	}
+	packet := out.String()
+	if !strings.Contains(packet, "| 12 | 1 | `defline` |") {
+		t.Errorf("the reader forms do not show the authored macro call:\n%s", packet)
+	}
+	if !strings.Contains(packet, "| 12 | `defline` | 0 | data |") {
+		t.Errorf("the expansion trace does not tie line 12 to the generated data")
+	}
+	if !strings.Contains(packet, "`demo.ticket.qty_at_most`") || !strings.Contains(packet, "`tei.number.at-most`") {
+		t.Errorf("the rule table lacks the rule or its implementation")
+	}
+}
+
+// TestDslCommandExplainsARefusedSource keeps the review path for a refusal:
+// the packet is written and the exit is 1, so a caller that captures stdout
+// still receives the diagnostics with their positions.
+func TestDslCommandExplainsARefusedSource(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "broken.dsl")
+	if err := os.WriteFile(path, []byte("namespace demo\n\ndata D\n  attribute a std.text bogus\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	code, err := runDslCommand([]string{"-file", path, "-explain"}, &out)
+	if code != 1 {
+		t.Fatalf("code=%d err=%v", code, err)
+	}
+	packet := out.String()
+	if !strings.Contains(packet, "## Diagnostics") || !strings.Contains(packet, "`E_ATTRIBUTE_MODIFIER`") || !strings.Contains(packet, "| 4 | 24 |") {
+		t.Fatalf("packet lacks the refusal with its position:\n%s", packet)
+	}
+}
+
+// TestDslCommandExplainJSONWritesThePacket drives the JSON path: the same
+// fields the Markdown shows, machine-readable.
+func TestDslCommandExplainJSONWritesThePacket(t *testing.T) {
+	root := filepath.Join("..", "..", "reference", "tei-dsl-surface", "fixtures")
+	var out bytes.Buffer
+	code, err := runDslCommand([]string{
+		"-file", filepath.Join(root, "integration.demo.dsl"),
+		"-explain", "-json",
+	}, &out)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v", code, err)
+	}
+	var packet struct {
+		Namespace  string `json:"namespace"`
+		Digest     string `json:"digest"`
+		Expansions []struct {
+			Macro string `json:"macro"`
+			Round int    `json:"round"`
+		} `json:"expansions"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &packet); err != nil {
+		t.Fatalf("decode: %v out=%s", err, out.String())
+	}
+	if packet.Namespace != "demo" || !strings.HasPrefix(packet.Digest, "sha256:") {
+		t.Fatalf("packet=%+v", packet)
+	}
+	if len(packet.Expansions) != 1 || packet.Expansions[0].Macro != "defline" {
+		t.Fatalf("expansions=%+v", packet.Expansions)
+	}
+}

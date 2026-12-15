@@ -108,6 +108,7 @@ func (s *Shell) Run(in io.Reader) (ShellExit, error) {
 // checks the line against the commands the Shell actually has.
 var shellHelpCommands = []string{
 	":show rules|roles|operators|implementations|data|types|mappings|namespace|examples",
+	":explain [file]",
 	":why <rule>",
 	":check-roles",
 	":check-references",
@@ -144,6 +145,8 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 		fmt.Fprintln(s.Out, "bye")
 		s.quit = true
 		return ShellOK, nil
+	case ":explain":
+		return s.explain(fields)
 	case ":rows":
 		return s.rows(fields)
 	case ":rows-csv":
@@ -919,4 +922,31 @@ func canonicalJSON(v any) (string, error) {
 		return "", err
 	}
 	return string(b), nil
+}
+
+// explain renders the comprehension projection. Without a file it explains the
+// loaded Workspace: the forms the author wrote, every rule with its subject,
+// operator, implementation and scope, the type chains, and the macro calls
+// that generated which declarations. With a file it explains that file's
+// source instead, which is the review path for a source that was refused: the
+// diagnostics appear in the packet with their positions.
+func (s *Shell) explain(fields []string) (ShellExit, error) {
+	if len(fields) > 2 {
+		return ShellError, fmt.Errorf(":explain takes an optional source file")
+	}
+	var explanation Explanation
+	if len(fields) == 2 {
+		data, err := os.ReadFile(fields[1])
+		if err != nil {
+			return ShellError, err
+		}
+		explanation = ExplainSource(data)
+	} else {
+		explanation = ExplainWorkspace(s.Workspace)
+	}
+	fmt.Fprint(s.Out, explanation.Markdown())
+	if len(explanation.Diagnostics) > 0 {
+		return ShellError, fmt.Errorf("the explained source is refused; the diagnostics are in the packet above")
+	}
+	return ShellOK, nil
 }

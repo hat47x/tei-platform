@@ -40,6 +40,7 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 	projectNative := fs.Bool("project-native", false, "write types and data as the native .tei grammar and exit")
 	projectExamples := fs.Bool("project-examples", false, "write example tables as tei: example Markdown and exit")
 	checkProjectability := fs.Bool("check-projectability", false, "list declarations the product rule-authoring surface would refuse and exit")
+	explain := fs.Bool("explain", false, "print the comprehension packet: reader forms, rules, types, macro provenance and diagnostics; exits before -decide/-project")
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			fmt.Fprint(out, dslUsageText())
@@ -52,6 +53,7 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 	}
 
 	var ws *dsl.Workspace
+	var authoredForms []dsl.Form
 	var err error
 	if *workspaceRoot != "" {
 		ws, err = dsl.LoadWorkspace(*workspaceRoot, *namespace)
@@ -81,12 +83,39 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 				return 2, fmt.Errorf("%s: %w", path, readErr)
 			}
 			forms = append(forms, parsed...)
+			authoredForms = append(authoredForms, parsed...)
 		}
 		ws, err = dsl.Lower(forms)
 		if err == nil {
 			ws.AttachExamples(tables)
 		}
 	}
+	if *explain {
+		// Observation only: the packet is a review aid, not an admission path.
+		// A refused source is still explained, because the packet is how the
+		// author finds the refusal. The -file path keeps the authored forms;
+		// a -workspace load explains its lowered view.
+		var packet dsl.Explanation
+		if len(authoredForms) > 0 {
+			packet = dsl.ExplainForms(authoredForms)
+		} else {
+			packet = dsl.ExplainWorkspace(ws)
+		}
+		if *jsonOut {
+			encoder := json.NewEncoder(out)
+			encoder.SetIndent("", "  ")
+			if err := encoder.Encode(packet); err != nil {
+				return 3, err
+			}
+		} else {
+			fmt.Fprint(out, packet.Markdown())
+		}
+		if len(packet.Diagnostics) > 0 {
+			return 1, nil
+		}
+		return 0, nil
+	}
+
 	if err != nil {
 		return 3, err
 	}

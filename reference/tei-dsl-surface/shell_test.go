@@ -2979,3 +2979,63 @@ func TestShellDecideUsesLoadedRowsByDefault(t *testing.T) {
 		t.Fatalf("decision = %+v", d)
 	}
 }
+
+// TestShellExplainShowsTheReviewPacket drives :explain on the one-concept
+// fixture and checks the packet a first-time reviewer reads: the namespace,
+// the rule with its operator and implementation, and the check list. The
+// expected substrings are written here, not derived from the renderer.
+func TestShellExplainShowsTheReviewPacket(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("fixtures", "one-concept.dsl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace, err := LowerSource("one-concept.dsl", data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shell := &Shell{Workspace: workspace, Out: &bytes.Buffer{}}
+	exit, err := shell.Execute(":explain")
+	if err != nil || exit != ShellOK {
+		t.Fatalf("exit=%v err=%v", exit, err)
+	}
+	packet := shell.Out.(*bytes.Buffer).String()
+	for _, want := range []string{
+		"namespace: `demo`",
+		"## Rules",
+		"## What to check before accepting",
+	} {
+		if !strings.Contains(packet, want) {
+			t.Errorf("packet lacks %q", want)
+		}
+	}
+}
+
+// TestShellExplainARefusedFileKeepsTheDiagnostics drives :explain on a refused
+// source file: the packet is printed and the command reports the refusal, so
+// the reviewer sees where the source broke without a second run.
+func TestShellExplainARefusedFileKeepsTheDiagnostics(t *testing.T) {
+	authored, err := os.ReadFile(filepath.Join("fixtures", "one-concept.dsl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace, err := LowerSource("one-concept.dsl", authored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "broken.dsl")
+	if err := os.WriteFile(path, []byte("namespace demo\n\ndata D\n  attribute a std.text bogus\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	shell := &Shell{Workspace: workspace, Out: &bytes.Buffer{}}
+	exit, err := shell.Execute(":explain " + path)
+	if exit != ShellError {
+		t.Fatalf("exit=%v", exit)
+	}
+	packet := shell.Out.(*bytes.Buffer).String()
+	if !strings.Contains(packet, "## Diagnostics") {
+		t.Fatalf("packet lacks diagnostics:\n%s", packet)
+	}
+	if err != nil && !strings.Contains(err.Error(), "refused") {
+		t.Fatalf("err=%v", err)
+	}
+}

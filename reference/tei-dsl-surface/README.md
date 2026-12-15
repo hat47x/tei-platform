@@ -894,6 +894,35 @@ namespace・roles・examplesの三つ、sessionはallにrowsを加えたセッ�
 1=not-satisfied／不一致、2=undecided、3=拒否・コマンドエラー。スクリプトは最も重い結果を返し、
 3で停止する。宣言行そのもの（`:command` 以外）は受け付けない。ShellはSourceの第二の入力元にならない。
 
+## Explanation（初見のレビュー面）
+
+`ExplainSource`・`ExplainWorkspace`・`ExplainForms` は、lowered Workspace から
+**読めば分かる説明**を1つの構造にまとめる。文法の追加も意味の第二正本もない。
+すべての欄は既存機構が既に持っているもの——reader forms、RoleBinding、RuleDecl、
+`Implementations`、型の `values`/underlying、マクロ展開のtrace、診断——を集めた。
+
+- **Reader forms**: 著者が書いた通りのトップレベル form（macro展開の前）と行・列。
+  `macro` 宣言と呼び出しは著者が書いたものとして残る。
+- **Rules**: rule ごとに subject・operator・選択済み implementation・scope・入力束縛。
+  implementation が未選択なら `(not selected)` と名指す。ID は canonical 参照で示す。
+- **Macro expansions**: どの macro 呼び出しがどの宣言をどの回に生成したか。
+  生成 form は呼び出し位置の span を継承するため、レビュアーが編集すべき箇所は
+  著者の書いた行で示される。`ExplainWorkspace` は `Workspace.AuthoredForms`
+  （macro展開前の forms。`Lower` が新たに保持する）から trace を再計算する。
+- **Types**: `values` と underlying の chain。循環は `cycle` を付ける。
+- **Diagnostics**: 拒否された Source も説明する。診断には行・列があるので、
+  レビュアーは拒否箇所をパケットだけで突き止められる。
+
+`Markdown()` はこの構造を1つの Markdown パケットに整形する。末尾の
+「What to check before accepting」は、レビュアーが確認すべき問いの雛形である
+（規則の意味・macro 生成物・canonical ID）。この面は**評価基準そのもの**——
+初見の専門家が生成AIの作成した記述を理解し、誤りを発見し、修正を指示できること——
+を支えるためのものであり、表現の短さや新文法は目的としない。
+
+Shell の `:explain [file]` と製品 CLI の `tei dsl -explain [-json]` がこの面への
+入口である。`-explain` は `-decide`/`-project` より先に答え、拒否された Source も
+診断付きで出力して exit 1 を返す。
+
 ## 実行結果（2026-12-13、このworktree）
 
 - `go test ./reference/tei-dsl-surface/...` — PASS（reader/lowering/macro/ops/shell/equivalence/refusal）。
