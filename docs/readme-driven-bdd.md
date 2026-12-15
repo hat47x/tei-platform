@@ -1,6 +1,6 @@
 # README駆動BDD：約束・具体例・独立Expected・実装・試験を一つの節に結び付ける
 
-状態：提案し、`tools/readme-bdd` と三つのREADMEで実装した垂直切片。意味受理・実行許可を得たことを示す文書ではない。
+状態：提案し、`tools/readme-bdd` と五つのREADMEで実装した垂直切片。意味受理・実行許可を得たことを示す文書ではない。
 
 ## 1. 目的
 
@@ -63,6 +63,7 @@ README駆動BDDは、**一つのREADMEの節**に制約の表と実行可能な�
 | `exitCode` | 終了コードの完全一致。`exitNonZero: true` とは排他 |
 | `exitNonZero` | 正常に終了して正の終了コードを返すこと。終了コードを得られない異常終了はERRORとする |
 | `stdoutJSONSubset` | stdout全体をJSONとして読み、示した欄がすべて一致すること。**列挙していない欄は契約に含めない**。数値は十進数として正確に比較する |
+| `stdoutJSONArrayContains` | `path` の配列に、`match` の部分一致を満たす要素が**一つ以上**あること。配列の件数・順序を契約に含めない。業務例の一覧（操作・接続・Data連携）から特定の一件を名指す |
 | `stdoutContains` / `stdoutNotContains` | 文字列の存在・不在。否定形は `stdoutNotContains` で書く |
 | `stdoutEndsWith` | 末尾の空白を除いた文字列の末尾一致 |
 | `stdoutEmpty` | stdoutが空であること。「成功を意味する語を出していない」を直接固定する |
@@ -70,7 +71,9 @@ README駆動BDDは、**一つのREADMEの節**に制約の表と実行可能な�
 
 `stdoutJSONSubset` のJSON数値は、期待と実測を浮動小数点へ丸めず、正確な十進数の値として比較する。`1`、`1.000`、`1e0` は同値だが、数値の `1` と文字列の `"1"` は異なる。正確に変換できない場合は不一致とする。配列の要素数と順序も照合する。
 
-少なくとも一つの出力期待（`stdoutJSONSubset`・`stdoutContains`・`stdoutNotContains`・`stdoutEndsWith`・`stdoutEmpty`・`stderrContains`）を必須にし、終了コードだけの例を拒否する。`exitCode` か `exitNonZero` のどちらかも必須にする。
+`stdoutJSONArrayContains` は、配列全体を固定できない業務例のための選択である。`path` はオブジェクトのキーを `.` で並べた配列への道であり、配列索引・ワイルドカードは書かない。`match` は要素の部分一致で、列挙しない欄は契約に含めない。ただし `match` の中の配列は、要素数と順序まで一致させる（効果規則の一覧など、件数が意味を持つ場合に件数の欠落を隠さないため）。一件も一致しない場合は、最も近い要素の差分を返す。
+
+少なくとも一つの出力期待（`stdoutJSONSubset`・`stdoutJSONArrayContains`・`stdoutContains`・`stdoutNotContains`・`stdoutEndsWith`・`stdoutEmpty`・`stderrContains`）を必須にし、終了コードだけの例を拒否する。`exitCode` か `exitNonZero` のどちらかも必須にする。
 
 ## 4. 検証ツールの約束
 
@@ -107,12 +110,15 @@ PASS（ただし意味受理・権限は別）
 - [`README.md`](../README.md#振る舞い仕様readme駆動bdd)：製品の入口である `tei validate` が、成功時だけ `ok` を出し、読めないWorkspaceを成功と読まないこと。
 - [`tools/reference-hash-id/README.md`](../tools/reference-hash-id/README.md#振る舞い仕様readme駆動bdd)：同じ入力から同じIDを返し、呼出し側の固定値が違えば拒否し、結果が保存・権限でないこと。
 - [`tools/reference-planning-cpm/README.md`](../tools/reference-planning-cpm/README.md#振る舞い仕様readme駆動bdd)：計画の日程が手計算の独立Expectedと一致したときだけ `computed` を出し、循環を `rejected` として名指し、完了欄を0で埋めないこと。
+- [`examples/stock-ledger/README.md`](../examples/stock-ledger/README.md#振る舞い仕様readme駆動bdd)：在庫台帳の宣言が検証を通り、入出庫の操作が四つのeffect ruleを介し、現在高の更新が同一取引・指定能力経由・拒否時に全体取消であり、Data連携がProviderを`postgres`/`development`に限定してhost・到達性を`not-derived`のまま保つこと。
+- [`examples/first-workspace/README.md`](../examples/first-workspace/README.md#振る舞い仕様readme駆動bdd)：最小限の作業領域がGoの開発ツールだけで検証を通り、意味の所在の問い合わせが定義位置・範囲・指紋を返し、`world` が正規化された意味を物理パスを混ぜずに返すこと。
 
 いずれもデータベース・ネットワーク・ブラウザを必要としない。実PostgreSQLの受入は、別の手順と独立Expectedが担う。この仕組みを実DBの受入へ広げる場合は、DSNやSKIPの扱いを[実PostgreSQLスイートのローカル実行](postgres-local-suites.md)に従わせ、未実行をPASSと表示しない。
 
 ## 7. 限界と未達
 
 - `stdoutJSONSubset` は列挙した欄の一致だけを言う。列挙していない欄の意味は契約ではない。完全一致が必要な場合は、例ごとに全欄を列挙する。
+- `stdoutJSONArrayContains` は「一件以上ある」ことを言い、全件の網羅や順序を言わない。全件を契約にする場合は `stdoutJSONSubset` で配列全体を列挙する。`path` はオブジェクトのキーだけを辿り、配列を含む道は書けない。
 - サブプロセスの副作用、ファイル書込み、DB更新、ネットワーク呼出しの不在は検査しない。コマンドが何をするかは、そのコマンド自身の受入が担う。
 - タイムアウトはERRORとする。コマンドの終了・期限到達後に子孫が出力パイプを保持する場合、待機を1秒に制限し、ErrWaitDelayはERRORとする。ただし非ゼロ終了でExitErrorが優先される場合は全出力の取得を保証しない。プロセスツリー全体の停止や副作用の取消しも保証しない。
 - WindowsとLinuxで同じargvが同じ意味になることは、例ごとに確かめる。シェルを介さないため、引用符の解釈差は持ち込まないが、パス区切りと実行ファイル名の差は残る。

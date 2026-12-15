@@ -48,12 +48,13 @@ go run ./tools/readme-bdd -discover -json
 | `exitCode` | 終了コードの完全一致 |
 | `exitNonZero` | 正常に終了して正の終了コードを返すこと（`exitCode` と排他）。終了コードを得られない異常終了はERROR |
 | `stdoutJSONSubset` | stdout全体をJSONとして読み、示した欄がすべて一致すること。列挙していない欄は契約に含めない。数値は十進数として正確に比較する |
+| `stdoutJSONArrayContains` | `path` の配列に、`match` の部分一致を満たす要素が一つ以上あること。配列の件数・順序は契約に含めない。`path` はオブジェクトのキーを `.` で並べ、配列索引・ワイルドカードは書かない。`match` 内の配列は件数・順序まで一致させる |
 | `stdoutContains` / `stdoutNotContains` | 文字列の存在・不在 |
 | `stdoutEndsWith` | 末尾の空白を除いた末尾一致 |
 | `stdoutEmpty` | stdoutが空であること |
 | `stderrContains` | stderrの文字列存在 |
 
-JSON数値は浮動小数点に丸めず比較します。`1`・`1.000`・`1e0` は同値ですが、数値の `1` と文字列の `"1"` は異なります。正確に変換できない場合は不一致とし、配列の要素数と順序も照合します。
+JSON数値は浮動小数点に丸めず比較します。`1`・`1.000`・`1e0` は同値ですが、数値の `1` と文字列の `"1"` は異なります。正確に変換できない場合は不一致とし、`stdoutJSONSubset` の配列は要素数と順序も照合します。`stdoutJSONArrayContains` は配列全体の件数・順序を契約にしない代わりに、`match` の欄（およびその中の配列）が一件の要素で一致することを要求します。
 
 ## fail-closedで拒否する条件
 
@@ -82,9 +83,9 @@ gofmt -l tools/readme-bdd/*.go
 go vet ./tools/readme-bdd
 ```
 
-`main_test.go` は、正常な解析、節・表・JSON・ID・制約・cwd・argv・期待の各拒否、PASSとFAILの判定、非0終了の受理、READMEを書き換えないこと、JSON結果の形、`-discover` の探索範囲と0件時の失敗、リポジトリで見つかった全READMEの全例PASS、期待だけを書き換えたコピーのFAILを固定する。
+`main_test.go` は、正常な解析、節・表・JSON・ID・制約・cwd・argv・期待の各拒否、PASSとFAILの判定、非0終了の受理、READMEを書き換えないこと、JSON結果の形、`stdoutJSONArrayContains` の一致・不一致・配列でない・path欠落・空配列・厳密数値、`-discover` の探索範囲と0件時の失敗、リポジトリで見つかった全READMEの全例PASS、期待だけを書き換えたコピーのFAILを固定する。
 
-**新しいREADMEに節を足すと、`-discover` と `TestDiscoveredRepositoryReadmesPass` が自動で拾う。** 実行対象の登録一覧は無い。既存3適用先の8例は検証範囲が縮まらないよう回帰下限として名指しする。節を持つREADMEが一つも見つからない場合や、節の解析に失敗する場合は、検査対象0件の成功ではなく失敗になる。
+**新しいREADMEに節を足すと、`-discover` と `TestDiscoveredRepositoryReadmesPass` が自動で拾う。** 実行対象の登録一覧は無い。既存5適用先の15例は検証範囲が縮まらないよう回帰下限として名指しする。節を持つREADMEが一つも見つからない場合や、節の解析に失敗する場合は、検査対象0件の成功ではなく失敗になる。
 
 ## 限界
 

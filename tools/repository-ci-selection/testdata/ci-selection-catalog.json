@@ -250,8 +250,9 @@
     },
     {
       "workflow": "tei-effect-fence-postgres-ci.yml",
-      "pattern": "^TestGeneratedScreenFormSubmitsInARealBrowser$|^TestTwoBrowsersRacingTheSameDigestProduceOneCommitAndOneConflict$",
+      "pattern": "^TestGeneratedScreenFormReachesTheReceiptRoute$|^TestGeneratedScreenFormSubmitsInARealBrowser$|^TestTwoBrowsersRacingTheSameDigestProduceOneCommitAndOneConflict$",
       "tests": [
+        "TestGeneratedScreenFormReachesTheReceiptRoute",
         "TestGeneratedScreenFormSubmitsInARealBrowser",
         "TestTwoBrowsersRacingTheSameDigestProduceOneCommitAndOneConflict"
       ]
@@ -1201,6 +1202,13 @@
         "TestThePostgresExecutorRefusesADuplicateCandidateKey",
         "TestThePostgresExecutorRefusesAnImmutableChange",
         "TestThePostgresExecutorRefusesAnOutOfDomainValue"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres$",
+      "tests": [
+        "TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres"
       ]
     },
     {

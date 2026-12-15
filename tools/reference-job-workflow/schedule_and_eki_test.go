@@ -50,15 +50,20 @@ func TestTickDailyRunsTheLatestMissedOccurrence(t *testing.T) {
 	if report.NextDue == nil || report.NextDue.In(time.FixedZone("JST", 9*3600)).Format("2006-01-02") != "2026-01-03" {
 		t.Fatalf("next due is not the next day: %v", report.NextDue)
 	}
-	// Without catchUp and after a run on the 5th, the latest occurrence is the
-	// 6th at 02:30 even when the tick is at 03:00.
-	if _, err := Tick(context.Background(), TickOptions{
+	options := TickOptions{
 		SpecPath: specPath, BaseDir: filepath.Dir(specPath), JournalPath: journal,
 		RunDirRoot: filepath.Join(t.TempDir(), "runs"), StateDir: stateDir,
 		Now: func() time.Time { return firstNow },
-	}); err != nil {
-		t.Fatal(err)
 	}
+	report, err = Tick(context.Background(), options)
+	if err != nil || !report.OK || len(report.Runs) != 1 || report.Runs[0].Outcome != "ran" || report.Runs[0].Verdict != VerdictComplete {
+		t.Fatalf("a completed tick must succeed: %+v, err=%v", report, err)
+	}
+	report, err = Tick(context.Background(), options)
+	if err != nil || !report.OK || len(report.Due) != 0 || len(report.Runs) != 0 {
+		t.Fatalf("the same tick must not rerun the completed occurrence: %+v, err=%v", report, err)
+	}
+	// Without catchUp, only the latest missed occurrence is due on the 6th.
 	missedNow := time.Date(2026, 1, 6, 3, 0, 0, 0, time.FixedZone("JST", 9*3600))
 	report, err = Tick(context.Background(), TickOptions{
 		SpecPath: specPath, BaseDir: filepath.Dir(specPath), JournalPath: journal,
@@ -70,6 +75,151 @@ func TestTickDailyRunsTheLatestMissedOccurrence(t *testing.T) {
 	}
 	if len(report.Due) != 1 || report.Due[0].BusinessDate != "2026-01-06" {
 		t.Fatalf("a non-catch-up tick did not pick the latest occurrence: %+v", report.Due)
+	}
+}
+
+// A completed run can survive the loss of its separate schedule state.
+func TestTickRecordedCompletionRestoresScheduleWithoutRerun(t *testing.T) {
+	specPath := schedulerSpec(t,
+		`{"kind": "daily", "at": "02:30", "timeZone": "UTC"}`,
+		`{"source": "business-date"}`,
+		`{"id": "print", "kind": "command", "program": "go", "args": ["version"]}`)
+	base := filepath.Dir(specPath)
+	now := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
+	options := TickOptions{
+		SpecPath: specPath, BaseDir: base, JournalPath: filepath.Join(base, "journal.jsonl"),
+		RunDirRoot: filepath.Join(base, "runs"), StateDir: filepath.Join(base, "state"),
+		Now: func() time.Time { return now },
+	}
+	first, err := Tick(context.Background(), options)
+	if err != nil || !first.OK || len(first.Runs) != 1 || first.Runs[0].Verdict != VerdictComplete {
+		t.Fatalf("initial completion: %+v, err=%v", first, err)
+	}
+	statePath := filepath.Join(options.StateDir, "schedule-state.json")
+	before, err := os.ReadFile(options.JournalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(statePath); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := Tick(context.Background(), options)
+	if err != nil || recovered.OK || len(recovered.Runs) != 1 || recovered.Runs[0].Outcome != "skipped" ||
+		recovered.Runs[0].RunKey != first.Runs[0].RunKey {
+		t.Fatalf("recorded completion must be skipped, not counted as a new completion: %+v, err=%v", recovered, err)
+	}
+	after, err := os.ReadFile(options.JournalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("recovery changed the run journal")
+	}
+	state, err := readScheduleState(statePath)
+	if err != nil || state == nil || !state.LastDue.Equal(first.Due[0].DueAt) || state.LastRunKey != first.Runs[0].RunKey {
+		t.Fatalf("schedule state was not restored: %+v, err=%v", state, err)
+	}
+	again, err := Tick(context.Background(), options)
+	if err != nil || !again.OK || len(again.Due) != 0 || len(again.Runs) != 0 {
+		t.Fatalf("restored schedule must have no due occurrence: %+v, err=%v", again, err)
+	}
+}
+
+func TestTickCatchUpDoesNotCountRecordedCompletionAsNew(t *testing.T) {
+	specPath := schedulerSpec(t,
+		`{"kind": "daily", "at": "02:30", "timeZone": "UTC", "catchUp": true}`,
+		`{"source": "business-date"}`,
+		`{"id": "print", "kind": "command", "program": "go", "args": ["version"]}`)
+	base := filepath.Dir(specPath)
+	last := time.Date(2026, 1, 1, 2, 30, 0, 0, time.UTC)
+	now := last.AddDate(0, 0, 1)
+	options := TickOptions{
+		SpecPath: specPath, BaseDir: base, JournalPath: filepath.Join(base, "journal.jsonl"),
+		RunDirRoot: filepath.Join(base, "runs"), StateDir: base,
+		Now: func() time.Time { return now },
+	}
+	statePath := filepath.Join(base, "schedule-state.json")
+	oldState := scheduleState{SchemaVersion: scheduleStateSchemaVersion, SpecID: "scheduled-probe", LastDue: last}
+	if err := writeScheduleState(statePath, oldState); err != nil {
+		t.Fatal(err)
+	}
+	first, err := Tick(context.Background(), options)
+	if err != nil || !first.OK || len(first.Runs) != 1 || first.Runs[0].Verdict != VerdictComplete {
+		t.Fatalf("first completion: %+v, err=%v", first, err)
+	}
+	before, err := os.ReadFile(options.JournalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Recover from a stale schedule state without discarding the run journal.
+	if err := writeScheduleState(statePath, oldState); err != nil {
+		t.Fatal(err)
+	}
+	now = last.AddDate(0, 0, 2)
+	mixed, err := Tick(context.Background(), options)
+	if err != nil || mixed.OK || len(mixed.Runs) != 2 ||
+		mixed.Runs[0].Outcome != "skipped" || mixed.Runs[0].RunKey != first.Runs[0].RunKey ||
+		mixed.Runs[1].Outcome != "ran" || mixed.Runs[1].Verdict != VerdictComplete ||
+		mixed.Runs[1].RunKey == first.Runs[0].RunKey {
+		t.Fatalf("recorded and new completions must stay distinct: %+v, err=%v", mixed, err)
+	}
+	after, err := os.ReadFile(options.JournalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(after, before) || len(after) <= len(before) {
+		t.Fatal("the journal must preserve the prior history and append the new run")
+	}
+	oldRecord, found, err := OpenJournal(options.JournalPath).LastForRunKey(first.Runs[0].RunKey)
+	if err != nil || !found || oldRecord.Attempt != first.Runs[0].Attempt || oldRecord.Verdict != VerdictComplete {
+		t.Fatalf("prior completion was not preserved: %+v, found=%t, err=%v", oldRecord, found, err)
+	}
+	state, err := readScheduleState(statePath)
+	if err != nil || state == nil || !state.LastDue.Equal(now) || state.LastRunKey != mixed.Runs[1].RunKey {
+		t.Fatalf("schedule did not advance to the new completion: %+v, err=%v", state, err)
+	}
+	again, err := Tick(context.Background(), options)
+	if err != nil || !again.OK || len(again.Due) != 0 || len(again.Runs) != 0 {
+		t.Fatalf("restored schedule must have no due occurrence: %+v, err=%v", again, err)
+	}
+}
+
+func TestTickCatchUpDoesNotHideAnEarlierFailure(t *testing.T) {
+	specPath := schedulerSpec(t,
+		`{"kind": "daily", "at": "02:30", "timeZone": "UTC", "catchUp": true}`,
+		`{"source": "business-date"}`,
+		`{"id": "print", "kind": "command", "program": "go", "args": ["version"], "dir": "{{businessDate}}"}`)
+	base := filepath.Dir(specPath)
+	// Only the second due day has a working directory for the command.
+	if err := os.Mkdir(filepath.Join(base, "2026-01-03"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	last := time.Date(2026, 1, 1, 2, 30, 0, 0, time.UTC)
+	state := scheduleState{SchemaVersion: scheduleStateSchemaVersion, SpecID: "scheduled-probe", LastDue: last}
+	if err := writeScheduleState(filepath.Join(base, "schedule-state.json"), state); err != nil {
+		t.Fatal(err)
+	}
+	report, err := Tick(context.Background(), TickOptions{
+		SpecPath: specPath, BaseDir: base, JournalPath: filepath.Join(base, "journal.jsonl"),
+		RunDirRoot: filepath.Join(base, "runs"), StateDir: base,
+		Now: func() time.Time { return last.AddDate(0, 0, 2) },
+	})
+	if err != nil || report.OK || len(report.Runs) != 2 || report.Runs[0].Verdict != VerdictFailed || report.Runs[1].Verdict != VerdictComplete {
+		t.Fatalf("a later completion must not mask a failed occurrence: %+v, err=%v", report, err)
+	}
+	if report.NextDue == nil || !report.NextDue.Equal(last.AddDate(0, 0, 1)) {
+		t.Fatalf("the unresolved occurrence must remain next due: %v", report.NextDue)
+	}
+	stored, err := readScheduleState(filepath.Join(base, "schedule-state.json"))
+	if err != nil || stored == nil || !stored.LastDue.Equal(last) || stored.LastRunKey != state.LastRunKey {
+		t.Fatalf("schedule state advanced across a failed occurrence: %+v, err=%v", stored, err)
+	}
+	journal := OpenJournal(filepath.Join(base, "journal.jsonl"))
+	for _, run := range report.Runs {
+		record, found, err := journal.LastForRunKey(run.RunKey)
+		if err != nil || !found || record.Verdict != run.Verdict {
+			t.Fatalf("occurrence %s: journal must preserve %q, found=%t verdict=%q err=%v", run.RunKey, run.Verdict, found, record.Verdict, err)
+		}
 	}
 }
 
@@ -528,8 +678,12 @@ func TestAFailedOccurrenceIsNotAdvancedAway(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.OK {
-		t.Fatalf("a tick with a failed occurrence reported ok: %+v", report.Runs)
+	if report.OK || len(report.Runs) != 1 || report.Runs[0].Verdict != VerdictFailed {
+		t.Fatalf("a failed tick must report its failed occurrence: %+v", report)
+	}
+	record, found, err := OpenJournal(journal).LastForRunKey(report.Runs[0].RunKey)
+	if err != nil || !found || record.Verdict != VerdictFailed {
+		t.Fatalf("the failed occurrence must be recorded: found=%t verdict=%q err=%v", found, record.Verdict, err)
 	}
 	if _, statErr := os.Stat(filepath.Join(stateDir, "schedule-state.json")); !os.IsNotExist(statErr) {
 		t.Fatalf("the schedule state advanced over a failed occurrence (err=%v)", statErr)

@@ -229,6 +229,35 @@ func TestUnreadableReadmeFailsClosed(t *testing.T) {
 	}
 }
 
+func TestValidateJSONArrayContains(t *testing.T) {
+	zero := 0
+	base := Case{Format: caseFormat, CaseID: "c", Constraint: "C1", Kind: "normal", Argv: []string{"go", "version"}}
+	for _, tc := range []struct {
+		name string
+		spec JSONArrayContains
+		ok   bool
+	}{
+		{"valid", JSONArrayContains{Path: "operations", Match: map[string]any{"id": "x"}}, true},
+		{"nested valid", JSONArrayContains{Path: "data.links", Match: map[string]any{"id": "x"}}, true},
+		{"empty path", JSONArrayContains{Match: map[string]any{"id": "x"}}, false},
+		{"empty segment", JSONArrayContains{Path: "data..links", Match: map[string]any{"id": "x"}}, false},
+		{"wildcard", JSONArrayContains{Path: "operations[]", Match: map[string]any{"id": "x"}}, false},
+		{"empty match", JSONArrayContains{Path: "operations", Match: map[string]any{}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := base
+			c.Expect = Expect{ExitCode: &zero, StdoutJSONArrayContains: []JSONArrayContains{tc.spec}}
+			err := validateCase(c)
+			if tc.ok && err != nil {
+				t.Fatalf("valid case rejected: %v", err)
+			}
+			if !tc.ok && err == nil {
+				t.Fatal("invalid case accepted")
+			}
+		})
+	}
+}
+
 func TestReportJSONShape(t *testing.T) {
 	root := t.TempDir()
 	path := writeTestReadme(t, root, "C1", mustCase(t, map[string]any{
@@ -261,6 +290,39 @@ func TestReportJSONShape(t *testing.T) {
 	summary, ok := decoded["summary"].(map[string]any)
 	if !ok || summary["total"] != float64(1) || summary["passed"] != float64(1) {
 		t.Errorf("summary = %v", decoded["summary"])
+	}
+}
+
+func TestJSONArrayContainsMatchesOneElement(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		spec     string
+		stdout   string
+		pass     bool
+		contains string
+	}{
+		{"first match", `{"path":"operations","match":{"id":"create","effectRules":["a","extra"]}}`, `{"operations":[{"id":"list"},{"id":"create","effectRules":["a","extra"]}]}`, true, ""},
+		{"extra element fields allowed", `{"path":"operations","match":{"id":"create"}}`, `{"operations":[{"id":"list"},{"id":"create","effectRules":["a"]}]}`, true, ""},
+		{"nested path", `{"path":"data.links","match":{"data":"stock.movement","table":"public.stock_movements"}}`, `{"data":{"links":[{"data":"other","table":"x"},{"data":"stock.movement","table":"public.stock_movements","provider":{"selected":"postgres"}}]}}`, true, ""},
+		{"no match", `{"path":"operations","match":{"id":"create"}}`, `{"operations":[{"id":"list"},{"id":"read"}]}`, false, "no element of 2"},
+		{"not an array", `{"path":"operations","match":{"id":"create"}}`, `{"operations":{"id":"create"}}`, false, "expected an array"},
+		{"missing path", `{"path":"rows","match":{"id":"create"}}`, `{"operations":[]}`, false, `"rows"`},
+		{"empty array", `{"path":"operations","match":{"id":"create"}}`, `{"operations":[]}`, false, "array is empty"},
+		{"exact number", `{"path":"operations","match":{"amount":9007199254740993}}`, `{"operations":[{"amount":9007199254740992}]}`, false, "expected 9007199254740993, actual 9007199254740992"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var expected Expect
+			if err := decodeStrictJSON(`{"stdoutJSONArrayContains":[`+tc.spec+`]}`, &expected); err != nil {
+				t.Fatal(err)
+			}
+			failures := compare(expected, Actual{}, tc.stdout, "", false, false)
+			if (len(failures) == 0) != tc.pass {
+				t.Fatalf("pass=%v, failures=%v", tc.pass, failures)
+			}
+			if !tc.pass && !strings.Contains(strings.Join(failures, "\n"), tc.contains) {
+				t.Fatalf("failure does not contain %q: %v", tc.contains, failures)
+			}
+		})
 	}
 }
 
@@ -385,6 +447,8 @@ func TestDiscoveredRepositoryReadmesPass(t *testing.T) {
 		"README.md":                              {"R1-valid-workspace", "R2-missing-workspace"},
 		"tools/reference-hash-id/README.md":      {"H1-pinned-document", "H2-wrong-source-pin", "H3-authority-none"},
 		"tools/reference-planning-cpm/README.md": {"P1-base-schedule", "P2-comparison-reported", "P3-cycle-is-not-zero"},
+		"examples/stock-ledger/README.md":        {"S1-ledger-validates", "S2-record-operation-effects", "S3-on-hand-in-transaction", "S4-data-linkage-declared"},
+		"examples/first-workspace/README.md":     {"W1-minimal-workspace-validates", "W2-source-location", "W3-world-normalized-meaning"},
 	}
 	seen := map[string]map[string]bool{}
 	for _, path := range paths {
