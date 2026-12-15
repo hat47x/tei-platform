@@ -54,6 +54,35 @@
 
 この結果の限界: 両テーマの変更は主にGoパッケージ内部と非Go資産（README・設計記録）にあり、AELは非Go資産を読まない。したがって「違反なし」は「Goの構成・依存・規約・制約の範囲で新しい違反なし」を意味し、テーマの内容の正しさや文書の整合を意味しない。今回の適用では、規則の追加も削除も必要と判断しなかった。将来、非Go資産の規約を検査する場合は、既存の文書・CI検査を再利用する新しい規則種別の設計が要る。
 
+### 並列開発への継続適用（2026-12-15追記、#8878 統合後の main で実測）
+
+#8805・#8835・#8878 を統合した main（この追記時点のHEAD）で、宣言・検査・CI接続の現在状態を実測した。
+
+| 確認したいこと | 実行したもの | 実測結果 |
+| --- | --- | --- |
+| 静的検査が main で通る | `tei ael check -root . -format text` | `packages=599 components=6 rules=11 findings=0 errors=0 warnings=0`、`status: clean`、終了コード0。`scope`は`files=6334 build-tagged-skipped=88 nestedModules=2` |
+| CIで検証条件が実行される | `.github/workflows/tei-repository-health-ci.yml` のrepository-healthジョブ記録 | `PASS tei ael check -root .`、`PASS tei ael verify -root .`（`TEI_AEL_VERIFY=1`）、`PASS readme-bdd -discover` を確認 |
+| Windows実行環境の制約 | 同一環境で `tei ael verify -root .` | `verifications=4 passed=2 failed=2 not-run=0`、終了コード1。失敗は2件のcommand条件（`go test ./internal/ael` と `go test -run TestAEL ./cmd/tei`）で、子プロセスの`%TEMP%`書き込みが拒否されるため。test-presence 2件は合格。健康確認スクリプトは変数がなければverifyを実行せず「未実行」と表示する（#8835の設計どおり） |
+| README駆動BDDの継続接続 | `go run ./tools/readme-bdd -discover -json` | 8 README・28例すべてPASS。`ael/README.md` の A1（宣言とソースの一致はclean）・A2（未所有パッケージは終了コード1と violations）を含む |
+
+引き続き他セッションのオープンPRへ同じ方法で適用した。baseとheadを別worktreeに取り、AELの検証条件が片側に存在しないため`verifications`を除いた同一宣言で実行した。
+
+| テーマ | PR | base | head | packages | findings (base → head) |
+| --- | --- | --- | --- | --- | --- |
+| 派生根拠の可視化（decide） | #8914 | `4f6a603357` | `75ab78e022` | 599 → 597 | 0件 → 0件 |
+| 表示文言解決部品の移動（targetgen） | #8915 | `4f6a603357` | `81216aef0e` | 599 → 597 | 0件 → 0件 |
+
+どちらも新しい違反は検出されなかった。`packages`が2件減るのは、#8915が`internal/messageresolve`を`tools/reference-first-web-target/messageresolve`へ移したことによる移動であり、検出対象の削除ではない。注意すべきは、この2件差がパッケージ総数の報告としてしか現れない点である。
+
+### AELが観測できない制約の実例（#8529）
+
+#8529は「内部実装を成果物の部品へ移す」変更である。AELの import 解析では、`internal/settingmaint/message_text.go`・`message_text_save.go`のimportはbase/headで同一（`fmt`・`tei/internal/core`・`tei/internal/messagedecl`）であり、import辺の変化は0件だった。制約として重要なのは、同じ2ファイルのdoc commentが「読み側は `internal/messageresolve`」から「読み側は `tools/reference-first-web-target/messageresolve`」へ書き換わった点である。AELはimport・記号・構成・規約を読み、コメントを読まないので、この責務境界の変化は検出しない。
+
+- 実例: `internal/settingmaint/message_text.go` のdoc commentが`tools/reference-first-web-target/messageresolve`を指す（PR #8529の差分）。
+- 反例（AELが観測するもの）: 同じPRの`tools/reference-first-web-target/` 15ファイルと`internal/settingmaint/` 3ファイルの移動そのものは、`packages`総数の変化としてAELに現れる。domain→toolingへのimport辺が新たに生じた場合は`AEL_FORBIDDEN_DEPENDENCY`で捕捉する（今回は発生していない）。
+
+判断: この制約はAELの新しい規則種別（コメント参照の検査）で扱わない。コメントの整合は既存の文書検査（`tools/repository-plan-check`）とREADME駆動BDDが持ち、AELはGoの構造に徹する。AELを巨大な開発管理システムへ膨らませないための方針である。
+
 ## 根拠
 
 - `internal/ael`の試験: 宣言の拒否、被覆・重複、層違反、モジュール方針、規約、検証条件、出力パイプの待機、期限。
