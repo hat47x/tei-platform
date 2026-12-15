@@ -48,9 +48,21 @@ Person/役割/Datasetへ写す参照Adapterである。**第二の承認Engine�
 - `Case` は現在stageのroleを組織roleへ写し、`DecideApproval`へ渡す。
 - `Delegations` はoapoの日付（閉区間の業務日）をorgaccessの閉区間へ写す。principalはPersonではないため、
   対応表なしに同一視しない。
-- 職務分掌（`Stage.Exclude`）はstage IDの宣言であり、このAdapterでは**未接続**。現在Grant・Effect・
-  承認実行も未接続である。
 
+`Server.DecideThroughOrgAccessFromDatabase` は、既存`orgaccess/postgres.Loader`から実組織Datasetを読み、
+CaseDatabaseの実ケース/規程/代理・配備mappingと組み合わせて候補導出・承認適格性を**preflight-only**として評価し、
+適格な場合だけ既存`Server.Decide`を呼ぶ。値入力版の`Server.DecideThroughOrgAccess`もあり、合成試験に使う。
+既存`Server.Decide`は別にCase/quote/stage/runtime role・
+delegation/SoDを取引内で検査し、approval_actionとCaseのstage/statusをcommitする。
+orgaccessで不適格なら操作へ到達しない。組織Datasetはoapo transactionと原子的な同一Snapshot
+ではないため、preflight eligibilityはGrant/commit保証ではない。
+
+`TestDecideThroughOrgAccessGatesTheExistingBusinessOperation` は、使い捨てPostgreSQLで
+実org Datasetとcase/policy/delegation表を読み、(1) manager適格→approval_actionが1行増えCaseがS2へ進む、
+(2) self-approval→operation未到達、(3) delegate適格→on_behalf_ofを記録、
+(4) noncandidate→operation未到達、(5) orgaccessはeligibleでもoapo runtime role不一致→
+`ErrNotAuthorized`・承認行は増えないが拒否audit eventは記録、を固定する。commit結果は
+`not-attempted`/`approval-committed`/`refusal-recorded`/`unknown`で区別する。
 試験 `TestOrgAccessBindingMapsTheExistingApprovalModel` は `testdata/approval-policy-v1.json` と
 合成Datasetで、role承認・代理承認・本人不可・未対応の実行エラーを固定する。
 
@@ -63,8 +75,8 @@ Person/役割/Datasetへ写す参照Adapterである。**第二の承認Engine�
 最小の`oapo`表とmapping表を作り、caseの`quote_digest`・`tenant`・`amount_minor`・
 `policy_version`・`stage`、policy JSON、delegation行を実際にSELECTする。`binding.Case`→
 `DecideApproval`まで通し、role承認と代理承認（`onBehalfOf`付き）を確認する。
-これは**既存表の最小参照スキーマ**であり、本番の`oapo`制約・Role・履歴の完全性は保証しない。
-`oapo.approval_action`の承認履歴・職務分掌・Effect/Receiptは**NOT RUN**。
+これは**既存表の最小参照スキーマ**であり、本番`oapo`の制約・Role・履歴の完全性は保証しない。
+本番の`Stage.Exclude`による職務分掌・Effect/Receipt・通知は**NOT RUN**。既存の`Server.Decide`が持つ職務分掌の実行時検査は、以下のcommit側の二段目として維持される。
 
 ## 要件ごとの作り
 

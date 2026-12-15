@@ -162,14 +162,19 @@ jobs:
           test -z "$(gofmt -l tools/reference-order-assist-provider-offline)"
           test -n "${TEI_ORGACCESS_PG_DSN:-}"
           log="$RUNNER_TEMP/oapo-binding-test.log"
-          go test -race -count=3 -v ./tools/reference-order-assist-provider-offline -run 'TestCaseDatabaseReadsTheExistingTablesAndMappings' | tee "$log"
-          name='TestCaseDatabaseReadsTheExistingTablesAndMappings'
-          count="$(grep -Ec -- "^[[:space:]]*--- PASS: ${name} \(" "$log" || true)"
-          test "$count" -eq 3 || { echo "required test did not PASS three times: ${name} (observed ${count})" >&2; exit 1; }
-          if grep -Eq -- "^[[:space:]]*--- (SKIP|FAIL): ${name} \(" "$log"; then
-            echo "required test skipped or failed: ${name}" >&2
-            exit 1
-          fi
+          go test -race -count=3 -v ./tools/reference-order-assist-provider-offline -run 'TestCaseDatabaseReadsTheExistingTablesAndMappings|TestDecideThroughOrgAccessGatesTheExistingBusinessOperation' | tee "$log"
+          required=(
+            'TestCaseDatabaseReadsTheExistingTablesAndMappings'
+            'TestDecideThroughOrgAccessGatesTheExistingBusinessOperation'
+          )
+          for name in "${required[@]}"; do
+            count="$(grep -Ec -- "^[[:space:]]*--- PASS: ${name} \(" "$log" || true)"
+            test "$count" -eq 3 || { echo "required test did not PASS three times: ${name} (observed ${count})" >&2; exit 1; }
+            if grep -Eq -- "^[[:space:]]*--- (SKIP|FAIL): ${name} \(" "$log"; then
+              echo "required test skipped or failed: ${name}" >&2
+              exit 1
+            fi
+          done
 
       - name: 供給口と所有者の読み経路を実試験で検証する
         shell: bash

@@ -1,0 +1,279 @@
+package orderassistoffline
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"tei/internal/security/orgaccess"
+	orgpostgres "tei/internal/security/orgaccess/postgres"
+)
+
+// TestDecideThroughOrgAccessGatesTheExistingBusinessOperation composes
+// organization eligibility with the existing order-assist authorization and
+// approval transaction. The database is disposable and dedicated.
+func TestDecideThroughOrgAccessGatesTheExistingBusinessOperation(t *testing.T) {
+	dsn := os.Getenv("TEI_ORGACCESS_PG_DSN")
+	if dsn == "" {
+		t.Skip("TEI_ORGACCESS_PG_DSN is not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer pool.Close()
+	if _, err := pool.Exec(ctx, "DROP SCHEMA IF EXISTS oapo CASCADE"); err != nil {
+		t.Fatalf("drop oapo: %v", err)
+	}
+	statements := []string{
+		`CREATE SCHEMA oapo`,
+		`CREATE TABLE oapo.clock (id int PRIMARY KEY, seq bigint NOT NULL, business_date date NOT NULL)`,
+		`CREATE TABLE oapo.policy (version text PRIMARY KEY, digest text NOT NULL, definition jsonb NOT NULL, active_for_new_cases boolean NOT NULL DEFAULT false)`,
+		`CREATE TABLE oapo.quote (quote_id text PRIMARY KEY, status text NOT NULL, digest text NOT NULL, revalidation jsonb)`,
+		`CREATE TABLE oapo.credit_step (case_id text PRIMARY KEY, amount_minor bigint NOT NULL)`,
+		`CREATE TABLE oapo.principal (principal_id text PRIMARY KEY, role text NOT NULL, tenant text NOT NULL)`,
+		`CREATE TABLE oapo.approval_case (
+			case_id text PRIMARY KEY, quote_id text NOT NULL, quote_digest text NOT NULL,
+			policy_version text NOT NULL, policy_digest text NOT NULL, stage text,
+			status text NOT NULL, opened_seq bigint NOT NULL, history jsonb NOT NULL DEFAULT '[]',
+			applicant text, tenant text NOT NULL)`,
+		`CREATE TABLE oapo.approval_action (
+			action_id bigserial PRIMARY KEY, case_id text NOT NULL, policy_version text NOT NULL,
+			stage text NOT NULL, decision text NOT NULL, actor text NOT NULL, on_behalf_of text,
+			delegation_id bigint, quote_digest text NOT NULL, business_date date NOT NULL,
+			seq bigint NOT NULL, valid boolean NOT NULL, invalidated_reason text, migrated_from text)`,
+		`CREATE TABLE oapo.event (
+			seq bigint PRIMARY KEY, kind text NOT NULL, quote_id text, case_id text, detail jsonb NOT NULL)`,
+		`CREATE TABLE oapo.delegation (
+			delegation_id bigserial PRIMARY KEY, delegator text NOT NULL, delegate text NOT NULL,
+			role text NOT NULL, valid_from date NOT NULL, valid_to date NOT NULL,
+			amount_cap_minor bigint, case_scope text, tenant_scope text, revoked_at timestamptz)`,
+	}
+	for _, statement := range statements {
+		if _, err := pool.Exec(ctx, statement); err != nil {
+			t.Fatalf("create oapo schema: %v", err)
+		}
+	}
+
+	policy, err := LoadPolicy("testdata/approval-policy-v1.json")
+	if err != nil {
+		t.Fatalf("load policy: %v", err)
+	}
+	policyBytes, err := os.ReadFile("testdata/approval-policy-v1.json")
+	if err != nil {
+		t.Fatalf("read policy: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO oapo.policy (version, digest, definition, active_for_new_cases)
+		VALUES ($1, $2, $3, true)`, policy.Version, policyDigest(policy), string(policyBytes)); err != nil {
+		t.Fatalf("insert policy: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO oapo.clock (id, seq, business_date) VALUES (1, 0, '2026-12-14')`); err != nil {
+		t.Fatalf("insert clock: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO oapo.quote (quote_id, status, digest, revalidation)
+		VALUES ('Q-1', 'valid', 'sha256:1001', '{"judgment":{"result":{"netMinor":300000}}}')`); err != nil {
+		t.Fatalf("insert quote: %v", err)
+	}
+	for _, row := range []struct{ caseID, stage string }{
+		{"CASE-1", "S1-manager"},
+		{"CASE-2", "S2-sales-head"},
+		{"CASE-3", "S1-manager"},
+		{"CASE-4", "S1-manager"},
+	} {
+		if _, err := pool.Exec(ctx, `INSERT INTO oapo.approval_case
+			(case_id, quote_id, quote_digest, policy_version, policy_digest, stage, status, opened_seq, applicant, tenant)
+			VALUES ($1, 'Q-1', 'sha256:1001', $2, $3, $4, 'pending', 1, 'principal-applicant', 'tenant-a')`,
+			row.caseID, policy.Version, policyDigest(policy), row.stage); err != nil {
+			t.Fatalf("insert case: %v", err)
+		}
+	}
+	for _, principal := range []struct{ id, role string }{
+		{"principal-manager", "manager"},
+		{"principal-delegate", "sales"},
+		{"principal-applicant", "sales"},
+		{"principal-runtime-denied", "sales"},
+	} {
+		if _, err := pool.Exec(ctx, `INSERT INTO oapo.principal (principal_id, role, tenant) VALUES ($1, $2, 'tenant-a')`,
+			principal.id, principal.role); err != nil {
+			t.Fatalf("insert principal: %v", err)
+		}
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO oapo.delegation
+		(delegator, delegate, role, valid_from, valid_to, amount_cap_minor, case_scope, tenant_scope)
+		VALUES ('principal-manager', 'principal-delegate', 'sales-head', '2026-12-10', '2026-12-20', 300000, 'CASE-2', 'tenant-a')`); err != nil {
+		t.Fatalf("insert delegation: %v", err)
+	}
+
+	mappingSchema := fmt.Sprintf("orgaccess_exec_%d", time.Now().UnixNano())
+	db, err := NewCaseDatabase(pool, mappingSchema)
+	if err != nil {
+		t.Fatalf("case database: %v", err)
+	}
+	if _, err := pool.Exec(ctx, "CREATE SCHEMA "+mappingSchema); err != nil {
+		t.Fatalf("create mapping schema: %v", err)
+	}
+	defer func() { _, _ = pool.Exec(context.Background(), "DROP SCHEMA "+mappingSchema+" CASCADE") }()
+	for _, statement := range db.MappingSQL() {
+		if _, err := pool.Exec(ctx, statement); err != nil {
+			t.Fatalf("mapping DDL: %v", err)
+		}
+	}
+	organization, err := orgpostgres.New(pool, mappingSchema)
+	if err != nil {
+		t.Fatalf("organization Dataset loader: %v", err)
+	}
+	for _, statement := range organization.SchemaSQL() {
+		if _, err := pool.Exec(ctx, statement); err != nil {
+			t.Fatalf("organization DDL: %v", err)
+		}
+	}
+	for _, statement := range []string{
+		`INSERT INTO "` + mappingSchema + `".person (person_id) VALUES ('person-01'), ('person-02'), ('person-03')`,
+		`INSERT INTO "` + mappingSchema + `".org_unit (org_unit_id, supervisor_id) VALUES ('unit-sales', NULL)`,
+		`INSERT INTO "` + mappingSchema + `".membership (person_id, org_unit_id, valid_from, valid_to) VALUES
+			('person-01', 'unit-sales', '2025-04-01', NULL), ('person-02', 'unit-sales', '2025-04-01', NULL), ('person-03', 'unit-sales', '2025-04-01', NULL)`,
+		`INSERT INTO "` + mappingSchema + `".role_assignment (person_id, role_id, valid_from, valid_to) VALUES
+			('person-01', 'approver', '2025-04-01', NULL), ('person-03', 'preparer', '2025-04-01', NULL)`,
+	} {
+		if _, err := pool.Exec(ctx, statement); err != nil {
+			t.Fatalf("organization seed: %v", err)
+		}
+	}
+	for _, statement := range []string{
+		`INSERT INTO "` + mappingSchema + `".person_principal (principal_id, person_id) VALUES
+			('principal-manager', 'person-01'), ('principal-delegate', 'person-02'), ('principal-applicant', 'person-03'), ('principal-runtime-denied', 'person-01')`,
+		`INSERT INTO "` + mappingSchema + `".policy_role (policy_role, org_role) VALUES ('manager', 'approver'), ('sales-head', 'approver'), ('director', 'approver')`,
+		`INSERT INTO "` + mappingSchema + `".case_handling_unit (case_id, org_unit_id) VALUES ('CASE-1', 'unit-sales'), ('CASE-2', 'unit-sales'), ('CASE-3', 'unit-sales'), ('CASE-4', 'unit-sales')`,
+	} {
+		if _, err := pool.Exec(ctx, statement); err != nil {
+			t.Fatalf("mapping seed: %v", err)
+		}
+	}
+	binding, err := db.LoadBinding(ctx)
+	if err != nil {
+		t.Fatalf("load binding: %v", err)
+	}
+	server := &Server{Pool: pool}
+	asOf := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
+
+	t.Run("eligible manager commits one existing approval", func(t *testing.T) {
+		outcome, err := server.DecideThroughOrgAccessFromDatabase(ctx, db, binding, organization, Decision{
+			CaseID: "CASE-1", Stage: "S1-manager", Actor: "principal-manager", Decision: "approve", IfMatch: "sha256:1001",
+		}, asOf)
+		if err != nil {
+			t.Fatalf("decision: %v", err)
+		}
+		if outcome.Commit != BusinessApprovalCommitted || outcome.Eligibility.Outcome != orgaccess.DecisionEligible || outcome.Eligibility.Reason != orgaccess.ReasonRole {
+			t.Fatalf("outcome: %+v", outcome)
+		}
+		if outcome.Before == nil || len(outcome.Before.Actions) != 0 || outcome.After == nil ||
+			len(outcome.After.Actions) != 1 || outcome.After.Stage != "S2-sales-head" ||
+			outcome.After.Actions[0].Actor != "principal-manager" {
+			t.Fatalf("business evidence: %+v", outcome)
+		}
+	})
+
+	t.Run("self approval is denied before reaching business operation", func(t *testing.T) {
+		before, err := server.Case(ctx, "CASE-4")
+		if err != nil {
+			t.Fatalf("case before: %v", err)
+		}
+		outcome, err := server.DecideThroughOrgAccessFromDatabase(ctx, db, binding, organization, Decision{
+			CaseID: "CASE-4", Stage: "S1-manager", Actor: "principal-applicant", Decision: "approve", IfMatch: "sha256:1001",
+		}, asOf)
+		if err != nil {
+			t.Fatalf("self decision: %v", err)
+		}
+		if outcome.Commit != BusinessNotAttempted || outcome.Eligibility.Outcome != orgaccess.DecisionIneligible || outcome.Eligibility.Reason != orgaccess.ReasonSelfApproval {
+			t.Fatalf("self outcome: %+v", outcome)
+		}
+		after, err := server.Case(ctx, "CASE-4")
+		if err != nil {
+			t.Fatalf("case after: %v", err)
+		}
+		if len(after.Actions) != len(before.Actions) || after.Stage != "S1-manager" || after.Status != "pending" {
+			t.Fatalf("ineligible decision changed business state: before=%+v after=%+v", before, after)
+		}
+	})
+
+	t.Run("eligible delegate executes and records delegation", func(t *testing.T) {
+		outcome, err := server.DecideThroughOrgAccessFromDatabase(ctx, db, binding, organization, Decision{
+			CaseID: "CASE-2", Stage: "S2-sales-head", Actor: "principal-delegate", Decision: "approve", IfMatch: "sha256:1001",
+		}, asOf)
+		if err != nil {
+			t.Fatalf("delegated decision: %v", err)
+		}
+		if outcome.Commit != BusinessApprovalCommitted || outcome.Eligibility.Outcome != orgaccess.DecisionEligible || outcome.Eligibility.Reason != orgaccess.ReasonDelegation {
+			t.Fatalf("delegated outcome: %+v", outcome)
+		}
+		if outcome.After == nil || len(outcome.After.Actions) != 1 || outcome.After.Actions[0].Actor != "principal-delegate" || outcome.After.Actions[0].OnBehalfOf != "principal-manager" {
+			t.Fatalf("delegated action: %+v", outcome.After)
+		}
+	})
+
+	t.Run("noncandidate never reaches business operation", func(t *testing.T) {
+		before, err := server.Case(ctx, "CASE-2")
+		if err != nil {
+			t.Fatalf("case before: %v", err)
+		}
+		outcome, err := server.DecideThroughOrgAccessFromDatabase(ctx, db, binding, organization, Decision{
+			CaseID: "CASE-2", Stage: "S2-sales-head", Actor: "principal-applicant", Decision: "approve", IfMatch: "sha256:1001",
+		}, asOf)
+		if err != nil {
+			t.Fatalf("noncandidate: %v", err)
+		}
+		if outcome.Commit != BusinessNotAttempted || outcome.Eligibility.Outcome != orgaccess.DecisionIneligible {
+			t.Fatalf("noncandidate outcome: %+v", outcome)
+		}
+		after, err := server.Case(ctx, "CASE-2")
+		if err != nil {
+			t.Fatalf("case after: %v", err)
+		}
+		if len(after.Actions) != len(before.Actions) || after.Stage != before.Stage || after.Status != before.Status {
+			t.Fatalf("ineligible decision changed business state: before=%+v after=%+v", before, after)
+		}
+	})
+
+	t.Run("runtime authorization still gates an eligible organization candidate", func(t *testing.T) {
+		before, err := server.Case(ctx, "CASE-3")
+		if err != nil {
+			t.Fatalf("case before: %v", err)
+		}
+		outcome, err := server.DecideThroughOrgAccessFromDatabase(ctx, db, binding, organization, Decision{
+			CaseID: "CASE-3", Stage: "S1-manager", Actor: "principal-runtime-denied", Decision: "approve", IfMatch: "sha256:1001",
+		}, asOf)
+		if !errors.Is(err, ErrNotAuthorized) {
+			t.Fatalf("expected runtime authorization refusal, got outcome=%+v err=%v", outcome, err)
+		}
+		if outcome.Commit != BusinessRefusalRecorded || outcome.EligibilityScope != EligibilityPreflightOnly ||
+			outcome.Eligibility.Outcome != orgaccess.DecisionEligible || outcome.Eligibility.Reason != orgaccess.ReasonRole {
+			t.Fatalf("eligibility and runtime authorization were conflated: outcome=%+v", outcome)
+		}
+		var refusalEvents int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM oapo.event WHERE case_id='CASE-3' AND kind='decision-refused'`).Scan(&refusalEvents); err != nil {
+			t.Fatalf("read refusal event: %v", err)
+		}
+		if refusalEvents != 1 {
+			t.Fatalf("runtime refusal audit events = %d, want 1", refusalEvents)
+		}
+		after, err := server.Case(ctx, "CASE-3")
+		if err != nil {
+			t.Fatalf("case after: %v", err)
+		}
+		if before.Stage != after.Stage || before.Status != after.Status || len(before.Actions) != len(after.Actions) {
+			t.Fatalf("runtime-refused approval action was applied: before=%+v after=%+v", before, after)
+		}
+	})
+
+	if _, err := server.DecideThroughOrgAccessFromDatabase(ctx, db, binding, organization, Decision{
+		CaseID: "CASE-1", Stage: "S1-manager", Actor: "principal-manager", Decision: "sendback", IfMatch: "sha256:1001",
+	}, asOf); err == nil {
+		t.Fatal("non-approve should be refused before the business operation")
+	}
+}

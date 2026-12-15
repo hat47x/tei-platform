@@ -350,10 +350,35 @@ mapping schema（`person_principal` / `policy_role` / `case_handling_unit`）か
 `amount_minor`・`policy_version`・`stage`、policy JSON、delegation行を実表から読み、
 role承認と代理承認（`onBehalfOf`付き）まで通した。
 
-**この実行が確かめないこと**: 本番`oapo`のRole・制約・履歴の完全性、`oapo.approval_action`の
-承認履歴・職務分掌（`Stage.Exclude`はstage IDの宣言で未接続）、承認の実行、Effect/Receipt。
-試験の`oapo`は**最小参照スキーマ**である。principalとPersonの対応は配備が決める。
-`approval_action`とEffectは**NOT RUN**。
+**この実行が確かめないこと**: 本番`oapo`のRole・制約・履歴の完全性、
+Effect/Receipt、通知、Host/HTTP実経路。試験の`oapo`は**最小参照スキーマ**である。
+principalとPersonの対応は配備が決める。
+
+### 9.5 候補・適格性・実行権限・業務Commitを分けて接続（2026-12-15）
+
+`Server.DecideThroughOrgAccessFromDatabase` は、既存`orgaccess/postgres.Loader`から実組織Datasetを読み、
+CaseDatabaseから既存`oapo` Case/policy/delegationと配備mappingを読み、`orgaccess`を明示的な
+**preflight**として加える。値入力版`Server.DecideThroughOrgAccess`は合成入力用に残す。
+順序は候補導出→承認適格性→既存実行権限→既存の同一DB取引の業務操作である。
+候補・適格性からGrantは発行しない。
+
+| 状態 | `EligibilityScope` | `Commit` | 業務への作用 |
+| --- | --- | --- | --- |
+| 候補者でない／本人不可 | `preflight-only` | `not-attempted` | `Server.Decide`を呼ばない。approval_action/Caseに触れない |
+| 組織適格だが既存oapo runtime roleが無い | `preflight-only` | `refusal-recorded` | 既存`Server.Decide`が拒否eventを記録して返す。承認action/Caseは変えない |
+| 組織適格・既存runtime role/delegationも許可 | `preflight-only` | `approval-committed` | 既存`Server.Decide`がapproval_actionを追加し、Case stage/statusを同一取引で更新 |
+| DB/commit等、拒否sentinelでない操作エラー | `preflight-only` | `unknown` | 結果照会なしに盲目的な再試行をしない |
+
+`TestDecideThroughOrgAccessGatesTheExistingBusinessOperation` を使い捨てPostgreSQL 17.12で
+実行し、**PASS**（実org Datasetとoapo表を読取り、managerのapproval commit、self-approvalとnoncandidateの
+未到達、delegateのon_behalf_of記録、orgaccess適格でも既存runtime authorizerが拒否され承認行は増えない一方で
+`decision-refused`監査eventはcommit、の5 subtest）。
+
+**鮮度の限界**: org Datasetとoapo case/policy/delegationの読み取り、およびorg-access preflightと
+`Server.Decide`の間には単一Snapshotを保証しない。したがって返却APIは`EligibilityScope="preflight-only"`
+を結果にも含め、既存`Server.Decide`はCase/quote/stage/role/delegation/SoDを取引内で再検査する。
+組織Membership/RoleAssignmentの更新とbusiness commitの原子性は保証しない。これは
+`#1174`/`#2386`のOwner受理と、実Hostでの原子的なAuthority integrationを要する未達事項である。
 
 ## 10. NOT RUN / NOT ACCEPTED
 
@@ -365,10 +390,13 @@ role承認と代理承認（`onBehalfOf`付き）まで通した。
   複数Host間の一貫性、配備の移行手順への組込みであり、**NOT RUN**。
 - **実ケース表**。`oapo.approval_case` / `credit_step` / `policy` / `delegation`の最小参照スキーマからの読取りはPASSした（§9.4）。本番`oapo`の制約・Role・履歴、`approval_action`の現在の承認、書込みは
   していない。`HandlingUnit`の供給元も未決。
-- **承認の実行**。`oapo.approval_action`への書込み、Effect、Receipt、通知、ACK、
-  担当者の引継ぎは未実装。
-- **現在Grantとの接続**。承認適格性は`security.authorize`を呼ばず、Grantも発行しない。
-  実Effectの直前の現在Authority検査は#1174のOwner。
+- **承認の実行**。使い捨ての最小`oapo`参照スキーマ上では、`DecideThroughOrgAccess`から
+  既存`Server.Decide`へ到達し、approval_actionとCaseの変更を確認した（§9.5）。本番の
+  `oapo`スキーマ制約・実HTTP/Host経路・Effect/Receipt・通知/ACK・担当者引継ぎは未接続。
+- **現在Grantとの接続**。`orgaccess`適格性は`security.authorize`のGrantではなくpreflight。
+  既存`Server.Decide`のruntime role/delegationが二段目の実行権限として残る。組織状態と
+  business commitの原子的な同一Snapshotおよび実Effect直前の現在Authority連結は、#1174/#2386
+  のOwner判断が必要で未実装。**preflight適格からcommitを保証しない。**
 - **代理の現在権限**。委任・取消しのActor/Basisは記録するが、その権限の真正性は
   検証しない。金額上限と委任者の役割上限の整合も未検査。
 - **Tenantの意味**。Scope文字列の記録だけ。所属からのTenant導出はしない（WU-10）。
