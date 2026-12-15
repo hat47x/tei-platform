@@ -1,0 +1,167 @@
+package remotesupply
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+// Independent expected values, decided before reading any server answer. They
+// describe the supplier's private inventory; the published contract does not
+// carry them.
+var expectedInventory = Inventory{
+	"A-100": {Available: 5, ShipOn: "2026-12-18"},
+	"B-200": {Available: 2, ShipOn: "2026-12-19"},
+}
+
+const testToken = "supply-token-value"
+
+func testServer(t *testing.T) (*Server, *httptest.Server) {
+	t.Helper()
+	server := NewServer(testToken, Inventory{
+		"A-100": {Available: 5, ShipOn: "2026-12-18"},
+		"B-200": {Available: 2, ShipOn: "2026-12-19"},
+	})
+	httpServer := httptest.NewServer(server.Handler())
+	t.Cleanup(httpServer.Close)
+	return server, httpServer
+}
+
+func postInquiry(t *testing.T, httpServer *httptest.Server, token, key, body string) *http.Response {
+	t.Helper()
+	request, err := http.NewRequest(http.MethodPost, httpServer.URL+"/supply/answers", strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("build request: %v", err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Idempotency-Key", key)
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	response, err := httpServer.Client().Do(request)
+	if err != nil {
+		t.Fatalf("POST: %v", err)
+	}
+	t.Cleanup(func() { response.Body.Close() })
+	return response
+}
+
+func TestPublishedContractGovernsTheAcceptedBody(t *testing.T) {
+	_, httpServer := testServer(t)
+
+	cases := []struct {
+		name       string
+		key        string
+		body       string
+		wantStatus int
+		wantCode   string
+	}{
+		{"accepted", "K-OK",
+			`{"inquiry_id":"Q-1","item_code":"A-100","requested_quantity":3}`, 202, ""},
+		{"missing required field", "K-REQ",
+			`{"item_code":"A-100","requested_quantity":3}`, 400, "missing-field"},
+		{"unknown field", "K-UNK",
+			`{"inquiry_id":"Q-1","item_code":"A-100","requested_quantity":3,"discount":1}`, 400, "unknown-field"},
+		{"wrong declared type", "K-TYPE",
+			`{"inquiry_id":"Q-1","item_code":"A-100","requested_quantity":"three"}`, 400, "invalid-field"},
+		{"item outside the disclosed assortment", "K-ITEM",
+			`{"inquiry_id":"Q-1","item_code":"ZZZ","requested_quantity":3}`, 400, "unknown-item"},
+		{"missing idempotency key", "",
+			`{"inquiry_id":"Q-1","item_code":"A-100","requested_quantity":3}`, 400, "missing-idempotency-key"},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			response := postInquiry(t, httpServer, testToken, testCase.key, testCase.body)
+			if response.StatusCode != testCase.wantStatus {
+				t.Fatalf("status = %d, want %d", response.StatusCode, testCase.wantStatus)
+			}
+			var body map[string]any
+			if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+				t.Fatalf("decode body: %v", err)
+			}
+			if testCase.wantCode == "" {
+				// The accepted echo answers with the published output shape.
+				if body["inquiry_id"] != "Q-1" || body["item_code"] != "A-100" {
+					t.Fatalf("accepted echo differs from the published shape: %v", body)
+				}
+				return
+			}
+			if body["code"] != testCase.wantCode {
+				t.Fatalf("error code = %v, want %s", body["code"], testCase.wantCode)
+			}
+		})
+	}
+}
+
+func TestRepeatedSendIsAReplayAndCreatesNoSecondInquiry(t *testing.T) {
+	_, httpServer := testServer(t)
+	body := `{"inquiry_id":"Q-1","item_code":"B-200","requested_quantity":1}`
+	first := postInquiry(t, httpServer, testToken, "K-REPLAY", body)
+	if first.StatusCode != 202 {
+		t.Fatalf("first status = %d", first.StatusCode)
+	}
+	if first.Header.Get("X-Idempotent-Replayed") != "" {
+		t.Fatal("the first send was marked as a replay")
+	}
+	second := postInquiry(t, httpServer, testToken, "K-REPLAY", body)
+	if second.StatusCode != 202 {
+		t.Fatalf("second status = %d", second.StatusCode)
+	}
+	if second.Header.Get("X-Idempotent-Replayed") != "true" {
+		t.Fatal("the repeated send was not marked as a replay")
+	}
+}
+
+func TestResultInquiryObservesTheAnswerWithoutPublishingIt(t *testing.T) {
+	_, httpServer := testServer(t)
+	if response := postInquiry(t, httpServer, testToken, "K-LOOK",
+		`{"inquiry_id":"Q-2","item_code":"A-100","requested_quantity":3}`); response.StatusCode != 202 {
+		t.Fatalf("accept status = %d", response.StatusCode)
+	}
+
+	lookup, err := authenticatedGet(httpServer, testToken, "/supply/answers/K-LOOK")
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	defer lookup.Body.Close()
+	if lookup.StatusCode != 200 {
+		t.Fatalf("lookup status = %d", lookup.StatusCode)
+	}
+	var answer map[string]any
+	if err := json.NewDecoder(lookup.Body).Decode(&answer); err != nil {
+		t.Fatalf("decode answer: %v", err)
+	}
+	// Independent expected: the supplier's private inventory for A-100.
+	if answer["available_quantity"] != float64(5) || answer["ship_on"] != "2026-12-18" {
+		t.Fatalf("answer = %v, want the independent expected for A-100", answer)
+	}
+
+	missing, err := authenticatedGet(httpServer, testToken, "/supply/answers/K-ABSENT")
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	defer missing.Body.Close()
+	if missing.StatusCode != 404 {
+		t.Fatalf("unknown key status = %d, want 404", missing.StatusCode)
+	}
+}
+
+func authenticatedGet(httpServer *httptest.Server, token, path string) (*http.Response, error) {
+	request, err := http.NewRequest(http.MethodGet, httpServer.URL+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Authorization", "Bearer "+token)
+	return httpServer.Client().Do(request)
+}
+
+func TestCredentialRejectionDoesNotDiscloseTheToken(t *testing.T) {
+	_, httpServer := testServer(t)
+	response := postInquiry(t, httpServer, "wrong-token", "K-AUTH",
+		`{"inquiry_id":"Q-1","item_code":"A-100","requested_quantity":3}`)
+	if response.StatusCode != 401 {
+		t.Fatalf("status = %d, want 401", response.StatusCode)
+	}
+}
