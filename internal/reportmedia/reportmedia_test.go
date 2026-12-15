@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/xml"
 	"errors"
 	"io"
 	"strings"
@@ -307,6 +308,62 @@ func TestXLSXCarriesTheDocumentText(t *testing.T) {
 	}
 	if !bytes.Equal(rendered, again) {
 		t.Fatal("two renders of one document produced different XLSX bytes")
+	}
+}
+
+// A streaming spreadsheet reader can use the sheet dimension as its read
+// bounds. A wider table must not declare only columns A and B.
+func TestXLSXDimensionIncludesAllDeclaredColumns(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		columns       []string
+		values        []reportmedia.Cell
+		wantDimension string
+		wantLastCell  string
+		wantLastValue string
+	}{
+		{"two columns", []string{"Order", "Customer"}, []reportmedia.Cell{reportmedia.Value("1001"), reportmedia.Value("11")}, "A1:B9", "B8", "11"},
+		{"four columns", []string{"Order", "Customer", "Status", "Total"}, []reportmedia.Cell{reportmedia.Value("1001"), reportmedia.Value("11"), reportmedia.Value("draft"), reportmedia.Value("12500.00")}, "A1:D9", "D8", "12500.00"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			document := reportmedia.Document{
+				SchemaVersion: reportmedia.DocumentSchema,
+				Title:         "Order list",
+				Source:        reportmedia.Source{Application: "sales", Pattern: "sales.orders", Kind: "browse"},
+				Sections: []reportmedia.Section{{Heading: "List", Table: &reportmedia.Table{
+					Columns: tc.columns, Rows: [][]reportmedia.Cell{tc.values},
+				}}},
+			}
+			rendered, err := reportmedia.XLSX(document)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var sheet struct {
+				Dimension struct {
+					Ref string `xml:"ref,attr"`
+				} `xml:"dimension"`
+				Rows []struct {
+					Cells []struct {
+						Ref  string `xml:"r,attr"`
+						Type string `xml:"t,attr"`
+						Text string `xml:"is>t"`
+					} `xml:"c"`
+				} `xml:"sheetData>row"`
+			}
+			if err := xml.Unmarshal([]byte(xlsxSheet(t, rendered)), &sheet); err != nil {
+				t.Fatal(err)
+			}
+			if sheet.Dimension.Ref != tc.wantDimension {
+				t.Errorf("dimension = %q, want %q", sheet.Dimension.Ref, tc.wantDimension)
+			}
+			if len(sheet.Rows) != 9 || len(sheet.Rows[7].Cells) != len(tc.columns) {
+				t.Fatalf("unexpected sheet rows or data width: %+v", sheet)
+			}
+			last := sheet.Rows[7].Cells[len(tc.columns)-1]
+			if last.Ref != tc.wantLastCell || last.Type != "inlineStr" || last.Text != tc.wantLastValue {
+				t.Errorf("last data cell = %+v, want %s inlineStr %q", last, tc.wantLastCell, tc.wantLastValue)
+			}
+		})
 	}
 }
 
