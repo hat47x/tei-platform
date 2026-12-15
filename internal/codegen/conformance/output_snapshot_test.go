@@ -2,6 +2,7 @@ package conformance
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -163,6 +164,42 @@ func TestExecutionKeepsIndependentExampleExpectations(t *testing.T) {
 			}}}
 			if !reflect.DeepEqual(examples, expected) {
 				t.Fatalf("adapter changed the independent examples: %+v", examples)
+			}
+		})
+	}
+}
+
+func TestExecutionRequiresIndependentExpectedAnswersBeforeRunning(t *testing.T) {
+	valid := Example{Name: "valid", Expect: map[string]string{"rule": "satisfied"}}
+	for _, tc := range []struct {
+		name string
+		rows []Example
+		want string
+	}{
+		{"missing expectation", []Example{{Name: "missing"}}, StatusFail},
+		{"empty expectation", []Example{{Name: "empty", Expect: map[string]string{}}}, StatusFail},
+		{"second row has no expectation", []Example{valid, {Name: "second"}}, StatusFail},
+		{"each row has an expectation", []Example{valid, {Name: "other", Expect: map[string]string{"rule": "not-satisfied"}}}, StatusPass},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			adapter := exampleMutationAdapter{execute: func(_ Examples) []ExampleAnswers {
+				calls++
+				return []ExampleAnswers{
+					{Name: "valid", Answers: map[string]string{"rule": "satisfied"}},
+					{Name: "other", Answers: map[string]string{"rule": "not-satisfied"}},
+				}
+			}}
+			got := checkExecution(adapter, []byte("design"), Output{}, nil, Examples{Rows: tc.rows})
+			if got.Status != tc.want {
+				t.Fatalf("execution = %+v, want %q", got, tc.want)
+			}
+			if tc.want == StatusFail {
+				if calls != 0 || !strings.Contains(got.Detail, "states no expected answer") {
+					t.Fatalf("empty expectation was not refused before execution: calls=%d, result=%+v", calls, got)
+				}
+			} else if calls != 1 {
+				t.Fatalf("valid examples were not executed exactly once: calls=%d", calls)
 			}
 		})
 	}
