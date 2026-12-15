@@ -3,6 +3,7 @@ package generatorselection
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -214,6 +215,40 @@ func TestGoTwoBuildComparison(t *testing.T) {
 			}
 			if (err != nil) != tc.wantMismatch || calls != 2 || got != digest([]byte(tc.second)) {
 				t.Fatalf("unexpected comparison: digest=%q calls=%d err=%v", got, calls, err)
+			}
+		})
+	}
+}
+
+func TestGoTwoBuildComparisonRequiresBothArtifacts(t *testing.T) {
+	for _, missingAt := range []int{1, 2} {
+		t.Run(fmt.Sprintf("missing artifact %d", missingAt), func(t *testing.T) {
+			dir := t.TempDir()
+			const source = "package main\n"
+			if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(source), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var buildDirs []string
+			build := func(_ context.Context, buildDir, output string) error {
+				buildDirs = append(buildDirs, buildDir)
+				got, err := os.ReadFile(filepath.Join(buildDir, "main.go"))
+				if err != nil || string(got) != source {
+					t.Fatalf("build %d source = %q, err=%v", len(buildDirs), got, err)
+				}
+				if buildDir == dir || (len(buildDirs) == 2 && buildDirs[0] == buildDir) {
+					t.Fatalf("build directories are not independent: %v (source %s)", buildDirs, dir)
+				}
+				if len(buildDirs) == missingAt {
+					return nil // The builder claimed success without an artifact.
+				}
+				return os.WriteFile(output, []byte("first"), 0o600)
+			}
+			got, err := buildGoCandidateTwice(context.Background(), dir, filepath.Join(t.TempDir(), "out"), build)
+			if !errors.Is(err, os.ErrNotExist) || errors.Is(err, errGoBuildDigestMismatch) || got != "" {
+				t.Fatalf("missing artifact is an incomplete observation: digest=%q err=%v", got, err)
+			}
+			if len(buildDirs) != missingAt {
+				t.Fatalf("built %d time(s), want %d", len(buildDirs), missingAt)
 			}
 		})
 	}
