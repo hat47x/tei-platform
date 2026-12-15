@@ -1,0 +1,42 @@
+# DSL説明面（Comprehension Surface）の受入 — 2026-12-15
+
+対象: branch `feat/dsl-comprehension-20261215`（base: `feat/p0-4-dsl-surface` tip `5f8d84644e`）の
+`reference/tei-dsl-surface` への追加。worktree `tei-wt-dslcog`。
+
+## 何を確かめたか
+
+評価基準は「**初見の専門家が生成AIの作成した記述を理解し、誤りを発見し、修正を指示できる**」。
+説明面はこの基準への答えとして、文法を足さずに既存機構（reader forms・Role・Rule・
+Implementations・型のvalues/underlying・マクロtrace・診断）を1つの説明構造へ集めた。
+
+| 面 | 状態 | 根拠 |
+| --- | --- | --- |
+| Reader forms（著者の書いた通り・macro展開前・行/列付き） | PASS | `TestExplainSourceNamesTheReaderForms`。`macro:1`・`defline:1`（呼び出し）・`data:1`（Ticket のみ。生成 data は著者の見た form ではない）を独立 Expected で照合 |
+| Rules（subject・operator・implementation・scope・入力、canonical ID付き） | PASS | `TestExplainSourceShowsRuleMeaning`。`demo.ticket.qty_at_most` = `demo.at_most`/`tei.number.at-most`、入力 `value=demo.ticket.qty limit=demo.ticket.cap`、`demo.line.qty_at_most` の scope `demo.ticket.lines` を手書き Expected で照合 |
+| Macro provenance（どの呼び出しがどの宣言をどの回に生成したか） | PASS | `TestExplainSourceRecordsMacroProvenance`・`TestExplainWorkspaceWithoutFormsIsStillUseful`。`defline` が回0で `data` を生成、生成 form は呼び出し span を継承。`Workspace.AuthoredForms`（macro展開前）を `Lower` が新たに保持し、`ExplainWorkspace` はそこから trace を再計算する |
+| Types（values・underlying chain・cycle） | PASS | `TestExplainSourceShowsTypeChainsAndValues`。`demo.grade` values A,B、chain `std.text` |
+| 拒否された Source も説明する | PASS | `TestExplainSourceKeepsDiagnosticsForARefusedSource`・`TestShellExplainARefusedFileKeepsTheDiagnostics`・`TestDslCommandExplainsARefusedSource`。診断は行・列付き（`| 4 | 24 | E_ATTRIBUTE_MODIFIER |`）で exit 1 |
+| Markdown パケットの決定性と完全性 | PASS | `TestExplainMarkdownIsDeterministicAndComplete`。同一 Source から byte 一致。節構成・確認用の問い雛形を含む |
+| Shell 入口 `:explain [file]` | PASS | `TestShellExplainShowsTheReviewPacket`・`TestShellExplainARefusedFileKeepsTheDiagnostics`・`TestShellHelpListsEveryCommand`（help行との一致） |
+| 製品 CLI 入口 `tei dsl -explain [-json]` | PASS | `TestDslCommandExplainsASource`・`TestDslCommandExplainsARefusedSource`・`TestDslCommandExplainJSONWritesThePacket`。著者の見た form（`defline` 12行目）と展開 trace（12行目→data）が**別々の欄**で対応することを実バイナリで確認 |
+| 診断コードの被覆 | PASS | `TestDiagnosticCatalogueIsClassified`。説明面の防御分岐 `E_READ`/`E_LOWER` は `diagnosticNotYetExercised` に理由付きで掲載（Read/Lower は常に *Diagnostics を返すため実入力からは到達しない） |
+| AEL | PASS | `go run ./cmd/tei ael check -root . -format text` — findings=0, status clean |
+
+## 意味の決定（Owner判断の前置き）
+
+- 説明面は**新文法を追加しない**。表・Graph・数式・関数チェーンの「統合可能性」は、
+  まず既存 carrier が説明できるかで確かめるべきであり、未採用構文を既成事実化しないための
+  順序である。本面はその最初の一歩（既存 carrier の説明可能性）を実装したものである。
+- `Workspace.Forms`（macro展開後）の契約は変えず、`AuthoredForms`（macro展開前）を追加した。
+  「元のSourceと編集位置を保持する」規約への対応である。
+- 説明面は read-only であり、採用判断（製品入口への統合・#1251/#6105）は既存の
+  `tei dsl` と同じ Owner 判断に残る。
+
+## 未実施・未確認
+
+- 数式・Graph・関数チェーンを**1つの carrier で**表す合成 fixture は未作成（次の作業）。
+  表（data/例示表）とマクロと型チェーンは既存 fixture で実証済み。
+- Lean 4 等の形式検証への接続は未実施。意味保存の証明対象（lowering の単射性など）を
+  選ぶ必要があるため、まず製品側の意味検査（`validate`）との対応を観察する段階。
+- `:explain` の JSON 出力は Shell 側に未実装（CLI の `-explain -json` のみ）。
+- 初見の専門家による実際のレビュー（人間の受領）は未実施。
