@@ -121,6 +121,21 @@ test("readSettingsDesignView refuses secret initial values instead of displaying
   assert.equal(read.tables[1].rows[1].hasInitial, false);
 });
 
+test("readSettingsDesignView refuses a non-boolean secret mark", () => {
+  for (const secret of ["true", "false", 1, 0, null, {}, []]) {
+    const row = { ...view.tables[0].rows[0], secret, initial: "synthetic-test-value" };
+    const broken = { ...view, tables: [{ ...view.tables[0], rows: [row] }] };
+    assert.equal(readSettingsDesignView(broken), null);
+  }
+  for (const secret of [undefined, false]) {
+    const row = { ...view.tables[0].rows[0], secret };
+    const valid = { ...view, tables: [{ ...view.tables[0], rows: [row] }] };
+    const read = readSettingsDesignView(valid);
+    assert.equal(read.tables[0].rows[0].secret, false);
+    assert.equal(read.tables[0].rows[0].initial, "0.10");
+  }
+});
+
 test("readSettingsDesignView refuses missing Owner acceptance limit", () => {
   assert.throws(
     () => readSettingsDesignView({ ...view, authorityLimits: limits.slice(0, 3) }),

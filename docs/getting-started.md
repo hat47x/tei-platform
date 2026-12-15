@@ -231,10 +231,12 @@ go run ./cmd/tei model locate -workspace reference/workspace -subject-kind seman
 
 `model locate`の結果には、その要素と配下全体の要注意の件数`attention`も入ります（`model overview`と同じ数え方です）。`result.snapshotFingerprint`は`worldFingerprint`と`sourceIndexFingerprint`を1つにまとめた値で、`inspect`・`model overview`と同じWorkspaceなら同じ値を返します。もう一度読むときに`-expected-fingerprint`へ渡せます。渡した値と一致しない場合は`error.code=STALE_SNAPSHOT`・終了コード2で答えます。
 
+項目の `incoming` にある名前付き入力が `resolved:false` なら、その辺の `from.kind`・`from.id` を `tei inspect` の `-subject-kind`・`-subject-id` に、同じ応答の `result.snapshotFingerprint` を `-expected-fingerprint` に渡します。同じ作業領域を指定すると、`result.sources.references` から規則の宣言に戻れます。これは未解決の入力を調べる起点であり、入力が解決したことや、編集してよいことを示すものではありません。 `STALE_SNAPSHOT` なら、指紋を外さず `model locate` から読み直します。
+
 モデル全体の目次と、どこに問題があるかを先に見るには、`model overview`を使います（2026-11-10から）。最上位の要素（意味名前空間、Application、Query）を区画として並べ、区画ごとに次を返します。
 
 - `descendants`・`kindCounts`：配下の要素数と種類別の件数
-- `attention`：配下のどこかにある要注意の件数。validationのerror・warning、参照先が存在しない宣言参照（`role`別）、重複宣言、Source参照を辿れないWorkspace宣言要素を、別々に数えます。`needsAttention`はどれかが0でないときに`true`です
+- `attention`：配下のどこかにある要注意の件数。validationのerror・warning、未解決の宣言参照（参照先が見つからない、名前付き入力を演算子の署名に結び付けられない等。`role`別）、重複宣言、Source参照を辿れないWorkspace宣言要素を、別々に数えます。`needsAttention`はどれかが0でないときに`true`です
 
 区画の一覧は`-limit`件（既定100、上限1000）で切りますが、`totals`は切った区画も含めた合計です。どの要素にも属さないfinding（対象の無い診断、catalogに無い種類の診断、Source rootのfinding）は`unattributed`に残します。`totals`と`unattributed`のerror・warningを足すと、`model catalog`の`validation`の件数と一致します。`attention`は案内のための件数で、検証の合否ではありません。合否は`validation.ok`か`validate -json`で読みます。カスタム・Extension Slot、業務イベント・状態遷移の欠落、実装との対応、利用者ごとの開示判定はまだ集約していません（`coverage.notDerived`）。MCPの参照adapterでは`tei_model_overview`が同じ結果を返します。
 
