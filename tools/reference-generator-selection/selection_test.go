@@ -282,6 +282,40 @@ func TestGoTwoBuildComparisonRejectsPreexistingArtifacts(t *testing.T) {
 	}
 }
 
+func TestGoTwoBuildComparisonRejectsDanglingOutputLinks(t *testing.T) {
+	for _, suffix := range []string{"", ".second"} {
+		t.Run("existing link"+suffix, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			out := filepath.Join(t.TempDir(), "out")
+			target := filepath.Join(t.TempDir(), "not-created")
+			if err := os.Symlink(target, out+suffix); err != nil {
+				if runtime.GOOS == "windows" {
+					t.Skipf("cannot create symlink: %v", err)
+				}
+				t.Fatal(err)
+			}
+			build := func(context.Context, string, string) error {
+				t.Fatal("must not build over a dangling output link")
+				return nil
+			}
+			got, err := buildGoCandidateTwice(context.Background(), dir, out, build)
+			if !errors.Is(err, os.ErrExist) || errors.Is(err, errGoBuildDigestMismatch) || got != "" {
+				t.Fatalf("expected incomplete comparison: digest=%q err=%v", got, err)
+			}
+			link, err := os.Readlink(out + suffix)
+			if err != nil || link != target {
+				t.Fatalf("preexisting link changed: %q, %v", link, err)
+			}
+			if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("link target must remain absent: %v", err)
+			}
+		})
+	}
+}
+
 func TestGoBuildPreservesCancelledContext(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nfunc main() {}\n"), 0o600); err != nil {
