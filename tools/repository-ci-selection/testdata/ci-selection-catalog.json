@@ -1205,6 +1205,13 @@
       ]
     },
     {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres$",
+      "tests": [
+        "TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres"
+      ]
+    },
+    {
       "workflow": "tei-ra2-browse-disposable-postgres.yml",
       "pattern": "^TestBrowseReadAgainstDisposablePostgreSQL$",
       "tests": [
