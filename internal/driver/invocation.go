@@ -2,9 +2,11 @@ package driver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"tei/internal/core"
+	"tei/internal/failure"
 	"tei/internal/realization"
 	"tei/internal/semantic/capabilityinvoke"
 )
@@ -62,6 +64,10 @@ func (r Resolver) InvokeCapability(
 
 	result, err := capabilityinvoke.Invoke(ctx, binding.Capability, adapter, input)
 	if err != nil {
+		var rejected *capabilityinvoke.ResultRejectedError
+		if errors.As(err, &rejected) {
+			err = &failure.UnknownEffectError{Code: "CAPABILITY_RESULT_REJECTED", Cause: err}
+		}
 		return CapabilityInvocation{}, fmt.Errorf("Binding %sからCapability %sの実行を完了できませんでした: %w", binding.Binding.Identity(), binding.Capability.ID, err)
 	}
 	return CapabilityInvocation{Binding: binding, Result: result}, nil

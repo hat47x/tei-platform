@@ -65,10 +65,19 @@ func Invoke(ctx context.Context, capability semantic.Capability, adapter Adapter
 		return BusinessResult{}, fmt.Errorf("running capability %s did not complete: %w", capability.ID, err)
 	}
 	if err := ValidateBusinessResult(capability, result); err != nil {
-		return BusinessResult{}, err
+		return BusinessResult{}, &ResultRejectedError{Cause: err}
 	}
 	return result, nil
 }
+
+// ResultRejectedError reports that the Adapter ran and its result was then
+// rejected, which proves nothing about whether its effect was applied. The
+// semantic model does not import the runtime failure contract, so the Driver
+// attaches it.
+type ResultRejectedError struct{ Cause error }
+
+func (e *ResultRejectedError) Error() string { return e.Cause.Error() }
+func (e *ResultRejectedError) Unwrap() error { return e.Cause }
 
 // ValidateBusinessResultは、正常応答側のBusiness ResultがCapabilityのCanonical契約と
 // 一致していることだけを確認する。Payloadの具体的な値表現や型変換はAdapter側の責務とし、
