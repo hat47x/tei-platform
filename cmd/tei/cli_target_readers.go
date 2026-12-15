@@ -104,7 +104,7 @@ func runTargetReadersCommand(args []string, out io.Writer) (int, error) {
 	}
 	readers, err := targetgen.DeclaredReaders(loaded)
 	if err != nil {
-		return emitResult(out, resultFailure(targetReadersCommand, resultCodeWorkspaceLoadFailed, err), 1)
+		return emitResult(out, resultFailure(targetReadersCommand, resultCodeValidationFailed, err), 1)
 	}
 	result := targetReadersResult{
 		Workspace: cli.workspace,
