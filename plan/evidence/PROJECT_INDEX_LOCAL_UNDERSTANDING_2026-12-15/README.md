@@ -116,8 +116,8 @@ README の一覧を手で直す作業は無くなります。作り直しは同�
   2. **`internal/operations/testdata/operation_api_reference_update.json`** — `modelRevision` `sha256:cca402e2…` を固定した**独立した期待値**。`TestOperationAPIMatchesTheIndependentExpected` が投影全体をこの期待と比べる。期待値を現在の出力へ合わせて書き換えるのは、独立した期待値の意味を壊す行為であり、この変更では行わない。
   3. `reference/workspace` を「索引の無い作業領域」の見本にしている project-index の試験4件（`TestProjectIndexUnindexedWorkspaceIsAValidEmptyMap`・`TestProjectIndexTextForAnUnindexedWorkspaceSaysItIsValid`・`TestProjectIndexMarkdownUnindexedSaysWhatIsMissing`・`TestProjectIndexTextIsTheFirstTimeReaderPath` の周辺）。役割の入れ替えが要る。
   4. 過去の証拠記録が同じ `modelRevision` を写している（`plan/evidence/…/raw/*.json`）。これは履歴であり書き換えない。
-  つまり **参照作業領域に索引を足すことは、独立した期待値の更新を要求する**。これは索引の機能不足ではなく、基準となる作業領域の同一性を変える設計判断であり、所有者の判断が要る。測った内訳をここに残し、代替として `examples/stock-ledger`（索引対象外の root を持つ実在資産）へ適用して、既存の消費側を壊さないことを確かめた。
-  代替として `examples/stock-ledger`（`semantic` のほか `plugins`・`applications`・`databases`・`environments` も読む = 索引対象外のファイルを持つ実在資産）へ適用し、索引の追加が既存の消費側（`tools/reference-stock-movement-slice`・`tools/readme-bdd`・`internal/studiohost`・`cmd/tei`）を壊さないことを確かめた。
+  つまり **参照作業領域に索引を足すことは、独立した期待値の更新を要求する**。これは索引の機能不足ではなく、基準となる作業領域の同一性を変える設計判断であり、所有者の判断が要る。測った内訳をここに残す。
+  代替として、索引対象外の root を持つ実在資産と、semantic が複数ファイルの実在例へ適用し、既存の消費側を壊さないことを確かめた: `examples/stock-ledger`（5ファイル、管理対象 42 のうち 37 が索引対象外）、`examples/shop-catalog`（5ファイル、38 のうち 33 が対象外）、`examples/rental-fleet`（4ファイル、全て索引対象）。いずれも `validate` は `ok` で、`tools/reference-stock-movement-slice`・`tools/readme-bdd`・`internal/studiohost`・`internal/codegen/constrainedadapter`・`internal/validation` の既存試験は無変更で通る。
 
 ## 4. この記録が示さないこと
 
