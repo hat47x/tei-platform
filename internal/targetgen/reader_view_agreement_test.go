@@ -58,7 +58,7 @@ func TestTheGeneratedApplicationAgreesWithTheProductReadPath(t *testing.T) {
 	if _, err := db.Exec(`insert into public.order_lines
 		(order_line_id, line_number, item_code, quantity, unit_price, order_id)
 		values (7, 20, 'B-200', 0, 250, 1001), (41, 10, 'A-100', 2, 100, 1001),
-		       (99, 10, 'C-300', 3, 500, 1002)`); err != nil {
+		       (99, 0, 'C-300', 3, 500, 1002)`); err != nil {
 		t.Fatalf("seed the rows: %v", err)
 	}
 
@@ -155,7 +155,9 @@ func TestTheGeneratedApplicationAgreesWithTheProductReadPath(t *testing.T) {
 
 	// Check both paths against the seed, not just against each other.
 	// Key 99 belongs to a different order and must not appear in either path.
-	// Both line numbers are positive; only key 7 has zero quantity.
+	// Both selected line numbers are positive; only key 7 has zero quantity.
+	// Key 99 alone fails the line-number rule, so even a same-size
+	// substitution cannot mimic the selected rows' answers.
 	want := map[string]map[string]string{
 		"41": {quantityRule: "satisfied", numberRule: "satisfied"},
 		"7":  {quantityRule: "not-satisfied", numberRule: "satisfied"},
