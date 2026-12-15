@@ -197,8 +197,8 @@ func TestExecutionPlanReportsPeriodCandidatesForEveryKey(t *testing.T) {
 		calendar string
 	}{
 		{
-			name: "non-date then date",
-			keys: []core.CanonicalID{other, day},
+			name:    "non-date then date",
+			keys:    []core.CanonicalID{other, day},
 			periods: []semantic.Period{month},
 			want: []ExecutionPeriodKey{
 				{Key: string(other), State: "not-declared"},
@@ -207,8 +207,8 @@ func TestExecutionPlanReportsPeriodCandidatesForEveryKey(t *testing.T) {
 			singular: "sales.month", calendar: "sales.calendar",
 		},
 		{
-			name: "two date keys",
-			keys: []core.CanonicalID{day, end},
+			name:    "two date keys",
+			keys:    []core.CanonicalID{day, end},
 			periods: []semantic.Period{closing, month},
 			want: []ExecutionPeriodKey{
 				{Key: string(day), State: "unique", Candidates: []ExecutionPeriodCandidate{{Period: "sales.month", Calendar: "sales.calendar"}}},
@@ -216,16 +216,16 @@ func TestExecutionPlanReportsPeriodCandidatesForEveryKey(t *testing.T) {
 			},
 		},
 		{
-			name: "ambiguous in reverse declaration order",
-			keys: []core.CanonicalID{day},
+			name:    "ambiguous in reverse declaration order",
+			keys:    []core.CanonicalID{day},
 			periods: []semantic.Period{year, month},
 			want: []ExecutionPeriodKey{
 				{Key: string(day), State: "ambiguous", Candidates: []ExecutionPeriodCandidate{{Period: "sales.month", Calendar: "sales.calendar"}, {Period: "sales.year"}}},
 			},
 		},
 		{
-			name: "unique period without calendar",
-			keys: []core.CanonicalID{end},
+			name:    "unique period without calendar",
+			keys:    []core.CanonicalID{end},
 			periods: []semantic.Period{closing},
 			want: []ExecutionPeriodKey{
 				{Key: string(end), State: "unique", Candidates: []ExecutionPeriodCandidate{{Period: "sales.closing"}}},
