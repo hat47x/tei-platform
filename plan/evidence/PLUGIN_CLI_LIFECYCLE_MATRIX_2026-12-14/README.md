@@ -623,6 +623,13 @@ plugin-runtime-plan: 同上                                       requiredFlags=
 
 **結論**: 最小の契約は `standard-component` の `item` 結合（`internal/standardcomponent`）であり、第二の registry は要らない。ただし principal→Person は `item` で表せ、**policy-role→org-role と case→handling unit は別の型**なので `item` では無理に表さず、(c) orgaccess 適用側で候補集合を返す案を推奨した。参照 operation は tools レベルで閉じず Issue/Owner に結び付けるべき、という理由付き。
 
+### 10.7 選択・版判定が一箇所になっていることの確認
+
+[selection-single-rule-audit-2026-12-16.md](selection-single-rule-audit-2026-12-16.md) — 「二重の依存解決器を作らないでください」に対し全grepで確認。
+
+- **selection**: 製品コードは `Catalog.SelectedRequirements` 一箇所（本サイクルで2件を統合）。残る2箇所（inventory の direct-only・plugin_plan の fallback）は意図的で、コメントまたは文書で区別されている。
+- **version**: `CompatibleMajor` は `model.go:206` の一箇所。19箇所の呼び出しがすべて通る。`adoption.go` の `majorOf` は薄い wrapper（定義1・呼び出し1）。
+
 ## 12. 次の担当へ渡す判断
 
 1. **#951**: `language-plugin`・`operator`・`test-diagnostic` を `CapabilityKind` として採用するか、`ExternalRequirement` や別軸のままにするか。採用しないなら、P0-3 の「共通基盤を完成」の定義をこの三つを除いた範囲へ書き換える。
