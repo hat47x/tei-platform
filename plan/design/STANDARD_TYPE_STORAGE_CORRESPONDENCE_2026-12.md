@@ -52,7 +52,7 @@
 | `std.decimal` | `decimal` | 精度と位取り（`decimal(12,3)`）。確かめないと広げない |
 | `std.money` | `decimal` | **通貨単位を別に宣言する**。列は単価を運ばない |
 | `std.text` | `text` | 無し |
-| `std.identifier` / `std.code` | `varchar` | Provider の長さ上限（Oracle は `VARCHAR2(255)`） |
+| `std.identifier` / `std.code` | `varchar` | 意味の `max-length n` が必要（無ければ `TEXT_MAX_LENGTH_MISSING`）。幅は宣言から導き、数える単位は符号位置（Oracle は `VARCHAR2(n CHAR)`、1000 を超える長さは生成時に拒否。#6939 の 2026-12-12 の判断） |
 | `std.json` | `json` | 無し |
 | `std.boolean` | `boolean` | 無し（boolean 列がある DB） |
 | `std.binary` / `std.time` | **提案しない** | 意味を運ぶ保存の型が無い |
@@ -89,7 +89,7 @@ Workspace 形式の応答は属性ごとに次を持つ。
 1. **`std.money` は通貨単位を運ぶ保存の型を持たない。** `decimal` は金額を正確に保つが、`1000 JPY` と `1000 USD` を区別できない。単位は宣言か別の列に要る。
 2. **`std.datetime` の保存の型はあるが、規則の評価器は瞬間の入力種別を持たない。** `semantic` の入力種別（`OperatorInput`）は number・date・text・truth・any・presence だけで、規則は `datetime` の列から判定できない。表の `exact` は**保存と読み戻し**の話であり、規則で使える話ではない。
 3. **`std.boolean` は `boolean` を持ち、`std.time`・`std.binary` は専用の型を持たない。** time は text に綴ることしかできず、binary はこの語彙に置けない。
-4. **`varchar` は Provider の長さに縛られる。** 長い text は拒否され、切り詰められない（Oracle の `VARCHAR2(255)`）。text→varchar は限界付きの約束である。
+4. **`varchar` の幅は意味の `max-length` から導く（#6939、2026-12-12 の判断）。** 長さは符号位置で数え、入力の検査（`internal/standardadapter`）が DB へ渡す前に入力不備として拒否する。Oracle は `VARCHAR2(n CHAR)` で、`n` が 4000 バイトに収まらない長さ（1000 を超える長さ）は生成時にエラーにし、黙って切り詰めない。以前の Provider 固定の幅（`VARCHAR2(255)`）は廃した。
 
 ## 7. 実測
 
@@ -392,7 +392,7 @@ go test ./cmd/tei/ -run 'TestATypedRuleDecidesRealPostgresRows' -v
 | 保存の型 | PostgreSQL | Oracle | SQLite |
 | --- | --- | --- | --- |
 | `int64` | `pg_catalog.int8` | `NUMBER(19)` | `INTEGER` |
-| `varchar` | `pg_catalog.varchar` | `VARCHAR2(255)` | **`TEXT`** |
+| `varchar` | `pg_catalog.varchar` | `VARCHAR2(n CHAR)`（`n` は意味の `max-length`、1000 超は生成時に拒否） | **`TEXT`** |
 | `text` | `pg_catalog.text` | `CLOB` | **`TEXT`** |
 | `datetime-tz` | `pg_catalog.timestamptz` | `TIMESTAMP WITH TIME ZONE` | **`TEXT`** |
 | `date` | `pg_catalog.date` | `DATE` | **`TEXT`** |
@@ -432,7 +432,7 @@ SELECT amount FROM t ORDER BY amount;    -- 先頭は '10'
 
 **この測定の範囲（2026-12-08 に確かめた）**：SQLite の **DDL 生成は製品経路**（`tei desired-schema -provider sqlite` を実行して確認）だが、**行の読み取りと書き込みは製品に合成されていない**——`sqlitequery.Runner` と `standardadapter`＋SQLite 方言を使う非テストのコードはどちらも 0 件で、製品の書き込み合成は `cmd/tei-studio/write_composition.go` の1箇所だけが **Postgres の方言**を渡している。`tei view` にも SQLite の store は無い（`-postgres-store` と `-reference-store` だけ）。**だから上の瞬間の測定は「SQLite という Provider の性格」を述べており、「いま製品で起きている危険」ではない。**
 
-**4つの Provider のどこまでが動くかも測った（2026-12-08）**：`tei desired-schema` を実際に走らせた結果、**DDL の SQL を出せるのは PostgreSQL と SQLite だけ**で、**Oracle は `migration SQL rendering is not implemented for provider "oracle"` で拒否され、MySQL は `physical realization policy is not implemented for provider "mysql"` で拒否される**。ただし **Oracle は `-format json` なら動き、物理型が解決される**（`NUMBER(19)`・`VARCHAR2(255)`・`DATE`・`TIMESTAMP WITH TIME ZONE`・`NUMBER` を実測——対応表の Oracle の列はこの経路で確認できる）。**4つの能力（DDL の SQL・スキーマのスナップショット・行の読み取り・行の書き込み）がすべて揃うのは PostgreSQL だけである。** `internal/database/migration/provider_scope_test.go` で固定した。**実現ポリシーのコメントは「読み手が保存されたテキストを変換する」と書いていたが、瞬間を変換する読み手は無い**（暦日の読み手だけがある）。コメントを実測に合わせて直した。
+**4つの Provider のどこまでが動くかも測った（2026-12-08）**：`tei desired-schema` を実際に走らせた結果、**DDL の SQL を出せるのは PostgreSQL と SQLite だけ**で、**Oracle は `migration SQL rendering is not implemented for provider "oracle"` で拒否され、MySQL は `physical realization policy is not implemented for provider "mysql"` で拒否される**。ただし **Oracle は `-format json` なら動き、物理型が解決される**（2026-12-08 時点で `NUMBER(19)`・`VARCHAR2(255)`（現在は `VARCHAR2(n CHAR)`）・`DATE`・`TIMESTAMP WITH TIME ZONE`・`NUMBER` を実測——対応表の Oracle の列はこの経路で確認できる）。**4つの能力（DDL の SQL・スキーマのスナップショット・行の読み取り・行の書き込み）がすべて揃うのは PostgreSQL だけである。** `internal/database/migration/provider_scope_test.go` で固定した。**実現ポリシーのコメントは「読み手が保存されたテキストを変換する」と書いていたが、瞬間を変換する読み手は無い**（暦日の読み手だけがある）。コメントを実測に合わせて直した。
 ### 7.14 出荷している参照 Workspace は、提案と4箇所で食い違う（2026-12-08）
 
 `tei type-storage -workspace reference/workspace` を走らせた。**TEI が出荷している参照 Workspace の宣言が、TEI 自身の提案と4箇所で食い違った。**
