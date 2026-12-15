@@ -177,10 +177,21 @@ func TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres(t *testing.T) {
 		t.Fatal("refusing to create public.orders without the explicit disposable database confirmation")
 	}
 
-	root := executionWorkspaceRoot(t)
+	// Keep the established parent test name used by the PostgreSQL CI selector.
+	// The two cases run sequentially and each creates its own disposable table.
+	t.Run("original_fixture_refuses_ambiguous_storage", func(t *testing.T) {
+		testDerivedWriteAgainstRealPostgres(t, dsn, referenceWorkspaceRoot(t), false)
+	})
+	t.Run("execution_fixture_applies_and_refuses_stale_write", func(t *testing.T) {
+		testDerivedWriteAgainstRealPostgres(t, dsn, executionWorkspaceRoot(t), true)
+	})
+}
+
+func testDerivedWriteAgainstRealPostgres(t *testing.T, dsn, root string, wantWrite bool) {
+	t.Helper()
 	loaded, err := workspace.Load(root)
 	if err != nil {
-		t.Fatalf("load execution workspace copy of standard-crud: %v", err)
+		t.Fatalf("load standard-crud test workspace: %v", err)
 	}
 
 	writer, err := sql.Open("pgx", dsn)
@@ -250,6 +261,26 @@ func TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres(t *testing.T) {
 		"sales.order.status":          "cancelled",
 		"expected:sales.order.status": "open",
 	})
+	if !wantWrite {
+		// The original fixture has no unambiguous writable scope (#8872).
+		// Preserve the conservative failure envelope from #8874, but also
+		// observe the row independently instead of skipping this negative case.
+		f := response.Failure
+		if response.OK || response.Value != nil || f == nil ||
+			f.Code != "DERIVED_OPERATION_EXECUTION_FAILED" ||
+			f.Stage != "derived-operation" || !f.EffectUnknown || f.Retryable != "lookup_first" {
+			t.Fatalf("ambiguous storage must refuse the update: %+v", response)
+		}
+		var status string
+		if err := reader.QueryRowContext(ctx,
+			`SELECT status FROM public.orders WHERE order_id = 1`).Scan(&status); err != nil {
+			t.Fatalf("independent read after refusal: %v", err)
+		}
+		if status != "open" {
+			t.Fatalf("the refused write changed the row: status=%q, want open", status)
+		}
+		return
+	}
 	if !response.OK || response.Value == nil || response.Failure != nil {
 		t.Fatalf("the entrance did not complete the derived update: failure=%+v", response.Failure)
 	}
