@@ -218,6 +218,59 @@ func TestAnOperationWithoutABindingReportsNoDelegation(t *testing.T) {
 	}
 }
 
+// TestTheExecutionClassComposesExistingDeclarations fixes the closed class
+// vocabulary: each class is a projection of facts stated elsewhere in the
+// contract, so a caller branching on one word and a caller reading the effect
+// and delegation sections cannot disagree.
+func TestTheExecutionClassComposesExistingDeclarations(t *testing.T) {
+	effectNone := executionEffectContract(semantic.Capability{})
+	effectDeclared := executionEffectContract(semantic.Capability{
+		Effect: &semantic.DataEffect{Kind: semantic.DataEffectUpdate, Data: "sales.customer"},
+	})
+	delegNone := executionDelegationFor(ir.World{}, "")
+	delegDeclared := ExecutionDelegation{Mode: "declared", Entry: "http-api", Route: "/customers", Method: "post"}
+
+	cases := []struct {
+		name        string
+		effect      ExecutionEffectContract
+		delegation  ExecutionDelegation
+		wantClass   string
+		wantBasisIn string
+	}{
+		{
+			name:   "no effect and no remote binding is pure computation",
+			effect: effectNone, delegation: delegNone,
+			wantClass: ExecutionClassPureComputation, wantBasisIn: "neither a data effect nor a remote binding",
+		},
+		{
+			name:   "a declared effect is a business effect",
+			effect: effectDeclared, delegation: delegNone,
+			wantClass: ExecutionClassBusinessEffect, wantBasisIn: "declares a data effect",
+		},
+		{
+			name:   "a declared remote binding alone is an external call",
+			effect: effectNone, delegation: delegDeclared,
+			wantClass: ExecutionClassExternalCall, wantBasisIn: "declares no data effect",
+		},
+		{
+			name:   "both are named, neither hides the other",
+			effect: effectDeclared, delegation: delegDeclared,
+			wantClass: ExecutionClassBusinessEffect + "+" + ExecutionClassExternalCall, wantBasisIn: "both",
+		},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			class, basis := executionClassFor(testCase.effect, testCase.delegation)
+			if class != testCase.wantClass {
+				t.Fatalf("class=%q, want %q", class, testCase.wantClass)
+			}
+			if !strings.Contains(basis, testCase.wantBasisIn) {
+				t.Fatalf("basis=%q does not name %q", basis, testCase.wantBasisIn)
+			}
+		})
+	}
+}
+
 func TestExecutionAuthorityLimitsDoNotGrantExecution(t *testing.T) {
 	contract, err := BuildOperationContract(executionContractWorld(), "app", "app.create.sales.customer")
 	if err != nil {

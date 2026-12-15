@@ -20,14 +20,58 @@ const OperationExecutionSchemaVersion = "tei.operations.operation-execution/v0"
 // several. Each plan is reported separately: a contract must not silently pick
 // one plan when two declarations place the operation differently.
 type OperationExecution struct {
-	SchemaVersion   string                    `json:"schemaVersion"`
-	Plans           []ExecutionPlanContract   `json:"plans"`
+	SchemaVersion string                  `json:"schemaVersion"`
+	Plans         []ExecutionPlanContract `json:"plans"`
+	// Class is the closed execution class this operation falls into, derived
+	// from its kind and its declarations. It is a projection of facts stated
+	// elsewhere in the contract, so a scheduler or a delegation target can
+	// read one word instead of re-deriving the classification.
+	Class           string                    `json:"class"`
+	ClassBasis      string                    `json:"classBasis"`
 	Effect          ExecutionEffectContract   `json:"effect"`
 	Retry           ExecutionRetryContract    `json:"retry"`
 	Resources       ExecutionResourceContract `json:"resources"`
 	Evidence        ExecutionEvidenceContract `json:"evidence"`
 	Delegation      ExecutionDelegation       `json:"delegation"`
 	AuthorityLimits []string                  `json:"authorityLimits"`
+}
+
+// Execution classes. The set is closed so a caller can branch on it exhaustively;
+// a class this projection cannot decide is never guessed.
+const (
+	// ExecutionClassPureComputation is an operation with no declared data
+	// effect: it answers from its inputs. That is the shape a deliberately
+	// side-effect-free job, such as the ETL slice, has.
+	ExecutionClassPureComputation = "pure-computation"
+	// ExecutionClassBusinessEffect is an operation whose capability declares a
+	// data effect that lands in a database the application owns.
+	ExecutionClassBusinessEffect = "business-effect"
+	// ExecutionClassExternalCall is an operation whose work is handed to a
+	// declared external endpoint. Admission there is not an execution result.
+	ExecutionClassExternalCall = "external-call"
+)
+
+// executionClassFor derives the class from the capability's declared effect and
+// the declared remote binding. External execution and a declared data effect
+// are reported together when both are declared: an operation that writes
+// through a remote endpoint is both, and picking one would hide the other.
+//
+// A list or read operation is not classed here: it names no capability
+// (operation.Binding is empty), so it has no execution face at all, and its
+// kind already says it reads. Inventing a class for it would be a second word
+// for the same fact.
+func executionClassFor(effect ExecutionEffectContract, delegation ExecutionDelegation) (string, string) {
+	if effect.Mode == "declared" && delegation.Mode == "declared" {
+		return ExecutionClassBusinessEffect + "+" + ExecutionClassExternalCall,
+			"the capability declares a data effect and its command pattern declares a remote binding; the work both writes and is handed to an external endpoint"
+	}
+	if effect.Mode == "declared" {
+		return ExecutionClassBusinessEffect, "the capability declares a data effect"
+	}
+	if delegation.Mode == "declared" {
+		return ExecutionClassExternalCall, "the capability's command pattern declares a remote binding; it declares no data effect"
+	}
+	return ExecutionClassPureComputation, "the capability declares neither a data effect nor a remote binding, so the operation answers from its inputs"
 }
 
 // ExecutionPlanContract is one run-plan that contains this operation's
@@ -172,9 +216,12 @@ func operationExecutionFor(world ir.World, operation Operation) *OperationExecut
 	if plans == nil {
 		plans = []ExecutionPlanContract{}
 	}
+	class, classBasis := executionClassFor(effect, delegation)
 	return &OperationExecution{
 		SchemaVersion: OperationExecutionSchemaVersion,
 		Plans:         plans,
+		Class:         class,
+		ClassBasis:    classBasis,
 		Effect:        effect,
 		Retry: ExecutionRetryContract{
 			Policy: "not-derived",
