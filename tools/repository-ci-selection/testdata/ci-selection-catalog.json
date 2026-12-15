@@ -905,13 +905,14 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestMultipleInputOperatorDecidesRealPostgresRows$|^TestMultipleInputOperatorDataRangeIsAnEvaluationError$|^TestMultipleInputOperatorWithoutASelectionIsRefused$|^TestRowScopedOperatorRuleIsAnsweredPerRelationFromPostgres$|^TestTheViewStatesHowManyRowsItRead$|^TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead$",
+      "pattern": "^TestMultipleInputOperatorDecidesRealPostgresRows$|^TestMultipleInputOperatorDataRangeIsAnEvaluationError$|^TestMultipleInputOperatorWithoutASelectionIsRefused$|^TestRowScopedOperatorRuleIsAnsweredPerRelationFromPostgres$|^TestTheViewStatesHowManyRowsItRead$|^TestTheGeneratedScreenNamesEachRowByItsKey$|^TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead$",
       "tests": [
         "TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead",
         "TestMultipleInputOperatorDataRangeIsAnEvaluationError",
         "TestMultipleInputOperatorDecidesRealPostgresRows",
         "TestMultipleInputOperatorWithoutASelectionIsRefused",
         "TestRowScopedOperatorRuleIsAnsweredPerRelationFromPostgres",
+        "TestTheGeneratedScreenNamesEachRowByItsKey",
         "TestTheViewStatesHowManyRowsItRead"
       ]
     },
@@ -1948,6 +1949,7 @@
       "TestTheGeneratedApplicationAgreesWithTheViewOnPartialExistentialReads",
       "TestTheGeneratedApplicationAgreesWithTheViewOnRelationUnique",
       "TestTheGeneratedApplicationAgreesWithTheViewOnTheNumberDuals",
+      "TestTheGeneratedScreenNamesEachRowByItsKey",
       "TestTheMigrationRoleFromObservationToAppliedDeclaration",
       "TestTheObservedDeleteActionIsComparedAndChangedByARealPlan",
       "TestTheObservedUpdateActionIsReportedAsUndeclared",
