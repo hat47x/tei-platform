@@ -133,7 +133,7 @@ func TestExecutionKeepsIndependentExampleExpectations(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			original := "input"
 			examples := Examples{Rows: []Example{{
-				Name: "one",
+				Name:   "one",
 				Values: map[string]*string{"value": &original, "null": nil},
 				Expect: map[string]string{"rule": "satisfied"},
 			}}}
@@ -160,7 +160,7 @@ func TestExecutionKeepsIndependentExampleExpectations(t *testing.T) {
 			}
 			want := "input"
 			expected := Examples{Rows: []Example{{
-				Name: "one",
+				Name:   "one",
 				Values: map[string]*string{"value": &want, "null": nil},
 				Expect: map[string]string{"rule": "satisfied"},
 			}}}
