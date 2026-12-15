@@ -18,6 +18,7 @@ const envelope = overrides => {
     summary: {applications: 2},
     compositions: [],
     unreached: [],
+    proposals: [],
     authorityLimits: [
       "composition-status-is-a-derived-read-only-projection",
       "composition-status-is-not-execution-authority",
@@ -293,4 +294,18 @@ test("a duplicate (Application, Data) is a problem; a second Application is not"
     composition({application: "repair_intake"}),
   ]}));
   assert.deepEqual(twoApps.problems, []);
+});
+
+test("distinguishes explicit empty report lists from missing or invalid lists", () => {
+  const projected = projectRecipes(envelope());
+  for (const field of ["compositions", "unreached", "proposals"]) {
+    assert.deepEqual(projected[field], []);
+    const missing = envelope();
+    delete missing.result[field];
+    assert.throws(() => projectRecipes(missing), new RegExp("result\\." + field + " must be an array"));
+    for (const value of [null, {}, ""]) {
+      assert.throws(() => projectRecipes(envelope({[field]: value})),
+        new RegExp("result\\." + field + " must be an array"));
+    }
+  }
 });
