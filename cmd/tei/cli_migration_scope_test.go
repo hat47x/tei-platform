@@ -255,3 +255,58 @@ func TestConnectionTargetAcrossEnvironments(t *testing.T) {
 		envs[0], envs[1] = envs[1], envs[0]
 	}
 }
+
+// The implicit-input denylist is reviewed against a specific driver version.
+// Keep a driver upgrade from silently reusing that review. This is a guard
+// on the repository's module declaration, not a claim about go.work overrides
+// or the complete environment of a running process.
+func TestPostgresImplicitInputReviewedDriverVersion(t *testing.T) {
+	const module = "github.com/jackc/pgx/v5"
+	const reviewed = "v5.9.2"
+	raw, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, line := range strings.Split(string(raw), "\n") {
+		fields := strings.Fields(strings.SplitN(line, "//", 2)[0])
+		if len(fields) > 0 && (fields[0] == "require" || fields[0] == "replace") {
+			fields = fields[1:]
+		}
+		if len(fields) == 0 || fields[0] != module {
+			continue
+		}
+		for _, field := range fields[1:] {
+			if field == "=>" {
+				t.Fatal("pgx replacement requires reviewing postgresImplicitInput against the replacement driver")
+			}
+		}
+		if len(fields) != 2 || fields[1] != reviewed || found {
+			t.Fatalf("review postgresImplicitInput against the declared pgx dependency; expected %s %s", module, reviewed)
+		}
+		found = true
+	}
+	if !found {
+		t.Fatal("review postgresImplicitInput: the reviewed pgx dependency was not found")
+	}
+}
+
+func TestPostgresImplicitInputReviewedNames(t *testing.T) {
+	// pgconn/config.go parseEnvSettings and defaults_windows.go at v5.9.2.
+	for _, name := range []string{
+		"PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGPASSFILE",
+		"PGAPPNAME", "PGCONNECT_TIMEOUT", "PGSSLMODE", "PGSSLKEY", "PGSSLCERT",
+		"PGSSLSNI", "PGSSLROOTCERT", "PGSSLPASSWORD", "PGSSLNEGOTIATION",
+		"PGTARGETSESSIONATTRS", "PGSERVICE", "PGSERVICEFILE", "PGTZ", "PGOPTIONS",
+		"PGMINPROTOCOLVERSION", "PGMAXPROTOCOLVERSION", "APPDATA",
+	} {
+		if !postgresImplicitInput(name) || !postgresImplicitInput(strings.ToLower(name)) {
+			t.Errorf("implicit PostgreSQL input %s was not refused in both spellings", name)
+		}
+	}
+	for _, name := range []string{"MIGRATION_EAST", "PGHOST_BACKUP", "APPDATA_MIGRATION"} {
+		if postgresImplicitInput(name) {
+			t.Errorf("dedicated injection target %s was refused", name)
+		}
+	}
+}
