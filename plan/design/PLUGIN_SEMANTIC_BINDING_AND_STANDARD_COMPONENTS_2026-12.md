@@ -192,6 +192,14 @@ Contextは `kind`（`static`・`semantic`・`request`・`selection`・`operation
 - **gap で未成立を残す**。解決しないBinding、注入できない機能は `gaps` として報告します。宣言を動作する操作へ書き換えません。
 - **互換性**。`DeriveOperationSurface(world, filter)` は従来と同一で、`tei operations` は既定で標準部品を含めます。標準部品を宣言しないWorkspaceの投影は従来とバイト一致です（回帰試験が固定します）。
 
+### 3.14 入力の形（form）の投影
+
+`standardcomponent.ResolveForms` は、注入された標準機能が利用者に求める入力を型付きの欄として投影します。`tei standard-bindings -form -workspace …` がこれを返します。
+
+- **欄は入力群の宣言から作る。** 結合済みの属性からではありません。未結合の optional 項目も行として残り補完候補を伴うので、必須の要件が消えません。
+- **属性と型は案件自身の宣言。** `attribute` は Semantic 属性、`type` はその属性が宣言する型、`control` はその型が示す操作（`std.date` → `date`）。alias はその primitive と同じ操作を得ます。レンダラは Semantic モデルを知る必要がありません。
+- **CRUD の操作契約とは別の投影。** 標準機能は一つの Data を対象とする操作ではないため、`tei operation-form` はそれを拒否します。この投影がその位置を占めます。`injected` は実行許可ではなく、`required` は実行時の検査ではありません。
+
 ## 4. 解決の状態と診断
 
 | 状態 | 条件 |
