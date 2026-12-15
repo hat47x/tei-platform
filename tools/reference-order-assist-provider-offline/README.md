@@ -46,6 +46,10 @@ Person/役割/Datasetへ写す参照Adapterである。**第二の承認Engine�
 - `OrgAccessBinding` は、principal→Person、policy role→組織role、case→HandlingUnitの
   **配備が決めた対応**を必須にする。対応が無い場合は拒否ではなく実行エラーにする。
 - `Case` は現在stageのroleを組織roleへ写し、`DecideApproval`へ渡す。
+- `ApproverBasesByPolicyRole` は任意の拡張で、policy roleごとに候補導出を
+  **責任**（対象HandlingUnitへの有効な`Responsibility`）と**上司**（HandlingUnit内のPosition就任者）へ
+  広げられる。未宣言なら従来どおりrole根拠だけである。この拡張は**候補導出の幅**だけを変え、
+  Grant・実行権限・commit保証を与えない。
 - `Delegations` はoapoの日付（閉区間の業務日）をorgaccessの閉区間へ写す。principalはPersonではないため、
   対応表なしに同一視しない。
 
@@ -107,15 +111,24 @@ TEI_ORGACCESS_PG_DSN="$APPROVED_ORDER_ASSIST_DSN" \
 試験 `TestOrgAccessBindingMapsTheExistingApprovalModel` は `testdata/approval-policy-v1.json` と
 合成Datasetで、role承認・代理承認・本人不可・未対応の実行エラーを固定する。
 
+試験 `TestOrgAccessBindingForwardsOptionalApproverBases` は、未宣言の配備がrole根拠のままであること、
+`Responsibility`宣言が責任候補だけを、`Supervisor`宣言が上司候補だけを追加すること、
+両宣言が互いを混同しないことを固定する。期待値は`orgaccess`の規則であり、Adapterが独自に
+適格性を作らないことを示す。
+
 `orgaccess_binding_db.go` の `CaseDatabase` は、既存の `oapo.approval_case` /
 `oapo.credit_step` / `oapo.policy` / `oapo.delegation` を**読み取り専用**で読み、
 配備固定のmapping schema（`person_principal` / `policy_role` / `case_handling_unit`）から
-`OrgAccessBinding` を組み立てる。`oapo`表は作成せず、Ownerの移行手順に任せる。
+`OrgAccessBinding` を組み立てる。`policy_role` は `org_role` に加えて
+`include_responsibility` / `include_supervisor`（既定`false`）を持ち、配備が明示した時だけ
+上の候補導出拡張が有効になる。mapping表にこれらの列が無い既存配備は、移行手順で列を足すまで
+role根拠のまま動く。`oapo`表は作成せず、Ownerの移行手順に任せる。
 
 試験 `TestCaseDatabaseReadsTheExistingTablesAndMappings` は、使い捨てPostgreSQLに
 最小の`oapo`表とmapping表を作り、caseの`quote_digest`・`tenant`・`amount_minor`・
 `policy_version`・`stage`、policy JSON、delegation行を実際にSELECTする。`binding.Case`→
-`DecideApproval`まで通し、role承認と代理承認（`onBehalfOf`付き）を確認する。
+`DecideApproval`まで通し、role承認と代理承認（`onBehalfOf`付き）を確認する。`policy_role`の
+`include_responsibility=true`行が`ApprovalPolicy.IncludeResponsibility`へ実際に届くことも確認する。
 これは**既存表の最小参照スキーマ**であり、本番`oapo`の制約・Role・履歴の完全性は保証しない。
 本番の`Stage.Exclude`による職務分掌・Effect/Receipt・通知は**NOT RUN**。既存の`Server.Decide`が持つ職務分掌の実行時検査は、以下のcommit側の二段目として維持される。
 

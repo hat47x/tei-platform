@@ -123,7 +123,8 @@ func TestCaseDatabaseReadsTheExistingTablesAndMappings(t *testing.T) {
 	for _, statement := range []string{
 		`INSERT INTO "` + mappingSchema + `".person_principal (principal_id, person_id) VALUES
 			('principal-manager', 'person-01'), ('principal-delegate', 'person-02'), ('principal-applicant', 'person-03')`,
-		`INSERT INTO "` + mappingSchema + `".policy_role (policy_role, org_role) VALUES ('manager', 'approver')`,
+		`INSERT INTO "` + mappingSchema + `".policy_role (policy_role, org_role, include_responsibility, include_supervisor) VALUES
+			('manager', 'approver', true, false), ('sales-head', 'approver', false, true)`,
 		`INSERT INTO "` + mappingSchema + `".case_handling_unit (case_id, org_unit_id) VALUES ('case-1001', 'unit-sales')`,
 	} {
 		if _, err := pool.Exec(ctx, statement); err != nil {
@@ -159,6 +160,10 @@ func TestCaseDatabaseReadsTheExistingTablesAndMappings(t *testing.T) {
 	if approvalCase.Applicant != "person-03" || approvalCase.HandlingUnit != "unit-sales" ||
 		approvalPolicy.RequiredRole != "approver" {
 		t.Fatalf("mapped case: %+v %+v", approvalCase, approvalPolicy)
+	}
+	// The declared responsibility basis must arrive from the database row.
+	if !approvalPolicy.IncludeResponsibility || approvalPolicy.IncludeSupervisor {
+		t.Fatalf("policy_role responsibility declaration was not read: %+v", approvalPolicy)
 	}
 	delegations, err := binding.Delegations(delegationRecords)
 	if err != nil {
