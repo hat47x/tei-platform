@@ -12,7 +12,7 @@ import (
 // Both providers render a declared length, and a length that cannot be carried
 // is an error rather than a silently dropped constraint. Expected strings are
 // each provider's documented varchar type: PostgreSQL varchar(n), Oracle
-// VARCHAR2(n).
+// VARCHAR2(n CHAR), which counts characters like the declaration does.
 func TestProviderVarcharTypeFollowsTheDeclaredLength(t *testing.T) {
 	pg, err := (postgres.RealizationPolicy{}).VarcharType(20)
 	if err != nil {
@@ -25,8 +25,8 @@ func TestProviderVarcharTypeFollowsTheDeclaredLength(t *testing.T) {
 	if err != nil {
 		t.Fatalf("oracle VarcharType(20): %v", err)
 	}
-	if ora != "VARCHAR2(20)" {
-		t.Fatalf("oracle=%q, want VARCHAR2(20)", ora)
+	if ora != "VARCHAR2(20 CHAR)" {
+		t.Fatalf("oracle=%q, want VARCHAR2(20 CHAR)", ora)
 	}
 }
 
@@ -60,8 +60,8 @@ func TestProviderVarcharTypeRefusesALengthItCannotCarry(t *testing.T) {
 	}{
 		{"postgres zero", 0, postgres.RealizationPolicy{}, "outside 1..10485760"},
 		{"postgres past the limit", 10485761, postgres.RealizationPolicy{}, "outside 1..10485760"},
-		{"oracle zero", 0, oracle.RealizationPolicy{}, "outside 1..4000"},
-		{"oracle past the limit", 4001, oracle.RealizationPolicy{}, "outside 1..4000"},
+		{"oracle zero", 0, oracle.RealizationPolicy{}, "outside 1..1000"},
+		{"oracle past the limit", 1001, oracle.RealizationPolicy{}, "outside 1..1000"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := tc.policy.VarcharType(tc.length)
@@ -84,7 +84,7 @@ func TestProviderVarcharTypeAcceptsItsMaximum(t *testing.T) {
 	if got, err := (postgres.RealizationPolicy{}).VarcharType(10485760); err != nil || got != "pg_catalog.varchar(10485760)" {
 		t.Fatalf("postgres at its maximum=%q err=%v", got, err)
 	}
-	if got, err := (oracle.RealizationPolicy{}).VarcharType(4000); err != nil || got != "VARCHAR2(4000)" {
+	if got, err := (oracle.RealizationPolicy{}).VarcharType(1000); err != nil || got != "VARCHAR2(1000 CHAR)" {
 		t.Fatalf("oracle at its maximum=%q err=%v", got, err)
 	}
 }
