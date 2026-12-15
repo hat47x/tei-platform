@@ -263,6 +263,14 @@ type PlanRunRequest struct {
 	// Resolve, when set, is asked about recorded-unresolved operations before
 	// they would run again.
 	Resolve StepResolver
+	// World is the loaded declarations, read only to answer which capability
+	// declarations the plan's steps would trip over.
+	World ir.World
+	// Supplied states what the configured execution environment provides for
+	// the declared requirements. The zero value states nothing, and an
+	// unattended run then stops before a step whose capability declares
+	// receipt or detailGuard instead of reporting success without them.
+	Supplied SuppliedRequirements
 }
 
 // PlanRunResult is what one executed run answered: the decision the journal
@@ -294,5 +302,10 @@ type PlanRunResult struct {
 // nothing.
 func RunPlanThroughCommands(req PlanRunRequest) (runlog.Decision, []StepResult, error) {
 	step := CapabilityStepRunner{Commands: req.Commands, Invoker: req.Invoker, Values: req.Values}
-	return RunPlanWithBreakpoints(context.Background(), req.Plan, req.KeyValues, req.Journal, step.StepFunc(), req.Preconditions, req.Resolve, req.Binding, req.Breakpoints)
+	// The declared requirements ride the same stop hook as the caller's
+	// preconditions and the breakpoints. One hook answers every stop in
+	// order, so a run cannot be stopped by one mechanism and started by
+	// another: combineStops keeps the caller's reason first.
+	preconditions := combineStops(req.Preconditions, RequirementStops(req.World, req.Plan, req.Supplied))
+	return RunPlanWithBreakpoints(context.Background(), req.Plan, req.KeyValues, req.Journal, step.StepFunc(), preconditions, req.Resolve, req.Binding, req.Breakpoints)
 }
