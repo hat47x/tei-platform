@@ -38,18 +38,18 @@ func TestFunctionValidationDirectReadsMustBeBound(t *testing.T) {
 			want: end,
 		},
 		{
-			name: "comparison bound",
-			rule: semantic.Validation{ID: ruleID, Kind: semantic.ValidationNotAfter, Attribute: start, Compared: end},
+			name:    "comparison bound",
+			rule:    semantic.Validation{ID: ruleID, Kind: semantic.ValidationNotAfter, Attribute: start, Compared: end},
 			bindEnd: true,
 		},
 		{
-			name: "group missing from function",
-			rule: semantic.Validation{ID: ruleID, Kind: semantic.ValidationNoOverlap, Attribute: start, Compared: end, GroupBy: grouping, Relation: relation},
+			name:    "group missing from function",
+			rule:    semantic.Validation{ID: ruleID, Kind: semantic.ValidationNoOverlap, Attribute: start, Compared: end, GroupBy: grouping, Relation: relation},
 			bindEnd: true, want: grouping,
 		},
 		{
-			name: "group and comparison bound",
-			rule: semantic.Validation{ID: ruleID, Kind: semantic.ValidationNoOverlap, Attribute: start, Compared: end, GroupBy: grouping, Relation: relation},
+			name:    "group and comparison bound",
+			rule:    semantic.Validation{ID: ruleID, Kind: semantic.ValidationNoOverlap, Attribute: start, Compared: end, GroupBy: grouping, Relation: relation},
 			bindEnd: true, bindGroup: true,
 		},
 		{
@@ -70,8 +70,8 @@ func TestFunctionValidationDirectReadsMustBeBound(t *testing.T) {
 			want: "direct reads cannot be resolved",
 		},
 		{
-			name: "duplicate operator declaration",
-			rule: semantic.Validation{ID: ruleID, Kind: semantic.ValidationOperator, Attribute: start, Operator: operator.ID},
+			name:      "duplicate operator declaration",
+			rule:      semantic.Validation{ID: ruleID, Kind: semantic.ValidationOperator, Attribute: start, Operator: operator.ID},
 			operators: []semantic.Operator{operator, operator}, want: "direct reads cannot be resolved",
 		},
 	} {
