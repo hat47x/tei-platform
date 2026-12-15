@@ -83,7 +83,11 @@ func DecodeVerificationCases(r io.Reader) (VerificationCases, error) {
 	// repeated object members and silently keeps the last value. Use the
 	// existing strict value parser on the original bytes before accepting
 	// any record or expectation. Keep the typed decoder's diagnostics above.
-	if _, err := transform.ParseJSON(raw); err != nil {
+	value, err := transform.ParseJSON(raw)
+	if err != nil {
+		return VerificationCases{}, fmt.Errorf("read verification cases: %w", err)
+	}
+	if err := rejectVerificationFieldAliases(value); err != nil {
 		return VerificationCases{}, fmt.Errorf("read verification cases: %w", err)
 	}
 	if cases.SchemaVersion != VerificationCasesSchema {
@@ -116,6 +120,40 @@ func DecodeVerificationCases(r io.Reader) (VerificationCases, error) {
 		}
 	}
 	return cases, nil
+}
+
+// Only the root and case objects decode into structs. Their field names
+// match case-insensitively in encoding/json; the keys inside record and
+// expect are business IDs and must retain exact string identity.
+func rejectVerificationFieldAliases(value transform.Value) error {
+	check := func(object transform.Value, names ...string) error {
+		seen := map[string]bool{}
+		for _, field := range object.Object {
+			for _, name := range names {
+				if !strings.EqualFold(field.Name, name) {
+					continue
+				}
+				if seen[name] {
+					return fmt.Errorf("JSON struct field %q is declared more than once (case-folded alias)", name)
+				}
+				seen[name] = true
+			}
+		}
+		return nil
+	}
+	if err := check(value, "schemaVersion", "cases"); err != nil {
+		return err
+	}
+	for _, field := range value.Object {
+		if strings.EqualFold(field.Name, "cases") {
+			for _, one := range field.Value.Array {
+				if err := check(one, "name", "record", "expect"); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func isAnswerWord(word string) bool {

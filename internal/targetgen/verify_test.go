@@ -148,6 +148,42 @@ func TestDecodeVerificationCasesKeepsObjectMemberScopeAndCase(t *testing.T) {
 	}
 }
 
+func TestDecodeVerificationCasesRefusesRepeatedStructFieldAliases(t *testing.T) {
+	const prefix = `{"schemaVersion":"tei.cli.target-verification/v0","cases":[`
+	for _, one := range []struct {
+		name string
+		raw  string
+	}{
+		{"schema", `{"schemaVersion":"tei.cli.target-verification/v0","SCHEMAVERSION":"tei.cli.target-verification/v0","cases":[{"name":"a","expect":{"r":"satisfied"}}]}`},
+		{"cases", `{"schemaVersion":"tei.cli.target-verification/v0","cases":[],"Cases":[{"name":"a","expect":{"r":"satisfied"}}]}`},
+		{"case name", prefix + `{"name":"a","Name":"b","expect":{"r":"satisfied"}}]}`},
+		{"record overwrite", prefix + `{"name":"a","record":{"q":null},"Record":{"q":"5"},"expect":{"r":"satisfied"}}]}`},
+		{"expect overwrite", prefix + `{"name":"a","expect":{"r":"not-satisfied"},"EXPECT":{"r":"satisfied"}}]}`},
+		{"expect merge", prefix + `{"name":"a","expect":{"r":"satisfied"},"Expect":{"s":"undecided"}}]}`},
+		{"Unicode alias", prefix + `{"name":"a","expect":{"r":"satisfied"},"\u0045XPECT":{"r":"satisfied"}}]}`},
+	} {
+		t.Run(one.name, func(t *testing.T) {
+			_, err := DecodeVerificationCases(strings.NewReader(one.raw))
+			if err == nil || !strings.Contains(err.Error(), "case-folded alias") {
+				t.Fatalf("error=%v, want a struct field alias refusal", err)
+			}
+		})
+	}
+}
+
+func TestDecodeVerificationCasesKeepsSingleStructAliases(t *testing.T) {
+	cases := decodeCases(t, `{"SCHEMAVERSION":"tei.cli.target-verification/v0","Cases":[
+		{"Name":"a","Record":{"q":"1","Q":"2"},"EXPECT":{"r":"satisfied","R":"undecided"}}
+	]}`)
+	one := cases.Cases[0]
+	if len(cases.Cases) != 1 || one.Name != "a" || len(one.Record) != 2 ||
+		one.Record["q"] == nil || *one.Record["q"] != "1" ||
+		one.Record["Q"] == nil || *one.Record["Q"] != "2" ||
+		len(one.Expect) != 2 || one.Expect["r"] != "satisfied" || one.Expect["R"] != "undecided" {
+		t.Fatalf("decoded unexpected cases: %+v", cases)
+	}
+}
+
 // The three words a generated application prints are stated once: a caller's
 // case file, the answer parser and the comparison all read the same three.
 func TestAnswerWordsAreTheThreeWordsTheApplicationPrints(t *testing.T) {
