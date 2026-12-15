@@ -12,7 +12,7 @@ import (
 
 // UNION ALL repeats each detail. The product first qualifies the read as
 // partial, then refuses the repeated key while collecting the rows. Generated
-// readers must also refuse the read before reporting a period conflict.
+// readers must also refuse the read before reporting a conflict between two details.
 func TestAUnionAllReadIsPartialAndStopsOnTheRepeatedKey(t *testing.T) {
 	binary, dsn := noOverlapFixture(t)
 	root := noOverlapUnionAllWorkspace(t)
@@ -33,18 +33,34 @@ func TestAUnionAllReadIsPartialAndStopsOnTheRepeatedKey(t *testing.T) {
 		t.Fatalf("the failure does not name the repeated key, so it is not the key rule that stopped it:\n%s", body)
 	}
 
-	// 1202's two real periods are apart. Comparing a line to a second
-	// occurrence of itself must not turn this into an observed overlap.
+	// 1202's two lines have different numbers and disjoint periods. A
+	// second occurrence of either line cannot contradict either rule.
 	const reader = "sales_core/sales_core.order_line/find_by_order/sql/postgres"
-	server := startGeneratedServer(t, buildNoOverlapApplication(t, root, reader, noOverlapRuleID, "sales.order_line.quantity_positive"), dsn)
-	defer server.stop()
-	checkPeriodReadError(t, server, "1202", repeatedPeriodKey)
-	checkCompositePeriodKeys(t, binary, dsn, reader)
+	const quantity = "sales.order_line.quantity_positive"
+	for _, rules := range [][]string{{noOverlapRuleID, quantity}, {relationUniqueRuleID}} {
+		server := startGeneratedServer(t, buildNoOverlapApplication(t, root, reader, rules...), dsn)
+		defer server.stop()
+		checkDetailReadError(t, server, "1202", repeatedDetailKey)
+	}
+
+	// A row rule still answers each occurrence independently.
+	rows := startGeneratedServer(t, buildNoOverlapApplication(t, root, reader, quantity), dsn)
+	defer rows.stop()
+	answers := decodeReadAnswers(t, rows.get(t, "/read?order_id=1202"))
+	if len(answers) != 4 {
+		t.Fatalf("expected four row answers, got %v", answers)
+	}
+	for _, row := range answers {
+		if row[quantity] != "satisfied" {
+			t.Errorf("a positive quantity lost its answer: %v", row)
+		}
+	}
+	checkCompositeDetailKeys(t, binary, dsn, reader)
 }
 
-const repeatedPeriodKey = "the Contract Query returned two rows with the same key"
+const repeatedDetailKey = "the Contract Query returned two rows with the same key"
 
-func checkPeriodReadError(t *testing.T, server *generatedServer, order, want string) {
+func checkDetailReadError(t *testing.T, server *generatedServer, order, want string) {
 	t.Helper()
 	// A mixed application serves the same read to the relation, rows and
 	// screen. A failed read must not leak the key through any of them.
@@ -68,7 +84,7 @@ func checkPeriodReadError(t *testing.T, server *generatedServer, order, want str
 // Use the same period and the same order_line_id throughout. Identity comes
 // from the declared key (line_number, period_group, item_code), not an ID
 // guessed from a column name, a group, or the period values.
-func checkCompositePeriodKeys(t *testing.T, binary, dsn, reader string) {
+func checkCompositeDetailKeys(t *testing.T, binary, dsn, reader string) {
 	t.Helper()
 	root := noOverlapNullGroupWorkspace(t)
 	edit := func(path, old, replacement string) {
@@ -104,26 +120,31 @@ func checkCompositePeriodKeys(t *testing.T, binary, dsn, reader string) {
 		             (1214,1,'north','D'), (1214,1,'south','D')) as fixture(parent,line,grp,item)`); err != nil {
 		t.Fatal(err)
 	}
-	server := startGeneratedServer(t, buildNoOverlapApplication(t, root, reader, noOverlapRuleID), dsn)
+	server := startGeneratedServer(t, buildNoOverlapApplication(t, root, reader, noOverlapRuleID, relationUniqueRuleID), dsn)
 	defer server.stop()
-	for _, tc := range []struct{ order, want string }{
-		{"1210", "not-satisfied"}, // distinct last components, same group and days
-		{"1211", "undecided"},     // distinct groups even though joining their keys by slash would collide
-		{"1213", "not-satisfied"}, // distinct first components, same group and days
-		{"1214", "undecided"},     // distinct middle components, different groups
+	for _, tc := range []struct{ order, periods, numbers string }{
+		{"1210", "not-satisfied", "not-satisfied"}, // last key component differs
+		{"1211", "undecided", "not-satisfied"},     // slash-joined keys would collide
+		{"1213", "not-satisfied", "undecided"},     // first component differs
+		{"1214", "undecided", "not-satisfied"},     // middle component differs
+		{"1215", "undecided", "undecided"},         // no rows in a partial read
 	} {
 		report, got := runRowScopedProductView(t, binary, root, tc.order)
 		body := fetchRelationAnswers(t, server, tc.order)
-		if got.code != 0 || report.Result == nil || report.Result.Coverage != "partial" ||
-			report.Result.PerRelation[noOverlapRuleID] != tc.want || body.Coverage != "partial" || body.Answers[noOverlapRuleID] != tc.want {
-			t.Errorf("order %s: expected partial/%s, view=%s generated=%+v", tc.order, tc.want, got.stdout, body)
+		if got.code != 0 || report.Result == nil || report.Result.Coverage != "partial" || body.Coverage != "partial" {
+			t.Fatalf("order %s: expected a partial read, view=%s generated=%+v", tc.order, got.stdout, body)
+		}
+		for rule, want := range map[string]string{noOverlapRuleID: tc.periods, relationUniqueRuleID: tc.numbers} {
+			if report.Result.PerRelation[rule] != want || body.Answers[rule] != want {
+				t.Errorf("order %s %s: expected %s, view=%s generated=%+v", tc.order, rule, want, got.stdout, body)
+			}
 		}
 	}
 	report, got := runRowScopedProductView(t, binary, root, "1212")
 	if got.code == 0 || report.Error == nil || !strings.Contains(report.Error.Message, "two rows with the key") {
 		t.Fatalf("the view must refuse a repeated composite key, got %s", got.stdout)
 	}
-	checkPeriodReadError(t, server, "1212", repeatedPeriodKey)
+	checkDetailReadError(t, server, "1212", repeatedDetailKey)
 
 	// A second column named line_number must not hide the repeated key
 	// behind the two different copy numbers.
@@ -131,5 +152,5 @@ func checkCompositePeriodKeys(t *testing.T, binary, dsn, reader string) {
 	edit(sqlPath, "ORDER BY line_number,", "ORDER BY public.order_lines.line_number,")
 	ambiguous := startGeneratedServer(t, buildNoOverlapApplication(t, root, reader, noOverlapRuleID), dsn)
 	defer ambiguous.stop()
-	checkPeriodReadError(t, ambiguous, "1212", "the Contract Query returned a repeated column name")
+	checkDetailReadError(t, ambiguous, "1212", "the Contract Query returned a repeated column name")
 }
