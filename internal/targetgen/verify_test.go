@@ -161,6 +161,8 @@ func TestDecodeVerificationCasesRefusesRepeatedStructFieldAliases(t *testing.T) 
 		{"expect overwrite", prefix + `{"name":"a","expect":{"r":"not-satisfied"},"EXPECT":{"r":"satisfied"}}]}`},
 		{"expect merge", prefix + `{"name":"a","expect":{"r":"satisfied"},"Expect":{"s":"undecided"}}]}`},
 		{"Unicode alias", prefix + `{"name":"a","expect":{"r":"satisfied"},"\u0045XPECT":{"r":"satisfied"}}]}`},
+		{"Unicode long s in schema", `{"schemaVersion":"old","\u017fchemaVersion":"tei.cli.target-verification/v0","cases":[{"name":"a","expect":{"r":"satisfied"}}]}`},
+		{"Unicode long s in cases", `{"schemaVersion":"tei.cli.target-verification/v0","cases":[],"ca\u017fes":[{"name":"a","expect":{"r":"satisfied"}}]}`},
 	} {
 		t.Run(one.name, func(t *testing.T) {
 			_, err := DecodeVerificationCases(strings.NewReader(one.raw))
@@ -181,6 +183,21 @@ func TestDecodeVerificationCasesKeepsSingleStructAliases(t *testing.T) {
 		one.Record["Q"] == nil || *one.Record["Q"] != "2" ||
 		len(one.Expect) != 2 || one.Expect["r"] != "satisfied" || one.Expect["R"] != "undecided" {
 		t.Fatalf("decoded unexpected cases: %+v", cases)
+	}
+}
+
+func TestDecodeVerificationCasesKeepsUnicodeStructAliasesAndIDs(t *testing.T) {
+	cases := decodeCases(t, `{"\u017fchemaVersion":"tei.cli.target-verification/v0","ca\u017fes":[
+		{"name":"a","record":{"s":"1","\u017f":"2"},"expect":{"s":"satisfied","\u017f":"undecided"}}
+	]}`)
+	if len(cases.Cases) != 1 {
+		t.Fatalf("decoded unexpected cases: %+v", cases)
+	}
+	one := cases.Cases[0]
+	if len(one.Record) != 2 || one.Record["s"] == nil || *one.Record["s"] != "1" ||
+		one.Record["ſ"] == nil || *one.Record["ſ"] != "2" ||
+		len(one.Expect) != 2 || one.Expect["s"] != "satisfied" || one.Expect["ſ"] != "undecided" {
+		t.Fatalf("decoded unexpected case: %+v", one)
 	}
 }
 
