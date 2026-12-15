@@ -26,6 +26,9 @@ const (
 	RolePrefix   = "numbering-prefix"
 	RoleCheck    = "numbering-check"
 	RoleOverflow = "numbering-overflow"
+	RoleDatePart = "numbering-date-part"
+	RoleReset    = "numbering-reset"
+	RoleGaps     = "numbering-gaps"
 )
 
 // Declaration is the attributes a numbering Data declares, plus the contract
@@ -37,14 +40,19 @@ type Declaration struct {
 	Prefix   core.CanonicalID
 	Check    core.CanonicalID
 	Overflow core.CanonicalID
+	DatePart core.CanonicalID
+	Reset    core.CanonicalID
+	Gaps     core.CanonicalID
 }
 
 // Resolve reads the numbering declaration from the world.
 //
-// The counter and the digit count are required: without them the contract cannot
-// say where the sequence is or how wide it is. The prefix, the check digit, and
-// the overflow rule are optional; an empty column keeps the contract default,
-// which is no prefix, no check digit, and stop at the limit.
+// The counter, the digit count, the reset, and the gaps policy are required:
+// without them the contract cannot say where the sequence is, how wide it is,
+// when it restarts, or whether a number may go missing. The last two are business
+// meaning, so nothing fills them in. The prefix, the check digit, the date part,
+// and the overflow column are optional; an empty column means no prefix, no check
+// digit, and no date in the number.
 func Resolve(world ir.World, dataID core.CanonicalID) (Declaration, error) {
 	for _, namespace := range world.Semantics {
 		for _, data := range namespace.Data {
@@ -64,6 +72,12 @@ func Resolve(world ir.World, dataID core.CanonicalID) (Declaration, error) {
 					declaration.Check = attribute.ID
 				case RoleOverflow:
 					declaration.Overflow = attribute.ID
+				case RoleDatePart:
+					declaration.DatePart = attribute.ID
+				case RoleReset:
+					declaration.Reset = attribute.ID
+				case RoleGaps:
+					declaration.Gaps = attribute.ID
 				}
 			}
 			var missing []string
@@ -72,6 +86,12 @@ func Resolve(world ir.World, dataID core.CanonicalID) (Declaration, error) {
 			}
 			if declaration.Digits == "" {
 				missing = append(missing, RoleDigits)
+			}
+			if declaration.Reset == "" {
+				missing = append(missing, RoleReset)
+			}
+			if declaration.Gaps == "" {
+				missing = append(missing, RoleGaps)
 			}
 			if len(missing) > 0 {
 				return Declaration{}, fmt.Errorf("numbering data %s does not declare %v", dataID, missing)
@@ -86,7 +106,8 @@ func Resolve(world ir.World, dataID core.CanonicalID) (Declaration, error) {
 //
 // A row is one numbering rule. The digits are read per row because a table can
 // hold several rules with different widths; the prefix and the overflow rule are
-// read the same way, so a caller does not have to repeat them.
+// read the same way, so a caller does not have to repeat them. A row that asks
+// for a wrap, or leaves reset or gaps empty, is a design error.
 func (d Declaration) Bind(row map[core.CanonicalID]string) (Contract, State, error) {
 	digits, err := parseInt(row[d.Digits], "digit width")
 	if err != nil {
@@ -96,7 +117,16 @@ func (d Declaration) Bind(row map[core.CanonicalID]string) (Contract, State, err
 	if err != nil {
 		return Contract{}, State{}, fmt.Errorf("numbering row: %s: %w", d.Counter, err)
 	}
-	contract := Contract{Digits: digits}
+	contract := Contract{Digits: digits, Reset: Reset(row[d.Reset]), Gaps: Gaps(row[d.Gaps])}
+	if contract.Reset == "" {
+		return Contract{}, State{}, fmt.Errorf("numbering row: %w: %s is empty; declare never, yearly, monthly, or daily", ErrNumbering, d.Reset)
+	}
+	if contract.Gaps == "" {
+		return Contract{}, State{}, fmt.Errorf("numbering row: %w: %s is empty; declare allowed or not-allowed", ErrNumbering, d.Gaps)
+	}
+	if d.DatePart != "" {
+		contract.DatePart = DatePart(row[d.DatePart])
+	}
 	if d.Prefix != "" {
 		contract.Prefix = row[d.Prefix]
 	}

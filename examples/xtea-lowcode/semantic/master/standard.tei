@@ -34,6 +34,9 @@ data NumberingRule {
     attribute prefix type std.text display "接頭辞" role numbering-prefix
     attribute check type std.code display "検査数字" role numbering-check
     attribute overflow type std.code display "桁あふれ" role numbering-overflow
+    attribute date_part type std.code display "日付部分" role numbering-date-part
+    attribute reset type std.code display "区切り" role numbering-reset
+    attribute gaps type std.code display "欠番" role numbering-gaps
 }
 
 

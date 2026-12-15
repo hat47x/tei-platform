@@ -1,6 +1,8 @@
 package numbering_test
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	"tei/internal/core"
@@ -20,6 +22,9 @@ func numberingWorld() ir.World {
 				{ID: "seq.number.prefix", TypeRef: "std.text", Role: numbering.RolePrefix},
 				{ID: "seq.number.check", TypeRef: "std.code", Role: numbering.RoleCheck},
 				{ID: "seq.number.overflow", TypeRef: "std.code", Role: numbering.RoleOverflow},
+				{ID: "seq.number.date_part", TypeRef: "std.code", Role: numbering.RoleDatePart},
+				{ID: "seq.number.reset", TypeRef: "std.code", Role: numbering.RoleReset},
+				{ID: "seq.number.gaps", TypeRef: "std.code", Role: numbering.RoleGaps},
 			},
 		}},
 	}}}
@@ -29,6 +34,8 @@ func numberingRow(counter, digits, prefix, check, overflow string) map[core.Cano
 	row := map[core.CanonicalID]string{
 		"seq.number.counter": counter,
 		"seq.number.digits":  digits,
+		"seq.number.reset":   "never",
+		"seq.number.gaps":    "allowed",
 	}
 	if prefix != "" {
 		row["seq.number.prefix"] = prefix
@@ -119,26 +126,55 @@ func TestBindDefaultsAreNotInventedFromEmptyColumns(t *testing.T) {
 		t.Fatalf("overflow was invented: %q", contract.Overflow)
 	}
 	if _, _, err := contract.Next(numbering.State{Current: 9}); err == nil {
-		t.Fatal("the default overflow did not stop at the limit")
+		t.Fatal("a full counter did not stop at the limit")
 	}
 }
 
-// TestBindReadsTheOverflowRule checks that a declared wrap is honoured.
-func TestBindReadsTheOverflowRule(t *testing.T) {
+// TestBindRefusesAWrapRow checks that an existing row asking for a wrap is
+// refused, and that "stop" stays accepted.
+func TestBindRefusesAWrapRow(t *testing.T) {
 	declaration, err := numbering.Resolve(numberingWorld(), "seq.number")
 	if err != nil {
 		t.Fatal(err)
 	}
-	contract, state, err := declaration.Bind(numberingRow("9", "1", "", "", "wrap"))
+	_, _, err = declaration.Bind(numberingRow("9", "1", "", "", "wrap"))
+	if !errors.Is(err, numbering.ErrNumbering) || !strings.Contains(err.Error(), `"wrap" is no longer supported`) {
+		t.Fatalf("err=%v", err)
+	}
+	if _, _, err := declaration.Bind(numberingRow("9", "1", "", "", "stop")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestResetAndGapsHaveNoDefault checks that a declaration or a row leaving
+// either unstated is a design error.
+func TestResetAndGapsHaveNoDefault(t *testing.T) {
+	for _, role := range []string{numbering.RoleReset, numbering.RoleGaps} {
+		world := numberingWorld()
+		data := &world.Semantics[0].Data[0]
+		kept := data.Attributes[:0:0]
+		for _, attribute := range data.Attributes {
+			if attribute.Role != role {
+				kept = append(kept, attribute)
+			}
+		}
+		data.Attributes = kept
+		if _, err := numbering.Resolve(world, "seq.number"); err == nil || !strings.Contains(err.Error(), role) {
+			t.Fatalf("a declaration without %s: err=%v", role, err)
+		}
+	}
+	declaration, err := numbering.Resolve(numberingWorld(), "seq.number")
 	if err != nil {
 		t.Fatal(err)
 	}
-	value, next, err := contract.Next(state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if value != "1" || next.Current != 1 {
-		t.Fatalf("value=%q next=%+v", value, next)
+	for _, column := range []core.CanonicalID{"seq.number.reset", "seq.number.gaps"} {
+		for _, value := range []string{"", "sometimes"} {
+			row := numberingRow("1", "4", "", "", "")
+			row[column] = value
+			if _, _, err := declaration.Bind(row); err == nil {
+				t.Fatalf("%s=%q was accepted", column, value)
+			}
+		}
 	}
 }
 

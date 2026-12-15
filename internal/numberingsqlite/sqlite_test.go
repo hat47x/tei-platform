@@ -2,9 +2,11 @@ package numberingsqlite_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"tei/internal/numbering"
 	"tei/internal/numberingsqlite"
@@ -38,21 +40,19 @@ func TestStoreStartsAtZero(t *testing.T) {
 func TestReserveAcrossRestarts(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "counter.db")
 	ctx := context.Background()
-	contract := numbering.Contract{Digits: 5, Prefix: "ORD-"}
+	contract := numbering.Contract{Digits: 5, Prefix: "ORD-", Reset: numbering.ResetNever, Gaps: numbering.GapsAllowed}
+	date := time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC)
 
 	first, err := numberingsqlite.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	reservation, err := contract.ReserveInTransaction(ctx, first, plainUnitOfWork{}, "order")
+	number, err := contract.Issue(ctx, first, "order", date)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reservation.Number() != "ORD-00001" {
-		t.Fatalf("number=%q", reservation.Number())
-	}
-	if err := reservation.Commit(ctx); err != nil {
-		t.Fatal(err)
+	if number != "ORD-00001" {
+		t.Fatalf("number=%q", number)
 	}
 	if err := first.Close(); err != nil {
 		t.Fatal(err)
@@ -70,12 +70,110 @@ func TestReserveAcrossRestarts(t *testing.T) {
 	if state.Current != 1 || version != 1 {
 		t.Fatalf("state=%+v version=%d", state, version)
 	}
-	next, err := contract.ReserveInTransaction(ctx, second, plainUnitOfWork{}, "order")
+	next, err := contract.Issue(ctx, second, "order", date)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if next.Number() != "ORD-00002" {
-		t.Fatalf("next=%q", next.Number())
+	if next != "ORD-00002" {
+		t.Fatalf("next=%q", next)
+	}
+}
+
+// businessDB opens a host's own connection to the database the store prepared.
+func businessDB(t *testing.T, path string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?_txlock=immediate&_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+// TestGapsDecideWhatABusinessRollbackKeeps checks both declarations against a
+// rolled back business transaction: not-allowed takes the counter and the
+// business row back together, allowed keeps the number consumed.
+func TestGapsDecideWhatABusinessRollbackKeeps(t *testing.T) {
+	for gaps, want := range map[numbering.Gaps]int{numbering.GapsNotAllowed: 4, numbering.GapsAllowed: 5} {
+		path := filepath.Join(t.TempDir(), "business.db")
+		ctx := context.Background()
+		store, err := numberingsqlite.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = store.Close() })
+		if err := store.Save(ctx, "order", 0, numbering.State{Current: 4}); err != nil {
+			t.Fatal(err)
+		}
+		db := businessDB(t, path)
+		if _, err := db.Exec(`CREATE TABLE orders (number TEXT)`); err != nil {
+			t.Fatal(err)
+		}
+		contract := numbering.Contract{Digits: 3, Reset: numbering.ResetNever, Gaps: gaps}
+		date := time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC)
+		var number string
+		// A number allowed to go missing is taken before the business transaction
+		// writes: SQLite has one writer for the whole file.
+		if gaps == numbering.GapsAllowed {
+			if number, err = contract.Issue(ctx, store, "order", date); err != nil {
+				t.Fatal(err)
+			}
+		}
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gaps == numbering.GapsNotAllowed {
+			if number, err = contract.Issue(ctx, numberingsqlite.InTx(tx), "order", date); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if number != "005" {
+			t.Fatalf("%s: number=%q", gaps, number)
+		}
+		if _, err := tx.Exec(`INSERT INTO orders (number) VALUES (?)`, number); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Rollback(); err != nil {
+			t.Fatal(err)
+		}
+		state, _, err := store.Load(ctx, "order")
+		if err != nil || state.Current != want {
+			t.Fatalf("%s: counter=%d want %d err=%v", gaps, state.Current, want, err)
+		}
+		var orders int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM orders`).Scan(&orders); err != nil || orders != 0 {
+			t.Fatalf("%s: orders=%d err=%v", gaps, orders, err)
+		}
+	}
+}
+
+// TestARowOpenedByAJoinedStoreTakesAFirstWrite checks that a committed row at
+// version 0 does not block the store that commits on its own.
+func TestARowOpenedByAJoinedStoreTakesAFirstWrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "business.db")
+	ctx := context.Background()
+	store, err := numberingsqlite.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	tx, err := businessDB(t, path).BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := numberingsqlite.InTx(tx).Load(ctx, "order"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Save(ctx, "order", 0, numbering.State{Current: 1}); err != nil {
+		t.Fatal(err)
+	}
+	state, version, err := store.Load(ctx, "order")
+	if err != nil || state.Current != 1 || version != 1 {
+		t.Fatalf("state=%+v version=%d err=%v", state, version, err)
 	}
 }
 
@@ -132,16 +230,3 @@ func TestLoadRequiresARuleID(t *testing.T) {
 		t.Fatal("an empty rule id was accepted by Save")
 	}
 }
-
-// plainUnitOfWork is a transaction that does nothing, so the reservation's own
-// store write is what the test observes.
-type plainUnitOfWork struct{}
-
-func (plainUnitOfWork) Begin(context.Context) (numbering.Transaction, error) {
-	return plainTransaction{}, nil
-}
-
-type plainTransaction struct{}
-
-func (plainTransaction) Commit(context.Context) error   { return nil }
-func (plainTransaction) Rollback(context.Context) error { return nil }

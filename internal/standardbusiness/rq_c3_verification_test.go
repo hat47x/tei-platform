@@ -1,6 +1,8 @@
 package standardbusiness_test
 
 import (
+	"database/sql"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -9,6 +11,7 @@ import (
 	"tei/internal/currencyrate"
 	"tei/internal/ir"
 	"tei/internal/numbering"
+	"tei/internal/numberingsqlite"
 	"tei/internal/semantic"
 	"tei/internal/taxrate"
 )
@@ -211,6 +214,8 @@ func rqNumberingRules() ir.World {
 				{ID: "seq.rule.counter", TypeRef: "std.integer", Role: numbering.RoleCounter},
 				{ID: "seq.rule.digits", TypeRef: "std.integer", Role: numbering.RoleDigits},
 				{ID: "seq.rule.prefix", TypeRef: "std.text", Role: numbering.RolePrefix},
+				{ID: "seq.rule.reset", TypeRef: "std.code", Role: numbering.RoleReset},
+				{ID: "seq.rule.gaps", TypeRef: "std.code", Role: numbering.RoleGaps},
 			},
 		}},
 	}}}
@@ -218,12 +223,12 @@ func rqNumberingRules() ir.World {
 
 func rqNumberingRows() []map[core.CanonicalID]string {
 	return []map[core.CanonicalID]string{
-		{"seq.rule.rule": "order", "seq.rule.counter": "0", "seq.rule.digits": "4", "seq.rule.prefix": "ORD-"},
+		{"seq.rule.rule": "order", "seq.rule.counter": "0", "seq.rule.digits": "4", "seq.rule.prefix": "ORD-", "seq.rule.reset": "never", "seq.rule.gaps": "not-allowed"},
 	}
 }
 
 // TestRQC3NumberingIsUniqueAndContiguous checks 確認方法3: the numbers are unique and
-// contiguous, and a released reservation leaves no gap.
+// contiguous, and a rolled back business transaction leaves no gap.
 func TestRQC3NumberingIsUniqueAndContiguous(t *testing.T) {
 	world := rqNumberingRules()
 	rules, err := numbering.ResolveRules(world, "seq.rule", rqNumberingRows())
@@ -252,23 +257,34 @@ func TestRQC3NumberingIsUniqueAndContiguous(t *testing.T) {
 		t.Fatalf("issued=%v", seen)
 	}
 
-	// A released reservation returns the counter, so the next caller takes the same
-	// number: no gap.
-	store := numbering.NewMemoryCounterStore()
+	// A rolled back business transaction takes the counter back with it, so the
+	// next caller takes the same number: no gap.
+	path := filepath.Join(t.TempDir(), "business.db")
+	store, err := numberingsqlite.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?_txlock=immediate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
 	ctx := t.Context()
-	first, reservation, err := contract.Reserve(ctx, store, "order")
-	if err != nil {
-		t.Fatal(err)
+	issueAndRollBack := func() string {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		number, err := contract.Issue(ctx, numberingsqlite.InTx(tx), "order", time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return number
 	}
-	if err := reservation.Release(ctx); err != nil {
-		t.Fatal(err)
-	}
-	again, _, err := contract.Reserve(ctx, store, "order")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if first != again {
-		t.Fatalf("a released number was skipped: %q then %q", first, again)
+	if first, again := issueAndRollBack(), issueAndRollBack(); first != "ORD-0001" || again != first {
+		t.Fatalf("a rolled back number was skipped: %q then %q", first, again)
 	}
 }
 

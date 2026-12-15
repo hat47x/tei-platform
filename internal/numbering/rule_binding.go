@@ -14,7 +14,7 @@ import (
 //
 // Without the role, a Data holds one rule, and every row belongs to it. With the
 // role, a Data can hold several rules, and each row names the rule it belongs to,
-// which is what a caller passes as ruleID to Reserve.
+// which is what a caller passes as ruleID to IssueRule.
 const RoleRule = "numbering-rule"
 
 // RuleBinding is the attribute that identifies a numbering rule in a Data.

@@ -3,6 +3,7 @@ package numberingsqlite
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"fmt"
 	"io"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"tei/internal/numbering"
 )
@@ -28,31 +30,35 @@ func TestNumberingHelperProcess(t *testing.T) {
 	}
 	defer store.Close()
 	_, _ = io.Copy(io.Discard, os.Stdin)
-	contract := numbering.Contract{Digits: 6}
-	reservation, err := contract.ReserveInTransaction(context.Background(), store, helperUnitOfWork{}, os.Getenv("TEI_NUMBERING_RULE"))
+	number, err := issueInBusinessTransaction(os.Getenv("TEI_NUMBERING_DB"), os.Getenv("TEI_NUMBERING_RULE"))
 	if err != nil {
 		fmt.Printf("REFUSED: %v\n", err)
 		return
 	}
-	if err := reservation.Commit(context.Background()); err != nil {
-		fmt.Printf("REFUSED: %v\n", err)
-		return
+	fmt.Printf("OK: %s\n", number)
+}
+
+// issueInBusinessTransaction is what a host does for gaps: not-allowed: it opens
+// its own connection, issues inside its business transaction, and commits.
+func issueInBusinessTransaction(database, rule string) (string, error) {
+	ctx := context.Background()
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(database)+"?_txlock=immediate&_pragma=busy_timeout(60000)")
+	if err != nil {
+		return "", err
 	}
-	fmt.Printf("OK: %s\n", reservation.Number())
+	defer db.Close()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = tx.Rollback() }()
+	contract := numbering.Contract{Digits: 6, Reset: numbering.ResetNever, Gaps: numbering.GapsNotAllowed}
+	number, err := contract.Issue(ctx, InTx(tx), rule, time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		return "", err
+	}
+	return number, tx.Commit()
 }
-
-// helperUnitOfWork is a transaction that does nothing, so the reservation's own
-// store write is what the race observes.
-type helperUnitOfWork struct{}
-
-func (helperUnitOfWork) Begin(context.Context) (numbering.Transaction, error) {
-	return helperTransaction{}, nil
-}
-
-type helperTransaction struct{}
-
-func (helperTransaction) Commit(context.Context) error   { return nil }
-func (helperTransaction) Rollback(context.Context) error { return nil }
 
 type raceResult struct {
 	ok     int
@@ -104,20 +110,19 @@ func raceProcesses(t *testing.T, database string, racers []map[string]string) ra
 	return result
 }
 
-// TestTwoProcessesNeverIssueTheSameNumber checks the invariant that matters: no
-// two processes get the same number, and the counter ends at the number of
-// successes.
-//
-// Two processes can both succeed when their load and save do not overlap: SQLite
-// serializes the immediate write transaction, so the second reads the first's
-// committed counter. A refusal appears when the versions do overlap. Both outcomes
-// are correct; a shared number is not.
-//
-// X-TEA wrote the counter with an optimistic update whose result it never inspected
-// (D:Session.java L1995–2002), so two concurrent callers could both believe they
-// issued the next number and one issuance vanished.
+// TestTwoProcessesNeverIssueTheSameNumber checks the invariant that matters: two
+// business transactions in two processes both succeed, the second after waiting,
+// with different numbers and a counter equal to the number of issuances.
 func TestTwoProcessesNeverIssueTheSameNumber(t *testing.T) {
 	database := filepath.Join(t.TempDir(), "counter.db")
+	// The host prepares the counter table before any business transaction.
+	prepared, err := Open(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := prepared.Close(); err != nil {
+		t.Fatal(err)
+	}
 	result := raceProcesses(t, database, []map[string]string{
 		{"TEI_NUMBERING_RULE": "order"},
 		{"TEI_NUMBERING_RULE": "order"},
@@ -135,7 +140,7 @@ func TestTwoProcessesNeverIssueTheSameNumber(t *testing.T) {
 			issued[number] = true
 		}
 	}
-	if len(issued) != result.ok || result.ok == 0 {
+	if len(issued) != 2 || result.ok != 2 {
 		t.Fatalf("issued=%v ok=%d:\n%s", issued, result.ok, strings.Join(result.output, "\n"))
 	}
 	store, err := Open(database)
@@ -159,21 +164,15 @@ func TestTwoProcessesNeverIssueTheSameNumber(t *testing.T) {
 // issuance in the counter.
 func TestTwoProcessesIssueDistinctNumbers(t *testing.T) {
 	database := filepath.Join(t.TempDir(), "counter.db")
-	contract := numbering.Contract{Digits: 6}
-	ctx := context.Background()
-
 	store, err := Open(database)
 	if err != nil {
 		t.Fatal(err)
 	}
-	reservation, err := contract.ReserveInTransaction(ctx, store, helperUnitOfWork{}, "order")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := reservation.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
 	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	first, err := issueInBusinessTransaction(database, "order")
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -181,8 +180,8 @@ func TestTwoProcessesIssueDistinctNumbers(t *testing.T) {
 	if result.ok != 1 {
 		t.Fatalf("successful issuance=%d:\n%s", result.ok, strings.Join(result.output, "\n"))
 	}
-	if reservation.Number() != "000001" {
-		t.Fatalf("first=%q", reservation.Number())
+	if first != "000001" {
+		t.Fatalf("first=%q", first)
 	}
 	if !strings.Contains(result.output[0], "000002") {
 		t.Fatalf("the second process did not take the next number:\n%s", result.output[0])

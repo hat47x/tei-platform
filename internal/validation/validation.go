@@ -64,6 +64,7 @@ var attributeRoles = map[string]bool{
 	"currency-rate-fallback": true, "currency-rate-granularity": true,
 	"numbering-counter": true, "numbering-digits": true, "numbering-prefix": true,
 	"numbering-check": true, "numbering-overflow": true, "numbering-rule": true,
+	"numbering-date-part": true, "numbering-reset": true, "numbering-gaps": true,
 	"holiday-date": true, "holiday-calendar": true,
 	"setting-key": true, "setting-value": true, "setting-user": true,
 }
