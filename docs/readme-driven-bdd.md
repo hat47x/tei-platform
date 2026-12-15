@@ -1,6 +1,6 @@
 # README駆動BDD：約束・具体例・独立Expected・実装・試験を一つの節に結び付ける
 
-状態：提案し、`tools/readme-bdd` と七つの文書（READMEと入口文書）で実装した垂直切片。意味受理・実行許可を得たことを示す文書ではない。
+状態：提案し、`tools/readme-bdd` と八つの文書（READMEと入口文書）で実装した垂直切片。意味受理・実行許可を得たことを示す文書ではない。
 
 ## 1. 目的
 
@@ -114,6 +114,7 @@ PASS（ただし意味受理・権限は別）
 - [`tools/reference-planning-cpm/README.md`](../tools/reference-planning-cpm/README.md#振る舞い仕様readme駆動bdd)：計画の日程が手計算の独立Expectedと一致したときだけ `computed` を出し、循環を `rejected` として名指し、完了欄を0で埋めないこと。
 - [`examples/stock-ledger/README.md`](../examples/stock-ledger/README.md#振る舞い仕様readme駆動bdd)：在庫台帳の宣言が検証を通り、入出庫の操作が四つのeffect ruleを介し、現在高の更新が同一取引・指定能力経由・拒否時に全体取消であり、Data連携がProviderを`postgres`/`development`に限定してhost・到達性を`not-derived`のまま保つこと。
 - [`examples/first-workspace/README.md`](../examples/first-workspace/README.md#振る舞い仕様readme駆動bdd)：最小限の作業領域がGoの開発ツールだけで検証を通り、意味の所在の問い合わせが定義位置・範囲・指紋を返し、`world` が正規化された意味を物理パスを混ぜずに返すこと。
+- [`examples/regulation-governance/README.md`](../examples/regulation-governance/README.md#振る舞い仕様readme駆動bdd)：決定表が名指した行の答えをCLIが返し、存在しない決定表を既定の答えで埋めずに拒否し、表が証明できない範囲を `DECISION_UNPROVED` として隠さずに報告すること。
 - [`ael/README.md`](../ael/README.md#振る舞い仕様readme駆動bdd)：TEI自身のAEL宣言が現在のソースと一致したときだけ `clean` を返し、宣言が所有しないパッケージを `violations`・終了コード1で報告して成功と読ませないこと。
 - [`docs/public-surface.md`](public-surface.md#振る舞い仕様readme駆動bdd)：外部から使う入口が、`schemaVersion` と `ok` を持つJSON封筒を返し、`tei commands` が読み取り専用操作の一覧と必須引数・`writeFlags` を示し、`tei help` が成功し、未知のコマンドが結果を出さないこと。
 
