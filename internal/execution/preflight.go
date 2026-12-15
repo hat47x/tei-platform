@@ -114,8 +114,13 @@ type Preflight struct {
 	// whether that work may be delegated to an environment that answers
 	// only "admitted". It is omitted when the World was not supplied, because
 	// "not read" must not be written as "nothing to delegate".
-	Delegation      []DelegationStep `json:"delegation,omitempty"`
-	AuthorityLimits []string         `json:"authorityLimits"`
+	Delegation []DelegationStep `json:"delegation,omitempty"`
+	// Evidence states what a run of this plan would record, so a person
+	// deciding whether to run can see the record before it exists. It is
+	// derived from what the caller supplied, not from a flag this package
+	// invents: a journal is a journal, a lifecycle store is a store.
+	Evidence        RunEvidence `json:"evidence"`
+	AuthorityLimits []string    `json:"authorityLimits"`
 }
 
 // DelegationStep is one plan operation's delegation material.
@@ -238,6 +243,7 @@ func PreflightRun(req PreflightRequest) (Preflight, error) {
 	out.Action = string(decision.Action)
 	out.Attempt = decision.Attempt
 	out.FenceEpoch = decision.FenceEpoch
+	out.Evidence = runEvidenceFor(out, req.Journal != nil, req.LifecycleStore != nil)
 	// The resolver asks about the attempt before this one: that is the attempt
 	// whose outcome is unknown. An attempt number below one means nothing has
 	// been sent yet, and the lifecycle then answers not-applied by having no
