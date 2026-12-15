@@ -31,20 +31,36 @@ func TestReasonsCrossQuantityAndUnitPrice(t *testing.T) {
 		priceNull = "value-null (attribute " + unitPrice + ")"
 		priceMiss = "value-not-fetched (attribute " + unitPrice + ")"
 	)
-	type want struct{ qty, qtyReason, price, priceReason string }
+	type want struct{ qty, qtyReason, positivePrice, nonnegativePrice, priceReason string }
 	cases := []struct {
 		name string
 		row  map[string]any // an absent key means "not fetched"
 		want want
 	}{
 		{"quantity NULL, unit price 5", map[string]any{quantity: nil, unitPrice: "5"},
-			want{"undecided", qtyNull, "satisfied", ""}},
+			want{"undecided", qtyNull, "satisfied", "satisfied", ""}},
 		{"quantity 5, unit price NULL", map[string]any{quantity: "5", unitPrice: nil},
-			want{"satisfied", "", "undecided", priceNull}},
+			want{"satisfied", "", "undecided", "undecided", priceNull}},
 		{"quantity NULL, unit price not fetched", map[string]any{quantity: nil},
-			want{"undecided", qtyNull, "undecided", priceMiss}},
+			want{"undecided", qtyNull, "undecided", "undecided", priceMiss}},
 		{"quantity not fetched, unit price NULL", map[string]any{unitPrice: nil},
-			want{"undecided", qtyUnread, "undecided", priceNull}},
+			want{"undecided", qtyUnread, "undecided", "undecided", priceNull}},
+		{"both NULL", map[string]any{quantity: nil, unitPrice: nil},
+			want{"undecided", qtyNull, "undecided", "undecided", priceNull}},
+		{"both not fetched", map[string]any{},
+			want{"undecided", qtyUnread, "undecided", "undecided", priceMiss}},
+		{"both positive", map[string]any{quantity: "5", unitPrice: "5"},
+			want{"satisfied", "", "satisfied", "satisfied", ""}},
+		{"quantity positive, unit price zero", map[string]any{quantity: "5", unitPrice: "0"},
+			want{"satisfied", "", "not-satisfied", "satisfied", ""}},
+		{"quantity NULL, unit price zero", map[string]any{quantity: nil, unitPrice: "0"},
+			want{"undecided", qtyNull, "not-satisfied", "satisfied", ""}},
+		{"quantity zero, unit price NULL", map[string]any{quantity: "0", unitPrice: nil},
+			want{"not-satisfied", "", "undecided", "undecided", priceNull}},
+		{"quantity not fetched, unit price negative", map[string]any{unitPrice: "-1"},
+			want{"undecided", qtyUnread, "not-satisfied", "not-satisfied", ""}},
+		{"both negative", map[string]any{quantity: "-1", unitPrice: "-1"},
+			want{"not-satisfied", "", "not-satisfied", "not-satisfied", ""}},
 	}
 
 	root := fixtureRoot(t, "within")
@@ -137,9 +153,21 @@ func TestReasonsCrossQuantityAndUnitPrice(t *testing.T) {
 						t.Errorf("quantity rule: got %q / %q, want %q / %q",
 							got.Answers[qtyRule], got.Reasons[qtyRule], tc.want.qty, tc.want.qtyReason)
 					}
-					if got.Answers[variant.unitRule] != tc.want.price || got.Reasons[variant.unitRule] != tc.want.priceReason {
+					wantPrice := tc.want.positivePrice
+					if variant.unitRule == nonneg {
+						wantPrice = tc.want.nonnegativePrice
+					}
+					if got.Answers[variant.unitRule] != wantPrice || got.Reasons[variant.unitRule] != tc.want.priceReason {
 						t.Errorf("unit price rule: got %q / %q, want %q / %q",
-							got.Answers[variant.unitRule], got.Reasons[variant.unitRule], tc.want.price, tc.want.priceReason)
+							got.Answers[variant.unitRule], got.Reasons[variant.unitRule], wantPrice, tc.want.priceReason)
+					}
+					if len(got.Answers) != 2 {
+						t.Errorf("unexpected answer set: %+v", got.Answers)
+					}
+					for rule := range got.Reasons {
+						if rule != qtyRule && rule != variant.unitRule {
+							t.Errorf("reason for an unselected rule: %q", rule)
+						}
 					}
 				})
 			}
