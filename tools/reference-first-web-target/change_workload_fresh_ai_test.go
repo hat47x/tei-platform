@@ -101,6 +101,16 @@ func TestTheFreshAISessionsRecordStatesWhatEachMeasured(t *testing.T) {
 					Notes              []string `json:"notes"`
 				} `json:"rerun3"`
 			} `json:"secondChange"`
+			Rerun7 struct {
+				Revision           string   `json:"revision"`
+				Scenario           string   `json:"scenario"`
+				Given              []string `json:"given"`
+				NotGiven           string   `json:"notGiven"`
+				Run                freshRun `json:"run"`
+				ParentVerification []string `json:"parentVerification"`
+				DoesNotMeasure     []string `json:"doesNotMeasure"`
+				Notes              []string `json:"notes"`
+			} `json:"rerun7"`
 			Rerun6 struct {
 				Revision           string   `json:"revision"`
 				Scenario           string   `json:"scenario"`
@@ -330,6 +340,23 @@ func TestTheFreshAISessionsRecordStatesWhatEachMeasured(t *testing.T) {
 		t.Fatal("the seventh run does not separate what it was given from what it was not")
 	}
 	checkFreshRun(t, "re-run-6", rerun6.Run)
+
+	// The eighth run measured the guide and the TEMP refusal after the round-7
+	// fixes; it recovered from the refusal with the words the refusal printed.
+	rerun7 := session.Rerun7
+	if rerun7.Revision == "" || rerun7.Scenario == "" {
+		t.Fatal("no eighth run is recorded after the round-7 fixes")
+	}
+	if rerun7.Revision == rerun6.Revision {
+		t.Fatalf("the eighth run names the same revision as the seventh (%s)", rerun7.Revision)
+	}
+	if len(rerun7.Given) == 0 || rerun7.NotGiven == "" {
+		t.Fatal("the eighth run does not separate what it was given from what it was not")
+	}
+	checkFreshRun(t, "re-run-7", rerun7.Run)
+	if len(rerun7.ParentVerification) == 0 || len(rerun7.Notes) == 0 {
+		t.Fatal("the eighth run does not state the parent's verification and its notes")
+	}
 	if len(rerun6.ParentVerification) == 0 || len(rerun6.Notes) == 0 {
 		t.Fatal("the seventh run does not state the parent's verification and its notes")
 	}

@@ -1492,6 +1492,96 @@
         "7回の計測（754/70/14/7 → 763/24/4/7 → 556/23/3/6 → 515/36/1/9 → 604/26/2/9 → 434/38/2/7 → **487/30/5/10**）。",
         "実失敗は5件すべてPowerShellの書き方で、TEI/DBの失敗は0のまま。曖昧点は7→10へ増えた（新しい追記が新しい問いを作っている）。"
       ]
+    },
+    "rerun7": {
+      "date": "2026-12-17",
+      "revision": "6c54b49ff493999eac11823e0e63d362067bed9e",
+      "scenario": "同じ立場の新しいAIセッションに、#9082 まで直した手順書 docs/first-change.md だけを渡して手順0〜5を初回実行させた（8回目の計測）。",
+      "given": [
+        "origin/main の新しい作業ツリー（変更禁止。成果物はscratch配下）",
+        "空の使い捨てPostgreSQL（接続先DSNのみ）",
+        "Windows（PowerShell）であること",
+        "成果物とコマンドログの置き場所"
+      ],
+      "notGiven": "TEIの仕様・規則名・障害の対処・過去のセッションの記録・前回の実測結果。",
+      "run": {
+        "completedSteps": "0-5",
+        "sessionStart": "2026-12-17T05:30:37+09:00",
+        "sessionEnd": "2026-12-17T05:35:18+09:00",
+        "wallSeconds": 281,
+        "loggedCommands": 18,
+        "failedLogEntries": 2,
+        "distinctFailedCommands": 2,
+        "failuresListed": 2,
+        "failures": [
+          {
+            "failure": "言語宣言の検査を複数行として扱っていない（自分の適応）",
+            "code": "exit 1",
+            "resolution": "複数行の正規表現に直し、既存の宣言を検出して追記しないようにした"
+          },
+          {
+            "failure": "TEMPへのmkdirがAccess is denied",
+            "code": "TARGET_BUILD_FAILED",
+            "resolution": "案内の文言が「observe the target needs a writable TEMP directory (C:\\Users\\…\\Temp)」とTEMPを名指したので、手順書のWindows注意どおりTEMP/TMPを作業場所へ移して再実行した"
+          }
+        ],
+        "failuresNote": "2件とも適応側。**TEMP拒否は、#9082 で追加した案内の文言（TEMPと実パス）と手順書の2種類の一時ディレクトリの説明に従って復旧できた。** 生成・宣言・DBの失敗は0。",
+        "ambiguities": [
+          {
+            "step": 1,
+            "quote": "次のように写す。（写しの作成例）",
+            "question": "写しはTEMPの下に置くのか、自分が決めた作業場所に置くのか"
+          },
+          {
+            "step": 0,
+            "quote": "手順0のGetTempFileNameを使う例も、この設定を先に行うと一時ファイルを書ける。",
+            "question": "TEMPへの通常の書込みが成功する環境でも、先に移す必要があるか"
+          },
+          {
+            "step": 3,
+            "quote": "検査を通した後にだけ書き換えるという順序は保つ。",
+            "question": "言語宣言の検査は行全体（複数行）で書くのか、全体一致で書くのか"
+          },
+          {
+            "step": 5,
+            "quote": "パスに …\\Temp\\tei-observe-target-… が出ていれば TEMP の書込み許可の問題であり",
+            "question": "通常のファイル書込みは成功するのに生成器のmkdirだけ拒否される場合も「書込み許可」か"
+          },
+          {
+            "step": 2,
+            "quote": "手順2の読みは expected-before.json、手順4の読み直しは expected-after.json と照合する。",
+            "question": "手順2の時点でも機械的な照合を行うのか"
+          },
+          {
+            "step": 5,
+            "quote": "-no-checkout を指定したため、生成記録にコミットは含まれない。",
+            "question": "生成記録にコミットの代わりに何も入らないことを確認すべきか"
+          }
+        ],
+        "evidence": [
+          "view 1001 rowCount=3, 1002=2, 1003=0",
+          "validate exit 0、末尾 ok（警告のみ）",
+          "手順4の読みが expected-after.json と MATCH",
+          "digest sha256:7e5da51d… を照合、19,707,904バイト、MZヘッダ",
+          "画面: 1001は3行・キー1・2・3、1002は2行、1003は No rows.",
+          "リポジトリの追跡ファイルは未変更"
+        ]
+      },
+      "parentVerification": [
+        "親は実行ログ18行と成果物を読み、view の行数、validate 末尾 ok、照合結果、digest、画面HTML、追跡ファイル未変更を確認した",
+        "親は #9082 で手順書と製品の案内を直した。**今回の計測で、TEMP拒否の復旧がその案内どおりに成立したことを確認した**（同一手順の親による再現は未実施）"
+      ],
+      "doesNotMeasure": [
+        "人間の読解・判断（実行したのはAIセッション）",
+        "AIの文脈量・トークン数・費用",
+        "R0・R1との比較（未実施）",
+        "1回の再実行のみ（反復なし）",
+        "環境差（同じマシン・同じPowerShell 5.1）"
+      ],
+      "notes": [
+        "8回の計測（754/70/14/7 → 763/24/4/7 → 556/23/3/6 → 515/36/1/9 → 604/26/2/9 → 434/38/2/7 → 487/30/5/10 → **281/18/2/6**）。**時間・コマンド・失敗・曖昧点のすべてが最小になった。**",
+        "最大の改善はTEMP拒否の復旧: #9082 で文言が TMP と実パスを名指し、手順書が2種類の一時ディレクトリを区別したことで、同じ失敗を1コマンドで解消できた。"
+      ]
     }
   }
 }
