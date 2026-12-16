@@ -389,6 +389,13 @@ func checkConventions(doc *Document, graph *Graph, matches map[string][]string) 
 	var findings []Finding
 	for _, convention := range doc.Conventions {
 		for _, pkg := range scopedPackages(doc, graph, matches, convention.Scope) {
+			// The component is carried on the convention findings so a reader
+			// can filter them: a package that opens the JSON report needs to
+			// know which component the rule was scoped to without re-deriving it.
+			component := ""
+			if owners := matches[pkg.Dir]; len(owners) == 1 {
+				component = owners[0]
+			}
 			switch convention.Kind {
 			case "file-naming":
 				includeTests := convention.IncludeTests == nil || *convention.IncludeTests
@@ -400,12 +407,13 @@ func checkConventions(doc *Document, graph *Graph, matches map[string][]string) 
 						continue
 					}
 					findings = append(findings, Finding{
-						Code:     "AEL_FILE_NAME_MISMATCH",
-						Severity: SeverityWarning,
-						Rule:     convention.ID,
-						Package:  pkg.ImportPath,
-						File:     file.Path,
-						Message:  fmt.Sprintf("%s does not match %s; %s", file.Name, convention.Pattern, convention.ID),
+						Code:      "AEL_FILE_NAME_MISMATCH",
+						Severity:  SeverityWarning,
+						Rule:      convention.ID,
+						Component: component,
+						Package:   pkg.ImportPath,
+						File:      file.Path,
+						Message:   fmt.Sprintf("%s does not match %s; %s", file.Name, convention.Pattern, convention.ID),
 					})
 				}
 			case "package-documentation":
@@ -413,24 +421,26 @@ func checkConventions(doc *Document, graph *Graph, matches map[string][]string) 
 					continue
 				}
 				findings = append(findings, Finding{
-					Code:     "AEL_PACKAGE_DOC_MISSING",
-					Severity: SeverityWarning,
-					Rule:     convention.ID,
-					Package:  pkg.ImportPath,
-					File:     pkg.Dir,
-					Message:  fmt.Sprintf("package %s has no package comment in any non-test file", pkg.ImportPath),
+					Code:      "AEL_PACKAGE_DOC_MISSING",
+					Severity:  SeverityWarning,
+					Rule:      convention.ID,
+					Component: component,
+					Package:   pkg.ImportPath,
+					File:      pkg.Dir,
+					Message:   fmt.Sprintf("package %s has no package comment in any non-test file", pkg.ImportPath),
 				})
 			case "test-file-presence":
 				if packageHasTestFile(pkg) {
 					continue
 				}
 				findings = append(findings, Finding{
-					Code:     "AEL_TEST_FILE_MISSING",
-					Severity: SeverityWarning,
-					Rule:     convention.ID,
-					Package:  pkg.ImportPath,
-					File:     pkg.Dir,
-					Message:  fmt.Sprintf("package %s has no test file", pkg.ImportPath),
+					Code:      "AEL_TEST_FILE_MISSING",
+					Severity:  SeverityWarning,
+					Rule:      convention.ID,
+					Component: component,
+					Package:   pkg.ImportPath,
+					File:      pkg.Dir,
+					Message:   fmt.Sprintf("package %s has no test file", pkg.ImportPath),
 				})
 			}
 		}
