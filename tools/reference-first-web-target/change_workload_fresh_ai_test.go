@@ -81,6 +81,16 @@ func TestTheFreshAISessionsRecordStatesWhatEachMeasured(t *testing.T) {
 					Notes              []string `json:"notes"`
 				} `json:"rerun"`
 			} `json:"secondChange"`
+			Rerun4 struct {
+				Revision           string   `json:"revision"`
+				Scenario           string   `json:"scenario"`
+				Given              []string `json:"given"`
+				NotGiven           string   `json:"notGiven"`
+				Run                freshRun `json:"run"`
+				ParentVerification []string `json:"parentVerification"`
+				DoesNotMeasure     []string `json:"doesNotMeasure"`
+				Notes              []string `json:"notes"`
+			} `json:"rerun4"`
 			Rerun3 struct {
 				Revision           string   `json:"revision"`
 				Scenario           string   `json:"scenario"`
@@ -212,6 +222,22 @@ func TestTheFreshAISessionsRecordStatesWhatEachMeasured(t *testing.T) {
 		t.Fatal("the fourth run does not separate what it was given from what it was not")
 	}
 	checkFreshRun(t, "re-run-3", rerun3.Run)
+
+	// The fifth run measured the guide after the round-4 fixes.
+	rerun4 := session.Rerun4
+	if rerun4.Revision == "" || rerun4.Scenario == "" {
+		t.Fatal("no fifth run is recorded after the round-4 fixes")
+	}
+	if rerun4.Revision == rerun3.Revision {
+		t.Fatalf("the fifth run names the same revision as the fourth (%s)", rerun4.Revision)
+	}
+	if len(rerun4.Given) == 0 || rerun4.NotGiven == "" {
+		t.Fatal("the fifth run does not separate what it was given from what it was not")
+	}
+	checkFreshRun(t, "re-run-4", rerun4.Run)
+	if len(rerun4.ParentVerification) == 0 || len(rerun4.Notes) == 0 {
+		t.Fatal("the fifth run does not state the parent's verification and its notes")
+	}
 	if len(rerun3.ParentVerification) == 0 || len(rerun3.Notes) == 0 {
 		t.Fatal("the fourth run does not state the parent''s verification, its notes and what changed")
 	}
