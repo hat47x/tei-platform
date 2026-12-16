@@ -403,6 +403,7 @@ func main() {
 	standardComponentsPath := fs.String("components", "", "standard-bindings: JSON file holding standard components")
 	standardBindingsPath := fs.String("bindings", "", "standard-bindings: JSON file holding application bindings")
 	standardBindingsPretty := fs.Bool("pretty", true, "standard-bindings: indent the JSON report")
+	standardBindingsForm := fs.Bool("form", false, "standard-bindings: project the typed input of each injected function instead of the binding report")
 	opsManualGovernanceWorkspace := fs.String("governance-workspace", "", "operations-manual: optional regulation-governance Workspace read to resolve approval, exception, control and decision references (read-only; no authority is granted)")
 	reaEvidencePath := fs.String("analysis-output", "", "rea-evidence: saved external analysis output (raw bytes as received)")
 	reaViewPath := fs.String("view", "", "rea-evidence: saved view delivery to inspect")
@@ -1277,7 +1278,7 @@ func main() {
 		return
 	}
 	if command == "standard-bindings" {
-		code, err := runStandardBindingsCommand(*workspacePath, *standardComponentsPath, *standardBindingsPath, *standardBindingsPretty, os.Stdout)
+		code, err := runStandardBindingsCommand(*workspacePath, *standardComponentsPath, *standardBindingsPath, *applicationID, *standardBindingsForm, *standardBindingsPretty, os.Stdout)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
