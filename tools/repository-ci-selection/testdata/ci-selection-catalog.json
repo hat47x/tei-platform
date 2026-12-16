@@ -635,10 +635,11 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "TestTheGeneratedApplicationReadsRealRows|TestTheGeneratedApplicationRefusesWithoutAConnectionString|TestTheGeneratedApplicationRefusesAMissingRequiredInput|TestTheGeneratedApplicationAgreesWithTheProductReadPath|TestTheGeneratedServerReadsRealRowsOverHTTP|TestTheGeneratedServerWithoutAReaderOffersNoRead|TestTheGeneratedApplicationRefusesAnotherDatabase",
+      "pattern": "TestTheGeneratedApplicationReadsRealRows|TestTheGeneratedApplicationRefusesWithoutAConnectionString|TestTheGeneratedApplicationRefusesAMissingRequiredInput|TestTheGeneratedApplicationAgreesWithTheProductReadPath|TestTheGeneratedServerReadsRealRowsOverHTTP|TestTheGeneratedServerWithoutAReaderOffersNoRead|TestTheGeneratedApplicationRefusesAnotherDatabase|TestTheGeneratedApplicationRefusesADuplicatedResultColumn",
       "tests": [
         "TestTheGeneratedApplicationAgreesWithTheProductReadPath",
         "TestTheGeneratedApplicationReadsRealRows",
+        "TestTheGeneratedApplicationRefusesADuplicatedResultColumn",
         "TestTheGeneratedApplicationRefusesAMissingRequiredInput",
         "TestTheGeneratedApplicationRefusesAnotherDatabase",
         "TestTheGeneratedApplicationRefusesWithoutAConnectionString",
