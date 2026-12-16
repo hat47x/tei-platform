@@ -137,6 +137,8 @@ go test ./tools/reference-run-plan -count=1
 go test ./tools/reference-month-end-close-correction -count=1
 ```
 
+**注（2026-12-16 実測・#9028）**: `concurrency` の**既定値と `singleton` の意味**は、この文書の記述と実装が一致していない。既定値を埋めるコードは無く（`internal/validation/runplan.go` は省略を許すだけで、loader・構文・意味のいずれも既定を設定しない）、`singleton` は `internal/execution/concurrency.go` で**計画全体で同時に一つ**（業務キーを問わず別の run を競合とみなす）として実装されている。文書の「`singleton`（同じ業務キーで同時に一つ）／`per-key`（キーごとに一つ）」は二つの語の区別が読み取れない。現在の挙動は `internal/execution/concurrency_divergence_test.go` が性格づけとして固定し、どちらへ揃えるかは [#9028](https://github.com/hat47x/tei-platform/issues/9028) で所有者の判断を待つ。判断後にこの表・既定値・試験を一度に揃える。
+
 **注（2026-12-13 実測）**: 上の4つのうち `go run ./cmd/tei validate -workspace reference/run-plan/workspace` と `go test ./tools/reference-run-plan -count=1` は**計画時の名前**で、`git log --all -- <path>` が0件——リポジトリの履歴に存在しない。現在の実装で同じ検証をする入口は `go test ./internal/validation -run 'RunPlan' -count=1`と `tei run-plan`（実装状況の「実行計画（意味の宣言）」の行）。設計文書としての記録は残し、実行できる入口をここに併記する。
 
 ## 8. 作業分解
