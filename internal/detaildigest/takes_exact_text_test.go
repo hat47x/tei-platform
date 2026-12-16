@@ -19,6 +19,7 @@ func TestTakesExactTextStatesTheCanonicalRule(t *testing.T) {
 		persistence.StorageDecimal,
 		persistence.StorageDate,
 		persistence.StorageJSON,
+		persistence.StorageBoolean,
 	}
 	for _, storage := range text {
 		if !TakesExactText(storage) {
@@ -29,8 +30,6 @@ func TestTakesExactTextStatesTheCanonicalRule(t *testing.T) {
 	notText := []persistence.StorageType{
 		// A moment is taken as a time.Time (canonicalMoment).
 		persistence.StorageDateTimeTZ,
-		// A truth is taken as a bool.
-		persistence.StorageBoolean,
 		// An integer and the string storages arrive as the shapes the canonical
 		// form already takes.
 		persistence.StorageInt64,

@@ -208,12 +208,18 @@ const momentFractionDigits = 6
 // privately is how a decimal got cast while a date and a JSON value arrived as
 // their provider types and were refused.
 //
+// A TRUTH is here because its provider types are not one shape: PostgreSQL hands
+// back a bool, which the canonical form takes, while SQLite declares a boolean as
+// an INTEGER and hands back an int64, which it does not. Reading a truth as its
+// text is the shape both providers' values settle from ("true"/"false" and
+// "1"/"0").
+//
 // A moment is NOT here: the canonical form takes a time.Time as well as the text
 // (see canonicalMoment), so reading the column as its own type is correct there
 // and avoids the session TimeZone being baked into the text.
 func TakesExactText(storage persistence.StorageType) bool {
 	switch storage {
-	case persistence.StorageDecimal, persistence.StorageDate, persistence.StorageJSON:
+	case persistence.StorageDecimal, persistence.StorageDate, persistence.StorageJSON, persistence.StorageBoolean:
 		return true
 	default:
 		return false
