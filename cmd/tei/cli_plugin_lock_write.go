@@ -148,6 +148,20 @@ func writeWorkspacePluginLock(root *os.Root, previous []byte, catalog plugin.Cat
 		return plugin.Lock{}, err
 	}
 	raw = append(raw, '\n')
+	// Check the exact candidate before replacing the last usable lock. A
+	// successful resolution alone does not prove that a locked reader accepts
+	// the same plugin set. Check only the environments in this update, not
+	// those removed from the previous lock. This does not verify pin sources.
+	candidate, err := decodePluginLockBytes(defaultWorkspaceLockPath, raw)
+	if err != nil {
+		return plugin.Lock{}, fmt.Errorf("cannot read the generated Workspace plugin lock: %w", err)
+	}
+	for _, env := range environments {
+		if _, err := catalog.ResolveEnvironmentWithLock(env, candidate); err != nil {
+			return plugin.Lock{}, fmt.Errorf("cannot use the generated plugin lock for environment %s: %w", env.ID, err)
+		}
+	}
+
 	const staged = pluginLockUpdateReservation + "/plugin-lock.json"
 	defer root.Remove(staged)
 	if !bytes.Equal(raw, previous) {
