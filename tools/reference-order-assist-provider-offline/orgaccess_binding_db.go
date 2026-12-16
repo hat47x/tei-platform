@@ -107,8 +107,50 @@ func (d CaseDatabase) loadPersonPrincipals(ctx context.Context, binding *OrgAcce
 	return nil
 }
 
+// policyRoleBasesColumns are the optional bases columns of policy_role. A
+// deployment whose table predates the bases has neither, and reads the same
+// mapping with role-only candidate selection.
+var policyRoleBasesColumns = []string{"include_responsibility", "include_supervisor"}
+
+// availablePolicyRoleColumns reports which optional bases columns this
+// deployment's policy_role table actually has. It reads the catalog, not a
+// guessed schema, so a table with only one of the two columns still reads.
+func (d CaseDatabase) availablePolicyRoleColumns(ctx context.Context) (map[string]bool, error) {
+	rows, err := d.Pool.Query(ctx, `SELECT column_name FROM information_schema.columns
+		WHERE table_schema=$1 AND table_name='policy_role'`, d.MappingSchema)
+	if err != nil {
+		return nil, fmt.Errorf("read policy-role columns: %w", err)
+	}
+	defer rows.Close()
+	present := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, fmt.Errorf("scan policy-role columns: %w", err)
+		}
+		present[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read policy-role columns: %w", err)
+	}
+	return present, nil
+}
+
 func (d CaseDatabase) loadPolicyRoles(ctx context.Context, binding *OrgAccessBinding) error {
-	rows, err := d.Pool.Query(ctx, `SELECT policy_role, org_role, include_responsibility, include_supervisor FROM "`+d.MappingSchema+`".policy_role ORDER BY policy_role`)
+	// A deployment that predates the bases keeps its two-column table; the
+	// query reads only what the table has, so its meaning is unchanged.
+	present, err := d.availablePolicyRoleColumns(ctx)
+	if err != nil {
+		return err
+	}
+	query := `SELECT policy_role, org_role`
+	for _, column := range policyRoleBasesColumns {
+		if present[column] {
+			query += `, ` + column
+		}
+	}
+	query += ` FROM "` + d.MappingSchema + `".policy_role ORDER BY policy_role`
+	rows, err := d.Pool.Query(ctx, query)
 	if err != nil {
 		return fmt.Errorf("read policy-role mapping: %w", err)
 	}
@@ -116,7 +158,14 @@ func (d CaseDatabase) loadPolicyRoles(ctx context.Context, binding *OrgAccessBin
 	for rows.Next() {
 		var policyRole, orgRole string
 		var includeResponsibility, includeSupervisor bool
-		if err := rows.Scan(&policyRole, &orgRole, &includeResponsibility, &includeSupervisor); err != nil {
+		scan := []any{&policyRole, &orgRole}
+		if present["include_responsibility"] {
+			scan = append(scan, &includeResponsibility)
+		}
+		if present["include_supervisor"] {
+			scan = append(scan, &includeSupervisor)
+		}
+		if err := rows.Scan(scan...); err != nil {
 			return fmt.Errorf("scan policy-role mapping: %w", err)
 		}
 		binding.OrgRoleByPolicyRole[policyRole] = orgaccess.RoleID(orgRole)

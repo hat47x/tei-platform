@@ -187,10 +187,11 @@ jobs:
           test -z "$(gofmt -l tools/reference-order-assist-provider-offline)"
           test -n "${TEI_ORGACCESS_PG_DSN:-}"
           log="$RUNNER_TEMP/oapo-binding-test.log"
-          go test -race -count=3 -v ./tools/reference-order-assist-provider-offline -run 'TestCaseDatabaseReadsTheExistingTablesAndMappings|TestDecideThroughOrgAccessGatesTheExistingBusinessOperation' | tee "$log"
+          go test -race -count=3 -v ./tools/reference-order-assist-provider-offline -run 'TestCaseDatabaseReadsTheExistingTablesAndMappings|TestDecideThroughOrgAccessGatesTheExistingBusinessOperation|TestCaseDatabaseLoadsAPolicyRoleTableWithoutTheBasesColumns' | tee "$log"
           required=(
             'TestCaseDatabaseReadsTheExistingTablesAndMappings'
             'TestDecideThroughOrgAccessGatesTheExistingBusinessOperation'
+            'TestCaseDatabaseLoadsAPolicyRoleTableWithoutTheBasesColumns'
           )
           for name in "${required[@]}"; do
             count="$(grep -Ec -- "^[[:space:]]*--- PASS: ${name} \(" "$log" || true)"
