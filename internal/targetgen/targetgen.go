@@ -1186,6 +1186,26 @@ func Generate(opts Options) (Application, error) {
 				"reader %s does not declare a header-detail binding covering %s with a resolved coverage", reader.ID, rule.Relation)}
 		}
 	}
+	// A relation rule lowered over a reader whose declared read does not
+	// qualify completely cannot report a relation-wide answer: at read time the
+	// generated application reports the partial or unestablished coverage instead
+	// of a decision. The generation says so rather than shipping a rule that
+	// silently never decides, and it names the reader, the rules and the reason
+	// the shared qualifier gave.
+	if reader != nil && reader.Coverage != nil && reader.Coverage.Status != "complete" {
+		var incomplete []string
+		for _, rule := range chosen {
+			if rule.RelationUnique || rule.NoOverlap || rule.RowComparison {
+				incomplete = append(incomplete, rule.ID)
+			}
+		}
+		if len(incomplete) != 0 {
+			sort.Strings(incomplete)
+			warnings = append(warnings, fmt.Sprintf(
+				"reader %s declares a read whose coverage is %q, so the relation rule(s) %s cannot report a relation-wide answer from it: %s",
+				reader.ID, reader.Coverage.Status, strings.Join(incomplete, ", "), reader.Coverage.Reason))
+		}
+	}
 	// The standard business parts the Workspace declares are read through the
 	// one standardcomponent.Resolve the view and the operation surface use; the
 	// reading is about what this generation does with them, not a second
