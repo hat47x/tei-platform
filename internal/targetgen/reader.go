@@ -9,6 +9,7 @@ import (
 	"tei/internal/database/persistence"
 	"tei/internal/driver"
 	"tei/internal/environment"
+	"tei/internal/query"
 	"tei/internal/realization"
 	"tei/internal/workspace"
 )
@@ -193,6 +194,46 @@ func resolveReaders(loaded workspace.Result) ([]Reader, error) {
 	return readers, nil
 }
 
+// readerKeyAttributes names the Attributes the persistence mapping uses to
+// identify a row, restricted to the ones this read actually fills.
+//
+// A row's identity does not depend on whether the read covers the whole relation:
+// the mapping names the key, and which row a value belongs to is the same question
+// for a filtered read. The generated screen shows the key so a person can match
+// a displayed row to the entity, and a partial read is exactly where that binding
+// matters most — the list is already known to be incomplete, so the display
+// position cannot stand in for the key. Returning nil when the mapping is
+// ambiguous or absent keeps the caller from inventing a key.
+func readerKeyAttributes(loaded workspace.Result, database core.CanonicalID, targetData core.CanonicalID, columns []query.ResultColumnMapping) []core.CanonicalID {
+	var mapping *persistence.Mapping
+	for i := range loaded.World.Persistence {
+		candidate := &loaded.World.Persistence[i]
+		if candidate.Database != database || candidate.SemanticData != targetData {
+			continue
+		}
+		if mapping != nil {
+			return nil
+		}
+		mapping = candidate
+	}
+	if mapping == nil {
+		return nil
+	}
+	fills := map[core.CanonicalID]bool{}
+	for _, column := range columns {
+		if column.Attribute != "" {
+			fills[column.Attribute] = true
+		}
+	}
+	var keys []core.CanonicalID
+	for _, key := range mapping.PrimaryKey {
+		if fills[key] {
+			keys = append(keys, key)
+		}
+	}
+	return keys
+}
+
 // resolveReaderCoverage resolves what the Workspace says about whether this
 // reader returns every row of its header-detail relation, using the shared
 // qualifier in internal/driver. It returns nil when the Workspace declares no
@@ -262,6 +303,12 @@ func resolveReaderCoverage(loaded workspace.Result, sqlReading realization.Contr
 	if qualification.Complete {
 		out.Status = "complete"
 	}
+	// The key is read from the mapping, not from the coverage verdict, so a
+	// filtered read still lets a person bind a displayed row to the entity.
+	if keys := readerKeyAttributes(loaded, binding.Target.Database, targetData,
+		sqlReading.ResultColumns); len(keys) != 0 {
+		out.KeyAttributes = keys
+	}
 	if !qualification.Complete {
 		return out
 	}
@@ -298,8 +345,8 @@ func resolveReaderCoverage(loaded workspace.Result, sqlReading realization.Contr
 	// The persistence mapping names the Attributes that identify a row. The
 	// generated screen shows them so a person can match a displayed row to the
 	// key the command line prints: the display position is where the row landed
-	// in this search, which is not the key.
-	out.KeyAttributes = append([]core.CanonicalID(nil), mapping.PrimaryKey...)
+	// in this search, which is not the key. This is set above, before the
+	// coverage verdict can return, so it is not repeated here.
 	return out
 }
 
