@@ -171,6 +171,16 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-observe -submission <run>/
 - step は `delegated`、run は `partial`。観測記録は `externalEffect: unknown`・`retryPolicy: lookup_first`・`acceptancePromotedToExecution: false`。後続 step は起動しない。
 - `501`（結果経路を持たない配備）と terminal 後の `409 RESULT_NOT_AVAILABLE` は合成試験で固定し、実配備では 409 の経路を実測した。
 
+### 結果照会の語彙は外部呼出しの照会語彙と対応しない（2026-12-16）
+
+`tei external-call` の照会は**三語**（`lookup-observed`・`lookup-not-found`・`lookup-error`）で答え、`lookup-not-found` は「その同一性で何も送っていない」を意味します。EKI の結果経路の答えはこれに対応しません。
+
+- 受理（`202`）で Task ID ができた後は、結果経路が何を答えても「何も送っていない」は起こりません。
+- `409 RESULT_NOT_READY`（terminal 前）・`409 RESULT_NOT_AVAILABLE`（terminal だが受理済み結果なし）・`501`（結果経路が無い配備）は、いずれも**結果が確定していない**という事実で、互いに異なる答えですが `lookup-not-found` ではありません。
+- `200` の結果は「答えが届いた」であり、業務効果の成立ではありません（`externalEffect: unknown` のまま）。
+
+したがって EKI の結果を外部照会の三語へ写すことはしません。写すと、受理済みの仕事を「未送出」として再実行へ解放する経路ができてしまいます。この非対称は `eki_observe_test.go` の性格づけ試験で固定しています。
+
 ## 実 tei CLI での観測（2026-12-14）
 
 `go build ./cmd/tei` で作った実バイナリを `-tei-binary` に指定し、`tei` step として `tei validate -workspace examples/etl-first-slice/workspace -json` を実行しました。
