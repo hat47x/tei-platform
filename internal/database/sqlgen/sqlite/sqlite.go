@@ -226,9 +226,6 @@ func (d *Dialect) Select(ctx context.Context, opts sqlgen.SelectOptions) (sqlgen
 				sb.WriteString(", ")
 			}
 			sb.WriteString(o.Column)
-			if o.Text {
-				sb.WriteString(" COLLATE BINARY")
-			}
 			if o.Desc {
 				sb.WriteString(" DESC")
 			}

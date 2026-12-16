@@ -181,8 +181,6 @@ func (d *Dialect) Select(ctx context.Context, opts sqlgen.SelectOptions) (sqlgen
 	if len(opts.OrderBy) > 0 {
 		sb.WriteString(" ORDER BY ")
 		for i, o := range opts.OrderBy {
-			// #5800 names PostgreSQL and SQLite only: MySQL keeps its column collation
-			// (as it already ignores Nulls) so an existing text ordering keeps working.
 			if i > 0 {
 				sb.WriteString(", ")
 			}

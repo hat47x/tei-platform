@@ -306,15 +306,6 @@ func (b *RelationQuerySQL) buildOrderBy() ([]sqlgen.OrderClause, error) {
 	for _, s := range b.Resolved.Query.Sorts {
 		desc := false
 		expr := s.Expression
-		nulls := ""
-		lower := strings.ToLower(expr)
-		for _, placement := range []string{"first", "last"} {
-			if strings.HasSuffix(lower, " nulls "+placement) {
-				nulls = strings.ToUpper(placement)
-				expr = strings.TrimSpace(expr[:len(expr)-len(" nulls "+placement)])
-				break
-			}
-		}
 		if stringsHasSuffix(expr, " desc") {
 			desc = true
 			expr = stringsTrimSuffix(expr, " desc")
@@ -325,33 +316,9 @@ func (b *RelationQuerySQL) buildOrderBy() ([]sqlgen.OrderClause, error) {
 		orderBy = append(orderBy, sqlgen.OrderClause{
 			Column: expr,
 			Desc:   desc,
-			Nulls:  nulls,
-			Text:   b.isTextColumn(expr),
 		})
 	}
 	return orderBy, nil
-}
-
-// isTextColumn reports whether "qualifier.column" names a column stored as text,
-// so the ORDER BY states a code-point collation (#5800). A key the mappings do
-// not describe is left as written.
-func (b *RelationQuerySQL) isTextColumn(expr string) bool {
-	dot := strings.LastIndex(expr, ".")
-	if dot < 0 {
-		return false
-	}
-	qualifier, column := expr[:dot], expr[dot+1:]
-	for _, m := range b.Mappings {
-		if b.qualifierFor(m.SemanticData, b.Mappings) != qualifier {
-			continue
-		}
-		for _, col := range m.Columns {
-			if col.Column == column {
-				return col.Storage == persistence.StorageText || col.Storage == persistence.StorageVarchar
-			}
-		}
-	}
-	return false
 }
 
 func persistenceTable(dataID core.CanonicalID, mappings []persistence.Mapping) string {
