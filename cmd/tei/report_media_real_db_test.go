@@ -148,7 +148,7 @@ func TestReadValuesReachTheMediaFromRealPostgres(t *testing.T) {
 		} `xml:"dimension"`
 		Rows []struct {
 			Number int `xml:"r,attr"`
-			Cells []struct {
+			Cells  []struct {
 				Ref  string `xml:"r,attr"`
 				Type string `xml:"t,attr"`
 				Text string `xml:"is>t"`
