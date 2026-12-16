@@ -86,9 +86,12 @@ type ExecutionPlanContract struct {
 	RepeatedCapabilities []string             `json:"repeatedCapabilities,omitempty"`
 	StepIdentityReason   string               `json:"stepIdentityReason,omitempty"`
 	Key                  []string             `json:"key,omitempty"`
-	Resume               string               `json:"resume,omitempty"`
-	Concurrency          string               `json:"concurrency,omitempty"`
-	Autonomy             string               `json:"autonomy,omitempty"`
+	Resume               string               `json:"resume"`
+	ResumeReason         string               `json:"resumeReason"`
+	Concurrency          string               `json:"concurrency"`
+	ConcurrencyReason    string               `json:"concurrencyReason"`
+	Autonomy             string               `json:"autonomy"`
+	AutonomyReason       string               `json:"autonomyReason"`
 	Outputs              []string             `json:"outputs,omitempty"`
 	PeriodKeys           []ExecutionPeriodKey `json:"periodKeys,omitempty"`
 	Period               string               `json:"period,omitempty"`
@@ -317,16 +320,19 @@ func executionEvidenceFor(capability semantic.Capability) ExecutionEvidenceContr
 
 func executionPlanContract(world ir.World, plan semantic.RunPlan, positions []int) ExecutionPlanContract {
 	out := ExecutionPlanContract{
-		Plan:          string(plan.ID),
-		Positions:     append([]int(nil), positions...),
-		Operations:    canonicalStrings(plan.Operations),
-		Key:           canonicalStrings(plan.Key),
-		Resume:        plan.Resume,
-		Concurrency:   plan.Concurrency,
-		Autonomy:      plan.Autonomy,
-		Outputs:       canonicalStrings(plan.Outputs),
-		DueTime:       "not-derived",
-		DueTimeReason: "the run-plan declares which run a business date identifies, not when it starts; a scheduler or operator supplies the due time",
+		Plan:              string(plan.ID),
+		Positions:         append([]int(nil), positions...),
+		Operations:        canonicalStrings(plan.Operations),
+		Key:               canonicalStrings(plan.Key),
+		Resume:            resumeValue(plan.Resume),
+		ResumeReason:      resumeReason(plan.Resume),
+		Concurrency:       concurrencyValue(plan.Concurrency),
+		ConcurrencyReason: concurrencyReason(plan.Concurrency),
+		Autonomy:          autonomyValue(plan.Autonomy),
+		AutonomyReason:    autonomyReason(plan.Autonomy),
+		Outputs:           canonicalStrings(plan.Outputs),
+		DueTime:           "not-derived",
+		DueTimeReason:     "the run-plan declares which run a business date identifies, not when it starts; a scheduler or operator supplies the due time",
 	}
 	// A single occurrence has one position and preceding sequence. With
 	// multiple occurrences the singular fields would silently choose a step.
