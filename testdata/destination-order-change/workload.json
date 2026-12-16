@@ -990,6 +990,111 @@
         "4回の計測（754秒/70/14/7 → 763秒/24/4/7 → 556秒/23/3/6 → **515秒/36/1/9**）。時間と失敗は下がったが、曖昧点は6→9へ増えた。",
         "曖昧点が増えた原因の一部は、前回の追記（TEMPの参照先・PowerShell検査の説明）が新しい疑問を作ったことである。件数だけでなく、**追記が作った曖昧さ**を次の修正で扱う。"
       ]
+    },
+    "rerun4": {
+      "date": "2026-12-17",
+      "revision": "b5935f3f9221ab0d5b3450a276afee6f53296c16",
+      "scenario": "同じ立場の新しいAIセッションに、#9078 まで直した手順書 docs/first-change.md だけを渡して手順0〜5を初回実行させた（5回目の計測）。",
+      "given": [
+        "origin/main の新しい作業ツリー（変更禁止。成果物はscratch配下）",
+        "空の使い捨てPostgreSQL（接続先DSNのみ）",
+        "Windows（PowerShell）であること",
+        "成果物とコマンドログの置き場所"
+      ],
+      "notGiven": "TEIの仕様・規則名・障害の対処・過去のセッションの記録・前回の実測結果。",
+      "run": {
+        "completedSteps": "0-5",
+        "sessionStart": "2026-12-17T02:08:22+09:00",
+        "sessionEnd": "2026-12-17T02:18:26+09:00",
+        "wallSeconds": 604,
+        "loggedCommands": 26,
+        "failedLogEntries": 2,
+        "distinctFailedCommands": 2,
+        "failuresListed": 2,
+        "failures": [
+          {
+            "failure": "UTF-8 BOM無しの日本語スクリプト",
+            "code": "parse error",
+            "resolution": "スクリプトをASCIIのみに書き直して再実行した"
+          },
+          {
+            "failure": "wrapperがパラメータを渡していない",
+            "code": "mandatory parameter missing",
+            "resolution": "-Phase の引き渡しを直して再実行した"
+          }
+        ],
+        "failuresNote": "ほかに、DSN無しでサーバーを起動した1回が HTTP 503 で、手順書の「503＝DBへ届いていない」「各段の先頭でTEI_VIEW_PG_DSNを設定し直す」に従って復旧した（失敗には数えない）。ログ19行のほか、ログ外の探索7回がある（総コマンド26）。",
+        "ambiguities": [
+          {
+            "step": "用意するもの",
+            "quote": "go・psql・git・awk・mktempは…先に確かめる。",
+            "question": "awkとmktempはPowerShellに無いが、前提に含めるのか"
+          },
+          {
+            "step": 0,
+            "quote": "手順0の例は、書込みを許可された場所を `TMP` / `TEMP` に指定した状態で実行する。",
+            "question": "示された設定はTEI_FIRST_WORKSPACEを使うが、その変数は手順1まで存在しない"
+          },
+          {
+            "step": 1,
+            "quote": "$work = Join-Path $env:TEMP \"tei-first-workspace-$stamp\"",
+            "question": "写しをTEMPの下に置くのか、自分で決めた作業場所に置くのか"
+          },
+          {
+            "step": 3,
+            "quote": "確認するファイルは三つ。",
+            "question": "作業領域の写しそのものを数えるのか（実際は4パスを確認した）"
+          },
+          {
+            "step": 3,
+            "quote": "Applicationへ1行を挿入する",
+            "question": "uses validation のどの位置へ挿入するか"
+          },
+          {
+            "step": 4,
+            "quote": "`ok`で終わる。",
+            "question": "警告が先に出ても合格か、終了コードと最後の語のどちらで判定するか"
+          },
+          {
+            "step": 5,
+            "quote": "本文には \\needs a PostgreSQL connection in TEI_TARGET_PG_DSN のような…",
+            "question": "案内の文章が単語の途中で改行され、本文の先頭が分からない"
+          },
+          {
+            "step": 5,
+            "quote": "生成される実行ファイルは Windows でも名前が `target-app` で、拡張子 .exe が付かない。",
+            "question": "target-app のまま起動してよいのか、写す必要があるのか"
+          },
+          {
+            "step": 5,
+            "quote": "生成物は一時ディレクトリごと片付け…",
+            "question": "照合済みの app.exe と out を残すと、試行の合格判定に影響するか"
+          }
+        ],
+        "evidence": [
+          "view 1001 rowCount=3, 1002=2, 1003=0、coverage=complete",
+          "validate 6件の警告のあと ok（exit 0）",
+          "手順4の照合は expected-before/after の両方に MATCH",
+          "digest sha256:7e5da51d… を照合",
+          "画面: 1001は3行（キー1・2・3）、1002は2行、1003は No rows.",
+          "リポジトリの追跡ファイルは未変更"
+        ]
+      },
+      "parentVerification": [
+        "親は実行ログ26行（ログ19行＋ログ外7回）と成果物を読み、view の rowCount、validate 末尾 ok、digest、画面HTML、追跡ファイル未変更を確認した",
+        "親は手順書を直した（TEMPの設定先・awk/mktempの前提の切り分け・確認するファイルの数え方・挿入位置・警告とok・案内文の単語途中の改行・target-appの起動）。修正後の再実行は未実施"
+      ],
+      "doesNotMeasure": [
+        "人間の読解・判断（実行したのはAIセッション）",
+        "AIの文脈量・トークン数・費用",
+        "R0・R1との比較（未実施）",
+        "1回の再実行のみ（反復なし）",
+        "環境差（同じマシン・同じPowerShell 5.1）"
+      ],
+      "notes": [
+        "5回の計測（754秒/70/14/7 → 763秒/24/4/7 → 556秒/23/3/6 → 515秒/36/1/9 → **604秒/26/2/9**）。時間・失敗は低い水準で揺れ、曖昧点は9のまま。",
+        "今回の曖昧点9件のうち、**TEMPの設定先と案内文の単語途中の改行は、親の過去の追記が持ち込んだ不具合**である。手順書の改善が新しい曖昧さを作ることを、回を追って記録している。"
+      ]
     }
   }
 }
