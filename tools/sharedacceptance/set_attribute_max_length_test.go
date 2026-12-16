@@ -74,14 +74,14 @@ func TestSetAttributeMaxLengthPreviewAcceptAndReload(t *testing.T) {
 			if err != nil || decision.Decision != "accepted" || !decision.SourceChanged {
 				t.Fatalf("accept: %+v %v", decision, err)
 			}
-			want := strings.Replace(source, "| snapshotFingerprint | std.text | "+tc.cell+" |",
-				"| snapshotFingerprint | std.text | 2 |", 1)
+			// An empty cell receives the number at its start, keeping its padding.
+			written := "| snapshotFingerprint | std.text | 2 |"
 			if tc.cell == "" {
-				want = strings.Replace(source, "| snapshotFingerprint | std.text |  |",
-					"| snapshotFingerprint | std.text | 2 |", 1)
+				written = "| snapshotFingerprint | std.text |2  |"
 			}
+			want := strings.Replace(source, "| snapshotFingerprint | std.text | "+tc.cell+" |", written, 1)
 			got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(authoringRequiredFile)))
-			if err != nil || strings.ReplaceAll(string(got), " ", "") != strings.ReplaceAll(want, " ", "") {
+			if err != nil || string(got) != want {
 				t.Fatalf("unexpected Source: %v\n%s", err, got)
 			}
 			if width := derivedWidth(t, root); width != 2 {
@@ -144,4 +144,27 @@ func TestSetAttributeMaxLengthRefusesMissingColumnAndNativeSource(t *testing.T) 
 		t.Fatalf("native: err=%v diag=%+v", err, allDiagnostics(ev.preview))
 	}
 	assertTreeUnchanged(t, before, treeDigest(t, native))
+}
+
+func TestSetAttributeMaxLengthRefusesTypeThatCannotHoldIt(t *testing.T) {
+	two := 2
+	for _, tc := range []struct{ name, typeRef, code string }{
+		{"not text", "std.integer", "ATTRIBUTE_MAX_LENGTH_TYPE_NOT_TEXT"},
+		// Three code points, one more than the new max-length.
+		{"shorter than an allowed value", "studio.state", "ATTRIBUTE_MAX_LENGTH_BELOW_VALUE"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, source := maxLengthWorkspace(t, "3")
+			writeFile(t, filepath.Join(root, "semantic", "types.tei"),
+				"namespace studio\n\ntype State from std.code values { \"ab\" \"完了済\" }\n")
+			writeFile(t, filepath.Join(root, filepath.FromSlash(authoringRequiredFile)),
+				strings.Replace(source, "| snapshotFingerprint | std.text |", "| snapshotFingerprint | "+tc.typeRef+" |", 1))
+			before := treeDigest(t, root)
+			ev, err := evaluate(root, maxLengthCandidate(t, root, &two))
+			if err != nil || ev.preview.Acceptable || !hasCode(diagnosticCodes(ev.preview), tc.code) {
+				t.Fatalf("err=%v diag=%+v", err, allDiagnostics(ev.preview))
+			}
+			assertTreeUnchanged(t, before, treeDigest(t, root))
+		})
+	}
 }

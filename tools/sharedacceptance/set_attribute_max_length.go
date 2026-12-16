@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
+	"tei/internal/semantic"
 	"tei/internal/sourceedit"
 )
 
@@ -49,6 +51,15 @@ func resolveSetAttributeMaxLength(s snapshot, op Operation) []Diagnostic {
 	if attr.MaxLength != nil && *attr.MaxLength == *op.MaxLength {
 		return fail("ATTRIBUTE_MAX_LENGTH_UNCHANGED", "attribute %s already has max-length %s", op.ID, current)
 	}
+	if root, ok := representationRoot(s, string(attr.TypeRef)); !ok || !plainTextRoot(root) {
+		return fail("ATTRIBUTE_MAX_LENGTH_TYPE_NOT_TEXT", "attribute %s has type %s; max-length applies only to std.text, std.identifier and std.code representations", op.ID, attr.TypeRef)
+	}
+	values, _ := semantic.EffectiveTypeValues(semantic.TypeIndex(s.loaded.World.Semantics), attr.TypeRef)
+	for _, v := range values {
+		if utf8.RuneCountInString(v) > *op.MaxLength {
+			return fail("ATTRIBUTE_MAX_LENGTH_BELOW_VALUE", "attribute %s type %s allows the value %q, which is longer than max-length %d", op.ID, attr.TypeRef, v, *op.MaxLength)
+		}
+	}
 	location, ok := s.loaded.Sources["semantic-data:"+owner]
 	if !ok {
 		return fail("ATTRIBUTE_SOURCE_NOT_FOUND", "Data %s has no exact Source Index declaration", owner)
@@ -77,6 +88,12 @@ func resolveSetAttributeMaxLength(s snapshot, op Operation) []Diagnostic {
 		return fail("ATTRIBUTE_MAX_LENGTH_SOURCE_MISMATCH", "attribute %s Source and Canonical max-length differ", op.ID)
 	}
 	return nil
+}
+
+// The standard types whose values are bare strings, the same set
+// operations.plainStringPrimitive publishes maxLength for.
+func plainTextRoot(root string) bool {
+	return root == "std.text" || root == "std.identifier" || root == "std.code"
 }
 
 // replaceAttributeMaxLengthCell modifies only the parsed cell's source bytes.
