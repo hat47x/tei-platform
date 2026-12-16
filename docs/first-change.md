@@ -67,6 +67,13 @@ psql "$TEI_VIEW_PG_DSN" -v ON_ERROR_STOP=1 -1 \
 
 `-format sql`を省くと、同じ定義を列・型・主キーを持つJSONとして返す。どちらも同じ定義から出しているので、列・型・主キーの食い違いは起きない。
 
+**同じ検証用DBに対してこのブロックをもう一度実行すると、表が既にあるため止まる。** 出力は `psql:… ERROR:  リレーション"order_lines"はすでに存在します` で、`psql` の終了コードは 3 である。`-1` で一つのトランザクションにしているので、**その再実行はDBを部分的に変えずに巻き戻る**。続けるには、次のどちらかを選ぶ。
+
+- 新しい使い捨てDBを作り、`TEI_VIEW_PG_DSN` をそのDBへ変えて、手順0からやり直す（手順書は表を自動で消さない）。
+- 同じDBを使い続けたい場合は、自分で表を削除してから再実行する。削除は手順書のコマンドではなく、利用者の操作である（`drop table …` の対象と順序は自分のDBで確認する）。
+
+いずれの場合も、手順1〜5は手順0が成功したDBに対してだけ続ける。
+
 **`-database` や `-provider` を間違えると、選べる値の一覧が返る。** `-database` では `unknown database …; declared databases: …` と、作業領域が宣言しているデータベースが返る。`-provider` では `unsupported concrete database provider …; supported providers: …` と、この `tei` が扱える実装が返る（`generic` は種類であって実装ではないため一覧に入らない）。参照用の作業領域が宣言しているデータベースは `master_data` と `sales_core` で、この手順が使うのは `sales_core`、`-provider` は `postgres` である。どちらも手順の値は参照用の作業領域のものである。
 
 **桁数は定義側に書く。** 保存の定義に`storage decimal(12,3)`と書けば、SQLは`numeric(12,3)`になる。書かなければ`numeric`になり、桁数は付かない。手で書いていた頃のSQLは桁数を持っていたので、同じ表にするには定義へ桁数を足す。
