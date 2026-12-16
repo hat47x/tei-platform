@@ -450,6 +450,55 @@ Effectが出たこと・意味が受理されたことではない。`pluginAsso
 実Pluginの選択・導入・起動をしていない。§9.5の実行経路（`orgaccess`→`Server.Decide`→commit）は
 referenceツール側の成果であり、この部品はその**知識の宣言上の流通形**であってRuntime接続ではない。
 
+### 9.7 組織適格性を出荷の実行ゲートへ接続する（2026-12-16）
+
+§9.5・§9.6の接続は参照ツールの中にあった。§9.7はそれを**出荷の実行境界**へ移したものである。
+
+`internal/execution/org_access_preconditions.go` が
+`OrgAccessPreconditions(decisions OrgAccessDecisions) PreconditionFunc` を一つだけ追加する。
+形は`PermissionPreconditions`・`RulePreconditions`・`RequirementStops`・
+`breakpointPreconditions`と同じで、**第二の認可Engine・Resolver・Status Enumは作らない**。
+
+| `orgaccess.Decision` | plan step | 報告の言葉 |
+| --- | --- | --- |
+| `eligible` + `role` / `responsibility` / `supervisor` / `delegation` | 止めない | — |
+| `ineligible`（自己承認・職務分掌・case_changed・not_eligible・not_candidate・delegation各種） | 止まる | `refuses` |
+| `undecided`（candidates_unknown / candidates_cycle / delegation_ambiguous） | 止まる | `undecided`（拒否として丸めない） |
+| 判定を読んでいない（zero `Decision`） | 止まる | capability名を名指し。**沈黙をeligibleと読まない** |
+| 語彙にない新reason | 止まる | `unclassified`。新reasonがplanを暗く広げない |
+| decisions sourceがnil | `nil` PreconditionFunc | runner自身の`no precondition check is configured`を維持 |
+
+検証は三層ある。(1) 語彙表を独立Expectedで固定する試験。
+(2) runnerのunattended gateへ実際に届くことを`RunPlan`で固定する試験
+（`eligible`→step実行・journal `Completed`／拒否→blocked・step未実行・journal `Blocked`）。
+(3) **実PostgreSQL**で loader → `LoadDataset` → `DecideApproval` → adapter → `RunPlan` を一気に通す
+`TestOrgAccessPreconditionsGateARunPlanDecidedFromRealPostgres`。
+さらに`tei.std.approval`の宣言からcapability identityを導出し（出荷exampleのworkspaceを読み
+`standardcomponent.Resolve`で取る。identityの文字列を手で書かない）、それをplanのoperationとして
+本番`RunPlan`へ渡す試験が、宣言変更に追従してgatingが成立することを確かめる。
+
+**鮮度の限界を観測として記録する**: orgaccess-gated stepが残す`runlog.Record`には
+organization datasetのidentityが無い（`PlanRevision`・`SourceRevision`はあっても、
+person・org_unit・membership・role_assignment・occupancy・candidate・reason・
+`eligible`・`on_behalf_of` は含まれない）。runnerがdecisionをdisposition時に読むことは
+「いつ答えたか」を狭めるだけで、attemptにdatasetを束縛しない。解消は#1174/#2386のOwner判断
+（effect直前の再評価／dataset版のpinning／一取引内Resolver）で、ここでは発明しない。
+
+**未接続のまま記録した決定**: `OrgAccessPreconditions` は本番の呼出し元を持たない。
+organization recordsから`OrgAccessDecisions`を組み立てる呼出し元は、製品CLI入口（§11-0）が
+未接続なので存在しない。試験からのみ呼ばれる状態を、
+`tools/reference-declared-mechanism-wiring` の基準（`testdata/not_reached_baseline.json`）に
+`internal/execution` の件数として記録した。件数が増えたPRを落とす検査の例外として公表する形であり、
+「配線済み」という意味ではない。配線するなら、製品CLIまたはHostが組織recordsを読んで
+decisionsを供給する経路を作る（#1174/#2386）。
+
+**CIの実coverage修正**: `tei-auth-security-postgres-ci.yml` の`paths:`に`internal/execution/**`を
+追加した。無いと、このpackageだけを変えるPRでworkflowが発火せず、実DB試験がSKIPしたまま
+通ったように見える（#8286 B1と同じ形）。加えて`tei-effect-fence-postgres-ci.yml` の
+`postgres-conformance` jobは`./internal/execution`を`-run`なしで全部実行しSKIPを拒否するため、
+orgaccess Dataset用のDSN・DBを用意した。DPR-Gateの検査対象packageにも`internal/execution`を足し、
+次にこのpackageへDSN-gated testを追加した人が手で気付く必要がないようにした。
+
 ## 10. NOT RUN / NOT ACCEPTED
 
 - **実IdP**。トークンは固定鍵のfixture。JWKSの取得・更新、鍵のTrust・失効、SAML、
