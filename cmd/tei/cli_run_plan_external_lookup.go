@@ -29,12 +29,17 @@ import (
 // stay blocked and the answer says a lookup is needed. This function invents no
 // third rule; it only decides which existing resolver is asked about which
 // operation.
-func runPlanResolve(world ir.World, plan semantic.RunPlan, inputs runPlanInputs, keyValues []string) execution.StepResolver {
-	lifecycle := runPlanResolver(inputs.LifecyclePath)
+func runPlanResolve(world ir.World, plan semantic.RunPlan, inputs runPlanInputs, keyValues []string, journal execution.Journal) execution.StepResolver {
+	// Sampled steps are answered by the external lookup; every other operation is
+	// answered from the run's durable receipts, which the preflight and the
+	// runner build from the same store and key (ResolveFromReceipts). Returning
+	// nil when no external lookup applies therefore leaves the lifecycle lookup
+	// to them instead of installing a second, operation-name-only mapping.
+	lifecycle := runPlanResolver(inputs, plan, keyValues, journal)
 	external := runPlanExternalResolver(world, plan, inputs, keyValues)
 	switch {
 	case external == nil:
-		return lifecycle
+		return nil
 	case lifecycle == nil:
 		return external
 	default:
