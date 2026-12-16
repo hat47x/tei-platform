@@ -1026,11 +1026,13 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 //
 // A MOMENT (StorageDateTimeTZ) is deliberately NOT here. PostgreSQL renders a
 // timestamptz as text in the SESSION's timezone (measured: an instant stated as
-// +00 came back as "2026-11-30 21:00:00+09" on a JST session), so hashing that
-// text would make the digest depend on the database session's TimeZone and the
-// same row would hash differently in CI (UTC) and locally. Refusing a declared
-// moment is better than an unstable digest; a session-independent canonical
-// form for a moment is not defined yet.
+// +00 came back as "2026-11-30 21:00:00+09" on a JST session), so asking the
+// database for the text would make the digest depend on the session's TimeZone
+// and the same row would hash differently in CI (UTC) and locally. A moment
+// therefore has its own canonical form (UTC, a fixed six-digit fraction, a
+// trailing Z; #8981) which takes the `time.Time` the driver returns as well as
+// the caller's RFC3339 text, so this adapter reads the column as it is and
+// still gets one text per instant.
 func readsAsText(storage persistence.StorageType) bool {
 	switch storage {
 	case persistence.StorageDecimal, persistence.StorageDate, persistence.StorageJSON, persistence.StorageBoolean:
