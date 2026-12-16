@@ -114,6 +114,12 @@ type Preflight struct {
 	// person reading the answer sees the declaration before running, and the
 	// runner stops an unattended run on it.
 	DeclaredRequirements []DeclaredRequirement `json:"declaredRequirements,omitempty"`
+	// ConcurrencyReason says what the declared concurrency means for this
+	// answer: that another run of the plan is unfinished, that one run at a
+	// time was checked and is free, or that the declaration could not be
+	// checked because no run-record source was supplied. An empty value means
+	// the plan declares no concurrency strategy.
+	ConcurrencyReason string `json:"concurrencyReason,omitempty"`
 	// Delegation is the per-step material a scheduler or an executor
 	// selection reads before it hands work to another execution
 	// environment: which execution class each operation falls into, and
@@ -204,6 +210,11 @@ type PreflightRequest struct {
 	// empty map reports nothing, which is "not checked" rather than "every
 	// value is read".
 	Values map[string]string
+	// InFlight, when set, answers which runs of this plan are still unfinished.
+	// A plan declaring `concurrency singleton` uses it to report a conflict;
+	// without it the answer says the declaration was not checked, which is
+	// different from "checked and free".
+	InFlight RunRecords
 }
 
 // PreflightRun decides what the plan would do, without doing it.
@@ -416,7 +427,26 @@ func PreflightRun(req PreflightRequest) (Preflight, error) {
 		}
 	}
 
+	// The run may start when no stop condition holds; the declared concurrency
+	// is then checked with the same rule the runner applies, so a preflight
+	// that says runnable and a runner that refuses would be a defect here.
 	out.Runnable = out.StopAt == ""
+	concurrency, err := checkSingleton(plan, out.RunKey, req.InFlight)
+	if err != nil {
+		return out, err
+	}
+	switch {
+	case concurrency.conflict != "":
+		out.ConcurrencyReason = concurrency.conflict
+		out.Runnable = false
+	case concurrency.notChecked != "":
+		// The declaration could not be verified. The rest of the answer is
+		// still the answer; this one question is reported as unasked rather
+		// than answered, and the runner refuses to start on it.
+		out.ConcurrencyReason = concurrency.notChecked
+	case plan.Concurrency == "singleton":
+		out.ConcurrencyReason = "the plan declares one run at a time and no other run of it is unfinished"
+	}
 	return out, nil
 }
 

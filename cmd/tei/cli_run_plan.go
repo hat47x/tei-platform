@@ -273,6 +273,7 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 		World:          loaded.World,
 		Supplied:       supplied,
 		Values:         parseRunPlanInputs(inputs.OperationInputs),
+		InFlight:       runPlanInFlight(journal),
 		LifecycleStore: runPlanLifecycleStore(inputs.LifecyclePath),
 	})
 	if err != nil {
@@ -353,6 +354,7 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 			Breakpoints: inputs.Breakpoints,
 			Supplied:    supplied,
 			Receipt:     runPlanReceipt(inputs.LifecyclePath, preflight.Attempt, plan, keyValues),
+			InFlight:    runPlanInFlight(journal),
 		})
 		if runErr != nil {
 			return emitResult(out, resultFailure("run-plan", "RUN_PLAN_EXECUTE_FAILED", runErr), 1)
@@ -392,6 +394,9 @@ type runPlanExecuteInputs struct {
 	Authorizer command.Authorizer
 	Binding    runlog.Binding
 	Resolve    execution.StepResolver
+	// InFlight, when set, answers which runs of this plan are unfinished, so a
+	// plan declaring one run at a time is checked before it starts.
+	InFlight execution.RunRecords
 	// Supplied states what this run's execution environment provides for the
 	// capability declarations the plan's steps carry. The caller of this
 	// function knows what it wired; the runner never guesses it.
@@ -438,6 +443,7 @@ func runPlanExecute(inputs runPlanExecuteInputs) (execution.PlanRunResult, error
 		World:         inputs.World,
 		Supplied:      inputs.Supplied,
 		Receipt:       inputs.Receipt,
+		InFlight:      inputs.InFlight,
 	})
 	if err != nil {
 		return execution.PlanRunResult{}, err
