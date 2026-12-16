@@ -174,7 +174,7 @@ Pluginや外部HarnessからAELを呼ぶ経路は、CLI（`tei ael check`）が�
 
 「生成されたAPIバイナリにStudio Host・presentation・authoringのシンボルが漏れていない」ことを検査するのは、AELではなく**別の機構**です。`tools/reference-first-web-two-unit-e1/inspect_artifact_exclusion.py` は `go tool nm` で実バイナリのシンボル列を読み、禁止リスト・許可リストと照合します。AELが読んでいるのはGoソースのimportで、nmが読んでいるのはリンク済みバイナリのシンボルです。
 
-この二つは重複しません。AELは「ソースコード上、`cmd`・`internal/studiohost`・`internal/workbench` が plugin や生成物へ渡らない」を、import解析で検出します。nm検査は「バイナリが実際にリンクされたシンボルとしてそれらを持ち込む」を検出します。#8529（内部実装を成果物部品へ移す）が、この二つの境界をまたぐ変更であることを示した例です。
+この二つは重複しません。AELは「ソースコード上、`cmd`・`internal/studiohost`・`internal/workbench` が plugin や生成物へ渡らない」を、import解析で検出します。nm検査は「バイナリが実際にリンクされたシンボルとしてそれらを持ち込む」を検出します。§AELが観測できない制約の実例（#8529）が示したように、二つの境界の**間**（doc commentの参照先変更）は、AELもnmも検出しません。
 
 **重要なのは、両方が動いていること**。AELが緑で、nm検査も緑なら、ソース境界もバイナリ境界も守られています。片方だけ見て「成果物は独立している」と言わないでください。
 
