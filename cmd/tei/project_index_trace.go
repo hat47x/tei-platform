@@ -62,7 +62,7 @@ func projectIndexTraceCommand(out io.Writer, workspacePath, worldPath, format, t
 			fmt.Errorf("feature %s is not in this Workspace's feature map", id)), 1)
 	}
 	if format == "text" {
-		if err := writeProjectIndexTraceText(out, trace); err != nil {
+		if err := writeProjectIndexTraceText(out, trace, index); err != nil {
 			return 2, err
 		}
 		return 0, nil
@@ -82,7 +82,7 @@ type projectIndexTraceValue struct {
 	Workspace *workspace.WorkspaceIdentity `json:"workspace,omitempty"`
 }
 
-func writeProjectIndexTraceText(out io.Writer, trace projectindex.Trace) error {
+func writeProjectIndexTraceText(out io.Writer, trace projectindex.Trace, index projectindex.Index) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "フィーチャ: %s (%s)\n", trace.Feature.ID, trace.Feature.Title)
 	if trace.Feature.Summary != "" {
@@ -261,10 +261,39 @@ func writeProjectIndexTraceText(out io.Writer, trace projectindex.Trace) error {
 		fmt.Fprintf(&b, "\n読取り経路の指摘・索引全体のエラー: なし\n")
 	}
 
-	if len(trace.Children) > 0 {
+	if len(trace.Feature.Children) > 0 {
+		// A root of a large tree has dozens of children, and a flat list of
+		// names is not a reading plan: the reader cannot tell which child holds
+		// three units and which holds thirty. Each child is named with the units
+		// below it and the document to open first, and the list stops after ten
+		// so the answer stays one screen.
+		features := map[core.CanonicalID]projectindex.Feature{}
+		for _, feature := range index.Features {
+			features[feature.ID] = feature
+		}
 		fmt.Fprintf(&b, "\n下位フィーチャ:\n")
-		for _, child := range trace.Children {
-			fmt.Fprintf(&b, "  %s (%s)\n", child.ID, child.Title)
+		units, depth := subtreeSize(features, trace.Feature.ID)
+		fmt.Fprintf(&b, "  この単位の下に %d 単位（最大深さ %d）、直下 %d\n", units, depth, len(trace.Feature.Children))
+		const shownChildren = 10
+		for i, childID := range trace.Feature.Children {
+			if i == shownChildren {
+				fmt.Fprintf(&b, "  …他 %d\n", len(trace.Feature.Children)-shownChildren)
+				break
+			}
+			child, ok := features[childID]
+			if !ok {
+				fmt.Fprintf(&b, "  %s\n", childID)
+				continue
+			}
+			childUnits, childDepth := subtreeSize(features, childID)
+			size := ""
+			if childUnits > 0 {
+				size = fmt.Sprintf("（下に %d 単位・深さ %d）", childUnits, childDepth)
+			}
+			fmt.Fprintf(&b, "  %s%s — %s\n", child.ID, size, child.Title)
+			if len(child.Entries) > 0 {
+				fmt.Fprintf(&b, "    最初に読む: %s\n", child.Entries[0].Path)
+			}
 		}
 	}
 	fmt.Fprintf(&b, "\nこの読みは、実装・検証・実行の証明ではありません。参照は宣言とこの Load の Source Index の観測だけです。\n")
@@ -296,4 +325,23 @@ func referenceMark(reference projectindex.Reference) string {
 	default:
 		return "観測のみ（requires 未宣言）"
 	}
+}
+
+// subtreeSize counts the units below one unit and the depth of the deepest
+// one. Feature.Children holds IDs, so the walk reads the same flat map the
+// projection returned instead of a second copy of the tree.
+func subtreeSize(features map[core.CanonicalID]projectindex.Feature, id core.CanonicalID) (int, int) {
+	units, depth := 0, 0
+	var walk func(core.CanonicalID, int)
+	walk = func(current core.CanonicalID, level int) {
+		for _, child := range features[current].Children {
+			units++
+			if level+1 > depth {
+				depth = level + 1
+			}
+			walk(child, level+1)
+		}
+	}
+	walk(id, 0)
+	return units, depth
 }
