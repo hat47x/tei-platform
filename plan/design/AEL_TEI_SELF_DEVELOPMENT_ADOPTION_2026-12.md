@@ -134,6 +134,31 @@ AELの宣言はWorkspaceのDSL（`*.tei.md`のData/Function/Business）では表
 
 Pluginや外部HarnessからAELを呼ぶ経路は、CLI（`tei ael check`）が入口です。宣言形式はJSONのままにして、AEL自身を読み書きする実装をGoに閉じています。業務システムの知識をAELで表現したい要求が出たときは、その知識はWorkspaceの側に属するもので、AELの規則種別を増やすべきではありません。
 
+### `docs/architecture.md` の四層は internal/ の依存順序ではない（実測）
+
+`docs/architecture.md` §四つの層は、TEIが実現する**生成物の概念構造**を記述・編集 → 意味の正本 → 対応付け・実現 → 実装・実行の順で説明します。AELの宣言が検査するのは**リポジトリのGoパッケージ**であり、この四層をそのまま import 順序として課せるかを実測しました。
+
+`git ls-files internal/*.go` の3190ファイル・106ディレクトリ・4767の相互import辺を、四層の対応（authoring / semantic / binding / execution）に写して数えた結果:
+
+| 辺 | 件数 |
+| --- | --- |
+| binding → semantic | 1100 |
+| semantic → semantic | 550 |
+| execution → semantic | 500 |
+| binding → execution | 354 |
+| binding → authoring | 295 |
+| authoring → semantic | 255 |
+| **semantic → binding（概念下位から上位への辺）** | **209** |
+| execution → binding | 184 |
+| authoring → binding | 96 |
+| **semantic → authoring（概念下位から上位への辺）** | **56** |
+
+概念上の下位層（意味の正本）が上位層（対応付け・実現）を **209辺**、さらに記述・編集の層を **56辺** import しています。四層は concept の順序であり、internal/ の import はその順序に従っていません。
+
+**決断**: `internal/` は AEL 上で一つの `domain` 構成単位のままにします。四層を強制すると209+56辺が違反になり、実在する依存を規則で隠すことになります。四層は生成物の概念構造として`docs/architecture.md`に残り、AEL はリポジトリの構造（entry / core / domain / plugin / tooling / reference）を検査する。責務の違いは設計記録の表に整理済みです。
+
+この実測は mapping の提案であって、四層の否定ではありません。将来 `internal/` を分割するなら、この辺のどこを残すかの設計判断が必要です。
+
 ## 結論を出していない範囲
 
 `internal/`の下位構成、層の追加、非Go資産のAEL検査、`verify`のサンドボックス化、生成物の規約は未実装である。これらを実装するときは、宣言・docs/ael.md・この文書・試験を同じ変更で更新する。
