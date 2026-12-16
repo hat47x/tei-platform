@@ -80,7 +80,37 @@ func TestTheFreshAISessionsRecordStatesWhatEachMeasured(t *testing.T) {
 					DoesNotMeasure     []string `json:"doesNotMeasure"`
 					Notes              []string `json:"notes"`
 				} `json:"rerun"`
+				Rerun2 struct {
+					Revision           string   `json:"revision"`
+					Scenario           string   `json:"scenario"`
+					Given              []string `json:"given"`
+					NotGiven           string   `json:"notGiven"`
+					Run                freshRun `json:"run"`
+					ParentVerification []string `json:"parentVerification"`
+					DoesNotMeasure     []string `json:"doesNotMeasure"`
+					Notes              []string `json:"notes"`
+				} `json:"rerun2"`
 			} `json:"secondChange"`
+			Rerun5 struct {
+				Revision           string   `json:"revision"`
+				Scenario           string   `json:"scenario"`
+				Given              []string `json:"given"`
+				NotGiven           string   `json:"notGiven"`
+				Run                freshRun `json:"run"`
+				ParentVerification []string `json:"parentVerification"`
+				DoesNotMeasure     []string `json:"doesNotMeasure"`
+				Notes              []string `json:"notes"`
+			} `json:"rerun5"`
+			Rerun4 struct {
+				Revision           string   `json:"revision"`
+				Scenario           string   `json:"scenario"`
+				Given              []string `json:"given"`
+				NotGiven           string   `json:"notGiven"`
+				Run                freshRun `json:"run"`
+				ParentVerification []string `json:"parentVerification"`
+				DoesNotMeasure     []string `json:"doesNotMeasure"`
+				Notes              []string `json:"notes"`
+			} `json:"rerun4"`
 			Rerun3 struct {
 				Revision           string   `json:"revision"`
 				Scenario           string   `json:"scenario"`
@@ -180,6 +210,19 @@ func TestTheFreshAISessionsRecordStatesWhatEachMeasured(t *testing.T) {
 		t.Fatal("the second-change re-run does not separate what it was given from what it was not")
 	}
 	checkFreshRun(t, "second-change-re-run", secondRerun.Run)
+
+	// The third second-change run has no unexpected failure and fewer ambiguities.
+	secondRerun2 := second.Rerun2
+	if secondRerun2.Revision == "" || secondRerun2.Scenario == "" {
+		t.Fatal("no second re-run of the second change is recorded")
+	}
+	if secondRerun2.Revision == secondRerun.Revision {
+		t.Fatalf("the second second-change re-run names the same revision as the first (%s)", secondRerun2.Revision)
+	}
+	if len(secondRerun2.Given) == 0 || secondRerun2.NotGiven == "" {
+		t.Fatal("the second second-change re-run does not separate what it was given from what it was not")
+	}
+	checkFreshRun(t, "second-change-re-run-2", secondRerun2.Run)
 	if len(secondRerun.ParentVerification) == 0 || len(secondRerun.Notes) == 0 {
 		t.Fatal("the second-change re-run does not state the parent's verification and its notes")
 	}
@@ -212,6 +255,40 @@ func TestTheFreshAISessionsRecordStatesWhatEachMeasured(t *testing.T) {
 		t.Fatal("the fourth run does not separate what it was given from what it was not")
 	}
 	checkFreshRun(t, "re-run-3", rerun3.Run)
+
+	// The fifth run measured the guide after the round-4 fixes.
+	rerun4 := session.Rerun4
+	if rerun4.Revision == "" || rerun4.Scenario == "" {
+		t.Fatal("no fifth run is recorded after the round-4 fixes")
+	}
+	if rerun4.Revision == rerun3.Revision {
+		t.Fatalf("the fifth run names the same revision as the fourth (%s)", rerun4.Revision)
+	}
+	if len(rerun4.Given) == 0 || rerun4.NotGiven == "" {
+		t.Fatal("the fifth run does not separate what it was given from what it was not")
+	}
+	checkFreshRun(t, "re-run-4", rerun4.Run)
+
+	// The sixth run measured the guide after the round-5 fixes. It found a
+	// statement about where -build puts its scratch directory that the
+	// implementation does not share; the record keeps that finding.
+	rerun5 := session.Rerun5
+	if rerun5.Revision == "" || rerun5.Scenario == "" {
+		t.Fatal("no sixth run is recorded after the round-5 fixes")
+	}
+	if rerun5.Revision == rerun4.Revision {
+		t.Fatalf("the sixth run names the same revision as the fifth (%s)", rerun5.Revision)
+	}
+	if len(rerun5.Given) == 0 || rerun5.NotGiven == "" {
+		t.Fatal("the sixth run does not separate what it was given from what it was not")
+	}
+	checkFreshRun(t, "re-run-5", rerun5.Run)
+	if len(rerun5.ParentVerification) == 0 || len(rerun5.Notes) == 0 {
+		t.Fatal("the sixth run does not state the parent's verification and its notes")
+	}
+	if len(rerun4.ParentVerification) == 0 || len(rerun4.Notes) == 0 {
+		t.Fatal("the fifth run does not state the parent's verification and its notes")
+	}
 	if len(rerun3.ParentVerification) == 0 || len(rerun3.Notes) == 0 {
 		t.Fatal("the fourth run does not state the parent''s verification, its notes and what changed")
 	}
