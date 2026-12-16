@@ -42,6 +42,9 @@ type Operation struct {
 	// Required is a tri-state *request*: nil means absent, false and true
 	// are both explicit choices. This is not a new meaning model.
 	Required *bool `json:"required,omitempty"`
+	// MaxLength is the new max-length of set-attribute-max-length, in Unicode
+	// code points; nil means absent.
+	MaxLength *int `json:"maxLength,omitempty"`
 	// Symbolは、set-symbolが既存subjectへ設定する表示名である。Canonical IDは変えない。
 	Symbol string `json:"symbol,omitempty"`
 
@@ -217,7 +220,7 @@ func onlyFields(op Operation, allowed ...string) error {
 	present := map[string]bool{
 		"namespace": op.Namespace != "", "id": op.ID != "", "kind": op.Kind != "",
 		"attribute": op.Attribute != "", "relation": op.Relation != "", "attributeType": op.AttributeType != "",
-		"required": op.Required != nil, "symbol": op.Symbol != "",
+		"required": op.Required != nil, "maxLength": op.MaxLength != nil, "symbol": op.Symbol != "",
 		"data": op.Data != nil, "addRelation": op.AddRelation != nil,
 		"addCandidateKey": op.AddCandidateKey != nil, "addFunctionalDependency": op.AddFunctionalDependency != nil,
 		"removeBusinessRule": op.RemoveBusinessRule != nil,
@@ -263,8 +266,10 @@ func normalizeOperation(op Operation) (Operation, error) {
 		return normalizeSetAttributeType(op)
 	case opSetAttributeRequired:
 		return normalizeSetAttributeRequired(op)
+	case opSetAttributeMaxLength:
+		return normalizeSetAttributeMaxLength(op)
 	default:
-		return op, fmt.Errorf("operation %q は未対応です（add-validation / add-data / add-relation / add-candidate-key / add-functional-dependency / remove-candidate-key / remove-functional-dependency / add-application / add-reference-pattern / add-environment-binding / add-application-validation-use / set-symbol / set-attribute-type / set-attribute-required）", op.Op)
+		return op, fmt.Errorf("operation %q は未対応です（add-validation / add-data / add-relation / add-candidate-key / add-functional-dependency / remove-candidate-key / remove-functional-dependency / add-application / add-reference-pattern / add-environment-binding / add-application-validation-use / set-symbol / set-attribute-type / set-attribute-required / set-attribute-max-length）", op.Op)
 	}
 }
 
@@ -691,6 +696,8 @@ func operationKey(op Operation) string {
 		return "attribute-type:" + op.ID
 	case opSetAttributeRequired:
 		return "attribute-required:" + op.ID
+	case opSetAttributeMaxLength:
+		return "attribute-max-length:" + op.ID
 	}
 	return op.Op
 }
