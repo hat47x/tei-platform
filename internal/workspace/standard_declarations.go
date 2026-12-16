@@ -14,11 +14,15 @@ import (
 // the current files or the caller-mutable Sources map. A startup consumer
 // needs the World and settings, not an additional component/Binding model.
 func ReadStandardDeclarations(r Result) ([]standardcomponent.Component, []standardcomponent.Binding, error) {
-	components, err := readStandardSources(r.sourceSnapshot, r.standardComponentSources, syntax.ParseStandardComponent)
+	components, err := readStandardSources(r.sourceSnapshot, r.standardComponentSources, func(src string) (standardcomponent.Component, error) {
+		return syntax.ParseStandardComponent(src)
+	})
 	if err != nil {
 		return nil, nil, err
 	}
-	bindings, err := readStandardSources(r.sourceSnapshot, r.standardBindingSources, syntax.ParseStandardBinding)
+	bindings, err := readStandardSources(r.sourceSnapshot, r.standardBindingSources, func(src string) (standardcomponent.Binding, error) {
+		return syntax.ParseStandardBinding(src)
+	})
 	if err != nil {
 		return nil, nil, err
 	}
