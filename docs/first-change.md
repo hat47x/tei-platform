@@ -263,6 +263,8 @@ rule sales.order_line.unit_price_positive:
 
 Applicationへの登録先が見つからない、複数ある、または追加する規則が既に登録されている場合は、元の`application.tei`を上書きせずにエラーで止まる。言語設定がすでにある場合はそのまま使う。規則ファイルが存在する、前回の`.next`が残っている場合に加え、作業領域の入口・配置先のディレクトリ・Applicationの元ファイルがシンボリックリンクなどで確認できない場合も、**どのSourceも上書き・削除せずに停止する**。登録先の検査に失敗したときは、三つのSourceを変更しない。今回作成した`.next`は失敗時に削除するが、書込み途中の別のエラーまで三ファイル一括で巻き戻すものではない。手順3のシェルブロックがエラーで終わったら手順4へ進まず、新しい作業領域を作り直して試す。
 
+**このブロックをPowerShellへ置き換える場合、検査は次の3つである。** (1) 三つのファイルが存在し、シンボリックリンクでない。(2) Applicationに `uses validation sales.order_line.quantity_positive` が**ちょうど1件**ある。(3) 追加する `uses validation sales.order_line.unit_price_positive` が**0件**である。三つを満たした後に、`unit-price.tei.md` を `semantic/sales/` へ写し、Applicationへ1行を挿入する。**`Join-Path` は引数を2つ以上渡す。** **`[System.IO.File]::Copy` は絶対パスで渡す**（.NETはPowerShellの現在地を使わないため、`testdata/...` の相対パスで失敗する）。検査の言い回しや失敗時のメッセージは問わないが、**検査を通した後にだけ書き換える**という順序は保つ。
+
 この手順で行うのは、既存規則の書換えではなく**新しい規則の追加**である。確認するのは、言語の指定、規則を記した設計文書、Applicationの利用登録の3ファイル。言語の指定が既にあれば実際に変更するのは残りの2ファイルである。通常開発との作業量の比較では、確認したファイルと変更したファイルを区別する。既存規則と例だけを書き換える二回目以降の変更は、別の受入として評価する。
 
 ここでは、あらかじめ用意された`unit-price.tei.md`をコピーする。この手順で確かめるのは、規則を追加し、CLIとWeb画面で結果を確認できるかどうかである。DSLを自力で読み解き、規則と例を一から書けるかは、[#2018](https://github.com/hat47x/tei-platform/issues/2018)で別に評価する。その比較で何をどう測るかは[受注の一変更を比較するための測定手順](first-change-measurement-protocol.md)に結果より先に固定してある。
@@ -281,7 +283,7 @@ Applicationへの登録先が見つからない、複数ある、または追加
 
 手順2と同じように受注1001・1002・1003を一件ずつ読み直す。変更前と同じ主キーで照合すると、追加した規則 `sales.order_line.unit_price_positive` は受注1001の単価0の明細（`key` 3）だけが `not-satisfied` で、ほかの4行は `satisfied` となる。受注1003には行ごとの答えは増えない。数量の判定と明細番号の一意性は変わらない。データベースもプログラムも変えていない。
 
-実際に記録した結果を、手書きの期待値（[追加前](../testdata/destination-order-change/expected-before.json)・[追加後](../testdata/destination-order-change/expected-after.json)）と照合する。期待値の `perLine` はCLIの `perRow`、`perOrder` は `perRelation` に対応する（[期待の読み方](../testdata/destination-order-change/README.md#期待の読み方)）。
+実際に記録した結果を、手書きの期待値（[追加前](../testdata/destination-order-change/expected-before.json)・[追加後](../testdata/destination-order-change/expected-after.json)）と照合する。期待値の `perLine` はCLIの `perRow`、`perOrder` は `perRelation` に対応する（[期待の読み方](../testdata/destination-order-change/README.md#期待の読み方)）。**手順2の読みは `expected-before.json`、手順4の読み直しは `expected-after.json` と照合する。** 追加した規則の答えは後者にだけ入っている。
 
 ## 5. Webの画面で同じ答えを見る
 
@@ -329,6 +331,8 @@ eeds a PostgreSQL connection in TEI_TARGET_PG_DSN のような対処の分かる
 **Windowsで手順5を実行する場合の二点。** 生成される実行ファイルは Windows でも名前が `target-app` で、**拡張子 `.exe` が付かない**。中身は Windows の実行形式（先頭が `MZ`）だが、PowerShell からは拡張子なしの名前では起動できないため、照合したバイト列を `app.exe` などの名前で写してから起動する。上の POSIX ブロックの `"$work/app" -serve` はそのままでは貼り付けられない。
 
 この照合例は、別途生成した `build.json` と `out/target-app` が残っているディレクトリを、PowerShellの `$work` に設定した状態で使う。上のPOSIXブロックは終了時に `trap` で一時ディレクトリを削除するため、Pythonの照合に失敗した後、その一時ディレクトリをこの例で使い直すことはできない。
+
+**このPowerShellの例は、POSIXブロックのPythonによる照合と同じ検査である**（`build.json` の `binaryDigest` と `out/target-app` の SHA-256 を照合し、一致したバイト列を起動用の名前で写す）。片方だけ実行すればよい。
 
 ```powershell
 # 別途保持した生成物を PowerShell で照合する例
