@@ -122,6 +122,7 @@ func TestTargetTraceRefusesGeneratingFlags(t *testing.T) {
 		{"place", "-place"},
 		{"module", "-module"},
 		{"verify", "-verify"},
+		{"no-checkout", "-no-checkout"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			args := []string{"-out", dir, "-trace", tc.flag}
