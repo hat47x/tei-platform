@@ -230,6 +230,29 @@ func writeProjectIndexTraceText(out io.Writer, trace projectindex.Trace, index p
 		}
 	}
 
+	if len(trace.Feature.Children) > 0 {
+		// A parent's own files declare little, so its own scope reads as
+		// "nothing here changes anything" while the rules and data sit in its
+		// children. The subtree scope answers the question the parent was
+		// asked: what below this unit is read from outside it.
+		fmt.Fprintf(&b, "\n下位を含む変更範囲（この単位の下が宣言する意味を、外から読む箇所）:\n")
+		fmt.Fprintf(&b, "  下位が宣言する意味: %d 件\n", trace.SubtreeDeclares)
+		if len(trace.SubtreeReaders) == 0 {
+			fmt.Fprintf(&b, "  なし（下位が宣言する意味を、この下位の外から読む箇所は観測されていない。未使用の証明ではない）\n")
+		}
+		for _, reader := range trace.SubtreeReaders {
+			place := reader.ArtifactPath
+			if reader.HasRange && reader.Range.Start.Line > 0 {
+				place = fmt.Sprintf("%s:%d", reader.ArtifactPath, reader.Range.Start.Line)
+			}
+			who := string(reader.Feature)
+			if who == "" {
+				who = "所有フィーチャなし"
+			}
+			fmt.Fprintf(&b, "  %s <- %s (%s) %s\n", reader.Subject, who, readerRole(reader.Role), place)
+		}
+	}
+
 	fmt.Fprintf(&b, "\n参照:\n")
 	fmt.Fprintf(&b, "  incoming はフィーチャ宛ての辺のみです。変更範囲の節が、所有する意味IDを読む箇所を別に示します。\n")
 	if len(trace.Outgoing) == 0 && len(trace.Incoming) == 0 {
