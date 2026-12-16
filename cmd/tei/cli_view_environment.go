@@ -339,7 +339,7 @@ func readEnvironmentRowsWithDeciderAndTables(
 		}
 	}
 	if selected == nil {
-		return destinationRead{}, fmt.Errorf("environment %s is not declared", envID)
+		return destinationRead{}, environmentNotDeclared(world, envID)
 	}
 	var instanceID core.CanonicalID
 	for _, binding := range selected.Bindings {
