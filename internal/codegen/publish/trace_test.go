@@ -111,8 +111,13 @@ func TestTheGenerationRecordsCloseTheSourceArtifactLoop(t *testing.T) {
 
 	// Forward: the Rule the design declares leads to the Source span and to the
 	// member that carries it.
-	rule, ok := trace.Rule(traceRuleID)
-	if !ok {
+	var rule publish.TracedRule
+	for _, candidate := range trace.Rules {
+		if candidate.ID == traceRuleID {
+			rule = candidate
+		}
+	}
+	if rule.ID == "" {
 		t.Fatalf("the trace does not name the lowered Rule: %+v", trace.Rules)
 	}
 	if rule.ArtifactPath != traceSource {
@@ -127,12 +132,17 @@ func TestTheGenerationRecordsCloseTheSourceArtifactLoop(t *testing.T) {
 	}
 
 	// Reverse: a published member leads back to the Rule and its Source span.
-	member, ok := trace.Member(traceMember)
-	if !ok {
+	var member publish.TracedMember
+	for _, candidate := range trace.Members {
+		if candidate.Path == traceMember {
+			member = candidate
+		}
+	}
+	if member.Path == "" {
 		t.Fatalf("the trace does not name the published member")
 	}
-	if len(member.Rules) != 1 || member.Rules[0] != traceRuleID {
-		t.Fatalf("the member's header names %v, want [%s]", member.Rules, traceRuleID)
+	if len(member.Subjects) != 1 || member.Subjects[0] != traceRuleID {
+		t.Fatalf("the member's header names %v, want [%s]", member.Subjects, traceRuleID)
 	}
 
 	// The hand written member names no Rule: the trace says so rather than
