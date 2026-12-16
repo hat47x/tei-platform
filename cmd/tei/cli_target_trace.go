@@ -40,6 +40,8 @@ func targetTraceConflicts(cli targetCLIArgs) string {
 		return "-atomic"
 	case cli.replace:
 		return "-replace"
+	case cli.noCheckout:
+		return "-no-checkout"
 	case strings.TrimSpace(cli.module) != "":
 		return "-module"
 	case len(cli.rules) != 0:
