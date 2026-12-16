@@ -38,12 +38,13 @@ func ResolveFromReceipts(lookup LifecycleLookup, runKey string, last runlog.Reco
 			// attempt of it. There is no effect to duplicate.
 			return ResolutionNotApplied, nil
 		}
-		attempt, known := last.UnresolvedAttempt(string(operation))
-		if !known {
-			return "", fmt.Errorf("the record of %s cannot say which attempt left the effect of %s unknown; a lookup of the newest attempt would not be the sender", runKey, operation)
-		}
+		// The record names the attempt that actually sent. A record written
+		// before the field existed cannot say which attempt sent, so the answer
+		// is an error: asking the newest attempt would not be the sender, and a
+		// clean "not applied" must never be invented from an unreadable identity.
+		attempt := last.UnresolvedAttempts[string(operation)]
 		if attempt <= 0 {
-			return "", fmt.Errorf("the record of %s names no attempt for the unknown effect of %s", runKey, operation)
+			return "", fmt.Errorf("the record of %s cannot say which attempt left the effect of %s unknown; a lookup of the newest attempt would not be the sender", runKey, operation)
 		}
 		commandID := ReceiptKeys(runKey, attempt)(operation)
 		recorded, ok := lookup.Attempt(commandID)

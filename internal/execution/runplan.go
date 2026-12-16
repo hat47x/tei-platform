@@ -239,11 +239,10 @@ func RunPlanBound(ctx context.Context, plan semantic.RunPlan, keyValues []string
 		done = append([]string(nil), last.Steps...)
 		unresolved = append([]string(nil), last.Unresolved...)
 		for _, operation := range unresolved {
-			attempt, known := last.UnresolvedAttempt(operation)
-			if attempt > 0 {
-				// known=false means the record predates the field: its own
-				// attempt is the best the record offers, and the caller was told.
-				_ = known
+			// The record names the attempt that sent when it can. A record
+			// written before the field existed offers only its own attempt,
+			// and the resolver reports that it could not tell the sender.
+			if attempt := last.UnresolvedAttempts[operation]; attempt > 0 {
 				unresolvedAt[operation] = attempt
 			}
 		}
