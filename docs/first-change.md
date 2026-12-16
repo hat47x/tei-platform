@@ -67,6 +67,8 @@ psql "$TEI_VIEW_PG_DSN" -v ON_ERROR_STOP=1 -1 \
 
 `-format sql`を省くと、同じ定義を列・型・主キーを持つJSONとして返す。どちらも同じ定義から出しているので、列・型・主キーの食い違いは起きない。
 
+**`-database` や `-provider` を間違えると、選べる値の一覧が返る。** `-database` では `unknown database …; declared databases: …` と、作業領域が宣言しているデータベースが返る。`-provider` では `unsupported concrete database provider …; supported providers: …` と、この `tei` が扱える実装が返る（`generic` は種類であって実装ではないため一覧に入らない）。参照用の作業領域が宣言しているデータベースは `master_data` と `sales_core` で、この手順が使うのは `sales_core`、`-provider` は `postgres` である。どちらも手順の値は参照用の作業領域のものである。
+
 **桁数は定義側に書く。** 保存の定義に`storage decimal(12,3)`と書けば、SQLは`numeric(12,3)`になる。書かなければ`numeric`になり、桁数は付かない。手で書いていた頃のSQLは桁数を持っていたので、同じ表にするには定義へ桁数を足す。
 
 書いた桁数が実際にその列として作られ、その列から読んだ行で規則の答えが変わらないことは、CIでも確かめている。`TestDeclaredDecimalPrecisionSurvivesToTheDatabaseAndBack`が写しの定義へ桁数を足し、作られた列の桁数を`information_schema`から読み、`seed.sql`の行を同じ`tei view`で読んで独立した期待と照合する（`quantity`の0は`0.000`で入るが、答えは`not-satisfied`のまま）。
