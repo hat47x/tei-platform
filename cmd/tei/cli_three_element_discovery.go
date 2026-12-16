@@ -125,7 +125,7 @@ var threeElementSubcommands = []cliSubcommandRecord{
 	{
 		Name:          "merge",
 		RequiredFlags: []string{},
-		OptionalFlags: []string{"base", "ours", "theirs", "expected-base-fingerprint", "inputs"},
+		OptionalFlags: []string{"base", "ours", "theirs", "expected-base-fingerprint", "inputs", "gate"},
 		ConditionalRequirements: []string{
 			"-base/-ours/-theirs の三側または -inputs のどちらかが必要（両方の指定は拒否）",
 		},
