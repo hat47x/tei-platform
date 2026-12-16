@@ -44,10 +44,29 @@ type Inventory map[string]Item
 type Server struct {
 	token     string
 	inventory Inventory
+	// identity is the supplier's own vocabulary: who answered, which revision
+	// of its offer, and until when the quotation holds. It rides in the result
+	// inquiry's body, whose shape the published document does not declare.
+	identity SupplierIdentity
 
 	mu       sync.Mutex
 	received map[string]inquiryRecord
 	hits     int
+}
+
+// SupplierIdentity is one supplier's self-description for its quotations.
+// The zero value omits the fields from the answer body, keeping the behavior
+// the earlier tests pinned.
+type SupplierIdentity struct {
+	Name            string
+	Revision        string
+	QuoteValidUntil string
+}
+
+// WithSupplier records who answers and until when its quotation holds.
+func (s *Server) WithSupplier(identity SupplierIdentity) *Server {
+	s.identity = identity
+	return s
 }
 
 type inquiryRecord struct {
@@ -214,11 +233,24 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 	// published document declares no schema for this inquiry result, so the
 	// caller checks nothing here beyond the HTTP status and its own reading.
 	item := s.inventory[record.itemCode]
-	writeJSON(w, http.StatusOK, map[string]any{
+	answer := map[string]any{
 		"item_code":          record.itemCode,
 		"available_quantity": item.Available,
 		"ship_on":            item.ShipOn,
-	})
+	}
+	// The quotation's identity rides in the supplier's own vocabulary: which
+	// supplier answered, which revision of its offer, and until when the
+	// quotation holds. The caller decides what an expired quotation means.
+	if s.identity.Name != "" {
+		answer["supplier_name"] = s.identity.Name
+	}
+	if s.identity.Revision != "" {
+		answer["quote_revision"] = s.identity.Revision
+	}
+	if s.identity.QuoteValidUntil != "" {
+		answer["quote_valid_until"] = s.identity.QuoteValidUntil
+	}
+	writeJSON(w, http.StatusOK, answer)
 }
 
 // inquiryEcho is the published response shape: the operation's own declared
