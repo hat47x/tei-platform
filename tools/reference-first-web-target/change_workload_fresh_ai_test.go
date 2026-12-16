@@ -90,7 +90,27 @@ func TestTheFreshAISessionsRecordStatesWhatEachMeasured(t *testing.T) {
 					DoesNotMeasure     []string `json:"doesNotMeasure"`
 					Notes              []string `json:"notes"`
 				} `json:"rerun2"`
+				Rerun3 struct {
+					Revision           string   `json:"revision"`
+					Scenario           string   `json:"scenario"`
+					Given              []string `json:"given"`
+					NotGiven           string   `json:"notGiven"`
+					Run                freshRun `json:"run"`
+					ParentVerification []string `json:"parentVerification"`
+					DoesNotMeasure     []string `json:"doesNotMeasure"`
+					Notes              []string `json:"notes"`
+				} `json:"rerun3"`
 			} `json:"secondChange"`
+			Rerun6 struct {
+				Revision           string   `json:"revision"`
+				Scenario           string   `json:"scenario"`
+				Given              []string `json:"given"`
+				NotGiven           string   `json:"notGiven"`
+				Run                freshRun `json:"run"`
+				ParentVerification []string `json:"parentVerification"`
+				DoesNotMeasure     []string `json:"doesNotMeasure"`
+				Notes              []string `json:"notes"`
+			} `json:"rerun6"`
 			Rerun5 struct {
 				Revision           string   `json:"revision"`
 				Scenario           string   `json:"scenario"`
@@ -223,6 +243,19 @@ func TestTheFreshAISessionsRecordStatesWhatEachMeasured(t *testing.T) {
 		t.Fatal("the second second-change re-run does not separate what it was given from what it was not")
 	}
 	checkFreshRun(t, "second-change-re-run-2", secondRerun2.Run)
+
+	// The fourth second-change run met the TEMP refusal; the correction followed it.
+	secondRerun3 := second.Rerun3
+	if secondRerun3.Revision == "" || secondRerun3.Scenario == "" {
+		t.Fatal("no third second-change re-run is recorded")
+	}
+	if secondRerun3.Revision == secondRerun2.Revision {
+		t.Fatalf("the third second-change re-run names the same revision as the second (%s)", secondRerun3.Revision)
+	}
+	if len(secondRerun3.Given) == 0 || secondRerun3.NotGiven == "" {
+		t.Fatal("the third second-change re-run does not separate what it was given from what it was not")
+	}
+	checkFreshRun(t, "second-change-re-run-3", secondRerun3.Run)
 	if len(secondRerun.ParentVerification) == 0 || len(secondRerun.Notes) == 0 {
 		t.Fatal("the second-change re-run does not state the parent's verification and its notes")
 	}
@@ -283,6 +316,23 @@ func TestTheFreshAISessionsRecordStatesWhatEachMeasured(t *testing.T) {
 		t.Fatal("the sixth run does not separate what it was given from what it was not")
 	}
 	checkFreshRun(t, "re-run-5", rerun5.Run)
+
+	// The seventh run measured the guide after the round-6 fixes and reported a
+	// TEMP-based scratch directory that the guide did not describe.
+	rerun6 := session.Rerun6
+	if rerun6.Revision == "" || rerun6.Scenario == "" {
+		t.Fatal("no seventh run is recorded after the round-6 fixes")
+	}
+	if rerun6.Revision == rerun5.Revision {
+		t.Fatalf("the seventh run names the same revision as the sixth (%s)", rerun6.Revision)
+	}
+	if len(rerun6.Given) == 0 || rerun6.NotGiven == "" {
+		t.Fatal("the seventh run does not separate what it was given from what it was not")
+	}
+	checkFreshRun(t, "re-run-6", rerun6.Run)
+	if len(rerun6.ParentVerification) == 0 || len(rerun6.Notes) == 0 {
+		t.Fatal("the seventh run does not state the parent's verification and its notes")
+	}
 	if len(rerun5.ParentVerification) == 0 || len(rerun5.Notes) == 0 {
 		t.Fatal("the sixth run does not state the parent's verification and its notes")
 	}
