@@ -1298,6 +1298,7 @@ func (p *parser) parseOrderBy() (Node, error) {
 	start := p.peek().pos
 	var keys []SortKey
 	for {
+		keyStart := p.peek().pos
 		expr, err := p.parseAdditive()
 		if err != nil {
 			return nil, err
@@ -1320,6 +1321,7 @@ func (p *parser) parseOrderBy() (Node, error) {
 				return nil, p.error("expected FIRST or LAST after NULLS")
 			}
 		}
+		key.Span = p.span(keyStart)
 		keys = append(keys, key)
 		if !p.match(tokComma) {
 			break
