@@ -1,7 +1,7 @@
 {
   "schemaVersion": "tei.guide.change-workload/v0",
   "date": "2026-12-12",
-  "scope": "reference/workspaceの写しを出発点とする初回の規則追加と二回目の規則書換えについて、成功時に変更するSource、手順書全体の記載数、手書き期待の件数を記録する。shellBlocksはbashブロック数、teiInvocationsはその中で ./tei と空白を含む行の数であり、実行回数ではない。初回の手順6（別の移行手順）も記載数に含み、本文での再実行指示は数えない。所要時間・人的工数・生成AIの費用は含まない。この記録は #2018 の比較の入力であり、効果の測定ではない。",
+  "scope": "reference/workspaceの写しを出発点とする初回の規則追加と二回目の規則書換えについて、成功時に変更するSource、手順書全体の記載数、手書き期待の件数を記録する。shellBlocksはbashブロック数、teiInvocationsはその中で ./tei と空白を含む行の数であり、実行回数ではない。初回の手順6（別の移行手順）も記載数に含み、本文での再実行指示は数えない。所要時間・人的工数・生成AIの費用は含まない。この記録は #2018 の比較の入力であり、効果の測定ではない。measuredMachineTimeは唯一の例外で、T0の機械実行時間を3回測った予備記録であり、人間の読解・判断の時間もR0・R1との比較も主張しない。",
   "firstChange": {
     "guide": "docs/first-change.md",
     "headings": ["0", "1", "2", "3", "4", "5", "6"],
@@ -113,7 +113,65 @@
     "notCovered": [
       "同じ検証用DBに対して手順0を再実行すると psql が relation already exists で止まる。この試行で、エラー文言・終了コード3・`-1` による巻き戻しを実測し、手順書へ回避（新しい使い捨てDB／自分で表を削除）を書いた。ただし、**利用者が実際にその回避を選んで完走したかは測っていない**",
       "source-index が返す行を利用者が実際に開いて読んだかは測っていない。試験は返る位置が原文の当該行と一致することを固定するだけである",
-      "所要時間・人的介入回数・生成AIへ渡した文脈量。これらは #2018 の比較で測る対象であり、本記録は件数と症状だけを持つ"
+      "人間の所要時間・人的介入回数・生成AIへ渡した文脈量。機械の実行時間は measuredMachineTime に3回記録したが、人間の読解・判断・復帰の時間は測っていない。これらは #2018 の比較で測る対象である"
+    ]
+  },
+  "measuredMachineTime": {
+    "date": "2026-12-16",
+    "revision": "13c3555c6009064c937b2160fa106024522bd6a1",
+    "arm": "T0",
+    "method": "手順0〜5を一つの実行として、段ごとの所要秒を測った。開始は手順0の最初のコマンド（desired-schema）、終了は手順5で生成画面が期待どおりの答えを返した時点。DBの作成（createdb）は環境準備として含めない。各runは新しい使い捨てDBと新しい作業領域の写しを使う。介入回数は0（手順書の記述に従って実行し、エラーからの復帰操作をしなかった）。",
+    "environment": "Windows 11、Go（go.modの要求版）、実PostgreSQL 17.12、同一マシン、Goビルドキャッシュ暖機後。",
+    "operator": "手順を知る開発者。初見ではない。読解・判断・調査の時間を含まない。",
+    "runs": [
+      {
+        "run": 1,
+        "totalSeconds": 3.8,
+        "stages": {
+          "0-ddl-and-seed": 0.7,
+          "1-copy-workspace": 0.2,
+          "2-view": 0.3,
+          "3-add-rule": 0.0,
+          "4-validate-and-reread": 0.2,
+          "5-generate-build-serve": 2.4
+        }
+      },
+      {
+        "run": 2,
+        "totalSeconds": 3.3,
+        "stages": {
+          "0-ddl-and-seed": 0.4,
+          "1-copy-workspace": 0.1,
+          "2-view": 0.2,
+          "3-add-rule": 0.0,
+          "4-validate-and-reread": 0.2,
+          "5-generate-build-serve": 2.3
+        }
+      },
+      {
+        "run": 3,
+        "totalSeconds": 3.2,
+        "stages": {
+          "0-ddl-and-seed": 0.3,
+          "1-copy-workspace": 0.1,
+          "2-view": 0.2,
+          "3-add-rule": 0.0,
+          "4-validate-and-reread": 0.2,
+          "5-generate-build-serve": 2.4
+        }
+      }
+    ],
+    "summary": {
+      "minSeconds": 3.2,
+      "medianSeconds": 3.3,
+      "maxSeconds": 3.8,
+      "inputInterventions": 0
+    },
+    "doesNotMeasure": [
+      "人間の読解・構想・判断の時間（機械の実行時間だけを測った）",
+      "初見利用者の介入回数（実行したのは手順を知る開発者で、介入は0）",
+      "R0・R1との比較（未実施。R0側の観測は #2018 のコメントにある）",
+      "コールドビルド（Goのビルドキャッシュを暖めた後の値）"
     ]
   }
 }
