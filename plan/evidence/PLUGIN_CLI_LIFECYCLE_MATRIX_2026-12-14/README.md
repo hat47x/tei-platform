@@ -646,6 +646,8 @@ plugin-runtime-plan: 同上                                       requiredFlags=
 
 次の担当は **[HANDOFF-2026-12-16.md](HANDOFF-2026-12-16.md)** から読む。実測済み・未達・Owner 判断待ちを一覧で分けてある。
 
+[#8558（#1251 P-1251-1）の受入測定](issue-8558-acceptance-measurement.md): `cmd/tei` の依存に `internal/plugin/implementation`・`transform` が**まだ載っている**（直接 import ではなく `internal/plugin/runtime` 経由の間接依存）。#8558 は OPEN・PR 未作成なので受入は未達。
+
 ## 12. 次の担当へ渡す判断
 
 1. **#951**: `language-plugin`・`operator`・`test-diagnostic` を `CapabilityKind` として採用するか、`ExternalRequirement` や別軸のままにするか。採用しないなら、P0-3 の「共通基盤を完成」の定義をこの三つを除いた範囲へ書き換える。
