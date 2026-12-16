@@ -71,6 +71,17 @@ func TestTheFreshAISessionsRecordStatesWhatEachMeasured(t *testing.T) {
 				DoesNotMeasure     []string `json:"doesNotMeasure"`
 				Notes              []string `json:"notes"`
 			} `json:"secondChange"`
+			Rerun2 struct {
+				Date               string   `json:"date"`
+				Revision           string   `json:"revision"`
+				Scenario           string   `json:"scenario"`
+				Given              []string `json:"given"`
+				NotGiven           string   `json:"notGiven"`
+				Run                freshRun `json:"run"`
+				ParentVerification []string `json:"parentVerification"`
+				DoesNotMeasure     []string `json:"doesNotMeasure"`
+				Notes              []string `json:"notes"`
+			} `json:"rerun2"`
 			Rerun struct {
 				Date               string   `json:"date"`
 				Revision           string   `json:"revision"`
@@ -132,6 +143,23 @@ func TestTheFreshAISessionsRecordStatesWhatEachMeasured(t *testing.T) {
 	}
 	if !relates {
 		t.Fatalf("the re-run does not relate its result to the pre-fix run: %v", rerun.Notes)
+	}
+
+	// The second re-run measures the guide after the remaining ambiguities were
+	// closed. It must name a later revision and say what changed again.
+	rerun2 := session.Rerun2
+	if rerun2.Revision == "" || rerun2.Scenario == "" {
+		t.Fatal("no re-run after the ambiguity fixes is recorded; the later edits are claimed but not re-measured")
+	}
+	if rerun2.Revision == rerun.Revision {
+		t.Fatalf("the second re-run names the same revision as the first re-run (%s)", rerun2.Revision)
+	}
+	if len(rerun2.Given) == 0 || rerun2.NotGiven == "" {
+		t.Fatal("the second re-run does not separate what it was given from what it was not")
+	}
+	checkFreshRun(t, "re-run-2", rerun2.Run)
+	if len(rerun2.ParentVerification) == 0 || len(rerun2.Notes) == 0 {
+		t.Fatal("the second re-run does not state the parent's verification and its notes")
 	}
 
 	for label, gaps := range map[string][]string{

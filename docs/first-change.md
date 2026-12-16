@@ -12,7 +12,7 @@ Go（`go.mod`の`go`行以上の版。`GOTOOLCHAIN=local`では足りないと�
 
 **WindowsでWSLを使わない場合も、手順0〜5はPowerShell 5.1だけで通せる。** 各POSIXブロックをPowerShell構文へ置き換えてよい（WSLは必須ではない）。手順1の写しの作り方と、写しが `tei.workspace.yaml` を直下に持つことの確認は手順1に、生成の途中で `mkdir …\Temp\tei-observe-target-…: Access is denied` のようなTEMPへの書き込み拒否が出た場合の対処は手順0の後に示す。**200行を超える手順を初めて通す場合は、まず手順1の写しが正しい形で作れているかを確かめる。** ここを誤ると手順2以降がすべて `WORKSPACE_LOAD_FAILED` で止まり、DBや規則の問題に見える。
 
-**TEMPが書き込み不可の環境では、生成・ビルドが `Access is denied` で止まる。** その場合は次のように、一時ディレクトリを自分が書ける場所へ移してから手順5を再実行する。生成物そのものの問題ではない。
+**TEMPが書き込み不可の環境では、生成・ビルドが `Access is denied` で止まる。** その場合は次のように、一時ディレクトリを自分が書ける場所へ移してから手順5を再実行する。生成物そのものの問題ではない。**手順0の `GetTempFileName` を使う例も、この設定を先に行うと一時ファイルを書ける。** 手順0の例は、書込みを許可された場所を `TMP` / `TEMP` に指定した状態で実行する。
 
 ```powershell
 $env:TEMP = Join-Path $env:TEI_FIRST_WORKSPACE '_tmp'
@@ -51,7 +51,7 @@ psql:schema.sql:1: ERROR:  invalid byte sequence for encoding "UTF8": 0xff
 }
 ```
 
-この例は文字コードの変換を示す。実際にPowerShellで実行するときは他の試行と重ならない一時ファイルを使い、各外部コマンドの終了コード（`$LASTEXITCODE`）を確認して失敗時は次の操作へ進まない。環境変数は `$env:NAME` で扱い、POSIXシェルの構文をそのまま貼り付けない。以降の手順書はPOSIXシェル用である。リポジトリのルートディレクトリで、手順0〜5を同じシェルから順に実行する。試してよい空のデータベースを一つ作り、接続先を環境変数へ入れる。接続先は作業領域へ書かない。
+この例は**手順0全体のPowerShellによる置き換え**である。DDLの生成、UTF-8での一時ファイル書き出し、`psql` の単一トランザクション実行、失敗時の後始末までを含み、文字コードの変換だけの例ではない。実際に実行するときは他の試行と重ならない一時ファイルを使い、各外部コマンドの終了コード（`$LASTEXITCODE`）を確認して失敗時は次の操作へ進まない。環境変数は `$env:NAME` で扱い、POSIXシェルの構文をそのまま貼り付けない。以降の手順書はPOSIXシェル用である。リポジトリのルートディレクトリで、手順0〜5を同じシェルから順に実行する。試してよい空のデータベースを一つ作り、接続先を環境変数へ入れる。接続先は作業領域へ書かない。
 
 ```bash
 go build -o tei ./cmd/tei
@@ -263,7 +263,7 @@ rule sales.order_line.unit_price_positive:
 
 Applicationへの登録先が見つからない、複数ある、または追加する規則が既に登録されている場合は、元の`application.tei`を上書きせずにエラーで止まる。言語設定がすでにある場合はそのまま使う。規則ファイルが存在する、前回の`.next`が残っている場合に加え、作業領域の入口・配置先のディレクトリ・Applicationの元ファイルがシンボリックリンクなどで確認できない場合も、**どのSourceも上書き・削除せずに停止する**。登録先の検査に失敗したときは、三つのSourceを変更しない。今回作成した`.next`は失敗時に削除するが、書込み途中の別のエラーまで三ファイル一括で巻き戻すものではない。手順3のシェルブロックがエラーで終わったら手順4へ進まず、新しい作業領域を作り直して試す。
 
-**このブロックをPowerShellへ置き換える場合、検査は次の3つである。** (1) 三つのファイルが存在し、シンボリックリンクでない。(2) Applicationに `uses validation sales.order_line.quantity_positive` が**ちょうど1件**ある。(3) 追加する `uses validation sales.order_line.unit_price_positive` が**0件**である。三つを満たした後に、`unit-price.tei.md` を `semantic/sales/` へ写し、Applicationへ1行を挿入する。**`Join-Path` は引数を2つ以上渡す。** **`[System.IO.File]::Copy` は絶対パスで渡す**（.NETはPowerShellの現在地を使わないため、`testdata/...` の相対パスで失敗する）。検査の言い回しや失敗時のメッセージは問わないが、**検査を通した後にだけ書き換える**という順序は保つ。
+**このブロックをPowerShellへ置き換える場合、検査は次の3つである。** (1) 三つのファイルが存在し、シンボリックリンクでない。(2) Applicationに `uses validation sales.order_line.quantity_positive` が**ちょうど1件**ある。(3) 追加する `uses validation sales.order_line.unit_price_positive` が**0件**である。三つを満たした後に、`unit-price.tei.md` を `semantic/sales/` へ写し、Applicationへ1行を挿入する。**`Join-Path` は引数を2つ以上渡す。** **`[System.IO.File]::Copy` は絶対パスで渡す**（.NETはPowerShellの現在地を使わないため、`testdata/...` の相対パスで失敗する）。検査の言い回しや失敗時のメッセージは問わないが、**検査を通した後にだけ書き換える**という順序は保つ。**`.next` と `mv` による一時ファイルの作り方は、途中で失敗しても元を壊さないためのPOSIXの書き方であり、PowerShellで再現しなくてよい。**
 
 この手順で行うのは、既存規則の書換えではなく**新しい規則の追加**である。確認するのは、言語の指定、規則を記した設計文書、Applicationの利用登録の3ファイル。言語の指定が既にあれば実際に変更するのは残りの2ファイルである。通常開発との作業量の比較では、確認したファイルと変更したファイルを区別する。既存規則と例だけを書き換える二回目以降の変更は、別の受入として評価する。
 
@@ -283,7 +283,7 @@ Applicationへの登録先が見つからない、複数ある、または追加
 
 手順2と同じように受注1001・1002・1003を一件ずつ読み直す。変更前と同じ主キーで照合すると、追加した規則 `sales.order_line.unit_price_positive` は受注1001の単価0の明細（`key` 3）だけが `not-satisfied` で、ほかの4行は `satisfied` となる。受注1003には行ごとの答えは増えない。数量の判定と明細番号の一意性は変わらない。データベースもプログラムも変えていない。
 
-実際に記録した結果を、手書きの期待値（[追加前](../testdata/destination-order-change/expected-before.json)・[追加後](../testdata/destination-order-change/expected-after.json)）と照合する。期待値の `perLine` はCLIの `perRow`、`perOrder` は `perRelation` に対応する（[期待の読み方](../testdata/destination-order-change/README.md#期待の読み方)）。**手順2の読みは `expected-before.json`、手順4の読み直しは `expected-after.json` と照合する。** 追加した規則の答えは後者にだけ入っている。
+実際に記録した結果を、手書きの期待値（[追加前](../testdata/destination-order-change/expected-before.json)・[追加後](../testdata/destination-order-change/expected-after.json)）と照合する。期待値の `perLine` はCLIの `perRow`、`perOrder` は `perRelation` に対応する（[期待の読み方](../testdata/destination-order-change/README.md#期待の読み方)）。**手順2の読みは `expected-before.json`、手順4の読み直しは `expected-after.json` と照合する。** 追加した規則の答えは後者にだけ入っている。**照合は意味で行う。** `perRow`・`perLine` は入れ子のオブジェクトであり、鍵の順序・空白・整形は問わない。鍵の集合と値が一致すればよい（文字列としての一致を求めない）。
 
 ## 5. Webの画面で同じ答えを見る
 
@@ -327,6 +327,8 @@ PY
 eeds a PostgreSQL connection in TEI_TARGET_PG_DSN のような対処の分かる文が入るので、まずその文を読む。状態コードだけで判断せず、本文が名指す原因を確かめる。
 
 確認後は端末で Ctrl+C を押す。生成物は一時ディレクトリごと片付け、手順3の編集は残す。`-no-checkout` を指定したため、生成記録にコミットは含まれない。起動前の照合は生成時のバイト列との一致を確かめるもので、発行者の署名を検証するものではない。
+
+**Windowsで `-serve` を別プロセスとして起動した場合は、Ctrl+C の代わりにそのプロセスを停止する。** `out` や `app.exe` を残すか消すかは手順の成否に影響しない（次の生成では `-out` に新しい名前を使う）。
 
 **Windowsで手順5を実行する場合の二点。** 生成される実行ファイルは Windows でも名前が `target-app` で、**拡張子 `.exe` が付かない**。中身は Windows の実行形式（先頭が `MZ`）だが、PowerShell からは拡張子なしの名前では起動できないため、照合したバイト列を `app.exe` などの名前で写してから起動する。上の POSIX ブロックの `"$work/app" -serve` はそのままでは貼り付けられない。
 
