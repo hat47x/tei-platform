@@ -194,3 +194,23 @@ tei run-plan -workspace examples/remote-supply -run-plan supply.answers \
 ```
 
 `binding.json` は呼出し元の選択（起点URL・資格情報の環境変数名・タイムアウト・照会経路）であり、公開文書はそれを運ばない。資格情報の値は環境変数（例の `environment.tei` の `TEI_SUPPLY_CREDENTIAL`）から読む。行動は `tools/reference-remote-supply/plan_lookup_test.go` が実CLI・実HTTPで固定する。
+
+## 再送の同一性は、公開文書が何を宣言しているかで決まる
+
+同一キーの再送は「照会が `lookup-not-found` を記録したときだけ」に限定されているが、その判断は**受信者が呼出し元の冪等ヘッダーを読む**ことに依存する。`tei external-call` の応答は `retry.keyBasis` で、その根拠がどこから来るかを証拠つきで答える。
+
+- `declared-by-contract`: 公開文書の操作が、Binding が使うヘッダーをパラメータとして宣言している。
+- `caller-asserted`: 文書はそのヘッダーを宣言していない。**同一性は呼出し元の主張**であり、契約の陳述ではない。
+- `contract-names-another-key`: 文書は別名の冪等ヘッダーを宣言している。Binding のヘッダーは受信者が読むと文書化されていない。
+- `no-caller-key`: Binding が冪等ヘッダーを名指していない。
+
+この例の公開文書は **ヘッダーを一つも宣言していない** ため、`Idempotency-Key` の扱いは `caller-asserted` になる（サーバは実際に読むが、開示文書はそう述べていない）。`-rerun` はこの4語のうち**矛盾**（`contract-names-another-key`）だけを送信前に拒否し、文書の沈黙は禁止と読まずに呼出し元の判断へ残す。
+
+```sh
+tei external-call -document examples/remote-supply/published/supply-answers.openapi.json \
+  -binding binding.json -operation remote_supply.create.supply.inquiry \
+  -input inquiry_id=Q-1 -input item_code=A-100 -input requested_quantity=3 \
+  -idempotency-key attempt-1/supply.answer.request -dry-run
+```
+
+行動は `tools/reference-remote-supply/key_basis_cli_test.go` が実CLIで固定する（dry-run は受信0回で `caller-asserted`、文書変種が別名の冪等ヘッダーを宣言すると `RERUN_KEY_NOT_DECLARED_BY_CONTRACT`）。
