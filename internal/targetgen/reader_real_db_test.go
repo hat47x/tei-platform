@@ -81,6 +81,75 @@ func TestTheGeneratedApplicationReadsRealRows(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "tei.workspace.yaml")); err != nil {
 		t.Skipf("the reference Workspace is unavailable: %v", err)
 	}
+	binary := buildOrderLineReader(t, root)
+
+	// The connection string reaches the generated application through the
+	// environment only, which is what the program is written to read.
+	run := exec.Command(binary, "-read", "order_id=1001")
+	run.Env = append(os.Environ(), "TEI_TARGET_PG_DSN="+os.Getenv("TEI_TEST_POSTGRES_DSN"))
+	output, err := run.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the generated application did not read the database: %v\n%s", err, output)
+	}
+
+	// The expectations are decided from the rule text ("positive" is greater
+	// than zero) and from the two rows the test inserted.
+	const want = "1\tsales.order_line.line_number_positive\tsatisfied\n" +
+		"1\tsales.order_line.quantity_positive\tsatisfied\n" +
+		"2\tsales.order_line.line_number_positive\tsatisfied\n" +
+		"2\tsales.order_line.quantity_positive\tnot-satisfied\n"
+	if got := string(output); got != want {
+		t.Fatalf("the generated application answered:\n%s\nwant:\n%s", got, want)
+	}
+
+	// An SQL alias can repeat a declared column even when the mapping
+	// itself is unambiguous. On the second row quantity is zero and unit
+	// price is positive. Picking the first or last occurrence silently
+	// changes the answer in one of these two orders.
+	for _, tc := range []struct{ name, columns string }{
+		{"alias-first", "unit_price AS quantity, quantity,"},
+		{"alias-last", "quantity, unit_price AS quantity,"},
+		{"undeclared-label", "quantity AS extra_label, unit_price AS extra_label, quantity,"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			workspace := t.TempDir()
+			copyTree(t, root, workspace)
+			path := filepath.Join(workspace, "databases", "sales-core", "query-realizations", "order-line-find-by-order.sql")
+			sql, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Count(string(sql), "quantity,") != 1 {
+				t.Fatal("expected one quantity in the reference SELECT list")
+			}
+			changed := strings.Replace(string(sql), "quantity,", tc.columns, 1)
+			if err := os.WriteFile(path, []byte(changed), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			app := buildOrderLineReader(t, workspace)
+			// Even an empty result has a column shape. Refuse it before
+			// scanning rows, not as a side effect of reading the first value.
+			for _, order := range []string{"1001", "1003"} {
+				cmd := exec.Command(app, "-read", "order_id="+order)
+				cmd.Env = append(os.Environ(), "TEI_TARGET_PG_DSN="+os.Getenv("TEI_TEST_POSTGRES_DSN"))
+				stdout, err := cmd.Output()
+				exit, ok := err.(*exec.ExitError)
+				if !ok || exit.ExitCode() != 1 || len(stdout) != 0 {
+					t.Errorf("order %s: expected refusal with no answers; err=%v stdout=%q", order, err, stdout)
+					continue
+				}
+				// Even a label outside the declaration must not reach callers.
+				const wantError = "the Contract Query returned a repeated column name"
+				if got := strings.TrimSpace(string(exit.Stderr)); got != wantError {
+					t.Errorf("order %s: got diagnostic %q, want %q", order, got, wantError)
+				}
+			}
+		})
+	}
+}
+
+func buildOrderLineReader(t *testing.T, root string) string {
+	t.Helper()
 	const readerID = "sales_core/sales_core.order_line/find_by_order/sql/postgres"
 	app, err := targetgen.Generate(targetgen.Options{
 		Root: root,
@@ -112,25 +181,7 @@ func TestTheGeneratedApplicationReadsRealRows(t *testing.T) {
 	if err := os.WriteFile(binary, built.Binary, 0o700); err != nil {
 		t.Fatal(err)
 	}
-
-	// The connection string reaches the generated application through the
-	// environment only, which is what the program is written to read.
-	run := exec.Command(binary, "-read", "order_id=1001")
-	run.Env = append(os.Environ(), "TEI_TARGET_PG_DSN="+os.Getenv("TEI_TEST_POSTGRES_DSN"))
-	output, err := run.CombinedOutput()
-	if err != nil {
-		t.Fatalf("the generated application did not read the database: %v\n%s", err, output)
-	}
-
-	// The expectations are decided from the rule text ("positive" is greater
-	// than zero) and from the two rows the test inserted.
-	const want = "1\tsales.order_line.line_number_positive\tsatisfied\n" +
-		"1\tsales.order_line.quantity_positive\tsatisfied\n" +
-		"2\tsales.order_line.line_number_positive\tsatisfied\n" +
-		"2\tsales.order_line.quantity_positive\tnot-satisfied\n"
-	if got := string(output); got != want {
-		t.Fatalf("the generated application answered:\n%s\nwant:\n%s", got, want)
-	}
+	return binary
 }
 
 // The generated application refuses to run without a connection string, and
