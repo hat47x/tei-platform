@@ -10,6 +10,7 @@ import (
 	"tei/internal/core"
 	"tei/internal/projectindex"
 	"tei/internal/sourceindex"
+	"tei/internal/workspace"
 )
 
 // projectIndexGeneration names one published generation whose lowering a trace
@@ -26,6 +27,23 @@ type projectIndexGeneration struct {
 	SourceRevision string                `json:"sourceRevision"`
 	Files          int                   `json:"files"`
 	Rules          []projectIndexLowered `json:"rules"`
+	// RecordedManifestSHA256 is the Workspace manifest digest the generation
+	// read. Comparing it with the current Load's manifest is the only way this
+	// projection can tell whether the record describes this Workspace at all;
+	// the record does not carry the Workspace name.
+	RecordedManifestSHA256 string `json:"recordedManifestSha256,omitempty"`
+	// ManifestMatches is false when the record's manifest digest differs from
+	// the current Load's. False means the intersection below is about another
+	// Workspace file, not this one.
+	ManifestMatches bool `json:"manifestMatches"`
+	// CurrentSourceRevision is the managed Source set digest of this Load. It
+	// is compared with SourceRevision so a reader knows whether the generation
+	// was made from the version now on disk.
+	CurrentSourceRevision string `json:"currentSourceRevision,omitempty"`
+	// SourcesMatch is true when the generation read the same managed Source
+	// set this Load sees. False means the intersection is about an older
+	// version: still true of that version, not of this one.
+	SourcesMatch bool `json:"sourcesMatch"`
 }
 
 // projectIndexLowered is one design element the generation lowered, with the
@@ -53,10 +71,11 @@ func readProjectIndexGeneration(dir string) (projectIndexGeneration, error) {
 		return projectIndexGeneration{}, fmt.Errorf("%s holds no published generation (no %s)", dir, publish.ManifestName)
 	}
 	generation := projectIndexGeneration{
-		Directory:      dir,
-		Target:         input.Target,
-		SourceRevision: input.SourceRevision,
-		Files:          len(manifest.Files),
+		Directory:              dir,
+		Target:                 input.Target,
+		RecordedManifestSHA256: input.Workspace.SHA256,
+		SourceRevision:         input.SourceRevision,
+		Files:                  len(manifest.Files),
 	}
 	rules := input.Rules
 	if len(rules) == 0 && input.Rule.Subject.ID != "" {
@@ -155,6 +174,16 @@ func subtreeDeclaredSubjects(index projectindex.Index, sources sourceindex.Index
 	return subjects
 }
 
+// markFreshness compares the record with this Load. A generation made from
+// another Workspace file or from an older managed Source set answers about
+// that version; without naming the difference the intersection reads as an
+// answer about the files now on disk.
+func (g *projectIndexGeneration) markFreshness(identity workspace.WorkspaceIdentity, currentSourceRevision string) {
+	g.ManifestMatches = g.RecordedManifestSHA256 != "" && g.RecordedManifestSHA256 == identity.Manifest.SHA256
+	g.CurrentSourceRevision = currentSourceRevision
+	g.SourcesMatch = g.SourceRevision != "" && g.SourceRevision == currentSourceRevision
+}
+
 // writeGenerationText prints the generation the trace reported. An empty
 // intersection says what it is: the traced unit's meaning was not lowered by
 // this generation, which is not proof that no generated file reads it.
@@ -169,8 +198,18 @@ func writeGenerationText(out io.Writer, trace projectindex.Trace, generation pro
 	if target == "" {
 		target = "なし"
 	}
-	fmt.Fprintf(&b, "  対象: %s、sourceRevision: %s、生成物: %d ファイル\n",
-		target, emptyAsNone(generation.SourceRevision), generation.Files)
+	fmt.Fprintf(&b, "  対象: %s、生成物: %d ファイル\n", target, generation.Files)
+	fmt.Fprintf(&b, "  記録の sourceRevision: %s\n", emptyAsNone(generation.SourceRevision))
+	switch {
+	case !generation.ManifestMatches:
+		fmt.Fprintf(&b, "  版: **この記録は別の作業領域の manifest（%s）を読んだ**。以下の交差はこの作業領域についての答えではない\n",
+			generation.RecordedManifestSHA256)
+	case generation.SourcesMatch:
+		fmt.Fprintf(&b, "  版: 現在の Source と同じ版の生成（sourceRevision が一致）\n")
+	default:
+		fmt.Fprintf(&b, "  版: **記録は別の版の Source から作られた**（現在: %s）。交差はその版についての答えであり、いまの版の答えではない\n",
+			emptyAsNone(generation.CurrentSourceRevision))
+	}
 	matched := 0
 	for _, scope := range []string{"unit", "subtree"} {
 		first := true

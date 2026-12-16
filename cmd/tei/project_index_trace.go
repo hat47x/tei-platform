@@ -7,6 +7,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/projectindex"
+	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 )
 
@@ -64,6 +65,7 @@ func projectIndexTraceCommandWithGeneration(out io.Writer, workspacePath, worldP
 	}
 	if generation != nil {
 		generation.markScopes(trace.Declares, subtreeDeclaredSubjects(index, sources, id))
+		generation.markFreshness(result.Identity(), sourceindex.ModelRevision(sources))
 	}
 	if format == "text" {
 		if err := writeProjectIndexTraceText(out, trace); err != nil {
