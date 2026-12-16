@@ -393,6 +393,9 @@ def effective_allowance(policy=None, packages=None):
 # The inherited entry is then only a warning ("staleInherited"); remove it in a
 # later PR. An entry that is new relative to the base policy and whose `old` is
 # not in the base allowance fails ("stale").
+# One-time exception for #8532, approved by the owner although the ruling on
+# #8955 rejects declared moves. Do not add entries: once #8532 is merged, a
+# follow-up PR removes this entry together with the rename mechanism.
 PACKAGE_RENAMES = {
     "tei/internal/security/decidedbinding": "tei/internal/security/identitylink",  # #8532
 }
