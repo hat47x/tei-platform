@@ -245,6 +245,8 @@ Applicationへの登録先が見つからない、複数ある、または追加
 
 下のコマンドは `-reader` に長いIDを渡す。**このIDは手で組み立てるものではなく、作業領域が宣言している読取りの一覧から取る。** `./tei target-readers -workspace "$TEI_FIRST_WORKSPACE"` は、宣言されているreaderごとに `id`・`query`・`database`・`inputs`・`attributes` を返す。参照用の作業領域では2件が返り、そのうち入力が `order_id` だけのものが `sales_core/sales_core.order_line/find_by_order/sql/postgres` である（もう1件は `order_id` に加えて読む日 `ordered_on` も入力に取る `…/find_by_order_from_day/…`）。**下の `-reader` の値と同じIDが一覧に出ていることを確かめてから実行する。** 作業領域を変えた場合も、同じコマンドで一覧を取り、使うreaderを選ぶ。
 
+**`-rule` のIDを間違えると、`Rule … is not declared in the Workspace; declared Rules: …` と、workspaceが宣言している規則の一覧が返る。** 下の `-rule` の値は手順2・4で答えに出た規則IDと同じであり、規則のIDしか分からないときは手順3の `source-index` で原文の位置へ辿れる。
+
 ```bash
 (
   set -eu
