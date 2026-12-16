@@ -55,7 +55,7 @@ func BuildBrowse(world ir.World, applicationID, patternID core.CanonicalID) (Bro
 		}
 	}
 	if app == nil {
-		return BrowseView{}, fmt.Errorf("application %sが見つかりません", applicationID)
+		return BrowseView{}, applicationNotDeclared(world, applicationID)
 	}
 	var pattern *application.Pattern
 	for i := range app.Patterns {
