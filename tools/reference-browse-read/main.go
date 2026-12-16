@@ -21,9 +21,12 @@ import (
 	"time"
 
 	"tei/internal/core"
+	"tei/internal/database/persistence"
 	"tei/internal/driver"
 	postgresquery "tei/internal/driver/queryruntime/postgres"
 	"tei/internal/functioncontext"
+	"tei/internal/operations"
+	"tei/internal/semantic"
 	"tei/internal/validation"
 	"tei/internal/workspace"
 	"tei/tools/internal/postgresdb"
@@ -188,6 +191,7 @@ func run(args []string, out io.Writer, getenv func(string) string) int {
 		Execution: execution, Connection: observed, Parameters: shapes,
 		Declared: declaredRelations, Acquisition: &acquisition,
 		Provenance: provenance, ProvenanceNote: provenanceNote,
+		RecordKey: recordKey(execution.Execution.Resolution.Data, declaredRelations),
 	})
 	if err != nil {
 		return fail("CONTEXT_FAILED", err)
@@ -243,4 +247,17 @@ func encode(out io.Writer, r response) error {
 	enc := json.NewEncoder(out)
 	enc.SetIndent("", "  ")
 	return enc.Encode(r)
+}
+
+// recordKey is the Data's identifying key as the operation contract chooses it, or nil when
+// it cannot be chosen.
+func recordKey(data *semantic.Data, declared driver.DeclaredBrowseRelations) []core.CanonicalID {
+	if data == nil {
+		return nil
+	}
+	key, err := operations.RecordKey(*data, persistence.Mapping{PrimaryKey: declared.PrimaryKey})
+	if err != nil {
+		return nil
+	}
+	return key
 }
