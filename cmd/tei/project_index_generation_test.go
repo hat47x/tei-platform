@@ -74,7 +74,7 @@ func TestProjectIndexTraceCarriesTheGenerationInJSON(t *testing.T) {
 						Kind string `json:"kind"`
 						ID   string `json:"id"`
 					} `json:"subject"`
-					Declared bool `json:"declared"`
+					Scope string `json:"scope"`
 				} `json:"rules"`
 			} `json:"generation"`
 		} `json:"result"`
@@ -90,8 +90,8 @@ func TestProjectIndexTraceCarriesTheGenerationInJSON(t *testing.T) {
 		t.Fatalf("generation=%+v, want the record identity", generation)
 	}
 	if len(generation.Rules) != 1 || generation.Rules[0].Subject.ID != "dispatch.shipment.hold_reason_required" ||
-		!generation.Rules[0].Declared {
-		t.Fatalf("generation rules=%+v", generation.Rules)
+		generation.Rules[0].Scope != "unit" {
+		t.Fatalf("generation rules=%+v, want the unit's own rule", generation.Rules)
 	}
 }
 

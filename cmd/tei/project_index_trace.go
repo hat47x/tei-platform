@@ -63,7 +63,7 @@ func projectIndexTraceCommandWithGeneration(out io.Writer, workspacePath, worldP
 			fmt.Errorf("feature %s is not in this Workspace's feature map", id)), 1)
 	}
 	if generation != nil {
-		generation.markDeclared(trace.Declares)
+		generation.markScopes(trace.Declares, subtreeDeclaredSubjects(index, sources, id))
 	}
 	if format == "text" {
 		if err := writeProjectIndexTraceText(out, trace); err != nil {
