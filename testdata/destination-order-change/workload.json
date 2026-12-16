@@ -185,5 +185,187 @@
       "secondChangeWarmTotalSeconds": [3.5, 3.7],
       "note": "暖機後の中央値は初回3.3秒・二回目3.7秒で、範囲が重なる。この機械時間では初回と二回目の差を主張しない。どちらも生成・ビルド・起動・取得の段が大半を占める。二回目のrun1（23.5秒）は生成モジュールの初回解決を含む外れ値で、比較には暖機後の2回を使う。"
     }
+  },
+  "measuredScriptedRecovery": {
+    "date": "2026-12-16",
+    "revision": "c315a0f24a393f9a7f5fad7d6e9c9d174a3f235e",
+    "method": "手順0〜5を、わざと誤った値で一度失敗させてから復旧する一連の操作として3回実行し、段ごとの所要秒を測った。失敗は5つ（接続先のDB名の誤り、既存DBへの手順0再実行、誤った-pattern、誤った-rule、接続先なしの生成アプリ起動）。各失敗のあと、メッセージが示す候補・変数・対処だけを使って復旧し、最後に生成画面とCLIの明細キーが一致することを確かめた。各runは新しいDB（誤った名前のDB、本体、再実行用の2つ目）を使う。",
+    "environment": "Windows 11、Go（go.modの要求版）、実PostgreSQL 17.12、同一マシン、Goビルドキャッシュ暖機後。",
+    "operator": "手順を知る開発者による**スクリプト化された誤り**。初見の自然な誤りではない。",
+    "stages": [
+      "1-failure-and-recovery-connection",
+      "2-failure-and-recovery-rerun",
+      "3-failure-and-recovery-pattern",
+      "4-failure-and-recovery-rule",
+      "5-failure-and-recovery-connection-startup"
+    ],
+    "runs": [
+      {
+        "run": 1,
+        "totalSeconds": 15.1,
+        "stages": {
+          "1-failure-and-recovery-connection": 1.3,
+          "2-failure-and-recovery-rerun": 8.1,
+          "3-failure-and-recovery-pattern": 0.8,
+          "4-failure-and-recovery-rule": 3.2,
+          "5-failure-and-recovery-connection-startup": 1.5
+        },
+        "failures": [
+          {
+            "failure": "wrong connection",
+            "code": "psql exit 2",
+            "message": "psql: FATAL: データベース\"tei_recov_typo_1\"は存在しません（接続先のDB名が無い）",
+            "recovery": "その名前でDBを作り、手順0をそのDBに対して実行した"
+          },
+          {
+            "failure": "step 0 rerun on a seeded database",
+            "code": "psql exit 3",
+            "message": "ERROR: リレーション\"order_lines\"はすでに存在します（-1で巻き戻る）",
+            "recovery": "2つ目のDBを作り、手順0をそこへ実行した"
+          },
+          {
+            "failure": "wrong -pattern",
+            "code": "VIEW_FAILED",
+            "message": "application pattern order_entry.order_lineが見つかりません; application order_entryのpattern: order_entry.customer_reference, order_entry.order_lines, order_entry.order_lines_from_day, order_entry.order_record, order_entry.recent_orders, order_entry.submit_order",
+            "recovery": "メッセージの一覧からorder_entry.order_linesを選んで読み直した"
+          },
+          {
+            "failure": "wrong -rule",
+            "code": "WORKSPACE_LOAD_FAILED",
+            "message": "Rule sales.order_line.qty_positive is not declared in the Workspace; declared Rules: sales.order.lines.line_number_unique, sales.order_line.line_number_positive, sales.order_line.quantity_positive, sales.order_line.unit_price_positive",
+            "recovery": "一覧の規則を選んで再生成した"
+          },
+          {
+            "failure": "generated app started with no connection",
+            "code": "HTTP 503",
+            "message": "reader sales_core/sales_core.order_line/find_by_order/sql/postgres needs a PostgreSQL connection in TEI_TARGET_PG_DSN",
+            "recovery": "TEI_TARGET_PG_DSNを設定して起動し直した"
+          }
+        ],
+        "checks": [
+          "生成画面の見出しの先頭列が sales.order_line.order_line_id（明細の主キー）である",
+          "受注1002で、画面のキー列は 4・5 で、同時に読んだCLIの key 4・5 と一致する",
+          "受注1002で、表示位置は 1・2 で、明細のキー 4・5 とは異なる",
+          "5つの失敗のあと、手順5の生成画面まで到達し、期待どおりの答えを確認した"
+        ]
+      },
+      {
+        "run": 2,
+        "totalSeconds": 6.5,
+        "stages": {
+          "1-failure-and-recovery-connection": 0.7,
+          "2-failure-and-recovery-rerun": 1.6,
+          "3-failure-and-recovery-pattern": 0.4,
+          "4-failure-and-recovery-rule": 1.7,
+          "5-failure-and-recovery-connection-startup": 1.8
+        },
+        "failures": [
+          {
+            "failure": "wrong connection",
+            "code": "psql exit 2",
+            "message": "psql: FATAL: データベース\"tei_recov_typo_2\"は存在しません（接続先のDB名が無い）",
+            "recovery": "その名前でDBを作り、手順0をそのDBに対して実行した"
+          },
+          {
+            "failure": "step 0 rerun on a seeded database",
+            "code": "psql exit 3",
+            "message": "ERROR: リレーション\"order_lines\"はすでに存在します（-1で巻き戻る）",
+            "recovery": "2つ目のDBを作り、手順0をそこへ実行した"
+          },
+          {
+            "failure": "wrong -pattern",
+            "code": "VIEW_FAILED",
+            "message": "application pattern order_entry.order_lineが見つかりません; application order_entryのpattern: order_entry.customer_reference, order_entry.order_lines, order_entry.order_lines_from_day, order_entry.order_record, order_entry.recent_orders, order_entry.submit_order",
+            "recovery": "メッセージの一覧からorder_entry.order_linesを選んで読み直した"
+          },
+          {
+            "failure": "wrong -rule",
+            "code": "WORKSPACE_LOAD_FAILED",
+            "message": "Rule sales.order_line.qty_positive is not declared in the Workspace; declared Rules: sales.order.lines.line_number_unique, sales.order_line.line_number_positive, sales.order_line.quantity_positive, sales.order_line.unit_price_positive",
+            "recovery": "一覧の規則を選んで再生成した"
+          },
+          {
+            "failure": "generated app started with no connection",
+            "code": "HTTP 503",
+            "message": "reader sales_core/sales_core.order_line/find_by_order/sql/postgres needs a PostgreSQL connection in TEI_TARGET_PG_DSN",
+            "recovery": "TEI_TARGET_PG_DSNを設定して起動し直した"
+          }
+        ],
+        "checks": [
+          "生成画面の見出しの先頭列が sales.order_line.order_line_id（明細の主キー）である",
+          "受注1002で、画面のキー列は 4・5 で、同時に読んだCLIの key 4・5 と一致する",
+          "受注1002で、表示位置は 1・2 で、明細のキー 4・5 とは異なる",
+          "5つの失敗のあと、手順5の生成画面まで到達し、期待どおりの答えを確認した"
+        ]
+      },
+      {
+        "run": 3,
+        "totalSeconds": 7.5,
+        "stages": {
+          "1-failure-and-recovery-connection": 0.7,
+          "2-failure-and-recovery-rerun": 1.1,
+          "3-failure-and-recovery-pattern": 0.6,
+          "4-failure-and-recovery-rule": 3.1,
+          "5-failure-and-recovery-connection-startup": 1.7
+        },
+        "failures": [
+          {
+            "failure": "wrong connection",
+            "code": "psql exit 2",
+            "message": "psql: FATAL: データベース\"tei_recov_typo_3\"は存在しません（接続先のDB名が無い）",
+            "recovery": "その名前でDBを作り、手順0をそのDBに対して実行した"
+          },
+          {
+            "failure": "step 0 rerun on a seeded database",
+            "code": "psql exit 3",
+            "message": "ERROR: リレーション\"order_lines\"はすでに存在します（-1で巻き戻る）",
+            "recovery": "2つ目のDBを作り、手順0をそこへ実行した"
+          },
+          {
+            "failure": "wrong -pattern",
+            "code": "VIEW_FAILED",
+            "message": "application pattern order_entry.order_lineが見つかりません; application order_entryのpattern: order_entry.customer_reference, order_entry.order_lines, order_entry.order_lines_from_day, order_entry.order_record, order_entry.recent_orders, order_entry.submit_order",
+            "recovery": "メッセージの一覧からorder_entry.order_linesを選んで読み直した"
+          },
+          {
+            "failure": "wrong -rule",
+            "code": "WORKSPACE_LOAD_FAILED",
+            "message": "Rule sales.order_line.qty_positive is not declared in the Workspace; declared Rules: sales.order.lines.line_number_unique, sales.order_line.line_number_positive, sales.order_line.quantity_positive, sales.order_line.unit_price_positive",
+            "recovery": "一覧の規則を選んで再生成した"
+          },
+          {
+            "failure": "generated app started with no connection",
+            "code": "HTTP 503",
+            "message": "reader sales_core/sales_core.order_line/find_by_order/sql/postgres needs a PostgreSQL connection in TEI_TARGET_PG_DSN",
+            "recovery": "TEI_TARGET_PG_DSNを設定して起動し直した"
+          }
+        ],
+        "checks": [
+          "生成画面の見出しの先頭列が sales.order_line.order_line_id（明細の主キー）である",
+          "受注1002で、画面のキー列は 4・5 で、同時に読んだCLIの key 4・5 と一致する",
+          "受注1002で、表示位置は 1・2 で、明細のキー 4・5 とは異なる",
+          "5つの失敗のあと、手順5の生成画面まで到達し、期待どおりの答えを確認した"
+        ]
+      }
+    ],
+    "summary": {
+      "minSeconds": 6.5,
+      "medianSeconds": 7.5,
+      "maxSeconds": 15.1,
+      "warmMinSeconds": 6.5,
+      "warmMaxSeconds": 7.5,
+      "scriptedFailuresPerRun": 5,
+      "recoveriesPerRun": 5
+    },
+    "notes": [
+      "run1の15.1秒は、手順0を2つのDBへ適用する初回の経路を含む。run2・run3は6.5・7.5秒。",
+      "**5つの失敗はどれも、表示されたメッセージだけで復旧できた。** 手順書・Issue・他セッションの知識を参照せずに、候補一覧・変数名・終了コードから次の値を選んでいる。"
+    ],
+    "doesNotMeasure": [
+      "人間の読解・判断の時間（機械の実行時間だけを測った）",
+      "初見利用者の自然な誤りと介入回数（誤りはスクリプトで与え、候補は既知だった）",
+      "R0・R1との比較（未実施）",
+      "誤りに気づくまでの時間（気づきは与えられている）"
+    ]
   }
 }
