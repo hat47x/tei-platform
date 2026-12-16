@@ -462,25 +462,11 @@ referenceツール側の成果であり、この部品はその**知識の宣言
 | `orgaccess.Decision` | plan step | 報告の言葉 |
 | --- | --- | --- |
 | `eligible` + `role` / `responsibility` / `supervisor` / `delegation` | 止めない | — |
-| `ineligible`（自己承認・職務分掌・case_changed・not_eligible） | 止まる | `refuses` |
+| `ineligible`（自己承認・職務分掌・case_changed・not_eligible・not_candidate・delegation各種） | 止まる | `refuses` |
 | `undecided`（candidates_unknown / candidates_cycle / delegation_ambiguous） | 止まる | `undecided`（拒否として丸めない） |
 | 判定を読んでいない（zero `Decision`） | 止まる | capability名を名指し。**沈黙をeligibleと読まない** |
 | 語彙にない新reason | 止まる | `unclassified`。新reasonがplanを暗く広げない |
 | decisions sourceがnil | `nil` PreconditionFunc | runner自身の`no precondition check is configured`を維持 |
-
-**orgaccessが実際に出すreasonと、adapterが保険として分類するreasonは別である。**
-`DecideApproval`（非試験コード）が`decision.Reason`へ書くのは11個だけで、
-上表の`ineligible` 4個・`undecided` 3個・`eligible` 4個（`role`/`responsibility`/`supervisor`/`delegation`）に対応する。
-`orgaccess`はさらに5個の理由定数を**宣言だけして一度も書かない**:
-`not_candidate`・`delegation_not_active`・`delegation_case_scope`・
-`delegation_tenant_scope`・`delegation_amount_cap`（repo全体を探しても命名参照のみ）。
-adapterはこの5個も`refuses`として分類する。**これは到達不能な語彙への記述ではなく、
-将来`DecideApproval`が委任の期間・scope・金額上限を理由として出すようになったとき、
-その日からstepが正しく止まるための保険である。** 現在の`DecideApproval`は委任の
-期間・scope・上限を「該当する委任が残らない」として`not_eligible`に畳んでいるため、
-上表の`ineligible`に集約される。したがって試験がこの5個でstepが止ることを固定しても、
-「今その理由が出る」ことを意味しない。出るようになった日は、
-判定不能を拒否として丸めないと同じ方針で、止める側の語として既に用意してある。
 
 検証は三層ある。(1) 語彙表を独立Expectedで固定する試験。
 (2) runnerのunattended gateへ実際に届くことを`RunPlan`で固定する試験
