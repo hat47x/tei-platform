@@ -122,6 +122,28 @@ authoring の root にだけ置けるので、候補もその root に限りま�
 出さないことを固定します。`TestUnindexedTextSaysWhenNoRootCanCarryAnIndex` が、
 `.tei.md` の無い作業領域で「候補なし」を返すことを固定します。
 
+## 2g. 読めない索引が `tei validate` を通っていた点と、その修正
+
+索引を `entry | no-such-file.tei` のように管理対象に無いファイルへ向けた作業領域を作ると、
+`tei project-index` は `error FEATURE_INDEX_ENTRY_MISSING` を返すのに **`tei validate` は `ok`
+（終了コード0）** でした。著者が実際に走らせる門が `validate` なので、読めない索引が
+そのまま通っていました。投影は作られていたのに、**誰もその答えを使っていなかった**わけです。
+
+そこで `WorkspaceValidation` に `IndexFindings` を足し、`validate -json` の `indexFindings` と
+text の `INDEX_*` 行として返すようにしました。**error は `ok:false`・終了コード1、
+warning は `ok:true` のまま**です。
+
+分けた理由は、索引が任意だからです。重複した `entry` や宣言の無い `requires`、同名衝突は
+助言であって「読めない索引」ではありません。実際に `reference/workspace` の写しへ四つの
+索引を置いて測ると、`FEATURE_INDEX_REQUIRE_AMBIGUOUS` の warning 2件だけで `ok`・終了コード0
+のままでした（error だけが門を閉じる）。索引の無い作業領域では投影を作らず、欄も出ません。
+
+投影は `ValidateWorkspace` が**既に作った Source Index** から組み立てるので、検証と投影が
+参照について食い違うことはありません。
+
+`TestValidateReportsABrokenIndexInsteadOfSayingOK`・`TestValidateKeepsOKForAnIndexWarning`・
+`TestValidateIsSilentAboutAnUnindexed` が、error/warning/索引なしの三つを固定します。
+
 ## 3. 単一ファイルから入れ子への成長
 
 `cmd/tei/project_index_growth_test.go` の `TestProjectIndexGrowsOneFileIntoAFeatureTree` が、**同じ作業領域**で次を順に行い、各段で読み直す。
