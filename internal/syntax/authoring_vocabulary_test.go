@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// The five Data item table column names are a closed vocabulary: a header cell is
+// The six Data item table column names are a closed vocabulary: a header cell is
 // accepted only when it names one of them. A constant no test mentions cannot be
 // shown to be accepted, and the column it names would then mean less than its
 // name suggests (#4032).
@@ -26,6 +26,8 @@ func TestDataTableColumnNamesAreAccepted(t *testing.T) {
 				return "std.customer_id"
 			case string(DataTableColumnRequired):
 				return "yes"
+			case string(DataTableColumnMaxLength):
+				return "20"
 			default:
 				return "customer_id"
 			}
@@ -48,13 +50,14 @@ func TestDataTableColumnNamesAreAccepted(t *testing.T) {
 		t.Fatalf("the required columns were rejected: %v", err)
 	}
 
-	// Each of the five names is accepted as a header cell.
+	// Each of the six names is accepted as a header cell.
 	for _, column := range []DataTableColumn{
 		DataTableColumnAttribute,
 		DataTableColumnType,
 		DataTableColumnRequired,
 		DataTableColumnDisplay,
 		DataTableColumnDescription,
+		DataTableColumnMaxLength,
 	} {
 		header := []string{string(DataTableColumnAttribute), string(DataTableColumnType)}
 		if column != DataTableColumnAttribute && column != DataTableColumnType {
@@ -75,6 +78,7 @@ func TestDataTableColumnsListCoversEveryColumnName(t *testing.T) {
 		DataTableColumnRequired:    true,
 		DataTableColumnDisplay:     true,
 		DataTableColumnDescription: true,
+		DataTableColumnMaxLength:   true,
 	}
 	got := map[DataTableColumn]bool{}
 	for _, column := range dataTableColumns {

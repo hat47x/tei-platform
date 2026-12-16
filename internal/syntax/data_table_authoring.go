@@ -2,6 +2,7 @@ package syntax
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"tei/internal/core"
@@ -11,10 +12,10 @@ import (
 // This file reads a Data definition written as an item table:
 //
 //	<!-- tei: data TransferRequest in organization -->
-//	| attribute | type | required | display | description |
-//	| --- | --- | --- | --- | --- |
-//	| transferRequestId | organization.transfer_request_id | yes | 異動申請ID | |
-//	| effectiveFrom | std.datetime | yes | 発効日 | この日から新しい所属になる |
+//	| attribute | type | required | display | description | max-length |
+//	| --- | --- | --- | --- | --- | --- |
+//	| transferRequestId | organization.transfer_request_id | yes | 異動申請ID | | |
+//	| effectiveFrom | std.datetime | yes | 発効日 | この日から新しい所属になる | |
 //
 // One row is one attribute. The result is the existing semantic.Data, with
 // the same identities the native `data` declaration derives, so a table and a
@@ -36,11 +37,12 @@ const (
 	DataTableColumnRequired    DataTableColumn = "required"
 	DataTableColumnDisplay     DataTableColumn = "display"
 	DataTableColumnDescription DataTableColumn = "description"
+	DataTableColumnMaxLength   DataTableColumn = "max-length"
 )
 
 var dataTableColumns = []DataTableColumn{
 	DataTableColumnAttribute, DataTableColumnType, DataTableColumnRequired,
-	DataTableColumnDisplay, DataTableColumnDescription,
+	DataTableColumnDisplay, DataTableColumnDescription, DataTableColumnMaxLength,
 }
 
 // DataTableAttribute is one row: the attribute and the spans of the cells an
@@ -98,7 +100,7 @@ func ParseDataTable(table MarkdownTable) (DataTableAuthoring, error) {
 			known = known || candidate == column
 		}
 		if !known {
-			return out, cellError(header, fmt.Sprintf("unknown column %q; a Data item table has the columns attribute, type, required, display, description", header.Text))
+			return out, cellError(header, fmt.Sprintf("unknown column %q; a Data item table has the columns attribute, type, required, display, description, max-length", header.Text))
 		}
 		if _, duplicate := columns[column]; duplicate {
 			return out, cellError(header, fmt.Sprintf("column %q appears more than once", header.Text))
@@ -159,6 +161,13 @@ func ParseDataTable(table MarkdownTable) (DataTableAuthoring, error) {
 			default:
 				return out, cellError(requiredCell, fmt.Sprintf("required is written yes or no, not %q", requiredCell.Text))
 			}
+		}
+		if lengthCell, present := cell(row, DataTableColumnMaxLength); present && lengthCell.Text != "" {
+			n, err := strconv.Atoi(lengthCell.Text)
+			if err != nil || n < 1 {
+				return out, cellError(lengthCell, fmt.Sprintf("max-length must be a positive whole number of characters, not %q", lengthCell.Text))
+			}
+			attribute.MaxLength = &n
 		}
 		for column, target := range map[DataTableColumn]*string{
 			DataTableColumnDisplay:     &attribute.Display,
