@@ -117,61 +117,73 @@
     ]
   },
   "measuredMachineTime": {
-    "date": "2026-12-16",
-    "revision": "13c3555c6009064c937b2160fa106024522bd6a1",
-    "arm": "T0",
-    "method": "手順0〜5を一つの実行として、段ごとの所要秒を測った。開始は手順0の最初のコマンド（desired-schema）、終了は手順5で生成画面が期待どおりの答えを返した時点。DBの作成（createdb）は環境準備として含めない。各runは新しい使い捨てDBと新しい作業領域の写しを使う。介入回数は0（手順書の記述に従って実行し、エラーからの復帰操作をしなかった）。",
-    "environment": "Windows 11、Go（go.modの要求版）、実PostgreSQL 17.12、同一マシン、Goビルドキャッシュ暖機後。",
-    "operator": "手順を知る開発者。初見ではない。読解・判断・調査の時間を含まない。",
-    "runs": [
+    "note": "T0の機械実行時間。手順を知る開発者による3回ずつの予備記録であり、人間の負担やR0・R1との比較を主張しない。段の定義と測り方は各armに書く。",
+    "arms": [
       {
-        "run": 1,
-        "totalSeconds": 3.8,
-        "stages": {
-          "0-ddl-and-seed": 0.7,
-          "1-copy-workspace": 0.2,
-          "2-view": 0.3,
-          "3-add-rule": 0.0,
-          "4-validate-and-reread": 0.2,
-          "5-generate-build-serve": 2.4
-        }
+        "arm": "T0-first-change",
+        "date": "2026-12-16",
+        "revision": "13c3555c6009064c937b2160fa106024522bd6a1",
+        "method": "手順0〜5を一つの実行として、段ごとの所要秒を測った。開始は手順0の最初のコマンド（desired-schema）、終了は手順5で生成画面が期待どおりの答えを返した時点。DBの作成（createdb）は環境準備として含めない。各runは新しい使い捨てDBと新しい作業領域の写しを使う。介入回数は0（手順書の記述に従って実行し、エラーからの復帰操作をしなかった）。",
+        "environment": "Windows 11、Go（go.modの要求版）、実PostgreSQL 17.12、同一マシン、Goビルドキャッシュ暖機後。",
+        "operator": "手順を知る開発者。初見ではない。読解・判断・調査の時間を含まない。",
+        "stages": [
+          "0-ddl-and-seed",
+          "1-copy-workspace",
+          "2-view",
+          "3-add-rule",
+          "4-validate-and-reread",
+          "5-generate-build-serve"
+        ],
+        "runs": [
+          {"run": 1, "totalSeconds": 3.8, "stages": {"0-ddl-and-seed": 0.7, "1-copy-workspace": 0.2, "2-view": 0.3, "3-add-rule": 0.0, "4-validate-and-reread": 0.2, "5-generate-build-serve": 2.4}},
+          {"run": 2, "totalSeconds": 3.3, "stages": {"0-ddl-and-seed": 0.4, "1-copy-workspace": 0.1, "2-view": 0.2, "3-add-rule": 0.0, "4-validate-and-reread": 0.2, "5-generate-build-serve": 2.3}},
+          {"run": 3, "totalSeconds": 3.2, "stages": {"0-ddl-and-seed": 0.3, "1-copy-workspace": 0.1, "2-view": 0.2, "3-add-rule": 0.0, "4-validate-and-reread": 0.2, "5-generate-build-serve": 2.4}}
+        ],
+        "summary": {"minSeconds": 3.2, "medianSeconds": 3.3, "maxSeconds": 3.8, "inputInterventions": 0},
+        "notes": [
+          "直近に手順を実行した開発者による3回。生成・ビルドはGoビルドキャッシュ暖機後で、run間の差は小さい。"
+        ],
+        "doesNotMeasure": [
+          "人間の読解・構想・判断の時間（機械の実行時間だけを測った）",
+          "初見利用者の介入回数（実行したのは手順を知る開発者で、介入は0）",
+          "R0・R1との比較（未実施。R0側の観測は #2018 のコメントにある）",
+          "コールドビルド（Goのビルドキャッシュを暖めた後の値）"
+        ]
       },
       {
-        "run": 2,
-        "totalSeconds": 3.3,
-        "stages": {
-          "0-ddl-and-seed": 0.4,
-          "1-copy-workspace": 0.1,
-          "2-view": 0.2,
-          "3-add-rule": 0.0,
-          "4-validate-and-reread": 0.2,
-          "5-generate-build-serve": 2.3
-        }
-      },
-      {
-        "run": 3,
-        "totalSeconds": 3.2,
-        "stages": {
-          "0-ddl-and-seed": 0.3,
-          "1-copy-workspace": 0.1,
-          "2-view": 0.2,
-          "3-add-rule": 0.0,
-          "4-validate-and-reread": 0.2,
-          "5-generate-build-serve": 2.4
-        }
+        "arm": "T0-second-change",
+        "date": "2026-12-16",
+        "revision": "f5589340e3ffd0e63e78df0a5c5ae18fe71f1e47",
+        "method": "手順1〜4を一つの実行として、段ごとの所要秒を測った。開始は手順1の最初の変更（規則文書の差し替え）、終了は手順4で再生成した画面が期待どおりの答えを返した時点。手順1の前提（手順0のDB、作業領域の写し、初回の変更）は計測の前に用意し、時間に含めない。各runは新しい使い捨てDBと新しい作業領域の写しを使う。介入回数は0。",
+        "environment": "Windows 11、Go（go.modの要求版）、実PostgreSQL 17.12、同一マシン。",
+        "operator": "手順を知る開発者。初見ではない。読解・判断・調査の時間を含まない。",
+        "stages": [
+          "1-rewrite",
+          "2-validate",
+          "3-reread",
+          "4-regenerate-build-serve"
+        ],
+        "runs": [
+          {"run": 1, "totalSeconds": 23.5, "stages": {"1-rewrite": 0.0, "2-validate": 0.1, "3-reread": 0.2, "4-regenerate-build-serve": 23.1}},
+          {"run": 2, "totalSeconds": 3.5, "stages": {"1-rewrite": 0.0, "2-validate": 0.4, "3-reread": 0.2, "4-regenerate-build-serve": 2.9}},
+          {"run": 3, "totalSeconds": 3.7, "stages": {"1-rewrite": 0.0, "2-validate": 0.2, "3-reread": 0.2, "4-regenerate-build-serve": 3.3}}
+        ],
+        "summary": {"minSeconds": 3.5, "medianSeconds": 3.7, "maxSeconds": 23.5, "warmMinSeconds": 3.5, "warmMaxSeconds": 3.7, "inputInterventions": 0},
+        "notes": [
+          "run1の手順4は23.1秒で、生成アプリのGoモジュール解決を含む。run2以降は2.9〜3.3秒。初回だけが冷たい経路であり、暖機後の値は3.5〜3.7秒。要約では外れ値をmaxに残し、暖機後の範囲を別に記す。"
+        ],
+        "doesNotMeasure": [
+          "人間の読解・構想・判断の時間（機械の実行時間だけを測った）",
+          "初見利用者の介入回数（実行したのは手順を知る開発者で、介入は0）",
+          "R0・R1との比較（未実施。R0側の観測は #2018 のコメントにある）",
+          "初回の変更にかかる時間（手順1の前提として用意し、時間に含めていない）"
+        ]
       }
     ],
-    "summary": {
-      "minSeconds": 3.2,
-      "medianSeconds": 3.3,
-      "maxSeconds": 3.8,
-      "inputInterventions": 0
-    },
-    "doesNotMeasure": [
-      "人間の読解・構想・判断の時間（機械の実行時間だけを測った）",
-      "初見利用者の介入回数（実行したのは手順を知る開発者で、介入は0）",
-      "R0・R1との比較（未実施。R0側の観測は #2018 のコメントにある）",
-      "コールドビルド（Goのビルドキャッシュを暖めた後の値）"
-    ]
+    "comparison": {
+      "firstChangeTotalSeconds": [3.8, 3.3, 3.2],
+      "secondChangeWarmTotalSeconds": [3.5, 3.7],
+      "note": "暖機後の中央値は初回3.3秒・二回目3.7秒で、範囲が重なる。この機械時間では初回と二回目の差を主張しない。どちらも生成・ビルド・起動・取得の段が大半を占める。二回目のrun1（23.5秒）は生成モジュールの初回解決を含む外れ値で、比較には暖機後の2回を使う。"
+    }
   }
 }
