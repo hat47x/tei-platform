@@ -3,7 +3,7 @@ package standard
 import "testing"
 
 func TestCheckOrderNulls(t *testing.T) {
-	notNull := func(c Column) bool { return c.Name == "id" || c.Name == "code" }
+	notNull := func(_ *StandardQuery, c Column) bool { return c.Name == "id" || c.Name == "code" }
 	for _, tc := range []struct {
 		name, sql string
 		want      int
@@ -13,6 +13,10 @@ func TestCheckOrderNulls(t *testing.T) {
 		{"nullable key with placement", "SELECT id FROM t ORDER BY note DESC NULLS LAST", 0},
 		{"expression is nullable", "SELECT id FROM t ORDER BY lower(code)", 1},
 		{"one of two keys", "SELECT id FROM t ORDER BY code, note", 1},
+		{"alias of a nullable column", "SELECT note AS id FROM t ORDER BY id", 1},
+		{"position of a required column", "SELECT id, note FROM t ORDER BY 1", 0},
+		{"position of a nullable column", "SELECT id, note FROM t ORDER BY 2", 1},
+		{"compound query", "SELECT id FROM t UNION SELECT note FROM t ORDER BY id", 1},
 		{"subquery sort", "SELECT id FROM (SELECT id, note FROM t ORDER BY note) AS s", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -30,5 +34,14 @@ func TestCheckOrderNulls(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCheckOrderNullsPointsAtTheKey(t *testing.T) {
+	const sql = "SELECT id FROM t ORDER BY id, note"
+	q, _ := ParseSQLToStandard(sql, "")
+	got := CheckOrderNulls(q, func(_ *StandardQuery, c Column) bool { return c.Name == "id" })
+	if len(got) != 1 || sql[got[0].Span.Start:got[0].Span.End] != "note" {
+		t.Fatalf("diagnostics = %+v", got)
 	}
 }
