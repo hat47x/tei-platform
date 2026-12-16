@@ -492,8 +492,11 @@
       "pattern": "^TestOrgCaseRunPlan",
       "tests": [
         "TestOrgCaseRunPlanBlockedLaterStepRetainsEarlierToySideEffect",
+        "TestOrgCaseRunPlanDelegationEligibilityIsNotADecision",
         "TestOrgCaseRunPlanDoesNotInferMissingHostGrantCheck",
-        "TestOrgCaseRunPlanObserverPresenceDoesNotProveAfterCommitEffect"
+        "TestOrgCaseRunPlanObserverPresenceDoesNotProveAfterCommitEffect",
+        "TestOrgCaseRunPlanReceiptIsTheBoundarysAnswerNotAProviderEffect",
+        "TestOrgCaseRunPlanReceiptRequirementIsNotAHostGrantCheck"
       ]
     },
     {
