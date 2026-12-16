@@ -71,6 +71,17 @@ func TestTheFreshAISessionsRecordStatesWhatEachMeasured(t *testing.T) {
 				DoesNotMeasure     []string `json:"doesNotMeasure"`
 				Notes              []string `json:"notes"`
 			} `json:"secondChange"`
+			Rerun struct {
+				Date               string   `json:"date"`
+				Revision           string   `json:"revision"`
+				Scenario           string   `json:"scenario"`
+				Given              []string `json:"given"`
+				NotGiven           string   `json:"notGiven"`
+				Run                freshRun `json:"run"`
+				ParentVerification []string `json:"parentVerification"`
+				DoesNotMeasure     []string `json:"doesNotMeasure"`
+				Notes              []string `json:"notes"`
+			} `json:"rerun"`
 		} `json:"measuredFreshAISession"`
 	}
 	if err := json.Unmarshal(raw, &record); err != nil {
@@ -93,6 +104,35 @@ func TestTheFreshAISessionsRecordStatesWhatEachMeasured(t *testing.T) {
 		t.Fatal("the second-change session does not separate what it was given from what it was not")
 	}
 	checkFreshRun(t, "second-change", second.Run)
+
+	// The re-run is the check that the guide fixes landed: same kind of session,
+	// fixed guide. Without it the record would claim improved documentation on
+	// the strength of the edits alone.
+	rerun := session.Rerun
+	if rerun.Revision == "" || rerun.Scenario == "" {
+		t.Fatal("no post-fix re-run is recorded; the guide fixes are claimed but not re-measured")
+	}
+	if len(rerun.Given) == 0 || rerun.NotGiven == "" {
+		t.Fatal("the re-run does not separate what it was given from what it was not")
+	}
+	if rerun.Revision == session.Revision {
+		t.Fatalf("the re-run names the same revision as the pre-fix run (%s); it does not measure the fixed guide", rerun.Revision)
+	}
+	checkFreshRun(t, "re-run", rerun.Run)
+	if len(rerun.ParentVerification) == 0 || len(rerun.Notes) == 0 {
+		t.Fatal("the re-run does not state the parent's verification and its notes")
+	}
+	// A re-run that cannot say what changed is not evidence; it must relate the
+	// two runs rather than stand alone.
+	relates := false
+	for _, note := range rerun.Notes {
+		if strings.Contains(note, "→") || strings.Contains(note, "減") || strings.Contains(note, "消え") {
+			relates = true
+		}
+	}
+	if !relates {
+		t.Fatalf("the re-run does not relate its result to the pre-fix run: %v", rerun.Notes)
+	}
 
 	for label, gaps := range map[string][]string{
 		"first-change":  session.DoesNotMeasure,
