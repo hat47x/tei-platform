@@ -1,7 +1,7 @@
 {
   "schemaVersion": "tei.guide.change-workload/v0",
   "date": "2026-12-12",
-  "scope": "reference/workspaceの写しを出発点とする初回の規則追加と二回目の規則書換えについて、成功時に変更するSource、手順書全体の記載数、手書き期待の件数を記録する。shellBlocksはbashブロック数、teiInvocationsはその中で ./tei と空白を含む行の数であり、実行回数ではない。初回の手順6（別の移行手順）も記載数に含み、本文での再実行指示は数えない。所要時間・人的工数・生成AIの費用は含まない。この記録は #2018 の比較の入力であり、効果の測定ではない。",
+  "scope": "reference/workspaceの写しを出発点とする初回の規則追加と二回目の規則書換えについて、成功時に変更するSource、手順書全体の記載数、手書き期待の件数を記録する。shellBlocksはbashブロック数、teiInvocationsはその中で ./tei と空白を含む行の数であり、実行回数ではない。初回の手順6（別の移行手順）も記載数に含み、本文での再実行指示は数えない。所要時間・人的工数・生成AIの費用は含まない。この記録は #2018 の比較の入力であり、効果の測定ではない。measuredMachineTimeは唯一の例外で、T0の機械実行時間を3回測った予備記録であり、人間の読解・判断の時間もR0・R1との比較も主張しない。",
   "firstChange": {
     "guide": "docs/first-change.md",
     "headings": ["0", "1", "2", "3", "4", "5", "6"],
@@ -47,5 +47,455 @@
     "shellBlocks": [9, 5],
     "teiInvocations": [8, 3],
     "note": "両手順が確認するSourceは同じ3パス。reference/workspaceには言語宣言があるため初回の変更対象は2パス、二回目は実装選択を含む3パス。言語宣言がない別の作業領域では初回も3パスになる。作業量をファイル数だけで比べない。 二回目のdeltaは旧規則unit_price_positiveと新規則unit_price_non_negativeを同じ受注・明細に対して対応付けた後の値の差である（値の変更1件）。完全一致キーで比較すると旧キー5件が消え、新キー5件が加わる。外部Consumerのキー互換性を示すものではない。delta自体は既存Go試験の照合対象外。"
+  },
+  "measuredObstacles": {
+    "scope": "初回の手順0〜5と二回目の手順1〜4を、公開手順だけを頼りに開発者が実際に通したときに止まった箇所の記録。所要時間・人的工数・生成AIの費用は含まない（それは別の測定）。件数は手順どおりに実行して止まった回数であり、回避策を探す時間は測っていない。修正済みは同じ試行で再実行して通ることを確かめた。この記録は #2018 の比較の入力であり、効果の測定ではない。",
+    "date": "2026-12-15",
+    "environment": "Windows 11、Go 1.26.12、実PostgreSQL 17.12、使い捨てDB tei_walk・tei_walk2・tei_stock_ledger_e2e",
+    "obstacles": [
+      {
+        "stage": "first-change 手順5",
+        "symptom": "-out の出力先を mkdir で先に作ってから tei target -build を実行すると TARGET_PUBLISH_FAILED（output directory holds no generation manifest）で止まる",
+        "firstUserRisk": "出力先を作ってから生成するのが自然な操作である。拒否の理由は正しいが、初回の利用者には次に何をすべきか分からない",
+        "remedy": "拒否のメッセージに『存在しない出力先を使うか、codegen-manifest.json を持つ出力先を使う』を追加し、手順書にも明記した。出力先の再利用可否は判定していない",
+        "status": "fixed",
+        "fix": "#8881"
+      },
+      {
+        "stage": "first-change 手順2",
+        "symptom": "手順0を飛ばした、または別のDBへ接続した状態で tei view -format json を実行すると ok:true・coverage:complete・rows:[] が無言で返り、その受注に明細が無いのか DB に初期データが無いのかを区別できない",
+        "firstUserRisk": "手順書が読めと指示するのはJSONであり、JSONに行数が無かった。text は rows 0 を出していた",
+        "remedy": "result.rowCount を追加し、-format text は0行のとき『この読みは1行も返さなかった』と述べる。手順書に、期待と違うときは検証用DBを先に疑うことと受注ごとの期待行数を書いた",
+        "status": "fixed",
+        "fix": "#8939"
+      },
+      {
+        "stage": "first-change 手順5",
+        "symptom": "生成画面の表は各行を row number（検索ごとの表示位置）だけで名指しし、明細の主キーを出していなかった。受注1001では主キー1・2・3が表示位置1・2・3と一致するため比較しても問題が見えず、受注1002では主キー4・5が表示位置1・2になり、CLIの key と画面の行番号が食い違って見える",
+        "firstUserRisk": "手順書は『行番号は表示位置、主キーは手順4で確認』と散文で注意するだけで、画面側に照合する手段が無かった",
+        "remedy": "生成画面の先頭列に persistence mapping の primary key を出し、表示位置をその次に残した。読めない主キーは not read、値なしは NULL と表示する。六段階の実DB試験で、Query変更後と reorder point 追加後に行の並びが逆転し主キーが表示位置と食い違うことを固定した",
+        "status": "fixed",
+        "fix": "#8939"
+      },
+      {
+        "stage": "first-change 手順3・second-change 手順3",
+        "symptom": "答えは規則ID（sales.order_line.quantity_positive など）を返すが、初回の手順書には、そのIDから原文のファイルと行へ辿る手段が書かれていなかった。二回目は属性での探索だけが書かれ、改名後の新しい規則IDをSource側で確かめる手段が無かった",
+        "firstUserRisk": "規則IDしか分からないときに、どのファイルのどこを開けばよいか分からない。改名後に古い規則が本当に消えたかをSourceで確かめられない",
+        "remedy": "既存の tei source-index を semantic-validation で使う手順を両方の手順書へ足した。初回は読んだ規則と自分が置いた規則、二回目は書き換え後の新しいIDを指し、旧IDは SUBJECT_NOT_FOUND で解決しない。semantic-validation を対象とした試験が一つも無かったため、実DB不要の3試験で固定した",
+        "status": "fixed",
+        "fix": "#8966 / #8969 / #8972"
+      },
+      {
+        "stage": "first-change 手順5",
+        "symptom": "生成アプリは起動し /healthz は 200 を返すが、接続先が空・解釈不能・未到達・表が無いのいずれかでは画面が行ではなくエラーを返す。初回の手順書はこの場合に何が出るかを書いていなかった",
+        "firstUserRisk": "画面に数字が出ないとき、手順の誤りか環境の誤りかを区別できない。エラー本文を読む前に作業領域や規則を疑ってしまう",
+        "remedy": "503（DBへ届いていない: 未設定・解釈不能・未到達）と 502（届いたが読み取り失敗）の分けを手順5に書き、本文が名指す原因を先に読むことを述べた。実DB不要の3ケース試験で、状態コードと本文が原因を分けることを固定した",
+        "status": "fixed",
+        "fix": "#8975"
+      },
+      {
+        "stage": "first-change 手順0・2・5・6",
+        "symptom": "手順0・2・5・6が渡す database・provider・application・pattern・environment・reader・rule と、移行の version・instance は、作業領域の宣言から取る値だが、打ち間違えたときの拒否は『見つかりません』『unsupported』だけで、選べる値を述べていなかった。読者は正しい値を推測するしかない",
+        "firstUserRisk": "値は手元の値から導けないため、誤りに気づいても次に打つ値が分からない。作業領域を変えた読者ほどここで止まる",
+        "remedy": "拒否に宣言済み・実装済みの候補を名指すようにした（database・provider・application・pattern・environment・rule・reader・移行version・instance）。一覧は整列し、別Applicationのpatternや別DBのinstance、誤字そのもの、generic（種類であって実装ではない）は候補に混ぜない。手順書にも、値の誤りで一覧が返ること、readerはtarget-readersで一覧を取ること、手順6の各値の候補を書いた。9種類の誤りを実CLIで実測し、-inputは既に必要な入力を名指していた",
+        "status": "fixed",
+        "fix": "#8985 / #8998 / #9000 / #9004 / #9008 / #9013 / #9019 / #9027 / #9032"
+      },
+      {
+        "stage": "first-change 用意（Windows）",
+        "symptom": "生成された実行ファイルに拡張子が無いため PowerShell から ./tei や生成アプリを直接起動できない。PowerShell の > リダイレクトは UTF-16LE を書くため、そのまま psql -f へ渡すとSQLが空になる",
+        "firstUserRisk": "手順書はPOSIXのシェルで書かれており、Windowsでは同じ行がそのままでは動かない",
+        "remedy": "手順書にWindows向けの注意と回避（.exe を付けて起動、UTF-8で書き出す）を既に記載済み。今回の試行でもその記載どおりに回避できた",
+        "status": "documented-caveat",
+        "fix": "docs/first-change.md"
+      }
+    ],
+    "notCovered": [
+      "同じ検証用DBに対して手順0を再実行すると psql が relation already exists で止まる。この試行で、エラー文言・終了コード3・`-1` による巻き戻しを実測し、手順書へ回避（新しい使い捨てDB／自分で表を削除）を書いた。ただし、**利用者が実際にその回避を選んで完走したかは測っていない**",
+      "source-index が返す行を利用者が実際に開いて読んだかは測っていない。試験は返る位置が原文の当該行と一致することを固定するだけである",
+      "人間の所要時間・人的介入回数・生成AIへ渡した文脈量。機械の実行時間は measuredMachineTime に3回記録したが、人間の読解・判断・復帰の時間は測っていない。これらは #2018 の比較で測る対象である"
+    ]
+  },
+  "measuredMachineTime": {
+    "note": "T0の機械実行時間。手順を知る開発者による3回ずつの予備記録であり、人間の負担やR0・R1との比較を主張しない。段の定義と測り方は各armに書く。",
+    "arms": [
+      {
+        "arm": "T0-first-change",
+        "date": "2026-12-16",
+        "revision": "13c3555c6009064c937b2160fa106024522bd6a1",
+        "method": "手順0〜5を一つの実行として、段ごとの所要秒を測った。開始は手順0の最初のコマンド（desired-schema）、終了は手順5で生成画面が期待どおりの答えを返した時点。DBの作成（createdb）は環境準備として含めない。各runは新しい使い捨てDBと新しい作業領域の写しを使う。介入回数は0（手順書の記述に従って実行し、エラーからの復帰操作をしなかった）。",
+        "environment": "Windows 11、Go（go.modの要求版）、実PostgreSQL 17.12、同一マシン、Goビルドキャッシュ暖機後。",
+        "operator": "手順を知る開発者。初見ではない。読解・判断・調査の時間を含まない。",
+        "stages": [
+          "0-ddl-and-seed",
+          "1-copy-workspace",
+          "2-view",
+          "3-add-rule",
+          "4-validate-and-reread",
+          "5-generate-build-serve"
+        ],
+        "runs": [
+          {"run": 1, "totalSeconds": 3.8, "stages": {"0-ddl-and-seed": 0.7, "1-copy-workspace": 0.2, "2-view": 0.3, "3-add-rule": 0.0, "4-validate-and-reread": 0.2, "5-generate-build-serve": 2.4}},
+          {"run": 2, "totalSeconds": 3.3, "stages": {"0-ddl-and-seed": 0.4, "1-copy-workspace": 0.1, "2-view": 0.2, "3-add-rule": 0.0, "4-validate-and-reread": 0.2, "5-generate-build-serve": 2.3}},
+          {"run": 3, "totalSeconds": 3.2, "stages": {"0-ddl-and-seed": 0.3, "1-copy-workspace": 0.1, "2-view": 0.2, "3-add-rule": 0.0, "4-validate-and-reread": 0.2, "5-generate-build-serve": 2.4}}
+        ],
+        "summary": {"minSeconds": 3.2, "medianSeconds": 3.3, "maxSeconds": 3.8, "inputInterventions": 0},
+        "notes": [
+          "直近に手順を実行した開発者による3回。生成・ビルドはGoビルドキャッシュ暖機後で、run間の差は小さい。"
+        ],
+        "doesNotMeasure": [
+          "人間の読解・構想・判断の時間（機械の実行時間だけを測った）",
+          "初見利用者の介入回数（実行したのは手順を知る開発者で、介入は0）",
+          "R0・R1との比較（未実施。R0側の観測は #2018 のコメントにある）",
+          "コールドビルド（Goのビルドキャッシュを暖めた後の値）"
+        ]
+      },
+      {
+        "arm": "T0-second-change",
+        "date": "2026-12-16",
+        "revision": "f5589340e3ffd0e63e78df0a5c5ae18fe71f1e47",
+        "method": "手順1〜4を一つの実行として、段ごとの所要秒を測った。開始は手順1の最初の変更（規則文書の差し替え）、終了は手順4で再生成した画面が期待どおりの答えを返した時点。手順1の前提（手順0のDB、作業領域の写し、初回の変更）は計測の前に用意し、時間に含めない。各runは新しい使い捨てDBと新しい作業領域の写しを使う。介入回数は0。",
+        "environment": "Windows 11、Go（go.modの要求版）、実PostgreSQL 17.12、同一マシン。",
+        "operator": "手順を知る開発者。初見ではない。読解・判断・調査の時間を含まない。",
+        "stages": [
+          "1-rewrite",
+          "2-validate",
+          "3-reread",
+          "4-regenerate-build-serve"
+        ],
+        "runs": [
+          {"run": 1, "totalSeconds": 23.5, "stages": {"1-rewrite": 0.0, "2-validate": 0.1, "3-reread": 0.2, "4-regenerate-build-serve": 23.1}},
+          {"run": 2, "totalSeconds": 3.5, "stages": {"1-rewrite": 0.0, "2-validate": 0.4, "3-reread": 0.2, "4-regenerate-build-serve": 2.9}},
+          {"run": 3, "totalSeconds": 3.7, "stages": {"1-rewrite": 0.0, "2-validate": 0.2, "3-reread": 0.2, "4-regenerate-build-serve": 3.3}}
+        ],
+        "summary": {"minSeconds": 3.5, "medianSeconds": 3.7, "maxSeconds": 23.5, "warmMinSeconds": 3.5, "warmMaxSeconds": 3.7, "inputInterventions": 0},
+        "notes": [
+          "run1の手順4は23.1秒で、生成アプリのGoモジュール解決を含む。run2以降は2.9〜3.3秒。初回だけが冷たい経路であり、暖機後の値は3.5〜3.7秒。要約では外れ値をmaxに残し、暖機後の範囲を別に記す。"
+        ],
+        "doesNotMeasure": [
+          "人間の読解・構想・判断の時間（機械の実行時間だけを測った）",
+          "初見利用者の介入回数（実行したのは手順を知る開発者で、介入は0）",
+          "R0・R1との比較（未実施。R0側の観測は #2018 のコメントにある）",
+          "初回の変更にかかる時間（手順1の前提として用意し、時間に含めていない）"
+        ]
+      }
+    ],
+    "comparison": {
+      "firstChangeTotalSeconds": [3.8, 3.3, 3.2],
+      "secondChangeWarmTotalSeconds": [3.5, 3.7],
+      "note": "暖機後の中央値は初回3.3秒・二回目3.7秒で、範囲が重なる。この機械時間では初回と二回目の差を主張しない。どちらも生成・ビルド・起動・取得の段が大半を占める。二回目のrun1（23.5秒）は生成モジュールの初回解決を含む外れ値で、比較には暖機後の2回を使う。"
+    }
+  },
+  "measuredScriptedRecovery": {
+    "date": "2026-12-16",
+    "revision": "c315a0f24a393f9a7f5fad7d6e9c9d174a3f235e",
+    "method": "手順0〜5を、わざと誤った値で一度失敗させてから復旧する一連の操作として3回実行し、段ごとの所要秒を測った。失敗は5つ（接続先のDB名の誤り、既存DBへの手順0再実行、誤った-pattern、誤った-rule、接続先なしの生成アプリ起動）。各失敗のあと、メッセージが示す候補・変数・対処だけを使って復旧し、最後に生成画面とCLIの明細キーが一致することを確かめた。各runは新しいDB（誤った名前のDB、本体、再実行用の2つ目）を使う。",
+    "environment": "Windows 11、Go（go.modの要求版）、実PostgreSQL 17.12、同一マシン、Goビルドキャッシュ暖機後。",
+    "operator": "手順を知る開発者による**スクリプト化された誤り**。初見の自然な誤りではない。",
+    "stages": [
+      "1-failure-and-recovery-connection",
+      "2-failure-and-recovery-rerun",
+      "3-failure-and-recovery-pattern",
+      "4-failure-and-recovery-rule",
+      "5-failure-and-recovery-connection-startup"
+    ],
+    "runs": [
+      {
+        "run": 1,
+        "totalSeconds": 15.1,
+        "stages": {
+          "1-failure-and-recovery-connection": 1.3,
+          "2-failure-and-recovery-rerun": 8.1,
+          "3-failure-and-recovery-pattern": 0.8,
+          "4-failure-and-recovery-rule": 3.2,
+          "5-failure-and-recovery-connection-startup": 1.5
+        },
+        "failures": [
+          {
+            "failure": "wrong connection",
+            "code": "psql exit 2",
+            "message": "psql: FATAL: データベース\"tei_recov_typo_1\"は存在しません（接続先のDB名が無い）",
+            "recovery": "その名前でDBを作り、手順0をそのDBに対して実行した"
+          },
+          {
+            "failure": "step 0 rerun on a seeded database",
+            "code": "psql exit 3",
+            "message": "ERROR: リレーション\"order_lines\"はすでに存在します（-1で巻き戻る）",
+            "recovery": "2つ目のDBを作り、手順0をそこへ実行した"
+          },
+          {
+            "failure": "wrong -pattern",
+            "code": "VIEW_FAILED",
+            "message": "application pattern order_entry.order_lineが見つかりません; application order_entryのpattern: order_entry.customer_reference, order_entry.order_lines, order_entry.order_lines_from_day, order_entry.order_record, order_entry.recent_orders, order_entry.submit_order",
+            "recovery": "メッセージの一覧からorder_entry.order_linesを選んで読み直した"
+          },
+          {
+            "failure": "wrong -rule",
+            "code": "WORKSPACE_LOAD_FAILED",
+            "message": "Rule sales.order_line.qty_positive is not declared in the Workspace; declared Rules: sales.order.lines.line_number_unique, sales.order_line.line_number_positive, sales.order_line.quantity_positive, sales.order_line.unit_price_positive",
+            "recovery": "一覧の規則を選んで再生成した"
+          },
+          {
+            "failure": "generated app started with no connection",
+            "code": "HTTP 503",
+            "message": "reader sales_core/sales_core.order_line/find_by_order/sql/postgres needs a PostgreSQL connection in TEI_TARGET_PG_DSN",
+            "recovery": "TEI_TARGET_PG_DSNを設定して起動し直した"
+          }
+        ],
+        "checks": [
+          "生成画面の見出しの先頭列が sales.order_line.order_line_id（明細の主キー）である",
+          "受注1002で、画面のキー列は 4・5 で、同時に読んだCLIの key 4・5 と一致する",
+          "受注1002で、表示位置は 1・2 で、明細のキー 4・5 とは異なる",
+          "5つの失敗のあと、手順5の生成画面まで到達し、期待どおりの答えを確認した"
+        ]
+      },
+      {
+        "run": 2,
+        "totalSeconds": 6.5,
+        "stages": {
+          "1-failure-and-recovery-connection": 0.7,
+          "2-failure-and-recovery-rerun": 1.6,
+          "3-failure-and-recovery-pattern": 0.4,
+          "4-failure-and-recovery-rule": 1.7,
+          "5-failure-and-recovery-connection-startup": 1.8
+        },
+        "failures": [
+          {
+            "failure": "wrong connection",
+            "code": "psql exit 2",
+            "message": "psql: FATAL: データベース\"tei_recov_typo_2\"は存在しません（接続先のDB名が無い）",
+            "recovery": "その名前でDBを作り、手順0をそのDBに対して実行した"
+          },
+          {
+            "failure": "step 0 rerun on a seeded database",
+            "code": "psql exit 3",
+            "message": "ERROR: リレーション\"order_lines\"はすでに存在します（-1で巻き戻る）",
+            "recovery": "2つ目のDBを作り、手順0をそこへ実行した"
+          },
+          {
+            "failure": "wrong -pattern",
+            "code": "VIEW_FAILED",
+            "message": "application pattern order_entry.order_lineが見つかりません; application order_entryのpattern: order_entry.customer_reference, order_entry.order_lines, order_entry.order_lines_from_day, order_entry.order_record, order_entry.recent_orders, order_entry.submit_order",
+            "recovery": "メッセージの一覧からorder_entry.order_linesを選んで読み直した"
+          },
+          {
+            "failure": "wrong -rule",
+            "code": "WORKSPACE_LOAD_FAILED",
+            "message": "Rule sales.order_line.qty_positive is not declared in the Workspace; declared Rules: sales.order.lines.line_number_unique, sales.order_line.line_number_positive, sales.order_line.quantity_positive, sales.order_line.unit_price_positive",
+            "recovery": "一覧の規則を選んで再生成した"
+          },
+          {
+            "failure": "generated app started with no connection",
+            "code": "HTTP 503",
+            "message": "reader sales_core/sales_core.order_line/find_by_order/sql/postgres needs a PostgreSQL connection in TEI_TARGET_PG_DSN",
+            "recovery": "TEI_TARGET_PG_DSNを設定して起動し直した"
+          }
+        ],
+        "checks": [
+          "生成画面の見出しの先頭列が sales.order_line.order_line_id（明細の主キー）である",
+          "受注1002で、画面のキー列は 4・5 で、同時に読んだCLIの key 4・5 と一致する",
+          "受注1002で、表示位置は 1・2 で、明細のキー 4・5 とは異なる",
+          "5つの失敗のあと、手順5の生成画面まで到達し、期待どおりの答えを確認した"
+        ]
+      },
+      {
+        "run": 3,
+        "totalSeconds": 7.5,
+        "stages": {
+          "1-failure-and-recovery-connection": 0.7,
+          "2-failure-and-recovery-rerun": 1.1,
+          "3-failure-and-recovery-pattern": 0.6,
+          "4-failure-and-recovery-rule": 3.1,
+          "5-failure-and-recovery-connection-startup": 1.7
+        },
+        "failures": [
+          {
+            "failure": "wrong connection",
+            "code": "psql exit 2",
+            "message": "psql: FATAL: データベース\"tei_recov_typo_3\"は存在しません（接続先のDB名が無い）",
+            "recovery": "その名前でDBを作り、手順0をそのDBに対して実行した"
+          },
+          {
+            "failure": "step 0 rerun on a seeded database",
+            "code": "psql exit 3",
+            "message": "ERROR: リレーション\"order_lines\"はすでに存在します（-1で巻き戻る）",
+            "recovery": "2つ目のDBを作り、手順0をそこへ実行した"
+          },
+          {
+            "failure": "wrong -pattern",
+            "code": "VIEW_FAILED",
+            "message": "application pattern order_entry.order_lineが見つかりません; application order_entryのpattern: order_entry.customer_reference, order_entry.order_lines, order_entry.order_lines_from_day, order_entry.order_record, order_entry.recent_orders, order_entry.submit_order",
+            "recovery": "メッセージの一覧からorder_entry.order_linesを選んで読み直した"
+          },
+          {
+            "failure": "wrong -rule",
+            "code": "WORKSPACE_LOAD_FAILED",
+            "message": "Rule sales.order_line.qty_positive is not declared in the Workspace; declared Rules: sales.order.lines.line_number_unique, sales.order_line.line_number_positive, sales.order_line.quantity_positive, sales.order_line.unit_price_positive",
+            "recovery": "一覧の規則を選んで再生成した"
+          },
+          {
+            "failure": "generated app started with no connection",
+            "code": "HTTP 503",
+            "message": "reader sales_core/sales_core.order_line/find_by_order/sql/postgres needs a PostgreSQL connection in TEI_TARGET_PG_DSN",
+            "recovery": "TEI_TARGET_PG_DSNを設定して起動し直した"
+          }
+        ],
+        "checks": [
+          "生成画面の見出しの先頭列が sales.order_line.order_line_id（明細の主キー）である",
+          "受注1002で、画面のキー列は 4・5 で、同時に読んだCLIの key 4・5 と一致する",
+          "受注1002で、表示位置は 1・2 で、明細のキー 4・5 とは異なる",
+          "5つの失敗のあと、手順5の生成画面まで到達し、期待どおりの答えを確認した"
+        ]
+      }
+    ],
+    "summary": {
+      "minSeconds": 6.5,
+      "medianSeconds": 7.5,
+      "maxSeconds": 15.1,
+      "warmMinSeconds": 6.5,
+      "warmMaxSeconds": 7.5,
+      "scriptedFailuresPerRun": 5,
+      "recoveriesPerRun": 5
+    },
+    "notes": [
+      "run1の15.1秒は、手順0を2つのDBへ適用する初回の経路を含む。run2・run3は6.5・7.5秒。",
+      "**5つの失敗はどれも、表示されたメッセージだけで復旧できた。** 手順書・Issue・他セッションの知識を参照せずに、候補一覧・変数名・終了コードから次の値を選んでいる。"
+    ],
+    "doesNotMeasure": [
+      "人間の読解・判断の時間（機械の実行時間だけを測った）",
+      "初見利用者の自然な誤りと介入回数（誤りはスクリプトで与え、候補は既知だった）",
+      "R0・R1との比較（未実施）",
+      "誤りに気づくまでの時間（気づきは与えられている）"
+    ]
+  },
+  "measuredFreshAISession": {
+    "date": "2026-12-16",
+    "revision": "c9f33f3cd8bb7e15ad903ba44cbd7a8f41ee869f",
+    "scenario": "過去のセッションの知識を持たない新しいAIセッションに、公開手順 docs/first-change.md だけを渡して手順0〜5を初回実行させた。",
+    "given": [
+      "origin/main の新しい作業ツリー（変更禁止。成果物はscratch配下）",
+      "空の使い捨てPostgreSQL（接続先DSNのみ）",
+      "Windows（PowerShell）であること",
+      "成果物とコマンドログの置き場所"
+    ],
+    "notGiven": "TEIの仕様・規則名・障害の対処・過去のセッションの記録。探した文書は手順書が参照するものだけ。",
+    "run": {
+      "completedSteps": "0-5",
+      "sessionStart": "2026-12-16T20:58:50+09:00",
+      "sessionEnd": "2026-12-16T21:11:24+09:00",
+      "wallSeconds": 754,
+      "loggedCommands": 70,
+      "failedLogEntries": 16,
+      "distinctFailedCommands": 14,
+      "failures": [
+        {
+          "failure": "awk が無い",
+          "code": "CommandNotFoundException",
+          "resolution": "手順3のawk処理を、同じ検査と挿入を持つPowerShellへ置き換えた"
+        },
+        {
+          "failure": "サブコマンド無しでteiを実行",
+          "code": "usage (exit 2)",
+          "resolution": "欠陥ではない。名前付きのサブコマンドへ切り替えた"
+        },
+        {
+          "failure": "写しの入れ子",
+          "code": "WORKSPACE_LOAD_FAILED",
+          "resolution": "壊れた写しを消し、reference/workspace の中身を新しいディレクトリへ写した"
+        },
+        {
+          "failure": "シェルごとにDSNが消える",
+          "code": "VIEW_EXECUTION_FAILED",
+          "resolution": "各呼出しの前に TEI_VIEW_PG_DSN を設定し直した"
+        },
+        {
+          "failure": "pwsh -File でスクリプトを起動",
+          "code": "CommandNotFoundException",
+          "resolution": "プロセス内でdot-sourceして実行した"
+        },
+        {
+          "failure": "手順3未適用でのsource-index",
+          "code": "SUBJECT_NOT_FOUND",
+          "resolution": "手順3を適用した後に再実行し、単価規則の位置を取得した"
+        },
+        {
+          "failure": "PowerShell 5.1 のUTF-8解釈",
+          "code": "parse error",
+          "resolution": "日本語リテラルを含まないASCIIのみのスクリプトへ置き換えた"
+        },
+        {
+          "failure": "例を故意に食い違わせた検査",
+          "code": "RULE_EXAMPLE_MISMATCH",
+          "resolution": "例を not-satisfied に戻し、validate が ok に戻った"
+        },
+        {
+          "failure": "TEMPへの書き込み拒否",
+          "code": "TARGET_BUILD_FAILED",
+          "resolution": "TMP/TEMPを作業領域の下へ設定して再生成した"
+        }
+      ],
+      "ambiguities": [
+        {
+          "step": 0,
+          "quote": "Windowsでは、掲載した手順をそのまま実行するにはWSLなどのPOSIXシェルを使う。",
+          "question": "PowerShell 5.1への置き換えで通すことが許されるのか、WSLが必須なのか"
+        },
+        {
+          "step": 0,
+          "quote": "後述のPowerShellによる照合例は、…POSIXブロックの一部をそのまま置き換える手順ではない。",
+          "question": "手順0・1・3・5の完全なPowerShell版が無い"
+        },
+        {
+          "step": 1,
+          "quote": "if TEI_FIRST_WORKSPACE=\"$(mktemp -d)\" && … cp -R reference/workspace/. \"$TEI_FIRST_WORKSPACE/\"",
+          "question": "mktemp/cp のWindows相当が示されておらず、最初の写しで入れ子になった"
+        },
+        {
+          "step": 2,
+          "quote": "受注ごとに、`result.rows` の `key`…、`result.perRow`（行ごとの答え）…",
+          "question": "期待表は2規則だが、実際の perRow には line_number_positive も並ぶ"
+        },
+        {
+          "step": 4,
+          "quote": "この失敗を試した場合は、…元の `not-satisfied` に戻し…",
+          "question": "食い違いの実験が必須か任意か"
+        },
+        {
+          "step": 5,
+          "quote": "ブラウザで [受注1001](http://127.0.0.1:8080/?order_id=1001) を開く。",
+          "question": "ブラウザが無い環境ではHTTP取得でよいのか"
+        },
+        {
+          "step": 5,
+          "quote": "Windowsで手順5を実行する場合の二点。…上の POSIX ブロックの `\"$work/app\" -serve` はそのままでは貼り付けられない。",
+          "question": "生成から起動・確認までの完全なPowerShell列が無い"
+        }
+      ],
+      "evidence": [
+        "view 1001 rowCount=3, 1002=2, 1003=0（追加前後とも）",
+        "手順4の照合: perLine diff 0 / perOrder match / coverage complete",
+        "生成画面: HTTP 200、3行、見出し先頭列 sales.order_line.order_line_id、キー 1・2・3",
+        "生成物の digest sha256:7e5da51d… を起動前に照合",
+        "リポジトリの追跡ファイルは未変更（git status 空）"
+      ],
+      "failuresListed": 9,
+      "failuresNote": "14件の失敗のうち代表9件を列挙した。残りは同じ型の再試行（写しの入れ子・DSN消失・手順3未適用のsource-index）。"
+    },
+    "parentVerification": [
+      "親は実行ログ70行と成果物を読み、view の rowCount（3/2/0）と画面HTMLの見出し・3行、手順4の照合結果（perLine diff 0・perOrder match）を確認した",
+      "親は手順書を直した（Windowsの写し・TEMP・perRowのキー・WSL不要の明記）。修正後に同じ手順を通す再実行は未実施"
+    ],
+    "doesNotMeasure": [
+      "人間の初見利用者（実行したのは新しいAIセッションであり、人間の読解・判断の時間は測っていない）",
+      "AIの文脈量・トークン数・費用（セッションの時間とコマンド数だけを記録した）",
+      "R0・R1との比較（未実施）",
+      "指示の与え方の差（DSNとWindowsであること、成果物の置き場所は親が与えた）",
+      "1回のセッションのみ（3回の反復は未実施）",
+      "修正後の手順書での再実行（未実施）"
+    ],
+    "notes": [
+      "失敗14件はすべて、表示されたメッセージと手順書の記載だけで解消できた。手順書に無い障害は2つ（TEMP書き込み拒否、PowerShell 5.1のUTF-8解釈）で、どちらも環境側の対処で解消した。",
+      "手順書の7つの曖昧点のうち、3つ（Windowsの写し・TEMP・WSL不要の明記）と1つ（perRowの余分なキー）をこの計測の直後に手順書へ反映した。"
+    ]
   }
 }

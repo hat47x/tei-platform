@@ -230,9 +230,22 @@ func RunPlanBound(ctx context.Context, plan semantic.RunPlan, keyValues []string
 	}
 	var done []string
 	var unresolved []string
+	// unresolvedAt names the attempt that left each unresolved operation's
+	// effect unknown. It travels with the unresolved list so a later lookup asks
+	// the attempt that actually sent, not merely the latest attempt: an attempt
+	// may do nothing but look, and asking it would find nothing.
+	unresolvedAt := map[string]int{}
 	if decision.Action == runlog.Resume {
 		done = append([]string(nil), last.Steps...)
 		unresolved = append([]string(nil), last.Unresolved...)
+		for _, operation := range unresolved {
+			// The record names the attempt that sent when it can. A record
+			// written before the field existed offers only its own attempt,
+			// and the resolver reports that it could not tell the sender.
+			if attempt := last.UnresolvedAttempts[operation]; attempt > 0 {
+				unresolvedAt[operation] = attempt
+			}
+		}
 	}
 
 	record := runlog.Record{
@@ -243,10 +256,10 @@ func RunPlanBound(ctx context.Context, plan semantic.RunPlan, keyValues []string
 		FenceEpoch:     decision.FenceEpoch,
 		Status:         runlog.Running,
 		Steps:          append([]string(nil), done...),
-		Unresolved:     append([]string(nil), unresolved...),
 		PlanRevision:   binding.PlanRevision,
 		SourceRevision: binding.SourceRevision,
 	}
+	keepUnresolved(&record, unresolved, unresolvedAt)
 	if err := journal.Append(record); err != nil {
 		return decision, nil, err
 	}
@@ -275,7 +288,7 @@ func RunPlanBound(ctx context.Context, plan semantic.RunPlan, keyValues []string
 				done = appendUnique(done, string(operation))
 				unresolved = removeStep(unresolved, string(operation))
 				record.Steps = append([]string(nil), done...)
-				record.Unresolved = append([]string(nil), unresolved...)
+				keepUnresolved(&record, unresolved, unresolvedAt)
 				results = append(results, StepResult{
 					Operation: string(operation),
 					Status:    string(StepSettled),
@@ -287,7 +300,7 @@ func RunPlanBound(ctx context.Context, plan semantic.RunPlan, keyValues []string
 				// The effect did not land. Clearing it lets this attempt run
 				// the step normally.
 				unresolved = removeStep(unresolved, string(operation))
-				record.Unresolved = append([]string(nil), unresolved...)
+				keepUnresolved(&record, unresolved, unresolvedAt)
 				break
 			}
 			// Nothing was learned: the run stops again. C4 keeps the reason in
@@ -300,7 +313,7 @@ func RunPlanBound(ctx context.Context, plan semantic.RunPlan, keyValues []string
 				Detail:    answer.detail,
 			})
 			record.Status = runlog.Blocked
-			record.Unresolved = append([]string(nil), unresolved...)
+			keepUnresolved(&record, unresolved, unresolvedAt)
 			if err := appendIfOwned(journal, record, results); err != nil {
 				return decision, results, err
 			}
@@ -348,6 +361,8 @@ func RunPlanBound(ctx context.Context, plan semantic.RunPlan, keyValues []string
 			// instead of reprocessing it blind.
 			if result.EffectUnknown {
 				record.Unresolved = appendUnique(record.Unresolved, string(operation))
+				unresolvedAt[string(operation)] = record.Attempt
+				keepUnresolved(&record, record.Unresolved, unresolvedAt)
 			}
 			if err := appendIfOwned(journal, record, results); err != nil {
 				return decision, results, err
@@ -365,6 +380,23 @@ func RunPlanBound(ctx context.Context, plan semantic.RunPlan, keyValues []string
 		return decision, results, err
 	}
 	return decision, results, nil
+}
+
+// keepUnresolved writes the unresolved list and the attempt each entry came
+// from, so a later lookup asks the attempt that sent rather than the latest one.
+func keepUnresolved(record *runlog.Record, unresolved []string, unresolvedAt map[string]int) {
+	record.Unresolved = append([]string(nil), unresolved...)
+	if len(unresolved) == 0 {
+		record.UnresolvedAttempts = nil
+		return
+	}
+	attempts := map[string]int{}
+	for _, operation := range unresolved {
+		if attempt := unresolvedAt[operation]; attempt > 0 {
+			attempts[operation] = attempt
+		}
+	}
+	record.UnresolvedAttempts = attempts
 }
 
 // joinDetail appends a reason to a step's detail without losing what the step

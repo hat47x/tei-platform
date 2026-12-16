@@ -296,7 +296,7 @@ func lifecycleDeploymentDomain(world ir.World, args lifecycleStatusArgs) (lifecy
 	}
 	env, ok := lifecycleEnvironment(world, environmentID)
 	if !ok {
-		return lifecycleDomain{}, fmt.Errorf("workspace declares no environment %s", environmentID)
+		return lifecycleDomain{}, fmt.Errorf("%s", noEnvironmentMessage(world, environmentID))
 	}
 	detail := lifecycleDeploymentDetail{Configuration: deploystatus.Configured(env)}
 	domain := lifecycleDomain{
@@ -372,7 +372,7 @@ func lifecyclePluginDomain(world ir.World, args lifecycleStatusArgs) (lifecycleD
 	}
 	env, ok := lifecycleEnvironment(world, environmentID)
 	if !ok {
-		return lifecycleDomain{}, fmt.Errorf("workspace declares no environment %s", environmentID)
+		return lifecycleDomain{}, fmt.Errorf("%s", noEnvironmentMessage(world, environmentID))
 	}
 	lock, err := decodePluginLockFile(args.pluginLock)
 	if err != nil {
