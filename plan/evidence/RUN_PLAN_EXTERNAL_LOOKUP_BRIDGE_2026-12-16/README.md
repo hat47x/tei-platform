@@ -38,7 +38,7 @@ worktree `tei-wt-delg15`、branch `feat/remote-lookup-resolver-1216`、base `e32
 | 記録あり（observed、`-lookup-observed-means applied`） | 段 `settled` |
 | 供給者が照会を403で拒否（error） | 段 `blocked`、detail に could not tell と 403（終了0を成功と読まない） |
 
-公開文書は資格情報を運ばない: binding が環境変数名（例の `TEI_SUPPLY_CREDENTIAL`）を名指し、値は環境から読む（401で失敗することを実測して確認）。
+run plan の宣言で Workspace の指紋（`worldFingerprint`・`modelRevision`）が変わるため、`examples/remote-supply/published/supply-answers.openapi.json` を導出から再生成した（差分は2つの指紋だけで、開示する意味・操作は不変。`TestPublishedDocumentMatchesTheDerivation` が一致を固定）。公開文書は資格情報を運ばない: binding が環境変数名（例の `TEI_SUPPLY_CREDENTIAL`）を名指し、値は環境から読む（401で失敗することを実測して確認）。
 
 ## 区別の保持
 
