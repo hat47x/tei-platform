@@ -53,6 +53,12 @@ type PreflightStep struct {
 	Operation string     `json:"operation"`
 	Status    StepStatus `json:"status"`
 	Detail    string     `json:"detail,omitempty"`
+	// InputsNotRead names the supplied values this step's capability does not
+	// declare. A plan has one value map for every step, so a name another step
+	// declares would otherwise be carried here and ignored without a word.
+	// Naming it makes the drop visible; it does not refuse the run, because a
+	// shared map is a legitimate way to drive a plan.
+	InputsNotRead []string `json:"inputsNotRead,omitempty"`
 }
 
 // Preflight is what a plan would do, decided without running anything.
@@ -191,6 +197,13 @@ type PreflightRequest struct {
 	// from Attempt name the same operation identically. Supplying Resolve
 	// instead keeps the caller in charge of the mapping.
 	LifecycleStore command.StageLifecycle
+	// Values are the operation input values the caller would run with, keyed
+	// by input name. They are read only to report, per step, which supplied
+	// names that step's capability does not declare: a step carries only
+	// what it declares, so the rest would be ignored without a word. An
+	// empty map reports nothing, which is "not checked" rather than "every
+	// value is read".
+	Values map[string]string
 }
 
 // PreflightRun decides what the plan would do, without doing it.
@@ -387,6 +400,20 @@ func PreflightRun(req PreflightRequest) (Preflight, error) {
 			}
 		}
 		out.Steps = append(out.Steps, PreflightStep{Operation: string(operation), Status: StepReady})
+	}
+
+	// A step carries only the inputs its capability declares, so a value
+	// supplied for another step would otherwise be dropped without a word.
+	// The report names it; it does not refuse the run, because one shared
+	// map driving several steps is a legitimate way to call a plan.
+	if len(req.Values) > 0 {
+		for i := range out.Steps {
+			capability, ok := declaredCapabilityPointer(req.World, core.CanonicalID(out.Steps[i].Operation))
+			if !ok {
+				continue
+			}
+			out.Steps[i].InputsNotRead = InputsNotReadByStep(capability, req.Values)
+		}
 	}
 
 	out.Runnable = out.StopAt == ""

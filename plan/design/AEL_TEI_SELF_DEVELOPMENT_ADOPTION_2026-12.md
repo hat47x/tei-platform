@@ -22,7 +22,7 @@
 
 **動く（合成試験と実CLIで確認）**: 宣言の厳格な読み取り、Goパッケージの被覆・重複、層に反する依存、`go.mod`にない外部モジュール、禁止import・記号、規約、検証条件の存在とargv実行、`scope`による読み取り範囲の報告。`internal/ael`の試験と`cmd/tei`のCLI契約試験が通る。
 
-**動く（実リポジトリで確認）**: `origin/main`を統合したブランチで `tei ael check -root . -format text` が `packages=592 components=5 rules=11 findings=0 errors=0 warnings=0`、`status: clean`、終了コード0を返した（CIのrepository-health内の記録）。CIの健康確認では`TEI_AEL_VERIFY=1`で`tei ael verify`も実行する。
+**動く（実リポジトリで確認）**: `origin/main`から切ったブランチで `tei ael check -root . -format text` が `packages=670 components=7 rules=12 findings=0 errors=0 warnings=0`、`status: clean`、終了コード0を返した（`scope`は`roots=. files=6793 build-tagged-skipped=101 nested-modules=3`）。CIの健康確認では`TEI_AEL_VERIFY=1`で`tei ael verify`も実行する。当初の宣言は5構成単位・5roots（599パッケージ）だったが、完全な被覆へ移したことで7構成単位・670パッケージになった（§完全な被覆）。
 
 **採用した設計判断**:
 1. 構成単位は、現行文書が示す製品の粒度（`cmd`、`core`、`internal`、`plugins`、`tools`）を基本にしつつ、`internal/ael`を`architecture-checker`として分離した。実測で`internal/ael`はTEIのどのパッケージもimportせず、importするのは`cmd/tei`だけで、製品の意味・永続化・生成から独立している。`internal/`の残りは密に相互依存しているため、追加の下位分割は実測した依存辺と設計文書の裏付けが揃うまで行わない。推測の分割で依存の実態を隠さない。
@@ -96,18 +96,6 @@ AELを他の機構と混同しないため、何がどの対象を扱うかを�
 | `tei-docs-plan-ci.yml` | `plan/`・`docs/`のみの変更向け（`repository-health-check.sh --docs-only`） | AELは実行しない。`--docs-only`分支にcheck/verify/discoveryを置かない設計（#8835） |
 | `plan/NOW.md` | 製品到達点の優先順位 | AELは現れない。AELは到達点そのものではなく、多数並列開発で変更の適合性を継続確認するための基盤 |
 
-### 次の追補で確認すべきこと
-
-- `internal/`の下位分割は、実測した依存辺と設計文書の裏付けが揃ってから。本追記の時点では#8915の`packages`差分（599→597）以上の情報が出ていない。
-- AELの宣言を変更するPRでは、`go test ./internal/ael`と`go test -run TestAEL ./cmd/tei`を`tei ael verify`が実行する。CI（Linux）では実行でき、Windows実行環境ではcommand条件が`%TEMP%`で失敗することを記録済み。
-
-## 根拠
-
-- `internal/ael`の試験: 宣言の拒否、被覆・重複、層違反、モジュール方針、規約、検証条件、出力パイプの待機、期限。
-- `cmd/tei`のCLI契約試験: 発見面の記録、引数拒否のJSON、`tei commands`の整合。
-- CI `repository-health`: `gofmt`、`go build ./...`、`go vet ./...`、`go test ./...`、`tei validate`、`tei ael check`、`tei ael verify`（`TEI_AEL_VERIFY=1`）、ADR索引。
-- [PR #8805](https://github.com/hat47x/tei-platform/pull/8805)。
-
 ### 完全な被覆へ移した決断（2026-12-16）
 
 `roots` を五つの樹の列挙から `["."]`（リポジトリ直下）へ変えた。理由は、被覆規則を「読んでいないものが適合として扱われる」状況から守るためです。以前の宣言は`cmd`・`core`・`internal`・`plugins`・`tools`しか読んでおらず、`reference/`・`research/`・`examples/`・`plan/`・`spikes/`・`templates/`・`tmp_repro/`の483ファイルは見えていませんでした。それらの樹が`tei/internal`を760回importしていることは、測定するまで気付かれませんでした。
@@ -159,6 +147,18 @@ Pluginや外部HarnessからAELを呼ぶ経路は、CLI（`tei ael check`）が�
 
 この実測は mapping の提案であって、四層の否定ではありません。将来 `internal/` を分割するなら、この辺のどこを残すかの設計判断が必要です。
 
+## 根拠
+
+- `internal/ael`の試験: 宣言の拒否、被覆・重複、層違反、モジュール方針、規約、検証条件、出力パイプの待機、期限。
+- `cmd/tei`のCLI契約試験: 発見面の記録、引数拒否のJSON、`tei commands`の整合。
+- CI `repository-health`: `gofmt`、`go build ./...`、`go vet ./...`、`go test ./...`、`tei validate`、`tei ael check`、`tei ael verify`（`TEI_AEL_VERIFY=1`）、ADR索引。
+- [PR #8805](https://github.com/hat47x/tei-platform/pull/8805)、[#8835](https://github.com/hat47x/tei-platform/pull/8835)、[#8878](https://github.com/hat47x/tei-platform/pull/8878)、[#8992](https://github.com/hat47x/tei-platform/pull/8992)、[#9007](https://github.com/hat47x/tei-platform/pull/9007)。
+- AELの宣言を変更するPRでは、`go test ./internal/ael`と`go test -run TestAEL ./cmd/tei`を`tei ael verify`が実行する。CI（Linux）では実行でき、Windows実行環境ではcommand条件が`%TEMP%`で失敗する（§検査が確かめない範囲）。
+
 ## 結論を出していない範囲
 
-`internal/`の下位構成、層の追加、非Go資産のAEL検査、`verify`のサンドボックス化、生成物の規約は未実装である。これらを実装するときは、宣言・docs/ael.md・この文書・試験を同じ変更で更新する。
+- `internal/`の下位分割。§`docs/architecture.md` の四層が internal/ の依存順序ではない（実測）に、辺の実測とともに記録済み。分割するなら、その辺のどこを残すかの設計判断が必要。
+- 非Go資産のAEL検査。§AELが観測できない制約の実例（#8529）に、doc commentの例と反例を記録済み。
+- `reference`構成単位（70パッケージ）への規約拡大。§reference構成単位の規約はまだ広げていない（実測した負債）に、警告35件の再測定方法を記録済み。
+- `verify`のサンドボックス化、生成物の規約、別プラットフォーム固有の依存。
+- これらを実装するときは、宣言・docs/ael.md・この文書・試験を同じ変更で更新する。
