@@ -499,11 +499,14 @@
       "pattern": "^TestOrgCaseRunPlan",
       "tests": [
         "TestOrgCaseRunPlanBlockedLaterStepRetainsEarlierToySideEffect",
+        "TestOrgCaseRunPlanCannotCheckSingletonIsNotFree",
+        "TestOrgCaseRunPlanCompletedRunIsNotASingletonConflict",
         "TestOrgCaseRunPlanDelegationEligibilityIsNotADecision",
         "TestOrgCaseRunPlanDoesNotInferMissingHostGrantCheck",
         "TestOrgCaseRunPlanObserverPresenceDoesNotProveAfterCommitEffect",
         "TestOrgCaseRunPlanReceiptIsTheBoundarysAnswerNotAProviderEffect",
-        "TestOrgCaseRunPlanReceiptRequirementIsNotAHostGrantCheck"
+        "TestOrgCaseRunPlanReceiptRequirementIsNotAHostGrantCheck",
+        "TestOrgCaseRunPlanSingletonIsOneJournalsViewNotADistributedLock"
       ]
     },
     {
