@@ -596,6 +596,11 @@ func main() {
 	runPlanTimeZone := fs.String("time-zone", "", "run-plan: IANA zone the business date is read in; required with -business-date")
 	runPlanHolidays := fs.String("holidays", "", "run-plan: JSON array of YYYY-MM-DD dates the calendar excludes (business data, supplied by the caller)")
 	runPlanOutputDSN := fs.String("output-dsn", "", "run-plan: PostgreSQL DSN; when set, also count each declared output's rows (reads business data, so it is opt-in)")
+	runPlanLookupBinding := fs.String("lookup-binding", "", "run-plan: external call Binding JSON for a delegated operation's result inquiry; with it, an unresolved delegated step is looked up through the external call boundary")
+	runPlanLookupDocument := fs.String("lookup-document", "", "run-plan: published contract JSON the -lookup-binding lookup request belongs to")
+	runPlanLookupOperation := fs.String("lookup-operation", "", "run-plan: imported operation the lookup addresses; needed when -lookup-document declares several")
+	runPlanLookupKeyTemplate := fs.String("lookup-key-template", "", "run-plan: identity template of the earlier attempt's send; {operation} and {runKey} are known (default {operation})")
+	runPlanLookupObserved := fs.String("lookup-observed-means", "blocked", "run-plan: what an observed inquiry answer means for the earlier attempt's effect: blocked (undecided, the default), applied, or not-applied")
 	runPlanLifecyclePath := fs.String("lifecycle", "", "run-plan: command lifecycle state JSON; when set, the preflight reports what a lookup of an unresolved operation would conclude (read only)")
 	runPlanExecute := fs.Bool("execute", false, "run-plan: with -run-log and -application, run the plan through the command boundary after the preflight says it is runnable")
 	runPlanStoreDSN := fs.String("store-dsn", "", "run-plan: with -execute, PostgreSQL DSN the declared effects are applied to (reads and writes business data, so it is opt-in)")
@@ -1431,24 +1436,29 @@ func main() {
 	// would answer `unsupported command run-plan`.
 	if command == "run-plan" {
 		code, err := runRunPlanCommand(runPlanInputs{
-			Workspace:       *workspacePath,
-			Plan:            *runPlanID,
-			Inputs:          runPlanInputPairs,
-			Periods:         *periodStates,
-			PeriodFile:      *periodStatePath,
-			RunLogPath:      *runPlanLogPath,
-			BusinessDate:    *runPlanBusinessDate,
-			TimeZone:        *runPlanTimeZone,
-			Holidays:        *runPlanHolidays,
-			OutputDSN:       *runPlanOutputDSN,
-			LifecyclePath:   *runPlanLifecyclePath,
-			Execute:         *runPlanExecute,
-			OperationInputs: runPlanOperationPairs,
-			Breakpoints:     runPlanBreakpoints,
-			StoreDSN:        *runPlanStoreDSN,
-			StoreConfirm:    *runPlanStoreConfirm,
-			GrantEnv:        *runPlanGrantEnv,
-			Application:     *applicationID,
+			Workspace:           *workspacePath,
+			Plan:                *runPlanID,
+			Inputs:              runPlanInputPairs,
+			Periods:             *periodStates,
+			PeriodFile:          *periodStatePath,
+			RunLogPath:          *runPlanLogPath,
+			BusinessDate:        *runPlanBusinessDate,
+			TimeZone:            *runPlanTimeZone,
+			Holidays:            *runPlanHolidays,
+			OutputDSN:           *runPlanOutputDSN,
+			LifecyclePath:       *runPlanLifecyclePath,
+			LookupBindingPath:   *runPlanLookupBinding,
+			LookupDocumentPath:  *runPlanLookupDocument,
+			LookupOperation:     *runPlanLookupOperation,
+			LookupKeyTemplate:   *runPlanLookupKeyTemplate,
+			LookupObservedMeans: *runPlanLookupObserved,
+			Execute:             *runPlanExecute,
+			OperationInputs:     runPlanOperationPairs,
+			Breakpoints:         runPlanBreakpoints,
+			StoreDSN:            *runPlanStoreDSN,
+			StoreConfirm:        *runPlanStoreConfirm,
+			GrantEnv:            *runPlanGrantEnv,
+			Application:         *applicationID,
 		}, os.Stdout)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -1817,24 +1827,29 @@ func main() {
 		// Dispatched earlier, before the shared result-envelope branch: its
 		// inputs are its own flags, not the shared -workspace/-environment set.
 		code, err := runRunPlanCommand(runPlanInputs{
-			Workspace:       *workspacePath,
-			Plan:            *runPlanID,
-			Inputs:          runPlanInputPairs,
-			Periods:         *periodStates,
-			PeriodFile:      *periodStatePath,
-			RunLogPath:      *runPlanLogPath,
-			BusinessDate:    *runPlanBusinessDate,
-			TimeZone:        *runPlanTimeZone,
-			Holidays:        *runPlanHolidays,
-			OutputDSN:       *runPlanOutputDSN,
-			LifecyclePath:   *runPlanLifecyclePath,
-			Execute:         *runPlanExecute,
-			OperationInputs: runPlanOperationPairs,
-			Breakpoints:     runPlanBreakpoints,
-			StoreDSN:        *runPlanStoreDSN,
-			StoreConfirm:    *runPlanStoreConfirm,
-			GrantEnv:        *runPlanGrantEnv,
-			Application:     *applicationID,
+			Workspace:           *workspacePath,
+			Plan:                *runPlanID,
+			Inputs:              runPlanInputPairs,
+			Periods:             *periodStates,
+			PeriodFile:          *periodStatePath,
+			RunLogPath:          *runPlanLogPath,
+			BusinessDate:        *runPlanBusinessDate,
+			TimeZone:            *runPlanTimeZone,
+			Holidays:            *runPlanHolidays,
+			OutputDSN:           *runPlanOutputDSN,
+			LifecyclePath:       *runPlanLifecyclePath,
+			LookupBindingPath:   *runPlanLookupBinding,
+			LookupDocumentPath:  *runPlanLookupDocument,
+			LookupOperation:     *runPlanLookupOperation,
+			LookupKeyTemplate:   *runPlanLookupKeyTemplate,
+			LookupObservedMeans: *runPlanLookupObserved,
+			Execute:             *runPlanExecute,
+			OperationInputs:     runPlanOperationPairs,
+			Breakpoints:         runPlanBreakpoints,
+			StoreDSN:            *runPlanStoreDSN,
+			StoreConfirm:        *runPlanStoreConfirm,
+			GrantEnv:            *runPlanGrantEnv,
+			Application:         *applicationID,
 		}, os.Stdout)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
