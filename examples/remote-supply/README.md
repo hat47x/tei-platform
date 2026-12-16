@@ -214,3 +214,9 @@ tei external-call -document examples/remote-supply/published/supply-answers.open
 ```
 
 行動は `tools/reference-remote-supply/key_basis_cli_test.go` が実CLIで固定する（dry-run は受信0回で `caller-asserted`、文書変種が別名の冪等ヘッダーを宣言すると `RERUN_KEY_NOT_DECLARED_BY_CONTRACT`）。
+
+## 補償は契約から導けない
+
+この公開文書は「何を・どこへ・どの型で送るか」と受理の状態コードを述べるが、**取消・補償の操作は宣言していない**。文書自身も `unresolved` で「成功時の答えは導出していない」と述べている。しかも取込み（`tei external-contract`）は、その文書自身の未解決を運ばない — 取込みの `unresolved` は「取り込めなかった欄」だけを並べるため、**取込みの沈黙は「文書が outcome を述べている」証拠にならない**。
+
+したがって、受理（202）だけを観測した段で「取消できる」と読むことはできない。補償を実行するか・何を戻すかは消費側の業務判断であり、この契約から条件を導かない。この非対称は `tools/reference-remote-supply/compensation_gap_test.go` が、公開文書と取込みの両方を読んで固定する。
