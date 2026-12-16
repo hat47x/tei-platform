@@ -190,10 +190,11 @@ tei run-plan -workspace examples/remote-supply -run-plan supply.answers \
   -lookup-binding binding.json \
   -lookup-document examples/remote-supply/published/supply-answers.openapi.json \
   -lookup-operation remote_supply.create.supply.inquiry \
-  -lookup-key-template 'attempt-1/{operation}'
+  -lookup-key-template '{attempt}/{operation}'
 ```
 
 `binding.json` は呼出し元の選択（起点URL・資格情報の環境変数名・タイムアウト・照会経路）であり、公開文書はそれを運ばない。資格情報の値は環境変数（例の `environment.tei` の `TEI_SUPPLY_CREDENTIAL`）から読む。行動は `tools/reference-remote-supply/plan_lookup_test.go` が実CLI・実HTTPで固定する。
+`{attempt}` は**実際に送出した試行**（run の記録の `unresolvedAttempts`）に置き換わる。直前の試行ではない——照会だけを行って止まった試行は送出していないので、その試行を問うと未発見から「未作用」と読み、送出済みの仕事を再実行してしまう。送出した試行を記録から特定できないときは、照会は行わず段で止まる。
 
 ## 再送の同一性は、公開文書が何を宣言しているかで決まる
 
@@ -214,3 +215,9 @@ tei external-call -document examples/remote-supply/published/supply-answers.open
 ```
 
 行動は `tools/reference-remote-supply/key_basis_cli_test.go` が実CLIで固定する（dry-run は受信0回で `caller-asserted`、文書変種が別名の冪等ヘッダーを宣言すると `RERUN_KEY_NOT_DECLARED_BY_CONTRACT`）。
+
+## 補償は契約から導けない
+
+この公開文書は「何を・どこへ・どの型で送るか」と受理の状態コードを述べるが、**取消・補償の操作は宣言していない**。文書自身も `unresolved` で「成功時の答えは導出していない」と述べている。しかも取込み（`tei external-contract`）は、その文書自身の未解決を運ばない — 取込みの `unresolved` は「取り込めなかった欄」だけを並べるため、**取込みの沈黙は「文書が outcome を述べている」証拠にならない**。
+
+したがって、受理（202）だけを観測した段で「取消できる」と読むことはできない。補償を実行するか・何を戻すかは消費側の業務判断であり、この契約から条件を導かない。この非対称は `tools/reference-remote-supply/compensation_gap_test.go` が、公開文書と取込みの両方を読んで固定する。

@@ -367,5 +367,345 @@
       "R0・R1との比較（未実施）",
       "誤りに気づくまでの時間（気づきは与えられている）"
     ]
+  },
+  "measuredFreshAISession": {
+    "date": "2026-12-16",
+    "revision": "c9f33f3cd8bb7e15ad903ba44cbd7a8f41ee869f",
+    "scenario": "過去のセッションの知識を持たない新しいAIセッションに、公開手順 docs/first-change.md だけを渡して手順0〜5を初回実行させた。",
+    "given": [
+      "origin/main の新しい作業ツリー（変更禁止。成果物はscratch配下）",
+      "空の使い捨てPostgreSQL（接続先DSNのみ）",
+      "Windows（PowerShell）であること",
+      "成果物とコマンドログの置き場所"
+    ],
+    "notGiven": "TEIの仕様・規則名・障害の対処・過去のセッションの記録。探した文書は手順書が参照するものだけ。",
+    "run": {
+      "completedSteps": "0-5",
+      "sessionStart": "2026-12-16T20:58:50+09:00",
+      "sessionEnd": "2026-12-16T21:11:24+09:00",
+      "wallSeconds": 754,
+      "loggedCommands": 70,
+      "failedLogEntries": 16,
+      "distinctFailedCommands": 14,
+      "failures": [
+        {
+          "failure": "awk が無い",
+          "code": "CommandNotFoundException",
+          "resolution": "手順3のawk処理を、同じ検査と挿入を持つPowerShellへ置き換えた"
+        },
+        {
+          "failure": "サブコマンド無しでteiを実行",
+          "code": "usage (exit 2)",
+          "resolution": "欠陥ではない。名前付きのサブコマンドへ切り替えた"
+        },
+        {
+          "failure": "写しの入れ子",
+          "code": "WORKSPACE_LOAD_FAILED",
+          "resolution": "壊れた写しを消し、reference/workspace の中身を新しいディレクトリへ写した"
+        },
+        {
+          "failure": "シェルごとにDSNが消える",
+          "code": "VIEW_EXECUTION_FAILED",
+          "resolution": "各呼出しの前に TEI_VIEW_PG_DSN を設定し直した"
+        },
+        {
+          "failure": "pwsh -File でスクリプトを起動",
+          "code": "CommandNotFoundException",
+          "resolution": "プロセス内でdot-sourceして実行した"
+        },
+        {
+          "failure": "手順3未適用でのsource-index",
+          "code": "SUBJECT_NOT_FOUND",
+          "resolution": "手順3を適用した後に再実行し、単価規則の位置を取得した"
+        },
+        {
+          "failure": "PowerShell 5.1 のUTF-8解釈",
+          "code": "parse error",
+          "resolution": "日本語リテラルを含まないASCIIのみのスクリプトへ置き換えた"
+        },
+        {
+          "failure": "例を故意に食い違わせた検査",
+          "code": "RULE_EXAMPLE_MISMATCH",
+          "resolution": "例を not-satisfied に戻し、validate が ok に戻った"
+        },
+        {
+          "failure": "TEMPへの書き込み拒否",
+          "code": "TARGET_BUILD_FAILED",
+          "resolution": "TMP/TEMPを作業領域の下へ設定して再生成した"
+        }
+      ],
+      "ambiguities": [
+        {
+          "step": 0,
+          "quote": "Windowsでは、掲載した手順をそのまま実行するにはWSLなどのPOSIXシェルを使う。",
+          "question": "PowerShell 5.1への置き換えで通すことが許されるのか、WSLが必須なのか"
+        },
+        {
+          "step": 0,
+          "quote": "後述のPowerShellによる照合例は、…POSIXブロックの一部をそのまま置き換える手順ではない。",
+          "question": "手順0・1・3・5の完全なPowerShell版が無い"
+        },
+        {
+          "step": 1,
+          "quote": "if TEI_FIRST_WORKSPACE=\"$(mktemp -d)\" && … cp -R reference/workspace/. \"$TEI_FIRST_WORKSPACE/\"",
+          "question": "mktemp/cp のWindows相当が示されておらず、最初の写しで入れ子になった"
+        },
+        {
+          "step": 2,
+          "quote": "受注ごとに、`result.rows` の `key`…、`result.perRow`（行ごとの答え）…",
+          "question": "期待表は2規則だが、実際の perRow には line_number_positive も並ぶ"
+        },
+        {
+          "step": 4,
+          "quote": "この失敗を試した場合は、…元の `not-satisfied` に戻し…",
+          "question": "食い違いの実験が必須か任意か"
+        },
+        {
+          "step": 5,
+          "quote": "ブラウザで [受注1001](http://127.0.0.1:8080/?order_id=1001) を開く。",
+          "question": "ブラウザが無い環境ではHTTP取得でよいのか"
+        },
+        {
+          "step": 5,
+          "quote": "Windowsで手順5を実行する場合の二点。…上の POSIX ブロックの `\"$work/app\" -serve` はそのままでは貼り付けられない。",
+          "question": "生成から起動・確認までの完全なPowerShell列が無い"
+        }
+      ],
+      "evidence": [
+        "view 1001 rowCount=3, 1002=2, 1003=0（追加前後とも）",
+        "手順4の照合: perLine diff 0 / perOrder match / coverage complete",
+        "生成画面: HTTP 200、3行、見出し先頭列 sales.order_line.order_line_id、キー 1・2・3",
+        "生成物の digest sha256:7e5da51d… を起動前に照合",
+        "リポジトリの追跡ファイルは未変更（git status 空）"
+      ],
+      "failuresListed": 9,
+      "failuresNote": "14件の失敗のうち代表9件を列挙した。残りは同じ型の再試行（写しの入れ子・DSN消失・手順3未適用のsource-index）。"
+    },
+    "parentVerification": [
+      "親は実行ログ70行と成果物を読み、view の rowCount（3/2/0）と画面HTMLの見出し・3行、手順4の照合結果（perLine diff 0・perOrder match）を確認した",
+      "親は手順書を直した（Windowsの写し・TEMP・perRowのキー・WSL不要の明記）。修正後に同じ手順を通す再実行は未実施"
+    ],
+    "doesNotMeasure": [
+      "人間の初見利用者（実行したのは新しいAIセッションであり、人間の読解・判断の時間は測っていない）",
+      "AIの文脈量・トークン数・費用（セッションの時間とコマンド数だけを記録した）",
+      "R0・R1との比較（未実施）",
+      "指示の与え方の差（DSNとWindowsであること、成果物の置き場所は親が与えた）",
+      "1回のセッションのみ（3回の反復は未実施）",
+      "修正後の手順書での再実行（未実施）"
+    ],
+    "notes": [
+      "失敗14件はすべて、表示されたメッセージと手順書の記載だけで解消できた。手順書に無い障害は2つ（TEMP書き込み拒否、PowerShell 5.1のUTF-8解釈）で、どちらも環境側の対処で解消した。",
+      "手順書の7つの曖昧点のうち、3つ（Windowsの写し・TEMP・WSL不要の明記）と1つ（perRowの余分なキー）をこの計測の直後に手順書へ反映した。"
+    ],
+    "secondChange": {
+      "date": "2026-12-16",
+      "revision": "18f4bb3114a5c23e1c7011dbddad4a334a80bdc3",
+      "scenario": "同じ新しいAIセッションの立場で、公開手順 docs/second-change.md だけを渡して二回目の変更（単価規則の書換え）を実行させた。",
+      "given": [
+        "origin/main の新しい作業ツリー（変更禁止。成果物はscratch配下）",
+        "初回の変更を適用済みの作業領域（親が用意）",
+        "注文と明細が入った使い捨てPostgreSQL（DSN）",
+        "ビルド済みCLI",
+        "Windows（PowerShell）であることと、成果物・ログの置き場所"
+      ],
+      "notGiven": "TEIの仕様・規則名・古い規則の扱い・過去のセッションの記録。親は初回の変更を代行し、二回目の実行だけを測った。",
+      "run": {
+        "completedSteps": "second-change 1-4",
+        "sessionStart": "2026-12-16T22:17:23+09:00",
+        "sessionEnd": "2026-12-16T22:29:16+09:00",
+        "wallSeconds": 713,
+        "loggedCommands": 19,
+        "failedLogEntries": 4,
+        "distinctFailedCommands": 4,
+        "failuresListed": 4,
+        "failures": [
+          {
+            "failure": "Get-Command の誤った節",
+            "code": "exit 1",
+            "resolution": "正しい節に直して再実行した"
+          },
+          {
+            "failure": "BOM無しUTF-8の日本語スクリプト",
+            "code": "parse error",
+            "resolution": "UTF-8 BOM付きで保存し直し、REWRITE-OK を得た（ファイルは未変更のまま）"
+          },
+          {
+            "failure": "シェル間でDSNが消える",
+            "code": "VIEW_EXECUTION_FAILED",
+            "resolution": "TEI_VIEW_PG_DSNを設定して読み直した"
+          },
+          {
+            "failure": "古い規則IDへのsource-index",
+            "code": "SUBJECT_NOT_FOUND",
+            "resolution": "手順書どおりの期待結果。新しいIDで位置を確かめた"
+          }
+        ],
+        "failuresNote": "上の4件のほか、exit 0 のpsql内で2件の列名エラー（sales.order_line・line_key）が出た。実表の列をinformation_schema相当の観測から確かめて解消した。",
+        "ambiguities": [
+          {
+            "step": 1,
+            "quote": "通常の案件では、エディターで上の3箇所だけを変更し、Gitの差分を確認してから手順2・3へ進みます。",
+            "question": "写しに.gitが無く、エディターでの変更とシェルブロックのどちらを使うのか"
+          },
+          {
+            "step": 1,
+            "quote": "次のシェルブロックは、初回手順で作った使い捨ての作業領域に対する再現用です。",
+            "question": "grep・awk・cp・mv・[ -L ] のWindows相当が無い"
+          },
+          {
+            "step": "用意するもの",
+            "quote": "同じ「用意するもの」（`./tei`、実PostgreSQL、DSN）。",
+            "question": "`./tei` のビルド方法・場所が書かれていない"
+          },
+          {
+            "step": 2,
+            "quote": "`ok`で終わる。",
+            "question": "okの前に6件の警告が出るが、合格なのか"
+          },
+          {
+            "step": 3,
+            "quote": "単価0の明細（`key` 3）が…",
+            "question": "`key` が何を指すか（主キーか行番号か）"
+          },
+          {
+            "step": 4,
+            "quote": "初回のサーバーが動いていれば Ctrl+C で止める。",
+            "question": "8080が埋まっている場合と、起動完了を待つ方法が書かれていない"
+          },
+          {
+            "step": "§0",
+            "quote": "…9行目が該当し、手順1の後に同じ照会をすると15行目を指す。",
+            "question": "9行目が定義、15行目が利用、という区別が文から読み取りにくい"
+          }
+        ],
+        "evidence": [
+          "validate: 警告6件のあと ok（exit 0）",
+          "view 1001: perRow の key3 が sales.order_line.unit_price_non_negative=satisfied、古い鍵 unit_price_positive は残っていない",
+          "1002 は両方 satisfied、1003 は No rows.",
+          "生成物の digest sha256:98145c14…30e28 を起動前に照合",
+          "リポジトリの追跡ファイルは未変更（git status 空）"
+        ]
+      },
+      "parentVerification": [
+        "親は実行ログ19行と成果物を読み、view 1001 の rowCount=3・perRow に unit_price_non_negative があり unit_price_positive が無いこと、validate の末尾が ok であること、build.json の digest がページ取得前に照合されたことを確認した",
+        "親は手順書を直した（Windows相当・BOM付き保存・警告とokの関係・keyの定義・./teiの出所）。修正後の再実行は未実施"
+      ],
+      "doesNotMeasure": [
+        "人間の読解・判断（実行したのはAIセッション）",
+        "AIの文脈量・トークン数・費用",
+        "R0・R1との比較（未実施）",
+        "初回の変更の時間（親が代行し、二回目だけを測った）",
+        "1回のセッションのみ（反復なし）",
+        "修正後の手順書での再実行（未実施）"
+      ],
+      "notes": [
+        "19コマンドで完走。失敗4件のうち、手順書が予告していたのは古い規則IDのSUBJECT_NOT_FOUNDだけで、残り3件は環境側（PowerShellの書き方・DSNの受け渡し）で解消した。",
+        "手順書の曖昧点7つのうち4つ（Windows相当・BOM付き保存・警告とok・keyの定義・./teiの出所）をこの計測の直後に反映した。"
+      ]
+    },
+    "rerun": {
+      "date": "2026-12-16",
+      "revision": "577ab8a1e39405f457657b2d5f593bbd8ba31955",
+      "scenario": "同じ立場の新しいAIセッションに、#9058 と #9068 で直した手順書 docs/first-change.md だけを渡して手順0〜5を初回実行させた（修正後の再実行）。",
+      "given": [
+        "origin/main の新しい作業ツリー（変更禁止。成果物はscratch配下）",
+        "空の使い捨てPostgreSQL（接続先DSNのみ）",
+        "Windows（PowerShell）であること",
+        "成果物とコマンドログの置き場所"
+      ],
+      "notGiven": "TEIの仕様・規則名・障害の対処・過去のセッションの記録・前回の実測結果。",
+      "run": {
+        "completedSteps": "0-5",
+        "sessionStart": "2026-12-16T23:16:36+09:00",
+        "sessionEnd": "2026-12-16T23:29:19+09:00",
+        "wallSeconds": 763,
+        "loggedCommands": 24,
+        "failedLogEntries": 4,
+        "distinctFailedCommands": 4,
+        "failuresListed": 4,
+        "failures": [
+          {
+            "failure": "UTF-8本文をPowerShellがANSIとして読む",
+            "code": "exit 1",
+            "resolution": "-Encoding UTF8 で読み直して再実行した"
+          },
+          {
+            "failure": "シェル間でDSNが消える",
+            "code": "VIEW_EXECUTION_FAILED",
+            "resolution": "各段の本文でTEI_VIEW_PG_DSNを設定して再実行した"
+          },
+          {
+            "failure": "PowerShellのJoin-Pathの引数不足",
+            "code": "exit 1",
+            "resolution": "引数を直して再実行した（置換は未実施のまま）"
+          },
+          {
+            "failure": ".NETのCopyがPowerShellの現在地を使わない",
+            "code": "exit 1",
+            "resolution": "絶対パスでコピーして再実行した"
+          }
+        ],
+        "failuresNote": "4件はすべてPowerShell側の書き方の誤りで、TEIのコマンドやDBの操作では失敗しなかった。前回（#9058）の14件のうち、TEI/DBに触れる失敗と環境の失敗がこの4件まで減った。",
+        "ambiguities": [
+          {
+            "step": 0,
+            "quote": "リポジトリのルートディレクトリで、手順0〜5を同じシェルから順に実行する。",
+            "question": "シェルが独立プロセスの場合、どの環境変数を各段で設定し直すのか"
+          },
+          {
+            "step": 2,
+            "quote": "`result.perRow`（行ごとの答え）",
+            "question": "perRowのJSONの形（行の鍵を持つオブジェクト）が示されていない"
+          },
+          {
+            "step": 2,
+            "quote": "`tei view`のブロック",
+            "question": "TEI_VIEW_PG_DSNの設定が必要と書かれていない"
+          },
+          {
+            "step": 3,
+            "quote": "確認するファイルは三つ／言語の指定が既にあれば実際に変更するのは残りの2ファイル",
+            "question": "tei.workspace.yaml が変更対象に数えられるか"
+          },
+          {
+            "step": 3,
+            "quote": "各POSIXブロックをPowerShell構文へ置き換えてよい。",
+            "question": "手順3のawk・grep・mvの検査ブロックのPowerShell相当が無い"
+          },
+          {
+            "step": 4,
+            "quote": "実際に記録した結果を、手書きの期待値（追加前・追加後）と照合する。",
+            "question": "どの読みが追加前・追加後のどちらに対応するか"
+          },
+          {
+            "step": 5,
+            "quote": "後述のPowerShellによる照合例は…POSIXブロックの一部をそのまま置き換える手順ではない。",
+            "question": "PowerShellのdigest例が手順5のPython heredocの代わりになるか"
+          }
+        ],
+        "evidence": [
+          "view 1001 rowCount=3, 1002=2, 1003=0（追加前後とも）",
+          "validate exit 0、末尾 ok（既存の警告のみ）",
+          "生成物の digest sha256:7e5da51d…9e8b を照合（前回と同じ、同じ入力から同じ生成）",
+          "生成画面: HTTP 200、見出し先頭列 sales.order_line.order_line_id、3行",
+          "リポジトリの追跡ファイルは未変更（git status 空）"
+        ]
+      },
+      "parentVerification": [
+        "親は実行ログ24行と成果物を読み、view の rowCount（3/2/0、追加前後）、build.json の digest、1001の画面HTML 2774バイト・見出し先頭列、追跡ファイル未変更を確認した",
+        "親は手順書を直した（perRowの形と、独立したシェルでのDSN再設定）。修正後の再実行は今回の計測まで"
+      ],
+      "doesNotMeasure": [
+        "人間の読解・判断（実行したのはAIセッション）",
+        "AIの文脈量・トークン数・費用（時間とコマンド数のみ）",
+        "R0・R1との比較（未実施）",
+        "1回の再実行のみ（反復なし）",
+        "環境差（同じマシン・同じPowerShell 5.1）"
+      ],
+      "notes": [
+        "修正後は 70→24 コマンド、14→4 失敗（うちTEI/DBの失敗は0）。手順書の4つの追記（Windows写し・TEMP・perRowのキー・警告とok）が、前回の環境失敗を実際に減らした。",
+        "曖昧点は7件で件数は変わらないが、中身が入れ替わった（前回の「Windows写し」「TEMP」「WSL必須か」「perRowの余分なキー」は消え、独立シェルのDSN・perRowの形・期待値の対応・PowerShell相当が残った）。"
+      ]
+    }
   }
 }
