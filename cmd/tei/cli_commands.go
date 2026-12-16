@@ -790,7 +790,7 @@ func printHelp(out io.Writer, fs *flag.FlagSet, command string) {
 // and fails when the two disagree, so a newly dispatched command or a
 // changed dereference cannot leave this map behind.
 var sharedFlagNamesForDispatch = map[string][]string{
-	"standard-bindings":                 {"bindings", "components", "pretty", "workspace"},
+	"standard-bindings":                 {"application", "bindings", "components", "form", "pretty", "workspace"},
 	"application-api":                   {"application", "out", "workspace"},
 	"application-release-compatibility": {"application", "deployment", "state", "version"},
 	"application-screen":                {"application", "command-base", "out", "workspace"},
@@ -844,7 +844,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"relation-query":                    {},
 	"release-graph":                     {"application", "deployment", "state", "version"},
 	"rule-constraint-plan":              {"format", "out", "workspace"},
-	"run-plan":                          {"application", "breakpoint", "business-date", "execute", "grant-env", "holidays", "lifecycle", "operation-input", "output-dsn", "store-confirm", "store-dsn", "period-state-file", "period-states", "run-log", "run-plan", "time-zone", "workspace"},
+	"run-plan":                          {"application", "breakpoint", "business-date", "execute", "grant-env", "holidays", "lifecycle", "lookup-binding", "lookup-document", "lookup-key-template", "lookup-observed-means", "lookup-operation", "operation-input", "output-dsn", "store-confirm", "store-dsn", "period-state-file", "period-states", "run-log", "run-plan", "time-zone", "workspace"},
 	"rename-plan":                       {"apply", "new-name", "subject-id", "subject-kind", "workspace"},
 	"schema-diff":                       {"actual", "desired"},
 	"solution-release-graph":            {"deployment", "solution", "version"},
