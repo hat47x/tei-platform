@@ -142,6 +142,49 @@ tei project-index -workspace <work-dir> -trace sales -format text
 - `declares` は所有ファイルが Source Index で宣言している意味ID、`readers` はその意味を読む `usage` などの参照です。**変更範囲はこの Load の Source Index が観測した参照だけ**で、決定表の `decision of` の印、散文、生成物、実行時の Consumer は含みません。空は「読まれていない」ではなく「Source Index に参照が無い」と読みます。
 - 参照は宣言とこの Load の Source Index の観測だけです。実行時に依存が満たされた証明ではありません。
 
+### 生成に入った規則を、公開された記録から確かめる
+
+`-trace <id> -generation <dir>` は、`tei target -out` が書き残した
+`input-record.json` と `codegen-manifest.json` を読み、**その生成がどの設計要素を
+下げたか**と、そのうち **この単位（またはその下位）が宣言するもの**を示します。
+
+```sh
+go run ./cmd/tei target -workspace examples/dispatch-reasons -out /tmp/gen \
+  -rule dispatch.shipment.hold_reason_required
+go run ./cmd/tei project-index -workspace examples/dispatch-reasons \
+  -trace dispatch.shipment -generation /tmp/gen -format text
+```
+
+```
+生成への入力（公開された生成記録から）:
+  記録: /tmp/gen
+  対象: go main、sourceRevision: sha256:…、生成物: 5 ファイル
+  この単位が宣言する意味のうち、生成に入った規則:
+    dispatch.shipment.hold_reason_required — 規則 …（semantic/dispatch/hold-reason-rules.tei.md:17）
+```
+
+- 読むのは**生成器が既に書いた記録**です。新しい台帳は作りません
+  （`publish.ReadPrevious` で読み、記録の検証も既存のものを使います）。
+- **「この規則がこのファイルを生んだ」とは言いません。** 入力記録は下げた規則を並べ、
+  manifest は書いたファイルを並べますが、両者を結ぶ辺は記録にありません。ファイル名や
+  digest から推定すれば創作になります。この投影が言えるのは「この生成はこの規則を
+  下げた」「この単位（またはその下位）はその規則を宣言する」までです。
+- 交差は `scope` で区別します。`unit` は対象の単位自身の宣言、`subtree` は**下位**の
+  宣言です。親は自身でほとんど意味を宣言しないので、下位を見ないと「この生成は何も
+  下げていない」と読めてしまいます。
+- 交差が空のときは「この単位もその下位も、この生成が下げた規則に含まれない。生成物が
+  意味を読まないことの証明ではない」と述べます。
+- 対象言語は Go でも C でも同じ記録形式です。`tei target -target c -out …` の記録でも
+  `対象: c tei` として同じ投影が使えます。
+- 記録が読めないときは**投影を一切書かずに** `PROJECT_INDEX_GENERATION_FAILED`
+  （終了コード2）で拒みます。半分答えた trace は、答えないより悪いためです。
+- JSON では `result.generation`（`directory`・`target`・`sourceRevision`・`files`・
+  `rules[]`（`subject`・`artifactPath`・`range`・`role`・`scope`））として出ます。
+  `-generation` を渡さない trace の JSON は変わりません。
+
+この節は変更範囲とは別です。変更範囲は Source の読取りを述べ、こちらは**公開された生成の
+入力**を述べます。二つの問いは別なので、同じ欄に混ぜていません。
+
 この投影は「どこから読むか」を答えます。実装済み・検証済み・実行時に依存が満たされることは答えません。それらは `tei validate`、`tei status`、実際の実行と、別の検証根拠で確かめます。
 
 ### README に差し込む

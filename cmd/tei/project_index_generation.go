@@ -7,6 +7,7 @@ import (
 
 	"tei/internal/codegen/publish"
 	"tei/internal/codegen/record"
+	"tei/internal/core"
 	"tei/internal/projectindex"
 	"tei/internal/sourceindex"
 )
@@ -34,9 +35,10 @@ type projectIndexLowered struct {
 	ArtifactPath string              `json:"artifactPath"`
 	Range        sourceindex.Range   `json:"range"`
 	Role         string              `json:"role"`
-	// Declared is true when this traced feature declares the element, so the
-	// reader can see the intersection without recomputing it.
-	Declared bool `json:"declared"`
+	// Scope is "unit" when the traced unit declares this element and "subtree"
+	// when a unit below it does. Empty means neither: the generation lowered it
+	// for some other part of the Workspace.
+	Scope string `json:"scope,omitempty"`
 }
 
 // readProjectIndexGeneration reads a published generation directory. A
@@ -82,15 +84,75 @@ func sourceRangeFromRecord(r record.SourceRange) sourceindex.Range {
 	}
 }
 
-// markDeclared sets Declared on each lowered element the feature declares.
-func (g *projectIndexGeneration) markDeclared(declares []string) {
-	declared := map[string]bool{}
+// markScopes sets Scope on each lowered element: the traced unit's own
+// declarations first, then the declarations of the units below it. A parent
+// declares little itself, so without the subtree pass tracing a parent would
+// report that the generation lowered none of its meaning while its children's
+// rules were lowered.
+func (g *projectIndexGeneration) markScopes(declares []string, subtree map[string]bool) {
+	own := map[string]bool{}
 	for _, id := range declares {
-		declared[id] = true
+		own[id] = true
 	}
 	for i := range g.Rules {
-		g.Rules[i].Declared = declared[g.Rules[i].Subject.ID]
+		switch {
+		case own[g.Rules[i].Subject.ID]:
+			g.Rules[i].Scope = "unit"
+		case subtree[g.Rules[i].Subject.ID]:
+			g.Rules[i].Scope = "subtree"
+		}
 	}
+}
+
+// subtreeDeclaredSubjects is the set of subject IDs the units below the traced
+// one declare. It walks the same projected tree (parent links) the reading
+// order uses and asks the Source Index which file declares what, so the answer
+// is the same map, not a second reading of the Workspace.
+func subtreeDeclaredSubjects(index projectindex.Index, sources sourceindex.Index, root core.CanonicalID) map[string]bool {
+	owner := map[string]core.CanonicalID{}
+	for _, feature := range index.Features {
+		for _, file := range feature.Files {
+			owner[file] = feature.ID
+		}
+	}
+	below := map[core.CanonicalID]bool{}
+	for _, feature := range index.Features {
+		if feature.ID == root {
+			continue
+		}
+		seen := map[core.CanonicalID]bool{}
+		for current := feature.ID; ; {
+			if seen[current] {
+				break
+			}
+			seen[current] = true
+			var parent *core.CanonicalID
+			for _, candidate := range index.Features {
+				if candidate.ID == current {
+					parent = candidate.Parent
+					break
+				}
+			}
+			if parent == nil {
+				break
+			}
+			if *parent == root {
+				below[feature.ID] = true
+				break
+			}
+			current = *parent
+		}
+	}
+	subjects := map[string]bool{}
+	for _, reference := range sources.References {
+		if reference.Role != sourceindex.RoleDefinition {
+			continue
+		}
+		if below[owner[reference.ArtifactPath]] {
+			subjects[reference.Subject.ID] = true
+		}
+	}
+	return subjects
 }
 
 // writeGenerationText prints the generation the trace reported. An empty
@@ -110,22 +172,30 @@ func writeGenerationText(out io.Writer, trace projectindex.Trace, generation pro
 	fmt.Fprintf(&b, "  対象: %s、sourceRevision: %s、生成物: %d ファイル\n",
 		target, emptyAsNone(generation.SourceRevision), generation.Files)
 	matched := 0
-	for _, rule := range generation.Rules {
-		if !rule.Declared {
-			continue
+	for _, scope := range []string{"unit", "subtree"} {
+		first := true
+		for _, rule := range generation.Rules {
+			if rule.Scope != scope {
+				continue
+			}
+			if first {
+				if scope == "unit" {
+					fmt.Fprintf(&b, "  この単位が宣言する意味のうち、生成に入った規則:\n")
+				} else {
+					fmt.Fprintf(&b, "  下位が宣言する意味のうち、生成に入った規則:\n")
+				}
+				first = false
+			}
+			matched++
+			place := rule.ArtifactPath
+			if rule.Range.Start.Line > 0 {
+				place = fmt.Sprintf("%s:%d", rule.ArtifactPath, rule.Range.Start.Line)
+			}
+			fmt.Fprintf(&b, "    %s — 規則 %s（%s）\n", rule.Subject.ID, rule.Subject.ID, place)
 		}
-		if matched == 0 {
-			fmt.Fprintf(&b, "  この単位が宣言する意味のうち、生成に入った規則:\n")
-		}
-		matched++
-		place := rule.ArtifactPath
-		if rule.Range.Start.Line > 0 {
-			place = fmt.Sprintf("%s:%d", rule.ArtifactPath, rule.Range.Start.Line)
-		}
-		fmt.Fprintf(&b, "    %s — 規則 %s（%s）\n", rule.Subject.ID, rule.Subject.ID, place)
 	}
 	if matched == 0 {
-		fmt.Fprintf(&b, "  なし（この単位が宣言する意味は、この生成が下げた規則に含まれない。生成物が意味を読まないことの証明ではない）\n")
+		fmt.Fprintf(&b, "  なし（この単位もその下位も、この生成が下げた規則に含まれない。生成物が意味を読まないことの証明ではない）\n")
 	}
 	io.WriteString(out, b.String())
 }
