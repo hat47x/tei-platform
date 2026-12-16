@@ -25,7 +25,16 @@ func (RealizationPolicy) PhysicalType(storage persistence.StorageType) (string, 
 	case persistence.StorageDateTimeTZ:
 		return "TIMESTAMP WITH TIME ZONE", nil
 	case persistence.StorageDate:
-		return "DATE", nil
+		// Oracle's DATE holds a time of day, unlike a calendar day. Declaring
+		// that type for a calendar day would claim the time is always midnight,
+		// which nothing here establishes: the day a value lands on would depend
+		// on whatever wrote the time. The calendar day is therefore refused on
+		// Oracle until a measurement settles it (#8981 judgment 5), instead of
+		// being adopted automatically.
+		return "", fmt.Errorf(
+			"provider %q cannot realize a calendar-day column: Oracle's DATE holds a time of day, and no measurement establishes that it keeps a day exactly",
+			environment.ProviderOracle,
+		)
 	case persistence.StorageDecimal:
 		return "NUMBER", nil
 	case persistence.StorageBoolean:

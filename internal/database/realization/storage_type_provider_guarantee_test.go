@@ -76,12 +76,20 @@ func TestOnlyPostgresGivesEveryStorageTypeItsOwnPhysicalType(t *testing.T) {
 			t.Fatalf("%s has no policy: %v", provider, err)
 		}
 		seen := map[string][]persistence.StorageType{}
+		refused := map[persistence.StorageType]bool{}
 		for _, storage := range all {
 			physical, err := policy.PhysicalType(storage)
 			if err != nil {
-				t.Fatalf("%s %s: %v", provider, storage, err)
+				// A provider may decline a storage it cannot realize honestly. That
+				// is a refusal, not a collapse: it takes the storage out of the
+				// comparison instead of mapping it onto someone else's type.
+				refused[storage] = true
+				continue
 			}
 			seen[physical] = append(seen[physical], storage)
+		}
+		if len(refused) > 0 {
+			t.Logf("%s refuses %v", provider, refused)
 		}
 		collapsed := 0
 		for physical, kinds := range seen {
@@ -90,9 +98,14 @@ func TestOnlyPostgresGivesEveryStorageTypeItsOwnPhysicalType(t *testing.T) {
 				t.Logf("%s collapses %v into %q", provider, kinds, physical)
 			}
 		}
-		if provider == environment.ProviderPostgres && collapsed != 0 {
-			t.Errorf("PostgreSQL collapsed %d storage types onto a shared physical type; "+
-				"the measured shape is that it gives each one its own", collapsed)
+		if provider == environment.ProviderPostgres {
+			if len(refused) != 0 {
+				t.Errorf("PostgreSQL refuses %v; it realizes every storage type", refused)
+			}
+			if collapsed != 0 {
+				t.Errorf("PostgreSQL collapsed %d storage types onto a shared physical type; "+
+					"the measured shape is that it gives each one its own", collapsed)
+			}
 		}
 		if provider != environment.ProviderPostgres && collapsed == 0 {
 			t.Errorf("%s no longer collapses any storage type; "+

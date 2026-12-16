@@ -38,7 +38,6 @@ func TestPhysicalTypeMapsEveryStorageType(t *testing.T) {
 		persistence.StorageVarchar:    "VARCHAR2(255)",
 		persistence.StorageText:       "CLOB",
 		persistence.StorageDateTimeTZ: "TIMESTAMP WITH TIME ZONE",
-		persistence.StorageDate:       "DATE",
 		persistence.StorageDecimal:    "NUMBER",
 		persistence.StorageBoolean:    "NUMBER(1)",
 		persistence.StorageJSON:       "CLOB",
@@ -52,6 +51,21 @@ func TestPhysicalTypeMapsEveryStorageType(t *testing.T) {
 		if got != physical {
 			t.Fatalf("PhysicalType(%q) = %q, want %q", storage, got, physical)
 		}
+	}
+}
+
+// TestACalendarDayIsRefusedOnOracleUntilItIsMeasured pins #8981 judgment 5:
+// Oracle's DATE holds a time of day, so realizing a calendar day as DATE would
+// claim a time that nothing establishes. The policy refuses instead of adopting
+// it automatically, and the refusal names the storage and the provider.
+func TestACalendarDayIsRefusedOnOracleUntilItIsMeasured(t *testing.T) {
+	var policy RealizationPolicy
+	physical, err := policy.PhysicalType(persistence.StorageDate)
+	if err == nil {
+		t.Fatalf("a calendar day was realized as %q; Oracle's DATE holds a time of day and no measurement establishes a day", physical)
+	}
+	if !strings.Contains(err.Error(), "calendar-day") || !strings.Contains(err.Error(), "Oracle") {
+		t.Fatalf("the refusal does not name the calendar day and Oracle: %v", err)
 	}
 }
 
