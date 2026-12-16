@@ -180,6 +180,13 @@ type Application struct {
 	// Warnings are the Workspace diagnostics the product reports but still reads.
 	// They are carried so a caller can report them; a warning is not a refusal.
 	Warnings []string
+	// StandardFunctions lists the standard business parts' functions the
+	// Workspace declares, with what this generation does about each one. The
+	// Go application target carries Rules, not injected standard functions,
+	// so a Workspace that declares them is told that here rather than left to
+	// infer their absence from silence. It is empty for a Workspace that
+	// declares none.
+	StandardFunctions []StandardFunctionReport
 }
 
 // SkippedRule is one Rule the default selection did not lower, with the reason
@@ -345,7 +352,7 @@ func (r Resources) Select(opts Options) ([]Rule, []goemit.Rule, []SkippedRule, e
 		canonical := core.MustCanonicalID(id)
 		rule, ok := r.rules[canonical]
 		if !ok {
-			return nil, nil, nil, fmt.Errorf("Rule %s is not declared in the Workspace", id)
+			return nil, nil, nil, ruleNotDeclared(r, id)
 		}
 		loweredRule, err := r.lower(rule)
 		if err != nil {
@@ -1179,6 +1186,32 @@ func Generate(opts Options) (Application, error) {
 				"reader %s does not declare a header-detail binding covering %s with a resolved coverage", reader.ID, rule.Relation)}
 		}
 	}
+	// The standard business parts the Workspace declares are read through the
+	// one standardcomponent.Resolve the view and the operation surface use; the
+	// reading is about what this generation does with them, not a second
+	// resolution. It is empty for a Workspace that declares none.
+	loweredIDs := make(map[core.CanonicalID]bool, len(lowered))
+	for _, rule := range chosen {
+		loweredIDs[core.CanonicalID(rule.ID)] = true
+	}
+	standardFunctions, standardInputs, err := standardComponentReading(standardComponentLoad{
+		world:      loaded.World,
+		components: loaded.StandardComponents,
+		bindings:   loaded.StandardBindings,
+	}, loweredIDs)
+	if err != nil {
+		return Application{}, err
+	}
+	// A caller that named a Rule a standard function also names cannot get
+	// that Rule as if the function had resolved: the Workspace states the
+	// function reads an item or Context that is unbound or unresolved, so the
+	// meaning the Rule belongs to is not settled. The refusal names the rule,
+	// the function and the reason.
+	if len(opts.Rules) != 0 {
+		if refusal := standardFunctionRefusal(opts.Rules, standardFunctions); refusal != nil {
+			return Application{}, *refusal
+		}
+	}
 	// The input record comes from the same Load the Rules were lowered from.
 	recordOptions := inputrecord.Options{
 		ObserveSelectedAuthoring: true,
@@ -1193,6 +1226,7 @@ func Generate(opts Options) (Application, error) {
 	if reader != nil {
 		recordOptions.Target.Reader = reader.ID
 	}
+	recordOptions.ExternalInputs = append(recordOptions.ExternalInputs, standardInputs...)
 	// The built-in path knows its identity, but has not observed its own
 	// Source bytes. Use the record format that represents that distinction.
 	recordOptions.Rules = make([]string, 0, len(chosen))
@@ -1222,7 +1256,7 @@ func Generate(opts Options) (Application, error) {
 		}
 		files = append(files, record.FileContent{Path: "reader.go", Content: readerFile})
 	}
-	return Application{Files: files, Input: input, Rules: chosen, Skipped: skipped, Emitted: out, Reader: reader, Warnings: warnings}, nil
+	return Application{Files: files, Input: input, Rules: chosen, Skipped: skipped, Emitted: out, Reader: reader, Warnings: warnings, StandardFunctions: standardFunctions}, nil
 }
 
 // presenceRowBinding resolves one presence row operator: one presence input over

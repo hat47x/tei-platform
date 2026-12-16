@@ -97,8 +97,14 @@ func ComposeAnswer(ownStock int, ownIdentity SupplierIdentity, demandItem, deman
 // ComposeInquiryKey is the composed supplier's own spelling of the upstream
 // inquiry it makes for one downstream inquiry. It keeps the composition
 // traceable without disclosing it to the downstream caller.
-func ComposeInquiryKey(downstreamKey string) string {
-	return "UP-" + downstreamKey
+//
+// The upstream supplier's name is part of the key because an inquiry identity
+// is scoped by the business that issued it: two independent suppliers may both
+// have an inquiry "Q-1", and treating those as one identity would send one
+// supplier's question to the record another supplier keeps. The spelling stays
+// the supplier's own — the downstream caller never sees it.
+func ComposeInquiryKey(upstreamSupplier, downstreamKey string) string {
+	return "UP-" + upstreamSupplier + "/" + downstreamKey
 }
 
 // ComposeObservation describes the composed supplier's own record of the
@@ -113,10 +119,10 @@ type ComposeObservation struct {
 // supplier through the caller-supplied function, records the observation and
 // composes the answer. The upstream function returns the quotation, whether the
 // leg delivered one, and when it was observed.
-func AnswerComposed(ctx context.Context, downstreamKey string, ownStock int, ownIdentity SupplierIdentity,
+func AnswerComposed(ctx context.Context, upstreamSupplier, downstreamKey string, ownStock int, ownIdentity SupplierIdentity,
 	demandItem, demandUnit, demandVersion string, upstreamFn func(context.Context, string) (UpstreamQuotation, bool),
 	now time.Time, limits CompositionLimits) (int, ComposeObservation, error) {
-	upstreamKey := ComposeInquiryKey(downstreamKey)
+	upstreamKey := ComposeInquiryKey(upstreamSupplier, downstreamKey)
 	quotation, ok := upstreamFn(ctx, upstreamKey)
 	observation := ComposeObservation{
 		DownstreamKey: downstreamKey,

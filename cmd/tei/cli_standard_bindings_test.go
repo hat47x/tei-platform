@@ -21,7 +21,7 @@ func standardBindingFixturePaths(t *testing.T) (workspacePath, componentsPath, b
 func TestStandardBindingsCommandResolvesTheReferenceFixture(t *testing.T) {
 	workspacePath, componentsPath, bindingsPath := standardBindingFixturePaths(t)
 	var out bytes.Buffer
-	code, err := runStandardBindingsCommand(workspacePath, componentsPath, bindingsPath, true, &out)
+	code, err := runStandardBindingsCommand(workspacePath, componentsPath, bindingsPath, "", false, true, &out)
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -52,7 +52,7 @@ func TestStandardBindingsCommandResolvesTheReferenceFixture(t *testing.T) {
 func TestStandardBindingsCommandReadsWorkspaceDeclarationsByDefault(t *testing.T) {
 	workspacePath := filepath.Join("..", "..", "internal", "workspace", "testdata", "standard-binding-workspace")
 	var out bytes.Buffer
-	code, err := runStandardBindingsCommand(workspacePath, "", "", true, &out)
+	code, err := runStandardBindingsCommand(workspacePath, "", "", "", false, true, &out)
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -89,7 +89,7 @@ func TestStandardBindingsCommandReturnsUnresolvedForAnUnboundRequiredItem(t *tes
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	code, err := runStandardBindingsCommand(workspacePath, componentsPath, path, false, &out)
+	code, err := runStandardBindingsCommand(workspacePath, componentsPath, path, "", false, false, &out)
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -108,7 +108,7 @@ func TestStandardBindingsCommandReturnsUnresolvedForAnUnboundRequiredItem(t *tes
 func TestStandardBindingsCommandReadsTheIndividualizationExample(t *testing.T) {
 	workspacePath := filepath.Join("..", "..", "examples", "standard-components")
 	var out bytes.Buffer
-	code, err := runStandardBindingsCommand(workspacePath, "", "", true, &out)
+	code, err := runStandardBindingsCommand(workspacePath, "", "", "", false, true, &out)
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -137,7 +137,7 @@ func TestStandardBindingsCommandReadsTheIndividualizationExample(t *testing.T) {
 func TestStandardBindingsCommandReadsTheCompositionExample(t *testing.T) {
 	workspacePath := filepath.Join("..", "..", "examples", "standard-component-composition")
 	var out bytes.Buffer
-	code, err := runStandardBindingsCommand(workspacePath, "", "", true, &out)
+	code, err := runStandardBindingsCommand(workspacePath, "", "", "", false, true, &out)
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -263,14 +263,14 @@ func TestStandardBindingsCommandReadsTheCompositionExample(t *testing.T) {
 }
 
 func TestStandardBindingsCommandRequiresAWorkspace(t *testing.T) {
-	if _, err := runStandardBindingsCommand("", "", "", true, &bytes.Buffer{}); err == nil {
+	if _, err := runStandardBindingsCommand("", "", "", "", false, true, &bytes.Buffer{}); err == nil {
 		t.Fatal("missing workspace must be refused")
 	}
 }
 
 func TestStandardBindingsCommandRequiresBothJsonFilesOrNeither(t *testing.T) {
 	workspacePath, componentsPath, _ := standardBindingFixturePaths(t)
-	if _, err := runStandardBindingsCommand(workspacePath, componentsPath, "", true, &bytes.Buffer{}); err == nil {
+	if _, err := runStandardBindingsCommand(workspacePath, componentsPath, "", "", false, true, &bytes.Buffer{}); err == nil {
 		t.Fatal("one JSON file must be refused")
 	}
 }
@@ -297,7 +297,7 @@ func TestStandardBindingsCommandResolvesAnOmittedSingleVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	code, err := runStandardBindingsCommand(workspacePath, componentsPath, path, true, &out)
+	code, err := runStandardBindingsCommand(workspacePath, componentsPath, path, "", false, true, &out)
 	if err != nil || code != 0 {
 		t.Fatalf("exit=%d err=%v report=%s", code, err, out.String())
 	}

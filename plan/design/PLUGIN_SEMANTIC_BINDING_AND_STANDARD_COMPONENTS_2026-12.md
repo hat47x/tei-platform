@@ -192,6 +192,14 @@ Contextは `kind`（`static`・`semantic`・`request`・`selection`・`operation
 - **gap で未成立を残す**。解決しないBinding、注入できない機能は `gaps` として報告します。宣言を動作する操作へ書き換えません。
 - **互換性**。`DeriveOperationSurface(world, filter)` は従来と同一で、`tei operations` は既定で標準部品を含めます。標準部品を宣言しないWorkspaceの投影は従来とバイト一致です（回帰試験が固定します）。
 
+### 3.14 入力の形（form）の投影
+
+`standardcomponent.ResolveForms` は、注入された標準機能が利用者に求める入力を型付きの欄として投影します。`tei standard-bindings -form -workspace …` がこれを返します。
+
+- **欄は入力群の宣言から作る。** 結合済みの属性からではありません。未結合の optional 項目も行として残り補完候補を伴うので、必須の要件が消えません。
+- **属性と型は案件自身の宣言。** `attribute` は Semantic 属性、`type` はその属性が宣言する型、`control` はその型が示す操作（`std.date` → `date`）。alias はその primitive と同じ操作を得ます。レンダラは Semantic モデルを知る必要がありません。
+- **CRUD の操作契約とは別の投影。** 標準機能は一つの Data を対象とする操作ではないため、`tei operation-form` はそれを拒否します。この投影がその位置を占めます。`injected` は実行許可ではなく、`required` は実行時の検査ではありません。
+
 ## 4. 解決の状態と診断
 
 | 状態 | 条件 |
@@ -257,6 +265,7 @@ Contextは `kind`（`static`・`semantic`・`request`・`selection`・`operation
 3. **CLI**：`tei standard-bindings -workspace …` がWorkspaceの宣言を使い、`-components`/`-bindings` の両方を渡した場合はJSONを使う。`unresolved`のBindingが無く診断0件なら終了コード0、`unresolved`があれば1、入力不備は2（`partial`は0側）。**実装済み**。
 4. **Standard Recipe / Function Patternとの接続**：#1127の標準機能導出と#2506のFunction Data Contextへ、注入された機能を同じOperation Surfaceで見せる。第二の導出器を作らない。**実装済み**（`operations.DeriveOperationSurfaceWithStandardComponents`。§3.13）。
 5. **Plugin Lockとの関係**：部品の版はPlugin Lockとは別の意味契約として固定する。同じPlugin版でも部品宣言が変わればBindingの再確認が必要になる。**未決**。
+6. **Target Generatorとの接続**：`tei target`（Go Target Generator）が、ビュー・`tei standard-bindings`・操作面と同じ `standardcomponent.Resolve` を**一回だけ**呼び、標準機能ごとの解決状態と、このターゲットがそれを運ぶかを `standardFunctions` として返す。Goターゲットは規則を運び注入標準機能は運ばないため、解決済みは `STANDARD_FUNCTION_NOT_CARRIED`、未解決は `STANDARD_FUNCTION_UNRESOLVED`、機能が名指す検証は `STANDARD_VALIDATION_CARRIED`／`NOT_CARRIED` で表す。`-rule` で名指した規則を未解決の標準機能も名指していれば生成前に拒否する。解決結果は入力記録の既存 `externalInputs`（`standard-components`）にfingerprint付きで載る。**実装済み**（`internal/targetgen/standard_component.go`）。**第二の解決器・新しい記録欄・新しい操作面導出器は作っていない。** 標準機能そのものを生成アプリへ下げることは未実装で、本接続は「黙って欠落させない」報告と拒否までである。
 
 この順序は提案であり、DSLの構文・所有権・CLI名は未決である。
 

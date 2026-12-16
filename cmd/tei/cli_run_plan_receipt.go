@@ -9,6 +9,20 @@ import (
 	"tei/internal/semantic"
 )
 
+// runPlanInFlight is the run-record source the singleton declaration is checked
+// against. The run journal already holds every record, so it is the seat that can
+// answer; without a journal there is nothing to check, and the answer says so
+// instead of reporting a free run.
+func runPlanInFlight(journal execution.Journal) execution.RunRecords {
+	if journal == nil {
+		return nil
+	}
+	if records, ok := journal.(execution.RunRecords); ok {
+		return records
+	}
+	return nil
+}
+
 // runPlanLifecycleStore opens the durable command lifecycle a run names, or
 // returns nil when it names none. The same handle is used to read recorded
 // attempts and to write this attempt's receipts, so "the attempt happened" and

@@ -505,5 +505,5 @@ func (r Resources) ChooseNamedReader(rules []Rule, readerID string) (Reader, err
 			return reader, nil
 		}
 	}
-	return Reader{}, fmt.Errorf("the named reader %s is not declared by this Workspace", readerID)
+	return Reader{}, readerNotDeclared(r, readerID)
 }
