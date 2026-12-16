@@ -773,6 +773,102 @@
           "3回の二回目計測（713/19/4/7 → 287/17/1/7 → **389/14/0/5**）。実失敗は0になり、曖昧点は7から5へ減った。",
           "残る5件は、初回手順への参照の仕方（PowerShell版の有無）と、成果物を残す扱いに集中している。"
         ]
+      },
+      "rerun3": {
+        "date": "2026-12-17",
+        "revision": "32154ee9a9ff64d4eab62b694970371dc00dc7a5",
+        "scenario": "同じ立場の新しいAIセッションに、#9080 まで直した docs/second-change.md だけを渡して二回目の変更を実行させた（4回目の計測）。",
+        "given": [
+          "origin/main の新しい作業ツリー（変更禁止。成果物はscratch配下）",
+          "初回の変更を適用済みの作業領域（親が用意）",
+          "注文と明細が入った使い捨てPostgreSQL（DSN）",
+          "ビルド済みCLI",
+          "Windows（PowerShell）であることと、成果物・ログの置き場所"
+        ],
+        "notGiven": "TEIの仕様・規則名・古い規則の扱い・過去のセッションの記録。",
+        "run": {
+          "completedSteps": "second-change 1-4",
+          "sessionStart": "2026-12-17T04:22:04+09:00",
+          "sessionEnd": "2026-12-17T04:28:04+09:00",
+          "wallSeconds": 360,
+          "loggedCommands": 19,
+          "failedLogEntries": 3,
+          "distinctFailedCommands": 3,
+          "failuresListed": 3,
+          "failures": [
+            {
+              "failure": "pwsh が無い環境でpwshを呼んだ",
+              "code": "CommandNotFound",
+              "resolution": "現在のPowerShell 5.1でスクリプトを実行した"
+            },
+            {
+              "failure": "インラインのログ修正の構文",
+              "code": "ParserError",
+              "resolution": "ASCIIのみのスクリプトへ移して直した"
+            },
+            {
+              "failure": "TEMP書き込み拒否でビルドが止まった",
+              "code": "TARGET_BUILD_FAILED",
+              "resolution": "TEMP/TMPを作業場所へ移して再実行した（GuideのWindows注意どおり）"
+            }
+          ],
+          "failuresNote": "3件はすべて環境・書き方の適応で、TEIの生成やDBの失敗ではない。TEMPの失敗は、手順書の「-outの親」と「TEMP」の説明が食い違っていたためで、今回の訂正の根拠になった。",
+          "ambiguities": [
+            {
+              "step": 1,
+              "quote": "規則文書を例のファイル全体で置き換えるため",
+              "question": "全文置換と「3箇所だけ変更」のどちらか"
+            },
+            {
+              "step": 1,
+              "quote": "manifestの末尾への追記は、この例では`implementations:`が最後にあるため成立します。",
+              "question": "implementations:が最後でない場合の手順が無い"
+            },
+            {
+              "step": 1,
+              "quote": "BOMを避けたい場合は、置換の対象と検査をASCIIだけで書く。",
+              "question": "規則の内容は日本語なので、BOM無しで書き換える方法が無い"
+            },
+            {
+              "step": 2,
+              "quote": "**`ok`より前に警告が出ても合格である。**",
+              "question": "終了コードも確認すべきか"
+            },
+            {
+              "step": 3,
+              "quote": "単価0の明細（`key` 3…／15行目を指す",
+              "question": "定義の照会と利用の照会がどちらの行を返すか"
+            },
+            {
+              "step": 4,
+              "quote": "Windowsで実行する場合は、初回の手順5に書いた二点の注意",
+              "question": "-buildの一時ディレクトリがTEMPなのか-outの親なのか（実測ではTEMPだった）"
+            }
+          ],
+          "evidence": [
+            "validate 末尾 ok（exit 0）",
+            "view 1001 rowCount=3、key3 が unit_price_non_negative=satisfied、古い鍵なし",
+            "source-index 旧ID=SUBJECT_NOT_FOUND、新ID=unit-price.tei.md 14行目",
+            "digest sha256:98145c14… を照合",
+            "画面: 1001の見出しが unit_price_non_negative、key2 は not-satisfied のまま",
+            "リポジトリの追跡ファイルは未変更"
+          ]
+        },
+        "parentVerification": [
+          "親は実行ログ19行と成果物を読み、view の行数とperRow、validate 末尾 ok、digest、画面HTMLを確認した",
+          "親は手順書の一時ディレクトリの説明を直し、製品の案内も直した。修正後の再実行は未実施"
+        ],
+        "doesNotMeasure": [
+          "人間の読解・判断（実行したのはAIセッション）",
+          "AIの文脈量・トークン数・費用",
+          "R0・R1との比較（未実施）",
+          "1回のセッションのみ（反復なし）",
+          "環境差（同じマシン・同じPowerShell 5.1）"
+        ],
+        "notes": [
+          "4回の二回目計測（713/19/4/7 → 287/17/1/7 → 389/14/0/5 → **360/19/3/5**）。今回はTEMPの失敗が1件出て、曖昧点5のうち最重要の1つ（-buildの一時ディレクトリの置き場所）を実測で確定できた。",
+          "時間・コマンドは3回目と同程度で、実失敗は環境側の3件。手順書の訂正は今回の失敗の直後に反映した。"
+        ]
       }
     },
     "rerun": {
@@ -1271,6 +1367,130 @@
       "notes": [
         "6回の計測（754/70/14/7 → 763/24/4/7 → 556/23/3/6 → 515/36/1/9 → 604/26/2/9 → **434/38/2/7**）。曖昧点は9から7へ2件減った。",
         "今回の曖昧点で最も重いのは、手順書の「OSの一時ディレクトリ」という説明が実装（-outの親）と食い違っていたことである。**計測が手順書の事実誤りを見つけた**。"
+      ]
+    },
+    "rerun6": {
+      "date": "2026-12-17",
+      "revision": "32154ee9a9ff64d4eab62b694970371dc00dc7a5",
+      "scenario": "同じ立場の新しいAIセッションに、#9080 まで直した手順書 docs/first-change.md だけを渡して手順0〜5を初回実行させた（7回目の計測）。",
+      "given": [
+        "origin/main の新しい作業ツリー（変更禁止。成果物はscratch配下）",
+        "空の使い捨てPostgreSQL（接続先DSNのみ）",
+        "Windows（PowerShell）であること",
+        "成果物とコマンドログの置き場所"
+      ],
+      "notGiven": "TEIの仕様・規則名・障害の対処・過去のセッションの記録・前回の実測結果。",
+      "run": {
+        "completedSteps": "0-5",
+        "sessionStart": "2026-12-17T04:21:55+09:00",
+        "sessionEnd": "2026-12-17T04:30:02+09:00",
+        "wallSeconds": 487,
+        "loggedCommands": 30,
+        "failedLogEntries": 5,
+        "distinctFailedCommands": 5,
+        "failuresListed": 5,
+        "failures": [
+          {
+            "failure": "BOM無しUTF-8の日本語スクリプト",
+            "code": "parse error",
+            "resolution": "ASCIIのみのスクリプトへ書き直して再実行した"
+          },
+          {
+            "failure": "PowerShellの変数参照の書き方",
+            "code": "parse error",
+            "resolution": "${id} とプロパティ参照に直して再実行した"
+          },
+          {
+            "failure": "ログ用リテラル内の${}",
+            "code": "parse error",
+            "resolution": "該当リテラルを削除して再実行した"
+          },
+          {
+            "failure": "; else の書き方",
+            "code": "CommandNotFound",
+            "resolution": "build.json を直接読んで確認し、再実行しなかった"
+          },
+          {
+            "failure": "読み取り専用の$PID",
+            "code": "assignment error",
+            "resolution": "$appPid へ読み替えて停止した"
+          }
+        ],
+        "failuresNote": "5件はすべてPowerShell側の書き方。生成器・宣言・DBの失敗は0。ログには解析で中断した2件を[retro]として後追い記録した。",
+        "ambiguities": [
+          {
+            "step": 0,
+            "quote": "TEMPが書き込み不可の環境では、生成・ビルドが Access is denied で止まる。",
+            "question": "Windowsでは最初からTEMPを移すべきか"
+          },
+          {
+            "step": 0,
+            "quote": "実際に実行するときは他の試行と重ならない一時ファイルを使い",
+            "question": "GetTempFileNameだけで「重ならない」を満たすか"
+          },
+          {
+            "step": 1,
+            "quote": "$work = Join-Path $env:TEMP …",
+            "question": "写しはTEMPの下に置くのか、任意の書ける場所か"
+          },
+          {
+            "step": 2,
+            "quote": "`result.perRow` の形は、行の`key`を鍵にしたオブジェクトである。",
+            "question": "result.rowsのkeyと同じ順序・同じ主キーであることをJSONで確かめる必要があるか"
+          },
+          {
+            "step": 3,
+            "quote": "(2) Applicationに `uses validation sales.order_line.quantity_positive` がちょうど1件ある。",
+            "question": "部分一致か行全体の一致か"
+          },
+          {
+            "step": 3,
+            "quote": "言語宣言の確認も検査の一部である。",
+            "question": "無ければ追記するのか、止まるのか"
+          },
+          {
+            "step": 5,
+            "quote": "work=$(mktemp -d) … -out \"$work/out\"",
+            "question": "Windowsでoutとapp.exeをどこに置くか"
+          },
+          {
+            "step": 5,
+            "quote": "このPowerShellの例は…片方だけ実行すればよい。",
+            "question": "python3が無い場合に、PowerShell例だけで合格できるか"
+          },
+          {
+            "step": 5,
+            "quote": "ブラウザで [受注1001](…) を開く。",
+            "question": "ブラウザ必須か、HTTP取得でよいか"
+          },
+          {
+            "step": 4,
+            "quote": "`result.rowCount` が期待と違うときは、…検証用DBを先に疑う。",
+            "question": "手順2の読みもexpected-before.jsonと機械的に照合するのか"
+          }
+        ],
+        "evidence": [
+          "validate exit 0、末尾 ok",
+          "手順4の読みが expected-after.json と意味的に一致",
+          "digest sha256:7e5da51d… を照合",
+          "画面: 1001は3行（キー1・2・3）、1002は2行、1003は No rows.",
+          "リポジトリの追跡ファイルは未変更"
+        ]
+      },
+      "parentVerification": [
+        "親は実行ログ30行と成果物を読み、view の行数、validate 末尾 ok、digest、画面HTML、追跡ファイル未変更を確認した",
+        "親は手順書と製品の案内を直した（2種類の一時ディレクトリの区別、TEMPの案内）。修正後の再実行は未実施"
+      ],
+      "doesNotMeasure": [
+        "人間の読解・判断（実行したのはAIセッション）",
+        "AIの文脈量・トークン数・費用",
+        "R0・R1との比較（未実施）",
+        "1回の再実行のみ（反復なし）",
+        "環境差（同じマシン・同じPowerShell 5.1）"
+      ],
+      "notes": [
+        "7回の計測（754/70/14/7 → 763/24/4/7 → 556/23/3/6 → 515/36/1/9 → 604/26/2/9 → 434/38/2/7 → **487/30/5/10**）。",
+        "実失敗は5件すべてPowerShellの書き方で、TEI/DBの失敗は0のまま。曖昧点は7→10へ増えた（新しい追記が新しい問いを作っている）。"
       ]
     }
   }
