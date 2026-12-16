@@ -1,6 +1,7 @@
 package workspace_test
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,20 +18,24 @@ func TestLoadStandardComponentsAndBindings(t *testing.T) {
 	if len(loaded.SourceRootFindings) != 0 {
 		t.Fatalf("recognized standard roots reported as unread: %+v", loaded.SourceRootFindings)
 	}
-	if len(loaded.StandardComponents) != 1 {
-		t.Fatalf("components=%d, want 1", len(loaded.StandardComponents))
+	components, bindings, err := workspace.ReadStandardDeclarations(loaded)
+	if err != nil {
+		t.Fatal(err)
 	}
-	component := loaded.StandardComponents[0]
+	if len(components) != 1 {
+		t.Fatalf("components=%d, want 1", len(components))
+	}
+	component := components[0]
 	if component.ID != "tei.std.login" || component.Kind != "login" || len(component.ItemGroups) != 2 || len(component.Functions) != 2 {
 		t.Fatalf("component=%+v", component)
 	}
 	if component.ItemGroups[0].Items[0].Multiplicity != "one" || !component.ItemGroups[0].Items[0].Required {
 		t.Fatalf("principal item=%+v", component.ItemGroups[0].Items[0])
 	}
-	if len(loaded.StandardBindings) != 1 {
-		t.Fatalf("bindings=%d, want 1", len(loaded.StandardBindings))
+	if len(bindings) != 1 {
+		t.Fatalf("bindings=%d, want 1", len(bindings))
 	}
-	binding := loaded.StandardBindings[0]
+	binding := bindings[0]
 	if binding.Application != "case_workbench" || binding.Component != "tei.std.login" || binding.Version != "1.0.0" {
 		t.Fatalf("binding=%+v", binding)
 	}
@@ -85,7 +90,11 @@ func TestLoadPreservesDistinctStandardComponentVersions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(loaded.StandardComponents) != 2 ||
+	components, bindings, err := workspace.ReadStandardDeclarations(loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(components) != 2 || len(bindings) != 0 ||
 		!strings.HasSuffix(loaded.Sources["standard-component:tei.std.login@1.0.0"].File, "first.tei") ||
 		!strings.HasSuffix(loaded.Sources["standard-component:tei.std.login@2.0.0"].File, "second.tei") {
 		t.Fatalf("distinct component versions or source locations lost: %+v", loaded.Sources)
@@ -137,5 +146,77 @@ func TestKnownStandardRootsStillReportUnreadFilesAndMissingRoots(t *testing.T) {
 				t.Fatalf("a known root must still exist: %+v", findings)
 			}
 		})
+	}
+}
+
+// An application can be rebuilt after a new version of a component is
+// published. A projection requested from the older Load must never use either
+// the newer text or a reconstructed path from the public Sources map.
+func TestStandardDeclarationsUseOnlyTheLoadedSources(t *testing.T) {
+	root := t.TempDir()
+	writePackageWorkspaceFile(t, root, "tei.workspace.yaml", "workspace: review\nformatVersion: 1\nsources:\n  - standard-components\n  - standard-bindings\n")
+	const componentPath = "standard-components/login.tei"
+	const bindingPath = "standard-bindings/login.tei"
+	writePackageWorkspaceFile(t, root, componentPath, "component tei.std.login v1.0.0 { plugin tei.auth v3.2.1 item-group principal { item id type std.identifier required } }")
+	writePackageWorkspaceFile(t, root, bindingPath, "bind standard-component tei.std.login v1.0.0 { application sales item principal.id -> auth.person.id }")
+	before, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writePackageWorkspaceFile(t, root, componentPath, "component tei.std.login v2.0.0 { plugin tei.auth v4.0.0 item-group principal { item id type std.text optional } }")
+	writePackageWorkspaceFile(t, root, bindingPath, "bind standard-component tei.std.login v2.0.0 { application sales item principal.id -> auth.person.name }")
+	after, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before.Sources = nil
+	for _, tc := range []struct {
+		result                     workspace.Result
+		version, plugin, attribute string
+		required                   bool
+	}{
+		{before, "1.0.0", "3.2.1", "auth.person.id", true},
+		{after, "2.0.0", "4.0.0", "auth.person.name", false},
+	} {
+		components, bindings, err := workspace.ReadStandardDeclarations(tc.result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(components) != 1 || len(bindings) != 1 || components[0].Version != tc.version || components[0].PluginVersion != tc.plugin ||
+			len(components[0].ItemGroups) != 1 || len(components[0].ItemGroups[0].Items) != 1 || components[0].ItemGroups[0].Items[0].Required != tc.required ||
+			bindings[0].Version != tc.version || len(bindings[0].Items) != 1 || string(bindings[0].Items[0].Attribute) != tc.attribute {
+			t.Fatalf("want declaration and binding from %s, got %+v, %+v", tc.version, components, bindings)
+		}
+	}
+}
+
+// A consumer that never asks for a design projection still gets syntax
+// diagnostics below the declaration header, including both failures on validate.
+func TestLoadChecksNestedStandardDetailsBeforeProjection(t *testing.T) {
+	root := t.TempDir()
+	writePackageWorkspaceFile(t, root, "tei.workspace.yaml", "workspace: review\nformatVersion: 1\nsources:\n  - standard-components\n  - standard-bindings\n")
+	component := "component tei.std.login v1.0.0 { item-group principal { item id required optional } }"
+	binding := "bind standard-component tei.std.login v1.0.0 { application sales item invalid -> auth.person.name }"
+	writePackageWorkspaceFile(t, root, "standard-components/login.tei", component)
+	writePackageWorkspaceFile(t, root, "standard-bindings/access.tei", binding)
+	if _, err := workspace.Load(root); err == nil || !strings.Contains(err.Error(), "duplicate presence clause") {
+		t.Fatalf("ordinary Load accepted invalid item: %v", err)
+	}
+	_, err := workspace.LoadForValidation(root)
+	var findings *workspace.SourceErrors
+	if !errors.As(err, &findings) || len(findings.Errors) != 2 {
+		t.Fatalf("expected two source diagnostics, got %v", err)
+	}
+	for i, want := range []struct {
+		file, message string
+		column        int
+	}{
+		{"login.tei", "duplicate presence clause", strings.Index(component, "optional") + 1},
+		{"access.tei", "item must be <group>.<item>", strings.Index(binding, "invalid") + 1},
+	} {
+		got := findings.Errors[i]
+		if filepath.Base(got.Path) != want.file || got.Message != want.message || got.Range.Start.Line != 1 || got.Range.Start.Column != want.column {
+			t.Fatalf("source diagnostic %d: got %v, want %+v", i, got, want)
+		}
 	}
 }
