@@ -200,19 +200,34 @@ func writeProjectIndexTraceText(out io.Writer, trace projectindex.Trace, index p
 		outside = append(outside, reader)
 	}
 	fmt.Fprintf(&b, "\n変更範囲（この単位の外から読む箇所）:\n")
-	if len(outside) == 0 {
+	switch {
+	case len(outside) == 0:
 		fmt.Fprintf(&b, "  なし（この単位の外に、Source Index が観測した読取りは無い。未使用や変更安全の証明ではない）\n")
-	}
-	for _, reader := range outside {
-		place := reader.ArtifactPath
-		if reader.HasRange && reader.Range.Start.Line > 0 {
-			place = fmt.Sprintf("%s:%d", reader.ArtifactPath, reader.Range.Start.Line)
+	case len(outside) <= shownSubtreeReaders:
+		for _, reader := range outside {
+			fmt.Fprintf(&b, "  %s\n", changeScopeLine(reader))
 		}
-		who := string(reader.Feature)
-		if who == "" {
-			who = "所有フィーチャなし"
+	default:
+		// The same wall as the subtree section: a shared rule can be read from
+		// scores of positions in one file. Name who reaches in and how much.
+		fmt.Fprintf(&b, "  %d 件（%d 単位・%d ファイルから。位置は JSON の readers にある）\n",
+			len(outside), countReadersBy(outside, func(r projectindex.SubjectReader) string {
+				if r.Feature == "" {
+					return "所有フィーチャなし"
+				}
+				return string(r.Feature)
+			}), countReadersBy(outside, func(r projectindex.SubjectReader) string { return r.ArtifactPath }))
+		for _, line := range readerCountLines(outside, func(r projectindex.SubjectReader) string {
+			if r.Feature == "" {
+				return "所有フィーチャなし"
+			}
+			return string(r.Feature)
+		}) {
+			fmt.Fprintf(&b, "    %s\n", line)
 		}
-		fmt.Fprintf(&b, "  %s <- %s (%s) %s\n", reader.Subject, who, readerRole(reader.Role), place)
+		for _, line := range readerCountLines(outside, func(r projectindex.SubjectReader) string { return r.ArtifactPath }) {
+			fmt.Fprintf(&b, "    %s\n", line)
+		}
 	}
 	if len(inside) > 0 {
 		byFile := map[string]int{}
@@ -237,19 +252,34 @@ func writeProjectIndexTraceText(out io.Writer, trace projectindex.Trace, index p
 		// asked: what below this unit is read from outside it.
 		fmt.Fprintf(&b, "\n下位を含む変更範囲（この単位の下が宣言する意味を、外から読む箇所）:\n")
 		fmt.Fprintf(&b, "  下位が宣言する意味: %d 件\n", trace.SubtreeDeclares)
-		if len(trace.SubtreeReaders) == 0 {
+		switch {
+		case len(trace.SubtreeReaders) == 0:
 			fmt.Fprintf(&b, "  なし（下位が宣言する意味を、この下位の外から読む箇所は観測されていない。未使用の証明ではない）\n")
-		}
-		for _, reader := range trace.SubtreeReaders {
-			place := reader.ArtifactPath
-			if reader.HasRange && reader.Range.Start.Line > 0 {
-				place = fmt.Sprintf("%s:%d", reader.ArtifactPath, reader.Range.Start.Line)
+		case len(trace.SubtreeReaders) <= shownSubtreeReaders:
+			for _, reader := range trace.SubtreeReaders {
+				fmt.Fprintf(&b, "  %s\n", changeScopeLine(reader))
 			}
-			who := string(reader.Feature)
-			if who == "" {
-				who = "所有フィーチャなし"
+		default:
+			// Above a handful, one line per position becomes a wall: a root of a
+			// large tree can be read from one file at scores of positions. The
+			// reader needs which units and files reach into the subtree, and
+			// how much, not every byte offset.
+			byUnit := func(r projectindex.SubjectReader) string {
+				if r.Feature == "" {
+					return "所有フィーチャなし"
+				}
+				return string(r.Feature)
 			}
-			fmt.Fprintf(&b, "  %s <- %s (%s) %s\n", reader.Subject, who, readerRole(reader.Role), place)
+			byFile := func(r projectindex.SubjectReader) string { return r.ArtifactPath }
+			fmt.Fprintf(&b, "  %d 件（%d 単位・%d ファイルから。位置は JSON の subtreeReaders にある）\n",
+				len(trace.SubtreeReaders), countReadersBy(trace.SubtreeReaders, byUnit),
+				countReadersBy(trace.SubtreeReaders, byFile))
+			for _, line := range readerCountLines(trace.SubtreeReaders, byUnit) {
+				fmt.Fprintf(&b, "    %s\n", line)
+			}
+			for _, line := range readerCountLines(trace.SubtreeReaders, byFile) {
+				fmt.Fprintf(&b, "    %s\n", line)
+			}
 		}
 	}
 
@@ -322,6 +352,53 @@ func writeProjectIndexTraceText(out io.Writer, trace projectindex.Trace, index p
 	fmt.Fprintf(&b, "\nこの読みは、実装・検証・実行の証明ではありません。参照は宣言とこの Load の Source Index の観測だけです。\n")
 	_, err := io.WriteString(out, b.String())
 	return err
+}
+
+// shownSubtreeReaders is the number of outside readers printed one by one. The
+// own-scope section prints the same shape, so both read the same way.
+const shownSubtreeReaders = 5
+
+// changeScopeLine renders one outside reader the way the own-scope section
+// does: subject, reading unit, role and position.
+func changeScopeLine(reader projectindex.SubjectReader) string {
+	place := reader.ArtifactPath
+	if reader.HasRange && reader.Range.Start.Line > 0 {
+		place = fmt.Sprintf("%s:%d", reader.ArtifactPath, reader.Range.Start.Line)
+	}
+	who := string(reader.Feature)
+	if who == "" {
+		who = "所有フィーチャなし"
+	}
+	return fmt.Sprintf("%s <- %s (%s) %s", reader.Subject, who, readerRole(reader.Role), place)
+}
+
+// countReadersBy counts the distinct values a reader key names, so a summary
+// says how many units and files reach in without listing every position.
+func countReadersBy(readers []projectindex.SubjectReader, key func(projectindex.SubjectReader) string) int {
+	seen := map[string]bool{}
+	for _, reader := range readers {
+		seen[key(reader)] = true
+	}
+	return len(seen)
+}
+
+// readerCountLines renders "name から N 件" per distinct key, in name order.
+func readerCountLines(readers []projectindex.SubjectReader, key func(projectindex.SubjectReader) string) []string {
+	counts := map[string]int{}
+	var names []string
+	for _, reader := range readers {
+		name := key(reader)
+		if counts[name] == 0 {
+			names = append(names, name)
+		}
+		counts[name]++
+	}
+	sort.Strings(names)
+	lines := make([]string, 0, len(names))
+	for _, name := range names {
+		lines = append(lines, fmt.Sprintf("%s から %d 件", name, counts[name]))
+	}
+	return lines
 }
 
 func readerRole(role string) string {
