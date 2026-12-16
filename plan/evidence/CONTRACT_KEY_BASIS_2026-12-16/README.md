@@ -33,6 +33,17 @@ worktree `tei-wt-keybasis15`、branch `feat/contract-key-basis-1216`、base `1bf
 - **照会優先**: 再送の可否は従来どおり「記録済みの `lookup-not-found`」を必要とする。本変更はその根拠の出所を加えるだけで、照会を飛ばす経路を作らない。
 - **補償・再送の条件**: 契約が別名の冪等ヘッダーを名指す矛盾は送信前拒否。契約が沈黙する場合は拒否せず根拠を明示する（どちらも呼出し元の判断を奪わない）。
 
+## 出荷exampleでの実CLI確認（2026-12-16 追加）
+
+`tools/reference-remote-supply/key_basis_cli_test.go` が、`examples/remote-supply` の公開文書に対して出荷CLIを実argvで動かす。
+
+| 検査 | 結果 |
+| --- | --- |
+| dry-run（受信0回） | `retry.keyBasis=caller-asserted`、detail に「header parameters を宣言していない」と `Idempotency-Key` を明示 |
+| 文書変種（create操作に `X-Idempotency-Key` を宣言）での `-rerun` | `RERUN_KEY_NOT_DECLARED_BY_CONTRACT`、封筒は失敗、送信なし |
+
+`examples/remote-supply/README.md` に4語の意味とCLI例を追記した（README駆動BDD）。
+
 ## 未実施・非主張
 
 - 契約が宣言しない冪等ヘッダーを使う再送の**禁止**（沈黙を禁止と読むか）は未決判断として残す。
