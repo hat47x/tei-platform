@@ -21,6 +21,21 @@ type OrgAccessDecisions func(capabilityID core.CanonicalID) orgaccess.Decision
 // reasons that stop a step, grouped by what they mean. The words are the
 // orgaccess package's own codes, so a reader can follow one answer back to the
 // rule that produced it without a second vocabulary.
+//
+// Which of these orgaccess actually writes today is a separate question from
+// which ones this adapter classifies. DecideApproval assigns a reason in its
+// own code for: case_changed, self_approval, separation_of_duties,
+// candidates_unknown, candidates_cycle, delegation_ambiguous, delegation,
+// not_eligible, and role/responsibility/supervisor (via candidateReason).
+// The five entries ReasonNotCandidate, ReasonDelegationNotActive,
+// ReasonDelegationCaseScope, ReasonDelegationTenantScope and
+// ReasonDelegationAmountCap are DECLARED by orgaccess but never assigned
+// anywhere in this repository; DecideApproval folds a delegation's term, scope
+// and amount cap into "no surviving delegation", which it reports as
+// not_eligible. They are classified here so that the day DecideApproval starts
+// naming them, a step already stops with the precise word instead of falling
+// through to "unclassified". That is a fail-safe, not a claim that the reason
+// is reachable now.
 var (
 	// orgAccessRefusals are definite denials: the decision says this actor may
 	// not approve this case, and a plan step that runs anyway would do the

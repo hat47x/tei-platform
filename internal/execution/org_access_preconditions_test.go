@@ -30,11 +30,19 @@ func TestOrgAccessPreconditionsAnswersTheEligibilityVocabulary(t *testing.T) {
 		{"eligible by supervisor", orgaccess.DecisionEligible, orgaccess.ReasonSupervisor, false, ""},
 		{"eligible by delegation", orgaccess.DecisionEligible, orgaccess.ReasonDelegation, false, ""},
 
-		// Definite denials stop the step and say so.
+		// Definite denials stop the step and say so. The first four are reasons
+		// DecideApproval actually writes today.
 		{"self approval", orgaccess.DecisionIneligible, orgaccess.ReasonSelfApproval, true, "refuses"},
 		{"separation of duties", orgaccess.DecisionIneligible, orgaccess.ReasonSeparationOfDuties, true, "refuses"},
 		{"case changed", orgaccess.DecisionIneligible, orgaccess.ReasonCaseChanged, true, "refuses"},
 		{"not eligible", orgaccess.DecisionIneligible, orgaccess.ReasonNotEligible, true, "refuses"},
+
+		// Reasons orgaccess DECLARES but does not write today: DecideApproval
+		// folds a delegation's term, scope and amount cap into "no surviving
+		// delegation" (not_eligible). They are asserted here so the day
+		// DecideApproval starts naming them, the step already stops instead of
+		// falling through to "unclassified". These rows are a fail-safe, not a
+		// claim that the reason is reachable now.
 		{"not a candidate", orgaccess.DecisionIneligible, orgaccess.ReasonNotCandidate, true, "refuses"},
 		{"delegation not active", orgaccess.DecisionIneligible, orgaccess.ReasonDelegationNotActive, true, "refuses"},
 		{"delegation out of case scope", orgaccess.DecisionIneligible, orgaccess.ReasonDelegationCaseScope, true, "refuses"},
