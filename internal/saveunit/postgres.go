@@ -401,9 +401,24 @@ func postgresValue(column persistence.ColumnMapping, value string) (any, error) 
 			}
 		}
 		return number, nil
-	case persistence.StorageVarchar, persistence.StorageText, persistence.StorageDateTimeTZ,
+	case persistence.StorageVarchar, persistence.StorageText,
 		persistence.StorageDate, persistence.StorageDecimal, persistence.StorageJSON:
 		return value, nil
+	case persistence.StorageDateTimeTZ:
+		// A moment is bound as its canonical text, not as the caller's spelling:
+		// a text without a zone would be read by PostgreSQL in the SESSION's
+		// TimeZone, so the same input would become a different instant depending
+		// on the connection. The one canonical form refuses that text instead.
+		canonical, err := detaildigest.CanonicalValue(
+			detaildigest.Column{Attribute: string(column.Attribute), Storage: column.Storage}, value)
+		if err != nil {
+			return nil, err
+		}
+		if canonical == nil {
+			// A NULL bind is the caller's nil, not the text of one.
+			return nil, nil
+		}
+		return *canonical, nil
 	default:
 		return nil, &SaveError{
 			Code:    "SAVE_PG_VALUE_TYPE",
