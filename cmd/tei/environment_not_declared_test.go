@@ -46,6 +46,24 @@ func TestAnUndeclaredEnvironmentNamesWhatTheWorkspaceDeclares(t *testing.T) {
 
 // A Workspace that declares no Environment cannot offer alternatives, so the
 // refusal says that instead of printing an empty list.
+// The lifecycle and deployment commands phrase the same refusal as
+// "workspace declares no environment". They must also name the alternatives.
+func TestTheLifecycleEnvironmentRefusalNamesWhatTheWorkspaceDeclares(t *testing.T) {
+	world := ir.World{Environments: []environment.Environment{
+		{ID: "production"},
+		{ID: "development"},
+	}}
+	message := noEnvironmentMessage(world, core.CanonicalID("develop"))
+	if !strings.Contains(message, "workspace declares no environment develop") {
+		t.Fatalf("the refusal lost its phrase: %s", message)
+	}
+	for _, declared := range []string{"development", "production"} {
+		if !strings.Contains(message, declared) {
+			t.Fatalf("the refusal does not name the declared Environment %q: %s", declared, message)
+		}
+	}
+}
+
 func TestAWorkspaceWithNoEnvironmentSaysSo(t *testing.T) {
 	err := environmentNotDeclared(ir.World{}, "development")
 	if err == nil {

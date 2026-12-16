@@ -59,6 +59,22 @@ func TestTheDatabaseAndProviderRefusalsNameTheValuesThatWork(t *testing.T) {
 		if strings.Contains(message, string(environment.ProviderGeneric)) {
 			t.Fatalf("the refusal offers the generic kind as a provider: %s", message)
 		}
+		t.Run("unsupported provider (introspection wording)", func(t *testing.T) {
+			// The introspection commands phrase the same refusal as "unsupported
+			// database provider"; the leading phrase is preserved and the supported
+			// providers follow it.
+			message := unsupportedDatabaseProviderMessage("postgre")
+			if !strings.Contains(message, "unsupported database provider") {
+				t.Fatalf("the introspection refusal lost its phrase: %s", message)
+			}
+			if !strings.Contains(message, string(environment.ProviderPostgres)) {
+				t.Fatalf("the introspection refusal does not name postgres: %s", message)
+			}
+			if strings.Contains(message, string(environment.ProviderGeneric)) {
+				t.Fatalf("the introspection refusal offers generic as a provider: %s", message)
+			}
+		})
+
 		if fmt.Sprint(concreteProviderNames()) == "[]" {
 			t.Fatal("no concrete provider is named")
 		}

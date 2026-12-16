@@ -1960,7 +1960,7 @@ func main() {
 		dbid := canonicalOrExit("database", *databaseID)
 		db, ok := findDatabase(w, dbid)
 		if !ok {
-			fmt.Fprintf(os.Stderr, "unknown database %s\n", dbid)
+			fmt.Fprintln(os.Stderr, unknownDatabaseMessage(w, *databaseID))
 			os.Exit(2)
 		}
 		if db.Ownership != database.OwnershipManagedHere {
@@ -1969,7 +1969,7 @@ func main() {
 		}
 		pid := environment.DatabaseProvider(*providerName)
 		if !pid.Known() || pid == environment.ProviderGeneric {
-			fmt.Fprintf(os.Stderr, "unsupported concrete database provider %q\n", pid)
+			fmt.Fprintln(os.Stderr, unsupportedProviderMessage(string(pid)))
 			os.Exit(2)
 		}
 		desiredMappings := realization.WithSemanticVarcharWidths(w.Persistence, realization.SemanticAttributeIndex(w))
@@ -2103,7 +2103,7 @@ func main() {
 		dbid := canonicalOrExit("database", *databaseID)
 		pid := environment.DatabaseProvider(*providerName)
 		if !pid.Known() || pid == environment.ProviderGeneric {
-			fmt.Fprintf(os.Stderr, "unsupported concrete database provider %q\n", pid)
+			fmt.Fprintln(os.Stderr, unsupportedProviderMessage(string(pid)))
 			os.Exit(2)
 		}
 		desiredMappings := realization.WithSemanticVarcharWidths(w.Persistence, realization.SemanticAttributeIndex(w))
