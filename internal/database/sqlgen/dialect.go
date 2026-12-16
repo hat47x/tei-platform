@@ -134,9 +134,6 @@ type OrderClause struct {
 	Column string
 	Desc   bool
 	Nulls  string // FIRST, LAST, "" for default
-	// Text marks a text-typed key. It is ordered by code point, not by the
-	// database default collation, so every provider returns the same order.
-	Text bool
 }
 
 // InsertOptions describes a common INSERT operation.
