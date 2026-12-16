@@ -111,7 +111,7 @@ func PatternKind(world ir.World, applicationID, patternID core.CanonicalID) (app
 			return pattern.Kind, nil
 		}
 	}
-	return "", fmt.Errorf("application pattern %sが見つかりません", patternID)
+	return "", patternNotDeclared(app, patternID)
 }
 
 // BuildHeaderDetailは、header-detail PatternのRelationから、見出し部と明細部の項目を解決する。
@@ -158,7 +158,7 @@ func BuildHeaderDetail(world ir.World, applicationID, patternID core.CanonicalID
 
 	pattern, ok := patterns[patternID]
 	if !ok {
-		return HeaderDetailView{}, fmt.Errorf("application pattern %sが見つかりません", patternID)
+		return HeaderDetailView{}, patternNotDeclared(app, patternID)
 	}
 	if pattern.Kind != application.PatternHeaderDetail {
 		return HeaderDetailView{}, fmt.Errorf("application pattern %sはheader-detailではありません: %s", pattern.ID, pattern.Kind)
