@@ -213,10 +213,13 @@ test("an Application whose declaration reaches nothing still gets a followable a
   const envelope = callOK(["recipes", "-workspace", workspace, "-application", "repair_intake"]);
   const projected = projectRecipes(envelope);
 
-  // repair_intake declares one reference and has no persistence mapping at all.
+  // A known Application with a gap is not an unknown Application.
+  assert.equal(projected.application, "repair_intake");
+  assert.equal(projected.summary.applications, 1);
   assert.equal(projected.compositions.length, 0);
   assert.equal(projected.unreached.length, 1);
   const entry = projected.unreached[0];
+  assert.equal(entry.application, "repair_intake");
   assert.equal(entry.pattern, "repair_intake.customer_reference");
   assert.equal(entry.reason, "no-persistence");
   assert.equal(entry.next.kind, "persistence");
@@ -234,6 +237,11 @@ test("an unknown Application yields an empty projection rather than every compos
   assert.equal(projected.compositions.length, 0);
   assert.equal(projected.unreached.length, 0);
   assert.equal(projected.summary.compositions, 0);
+  assert.equal(projected.application, "no_such_application");
+  assert.equal(projected.summary.applications, 0);
+  assert.deepEqual(envelope.result.compositions, []);
+  assert.deepEqual(envelope.result.unreached, []);
+  assert.deepEqual(envelope.result.proposals, []);
 });
 
 test("the projection is repeatable: two runs answer the same bytes", () => {
@@ -262,6 +270,15 @@ test("a copy of the Workspace gains one function from one added declaration", ()
     assert.equal(before.compositions.length, 0);
     const proposal = before.unreached[0].next;
     assert.equal(proposal.kind, "persistence");
+
+    const beforeWhole = projectRecipes(callOK(["recipes", "-workspace", root]));
+    assert.equal(beforeWhole.application, "");
+    assert.equal(beforeWhole.summary.applications, 2);
+    assert.equal(beforeWhole.summary.compositions, 2);
+    assert.equal(beforeWhole.summary.unreached, 3);
+    assert.equal(beforeWhole.summary.proposals, 2);
+    assert.equal(beforeWhole.byApplicationData.has("order_entry|customer.customer"), false);
+    assert.equal(beforeWhole.byApplicationData.has("repair_intake|customer.customer"), false);
 
     // Write exactly the declaration the proposal named, in the place it named.
     const dir = join(root, "databases", "master-data", "persistence");
@@ -292,6 +309,38 @@ test("a copy of the Workspace gains one function from one added declaration", ()
     assert.equal(composition.declarations.length, 1);
     assert.equal(composition.declarations[0].pattern, "repair_intake.customer_reference");
     assert.equal(composition.declarations[0].via, "relation");
+
+    // The SAME declaration also gives order_entry the customer composition.
+    // Observe both Applications through the actual CLI, not a synthetic index.
+    const afterWhole = projectRecipes(callOK(["recipes", "-workspace", root]));
+    assert.equal(afterWhole.application, "");
+    assert.equal(afterWhole.summary.applications, 2);
+    assert.equal(afterWhole.summary.compositions, 4);
+    assert.equal(afterWhole.summary.usable, 4);
+    assert.equal(afterWhole.summary.unreached, 1);
+    assert.equal(afterWhole.summary.proposals, 1);
+    for (const application of ["order_entry", "repair_intake"]) {
+      const row = afterWhole.byApplicationData.get(application + "|customer.customer");
+      assert.ok(row, application + " must retain its own customer composition");
+      assert.equal(row.application, application);
+      assert.equal(row.state, "usable");
+      assert.deepEqual(row.operationIds, [
+        application + ".list.customer.customer",
+        application + ".read.customer.customer",
+      ]);
+    }
+    assert.deepEqual(afterWhole.byApplicationData.get("repair_intake|customer.customer"), composition);
+    const orderOnly = projectRecipes(callOK(["recipes", "-workspace", root, "-application", "order_entry"]));
+    assert.equal(orderOnly.application, "order_entry");
+    assert.equal(orderOnly.summary.applications, 1);
+    assert.equal(orderOnly.summary.compositions, 3);
+    assert.equal(orderOnly.byApplicationData.has("repair_intake|customer.customer"), false);
+    assert.deepEqual(orderOnly.byApplicationData.get("order_entry|customer.customer"),
+      afterWhole.byApplicationData.get("order_entry|customer.customer"));
+    assert.deepEqual(afterWhole.unreached.map(u => [u.application, u.pattern]),
+      [["order_entry", "order_entry.submit_order"]]);
+    assert.deepEqual(afterWhole.proposals.map(p => [p.kind, p.subject, p.rank]),
+      [["effect", "sales.order.submit", 1]]);
   } finally {
     rmSync(root, {recursive: true, force: true});
   }
