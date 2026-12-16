@@ -10,7 +10,7 @@
 
 Go（`go.mod`の`go`行以上の版。`GOTOOLCHAIN=local`では足りないと失敗し、既定の`auto`でも自動取得にネットワークが要る。詳しくは[getting-started.md](getting-started.md)）、PostgreSQL（`psql`を含む）、Git、およびGitの履歴を参照できるこのリポジトリの作業コピー。手順5では`tei target -build`が`go`を呼ぶため、手順5を実行するシェルでも`go`がPATHに無いと`TARGET_BUILD_FAILED`で止まる。手順5では生成物をビルドするためのGoモジュールのキャッシュまたは取得環境も使う。補足の参照フォームは`git rev-parse HEAD`を使うため、ZIPを展開しただけのファイル一式では実行できない。**`go`・`psql`・`git`・`awk`・`mktemp`は、手順0〜5を実行するシェルから呼び出せることを先に確かめる。**`python3`は手順5の照合だけで使う。手順5を掲載どおりに実行するには、同じPOSIXシェルから `python3 -c 'print(1)'` が成功することも確認する。WindowsのMicrosoft Storeのスタブなど、Pythonを実行できない場合は、実際に利用できるPython 3をその環境に用意してから進む。後述のPowerShellによる照合例は、別途保持した生成物を確認するための参考であり、POSIXブロックの一部をそのまま置き換える手順ではない。WSLを使う場合、Windows側にインストールしたGoやpsqlはWSL内からは見えないため、WSL内にもGoを入れるか、WSLではなくWindowsのシェルで実行する。以下のコマンドは`awk`を使うPOSIXシェル向けである。Windowsでは、掲載した手順をそのまま実行するにはWSLなどのPOSIXシェルを使う。PowerShellからの個々のCLI呼出しはWindowsの実PostgreSQL 17で確認した記録があるが、手順1・3のシェルブロックや環境変数の指定はPowerShell構文へ置き換える必要がある。以下はSQL出力の文字コードに関する補足であり、PowerShell用の完全な手順ではない。
 
-**WindowsでWSLを使わない場合も、手順0〜5はPowerShell 5.1だけで通せる。** 各POSIXブロックをPowerShell構文へ置き換えてよい（WSLは必須ではない）。手順1の写しの作り方と、写しが `tei.workspace.yaml` を直下に持つことの確認は手順1に、生成の途中で `mkdir …\Temp\tei-observe-target-…: Access is denied` のようなTEMPへの書き込み拒否が出た場合の対処は手順0の後に示す。**200行を超える手順を初めて通す場合は、まず手順1の写しが正しい形で作れているかを確かめる。** ここを誤ると手順2以降がすべて `WORKSPACE_LOAD_FAILED` で止まり、DBや規則の問題に見える。
+**WindowsでWSLを使わない場合も、手順0〜5はPowerShell 5.1だけで通せる。** 各POSIXブロックをPowerShell構文へ置き換えてよい（WSLは必須ではない）。手順1の写しの作り方と、写しが `tei.workspace.yaml` を直下に持つことの確認は手順1に、生成の途中で `mkdir …\Temp\tei-observe-target-…: Access is denied` のようなTEMPへの書き込み拒否が出た場合の対処はこの節で示す。**200行を超える手順を初めて通す場合は、まず手順1の写しが正しい形で作れているかを確かめる。** ここを誤ると手順2以降がすべて `WORKSPACE_LOAD_FAILED` で止まり、DBや規則の問題に見える。
 
 **TEMPが書き込み不可の環境では、生成・ビルドが `Access is denied` で止まる。** その場合は次のように、一時ディレクトリを自分が書ける場所へ移してから手順5を再実行する。生成物そのものの問題ではない。**手順0の `GetTempFileName` を使う例も、この設定を先に行うと一時ファイルを書ける。** 手順0の例は、書込みを許可された場所を `TMP` / `TEMP` に指定した状態で実行する。
 
@@ -51,7 +51,7 @@ psql:schema.sql:1: ERROR:  invalid byte sequence for encoding "UTF8": 0xff
 }
 ```
 
-この例は**手順0全体のPowerShellによる置き換え**である。DDLの生成、UTF-8での一時ファイル書き出し、`psql` の単一トランザクション実行、失敗時の後始末までを含み、文字コードの変換だけの例ではない。実際に実行するときは他の試行と重ならない一時ファイルを使い、各外部コマンドの終了コード（`$LASTEXITCODE`）を確認して失敗時は次の操作へ進まない。環境変数は `$env:NAME` で扱い、POSIXシェルの構文をそのまま貼り付けない。以降の手順書はPOSIXシェル用である。リポジトリのルートディレクトリで、手順0〜5を同じシェルから順に実行する。試してよい空のデータベースを一つ作り、接続先を環境変数へ入れる。接続先は作業領域へ書かない。
+この例は**手順0全体のPowerShellによる置き換え**である。DDLの生成、UTF-8での一時ファイル書き出し、`psql` の単一トランザクション実行、失敗時の後始末までを含み、文字コードの変換だけの例ではない。実際に実行するときは他の試行と重ならない一時ファイルを使い、各外部コマンドの終了コード（`$LASTEXITCODE`）を確認して失敗時は次の操作へ進まない。環境変数は `$env:NAME` で扱い、POSIXシェルの構文をそのまま貼り付けない。以降の手順書はPOSIXシェル用である。リポジトリのルートディレクトリで、手順0〜5を同じシェルから順に実行する。試してよい空のデータベースを一つ作り、接続先を環境変数へ入れる。接続先は作業領域へ書かない。**作業用の `tei` はリポジトリ直下に置くと未追跡ファイルとして現れる。** 終了後に削除するか、作業用ディレクトリへ `-o` で出力する。追跡されているファイルは変更しない。
 
 ```bash
 go build -o tei ./cmd/tei
@@ -137,7 +137,7 @@ $env:TEI_FIRST_WORKSPACE
   -input order_id=1001 -format json
 ```
 
-受注1001の結果を確認したら、上のコマンドの `-input order_id=1001` だけを `-input order_id=1002`、次に `-input order_id=1003` に替えて実行する。受注ごとに、`result.rows` の `key`（明細の主キー）、`result.perRow`（行ごとの答え）、`result.coverage`（取得範囲）、`result.perRelation`（明細全体の答え）、`result.rowCount`（この読みが返した行数）を記録する。次の表はこの検証用データを全件読めた場合の期待である。**`result.rowCount` が期待と違うときは、作業領域や規則ではなく検証用DBを先に疑う。** 手順0を飛ばした、別のDBへ接続した、初期データを入れる前のDBを見ている、のいずれかである。`rows 0` は「その受注に明細がない」と「DBに明細がない」の両方で出るので、手順2の期待表（受注1001は3行）と突き合わせて区別する。`-format text` は同じ行数を `rows N` と表示し、0行のときは `note this read returned no row` でその旨を述べる。
+受注1001の結果を確認したら、上のコマンドの `-input order_id=1001` だけを `-input order_id=1002`、次に `-input order_id=1003` に替えて実行する。受注ごとに、`result.rows` の `key`（明細の主キー）、`result.perRow`（行ごとの答え）、`result.coverage`（取得範囲）、`result.perRelation`（明細全体の答え）、`result.rowCount`（この読みが返した行数）を記録する。次の表はこの検証用データを全件読めた場合の期待である。**`result.rowCount` が期待と違うときは、作業領域や規則ではなく検証用DBを先に疑う。** 手順0を飛ばした、別のDBへ接続した、初期データを入れる前のDBを見ている、のいずれかである。`rows 0` は「その受注に明細がない」と「DBに明細がない」の両方で出るので、手順2の期待表（受注1001は3行）と突き合わせて区別する。**受注1003のように明細が無い場合は、`key` は記録せず、`rowCount=0` と `result.coverage`・`result.perRelation` を記録する。**`-format text` は同じ行数を `rows N` と表示し、0行のときは `note this read returned no row` でその旨を述べる。
 
 **`result.perRow` の形は、行の`key`を鍵にしたオブジェクトである。** 行の配列の各要素に答えが付く形ではない。受注1001なら `{"1": {"sales.order_line.quantity_positive": "satisfied", …}, "2": {…}, "3": {…}}` のように、`rowCount` 件の鍵を持つ。`result.rows` の `key` と `result.perRow` の鍵は同じ明細主キーである。
 
@@ -263,7 +263,7 @@ rule sales.order_line.unit_price_positive:
 
 Applicationへの登録先が見つからない、複数ある、または追加する規則が既に登録されている場合は、元の`application.tei`を上書きせずにエラーで止まる。言語設定がすでにある場合はそのまま使う。規則ファイルが存在する、前回の`.next`が残っている場合に加え、作業領域の入口・配置先のディレクトリ・Applicationの元ファイルがシンボリックリンクなどで確認できない場合も、**どのSourceも上書き・削除せずに停止する**。登録先の検査に失敗したときは、三つのSourceを変更しない。今回作成した`.next`は失敗時に削除するが、書込み途中の別のエラーまで三ファイル一括で巻き戻すものではない。手順3のシェルブロックがエラーで終わったら手順4へ進まず、新しい作業領域を作り直して試す。
 
-**このブロックをPowerShellへ置き換える場合、検査は次の3つである。** (1) 三つのファイルが存在し、シンボリックリンクでない。(2) Applicationに `uses validation sales.order_line.quantity_positive` が**ちょうど1件**ある。(3) 追加する `uses validation sales.order_line.unit_price_positive` が**0件**である。三つを満たした後に、`unit-price.tei.md` を `semantic/sales/` へ写し、Applicationへ1行を挿入する。**`Join-Path` は引数を2つ以上渡す。** **`[System.IO.File]::Copy` は絶対パスで渡す**（.NETはPowerShellの現在地を使わないため、`testdata/...` の相対パスで失敗する）。検査の言い回しや失敗時のメッセージは問わないが、**検査を通した後にだけ書き換える**という順序は保つ。**`.next` と `mv` による一時ファイルの作り方は、途中で失敗しても元を壊さないためのPOSIXの書き方であり、PowerShellで再現しなくてよい。**
+**このブロックをPowerShellへ置き換える場合、検査は次の3つである。** (1) 三つのファイルが存在し、シンボリックリンクでない。(2) Applicationに `uses validation sales.order_line.quantity_positive` が**ちょうど1件**ある。(3) 追加する `uses validation sales.order_line.unit_price_positive` が**0件**である。三つを満たした後に、`unit-price.tei.md` を `semantic/sales/` へ写し、Applicationへ1行を挿入する。**`Join-Path` は引数を2つ以上渡す。** **`[System.IO.File]::Copy` は絶対パスで渡す**（.NETはPowerShellの現在地を使わないため、`testdata/...` の相対パスで失敗する）。検査の言い回しや失敗時のメッセージは問わないが、**検査を通した後にだけ書き換える**という順序は保つ。**`.next` と `mv` による一時ファイルの作り方は、途中で失敗しても元を壊さないためのPOSIXの書き方であり、PowerShellで再現しなくてよい。** **言語宣言の確認も検査の一部である。** 既にあれば何も追記せず、無ければ追記する（参照用の作業領域は既にあるため、追記は起きない）。
 
 この手順で行うのは、既存規則の書換えではなく**新しい規則の追加**である。確認するのは、言語の指定、規則を記した設計文書、Applicationの利用登録の3ファイル。言語の指定が既にあれば実際に変更するのは残りの2ファイルである。通常開発との作業量の比較では、確認したファイルと変更したファイルを区別する。既存規則と例だけを書き換える二回目以降の変更は、別の受入として評価する。
 
@@ -271,7 +271,7 @@ Applicationへの登録先が見つからない、複数ある、または追加
 
 追加する前に、**手順2で読んだ答えの規則が、どのファイルの何行目に書かれているかを確かめられる**。`./tei source-index -workspace "$TEI_FIRST_WORKSPACE" -subject-kind semantic-validation -subject-id sales.order_line.quantity_positive` は、`semantic/sales/validation.tei` を指し、その規則が書かれた行（`line`）と桁（`column`）を返す。返る行を開くと `validation sales.order_line.quantity_positive positive {` があり、答えの元になった文がある。規則のIDしか分からないときに、原文へ辿る手段はこれである。今回追加する`unit-price.tei.md`も、既存の規則と同じ`semantic/sales/`の下に置く。
 
-置いた後も同じ手段で確かめられる。`sales.order_line.unit_price_positive` を `-subject-id` に渡すと、`semantic/sales/unit-price.tei.md` の8行目を指す。そこが `rule sales.order_line.unit_price_positive:` の行であり、**置いた場所と、`tei validate` が読む場所が同じである**ことを、覚えではなく返り値で確かめられる。
+置いた後も同じ手段で確かめられる。`sales.order_line.unit_price_positive` を `-subject-id` に渡すと、`semantic/sales/unit-price.tei.md` の8行目を指す。そこが `rule sales.order_line.unit_price_positive:` の行であり、**置いた場所と、`tei validate` が読む場所が同じである**ことを、覚えではなく返り値で確かめられる。**上に引用した抜粋は、ファイル先頭の見出しと空行を省いている。** ファイル全体では、規則の行は抜粋の1行目ではなく**8行目**にある（`source-index` の返り値と突き合わせて確かめる）。
 
 ## 4. 確かめて、読み直す
 
