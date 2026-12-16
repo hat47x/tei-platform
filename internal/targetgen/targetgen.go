@@ -352,7 +352,7 @@ func (r Resources) Select(opts Options) ([]Rule, []goemit.Rule, []SkippedRule, e
 		canonical := core.MustCanonicalID(id)
 		rule, ok := r.rules[canonical]
 		if !ok {
-			return nil, nil, nil, fmt.Errorf("Rule %s is not declared in the Workspace", id)
+			return nil, nil, nil, ruleNotDeclared(r, id)
 		}
 		loweredRule, err := r.lower(rule)
 		if err != nil {
