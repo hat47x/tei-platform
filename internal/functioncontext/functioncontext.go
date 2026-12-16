@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"tei/internal/core"
+	"tei/internal/database/persistence"
 	"tei/internal/driver"
+	"tei/internal/operations"
 	"tei/internal/semantic"
 )
 
@@ -35,6 +37,8 @@ const (
 
 	IdentityUndeclared = "undeclared"
 	IdentityDeclared   = "declared"
+	// IdentityAmbiguous: several candidate keys and nothing says which one identifies a row.
+	IdentityAmbiguous = "ambiguous"
 
 	// TimeRendering names how time.Time values are rendered, so a Consumer does not see the
 	// host's local zone.
@@ -128,7 +132,8 @@ type Context struct {
 	MissingFields string `json:"missingFields"`
 	Grain         struct {
 		Identity string `json:"identity"`
-		// Key is the Owner-declared candidate key of the Data, if any. It is never inferred.
+		// Key is operations.RecordKey over the Owner-declared candidate keys, if any.
+		// It is absent when there is none or the choice is ambiguous.
 		Key               []core.CanonicalID `json:"key,omitempty"`
 		ExactDuplicateRow int                `json:"exactDuplicateRows"`
 		// Scan is observed from the plan: one relation read once, or several/joined.
@@ -236,8 +241,12 @@ func From(in Input) (Context, error) {
 	if res.Data != nil {
 		c.Function.Data = res.Data.ID
 		if len(res.Data.CandidateKeys) > 0 {
-			c.Grain.Identity = IdentityDeclared
-			c.Grain.Key = append([]core.CanonicalID(nil), res.Data.CandidateKeys[0].Attributes...)
+			key, err := operations.RecordKey(*res.Data, persistence.Mapping{PrimaryKey: in.Declared.PrimaryKey})
+			if err != nil {
+				c.Grain.Identity = IdentityAmbiguous
+			} else {
+				c.Grain.Identity, c.Grain.Key = IdentityDeclared, key
+			}
 		}
 	}
 	coverage, reasons, open, visibility, scan := assess(in.Declared, in.Acquisition)
