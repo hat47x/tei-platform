@@ -1910,11 +1910,11 @@ func main() {
 		}
 		pid := environment.DatabaseProvider(*providerName)
 		if !pid.Known() || pid == environment.ProviderGeneric {
-			fmt.Fprintf(os.Stderr, "unsupported concrete database provider %q\n", pid)
+			fmt.Fprintln(os.Stderr, unsupportedProviderMessage(string(pid)))
 			os.Exit(2)
 		}
 		if _, ok := findDatabase(w, canonicalOrExit("database", *databaseID)); !ok {
-			fmt.Fprintf(os.Stderr, "unknown database %s\n", *databaseID)
+			fmt.Fprintln(os.Stderr, unknownDatabaseMessage(w, *databaseID))
 			os.Exit(2)
 		}
 		// The meaning layer states the length; the Persistence Mapping states
