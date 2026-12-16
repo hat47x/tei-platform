@@ -49,7 +49,7 @@ func TestFirstChangeGuideSetupFailsClosed(t *testing.T) {
 		"trap 'rm -f \"$schema_sql\"' 0",
 		"./tei desired-schema -workspace reference/workspace",
 		"> \"$schema_sql\"",
-		"psql \"$TEI_VIEW_PG_DSN\" -v ON_ERROR_STOP=1 -1",
+		"psql -X -d \"$TEI_VIEW_PG_DSN\" -v ON_ERROR_STOP=1 -1",
 		"-f \"$schema_sql\"",
 		"-f testdata/destination-order-change/seed-orders.sql",
 		"-f testdata/destination-order-change/seed.sql",
@@ -85,7 +85,7 @@ func TestFirstChangeGuideSetupFailsClosed(t *testing.T) {
 			ddlMarker := filepath.Join(root, "ddl.called")
 			marker := filepath.Join(root, "psql.called")
 			ddlTool := "#!/bin/sh\n: > \"$TEI_TEST_DDL_MARKER\"\nprintf 'CREATE TABLE sample(x integer);\\n'\nexit \"$TEI_TEST_DDL_EXIT\"\n"
-			psqlTool := "#!/bin/sh\nprintf '%s\\n' \"$1\" \"$*\" > \"$TEI_TEST_PSQL_MARKER\"\nexit \"$TEI_TEST_PSQL_EXIT\"\n"
+			psqlTool := "#!/bin/sh\nprintf '%s\\n' \"$1\" \"$2\" \"$3\" \"$*\" > \"$TEI_TEST_PSQL_MARKER\"\nexit \"$TEI_TEST_PSQL_EXIT\"\n"
 			for name, data := range map[string]string{"tei": ddlTool, "psql": psqlTool} {
 				if err := os.WriteFile(filepath.Join(root, name), []byte(data), 0o755); err != nil {
 					t.Fatal(err)
@@ -128,8 +128,8 @@ func TestFirstChangeGuideSetupFailsClosed(t *testing.T) {
 				if readErr != nil {
 					t.Fatalf("the setup never reached psql: %v", readErr)
 				}
-				if !strings.HasPrefix(string(args), strings.TrimPrefix(tc.dsnEnv, "TEI_VIEW_PG_DSN=")+"\n") {
-					t.Fatal("psql did not receive the explicit DSN")
+				if !strings.HasPrefix(string(args), "-X\n-d\n"+strings.TrimPrefix(tc.dsnEnv, "TEI_VIEW_PG_DSN=")+"\n") {
+					t.Fatal("psql must skip startup files and receive the explicit DSN as one option value")
 				}
 				for _, required := range []string{"-v ON_ERROR_STOP=1", "-1 -f ", "-f testdata/destination-order-change/seed-orders.sql", "-f testdata/destination-order-change/seed.sql"} {
 					if !strings.Contains(string(args), required) {
@@ -256,9 +256,19 @@ func TestFirstChangeGuideSQLSetupIsAtomicInPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 
+			// A developer's psql settings must not turn a late error into a
+			// successful partial commit. Use only this test's startup file.
+			rc := filepath.Join(root, "psqlrc")
+			if err := os.WriteFile(rc, []byte("\\set ON_ERROR_STOP off\n\\set ON_ERROR_ROLLBACK on\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			command := exec.Command("sh", "-eu", "-c", script)
 			command.Dir = root
-			command.Env = append(os.Environ(), "TMPDIR="+root, "TEI_VIEW_PG_DSN="+dsn)
+			command.Env = append(os.Environ(), "TMPDIR="+root, "TEI_VIEW_PG_DSN="+dsn, "PSQLRC="+rc)
+			if !tc.breakSeed {
+				// psql must not stop parsing options at a positional database.
+				command.Env = append(command.Env, "POSIXLY_CORRECT=1")
+			}
 			// Output can carry a DSN. Do not echo it into CI failure logs.
 			_, runErr := command.CombinedOutput()
 			if failed := runErr != nil; failed != tc.wantFailed {
