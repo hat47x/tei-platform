@@ -182,6 +182,26 @@ go run ./cmd/tei project-index -workspace examples/dispatch-reasons \
   `rules[]`（`subject`・`artifactPath`・`range`・`role`・`scope`））として出ます。
   `-generation` を渡さない trace の JSON は変わりません。
 
+### 記録が「いまの版」のものかを必ず言う
+
+`input-record.json` は読んだ版（`sourceRevision`）と Workspace の manifest digest を
+記録しています。投影はそれを**いまの Load と比べ**、次の三つを言い分けます。
+
+```
+版: 現在の Source と同じ版の生成（sourceRevision が一致）
+版: **記録は別の版の Source から作られた**（現在: sha256:…）。交差はその版についての答えであり、いまの版の答えではない
+版: **この記録は別の作業領域の manifest（sha256:…）を読んだ**。以下の交差はこの作業領域についての答えではない
+```
+
+古い版の記録をいまの版の答えとして読むと、**変わった規則を見落とします**。だから
+一致しないときは必ず名指します。manifest が同じで Source が違う場合は「別の版」、
+manifest が違う場合は「別の作業領域」です（記録は Workspace 名を持たないため、
+manifest digest が同一性の手掛かりです）。
+
+JSON は `recordedManifestSha256`・`manifestMatches`・`currentSourceRevision`・
+`sourcesMatch` を返します。
+
+
 この節は変更範囲とは別です。変更範囲は Source の読取りを述べ、こちらは**公開された生成の
 入力**を述べます。二つの問いは別なので、同じ欄に混ぜていません。
 
