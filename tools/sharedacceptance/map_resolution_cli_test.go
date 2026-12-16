@@ -201,3 +201,70 @@ func TestMapResolutionCommandRequiresAllFiveInputs(t *testing.T) {
 	}
 	_ = dir
 }
+
+// A failed mapping must not create a candidate file or replace the result
+// of a previous successful invocation. A preserved file is not this run's
+// result: the exit code and stderr carry the refusal.
+func TestMapResolutionCommandDoesNotWriteOutputOnRefusal(t *testing.T) {
+	dir := scratchWorkspace(t)
+	declPath, proposalPath, aggregationPath, resolutionPath, basePath := writeMappingFixtures(t, dir)
+	args := []string{"map-resolution",
+		"-declaration", declPath, "-merge-proposal", proposalPath,
+		"-aggregation", aggregationPath, "-resolution", resolutionPath,
+		"-base-model", basePath}
+	oldPath := filepath.Join(dir, "previous-candidate.json")
+	code, out, errOut := cliRun(t, append(append([]string(nil), args...), "-out", oldPath)...)
+	if code != 0 {
+		t.Fatalf("successful mapping code=%d err=%s out=%s", code, errOut, out)
+	}
+	previous, err := os.ReadFile(oldPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var candidate Candidate
+	if err := json.Unmarshal(previous, &candidate); err != nil || candidate.ID == "" {
+		t.Fatalf("previous output is not a candidate: %v: %s", err, previous)
+	}
+	raw, err := os.ReadFile(declPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decl ResolutionDeclaration
+	if err := json.Unmarshal(raw, &decl); err != nil {
+		t.Fatal(err)
+	}
+	decl.Placements = nil
+	raw, err = json.Marshal(decl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(declPath, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, path := range []string{filepath.Join(dir, "new-candidate.json"), oldPath} {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			code, out, errOut := cliRun(t, append(append([]string(nil), args...), "-out", path)...)
+			if code != 1 || out != "" {
+				t.Fatalf("refusal code=%d out=%q err=%s", code, out, errOut)
+			}
+			var response struct {
+				Inexpressible []InexpressibleDiff `json:"inexpressible"`
+			}
+			if err := json.Unmarshal([]byte(errOut), &response); err != nil {
+				t.Fatalf("decode refusal: %v: %s", err, errOut)
+			}
+			if len(response.Inexpressible) != 1 || response.Inexpressible[0].Reason != InexpressibleReasonNoPlacement {
+				t.Fatalf("unexpected refusal: %+v", response.Inexpressible)
+			}
+			after, err := os.ReadFile(path)
+			if path == oldPath {
+				if err != nil || string(after) != string(previous) {
+					t.Fatalf("previous candidate changed: %v: %s", err, after)
+				}
+			} else if !os.IsNotExist(err) {
+				t.Fatalf("refusal created or touched the new output: %v", err)
+			}
+		})
+	}
+}
