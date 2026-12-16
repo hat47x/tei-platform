@@ -41,8 +41,11 @@ func NewCaseDatabase(pool *pgxpool.Pool, mappingSchema string) (CaseDatabase, er
 	return CaseDatabase{Pool: pool, MappingSchema: mappingSchema}, nil
 }
 
-// MappingSQL is the reference layout for the deployment mapping tables. The
-// deployment owns the actual migration; this function applies nothing.
+// MappingSQL is the reference layout for the deployment mapping tables. It
+// applies nothing by itself; a deployment that already created these tables
+// runs the returned statements once to bring them to this layout. The two
+// ALTERs are what make an older policy_role table readable: without them the
+// bases columns are absent and LoadBinding refuses by name.
 func (d CaseDatabase) MappingSQL() []string {
 	quoted := `"` + d.MappingSchema + `"`
 	return []string{
@@ -56,6 +59,8 @@ func (d CaseDatabase) MappingSQL() []string {
 			include_responsibility boolean NOT NULL DEFAULT false,
 			include_supervisor boolean NOT NULL DEFAULT false
 		)`,
+		`ALTER TABLE ` + quoted + `.policy_role ADD COLUMN IF NOT EXISTS include_responsibility boolean NOT NULL DEFAULT false`,
+		`ALTER TABLE ` + quoted + `.policy_role ADD COLUMN IF NOT EXISTS include_supervisor boolean NOT NULL DEFAULT false`,
 		`CREATE TABLE IF NOT EXISTS ` + quoted + `.case_handling_unit (
 			case_id text PRIMARY KEY,
 			org_unit_id text NOT NULL
@@ -137,20 +142,29 @@ func (d CaseDatabase) availablePolicyRoleColumns(ctx context.Context) (map[strin
 }
 
 func (d CaseDatabase) loadPolicyRoles(ctx context.Context, binding *OrgAccessBinding) error {
-	// A deployment that predates the bases keeps its two-column table; the
-	// query reads only what the table has, so its meaning is unchanged.
 	present, err := d.availablePolicyRoleColumns(ctx)
 	if err != nil {
 		return err
 	}
-	query := `SELECT policy_role, org_role`
+	// The bases columns are required, not optional. A table that predates
+	// them is refused by name rather than read a second way: a silent
+	// "legacy mode" would be a second schema to keep correct, and the
+	// deployment would run on role-only selection without anyone saying so.
+	var missing []string
 	for _, column := range policyRoleBasesColumns {
-		if present[column] {
-			query += `, ` + column
+		if !present[column] {
+			missing = append(missing, column)
 		}
 	}
-	query += ` FROM "` + d.MappingSchema + `".policy_role ORDER BY policy_role`
-	rows, err := d.Pool.Query(ctx, query)
+	if len(missing) > 0 {
+		alters := make([]string, 0, len(missing))
+		for _, column := range missing {
+			alters = append(alters, "ALTER TABLE "+d.MappingSchema+".policy_role ADD COLUMN IF NOT EXISTS "+column+" boolean NOT NULL DEFAULT false")
+		}
+		return fmt.Errorf("read policy-role mapping: the policy_role table in schema %s has no column(s) %s; apply the ALTER statements this package's MappingSQL returns (%s) before reading the bases",
+			d.MappingSchema, strings.Join(missing, ", "), strings.Join(alters, "; "))
+	}
+	rows, err := d.Pool.Query(ctx, `SELECT policy_role, org_role, include_responsibility, include_supervisor FROM "`+d.MappingSchema+`".policy_role ORDER BY policy_role`)
 	if err != nil {
 		return fmt.Errorf("read policy-role mapping: %w", err)
 	}
@@ -158,14 +172,7 @@ func (d CaseDatabase) loadPolicyRoles(ctx context.Context, binding *OrgAccessBin
 	for rows.Next() {
 		var policyRole, orgRole string
 		var includeResponsibility, includeSupervisor bool
-		scan := []any{&policyRole, &orgRole}
-		if present["include_responsibility"] {
-			scan = append(scan, &includeResponsibility)
-		}
-		if present["include_supervisor"] {
-			scan = append(scan, &includeSupervisor)
-		}
-		if err := rows.Scan(scan...); err != nil {
+		if err := rows.Scan(&policyRole, &orgRole, &includeResponsibility, &includeSupervisor); err != nil {
 			return fmt.Errorf("scan policy-role mapping: %w", err)
 		}
 		binding.OrgRoleByPolicyRole[policyRole] = orgaccess.RoleID(orgRole)
