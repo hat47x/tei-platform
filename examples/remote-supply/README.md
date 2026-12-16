@@ -61,6 +61,7 @@ go run ./cmd/tei external-utilization -document examples/remote-supply/published
 | C1 | 宣言された遠隔bindingが実行面に載り、経路・動詞・secret名（値ではない）が契約から読める | `patterns/answer-request.tei` の `bind http-api` の値 |
 | C2 | 作用と遠隔の両方を一語で隠さない。効果が不明なときの扱いは共有語彙の `lookup-first`、再試行の級は境界が決め試行回数は未宣言 | capability の `effect create supply.inquiry`、外部呼出しの不明効果の規約、実行境界の失敗分類 |
 | C3 | 存在しない操作は拒否し、空の契約や既定の答えで成功を装わない | 未知の操作IDは契約を作れない |
+| C4 | 計画の答えが、その段を**業務作用かつ外部呼出し**として載せ、委譲不可と述べ、照会の三語を名指す | capability の `effect create` と pattern の `bind http-api` |
 
 ```tei-readme-bdd
 {
@@ -133,6 +134,37 @@ go run ./cmd/tei external-utilization -document examples/remote-supply/published
 }
 ```
 
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "C4-plan-answer-carries-delegation",
+  "constraint": "C4",
+  "kind": "normal",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "run-plan", "-workspace", "examples/remote-supply", "-run-plan", "supply.answers", "-input", "inquiry_id=Q-1"],
+  "timeoutSeconds": 180,
+  "expect": {
+    "exitCode": 0,
+    "stdoutJSONArrayContains": [
+      {
+        "path": "result.preflight.delegation",
+        "match": {
+          "operation": "supply.answer.request",
+          "class": "business-effect+external-call",
+          "eligible": false,
+          "entry": "http-api",
+          "lookup": {
+            "kind": "external-call-lookup",
+            "observed": "lookup-observed",
+            "notFound": "lookup-not-found",
+            "error": "lookup-error"
+          }
+        }
+      }
+    ]
+  }
+}
+```
 この節が言うのは観測した範囲の一致だけです。遠隔への実送出・受領・結果受理、配備、認可、および実行面を委譲の許可として使えることは、下の「示さないこと」に残ります。
 
 ## この例が示さないこと
