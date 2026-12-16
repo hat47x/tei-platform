@@ -1682,6 +1682,112 @@
         "9回の初回計測（754/70/14/7 → 763/24/4/7 → 556/23/3/6 → 515/36/1/9 → 604/26/2/9 → 434/38/2/7 → 487/30/5/10 → 281/18/2/6 → **427/25/2/8**）。",
         "**全9回が手順0〜5を完走し、TEI/DBの失敗は0。** 失敗は毎回PowerShell/環境側で、件数は1〜5の範囲。曖昧点は6〜10で推移しており、**手順書の追記が新しい問いを作る**ため、件数だけでは改善を測れない。"
       ]
+    },
+    "rerun9": {
+      "date": "2026-12-17",
+      "revision": "4a940d2bac263a26f0472c9752525a121162fb6e",
+      "scenario": "同じ立場の新しいAIセッションに、#9087 まで直した手順書 docs/first-change.md だけを渡して手順0〜5を初回実行させた（10回目の計測）。",
+      "given": [
+        "origin/main の新しい作業ツリー（変更禁止。成果物はscratch配下）",
+        "空の使い捨てPostgreSQL（接続先DSNのみ）",
+        "Windows（PowerShell）であること",
+        "成果物とコマンドログの置き場所"
+      ],
+      "notGiven": "TEIの仕様・規則名・障害の対処・過去のセッションの記録・前回の実測結果。",
+      "run": {
+        "completedSteps": "0-5",
+        "sessionStart": "2026-12-17T07:33:38+09:00",
+        "sessionEnd": "2026-12-17T07:39:20+09:00",
+        "wallSeconds": 342,
+        "loggedCommands": 25,
+        "failedLogEntries": 4,
+        "distinctFailedCommands": 4,
+        "failuresListed": 4,
+        "failures": [
+          {
+            "failure": "BOM無しUTF-8の日本語スクリプト",
+            "code": "parse error",
+            "resolution": "ASCIIのみのスクリプトへ書き直して再実行した"
+          },
+          {
+            "failure": "robocopyの終了コード1を失敗として扱った（ラッパー）",
+            "code": "command failed (1)",
+            "resolution": "手順書の「1はコピーした」に従い成功として扱い、以降のスクリプトに exit 0 を足した"
+          },
+          {
+            "failure": "空のperLineを1件として数えた（自分の比較）",
+            "code": "exit 2",
+            "resolution": "PSObject.Propertiesで数え直して再実行した"
+          },
+          {
+            "failure": "@(Measure-Object).Count が常に1（自分の比較）",
+            "code": "exit 2",
+            "resolution": "余分な @() を外して再実行した"
+          }
+        ],
+        "failuresNote": "4件とも自分のヘルパーの書き方。**tei・psqlのコマンドは失敗せず**、DBは3件/5行で終わった。",
+        "ambiguities": [
+          {
+            "step": 1,
+            "quote": "写しの置き場所は、TEMPの下でも、自分で決めた作業場所でもよい。",
+            "question": "例が$env:TEMPを使うため、TEMPをscratchへ移して両方を満たす必要があるか"
+          },
+          {
+            "step": 0,
+            "quote": "SQLの一時ファイルは終了時に削除する。",
+            "question": "証拠としてschema.sqlを残してよいか"
+          },
+          {
+            "step": 3,
+            "quote": "確認するファイルは、作業領域の中身の三つ（言語の指定、規則の文書、Applicationの利用登録）",
+            "question": "三つ目がworkspace root/manifestなのか言語ファイルなのか"
+          },
+          {
+            "step": 5,
+            "quote": "初回生成の -out は、コマンドを実行する時点で存在しない名前にする。",
+            "question": "-outそのものか、親も含めて存在しない必要があるか"
+          },
+          {
+            "step": 5,
+            "quote": "このPowerShellの例は…片方だけ実行すればよい。",
+            "question": "WindowsではPowerShellのdigest例だけを使うのか"
+          },
+          {
+            "step": 5,
+            "quote": "Windowsで -serve を別プロセスとして起動した場合は、Ctrl+C の代わりにそのプロセスを停止する。",
+            "question": "待受完了（ポートが開くまで）の待ち方が書かれていない"
+          },
+          {
+            "step": 2,
+            "quote": "手順2では表で記録し、手順2の読みは手順4の照合時に expected-before.json と突き合わせる",
+            "question": "追加前の読みを手順4で照合するという理解でよいか"
+          }
+        ],
+        "evidence": [
+          "view 1001/1002/1003 の rowCount 3/2/0（追加前後とも）",
+          "validate exit 0、末尾 ok",
+          "手順4で expected-before/after の両方と照合し PASS",
+          "digest sha256:7e5da51d… を照合、app.exe へ写して起動",
+          "画面: 1001は3行（キー1・2・3）、1002は2行、1003は No rows.",
+          "リポジトリの追跡ファイルは未変更、DBは3件/5行のまま"
+        ]
+      },
+      "parentVerification": [
+        "親は実行ログ25行と成果物を読み、view の行数、validate 末尾 ok、照合PASS、digest、画面HTML、DBの終状態、追跡ファイル未変更を確認した",
+        "親は #9087 までに手順書の矛盾と読み違いを直した。**10回とも手順0〜5を完走し、TEI/DBの失敗は0**"
+      ],
+      "doesNotMeasure": [
+        "人間の読解・判断（実行したのはAIセッション）",
+        "AIの文脈量・トークン数・費用",
+        "R0・R1との比較（未実施）",
+        "1回の再実行のみ（反復なし）",
+        "環境差（同じマシン・同じPowerShell 5.1）"
+      ],
+      "notes": [
+        "10回の初回計測（754/70/14/7 → … → 281/18/2/6 → 426/25/2/8 → **342/25/4/7**）。",
+        "**10回すべてが手順0〜5を完走し、TEI/DBの失敗は0。** 失敗は毎回PowerShell/環境側で1〜5件、曖昧点は6〜10。**件数は収束しており、これ以上の反復は新しい情報をほとんど生まない。**",
+        "残る曖昧点（写しとTEMPの関係、schema.sqlの保持、三つのファイルの内訳、-outの親、PowerShellだけでの照合、待受の待ち方、追加前の照合の時点）は、次の修正候補として記録した。"
+      ]
     }
   }
 }
