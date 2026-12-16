@@ -650,6 +650,8 @@ plugin-runtime-plan: 同上                                       requiredFlags=
 
 [権限の付与状態はどこで埋まるか（実測）](grant-state-measurement-2026-12-16.md): lock を伴うと `plugin-inventory` の detail で `reasonCodes` が空になり `lockPinned`・`runtimeBoundary`・`runtimeTrust` が生える。ただし **`grant-unverified` が消えても `capabilities[].permissions`（宣言）は不変**で、CLI はけっして `granted: true` を吐かない。`plugin-runtime-plan` は権限・grantGaps を**出さない**（前回証拠の記述は誤りと判明）。
 
+[権限が拒否/付与されるケースの実測](permission-denied-2026-12-16.md): grant を1行消した Workspace で測った。`plugin-inventory`（lock 有り）は `permission-missing` を出し、`plugin-runtime-plan` は **exit 1・`CAPABILITY_PERMISSION_NOT_GRANTED`**（権限名を明示）。逆に grant を戻すと exit 0・`reasonCodes` 空・`command`/`sandboxPolicy`/`artifact.digest` が現れる。**宣言・計画可能性・実行が別の問いとして分離されている。**
+
 [AI/CLI 単独の発見→利用知識→依存→承認の経路の実測](ai-discovery-chain-2026-12-16.md): 実バイナリで `reference/workspace` に対し一巡させた。発見（`totalMatched=2`）→ 利用知識（`capabilities`・`databaseProviders`・`reasonCodes: grant-unverified`・`remediation: supply-plugin-lock`・`evidence`）まで到達。実 Host 実行・適用は未達。
 
 ## 12. 次の担当へ渡す判断
