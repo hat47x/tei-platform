@@ -652,6 +652,8 @@ plugin-runtime-plan: 同上                                       requiredFlags=
 
 [権限が拒否/付与されるケースの実測](permission-denied-2026-12-16.md): grant を1行消した Workspace で測った。`plugin-inventory`（lock 有り）は `permission-missing` を出し、`plugin-runtime-plan` は **exit 1・`CAPABILITY_PERMISSION_NOT_GRANTED`**（権限名を明示）。逆に grant を戻すと exit 0・`reasonCodes` 空・`command`/`sandboxPolicy`/`artifact.digest` が現れる。**宣言・計画可能性・実行が別の問いとして分離されている。**
 
+[前提 Skill と能力低下の既存機構（親による実測）](skill-precondition-verified-2026-12-16.md): **「Skill」は製品の Plugin 契約に存在しない**（`internal/plugin` の grep 0件）。`plugin.Definition` が宣言できる依存は3種（`Requires`・`RequiresCapabilities`・`External`）だけで、Skill を要求する欄は無い。自動導入の機構は**無し**（install の適用入口自体が無い）。最も近い既存機構は `Level` の `no-provider`/`multiple-providers`/`unsupported`（provider の被覆）。Skill を別概念にすべきかは #951 の判断。
+
 [#8454 の発行経路（親による実測）](issue-8454-lock-issuance-verified.md): **`generators[]` の本番書き手はゼロ**。`generationInputs[]` は4種（`authoring`/`target-contract`/`go-target`/`generator-executable`）のうち**3種が書き手ゼロ**で、残る1種も `-pin-generator` が **Linux 専用**（`:46-48` "requires Linux procfs"）で一台の pin 更新に限られる。読む経路（`cli_target_shared_lock.go`）は在る。再生成で消えないこと・`ReissueLockScoped` が検証できない pin を拒否することも実測。子の「作成した」報告はファイルが存在しなかったため親が全経路を読み直した。
 
 [AI/CLI 単独の発見→利用知識→依存→承認の経路の実測](ai-discovery-chain-2026-12-16.md): 実バイナリで `reference/workspace` に対し一巡させた。発見（`totalMatched=2`）→ 利用知識（`capabilities`・`databaseProviders`・`reasonCodes: grant-unverified`・`remediation: supply-plugin-lock`・`evidence`）まで到達。実 Host 実行・適用は未達。
