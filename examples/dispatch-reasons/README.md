@@ -57,3 +57,11 @@ go run ./cmd/tei project-index -workspace examples/dispatch-reasons -trace dispa
 
 索引は意味の正本ではありません。規則と Data の定義はそれぞれの Source にあり、
 `validate` の答えは索引を足しても変わりません。
+
+<!-- project-index:start -->
+## 設計資産の読み順
+
+- [出荷保留の理由](semantic/dispatch/index.tei.md) — 保留した出荷に理由を要求する規則と、その規則が読む出荷の Data。（読み順 1）
+  - 最初に読む: [semantic/dispatch/hold-reason-rules.tei.md](semantic/dispatch/hold-reason-rules.tei.md)
+  - 最初に読む: [semantic/dispatch/shipment.tei](semantic/dispatch/shipment.tei)
+<!-- project-index:end -->
