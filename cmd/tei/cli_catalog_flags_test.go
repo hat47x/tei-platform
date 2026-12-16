@@ -8,6 +8,7 @@ import (
 	"io"
 	"os/exec"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -72,6 +73,34 @@ func TestCommandCatalogFlagsMatchAcceptedFlags(t *testing.T) {
 			t.Errorf("%s accepts a flag list but is not advertised", name)
 		}
 	}
+}
+
+// decide parses its own flags. Matching the catalogue to the allowlist alone
+// cannot catch a flag missing from both (#8412).
+func TestCommandCatalogAdvertisesDecideRecordAndFeed(t *testing.T) {
+	data, err := exec.Command(sharedCLIBinary(t), "commands").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var catalog cliCommandCatalog
+	if err := json.Unmarshal(data, &catalog); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range catalog.Commands {
+		if c.Name != "decide" {
+			continue
+		}
+		for _, name := range []string{"record", "feed"} {
+			if !slices.Contains(c.Optional, "-"+name) || !slices.Contains(c.OptionalFlags, name) {
+				t.Errorf("decide: missing %q in optional=%v or optionalFlags=%v", name, c.Optional, c.OptionalFlags)
+			}
+		}
+		if slices.Contains(c.Optional, "-as-of") || slices.Contains(c.OptionalFlags, "as-of") {
+			t.Error("decide takes its evaluation date from the record, not -as-of")
+		}
+		return
+	}
+	t.Fatal("commands does not advertise decide")
 }
 
 func TestAdvertisedCommandsRejectUnrelatedFlags(t *testing.T) {
