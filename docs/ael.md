@@ -174,6 +174,8 @@ AELは、TEIの並列開発で次の四つの場面に使います。README駆�
 3. **README駆動BDD。** [`ael/README.md`](../ael/README.md#振る舞い仕様readme駆動bdd) は、TEI自身の宣言がcleanとなることと、宣言が所有しないパッケージを`violations`・終了コード1で報告することを独立Expectedで固定します。リポジトリ全体の `readme-bdd -discover` が新しいREADMEを登録なしで拾い、AELのCLIを実行します。
 4. **宣言そのものの変更。** 構成単位、層、規約、制約、検証条件を変えるときは、`ael/tei.ael.json`、`ael/README.md`、`docs/ael.md` を同じ変更で更新し、`internal/ael`・`cmd/tei`の試験とREADME駆動BDDで意味を固定します。
 
+5. **空虚化しないことの確認。** `TestAELCheckFiresOnThisRepository` は、リポジトリ自身の宣言から実際に利用しているallowed edgeを一つ削り、違反が必ず出ることを確かめます。規則が意味を失って永遠に`clean`を返すようになっても、この試験が赤くなります。`internal/ael`の単体試験はfixtureで、この試験はこのリポジトリそのものを対象にします。
+
 並列に作業する複数のセッションは、同じ `ael/tei.ael.json` を共有します。宣言を変える変更は、宣言と検査結果を同じ差分に含めてください。宣言を変えずにソースだけを変えた場合、その変更が宣言に反していれば、どのセッションの健康確認でも同じ場所で失敗します。これは、並列作業の衝突を早く見つけるための仕組みであり、レビューやOwnerの受理を置き換えるものではありません。
 
 ### 他のセッションの変更を検査する（影響分析）
