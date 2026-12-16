@@ -117,7 +117,49 @@ plugin-lock → ok=false  code=WORKSPACE_VALIDATION_FAILED
 detail が `permission-missing` を出しても、それは「実行してよい」という意味では
 けっしてない（その逆で、実行経路は exit 1 で落ちる）。
 
-## 9. 残る未達
+## 9. `sandboxPolicy:"required"` の検証はどこまで実測できるか（追跡）
+
+前節が未検証に残した点。`model.go:979` の実行箇所を読んだ:
+
+```go
+if pr.SandboxPolicy == plugin.SandboxRequired && !pi.Sandboxed {
+    return fmt.Errorf("deployment attempt for %s requires sandbox but provenance reports unsandboxed execution", capabilityID)
+}
+```
+
+`pi.Sandboxed` は **deployment attempt の provenance** が持つ値である
+（`adapters.go:56` が plan から invocation へ写す）。したがってこの検査は
+**plan を読むだけでは通らない**。deployment attempt を作る経路が必要で、
+それは #1251 / #8558 の範囲である。
+
+**Windows で実行できる範囲を実測した**:
+
+| 試験 | 結果 |
+| --- | --- |
+| `TestHostSandboxRejectsMissingCleanupAndRollsBackEarlierAdapters` | PASS |
+| `TestHostSandboxCleansPartiallyAppliedAdapterOnError` | PASS |
+| `TestHostSandboxLauncherAppliesNetworkMountAndSecretInjection` | PASS |
+| `TestHostSandboxLauncherRejectsMissingDefaultDenyEnforcer` | PASS |
+| `TestZeroPermissionSandboxedCapabilityDoesNotStartLeaseSupervisor` | PASS |
+| `TestLiveSecretRefreshIsExplicitAndAppliedBySandbox` | PASS |
+| `TestSandboxLauncherCanExplicitlyRenewSameAuthorityLease` | PASS |
+
+**一方 `TestRegistryPinnedSandboxRequiresSameVerifiedImage` は `//go:build linux`
+のため Windows では走らない**（`go test -run` は "no tests to run"）。
+これは**欠落ではなく platform 境界**である。同じ理由で
+`process_host_start_admission_registry_linux_test.go` も Linux 専用。
+
+したがって:
+
+- **sandbox の適用・掃除・default-deny 拒否**は Windows 上の試験で実測済み
+- **pinned sandbox registry（同一検証済み image の要求）**は Linux 専用試験で
+  検証される。**このセッションの Windows 実行では未検証**
+- **`SandboxRequired` と provenance の突き合わせ**は deployment attempt が必要で
+  #1251 待ち
+
+**os を見ずに「検証済み」と言わない。** ここは Linux CI で検証される箇所である。
+
+## 10. 残る未達
 
 - 実 Host での権限検証は #1251・#8558 待ち（上の `command`・`sandboxPolicy` は
   **計画**であって実行結果ではない）
