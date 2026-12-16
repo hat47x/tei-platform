@@ -13,7 +13,18 @@ import (
 // projectIndexTraceCommand projects one feature's reading path from the same
 // feature map as projectIndexCommand. -format text is the newcomer form;
 // JSON is the same Trace value. It is read-only and grants no authority.
+// projectIndexTraceCommand is the trace without a published generation: the
+// reading path itself. The generation form below takes the extra argument, so
+// existing callers do not have to name an empty one.
 func projectIndexTraceCommand(out io.Writer, workspacePath, worldPath, format, traceID string, extraArgs int) (int, error) {
+	return projectIndexTraceCommandWithGeneration(out, workspacePath, worldPath, format, traceID, "", extraArgs)
+}
+
+// projectIndexTraceCommandWithGeneration also reports which lowered rules of a
+// published generation the traced unit declares. The generation is read before
+// any projection is written, so a record that cannot be read fails the command
+// instead of half-answering.
+func projectIndexTraceCommandWithGeneration(out io.Writer, workspacePath, worldPath, format, traceID, generationDir string, extraArgs int) (int, error) {
 	if workspacePath == "" || worldPath != "" {
 		return resultInvalidArgument(out, "project-index", "project-index requires -workspace and does not accept -world")
 	}
@@ -22,6 +33,16 @@ func projectIndexTraceCommand(out io.Writer, workspacePath, worldPath, format, t
 	}
 	if format != "json" && format != "text" {
 		return resultInvalidArgument(out, "project-index", "project-index -format must be json or text")
+	}
+	var generation *projectIndexGeneration
+	if generationDir != "" {
+		// A record that cannot be read is refused before any projection is
+		// written: a trace that half-answers is worse than no trace.
+		read, err := readProjectIndexGeneration(generationDir)
+		if err != nil {
+			return emitResult(out, resultFailure("project-index", "PROJECT_INDEX_GENERATION_FAILED", err), 2)
+		}
+		generation = &read
 	}
 	id, err := core.ParseCanonicalID(traceID)
 	if err != nil {
@@ -41,16 +62,26 @@ func projectIndexTraceCommand(out io.Writer, workspacePath, worldPath, format, t
 		return emitResult(out, resultFailure("project-index", "PROJECT_INDEX_FEATURE_UNKNOWN",
 			fmt.Errorf("feature %s is not in this Workspace's feature map", id)), 1)
 	}
+	if generation != nil {
+		generation.markDeclared(trace.Declares)
+	}
 	if format == "text" {
 		if err := writeProjectIndexTraceText(out, trace); err != nil {
 			return 2, err
 		}
+		if generation != nil {
+			writeGenerationText(out, trace, *generation)
+		}
 		return 0, nil
 	}
-	code, err := emitResult(out, resultEnvelope("project-index", resultModeTrace, projectIndexTraceValue{
-		Trace:     trace,
-		Workspace: workspaceIdentityPointer(result),
-	}), 0)
+	value := projectIndexTraceValue{Trace: trace}
+	if generation != nil {
+		value.Generation = generation
+	}
+	if identity := result.Identity(); identity.Name != "" || identity.Manifest.Path != "" {
+		value.Workspace = &identity
+	}
+	code, err := emitResult(out, resultEnvelope("project-index", resultModeTrace, value), 0)
 	if err != nil {
 		return 2, err
 	}
@@ -60,6 +91,10 @@ func projectIndexTraceCommand(out io.Writer, workspacePath, worldPath, format, t
 type projectIndexTraceValue struct {
 	projectindex.Trace
 	Workspace *workspace.WorkspaceIdentity `json:"workspace,omitempty"`
+	// Generation is present only when the caller named a published generation.
+	// It does not claim a file was produced by a design element; it reports
+	// which lowered rules the traced unit declares.
+	Generation *projectIndexGeneration `json:"generation,omitempty"`
 }
 
 func writeProjectIndexTraceText(out io.Writer, trace projectindex.Trace) error {
