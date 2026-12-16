@@ -350,7 +350,7 @@ $env:TEI_TARGET_ADDR = '127.0.0.1:8080'
 & "$work\app.exe" -serve
 ```
 
-また、`-build` は **`-out` の親ディレクトリ**に作業用ディレクトリを作る（OSの一時ディレクトリではない。`cmd/tei/cli_target.go` の `MkdirTemp(filepath.Dir(out), …)`）。**その作成が拒否される環境では `TARGET_BUILD_FAILED`（`make the build directory: mkdir …: Access is denied.`）で止まる。** これは宣言や生成器の不具合ではなく、**`-out` の親の書込み許可の問題**である。**`-out` には絶対パスを渡し、空文字にしない**（空だと親がドライブ直下になり、同じエラーになる）。`TMP`/`TEMP` の移動では直らない（この経路は TEMP を使わない）。
+また、`-build` は**2種類**の一時ディレクトリを使う。**（1）`-out` の親**に `.tei-target-build-*` を作る（生成器のビルド。`cmd/tei/cli_target.go` の `MkdirTemp(filepath.Dir(out), …)`）。**（2）TEMP** に `tei-observe-target-*` を作る（ビルド先の観測。`internal/targetgen/build.go` の `MkdirTemp("", …)`）。**どちらの作成が拒否されても `TARGET_BUILD_FAILED` で止まる。** 拒否されたパスで直す場所が変わる。**パスに `…\Temp\tei-observe-target-…` が出ていれば TEMP の書込み許可**の問題であり、`TMP`/`TEMP` を書ける場所へ移して再実行する。**パスに `.tei-target-build-…` が出ていれば `-out` の親の書込み許可**の問題であり、`-out` に**絶対パス**を渡す（空文字にすると親がドライブ直下になる）。どちらも宣言や規則の不具合ではない。
 
 **初回生成の `-out` は、コマンドを実行する時点で存在しない名前にする。** 生成はそこへ `codegen-manifest.json` を書いて初めて「自分の世代」だと分かるようにする。先に `mkdir` などで出力先を作ってから実行すると、中身の有無に関わらず `TARGET_PUBLISH_FAILED`（`output directory holds no generation manifest`）で止まる。拒む理由は「この場所が前回の生成物かどうかを判定できない」ためで、**エラーの文章に対処（存在しない出力先を使うか、正当な生成記録のある既存出力先を使う）が書かれている。** `codegen-manifest.json` を手作業で作って拒否を回避しない。前回の生成物が未編集なら、既存の出力先へ通常どおり再生成できる。生成後に編集したファイルがある場合は差分を確認し、別の出力先を使うか、その編集を上書きしてよいと明示的に判断した場合に限って `-replace` を付ける。上のブロックでは `mktemp -d` が作った作業用ディレクトリの下に `out` を作るため、`out` 自身は存在しない。
 
