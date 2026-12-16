@@ -98,3 +98,14 @@ bind standard-component tei.std.login v1.0.0 {
 
 `reference/workspace` のように標準部品を宣言しないWorkspaceでは、投影は従来と同一です（`tei operations` の回帰試験が固定します）。
 
+## 入力の形（form）の投影
+
+`ResolveForms` は、注入された標準機能が利用者に求める入力を、型付きの欄として投影します。`tei standard-bindings -form -workspace <dir>` がこれを返します。
+
+- 欄は**入力群の宣言**から作ります（結合済みの属性からではありません）。未結合の optional 項目も行として残り、補完候補を伴います。必須の要件が消えません。
+- `attribute` は案件自身の Semantic 属性。`type` はその属性が宣言する型で、`control` はその型が示す操作（`std.date` → `date`）。alias はその primitive と同じ操作を得ます。レンダラは Semantic モデルを知る必要がありません。
+- `proposals` は未結合項目の候補です。採用は Source の明示的な編集を要し、投影は選びません。
+- `context` は機能が必要とする値と、その出所（`application` / `binding`）と `kind` です。
+
+form は CRUD の操作契約とは別の投影です。標準機能は一つの Data を対象とする操作ではないため、`tei operation-form` はそれを拒否し、この投影がその位置を占めます。`injected` は実行許可ではなく、`required` も実行時の検査ではありません。
+

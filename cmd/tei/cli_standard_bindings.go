@@ -16,7 +16,7 @@ import (
 //
 // It does not select, install or invoke a plugin, does not accept meaning and
 // does not grant execution authority. See internal/standardcomponent.
-func runStandardBindingsCommand(workspacePath, componentsPath, bindingsPath string, pretty bool, out io.Writer) (int, error) {
+func runStandardBindingsCommand(workspacePath, componentsPath, bindingsPath, applicationFilter string, form, pretty bool, out io.Writer) (int, error) {
 	if workspacePath == "" {
 		return 0, fmt.Errorf("standard-bindings requires -workspace")
 	}
@@ -50,8 +50,19 @@ func runStandardBindingsCommand(workspacePath, componentsPath, bindingsPath stri
 	if pretty {
 		encoder.SetIndent("", "  ")
 	}
-	if err := encoder.Encode(report); err != nil {
+	var payload any = report
+	if form {
+		forms, err := standardcomponent.ResolveForms(loaded.World, components, bindings, applicationFilter)
+		if err != nil {
+			return 0, fmt.Errorf("resolve standard component forms: %w", err)
+		}
+		payload = forms
+	}
+	if err := encoder.Encode(payload); err != nil {
 		return 0, err
+	}
+	if form {
+		return 0, nil
 	}
 	for _, app := range report.Applications {
 		if app.Status == standardcomponent.StatusUnresolved {
