@@ -7,6 +7,28 @@
 
 TEIでは、プラグインを業務上の意味を表す最小単位とはせず、**機能の実装を配布する単位**として扱います。
 
+## 五つの管理対象と、選択が起きる場所（#951 / #8784 / 2026-12-16）
+
+[#951](https://github.com/hat47x/tei-platform/issues/951) の委任にもとづく設計判断（2026-12-16）で、**`CapabilityKind` は 7 値のまま**とする。Language Plugin・Operator Contract/Provider・Data Provider・Target Generator・横断 Plugin の五対象について、`CapabilityKind` に値を足す案（案A）は採らず、**それぞれの選択が実際に起きる経路を各 Owner のまま正とする案C** を採った。
+
+| 管理対象 | 選択が起きる場所 | Lock への固定 | plugin CLI から読めるか |
+| --- | --- | --- | --- |
+| Data Provider | `internal/plugin.ResolveEnvironment`（`CapabilityKind` = `database-provider`・`contract-query-executor`） | **載る**（`plugins[]`） | **読める** |
+| Target Generator | `internal/targetgen.Resolve`。生成器の実行物ピンは CLI の `cmd/tei/cli_target_shared_lock.go` が Lock の `generationInputs` から照合する | **載る**（`generationInputs[]`） | **読める** |
+| Operator | `internal/semantic/validationeval.ResolveImplementations`（`BuiltinImplementations`）。`internal/plugin` を import しない | **載らない** | **inventory が名指す** |
+| Language | `internal/workspace.resolveAuthoringLanguages`（`loader.go` が呼ぶ）。`internal/plugin` を import しない | **載らない** | **inventory が名指す** |
+| 横断 Plugin | `CapabilityKind` = `editor-intelligence`（UI Kit は別軸・#997） | **載る** | **読める** |
+
+**したがって P0-3 の完了条件は、つぎのとおりに改める。** 「五対象それぞれについて、選択が実際に起きる場所を `plugin-inventory` の台帳が名指し、未採用のものは未採用と示す」。**現在の `TestUnadoptedRolesNameWhereTheChoiceActuallyHappens` が、その検収になっている。** 第二の Resolver・第二の Capability enum は作らない。
+
+`plugin-inventory` の `roles[]` は**選択の経路を名指す**。`language-plugin`・`operator` の note は選択が起きる関数名を示し、`target-generator` は `targetgen.Resolve` と Lock のピン照合を示す。`test-diagnostic` にはプラグイン契約に種別が無い。
+
+### 選択の経路は一本にしないが、重複した述語も作らない
+
+四つの経路を一つの resolver へ統合するわけではない。ただし**同じ問い（この環境はこの plugin を選ぶか）に対する答え方が、経路ごとにばらついてはならない**。環境の plugin 選択は `internal/plugin.Catalog.SelectedRequirements` の一箇所が答える（直接要求と bundle 展開の両方を含む）。`DefinitionsSelectedBy`・`ResolveEnvironment`・adoption・semantic-binding はすべてこの規則を読む。
+
+**この不変条件は試験で守られている**（`TestSelectionExpansionLivesInOnePlace`）。bundle を見ない私有の述語が三箇所（semantic-binding・adoption・building）にあったのを、このサイクルで直した。あとから bundle-blind な述語を足すと、この試験が落ちる。
+
 プラグインの実現方式と最適化を検討するときは、[Target別の実現・最適化要件（2026-11、設計候補）](../plan/design/PLUGIN_REALIZATION_AND_OPTIMIZATION_REQUIREMENTS_2026-11.md)を参照します。Contract/Provider選択、物理Artifact、実行時のAuthority、性能測定を別々に確認し、未実装・未実行の提案を現行Runtimeの保証とみなしません。
 
 > **名前空間の設計候補（2026-10-26）**：予約ルートを`tei.*`とし、`tei.std.*`・`tei.experimental.*`・`tei.contrib.*`を区別する案を[設計候補](../plan/design/PLUGIN_NAMESPACE_AND_OPTIONAL_COMPOSITION_2026-10.md)に整理しています。これは現行の`std.*`や`tei.migration.*`の実装IDを変更した報告ではありません。既存ID、Lock、Consumerの移行は未実施で、契約・公開権限の正本は引き続き#951・ADR-0032の境界に従います。
