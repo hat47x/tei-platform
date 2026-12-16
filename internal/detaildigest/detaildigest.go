@@ -199,6 +199,27 @@ const MomentCanonicalLayout = "2006-01-02T15:04:05.000000Z"
 // the precision a PostgreSQL timestamptz holds.
 const momentFractionDigits = 6
 
+// TakesExactText reports whether the canonical form of a declared storage is the
+// EXACT TEXT the column holds, so that a read has to ask the database for that
+// text instead of the value in whatever Go type the provider returns.
+//
+// It is a fact about the canonical form, not about one adapter, so every read
+// that builds a digest asks this one function. Two reads that each decided this
+// privately is how a decimal got cast while a date and a JSON value arrived as
+// their provider types and were refused.
+//
+// A moment is NOT here: the canonical form takes a time.Time as well as the text
+// (see canonicalMoment), so reading the column as its own type is correct there
+// and avoids the session TimeZone being baked into the text.
+func TakesExactText(storage persistence.StorageType) bool {
+	switch storage {
+	case persistence.StorageDecimal, persistence.StorageDate, persistence.StorageJSON:
+		return true
+	default:
+		return false
+	}
+}
+
 // canonicalMoment renders a moment as MomentCanonicalLayout.
 //
 // It accepts a time.Time (what a PostgreSQL driver hands back for a timestamptz,
