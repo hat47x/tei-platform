@@ -43,6 +43,18 @@ func unsupportedProviderMessage(provider string) string {
 	return fmt.Sprintf("unsupported concrete database provider %q; supported providers: %s", provider, strings.Join(names, ", "))
 }
 
+// unsupportedDatabaseProviderMessage names the providers for the introspection
+// commands, which phrase the same refusal as "unsupported database provider".
+// The leading phrase is kept because callers and tests key on it.
+func unsupportedDatabaseProviderMessage(provider string) string {
+	base := fmt.Sprintf("unsupported database provider %q", provider)
+	names := concreteProviderNames()
+	if len(names) == 0 {
+		return base
+	}
+	return base + "; supported providers: " + strings.Join(names, ", ")
+}
+
 // declaredDatabaseIDs returns the Database IDs the Workspace declares, sorted.
 func declaredDatabaseIDs(world ir.World) []string {
 	ids := make([]string, 0, len(world.Databases))
