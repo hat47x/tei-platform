@@ -284,7 +284,7 @@ Applicationへの登録先が見つからない、複数ある、または追加
 
 手順2と同じように受注1001・1002・1003を一件ずつ読み直す。変更前と同じ主キーで照合すると、追加した規則 `sales.order_line.unit_price_positive` は受注1001の単価0の明細（`key` 3）だけが `not-satisfied` で、ほかの4行は `satisfied` となる。受注1003には行ごとの答えは増えない。数量の判定と明細番号の一意性は変わらない。データベースもプログラムも変えていない。
 
-実際に記録した結果を、手書きの期待値（[追加前](../testdata/destination-order-change/expected-before.json)・[追加後](../testdata/destination-order-change/expected-after.json)）と照合する。期待値の `perLine` はCLIの `perRow`、`perOrder` は `perRelation` に対応する（[期待の読み方](../testdata/destination-order-change/README.md#期待の読み方)）。**手順2の読みは `expected-before.json`、手順4の読み直しは `expected-after.json` と照合する。** 追加した規則の答えは後者にだけ入っている。**照合は意味で行う。** `perRow`・`perLine` は入れ子のオブジェクトであり、鍵の順序・空白・整形は問わない。鍵の集合と値が一致すればよい（文字列としての一致を求めない）。
+実際に記録した結果を、手書きの期待値（[追加前](../testdata/destination-order-change/expected-before.json)・[追加後](../testdata/destination-order-change/expected-after.json)）と照合する。期待値の `perLine` はCLIの `perRow`、`perOrder` は `perRelation` に対応する（[期待の読み方](../testdata/destination-order-change/README.md#期待の読み方)）。**手順2の読みは `expected-before.json`、手順4の読み直しは `expected-after.json` と照合する。** 追加した規則の答えは後者にだけ入っている。**照合は意味で行う。** `perRow`・`perLine` は入れ子のオブジェクトであり、鍵の順序・空白・整形は問わない。鍵の集合と値が一致すればよい（文字列としての一致を求めない）。 **その受注で期待に入っている鍵の集合と、読んだ `perRow` の鍵の集合は一致させる。** 期待に無い鍵が出ていれば、それは答えの食い違いであり、無視しない（参照用の作業領域が宣言する規則の数と、期待ファイルの数は揃っている）。
 
 ## 5. Webの画面で同じ答えを見る
 
@@ -322,14 +322,14 @@ PY
 )
 ```
 
-ブラウザで [受注1001](http://127.0.0.1:8080/?order_id=1001) を開く。3行のうち、数量が0の行では `quantity_positive` だけが、単価が0の行では `unit_price_positive` だけが `not-satisfied` になる。[受注1002](http://127.0.0.1:8080/?order_id=1002) は2行とも両方が `satisfied`、[受注1003](http://127.0.0.1:8080/?order_id=1003) は `No rows.` になる。**表の最初の列は明細の主キー（`sales.order_line.order_line_id`）で、その次の `row number` は検索ごとの表示位置である。** 受注1001では主キー1・2・3が表示位置1・2・3と一致するため区別がつかないが、受注1002では主キー4・5が表示位置1・2になる。手順4の `key` と同じ数が最初の列に出ていることを確かめれば、CLIと画面が同じ行を読んでいることが分かる。主キーを読めなかった行は、その列に `not read` または `NULL` と出る（値の有無と、そもそも読めたかは別である）。画面が示すのは取得した行の判定だけで、全件取得や明細番号の一意性は保証しない。
+ブラウザで [受注1001](http://127.0.0.1:8080/?order_id=1001) を開く。 **ブラウザを使えない環境では、同じURLをHTTPで取得し、応答コードと本文の見出し・行の答えを確認してよい**（画面の見出し先頭列が明細の主キーであることも確かめる）。3行のうち、数量が0の行では `quantity_positive` だけが、単価が0の行では `unit_price_positive` だけが `not-satisfied` になる。[受注1002](http://127.0.0.1:8080/?order_id=1002) は2行とも両方が `satisfied`、[受注1003](http://127.0.0.1:8080/?order_id=1003) は `No rows.` になる。**表の最初の列は明細の主キー（`sales.order_line.order_line_id`）で、その次の `row number` は検索ごとの表示位置である。** 受注1001では主キー1・2・3が表示位置1・2・3と一致するため区別がつかないが、受注1002では主キー4・5が表示位置1・2になる。手順4の `key` と同じ数が最初の列に出ていることを確かめれば、CLIと画面が同じ行を読んでいることが分かる。主キーを読めなかった行は、その列に `not read` または `NULL` と出る（値の有無と、そもそも読めたかは別である）。画面が示すのは取得した行の判定だけで、全件取得や明細番号の一意性は保証しない。
 
 **画面が行ではなくエラーを返すときは、状態コードが原因の種類を分けている。** 503 はDBへ届いていない（TEI_TARGET_PG_DSN が空、接続先が解釈できない、接続できない）。502 はDBへは届いたが読み取りが失敗した（表や列が無い、SQLが拒否された）。本文には 
 `needs a PostgreSQL connection in TEI_TARGET_PG_DSN` のような対処の分かる文が入るので、まずその文を読む。状態コードだけで判断せず、本文が名指す原因を確かめる。
 
 確認後は端末で Ctrl+C を押す。生成物は一時ディレクトリごと片付け、手順3の編集は残す。`-no-checkout` を指定したため、生成記録にコミットは含まれない。起動前の照合は生成時のバイト列との一致を確かめるもので、発行者の署名を検証するものではない。
 
-**Windowsで `-serve` を別プロセスとして起動した場合は、Ctrl+C の代わりにそのプロセスを停止する。** `out` や `app.exe` を残すか消すかは手順の成否に影響しない（次の生成では `-out` に新しい名前を使う）。
+**Windowsで `-serve` を別プロセスとして起動した場合は、Ctrl+C の代わりにそのプロセスを停止する。** 例えば `Start-Process "`"$work\app.exe`"`" -ArgumentList '-serve' -PassThru` で起動し、`Stop-Process -Id $proc.Id` で止める。`out` や `app.exe` を残すか消すかは手順の成否に影響しない（次の生成では `-out` に新しい名前を使う）。
 
 **Windowsで手順5を実行する場合の二点。** 生成される実行ファイルは Windows でも名前が `target-app` で、**拡張子 `.exe` が付かないため、その名前のままでは起動できない**（`app.exe` などの名前で写してから起動する）。中身は Windows の実行形式（先頭が `MZ`）だが、PowerShell からは拡張子なしの名前では起動できないため、照合したバイト列を `app.exe` などの名前で写してから起動する。上の POSIX ブロックの `"$work/app" -serve` はそのままでは貼り付けられない。
 
@@ -350,11 +350,11 @@ $env:TEI_TARGET_ADDR = '127.0.0.1:8080'
 & "$work\app.exe" -serve
 ```
 
-また、`-build` は OS の一時ディレクトリに作業用ディレクトリを作る。**そのディレクトリ作成が拒否される環境では `TARGET_BUILD_FAILED`（`mkdir …: Access is denied.`）で止まる。** これは宣言や生成器の不具合ではなく、一時ディレクトリの書込み許可の問題である。書込みを許可された場所を `TMP` / `TEMP` に指定して再実行する（例: 作業領域の下）。
+また、`-build` は **`-out` の親ディレクトリ**に作業用ディレクトリを作る（OSの一時ディレクトリではない。`cmd/tei/cli_target.go` の `MkdirTemp(filepath.Dir(out), …)`）。**その作成が拒否される環境では `TARGET_BUILD_FAILED`（`make the build directory: mkdir …: Access is denied.`）で止まる。** これは宣言や生成器の不具合ではなく、**`-out` の親の書込み許可の問題**である。**`-out` には絶対パスを渡し、空文字にしない**（空だと親がドライブ直下になり、同じエラーになる）。`TMP`/`TEMP` の移動では直らない（この経路は TEMP を使わない）。
 
 **初回生成の `-out` は、コマンドを実行する時点で存在しない名前にする。** 生成はそこへ `codegen-manifest.json` を書いて初めて「自分の世代」だと分かるようにする。先に `mkdir` などで出力先を作ってから実行すると、中身の有無に関わらず `TARGET_PUBLISH_FAILED`（`output directory holds no generation manifest`）で止まる。拒む理由は「この場所が前回の生成物かどうかを判定できない」ためで、**エラーの文章に対処（存在しない出力先を使うか、正当な生成記録のある既存出力先を使う）が書かれている。** `codegen-manifest.json` を手作業で作って拒否を回避しない。前回の生成物が未編集なら、既存の出力先へ通常どおり再生成できる。生成後に編集したファイルがある場合は差分を確認し、別の出力先を使うか、その編集を上書きしてよいと明示的に判断した場合に限って `-replace` を付ける。上のブロックでは `mktemp -d` が作った作業用ディレクトリの下に `out` を作るため、`out` 自身は存在しない。
 
-実測（2026-12-14、Windows・実PostgreSQL 17.12）: `TMP` を作業領域へ移すと生成とビルドが通り、`binaryDigest` は一致した。起動した画面の受注1001は3行で、数量0の行は `quantity_positive` のみ、単価0の行は `unit_price_positive` のみが `not-satisfied`、受注1002は2行とも両方 `satisfied`、受注1003は `No rows.` だった。これは開発者による手順の動作確認であり、**[初回利用者による完走の受入](#初回利用者による完走の受入)ではない**。
+実測（2026-12-14、Windows・実PostgreSQL 17.12）: `TMP` を作業領域へ移すと生成とビルドが通り、`binaryDigest` は一致した。起動した画面の受注1001は3行で、数量0の行は `quantity_positive` のみ、単価0の行は `unit_price_positive` のみが `not-satisfied`、受注1002は2行とも両方 `satisfied`、受注1003は `No rows.` だった。これは開発者による手順の動作確認であり、**[初回利用者による完走の受入](#初回利用者による完走の受入)ではない**。 **なお、`go build` 自体は TEMP を使うため、TEMP の移動が要る場合と、`-out` の親の許可が要る場合がある。**
 
 
 ## 補足　参照フォームで認証と一意性を確かめる
