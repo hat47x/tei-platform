@@ -359,13 +359,16 @@ principalとPersonの対応は配備が決める。
 `IncludeSupervisor`（HandlingUnit内のPosition就任者）は既定で無効である。PR #8951が、
 `policy_role`の`include_responsibility` / `include_supervisor`（既定`false`）と
 `ApproverBasesByPolicyRole`でこれを**配備の明示宣言に限って**有効化できるようにした。
-宣言が無ければ従来どおりrole根拠だけで、既存配備の意味は変わらない。
-加えて、**#8951より前に作られた2列だけの`policy_role`を持つ配備**でも`LoadBinding`は失敗しない。
-`loadPolicyRoles`は`information_schema`で列の有無を読んでからSELECTするため、
-列が無ければ従来の2列を読み、basesは未宣言として扱う
-（`TestCaseDatabaseLoadsAPolicyRoleTableWithoutTheBasesColumns`が列を落とした表で実PostgreSQL検証する）。
-#8961は、この fallback が無かったために旧スキーマの配備で`LoadBinding`が
-「read policy-role mapping」で失敗していたことを記録している。
+宣言が無ければ従来どおりrole根拠だけになる。
+**この2列は必須であり、`loadPolicyRoles`は欠けていれば名前付きエラーで断る**（#8961 判断1）。
+旧い2列だけの`policy_role`は、`MappingSQL()`が返す`ALTER TABLE ... ADD COLUMN IF NOT EXISTS`
+（`include_responsibility`・`include_supervisor`、どちらも`boolean NOT NULL DEFAULT false`）を
+1回適用すれば現在の形になり、元の行は残り、basesは未宣言（role根拠のみ）として読める。
+`MappingSQL()`は冪等で2回適用しても安全である。
+互換用の第二の読み方は持たない——読むスキーマが2つになると、黙って役だけで動く
+「旧モード」という特別な状態ができ、事実が1か所にまとまらないため（#8961）。
+`TestCaseDatabaseRefusesAnOldPolicyRoleTableByNameAndMappingSQLRepairsIt`が、
+列を落とした実表で名前付きエラー・修復後の読取り・元の行の残存・2回適用の冪等性を検証する。
 `TestOrgAccessBindingForwardsOptionalApproverBases`は、未宣言がrole根拠のままであること、
 `Responsibility`宣言が責任候補だけを、`Supervisor`宣言が上司候補だけを追加し互いに混同しないことを、
 期待値として`orgaccess`の規則（`eligible/responsibility`・`eligible/supervisor`・
