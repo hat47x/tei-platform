@@ -162,7 +162,7 @@ func Build(world ir.World, applicationID, patternID core.CanonicalID) (View, err
 
 	pattern, ok := patterns[patternID]
 	if !ok {
-		return View{}, fmt.Errorf("application pattern %sが見つかりません", patternID)
+		return View{}, patternNotDeclared(app, patternID)
 	}
 	if pattern.Data == "" {
 		return View{}, fmt.Errorf("application pattern %sはdataを持ちません", patternID)
