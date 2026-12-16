@@ -108,6 +108,32 @@ AELを他の機構と混同しないため、何がどの対象を扱うかを�
 - CI `repository-health`: `gofmt`、`go build ./...`、`go vet ./...`、`go test ./...`、`tei validate`、`tei ael check`、`tei ael verify`（`TEI_AEL_VERIFY=1`）、ADR索引。
 - [PR #8805](https://github.com/hat47x/tei-platform/pull/8805)。
 
+### 完全な被覆へ移した決断（2026-12-16）
+
+`roots` を五つの樹の列挙から `["."]`（リポジトリ直下）へ変えた。理由は、被覆規則を「読んでいないものが適合として扱われる」状況から守るためです。以前の宣言は`cmd`・`core`・`internal`・`plugins`・`tools`しか読んでおらず、`reference/`・`research/`・`examples/`・`plan/`・`spikes/`・`templates/`・`tmp_repro/`の483ファイルは見えていませんでした。それらの樹が`tei/internal`を760回importしていることは、測定するまで気付かれませんでした。
+
+完全な被覆は初めて実辺を出しました。`tools/`→`reference/`48件、`reference/`→`tools/`4件、`domain`のテスト→`reference/`1件、所有単位のない`tmp_repro`1件です。
+
+- `tooling`と`reference`をそれぞれ別の層とし、双方向の`mayDependOn`を宣言した。開発側の二つの樹が相互に使うことは実際の姿で、禁止しても意味がない。
+- `domain→reference`の1件は、製品の試験が参照実装を証人として読む例として`allowedEdges`に`reason`付きで記録した。辺は層の順序で表せない一対のためだけに使い、増えたら層の分け方を見直す。
+- `tmp_repro`は`reference`構成単位のパスへ加えた。所有単位のないディレクトリをそのままにする選択はありません（被覆規則がエラーにするため）。
+
+この決断で「宣言した規則に反しない」の意味する範囲が670パッケージに広がりました。`scope`はその事実を報告として出すので、読み手は何を読んだ上での`clean`かを確認できます。
+
+### reference構成単位の規約はまだ広げていない（実測した負債）
+
+`reference`構成単位（70パッケージ）に`package-documentation`と`test-file-presence`を適用する実験を行い、警告が**35件**（パッケージコメントなし23件・テストファイルなし12件）出ることを実測しました。ただし、この規約の拡大は採用しませんでした。`core`と`plugin`はライブラリの表面積であり、規約の理由（「読み手が開くパッケージは何かを先に述べる」）が直接当てはまります。`reference`は証拠生成・研究・例のプログラムが多く、規約を広げると他セッションが所有する70パッケージへ新しい要求を課すことになります。決断にはOwnerの合意が要です。
+
+負債の件数と場所は、必要になったときに同じ実験で再測定できます（規約のscopeに`reference`を加えるだけで出る）。採用する場合は、宣言・docs/ael.md・この文書・該当パッケージの修正を同じ変更で行ってください。
+
+### TEIの標準構造との整合性（なぜWorkspaceのDSLにしないか）
+
+AELの宣言はWorkspaceのDSL（`*.tei.md`のData/Function/Business）では表現していません。対象が違うからです。Workspaceは**生成される業務システム**の意味を記述し、`tei validate`や`tei view`はそのWorkspaceを読みます。AELは**TEI自身のリポジトリ**のGoパッケージとその依存を記述し、`go/build`と`go/parser`でソースを読みます。
+
+二つを同じ構造に押し込むと、業務のDataに関係のない「構成単位」を持ち込むことになります。`tei source-index`がWorkspaceの管理Sourceを扱うように、AELはリポジトリのGoソースを扱う。責務の違いは設計記録の「既存機構との相互関係」の表に整理済みで、AELは独立した巨大管理基盤ではなく、healthスクリプトの一手順として既存機構に接続しています。
+
+Pluginや外部HarnessからAELを呼ぶ経路は、CLI（`tei ael check`）が入口です。宣言形式はJSONのままにして、AEL自身を読み書きする実装をGoに閉じています。業務システムの知識をAELで表現したい要求が出たときは、その知識はWorkspaceの側に属するもので、AELの規則種別を増やすべきではありません。
+
 ## 結論を出していない範囲
 
 `internal/`の下位構成、層の追加、非Go資産のAEL検査、`verify`のサンドボックス化、生成物の規約は未実装である。これらを実装するときは、宣言・docs/ael.md・この文書・試験を同じ変更で更新する。
