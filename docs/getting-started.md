@@ -174,6 +174,8 @@ go run ./cmd/tei validate \
 
 `standard-components` と `standard-bindings` は、プラグインの標準業務部品と、案件Applicationの属性への結合を宣言するsource rootです。Loaderは宣言を読むだけで、解決・プラグイン選択・意味受理は行いません。`tei standard-bindings -workspace <dir>` が両者を解決し、`resolved`/`partial`/`unresolved`と診断を返します。部品とBindingの構文は[標準業務部品の意味的バインディング](../plan/design/PLUGIN_SEMANTIC_BINDING_AND_STANDARD_COMPONENTS_2026-12.md)を参照してください。
 
+`tei target` も同じ解決を一度だけ読み、Workspaceが宣言した標準機能を `standardFunctions` として返します。Goの生成アプリは規則を運び、注入された標準機能は運ばないため、解決済みの機能は `STANDARD_FUNCTION_NOT_CARRIED`、解決しなかった機能は `STANDARD_FUNCTION_UNRESOLVED`（解決の理由を伴う）で、機能が名指す検証は `STANDARD_VALIDATION_CARRIED`／`STANDARD_VALIDATION_NOT_CARRIED` で示します。`-rule` で名指した規則を未解決の標準機能も名指していれば、生成の前に拒否して規則・機能・部品を名指します。標準機能そのものを生成アプリへ下げることは未実装で、ここで確かめられるのは「黙って欠落していないこと」までです。
+
 `validate -json`の応答には`sourceRootFindings`が入ります。`tei.workspace.yaml`の`sources`に存在しないrootがあれば`severity:"error"`（`ok:false`、終了コード1）、Loaderが解釈しない未知のrootなら`severity:"warning"`です。`workspace-files`に載るがLoaderが読まない近似名のファイル（`.tei.bak`・`Application.tei`など）も`file`付きのwarningとして返します。これらはCanonical Subjectを持たないため`diagnostics`ではなく別の欄です。
 
 `tei.workspace.yaml`はYAML全体ではなく、次の部分集合です。表に無い書き方は`WORKSPACE_LOAD_FAILED`（終了コード2）で拒否され、エラー文に行番号が付きます（2026-11-09から）。

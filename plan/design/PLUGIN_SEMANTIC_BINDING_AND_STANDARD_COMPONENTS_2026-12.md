@@ -257,6 +257,7 @@ Contextは `kind`（`static`・`semantic`・`request`・`selection`・`operation
 3. **CLI**：`tei standard-bindings -workspace …` がWorkspaceの宣言を使い、`-components`/`-bindings` の両方を渡した場合はJSONを使う。`unresolved`のBindingが無く診断0件なら終了コード0、`unresolved`があれば1、入力不備は2（`partial`は0側）。**実装済み**。
 4. **Standard Recipe / Function Patternとの接続**：#1127の標準機能導出と#2506のFunction Data Contextへ、注入された機能を同じOperation Surfaceで見せる。第二の導出器を作らない。**実装済み**（`operations.DeriveOperationSurfaceWithStandardComponents`。§3.13）。
 5. **Plugin Lockとの関係**：部品の版はPlugin Lockとは別の意味契約として固定する。同じPlugin版でも部品宣言が変わればBindingの再確認が必要になる。**未決**。
+6. **Target Generatorとの接続**：`tei target`（Go Target Generator）が、ビュー・`tei standard-bindings`・操作面と同じ `standardcomponent.Resolve` を**一回だけ**呼び、標準機能ごとの解決状態と、このターゲットがそれを運ぶかを `standardFunctions` として返す。Goターゲットは規則を運び注入標準機能は運ばないため、解決済みは `STANDARD_FUNCTION_NOT_CARRIED`、未解決は `STANDARD_FUNCTION_UNRESOLVED`、機能が名指す検証は `STANDARD_VALIDATION_CARRIED`／`NOT_CARRIED` で表す。`-rule` で名指した規則を未解決の標準機能も名指していれば生成前に拒否する。解決結果は入力記録の既存 `externalInputs`（`standard-components`）にfingerprint付きで載る。**実装済み**（`internal/targetgen/standard_component.go`）。**第二の解決器・新しい記録欄・新しい操作面導出器は作っていない。** 標準機能そのものを生成アプリへ下げることは未実装で、本接続は「黙って欠落させない」報告と拒否までである。
 
 この順序は提案であり、DSLの構文・所有権・CLI名は未決である。
 

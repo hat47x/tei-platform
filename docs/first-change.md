@@ -101,6 +101,8 @@ fi
 
 受注1001の結果を確認したら、上のコマンドの `-input order_id=1001` だけを `-input order_id=1002`、次に `-input order_id=1003` に替えて実行する。受注ごとに、`result.rows` の `key`（明細の主キー）、`result.perRow`（行ごとの答え）、`result.coverage`（取得範囲）、`result.perRelation`（明細全体の答え）、`result.rowCount`（この読みが返した行数）を記録する。次の表はこの検証用データを全件読めた場合の期待である。**`result.rowCount` が期待と違うときは、作業領域や規則ではなく検証用DBを先に疑う。** 手順0を飛ばした、別のDBへ接続した、初期データを入れる前のDBを見ている、のいずれかである。`rows 0` は「その受注に明細がない」と「DBに明細がない」の両方で出るので、手順2の期待表（受注1001は3行）と突き合わせて区別する。`-format text` は同じ行数を `rows N` と表示し、0行のときは `note this read returned no row` でその旨を述べる。
 
+**`-pattern` のIDを間違えると、`application pattern …が見つかりません; application order_entry のpattern: …` と、そのApplicationが宣言しているpatternの一覧が返る。** 一覧から `order_entry.order_lines` を選び直す。`-application` と `-pattern` は作業領域の宣言から取る値であり、手順書のこの値は参照用の作業領域のものである。
+
 | 受注 | 明細の主キー | 数量が正か（`sales.order_line.quantity_positive`） | 明細番号が一意か（`sales.order.lines.line_number_unique`） |
 | --- | --- | --- | --- |
 | 1001 | 1・2・3 | 数量0の主キー2だけ `not-satisfied` | 明細番号2が重なるため `not-satisfied` |
