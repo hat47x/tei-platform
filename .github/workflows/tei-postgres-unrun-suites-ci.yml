@@ -901,9 +901,17 @@ jobs:
           log="$RUNNER_TEMP/go-test.log"
           # The DSN-gated tests are the reason this workflow exists: a SKIP that
           # names the DSN means the environment did not reach the test.
-          if grep -Eq -- '^[[:space:]]*--- SKIP: .*(PostgreSQL|PG_DSN|tenant PostgreSQL)' "$log"; then
+          #
+          # `go test -v` does not put the reason on the `--- SKIP:` line. The
+          # reason is the indented `<file>.go:<line>: ...` line immediately above
+          # it, so a pattern anchored on `--- SKIP:` alone can never match and
+          # the guard would report nothing while a DSN-gated test skipped. Read
+          # the reason line that belongs to a SKIP, not the whole log: a refusal
+          # test legitimately names a DSN in its own messages.
+          if grep -E -B1 -- '^[[:space:]]*--- SKIP:' "$log" \
+              | grep -Eq -- '(PG_DSN|PostgreSQL|tenant PostgreSQL)'; then
             echo "a DSN-gated test skipped although the DSNs are set:" >&2
-            grep -E -- '^[[:space:]]*--- SKIP:' "$log" >&2
+            grep -E -B1 -- '^[[:space:]]*--- SKIP:' "$log" >&2
             exit 1
           fi
           if grep -Eq -- '^[[:space:]]*--- FAIL:' "$log"; then
