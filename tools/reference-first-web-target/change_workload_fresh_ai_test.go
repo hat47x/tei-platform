@@ -10,54 +10,109 @@ import (
 	"time"
 )
 
-// The objective asks whether a session without this repository's history can
-// finish the walkthrough, and what that costs. One fresh AI session was run
-// with only the public guide; this check keeps the record of that run honest:
+type freshRun struct {
+	CompletedSteps         string `json:"completedSteps"`
+	SessionStart           string `json:"sessionStart"`
+	SessionEnd             string `json:"sessionEnd"`
+	WallSeconds            int    `json:"wallSeconds"`
+	LoggedCommands         int    `json:"loggedCommands"`
+	FailedLogEntries       int    `json:"failedLogEntries"`
+	DistinctFailedCommands int    `json:"distinctFailedCommands"`
+	FailuresListed         int    `json:"failuresListed"`
+	FailuresNote           string `json:"failuresNote"`
+	Failures               []struct {
+		Failure    string `json:"failure"`
+		Code       string `json:"code"`
+		Resolution string `json:"resolution"`
+	} `json:"failures"`
+	Ambiguities []struct {
+		Step     json.RawMessage `json:"step"`
+		Quote    string          `json:"quote"`
+		Question string          `json:"question"`
+	} `json:"ambiguities"`
+	Evidence []string `json:"evidence"`
+}
+
+// The objective asks whether sessions without this repository's history can
+// finish both walkthroughs, and what each costs. Two fresh AI sessions were run
+// with only the public guides; this check keeps the record of those runs honest:
 //
-//   - it says what the session was given and what it was not,
+//   - each arm says what its session was given and what it was not,
 //   - the wall time is the interval the record claims,
-//   - the failure list is complete enough to be auditable,
-//   - the ambiguities the session met are stated with the guide's own words,
-//   - the human first-time gap stays separate from the AI session.
+//   - every listed failure names the code shown and what the session did,
+//   - the ambiguities are quoted from the guide's own words,
+//   - the human first-time gap stays separate from the AI sessions.
 //
 // The expectations come from the record itself.
-func TestTheFreshAISessionRecordStatesWhatItMeasured(t *testing.T) {
+func TestTheFreshAISessionsRecordStatesWhatEachMeasured(t *testing.T) {
 	raw, err := os.ReadFile("../../testdata/destination-order-change/workload.json")
 	if err != nil {
 		t.Fatalf("read the workload record: %v", err)
 	}
 	var record struct {
 		Session struct {
-			Date     string   `json:"date"`
-			Revision string   `json:"revision"`
-			Scenario string   `json:"scenario"`
-			Given    []string `json:"given"`
-			NotGiven string   `json:"notGiven"`
-			Run      struct {
-				CompletedSteps         string `json:"completedSteps"`
-				SessionStart           string `json:"sessionStart"`
-				SessionEnd             string `json:"sessionEnd"`
-				WallSeconds            int    `json:"wallSeconds"`
-				LoggedCommands         int    `json:"loggedCommands"`
-				FailedLogEntries       int    `json:"failedLogEntries"`
-				DistinctFailedCommands int    `json:"distinctFailedCommands"`
-				FailuresListed         int    `json:"failuresListed"`
-				FailuresNote           string `json:"failuresNote"`
-				Failures               []struct {
-					Failure    string `json:"failure"`
-					Code       string `json:"code"`
-					Resolution string `json:"resolution"`
-				} `json:"failures"`
-				Ambiguities []struct {
-					Step     int    `json:"step"`
-					Quote    string `json:"quote"`
-					Question string `json:"question"`
-				} `json:"ambiguities"`
-				Evidence []string `json:"evidence"`
-			} `json:"run"`
+			Date               string   `json:"date"`
+			Revision           string   `json:"revision"`
+			Scenario           string   `json:"scenario"`
+			Given              []string `json:"given"`
+			NotGiven           string   `json:"notGiven"`
+			Run                freshRun `json:"run"`
 			ParentVerification []string `json:"parentVerification"`
 			DoesNotMeasure     []string `json:"doesNotMeasure"`
 			Notes              []string `json:"notes"`
+			SecondChange       struct {
+				Date               string   `json:"date"`
+				Revision           string   `json:"revision"`
+				Scenario           string   `json:"scenario"`
+				Given              []string `json:"given"`
+				NotGiven           string   `json:"notGiven"`
+				Run                freshRun `json:"run"`
+				ParentVerification []string `json:"parentVerification"`
+				DoesNotMeasure     []string `json:"doesNotMeasure"`
+				Notes              []string `json:"notes"`
+				Rerun              struct {
+					Revision           string   `json:"revision"`
+					Scenario           string   `json:"scenario"`
+					Given              []string `json:"given"`
+					NotGiven           string   `json:"notGiven"`
+					Run                freshRun `json:"run"`
+					ParentVerification []string `json:"parentVerification"`
+					DoesNotMeasure     []string `json:"doesNotMeasure"`
+					Notes              []string `json:"notes"`
+				} `json:"rerun"`
+			} `json:"secondChange"`
+			Rerun3 struct {
+				Revision           string   `json:"revision"`
+				Scenario           string   `json:"scenario"`
+				Given              []string `json:"given"`
+				NotGiven           string   `json:"notGiven"`
+				Run                freshRun `json:"run"`
+				ParentVerification []string `json:"parentVerification"`
+				DoesNotMeasure     []string `json:"doesNotMeasure"`
+				Notes              []string `json:"notes"`
+			} `json:"rerun3"`
+			Rerun2 struct {
+				Date               string   `json:"date"`
+				Revision           string   `json:"revision"`
+				Scenario           string   `json:"scenario"`
+				Given              []string `json:"given"`
+				NotGiven           string   `json:"notGiven"`
+				Run                freshRun `json:"run"`
+				ParentVerification []string `json:"parentVerification"`
+				DoesNotMeasure     []string `json:"doesNotMeasure"`
+				Notes              []string `json:"notes"`
+			} `json:"rerun2"`
+			Rerun struct {
+				Date               string   `json:"date"`
+				Revision           string   `json:"revision"`
+				Scenario           string   `json:"scenario"`
+				Given              []string `json:"given"`
+				NotGiven           string   `json:"notGiven"`
+				Run                freshRun `json:"run"`
+				ParentVerification []string `json:"parentVerification"`
+				DoesNotMeasure     []string `json:"doesNotMeasure"`
+				Notes              []string `json:"notes"`
+			} `json:"rerun"`
 		} `json:"measuredFreshAISession"`
 	}
 	if err := json.Unmarshal(raw, &record); err != nil {
@@ -65,76 +120,174 @@ func TestTheFreshAISessionRecordStatesWhatItMeasured(t *testing.T) {
 	}
 	session := record.Session
 	if session.Date == "" || session.Revision == "" || session.Scenario == "" {
-		t.Fatal("the session record does not state its date, revision and scenario")
+		t.Fatal("the first-change session does not state its date, revision and scenario")
 	}
-	// A session that was told about past mistakes is not a fresh session.
 	if len(session.Given) == 0 || session.NotGiven == "" {
-		t.Fatal("the session record does not separate what was given from what was not")
+		t.Fatal("the first-change session does not separate what it was given from what it was not")
 	}
-	run := session.Run
+	checkFreshRun(t, "first-change", session.Run)
+
+	second := session.SecondChange
+	if second.Revision == "" || second.Scenario == "" {
+		t.Fatal("no second-change session is recorded; the objective measures the first and the second change")
+	}
+	if len(second.Given) == 0 || second.NotGiven == "" {
+		t.Fatal("the second-change session does not separate what it was given from what it was not")
+	}
+	checkFreshRun(t, "second-change", second.Run)
+
+	// The re-run is the check that the guide fixes landed: same kind of session,
+	// fixed guide. Without it the record would claim improved documentation on
+	// the strength of the edits alone.
+	rerun := session.Rerun
+	if rerun.Revision == "" || rerun.Scenario == "" {
+		t.Fatal("no post-fix re-run is recorded; the guide fixes are claimed but not re-measured")
+	}
+	if len(rerun.Given) == 0 || rerun.NotGiven == "" {
+		t.Fatal("the re-run does not separate what it was given from what it was not")
+	}
+	if rerun.Revision == session.Revision {
+		t.Fatalf("the re-run names the same revision as the pre-fix run (%s); it does not measure the fixed guide", rerun.Revision)
+	}
+	checkFreshRun(t, "re-run", rerun.Run)
+	if len(rerun.ParentVerification) == 0 || len(rerun.Notes) == 0 {
+		t.Fatal("the re-run does not state the parent's verification and its notes")
+	}
+	// A re-run that cannot say what changed is not evidence; it must relate the
+	// two runs rather than stand alone.
+	relates := false
+	for _, note := range rerun.Notes {
+		if strings.Contains(note, "→") || strings.Contains(note, "減") || strings.Contains(note, "消え") {
+			relates = true
+		}
+	}
+	if !relates {
+		t.Fatalf("the re-run does not relate its result to the pre-fix run: %v", rerun.Notes)
+	}
+
+	// The second re-run measures the guide after the remaining ambiguities were
+	// closed. It must name a later revision and say what changed again.
+	// The second change was re-run after its guide fixes; the record must show
+	// that too, not only the first change.
+	secondRerun := second.Rerun
+	if secondRerun.Revision == "" || secondRerun.Scenario == "" {
+		t.Fatal("no second-change re-run is recorded; the second-change fixes are claimed but not re-measured")
+	}
+	if secondRerun.Revision == second.Revision {
+		t.Fatalf("the second-change re-run names the same revision as the pre-fix second-change run (%s)", secondRerun.Revision)
+	}
+	if len(secondRerun.Given) == 0 || secondRerun.NotGiven == "" {
+		t.Fatal("the second-change re-run does not separate what it was given from what it was not")
+	}
+	checkFreshRun(t, "second-change-re-run", secondRerun.Run)
+	if len(secondRerun.ParentVerification) == 0 || len(secondRerun.Notes) == 0 {
+		t.Fatal("the second-change re-run does not state the parent's verification and its notes")
+	}
+
+	rerun2 := session.Rerun2
+	if rerun2.Revision == "" || rerun2.Scenario == "" {
+		t.Fatal("no re-run after the ambiguity fixes is recorded; the later edits are claimed but not re-measured")
+	}
+	if rerun2.Revision == rerun.Revision {
+		t.Fatalf("the second re-run names the same revision as the first re-run (%s)", rerun2.Revision)
+	}
+	if len(rerun2.Given) == 0 || rerun2.NotGiven == "" {
+		t.Fatal("the second re-run does not separate what it was given from what it was not")
+	}
+	checkFreshRun(t, "re-run-2", rerun2.Run)
+	if len(rerun2.ParentVerification) == 0 || len(rerun2.Notes) == 0 {
+		t.Fatal("the second re-run does not state the parent's verification and its notes")
+	}
+
+	// The fourth run measured the guide after the round-3 fixes. It must name a
+	// later revision and keep the run's own numbers consistent.
+	rerun3 := session.Rerun3
+	if rerun3.Revision == "" || rerun3.Scenario == "" {
+		t.Fatal("no fourth run is recorded after the round-3 fixes")
+	}
+	if rerun3.Revision == rerun2.Revision {
+		t.Fatalf("the fourth run names the same revision as the third (%s)", rerun3.Revision)
+	}
+	if len(rerun3.Given) == 0 || rerun3.NotGiven == "" {
+		t.Fatal("the fourth run does not separate what it was given from what it was not")
+	}
+	checkFreshRun(t, "re-run-3", rerun3.Run)
+	if len(rerun3.ParentVerification) == 0 || len(rerun3.Notes) == 0 {
+		t.Fatal("the fourth run does not state the parent''s verification, its notes and what changed")
+	}
+
+	for label, gaps := range map[string][]string{
+		"first-change":  session.DoesNotMeasure,
+		"second-change": second.DoesNotMeasure,
+	} {
+		// The fresh AI session is not the human first-time completion the
+		// objective also asks for; the record must keep them apart.
+		statesHumanGap := false
+		for _, gap := range gaps {
+			if strings.Contains(gap, "人間") {
+				statesHumanGap = true
+			}
+		}
+		if !statesHumanGap {
+			t.Fatalf("the %s session does not keep the human gap separate: %v", label, gaps)
+		}
+	}
+	if len(session.ParentVerification) == 0 || len(second.ParentVerification) == 0 {
+		t.Fatal("the parent's own verification is not stated for both runs")
+	}
+	if len(session.Notes) == 0 || len(second.Notes) == 0 {
+		t.Fatal("a session record holds no note")
+	}
+}
+
+func checkFreshRun(t *testing.T, label string, run freshRun) {
+	t.Helper()
 	if run.CompletedSteps == "" {
-		t.Fatal("the session record does not state which steps were completed")
+		t.Fatalf("%s: the session does not state which steps it completed", label)
 	}
 	start, err := time.Parse(time.RFC3339, run.SessionStart)
 	if err != nil {
-		t.Fatalf("the session start is not a timestamp: %v", err)
+		t.Fatalf("%s: the session start is not a timestamp: %v", label, err)
 	}
 	end, err := time.Parse(time.RFC3339, run.SessionEnd)
 	if err != nil {
-		t.Fatalf("the session end is not a timestamp: %v", err)
+		t.Fatalf("%s: the session end is not a timestamp: %v", label, err)
 	}
 	if wall := int(end.Sub(start).Seconds()); wall != run.WallSeconds {
-		t.Fatalf("the session says %ds but the timestamps span %ds", run.WallSeconds, wall)
+		t.Fatalf("%s: the session says %ds but the timestamps span %ds", label, run.WallSeconds, wall)
 	}
 	if run.WallSeconds <= 0 || run.LoggedCommands <= 0 {
-		t.Fatal("the session measured no wall time or no commands")
+		t.Fatalf("%s: the session measured no wall time or no commands", label)
 	}
 	if run.FailedLogEntries < run.DistinctFailedCommands {
-		t.Fatalf("fewer log entries (%d) than distinct failures (%d)", run.FailedLogEntries, run.DistinctFailedCommands)
+		t.Fatalf("%s: fewer log entries (%d) than distinct failures (%d)",
+			label, run.FailedLogEntries, run.DistinctFailedCommands)
 	}
-	// Every listed failure must name the code shown and what the session did.
-	// A failure without a resolution is the state the objective rules out.
 	if run.FailuresListed != len(run.Failures) {
-		t.Fatalf("the record lists %d failure(s) but says it lists %d", len(run.Failures), run.FailuresListed)
+		t.Fatalf("%s: the record lists %d failure(s) but says it lists %d",
+			label, len(run.Failures), run.FailuresListed)
 	}
 	if len(run.Failures) == 0 {
-		t.Fatal("the session recorded no failure; the objective is about the failures a newcomer meets")
+		t.Fatalf("%s: the session recorded no failure; the objective is about the failures a newcomer meets", label)
 	}
 	for _, failure := range run.Failures {
 		if failure.Failure == "" || failure.Code == "" || failure.Resolution == "" {
-			t.Fatalf("a listed failure has no name, code or resolution: %+v", failure)
+			t.Fatalf("%s: a listed failure has no name, code or resolution: %+v", label, failure)
 		}
 	}
 	if len(run.Failures) < run.DistinctFailedCommands && run.FailuresNote == "" {
-		t.Fatal("the record lists fewer failures than it counted but does not say why")
+		t.Fatalf("%s: the record lists fewer failures than it counted but does not say why", label)
 	}
 	// The ambiguities are the product's own wording, so they must be quoted.
 	if len(run.Ambiguities) < 3 {
-		t.Fatalf("the session states %d ambiguity(ies); the run reported more than that", len(run.Ambiguities))
+		t.Fatalf("%s: the session states %d ambiguity(ies); the runs reported more", label, len(run.Ambiguities))
 	}
 	for _, ambiguity := range run.Ambiguities {
-		if ambiguity.Step < 0 || ambiguity.Quote == "" || ambiguity.Question == "" {
-			t.Fatalf("an ambiguity has no step, quote or question: %+v", ambiguity)
+		if len(ambiguity.Step) == 0 || string(ambiguity.Step) == "null" || ambiguity.Quote == "" || ambiguity.Question == "" {
+			t.Fatalf("%s: an ambiguity has no step, quote or question: %+v", label, ambiguity)
 		}
 	}
 	if len(run.Evidence) == 0 {
-		t.Fatal("the session record states no evidence")
-	}
-	if len(session.ParentVerification) == 0 {
-		t.Fatal("the parent's own verification is not stated")
-	}
-	// The fresh AI session is not the human first-time completion the objective
-	// also asks for; the record must keep them apart.
-	statesHumanGap := false
-	for _, gap := range session.DoesNotMeasure {
-		if strings.Contains(gap, "人間") {
-			statesHumanGap = true
-		}
-	}
-	if !statesHumanGap {
-		t.Fatalf("the session record does not keep the human gap separate: %v", session.DoesNotMeasure)
-	}
-	if len(session.Notes) == 0 {
-		t.Fatal("the session record holds no note")
+		t.Fatalf("%s: the session record states no evidence", label)
 	}
 }
