@@ -176,6 +176,8 @@ go run ./cmd/tei validate \
 
 `tei target` も同じ解決を一度だけ読み、Workspaceが宣言した標準機能を `standardFunctions` として返します。Goの生成アプリは規則を運び、注入された標準機能は運ばないため、解決済みの機能は `STANDARD_FUNCTION_NOT_CARRIED`、解決しなかった機能は `STANDARD_FUNCTION_UNRESOLVED`（解決の理由を伴う）で、機能が名指す検証は `STANDARD_VALIDATION_CARRIED`／`STANDARD_VALIDATION_NOT_CARRIED` で示します。`-rule` で名指した規則を未解決の標準機能も名指していれば、生成の前に拒否して規則・機能・部品を名指します。標準機能そのものを生成アプリへ下げることは未実装で、ここで確かめられるのは「黙って欠落していないこと」までです。
 
+`validate -json`の応答には`indexFindings`も入ります。`index.tei.md`が管理対象に無いファイルを`entry`で名指すような**読めない索引は`severity:"error"`で`ok:false`・終了コード1**になります。重複した`entry`のような助言は`warning`で、`ok:true`のままです。索引が無い作業領域ではこの欄は出ません（索引は任意です）。
+
 `validate -json`の応答には`sourceRootFindings`が入ります。`tei.workspace.yaml`の`sources`に存在しないrootがあれば`severity:"error"`（`ok:false`、終了コード1）、Loaderが解釈しない未知のrootなら`severity:"warning"`です。`workspace-files`に載るがLoaderが読まない近似名のファイル（`.tei.bak`・`Application.tei`など）も`file`付きのwarningとして返します。これらはCanonical Subjectを持たないため`diagnostics`ではなく別の欄です。
 
 `tei.workspace.yaml`はYAML全体ではなく、次の部分集合です。表に無い書き方は`WORKSPACE_LOAD_FAILED`（終了コード2）で拒否され、エラー文に行番号が付きます（2026-11-09から）。
