@@ -120,7 +120,7 @@ func Build(world ir.World, applicationID, patternID core.CanonicalID) (View, err
 		}
 	}
 	if app == nil {
-		return View{}, fmt.Errorf("application %sが見つかりません", applicationID)
+		return View{}, applicationNotDeclared(world, applicationID)
 	}
 
 	patterns := map[core.CanonicalID]application.Pattern{}

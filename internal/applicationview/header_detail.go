@@ -104,7 +104,7 @@ func PatternKind(world ir.World, applicationID, patternID core.CanonicalID) (app
 		}
 	}
 	if app == nil {
-		return "", fmt.Errorf("application %sが見つかりません", applicationID)
+		return "", applicationNotDeclared(world, applicationID)
 	}
 	for _, pattern := range app.Patterns {
 		if pattern.ID == patternID {
@@ -124,7 +124,7 @@ func BuildHeaderDetail(world ir.World, applicationID, patternID core.CanonicalID
 		}
 	}
 	if app == nil {
-		return HeaderDetailView{}, fmt.Errorf("application %sが見つかりません", applicationID)
+		return HeaderDetailView{}, applicationNotDeclared(world, applicationID)
 	}
 
 	patterns := map[core.CanonicalID]application.Pattern{}
