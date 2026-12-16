@@ -134,6 +134,19 @@ func runExternalCallCommand(out io.Writer, args externalCallArgs) (int, error) {
 		}
 	}
 
+	// What the imported contract says about the identity a resend would reuse.
+	// A contract that names a different idempotency header is a contradiction
+	// the resend cannot resolve, so it is refused below; a silent contract is
+	// reported as the caller's assertion rather than treated as a declaration.
+	keyHeader := ""
+	if binding.Idempotency != nil {
+		keyHeader = binding.Idempotency.Header
+	}
+	declaration, declarationErr := externalcall.KeyDeclarationFor(contract, args.operation, keyHeader)
+	if declarationErr != nil {
+		return failure(externalCallCode(declarationErr), declarationErr)
+	}
+
 	var result externalcall.Result
 	recordExit := 0
 	receiptWritten := false
@@ -163,6 +176,10 @@ func runExternalCallCommand(out io.Writer, args externalCallArgs) (int, error) {
 			}
 		}
 	case args.rerun:
+		if declaration.Basis == externalcall.KeyBasisContractNamesOther {
+			return failure("RERUN_KEY_NOT_DECLARED_BY_CONTRACT",
+				fmt.Errorf("%s; choose the header the contract declares, or decide under another identity", declaration.Detail))
+		}
 		replay, checkErr := externalcall.CheckRerun(records, plan)
 		if checkErr != nil {
 			return failure(externalCallCode(checkErr), checkErr)
@@ -224,6 +241,13 @@ func runExternalCallCommand(out io.Writer, args externalCallArgs) (int, error) {
 			}
 		}
 	}
+
+	// The basis is the same for every mode: it describes the request identity,
+	// not the attempt. A dry run reports it too, because the question "would a
+	// resend of this identity be backed by the document?" is part of what the
+	// dry run answers.
+	result.Retry.KeyBasis = declaration.Basis
+	result.Retry.KeyBasisDetail = declaration.Detail
 
 	if receiptWritten && args.journalPath != "" {
 		result.Receipt = &externalcall.Receipt{
