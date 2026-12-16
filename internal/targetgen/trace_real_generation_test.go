@@ -34,8 +34,13 @@ func TestARealGenerationCanBeTracedBothWays(t *testing.T) {
 	}
 
 	// Forward: the lowered Rule leads to its Source span and to its member.
-	rule, ok := trace.Rule(tracedRuleID)
-	if !ok {
+	var rule publish.TracedRule
+	for _, candidate := range trace.Rules {
+		if candidate.ID == tracedRuleID {
+			rule = candidate
+		}
+	}
+	if rule.ID == "" {
 		t.Fatalf("the trace does not name the lowered Rule: %+v", trace.Rules)
 	}
 	if rule.ArtifactPath != "semantic/sales/validation.tei" {
@@ -50,12 +55,17 @@ func TestARealGenerationCanBeTracedBothWays(t *testing.T) {
 
 	// Reverse: the member's header names the Rule, and it is the member the
 	// forward direction found. The two directions agree on the member.
-	member, ok := trace.Member(rule.Members[0])
-	if !ok {
+	var member publish.TracedMember
+	for _, candidate := range trace.Members {
+		if candidate.Path == rule.Members[0] {
+			member = candidate
+		}
+	}
+	if member.Path == "" {
 		t.Fatalf("the trace does not name the member the forward direction found")
 	}
-	if len(member.Rules) != 1 || member.Rules[0] != tracedRuleID {
-		t.Fatalf("the member's header names %v, want [%s]", member.Rules, tracedRuleID)
+	if len(member.Subjects) != 1 || member.Subjects[0] != tracedRuleID {
+		t.Fatalf("the member's header names %v, want [%s]", member.Subjects, tracedRuleID)
 	}
 	if !strings.HasPrefix(member.Path, "quantity") {
 		t.Fatalf("the member path %q does not look like the generated rule file", member.Path)
@@ -90,7 +100,13 @@ func TestARealGenerationCanBeTracedBothWays(t *testing.T) {
 		t.Fatalf("the copied trace differs: rules %d/%d members %d/%d",
 			len(detached.Rules), len(trace.Rules), len(detached.Members), len(trace.Members))
 	}
-	if detachedRule, ok := detached.Rule(tracedRuleID); !ok || len(detachedRule.Members) != 1 {
+	var detachedRule publish.TracedRule
+	for _, candidate := range detached.Rules {
+		if candidate.ID == tracedRuleID {
+			detachedRule = candidate
+		}
+	}
+	if detachedRule.ID == "" || len(detachedRule.Members) != 1 {
 		t.Fatalf("the copied trace does not resolve the Rule to its member: %+v", detachedRule)
 	}
 }
