@@ -682,10 +682,11 @@ func (s *PostgresStore) DetailDigest(ctx context.Context, ref DetailSetRef, tx T
 			Precision: column.Precision,
 			Scale:     column.Scale,
 		})
-		if column.Storage == persistence.StorageDecimal {
-			// The exact text of a decimal, so the provider cannot round it on
-			// the way into the digest.
-			selects = append(selects, "t."+column.Column+"::text")
+		if detaildigest.TakesExactText(column.Storage) {
+			// The exact text of the value, so the provider cannot round a decimal
+			// or hand a date or a JSON value back as a Go type the canonical form
+			// does not take. One rule, shared with the collection adapter.
+			selects = append(selects, "CAST(t."+column.Column+" AS TEXT)")
 			continue
 		}
 		selects = append(selects, "t."+column.Column)
