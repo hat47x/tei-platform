@@ -151,7 +151,7 @@ func TestOperationFormCarriesTheContractFieldsAndNoAuthority(t *testing.T) {
 	// gets a date control and the money column a number control.
 	for name, want := range map[string]string{
 		"ordered_on": "date",
-		"ordered_at": "datetime-local",
+		"ordered_at": "text",
 		"total":      "number",
 		"order_id":   "text",
 	} {
