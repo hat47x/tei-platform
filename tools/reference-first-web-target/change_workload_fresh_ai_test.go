@@ -70,7 +70,27 @@ func TestTheFreshAISessionsRecordStatesWhatEachMeasured(t *testing.T) {
 				ParentVerification []string `json:"parentVerification"`
 				DoesNotMeasure     []string `json:"doesNotMeasure"`
 				Notes              []string `json:"notes"`
+				Rerun              struct {
+					Revision           string   `json:"revision"`
+					Scenario           string   `json:"scenario"`
+					Given              []string `json:"given"`
+					NotGiven           string   `json:"notGiven"`
+					Run                freshRun `json:"run"`
+					ParentVerification []string `json:"parentVerification"`
+					DoesNotMeasure     []string `json:"doesNotMeasure"`
+					Notes              []string `json:"notes"`
+				} `json:"rerun"`
 			} `json:"secondChange"`
+			Rerun3 struct {
+				Revision           string   `json:"revision"`
+				Scenario           string   `json:"scenario"`
+				Given              []string `json:"given"`
+				NotGiven           string   `json:"notGiven"`
+				Run                freshRun `json:"run"`
+				ParentVerification []string `json:"parentVerification"`
+				DoesNotMeasure     []string `json:"doesNotMeasure"`
+				Notes              []string `json:"notes"`
+			} `json:"rerun3"`
 			Rerun2 struct {
 				Date               string   `json:"date"`
 				Revision           string   `json:"revision"`
@@ -147,6 +167,23 @@ func TestTheFreshAISessionsRecordStatesWhatEachMeasured(t *testing.T) {
 
 	// The second re-run measures the guide after the remaining ambiguities were
 	// closed. It must name a later revision and say what changed again.
+	// The second change was re-run after its guide fixes; the record must show
+	// that too, not only the first change.
+	secondRerun := second.Rerun
+	if secondRerun.Revision == "" || secondRerun.Scenario == "" {
+		t.Fatal("no second-change re-run is recorded; the second-change fixes are claimed but not re-measured")
+	}
+	if secondRerun.Revision == second.Revision {
+		t.Fatalf("the second-change re-run names the same revision as the pre-fix second-change run (%s)", secondRerun.Revision)
+	}
+	if len(secondRerun.Given) == 0 || secondRerun.NotGiven == "" {
+		t.Fatal("the second-change re-run does not separate what it was given from what it was not")
+	}
+	checkFreshRun(t, "second-change-re-run", secondRerun.Run)
+	if len(secondRerun.ParentVerification) == 0 || len(secondRerun.Notes) == 0 {
+		t.Fatal("the second-change re-run does not state the parent's verification and its notes")
+	}
+
 	rerun2 := session.Rerun2
 	if rerun2.Revision == "" || rerun2.Scenario == "" {
 		t.Fatal("no re-run after the ambiguity fixes is recorded; the later edits are claimed but not re-measured")
@@ -160,6 +197,23 @@ func TestTheFreshAISessionsRecordStatesWhatEachMeasured(t *testing.T) {
 	checkFreshRun(t, "re-run-2", rerun2.Run)
 	if len(rerun2.ParentVerification) == 0 || len(rerun2.Notes) == 0 {
 		t.Fatal("the second re-run does not state the parent's verification and its notes")
+	}
+
+	// The fourth run measured the guide after the round-3 fixes. It must name a
+	// later revision and keep the run's own numbers consistent.
+	rerun3 := session.Rerun3
+	if rerun3.Revision == "" || rerun3.Scenario == "" {
+		t.Fatal("no fourth run is recorded after the round-3 fixes")
+	}
+	if rerun3.Revision == rerun2.Revision {
+		t.Fatalf("the fourth run names the same revision as the third (%s)", rerun3.Revision)
+	}
+	if len(rerun3.Given) == 0 || rerun3.NotGiven == "" {
+		t.Fatal("the fourth run does not separate what it was given from what it was not")
+	}
+	checkFreshRun(t, "re-run-3", rerun3.Run)
+	if len(rerun3.ParentVerification) == 0 || len(rerun3.Notes) == 0 {
+		t.Fatal("the fourth run does not state the parent''s verification, its notes and what changed")
 	}
 
 	for label, gaps := range map[string][]string{
