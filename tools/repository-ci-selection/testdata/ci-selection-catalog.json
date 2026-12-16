@@ -794,7 +794,7 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestDeclaredApplyBoundaryEnforcesDriftAndConsent$|^TestDeclaredWrongDatabase$|^TestDeclaredCommitReplyLost$|^TestApplyDataStepsBackfillsAndVerifiesRealRows$|^TestApplyDataStepsVerifyFailureOnRealRows$|^TestApplyDataStepsStopsOnRealExecutionError$|^TestReverseEngineeringReadsRealPostgresColumns$|^TestAnInstructionStepAppliesAlongsideSchema$|^TestHistoryRowWithUnknownStateIsRefusedOnRealPostgreSQL$|^TestCompareHistoryRejectsUnknownWithMatchingChecksum$",
+      "pattern": "^TestDeclaredApplyBoundaryEnforcesDriftAndConsent$|^TestDeclaredWrongDatabase$|^TestDeclaredCommitReplyLost$|^TestApplyDataStepsBackfillsAndVerifiesRealRows$|^TestApplyDataStepsVerifyFailureOnRealRows$|^TestApplyDataStepsStopsOnRealExecutionError$|^TestReverseEngineeringReadsRealPostgresColumns$|^TestAnInstructionStepAppliesAlongsideSchema$|^TestHistoryRowWithUnknownStateIsRefusedOnRealPostgreSQL$|^TestCompareHistoryRejectsUnknownWithMatchingChecksum$|^TestHistoryFilteredByRowSecurityIsUnestablishedOnRealPostgreSQL$",
       "tests": [
         "TestAnInstructionStepAppliesAlongsideSchema",
         "TestApplyDataStepsBackfillsAndVerifiesRealRows",
@@ -804,6 +804,7 @@
         "TestDeclaredApplyBoundaryEnforcesDriftAndConsent",
         "TestDeclaredCommitReplyLost",
         "TestDeclaredWrongDatabase",
+        "TestHistoryFilteredByRowSecurityIsUnestablishedOnRealPostgreSQL",
         "TestHistoryRowWithUnknownStateIsRefusedOnRealPostgreSQL",
         "TestReverseEngineeringReadsRealPostgresColumns"
       ]
@@ -1857,6 +1858,7 @@
       "TestFirstWebAcceptsARuleChangeEndToEnd/after/chrome-dom",
       "TestFirstWebAcceptsARuleChangeEndToEnd/before",
       "TestFirstWebAcceptsARuleChangeEndToEnd/before/chrome-dom",
+      "TestHistoryFilteredByRowSecurityIsUnestablishedOnRealPostgreSQL",
       "TestHistoryRowWithUnknownStateIsRefusedOnRealPostgreSQL",
       "TestIndependentWarehouseDataFormThroughProductView",
       "TestMigrationApplyRefusesADestructivePlanAgainstRealPostgres",
