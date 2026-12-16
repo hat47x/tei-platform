@@ -267,6 +267,7 @@ tei project-index -workspace <root> -trace <feature-id>
 - 100フィーチャを超える作業領域のメモリ・最大深さ・I/O の限界測定。
 - Studio／Web への表示。
 
+- **Operation Surface との接続** — `-trace` は既存の `operations.DeriveOperationSurface` を Application ごとに導出し、単位が宣言する Data を対象にする操作（逆方向）と、単位が宣言する Application の操作（順方向）を示す（`result.operations`）。この面は **Workspace から導出**されるので対象は Workspace の canonical な Data ID であり、三要素モデルのモデル内 ID とは違って対応宣言を要しない。実装・実行・自律・Owner受理は述べない（surface の `authorityLimits` をそのまま載せる）。
 ## 11. 隣接テーマとの接点
 
 - **README-BDD (#8817)** — README の BDD 節を探索・検査する。`-format markdown` は `## 設計資産の読み順` という別の見出しをマーカーで囲んで返すため、同じ README に併存できる設計とする。ただし #8817 は未統合であり、生成節を BDD 節として読ませないことの結合試験はこのブランチでは行っていない。`project-index` 側は BDD ケースの生成・検査を担当しない。

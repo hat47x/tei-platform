@@ -144,6 +144,34 @@ tei project-index -workspace <work-dir> -trace sales -format text
 
 この投影は「どこから読むか」を答えます。実装済み・検証済み・実行時に依存が満たされることは答えません。それらは `tei validate`、`tei status`、実際の実行と、別の検証根拠で確かめます。
 
+### 操作の面（CRUD）を、同じトレースで両方向に読む
+
+`-trace <id>` は、その単位が宣言する意味を**対象にする操作**（逆方向）と、その単位が
+宣言する **Application の操作**（順方向）を、既存の Operation Surface
+（`tei operations` と同じ導出）から示します。
+
+```
+CRUDと操作（Operation Surface から導出）:
+  対象の Application: exception_register・governance_administration
+  この単位（またはその下位）が宣言する Data を対象にする操作（逆方向）:
+    list governance.approval ← exception_register（由来: derived）
+    read governance.approval ← exception_register（由来: derived）
+  この単位（またはその下位）が宣言する Application の操作（順方向）:
+    なし（この面の導出が対象を名指していない。使用が無いことの証明ではない）
+  限界: この投影は Operation Surface の導出であり、実装・実行・自律・Owner受理の証明ではない
+```
+
+- **Operation Surface は Workspace から導出**されるので、対象はこの Workspace の
+  canonical な Data ID です。三要素モデルの ID（モデル内で閉じた名）とは別で、
+  こちらは対応宣言なしにクロスできます。
+- 逆方向は「この Data を読む・書くのは誰か」、順方向は「この Application は何を操作するか」。
+  別の問いなので、節を分けています。
+- 一覧は10件まで。空は「この面の導出が対象を名指していない」であって、
+  **使用が無いことの証明ではありません**。
+- Application を宣言しない Workspace は「操作の面は空である」と述べます（0件を測定値にしない）。
+- JSON は `result.operations`（`applications`・`targeting`・`fromApplication`・
+  `authorityLimits`・`notCovered`）です。
+
 ### README に差し込む
 
 `-format markdown` は、README にそのまま置ける独立した節を返します。

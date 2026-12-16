@@ -41,15 +41,18 @@ func projectIndexTraceCommand(out io.Writer, workspacePath, worldPath, format, t
 		return emitResult(out, resultFailure("project-index", "PROJECT_INDEX_FEATURE_UNKNOWN",
 			fmt.Errorf("feature %s is not in this Workspace's feature map", id)), 1)
 	}
+	operationsProjection := projectIndexOperationsFor(result, index, sources, trace.Feature)
 	if format == "text" {
 		if err := writeProjectIndexTraceText(out, trace); err != nil {
 			return 2, err
 		}
+		writeOperationsText(out, operationsProjection)
 		return 0, nil
 	}
 	code, err := emitResult(out, resultEnvelope("project-index", resultModeTrace, projectIndexTraceValue{
-		Trace:     trace,
-		Workspace: workspaceIdentityPointer(result),
+		Trace:      trace,
+		Workspace:  workspaceIdentityPointer(result),
+		Operations: &operationsProjection,
 	}), 0)
 	if err != nil {
 		return 2, err
@@ -60,6 +63,10 @@ func projectIndexTraceCommand(out io.Writer, workspacePath, worldPath, format, t
 type projectIndexTraceValue struct {
 	projectindex.Trace
 	Workspace *workspace.WorkspaceIdentity `json:"workspace,omitempty"`
+	// Operations is the Operation Surface projected onto the subjects this unit
+	// declares. It is derived from the same Load, so its targets are this
+	// Workspace's canonical Data IDs.
+	Operations *projectIndexOperations `json:"operations,omitempty"`
 }
 
 func writeProjectIndexTraceText(out io.Writer, trace projectindex.Trace) error {
