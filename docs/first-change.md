@@ -379,6 +379,8 @@ printf '移行版の保存先: %s\n' "$migration_demo/workspace/databases/sales-
 
 ここで使う出荷例の開発環境は `TEI_DATABASE_CREDENTIAL` を宣言している。本番用の資格情報はこの試行に含めない。既存の参照版 `20260826_001` は、このコマンド列では選択しない。空のDBには生成した初版を指定する。旧版の履歴があるDBでは、その版の指紋を維持したうえで後続版を作る。参照例の開発用・本番用の注入先分離と旧版からの配布手順は [#7154](https://github.com/hat47x/tei-platform/issues/7154) で検討している。
 
+**この段の値も、打ち間違えると選べる値の一覧が返る。** `-database` と `-provider` は `unknown database …; declared databases: …`／`unsupported concrete database provider …; supported providers: …`、`-version` は `the Workspace declares no migration …; declared migrations: …`、`-instance` は `no database-instance named …; declared database-instances: …` と、それぞれ宣言・実装されている値を名指す。参照用の作業領域では移行版が `20260826_001` と `20261212_001`、`sales_core` のインスタンスが `sales_core.dev (development)` と `sales_core.prod (production)` である。
+
 ### JSONの差分計画を確認する
 
 観測を `-actual` に渡し、`plan-migration -plan-out plan.json` でJSONの差分計画をファイルに書ける。`-plan-out` を使うと、PowerShell 5.1のリダイレクトによるUTF-16LEへの変換を防げる。`migration-apply -plan plan.json -confirm sales_core` は実行予定を表示する。実行する場合は `-apply -dsn "$TEI_MIGRATION_DEMO_DSN"` を付ける。`-confirm` が照合するのは差分計画に記された論理DB名なので、実行前にDSNの接続先も確認する。
