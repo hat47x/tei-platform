@@ -691,6 +691,88 @@
         "notes": [
           "修正後の二回目は 287秒/17コマンド/実失敗1/曖昧7。修正前（713秒/19/4/7）からコマンドと失敗が減り、曖昧点は7のまま中身が入れ替わった。"
         ]
+      },
+      "rerun2": {
+        "date": "2026-12-17",
+        "revision": "7d8ddd30e5b8e5b6cb10aa484c6b6723ab6dc3e2",
+        "scenario": "同じ立場の新しいAIセッションに、#9079 まで直した docs/second-change.md だけを渡して二回目の変更を実行させた（3回目の計測）。",
+        "given": [
+          "origin/main の新しい作業ツリー（変更禁止。成果物はscratch配下）",
+          "初回の変更を適用済みの作業領域（親が用意）",
+          "注文と明細が入った使い捨てPostgreSQL（DSN）",
+          "ビルド済みCLI",
+          "Windows（PowerShell）であることと、成果物・ログの置き場所"
+        ],
+        "notGiven": "TEIの仕様・規則名・古い規則の扱い・過去のセッションの記録。",
+        "run": {
+          "completedSteps": "second-change 1-4",
+          "sessionStart": "2026-12-17T02:58:26+09:00",
+          "sessionEnd": "2026-12-17T03:04:55+09:00",
+          "wallSeconds": 389,
+          "loggedCommands": 14,
+          "failedLogEntries": 1,
+          "distinctFailedCommands": 0,
+          "failuresListed": 1,
+          "failures": [
+            {
+              "failure": "古い規則IDのsource-index",
+              "code": "SUBJECT_NOT_FOUND",
+              "resolution": "手順書が予告している期待結果。古い規則が消えたことを確かめるために使った"
+            }
+          ],
+          "failuresNote": "exit≠0の1行は手順書が予告しているSUBJECT_NOT_FOUNDであり、実失敗は0。ログ12行のほか、ログ外の探索2回がある（総コマンド14）。",
+          "ambiguities": [
+            {
+              "step": 1,
+              "quote": "通常の案件では、エディターで上の3箇所…だけを変更し",
+              "question": "実行ブロックとエディターのどちらを使うか"
+            },
+            {
+              "step": 1,
+              "quote": "実装の選択を1行ずつ追記（implementations:の末尾）",
+              "question": "追記は1行か2行か（operator: と use:）"
+            },
+            {
+              "step": 4,
+              "quote": "正本は初回の手順5に置き、ここには複製しない。",
+              "question": "この節のPowerShell版のdigest・起動が無い"
+            },
+            {
+              "step": 4,
+              "quote": "初回のサーバーが動いていれば Ctrl+C で止める。",
+              "question": "別プロセスで起動したサーバーの止め方が初回手順の参照だけでは分からない"
+            },
+            {
+              "step": 4,
+              "quote": "一時ディレクトリの生成物は削除される。",
+              "question": "成果物を残すと試行の合格判定に影響するか"
+            }
+          ],
+          "evidence": [
+            "validate exit 0、末尾 ok（警告のみ）",
+            "view 1001 rowCount=3、perRow key3 が unit_price_non_negative=satisfied、古い鍵なし",
+            "1002両方satisfied、1003 No rows.",
+            "view と expected-rewrite-after.json が一致",
+            "digest sha256:98145c14… を照合",
+            "画面: 1001の見出しが unit_price_non_negative、key3 が satisfied",
+            "リポジトリの追跡ファイルは未変更"
+          ]
+        },
+        "parentVerification": [
+          "親は実行ログ14行と成果物を読み、view の rowCount と perRow、validate 末尾 ok、digest、画面HTMLを確認した",
+          "親は手順書を直した（implementations の2行・停止手順の参照・成果物の扱い）。修正後の再実行は今回の計測まで"
+        ],
+        "doesNotMeasure": [
+          "人間の読解・判断（実行したのはAIセッション）",
+          "AIの文脈量・トークン数・費用",
+          "R0・R1との比較（未実施）",
+          "1回のセッションのみ（反復なし）",
+          "環境差（同じマシン・同じPowerShell 5.1）"
+        ],
+        "notes": [
+          "3回の二回目計測（713/19/4/7 → 287/17/1/7 → **389/14/0/5**）。実失敗は0になり、曖昧点は7から5へ減った。",
+          "残る5件は、初回手順への参照の仕方（PowerShell版の有無）と、成果物を残す扱いに集中している。"
+        ]
       }
     },
     "rerun": {
@@ -1094,6 +1176,101 @@
       "notes": [
         "5回の計測（754秒/70/14/7 → 763秒/24/4/7 → 556秒/23/3/6 → 515秒/36/1/9 → **604秒/26/2/9**）。時間・失敗は低い水準で揺れ、曖昧点は9のまま。",
         "今回の曖昧点9件のうち、**TEMPの設定先と案内文の単語途中の改行は、親の過去の追記が持ち込んだ不具合**である。手順書の改善が新しい曖昧さを作ることを、回を追って記録している。"
+      ]
+    },
+    "rerun5": {
+      "date": "2026-12-17",
+      "revision": "7d8ddd30e5b8e5b6cb10aa484c6b6723ab6dc3e2",
+      "scenario": "同じ立場の新しいAIセッションに、#9079 まで直した手順書 docs/first-change.md だけを渡して手順0〜5を初回実行させた（6回目の計測）。",
+      "given": [
+        "origin/main の新しい作業ツリー（変更禁止。成果物はscratch配下）",
+        "空の使い捨てPostgreSQL（接続先DSNのみ）",
+        "Windows（PowerShell）であること",
+        "成果物とコマンドログの置き場所"
+      ],
+      "notGiven": "TEIの仕様・規則名・障害の対処・過去のセッションの記録・前回の実測結果。",
+      "run": {
+        "completedSteps": "0-5",
+        "sessionStart": "2026-12-17T02:58:17+09:00",
+        "sessionEnd": "2026-12-17T03:05:31+09:00",
+        "wallSeconds": 434,
+        "loggedCommands": 38,
+        "failedLogEntries": 2,
+        "distinctFailedCommands": 2,
+        "failuresListed": 2,
+        "failures": [
+          {
+            "failure": "-out が空になり親がドライブ直下になった",
+            "code": "TARGET_BUILD_FAILED",
+            "resolution": "絶対パスの-outを渡して再実行した"
+          },
+          {
+            "failure": "引数が飲まれて位置引数として解釈された",
+            "code": "INVALID_ARGUMENT",
+            "resolution": "引数を配列で渡すよう直して再実行した"
+          }
+        ],
+        "failuresNote": "2件は同じ原因（自分のPowerShellで未設定の変数を使い、-outが空になった）。生成器や宣言の失敗ではない。ログのrobocopy行はwrapperが$LASTEXITCODEを上書きしたためexit 0と記録されたが、コピー自体は成功している。",
+        "ambiguities": [
+          {
+            "step": 5,
+            "quote": "`-build` は OS の一時ディレクトリに作業用ディレクトリを作る。",
+            "question": "実際は-outの親に作られるため、TEMPの移動では直らず、原因の説明が合わない"
+          },
+          {
+            "step": 5,
+            "quote": "Windowsで `-serve` を別プロセスとして起動した場合は、Ctrl+C の代わりにそのプロセスを停止する。",
+            "question": "停止の具体的な手順が書かれていない"
+          },
+          {
+            "step": 5,
+            "quote": "ブラウザで [受注1001](http://127.0.0.1:8080/?order_id=1001) を開く。",
+            "question": "ブラウザが必須か、HTTP取得でよいか"
+          },
+          {
+            "step": 4,
+            "quote": "照合では増えたキーを答えの食い違いと読み違えないこと。",
+            "question": "鍵集合の完全一致か、余分な鍵を無視してよいのか"
+          },
+          {
+            "step": 4,
+            "quote": "受注1003のように明細が無い場合は、keyは記録せず…",
+            "question": "期待のperLineが空オブジェクトのとき、何を値として比べるか"
+          },
+          {
+            "step": 3,
+            "quote": "このブロックをPowerShellへ置き換える場合、検査は次の3つである。",
+            "question": "周囲のsource-indexの確認は必須か任意か"
+          },
+          {
+            "step": 0,
+            "quote": "($env:TEMP = Join-Path (Get-Location) 'tei-tmp')",
+            "question": "TEMPをscratchへ向ける例と、成果物をscratchへ置く指示の関係"
+          }
+        ],
+        "evidence": [
+          "view 1001 rowCount=3, 1002=2, 1003=0",
+          "validate exit 0、末尾 ok",
+          "手順4の照合は expected-after.json と MATCH",
+          "digest sha256:7e5da51d… を照合",
+          "画面: 1001は3行（キー1・2・3）、1002は2行、1003は No rows.",
+          "リポジトリの追跡ファイルは未変更"
+        ]
+      },
+      "parentVerification": [
+        "親は実行ログ38行と成果物を読み、view の rowCount、validate 末尾 ok、digest、画面HTML、追跡ファイル未変更を確認した",
+        "親は手順書を直した（-buildの作業用ディレクトリの置き場所・-outの絶対パス・停止手順・ブラウザ不要・鍵集合の一致）。修正後の再実行は未実施"
+      ],
+      "doesNotMeasure": [
+        "人間の読解・判断（実行したのはAIセッション）",
+        "AIの文脈量・トークン数・費用",
+        "R0・R1との比較（未実施）",
+        "1回の再実行のみ（反復なし）",
+        "環境差（同じマシン・同じPowerShell 5.1）"
+      ],
+      "notes": [
+        "6回の計測（754/70/14/7 → 763/24/4/7 → 556/23/3/6 → 515/36/1/9 → 604/26/2/9 → **434/38/2/7**）。曖昧点は9から7へ2件減った。",
+        "今回の曖昧点で最も重いのは、手順書の「OSの一時ディレクトリ」という説明が実装（-outの親）と食い違っていたことである。**計測が手順書の事実誤りを見つけた**。"
       ]
     }
   }
