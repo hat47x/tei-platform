@@ -75,15 +75,41 @@ tei plugin-inventory -plugin tei.database.postgres -workspace reference\workspac
 **確認できなかった**:
 1. **実 Host での実行**（#1251・#8558 待ち）。`plugin-runtime-plan` は計画まで。
 2. **導入・交換の適用**（#2550・#4377 待ち）。`plugin-plan` は plan まで。
-3. `plugin-inventory -plugin` の detail で `permissions`・`levels` が
-   **この Plugin では 0 件**。`capabilities[].permissions` も 0 件。
-   **この Plugin が権限を宣言していないため**で、コマンドの欠落ではない
-   （`reasonCodes` に `grant-unverified` があるので、権限の読み自体は動いている）。
-   ただし**権限を宣言する Plugin でも detail に `permissions` が出るかは未検証**。
-4. 独立 Expected を使って AI ハーネスが自律的に辿り切った例は未作成（人手の手順追試）。
+3. 権限の**付与状態**（granted かどうか）は `plugin-inventory` の detail からは
+   読めない。`reasonCodes` は `grant-unverified` を返すだけ。付与状態は
+   `plugin-runtime-plan`（lock を伴う）が grantGaps として出す。
+   **detail だけでは「権限が通るか」は判断できない。**（宣言と付与の区別は §2.1）
+
+## 2.1 追跡: 権限はどこに出るか（2026-12-16 追記）
+
+権限を宣言する Plugin（`tei-migration-atlas`）で detail を読んだ。
+
+```powershell
+tei plugin-inventory -plugin tei.migration.atlas -workspace reference\workspace -environment development
+```
+
+row の欄: `pluginId, version, declared, envSelected, resolved, artifactDigest,
+runtimeKind, roles, capabilities, external, reasonCodes, remediation, impact,
+recheck, evidence, notModelled`
+
+| 欄 | 有無 | 中身 |
+| --- | --- | --- |
+| `permissions`（トップレベル） | **無し**（設計通り） | — |
+| `levels`（トップレベル） | **無し**（設計通り） | — |
+| `capabilities[].permissions` | **3件**（`deployment-executor/migration.atlas` 側） | 宣言どおり secret/network/filesystem |
+| `capabilities[].permissions` | 0件（`migration-provider` 側） | この capability は権限を宣言しない |
+| `external` | 1件 | `tool migration` |
+| `reasonCodes` | `grant-unverified, runtime-unverified` | 権限は**未確認**。付けていない |
+
+**結論**: 権限は `capabilities[].permissions` に入り、granted かどうかは
+`reasonCodes` の `grant-unverified` で示される。**「宣言された権限」と
+「付与された権限」が別欄になっていない**ので、読み手は両者を混同しないこと。
+付与状態は lock を渡したプラン側（`plugin-runtime-plan`）で grantGaps として
+出る。
 
 ## 6. 次の担当へ
 
-1. `permissions` が出る Plugin の例で detail を確認し、`permissions`・`levels` が
-   埋まることを確かめる（§5-3）。
+1. `plugin-runtime-plan`（lock を伴う）の grantGaps が、`plugin-inventory` の
+   detail が `grant-unverified` と留めていた権限の**付与状態**を実際に埋めることを
+   実測する（§5-3）。ここまで出れば「権限」の六段階が揃う。
 2. §5-4 の「独立 Expected による自律辿り」を作ると、外部ハーネスの受入になる。
