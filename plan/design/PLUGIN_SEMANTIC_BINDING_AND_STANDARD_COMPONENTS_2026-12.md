@@ -1,7 +1,7 @@
 # プラグイン標準業務部品の意味的バインディング（2026-12）
 
-- **状態**：設計、独立参照実装、**製品CLIの読み取り専用入口（`tei standard-bindings`）と、`standard-components`・`standard-bindings` のDSL/loaderまで実装**。**製品のPlugin定義との選択・導入、実Provider・実DB・実Hostへの接続は未実施**。プラグイン選択・導入・実行権限・Effect・意味受理は主張しない。
-- **実装**：[`internal/standardcomponent`](../../internal/standardcomponent/README.md)、[参照CLI](../../tools/reference-standard-component-binding/README.md)、fixture、[二つのApplicationで一つの部品を個別化する例](../../examples/standard-components/README.md)。
+- **状態**：設計、独立参照実装、**製品CLIの読み取り専用入口（`tei standard-bindings`）と、`standard-components`・`standard-bindings` のDSL/loaderまで実装**。項目群のData scope、同一部品・部品間のalias（`of`）、`requires` による部品間接続（必須/optional/版）、機能のCapability・Pattern・Validation合成、Cross-kindの補完候補まで読む（§3.7〜3.12）。**製品のPlugin定義との選択・導入、実Provider・実DB・実Hostへの接続は未実施**。プラグイン選択・導入・実行権限・Effect・意味受理は主張しない。
+- **実装**：[`internal/standardcomponent`](../../internal/standardcomponent/README.md)、[参照CLI](../../tools/reference-standard-component-binding/README.md)、fixture、[二つのApplicationで一つの部品を個別化する例](../../examples/standard-components/README.md)、[項目群のData scope・alias・部品間接続・機能合成をDSLで示す例](../../examples/standard-component-composition/README.md)。
 - **関連**：[RQ-014（標準Patternの再利用）](../../requirements/TEI_PRODUCT_REQUIREMENTS.md#rq-014-標準的なapplication-patternを再利用できること)、[RQ-032（Plugin/DSLの意味合成）](../../requirements/TEI_PRODUCT_REQUIREMENTS.md#rq-032-plugin--dslで意味論を宣言合成できること)、[RQ-037（検証済み組合せのBOM）](../../requirements/TEI_PRODUCT_REQUIREMENTS.md#rq-037-plugincontractの検証済み組合せを構成bomとして再利用できること)、[プラグインと配布一式](../../docs/plugins.md)、[項目の入出力対応](../../plan/design/PLUGIN_DEPENDENCY_IO_MAPPING_DESIGN_2026-10.md)、[Function Data Contextと機能パターン](../../plan/design/FUNCTION_DATA_CONTEXT_PATTERN_PRESSURE_2026-11.md)、[Identity Linkと組織の結び付け](../../plan/design/IDENTITY_LINK_AND_ORGANIZATION_BINDING_2026-12.md)、[標準業務Dataの受容](../../plan/design/XTEA_STANDARD_BUSINESS_SEMANTICS_2026-11.md)。
 - **Ownerの境界**：認証は[ADR-0044](../adr/0044-authentication-not-a-core-concern.md)、組織・所属は#2386、認可・Effectは#1174/#2516、実行権限は#951/#1223。本設計はそれらを置換しない。
 
@@ -79,7 +79,9 @@ Contextは、部品の機能を注入する時点で部品が必要とする値�
 
 BindingはApplicationの`SemanticUses`に含まれるnamespaceの属性だけを結べる。Applicationのscope外の属性、Worldに存在しない属性は拒否する。
 
-### 3.5 Functionと注入`Function` は `intent`、`input`（項目群名）、`output`（項目群名）、`context`（Context名の列）を持つ。解決は次を行う。
+### 3.5 Functionと注入
+
+`Function` は `intent`、`input`（項目群名）、`output`（項目群名）、`context`（Context名の列）を持つ。解決は次を行う。
 
 1. input/outputの項目群が存在し、`unresolved`でないことを確認する。
 2. 各項目群のうち結合済みの項目だけを、属性と型の組として返す。
@@ -122,6 +124,82 @@ bind standard-component tei.std.login v1.0.0 {
 
 `-workspace` だけを渡すとloaderの宣言を使い、`-components` と `-bindings` の両方を渡すとJSONの宣言を同じ解決へ渡す。片方だけの指定は拒否する。宣言が解決できない場合もレポートは出し、終了コード1で返す。
 
+### 3.7 項目群のData scope
+
+項目群は任意で `data <semantic Data>` を持つ。持つ場合、その群に結ぶ属性は**そのDataの属性に限る**。別Dataの属性は `STANDARD_BINDING_GROUP_DATA_MISMATCH` として拒否する。これは名前一致の防止であり、Data間の変換は既存のRelation・Mapping・Operatorに委ねる。Dataを宣言しない群は、Applicationのsemantic scope内の属性を受けける。
+
+### 3.8 alias：同一参照を複数の項目へ
+
+同じ値を複数の項目が要求するとき、属性を複製せず**alias**で同じ参照を指す。
+
+```text
+item subject.subjectId of principal.principalId
+item principal.subjectId of tei.std.login/subject.subjectId
+```
+
+- `of <group>.<item>` は同じ部品内の結合項目を指す。
+- `of <component>/<group>.<item>` は `requires` で宣言した部品の項目を指す。別部品のBindingを同じApplicationから引き、その属性を共有する。
+- aliasは属性を第二のDataへ複製しない。応答の `aliasOf` が参照元を示す。`attribute` は解決後の属性1件だけである。
+- `attribute` と `of` の同時指定、aliasの循環、存在しない項目、`requires` に無い部品へのalias、別部品Bindingの未解決は、それぞれ診断する。アプリケーションの順序や入力順で解決先を選ばない。
+- aliasの型検査は、解決後の属性に対して行う。項目の要求型と属性の宣言型が完全一致しなければ、まず完全一致の不一致として扱う。両者の基底型が一致する場合は `STANDARD_BINDING_ITEM_TYPE_ALIAS_MISMATCH` として、別名型の差であることを名指す（自動受理はしない）。
+
+### 3.9 部品間接続（requires）
+
+部品は `requires <component> [v<version>] [optional]` で別の標準部品を前提にできる。解決は同じApplicationのBindingを引く。
+
+- 必須の要求にBindingが無い、または相手Bindingが未解決なら、要求を`unresolved`とし、依存部品も`unresolved`にする（`STANDARD_BINDING_REQUIRED_COMPONENT_UNBOUND`）。
+- 要求が版を名指し、解決した相手の版が違えば`STANDARD_BINDING_REQUIRED_COMPONENT_VERSION_MISMATCH`。
+- `optional` の要求は `optional-absent` として応答に残し、依存部品の解決を止めない。不在を成功と読み替えさせない。
+- 要求は推移的に解決しない。ApplicationのBinding集合の中でだけ読む。
+
+### 3.10 機能の合成（Capability・Pattern・Validation）
+
+標準機能は、既存の意味宣言を**名前で参照**でき、解決は存在と適合だけを読む。呼出し・受理・Effectは行わない。
+
+| 参照 | 検査 |
+| --- | --- |
+| `capability <id>` | Worldに意味Capabilityがあるか。Effectの有無を応答に写す。無ければ`STANDARD_BINDING_CAPABILITY_UNKNOWN` |
+| `pattern <id>` | ApplicationがPatternを宣言しているか。`intent`との適合（queryはbrowse/record/reference/header-detail、commandはcommand）を見る。不適合は`STANDARD_BINDING_PATTERN_INTENT_MISMATCH` |
+| `validation <id>` | Worldに意味Validationがあるか。既存の`semantic.ProjectRuleDirectReads`で直接読む属性（対象属性・比較属性・GroupBy・Operator入力のうち属性）を求め、そのすべてが機能の入力・出力群で結合されているか。リテラル入力は属性として数えない。未結合は`STANDARD_BINDING_VALIDATION_ATTRIBUTE_UNBOUND`、Operator規則の参照が解決できない場合は`dependency-unresolved`として注入しない |
+
+合成の結果は `FunctionReport.composition` に `kind`・`id`・`status`・`detail` として載る。`status: declared` は「宣言が存在し、この機能の項目と矛盾しない」であり、適合試験や実行権限ではない。合成できない参照がある機能は `injected` にしない。ValidationがRelationを名指す場合、そのRelationの実際の読み取り・被覆はqualifyしない（`detail`に「relation read not qualified」と残す）。宣言上の直接属性の一致を、関係全体の整合や実行時の読み取りの証明へ広げない。
+
+**専用Binderを増やさない。** 新しい標準業務領域を足すときも、Capability・Pattern・Validation・Query・Operatorという既存の意味契約へ名前で接続する。領域ごとの専用解釈器を追加しない。
+
+**Data Scriptは所有しない。** データ側の規則は既存の意味Validation（とそのOwner #1129のData Script）が持ち、本機構はそのIDを`validation`で参照して「機能が読む属性に適用されるか」だけを確かめる。Data Scriptの構文・保存・実行段階をこの機構で作り直さない。スクリプトの適用条件が機能の項目群と対応しない場合は、その参照を未解決として残す。
+
+### 3.11 不足項目の補完候補
+
+未結合の項目には、同じWorldの既存属性から**候補**を返す（`proposals`）。候補は項目群のData・要求型・roleを満たす属性で、既に他の項目へ結合済みの属性は「alias候補」として理由に記す。
+
+- 候補は応答の読み取りであり、結合ではない。状態（`partial`/`unresolved`）を変えない。
+- 候補を採用するにはBinding（Source）を明示的に編集する。AIやConsumerが候補を自動適用してはならない。
+- 候補が無いことは「属性が存在しない」の証明ではなく、このWorldの宣言の中に適合するものを見つけられなかった、という意味である。
+- 候補の上限は決定的（属性ID順・最大5件）とし、入力順に依存しない。
+
+### 3.12 Contextのkind
+
+Contextは `kind`（`static`・`semantic`・`request`・`selection`・`operation`・`time`・`range`・`granularity`）を持てる。kindは値が何を位置づけるかの分類であり、解決規則を変えない。`application`・`semantic-scope`・`database-alias` の解決はkindと独立である。未知のkindは宣言検証で拒否する。
+
+### 3.13 操作面への投影
+
+注入された標準機能は、#1127の操作面（`tei operations`）に重ねます。`operations.DeriveOperationSurfaceWithStandardComponents` が、Applicationごとに injected な標準機能を1件の操作として加えます。第二の導出器は作りません。
+
+- **origin で由来を分ける**。`derived`（標準CRUDの導出）、`declared`（Application自身の宣言Pattern）、`standard-component`（部品から注入）の三つです。操作の識別子は標準機能 ID、target は部品 identity です。
+- **自律区分は合成したPatternの種別から読む**。`query` が browse/record/reference/header-detail と合成していれば `unattended`、`command` は `human-gated`、対応しない意図も `human-gated` です。機能名やintentの文字列だけで無人を断定しません。
+- **入力は結合済みの案件属性**。機能が入力群を持つ場合、その群で結合済みの属性を `inputs` に並べます。Bindingを二度導出しません。
+- **Effect と capability**。機能が `capability` を名指せば `binding` へ写し、その capability が宣言する Effect を `effects` へ写します。呼出しも効果も確認しません。
+- **gap で未成立を残す**。解決しないBinding、注入できない機能は `gaps` として報告します。宣言を動作する操作へ書き換えません。
+- **互換性**。`DeriveOperationSurface(world, filter)` は従来と同一で、`tei operations` は既定で標準部品を含めます。標準部品を宣言しないWorkspaceの投影は従来とバイト一致です（回帰試験が固定します）。
+
+### 3.14 入力の形（form）の投影
+
+`standardcomponent.ResolveForms` は、注入された標準機能が利用者に求める入力を型付きの欄として投影します。`tei standard-bindings -form -workspace …` がこれを返します。
+
+- **欄は入力群の宣言から作る。** 結合済みの属性からではありません。未結合の optional 項目も行として残り補完候補を伴うので、必須の要件が消えません。
+- **属性と型は案件自身の宣言。** `attribute` は Semantic 属性、`type` はその属性が宣言する型、`control` はその型が示す操作（`std.date` → `date`）。alias はその primitive と同じ操作を得ます。レンダラは Semantic モデルを知る必要がありません。
+- **CRUD の操作契約とは別の投影。** 標準機能は一つの Data を対象とする操作ではないため、`tei operation-form` はそれを拒否します。この投影がその位置を占めます。`injected` は実行許可ではなく、`required` は実行時の検査ではありません。
+
 ## 4. 解決の状態と診断
 
 | 状態 | 条件 |
@@ -150,6 +228,11 @@ bind standard-component tei.std.login v1.0.0 {
 | `STANDARD_BINDING_CONTEXT_DATABASE_ALIAS_UNKNOWN` / `..._CONTEXT_APPLICATION_MISMATCH` | aliasがApplicationに無い、applicationの値が一致しない |
 | `STANDARD_BINDING_CONTEXT_SEMANTIC_SCOPE_MISMATCH` | 明示されたnamespace集合がApplicationの宣言と一致しない |
 | `STANDARD_BINDING_FUNCTION_GROUP_UNRESOLVED` / `..._FUNCTION_CONTEXT_UNRESOLVED` | 機能の入出力群・Contextが未解決 |
+| `STANDARD_BINDING_ALIAS_UNKNOWN` / `..._ALIAS_TARGET_UNRESOLVED` / `..._ALIAS_CYCLE` / `..._ALIAS_AND_ATTRIBUTE` | aliasの構文、解決先、循環、同時指定 |
+| `STANDARD_BINDING_GROUP_DATA_MISMATCH` | 項目群のDataと属性の所属Dataが違う |
+| `STANDARD_BINDING_ITEM_TYPE_ALIAS_MISMATCH` | 要求型と属性型が完全一致せず、基底型だけが一致する |
+| `STANDARD_BINDING_REQUIRED_COMPONENT_UNBOUND` / `..._VERSION_MISMATCH` | `requires` の部品が同じApplicationで解決しない、または版が違う |
+| `STANDARD_BINDING_CAPABILITY_UNKNOWN` / `..._PATTERN_UNKNOWN` / `..._PATTERN_INTENT_MISMATCH` / `..._VALIDATION_UNKNOWN` / `..._VALIDATION_ATTRIBUTE_UNBOUND` | 機能が名指す既存宣言の不在と不適合 |
 
 診断は「宣言がどう違うか」であり、宣言の正しさ・業務上の妥当性を判定しない。
 
@@ -180,8 +263,9 @@ bind standard-component tei.std.login v1.0.0 {
 1. **DSL/loader**：`component` 宣言とApplication側の `bind standard-component` をParserへ追加し、`standard-components` と `standard-bindings` のsource rootからWorkspaceへ読む。**実装済み**。新しいCore概念ではなく、Application/Plugin宣言の外側の読み取り宣言として扱う。
 2. **Plugin定義との照合**：Reportの `pluginAssociation` が、部品が名指すPluginの定義と版、Environmentの選択宣言を読み取り専用で示す。**実装済み**。同一IDの宣言版は `declaredVersions` に重複なく文字列順で示し、完全一致版があれば `declaredVersion` にその版を示す。不一致で候補が一版だけならその版を示し、複数なら単一の `declaredVersion` を示さない。`selected` はEnvironmentの互換major要求の存在を示すもので、実際の版選択・導入の判定や実行許可ではない。
 3. **CLI**：`tei standard-bindings -workspace …` がWorkspaceの宣言を使い、`-components`/`-bindings` の両方を渡した場合はJSONを使う。`unresolved`のBindingが無く診断0件なら終了コード0、`unresolved`があれば1、入力不備は2（`partial`は0側）。**実装済み**。
-4. **Standard Recipe / Function Patternとの接続**：#1127の標準機能導出と#2506のFunction Data Contextへ、注入された機能を同じOperation Surfaceで見せる。第二の導出器を作らない。**未実施**。
+4. **Standard Recipe / Function Patternとの接続**：#1127の標準機能導出と#2506のFunction Data Contextへ、注入された機能を同じOperation Surfaceで見せる。第二の導出器を作らない。**実装済み**（`operations.DeriveOperationSurfaceWithStandardComponents`。§3.13）。
 5. **Plugin Lockとの関係**：部品の版はPlugin Lockとは別の意味契約として固定する。同じPlugin版でも部品宣言が変わればBindingの再確認が必要になる。**未決**。
+6. **Target Generatorとの接続**：`tei target`（Go Target Generator）が、ビュー・`tei standard-bindings`・操作面と同じ `standardcomponent.Resolve` を**一回だけ**呼び、標準機能ごとの解決状態と、このターゲットがそれを運ぶかを `standardFunctions` として返す。Goターゲットは規則を運び注入標準機能は運ばないため、解決済みは `STANDARD_FUNCTION_NOT_CARRIED`、未解決は `STANDARD_FUNCTION_UNRESOLVED`、機能が名指す検証は `STANDARD_VALIDATION_CARRIED`／`NOT_CARRIED` で表す。`-rule` で名指した規則を未解決の標準機能も名指していれば生成前に拒否する。解決結果は入力記録の既存 `externalInputs`（`standard-components`）にfingerprint付きで載る。**実装済み**（`internal/targetgen/standard_component.go`）。**第二の解決器・新しい記録欄・新しい操作面導出器は作っていない。** 標準機能そのものを生成アプリへ下げることは未実装で、本接続は「黙って欠落させない」報告と拒否までである。
 
 この順序は提案であり、DSLの構文・所有権・CLI名は未決である。
 
@@ -193,17 +277,25 @@ bind standard-component tei.std.login v1.0.0 {
 - 各項目群のrequired項目がcanonical IDの属性へ結ばれ、optional項目は未結合でも機能を止めない。
 - Context `application` / `semantic-scope` / `database-alias` の解決と、`principal` / `clock` のopaque参照。
 - required項目の欠落、型不一致、Application scope外の属性、未知の項目群/項目、未知のContext、版不一致、重複が、それぞれのコードで診断される。
+- 項目群の`data` scope外の属性が`GROUP_DATA_MISMATCH`で拒否される。
+- 同一部品内aliasと、`requires` で宣言した部品を跨ぐaliasが、同じ属性1件へ解決される。aliasの循環、未宣言部品へのalias、同時指定が拒否される。
+- `requires` の必須部品が無い・未解決・版違いの場合に診断され、`optional` は`optional-absent`として残り解決を止めない。
+- 機能が名指すCapability・Pattern・Validationの存在と適合を読み、未知または不適合なら`injected`にしない。Patternの種別と`intent`の不適合を名指す。
+- 未結合項目の補完候補が同じData・型・roleから返り、状態を変えない。
+- 注入済み機能が操作面に `origin: standard-component` で現れ、自律区分は合成Patternの種別から決まる。`query`＋browseは`unattended`、`command`は`human-gated`。標準部品を宣言しないWorkspaceの投影は従来と一致する。
 - 同じ入力から同じJSONのReportを返す。
 - `AuthorityLimits` が、選択・実行許可・意味受理を主張しないことを応答に残す。
 
 実行した確認:
 
 ```sh
-go test ./internal/standardcomponent ./tools/reference-standard-component-binding
-go vet ./internal/standardcomponent ./tools/reference-standard-component-binding
+go test ./internal/standardcomponent ./internal/syntax ./internal/workspace ./tools/reference-standard-component-binding
+go test ./cmd/tei -run 'TestStandardBindings'
+go vet ./internal/standardcomponent ./internal/syntax ./internal/workspace
+go run ./cmd/tei ael check -root . -format text
 ```
 
-参照CLIはfixtureで終了コード0と4 ApplicationBinding・8 standard function・診断0件を独立Expectedで確認する。`examples/standard-components` は同じlogin部品を `portal`（`resolved`）と `back_office`（optional項目のみ未結合の`partial`）が別のDatabase alias・時計で使うことを確認する。これは合成WorkspaceとJSON/DSL宣言の範囲であり、実Plugin・実DB・実Host・実認証の確認ではない。
+参照CLIはfixtureで終了コード0と4 ApplicationBinding・8 standard function・診断0件を独立Expectedで確認する。`examples/standard-components` は同じlogin部品を `portal`（`resolved`）と `back_office`（optional項目のみ未結合の`partial`）が別のDatabase alias・時計で使うことを確認する。`internal/workspace/testdata/standard-composition-workspace` は、`requires`・同一部品alias・部品間alias・`data` scope・機能のCapability/Validation合成をDSLで宣言し、`tei standard-bindings` が診断0件で `login: resolved`・`organization: partial`（optionalの`validTo`のみ未結合）を返すことを確認する。これは合成WorkspaceとJSON/DSL宣言の範囲であり、実Plugin・実DB・実Host・実認証の確認ではない。
 
 製品段階で別に確かめること:
 
@@ -220,4 +312,7 @@ go vet ./internal/standardcomponent ./tools/reference-standard-component-binding
 - 部品の版とPlugin Lockの関係。同じ部品identityを複数Pluginが提供する場合の選択規則。
 - 標準kindの閉集合と拡張方法。未知kindを`unknownKind`として残す現在の扱いを製品で維持するか。
 - 属性のscope判定を`SemanticUses`だけで足りるか。Relationを跨ぐ項目（親子の明細）を項目群でどう表すか。
+- aliasの深さの上限と、循環を含む深いalias連鎖の提示方法。
+- `proposals` をAI/Consumerが提示するときのUI・CLI表現と、採用操作をどのOperationへ結ぶか。
+- 機能の`capability`/`pattern`/`validation` 参照を、既存のOperation Surface・Function Data Contextへ同じIDで接続する経路。
 
