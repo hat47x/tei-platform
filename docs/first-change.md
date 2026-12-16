@@ -10,6 +10,16 @@
 
 Go（`go.mod`の`go`行以上の版。`GOTOOLCHAIN=local`では足りないと失敗し、既定の`auto`でも自動取得にネットワークが要る。詳しくは[getting-started.md](getting-started.md)）、PostgreSQL（`psql`を含む）、Git、およびGitの履歴を参照できるこのリポジトリの作業コピー。手順5では`tei target -build`が`go`を呼ぶため、手順5を実行するシェルでも`go`がPATHに無いと`TARGET_BUILD_FAILED`で止まる。手順5では生成物をビルドするためのGoモジュールのキャッシュまたは取得環境も使う。補足の参照フォームは`git rev-parse HEAD`を使うため、ZIPを展開しただけのファイル一式では実行できない。**`go`・`psql`・`git`・`awk`・`mktemp`は、手順0〜5を実行するシェルから呼び出せることを先に確かめる。**`python3`は手順5の照合だけで使う。手順5を掲載どおりに実行するには、同じPOSIXシェルから `python3 -c 'print(1)'` が成功することも確認する。WindowsのMicrosoft Storeのスタブなど、Pythonを実行できない場合は、実際に利用できるPython 3をその環境に用意してから進む。後述のPowerShellによる照合例は、別途保持した生成物を確認するための参考であり、POSIXブロックの一部をそのまま置き換える手順ではない。WSLを使う場合、Windows側にインストールしたGoやpsqlはWSL内からは見えないため、WSL内にもGoを入れるか、WSLではなくWindowsのシェルで実行する。以下のコマンドは`awk`を使うPOSIXシェル向けである。Windowsでは、掲載した手順をそのまま実行するにはWSLなどのPOSIXシェルを使う。PowerShellからの個々のCLI呼出しはWindowsの実PostgreSQL 17で確認した記録があるが、手順1・3のシェルブロックや環境変数の指定はPowerShell構文へ置き換える必要がある。以下はSQL出力の文字コードに関する補足であり、PowerShell用の完全な手順ではない。
 
+**WindowsでWSLを使わない場合も、手順0〜5はPowerShell 5.1だけで通せる。** 各POSIXブロックをPowerShell構文へ置き換えてよい（WSLは必須ではない）。手順1の写しの作り方と、写しが `tei.workspace.yaml` を直下に持つことの確認は手順1に、生成の途中で `mkdir …\Temp\tei-observe-target-…: Access is denied` のようなTEMPへの書き込み拒否が出た場合の対処は手順0の後に示す。**200行を超える手順を初めて通す場合は、まず手順1の写しが正しい形で作れているかを確かめる。** ここを誤ると手順2以降がすべて `WORKSPACE_LOAD_FAILED` で止まり、DBや規則の問題に見える。
+
+**TEMPが書き込み不可の環境では、生成・ビルドが `Access is denied` で止まる。** その場合は次のように、一時ディレクトリを自分が書ける場所へ移してから手順5を再実行する。生成物そのものの問題ではない。
+
+```powershell
+$env:TEMP = Join-Path $env:TEI_FIRST_WORKSPACE '_tmp'
+$env:TMP = $env:TEMP
+New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
+```
+
 **Windows PowerShell 5.1の`>`は既定でUTF-16LEで書く。** PowerShellの版によってリダイレクトの挙動は異なる。 そのため手順0の
 
 ```powershell
@@ -100,6 +110,25 @@ fi
 
 作業領域のコピー先は毎回新しく作る。以前の試行で編集したファイルを誤って引き継がないためである。作業領域の作成またはコピーに失敗したら、以前の作業領域の指定も解除する。手順2へ進まず、原因を確認してから新しい作業領域を作り直す。以降の手順は同じシェルで実行し、`TEI_FIRST_WORKSPACE`を変更しない。
 
+**WindowsのPowerShell 5.1には `mktemp -d` と `cp -R …/.` が無い。** 次のように写す。`Copy-Item` は「コピー元のディレクトリ」を渡すと*そのディレクトリごと*入れ子にするため、`reference\workspace` を**中身**として写すには、`Copy-Item -Recurse` の後に中身を移すか、`robocopy`（終了コードは0〜7が成功）を使う。
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$work = Join-Path $env:TEMP "tei-first-workspace-$stamp"
+if (Test-Path $work) { throw "コピー先が既にあります: $work" }
+New-Item -ItemType Directory -Path $work | Out-Null
+robocopy 'reference\workspace' $work /E /NFL /NDL /NJH /NJS /NC /NS /NP | Out-Null
+if ($LASTEXITCODE -gt 7) { throw "作業領域のコピーに失敗しました: exit $LASTEXITCODE" }
+if (-not (Test-Path (Join-Path $work 'tei.workspace.yaml'))) {
+    throw "写しに tei.workspace.yaml がありません（コピー先の作り方を確認してください）: $work"
+}
+$env:TEI_FIRST_WORKSPACE = $work
+$env:TEI_FIRST_WORKSPACE
+```
+
+**`tei.workspace.yaml` が写しの直下に無いと、手順2は `WORKSPACE_LOAD_FAILED`（`TEI workspace manifest not found`）で止まる。** その場合は、`-workspace` に渡したパスが写しの*親*になっている（入れ子になった）可能性を先に疑う。手順0の何かではなく、写しの作り方の問題である。
+
 ## 2. 明細を読み、規則の答えを見る
 
 ```bash
@@ -117,6 +146,8 @@ fi
 | 1001 | 1・2・3 | 数量0の主キー2だけ `not-satisfied` | 明細番号2が重なるため `not-satisfied` |
 | 1002 | 4・5 | 2行とも `satisfied` | `satisfied` |
 | 1003 | なし | 行ごとの答えはない | 重複する明細がないため `satisfied` |
+
+**この表は2つの規則だけを書いているが、`result.perRow` には参照用の作業領域が宣言している `sales.order_line.line_number_positive` の答えも並ぶ。** 手順2で記録するのは表の2つでよい。手順4の `expected-after.json` の `perLine` には3つとも入っているため、照合では増えたキーを答えの食い違いと読み違えないこと。
 
 **0行と表示されても、明細がないとは限らない。** `result.coverage` が `complete` なら、受注1003の明細は空で、一意性の反例はない。`partial` なら、見えない行に重複があるかもしれない。重複が見つからなければ、0行でも一意性は `undecided` となる。`result.perRelationUndecided` の理由も記録する。逆に、受注1001のように重複を実際に読めた場合は、部分取得でも `not-satisfied` と判断できる。
 
