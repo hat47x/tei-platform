@@ -67,6 +67,8 @@ psql "$TEI_VIEW_PG_DSN" -v ON_ERROR_STOP=1 -1 \
 
 `-format sql`を省くと、同じ定義を列・型・主キーを持つJSONとして返す。どちらも同じ定義から出しているので、列・型・主キーの食い違いは起きない。
 
+**`-database` や `-provider` を間違えると、選べる値の一覧が返る。** `-database` では `unknown database …; declared databases: …` と、作業領域が宣言しているデータベースが返る。`-provider` では `unsupported concrete database provider …; supported providers: …` と、この `tei` が扱える実装が返る（`generic` は種類であって実装ではないため一覧に入らない）。参照用の作業領域が宣言しているデータベースは `master_data` と `sales_core` で、この手順が使うのは `sales_core`、`-provider` は `postgres` である。どちらも手順の値は参照用の作業領域のものである。
+
 **桁数は定義側に書く。** 保存の定義に`storage decimal(12,3)`と書けば、SQLは`numeric(12,3)`になる。書かなければ`numeric`になり、桁数は付かない。手で書いていた頃のSQLは桁数を持っていたので、同じ表にするには定義へ桁数を足す。
 
 書いた桁数が実際にその列として作られ、その列から読んだ行で規則の答えが変わらないことは、CIでも確かめている。`TestDeclaredDecimalPrecisionSurvivesToTheDatabaseAndBack`が写しの定義へ桁数を足し、作られた列の桁数を`information_schema`から読み、`seed.sql`の行を同じ`tei view`で読んで独立した期待と照合する（`quantity`の0は`0.000`で入るが、答えは`not-satisfied`のまま）。
@@ -99,7 +101,9 @@ fi
   -input order_id=1001 -format json
 ```
 
-受注1001の結果を確認したら、上のコマンドの `-input order_id=1001` だけを `-input order_id=1002`、次に `-input order_id=1003` に替えて実行する。受注ごとに、`result.rows` の `key`（明細の主キー）、`result.perRow`（行ごとの答え）、`result.coverage`（取得範囲）、`result.perRelation`（明細全体の答え）を記録する。次の表はこの検証用データを全件読めた場合の期待である。
+受注1001の結果を確認したら、上のコマンドの `-input order_id=1001` だけを `-input order_id=1002`、次に `-input order_id=1003` に替えて実行する。受注ごとに、`result.rows` の `key`（明細の主キー）、`result.perRow`（行ごとの答え）、`result.coverage`（取得範囲）、`result.perRelation`（明細全体の答え）、`result.rowCount`（この読みが返した行数）を記録する。次の表はこの検証用データを全件読めた場合の期待である。**`result.rowCount` が期待と違うときは、作業領域や規則ではなく検証用DBを先に疑う。** 手順0を飛ばした、別のDBへ接続した、初期データを入れる前のDBを見ている、のいずれかである。`rows 0` は「その受注に明細がない」と「DBに明細がない」の両方で出るので、手順2の期待表（受注1001は3行）と突き合わせて区別する。`-format text` は同じ行数を `rows N` と表示し、0行のときは `note this read returned no row` でその旨を述べる。
+
+**`-application`・`-pattern`・`-environment` のIDを間違えると、選べる値の一覧が返る。** `-pattern` では `application pattern …が見つかりません; application order_entry のpattern: …` と、そのApplicationが宣言しているpatternが返り、一覧から `order_entry.order_lines` を選び直す。`-application` では `application …が見つかりません; 宣言されているapplication: …`、`-environment` では `environment … is not declared; declared environments: …` と、workspaceが宣言している値が返る。どれも作業領域の宣言から取る値であり、手順書のこの値は参照用の作業領域のものである。
 
 | 受注 | 明細の主キー | 数量が正か（`sales.order_line.quantity_positive`） | 明細番号が一意か（`sales.order.lines.line_number_unique`） |
 | --- | --- | --- | --- |
@@ -219,7 +223,11 @@ Applicationへの登録先が見つからない、複数ある、または追加
 
 この手順で行うのは、既存規則の書換えではなく**新しい規則の追加**である。確認するのは、言語の指定、規則を記した設計文書、Applicationの利用登録の3ファイル。言語の指定が既にあれば実際に変更するのは残りの2ファイルである。通常開発との作業量の比較では、確認したファイルと変更したファイルを区別する。既存規則と例だけを書き換える二回目以降の変更は、別の受入として評価する。
 
-ここでは、あらかじめ用意された`unit-price.tei.md`をコピーする。この手順で確かめるのは、規則を追加し、CLIとWeb画面で結果を確認できるかどうかである。DSLを自力で読み解き、規則と例を一から書けるかは、[#2018](https://github.com/hat47x/tei-platform/issues/2018)で別に評価する。
+ここでは、あらかじめ用意された`unit-price.tei.md`をコピーする。この手順で確かめるのは、規則を追加し、CLIとWeb画面で結果を確認できるかどうかである。DSLを自力で読み解き、規則と例を一から書けるかは、[#2018](https://github.com/hat47x/tei-platform/issues/2018)で別に評価する。その比較で何をどう測るかは[受注の一変更を比較するための測定手順](first-change-measurement-protocol.md)に結果より先に固定してある。
+
+追加する前に、**手順2で読んだ答えの規則が、どのファイルの何行目に書かれているかを確かめられる**。`./tei source-index -workspace "$TEI_FIRST_WORKSPACE" -subject-kind semantic-validation -subject-id sales.order_line.quantity_positive` は、`semantic/sales/validation.tei` を指し、その規則が書かれた行（`line`）と桁（`column`）を返す。返る行を開くと `validation sales.order_line.quantity_positive positive {` があり、答えの元になった文がある。規則のIDしか分からないときに、原文へ辿る手段はこれである。今回追加する`unit-price.tei.md`も、既存の規則と同じ`semantic/sales/`の下に置く。
+
+置いた後も同じ手段で確かめられる。`sales.order_line.unit_price_positive` を `-subject-id` に渡すと、`semantic/sales/unit-price.tei.md` の8行目を指す。そこが `rule sales.order_line.unit_price_positive:` の行であり、**置いた場所と、`tei validate` が読む場所が同じである**ことを、覚えではなく返り値で確かめられる。
 
 ## 4. 確かめて、読み直す
 
@@ -236,6 +244,10 @@ Applicationへの登録先が見つからない、複数ある、または追加
 ## 5. Webの画面で同じ答えを見る
 
 手順3で編集した作業領域から、数量と単価の二つの規則を選んで読取り専用のアプリを生成する。手順4と同じDBを使う。認証のない検証用画面なので、手元の検証用DBだけに接続し、待受先はループバックのままにする。
+
+下のコマンドは `-reader` に長いIDを渡す。**このIDは手で組み立てるものではなく、作業領域が宣言している読取りの一覧から取る。** `./tei target-readers -workspace "$TEI_FIRST_WORKSPACE"` は、宣言されているreaderごとに `id`・`query`・`database`・`inputs`・`attributes` を返す。参照用の作業領域では2件が返り、そのうち入力が `order_id` だけのものが `sales_core/sales_core.order_line/find_by_order/sql/postgres` である（もう1件は `order_id` に加えて読む日 `ordered_on` も入力に取る `…/find_by_order_from_day/…`）。**下の `-reader` の値と同じIDが一覧に出ていることを確かめてから実行する。** 作業領域を変えた場合も、同じコマンドで一覧を取り、使うreaderを選ぶ。 **`-reader` のIDを間違えると、`… is not declared by this Workspace; declared readers: …` と宣言されているreaderの一覧が返る。**
+
+**`-rule` のIDを間違えると、`Rule … is not declared in the Workspace; declared Rules: …` と、workspaceが宣言している規則の一覧が返る。** 下の `-rule` の値は手順2・4で答えに出た規則IDと同じであり、規則のIDしか分からないときは手順3の `source-index` で原文の位置へ辿れる。
 
 ```bash
 (
@@ -267,7 +279,10 @@ PY
 
 起動した端末に `serving on 127.0.0.1:8080` と表示され、アプリが動き続けていることを確かめてから、ブラウザを開く。エラーで終了したときは、別のアプリが同じポートで動いていることもあるため、ブラウザを開かず原因を確認する。8080 が使用中なら、既存のアプリを止めず、上の起動用コードブロック内で設定している `TEI_TARGET_ADDR` を別の空いているループバックのポートに変更して再実行し、以下の URL も表示されたアドレスに合わせる。Windows でも同じ確認を行う。待受の案内は DB の読取りや規則の判定が成功したことまでは示さない。
 
-ブラウザで [受注1001](http://127.0.0.1:8080/?order_id=1001) を開く。3行のうち、数量が0の行では `quantity_positive` だけが、単価が0の行では `unit_price_positive` だけが `not-satisfied` になる。[受注1002](http://127.0.0.1:8080/?order_id=1002) は2行とも両方が `satisfied`、[受注1003](http://127.0.0.1:8080/?order_id=1003) は `No rows.` になる。行番号は検索ごとの表示位置で、明細の主キーは手順4の結果で確認する。画面が示すのは取得した行の判定だけで、全件取得や明細番号の一意性は保証しない。
+ブラウザで [受注1001](http://127.0.0.1:8080/?order_id=1001) を開く。3行のうち、数量が0の行では `quantity_positive` だけが、単価が0の行では `unit_price_positive` だけが `not-satisfied` になる。[受注1002](http://127.0.0.1:8080/?order_id=1002) は2行とも両方が `satisfied`、[受注1003](http://127.0.0.1:8080/?order_id=1003) は `No rows.` になる。**表の最初の列は明細の主キー（`sales.order_line.order_line_id`）で、その次の `row number` は検索ごとの表示位置である。** 受注1001では主キー1・2・3が表示位置1・2・3と一致するため区別がつかないが、受注1002では主キー4・5が表示位置1・2になる。手順4の `key` と同じ数が最初の列に出ていることを確かめれば、CLIと画面が同じ行を読んでいることが分かる。主キーを読めなかった行は、その列に `not read` または `NULL` と出る（値の有無と、そもそも読めたかは別である）。画面が示すのは取得した行の判定だけで、全件取得や明細番号の一意性は保証しない。
+
+**画面が行ではなくエラーを返すときは、状態コードが原因の種類を分けている。** 503 はDBへ届いていない（TEI_TARGET_PG_DSN が空、接続先が解釈できない、接続できない）。502 はDBへは届いたが読み取りが失敗した（表や列が無い、SQLが拒否された）。本文には 
+eeds a PostgreSQL connection in TEI_TARGET_PG_DSN のような対処の分かる文が入るので、まずその文を読む。状態コードだけで判断せず、本文が名指す原因を確かめる。
 
 確認後は端末で Ctrl+C を押す。生成物は一時ディレクトリごと片付け、手順3の編集は残す。`-no-checkout` を指定したため、生成記録にコミットは含まれない。起動前の照合は生成時のバイト列との一致を確かめるもので、発行者の署名を検証するものではない。
 
