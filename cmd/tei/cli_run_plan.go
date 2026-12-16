@@ -226,6 +226,22 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 		OperationIdentity: strings.TrimSpace(inputs.RunLogPath) != "",
 		DetailSetDigest:   false,
 	}
+	// Two flags are refused before anything is read when they cannot take effect.
+	// A store flag names where an execution writes: without -execute nothing is
+	// executed, so accepting the flag would silently drop the address the caller
+	// named. An operation input no step declares is dropped the same way: the
+	// boundary only reads the inputs its capability declares, so a value nobody
+	// reads must be refused rather than reported as ready.
+	if !inputs.Execute {
+		if strings.TrimSpace(inputs.StoreDSN) != "" || strings.TrimSpace(inputs.StoreConfirm) != "" {
+			return resultInvalidArgument(out, "run-plan", "-store-dsn and -store-confirm name where an execution writes; without -execute nothing is executed, so the address would be silently unused")
+		}
+	}
+	if undeclared := execution.UndeclaredOperationInputs(loaded.World, plan, parseRunPlanInputs(inputs.OperationInputs)); len(undeclared) > 0 {
+		declared := execution.DeclaredInputNames(loaded.World, plan)
+		return resultInvalidArgument(out, "run-plan", fmt.Sprintf("-operation-input names %s, which none of the plan's capabilities declares (declared: %s); a value the boundary does not read would be silently dropped",
+			strings.Join(undeclared, ", "), strings.Join(declared, ", ")))
+	}
 	preflight, err := execution.PreflightRun(execution.PreflightRequest{
 		Plan:          plan,
 		KeyValues:     keyValues,
