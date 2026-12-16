@@ -94,12 +94,12 @@
         "fix": "#8975"
       },
       {
-        "stage": "first-change 手順2・手順5",
-        "symptom": "手順2と5が渡す application・pattern・environment・reader・rule のIDは作業領域の宣言から取る長い値だが、打ち間違えたときの拒否は『見つかりません』だけで、選べる値を述べていなかった。読者は正しいIDを推測するしかない",
-        "firstUserRisk": "IDは手元の値から導けないため、誤りに気づいても次に打つ値が分からない。作業領域を変えた読者ほどここで止まる",
-        "remedy": "拒否に宣言済みの候補を名指すようにした（application・pattern・environment・rule・reader）。一覧は整列し、別Applicationのpatternや誤字そのものは候補に混ぜない。手順書にも、ID誤りで一覧が返ることと、readerの一覧を取るtarget-readersの使い方を書いた。5種類の誤りを実CLIで実測し、6つめ（-input）は既に必要な入力を名指していた",
+        "stage": "first-change 手順0・手順2・手順5",
+        "symptom": "手順0・2・5が渡す database・provider・application・pattern・environment・reader・rule の値は作業領域の宣言から取る長い値だが、打ち間違えたときの拒否は『見つかりません』『unsupported』だけで、選べる値を述べていなかった。読者は正しい値を推測するしかない",
+        "firstUserRisk": "値は手元の値から導けないため、誤りに気づいても次に打つ値が分からない。作業領域を変えた読者ほどここで止まる",
+        "remedy": "拒否に宣言済み・実装済みの候補を名指すようにした（database・provider・application・pattern・environment・rule・reader）。一覧は整列し、別Applicationのpatternや誤字そのもの、generic（種類であって実装ではない）は候補に混ぜない。手順書にも、値の誤りで一覧が返ることと、readerの一覧を取るtarget-readersの使い方を書いた。7種類の誤りを実CLIで実測し、8つめ（-input）は既に必要な入力を名指していた",
         "status": "fixed",
-        "fix": "#8985 / #8998 / #9000 / #9004 / #9008 / #9013"
+        "fix": "#8985 / #8998 / #9000 / #9004 / #9008 / #9013 / #9019"
       },
       {
         "stage": "first-change 用意（Windows）",
