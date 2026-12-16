@@ -41,11 +41,14 @@ func writeMergeFixture(t *testing.T, dir, name string, mutate func(*threeelement
 
 // mergeEnvelope is the decoded response of `tei three-element merge`.
 type mergeEnvelope struct {
-	SchemaVersion string                   `json:"schemaVersion"`
-	OK            bool                     `json:"ok"`
-	OKScope       string                   `json:"okScope"`
-	Result        threeelement.MergeResult `json:"result"`
-	Error         *cliInspectionFailure    `json:"error,omitempty"`
+	SchemaVersion string `json:"schemaVersion"`
+	OK            bool   `json:"ok"`
+	OKScope       string `json:"okScope"`
+	Result        struct {
+		threeelement.MergeResult
+		GateRefused *bool `json:"gateRefused"`
+	} `json:"result"`
+	Error *cliInspectionFailure `json:"error,omitempty"`
 }
 
 // runMerge runs the subcommand and decodes its envelope.
@@ -167,10 +170,13 @@ func TestMergeCommandReportsInvalidCombinedModel(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		target string
+		gate   bool
 		exit   int
 	}{
-		{"removed-target", "order", 3},
-		{"retained-target", "customer", 0},
+		{"removed-target-report", "order", false, 0},
+		{"removed-target-gate", "order", true, 3},
+		{"retained-target-report", "customer", false, 0},
+		{"retained-target-gate", "customer", true, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -185,8 +191,12 @@ func TestMergeCommandReportsInvalidCombinedModel(t *testing.T) {
 				}}
 			})
 
+			args := []string{"merge", "-base", base, "-ours", ours, "-theirs", theirs}
+			if tc.gate {
+				args = append(args, "-gate")
+			}
 			var out bytes.Buffer
-			exit, err := runThreeElementCommand([]string{"merge", "-base", base, "-ours", ours, "-theirs", theirs}, &out)
+			exit, err := runThreeElementCommand(args, &out)
 			if err != nil || exit != tc.exit {
 				t.Fatalf("merge exit=%d err=%v, want %d: %s", exit, err, tc.exit, out.String())
 			}
@@ -204,8 +214,11 @@ func TestMergeCommandReportsInvalidCombinedModel(t *testing.T) {
 				len(merged.FunctionElements[0].Operations) != 1 || merged.FunctionElements[0].Operations[0].DataID != tc.target {
 				t.Fatalf("merge did not preserve the independent changes: %+v", merged)
 			}
+			if envelope.Result.GateRefused == nil || *envelope.Result.GateRefused != (tc.exit == 3) {
+				t.Fatalf("gateRefused disagrees with exit %d: %+v", exit, envelope)
+			}
 			problems := envelope.Result.InputProblems
-			if tc.exit == 0 {
+			if tc.target == "customer" {
 				if len(problems) != 0 {
 					t.Fatalf("valid merged model has problems: %+v", problems)
 				}
@@ -234,7 +247,10 @@ func TestMergeCommandReportsInputProblemWhenCombinedModelIsValid(t *testing.T) {
 		m.DataElements = append(m.DataElements, threeelement.DataElement{ID: "product", Name: "Product"})
 	})
 
-	envelope := runMerge(t, "-base", base, "-ours", ours, "-theirs", theirs)
+	envelope := runMerge(t, "-base", base, "-ours", ours, "-theirs", theirs, "-gate")
+	if envelope.Result.GateRefused == nil || *envelope.Result.GateRefused {
+		t.Fatalf("gate unexpectedly refused a repaired model: %+v", envelope)
+	}
 	if !envelope.OK || envelope.Result.Status != threeelement.MergeStatusClean || len(envelope.Result.Conflicts) != 0 {
 		t.Fatalf("expected a produced, conflict-free proposal: %+v", envelope)
 	}
@@ -268,22 +284,23 @@ func TestMergeCommandKeepsConflictAndMergedProblemDistinct(t *testing.T) {
 		m.DataElements[0].Name = "Theirs order"
 	})
 
-	var out bytes.Buffer
-	exit, err := runThreeElementCommand([]string{"merge", "-base", base, "-ours", ours, "-theirs", theirs}, &out)
-	if err != nil || exit != 3 {
-		t.Fatalf("merge exit=%d err=%v, want 3: %s", exit, err, out.String())
-	}
-	var envelope mergeEnvelope
-	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
-		t.Fatal(err)
-	}
-	if !envelope.OK || envelope.Result.Status != threeelement.MergeStatusConflicted ||
-		len(envelope.Result.Conflicts) != 1 || envelope.Result.Conflicts[0].ID != "order" {
-		t.Fatalf("expected one unresolved order conflict: %+v", envelope)
-	}
-	problems := envelope.Result.InputProblems
-	if len(problems) != 1 || problems[0].Side != "merged" ||
-		len(problems[0].Codes) != 1 || problems[0].Codes[0] != "UNKNOWN_OPERATION_TARGET" {
-		t.Fatalf("expected one merged problem, separate from the conflict: %+v", problems)
+	for _, gate := range []bool{false, true} {
+		args := []string{"-base", base, "-ours", ours, "-theirs", theirs}
+		if gate {
+			args = append(args, "-gate")
+		}
+		envelope := runMerge(t, args...)
+		if envelope.Result.GateRefused == nil || *envelope.Result.GateRefused {
+			t.Fatalf("an incomplete conflicted proposal must not fail the structural gate: %+v", envelope)
+		}
+		if !envelope.OK || envelope.Result.Status != threeelement.MergeStatusConflicted ||
+			len(envelope.Result.Conflicts) != 1 || envelope.Result.Conflicts[0].ID != "order" {
+			t.Fatalf("expected one unresolved order conflict: %+v", envelope)
+		}
+		problems := envelope.Result.InputProblems
+		if len(problems) != 1 || problems[0].Side != "merged" ||
+			len(problems[0].Codes) != 1 || problems[0].Codes[0] != "UNKNOWN_OPERATION_TARGET" {
+			t.Fatalf("expected one merged problem, separate from the conflict: %+v", problems)
+		}
 	}
 }
