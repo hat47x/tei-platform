@@ -257,6 +257,39 @@ func TestParseRejectsAnEdgeWithoutBothEnds(t *testing.T) {
 	}
 }
 
+// TestConventionFindingsNameTheirComponent keeps the warning filterable: a
+// package read of the JSON report needs to know which component a convention
+// finding came from without re-deriving it from the path.
+func TestConventionFindingsNameTheirComponent(t *testing.T) {
+	root := writeRepo(t, map[string]string{
+		"undocumented/pkg.go": "package undocumented\n",
+	})
+	document := parseDeclaration(t, `{
+	  "version": "tei.ael/v0",
+	  "name": "fixture",
+	  "components": [{"id": "documented", "layer": "base", "paths": ["undocumented"]}],
+	  "dependencies": {"layers": [{"id": "base", "mayDependOn": []}]},
+	  "conventions": [
+	    {"id": "package-documentation", "kind": "package-documentation", "scope": {"components": ["documented"]}},
+	    {"id": "test-file-presence", "kind": "test-file-presence", "scope": {"components": ["documented"]}}
+	  ]
+	}`)
+	graph, err := Scan(root, document)
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	report := Check(document, "ael/fixture.json", "sha256:00", graph)
+	for _, code := range []string{"AEL_PACKAGE_DOC_MISSING", "AEL_TEST_FILE_MISSING"} {
+		got := findingsWithCode(report, code)
+		if len(got) != 1 {
+			t.Fatalf("%s findings = %+v, want exactly one", code, got)
+		}
+		if got[0].Component != "documented" {
+			t.Fatalf("%s finding component = %q, want documented", code, got[0].Component)
+		}
+	}
+}
+
 // TestScanReportsTheRootTreeItRead confirms the scope line names the root the
 // declaration asked for, so a report from roots ["."] is distinguishable from
 // one produced by a narrower root set.
