@@ -22,7 +22,7 @@
 
 **動く（合成試験と実CLIで確認）**: 宣言の厳格な読み取り、Goパッケージの被覆・重複、層に反する依存、`go.mod`にない外部モジュール、禁止import・記号、規約、検証条件の存在とargv実行、`scope`による読み取り範囲の報告。`internal/ael`の試験と`cmd/tei`のCLI契約試験が通る。
 
-**動く（実リポジトリで確認）**: `origin/main`を統合したブランチで `tei ael check -root . -format text` が `packages=592 components=5 rules=11 findings=0 errors=0 warnings=0`、`status: clean`、終了コード0を返した（CIのrepository-health内の記録）。CIの健康確認では`TEI_AEL_VERIFY=1`で`tei ael verify`も実行する。
+**動く（実リポジトリで確認）**: `origin/main`から切ったブランチで `tei ael check -root . -format text` が `packages=670 components=7 rules=12 findings=0 errors=0 warnings=0`、`status: clean`、終了コード0を返した（`scope`は`roots=. files=6793 build-tagged-skipped=101 nested-modules=3`）。CIの健康確認では`TEI_AEL_VERIFY=1`で`tei ael verify`も実行する。当初の宣言は5構成単位・5roots（599パッケージ）だったが、完全な被覆へ移したことで7構成単位・670パッケージになった（§完全な被覆）。
 
 **採用した設計判断**:
 1. 構成単位は、現行文書が示す製品の粒度（`cmd`、`core`、`internal`、`plugins`、`tools`）を基本にしつつ、`internal/ael`を`architecture-checker`として分離した。実測で`internal/ael`はTEIのどのパッケージもimportせず、importするのは`cmd/tei`だけで、製品の意味・永続化・生成から独立している。`internal/`の残りは密に相互依存しているため、追加の下位分割は実測した依存辺と設計文書の裏付けが揃うまで行わない。推測の分割で依存の実態を隠さない。
@@ -71,8 +71,13 @@
 | --- | --- | --- | --- | --- | --- |
 | 派生根拠の可視化（decide） | #8914 | `4f6a603357` | `75ab78e022` | 599 → 597 | 0件 → 0件 |
 | 表示文言解決部品の移動（targetgen） | #8915 | `4f6a603357` | `81216aef0e` | 599 → 597 | 0件 → 0件 |
+| 方針を宣言しない計画の実行契約（operations） | #9025 | `28bb511cf9` | `87ae4c8e9a` | 599 → 599 | 0件 → 0件 |
+| 版違いSQLiteの空書込み停止（appgen） | #9024 | `7f72baa09b` | `9a80c9ee1b` | 599 → 599 | 0件 → 0件 |
+| 型付き更新演算 max-length（sharedacceptance） | #9023 | `0e6cd8e457` | `3d06d263d6` | 599 → 599 | 0件 → 0件 |
 
-どちらも新しい違反は検出されなかった。`packages`が2件減るのは、#8915が`internal/messageresolve`を`tools/reference-first-web-target/messageresolve`へ移したことによる移動であり、検出対象の削除ではない。注意すべきは、この2件差がパッケージ総数の報告としてしか現れない点である。
+ここまでの**10件すべてで、新しい違反は検出されていません**。#8915の`packages`が2件減るのは、`internal/messageresolve`を`tools/reference-first-web-target/messageresolve`へ移したことによる移動であり、検出対象の削除ではありません。注意すべきは、この2件差がパッケージ総数の報告としてしか現れない点です。
+
+**方法の注意**: base/headの宣言は**現在のmainの宣言を使います**。古いbranchが持ち込んだ宣言は、後から追加した項目（`reason`等）を持たず、未知の項目として拒否されます。「そのbranchの宣言」ではなく「現在の宣言で測る」ことが、並列開発の比較に要るものです。
 
 ### AELが観測できない制約の実例（#8529）
 
@@ -96,18 +101,69 @@ AELを他の機構と混同しないため、何がどの対象を扱うかを�
 | `tei-docs-plan-ci.yml` | `plan/`・`docs/`のみの変更向け（`repository-health-check.sh --docs-only`） | AELは実行しない。`--docs-only`分支にcheck/verify/discoveryを置かない設計（#8835） |
 | `plan/NOW.md` | 製品到達点の優先順位 | AELは現れない。AELは到達点そのものではなく、多数並列開発で変更の適合性を継続確認するための基盤 |
 
-### 次の追補で確認すべきこと
+### 完全な被覆へ移した決断（2026-12-16）
 
-- `internal/`の下位分割は、実測した依存辺と設計文書の裏付けが揃ってから。本追記の時点では#8915の`packages`差分（599→597）以上の情報が出ていない。
-- AELの宣言を変更するPRでは、`go test ./internal/ael`と`go test -run TestAEL ./cmd/tei`を`tei ael verify`が実行する。CI（Linux）では実行でき、Windows実行環境ではcommand条件が`%TEMP%`で失敗することを記録済み。
+`roots` を五つの樹の列挙から `["."]`（リポジトリ直下）へ変えた。理由は、被覆規則を「読んでいないものが適合として扱われる」状況から守るためです。以前の宣言は`cmd`・`core`・`internal`・`plugins`・`tools`しか読んでおらず、`reference/`・`research/`・`examples/`・`plan/`・`spikes/`・`templates/`・`tmp_repro/`の483ファイルは見えていませんでした。それらの樹が`tei/internal`を760回importしていることは、測定するまで気付かれませんでした。
+
+完全な被覆は初めて実辺を出しました。`tools/`→`reference/`48件、`reference/`→`tools/`4件、`domain`のテスト→`reference/`1件、所有単位のない`tmp_repro`1件です。
+
+- `tooling`と`reference`をそれぞれ別の層とし、双方向の`mayDependOn`を宣言した。開発側の二つの樹が相互に使うことは実際の姿で、禁止しても意味がない。
+- `domain→reference`の1件は、製品の試験が参照実装を証人として読む例として`allowedEdges`に`reason`付きで記録した。辺は層の順序で表せない一対のためだけに使い、増えたら層の分け方を見直す。
+- `tmp_repro`は`reference`構成単位のパスへ加えた。所有単位のないディレクトリをそのままにする選択はありません（被覆規則がエラーにするため）。
+
+この決断で「宣言した規則に反しない」の意味する範囲が670パッケージに広がりました。`scope`はその事実を報告として出すので、読み手は何を読んだ上での`clean`かを確認できます。
+
+### reference構成単位の規約はまだ広げていない（実測した負債）
+
+`reference`構成単位（70パッケージ）に`package-documentation`と`test-file-presence`を適用する実験を行い、警告が**35件**（パッケージコメントなし23件・テストファイルなし12件）出ることを実測しました。ただし、この規約の拡大は採用しませんでした。`core`と`plugin`はライブラリの表面積であり、規約の理由（「読み手が開くパッケージは何かを先に述べる」）が直接当てはまります。`reference`は証拠生成・研究・例のプログラムが多く、規約を広げると他セッションが所有する70パッケージへ新しい要求を課すことになります。決断にはOwnerの合意が要です。
+
+負債の件数と場所は、必要になったときに同じ実験で再測定できます（規約のscopeに`reference`を加えるだけで出る）。採用する場合は、宣言・docs/ael.md・この文書・該当パッケージの修正を同じ変更で行ってください。
+
+### TEIの標準構造との整合性（なぜWorkspaceのDSLにしないか）
+
+AELの宣言はWorkspaceのDSL（`*.tei.md`のData/Function/Business）では表現していません。対象が違うからです。Workspaceは**生成される業務システム**の意味を記述し、`tei validate`や`tei view`はそのWorkspaceを読みます。AELは**TEI自身のリポジトリ**のGoパッケージとその依存を記述し、`go/build`と`go/parser`でソースを読みます。
+
+二つを同じ構造に押し込むと、業務のDataに関係のない「構成単位」を持ち込むことになります。`tei source-index`がWorkspaceの管理Sourceを扱うように、AELはリポジトリのGoソースを扱う。責務の違いは設計記録の「既存機構との相互関係」の表に整理済みで、AELは独立した巨大管理基盤ではなく、healthスクリプトの一手順として既存機構に接続しています。
+
+Pluginや外部HarnessからAELを呼ぶ経路は、CLI（`tei ael check`）が入口です。宣言形式はJSONのままにして、AEL自身を読み書きする実装をGoに閉じています。業務システムの知識をAELで表現したい要求が出たときは、その知識はWorkspaceの側に属するもので、AELの規則種別を増やすべきではありません。
+
+### `docs/architecture.md` の四層は internal/ の依存順序ではない（実測）
+
+`docs/architecture.md` §四つの層は、TEIが実現する**生成物の概念構造**を記述・編集 → 意味の正本 → 対応付け・実現 → 実装・実行の順で説明します。AELの宣言が検査するのは**リポジトリのGoパッケージ**であり、この四層をそのまま import 順序として課せるかを実測しました。
+
+`git ls-files internal/*.go` の3190ファイル・106ディレクトリ・4767の相互import辺を、四層の対応（authoring / semantic / binding / execution）に写して数えた結果:
+
+| 辺 | 件数 |
+| --- | --- |
+| binding → semantic | 1100 |
+| semantic → semantic | 550 |
+| execution → semantic | 500 |
+| binding → execution | 354 |
+| binding → authoring | 295 |
+| authoring → semantic | 255 |
+| **semantic → binding（概念下位から上位への辺）** | **209** |
+| execution → binding | 184 |
+| authoring → binding | 96 |
+| **semantic → authoring（概念下位から上位への辺）** | **56** |
+
+概念上の下位層（意味の正本）が上位層（対応付け・実現）を **209辺**、さらに記述・編集の層を **56辺** import しています。四層は concept の順序であり、internal/ の import はその順序に従っていません。
+
+**決断**: `internal/` は AEL 上で一つの `domain` 構成単位のままにします。四層を強制すると209+56辺が違反になり、実在する依存を規則で隠すことになります。四層は生成物の概念構造として`docs/architecture.md`に残り、AEL はリポジトリの構造（entry / core / domain / plugin / tooling / reference）を検査する。責務の違いは設計記録の表に整理済みです。
+
+この実測は mapping の提案であって、四層の否定ではありません。将来 `internal/` を分割するなら、この辺のどこを残すかの設計判断が必要です。
 
 ## 根拠
 
 - `internal/ael`の試験: 宣言の拒否、被覆・重複、層違反、モジュール方針、規約、検証条件、出力パイプの待機、期限。
 - `cmd/tei`のCLI契約試験: 発見面の記録、引数拒否のJSON、`tei commands`の整合。
 - CI `repository-health`: `gofmt`、`go build ./...`、`go vet ./...`、`go test ./...`、`tei validate`、`tei ael check`、`tei ael verify`（`TEI_AEL_VERIFY=1`）、ADR索引。
-- [PR #8805](https://github.com/hat47x/tei-platform/pull/8805)。
+- [PR #8805](https://github.com/hat47x/tei-platform/pull/8805)、[#8835](https://github.com/hat47x/tei-platform/pull/8835)、[#8878](https://github.com/hat47x/tei-platform/pull/8878)、[#8992](https://github.com/hat47x/tei-platform/pull/8992)、[#9007](https://github.com/hat47x/tei-platform/pull/9007)。
+- AELの宣言を変更するPRでは、`go test ./internal/ael`と`go test -run TestAEL ./cmd/tei`を`tei ael verify`が実行する。CI（Linux）では実行でき、Windows実行環境ではcommand条件が`%TEMP%`で失敗する（§検査が確かめない範囲）。
 
 ## 結論を出していない範囲
 
-`internal/`の下位構成、層の追加、非Go資産のAEL検査、`verify`のサンドボックス化、生成物の規約は未実装である。これらを実装するときは、宣言・docs/ael.md・この文書・試験を同じ変更で更新する。
+- `internal/`の下位分割。§`docs/architecture.md` の四層が internal/ の依存順序ではない（実測）に、辺の実測とともに記録済み。分割するなら、その辺のどこを残すかの設計判断が必要。
+- 非Go資産のAEL検査。§AELが観測できない制約の実例（#8529）に、doc commentの例と反例を記録済み。
+- `reference`構成単位（70パッケージ）への規約拡大。§reference構成単位の規約はまだ広げていない（実測した負債）に、警告35件の再測定方法を記録済み。
+- `verify`のサンドボックス化、生成物の規約、別プラットフォーム固有の依存。
+- これらを実装するときは、宣言・docs/ael.md・この文書・試験を同じ変更で更新する。

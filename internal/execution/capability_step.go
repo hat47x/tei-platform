@@ -64,7 +64,13 @@ func (p PlanCommands) Request(operation core.CanonicalID, values map[string]stri
 		Application: p.Application,
 		Pattern:     pattern.ID,
 		Capability:  operation,
-		Inputs:      values,
+		// Only the inputs this capability declares are carried. The plan has
+		// one value map for every step, and each capability declares which
+		// names it reads, so passing the rest would hand the boundary values
+		// it ignores without a word. Filtering here makes "this step read
+		// this value" a fact rather than a guess; the names left out are
+		// reported by the preflight answer instead.
+		Inputs: declaredInputs(p.capability(operation), values),
 	}, nil
 }
 
@@ -138,6 +144,10 @@ type CapabilityStepRunner struct {
 	// lookup reads the same store, so a step that ended without saying whether
 	// its effect landed leaves a record the next attempt can consult.
 	Receipt LifecycleReceipt
+	// InFlight, when set, answers which runs of this plan are still unfinished.
+	// A plan declaring `concurrency singleton` needs it; without it the runner
+	// refuses rather than starting a run it cannot check.
+	InFlight RunRecords
 }
 
 // invoke runs one step through the command boundary, recording the attempt in
@@ -304,6 +314,10 @@ type PlanRunRequest struct {
 	// lifecycle keyed by run, operation and attempt. The same store answers a
 	// later lookup, so the record a retry consults is the record this run left.
 	Receipt LifecycleReceipt
+	// InFlight, when set, answers which runs of this plan are still unfinished.
+	// A plan declaring `concurrency singleton` needs it; without it the runner
+	// refuses rather than starting a run it cannot check.
+	InFlight RunRecords
 }
 
 // PlanRunResult is what one executed run answered: the decision the journal
@@ -334,6 +348,23 @@ type PlanRunResult struct {
 // the Journal the caller supplied; a run that never runs a step records
 // nothing.
 func RunPlanThroughCommands(req PlanRunRequest) (runlog.Decision, []StepResult, error) {
+	// A plan that declares one run at a time is checked before any step, and
+	// a run whose declaration cannot be checked refuses: starting would break
+	// the promise the plan made. The same rule answers the preflight, so the
+	// two cannot disagree about a conflict.
+	runKey := runlog.RunKey(string(req.Plan.ID), req.KeyValues)
+	concurrency, err := checkSingleton(req.Plan, runKey, req.InFlight)
+	if err != nil {
+		return runlog.Decision{}, nil, err
+	}
+	if concurrency.conflict != "" {
+		return runlog.Decision{}, nil, fmt.Errorf("%s", concurrency.conflict)
+	}
+	if concurrency.notChecked != "" {
+		// A run cannot honour a promise it cannot check, so it refuses here
+		// instead of starting and breaking it.
+		return runlog.Decision{}, nil, fmt.Errorf("%s", concurrency.notChecked)
+	}
 	step := CapabilityStepRunner{Commands: req.Commands, Invoker: req.Invoker, Values: req.Values, Receipt: req.Receipt}
 	// The declared requirements ride the same stop hook as the caller's
 	// preconditions and the breakpoints. One hook answers every stop in

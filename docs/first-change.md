@@ -67,6 +67,15 @@ psql "$TEI_VIEW_PG_DSN" -v ON_ERROR_STOP=1 -1 \
 
 `-format sql`を省くと、同じ定義を列・型・主キーを持つJSONとして返す。どちらも同じ定義から出しているので、列・型・主キーの食い違いは起きない。
 
+**同じ検証用DBに対してこのブロックをもう一度実行すると、表が既にあるため止まる。** 出力は `psql:… ERROR:  リレーション"order_lines"はすでに存在します` で、`psql` の終了コードは 3 である。`-1` で一つのトランザクションにしているので、**その再実行はDBを部分的に変えずに巻き戻る**。続けるには、次のどちらかを選ぶ。
+
+- 新しい使い捨てDBを作り、`TEI_VIEW_PG_DSN` をそのDBへ変えて、手順0からやり直す（手順書は表を自動で消さない）。
+- 同じDBを使い続けたい場合は、自分で表を削除してから再実行する。削除は手順書のコマンドではなく、利用者の操作である（`drop table …` の対象と順序は自分のDBで確認する）。
+
+いずれの場合も、手順1〜5は手順0が成功したDBに対してだけ続ける。
+
+**`-database` や `-provider` を間違えると、選べる値の一覧が返る。** `-database` では `unknown database …; declared databases: …` と、作業領域が宣言しているデータベースが返る。`-provider` では `unsupported concrete database provider …; supported providers: …` と、この `tei` が扱える実装が返る（`generic` は種類であって実装ではないため一覧に入らない）。参照用の作業領域が宣言しているデータベースは `master_data` と `sales_core` で、この手順が使うのは `sales_core`、`-provider` は `postgres` である。どちらも手順の値は参照用の作業領域のものである。
+
 **桁数は定義側に書く。** 保存の定義に`storage decimal(12,3)`と書けば、SQLは`numeric(12,3)`になる。書かなければ`numeric`になり、桁数は付かない。手で書いていた頃のSQLは桁数を持っていたので、同じ表にするには定義へ桁数を足す。
 
 書いた桁数が実際にその列として作られ、その列から読んだ行で規則の答えが変わらないことは、CIでも確かめている。`TestDeclaredDecimalPrecisionSurvivesToTheDatabaseAndBack`が写しの定義へ桁数を足し、作られた列の桁数を`information_schema`から読み、`seed.sql`の行を同じ`tei view`で読んで独立した期待と照合する（`quantity`の0は`0.000`で入るが、答えは`not-satisfied`のまま）。
@@ -100,6 +109,8 @@ fi
 ```
 
 受注1001の結果を確認したら、上のコマンドの `-input order_id=1001` だけを `-input order_id=1002`、次に `-input order_id=1003` に替えて実行する。受注ごとに、`result.rows` の `key`（明細の主キー）、`result.perRow`（行ごとの答え）、`result.coverage`（取得範囲）、`result.perRelation`（明細全体の答え）、`result.rowCount`（この読みが返した行数）を記録する。次の表はこの検証用データを全件読めた場合の期待である。**`result.rowCount` が期待と違うときは、作業領域や規則ではなく検証用DBを先に疑う。** 手順0を飛ばした、別のDBへ接続した、初期データを入れる前のDBを見ている、のいずれかである。`rows 0` は「その受注に明細がない」と「DBに明細がない」の両方で出るので、手順2の期待表（受注1001は3行）と突き合わせて区別する。`-format text` は同じ行数を `rows N` と表示し、0行のときは `note this read returned no row` でその旨を述べる。
+
+**`-application`・`-pattern`・`-environment` のIDを間違えると、選べる値の一覧が返る。** `-pattern` では `application pattern …が見つかりません; application order_entry のpattern: …` と、そのApplicationが宣言しているpatternが返り、一覧から `order_entry.order_lines` を選び直す。`-application` では `application …が見つかりません; 宣言されているapplication: …`、`-environment` では `environment … is not declared; declared environments: …` と、workspaceが宣言している値が返る。どれも作業領域の宣言から取る値であり、手順書のこの値は参照用の作業領域のものである。
 
 | 受注 | 明細の主キー | 数量が正か（`sales.order_line.quantity_positive`） | 明細番号が一意か（`sales.order.lines.line_number_unique`） |
 | --- | --- | --- | --- |
@@ -241,6 +252,10 @@ Applicationへの登録先が見つからない、複数ある、または追加
 
 手順3で編集した作業領域から、数量と単価の二つの規則を選んで読取り専用のアプリを生成する。手順4と同じDBを使う。認証のない検証用画面なので、手元の検証用DBだけに接続し、待受先はループバックのままにする。
 
+下のコマンドは `-reader` に長いIDを渡す。**このIDは手で組み立てるものではなく、作業領域が宣言している読取りの一覧から取る。** `./tei target-readers -workspace "$TEI_FIRST_WORKSPACE"` は、宣言されているreaderごとに `id`・`query`・`database`・`inputs`・`attributes` を返す。参照用の作業領域では2件が返り、そのうち入力が `order_id` だけのものが `sales_core/sales_core.order_line/find_by_order/sql/postgres` である（もう1件は `order_id` に加えて読む日 `ordered_on` も入力に取る `…/find_by_order_from_day/…`）。**下の `-reader` の値と同じIDが一覧に出ていることを確かめてから実行する。** 作業領域を変えた場合も、同じコマンドで一覧を取り、使うreaderを選ぶ。 **`-reader` のIDを間違えると、`… is not declared by this Workspace; declared readers: …` と宣言されているreaderの一覧が返る。**
+
+**`-rule` のIDを間違えると、`Rule … is not declared in the Workspace; declared Rules: …` と、workspaceが宣言している規則の一覧が返る。** 下の `-rule` の値は手順2・4で答えに出た規則IDと同じであり、規則のIDしか分からないときは手順3の `source-index` で原文の位置へ辿れる。
+
 ```bash
 (
   set -eu
@@ -370,6 +385,8 @@ printf '移行版の保存先: %s\n' "$migration_demo/workspace/databases/sales-
 最初の `migration-apply` は宣言の検査と実行予定の表示を行う。二回目の `-apply` は選んだインスタンスの環境宣言から接続変数を解決し、DB内で親版と履歴、`based-on` に記した観測の指紋を照合する。適用が成功すると `public.tei_migration_history` にこの版を記録する。開始時の状態が違うDBでは停止する。生成した版は表示された保存先で確認できる。試行ごとの作業領域は、それぞれ固有の一時ディレクトリに残る。
 
 ここで使う出荷例の開発環境は `TEI_DATABASE_CREDENTIAL` を宣言している。本番用の資格情報はこの試行に含めない。既存の参照版 `20260826_001` は、このコマンド列では選択しない。空のDBには生成した初版を指定する。旧版の履歴があるDBでは、その版の指紋を維持したうえで後続版を作る。参照例の開発用・本番用の注入先分離と旧版からの配布手順は [#7154](https://github.com/hat47x/tei-platform/issues/7154) で検討している。
+
+**この段の値も、打ち間違えると選べる値の一覧が返る。** `-database` と `-provider` は `unknown database …; declared databases: …`／`unsupported concrete database provider …; supported providers: …`、`-version` は `the Workspace declares no migration …; declared migrations: …`、`-instance` は `no database-instance named …; declared database-instances: …` と、それぞれ宣言・実装されている値を名指す。参照用の作業領域では移行版が `20260826_001` と `20261212_001`、`sales_core` のインスタンスが `sales_core.dev (development)` と `sales_core.prod (production)` である。
 
 ### JSONの差分計画を確認する
 
