@@ -521,6 +521,13 @@ class EffectiveAllowanceTests(unittest.TestCase):
             ])
 
 
+class RenameExceptionTests(unittest.TestCase):
+    def test_only_the_8532_exception_is_declared(self):
+        self.assertEqual(module.PACKAGE_RENAMES, {
+            "tei/internal/security/decidedbinding": "tei/internal/security/identitylink",
+        })
+
+
 class PackageRenameTests(unittest.TestCase):
     """Reviewed renames (PACKAGE_RENAMES) must not launder a widening."""
 
