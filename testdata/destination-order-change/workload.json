@@ -706,6 +706,100 @@
         "修正後は 70→24 コマンド、14→4 失敗（うちTEI/DBの失敗は0）。手順書の4つの追記（Windows写し・TEMP・perRowのキー・警告とok）が、前回の環境失敗を実際に減らした。",
         "曖昧点は7件で件数は変わらないが、中身が入れ替わった（前回の「Windows写し」「TEMP」「WSL必須か」「perRowの余分なキー」は消え、独立シェルのDSN・perRowの形・期待値の対応・PowerShell相当が残った）。"
       ]
+    },
+    "rerun2": {
+      "date": "2026-12-17",
+      "revision": "0d551e38c2d3f6a5b65e36d0fbe97e74e5ba0082",
+      "scenario": "同じ立場の新しいAIセッションに、#9073 まで直した手順書 docs/first-change.md だけを渡して手順0〜5を初回実行させた（残りの曖昧点5つを手順書で解消した後の再実行）。",
+      "given": [
+        "origin/main の新しい作業ツリー（変更禁止。成果物はscratch配下）",
+        "空の使い捨てPostgreSQL（接続先DSNのみ）",
+        "Windows（PowerShell）であること",
+        "成果物とコマンドログの置き場所"
+      ],
+      "notGiven": "TEIの仕様・規則名・障害の対処・過去のセッションの記録・前回の実測結果。",
+      "run": {
+        "completedSteps": "0-5",
+        "sessionStart": "2026-12-17T00:26:20+09:00",
+        "sessionEnd": "2026-12-17T00:35:36+09:00",
+        "wallSeconds": 556,
+        "loggedCommands": 23,
+        "failedLogEntries": 3,
+        "distinctFailedCommands": 3,
+        "failuresListed": 3,
+        "failures": [
+          {
+            "failure": "robocopyの終了コードを失敗として扱った",
+            "code": "exit 1",
+            "resolution": "robocopyの0〜7は成功であると直し、wrapperを修正して再実行した"
+          },
+          {
+            "failure": "PowerShellの変数参照の書き方",
+            "code": "parse error",
+            "resolution": "-f による書式へ置き換えて再実行した"
+          },
+          {
+            "failure": "PSCustomObjectの-neが構造比較にならない",
+            "code": "exit 1",
+            "resolution": "入れ子の鍵と値を正規化して比較し、差0を確認した"
+          }
+        ],
+        "failuresNote": "3件はすべてPowerShell側の適応（終了コード、変数参照、比較の意味）で、TEIのコマンドやDBの操作では失敗しなかった。",
+        "ambiguities": [
+          {
+            "step": 0,
+            "quote": "この例は文字コードの変換を示す。",
+            "question": "手順0の完全な置き換えなのか、文字コードの補足だけなのか（今回は置き換えとして使った）"
+          },
+          {
+            "step": 0,
+            "quote": "TEMPが書き込み不可の環境では、生成・ビルドが `Access is denied` で止まる。",
+            "question": "手順0のGetTempFileNameを使う例も、先にTEMPを移す必要があるか"
+          },
+          {
+            "step": 3,
+            "quote": "検査の言い回しや失敗時のメッセージは問わないが、検査を通した後にだけ書き換えるという順序は保つ。",
+            "question": ".nextとmvによる一時ファイルの作り方も再現する必要があるか"
+          },
+          {
+            "step": 3,
+            "quote": "言語設定がすでにある場合はそのまま使う。",
+            "question": "言語宣言が無い場合のPowerShell手順が無い"
+          },
+          {
+            "step": 4,
+            "quote": "実際に記録した結果を、手書きの期待値（追加前・追加後）と照合する。",
+            "question": "照合の粒度（入れ子の鍵の順序・空白をどこまで問うか）が書かれていない"
+          },
+          {
+            "step": 5,
+            "quote": "確認後は端末で Ctrl+C を押す。",
+            "question": "Windowsで別プロセス起動した場合の停止方法と、成果物を残してよいか"
+          }
+        ],
+        "evidence": [
+          "view 1001 rowCount=3, 1002=2, 1003=0（追加前後とも）",
+          "validate exit 0、末尾 ok（既存の警告のみ）",
+          "生成物の digest sha256:7e5da51d…9e8b を照合",
+          "生成画面: HTTP 200、3行、キー 1・2・3、期待どおりの答え",
+          "リポジトリの追跡ファイルは未変更（git status 空）"
+        ]
+      },
+      "parentVerification": [
+        "親は実行ログ23行と成果物を読み、view の rowCount（3/2/0、追加前後）、build.json の digest、画面HTML（1001は2774バイト）、追跡ファイル未変更を確認した",
+        "親は手順書を直した（手順0の例の位置づけ・TEMPの順序・一時ファイルの扱い・言語宣言の無い場合・照合の粒度・別プロセス起動時の停止）。修正後の再実行は今回の計測まで"
+      ],
+      "doesNotMeasure": [
+        "人間の読解・判断（実行したのはAIセッション）",
+        "AIの文脈量・トークン数・費用",
+        "R0・R1との比較（未実施）",
+        "1回の再実行のみ（反復なし）",
+        "環境差（同じマシン・同じPowerShell 5.1）"
+      ],
+      "notes": [
+        "3回の計測（754秒/70/14/曖昧7 → 763秒/24/4/曖昧7 → **555秒/23/3/曖昧6**）で、コマンド・失敗・時間が下がり、曖昧点は7→6へ1件減った。",
+        "今回の3失敗はすべてPowerShellの適応側で、TEI/DBの失敗は0のまま。手順書の追記（検査の意味・一時ファイル・期待値の対応・照合の粒度）は、読解の迷いを減らしたが、曖昧点の件数はまだ6件ある。"
+      ]
     }
   }
 }
