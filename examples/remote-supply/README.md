@@ -190,10 +190,11 @@ tei run-plan -workspace examples/remote-supply -run-plan supply.answers \
   -lookup-binding binding.json \
   -lookup-document examples/remote-supply/published/supply-answers.openapi.json \
   -lookup-operation remote_supply.create.supply.inquiry \
-  -lookup-key-template 'attempt-1/{operation}'
+  -lookup-key-template '{attempt}/{operation}'
 ```
 
 `binding.json` は呼出し元の選択（起点URL・資格情報の環境変数名・タイムアウト・照会経路）であり、公開文書はそれを運ばない。資格情報の値は環境変数（例の `environment.tei` の `TEI_SUPPLY_CREDENTIAL`）から読む。行動は `tools/reference-remote-supply/plan_lookup_test.go` が実CLI・実HTTPで固定する。
+`{attempt}` は**実際に送出した試行**（run の記録の `unresolvedAttempts`）に置き換わる。直前の試行ではない——照会だけを行って止まった試行は送出していないので、その試行を問うと未発見から「未作用」と読み、送出済みの仕事を再実行してしまう。送出した試行を記録から特定できないときは、照会は行わず段で止まる。
 
 ## 再送の同一性は、公開文書が何を宣言しているかで決まる
 
