@@ -27,6 +27,19 @@ worktree `tei-wt-delg15`、branch `feat/remote-lookup-resolver-1216`、base `e32
 | `TestRunPlanExternalLookupIsNotAskedAboutALocalStep` | PASS: 遠隔宣言の無い段は外部照会に問い合わせず（受信0回）、`blocked` のまま |
 | `go test ./internal/execution ./cmd/tei`（関連範囲）、`ael check` clean、`repository-plan-check` PASS | PASS |
 
+## 出荷exampleでの縦断（実CLI・実HTTP）
+
+`examples/remote-supply` に実行計画 `supply.answers` を足し、`tools/reference-remote-supply/plan_lookup_test.go` が実CLIバイナリと参照供給サーバで3経路を通した（+3試験、すべてPASS）。
+
+| 経路 | 結果 |
+| --- | --- |
+| 記録なし（not-found） | 段 `ready`、再接続なしで再実行可 |
+| 記録あり（observed、既定 `blocked`） | detail に undecided を明示（観測を適用済みと読まない） |
+| 記録あり（observed、`-lookup-observed-means applied`） | 段 `settled` |
+| 供給者が照会を403で拒否（error） | 段 `blocked`、detail に could not tell と 403（終了0を成功と読まない） |
+
+run plan の宣言で Workspace の指紋（`worldFingerprint`・`modelRevision`）が変わるため、`examples/remote-supply/published/supply-answers.openapi.json` を導出から再生成した（差分は2つの指紋だけで、開示する意味・操作は不変。`TestPublishedDocumentMatchesTheDerivation` が一致を固定）。公開文書は資格情報を運ばない: binding が環境変数名（例の `TEI_SUPPLY_CREDENTIAL`）を名指し、値は環境から読む（401で失敗することを実測して確認）。
+
 ## 区別の保持
 
 - **照会拒否と未送信**: `lookup-error`（照会拒否・通信断）はブロック、`lookup-not-found` だけが未適用。終了0・封筒ありを照会成功と読まない（#8930 が `examples/remote-supply` のREADMEで述べる区別と矛盾しない）。
