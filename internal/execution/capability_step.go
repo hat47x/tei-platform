@@ -64,7 +64,13 @@ func (p PlanCommands) Request(operation core.CanonicalID, values map[string]stri
 		Application: p.Application,
 		Pattern:     pattern.ID,
 		Capability:  operation,
-		Inputs:      values,
+		// Only the inputs this capability declares are carried. The plan has
+		// one value map for every step, and each capability declares which
+		// names it reads, so passing the rest would hand the boundary values
+		// it ignores without a word. Filtering here makes "this step read
+		// this value" a fact rather than a guess; the names left out are
+		// reported by the preflight answer instead.
+		Inputs: declaredInputs(p.capability(operation), values),
 	}, nil
 }
 

@@ -272,6 +272,7 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 		Resolve:        runPlanResolve(loaded.World, plan, inputs, keyValues),
 		World:          loaded.World,
 		Supplied:       supplied,
+		Values:         parseRunPlanInputs(inputs.OperationInputs),
 		LifecycleStore: runPlanLifecycleStore(inputs.LifecyclePath),
 	})
 	if err != nil {
