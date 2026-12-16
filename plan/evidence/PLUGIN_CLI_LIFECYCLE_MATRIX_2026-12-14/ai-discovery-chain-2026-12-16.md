@@ -75,10 +75,11 @@ tei plugin-inventory -plugin tei.database.postgres -workspace reference\workspac
 **確認できなかった**:
 1. **実 Host での実行**（#1251・#8558 待ち）。`plugin-runtime-plan` は計画まで。
 2. **導入・交換の適用**（#2550・#4377 待ち）。`plugin-plan` は plan まで。
-3. 権限の**付与状態**（granted かどうか）は `plugin-inventory` の detail からは
-   読めない。`reasonCodes` は `grant-unverified` を返すだけ。付与状態は
-   `plugin-runtime-plan`（lock を伴う）が grantGaps として出す。
-   **detail だけでは「権限が通るか」は判断できない。**（宣言と付与の区別は §2.1）
+2. 権限の**付与状態**（granted かどうか）は `plugin-inventory` の detail からは
+   読めない。`reasonCodes` は `grant-unverified` を返すだけ。lock を渡すと
+   `grant-unverified` は消えて `lockPinned`・`runtimeBoundary`・`runtimeTrust` が
+   生えるが、**それは「権限が通った」ではなく「指摘する必要がなくなった」**。
+   詳しくは [grant-state-measurement-2026-12-16.md](grant-state-measurement-2026-12-16.md)。
 
 ## 2.1 追跡: 権限はどこに出るか（2026-12-16 追記）
 
@@ -109,7 +110,9 @@ recheck, evidence, notModelled`
 
 ## 6. 次の担当へ
 
-1. `plugin-runtime-plan`（lock を伴う）の grantGaps が、`plugin-inventory` の
-   detail が `grant-unverified` と留めていた権限の**付与状態**を実際に埋めることを
-   実測する（§5-3）。ここまで出れば「権限」の六段階が揃う。
+1. `plugin-inventory` に lock を渡した detail で `reasonCodes` が空になり
+   `lockPinned`・`runtimeBoundary`・`runtimeTrust` が出ることを確かめる（§5-3・
+   実測済み: [grant-state-measurement-2026-12-16.md](grant-state-measurement-2026-12-16.md)）。
+   **権限が拒否されるケース**（環境が grant を宣言しない）で detail が何を返すかは
+   未作成なので、それが次の検証になる。
 2. §5-4 の「独立 Expected による自律辿り」を作ると、外部ハーネスの受入になる。
