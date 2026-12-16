@@ -95,8 +95,9 @@ func TestDestinationRuntimeViewRequiresExplicitInputsAndConnection(t *testing.T)
 				t.Fatalf("exit=%d err=%v json=%s", exit, err, out.String())
 			}
 			var result struct {
-				OK    bool `json:"ok"`
-				Error struct {
+				OK       bool   `json:"ok"`
+				Coverage string `json:"coverage"`
+				Error    struct {
 					Code string `json:"code"`
 				} `json:"error"`
 			}
@@ -105,6 +106,16 @@ func TestDestinationRuntimeViewRequiresExplicitInputsAndConnection(t *testing.T)
 			}
 			if result.OK || result.Error.Code != tc.code {
 				t.Fatalf("report=%+v, want %s", result, tc.code)
+			}
+			// #6346: a read that FAILED establishes nothing, so its coverage is
+			// "unestablished" - not "a part was read", and not absent.
+			if tc.code == "VIEW_EXECUTION_FAILED" && result.Coverage != "unestablished" {
+				t.Fatalf("a failed read reported coverage %q, want unestablished (json=%s)", result.Coverage, out.String())
+			}
+			// A rejected argument is not a completed read, so it carries no
+			// coverage statement at all.
+			if tc.code != "VIEW_EXECUTION_FAILED" && result.Coverage != "" {
+				t.Fatalf("a rejected argument reported coverage %q; nothing was read", result.Coverage)
 			}
 		})
 	}
