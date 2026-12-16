@@ -143,3 +143,22 @@ go run ./cmd/tei external-utilization -document examples/remote-supply/published
 - **Capability→外部呼出しの結合機構**: 業務capabilityの実装を遠隔呼出しへ束ねる宣言（U14/U18の草案段階）はありません。遠隔呼出しは呼出し元のBindingとCLIで行われます。
 - **照会応答の本文**: `external-call` の照会結果は状態・digest・適合を返し、本文は運びません。業務回答の値を読むのは呼出し側です（試験の remote adapter がその形を示します）。
 - **第三者サービス・TLS・流量制御・課金**: 試験はローカル実HTTPのみです。
+
+## 計画の段としての照会（run plan の照会と外部呼出しの結線）
+
+`semantic/supply/supply.tei` は、この操作を段に持つ実行計画 `supply.answers` も宣言する。段の効果が不明なまま前回の実行が終わったとき、`tei run-plan` は同じ冪等キーで供給者へ**実照会**を行い、外部呼出しの既存の語で答えを分ける。
+
+- `lookup-not-found`: そのIDで何も送られていない。段は `ready` になり、再実行してよい。
+- `lookup-error`: 照会が答えられなかった（拒否・通信断・終了0でも403等）。段は `blocked` になり、境界の言葉が detail に載る。**終了0や結果JSONの有無を照会成功と読み替えない。**
+- `lookup-observed`: 受信者が答えた、というだけ。適用済みかは呼出し元の明示判断（`-lookup-observed-means applied|not-applied`、既定は未決で `blocked`）があるときだけ決まる。
+
+```sh
+tei run-plan -workspace examples/remote-supply -run-plan supply.answers \
+  -input inquiry_id=Q-1 -run-log run.jsonl \
+  -lookup-binding binding.json \
+  -lookup-document examples/remote-supply/published/supply-answers.openapi.json \
+  -lookup-operation remote_supply.create.supply.inquiry \
+  -lookup-key-template 'attempt-1/{operation}'
+```
+
+`binding.json` は呼出し元の選択（起点URL・資格情報の環境変数名・タイムアウト・照会経路）であり、公開文書はそれを運ばない。資格情報の値は環境変数（例の `environment.tei` の `TEI_SUPPLY_CREDENTIAL`）から読む。行動は `tools/reference-remote-supply/plan_lookup_test.go` が実CLI・実HTTPで固定する。
