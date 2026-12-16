@@ -94,7 +94,13 @@ func TestIdentityIsNeverInferredAndDuplicatesAreCounted(t *testing.T) {
 	if c.Grain.ExactDuplicateRow != 1 {
 		t.Fatalf("duplicates=%d", c.Grain.ExactDuplicateRow)
 	}
-	keyed := build(t, execution(rows, []semantic.CandidateKey{{ID: "sales.order.pk", Attributes: []core.CanonicalID{"sales.order.order_id"}}}))
+	keyed, err := functioncontext.From(functioncontext.Input{
+		Execution: execution(rows, []semantic.CandidateKey{{ID: "sales.order.pk", Attributes: []core.CanonicalID{"sales.order.order_id"}}}),
+		RecordKey: []core.CanonicalID{"sales.order.order_id"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if keyed.Grain.Identity != functioncontext.IdentityDeclared || len(keyed.Grain.Key) != 1 {
 		t.Fatalf("a declared key was dropped: %+v", keyed.Grain)
 	}
@@ -148,13 +154,5 @@ func TestSeveralCandidateKeysAreNotChosenByOrder(t *testing.T) {
 	c := build(t, execution(nil, keys))
 	if c.Grain.Identity != functioncontext.IdentityAmbiguous || len(c.Grain.Key) != 0 {
 		t.Fatalf("a key was picked: %+v", c.Grain)
-	}
-	resolved, err := functioncontext.From(functioncontext.Input{Execution: execution(nil, keys),
-		Declared: driver.DeclaredBrowseRelations{PrimaryKey: []core.CanonicalID{"sales.order.order_id"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resolved.Grain.Identity != functioncontext.IdentityDeclared || len(resolved.Grain.Key) != 1 || resolved.Grain.Key[0] != "sales.order.order_id" {
-		t.Fatalf("the primary key did not settle the identity: %+v", resolved.Grain)
 	}
 }

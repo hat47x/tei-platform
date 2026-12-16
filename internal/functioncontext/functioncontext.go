@@ -16,9 +16,7 @@ import (
 	"time"
 
 	"tei/internal/core"
-	"tei/internal/database/persistence"
 	"tei/internal/driver"
-	"tei/internal/operations"
 	"tei/internal/semantic"
 )
 
@@ -72,6 +70,9 @@ type Input struct {
 	// Declared is what the Workspace declares about where the Data is stored. The zero value
 	// has no status and is treated as "none".
 	Declared driver.DeclaredBrowseRelations
+	// RecordKey is operations.RecordKey's choice for the Data, empty when it could not
+	// choose. The host passes it: importing operations here is a test import cycle.
+	RecordKey []core.CanonicalID
 	// Acquisition is nil when the read was not observed. Then nothing is lowered or raised.
 	Acquisition *AcquisitionObservation
 	// Provenance is the statement description of the result columns, or nil when it was not
@@ -241,11 +242,10 @@ func From(in Input) (Context, error) {
 	if res.Data != nil {
 		c.Function.Data = res.Data.ID
 		if len(res.Data.CandidateKeys) > 0 {
-			key, err := operations.RecordKey(*res.Data, persistence.Mapping{PrimaryKey: in.Declared.PrimaryKey})
-			if err != nil {
-				c.Grain.Identity = IdentityAmbiguous
-			} else {
-				c.Grain.Identity, c.Grain.Key = IdentityDeclared, key
+			c.Grain.Identity = IdentityAmbiguous
+			if len(in.RecordKey) > 0 {
+				c.Grain.Identity = IdentityDeclared
+				c.Grain.Key = append([]core.CanonicalID(nil), in.RecordKey...)
 			}
 		}
 	}
