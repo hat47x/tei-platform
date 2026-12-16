@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,10 +13,12 @@ import (
 	"tei/internal/database"
 	"tei/internal/database/persistence"
 	"tei/internal/driver"
+	"tei/internal/environment"
 	"tei/internal/ir"
 	"tei/internal/realization"
 	"tei/internal/semantic"
 	"tei/internal/semantic/validationeval"
+	"tei/internal/validation"
 	"tei/internal/workspace"
 )
 
@@ -259,6 +262,84 @@ func TestEnvironmentRejectsInvalidBindingBeforeConnection(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "TEI_VIEW_PG_DSN") {
 		t.Fatalf("the database connection was considered before rejecting invalid input binding: %v", err)
+	}
+}
+
+// Swapping two existing result columns leaves the query executable and all
+// rows present. The selected native read must stop before connection; an
+// error on another read or a warning must not block this one.
+func TestEnvironmentChecksOnlyTheSelectedSQLResultColumns(t *testing.T) {
+	t.Setenv("TEI_VIEW_PG_DSN", "")
+	const reader = "sales_core/sales_core.order_line/find_by_order/sql/postgres"
+	const code = "CONTRACT_QUERY_SQL_RESULT_COLUMN_NOT_PERSISTED"
+	for _, scenario := range []string{"swapped", "other reader", "other provider", "callable", "unstored"} {
+		t.Run(scenario, func(t *testing.T) {
+			loaded, err := workspace.Load(filepath.Join("..", "..", "reference", "workspace"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			world := loaded.World
+			id := reader
+			if scenario == "other reader" {
+				id = strings.Replace(id, "/find_by_order/", "/find_by_order_from_day/", 1)
+			}
+			idx := slices.IndexFunc(world.ContractQuerySQLRealizations, func(r realization.ContractQuerySQLRealization) bool {
+				return r.Identity() == id
+			})
+			if idx < 0 {
+				t.Fatalf("missing %s", id)
+			}
+			r := &world.ContractQuerySQLRealizations[idx]
+			if scenario == "other provider" {
+				other := *r
+				other.Provider = environment.ProviderOracle
+				other.ResultColumns = slices.Clone(r.ResultColumns)
+				world.ContractQuerySQLRealizations = append(world.ContractQuerySQLRealizations, other)
+				r = &world.ContractQuerySQLRealizations[len(world.ContractQuerySQLRealizations)-1]
+			}
+			if scenario == "callable" {
+				for i, binding := range world.ContractQueryExecutorBindings {
+					if binding.Target == r.Target {
+						world.ContractQueryExecutorBindings[i].Form = realization.DBExecutionFormDatabaseFunction
+					}
+				}
+			}
+			severity := validation.Error
+			if scenario == "unstored" {
+				severity = validation.Warning
+				for i, mapping := range world.Persistence {
+					if mapping.SemanticData == "sales.order_line" {
+						world.Persistence[i].Columns = slices.DeleteFunc(mapping.Columns, func(c persistence.ColumnMapping) bool {
+							return c.Column == "unit_price"
+						})
+					}
+				}
+			} else {
+				for i, c := range r.ResultColumns {
+					switch c.Column {
+					case "quantity":
+						r.ResultColumns[i].Attribute = "sales.order_line.unit_price"
+					case "unit_price":
+						r.ResultColumns[i].Attribute = "sales.order_line.quantity"
+					}
+				}
+			}
+			if !slices.ContainsFunc(validation.ValidateContractQuerySQLRealizations(world), func(d validation.Diagnostic) bool {
+				return d.Code == code && d.Severity == severity && strings.Contains(d.Message, r.Identity())
+			}) {
+				t.Fatalf("fixture lacks the expected %s for %s", severity, r.Identity())
+			}
+			_, err = readEnvironmentRows(world, "order_entry", "order_entry.order_lines",
+				"development", map[string]string{"order_id": "1001"},
+				scenarioImplementationSelections(loaded.OperatorImplementations))
+			if scenario == "swapped" {
+				if err == nil || !strings.Contains(err.Error(), code) || !strings.Contains(err.Error(), reader) || strings.Contains(err.Error(), "TEI_VIEW_PG_DSN") {
+					t.Fatalf("wanted the selected mapping conflict before connection, got %v", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "TEI_VIEW_PG_DSN") {
+				t.Fatalf("the selected read should reach the connection check, got %v", err)
+			}
+		})
 	}
 }
 
