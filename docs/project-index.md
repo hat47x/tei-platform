@@ -173,6 +173,8 @@ tei project-index -workspace <work-dir> -trace sales -format text
 - **節が古くなったことは検査で分かります。** `cmd/tei/project_index_readme_test.go` の `TestEveryIndexBlockInTheExamplesIsTheCurrentProjection` が、`examples/` 配下で `tei.workspace.yaml` と隣り合う README の `project-index:start`／`end` の間を**現在の投影と丸ごと比べ**、ずれていれば作り直すべき内容を示して落ちます。マーカーの無い README は対象外なので、読み順を載せない選択は自由です。
 - 生成した節は投影です。索引を直したら同じコマンドで作り直してください。手で書き足した行は検査で落ちます。
 
+`project-index` の指摘は `tei validate` からも見えます。`index.tei.md` が管理対象に無いファイルを `entry` で名指すような**読めない索引は `validate` が error として返し、`ok:false`・終了コード1** になります（`indexFindings`）。重複した `entry` のような助言は warning で、`ok:true` のままです。索引は任意なので、索引の無い作業領域の検証結果は変わりません。
+
 ### 索引が無いときに、次に置く場所を知る
 
 索引の無い作業領域は正常ですが、大きな設計資産では「索引は任意です」だけでは
