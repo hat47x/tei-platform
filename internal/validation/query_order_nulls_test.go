@@ -26,6 +26,21 @@ func TestValidateQueryOrderNulls(t *testing.T) {
 		{"full join", "SELECT a.id FROM public.t AS a FULL JOIN public.t AS b ON a.id = b.id ORDER BY b.id", true},
 		{"inner subquery over required column", "SELECT s.id FROM (SELECT id FROM public.t ORDER BY id) AS s ORDER BY s.id NULLS LAST", false},
 		{"CTE shadows a table", "WITH t AS (SELECT note AS id FROM public.t) SELECT id FROM t ORDER BY id", true},
+		{"output name from the nullable side", "SELECT u.id FROM public.t AS a LEFT JOIN public.u AS u ON a.id = u.id ORDER BY id", true},
+		{"output name from the preserved side", "SELECT a.id FROM public.t AS a LEFT JOIN public.t AS u ON a.id = u.id ORDER BY id", false},
+		{"ambiguous output name", "SELECT a.id, b.id FROM public.t AS a JOIN public.t AS b ON a.id = b.id ORDER BY id", true},
+		{"output name from a subquery", "SELECT s.id FROM (SELECT note AS id FROM public.t) AS s JOIN public.t AS a ON a.id = s.id ORDER BY id", true},
+		{"name may come from a subquery", "SELECT a.note AS n FROM public.t AS a JOIN (SELECT note AS id FROM public.t) AS s ON 1 = 1 ORDER BY id", true},
+		{"name may come from an unmapped table", "SELECT a.note AS n FROM public.t AS a JOIN public.u AS u ON 1 = 1 ORDER BY id", true},
+		{"outer CTE shadows a table", "WITH v AS (SELECT note AS id FROM public.t) SELECT s.id FROM (SELECT id FROM v ORDER BY id) AS s ORDER BY s.id NULLS LAST", true},
+		{"rollup", "SELECT id, count(*) FROM public.t GROUP BY ROLLUP (id) ORDER BY id", true},
+		{"cube", "SELECT id, count(*) FROM public.t GROUP BY CUBE (id) ORDER BY 1", true},
+		{"plain group by", "SELECT id, count(*) FROM public.t GROUP BY id ORDER BY id", false},
+		{"schema omitted in SQL", "SELECT id FROM t ORDER BY id", false},
+		{"default schema written in SQL only", "SELECT id FROM public.v ORDER BY id", false},
+		{"other schema than an unqualified mapping", "SELECT id FROM audit.v ORDER BY id", true},
+		{"other schema than a qualified mapping", "SELECT id FROM audit.t ORDER BY id", true},
+		{"unqualified name in two schemas", "SELECT id FROM w ORDER BY id", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			table := "public.t"
@@ -39,6 +54,11 @@ func TestValidateQueryOrderNulls(t *testing.T) {
 				{Column: "id", Nullability: persistence.Required},
 				{Column: "note", Nullability: persistence.Optional},
 			}}}
+			for _, extra := range []string{"v", "a.w", "b.w"} {
+				w.Persistence = append(w.Persistence, persistence.Mapping{Table: extra, Columns: []persistence.ColumnMapping{
+					{Column: "id", Nullability: persistence.Required},
+				}})
+			}
 			d := diagnosticByCode(validateQueryOrderNulls(w), "ORDER_NULLS_UNSPECIFIED")
 			if (d != nil) != tc.want {
 				t.Fatalf("diagnostic = %+v, want present=%v", d, tc.want)
