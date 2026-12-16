@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"tei/internal/failure"
+	"tei/internal/semantic"
 )
 
 // Gaps names whether a rolled back business operation may leave a consumed
@@ -110,7 +111,9 @@ type JoinedStore interface {
 //
 // businessDate is the one date the whole operation was given: the caller fixes it
 // once and passes the same value to every issuance. It selects the reset period
-// and writes the date part; no clock is read and a zero date is refused.
+// and writes the date part; no clock is read and a zero date is refused. The
+// date must be a std.date (years 0001 to 9999), except 0001-01-01: its midnight
+// is Go's zero time, which means "not given", so that whole day is not accepted.
 //
 // The store must match the declared gaps: a JoinedStore for not-allowed, and a
 // store that commits on its own for allowed. A mismatch is refused rather than
@@ -140,6 +143,11 @@ func (c Contract) Issue(ctx context.Context, store CounterStore, ruleID string, 
 	// depend on its Location; one instant in two zones would open two counters.
 	if businessDate.Location() != time.UTC {
 		return "", fmt.Errorf("%w: rule %q: the business date must be in UTC (it is a calendar date, not an instant), got %s", ErrNumbering, ruleID, businessDate.Location())
+	}
+
+	// Checked before the counter is read, with the parser of std.date.
+	if date, err := semantic.ParseCalendarDate(businessDate.Format("2006-01-02")); err != nil || date == (semantic.CalendarDate{Year: 1, Month: 1, Day: 1}) {
+		return "", fmt.Errorf("%w: rule %q: the business date %s is outside 0001-01-02 to 9999-12-31", ErrNumbering, ruleID, businessDate.Format("2006-01-02"))
 	}
 
 	key := ruleID
