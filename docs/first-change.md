@@ -52,7 +52,7 @@ psql:schema.sql:1: ERROR:  invalid byte sequence for encoding "UTF8": 0xff
 }
 ```
 
-この例は**手順0全体のPowerShellによる置き換え**である。DDLの生成、UTF-8での一時ファイル書き出し、`psql` の単一トランザクション実行、失敗時の後始末までを含み、文字コードの変換だけの例ではない。実際に実行するときは他の試行と重ならない一時ファイルを使い、各外部コマンドの終了コード（`$LASTEXITCODE`）を確認して失敗時は次の操作へ進まない。環境変数は `$env:NAME` で扱い、POSIXシェルの構文をそのまま貼り付けない。以降の手順書はPOSIXシェル用である。リポジトリのルートディレクトリで、手順0〜5を同じシェルから順に実行する。試してよい空のデータベースを一つ作り、接続先を環境変数へ入れる。接続先は作業領域へ書かない。**作業用の `tei` はリポジトリ直下に置くと未追跡ファイルとして現れる。** 終了後に削除するか、作業用ディレクトリへ `-o` で出力する。追跡されているファイルは変更しない。
+この例は**手順0全体のPowerShellによる置き換え**である。DDLの生成、UTF-8での一時ファイル書き出し、`psql` の単一トランザクション実行、失敗時の後始末までを含み、文字コードの変換だけの例ではない。実際に実行するときは他の試行と重ならない一時ファイルを使い、各外部コマンドの終了コード（`$LASTEXITCODE`）を確認して失敗時は次の操作へ進まない。環境変数は `$env:NAME` で扱い、POSIXシェルの構文をそのまま貼り付けない。以降の手順書はPOSIXシェル用である。リポジトリのルートディレクトリで、手順0〜5を同じシェルから順に実行する。試してよい空のデータベースを一つ作り、接続先を環境変数へ入れる。接続先は作業領域へ書かない。**作業用の `tei` はリポジトリ直下に置くと未追跡ファイルとして現れる。** 終了後に削除するか、作業用ディレクトリへ `-o` で出力する。追跡されているファイルは変更しない。**以降の `./tei` は、この作業用の `tei` のパスに読み替えてよい**（名前は固定ではない）。
 
 ```bash
 go build -o tei ./cmd/tei
@@ -111,7 +111,7 @@ fi
 
 作業領域のコピー先は毎回新しく作る。以前の試行で編集したファイルを誤って引き継がないためである。**写しの置き場所は、TEMPの下でも、自分で決めた作業場所でもよい。** TEMPを移した場合は移した先に置く。作業領域の作成またはコピーに失敗したら、以前の作業領域の指定も解除する。手順2へ進まず、原因を確認してから新しい作業領域を作り直す。以降の手順は同じシェルで実行し、`TEI_FIRST_WORKSPACE`を変更しない。
 
-**WindowsのPowerShell 5.1には `mktemp -d` と `cp -R …/.` が無い。** 次のように写す。`Copy-Item` は「コピー元のディレクトリ」を渡すと*そのディレクトリごと*入れ子にするため、`reference\workspace` を**中身**として写すには、`Copy-Item -Recurse` の後に中身を移すか、`robocopy`（終了コードは0〜7が成功）を使う。
+**WindowsのPowerShell 5.1には `mktemp -d` と `cp -R …/.` が無い。** 次のように写す。`Copy-Item` は「コピー元のディレクトリ」を渡すと*そのディレクトリごと*入れ子にするため、`reference\workspace` を**中身**として写すには、`Copy-Item -Recurse` の後に中身を移すか、`robocopy`（終了コードは0〜7が成功。終了コード1は「コピーした」であり失敗ではない）を使う。
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -142,7 +142,7 @@ $env:TEI_FIRST_WORKSPACE
 
 **`result.perRow` の形は、行の`key`を鍵にしたオブジェクトである。** 行の配列の各要素に答えが付く形ではない。受注1001なら `{"1": {"sales.order_line.quantity_positive": "satisfied", …}, "2": {…}, "3": {…}}` のように、`rowCount` 件の鍵を持つ。`result.rows` の `key` と `result.perRow` の鍵は同じ明細主キーである。
 
-**各段を独立したシェル（PowerShellの別プロセスなど）で実行する場合は、各段の先頭で `TEI_VIEW_PG_DSN` を設定し直す。** 環境変数は前のプロセスから引き継がれない。読みや検査が `VIEW_EXECUTION_FAILED`（`TEI_VIEW_PG_DSN must be set outside the Workspace`）で止まったら、DBや作業領域ではなく、その段のシェルに接続先が無いことを先に疑う。
+**各段を独立したシェル（PowerShellの別プロセスなど）で実行する場合は、各段の先頭で `TEI_VIEW_PG_DSN` を設定し直す。** ここでの「段」は、`tei` を呼ぶコマンドごとではなく、この手順書の章（手順0、1、…）を指す。同じ章の中の複数コマンドは、その章の先頭で一度設定すればよい。 環境変数は前のプロセスから引き継がれない。読みや検査が `VIEW_EXECUTION_FAILED`（`TEI_VIEW_PG_DSN must be set outside the Workspace`）で止まったら、DBや作業領域ではなく、その段のシェルに接続先が無いことを先に疑う。
 
 **`-application`・`-pattern`・`-environment` のIDを間違えると、選べる値の一覧が返る。** `-pattern` では `application pattern …が見つかりません; application order_entry のpattern: …` と、そのApplicationが宣言しているpatternが返り、一覧から `order_entry.order_lines` を選び直す。`-application` では `application …が見つかりません; 宣言されているapplication: …`、`-environment` では `environment … is not declared; declared environments: …` と、workspaceが宣言している値が返る。どれも作業領域の宣言から取る値であり、手順書のこの値は参照用の作業領域のものである。
 
@@ -280,7 +280,7 @@ Applicationへの登録先が見つからない、複数ある、または追加
 ./tei validate -workspace "$TEI_FIRST_WORKSPACE"
 ```
 
-`ok`で終わる。参照用の作業領域に残るRelease契約の警告は、今回追加した規則の失敗を意味しない。**警告が先に出ても、最後が `ok` で終了コード0なら合格である。** 手順2の時点では期待ファイルとの機械的な照合は不要である（表と突き合わせて記録し、手順4で `expected-before.json`／`expected-after.json` と照合する）。例の表の`not-satisfied`を`satisfied`へ書き換えてもう一度実行すると、`RULE_EXAMPLE_MISMATCH`で止まる。例と規則が食い違っていることを、文書の段階で見つけている。この失敗を試した場合は、`semantic/sales/unit-price.tei.md` の単価0の例を元の `not-satisfied` に戻し、上の `tei validate` を再実行して `ok` を確認してから先へ進む。二回目の変更も、この検証を通過した作業領域から始める。
+`ok`で終わる。参照用の作業領域に残るRelease契約の警告は、今回追加した規則の失敗を意味しない。**警告が先に出ても、最後が `ok` で終了コード0なら合格である。** 手順2の時点では期待ファイルとの機械的な照合は不要である（表と突き合わせて記録する。**手順2の読みは、手順4の照合のときに `expected-before.json` と突き合わせる**）。例の表の`not-satisfied`を`satisfied`へ書き換えてもう一度実行すると、`RULE_EXAMPLE_MISMATCH`で止まる。例と規則が食い違っていることを、文書の段階で見つけている。この失敗を試した場合は、`semantic/sales/unit-price.tei.md` の単価0の例を元の `not-satisfied` に戻し、上の `tei validate` を再実行して `ok` を確認してから先へ進む。二回目の変更も、この検証を通過した作業領域から始める。
 
 手順2と同じように受注1001・1002・1003を一件ずつ読み直す。変更前と同じ主キーで照合すると、追加した規則 `sales.order_line.unit_price_positive` は受注1001の単価0の明細（`key` 3）だけが `not-satisfied` で、ほかの4行は `satisfied` となる。受注1003には行ごとの答えは増えない。数量の判定と明細番号の一意性は変わらない。データベースもプログラムも変えていない。
 
