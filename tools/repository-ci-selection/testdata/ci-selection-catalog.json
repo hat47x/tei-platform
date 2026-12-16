@@ -728,12 +728,13 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$|^TestTheExactTextCastIsWhatTheCanonicalFormTakes$",
+      "pattern": "^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$|^TestTheExactTextCastIsWhatTheCanonicalFormTakes$|^TestTheGenericStoreDigestsADateAndJSONDetailAttribute$",
       "tests": [
         "TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute",
         "TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown",
         "TestPostgresSaveUnitAgainstIsolatedPostgres",
         "TestTheExactTextCastIsWhatTheCanonicalFormTakes",
+        "TestTheGenericStoreDigestsADateAndJSONDetailAttribute",
         "TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage"
       ]
     },
