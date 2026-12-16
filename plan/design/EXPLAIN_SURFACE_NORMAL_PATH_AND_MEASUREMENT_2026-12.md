@@ -3,6 +3,14 @@
 PR #8883（`tei dsl -explain` の説明面）を起点に、**製品の正規観測路と一致させ、
 認知負担の測定手順を持ち、Notebook と語彙を共有する**ための計画である。
 
+## 節の索引
+
+- [1. 起点と現状](#1-起点と現状実測)
+- [2. 何を達成するか](#2-何を達成するか)
+- [3. 実行順](#3-実行順)
+- [4. 検証コマンド](#4-検証コマンド)
+- [5. 非目標・境界](#5-非目標境界)
+
 ## 1. 起点と現状（実測）
 
 | 事項 | 実測 |
@@ -44,6 +52,10 @@ PR #8883（`tei dsl -explain` の説明面）を起点に、**製品の正規観
 行スコープ・述語・集約実装へ lowering する。客観的な理由がある場合は lowering せず、
 理由と相同の独立Expectedを設計記録に残す。同じ独立Expectedで両実装が一致する試験を持つ。
 
+> **結論は §G-3 に記録**: 本 branch に `internal/notebook` が無く（Go の確認済み）、
+> lowering すべき正本は reference ではなく `internal/semantic` であるため、
+> 本 branch へは lowering を持ち込まない。
+
 ### G-4 Lean 4 による意味保存・型保存（条件 4）
 
 型 chain 解決の停止性と cycle 検出など、現実的な小さな性質から選ぶ。
@@ -63,11 +75,14 @@ PR #8883（`tei dsl -explain` の説明面）を起点に、**製品の正規観
 ```bash
 go build ./cmd/tei
 go test ./reference/tei-dsl-surface -count=1
-go test ./internal/notebook -count=1
-go test ./cmd/tei -run 'TestDsl|TestNotebook' -count=1
+go test ./internal/operations -count=1
+go test ./cmd/tei -run 'TestDsl|TestExplain' -count=1
 go run ./cmd/tei ael check -root . -format text
 go test ./tools/repository-plan-check -count=1
 ```
+
+`go test ./internal/notebook -count=1` は**本 branch では実行できない**（そのディレクトリが
+無い。`feat/p0-4-dsl-notebook` 側で実行する。§G-3）。
 
 ## 5. 非目標・境界
 
@@ -75,3 +90,77 @@ go test ./tools/repository-plan-check -count=1
 - `tei dsl` の `-json` envelope 化（v1）は別 Issue。
 - 他セッションの worktree は読み取り専用。
 - 認知負担の**測定結果**は主張しない（手順のみ）。
+
+---
+
+### 事実（2026-12-16 実測）
+
+| 観測 | 結果 |
+| --- | --- |
+| 本 branch（`feat/dsl-comprehension-20261215`）に `internal/notebook` があるか | **無い**（`go test ./internal/notebook` → directory not found） |
+| 本 branch の `reference/tei-dsl-surface` が述語・集約の評価入口を export するか | **しない**（`git grep "func Eval\|Decide\|Evaluate"` の non-test は `(*Workspace).Decide` のみ。rows→decision は `ops.go` の unexported 側） |
+| `feat/p0-4-dsl-notebook` は何をしているか | その branch 側の notebook 参照実装（本 branch には存在しない経路）が `sharedComparison` を `internal/semantic` の **exported 述語**（`Float64AtMost`・`TruthIsFalse`・`TextNonEmpty`）へ lowering 済み。コメントに「without the Notebook importing a reference package」と明記 |
+
+### したがって lowering しない（客観的理由）
+
+`reference/tei-dsl-surface` は **read-only reference** であり、正本・評価入口ではない。`internal/notebook` が述語を lowering すべき正本は
+`internal/semantic`（型付き数値・真理値・テキストの述語）であり、**notebook branch が既にそこへ lowering している**。
+本 branch へ重複して持ってくることは「意味の正本を重複させる」ことに当たるため行わない。
+
+DSL Surface 側（`ops.go` の `Decide`）は同じ正本を使っている:
+`semantic.ValidationOperator` のある operator は `op.RefutesOnSomeRows`/`op.ConfirmsOnSomeRows` と
+`referenceImplementationExists(implID, rowScoped)` を頼りに決める。**同じ語彙**である。
+
+### 相同の独立 Expected（両実装が一致すること）
+
+notebook branch の `TestReferenceComparisonMatchesNativeOrder`（`dsl_reference_test.go`）:
+数値比較 8 ペア × 4 演算子について、lowering 結果が native comparator と一致することを固定する。
+本 branch ではこの試験は実行できない（`internal/notebook` が無い）ため、**notebook branch 側の試験を相同 Expected として参照する**。
+
+### 本 branch で行うこと（残件）
+
+- 該当なし。G-3 は上記の理由で lowering を行わない。
+- 将来 `internal/notebook` が本 branch に降りてきた場合、`sharedComparison` を本 branch に **複製せず**
+  `internal/semantic` の述語を使う形で統合する（notebook branch と同じ形）。
+
+---
+
+### 環境の事実（2026-12-16 実測）
+
+| 観測 | 結果 |
+| --- | --- |
+| `lean` / `lake` | **インストールされていない**（`Get-Command lean` / `lake` ともに無し） |
+| リポジトリに Lean 4 のコード・lakefile | **無い**（`*.lean` を再帰探索して 0 件） |
+| リポジトリ自身の位置づけ | `plan/design/QUERY_STRUCTURAL_MODEL_AND_FIXTURE_WORKBENCH_2026-10.md` は外部 Lean 4 成果（provenance-lean v1.2.0）を「**TEI向け実装・テストデータ生成器・全SQL意味の正本ではない**ため、P3以降の比較対象とする」と明記 |
+
+### したがって
+
+Lean 4 による証明は**ツールチェーンが無いため未実施**である。されど目標にある「人間の認知負担が実際に減るかを具体的に確かめる」ことと、
+「意味保存・型保存の検証」は別の問いであり、後者はこの環境でも検証できる。
+
+### 代わりに行った検証（型 chain 解決の停止性と cycle 検出）
+
+型の `Underlying` は「別の型へのポインタ」または空である。したがって **n 個の型の宣言全体は
+有限に列挙できる**（各頂点が n+1 個の取り得る値を持つので、グラフ数は (n+1)^n）。
+この全列挙は、証明支援ツールが無くても「すべての宣言について」検証できる根拠である。
+
+| 試験 | 何を固定するか |
+| --- | --- |
+| `TestTypeChainResolutionMatchesIndependentExpected` | n=4 の**全 5^4 = 625 グラフ**について、`explainTypes` の chain・cycle が、グラフを独立に歩いた期待値と一致 |
+| `TestTheChainResolverTerminatesOnEveryGraph` | chain の長さが訪問し得る型数を超えない（停止性） |
+| `TestACycleNamesItsClosingType` | cycle が報告されたとき、chain の終点がループを閉じる型の id である（reviewer が辿れる） |
+
+期待値は**実装とは別に書いた**ポインタウォーク（`independentChain`）であり、実装を読んでいない。
+
+### この検証が主張しないこと（境界）
+
+- **証明ではない**。有限空間の全数検査であり、5 頂点のグラフについては何も言わない。
+- Lean 4 による**命題の証明**は未実施。将来 Lean が入った場合の対象は、
+  この列挙と同じ命題を一般的な n について述べたものである。
+
+### 認知負担（G-2）との関係
+
+`TestACycleNamesItsClosingType` は「cycle」フラグだけでは reviewer がどの辺で閉じているかを
+手で探さなければならない、という認知負担を潰す。これは G-2 の測定手順
+（`docs/dsl-explanation-measurement-protocol.md`）の「誤り発見に要した参照回数」を減らす
+候補の一つである。**ただし測定は未実施であり、ここでは主張しない。**
