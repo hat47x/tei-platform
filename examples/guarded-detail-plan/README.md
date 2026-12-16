@@ -24,6 +24,18 @@ go run ./cmd/tei validate -workspace examples/guarded-detail-plan/workspace
 go run ./cmd/tei run-plan -workspace examples/guarded-detail-plan/workspace -run-plan sales.customer.save_plan -input customer_id=C-1
 ```
 
+## 実行を求めた場合も同じ場所で止まる
+
+`-execute` を付けて実行を求めても、**段の手前で止まり、その段は走りません**。run の判定は「開始」で、その後の段が `blocked` になります。
+
+```sh
+go run ./cmd/tei run-plan -workspace examples/guarded-detail-plan/workspace \
+  -run-plan sales.customer.save_plan -input customer_id=C-1 \
+  -run-log run.jsonl -application app -execute
+```
+
+`run.jsonl` には、開始の記録（`running`）と、段を実行しなかった記録（`blocked`、理由は宣言名）が残ります。**能力を呼ぶ記録（`resolved`）は残りません。** この挙動は `cmd/tei/cli_run_plan_requirements_test.go` が固定しています。
+
 ## 構成
 
 | ファイル | 内容 |
