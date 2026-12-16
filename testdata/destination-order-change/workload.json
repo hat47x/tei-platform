@@ -94,6 +94,14 @@
         "fix": "#8975"
       },
       {
+        "stage": "first-change 手順2・手順5",
+        "symptom": "手順2と5が渡す application・pattern・environment・reader・rule のIDは作業領域の宣言から取る長い値だが、打ち間違えたときの拒否は『見つかりません』だけで、選べる値を述べていなかった。読者は正しいIDを推測するしかない",
+        "firstUserRisk": "IDは手元の値から導けないため、誤りに気づいても次に打つ値が分からない。作業領域を変えた読者ほどここで止まる",
+        "remedy": "拒否に宣言済みの候補を名指すようにした（application・pattern・environment・rule・reader）。一覧は整列し、別Applicationのpatternや誤字そのものは候補に混ぜない。手順書にも、ID誤りで一覧が返ることと、readerの一覧を取るtarget-readersの使い方を書いた。5種類の誤りを実CLIで実測し、6つめ（-input）は既に必要な入力を名指していた",
+        "status": "fixed",
+        "fix": "#8985 / #8998 / #9000 / #9004 / #9008 / #9013"
+      },
+      {
         "stage": "first-change 用意（Windows）",
         "symptom": "生成された実行ファイルに拡張子が無いため PowerShell から ./tei や生成アプリを直接起動できない。PowerShell の > リダイレクトは UTF-16LE を書くため、そのまま psql -f へ渡すとSQLが空になる",
         "firstUserRisk": "手順書はPOSIXのシェルで書かれており、Windowsでは同じ行がそのままでは動かない",
