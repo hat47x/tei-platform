@@ -233,3 +233,36 @@ func TestConcurrentIssuersOfOneRuleGetDistinctNumbers(t *testing.T) {
 		}
 	}
 }
+
+// TestIssueRefusesABusinessDateOutsideStdDate checks that a date std.date does
+// not have, and the day of Go's zero time, are refused before the counter moves.
+func TestIssueRefusesABusinessDateOutsideStdDate(t *testing.T) {
+	ctx := context.Background()
+	contract := allowed(2, numbering.ResetNever)
+	contract.DatePart = numbering.DatePartDay
+	store := numbering.NewMemoryCounterStore()
+	for _, date := range []time.Time{
+		{},
+		time.Date(1, 1, 1, 0, 0, 0, 1, time.UTC),
+		time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(-1, 12, 31, 0, 0, 0, 0, time.UTC),
+		time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC),
+	} {
+		if number, err := contract.Issue(ctx, store, "order", date); !errors.Is(err, numbering.ErrNumbering) || number != "" {
+			t.Fatalf("%s: %q err=%v", date, number, err)
+		}
+	}
+	if _, version, _ := store.Load(ctx, "order"); version != 0 {
+		t.Fatalf("a refused date advanced the counter to version %d", version)
+	}
+	for date, want := range map[string]string{"0001-01-02": "0001010201", "9999-12-31": "9999123101"} {
+		parsed, err := time.Parse("2006-01-02", date)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store := numbering.NewMemoryCounterStore()
+		if number, err := contract.Issue(ctx, store, "order", parsed); err != nil || number != want {
+			t.Fatalf("%s: %q err=%v", date, number, err)
+		}
+	}
+}

@@ -52,7 +52,8 @@ type Declaration struct {
 // when it restarts, or whether a number may go missing. The last two are business
 // meaning, so nothing fills them in. The prefix, the check digit, the date part,
 // and the overflow column are optional; an empty column means no prefix, no check
-// digit, and no date in the number.
+// digit, and no date in the number. A numbering role on two attributes is
+// refused: the declaration order must not decide which one is meant.
 func Resolve(world ir.World, dataID core.CanonicalID) (Declaration, error) {
 	for _, namespace := range world.Semantics {
 		for _, data := range namespace.Data {
@@ -60,7 +61,15 @@ func Resolve(world ir.World, dataID core.CanonicalID) (Declaration, error) {
 				continue
 			}
 			declaration := Declaration{DataID: data.ID}
+			seen := map[string]core.CanonicalID{}
 			for _, attribute := range data.Attributes {
+				switch attribute.Role {
+				case RoleCounter, RoleDigits, RolePrefix, RoleCheck, RoleOverflow, RoleDatePart, RoleReset, RoleGaps, RoleRule:
+					if first, ok := seen[attribute.Role]; ok {
+						return Declaration{}, fmt.Errorf("numbering data %s declares %s on both %s and %s; declare it on one attribute", dataID, attribute.Role, first, attribute.ID)
+					}
+					seen[attribute.Role] = attribute.ID
+				}
 				switch attribute.Role {
 				case RoleCounter:
 					declaration.Counter = attribute.ID

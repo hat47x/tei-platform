@@ -214,3 +214,20 @@ func TestBindSaysHowToMigrateALegacyWrapRowInOneStep(t *testing.T) {
 		}
 	}
 }
+
+// TestResolveRefusesARoleDeclaredTwice checks that the declaration order never
+// picks between two attributes of one numbering role.
+func TestResolveRefusesARoleDeclaredTwice(t *testing.T) {
+	for _, role := range []string{
+		numbering.RoleCounter, numbering.RoleDigits, numbering.RolePrefix, numbering.RoleCheck,
+		numbering.RoleOverflow, numbering.RoleDatePart, numbering.RoleReset, numbering.RoleGaps, numbering.RoleRule,
+	} {
+		world := numberingWorld()
+		data := &world.Semantics[0].Data[0]
+		data.Attributes = []semantic.Attribute{{ID: "seq.number.first", Role: role}, {ID: "seq.number.second", Role: role}}
+		_, err := numbering.Resolve(world, "seq.number")
+		if err == nil || !strings.Contains(err.Error(), "on both seq.number.first and seq.number.second") {
+			t.Fatalf("%s: err=%v", role, err)
+		}
+	}
+}
