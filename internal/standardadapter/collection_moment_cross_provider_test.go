@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"os"
+	"strings"
 	"testing"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -146,6 +147,86 @@ func TestAMomentDigestsTheSameAcrossProvidersAndSessions(t *testing.T) {
 		t.Fatalf("PostgreSQL holds %q, want the same instant the SQLite row holds", pgStored)
 	}
 	t.Logf("both providers hold the same instant: %s", pgStored)
+
+	// --- The WRITE half: a stated moment is bound as its canonical text -----
+	// The digest above is the guard of the save; this states the same set with a
+	// moment text that carries an offset, so the binding path (not only the
+	// reading path) is measured on both providers.
+	sqliteAdapter.OutcomeWords = standardadapter.Outcomes{Updated: "saved", Conflict: "conflict"}
+	savedSet := []map[string]any{{
+		"school.enrollment.enrollment_id": int64(10),
+		"school.enrollment.student_id":    int64(500),
+		"school.enrollment.status":        "graded",
+		// The same instant, stated in another zone: the canonical form makes it
+		// the same stored instant.
+		"school.enrollment.recorded_at": "2026-11-30T21:00:00+09:00",
+	}}
+	sqliteSaved, err := sqliteAdapter.Invoke(ctx, "school.enrollment.save_all_direct", detailInput(sqliteDigest, savedSet))
+	if err != nil {
+		t.Fatalf("save the moment set on SQLite: %v", err)
+	}
+	if string(sqliteSaved.Outcome) != "saved" {
+		t.Fatalf("SQLite moment save outcome=%q, want saved", sqliteSaved.Outcome)
+	}
+
+	pgSaveDB, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open PostgreSQL for the save: %v", err)
+	}
+	defer pgSaveDB.Close()
+	pgSaveDB.SetMaxOpenConns(1)
+	pgSaveAdapter, err := standardadapter.NewCollection(momentCollectionWorld(), pgSaveDB, standardadapter.PostgresDialect(), "school_core")
+	if err != nil {
+		t.Fatalf("compose the PostgreSQL adapter for the save: %v", err)
+	}
+	pgSaveAdapter.OutcomeWords = standardadapter.Outcomes{Updated: "saved", Conflict: "conflict"}
+	pgSaved, err := pgSaveAdapter.Invoke(ctx, "school.enrollment.save_all_direct", detailInput(pgDigests["UTC"], savedSet))
+	if err != nil {
+		t.Fatalf("save the moment set on PostgreSQL: %v", err)
+	}
+	if string(pgSaved.Outcome) != "saved" {
+		t.Fatalf("PostgreSQL moment save outcome=%q, want saved", pgSaved.Outcome)
+	}
+
+	// The independent readers: both stored the ONE instant the canonical text
+	// names, even though the caller stated it in +09:00.
+	var sqliteSavedInstant string
+	if err := sqliteDB.QueryRowContext(ctx, `SELECT recorded_at FROM moment_enrollments WHERE enrollment_id = 10`).Scan(&sqliteSavedInstant); err != nil {
+		t.Fatalf("read the saved SQLite moment: %v", err)
+	}
+	if sqliteSavedInstant != "2026-11-30T12:00:00.000000Z" {
+		t.Fatalf("SQLite stored %q after the save, want the canonical text of the stated instant", sqliteSavedInstant)
+	}
+	var pgSavedInstant string
+	if err := setup.QueryRowContext(ctx,
+		`SELECT to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+		 FROM public.moment_enrollments WHERE enrollment_id = 10`).Scan(&pgSavedInstant); err != nil {
+		t.Fatalf("read the saved PostgreSQL moment: %v", err)
+	}
+	if pgSavedInstant != "2026-11-30T12:00:00.000000Z" {
+		t.Fatalf("PostgreSQL stored %q after the save, want the same instant SQLite stored", pgSavedInstant)
+	}
+	t.Logf("a stated +09:00 moment was saved as the same instant on both providers: %s", pgSavedInstant)
+
+	// A zone-less moment text is refused by the binding, named, and nothing is
+	// stored: the product does not guess the zone.
+	refusedSet := []map[string]any{{
+		"school.enrollment.enrollment_id": int64(10),
+		"school.enrollment.student_id":    int64(501),
+		"school.enrollment.status":        "graded",
+		"school.enrollment.recorded_at":   "2026-11-30 12:00:00",
+	}}
+	afterSaveDigest, err := sqliteAdapter.StoredDigest(ctx, "school.enrollment.save_all_direct", int64(1))
+	if err != nil {
+		t.Fatalf("read the digest after the save: %v", err)
+	}
+	_, zoneLessErr := sqliteAdapter.Invoke(ctx, "school.enrollment.save_all_direct", detailInput(afterSaveDigest, refusedSet))
+	if zoneLessErr == nil {
+		t.Fatalf("a zone-less moment was saved; the zone would have had to be guessed")
+	}
+	if !strings.Contains(zoneLessErr.Error(), "DETAIL_DIGEST_VALUE_TYPE") || !strings.Contains(zoneLessErr.Error(), "moment") {
+		t.Fatalf("the zone-less refusal does not name the moment value type: %v", zoneLessErr)
+	}
 }
 
 // momentCollectionWorld is the collection fixture with one moment attribute
