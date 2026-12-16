@@ -86,9 +86,9 @@ func run() error {
 			return fmt.Errorf("ping existing database: %w", err)
 		}
 
-		// A migration this binary can apply and this database has not applied
-		// is a state to report, not to paper over: the caller runs migrate.
-		if err := migrateHint(context.Background(), db); err != nil {
+		// A database at another schema version is a state to report, not to
+		// paper over.
+		if err := checkSchemaVersion(context.Background(), db); err != nil {
 			return err
 		}
 

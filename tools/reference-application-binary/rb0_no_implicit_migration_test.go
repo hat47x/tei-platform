@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"database/sql"
 	"fmt"
 	"os"
@@ -144,4 +145,97 @@ func rb0SchemaNames(t *testing.T, db *sql.DB) string {
 		t.Fatalf("SQLite schema rows: %v", err)
 	}
 	return strings.Join(parts, "\n")
+}
+
+// #4657: the read-only diagnosis of a SQLite database refuses another schema
+// version with a reason, and leaves the database files as they were.
+func TestRB0SchemaDiagnosisRefusesAndWritesNothing(t *testing.T) {
+	if os.Getenv("GOOS") != "" || os.Getenv("GOARCH") != "" {
+		t.Skip("requires native generated-binary execution")
+	}
+	ws := l5SQLiteWorkspace(t)
+	migrations := filepath.Join(ws, "databases", "sales-core", "migrations")
+	l5WriteMigration(t, migrations, l5MigrationID, `CREATE TABLE orders (id TEXT PRIMARY KEY, customer_id TEXT, amount TEXT, currency TEXT, created_at TEXT);`)
+	current := l5Build(t, ws)
+
+	l5WriteMigration(t, migrations, "20261299_001", `CREATE TABLE later (id TEXT);`)
+	newer := l5Build(t, ws)
+	if err := os.RemoveAll(filepath.Join(migrations, "20261299_001")); err != nil {
+		t.Fatalf("drop the later version: %v", err)
+	}
+	l5WriteMigration(t, migrations, l5MigrationID, `CREATE TABLE orders (id TEXT PRIMARY KEY);`)
+	changed := l5Build(t, ws)
+
+	for _, journal := range []string{"delete", "wal"} {
+		dir := t.TempDir()
+		at := filepath.Join(dir, "at-current.db")
+		ahead := filepath.Join(dir, "ahead.db")
+		for dsn, binary := range map[string]string{at: current, ahead: newer} {
+			if out, err := l5Run(t, binary, dsn, "migrate"); err != nil {
+				t.Fatalf("migrate: %v, %s", err, out)
+			}
+			db, err := sql.Open("sqlite", dsn)
+			if err != nil {
+				t.Fatalf("open fixture db: %v", err)
+			}
+			if _, err := db.Exec("PRAGMA journal_mode=" + journal); err != nil {
+				t.Fatalf("journal mode %s: %v", journal, err)
+			}
+			db.Close()
+		}
+		empty := filepath.Join(dir, "never-migrated.db")
+		if err := os.WriteFile(empty, nil, 0o644); err != nil {
+			t.Fatalf("create empty db: %v", err)
+		}
+
+		for _, c := range []struct {
+			name, binary, dsn, verb, want string
+		}{
+			{"matching version", current, at, "query", ""},
+			{"unapplied", current, empty, "query", "run `order_entry migrate` first"},
+			{"changed definition", changed, at, "query", "applied from a different definition"},
+			{"changed definition command", changed, at, "command", "applied from a different definition"},
+			{"database ahead", current, ahead, "query", "does not carry (20261299_001)"},
+			{"database ahead command", current, ahead, "command", "does not carry (20261299_001)"},
+		} {
+			args := []string{c.verb, "order_entry.recent_orders", "1"}
+			if c.verb == "command" {
+				args = []string{c.verb, "order_entry.submit_order"}
+			}
+			before := rb0Files(t, dir)
+			out, err := l5Run(t, c.binary, c.dsn, args...)
+			if c.want == "" && err != nil {
+				t.Errorf("%s/%s: %v, %s", journal, c.name, err, out)
+			}
+			if c.want != "" && (err == nil || !strings.Contains(out, c.want)) {
+				t.Errorf("%s/%s: want refusal %q, got %v, %s", journal, c.name, c.want, err, out)
+			}
+			if after := rb0Files(t, dir); after != before {
+				t.Errorf("%s/%s wrote to the database directory:\nbefore %s\nafter  %s", journal, c.name, before, after)
+			}
+		}
+	}
+}
+
+// rb0Files lists every file in dir with its content digest. On a WAL database a
+// reader itself creates or removes the shared-memory index and an empty log, so
+// those two are not writes to the database; a log with content still counts.
+func rb0Files(t *testing.T, dir string) string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read dir: %v", err)
+	}
+	var parts []string
+	for _, e := range entries {
+		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatalf("read file: %v", err)
+		}
+		if strings.HasSuffix(e.Name(), "-shm") || (strings.HasSuffix(e.Name(), "-wal") && len(b) == 0) {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s=%x", e.Name(), sha256.Sum256(b)))
+	}
+	return strings.Join(parts, " ")
 }

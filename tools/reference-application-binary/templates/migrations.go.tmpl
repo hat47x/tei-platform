@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 )
@@ -107,30 +108,6 @@ func appliedMigrations(ctx context.Context, db *sql.DB) (map[string]string, erro
 		return nil, fmt.Errorf("read migration history: %w", err)
 	}
 	return applied, nil
-}
-
-// unappliedMigrations lists the versions this database has not applied, in
-// the order the definition carries them. A migrated database that has not yet
-// created the history table counts every version as unapplied.
-func unappliedMigrations(ctx context.Context, db *sql.DB) ([]string, error) {
-	applied, err := appliedMigrations(ctx, db)
-	if err != nil {
-		// A database without the history table has applied nothing; that is a
-		// state a caller reports, not a read failure to abort on.
-		if strings.Contains(err.Error(), "no such table") {
-			applied = map[string]string{}
-		} else {
-			return nil, err
-		}
-	}
-	var pending []string
-	for _, m := range generatedMigrations {
-		if _, ok := applied[m.ID]; ok {
-			continue
-		}
-		pending = append(pending, m.ID)
-	}
-	return pending, nil
 }
 
 // applyMigrations applies the versions this database has not applied, and only
@@ -310,30 +287,41 @@ func checkViolationRowsT(ctx context.Context, tx *sql.Tx, m generatedMigration) 
 	return nil
 }
 
-// migrateHint reports whether normal operations must refuse to run because a
-// migration this binary can apply has not been applied. It is silent for a
-// definition the binary cannot apply (for example a PostgreSQL-declared one),
-// because a refusal there would tell the caller to run a migrate that cannot
-// succeed either.
-func migrateHint(ctx context.Context, db *sql.DB) error {
-	pending, err := unappliedMigrations(ctx, db)
+// checkSchemaVersion refuses normal operations on a database whose history
+// differs from what this binary expects, and only reads. A pending migration the
+// binary cannot apply (for example a PostgreSQL-declared one) is not reported,
+// because the migrate it would point to cannot succeed either.
+func checkSchemaVersion(ctx context.Context, db *sql.DB) error {
+	applied, err := appliedMigrations(ctx, db)
 	if err != nil {
-		return err
+		// A database without the history table has applied nothing.
+		if !strings.Contains(err.Error(), "no such table") {
+			return err
+		}
+		applied = map[string]string{}
 	}
-	var appliable []string
-	for _, id := range pending {
-		for _, m := range generatedMigrations {
-			if m.ID != id {
-				continue
-			}
-			if m.Dialect == targetDialect && !m.MixedDialects {
-				appliable = append(appliable, id)
-			}
+	var pending []string
+	for _, m := range generatedMigrations {
+		recorded, ok := applied[m.ID]
+		delete(applied, m.ID)
+		switch {
+		case ok && recorded != m.Checksum:
+			return fmt.Errorf("schema version mismatch: migration %s was applied from a different definition (%s, the binary carries %s)", m.ID, recorded, m.Checksum)
+		case !ok && m.Dialect == targetDialect && !m.MixedDialects:
+			pending = append(pending, m.ID)
 		}
 	}
-	if len(appliable) == 0 {
+	if len(applied) > 0 {
+		unknown := make([]string, 0, len(applied))
+		for id := range applied {
+			unknown = append(unknown, id)
+		}
+		sort.Strings(unknown)
+		return fmt.Errorf("schema version mismatch: the database has migration(s) this binary does not carry (%s); use a binary built from the matching Source", strings.Join(unknown, ", "))
+	}
+	if len(pending) == 0 {
 		return nil
 	}
 	return fmt.Errorf("database has %d unapplied migration(s) (%s); run `{{.ApplicationID}} migrate` first",
-		len(appliable), strings.Join(appliable, ", "))
+		len(pending), strings.Join(pending, ", "))
 }
