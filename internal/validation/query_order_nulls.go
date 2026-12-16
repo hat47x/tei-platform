@@ -2,6 +2,7 @@ package validation
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -22,8 +23,9 @@ var (
 // 対象はPostgreSQLとSQLiteのSQLだけである。MySQLやSQL ServerはNULLS指定を構文として持たない。
 //
 // 列がNULLにならないと言えるのは、FROMの表を持つPersistence Mappingがその列を required と
-// 宣言し、かつ外部結合でNULLを補う側にないときだけである。式・解決できない列は
-// NULLになり得るものとして扱う。ORDER BYを持つのに構文を読み切れないSQLは、
+// 宣言し、かつ外部結合でNULLを補う側にないときだけである。並びの名前は出力列名を先に解決する。
+// 式・解決できない列(副問合せ・CTE・Mappingの無い表が出どころになり得る列)と、
+// ROLLUP / CUBE で集計した問合せの列は、NULLになり得るものとして扱う。ORDER BYを持つのに構文を読み切れないSQLは、
 // 検査していないことを ORDER_NULLS_UNVERIFIED の警告で知らせる。
 func validateQueryOrderNulls(w ir.World) []Diagnostic {
 	var out []Diagnostic
@@ -45,8 +47,13 @@ func validateQueryOrderNulls(w ir.World) []Diagnostic {
 			}
 			continue
 		}
+		defaultSchema := "public"
+		if q.Dialect == environment.ProviderSQLite {
+			defaultSchema = "main"
+		}
+		ctes := standard.CTENames(parsed)
 		notNull := func(sub *standard.StandardQuery, c standard.Column) bool {
-			return columnRequired(w.Persistence, sub, c)
+			return columnRequired(w.Persistence, defaultSchema, ctes, sub, c)
 		}
 		for _, d := range standard.CheckOrderNulls(parsed, notNull) {
 			line, col := lineColumn(q.Source, d.Span.Start)
@@ -85,9 +92,10 @@ func nullExtendedScans(q *standard.StandardQuery) ([]*standard.Scan, map[*standa
 	return scans, extended
 }
 
-// columnRequired reports whether every table the column can come from stores it
-// as required and is not on the NULL-filled side of an outer join.
-func columnRequired(mappings []persistence.Mapping, q *standard.StandardQuery, c standard.Column) bool {
+// columnRequired reports whether every source the column can come from is a
+// mapped table, none of them on the NULL-filled side of an outer join, and every
+// mapping of the column declares it required.
+func columnRequired(mappings []persistence.Mapping, defaultSchema string, ctes []string, q *standard.StandardQuery, c standard.Column) bool {
 	scans, extended := nullExtendedScans(q)
 	found := false
 	for _, s := range scans {
@@ -95,11 +103,15 @@ func columnRequired(mappings []persistence.Mapping, q *standard.StandardQuery, c
 		if name == "" {
 			name = s.Source[strings.LastIndex(s.Source, ".")+1:]
 		}
-		if s.SourceKind != "table" || isCTE(q, s.Source) || c.Qualifier != "" && !strings.EqualFold(c.Qualifier, name) {
+		if c.Qualifier != "" && !strings.EqualFold(c.Qualifier, name) {
 			continue
 		}
+		table := mappedTable(mappings, s.Source, defaultSchema)
+		if s.SourceKind != "table" || table == "" || slices.ContainsFunc(ctes, func(n string) bool { return strings.EqualFold(n, s.Source) }) {
+			return false
+		}
 		for _, m := range mappings {
-			if !strings.EqualFold(m.Table, s.Source) {
+			if !strings.EqualFold(m.Table, table) {
 				continue
 			}
 			for _, col := range m.Columns {
@@ -116,13 +128,28 @@ func columnRequired(mappings []persistence.Mapping, q *standard.StandardQuery, c
 	return found
 }
 
-func isCTE(q *standard.StandardQuery, name string) bool {
-	for _, cte := range q.CTEs {
-		if strings.EqualFold(cte.ID, name) {
-			return true
+// mappedTable returns the mapped table name that source refers to, or "" when
+// none does or more than one could. A schema may be written on one side only:
+// an unqualified source matches the only mapped table of that name, and a source
+// in the default schema matches an unqualified mapping.
+func mappedTable(mappings []persistence.Mapping, source, defaultSchema string) string {
+	found := ""
+	for _, m := range mappings {
+		if strings.EqualFold(m.Table, source) {
+			return m.Table
+		}
+		if strings.Contains(source, ".") {
+			if strings.EqualFold(defaultSchema+"."+m.Table, source) {
+				found = m.Table
+			}
+		} else if strings.EqualFold(m.Table[strings.LastIndex(m.Table, ".")+1:], source) {
+			if found != "" && !strings.EqualFold(found, m.Table) {
+				return ""
+			}
+			found = m.Table
 		}
 	}
-	return false
+	return found
 }
 
 func lineColumn(src string, offset int) (line, col int) {

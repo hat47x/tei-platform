@@ -240,14 +240,13 @@ func isDigit(b byte) bool  { return b >= '0' && b <= '9' }
 func (p *parser) peek() token { return p.tokens[p.pos] }
 func (p *parser) next() token {
 	t := p.tokens[p.pos]
-	p.pos++
+	if t.kind != tokEOF { // never step past EOF, so peek stays in range
+		p.pos++
+	}
 	return t
 }
 func (p *parser) backup() { p.pos-- }
 func (p *parser) expect(k tokenKind) (token, error) {
-	if p.pos >= len(p.tokens) {
-		return token{}, fmt.Errorf("unexpected end of input")
-	}
 	t := p.next()
 	if t.kind != k {
 		return t, fmt.Errorf("expected token %d at %d, got %s", k, t.pos, t.text)
@@ -573,7 +572,7 @@ func (p *parser) parseFrom(b *queryBuilder) (*Scan, error) {
 	for {
 		join, jerr := p.parseJoinClause(b)
 		if jerr != nil {
-			break
+			return nil, jerr
 		}
 		if join == nil {
 			break

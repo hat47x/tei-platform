@@ -19,14 +19,26 @@ func CheckOrderNulls(q *StandardQuery, notNull func(*StandardQuery, Column) bool
 	var out []Diagnostic
 	queryContains(q, map[*StandardQuery]bool{}, func(q *StandardQuery) bool {
 		var items []ProjectItem
-		compound := false
+		compound, grouped := false, false
 		for _, n := range q.Nodes {
 			switch v := n.(type) {
 			case *Project:
 				items = v.Items
 			case *Union:
 				compound = true
+			case *Aggregate:
+				// ROLLUP and CUBE add subtotal rows that hold NULL in the grouped
+				// columns. GROUPING SETS does not parse, so it never gets here.
+				for _, g := range v.Grouping {
+					if f, ok := g.(*FunctionCall); ok && (f.Name == "rollup" || f.Name == "cube") {
+						grouped = true
+					}
+				}
 			}
+		}
+		columnNotNull := notNull
+		if grouped {
+			columnNotNull = nil
 		}
 		for _, n := range q.Nodes {
 			sort, ok := n.(*Sort)
@@ -34,7 +46,7 @@ func CheckOrderNulls(q *StandardQuery, notNull func(*StandardQuery, Column) bool
 				continue
 			}
 			for _, k := range sort.Keys {
-				if k.NullsFirst != nil || (!compound && keyNeverNull(q, outputExpr(k.Expr, items), notNull)) {
+				if k.NullsFirst != nil || (!compound && keyNeverNull(q, outputExpr(k.Expr, items), columnNotNull)) {
 					continue
 				}
 				out = append(out, Diagnostic{
@@ -50,7 +62,22 @@ func CheckOrderNulls(q *StandardQuery, notNull func(*StandardQuery, Column) bool
 	return out
 }
 
-// outputExpr follows a key that names a select item, by position or by alias.
+// CTENames returns every CTE name declared anywhere in q: an inner query can
+// read an outer CTE that shadows a table of the same name.
+func CTENames(q *StandardQuery) []string {
+	var names []string
+	queryContains(q, map[*StandardQuery]bool{}, func(q *StandardQuery) bool {
+		for _, cte := range q.CTEs {
+			names = append(names, cte.ID)
+		}
+		return false
+	})
+	return names
+}
+
+// outputExpr follows a key that names a select item, by position or by output
+// column name (which SQL resolves before the columns of the FROM tables). It
+// returns nil when the item cannot be told apart.
 func outputExpr(e Expr, items []ProjectItem) Expr {
 	switch v := e.(type) {
 	case *Literal:
@@ -68,14 +95,34 @@ func outputExpr(e Expr, items []ProjectItem) Expr {
 		return nil
 	case *Column:
 		if v.Qualifier == "" {
+			var found []Expr
 			for _, item := range items {
-				if strings.EqualFold(item.Alias, v.Name) {
-					return item.Expr
+				if strings.EqualFold(outputName(item), v.Name) {
+					found = append(found, item.Expr)
 				}
+			}
+			if len(found) == 1 {
+				return found[0]
+			}
+			if len(found) > 1 {
+				return nil
 			}
 		}
 	}
 	return e
+}
+
+func outputName(item ProjectItem) string {
+	if item.Alias != "" {
+		return item.Alias
+	}
+	switch v := item.Expr.(type) {
+	case *Column:
+		return v.Name
+	case *FunctionCall:
+		return v.Name
+	}
+	return ""
 }
 
 func keyNeverNull(q *StandardQuery, e Expr, notNull func(*StandardQuery, Column) bool) bool {

@@ -60,7 +60,7 @@ SQL方言の共通契約（`internal/database/sqlgen`）が何を吸収し、何
 
 ## 4a. 問合せの並びのNULL指定と文字列の順（#5800）
 
-`tei validate`は、`sql postgres`と`sql sqlite`の問合せで、NULLになり得る並びのキーに`NULLS FIRST`／`NULLS LAST`がなければ`ORDER_NULLS_UNSPECIFIED`のエラーにする。NULLにならないと扱うのは、Persistence Mappingが`required`と宣言し、外部結合でNULLを補う側にない列と、NULL以外の定数だけである。式と集合操作の並びはNULLになり得るものとして扱う。
+`tei validate`は、`sql postgres`と`sql sqlite`の問合せで、NULLになり得る並びのキーに`NULLS FIRST`／`NULLS LAST`がなければ`ORDER_NULLS_UNSPECIFIED`のエラーにする。NULLにならないと扱うのは、Persistence Mappingが`required`と宣言し、外部結合でNULLを補う側にない列と、NULL以外の定数だけである。式と集合操作の並びはNULLになり得るものとして扱う。並びの名前は出力列名を先に解決する。出どころを決められない列（副問合せ・CTE・Mappingの無い表が関わる）と、`ROLLUP`／`CUBE`で集計した問合せの列も同じである。表のschema修飾が片側だけのときは、SQLが無修飾なら同名のMappingが一つだけの場合に、Mappingが無修飾ならSQLが既定schema（`public`／`main`）の場合に、同じ表とみなす。
 
 次は未対応である。
 
