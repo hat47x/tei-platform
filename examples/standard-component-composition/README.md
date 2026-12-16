@@ -11,7 +11,7 @@
 | 項目群のData scope | `item-group person data org.person` | その群の属性は指定Dataのものだけ |
 | 同一部品alias | loginの`subject.subjectId of principal.principalId` | 一つの属性を二つの項目が共有し、`aliasOf`が参照元を示す |
 | 部品間aliasとrequires | organizationの`principal.subjectId of tei.std.login/subject.subjectId`、`requires tei.std.login v1.0.0` | 別部品のBindingから同じ属性を引き、`requires`が`resolved`になる |
-| 機能の合成 | loginの`capability auth.session.start`・`validation auth.session.started_at_required`、organizationの`pattern case_workbench.assign`、approvalの`capability org.approval.decide`・`pattern case_workbench.approve`・`validation org.approval.actor_not_applicant` | `composition`が`declared`で、機能は`injected` |
+| 機能の合成 | loginの`capability auth.session.start`・`validation auth.session.started_at_required`、organizationの`pattern case_workbench.assign`、approvalの`capability org.approval.decide`・`pattern case_workbench.approve`・`capability org.delegation.grant` | `composition`が`declared`で、機能は`injected` |
 
 部品の宣言は一つのまま、案件が変えるのはBindingと、案件側の意味Data・Database alias・時計だけである。
 
@@ -42,11 +42,31 @@ go run ./cmd/tei standard-bindings -workspace examples/standard-component-compos
 - `tei.std.login` は `resolved`、`requires` は空、`auth.login` の `composition` は capability と validation の2件で `declared`。
 - `tei.std.organization` は `partial`（optional の `validTo` だけが未結合）、`requires` は `tei.std.login` が `resolved` で `binding` は `case_workbench->tei.std.login@1.0.0`。`org.assign` の `composition` は pattern の1件。
 - `tei.std.approval` は `resolved`。`requires` は `tei.std.organization` と `tei.std.login` の2件で、どちらも `resolved`。
-  4つの項目群はすべて `resolved`。`approval.decide` の `composition` は capability `org.approval.decide`・
-  pattern `case_workbench.approve`・validation `org.approval.actor_not_applicant` の3件で `declared`。
-  `approval.derive_candidates` は Effectを宣言しない capability `org.approval.derive_candidates` を名指す。
+  4つの項目群はすべて `resolved`。`approval.decide` の `composition` は capability `org.approval.decide` と
+  pattern `case_workbench.approve` の2件で `declared`。`approval.derive_candidates` は Effectを宣言しない
+  capability `org.approval.derive_candidates` を名指す。`approval.grant_delegation` は
+  capability `org.delegation.grant`（`effect create org.delegation`）と pattern `case_workbench.grant_delegation` を名指す。
 - 診断は0件、終了コード0。
 - `validTo` の `proposals` には `org.assignment` の `std.date` 属性が候補として並ぶ（結合ではない）。
+
+## 自己承認の規則はどこにあるか
+
+「承認者が申請者でない」という規則は、**この例のvalidationには書けない**。TEIのvalidation述語
+`positive` は数値属性を前提とし、`unique` は関係の一意性を述べるだけで、`subject_ref` の
+大小・不一致を表す述語は現状ない。したがって`org.approval_case.applicant`に
+`positive` を付けても「申請者が正の数」という別の意味になり、かつ`tei validate`が
+`SEMANTIC_VALIDATION_POSITIVE_REQUIRES_NUMERIC_ATTRIBUTE`で拒否する。
+
+この規則の正本は `orgaccess.DecideApproval` であり、申請者と実行者が一致すれば
+`ReasonSelfApproval` で拒否する（`ineligible`）。出荷の実行ゲートでは
+`OrgAccessPreconditions` がその判定を停止条件として読む。
+つまり**規則は判定機関に一つだけあり、この例は意味Dataと部品の形だけを提供する**。
+
+`tei validate -workspace examples/standard-component-composition` は、#8875に属する
+既存の2件（`org.assign` capability未定義・`auth.session.started_at_required`の
+`positive`/`std.datetime`不沿）で終了コード1のままである。
+`cmd/tei/cli_approval_example_validate_test.go` がその2件を名指しで固定し、
+3件目を増やせば落ちる。
 
 ## 何が案件固有か
 

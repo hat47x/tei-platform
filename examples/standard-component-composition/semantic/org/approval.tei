@@ -40,6 +40,8 @@ capability org.approval.decide {
     effect create org.approval_action
 }
 
-validation org.approval.actor_not_applicant positive {
-    attribute org.approval_case.applicant
+capability org.delegation.grant {
+    input delegation org.delegation
+    output org.delegation
+    effect create org.delegation
 }

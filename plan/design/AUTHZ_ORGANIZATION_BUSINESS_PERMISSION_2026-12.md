@@ -360,6 +360,12 @@ principalとPersonの対応は配備が決める。
 `policy_role`の`include_responsibility` / `include_supervisor`（既定`false`）と
 `ApproverBasesByPolicyRole`でこれを**配備の明示宣言に限って**有効化できるようにした。
 宣言が無ければ従来どおりrole根拠だけで、既存配備の意味は変わらない。
+加えて、**#8951より前に作られた2列だけの`policy_role`を持つ配備**でも`LoadBinding`は失敗しない。
+`loadPolicyRoles`は`information_schema`で列の有無を読んでからSELECTするため、
+列が無ければ従来の2列を読み、basesは未宣言として扱う
+（`TestCaseDatabaseLoadsAPolicyRoleTableWithoutTheBasesColumns`が列を落とした表で実PostgreSQL検証する）。
+#8961は、この fallback が無かったために旧スキーマの配備で`LoadBinding`が
+「read policy-role mapping」で失敗していたことを記録している。
 `TestOrgAccessBindingForwardsOptionalApproverBases`は、未宣言がrole根拠のままであること、
 `Responsibility`宣言が責任候補だけを、`Supervisor`宣言が上司候補だけを追加し互いに混同しないことを、
 期待値として`orgaccess`の規則（`eligible/responsibility`・`eligible/supervisor`・
@@ -437,12 +443,20 @@ PR #8954が`examples/standard-component-composition`へ`tei.std.approval`を追�
 | `approver` | `org.assignment` | 承認候補を導く組織役割。`tei.std.organization/assignment.*`のaliasで属性を共有する |
 
 機能は`approval.derive_candidates`（query、Effectを宣言しないCapabilityを名指す）と
-`approval.decide`（command、`capability org.approval.decide`＋`pattern case_workbench.approve`＋
-`validation org.approval.actor_not_applicant`）。`requires`は`tei.std.organization`と`tei.std.login`。
+`approval.decide`（command、`capability org.approval.decide`＋`pattern case_workbench.approve`）と
+`approval.grant_delegation`（command、`capability org.delegation.grant`＋`pattern case_workbench.grant_delegation`。
+`org.delegation.grant`は`effect create org.delegation`を宣言する）。`requires`は`tei.std.organization`と`tei.std.login`。
 `go run ./cmd/tei standard-bindings -workspace examples/standard-component-composition`は
 終了コード0・診断0件で、`tei.std.approval`は`resolved`、`requires`2件と項目群4件もすべて`resolved`、
-`approval.decide`の`composition`は3件とも`declared`。既存の`tei.std.login`（`resolved`）と
+`approval.decide`の`composition`は2件、`approval.grant_delegation`も2件とも`declared`。既存の`tei.std.login`（`resolved`）と
 `tei.std.organization`（`partial`、optionalの`validTo`のみ未結合）は変更しない。
+
+**「承認者が申請者でない」という規則はvalidationに書けない**: TEIのvalidation述語は
+`positive`（数値属性前提）と`unique`（関係の一意性）だけであり、`subject_ref`の不一致を表す述語が無い。
+#8954が`positive`を`org.approval_case.applicant`に付けたのは誤りで、
+「申請者が正の数」という別の意味になっていたうえ`tei validate`が拒否していた。
+この規則の正本は`orgaccess.DecideApproval`の自己承認拒否（`ReasonSelfApproval`→`ineligible`）であり、
+§9.7の`OrgAccessPreconditions`がそれを停止条件として読む。**規則は判定機関に一つだけある。**
 
 **この部品化が意味しないこと**: `Injection: injected`は「宣言上、必須項目とContextが揃い、
 名指した既存宣言と矛盾しない」ことだけを意味する。承認できること・Grantがあること・
@@ -523,6 +537,12 @@ orgaccess Dataset用のDSN・DBを用意した。DPR-Gateの検査対象package�
   承認成功と読まない。配備の実値mapping（principal→Person等）も引き続き配備が明示する。
 
 ## 11. 次の最小差分
+
+- **§9.7の実行ゲートは実装済み（#8999）**。`internal/execution/org_access_preconditions.go` が
+  `orgaccess.Decision`を`PreconditionFunc`へ写し、実PostgreSQLの`RunPlan`で止まる/通ることを検証した。
+  残るは**本番の呼出し元**である: organization recordsから`OrgAccessDecisions`を組み立てる経路が無いため、
+  このadapterは試験からのみ呼ばれる（`tools/reference-declared-mechanism-wiring`の基準に記録済み）。
+  製品CLIまたはHostが組織recordsを読んでdecisionsを供給するのが次の配線である（#1174/#2386）。
 
 0. **製品CLI入口**。`tools/reference-order-assist-provider-offline approve`は実org Dataset・実oapo Case/policy/delegationを読み、orgaccess preflight→既存Server runtime authorization→approval_action/Case commitまで実CLIで通る（§9.5）。これはreference toolであり、**出荷`tei`コマンドには未接続**。製品入口を足す場合は、既存`cli_contract`・help・失敗コード・`authorityLimits`に従い、第二の認可Engineを作らない。
 1. **実PostgreSQLのDataset読み取り（実装済み、§9.3）**。次は大規模組織のScope（全件か対象OrgUnit/Personか）、複数Host間の一貫性、Deployment移行手順をOwner判断で扱う。

@@ -123,7 +123,9 @@ TEI_ORGACCESS_PG_DSN="$APPROVED_ORDER_ASSIST_DSN" \
 `include_responsibility` / `include_supervisor`（既定`false`）を持ち、配備が明示した時だけ
 上の候補導出拡張が有効になる。mapping表にこれらの列が無い既存配備は、移行手順で列を足すまで
 role根拠のまま動く。`oapo`表は作成せず、Ownerの移行手順に任せる。
-
+`loadPolicyRoles` は`information_schema`で列の有無を読んでからSELECTするため、
+#8951より前の2列だけの`policy_role`を持つ配備でも`LoadBinding`は失敗しない
+（`TestCaseDatabaseLoadsAPolicyRoleTableWithoutTheBasesColumns` が列を落とした表で実PostgreSQL検証する）。
 試験 `TestCaseDatabaseReadsTheExistingTablesAndMappings` は、使い捨てPostgreSQLに
 最小の`oapo`表とmapping表を作り、caseの`quote_digest`・`tenant`・`amount_minor`・
 `policy_version`・`stage`、policy JSON、delegation行を実際にSELECTする。`binding.Case`→
