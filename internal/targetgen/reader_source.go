@@ -259,17 +259,27 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 	if err != nil {
 		return readerRead{}, fmt.Errorf("reader %s could not read the result columns: %w", readerID, err)
 	}
-	// The query's result must carry every column the declaration maps. A
-	// query whose shape no longer matches the declaration would put a value
-	// in the wrong Attribute, so it is refused rather than read.
+	// The query's result must carry every column the declaration maps, exactly
+	// once. A query whose shape no longer matches the declaration would put a
+	// value in the wrong Attribute, so it is refused rather than read; a query
+	// that returns a declared column twice is refused for the same reason, because
+	// the read then cannot say which of the two values the declaration means.
 	position := make(map[string]int, len(columns))
+	occurrences := make(map[string]int, len(columns))
 	for i, name := range columns {
 		position[name] = i
+		occurrences[name]++
 	}
 	for _, column := range readerColumns {
-		if _, ok := position[column.Column]; !ok {
+		switch occurrences[column.Column] {
+		case 0:
 			rows.Close()
 			return readerRead{}, fmt.Errorf("reader %s: the query does not return the declared column %q", readerID, column.Column)
+		case 1:
+		default:
+			rows.Close()
+			return readerRead{}, fmt.Errorf("reader %s: the query returns the declared column %q %d times, so the read cannot say which value the declaration means",
+				readerID, column.Column, occurrences[column.Column])
 		}
 	}
 	var out []readerRow
