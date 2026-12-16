@@ -32,6 +32,12 @@ reference/standard-crud/workspace/
       └─ persistence/order-archive.tei
 ```
 
+## 保存先が複数ある Data（archive 構成）は意図した曖昧さ
+
+`sales.order` は `sales_core` と `sales_archive` の二つに保存先があり、`list` が `conflict` になります。これは直すべき不具合ではなく、意図した曖昧さの負例です。標準の操作は導出されず、曖昧として診断されます（根拠は #2611 の判断1・2）。
+
+直し方は、Operation の宣言か Composition で、書込み先を契約に明示することです。実行用の形は #8871 の fixture（Studio入口の実PostgreSQL試験が使う実行用ワークスペース）を見てください。この作業領域は負例のまま変えません。
+
 ## 実行
 
 ```sh
