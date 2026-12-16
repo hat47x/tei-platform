@@ -88,20 +88,24 @@ func TraceGeneration(dir string) (GenerationTrace, error) {
 	if !exists {
 		return GenerationTrace{}, fmt.Errorf("no published generation in %s: %s and %s are absent", dir, ManifestName, InputRecordName)
 	}
-	byID := make(map[string]*TracedRule, len(input.Rules))
-	var rules []TracedRule
+	rules := make([]TracedRule, 0, len(input.Rules))
 	for _, pin := range input.Rules {
-		rule := TracedRule{
+		rules = append(rules, TracedRule{
 			ID:           pin.Subject.ID,
 			Kind:         pin.Subject.Kind,
 			ArtifactPath: pin.ArtifactPath,
 			Range:        pin.Range,
 			Digest:       pin.Digest,
-		}
-		rules = append(rules, rule)
-		byID[rule.ID] = &rules[len(rules)-1]
+		})
 	}
 	sort.Slice(rules, func(i, j int) bool { return rules[i].ID < rules[j].ID })
+	// Store indices only after the final slice layout has been established.
+	// Pointers into an append-growing/sorted slice can point to old storage or
+	// to a different Rule, silently corrupting the forward trace.
+	byID := make(map[string]int, len(rules))
+	for i := range rules {
+		byID[rules[i].ID] = i
+	}
 
 	var members []TracedMember
 	var unlinked []string
@@ -110,12 +114,16 @@ func TraceGeneration(dir string) (GenerationTrace, error) {
 		if err != nil {
 			return GenerationTrace{}, err
 		}
+		linked := false
 		for _, subjectID := range member.Subjects {
-			if traced, ok := byID[subjectID]; ok {
-				traced.Members = append(traced.Members, member.Path)
+			if index, ok := byID[subjectID]; ok {
+				rules[index].Members = append(rules[index].Members, member.Path)
+				linked = true
 			}
 		}
-		if len(member.Subjects) == 0 {
+		// A header naming only an unknown Rule does not establish a link
+		// with this generation's input record.
+		if !linked {
 			unlinked = append(unlinked, member.Path)
 		}
 		members = append(members, member)
