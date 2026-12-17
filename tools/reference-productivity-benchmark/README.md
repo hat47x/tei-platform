@@ -75,6 +75,8 @@ go run ./tools/reference-productivity-benchmark/cmd/tei-productivity-benchmark \
 
 3 runに満たない場合は集計せず、エラーにします。中央値と範囲は記録の要約であり、統計的有意差や一般化を示しません。
 
+`completion.met` が `false` の試行が一つでもあれば、時間が記録されていても、`aggregate` は該当する試行を示してエラーにします。未完了の試行は記録として残し、完了した試行のTTFWCに混ぜません。この変更は、TTFWCを欠く未完了記録の入力形式を変更するものではありません。
+
 ## 守っている境界
 
 - runの記録と集計だけを行い、比較を自動実行しない。
