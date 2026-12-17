@@ -56,8 +56,7 @@ component tei.std.approval v1.0.0 {
         intent command
         input delegation
         output delegation
-        capability org.delegation.grant
-        pattern case_workbench.grant_delegation
+        pattern case_workbench.assign
         context application
         context clock
     }

@@ -122,14 +122,14 @@ TEI_ORGACCESS_PG_DSN="$APPROVED_ORDER_ASSIST_DSN" \
 `OrgAccessBinding` を組み立てる。`policy_role` は `org_role` に加えて
 `include_responsibility` / `include_supervisor`（既定`false`）を持ち、配備が明示した時だけ
 上の候補導出拡張が有効になる。**この2列は必須**である。`loadPolicyRoles` は
-`information_schema`で列の有無を読み、欠けていれば列名と直し方を含む名前付きエラーで断る
+読取りで未定義列が報告され、カタログでも必須列の欠落を確認できた場合に、列名と直し方を返す
 （生のPostgreSQLのメッセージだけにしない）。旧い2列だけの表は、`MappingSQL()` が返す
 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` を1回適用すれば現在の形になり、元の行は残り、
 basesは未宣言（role根拠のみ）として読める。`MappingSQL()` は冪等で、2回適用しても安全である。
 互換用の第二の読み方は持たない——黙って役だけで動く「旧モード」を特別な状態として作らないため。
 `oapo`表は作成せず、Ownerの移行手順に任せる。
 試験 `TestCaseDatabaseRefusesAnOldPolicyRoleTableByNameAndMappingSQLRepairsIt` が、
-列を落とした表で実PostgreSQLを読み、(a) 名前付きエラーの内容、(b) `MappingSQL()` 適用後の
+旧形で作った表で実PostgreSQLを読み、(a) 名前付きエラーの内容、(b) `MappingSQL()` 適用後の
 読取りと元の行の残存、(c) 2回適用の冪等性を検証する。
 試験 `TestCaseDatabaseReadsTheExistingTablesAndMappings` は、使い捨てPostgreSQLに
 最小の`oapo`表とmapping表を作り、caseの`quote_digest`・`tenant`・`amount_minor`・

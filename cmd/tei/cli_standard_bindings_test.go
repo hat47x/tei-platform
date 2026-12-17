@@ -215,31 +215,12 @@ func TestStandardBindingsCommandReadsTheCompositionExample(t *testing.T) {
 					t.Fatalf("approval.decide composition=%+v", composition)
 				}
 			}
-			if kinds["capability"] != "org.approval.decide" ||
+			if len(decide.Composition) != 2 || kinds["capability"] != "org.approval.decide" ||
 				kinds["pattern"] != "case_workbench.approve" {
 				t.Fatalf("approval.decide composition names=%+v", kinds)
 			}
 			if decide.Injection != "injected" {
 				t.Fatalf("approval.decide injection=%q", decide.Injection)
-			}
-			// The delegation grant names its own capability and pattern: a
-			// delegation record is a real effect, not an approval decision.
-			granting := false
-			for i := range app.Functions {
-				if app.Functions[i].ID == "approval.grant_delegation" {
-					granting = true
-					grantKinds := map[string]core.CanonicalID{}
-					for _, composition := range app.Functions[i].Composition {
-						grantKinds[composition.Kind] = composition.ID
-					}
-					if grantKinds["capability"] != "org.delegation.grant" ||
-						grantKinds["pattern"] != "case_workbench.grant_delegation" {
-						t.Fatalf("approval.grant_delegation composition names=%+v", grantKinds)
-					}
-				}
-			}
-			if !granting {
-				t.Fatalf("approval.grant_delegation is missing from the report")
 			}
 		default:
 			t.Fatalf("unexpected component %s", app.Component)

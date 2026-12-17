@@ -368,7 +368,7 @@ principalとPersonの対応は配備が決める。
 互換用の第二の読み方は持たない——読むスキーマが2つになると、黙って役だけで動く
 「旧モード」という特別な状態ができ、事実が1か所にまとまらないため（#8961）。
 `TestCaseDatabaseRefusesAnOldPolicyRoleTableByNameAndMappingSQLRepairsIt`が、
-列を落とした実表で名前付きエラー・修復後の読取り・元の行の残存・2回適用の冪等性を検証する。
+旧形で作った実表で名前付きエラー・修復後の読取り・元の行の残存・2回適用の冪等性を検証する。
 `TestOrgAccessBindingForwardsOptionalApproverBases`は、未宣言がrole根拠のままであること、
 `Responsibility`宣言が責任候補だけを、`Supervisor`宣言が上司候補だけを追加し互いに混同しないことを、
 期待値として`orgaccess`の規則（`eligible/responsibility`・`eligible/supervisor`・
@@ -447,19 +447,13 @@ PR #8954が`examples/standard-component-composition`へ`tei.std.approval`を追�
 
 機能は`approval.derive_candidates`（query、Effectを宣言しないCapabilityを名指す）と
 `approval.decide`（command、`capability org.approval.decide`＋`pattern case_workbench.approve`）と
-`approval.grant_delegation`（command、`capability org.delegation.grant`＋`pattern case_workbench.grant_delegation`。
-`org.delegation.grant`は`effect create org.delegation`を宣言する）。`requires`は`tei.std.organization`と`tei.std.login`。
+`approval.grant_delegation`（既存のcommand宣言）。委任付与のCapabilityはこの修正で追加しない。`requires`は`tei.std.organization`と`tei.std.login`。
 `go run ./cmd/tei standard-bindings -workspace examples/standard-component-composition`は
 終了コード0・診断0件で、`tei.std.approval`は`resolved`、`requires`2件と項目群4件もすべて`resolved`、
-`approval.decide`の`composition`は2件、`approval.grant_delegation`も2件とも`declared`。既存の`tei.std.login`（`resolved`）と
+`approval.decide`の`composition`は2件（いずれも`declared`）。既存の`tei.std.login`（`resolved`）と
 `tei.std.organization`（`partial`、optionalの`validTo`のみ未結合）は変更しない。
 
-**「承認者が申請者でない」という規則はvalidationに書けない**: TEIのvalidation述語は
-`positive`（数値属性前提）と`unique`（関係の一意性）だけであり、`subject_ref`の不一致を表す述語が無い。
-#8954が`positive`を`org.approval_case.applicant`に付けたのは誤りで、
-「申請者が正の数」という別の意味になっていたうえ`tei validate`が拒否していた。
-この規則の正本は`orgaccess.DecideApproval`の自己承認拒否（`ReasonSelfApproval`→`ineligible`）であり、
-§9.7の`OrgAccessPreconditions`がそれを停止条件として読む。**規則は判定機関に一つだけある。**
+数値向けの`positive`は承認者と申請者の不一致を表さないため、例から除いた。`orgaccess.DecideApproval`は自己承認を拒否し、業務操作を保存する`Server.Decide`の自己承認・職務分掌の検査も維持される。§9.7の`OrgAccessPreconditions`は適格性を停止条件として読むが、保存時の検査に代わるものではない。
 
 **この部品化が意味しないこと**: `Injection: injected`は「宣言上、必須項目とContextが揃い、
 名指した既存宣言と矛盾しない」ことだけを意味する。承認できること・Grantがあること・

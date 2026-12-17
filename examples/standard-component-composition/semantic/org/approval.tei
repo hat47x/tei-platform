@@ -39,9 +39,3 @@ capability org.approval.decide {
     output org.approval_action
     effect create org.approval_action
 }
-
-capability org.delegation.grant {
-    input delegation org.delegation
-    output org.delegation
-    effect create org.delegation
-}
