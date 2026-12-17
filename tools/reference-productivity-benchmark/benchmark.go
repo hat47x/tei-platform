@@ -4,6 +4,7 @@ package productivitybenchmark
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -160,6 +161,15 @@ func Record(inputPath, outDir string) (Run, error) {
 		return Run{}, err
 	}
 	name := fmt.Sprintf("%s-%s-%d.json", safeName(run.TaskID), run.Method, run.RunIndex)
+	path := filepath.Join(outDir, name)
+	// A run index identifies a trial within a task/method. Re-recording it
+	// would silently erase the earlier evidence and make later aggregates
+	// depend on submission order. Keep the first record instead.
+	if _, err := os.Lstat(path); err == nil {
+		return Run{}, fmt.Errorf("task %s method %s runIndex %d already exists; refusing to replace recorded trial", run.TaskID, run.Method, run.RunIndex)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return Run{}, fmt.Errorf("check existing run path: %w", err)
+	}
 	raw, err := json.MarshalIndent(run, "", "  ")
 	if err != nil {
 		return Run{}, err
