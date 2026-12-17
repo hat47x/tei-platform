@@ -48,7 +48,6 @@ go run ./tools/readme-bdd -readme examples/project-index/README.md
 | I3 | 親子三枚の段階（`nested`）は読み順 `design` → `customer` → `sales` と、`sales` から `customer.customer` への宣言・観測の一致した参照を返す | §何を比べるかのS2行と§実行の「読み順の3番目」、`semantic/*/index.tei.md`（2026-12-15実測） |
 | I4 | 実在しないフィーチャを `-trace` で名指すと、空の地図ではなく `PROJECT_INDEX_FEATURE_UNKNOWN` で拒否する | §実行の約束と実測（2026-12-15: `ok:false`・`error.code PROJECT_INDEX_FEATURE_UNKNOWN`・標準出力はJSON封筒） |
 | I5 | 顧客の定義を変更するとき、`-trace customer` は、営業の能力が顧客を入力として読む箇所をファイルと行で示す | [`input customer customer.customer` の宣言](nested/semantic/sales/capability.tei#L5) |
-
 ```tei-readme-bdd
 {
   "format": "tei.readme-bdd/v0",

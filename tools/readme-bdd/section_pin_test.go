@@ -10,6 +10,56 @@ import (
 	"testing"
 )
 
+// This test connects the README's I5 impact candidate to an actual one-case
+// replay guarded by the section digest returned by list.
+func TestImpactListFeedsPinnedReplay(t *testing.T) {
+	binDir := t.TempDir()
+	exe := filepath.Join(binDir, "readme-bdd.exe")
+	build := exec.Command("go", "build", "-o", exe, ".")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build CLI: %v\\n%s", err, out)
+	}
+	root := repoRoot(t)
+	readme := "examples/project-index/README.md"
+	changed := "examples/project-index/nested/semantic/sales/capability.tei"
+	cmd := exec.Command(exe, "-list", "-readme", readme, "-changed-path", changed)
+	cmd.Dir = root
+	listed, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("list candidates: %v\\n%s", err, listed)
+	}
+	var catalog struct {
+		Documents []struct{ Readme, SectionSHA256 string }
+		Selection struct {
+			Candidates     []pathCandidate
+			UnmatchedPaths []string
+		}
+	}
+	if err := json.Unmarshal(listed, &catalog); err != nil {
+		t.Fatalf("list JSON: %v\\n%s", err, listed)
+	}
+	if len(catalog.Documents) != 1 || catalog.Documents[0].Readme != readme || len(catalog.Selection.Candidates) != 1 || len(catalog.Selection.UnmatchedPaths) != 0 {
+		t.Fatalf("unexpected candidate catalog: %s", listed)
+	}
+	candidate := catalog.Selection.Candidates[0]
+	if candidate.CaseID != "I5-customer-impact-source-location" || candidate.ChangedPath != changed || candidate.Basis != "provenance-link" {
+		t.Fatalf("unexpected candidate: %+v", candidate)
+	}
+	run := exec.Command(exe, "-readme", readme, "-case", candidate.CaseID, "-expect-section-sha256", catalog.Documents[0].SectionSHA256, "-json")
+	run.Dir = root
+	observed, err := run.CombinedOutput()
+	if err != nil {
+		t.Fatalf("pinned case: %v\\n%s", err, observed)
+	}
+	var result multiReport
+	if err := json.Unmarshal(observed, &result); err != nil {
+		t.Fatalf("replay JSON: %v\\n%s", err, observed)
+	}
+	if len(result.Reports) != 1 || result.Summary.Total != 1 || result.Summary.Passed != 1 || result.Reports[0].SelectedCase != candidate.CaseID || result.Reports[0].ExcludedCases != 4 || result.Reports[0].SectionSHA256 != catalog.Documents[0].SectionSHA256 {
+		t.Fatalf("candidate-to-replay mismatch: %+v", result)
+	}
+}
+
 func TestReplayCLIEmitsValidJSON(t *testing.T) {
 	binDir := t.TempDir()
 	exe := filepath.Join(binDir, "readme-bdd.exe")
@@ -36,7 +86,7 @@ func TestReplayCLIEmitsValidJSON(t *testing.T) {
 	}
 }
 
-func TestReplayPinMustMatchSectionBeforeExecution(t *testing.T) {
+func TestReplayStaleSectionPinFailsBeforeExecution(t *testing.T) {
 	root := t.TempDir()
 	p := writeTestReadme(t, root, "C1", mustCase(t, map[string]any{
 		"format": caseFormat, "caseId": "probe", "constraint": "C1", "kind": "normal",
