@@ -81,11 +81,11 @@ func TestALookupOnlyAttemptIsNotMistakenForTheSender(t *testing.T) {
 		t.Fatalf("the error does not name the attempt it asked: %v", resolveErr)
 	}
 
-	// The wrong rule (asking the newest attempt, 2) would find no receipt and
-	// answer not-applied: that is the release this test prevents.
+	// A lookup at the wrong identity finds no receipt. It must now stop too,
+	// but cannot answer about the sender's receipt.
 	wrong := execution.ResolveFromLifecycle(store, execution.ReceiptKeys(senderRunKey(), 2))
-	if resolution, err := wrong(context.Background(), "organization.case.transfer"); err != nil || resolution != execution.ResolutionNotApplied {
-		t.Fatalf("the fixture does not reproduce the failure: resolution=%q err=%v", resolution, err)
+	if resolution, err := wrong(context.Background(), "organization.case.transfer"); resolution != "" || err == nil || !strings.Contains(err.Error(), "no lifecycle receipt") {
+		t.Fatalf("the wrong identity must not release the step: resolution=%q err=%v", resolution, err)
 	}
 }
 
