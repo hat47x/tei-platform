@@ -52,11 +52,10 @@ func (h *ReadOnly) ViewOperationSurface(workspaceID, applicationID string) Opera
 	if denied != nil {
 		return OperationSurfaceResponse{Failure: denied}
 	}
-	loaded, err := workspace.Load(root)
+	value, err := operations.SurfaceWorkspace(root, strings.TrimSpace(applicationID))
 	if err != nil {
 		return OperationSurfaceResponse{Failure: operationFailure(err)}
 	}
-	value := operations.DeriveOperationSurface(loaded.World, strings.TrimSpace(applicationID))
 	return OperationSurfaceResponse{OK: true, Value: &value}
 }
 
