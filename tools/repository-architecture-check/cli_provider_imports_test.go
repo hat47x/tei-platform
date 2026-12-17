@@ -20,9 +20,9 @@ func TestCLIProviderImportRatchet(t *testing.T) {
 	sqlite := module + "/internal/database/providers/sqlite"
 	const pgx = "github.com/jackc/pgx/v5"
 	allowed := map[string]map[string]bool{
+		"cmd/tei/builtin_providers.go":            {postgres: true, sqlite: true},
 		"cmd/tei/cli_change_classification.go":    {postgres: true},
 		"cmd/tei/cli_db_callables.go":             {postgres: true},
-		"cmd/tei/cli_db_introspect.go":            {postgres: true, sqlite: true},
 		"cmd/tei/cli_migration_apply.go":          {postgres: true},
 		"cmd/tei/cli_migration_apply_declared.go": {pgx: true, pgx + "/stdlib": true},
 		"cmd/tei/dbcheck.go":                      {pgx: true},

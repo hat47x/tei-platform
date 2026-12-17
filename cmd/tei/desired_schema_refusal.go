@@ -45,10 +45,12 @@ func unsupportedProviderMessage(provider string) string {
 
 // unsupportedDatabaseProviderMessage names the providers for the introspection
 // commands, which phrase the same refusal as "unsupported database provider".
-// The leading phrase is kept because callers and tests key on it.
+// The leading phrase is kept because callers and tests key on it. The names come
+// from the built-in provider table, so the refusal offers only what this binary
+// can actually introspect rather than every Database provider that exists.
 func unsupportedDatabaseProviderMessage(provider string) string {
 	base := fmt.Sprintf("unsupported database provider %q", provider)
-	names := concreteProviderNames()
+	names := introspectableProviderNames()
 	if len(names) == 0 {
 		return base
 	}
