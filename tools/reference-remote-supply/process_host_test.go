@@ -159,6 +159,41 @@ func TestLostReplyAcrossProcessBoundary(t *testing.T) {
 		}
 	}
 	assertRerunRefused("RERUN_REQUIRES_LOOKUP_RESULT")
+
+	// A second supplier could legitimately have no record under the same key.
+	// Its not-found must not clear the first supplier's unresolved attempt.
+	otherAddress, otherMethods := startSupplyProcess(t, token, false)
+	otherArgs := []string{"external-call", "-document", document,
+		"-binding", writeBinding(t, t.TempDir(), otherAddress), "-operation", "POST:/supply/answers",
+		"-idempotency-key", "LOST-1", "-lookup"}
+	wrongReceiver, code := runExternalCall(t, binary, env, append(append([]string(nil), otherArgs...), "-journal", journal)...)
+	if code != 2 || wrongReceiver.envelope.OK || wrongReceiver.envelope.Error == nil ||
+		wrongReceiver.envelope.Error.Code != "LOOKUP_BINDING_MISMATCH" {
+		t.Fatalf("lookup at another supplier: code=%d envelope=%+v", code, wrongReceiver.envelope)
+	}
+	assertRerunRefused("RERUN_REQUIRES_LOOKUP_RESULT")
+
+	// An explicit standalone inquiry is legal and shows the other supplier's
+	// actual answer. A distinct method then marks the end of its trace.
+	standalone, code := runExternalCall(t, binary, env, otherArgs...)
+	if code != 0 || !standalone.envelope.OK || standalone.envelope.Result.Outcome != "lookup-not-found" {
+		t.Fatalf("standalone lookup: code=%d result=%+v", code, standalone.envelope.Result)
+	}
+	probe, err := http.NewRequest(http.MethodOptions, otherAddress+"/supply/answers", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe.Header.Set("Authorization", "Bearer "+token)
+	response, err := (&http.Client{Timeout: 5 * time.Second}).Do(probe)
+	if err != nil {
+		t.Fatalf("supplier trace barrier: %v", err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("supplier trace barrier status = %d, want 405", response.StatusCode)
+	}
+	assertSupplierMethods(t, otherMethods, http.MethodGet, http.MethodOptions)
+
 	observed, code := runExternalCall(t, binary, env, append(base, "-lookup")...)
 	got := observed.envelope.Result
 	if code != 0 || !observed.envelope.OK || got.Outcome != "lookup-observed" ||
@@ -192,9 +227,14 @@ func TestLostReplyAcrossProcessBoundary(t *testing.T) {
 		}
 	}
 
+	assertSupplierMethods(t, methods, http.MethodPost, http.MethodGet, http.MethodGet)
+}
+
+func assertSupplierMethods(t *testing.T, methods <-chan string, wants ...string) {
+	t.Helper()
 	timeout := time.NewTimer(5 * time.Second)
 	defer timeout.Stop()
-	for _, want := range []string{http.MethodPost, http.MethodGet, http.MethodGet} {
+	for _, want := range wants {
 		select {
 		case method := <-methods:
 			if method != want {
