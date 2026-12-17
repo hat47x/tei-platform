@@ -204,7 +204,10 @@ func TestStandardBindingsCommandReadsTheCompositionExample(t *testing.T) {
 				t.Fatalf("approval.decide is missing from the report")
 			}
 			// Eligibility is not a grant: the decide function reads the
-			// existing declarations by name only.
+			// existing declarations by name only. Self-approval is not a
+			// validation here because TEI has no predicate for a subject_ref
+			// mismatch; orgaccess.DecideApproval enforces it and
+			// execution.OrgAccessPreconditions reads that decision.
 			kinds := map[string]core.CanonicalID{}
 			for _, composition := range decide.Composition {
 				kinds[composition.Kind] = composition.ID
@@ -212,9 +215,8 @@ func TestStandardBindingsCommandReadsTheCompositionExample(t *testing.T) {
 					t.Fatalf("approval.decide composition=%+v", composition)
 				}
 			}
-			if kinds["capability"] != "org.approval.decide" ||
-				kinds["pattern"] != "case_workbench.approve" ||
-				kinds["validation"] != "org.approval.actor_not_applicant" {
+			if len(decide.Composition) != 2 || kinds["capability"] != "org.approval.decide" ||
+				kinds["pattern"] != "case_workbench.approve" {
 				t.Fatalf("approval.decide composition names=%+v", kinds)
 			}
 			if decide.Injection != "injected" {
