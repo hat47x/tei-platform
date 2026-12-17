@@ -13,7 +13,7 @@ import (
 // references without combining forms from separate Reader invocations. A single
 // ExplainForms call does not retain per-file identity for combined forms.
 func TestLowerSourceRetainsDistinctFilePositions(t *testing.T) {
-	const source = "namespace sales\n\ndata record\n  attribute qty std.decimal\n"
+	const source = "namespace sales\n\ndata record\n  attribute qty std.decimal\n\nrule sales.record.qty_positive\n  sales.record.qty is positive\n"
 	first, err := LowerSource("sales-a.dsl", []byte(source))
 	if err != nil {
 		t.Fatal(err)
@@ -26,17 +26,25 @@ func TestLowerSourceRetainsDistinctFilePositions(t *testing.T) {
 		wantFile string
 		ws       *Workspace
 	}{{"sales-a.dsl", first}, {"sales-b.dsl", second}} {
-		found := false
+		foundData, foundRule := false, false
 		for _, role := range tc.ws.Roles {
 			if role.Subject == "sales.record" && role.Role == RoleData {
-				found = true
+				foundData = true
 				if role.Source.File != tc.wantFile || role.Source.Line != 3 || role.Source.Col != 1 {
-					t.Errorf("role source=%+v want file=%q at 3:1", role.Source, tc.wantFile)
+					t.Errorf("data source=%+v want file=%q at 3:1", role.Source, tc.wantFile)
 				}
 			}
 		}
-		if !found {
-			t.Errorf("%s has no role binding for sales.record", tc.wantFile)
+		for _, rule := range tc.ws.Rules {
+			if rule.Rule.ID == "sales.record.qty_positive" {
+				foundRule = true
+				if rule.Source.File != tc.wantFile || rule.Source.Line != 6 || rule.Source.Col != 1 {
+					t.Errorf("rule source=%+v want file=%q at 6:1", rule.Source, tc.wantFile)
+				}
+			}
+		}
+		if !foundData || !foundRule {
+			t.Errorf("%s missing expected source records: data=%v rule=%v", tc.wantFile, foundData, foundRule)
 		}
 	}
 }
