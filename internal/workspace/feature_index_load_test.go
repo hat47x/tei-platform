@@ -3,8 +3,11 @@ package workspace
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"tei/internal/sourceindex"
 )
 
 const featureIndexManifest = "workspace: feature_index_test\nformatVersion: 1\nsources:\n  - semantic\nlanguages:\n  - tei.authoring/v1\n"
@@ -88,6 +91,42 @@ func TestLoadReadsAFeatureIndexBesideItsDocuments(t *testing.T) {
 	}
 	if data != 1 {
 		t.Fatalf("the index changed the World: %d Data declarations", data)
+	}
+}
+
+func TestFeatureIndexSummaryChangesSourceRevisionButNotWorld(t *testing.T) {
+	const path = "semantic/sales/index.tei.md"
+	const index = "# Sales\n\n<!-- tei: feature sales -->\n| item | value |\n| --- | --- |\n| title | Sales |\n| summary | Order guide. |\n| entry | order.tei.md |\n"
+	root := writeFeatureIndexWorkspace(t, map[string]string{
+		path:                          index,
+		"semantic/sales/order.tei.md": featureIndexOrderDocument,
+	})
+	observe := func(summary string) (Result, string) {
+		t.Helper()
+		loaded, err := Load(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(loaded.FeatureIndexes) != 1 || loaded.FeatureIndexes[0].Summary != summary {
+			t.Fatalf("feature indexes=%+v, want summary %q", loaded.FeatureIndexes, summary)
+		}
+		sources, err := BuildSourceIndexFromLoad(root, loaded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return loaded, sourceindex.ModelRevision(sources)
+	}
+	before, beforeRevision := observe("Order guide.")
+	edited := strings.Replace(index, "Order guide.", "Guide to order declarations.", 1)
+	if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(path)), []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	after, afterRevision := observe("Guide to order declarations.")
+	if !reflect.DeepEqual(before.World, after.World) {
+		t.Fatal("changing only the navigation summary changed the loaded World")
+	}
+	if beforeRevision == afterRevision {
+		t.Fatalf("managed Source revision stayed %q after an index edit", beforeRevision)
 	}
 }
 
