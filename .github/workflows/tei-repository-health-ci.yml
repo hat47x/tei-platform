@@ -64,10 +64,23 @@ jobs:
               read -r merge base head extra < <(git rev-list --parents -n 1 HEAD)
               test -z "${extra:-}"
               test "$merge" = "$actual"
-              # PRイベントのbase SHAは並行main更新で古くなる。GitHubの仮統合commit自身を正とする。
+              # 検査対象はイベントのGITHUB_SHAとその二つの親。並行main更新で
+              # event baseは仮統合の第一親より前にも後にもなり得る。
               [[ "$base" =~ ^[0-9a-f]{40}$ ]]
               test "$head" = "$PR_HEAD_SHA"
-              git merge-base --is-ancestor "$PR_BASE_SHA" "$actual"
+              test "$(git cat-file -t "$PR_BASE_SHA")" = commit
+              if [[ "$base" = "$PR_BASE_SHA" ]]; then
+                base_relation=exact
+              elif git merge-base --is-ancestor "$PR_BASE_SHA" "$base"; then
+                base_relation=event-behind
+              elif git merge-base --is-ancestor "$base" "$PR_BASE_SHA"; then
+                base_relation=event-ahead
+              else
+                printf 'PRイベントのbaseと仮統合の第一親が同じ履歴にない：event=%s actual=%s\n' "$PR_BASE_SHA" "$base" >&2
+                exit 1
+              fi
+              # 成功は検査した仮統合SHAに限る。event-aheadを最新mainとの検証とは扱わない。
+              printf 'pr-base-relation=%s\npr-checked-base=%s\npr-event-base=%s\n' "$base_relation" "$base" "$PR_BASE_SHA"
               git merge-base --is-ancestor "$PR_HEAD_SHA" "$actual"
               ;;
             push)
@@ -200,12 +213,28 @@ jobs:
           case "$GITHUB_EVENT_NAME" in
             pull_request)
               [[ "$GITHUB_REF" =~ ^refs/pull/[0-9]+/merge$ ]]
+              [[ "$PR_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+              [[ "$PR_BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
               read -r merge base head extra < <(git rev-list --parents -n 1 HEAD)
               test -z "${extra:-}"
               test "$merge" = "$actual"
-              # PRイベントのbase SHAは並行main更新で古くなる。GitHubの仮統合commit自身を正とする。
+              # 検査対象はイベントのGITHUB_SHAとその二つの親。並行main更新で
+              # event baseは仮統合の第一親より前にも後にもなり得る。
               [[ "$base" =~ ^[0-9a-f]{40}$ ]]
               test "$head" = "$PR_HEAD_SHA"
+              test "$(git cat-file -t "$PR_BASE_SHA")" = commit
+              if [[ "$base" = "$PR_BASE_SHA" ]]; then
+                base_relation=exact
+              elif git merge-base --is-ancestor "$PR_BASE_SHA" "$base"; then
+                base_relation=event-behind
+              elif git merge-base --is-ancestor "$base" "$PR_BASE_SHA"; then
+                base_relation=event-ahead
+              else
+                printf 'PRイベントのbaseと仮統合の第一親が同じ履歴にない：event=%s actual=%s\n' "$PR_BASE_SHA" "$base" >&2
+                exit 1
+              fi
+              # 成功は検査した仮統合SHAに限る。event-aheadを最新mainとの検証とは扱わない。
+              printf 'pr-base-relation=%s\npr-checked-base=%s\npr-event-base=%s\n' "$base_relation" "$base" "$PR_BASE_SHA"
               ;;
             push)
               # 実行中にmainが進んでも、検証した対象はpushされたコミットのまま。
