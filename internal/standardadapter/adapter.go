@@ -428,7 +428,7 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 	if scope == nil || !scope.Derived {
 		reason := "the operation contract derives no writable scope"
 		if scope != nil && scope.Reason != "" {
-			reason = scope.Reason
+			reason += ": " + scope.Reason
 		}
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf(
 			"capability %s updates %s, but %s; this adapter will not infer a write scope from the caller's input",
@@ -515,21 +515,30 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 	}, nil
 }
 
-// updateScopeForCapability finds the operation contract bound to this capability
-// and returns its derived update scope.
+// updateScopeForCapability finds the operation contracts bound to this capability
+// and returns their derived update scope.
 //
 // The binding is what links the two: the contract carries `binding`, so the
-// operation whose binding is this capability is the one whose scope governs this
-// write. Several operations can share one capability (three applications in the
-// reference workspace bind `school.student.save`), and they may derive different
-// scopes - `roster` derives one, `courses` does not. Therefore this resolves the
-// NARROWEST derived scope across all operations bound to the capability: a write
-// that satisfies the strictest caller cannot widen another caller's contract.
+// operations whose binding is this capability are the ones whose scope governs
+// this write. Several operations can share one capability (three applications in
+// the reference workspace bind `school.student.save`). Operations that derive no
+// scope are skipped; the derived ones must all agree. When they do, that scope is
+// used. When they differ the capability is ambiguous: this does not pick the
+// smallest, and does not intersect them, because the call carries no operation to
+// say which contract it runs under. The returned scope is Derived=false and its
+// Reason names the capability and the operations whose scopes disagree, so the
+// caller refuses with the cause.
 //
-// A capability bound to no operation returns a scope with Derived=false, so the
-// caller refuses rather than inventing one.
+// A capability bound to no operation returns nil. One whose operations all
+// derive no scope, or any of whose bound operations has no buildable contract
+// (ambiguous even if another operation derives a scope), returns a scope with
+// Derived=false whose Reason says why, so the caller refuses with the real cause
+// rather than inventing a scope.
 func (a *Adapter) updateScopeForCapability(capability core.CanonicalID) (*operations.UpdateScope, error) {
-	var narrowest *operations.UpdateScope
+	var first *operations.UpdateScope
+	var firstOperation string
+	var different, reasons []string
+	unbuildable := false
 	for _, app := range a.World.Applications {
 		surface := operations.DeriveOperationSurface(a.World, string(app.ID))
 		for i := range surface.Operations {
@@ -540,18 +549,61 @@ func (a *Adapter) updateScopeForCapability(capability core.CanonicalID) (*operat
 			contract, err := operations.BuildOperationContract(a.World, app.ID, core.CanonicalID(operation.ID))
 			if err != nil {
 				// A contract that cannot be built is not a licence to write: the
-				// scope is unknown, and an unknown scope is treated as none.
+				// scope is unknown, and an unknown scope is treated as none. The
+				// error is kept so the refusal can name it, and it makes the whole
+				// capability ambiguous even when another operation derives a scope.
+				unbuildable = true
+				reasons = append(reasons, fmt.Sprintf("operation %s: %v", operation.ID, err))
 				continue
 			}
 			if contract.UpdateScope == nil || !contract.UpdateScope.Derived {
+				if contract.UpdateScope != nil && contract.UpdateScope.Reason != "" {
+					reasons = append(reasons, fmt.Sprintf("operation %s: %s", operation.ID, contract.UpdateScope.Reason))
+				}
 				continue
 			}
-			if narrowest == nil || len(contract.UpdateScope.Attributes) < len(narrowest.Attributes) {
-				narrowest = contract.UpdateScope
+			if first == nil {
+				first, firstOperation = contract.UpdateScope, operation.ID
+				continue
+			}
+			if !sameScope(first.Attributes, contract.UpdateScope.Attributes) {
+				different = append(different, fmt.Sprintf("%s [%s]", operation.ID, scopeAttributesText(contract.UpdateScope.Attributes)))
 			}
 		}
 	}
-	return narrowest, nil
+	if unbuildable {
+		return &operations.UpdateScope{Reason: strings.Join(reasons, "; ")}, nil
+	}
+	if len(different) > 0 {
+		return &operations.UpdateScope{Reason: fmt.Sprintf(
+			"the operations bound to capability %s derive different update scopes (ambiguous): %s [%s] vs %s; align the writes of the Database Contracts these applications require",
+			capability, firstOperation, scopeAttributesText(first.Attributes), strings.Join(different, ", "))}, nil
+	}
+	if first == nil && len(reasons) > 0 {
+		return &operations.UpdateScope{Reason: strings.Join(reasons, "; ")}, nil
+	}
+	return first, nil
+}
+
+// sameScope compares two attribute lists as sets.
+func sameScope(a, b []core.CanonicalID) bool {
+	set := func(list []core.CanonicalID) map[core.CanonicalID]bool {
+		m := make(map[core.CanonicalID]bool, len(list))
+		for _, x := range list {
+			m[x] = true
+		}
+		return m
+	}
+	sa, sb := set(a), set(b)
+	if len(sa) != len(sb) {
+		return false
+	}
+	for x := range sa {
+		if !sb[x] {
+			return false
+		}
+	}
+	return true
 }
 
 // scopeAttributesText lists the scope for a message a reader can act on.
