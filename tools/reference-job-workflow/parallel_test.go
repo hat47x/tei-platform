@@ -192,6 +192,34 @@ func TestParallelETLOutDirCollisionIsRefusedBeforeJournalStart(t *testing.T) {
 	}
 }
 
+func TestParallelSharedPrerequisiteDiamondDoesNotBlockTransitiveDependency(t *testing.T) {
+	dir := t.TempDir()
+	markers := filepath.Join(dir, "starts")
+	body := fmt.Sprintf(`{"schemaVersion":%q,"id":"diamond","revision":"1","runKey":{"source":"fixed","value":"one"},"limits":{"maxParallel":2},"steps":[%s]}`, SchemaVersion,
+		helperCommandWithDependencies("a", filepath.Join(markers, "a"), nil)+","+
+			helperCommandWithDependencies("b", filepath.Join(markers, "b"), []string{"a"})+","+
+			helperCommandWithDependencies("c", filepath.Join(markers, "c"), []string{"b"})+","+
+			helperCommandWithDependencies("d", filepath.Join(markers, "d"), []string{"a", "c"}))
+	spec := writeSpec(t, dir, "diamond.json", body)
+	report, err := Run(context.Background(), Options{SpecPath: spec, BaseDir: dir, JournalPath: filepath.Join(dir, "journal.jsonl")})
+	if err != nil || report.Verdict != VerdictComplete {
+		t.Fatalf("diamond run report=%+v err=%v", report, err)
+	}
+	if len(report.Steps) != 4 {
+		t.Fatalf("steps=%+v", report.Steps)
+	}
+	for _, step := range report.Steps {
+		if step.Status != StepSucceeded {
+			t.Fatalf("step %s status=%s detail=%s", step.ID, step.Status, step.Detail)
+		}
+	}
+}
+
+func helperCommandWithDependencies(id, marker string, deps []string) string {
+	dependencyBytes, _ := json.Marshal(deps)
+	return fmt.Sprintf(`{"id":%q,"kind":"command","dependsOn":%s,"program":%q,"args":["-test.run=TestJobflowParallelHelper"],"env":{"JOBFLOW_PARALLEL_HELPER":"1","JOBFLOW_PARALLEL_MARKER":%q,"JOBFLOW_PARALLEL_DELAY":"10ms","JOBFLOW_PARALLEL_EXIT":"0"}}`, id, string(dependencyBytes), os.Args[0], marker)
+}
+
 func TestParallelFailureWaitsForSiblingsAndDoesNotStartDependentWave(t *testing.T) {
 	dir := t.TempDir()
 	markers := filepath.Join(dir, "starts")
