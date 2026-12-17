@@ -312,11 +312,14 @@ func TestDslCommandExplainJSONWritesThePacket(t *testing.T) {
 			ID             string   `json:"id"`
 			Inputs         []string `json:"inputs"`
 			OperatorInputs []struct {
-				Name      string `json:"name"`
-				Type      string `json:"type"`
-				OfEachRow bool   `json:"ofEachRow"`
-				Bound     bool   `json:"bound"`
-				Binding   string `json:"binding"`
+				Name             string `json:"name"`
+				Type             string `json:"type"`
+				OfEachRow        bool   `json:"ofEachRow"`
+				DeclaredAbsentAs string `json:"declaredAbsentAs"`
+				Bound            bool   `json:"bound"`
+				Binding          string `json:"binding"`
+				BindingAbsentAs  string `json:"bindingAbsentAs"`
+				IfPresent        bool   `json:"ifPresent"`
 			} `json:"operatorInputs"`
 		} `json:"rules"`
 	}
