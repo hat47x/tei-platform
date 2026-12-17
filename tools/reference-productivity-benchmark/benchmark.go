@@ -8,12 +8,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
 const Schema = "tei.reference.benchmark-run/v0"
+
+var recordLocks sync.Map
 
 var methods = map[string]bool{"conventional": true, "lowcode": true, "tei": true}
 
@@ -162,20 +166,58 @@ func Record(inputPath, outDir string) (Run, error) {
 	}
 	name := fmt.Sprintf("%s-%s-%d.json", safeName(run.TaskID), run.Method, run.RunIndex)
 	path := filepath.Join(outDir, name)
-	// A run index identifies a trial within a task/method. Re-recording it
-	// would silently erase the earlier evidence and make later aggregates
-	// depend on submission order. Keep the first record instead.
-	if _, err := os.Lstat(path); err == nil {
-		return Run{}, fmt.Errorf("task %s method %s runIndex %d already exists; refusing to replace recorded trial", run.TaskID, run.Method, run.RunIndex)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return Run{}, fmt.Errorf("check existing run path: %w", err)
-	}
+	// Serialize in-process callers and reserve the destination exclusively so
+	// two submitters cannot replace or interleave the same trial evidence.
+	lockValue, _ := recordLocks.LoadOrStore(path, &sync.Mutex{})
+	lock := lockValue.(*sync.Mutex)
+	lock.Lock()
+	defer lock.Unlock()
 	raw, err := json.MarshalIndent(run, "", "  ")
 	if err != nil {
 		return Run{}, err
 	}
-	if err := os.WriteFile(filepath.Join(outDir, name), append(raw, '\n'), 0o644); err != nil {
-		return Run{}, err
+	// Write the complete body to a private, non-.json temporary file first.
+	// The final .json path appears only after the content is synced and closed.
+	f, err := os.CreateTemp(outDir, ".benchmark-run-*.tmp")
+	if err != nil {
+		return Run{}, fmt.Errorf("create temporary run record: %w", err)
+	}
+	tempPath := f.Name()
+	defer os.Remove(tempPath)
+	if _, err := f.Write(append(raw, '\n')); err != nil {
+		_ = f.Close()
+		return Run{}, fmt.Errorf("write temporary run record: %w", err)
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return Run{}, fmt.Errorf("sync temporary run record: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return Run{}, fmt.Errorf("close temporary run record: %w", err)
+	}
+	// Link is an atomic no-replace publication on supported filesystems. Unlike
+	// Lstat+rename, it cannot overwrite a concurrently-created trial path.
+	if err := os.Link(tempPath, path); errors.Is(err, os.ErrExist) {
+		return Run{}, fmt.Errorf("task %s method %s runIndex %d already exists; refusing to replace recorded trial", run.TaskID, run.Method, run.RunIndex)
+	} else if err != nil {
+		return Run{}, fmt.Errorf("publish run record exclusively: %w", err)
+	}
+	if runtime.GOOS != "windows" {
+		// Sync the directory entry after the atomic link. If this fails, leave
+		// the complete record in place: publication may already be durable and
+		// a retry must not overwrite that evidence.
+		dir, err := os.Open(outDir)
+		if err != nil {
+			return Run{}, fmt.Errorf("open record directory for sync: %w", err)
+		}
+		err = dir.Sync()
+		closeErr := dir.Close()
+		if err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			return Run{}, fmt.Errorf("sync record directory: %w", err)
+		}
 	}
 	return run, nil
 }

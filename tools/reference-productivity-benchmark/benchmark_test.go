@@ -2,8 +2,11 @@ package productivitybenchmark
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -103,6 +106,134 @@ func TestRecordPreservesUnfinishedTrialWithoutCompletionTime(t *testing.T) {
 	}
 	if _, present := recorded.Metrics["ttfwcSeconds"]; present || recorded.EndedAt != run.EndedAt || recorded.Completion.Met || len(recorded.Unresolved) != 1 || recorded.Unresolved[0] != run.Unresolved[0] {
 		t.Fatalf("unfinished record not preserved: %s", output)
+	}
+}
+
+func TestRecordConcurrentSameIndexPublishesOnlyCompleteJSON(t *testing.T) {
+	for attempt := 0; attempt < 4; attempt++ {
+		t.Run(fmt.Sprintf("attempt-%d", attempt), func(t *testing.T) {
+			dir := t.TempDir()
+			const contenders = 32
+			inputs := make([]string, contenders)
+			for i := range inputs {
+				input := filepath.Join(t.TempDir(), fmt.Sprintf("run-%d.json", i))
+				// A large evidence payload widens the write window if a partial
+				// final JSON were ever made visible before it was complete.
+				run := validRun("tei", 1, float64(60+i))
+				run.Completion.Evidence = []string{strings.Repeat("evidence-", 32768)}
+				raw, err := json.MarshalIndent(run, "", "  ")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(input, raw, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				inputs[i] = input
+			}
+
+			start := make(chan struct{})
+			results := make(chan error, contenders)
+			var wg sync.WaitGroup
+			for _, input := range inputs {
+				wg.Add(1)
+				go func(input string) {
+					defer wg.Done()
+					<-start
+					_, err := Record(input, dir)
+					results <- err
+				}(input)
+			}
+			close(start)
+			wg.Wait()
+			close(results)
+			published, refused := 0, 0
+			for err := range results {
+				switch {
+				case err == nil:
+					published++
+				case strings.Contains(err.Error(), "already exists; refusing to replace recorded trial"):
+					refused++
+				default:
+					t.Fatalf("unexpected Record error: %v", err)
+				}
+			}
+			if published != 1 || refused != contenders-1 {
+				t.Fatalf("published=%d refused=%d", published, refused)
+			}
+			files, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, entry := range files {
+				if strings.HasSuffix(entry.Name(), ".json") {
+					if _, err := readRun(filepath.Join(dir, entry.Name())); err != nil {
+						t.Fatalf("published JSON is partial or invalid: %v", err)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestRecordConcurrentSameIndexPreservesSingleTrial(t *testing.T) {
+	for attempt := 0; attempt < 4; attempt++ {
+		t.Run(fmt.Sprintf("attempt-%d", attempt), func(t *testing.T) {
+			dir := t.TempDir()
+			const contenders = 24
+			inputs := make([]string, contenders)
+			for i := range inputs {
+				input := filepath.Join(t.TempDir(), fmt.Sprintf("run-%d.json", i))
+				raw, err := json.MarshalIndent(validRun("tei", 1, float64(60+i)), "", "  ")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(input, raw, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				inputs[i] = input
+			}
+
+			start := make(chan struct{})
+			results := make(chan error, contenders)
+			var wg sync.WaitGroup
+			for _, input := range inputs {
+				wg.Add(1)
+				go func(input string) {
+					defer wg.Done()
+					<-start
+					_, err := Record(input, dir)
+					results <- err
+				}(input)
+			}
+			close(start)
+			wg.Wait()
+			close(results)
+			succeeded, refused := 0, 0
+			for err := range results {
+				switch {
+				case err == nil:
+					succeeded++
+				case strings.Contains(err.Error(), "already exists; refusing to replace recorded trial"):
+					refused++
+				default:
+					t.Fatalf("unexpected Record error: %v", err)
+				}
+			}
+			if succeeded != 1 || refused != contenders-1 {
+				t.Fatalf("successes=%d refusals=%d, want 1 and %d", succeeded, refused, contenders-1)
+			}
+			files, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(files) != 1 {
+				t.Fatalf("record files=%d, want one immutable trial", len(files))
+			}
+			stored, err := readRun(filepath.Join(dir, files[0].Name()))
+			if err != nil || stored.RunIndex != 1 {
+				t.Fatalf("stored trial is invalid: run=%+v err=%v", stored, err)
+			}
+		})
 	}
 }
 
