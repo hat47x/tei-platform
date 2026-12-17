@@ -346,7 +346,7 @@ tei project-index -workspace <work-dir> > project-index.json
 tei project-index -workspace <work-dir> -recorded project-index.json
 ```
 
-`-recorded` は、記録した地図と現在の投影を比べ、`status` を `current` か `stale` で返します。差分は `workspace-identity-moved`、`feature-added`、`feature-removed`、`feature-moved`、`parent-changed`、`title-changed`、`summary-changed`、`source-added`、`source-removed`、`entry-added`、`entry-removed`、`entry-modified`、`requires-changed` です。`title-changed`・`summary-changed` は読取り入口の案内変更、`parent-changed` は投影された親IDの変化です。索引ファイルを移動しなくても検出します。`requires` はIDの集合に加えて、各IDが feature か subject かの解決種別を比較します。同じ文字列IDのまま種別が変わった場合も `requires-changed` です。`current` は照合した項目に差がないという意味であり、意味の同値性や並行変更の統合可否は判定しません。
+`-recorded` は、記録した地図と現在の投影を比べ、`status` を `current` か `stale` で返します。差分は `workspace-identity-moved`、`feature-added`、`feature-removed`、`feature-moved`、`parent-changed`、`title-changed`、`summary-changed`、`source-added`、`source-removed`、`entry-added`、`entry-removed`、`entry-modified`、`requires-changed` です。`title-changed`・`summary-changed` は読取り入口の案内変更、`parent-changed` は投影された親IDの変化です。索引ファイルを移動しなくても検出します。`requires` はIDの集合に加えて、各IDが feature か subject かの解決種別を比較します。同じ文字列IDのまま投影された `kind` が変わった場合も `requires-changed` です。`current` は照合した項目に差がないという意味であり、意味の同値性や並行変更の統合可否は判定しません。
 
 ```json
 {
