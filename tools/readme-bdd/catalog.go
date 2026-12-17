@@ -30,12 +30,13 @@ type catalogDocument struct {
 }
 
 // writeCatalog shares the execution parser but never starts a command.
-func writeCatalog(w io.Writer, root string, paths []string, timeout int, initialErrors []readmeError) error {
+func writeCatalog(w io.Writer, root string, paths []string, timeout int, initialErrors []readmeError, changedPaths []string) error {
 	catalog := struct {
 		Format    string            `json:"format"`
 		Documents []catalogDocument `json:"documents"`
 		Errors    []readmeError     `json:"errors"`
-	}{catalogFormat, []catalogDocument{}, append([]readmeError{}, initialErrors...)}
+		Selection *pathSelection    `json:"selection,omitempty"`
+	}{Format: catalogFormat, Documents: []catalogDocument{}, Errors: append([]readmeError{}, initialErrors...)}
 	for _, path := range paths {
 		doc, err := parseREADME(path, root, timeout)
 		if err != nil {
@@ -55,6 +56,7 @@ func writeCatalog(w io.Writer, root string, paths []string, timeout int, initial
 		}
 		catalog.Documents = append(catalog.Documents, d)
 	}
+	catalog.Selection = selectPaths(catalog.Documents, changedPaths)
 	encoder := json.NewEncoder(w)
 	encoder.SetIndent("", "  ")
 	if err := encoder.Encode(catalog); err != nil {

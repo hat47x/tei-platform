@@ -1,0 +1,90 @@
+package main
+
+import (
+	"fmt"
+	"io/fs"
+	"path"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// Only a single, simple inline link occupying the provenance cell is a
+// machine-readable hint. Other Markdown remains human-readable provenance.
+var provenanceLink = regexp.MustCompile(`^\[[^\[\]\r\n]+\]\(([A-Za-z0-9_./-]+)(?:#[A-Za-z0-9_.-]+)?\)$`)
+
+type pathCandidate struct {
+	Readme      string `json:"readme"`
+	CaseID      string `json:"caseId"`
+	ChangedPath string `json:"changedPath"`
+	Basis       string `json:"basis"`
+}
+
+type pathSelection struct {
+	Scope          string          `json:"scope"`
+	Candidates     []pathCandidate `json:"candidates"`
+	UnmatchedPaths []string        `json:"unmatchedPaths"`
+}
+
+func validRepoPath(p string) bool {
+	return p != "." && fs.ValidPath(p) && !strings.ContainsAny(p, "\\:\r\n\x00")
+}
+
+func validateChangedPaths(paths []string) error {
+	for _, p := range paths {
+		if !validRepoPath(p) {
+			return fmt.Errorf("-changed-path: expected a repository-relative slash path, got %q", p)
+		}
+	}
+	return nil
+}
+
+func provenancePath(readme, provenance string) string {
+	m := provenanceLink.FindStringSubmatch(provenance)
+	if !validRepoPath(readme) || m == nil || strings.HasPrefix(m[1], "/") {
+		return ""
+	}
+	p := path.Join(path.Dir(readme), m[1])
+	if !validRepoPath(p) {
+		return ""
+	}
+	return p
+}
+
+// selectPaths joins names only. It does not open link targets, resolve
+// symlinks, check reachability, or infer dependencies from a missing match.
+func selectPaths(docs []catalogDocument, changed []string) *pathSelection {
+	if len(changed) == 0 {
+		return nil
+	}
+	s := &pathSelection{Scope: "explicit-path-matches-only", Candidates: []pathCandidate{}, UnmatchedPaths: []string{}}
+	matched := make(map[string]bool, len(changed))
+	for _, p := range changed {
+		matched[p] = false
+	}
+	for _, d := range docs {
+		links := make(map[string]string, len(d.Constraints))
+		for _, c := range d.Constraints {
+			links[c.ID] = provenancePath(d.Readme, c.Provenance)
+		}
+		for _, c := range d.Cases {
+			if _, ok := matched[d.Readme]; ok {
+				s.Candidates = append(s.Candidates, pathCandidate{d.Readme, c.ID, d.Readme, "readme"})
+				matched[d.Readme] = true
+			}
+			if p := links[c.Constraint]; p != d.Readme {
+				if _, ok := matched[p]; ok {
+					s.Candidates = append(s.Candidates, pathCandidate{d.Readme, c.ID, p, "provenance-link"})
+					matched[p] = true
+				}
+			}
+		}
+	}
+	for p, found := range matched {
+		if !found {
+			s.UnmatchedPaths = append(s.UnmatchedPaths, p)
+		}
+	}
+	sort.Strings(s.UnmatchedPaths)
+	return s
+}
