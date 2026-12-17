@@ -34,10 +34,10 @@ func startUpstream(t *testing.T) (*Server, *httptest.Server) {
 
 // upstreamQuotation reads the upstream answer as the composed supplier reads
 // it: its own local contract over the observed body.
-func upstreamQuotation(t *testing.T, baseURL, token, downstreamKey string,
+func upstreamQuotation(t *testing.T, baseURL, token, upstreamKey string,
 	demandItem, demandUnit, demandVersion string, observedAt time.Time) (UpstreamQuotation, bool) {
 	t.Helper()
-	answer := inquireRaw(t, baseURL, token, demandItem, ComposeInquiryKey("supplier-2", downstreamKey))
+	answer := inquireRaw(t, baseURL, token, demandItem, upstreamKey)
 	quoted := intOf(answer["available_quantity"])
 	if quoted == nil {
 		return UpstreamQuotation{}, false
@@ -76,7 +76,7 @@ func TestComposedSupplierPublishesOnlyItsTotal(t *testing.T) {
 
 	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
 	limits := CompositionLimits{Freshness: 30 * time.Minute}
-	quotation, ok := upstreamQuotation(t, upstream.URL, "upstream-token", "CHAIN-1", "A-100", "piece", "v2", now.Add(-5*time.Minute))
+	quotation, ok := upstreamQuotation(t, upstream.URL, "upstream-token", "UP-supplier-2/CHAIN-1", "A-100", "piece", "v2", now.Add(-5*time.Minute))
 	if !ok {
 		t.Fatal("the upstream leg returned no quotation")
 	}
@@ -159,7 +159,7 @@ func TestTwoTierCompositionKeepsTheChainBoundaries(t *testing.T) {
 		SupplierIdentity{Name: "supplier-1", Revision: "rev-s1"},
 		"A-100", "piece", "v2",
 		func(_ context.Context, upstreamKey string) (UpstreamQuotation, bool) {
-			return upstreamQuotation(t, upstream.URL, "upstream-token", "buyer-CHAIN-2", "A-100", "piece", "v2",
+			return upstreamQuotation(t, upstream.URL, "upstream-token", upstreamKey, "A-100", "piece", "v2",
 				now.Add(-5*time.Minute))
 		},
 		now, limits)

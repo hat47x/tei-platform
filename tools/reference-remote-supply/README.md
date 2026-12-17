@@ -20,6 +20,7 @@ go test ./tools/reference-remote-supply
 | `server_test.go` | 公開文書どおりの受理・拒否、冪等再送、結果照会、401。在庫の期待値は手決めの独立Expected |
 | `published_chain_test.go` | **出荷CLIの実argv・実終了コード**で、公開文書と導出の同和、取込み、dry-run、202受領、照会、rerun判定（受信済み拒否／通常send重複拒否／結果不明→照会not-found→再送）、401・未知項目、秘密値の非漏洩 |
 | `composition_realization_test.go` | 同一 `composition.Contract` を local実装と遠隔実装で満たす。未pinningの選抜は曖昧として拒否され、pinningは候補＋検証対象を返す。遠隔の失敗は消費側へそのまま伝わり、fallback・自動再試行はしない |
+| `chain_scope_test.go` | 同じ下流キーを使う二つの合成を、別々のローカルHTTP受信先で検証する。各受信先で送信時の冪等キーと照会時のパスを観測し、供給者別のキーが両方で使われることを確認する。資格情報は受信先の想定値との一致だけを記録する。 |
 
 ## 主張しないこと
 
