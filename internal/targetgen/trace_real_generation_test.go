@@ -73,7 +73,7 @@ func TestARealGenerationCanBeTracedBothWays(t *testing.T) {
 
 	// The recorded span still describes the Source the caller has: the reverse
 	// direction checks the bytes rather than assuming them.
-	sources := trace.TraceSource(root)
+	sources := publish.TraceSource(trace, root)
 	if len(sources) != 1 {
 		t.Fatalf("the trace checked %d Source spans, want 1", len(sources))
 	}
@@ -142,7 +142,7 @@ func TestATraceReportsASourceThatMovedAfterGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sources := trace.TraceSource(root)
+	sources := publish.TraceSource(trace, root)
 	if len(sources) != 1 {
 		t.Fatalf("the trace checked %d Source spans, want 1", len(sources))
 	}
