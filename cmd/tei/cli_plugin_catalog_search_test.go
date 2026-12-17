@@ -153,10 +153,10 @@ func TestPluginCatalogSearchCLI(t *testing.T) {
 			len(capped.Matches), capped.TotalMatched, capped.Omitted)
 	}
 
-	// A selector that matches nothing is an empty successful result, not a
-	// failure: the catalog did not move.
+	// A known kind that matches nothing is an empty successful result, not a
+	// failure: the catalog has no observation provider.
 	stdout, _ = run(0, "plugin-catalog-search", "-workspace", workspaceDir,
-		"-capability-kind", "no-such-kind")
+		"-capability-kind", "observation-provider")
 	envelope, none := decode(stdout)
 	if !envelope.OK {
 		t.Fatalf("an empty result must stay ok: %+v", envelope)

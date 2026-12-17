@@ -1,6 +1,7 @@
 package management
 
 import (
+	"strings"
 	"testing"
 
 	"tei/internal/environment"
@@ -74,6 +75,36 @@ func TestRoleTableKeepsUnrepresentedTargetsOut(t *testing.T) {
 				t.Fatalf("%s must be %s, got %s", role.Target, RoleBuildInput, role.Status)
 			}
 		}
+	}
+}
+
+func TestUnadoptedRolesNameWhereTheChoiceActuallyHappens(t *testing.T) {
+	// These are user-facing inputs and commands, not Go implementation names.
+	want := map[string]struct {
+		status string
+		where  string
+	}{
+		"language-plugin":     {"role-contract-not-adopted", "tei.workspace.yaml の languages"},
+		"operator":            {"role-contract-not-adopted", "tei.workspace.yaml の implementations"},
+		"data-provider":       {"represented", "plugin-resolve"},
+		"target-generator":    {"build-input-axis", "tei target -target"},
+		"ui-studio-extension": {"partial", "plugin-resolve"},
+	}
+	env := environment.Environment{ID: cid(t, "development")}
+	report, err := Derive(Input{World: world(nil, env), Environment: env.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range report.Roles {
+		if expected, ok := want[role.Target]; ok {
+			if role.Status != expected.status || !strings.Contains(role.Note, expected.where) {
+				t.Errorf("%s: got %+v, want %s with destination %q", role.Target, role, expected.status, expected.where)
+			}
+			delete(want, role.Target)
+		}
+	}
+	for target := range want {
+		t.Errorf("inventory omits %s", target)
 	}
 }
 

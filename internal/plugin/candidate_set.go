@@ -95,8 +95,14 @@ var candidateNotEstablished = []string{
 //
 // It is the read-only half of what a capability dependency would need. The
 // decision half — which candidate a resolver picks — stays with the resolver,
-// so there is still one place that chooses.
-func ResolveCandidates(definition Definition, catalog Catalog, capabilityRequirement *CapabilityRequirement) CandidateSet {
+// so there is still one place that chooses. An unknown kind in the caller's
+// capability requirement is an input error, not a missing dependency.
+func ResolveCandidates(definition Definition, catalog Catalog, capabilityRequirement *CapabilityRequirement) (CandidateSet, error) {
+	if capabilityRequirement != nil {
+		if err := validateDiscoveryCapabilityKind(capabilityRequirement.Kind); err != nil {
+			return CandidateSet{}, err
+		}
+	}
 	out := CandidateSet{
 		SchemaVersion:         CandidateSetSchemaVersion,
 		Requirements:          []RequirementCandidates{},
@@ -143,7 +149,7 @@ func ResolveCandidates(definition Definition, catalog Catalog, capabilityRequire
 			out.AmbiguousRequirements = append(out.AmbiguousRequirements, key)
 		}
 	}
-	return out
+	return out, nil
 }
 
 // CapabilityRequirement is a requirement expressed by the capability a plugin
