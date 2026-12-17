@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -145,6 +146,69 @@ func TestStandardFunctionsAreReportedRatherThanSilent(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("the input record does not name the standard component reading: %+v", app.Input.ExternalInputs)
+	}
+}
+
+// A valid rebind changes the observed input even when the Go target's
+// function disposition and lowered rule bytes stay exactly the same.
+func TestStandardBindingRebindChangesGenerationInput(t *testing.T) {
+	root := standardComponentTargetWorkspace(t)
+	authPath := filepath.Join(root, "semantic", "auth", "auth.tei")
+	auth, err := os.ReadFile(authPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const anchor = "    attribute startedAt type std.datetime"
+	if strings.Count(string(auth), anchor) != 1 {
+		t.Fatal("expected one Session.startedAt declaration")
+	}
+	auth = []byte(strings.Replace(string(auth), anchor, anchor+"\n    attribute alternateStartedAt type std.datetime", 1))
+	if err := os.WriteFile(authPath, auth, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	generate := func() (targetgen.Application, string) {
+		t.Helper()
+		app, err := targetgen.Generate(targetgen.Options{Root: root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, function := range app.StandardFunctions {
+			if function.Injection != "injected" || function.Code != targetgen.StandardFunctionNotCarried {
+				t.Fatalf("both bindings must resolve without adding a generated function: %+v", function)
+			}
+		}
+		for _, input := range app.Input.ExternalInputs {
+			if input.ID == "standard-components" && input.Digest != "" {
+				return app, input.Digest
+			}
+		}
+		t.Fatal("missing standard component input pin")
+		return app, ""
+	}
+	before, beforeDigest := generate()
+	bindingPath := filepath.Join(root, "standard-bindings", "portal-login.tei")
+	binding, err := os.ReadFile(bindingPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const previous = "item session.startedAt -> auth.session.started_at"
+	if strings.Count(string(binding), previous) != 1 {
+		t.Fatal("expected one startedAt binding")
+	}
+	binding = []byte(strings.Replace(string(binding), previous, "item session.startedAt -> auth.session.alternate_started_at", 1))
+	if err := os.WriteFile(bindingPath, binding, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	after, afterDigest := generate()
+	if !reflect.DeepEqual(before.StandardFunctions, after.StandardFunctions) || !reflect.DeepEqual(before.Files, after.Files) {
+		t.Fatal("this rebind must leave function dispositions and generated member bytes unchanged")
+	}
+	if beforeDigest == afterDigest {
+		t.Fatalf("a valid rebind silently kept the standard-components digest %s", beforeDigest)
+	}
+	_, repeatedDigest := generate()
+	if afterDigest != repeatedDigest {
+		t.Fatalf("the same binding did not reproduce its digest: %s != %s", afterDigest, repeatedDigest)
 	}
 }
 
