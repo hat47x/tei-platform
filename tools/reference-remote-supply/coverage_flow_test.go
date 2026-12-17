@@ -320,80 +320,92 @@ func TestQuotationIdentityMismatchIsRefused(t *testing.T) {
 	}
 }
 
-// TestCoverageFlowFromQuotationToConfirmedOrder pins the whole coverage flow
-// with the distinctions kept apart. Independent expected, decided by hand:
-// demand 9, stock 3, receipt 2 → shortage 4; the supplier quotes 2 (its own
-// private inventory); the remainder to order is 2. The order's receipt
-// replays instead of duplicating, and a different order under the same
-// OperationID is refused.
+// TestCoverageFlowFromQuotationToConfirmedOrder checks the buyer's recorded
+// additional request, assuming the observed quotation will cover part of the
+// shortage. It does not establish supplier acceptance or physical coverage.
 func TestCoverageFlowFromQuotationToConfirmedOrder(t *testing.T) {
-	supplier := httptest.NewServer(NewServer(testToken, Inventory{
-		"A-100": {Available: 2, ShipOn: "2026-12-18"},
-	}).WithSupplier(SupplierIdentity{
-		Name: "supplier-flow", Revision: "rev-1", QuoteValidUntil: "2026-12-25",
-	}).Handler())
-	t.Cleanup(supplier.Close)
+	// Expected quantities are fixed independently of the calculation and payload.
+	for _, tc := range []struct {
+		name                                      string
+		receipt, quoted, wantShortage, wantRequest int
+	}{
+		{"baseline", 2, 2, 4, 2},
+		{"smaller quotation", 2, 1, 4, 3},
+		{"larger quotation", 2, 3, 4, 1},
+		{"smaller receipt", 1, 1, 5, 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			supplier := httptest.NewServer(NewServer(testToken, Inventory{
+				"A-100": {Available: tc.quoted, ShipOn: "2026-12-18"},
+			}).WithSupplier(SupplierIdentity{
+				Name: "supplier-flow", Revision: "rev-1", QuoteValidUntil: "2026-12-25",
+			}).Handler())
+			t.Cleanup(supplier.Close)
 
-	answer := inquireRaw(t, supplier.URL, testToken, "A-100", "FLOW-1")
-	shortage, err := Shortage(ShortageInput{Demand: intPtr(9), Stock: intPtr(3), Receipt: intPtr(2)})
-	if err != nil {
-		t.Fatalf("shortage: %v", err)
-	}
-	if shortage != 4 {
-		t.Fatalf("shortage = %d, want 4", shortage)
-	}
-	// The supplier's answer to "what can you supply" is its availability, in
-	// its own vocabulary. The published contract does not declare this field;
-	// the consumer reads it as its own local answer contract.
-	quoted := intOf(answer["available_quantity"])
-	if quoted == nil || *quoted != 2 {
-		t.Fatalf("the supplier answered %v, want available_quantity 2", answer["available_quantity"])
-	}
-	remainder, err := OrderRemainder(&shortage, quoted)
-	if err != nil {
-		t.Fatalf("remainder: %v", err)
-	}
-	if remainder != 2 {
-		t.Fatalf("remainder = %d, want 2", remainder)
-	}
+			answer := inquireRaw(t, supplier.URL, testToken, "A-100", "FLOW-1")
+			shortage, err := Shortage(ShortageInput{Demand: intPtr(9), Stock: intPtr(3), Receipt: intPtr(tc.receipt)})
+			if err != nil || shortage != tc.wantShortage {
+				t.Fatalf("shortage = %d, err = %v, want %d", shortage, err, tc.wantShortage)
+			}
+			quoted := intOf(answer["available_quantity"])
+			if quoted == nil || *quoted != tc.quoted {
+				t.Fatalf("supplier answered %v, want %d", answer["available_quantity"], tc.quoted)
+			}
+			remainder, err := OrderRemainder(&shortage, quoted)
+			if err != nil || remainder != tc.wantRequest {
+				t.Fatalf("additional request = %d, err = %v, want %d", remainder, err, tc.wantRequest)
+			}
 
-	// The ordering is a separate operation with its own identity and its own
-	// confirmed receipt. A quantity of zero would not be an order — the buyer
-	// workspace's rule states that (examples/supply-coverage/buyer).
-	runner := effectcommit.Runner{Provider: newOrderStore()}
-	request := effectcommit.Request{
-		Scope: effectcommit.Scope{
-			Application: "buyer_desk",
-			Capability:  "purchase.purchase_request.request",
-			Subject:     "buyer",
-			Action:      "write",
-			Resource:    "purchase-request-A-100-v2",
-		},
-		OperationID:     "order-FLOW-1",
-		ExpectedVersion: 0,
-		Payload:         []byte(fmt.Sprintf(`{"item_code":"A-100","quantity":%d}`, remainder)),
-	}
-	first, err := runner.Execute(context.Background(), request, orderGrant(request))
-	if err != nil {
-		t.Fatalf("order: %v", err)
-	}
-	if first.Status != effectcommit.StatusCommitted {
-		t.Fatalf("order status = %s, want committed", first.Status)
-	}
-	replay, err := runner.Execute(context.Background(), request, orderGrant(request))
-	if err != nil {
-		t.Fatalf("replay: %v", err)
-	}
-	if replay.Status != effectcommit.StatusReplayed {
-		t.Fatalf("replay status = %s, want replayed", replay.Status)
-	}
-	changed := request
-	changed.Payload = []byte(`{"item_code":"A-100","quantity":5}`)
-	conflict, err := runner.Execute(context.Background(), changed, orderGrant(changed))
-	if err != nil {
-		t.Fatalf("conflict: %v", err)
-	}
-	if conflict.Status != effectcommit.StatusConflict {
-		t.Fatalf("a different order under the same OperationID answered %s, want resource-conflict", conflict.Status)
+			store := newOrderStore()
+			runner := effectcommit.Runner{Provider: store}
+			request := effectcommit.Request{
+				Scope: effectcommit.Scope{
+					Application: "buyer_desk",
+					Capability:  "purchase.purchase_request.request",
+					Subject:     "buyer",
+					Action:      "write",
+					Resource:    "purchase-request-A-100-v2",
+				},
+				OperationID:     "order-FLOW-1",
+				ExpectedVersion: 0,
+				Payload:         []byte(fmt.Sprintf(`{"item_code":"A-100","quantity":%d}`, remainder)),
+			}
+			// Read the buyer's stored state, not the request or runner result.
+			assertRecorded := func(stage string) {
+				t.Helper()
+				store.mu.Lock()
+				defer store.mu.Unlock()
+				var got struct {
+					ItemCode string `json:"item_code"`
+					Quantity int    `json:"quantity"`
+				}
+				if err := json.Unmarshal([]byte(store.value), &got); err != nil {
+					t.Fatalf("%s: decode stored request: %v", stage, err)
+				}
+				if got.ItemCode != "A-100" || got.Quantity != tc.wantRequest {
+					t.Fatalf("%s: stored item/quantity = %q/%d, want A-100/%d", stage, got.ItemCode, got.Quantity, tc.wantRequest)
+				}
+				if _, ok := store.records["order-FLOW-1"]; !ok || len(store.records) != 1 || store.version != 1 {
+					t.Fatalf("%s: stored version = %d, receipt count = %d, expected one receipt and version 1", stage, store.version, len(store.records))
+				}
+			}
+			first, err := runner.Execute(context.Background(), request, orderGrant(request))
+			if err != nil || first.Status != effectcommit.StatusCommitted {
+				t.Fatalf("order status = %s, err = %v, want committed", first.Status, err)
+			}
+			assertRecorded("commit")
+			replay, err := runner.Execute(context.Background(), request, orderGrant(request))
+			if err != nil || replay.Status != effectcommit.StatusReplayed {
+				t.Fatalf("replay status = %s, err = %v, want replayed", replay.Status, err)
+			}
+			assertRecorded("replay")
+			changed := request
+			changed.Payload = []byte(`{"item_code":"A-100","quantity":5}`)
+			conflict, err := runner.Execute(context.Background(), changed, orderGrant(changed))
+			if err != nil || conflict.Status != effectcommit.StatusConflict {
+				t.Fatalf("changed order status = %s, err = %v, want resource-conflict", conflict.Status, err)
+			}
+			assertRecorded("conflict")
+		})
 	}
 }
