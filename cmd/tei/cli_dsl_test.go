@@ -224,7 +224,7 @@ func TestDslCommandExplainsASource(t *testing.T) {
 	if !strings.Contains(packet, "| 12 | 1 | `defline` |") {
 		t.Errorf("the reader forms do not show the authored macro call:\n%s", packet)
 	}
-	if !strings.Contains(packet, "| 12 | `defline` | 0 | data Line |") {
+	if !strings.Contains(packet, "| 12 | 1 | `defline` | 0 | data Line |") {
 		t.Errorf("the expansion trace does not tie line 12 to the generated data")
 	}
 	if !strings.Contains(packet, "`demo.ticket.qty_at_most`") || !strings.Contains(packet, "`tei.number.at-most`") {
