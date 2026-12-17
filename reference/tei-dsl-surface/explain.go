@@ -62,6 +62,7 @@ type ExplainedRule struct {
 	ID             string `json:"id"`
 	Subject        string `json:"subject"`
 	Attribute      string `json:"attribute"`
+	Kind           string `json:"kind"`
 	Operator       string `json:"operator"`
 	Implementation string `json:"implementation,omitempty"`
 	// Relation is named by the canonical validation, independently of a surface `per` clause.
@@ -218,6 +219,7 @@ func explainWorkspace(workspace *Workspace, forms []ExplainedForm, expansions []
 			ID:             string(rule.Rule.ID),
 			Subject:        rule.Subject,
 			Attribute:      rule.Attribute,
+			Kind:           string(rule.Rule.Kind),
 			Operator:       rule.OperatorID,
 			Implementation: implementation,
 			Comparison:     scalarComparison(rule, workspace.Operators[rule.OperatorID], implementation),
@@ -436,11 +438,15 @@ func (e Explanation) Markdown() string {
 		}
 	}
 	if len(e.Rules) > 0 {
-		out.WriteString("\n## Rules\n\n| line | rule | subject | operator | implementation | scope | inputs | source |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n")
+		out.WriteString("\n## Rules\n\n| line | rule | subject | kind | operator | implementation | scope | inputs | source |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
 		for _, rule := range e.Rules {
 			implementation := rule.Implementation
 			if implementation == "" {
-				implementation = "(not selected)"
+				if rule.Operator == "" && rule.Kind != "" && rule.Kind != string(semantic.ValidationOperator) {
+					implementation = "(not applicable)"
+				} else {
+					implementation = "(not selected)"
+				}
 			}
 			scope := rule.ScopeRelation
 			if scope == "" {
@@ -449,8 +455,8 @@ func (e Explanation) Markdown() string {
 			if scope == "" {
 				scope = "(not scoped)"
 			}
-			fmt.Fprintf(&out, "| %d | `%s` | `%s` | `%s` | `%s` | `%s` | %s | %s |\n",
-				rule.Line, rule.ID, ruleAttributeText(rule), rule.Operator, implementation, scope, strings.Join(rule.Inputs, "; "), citationSummary(rule.Citation))
+			fmt.Fprintf(&out, "| %d | `%s` | `%s` | `%s` | `%s` | `%s` | `%s` | %s | %s |\n",
+				rule.Line, rule.ID, ruleAttributeText(rule), rule.Kind, rule.Operator, implementation, scope, strings.Join(rule.Inputs, "; "), citationSummary(rule.Citation))
 		}
 	}
 	for _, rule := range e.Rules {

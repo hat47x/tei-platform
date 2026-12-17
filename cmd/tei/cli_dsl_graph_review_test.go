@@ -62,6 +62,9 @@ func TestDslReviewFollowsCanonicalGraph(t *testing.T) {
 		if row.Attribute != "sales.order_line.line_number" || !row.Citation.Found || row.Citation.SubjectID != rule {
 			t.Fatalf("review row does not connect the graph rule to its attribute and source: %+v", row)
 		}
+		if row.Kind != "relation-unique" || row.Operator != "" || row.Implementation != "" {
+			t.Fatalf("expected a built-in relation-unique rule without operator selection: %+v", row)
+		}
 		if row.Relation != relation || row.ScopeRelation != "" {
 			t.Fatalf("expected canonical relation without an authored per clause: %+v", row)
 		}

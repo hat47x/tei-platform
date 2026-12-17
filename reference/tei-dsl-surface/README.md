@@ -904,8 +904,9 @@ namespace・roles・examplesの三つ、sessionはallにrowsを加えたセッ�
 
 - **Reader forms**: 著者が書いた通りのトップレベル form（macro展開の前）と行・列。
   `macro` 宣言と呼び出しは著者が書いたものとして残る。
-- **Rules**: rule ごとに subject・operator・選択済み implementation・scope・入力束縛。
-  implementation が未選択なら `(not selected)` と名指す。ID は canonical 参照で示す。
+- **Rules**: rule ごとに subject・規則の種類（`kind`）・operator・選択済み implementation・scope・入力束縛。
+  Operator 規則で実装が未選択なら `(not selected)`、`relation-unique` などの組み込み規則で
+  Operator の選択自体が不要なら `(not applicable)` と表示する。ID は canonical 参照で示す。
 - **Macro expansions**: どの macro 呼び出しがどの宣言をどの回に生成したか。
   生成 form は呼び出し位置の span を継承するため、レビュアーが編集すべき箇所は
   著者の書いた行で示される。`ExplainWorkspace` は `Workspace.AuthoredForms`
