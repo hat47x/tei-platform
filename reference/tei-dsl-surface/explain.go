@@ -58,17 +58,19 @@ type ExplainedDeclaration struct {
 // Index record instead and Line/Col stay zero: a reader must not take a
 // position from a surface that does not own one.
 type ExplainedRule struct {
-	ID             string         `json:"id"`
-	Subject        string         `json:"subject"`
-	Attribute      string         `json:"attribute"`
-	Operator       string         `json:"operator"`
-	Implementation string         `json:"implementation,omitempty"`
-	ScopeRelation  string         `json:"scopeRelation,omitempty"`
-	GroupBy        string         `json:"groupBy,omitempty"`
-	Inputs         []string       `json:"inputs,omitempty"`
-	Line           int            `json:"line"`
-	Col            int            `json:"col"`
-	Citation       SourceCitation `json:"citation"`
+	ID             string   `json:"id"`
+	Subject        string   `json:"subject"`
+	Attribute      string   `json:"attribute"`
+	Operator       string   `json:"operator"`
+	Implementation string   `json:"implementation,omitempty"`
+	ScopeRelation  string   `json:"scopeRelation,omitempty"`
+	GroupBy        string   `json:"groupBy,omitempty"`
+	Inputs         []string `json:"inputs,omitempty"`
+	// Comparison is a read-only hint about present scalar operands, not a decision.
+	Comparison string         `json:"comparison,omitempty"`
+	Line       int            `json:"line"`
+	Col        int            `json:"col"`
+	Citation   SourceCitation `json:"citation"`
 }
 
 // ExplainedType is one type declaration and its underlying chain.
@@ -203,12 +205,14 @@ func explainWorkspace(workspace *Workspace, forms []ExplainedForm, expansions []
 			}
 			inputs = append(inputs, text)
 		}
+		implementation := workspace.Implementations[rule.OperatorID]
 		explanation.Rules = append(explanation.Rules, ExplainedRule{
 			ID:             string(rule.Rule.ID),
 			Subject:        rule.Subject,
 			Attribute:      rule.Attribute,
 			Operator:       rule.OperatorID,
-			Implementation: workspace.Implementations[rule.OperatorID],
+			Implementation: implementation,
+			Comparison:     scalarComparison(rule, workspace.Operators[rule.OperatorID], implementation),
 			ScopeRelation:  rule.ScopeRelation,
 			GroupBy:        rule.GroupBy,
 			Inputs:         inputs,
@@ -435,6 +439,11 @@ func (e Explanation) Markdown() string {
 			}
 			fmt.Fprintf(&out, "| %d | `%s` | `%s` | `%s` | `%s` | `%s` | %s | %s |\n",
 				rule.Line, rule.ID, ruleAttributeText(rule), rule.Operator, implementation, scope, strings.Join(rule.Inputs, "; "), citationSummary(rule.Citation))
+		}
+	}
+	for _, rule := range e.Rules {
+		if rule.Comparison != "" {
+			fmt.Fprintf(&out, "\n- `%s`: `%s` (comparison of present values only)\n", rule.ID, rule.Comparison)
 		}
 	}
 	if len(e.Declarations) > 0 {

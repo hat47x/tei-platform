@@ -952,6 +952,24 @@ Workspace 外を指す場合は拒否する**（読まない）。Chrome/path �
 contract だけを見せても、業務の意味が実現と合っているか判断できないためである。
 選択が無い operator は `(not selected)` と名指す。
 
+### 表記を選ぶときの境界
+
+| 表記 | 読み手が先に確認できること | 意味と出典の扱い |
+| --- | --- | --- |
+| 括弧付き／括弧省略の Clojure/Glojure 系表記 | 規則の対象と名前付き入力。入れ子が紛らわしいときは括弧で境界を示せる | TEI DSL の同じ Reader Form と Role へ落とす。別言語として扱わない |
+| 構造マクロ | 繰り返す宣言をまとめられるが、呼び出しだけでは生成物が見えない | 展開結果を通常の宣言として型検査し、説明面で呼び出し位置へ戻れるようにする |
+| Markdown 表 | 項目・型・行を横に比較できる | 対応する Data 宣言は既存の表パーサーを使う。制約を保持できない変換は拒否する |
+| Graph | Relation の向きや規則が参照する範囲を確認しやすい | 図の配置や矢印に意味を足さない。宣言済み Relation の ID・方向・出典を示す射影の候補 |
+| 中置数式／KaTeX | 数量と上限など、比較の左右を認識しやすい | 中置の入力構文は追加しない。KaTeX は表示候補であり、実レンダリングは未検証 |
+
+`-explain` は、既知の `tei.number.at-most` / `tei.number.at-least` を使い、
+両辺が属性参照である単一レコードの比較に限り、中置の読み方を添える。
+たとえば `demo.ticket.qty <= demo.ticket.cap` と表示する。JSON では同じ規則の
+`comparison` 欄に入る。規則 ID、Operator、名前付き束縛、Source は従来の欄に残る。
+比較表示は**値が存在する場合の読み方**であり、欠損、読取範囲、判定結果を表さない。
+定数、行スコープ、欠損時の読み替え、未知の実装は従来の束縛表示だけに留める。
+Go の試験と CLI 出力の確認は、Lean 4 の証明や実業務 Host の判定観測とは別である。
+
 **実測例（`tei dsl -workspace reference/workspace -namespace sales -explain -verify`）**:
 全 citation が bytes と一致することを確認。`:explain -verify` が関連する
 `TestShellExplainVerify*`（fresh bytes の確認・stale artifact の報告・未index
