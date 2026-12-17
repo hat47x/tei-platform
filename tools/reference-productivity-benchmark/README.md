@@ -56,7 +56,7 @@ go run ./tools/reference-productivity-benchmark/cmd/tei-productivity-benchmark \
 
 - `method`は`conventional`・`lowcode`・`tei`。
 - `runIndex`は1〜3。1タスクにつき各方法3回を集計対象とする。
-- `ttfwcSeconds`は開始から最初の動作確認までの秒数。記録したdurationを超えない。
+- `ttfwcSeconds`は開始から最初の動作確認までの秒数。完了した試行では正の値が必要で、記録したdurationを超えない。動作確認に至らなかった試行は `completion.met: false` とし、`ttfwcSeconds` を省略する。`endedAt` には中断・打切りの時刻を入れ、理由は `unresolved` に残す。
 - 人間の介入、再検証の対象数と実行数、受理・却下された提案、変更file、生成物を記録する。
 - 完了条件を満たした場合は、evidenceを1件以上持つ。
 - 不明点は`unresolved`へ残し、空の成功へ潰さない。
@@ -74,6 +74,8 @@ go run ./tools/reference-productivity-benchmark/cmd/tei-productivity-benchmark \
 `aggregate`は1つのtaskについて、3方法それぞれ3 runを要求します。TTFWC、人間の介入、再検証の実行数・対象数の中央値・最小・最大を出します。
 
 各方法について `runIndex` 1・2・3 がそれぞれ1件必要です。ファイルが3件あっても、同じ `runIndex` が重複していれば集計せず、エラーにします。中央値と範囲は記録の要約であり、統計的有意差や一般化を示しません。
+
+`completion.met` が `false` の試行が一つでもあれば、時間が記録されていても、`aggregate` は該当する試行を示してエラーにします。未完了の試行は記録として残し、完了した試行のTTFWCに混ぜません。記録の有無を確認する `coverage` と、完了時間を扱う `aggregate` は別です。
 
 ## 守っている境界
 
