@@ -144,12 +144,22 @@ func TestSupplyProcessHost(t *testing.T) {
 	})
 	handler := supplier.Handler()
 	if loss := os.Getenv(supplyHostLoseReply); loss != "" {
-		if loss != "before-acceptance" && loss != "after-acceptance" {
+		if loss != "before-acceptance" && loss != "after-acceptance" && loss != "drop-record-after-acceptance" {
 			t.Fatal("invalid fixture reply loss mode")
 		}
 		var firstPost atomic.Bool
+		var recordDropped atomic.Bool
 		serve := handler
 		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet && recordDropped.Load() {
+				// The record is gone before the inquiry can see it. What the
+				// receiver answers is byte-for-byte what it answers for a key
+				// it never received.
+				writeJSON(w, http.StatusNotFound, map[string]string{
+					"code": "unknown-inquiry", "message": "no inquiry is recorded for this key",
+				})
+				return
+			}
 			if r.Method == http.MethodPost && firstPost.CompareAndSwap(false, true) {
 				if loss == "before-acceptance" {
 					panic(http.ErrAbortHandler)
@@ -160,6 +170,12 @@ func TestSupplyProcessHost(t *testing.T) {
 					t.Errorf("supplier did not accept the inquiry before the reply was lost: %d", recorded.Code)
 					w.WriteHeader(http.StatusInternalServerError)
 					return
+				}
+				// The acceptance is recorded. Then the record is gone, as a
+				// retention window would leave it, and the reply is lost for
+				// the mode that models it.
+				if loss == "drop-record-after-acceptance" {
+					recordDropped.Store(true)
 				}
 				panic(http.ErrAbortHandler)
 			}
