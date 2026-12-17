@@ -30,6 +30,12 @@ func scalarComparison(rule RuleDecl, op semantic.Operator, implementation string
 			return ""
 		}
 	}
+	// The subject and the operator's first input must describe the same
+	// attribute. Otherwise the hint would render a different predicate from the
+	// rule the evaluator actually receives.
+	if rule.Attribute == "" || rule.Rule.Attribute == "" || rule.Inputs[0].Ref != rule.Attribute || rule.Inputs[0].Ref != string(rule.Rule.Attribute) {
+		return ""
+	}
 	// Only attribute references for now: don't round a numeric literal to
 	// float64 and display the result as if it were the author's exact value.
 	return rule.Inputs[0].Ref + symbol + rule.Inputs[1].Ref

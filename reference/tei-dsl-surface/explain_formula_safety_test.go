@@ -7,8 +7,8 @@ import (
 )
 
 // TestComparisonHintsMatchIndependentIntegerExpected checks that the bounded
-// display hints agree with existing reference decisions over a finite set of
-// present decimal values. This is evidence about these rows, not a proof about
+// display hints agree with existing reference decisions over a bounded set of
+// present integer values. This is evidence about these rows, not a proof about
 // all rationals, missing values, or production-host execution.
 func TestComparisonHintsMatchIndependentIntegerExpected(t *testing.T) {
 	packet := ExplainSource([]byte(oneSidedNumberSource))
@@ -61,7 +61,7 @@ func TestScalarComparisonWithholdsHintOutsidePresentScalarInputs(t *testing.T) {
 		},
 	}
 	baseRule := RuleDecl{
-		Rule:       semantic.Validation{ID: "demo.a.r", Kind: semantic.ValidationOperator},
+		Rule:       semantic.Validation{ID: "demo.a.r", Kind: semantic.ValidationOperator, Attribute: "demo.a"},
 		Attribute:  "demo.a",
 		OperatorID: "demo.at_most",
 		Inputs: []RuleInput{
@@ -92,6 +92,11 @@ func TestScalarComparisonWithholdsHintOutsidePresentScalarInputs(t *testing.T) {
 		{"wrong declared type", func(_ *RuleDecl, o *semantic.Operator) { o.Inputs[1].Type = semantic.OperatorInputText }},
 		{"wrong input name", func(_ *RuleDecl, o *semantic.Operator) { o.Inputs[1].Name = "ceiling" }},
 		{"wrong validation kind", func(r *RuleDecl, _ *semantic.Operator) { r.Rule.Kind = semantic.ValidationPositive }},
+		{"subject does not match value input", func(r *RuleDecl, _ *semantic.Operator) { r.Attribute = "demo.other" }},
+		{"canonical subject does not match value input", func(r *RuleDecl, _ *semantic.Operator) { r.Rule.Attribute = "demo.other" }},
+		{"empty lowered subject", func(r *RuleDecl, _ *semantic.Operator) { r.Attribute = "" }},
+		{"empty canonical subject", func(r *RuleDecl, _ *semantic.Operator) { r.Rule.Attribute = "" }},
+		{"empty value input reference", func(r *RuleDecl, _ *semantic.Operator) { r.Inputs[0].Ref = "" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rule, operator := baseRule, baseOperator
