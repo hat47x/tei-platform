@@ -40,6 +40,7 @@
 - [既存Language provider境界への接続](#既存language-provider境界への接続)
 - [型付きデータ操作と判定](#型付きデータ操作と判定)
 - [Shell](#shell)
+- [Explanation（初見のレビュー面）](#explanation初見のレビュー面)
 - [実行結果（2026-12-13、このworktree）](#実行結果2026-12-13このworktree)
 - [今回扱わないこと](#今回扱わないこと)
 - [担当への引渡し](#担当への引渡し)
