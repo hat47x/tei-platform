@@ -731,11 +731,13 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$",
+      "pattern": "^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$|^TestTheExactTextCastIsWhatTheCanonicalFormTakes$|^TestTheGenericStoreDigestsADateAndJSONDetailAttribute$",
       "tests": [
         "TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute",
         "TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown",
         "TestPostgresSaveUnitAgainstIsolatedPostgres",
+        "TestTheExactTextCastIsWhatTheCanonicalFormTakes",
+        "TestTheGenericStoreDigestsADateAndJSONDetailAttribute",
         "TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage"
       ]
     },
@@ -1191,8 +1193,9 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$",
+      "pattern": "^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestAMomentDigestsTheSameAcrossProvidersAndSessions$",
       "tests": [
+        "TestAMomentDigestsTheSameAcrossProvidersAndSessions",
         "TestConcurrentDigestSavesIncludeAnEmptyReplacement",
         "TestConcurrentDigestSavesOnDifferentParentsBothApply",
         "TestConcurrentDigestSavesSerializeOnTheParentRow",

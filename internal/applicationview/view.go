@@ -349,7 +349,7 @@ func inputKind(typeRef core.CanonicalID) string {
 	case "std.date":
 		return "date"
 	case "std.datetime":
-		return "datetime-local"
+		return "text"
 	case "std.time":
 		return "time"
 	case "std.boolean":

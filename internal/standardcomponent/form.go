@@ -277,7 +277,7 @@ func controlForType(typeRef core.CanonicalID, types map[core.CanonicalID]semanti
 	case "std.date":
 		return "date"
 	case "std.datetime":
-		return "datetime-local"
+		return "text"
 	case "std.time":
 		return "time"
 	case "std.integer", "std.decimal", "std.money":

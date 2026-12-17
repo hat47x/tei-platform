@@ -51,6 +51,13 @@ func (RealizationPolicy) PhysicalType(storage persistence.StorageType) (string, 
 	case persistence.StorageVarchar, persistence.StorageText:
 		return "TEXT", nil
 	case persistence.StorageDateTimeTZ, persistence.StorageDate:
+		// TEXT keeps a moment's exact text, which is the only shape SQLite can
+		// give a calendar day or an instant. The moment is accepted in the CANONICAL
+		// spelling only (UTC, fixed six-digit fraction, trailing Z; #8981): the write
+		// path canonicalizes before binding, and a stored text in any other spelling
+		// is refused by the digest rather than parsed into an instant. That makes
+		// "a moment works on SQLite" a statement about the canonical spelling, not
+		// about any text a column may hold.
 		return "TEXT", nil
 	case persistence.StorageDecimal:
 		return "TEXT", nil
