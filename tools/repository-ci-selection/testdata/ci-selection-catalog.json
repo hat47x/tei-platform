@@ -123,9 +123,10 @@
     },
     {
       "workflow": "tei-auth-security-postgres-ci.yml",
-      "pattern": "TestCaseDatabaseReadsTheExistingTablesAndMappings|TestDecideThroughOrgAccessGatesTheExistingBusinessOperation",
+      "pattern": "TestCaseDatabaseReadsTheExistingTablesAndMappings|TestDecideThroughOrgAccessGatesTheExistingBusinessOperation|TestCaseDatabaseRefusesAnOldPolicyRoleTableByNameAndMappingSQLRepairsIt",
       "tests": [
         "TestCaseDatabaseReadsTheExistingTablesAndMappings",
+        "TestCaseDatabaseRefusesAnOldPolicyRoleTableByNameAndMappingSQLRepairsIt",
         "TestDecideThroughOrgAccessGatesTheExistingBusinessOperation"
       ]
     },
