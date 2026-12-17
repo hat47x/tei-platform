@@ -11,11 +11,13 @@ package orderassistoffline
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"tei/internal/security/orgaccess"
@@ -112,61 +114,40 @@ func (d CaseDatabase) loadPersonPrincipals(ctx context.Context, binding *OrgAcce
 	return nil
 }
 
-// policyRoleBasesColumns are the optional bases columns of policy_role. A
-// deployment whose table predates the bases has neither, and reads the same
-// mapping with role-only candidate selection.
-var policyRoleBasesColumns = []string{"include_responsibility", "include_supervisor"}
-
-// availablePolicyRoleColumns reports which optional bases columns this
-// deployment's policy_role table actually has. It reads the catalog, not a
-// guessed schema, so a table with only one of the two columns still reads.
-func (d CaseDatabase) availablePolicyRoleColumns(ctx context.Context) (map[string]bool, error) {
-	rows, err := d.Pool.Query(ctx, `SELECT column_name FROM information_schema.columns
-		WHERE table_schema=$1 AND table_name='policy_role'`, d.MappingSchema)
+// policyRoleReadError gives migration advice only when a required bases
+// column is physically absent, not when the reader lacks access to it.
+func (d CaseDatabase) policyRoleReadError(ctx context.Context, readErr error) error {
+	wrapped := fmt.Errorf("read policy-role mapping: %w", readErr)
+	var pgErr *pgconn.PgError
+	if !errors.As(readErr, &pgErr) || pgErr.Code != "42703" { // undefined_column
+		return wrapped
+	}
+	var relation, responsibility, supervisor bool
+	err := d.Pool.QueryRow(ctx, `SELECT target.oid IS NOT NULL,
+		EXISTS (SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid=target.oid AND attname='include_responsibility' AND NOT attisdropped),
+		EXISTS (SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid=target.oid AND attname='include_supervisor' AND NOT attisdropped)
+		FROM (SELECT pg_catalog.to_regclass(pg_catalog.format('%I.policy_role', $1::text)) AS oid) AS target`, d.MappingSchema).
+		Scan(&relation, &responsibility, &supervisor)
 	if err != nil {
-		return nil, fmt.Errorf("read policy-role columns: %w", err)
+		return errors.Join(wrapped, fmt.Errorf("inspect policy-role schema: %w", err))
 	}
-	defer rows.Close()
-	present := map[string]bool{}
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, fmt.Errorf("scan policy-role columns: %w", err)
-		}
-		present[name] = true
+	if !relation || (responsibility && supervisor) {
+		return wrapped
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read policy-role columns: %w", err)
+	var missing []string
+	if !responsibility {
+		missing = append(missing, "include_responsibility")
 	}
-	return present, nil
+	if !supervisor {
+		missing = append(missing, "include_supervisor")
+	}
+	return fmt.Errorf("policy_role schema %s is missing %s; apply the ADD COLUMN IF NOT EXISTS statements from MappingSQL: %w", d.MappingSchema, strings.Join(missing, ", "), wrapped)
 }
 
 func (d CaseDatabase) loadPolicyRoles(ctx context.Context, binding *OrgAccessBinding) error {
-	present, err := d.availablePolicyRoleColumns(ctx)
-	if err != nil {
-		return err
-	}
-	// The bases columns are required, not optional. A table that predates
-	// them is refused by name rather than read a second way: a silent
-	// "legacy mode" would be a second schema to keep correct, and the
-	// deployment would run on role-only selection without anyone saying so.
-	var missing []string
-	for _, column := range policyRoleBasesColumns {
-		if !present[column] {
-			missing = append(missing, column)
-		}
-	}
-	if len(missing) > 0 {
-		alters := make([]string, 0, len(missing))
-		for _, column := range missing {
-			alters = append(alters, "ALTER TABLE "+d.MappingSchema+".policy_role ADD COLUMN IF NOT EXISTS "+column+" boolean NOT NULL DEFAULT false")
-		}
-		return fmt.Errorf("read policy-role mapping: the policy_role table in schema %s has no column(s) %s; apply the ALTER statements this package's MappingSQL returns (%s) before reading the bases",
-			d.MappingSchema, strings.Join(missing, ", "), strings.Join(alters, "; "))
-	}
 	rows, err := d.Pool.Query(ctx, `SELECT policy_role, org_role, include_responsibility, include_supervisor FROM "`+d.MappingSchema+`".policy_role ORDER BY policy_role`)
 	if err != nil {
-		return fmt.Errorf("read policy-role mapping: %w", err)
+		return d.policyRoleReadError(ctx, err)
 	}
 	defer rows.Close()
 	for rows.Next() {
@@ -184,7 +165,7 @@ func (d CaseDatabase) loadPolicyRoles(ctx context.Context, binding *OrgAccessBin
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("read policy-role mapping: %w", err)
+		return d.policyRoleReadError(ctx, err)
 	}
 	return nil
 }

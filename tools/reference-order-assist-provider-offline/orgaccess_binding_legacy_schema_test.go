@@ -2,12 +2,14 @@ package orderassistoffline
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -33,8 +35,16 @@ func TestCaseDatabaseRefusesAnOldPolicyRoleTableByNameAndMappingSQLRepairsIt(t *
 	if _, err := pool.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
 		t.Fatalf("create schema: %v", err)
 	}
+	var reader string
 	defer func() {
-		_, _ = pool.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE")
+		if _, err := pool.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
+			t.Errorf("clean up legacy schema: %v", err)
+		}
+		if reader != "" {
+			if _, err := pool.Exec(ctx, "DROP ROLE "+reader); err != nil {
+				t.Errorf("clean up restricted reader: %v", err)
+			}
+		}
 	}()
 	db := CaseDatabase{Pool: pool, MappingSchema: schema}
 	for _, statement := range []string{
@@ -77,6 +87,16 @@ func TestCaseDatabaseRefusesAnOldPolicyRoleTableByNameAndMappingSQLRepairsIt(t *
 		}
 	}
 
+	// A partial migration must name only the column that is still absent.
+	if _, err := pool.Exec(ctx, `ALTER TABLE `+schema+`.policy_role ADD COLUMN include_responsibility boolean NOT NULL DEFAULT false`); err != nil {
+		t.Fatalf("set up partial migration: %v", err)
+	}
+	if _, err := db.LoadBinding(ctx); err == nil ||
+		!strings.Contains(err.Error(), "is missing include_supervisor; apply") ||
+		strings.Contains(err.Error(), "include_responsibility") {
+		t.Fatalf("partial migration must name only include_supervisor: %v", err)
+	}
+
 	// (b) Applying MappingSQL repairs the table: the original row survives and
 	//     the bases read as undeclared, which is role-only selection.
 	for _, statement := range db.MappingSQL() {
@@ -91,8 +111,8 @@ func TestCaseDatabaseRefusesAnOldPolicyRoleTableByNameAndMappingSQLRepairsIt(t *
 	if role, ok := binding.OrgRoleByPolicyRole["manager"]; !ok || role != "approver" {
 		t.Fatalf("the original row must survive the repair: %+v", binding.OrgRoleByPolicyRole)
 	}
-	if bases, ok := binding.ApproverBasesByPolicyRole["manager"]; ok && (bases.Responsibility || bases.Supervisor) {
-		t.Fatalf("an undeclared deployment must not gain a base: %+v", bases)
+	if len(binding.ApproverBasesByPolicyRole) != 0 {
+		t.Fatalf("an undeclared deployment must not gain a base: %+v", binding.ApproverBasesByPolicyRole)
 	}
 
 	// (c) Applying MappingSQL again is safe: the statements are idempotent.
@@ -103,5 +123,35 @@ func TestCaseDatabaseRefusesAnOldPolicyRoleTableByNameAndMappingSQLRepairsIt(t *
 	}
 	if _, err := db.LoadBinding(ctx); err != nil {
 		t.Fatalf("LoadBinding after the second MappingSQL: %v", err)
+	}
+
+	// The current table exists, but the reader may only select the old columns.
+	// This must be reported as a permissions error, never as a migration request.
+	readerName := schema + "_reader"
+	if _, err := pool.Exec(ctx, "CREATE ROLE "+readerName+" NOLOGIN"); err != nil {
+		t.Fatalf("create restricted reader: %v", err)
+	}
+	reader = readerName
+	for _, stmt := range []string{
+		"GRANT " + reader + " TO CURRENT_USER",
+		"GRANT USAGE ON SCHEMA " + schema + " TO " + reader,
+		"GRANT SELECT ON " + schema + ".person_principal TO " + reader,
+		"GRANT SELECT (policy_role, org_role) ON " + schema + ".policy_role TO " + reader,
+	} {
+		if _, err := pool.Exec(ctx, stmt); err != nil {
+			t.Fatalf("configure restricted reader: %v", err)
+		}
+	}
+	cfg := pool.Config()
+	cfg.ConnConfig.RuntimeParams["role"] = reader
+	readerPool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatalf("configure restricted pool: %v", err)
+	}
+	defer readerPool.Close()
+	_, err = (CaseDatabase{Pool: readerPool, MappingSchema: schema}).LoadBinding(ctx)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "42501" || strings.Contains(err.Error(), "MappingSQL") {
+		t.Fatalf("expected insufficient privilege without migration advice: %v", err)
 	}
 }

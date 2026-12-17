@@ -1,3 +1,0 @@
-pattern case_workbench.grant_delegation command {
-    capability org.delegation.grant
-}
