@@ -25,15 +25,21 @@ import (
 // observation path, run as a separate process — answers the same artifact, the
 // same byte range and the same role.
 //
-// The packet is produced by the same Go code the CLI runs, and the canonical
-// answer is produced by the real binary: this is the pair a reviewer compares.
+// The packet and the canonical answer both come from the public CLI, so this
+// also checks the explanation's command dispatch and JSON encoding.
 func TestExplainCitationAgreesWithTheSourceIndexCommand(t *testing.T) {
 	root := referenceWorkspaceRoot(t)
-	ws, err := dsl.LoadWorkspace(root, "sales")
+	command := exec.Command(sharedCLIBinary(t), "dsl", "-workspace", root, "-namespace", "sales", "-explain", "-json")
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
+	raw, err := command.Output()
 	if err != nil {
-		t.Fatalf("load workspace: %v", err)
+		t.Fatalf("dsl -explain: %v\n%s", err, stderr.String())
 	}
-	packet := dsl.ExplainWorkspace(ws)
+	var packet dsl.Explanation
+	if err := json.Unmarshal(raw, &packet); err != nil {
+		t.Fatalf("decode dsl -explain: %v\n%s", err, raw)
+	}
 	if packet.Citations != "source-index" {
 		t.Fatalf("citations=%q want source-index", packet.Citations)
 	}
