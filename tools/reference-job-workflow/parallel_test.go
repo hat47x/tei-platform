@@ -26,6 +26,30 @@ func helperCommand(id, marker, delay string, code int, output string) string {
 	return fmt.Sprintf(`{"id":%q,"kind":"command","program":%q,"args":["-test.run=TestJobflowParallelHelper"],"env":{"JOBFLOW_PARALLEL_HELPER":"1","JOBFLOW_PARALLEL_MARKER":%q,"JOBFLOW_PARALLEL_DELAY":%q,"JOBFLOW_PARALLEL_EXIT":%q},"outputs":%s}`, id, os.Args[0], marker, delay, strconv.Itoa(code), outputs)
 }
 
+func readStarts(t *testing.T, directory string, count int) []time.Time {
+	t.Helper()
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var starts []time.Time
+	for _, entry := range entries {
+		body, err := os.ReadFile(filepath.Join(directory, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		started, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(string(body)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		starts = append(starts, started)
+	}
+	if len(starts) != count {
+		t.Fatalf("starts=%d; want %d", len(starts), count)
+	}
+	return starts
+}
+
 func TestJobflowParallelHelper(t *testing.T) {
 	if os.Getenv("JOBFLOW_PARALLEL_HELPER") != "1" {
 		t.Skip("helper process")
@@ -99,6 +123,36 @@ func TestIndependentStepsRunConcurrentlyAndJournalInDeterministicOrder(t *testin
 	}
 	if len(records[1].Steps) < 2 || records[1].Steps[0].Status != StepRunning || records[1].Steps[1].Status != StepRunning {
 		t.Fatalf("start record=%+v", records[1].Steps)
+	}
+}
+
+func TestMaxParallelOneReportsAndRunsSerial(t *testing.T) {
+	dir := t.TempDir()
+	markers := filepath.Join(dir, "starts")
+	steps := helperCommand("a", filepath.Join(markers, "a"), "250ms", 0, "") + "," + helperCommand("b", filepath.Join(markers, "b"), "250ms", 0, "")
+	specPath := parallelSpec(t, dir, steps)
+	spec, _, err := LoadSpec(specPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec.Limits.MaxParallel = 1
+	encoded, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(specPath, encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report, err := Run(context.Background(), Options{SpecPath: specPath, BaseDir: dir, JournalPath: filepath.Join(dir, "journal.jsonl")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Execution.Mode != "serial" || report.Execution.MaxParallel != 1 {
+		t.Fatalf("execution=%+v", report.Execution)
+	}
+	starts := readStarts(t, markers, 2)
+	if delta := starts[0].Sub(starts[1]); delta < 200*time.Millisecond && delta > -200*time.Millisecond {
+		t.Fatalf("maxParallel=1 overlapped: %s", delta)
 	}
 }
 

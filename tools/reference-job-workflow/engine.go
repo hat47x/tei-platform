@@ -149,7 +149,7 @@ var authorityLimits = []string{
 
 func executionSummary(spec Spec) ExecutionSummary {
 	limit := spec.Limits.MaxParallel
-	if limit < 1 {
+	if limit <= 1 {
 		return ExecutionSummary{Mode: "serial", MaxParallel: 1}
 	}
 	return ExecutionSummary{Mode: "bounded-parallel", MaxParallel: limit}
