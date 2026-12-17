@@ -10,10 +10,13 @@ import (
 const catalogFormat = "tei.readme-bdd.catalog/v0"
 
 type catalogCase struct {
-	ID         string `json:"caseId"`
-	Constraint string `json:"constraint"`
-	Kind       string `json:"kind"`
-	Line       int    `json:"line"`
+	ID         string   `json:"caseId"`
+	Constraint string   `json:"constraint"`
+	Kind       string   `json:"kind"`
+	Line       int      `json:"line"`
+	Cwd        string   `json:"cwd"`
+	Argv       []string `json:"argv"`
+	Expect     *Expect  `json:"expect,omitempty"`
 }
 
 type catalogConstraint struct {
@@ -52,7 +55,11 @@ func writeCatalog(w io.Writer, root string, paths []string, timeout int, initial
 			d.Constraints = append(d.Constraints, catalogConstraint{c.ID, c.Statement, c.Provenance})
 		}
 		for _, c := range doc.Cases {
-			d.Cases = append(d.Cases, catalogCase{c.CaseID, c.Constraint, c.Kind, c.Line})
+			cwd := c.Cwd
+			if rel, err := filepath.Rel(doc.Root, c.CwdAbs); err == nil {
+				cwd = filepath.ToSlash(rel)
+			}
+			d.Cases = append(d.Cases, catalogCase{ID: c.CaseID, Constraint: c.Constraint, Kind: c.Kind, Line: c.Line, Cwd: cwd, Argv: append([]string(nil), c.Argv...), Expect: &c.Expect})
 		}
 		catalog.Documents = append(catalog.Documents, d)
 	}
