@@ -432,7 +432,11 @@ func (e Explanation) Markdown() string {
 		for _, expansion := range e.Expansions {
 			heads := make([]string, 0, len(expansion.Generated))
 			for _, generated := range expansion.Generated {
-				heads = append(heads, generated.Head)
+				label := generated.Head
+				if generated.FirstSymbol != "" {
+					label += " " + generated.FirstSymbol
+				}
+				heads = append(heads, strings.ReplaceAll(label, "|", `\|`))
 			}
 			fmt.Fprintf(&out, "| %d | `%s` | %d | %s |\n", expansion.Line, expansion.Macro, expansion.Round, strings.Join(heads, ", "))
 		}

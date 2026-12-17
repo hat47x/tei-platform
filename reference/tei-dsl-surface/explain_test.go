@@ -74,8 +74,11 @@ func TestExplainSourceRecordsMacroProvenance(t *testing.T) {
 	if len(expansion.Generated) != 1 {
 		t.Fatalf("generated=%d want 1", len(expansion.Generated))
 	}
-	if expansion.Generated[0].Head != "data" {
-		t.Fatalf("generated head=%q", expansion.Generated[0].Head)
+	if expansion.Generated[0].Head != "data" || expansion.Generated[0].FirstSymbol != "Line" {
+		t.Fatalf("expected the expanded spelling data Line: %+v", expansion.Generated[0])
+	}
+	if !strings.Contains(explanation.Markdown(), "| data Line |") {
+		t.Fatal("macro trace omitted the generated declaration spelling")
 	}
 	// The call site and the generated form inherit the same span, so the
 	// explanation shows the line the author wrote, not a synthetic position.

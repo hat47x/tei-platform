@@ -908,6 +908,8 @@ namespace・roles・examplesの三つ、sessionはallにrowsを加えたセッ�
   Operator 規則で実装が未選択なら `(not selected)`、`relation-unique` などの組み込み規則で
   Operator の選択自体が不要なら `(not applicable)` と表示する。ID は canonical 参照で示す。
 - **Macro expansions**: どの macro 呼び出しがどの宣言をどの回に生成したか。
+  `data Line` のように展開直後の先頭シンボルも示す（JSON の `firstSymbol`）。これは
+  名前解決前の表記であり、canonical ID や同一性の根拠ではない。
   生成 form は呼び出し位置の span を継承するため、レビュアーが編集すべき箇所は
   著者の書いた行で示される。`ExplainWorkspace` は `Workspace.AuthoredForms`
   （macro展開前の forms。`Lower` が新たに保持する）から trace を再計算する。

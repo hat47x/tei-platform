@@ -10,11 +10,13 @@ import "strings"
 
 // ExpandedForm is one top-level declaration a macro call generated.
 type ExpandedForm struct {
-	Head string   `json:"head"`
-	Kind FormKind `json:"-"`
-	Span Span     `json:"-"`
-	Line int      `json:"line"`
-	Col  int      `json:"col"`
+	Head string `json:"head"`
+	// FirstSymbol is the expanded spelling, before alias or canonical ID resolution.
+	FirstSymbol string   `json:"firstSymbol,omitempty"`
+	Kind        FormKind `json:"-"`
+	Span        Span     `json:"-"`
+	Line        int      `json:"line"`
+	Col         int      `json:"col"`
 }
 
 // MacroExpansion records one macro invocation and the forms it produced in
@@ -121,13 +123,11 @@ func expandOnceWithProvenance(forms []Form, defs map[string]macroDef, round int)
 		generated := make([]ExpandedForm, 0, len(expanded))
 		for _, g := range expanded {
 			ghead, _ := g.Head()
-			generated = append(generated, ExpandedForm{
-				Head: ghead,
-				Kind: g.Kind,
-				Span: g.Span,
-				Line: g.Line,
-				Col:  g.Col,
-			})
+			form := ExpandedForm{Head: ghead, Kind: g.Kind, Span: g.Span, Line: g.Line, Col: g.Col}
+			if args := g.LineArgs(); len(args) > 0 && args[0].Kind == FormSymbol {
+				form.FirstSymbol = args[0].Text
+			}
+			generated = append(generated, form)
 		}
 		trace = append(trace, MacroExpansion{
 			Macro:     def.name,
