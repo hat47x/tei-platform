@@ -112,10 +112,13 @@ func TestRecordPreservesUnfinishedTrialWithoutCompletionTime(t *testing.T) {
 
 func TestRecordProcessWorker(t *testing.T) {
 	if os.Getenv("TEI_BENCHMARK_RECORD_WORKER") != "1" {
-		return
+		t.Skip("subprocess helper")
 	}
 	input := os.Getenv("TEI_BENCHMARK_RECORD_INPUT")
 	outDir := os.Getenv("TEI_BENCHMARK_RECORD_DIR")
+	if input == "" || outDir == "" {
+		t.Skip("subprocess helper requires input and output environment")
+	}
 	if _, err := Record(input, outDir); err != nil {
 		t.Fatal(err)
 	}
@@ -207,6 +210,16 @@ func TestRecordCrossProcessSameIndexPublishesOnlyCompleteTrial(t *testing.T) {
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
+	}
+	workerEnvPresent := false
+	for _, value := range os.Environ() {
+		if strings.HasPrefix(value, "TEI_BENCHMARK_RECORD_WORKER=") {
+			workerEnvPresent = true
+			break
+		}
+	}
+	if workerEnvPresent {
+		t.Skip("cross-process parent test cannot run inside worker process")
 	}
 	start := make(chan struct{})
 	type result struct {
