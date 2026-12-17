@@ -27,7 +27,15 @@ type pathSelection struct {
 }
 
 func validRepoPath(p string) bool {
-	return p != "." && fs.ValidPath(p) && !strings.ContainsAny(p, "\\:\r\n\x00")
+	if p == "." || !fs.ValidPath(p) || strings.ContainsAny(p, "\\:\r\n\x00") {
+		return false
+	}
+	for _, part := range strings.Split(p, "/") {
+		if part == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 func validateChangedPaths(paths []string) error {
