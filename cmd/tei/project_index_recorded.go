@@ -32,6 +32,8 @@ const (
 	projectIndexFeatureAdded   projectIndexDriftKind = "feature-added"
 	projectIndexFeatureRemoved projectIndexDriftKind = "feature-removed"
 	projectIndexFeatureMoved   projectIndexDriftKind = "feature-moved"
+	projectIndexTitleChanged   projectIndexDriftKind = "title-changed"
+	projectIndexSummaryChanged projectIndexDriftKind = "summary-changed"
 	projectIndexParentChanged  projectIndexDriftKind = "parent-changed"
 	projectIndexEntryAdded     projectIndexDriftKind = "entry-added"
 	projectIndexEntryRemoved   projectIndexDriftKind = "entry-removed"
@@ -213,6 +215,8 @@ func compareProjectIndexes(recorded recordedProjectIndex, current projectindex.I
 
 	type sideFeature struct {
 		id       string
+		title    string
+		summary  string
 		file     string
 		dir      string
 		parent   string
@@ -240,7 +244,8 @@ func compareProjectIndexes(recorded recordedProjectIndex, current projectindex.I
 			parent = string(*feature.Parent)
 		}
 		fromCurrent[string(feature.ID)] = sideFeature{
-			id: string(feature.ID), file: feature.File, dir: feature.Dir, parent: parent,
+			id: string(feature.ID), title: feature.Title, summary: feature.Summary,
+			file: feature.File, dir: feature.Dir, parent: parent,
 			entries: entries, requires: requires, files: feature.Files,
 		}
 	}
@@ -265,7 +270,8 @@ func compareProjectIndexes(recorded recordedProjectIndex, current projectindex.I
 			parent = *feature.Parent
 		}
 		fromRecorded[feature.ID] = sideFeature{
-			id: feature.ID, file: feature.File, dir: feature.Dir, parent: parent,
+			id: feature.ID, title: feature.Title, summary: feature.Summary,
+			file: feature.File, dir: feature.Dir, parent: parent,
 			entries: entries, requires: requires, files: feature.Files,
 		}
 		order = append(order, feature.ID)
@@ -286,6 +292,20 @@ func compareProjectIndexes(recorded recordedProjectIndex, current projectindex.I
 				Kind: projectIndexFeatureMoved, Feature: id,
 				Path: after.file, RecordedFingerprint: before.file, CurrentFingerprint: after.file,
 				Reason: "the index file moved",
+			})
+		}
+		if before.title != after.title {
+			report.Drifts = append(report.Drifts, projectIndexDrift{
+				Kind: projectIndexTitleChanged, Feature: id, Path: after.file,
+				RecordedFingerprint: before.title, CurrentFingerprint: after.title,
+				Reason: "the navigation title changed",
+			})
+		}
+		if before.summary != after.summary {
+			report.Drifts = append(report.Drifts, projectIndexDrift{
+				Kind: projectIndexSummaryChanged, Feature: id, Path: after.file,
+				RecordedFingerprint: before.summary, CurrentFingerprint: after.summary,
+				Reason: "the navigation summary changed",
 			})
 		}
 		if before.parent != after.parent {
