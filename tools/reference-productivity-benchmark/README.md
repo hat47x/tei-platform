@@ -61,11 +61,13 @@ go run ./tools/reference-productivity-benchmark/cmd/tei-productivity-benchmark \
 - 完了条件を満たした場合は、evidenceを1件以上持つ。
 - 不明点は`unresolved`へ残し、空の成功へ潰さない。
 
+## 記録
+
+`record` は同じ `taskId`・`method`・`runIndex` のJSONを既存の記録へ置き換えません。別の試行を同じ番号で再提出した場合はエラーにして、先に保存した証拠を残します。記録は一時ファイルを同期してから公開するため、集計対象の `.json` には完成した記録だけが現れます。出力先は一時ファイルと最終記録を同じファイルシステムに置ける必要があり、ハードリンクを作れないファイルシステムでは失敗します。失敗時は出力先に残った `.json` を削除せず、内容を確認してください。壊れた既存記録なら隔離した後で再記録し、有効な記録なら新しい試行番号を使います。`run record published ... durability is unconfirmed` のエラーは、完全なJSONが既に見えているが、ディレクトリエントリの同期が確認できなかった状態です。先にそのファイルを元入力と照合し、同じ番号をすぐ再送しないでください。
+
 ## 計画とcoverage
 
-`testdata/tasks.json`は4タスクを定義します。各タスクは開始状態、完了条件、禁止する変更を持ちます。
-
-`coverage`は、run directory内のrunを検証し、タスク×方法×runIndexの不足を`missing`へ記録します。1つでも不足があれば`complete=false`となり、コマンドは終了コード1を返します。
+`coverage`は、run directory内のrunを検証し、タスク×方法×runIndexの不足を`missing`へ記録します。同じタスク・方法・試行番号の重複記録があればエラーにします。1つでも不足があれば`complete=false`となり、コマンドは終了コード1を返します。
 
 計画の検証は、4タスク、一意なtask id、開始状態・完了条件の存在を確認します。計画を満たさないrunや、計画にないtaskのrunは拒否します。
 

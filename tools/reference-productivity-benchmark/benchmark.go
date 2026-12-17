@@ -3,6 +3,7 @@
 package productivitybenchmark
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -158,6 +159,14 @@ func Record(inputPath, outDir string) (Run, error) {
 	if err != nil {
 		return Run{}, err
 	}
+	outDir, err = filepath.Abs(outDir)
+	if err != nil {
+		return Run{}, fmt.Errorf("resolve run output directory: %w", err)
+	}
+	createdDirs, err := missingRunDirectoryAncestors(outDir)
+	if err != nil {
+		return Run{}, err
+	}
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return Run{}, err
 	}
@@ -191,28 +200,71 @@ func Record(inputPath, outDir string) (Run, error) {
 	// Link is an atomic no-replace publication on supported filesystems. Unlike
 	// Lstat+rename, it cannot overwrite a concurrently-created trial path.
 	if err := os.Link(tempPath, path); errors.Is(err, os.ErrExist) {
-		return Run{}, fmt.Errorf("task %s method %s runIndex %d already exists; refusing to replace recorded trial", run.TaskID, run.Method, run.RunIndex)
+		existing, readErr := readRun(path)
+		if readErr == nil {
+			return Run{}, fmt.Errorf("task %s method %s runIndex %d already exists (ttfwcSeconds %.3g, endedAt %s); refusing to replace recorded trial", existing.TaskID, existing.Method, existing.RunIndex, existing.Metrics.TTFWCSeconds, existing.EndedAt)
+		}
+		if errors.Is(readErr, os.ErrNotExist) {
+			return Run{}, fmt.Errorf("task %s method %s runIndex %d changed while checking existing record %s; retry after inspecting the directory: %w", run.TaskID, run.Method, run.RunIndex, path, readErr)
+		}
+		current, statErr := os.ReadFile(path)
+		if statErr == nil && !bytes.Equal(current, []byte("")) {
+			return Run{}, fmt.Errorf("task %s method %s runIndex %d already has an invalid record at %s; quarantine that file before retrying: %w", run.TaskID, run.Method, run.RunIndex, path, readErr)
+		}
+		if statErr != nil {
+			return Run{}, fmt.Errorf("task %s method %s runIndex %d existing record at %s could not be read; do not retry until inspected: %w", run.TaskID, run.Method, run.RunIndex, path, statErr)
+		}
+		return Run{}, fmt.Errorf("task %s method %s runIndex %d already has an empty invalid record at %s; quarantine that file before retrying", run.TaskID, run.Method, run.RunIndex, path)
 	} else if err != nil {
-		return Run{}, fmt.Errorf("publish run record exclusively: %w", err)
+		return Run{}, fmt.Errorf("publish run record exclusively; verify whether %s was created before retrying (output filesystem must support hard links): %w", path, err)
 	}
 	if runtime.GOOS != "windows" {
-		// Sync the directory entry after the atomic link. If this fails, leave
-		// the complete record in place: publication may already be durable and
-		// a retry must not overwrite that evidence.
-		dir, err := os.Open(outDir)
-		if err != nil {
-			return Run{}, fmt.Errorf("open record directory for sync: %w", err)
+		// Sync each newly-created directory from the existing ancestor down to
+		// the output directory so the published filename's full path is durable.
+		dirs := createdDirs
+		if len(dirs) > 0 {
+			dirs = append([]string{filepath.Dir(dirs[0])}, dirs...)
+		} else {
+			dirs = []string{outDir}
 		}
-		err = dir.Sync()
-		closeErr := dir.Close()
-		if err == nil {
-			err = closeErr
-		}
-		if err != nil {
-			return Run{}, fmt.Errorf("sync record directory: %w", err)
+		for _, directory := range dirs {
+			if err := syncRunDirectory(directory); err != nil {
+				return run, fmt.Errorf("run record published at %s but durability is unconfirmed because syncing directory %s failed; inspect the visible file before retrying: %w", path, directory, err)
+			}
 		}
 	}
 	return run, nil
+}
+
+func syncRunDirectory(path string) error {
+	dir, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	if err := dir.Sync(); err != nil {
+		_ = dir.Close()
+		return err
+	}
+	return dir.Close()
+}
+
+func missingRunDirectoryAncestors(path string) ([]string, error) {
+	var missing []string
+	for current := path; ; current = filepath.Dir(current) {
+		if _, err := os.Stat(current); err == nil {
+			for left, right := 0, len(missing)-1; left < right; left, right = left+1, right-1 {
+				missing[left], missing[right] = missing[right], missing[left]
+			}
+			return missing, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("inspect run output parent %s: %w", current, err)
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return nil, fmt.Errorf("no existing ancestor for run output %s", path)
+		}
+		missing = append(missing, current)
+	}
 }
 
 func safeName(value string) string {
