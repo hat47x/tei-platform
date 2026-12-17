@@ -270,6 +270,15 @@ func TestDslCommandExplainJSONWritesThePacket(t *testing.T) {
 			Macro string `json:"macro"`
 			Round int    `json:"round"`
 		} `json:"expansions"`
+		Rules []struct {
+			ID             string   `json:"id"`
+			Inputs         []string `json:"inputs"`
+			DeclaredInputs []struct {
+				Name      string `json:"name"`
+				Type      string `json:"type"`
+				OfEachRow bool   `json:"ofEachRow"`
+			} `json:"declaredInputs"`
+		} `json:"rules"`
 	}
 	if err := json.Unmarshal(out.Bytes(), &packet); err != nil {
 		t.Fatalf("decode: %v out=%s", err, out.String())
@@ -280,4 +289,19 @@ func TestDslCommandExplainJSONWritesThePacket(t *testing.T) {
 	if len(packet.Expansions) != 1 || packet.Expansions[0].Macro != "defline" {
 		t.Fatalf("expansions=%+v", packet.Expansions)
 	}
+	for _, rule := range packet.Rules {
+		if rule.ID != "demo.line.qty_at_most" {
+			continue
+		}
+		if len(rule.Inputs) != 2 || rule.Inputs[0] != "value=demo.line.qty" || rule.Inputs[1] != "limit=demo.line.cap" {
+			t.Fatalf("unexpected bindings: %+v", rule.Inputs)
+		}
+		inputs := rule.DeclaredInputs
+		if len(inputs) != 2 || inputs[0].Name != "value" || inputs[0].Type != "number" || !inputs[0].OfEachRow ||
+			inputs[1].Name != "limit" || inputs[1].Type != "number" || inputs[1].OfEachRow {
+			t.Fatalf("unexpected declared signature: %+v", inputs)
+		}
+		return
+	}
+	t.Fatal("row-scoped comparison is missing from the JSON explanation")
 }
