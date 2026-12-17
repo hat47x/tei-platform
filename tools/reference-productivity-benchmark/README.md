@@ -65,7 +65,7 @@ go run ./tools/reference-productivity-benchmark/cmd/tei-productivity-benchmark \
 
 `testdata/tasks.json`は4タスクを定義します。各タスクは開始状態、完了条件、禁止する変更を持ちます。
 
-`coverage`は、run directory内のrunを検証し、タスク×方法×runIndexの不足を`missing`へ記録します。1つでも不足があれば`complete=false`となり、コマンドは終了コード1を返します。
+`coverage`は、run directory内のrunを検証し、タスク×方法×runIndexの不足を`missing`へ記録します。同じタスク・方法・`runIndex`のrunが複数あれば、別試行に数えずエラーにします。1つでも不足があれば`complete=false`となり、コマンドは終了コード1を返します。
 
 計画の検証は、4タスク、一意なtask id、開始状態・完了条件の存在を確認します。計画を満たさないrunや、計画にないtaskのrunは拒否します。
 
