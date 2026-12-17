@@ -970,6 +970,22 @@ contract だけを見せても、業務の意味が実現と合っているか�
 定数、行スコープ、欠損時の読み替え、未知の実装は従来の束縛表示だけに留める。
 Go の試験と CLI 出力の確認は、Lean 4 の証明や実業務 Host の判定観測とは別である。
 
+図から規則へ戻る場合は、説明面に別の Graph を作らず、既存の `tei graph` と
+`tei source-index` を使う。次は受注明細番号の一意性を確認する例である。
+
+```text
+tei graph -workspace reference/workspace -graph-op neighborhood -subject-kind semantic-relation -subject-id sales.order.lines -direction both -depth 1
+tei dsl -workspace reference/workspace -namespace sales -explain -json
+tei source-index -workspace reference/workspace -subject-kind semantic-relation -subject-id sales.order.lines
+```
+
+Graph の `relation` 辺で `sales.order.lines.line_number_unique` → `sales.order.lines`、
+`targets` 辺で `sales.order.lines` → `sales.order_line` を確認する。次に同じ規則 ID
+で説明面の `rules` を引き、対象属性 `sales.order_line.line_number` と規則の引用を読む。
+Relation 自体の編集位置は最後のコマンドで確認する。近傍は深さ 1 の候補モデルの
+観測であり、全体図でも、行を読んだ結果でも、業務上の受理でもない。図の配置・色・
+ラベルではなく、型付き ID と辺の向きで突き合わせる。
+
 **実測例（`tei dsl -workspace reference/workspace -namespace sales -explain -verify`）**:
 全 citation が bytes と一致することを確認。`:explain -verify` が関連する
 `TestShellExplainVerify*`（fresh bytes の確認・stale artifact の報告・未index
