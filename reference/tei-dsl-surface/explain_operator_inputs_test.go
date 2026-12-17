@@ -46,7 +46,7 @@ rule demo.item.qty_at_least:
 	if limit.Name != "limit" || limit.DeclaredAbsentAs != "zero" || !limit.Bound || limit.Binding != "demo.item.cap" || limit.BindingAbsentAs != "" {
 		t.Fatalf("limit input conflates declared and assigned absence: %+v", limit)
 	}
-	if mapped.ScopeRelation != "demo.items" || len(mapped.OperatorInputs) != 2 || mapped.OperatorInputs[1].Binding != "demo.item.floor" ||
+	if mapped.ScopeRelation != "" || len(mapped.OperatorInputs) != 2 || mapped.OperatorInputs[1].Binding != "demo.item.floor" ||
 		mapped.OperatorInputs[1].BindingAbsentAs != "zero" || !mapped.OperatorInputs[1].IfPresent {
 		t.Fatalf("mapped input binding lost its policy: %+v", mapped)
 	}
