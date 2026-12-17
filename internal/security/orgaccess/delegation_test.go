@@ -183,9 +183,26 @@ func TestGrantDelegationInvariants(t *testing.T) {
 		t.Fatalf("DG-10: got %v", err)
 	}
 
-	// DG-11: provenance is mandatory.
-	if _, err := GrantDelegation(nil, DelegationRequest{Delegation: delegationAt("del-11", "p1", "p2")}, testTime); !errors.Is(err, ErrDelegationInput) {
-		t.Fatalf("DG-11: got %v", err)
+	// DG-11: grant provenance is independently mandatory.
+	for _, tc := range []struct {
+		name  string
+		actor string
+		basis string
+	}{
+		{name: "actor missing", basis: "basis-11"},
+		{name: "basis missing", actor: "actor-11"},
+		{name: "actor blank", actor: "  ", basis: "basis-11"},
+		{name: "basis blank", actor: "actor-11", basis: "  "},
+	} {
+		t.Run("DG-11/"+tc.name, func(t *testing.T) {
+			_, err := GrantDelegation(nil, DelegationRequest{
+				Actor: tc.actor, Basis: tc.basis,
+				Delegation: delegationAt("del-11", "p1", "p2"),
+			}, testTime)
+			if !errors.Is(err, ErrDelegationInput) {
+				t.Fatalf("got %v, want ErrDelegationInput", err)
+			}
+		})
 	}
 
 	// DG-12: absent time is a configuration defect.
@@ -242,11 +259,26 @@ func TestRevokeDelegation(t *testing.T) {
 		t.Fatalf("DG-15: got %v", err)
 	}
 
-	// DG-16: provenance is mandatory.
-	if _, err := RevokeDelegation(existing, RevokeRequest{
-		ID: "del-20", Grantor: "p1", Agent: "p2", Action: "approve", At: testTime,
-	}); !errors.Is(err, ErrDelegationInput) {
-		t.Fatalf("DG-16: got %v", err)
+	// DG-16: revoke provenance is independently mandatory.
+	for _, tc := range []struct {
+		name  string
+		actor string
+		basis string
+	}{
+		{name: "actor missing", basis: "basis-16"},
+		{name: "basis missing", actor: "actor-16"},
+		{name: "actor blank", actor: "  ", basis: "basis-16"},
+		{name: "basis blank", actor: "actor-16", basis: "  "},
+	} {
+		t.Run("DG-16/"+tc.name, func(t *testing.T) {
+			_, err := RevokeDelegation(existing, RevokeRequest{
+				ID: "del-20", Grantor: "p1", Agent: "p2", Action: "approve",
+				Actor: tc.actor, Basis: tc.basis, At: testTime,
+			})
+			if !errors.Is(err, ErrDelegationInput) {
+				t.Fatalf("got %v, want ErrDelegationInput", err)
+			}
+		})
 	}
 }
 
