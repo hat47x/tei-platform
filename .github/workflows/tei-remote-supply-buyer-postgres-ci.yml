@@ -98,9 +98,14 @@ jobs:
           set -euo pipefail
           go vet ./tools/reference-remote-supply
           go test -count=1 -v ./tools/reference-remote-supply | tee "$RUNNER_TEMP/supply-test.log"
-          if grep -Eq '^[[:space:]]*--- SKIP:' "$RUNNER_TEMP/supply-test.log"; then
+          # TestSupplyProcessHost is the intentional child-only harness skip
+          # under the parent `go test`; every other skip, including the opt-in
+          # real-PostgreSQL test, is fatal.
+          skip_lines="$(grep -E '^[[:space:]]*--- SKIP:' "$RUNNER_TEMP/supply-test.log" || true)"
+          unexpected_skips="$(printf '%s\n' "$skip_lines" | grep -Ev '^[[:space:]]*--- SKIP: TestSupplyProcessHost \(' || true)"
+          if [[ -n "$unexpected_skips" ]]; then
             echo 'SKIP is not real-PostgreSQL evidence:' >&2
-            grep -E '^[[:space:]]*--- SKIP:' "$RUNNER_TEMP/supply-test.log" >&2
+            printf '%s\n' "$unexpected_skips" >&2
             exit 1
           fi
           grep -q -- '--- PASS: TestSupplyInquiryAndBuyerPurchaseStaySeparateAgainstRealPostgres' "$RUNNER_TEMP/supply-test.log"
