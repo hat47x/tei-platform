@@ -203,6 +203,13 @@ func MapResolutionToCandidate(
 	}
 
 	diff := threeelement.DiffModels(base, resolved)
+	// DiffModels already validates both sides. Judge the actual resolved
+	// model, not the incomplete proposal before its conflicts were settled.
+	for _, problem := range diff.InputProblems {
+		if problem.Side == "after" {
+			return Candidate{}, nil, fmt.Errorf("the resolved model has structural errors: %s", strings.Join(problem.Codes, ", "))
+		}
+	}
 	var inexpressible []InexpressibleDiff
 	var ops []Operation
 	// Model identity is carried by the diff envelope rather than Changed.
