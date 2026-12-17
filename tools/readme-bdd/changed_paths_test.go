@@ -23,7 +23,7 @@ func TestProvenancePath(t *testing.T) {
 			t.Errorf("link %q: got %q want %q", tt.link, got, tt.want)
 		}
 	}
-	for _, p := range []string{"../outside", "/absolute", `C:\\absolute`, "a/../b", "a//b", ".", ""} {
+	for _, p := range []string{"../outside", "/absolute", `C:\\absolute`, "a/../b", "a//b", "..", ".", ""} {
 		if err := validateChangedPaths([]string{p}); err == nil {
 			t.Errorf("accepted %q", p)
 		}
