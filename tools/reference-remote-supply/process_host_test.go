@@ -92,6 +92,32 @@ func startSupplyProcess(t *testing.T, token string, lostReply string) (string, <
 	}
 }
 
+// Prove the process refuses an invalid configured disclosure even though the
+// repository copy would be sufficient for the default reference constructor.
+func TestSupplyProcessRejectsInvalidDisclosure(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	const name = "supplier.openapi.json"
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(`{"paths":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestSupplyProcessHost$")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), supplyHostReady+"=1", supplyHostToken+"=fixture-invalid-disclosure",
+		supplyHostDocument+"="+name, supplyHostLoseReply+"=")
+	output, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if ctx.Err() != nil || !errors.As(err, &exit) || exit.ExitCode() != 1 ||
+		!strings.Contains(string(output), "load supplier disclosure:") || strings.Contains(string(output), "http://127.0.0.1:") {
+		t.Fatalf("supplier did not refuse the disclosure before reporting readiness: err=%v, output=%q", err, output)
+	}
+}
+
 func TestSupplyProcessHost(t *testing.T) {
 	if os.Getenv(supplyHostReady) != "1" {
 		t.Skip("supplier child process only")
