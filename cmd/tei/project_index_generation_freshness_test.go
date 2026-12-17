@@ -43,7 +43,7 @@ func TestProjectIndexTraceSaysWhenTheGenerationIsAnotherVersion(t *testing.T) {
 	}
 	// The manifest is the same file, so this is a version difference, not a
 	// different Workspace.
-	if strings.Contains(stale.String(), "別の作業領域の manifest") {
+	if strings.Contains(stale.String(), "manifest の一致を確認できない") {
 		t.Fatalf("a source change was reported as another Workspace:\n%s", stale.String())
 	}
 
@@ -116,6 +116,9 @@ func TestProjectIndexTraceGenerationRevisionChangesAfterIndexOnlyEdit(t *testing
 		g.SourceRevision != before.Generation.SourceRevision || g.CurrentSourceRevision == before.Generation.CurrentSourceRevision {
 		t.Fatalf("summary=%q, generation=%+v; want the edited summary and different current Source revision", after.Feature.Summary, g)
 	}
+	if len(g.Rules) != 1 || g.Rules[0].Subject.ID != "dispatch.shipment.hold_reason_required" || g.Rules[0].Scope != "" {
+		t.Fatalf("recorded rule must remain visible without current ownership: %+v", g.Rules)
+	}
 }
 
 // A record from a different Workspace manifest must not be read as an answer
@@ -132,7 +135,7 @@ func TestProjectIndexTraceSaysWhenTheGenerationIsAnotherWorkspace(t *testing.T) 
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
 	}
-	if !strings.Contains(out.String(), "別の作業領域の manifest") {
+	if !strings.Contains(out.String(), "manifest の一致を確認できない") {
 		t.Fatalf("a foreign record was not named as one:\n%s", out.String())
 	}
 }

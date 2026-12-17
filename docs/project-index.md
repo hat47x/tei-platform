@@ -193,14 +193,14 @@ go run ./cmd/tei project-index -workspace examples/dispatch-reasons \
 
 ```
 版: 現在の Source と同じ版の生成（sourceRevision が一致）
-版: **記録は別の版の Source から作られた**（現在: sha256:…）。交差はその版についての答えであり、いまの版の答えではない
-版: **この記録は別の作業領域の manifest（sha256:…）を読んだ**。以下の交差はこの作業領域についての答えではない
+版: **記録は別の版の Source から作られた**（現在: sha256:…）。現在の索引での所属は判定しない
+版: manifest の一致を確認できない（記録: sha256:…）
 ```
 
-古い版の記録をいまの版の答えとして読むと、**変わった規則を見落とします**。だから
-一致しないときは必ず名指します。manifest が同じで Source が違う場合は「別の版」、
-manifest が違う場合は「別の作業領域」です（記録は Workspace 名を持たないため、
-manifest digest が同一性の手掛かりです）。
+`scope` は manifest と Source の両方が一致するときだけ判定します。一致しない場合も、
+JSON には生成記録の規則と記録時の位置を残しますが、`scope` は付けず、テキストでは所属を
+「未判定」とします。manifest の不一致だけでは、同じ作業領域の manifest が編集されたのか、
+別の作業領域から来た記録なのかは分かりません。
 
 JSON は `recordedManifestSha256`・`manifestMatches`・`currentSourceRevision`・
 `sourcesMatch` を返します。

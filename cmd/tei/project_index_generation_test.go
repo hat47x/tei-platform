@@ -38,10 +38,9 @@ func TestProjectIndexTraceReportsThePubishedGenerationThatLoweredTheUnit(t *test
 	}
 }
 
-func TestProjectIndexTraceSaysWhenTheGenerationLoweredNoneOfTheUnitsMeaning(t *testing.T) {
-	// `design` declares the namespace and its type; this generation lowered a
-	// rule from another unit. The empty intersection says what it is, and says
-	// that it is not proof that no generated file reads the unit.
+func TestProjectIndexTraceDoesNotAssignForeignGenerationRulesToCurrentUnit(t *testing.T) {
+	// A publication from a different manifest cannot establish the scope of
+	// any recorded rule in the current feature map.
 	var out bytes.Buffer
 	code, err := projectIndexTraceCommandWithGeneration(&out, filepath.Join(testRepositoryRoot(t), "examples", "project-index", "nested"),
 		"", "text", "customer", generationRecordFixture(t), 0)
@@ -51,7 +50,7 @@ func TestProjectIndexTraceSaysWhenTheGenerationLoweredNoneOfTheUnitsMeaning(t *t
 	if strings.Contains(out.String(), "この単位が宣言する意味のうち、生成に入った規則:") {
 		t.Fatalf("an unrelated unit reports a lowered rule:\n%s", out.String())
 	}
-	if !strings.Contains(out.String(), "生成物が意味を読まないことの証明ではない") {
+	if !strings.Contains(out.String(), "現在の単位・下位への所属: 未判定") {
 		t.Fatalf("the empty case does not say what it is not:\n%s", out.String())
 	}
 }

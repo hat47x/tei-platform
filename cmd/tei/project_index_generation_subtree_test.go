@@ -11,9 +11,8 @@ import (
 
 // A parent declares little itself, so without a subtree pass tracing a parent
 // would report that the generation lowered none of its meaning while its
-// children's rules were lowered. The committed fixture names a rule the
-// dispatch example's rule document declares; placing that document under a
-// child unit makes the rule the child's declaration.
+// children's rules were lowered. Publish from the fixture itself so both
+// digests match the current Load and the trace can classify the declaration.
 func TestProjectIndexTraceReportsAGenerationLoweringADescendantsRule(t *testing.T) {
 	rules, err := os.ReadFile(filepath.Join(testRepositoryRoot(t), "examples", "dispatch-reasons", "semantic", "dispatch", "hold-reason-rules.tei.md"))
 	if err != nil {
@@ -31,8 +30,14 @@ func TestProjectIndexTraceReportsAGenerationLoweringADescendantsRule(t *testing.
 		"semantic/dispatch/shipment.tei":             string(shipment),
 		"semantic/dispatch/hold-reason-rules.tei.md": string(rules),
 	})
+	generation := filepath.Join(t.TempDir(), "generation")
+	var publication bytes.Buffer
+	code, err := runTargetCommand([]string{"-workspace", root, "-out", generation, "-rule", "dispatch.shipment.hold_reason_required"}, &publication)
+	if err != nil || code != 0 {
+		t.Fatalf("publish code=%d err=%v body=%s", code, err, publication.String())
+	}
 	var out bytes.Buffer
-	code, err := projectIndexTraceCommandWithGeneration(&out, root, "", "text", "hq", generationRecordFixture(t), 0)
+	code, err = projectIndexTraceCommandWithGeneration(&out, root, "", "text", "hq", generation, 0)
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
 	}
@@ -48,7 +53,7 @@ func TestProjectIndexTraceReportsAGenerationLoweringADescendantsRule(t *testing.
 	}
 
 	var jsonOut bytes.Buffer
-	code, err = projectIndexTraceCommandWithGeneration(&jsonOut, root, "", "json", "hq", generationRecordFixture(t), 0)
+	code, err = projectIndexTraceCommandWithGeneration(&jsonOut, root, "", "json", "hq", generation, 0)
 	if err != nil || code != 0 {
 		t.Fatalf("json code=%d err=%v body=%s", code, err, jsonOut.String())
 	}

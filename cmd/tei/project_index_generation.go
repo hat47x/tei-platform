@@ -28,21 +28,17 @@ type projectIndexGeneration struct {
 	Files          int                   `json:"files"`
 	Rules          []projectIndexLowered `json:"rules"`
 	// RecordedManifestSHA256 is the Workspace manifest digest the generation
-	// read. Comparing it with the current Load's manifest is the only way this
-	// projection can tell whether the record describes this Workspace at all;
-	// the record does not carry the Workspace name.
+	// read. A digest comparison checks manifest bytes, not Workspace identity.
 	RecordedManifestSHA256 string `json:"recordedManifestSha256,omitempty"`
-	// ManifestMatches is false when the record's manifest digest differs from
-	// the current Load's. False means the intersection below is about another
-	// Workspace file, not this one.
+	// ManifestMatches is true only when the recorded digest is present and
+	// equals the current Load's manifest digest.
 	ManifestMatches bool `json:"manifestMatches"`
 	// CurrentSourceRevision is the managed Source set digest of this Load. It
 	// is compared with SourceRevision so a reader knows whether the generation
 	// was made from the version now on disk.
 	CurrentSourceRevision string `json:"currentSourceRevision,omitempty"`
-	// SourcesMatch is true when the generation read the same managed Source
-	// set this Load sees. False means the intersection is about an older
-	// version: still true of that version, not of this one.
+	// SourcesMatch reports equality with a present recorded Source revision.
+	// If false, the projection leaves current feature ownership unclassified.
 	SourcesMatch bool `json:"sourcesMatch"`
 }
 
@@ -202,13 +198,18 @@ func writeGenerationText(out io.Writer, trace projectindex.Trace, generation pro
 	fmt.Fprintf(&b, "  記録の sourceRevision: %s\n", emptyAsNone(generation.SourceRevision))
 	switch {
 	case !generation.ManifestMatches:
-		fmt.Fprintf(&b, "  版: **この記録は別の作業領域の manifest（%s）を読んだ**。以下の交差はこの作業領域についての答えではない\n",
+		fmt.Fprintf(&b, "  版: manifest の一致を確認できない（記録: %s）\n",
 			generation.RecordedManifestSHA256)
 	case generation.SourcesMatch:
 		fmt.Fprintf(&b, "  版: 現在の Source と同じ版の生成（sourceRevision が一致）\n")
 	default:
-		fmt.Fprintf(&b, "  版: **記録は別の版の Source から作られた**（現在: %s）。交差はその版についての答えであり、いまの版の答えではない\n",
+		fmt.Fprintf(&b, "  版: **記録は別の版の Source から作られた**（現在: %s）。現在の索引での所属は判定しない\n",
 			emptyAsNone(generation.CurrentSourceRevision))
+	}
+	if !generation.ManifestMatches || !generation.SourcesMatch {
+		fmt.Fprintln(&b, "  現在の単位・下位への所属: 未判定（記録の規則と位置は JSON を参照）")
+		io.WriteString(out, b.String())
+		return
 	}
 	matched := 0
 	for _, scope := range []string{"unit", "subtree"} {
