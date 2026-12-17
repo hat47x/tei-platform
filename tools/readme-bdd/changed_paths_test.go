@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io/fs"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -23,9 +25,19 @@ func TestProvenancePath(t *testing.T) {
 			t.Errorf("link %q: got %q want %q", tt.link, got, tt.want)
 		}
 	}
-	for _, p := range []string{"../outside", "/absolute", `C:\\absolute`, "a/../b", "a//b", "..", ".", ""} {
+	for _, p := range []string{"../outside", "/absolute", `C:\absolute`, `\rooted\file.go`, `\\server\share\file.go`, `examples\..\outside.tei`, `examples/project-index\..\outside.tei`, "a/../b", "a//b", "..", ".", ""} {
 		if err := validateChangedPaths([]string{p}); err == nil {
 			t.Errorf("accepted %q", p)
+		}
+	}
+	for _, p := range []string{`examples\project-index\README.md`, `dir\subdir\file.txt`} {
+		got := []string{p}
+		if err := validateChangedPaths(got); err != nil {
+			t.Errorf("rejected safe Windows-relative path %q: %v", p, err)
+			continue
+		}
+		if strings.Contains(got[0], `\`) || !fs.ValidPath(got[0]) {
+			t.Errorf("path was not normalized: %q -> %q", p, got[0])
 		}
 	}
 }
@@ -76,5 +88,25 @@ func TestCatalogSelectsChangedReadmeWithoutExecuting(t *testing.T) {
 	want := pathSelection{"explicit-path-matches-only", []pathCandidate{{changed, "probe", changed, "readme"}}, []string{"untracked.tei"}}
 	if !reflect.DeepEqual(got.Selection, want) {
 		t.Fatalf("selection=%+v want %+v", got.Selection, want)
+	}
+}
+
+func TestWindowsRelativeChangedPathMatchesRepositorySlashPath(t *testing.T) {
+	root := repoRoot(t)
+	docs, err := discoverReadmes(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	input := `examples\project-index\nested\semantic\sales\capability.tei`
+	if err := writeCatalog(&out, root, docs, 60, nil, []string{input}); err != nil {
+		t.Fatal(err)
+	}
+	var got struct{ Selection pathSelection }
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Selection.Candidates) != 1 || got.Selection.Candidates[0].CaseID != "I5-customer-impact-source-location" || got.Selection.Candidates[0].ChangedPath != "examples/project-index/nested/semantic/sales/capability.tei" {
+		t.Fatalf("selection=%+v", got.Selection)
 	}
 }
