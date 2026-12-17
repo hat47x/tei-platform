@@ -248,6 +248,16 @@ func TestLostReplyAcrossProcessBoundary(t *testing.T) {
 	}
 	assertSupplierMethods(t, otherMethods, http.MethodGet, http.MethodOptions)
 
+	// The original receiver can still refuse an inquiry. A protocol-level
+	// answer with exit zero is not an observation and cannot release a resend.
+	denied, code := runExternalCall(t, binary, otherEnv, append(base, "-lookup")...)
+	if code != 0 || !denied.envelope.OK || denied.envelope.Result.Outcome != "lookup-error" ||
+		denied.envelope.Result.ExternalEffect != "unknown" || denied.envelope.Result.Lookup == nil ||
+		denied.envelope.Result.Lookup.Status != http.StatusUnauthorized {
+		t.Fatalf("denied lookup: code=%d result=%+v", code, denied.envelope.Result)
+	}
+	assertRerunRefused("RERUN_REQUIRES_LOOKUP_RESULT")
+
 	observed, code := runExternalCall(t, binary, env, append(base, "-lookup")...)
 	got := observed.envelope.Result
 	if code != 0 || !observed.envelope.OK || got.Outcome != "lookup-observed" ||
@@ -274,14 +284,19 @@ func TestLostReplyAcrossProcessBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(records) != 4 {
-		t.Fatalf("journal has %d records, want send intent, completion, and two lookups", len(records))
+	if len(records) != 5 {
+		t.Fatalf("journal has %d records, want send intent, completion, denied lookup, and two observed lookups", len(records))
 	}
 	if records[0].Kind != "send" || records[0].Phase != "started" ||
 		records[1].Kind != "send" || records[1].Phase != "completed" || records[1].Outcome != "transport-error" {
 		t.Fatal("journal did not preserve the unresolved send")
 	}
-	for _, record := range records[2:] {
+	denial := records[2]
+	if denial.Kind != "lookup" || denial.Outcome != "lookup-error" || denial.HTTPStatus != http.StatusUnauthorized ||
+		denial.RequestHash != records[1].RequestHash || denial.BindingIdentity != records[1].BindingIdentity || denial.IdempotencyKey != "LOST-1" {
+		t.Fatal("journal did not preserve the denied lookup for the original attempt")
+	}
+	for _, record := range records[3:] {
 		if record.Kind != "lookup" || record.Outcome != "lookup-observed" || record.HTTPStatus != http.StatusOK ||
 			record.ResponseDigest == "" || record.RequestHash == "" || record.RequestHash != records[1].RequestHash ||
 			record.BindingIdentity == "" || record.BindingIdentity != records[1].BindingIdentity || record.IdempotencyKey != "LOST-1" {
@@ -289,7 +304,7 @@ func TestLostReplyAcrossProcessBoundary(t *testing.T) {
 		}
 	}
 
-	assertSupplierMethods(t, methods, http.MethodPost, http.MethodGet, http.MethodGet)
+	assertSupplierMethods(t, methods, http.MethodPost, http.MethodGet, http.MethodGet, http.MethodGet)
 }
 
 // This fixture drops the first request before recording acceptance. Its
