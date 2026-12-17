@@ -26,26 +26,22 @@ const (
 	duplicatedColumnRule     = "sales.order_line.quantity_positive"
 )
 
-// duplicatedColumnWorkspace copies the reference Workspace and makes the detail
-// Query return the declared quantity column twice. The second cell is quantity
-// minus one, so a wrong mapping changes the Rule's answer.
-func duplicatedColumnWorkspace(t *testing.T, duplicate bool) string {
+// resultColumnWorkspace copies the reference Workspace and changes only the
+// quantity and unit-price projections, leaving the result declaration intact.
+func resultColumnWorkspace(t *testing.T, projections string) string {
 	t.Helper()
 	root := t.TempDir()
 	copyTree(t, filepath.Join("..", "..", "reference", "workspace"), root)
-	if !duplicate {
-		return root
-	}
 	sqlPath := filepath.Join(root, "databases", "sales-core", "query-realizations", "order-line-find-by-order.sql")
 	sql, err := os.ReadFile(sqlPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	const anchor = "    quantity,\n"
+	const anchor = "    quantity,\n    unit_price,\n"
 	if strings.Count(string(sql), anchor) != 1 {
 		t.Fatalf("the reference Query has no unique quantity column line")
 	}
-	edited := strings.Replace(string(sql), anchor, anchor+"    quantity - 1 AS quantity,\n", 1)
+	edited := strings.Replace(string(sql), anchor, projections, 1)
 	if err := os.WriteFile(sqlPath, []byte(edited), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +97,7 @@ func TestTheGeneratedApplicationRefusesADuplicatedResultColumn(t *testing.T) {
 		)`,
 		`insert into public.order_lines
 			(order_line_id, order_id, line_number, item_code, quantity, unit_price)
-			values (1, 7201, 1, 'A-100', 1, 10)`,
+			values (1, 7201, 1, 'A-100', 1, 0)`,
 	} {
 		if _, err := db.Exec(statement); err != nil {
 			t.Fatalf("prepare order_lines: %v", err)
@@ -109,26 +105,28 @@ func TestTheGeneratedApplicationRefusesADuplicatedResultColumn(t *testing.T) {
 	}
 	t.Cleanup(func() { _, _ = db.Exec(`drop table if exists public.order_lines`) })
 
-	// The control: with the shipped Query the same row answers the Rule as its
-	// meaning says. This is what the duplicated Query would have decided
-	// differently.
-	control := duplicatedColumnApplication(t, duplicatedColumnWorkspace(t, false))
-	answers := runReadMode(t, control, "order_id=7201")
-	if answers != "1\tsales.order_line.quantity_positive\tsatisfied\n" {
-		t.Fatalf("the control application answered %q, want the Rule satisfied from quantity 1", answers)
-	}
-
-	// The duplicated Query: refused, and the refusal names the column.
-	duplicated := duplicatedColumnApplication(t, duplicatedColumnWorkspace(t, true))
-	code, output := runReadModeWithCode(t, duplicated, "order_id=7201")
-	if code == 0 {
-		t.Fatalf("the application read a query that returns the declared column twice: %s", output)
-	}
-	if !strings.Contains(output, `the declared column "quantity" 2 times`) {
-		t.Fatalf("the refusal does not name the duplicated column: %s", output)
-	}
-	if strings.Contains(output, "satisfied") || strings.Contains(output, "not-satisfied") {
-		t.Fatalf("the refused read still printed an answer: %s", output)
+	// Both numeric columns can be parsed by the rule, but only quantity is
+	// positive. Swapping their positions must not swap their meaning.
+	t.Run("reordered", func(t *testing.T) {
+		app := duplicatedColumnApplication(t, resultColumnWorkspace(t, "    unit_price,\n    quantity,\n"))
+		if answers := runReadMode(t, app, "order_id=7201"); answers != "1\tsales.order_line.quantity_positive\tsatisfied\n" {
+			t.Fatalf("reordered columns answered %q, want satisfied from quantity 1, not unit price 0", answers)
+		}
+	})
+	for _, tc := range []struct{ name, projections, diagnostic string }{
+		{"duplicate", "    quantity,\n    quantity - 1 AS quantity,\n    unit_price,\n", `the declared column "quantity" 2 times`},
+		{"missing", "    unit_price,\n", `the query does not return the declared column "quantity"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := duplicatedColumnApplication(t, resultColumnWorkspace(t, tc.projections))
+			code, output := runReadModeWithCode(t, app, "order_id=7201")
+			if code == 0 || !strings.Contains(output, tc.diagnostic) {
+				t.Fatalf("exit=%d, want refusal naming the result column: %s", code, output)
+			}
+			if strings.Contains(output, duplicatedColumnRule) {
+				t.Fatalf("the refused read still printed a Rule answer: %s", output)
+			}
+		})
 	}
 }
 
