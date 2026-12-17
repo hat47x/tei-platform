@@ -117,6 +117,9 @@ func main() {
 		}
 		reports = append(reports, *report)
 		if !*jsonOut {
+			if report.SelectedCase != "" {
+				fmt.Printf("selected case: %s (%d other cases excluded)\n", report.SelectedCase, report.ExcludedCases)
+			}
 			printHuman(*report)
 		}
 		if report.Summary.Failed > 0 || report.Summary.Errored > 0 {
@@ -160,11 +163,7 @@ func main() {
 		os.Exit(1)
 	}
 	if !*jsonOut {
-		if caseID != "" {
-			fmt.Printf("readme-bdd: PASS (selected case %s only)\n", caseID)
-		} else {
-			fmt.Printf("readme-bdd: PASS (%d README)\n", len(reports))
-		}
+		fmt.Printf("readme-bdd: PASS (%d README)\n", len(reports))
 	}
 }
 
