@@ -364,6 +364,19 @@ tei project-index -workspace <work-dir> -recorded project-index.json
 - 地図は**パスを持ち、バイト指紋を持ちません**。同じパスの中身だけが変わった場合は検出しないため、`source-content-moved` は `unchecked` に残します。バイトの現在性は `tei source-status` が担当します。
 - 候補は `refresh-recorded-project-index` だけで、記録の書き換え・Sourceの変更・Consumerの読取りは行いません。
 
+### 並行変更を共通の基点から確認する
+
+分岐前に同じ作業領域から `project-index` と `source-index` の JSON を記録します。各候補と手動統合後の作業領域を、同じ基点の記録とそれぞれ照合します。
+
+```text
+tei project-index -workspace <candidate> -recorded <base-project-index.json>
+tei source-status -workspace <candidate> -recorded <base-source-index.json>
+```
+
+親だけを移した候補では地図に `parent-changed` が出ます。同じパスの設定値だけを変えた候補では地図は `current`、Source の照合は `source-content-moved` です。両方を手で反映した候補では、地図は親の変更を、Source の照合は変更した二つのファイルを示します。地図が `current` でも、Source の変更がないとは限りません。
+
+どちらも二時点の照合であり、三者統合や業務上の競合判定は行いません。変更箇所を絞った後は、その宣言・規則と観測済みの参照を読み、対象の業務例を別に検証します。
+
 ## 直すときの目安
 
 | 見つけたもの | 意味 | 次にすること |
