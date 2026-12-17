@@ -61,6 +61,9 @@ Grantを発行しない。`DecideApproval` は候補・本人不可・職務分�
   代理受入（DG-08）と同じである。Membershipの半開区間とは意図的に異なる。
 - 委任のScope（`CaseScope`・`TenantScope`）は記録するだけで、ケース・Tenantの存在や
   意味をこの層で検証しない。空は「制限なし」であり、所属からTenantを推測しない。
+- 付与時のActor/Basisは`Delegation.GrantActor`/`GrantBasis`に、取消時のActor/Basisは
+  `RevokeActor`/`RevokeBasis`に、いずれもインメモリの履歴として保持する。これらは
+  呼出し側が与えた値であり、本人性・現在権限を検証せず、このパッケージでは永続化もしない。
 - 取り消しのActor/Basisは必須だが、取り消す現在の権限は検証しない。Host/呼出側の
   現在のAuthorityが決める。取り消しは行を消さず`Revoked`/`RevokedAt`を残す。
 - 金額上限が委任者の役割の上限を超えないことは、この層では検査しない（役割の金額
