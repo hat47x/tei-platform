@@ -38,11 +38,26 @@ func validRepoPath(p string) bool {
 	return true
 }
 
+func normalizeChangedPath(p string) (string, error) {
+	// Accept ordinary Windows-relative separators on Windows command lines,
+	// but reject drive-qualified and UNC roots before separator normalization.
+	if strings.HasPrefix(p, `\`) || (len(p) >= 2 && ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) && p[1] == ':') || strings.HasPrefix(p, `//`) {
+		return "", fmt.Errorf("-changed-path: absolute drive and UNC paths are not repository-relative: %q", p)
+	}
+	p = strings.ReplaceAll(p, `\`, "/")
+	if !validRepoPath(p) {
+		return "", fmt.Errorf("-changed-path: expected a repository-relative slash path, got %q", p)
+	}
+	return p, nil
+}
+
 func validateChangedPaths(paths []string) error {
-	for _, p := range paths {
-		if !validRepoPath(p) {
-			return fmt.Errorf("-changed-path: expected a repository-relative slash path, got %q", p)
+	for i, p := range paths {
+		normalized, err := normalizeChangedPath(p)
+		if err != nil {
+			return err
 		}
+		paths[i] = normalized
 	}
 	return nil
 }
@@ -67,7 +82,11 @@ func selectPaths(docs []catalogDocument, changed []string) *pathSelection {
 	}
 	s := &pathSelection{Scope: "explicit-path-matches-only", Candidates: []pathCandidate{}, UnmatchedPaths: []string{}}
 	matched := make(map[string]bool, len(changed))
-	for _, p := range changed {
+	for _, input := range changed {
+		p, err := normalizeChangedPath(input)
+		if err != nil {
+			continue // validateChangedPaths reports invalid CLI inputs before selection.
+		}
 		matched[p] = false
 	}
 	for _, d := range docs {
