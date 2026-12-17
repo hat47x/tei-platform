@@ -220,6 +220,9 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 			if root == "" {
 				return 2, fmt.Errorf("-verify needs the Workspace directory; pass -workspace")
 			}
+			if !packet.HasIndexedCitations() {
+				return 2, fmt.Errorf("-verify: no indexed citations to verify")
+			}
 			findings := packet.VerifyProvenance(dslWorkspaceReader(root))
 			if len(findings) == 0 {
 				if !*jsonOut {

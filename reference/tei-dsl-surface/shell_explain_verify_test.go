@@ -96,6 +96,20 @@ func TestShellExplainVerifyNeedsAnIndexedPacket(t *testing.T) {
 	}
 }
 
+func TestShellExplainVerifyRefusesAnEmptyIndex(t *testing.T) {
+	ws := explainTestWorkspace(t, "namespace demo\n")
+	ws.SourceIndex = &sourceindex.Index{}
+	var out bytes.Buffer
+	shell := &Shell{Workspace: ws, Out: &out, Root: t.TempDir()}
+	exit, err := shell.Execute(":explain -verify")
+	if exit != ShellError || err == nil || !strings.Contains(err.Error(), "no indexed citations to verify") {
+		t.Fatalf("exit=%v err=%v", exit, err)
+	}
+	if strings.Contains(out.String(), "every citation matches") {
+		t.Fatal("verification claimed success without checking any citations")
+	}
+}
+
 // TestShellExplainVerifyNeedsARoot keeps a wrong-root read from being guessed:
 // with no root on the Shell and none on the Workspace, verification refuses
 // instead of scanning the working directory and reporting every citation stale.

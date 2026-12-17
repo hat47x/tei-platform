@@ -1002,6 +1002,9 @@ func (s *Shell) verifyProvenance(explanation Explanation) ([]ProvenanceFinding, 
 	if explanation.Citations != "source-index" {
 		return nil, fmt.Errorf("-verify needs a packet whose positions come from the Source Index, got %q", explanation.Citations)
 	}
+	if !explanation.HasIndexedCitations() {
+		return nil, fmt.Errorf("-verify: no indexed citations to verify")
+	}
 	root := s.Root
 	if root == "" {
 		root = s.Workspace.Root

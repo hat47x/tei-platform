@@ -35,6 +35,29 @@ func TestDslCommandExplainVerifyAcceptsFreshBytes(t *testing.T) {
 // TestDslCommandExplainVerifyNeedsAWorkspace keeps -verify honest on the CLI:
 // a -file packet's positions are the reader's own, so there is no citation to
 // verify and the flag is refused rather than silently ignored.
+func TestDslCommandExplainVerifyRefusesWorkspaceWithoutCitations(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "semantic"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for path, text := range map[string]string{
+		"tei.workspace.yaml": "workspace: empty_review\nformatVersion: 1\nsources:\n  - semantic\n",
+		"semantic/demo.tei":  "namespace demo\n",
+	} {
+		if err := os.WriteFile(filepath.Join(root, path), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out bytes.Buffer
+	code, err := runDslCommand([]string{"-workspace", root, "-namespace", "demo", "-explain", "-verify"}, &out)
+	if code != 2 || err == nil || !strings.Contains(err.Error(), "no indexed citations to verify") {
+		t.Fatalf("code=%d err=%v stdout=%q", code, err, out.String())
+	}
+	if strings.Contains(out.String(), "every citation matches") {
+		t.Fatal("verification claimed success without checking any citations")
+	}
+}
+
 func TestDslCommandExplainVerifyNeedsAWorkspace(t *testing.T) {
 	root := filepath.Join("..", "..", "reference", "tei-dsl-surface", "fixtures")
 	var out bytes.Buffer
