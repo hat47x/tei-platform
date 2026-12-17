@@ -268,3 +268,56 @@ func TestMapResolutionCommandDoesNotWriteOutputOnRefusal(t *testing.T) {
 		})
 	}
 }
+
+// Successful mapping is also read-only with respect to all of its inputs.
+func TestMapResolutionCommandRefusesOutputAliasesOfInputs(t *testing.T) {
+	dir := scratchWorkspace(t)
+	declPath, proposalPath, aggregationPath, resolutionPath, basePath := writeMappingFixtures(t, dir)
+	args := []string{"map-resolution",
+		"-declaration", declPath, "-merge-proposal", proposalPath,
+		"-aggregation", aggregationPath, "-resolution", resolutionPath,
+		"-base-model", basePath}
+	inputs := []struct {
+		flag string
+		path string
+	}{
+		{"-declaration", declPath},
+		{"-merge-proposal", proposalPath},
+		{"-aggregation", aggregationPath},
+		{"-resolution", resolutionPath},
+		{"-base-model", basePath},
+	}
+	before := make(map[string]string)
+	for _, input := range inputs {
+		raw, err := os.ReadFile(input.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[input.path] = string(raw)
+	}
+	assertRefused := func(t *testing.T, flag, output string) {
+		t.Helper()
+		code, out, errOut := cliRun(t, append(append([]string(nil), args...), "-out", output)...)
+		if code != 2 || out != "" || !strings.Contains(errOut, flag) {
+			t.Fatalf("output collision code=%d out=%q err=%s", code, out, errOut)
+		}
+		for path, original := range before {
+			raw, err := os.ReadFile(path)
+			if err != nil || string(raw) != original {
+				t.Fatalf("input %s changed: %v: %s", path, err, raw)
+			}
+		}
+	}
+	for _, input := range inputs {
+		t.Run(input.flag, func(t *testing.T) {
+			assertRefused(t, input.flag, input.path)
+		})
+	}
+	t.Run("hardlink", func(t *testing.T) {
+		alias := filepath.Join(dir, "base-alias.json")
+		if err := os.Link(basePath, alias); err != nil {
+			t.Skipf("hardlink unavailable: %v", err)
+		}
+		assertRefused(t, "-base-model", alias)
+	})
+}
