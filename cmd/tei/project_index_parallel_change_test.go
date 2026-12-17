@@ -27,12 +27,14 @@ func TestProjectIndexRecordedSeparatesParallelStructureAndSourceChanges(t *testi
 	mapRecord := recordProjectIndexMap(t, base)
 	sourceRecord := recordSourceIndex(t, base)
 
+	competingSettings := make(map[string][2]string)
 	for _, tc := range []struct {
 		name, parent, rate, mapStatus string
 		paths                         []string
 	}{
 		{"structure only", "b", "0.10", "stale", []string{child}},
 		{"source only", "a", "0.11", "current", []string{settings}},
+		{"competing source edit", "a", "0.12", "current", []string{settings}},
 		{"manual composition", "b", "0.11", "stale", []string{child, settings}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -66,7 +68,14 @@ func TestProjectIndexRecordedSeparatesParallelStructureAndSourceChanges(t *testi
 				if d.Kind != "source-content-moved" || d.Path != path || d.RecordedFingerprint == "" || d.CurrentFingerprint == "" || d.RecordedFingerprint == d.CurrentFingerprint {
 					t.Fatalf("source drift=%+v, want changed bytes at %s", d, path)
 				}
+				if path == settings && tc.mapStatus == "current" {
+					competingSettings[tc.rate] = [2]string{d.RecordedFingerprint, d.CurrentFingerprint}
+				}
 			}
 		})
+	}
+	ours, theirs := competingSettings["0.11"], competingSettings["0.12"]
+	if ours[0] == "" || ours[0] != theirs[0] || ours[1] == theirs[1] {
+		t.Fatalf("setting edits must have the same base and distinct candidate fingerprints: %v", competingSettings)
 	}
 }
