@@ -178,8 +178,8 @@ func Record(inputPath, outDir string) (Run, error) {
 	if err != nil {
 		return Run{}, err
 	}
-	// Create the run staging directory with 0700 permissions so its temporary
-	// contents stay private while readers inspect only final *.json files.
+	// Stage in a separate directory so aggregate's top-level *.json scan
+	// cannot observe an incomplete record. On POSIX this also has mode 0700.
 	stageDir, err := os.MkdirTemp(outDir, ".benchmark-run-*")
 	if err != nil {
 		return Run{}, fmt.Errorf("create temporary run directory: %w", err)
