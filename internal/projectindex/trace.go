@@ -34,8 +34,8 @@ type Trace struct {
 	// changes here" although the rules and data live in its children.
 	SubtreeDeclares int `json:"subtreeDeclares,omitempty"`
 	// SubtreeReaders lists the places that read those descendants' subjects
-	// from outside the subtree. A reader inside the subtree closes within it,
-	// so it is not an outside change and is left out.
+	// from outside the subtree. This filters observed reading locations, not
+	// the downstream effects of changing a declaration.
 	SubtreeReaders []SubjectReader `json:"subtreeReaders,omitempty"`
 }
 
@@ -208,8 +208,8 @@ func (idx Index) TraceFeatureWithSources(id core.CanonicalID, sources sourceinde
 	// rules and data live in the children. Tracing the parent used to answer
 	// "change scope: none", which reads as "changing this subtree affects
 	// nothing", while readers of the children's meaning were never shown.
-	// The subtree scope keeps those readers separate: a reader inside the
-	// subtree closes within it, so only readers outside are an outside change.
+	// The subtree scope lists observed readers outside the descendant set.
+	// A reader's location does not bound the effects of changing a declaration.
 	below := map[core.CanonicalID]bool{}
 	for _, feature := range idx.Features {
 		if feature.ID == id {

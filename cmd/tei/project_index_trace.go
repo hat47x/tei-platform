@@ -229,10 +229,8 @@ func writeProjectIndexTraceText(out io.Writer, trace projectindex.Trace, index p
 	}
 
 	// The question a change starts from is "what outside this unit reads it".
-	// References inside the unit are real, but they are not change scope for a
-	// reader deciding whether a change is local, and a large unit has dozens.
-	// Group them by file and keep the cross-unit ones one by one with their
-	// position.
+	// Group same-unit observations by file, separately from cross-unit ones.
+	// This classifies the observed reading locations, not the impact of an edit.
 	var outside, inside []projectindex.SubjectReader
 	for _, reader := range trace.Readers {
 		if reader.Feature == trace.Feature.ID {
@@ -281,7 +279,7 @@ func writeProjectIndexTraceText(out io.Writer, trace projectindex.Trace, index p
 			byFile[reader.ArtifactPath]++
 		}
 		sort.Strings(files)
-		fmt.Fprintf(&b, "\n同じ単位の中の参照 %d 件（変更の影響はこの単位に閉じる）:\n", len(inside))
+		fmt.Fprintf(&b, "\n同じ単位の中の参照 %d 件（観測した読取り箇所の分類。変更の影響が単位内に限られるという意味ではない）:\n", len(inside))
 		for _, file := range files {
 			fmt.Fprintf(&b, "  %s から %d 件\n", file, byFile[file])
 		}

@@ -207,7 +207,8 @@ func TestProjectIndexTraceCountsADecisionTableAsAReader(t *testing.T) {
 	}
 	// The decision table is in the same unit, so the cross-unit section is
 	// empty and the internal references name the table's file.
-	if !strings.Contains(text.String(), "同じ単位の中の参照 1 件") ||
+	if !strings.Contains(text.String(), "同じ単位の中の参照 1 件（観測した読取り箇所の分類。変更の影響が単位内に限られるという意味ではない）") ||
+		!strings.Contains(text.String(), "未使用や変更安全の証明ではない") ||
 		!strings.Contains(text.String(), "semantic/sales/shipping-band.tei.md から 1 件") {
 		t.Fatalf("change scope does not count the decision table as an internal reader:\n%s", text.String())
 	}
