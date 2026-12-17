@@ -91,7 +91,7 @@ func TestTwoSuppliersDoNotShareOneDownstreamInquiryIdentity(t *testing.T) {
 			SupplierIdentity{Name: "supplier-1", Revision: "rev-s1"},
 			"A-100", "piece", "v2",
 			func(_ context.Context, upstreamKey string) (UpstreamQuotation, bool) {
-				return upstreamQuotation(t, baseURL, supplier.token, upstreamKey, "A-100", "piece", "v2", now.Add(-5*time.Minute))
+				return upstreamQuotation(t, baseURL, supplier.token, upstreamKey, quotationMapping{supplier.name, "A-100", "piece", "v2"}, now.Add(-5*time.Minute))
 			},
 			now, limits)
 		if err != nil {
@@ -140,7 +140,7 @@ func TestTheComposedAnswerDoesNotCarryTheUpstreamCredential(t *testing.T) {
 		SupplierIdentity{Name: "supplier-1", Revision: "rev-s1"},
 		"A-100", "piece", "v2",
 		func(_ context.Context, upstreamKey string) (UpstreamQuotation, bool) {
-			return upstreamQuotation(t, server.URL, first.token, upstreamKey, "A-100", "piece", "v2", now.Add(-5*time.Minute))
+			return upstreamQuotation(t, server.URL, first.token, upstreamKey, quotationMapping{first.name, "A-100", "piece", "v2"}, now.Add(-5*time.Minute))
 		},
 		now, CompositionLimits{Freshness: 30 * time.Minute})
 	if err != nil {

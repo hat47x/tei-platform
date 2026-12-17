@@ -3,6 +3,7 @@ package remotesupply
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -92,7 +93,9 @@ func TestSupplyProcessHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	supplier := NewServer(token, Inventory{"A-100": {Available: 2, ShipOn: "2026-12-18"}})
+	supplier := NewServer(token, Inventory{"A-100": {Available: 2, ShipOn: "2026-12-18"}}).WithSupplier(SupplierIdentity{
+		Name: "process-supplier", Revision: "offer-1", QuoteValidUntil: "2026-12-25",
+	})
 	handler := supplier.Handler()
 	if os.Getenv(supplyHostLoseReply) == "true" {
 		var firstPost atomic.Bool
@@ -173,6 +176,35 @@ func TestLostReplyAcrossProcessBoundary(t *testing.T) {
 		case <-timeout.C:
 			t.Fatalf("supplier did not report %s", want)
 		}
+	}
+}
+
+// A successful result inquiry is not enough to use quantities in a calculation.
+// Both cases read the same HTTP answer; only the project agreement differs.
+func TestQuoteCompositionAcrossProcessBoundary(t *testing.T) {
+	const token = "fixture-process-quote"
+	address, _ := startSupplyProcess(t, token, false)
+	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	answer := inquireRaw(t, address, token, "A-100", "PROCESS-QUOTE-1")
+	for _, tc := range []struct {
+		name, unit, version string
+		want                int
+		wantErr             error
+	}{
+		{"explicit agreement", "piece", "v2", 5, nil},
+		{"unit not agreed", "", "v2", 0, ErrUpstreamUnavailable},
+		{"version not agreed", "piece", "", 0, ErrUpstreamUnavailable},
+		{"unit differs from demand", "box", "v2", 0, ErrUpstreamIdentity},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mapping := quotationMapping{"process-supplier", "A-100", tc.unit, tc.version}
+			quote, ok := mapping.read(answer, now)
+			got, err := ComposeAnswer(3, SupplierIdentity{}, "A-100", "piece", "v2", quote, ok, now,
+				CompositionLimits{Freshness: 30 * time.Minute})
+			if got != tc.want || !errors.Is(err, tc.wantErr) {
+				t.Fatalf("compose = %d, %v; want %d, %v", got, err, tc.want, tc.wantErr)
+			}
+		})
 	}
 }
 
