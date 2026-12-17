@@ -38,6 +38,7 @@
 | `eligible: true` = 委譲してよい | **材料**であり決定ではない。行き先を名指さない | 同上 |
 | `lookup-observed` = 業務が完了した | 届いた答えであって業務結果ではない（U15 未決） | `cmd/tei/cli_run_plan_external_lookup.go` と #8996 の試験 |
 | `singleton` = ホスト間の排他 | 一つの journal が見える範囲の規則。**分散ロックではない** | `internal/execution/org_case_singleton_boundary_test.go` |
+| 「直前の試行」を照会すればよい | **実際に送出した試行**を問う。照会だけの試行を問うと、送出済みの仕事を未作用と読む | `internal/execution/resolve_receipts_test.go` |
 | 「検査できない」 = 「空いている」 | 誤り。runner は拒否し、preflight は未検査と述べる | 同上・`cmd/tei/cli_run_plan_singleton_test.go` |
 
 さらに、EKI の結果照会は外部呼出しの照会語彙に対応しません（受理で Task ID ができた後は「何も送っていない」が起こらないため）。[参照ジョブ実行の README](../tools/reference-job-workflow/README.md#結果照会の語彙は外部呼出しの照会語彙と対応しない2026-12-16) に理由と試験を記しています。
