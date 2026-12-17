@@ -59,6 +59,26 @@ func TestGenerateEmitsTheAnchoredSortedExpression(t *testing.T) {
 	}
 }
 
+func TestGeneratePreservesEachInvocationWithTheSameSelector(t *testing.T) {
+	first := generateFixture()
+	second := strings.NewReplacer("name: suites", "name: race suites", "-count=1", "-race -count=2", "15m", "5m", "./cmd/tei", "./internal/execution").Replace(first)
+	got, err := Generate(first+second, []selection{{Pattern: "TestB|TestA", Tests: []string{"TestA", "TestB"}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.ReplaceAll(first+second, "TestB|TestA", "^TestA$|^TestB$")
+	if got != want {
+		t.Fatalf("generation changed more than the selector:\n%s", got)
+	}
+}
+
+func TestGenerateRejectsMismatchedCommandSelector(t *testing.T) {
+	body := strings.Replace(generateFixture(), "-run 'TestB|TestA'", "-run 'TestDifferent'", 1)
+	if _, err := Generate(body, []selection{{Pattern: "TestB|TestA", Tests: []string{"TestA", "TestB"}}}, nil); err == nil {
+		t.Fatal("generator accepted a command whose selector disagrees with its marker")
+	}
+}
+
 // TestGenerateReachesAFixedPoint is the property that makes `-write` safe to
 // run twice: the second pass finds the region by the new marker and produces
 // the same text.
