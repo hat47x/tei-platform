@@ -170,7 +170,7 @@ tei self-build \
 | `plugin-runtime-plan` | **実行時に何が渡るか**の計画。`-environment` と `-plugin-lock`（解決済み Lock の JSON）を要する。 |
 | `plugin-package-materialize` | **SB-1パッケージの正規バイト列**（`-build-intent`・`-build-catalog`・`-out`）。`-write false` は検証だけする dry run。**構築の実行でも公開でも実行権限でもない。** |
 
-`standard-bindings` は、プラグインが提供する標準業務部品の項目群・Context・標準機能を、案件ApplicationのSemantic属性へ結ぶ読み取り専用のコマンドです。Workspaceの `standard-components`/`standard-bindings` 宣言を既定で読み、`-components`/`-bindings` のJSONを渡した場合はそちらを使います。`resolved`/`partial`/`unresolved`と診断を返し、`unresolved`のBindingが無く診断0件なら終了コード0、`unresolved`があれば1、入力不備なら2です（`partial`は必須項目とContextが揃っており0側です）。**プラグインの選択・導入・実行・Effect・意味受理は行いません。** 設計と境界は[標準業務部品の意味的バインディング](../plan/design/PLUGIN_SEMANTIC_BINDING_AND_STANDARD_COMPONENTS_2026-12.md)を参照してください。
+`standard-bindings` は、プラグインが提供する標準業務部品の項目群・Context・標準機能を、案件ApplicationのSemantic属性へ結ぶ読み取り専用のコマンドです。Workspaceの `standard-components`/`standard-bindings` 宣言を既定で読み、`-components`/`-bindings` のJSONを渡した場合はそちらを使います。`resolved`/`partial`/`unresolved`と診断を返し、`unresolved`のBindingが無く診断0件なら終了コード0、`unresolved`があれば1、入力不備なら2です（`partial`は必須項目とContextが揃っており0側です）。`-form` は注入された標準機能が利用者に求める入力を型付き欄で投影します。欄は入力群の宣言から作るので未結合項目も候補を伴って残り、`type` は案件属性の宣言型、`control` はその型が示す操作で、レンダラは Semantic モデルを知る必要がありません。CRUD の `operation-form` とは別投影です。**プラグインの選択・導入・実行・Effect・意味受理は行いません。** 設計と境界は[標準業務部品の意味的バインディング](../plan/design/PLUGIN_SEMANTIC_BINDING_AND_STANDARD_COMPONENTS_2026-12.md)を参照してください。
 
 **Lock は Runtime の解決結果と生成時の pin を同居させます（ADR-0050）。** **私は main で実測しました:**
 
