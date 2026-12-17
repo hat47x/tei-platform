@@ -1,0 +1,67 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"path/filepath"
+)
+
+const catalogFormat = "tei.readme-bdd.catalog/v0"
+
+type catalogCase struct {
+	ID         string `json:"caseId"`
+	Constraint string `json:"constraint"`
+	Kind       string `json:"kind"`
+	Line       int    `json:"line"`
+}
+
+type catalogConstraint struct {
+	ID         string `json:"id"`
+	Statement  string `json:"statement"`
+	Provenance string `json:"provenance"`
+}
+
+type catalogDocument struct {
+	Readme        string              `json:"readme"`
+	SectionSHA256 string              `json:"sectionSha256"`
+	Constraints   []catalogConstraint `json:"constraints"`
+	Cases         []catalogCase       `json:"cases"`
+}
+
+// writeCatalog shares the execution parser but never starts a command.
+func writeCatalog(w io.Writer, root string, paths []string, timeout int, initialErrors []readmeError) error {
+	catalog := struct {
+		Format    string            `json:"format"`
+		Documents []catalogDocument `json:"documents"`
+		Errors    []readmeError     `json:"errors"`
+	}{catalogFormat, []catalogDocument{}, append([]readmeError{}, initialErrors...)}
+	for _, path := range paths {
+		doc, err := parseREADME(path, root, timeout)
+		if err != nil {
+			catalog.Errors = append(catalog.Errors, readmeError{Readme: path, Error: err.Error()})
+			continue
+		}
+		name := doc.Path
+		if rel, err := filepath.Rel(doc.Root, doc.Path); err == nil {
+			name = rel
+		}
+		d := catalogDocument{Readme: filepath.ToSlash(name), SectionSHA256: doc.SectionSHA256}
+		for _, c := range doc.Constraints {
+			d.Constraints = append(d.Constraints, catalogConstraint{c.ID, c.Statement, c.Provenance})
+		}
+		for _, c := range doc.Cases {
+			d.Cases = append(d.Cases, catalogCase{c.CaseID, c.Constraint, c.Kind, c.Line})
+		}
+		catalog.Documents = append(catalog.Documents, d)
+	}
+	encoder := json.NewEncoder(w)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(catalog); err != nil {
+		return err
+	}
+	if len(catalog.Errors) != 0 {
+		return fmt.Errorf("catalog: %d documents could not be listed", len(catalog.Errors))
+	}
+	return nil
+}
