@@ -401,6 +401,40 @@ func TestProjectIndexRecordedUnchangedMapIsCurrent(t *testing.T) {
 	}
 }
 
+func TestProjectIndexRecordedDetectsIndexOnlyNavigationChanges(t *testing.T) {
+	root := filepath.Join(testRepositoryRoot(t), "testdata", "project-index", "nested")
+	recorded := recordProjectIndexMap(t, root)
+	indexPath := filepath.Join(root, "semantic", "index.tei.md")
+	original, err := os.ReadFile(indexPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const beforeTitle = "| title | 設計資産 |"
+	const afterTitle = "| title | 設計資産ガイド |"
+	if !strings.Contains(string(original), beforeTitle) {
+		t.Fatal("root index title cell not found")
+	}
+	changed := strings.Replace(string(original), beforeTitle, afterTitle, 1)
+	if changed == string(original) {
+		t.Fatal("fixture root index title was not changed")
+	}
+	if err := os.WriteFile(indexPath, []byte(changed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	code, err := projectIndexCommand(&out, root, "", "json", recorded, 0)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
+	}
+	report := decodeRecordedReport(t, &out)
+	if report.Status != "stale" || len(report.Drifts) != 1 || report.Drifts[0].Kind != projectIndexTitleChanged {
+		t.Fatalf("report=%+v, want exactly title-changed", report)
+	}
+	if report.Drifts[0].Path != "semantic/index.tei.md" || report.Drifts[0].RecordedFingerprint == report.Drifts[0].CurrentFingerprint {
+		t.Fatalf("drift=%+v, want the root index path and changed title", report.Drifts[0])
+	}
+}
+
 func TestProjectIndexRecordedDetectsReparentingWithoutMovingFiles(t *testing.T) {
 	root := t.TempDir()
 	writeProjectIndexGrowthFile(t, root, "tei.workspace.yaml", projectIndexGrowthManifest)
