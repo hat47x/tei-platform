@@ -17,33 +17,48 @@ import (
 // region yields no forms; whether that is an error is the caller's decision
 // (Lower refuses a source without a namespace).
 func ReadMarkdown(src string) ([]Form, error) {
+	return readMarkdownFile("", src)
+}
+
+// ReadMarkdownFile reads one Markdown source while preserving its exact caller
+// path on forms and diagnostics.
+func ReadMarkdownFile(path, src string) ([]Form, error) {
+	return readMarkdownFile(path, src)
+}
+
+func readMarkdownFile(path, src string) ([]Form, error) {
 	doc, err := syntax.ScanTEIMarkdownDocument(src)
 	if err != nil {
-		return nil, &Diagnostics{Items: []Diagnostic{{Code: "E_MARKDOWN_SCAN", Message: err.Error()}}}
+		return nil, &Diagnostics{Items: []Diagnostic{{File: path, Code: "E_MARKDOWN_SCAN", Message: err.Error()}}}
 	}
 	var forms []Form
 	// Data item tables are part of the same authoring source. They are written
 	// as `data` forms before the rules so one lowering path builds the
 	// candidate, and a rule can resolve the Data its subject names.
-	dataForms, dataDiags := ReadDataTables(src)
+	dataForms, dataDiags := readDataTables(path, src)
 	if len(dataDiags) > 0 {
+		stampDiagnosticFile(dataDiags, path)
 		return nil, &Diagnostics{Items: dataDiags}
 	}
 	forms = append(forms, dataForms...)
 	for _, region := range doc.Regions {
 		masked := syntax.MaskMarkdownRegion(src, region)
-		parsed, err := Read([]byte(masked))
+		parsed, err := readSource(path, []byte(masked))
 		if err != nil {
+			if diagnostics, ok := err.(*Diagnostics); ok {
+				stampDiagnosticFile(diagnostics.Items, path)
+			}
 			return nil, fmt.Errorf("definition region at line %d: %w", region.Content.Start.Line, err)
 		}
 		forms = append(forms, parsed...)
 	}
+	stampFormFile(forms, path)
 	return forms, nil
 }
 
 // LowerMarkdown reads and lowers one Markdown source.
 func LowerMarkdown(path, src string) (*Workspace, error) {
-	forms, err := ReadMarkdown(src)
+	forms, err := ReadMarkdownFile(path, src)
 	if err != nil {
 		return nil, err
 	}

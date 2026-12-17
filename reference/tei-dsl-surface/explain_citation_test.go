@@ -56,7 +56,20 @@ func TestLowerSourceRetainsDistinctFilePositions(t *testing.T) {
 			}
 		}
 		if explained == nil || explained.Citation.Found || explained.Line != 3 || explained.Col != 1 {
-			t.Errorf("non-indexed explanation should keep reader position without implying file identity: %+v", explained)
+			t.Errorf("non-indexed explanation should keep reader position without implying an index citation: %+v", explained)
+		}
+		if explained == nil || explained.File != tc.wantFile || explained.Citation.Found {
+			t.Errorf("non-indexed explanation should expose file path separately from an index citation: %+v", explained)
+		}
+		var matchingRule *ExplainedRule
+		for i := range packet.Rules {
+			if packet.Rules[i].ID == "sales.record.qty_positive" {
+				matchingRule = &packet.Rules[i]
+				break
+			}
+		}
+		if matchingRule == nil || matchingRule.File != tc.wantFile || matchingRule.Line != 6 || matchingRule.Col != 1 {
+			t.Errorf("rule explanation=%+v want file=%q at 6:1", matchingRule, tc.wantFile)
 		}
 	}
 }

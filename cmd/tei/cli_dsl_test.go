@@ -291,6 +291,99 @@ func TestDslExplainKeepsMarkdownReaderDiagnostic(t *testing.T) {
 
 // TestDslCommandExplainJSONWritesThePacket drives the JSON path: the same
 // fields the Markdown shows, machine-readable.
+func TestDslCommandMultiFileExplanationKeepsFileOrigins(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"a-types.dsl":  "namespace sales\n\ntype orderqty from std.decimal\n",
+		"b-record.dsl": "namespace sales\n\nmacro defrecord\n  params target\n  template\n    data $target\n      attribute qty std.decimal\n\ndefrecord order\n",
+		"c-rule.dsl":   "namespace sales\n\nrule sales.order.qty_positive\n  sales.order.qty is positive\n",
+	}
+	for name, source := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(source), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out bytes.Buffer
+	args := []string{"-explain", "-json"}
+	for _, name := range []string{"a-types.dsl", "b-record.dsl", "c-rule.dsl"} {
+		args = append(args, "-file", filepath.Join(dir, name))
+	}
+	code, err := runDslCommand(args, &out)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v output=%s", code, err, out.String())
+	}
+	var packet struct {
+		Forms []struct {
+			File string `json:"file"`
+		} `json:"forms"`
+		Declarations []struct {
+			Subject string `json:"subject"`
+			Role    string `json:"role"`
+			File    string `json:"file"`
+			Line    int    `json:"line"`
+			Col     int    `json:"col"`
+		} `json:"declarations"`
+		Rules []struct {
+			ID   string `json:"id"`
+			File string `json:"file"`
+			Line int    `json:"line"`
+			Col  int    `json:"col"`
+		} `json:"rules"`
+		Expansions []struct {
+			File      string `json:"file"`
+			Line      int    `json:"line"`
+			Macro     string `json:"macro"`
+			Generated []struct {
+				File string `json:"file"`
+				Head string `json:"head"`
+			} `json:"generated"`
+		} `json:"expansions"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &packet); err != nil {
+		t.Fatalf("decode: %v output=%s", err, out.String())
+	}
+	seenFiles := map[string]bool{}
+	for _, form := range packet.Forms {
+		seenFiles[filepath.Base(form.File)] = true
+	}
+	for _, wantFile := range []string{"a-types.dsl", "b-record.dsl", "c-rule.dsl"} {
+		if !seenFiles[wantFile] {
+			t.Errorf("reader forms do not identify source file %q: %+v", wantFile, packet.Forms)
+		}
+	}
+	wantDeclarations := map[string]string{"sales.orderqty": "a-types.dsl", "sales.order": "b-record.dsl"}
+	for _, declaration := range packet.Declarations {
+		if wantFile, ok := wantDeclarations[declaration.Subject]; ok && (declaration.Subject != "sales.order" || declaration.Role == "data") {
+			wantLine := 3
+			if declaration.Subject == "sales.order" {
+				wantLine = 9 // the macro-generated data cites its authored call site
+			}
+			if filepath.Base(declaration.File) != wantFile || declaration.Line != wantLine || declaration.Col != 1 {
+				t.Errorf("%s source=%+v want %s:%d:1", declaration.Subject, declaration, wantFile, wantLine)
+			}
+			delete(wantDeclarations, declaration.Subject)
+		}
+	}
+	if len(wantDeclarations) != 0 {
+		t.Errorf("missing declarations with expected origins: %v", wantDeclarations)
+	}
+	if len(packet.Expansions) != 1 || filepath.Base(packet.Expansions[0].File) != "b-record.dsl" || packet.Expansions[0].Line != 9 || packet.Expansions[0].Macro != "defrecord" || len(packet.Expansions[0].Generated) != 1 || filepath.Base(packet.Expansions[0].Generated[0].File) != "b-record.dsl" {
+		t.Errorf("macro origin=%+v want call/generated file b-record.dsl at line 8", packet.Expansions)
+	}
+	foundRule := false
+	for _, rule := range packet.Rules {
+		if rule.ID == "sales.order.qty_positive" {
+			foundRule = true
+			if filepath.Base(rule.File) != "c-rule.dsl" || rule.Line != 3 || rule.Col != 1 {
+				t.Errorf("rule source=%+v want c-rule.dsl:3:1", rule)
+			}
+		}
+	}
+	if !foundRule {
+		t.Fatalf("rule with source origin missing: %+v", packet.Rules)
+	}
+}
+
 func TestDslCommandExplainJSONWritesThePacket(t *testing.T) {
 	root := filepath.Join("..", "..", "reference", "tei-dsl-surface", "fixtures")
 	var out bytes.Buffer

@@ -118,6 +118,7 @@ func substitute(f Form, bindings map[string]Form, site Form) Form {
 		g.Col = site.Col
 		g.Indent = site.Indent
 		g.Span = site.Span
+		g.File = site.File
 		return g
 	}
 	if f.Kind == FormSymbol && strings.HasPrefix(f.Text, "$") {

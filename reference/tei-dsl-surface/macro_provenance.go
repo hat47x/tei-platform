@@ -10,6 +10,7 @@ import "strings"
 
 // ExpandedForm is one top-level declaration a macro call generated.
 type ExpandedForm struct {
+	File string `json:"file,omitempty"`
 	Head string `json:"head"`
 	// FirstSymbol is the expanded spelling, before alias or canonical ID resolution.
 	FirstSymbol string   `json:"firstSymbol,omitempty"`
@@ -24,6 +25,7 @@ type ExpandedForm struct {
 // template invokes is recorded in a later round with the same inherited call
 // span.
 type MacroExpansion struct {
+	File      string         `json:"file,omitempty"`
 	Macro     string         `json:"macro"`
 	Round     int            `json:"round"`
 	CallSite  Span           `json:"-"`
@@ -123,13 +125,14 @@ func expandOnceWithProvenance(forms []Form, defs map[string]macroDef, round int)
 		generated := make([]ExpandedForm, 0, len(expanded))
 		for _, g := range expanded {
 			ghead, _ := g.Head()
-			form := ExpandedForm{Head: ghead, Kind: g.Kind, Span: g.Span, Line: g.Line, Col: g.Col}
+			form := ExpandedForm{File: g.File, Head: ghead, Kind: g.Kind, Span: g.Span, Line: g.Line, Col: g.Col}
 			if args := g.LineArgs(); len(args) > 0 && args[0].Kind == FormSymbol {
 				form.FirstSymbol = args[0].Text
 			}
 			generated = append(generated, form)
 		}
 		trace = append(trace, MacroExpansion{
+			File:      f.File,
 			Macro:     def.name,
 			Round:     round,
 			CallSite:  f.Span,

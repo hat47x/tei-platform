@@ -18,6 +18,19 @@ import (
 // pair. Strings keep their quotes; numbers, true/false and nil/null are
 // recognised by their text. Everything else is a symbol.
 func Read(src []byte) ([]Form, error) {
+	return readSource("", src)
+}
+
+// ReadFile reads one file's bytes and preserves the caller-provided path on
+// every source form. It does not normalize or guess a path.
+func ReadFile(path string, src []byte) ([]Form, error) {
+	if strings.HasSuffix(path, ".md") {
+		return ReadMarkdownFile(path, string(src))
+	}
+	return readSource(path, src)
+}
+
+func readSource(path string, src []byte) ([]Form, error) {
 	// A UTF-8 BOM is not part of the first symbol. The product lexer keeps
 	// offsets anchored to the BOM; this reference drops the three bytes, so a
 	// span it reports is relative to the decoded text.
@@ -27,13 +40,35 @@ func Read(src []byte) ([]Form, error) {
 	lines := splitLines(src)
 	unfolded, unfoldDiags := unfoldMultiLineGroups(lines)
 	if len(unfoldDiags) > 0 {
+		stampDiagnosticFile(unfoldDiags, path)
 		return nil, &Diagnostics{Items: unfoldDiags}
 	}
 	forms, diags := readLines(unfolded)
 	if len(diags) > 0 {
+		stampDiagnosticFile(diags, path)
 		return nil, &Diagnostics{Items: diags}
 	}
+	stampFormFile(forms, path)
 	return forms, nil
+}
+
+func stampDiagnosticFile(diagnostics []Diagnostic, path string) {
+	if path == "" {
+		return
+	}
+	for i := range diagnostics {
+		diagnostics[i].File = path
+	}
+}
+
+func stampFormFile(forms []Form, path string) {
+	if path == "" {
+		return
+	}
+	for i := range forms {
+		forms[i].File = path
+		stampFormFile(forms[i].Children, path)
+	}
 }
 
 type physicalLine struct {

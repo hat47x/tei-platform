@@ -70,11 +70,20 @@ type Form struct {
 	Text     string
 	Children []Form
 	Inline   int
-	Line     int
-	Col      int
-	Span     Span
-	Indent   int
-	Delim    byte
+	// File is the exact reader input path when read with ReadFile; empty means
+	// the caller supplied in-memory text with no known file identity.
+	File   string
+	Line   int
+	Col    int
+	Span   Span
+	Indent int
+	Delim  byte
+}
+
+// SourceRef reports this form's source identity and authored position. The
+// path remains empty when the reader received in-memory bytes.
+func (f Form) SourceRef() SourceRef {
+	return SourceRef{File: f.File, Line: f.Line, Col: f.Col, Span: f.Span}
 }
 
 // Atom reports whether the form carries no children.

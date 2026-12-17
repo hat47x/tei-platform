@@ -17,9 +17,13 @@ import (
 // length, immutability, role) is refused rather than dropped: writing the table
 // into a form that loses a constraint would change what the source states.
 func ReadDataTables(src string) ([]Form, []Diagnostic) {
+	return readDataTables("", src)
+}
+
+func readDataTables(path, src string) ([]Form, []Diagnostic) {
 	doc, err := syntax.ScanTEIMarkdownDocument(src)
 	if err != nil {
-		return nil, []Diagnostic{{Code: "E_MARKDOWN_SCAN", Message: err.Error()}}
+		return nil, []Diagnostic{{File: path, Code: "E_MARKDOWN_SCAN", Message: err.Error()}}
 	}
 	var dataForms []Form
 	var namespaceForms []Form
@@ -35,7 +39,7 @@ func ReadDataTables(src string) ([]Form, []Diagnostic) {
 			if parseErr, ok := err.(*syntax.ParseError); ok {
 				pos = parseErr.Pos
 			}
-			diags = append(diags, Diagnostic{Code: "E_DATA_TABLE_PARSE", Message: err.Error(), Line: pos.Line, Col: pos.Column})
+			diags = append(diags, Diagnostic{Code: "E_DATA_TABLE_PARSE", Message: err.Error(), Line: pos.Line, Col: pos.Column, File: path})
 			continue
 		}
 		ns := string(parsed.Namespace)
@@ -45,12 +49,13 @@ func ReadDataTables(src string) ([]Form, []Diagnostic) {
 				Kind:     FormList,
 				Children: []Form{{Kind: FormSymbol, Text: "namespace"}, {Kind: FormSymbol, Text: ns}},
 				Inline:   2,
+				File:     path,
 				Line:     parsed.NamespaceSpan.Start.Line,
 				Col:      parsed.NamespaceSpan.Start.Column,
 				Span:     tableFormSpan(parsed.NamespaceSpan),
 			})
 		}
-		tableForms, dgs := dataTableForms(parsed)
+		tableForms, dgs := dataTableFormsFromFile(path, parsed)
 		if len(dgs) > 0 {
 			diags = append(diags, dgs...)
 			continue
@@ -71,6 +76,10 @@ func anchorTableForm(form *Form, a syntax.Anchor) {
 }
 
 func dataTableForms(parsed syntax.DataTableAuthoring) ([]Form, []Diagnostic) {
+	return dataTableFormsFromFile("", parsed)
+}
+
+func dataTableFormsFromFile(path string, parsed syntax.DataTableAuthoring) ([]Form, []Diagnostic) {
 	data := parsed.Value
 	var diags []Diagnostic
 	if data.Description != "" || data.Display != "" || data.Script != "" {
@@ -78,6 +87,7 @@ func dataTableForms(parsed syntax.DataTableAuthoring) ([]Form, []Diagnostic) {
 		return nil, diags
 	}
 	dataForm := Form{
+		File: path,
 		Kind: FormList,
 		Children: []Form{
 			{Kind: FormSymbol, Text: "data"},

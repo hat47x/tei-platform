@@ -61,5 +61,6 @@ func (e *Diagnostics) Sorted() []Diagnostic {
 }
 
 func errAt(f Form, code, format string, args ...any) Diagnostic {
-	return Diagnostic{Code: code, Message: fmt.Sprintf(format, args...), Line: f.Line, Col: f.Col, Span: f.Span}
+	source := f.SourceRef()
+	return Diagnostic{File: source.File, Code: code, Message: fmt.Sprintf(format, args...), Line: source.Line, Col: source.Col, Span: source.Span}
 }

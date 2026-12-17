@@ -137,14 +137,14 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 			}
 			var parsed []dsl.Form
 			if strings.HasSuffix(path, ".md") {
-				parsed, readErr = dsl.ReadMarkdown(string(b))
+				parsed, readErr = dsl.ReadFile(path, b)
 				if readErr == nil {
 					var ex []dsl.ExampleTable
 					ex, readErr = dsl.ReadExamples(string(b))
 					tables = append(tables, ex...)
 				}
 			} else {
-				parsed, readErr = dsl.Read(b)
+				parsed, readErr = dsl.ReadFile(path, b)
 			}
 			if readErr != nil {
 				if !*explain || (*verifyProvenance && *packetPath != "") {

@@ -22,6 +22,41 @@ func fixtureBytes(t *testing.T, name string) []byte {
 // TestExplainSourceNamesTheReaderForms fixes the comprehension projection
 // against the integration fixture: the reader saw one namespace, one type, one
 // macro, one macro call, one data, several operators and rules.
+func TestReadFilePreservesSourcePathOnEveryForm(t *testing.T) {
+	forms, err := ReadFile("fixtures/integration.demo.dsl", fixtureBytes(t, "integration.demo.dsl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var walk func([]Form)
+	walk = func(items []Form) {
+		for _, form := range items {
+			if form.File != "fixtures/integration.demo.dsl" {
+				t.Errorf("%s form at %d:%d has file %q", form.String(), form.Line, form.Col, form.File)
+			}
+			walk(form.Children)
+		}
+	}
+	walk(forms)
+}
+
+func TestExplainReaderFileOriginDoesNotChangeMeaningDigest(t *testing.T) {
+	source := fixtureBytes(t, "integration.demo.dsl")
+	withoutPath := ExplainSource(source)
+	forms, err := ReadFile("copy/sales.dsl", source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withPath := ExplainForms(forms)
+	if withoutPath.Digest == "" || withPath.Digest != withoutPath.Digest {
+		t.Fatalf("source identity changed semantic digest: without=%q with=%q", withoutPath.Digest, withPath.Digest)
+	}
+	for _, form := range withPath.Forms {
+		if form.File != "copy/sales.dsl" {
+			t.Errorf("form origin=%q", form.File)
+		}
+	}
+}
+
 func TestExplainSourceNamesTheReaderForms(t *testing.T) {
 	explanation := ExplainSource(fixtureBytes(t, "integration.demo.dsl"))
 	if len(explanation.Diagnostics) != 0 {

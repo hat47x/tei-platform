@@ -25,6 +25,25 @@ func readProductMarkdown(t *testing.T, path string) []syntax.RuleAuthoringMarkdo
 // A Markdown definition region is read through the product's scanner, and its
 // declarations through the same reader as a standalone file. The prose and any
 // table around the fence are not read as declarations.
+func TestReadMarkdownFilePreservesPathForRegionsAndDataTables(t *testing.T) {
+	const path = "sales/design.tei.md"
+	source := "<!-- tei: data Order in sales -->\n| attribute | type |\n| --- | --- |\n| qty | std.decimal |\n\n```tei\nnamespace sales\nrule sales.order.qty_positive\n  sales.order.qty is positive\n```\n"
+	forms, err := ReadFile(path, []byte(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var walk func([]Form)
+	walk = func(items []Form) {
+		for _, form := range items {
+			if form.File != path {
+				t.Errorf("%s form at %d:%d has file %q", form.String(), form.Line, form.Col, form.File)
+			}
+			walk(form.Children)
+		}
+	}
+	walk(forms)
+}
+
 func TestMarkdownDefinitionRegionIsRead(t *testing.T) {
 	path := filepath.Join("..", "..", "testdata", "model-test-cases", "workspace", "semantic", "cases", "rules.tei.md")
 	product := readProductMarkdown(t, path)

@@ -115,7 +115,7 @@ type Workspace struct {
 // LowerSource reads and lowers one file and stamps its path into the stored
 // source references.
 func LowerSource(path string, src []byte) (*Workspace, error) {
-	forms, err := Read(src)
+	forms, err := ReadFile(path, src)
 	if err != nil {
 		return nil, err
 	}
@@ -124,14 +124,20 @@ func LowerSource(path string, src []byte) (*Workspace, error) {
 		return nil, err
 	}
 	for i := range w.Roles {
-		w.Roles[i].Source.File = path
+		if w.Roles[i].Source.File == "" {
+			w.Roles[i].Source.File = path
+		}
 	}
 	for i := range w.Rules {
-		w.Rules[i].Source.File = path
+		if w.Rules[i].Source.File == "" {
+			w.Rules[i].Source.File = path
+		}
 	}
 	for id, ref := range w.Sources {
-		ref.File = path
-		w.Sources[id] = ref
+		if ref.File == "" {
+			ref.File = path
+			w.Sources[id] = ref
+		}
 	}
 	return w, nil
 }
@@ -369,6 +375,10 @@ func Lower(forms []Form) (*Workspace, error) {
 	return w, nil
 }
 
+func sourceRefForForm(form Form) SourceRef {
+	return SourceRef{File: form.File, Line: form.Line, Col: form.Col, Span: form.Span}
+}
+
 func (w *Workspace) claim(id, role string, f Form) *Diagnostic {
 	if role == "" {
 		return nil
@@ -377,7 +387,7 @@ func (w *Workspace) claim(id, role string, f Form) *Diagnostic {
 		d := errAt(f, "E_DUPLICATE_ID", "%s is declared twice; identities are not silently replaced", id)
 		return &d
 	}
-	w.Sources[id] = SourceRef{Line: f.Line, Col: f.Col, Span: f.Span}
+	w.Sources[id] = sourceRefForForm(f)
 	return nil
 }
 
@@ -386,7 +396,7 @@ func (w *Workspace) addRole(subject, role string, keys []string, f Form) {
 		Subject: subject,
 		Role:    role,
 		Keys:    keys,
-		Source:  SourceRef{Line: f.Line, Col: f.Col, Span: f.Span},
+		Source:  sourceRefForForm(f),
 	})
 }
 
@@ -1227,7 +1237,7 @@ func (w *Workspace) lowerRule(d decl, namespace string) []Diagnostic {
 		GroupBy:       groupBy,
 		ScopeRelation: scopeRelation,
 		Inputs:        inputs,
-		Source:        SourceRef{Line: d.form.Line, Col: d.form.Col, Span: d.form.Span},
+		Source:        sourceRefForForm(d.form),
 	})
 	w.addRole(id, RoleRule, d.keyNames(), d.form)
 	// The subject data is the same carrier read by a second purpose. The

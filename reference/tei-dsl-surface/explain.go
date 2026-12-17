@@ -27,6 +27,7 @@ import (
 
 // ExplainedForm is one top-level reader form before lowering.
 type ExplainedForm struct {
+	File     string `json:"file,omitempty"`
 	Head     string `json:"head,omitempty"`
 	Kind     string `json:"kind"`
 	Line     int    `json:"line"`
@@ -37,6 +38,7 @@ type ExplainedForm struct {
 // ExplainedDeclaration is one role binding: a subject and the role the source
 // declared it with, plus the authored position.
 type ExplainedDeclaration struct {
+	File    string   `json:"file,omitempty"`
 	Subject string   `json:"subject"`
 	Role    string   `json:"role"`
 	Line    int      `json:"line"`
@@ -73,6 +75,7 @@ type ExplainedOperatorInput struct {
 // Index record instead and Line/Col stay zero: a reader must not take a
 // position from a surface that does not own one.
 type ExplainedRule struct {
+	File           string `json:"file,omitempty"`
 	ID             string `json:"id"`
 	Subject        string `json:"subject"`
 	Attribute      string `json:"attribute"`
@@ -235,6 +238,7 @@ func explainWorkspace(workspace *Workspace, forms []ExplainedForm, expansions []
 		operatorInputs := explainOperatorInputs(workspace.Operators[rule.OperatorID], rule.Inputs)
 		implementation := workspace.Implementations[rule.OperatorID]
 		explanation.Rules = append(explanation.Rules, ExplainedRule{
+			File:           rule.Source.File,
 			ID:             string(rule.Rule.ID),
 			Subject:        rule.Subject,
 			Attribute:      rule.Attribute,
@@ -268,6 +272,7 @@ func explainForms(forms []Form) []ExplainedForm {
 	for _, form := range forms {
 		head, _ := form.Head()
 		out = append(out, ExplainedForm{
+			File:     form.File,
 			Head:     head,
 			Kind:     form.Kind.String(),
 			Line:     form.Line,
@@ -315,6 +320,7 @@ func explainDeclarations(roles []RoleBinding, index *sourceindex.Index) []Explai
 		// the index does not carry is cited absent, never approximated.
 		kind := roleSubjectKind(role)
 		out = append(out, ExplainedDeclaration{
+			File:     role.Source.File,
 			Subject:  role.Subject,
 			Role:     role.Role,
 			Line:     role.Source.Line,
