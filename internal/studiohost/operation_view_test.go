@@ -638,6 +638,7 @@ func declaredOperationKindsInGo(t *testing.T, dir string) []string {
 		// kinds exist, through the exported list. Read both so the constant stays
 		// the single spelling the code paths use.
 		add(matchQuoted(t, body, `declaredCommandKind\s*=\s*"([a-z_]+)"`))
+		add(matchQuoted(t, body, `standardFunctionKind\s*=\s*"([a-z_-]+)"`))
 		for _, match := range regexp.MustCompile(`(?s)DeclaredOperationKinds\s*=\s*\[\]string\{(.*?)\}`).FindAllSubmatch(body, -1) {
 			add(matchQuoted(t, match[1], `"([a-z_]+)"`))
 		}
