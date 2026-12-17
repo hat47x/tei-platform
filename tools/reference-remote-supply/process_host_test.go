@@ -191,8 +191,9 @@ func TestLostReplyAcrossProcessBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	journal := filepath.Join(dir, "journal.jsonl")
+	bindingPath := writeBinding(t, dir, address)
 	base := []string{"external-call", "-document", document,
-		"-binding", writeBinding(t, dir, address), "-operation", "POST:/supply/answers",
+		"-binding", bindingPath, "-operation", "POST:/supply/answers",
 		"-idempotency-key", "LOST-1", "-journal", journal}
 	request := append(append([]string(nil), base...), "-input", "inquiry_id=LOST-1",
 		"-input", "item_code=A-100", "-input", "requested_quantity=3")
@@ -254,6 +255,14 @@ func TestLostReplyAcrossProcessBoundary(t *testing.T) {
 		t.Fatalf("lookup: code=%d result=%+v", code, got)
 	}
 	assertRerunRefused("RERUN_OF_RECEIVED_RESPONSE_REQUIRES_LOOKUP")
+
+	// The derived disclosure has no cancellation operation. A caller cannot
+	// turn an observed acceptance into authority to invent a compensation.
+	cancel, code := runExternalCall(t, binary, env, "external-call", "-document", document,
+		"-binding", bindingPath, "-operation", "DELETE:/supply/answers")
+	if code != 2 || cancel.envelope.OK || cancel.envelope.Error == nil || cancel.envelope.Error.Code != "OPERATION_NOT_FOUND" {
+		t.Fatalf("undeclared cancellation: code=%d envelope=%+v", code, cancel.envelope)
+	}
 
 	// A final lookup is the barrier: the child reports each request before
 	// handling it. A resend reaching the listener would precede this lookup.
