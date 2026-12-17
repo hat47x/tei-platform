@@ -284,7 +284,9 @@ func explainOperatorInputs(operator semantic.Operator, assignments []RuleInput) 
 	}
 	byName := make(map[string]RuleInput, len(assignments))
 	for _, assignment := range assignments {
-		byName[assignment.Name] = assignment
+		if _, exists := byName[assignment.Name]; !exists {
+			byName[assignment.Name] = assignment
+		}
 	}
 	out := make([]ExplainedOperatorInput, 0, len(operator.Inputs))
 	for _, declared := range operator.Inputs {
@@ -504,7 +506,7 @@ func (e Explanation) Markdown() string {
 		}
 	}
 	if len(e.Rules) > 0 {
-		out.WriteString("\n## Rules\n\n| line | rule | subject | kind | operator | implementation | scope | inputs | source |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
+		out.WriteString("\n## Rules\n\n| line | rule | subject | kind | operator | implementation | scope | group by | inputs | source |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
 		for _, rule := range e.Rules {
 			implementation := rule.Implementation
 			if implementation == "" {
@@ -521,8 +523,12 @@ func (e Explanation) Markdown() string {
 			if scope == "" {
 				scope = "(not scoped)"
 			}
-			fmt.Fprintf(&out, "| %d | `%s` | `%s` | `%s` | `%s` | `%s` | `%s` | %s | %s |\n",
-				rule.Line, markdownCodeSpan(rule.ID), markdownCodeSpan(ruleAttributeText(rule)), markdownTableCell(rule.Kind), markdownCodeSpan(rule.Operator), markdownTableCell(implementation), markdownTableCell(scope), markdownTableCell(strings.Join(rule.Inputs, "; ")), markdownTableCell(citationSummary(rule.Citation)))
+			groupBy := "(not grouped)"
+			if rule.GroupBy != "" {
+				groupBy = markdownCodeSpan(rule.GroupBy)
+			}
+			fmt.Fprintf(&out, "| %d | `%s` | `%s` | `%s` | `%s` | `%s` | %s | %s | %s | %s |\n",
+				rule.Line, markdownCodeSpan(rule.ID), markdownCodeSpan(ruleAttributeText(rule)), markdownTableCell(rule.Kind), markdownCodeSpan(rule.Operator), markdownTableCell(implementation), markdownTableCell(scope), groupBy, markdownTableCell(strings.Join(rule.Inputs, "; ")), markdownTableCell(citationSummary(rule.Citation)))
 		}
 	}
 	for _, rule := range e.Rules {

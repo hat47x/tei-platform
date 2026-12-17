@@ -157,6 +157,9 @@ func TestExplainSourceShowsRuleMeaning(t *testing.T) {
 		t.Fatalf("declared input row scope: %+v", line.OperatorInputs)
 	}
 	markdown := explanation.Markdown()
+	if !strings.Contains(markdown, "| line | rule | subject | kind | operator | implementation | scope | group by | inputs | source |") {
+		t.Fatal("Markdown omitted the grouping dimension from its rules table")
+	}
 	if !strings.Contains(markdown, "| `demo.line.qty_at_most` | `value` | number | each relation row | not stated | demo.line.qty | not stated | no |") {
 		t.Fatal("Markdown omitted the declared signature or its row scope")
 	}
@@ -245,6 +248,8 @@ func TestExplainMarkdownIsDeterministicAndComplete(t *testing.T) {
 		"call line | call col | macro | round | generated",
 		"## Macro expansions",
 		"## Rules",
+		"scope | group by | inputs",
+		"(not scoped) | (not grouped)",
 		"## Types",
 		"`demo.ticket.qty_at_most`",
 		"`tei.number.at-most`",
