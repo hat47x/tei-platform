@@ -27,7 +27,7 @@ const (
 
 // startSupplyProcess runs the reference supplier with its own listener,
 // memory and credential. The readiness line carries only the bound address.
-func startSupplyProcess(t *testing.T, token string, loseReply bool) string {
+func startSupplyProcess(t *testing.T, token string, loseReply bool) (string, <-chan string) {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
@@ -44,12 +44,23 @@ func startSupplyProcess(t *testing.T, token string, loseReply bool) string {
 		t.Fatalf("start supplier host: %v", err)
 	}
 	line := make(chan string, 1)
+	methods := make(chan string, 16)
+	done := make(chan struct{})
 	go func() {
+		defer close(methods)
 		scanner := bufio.NewScanner(stdout)
 		scanner.Scan()
 		line <- scanner.Text()
+		for scanner.Scan() {
+			select {
+			case methods <- scanner.Text():
+			case <-done:
+				return
+			}
+		}
 	}()
 	t.Cleanup(func() {
+		close(done)
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 	})
@@ -61,10 +72,10 @@ func startSupplyProcess(t *testing.T, token string, loseReply bool) string {
 		if err != nil || u.Hostname() != "127.0.0.1" || u.Scheme != "http" || u.Port() == "" {
 			t.Fatal("supplier host did not publish a valid address")
 		}
-		return u.String()
+		return u.String(), methods
 	case <-timeout.C:
 		t.Fatal("supplier host did not become ready")
-		return ""
+		return "", nil
 	}
 }
 
@@ -100,7 +111,11 @@ func TestSupplyProcessHost(t *testing.T) {
 			serve.ServeHTTP(w, r)
 		})
 	}
-	host := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
+	host := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Report only the method, never the key, URI, or credentials.
+		fmt.Fprintln(os.Stdout, r.Method)
+		handler.ServeHTTP(w, r)
+	}), ReadHeaderTimeout: 5 * time.Second}
 	if _, err := fmt.Fprintln(os.Stdout, "http://"+listener.Addr().String()); err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +126,7 @@ func TestSupplyProcessHost(t *testing.T) {
 // lookup must keep the journal from releasing a second send.
 func TestLostReplyAcrossProcessBoundary(t *testing.T) {
 	const token = "fixture-process-lost-reply"
-	address := startSupplyProcess(t, token, true)
+	address, methods := startSupplyProcess(t, token, true)
 	binary := buildCLIBinary(t)
 	dir := t.TempDir()
 	base := []string{"external-call", "-document", publishedDisclosurePath(t),
@@ -140,6 +155,25 @@ func TestLostReplyAcrossProcessBoundary(t *testing.T) {
 		t.Fatalf("lookup: code=%d result=%+v", code, got)
 	}
 	assertRerunRefused("RERUN_OF_RECEIVED_RESPONSE_REQUIRES_LOOKUP")
+
+	// A final lookup is the barrier: the child reports each request before
+	// handling it. A resend reaching the listener would precede this lookup.
+	barrier, code := runExternalCall(t, binary, env, append(base, "-lookup")...)
+	if code != 0 || !barrier.envelope.OK || barrier.envelope.Result.Outcome != "lookup-observed" {
+		t.Fatalf("final lookup: code=%d result=%+v", code, barrier.envelope.Result)
+	}
+	timeout := time.NewTimer(5 * time.Second)
+	defer timeout.Stop()
+	for _, want := range []string{http.MethodPost, http.MethodGet, http.MethodGet} {
+		select {
+		case method := <-methods:
+			if method != want {
+				t.Fatalf("supplier received %q, want %q", method, want)
+			}
+		case <-timeout.C:
+			t.Fatalf("supplier did not report %s", want)
+		}
+	}
 }
 
 // The project adapter reads the published operation, sends the inquiry, then
@@ -147,7 +181,7 @@ func TestLostReplyAcrossProcessBoundary(t *testing.T) {
 // owns its inventory and acceptance records in a different address space.
 func TestRemoteProviderAcrossProcessBoundary(t *testing.T) {
 	const token = "fixture-process-supplier"
-	address := startSupplyProcess(t, token, false)
+	address, _ := startSupplyProcess(t, token, false)
 	request := supplyInquiry{InquiryID: "PROCESS-1", ItemCode: "A-100", RequestedQuantity: 3}
 	want := supplyAnswer{ItemCode: "A-100", AvailableQuantity: 2, ShipOn: "2026-12-18"}
 	ctx := context.Background()
