@@ -16,11 +16,10 @@ import (
 // projectIndexOperations is the Operation Surface projected onto the subjects a
 // feature declares.
 //
-// The Surface is derived from the Workspace (the same derivation the CRUD table
-// document and `tei operations` use), so its targets are the Workspace's own
-// canonical Data IDs. That is why this crossing needs no correspondence
-// declaration: the three-element model's IDs are model-local, but this surface
-// is not.
+// This uses the Workspace-aware derivation behind `tei operations`. Data
+// targets use the Workspace's canonical IDs, not three-element model-local IDs.
+// Injected standard functions target their component and appear only in the
+// forward Application view, not the reverse Data view.
 //
 // Two directions are answered together, because "what do I have to look at"
 // differs between them: Targeting lists the operations that read or write the
@@ -73,7 +72,8 @@ func projectIndexOperationsFor(loaded workspace.Result, declared map[sourceindex
 		return out
 	}
 	for _, application := range applications {
-		surface := operations.DeriveOperationSurface(loaded.World, application)
+		surface := operations.DeriveOperationSurfaceWithStandardComponents(
+			loaded.World, application, loaded.StandardComponents, loaded.StandardBindings)
 		if out.AuthorityLimits == nil {
 			// The limits are the surface rule's, not a per-application fact.
 			out.AuthorityLimits = surface.AuthorityLimits
@@ -87,7 +87,8 @@ func projectIndexOperationsFor(loaded workspace.Result, declared map[sourceindex
 				Origin:      op.Origin,
 				Binding:     op.Binding,
 			}
-			if scope, ok := declared[sourceindex.Subject{Kind: "semantic-data", ID: op.Target}]; ok {
+			// Standard functions target their component, not a Data subject.
+			if scope, ok := declared[sourceindex.Subject{Kind: "semantic-data", ID: op.Target}]; ok && op.Origin != operations.OriginStandardComponent {
 				entry.Scope = scope
 				out.Targeting = append(out.Targeting, entry)
 			}

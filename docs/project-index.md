@@ -228,9 +228,10 @@ CRUDと操作（Operation Surface から導出）:
   限界: この投影は Operation Surface の導出であり、実装・実行・自律・Owner受理の証明ではない
 ```
 
-- **Operation Surface は Workspace から導出**されるので、対象はこの Workspace の
-  canonical な Data ID です。三要素モデルの ID（モデル内で閉じた名）とは別で、
-  こちらは対応宣言なしにクロスできます。
+- **Operation Surface は Workspace から導出**されるので、Data を対象にする操作はこの
+  Workspace の canonical ID で照合できます。三要素モデル内の ID とは照合しません。
+- 標準部品が追加する操作は順方向に表示されます。対象は標準部品であり、同じ ID の Data が
+  あっても逆方向の Data の一覧には含めません。表示は実行権限を与えません。
 - 逆方向は「この Data を読む・書くのは誰か」、順方向は「この Application は何を操作するか」。
   別の問いなので、節を分けています。
 - 一覧は10件まで。空は「この面の導出が対象を名指していない」であって、
