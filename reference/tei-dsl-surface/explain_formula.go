@@ -12,18 +12,18 @@ func scalarComparison(rule RuleDecl, op semantic.Operator, implementation string
 		len(op.Inputs) != 2 || len(rule.Inputs) != 2 {
 		return ""
 	}
-	var symbol string
+	var symbol, bound string
 	switch implementation {
 	case "tei.number.at-most":
-		symbol = " <= "
+		symbol, bound = " <= ", "limit"
 	case "tei.number.at-least":
-		symbol = " >= "
+		symbol, bound = " >= ", "floor"
 	default:
 		return ""
 	}
 	// The reference implementation consumes a positional pair. Require the
-	// same names and order as the product's named value/limit contract.
-	for i, name := range []string{"value", "limit"} {
+	// same names and order as the product's named input contract.
+	for i, name := range []string{"value", bound} {
 		decl, binding := op.Inputs[i], rule.Inputs[i]
 		if decl.Name != name || decl.Type != semantic.OperatorInputNumber || decl.OfEachRow || decl.AbsentAs != "" ||
 			binding.Name != name || binding.AbsentAs != "" || binding.IfPresent || binding.Ref == "" || binding.Constant != nil {
