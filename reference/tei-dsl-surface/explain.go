@@ -478,7 +478,7 @@ func (e Explanation) Markdown() string {
 		}
 	}
 	if len(e.Expansions) > 0 {
-		out.WriteString("\n## Macro expansions\n\n| call line | macro | round | generated |\n| --- | --- | --- | --- |\n")
+		out.WriteString("\n## Macro expansions\n\n| call line | call col | macro | round | generated |\n| --- | --- | --- | --- | --- |\n")
 		for _, expansion := range e.Expansions {
 			heads := make([]string, 0, len(expansion.Generated))
 			for _, generated := range expansion.Generated {
@@ -488,7 +488,7 @@ func (e Explanation) Markdown() string {
 				}
 				heads = append(heads, strings.ReplaceAll(label, "|", `\|`))
 			}
-			fmt.Fprintf(&out, "| %d | `%s` | %d | %s |\n", expansion.Line, expansion.Macro, expansion.Round, strings.Join(heads, ", "))
+			fmt.Fprintf(&out, "| %d | %d | `%s` | %d | %s |\n", expansion.Line, expansion.Col, expansion.Macro, expansion.Round, strings.Join(heads, ", "))
 		}
 	}
 	if len(e.Rules) > 0 {

@@ -1,6 +1,7 @@
 package dslsurface
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,7 +78,7 @@ func TestExplainSourceRecordsMacroProvenance(t *testing.T) {
 	if expansion.Generated[0].Head != "data" || expansion.Generated[0].FirstSymbol != "Line" {
 		t.Fatalf("expected the expanded spelling data Line: %+v", expansion.Generated[0])
 	}
-	if !strings.Contains(explanation.Markdown(), "| data Line |") {
+	if !strings.Contains(explanation.Markdown(), fmt.Sprintf("| %d | %d | `defline` | 0 | data Line |", expansion.Line, expansion.Col)) {
 		t.Fatal("macro trace omitted the generated declaration spelling")
 	}
 	// The call site and the generated form inherit the same span, so the
@@ -221,6 +222,7 @@ func TestExplainMarkdownIsDeterministicAndComplete(t *testing.T) {
 	}
 	for _, want := range []string{
 		"## Reader forms",
+		"call line | call col | macro | round | generated",
 		"## Macro expansions",
 		"## Rules",
 		"## Types",
