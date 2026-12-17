@@ -899,19 +899,16 @@ jobs:
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/go-test.log"
-          # The DSN-gated tests are the reason this workflow exists: a SKIP that
-          # names the DSN means the environment did not reach the test.
-          #
-          # `go test -v` does not put the reason on the `--- SKIP:` line. The
-          # reason is the indented `<file>.go:<line>: ...` line immediately above
-          # it, so a pattern anchored on `--- SKIP:` alone can never match and
-          # the guard would report nothing while a DSN-gated test skipped. Read
-          # the reason line that belongs to a SKIP, not the whole log: a refusal
-          # test legitimately names a DSN in its own messages.
-          if grep -E -B1 -- '^[[:space:]]*--- SKIP:' "$log" \
-              | grep -Eq -- '(PG_DSN|PostgreSQL|tenant PostgreSQL)'; then
-            echo "a DSN-gated test skipped although the DSNs are set:" >&2
-            grep -E -B1 -- '^[[:space:]]*--- SKIP:' "$log" >&2
+          # go test -v puts a single-line skip reason in a source diagnostic
+          # before the summary. Inspect that diagnostic, not the test name.
+          # This is supplemental: required PASS below also detects missing tests
+          # and skips whose reasons cannot be associated by this text check.
+          dsn_skips="$(awk '
+            /^[[:space:]]*--- SKIP:/ && previous ~ /^[[:space:]]+[^[:space:]]+\.go:[0-9]+:.*(PG_DSN|POSTGRES_DSN|PostgreSQL)/ { print previous; print }
+            { previous = $0 }
+          ' "$log")"
+          if [[ -n "$dsn_skips" ]]; then
+            printf 'a DSN-gated test skipped although the DSNs are set:\n%s\n' "$dsn_skips" >&2
             exit 1
           fi
           if grep -Eq -- '^[[:space:]]*--- FAIL:' "$log"; then
