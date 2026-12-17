@@ -55,6 +55,57 @@ func TestRecordWritesNormalizedRun(t *testing.T) {
 	}
 }
 
+func TestRecordPreservesUnfinishedTrialWithoutCompletionTime(t *testing.T) {
+	run := validRun("tei", 1, 0)
+	run.Completion = Completion{Met: false}
+	run.Unresolved = []string{"stopped before the generated screen matched"}
+	raw, err := json.Marshal(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inputRecord map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &inputRecord); err != nil {
+		t.Fatal(err)
+	}
+	var metrics map[string]json.RawMessage
+	if err := json.Unmarshal(inputRecord["metrics"], &metrics); err != nil {
+		t.Fatal(err)
+	}
+	delete(metrics, "ttfwcSeconds")
+	inputRecord["metrics"], err = json.Marshal(metrics)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err = json.Marshal(inputRecord)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := filepath.Join(t.TempDir(), "unfinished.json")
+	if err := os.WriteFile(input, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := t.TempDir()
+	if _, err := Record(input, out); err != nil {
+		t.Fatal(err)
+	}
+	output, err := os.ReadFile(filepath.Join(out, "add-master-tei-1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recorded struct {
+		Metrics    map[string]json.RawMessage `json:"metrics"`
+		EndedAt    string                     `json:"endedAt"`
+		Completion Completion                 `json:"completion"`
+		Unresolved []string                   `json:"unresolved"`
+	}
+	if err := json.Unmarshal(output, &recorded); err != nil {
+		t.Fatal(err)
+	}
+	if _, present := recorded.Metrics["ttfwcSeconds"]; present || recorded.EndedAt != run.EndedAt || recorded.Completion.Met || len(recorded.Unresolved) != 1 || recorded.Unresolved[0] != run.Unresolved[0] {
+		t.Fatalf("unfinished record not preserved: %s", output)
+	}
+}
+
 func TestValidateRejectsIncompleteOrImpossibleRuns(t *testing.T) {
 	cases := []struct {
 		name string
