@@ -324,11 +324,13 @@ func readEnvironmentRowsWithDeciderAndTables(
 	if err != nil {
 		return destinationRead{}, err
 	}
-	keyAttributes, err := environmentRowKey(world, prepared.Binding.Target.Database, prepared.Relation.Target.ID)
+	keyMapping, err := environmentRowKeyMapping(world, prepared.Binding.Target.Database, prepared.Relation.Target.ID)
 	if err != nil {
 		return destinationRead{}, err
 	}
 
+	keyAttributes := keyMapping.PrimaryKey
+	decimalParts := persistence.DecimalKeyParts(keyMapping)
 	var selected *environment.Environment
 	for i := range world.Environments {
 		if world.Environments[i].ID == envID {
@@ -495,12 +497,26 @@ func readEnvironmentRowsWithDeciderAndTables(
 		PerRelation: map[string]string{},
 	}
 	ids := make([]string, 0, len(execution.Execution.Result.Rows))
+	var identities map[string]struct{}
+	if decimalParts != nil {
+		identities = make(map[string]struct{})
+	}
 	for _, row := range execution.Execution.Result.Rows {
 		key, err := environmentRowKeyValue(row.Attributes, keyAttributes)
 		if err != nil {
 			return destinationRead{}, err
 		}
-		if _, duplicate := result.PerRow[key]; duplicate {
+		_, sameLabel := result.PerRow[key]
+		if decimalParts != nil {
+			identity, err := environmentDecimalIdentity(row.Attributes, keyAttributes, decimalParts)
+			if err != nil {
+				return destinationRead{}, err
+			}
+			if _, duplicate := identities[identity]; duplicate || sameLabel {
+				return destinationRead{}, fmt.Errorf("the Contract Query returned two rows with the same key")
+			}
+			identities[identity] = struct{}{}
+		} else if sameLabel {
 			return destinationRead{}, fmt.Errorf("the Contract Query returned two rows with the key %s", key)
 		}
 		ids = append(ids, key)
@@ -1038,18 +1054,52 @@ func environmentHeaderInputValue(world ir.World, databaseID, dataID, attributeID
 // Data without exactly one mapping with a primary key is refused rather
 // than pointed to by its position.
 func environmentRowKey(world ir.World, database, data core.CanonicalID) ([]core.CanonicalID, error) {
-	var key []core.CanonicalID
+	m, err := environmentRowKeyMapping(world, database, data)
+	return m.PrimaryKey, err
+}
+
+func environmentRowKeyMapping(world ir.World, database, data core.CanonicalID) (persistence.Mapping, error) {
+	var selected persistence.Mapping
 	found := 0
 	for _, mapping := range world.Persistence {
 		if mapping.Database == database && mapping.SemanticData == data {
-			key = mapping.PrimaryKey
+			selected = mapping
 			found++
 		}
 	}
-	if found != 1 || len(key) == 0 {
-		return nil, fmt.Errorf("Data %s needs exactly one persistence mapping with a primary key in database %s to point to its rows; found %d", data, database, found)
+	if found != 1 || len(selected.PrimaryKey) == 0 {
+		return persistence.Mapping{}, fmt.Errorf("Data %s needs exactly one persistence mapping with a primary key in database %s to point to its rows; found %d", data, database, found)
 	}
-	return key, nil
+	return selected, nil
+}
+
+// environmentDecimalIdentity is only for detecting a repeated detail. Keep
+// the row's original key for display. The primary key's storage, not the
+// semantic name of an identifier, tells us which parts are exact decimals.
+func environmentDecimalIdentity(attributes map[core.CanonicalID]any, key []core.CanonicalID, decimal []bool) (string, error) {
+	parts := make(map[core.CanonicalID]any, len(key))
+	for i, attr := range key {
+		value := attributes[attr]
+		parts[attr] = value
+		if !decimal[i] {
+			continue
+		}
+		// Do not turn a float into a plausible decimal, or repeat a raw
+		// key in a parser diagnostic.
+		var text string
+		switch v := value.(type) {
+		case []byte:
+			text = string(v)
+		case string, int, int32, int64:
+			text = fmt.Sprint(v)
+		}
+		n, err := semantic.ParseOperatorCaseValue(text)
+		if err != nil {
+			return "", fmt.Errorf("the Contract Query returned a detail key that is not an exact decimal")
+		}
+		parts[attr] = n.RatString()
+	}
+	return environmentRowKeyValue(parts, key)
 }
 
 func environmentRowKeyValue(attributes map[core.CanonicalID]any, key []core.CanonicalID) (string, error) {

@@ -452,6 +452,12 @@ func newSelectedRule(rule semantic.Validation, loweredRule goemit.Rule) Rule {
 	return selected
 }
 
+// needsDistinctDetails marks rules whose counterexample needs two different
+// details. Comparing values in a single row does not require this check.
+func (r Rule) needsDistinctDetails() bool {
+	return r.NoOverlap || r.RelationUnique
+}
+
 // selectedAttributes are the Attributes a selected Rule reads.
 func selectedAttributes(rule Rule) map[core.CanonicalID]bool {
 	needed := map[core.CanonicalID]bool{}
@@ -494,6 +500,12 @@ func (r Resources) SelectForReader(reader Reader) ([]Rule, []goemit.Rule, []Skip
 				skipped = append(skipped, SkippedRule{ID: selected.ID, Reason: fmt.Sprintf(
 					"reader %s does not carry a header-detail coverage of %s, so it cannot answer the relation as a whole", reader.ID, selected.Relation),
 					Code: SkipRelationRuleNeedsReader})
+				continue
+			}
+		}
+		if selected.needsDistinctDetails() {
+			if _, err := reader.detailKeyColumns(); err != nil {
+				skipped = append(skipped, SkippedRule{ID: selected.ID, Reason: err.Error()})
 				continue
 			}
 		}
