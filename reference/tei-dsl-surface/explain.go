@@ -479,6 +479,28 @@ func markdownTableCell(value string) string {
 	return value
 }
 
+func (e Explanation) hasReaderFile() bool {
+	if e.Citations == "source-index" {
+		return false
+	}
+	for _, form := range e.Forms {
+		if form.File != "" {
+			return true
+		}
+	}
+	for _, declaration := range e.Declarations {
+		if declaration.File != "" {
+			return true
+		}
+	}
+	for _, rule := range e.Rules {
+		if rule.File != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func (e Explanation) Markdown() string {
 	var out strings.Builder
 	out.WriteString("# DSL explanation\n\n")
@@ -493,9 +515,17 @@ func (e Explanation) Markdown() string {
 	if e.Citations != "" {
 		out.WriteString("- positions come from: " + e.Citations + "\n")
 	}
-	out.WriteString("\n## Reader forms\n\n| line | col | head | kind | children |\n| --- | --- | --- | --- | --- |\n")
-	for _, form := range e.Forms {
-		fmt.Fprintf(&out, "| %d | %d | %s | %s | %d |\n", form.Line, form.Col, markdownCodeSpan(form.Head), markdownTableCell(form.Kind), form.Children)
+	hasReaderFile := e.hasReaderFile()
+	if hasReaderFile {
+		out.WriteString("\n## Reader forms\n\n| file | line | col | head | kind | children |\n| --- | --- | --- | --- | --- | --- |\n")
+		for _, form := range e.Forms {
+			fmt.Fprintf(&out, "| %s | %d | %d | %s | %s | %d |\n", markdownTableCell(form.File), form.Line, form.Col, markdownCodeSpan(form.Head), markdownTableCell(form.Kind), form.Children)
+		}
+	} else {
+		out.WriteString("\n## Reader forms\n\n| line | col | head | kind | children |\n| --- | --- | --- | --- | --- |\n")
+		for _, form := range e.Forms {
+			fmt.Fprintf(&out, "| %d | %d | %s | %s | %d |\n", form.Line, form.Col, markdownCodeSpan(form.Head), markdownTableCell(form.Kind), form.Children)
+		}
 	}
 	if len(e.Diagnostics) > 0 {
 		out.WriteString("\n## Diagnostics\n\n| line | col | code | message |\n| --- | --- | --- | --- |\n")
@@ -509,7 +539,15 @@ func (e Explanation) Markdown() string {
 		}
 	}
 	if len(e.Expansions) > 0 {
-		out.WriteString("\n## Macro expansions\n\n| call line | call col | macro | round | generated |\n| --- | --- | --- | --- | --- |\n")
+		hasExpansionFile := false
+		for _, expansion := range e.Expansions {
+			hasExpansionFile = hasExpansionFile || expansion.File != ""
+		}
+		if hasExpansionFile {
+			out.WriteString("\n## Macro expansions\n\n| call file | call line | call col | macro | round | generated |\n| --- | --- | --- | --- | --- | --- |\n")
+		} else {
+			out.WriteString("\n## Macro expansions\n\n| call line | call col | macro | round | generated |\n| --- | --- | --- | --- | --- |\n")
+		}
 		for _, expansion := range e.Expansions {
 			heads := make([]string, 0, len(expansion.Generated))
 			for _, generated := range expansion.Generated {
@@ -517,15 +555,26 @@ func (e Explanation) Markdown() string {
 				if generated.FirstSymbol != "" {
 					label += " " + generated.FirstSymbol
 				}
+				if generated.File != "" {
+					label = generated.File + ": " + label
+				}
 				heads = append(heads, markdownTableCell(label))
 			}
-			fmt.Fprintf(&out, "| %d | %d | %s | %d | %s |\n", expansion.Line, expansion.Col, markdownCodeSpan(expansion.Macro), expansion.Round, strings.Join(heads, ", "))
+			if hasExpansionFile {
+				fmt.Fprintf(&out, "| %s | %d | %d | %s | %d | %s |\n", markdownTableCell(expansion.File), expansion.Line, expansion.Col, markdownCodeSpan(expansion.Macro), expansion.Round, strings.Join(heads, ", "))
+			} else {
+				fmt.Fprintf(&out, "| %d | %d | %s | %d | %s |\n", expansion.Line, expansion.Col, markdownCodeSpan(expansion.Macro), expansion.Round, strings.Join(heads, ", "))
+			}
 		}
 	}
 	if len(e.Rules) > 0 {
 		out.WriteString("\n## Rules\n\n")
 		out.WriteString("Read the first table left to right: the rule evaluates its subject and kind through the named operator and selected implementation. `scope` limits the relation read; `group by` partitions that read before evaluation; `(not grouped)` means one relation group, not one database row. `inputs` are the authored bindings; the next table separates them from the operator contract. A displayed scalar comparison is a bounded reading of the selected implementation, not a decision.\n\n")
-		out.WriteString("| line | rule | subject | kind | operator | implementation | scope | group by | inputs | source |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
+		if hasReaderFile {
+			out.WriteString("| file | line | rule | subject | kind | operator | implementation | scope | group by | inputs | source |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
+		} else {
+			out.WriteString("| line | rule | subject | kind | operator | implementation | scope | group by | inputs | source |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
+		}
 		for _, rule := range e.Rules {
 			implementation := rule.Implementation
 			if implementation == "" {
@@ -546,8 +595,13 @@ func (e Explanation) Markdown() string {
 			if rule.GroupBy != "" {
 				groupBy = markdownCodeSpan(rule.GroupBy)
 			}
-			fmt.Fprintf(&out, "| %d | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n",
-				rule.Line, markdownCodeSpan(rule.ID), markdownCodeSpan(ruleAttributeText(rule)), markdownTableCell(rule.Kind), markdownCodeSpan(rule.Operator), markdownCodeSpan(implementation), markdownTableCell(scope), groupBy, markdownTableCell(strings.Join(rule.Inputs, "; ")), markdownTableCell(citationSummary(rule.Citation)))
+			if hasReaderFile {
+				fmt.Fprintf(&out, "| %s | %d | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n",
+					markdownTableCell(rule.File), rule.Line, markdownCodeSpan(rule.ID), markdownCodeSpan(ruleAttributeText(rule)), markdownTableCell(rule.Kind), markdownCodeSpan(rule.Operator), markdownCodeSpan(implementation), markdownTableCell(scope), groupBy, markdownTableCell(strings.Join(rule.Inputs, "; ")), markdownTableCell(citationSummary(rule.Citation)))
+			} else {
+				fmt.Fprintf(&out, "| %d | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n",
+					rule.Line, markdownCodeSpan(rule.ID), markdownCodeSpan(ruleAttributeText(rule)), markdownTableCell(rule.Kind), markdownCodeSpan(rule.Operator), markdownCodeSpan(implementation), markdownTableCell(scope), groupBy, markdownTableCell(strings.Join(rule.Inputs, "; ")), markdownTableCell(citationSummary(rule.Citation)))
+			}
 		}
 	}
 	for _, rule := range e.Rules {
@@ -590,9 +644,21 @@ func (e Explanation) Markdown() string {
 		}
 	}
 	if len(e.Declarations) > 0 {
-		out.WriteString("\n## Declarations and source positions\n\n| line | col | subject | role | implementation | keys | source |\n| --- | --- | --- | --- | --- | --- | --- |\n")
+		hasDeclarationFile := false
 		for _, declaration := range e.Declarations {
-			fmt.Fprintf(&out, "| %d | %d | %s | %s | %s | %s | %s |\n", declaration.Line, declaration.Col, markdownCodeSpan(declaration.Subject), markdownTableCell(declaration.Role), markdownTableCell(declarationImplementationText(declaration)), markdownTableCell(strings.Join(declaration.Keys, ", ")), markdownTableCell(citationSummary(declaration.Citation)))
+			hasDeclarationFile = hasDeclarationFile || declaration.File != ""
+		}
+		if hasDeclarationFile {
+			out.WriteString("\n## Declarations and source positions\n\n| file | line | col | subject | role | implementation | keys | source |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n")
+		} else {
+			out.WriteString("\n## Declarations and source positions\n\n| line | col | subject | role | implementation | keys | source |\n| --- | --- | --- | --- | --- | --- | --- |\n")
+		}
+		for _, declaration := range e.Declarations {
+			if hasDeclarationFile {
+				fmt.Fprintf(&out, "| %s | %d | %d | %s | %s | %s | %s | %s |\n", markdownTableCell(declaration.File), declaration.Line, declaration.Col, markdownCodeSpan(declaration.Subject), markdownTableCell(declaration.Role), markdownTableCell(declarationImplementationText(declaration)), markdownTableCell(strings.Join(declaration.Keys, ", ")), markdownTableCell(citationSummary(declaration.Citation)))
+			} else {
+				fmt.Fprintf(&out, "| %d | %d | %s | %s | %s | %s | %s |\n", declaration.Line, declaration.Col, markdownCodeSpan(declaration.Subject), markdownTableCell(declaration.Role), markdownTableCell(declarationImplementationText(declaration)), markdownTableCell(strings.Join(declaration.Keys, ", ")), markdownTableCell(citationSummary(declaration.Citation)))
+			}
 		}
 	}
 	if len(e.Types) > 0 {

@@ -137,7 +137,7 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 			}
 			var parsed []dsl.Form
 			if strings.HasSuffix(path, ".md") {
-				parsed, readErr = dsl.ReadFile(path, b)
+				parsed, readErr = dsl.ReadMarkdownFile(path, string(b))
 				if readErr == nil {
 					var ex []dsl.ExampleTable
 					ex, readErr = dsl.ReadExamples(string(b))

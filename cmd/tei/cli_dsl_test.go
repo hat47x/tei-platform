@@ -212,9 +212,11 @@ func TestDslCommandRefusesBadArguments(t *testing.T) {
 // implementation. Exit 0: the source is not refused.
 func TestDslCommandExplainsASource(t *testing.T) {
 	root := filepath.Join("..", "..", "reference", "tei-dsl-surface", "fixtures")
+	path := filepath.Join(root, "integration.demo.dsl")
+	fileLabel := strings.ReplaceAll(filepath.Clean(filepath.Join("..", "..", "reference", "tei-dsl-surface", "fixtures", "integration.demo.dsl")), `\`, `\\`)
 	var out bytes.Buffer
 	code, err := runDslCommand([]string{
-		"-file", filepath.Join(root, "integration.demo.dsl"),
+		"-file", path,
 		"-explain",
 	}, &out)
 	if err != nil || code != 0 {
@@ -224,7 +226,7 @@ func TestDslCommandExplainsASource(t *testing.T) {
 	if !strings.Contains(packet, "| 12 | 1 | `defline` |") {
 		t.Errorf("the reader forms do not show the authored macro call:\n%s", packet)
 	}
-	if !strings.Contains(packet, "| 12 | 1 | `defline` | 0 | data Line |") {
+	if !strings.Contains(packet, fileLabel+" | 12 | 1 | `defline` | 0 | "+fileLabel+": data Line |") {
 		t.Errorf("the expansion trace does not tie line 12 to the generated data")
 	}
 	if !strings.Contains(packet, "`demo.ticket.qty_at_most`") || !strings.Contains(packet, "`tei.number.at-most`") {
@@ -248,6 +250,25 @@ func TestDslCommandExplainsARefusedSource(t *testing.T) {
 	packet := out.String()
 	if !strings.Contains(packet, "## Diagnostics") || !strings.Contains(packet, "`E_ATTRIBUTE_MODIFIER`") || !strings.Contains(packet, "| 4 | 24 |") {
 		t.Fatalf("packet lacks the refusal with its position:\n%s", packet)
+	}
+}
+
+func TestDslReaderDiagnosticRetainsFilePath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bad.dsl")
+	if err := os.WriteFile(path, []byte("namespace sales\n\n)\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	code, err := runDslCommand([]string{"-file", path, "-explain", "-json"}, &out)
+	if err != nil || code != 1 {
+		t.Fatalf("code=%d err=%v output=%s", code, err, out.String())
+	}
+	var packet dsl.Explanation
+	if err := json.Unmarshal(out.Bytes(), &packet); err != nil {
+		t.Fatalf("decode: %v output=%s", err, out.String())
+	}
+	if len(packet.Diagnostics) != 1 || filepath.Clean(packet.Diagnostics[0].File) != filepath.Clean(path) || packet.Diagnostics[0].Line != 3 {
+		t.Fatalf("reader diagnostic lost file origin: %+v", packet.Diagnostics)
 	}
 }
 
@@ -316,6 +337,7 @@ func TestDslCommandMultiFileExplanationKeepsFileOrigins(t *testing.T) {
 		Forms []struct {
 			File string `json:"file"`
 		} `json:"forms"`
+		Digest       string `json:"digest"`
 		Declarations []struct {
 			Subject string `json:"subject"`
 			Role    string `json:"role"`
@@ -334,13 +356,29 @@ func TestDslCommandMultiFileExplanationKeepsFileOrigins(t *testing.T) {
 			Line      int    `json:"line"`
 			Macro     string `json:"macro"`
 			Generated []struct {
-				File string `json:"file"`
-				Head string `json:"head"`
+				File        string `json:"file"`
+				Head        string `json:"head"`
+				FirstSymbol string `json:"firstSymbol"`
 			} `json:"generated"`
 		} `json:"expansions"`
 	}
 	if err := json.Unmarshal(out.Bytes(), &packet); err != nil {
 		t.Fatalf("decode: %v output=%s", err, out.String())
+	}
+	var forms []dsl.Form
+	for _, name := range []string{"a-types.dsl", "b-record.dsl", "c-rule.dsl"} {
+		source, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed, err := dsl.Read(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		forms = append(forms, parsed...)
+	}
+	if packet.Digest == "" || packet.Digest != dsl.ExplainForms(forms).Digest {
+		t.Errorf("adding source file paths changed the semantic digest: CLI=%q memory=%q", packet.Digest, dsl.ExplainForms(forms).Digest)
 	}
 	seenFiles := map[string]bool{}
 	for _, form := range packet.Forms {
@@ -367,8 +405,8 @@ func TestDslCommandMultiFileExplanationKeepsFileOrigins(t *testing.T) {
 	if len(wantDeclarations) != 0 {
 		t.Errorf("missing declarations with expected origins: %v", wantDeclarations)
 	}
-	if len(packet.Expansions) != 1 || filepath.Base(packet.Expansions[0].File) != "b-record.dsl" || packet.Expansions[0].Line != 9 || packet.Expansions[0].Macro != "defrecord" || len(packet.Expansions[0].Generated) != 1 || filepath.Base(packet.Expansions[0].Generated[0].File) != "b-record.dsl" {
-		t.Errorf("macro origin=%+v want call/generated file b-record.dsl at line 8", packet.Expansions)
+	if len(packet.Expansions) != 1 || filepath.Base(packet.Expansions[0].File) != "b-record.dsl" || packet.Expansions[0].Line != 9 || packet.Expansions[0].Macro != "defrecord" || len(packet.Expansions[0].Generated) != 1 || filepath.Base(packet.Expansions[0].Generated[0].File) != "b-record.dsl" || packet.Expansions[0].Generated[0].Head != "data" || packet.Expansions[0].Generated[0].FirstSymbol != "order" {
+		t.Errorf("macro origin=%+v want call/generated file b-record.dsl at line 9", packet.Expansions)
 	}
 	foundRule := false
 	for _, rule := range packet.Rules {
@@ -381,6 +419,30 @@ func TestDslCommandMultiFileExplanationKeepsFileOrigins(t *testing.T) {
 	}
 	if !foundRule {
 		t.Fatalf("rule with source origin missing: %+v", packet.Rules)
+	}
+}
+
+func TestDslMultiFileExplanationNamesTheRefusedFile(t *testing.T) {
+	dir := t.TempDir()
+	good := filepath.Join(dir, "good.dsl")
+	bad := filepath.Join(dir, "bad.dsl")
+	if err := os.WriteFile(good, []byte("namespace sales\n\ndata order\n  attribute qty std.decimal\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bad, []byte("namespace sales\n\nnot-a-declaration\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	code, err := runDslCommand([]string{"-file", good, "-file", bad, "-explain", "-json"}, &out)
+	if code != 1 || err != nil {
+		t.Fatalf("code=%d err=%v output=%s", code, err, out.String())
+	}
+	var packet dsl.Explanation
+	if err := json.Unmarshal(out.Bytes(), &packet); err != nil {
+		t.Fatalf("decode: %v output=%s", err, out.String())
+	}
+	if len(packet.Diagnostics) != 1 || filepath.Clean(packet.Diagnostics[0].File) != filepath.Clean(bad) || packet.Diagnostics[0].Line != 3 {
+		t.Fatalf("refusal lost originating path/position: %+v", packet.Diagnostics)
 	}
 }
 

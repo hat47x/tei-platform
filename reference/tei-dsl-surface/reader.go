@@ -24,9 +24,6 @@ func Read(src []byte) ([]Form, error) {
 // ReadFile reads one file's bytes and preserves the caller-provided path on
 // every source form. It does not normalize or guess a path.
 func ReadFile(path string, src []byte) ([]Form, error) {
-	if strings.HasSuffix(path, ".md") {
-		return ReadMarkdownFile(path, string(src))
-	}
 	return readSource(path, src)
 }
 

@@ -96,7 +96,12 @@ func TestExplainSourceNamesTheReaderForms(t *testing.T) {
 // defline call generated the demo.line data, and the call site is the authored
 // line, not a generated line.
 func TestExplainSourceRecordsMacroProvenance(t *testing.T) {
-	explanation := ExplainSource(fixtureBytes(t, "integration.demo.dsl"))
+	source := fixtureBytes(t, "integration.demo.dsl")
+	forms, err := ReadFile("fixtures/integration.demo.dsl", source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	explanation := ExplainForms(forms)
 	if len(explanation.Expansions) != 1 {
 		t.Fatalf("expansions=%d want 1", len(explanation.Expansions))
 	}
@@ -113,8 +118,8 @@ func TestExplainSourceRecordsMacroProvenance(t *testing.T) {
 	if expansion.Generated[0].Head != "data" || expansion.Generated[0].FirstSymbol != "Line" {
 		t.Fatalf("expected the expanded spelling data Line: %+v", expansion.Generated[0])
 	}
-	if !strings.Contains(explanation.Markdown(), fmt.Sprintf("| %d | %d | `defline` | 0 | data Line |", expansion.Line, expansion.Col)) {
-		t.Fatal("macro trace omitted the generated declaration spelling")
+	if !strings.Contains(explanation.Markdown(), fmt.Sprintf("| %s | %d | %d | `defline` | 0 | %s: data Line |", expansion.File, expansion.Line, expansion.Col, expansion.File)) {
+		t.Fatal("macro trace omitted the source file or generated declaration spelling")
 	}
 	// The call site and the generated form inherit the same span, so the
 	// explanation shows the line the author wrote, not a synthetic position.
