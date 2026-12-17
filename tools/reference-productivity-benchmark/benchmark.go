@@ -242,7 +242,12 @@ func Aggregate(dir string) (Summary, error) {
 		interventions := make([]int, len(runs))
 		runScope := make([]int, len(runs))
 		requiredScope := make([]int, len(runs))
+		var seen [4]bool // Validate has checked runIndex is in 1..3.
 		for i, run := range runs {
+			if seen[run.RunIndex] {
+				return Summary{}, fmt.Errorf("task %s method %s has duplicate runIndex %d", taskID, method, run.RunIndex)
+			}
+			seen[run.RunIndex] = true
 			ttfwc[i] = run.Metrics.TTFWCSeconds
 			interventions[i] = run.Metrics.HumanInterventions
 			runScope[i] = run.Metrics.RevalidationRun
