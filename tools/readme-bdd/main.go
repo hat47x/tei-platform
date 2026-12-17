@@ -22,7 +22,8 @@ func (s *stringList) Set(v string) error {
 }
 
 func main() {
-	var readmes, changedPaths stringList
+	var readmes, changedPaths, cases stringList
+	flag.Var(&cases, "case", "1つの -readme 内で再実行する例の完全一致ID")
 	flag.Var(&changedPaths, "changed-path", "-list の再検証候補と照合するリポジトリ相対パス（複数指定可）")
 	flag.Var(&readmes, "readme", "検査するREADME（複数回指定できる。cwdはリポジトリのルートを基準にする）")
 	jsonOut := flag.Bool("json", false, "機械可読な結果をstdoutへ出す")
@@ -32,6 +33,14 @@ func main() {
 	defaultTimeoutFlag := flag.Int("default-timeout", defaultTimeout, "timeoutSecondsを省略した例の制限秒数")
 	flag.Parse()
 
+	var caseID string
+	if len(cases) > 0 {
+		if len(cases) != 1 || len(readmes) != 1 || *discover || *list || !caseIDPattern.MatchString(cases[0]) {
+			fmt.Fprintln(os.Stderr, "readme-bdd: -case には有効なID一つと -readme 一つが必要（-list と -discover は併用不可）")
+			os.Exit(2)
+		}
+		caseID = cases[0]
+	}
 	if len(changedPaths) > 0 && !*list {
 		fmt.Fprintln(os.Stderr, "readme-bdd: -changed-path には -list が必要")
 		os.Exit(2)
@@ -99,7 +108,7 @@ func main() {
 
 	reports := make([]Report, 0, len(selected))
 	for _, readme := range selected {
-		report, err := checkREADME(context.Background(), readme, resolvedRoot, *defaultTimeoutFlag)
+		report, err := checkREADMECase(context.Background(), readme, resolvedRoot, *defaultTimeoutFlag, caseID)
 		if err != nil {
 			failures = append(failures, fmt.Sprintf("%s: %v", readme, err))
 			readmeErrors = append(readmeErrors, readmeError{Readme: readme, Error: err.Error()})
@@ -151,7 +160,11 @@ func main() {
 		os.Exit(1)
 	}
 	if !*jsonOut {
-		fmt.Printf("readme-bdd: PASS (%d README)\n", len(reports))
+		if caseID != "" {
+			fmt.Printf("readme-bdd: PASS (selected case %s only)\n", caseID)
+		} else {
+			fmt.Printf("readme-bdd: PASS (%d README)\n", len(reports))
+		}
 	}
 }
 

@@ -21,6 +21,9 @@ go run ./tools/readme-bdd -discover
 # 機械可読な結果（生成AI・CI向け）
 go run ./tools/readme-bdd -discover -json
 
+# 選んだ例だけを、現在のREADMEの期待と照合する
+go run ./tools/readme-bdd -readme examples/project-index/README.md -case I5-customer-impact-source-location -json
+
 # コマンドを起動せず、候補となる例を列挙する
 go run ./tools/readme-bdd -discover -list
 ```
@@ -29,7 +32,9 @@ go run ./tools/readme-bdd -discover -list
 
 `-list -changed-path <リポジトリ相対パス>` は、指定パスと文書自身、または出典欄全体が一つの単純な相対Markdownリンクである場合のリンク先を完全一致で照合します。行アンカーは比較しません。複数パスを指定できます。`selection.candidates` は再検証候補と根拠、`unmatchedPaths` は解析できた文書の範囲で一致しなかった入力です。一致しないことは影響がない証拠ではありません。リンク先を読まず、依存を推論せず、例は実行しません。
 
-終了コードは、全例PASSなら0、一つでもFAIL・ERROR・解析失敗なら1、引数の誤りなら2です。`-json` は `tei.readme-bdd.reports/v0` をstdoutへ出し、失敗の内訳（制約ID・例・行・期待・実測・差分）を含みます。
+`-case` は一つの `-readme` 内のIDに完全一致します。文書全体を解析した後、その例だけを実行します。未知のIDでは実行せずに失敗します。JSONでは `selectedCase` と、他の例がある場合は `excludedCases` が対象範囲を示します。除外した例に合否は付きません。候補一覧と結果を照合する場合は `sectionSha256` も比較してください。
+
+終了コードは、選んだ例がすべてPASSなら0、一つでもFAIL・ERROR・解析失敗なら1、引数の誤りなら2です。`-json` は `tei.readme-bdd.reports/v0` をstdoutへ出し、失敗の内訳（制約ID・例・行・期待・実測・差分）を含みます。
 
 `-root` を省略すると、カレントディレクトリから上へ `go.mod` を探してリポジトリのルートを決めます。`-default-timeout` は `timeoutSeconds` を省略した例へ適用する秒数です（既定120、上限600）。
 
