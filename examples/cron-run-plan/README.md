@@ -4,9 +4,9 @@
 
 ## 何を確かめられるか
 
-1. 同じ業務日付で二度起動しても、**二度目は実行しない**。cron の重複起動・再試行・手動再実行は、run key が同じなので「完了済み」として拒否される。
-2. 初回起動は `runnable: true`（`decision` は「開始」）。
-3. 業務日付が違えば別の run key になり、**取りこぼした回を勝手に補わない**（catch-up は Host の判断であり、TEI は「いま渡された日付」だけを扱う）。
+1. 同じ run key の**完了済み記録**があれば、preflight は再実行を拒否する。前回が未完了なら同じ判断にはならない。
+2. 実行記録を渡さない初回の対照では `action: start`・`runnable: true` と答えるが、実行枠の予約ではなく、同時実行の検査も未実施である。
+3. 別の**会計月**を指す日付は別の run key になる。同じ会計月の日付は異なっていても同じ run key になる。取りこぼした回を補うかは Host が決める。
 
 ## 分担
 
@@ -18,14 +18,14 @@
 TEI は起動時刻を持たないため、`-business-date` で渡された日付から run key を導出します。この例では暦（`calendar sales.fiscal`）と期間（`period sales.month`）が業務日付を業務キー（会計月）へ写します。
 
 ```sh
-# cron はこれを毎日（または毎営業日）呼ぶ
+# Host のスクリプトから、確定した業務日付を引数で渡す（この例は実行前の照会のみ）
 tei run-plan -workspace examples/cron-run-plan/workspace \
   -run-plan sales.monthly_close \
-  -business-date "$(date +%F)" -time-zone Asia/Tokyo \
-  -run-log /var/lib/tei/run.jsonl -execute -application app
+  -business-date "$1" -time-zone Asia/Tokyo \
+  -run-log /var/lib/tei/run.jsonl
 ```
 
-`-execute` は `-application` と、宣言された効果を書く先（実DBなら `-store-dsn`）を必要とします。この例は**宣言だけ**を持ち、実行先の DB を含まないため、`-execute` は段で失敗します（この例が示すのは起動の同定と重複の拒否までです）。
+実行に使う Host は、実行可能な Application の束縛と、業務作用に必要な Provider を別途構成します。同一 journal の検査は検査時点の観測であり、開始と一体の排他ではありません。並行起動を防ぐ必要がある場合は、Host が実行全体を排他する仕組みを用意します。終了コード 0 は preflight の応答が得られたという意味で、実行完了ではありません。
 
 ## 構成
 
@@ -39,7 +39,7 @@ tei run-plan -workspace examples/cron-run-plan/workspace \
 
 ## この例が示さないこと
 
-- **実行そのもの**（実DBへの作用、外部への送出）。`-execute` には実DBとアプリケーションが必要です。
+- **実行そのもの**（実DBへの作用、外部への送出）。この例には実行用の Application の束縛がありません。
 - 期限・営業日・休日の判定（Host の責務）。
 - 取りこぼした回の補完（catch-up）や、別の業務キーへの振り替え。**回復は未完了 run の再開か、作用の照会**で行います。
 
@@ -47,9 +47,9 @@ tei run-plan -workspace examples/cron-run-plan/workspace \
 
 | 制約ID | 業務上の制約 | 独立Expectedの由来 |
 | --- | --- | --- |
-| C1 | 同じ業務日付の二度目の起動は実行しない（完了済みとして拒否し、段は `not-reached`） | run key が計画＋業務キーで決まること、完了済みの再実行を拒否する規則 |
-| C2 | 記録が無い初回起動は `runnable: true` で開始と答える | 同じ規則の「まだ始まっていない」側 |
-| C3 | 業務日付が違えば別の run key になり、取りこぼした回を勝手に補わない | run key は渡された業務日付だけから導出される |
+| C1 | 同じ会計月に完了済み記録があれば、別の日付を渡しても preflight は再実行を拒否する | 10月15日と10月20日は同じ会計月。完了済みの再実行を拒否する規則 |
+| C2 | 記録を渡さない対照では `runnable: true` で開始と答えるが、同時実行は未検査 | 同じ規則の「まだ始まっていない」側と、journal 未指定 |
+| C3 | 別の会計月を指す日付は別の run key になる | 4月始まりの暦で11月は会計年度の第8月 |
 
 ```tei-readme-bdd
 {
@@ -58,7 +58,7 @@ tei run-plan -workspace examples/cron-run-plan/workspace \
   "constraint": "C1",
   "kind": "boundary",
   "cwd": ".",
-  "argv": ["go", "run", "./cmd/tei", "run-plan", "-workspace", "examples/cron-run-plan/workspace", "-run-plan", "sales.monthly_close", "-business-date", "2026-10-15", "-time-zone", "Asia/Tokyo", "-run-log", "examples/cron-run-plan/run-log-completed.jsonl"],
+  "argv": ["go", "run", "./cmd/tei", "run-plan", "-workspace", "examples/cron-run-plan/workspace", "-run-plan", "sales.monthly_close", "-business-date", "2026-10-20", "-time-zone", "Asia/Tokyo", "-run-log", "examples/cron-run-plan/run-log-completed.jsonl"],
   "timeoutSeconds": 180,
   "expect": {
     "exitCode": 0,
@@ -66,7 +66,9 @@ tei run-plan -workspace examples/cron-run-plan/workspace \
       "result": {
         "preflight": {
           "runnable": false,
-          "decision": "the run is already completed; repeating it needs a different business key"
+          "action": "refuse",
+          "keyValues": ["2027-07"],
+          "steps": [{"operation": "sales.close", "status": "not-reached"}]
         }
       }
     }
@@ -112,7 +114,8 @@ tei run-plan -workspace examples/cron-run-plan/workspace \
       "result": {
         "preflight": {
           "runnable": true,
-          "action": "start"
+          "action": "start",
+          "keyValues": ["2027-08"]
         }
       }
     }

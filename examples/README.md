@@ -34,7 +34,7 @@
 | 20 | [公開契約として遠隔に問い合わせる（remote-supply）](remote-supply/README.md) | Goと出荷CLI・実HTTP | 業務Operation（capability＋command pattern＋`bind http-api`＋environmentのsecret）から `operation-api` が経路・型・security方式名を導出し、その公開文書を `external-contract` が取込み、`external-call` が実HTTPで送出・照会・再実行をjournalで判定する。`tools/reference-remote-supply` は**公開文書だけ**を見る供給側の実装。`composition` の同一契約をlocal実装と遠隔実装で満たす対比も試験で固定。**2xxは外部効果の証拠ではない。単位・期間・相手先の業務意味は文書が述べない** |
 | 21 | [標準業務部品を意味で合成する](standard-component-composition/README.md) | Goだけ | 項目群のData scope、同一部品・部品間のalias（1属性を共有）、`requires`による部品間接続、機能が名指すCapability/Pattern/Validationの合成を`tei standard-bindings`で読み、診断0件・`resolved`と`partial`・補完候補を確かめる。**実Plugin・実DB・認証・Effect・呼出しは未確認** |
 | 22 | [要求を満たせない実行環境では計画が段の手前で止まる（guarded-detail-plan）](guarded-detail-plan/README.md) | Goだけ | 能力が `detailGuard digest`・`receipt required` を**束縛への要求**として宣言し、`tei run-plan` が満たせない実行環境では開始しないと述べ、停止位置と満たせない宣言を名指す。**要求を満たす側の実行・実DB・認可は範囲外** |
-| 23 | [通常の cron から計画を起動する（cron-run-plan）](cron-run-plan/README.md) | Goだけ | 起動は Host・cron、実行の同定と記録はTEIという分担を示す。同じ業務日付の二度目の起動は完了済みとして**実行しない**、初回は開始、業務日付が違えば別の run key（取りこぼしを勝手に補わない）。**実行・期限・休日・catch-upは範囲外** |
+| 23 | [通常の cron から計画を起動する（cron-run-plan）](cron-run-plan/README.md) | Goだけ | 起動は Host・cron、実行の同定と記録はTEIという分担を示す。同じ会計月を指定すると、完了済みの run key は別の日付でも拒否される。別の会計月なら別の run key になる。**preflight のみ。実行・排他・期限・休日・catch-upは範囲外** |
 
 ## 投影コマンドを実演する例
 
