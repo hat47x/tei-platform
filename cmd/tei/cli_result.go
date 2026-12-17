@@ -108,6 +108,12 @@ const (
 	// member path the Host directory already holds outside a generation. The
 	// caller decides what to do with its own file; nothing was written.
 	resultCodeTargetPlacementRefused = "TARGET_PLACEMENT_REFUSED"
+	// resultCodeTargetRuleNotLowerable is for a generation whose caller named a
+	// Rule this target does not lower. It is not WORKSPACE_LOAD_FAILED: the
+	// Workspace was read, and the Rule's own declaration is what the target
+	// cannot realize. Naming a Rule and getting nothing for it is a refusal,
+	// not a skip, so it gets its own code.
+	resultCodeTargetRuleNotLowerable = "TARGET_RULE_NOT_LOWERABLE"
 	// resultCodeMigrationScopeRefused is for a plan this command will not
 	// apply: the database it names is not the one the caller confirmed, its
 	// provider is not PostgreSQL, or it drops something without the caller

@@ -52,7 +52,9 @@ func (d CaseDatabase) MappingSQL() []string {
 		)`,
 		`CREATE TABLE IF NOT EXISTS ` + quoted + `.policy_role (
 			policy_role text PRIMARY KEY,
-			org_role text NOT NULL
+			org_role text NOT NULL,
+			include_responsibility boolean NOT NULL DEFAULT false,
+			include_supervisor boolean NOT NULL DEFAULT false
 		)`,
 		`CREATE TABLE IF NOT EXISTS ` + quoted + `.case_handling_unit (
 			case_id text PRIMARY KEY,
@@ -69,9 +71,10 @@ func (d CaseDatabase) LoadBinding(ctx context.Context) (OrgAccessBinding, error)
 		return OrgAccessBinding{}, fmt.Errorf("case database is not configured")
 	}
 	binding := OrgAccessBinding{
-		PersonByPrincipal:   map[string]orgaccess.PersonID{},
-		OrgRoleByPolicyRole: map[string]orgaccess.RoleID{},
-		HandlingUnitByCase:  map[string]orgaccess.OrgUnitID{},
+		PersonByPrincipal:         map[string]orgaccess.PersonID{},
+		OrgRoleByPolicyRole:       map[string]orgaccess.RoleID{},
+		HandlingUnitByCase:        map[string]orgaccess.OrgUnitID{},
+		ApproverBasesByPolicyRole: map[string]ApproverBases{},
 	}
 	if err := d.loadPersonPrincipals(ctx, &binding); err != nil {
 		return OrgAccessBinding{}, err
@@ -105,17 +108,24 @@ func (d CaseDatabase) loadPersonPrincipals(ctx context.Context, binding *OrgAcce
 }
 
 func (d CaseDatabase) loadPolicyRoles(ctx context.Context, binding *OrgAccessBinding) error {
-	rows, err := d.Pool.Query(ctx, `SELECT policy_role, org_role FROM "`+d.MappingSchema+`".policy_role ORDER BY policy_role`)
+	rows, err := d.Pool.Query(ctx, `SELECT policy_role, org_role, include_responsibility, include_supervisor FROM "`+d.MappingSchema+`".policy_role ORDER BY policy_role`)
 	if err != nil {
 		return fmt.Errorf("read policy-role mapping: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var policyRole, orgRole string
-		if err := rows.Scan(&policyRole, &orgRole); err != nil {
+		var includeResponsibility, includeSupervisor bool
+		if err := rows.Scan(&policyRole, &orgRole, &includeResponsibility, &includeSupervisor); err != nil {
 			return fmt.Errorf("scan policy-role mapping: %w", err)
 		}
 		binding.OrgRoleByPolicyRole[policyRole] = orgaccess.RoleID(orgRole)
+		if includeResponsibility || includeSupervisor {
+			binding.ApproverBasesByPolicyRole[policyRole] = ApproverBases{
+				Responsibility: includeResponsibility,
+				Supervisor:     includeSupervisor,
+			}
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("read policy-role mapping: %w", err)

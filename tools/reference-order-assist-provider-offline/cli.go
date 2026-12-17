@@ -22,7 +22,7 @@ const FaultExitCode = 3
 // run, or the realization build.
 func Main(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: tei-order-assist-offline credit-provider|saga|realizations [flags]")
+		fmt.Fprintln(stderr, "usage: tei-order-assist-offline credit-provider|saga|realizations|approve [flags]")
 		return 2
 	}
 	var err error
@@ -33,6 +33,8 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		err = runSaga(args[1:], stdout, stderr)
 	case "realizations":
 		err = runRealizations(args[1:], stdout, stderr)
+	case "approve":
+		err = runApproval(args[1:], stdout, stderr)
 	default:
 		err = fmt.Errorf("unknown command %q", args[0])
 	}

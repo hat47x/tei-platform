@@ -77,6 +77,9 @@ type Layer struct {
 type Edge struct {
 	From string `json:"from"`
 	To   string `json:"to"`
+	// Reason states why the layer order cannot express this pair, so a reader
+	// of the declaration sees the justification instead of inferring it.
+	Reason string `json:"reason,omitempty"`
 }
 
 // Modules states the external-module policy. Declared is the set of modules
@@ -130,10 +133,13 @@ type Constraint struct {
 	// IncludeGenerated makes a constraint apply to generated files too. The
 	// default is false: a generated file is not an authoring decision.
 	IncludeGenerated bool `json:"includeGenerated,omitempty"`
-	// IncludeTests makes a constraint apply to *_test.go files too. The
-	// default is false: a test that ends its process is testing the process,
-	// not an authoring decision the product makes.
-	IncludeTests bool `json:"includeTests,omitempty"`
+	// IncludeTests controls whether *_test.go files are checked. The default
+	// differs by kind, because the two kinds assert different things: an import
+	// constraint is about the library a consumer compiles, so a test's import
+	// does not ship and the default is true (a test still compiles into the
+	// package's test binary); a symbol constraint is about a decision the
+	// authoring code makes, so the default is false.
+	IncludeTests *bool `json:"includeTests,omitempty"`
 	// IncludeMainPackages makes a constraint apply to package main too. The
 	// default is false: a generator program under internal/ is still a program
 	// that decides its own exit, while the rule is about libraries that a

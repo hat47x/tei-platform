@@ -7,41 +7,50 @@ import (
 	"tei/internal/command"
 	"tei/internal/core"
 	"tei/internal/execution"
+	"tei/internal/runlog"
+	"tei/internal/semantic"
 )
 
-// runPlanResolver builds the resolver the preflight uses to answer what a
-// lookup of an unresolved operation would conclude. The state file is named by
-// -lifecycle and read the way Load captured it; a file changed on disk after
-// Load cannot change what the lookup answers.
+// runPlanResolver builds the lifecycle half of the lookup: the answer to "did
+// an earlier attempt's effect land?" for each unresolved step.
 //
-// Without -lifecycle the resolver is nil, and the preflight keeps the older
-// behaviour: such operations stay blocked and the answer says a lookup is
-// needed. The lookup reads, never writes, so the preflight's own authority
-// limits stay true.
+// The identity is the one the run writes receipts under: the run key, the
+// operation and the attempt that actually sent. Asking under the operation name
+// alone would never match a receipt, and asking the newest attempt would
+// mistake a lookup-only attempt for the sender. Both of those mistakes release
+// a step whose effect is still unknown.
 //
-// The command identity is the operation itself: a plan names capabilities, and
-// the lifecycle records one command per capability the plan runs. A caller
-// that records commands under another name sees every lookup fail, which is
-// the visible signal that the two sides do not agree — not a silent "not
-// applied".
-func runPlanResolver(lifecyclePath string) execution.StepResolver {
-	if strings.TrimSpace(lifecyclePath) == "" {
+// Without -lifecycle the answer is nil, and the preflight and the runner build
+// the same resolver from the lifecycle store they were given; this command only
+// needs its own when composing with an external lookup.
+//
+// A state file that cannot be read becomes a resolver that fails for every
+// operation, so the cause is reported against the operation it affects instead
+// of silently turning into "no lookup".
+func runPlanResolver(inputs runPlanInputs, plan semantic.RunPlan, keyValues []string, journal execution.Journal) execution.StepResolver {
+	path := strings.TrimSpace(inputs.LifecyclePath)
+	if path == "" {
 		return nil
 	}
-	store, err := command.OpenDurableLifecycle(lifecyclePath)
+	store, err := command.OpenDurableLifecycle(path)
 	if err != nil {
-		// A state file that cannot be read is a real problem, but the answer
-		// belongs in the preflight's report, where the operation it affects is
-		// named. Returning a resolver that always fails keeps that shape: every
-		// unresolved operation is reported blocked, with this cause in its
-		// detail.
 		return execution.ResolveFromLifecycle(
-			failingLifecycleLookup{reason: fmt.Sprintf("-lifecycle %s: %v", lifecyclePath, err)},
+			failingLifecycleLookup{reason: fmt.Sprintf("-lifecycle %s: %v", path, err)},
 			func(core.CanonicalID) string { return "cmd" })
 	}
-	return execution.ResolveFromLifecycle(store, func(operation core.CanonicalID) string {
-		return string(operation)
-	})
+	runKey := runlog.RunKey(string(plan.ID), keyValues)
+	var last runlog.Record
+	found := false
+	if journal != nil {
+		record, ok, readErr := journal.Last(runKey)
+		if readErr != nil {
+			return execution.ResolveFromLifecycle(
+				failingLifecycleLookup{reason: fmt.Sprintf("-run-log %s: %v", inputs.RunLogPath, readErr)},
+				func(core.CanonicalID) string { return "cmd" })
+		}
+		last, found = record, ok
+	}
+	return execution.ResolveFromReceipts(store, runKey, last, found)
 }
 
 // failingLifecycleLookup is a LifecycleLookup that cannot read anything. It

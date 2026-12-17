@@ -113,7 +113,7 @@ func runDBIntrospectSemantic(ctx context.Context, providerName, dsn string, out 
 func observeForIntrospect(ctx context.Context, providerName, dsn string) (environment.DatabaseProvider, physical.SchemaSnapshot, error) {
 	pid := environment.DatabaseProvider(strings.ToLower(strings.TrimSpace(providerName)))
 	if !pid.Known() || pid == environment.ProviderGeneric {
-		return "", physical.SchemaSnapshot{}, fmt.Errorf("unsupported database provider %q", pid)
+		return "", physical.SchemaSnapshot{}, fmt.Errorf("%s", unsupportedDatabaseProviderMessage(string(pid)))
 	}
 	if strings.TrimSpace(dsn) == "" {
 		return "", physical.SchemaSnapshot{}, errors.New("database DSN is required")

@@ -130,6 +130,11 @@ func TestDSNGatedTestsAreInThePathsFilterOfTheWorkflowThatNamesThem(t *testing.T
 	packages := []string{
 		filepath.Join(root, "cmd", "tei"),
 		filepath.Join(root, "internal", "driver", "validationread"),
+		// Organization eligibility gates the shipped execution runner, so a
+		// DSN-gated test added there must be covered by the workflow's paths
+		// filter too: without this entry a change to only that file would not
+		// start the workflow, and the -run entry would never be consulted.
+		filepath.Join(root, "internal", "execution"),
 	}
 
 	type workflowShape struct {
