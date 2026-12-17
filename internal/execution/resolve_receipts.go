@@ -18,10 +18,10 @@ import (
 // look: that attempt wrote no receipt for the step it looked up, so the lookup
 // would find nothing and release a step whose original send is still unknown.
 //
-// When the record cannot say which attempt sent (a record written before the
-// field existed), the record's own attempt is used and the answer says so in an
-// error rather than reading as a clean "not applied": an unreadable identity
-// must not release work.
+// When the record cannot identify the sending attempt, or the supplied
+// lifecycle has no matching receipt for it, the effect stays unresolved. The
+// run journal and lifecycle are separate stores; an empty or different
+// lifecycle is not evidence that a recorded unresolved effect did not land.
 func ResolveFromReceipts(lookup LifecycleLookup, runKey string, last runlog.Record, found bool) StepResolver {
 	return func(ctx context.Context, operation core.CanonicalID) (Resolution, error) {
 		if lookup == nil {
@@ -49,10 +49,7 @@ func ResolveFromReceipts(lookup LifecycleLookup, runKey string, last runlog.Reco
 		commandID := ReceiptKeys(runKey, attempt)(operation)
 		recorded, ok := lookup.Attempt(commandID)
 		if !ok {
-			// No receipt was written under the sending attempt's key, so
-			// nothing was sent under it. That is different from "the sender is
-			// unknown": the identity is exact and the receipt is absent.
-			return ResolutionNotApplied, nil
+			return "", fmt.Errorf("no lifecycle receipt for %s in sending attempt %d; the effect is still unknown", operation, attempt)
 		}
 		switch recorded.Stage {
 		case command.StageObserved:
