@@ -16,8 +16,9 @@ PR #8883（`tei dsl -explain` の説明面）を起点に、**製品の正規観
 | 事項 | 実測 |
 | --- | --- |
 | `tei source-index` | **main にある**（`cmd/tei/source_index.go`）。product の正規観測路 |
-| `tei dsl` / `reference/tei-dsl-surface` | **main に無い**。branch `feat/dsl-comprehension-20261215`（本計画の作業 branch） |
+| `tei dsl` / `reference/tei-dsl-surface` | **main に未統合**。Draft PR #8883 の `feat/dsl-comprehension-20261215` にあり、branch HEAD は作業時に `b161d12136`（未 push の計画整理を含む） |
 | 説明面の引用 | `ExplainWorkspace` は `LoadWorkspace` が添付した `SourceIndex` を引用する（artifact パス・byte fingerprint・byte range・role） |
+| 初見者向け Operator 入力説明 | `ExplainOperatorInputsSeparateContractFromRuleBinding` が、宣言契約と規則割当の型・行範囲・欠損政策・if-presentを、手書き期待で区別する。JSON契約も `TestDslCommandExplainJSONWritesThePacket` で照合 |
 | 正規観測路との一致 | `TestExplainCitationAgreesWithTheSourceIndexCommand` が、説明 CLI と `tei source-index` を別プロセスで実行して citation を照合。実 workspace の `semantic-operator` も正規路で読める |
 | provenance 照合 | Shell `:explain -verify` と CLI `-explain -verify -packet`（commit `0664453a10`） |
 | Notebook の表操作 | `feat/p0-4-dsl-notebook` 側の述語比較は `internal/semantic` の共有述語へ Lowering 済み。reference evaluatorへの依存は無い |
@@ -29,7 +30,8 @@ PR #8883（`tei dsl -explain` の説明面）を起点に、**製品の正規観
 
 `tei dsl -explain -json` の各 citation と `tei source-index -subject-kind/-subject-id`
 の応答が、同一 subject について同じ artifact・byte range・role を返すことを
-**別プロセス**で確かめる。これが「説明面が第二の意味正本でない」ことの証明である。
+**別プロセス**で確かめる。これが「説明面が第二の意味正本でない」ことの end-to-end 確認である。
+同一CLI内のGo fixture試験だけでは、このCLI間契約を証明しない。
 
 差分が出たときは **説明面側ではなく引用側**（= SourceIndex の解釈や参照種別の対応）
 を直す。説明面は正規路の利用者であって、正規路の定義者ではない。
@@ -44,7 +46,7 @@ PR #8883（`tei dsl -explain` の説明面）を起点に、**製品の正規観
 - 誤りを見逃した件数（注入した誤りのうち発見できなかった数）
 - 誤った修正を指示した件数（指示が意味を変えてしまった数）
 
-**測定結果はこの計画では主張しない。** 手順と未測定の範囲のみを書く。
+測定結果は別の追補として記録する。下記の準備試行と、§3/§4に定めた定量測定は別の evidence として扱い、条件未達・未測定を成功に読み替えない。
 
 ### G-3 Notebook と DSL Surface の語彙共通化（条件 3）
 
