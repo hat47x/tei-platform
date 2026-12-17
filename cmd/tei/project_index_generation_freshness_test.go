@@ -74,6 +74,50 @@ func TestProjectIndexTraceSaysWhenTheGenerationIsAnotherVersion(t *testing.T) {
 	}
 }
 
+func TestProjectIndexTraceGenerationRevisionChangesAfterIndexOnlyEdit(t *testing.T) {
+	source := filepath.Join(testRepositoryRoot(t), "examples", "dispatch-reasons")
+	root := copyWorkspaceForVersionTest(t, source, func(document string) string { return document })
+	generation := generationRecordFixture(t)
+	observe := func() projectIndexTraceValue {
+		t.Helper()
+		var out bytes.Buffer
+		code, err := projectIndexTraceCommandWithGeneration(&out, root, "", "json", "dispatch.shipment", generation, 0)
+		if err != nil || code != 0 {
+			t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
+		}
+		var envelope struct{ Result projectIndexTraceValue }
+		if err := json.Unmarshal(out.Bytes(), &envelope); err != nil || envelope.Result.Generation == nil {
+			t.Fatalf("decode generation: %v\n%s", err, out.String())
+		}
+		return envelope.Result
+	}
+	before := observe()
+	if !before.Generation.ManifestMatches || !before.Generation.SourcesMatch {
+		t.Fatalf("baseline must match the generation record: %+v", before.Generation)
+	}
+
+	path := filepath.Join(root, "semantic", "dispatch", "index.tei.md")
+	doc, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const summary = "出荷保留の規則を最初に読む。"
+	const old = "保留した出荷に理由を要求する規則と、その規則が読む出荷の Data。"
+	if !strings.Contains(string(doc), old) {
+		t.Fatal("missing original summary")
+	}
+	if err := os.WriteFile(path, []byte(strings.Replace(string(doc), old, summary, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	after := observe()
+	g := after.Generation
+	if after.Feature.Summary != summary || !g.ManifestMatches || g.SourcesMatch ||
+		g.SourceRevision != before.Generation.SourceRevision || g.CurrentSourceRevision == before.Generation.CurrentSourceRevision {
+		t.Fatalf("summary=%q, generation=%+v; want the edited summary and different current Source revision", after.Feature.Summary, g)
+	}
+}
+
 // A record from a different Workspace manifest must not be read as an answer
 // about this one.
 func TestProjectIndexTraceSaysWhenTheGenerationIsAnotherWorkspace(t *testing.T) {
