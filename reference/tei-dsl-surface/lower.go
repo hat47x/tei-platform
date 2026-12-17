@@ -1417,7 +1417,7 @@ func (w *Workspace) lowerStructuredRule(d decl, id string, attrEntry keyEntry) (
 			named[in.Name] = in
 		}
 		var dgs []Diagnostic
-		inputs, val.Inputs, dgs = bindOperatorInputs(operator, attr, named)
+		inputs, val.Inputs, dgs = bindOperatorInputs(operator, attr, named, d.form)
 		if len(dgs) > 0 {
 			return semantic.Validation{}, "", attrForm, nil, "", false, dgs
 		}
@@ -1507,7 +1507,7 @@ func (w *Workspace) lowerProductRule(d decl, id string) (semantic.Validation, st
 		if len(dgs) > 0 {
 			return semantic.Validation{}, "", k.form, nil, "", false, dgs
 		}
-		inputs, val.Inputs, dgs = bindOperatorInputs(operator, attr, named)
+		inputs, val.Inputs, dgs = bindOperatorInputs(operator, attr, named, d.form)
 		if len(dgs) > 0 {
 			return semantic.Validation{}, "", k.form, nil, "", false, dgs
 		}
@@ -1590,7 +1590,7 @@ func constantFromForm(value Form) TypedValue {
 // bindOperatorInputs completes the binding list in the operator's signature
 // order. The subject is the first input unless the rule assigned it; every
 // other input must be assigned, because an unbound input cannot be read.
-func bindOperatorInputs(op semantic.Operator, subjectAttr string, named map[string]RuleInput) ([]RuleInput, []semantic.ValidationInputAssignment, []Diagnostic) {
+func bindOperatorInputs(op semantic.Operator, subjectAttr string, named map[string]RuleInput, source Form) ([]RuleInput, []semantic.ValidationInputAssignment, []Diagnostic) {
 	var diags []Diagnostic
 	for name := range named {
 		found := false
@@ -1600,7 +1600,7 @@ func bindOperatorInputs(op semantic.Operator, subjectAttr string, named map[stri
 			}
 		}
 		if !found {
-			diags = append(diags, Diagnostic{Code: "E_INPUT_UNKNOWN", Message: "operator " + string(op.ID) + " has no input " + name})
+			diags = append(diags, errAt(source, "E_INPUT_UNKNOWN", "operator %s has no input %s", op.ID, name))
 		}
 	}
 	var inputs []RuleInput
@@ -1615,7 +1615,7 @@ func bindOperatorInputs(op semantic.Operator, subjectAttr string, named map[stri
 			binding = RuleInput{Name: in.Name, Ref: subjectAttr}
 		}
 		if !explicit && i > 0 {
-			diags = append(diags, Diagnostic{Code: "E_INPUT_UNBOUND", Message: "operator input " + in.Name + " of " + string(op.ID) + " is not bound"})
+			diags = append(diags, errAt(source, "E_INPUT_UNBOUND", "operator input %s of %s is not bound", in.Name, op.ID))
 			continue
 		}
 		inputs = append(inputs, binding)

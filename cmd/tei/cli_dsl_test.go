@@ -253,6 +253,32 @@ func TestDslCommandExplainsARefusedSource(t *testing.T) {
 	}
 }
 
+func TestDslLoweringDiagnosticRetainsFilePath(t *testing.T) {
+	dir := t.TempDir()
+	operator := filepath.Join(dir, "operator.dsl")
+	rule := filepath.Join(dir, "rule.dsl")
+	for path, source := range map[string]string{
+		operator: "namespace sales\n\ndata order\n  attribute qty std.decimal\n\noperator sales.bounded\n  takes value: number\n  takes limit: number\n",
+		rule:     "namespace sales\n\nrule sales.order.qty_bounded\n  sales.order.qty is sales.bounded\n",
+	} {
+		if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out bytes.Buffer
+	code, err := runDslCommand([]string{"-file", operator, "-file", rule, "-explain", "-json"}, &out)
+	if err != nil || code != 1 {
+		t.Fatalf("code=%d err=%v output=%s", code, err, out.String())
+	}
+	var packet dsl.Explanation
+	if err := json.Unmarshal(out.Bytes(), &packet); err != nil {
+		t.Fatalf("decode: %v output=%s", err, out.String())
+	}
+	if len(packet.Diagnostics) != 1 || packet.Diagnostics[0].Code != "E_INPUT_UNBOUND" || filepath.Clean(packet.Diagnostics[0].File) != filepath.Clean(rule) || packet.Diagnostics[0].Line != 3 {
+		t.Fatalf("lowering diagnostic lost rule source: %+v", packet.Diagnostics)
+	}
+}
+
 func TestDslReaderDiagnosticRetainsFilePath(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "bad.dsl")
 	if err := os.WriteFile(path, []byte("namespace sales\n\n)\n"), 0o600); err != nil {
