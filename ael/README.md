@@ -88,4 +88,6 @@
 }
 ```
 
+`domain → reference` の構成単位間の許可は、参照実装を比較対象とする試験に必要です。別の制約 `domain-must-not-import-reference-in-non-test-files` により、`domain` の非テストGoファイルから `tei/reference` 以下へのimportを拒否します。A1はこの制約を適用した実リポジトリで、既存の試験用importを許す側も確認します。
+
 検査は読み取り専用です。A1は「この版・この環境で宣言とソースが一致した」ことだけを述べ、意味受理やOwnerの判断ではありません。Windowsでは`verify`のcommand条件を実行できない場合があるため、このBDDは静的検査（check）だけを対象にしています。

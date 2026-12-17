@@ -163,6 +163,8 @@ JSONは `tei.ael.check/v0` で、`status` は `clean`、`warnings`、`violations
 
 層で表せない一対の構成単位だけを`allowedEdges`に書きます。各辺は`reason`を持ち、なぜ層の順序では表現できないかを読み手に示します。辺が増えたら、本当に層の分け方が足りないのかを先に確かめてください。
 
+`domain → reference` の許可自体は、テストファイルに限定されません。そこで既存の `forbidden-import` を組み合わせ、`domain` の非テストGoファイルから `tei/reference` およびその配下への直接importを拒否します。生成ファイルと `package main` もこの制約の対象です。`internal/workspace` の試験から参照Readerを比較対象として読むことは引き続き可能です。この制約はビルド条件で読まなかったファイルや、成果物に実際にリンクされた依存までは判定しません。
+
 制約の`includeTests`は既定が種別によって異なります。importの制約（`forbidden-import`）は消費者がコンパイルするライブラリについてのもので、テストのimportもテストバイナリへコンパイルされるため既定でtrueです。記号の制約（`forbidden-symbol`）は作成コードの決定についてのもので、テストは何も決定しないため既定でfalseです。明示的な指定はどちらも行えます。製品のライブラリだけに制約をかけたい場合は、`forbidden-import`に`includeTests: false`を指定します。
 
 ## TEI自身の開発への適用
