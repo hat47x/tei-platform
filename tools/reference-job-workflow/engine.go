@@ -9,8 +9,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -56,6 +58,7 @@ type DesignReport struct {
 	SpecRawDigest   string           `json:"specRawDigest"`
 	RunKey          DesignRunKey     `json:"runKey"`
 	Schedule        *ScheduleSummary `json:"schedule,omitempty"`
+	Execution       ExecutionSummary `json:"execution"`
 	Order           []string         `json:"order"`
 	Levels          [][]string       `json:"levels"`
 	Steps           []DesignStep     `json:"steps"`
@@ -84,6 +87,14 @@ type ScheduleSummary struct {
 	Overlap  string `json:"overlap,omitempty"`
 }
 
+// ExecutionSummary states whether ready steps will be dispatched serially or
+// through a bounded worker set. It describes the selected local runner only; it
+// is not a claim about external workers or a distributed lock.
+type ExecutionSummary struct {
+	Mode        string `json:"mode"`
+	MaxParallel int    `json:"maxParallel"`
+}
+
 // DesignStep is one step with its resolved paths. The resolution is against the
 // definition's directory; it is what the runner would use.
 type DesignStep struct {
@@ -105,24 +116,25 @@ type Failure struct {
 
 // RunReport is one attempt's answer.
 type RunReport struct {
-	SchemaVersion   string         `json:"schemaVersion"`
-	Mode            string         `json:"mode"`
-	OK              bool           `json:"ok"`
-	Verdict         string         `json:"verdict"`
-	RunKey          string         `json:"runKey"`
-	Attempt         int            `json:"attempt"`
-	ResumeOf        int            `json:"resumeOf,omitempty"`
-	SpecID          string         `json:"specId"`
-	SpecRevision    string         `json:"specRevision"`
-	SpecDigest      string         `json:"specDigest"`
-	BusinessDate    string         `json:"businessDate,omitempty"`
-	RunDir          string         `json:"runDir"`
-	JournalPath     string         `json:"journalPath,omitempty"`
-	Steps           []StepRecord   `json:"steps"`
-	Outputs         []OutputRecord `json:"outputs,omitempty"`
-	Error           string         `json:"error,omitempty"`
-	Unchecked       []string       `json:"unchecked,omitempty"`
-	AuthorityLimits []string       `json:"authorityLimits"`
+	SchemaVersion   string           `json:"schemaVersion"`
+	Mode            string           `json:"mode"`
+	OK              bool             `json:"ok"`
+	Verdict         string           `json:"verdict"`
+	RunKey          string           `json:"runKey"`
+	Attempt         int              `json:"attempt"`
+	ResumeOf        int              `json:"resumeOf,omitempty"`
+	SpecID          string           `json:"specId"`
+	SpecRevision    string           `json:"specRevision"`
+	SpecDigest      string           `json:"specDigest"`
+	BusinessDate    string           `json:"businessDate,omitempty"`
+	RunDir          string           `json:"runDir"`
+	Execution       ExecutionSummary `json:"execution"`
+	JournalPath     string           `json:"journalPath,omitempty"`
+	Steps           []StepRecord     `json:"steps"`
+	Outputs         []OutputRecord   `json:"outputs,omitempty"`
+	Error           string           `json:"error,omitempty"`
+	Unchecked       []string         `json:"unchecked,omitempty"`
+	AuthorityLimits []string         `json:"authorityLimits"`
 }
 
 // authorityLimits is repeated on every answer so a reader does not treat an
@@ -135,14 +147,19 @@ var authorityLimits = []string{
 	"no-real-database-was-read-or-written-by-this-reference",
 }
 
+func executionSummary(spec Spec) ExecutionSummary {
+	limit := spec.Limits.MaxParallel
+	if limit < 1 {
+		return ExecutionSummary{Mode: "serial", MaxParallel: 1}
+	}
+	return ExecutionSummary{Mode: "bounded-parallel", MaxParallel: limit}
+}
+
 func failureReport(code, format string, args ...any) RunReport {
 	return RunReport{
-		SchemaVersion:   RunSchemaVersion,
-		Mode:            "run",
-		OK:              false,
-		Verdict:         VerdictRefused,
-		Error:           fmt.Sprintf(format, args...),
-		AuthorityLimits: authorityLimits,
+		SchemaVersion: RunSchemaVersion, Mode: "run", OK: false, Verdict: VerdictRefused,
+		Execution: ExecutionSummary{Mode: "serial", MaxParallel: 1},
+		Error:     fmt.Sprintf(format, args...), AuthorityLimits: authorityLimits,
 	}
 }
 
@@ -169,6 +186,7 @@ func Design(options Options) (DesignReport, error) {
 		Revision:        spec.Revision,
 		SpecDigest:      digest,
 		SpecRawDigest:   RawDigest(raw),
+		Execution:       executionSummary(spec),
 		Order:           order,
 		Levels:          levels,
 		Warnings:        spec.Warnings(),
@@ -403,6 +421,30 @@ func Run(ctx context.Context, options Options) (RunReport, error) {
 		runKey: runKey, businessDate: businessDate, runDir: runDir,
 		attempt: attempt, resumeOf: resumeOf, now: options.now, journal: journal,
 		carried: carried, restart: restart, startedAt: options.now(),
+		stepTimes: make(map[string]stepTiming, len(spec.Steps)),
+	}
+	if spec.Limits.MaxParallel > 1 {
+		_, levels, orderErr := spec.Order()
+		if orderErr != nil {
+			return failureReport("JOB_ORDER_FAILED", "%v", orderErr), orderErr
+		}
+		for _, level := range levels {
+			var candidates []Step
+			for _, id := range level {
+				if _, ok := carried[id]; ok {
+					continue
+				}
+				step, ok := spec.StepByID(id)
+				if !ok {
+					return failureReport("JOB_ORDER_FAILED", "dependency order refers to undeclared step %q", id), refused("JOB_ORDER_FAILED", "dependency order refers to undeclared step %q", id)
+				}
+				candidates = append(candidates, step)
+			}
+			if collision := outputCollisionForSpec(candidates, spec, runKey, runDir, baseDir, attempt, digest, businessDate); collision != "" {
+				err := refused("STEP_OUTPUT_COLLISION", "%s", collision)
+				return failureReport("STEP_OUTPUT_COLLISION", "%v", err), err
+			}
+		}
 	}
 	return execution.run(ctx, raw)
 }
@@ -582,6 +624,13 @@ type runExecution struct {
 	restart      map[string]bool
 	states       map[string]StepRecord
 	order        []string
+	stepTimes    map[string]stepTiming
+	journalMu    sync.Mutex
+}
+
+type stepTiming struct {
+	started  time.Time
+	finished time.Time
 }
 
 func (e *runExecution) run(ctx context.Context, raw []byte) (RunReport, error) {
@@ -602,74 +651,111 @@ func (e *runExecution) run(ctx context.Context, raw []byte) (RunReport, error) {
 
 	record := e.baseRecord()
 	record.Steps = e.stepRecords()
-	if err := e.journal.Append(record); err != nil {
+	if err := e.appendJournal(record); err != nil {
 		return failureReport("JOURNAL_WRITE_FAILED", "record the attempt start: %v", err), err
 	}
 
 	var firstError string
-	for _, step := range steps {
+	_, levels, err := e.spec.Order()
+	if err != nil {
+		return failureReport("JOB_ORDER_FAILED", "%v", err), err
+	}
+	for _, level := range levels {
 		if ctx.Err() != nil {
 			firstError = "context cancelled"
 			break
 		}
-		state := e.states[step.ID]
-		if state.Status == StepSucceeded {
-			record.Steps = e.stepRecords()
-			if err := e.journal.Append(record); err != nil {
-				return failureReport("JOURNAL_WRITE_FAILED", "record the carried step: %v", err), err
+		var ready []Step
+		for _, id := range level {
+			step, ok := e.spec.StepByID(id)
+			if !ok {
+				firstError = fmt.Sprintf("dependency order refers to undeclared step %q", id)
+				break
 			}
+			state := e.states[id]
+			if state.Status == StepSucceeded {
+				continue
+			}
+			if reason := e.dependencyBlocked(step); reason != "" {
+				state.Status = StepBlocked
+				state.Detail = reason
+				e.states[id] = state
+				e.order = append(e.order, id)
+				if firstError == "" {
+					firstError = reason
+				}
+				continue
+			}
+			ready = append(ready, step)
+		}
+		if firstError != "" {
+			break
+		}
+		if len(ready) == 0 {
 			continue
 		}
-		if reason := e.dependencyBlocked(step); reason != "" {
-			state.Status = StepBlocked
-			state.Detail = reason
-			e.states[step.ID] = state
-			e.order = append(e.order, step.ID)
-			if firstError == "" {
-				firstError = reason
+		if e.spec.Limits.MaxParallel > 1 {
+			if collision := e.parallelOutputCollision(ready); collision != "" {
+				err := refused("STEP_OUTPUT_COLLISION", "%s", collision)
+				return failureReport("STEP_OUTPUT_COLLISION", "%v", err), err
+			}
+		}
+		limit := e.spec.Limits.MaxParallel
+		if limit < 1 {
+			limit = 1
+		}
+		for start := 0; start < len(ready); start += limit {
+			if ctx.Err() != nil {
+				firstError = "context cancelled"
+				break
+			}
+			end := start + limit
+			if end > len(ready) {
+				end = len(ready)
+			}
+			chunk := ready[start:end]
+			for _, step := range chunk {
+				state := e.states[step.ID]
+				state.Status = StepRunning
+				state.StartedAt = time.Now()
+				e.states[step.ID] = state
+				e.stepTimes[step.ID] = stepTiming{started: state.StartedAt}
 			}
 			record.Steps = e.stepRecords()
-			if err := e.journal.Append(record); err != nil {
-				return failureReport("JOURNAL_WRITE_FAILED", "record the blocked step: %v", err), err
+			if err := e.appendJournal(record); err != nil {
+				return failureReport("JOURNAL_WRITE_FAILED", "record ready dependency-level steps: %v", err), err
 			}
-			continue
-		}
-		state.Status = StepRunning
-		state.StartedAt = e.now()
-		e.states[step.ID] = state
-		record.Steps = e.stepRecords()
-		if err := e.journal.Append(record); err != nil {
-			return failureReport("JOURNAL_WRITE_FAILED", "record the running step: %v", err), err
-		}
-
-		started := e.now()
-		outcome := e.executeStep(ctx, step)
-		final := StepRecord{
-			ID: step.ID, Kind: step.Kind, Status: outcome.status,
-			StartedAt: started, FinishedAt: e.now(), DurationMS: e.now().Sub(started).Milliseconds(),
-			Detail: outcome.detail, ExitCode: outcome.exitCode,
-			Outputs: outcome.outputs, Diagnostics: outcome.diagnostics, EffectState: outcome.effectState,
-			PublicationDir: outcome.publicationDir,
-		}
-		if final.Status == StepFailed && outcome.effectState == "unknown" {
-			final.Status = StepUnknown
-		}
-		e.states[step.ID] = final
-		e.order = append(e.order, step.ID)
-		if final.Status != StepSucceeded && final.Status != StepDelegated && firstError == "" {
-			if final.Detail != "" {
-				firstError = fmt.Sprintf("step %q %s: %s", step.ID, final.Status, final.Detail)
-			} else {
-				firstError = fmt.Sprintf("step %q %s", step.ID, final.Status)
+			outcomes := e.executeWave(ctx, chunk)
+			for _, step := range chunk {
+				outcome := outcomes[step.ID]
+				timing := e.stepTimes[step.ID]
+				timing.finished = time.Now()
+				e.stepTimes[step.ID] = timing
+				final := StepRecord{ID: step.ID, Kind: step.Kind, Status: outcome.status, StartedAt: timing.started, FinishedAt: timing.finished,
+					DurationMS: timing.finished.Sub(timing.started).Milliseconds(), Detail: outcome.detail, ExitCode: outcome.exitCode,
+					Outputs: outcome.outputs, Diagnostics: outcome.diagnostics, EffectState: outcome.effectState, PublicationDir: outcome.publicationDir}
+				if final.Status == StepFailed && outcome.effectState == "unknown" {
+					final.Status = StepUnknown
+				}
+				e.states[step.ID] = final
+				e.order = append(e.order, step.ID)
+				if final.Status != StepSucceeded && final.Status != StepDelegated && firstError == "" {
+					if final.Detail != "" {
+						firstError = fmt.Sprintf("step %q %s: %s", step.ID, final.Status, final.Detail)
+					} else {
+						firstError = fmt.Sprintf("step %q %s", step.ID, final.Status)
+					}
+				}
+			}
+			record.Steps = e.stepRecords()
+			if err := e.appendJournal(record); err != nil {
+				return failureReport("JOURNAL_WRITE_FAILED", "record finished dependency-level steps: %v", err), err
+			}
+			if hasFailedStep(e.states, chunk) {
+				break
 			}
 		}
-		record.Steps = e.stepRecords()
-		if err := e.journal.Append(record); err != nil {
-			return failureReport("JOURNAL_WRITE_FAILED", "record the finished step: %v", err), err
-		}
-		if final.Status == StepUnknown || final.Status == StepFailed {
-			// A failed or unknown step stops the run: later steps are not
-			// reached, and saying so is different from having tried them.
+		if firstError != "" || hasFailedStep(e.states, ready) {
 			break
 		}
 	}
@@ -700,7 +786,7 @@ func (e *runExecution) run(ctx context.Context, raw []byte) (RunReport, error) {
 	if firstError != "" {
 		record.Error = firstError
 	}
-	if err := e.journal.Append(record); err != nil {
+	if err := e.appendJournal(record); err != nil {
 		return failureReport("JOURNAL_WRITE_FAILED", "record the final verdict: %v", err), err
 	}
 
@@ -717,6 +803,7 @@ func (e *runExecution) run(ctx context.Context, raw []byte) (RunReport, error) {
 		SpecDigest:      e.specDigest,
 		BusinessDate:    e.businessDate,
 		RunDir:          e.runDir,
+		Execution:       executionSummary(e.spec),
 		JournalPath:     e.options.JournalPath,
 		Steps:           e.stepRecords(),
 		Outputs:         e.allOutputs(),
@@ -769,6 +856,126 @@ func (e *runExecution) declaredOrder() []string {
 		}
 	}
 	return order
+}
+
+func (e *runExecution) appendJournal(record RunRecord) error {
+	e.journalMu.Lock()
+	defer e.journalMu.Unlock()
+	return e.journal.Append(record)
+}
+
+func (e *runExecution) executeWave(ctx context.Context, steps []Step) map[string]stepOutcome {
+	limit := e.spec.Limits.MaxParallel
+	if limit < 1 {
+		limit = 1
+	}
+	outcomes := make(map[string]stepOutcome, len(steps))
+	if limit > len(steps) {
+		limit = len(steps)
+	}
+	type result struct {
+		id      string
+		outcome stepOutcome
+		started time.Time
+	}
+	results := make(chan result, len(steps))
+	var workers sync.WaitGroup
+	for start := 0; start < len(steps); start += limit {
+		end := start + limit
+		if end > len(steps) {
+			end = len(steps)
+		}
+		chunk := steps[start:end]
+		for _, step := range chunk {
+			step := step
+			workers.Add(1)
+			go func() {
+				defer workers.Done()
+				started := time.Now()
+				outcome := e.executeStep(ctx, step)
+				results <- result{id: step.ID, outcome: outcome, started: started}
+			}()
+		}
+		workers.Wait()
+	}
+	close(results)
+	for result := range results {
+		outcomes[result.id] = result.outcome
+		e.stepTimes[result.id] = stepTiming{started: result.started, finished: time.Now()}
+	}
+	return outcomes
+}
+
+func hasFailedStep(states map[string]StepRecord, steps []Step) bool {
+	for _, step := range steps {
+		status := states[step.ID].Status
+		if status == StepFailed || status == StepUnknown {
+			return true
+		}
+	}
+	return false
+}
+
+type outputResource struct {
+	stepID string
+	path   string
+	dir    bool
+}
+
+func outputCollisionForSpec(steps []Step, spec Spec, runKey, runDir, baseDir string, attempt int, specDigest, businessDate string) string {
+	var resources []outputResource
+	add := func(step Step, value string, isDir bool, label string) string {
+		expanded := spec.Expand(value, runKey, runDir, baseDir, step.ID, attempt, specDigest, businessDate)
+		path, err := spec.ResolvePath(expanded, baseDir)
+		if err != nil {
+			return fmt.Sprintf("step %q %s cannot be resolved before parallel execution: %v", step.ID, label, err)
+		}
+		canonical := filepath.Clean(path)
+		if runtime.GOOS == "windows" {
+			canonical = strings.ToLower(canonical)
+		}
+		for _, prior := range resources {
+			if prior.stepID == step.ID {
+				continue
+			}
+			if pathsOverlap(prior.path, prior.dir, canonical, isDir) {
+				return fmt.Sprintf("steps %q and %q declare overlapping output paths (%q and %q) in one parallel level", prior.stepID, step.ID, prior.path, canonical)
+			}
+		}
+		resources = append(resources, outputResource{stepID: step.ID, path: canonical, dir: isDir})
+		return ""
+	}
+	for _, step := range steps {
+		if step.Kind == KindETL {
+			if message := add(step, step.OutDir, true, "ETL output directory"); message != "" {
+				return message
+			}
+		}
+		for _, output := range step.Outputs {
+			if message := add(step, output.Path, false, fmt.Sprintf("output %q", output.Name)); message != "" {
+				return message
+			}
+		}
+	}
+	return ""
+}
+
+func pathsOverlap(left string, leftDir bool, right string, rightDir bool) bool {
+	if left == right {
+		return true
+	}
+	contains := func(parent, child string) bool {
+		rel, err := filepath.Rel(parent, child)
+		if err != nil || rel == "." || rel == ".." {
+			return false
+		}
+		return !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	}
+	return (leftDir && contains(left, right)) || (rightDir && contains(right, left))
+}
+
+func (e *runExecution) parallelOutputCollision(steps []Step) string {
+	return outputCollisionForSpec(steps, e.spec, e.runKey, e.runDir, e.baseDir, e.attempt, e.specDigest, e.businessDate)
 }
 
 func (e *runExecution) dependencyBlocked(step Step) string {

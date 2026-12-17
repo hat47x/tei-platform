@@ -3,9 +3,11 @@
 //
 // It adds no second type system, second workflow semantics or second scheduler
 // to the product: a job definition only names existing steps (the deterministic
-// ETL slice, an operating-system command, or the tei CLI), the order between
-// them, and when the run is due. The run records what it actually observed and
-// never promotes an exit code to a business result.
+// ETL slice, an operating-system command, or the tei CLI), their dependencies,
+// and when the run is due. The runner executes dependency-ready steps serially
+// by default; an explicit bounded parallelism limit is an opt-in reference
+// feature. The run records what it actually observed and never promotes an exit
+// code to a business result.
 package jobflow
 
 import (
@@ -220,6 +222,10 @@ type EKIObserveSpec struct {
 type Limits struct {
 	MaxSteps    int    `json:"maxSteps,omitempty"`
 	MaxDuration string `json:"maxDuration,omitempty"`
+	// MaxParallel bounds the number of independent steps in one dependency
+	// level. Zero preserves serial execution; values above 1 opt into parallel
+	// execution in this reference runner only.
+	MaxParallel int `json:"maxParallel,omitempty"`
 }
 
 // LoadSpec reads one definition. It refuses trailing content, unknown fields
@@ -276,6 +282,9 @@ func (s Spec) Validate() error {
 	}
 	if s.Limits.MaxSteps < 0 {
 		return fmt.Errorf("limits.maxSteps is negative")
+	}
+	if s.Limits.MaxParallel < 0 || s.Limits.MaxParallel > 32 {
+		return fmt.Errorf("limits.maxParallel must be between 0 (serial) and 32")
 	}
 	if s.Limits.MaxDuration != "" {
 		if _, err := time.ParseDuration(s.Limits.MaxDuration); err != nil {
