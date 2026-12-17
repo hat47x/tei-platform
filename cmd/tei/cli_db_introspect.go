@@ -35,7 +35,7 @@ func runDBIntrospectAs(ctx context.Context, providerName, dsn string, out io.Wri
 	}
 	pid := environment.DatabaseProvider(strings.ToLower(strings.TrimSpace(providerName)))
 	if !pid.Known() || pid == environment.ProviderGeneric {
-		return fmt.Errorf("unsupported database provider %q", pid)
+		return fmt.Errorf("%s", unsupportedDatabaseProviderMessage(string(pid)))
 	}
 
 	var snap physical.SchemaSnapshot

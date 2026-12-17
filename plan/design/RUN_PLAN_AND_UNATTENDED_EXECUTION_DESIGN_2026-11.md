@@ -137,6 +137,28 @@ go test ./tools/reference-run-plan -count=1
 go test ./tools/reference-month-end-close-correction -count=1
 ```
 
+### 同時実行の意味と既定（2026-12-16 の確定）
+
+`concurrency` の二つの語と、宣言しない場合を、実装（`internal/execution/concurrency.go`）と具体例で次のように確定した。
+
+| 宣言 | 意味 | 具体例 | 反例（この語が防ぐこと） |
+| --- | --- | --- | --- |
+| `singleton` | **計画全体で同時に一つ**。業務キーが違っても、同じ計画の未完了 run が一つでもあれば開始しない | 月次締めを2か月分同時に走らせない | 9月分の締めが未完了のまま10月分を走らせ、同じ出力（`output`）を二つの run が書く |
+| `per-key` | **横断検査をしない**。業務キーが違えば並行してよい | 月次締めの9月分と10月分を並行して走らせる | —（同じキーは同じ run key であり、再開・完了の規則が別に扱う） |
+| 宣言なし | **横断検査をしない**（`per-key` と同じ）。契約は `not-declared` と述べ、実行で何をするかを理由に書く | 既存の計画を変えずに走らせる | 宣言なしを黙って計画全体の排他に読み替えること（所有者のレビューで却下された） |
+
+**既定値を `singleton` にしない理由**：宣言していない計画を黙って計画全体の排他に変えると、既存の計画の並行性が理由の説明なしに失われる。既定値を作るなら宣言の側（構文・検証）で明示し、契約と実行を同時に揃える。いまは「宣言なし＝検査なし」を契約が明示し、`internal/execution/concurrency_divergence_test.go` が性格づけとして固定している。
+
+**回復の手順にしないこと**：未完了の run が他のキーを止めているとき、回復は「別のキーへ振り替える」でも「履歴を消す」でもない。未完了の run を再開して完了させるか、その run の未解決の作用を照会で確定させることである。`singleton` と `resume none` の組は、未完了のまま残った run が回復不能になるため、計画を書くときに避ける（または `resume checkpoint` を宣言する）。
+
+### 照会が問う試行（2026-12-16 の修正）
+
+未解決の作用を照会するとき、**直前の試行ではなく、実際に送出した試行**を問う。試行2が照会だけで止まった場合、直前（試行2）の受領は存在せず、未発見から「未作用」と読むと試行1が送出した仕事を再実行してしまう。ジャーナルの記録は `unresolvedAttempts`（操作→試行）を運び、`execution.ResolveFromReceipts` が `ReceiptKeys(runKey, その試行)` で照会する。この欄より前の記録では送出した試行を特定できないため、**照会は答えず停止**する（「未発見＝未作用」と読まない）。
+
+Checkpoint の存在は、それ自体では安全な再開の根拠にならない。`resume checkpoint` は再開を許す宣言であり、作用の有無は記録と照会で確かめる。
+
+**注（2026-12-16 実測・#9028）**: `concurrency` の**既定値と `singleton` の意味**は、この文書の記述と実装が一致していない。既定値を埋めるコードは無く（`internal/validation/runplan.go` は省略を許すだけで、loader・構文・意味のいずれも既定を設定しない）、`singleton` は `internal/execution/concurrency.go` で**計画全体で同時に一つ**（業務キーを問わず別の run を競合とみなす）として実装されている。文書の「`singleton`（同じ業務キーで同時に一つ）／`per-key`（キーごとに一つ）」は二つの語の区別が読み取れない。現在の挙動は `internal/execution/concurrency_divergence_test.go` が性格づけとして固定し、どちらへ揃えるかは [#9028](https://github.com/hat47x/tei-platform/issues/9028) で所有者の判断を待つ。判断後にこの表・既定値・試験を一度に揃える。
+
 **注（2026-12-13 実測）**: 上の4つのうち `go run ./cmd/tei validate -workspace reference/run-plan/workspace` と `go test ./tools/reference-run-plan -count=1` は**計画時の名前**で、`git log --all -- <path>` が0件——リポジトリの履歴に存在しない。現在の実装で同じ検証をする入口は `go test ./internal/validation -run 'RunPlan' -count=1`と `tei run-plan`（実装状況の「実行計画（意味の宣言）」の行）。設計文書としての記録は残し、実行できる入口をここに併記する。
 
 ## 8. 作業分解

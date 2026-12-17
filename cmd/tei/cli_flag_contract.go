@@ -97,6 +97,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"run-plan": {
 		"workspace", "run-plan", "input", "period-states", "period-state-file", "run-log",
 		"business-date", "time-zone", "holidays", "output-dsn", "lifecycle", "execute", "application", "operation-input", "store-dsn", "store-confirm", "grant-env",
+		"lookup-binding", "lookup-document", "lookup-operation", "lookup-key-template", "lookup-observed-means",
 	},
 	"plugin-lock":         {"workspace", "world", "environment", "out", "pin-generator"},
 	"plugin-resolve":      {"workspace", "world", "environment", "plugin-lock", "diagnostic-candidates"},
@@ -353,6 +354,7 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 		"workspace": true, "run-plan": true, "input": true,
 		"period-states": true, "period-state-file": true, "run-log": true,
 		"business-date": true, "time-zone": true, "holidays": true, "output-dsn": true, "lifecycle": true, "execute": true, "application": true, "operation-input": true, "store-dsn": true, "store-confirm": true, "grant-env": true,
+		"lookup-binding": true, "lookup-document": true, "lookup-operation": true, "lookup-key-template": true, "lookup-observed-means": true,
 	},
 	"plugin-lock": {"workspace": true, "environment": true, "out": true, "pin-generator": true},
 	"plugin-resolve": {

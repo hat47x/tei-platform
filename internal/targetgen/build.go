@@ -196,6 +196,11 @@ func Build(opts BuildOptions) (Built, error) {
 		// module and states that by listing none.
 		VerifyModules: opts.Generation.Reader != nil,
 		GoExecutable:  goExe,
+		// The artifact must not link the module that generated it: a Host
+		// without the TEI checkout could not run one that did. The closure
+		// records the question and its answer, and the build refuses an
+		// executable that links it.
+		IndependentOfModule: GeneratorModule,
 	})
 	if err != nil {
 		return Built{}, fmt.Errorf("record the build closure: %w", err)
@@ -223,7 +228,7 @@ type goTarget struct {
 func observeTarget(goExe string) (goTarget, error) {
 	dir, err := os.MkdirTemp("", "tei-observe-target-*")
 	if err != nil {
-		return goTarget{}, err
+		return goTarget{}, tempDirRefusal("observe the target", err)
 	}
 	defer os.RemoveAll(dir)
 	cmd := exec.Command(goExe, "env", "GOVERSION", "GOOS", "GOARCH")

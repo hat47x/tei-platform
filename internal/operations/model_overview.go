@@ -165,8 +165,8 @@ type ModelAttention struct {
 	// validation run the catalog verdict counts, attributed by subject.
 	ValidationErrors   int `json:"validationErrors"`
 	ValidationWarnings int `json:"validationWarnings"`
-	// UnresolvedReferences are declared references whose target ID names
-	// nothing of the expected kind (the resolved:false links of model locate).
+	// UnresolvedReferences are the resolved:false links of model locate:
+	// the named target is not unique, or a named input could not be bound.
 	UnresolvedReferences       int              `json:"unresolvedReferences"`
 	UnresolvedReferencesByRole []ModelKindCount `json:"unresolvedReferencesByRole"`
 	// AmbiguousElements are elements declared more than once.

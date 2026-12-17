@@ -129,6 +129,109 @@ go run ./tools/reference-regulation-governance/cmd/tei-regulation-governance \
   -input tools/reference-regulation-governance/testdata/packet.json
 ```
 
+## 振る舞い仕様（README駆動BDD）
+
+この節は、上の「試す」が示す答えが**決定表の行と独立に一致する**こと、表が証明できない範囲を隠さないことを、実行可能な例で固定する。方法と限界は[README駆動BDD](../../docs/readme-driven-bdd.md)を参照する。次のコマンドで検査する。
+
+```bash
+go run ./tools/readme-bdd -readme examples/regulation-governance/README.md
+```
+
+| 制約ID | 業務上の制約 | 独立Expectedの由来 |
+| --- | --- | --- |
+| G1 | 一枚の記録に対する答えは、決定表が名指した行の答えと一致する（例外が承認されていても期間外なら義務は残る） | §決定表の行3と§試すの記述（2026-12-15に実CLIで実測。出力は `governance.exception_coverage<TAB>row 3<TAB>answer "control-required"`） |
+| G2 | 三つの値がすべて成立したときは、行1の `exception-covers` を答える | §試すの記述（2026-12-15実測: `row 1	answer "exception-covers"`） |
+| G3 | 適用範囲も、宣言した行の答えへ写す（組織単位が一致しなければ `not-applies`） | §決定表の `governance.regulation_applies` の行3と§試すの記述（2026-12-15実測: `row 3	answer "not-applies"`） |
+| G4 | 存在しない決定表を尋ねたら、実在する三つを名指して拒否し、既定の答えを作らない | §決定表の表一覧と実測（2026-12-15: 標準出力0行・stderrが `governance.nope` と表一覧を名指す） |
+| G5 | 表が数値入力を持たないことは `DECISION_UNPROVED` として警告し、隠さずに `ok` で終わる | §試すの2026-12-09の出力記録と実測（2026-12-15: 警告3件・末尾 `ok`・終了コード0） |
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "G1-exception-in-period-false",
+  "constraint": "G1",
+  "kind": "normal",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "decide", "-workspace", "examples/regulation-governance", "-operator", "governance.exception_coverage", "-values", "exception_granted=true,exception_in_period=false,exception_scope_matches=true"],
+  "timeoutSeconds": 300,
+  "expect": {
+    "exitCode": 0,
+    "stdoutEndsWith": "answer \"control-required\"",
+    "stdoutContains": ["governance.exception_coverage\trow 3\tanswer \"control-required\""]
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "G2-exception-all-true",
+  "constraint": "G2",
+  "kind": "normal",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "decide", "-workspace", "examples/regulation-governance", "-operator", "governance.exception_coverage", "-values", "exception_granted=true,exception_in_period=true,exception_scope_matches=true"],
+  "timeoutSeconds": 300,
+  "expect": {
+    "exitCode": 0,
+    "stdoutContains": ["governance.exception_coverage\trow 1\tanswer \"exception-covers\""],
+    "stdoutNotContains": ["control-required"]
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "G3-regulation-does-not-apply",
+  "constraint": "G3",
+  "kind": "normal",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "decide", "-workspace", "examples/regulation-governance", "-operator", "governance.regulation_applies", "-values", "subject_kind_matches=true,org_unit_matches=false,regulation_in_period=true"],
+  "timeoutSeconds": 300,
+  "expect": {
+    "exitCode": 0,
+    "stdoutContains": ["governance.regulation_applies\trow 3\tanswer \"not-applies\""],
+    "stdoutNotContains": ["answer \"applies\""]
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "G4-unknown-decision-is-refused",
+  "constraint": "G4",
+  "kind": "error",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "decide", "-workspace", "examples/regulation-governance", "-operator", "governance.nope", "-values", "exception_granted=true"],
+  "timeoutSeconds": 300,
+  "expect": {
+    "exitNonZero": true,
+    "stdoutEmpty": true,
+    "stderrContains": ["governance.nope", "governance.exception_coverage"]
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "G5-validate-declares-the-gap",
+  "constraint": "G5",
+  "kind": "boundary",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "validate", "-workspace", "examples/regulation-governance"],
+  "timeoutSeconds": 300,
+  "expect": {
+    "exitCode": 0,
+    "stdoutEndsWith": "ok",
+    "stdoutContains": ["DECISION_UNPROVED"]
+  }
+}
+```
+
+G3・G2の `stdoutNotContains` は、答えが**別の行へ落ちていないこと**を固定する。答えの行番号だけを見ると、表の行がずれたときに同じ文字列が別の行で成立し得るため、行番号つきの文字列と、反対の答えの不在を併せて置く。
+
 ## 実PostgreSQLの行を読む
 
 `tei view -environment` で、同じモデルを実PostgreSQLの行に対して読めます。

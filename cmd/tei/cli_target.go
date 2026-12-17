@@ -118,6 +118,11 @@ type targetResult struct {
 	// SkippedRules lists the rules the default selection did not lower, with
 	// the generator's reason. It is absent when -rule named every rule.
 	SkippedRules []targetSkippedRule `json:"skippedRules,omitempty"`
+	// StandardFunctions lists the standard business parts functions the
+	// Workspace declares and what this generation does about each one. The Go
+	// application target carries Rules, not injected standard functions, so a
+	// caller sees their absence rather than inferring it from silence.
+	StandardFunctions []targetStandardFunction `json:"standardFunctions,omitempty"`
 	// Files lists what was written, with the digest of each.
 	Files []record.ManifestFile `json:"files"`
 	// InputRecordDigest names the input record written beside the output.
@@ -172,10 +177,64 @@ type targetRuleResult struct {
 	File      string `json:"file"`
 }
 
-// targetSkippedRule is one rule the default selection did not lower.
+// targetSkippedRule is one rule the default selection did not lower. Code is
+// the machine-readable reason a caller branches on; Reason is prose for a
+// person. A skipped rule is not a rule that answered "undecided": the
+// application does not carry it at all, and the caller has to be able to see
+// that without matching a sentence.
 type targetSkippedRule struct {
 	ID     string `json:"id"`
+	Code   string `json:"code"`
 	Reason string `json:"reason"`
+}
+
+// targetStandardFunction is one standard business part function the Workspace
+// declares, with the state this generation left it in.
+type targetStandardFunction struct {
+	Application      string                     `json:"application"`
+	Component        string                     `json:"component"`
+	ComponentVersion string                     `json:"componentVersion"`
+	Function         string                     `json:"function"`
+	Intent           string                     `json:"intent"`
+	Injection        string                     `json:"injection"`
+	Status           string                     `json:"status"`
+	Code             string                     `json:"code"`
+	Reason           string                     `json:"reason,omitempty"`
+	Validations      []targetStandardValidation `json:"validations,omitempty"`
+}
+
+// targetStandardValidation is one Validation a standard function names, and
+// whether this generation lowered it.
+type targetStandardValidation struct {
+	ID      string `json:"id"`
+	Carried bool   `json:"carried"`
+	Code    string `json:"code"`
+}
+
+// targetStandardFunctions projects the Workspace standard functions the
+// generation read.
+func targetStandardFunctions(app targetgen.Application) []targetStandardFunction {
+	out := make([]targetStandardFunction, 0, len(app.StandardFunctions))
+	for _, function := range app.StandardFunctions {
+		entry := targetStandardFunction{
+			Application:      function.Application,
+			Component:        function.Component,
+			ComponentVersion: function.ComponentVersion,
+			Function:         function.Function,
+			Intent:           function.Intent,
+			Injection:        function.Injection,
+			Status:           function.Status,
+			Code:             function.Code,
+			Reason:           function.Reason,
+		}
+		for _, validation := range function.Validations {
+			entry.Validations = append(entry.Validations, targetStandardValidation{
+				ID: validation.ID, Carried: validation.Carried, Code: validation.Code,
+			})
+		}
+		out = append(out, entry)
+	}
+	return out
 }
 
 // targetDiffResult is the change from the previously published generation.
@@ -509,6 +568,22 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 			"%d rule(s) were not lowered because the Go application target does not lower them; see skippedRules",
 			len(result.SkippedRules)))
 	}
+	result.StandardFunctions = targetStandardFunctions(app)
+	if len(result.StandardFunctions) != 0 {
+		// A Workspace that declares standard business parts is told what the
+		// generator did with them: the Go target carries Rules, not injected
+		// standard functions, so their absence is a statement rather than a
+		// silence a caller has to discover later.
+		notCarried := 0
+		for _, function := range result.StandardFunctions {
+			if function.Code == targetgen.StandardFunctionNotCarried {
+				notCarried++
+			}
+		}
+		result.Warnings = append(result.Warnings, fmt.Sprintf(
+			"%d standard function(s) are declared by the Workspace but not carried by the Go application target; see standardFunctions",
+			notCarried))
+	}
 	return emitResult(out, resultEnvelope(targetCommand, "generate", result), 0)
 }
 
@@ -519,9 +594,12 @@ func buildGoTargetInScratch(cli targetCLIArgs, parent string, app targetgen.Appl
 	if cli.conformance {
 		prefix = ".tei-conformance-build-"
 	}
+	if _, statErr := os.Stat(parent); statErr != nil {
+		return targetgen.Built{}, buildDirFailure(parent, fmt.Errorf("the parent of -out must exist: %w", statErr))
+	}
 	dir, err := os.MkdirTemp(parent, prefix)
 	if err != nil {
-		return targetgen.Built{}, fmt.Errorf("make the build directory: %w", err)
+		return targetgen.Built{}, buildDirFailure(parent, err)
 	}
 	defer func() {
 		if cleanupErr := os.RemoveAll(dir); cleanupErr != nil && err == nil && (cli.verifyExamples || cli.conformance) {
@@ -549,6 +627,15 @@ func generateGoTarget(cli targetCLIArgs) (targetgen.Application, string, error) 
 		ReaderID:        cli.reader,
 	})
 	if err != nil {
+		var notLowerable targetgen.RuleNotLowerableError
+		if errors.As(err, &notLowerable) {
+			// The Workspace was read and the caller named this Rule, so the
+			// refusal is about the Rule's own declaration. It gets its own code
+			// instead of WORKSPACE_LOAD_FAILED, so a caller can tell "the
+			// Workspace would not load" from "this target cannot realize the
+			// Rule you named".
+			return targetgen.Application{}, resultCodeTargetRuleNotLowerable, err
+		}
 		return targetgen.Application{}, resultCodeWorkspaceLoadFailed, err
 	}
 	if executable != nil {
@@ -561,7 +648,7 @@ func generateGoTarget(cli targetCLIArgs) (targetgen.Application, string, error) 
 func targetSkippedRules(app targetgen.Application) []targetSkippedRule {
 	skipped := make([]targetSkippedRule, 0, len(app.Skipped))
 	for _, one := range app.Skipped {
-		skipped = append(skipped, targetSkippedRule{ID: one.ID, Reason: one.Reason})
+		skipped = append(skipped, targetSkippedRule{ID: one.ID, Code: one.Code, Reason: one.Reason})
 	}
 	return skipped
 }

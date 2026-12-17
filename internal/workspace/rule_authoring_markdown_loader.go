@@ -7,6 +7,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/semantic"
+	"tei/internal/sourceindex"
 	"tei/internal/syntax"
 )
 
@@ -17,6 +18,80 @@ type loadSourceAnchor struct {
 	File  string
 	Start int
 	End   int
+	// These are navigation sites, not proof of edit coverage. The
+	// operator signature can be in a document loaded after the rule.
+	ruleAttributes []syntax.RuleReference
+	ruleInputs     []syntax.RuleInputAssignment
+}
+
+// inputSpans selects authored tokens by their original value before resolving
+// any operator. A later change to a World assignment cannot relabel those
+// bytes. Equal values assigned to different names retain separate spans.
+func (a loadSourceAnchor) inputSpans(value string) map[string]syntax.Anchor {
+	var spans map[string]syntax.Anchor
+	for i := range a.ruleInputs {
+		input := &a.ruleInputs[i]
+		if input.Value == value {
+			if spans == nil {
+				spans = make(map[string]syntax.Anchor)
+			}
+			spans[input.Name] = input.ValueSpan
+		}
+	}
+	return spans
+}
+
+// MarkdownRuleSubjectUsages reports only authored attribute tokens. A named
+// value needs the complete operator contract; its spelling is not evidence.
+func (r Result) MarkdownRuleSubjectUsages(subject sourceindex.Subject) []sourceindex.Reference {
+	if subject.Kind != "semantic-attribute" || len(r.sourceAnchors) == 0 {
+		return nil
+	}
+	var operators []semantic.Operator
+	var uses []sourceindex.Reference
+	for _, ns := range r.World.Semantics {
+		for _, rule := range ns.Validations {
+			anchor, ok := r.sourceAnchors["semantic-validation:"+string(rule.ID)]
+			if !ok {
+				continue
+			}
+			use := func(span syntax.Anchor) {
+				uses = append(uses, sourceindex.Reference{
+					Subject: subject, ArtifactPath: anchor.File,
+					Range: sourceRange(span), Role: sourceindex.RoleUsage,
+				})
+			}
+			for _, attr := range anchor.ruleAttributes {
+				if attr.Text == subject.ID {
+					use(attr.Anchor)
+				}
+			}
+			spans := anchor.inputSpans(subject.ID)
+			if len(spans) == 0 {
+				continue
+			}
+			if operators == nil {
+				operators = []semantic.Operator{}
+				for _, ns := range r.World.Semantics {
+					operators = append(operators, ns.Operators...)
+				}
+			}
+			reads, err := semantic.ProjectRuleDirectReads(rule, operators)
+			if err != nil {
+				// Navigation does not validate a World. Keep the explicit
+				// subject, but never guess a binding for an unresolved rule.
+				continue
+			}
+			for _, input := range reads.Inputs {
+				// Signature order need not match assignment order. The
+				// implicit subject has no named assignment in the source.
+				if span, ok := spans[input.Name]; ok && !input.IsLiteral && string(input.Attribute) == subject.ID {
+					use(span)
+				}
+			}
+		}
+	}
+	return uses
 }
 
 func joinWorkspacePath(root, slashPath string) string {
@@ -654,7 +729,18 @@ func mergeAuthoringMarkdown(root string, r *Result, filename string, regions []s
 		}
 		for i, validation := range region.Rules.Value.Validations {
 			r.World.Semantics[idx].Validations = append(r.World.Semantics[idx].Validations, validation)
-			record("semantic-validation:"+string(validation.ID), file.Rules[i].IDSpan)
+			key := "semantic-validation:" + string(validation.ID)
+			record(key, file.Rules[i].IDSpan)
+			anchor := r.sourceAnchors[key]
+			rule := file.Rules[i]
+			anchor.ruleAttributes = []syntax.RuleReference{rule.Subject}
+			for _, ref := range []*syntax.RuleReference{rule.Compared, rule.PeriodEnd, rule.GroupBy} {
+				if ref != nil {
+					anchor.ruleAttributes = append(anchor.ruleAttributes, *ref)
+				}
+			}
+			anchor.ruleInputs = rule.Inputs
+			r.sourceAnchors[key] = anchor
 			definitions++
 		}
 		for i, operator := range region.Rules.Value.Operators {
