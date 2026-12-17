@@ -174,10 +174,7 @@ func TestCanonicalExpressionAnchorsEveryName(t *testing.T) {
 // generates, so a hand edit inside a region fails instead of drifting silently.
 func TestCommittedWorkflowsMatchTheGeneratedSelections(t *testing.T) {
 	root := filepath.Join("..", "..")
-	built, _, err := build(root)
-	if err != nil {
-		t.Fatalf("build: %v", err)
-	}
+	built := repositoryCatalog(t).catalog
 	byWorkflow := map[string][]selection{}
 	marked := map[string]bool{}
 	for _, part := range built.Selections {
@@ -298,11 +295,7 @@ func TestRequiredRegionMustBeTerminated(t *testing.T) {
 // workflow's `-run` expressions, otherwise the job waits for a test it never
 // runs and a SKIP looks like success.
 func TestEveryRequiredNameIsSelectedByItsWorkflow(t *testing.T) {
-	root := filepath.Join("..", "..")
-	built, _, err := build(root)
-	if err != nil {
-		t.Fatalf("build: %v", err)
-	}
+	built := repositoryCatalog(t).catalog
 	if len(built.RequiredByWorkflow) == 0 {
 		t.Fatal("no workflow carries a required region; the guard would pass without checking anything")
 	}
