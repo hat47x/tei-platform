@@ -119,6 +119,25 @@ type ProvenanceFinding struct {
 	Message string `json:"message"`
 }
 
+// HasIndexedCitations reports whether the packet has any found Source Index
+// references to check. Positions from the reader are not indexed citations.
+func (e Explanation) HasIndexedCitations() bool {
+	if e.Citations != "source-index" {
+		return false
+	}
+	for _, rule := range e.Rules {
+		if rule.Citation.Found {
+			return true
+		}
+	}
+	for _, declaration := range e.Declarations {
+		if declaration.Citation.Found {
+			return true
+		}
+	}
+	return false
+}
+
 // VerifyProvenance checks every citation in the packet against the bytes read
 // by read. It uses the index's own validation rules, so a citation that the
 // canonical index would reject is reported here rather than repeated.

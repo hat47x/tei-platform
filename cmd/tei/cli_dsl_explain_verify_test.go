@@ -144,6 +144,27 @@ func TestDslCommandVerifyAPacketNeedsAWorkspace(t *testing.T) {
 	}
 }
 
+func TestDslCommandVerifyRefusesSavedPacketWithoutIndexedCitations(t *testing.T) {
+	root := referenceWorkspaceRoot(t)
+	for _, tc := range []struct{ name, packet string }{
+		{"empty object", `{}`},
+		{"reader positions", `{"citations":"reader","rules":[{"line":5,"col":1}]}`},
+		{"index label without found references", `{"citations":"source-index","rules":[{"citation":{"found":false}}],"declarations":[{"citation":{"found":false}}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "packet.json")
+			if err := os.WriteFile(path, []byte(tc.packet), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			code, err := runDslCommand([]string{"-workspace", root, "-explain", "-verify", "-packet", path, "-json"}, &out)
+			if code != 2 || err == nil || !strings.Contains(err.Error(), "no indexed citations to verify") || out.Len() != 0 {
+				t.Fatalf("expected input refusal without a success packet: code=%d err=%v stdout=%q", code, err, out.String())
+			}
+		})
+	}
+}
+
 func mustAbs(t *testing.T, parts ...string) string {
 	t.Helper()
 	absolute, err := filepath.Abs(filepath.Join(parts...))

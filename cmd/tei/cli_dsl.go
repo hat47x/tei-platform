@@ -39,6 +39,9 @@ func verifySavedPacket(packetPath, workspaceRoot string, jsonOut bool, out io.Wr
 	if err := json.Unmarshal(data, &packet); err != nil {
 		return 2, fmt.Errorf("decode packet %s: %w", packetPath, err)
 	}
+	if !packet.HasIndexedCitations() {
+		return 2, fmt.Errorf("packet %s has no indexed citations to verify", packetPath)
+	}
 	findings := packet.VerifyProvenance(dslWorkspaceReader(workspaceRoot))
 	if len(findings) == 0 {
 		if !jsonOut {
