@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"tei/internal/command"
 	"tei/internal/core"
 	"tei/internal/runlog"
 )
@@ -46,21 +45,11 @@ func ResolveFromReceipts(lookup LifecycleLookup, runKey string, last runlog.Reco
 		if attempt <= 0 {
 			return "", fmt.Errorf("the record of %s cannot say which attempt left the effect of %s unknown; a lookup of the newest attempt would not be the sender", runKey, operation)
 		}
-		commandID := ReceiptKeys(runKey, attempt)(operation)
-		recorded, ok := lookup.Attempt(commandID)
-		if !ok {
-			return "", fmt.Errorf("no lifecycle receipt for %s in sending attempt %d; the effect is still unknown", operation, attempt)
+		resolve := ResolveFromLifecycle(lookup, ReceiptKeys(runKey, attempt))
+		resolution, err := resolve(ctx, operation)
+		if err != nil {
+			return "", fmt.Errorf("look up %s in sending attempt %d: %w", operation, attempt, err)
 		}
-		switch recorded.Stage {
-		case command.StageObserved:
-			if recorded.Outcome == command.OutcomeCommitted {
-				return ResolutionApplied, nil
-			}
-			return ResolutionNotApplied, nil
-		default:
-			// dispatched, unknown, or any stage this package cannot read: the
-			// answer is that the lookup cannot tell, and the run blocks.
-			return "", fmt.Errorf("the lifecycle cannot say whether the effect of %s landed in attempt %d", operation, attempt)
-		}
+		return resolution, nil
 	}
 }
