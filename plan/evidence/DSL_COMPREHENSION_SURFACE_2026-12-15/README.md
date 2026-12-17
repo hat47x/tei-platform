@@ -92,3 +92,9 @@ implementation）を検証対象として選ぶ段階で初めて意味を持つ
 `6036eccca9` からビルドした CLI（SHA-256 `85663c0cd7376ffb4dbb08873ed96e54aa8dd6cc5ad2312cc4a5cbbe1e940ef0`）で、`graph -workspace reference/workspace -figure network -layout grid -width 1200 -height 900` を実行し、応答の `result.placement` を UTF-8 BOM なしで保存した。既存の [Node ブリッジ](../../../reference/tei-studio-graph/renderer-bridge.mjs) は 81 ノード、107 辺を受け付けた。続いて既存の [ブラウザプローブ](../../../reference/tei-studio-graph/placement-browser.py) を TypeScript 5.9.3、Playwright、Windows の実 Chrome（headless）で実行した。
 
 SVG に 81 個の円があり、配置結果の 81 座標と過不足なく一致した。ページエラーはなかった（プローブ終了 0）。これは参照 Workspace の配置から SVG の DOM までの観測であり、辺の描画、選択・編集、画面上の可読性、意味保存の証明、業務判定は確認していない。TEI DSL に別の Graph や描画機構は追加していない。
+
+## KaTeX の単体出力観測（2026-12-17）
+
+上記と同じ CLI で `dsl -file reference/tei-dsl-surface/fixtures/integration.demo.dsl -explain -json` を実行し、`demo.ticket.qty_at_most` の `comparison` が `demo.ticket.qty <= demo.ticket.cap` であることを確認した。その比較に対応する固定の表示例 `\texttt{demo.ticket.qty} \le \texttt{demo.ticket.cap}` を、製品外の Node 24.19.0 とキャッシュ済み KaTeX 0.18.10 で `renderToString` に渡した。`trust: false`、`strict: 'error'`、`throwOnError: true`、`output: 'htmlAndMathml'` の組み合わせで、HTML 表示部、MathML の `≤`、左右の項目名の一致を確認した（終了 0）。
+
+この試行は固定の TeX 例の出力確認であり、任意の式の変換器、ブラウザでの CSS・フォント表示、製品への依存追加、式の評価や意味保存の証明ではない。読解負担については [合成例の準備試行](../../../docs/dsl-explanation-measurement-protocol.md#準備試行上限の束縛を読み違えた規則) の範囲に留まる。専門家による本測定と Lean 4 による証明は未実施。
