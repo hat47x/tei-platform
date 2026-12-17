@@ -1,7 +1,7 @@
 {
   "version": "tei.ael/v0",
   "name": "tei-platform",
-  "roots": ["cmd", "core", "internal", "plugins", "tools"],
+  "roots": ["."],
   "components": [
     {
       "id": "cli",
@@ -29,6 +29,12 @@
       "paths": ["internal/ael"]
     },
     {
+      "id": "reference",
+      "layer": "reference",
+      "description": "reference implementations, research probes, evidence generators, example programs and reproducers; development-side code that uses the product and the tooling it exercises",
+      "paths": ["reference", "research", "examples", "plan", "spikes", "templates", "tmp_repro"]
+    },
+    {
       "id": "plugin",
       "layer": "plugin",
       "description": "the plugin packages the binary can load",
@@ -45,8 +51,8 @@
     "layers": [
       {
         "id": "entry",
-        "description": "the binary; it may compose the product and the reference tools it ships",
-        "mayDependOn": ["core", "domain", "plugin", "tooling"]
+        "description": "the binary; it may compose the product, the reference tools it ships and the workspace templates tei init writes",
+        "mayDependOn": ["core", "domain", "plugin", "tooling", "reference"]
       },
       {
         "id": "domain",
@@ -65,8 +71,20 @@
       },
       {
         "id": "tooling",
-        "description": "development tools may use the product and plugins; nothing in the product may use them",
-        "mayDependOn": ["core", "domain", "plugin"]
+        "description": "development tools may use the product and the plugins; nothing in the product may use them; the reference tree is development-side too, so tooling and reference may import each other",
+        "mayDependOn": ["core", "domain", "plugin", "reference"]
+      },
+      {
+        "id": "reference",
+        "description": "reference implementations, research, examples and evidence generators; development-side code that uses the product and the tooling it exercises",
+        "mayDependOn": ["core", "domain", "plugin", "tooling"]
+      }
+    ],
+    "allowedEdges": [
+      {
+        "from": "domain",
+        "to": "reference",
+        "reason": "a product package's test may read a reference implementation as a witness; the shipped library does not. Measured: internal/workspace/tei_md_selected_source_pressure_test.go reads tei/reference/tei-md-graph-reader."
       }
     ]
   },
@@ -130,6 +148,13 @@
       "package": "tei/internal/ael",
       "test": "TestCheckReportsForbiddenDependency",
       "reason": "the checker's own refusal is fixed by an independent Expected, not by reading the code"
+    },
+    {
+      "id": "checker-covers-the-whole-tree",
+      "kind": "test-presence",
+      "package": "tei/internal/ael",
+      "test": "TestScanCoversTheWholeTreeWhenRootsNameTheRepositoryRoot",
+      "reason": "the coverage guarantee is the rule that keeps an unowned tree from being read as clean; it is fixed by its own Expected"
     },
     {
       "id": "cli-ael-check-reports-a-violation",
