@@ -101,6 +101,27 @@ func TestAggregateComputesMedianAndRange(t *testing.T) {
 	}
 }
 
+func TestAggregateRejectsDuplicateRunIndexWithThreeFiles(t *testing.T) {
+	dir := t.TempDir()
+	for _, method := range []string{"conventional", "lowcode", "tei"} {
+		for index := 1; index <= 3; index++ {
+			writeRun(t, dir, validRun(method, index, float64(60*index)))
+		}
+	}
+	// Keep three files for TEI, but replace the third file's contents with
+	// a second record for index 1. Identity comes from the record, not the name.
+	raw, err := os.ReadFile(filepath.Join(dir, "add-master-tei-1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "add-master-tei-3.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Aggregate(dir); err == nil || err.Error() != "task add-master method tei has duplicate runIndex 1" {
+		t.Fatalf("expected refusal naming the duplicate index, got %v", err)
+	}
+}
+
 func TestAggregateRequiresExactlyThreeRuns(t *testing.T) {
 	dir := t.TempDir()
 	for _, method := range []string{"conventional", "lowcode", "tei"} {

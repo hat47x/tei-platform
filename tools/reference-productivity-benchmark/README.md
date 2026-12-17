@@ -73,7 +73,7 @@ go run ./tools/reference-productivity-benchmark/cmd/tei-productivity-benchmark \
 
 `aggregate`は1つのtaskについて、3方法それぞれ3 runを要求します。TTFWC、人間の介入、再検証の実行数・対象数の中央値・最小・最大を出します。
 
-3 runに満たない場合は集計せず、エラーにします。中央値と範囲は記録の要約であり、統計的有意差や一般化を示しません。
+各方法について `runIndex` 1・2・3 がそれぞれ1件必要です。ファイルが3件あっても、同じ `runIndex` が重複していれば集計せず、エラーにします。中央値と範囲は記録の要約であり、統計的有意差や一般化を示しません。
 
 ## 守っている境界
 
