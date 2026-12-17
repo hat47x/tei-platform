@@ -6,10 +6,13 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,20 +20,22 @@ import (
 )
 
 const (
-	supplyHostReady = "TEI_TEST_SUPPLY_HOST_READY"
-	supplyHostToken = "TEI_TEST_SUPPLY_HOST_TOKEN"
+	supplyHostReady     = "TEI_TEST_SUPPLY_HOST_READY"
+	supplyHostLoseReply = "TEI_TEST_SUPPLY_HOST_LOSE_REPLY"
+	supplyHostToken     = "TEI_TEST_SUPPLY_HOST_TOKEN"
 )
 
 // startSupplyProcess runs the reference supplier with its own listener,
 // memory and credential. The readiness line carries only the bound address.
-func startSupplyProcess(t *testing.T, token string) string {
+func startSupplyProcess(t *testing.T, token string, loseReply bool) string {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(exe, "-test.run=^TestSupplyProcessHost$")
-	cmd.Env = append(os.Environ(), supplyHostReady+"=1", supplyHostToken+"="+token)
+	cmd.Env = append(os.Environ(), supplyHostReady+"=1", supplyHostToken+"="+token,
+		fmt.Sprintf("%s=%t", supplyHostLoseReply, loseReply))
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -77,11 +82,64 @@ func TestSupplyProcessHost(t *testing.T) {
 	}
 	defer listener.Close()
 	supplier := NewServer(token, Inventory{"A-100": {Available: 2, ShipOn: "2026-12-18"}})
-	host := &http.Server{Handler: supplier.Handler(), ReadHeaderTimeout: 5 * time.Second}
+	handler := supplier.Handler()
+	if os.Getenv(supplyHostLoseReply) == "true" {
+		var firstPost atomic.Bool
+		serve := handler
+		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPost && firstPost.CompareAndSwap(false, true) {
+				recorded := httptest.NewRecorder()
+				serve.ServeHTTP(recorded, r)
+				if recorded.Code != http.StatusAccepted {
+					t.Errorf("supplier did not accept the inquiry before the reply was lost: %d", recorded.Code)
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				panic(http.ErrAbortHandler)
+			}
+			serve.ServeHTTP(w, r)
+		})
+	}
+	host := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	if _, err := fmt.Fprintln(os.Stdout, "http://"+listener.Addr().String()); err != nil {
 		t.Fatal(err)
 	}
 	t.Fatal(host.Serve(listener))
+}
+
+// The supplier records acceptance before the connection closes. A positive
+// lookup must keep the journal from releasing a second send.
+func TestLostReplyAcrossProcessBoundary(t *testing.T) {
+	const token = "fixture-process-lost-reply"
+	address := startSupplyProcess(t, token, true)
+	binary := buildCLIBinary(t)
+	dir := t.TempDir()
+	base := []string{"external-call", "-document", publishedDisclosurePath(t),
+		"-binding", writeBinding(t, dir, address), "-operation", "POST:/supply/answers",
+		"-idempotency-key", "LOST-1", "-journal", filepath.Join(dir, "journal.jsonl")}
+	request := append(append([]string(nil), base...), "-input", "inquiry_id=LOST-1",
+		"-input", "item_code=A-100", "-input", "requested_quantity=3")
+	env := []string{callerCredentialEnv + "=" + token}
+	sent, code := runExternalCall(t, binary, env, request...)
+	if code != 0 || !sent.envelope.OK || sent.envelope.Result.Outcome != "transport-error" ||
+		sent.envelope.Result.ExternalEffect != "unknown" || sent.envelope.Result.Retry.Policy != "lookup_first" {
+		t.Fatalf("send: code=%d result=%+v", code, sent.envelope.Result)
+	}
+	assertRerunRefused := func(want string) {
+		t.Helper()
+		run, code := runExternalCall(t, binary, env, append(request, "-rerun")...)
+		if code != 2 || run.envelope.OK || run.envelope.Error == nil || run.envelope.Error.Code != want {
+			t.Fatalf("rerun: code=%d envelope=%+v, want %s", code, run.envelope, want)
+		}
+	}
+	assertRerunRefused("RERUN_REQUIRES_LOOKUP_RESULT")
+	observed, code := runExternalCall(t, binary, env, append(base, "-lookup")...)
+	got := observed.envelope.Result
+	if code != 0 || !observed.envelope.OK || got.Outcome != "lookup-observed" ||
+		got.ExternalEffect != "unknown" || got.Lookup == nil || got.Lookup.Status != http.StatusOK {
+		t.Fatalf("lookup: code=%d result=%+v", code, got)
+	}
+	assertRerunRefused("RERUN_OF_RECEIVED_RESPONSE_REQUIRES_LOOKUP")
 }
 
 // The project adapter reads the published operation, sends the inquiry, then
@@ -89,7 +147,7 @@ func TestSupplyProcessHost(t *testing.T) {
 // owns its inventory and acceptance records in a different address space.
 func TestRemoteProviderAcrossProcessBoundary(t *testing.T) {
 	const token = "fixture-process-supplier"
-	address := startSupplyProcess(t, token)
+	address := startSupplyProcess(t, token, false)
 	request := supplyInquiry{InquiryID: "PROCESS-1", ItemCode: "A-100", RequestedQuantity: 3}
 	want := supplyAnswer{ItemCode: "A-100", AvailableQuantity: 2, ShipOn: "2026-12-18"}
 	ctx := context.Background()

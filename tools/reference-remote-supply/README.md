@@ -21,7 +21,7 @@ go test ./tools/reference-remote-supply
 | `published_chain_test.go` | **出荷CLIの実argv・実終了コード**で、公開文書と導出の同和、取込み、dry-run、202受領、照会、rerun判定（受信済み拒否／通常send重複拒否／結果不明→照会not-found→再送）、401・未知項目、秘密値の非漏洩 |
 | `composition_realization_test.go` | 同一 `composition.Contract` を local実装と遠隔実装で満たす。未pinningの選抜は曖昧として拒否され、pinningは候補＋検証対象を返す。遠隔の失敗は消費側へそのまま伝わり、fallback・自動再試行はしない |
 | `chain_scope_test.go` | 同じ下流キーを使う二つの合成を、別々のローカルHTTP受信先で検証する。各受信先で送信時の冪等キーと照会時のパスを観測し、供給者別のキーが両方で使われることを確認する。資格情報は受信先の想定値との一致だけを記録する。 |
-| `process_host_test.go` | 既存の `composition.Registry` で供給Providerを明示選択し、案件側の参照アダプターを別プロセスの供給Hostに接続する。公開文書で送信を組み立て、202の受付後に結果を照会し、案件側の型で読む。異なる資格情報では401で止まり、回答を返さない。Providerの選択はHTTPへの実行権限を付与しない。 |
+| `process_host_test.go` | 既存の `composition.Registry` で供給Providerを明示選択し、案件側の参照アダプターを別プロセスの供給Hostに接続する。公開文書で送信を組み立て、202の受付後に結果を照会し、案件側の型で読む。異なる資格情報では401で止まり、回答を返さない。Providerの選択はHTTPへの実行権限を付与しない。受信側が照会を記録した後に応答を失うケースでは、実CLIで照会前の再送拒否、照会での記録の観測、その後の再送拒否を検証する。観測は業務確定とみなさない。 |
 
 ## 主張しないこと
 
