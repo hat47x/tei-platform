@@ -51,6 +51,20 @@ type ExplainedDeclaration struct {
 	Citation       SourceCitation `json:"citation"`
 }
 
+// ExplainedOperatorInput places the declared signature beside the assignment
+// this rule made. Type and OfEachRow describe the contract; Binding,
+// BindingAbsentAs, and IfPresent describe the rule. None infer a runtime value.
+type ExplainedOperatorInput struct {
+	Name             string                 `json:"name"`
+	Type             semantic.OperatorInput `json:"type"`
+	OfEachRow        bool                   `json:"ofEachRow,omitempty"`
+	DeclaredAbsentAs string                 `json:"declaredAbsentAs,omitempty"`
+	Bound            bool                   `json:"bound"`
+	Binding          string                 `json:"binding,omitempty"`
+	BindingAbsentAs  string                 `json:"bindingAbsentAs,omitempty"`
+	IfPresent        bool                   `json:"ifPresent,omitempty"`
+}
+
 // ExplainedRule is the reviewable form of one rule: subject, operator,
 // selected implementation, scope and input bindings, with the source position.
 //
@@ -70,8 +84,8 @@ type ExplainedRule struct {
 	ScopeRelation string   `json:"scopeRelation,omitempty"`
 	GroupBy       string   `json:"groupBy,omitempty"`
 	Inputs        []string `json:"inputs,omitempty"`
-	// DeclaredInputs is the Operator signature, not the types of observed values.
-	DeclaredInputs []semantic.OperatorInputDeclaration `json:"declaredInputs,omitempty"`
+	// OperatorInputs keeps the declared signature distinct from this rule's assignment.
+	OperatorInputs []ExplainedOperatorInput `json:"operatorInputs,omitempty"`
 	// Comparison is a read-only hint about present scalar operands, not a decision.
 	Comparison string         `json:"comparison,omitempty"`
 	Line       int            `json:"line"`
@@ -218,6 +232,7 @@ func explainWorkspace(workspace *Workspace, forms []ExplainedForm, expansions []
 			inputs = append(inputs, text)
 		}
 		op := workspace.Operators[rule.OperatorID]
+		operatorInputs := explainOperatorInputs(workspace.Operators[rule.OperatorID], rule.Inputs)
 		implementation := workspace.Implementations[rule.OperatorID]
 		explanation.Rules = append(explanation.Rules, ExplainedRule{
 			ID:             string(rule.Rule.ID),
@@ -227,7 +242,7 @@ func explainWorkspace(workspace *Workspace, forms []ExplainedForm, expansions []
 			Operator:       rule.OperatorID,
 			Implementation: implementation,
 			Comparison:     scalarComparison(rule, op, implementation),
-			DeclaredInputs: append([]semantic.OperatorInputDeclaration(nil), op.Inputs...),
+			OperatorInputs: operatorInputs,
 			Relation:       string(rule.Rule.Relation),
 			ScopeRelation:  rule.ScopeRelation,
 			GroupBy:        rule.GroupBy,
@@ -259,6 +274,31 @@ func explainForms(forms []Form) []ExplainedForm {
 			Col:      form.Col,
 			Children: len(form.Children),
 		})
+	}
+	return out
+}
+
+func explainOperatorInputs(operator semantic.Operator, assignments []RuleInput) []ExplainedOperatorInput {
+	if len(operator.Inputs) == 0 {
+		return nil
+	}
+	byName := make(map[string]RuleInput, len(assignments))
+	for _, assignment := range assignments {
+		byName[assignment.Name] = assignment
+	}
+	out := make([]ExplainedOperatorInput, 0, len(operator.Inputs))
+	for _, declared := range operator.Inputs {
+		input := ExplainedOperatorInput{Name: declared.Name, Type: declared.Type, OfEachRow: declared.OfEachRow, DeclaredAbsentAs: declared.AbsentAs}
+		if assignment, ok := byName[declared.Name]; ok {
+			input.Bound = true
+			input.Binding = assignment.Ref
+			if assignment.Constant != nil {
+				input.Binding = constantText(*assignment.Constant)
+			}
+			input.BindingAbsentAs = assignment.AbsentAs
+			input.IfPresent = assignment.IfPresent
+		}
+		out = append(out, input)
 	}
 	return out
 }
@@ -474,19 +514,32 @@ func (e Explanation) Markdown() string {
 		}
 	}
 	for _, rule := range e.Rules {
-		if len(rule.DeclaredInputs) > 0 {
-			var inputs []string
-			for _, input := range rule.DeclaredInputs {
-				label := input.Name + ": " + string(input.Type)
+		if len(rule.OperatorInputs) > 0 {
+			out.WriteString("\n### Declared operator inputs\n\n| rule | input | contract type | row scope | declared absence | rule assignment | assignment absence | if-present |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n")
+			for _, input := range rule.OperatorInputs {
+				rowScope := "once"
 				if input.OfEachRow {
-					label += " of each row"
+					rowScope = "each relation row"
 				}
-				if input.AbsentAs != "" {
-					label += " (declared absent as " + input.AbsentAs + ")"
+				absence := "not stated"
+				if input.DeclaredAbsentAs != "" {
+					absence = input.DeclaredAbsentAs
 				}
-				inputs = append(inputs, label)
+				assignment := "(unbound)"
+				if input.Bound {
+					assignment = input.Binding
+				}
+				assignmentAbsence := "not stated"
+				if input.BindingAbsentAs != "" {
+					assignmentAbsence = input.BindingAbsentAs
+				}
+				ifPresent := "no"
+				if input.IfPresent {
+					ifPresent = "yes"
+				}
+				fmt.Fprintf(&out, "| `%s` | `%s` | %s | %s | %s | %s | %s | %s |\n",
+					rule.ID, input.Name, input.Type, rowScope, absence, assignment, assignmentAbsence, ifPresent)
 			}
-			fmt.Fprintf(&out, "\n- `%s` declared inputs: %s\n", rule.ID, strings.Join(inputs, "; "))
 		}
 		if rule.Comparison != "" {
 			fmt.Fprintf(&out, "\n- `%s`: `%s` (comparison of present values only)\n", rule.ID, rule.Comparison)

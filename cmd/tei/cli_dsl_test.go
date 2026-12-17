@@ -311,11 +311,13 @@ func TestDslCommandExplainJSONWritesThePacket(t *testing.T) {
 		Rules []struct {
 			ID             string   `json:"id"`
 			Inputs         []string `json:"inputs"`
-			DeclaredInputs []struct {
+			OperatorInputs []struct {
 				Name      string `json:"name"`
 				Type      string `json:"type"`
 				OfEachRow bool   `json:"ofEachRow"`
-			} `json:"declaredInputs"`
+				Bound     bool   `json:"bound"`
+				Binding   string `json:"binding"`
+			} `json:"operatorInputs"`
 		} `json:"rules"`
 	}
 	if err := json.Unmarshal(out.Bytes(), &packet); err != nil {
@@ -334,9 +336,9 @@ func TestDslCommandExplainJSONWritesThePacket(t *testing.T) {
 		if len(rule.Inputs) != 2 || rule.Inputs[0] != "value=demo.line.qty" || rule.Inputs[1] != "limit=demo.line.cap" {
 			t.Fatalf("unexpected bindings: %+v", rule.Inputs)
 		}
-		inputs := rule.DeclaredInputs
-		if len(inputs) != 2 || inputs[0].Name != "value" || inputs[0].Type != "number" || !inputs[0].OfEachRow ||
-			inputs[1].Name != "limit" || inputs[1].Type != "number" || inputs[1].OfEachRow {
+		inputs := rule.OperatorInputs
+		if len(inputs) != 2 || inputs[0].Name != "value" || inputs[0].Type != "number" || !inputs[0].OfEachRow || !inputs[0].Bound || inputs[0].Binding != "demo.line.qty" ||
+			inputs[1].Name != "limit" || inputs[1].Type != "number" || inputs[1].OfEachRow || !inputs[1].Bound || inputs[1].Binding != "demo.line.cap" {
 			t.Fatalf("unexpected declared signature: %+v", inputs)
 		}
 		return

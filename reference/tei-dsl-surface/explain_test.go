@@ -148,15 +148,19 @@ func TestExplainSourceShowsRuleMeaning(t *testing.T) {
 	if line.ScopeRelation != "demo.ticket.lines" {
 		t.Fatalf("scope=%q", line.ScopeRelation)
 	}
-	if len(note.DeclaredInputs) != 2 || note.DeclaredInputs[0].Name != "value" || note.DeclaredInputs[0].Type != "text" ||
-		note.DeclaredInputs[1].Name != "limit" || note.DeclaredInputs[1].Type != "number" {
-		t.Fatalf("declared inputs must describe the signature, not the bindings: %+v", note.DeclaredInputs)
+	if len(note.OperatorInputs) != 2 || note.OperatorInputs[0].Name != "value" || note.OperatorInputs[0].Type != "text" ||
+		note.OperatorInputs[1].Name != "limit" || note.OperatorInputs[1].Type != "number" {
+		t.Fatalf("declared inputs must describe the signature, not the bindings: %+v", note.OperatorInputs)
 	}
-	if len(line.DeclaredInputs) != 2 || !line.DeclaredInputs[0].OfEachRow || line.DeclaredInputs[1].OfEachRow {
-		t.Fatalf("declared input row scope: %+v", line.DeclaredInputs)
+	if len(line.OperatorInputs) != 2 || !line.OperatorInputs[0].OfEachRow || line.OperatorInputs[1].OfEachRow {
+		t.Fatalf("declared input row scope: %+v", line.OperatorInputs)
 	}
-	if !strings.Contains(explanation.Markdown(), "`demo.line.qty_at_most` declared inputs: value: number of each row; limit: number") {
+	markdown := explanation.Markdown()
+	if !strings.Contains(markdown, "| `demo.line.qty_at_most` | `value` | number | each relation row | not stated | demo.line.qty | not stated | no |") {
 		t.Fatal("Markdown omitted the declared signature or its row scope")
+	}
+	if !strings.Contains(markdown, "| `demo.line.qty_at_most` | `limit` | number | once | not stated | demo.line.cap | not stated | no |") {
+		t.Fatal("Markdown omitted the named limit binding")
 	}
 }
 
