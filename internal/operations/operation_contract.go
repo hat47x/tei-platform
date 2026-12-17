@@ -3,6 +3,7 @@ package operations
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"tei/internal/application"
 	"tei/internal/core"
@@ -356,6 +357,7 @@ func mappingForOperation(world ir.World, applicationID, dataID core.CanonicalID)
 	var mappings []persistence.Mapping
 	var aliases []application.DatabaseRequirement
 	seenAliases := map[core.LocalName]bool{}
+	aliasesOf := map[core.CanonicalID][]string{}
 	for _, alias := range app.Databases {
 		for _, mapping := range persistenceForDatabase(world.Persistence, alias.TargetDatabase) {
 			if mapping.SemanticData != dataID {
@@ -372,6 +374,7 @@ func mappingForOperation(world ir.World, applicationID, dataID core.CanonicalID)
 			if !already {
 				mappings = append(mappings, duplicate)
 			}
+			aliasesOf[mapping.ID] = append(aliasesOf[mapping.ID], string(alias.Alias))
 			if !seenAliases[alias.Alias] {
 				seenAliases[alias.Alias] = true
 				aliases = append(aliases, alias)
@@ -387,10 +390,23 @@ func mappingForOperation(world ir.World, applicationID, dataID core.CanonicalID)
 	case len(mappings) > 1:
 		return semantic.Data{}, persistence.Mapping{}, nil, &ValidationFailure{
 			Stage: StageLoad,
-			Err:   fmt.Errorf("data %s has more than one persistence mapping reachable through application %s's database aliases, so no contract can choose one", dataID, applicationID),
+			Err:   fmt.Errorf("data %s has more than one persistence mapping reachable through application %s's database aliases (%s), so no contract can choose one", dataID, applicationID, describeReachableMappings(mappings, aliasesOf)),
 		}
 	}
 	return data, mappings[0], aliases, nil
+}
+
+// describeReachableMappings names each reachable mapping with the aliases that
+// reach it, sorted so the sentence is deterministic.
+func describeReachableMappings(mappings []persistence.Mapping, aliasesOf map[core.CanonicalID][]string) string {
+	parts := make([]string, 0, len(mappings))
+	for _, mapping := range mappings {
+		aliases := append([]string(nil), aliasesOf[mapping.ID]...)
+		sort.Strings(aliases)
+		parts = append(parts, fmt.Sprintf("mapping %s via alias %s", mapping.ID, strings.Join(aliases, ", ")))
+	}
+	sort.Strings(parts)
+	return strings.Join(parts, "; ")
 }
 
 // checkOperationDirection refuses a standard contract whose operation kind does
