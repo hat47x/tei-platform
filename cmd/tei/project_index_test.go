@@ -402,7 +402,31 @@ func TestProjectIndexRecordedUnchangedMapIsCurrent(t *testing.T) {
 }
 
 func TestProjectIndexRecordedDetectsIndexOnlyNavigationChanges(t *testing.T) {
-	root := filepath.Join(testRepositoryRoot(t), "testdata", "project-index", "nested")
+	// Work on an isolated copy: the repository-health job runs the full suite
+	// before clean-check E2E tests, so modifying a tracked fixture leaks into
+	// unrelated packages and makes their fail-closed checks reject the checkout.
+	root := t.TempDir()
+	source := filepath.Join(testRepositoryRoot(t), "testdata", "project-index", "nested")
+	if err := filepath.WalkDir(source, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(source, path)
+		if err != nil {
+			return err
+		}
+		dest := filepath.Join(root, rel)
+		if entry.IsDir() {
+			return os.MkdirAll(dest, 0o755)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(dest, data, 0o644)
+	}); err != nil {
+		t.Fatalf("copy nested project-index fixture: %v", err)
+	}
 	recorded := recordProjectIndexMap(t, root)
 	indexPath := filepath.Join(root, "semantic", "index.tei.md")
 	original, err := os.ReadFile(indexPath)
