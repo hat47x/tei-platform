@@ -26,7 +26,7 @@ func TestLowerSourceRetainsDistinctFilePositions(t *testing.T) {
 		wantFile string
 		ws       *Workspace
 	}{{"sales-a.dsl", first}, {"sales-b.dsl", second}} {
-		foundData, foundRule := false, false
+		foundData := false
 		for _, role := range tc.ws.Roles {
 			if role.Subject == "sales.record" && role.Role == RoleData {
 				foundData = true
@@ -35,16 +35,28 @@ func TestLowerSourceRetainsDistinctFilePositions(t *testing.T) {
 				}
 			}
 		}
+		var ruleFound bool
 		for _, rule := range tc.ws.Rules {
 			if rule.Rule.ID == "sales.record.qty_positive" {
-				foundRule = true
+				ruleFound = true
 				if rule.Source.File != tc.wantFile || rule.Source.Line != 6 || rule.Source.Col != 1 {
 					t.Errorf("rule source=%+v want file=%q at 6:1", rule.Source, tc.wantFile)
 				}
 			}
 		}
-		if !foundData || !foundRule {
-			t.Errorf("%s missing expected source records: data=%v rule=%v", tc.wantFile, foundData, foundRule)
+		if !foundData || !ruleFound {
+			t.Errorf("%s missing expected source records: data=%v rule=%v", tc.wantFile, foundData, ruleFound)
+		}
+		packet := ExplainWorkspace(tc.ws)
+		var explained *ExplainedDeclaration
+		for i := range packet.Declarations {
+			if packet.Declarations[i].Subject == "sales.record" && packet.Declarations[i].Role == RoleData {
+				explained = &packet.Declarations[i]
+				break
+			}
+		}
+		if explained == nil || explained.Citation.Found || explained.Line != 3 || explained.Col != 1 {
+			t.Errorf("non-indexed explanation should keep reader position without implying file identity: %+v", explained)
 		}
 	}
 }
