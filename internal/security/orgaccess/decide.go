@@ -151,6 +151,11 @@ func DecideApproval(data Dataset, delegations []Delegation, req ApprovalRequest)
 		if !candidates.HasCandidate(delegation.Grantor) {
 			continue
 		}
+		// The grantor remains the decision principal for eligibility. A
+		// delegation does not bypass role-based separation of duties.
+		if hasActiveRole(data, delegation.Grantor, req.Policy.ExcludedRoles, req.AsOf) {
+			continue
+		}
 		if delegation.Grantor == req.Case.Applicant {
 			continue
 		}

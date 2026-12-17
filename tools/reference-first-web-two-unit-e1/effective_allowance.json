@@ -163,10 +163,6 @@
     "tei/reference/web-composition/go-host": [
       "code",
       "type-descriptor"
-    ],
-    "tei/tools/reference-first-web-target/sharedprojection": [
-      "code",
-      "type-descriptor"
     ]
   },
   "json-api": {
@@ -370,10 +366,6 @@
       "type-descriptor"
     ],
     "tei/reference/web-composition/go-host": [
-      "code",
-      "type-descriptor"
-    ],
-    "tei/tools/reference-first-web-target/sharedprojection": [
       "code",
       "type-descriptor"
     ]
