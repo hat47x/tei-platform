@@ -6,6 +6,29 @@ import (
 	"tei/internal/plugin"
 )
 
+// ProjectResolverOutcome reports the outcome of a resolution the caller already
+// performed. An empty selection with no error is resolved, not a scan failure.
+func ProjectResolverOutcome(err error) ResolverOutcome {
+	out := ResolverOutcome{Resolved: err == nil}
+	if err != nil {
+		out.addReasons(resolverReasons(err))
+	}
+	return out
+}
+
+func (out *ResolverOutcome) addReasons(reasons []ResolverReason) {
+	out.Reasons = append(out.Reasons, reasons...)
+	out.ReasonCodes = resolverReasonCodes(out.Reasons)
+}
+
+func resolverReasonCodes(reasons []ResolverReason) []string {
+	codes := make([]string, 0, len(reasons))
+	for _, reason := range reasons {
+		codes = append(codes, reason.ManagementCode)
+	}
+	return sortedUnique(codes)
+}
+
 // resolverReasons maps the resolver's own refusal codes to the management
 // vocabulary. The mapping lives here, once, so the two vocabularies cannot
 // both claim to be the reason for the same fact. The resolver's code is
