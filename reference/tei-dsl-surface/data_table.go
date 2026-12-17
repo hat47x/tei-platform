@@ -26,12 +26,16 @@ func ReadDataTables(src string) ([]Form, []Diagnostic) {
 	seenNamespace := map[string]bool{}
 	var diags []Diagnostic
 	for _, table := range doc.Tables {
+		if len(table.Words) == 0 || table.Words[0].Text != "data" {
+			continue // Other marked tables belong to their respective readers.
+		}
 		parsed, err := syntax.ParseDataTable(table)
 		if err != nil {
-			// Tables that are not Data tables belong to another reader
-			// (examples, decisions, settings); only a table the product parses
-			// as a Data table is this reader's concern. Its error is not a
-			// refusal here.
+			pos := table.Mark.Start
+			if parseErr, ok := err.(*syntax.ParseError); ok {
+				pos = parseErr.Pos
+			}
+			diags = append(diags, Diagnostic{Code: "E_DATA_TABLE_PARSE", Message: err.Error(), Line: pos.Line, Col: pos.Column})
 			continue
 		}
 		ns := string(parsed.Namespace)
@@ -41,8 +45,9 @@ func ReadDataTables(src string) ([]Form, []Diagnostic) {
 				Kind:     FormList,
 				Children: []Form{{Kind: FormSymbol, Text: "namespace"}, {Kind: FormSymbol, Text: ns}},
 				Inline:   2,
-				Line:     1,
-				Col:      1,
+				Line:     parsed.NamespaceSpan.Start.Line,
+				Col:      parsed.NamespaceSpan.Start.Column,
+				Span:     tableFormSpan(parsed.NamespaceSpan),
 			})
 		}
 		tableForms, dgs := dataTableForms(parsed)
@@ -53,6 +58,16 @@ func ReadDataTables(src string) ([]Form, []Diagnostic) {
 		dataForms = append(dataForms, tableForms...)
 	}
 	return append(namespaceForms, dataForms...), diags
+}
+
+func tableFormSpan(a syntax.Anchor) Span {
+	return Span{Start: a.Start.Offset, End: a.End.Offset}
+}
+
+// Use only the parser's physical anchors; synthetic keywords have no span.
+func anchorTableForm(form *Form, a syntax.Anchor) {
+	form.Line, form.Col = a.Start.Line, a.Start.Column
+	form.Span = tableFormSpan(a)
 }
 
 func dataTableForms(parsed syntax.DataTableAuthoring) ([]Form, []Diagnostic) {
@@ -69,15 +84,20 @@ func dataTableForms(parsed syntax.DataTableAuthoring) ([]Form, []Diagnostic) {
 			{Kind: FormSymbol, Text: data.Symbol},
 		},
 		Inline: 2,
-		Line:   1,
-		Col:    1,
+		Line:   parsed.SymbolSpan.Start.Line,
+		Col:    parsed.SymbolSpan.Start.Column,
+		Span:   tableFormSpan(parsed.SymbolSpan),
 	}
-	for _, attr := range data.Attributes {
-		attrForm, dg := dataTableAttributeForm(attr)
+	for _, attr := range parsed.Attributes {
+		attrForm, dg := dataTableAttributeForm(attr.Value)
 		if dg != nil {
+			dg.Line, dg.Col = attr.SymbolSpan.Start.Line, attr.SymbolSpan.Start.Column
 			diags = append(diags, *dg)
 			continue
 		}
+		anchorTableForm(&attrForm, attr.SymbolSpan)
+		anchorTableForm(&attrForm.Children[1], attr.SymbolSpan)
+		anchorTableForm(&attrForm.Children[3], attr.TypeSpan)
 		dataForm.Children = append(dataForm.Children, attrForm)
 	}
 	if len(diags) > 0 {

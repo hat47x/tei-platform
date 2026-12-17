@@ -114,6 +114,45 @@ func TestDataTableWithoutRequiredColumn(t *testing.T) {
 	}
 }
 
+func TestDataTableExplanationPointsToOriginalCells(t *testing.T) {
+	src := "# 項目\n\n<!-- tei: data OrderLine in sales -->\n| attribute | type |\n| --- | --- |\n| quantity | std.integer |\n"
+	forms, err := ReadMarkdown(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(forms) != 2 || len(forms[1].Children) != 3 {
+		t.Fatalf("unexpected table forms: %+v", forms)
+	}
+	for _, tc := range []struct {
+		form      Form
+		text      string
+		line, col int
+	}{
+		{forms[0], "sales", 3, 29},
+		{forms[1], "OrderLine", 3, 16},
+		{forms[1].Children[2], "quantity", 6, 3},
+		{forms[1].Children[2].Children[3], "std.integer", 6, 14},
+	} {
+		f := tc.form
+		if f.Line != tc.line || f.Col != tc.col || f.Span.Start != strings.Index(src, tc.text) || f.Span.End != f.Span.Start+len(tc.text) {
+			t.Errorf("%s: got %d:%d %+v", tc.text, f.Line, f.Col, f.Span)
+		}
+	}
+	e := ExplainForms(forms)
+	if len(e.Diagnostics) != 0 || len(e.Forms) != 2 || e.Forms[1].Line != 3 || e.Forms[1].Col != 16 {
+		t.Fatalf("explanation lost the Data source location: %+v", e)
+	}
+}
+
+func TestInvalidMarkedDataTableIsNotSilentlyDropped(t *testing.T) {
+	src := "<!-- tei: data D in demo -->\n| attribute | type |\n| --- | --- |\n| a | string |\n\n```tei\nnamespace demo\ndata Other\n  attribute a std.text\n```\n"
+	_, err := ReadMarkdown(src)
+	ds, ok := err.(*Diagnostics)
+	if !ok || len(ds.Items) != 1 || ds.Items[0].Code != "E_DATA_TABLE_PARSE" || ds.Items[0].Line != 4 || ds.Items[0].Col != 7 {
+		t.Fatalf("expected refusal at the invalid type cell, got %v", err)
+	}
+}
+
 func debugData(w *Workspace) string {
 	b, _ := json.Marshal(w.Namespace.Data)
 	return string(b)

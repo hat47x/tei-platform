@@ -74,6 +74,10 @@ var producedDiagnosticCases = map[string]func(t *testing.T) *Diagnostics{
 	"E_MAP_TARGET": func(t *testing.T) *Diagnostics {
 		return lowerError(t, "namespace demo\ndata D\n  attribute a std.text\nmap qty as Qty\n")
 	},
+	"E_DATA_TABLE_PARSE": func(t *testing.T) *Diagnostics {
+		_, dgs := ReadDataTables("<!-- tei: data D in demo -->\n| attribute | type |\n| --- | --- |\n| a | string |\n")
+		return &Diagnostics{Items: dgs}
+	},
 	"E_MARKDOWN_SCAN": func(t *testing.T) *Diagnostics {
 		_, dgs := ReadDataTables("```tei\nnamespace demo\n")
 		if len(dgs) == 0 {
