@@ -4,10 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
+	"time"
 )
 
 func validRun(method string, index int, ttfwc float64) Run {
@@ -109,132 +110,218 @@ func TestRecordPreservesUnfinishedTrialWithoutCompletionTime(t *testing.T) {
 	}
 }
 
-func TestRecordConcurrentSameIndexPublishesOnlyCompleteJSON(t *testing.T) {
-	for attempt := 0; attempt < 4; attempt++ {
-		t.Run(fmt.Sprintf("attempt-%d", attempt), func(t *testing.T) {
-			dir := t.TempDir()
-			const contenders = 32
-			inputs := make([]string, contenders)
-			for i := range inputs {
-				input := filepath.Join(t.TempDir(), fmt.Sprintf("run-%d.json", i))
-				// A large evidence payload widens the write window if a partial
-				// final JSON were ever made visible before it was complete.
-				run := validRun("tei", 1, float64(60+i))
-				run.Completion.Evidence = []string{strings.Repeat("evidence-", 32768)}
-				raw, err := json.MarshalIndent(run, "", "  ")
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(input, raw, 0o600); err != nil {
-					t.Fatal(err)
-				}
-				inputs[i] = input
-			}
-
-			start := make(chan struct{})
-			results := make(chan error, contenders)
-			var wg sync.WaitGroup
-			for _, input := range inputs {
-				wg.Add(1)
-				go func(input string) {
-					defer wg.Done()
-					<-start
-					_, err := Record(input, dir)
-					results <- err
-				}(input)
-			}
-			close(start)
-			wg.Wait()
-			close(results)
-			published, refused := 0, 0
-			for err := range results {
-				switch {
-				case err == nil:
-					published++
-				case strings.Contains(err.Error(), "already exists; refusing to replace recorded trial"):
-					refused++
-				default:
-					t.Fatalf("unexpected Record error: %v", err)
-				}
-			}
-			if published != 1 || refused != contenders-1 {
-				t.Fatalf("published=%d refused=%d", published, refused)
-			}
-			files, err := os.ReadDir(dir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, entry := range files {
-				if strings.HasSuffix(entry.Name(), ".json") {
-					if _, err := readRun(filepath.Join(dir, entry.Name())); err != nil {
-						t.Fatalf("published JSON is partial or invalid: %v", err)
-					}
-				}
-			}
-		})
+func TestRecordProcessWorker(t *testing.T) {
+	if os.Getenv("TEI_BENCHMARK_RECORD_WORKER") != "1" {
+		return
+	}
+	input := os.Getenv("TEI_BENCHMARK_RECORD_INPUT")
+	outDir := os.Getenv("TEI_BENCHMARK_RECORD_DIR")
+	if _, err := Record(input, outDir); err != nil {
+		t.Fatal(err)
 	}
 }
 
-func TestRecordConcurrentSameIndexPreservesSingleTrial(t *testing.T) {
-	for attempt := 0; attempt < 4; attempt++ {
-		t.Run(fmt.Sprintf("attempt-%d", attempt), func(t *testing.T) {
-			dir := t.TempDir()
-			const contenders = 24
-			inputs := make([]string, contenders)
-			for i := range inputs {
-				input := filepath.Join(t.TempDir(), fmt.Sprintf("run-%d.json", i))
-				raw, err := json.MarshalIndent(validRun("tei", 1, float64(60+i)), "", "  ")
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(input, raw, 0o600); err != nil {
-					t.Fatal(err)
-				}
-				inputs[i] = input
-			}
-
-			start := make(chan struct{})
-			results := make(chan error, contenders)
-			var wg sync.WaitGroup
-			for _, input := range inputs {
-				wg.Add(1)
-				go func(input string) {
-					defer wg.Done()
-					<-start
-					_, err := Record(input, dir)
-					results <- err
-				}(input)
-			}
-			close(start)
-			wg.Wait()
-			close(results)
-			succeeded, refused := 0, 0
-			for err := range results {
-				switch {
-				case err == nil:
-					succeeded++
-				case strings.Contains(err.Error(), "already exists; refusing to replace recorded trial"):
-					refused++
-				default:
-					t.Fatalf("unexpected Record error: %v", err)
-				}
-			}
-			if succeeded != 1 || refused != contenders-1 {
-				t.Fatalf("successes=%d refusals=%d, want 1 and %d", succeeded, refused, contenders-1)
-			}
-			files, err := os.ReadDir(dir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(files) != 1 {
-				t.Fatalf("record files=%d, want one immutable trial", len(files))
-			}
-			stored, err := readRun(filepath.Join(dir, files[0].Name()))
-			if err != nil || stored.RunIndex != 1 {
-				t.Fatalf("stored trial is invalid: run=%+v err=%v", stored, err)
-			}
-		})
+func TestRecordRefusesReplacingValidRunIndex(t *testing.T) {
+	dir := t.TempDir()
+	first := filepath.Join(t.TempDir(), "first.json")
+	second := filepath.Join(t.TempDir(), "second.json")
+	for _, input := range []struct {
+		path string
+		run  Run
+	}{
+		{first, validRun("tei", 1, 60)},
+		{second, validRun("tei", 1, 120)},
+	} {
+		raw, err := json.MarshalIndent(input.run, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(input.path, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
+	if _, err := Record(first, dir); err != nil {
+		t.Fatal(err)
+	}
+	storedPath := filepath.Join(dir, "add-master-tei-1.json")
+	before, err := os.ReadFile(storedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Record(second, dir); err == nil || !strings.Contains(err.Error(), "already exists") || !strings.Contains(err.Error(), "endedAt "+validRun("tei", 1, 60).EndedAt) {
+		t.Fatalf("expected duplicate refusal identifying the first record, got %v", err)
+	}
+	after, err := os.ReadFile(storedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Fatalf("the original run was replaced")
+	}
+}
+
+func TestRecordExplainsInvalidExistingRunIndex(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "add-master-tei-1.json")
+	bad := []byte("{truncated")
+	if err := os.WriteFile(path, bad, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	input := filepath.Join(t.TempDir(), "run.json")
+	raw, err := json.MarshalIndent(validRun("tei", 1, 60), "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(input, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Record(input, dir); err == nil || !strings.Contains(err.Error(), "invalid record at") || !strings.Contains(err.Error(), "quarantine that file before retrying") {
+		t.Fatalf("expected actionable invalid-record refusal, got %v", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(bad) {
+		t.Fatalf("invalid prior record was modified: %s", after)
+	}
+}
+
+func TestRecordCrossProcessSameIndexPublishesOnlyCompleteTrial(t *testing.T) {
+	dir := t.TempDir()
+	inputs := []string{}
+	for i := 0; i < 4; i++ {
+		input := filepath.Join(t.TempDir(), fmt.Sprintf("run-%d.json", i))
+		run := validRun("tei", 1, float64(60+i))
+		run.Completion.Evidence = []string{strings.Repeat("cross-process-evidence-", 65536)}
+		raw, err := json.MarshalIndent(run, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(input, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		inputs = append(inputs, input)
+	}
+
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	type result struct {
+		output []byte
+		err    error
+	}
+	results := make(chan result, len(inputs))
+	for _, input := range inputs {
+		cmd := exec.Command(executable, "-test.run=^TestRecordProcessWorker$")
+		cmd.Env = append(withoutRecordWorkerEnv(os.Environ()), "TEI_BENCHMARK_RECORD_WORKER=1", "TEI_BENCHMARK_RECORD_INPUT="+input, "TEI_BENCHMARK_RECORD_DIR="+dir)
+		go func(cmd *exec.Cmd) {
+			<-start
+			output, err := cmd.CombinedOutput()
+			results <- result{output: output, err: err}
+		}(cmd)
+	}
+
+	scan := func() error {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if filepath.Ext(entry.Name()) == ".json" {
+				if _, err := readRun(filepath.Join(dir, entry.Name())); err != nil {
+					return fmt.Errorf("visible run JSON is incomplete: %w", err)
+				}
+			}
+		}
+		return nil
+	}
+	stopReader := make(chan struct{})
+	readerReady := make(chan struct{})
+	readerDone := make(chan struct{})
+	readerErr := make(chan error, 1)
+	go func() {
+		defer close(readerDone)
+		if err := scan(); err != nil {
+			readerErr <- err
+			close(readerReady)
+			return
+		}
+		close(readerReady)
+		ticker := time.NewTicker(time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopReader:
+				return
+			case <-ticker.C:
+				if err := scan(); err != nil {
+					readerErr <- err
+					return
+				}
+			}
+		}
+	}()
+	<-readerReady
+	close(start)
+
+	published, refused := 0, 0
+	for range inputs {
+		result := <-results
+		if result.err == nil {
+			published++
+		} else if strings.Contains(string(result.output), "already exists") {
+			refused++
+		} else {
+			t.Fatalf("unexpected child result: err=%v output=%s", result.err, result.output)
+		}
+	}
+	close(stopReader)
+	<-readerDone
+	select {
+	case err := <-readerErr:
+		t.Fatal(err)
+	default:
+	}
+	if err := scan(); err != nil {
+		t.Fatal(err)
+	}
+	if published != 1 || refused != len(inputs)-1 {
+		t.Fatalf("published=%d refused=%d", published, refused)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jsonFiles := 0
+	for _, entry := range entries {
+		if filepath.Ext(entry.Name()) != ".json" {
+			continue
+		}
+		jsonFiles++
+		run, err := readRun(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			t.Fatalf("final run is invalid: %v", err)
+		}
+		if run.Metrics.TTFWCSeconds < 60 || run.Metrics.TTFWCSeconds >= float64(60+len(inputs)) {
+			t.Fatalf("final record does not match submitted input: %+v", run)
+		}
+	}
+	if jsonFiles != 1 {
+		t.Fatalf("published JSON count=%d, want exactly one", jsonFiles)
+	}
+}
+
+func withoutRecordWorkerEnv(env []string) []string {
+	filtered := make([]string, 0, len(env))
+	for _, value := range env {
+		if !strings.HasPrefix(value, "TEI_BENCHMARK_RECORD_") {
+			filtered = append(filtered, value)
+		}
+	}
+	return filtered
 }
 
 func TestRecordRejectsReplacingAnExistingRunIndex(t *testing.T) {
@@ -264,7 +351,7 @@ func TestRecordRejectsReplacingAnExistingRunIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Record(second, dir); err == nil || err.Error() != "task add-master method tei runIndex 1 already exists; refusing to replace recorded trial" {
+	if _, err := Record(second, dir); err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("expected duplicate refusal, got %v", err)
 	}
 	after, err := os.ReadFile(storedPath)
