@@ -50,6 +50,53 @@ go run ./tools/repository-workflow-inventory -check
 | `TestFieldValueReportsAMissingName` | `name:` が無いファイルは `(no name field)` |
 | `TestRenderSortsByFileName` | 並びはファイル名順（ディレクトリ順に依存しない） |
 
+## 振る舞い仕様（README駆動BDD）
+
+この節は、コミット済みの索引が**ワークフローからの生成物と一致したときだけ `ok` を出し、ずれを成功と読ませない**ことを、実行可能な例で固定する。方法と限界は[README駆動BDD](../../docs/readme-driven-bdd.md)を参照する。次のコマンドで検査する。
+
+```bash
+go run ./tools/readme-bdd -readme tools/repository-workflow-inventory/README.md
+```
+
+| 制約ID | 業務上の制約 | 独立Expectedの由来 |
+| --- | --- | --- |
+| V1 | `.github/workflows/README.md` が現在のワークフローからの生成物と一致したときだけ `ok` を出し、終了コード0で終わる | §使い方の「ずれていれば exit 1」と§検査の `TestWorkflowReadmeMatchesTheWorkflowFiles`（2026-12-15に実測: 標準出力1行 `ok`・終了コード0） |
+| V2 | 索引は生成物であり、手で編集しないことと、作り直すコマンドを索引自身が述べる | §なぜ生成なのかと、生成物の冒頭（2026-12-15実測: 冒頭が `# GitHub Actions のワークフロー`、`この表は手で編集しません`・`-write` の記述を含む） |
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "V1-index-matches-workflows",
+  "constraint": "V1",
+  "kind": "normal",
+  "cwd": ".",
+  "argv": ["go", "run", "./tools/repository-workflow-inventory", "-check"],
+  "timeoutSeconds": 300,
+  "expect": {
+    "exitCode": 0,
+    "stdoutEndsWith": "ok"
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "V2-index-says-it-is-generated",
+  "constraint": "V2",
+  "kind": "boundary",
+  "cwd": ".",
+  "argv": ["go", "run", "./tools/repository-workflow-inventory"],
+  "timeoutSeconds": 300,
+  "expect": {
+    "exitCode": 0,
+    "stdoutContains": ["# GitHub Actions のワークフロー", "この表は手で編集しません", "repository-workflow-inventory -write"]
+  }
+}
+```
+
+`-check` が0で終わることは「索引が最新である」ことだけを言う。索引は生成物であり、**ワークフローが実際に何を検査するかは索引に載らない**（§限界のとおり `paths:` の中身・`on:` の入れ子・入力・cron は載せない）。ここでの `ok` を、CIの網羅性や各ワークフローの正しさの証明と読んではならない。
+
 ## 限界
 
 - **`paths:` の中身は載せません**（有無だけ）。どのパスで起動するかは各ファイルを読む必要があります。
