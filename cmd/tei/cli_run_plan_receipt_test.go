@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -134,6 +135,26 @@ func TestRunPlanUnreadableLifecycleDoesNotAnswerNotApplied(t *testing.T) {
 	resolution, err := resolve(context.Background(), "sales.quote")
 	if resolution != "" || err == nil || !strings.Contains(err.Error(), "-lifecycle") {
 		t.Fatalf("unreadable lifecycle must block: resolution=%q err=%v", resolution, err)
+	}
+}
+
+func TestRunPlanExecuteRefusesUnreadableRequestedLifecycle(t *testing.T) {
+	root := receiptWorkspace(t)
+	path := filepath.Join(t.TempDir(), "lifecycle.json")
+	runLog := filepath.Join(t.TempDir(), "run.jsonl")
+	if err := os.WriteFile(path, []byte(`{`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, envelope := runRunPlan(t, runPlanInputs{
+		Workspace: root, Plan: "quote_plan", Inputs: []string{"quote_id=Q1"},
+		OperationInputs: []string{"quote=Q1"}, Application: "app",
+		RunLogPath: runLog, LifecyclePath: path, Execute: true,
+	})
+	if code == 0 || !strings.Contains(fmt.Sprint(envelope), "-lifecycle") {
+		t.Fatalf("explicit unreadable lifecycle must refuse execution: code=%d envelope=%v", code, envelope)
+	}
+	if _, err := os.Stat(runLog); !os.IsNotExist(err) {
+		t.Fatalf("refused execution must not start a run: stat error=%v", err)
 	}
 }
 
