@@ -26,7 +26,7 @@ type Environment struct {
 }
 
 type Metrics struct {
-	TTFWCSeconds         float64 `json:"ttfwcSeconds"`
+	TTFWCSeconds         float64 `json:"ttfwcSeconds,omitempty"`
 	HumanInterventions   int     `json:"humanInterventions"`
 	RevalidationRequired int     `json:"revalidationRequired"`
 	RevalidationRun      int     `json:"revalidationRun"`
@@ -125,8 +125,8 @@ func Validate(run Run) error {
 			return fmt.Errorf("%s is required", name)
 		}
 	}
-	if run.Metrics.TTFWCSeconds <= 0 {
-		return fmt.Errorf("ttfwcSeconds must be positive")
+	if run.Metrics.TTFWCSeconds < 0 || (run.Completion.Met && run.Metrics.TTFWCSeconds == 0) {
+		return fmt.Errorf("ttfwcSeconds must be positive when completion is met and must not be negative")
 	}
 	if run.Metrics.TTFWCSeconds > ended.Sub(started).Seconds()+1 {
 		return fmt.Errorf("ttfwcSeconds exceeds the recorded duration")
