@@ -29,7 +29,7 @@ const (
 
 // startSupplyProcess runs the reference supplier with its own listener,
 // memory and credential. The readiness line carries only the bound address.
-func startSupplyProcess(t *testing.T, token string, loseReply bool) (string, <-chan string) {
+func startSupplyProcess(t *testing.T, token string, lostReply string) (string, <-chan string) {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
@@ -37,7 +37,7 @@ func startSupplyProcess(t *testing.T, token string, loseReply bool) (string, <-c
 	}
 	cmd := exec.Command(exe, "-test.run=^TestSupplyProcessHost$")
 	cmd.Env = append(os.Environ(), supplyHostReady+"=1", supplyHostToken+"="+token,
-		fmt.Sprintf("%s=%t", supplyHostLoseReply, loseReply))
+		supplyHostLoseReply+"="+lostReply)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -98,11 +98,17 @@ func TestSupplyProcessHost(t *testing.T) {
 		Name: "process-supplier", Revision: "offer-1", QuoteValidUntil: "2026-12-25",
 	})
 	handler := supplier.Handler()
-	if os.Getenv(supplyHostLoseReply) == "true" {
+	if loss := os.Getenv(supplyHostLoseReply); loss != "" {
+		if loss != "before-acceptance" && loss != "after-acceptance" {
+			t.Fatal("invalid fixture reply loss mode")
+		}
 		var firstPost atomic.Bool
 		serve := handler
 		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodPost && firstPost.CompareAndSwap(false, true) {
+				if loss == "before-acceptance" {
+					panic(http.ErrAbortHandler)
+				}
 				recorded := httptest.NewRecorder()
 				serve.ServeHTTP(recorded, r)
 				if recorded.Code != http.StatusAccepted {
@@ -130,7 +136,7 @@ func TestSupplyProcessHost(t *testing.T) {
 // lookup must keep the journal from releasing a second send.
 func TestLostReplyAcrossProcessBoundary(t *testing.T) {
 	const token = "fixture-process-lost-reply"
-	address, methods := startSupplyProcess(t, token, true)
+	address, methods := startSupplyProcess(t, token, "after-acceptance")
 	binary := buildCLIBinary(t)
 	dir := t.TempDir()
 	// Give the consumer only the freshly derived public document. The host
@@ -162,7 +168,7 @@ func TestLostReplyAcrossProcessBoundary(t *testing.T) {
 
 	// A second supplier could legitimately have no record under the same key.
 	// Its not-found must not clear the first supplier's unresolved attempt.
-	otherAddress, otherMethods := startSupplyProcess(t, token, false)
+	otherAddress, otherMethods := startSupplyProcess(t, token, "")
 	otherArgs := []string{"external-call", "-document", document,
 		"-binding", writeBinding(t, t.TempDir(), otherAddress), "-operation", "POST:/supply/answers",
 		"-idempotency-key", "LOST-1", "-lookup"}
@@ -230,6 +236,60 @@ func TestLostReplyAcrossProcessBoundary(t *testing.T) {
 	assertSupplierMethods(t, methods, http.MethodPost, http.MethodGet, http.MethodGet)
 }
 
+// This fixture drops the first request before recording acceptance. Its
+// lookup reads that same acceptance store, not a different supplier or cache.
+func TestSameReceiverRerunAfterPreAcceptanceLoss(t *testing.T) {
+	const token = "fixture-pre-acceptance"
+	address, methods := startSupplyProcess(t, token, "before-acceptance")
+	binary := buildCLIBinary(t)
+	dir := t.TempDir()
+	journal := filepath.Join(dir, "journal.jsonl")
+	base := []string{"external-call", "-document", publishedDisclosurePath(t),
+		"-binding", writeBinding(t, dir, address), "-operation", "POST:/supply/answers",
+		"-idempotency-key", "NOT-ACCEPTED-1", "-journal", journal}
+	request := append(append([]string(nil), base...), "-input", "inquiry_id=NOT-ACCEPTED-1",
+		"-input", "item_code=A-100", "-input", "requested_quantity=3")
+	env := []string{callerCredentialEnv + "=" + token}
+	sent, code := runExternalCall(t, binary, env, request...)
+	if code != 0 || !sent.envelope.OK || sent.envelope.Result.Outcome != "transport-error" ||
+		sent.envelope.Result.ExternalEffect != "unknown" || sent.envelope.Result.Retry.Policy != "lookup_first" {
+		t.Fatalf("first send: code=%d result=%+v", code, sent.envelope.Result)
+	}
+	run, code := runExternalCall(t, binary, env, append(request, "-rerun")...)
+	if code != 2 || run.envelope.OK || run.envelope.Error == nil || run.envelope.Error.Code != "RERUN_REQUIRES_LOOKUP_RESULT" {
+		t.Fatalf("rerun before lookup: code=%d envelope=%+v", code, run.envelope)
+	}
+	lookup, code := runExternalCall(t, binary, env, append(base, "-lookup")...)
+	if code != 0 || !lookup.envelope.OK || lookup.envelope.Result.Outcome != "lookup-not-found" {
+		t.Fatalf("lookup: code=%d result=%+v", code, lookup.envelope.Result)
+	}
+	run, code = runExternalCall(t, binary, env, append(request, "-rerun")...)
+	got := run.envelope.Result
+	if code != 0 || !run.envelope.OK || got.Outcome != "accepted-pending" || got.ExternalEffect != "unknown" ||
+		got.Response == nil || got.Response.Status != http.StatusAccepted || got.Attempt.Replay != "same-key-previously-attempted" {
+		t.Fatalf("rerun after lookup: code=%d result=%+v", code, got)
+	}
+	lookup, code = runExternalCall(t, binary, env, append(base, "-lookup")...)
+	if code != 0 || !lookup.envelope.OK || lookup.envelope.Result.Outcome != "lookup-observed" {
+		t.Fatalf("lookup after rerun: code=%d result=%+v", code, lookup.envelope.Result)
+	}
+	assertSupplierMethods(t, methods, http.MethodPost, http.MethodGet, http.MethodPost, http.MethodGet)
+	records, err := externalcall.ReadJournal(journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 6 || records[2].Kind != "lookup" || records[2].Outcome != "lookup-not-found" ||
+		records[3].Kind != "send" || records[3].Phase != "started" || records[4].Outcome != "accepted-pending" {
+		t.Fatal("journal did not record the absent lookup before the replacement send")
+	}
+	for _, record := range records {
+		if record.IdempotencyKey != "NOT-ACCEPTED-1" || record.BindingIdentity == "" || record.BindingIdentity != records[0].BindingIdentity ||
+			record.RequestHash == "" || record.RequestHash != records[0].RequestHash {
+			t.Fatal("journal changed the request identity across attempts")
+		}
+	}
+}
+
 func assertSupplierMethods(t *testing.T, methods <-chan string, wants ...string) {
 	t.Helper()
 	timeout := time.NewTimer(5 * time.Second)
@@ -250,7 +310,7 @@ func assertSupplierMethods(t *testing.T, methods <-chan string, wants ...string)
 // Both cases read the same HTTP answer; only the project agreement differs.
 func TestQuoteCompositionAcrossProcessBoundary(t *testing.T) {
 	const token = "fixture-process-quote"
-	address, _ := startSupplyProcess(t, token, false)
+	address, _ := startSupplyProcess(t, token, "")
 	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
 	answer := inquireRaw(t, address, token, "A-100", "PROCESS-QUOTE-1")
 	for _, tc := range []struct {
@@ -284,7 +344,7 @@ func TestQuoteCompositionAcrossProcessBoundary(t *testing.T) {
 // owns its inventory and acceptance records in a different address space.
 func TestRemoteProviderAcrossProcessBoundary(t *testing.T) {
 	const token = "fixture-process-supplier"
-	address, _ := startSupplyProcess(t, token, false)
+	address, _ := startSupplyProcess(t, token, "")
 	request := supplyInquiry{InquiryID: "PROCESS-1", ItemCode: "A-100", RequestedQuantity: 3}
 	want := supplyAnswer{ItemCode: "A-100", AvailableQuantity: 2, ShipOn: "2026-12-18"}
 	ctx := context.Background()
