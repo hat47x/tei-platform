@@ -59,7 +59,7 @@
 
 ## 6. 現在の状態
 
-**この文書に結果は無い。** 以下が**準備済み**である:
+**適格な定量測定の結果はまだ無い。** 末尾に記すAI準備試行は測定計画の結果とは区別する。以下が**準備済み**である:
 
 - 説明面 branch（PR #8883）に `:explain` / `tei dsl -explain` と、その受入記録。
 - 正規路（`tei source-index`）は main にあり、`semantic-operator` を branch で解決できるようにした（`TestAnOperatorContractIsInspectable`）。
