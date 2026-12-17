@@ -11,7 +11,7 @@ import (
 
 // Only a single, simple inline link occupying the provenance cell is a
 // machine-readable hint. Other Markdown remains human-readable provenance.
-var provenanceLink = regexp.MustCompile(`^\[[^\[\]\r\n]+\]\(([A-Za-z0-9_./-]+)(?:#[A-Za-z0-9_.-]+)?\)$`)
+var provenanceLink = regexp.MustCompile("^\\[[^\\[\\]\\r\\n]+\\]\\(([A-Za-z0-9_./-]+)(?:#[A-Za-z0-9_.-]+)?\\)$")
 
 type pathCandidate struct {
 	Readme      string `json:"readme"`

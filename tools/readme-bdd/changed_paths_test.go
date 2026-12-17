@@ -30,7 +30,7 @@ func TestProvenancePath(t *testing.T) {
 	}
 }
 
-func TestSelectPathsProvenanceLinkDoesNotDuplicateReadme(t *testing.T) {
+func TestSelectPathsPreservesReadmeAndProvenanceCandidates(t *testing.T) {
 	docA := catalogDocument{
 		Readme: "README_A.md",
 		Constraints: []catalogConstraint{

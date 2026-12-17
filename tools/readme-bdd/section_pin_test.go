@@ -18,7 +18,11 @@ func TestReplayCLIEmitsValidJSON(t *testing.T) {
 		t.Fatalf("build CLI: %v\n%s", err, out)
 	}
 	readme := filepath.Join(repoRoot(t), "examples", "project-index", "README.md")
-	cmd := exec.Command(exe, "-readme", readme, "-case", "I5-customer-impact-source-location", "-json")
+	doc, err := parseREADME(readme, repoRoot(t), 300)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe, "-readme", readme, "-case", "I5-customer-impact-source-location", "-expect-section-sha256", doc.SectionSHA256, "-json")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("CLI: %v\n%s", err, out)

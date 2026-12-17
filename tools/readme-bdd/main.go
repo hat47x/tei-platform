@@ -54,6 +54,10 @@ func main() {
 		}
 		sectionPin = pin
 	}
+	if caseID != "" && sectionPin == "" {
+		fmt.Fprintln(os.Stderr, "readme-bdd: -case には -expect-section-sha256 の指定が必要")
+		os.Exit(2)
+	}
 	if len(changedPaths) > 0 && !*list {
 		fmt.Fprintln(os.Stderr, "readme-bdd: -changed-path には -list が必要")
 		os.Exit(2)
@@ -125,7 +129,9 @@ func main() {
 		if err != nil {
 			failures = append(failures, fmt.Sprintf("%s: %v", readme, err))
 			readmeErrors = append(readmeErrors, readmeError{Readme: readme, Error: err.Error()})
-			fmt.Fprintf(os.Stderr, "readme-bdd: %s: %v\n", readme, err)
+			if !*jsonOut {
+				fmt.Fprintf(os.Stderr, "readme-bdd: %s: %v\n", readme, err)
+			}
 			continue
 		}
 		reports = append(reports, *report)
@@ -136,7 +142,11 @@ func main() {
 			printHuman(*report)
 		}
 		if report.Summary.Failed > 0 || report.Summary.Errored > 0 {
-			failures = append(failures, fmt.Sprintf("%s: %d failed, %d errored", readme, report.Summary.Failed, report.Summary.Errored))
+			message := fmt.Sprintf("%s: %d failed, %d errored", readme, report.Summary.Failed, report.Summary.Errored)
+			failures = append(failures, message)
+			if !*jsonOut {
+				fmt.Fprintf(os.Stderr, "readme-bdd: %s\n", message)
+			}
 		}
 	}
 

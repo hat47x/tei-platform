@@ -46,7 +46,11 @@ func TestReplayRunsOnlyExactCase(t *testing.T) {
 		})
 	}
 	p := writeTestReadme(t, root, "C1", example("candidate-extra", "impossible Go version output"), example("candidate", "go version"))
-	report, err := checkREADMECase(context.Background(), p, root, 60, "candidate", "")
+	doc, err := parseREADME(p, root, 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := checkREADMECase(context.Background(), p, root, 60, "candidate", doc.SectionSHA256)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +58,7 @@ func TestReplayRunsOnlyExactCase(t *testing.T) {
 		t.Fatalf("unexpected selected report: %+v", report)
 	}
 	for _, id := range []string{"cand", "Candidate", "absent"} {
-		if report, err := checkREADMECase(context.Background(), p, root, 60, id, ""); report != nil || err == nil || !strings.Contains(err.Error(), "was not found") {
+		if report, err := checkREADMECase(context.Background(), p, root, 60, id, doc.SectionSHA256); report != nil || err == nil || !strings.Contains(err.Error(), "was not found") {
 			t.Fatalf("%s: report=%+v err=%v", id, report, err)
 		}
 	}
