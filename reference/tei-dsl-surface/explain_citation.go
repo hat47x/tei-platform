@@ -147,12 +147,23 @@ func (e Explanation) HasIndexedCitations() bool {
 // wrong, and the packet says so.
 func (e Explanation) VerifyProvenance(read func(string) ([]byte, error)) []ProvenanceFinding {
 	var findings []ProvenanceFinding
-	seen := map[string]bool{}
+	// A subject may appear in both tables. Skip only checks with identical
+	// inputs, not different citations attached to the same subject.
+	type checkKey struct {
+		kind, id, path, fingerprint string
+		hasRange                    bool
+		rangeValue                  sourceindex.Range
+	}
+	seen := map[checkKey]bool{}
 	check := func(citation SourceCitation) {
 		if !citation.Found {
 			return
 		}
-		key := citation.SubjectKind + " " + citation.SubjectID
+		key := checkKey{kind: citation.SubjectKind, id: citation.SubjectID, path: citation.ArtifactPath, fingerprint: citation.ArtifactFingerprint}
+		if citation.Range != nil {
+			key.hasRange = true
+			key.rangeValue = *citation.Range
+		}
 		if seen[key] {
 			return
 		}

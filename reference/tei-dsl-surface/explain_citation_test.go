@@ -216,6 +216,21 @@ func TestVerifyProvenanceReportsStaleContent(t *testing.T) {
 	}
 }
 
+func TestVerifyProvenanceDoesNotSkipDistinctCitationsForSameSubject(t *testing.T) {
+	bytes := []byte("abc\n")
+	good := SourceCitation{Found: true, SubjectKind: "semantic-validation", SubjectID: "demo.item.rule", ArtifactPath: "rule.tei", ArtifactFingerprint: sourceindex.Fingerprint(bytes)}
+	stale := good
+	stale.ArtifactFingerprint = sourceindex.Fingerprint([]byte("old\n"))
+	e := Explanation{
+		Rules:        []ExplainedRule{{Citation: good}},
+		Declarations: []ExplainedDeclaration{{Citation: stale}, {Citation: stale}},
+	}
+	findings := e.VerifyProvenance(func(string) ([]byte, error) { return bytes, nil })
+	if len(findings) != 1 || findings[0].Code != "STALE_FINGERPRINT" || findings[0].SubjectID != good.SubjectID {
+		t.Fatalf("expected one finding for the distinct stale citation, got %+v", findings)
+	}
+}
+
 // TestVerifyProvenanceReportsAnUnreadableArtifact keeps a deleted file from
 // silently validating: the finding names the artifact, not a guessed range.
 func TestVerifyProvenanceReportsAnUnreadableArtifact(t *testing.T) {
