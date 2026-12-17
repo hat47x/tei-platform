@@ -625,18 +625,45 @@ func newAdapterFor(t *testing.T, world ir.World, writer *sql.DB) *standardadapte
 // Picking either would let one caller's contract govern the other's write, so the
 // update is refused and the refusal names both operations.
 func TestUpdateIsRefusedWhenBoundOperationsDeriveDifferentScopes(t *testing.T) {
-	writer, _, _ := openTestDatabase(t)
-	adapter := newAdapterFor(t, twoApplicationWorld("school.student.full_name", "school.student.score"), writer)
-	_, err := adapter.Invoke(context.Background(), "school.student.save", map[string]any{
-		"school.student.student_id": int64(1),
-		"school.student.status":     "active",
-	})
-	if err == nil {
-		t.Fatal("operations deriving different scopes must make the update ambiguous")
-	}
-	for _, want := range []string{"school.student.save", "ambiguous", "roster.", "billing.", "school.student.status", "school.student.full_name"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("the refusal must contain %q: %v", want, err)
+	for _, tc := range []struct {
+		name   string
+		writes []core.CanonicalID
+	}{
+		{"different sizes", []core.CanonicalID{"school.student.full_name", "school.student.score"}},
+		{"same size", []core.CanonicalID{"school.student.full_name"}},
+	} {
+		for _, reverse := range []bool{false, true} {
+			name := tc.name
+			if reverse {
+				name += " reversed"
+			}
+			t.Run(name, func(t *testing.T) {
+				world := twoApplicationWorld(tc.writes...)
+				if reverse {
+					world.Applications[0], world.Applications[1] = world.Applications[1], world.Applications[0]
+				}
+				writer, reader, _ := openTestDatabase(t)
+				if _, err := writer.Exec(`INSERT INTO students (student_id, full_name, status) VALUES (1, 'Ada Lovelace', 'active')`); err != nil {
+					t.Fatal(err)
+				}
+				adapter := newAdapterFor(t, world, writer)
+				_, err := adapter.Invoke(context.Background(), "school.student.save", map[string]any{
+					"school.student.student_id": int64(1),
+					"school.student.status":     "graduated",
+				})
+				if err == nil {
+					t.Fatal("operations deriving different scopes must make the update ambiguous")
+				}
+				for _, want := range []string{"school.student.save", "ambiguous", "roster.", "billing.", "school.student.status", "school.student.full_name"} {
+					if !strings.Contains(err.Error(), want) {
+						t.Fatalf("the refusal must contain %q: %v", want, err)
+					}
+				}
+				var status string
+				if err := reader.QueryRow(`SELECT status FROM students WHERE student_id = 1`).Scan(&status); err != nil || status != "active" {
+					t.Fatalf("refused update changed row: status = %q, %v", status, err)
+				}
+			})
 		}
 	}
 }
