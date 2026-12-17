@@ -6,6 +6,49 @@ import (
 	"tei/internal/semantic"
 )
 
+// TestComparisonHintsMatchIndependentIntegerExpected checks that the bounded
+// display hints agree with existing reference decisions over a finite set of
+// present decimal values. This is evidence about these rows, not a proof about
+// all rationals, missing values, or production-host execution.
+func TestComparisonHintsMatchIndependentIntegerExpected(t *testing.T) {
+	packet := ExplainSource([]byte(oneSidedNumberSource))
+	if len(packet.Diagnostics) != 0 {
+		t.Fatalf("diagnostics: %+v", packet.Diagnostics)
+	}
+	wantHints := map[string]string{
+		"demo.item.qty_at_most":  "demo.item.qty <= demo.item.cap",
+		"demo.item.qty_at_least": "demo.item.qty >= demo.item.floor",
+	}
+	for _, rule := range packet.Rules {
+		if want, relevant := wantHints[rule.ID]; relevant && rule.Comparison != want {
+			t.Fatalf("%s: comparison=%q want %q", rule.ID, rule.Comparison, want)
+		}
+	}
+	for qty := -3; qty <= 3; qty++ {
+		for boundary := -3; boundary <= 3; boundary++ {
+			cases := []struct {
+				rule string
+				want string
+			}{
+				{"demo.item.qty_at_most", StateNotSatisfied},
+				{"demo.item.qty_at_least", StateNotSatisfied},
+			}
+			if qty <= boundary {
+				cases[0].want = StateSatisfied
+			}
+			if qty >= boundary {
+				cases[1].want = StateSatisfied
+			}
+			for _, tc := range cases {
+				got := decideOneSided(t, tc.rule, float64(qty), float64(boundary))
+				if got.State != tc.want {
+					t.Errorf("%s qty=%d boundary=%d got=%s want=%s", tc.rule, qty, boundary, got.State, tc.want)
+				}
+			}
+		}
+	}
+}
+
 // Comparison prose is deliberately narrower than decision semantics. These
 // negative controls keep exceptional reads from being presented as an ordinary
 // infix comparison.
