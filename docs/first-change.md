@@ -21,6 +21,8 @@ $env:TMP = $env:TEMP
 New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
 ```
 
+**手順0で書き込む前に接続先を確かめる（POSIX・PowerShell共通）。** 接続文字列を設定したら、POSIXでは `psql -X -d "${TEI_VIEW_PG_DSN:?検証用DBの接続先を設定してください}" -c 'SELECT current_database(), inet_server_addr(), inet_server_port();'` を実行する。PowerShellでは `$env:TEI_VIEW_PG_DSN` が未設定・空・空白だけでないことを確認してから、`psql -X -d $env:TEI_VIEW_PG_DSN -c 'SELECT current_database(), inet_server_addr(), inet_server_port();'` を実行する。返ったDB名を、**自分が今回作った使い捨てDBの名前**と照合する。別のサーバーにも同名のDBがあり得るため、接続先のホストとポートも確認する（Unixソケット接続ではアドレスとポートは表示されない）。接続に失敗した場合や、接続先が違う・特定できない場合は、手順0を実行せず、接続文字列を直してこの照会をやり直す。この照会は表を作成しない。セットアップ自体による接続先の自動照合ではないため、接続文字列を変更したら再確認する。
+
 **Windows PowerShell 5.1の`>`は既定でUTF-16LEで書く。** PowerShellの版によってリダイレクトの挙動は異なる。 そのため手順0の
 
 ```powershell
