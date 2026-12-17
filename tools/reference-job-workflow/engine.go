@@ -232,7 +232,10 @@ func Design(options Options) (DesignReport, error) {
 		report.Unchecked = append(report.Unchecked, "no-schedule-declared")
 	}
 	if spec.Limits.MaxSteps == 0 {
-		report.Unchecked = append(report.Unchecked, "step-count-is-not-bounded")
+		report.Unchecked = append(report.Unchecked, "step-count-not-declared")
+	}
+	if spec.Limits.MaxParallel == 0 {
+		report.Unchecked = append(report.Unchecked, "parallel-limit-not-declared-defaults-to-serial")
 	}
 	if spec.Limits.MaxDuration == "" {
 		report.Unchecked = append(report.Unchecked, "run-duration-is-not-bounded")
