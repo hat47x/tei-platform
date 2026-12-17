@@ -216,6 +216,25 @@ func TestExplainSourceKeepsDiagnosticsForARefusedSource(t *testing.T) {
 // TestExplainMarkdownIsDeterministicAndComplete checks the review packet:
 // the same source yields the same packet, and the packet carries the three
 // facts review needs together.
+func TestExplainGroupedRuleShowsGroupingInMarkdown(t *testing.T) {
+	w := lowerFiles(t, filepath.Join("fixtures", "groups.demo.dsl"))
+	var want *ExplainedRule
+	for _, rule := range ExplainWorkspace(w).Rules {
+		if rule.ID == "sales.order_line.total_at_most" {
+			copy := rule
+			want = &copy
+			break
+		}
+	}
+	if want == nil || want.GroupBy != "sales.order_line.order_id" || want.ScopeRelation != "sales.order.lines" {
+		t.Fatalf("grouped rule explanation = %+v", want)
+	}
+	markdown := ExplainWorkspace(w).Markdown()
+	if !strings.Contains(markdown, "| 26 | ``sales.order_line.total_at_most`` | ``sales.order_line.amount`` | `operator` | ``tei.number.sum_at_most`` | `tei.number.sum-at-most` | sales.order.lines | `sales.order_line.order_id` | ") {
+		t.Fatalf("grouping scope not visible in rule table:\n%s", markdown)
+	}
+}
+
 func TestExplainMarkdownKeepsDiagnosticValuesInsideTheirCells(t *testing.T) {
 	packet := Explanation{Diagnostics: []Diagnostic{{
 		Code:    "E_MARKDOWN_SCAN",

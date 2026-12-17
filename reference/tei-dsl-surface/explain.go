@@ -527,8 +527,8 @@ func (e Explanation) Markdown() string {
 			if rule.GroupBy != "" {
 				groupBy = markdownCodeSpan(rule.GroupBy)
 			}
-			fmt.Fprintf(&out, "| %d | `%s` | `%s` | `%s` | `%s` | `%s` | %s | %s | %s | %s |\n",
-				rule.Line, markdownCodeSpan(rule.ID), markdownCodeSpan(ruleAttributeText(rule)), markdownTableCell(rule.Kind), markdownCodeSpan(rule.Operator), markdownTableCell(implementation), markdownTableCell(scope), groupBy, markdownTableCell(strings.Join(rule.Inputs, "; ")), markdownTableCell(citationSummary(rule.Citation)))
+			fmt.Fprintf(&out, "| %d | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n",
+				rule.Line, markdownCodeSpan(rule.ID), markdownCodeSpan(ruleAttributeText(rule)), markdownTableCell(rule.Kind), markdownCodeSpan(rule.Operator), markdownTableCell(implementation), markdownCodeSpan(scope), groupBy, markdownTableCell(strings.Join(rule.Inputs, "; ")), markdownTableCell(citationSummary(rule.Citation)))
 		}
 	}
 	for _, rule := range e.Rules {
@@ -543,6 +543,7 @@ func (e Explanation) Markdown() string {
 				if input.DeclaredAbsentAs != "" {
 					absence = input.DeclaredAbsentAs
 				}
+				absence = markdownTableCell(absence)
 				assignment := "(unbound)"
 				if input.Bound {
 					assignment = input.Binding
@@ -566,7 +567,7 @@ func (e Explanation) Markdown() string {
 	if len(e.Declarations) > 0 {
 		out.WriteString("\n## Declarations and source positions\n\n| line | col | subject | role | implementation | keys | source |\n| --- | --- | --- | --- | --- | --- | --- |\n")
 		for _, declaration := range e.Declarations {
-			fmt.Fprintf(&out, "| %d | %d | `%s` | %s | %s | %s | %s |\n", declaration.Line, declaration.Col, markdownCodeSpan(declaration.Subject), markdownTableCell(declaration.Role), markdownTableCell(declarationImplementationText(declaration)), markdownTableCell(strings.Join(declaration.Keys, ", ")), markdownTableCell(citationSummary(declaration.Citation)))
+			fmt.Fprintf(&out, "| %d | %d | %s | %s | %s | %s | %s |\n", declaration.Line, declaration.Col, markdownCodeSpan(declaration.Subject), markdownTableCell(declaration.Role), markdownTableCell(declarationImplementationText(declaration)), markdownTableCell(strings.Join(declaration.Keys, ", ")), markdownTableCell(citationSummary(declaration.Citation)))
 		}
 	}
 	if len(e.Types) > 0 {
