@@ -160,10 +160,10 @@ func TestExplainSourceShowsRuleMeaning(t *testing.T) {
 	if !strings.Contains(markdown, "| line | rule | subject | kind | operator | implementation | scope | group by | inputs | source |") {
 		t.Fatal("Markdown omitted the grouping dimension from its rules table")
 	}
-	if !strings.Contains(markdown, "| `demo.line.qty_at_most` | `value` | number | each relation row | not stated | demo.line.qty | not stated | no |") {
-		t.Fatal("Markdown omitted the declared signature or its row scope")
+	if !strings.Contains(markdown, "| `demo.line.qty_at_most` | `value` | number | each relation row | not stated | `demo.line.qty` | not stated | no |") {
+		t.Fatal("the explanation omitted the row-scoped value binding")
 	}
-	if !strings.Contains(markdown, "| `demo.line.qty_at_most` | `limit` | number | once | not stated | demo.line.cap | not stated | no |") {
+	if !strings.Contains(markdown, "| `demo.line.qty_at_most` | `limit` | number | once | not stated | `demo.line.cap` | not stated | no |") {
 		t.Fatal("Markdown omitted the named limit binding")
 	}
 }
@@ -230,8 +230,30 @@ func TestExplainGroupedRuleShowsGroupingInMarkdown(t *testing.T) {
 		t.Fatalf("grouped rule explanation = %+v", want)
 	}
 	markdown := ExplainWorkspace(w).Markdown()
-	if !strings.Contains(markdown, "| 26 | ``sales.order_line.total_at_most`` | ``sales.order_line.amount`` | `operator` | ``tei.number.sum_at_most`` | `tei.number.sum-at-most` | sales.order.lines | `sales.order_line.order_id` | ") {
-		t.Fatalf("grouping scope not visible in rule table:\n%s", markdown)
+	for _, want := range []string{
+		"| 26 | `sales.order_line.total_at_most` | `sales.order_line.amount` | operator | `tei.number.sum_at_most` | `tei.number.sum-at-most` | sales.order.lines | `sales.order_line.order_id` |",
+		"| `sales.order_line.total_at_most` | `limit` | number | once | not stated | `sales.order_line.limit` | not stated | no |",
+		"| `sales.order_line.count_at_most` | `value` | presence | each relation row | not stated | `sales.order_line.amount` | not stated | no |",
+	} {
+		if !strings.Contains(markdown, want) {
+			t.Errorf("grouped explanation lacks %q", want)
+		}
+	}
+}
+
+func TestMarkdownCodeSpanPreservesSource(t *testing.T) {
+	for _, tc := range []struct{ value, want string }{
+		{"demo.item.qty", "`demo.item.qty`"},
+		{"a`b", "``a`b``"},
+		{"a``b", "```a``b```"},
+		{"`a`", "`` `a` ``"},
+		{"a|b", "`a\\|b`"},
+		{"a\nb", "`a b`"},
+		{"<draft>", "`<draft>`"},
+	} {
+		if got := markdownCodeSpan(tc.value); got != tc.want {
+			t.Errorf("markdownCodeSpan(%q) = %q, want %q", tc.value, got, tc.want)
+		}
 	}
 }
 
@@ -267,11 +289,21 @@ func TestExplainMarkdownIsDeterministicAndComplete(t *testing.T) {
 		"call line | call col | macro | round | generated",
 		"## Macro expansions",
 		"## Rules",
+		"Each row names one input from the selected operator's declaration.",
+		"contract type | row scope | declared absence | rule assignment | assignment absence | if-present",
+		"means the rule did not assign that declared input;",
+		"absence has no declared remapping.",
+		"A displayed scalar comparison is a bounded reading of the selected implementation, not a decision.",
+		"comparison of present values only",
 		"scope | group by | inputs",
 		"(not scoped) | (not grouped)",
+		"partitions that read before evaluation",
+		"one relation group, not one database row",
 		"## Types",
 		"`demo.ticket.qty_at_most`",
 		"`tei.number.at-most`",
+		"attribute reference or a constant; it does not show a runtime value read.",
+		"\n\nA comparison hint is only about two present attribute references; it does not decide missing, unread, or partial input.",
 		"## What to check before accepting",
 	} {
 		if !strings.Contains(first, want) {

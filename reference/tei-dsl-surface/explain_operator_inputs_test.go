@@ -21,7 +21,7 @@ implement demo.at_most use tei.number.every-at-most
 rule demo.item.qty_at_most:
   demo.item.qty is demo.at_most limit: demo.item.cap
 rule demo.item.qty_at_least:
-  demo.item.qty is demo.at_most limit: demo.item.floor or zero if present per demo.items
+  demo.item.qty is demo.at_most limit: demo.item.floor or zero if present
 `
 	got := ExplainSource([]byte(source))
 	if len(got.Diagnostics) != 0 || len(got.Rules) != 2 {
@@ -53,9 +53,11 @@ rule demo.item.qty_at_least:
 	markdown := got.Markdown()
 	for _, want := range []string{
 		"### Declared operator inputs",
+		"Each row names one input from the selected operator's declaration.",
 		"contract type | row scope | declared absence | rule assignment | assignment absence | if-present",
-		"| `demo.item.qty_at_most` | `limit` | number | once | zero | demo.item.cap | not stated | no |",
-		"| `demo.item.qty_at_least` | `limit` | number | once | zero | demo.item.floor | zero | yes |",
+		"absence has no declared remapping.",
+		"| `demo.item.qty_at_most` | `limit` | number | once | zero | `demo.item.cap` | not stated | no |",
+		"| `demo.item.qty_at_least` | `limit` | number | once | zero | `demo.item.floor` | zero | yes |",
 	} {
 		if !strings.Contains(markdown, want) {
 			t.Errorf("explanation lacks %q", want)

@@ -450,8 +450,19 @@ func explainTypes(types []semantic.Type) []ExplainedType {
 // Markdown renders the explanation as a review packet. It is deliberately
 // plain: a first-time reader can follow the source position, the canonical
 // meaning, and the macro expansion without reading the implementation.
+// markdownCodeSpan renders inline code with a delimiter longer than any run of
+// backticks in the value. This keeps untrusted Source from ending the code span.
 func markdownCodeSpan(value string) string {
-	return "`" + strings.ReplaceAll(markdownTableCell(value), "`", "'") + "`"
+	content := strings.NewReplacer("\r", " ", "\n", " ", "|", `\|`).Replace(value)
+	maxTicks := 0
+	for run := 1; strings.Contains(content, strings.Repeat("`", run)); run++ {
+		maxTicks = run
+	}
+	delimiter := strings.Repeat("`", maxTicks+1)
+	if strings.HasPrefix(content, "`") || strings.HasSuffix(content, "`") || strings.HasPrefix(content, " ") || strings.HasSuffix(content, " ") {
+		content = " " + content + " "
+	}
+	return delimiter + content + delimiter
 }
 
 // markdownTableCell keeps a source-derived value inside one table cell. A
@@ -478,7 +489,7 @@ func (e Explanation) Markdown() string {
 	}
 	out.WriteString("\n## Reader forms\n\n| line | col | head | kind | children |\n| --- | --- | --- | --- | --- |\n")
 	for _, form := range e.Forms {
-		fmt.Fprintf(&out, "| %d | %d | `%s` | %s | %d |\n", form.Line, form.Col, form.Head, form.Kind, form.Children)
+		fmt.Fprintf(&out, "| %d | %d | %s | %s | %d |\n", form.Line, form.Col, markdownCodeSpan(form.Head), markdownTableCell(form.Kind), form.Children)
 	}
 	if len(e.Diagnostics) > 0 {
 		out.WriteString("\n## Diagnostics\n\n| line | col | code | message |\n| --- | --- | --- | --- |\n")
@@ -488,7 +499,7 @@ func (e Explanation) Markdown() string {
 				message = strconv.Quote(diagnostic.File) + ": " + message
 			}
 			message = markdownTableCell(message)
-			fmt.Fprintf(&out, "| %d | %d | `%s` | %s |\n", diagnostic.Line, diagnostic.Col, diagnostic.Code, message)
+			fmt.Fprintf(&out, "| %d | %d | %s | %s |\n", diagnostic.Line, diagnostic.Col, markdownCodeSpan(diagnostic.Code), message)
 		}
 	}
 	if len(e.Expansions) > 0 {
@@ -500,13 +511,15 @@ func (e Explanation) Markdown() string {
 				if generated.FirstSymbol != "" {
 					label += " " + generated.FirstSymbol
 				}
-				heads = append(heads, strings.ReplaceAll(label, "|", `\|`))
+				heads = append(heads, markdownTableCell(label))
 			}
-			fmt.Fprintf(&out, "| %d | %d | `%s` | %d | %s |\n", expansion.Line, expansion.Col, expansion.Macro, expansion.Round, strings.Join(heads, ", "))
+			fmt.Fprintf(&out, "| %d | %d | %s | %d | %s |\n", expansion.Line, expansion.Col, markdownCodeSpan(expansion.Macro), expansion.Round, strings.Join(heads, ", "))
 		}
 	}
 	if len(e.Rules) > 0 {
-		out.WriteString("\n## Rules\n\n| line | rule | subject | kind | operator | implementation | scope | group by | inputs | source |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
+		out.WriteString("\n## Rules\n\n")
+		out.WriteString("Read the first table left to right: the rule evaluates its subject and kind through the named operator and selected implementation. `scope` limits the relation read; `group by` partitions that read before evaluation; `(not grouped)` means one relation group, not one database row. `inputs` are the authored bindings; the next table separates them from the operator contract. A displayed scalar comparison is a bounded reading of the selected implementation, not a decision.\n\n")
+		out.WriteString("| line | rule | subject | kind | operator | implementation | scope | group by | inputs | source |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
 		for _, rule := range e.Rules {
 			implementation := rule.Implementation
 			if implementation == "" {
@@ -528,12 +541,14 @@ func (e Explanation) Markdown() string {
 				groupBy = markdownCodeSpan(rule.GroupBy)
 			}
 			fmt.Fprintf(&out, "| %d | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n",
-				rule.Line, markdownCodeSpan(rule.ID), markdownCodeSpan(ruleAttributeText(rule)), markdownTableCell(rule.Kind), markdownCodeSpan(rule.Operator), markdownTableCell(implementation), markdownCodeSpan(scope), groupBy, markdownTableCell(strings.Join(rule.Inputs, "; ")), markdownTableCell(citationSummary(rule.Citation)))
+				rule.Line, markdownCodeSpan(rule.ID), markdownCodeSpan(ruleAttributeText(rule)), markdownTableCell(rule.Kind), markdownCodeSpan(rule.Operator), markdownCodeSpan(implementation), markdownTableCell(scope), groupBy, markdownTableCell(strings.Join(rule.Inputs, "; ")), markdownTableCell(citationSummary(rule.Citation)))
 		}
 	}
 	for _, rule := range e.Rules {
 		if len(rule.OperatorInputs) > 0 {
-			out.WriteString("\n### Declared operator inputs\n\n| rule | input | contract type | row scope | declared absence | rule assignment | assignment absence | if-present |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n")
+			out.WriteString("\n### Declared operator inputs\n\n")
+			out.WriteString("Each row names one input from the selected operator's declaration. `contract type`, `row scope`, and `declared absence` belong to that declaration. `rule assignment`, `assignment absence`, and `if-present` belong to this rule. `(unbound)` means the rule did not assign that declared input; `not stated` means that absence has no declared remapping. A rule assignment shows an attribute reference or a constant; it does not show a runtime value read.\n\n")
+			out.WriteString("| rule | input | contract type | row scope | declared absence | rule assignment | assignment absence | if-present |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n")
 			for _, input := range rule.OperatorInputs {
 				rowScope := "once"
 				if input.OfEachRow {
@@ -546,7 +561,7 @@ func (e Explanation) Markdown() string {
 				absence = markdownTableCell(absence)
 				assignment := "(unbound)"
 				if input.Bound {
-					assignment = input.Binding
+					assignment = markdownCodeSpan(input.Binding)
 				}
 				assignmentAbsence := "not stated"
 				if input.BindingAbsentAs != "" {
@@ -556,12 +571,16 @@ func (e Explanation) Markdown() string {
 				if input.IfPresent {
 					ifPresent = "yes"
 				}
-				fmt.Fprintf(&out, "| `%s` | `%s` | %s | %s | %s | %s | %s | %s |\n",
-					rule.ID, input.Name, input.Type, rowScope, absence, assignment, assignmentAbsence, ifPresent)
+				assignmentAbsence = markdownTableCell(assignmentAbsence)
+				ifPresent = markdownTableCell(ifPresent)
+				rowScope = markdownTableCell(rowScope)
+				fmt.Fprintf(&out, "| %s | %s | %s | %s | %s | %s | %s | %s |\n",
+					markdownCodeSpan(rule.ID), markdownCodeSpan(input.Name), markdownTableCell(string(input.Type)), rowScope, absence, assignment, assignmentAbsence, ifPresent)
 			}
 		}
 		if rule.Comparison != "" {
-			fmt.Fprintf(&out, "\n- `%s`: `%s` (comparison of present values only)\n", rule.ID, rule.Comparison)
+			out.WriteString("\nA comparison hint is only about two present attribute references; it does not decide missing, unread, or partial input.\n")
+			fmt.Fprintf(&out, "\n- %s: `%s` (comparison of present values only)\n", markdownCodeSpan(rule.ID), rule.Comparison)
 		}
 	}
 	if len(e.Declarations) > 0 {
@@ -577,7 +596,7 @@ func (e Explanation) Markdown() string {
 			if t.Cycle {
 				cycle = "cycle"
 			}
-			fmt.Fprintf(&out, "| `%s` | %s | %s | %s | %s |\n", t.ID, t.Kind, strings.Join(t.Chain, " -> "), strings.Join(t.Values, ", "), cycle)
+			fmt.Fprintf(&out, "| %s | %s | %s | %s | %s |\n", markdownCodeSpan(t.ID), markdownTableCell(t.Kind), markdownTableCell(strings.Join(t.Chain, " -> ")), markdownTableCell(strings.Join(t.Values, ", ")), markdownTableCell(cycle))
 		}
 	}
 	out.WriteString("\n## What to check before accepting\n\n")
