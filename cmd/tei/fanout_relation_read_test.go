@@ -2,19 +2,21 @@ package main
 
 import (
 	"database/sql"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
-// A detail Query that fans one row out into several (a CROSS JOIN, a join to a
-// per-line table) returns two rows with the same declared row identity. The
-// view refuses that read; the generator must not present relation-wide answers
-// from it either. This test fixes what the generated application says: it may
-// report a partial read, but it must not claim a relation-wide answer.
+// A detail Query can return the same declared row identity twice through a
+// join. Neither the view nor the generated app may count those rows as two
+// details. Distinct detail keys with the same line number remain a valid
+// counterexample to uniqueness even on a partial read.
 const fanoutDatabase = "tei_destination_order_e2e"
 
 func fanoutWorkspace(t *testing.T) string {
@@ -31,7 +33,7 @@ func fanoutWorkspace(t *testing.T) string {
 		t.Fatalf("the reference Query has no unique FROM clause")
 	}
 	edited := strings.Replace(string(sql), anchor,
-		"FROM public.order_lines CROSS JOIN (VALUES (1),(2)) AS fanout(n)\n", 1)
+		"FROM public.order_lines JOIN (VALUES (1),(2)) AS fanout(n) ON n = 1 OR order_id = 7301\n", 1)
 	if err := os.WriteFile(sqlPath, []byte(edited), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +62,9 @@ func fanoutFixture(t *testing.T) (binary, dsn string) {
 	if _, err := db.Exec(`insert into public.order_lines
 		(order_line_id, order_id, line_number, item_code, quantity, unit_price) values
 		(1, 7301, 1, 'A-100', 4, 10),
-		(2, 7301, 2, 'B-200', 3, 10)`); err != nil {
+		(2, 7301, 2, 'B-200', 3, 10),
+		(3, 7302, 1, 'A-100', 4, 10),
+		(4, 7302, 1, 'B-200', 3, 10)`); err != nil {
 		t.Fatalf("cannot seed the fan-out rows: %v", err)
 	}
 	return buildCLIForLifecycle(t), dsn
@@ -87,15 +91,24 @@ func TestTheGeneratedApplicationDoesNotAnswerARelationFromAFanoutRead(t *testing
 	application := buildNoOverlapApplication(t, root, declarationReaderID, rule)
 	server := startGeneratedServer(t, application, dsn)
 	defer server.stop()
-	body := fetchRelationAnswers(t, server, "7301")
-	// An answer here would be a decision over rows that are not distinguishable
-	// by the declared identity. A partial or unestablished read must not carry
-	// one.
-	if _, answered := body.Answers[rule]; answered && body.Coverage == "complete" {
-		t.Fatalf("the generated application reported a relation answer over a fan-out read: coverage=%q answers=%v",
-			body.Coverage, body.Answers)
+	client := &http.Client{Timeout: 20 * time.Second}
+	response, err := client.Get(server.url + "/relations?order_id=7301")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if body.Coverage == "complete" {
-		t.Fatalf("the generated application called a fan-out read complete: %+v", body)
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusBadGateway || !strings.Contains(string(body), "repeats a declared detail key") {
+		t.Fatalf("the generated application did not refuse the repeated detail identity: HTTP %d: %s", response.StatusCode, body)
+	}
+
+	// The same partial query returns two distinct identities for 7302.
+	// Their equal line numbers are a real counterexample even on a partial read.
+	control := fetchRelationAnswers(t, server, "7302")
+	if control.Coverage != "partial" || control.Answers[rule] != "not-satisfied" {
+		t.Fatalf("a genuine duplicate line number on distinct details must still decide: %+v", control)
 	}
 }
