@@ -101,6 +101,23 @@ func TestAggregateComputesMedianAndRange(t *testing.T) {
 	}
 }
 
+func TestAggregateRefusesIncompleteRunEvenWithRecordedTime(t *testing.T) {
+	dir := t.TempDir()
+	for _, method := range []string{"conventional", "lowcode", "tei"} {
+		for index := 1; index <= 3; index++ {
+			run := validRun(method, index, float64(60*index))
+			if method == "tei" && index == 2 {
+				run.Completion = Completion{Met: false}
+				run.Unresolved = []string{"generated screen did not match the expected answers"}
+			}
+			writeRun(t, dir, run)
+		}
+	}
+	if _, err := Aggregate(dir); err == nil || err.Error() != "task add-master method tei runIndex 2 did not meet completion; aggregate requires completed runs" {
+		t.Fatalf("expected refusal naming the incomplete run, got %v", err)
+	}
+}
+
 func TestAggregateRequiresExactlyThreeRuns(t *testing.T) {
 	dir := t.TempDir()
 	for _, method := range []string{"conventional", "lowcode", "tei"} {

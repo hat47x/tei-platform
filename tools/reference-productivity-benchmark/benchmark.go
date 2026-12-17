@@ -238,6 +238,11 @@ func Aggregate(dir string) (Summary, error) {
 		if len(runs) != 3 {
 			return Summary{}, fmt.Errorf("method %s has %d runs; exactly 3 are required", method, len(runs))
 		}
+		for _, run := range runs {
+			if !run.Completion.Met {
+				return Summary{}, fmt.Errorf("task %s method %s runIndex %d did not meet completion; aggregate requires completed runs", taskID, method, run.RunIndex)
+			}
+		}
 		ttfwc := make([]float64, len(runs))
 		interventions := make([]int, len(runs))
 		runScope := make([]int, len(runs))
