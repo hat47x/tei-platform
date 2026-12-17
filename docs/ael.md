@@ -180,13 +180,16 @@ AELは、TEIの並列開発で次の四つの場面に使います。README駆�
 
 ### 他のセッションの変更を検査する（影響分析）
 
-自分のworktreeだけでなく、他セッションのPR.headを同じ宣言で検査できます。宣言が`tei/internal/ael`の検証条件を名指すため、`check`はAELを取り込んだmainの子孫ブランチではそのまま通ります（検証条件の`test-presence`は各ブランチのソースを読みます）。`verifications`を除いた写しは不要でした。
+他セッションの変更を比較するときは、取得した `origin/main` のコミットを固定し、その版のCLIと宣言を使います。`-root` は検査対象、`-declaration` は適用する規則です。`-declaration` を省略すると対象branchの宣言を読むため、比較の途中で規則も変わり得ます。
 
 ```sh
-# 他セッションの作業branchをworktreeに取り、その根を検査する
-git -C tei-platform worktree add ../wt-<branch> <branch>
-tei ael check -root ../wt-<branch> -format json
+# main、merge-base、PR headをそれぞれ固定したworktreeに用意する。
+(cd "$main_tree" && go build -o "$tei_bin" ./cmd/tei)
+"$tei_bin" ael check -root "$base_tree" -declaration "$main_tree/ael/tei.ael.json" -format json
+"$tei_bin" ael check -root "$head_tree" -declaration "$main_tree/ael/tei.ael.json" -format json
 ```
+
+変数には絶対パスを入れます。両報告の `declaration.digest` と `scope.roots` を照合し、対象コミット、`scope.nestedModules`、ビルド制約による除外、指摘の差分を記録します。`test-presence` は対象側のソースを読みます。基準版に試験がなければ、その指摘を基準版の結果に残し、PRが新たに持ち込んだ違反と区別します。解析できない宣言（終了コード2）は未検査として扱います。
 
 2026年12月16日に、オープンPR #8936・#8941・#8944・#8964・#8965・#8966 のheadをこの方法で検査し、6件とも`clean`（指摘0件）でした。 packages数はheadごとに599でした。`check`は静的検査なので、他セッションのCIを待たずに構成・依存の観点から影響を確かめられます。
 
