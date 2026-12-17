@@ -550,8 +550,8 @@ func assignRequirements(features []Feature, byID map[core.CanonicalID]int, accep
 				continue
 			}
 			seen[require.ID] = true
-			_, isFeature := byID[require.ID]
 			subject, subjectCount := matchingSubject(declaredSubjects, require.ID)
+			_, isFeature := byID[require.ID]
 			requirement := Requirement{ID: require.ID}
 			switch {
 			case isFeature && subjectCount > 0:

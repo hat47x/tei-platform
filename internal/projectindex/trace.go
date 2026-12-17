@@ -22,13 +22,18 @@ type Trace struct {
 	ReadingOrder int         `json:"readingOrder,omitempty"`
 	InStartHere  bool        `json:"inStartHere"`
 	Findings     []Finding   `json:"findings"`
-	// Declares lists the semantic Subject IDs this feature's files declare in
-	// the Source Index. It answers "what meaning would a change here touch".
+	// Declares lists semantic Subject IDs for compatibility. IDs alone do not
+	// distinguish subject kinds; use DeclaredSubjects for joins.
 	Declares []string `json:"declares"`
-	// Readers lists the non-definition references to those subjects, including
-	// readers in the same feature and in other features. It is the change-scope
-	// projection of the Source Index, not a second dependency model.
+	// DeclaredSubjects keeps typed identities to avoid cross-kind collisions.
+	// `declares` remains for clients that only need IDs.
+	DeclaredSubjects []sourceindex.Subject `json:"declaredSubjects,omitempty"`
+	// Readers lists observed non-definition references. It is a projection of
+	// this Source Index, not a second dependency model; empty means unobserved,
+	// not unused. SubjectKind supports typed joins; Subject remains for clients
+	// of the original trace response.
 	Readers []SubjectReader `json:"readers"`
+
 	// SubtreeDeclares counts the subjects the units below this one declare. A
 	// parent's own files declare little, so its Readers alone read as "nothing
 	// changes here" although the rules and data live in its children.
@@ -39,9 +44,10 @@ type Trace struct {
 	SubtreeReaders []SubjectReader `json:"subtreeReaders,omitempty"`
 }
 
-// SubjectReader is one place that reads a Subject this feature declares.
+// SubjectReader is one observed place that reads a declared Subject.
 type SubjectReader struct {
-	Subject string `json:"subject"`
+	SubjectKind string `json:"subjectKind,omitempty"`
+	Subject     string `json:"subject"`
 	// Feature is the unit that owns the reading file; empty means the file is
 	// managed but no feature owns it.
 	Feature      core.CanonicalID  `json:"feature,omitempty"`
@@ -66,14 +72,15 @@ func (idx Index) TraceFeature(id core.CanonicalID) (Trace, bool) {
 	}
 
 	out := Trace{
-		Feature:  feature,
-		Path:     []Feature{},
-		Children: []Feature{},
-		Incoming: []Reference{},
-		Outgoing: []Reference{},
-		Findings: []Finding{},
-		Declares: []string{},
-		Readers:  []SubjectReader{},
+		Feature:          feature,
+		Path:             []Feature{},
+		Children:         []Feature{},
+		Incoming:         []Reference{},
+		Outgoing:         []Reference{},
+		Findings:         []Finding{},
+		Declares:         []string{},
+		DeclaredSubjects: []sourceindex.Subject{},
+		Readers:          []SubjectReader{},
 	}
 
 	// The path is root -> parents -> feature. A declared parent can point to a
@@ -171,8 +178,15 @@ func (idx Index) TraceFeatureWithSources(id core.CanonicalID, sources sourceinde
 	seen := map[string]bool{}
 	for subject := range declared {
 		trace.Declares = append(trace.Declares, subject.ID)
+		trace.DeclaredSubjects = append(trace.DeclaredSubjects, subject)
 	}
 	sort.Strings(trace.Declares)
+	sort.Slice(trace.DeclaredSubjects, func(i, j int) bool {
+		if trace.DeclaredSubjects[i].Kind != trace.DeclaredSubjects[j].Kind {
+			return trace.DeclaredSubjects[i].Kind < trace.DeclaredSubjects[j].Kind
+		}
+		return trace.DeclaredSubjects[i].ID < trace.DeclaredSubjects[j].ID
+	})
 	for _, reference := range sources.References {
 		if !declared[reference.Subject] || reference.Role == sourceindex.RoleDefinition {
 			continue
@@ -184,6 +198,7 @@ func (idx Index) TraceFeatureWithSources(id core.CanonicalID, sources sourceinde
 		}
 		seen[key] = true
 		trace.Readers = append(trace.Readers, SubjectReader{
+			SubjectKind:  reference.Subject.Kind,
 			Subject:      reference.Subject.ID,
 			Feature:      owner[reference.ArtifactPath],
 			ArtifactPath: reference.ArtifactPath,
@@ -244,6 +259,7 @@ func (idx Index) TraceFeatureWithSources(id core.CanonicalID, sources sourceinde
 		}
 		seenBelow[key] = true
 		trace.SubtreeReaders = append(trace.SubtreeReaders, SubjectReader{
+			SubjectKind:  reference.Subject.Kind,
 			Subject:      reference.Subject.ID,
 			Feature:      owner[reference.ArtifactPath],
 			ArtifactPath: reference.ArtifactPath,

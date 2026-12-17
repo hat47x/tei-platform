@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"tei/internal/core"
@@ -23,6 +24,12 @@ func recordedFeatureForTest(id, file, dir string, entries, requires, files []str
 			Kind string `json:"kind"`
 		}{ID: require, Kind: "feature"})
 	}
+	return feature
+}
+
+func currentFeatureForTestWithRequirements(id, file, dir string, entries []string, requires []projectindex.Requirement, files []string) projectindex.Feature {
+	feature := currentFeatureForTest(id, file, dir, entries, nil, files)
+	feature.Requires = requires
 	return feature
 }
 
@@ -176,6 +183,43 @@ func TestDerivedEntriesDoNotCountAsAuthoredReadingOrderChanges(t *testing.T) {
 		if drift.Kind == projectIndexEntryAdded || drift.Kind == projectIndexEntryModified {
 			t.Fatalf("a derived entry was compared as an authored row: %+v", drift)
 		}
+	}
+}
+
+// A feature ID and a semantic subject may share the same string; the recorded
+// map comparison must distinguish the requirement's resolved kind so that a
+// `requires semantic X` that became `requires feature X` is not invisible.
+func TestCompareProjectIndexesDetectsRequirementKindChange(t *testing.T) {
+	recordedRow := recordedFeatureForTest("design", "semantic/index.tei.md", "semantic", nil,
+		[]string{"design"}, []string{"semantic/index.tei.md"})
+	recordedRow.Requires[0].Kind = "subject"
+	rec := recordedProjectIndex{
+		Workspace: &workspace.WorkspaceIdentity{
+			Name: "w", Manifest: workspace.ManifestIdentity{Path: "tei.workspace.yaml", SHA256: "sha256:manifest"},
+		},
+		Features: []recordedFeature{recordedRow},
+	}
+	rec.Coverage.ManagedFiles = 1
+	cur := projectindex.Index{
+		Mode: "indexed",
+		Features: []projectindex.Feature{
+			currentFeatureForTestWithRequirements("design", "semantic/index.tei.md", "semantic", nil,
+				[]projectindex.Requirement{{ID: core.CanonicalID("design"), Kind: "feature"}}, []string{"semantic/index.tei.md"}),
+		},
+	}
+	cur.Coverage.ManagedFiles = 1
+	// The recorded map resolved "design" as a semantic subject; the current
+	// projection resolves the same ID as a feature. The ID set is unchanged, so
+	// only the kind comparison can report this drift.
+	report := compareProjectIndexes(rec, cur, identityForTest("w", "sha256:manifest"))
+	if report.Status != "stale" {
+		t.Fatalf("report=%+v, want stale for requirement kind change", report)
+	}
+	if len(report.Drifts) != 1 || report.Drifts[0].Kind != projectIndexRequiresChange {
+		t.Fatalf("drifts=%+v, want one requires-changed drift", report.Drifts)
+	}
+	if !strings.Contains(report.Drifts[0].Reason, `recorded "subject"`) || !strings.Contains(report.Drifts[0].Reason, `current "feature"`) {
+		t.Fatalf("drift reason=%q, want the before/after kind", report.Drifts[0].Reason)
 	}
 }
 
