@@ -24,9 +24,6 @@ func TestKindsAgreeWithPermissionSpecValidation(t *testing.T) {
 		"secret":     {"read"},
 	}
 	for _, kind := range []permission.Kind{"filesystem", "network", "secret", "", "x"} {
-		if kind.Valid() != slices.Contains(wantKinds, kind) {
-			t.Errorf("kind-only validation disagrees with the vocabulary for %q", kind)
-		}
 		for _, access := range []permission.Access{"read", "write", "read-write", "connect", ""} {
 			err := (permission.Spec{Kind: kind, Access: access, Scope: "fixture"}).Validate()
 			if (err == nil) != slices.Contains(valid[kind], access) {

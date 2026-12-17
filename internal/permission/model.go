@@ -52,16 +52,6 @@ func Kinds() []Kind {
 	return out
 }
 
-// Valid reports whether k names a known kind, without validating a whole Spec.
-func (k Kind) Valid() bool {
-	for _, rule := range kindRules {
-		if rule.kind == k {
-			return true
-		}
-	}
-	return false
-}
-
 func (s Spec) Validate() error {
 	if strings.TrimSpace(s.Scope) == "" {
 		return fmt.Errorf("permission scope is required")
