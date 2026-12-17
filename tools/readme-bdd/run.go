@@ -80,13 +80,16 @@ type multiReport struct {
 const authorityNote = "verification-only: 観測した範囲の一致だけを言い、意味受理・配備・認可・副作用の不在を意味しない"
 
 func checkREADME(ctx context.Context, readme, root string, defaultTimeoutSeconds int) (*Report, error) {
-	return checkREADMECase(ctx, readme, root, defaultTimeoutSeconds, "")
+	return checkREADMECase(ctx, readme, root, defaultTimeoutSeconds, "", "")
 }
 
-func checkREADMECase(ctx context.Context, readme, root string, defaultTimeoutSeconds int, caseID string) (*Report, error) {
+func checkREADMECase(ctx context.Context, readme, root string, defaultTimeoutSeconds int, caseID, sectionPin string) (*Report, error) {
 	doc, err := parseREADME(readme, root, defaultTimeoutSeconds)
 	if err != nil {
 		return nil, err
+	}
+	if sectionPin != "" && doc.SectionSHA256 != sectionPin {
+		return nil, fmt.Errorf("README section changed: expected SHA-256 %s, actual %s; list cases again", sectionPin, doc.SectionSHA256)
 	}
 	cases := doc.Cases
 	excluded := 0

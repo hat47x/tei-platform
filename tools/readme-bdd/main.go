@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -22,7 +24,8 @@ func (s *stringList) Set(v string) error {
 }
 
 func main() {
-	var readmes, changedPaths, cases stringList
+	var readmes, changedPaths, cases, sectionPins stringList
+	flag.Var(&sectionPins, "expect-section-sha256", "-case の実行前に照合する一覧の sectionSha256")
 	flag.Var(&cases, "case", "1つの -readme 内で再実行する例の完全一致ID")
 	flag.Var(&changedPaths, "changed-path", "-list の再検証候補と照合するリポジトリ相対パス（複数指定可）")
 	flag.Var(&readmes, "readme", "検査するREADME（複数回指定できる。cwdはリポジトリのルートを基準にする）")
@@ -40,6 +43,16 @@ func main() {
 			os.Exit(2)
 		}
 		caseID = cases[0]
+	}
+	var sectionPin string
+	if len(sectionPins) > 0 {
+		pin := sectionPins[0]
+		_, err := hex.DecodeString(pin)
+		if len(sectionPins) != 1 || caseID == "" || len(pin) != sha256.Size*2 || err != nil || pin != strings.ToLower(pin) {
+			fmt.Fprintln(os.Stderr, "readme-bdd: -expect-section-sha256 には -case と小文字のSHA-256一つが必要")
+			os.Exit(2)
+		}
+		sectionPin = pin
 	}
 	if len(changedPaths) > 0 && !*list {
 		fmt.Fprintln(os.Stderr, "readme-bdd: -changed-path には -list が必要")
@@ -108,7 +121,7 @@ func main() {
 
 	reports := make([]Report, 0, len(selected))
 	for _, readme := range selected {
-		report, err := checkREADMECase(context.Background(), readme, resolvedRoot, *defaultTimeoutFlag, caseID)
+		report, err := checkREADMECase(context.Background(), readme, resolvedRoot, *defaultTimeoutFlag, caseID, sectionPin)
 		if err != nil {
 			failures = append(failures, fmt.Sprintf("%s: %v", readme, err))
 			readmeErrors = append(readmeErrors, readmeError{Readme: readme, Error: err.Error()})
