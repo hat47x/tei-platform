@@ -331,7 +331,7 @@ PY
 
 確認後は端末で Ctrl+C を押す。生成物は一時ディレクトリごと片付け、手順3の編集は残す。`-no-checkout` を指定したため、生成記録にコミットは含まれない（代わりに何かを記録へ入れる必要はない）。起動前の照合は生成時のバイト列との一致を確かめるもので、発行者の署名を検証するものではない。
 
-**Windowsで `-serve` を別プロセスとして起動した場合は、Ctrl+C の代わりにそのプロセスを停止する。** 例えば `Start-Process "`"$work\app.exe`"`" -ArgumentList '-serve' -PassThru` で起動し、`Stop-Process -Id $proc.Id` で止める。`out` や `app.exe` を残すか消すかは手順の成否に影響しない（次の生成では `-out` に新しい名前を使う）。
+**Windowsで `-serve` を別プロセスとして起動した場合は、Ctrl+C の代わりにそのプロセスを停止する。** 下の例の最後の起動行を `$proc = Start-Process -FilePath "$work\app.exe" -ArgumentList '-serve' -PassThru -ErrorAction Stop` に置き換える。同じ PowerShell で、確認後に `if (-not $proc.HasExited) { Stop-Process -InputObject $proc }` を実行し、自分が起動したプロセスだけを止める。`out` や `app.exe` を残すか消すかは手順の成否に影響しない（次の生成では `-out` に新しい名前を使う）。
 
 **Windowsで手順5を実行する場合の二点。** 生成される実行ファイルは Windows でも名前が `target-app` で、**拡張子 `.exe` が付かないため、その名前のままでは起動できない**（`app.exe` などの名前で写してから起動する）。中身は Windows の実行形式（先頭が `MZ`）だが、PowerShell からは拡張子なしの名前では起動できないため、照合したバイト列を `app.exe` などの名前で写してから起動する。上の POSIX ブロックの `"$work/app" -serve` はそのままでは貼り付けられない。
 
