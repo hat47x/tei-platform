@@ -197,6 +197,8 @@ go test ./cmd/tei -run TestStockLedgerSixStageCycleThroughTheProductCLI -count=1
 
 S1〜S4 は実DBを使わず、在庫台帳の宣言とCLIの投影を確かめる。S5 は[使い捨てPostgreSQLの前提](#手元で実行する)が揃った場合に、既存の受入試験を名指しして実行する。前提がなければ S5 は `NOT RUN` となり、実DBの読み取りは未確認のまま残る。方法と限界は[README駆動BDD](../../docs/readme-driven-bdd.md)を参照する。
 
+S5 の合格は製品CLIによる読み取りの証拠であり、生成物の起動を示さない。生成・ビルド・起動・HTTP応答は、同じ在庫台帳の[CLI一巡受入](#cliだけで一巡する)が別に確かめる。
+
 ```bash
 go run ./tools/readme-bdd -readme examples/stock-ledger/README.md
 ```
