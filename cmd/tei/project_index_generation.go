@@ -7,7 +7,6 @@ import (
 
 	"tei/internal/codegen/publish"
 	"tei/internal/codegen/record"
-	"tei/internal/core"
 	"tei/internal/projectindex"
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
@@ -99,75 +98,12 @@ func sourceRangeFromRecord(r record.SourceRange) sourceindex.Range {
 	}
 }
 
-// markScopes sets Scope on each lowered element: the traced unit's own
-// declarations first, then the declarations of the units below it. A parent
-// declares little itself, so without the subtree pass tracing a parent would
-// report that the generation lowered none of its meaning while its children's
-// rules were lowered.
-func (g *projectIndexGeneration) markScopes(declares []string, subtree map[string]bool) {
-	own := map[string]bool{}
-	for _, id := range declares {
-		own[id] = true
-	}
+// markScopes only joins recorded elements to declarations of the same kind
+// and ID. The caller checks record freshness before using current ownership.
+func (g *projectIndexGeneration) markScopes(declared map[sourceindex.Subject]string) {
 	for i := range g.Rules {
-		switch {
-		case own[g.Rules[i].Subject.ID]:
-			g.Rules[i].Scope = "unit"
-		case subtree[g.Rules[i].Subject.ID]:
-			g.Rules[i].Scope = "subtree"
-		}
+		g.Rules[i].Scope = declared[g.Rules[i].Subject]
 	}
-}
-
-// subtreeDeclaredSubjects is the set of subject IDs the units below the traced
-// one declare. It walks the same projected tree (parent links) the reading
-// order uses and asks the Source Index which file declares what, so the answer
-// is the same map, not a second reading of the Workspace.
-func subtreeDeclaredSubjects(index projectindex.Index, sources sourceindex.Index, root core.CanonicalID) map[string]bool {
-	owner := map[string]core.CanonicalID{}
-	for _, feature := range index.Features {
-		for _, file := range feature.Files {
-			owner[file] = feature.ID
-		}
-	}
-	below := map[core.CanonicalID]bool{}
-	for _, feature := range index.Features {
-		if feature.ID == root {
-			continue
-		}
-		seen := map[core.CanonicalID]bool{}
-		for current := feature.ID; ; {
-			if seen[current] {
-				break
-			}
-			seen[current] = true
-			var parent *core.CanonicalID
-			for _, candidate := range index.Features {
-				if candidate.ID == current {
-					parent = candidate.Parent
-					break
-				}
-			}
-			if parent == nil {
-				break
-			}
-			if *parent == root {
-				below[feature.ID] = true
-				break
-			}
-			current = *parent
-		}
-	}
-	subjects := map[string]bool{}
-	for _, reference := range sources.References {
-		if reference.Role != sourceindex.RoleDefinition {
-			continue
-		}
-		if below[owner[reference.ArtifactPath]] {
-			subjects[reference.Subject.ID] = true
-		}
-	}
-	return subjects
 }
 
 // markFreshness compares the record with this Load. A generation made from

@@ -82,13 +82,14 @@ func projectIndexTraceCommandWithGeneration(out io.Writer, workspacePath, worldP
 		return emitResult(out, resultFailure("project-index", "PROJECT_INDEX_FEATURE_UNKNOWN",
 			fmt.Errorf("feature %s is not in this Workspace's feature map", id)), 1)
 	}
+	declared := declaredSubjectsByScope(index, sources, trace.Feature)
 	if generation != nil {
 		generation.markFreshness(result.Identity(), sourceindex.ModelRevision(sources))
 		if generation.ManifestMatches && generation.SourcesMatch {
-			generation.markScopes(trace.Declares, subtreeDeclaredSubjects(index, sources, id))
+			generation.markScopes(declared)
 		}
 	}
-	operationsProjection := projectIndexOperationsFor(result, index, sources, trace.Feature)
+	operationsProjection := projectIndexOperationsFor(result, declared)
 	if format == "text" {
 		if err := writeProjectIndexTraceText(out, trace, index); err != nil {
 			return 2, err

@@ -8,7 +8,35 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"tei/internal/core"
+	"tei/internal/projectindex"
+	"tei/internal/sourceindex"
 )
+
+func TestProjectIndexScopeKeepsSubjectsWithTheSameIDSeparate(t *testing.T) {
+	parent := core.CanonicalID("root")
+	unit := projectindex.Feature{ID: parent, Files: []string{"semantic/data.tei"}}
+	child := projectindex.Feature{ID: "child", Parent: &parent, Files: []string{"semantic/child/rules.tei.md"}}
+	index := projectindex.Index{Features: []projectindex.Feature{unit, child}}
+	data := sourceindex.Subject{Kind: "semantic-data", ID: "sales.order"}
+	rule := sourceindex.Subject{Kind: "semantic-validation", ID: data.ID}
+	other := sourceindex.Subject{Kind: "application", ID: data.ID}
+	sources := sourceindex.Index{References: []sourceindex.Reference{
+		{Subject: data, ArtifactPath: unit.Files[0], Role: sourceindex.RoleDefinition},
+		{Subject: rule, ArtifactPath: child.Files[0], Role: sourceindex.RoleDefinition},
+		{Subject: other, ArtifactPath: "semantic/unowned.tei", Role: sourceindex.RoleDefinition},
+	}}
+	declared := declaredSubjectsByScope(index, sources, unit)
+	if len(declared) != 2 || declared[data] != "unit" || declared[rule] != "subtree" || declared[other] != "" {
+		t.Fatalf("typed declarations=%v, want unit Data and subtree validation only", declared)
+	}
+	generation := projectIndexGeneration{Rules: []projectIndexLowered{{Subject: rule}, {Subject: other}}}
+	generation.markScopes(declared)
+	if generation.Rules[0].Scope != "subtree" || generation.Rules[1].Scope != "" {
+		t.Fatalf("recorded elements=%+v, want exact typed matches only", generation.Rules)
+	}
+}
 
 // copyWorkspaceTree copies a shipped example and writes a feature index for one
 // of its directories, so the trace has a map to project from. The example itself

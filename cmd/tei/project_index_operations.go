@@ -58,8 +58,7 @@ type projectIndexOperation struct {
 // projectIndexOperationsFor derives the surface once per Application and keeps
 // the operations the feature is on either side of. A Workspace that declares no
 // Application returns an empty projection rather than an invented one.
-func projectIndexOperationsFor(loaded workspace.Result, index projectindex.Index, sources sourceindex.Index, feature projectindex.Feature) projectIndexOperations {
-	declared := declaredSubjectsByScope(index, sources, feature)
+func projectIndexOperationsFor(loaded workspace.Result, declared map[sourceindex.Subject]string) projectIndexOperations {
 	out := projectIndexOperations{
 		NotCovered: []string{"runtime-use", "whether-the-operation-is-implemented", "owner-acceptance"},
 	}
@@ -88,12 +87,12 @@ func projectIndexOperationsFor(loaded workspace.Result, index projectindex.Index
 				Origin:      op.Origin,
 				Binding:     op.Binding,
 			}
-			if scope, ok := declared[op.Target]; ok && scope.kind == "semantic-data" {
-				entry.Scope = scope.scope
+			if scope, ok := declared[sourceindex.Subject{Kind: "semantic-data", ID: op.Target}]; ok {
+				entry.Scope = scope
 				out.Targeting = append(out.Targeting, entry)
 			}
-			if scope, ok := declared[application]; ok && scope.kind == "application" {
-				entry.Scope = scope.scope
+			if scope, ok := declared[sourceindex.Subject{Kind: "application", ID: application}]; ok {
+				entry.Scope = scope
 				out.FromApplication = append(out.FromApplication, entry)
 			}
 		}
@@ -103,15 +102,9 @@ func projectIndexOperationsFor(loaded workspace.Result, index projectindex.Index
 	return out
 }
 
-type declaredSubject struct {
-	kind  string
-	scope string
-}
-
-// declaredSubjectsByScope records which subjects the feature's own files declare
-// and which its descendants' files declare. One map serves both lists, so the
-// reverse and forward answers cannot disagree about who declared what.
-func declaredSubjectsByScope(index projectindex.Index, sources sourceindex.Index, feature projectindex.Feature) map[string]declaredSubject {
+// declaredSubjectsByScope classifies definitions by typed subject, so a
+// declaration of another kind with the same ID cannot shadow a match.
+func declaredSubjectsByScope(index projectindex.Index, sources sourceindex.Index, feature projectindex.Feature) map[sourceindex.Subject]string {
 	owner := map[string]core.CanonicalID{}
 	for _, candidate := range index.Features {
 		for _, file := range candidate.Files {
@@ -119,7 +112,7 @@ func declaredSubjectsByScope(index projectindex.Index, sources sourceindex.Index
 		}
 	}
 	below := descendantsOf(index, feature.ID)
-	declared := map[string]declaredSubject{}
+	declared := map[sourceindex.Subject]string{}
 	for _, reference := range sources.References {
 		if reference.Role != sourceindex.RoleDefinition {
 			continue
@@ -136,10 +129,10 @@ func declaredSubjectsByScope(index projectindex.Index, sources sourceindex.Index
 		}
 		// A unit and a descendant that both declare the same subject: the
 		// nearer declaration wins, so the answer stays one entry.
-		if prior, ok := declared[reference.Subject.ID]; ok && prior.scope == "unit" {
+		if declared[reference.Subject] == "unit" {
 			continue
 		}
-		declared[reference.Subject.ID] = declaredSubject{kind: reference.Subject.Kind, scope: scope}
+		declared[reference.Subject] = scope
 	}
 	return declared
 }
