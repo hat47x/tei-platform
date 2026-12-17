@@ -212,6 +212,81 @@ func TestStandardBindingRebindChangesGenerationInput(t *testing.T) {
 	}
 }
 
+// A function can name more than one Validation, and each one reports its own
+// carried state. A function that lowers one Rule but cannot lower another is
+// not a whole-function yes or no: the missing check must be named per Rule, or
+// a reader sees the carried one and assumes the other is there too.
+func TestAFunctionReportsEachNamedValidationIndependently(t *testing.T) {
+	root := standardComponentTargetWorkspace(t)
+	// The operator's Rule the Go target cannot lower, beside the lowerable
+	// Rule the helper already added.
+	operatorDoc := "# capped\n\n```tei\nnamespace auth\n\noperator auth.at_most_label:\n  takes value: number of each row\n  takes limit: text\n  refutes on some rows\n\nrule auth.session.attempts_capped:\n  auth.attempt.attempt_count is auth.at_most_label limit: \"abc\" per auth.session.attempts\n```\n"
+	if err := os.WriteFile(filepath.Join(root, "semantic", "auth", "capped.tei.md"), []byte(operatorDoc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	authPath := filepath.Join(root, "semantic", "auth", "auth.tei")
+	auth, err := os.ReadFile(authPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sessionAnchor = "data Session {"
+	if strings.Count(string(auth), sessionAnchor) != 1 {
+		t.Fatal("the example declares no unique Session data")
+	}
+	auth = []byte(strings.Replace(string(auth), sessionAnchor,
+		"data Attempt {\n    attribute attemptId type std.identifier\n    attribute attemptCount type std.integer\n}\n\n"+sessionAnchor, 1))
+	auth = []byte(strings.Replace(string(auth),
+		"    attribute startedAt type std.datetime\n    attribute attemptCount type std.integer",
+		"    attribute startedAt type std.datetime\n    attribute attemptCount type std.integer\n    relation attempts to auth.attempt many", 1))
+	if err := os.WriteFile(authPath, auth, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Name both from the same function: one lowers, one does not.
+	componentPath := filepath.Join(root, "standard-components", "login.tei")
+	component, err := os.ReadFile(componentPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const anchor = "    function auth.login {"
+	if strings.Count(string(component), anchor) != 1 {
+		t.Fatal("the example declares no unique auth.login function")
+	}
+	edited := strings.Replace(string(component), anchor,
+		anchor+"\n        validation auth.session.attempts_positive\n        validation auth.session.attempts_capped", 1)
+	if err := os.WriteFile(componentPath, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	app, err := targetgen.Generate(targetgen.Options{Root: root})
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	var login *targetgen.StandardFunctionReport
+	for i := range app.StandardFunctions {
+		if app.StandardFunctions[i].Function == "auth.login" {
+			login = &app.StandardFunctions[i]
+		}
+	}
+	if login == nil {
+		t.Fatalf("the generation does not report auth.login: %+v", app.StandardFunctions)
+	}
+	if len(login.Validations) != 2 {
+		t.Fatalf("auth.login names two Validations but reported %d: %+v", len(login.Validations), login.Validations)
+	}
+	got := map[string]targetgen.StandardValidationReport{}
+	for _, validation := range login.Validations {
+		got[validation.ID] = validation
+	}
+	lowered := got["auth.session.attempts_positive"]
+	if !lowered.Carried || lowered.Code != targetgen.StandardValidationCarried {
+		t.Fatalf("the lowerable Rule is not reported carried: %+v", lowered)
+	}
+	notLowered := got["auth.session.attempts_capped"]
+	if notLowered.Carried || notLowered.Code != targetgen.StandardValidationNotCarried {
+		t.Fatalf("the Rule this target cannot lower is not reported separately: %+v", notLowered)
+	}
+}
+
 // A function that did not resolve as injected is reported as unresolved, and a
 // Rule the caller names is refused before anything is generated: the Workspace
 // states the function reads an item that is unbound, so the meaning the Rule
