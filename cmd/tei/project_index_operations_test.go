@@ -10,9 +10,42 @@ import (
 	"testing"
 
 	"tei/internal/core"
+	"tei/internal/operations"
 	"tei/internal/projectindex"
 	"tei/internal/sourceindex"
+	"tei/internal/workspace"
 )
+
+func TestProjectIndexOperationsIncludeStandardFunctionsOnlyOnApplicationSide(t *testing.T) {
+	root := filepath.Join(testRepositoryRoot(t), "examples", "standard-component-composition")
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The application declaration normally lives outside a feature's semantic
+	// directory. Supply the scope here to exercise the projection, not loading.
+	projection := projectIndexOperationsFor(loaded, map[sourceindex.Subject]string{
+		{Kind: "application", ID: "case_workbench"}:  "subtree",
+		{Kind: "semantic-data", ID: "tei.std.login"}: "unit",
+	})
+	found := false
+	for _, op := range projection.FromApplication {
+		if op.ID == "auth.login" && op.Application == "case_workbench" {
+			found = true
+			if op.Kind != "standard-function" || op.Origin != operations.OriginStandardComponent || op.Target != "tei.std.login" || op.Scope != "subtree" {
+				t.Fatalf("standard function lost its origin, target or scope: %+v", op)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("missing auth.login from the Application projection: %+v", projection.FromApplication)
+	}
+	for _, op := range projection.Targeting {
+		if op.Origin == operations.OriginStandardComponent {
+			t.Fatalf("component target mistaken for same-named Data: %+v", op)
+		}
+	}
+}
 
 func TestProjectIndexScopeKeepsSubjectsWithTheSameIDSeparate(t *testing.T) {
 	parent := core.CanonicalID("root")
