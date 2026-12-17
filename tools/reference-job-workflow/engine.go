@@ -903,8 +903,9 @@ func (e *runExecution) executeWave(ctx context.Context, steps []Step) map[string
 	}
 	close(results)
 	for result := range results {
+		finished := time.Now()
 		outcomes[result.id] = result.outcome
-		e.stepTimes[result.id] = stepTiming{started: result.started, finished: time.Now()}
+		e.stepTimes[result.id] = stepTiming{started: result.started, finished: finished}
 	}
 	return outcomes
 }
