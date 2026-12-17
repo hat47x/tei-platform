@@ -187,19 +187,23 @@ func TestQuoteCompositionAcrossProcessBoundary(t *testing.T) {
 	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
 	answer := inquireRaw(t, address, token, "A-100", "PROCESS-QUOTE-1")
 	for _, tc := range []struct {
-		name, unit, version string
-		want                int
-		wantErr             error
+		name, supplier, unit, version string
+		decisionAt                    time.Time
+		want                          int
+		wantErr                       error
 	}{
-		{"explicit agreement", "piece", "v2", 5, nil},
-		{"unit not agreed", "", "v2", 0, ErrUpstreamUnavailable},
-		{"version not agreed", "piece", "", 0, ErrUpstreamUnavailable},
-		{"unit differs from demand", "box", "v2", 0, ErrUpstreamIdentity},
+		{"explicit agreement", "process-supplier", "piece", "v2", now, 5, nil},
+		{"unit not agreed", "process-supplier", "", "v2", now, 0, ErrUpstreamUnavailable},
+		{"version not agreed", "process-supplier", "piece", "", now, 0, ErrUpstreamUnavailable},
+		{"unit differs from demand", "process-supplier", "box", "v2", now, 0, ErrUpstreamIdentity},
+		{"version differs from demand", "process-supplier", "piece", "v3", now, 0, ErrUpstreamIdentity},
+		{"answer names another supplier", "another-supplier", "piece", "v2", now, 0, ErrUpstreamUnavailable},
+		{"previous observation is stale", "process-supplier", "piece", "v2", now.Add(31 * time.Minute), 0, ErrUpstreamStale},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			mapping := quotationMapping{"process-supplier", "A-100", tc.unit, tc.version}
+			mapping := quotationMapping{tc.supplier, "A-100", tc.unit, tc.version}
 			quote, ok := mapping.read(answer, now)
-			got, err := ComposeAnswer(3, SupplierIdentity{}, "A-100", "piece", "v2", quote, ok, now,
+			got, err := ComposeAnswer(3, SupplierIdentity{}, "A-100", "piece", "v2", quote, ok, tc.decisionAt,
 				CompositionLimits{Freshness: 30 * time.Minute})
 			if got != tc.want || !errors.Is(err, tc.wantErr) {
 				t.Fatalf("compose = %d, %v; want %d, %v", got, err, tc.want, tc.wantErr)
