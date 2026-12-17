@@ -663,8 +663,20 @@ jobs:
           # the answers compared.
           go test -count=1 -v -timeout 10m -run '^TestAnExistentialRowRuleIsDecidedFromRowsUnderPartialRead$|^TestAnExistentialRowRuleIsDecidedFromPostgreSQLRowsUnderPartialRead$|^TestD1TheSameRequirementAnswersTheSameOnPostgreSQL$|^TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders$|^TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders$' \
             ./internal/driver/validationread | tee -a "$log"
-          go test -count=1 -v -timeout 10m -run 'TestStandardCRUDUpdateAgainstIsolatedPostgres' \
+          go test -count=1 -v -timeout 10m -run 'TestStandardCRUDUpdateAgainstIsolatedPostgres|^TestTheSameRelationQueryAnswersTheSameOnTwoProviders$' \
             ./internal/driver | tee -a "$log"
+          # A Relation Query is ONE declaration: read on SQLite and on PostgreSQL
+          # over the same rows, the two answers must carry the same business
+          # meaning. Comparing them is what tells a provider difference from an
+          # agreed answer.
+          grep -Eq '^--- PASS: TestTheSameRelationQueryAnswersTheSameOnTwoProviders \(' "$log" || {
+            echo 'the relation query was not read on both providers' >&2
+            exit 1
+          }
+          if grep -Eq '^[[:space:]]*--- SKIP: TestTheSameRelationQueryAnswersTheSameOnTwoProviders' "$log"; then
+            echo 'the cross-provider agreement test skipped; the DSN did not reach it' >&2
+            exit 1
+          fi
           # The business rules of a detail-set save answer BOTH entrances (the
           # Studio screen and the CLI): the same record must produce the same
           # COLLECTION_INPUT_* code, so no entrance re-declares the rule.
