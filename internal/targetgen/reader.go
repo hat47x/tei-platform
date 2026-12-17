@@ -76,6 +76,11 @@ type ReaderCoverage struct {
 	PhysicalTable  string
 	// DeclaredColumns are the persistence columns the table must hold.
 	DeclaredColumns []string
+	// KeyAttributes are the Attributes the persistence mapping names as
+	// identifying a row. The screen shows them beside the display position, so
+	// a person can match a row to the key the command line prints. It is empty
+	// when the mapping states no primary key.
+	KeyAttributes []core.CanonicalID
 }
 
 // ReaderInput is one parameter the SQL takes and the input that fills it.
@@ -290,6 +295,11 @@ func resolveReaderCoverage(loaded workspace.Result, sqlReading realization.Contr
 			out.DeclaredColumns = append(out.DeclaredColumns, column.Column)
 		}
 	}
+	// The persistence mapping names the Attributes that identify a row. The
+	// generated screen shows them so a person can match a displayed row to the
+	// key the command line prints: the display position is where the row landed
+	// in this search, which is not the key.
+	out.KeyAttributes = append([]core.CanonicalID(nil), mapping.PrimaryKey...)
 	return out
 }
 
@@ -397,16 +407,38 @@ func (r Resources) ChooseReader(rules []Rule) (Reader, error) {
 // fillsAll reports whether this reader maps a column for every needed
 // Attribute.
 func (r Reader) fillsAll(needed map[core.CanonicalID]bool) bool {
-	filled := map[core.CanonicalID]bool{}
-	for _, column := range r.Columns {
-		filled[column.Attribute] = true
-	}
+	filled := r.filledAttributes()
 	for attribute := range needed {
 		if !filled[attribute] {
 			return false
 		}
 	}
 	return true
+}
+
+// filledAttributes indexes the mapped columns once per coverage check, so
+// checking multiple required attributes does not rescan every result column.
+func (r Reader) filledAttributes() map[core.CanonicalID]bool {
+	filled := map[core.CanonicalID]bool{}
+	for _, column := range r.Columns {
+		filled[column.Attribute] = true
+	}
+	return filled
+}
+
+// unfilledAttributes names the needed Attributes this reader does not map a
+// column for, in a stable order. A refusal that names them tells the author
+// which Query to fix; one that does not leaves them to guess.
+func (r Reader) unfilledAttributes(needed map[core.CanonicalID]bool) []string {
+	filled := r.filledAttributes()
+	var missing []string
+	for attribute := range needed {
+		if !filled[attribute] {
+			missing = append(missing, string(attribute))
+		}
+	}
+	sort.Strings(missing)
+	return missing
 }
 
 // ReaderByID chooses the named reader, refusing when it is not declared or
@@ -466,12 +498,12 @@ func (r Resources) ChooseNamedReader(rules []Rule, readerID string) (Reader, err
 			if reader.ID != readerID {
 				continue
 			}
-			if !reader.fillsAll(needed) {
-				return Reader{}, fmt.Errorf("the named reader %s does not fill every Attribute the selected Rules read",
-					readerID)
+			if missing := reader.unfilledAttributes(needed); len(missing) != 0 {
+				return Reader{}, fmt.Errorf("the named reader %s does not fill every Attribute the selected Rules read: %s",
+					readerID, strings.Join(missing, ", "))
 			}
 			return reader, nil
 		}
 	}
-	return Reader{}, fmt.Errorf("the named reader %s is not declared by this Workspace", readerID)
+	return Reader{}, readerNotDeclared(r, readerID)
 }

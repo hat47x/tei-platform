@@ -166,8 +166,9 @@ var (
 	runPlanCommandDecl = cliCommandDecl{
 		Name:            "run-plan",
 		Effect:          "read-only",
+		WriteFlags:      []string{"-execute"}, // -run-log alone only reads the journal.
 		Required:        []string{"-workspace", "-run-plan"},
-		Optional:        []string{"-input (repeatable, name=value)", "-business-date", "-time-zone", "-holidays", "-output-dsn", "-lifecycle", "-execute (with -run-log and -application: runs the plan)", "-operation-input (repeatable, name=value; the capability input names)", "-store-dsn (with -execute: applies the effects to a real database; writes business data)", "-store-confirm (with -store-dsn: the database name, must agree)", "-grant-env (with -execute: the environment whose grants authorize the run)", "-period-states", "-period-state-file", "-run-log"},
+		Optional:        []string{"-input (repeatable, name=value)", "-business-date", "-time-zone", "-holidays", "-output-dsn", "-lifecycle", "-execute (with -run-log and -application: runs the plan)", "-operation-input (repeatable, name=value; the capability input names)", "-store-dsn (with -execute: applies the effects to a real database; writes business data)", "-store-confirm (with -store-dsn: the database name, must agree)", "-grant-env (with -execute: the environment whose grants authorize the run)", "-period-states", "-period-state-file", "-run-log", "-lookup-binding <Binding JSON: base URL, credential env name, timeout, lookup path>", "-lookup-document <published contract JSON>", "-lookup-operation <imported operation the lookup addresses>", "-lookup-key-template <identity of the earlier attempt's send; {operation} and {runKey}>", "-lookup-observed-means blocked|applied|not-applied (what an observed inquiry answer means for the earlier effect)"},
 		Output:          "json; what a declared run plan would do, decided without running it; no operation runs and no run record is written, unless -execute says otherwise",
 		SchemaVersion:   "tei.cli.run-plan/v0",
 		JSONContract:    "enveloped",
