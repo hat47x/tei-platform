@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -114,8 +115,11 @@ func SearchCatalog(catalog Catalog, in CatalogSearchInput) (CatalogSearch, error
 	if kind := RuntimeKind(in.Runtime); kind != "" && !kind.Valid() {
 		return CatalogSearch{}, unknownDiscoveryKind("runtime", kind, RuntimeKinds)
 	}
-	if kind := permission.Kind(in.PermissionKind); kind != "" && !kind.Valid() {
-		return CatalogSearch{}, unknownDiscoveryKind("permission kind", kind, permission.Kinds())
+	if kind := permission.Kind(in.PermissionKind); kind != "" {
+		kinds := permission.Kinds()
+		if !slices.Contains(kinds, kind) {
+			return CatalogSearch{}, unknownDiscoveryKind("permission kind", kind, kinds)
+		}
 	}
 	out := CatalogSearch{
 		SchemaVersion:  CatalogSearchSchemaVersion,
