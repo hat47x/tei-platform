@@ -17,7 +17,7 @@ func TestImpactListFeedsPinnedReplay(t *testing.T) {
 	exe := filepath.Join(binDir, "readme-bdd.exe")
 	build := exec.Command("go", "build", "-o", exe, ".")
 	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\\n%s", err, out)
+		t.Fatalf("build CLI: %v\n%s", err, out)
 	}
 	root := repoRoot(t)
 	readme := "examples/project-index/README.md"
@@ -26,7 +26,7 @@ func TestImpactListFeedsPinnedReplay(t *testing.T) {
 	cmd.Dir = root
 	listed, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("list candidates: %v\\n%s", err, listed)
+		t.Fatalf("list candidates: %v\n%s", err, listed)
 	}
 	var catalog struct {
 		Documents []struct{ Readme, SectionSHA256 string }
@@ -36,7 +36,7 @@ func TestImpactListFeedsPinnedReplay(t *testing.T) {
 		}
 	}
 	if err := json.Unmarshal(listed, &catalog); err != nil {
-		t.Fatalf("list JSON: %v\\n%s", err, listed)
+		t.Fatalf("list JSON: %v\n%s", err, listed)
 	}
 	if len(catalog.Documents) != 1 || catalog.Documents[0].Readme != readme || len(catalog.Selection.Candidates) != 1 || len(catalog.Selection.UnmatchedPaths) != 0 {
 		t.Fatalf("unexpected candidate catalog: %s", listed)
@@ -49,11 +49,11 @@ func TestImpactListFeedsPinnedReplay(t *testing.T) {
 	run.Dir = root
 	observed, err := run.CombinedOutput()
 	if err != nil {
-		t.Fatalf("pinned case: %v\\n%s", err, observed)
+		t.Fatalf("pinned case: %v\n%s", err, observed)
 	}
 	var result multiReport
 	if err := json.Unmarshal(observed, &result); err != nil {
-		t.Fatalf("replay JSON: %v\\n%s", err, observed)
+		t.Fatalf("replay JSON: %v\n%s", err, observed)
 	}
 	if len(result.Reports) != 1 || result.Summary.Total != 1 || result.Summary.Passed != 1 || result.Reports[0].SelectedCase != candidate.CaseID || result.Reports[0].ExcludedCases != 4 || result.Reports[0].SectionSHA256 != catalog.Documents[0].SectionSHA256 {
 		t.Fatalf("candidate-to-replay mismatch: %+v", result)
