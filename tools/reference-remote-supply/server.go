@@ -135,9 +135,8 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	// The published document decides the accepted shape, not this server's
-	// convenience: required fields, unknown fields and declared types are
-	// enforced from the disclosure the counterparty received.
+	// The disclosure supplies the required and allowed field names. The
+	// supplier's own inquiry decoder below checks the fields it consumes.
 	fields, err := loadPublishedRequestFields()
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{
@@ -344,27 +343,29 @@ func publishedRequestFields(document []byte) (publishedFields, error) {
 			} `json:"schemas"`
 		} `json:"components"`
 		Paths map[string]map[string]struct {
-			Responses map[string]struct {
+			RequestBody struct {
 				Content map[string]struct {
 					Schema struct {
 						Ref string `json:"$ref"`
 					} `json:"schema"`
 				} `json:"content"`
-			} `json:"responses"`
+			} `json:"requestBody"`
 		} `json:"paths"`
 	}
 	if err := json.Unmarshal(document, &parsed); err != nil {
 		return publishedFields{}, fmt.Errorf("the published document is not JSON: %w", err)
 	}
-	var inputName string
-	for name := range parsed.Components.Schemas {
-		if strings.HasSuffix(name, "Input") {
-			inputName = name
-		}
+	const prefix = "#/components/schemas/"
+	ref := parsed.Paths["/supply/answers"]["post"].RequestBody.Content["application/json"].Schema.Ref
+	name, local := strings.CutPrefix(ref, prefix)
+	// This reference host implements the direct component references that the
+	// example derives. It does not resolve remote documents or nested pointers.
+	if !local || name == "" || strings.ContainsAny(name, "/~%") {
+		return publishedFields{}, fmt.Errorf("POST /supply/answers must reference a local JSON request schema component")
 	}
-	input, hasInput := parsed.Components.Schemas[inputName]
-	if !hasInput {
-		return publishedFields{}, fmt.Errorf("the published document declares no request schema")
+	input, hasInput := parsed.Components.Schemas[name]
+	if !hasInput || input.Properties == nil {
+		return publishedFields{}, fmt.Errorf("POST /supply/answers references a missing or unsupported request schema")
 	}
 	out := publishedFields{Required: input.Required, Types: map[string]string{}}
 	for name, property := range input.Properties {
