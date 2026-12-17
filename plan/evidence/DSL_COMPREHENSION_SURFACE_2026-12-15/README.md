@@ -68,10 +68,8 @@ Implementations・型のvalues/underlying・マクロtrace・診断）を1つの
   レビュー可能にする。
 
 つまり「統合」の正しい形は、これらを1つの面で**読める**ことにあり、1つの構文に
-圧縮することではない。この判断は `TEI_MEMBER_WORK_PROMPT` の「共通性の発見と
-機構の統一は同じではない」に沿うものであり、説明面（comprehension surface）は
-この原理を TEI 全体の他の面（workspace、rule-authoring、説明文書）へ援用できる
-共通原理として記録する。
+圧縮することではない。説明面は既存の宣言とその出典を結び付ける読み取り面であり、
+別の正本や判定処理を導入しない。
 
 Lean 4 等の形式検証は、この説明面が示す「意味の対応」（規則 ↔ canonical ID ↔
 implementation）を検証対象として選ぶ段階で初めて意味を持つため、Owner判断を待つ。
@@ -87,5 +85,10 @@ implementation）を検証対象として選ぶ段階で初めて意味を持つ
 -  したがって説明面は Viewer であり Registry ではない。VerifyProvenance は「パケットが bytes と
   合っているか」を返すだけで、Source の正否は判断しない
 
-残る往復: `tei dsl -explain` の引用と `tei source-index -subject-kind/-subject-id` の応答が
-同一 subject で一致すること。実バイナリでの突き合わせは未実施（同一 index を読む Go 試験で固定済み）。
+追試: `tei dsl -explain -json` と `tei source-index -subject-kind/-subject-id` を別々の実 CLI プロセスで実行し、参照 Workspace で artifact・byte range・role・usage 数の一致を確認した（`TestExplainCitationAgreesWithTheSourceIndexCommand`、`a228b45e25`）。
+
+## Graph の描画観測（2026-12-17）
+
+`6036eccca9` からビルドした CLI（SHA-256 `85663c0cd7376ffb4dbb08873ed96e54aa8dd6cc5ad2312cc4a5cbbe1e940ef0`）で、`graph -workspace reference/workspace -figure network -layout grid -width 1200 -height 900` を実行し、応答の `result.placement` を UTF-8 BOM なしで保存した。既存の [Node ブリッジ](../../../reference/tei-studio-graph/renderer-bridge.mjs) は 81 ノード、107 辺を受け付けた。続いて既存の [ブラウザプローブ](../../../reference/tei-studio-graph/placement-browser.py) を TypeScript 5.9.3、Playwright、Windows の実 Chrome（headless）で実行した。
+
+SVG に 81 個の円があり、配置結果の 81 座標と過不足なく一致した。ページエラーはなかった（プローブ終了 0）。これは参照 Workspace の配置から SVG の DOM までの観測であり、辺の描画、選択・編集、画面上の可読性、意味保存の証明、業務判定は確認していない。TEI DSL に別の Graph や描画機構は追加していない。
