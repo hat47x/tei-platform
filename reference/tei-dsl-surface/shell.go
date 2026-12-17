@@ -963,7 +963,7 @@ func (s *Shell) explain(fields []string) (ShellExit, error) {
 		}
 		if strings.HasSuffix(path, ".md") {
 			forms, readErr := ReadMarkdown(string(data))
-			explanation = explainReadResult(forms, readErr)
+			explanation = ExplainReadResult(forms, readErr)
 		} else {
 			explanation = ExplainSource(data)
 		}

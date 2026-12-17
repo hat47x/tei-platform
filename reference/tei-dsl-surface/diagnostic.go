@@ -9,6 +9,7 @@ import (
 // Diagnostic is one reader or lowering refusal. It always carries the source
 // line and column; nothing is refused without a position in the Source.
 type Diagnostic struct {
+	File    string `json:"file,omitempty"`
 	Code    string `json:"code"`
 	Message string `json:"message"`
 	Line    int    `json:"line"`

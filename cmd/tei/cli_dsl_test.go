@@ -251,6 +251,44 @@ func TestDslCommandExplainsARefusedSource(t *testing.T) {
 	}
 }
 
+func TestDslExplainRejectsAnUnloadableWorkspace(t *testing.T) {
+	var out bytes.Buffer
+	root := filepath.Join(t.TempDir(), "missing")
+	code, err := runDslCommand([]string{"-workspace", root, "-explain", "-json"}, &out)
+	if code != 3 || err == nil || out.Len() != 0 {
+		t.Fatalf("code=%d err=%v output=%s", code, err, &out)
+	}
+}
+
+func TestDslExplainKeepsMarkdownReaderDiagnostic(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "invalid.tei.md")
+	src := "<!-- tei: data D in demo -->\n| attribute | type |\n| --- | --- |\n| a | string |\n"
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	code, err := runDslCommand([]string{"-file", path, "-explain", "-json"}, &out)
+	if code != 1 || err != nil {
+		t.Fatalf("code=%d err=%v output=%s", code, err, &out)
+	}
+	var packet dsl.Explanation
+	if err := json.Unmarshal(out.Bytes(), &packet); err != nil {
+		t.Fatal(err)
+	}
+	if len(packet.Diagnostics) != 1 || len(packet.Rules) != 0 || packet.Digest != "" {
+		t.Fatalf("unexpected refusal packet: %+v", packet)
+	}
+	d := packet.Diagnostics[0]
+	if d.Code != "E_DATA_TABLE_PARSE" || d.File != path || d.Line != 4 || d.Col != 7 {
+		t.Fatalf("unexpected diagnostic: %+v", d)
+	}
+	out.Reset()
+	code, err = runDslCommand([]string{"-file", path}, &out)
+	if code != 2 || err == nil || out.Len() != 0 {
+		t.Fatalf("non-explain mode changed: code=%d err=%v output=%s", code, err, &out)
+	}
+}
+
 // TestDslCommandExplainJSONWritesThePacket drives the JSON path: the same
 // fields the Markdown shows, machine-readable.
 func TestDslCommandExplainJSONWritesThePacket(t *testing.T) {

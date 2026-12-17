@@ -111,10 +111,11 @@ type Explanation struct {
 // refusal is and what the reader had understood before it.
 func ExplainSource(source []byte) Explanation {
 	forms, readErr := Read(source)
-	return explainReadResult(forms, readErr)
+	return ExplainReadResult(forms, readErr)
 }
 
-func explainReadResult(forms []Form, readErr error) Explanation {
+// ExplainReadResult retains reader diagnostics without lowering partial forms.
+func ExplainReadResult(forms []Form, readErr error) Explanation {
 	if readErr != nil {
 		explanation := Explanation{Forms: explainForms(forms), Citations: "reader"}
 		var diagnostics *Diagnostics
@@ -428,7 +429,12 @@ func (e Explanation) Markdown() string {
 	if len(e.Diagnostics) > 0 {
 		out.WriteString("\n## Diagnostics\n\n| line | col | code | message |\n| --- | --- | --- | --- |\n")
 		for _, diagnostic := range e.Diagnostics {
-			fmt.Fprintf(&out, "| %d | %d | `%s` | %s |\n", diagnostic.Line, diagnostic.Col, diagnostic.Code, diagnostic.Message)
+			message := diagnostic.Message
+			if diagnostic.File != "" {
+				message = strconv.Quote(diagnostic.File) + ": " + message
+			}
+			message = strings.ReplaceAll(strings.NewReplacer("\r", " ", "\n", " ").Replace(message), "|", `\|`)
+			fmt.Fprintf(&out, "| %d | %d | `%s` | %s |\n", diagnostic.Line, diagnostic.Col, diagnostic.Code, message)
 		}
 	}
 	if len(e.Expansions) > 0 {

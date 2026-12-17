@@ -77,6 +77,16 @@ func dslWorkspaceReader(root string) func(string) ([]byte, error) {
 	}
 }
 
+func writeDslExplanation(out io.Writer, packet dsl.Explanation, jsonOut bool) error {
+	if jsonOut {
+		encoder := json.NewEncoder(out)
+		encoder.SetIndent("", "  ")
+		return encoder.Encode(packet)
+	}
+	_, err := fmt.Fprint(out, packet.Markdown())
+	return err
+}
+
 func runDslCommand(args []string, out io.Writer) (int, error) {
 	fs := flag.NewFlagSet("dsl", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -134,7 +144,19 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 				parsed, readErr = dsl.Read(b)
 			}
 			if readErr != nil {
-				return 2, fmt.Errorf("%s: %w", path, readErr)
+				if !*explain || (*verifyProvenance && *packetPath != "") {
+					return 2, fmt.Errorf("%s: %w", path, readErr)
+				}
+				// Only show forms from the refused file; positions from prior
+				// inputs would otherwise look relative to this file as well.
+				packet := dsl.ExplainReadResult(parsed, readErr)
+				for i := range packet.Diagnostics {
+					packet.Diagnostics[i].File = path
+				}
+				if err := writeDslExplanation(out, packet, *jsonOut); err != nil {
+					return 3, err
+				}
+				return 1, nil
 			}
 			forms = append(forms, parsed...)
 			authoredForms = append(authoredForms, parsed...)
@@ -165,19 +187,16 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 		// author finds the refusal. The -file path keeps the authored forms;
 		// a -workspace load explains its lowered view.
 		var packet dsl.Explanation
-		if len(authoredForms) > 0 {
+		if *workspaceRoot == "" {
 			packet = dsl.ExplainForms(authoredForms)
 		} else {
-			packet = dsl.ExplainWorkspace(ws)
-		}
-		if *jsonOut {
-			encoder := json.NewEncoder(out)
-			encoder.SetIndent("", "  ")
-			if err := encoder.Encode(packet); err != nil {
+			if err != nil {
 				return 3, err
 			}
-		} else {
-			fmt.Fprint(out, packet.Markdown())
+			packet = dsl.ExplainWorkspace(ws)
+		}
+		if err := writeDslExplanation(out, packet, *jsonOut); err != nil {
+			return 3, err
 		}
 		if len(packet.Diagnostics) > 0 {
 			return 1, nil
