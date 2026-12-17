@@ -14,10 +14,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	ownerpostgres "tei/internal/security/consumerownrow/postgres"
-	identitylink "tei/internal/security/identitylink"
+	"tei/internal/security/decidedbinding"
+	decidedbindingpostgres "tei/internal/security/decidedbinding/postgres"
 	"tei/internal/security/identitylink/oidcjws"
 	"tei/internal/security/identitylink/oidclogin"
-	identitylinkpostgres "tei/internal/security/identitylink/postgres"
 	webcomposition "tei/reference/web-composition/go-host"
 )
 
@@ -31,7 +31,7 @@ import (
 // stage order over net/http with real PostgreSQL underneath.
 func serve(
 	pool *pgxpool.Pool,
-	links identitylinkpostgres.Provider,
+	links decidedbindingpostgres.Provider,
 	owners ownerpostgres.OwnerTable,
 	columns *ownerpostgres.ColumnTable,
 	reads *ownerpostgres.ReadTable,
@@ -87,7 +87,7 @@ func buildVerifier(c config, now func() time.Time) (webcomposition.TokenSessionV
 	return webcomposition.TokenSessionVerifier{
 		HeaderName:  c.Verifier.HeaderName,
 		Config:      cfg,
-		PrincipalID: func(identitylink.ExternalIdentity) (string, error) { return c.PrincipalID, nil },
+		PrincipalID: func(decidedbinding.ExternalIdentity) (string, error) { return c.PrincipalID, nil },
 		Now:         now,
 	}, nil
 }

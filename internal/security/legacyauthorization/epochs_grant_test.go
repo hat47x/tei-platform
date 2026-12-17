@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"tei/internal/security/identitylink"
+	"tei/internal/security/decidedbinding"
 	"tei/internal/security/legacyauth"
 	"tei/internal/security/legacyauthorization"
 )
@@ -35,18 +35,18 @@ func (f epochReaderFunc) ReadAuthorizationEpochs(ctx context.Context, input lega
 // Effect段（effectcommit）は、版が無い・ゼロのGrantを拒否する。この二つで、
 // provision経路がEffect段へ届く経路が無いことを合成で固定する。
 //
-// 前提（PG-01〜04・PG-DB-01・02の契約）: provisionはidentitylinkの表だけを書き、
+// 前提（PG-01〜04・PG-DB-01・02の契約）: provisionはidentity_linkの表だけを書き、
 // legacy側のUser表と認可正本の表には書かない。よって、provisionだけを行った配
 // 置では、EpochReaderが読む版は存在しない。
 type epochFixture struct {
-	link identitylink.Link
+	link decidedbinding.Link
 }
 
 // EG-01: EpochReader無しのAdapterが返すGrantのEpochsはnilである。Effect段は
 // そのGrantをvalidate()で拒否する。
 // EG-02: EpochReader有りのAdapterが返すGrantのEpochsは、Readerが読んだ版そのま
 // まである。provisionが組み立てた数値は入らない。
-// EG-03: provision（identitylink.Provision）はEpochReaderインターフェースを実装
+// EG-03: provision（decidedbinding.ProvisionLink）はEpochReaderインターフェースを実装
 // しない。版を読む経路がprovisionに無いことの型による固定。
 // EG-04: EpochReaderがErrAuthorityInactiveを返したら、authorizeはallowed=false
 // の業務拒否へ変換する。版が読めないことを技術障害に化けさせない。
@@ -113,8 +113,8 @@ func TestAuthorizeGrantCarriesTheReadEpochsAndNeverAFabricatedOne(t *testing.T) 
 		t.Fatalf("epoch reads=%d want 2 (before and after the rule evaluation)", readCalls)
 	}
 
-	// EG-03: provision（identitylink.Provision）はEpochReaderではない。
-	var provision any = identitylink.Provision
+	// EG-03: provision（decidedbinding.ProvisionLink）はEpochReaderではない。
+	var provision any = decidedbinding.ProvisionLink
 	if _, ok := provision.(legacyauthorization.EpochReader); ok {
 		t.Fatal("provision must not implement the EpochReader interface")
 	}

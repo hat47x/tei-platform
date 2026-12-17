@@ -9,10 +9,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"tei/internal/security/identitylink"
-	identitylinkpostgres "tei/internal/security/identitylink/postgres"
+	"tei/internal/security/decidedbinding"
+	decidedbindingpostgres "tei/internal/security/decidedbinding/postgres"
 	"tei/internal/security/orgperson"
-	personlinkpostgres "tei/internal/security/personlink/postgres"
 	gohost "tei/reference/web-composition/go-host"
 )
 
@@ -21,15 +20,15 @@ import (
 //   - POST /identity-links: the operator's provision decision. Actor and basis
 //     are required; without them the provision is refused (provisionの契約).
 //   - GET  /identity-links/resolve: the three-stage person-resolved read path
-//     (identitylink → personlink → orgperson). This is the same composition
+//     (decidedbinding ã®Link → decidedbinding ã®PersonLink → orgperson). This is the same composition
 //     the Host composes for authorization; this reference exposes it over
 //     HTTP so the deployment can be observed end to end.
 //
 // この配備参照は許可を付与しない。resolveが返すのは既存のSubjectLinkだけであ
 // り、所属・役職・権限は既存の security.authorize（#1174）が決める。
 func composeRoutes(
-	links identitylinkpostgres.Provider,
-	personLinks personlinkpostgres.Provider,
+	links decidedbindingpostgres.Provider,
+	personLinks decidedbindingpostgres.Provider,
 	directory orgperson.Directory,
 	c config,
 ) (http.Handler, error) {
@@ -56,14 +55,14 @@ func composeRoutes(
 		// Provision makes its own refusals: self-provisioning, duplicate
 		// links, missing actor or basis. This handler only maps the store's
 		// outcome to a response code.
-		result, err := identitylink.Provision(r.Context(), links, identitylink.ProvisionRequest{
-			External: identitylink.ExternalIdentity{
+		result, err := decidedbinding.ProvisionLink(r.Context(), links, decidedbinding.LinkProvisionRequest{
+			External: decidedbinding.ExternalIdentity{
 				ProviderID: body.ProviderID,
 				Issuer:     body.Issuer,
 				Subject:    body.Subject,
 			},
 			PrincipalID: body.PrincipalID,
-			Scope:       identitylink.Scope(body.Scope),
+			Scope:       decidedbinding.Scope(body.Scope),
 			SubjectID:   body.SubjectID,
 			Actor:       body.Actor,
 			Basis:       body.Basis,
@@ -76,9 +75,9 @@ func composeRoutes(
 		}
 		w.Header().Set("Content-Type", "application/json")
 		switch result.Outcome {
-		case identitylink.ProvisionCreated:
+		case decidedbinding.ProvisionCreated:
 			w.WriteHeader(http.StatusCreated)
-		case identitylink.ProvisionRefused:
+		case decidedbinding.ProvisionRefused:
 			// A duplicate is an operator decision to make, not a server fault.
 			w.WriteHeader(http.StatusConflict)
 		}
@@ -111,8 +110,8 @@ func composeRoutes(
 // serve wires the composed routes into an HTTP server.
 func serve(
 	pool *pgxpool.Pool,
-	links identitylinkpostgres.Provider,
-	personLinks personlinkpostgres.Provider,
+	links decidedbindingpostgres.Provider,
+	personLinks decidedbindingpostgres.Provider,
 	directory orgperson.Directory,
 	c config,
 	listen string,

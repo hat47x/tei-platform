@@ -68,8 +68,8 @@
 | 段 | 既存の実装 | このスライスが足すもの |
 | --- | --- | --- |
 | トークン検証 | `identitylink/oidclogin`（署名→claimの順序固定） | 参照CLIでの実Ed25519署名のfixture検証 |
-| Identity Link | `identitylink`（三つ組・Scope・期限・重複拒否） | なし（そのまま呼ぶ） |
-| Person Link | `personlink`（業務subject→Person、推測禁止） | なし（そのまま呼ぶ） |
+| Identity Link | `decidedbinding.ResolveLink`（三つ組・Scope・期限・重複拒否） | なし（そのまま呼ぶ） |
+| Person Link | `decidedbinding.ResolvePerson`（業務subject→Person、推測禁止） | なし（そのまま呼ぶ） |
 | 組織Personの実在 | `orgperson.Check` | なし（そのまま呼ぶ） |
 | 所属・職務 | `reference/org-headless-workspace` の Person/Membership/Position/Occupancy | as-ofの値入力Datasetと候補導出 |
 | 役割・責任 | `reference/org-staged-axis` の RoleAssignment/Responsibility | 承認候補への限定的な読み取り |
@@ -260,7 +260,7 @@ GOTOOLCHAIN=go1.26.12 go run ./tools/reference-org-access \
 
 | 確認 | 実装 | 結果 |
 | --- | --- | --- |
-| Identity Link → Person Link → 組織Personの実在 | `identitylink/postgres.Provider`・`personlink/postgres.Provider`・`orgperson/postgres.Directory`を実表へ接続し、`ResolvePerson`を呼ぶ | `resolved/person-01` |
+| Identity Link → Person Link → 組織Personの実在 | `decidedbinding/postgres.Provider`・`orgperson/postgres.Directory`を実表へ接続し、`ResolvePerson`を呼ぶ | `resolved/person-01` |
 | Identity Linkの取り消し | 実表の`revoked=true` | 次の解決で`denied/unknown_identity` |
 | `NotAfter`ちょうど | 実表の`not_after = asOf` | `denied`（半開区間） |
 | Personが組織に不在 | 実表の人物集合に無い`person-absent` | `denied/person_not_in_organization` |

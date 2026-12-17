@@ -250,7 +250,7 @@ func TestPostgresDG07bOpenCaseRefusesAnUnknownApplicant(t *testing.T) {
 //
 // P-WF-01 は末日（2026-10-20）の有効を既に固定している。この試験は四つの
 // 境界を一つの表で固定し、規則が意図的なものであることを、実DBで確かめる。
-// 半開区間（NotAfter ちょうどは失効）は identitylink の時刻精度のための規則
+// 半開区間（NotAfter ちょうどは失効）は decidedbinding ã®Link の時刻精度のための規則
 // であり、日��精度の業務委任には採用しない。境界の扱いを変える判断は
 // #5875 のOwnerにある。
 func TestPostgresDG08DelegationTermIsAClosedIntervalOnFourBoundaries(t *testing.T) {

@@ -9,12 +9,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"tei/internal/security/identitylink"
-	identitypostgres "tei/internal/security/identitylink/postgres"
+	"tei/internal/security/decidedbinding"
+	decidedbindingpostgres "tei/internal/security/decidedbinding/postgres"
 	"tei/internal/security/orgaccess"
 	orgpostgres "tei/internal/security/orgperson/postgres"
-	"tei/internal/security/personlink"
-	personpostgres "tei/internal/security/personlink/postgres"
 )
 
 // TestResolvePersonAgainstRealPostgres binds the three real providers to the
@@ -48,7 +46,7 @@ func TestResolvePersonAgainstRealPostgres(t *testing.T) {
 		t.Fatalf("insert person: %v", err)
 	}
 
-	identityProvider, err := identitypostgres.New(pool, schema)
+	identityProvider, err := decidedbindingpostgres.New(pool, schema)
 	if err != nil {
 		t.Fatalf("identity provider: %v", err)
 	}
@@ -57,7 +55,7 @@ func TestResolvePersonAgainstRealPostgres(t *testing.T) {
 			t.Fatalf("identity schema: %v", err)
 		}
 	}
-	personProvider, err := personpostgres.New(pool, schema)
+	personProvider, err := decidedbindingpostgres.New(pool, schema)
 	if err != nil {
 		t.Fatalf("person provider: %v", err)
 	}
@@ -71,23 +69,23 @@ func TestResolvePersonAgainstRealPostgres(t *testing.T) {
 		t.Fatalf("directory: %v", err)
 	}
 
-	external := identitylink.ExternalIdentity{
+	external := decidedbinding.ExternalIdentity{
 		ProviderID: "corporate-oidc",
 		Issuer:     "https://idp.example.test",
 		Subject:    "subject-01",
 	}
 	asOf := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
-	link := identitylink.Link{
+	link := decidedbinding.Link{
 		ExternalIdentity: external,
 		PrincipalID:      "principal-01",
-		Scope:            identitylink.ScopeBusinessSubject,
+		Scope:            decidedbinding.ScopeBusinessSubject,
 		SubjectID:        "subject-01",
 	}
 	if duplicated, err := identityProvider.AppendLink(ctx, link, "admin-01", "it-provision"); err != nil || duplicated {
 		t.Fatalf("append identity link: duplicated=%v err=%v", duplicated, err)
 	}
-	person := personlink.PersonLink{
-		Subject:  personlink.Subject{Kind: personlink.SubjectAuthorization, ID: "subject-01"},
+	person := decidedbinding.PersonLink{
+		Subject:  decidedbinding.Subject{Kind: decidedbinding.SubjectAuthorization, ID: "subject-01"},
 		PersonID: "person-01",
 	}
 	if duplicated, err := personProvider.AppendPersonLink(ctx, person, "admin-01", "it-provision"); err != nil || duplicated {
@@ -112,7 +110,7 @@ func TestResolvePersonAgainstRealPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve after identity revocation: %v", err)
 	}
-	if resolution.Outcome != orgaccess.PersonDenied || resolution.Reason != identitylink.ReasonUnknownIdentity {
+	if resolution.Outcome != orgaccess.PersonDenied || resolution.Reason != decidedbinding.ReasonUnknownIdentity {
 		t.Fatalf("identity revocation: %+v", resolution)
 	}
 
@@ -132,21 +130,21 @@ func TestResolvePersonAgainstRealPostgres(t *testing.T) {
 	}
 
 	// A person link that points to a Person not in the organization is denied.
-	missingExternal := identitylink.ExternalIdentity{
+	missingExternal := decidedbinding.ExternalIdentity{
 		ProviderID: "corporate-oidc",
 		Issuer:     "https://idp.example.test",
 		Subject:    "subject-02",
 	}
-	if duplicated, err := identityProvider.AppendLink(ctx, identitylink.Link{
+	if duplicated, err := identityProvider.AppendLink(ctx, decidedbinding.Link{
 		ExternalIdentity: missingExternal,
 		PrincipalID:      "principal-02",
-		Scope:            identitylink.ScopeBusinessSubject,
+		Scope:            decidedbinding.ScopeBusinessSubject,
 		SubjectID:        "subject-02",
 	}, "admin-01", "it-provision-3"); err != nil || duplicated {
 		t.Fatalf("append second identity link: duplicated=%v err=%v", duplicated, err)
 	}
-	if duplicated, err := personProvider.AppendPersonLink(ctx, personlink.PersonLink{
-		Subject:  personlink.Subject{Kind: personlink.SubjectAuthorization, ID: "subject-02"},
+	if duplicated, err := personProvider.AppendPersonLink(ctx, decidedbinding.PersonLink{
+		Subject:  decidedbinding.Subject{Kind: decidedbinding.SubjectAuthorization, ID: "subject-02"},
 		PersonID: "person-absent",
 	}, "admin-01", "it-provision-3"); err != nil || duplicated {
 		t.Fatalf("append second person link: duplicated=%v err=%v", duplicated, err)

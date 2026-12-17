@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"tei/internal/security/identitylink"
+	"tei/internal/security/decidedbinding"
 	"tei/internal/security/identitylink/oidcclaim"
 )
 
@@ -342,7 +342,7 @@ func TestVerifiedClaimFeedsTheIdentityLinkBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	identity := verified.Identity("corp-idp")
-	if identity != (identitylink.ExternalIdentity{
+	if identity != (decidedbinding.ExternalIdentity{
 		ProviderID: "corp-idp",
 		Issuer:     issuer,
 		Subject:    "01H8-EXTERNAL-SUBJECT",

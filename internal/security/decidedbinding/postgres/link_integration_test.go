@@ -11,16 +11,35 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"tei/internal/security/identitylink"
+	"tei/internal/security/decidedbinding"
 )
 
 // openProvider creates a disposable schema and applies the SQL this package
 // asks a deployment to embed. Nothing here applies production migrations.
 func openProvider(t *testing.T) Provider {
 	t.Helper()
-	dsn := os.Getenv("TEI_IDENTITY_LINK_POSTGRES_DSN")
+	provider := openEmptyProvider(t)
+	ctx := context.Background()
+	for _, statement := range provider.SchemaSQL() {
+		if _, err := provider.Pool.Exec(ctx, statement); err != nil {
+			t.Fatalf("schema statement failed: %v", err)
+		}
+	}
+	// Re-applying the same SQL must be harmless; a deployment may run it twice.
+	for _, statement := range provider.SchemaSQL() {
+		if _, err := provider.Pool.Exec(ctx, statement); err != nil {
+			t.Fatalf("idempotent schema statement failed: %v", err)
+		}
+	}
+	return provider
+}
+
+// openEmptyProvider creates the disposable schema only; no table exists yet.
+func openEmptyProvider(t *testing.T) Provider {
+	t.Helper()
+	dsn := os.Getenv("TEI_DECIDED_BINDING_POSTGRES_DSN")
 	if dsn == "" {
-		t.Skip("実PostgreSQLの検証は TEI_IDENTITY_LINK_POSTGRES_DSN がある場合のみ実行")
+		t.Skip("実PostgreSQLの検証は TEI_DECIDED_BINDING_POSTGRES_DSN がある場合のみ実行")
 	}
 	ctx := context.Background()
 	pool, err := pgxpool.New(ctx, dsn)
@@ -32,7 +51,7 @@ func openProvider(t *testing.T) Provider {
 		t.Fatalf("PostgreSQL に接続できません: %v", err)
 	}
 	hash := sha256.Sum256([]byte(t.Name()))
-	schema := "tei_idlink_" + hex.EncodeToString(hash[:9])
+	schema := "tei_decbind_" + hex.EncodeToString(hash[:9])
 	if _, err := pool.Exec(ctx, "DROP SCHEMA IF EXISTS "+schema+" CASCADE"); err != nil {
 		t.Fatal(err)
 	}
@@ -48,21 +67,10 @@ func openProvider(t *testing.T) Provider {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, statement := range provider.SchemaSQL() {
-		if _, err := pool.Exec(ctx, statement); err != nil {
-			t.Fatalf("schema statement failed: %v", err)
-		}
-	}
-	// Re-applying the same SQL must be harmless; a deployment may run it twice.
-	for _, statement := range provider.SchemaSQL() {
-		if _, err := pool.Exec(ctx, statement); err != nil {
-			t.Fatalf("idempotent schema statement failed: %v", err)
-		}
-	}
 	return provider
 }
 
-var presented = identitylink.ExternalIdentity{
+var presented = decidedbinding.ExternalIdentity{
 	ProviderID: "corp-idp",
 	Issuer:     "https://idp.example.test/tenant-a",
 	Subject:    "01H8-EXTERNAL-SUBJECT",
@@ -80,41 +88,41 @@ func TestProviderRefusesASecondCurrentLinkAcrossTheDatabase(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
 
-	first := identitylink.ProvisionRequest{
+	first := decidedbinding.LinkProvisionRequest{
 		External:    presented,
 		PrincipalID: "principal-employee-7",
-		Scope:       identitylink.ScopeBusinessSubject,
+		Scope:       decidedbinding.ScopeBusinessSubject,
 		SubjectID:   "subject-employee-7",
 		Actor:       "hr-sync-job",
 		Basis:       "transfer-001",
 	}
-	result, err := identitylink.Provision(ctx, provider, first, nowClock(now))
-	if err != nil || result.Outcome != identitylink.ProvisionCreated {
+	result, err := decidedbinding.ProvisionLink(ctx, provider, first, nowClock(now))
+	if err != nil || result.Outcome != decidedbinding.ProvisionCreated {
 		t.Fatalf("first link: %#v err=%v", result, err)
 	}
 
 	// An identical re-send is refused, not an error.
-	result, err = identitylink.Provision(ctx, provider, first, nowClock(now))
+	result, err = decidedbinding.ProvisionLink(ctx, provider, first, nowClock(now))
 	if err != nil {
 		t.Fatalf("an identical re-send must be a refusal, not an error: %v", err)
 	}
-	if result.Outcome != identitylink.ProvisionRefused || result.Reason != identitylink.RefusalReasonDuplicate {
+	if result.Outcome != decidedbinding.ProvisionRefused || result.Reason != decidedbinding.RefusalReasonDuplicate {
 		t.Fatalf("identical re-send: %#v", result)
 	}
 
 	// A different principal is refused too.
 	second := first
 	second.PrincipalID = "principal-impostor"
-	second.Scope = identitylink.ScopePrincipalOnly
+	second.Scope = decidedbinding.ScopePrincipalOnly
 	second.SubjectID = ""
 	second.Basis = "transfer-002"
-	result, err = identitylink.Provision(ctx, provider, second, nowClock(now))
-	if err != nil || result.Outcome != identitylink.ProvisionRefused {
+	result, err = decidedbinding.ProvisionLink(ctx, provider, second, nowClock(now))
+	if err != nil || result.Outcome != decidedbinding.ProvisionRefused {
 		t.Fatalf("a second principal must be refused: %#v err=%v", result, err)
 	}
 
 	// The resolver reads the same rows and agrees.
-	resolution, err := identitylink.Resolve(ctx, provider, presented, nowClock(now))
+	resolution, err := decidedbinding.ResolveLink(ctx, provider, presented, nowClock(now))
 	if err != nil || !resolution.Linked() {
 		t.Fatalf("the stored link must resolve: %#v err=%v", resolution, err)
 	}
@@ -139,14 +147,14 @@ func TestProviderSerialisesConcurrentProvisioning(t *testing.T) {
 	results := make(chan outcome, writers)
 	for i := 0; i < writers; i++ {
 		go func(index int) {
-			result, err := identitylink.Provision(ctx, provider, identitylink.ProvisionRequest{
+			result, err := decidedbinding.ProvisionLink(ctx, provider, decidedbinding.LinkProvisionRequest{
 				External:    presented,
 				PrincipalID: "principal-" + string(rune('A'+index)),
-				Scope:       identitylink.ScopePrincipalOnly,
+				Scope:       decidedbinding.ScopePrincipalOnly,
 				Actor:       "hr-sync-job",
 				Basis:       "transfer-001",
 			}, nowClock(now))
-			results <- outcome{created: result.Outcome == identitylink.ProvisionCreated, err: err}
+			results <- outcome{created: result.Outcome == decidedbinding.ProvisionCreated, err: err}
 		}(i)
 	}
 
@@ -165,7 +173,7 @@ func TestProviderSerialisesConcurrentProvisioning(t *testing.T) {
 	}
 
 	var rows int
-	if err := provider.Pool.QueryRow(ctx, "SELECT count(*) FROM "+provider.TableName()).Scan(&rows); err != nil {
+	if err := provider.Pool.QueryRow(ctx, "SELECT count(*) FROM "+provider.LinkTableName()).Scan(&rows); err != nil {
 		t.Fatal(err)
 	}
 	if rows != 1 {
@@ -181,20 +189,20 @@ func TestProviderRevocationTakesEffectAndRequiresTheMatchingPrincipal(t *testing
 	ctx := context.Background()
 	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
 
-	request := identitylink.ProvisionRequest{
+	request := decidedbinding.LinkProvisionRequest{
 		External:    presented,
 		PrincipalID: "principal-employee-7",
-		Scope:       identitylink.ScopeBusinessSubject,
+		Scope:       decidedbinding.ScopeBusinessSubject,
 		SubjectID:   "subject-employee-7",
 		Actor:       "hr-sync-job",
 		Basis:       "transfer-001",
 	}
-	if _, err := identitylink.Provision(ctx, provider, request, nowClock(now)); err != nil {
+	if _, err := decidedbinding.ProvisionLink(ctx, provider, request, nowClock(now)); err != nil {
 		t.Fatal(err)
 	}
 
 	// A mismatched principal is an execution error and changes nothing.
-	if _, err := identitylink.Revoke(ctx, provider, identitylink.RevokeRequest{
+	if _, err := decidedbinding.RevokeLink(ctx, provider, decidedbinding.LinkRevokeRequest{
 		External:    presented,
 		PrincipalID: "principal-someone-else",
 		Actor:       "hr-sync-job",
@@ -202,37 +210,37 @@ func TestProviderRevocationTakesEffectAndRequiresTheMatchingPrincipal(t *testing
 	}); err == nil {
 		t.Fatal("a mismatched principal was accepted")
 	}
-	resolution, err := identitylink.Resolve(ctx, provider, presented, nowClock(now))
+	resolution, err := decidedbinding.ResolveLink(ctx, provider, presented, nowClock(now))
 	if err != nil || !resolution.Linked() {
 		t.Fatalf("a rejected revocation changed the current link: %#v err=%v", resolution, err)
 	}
 
-	outcome, err := identitylink.Revoke(ctx, provider, identitylink.RevokeRequest{
+	outcome, err := decidedbinding.RevokeLink(ctx, provider, decidedbinding.LinkRevokeRequest{
 		External:    presented,
 		PrincipalID: "principal-employee-7",
 		Actor:       "hr-sync-job",
 		Basis:       "leaver-001",
 	})
-	if err != nil || outcome != identitylink.RevokeRevoked {
+	if err != nil || outcome != decidedbinding.RevokeRevoked {
 		t.Fatalf("revocation: outcome=%q err=%v", outcome, err)
 	}
 
-	resolution, err = identitylink.Resolve(ctx, provider, presented, nowClock(now))
+	resolution, err = decidedbinding.ResolveLink(ctx, provider, presented, nowClock(now))
 	if err != nil {
 		t.Fatalf("a revocation must be a denial, not an execution error: %v", err)
 	}
-	if resolution.Outcome != identitylink.OutcomeDenied || resolution.Reason != identitylink.ReasonUnknownIdentity {
+	if resolution.Outcome != decidedbinding.OutcomeDenied || resolution.Reason != decidedbinding.ReasonUnknownIdentity {
 		t.Fatalf("after revocation: %#v", resolution)
 	}
 
 	// Re-sending the revocation is idempotent.
-	outcome, err = identitylink.Revoke(ctx, provider, identitylink.RevokeRequest{
+	outcome, err = decidedbinding.RevokeLink(ctx, provider, decidedbinding.LinkRevokeRequest{
 		External:    presented,
 		PrincipalID: "principal-employee-7",
 		Actor:       "hr-sync-job",
 		Basis:       "leaver-001",
 	})
-	if err != nil || outcome != identitylink.RevokeNotFound {
+	if err != nil || outcome != decidedbinding.RevokeNotFound {
 		t.Fatalf("re-sent revocation: outcome=%q err=%v", outcome, err)
 	}
 
@@ -242,7 +250,7 @@ func TestProviderRevocationTakesEffectAndRequiresTheMatchingPrincipal(t *testing
 		revoked int
 	)
 	if err := provider.Pool.QueryRow(ctx,
-		"SELECT count(*), count(*) FILTER (WHERE revoked) FROM "+provider.TableName()).Scan(&rows, &revoked); err != nil {
+		"SELECT count(*), count(*) FILTER (WHERE revoked) FROM "+provider.LinkTableName()).Scan(&rows, &revoked); err != nil {
 		t.Fatal(err)
 	}
 	if rows != 1 || revoked != 1 {
@@ -250,14 +258,14 @@ func TestProviderRevocationTakesEffectAndRequiresTheMatchingPrincipal(t *testing
 	}
 
 	// A new link may be created after the revocation.
-	outcome2, err := identitylink.Provision(ctx, provider, identitylink.ProvisionRequest{
+	outcome2, err := decidedbinding.ProvisionLink(ctx, provider, decidedbinding.LinkProvisionRequest{
 		External:    presented,
 		PrincipalID: "principal-employee-8",
-		Scope:       identitylink.ScopePrincipalOnly,
+		Scope:       decidedbinding.ScopePrincipalOnly,
 		Actor:       "hr-sync-job",
 		Basis:       "rehire-001",
 	}, nowClock(now))
-	if err != nil || outcome2.Outcome != identitylink.ProvisionCreated {
+	if err != nil || outcome2.Outcome != decidedbinding.ProvisionCreated {
 		t.Fatalf("relink after revocation: %#v err=%v", outcome2, err)
 	}
 }
@@ -268,7 +276,7 @@ func TestProviderRevocationTakesEffectAndRequiresTheMatchingPrincipal(t *testing
 func TestProviderSchemaRejectsInconsistentRows(t *testing.T) {
 	provider := openProvider(t)
 	ctx := context.Background()
-	table := provider.TableName()
+	table := provider.LinkTableName()
 
 	cases := []struct {
 		name       string
@@ -310,10 +318,10 @@ func TestProviderExpiredLinksDoNotBlockAndStayIndistinguishable(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
 
-	if _, err := identitylink.Provision(ctx, provider, identitylink.ProvisionRequest{
+	if _, err := decidedbinding.ProvisionLink(ctx, provider, decidedbinding.LinkProvisionRequest{
 		External:    presented,
 		PrincipalID: "principal-employee-7",
-		Scope:       identitylink.ScopePrincipalOnly,
+		Scope:       decidedbinding.ScopePrincipalOnly,
 		NotAfter:    now.Add(time.Minute),
 		Actor:       "hr-sync-job",
 		Basis:       "transfer-001",
@@ -321,17 +329,17 @@ func TestProviderExpiredLinksDoNotBlockAndStayIndistinguishable(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	before, err := identitylink.Resolve(ctx, provider, presented, nowClock(now))
+	before, err := decidedbinding.ResolveLink(ctx, provider, presented, nowClock(now))
 	if err != nil || !before.Linked() {
 		t.Fatalf("before expiry: %#v err=%v", before, err)
 	}
 
 	atExpiry := now.Add(time.Minute)
-	after, err := identitylink.Resolve(ctx, provider, presented, nowClock(atExpiry))
+	after, err := decidedbinding.ResolveLink(ctx, provider, presented, nowClock(atExpiry))
 	if err != nil {
 		t.Fatalf("at expiry the denial must not be an error: %v", err)
 	}
-	if after.Outcome != identitylink.OutcomeDenied || after.Reason != identitylink.ReasonUnknownIdentity {
+	if after.Outcome != decidedbinding.OutcomeDenied || after.Reason != decidedbinding.ReasonUnknownIdentity {
 		t.Fatalf("at expiry: %#v", after)
 	}
 
@@ -339,17 +347,17 @@ func TestProviderExpiredLinksDoNotBlockAndStayIndistinguishable(t *testing.T) {
 	// an explicit revocation is required before a new link can be recorded.
 	// This is a deliberate separation: the index cannot evaluate the caller's
 	// clock, and inventing a second expiry rule in SQL would diverge from Go.
-	result, err := identitylink.Provision(ctx, provider, identitylink.ProvisionRequest{
+	result, err := decidedbinding.ProvisionLink(ctx, provider, decidedbinding.LinkProvisionRequest{
 		External:    presented,
 		PrincipalID: "principal-employee-8",
-		Scope:       identitylink.ScopePrincipalOnly,
+		Scope:       decidedbinding.ScopePrincipalOnly,
 		Actor:       "hr-sync-job",
 		Basis:       "transfer-002",
 	}, nowClock(atExpiry))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Outcome != identitylink.ProvisionRefused {
+	if result.Outcome != decidedbinding.ProvisionRefused {
 		t.Fatalf("an expired but unrevoked row blocks a new link at this layer: %#v", result)
 	}
 }
@@ -358,7 +366,7 @@ func TestProviderExpiredLinksDoNotBlockAndStayIndistinguishable(t *testing.T) {
 // somewhere else.
 func TestProviderFailsClosedWhenNotConfigured(t *testing.T) {
 	var provider Provider
-	if _, err := provider.AppendLink(context.Background(), identitylink.Link{}, "hr", "b"); err == nil {
+	if _, err := provider.AppendLink(context.Background(), decidedbinding.Link{}, "hr", "b"); err == nil {
 		t.Fatal("an unconfigured provider accepted an append")
 	}
 	if _, err := provider.FindByExternalIdentity(context.Background(), presented); err == nil {
@@ -375,8 +383,8 @@ func TestProviderFailsClosedWhenNotConfigured(t *testing.T) {
 	}
 }
 
-var _ identitylink.Store = Provider{}
-var _ identitylink.ProvisionStore = Provider{}
-var _ identitylink.RevokeStore = Provider{}
+var _ decidedbinding.LinkStore = Provider{}
+var _ decidedbinding.LinkProvisionStore = Provider{}
+var _ decidedbinding.LinkRevokeStore = Provider{}
 
 var errUnused = errors.New("unused")

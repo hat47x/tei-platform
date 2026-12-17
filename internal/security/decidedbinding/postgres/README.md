@@ -1,10 +1,10 @@
-# identitylink postgres
+# decidedbinding postgres
 
-外部IdPの主体とアプリケーション主体の結び付けを、PostgreSQLの1表 `identity_link` に保存する参照実装である。
+決定された結び付けを、PostgreSQLの表に保存する参照実装である。外部IdPの主体とアプリケーション主体の結び付けは `identity_link`、認可subjectと組織Personの結び付けは `person_link` に置く。二つの表の宣言・追記・取り消し・読取りは `provider.go` の `table` 型の一か所にあり、使い方ごとの列と制約だけを分ける。
 
 ## 使う前に
 
-- `SchemaSQL()` は配備の移行手順へ埋め込むSQLを返す。**この関数は何も適用しない。** 自動でMigrationを流さない。
+- `SchemaSQL()` は二つの表、`LinkSchemaSQL()`・`PersonSchemaSQL()` は片方の表のSQLを返し、配備の移行手順へ埋め込む。表の定義は統合前と同じであり、既存の行はそのまま読める（旧記録の読み戻しは `TestOldRecordsReadBackAndRepeatedDeclarationLeavesThemUnchanged`）。**この関数は何も適用しない。** 自動でMigrationを流さない。
 - `schema` は配備が決める。要求本文から受け取らない。
 - 三つ組 `(provider_id, issuer, subject)` は正規化しない。`Issuer` の末尾 `/`、大小文字、既定ポートを同一視しない。
 
@@ -24,16 +24,20 @@ Goの型検査を通らない直接Writerも、この三つで拒否される。
 
 `recorded_at` はDBの `now()` を使う。「いつ記録したか」は配備の時計が正であり、解決の期限判定に使う呼出側の時計とは別の問いである。
 
+## 表が強制するもの（`person_link`）
+
+部分一意索引 `person_link_current_subject`（`WHERE revoked = false`）、`CHECK person_link_subject_kind`、`CHECK person_link_identity_shape`。`person_id` は文字列として保存するだけで、組織モデルへの外部キーを張らない。
+
 ## 実DB試験
 
-`TEI_IDENTITY_LINK_POSTGRES_DSN` が設定されている場合だけ実行する。設定が無いと `openProvider` が `t.Skip` する。CIの `.github/workflows/tei-identity-link-postgres-ci.yml` は、この環境変数が空でないことを明示的に検証したうえで `-race -count=3` で走らせる（空のDSNで緑になることを防ぐため）。
+`TEI_DECIDED_BINDING_POSTGRES_DSN` が設定されている場合だけ実行する。設定が無いと `openProvider` が `t.Skip` する。CIの `.github/workflows/tei-decided-binding-postgres-ci.yml` は、この環境変数が空でないことを明示的に検証したうえで `-race -count=3` で走らせる（空のDSNで緑になることを防ぐため）。
 
 ```sh
-TEI_IDENTITY_LINK_POSTGRES_DSN='postgres://user@127.0.0.1:5432/postgres?sslmode=disable' \
-  go test ./internal/security/identitylink/postgres/ -count=1 -v
+TEI_DECIDED_BINDING_POSTGRES_DSN='postgres://user@127.0.0.1:5432/postgres?sslmode=disable' \
+  go test ./internal/security/decidedbinding/postgres/ -count=1 -v
 ```
 
-試験は `tei_idlink_<hash>` という使い捨てスキーマを作り、終了時に削除する。
+試験は `tei_decbind_<hash>` という使い捨てスキーマを作り、終了時に削除する。
 
 ## この実装が保証しないこと
 

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"tei/internal/security/identitylink"
+	"tei/internal/security/decidedbinding"
 	"tei/internal/security/identitylink/oidclogin"
 )
 
@@ -45,7 +45,7 @@ type TokenSessionVerifier struct {
 	// PrincipalID maps a verified external identity to the application
 	// principal this Host uses. A nil mapping refuses every identity: this
 	// adapter does not invent a principal.
-	PrincipalID func(identity identitylink.ExternalIdentity) (string, error)
+	PrincipalID func(identity decidedbinding.ExternalIdentity) (string, error)
 	// Now is the clock used for claim expiry. It is required.
 	Now func() time.Time
 }

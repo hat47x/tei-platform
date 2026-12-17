@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"tei/internal/security/identitylink"
+	"tei/internal/security/decidedbinding"
 )
 
 // ownRowHandlerFor builds the four-stage handler over the same wired parts the
@@ -19,13 +19,13 @@ import (
 func ownRowHandlerFor(
 	t *testing.T,
 	public ed25519.PublicKey,
-	stored []identitylink.Link,
+	stored []decidedbinding.Link,
 	rows ConsumerOwnsRow,
 	body func(http.ResponseWriter, ConsumerPrincipal, ConsumerScope) error,
 ) (ConsumerOwnRowHandler, *[]ConsumerAuditRecord, *int) {
 	t.Helper()
-	store := identityLinkStoreFunc(func(_ context.Context, queried identitylink.ExternalIdentity) ([]identitylink.Link, error) {
-		var out []identitylink.Link
+	store := identityLinkStoreFunc(func(_ context.Context, queried decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
+		var out []decidedbinding.Link
 		for _, link := range stored {
 			if link.ExternalIdentity == queried {
 				out = append(out, link)
@@ -34,7 +34,7 @@ func ownRowHandlerFor(
 		return out, nil
 	})
 	verifier := tokenVerifier(public)
-	verifier.PrincipalID = func(identitylink.ExternalIdentity) (string, error) {
+	verifier.PrincipalID = func(decidedbinding.ExternalIdentity) (string, error) {
 		return "principal-consumer-3", nil
 	}
 
@@ -91,7 +91,7 @@ func TestConsumerOwnRowHandlerStopsAtEveryStage(t *testing.T) {
 	}}
 	bodyWrites := map[string]string{}
 	handler, audits, bodyCalls := ownRowHandlerFor(t, public,
-		[]identitylink.Link{principalOnlyLink()},
+		[]decidedbinding.Link{principalOnlyLink()},
 		rows,
 		func(w http.ResponseWriter, _ ConsumerPrincipal, scope ConsumerScope) error {
 			if name, ok := scope.Rows.(string); ok {
@@ -165,7 +165,7 @@ func TestConsumerOwnRowHandlerRefusesEarlierStagesFirst(t *testing.T) {
 		}
 		return "", false, nil
 	}}
-	handler, _, _ := ownRowHandlerFor(t, public, []identitylink.Link{principalOnlyLink()}, rows,
+	handler, _, _ := ownRowHandlerFor(t, public, []decidedbinding.Link{principalOnlyLink()}, rows,
 		func(w http.ResponseWriter, _ ConsumerPrincipal, _ ConsumerScope) error {
 			w.WriteHeader(http.StatusOK)
 			return nil
@@ -215,7 +215,7 @@ func TestConsumerOwnRowHandlerKeepsStoreFailuresAsErrors(t *testing.T) {
 	rows := ConsumerOwnsRow{OwnerOf: func(context.Context, string) (string, bool, error) {
 		return "", false, errors.New("store down")
 	}}
-	handler, audits, _ := ownRowHandlerFor(t, public, []identitylink.Link{principalOnlyLink()}, rows,
+	handler, audits, _ := ownRowHandlerFor(t, public, []decidedbinding.Link{principalOnlyLink()}, rows,
 		func(w http.ResponseWriter, _ ConsumerPrincipal, _ ConsumerScope) error {
 			w.WriteHeader(http.StatusOK)
 			return nil
@@ -243,7 +243,7 @@ func TestConsumerOwnRowHandlerBodyReceivesNoColumnDecision(t *testing.T) {
 		return principalID, true, nil
 	}}
 	var seen ConsumerScope
-	handler, _, bodyCalls := ownRowHandlerFor(t, public, []identitylink.Link{principalOnlyLink()}, rows,
+	handler, _, bodyCalls := ownRowHandlerFor(t, public, []decidedbinding.Link{principalOnlyLink()}, rows,
 		func(_ http.ResponseWriter, _ ConsumerPrincipal, scope ConsumerScope) error {
 			seen = scope
 			return nil
@@ -270,7 +270,7 @@ func TestConsumerOwnRowHandlerRefusesAnUnwiredComposition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler, _, _ := ownRowHandlerFor(t, public, []identitylink.Link{principalOnlyLink()},
+	handler, _, _ := ownRowHandlerFor(t, public, []decidedbinding.Link{principalOnlyLink()},
 		ConsumerOwnsRow{},
 		func(w http.ResponseWriter, _ ConsumerPrincipal, _ ConsumerScope) error { return nil })
 	if err := handler.Validate(); err == nil {

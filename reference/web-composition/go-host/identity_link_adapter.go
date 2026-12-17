@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"tei/internal/security/identitylink"
+	"tei/internal/security/decidedbinding"
 	"tei/internal/security/legacyauthorization"
 )
 
@@ -33,7 +33,7 @@ import (
 // NewActiveLegacySubjectLinks when the deployment's authorization subject is an
 // existing account record.
 func NewResolvedSubjectLinks(
-	store identitylink.Store,
+	store decidedbinding.LinkStore,
 	now func() time.Time,
 ) (SubjectLinkLookup, error) {
 	if store == nil {
@@ -45,7 +45,7 @@ func NewResolvedSubjectLinks(
 		return nil, errors.New("resolved subject links require a clock")
 	}
 	return func(ctx context.Context, source ExternalSubject) (SubjectLink, bool, error) {
-		resolution, err := identitylink.Resolve(ctx, store, identitylink.ExternalIdentity{
+		resolution, err := decidedbinding.ResolveLink(ctx, store, decidedbinding.ExternalIdentity{
 			ProviderID: source.ProviderID,
 			Issuer:     source.Issuer,
 			Subject:    source.Subject,
@@ -58,7 +58,7 @@ func NewResolvedSubjectLinks(
 			return SubjectLink{}, false, nil
 		}
 		link := resolution.Link
-		if link.Scope != identitylink.ScopeBusinessSubject {
+		if link.Scope != decidedbinding.ScopeBusinessSubject {
 			// A principal-only link grants no business subject. Reporting it as
 			// found would hand an empty subject to the authorization boundary.
 			return SubjectLink{}, false, nil
@@ -79,7 +79,7 @@ func NewResolvedSubjectLinks(
 // check, and requiring an account record would reintroduce exactly the
 // Membership precondition B2C is required not to have.
 func ComposeBusinessSubjectLinks(
-	store identitylink.Store,
+	store decidedbinding.LinkStore,
 	accounts legacyauthorization.SubjectStore,
 	now func() time.Time,
 ) (SubjectLinkLookup, error) {

@@ -11,10 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"tei/internal/security/identitylink"
+	"tei/internal/security/decidedbinding"
 	"tei/internal/security/identitylink/oidclogin"
 	"tei/internal/security/orgaccess"
-	"tei/internal/security/personlink"
 )
 
 const resultSchema = "tei.org-access.result/v0"
@@ -57,23 +56,23 @@ type resultDocument struct {
 }
 
 type memoryIdentityStore struct {
-	byKey map[string][]identitylink.Link
+	byKey map[string][]decidedbinding.Link
 }
 
-func identityKey(identity identitylink.ExternalIdentity) string {
+func identityKey(identity decidedbinding.ExternalIdentity) string {
 	return identity.ProviderID + "\x00" + identity.Issuer + "\x00" + identity.Subject
 }
 
-func (s memoryIdentityStore) FindByExternalIdentity(_ context.Context, identity identitylink.ExternalIdentity) ([]identitylink.Link, error) {
-	return append([]identitylink.Link(nil), s.byKey[identityKey(identity)]...), nil
+func (s memoryIdentityStore) FindByExternalIdentity(_ context.Context, identity decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
+	return append([]decidedbinding.Link(nil), s.byKey[identityKey(identity)]...), nil
 }
 
 type memoryPersonStore struct {
-	bySubject map[string][]personlink.PersonLink
+	bySubject map[string][]decidedbinding.PersonLink
 }
 
-func (s memoryPersonStore) FindBySubject(_ context.Context, subject personlink.Subject) ([]personlink.PersonLink, error) {
-	return append([]personlink.PersonLink(nil), s.bySubject[string(subject.Kind)+"\x00"+subject.ID]...), nil
+func (s memoryPersonStore) FindBySubject(_ context.Context, subject decidedbinding.Subject) ([]decidedbinding.PersonLink, error) {
+	return append([]decidedbinding.PersonLink(nil), s.bySubject[string(subject.Kind)+"\x00"+subject.ID]...), nil
 }
 
 type memoryDirectory struct {
@@ -167,31 +166,31 @@ func buildDataset(scenario Scenario) (orgaccess.Dataset, error) {
 }
 
 func buildStores(scenario Scenario) (memoryIdentityStore, memoryPersonStore, memoryDirectory, error) {
-	identityStore := memoryIdentityStore{byKey: map[string][]identitylink.Link{}}
+	identityStore := memoryIdentityStore{byKey: map[string][]decidedbinding.Link{}}
 	for i, link := range scenario.IdentityLinks {
-		identity := identitylink.ExternalIdentity{
+		identity := decidedbinding.ExternalIdentity{
 			ProviderID: link.Provider,
 			Issuer:     link.Issuer,
 			Subject:    link.ExternalSubject,
 		}
-		identityStore.byKey[identityKey(identity)] = append(identityStore.byKey[identityKey(identity)], identitylink.Link{
+		identityStore.byKey[identityKey(identity)] = append(identityStore.byKey[identityKey(identity)], decidedbinding.Link{
 			ExternalIdentity: identity,
 			PrincipalID:      link.Principal,
-			Scope:            identitylink.Scope(link.Scope),
+			Scope:            decidedbinding.Scope(link.Scope),
 			SubjectID:        link.Subject,
 		})
 		_ = i
 	}
-	personStore := memoryPersonStore{bySubject: map[string][]personlink.PersonLink{}}
+	personStore := memoryPersonStore{bySubject: map[string][]decidedbinding.PersonLink{}}
 	for i, link := range scenario.PersonLinks {
-		subject := personlink.Subject{Kind: personlink.SubjectAuthorization, ID: link.Subject}
+		subject := decidedbinding.Subject{Kind: decidedbinding.SubjectAuthorization, ID: link.Subject}
 		notAfter, err := optionalTime(link.NotAfter, fmt.Sprintf("person link %d notAfter", i+1))
 		if err != nil {
 			return memoryIdentityStore{}, memoryPersonStore{}, memoryDirectory{}, err
 		}
 		personStore.bySubject[string(subject.Kind)+"\x00"+subject.ID] = append(
 			personStore.bySubject[string(subject.Kind)+"\x00"+subject.ID],
-			personlink.PersonLink{Subject: subject, PersonID: link.Person, NotAfter: notAfter},
+			decidedbinding.PersonLink{Subject: subject, PersonID: link.Person, NotAfter: notAfter},
 		)
 	}
 	directory := memoryDirectory{persons: map[string]bool{}}
@@ -350,7 +349,7 @@ func evaluate(scenario Scenario, scenarioName string, asOf time.Time, requestFil
 	ctx := context.Background()
 	for _, identity := range scenario.Identities {
 		result := identityResult{Principal: identity.Principal}
-		var external identitylink.ExternalIdentity
+		var external decidedbinding.ExternalIdentity
 		switch {
 		case identity.Token != "" && identity.HostVerified:
 			return resultDocument{}, nil, fmt.Errorf("identity %s declares both token and hostVerified", identity.Principal)
@@ -369,7 +368,7 @@ func evaluate(scenario Scenario, scenarioName string, asOf time.Time, requestFil
 			if err != nil {
 				if oidclogin.IsRejection(err) {
 					result.Outcome = "denied"
-					result.Reason = identitylink.ReasonUnknownIdentity
+					result.Reason = decidedbinding.ReasonUnknownIdentity
 					result.Detail = oidclogin.RejectionCode(err)
 					document.Identities = append(document.Identities, result)
 					continue
@@ -379,7 +378,7 @@ func evaluate(scenario Scenario, scenarioName string, asOf time.Time, requestFil
 			external = verified.Identity
 		case identity.HostVerified:
 			result.Verification = "host-verified"
-			external = identitylink.ExternalIdentity{
+			external = decidedbinding.ExternalIdentity{
 				ProviderID: identity.Provider, Issuer: identity.Issuer, Subject: identity.ExternalSubject,
 			}
 		default:

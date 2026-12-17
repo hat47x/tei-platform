@@ -6,13 +6,13 @@ import (
 	"testing"
 	"time"
 
-	"tei/internal/security/identitylink"
+	"tei/internal/security/decidedbinding"
 	"tei/internal/security/legacyauth"
 )
 
-type identityLinkStoreFunc func(context.Context, identitylink.ExternalIdentity) ([]identitylink.Link, error)
+type identityLinkStoreFunc func(context.Context, decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error)
 
-func (f identityLinkStoreFunc) FindByExternalIdentity(ctx context.Context, identity identitylink.ExternalIdentity) ([]identitylink.Link, error) {
+func (f identityLinkStoreFunc) FindByExternalIdentity(ctx context.Context, identity decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
 	return f(ctx, identity)
 }
 
@@ -33,7 +33,7 @@ var corporation = ExternalSubject{
 // adapter decide differently because the stored link's scope differs.
 func TestResolvedSubjectLinksSeparateB2BBusinessSubjectsFromB2CPrincipals(t *testing.T) {
 	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
-	external := identitylink.ExternalIdentity{
+	external := decidedbinding.ExternalIdentity{
 		ProviderID: corporation.ProviderID,
 		Issuer:     corporation.Issuer,
 		Subject:    corporation.Subject,
@@ -41,16 +41,16 @@ func TestResolvedSubjectLinksSeparateB2BBusinessSubjectsFromB2CPrincipals(t *tes
 
 	cases := []struct {
 		name      string
-		links     []identitylink.Link
+		links     []decidedbinding.Link
 		wantFound bool
 		wantLink  SubjectLink
 	}{
 		{
 			name: "B2Bの従業員",
-			links: []identitylink.Link{{
+			links: []decidedbinding.Link{{
 				ExternalIdentity: external,
 				PrincipalID:      "principal-employee-7",
-				Scope:            identitylink.ScopeBusinessSubject,
+				Scope:            decidedbinding.ScopeBusinessSubject,
 				SubjectID:        "subject-order-editor",
 			}},
 			wantFound: true,
@@ -58,10 +58,10 @@ func TestResolvedSubjectLinksSeparateB2BBusinessSubjectsFromB2CPrincipals(t *tes
 		},
 		{
 			name: "B2Cの消費者は業務subjectを得ない",
-			links: []identitylink.Link{{
+			links: []decidedbinding.Link{{
 				ExternalIdentity: external,
 				PrincipalID:      "principal-consumer-3",
-				Scope:            identitylink.ScopePrincipalOnly,
+				Scope:            decidedbinding.ScopePrincipalOnly,
 			}},
 			wantFound: false,
 		},
@@ -74,7 +74,7 @@ func TestResolvedSubjectLinksSeparateB2BBusinessSubjectsFromB2CPrincipals(t *tes
 
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			store := identityLinkStoreFunc(func(_ context.Context, got identitylink.ExternalIdentity) ([]identitylink.Link, error) {
+			store := identityLinkStoreFunc(func(_ context.Context, got decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
 				if got != external {
 					t.Fatalf("store searched for %#v", got)
 				}
@@ -108,15 +108,15 @@ func TestResolvedSubjectLinksSeparateB2BBusinessSubjectsFromB2CPrincipals(t *tes
 // denial from an unlinked identity.
 func TestComposeBusinessSubjectLinksRequiresACurrentAccount(t *testing.T) {
 	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
-	external := identitylink.ExternalIdentity{
+	external := decidedbinding.ExternalIdentity{
 		ProviderID: corporation.ProviderID,
 		Issuer:     corporation.Issuer,
 		Subject:    corporation.Subject,
 	}
-	link := identitylink.Link{
+	link := decidedbinding.Link{
 		ExternalIdentity: external,
 		PrincipalID:      "principal-employee-7",
-		Scope:            identitylink.ScopeBusinessSubject,
+		Scope:            decidedbinding.ScopeBusinessSubject,
 		SubjectID:        "subject-order-editor",
 	}
 	base := legacyauth.User{
@@ -143,8 +143,8 @@ func TestComposeBusinessSubjectLinksRequiresACurrentAccount(t *testing.T) {
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
 			lookup, err := ComposeBusinessSubjectLinks(
-				identityLinkStoreFunc(func(context.Context, identitylink.ExternalIdentity) ([]identitylink.Link, error) {
-					return []identitylink.Link{link}, nil
+				identityLinkStoreFunc(func(context.Context, decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
+					return []decidedbinding.Link{link}, nil
 				}),
 				legacyAccountFunc(func(_ context.Context, subject string) (legacyauth.User, bool, error) {
 					if subject != "subject-order-editor" {
@@ -178,7 +178,7 @@ func TestResolvedSubjectLinksKeepStoreFailuresAsExecutionErrors(t *testing.T) {
 	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
 
 	linkLookup, err := NewResolvedSubjectLinks(
-		identityLinkStoreFunc(func(context.Context, identitylink.ExternalIdentity) ([]identitylink.Link, error) {
+		identityLinkStoreFunc(func(context.Context, decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
 			return nil, errors.New("identity directory unavailable")
 		}),
 		func() time.Time { return now },
@@ -191,7 +191,7 @@ func TestResolvedSubjectLinksKeepStoreFailuresAsExecutionErrors(t *testing.T) {
 	}
 
 	composed, err := ComposeBusinessSubjectLinks(
-		identityLinkStoreFunc(func(context.Context, identitylink.ExternalIdentity) ([]identitylink.Link, error) {
+		identityLinkStoreFunc(func(context.Context, decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
 			return nil, errors.New("identity directory unavailable")
 		}),
 		legacyAccountFunc(func(context.Context, string) (legacyauth.User, bool, error) {
@@ -208,15 +208,15 @@ func TestResolvedSubjectLinksKeepStoreFailuresAsExecutionErrors(t *testing.T) {
 	}
 
 	accountLookup, err := ComposeBusinessSubjectLinks(
-		identityLinkStoreFunc(func(context.Context, identitylink.ExternalIdentity) ([]identitylink.Link, error) {
-			return []identitylink.Link{{
-				ExternalIdentity: identitylink.ExternalIdentity{
+		identityLinkStoreFunc(func(context.Context, decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
+			return []decidedbinding.Link{{
+				ExternalIdentity: decidedbinding.ExternalIdentity{
 					ProviderID: corporation.ProviderID,
 					Issuer:     corporation.Issuer,
 					Subject:    corporation.Subject,
 				},
 				PrincipalID: "principal-employee-7",
-				Scope:       identitylink.ScopeBusinessSubject,
+				Scope:       decidedbinding.ScopeBusinessSubject,
 				SubjectID:   "subject-order-editor",
 			}}, nil
 		}),
@@ -238,15 +238,15 @@ func TestResolvedSubjectLinksKeepStoreFailuresAsExecutionErrors(t *testing.T) {
 // names a different application principal.
 func TestResolvedSubjectLinksKeepTheStoredPrincipalForTheExistingBound(t *testing.T) {
 	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
-	store := identityLinkStoreFunc(func(context.Context, identitylink.ExternalIdentity) ([]identitylink.Link, error) {
-		return []identitylink.Link{{
-			ExternalIdentity: identitylink.ExternalIdentity{
+	store := identityLinkStoreFunc(func(context.Context, decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
+		return []decidedbinding.Link{{
+			ExternalIdentity: decidedbinding.ExternalIdentity{
 				ProviderID: corporation.ProviderID,
 				Issuer:     corporation.Issuer,
 				Subject:    corporation.Subject,
 			},
 			PrincipalID: "principal-employee-7",
-			Scope:       identitylink.ScopeBusinessSubject,
+			Scope:       decidedbinding.ScopeBusinessSubject,
 			SubjectID:   "subject-order-editor",
 		}}, nil
 	})
@@ -265,7 +265,7 @@ func TestResolvedSubjectLinksKeepTheStoredPrincipalForTheExistingBound(t *testin
 
 // Missing dependencies fail at composition time, not on the first request.
 func TestResolvedSubjectLinksRequireTrustedDependencies(t *testing.T) {
-	store := identityLinkStoreFunc(func(context.Context, identitylink.ExternalIdentity) ([]identitylink.Link, error) {
+	store := identityLinkStoreFunc(func(context.Context, decidedbinding.ExternalIdentity) ([]decidedbinding.Link, error) {
 		return nil, nil
 	})
 	clock := func() time.Time { return time.Now() }

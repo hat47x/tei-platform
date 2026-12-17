@@ -1,6 +1,6 @@
 # GitHub Actions のワークフロー
 
-このリポジトリの CI は、ここに置いた 122 本のワークフローで構成しています。**この表は各ファイルの `name:` と `on:` から生成しています。**各ワークフローが何を検査するかは、ファイル本体とその検査対象の文書を正とします。
+このリポジトリの CI は、ここに置いた 121 本のワークフローで構成しています。**この表は各ファイルの `name:` と `on:` から生成しています。**各ワークフローが何を検査するかは、ファイル本体とその検査対象の文書を正とします。
 
 **この表は手で編集しません。** `go run ./tools/repository-workflow-inventory -write` で作り直し、`TestWorkflowReadmeMatchesTheWorkflowFiles` が生成物との一致を検査します。
 
@@ -38,6 +38,7 @@
 | [`tei-critical-path-e1-e2-join-ci.yml`](tei-critical-path-e1-e2-join-ci.yml) | TEI G2 E1/E2証拠の誤結合防止 | `pull_request`, `push` | はい |
 | [`tei-critical-path-offline-ci.yml`](tei-critical-path-offline-ci.yml) | TEI 横断検証のオフライン固定版契約 | `pull_request`, `push` | はい |
 | [`tei-critical-path-offline-real-ci.yml`](tei-critical-path-offline-real-ci.yml) | TEI 固定コミットの実Go・Nodeオフライン横断Smoke | `workflow_dispatch`, `pull_request`, `push` | はい |
+| [`tei-decided-binding-postgres-ci.yml`](tei-decided-binding-postgres-ci.yml) | TEI 決定された結び付け 実PostgreSQL検証 | `pull_request`, `push` | はい |
 | [`tei-dependency-vuln-scan-ci.yml`](tei-dependency-vuln-scan-ci.yml) | TEI 依存の既知脆弱性確認 | `pull_request`, `push`, `schedule`, `workflow_dispatch` | いいえ |
 | [`tei-docs-plan-ci.yml`](tei-docs-plan-ci.yml) | TEI 文書・計画の検査 | `pull_request`, `push` | はい |
 | [`tei-e1-archive-ci.yml`](tei-e1-archive-ci.yml) | TEI E1合成証拠の原本保全検証 | `pull_request`, `push` | はい |
@@ -54,7 +55,6 @@
 | [`tei-graph-declarations-postgres-ci.yml`](tei-graph-declarations-postgres-ci.yml) | TEI 図の宣言を実 PostgreSQL の行から読む | `pull_request`, `push` | はい |
 | [`tei-graphview-renderer-bridge-ci.yml`](tei-graphview-renderer-bridge-ci.yml) | TEI 図法・配置の実レンダラ受入 | `pull_request` | はい |
 | [`tei-http-decision-characterization.yml`](tei-http-decision-characterization.yml) | HTTP Decision Graph 限定Node/Go Characterization | `pull_request`, `push` | はい |
-| [`tei-identity-link-postgres-ci.yml`](tei-identity-link-postgres-ci.yml) | TEI Identity Link 実PostgreSQL検証 | `pull_request`, `push` | はい |
 | [`tei-issue-design-dogfood.yml`](tei-issue-design-dogfood.yml) | TEI Issue-to-Design read-only dogfood | `pull_request`, `push`, `workflow_dispatch` | はい |
 | [`tei-local-cpu-reuse-real-inspect-e2e.yml`](tei-local-cpu-reuse-real-inspect-e2e.yml) | TEI local CPU reuse real inspect E2E | `pull_request` | はい |
 | [`tei-main-red-coordination.yml`](tei-main-red-coordination.yml) | TEI main 赤の調整窓口 | `workflow_run` | いいえ |
@@ -72,7 +72,6 @@
 | [`tei-org-case-runplan-boundary.yml`](tei-org-case-runplan-boundary.yml) | TEI org-case RunPlan boundary | `pull_request` | はい |
 | [`tei-org-headless-native-ci.yml`](tei-org-headless-native-ci.yml) | TEI organization native authoring / operations reference | `pull_request`, `push`, `workflow_dispatch` | はい |
 | [`tei-org-semantic-reference-node.yml`](tei-org-semantic-reference-node.yml) | TEI organization semantic synthetic Reference (Node) | `pull_request`, `push`, `workflow_dispatch` | はい |
-| [`tei-person-link-postgres-ci.yml`](tei-person-link-postgres-ci.yml) | TEI Person Link 実PostgreSQL検証 | `pull_request`, `push` | はい |
 | [`tei-planning-cpm-ci.yml`](tei-planning-cpm-ci.yml) | TEI Planning CPM Reference CI | `pull_request`, `push` | はい |
 | [`tei-plugin-signature-real-pg-ci.yml`](tei-plugin-signature-real-pg-ci.yml) | TEI プラグイン署名・導入経路の実PostgreSQL往復 | `pull_request` | はい |
 | [`tei-postgres-unrun-suites-ci.yml`](tei-postgres-unrun-suites-ci.yml) | TEI 実PostgreSQL未実行スイートの検証 | `pull_request`, `push`, `workflow_dispatch` | はい |

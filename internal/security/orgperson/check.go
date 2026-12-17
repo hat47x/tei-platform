@@ -1,7 +1,7 @@
-// Package orgperson は、personlink が返した person_id が、実際の組織モデルの
+// Package orgperson は、decidedbinding ã®PersonLink が返した person_id が、実際の組織モデルの
 // Data に存在するかを確かめる境界である。
 //
-// なぜ必要か：personlink は person_id を不透明な文字列として保存し、組織Dataを
+// なぜ必要か：decidedbinding ã®PersonLink は person_id を不透明な文字列として保存し、組織Dataを
 // 解釈しない（意図的な境界。#2386のOwnerが組織モデルを所有する）。しかし
 // 「存在しない人物へ結び付いている」ことに誰も気づかないまま進むと、所属や権限の
 // 判断が空の人物に対して行われる。この層は**存在確認だけ**を行い、所属・役職・権限は
@@ -11,7 +11,7 @@
 //
 //   - 所属（Membership）・役職・権限。person_id が実在することは、その人物が
 //     何をしてよいかを決めない。
-//   - 人物の同一性（同じ人物か）。それは personlink の決定である。
+//   - 人物の同一性（同じ人物か）。それは decidedbinding ã®PersonLink の決定である。
 //   - 組織モデルの解釈の正本。この層は既存の Semantic World を読み、
 //     Person Data の識別子を集合として扱うだけである。
 //
