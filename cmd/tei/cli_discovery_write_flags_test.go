@@ -377,7 +377,14 @@ func TestDiscoveryWriteFlagsMatchObservedFileEffects(t *testing.T) {
 
 	// A writer qualifies only after the cases above observe its file effects.
 	// rea-evidence is counted only while the command is registered.
+	// Qualify run-plan in the same ratchet using its observed journal effects.
+	runPlanQualified := t.Run("run-plan -execute", func(t *testing.T) {
+		checkRunPlanDiscoveryWriteFlag(t, binary)
+	})
 	qualified := map[string]bool{"view": true, "plugin-package-materialize": true, "plugin-package-sign": true, "plugin-trust-directory": true, "plugin-revocation-list": true, "plugin-lock": true}
+	if runPlanQualified {
+		qualified["run-plan"] = true
+	}
 	if commandIsRegistered("rea-evidence") {
 		qualified["rea-evidence"] = true
 	}
@@ -445,4 +452,69 @@ func containsString(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// Discovery must identify the switch that can write a journal, not the
+// journal path flag, which is also used to read an earlier observation.
+func checkRunPlanDiscoveryWriteFlag(t *testing.T, binary string) {
+	t.Helper()
+	root := runPlanWorkspace(t, "attended", "checkpoint")
+	log := filepath.Join(t.TempDir(), "run.jsonl")
+	base := []string{"run-plan", "-workspace", root, "-run-plan", "monthly_close",
+		"-input", "month=2026-10", "-run-log", log}
+	invoke := func(flags ...string) map[string]any {
+		t.Helper()
+		res := runCLIProcessWithStreams(t, binary, append(append([]string{}, base...), flags...)...)
+		var report map[string]any
+		if err := json.Unmarshal([]byte(res.stdout), &report); err != nil || res.code != 0 || report["ok"] != true {
+			t.Fatalf("run-plan %v: code=%d stdout=%s stderr=%s: %v", flags, res.code, res.stdout, res.stderr, err)
+		}
+		return report["result"].(map[string]any)
+	}
+	if got := invoke(); got["run"] != nil {
+		t.Fatalf("a plan with a journal path alone reported an execution: %+v", got["run"])
+	}
+	if _, err := os.Stat(log); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a plan with a journal path alone created a file: %v", err)
+	}
+
+	// The fixture declares no command patterns or providers. Starting the run
+	// records the journal, but the operation is rejected before it can run.
+	got := invoke("-execute", "-application", "fixture_without_commands")
+	run, _ := got["run"].(map[string]any)
+	steps, _ := run["steps"].([]any)
+	if run["durability"] != "none" || len(steps) != 1 {
+		t.Fatalf("expected a reference attempt with no provider: %+v", run)
+	}
+	first := steps[0].(map[string]any)
+	if first["status"] != "failed" || !strings.Contains(first["detail"].(string), "no declared command pattern") {
+		t.Fatalf("the local fixture must stop before any command is called: %+v", first)
+	}
+	before, err := os.ReadFile(log)
+	if err != nil || len(before) == 0 {
+		t.Fatalf("the executed attempt did not write its journal: %v", err)
+	}
+	if got := invoke(); got["run"] != nil {
+		t.Fatalf("reading an existing journal reported an execution: %+v", got["run"])
+	}
+	after, err := os.ReadFile(log)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("reading an existing journal changed it: %v", err)
+	}
+
+	discovery := runCLIProcessWithStreams(t, binary, "commands")
+	var catalog cliCommandCatalog
+	if err := json.Unmarshal([]byte(discovery.stdout), &catalog); err != nil || discovery.code != 0 {
+		t.Fatalf("commands: code=%d stdout=%s stderr=%s: %v", discovery.code, discovery.stdout, discovery.stderr, err)
+	}
+	for _, entry := range catalog.Commands {
+		if entry.Name != "run-plan" {
+			continue
+		}
+		if len(entry.WriteFlags) != 1 || entry.WriteFlags[0] != "-execute" {
+			t.Fatalf("run-plan discovery must advertise -execute, not the read-only journal path, in writeFlags: %v", entry.WriteFlags)
+		}
+		return
+	}
+	t.Fatal("commands does not list run-plan")
 }
