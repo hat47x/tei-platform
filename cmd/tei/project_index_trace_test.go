@@ -102,6 +102,9 @@ func TestProjectIndexTraceCountsARulesAttributeTokensAsReaders(t *testing.T) {
 		reader, _ := item.(map[string]any)
 		if reader["artifactPath"] == "semantic/dispatch/hold-reason-rules.tei.md" && reader["role"] == "usage" {
 			found = true
+			if kind, _ := reader["subjectKind"].(string); kind != "semantic-attribute" {
+				t.Fatalf("reader=%+v, want typed semantic-attribute", reader)
+			}
 			if subject, _ := reader["subject"].(string); subject == "" {
 				t.Fatalf("reader has no subject: %+v", reader)
 			}
@@ -195,6 +198,9 @@ func TestProjectIndexTraceCountsADecisionTableAsAReader(t *testing.T) {
 		t.Fatalf("readers=%+v, want the decision table reading the operator", readers)
 	}
 	reader, _ := readers[0].(map[string]any)
+	if reader["subjectKind"] != "semantic-operator" {
+		t.Fatalf("reader=%+v, want typed application-pattern", reader)
+	}
 	if reader["subject"] != "sales.shipping_band" || reader["feature"] != "sales.shipping" ||
 		reader["artifactPath"] != "semantic/sales/shipping-band.tei.md" || reader["role"] != "usage" {
 		t.Fatalf("reader=%+v", reader)

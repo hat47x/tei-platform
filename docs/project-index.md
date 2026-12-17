@@ -139,7 +139,7 @@ tei project-index -workspace <work-dir> -trace sales -format text
 - 未知の feature ID は、空の地図ではなく `PROJECT_INDEX_FEATURE_UNKNOWN`（終了コード1）で返します。存在しない単位を作りません。
 - `-trace` と `-format text` の組は、同じ `Trace` を端末向けに書くだけです。第二の計算ではありません。
 - `incoming` は選択したフィーチャを宛先とする `kind: feature` の辺だけです。`outgoing` はそのフィーチャを始点とする既存の辺です。
-- `declares` は所有ファイルが Source Index で宣言している意味ID、`readers` はその意味を読む `usage` などの参照です。**変更範囲はこの Load が読んだ参照だけ**で、散文、生成物、実行時の Consumer は含みません。空は「この投影で読取り箇所を観測していない」という意味で、参照が存在しないことや変更の安全性を示しません。たとえば Relation の対象を確認するときは、フィーチャの `readers` が空でも、型付きの `tei trace` で Relation から対象Dataへの順方向と、Dataから Relation への逆方向を確認できます。
+- `declares` は互換のためIDだけを示します。kind を保った結合では `declaredSubjects`（`kind`・`id`）を使います。`readers` は各行に `subjectKind` を含む観測読取り箇所です。**変更範囲はこの Load が読んだ参照だけ**で、散文、生成物、実行時の Consumer は含みません。空は「この投影で読取り箇所を観測していない」という意味で、参照が存在しないことや変更の安全性を示しません。たとえば Relation の対象を確認するときは、フィーチャの `readers` が空でも、型付きの `tei trace` で Relation から対象Dataへの順方向と、Dataから Relation への逆方向を確認できます。
 - `.tei.md` に書いた規則が名指す属性・名前付き演算子入力も `readers` に含めます（#8902 の `MarkdownRuleSubjectUsages` を全件へ広げた `AllMarkdownRuleSubjectUsages`）。**この2種は記録された Source Index に入れず、投影のときに Load の結果と合成します。** 印は Markdown の中のトークンで、改名や編集の対象として機械が書き換えられるものではないためです。表・規則が意味を読むことは、その文書を書き換えられる資格ではありません。
 - 決定表の `decision of <演算子>`、`after <演算子>`、`derives ... from <規則>` の印も `readers` に含めます。**表が演算子を名指すことは、その表を書き換えられる資格ではありません。**
 - 被覆の数字は読み手に合わせて言い分けます。所有・未所有は**索引された root の中だけ**で数えるので、`plugins`・`applications`・`databases` などの root を持つ作業領域では「11/64 ファイルを所有」だけだと 53 ファイルに所有者が無いように読めます。text は `索引された root（semantic）の 11 ファイルをすべて所有（管理対象 64 ファイルのうち 53 は索引の対象外）` と、三つの数の関係を示します。JSON は従来どおり `managedFiles`・`ownedFiles`・`unowned` を返します。
@@ -346,7 +346,7 @@ tei project-index -workspace <work-dir> > project-index.json
 tei project-index -workspace <work-dir> -recorded project-index.json
 ```
 
-`-recorded` は、記録した地図と現在の投影を比べ、`status` を `current` か `stale` で返します。差分は `workspace-identity-moved`、`feature-added`、`feature-removed`、`feature-moved`、`parent-changed`、`title-changed`、`summary-changed`、`source-added`、`source-removed`、`entry-added`、`entry-removed`、`entry-modified`、`requires-changed` です。`title-changed`・`summary-changed` は読取り入口の案内変更、`parent-changed` は投影された親IDの変化です。索引ファイルを移動しなくても検出します。`current` は照合した項目に差がないという意味であり、意味の同値性や並行変更の統合可否は判定しません。
+`-recorded` は、記録した地図と現在の投影を比べ、`status` を `current` か `stale` で返します。差分は `workspace-identity-moved`、`feature-added`、`feature-removed`、`feature-moved`、`parent-changed`、`title-changed`、`summary-changed`、`source-added`、`source-removed`、`entry-added`、`entry-removed`、`entry-modified`、`requires-changed` です。`title-changed`・`summary-changed` は読取り入口の案内変更、`parent-changed` は投影された親IDの変化です。索引ファイルを移動しなくても検出します。`requires` はIDの集合に加えて、各IDが feature か subject かの解決種別を比較します。同じ文字列IDのまま種別が変わった場合も `requires-changed` です。`current` は照合した項目に差がないという意味であり、意味の同値性や並行変更の統合可否は判定しません。
 
 ```json
 {
