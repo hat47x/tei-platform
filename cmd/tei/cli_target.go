@@ -594,9 +594,12 @@ func buildGoTargetInScratch(cli targetCLIArgs, parent string, app targetgen.Appl
 	if cli.conformance {
 		prefix = ".tei-conformance-build-"
 	}
+	if _, statErr := os.Stat(parent); statErr != nil {
+		return targetgen.Built{}, buildDirFailure(parent, fmt.Errorf("the parent of -out must exist: %w", statErr))
+	}
 	dir, err := os.MkdirTemp(parent, prefix)
 	if err != nil {
-		return targetgen.Built{}, fmt.Errorf("make the build directory: %w", err)
+		return targetgen.Built{}, buildDirFailure(parent, err)
 	}
 	defer func() {
 		if cleanupErr := os.RemoveAll(dir); cleanupErr != nil && err == nil && (cli.verifyExamples || cli.conformance) {

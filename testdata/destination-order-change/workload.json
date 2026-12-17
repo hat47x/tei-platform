@@ -601,7 +601,275 @@
       "notes": [
         "19コマンドで完走。失敗4件のうち、手順書が予告していたのは古い規則IDのSUBJECT_NOT_FOUNDだけで、残り3件は環境側（PowerShellの書き方・DSNの受け渡し）で解消した。",
         "手順書の曖昧点7つのうち4つ（Windows相当・BOM付き保存・警告とok・keyの定義・./teiの出所）をこの計測の直後に反映した。"
-      ]
+      ],
+      "rerun": {
+        "date": "2026-12-17",
+        "revision": "193ed1f47a3cfabff80c94960c777062cbb53f90",
+        "scenario": "同じ立場の新しいAIセッションに、#9068 まで直した docs/second-change.md だけを渡して二回目の変更を実行させた（修正後の再実行）。",
+        "given": [
+          "origin/main の新しい作業ツリー（変更禁止。成果物はscratch配下）",
+          "初回の変更を適用済みの作業領域（親が用意）",
+          "注文と明細が入った使い捨てPostgreSQL（DSN）",
+          "ビルド済みCLI",
+          "Windows（PowerShell）であることと、成果物・ログの置き場所"
+        ],
+        "notGiven": "TEIの仕様・規則名・古い規則の扱い・過去のセッションの記録。",
+        "run": {
+          "completedSteps": "second-change 1-4",
+          "sessionStart": "2026-12-17T01:20:16+09:00",
+          "sessionEnd": "2026-12-17T01:25:03+09:00",
+          "wallSeconds": 287,
+          "loggedCommands": 17,
+          "failedLogEntries": 2,
+          "distinctFailedCommands": 1,
+          "failuresListed": 1,
+          "failures": [
+            {
+              "failure": "セッション終了時刻の記録の括弧の位置",
+              "code": "ParserError",
+              "resolution": "[Math]::Round の括弧を直して再実行した"
+            }
+          ],
+          "failuresNote": "exit≠0の2行のうち1行は、手順書が予告している古い規則IDのSUBJECT_NOT_FOUNDである。実失敗は記録用PowerShellの1件。",
+          "ambiguities": [
+            {
+              "step": 1,
+              "quote": "規則文書を例のファイル全体で置き換えるため",
+              "question": "全文のファイルと最小形のどちらを使うか"
+            },
+            {
+              "step": 1,
+              "quote": "POSIXブロックはPowerShell構文へ置き換えてよい。",
+              "question": "PowerShell 7やgit-bashを使ってよいか"
+            },
+            {
+              "step": 1,
+              "quote": "書き換えの準備中に失敗した場合…元の3ファイルを変更しない",
+              "question": "エディターで編集する場合も検査を先に走らせるか"
+            },
+            {
+              "step": 4,
+              "quote": "初回のサーバーが動いていれば Ctrl+C で止める。",
+              "question": "最初のサーバーが動いていない場合は何もしなくてよいか"
+            },
+            {
+              "step": 4,
+              "quote": "Windowsで実行する場合は、初回の手順5に書いた二点の注意がそのまま当てはまる",
+              "question": "TEMP/TMPをどこへ移すか"
+            },
+            {
+              "step": 3,
+              "quote": "書き換え後の全体の答えは、expected-rewrite-after.json にある",
+              "question": "1002・1003もHTTPで確認する必要があるか"
+            },
+            {
+              "step": 1,
+              "quote": "言語宣言が無い作業領域を扱う場合だけ…追記する。既にあれば触らない。",
+              "question": "先にmanifestを調べる必要があるか"
+            }
+          ],
+          "evidence": [
+            "validate 末尾 ok（既存の警告のみ）",
+            "view 1001 rowCount=3、perRow の key3 が unit_price_non_negative=satisfied、古い鍵は無い",
+            "source-index の新規則の定義は unit-price.tei.md 14行目",
+            "digest sha256:98145c14… を照合",
+            "画面: 1001の見出しに unit_price_non_negative、key3 が satisfied",
+            "リポジトリの追跡ファイルは未変更"
+          ]
+        },
+        "parentVerification": [
+          "親は実行ログ17行と成果物を読み、view の rowCount と perRow の鍵、validate の末尾 ok、digest、画面HTMLを確認した",
+          "親は手順書を直した（Windows相当・BOM付き保存・警告とok・keyの定義・./teiの出所）。修正後の再実行は今回の計測まで"
+        ],
+        "doesNotMeasure": [
+          "人間の読解・判断（実行したのはAIセッション）",
+          "AIの文脈量・トークン数・費用",
+          "R0・R1との比較（未実施）",
+          "1回のセッションのみ（反復なし）",
+          "環境差（同じマシン・同じPowerShell 5.1）"
+        ],
+        "notes": [
+          "修正後の二回目は 287秒/17コマンド/実失敗1/曖昧7。修正前（713秒/19/4/7）からコマンドと失敗が減り、曖昧点は7のまま中身が入れ替わった。"
+        ]
+      },
+      "rerun2": {
+        "date": "2026-12-17",
+        "revision": "7d8ddd30e5b8e5b6cb10aa484c6b6723ab6dc3e2",
+        "scenario": "同じ立場の新しいAIセッションに、#9079 まで直した docs/second-change.md だけを渡して二回目の変更を実行させた（3回目の計測）。",
+        "given": [
+          "origin/main の新しい作業ツリー（変更禁止。成果物はscratch配下）",
+          "初回の変更を適用済みの作業領域（親が用意）",
+          "注文と明細が入った使い捨てPostgreSQL（DSN）",
+          "ビルド済みCLI",
+          "Windows（PowerShell）であることと、成果物・ログの置き場所"
+        ],
+        "notGiven": "TEIの仕様・規則名・古い規則の扱い・過去のセッションの記録。",
+        "run": {
+          "completedSteps": "second-change 1-4",
+          "sessionStart": "2026-12-17T02:58:26+09:00",
+          "sessionEnd": "2026-12-17T03:04:55+09:00",
+          "wallSeconds": 389,
+          "loggedCommands": 14,
+          "failedLogEntries": 1,
+          "distinctFailedCommands": 0,
+          "failuresListed": 1,
+          "failures": [
+            {
+              "failure": "古い規則IDのsource-index",
+              "code": "SUBJECT_NOT_FOUND",
+              "resolution": "手順書が予告している期待結果。古い規則が消えたことを確かめるために使った"
+            }
+          ],
+          "failuresNote": "exit≠0の1行は手順書が予告しているSUBJECT_NOT_FOUNDであり、実失敗は0。ログ12行のほか、ログ外の探索2回がある（総コマンド14）。",
+          "ambiguities": [
+            {
+              "step": 1,
+              "quote": "通常の案件では、エディターで上の3箇所…だけを変更し",
+              "question": "実行ブロックとエディターのどちらを使うか"
+            },
+            {
+              "step": 1,
+              "quote": "実装の選択を1行ずつ追記（implementations:の末尾）",
+              "question": "追記は1行か2行か（operator: と use:）"
+            },
+            {
+              "step": 4,
+              "quote": "正本は初回の手順5に置き、ここには複製しない。",
+              "question": "この節のPowerShell版のdigest・起動が無い"
+            },
+            {
+              "step": 4,
+              "quote": "初回のサーバーが動いていれば Ctrl+C で止める。",
+              "question": "別プロセスで起動したサーバーの止め方が初回手順の参照だけでは分からない"
+            },
+            {
+              "step": 4,
+              "quote": "一時ディレクトリの生成物は削除される。",
+              "question": "成果物を残すと試行の合格判定に影響するか"
+            }
+          ],
+          "evidence": [
+            "validate exit 0、末尾 ok（警告のみ）",
+            "view 1001 rowCount=3、perRow key3 が unit_price_non_negative=satisfied、古い鍵なし",
+            "1002両方satisfied、1003 No rows.",
+            "view と expected-rewrite-after.json が一致",
+            "digest sha256:98145c14… を照合",
+            "画面: 1001の見出しが unit_price_non_negative、key3 が satisfied",
+            "リポジトリの追跡ファイルは未変更"
+          ]
+        },
+        "parentVerification": [
+          "親は実行ログ14行と成果物を読み、view の rowCount と perRow、validate 末尾 ok、digest、画面HTMLを確認した",
+          "親は手順書を直した（implementations の2行・停止手順の参照・成果物の扱い）。修正後の再実行は今回の計測まで"
+        ],
+        "doesNotMeasure": [
+          "人間の読解・判断（実行したのはAIセッション）",
+          "AIの文脈量・トークン数・費用",
+          "R0・R1との比較（未実施）",
+          "1回のセッションのみ（反復なし）",
+          "環境差（同じマシン・同じPowerShell 5.1）"
+        ],
+        "notes": [
+          "3回の二回目計測（713/19/4/7 → 287/17/1/7 → **389/14/0/5**）。実失敗は0になり、曖昧点は7から5へ減った。",
+          "残る5件は、初回手順への参照の仕方（PowerShell版の有無）と、成果物を残す扱いに集中している。"
+        ]
+      },
+      "rerun3": {
+        "date": "2026-12-17",
+        "revision": "32154ee9a9ff64d4eab62b694970371dc00dc7a5",
+        "scenario": "同じ立場の新しいAIセッションに、#9080 まで直した docs/second-change.md だけを渡して二回目の変更を実行させた（4回目の計測）。",
+        "given": [
+          "origin/main の新しい作業ツリー（変更禁止。成果物はscratch配下）",
+          "初回の変更を適用済みの作業領域（親が用意）",
+          "注文と明細が入った使い捨てPostgreSQL（DSN）",
+          "ビルド済みCLI",
+          "Windows（PowerShell）であることと、成果物・ログの置き場所"
+        ],
+        "notGiven": "TEIの仕様・規則名・古い規則の扱い・過去のセッションの記録。",
+        "run": {
+          "completedSteps": "second-change 1-4",
+          "sessionStart": "2026-12-17T04:22:04+09:00",
+          "sessionEnd": "2026-12-17T04:28:04+09:00",
+          "wallSeconds": 360,
+          "loggedCommands": 19,
+          "failedLogEntries": 3,
+          "distinctFailedCommands": 3,
+          "failuresListed": 3,
+          "failures": [
+            {
+              "failure": "pwsh が無い環境でpwshを呼んだ",
+              "code": "CommandNotFound",
+              "resolution": "現在のPowerShell 5.1でスクリプトを実行した"
+            },
+            {
+              "failure": "インラインのログ修正の構文",
+              "code": "ParserError",
+              "resolution": "ASCIIのみのスクリプトへ移して直した"
+            },
+            {
+              "failure": "TEMP書き込み拒否でビルドが止まった",
+              "code": "TARGET_BUILD_FAILED",
+              "resolution": "TEMP/TMPを作業場所へ移して再実行した（GuideのWindows注意どおり）"
+            }
+          ],
+          "failuresNote": "3件はすべて環境・書き方の適応で、TEIの生成やDBの失敗ではない。TEMPの失敗は、手順書の「-outの親」と「TEMP」の説明が食い違っていたためで、今回の訂正の根拠になった。",
+          "ambiguities": [
+            {
+              "step": 1,
+              "quote": "規則文書を例のファイル全体で置き換えるため",
+              "question": "全文置換と「3箇所だけ変更」のどちらか"
+            },
+            {
+              "step": 1,
+              "quote": "manifestの末尾への追記は、この例では`implementations:`が最後にあるため成立します。",
+              "question": "implementations:が最後でない場合の手順が無い"
+            },
+            {
+              "step": 1,
+              "quote": "BOMを避けたい場合は、置換の対象と検査をASCIIだけで書く。",
+              "question": "規則の内容は日本語なので、BOM無しで書き換える方法が無い"
+            },
+            {
+              "step": 2,
+              "quote": "**`ok`より前に警告が出ても合格である。**",
+              "question": "終了コードも確認すべきか"
+            },
+            {
+              "step": 3,
+              "quote": "単価0の明細（`key` 3…／15行目を指す",
+              "question": "定義の照会と利用の照会がどちらの行を返すか"
+            },
+            {
+              "step": 4,
+              "quote": "Windowsで実行する場合は、初回の手順5に書いた二点の注意",
+              "question": "-buildの一時ディレクトリがTEMPなのか-outの親なのか（実測ではTEMPだった）"
+            }
+          ],
+          "evidence": [
+            "validate 末尾 ok（exit 0）",
+            "view 1001 rowCount=3、key3 が unit_price_non_negative=satisfied、古い鍵なし",
+            "source-index 旧ID=SUBJECT_NOT_FOUND、新ID=unit-price.tei.md 14行目",
+            "digest sha256:98145c14… を照合",
+            "画面: 1001の見出しが unit_price_non_negative、key2 は not-satisfied のまま",
+            "リポジトリの追跡ファイルは未変更"
+          ]
+        },
+        "parentVerification": [
+          "親は実行ログ19行と成果物を読み、view の行数とperRow、validate 末尾 ok、digest、画面HTMLを確認した",
+          "親は手順書の一時ディレクトリの説明を直し、製品の案内も直した。修正後の再実行は未実施"
+        ],
+        "doesNotMeasure": [
+          "人間の読解・判断（実行したのはAIセッション）",
+          "AIの文脈量・トークン数・費用",
+          "R0・R1との比較（未実施）",
+          "1回のセッションのみ（反復なし）",
+          "環境差（同じマシン・同じPowerShell 5.1）"
+        ],
+        "notes": [
+          "4回の二回目計測（713/19/4/7 → 287/17/1/7 → 389/14/0/5 → **360/19/3/5**）。今回はTEMPの失敗が1件出て、曖昧点5のうち最重要の1つ（-buildの一時ディレクトリの置き場所）を実測で確定できた。",
+          "時間・コマンドは3回目と同程度で、実失敗は環境側の3件。手順書の訂正は今回の失敗の直後に反映した。"
+        ]
+      }
     },
     "rerun": {
       "date": "2026-12-16",
@@ -705,6 +973,714 @@
       "notes": [
         "修正後は 70→24 コマンド、14→4 失敗（うちTEI/DBの失敗は0）。手順書の4つの追記（Windows写し・TEMP・perRowのキー・警告とok）が、前回の環境失敗を実際に減らした。",
         "曖昧点は7件で件数は変わらないが、中身が入れ替わった（前回の「Windows写し」「TEMP」「WSL必須か」「perRowの余分なキー」は消え、独立シェルのDSN・perRowの形・期待値の対応・PowerShell相当が残った）。"
+      ]
+    },
+    "rerun2": {
+      "date": "2026-12-17",
+      "revision": "0d551e38c2d3f6a5b65e36d0fbe97e74e5ba0082",
+      "scenario": "同じ立場の新しいAIセッションに、#9073 まで直した手順書 docs/first-change.md だけを渡して手順0〜5を初回実行させた（残りの曖昧点5つを手順書で解消した後の再実行）。",
+      "given": [
+        "origin/main の新しい作業ツリー（変更禁止。成果物はscratch配下）",
+        "空の使い捨てPostgreSQL（接続先DSNのみ）",
+        "Windows（PowerShell）であること",
+        "成果物とコマンドログの置き場所"
+      ],
+      "notGiven": "TEIの仕様・規則名・障害の対処・過去のセッションの記録・前回の実測結果。",
+      "run": {
+        "completedSteps": "0-5",
+        "sessionStart": "2026-12-17T00:26:20+09:00",
+        "sessionEnd": "2026-12-17T00:35:36+09:00",
+        "wallSeconds": 556,
+        "loggedCommands": 23,
+        "failedLogEntries": 3,
+        "distinctFailedCommands": 3,
+        "failuresListed": 3,
+        "failures": [
+          {
+            "failure": "robocopyの終了コードを失敗として扱った",
+            "code": "exit 1",
+            "resolution": "robocopyの0〜7は成功であると直し、wrapperを修正して再実行した"
+          },
+          {
+            "failure": "PowerShellの変数参照の書き方",
+            "code": "parse error",
+            "resolution": "-f による書式へ置き換えて再実行した"
+          },
+          {
+            "failure": "PSCustomObjectの-neが構造比較にならない",
+            "code": "exit 1",
+            "resolution": "入れ子の鍵と値を正規化して比較し、差0を確認した"
+          }
+        ],
+        "failuresNote": "3件はすべてPowerShell側の適応（終了コード、変数参照、比較の意味）で、TEIのコマンドやDBの操作では失敗しなかった。",
+        "ambiguities": [
+          {
+            "step": 0,
+            "quote": "この例は文字コードの変換を示す。",
+            "question": "手順0の完全な置き換えなのか、文字コードの補足だけなのか（今回は置き換えとして使った）"
+          },
+          {
+            "step": 0,
+            "quote": "TEMPが書き込み不可の環境では、生成・ビルドが `Access is denied` で止まる。",
+            "question": "手順0のGetTempFileNameを使う例も、先にTEMPを移す必要があるか"
+          },
+          {
+            "step": 3,
+            "quote": "検査の言い回しや失敗時のメッセージは問わないが、検査を通した後にだけ書き換えるという順序は保つ。",
+            "question": ".nextとmvによる一時ファイルの作り方も再現する必要があるか"
+          },
+          {
+            "step": 3,
+            "quote": "言語設定がすでにある場合はそのまま使う。",
+            "question": "言語宣言が無い場合のPowerShell手順が無い"
+          },
+          {
+            "step": 4,
+            "quote": "実際に記録した結果を、手書きの期待値（追加前・追加後）と照合する。",
+            "question": "照合の粒度（入れ子の鍵の順序・空白をどこまで問うか）が書かれていない"
+          },
+          {
+            "step": 5,
+            "quote": "確認後は端末で Ctrl+C を押す。",
+            "question": "Windowsで別プロセス起動した場合の停止方法と、成果物を残してよいか"
+          }
+        ],
+        "evidence": [
+          "view 1001 rowCount=3, 1002=2, 1003=0（追加前後とも）",
+          "validate exit 0、末尾 ok（既存の警告のみ）",
+          "生成物の digest sha256:7e5da51d…9e8b を照合",
+          "生成画面: HTTP 200、3行、キー 1・2・3、期待どおりの答え",
+          "リポジトリの追跡ファイルは未変更（git status 空）"
+        ]
+      },
+      "parentVerification": [
+        "親は実行ログ23行と成果物を読み、view の rowCount（3/2/0、追加前後）、build.json の digest、画面HTML（1001は2774バイト）、追跡ファイル未変更を確認した",
+        "親は手順書を直した（手順0の例の位置づけ・TEMPの順序・一時ファイルの扱い・言語宣言の無い場合・照合の粒度・別プロセス起動時の停止）。修正後の再実行は今回の計測まで"
+      ],
+      "doesNotMeasure": [
+        "人間の読解・判断（実行したのはAIセッション）",
+        "AIの文脈量・トークン数・費用",
+        "R0・R1との比較（未実施）",
+        "1回の再実行のみ（反復なし）",
+        "環境差（同じマシン・同じPowerShell 5.1）"
+      ],
+      "notes": [
+        "3回の計測（754秒/70/14/曖昧7 → 763秒/24/4/曖昧7 → **555秒/23/3/曖昧6**）で、コマンド・失敗・時間が下がり、曖昧点は7→6へ1件減った。",
+        "今回の3失敗はすべてPowerShellの適応側で、TEI/DBの失敗は0のまま。手順書の追記（検査の意味・一時ファイル・期待値の対応・照合の粒度）は、読解の迷いを減らしたが、曖昧点の件数はまだ6件ある。"
+      ]
+    },
+    "rerun3": {
+      "date": "2026-12-17",
+      "revision": "193ed1f47a3cfabff80c94960c777062cbb53f90",
+      "scenario": "同じ立場の新しいAIセッションに、#9074 まで直した手順書 docs/first-change.md だけを渡して手順0〜5を初回実行させた（4回目の計測）。",
+      "given": [
+        "origin/main の新しい作業ツリー（変更禁止。成果物はscratch配下）",
+        "空の使い捨てPostgreSQL（接続先DSNのみ）",
+        "Windows（PowerShell）であること",
+        "成果物とコマンドログの置き場所"
+      ],
+      "notGiven": "TEIの仕様・規則名・障害の対処・過去のセッションの記録・前回の実測結果。",
+      "run": {
+        "completedSteps": "0-5",
+        "sessionStart": "2026-12-17T01:19:55+09:00",
+        "sessionEnd": "2026-12-17T01:28:30+09:00",
+        "wallSeconds": 515,
+        "loggedCommands": 36,
+        "failedLogEntries": 2,
+        "distinctFailedCommands": 1,
+        "failuresListed": 1,
+        "failures": [
+          {
+            "failure": "workspaceパスに改行が残りviewが拒否",
+            "code": "INVALID_ARGUMENT",
+            "resolution": "パスをTrimして再実行した（viewの拒否は空白を名指した）"
+          }
+        ],
+        "failuresNote": "exit≠0のログは2行だが、1行はrobocopyの終了コード1（手順書が0〜7を成功と定義）であり失敗ではない。実失敗は1件で、適応側（パスの空白）である。",
+        "ambiguities": [
+          {
+            "step": 0,
+            "quote": "手順0の `GetTempFileName` を使う例も、この設定を先に行うと一時ファイルを書ける。",
+            "question": "TEMPの対処が手順0より前に書かれているため、設定の順序が分かりにくい"
+          },
+          {
+            "step": 3,
+            "quote": "WindowsでWSLを使わない場合も、手順0〜5はPowerShell 5.1だけで通せる。",
+            "question": "手順3の検査に含まれる言語宣言の確認をPowerShellでも行うか"
+          },
+          {
+            "step": 3,
+            "quote": "参照用作業領域では言語の指定が既にあるため、変更するのは規則の文書とApplicationの利用登録の二つである。",
+            "question": "POSIXブロックは言語宣言を検査・追記するのに、説明では変更2ファイルとされている"
+          },
+          {
+            "step": 3,
+            "quote": "`semantic/sales/unit-price.tei.md` の8行目を指す。",
+            "question": "抜粋から数えると7行目になる（見出しと空行を省いた抜粋であることが書かれていない）"
+          },
+          {
+            "step": 1,
+            "quote": "写しを `$env:TEMP` の下に作る例",
+            "question": "TEMPを移した後に写しをTEMPへ置くのか、scratchへ置くのか"
+          },
+          {
+            "step": 5,
+            "quote": "生成物は一時ディレクトリごと片付け、…起動前の照合は生成時のバイト列との一致を確かめる",
+            "question": "POSIXはtrapで消すがWindowsは残して再利用する。どちらのディレクトリを使うのか"
+          },
+          {
+            "step": 5,
+            "quote": "ブラウザで [受注1001](http://127.0.0.1:8080/?order_id=1001) を開く。",
+            "question": "ブラウザを使えない環境で、HTTP取得による確認が認められるか"
+          },
+          {
+            "step": 2,
+            "quote": "受注ごとに、`result.rows` の `key`…を記録する",
+            "question": "受注1003のように行が無い場合に何を記録するか"
+          },
+          {
+            "step": "用意するもの",
+            "quote": "go build -o tei ./cmd/tei",
+            "question": "リポジトリ直下に未追跡のバイナリが残るが、片付けてよいか"
+          }
+        ],
+        "evidence": [
+          "view 1001 rowCount=3, 1002=2, 1003=0",
+          "validate exit 0、末尾 ok（6件の既存警告のみ）",
+          "手順4の読み直しが expected-after.json と一致",
+          "生成物の digest sha256:7e5da51d…9e8b を照合、19,707,904バイト、MZヘッダ",
+          "画面: 1001は3行・キー1・2・3、1002は2行、1003は No rows.",
+          "リポジトリの追跡ファイルは未変更（git status 空）"
+        ]
+      },
+      "parentVerification": [
+        "親は実行ログ36行と成果物を読み、view の rowCount、validate の末尾 ok、digest、画面HTML、追跡ファイル未変更を確認した",
+        "親は手順書を直した（TEMPの参照先・8行目の数え方・1003の記録・言語宣言の確認・未追跡バイナリ）。修正後の再実行は未実施"
+      ],
+      "doesNotMeasure": [
+        "人間の読解・判断（実行したのはAIセッション）",
+        "AIの文脈量・トークン数・費用",
+        "R0・R1との比較（未実施）",
+        "1回の再実行のみ（反復なし）",
+        "環境差（同じマシン・同じPowerShell 5.1）"
+      ],
+      "notes": [
+        "4回の計測（754秒/70/14/7 → 763秒/24/4/7 → 556秒/23/3/6 → **515秒/36/1/9**）。時間と失敗は下がったが、曖昧点は6→9へ増えた。",
+        "曖昧点が増えた原因の一部は、前回の追記（TEMPの参照先・PowerShell検査の説明）が新しい疑問を作ったことである。件数だけでなく、**追記が作った曖昧さ**を次の修正で扱う。"
+      ]
+    },
+    "rerun4": {
+      "date": "2026-12-17",
+      "revision": "b5935f3f9221ab0d5b3450a276afee6f53296c16",
+      "scenario": "同じ立場の新しいAIセッションに、#9078 まで直した手順書 docs/first-change.md だけを渡して手順0〜5を初回実行させた（5回目の計測）。",
+      "given": [
+        "origin/main の新しい作業ツリー（変更禁止。成果物はscratch配下）",
+        "空の使い捨てPostgreSQL（接続先DSNのみ）",
+        "Windows（PowerShell）であること",
+        "成果物とコマンドログの置き場所"
+      ],
+      "notGiven": "TEIの仕様・規則名・障害の対処・過去のセッションの記録・前回の実測結果。",
+      "run": {
+        "completedSteps": "0-5",
+        "sessionStart": "2026-12-17T02:08:22+09:00",
+        "sessionEnd": "2026-12-17T02:18:26+09:00",
+        "wallSeconds": 604,
+        "loggedCommands": 26,
+        "failedLogEntries": 2,
+        "distinctFailedCommands": 2,
+        "failuresListed": 2,
+        "failures": [
+          {
+            "failure": "UTF-8 BOM無しの日本語スクリプト",
+            "code": "parse error",
+            "resolution": "スクリプトをASCIIのみに書き直して再実行した"
+          },
+          {
+            "failure": "wrapperがパラメータを渡していない",
+            "code": "mandatory parameter missing",
+            "resolution": "-Phase の引き渡しを直して再実行した"
+          }
+        ],
+        "failuresNote": "ほかに、DSN無しでサーバーを起動した1回が HTTP 503 で、手順書の「503＝DBへ届いていない」「各段の先頭でTEI_VIEW_PG_DSNを設定し直す」に従って復旧した（失敗には数えない）。ログ19行のほか、ログ外の探索7回がある（総コマンド26）。",
+        "ambiguities": [
+          {
+            "step": "用意するもの",
+            "quote": "go・psql・git・awk・mktempは…先に確かめる。",
+            "question": "awkとmktempはPowerShellに無いが、前提に含めるのか"
+          },
+          {
+            "step": 0,
+            "quote": "手順0の例は、書込みを許可された場所を `TMP` / `TEMP` に指定した状態で実行する。",
+            "question": "示された設定はTEI_FIRST_WORKSPACEを使うが、その変数は手順1まで存在しない"
+          },
+          {
+            "step": 1,
+            "quote": "$work = Join-Path $env:TEMP \"tei-first-workspace-$stamp\"",
+            "question": "写しをTEMPの下に置くのか、自分で決めた作業場所に置くのか"
+          },
+          {
+            "step": 3,
+            "quote": "確認するファイルは三つ。",
+            "question": "作業領域の写しそのものを数えるのか（実際は4パスを確認した）"
+          },
+          {
+            "step": 3,
+            "quote": "Applicationへ1行を挿入する",
+            "question": "uses validation のどの位置へ挿入するか"
+          },
+          {
+            "step": 4,
+            "quote": "`ok`で終わる。",
+            "question": "警告が先に出ても合格か、終了コードと最後の語のどちらで判定するか"
+          },
+          {
+            "step": 5,
+            "quote": "本文には \\needs a PostgreSQL connection in TEI_TARGET_PG_DSN のような…",
+            "question": "案内の文章が単語の途中で改行され、本文の先頭が分からない"
+          },
+          {
+            "step": 5,
+            "quote": "生成される実行ファイルは Windows でも名前が `target-app` で、拡張子 .exe が付かない。",
+            "question": "target-app のまま起動してよいのか、写す必要があるのか"
+          },
+          {
+            "step": 5,
+            "quote": "生成物は一時ディレクトリごと片付け…",
+            "question": "照合済みの app.exe と out を残すと、試行の合格判定に影響するか"
+          }
+        ],
+        "evidence": [
+          "view 1001 rowCount=3, 1002=2, 1003=0、coverage=complete",
+          "validate 6件の警告のあと ok（exit 0）",
+          "手順4の照合は expected-before/after の両方に MATCH",
+          "digest sha256:7e5da51d… を照合",
+          "画面: 1001は3行（キー1・2・3）、1002は2行、1003は No rows.",
+          "リポジトリの追跡ファイルは未変更"
+        ]
+      },
+      "parentVerification": [
+        "親は実行ログ26行（ログ19行＋ログ外7回）と成果物を読み、view の rowCount、validate 末尾 ok、digest、画面HTML、追跡ファイル未変更を確認した",
+        "親は手順書を直した（TEMPの設定先・awk/mktempの前提の切り分け・確認するファイルの数え方・挿入位置・警告とok・案内文の単語途中の改行・target-appの起動）。修正後の再実行は未実施"
+      ],
+      "doesNotMeasure": [
+        "人間の読解・判断（実行したのはAIセッション）",
+        "AIの文脈量・トークン数・費用",
+        "R0・R1との比較（未実施）",
+        "1回の再実行のみ（反復なし）",
+        "環境差（同じマシン・同じPowerShell 5.1）"
+      ],
+      "notes": [
+        "5回の計測（754秒/70/14/7 → 763秒/24/4/7 → 556秒/23/3/6 → 515秒/36/1/9 → **604秒/26/2/9**）。時間・失敗は低い水準で揺れ、曖昧点は9のまま。",
+        "今回の曖昧点9件のうち、**TEMPの設定先と案内文の単語途中の改行は、親の過去の追記が持ち込んだ不具合**である。手順書の改善が新しい曖昧さを作ることを、回を追って記録している。"
+      ]
+    },
+    "rerun5": {
+      "date": "2026-12-17",
+      "revision": "7d8ddd30e5b8e5b6cb10aa484c6b6723ab6dc3e2",
+      "scenario": "同じ立場の新しいAIセッションに、#9079 まで直した手順書 docs/first-change.md だけを渡して手順0〜5を初回実行させた（6回目の計測）。",
+      "given": [
+        "origin/main の新しい作業ツリー（変更禁止。成果物はscratch配下）",
+        "空の使い捨てPostgreSQL（接続先DSNのみ）",
+        "Windows（PowerShell）であること",
+        "成果物とコマンドログの置き場所"
+      ],
+      "notGiven": "TEIの仕様・規則名・障害の対処・過去のセッションの記録・前回の実測結果。",
+      "run": {
+        "completedSteps": "0-5",
+        "sessionStart": "2026-12-17T02:58:17+09:00",
+        "sessionEnd": "2026-12-17T03:05:31+09:00",
+        "wallSeconds": 434,
+        "loggedCommands": 38,
+        "failedLogEntries": 2,
+        "distinctFailedCommands": 2,
+        "failuresListed": 2,
+        "failures": [
+          {
+            "failure": "-out が空になり親がドライブ直下になった",
+            "code": "TARGET_BUILD_FAILED",
+            "resolution": "絶対パスの-outを渡して再実行した"
+          },
+          {
+            "failure": "引数が飲まれて位置引数として解釈された",
+            "code": "INVALID_ARGUMENT",
+            "resolution": "引数を配列で渡すよう直して再実行した"
+          }
+        ],
+        "failuresNote": "2件は同じ原因（自分のPowerShellで未設定の変数を使い、-outが空になった）。生成器や宣言の失敗ではない。ログのrobocopy行はwrapperが$LASTEXITCODEを上書きしたためexit 0と記録されたが、コピー自体は成功している。",
+        "ambiguities": [
+          {
+            "step": 5,
+            "quote": "`-build` は OS の一時ディレクトリに作業用ディレクトリを作る。",
+            "question": "実際は-outの親に作られるため、TEMPの移動では直らず、原因の説明が合わない"
+          },
+          {
+            "step": 5,
+            "quote": "Windowsで `-serve` を別プロセスとして起動した場合は、Ctrl+C の代わりにそのプロセスを停止する。",
+            "question": "停止の具体的な手順が書かれていない"
+          },
+          {
+            "step": 5,
+            "quote": "ブラウザで [受注1001](http://127.0.0.1:8080/?order_id=1001) を開く。",
+            "question": "ブラウザが必須か、HTTP取得でよいか"
+          },
+          {
+            "step": 4,
+            "quote": "照合では増えたキーを答えの食い違いと読み違えないこと。",
+            "question": "鍵集合の完全一致か、余分な鍵を無視してよいのか"
+          },
+          {
+            "step": 4,
+            "quote": "受注1003のように明細が無い場合は、keyは記録せず…",
+            "question": "期待のperLineが空オブジェクトのとき、何を値として比べるか"
+          },
+          {
+            "step": 3,
+            "quote": "このブロックをPowerShellへ置き換える場合、検査は次の3つである。",
+            "question": "周囲のsource-indexの確認は必須か任意か"
+          },
+          {
+            "step": 0,
+            "quote": "($env:TEMP = Join-Path (Get-Location) 'tei-tmp')",
+            "question": "TEMPをscratchへ向ける例と、成果物をscratchへ置く指示の関係"
+          }
+        ],
+        "evidence": [
+          "view 1001 rowCount=3, 1002=2, 1003=0",
+          "validate exit 0、末尾 ok",
+          "手順4の照合は expected-after.json と MATCH",
+          "digest sha256:7e5da51d… を照合",
+          "画面: 1001は3行（キー1・2・3）、1002は2行、1003は No rows.",
+          "リポジトリの追跡ファイルは未変更"
+        ]
+      },
+      "parentVerification": [
+        "親は実行ログ38行と成果物を読み、view の rowCount、validate 末尾 ok、digest、画面HTML、追跡ファイル未変更を確認した",
+        "親は手順書を直した（-buildの作業用ディレクトリの置き場所・-outの絶対パス・停止手順・ブラウザ不要・鍵集合の一致）。修正後の再実行は未実施"
+      ],
+      "doesNotMeasure": [
+        "人間の読解・判断（実行したのはAIセッション）",
+        "AIの文脈量・トークン数・費用",
+        "R0・R1との比較（未実施）",
+        "1回の再実行のみ（反復なし）",
+        "環境差（同じマシン・同じPowerShell 5.1）"
+      ],
+      "notes": [
+        "6回の計測（754/70/14/7 → 763/24/4/7 → 556/23/3/6 → 515/36/1/9 → 604/26/2/9 → **434/38/2/7**）。曖昧点は9から7へ2件減った。",
+        "今回の曖昧点で最も重いのは、手順書の「OSの一時ディレクトリ」という説明が実装（-outの親）と食い違っていたことである。**計測が手順書の事実誤りを見つけた**。"
+      ]
+    },
+    "rerun6": {
+      "date": "2026-12-17",
+      "revision": "32154ee9a9ff64d4eab62b694970371dc00dc7a5",
+      "scenario": "同じ立場の新しいAIセッションに、#9080 まで直した手順書 docs/first-change.md だけを渡して手順0〜5を初回実行させた（7回目の計測）。",
+      "given": [
+        "origin/main の新しい作業ツリー（変更禁止。成果物はscratch配下）",
+        "空の使い捨てPostgreSQL（接続先DSNのみ）",
+        "Windows（PowerShell）であること",
+        "成果物とコマンドログの置き場所"
+      ],
+      "notGiven": "TEIの仕様・規則名・障害の対処・過去のセッションの記録・前回の実測結果。",
+      "run": {
+        "completedSteps": "0-5",
+        "sessionStart": "2026-12-17T04:21:55+09:00",
+        "sessionEnd": "2026-12-17T04:30:02+09:00",
+        "wallSeconds": 487,
+        "loggedCommands": 30,
+        "failedLogEntries": 5,
+        "distinctFailedCommands": 5,
+        "failuresListed": 5,
+        "failures": [
+          {
+            "failure": "BOM無しUTF-8の日本語スクリプト",
+            "code": "parse error",
+            "resolution": "ASCIIのみのスクリプトへ書き直して再実行した"
+          },
+          {
+            "failure": "PowerShellの変数参照の書き方",
+            "code": "parse error",
+            "resolution": "${id} とプロパティ参照に直して再実行した"
+          },
+          {
+            "failure": "ログ用リテラル内の${}",
+            "code": "parse error",
+            "resolution": "該当リテラルを削除して再実行した"
+          },
+          {
+            "failure": "; else の書き方",
+            "code": "CommandNotFound",
+            "resolution": "build.json を直接読んで確認し、再実行しなかった"
+          },
+          {
+            "failure": "読み取り専用の$PID",
+            "code": "assignment error",
+            "resolution": "$appPid へ読み替えて停止した"
+          }
+        ],
+        "failuresNote": "5件はすべてPowerShell側の書き方。生成器・宣言・DBの失敗は0。ログには解析で中断した2件を[retro]として後追い記録した。",
+        "ambiguities": [
+          {
+            "step": 0,
+            "quote": "TEMPが書き込み不可の環境では、生成・ビルドが Access is denied で止まる。",
+            "question": "Windowsでは最初からTEMPを移すべきか"
+          },
+          {
+            "step": 0,
+            "quote": "実際に実行するときは他の試行と重ならない一時ファイルを使い",
+            "question": "GetTempFileNameだけで「重ならない」を満たすか"
+          },
+          {
+            "step": 1,
+            "quote": "$work = Join-Path $env:TEMP …",
+            "question": "写しはTEMPの下に置くのか、任意の書ける場所か"
+          },
+          {
+            "step": 2,
+            "quote": "`result.perRow` の形は、行の`key`を鍵にしたオブジェクトである。",
+            "question": "result.rowsのkeyと同じ順序・同じ主キーであることをJSONで確かめる必要があるか"
+          },
+          {
+            "step": 3,
+            "quote": "(2) Applicationに `uses validation sales.order_line.quantity_positive` がちょうど1件ある。",
+            "question": "部分一致か行全体の一致か"
+          },
+          {
+            "step": 3,
+            "quote": "言語宣言の確認も検査の一部である。",
+            "question": "無ければ追記するのか、止まるのか"
+          },
+          {
+            "step": 5,
+            "quote": "work=$(mktemp -d) … -out \"$work/out\"",
+            "question": "Windowsでoutとapp.exeをどこに置くか"
+          },
+          {
+            "step": 5,
+            "quote": "このPowerShellの例は…片方だけ実行すればよい。",
+            "question": "python3が無い場合に、PowerShell例だけで合格できるか"
+          },
+          {
+            "step": 5,
+            "quote": "ブラウザで [受注1001](…) を開く。",
+            "question": "ブラウザ必須か、HTTP取得でよいか"
+          },
+          {
+            "step": 4,
+            "quote": "`result.rowCount` が期待と違うときは、…検証用DBを先に疑う。",
+            "question": "手順2の読みもexpected-before.jsonと機械的に照合するのか"
+          }
+        ],
+        "evidence": [
+          "validate exit 0、末尾 ok",
+          "手順4の読みが expected-after.json と意味的に一致",
+          "digest sha256:7e5da51d… を照合",
+          "画面: 1001は3行（キー1・2・3）、1002は2行、1003は No rows.",
+          "リポジトリの追跡ファイルは未変更"
+        ]
+      },
+      "parentVerification": [
+        "親は実行ログ30行と成果物を読み、view の行数、validate 末尾 ok、digest、画面HTML、追跡ファイル未変更を確認した",
+        "親は手順書と製品の案内を直した（2種類の一時ディレクトリの区別、TEMPの案内）。修正後の再実行は未実施"
+      ],
+      "doesNotMeasure": [
+        "人間の読解・判断（実行したのはAIセッション）",
+        "AIの文脈量・トークン数・費用",
+        "R0・R1との比較（未実施）",
+        "1回の再実行のみ（反復なし）",
+        "環境差（同じマシン・同じPowerShell 5.1）"
+      ],
+      "notes": [
+        "7回の計測（754/70/14/7 → 763/24/4/7 → 556/23/3/6 → 515/36/1/9 → 604/26/2/9 → 434/38/2/7 → **487/30/5/10**）。",
+        "実失敗は5件すべてPowerShellの書き方で、TEI/DBの失敗は0のまま。曖昧点は7→10へ増えた（新しい追記が新しい問いを作っている）。"
+      ]
+    },
+    "rerun7": {
+      "date": "2026-12-17",
+      "revision": "6c54b49ff493999eac11823e0e63d362067bed9e",
+      "scenario": "同じ立場の新しいAIセッションに、#9082 まで直した手順書 docs/first-change.md だけを渡して手順0〜5を初回実行させた（8回目の計測）。",
+      "given": [
+        "origin/main の新しい作業ツリー（変更禁止。成果物はscratch配下）",
+        "空の使い捨てPostgreSQL（接続先DSNのみ）",
+        "Windows（PowerShell）であること",
+        "成果物とコマンドログの置き場所"
+      ],
+      "notGiven": "TEIの仕様・規則名・障害の対処・過去のセッションの記録・前回の実測結果。",
+      "run": {
+        "completedSteps": "0-5",
+        "sessionStart": "2026-12-17T05:30:37+09:00",
+        "sessionEnd": "2026-12-17T05:35:18+09:00",
+        "wallSeconds": 281,
+        "loggedCommands": 18,
+        "failedLogEntries": 2,
+        "distinctFailedCommands": 2,
+        "failuresListed": 2,
+        "failures": [
+          {
+            "failure": "言語宣言の検査を複数行として扱っていない（自分の適応）",
+            "code": "exit 1",
+            "resolution": "複数行の正規表現に直し、既存の宣言を検出して追記しないようにした"
+          },
+          {
+            "failure": "TEMPへのmkdirがAccess is denied",
+            "code": "TARGET_BUILD_FAILED",
+            "resolution": "案内の文言が「observe the target needs a writable TEMP directory (C:\\Users\\…\\Temp)」とTEMPを名指したので、手順書のWindows注意どおりTEMP/TMPを作業場所へ移して再実行した"
+          }
+        ],
+        "failuresNote": "2件とも適応側。**TEMP拒否は、#9082 で追加した案内の文言（TEMPと実パス）と手順書の2種類の一時ディレクトリの説明に従って復旧できた。** 生成・宣言・DBの失敗は0。",
+        "ambiguities": [
+          {
+            "step": 1,
+            "quote": "次のように写す。（写しの作成例）",
+            "question": "写しはTEMPの下に置くのか、自分が決めた作業場所に置くのか"
+          },
+          {
+            "step": 0,
+            "quote": "手順0のGetTempFileNameを使う例も、この設定を先に行うと一時ファイルを書ける。",
+            "question": "TEMPへの通常の書込みが成功する環境でも、先に移す必要があるか"
+          },
+          {
+            "step": 3,
+            "quote": "検査を通した後にだけ書き換えるという順序は保つ。",
+            "question": "言語宣言の検査は行全体（複数行）で書くのか、全体一致で書くのか"
+          },
+          {
+            "step": 5,
+            "quote": "パスに …\\Temp\\tei-observe-target-… が出ていれば TEMP の書込み許可の問題であり",
+            "question": "通常のファイル書込みは成功するのに生成器のmkdirだけ拒否される場合も「書込み許可」か"
+          },
+          {
+            "step": 2,
+            "quote": "手順2の読みは expected-before.json、手順4の読み直しは expected-after.json と照合する。",
+            "question": "手順2の時点でも機械的な照合を行うのか"
+          },
+          {
+            "step": 5,
+            "quote": "-no-checkout を指定したため、生成記録にコミットは含まれない。",
+            "question": "生成記録にコミットの代わりに何も入らないことを確認すべきか"
+          }
+        ],
+        "evidence": [
+          "view 1001 rowCount=3, 1002=2, 1003=0",
+          "validate exit 0、末尾 ok（警告のみ）",
+          "手順4の読みが expected-after.json と MATCH",
+          "digest sha256:7e5da51d… を照合、19,707,904バイト、MZヘッダ",
+          "画面: 1001は3行・キー1・2・3、1002は2行、1003は No rows.",
+          "リポジトリの追跡ファイルは未変更"
+        ]
+      },
+      "parentVerification": [
+        "親は実行ログ18行と成果物を読み、view の行数、validate 末尾 ok、照合結果、digest、画面HTML、追跡ファイル未変更を確認した",
+        "親は #9082 で手順書と製品の案内を直した。**今回の計測で、TEMP拒否の復旧がその案内どおりに成立したことを確認した**（同一手順の親による再現は未実施）"
+      ],
+      "doesNotMeasure": [
+        "人間の読解・判断（実行したのはAIセッション）",
+        "AIの文脈量・トークン数・費用",
+        "R0・R1との比較（未実施）",
+        "1回の再実行のみ（反復なし）",
+        "環境差（同じマシン・同じPowerShell 5.1）"
+      ],
+      "notes": [
+        "8回の計測（754/70/14/7 → 763/24/4/7 → 556/23/3/6 → 515/36/1/9 → 604/26/2/9 → 434/38/2/7 → 487/30/5/10 → **281/18/2/6**）。**時間・コマンド・失敗・曖昧点のすべてが最小になった。**",
+        "最大の改善はTEMP拒否の復旧: #9082 で文言が TMP と実パスを名指し、手順書が2種類の一時ディレクトリを区別したことで、同じ失敗を1コマンドで解消できた。"
+      ]
+    },
+    "rerun8": {
+      "date": "2026-12-17",
+      "revision": "ec7ecf72e57512ed93b798def8f41a35be0bfa1c",
+      "scenario": "同じ立場の新しいAIセッションに、#9085 まで直した手順書 docs/first-change.md だけを渡して手順0〜5を初回実行させた（9回目の計測）。",
+      "given": [
+        "origin/main の新しい作業ツリー（変更禁止。成果物はscratch配下）",
+        "空の使い捨てPostgreSQL（接続先DSNのみ）",
+        "Windows（PowerShell）であること",
+        "成果物とコマンドログの置き場所"
+      ],
+      "notGiven": "TEIの仕様・規則名・障害の対処・過去のセッションの記録・前回の実測結果。",
+      "run": {
+        "completedSteps": "0-5",
+        "sessionStart": "2026-12-17T06:45:35+09:00",
+        "sessionEnd": "2026-12-17T06:52:41+09:00",
+        "wallSeconds": 426,
+        "loggedCommands": 25,
+        "failedLogEntries": 2,
+        "distinctFailedCommands": 2,
+        "failuresListed": 2,
+        "failures": [
+          {
+            "failure": "BOM無しUTF-8の日本語ヘルパー",
+            "code": "parse error",
+            "resolution": "ASCIIのみのヘルパーへ書き直して再実行した（手順書の検査の言い回しの許容に従った）"
+          },
+          {
+            "failure": "比較ヘルパーの優先順位と空配列の扱い",
+            "code": "mismatch count",
+            "resolution": "鍵集合の比較を明示的に書き直し、0 mismatch を得た"
+          }
+        ],
+        "failuresNote": "2件とも自分のヘルパーの書き方。tei・psqlのコマンド自体は失敗していない。",
+        "ambiguities": [
+          {
+            "step": 0,
+            "quote": "作業用の `tei` はリポジトリ直下に置くと未追跡ファイルとして現れる。",
+            "question": "後の ./tei の記述は名前そのものを要求するのか、任意のパスでよいのか"
+          },
+          {
+            "step": 1,
+            "quote": "robocopy（終了コードは0〜7が成功）",
+            "question": "終了コード1を成功として扱う書き方をどう書くか"
+          },
+          {
+            "step": 2,
+            "quote": "受注ごとに、…を記録する",
+            "question": "記録の形式・置き場所が示されていない"
+          },
+          {
+            "step": 2,
+            "quote": "各段を独立したシェル…各段の先頭で TEI_VIEW_PG_DSN を設定し直す",
+            "question": "各段が各コマンドを指すのか、手順の章を指すのか"
+          },
+          {
+            "step": 3,
+            "quote": ".next と mv による一時ファイルの作り方は…PowerShellで再現しなくてよい。",
+            "question": "クラッシュ安全な置換をするのか、検査の後に書き換えるだけでよいのか"
+          },
+          {
+            "step": 4,
+            "quote": "手順2の時点では期待ファイルとの機械的な照合は不要である",
+            "question": "手順2の読みは最終的に expected-before.json と照合するのか、しないのか"
+          },
+          {
+            "step": 5,
+            "quote": "片方だけ実行すればよい。",
+            "question": "Pythonが無い環境で、PowerShellのdigest例だけで合格できるか"
+          },
+          {
+            "step": 5,
+            "quote": "生成物は一時ディレクトリごと片付け",
+            "question": "証拠として成果物を残してよいか"
+          }
+        ],
+        "evidence": [
+          "view 1001 rowCount=3, 1002=2, 1003=0、追加前後とも",
+          "validate exit 0、末尾 ok",
+          "手順4の照合は expected-before/after の両方に MATCH（6/6）",
+          "digest sha256:7e5da51d… を照合、MZヘッダ",
+          "画面: 1001は3行、1002は2行、1003は No rows.",
+          "リポジトリの追跡ファイルは未変更"
+        ]
+      },
+      "parentVerification": [
+        "親は実行ログ25行と成果物を読み、view の行数、validate 末尾 ok、照合6/6、digest、画面HTML、追跡ファイル未変更を確認した",
+        "親は #9085 までに手順書の曖昧点を解消した。**9回の計測はどれも手順0〜5を完走し、TEI/DBの失敗は0**"
+      ],
+      "doesNotMeasure": [
+        "人間の読解・判断（実行したのはAIセッション）",
+        "AIの文脈量・トークン数・費用",
+        "R0・R1との比較（未実施）",
+        "1回の再実行のみ（反復なし）",
+        "環境差（同じマシン・同じPowerShell 5.1）"
+      ],
+      "notes": [
+        "9回の初回計測（754/70/14/7 → 763/24/4/7 → 556/23/3/6 → 515/36/1/9 → 604/26/2/9 → 434/38/2/7 → 487/30/5/10 → 281/18/2/6 → **427/25/2/8**）。",
+        "**全9回が手順0〜5を完走し、TEI/DBの失敗は0。** 失敗は毎回PowerShell/環境側で、件数は1〜5の範囲。曖昧点は6〜10で推移しており、**手順書の追記が新しい問いを作る**ため、件数だけでは改善を測れない。"
       ]
     }
   }
