@@ -213,6 +213,26 @@ func TestExplainSourceKeepsDiagnosticsForARefusedSource(t *testing.T) {
 // TestExplainMarkdownIsDeterministicAndComplete checks the review packet:
 // the same source yields the same packet, and the packet carries the three
 // facts review needs together.
+func TestExplainMarkdownKeepsDiagnosticValuesInsideTheirCells(t *testing.T) {
+	packet := Explanation{Diagnostics: []Diagnostic{{
+		Code:    "E_MARKDOWN_SCAN",
+		File:    "notes|<draft>.tei.md",
+		Message: "bad | <script>\nsecond line",
+		Line:    4,
+		Col:     7,
+	}}}.Markdown()
+	for _, forbidden := range []string{"|notes|<draft>", "<script>", "\nsecond line"} {
+		if strings.Contains(packet, forbidden) {
+			t.Errorf("diagnostic escaped its table cell or inserted markup %q:\\n%s", forbidden, packet)
+		}
+	}
+	for _, expected := range []string{`notes\|&lt;draft&gt;.tei.md`, `bad \| &lt;script&gt; second line`} {
+		if !strings.Contains(packet, expected) {
+			t.Errorf("diagnostic escaped output lacks %q:\\n%s", expected, packet)
+		}
+	}
+}
+
 func TestExplainMarkdownIsDeterministicAndComplete(t *testing.T) {
 	source := fixtureBytes(t, "integration.demo.dsl")
 	first := ExplainSource(source).Markdown()

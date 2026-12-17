@@ -448,6 +448,18 @@ func explainTypes(types []semantic.Type) []ExplainedType {
 // Markdown renders the explanation as a review packet. It is deliberately
 // plain: a first-time reader can follow the source position, the canonical
 // meaning, and the macro expansion without reading the implementation.
+func markdownCodeSpan(value string) string {
+	return "`" + strings.ReplaceAll(markdownTableCell(value), "`", "'") + "`"
+}
+
+// markdownTableCell keeps a source-derived value inside one table cell. A
+// multiline string is rendered in Markdown source, not HTML: escape HTML
+// metacharacters before adding the limited inline-code markers used below.
+func markdownTableCell(value string) string {
+	value = strings.NewReplacer("\\", "\\\\", "\r", " ", "\n", " ", "|", `\|`, "&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(value)
+	return value
+}
+
 func (e Explanation) Markdown() string {
 	var out strings.Builder
 	out.WriteString("# DSL explanation\n\n")
@@ -473,7 +485,7 @@ func (e Explanation) Markdown() string {
 			if diagnostic.File != "" {
 				message = strconv.Quote(diagnostic.File) + ": " + message
 			}
-			message = strings.ReplaceAll(strings.NewReplacer("\r", " ", "\n", " ").Replace(message), "|", `\|`)
+			message = markdownTableCell(message)
 			fmt.Fprintf(&out, "| %d | %d | `%s` | %s |\n", diagnostic.Line, diagnostic.Col, diagnostic.Code, message)
 		}
 	}
@@ -510,7 +522,7 @@ func (e Explanation) Markdown() string {
 				scope = "(not scoped)"
 			}
 			fmt.Fprintf(&out, "| %d | `%s` | `%s` | `%s` | `%s` | `%s` | `%s` | %s | %s |\n",
-				rule.Line, rule.ID, ruleAttributeText(rule), rule.Kind, rule.Operator, implementation, scope, strings.Join(rule.Inputs, "; "), citationSummary(rule.Citation))
+				rule.Line, markdownCodeSpan(rule.ID), markdownCodeSpan(ruleAttributeText(rule)), markdownTableCell(rule.Kind), markdownCodeSpan(rule.Operator), markdownTableCell(implementation), markdownTableCell(scope), markdownTableCell(strings.Join(rule.Inputs, "; ")), markdownTableCell(citationSummary(rule.Citation)))
 		}
 	}
 	for _, rule := range e.Rules {
@@ -548,7 +560,7 @@ func (e Explanation) Markdown() string {
 	if len(e.Declarations) > 0 {
 		out.WriteString("\n## Declarations and source positions\n\n| line | col | subject | role | implementation | keys | source |\n| --- | --- | --- | --- | --- | --- | --- |\n")
 		for _, declaration := range e.Declarations {
-			fmt.Fprintf(&out, "| %d | %d | `%s` | %s | %s | %s | %s |\n", declaration.Line, declaration.Col, declaration.Subject, declaration.Role, declarationImplementationText(declaration), strings.Join(declaration.Keys, ", "), citationSummary(declaration.Citation))
+			fmt.Fprintf(&out, "| %d | %d | `%s` | %s | %s | %s | %s |\n", declaration.Line, declaration.Col, markdownCodeSpan(declaration.Subject), markdownTableCell(declaration.Role), markdownTableCell(declarationImplementationText(declaration)), markdownTableCell(strings.Join(declaration.Keys, ", ")), markdownTableCell(citationSummary(declaration.Citation)))
 		}
 	}
 	if len(e.Types) > 0 {

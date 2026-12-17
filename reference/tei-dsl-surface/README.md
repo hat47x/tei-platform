@@ -928,8 +928,8 @@ namespace・roles・examplesの三つ、sessionはallにrowsを加えたセッ�
 Shell の `:explain [file]` と製品 CLI の `tei dsl -explain [-json]` がこの面への
 入口である。`-explain` は `-decide`/`-project` より先に答え、拒否された Source も
 診断付きで出力して exit 1 を返す。`-file` の Reader が拒否した場合も、説明面は
-ファイル名と既知の行・列を診断に載せる。拒否された入力を部分的に lowering して
-意味ダイジェストを出すことはしない。ファイルを開けない場合は従来どおり入出力エラーを返す。
+ファイル名と既知の行・列を診断に載せる。表セルの区切り文字とHTMLメタ文字は診断欄で
+エスケープする。拒否された入力を部分的に lowering して意味ダイジェストを出すことはしない。ファイルを開けない場合は従来どおり入出力エラーを返す。
 Shell の `:explain fixtures/data-table.tei.md` は Markdown の Data 表も読み、
 Data 名の原文位置を示す。不正な型セルは診断欄でその行・列を示し、コマンドを拒否する。
 
