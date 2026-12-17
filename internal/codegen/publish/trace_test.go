@@ -96,6 +96,27 @@ func publishTracedGeneration(t *testing.T, dir string, input record.InputRecord)
 	return outcome
 }
 
+func TestTraceReadsTheSingleRuleInDraftOne(t *testing.T) {
+	root, span := traceWorkspace(t)
+	input := traceInput(t, root, span)
+	input.Schema = record.InputRecordSchema
+	input.Rule = input.Rules[0]
+	input.Rules = nil
+	dir := filepath.Join(t.TempDir(), "generated")
+	publishTracedGeneration(t, dir, input)
+
+	trace, err := publish.TraceGeneration(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(trace.Rules) != 1 || trace.Rules[0].ID != traceRuleID || len(trace.Rules[0].Members) != 1 || trace.Rules[0].Members[0] != traceMember {
+		t.Fatalf("draft.1 rule did not link to its member: %+v", trace.Rules)
+	}
+	if sources := trace.TraceSource(root); len(sources) != 1 || !sources[0].Matches {
+		t.Fatalf("draft.1 rule did not link back to its Source: %+v", sources)
+	}
+}
+
 // TestTheGenerationRecordsCloseTheSourceArtifactLoop derives the forward and
 // reverse directions from the published generation.
 func TestTheGenerationRecordsCloseTheSourceArtifactLoop(t *testing.T) {

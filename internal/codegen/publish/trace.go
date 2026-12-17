@@ -88,8 +88,12 @@ func TraceGeneration(dir string) (GenerationTrace, error) {
 	if !exists {
 		return GenerationTrace{}, fmt.Errorf("no published generation in %s: %s and %s are absent", dir, ManifestName, InputRecordName)
 	}
-	rules := make([]TracedRule, 0, len(input.Rules))
-	for _, pin := range input.Rules {
+	pins := input.Rules
+	if input.Schema == record.InputRecordSchema {
+		pins = []record.SourcePin{input.Rule}
+	}
+	rules := make([]TracedRule, 0, len(pins))
+	for _, pin := range pins {
 		rules = append(rules, TracedRule{
 			ID:           pin.Subject.ID,
 			Kind:         pin.Subject.Kind,
