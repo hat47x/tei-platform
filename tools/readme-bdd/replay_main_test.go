@@ -25,8 +25,10 @@ func TestReplayCLIRejectsSelectionAndPinFlagErrors(t *testing.T) {
 		args []string
 		want string
 	}{
+		{"case with list", []string{"-readme", readme, "-case", "probe", "-list", "-expect-section-sha256", strings.Repeat("0", 64)}, "-case"},
 		{"malformed pin", []string{"-readme", readme, "-case", "probe", "-expect-section-sha256", "xyz"}, "-expect-section-sha256"},
 		{"pin without case", []string{"-readme", readme, "-expect-section-sha256", strings.Repeat("0", 64)}, "-expect-section-sha256"},
+		{"case without pin", []string{"-readme", readme, "-case", "probe"}, "-expect-section-sha256"},
 		{"case without readme", []string{"-case", "probe"}, "-case"},
 		{"changed path without list", []string{"-readme", readme, "-changed-path", "x"}, "-changed-path"},
 	} {

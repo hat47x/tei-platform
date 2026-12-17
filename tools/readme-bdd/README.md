@@ -22,17 +22,19 @@ go run ./tools/readme-bdd -discover
 go run ./tools/readme-bdd -discover -json
 
 # 選んだ例だけを、現在のREADMEの期待と照合する
-go run ./tools/readme-bdd -readme examples/project-index/README.md -case I5-customer-impact-source-location -json
+$catalog = go run ./tools/readme-bdd -readme examples/project-index/README.md -list -json | ConvertFrom-Json
+$hash = $catalog.documents[0].sectionSha256
+go run ./tools/readme-bdd -readme examples/project-index/README.md -case I5-customer-impact-source-location -expect-section-sha256 $hash -json
 
 # コマンドを起動せず、候補となる例を列挙する
 go run ./tools/readme-bdd -discover -list
 ```
 
-`-list` は `tei.readme-bdd.catalog/v0` のJSONを返します。制約表の出典と例のID・行・種類・cwd・argv・expectを列挙するだけで、例のコマンドを起動せず、合否や網羅性は判定しません。`-changed-path`を使うと、明示リンクを介した候補を選びますが、これは依存探索でも変更影響の完全判定でもありません。未解釈のREADMEがある場合も選定範囲は部分的です。解析に失敗した文書は `errors` に載り、終了コード1になります。
+`-list` は `tei.readme-bdd.catalog/v0` のJSONを返します。制約表の出典と例のID・行・種類・cwd・argv・expectを列挙するだけで、例のコマンドを起動せず、合否や網羅性は判定しません。例が `go test` の `-run` 等を指定するときは、その例を名指す再検証試験を追加し、全例回帰のCIで到達を確かめます。例自身のPASSだけで、その再検証試験まで動いたとは見なしません。`-changed-path`を使うと、明示リンクを介した候補を選びますが、これは依存探索でも変更影響の完全判定でもありません。未解釈のREADMEがある場合も選定範囲は部分的です。解析に失敗した文書は `errors` に載り、終了コード1になります。
 
 `-list -changed-path <リポジトリ相対パス>` は、指定パスと文書自身、または出典欄全体が一つの単純な相対Markdownリンクである場合のリンク先を完全一致で照合します。行アンカーは比較しません。複数パスを指定できます。`selection.candidates` は再検証候補と根拠、`unmatchedPaths` は解析できた文書の範囲で一致しなかった入力です。一致しないことは影響がない証拠ではありません。リンク先を読まず、依存を推論せず、例は実行しません。
 
-`-case` は一つの `-readme` 内のIDに完全一致します。文書全体を解析した後、その例だけを実行します。未知のIDでは実行せずに失敗します。JSONでは `selectedCase` と、他の例がある場合は `excludedCases` が対象範囲を示します。除外した例に合否は付きません。候補一覧の `sectionSha256` を `-expect-section-sha256` に渡すと、実行直前に解析した節が一覧と異なる場合、例を起動せずに失敗します。照合対象はBDD節だけで、DSL・外部Expected・実行環境の同一性は保証しません。
+`-case` は一つの `-readme` 内のIDに完全一致し、`-expect-section-sha256` が必須です。`-list` で得た節全体のハッシュを渡します。文書全体を解析して選択したIDと完全一致の後、ハッシュが同じ場合だけ、その例を実行します。未知のIDや古いハッシュでは起動せずに失敗します。JSONでは `selectedCase` と、他の例がある場合は `excludedCases` が対象範囲を示します。除外した例に合否は付きません。照合対象はBDD節だけで、DSL・外部Expected・実行環境の同一性は保証しません。
 
 終了コードは、選んだ例がすべてPASSなら0、一つでもFAIL・ERROR・解析失敗なら1、引数の誤りなら2です。`-json` は `tei.readme-bdd.reports/v0` をstdoutへ出し、失敗の内訳（制約ID・例・行・期待・実測・差分）を含みます。
 
@@ -81,7 +83,7 @@ JSON数値は浮動小数点に丸めず比較します。`1`・`1.000`・`1e0` 
 
 `-json` の `reports[].cases[]` は次を持つ。
 
-- `status`: `PASS`・`FAIL`・`ERROR`。
+- `status`: `PASS`・`FAIL`・`ERROR`。 `-case` の単独再実行結果は `reports[].selectedCase` と `excludedCases` に対象範囲を明示する。
 - `line`: ブロックの開始行。`sectionSha256`: 節全体のSHA-256。期待を変えたことが差分として見える。
 - `expected` / `actual`: 期待と実測（終了コード・stdout/stderrの保持範囲のSHA-256・末尾・バイト数）。各streamは先頭4 MiBまで保持し、超過はFAILとする。超過時の末尾は保持部分の末尾で、全出力の証拠ではない。
 - コマンドの終了・期限到達後、子孫が出力パイプを保持する場合の待機を1秒に制限する。ErrWaitDelayはERRORとする。ただし非ゼロ終了ではGoのExitErrorが優先される場合があり、取得できた出力の照合は全出力の完全性を保証しない。プロセスツリー全体の停止・副作用の取消しも保証しない。
@@ -95,7 +97,7 @@ gofmt -l tools/readme-bdd/*.go
 go vet ./tools/readme-bdd
 ```
 
-`main_test.go` は、正常な解析、節・表・JSON・ID・制約・cwd・argv・期待の各拒否、PASSとFAILの判定、非0終了の受理、READMEを書き換えないこと、JSON結果の形、`stdoutJSONArrayContains` の一致・不一致・配列でない・path欠落・空配列・厳密数値、`-discover` の探索範囲と0件時の失敗、リポジトリで見つかった全READMEの全例PASS、期待だけを書き換えたコピーのFAILを固定する。
+`*_test.go` は、正常な解析とfail-closed拒否、独立Expectedの一致・不一致、プロセス起動失敗とタイムアウト後の扱い、JSON封筒、README変更時のsection-pin拒否、未知/不正な単独再実行引数を固定する。`catalog_test.go` と `changed_paths_test.go` は、例の列挙、provenance候補の範囲、曖昧/敵対的なpath、プロセスを起動しないことを固定する。`TestDiscoveredRepositoryReadmesPass` は、登録下限を名指す例が全て見つかりPASSすることを要求する。
 
 **新しい文書に節を足すと、`-discover` と `TestDiscoveredRepositoryReadmesPass` が自動で拾う。** 実行対象の登録一覧は無い。既存11適用先の37例は検証範囲が縮まらないよう回帰下限として名指しする。節を持つ文書が一つも見つからない場合や、節の解析に失敗する場合は、検査対象0件の成功ではなく失敗になる。
 全体ヘルスチェックは発見した契約を実行するが、docs-onlyの検査経路ではBDDの実行を保証しない。
