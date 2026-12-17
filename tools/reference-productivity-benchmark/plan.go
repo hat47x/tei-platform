@@ -106,6 +106,9 @@ func CoverageOf(plan Plan, runsDir string) (Coverage, error) {
 		if counts[run.TaskID][run.Method] == nil {
 			counts[run.TaskID][run.Method] = map[int]bool{}
 		}
+		if counts[run.TaskID][run.Method][run.RunIndex] {
+			return Coverage{}, fmt.Errorf("task %s method %s has duplicate runIndex %d", run.TaskID, run.Method, run.RunIndex)
+		}
 		counts[run.TaskID][run.Method][run.RunIndex] = true
 	}
 	coverage := Coverage{Schema: "tei.reference.benchmark-coverage/v0", Complete: true}
