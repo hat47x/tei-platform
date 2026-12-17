@@ -42,6 +42,11 @@ func TestPublishedRequestFieldsFollowOperationReference(t *testing.T) {
 				if err == nil {
 					t.Fatalf("accepted unsupported request shape: %+v", got)
 				}
+				// Explicitly configured hosts refuse this document before they
+				// can start serving; they do not fall back to the repository copy.
+				if host, err := newServerFromDisclosure("fixture-credential", nil, []byte(document)); host != nil || err == nil {
+					t.Fatal("host started with an unsupported disclosure")
+				}
 				return
 			}
 			want := publishedFields{

@@ -44,6 +44,8 @@ type Inventory map[string]Item
 type Server struct {
 	token     string
 	inventory Inventory
+	// An explicitly provided disclosure is validated once, before serving.
+	requestFields *publishedFields
 	// identity is the supplier's own vocabulary: who answered, which revision
 	// of its offer, and until when the quotation holds. It rides in the result
 	// inquiry's body, whose shape the published document does not declare.
@@ -83,6 +85,18 @@ func NewServer(token string, inventory Inventory) *Server {
 		inventory: inventory,
 		received:  map[string]inquiryRecord{},
 	}
+}
+
+// newServerFromDisclosure prepares a supplier from an explicitly supplied
+// public document, without relying on the source checkout at request time.
+func newServerFromDisclosure(token string, inventory Inventory, document []byte) (*Server, error) {
+	fields, err := publishedRequestFields(document)
+	if err != nil {
+		return nil, err
+	}
+	supplier := NewServer(token, inventory)
+	supplier.requestFields = &fields
+	return supplier, nil
 }
 
 // Handler returns the HTTP handler implementing the published contract:
@@ -137,12 +151,16 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 	}
 	// The disclosure supplies the required and allowed field names. The
 	// supplier's own inquiry decoder below checks the fields it consumes.
-	fields, err := loadPublishedRequestFields()
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{
-			"code": "published-document-unreadable", "message": err.Error(),
-		})
-		return
+	fields := s.requestFields
+	if fields == nil {
+		loaded, err := loadPublishedRequestFields()
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{
+				"code": "published-document-unreadable", "message": err.Error(),
+			})
+			return
+		}
+		fields = &loaded
 	}
 	for _, name := range fields.Required {
 		if _, present := body[name]; !present {

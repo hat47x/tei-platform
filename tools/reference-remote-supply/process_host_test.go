@@ -22,6 +22,7 @@ import (
 )
 
 const (
+	supplyHostDocument  = "TEI_TEST_SUPPLY_HOST_DOCUMENT"
 	supplyHostReady     = "TEI_TEST_SUPPLY_HOST_READY"
 	supplyHostLoseReply = "TEI_TEST_SUPPLY_HOST_LOSE_REPLY"
 	supplyHostToken     = "TEI_TEST_SUPPLY_HOST_TOKEN"
@@ -35,9 +36,19 @@ func startSupplyProcess(t *testing.T, token string, lostReply string) (string, <
 	if err != nil {
 		t.Fatal(err)
 	}
+	document, err := publishedDocument()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "supplier.openapi.json")
+	if err := os.WriteFile(path, document, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command(exe, "-test.run=^TestSupplyProcessHost$")
+	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), supplyHostReady+"=1", supplyHostToken+"="+token,
-		supplyHostLoseReply+"="+lostReply)
+		supplyHostDocument+"=supplier.openapi.json", supplyHostLoseReply+"="+lostReply)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -94,7 +105,15 @@ func TestSupplyProcessHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	supplier := NewServer(token, Inventory{"A-100": {Available: 2, ShipOn: "2026-12-18"}}).WithSupplier(SupplierIdentity{
+	document, err := os.ReadFile(os.Getenv(supplyHostDocument))
+	if err != nil {
+		t.Fatal("read supplier disclosure:", err)
+	}
+	supplier, err := newServerFromDisclosure(token, Inventory{"A-100": {Available: 2, ShipOn: "2026-12-18"}}, document)
+	if err != nil {
+		t.Fatal("load supplier disclosure:", err)
+	}
+	supplier.WithSupplier(SupplierIdentity{
 		Name: "process-supplier", Revision: "offer-1", QuoteValidUntil: "2026-12-25",
 	})
 	handler := supplier.Handler()
