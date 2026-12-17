@@ -988,7 +988,10 @@ tei source-index -workspace reference/workspace -subject-kind semantic-relation 
 
 Graph の `relation` 辺で `sales.order.lines.line_number_unique` → `sales.order.lines`、
 `targets` 辺で `sales.order.lines` → `sales.order_line` を確認する。次に同じ規則 ID
-で説明面の `rules` を引き、対象属性 `sales.order_line.line_number` と規則の引用を読む。
+で説明面の `rules` を引き、`relation` が `sales.order.lines` であること、対象属性
+`sales.order_line.line_number`、規則の引用を確認する。JSON の `relation` は規則が参照する
+正規モデル上の Relation であり、TEI DSL の `per` 由来の `scopeRelation` とは区別する。
+Markdown の scope 欄は、`per` がない場合にも規則が参照する Relation を表示する。
 Relation 自体の編集位置は最後のコマンドで確認する。近傍は深さ 1 の候補モデルの
 観測であり、全体図でも、行を読んだ結果でも、業務上の受理でもない。図の配置・色・
 ラベルではなく、型付き ID と辺の向きで突き合わせる。

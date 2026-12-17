@@ -59,14 +59,16 @@ type ExplainedDeclaration struct {
 // Index record instead and Line/Col stay zero: a reader must not take a
 // position from a surface that does not own one.
 type ExplainedRule struct {
-	ID             string   `json:"id"`
-	Subject        string   `json:"subject"`
-	Attribute      string   `json:"attribute"`
-	Operator       string   `json:"operator"`
-	Implementation string   `json:"implementation,omitempty"`
-	ScopeRelation  string   `json:"scopeRelation,omitempty"`
-	GroupBy        string   `json:"groupBy,omitempty"`
-	Inputs         []string `json:"inputs,omitempty"`
+	ID             string `json:"id"`
+	Subject        string `json:"subject"`
+	Attribute      string `json:"attribute"`
+	Operator       string `json:"operator"`
+	Implementation string `json:"implementation,omitempty"`
+	// Relation is named by the canonical validation, independently of a surface `per` clause.
+	Relation      string   `json:"relation,omitempty"`
+	ScopeRelation string   `json:"scopeRelation,omitempty"`
+	GroupBy       string   `json:"groupBy,omitempty"`
+	Inputs        []string `json:"inputs,omitempty"`
 	// Comparison is a read-only hint about present scalar operands, not a decision.
 	Comparison string         `json:"comparison,omitempty"`
 	Line       int            `json:"line"`
@@ -219,6 +221,7 @@ func explainWorkspace(workspace *Workspace, forms []ExplainedForm, expansions []
 			Operator:       rule.OperatorID,
 			Implementation: implementation,
 			Comparison:     scalarComparison(rule, workspace.Operators[rule.OperatorID], implementation),
+			Relation:       string(rule.Rule.Relation),
 			ScopeRelation:  rule.ScopeRelation,
 			GroupBy:        rule.GroupBy,
 			Inputs:         inputs,
@@ -440,6 +443,9 @@ func (e Explanation) Markdown() string {
 				implementation = "(not selected)"
 			}
 			scope := rule.ScopeRelation
+			if scope == "" {
+				scope = rule.Relation
+			}
 			if scope == "" {
 				scope = "(not scoped)"
 			}
