@@ -106,6 +106,45 @@ func TestRecordPreservesUnfinishedTrialWithoutCompletionTime(t *testing.T) {
 	}
 }
 
+func TestRecordRejectsReplacingAnExistingRunIndex(t *testing.T) {
+	dir := t.TempDir()
+	first := filepath.Join(t.TempDir(), "first.json")
+	second := filepath.Join(t.TempDir(), "second.json")
+	for _, input := range []struct {
+		path string
+		run  Run
+	}{
+		{first, validRun("tei", 1, 60)},
+		{second, validRun("tei", 1, 120)},
+	} {
+		raw, err := json.MarshalIndent(input.run, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(input.path, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := Record(first, dir); err != nil {
+		t.Fatal(err)
+	}
+	storedPath := filepath.Join(dir, "add-master-tei-1.json")
+	before, err := os.ReadFile(storedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Record(second, dir); err == nil || err.Error() != "task add-master method tei runIndex 1 already exists; refusing to replace recorded trial" {
+		t.Fatalf("expected duplicate refusal, got %v", err)
+	}
+	after, err := os.ReadFile(storedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Fatalf("the original run was replaced\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+}
+
 func TestValidateRejectsIncompleteOrImpossibleRuns(t *testing.T) {
 	cases := []struct {
 		name string
