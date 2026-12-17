@@ -178,14 +178,20 @@ func Record(inputPath, outDir string) (Run, error) {
 	if err != nil {
 		return Run{}, err
 	}
-	// Write the complete body to a private, non-.json temporary file first.
-	// The final .json path appears only after the content is synced and closed.
-	f, err := os.CreateTemp(outDir, ".benchmark-run-*.tmp")
+	// Create the run staging directory with 0700 permissions so its temporary
+	// contents stay private while readers inspect only final *.json files.
+	stageDir, err := os.MkdirTemp(outDir, ".benchmark-run-*")
+	if err != nil {
+		return Run{}, fmt.Errorf("create temporary run directory: %w", err)
+	}
+	defer os.RemoveAll(stageDir)
+	// The file inherits the previous 0644-and-umask permission while its
+	// staging directory keeps it private; link only after content is complete.
+	tempPath := filepath.Join(stageDir, "record.tmp")
+	f, err := os.OpenFile(tempPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return Run{}, fmt.Errorf("create temporary run record: %w", err)
 	}
-	tempPath := f.Name()
-	defer os.Remove(tempPath)
 	if _, err := f.Write(append(raw, '\n')); err != nil {
 		_ = f.Close()
 		return Run{}, fmt.Errorf("write temporary run record: %w", err)
@@ -219,13 +225,17 @@ func Record(inputPath, outDir string) (Run, error) {
 		return Run{}, fmt.Errorf("publish run record exclusively; verify whether %s was created before retrying (output filesystem must support hard links): %w", path, err)
 	}
 	if runtime.GOOS != "windows" {
-		// Sync each newly-created directory from the existing ancestor down to
-		// the output directory so the published filename's full path is durable.
-		dirs := createdDirs
-		if len(dirs) > 0 {
-			dirs = append([]string{filepath.Dir(dirs[0])}, dirs...)
-		} else {
+		// Sync output first, then its parents up to the existing ancestor: the
+		// output sync persists the run link and its parent sync persists each
+		// newly-created directory entry.
+		dirs := append([]string(nil), createdDirs...)
+		if len(dirs) == 0 {
 			dirs = []string{outDir}
+		} else {
+			dirs = append([]string{filepath.Dir(dirs[0])}, dirs...)
+		}
+		for left, right := 0, len(dirs)-1; left < right; left, right = left+1, right-1 {
+			dirs[left], dirs[right] = dirs[right], dirs[left]
 		}
 		for _, directory := range dirs {
 			if err := syncRunDirectory(directory); err != nil {

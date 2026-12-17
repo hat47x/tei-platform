@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +48,25 @@ func TestRecordWritesNormalizedRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := t.TempDir()
+	var expectedMode os.FileMode
+	if runtime.GOOS != "windows" {
+		controlPath := filepath.Join(out, "mode-control.tmp")
+		control, err := os.OpenFile(controlPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := control.Close(); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(controlPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expectedMode = info.Mode().Perm()
+		if err := os.Remove(controlPath); err != nil {
+			t.Fatal(err)
+		}
+	}
 	run, err := Record(input, out)
 	if err != nil {
 		t.Fatal(err)
@@ -54,8 +74,25 @@ func TestRecordWritesNormalizedRun(t *testing.T) {
 	if run.Method != "tei" {
 		t.Fatalf("run=%+v", run)
 	}
-	if _, err := os.Stat(filepath.Join(out, "add-master-tei-1.json")); err != nil {
+	storedPath := filepath.Join(out, "add-master-tei-1.json")
+	if _, err := os.Stat(storedPath); err != nil {
 		t.Fatal(err)
+	}
+	stored, err := readRun(storedPath)
+	if err != nil || stored.Metrics.TTFWCSeconds != 60 {
+		t.Fatalf("stored run=%+v err=%v", stored, err)
+	}
+	if entries, err := os.ReadDir(out); err != nil || len(entries) != 1 || entries[0].Name() != filepath.Base(storedPath) {
+		t.Fatalf("output contains temp artifacts: entries=%+v err=%v", entries, err)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(storedPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != expectedMode {
+			t.Fatalf("published permissions=%#o, want umask-filtered mode %#o", info.Mode().Perm(), expectedMode)
+		}
 	}
 }
 
