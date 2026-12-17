@@ -1,0 +1,222 @@
+package jobflow
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func parallelSpec(t *testing.T, directory string, steps string) string {
+	t.Helper()
+	body := fmt.Sprintf(`{"schemaVersion":%q,"id":"parallel-check","revision":"1","runKey":{"source":"fixed","value":"one"},"limits":{"maxParallel":2},"steps":[%s]}`, SchemaVersion, steps)
+	return writeSpec(t, directory, "parallel.json", body)
+}
+
+func helperCommand(id, marker, delay string, code int, output string) string {
+	outputs := "[]"
+	if output != "" {
+		outputs = fmt.Sprintf(`[{"name":"out","path":%q}]`, output)
+	}
+	return fmt.Sprintf(`{"id":%q,"kind":"command","program":%q,"args":["-test.run=TestJobflowParallelHelper"],"env":{"JOBFLOW_PARALLEL_HELPER":"1","JOBFLOW_PARALLEL_MARKER":%q,"JOBFLOW_PARALLEL_DELAY":%q,"JOBFLOW_PARALLEL_EXIT":%q},"outputs":%s}`, id, os.Args[0], marker, delay, strconv.Itoa(code), outputs)
+}
+
+func TestJobflowParallelHelper(t *testing.T) {
+	if os.Getenv("JOBFLOW_PARALLEL_HELPER") != "1" {
+		t.Skip("helper process")
+	}
+	marker := os.Getenv("JOBFLOW_PARALLEL_MARKER")
+	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	f, err := os.OpenFile(marker, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	_, _ = fmt.Fprintln(f, time.Now().UTC().Format(time.RFC3339Nano))
+	_ = f.Close()
+	delay, err := time.ParseDuration(os.Getenv("JOBFLOW_PARALLEL_DELAY"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	time.Sleep(delay)
+	code, _ := strconv.Atoi(os.Getenv("JOBFLOW_PARALLEL_EXIT"))
+	os.Exit(code)
+}
+
+func TestIndependentStepsRunConcurrentlyAndJournalInDeterministicOrder(t *testing.T) {
+	dir := t.TempDir()
+	markers := filepath.Join(dir, "starts")
+	steps := helperCommand("b", filepath.Join(markers, "b"), "700ms", 0, "") + "," + helperCommand("a", filepath.Join(markers, "a"), "700ms", 0, "")
+	spec := parallelSpec(t, dir, steps)
+	journalPath := filepath.Join(dir, "journal.jsonl")
+	report, err := Run(context.Background(), Options{SpecPath: spec, BaseDir: dir, JournalPath: journalPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(markers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("markers=%d", len(entries))
+	}
+	var starts []time.Time
+	for _, entry := range entries {
+		b, err := os.ReadFile(filepath.Join(markers, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(string(b)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		starts = append(starts, v)
+	}
+	if d := starts[0].Sub(starts[1]); d > 600*time.Millisecond || d < -600*time.Millisecond {
+		t.Fatalf("starts not concurrent: %s", d)
+	}
+	if report.Execution.Mode != "bounded-parallel" || report.Execution.MaxParallel != 2 {
+		t.Fatalf("execution=%+v", report.Execution)
+	}
+	if len(report.Steps) != 2 || report.Steps[0].ID != "b" || report.Steps[1].ID != "a" {
+		t.Fatalf("step order=%+v", report.Steps)
+	}
+	records, err := OpenJournal(journalPath).Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 4 {
+		t.Fatalf("records=%d", len(records))
+	}
+	if len(records[1].Steps) < 2 || records[1].Steps[0].Status != StepRunning || records[1].Steps[1].Status != StepRunning {
+		t.Fatalf("start record=%+v", records[1].Steps)
+	}
+}
+
+func TestSerialRemainsTheDefaultExecutionContract(t *testing.T) {
+	dir := t.TempDir()
+	markers := filepath.Join(dir, "starts")
+	steps := helperCommand("a", filepath.Join(markers, "a"), "350ms", 0, "") + "," + helperCommand("b", filepath.Join(markers, "b"), "350ms", 0, "")
+	spec := parallelSpec(t, dir, steps)
+	loaded, _, err := LoadSpec(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded.Limits.MaxParallel = 0
+	encoded, err := json.Marshal(loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(spec, encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report, err := Run(context.Background(), Options{SpecPath: spec, BaseDir: dir, JournalPath: filepath.Join(dir, "journal.jsonl")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(markers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("markers=%d", len(entries))
+	}
+	var starts []time.Time
+	for _, entry := range entries {
+		b, _ := os.ReadFile(filepath.Join(markers, entry.Name()))
+		v, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(string(b)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		starts = append(starts, v)
+	}
+	if d := starts[0].Sub(starts[1]); d < 300*time.Millisecond && d > -300*time.Millisecond {
+		t.Fatalf("serial default overlapped: %s", d)
+	}
+	if report.Execution.Mode != "serial" || report.Execution.MaxParallel != 1 {
+		t.Fatalf("execution=%+v", report.Execution)
+	}
+}
+
+func TestParallelLevelRejectsCollidingOutputsBeforeStarting(t *testing.T) {
+	dir := t.TempDir()
+	markers := filepath.Join(dir, "starts")
+	shared := "out/shared"
+	steps := helperCommand("a", filepath.Join(markers, "a"), "0s", 0, shared) + "," + helperCommand("b", filepath.Join(markers, "b"), "0s", 0, shared)
+	report, err := Run(context.Background(), Options{SpecPath: parallelSpec(t, dir, steps), BaseDir: dir, JournalPath: filepath.Join(dir, "journal.jsonl")})
+	if err == nil || !strings.Contains(err.Error(), "overlapping output paths") || report.Error == "" {
+		t.Fatalf("collision not refused: report=%+v err=%v", report, err)
+	}
+	if _, err := os.Stat(markers); !os.IsNotExist(err) {
+		t.Fatalf("started before collision refusal: %v", err)
+	}
+}
+
+func TestParallelETLOutDirCollisionIsRefusedBeforeJournalStart(t *testing.T) {
+	dir := t.TempDir()
+	base := exampleDir(t)
+	etl := func(id, out string) string {
+		return fmt.Sprintf(`{"id":%q,"kind":"etl","workspace":%q,"input":%q,"rates":%q,"expected":%q,"rateBaseCurrency":"JPY","rateFiscalYear":2026,"rateMonth":4,"outDir":%q}`, id,
+			filepath.Join(base, "workspace"), filepath.Join(base, "input", "orders.tsv"), filepath.Join(base, "input", "rates.tsv"), filepath.Join(base, "expected", "order-summary.tsv"), out)
+	}
+	body := fmt.Sprintf(`{"schemaVersion":%q,"id":"etl-collision","revision":"1","runKey":{"source":"fixed","value":"one"},"limits":{"maxParallel":2},"steps":[%s]}`, SchemaVersion, etl("a", "out")+","+etl("b", "out"))
+	specPath := writeSpec(t, dir, "etl-collision.json", body)
+	spec, _, err := LoadSpec(specPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec.Limits.MaxParallel = 2
+	emit, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(specPath, emit, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	journalPath := filepath.Join(dir, "journal.jsonl")
+	report, err := Run(context.Background(), Options{SpecPath: specPath, BaseDir: dir, JournalPath: journalPath})
+	if err == nil || !strings.Contains(err.Error(), "overlapping output paths") {
+		t.Fatalf("ETL directory overlap not refused: report=%+v err=%v", report, err)
+	}
+	if _, found, err := OpenJournal(journalPath).LastForRunKey("one"); err != nil || found {
+		t.Fatalf("preflight refusal wrote a run record: found=%t err=%v", found, err)
+	}
+}
+
+func TestParallelFailureWaitsForSiblingsAndDoesNotStartDependentWave(t *testing.T) {
+	dir := t.TempDir()
+	markers := filepath.Join(dir, "starts")
+	steps := helperCommand("slow", filepath.Join(markers, "slow"), "450ms", 0, "") + "," + helperCommand("fail", filepath.Join(markers, "fail"), "100ms", 1, "") + "," +
+		fmt.Sprintf(`{"id":"later","kind":"command","dependsOn":["slow","fail"],"program":%q,"args":["-test.run=TestJobflowParallelHelper"],"env":{"JOBFLOW_PARALLEL_HELPER":"1","JOBFLOW_PARALLEL_MARKER":%q,"JOBFLOW_PARALLEL_DELAY":"0s","JOBFLOW_PARALLEL_EXIT":"0"}}`, os.Args[0], filepath.Join(markers, "later"))
+	report, err := Run(context.Background(), Options{SpecPath: parallelSpec(t, dir, steps), BaseDir: dir, JournalPath: filepath.Join(dir, "journal.jsonl")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Verdict != VerdictFailed {
+		t.Fatalf("verdict=%s", report.Verdict)
+	}
+	if _, err := os.Stat(filepath.Join(markers, "slow")); err != nil {
+		t.Fatalf("sibling did not finish: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(markers, "later")); !os.IsNotExist(err) {
+		t.Fatalf("dependent started after failure: %v", err)
+	}
+	last, ok, err := OpenJournal(filepath.Join(dir, "journal.jsonl")).LastForRunKey(report.RunKey)
+	if err != nil || !ok {
+		t.Fatalf("last record=%v err=%v", ok, err)
+	}
+	for _, step := range last.Steps {
+		if step.Status == StepRunning {
+			t.Fatalf("final record left step running: %+v", step)
+		}
+	}
+}
