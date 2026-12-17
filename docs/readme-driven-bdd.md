@@ -1,6 +1,6 @@
 # README駆動BDD：約束・具体例・独立Expected・実装・試験を一つの節に結び付ける
 
-状態：提案し、`tools/readme-bdd` と五つのREADMEで実装した垂直切片。意味受理・実行許可を得たことを示す文書ではない。
+状態：提案し、`tools/readme-bdd` と十一の文書（READMEと入口文書）で実装した垂直切片。意味受理・実行許可を得たことを示す文書ではない。
 
 ## 1. 目的
 
@@ -29,6 +29,8 @@ README駆動BDDは、**一つのREADMEの節**に制約の表と実行可能な�
 ## 3. READMEに置く形
 
 `## 振る舞い仕様（README駆動BDD）` という見出しを一つ置く。その中に、三列の制約表と、`tei-readme-bdd` フェンスを並べる。
+
+節はREADMEに限らない。振る舞いを説明するMarkdown（入口文書など）にも同じ形で置ける。`-discover` はリポジトリ内の探索対象Markdownからこの見出しを探す。
 
 ````markdown
 ## 振る舞い仕様（README駆動BDD）
@@ -112,9 +114,14 @@ PASS（ただし意味受理・権限は別）
 - [`tools/reference-planning-cpm/README.md`](../tools/reference-planning-cpm/README.md#振る舞い仕様readme駆動bdd)：計画の日程が手計算の独立Expectedと一致したときだけ `computed` を出し、循環を `rejected` として名指し、完了欄を0で埋めないこと。
 - [`examples/stock-ledger/README.md`](../examples/stock-ledger/README.md#振る舞い仕様readme駆動bdd)：在庫台帳の宣言が検証を通り、入出庫の操作が四つのeffect ruleを介し、現在高の更新が同一取引・指定能力経由・拒否時に全体取消であり、Data連携がProviderを`postgres`/`development`に限定してhost・到達性を`not-derived`のまま保つこと。
 - [`examples/first-workspace/README.md`](../examples/first-workspace/README.md#振る舞い仕様readme駆動bdd)：最小限の作業領域がGoの開発ツールだけで検証を通り、意味の所在の問い合わせが定義位置・範囲・指紋を返し、`world` が正規化された意味を物理パスを混ぜずに返すこと。
+- [`examples/regulation-governance/README.md`](../examples/regulation-governance/README.md#振る舞い仕様readme駆動bdd)：決定表が名指した行の答えをCLIが返し、存在しない決定表を既定の答えで埋めずに拒否し、表が証明できない範囲を `DECISION_UNPROVED` として隠さずに報告すること。
 - [`ael/README.md`](../ael/README.md#振る舞い仕様readme駆動bdd)：TEI自身のAEL宣言が現在のソースと一致したときだけ `clean` を返し、宣言が所有しないパッケージを `violations`・終了コード1で報告して成功と読ませないこと。
+- [`docs/public-surface.md`](public-surface.md#振る舞い仕様readme駆動bdd)：外部から使う入口が、`schemaVersion` と `ok` を持つJSON封筒を返し、`tei commands` が読み取り専用操作の一覧と必須引数・`writeFlags` を示し、`tei help` が成功し、未知のコマンドが結果を出さないこと。
+- [`examples/project-index/README.md`](../examples/project-index/README.md#振る舞い仕様readme駆動bdd)：索引の無い段階は `unindexed` で失敗ではなく、索引を足すと `indexed` になり、親子三枚では読み順と宣言・観測の一致した参照を返し、存在しないフィーチャを空の地図で表さないこと。
+- [`tools/repository-workflow-inventory/README.md`](../tools/repository-workflow-inventory/README.md#振る舞い仕様readme駆動bdd)：コミット済みの索引がワークフローからの生成物と一致したときだけ `ok` を出し、索引自身が「生成物であり手で編集しない」ことと作り直すコマンドを述べること。
+- [`examples/first-plugin/README.md`](../examples/first-plugin/README.md#振る舞い仕様readme駆動bdd)：環境の解決が宣言したプラグインと提供能力を返し、棚卸が未確認の理由を残し、導入・有効化・実呼出し・実効果を扱わないことを欄として明示すること。
 
-これらの例はデータベース・ネットワーク・ブラウザを必要としない。実PostgreSQLの受入は、別の手順と独立Expectedが担う。この仕組みを実DBの受入へ広げる場合は、DSNやSKIPの扱いを[実PostgreSQLスイートのローカル実行](postgres-local-suites.md)に従わせ、未実行をPASSと表示しない。全体ヘルスチェックの`readme-bdd -discover`は、この節を持つREADMEを登録なしで見つけて実行する。
+これらの例はデータベース・ネットワーク・ブラウザを必要としない。実PostgreSQLの受入は、別の手順と独立Expectedが担う。この仕組みを実DBの受入へ広げる場合は、DSNやSKIPの扱いを[実PostgreSQLスイートのローカル実行](postgres-local-suites.md)に従わせ、未実行をPASSと表示しない。全体ヘルスチェックの`readme-bdd -discover`は、この節を持つ文書を登録なしで見つけて実行する。docs-onlyの検査経路ではBDDの実行を保証しない。
 
 ## 7. 限界と未達
 
@@ -124,9 +131,41 @@ PASS（ただし意味受理・権限は別）
 - タイムアウトはERRORとする。コマンドの終了・期限到達後に子孫が出力パイプを保持する場合、待機を1秒に制限し、ErrWaitDelayはERRORとする。ただし非ゼロ終了でExitErrorが優先される場合は全出力の取得を保証しない。プロセスツリー全体の停止や副作用の取消しも保証しない。
 - WindowsとLinuxで同じargvが同じ意味になることは、例ごとに確かめる。シェルを介さないため、引用符の解釈差は持ち込まないが、パス区切りと実行ファイル名の差は残る。
 - READMEの節を弱める変更（例の削除、期待の緩和）は、このツールだけでは防げない。既存例の名指し回帰下限と、制約・期待の変更レビューで検出する。新しい適用先を実行するための登録は不要である。
-- `-discover` は `.git`・`node_modules`・`.scratch`・`.tmp`・`.local` を探索しない。探索対象はリポジトリ内の通常ファイルのMarkdownに限り、Markdownのシンボリックリンクなどは拒否する。ディレクトリのリンクは辿らない。ローカル探索は未追跡ファイルも含むため、信頼済みの作業ツリーでのみ実行する。CIは信頼するcheckoutを対象とする。ファイル種別の検査はコマンドの隔離や同時変更の防止ではない。既存3適用先の8例は回帰下限として名指しし、新しい適用先の実行登録には使わない。
+- `-discover` は `.git`・`node_modules`・`.scratch`・`.tmp`・`.local` を探索しない。探索対象はリポジトリ内の通常ファイルのMarkdownに限り、Markdownのシンボリックリンクなどは拒否する。ディレクトリのリンクは辿らない。ローカル探索は未追跡ファイルも含むため、信頼済みの作業ツリーでのみ実行する。CIは信頼するcheckoutを対象とする。ファイル種別の検査はコマンドの隔離や同時変更の防止ではない。既存11適用先の37例は回帰下限として名指しし、新しい適用先の実行登録には使わない。
+- **節のブロックは標準入力を渡せない。** `argv` だけで完結する観測に限る。対話の入力を要する入口（`tools/reference-mcp-readonly-adapter` など）は、この節の形では駆動できない。
+- **節はリポジトリ内へ書く観測を置けない。** 出力先を必要とする例（`-out` を取るコマンド）は、書き先が作業ツリーの外にある場合にだけ置ける。リポジトリ内へ書くと、健康確認の実行後検査（作業ツリーが清潔であること）と衝突する。書き先を伴う例は、既存の受入試験が担う。
 
-## 8. 関連
+## 8. 利用プロジェクトと外部ハーネスへの適応
+
+**TEI自身はこの節を日常的に使うが、TEIを使うプロジェクトに同じ開発プロセスを強制しない。** 節は**普通のMarkdownとJSON**であり、TEIのコマンドでも宣言でもない。したがって、次のどれでも読める。
+
+| 使い方 | 何をするか | 導入するもの |
+| --- | --- | --- |
+| TEIの検査を使う | `go run ./tools/readme-bdd -readme <文書>` で実行し、失敗の制約ID・例・実測差分を受け取る | このリポジトリのツール（TEIのチェッカだけ） |
+| 外部ハーネスで読む | 節のブロックを自前のCI・pytest・Playwright・エージェントのSkillが読み、`argv` を実行して `expect` と比較する。ブロックの形はJSONなので、意味を再定義しなくてよい | 何も導入しない（既存のハーネス） |
+| 既存の受入試験と併用する | 業務の受入は既存の試験・DSNゲート試験が担い、節は「文書が約束したこと」だけを短期間で確かめる | 既存の受入と同じ実行環境 |
+| 何も置かない | 節を置かない。TEIは文書に節があることを要求しない | なし |
+
+**強制しないもの。** 節の有無、制約表の列、`caseId` の命名、CIへの結線、ツールの導入。ワークスペースの宣言（`*.tei`・`tei.workspace.yaml`）と節は無関係であり、`tei validate` は節を読まず、節から意味を受理しない。節は**意味の正本ではなく、正本が述べた振る舞いの確認**である。
+
+**外部ハーネスが読むときの最小契約**は次の四つだけである。
+
+1. 見出し `## 振る舞い仕様（README駆動BDD）` の直後に制約表（3列）とブロックを置く。
+2. ブロックは `format: "tei.readme-bdd/v0"` のJSON 1件で、`caseId`・`constraint`・`argv`・`expect` を持つ。
+3. `argv` はシェルを介さず実行する。`cwd` はリポジトリのルートからの相対パス。
+4. `expect` は観測だけを持つ（終了コード、stdoutのJSON部分一致・配列の一件一致・文字列、stderrの文字列）。**期待を実測から更新しない。**
+
+この四つを満たす限り、TEIのチェッカは必須ではない。逆に、TEIのチェッカを使う場合も、外部ハーネスが読むブロックを増やす必要はない（同じブロックを両方が読む）。
+
+### 転記を避ける
+
+**期待の正本が既にあるなら、節へ写さない。** 独立Expectedが `testdata/**` のSeed、`*-expected.json`、手計算の表など既存の資産にあるときは、`argv` でそのファイルを指し、比較はそのファイルの側で行う。節には「どの制約が、どの既存資産と、どの観測で結び付くか」だけを書く。
+
+例: 計画CPMの節は、期待の一覧を節の中へ複製していない。`-expected plan/fixtures/planning-cpm/base-expected.json` を `argv` に置き、節は「終了コード0・`verdict: computed`・`completion: 8`・`criticalTasks`」という**答えの形**だけを固定する。期待の全体はfixtureが持つ。同じ値を二か所に書くと、片方だけが更新されて食い違う。
+
+逆に、期待が文書の散文にしかない場合（例: 「例外が期間外なら義務は残る」という一文）は、節の `expect` がその一文の**実行可能な写し**になる。この写しは転記ではなく、散文の意味を機械が読める形に一度だけ置いたものである。どちらに置いたかを、制約表の「独立Expectedの由来」欄へ書く。
+
+## 9. 関連
 
 - [開発エージェント作業ガイド](agent-development-guide.md) §3（独立Expected、fail-closed）
 - [TEI文書品質ガイド](documentation-quality.md) §5（具体例を設計検証に使う）

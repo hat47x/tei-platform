@@ -33,6 +33,7 @@ type targetEnvelope struct {
 		} `json:"rules"`
 		SkippedRules []struct {
 			ID     string `json:"id"`
+			Code   string `json:"code"`
 			Reason string `json:"reason"`
 		} `json:"skippedRules"`
 		Files []struct {

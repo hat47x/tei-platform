@@ -196,6 +196,120 @@ go run ./cmd/tei plugin-package-materialize \
 **`build-catalog.json` の `artifactDigest` は `sha256:1111…` の形のプレースホルダです。** **この例は構築を提供する側の実体を持たないため、`materialize` が確かめるのは「宣言から正規のバイト列を導出し、書いたものを読み直して一致すること」までです。**
 **構築の実行そのものは確かめていません。**
 
+## 振る舞い仕様（README駆動BDD）
+
+この節は、§2の解決と§7の棚卸が**何を返し、何を主張しないか**を、実行可能な例で固定する。方法と限界は[README駆動BDD](../../docs/readme-driven-bdd.md)を参照する。次のコマンドで検査する。
+
+```bash
+go run ./tools/readme-bdd -readme examples/first-plugin/README.md
+```
+
+| 制約ID | 業務上の制約 | 独立Expectedの由来 |
+| --- | --- | --- |
+| F1 | `development` 環境の解決は、宣言したプラグイン1件と、それが提供する `database-provider database.memo`（`postgres`）を返す | §2と§7の表の「足さない」行（2026-12-16実測: `result.environment: development`・`plugins[]` 1件・`databaseProviders: ["postgres"]`） |
+| F2 | 棚卸は、宣言・環境選択・解決の三つを一行にまとめ、`confirmed: false` と `grant-unverified`・`runtime-unverified` を残す | §7の記述（2026-12-16実測: `scanState: complete`・`confirmed: false`・`reasonCodes` 2件・`totals` の五欄） |
+| F3 | 棚卸は、導入・有効化・実呼出し・実効果を**扱わない**ことを欄として明示する（`resolved: true` を呼出し可能性と読ませない） | §この例で確かめられないこと（3番目の項目）と `notModelled`（2026-12-16実測: install・enable・invocation・effect を含む8値） |
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "F1-development-resolves-one-provider",
+  "constraint": "F1",
+  "kind": "normal",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "plugin-resolve", "-workspace", "examples/first-plugin", "-environment", "development"],
+  "timeoutSeconds": 300,
+  "expect": {
+    "exitCode": 0,
+    "stdoutJSONSubset": {
+      "ok": true,
+      "result": {
+        "environment": "development",
+        "plugins": [{"id": "tei.memo.store", "version": "1.0.0"}],
+        "capabilities": [
+          {
+            "plugin": {"id": "tei.memo.store", "version": "1.0.0"},
+            "capability": {"kind": "database-provider", "id": "database.memo", "databaseProviders": ["postgres"]}
+          }
+        ]
+      }
+    }
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "F2-inventory-keeps-the-unverified-gaps",
+  "constraint": "F2",
+  "kind": "normal",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "plugin-inventory", "-workspace", "examples/first-plugin", "-environment", "development"],
+  "timeoutSeconds": 300,
+  "expect": {
+    "exitCode": 0,
+    "stdoutJSONSubset": {
+      "ok": true,
+      "result": {
+        "environment": "development",
+        "scanState": "complete",
+        "confirmed": false,
+        "totals": {
+          "pluginsDeclared": 1,
+          "pluginsSelected": 1,
+          "pluginsResolved": 1,
+          "pluginsWithGaps": 1,
+          "pluginsTotal": 1
+        }
+      }
+    },
+    "stdoutJSONArrayContains": [
+      {
+        "path": "result.rows",
+        "match": {
+          "pluginId": "tei.memo.store",
+          "version": "1.0.0",
+          "declared": true,
+          "envSelected": true,
+          "resolved": true,
+          "reasonCodes": ["grant-unverified", "runtime-unverified"]
+        }
+      }
+    ]
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "F3-inventory-does-not-claim-invocation",
+  "constraint": "F3",
+  "kind": "boundary",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "plugin-inventory", "-workspace", "examples/first-plugin", "-environment", "development"],
+  "timeoutSeconds": 300,
+  "expect": {
+    "exitCode": 0,
+    "stdoutJSONSubset": {
+      "result": {
+        "notModelled": ["install", "enable", "init-failure", "optional-dependency", "retained-data", "invocation", "effect", "settings-version"]
+      }
+    },
+    "stdoutContains": [
+      "installation and the enabled setting are not modelled; a row does not mean enabled",
+      "real invocation, current grant and real effect are outside this inventory",
+      "resolved does not mean conformance-observed or owner-accepted"
+    ]
+  }
+}
+```
+
+`F3` の `authorityLimits` 3文は、**棚卸が自分の主張しないことを自分で述べている**箇所である。`resolved: true` が返ることは、機能が呼び出せること・適合が観測されたこと・Owner が受理したことを意味しない。
+
+§4・§5の失敗（環境から外す・同名提供元を二つ置く）は、**作業領域の複製と編集**を要するため、この節の形では置けない（リポジトリ内へ書く例は健康確認の実行後検査と衝突する）。それらは既存の Go 試験が担う。
+
 ## この例で確かめられないこと
 
 - PostgreSQLへ接続し、SQLを実行したこと。この例の `provider postgres` は宣言だけです。

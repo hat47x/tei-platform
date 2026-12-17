@@ -1,0 +1,32 @@
+namespace supply
+
+data Inquiry {
+    attribute inquiry_id type std.identifier
+    attribute item_code type std.code
+    attribute requested_quantity type std.integer
+}
+
+data Answer {
+    attribute item_code type std.code
+    attribute available_quantity type std.integer
+    attribute ship_on type std.date
+}
+
+capability supply.answer.request {
+    input inquiry supply.inquiry
+    output supply.answer
+    effect create supply.inquiry
+}
+
+// 遠隔へ渡した段の実行計画。段の効果が不明なまま終わったときは、同じ
+// 冪等キーで供給者へ照会し、その答えを「適用済み」と読むかは呼出し元が
+// 決める（`tei run-plan -lookup-binding ...`）。run plan は再開可能な
+// チェックポイントを宣言し、照会の結果で段を確定または再実行する。
+run-plan supply.answers {
+    operation supply.answer.request
+    key supply.inquiry.inquiry_id
+    concurrency singleton
+    resume checkpoint
+    output supply.answer
+    autonomy attended
+}

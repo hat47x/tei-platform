@@ -201,6 +201,95 @@ func TestMultiInputOperatorAttributeAssignmentIsRead(t *testing.T) {
 	}
 }
 
+// Only one assignment may supply a named input, even when the two
+// values agree. Choosing the first high would decide 150 differently
+// depending on the order, and might skip reading the limit altogether.
+func TestMultiInputOperatorRejectsDuplicateAssignmentsBeforeReading(t *testing.T) {
+	implementation := withinBuiltinImplementation(t)
+	implementation.Operator = withinContract.ID
+	operators := validationeval.Operators{
+		Declared:        []semantic.Operator{withinContract},
+		Implementations: []validationeval.OperatorImplementation{implementation},
+	}
+	const limit = "sales.order_line.limit"
+	for _, tc := range []struct{ first, second string }{
+		{"100", "100"}, {"100", "250"}, {"250", "100"},
+		{"100", limit}, {limit, "100"},
+	} {
+		t.Run(tc.first+" then "+tc.second, func(t *testing.T) {
+			rule := discountInRange
+			rule.Inputs = []semantic.ValidationInputAssignment{
+				{Name: "high", Value: tc.first},
+				{Name: "low", Value: "0"},
+				{Name: "high", Value: tc.second},
+			}
+			source := &readByAttributeSource{values: map[string]*big.Rat{
+				string(rule.Attribute): big.NewRat(150, 1), limit: big.NewRat(250, 1),
+			}}
+			got, err := validationeval.EvaluateWithOperators(rule, source, operators)
+			if err == nil || !strings.Contains(err.Error(), string(rule.ID)) || !strings.Contains(err.Error(), "input \"high\" twice") ||
+				got != "" || len(source.calls) != 0 {
+				t.Fatalf("expected a binding error before any read: result=%q err=%v reads=%v", got, err, source.calls)
+			}
+		})
+	}
+	// Two different inputs may read the same column in either order.
+	for _, names := range [][2]string{{"low", "high"}, {"high", "low"}} {
+		rule := discountInRange
+		rule.Inputs = []semantic.ValidationInputAssignment{{Name: names[0], Value: limit}, {Name: names[1], Value: limit}}
+		source := &readByAttributeSource{values: map[string]*big.Rat{
+			string(rule.Attribute): big.NewRat(150, 1), limit: big.NewRat(150, 1),
+		}}
+		got, err := validationeval.EvaluateWithOperators(rule, source, operators)
+		if err != nil || got != validationeval.ResultSatisfied {
+			t.Fatalf("distinct inputs %v over one column: result=%q err=%v", names, got, err)
+		}
+	}
+}
+
+type duplicateInputSource struct{ incompatibleRowSignatureSource }
+
+func (s *duplicateInputSource) ReadDate(core.CanonicalID) (validationeval.DateReading, error) {
+	s.reads++
+	return validationeval.DateReading{}, failureOf("unexpected date read")
+}
+
+func (s *duplicateInputSource) ReadPresence(core.CanonicalID) (validationeval.PresenceReading, error) {
+	s.reads++
+	return validationeval.PresenceReading{}, failureOf("unexpected presence read")
+}
+
+// The row, presence and date readers branch before the ordinary number
+// reader. None may start reading an ambiguously bound rule.
+func TestDecideRejectsDuplicateAssignmentsBeforeDispatch(t *testing.T) {
+	presence, presenceRule, presenceImplementation := presenceTwoAttributes()
+	for _, tc := range []struct {
+		name           string
+		contract       semantic.Operator
+		rule           semantic.Validation
+		implementation validationeval.OperatorImplementation
+	}{
+		{"rows", rowInputConstantContract(), rowInputConstantRule, withinConstantLimit()},
+		{"presence", presence, presenceRule, presenceImplementation},
+		{"date", notBeforeContract(), notBeforeRule(), notBefore()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			binding := tc.rule.Inputs[0]
+			rule := tc.rule
+			rule.Inputs = []semantic.ValidationInputAssignment{binding, binding}
+			source := &duplicateInputSource{}
+			got, err := validationeval.Decide(rule, source, validationeval.Operators{
+				Declared:        []semantic.Operator{tc.contract},
+				Implementations: []validationeval.OperatorImplementation{tc.implementation},
+			})
+			if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("input %q twice", binding.Name)) ||
+				got != (validationeval.Decision{}) || source.reads != 0 {
+				t.Fatalf("expected a binding error before any read: decision=%+v err=%v reads=%d", got, err, source.reads)
+			}
+		})
+	}
+}
+
 // TestMultiInputOperatorSubjectIsNotAssignedTwice verifies B-04 in part: the
 // subject supplies the first input, so a rule that also assigns it is refused
 // instead of binding it twice.

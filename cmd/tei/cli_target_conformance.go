@@ -48,11 +48,12 @@ type targetConformanceReport struct {
 
 // The checks one conformance run performs, in order.
 const (
-	conformanceDeterminism = "determinism"
-	conformanceFormatting  = "formatting"
-	conformanceExamples    = "examples"
-	conformanceIncremental = "incremental"
-	conformanceIsolation   = "isolation"
+	conformanceDeterminism     = "determinism"
+	conformanceReproducibility = "reproducibility"
+	conformanceFormatting      = "formatting"
+	conformanceExamples        = "examples"
+	conformanceIncremental     = "incremental"
+	conformanceIsolation       = "isolation"
 )
 
 const (
@@ -79,7 +80,7 @@ func runTargetConformanceCommand(cli targetCLIArgs, app targetgen.Application, o
 		report.Checks = append(report.Checks, targetConformanceCheck{Name: name, Status: status, Detail: detail})
 	}
 	finish := func() (int, error) {
-		report.Pass = !failed && len(report.Checks) == 5
+		report.Pass = !failed && len(report.Checks) == 6
 		report.Boundary = targetConformanceFailedBoundary
 		if report.Pass {
 			report.Boundary = targetConformanceBoundary
@@ -137,10 +138,22 @@ func runTargetConformanceCommand(cli targetCLIArgs, app targetgen.Application, o
 	}
 	built, err := buildGoTargetInScratch(cli, parent, app)
 	if err != nil {
+		record(conformanceReproducibility, conformanceNotRun, "the executable was not built")
 		record(conformanceExamples, conformanceNotRun, "build the generated application: "+err.Error())
 		record(conformanceIncremental, conformanceNotRun, "the build step did not complete")
 		record(conformanceIsolation, conformanceNotRun, "the build step did not complete")
 		return finish()
+	}
+
+	// Determinism above is about the generation: two generations of the same
+	// Workspace produce the same files. This is about the artifact: two builds
+	// of the same generation produce the same executable bytes. A caller that
+	// keeps the digest to reproduce the artifact needs both, and the digest of
+	// a build that varies would make every later comparison meaningless.
+	if detail := reproducibilityDiff(cli, parent, app, built); detail != "" {
+		record(conformanceReproducibility, conformanceFail, detail)
+	} else {
+		record(conformanceReproducibility, conformancePass, "")
 	}
 
 	// The example check is the same question -verify-examples asks: does the
@@ -240,6 +253,25 @@ func runTargetConformanceCommand(cli targetCLIArgs, app targetgen.Application, o
 	}
 	record(conformanceIsolation, conformancePass, "an edited published member was refused and stayed as written")
 	return finish()
+}
+
+// reproducibilityDiff builds the same generation a second time in a fresh
+// directory and compares the executable bytes. It returns an empty string when
+// the digests agree, and a sentence naming both digests when they do not.
+//
+// The second build happens beside the caller's output directory, like the
+// first, and is removed afterwards: a conformance run writes only temporary
+// directories and never the output directory.
+func reproducibilityDiff(cli targetCLIArgs, parent string, app targetgen.Application, first targetgen.Built) string {
+	second, err := buildGoTargetInScratch(cli, parent, app)
+	if err != nil {
+		return "the second build failed: " + err.Error()
+	}
+	if first.BinaryDigest != second.BinaryDigest {
+		return fmt.Sprintf("the second build of the same generation produced %s, the first produced %s",
+			first.BinaryDigest, second.BinaryDigest)
+	}
+	return ""
 }
 
 // publishConformance publishes the built generation with the same options the

@@ -67,6 +67,10 @@ type Closure struct {
 	// the environment. The field is written rather than left implicit so a
 	// reader does not mistake the closure for a hermetic build.
 	StandardLibrary string `json:"standardLibraryNotFixed"`
+	// Independence states what the executable does not depend on: the modules
+	// its build info names and whether one of them is the module the caller
+	// asked it to be independent of. It is filled when a binary was built.
+	Independence Independence `json:"independence"`
 }
 
 // Toolchain names the Go toolchain.
@@ -106,6 +110,34 @@ type Requirement struct {
 // StandardLibraryNotFixed is the text Closure.StandardLibrary carries.
 const StandardLibraryNotFixed = "the Go standard library beyond its reported version, the compiler's internal tools and the build environment are not fixed by this record"
 
+// Independence states what the built executable does not depend on. It is
+// written into the closure so the artifact states its own independence instead
+// of leaving a caller to assume it: a generated application that linked the
+// program that generated it could not run on a Host that does not hold that
+// program's checkout.
+type Independence struct {
+	// GeneratorModule is the module the caller asked the executable to be
+	// independent of. An empty value means the caller named none, and Checked
+	// is false: the record states that it did not look.
+	GeneratorModule string `json:"generatorModule"`
+	// Checked is true when the executable's build info could be read.
+	Checked bool `json:"checked"`
+	// DependsOnGeneratorModule is true when the executable's build info names
+	// GeneratorModule among its modules. It is only meaningful when Checked is
+	// true and GeneratorModule is not empty.
+	DependsOnGeneratorModule bool `json:"dependsOnGeneratorModule"`
+	// Dependencies lists the module paths the executable's build info names,
+	// sorted. An empty list is what a standard-library-only build shows; it
+	// does not mean the check was skipped, which Checked says.
+	Dependencies []string `json:"dependencies"`
+}
+
+// Links reports whether the executable depends on the module the caller named,
+// and whether that question could be answered at all.
+func (i Independence) Links() (depends, known bool) {
+	return i.DependsOnGeneratorModule, i.Checked && i.GeneratorModule != ""
+}
+
 // Options are the facts a caller observes and hands in.
 type Options struct {
 	// Dir is the directory the build ran in. It must hold the module file and
@@ -130,6 +162,12 @@ type Options struct {
 	// GoExecutable names the go command used for the module verification.
 	// Empty means "go" from the environment.
 	GoExecutable string
+	// IndependentOfModule is the module path the caller wants the executable
+	// to be independent of: the module that holds the generator. When it is
+	// set, Observe reads the executable's build info and states whether the
+	// executable links that module. An empty value records that the caller
+	// asked no such question.
+	IndependentOfModule string
 }
 
 // Observe builds the closure of one target from the files on disk and checks
@@ -211,7 +249,7 @@ func Observe(opts Options) (Closure, error) {
 		return Closure{}, err
 	}
 	if opts.Binary != "" {
-		if err := observeBinary(&closure, opts.Binary); err != nil {
+		if err := observeBinary(&closure, opts.Binary, opts.IndependentOfModule); err != nil {
 			return Closure{}, err
 		}
 	}
@@ -219,7 +257,9 @@ func Observe(opts Options) (Closure, error) {
 }
 
 // observeBinary reads the built executable and checks it against the closure.
-func observeBinary(closure *Closure, path string) error {
+// It also records which modules the executable states, so the closure can say
+// whether the artifact depends on the module that generated it.
+func observeBinary(closure *Closure, path, independentOf string) error {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("read the built binary: %w", err)
@@ -243,6 +283,33 @@ func observeBinary(closure *Closure, path string) error {
 		return fmt.Errorf("the binary targets %q, the closure records %q", settings["GOARCH"], closure.Toolchain.GOARCH)
 	}
 	closure.Binary = record.Fingerprint(raw)
+	// Record what the executable does not depend on. A generated application
+	// that linked the module holding its generator could not run on a Host
+	// that does not have that module, so the artifact states the question and
+	// its answer instead of leaving a reader to assume it.
+	dependencies := make([]string, 0, len(info.Deps))
+	for _, dep := range info.Deps {
+		dependencies = append(dependencies, dep.Path)
+	}
+	sort.Strings(dependencies)
+	independence := Independence{Dependencies: dependencies, Checked: true}
+	if independentOf != "" {
+		independence.GeneratorModule = independentOf
+		for _, path := range dependencies {
+			if path == independentOf {
+				independence.DependsOnGeneratorModule = true
+			}
+		}
+	}
+	closure.Independence = independence
+	// A caller that asked the executable to be independent of the module that
+	// generated it gets a refusal, not a record: an artifact that linked that
+	// module could not run on a Host without it, and reporting it as a closure
+	// would state the opposite of what the caller required.
+	if depends, known := independence.Links(); known && depends {
+		return fmt.Errorf("the built executable links %s, the module that generated it: the artifact is not independent of the generator",
+			independence.GeneratorModule)
+	}
 	return nil
 }
 
@@ -279,6 +346,13 @@ func (c Closure) Validate() error {
 		return fmt.Errorf("closure does not state what it leaves unfixed")
 	case c.Binary != "" && c.Binary[0] != 's':
 		return fmt.Errorf("closure binary %q is not a fingerprint", c.Binary)
+	// The independence fields must not claim more than they know: a dependency
+	// list without the check, or a dependency on an unnamed module, would
+	// describe a question that was never asked.
+	case !c.Independence.Checked && len(c.Independence.Dependencies) != 0:
+		return fmt.Errorf("closure lists executable dependencies without stating that it checked them")
+	case c.Independence.DependsOnGeneratorModule && c.Independence.GeneratorModule == "":
+		return fmt.Errorf("closure states a dependency on a generator module it does not name")
 	}
 	for i, module := range c.Modules {
 		switch {

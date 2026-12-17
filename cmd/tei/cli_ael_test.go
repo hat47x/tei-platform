@@ -216,3 +216,82 @@ func TestAELCheckRefusesUnusableInput(t *testing.T) {
 		})
 	}
 }
+
+// TestAELCheckFiresOnThisRepository is the anti-vacuity guard. A check whose
+// rules have drifted into meaninglessness would report clean forever, which is
+// the failure mode this repository cares about most (a green check that proves
+// nothing). The test takes the repository's own declaration, breaks one rule
+// that the repository actually satisfies, and demands the check notice.
+//
+// The broken rule is chosen to be one the repository relies on today:
+// removing the domain→reference allowed edge must surface the
+// AEL_FORBIDDEN_DEPENDENCY that edge was written to permit.
+func TestAELCheckFiresOnThisRepository(t *testing.T) {
+	declarationPath := filepath.Join("..", "..", "ael", "tei.ael.json")
+	raw, err := os.ReadFile(declarationPath)
+	if err != nil {
+		t.Fatalf("read repository declaration: %v", err)
+	}
+	var declaration map[string]any
+	if err := json.Unmarshal(raw, &declaration); err != nil {
+		t.Fatalf("decode repository declaration: %v", err)
+	}
+	dependencies, ok := declaration["dependencies"].(map[string]any)
+	if !ok {
+		t.Fatalf("declaration has no dependencies object: %T", declaration["dependencies"])
+	}
+	edges, _ := dependencies["allowedEdges"].([]any)
+	if len(edges) == 0 {
+		t.Fatal("repository declaration declares no allowed edges, so this guard has nothing to break")
+	}
+	dependencies["allowedEdges"] = []any{}
+	edited, err := json.MarshalIndent(declaration, "", "  ")
+	if err != nil {
+		t.Fatalf("encode edited declaration: %v", err)
+	}
+	edited = append(edited, byte('\n'))
+
+	broken := filepath.Join(t.TempDir(), "tei.ael.json")
+	if err := os.WriteFile(broken, edited, 0o644); err != nil {
+		t.Fatalf("write edited declaration: %v", err)
+	}
+
+	// The unbroken declaration must stay clean: otherwise this test compares two
+	// failures and proves nothing about the gate.
+	var cleanOut bytes.Buffer
+	code, err := runAELCheckCommand([]string{"-root", "../..", "-declaration", declarationPath}, &cleanOut)
+	if err != nil {
+		t.Fatalf("clean run: %v", err)
+	}
+	if code != 0 {
+		t.Fatalf("clean run exit=%d out=%s, want 0 (the repository satisfies its own declaration)", code, cleanOut.String())
+	}
+
+	var brokenOut bytes.Buffer
+	code, err = runAELCheckCommand([]string{"-root", "../..", "-declaration", broken}, &brokenOut)
+	if err != nil {
+		t.Fatalf("broken run: %v", err)
+	}
+	if code != 1 {
+		t.Fatalf("broken run exit=%d out=%s, want 1 (removing an allowed edge must surface the edge it permitted)", code, brokenOut.String())
+	}
+	var report ael.Report
+	if err := json.Unmarshal(brokenOut.Bytes(), &report); err != nil {
+		t.Fatalf("broken report is not JSON: %v\n%s", err, brokenOut.String())
+	}
+	if report.Status != "violations" || report.Summary.Errors == 0 {
+		t.Fatalf("broken report status=%s errors=%d, want violations with errors", report.Status, report.Summary.Errors)
+	}
+	found := false
+	for _, finding := range report.Findings {
+		if finding.Code == "AEL_FORBIDDEN_DEPENDENCY" {
+			found = true
+			if finding.Package == "" || finding.File == "" {
+				t.Fatalf("forbidden dependency finding names no package or file: %+v", finding)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("broken report has no AEL_FORBIDDEN_DEPENDENCY: %+v", report.Findings)
+	}
+}
