@@ -32,6 +32,7 @@ const (
 	projectIndexFeatureAdded   projectIndexDriftKind = "feature-added"
 	projectIndexFeatureRemoved projectIndexDriftKind = "feature-removed"
 	projectIndexFeatureMoved   projectIndexDriftKind = "feature-moved"
+	projectIndexParentChanged  projectIndexDriftKind = "parent-changed"
 	projectIndexEntryAdded     projectIndexDriftKind = "entry-added"
 	projectIndexEntryRemoved   projectIndexDriftKind = "entry-removed"
 	projectIndexEntryModified  projectIndexDriftKind = "entry-modified"
@@ -214,6 +215,7 @@ func compareProjectIndexes(recorded recordedProjectIndex, current projectindex.I
 		id       string
 		file     string
 		dir      string
+		parent   string
 		entries  []string
 		requires []string
 		files    []string
@@ -233,8 +235,12 @@ func compareProjectIndexes(recorded recordedProjectIndex, current projectindex.I
 		for _, require := range feature.Requires {
 			requires = append(requires, string(require.ID))
 		}
+		var parent string
+		if feature.Parent != nil {
+			parent = string(*feature.Parent)
+		}
 		fromCurrent[string(feature.ID)] = sideFeature{
-			id: string(feature.ID), file: feature.File, dir: feature.Dir,
+			id: string(feature.ID), file: feature.File, dir: feature.Dir, parent: parent,
 			entries: entries, requires: requires, files: feature.Files,
 		}
 	}
@@ -254,8 +260,12 @@ func compareProjectIndexes(recorded recordedProjectIndex, current projectindex.I
 		for _, require := range feature.Requires {
 			requires = append(requires, require.ID)
 		}
+		var parent string
+		if feature.Parent != nil {
+			parent = *feature.Parent
+		}
 		fromRecorded[feature.ID] = sideFeature{
-			id: feature.ID, file: feature.File, dir: feature.Dir,
+			id: feature.ID, file: feature.File, dir: feature.Dir, parent: parent,
 			entries: entries, requires: requires, files: feature.Files,
 		}
 		order = append(order, feature.ID)
@@ -276,6 +286,12 @@ func compareProjectIndexes(recorded recordedProjectIndex, current projectindex.I
 				Kind: projectIndexFeatureMoved, Feature: id,
 				Path: after.file, RecordedFingerprint: before.file, CurrentFingerprint: after.file,
 				Reason: "the index file moved",
+			})
+		}
+		if before.parent != after.parent {
+			report.Drifts = append(report.Drifts, projectIndexDrift{
+				Kind: projectIndexParentChanged, Feature: id, Path: after.file,
+				Reason: fmt.Sprintf("the effective parent changed from %q to %q", before.parent, after.parent),
 			})
 		}
 		report.Drifts = compareEntryLists(report.Drifts, id, before.entries, after.entries)
@@ -307,7 +323,7 @@ func compareProjectIndexes(recorded recordedProjectIndex, current projectindex.I
 		"references: only unit-level edges are compared from the feature list; declared subject edges are not compared byte for byte",
 	)
 	report.Remediation = suggestProjectIndexRemediation(report.Drifts)
-	report.Note = "status current means the recorded map and this projection have the same feature paths and entries; it is not an acceptance of the design"
+	report.Note = "status current means no difference was found in the map fields compared; it does not establish semantic equivalence, merge safety or design acceptance"
 	return report
 }
 

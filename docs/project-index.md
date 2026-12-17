@@ -345,7 +345,7 @@ tei project-index -workspace <work-dir> > project-index.json
 tei project-index -workspace <work-dir> -recorded project-index.json
 ```
 
-`-recorded` は、記録した地図と現在の投影を比べ、`status` を `current` か `stale` で返します。差分は `workspace-identity-moved`、`feature-added`、`feature-removed`、`feature-moved`、`source-added`、`source-removed`、`entry-added`、`entry-removed`、`entry-modified`、`requires-changed` です。
+`-recorded` は、記録した地図と現在の投影を比べ、`status` を `current` か `stale` で返します。差分は `workspace-identity-moved`、`feature-added`、`feature-removed`、`feature-moved`、`parent-changed`、`source-added`、`source-removed`、`entry-added`、`entry-removed`、`entry-modified`、`requires-changed` です。`parent-changed` は投影された親IDの変化で、ファイルを移動しなくても検出します。`current` は照合した項目に差がないという意味であり、意味の同値性や並行変更の統合可否は判定しません。
 
 ```json
 {

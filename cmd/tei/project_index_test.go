@@ -401,6 +401,32 @@ func TestProjectIndexRecordedUnchangedMapIsCurrent(t *testing.T) {
 	}
 }
 
+func TestProjectIndexRecordedDetectsReparentingWithoutMovingFiles(t *testing.T) {
+	root := t.TempDir()
+	writeProjectIndexGrowthFile(t, root, "tei.workspace.yaml", projectIndexGrowthManifest)
+	writeProjectIndexGrowthIndex(t, root, "semantic/a/index.tei.md", "a", "A", "First parent.", "", nil)
+	writeProjectIndexGrowthIndex(t, root, "semantic/b/index.tei.md", "b", "B", "Second parent.", "", nil)
+	const childIndex = "semantic/orders/index.tei.md"
+	writeProjectIndexGrowthIndex(t, root, childIndex, "orders", "Orders", "Order definitions.", "a", nil)
+	writeProjectIndexGrowthFile(t, root, "semantic/orders/order.tei.md", projectIndexGrowthOrder)
+	recorded := recordProjectIndexMap(t, root)
+
+	writeProjectIndexGrowthIndex(t, root, childIndex, "orders", "Orders", "Order definitions.", "b", nil)
+	var out bytes.Buffer
+	code, err := projectIndexCommand(&out, root, "", "json", recorded, 0)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
+	}
+	report := decodeRecordedReport(t, &out)
+	if report.Status != "stale" || !report.Workspace.Checked || !report.Workspace.Matched || len(report.Drifts) != 1 {
+		t.Fatalf("report=%+v, want a parent-only drift within the same Workspace", report)
+	}
+	drift := report.Drifts[0]
+	if drift.Kind != "parent-changed" || drift.Feature != "orders" || drift.Path != childIndex || drift.Reason != `the effective parent changed from "a" to "b"` {
+		t.Fatalf("unexpected drift: %+v", drift)
+	}
+}
+
 func TestProjectIndexRecordedMapReportsAFeatureThatAppeared(t *testing.T) {
 	root := filepath.Join(testRepositoryRoot(t), "testdata", "project-index", "nested")
 	recorded := recordProjectIndexMap(t, root)
