@@ -563,44 +563,52 @@ func checkTemplate(what, value string) error {
 	}
 }
 
-// Order returns the step order and levels of the dependency graph. Ties are
-// broken by declaration order, so two runs of the same definition produce the
-// same order instead of depending on a map iteration.
+// Order returns a stable topological order and dependency levels. A level is
+// the longest-path depth of a step, so every consumer is scheduled after all of
+// its prerequisites.
 func (s Spec) Order() ([]string, [][]string, error) {
-	index := make(map[string]int, len(s.Steps))
-	for i, step := range s.Steps {
-		index[step.ID] = i
-	}
 	remaining := make(map[string]int, len(s.Steps))
+	children := make(map[string][]string, len(s.Steps))
 	for _, step := range s.Steps {
 		remaining[step.ID] = len(step.DependsOn)
+		for _, dep := range step.DependsOn {
+			children[dep] = append(children[dep], step.ID)
+		}
 	}
 	order := make([]string, 0, len(s.Steps))
-	var levels [][]string
-	placed := make(map[string]bool, len(s.Steps))
-	for len(order) < len(s.Steps) {
-		var ready []string
-		for _, step := range s.Steps {
-			if placed[step.ID] || remaining[step.ID] != 0 {
-				continue
-			}
+	depth := make(map[string]int, len(s.Steps))
+	var ready []string
+	for _, step := range s.Steps {
+		if remaining[step.ID] == 0 {
 			ready = append(ready, step.ID)
 		}
-		if len(ready) == 0 {
-			return nil, nil, fmt.Errorf("the dependency graph has a cycle among the remaining steps")
-		}
-		levels = append(levels, ready)
-		for _, id := range ready {
-			placed[id] = true
-			order = append(order, id)
-		}
-		for _, step := range s.Steps {
-			for _, dep := range step.DependsOn {
-				if placed[dep] {
-					remaining[step.ID]--
+	}
+	for len(ready) > 0 {
+		level := append([]string(nil), ready...)
+		order = append(order, level...)
+		var next []string
+		for _, id := range level {
+			for _, child := range children[id] {
+				remaining[child]--
+				if depth[child] < depth[id]+1 {
+					depth[child] = depth[id] + 1
+				}
+				if remaining[child] == 0 {
+					next = append(next, child)
 				}
 			}
 		}
+		ready = next
+	}
+	if len(order) != len(s.Steps) {
+		return nil, nil, fmt.Errorf("the dependency graph has a cycle among the remaining steps")
+	}
+	levels := make([][]string, 0)
+	for _, id := range order {
+		for len(levels) <= depth[id] {
+			levels = append(levels, nil)
+		}
+		levels[depth[id]] = append(levels[depth[id]], id)
 	}
 	return order, levels, nil
 }
