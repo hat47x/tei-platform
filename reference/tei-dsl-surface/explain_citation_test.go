@@ -9,6 +9,38 @@ import (
 	"tei/internal/sourceindex"
 )
 
+// TestLowerSourceRetainsDistinctFilePositions checks the file-aware API's source
+// references without combining forms from separate Reader invocations. A single
+// ExplainForms call does not retain per-file identity for combined forms.
+func TestLowerSourceRetainsDistinctFilePositions(t *testing.T) {
+	const source = "namespace sales\n\ndata record\n  attribute qty std.decimal\n"
+	first, err := LowerSource("sales-a.dsl", []byte(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := LowerSource("sales-b.dsl", []byte(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		wantFile string
+		ws       *Workspace
+	}{{"sales-a.dsl", first}, {"sales-b.dsl", second}} {
+		found := false
+		for _, role := range tc.ws.Roles {
+			if role.Subject == "sales.record" && role.Role == RoleData {
+				found = true
+				if role.Source.File != tc.wantFile || role.Source.Line != 3 || role.Source.Col != 1 {
+					t.Errorf("role source=%+v want file=%q at 3:1", role.Source, tc.wantFile)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("%s has no role binding for sales.record", tc.wantFile)
+		}
+	}
+}
+
 // writeCitationWorkspace builds a real product Workspace whose source files
 // the product loader reads. The DSL surface loads it through workspace.Load, so
 // the citation test exercises the same path the CLI takes.

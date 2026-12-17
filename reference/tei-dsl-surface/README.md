@@ -928,7 +928,7 @@ namespace・roles・examplesの三つ、sessionはallにrowsを加えたセッ�
 Shell の `:explain [file]` と製品 CLI の `tei dsl -explain [-json]` がこの面への
 入口である。`-explain` は `-decide`/`-project` より先に答え、拒否された Source も
 診断付きで出力して exit 1 を返す。`-file` の Reader が拒否した場合も、説明面は
-ファイル名と既知の行・列を診断に載せる。表セルの区切り文字とHTMLメタ文字は診断欄で
+その file path と既知の行・列を診断に載せる。表セルの区切り文字とHTMLメタ文字は診断欄で
 エスケープする。拒否された入力を部分的に lowering して意味ダイジェストを出すことはしない。ファイルを開けない場合は従来どおり入出力エラーを返す。
 Shell の `:explain fixtures/data-table.tei.md` は Markdown の Data 表も読み、
 Data 名の原文位置を示す。不正な型セルは診断欄でその行・列を示し、コマンドを拒否する。
@@ -955,7 +955,11 @@ Workspace 外を指す場合は拒否する**（読まない）。Chrome/path �
 追うための licence ではない。
 - Surface 自身が Source を読んだ経路（`-file`）では、行・列は Surface が読んだ
   authored position のまま。パケットは `citations` 欄で出典を明示する
-  （`reader`=自分で読んだ／`source-index`=製品の index を引用）。
+  （`reader`=自分で読んだ／`source-index`=製品の index を引用）。正常な forms/declarations には
+  path を含めないため、**複数 `-file` を一つに Lower した説明面は file ごとの位置を区別できない**。
+  複数ファイルの位置が必要なら `LowerSource(path, bytes)` を各ファイルに適用し、別々の Workspace の
+  source refs を使う。`ExplainForms` に複数 Reader 結果を連結して渡すと file identity は失われる。
+  診断に `file` があることを正常な form の file identity と読み替えない。
 
 **operator は contract と implementation を一緒に表示する**。実装だけを見せても
 contract だけを見せても、業務の意味が実現と合っているか判断できないためである。
