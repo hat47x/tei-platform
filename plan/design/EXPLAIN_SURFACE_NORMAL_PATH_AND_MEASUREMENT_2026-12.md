@@ -18,9 +18,9 @@ PR #8883（`tei dsl -explain` の説明面）を起点に、**製品の正規観
 | `tei source-index` | **main にある**（`cmd/tei/source_index.go`）。product の正規観測路 |
 | `tei dsl` / `reference/tei-dsl-surface` | **main に無い**。branch `feat/dsl-comprehension-20261215`（本計画の作業 branch） |
 | 説明面の引用 | `ExplainWorkspace` は `LoadWorkspace` が添付した `SourceIndex` を引用する（artifact パス・byte fingerprint・byte range・role） |
-| 一致の既存試験 | Go 試験（`TestCitationAgreesWithTheCanonicalIndex`）は**同一 index** を読む。CLI 対 CLI の突き合わせは未実施 |
+| 正規観測路との一致 | `TestExplainCitationAgreesWithTheSourceIndexCommand` が、説明 CLI と `tei source-index` を別プロセスで実行して citation を照合。実 workspace の `semantic-operator` も正規路で読める |
 | provenance 照合 | Shell `:explain -verify` と CLI `-explain -verify -packet`（commit `0664453a10`） |
-| Notebook の表操作 | `internal/notebook` の `filter/derive/summarize` は**独立実装**。DSL Surface の行スコープ・述語・集約とは別実装 |
+| Notebook の表操作 | `feat/p0-4-dsl-notebook` 側の述語比較は `internal/semantic` の共有述語へ Lowering 済み。reference evaluatorへの依存は無い |
 | Lean 4 | 未着手 |
 
 ## 2. 何を達成するか
@@ -55,6 +55,10 @@ PR #8883（`tei dsl -explain` の説明面）を起点に、**製品の正規観
 > **結論は §G-3 に記録**: 本 branch に `internal/notebook` が無く（Go の確認済み）、
 > lowering すべき正本は reference ではなく `internal/semantic` であるため、
 > 本 branch へは lowering を持ち込まない。
+
+### 数値型を表示する際の安全境界
+
+説明面で `std.decimal` / `std.money` / `std.integer` / `std.number` を表示する場合は、宣言された識別子とOperator署名をそのまま示すだけとし、値の変換や演算を説明面で行わない。既存の入力契約では十進数は文字列のまま扱い、`std.decimal` / `std.money` への二進浮動小数点の入力を拒否する。説明面はこの境界を迂回しない。科学計算・単位・式の射影は、既存の演算子契約と精度規約が明示された場合だけ対象とする。例として [`TestConvertDBCallInputsRefusesWrongShapes`](../../cmd/tei/cli_db_call_inputs_test.go) の独立期待を参照する。
 
 ### G-4 Lean 4 による意味保存・型保存（条件 4）
 
