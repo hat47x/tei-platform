@@ -1,16 +1,19 @@
 package remotesupply
 
 import (
+	"bufio"
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"tei/internal/composition"
 )
 
 const (
@@ -19,60 +22,49 @@ const (
 )
 
 // startSupplyProcess runs the reference supplier with its own listener,
-// memory and credential. The readiness file carries only the bound address.
+// memory and credential. The readiness line carries only the bound address.
 func startSupplyProcess(t *testing.T, token string) string {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	ready := filepath.Join(dir, "ready")
 	cmd := exec.Command(exe, "-test.run=^TestSupplyProcessHost$")
-	cmd.Env = append(os.Environ(), supplyHostReady+"="+ready, supplyHostToken+"="+token)
+	cmd.Env = append(os.Environ(), supplyHostReady+"=1", supplyHostToken+"="+token)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start supplier host: %v", err)
 	}
-	exited := make(chan struct{})
-	var waitErr error
+	line := make(chan string, 1)
 	go func() {
-		waitErr = cmd.Wait()
-		close(exited)
+		scanner := bufio.NewScanner(stdout)
+		scanner.Scan()
+		line <- scanner.Text()
 	}()
 	t.Cleanup(func() {
 		_ = cmd.Process.Kill()
-		<-exited
+		_ = cmd.Wait()
 	})
-	timeout := time.NewTimer(10 * time.Second)
+	timeout := time.NewTimer(15 * time.Second)
 	defer timeout.Stop()
-	tick := time.NewTicker(10 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		select {
-		case <-exited:
-			t.Fatalf("supplier host exited before readiness: %v", waitErr)
-		case <-timeout.C:
-			t.Fatal("supplier host did not become ready")
-		case <-tick.C:
-			body, err := os.ReadFile(ready)
-			if os.IsNotExist(err) {
-				continue
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			u, err := url.Parse(string(body))
-			if err != nil || u.Hostname() != "127.0.0.1" || u.Scheme != "http" || u.Port() == "" {
-				t.Fatal("supplier host published an invalid address")
-			}
-			return u.String()
+	select {
+	case address := <-line:
+		u, err := url.Parse(address)
+		if err != nil || u.Hostname() != "127.0.0.1" || u.Scheme != "http" || u.Port() == "" {
+			t.Fatal("supplier host did not publish a valid address")
 		}
+		return u.String()
+	case <-timeout.C:
+		t.Fatal("supplier host did not become ready")
+		return ""
 	}
 }
 
 func TestSupplyProcessHost(t *testing.T) {
-	ready := os.Getenv(supplyHostReady)
-	if ready == "" {
+	if os.Getenv(supplyHostReady) != "1" {
 		t.Skip("supplier child process only")
 	}
 	token := os.Getenv(supplyHostToken)
@@ -84,14 +76,11 @@ func TestSupplyProcessHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	if err := os.WriteFile(ready+".tmp", []byte("http://"+listener.Addr().String()), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(ready+".tmp", ready); err != nil {
-		t.Fatal(err)
-	}
 	supplier := NewServer(token, Inventory{"A-100": {Available: 2, ShipOn: "2026-12-18"}})
 	host := &http.Server{Handler: supplier.Handler(), ReadHeaderTimeout: 5 * time.Second}
+	if _, err := fmt.Fprintln(os.Stdout, "http://"+listener.Addr().String()); err != nil {
+		t.Fatal(err)
+	}
 	t.Fatal(host.Serve(listener))
 }
 
@@ -103,7 +92,34 @@ func TestRemoteProviderAcrossProcessBoundary(t *testing.T) {
 	address := startSupplyProcess(t, token)
 	request := supplyInquiry{InquiryID: "PROCESS-1", ItemCode: "A-100", RequestedQuantity: 3}
 	want := supplyAnswer{ItemCode: "A-100", AvailableQuantity: 2, ShipOn: "2026-12-18"}
-	answer, err := remoteRealization(t, address, token)(context.Background(), request)
+	ctx := context.Background()
+	registry := composition.NewRegistry()
+	contract := supplyContract()
+	const providerID = "separate-supplier"
+	const scope = "process-test"
+	if _, err := registry.Apply(0, []composition.Provider{{ID: providerID, Scope: scope, Offers: contract}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	selected, err := registry.Select(providerID, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := composition.Binding{
+		ContractID: contract.ID, ContractVersion: contract.Version, ProviderID: providerID,
+		ArtifactDigest: "sha256:" + strings.Repeat("a", 64), Generation: 1,
+	}
+	service, err := composition.NewService(ctx, registry, selected, binding,
+		func(composition.Binding) error { return nil }, remoteRealization(t, address, token), composition.Lifecycle{
+			Prepare: func(context.Context, *composition.Scope) error { return nil },
+			Ready:   func(context.Context, composition.Binding) error { return nil },
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, used, err := service.Invoke(ctx, request)
+	if used != binding {
+		t.Fatalf("provider binding = %+v, want %+v", used, binding)
+	}
 	if err != nil || answer != want {
 		t.Fatalf("remote answer = %+v, err = %v; want %+v", answer, err, want)
 	}
