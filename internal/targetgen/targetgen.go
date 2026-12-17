@@ -1186,12 +1186,9 @@ func Generate(opts Options) (Application, error) {
 				"reader %s does not declare a header-detail binding covering %s with a resolved coverage", reader.ID, rule.Relation)}
 		}
 	}
-	// A relation rule lowered over a reader whose declared read does not
-	// qualify completely cannot report a relation-wide answer: at read time the
-	// generated application reports the partial or unestablished coverage instead
-	// of a decision. The generation says so rather than shipping a rule that
-	// silently never decides, and it names the reader, the rules and the reason
-	// the shared qualifier gave.
+	// Report that the declaration does not establish full coverage. A partial
+	// read can still carry a decisive witness, but cannot support an answer
+	// that requires every row. Name the reader, rules and qualifier's reason.
 	if reader != nil && reader.Coverage != nil && reader.Coverage.Status != "complete" {
 		var incomplete []string
 		for _, rule := range chosen {
@@ -1202,7 +1199,7 @@ func Generate(opts Options) (Application, error) {
 		if len(incomplete) != 0 {
 			sort.Strings(incomplete)
 			warnings = append(warnings, fmt.Sprintf(
-				"reader %s declares a read whose coverage is %q, so the relation rule(s) %s cannot report a relation-wide answer from it: %s",
+				"reader %s declares a read whose coverage is %q, so the relation rule(s) %s cannot report a relation-wide answer that requires every row: %s",
 				reader.ID, reader.Coverage.Status, strings.Join(incomplete, ", "), reader.Coverage.Reason))
 		}
 	}

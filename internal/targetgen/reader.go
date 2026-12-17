@@ -262,9 +262,6 @@ func resolveReaderCoverage(loaded workspace.Result, sqlReading realization.Contr
 	if qualification.Complete {
 		out.Status = "complete"
 	}
-	if !qualification.Complete {
-		return out
-	}
 	var mapping *persistence.Mapping
 	for i := range loaded.World.Persistence {
 		candidate := &loaded.World.Persistence[i]
@@ -272,11 +269,23 @@ func resolveReaderCoverage(loaded workspace.Result, sqlReading realization.Contr
 			continue
 		}
 		if mapping != nil {
+			if !qualification.Complete {
+				return out
+			}
 			out.Complete, out.Basis = false, ""
 			out.Reason = fmt.Sprintf("database %s declares more than one persistence mapping of %s", binding.Target.Database, targetData)
 			return out
 		}
 		mapping = candidate
+	}
+	// Identity is independent of coverage: partial reads can still decide
+	// from a witness, but two projections of the same detail are not two
+	// witnesses. Retain the declared key even when the SQL cannot qualify.
+	if mapping != nil {
+		out.KeyAttributes = append([]core.CanonicalID(nil), mapping.PrimaryKey...)
+	}
+	if !qualification.Complete {
+		return out
 	}
 	if mapping == nil || mapping.Table == "" {
 		out.Complete, out.Basis = false, ""
@@ -295,11 +304,6 @@ func resolveReaderCoverage(loaded workspace.Result, sqlReading realization.Contr
 			out.DeclaredColumns = append(out.DeclaredColumns, column.Column)
 		}
 	}
-	// The persistence mapping names the Attributes that identify a row. The
-	// generated screen shows them so a person can match a displayed row to the
-	// key the command line prints: the display position is where the row landed
-	// in this search, which is not the key.
-	out.KeyAttributes = append([]core.CanonicalID(nil), mapping.PrimaryKey...)
 	return out
 }
 
