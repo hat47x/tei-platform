@@ -27,7 +27,15 @@ func TestCatalogListsDeclarationsDespiteUnrunnableCommand(t *testing.T) {
 				ID         string
 				Provenance string
 			}
-			Cases []map[string]any
+			Cases []struct {
+				ID         string   `json:"caseId"`
+				Constraint string   `json:"constraint"`
+				Kind       string   `json:"kind"`
+				Line       int      `json:"line"`
+				Cwd        string   `json:"cwd"`
+				Argv       []string `json:"argv"`
+				Expect     *Expect  `json:"expect"`
+			}
 		}
 		Errors []readmeError
 	}
@@ -42,8 +50,8 @@ func TestCatalogListsDeclarationsDespiteUnrunnableCommand(t *testing.T) {
 		t.Fatalf("wrong document: %s", &out)
 	}
 	c := d.Cases[0]
-	if len(c) != 4 || c["caseId"] != "unrunnable" || c["constraint"] != "C1" || c["kind"] != "error" || c["line"] == nil {
-		t.Fatalf("wrong case: %v", c)
+	if c.ID != "unrunnable" || c.Constraint != "C1" || c.Kind != "error" || c.Line == 0 || c.Cwd != "." || len(c.Argv) != 2 || c.Expect == nil || len(c.Expect.StdoutContains) != 1 {
+		t.Fatalf("wrong catalog candidate: %+v", c)
 	}
 }
 

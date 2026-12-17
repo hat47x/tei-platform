@@ -28,7 +28,7 @@ go run ./tools/readme-bdd -readme examples/project-index/README.md -case I5-cust
 go run ./tools/readme-bdd -discover -list
 ```
 
-`-list` は `tei.readme-bdd.catalog/v0` のJSONを返します。制約表の出典と例のID・行・種類を列挙するだけで、例のコマンドを起動せず、合否・網羅性や変更の影響を判定しません。解析に失敗した文書は `errors` に載り、終了コード1になります。
+`-list` は `tei.readme-bdd.catalog/v0` のJSONを返します。制約表の出典と例のID・行・種類・cwd・argv・expectを列挙するだけで、例のコマンドを起動せず、合否や網羅性は判定しません。`-changed-path`を使うと、明示リンクを介した候補を選びますが、これは依存探索でも変更影響の完全判定でもありません。未解釈のREADMEがある場合も選定範囲は部分的です。解析に失敗した文書は `errors` に載り、終了コード1になります。
 
 `-list -changed-path <リポジトリ相対パス>` は、指定パスと文書自身、または出典欄全体が一つの単純な相対Markdownリンクである場合のリンク先を完全一致で照合します。行アンカーは比較しません。複数パスを指定できます。`selection.candidates` は再検証候補と根拠、`unmatchedPaths` は解析できた文書の範囲で一致しなかった入力です。一致しないことは影響がない証拠ではありません。リンク先を読まず、依存を推論せず、例は実行しません。
 
