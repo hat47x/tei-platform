@@ -75,7 +75,7 @@ Grantを発行しない。`DecideApproval` は候補・本人不可・職務分�
    **2と3は、候補集合が未確定でも確定する違反として先に答える。**
 4. 候補が`unknown` → `undecided/candidates_unknown`、`cycle` → `undecided/candidates_cycle`。
 5. Actorが候補 → `eligible`（理由は`role`→`responsibility`→`supervisor`の順で最初の根拠）。
-6. 候補でなければ、現在有効な代理のうち、Actorが代理人・役割/Action一致・**委任者が
+6. 候補でなければ、Actorが組織の `Person` として登録され、評価時点で有効な `Membership` を持つ場合に限り、代理を調べる。現在有効な代理のうち、Actorが代理人・役割/Action一致・**委任者が
    現在の候補**・Scope一致・金額上限内のものを探す。ちょうど1件なら`eligible/delegation`
    （`DelegationID`と`OnBehalfOf`を返す）。複数なら`undecided/delegation_ambiguous`。
    0件なら`ineligible/not_eligible`。
