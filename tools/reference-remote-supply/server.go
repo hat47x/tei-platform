@@ -371,5 +371,18 @@ func publishedRequestFields(document []byte) (publishedFields, error) {
 	for name, property := range input.Properties {
 		out.Types[name] = property.Type
 	}
+	// The reference decoder is deliberately fixed. A changed disclosure is
+	// not permission to accept fields the supplier does not interpret.
+	if len(out.Types) != 3 || out.Types["inquiry_id"] != "string" ||
+		out.Types["item_code"] != "string" || out.Types["requested_quantity"] != "integer" {
+		return publishedFields{}, fmt.Errorf("POST /supply/answers request fields or types do not match the supplier decoder")
+	}
+	required := make(map[string]bool, len(out.Required))
+	for _, field := range out.Required {
+		required[field] = true
+	}
+	if len(out.Required) != 3 || !required["inquiry_id"] || !required["item_code"] || !required["requested_quantity"] {
+		return publishedFields{}, fmt.Errorf("POST /supply/answers required fields do not match the supplier decoder")
+	}
 	return out, nil
 }

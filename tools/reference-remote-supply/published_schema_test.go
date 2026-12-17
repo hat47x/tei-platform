@@ -7,17 +7,21 @@ import (
 )
 
 func TestPublishedRequestFieldsFollowOperationReference(t *testing.T) {
-	// Two plausible Input names are present, but neither is the request type.
-	// Only POST /supply/answers and its JSON request reference select it.
+	const ref = "#/components/schemas/Inquiry"
+	const required = `"inquiry_id", "item_code", "requested_quantity"`
+	// Neither of the Input-suffixed components is linked to the operation.
 	for _, tc := range []struct {
-		name, reference string
-		ok              bool
+		name, reference, quantityType, required, extra string
+		ok                                             bool
 	}{
-		{"direct component", "#/components/schemas/Inquiry", true},
-		{"missing reference", "", false},
-		{"missing component", "#/components/schemas/Missing", false},
-		{"unsupported nested component", "#/components/schemas/Inquiry/properties/item_code", false},
-		{"external reference", "other.json#/components/schemas/Inquiry", false},
+		{"direct component", ref, "integer", required, "", true},
+		{"missing reference", "", "integer", required, "", false},
+		{"missing component", "#/components/schemas/Missing", "integer", required, "", false},
+		{"nested reference", ref + "/properties/item_code", "integer", required, "", false},
+		{"external reference", "other.json" + ref, "integer", required, "", false},
+		{"changed quantity type", ref, "string", required, "", false},
+		{"uninterpreted field", ref, "integer", required, `, "unit": {"type": "string"}`, false},
+		{"optional quantity", ref, "integer", `"inquiry_id", "item_code"`, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			document := fmt.Sprintf(`{
@@ -25,19 +29,25 @@ func TestPublishedRequestFieldsFollowOperationReference(t *testing.T) {
 			    "application/json": {"schema": {"$ref": %q}}
 			  }}}}},
 			  "components": {"schemas": {
-			    "OtherInput": {"required": ["unrelated"], "properties": {"unrelated": {"type": "integer"}}},
+			    "OtherInput": {"properties": {"unrelated": {"type": "integer"}}},
 			    "AnotherInput": {"properties": {"another": {"type": "string"}}},
-			    "Inquiry": {"required": ["item_code"], "properties": {"item_code": {"type": "string"}}}
+			    "Inquiry": {"required": [%s], "properties": {
+			      "inquiry_id": {"type": "string"}, "item_code": {"type": "string"},
+			      "requested_quantity": {"type": %q}%s
+			    }}
 			  }}
-			}`, tc.reference)
+			}`, tc.reference, tc.required, tc.quantityType, tc.extra)
 			got, err := publishedRequestFields([]byte(document))
 			if !tc.ok {
 				if err == nil {
-					t.Fatalf("accepted unresolved reference: %+v", got)
+					t.Fatalf("accepted unsupported request shape: %+v", got)
 				}
 				return
 			}
-			want := publishedFields{Required: []string{"item_code"}, Types: map[string]string{"item_code": "string"}}
+			want := publishedFields{
+				Required: []string{"inquiry_id", "item_code", "requested_quantity"},
+				Types:    map[string]string{"inquiry_id": "string", "item_code": "string", "requested_quantity": "integer"},
+			}
 			if err != nil || !reflect.DeepEqual(got, want) {
 				t.Fatalf("fields = %+v, err = %v; want %+v", got, err, want)
 			}
