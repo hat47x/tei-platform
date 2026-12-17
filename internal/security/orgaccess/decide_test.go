@@ -209,6 +209,22 @@ func TestDecideApprovalDelegation(t *testing.T) {
 		}
 	})
 
+	t.Run("grantor separation-of-duties remains enforced for delegate", func(t *testing.T) {
+		data := baseDataset()
+		data.RoleAssignments = append(data.RoleAssignments, RoleAssignment{PersonID: "p1", RoleID: "preparer", Period: openFrom(testTime)})
+		delegateReq := approvalRequest("p2")
+		delegateReq.Policy.ExcludedRoles = []RoleID{"preparer"}
+		got, err := DecideApproval(data, active, delegateReq)
+		if err != nil || got.Outcome != DecisionIneligible || got.Reason != ReasonNotEligible {
+			t.Fatalf("excluded grantor must not confer delegated eligibility: %+v err=%v", got, err)
+		}
+		directReq := approvalRequest("p1")
+		directReq.Policy.ExcludedRoles = []RoleID{"preparer"}
+		if direct, err := DecideApproval(data, nil, directReq); err != nil || direct.Outcome != DecisionIneligible || direct.Reason != ReasonSeparationOfDuties {
+			t.Fatalf("direct grantor baseline must be excluded: %+v err=%v", direct, err)
+		}
+	})
+
 	// AP-12: the applicant is refused even with a delegation to them.
 	req := approvalRequest("p2")
 	req.Case.Applicant = "p2"
