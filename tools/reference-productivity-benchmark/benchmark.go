@@ -11,13 +11,10 @@ import (
 	"runtime"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 )
 
 const Schema = "tei.reference.benchmark-run/v0"
-
-var recordLocks sync.Map
 
 var methods = map[string]bool{"conventional": true, "lowcode": true, "tei": true}
 
@@ -166,12 +163,8 @@ func Record(inputPath, outDir string) (Run, error) {
 	}
 	name := fmt.Sprintf("%s-%s-%d.json", safeName(run.TaskID), run.Method, run.RunIndex)
 	path := filepath.Join(outDir, name)
-	// Serialize in-process callers and reserve the destination exclusively so
-	// two submitters cannot replace or interleave the same trial evidence.
-	lockValue, _ := recordLocks.LoadOrStore(path, &sync.Mutex{})
-	lock := lockValue.(*sync.Mutex)
-	lock.Lock()
-	defer lock.Unlock()
+	// Atomic no-replace publication below serializes both same-process and
+	// cross-process submitters for this trial path.
 	raw, err := json.MarshalIndent(run, "", "  ")
 	if err != nil {
 		return Run{}, err
