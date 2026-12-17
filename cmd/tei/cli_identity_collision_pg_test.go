@@ -12,6 +12,7 @@ import (
 
 	"tei/internal/adoption"
 	"tei/internal/database/schematosemantic"
+	"tei/internal/environment"
 )
 
 // #8286 B1 against a real PostgreSQL catalogue. The unit tests build the
@@ -93,7 +94,7 @@ func TestTheCollisionIsRefusedFromARealPostgresCatalog(t *testing.T) {
 
 	// The observation is the real catalogue read: the colliding names come from
 	// PostgreSQL, not from the test.
-	snapshot, err := introspectPostgresAs(ctx, dsn, "sales_core")
+	snapshot, err := introspectFor(ctx, environment.ProviderPostgres, dsn, "sales_core")
 	if err != nil {
 		t.Fatalf("introspect the real catalogue: %v", err)
 	}
