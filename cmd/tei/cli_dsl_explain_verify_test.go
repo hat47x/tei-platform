@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -73,17 +74,61 @@ func TestDslCommandExplainVerifyNeedsAWorkspace(t *testing.T) {
 	}
 }
 
-// TestDslCommandExplainVerifyJSONWritesFindings pins the machine-readable
-// path of a finding. The edit is made before the Workspace is loaded, because
-// the Source Index is built from the bytes Load read: an edit after the load
-// is invisible by design, which is what keeps a packet from drifting while it
-// is being read.
-// TestDslCommandVerifyAWrittenPacketFindsStaleCitations is the state a reviewer
-// is actually in: a packet written earlier is checked against the Workspace as
-// it is now. A file the packet cites has changed since, so the citation is stale
-// and the finding names it. The CLI re-reading both sides on every run cannot
-// observe this, which is why the packet is written once and verified separately.
+// TestDslCommandVerifyAWrittenPacketFindsStaleCitations verifies the original
+// packet against a later workspace revision, without modifying the packet.
 func TestDslCommandVerifyAWrittenPacketFindsStaleCitations(t *testing.T) {
+	root := t.TempDir()
+	if err := copyWorkspaceForTest(referenceWorkspaceRoot(t), root); err != nil {
+		t.Fatal(err)
+	}
+	bin := sharedCLIBinary(t)
+	packet := filepath.Join(t.TempDir(), "packet.json")
+	raw, err := exec.Command(bin, "dsl", "-workspace", root, "-namespace", "sales", "-explain", "-json").Output()
+	if err != nil {
+		t.Fatalf("capture explanation: %v", err)
+	}
+	if err := os.WriteFile(packet, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	verify := func() *exec.Cmd {
+		return exec.Command(bin, "dsl", "-workspace", root, "-namespace", "sales", "-explain", "-verify", "-packet", packet, "-json")
+	}
+	if out, err := verify().CombinedOutput(); err != nil {
+		t.Fatalf("verify original bytes: %v\n%s", err, out)
+	}
+	const artifact = "semantic/sales/validation.tei"
+	path := filepath.Join(root, filepath.FromSlash(artifact))
+	source, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Change bytes without changing any declaration or cited identifier range.
+	if err := os.WriteFile(path, append(source, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := verify().Output()
+	if status, ok := err.(*exec.ExitError); !ok || status.ExitCode() != 1 {
+		t.Fatalf("wanted stale verification exit 1: %v\n%s", err, out)
+	}
+	var findings []dsl.ProvenanceFinding
+	if err := json.Unmarshal(out, &findings); err != nil {
+		t.Fatalf("decode findings: %v\n%s", err, out)
+	}
+	found := false
+	for _, finding := range findings {
+		if finding.Code != "STALE_FINGERPRINT" || finding.ArtifactPath != artifact {
+			t.Errorf("unexpected finding: %+v", finding)
+		}
+		if finding.SubjectKind == "semantic-validation" && finding.SubjectID == "sales.order_line.quantity_positive" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("missing finding for the quantity rule: %+v", findings)
+	}
+}
+
+func TestDslCommandVerifyAWrittenPacketRefusesAbsoluteCitation(t *testing.T) {
 	root := filepath.Join("..", "..", "reference", "workspace")
 	if _, err := os.Stat(filepath.Join(root, "tei.workspace.yaml")); err != nil {
 		t.Skipf("the reference Workspace is not present: %v", err)
