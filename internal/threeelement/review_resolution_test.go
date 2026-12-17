@@ -402,3 +402,37 @@ func TestResolveReviewsRefusesMissingRevisionBinding(t *testing.T) {
 		t.Fatal("legacy records without declaration fingerprints were accepted")
 	}
 }
+
+// The reviewed conflict's name and kind remain the same when any of the
+// three inputs moves. Each side is checked, not just the selected side.
+func TestResolveReviewsRefusesChangedInputRevisions(t *testing.T) {
+	fixture := func(name string) ThreeElementModel {
+		return resolutionFixture("base", dataElement("order", name))
+	}
+	base, ours, theirs := fixture("Order"), fixture("Ours order"), fixture("Theirs order")
+	merge := MergeModels(base, ours, theirs)
+	aggregation, err := AggregateReviews(merge, []MergeReview{reviewFor("human", ReviewChoiceKeepOurs)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		side               string
+		base, ours, theirs ThreeElementModel
+	}{
+		{"base", fixture("Other base"), ours, theirs},
+		{"ours", base, fixture("Other ours"), theirs},
+		{"theirs", base, ours, fixture("Other theirs")},
+	} {
+		t.Run(tc.side, func(t *testing.T) {
+			moved := MergeModels(tc.base, tc.ours, tc.theirs)
+			if len(moved.Conflicts) != 1 || moved.Status != merge.Status ||
+				moved.Conflicts[0].ID != merge.Conflicts[0].ID ||
+				moved.Conflicts[0].Kind != merge.Conflicts[0].Kind {
+				t.Fatalf("expected the same conflict identity and kind: %+v", moved)
+			}
+			if _, err := ResolveReviews(moved, tc.ours, tc.theirs, aggregation); err == nil {
+				t.Fatalf("a review of another %s revision was accepted", tc.side)
+			}
+		})
+	}
+}
