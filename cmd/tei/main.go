@@ -7,7 +7,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	_ "github.com/jackc/pgx/v5/stdlib"
 	"io"
 	"os"
 	"strconv"
