@@ -39,26 +39,29 @@ rule demo.item.qty_at_most:
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
+			script := ":rows-csv demo.item rows.csv\n:decide " + rule + "\n"
 			for name, body := range map[string]string{
 				"rule.dsl":   source,
 				"rows.csv":   "demo.item.qty,demo.item.cap\n" + tc.csv + ",5\n",
 				"table.csv":  "qty,cap\n" + tc.csv + ",5\n",
 				"rows.json":  `{"demo.item":[{"demo.item.qty":` + tc.json + `,"demo.item.cap":5}]}`,
-				"script.txt": ":rows-csv demo.item rows.csv\n:decide " + rule + "\n",
+				"script.txt": script,
 			} {
 				if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
 			for _, path := range []struct {
-				name string
-				args []string
+				name  string
+				stdin string
+				args  []string
 			}{
-				{"dsl-shell-csv", []string{"-script", "script.txt"}},
-				{"dsl-cli-json", []string{"-rows", "rows.json", "-decide", rule, "-json"}},
+				{"dsl-shell-csv", "", []string{"-script", "script.txt"}},
+				{"dsl-shell-stdin", script, nil},
+				{"dsl-cli-json", "", []string{"-rows", "rows.json", "-decide", rule, "-json"}},
 			} {
 				t.Run(path.name, func(t *testing.T) {
-					out, stderr, code := notebookBoundaryRun(t, dir, "", append([]string{"dsl", "-file", "rule.dsl"}, path.args...)...)
+					out, stderr, code := notebookBoundaryRun(t, dir, path.stdin, append([]string{"dsl", "-file", "rule.dsl"}, path.args...)...)
 					if code != tc.dslExit {
 						t.Fatalf("exit=%d want %d, stdout=%q stderr=%q", code, tc.dslExit, out, stderr)
 					}
