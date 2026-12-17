@@ -168,11 +168,13 @@ func TestLostReplyAcrossProcessBoundary(t *testing.T) {
 
 	// A second supplier could legitimately have no record under the same key.
 	// Its not-found must not clear the first supplier's unresolved attempt.
-	otherAddress, otherMethods := startSupplyProcess(t, token, "")
+	const otherToken = "fixture-independent-lookup-party"
+	otherAddress, otherMethods := startSupplyProcess(t, otherToken, "")
+	otherEnv := []string{callerCredentialEnv + "=" + otherToken}
 	otherArgs := []string{"external-call", "-document", document,
 		"-binding", writeBinding(t, t.TempDir(), otherAddress), "-operation", "POST:/supply/answers",
 		"-idempotency-key", "LOST-1", "-lookup"}
-	wrongReceiver, code := runExternalCall(t, binary, env, append(append([]string(nil), otherArgs...), "-journal", journal)...)
+	wrongReceiver, code := runExternalCall(t, binary, otherEnv, append(append([]string(nil), otherArgs...), "-journal", journal)...)
 	if code != 2 || wrongReceiver.envelope.OK || wrongReceiver.envelope.Error == nil ||
 		wrongReceiver.envelope.Error.Code != "LOOKUP_BINDING_MISMATCH" {
 		t.Fatalf("lookup at another supplier: code=%d envelope=%+v", code, wrongReceiver.envelope)
@@ -181,7 +183,7 @@ func TestLostReplyAcrossProcessBoundary(t *testing.T) {
 
 	// An explicit standalone inquiry is legal and shows the other supplier's
 	// actual answer. A distinct method then marks the end of its trace.
-	standalone, code := runExternalCall(t, binary, env, otherArgs...)
+	standalone, code := runExternalCall(t, binary, otherEnv, otherArgs...)
 	if code != 0 || !standalone.envelope.OK || standalone.envelope.Result.Outcome != "lookup-not-found" {
 		t.Fatalf("standalone lookup: code=%d result=%+v", code, standalone.envelope.Result)
 	}
@@ -189,7 +191,7 @@ func TestLostReplyAcrossProcessBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	probe.Header.Set("Authorization", "Bearer "+token)
+	probe.Header.Set("Authorization", "Bearer "+otherToken)
 	response, err := (&http.Client{Timeout: 5 * time.Second}).Do(probe)
 	if err != nil {
 		t.Fatalf("supplier trace barrier: %v", err)
