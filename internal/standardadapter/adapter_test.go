@@ -307,15 +307,11 @@ func TestAColumnOutsideTheDerivedScopeIsRefused(t *testing.T) {
 	}
 }
 
-// TestUpdateRefusalNamesWhyNoContractCouldBeBuilt fixes that the refusal keeps
-// the cause. A Data stored by two persistence mappings makes the operation
-// contract unbuildable ("more than one persistence mapping"); the adapter still
-// refuses to write, and the error now says why instead of only "derives no
-// writable scope".
-func TestUpdateRefusalNamesWhyNoContractCouldBeBuilt(t *testing.T) {
+// worldWithSecondMapping makes the roster application reach school.student
+// through two persistence mappings, so its operation contract cannot be built.
+func worldWithSecondMapping() ir.World {
 	world := testWorld()
-	// The adapter targets school_core, so it resolves its own mapping; the second
-	// mapping lives in another Database the Application also reaches by alias.
+	// The second mapping lives in another Database the Application reaches by alias.
 	second := world.Persistence[0]
 	second.ID = "school_archive.student"
 	second.Database = "school_archive"
@@ -340,6 +336,16 @@ func TestUpdateRefusalNamesWhyNoContractCouldBeBuilt(t *testing.T) {
 		}},
 	})
 
+	return world
+}
+
+// TestUpdateRefusalNamesWhyNoContractCouldBeBuilt fixes that the refusal keeps
+// the cause. A Data stored by two persistence mappings makes the operation
+// contract unbuildable ("more than one persistence mapping"); the adapter still
+// refuses to write, and the error now says why instead of only "derives no
+// writable scope".
+func TestUpdateRefusalNamesWhyNoContractCouldBeBuilt(t *testing.T) {
+	world := worldWithSecondMapping()
 	writer, reader, _ := openTestDatabase(t)
 	if _, err := writer.Exec(`INSERT INTO students (student_id, full_name, status) VALUES (1, 'Ada Lovelace', 'active')`); err != nil {
 		t.Fatalf("seed row: %v", err)
@@ -370,6 +376,52 @@ func TestUpdateRefusalNamesWhyNoContractCouldBeBuilt(t *testing.T) {
 	}
 	if status != "active" {
 		t.Fatalf("a refused update must not write: status = %q, want %q", status, "active")
+	}
+}
+
+// TestUpdateRefusalKeepsAnUnbuildableOperationWhenAnotherDerivesAScope fixes
+// that an operation whose contract cannot be built makes the capability
+// ambiguous even though another application bound to it derives {status}.
+func TestUpdateRefusalKeepsAnUnbuildableOperationWhenAnotherDerivesAScope(t *testing.T) {
+	world := worldWithSecondMapping()
+	ledger := world.Applications[0]
+	ledger.ID = "ledger"
+	ledger.Databases = world.Applications[0].Databases[:1]
+	world.Applications = append(world.Applications, ledger)
+	world.Bindings = append(world.Bindings, realization.CustomGoBinding{Application: "ledger", Capability: "school.student.save"})
+	if _, err := operations.BuildOperationContract(world, "ledger", "ledger.update.school.student"); err != nil {
+		t.Fatalf("the second application must still derive a scope: %v", err)
+	}
+
+	writer, reader, _ := openTestDatabase(t)
+	if _, err := writer.Exec(`INSERT INTO students (student_id, full_name, status) VALUES (1, 'Ada Lovelace', 'active')`); err != nil {
+		t.Fatalf("seed row: %v", err)
+	}
+	adapter, err := standardadapter.New(world, writer, sqlitedialect.NewDialect(), "school_core")
+	if err != nil {
+		t.Fatalf("compose adapter: %v", err)
+	}
+	_, err = adapter.Invoke(context.Background(), "school.student.save", map[string]any{
+		"school.student.student_id": int64(1),
+		"school.student.status":     "graduated",
+	})
+	if err == nil {
+		t.Fatal("an unbuildable bound operation must refuse the update")
+	}
+	for _, want := range []string{
+		"operation roster.update.school.student",
+		"more than one persistence mapping",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("the refusal must contain %q: %v", want, err)
+		}
+	}
+	var status string
+	if err := reader.QueryRow(`SELECT status FROM students WHERE student_id = 1`).Scan(&status); err != nil {
+		t.Fatalf("read back: %v", err)
+	}
+	if status != "active" {
+		t.Fatalf("a refused update must not write: status = %q, want active", status)
 	}
 }
 
