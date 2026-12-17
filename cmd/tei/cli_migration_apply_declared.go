@@ -37,7 +37,7 @@ func runDeclaredMigrationApply(cli migrationApplyArgs, out io.Writer) (int, erro
 	definition, found := declaredMigration(loaded, cli.version)
 	if !found {
 		return emitResult(out, resultFailure("migration-apply", resultCodeInputLoadFailed,
-			fmt.Errorf("the Workspace declares no migration %s", cli.version)), 2)
+			fmt.Errorf("%s", noDeclaredMigrationMessage(loaded, cli.version))), 2)
 	}
 	if !cli.apply {
 		if err := migration.ValidatePostgresVerifySteps(definition); err != nil {

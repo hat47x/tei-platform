@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+
+	"tei/internal/jsonunicode"
 )
 
 // sourceSerializedSize checks the JSON size before encoding allocates a buffer.
@@ -76,13 +78,13 @@ func (b *sourceSizeBudget) rawJSON(raw []byte) error {
 		// one four-byte UTF-8 scalar, which matters at the exact byte limit.
 		if inString && !escaped && ch == '\\' && i+1 < len(raw) {
 			if raw[i+1] == 'u' && i+6 <= len(raw) {
-				unit, ok := jsonHex16(raw[i+2 : i+6])
+				unit, ok := jsonunicode.Hex16(raw[i+2 : i+6])
 				if ok {
 					encoded := sourceUnicodeEscapeSize(unit)
 					consumed := 6
 					if unit >= 0xd800 && unit <= 0xdbff && i+12 <= len(raw) &&
 						raw[i+6] == '\\' && raw[i+7] == 'u' {
-						low, valid := jsonHex16(raw[i+8 : i+12])
+						low, valid := jsonunicode.Hex16(raw[i+8 : i+12])
 						if valid && low >= 0xdc00 && low <= 0xdfff {
 							encoded = 4
 							consumed = 12
