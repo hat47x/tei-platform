@@ -25,6 +25,7 @@ func main() {
 	var readmes stringList
 	flag.Var(&readmes, "readme", "検査するREADME（複数回指定できる。cwdはリポジトリのルートを基準にする）")
 	jsonOut := flag.Bool("json", false, "機械可読な結果をstdoutへ出す")
+	list := flag.Bool("list", false, "例を実行せず、制約と例の位置をJSONで列挙する")
 	discover := flag.Bool("discover", false, "リポジトリ内で「振る舞い仕様」節を持つREADMEを探して検査する")
 	root := flag.String("root", "", "リポジトリのルート（省略時はgo.modを上へ探す）")
 	defaultTimeoutFlag := flag.Int("default-timeout", defaultTimeout, "timeoutSecondsを省略した例の制限秒数")
@@ -77,6 +78,14 @@ func main() {
 	}
 	for _, readme := range readmes {
 		add(readme)
+	}
+
+	if *list {
+		if err := writeCatalog(os.Stdout, resolvedRoot, selected, *defaultTimeoutFlag, readmeErrors); err != nil {
+			fmt.Fprintf(os.Stderr, "readme-bdd: %v\n", err)
+			os.Exit(1)
+		}
+		return
 	}
 
 	reports := make([]Report, 0, len(selected))
