@@ -203,6 +203,10 @@ func validateBrowseQueryParameters(world ir.World, q query.EmbeddedSQL, paramete
 			if !ok || !decimalText.MatchString(text) {
 				return fmt.Errorf("Query %s input %s requires %s as decimal text such as 50 or -12.5", q.ID, name, in.Type)
 			}
+		case "std.code":
+			if _, ok := value.(string); !ok {
+				return fmt.Errorf("Query %s input %s requires %s as text", q.ID, name, in.Type)
+			}
 		case "std.identifier":
 			// An identifier is an opaque token: its meaning is "the same one",
 			// not a number or a word. TEI's persistence mappings store
