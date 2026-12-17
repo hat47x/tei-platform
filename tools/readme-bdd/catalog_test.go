@@ -15,7 +15,7 @@ func TestCatalogListsDeclarationsDespiteUnrunnableCommand(t *testing.T) {
 	}))
 	t.Setenv("PATH", "")
 	var out bytes.Buffer
-	if err := writeCatalog(&out, root, []string{path}, 60, nil); err != nil {
+	if err := writeCatalog(&out, root, []string{path}, 60, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	var result struct {
@@ -50,7 +50,7 @@ func TestCatalogListsDeclarationsDespiteUnrunnableCommand(t *testing.T) {
 func TestCatalogReportsUnreadableDocument(t *testing.T) {
 	root := t.TempDir()
 	var out bytes.Buffer
-	if err := writeCatalog(&out, root, []string{filepath.Join(root, "absent.md")}, 60, nil); err == nil {
+	if err := writeCatalog(&out, root, []string{filepath.Join(root, "absent.md")}, 60, nil, nil); err == nil {
 		t.Fatal("unreadable document accepted")
 	}
 	var result struct {

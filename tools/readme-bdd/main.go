@@ -22,7 +22,8 @@ func (s *stringList) Set(v string) error {
 }
 
 func main() {
-	var readmes stringList
+	var readmes, changedPaths stringList
+	flag.Var(&changedPaths, "changed-path", "-list の再検証候補と照合するリポジトリ相対パス（複数指定可）")
 	flag.Var(&readmes, "readme", "検査するREADME（複数回指定できる。cwdはリポジトリのルートを基準にする）")
 	jsonOut := flag.Bool("json", false, "機械可読な結果をstdoutへ出す")
 	list := flag.Bool("list", false, "例を実行せず、制約と例の位置をJSONで列挙する")
@@ -31,6 +32,14 @@ func main() {
 	defaultTimeoutFlag := flag.Int("default-timeout", defaultTimeout, "timeoutSecondsを省略した例の制限秒数")
 	flag.Parse()
 
+	if len(changedPaths) > 0 && !*list {
+		fmt.Fprintln(os.Stderr, "readme-bdd: -changed-path には -list が必要")
+		os.Exit(2)
+	}
+	if err := validateChangedPaths(changedPaths); err != nil {
+		fmt.Fprintln(os.Stderr, "readme-bdd:", err)
+		os.Exit(2)
+	}
 	if len(readmes) == 0 && !*discover {
 		fmt.Fprintln(os.Stderr, "readme-bdd: -readme か -discover のどちらかを指定する")
 		flag.Usage()
@@ -81,7 +90,7 @@ func main() {
 	}
 
 	if *list {
-		if err := writeCatalog(os.Stdout, resolvedRoot, selected, *defaultTimeoutFlag, readmeErrors); err != nil {
+		if err := writeCatalog(os.Stdout, resolvedRoot, selected, *defaultTimeoutFlag, readmeErrors, changedPaths); err != nil {
 			fmt.Fprintf(os.Stderr, "readme-bdd: %v\n", err)
 			os.Exit(1)
 		}

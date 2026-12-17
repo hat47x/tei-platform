@@ -27,6 +27,8 @@ go run ./tools/readme-bdd -discover -list
 
 `-list` は `tei.readme-bdd.catalog/v0` のJSONを返します。制約表の出典と例のID・行・種類を列挙するだけで、例のコマンドを起動せず、合否・網羅性や変更の影響を判定しません。解析に失敗した文書は `errors` に載り、終了コード1になります。
 
+`-list -changed-path <リポジトリ相対パス>` は、指定パスと文書自身、または出典欄全体が一つの単純な相対Markdownリンクである場合のリンク先を完全一致で照合します。行アンカーは比較しません。複数パスを指定できます。`selection.candidates` は再検証候補と根拠、`unmatchedPaths` は解析できた文書の範囲で一致しなかった入力です。一致しないことは影響がない証拠ではありません。リンク先を読まず、依存を推論せず、例は実行しません。
+
 終了コードは、全例PASSなら0、一つでもFAIL・ERROR・解析失敗なら1、引数の誤りなら2です。`-json` は `tei.readme-bdd.reports/v0` をstdoutへ出し、失敗の内訳（制約ID・例・行・期待・実測・差分）を含みます。
 
 `-root` を省略すると、カレントディレクトリから上へ `go.mod` を探してリポジトリのルートを決めます。`-default-timeout` は `timeoutSeconds` を省略した例へ適用する秒数です（既定120、上限600）。
