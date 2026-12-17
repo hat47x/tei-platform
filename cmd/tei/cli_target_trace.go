@@ -147,7 +147,7 @@ func runTargetTraceCommand(cli targetCLIArgs, out io.Writer) (int, error) {
 		})
 	}
 	if strings.TrimSpace(cli.workspace) != "" {
-		checked := trace.TraceSource(cli.workspace)
+		checked := publish.TraceSource(trace, cli.workspace)
 		mismatched := 0
 		for _, source := range checked {
 			result.Sources = append(result.Sources, targetTracedSource{

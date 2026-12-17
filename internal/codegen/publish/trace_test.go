@@ -112,8 +112,42 @@ func TestTraceReadsTheSingleRuleInDraftOne(t *testing.T) {
 	if len(trace.Rules) != 1 || trace.Rules[0].ID != traceRuleID || len(trace.Rules[0].Members) != 1 || trace.Rules[0].Members[0] != traceMember {
 		t.Fatalf("draft.1 rule did not link to its member: %+v", trace.Rules)
 	}
-	if sources := trace.TraceSource(root); len(sources) != 1 || !sources[0].Matches {
+	if sources := publish.TraceSource(trace, root); len(sources) != 1 || !sources[0].Matches {
 		t.Fatalf("draft.1 rule did not link back to its Source: %+v", sources)
+	}
+}
+
+func TestTraceChecksSourceWithinTheNamedWorkspace(t *testing.T) {
+	original, span := traceWorkspace(t)
+	dir := filepath.Join(t.TempDir(), "generated")
+	publishTracedGeneration(t, dir, traceInput(t, original, span))
+	trace, err := publish.TraceGeneration(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace := t.TempDir()
+	local := filepath.Join(workspace, filepath.FromSlash(traceSource))
+	if err := os.MkdirAll(filepath.Dir(local), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	makeSymlink(t, local, filepath.Join(original, filepath.FromSlash(traceSource)))
+	if sources := publish.TraceSource(trace, workspace); len(sources) != 1 || sources[0].Matches || sources[0].Reason == "" {
+		t.Fatalf("identical bytes outside the named Workspace must not count as a match: %+v", sources)
+	}
+}
+
+func TestTraceReadsMembersWithinThePublication(t *testing.T) {
+	root, span := traceWorkspace(t)
+	dir := filepath.Join(t.TempDir(), "generated")
+	publishTracedGeneration(t, dir, traceInput(t, root, span))
+	path := filepath.Join(dir, traceMember)
+	outside := filepath.Join(t.TempDir(), traceMember)
+	if err := os.Rename(path, outside); err != nil {
+		t.Fatal(err)
+	}
+	makeSymlink(t, path, outside)
+	if _, err := publish.TraceGeneration(dir); err == nil || !strings.Contains(err.Error(), traceMember) {
+		t.Fatalf("expected refusal naming the member outside the publication, got %v", err)
 	}
 }
 
@@ -176,7 +210,7 @@ func TestTheGenerationRecordsCloseTheSourceArtifactLoop(t *testing.T) {
 	}
 
 	// The Source check: the recorded span still holds the recorded bytes.
-	sources := trace.TraceSource(root)
+	sources := publish.TraceSource(trace, root)
 	if len(sources) != 1 {
 		t.Fatalf("the trace checked %d Source spans, want 1", len(sources))
 	}
@@ -215,7 +249,7 @@ func TestTheTraceReportsASourceThatChangedAfterGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sources := trace.TraceSource(root)
+	sources := publish.TraceSource(trace, root)
 	if len(sources) != 1 {
 		t.Fatalf("the trace checked %d Source spans, want 1", len(sources))
 	}

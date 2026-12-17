@@ -53,7 +53,7 @@ type TracedRule struct {
 	ArtifactPath string
 	// Range is the span of the Rule's definition in that file.
 	Range record.SourceRange
-	// Digest is the digest of the Source bytes that span holds.
+	// Digest covers the whole Source artifact, not just the recorded span.
 	Digest string
 	// Members are the published members whose header names this Rule.
 	Members []string
@@ -81,12 +81,17 @@ type GenerationTrace struct {
 // an empty trace: "nothing to trace" and "nothing was generated" are different
 // answers.
 func TraceGeneration(dir string) (GenerationTrace, error) {
-	manifest, input, exists, err := ReadPrevious(dir)
+	root, err := os.OpenRoot(dir)
+	if os.IsNotExist(err) {
+		return GenerationTrace{}, fmt.Errorf("no published generation in %s: %w", dir, err)
+	}
 	if err != nil {
 		return GenerationTrace{}, err
 	}
-	if !exists {
-		return GenerationTrace{}, fmt.Errorf("no published generation in %s: %s and %s are absent", dir, ManifestName, InputRecordName)
+	defer root.Close()
+	manifest, input, err := readPreviousRoot(root, dir)
+	if err != nil {
+		return GenerationTrace{}, err
 	}
 	pins := input.Rules
 	if input.Schema == record.InputRecordSchema {
@@ -114,7 +119,7 @@ func TraceGeneration(dir string) (GenerationTrace, error) {
 	var members []TracedMember
 	var unlinked []string
 	for _, file := range manifest.Files {
-		member, err := traceMember(dir, file)
+		member, err := traceMember(root, file)
 		if err != nil {
 			return GenerationTrace{}, err
 		}
@@ -147,8 +152,8 @@ func TraceGeneration(dir string) (GenerationTrace, error) {
 }
 
 // traceMember reads one member and the Rule IDs its header names.
-func traceMember(dir string, file record.ManifestFile) (TracedMember, error) {
-	raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(file.Path)))
+func traceMember(root *os.Root, file record.ManifestFile) (TracedMember, error) {
+	raw, err := root.ReadFile(filepath.FromSlash(file.Path))
 	if err != nil {
 		return TracedMember{}, fmt.Errorf("read member %s: %w", file.Path, err)
 	}
@@ -212,7 +217,11 @@ type TracedSource struct {
 //
 // A Workspace whose Sources moved or changed is not silently reported as traced:
 // the per-rule Matches and Reason say what the caller has now.
-func (t GenerationTrace) TraceSource(root string) []TracedSource {
+func TraceSource(t GenerationTrace, root string) []TracedSource {
+	sourceRoot, rootErr := os.OpenRoot(root)
+	if rootErr == nil {
+		defer sourceRoot.Close()
+	}
 	out := make([]TracedSource, 0, len(t.Rules))
 	for _, rule := range t.Rules {
 		traced := TracedSource{
@@ -226,9 +235,11 @@ func (t GenerationTrace) TraceSource(root string) []TracedSource {
 		case rule.ArtifactPath == "":
 			traced.Reason = "the input record names no Source file for this Rule"
 		case rule.Digest == "":
-			traced.Reason = "the input record records no digest for this Rule's span"
+			traced.Reason = "the input record records no digest for this Rule's Source file"
+		case rootErr != nil:
+			traced.Reason = "cannot open the Workspace directory: " + rootErr.Error()
 		default:
-			raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rule.ArtifactPath)))
+			raw, err := sourceRoot.ReadFile(filepath.FromSlash(rule.ArtifactPath))
 			if err != nil {
 				traced.Reason = "the Source file the record names is not readable: " + err.Error()
 				break
