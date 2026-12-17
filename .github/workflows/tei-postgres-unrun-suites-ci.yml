@@ -1039,6 +1039,8 @@ jobs:
             'TestDslAndNotebookEvaluateObservedPostgresQuantities'
             'TestDslAndNotebookEvaluateObservedPostgresQuantities/1001'
             'TestDslAndNotebookEvaluateObservedPostgresQuantities/1002'
+            'TestDslAndNotebookEvaluateObservedPostgresQuantities/1002_limited'
+            'TestDslAndNotebookEvaluateObservedPostgresQuantities/1003_empty'
             'TestEnvironmentDateInputReadsRealPostgresRows'
             'TestEnvironmentDateInputReadsRealPostgresRows/2026-04-01'
             'TestEnvironmentDateInputReadsRealPostgresRows/2026-05-01'

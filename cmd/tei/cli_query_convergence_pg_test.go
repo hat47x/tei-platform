@@ -14,21 +14,33 @@ import (
 func TestDslAndNotebookEvaluateObservedPostgresQuantities(t *testing.T) {
 	binary, _ := rowScopedProductFixture(t)
 	root := rowScopedProductWorkspace(t)
+	limitedRoot := rowScopedProductWorkspace(t)
+	queryPath := filepath.Join(limitedRoot, "databases", "sales-core", "query-realizations", "order-line-find-by-order.sql")
+	query, err := os.ReadFile(queryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limited := replaceOnce(t, string(query), "ORDER BY line_number, order_line_id;", "ORDER BY line_number, order_line_id LIMIT 1;")
+	if err := os.WriteFile(queryPath, []byte(limited), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	const attr = "sales.order_line.quantity"
 	const rule = "sales.order_line.quantities_bounded"
 	for _, tc := range []struct {
-		order      string
-		quantities map[string]int
-		bounded    int
-		state      string
-		code       int
+		name, order, workspace string
+		quantities             map[string]int
+		bounded                int
+		coverage, state        string
+		code                   int
 	}{
-		{"1001", map[string]int{"1": 2, "2": 0, "3": 5}, 3, "satisfied", 0},
-		{"1002", map[string]int{"4": 3, "5": 12}, 1, "not-satisfied", 1},
+		{"1001", "1001", root, map[string]int{"1": 2, "2": 0, "3": 5}, 3, "complete", "satisfied", 0},
+		{"1002", "1002", root, map[string]int{"4": 3, "5": 12}, 1, "complete", "not-satisfied", 1},
+		{"1002_limited", "1002", limitedRoot, map[string]int{"4": 3}, 1, "partial", "undecided", 1},
+		{"1003_empty", "1003", root, nil, 0, "complete", "satisfied", 0},
 	} {
-		t.Run(tc.order, func(t *testing.T) {
-			envelope, observed := runRowScopedProductView(t, binary, root, tc.order)
-			if observed.code != 0 || !envelope.OK || envelope.Result == nil || envelope.Result.Coverage != "complete" || envelope.Result.PerRelation["sales.order.lines.quantity_at_most_5"] != tc.state {
+		t.Run(tc.name, func(t *testing.T) {
+			envelope, observed := runRowScopedProductView(t, binary, tc.workspace, tc.order)
+			if observed.code != 0 || !envelope.OK || envelope.Result == nil || envelope.Result.Coverage != tc.coverage || envelope.Result.PerRelation["sales.order.lines.quantity_at_most_5"] != tc.state {
 				t.Fatalf("view did not return the expected complete decision for order %s: exit=%d", tc.order, observed.code)
 			}
 			var wire struct {
@@ -79,7 +91,7 @@ func TestDslAndNotebookEvaluateObservedPostgresQuantities(t *testing.T) {
 			out, stderr, code := notebookBoundaryRun(t, dir, "", "dsl", "-file", fixture, "-script", "check.txt")
 			lines := strings.Split(strings.TrimSpace(out), "\n")
 			var decision struct{ Rule, State, Coverage string }
-			if err := json.Unmarshal([]byte(lines[len(lines)-1]), &decision); err != nil || code != tc.code || decision.Rule != rule || decision.State != tc.state || decision.Coverage != "complete" {
+			if err := json.Unmarshal([]byte(lines[len(lines)-1]), &decision); err != nil || code != tc.code || decision.Rule != rule || decision.State != tc.state || decision.Coverage != tc.coverage {
 				t.Fatalf("DSL exit=%d decode=%v output=%q stderr=%q", code, err, out, stderr)
 			}
 			cell := `expect(count(filter(load("table.csv"), quantity <= 5)), ` + strconv.Itoa(tc.bounded) + `, "observed bounded rows")`
