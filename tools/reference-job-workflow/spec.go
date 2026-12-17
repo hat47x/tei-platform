@@ -217,8 +217,7 @@ type EKIObserveSpec struct {
 	Interval string `json:"interval,omitempty"`
 }
 
-// Limits bounds a run. The values are advisory unless the runner enforces
-// them; `design` reports which ones it will enforce.
+// Limits are enforced run bounds and design reports which ones are declared.
 type Limits struct {
 	MaxSteps    int    `json:"maxSteps,omitempty"`
 	MaxDuration string `json:"maxDuration,omitempty"`
