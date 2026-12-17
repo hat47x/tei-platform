@@ -87,6 +87,39 @@ func TestMarkdownDefinitionRegionIsRead(t *testing.T) {
 	}
 }
 
+// Display math is not an alternative authoring language. Its bytes still
+// shift the physical source position shown to a reviewer.
+func TestExplainMarkdownDisplayMathChangesPositionNotMeaning(t *testing.T) {
+	const declaration = "```tei\nnamespace demo\ndata Item\n  attribute qty std.decimal\nrule demo.item.positive\n  demo.item.qty is positive\n```\n"
+	const preface = "# 計算メモ\n\n$x^2$ and \\(q > 0\\).\n\n$$\nq > 0\n$$\n\n~~~math\nrule demo.item.not_a_rule\n~~~\n\n"
+	var digest string
+	for i, tc := range []struct {
+		name, source string
+		line         int
+	}{{"definition only", declaration, 5}, {"with display math", preface + declaration, 17}} {
+		t.Run(tc.name, func(t *testing.T) {
+			forms, err := ReadMarkdown(tc.source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e := ExplainForms(forms)
+			if len(e.Diagnostics) != 0 || len(e.Forms) != 3 || len(e.Rules) != 1 {
+				t.Fatalf("unexpected explanation: %+v", e)
+			}
+			rule := e.Rules[0]
+			if rule.ID != "demo.item.positive" || rule.Line != tc.line || rule.Col != 1 {
+				t.Fatalf("unexpected rule or original source position: %+v", rule)
+			}
+			if i == 0 {
+				digest = e.Digest
+			}
+			if e.Digest == "" || e.Digest != digest {
+				t.Fatalf("meaning digest = %q, want %q", e.Digest, digest)
+			}
+		})
+	}
+}
+
 func TestMarkdownDefinitionRegionReadsTwoOperators(t *testing.T) {
 	path := filepath.Join("..", "..", "testdata", "model-test-cases", "contradiction", "semantic", "probe", "rules.tei.md")
 	product := readProductMarkdown(t, path)
