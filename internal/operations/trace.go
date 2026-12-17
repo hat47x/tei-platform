@@ -30,12 +30,63 @@ func TraceSubjectSources(root string, subject sourceindex.Subject) (SubjectSourc
 	if err != nil {
 		return SubjectSources{}, err
 	}
-	return TraceSubjectSourcesFromIndex(idx, subject)
+	return traceSubjectSourcesFromLoad(loaded, idx, subject)
 }
 
-// TraceSubjectSourcesFromIndex is the same read-only operation over a
-// previously projected index. The CLI may request the full index or one
-// subject without loading and rebuilding the Workspace a second time.
+// InspectSubjectSourcesFromLoad resolves the canonical subject before
+// projecting its read-only navigation sites from the same Load and index.
+// A usage alone never proves the attribute exists.
+func InspectSubjectSourcesFromLoad(loaded workspace.Result, idx sourceindex.Index, subject sourceindex.Subject) (SubjectSources, error) {
+	if _, err := inspectCanonical(loaded.World, subject); err != nil {
+		return SubjectSources{}, err
+	}
+	return traceSubjectSourcesFromLoad(loaded, idx, subject)
+}
+
+func traceSubjectSourcesFromLoad(loaded workspace.Result, idx sourceindex.Index, subject sourceindex.Subject) (SubjectSources, error) {
+	uses := loaded.MarkdownRuleSubjectUsages(subject)
+	// Normalize only these navigation references. The recorded index and
+	// the coverage used by edit plans must not acquire Markdown edits.
+	local := sourceindex.Index{References: append(uses, idx.ReferencesFor(subject)...)}
+	local.Normalize()
+	local.Artifacts = idx.Artifacts
+	// Bind the ranges and artifact fingerprints to the same Load even if
+	// no Markdown usage exists: an added or removed rule is also a revision
+	// change. A later edit can move a token without changing its meaning.
+	// Validate requests a file again for each reference. Keep one copy
+	// per referenced file for this call only, not one per rule or a copy
+	// of every managed asset.
+	referenced := make(map[string][]byte)
+	for _, ref := range local.References {
+		referenced[ref.ArtifactPath] = nil
+	}
+	seen := make(map[string]bool, len(idx.Artifacts))
+	if err := local.Validate(func(path string) ([]byte, error) {
+		if data := referenced[path]; data != nil {
+			return data, nil
+		}
+		seen[path] = true
+		data, err := workspace.ReadSourceFromLoad(loaded, path)
+		if _, keep := referenced[path]; keep {
+			referenced[path] = data
+		}
+		return data, err
+	}); err != nil {
+		return SubjectSources{}, &InspectionError{Code: InspectionStaleSnapshot, Message: err.Error()}
+	}
+	for _, file := range loaded.ManagedFiles {
+		if !seen[file.Path] {
+			return SubjectSources{}, &InspectionError{Code: InspectionStaleSnapshot, Message: fmt.Sprintf("source %q is absent from the index", file.Path)}
+		}
+	}
+	if len(uses) == 0 {
+		return TraceSubjectSourcesFromIndex(idx, subject)
+	}
+	return TraceSubjectSourcesFromIndex(local, subject)
+}
+
+// TraceSubjectSourcesFromIndex filters only the recorded index. Navigation
+// sites that require language-specific Load anchors are not stored there.
 func TraceSubjectSourcesFromIndex(idx sourceindex.Index, subject sourceindex.Subject) (SubjectSources, error) {
 	if err := validateTraceSubject(subject); err != nil {
 		return SubjectSources{}, err

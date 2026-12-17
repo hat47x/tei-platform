@@ -8,7 +8,7 @@
 ## この手順が前提とするもの
 
 - [初回の手順](first-change.md)の0〜4を終えた作業領域（`TEI_FIRST_WORKSPACE`に位置を入れておく）。そこには、初回で追加した`semantic/sales/unit-price.tei.md`と、Applicationの登録行がある。
-- [初回の手順](first-change.md)と同じ「用意するもの」（`./tei`、実PostgreSQL、DSN）。DB接続の秘密は環境変数から読み、作業領域へ書かない。
+- [初回の手順](first-change.md)と同じ「用意するもの」（`./tei`（[getting-started.md](getting-started.md)の手順でビルドしたCLI）、実PostgreSQL、DSN）。DB接続の秘密は環境変数から読み、作業領域へ書かない。
 
 書き換えで触るファイルは3つである。すべて**既存のSourceの書換え**であり、新しいファイルは作らない。
 
@@ -18,11 +18,16 @@
 | `applications/order-entry/application.tei` | 登録行の書き換え（`uses validation`の行を1行だけ書き換える） |
 | `tei.workspace.yaml` | 実装の選択を1行ずつ追記（`implementations:`の末尾） |
 
-参照用の作業領域には言語宣言がある。初回は規則の文書とApplicationの2ファイルを変更し、今回はその2ファイルに加え、非負演算子の実装を選ぶために `tei.workspace.yaml` も変更する。
+参照用の作業領域には言語宣言がある。初回は規則の文書とApplicationの2ファイルを変更し、今回はその2ファイルに加え、非負演算子の実装を選ぶために `tei.workspace.yaml` も変更する（言語宣言の追記ではなく、実装の選択の追記である）。**言語宣言が無い作業領域を扱う場合だけ、`tei.workspace.yaml` の末尾へ `languages:` 節を追記する。既にあれば触らない。**
+
+変更前に単価を使う規則を探すなら、初回を終えた作業領域で `./tei source-index -workspace "$TEI_FIRST_WORKSPACE" -subject-kind semantic-attribute -subject-id sales.order_line.unit_price` を実行する。
+`result.references` の `definition` は項目の定義、`usage` は規則で使っている位置を示す。この例では `semantic/sales/unit-price.tei.md` の9行目が該当し、手順1の後に同じ照会をすると15行目を指す。場所の確認は読取り専用であり、他に直す箇所がないことや、一括改名できることは意味しない。
 
 ## 1. 規則と例を書き換える
 
-次のシェルブロックは、初回手順で作った使い捨ての作業領域に対する再現用です。規則文書を例のファイル全体で置き換えるため、独自の規則やメモを書き足した文書には使わないでください。通常の案件では、エディターで上の3箇所（規則と例、Applicationの利用登録、manifestの既存`implementations:`節）だけを変更し、Gitの差分を確認してから手順2・3へ進みます。manifestの末尾への追記は、この例では`implementations:`が最後にあるため成立します。
+次のシェルブロックは、初回手順で作った使い捨ての作業領域に対する再現用です。規則文書を例のファイル全体で置き換えるため、独自の規則やメモを書き足した文書には使わないでください。通常の案件では、エディターで上の3箇所（規則と例、Applicationの利用登録、manifestの既存`implementations:`節）だけを変更し、Gitの差分を確認してから手順2・3へ進みます。manifestの末尾への追記は、この例では`implementations:`が最後にあるため成立します。**追記するのは `operator:` と `use:` の2行である**（1行目だけを足すと、実装の選択が揃わない）。
+
+**WindowsのPowerShellには `grep`・`awk`・`cp`・`mv`・`[ -L ]` が無い。** POSIXブロックはPowerShell構文へ置き換えてよい（WSLは必須ではない）。手順1の写しの作り方と、書き込みできないTEMPの扱いは[初回の手順](first-change.md)の「用意するもの」と手順1にある。**日本語のリテラルを含むスクリプトをファイルに書くときは、UTF-8でBOM付きとして保存する**（PowerShell 5.1はBOM無しのUTF-8をANSIとして読み、記号や括弧の位置で構文エラーになる）。BOMを避けたい場合は、置換の対象と検査をASCIIだけで書く。
 
 ```bash
 (
@@ -130,7 +135,7 @@ rule sales.order_line.unit_price_non_negative:
 ./tei validate -workspace "$TEI_FIRST_WORKSPACE"
 ```
 
-`ok`で終わる。規則と例、実装の選択が食い違っていれば、ここで止まる。
+`ok`で終わる。規則と例、実装の選択が食い違っていれば、ここで止まる。**`ok`より前に警告が出ても合格である。** 警告は終了コード0で、参照用の作業領域に残る`DATABASE_RELEASE_CONTRACT_NOT_CURRENT`などの警告は、この書換えの失敗を意味しない。食い違いは`RULE_EXAMPLE_MISMATCH`のようなエラーとして止まる。
 
 ## 3. 書き換え後の答えを読み直す
 
@@ -140,7 +145,9 @@ rule sales.order_line.unit_price_non_negative:
   -input order_id=1001 -format json
 ```
 
-初回の手順の読み直しと同じコマンドを、書き換え後の作業領域でそのまま実行する。単価0の明細（`key` 3）が、`sales.order_line.unit_price_non_negative`として`satisfied`になる。規則の名前が変わったので、答えの鍵も`unit_price_positive`から`unit_price_non_negative`に変わる。**古い鍵の答えが残っていれば、それは古い規則がまだ使われているということである。**
+初回の手順の読み直しと同じコマンドを、書き換え後の作業領域でそのまま実行する。単価0の明細（`key` 3、`key`は`result.rows`の明細主キー`sales.order_line.order_line_id`）が、`sales.order_line.unit_price_non_negative`として`satisfied`になる。規則の名前が変わったので、答えの鍵も`unit_price_positive`から`unit_price_non_negative`に変わる。**古い鍵の答えが残っていれば、それは古い規則がまだ使われているということである。**
+
+同じことをSource側でも確かめられる。書き換え後の作業領域で `./tei source-index -workspace "$TEI_FIRST_WORKSPACE" -subject-kind semantic-validation -subject-id sales.order_line.unit_price_positive` は `SUBJECT_NOT_FOUND` で終わり、古い規則がもう存在しないことを述べる。新しいID `sales.order_line.unit_price_non_negative` を渡すと `semantic/sales/unit-price.tei.md` を指し、その規則を書いた行（14行目、`rule sales.order_line.unit_price_non_negative:` の行）を返す。答えの鍵とSourceの両方で、書き換えが着いたことを確かめられる。
 
 書き換え後の全体の答えは、[`testdata/destination-order-change/expected-rewrite-after.json`](../testdata/destination-order-change/README.md)にある。初回の`expected-after.json`と並べて読むと、変わったのは単価の規則の名前と、単価0の明細1行の答えだけである。数量の規則と明細番号の規則は、この書き換えでは触れていないので答えも変わらない。
 

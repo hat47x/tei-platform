@@ -1,4 +1,4 @@
-﻿// Read one TEI `view -environment -format html` page in a real browser and
+// Read one TEI `view -environment -format html` page in a real browser and
 // report what the user actually sees.
 //
 // It is a CI-only adapter: the Go test owns the disposable PostgreSQL, the
@@ -76,19 +76,30 @@ try {
     const wrap = document.querySelector("div.scroll");
     const table = document.querySelector("table");
     const headers = Array.from(document.querySelectorAll("thead th")).map((th) => th.textContent.trim());
-    // The row key is the first cell of each body row; the answers are the
-    // remaining cells. Read them from the DOM, not from the Go struct.
+    // A generated page names each row by its business key first and by its
+    // display position second; a page without that key column carries only
+    // the position. Both are read from the header row, so the adapter follows
+    // the page rather than assuming one leading cell.
+    // Three shapes are possible: a page that names only the display position
+    // (`row number` first, no key), a page that names the key and then the
+    // position, and a page that names the key with no position column at all.
+    // The identity cells are the leading headers that are not the Query's
+    // values, so they are read from the header row rather than assumed.
+    const positionIndex = headers.indexOf("row number");
+    const leadingCount = positionIndex >= 0 ? positionIndex + 1 : 1;
+    const namesKey = positionIndex !== 0;
     const rows = Array.from(document.querySelectorAll("tbody tr")).map((tr) => {
       const cells = Array.from(tr.querySelectorAll("td"));
       // The answer columns carry a class; the columns the Query selected do
-      // not. A row is the key, then the Query's values, then the answers. The
-      // number of value columns comes from the header row, which is also the
-      // order a reader reads them in.
+      // not. A row is the identity cells (key, position), then the Query's
+      // values, then the answers. The number of value columns comes from the
+      // header row, which is also the order a reader reads them in.
       const answerCells = Array.from(tr.querySelectorAll("td[class^='answer-']"));
       const valueCount = cells.length - answerCells.length;
       return {
-        key: cells.length > 0 ? cells[0].textContent.trim() : "",
-        values: cells.slice(1, 1 + valueCount - 1).map((td) => td.textContent.trim()),
+        key: namesKey && cells.length > 0 ? cells[0].textContent.trim() : "",
+        position: positionIndex >= 0 && cells.length > 0 ? cells[positionIndex].textContent.trim() : "",
+        values: cells.slice(leadingCount, valueCount).map((td) => td.textContent.trim()),
         answers: answerCells.map((td) => {
           const reason = td.querySelector(".reason");
           const answer = reason ? td.textContent.replace(reason.textContent, "").trim() : td.textContent.trim();

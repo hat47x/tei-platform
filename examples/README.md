@@ -30,6 +30,10 @@
 | 15 | [非機能要件からのインフラ構成](infrastructure-composition/README.md) | Goだけ | 固定した非機能要件シートから、対象（AWS・GCP・オンプレミス）別の構成案と構成図、CloudFormation・Terraform・CDKの骨格を作り、既存資産を読み戻す。判定は宣言表に基づき**測定ではない**。生成は配備ではなく、取り込みは権威の移転ではない |
 | 18 | [標準業務部品の適用と個別化](standard-components/README.md) | Goだけ | 一つのプラグイン標準部品（ログイン）を、二つのApplicationが別々のBindingで使う。共通の意味Data、案件ごとのDatabase alias・時計・optional項目の差を`tei standard-bindings`で読み、`resolved`と`partial`を区別する。**実Plugin・実DB・認証・Effectは未確認** |
 | 19 | [設計資産をフィーチャ単位へ広げる三つの段階](project-index/README.md) | Goだけ | 単一の`*.tei.md`（未索引）、索引一枚、親子三枚のWorkspaceを並べ、`tei project-index`の`mode`・読み順・宣言/観測参照・`-trace sales`の経路を比べる。**意味の受理・Build・実行は未確認** |
+| 21 | [需要・在庫・入荷・供給回答を組み合わせる（supply-coverage）](supply-coverage/README.md) | Goと出荷CLI・実HTTP | 供給者A/Bが同一公開契約に各自の非公開在庫で答え、消費側の不足算術は未取得を確定不能にする。識別3組（品目・単位・要求版）の食い違いと期限切れ引用符は消費側の明示対応が拒否し、発注は別Operationでeffectcommitの確定証跡（同一ID再送はreplayed）を運ぶ。供給者Aの故障はBへ無条件切替しない。**不足算術は出荷Operatorに無く消費側参照実装。実DB判定は未実施** |
+| 20 | [公開契約として遠隔に問い合わせる（remote-supply）](remote-supply/README.md) | Goと出荷CLI・実HTTP | 業務Operation（capability＋command pattern＋`bind http-api`＋environmentのsecret）から `operation-api` が経路・型・security方式名を導出し、その公開文書を `external-contract` が取込み、`external-call` が実HTTPで送出・照会・再実行をjournalで判定する。`tools/reference-remote-supply` は**公開文書だけ**を見る供給側の実装。`composition` の同一契約をlocal実装と遠隔実装で満たす対比も試験で固定。**2xxは外部効果の証拠ではない。単位・期間・相手先の業務意味は文書が述べない** |
+| 21 | [標準業務部品を意味で合成する](standard-component-composition/README.md) | Goだけ | 項目群のData scope、同一部品・部品間のalias（1属性を共有）、`requires`による部品間接続、機能が名指すCapability/Pattern/Validationの合成を`tei standard-bindings`で読み、診断0件・`resolved`と`partial`・補完候補を確かめる。**実Plugin・実DB・認証・Effect・呼出しは未確認** |
+| 22 | [要求を満たせない実行環境では計画が段の手前で止まる（guarded-detail-plan）](guarded-detail-plan/README.md) | Goだけ | 能力が `detailGuard digest`・`receipt required` を**束縛への要求**として宣言し、`tei run-plan` が満たせない実行環境では開始しないと述べ、停止位置と満たせない宣言を名指す。**要求を満たす側の実行・実DB・認可は範囲外** |
 
 ## 投影コマンドを実演する例
 
@@ -37,11 +41,12 @@
 
 | コマンド | 実演する例 |
 | --- | --- |
-| `tei operation-api`・`tei application-api` | `../reference/workspace`（アプリケーション `order_entry`） |
+| `tei operation-api`・`tei application-api` | `../reference/workspace`（アプリケーション `order_entry`）、`remote-supply/`（`bind http-api` の結合から経路とsecurity方式名を導出） |
 | `tei integration-surface` | `first-integration/`（同じトリガに2つの規則）、`stock-ledger/`（`in-transaction` 段の効果規則） |
 | `tei event-envelope` | `xtea-lowcode/`（実 `hook` を宣言している唯一の例） |
 | `tei data-linkage` | `stock-ledger/`（`postgres` の別名）、`../reference/workspace` |
-| `tei external-contract`・`tei external-utilization` | 文書を読むので、`../tools/reference-tei-eki-contract/` の保持fixture を `-document` に渡す |
+| `tei external-contract`・`tei external-utilization` | 文書を読むので、`../tools/reference-tei-eki-contract/` の保持fixture、`remote-supply/published/` の公開文書を `-document` に渡す |
+| `tei external-call` | `remote-supply/` の公開文書を `tools/reference-remote-supply` の実HTTPサーバへ送る（`go test ./tools/reference-remote-supply` が実argv・実終了コードで縦断する。**送信は試験内のローカルサーバに対してのみ**） |
 
 **どれも読み取り専用です。** 投影は宣言を写すだけで、外部システムへの送信・接続・呼出しは行いません。**「読める」と「使える」は別**であることは、各コマンドの `authorityLimits` が表明します。
 
