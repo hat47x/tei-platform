@@ -205,6 +205,14 @@ func MapResolutionToCandidate(
 	diff := threeelement.DiffModels(base, resolved)
 	var inexpressible []InexpressibleDiff
 	var ops []Operation
+	// Model identity is carried by the diff envelope rather than Changed.
+	// The existing operations cannot change it. Do not silently drop it
+	// while mapping otherwise expressible element changes.
+	if diff.BeforeID != diff.AfterID {
+		inexpressible = append(inexpressible, InexpressibleDiff{
+			Category: threeelement.DiffCategoryModel, ID: "modelId", Reason: InexpressibleReasonCategoryNoOperation,
+		})
+	}
 	for _, entry := range diff.Added {
 		if entry.Category != threeelement.DiffCategoryData {
 			inexpressible = append(inexpressible, InexpressibleDiff{
