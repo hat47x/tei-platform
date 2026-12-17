@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"tei/internal/composition"
+	"tei/internal/externalcall"
 )
 
 const (
@@ -132,9 +133,16 @@ func TestLostReplyAcrossProcessBoundary(t *testing.T) {
 	address, methods := startSupplyProcess(t, token, true)
 	binary := buildCLIBinary(t)
 	dir := t.TempDir()
-	base := []string{"external-call", "-document", publishedDisclosurePath(t),
+	// Give the consumer only the freshly derived public document. The host
+	// still checks intake against the committed disclosure, not the Workspace.
+	document := filepath.Join(dir, "derived.openapi.json")
+	if err := os.WriteFile(document, publishedDocumentFromDerivation(t, binary), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	journal := filepath.Join(dir, "journal.jsonl")
+	base := []string{"external-call", "-document", document,
 		"-binding", writeBinding(t, dir, address), "-operation", "POST:/supply/answers",
-		"-idempotency-key", "LOST-1", "-journal", filepath.Join(dir, "journal.jsonl")}
+		"-idempotency-key", "LOST-1", "-journal", journal}
 	request := append(append([]string(nil), base...), "-input", "inquiry_id=LOST-1",
 		"-input", "item_code=A-100", "-input", "requested_quantity=3")
 	env := []string{callerCredentialEnv + "=" + token}
@@ -165,6 +173,25 @@ func TestLostReplyAcrossProcessBoundary(t *testing.T) {
 	if code != 0 || !barrier.envelope.OK || barrier.envelope.Result.Outcome != "lookup-observed" {
 		t.Fatalf("final lookup: code=%d result=%+v", code, barrier.envelope.Result)
 	}
+	records, err := externalcall.ReadJournal(journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 4 {
+		t.Fatalf("journal has %d records, want send intent, completion, and two lookups", len(records))
+	}
+	if records[0].Kind != "send" || records[0].Phase != "started" ||
+		records[1].Kind != "send" || records[1].Phase != "completed" || records[1].Outcome != "transport-error" {
+		t.Fatal("journal did not preserve the unresolved send")
+	}
+	for _, record := range records[2:] {
+		if record.Kind != "lookup" || record.Outcome != "lookup-observed" || record.HTTPStatus != http.StatusOK ||
+			record.ResponseDigest == "" || record.RequestHash == "" || record.RequestHash != records[1].RequestHash ||
+			record.BindingIdentity == "" || record.BindingIdentity != records[1].BindingIdentity || record.IdempotencyKey != "LOST-1" {
+			t.Fatal("journal lookup is not an observation of the original attempt")
+		}
+	}
+
 	timeout := time.NewTimer(5 * time.Second)
 	defer timeout.Stop()
 	for _, want := range []string{http.MethodPost, http.MethodGet, http.MethodGet} {
