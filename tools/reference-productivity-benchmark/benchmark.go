@@ -26,7 +26,7 @@ type Environment struct {
 }
 
 type Metrics struct {
-	TTFWCSeconds         float64 `json:"ttfwcSeconds"`
+	TTFWCSeconds         float64 `json:"ttfwcSeconds,omitempty"`
 	HumanInterventions   int     `json:"humanInterventions"`
 	RevalidationRequired int     `json:"revalidationRequired"`
 	RevalidationRun      int     `json:"revalidationRun"`
@@ -125,8 +125,8 @@ func Validate(run Run) error {
 			return fmt.Errorf("%s is required", name)
 		}
 	}
-	if run.Metrics.TTFWCSeconds <= 0 {
-		return fmt.Errorf("ttfwcSeconds must be positive")
+	if run.Metrics.TTFWCSeconds < 0 || (run.Completion.Met && run.Metrics.TTFWCSeconds == 0) {
+		return fmt.Errorf("ttfwcSeconds must be positive when completion is met and must not be negative")
 	}
 	if run.Metrics.TTFWCSeconds > ended.Sub(started).Seconds()+1 {
 		return fmt.Errorf("ttfwcSeconds exceeds the recorded duration")
@@ -237,6 +237,11 @@ func Aggregate(dir string) (Summary, error) {
 		runs := groups[key{taskID, method}]
 		if len(runs) != 3 {
 			return Summary{}, fmt.Errorf("method %s has %d runs; exactly 3 are required", method, len(runs))
+		}
+		for _, run := range runs {
+			if !run.Completion.Met {
+				return Summary{}, fmt.Errorf("task %s method %s runIndex %d did not meet completion; aggregate requires completed runs", taskID, method, run.RunIndex)
+			}
 		}
 		ttfwc := make([]float64, len(runs))
 		interventions := make([]int, len(runs))
