@@ -907,6 +907,8 @@ namespace・roles・examplesの三つ、sessionはallにrowsを加えたセッ�
 - **Rules**: rule ごとに subject・規則の種類（`kind`）・operator・選択済み implementation・scope・入力束縛。
   Operator 規則で実装が未選択なら `(not selected)`、`relation-unique` などの組み込み規則で
   Operator の選択自体が不要なら `(not applicable)` と表示する。ID は canonical 参照で示す。
+  入力束縛とは別に、宣言済みの Operator 署名（JSON の `declaredInputs`）を示す。
+  型、行ごとの指定、宣言上の欠損時の読み替えを表示するが、実際に読んだ値の型や判定結果を示すものではない。
 - **Macro expansions**: どの macro 呼び出しがどの宣言をどの回に生成したか。
   `data Line` のように展開直後の先頭シンボルも示す（JSON の `firstSymbol`）。これは
   名前解決前の表記であり、canonical ID や同一性の根拠ではない。

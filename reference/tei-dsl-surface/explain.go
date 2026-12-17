@@ -70,6 +70,8 @@ type ExplainedRule struct {
 	ScopeRelation string   `json:"scopeRelation,omitempty"`
 	GroupBy       string   `json:"groupBy,omitempty"`
 	Inputs        []string `json:"inputs,omitempty"`
+	// DeclaredInputs is the Operator signature, not the types of observed values.
+	DeclaredInputs []semantic.OperatorInputDeclaration `json:"declaredInputs,omitempty"`
 	// Comparison is a read-only hint about present scalar operands, not a decision.
 	Comparison string         `json:"comparison,omitempty"`
 	Line       int            `json:"line"`
@@ -214,6 +216,7 @@ func explainWorkspace(workspace *Workspace, forms []ExplainedForm, expansions []
 			}
 			inputs = append(inputs, text)
 		}
+		op := workspace.Operators[rule.OperatorID]
 		implementation := workspace.Implementations[rule.OperatorID]
 		explanation.Rules = append(explanation.Rules, ExplainedRule{
 			ID:             string(rule.Rule.ID),
@@ -222,7 +225,8 @@ func explainWorkspace(workspace *Workspace, forms []ExplainedForm, expansions []
 			Kind:           string(rule.Rule.Kind),
 			Operator:       rule.OperatorID,
 			Implementation: implementation,
-			Comparison:     scalarComparison(rule, workspace.Operators[rule.OperatorID], implementation),
+			Comparison:     scalarComparison(rule, op, implementation),
+			DeclaredInputs: append([]semantic.OperatorInputDeclaration(nil), op.Inputs...),
 			Relation:       string(rule.Rule.Relation),
 			ScopeRelation:  rule.ScopeRelation,
 			GroupBy:        rule.GroupBy,
@@ -464,6 +468,20 @@ func (e Explanation) Markdown() string {
 		}
 	}
 	for _, rule := range e.Rules {
+		if len(rule.DeclaredInputs) > 0 {
+			var inputs []string
+			for _, input := range rule.DeclaredInputs {
+				label := input.Name + ": " + string(input.Type)
+				if input.OfEachRow {
+					label += " of each row"
+				}
+				if input.AbsentAs != "" {
+					label += " (declared absent as " + input.AbsentAs + ")"
+				}
+				inputs = append(inputs, label)
+			}
+			fmt.Fprintf(&out, "\n- `%s` declared inputs: %s\n", rule.ID, strings.Join(inputs, "; "))
+		}
 		if rule.Comparison != "" {
 			fmt.Fprintf(&out, "\n- `%s`: `%s` (comparison of present values only)\n", rule.ID, rule.Comparison)
 		}

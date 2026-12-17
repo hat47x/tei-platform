@@ -148,6 +148,16 @@ func TestExplainSourceShowsRuleMeaning(t *testing.T) {
 	if line.ScopeRelation != "demo.ticket.lines" {
 		t.Fatalf("scope=%q", line.ScopeRelation)
 	}
+	if len(note.DeclaredInputs) != 2 || note.DeclaredInputs[0].Name != "value" || note.DeclaredInputs[0].Type != "text" ||
+		note.DeclaredInputs[1].Name != "limit" || note.DeclaredInputs[1].Type != "number" {
+		t.Fatalf("declared inputs must describe the signature, not the bindings: %+v", note.DeclaredInputs)
+	}
+	if len(line.DeclaredInputs) != 2 || !line.DeclaredInputs[0].OfEachRow || line.DeclaredInputs[1].OfEachRow {
+		t.Fatalf("declared input row scope: %+v", line.DeclaredInputs)
+	}
+	if !strings.Contains(explanation.Markdown(), "`demo.line.qty_at_most` declared inputs: value: number of each row; limit: number") {
+		t.Fatal("Markdown omitted the declared signature or its row scope")
+	}
 }
 
 // TestExplainSourceShowsTypeChainsAndValues fixes the type table: values and
