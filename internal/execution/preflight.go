@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"tei/internal/command"
 	"tei/internal/core"
 	"tei/internal/ir"
 	"tei/internal/runlog"
@@ -52,6 +53,12 @@ type PreflightStep struct {
 	Operation string     `json:"operation"`
 	Status    StepStatus `json:"status"`
 	Detail    string     `json:"detail,omitempty"`
+	// InputsNotRead names the supplied values this step's capability does not
+	// declare. A plan has one value map for every step, so a name another step
+	// declares would otherwise be carried here and ignored without a word.
+	// Naming it makes the drop visible; it does not refuse the run, because a
+	// shared map is a legitimate way to drive a plan.
+	InputsNotRead []string `json:"inputsNotRead,omitempty"`
 }
 
 // Preflight is what a plan would do, decided without running anything.
@@ -107,14 +114,25 @@ type Preflight struct {
 	// person reading the answer sees the declaration before running, and the
 	// runner stops an unattended run on it.
 	DeclaredRequirements []DeclaredRequirement `json:"declaredRequirements,omitempty"`
+	// ConcurrencyReason says what the declared concurrency means for this
+	// answer: that another run of the plan is unfinished, that one run at a
+	// time was checked and is free, or that the declaration could not be
+	// checked because no run-record source was supplied. An empty value means
+	// the plan declares no concurrency strategy.
+	ConcurrencyReason string `json:"concurrencyReason,omitempty"`
 	// Delegation is the per-step material a scheduler or an executor
 	// selection reads before it hands work to another execution
 	// environment: which execution class each operation falls into, and
 	// whether that work may be delegated to an environment that answers
 	// only "admitted". It is omitted when the World was not supplied, because
 	// "not read" must not be written as "nothing to delegate".
-	Delegation      []DelegationStep `json:"delegation,omitempty"`
-	AuthorityLimits []string         `json:"authorityLimits"`
+	Delegation []DelegationStep `json:"delegation,omitempty"`
+	// Evidence states what a run of this plan would record, so a person
+	// deciding whether to run can see the record before it exists. It is
+	// derived from what the caller supplied, not from a flag this package
+	// invents: a journal is a journal, a lifecycle store is a store.
+	Evidence        RunEvidence `json:"evidence"`
+	AuthorityLimits []string    `json:"authorityLimits"`
 }
 
 // DelegationStep is one plan operation's delegation material.
@@ -137,6 +155,10 @@ type DelegationStep struct {
 	// Entry names the declared remote binding entry, when the capability
 	// declares one. It is the declaration's own word.
 	Entry string `json:"entry,omitempty"`
+	// Lookup states how a resume of this step would be looked up, when the
+	// step declares a remote binding. A step that runs here has no external
+	// lookup: its receipt is the run journal and the command lifecycle.
+	Lookup *DelegationLookup `json:"lookup,omitempty"`
 }
 
 // PreflightRequest is what a preflight reads. Nothing here writes.
@@ -174,6 +196,25 @@ type PreflightRequest struct {
 	// The zero value states nothing, and a capability declaring receipt or
 	// detailGuard is then reported as unsatisfied instead of assumed met.
 	Supplied SuppliedRequirements
+	// LifecycleStore, when set and Resolve is nil, is where recorded attempts
+	// are read from and where an executed run writes its receipts. The
+	// preflight derives the receipt key from its own run key and attempt
+	// (ReceiptKeys), so a reader built here and a writer built by the runner
+	// from Attempt name the same operation identically. Supplying Resolve
+	// instead keeps the caller in charge of the mapping.
+	LifecycleStore command.StageLifecycle
+	// Values are the operation input values the caller would run with, keyed
+	// by input name. They are read only to report, per step, which supplied
+	// names that step's capability does not declare: a step carries only
+	// what it declares, so the rest would be ignored without a word. An
+	// empty map reports nothing, which is "not checked" rather than "every
+	// value is read".
+	Values map[string]string
+	// InFlight, when set, answers which runs of this plan are still unfinished.
+	// A plan declaring `concurrency singleton` uses it to report a conflict;
+	// without it the answer says the declaration was not checked, which is
+	// different from "checked and free".
+	InFlight RunRecords
 }
 
 // PreflightRun decides what the plan would do, without doing it.
@@ -226,6 +267,14 @@ func PreflightRun(req PreflightRequest) (Preflight, error) {
 	out.Action = string(decision.Action)
 	out.Attempt = decision.Attempt
 	out.FenceEpoch = decision.FenceEpoch
+	out.Evidence = runEvidenceFor(out, req.Journal != nil, req.LifecycleStore != nil)
+	// The resolver asks about the attempt that actually sent each unresolved
+	// step, which the record carries. The latest attempt is not always the
+	// sender: an attempt may only look and stop again.
+	resolve := req.Resolve
+	if resolve == nil && req.LifecycleStore != nil {
+		resolve = ResolveFromReceipts(req.LifecycleStore, out.RunKey, last, found)
+	}
 	out.Decision = decision.Reason
 
 	// A refusal decided nothing about the operations. Listing them as ready
@@ -289,8 +338,8 @@ func PreflightRun(req PreflightRequest) (Preflight, error) {
 			// answers are reported, not acted on: this preflight never settles
 			// a step, never clears the unresolved record, and never claims the
 			// run may proceed past it.
-			if req.Resolve != nil {
-				outcome, resolveErr := req.Resolve(context.Background(), operation)
+			if resolve != nil {
+				outcome, resolveErr := resolve(context.Background(), operation)
 				switch {
 				case resolveErr != nil:
 					detail := reasonUnresolvedEffect + " (the lookup failed: " + resolveErr.Error() + ")"
@@ -359,7 +408,40 @@ func PreflightRun(req PreflightRequest) (Preflight, error) {
 		out.Steps = append(out.Steps, PreflightStep{Operation: string(operation), Status: StepReady})
 	}
 
+	// A step carries only the inputs its capability declares, so a value
+	// supplied for another step would otherwise be dropped without a word.
+	// The report names it; it does not refuse the run, because one shared
+	// map driving several steps is a legitimate way to call a plan.
+	if len(req.Values) > 0 {
+		for i := range out.Steps {
+			capability, ok := declaredCapabilityPointer(req.World, core.CanonicalID(out.Steps[i].Operation))
+			if !ok {
+				continue
+			}
+			out.Steps[i].InputsNotRead = InputsNotReadByStep(capability, req.Values)
+		}
+	}
+
+	// The run may start when no stop condition holds; the declared concurrency
+	// is then checked with the same rule the runner applies, so a preflight
+	// that says runnable and a runner that refuses would be a defect here.
 	out.Runnable = out.StopAt == ""
+	concurrency, err := checkSingleton(plan, out.RunKey, req.InFlight)
+	if err != nil {
+		return out, err
+	}
+	switch {
+	case concurrency.conflict != "":
+		out.ConcurrencyReason = concurrency.conflict
+		out.Runnable = false
+	case concurrency.notChecked != "":
+		// The declaration could not be verified. The rest of the answer is
+		// still the answer; this one question is reported as unasked rather
+		// than answered, and the runner refuses to start on it.
+		out.ConcurrencyReason = concurrency.notChecked
+	case plan.Concurrency == "singleton":
+		out.ConcurrencyReason = "the plan declares one run at a time and no other run of it is unfinished"
+	}
 	return out, nil
 }
 
