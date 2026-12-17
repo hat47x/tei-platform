@@ -41,7 +41,7 @@ func TestDslAndNotebookEvaluateObservedPostgresQuantities(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			envelope, observed := runRowScopedProductView(t, binary, tc.workspace, tc.order)
 			if observed.code != 0 || !envelope.OK || envelope.Result == nil || envelope.Result.Coverage != tc.coverage || envelope.Result.PerRelation["sales.order.lines.quantity_at_most_5"] != tc.state {
-				t.Fatalf("view did not return the expected complete decision for order %s: exit=%d", tc.order, observed.code)
+				t.Fatalf("view did not return the expected decision for order %s: want %s coverage and %s state; exit=%d result=%+v", tc.order, tc.coverage, tc.state, observed.code, envelope.Result)
 			}
 			var wire struct {
 				Result struct {
@@ -56,6 +56,9 @@ func TestDslAndNotebookEvaluateObservedPostgresQuantities(t *testing.T) {
 			}
 			if err := json.Unmarshal([]byte(observed.stdout), &wire); err != nil {
 				t.Fatal(err)
+			}
+			if wire.Result.Rows == nil {
+				t.Fatal("view omitted the rows array; an observed empty relation must be explicit")
 			}
 			seen := map[string]bool{}
 			var dslCSV, notebookCSV strings.Builder
