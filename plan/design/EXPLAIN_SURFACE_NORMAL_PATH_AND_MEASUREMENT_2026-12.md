@@ -16,7 +16,7 @@ PR #8883（`tei dsl -explain` の説明面）を起点に、**製品の正規観
 | 事項 | 実測 |
 | --- | --- |
 | `tei source-index` | **main にある**（`cmd/tei/source_index.go`）。product の正規観測路 |
-| `tei dsl` / `reference/tei-dsl-surface` | **main に未統合**。Draft PR #8883 の `feat/dsl-comprehension-20261215` にあり、branch HEAD は作業時に `b161d12136`（未 push の計画整理を含む） |
+| `tei dsl` / `reference/tei-dsl-surface` | **main に未統合**。Draft PR #8883 の `feat/dsl-comprehension-20261215` にある。2026-12-18 の当該測定準備時点の branch HEAD は `d7560532b6` である。
 | 説明面の引用 | `ExplainWorkspace` は `LoadWorkspace` が添付した `SourceIndex` を引用する（artifact パス・byte fingerprint・byte range・role） |
 | 初見者向け Operator 入力説明 | `ExplainOperatorInputsSeparateContractFromRuleBinding` が、宣言契約と規則割当の型・行範囲・欠損政策・if-presentを、手書き期待で区別する。JSON契約も `TestDslCommandExplainJSONWritesThePacket` で照合 |
 | 正規観測路との一致 | `TestExplainCitationAgreesWithTheSourceIndexCommand` が、説明 CLI と `tei source-index` を別プロセスで実行して citation を照合。実 workspace の `semantic-operator` も正規路で読める |
