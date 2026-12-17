@@ -961,7 +961,12 @@ func (s *Shell) explain(fields []string) (ShellExit, error) {
 		if err != nil {
 			return ShellError, err
 		}
-		explanation = ExplainSource(data)
+		if strings.HasSuffix(path, ".md") {
+			forms, readErr := ReadMarkdown(string(data))
+			explanation = explainReadResult(forms, readErr)
+		} else {
+			explanation = ExplainSource(data)
+		}
 	} else {
 		explanation = ExplainWorkspace(s.Workspace)
 	}

@@ -3010,6 +3010,34 @@ func TestShellExplainShowsTheReviewPacket(t *testing.T) {
 	}
 }
 
+func TestShellExplainReadsMarkdownTables(t *testing.T) {
+	var out bytes.Buffer
+	shell := &Shell{Out: &out}
+	exit, err := shell.Execute(":explain " + filepath.Join("fixtures", "data-table.tei.md"))
+	if exit != ShellOK || err != nil {
+		t.Fatalf("exit=%v err=%v\n%s", exit, err, out.String())
+	}
+	for _, want := range []string{"| 3 | 16 | `data` |", "`sales.order_line`"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("packet lacks %q:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestShellExplainKeepsMarkdownCellDiagnostic(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "broken.tei.md")
+	source := "<!-- tei: data D in demo -->\n| attribute | type |\n| --- | --- |\n| a | string |\n"
+	if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	shell := &Shell{Out: &out}
+	exit, _ := shell.Execute(":explain " + path)
+	if exit != ShellError || !strings.Contains(out.String(), "| 4 | 7 | `E_DATA_TABLE_PARSE` |") {
+		t.Fatalf("exit=%v packet:\n%s", exit, out.String())
+	}
+}
+
 // TestShellExplainARefusedFileKeepsTheDiagnostics drives :explain on a refused
 // source file: the packet is printed and the command reports the refusal, so
 // the reviewer sees where the source broke without a second run.

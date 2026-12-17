@@ -15,6 +15,7 @@ package dslsurface
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -105,9 +106,14 @@ type Explanation struct {
 // refusal is and what the reader had understood before it.
 func ExplainSource(source []byte) Explanation {
 	forms, readErr := Read(source)
+	return explainReadResult(forms, readErr)
+}
+
+func explainReadResult(forms []Form, readErr error) Explanation {
 	if readErr != nil {
 		explanation := Explanation{Forms: explainForms(forms), Citations: "reader"}
-		if diagnostics, ok := readErr.(*Diagnostics); ok {
+		var diagnostics *Diagnostics
+		if errors.As(readErr, &diagnostics) {
 			explanation.Diagnostics = append(explanation.Diagnostics, diagnostics.Sorted()...)
 		} else {
 			explanation.Diagnostics = append(explanation.Diagnostics, Diagnostic{Code: "E_READ", Message: readErr.Error()})

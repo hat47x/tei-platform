@@ -923,6 +923,8 @@ namespace・roles・examplesの三つ、sessionはallにrowsを加えたセッ�
 Shell の `:explain [file]` と製品 CLI の `tei dsl -explain [-json]` がこの面への
 入口である。`-explain` は `-decide`/`-project` より先に答え、拒否された Source も
 診断付きで出力して exit 1 を返す。
+Shell の `:explain fixtures/data-table.tei.md` は Markdown の Data 表も読み、
+Data 名の原文位置を示す。不正な型セルは診断欄でその行・列を示し、コマンドを拒否する。
 
 **位置は製品の Source Index を引用する（第二の意味正本にしない）**: 製品 Workspace を
 読んだ場合、説明面は製品の正本である `internal/sourceindex` から artifact の
