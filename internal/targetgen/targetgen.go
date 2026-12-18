@@ -1194,10 +1194,14 @@ func Generate(opts Options) (Application, error) {
 	for _, rule := range chosen {
 		loweredIDs[core.CanonicalID(rule.ID)] = true
 	}
+	components, bindings, err := workspace.ReadStandardDeclarations(loaded)
+	if err != nil {
+		return Application{}, err
+	}
 	standardFunctions, standardInputs, err := standardComponentReading(standardComponentLoad{
 		world:      loaded.World,
-		components: loaded.StandardComponents,
-		bindings:   loaded.StandardBindings,
+		components: components,
+		bindings:   bindings,
 	}, loweredIDs)
 	if err != nil {
 		return Application{}, err

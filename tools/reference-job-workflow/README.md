@@ -63,6 +63,7 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-observe -submission <run>/
 | `runKey` | `fixed`（同じ値）か `business-date`（occurrence の現地日付）。同じキーの実行は一つの run として扱い、再開判定はこのキーで引く |
 | `schedule` | `manual`・`interval`（`every` と `timeZone` が必須）・`daily`（`at` と必須の `timeZone`）・`cron`（5欄の式と必須の `timeZone`）。`catchUp` は取りこぼした occurrence を全部実行する（既定は最新だけ）。`overlap` は `forbid`（既定、ロックを取る）か `allow` |
 | `dependsOn` | 依存する step ID。循環・未知の ID は設計時に拒否 |
+| `limits.maxParallel` | 省略・`0`・`1` は直列。`2..32` は依存レベル内の局所並列上限。値は定義 digest に含まれ、再開時の変更は `DEFINITION_CHANGED` |
 | step `kind` | `etl`・`command`・`tei`・`eki` |
 | `outputs` | その step が作るはずのファイル。無い・digest が変わった場合は verify が問題として名指す |
 
@@ -79,12 +80,15 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-observe -submission <run>/
 ## 実行と journal
 
 - 実行は `runDirRoot/<runKey>/attempt-<n>/` に書きます。ETL の公開ディレクトリは step の `outDir` です。
-- 履歴は `-journal` の JSON Lines です。1 attempt は開始時・step 完了ごと・最終 verdict の複数レコードとして追記され、各追記は `fsync` します。途中で落ちた場合は最後の record が `running` のまま残り、再開の判断材料になります。
+- 履歴は `-journal` の JSON Lines です。1 attempt は開始時・有界な実行群の前後・最終 verdict の複数レコードとして追記され、各追記は `fsync` します。途中で落ちた場合、開始済みの記録は `running` のまま残り、未開始の後続chunkは `not-reached` です。
 - `-journal` は必須です。履歴の無い実行は、後の attempt が何が起きたかを知れません。
 - 同じ run key の既存 attempt がある場合、`-resume` なしでは拒否します（完了済みの再実行も拒否）。`-resume` は定義 digest（意味の版）が同じときだけ進みます。`description` は digest に入らないため、説明文の修正だけでは再開を妨げません。
 - 同じ journal に対して同時に走れる attempt は一つです（`<journal>.run.lock`、`O_EXCL`、24時間で stale）。tick のスケジュールロックとは別です。
 - journal の末尾が書き込み途中で切れた場合、その末尾の不完全な1行だけを読み飛ばします。それ以外の壊れた行は履歴の破損として拒否します。
-- `limits.maxDuration` は実行全体の期限として実際に適用されます（step の `timeout` との短い方）。
+- `limits.maxDuration` は実行全体の期限として実際に適用されます（step の `timeout` との短い方）。`limits.maxParallel` は省略・`0`・`1`なら直列、`2..32`なら依存レベル内の上限です。この値は定義digestに含まれ、resume時に変えると`DEFINITION_CHANGED`になります。
+
+`maxParallel` は一プロセス・一 attempt 内の実行上限であり、worker pool・分散実行・Host間排他ではありません。`design` と `run` は `execution.mode` と実効上限を返します。並列化では宣言済みファイル出力およびETL公開ディレクトリの同一/入れ子衝突を開始前に拒否します。パス比較は既存の symlink prefix を解決し、Windows の未作成 leaf output 同士は事前に同一性を証明できない場合に安全側で衝突扱いにします。独立stepは固定幅chunk単位で `running` と結果をjournalへfsyncし、失敗後はchunkの兄弟を待って後続chunk/依存レベルを開始しません。停電・kill時に `running` 記録のstepは副作用が不明としてresumeで解決が必要です。
+
 
 ### 再開の規則
 
@@ -92,7 +96,7 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-observe -submission <run>/
 | --- | --- |
 | `complete` | 拒否（`RUN_COMPLETED`） |
 | 定義 digest が違う | 拒否（`DEFINITION_CHANGED`） |
-| step が `unknown`（効果が適用されたか不明） | 拒否。`-resolve <step>=applied\|not-applied` で解消したときだけ進む（`applied` は再実行せず引き継ぐ） |
+| step が `unknown`（効果が適用されたか不明） | 拒否。`-resolve <step>=applied\|not-applied` で解消したときだけ進む。`applied` は再実行せず引き継ぐが、宣言出力がある場合は前 attempt の出力観測記録と、期待パスでの現在の digest・byte 数がすべて一致する必要がある。証拠が欠落・読取不能・変更済みなら `OUTPUT_CHANGED` で拒否し、解決指定で証拠を作らない |
 | step が `running`（効果の直後に落ちた） | コマンド等は `unknown` と同じく照会が必要。ETL の純粋変換だけは安全に実行し直す |
 | step が `succeeded` | 出力を再観測し、digest・byte 数が一致したときだけ引き継ぐ。変わっていれば拒否（`OUTPUT_CHANGED`） |
 | step が `failed` | その step から実行し直す |
@@ -131,7 +135,9 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-observe -submission <run>/
 - `manual` は `tick` が拒否します。
 - 重なり: `overlap=forbid` は `state-dir/jobflow.lock` を `O_EXCL` で取ります。取れなければ occurrence を `skipped` として報告し、失敗にはしません。`-stale-after` を超えたロックだけを stale として取り替えます。
 - 状態は `state-dir/schedule-state.json` に原子的に書きます（`tmp` → `rename`）。
-- 失敗した occurrence では状態を進めません。次の `tick` は同じ occurrence を `-resume` で続けます。unknown 効果が残る場合は照会が要るため、その occurrence は operator が解消するまで止まります。
+- **選択は日付カーソルです。** `tick` は前回の occurrence と `catchUp` から due を選びます。状態が無い初回と `catchUp=false` は最新の取りこぼし1回だけを選び、履歴を全再生しません。
+- 失敗した occurrence では状態を進めません。ただし**次の `tick` が必ず同じ occurrence を選ぶとは限りません**。選択規則が最新1回へ切り詰める場合、未確定の古い occurrence は選択から外れ得ます。未確定の occurrence の存在は `status`/journal で別に確認し、業務日付を明示した呼び出しや operator の照会で解消します。この選択規則を、未確定回を見失わないことの証明にはしません。
+- `tick` の状態・表示・終了コードは、業務完了の証拠ではありません。unknown 効果が残る occurrence は、operator が照会で解消するまで進めてはなりません。
 - `tick` はデーモンではありません。`-now` で評価時刻を固定でき、`-dry-run` は実行せず due だけ返します。
 
 ## EKI 連携
@@ -203,6 +209,20 @@ tei run-plan -workspace <fixture> -run-plan monthly_close \
 - jobflow の run は `complete`、step は `succeeded`。DB接続は step の標準出力として観測され、jobflow自身はDBを読み書きしない。
 - **観測していないこと**: 実運用DB、書込み、`-execute` 経路、EKIの実行結果。3行はこの試行のfixtureが作った表である。
 
+## 汎用ワークロードの参照例（map/reduce）
+
+業務バッチ以外にも同じ機構が使えることを示す参照例が `examples/map-reduce/job.json` です。12 個の決定的な数値 shard を `limits.maxParallel=4` で並列に処理し、依存する reduce step が shard の件数を確認して合計を書きます。業務データ・DB・外部 Effect は扱いません。
+
+```text
+go run ./tools/reference-job-workflow/cmd/jobflow run \
+  -spec tools/reference-job-workflow/examples/map-reduce/job.json \
+  -journal /tmp/map-reduce.jsonl -run-dir-root /tmp/map-reduce-runs
+```
+
+- 合計の期待値は `mapreduce_example_test.go` が独立に計算します（example program の自己申告を使いません）。
+- `TestMapReduceResumeCarriesAnAppliedShardAfterAPartialFailure` は、shard が出力を書いた後に失敗したケースを再現します。`-resolve <step>=applied` は前 attempt の宣言出力の観測と現在の再観測が一致するときだけ引き継ぎ、成功の受領記録が無いことを「未適用」とみなしません。
+- ここで示すのは DAG・bounded parallel・journal・出力証拠・再開の参照実装上の動作です。分散 worker、複数 host の排他、EKI の実行結果、科学計算や生成AI処理の実運用性能は主張しません。
+- **未実装の制約**: carried step の出力は前 attempt の run directory に残ります。再開した attempt の `{{runDir}}` は新しい試行のディレクトリを指すため、carry された出力を後続 step が `{{runDir}}` 経由で読む経路はありません（例の resume 試験は単一 shard で、この制約を跨がない）。試行を跨ぐ成果物の参照は未設計です。
 ## この版で未実施のこと
 
 - EKI Task の実行完了・結果 body の受領・業務結果への昇格（受理の観測まで。`eki-control` を起動しての 202 は上で実測済み）
