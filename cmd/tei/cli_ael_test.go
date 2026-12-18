@@ -95,6 +95,45 @@ func TestAELCheckTextNamesLocation(t *testing.T) {
 	}
 }
 
+// TestAELCheckTextNamesTheNestedModulesItDidNotScan separates "clean" from
+// "read": a count alone does not say which trees the scan skipped, and a
+// declaration can own a path that contains another module. The rendering must
+// name the skipped directories, and must not invent the line when there are
+// none.
+func TestAELCheckTextNamesTheNestedModulesItDidNotScan(t *testing.T) {
+	var out bytes.Buffer
+	writeAELCheckText(&out, ael.Report{
+		Kind:        ael.CheckKind,
+		Root:        "fixture",
+		Module:      "tei",
+		Declaration: ael.DeclarationRef{Path: "ael/fixture.json", Digest: "sha256:00", Name: "fixture"},
+		Scope: ael.ScanScope{
+			Roots:         []string{"."},
+			NestedModules: []string{"cmd/studio", "tools/plugin-registry"},
+		},
+		Status:   "clean",
+		Findings: []ael.Finding{},
+	})
+	text := out.String()
+	if !strings.Contains(text, "nested-modules-not-scanned: cmd/studio, tools/plugin-registry") {
+		t.Fatalf("text report does not name the skipped nested modules:\n%s", text)
+	}
+
+	out.Reset()
+	writeAELCheckText(&out, ael.Report{
+		Kind:        ael.CheckKind,
+		Root:        "fixture",
+		Module:      "tei",
+		Declaration: ael.DeclarationRef{Path: "ael/fixture.json", Digest: "sha256:00", Name: "fixture"},
+		Scope:       ael.ScanScope{Roots: []string{"."}},
+		Status:      "clean",
+		Findings:    []ael.Finding{},
+	})
+	if strings.Contains(out.String(), "nested-modules-not-scanned") {
+		t.Fatalf("text report invented a skipped-module line with none:\n%s", out.String())
+	}
+}
+
 // TestAELVerifyReportsFailure fixes the verify contract: a declared command
 // whose exit code contradicts the declaration exits 1 and names the failure.
 func TestAELVerifyReportsFailure(t *testing.T) {
