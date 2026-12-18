@@ -1,0 +1,14 @@
+persist purchase_core.purchase_request {
+    database purchase_core
+    semantic purchase.purchase_request
+    table public.supply_coverage_purchase_requests
+
+    column purchase.purchase_request.request_id -> request_id storage varchar required
+    column purchase.purchase_request.item_code -> item_code storage varchar required
+    column purchase.purchase_request.unit -> unit storage varchar required
+    column purchase.purchase_request.requested_version -> requested_version storage varchar required
+    column purchase.purchase_request.quantity -> quantity storage int64 required
+    column purchase.purchase_request.sourced_from -> sourced_from storage varchar required
+
+    primary-key purchase.purchase_request.request_id
+}

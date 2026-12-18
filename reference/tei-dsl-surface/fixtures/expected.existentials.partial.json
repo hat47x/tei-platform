@@ -1,0 +1,19 @@
+{
+  "rows.existentials.partial.json": {
+    "demo.line.any_above": {
+      "state": "satisfied",
+      "reason": "witness-in-rows",
+      "coverage": "partial"
+    },
+    "demo.line.any_below": {
+      "state": "undecided",
+      "reason": "rows-partially-read",
+      "coverage": "partial"
+    },
+    "demo.line.any_outside": {
+      "state": "satisfied",
+      "reason": "witness-in-rows",
+      "coverage": "partial"
+    }
+  }
+}

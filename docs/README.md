@@ -26,10 +26,12 @@
 | 実際に動かす | [TEIを動かす](getting-started.md) | [現在の実装状況](status.md) |
 | 小さい例から順に試す | [実行できる例](../examples/README.md) | [TEIを動かす](getting-started.md) |
 | 新しい案件を始める | [案件を始めるためのテンプレート](../templates/README.md) | [TEIを動かす](getting-started.md) |
+| 既存のデータベースから少しずつTEIへ寄せる | [既存データベースから少しずつTEIへ寄せる](adopting-an-existing-database.md) | [現在の実装状況](status.md) |
 | 設計資産をフィーチャ単位に分け、初見者の読み順を得る | [設計資産をフィーチャ単位に分ける](project-index.md) | [設計資産のフィーチャ単位モジュール化](../plan/design/PROJECT_INDEX_AND_FEATURE_MODULES_2026-12.md) |
 | 自分のプログラムや道具から使う | [外から使える入口](public-surface.md) | [実行できる例](../examples/README.md) |
 | 規則を一つ足して答えが変わるのを確かめる | [はじめての一変更](first-change.md) | [いま進めること](../plan/NOW.md) |
 | 足した規則を書き換えて答えが変わるのを確かめる | [二回目の変更](second-change.md) | [はじめての一変更](first-change.md) |
+| TEI DSL の説明面で規則の誤りを見つけられるかを調べる | [説明面の測定手順](dsl-explanation-measurement-protocol.md) | [参照実装の説明面](../reference/tei-dsl-surface/README.md#explanation初見のレビュー面) |
 | 出荷する Operator の実装を一つ足す | [Operator 実装の追加手順](adding-an-operator.md) | [規則の正規形とOperator署名](../plan/design/RULE_NORMAL_FORM_AND_OPERATOR_SIGNATURE_DECISION_2026-11.md) |
 | 業務の判断を決定表として書き、確かめる | [決定表を書く・読む・確かめる](decision-table-authoring.md) | [BRMS決定表の設計記録](../plan/design/BRMS_DECISION_ANALYSIS_INTEGRATION_2026-11.md) |
 | 実PostgreSQLの試験をローカルで再現する | [実PostgreSQLスイートのローカル実行](postgres-local-suites.md) | [CIの実PostgreSQL試験](../.github/workflows/tei-postgres-unrun-suites-ci.yml) |

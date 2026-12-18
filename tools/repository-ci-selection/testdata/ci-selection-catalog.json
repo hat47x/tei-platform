@@ -168,6 +168,13 @@
     },
     {
       "workflow": "tei-browse-read-postgres-ci.yml",
+      "pattern": "^TestARealPostgresUniqueViolationClassifiesAsBusinessRejection$",
+      "tests": [
+        "TestARealPostgresUniqueViolationClassifiesAsBusinessRejection"
+      ]
+    },
+    {
+      "workflow": "tei-browse-read-postgres-ci.yml",
       "pattern": "^TestBrowseListPageShowsTheRealRowsInARealBrowser$",
       "tests": [
         "TestBrowseListPageShowsTheRealRowsInARealBrowser"
@@ -626,16 +633,6 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "TestStorePersistsStagesAcrossReconnect|TestRowLockBlocksASecondWriter|TestTwoProcessesCannotBothDispatch|TestTwoProcessesCannotBothTakeOver",
-      "tests": [
-        "TestRowLockBlocksASecondWriter",
-        "TestStorePersistsStagesAcrossReconnect",
-        "TestTwoProcessesCannotBothDispatch",
-        "TestTwoProcessesCannotBothTakeOver"
-      ]
-    },
-    {
-      "workflow": "tei-postgres-unrun-suites-ci.yml",
       "pattern": "TestTheGeneratedApplicationReadsRealRows|TestTheGeneratedApplicationRefusesWithoutAConnectionString|TestTheGeneratedApplicationRefusesAMissingRequiredInput|TestTheGeneratedApplicationAgreesWithTheProductReadPath|TestTheGeneratedServerReadsRealRowsOverHTTP|TestTheGeneratedServerWithoutAReaderOffersNoRead|TestTheGeneratedApplicationRefusesAnotherDatabase|TestTheGeneratedApplicationRefusesADuplicatedResultColumn",
       "tests": [
         "TestTheGeneratedApplicationAgreesWithTheProductReadPath",
@@ -743,14 +740,15 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestAnExistentialRowRuleIsDecidedFromRowsUnderPartialRead$|^TestAnExistentialRowRuleIsDecidedFromPostgreSQLRowsUnderPartialRead$|^TestD1TheSameRequirementAnswersTheSameOnPostgreSQL$|^TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders$|^TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders$",
+      "pattern": "^TestAnExistentialRowRuleIsDecidedFromPostgreSQLRowsUnderPartialRead$|^TestAnExistentialRowRuleIsDecidedFromRowsUnderPartialRead$|^TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders$|^TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders$|^TestD1TheSameRequirementAnswersTheSameOnPostgreSQL$",
       "tests": [
         "TestAnExistentialRowRuleIsDecidedFromPostgreSQLRowsUnderPartialRead",
         "TestAnExistentialRowRuleIsDecidedFromRowsUnderPartialRead",
         "TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders",
         "TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders",
         "TestD1TheSameRequirementAnswersTheSameOnPostgreSQL"
-      ]
+      ],
+      "package": "internal/driver/validationread"
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
@@ -761,7 +759,7 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement$|^TestCLIAppliesADeclaredEffectToRealPostgres$|^TestCallableFunctionReadsRealPostgresThroughTheComposedExecutor$|^TestCallableRealizationReadsThroughTheProductViewPath$|^TestCheckRowsJudgesARelationsOwnRowsFromTheCli$|^TestCheckRowsStatesTheDatabaseBoundItApplied$|^TestDBCallBindsTypedDateInputOnRealPostgres$|^TestDBCallBindsTypedDecimalInputOnRealPostgres$|^TestDBCallReadsAndRefusesAWriteThroughReadOnlyTransaction$|^TestDBCallablesChecksDeclarationsAgainstRealPostgres$|^TestDBCallablesListsExistingRoutinesOnRealPostgres$|^TestDBMeasureCommandMeasuresBothFormsOnRealPostgres$|^TestPlanningADeleteActionChangeNeedsTheObservationAwareEntryPoint$|^TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings$|^TestTEIsOwnStoreWritesRowsItsOwnRowCheckReads$|^TestTheCLIConfirmsTheResultInTheSameTransaction$|^TestTheCLIRunsACollectionSaveThroughTheStudioComposition$|^TestTheCollisionIsRefusedFromARealPostgresCatalog$|^TestTheReceiptIdentityNamesTheWholeTarget$|^TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows$|^TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase$|^TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck$",
+      "pattern": "^TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement$|^TestCLIAppliesADeclaredEffectToRealPostgres$|^TestCallableFunctionReadsRealPostgresThroughTheComposedExecutor$|^TestCallableRealizationReadsThroughTheProductViewPath$|^TestCheckRowsJudgesARelationsOwnRowsFromTheCli$|^TestCheckRowsStatesTheDatabaseBoundItApplied$|^TestDBCallBindsTypedDateInputOnRealPostgres$|^TestDBCallBindsTypedDecimalInputOnRealPostgres$|^TestDBCallReadsAndRefusesAWriteThroughReadOnlyTransaction$|^TestDBCallablesChecksDeclarationsAgainstRealPostgres$|^TestDBCallablesListsExistingRoutinesOnRealPostgres$|^TestDBMeasureCommandMeasuresBothFormsOnRealPostgres$|^TestLegacySchemaAdoptionPlanReportsEveryCoverageState$|^TestPlanningADeleteActionChangeNeedsTheObservationAwareEntryPoint$|^TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings$|^TestTEIsOwnStoreWritesRowsItsOwnRowCheckReads$|^TestTheCLIConfirmsTheResultInTheSameTransaction$|^TestTheCLIRunsACollectionSaveThroughTheStudioComposition$|^TestTheCollisionIsRefusedFromARealPostgresCatalog$|^TestTheReceiptIdentityNamesTheWholeTarget$|^TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows$|^TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase$|^TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck$",
       "tests": [
         "TestBothFormsReturnTheSameExpectedRowsAndReportASmallMeasurement",
         "TestCLIAppliesADeclaredEffectToRealPostgres",
@@ -775,6 +773,7 @@
         "TestDBCallablesChecksDeclarationsAgainstRealPostgres",
         "TestDBCallablesListsExistingRoutinesOnRealPostgres",
         "TestDBMeasureCommandMeasuresBothFormsOnRealPostgres",
+        "TestLegacySchemaAdoptionPlanReportsEveryCoverageState",
         "TestPlanningADeleteActionChangeNeedsTheObservationAwareEntryPoint",
         "TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings",
         "TestTEIsOwnStoreWritesRowsItsOwnRowCheckReads",
@@ -785,7 +784,8 @@
         "TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows",
         "TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase",
         "TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck"
-      ]
+      ],
+      "package": "cmd/tei"
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
@@ -1170,6 +1170,17 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestRowLockBlocksASecondWriter$|^TestStorePersistsStagesAcrossReconnect$|^TestTwoProcessesCannotBothDispatch$|^TestTwoProcessesCannotBothTakeOver$",
+      "tests": [
+        "TestRowLockBlocksASecondWriter",
+        "TestStorePersistsStagesAcrossReconnect",
+        "TestTwoProcessesCannotBothDispatch",
+        "TestTwoProcessesCannotBothTakeOver"
+      ],
+      "package": "internal/command/lifecyclepg"
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
       "pattern": "^TestSecondChangeGuideRewritesTheRuleEndToEnd$",
       "tests": [
         "TestSecondChangeGuideRewritesTheRuleEndToEnd"
@@ -1239,7 +1250,8 @@
       "pattern": "^TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres$",
       "tests": [
         "TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres"
-      ]
+      ],
+      "package": "internal/studiohost"
     },
     {
       "workflow": "tei-ra2-browse-disposable-postgres.yml",
@@ -1860,6 +1872,7 @@
       "TestFirstWebAcceptsARuleChangeEndToEnd/before",
       "TestFirstWebAcceptsARuleChangeEndToEnd/before/chrome-dom",
       "TestIndependentWarehouseDataFormThroughProductView",
+      "TestLegacySchemaAdoptionPlanReportsEveryCoverageState",
       "TestMigrationApplyRefusesADestructivePlanAgainstRealPostgres",
       "TestMigrationApplyRefusesAStalePlanAgainstRealPostgres",
       "TestMigrationApplyRunsAPlanAgainstRealPostgres",

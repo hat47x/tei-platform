@@ -59,6 +59,26 @@ func TestGenerateEmitsTheAnchoredSortedExpression(t *testing.T) {
 	}
 }
 
+func TestGeneratePreservesEachInvocationWithTheSameSelector(t *testing.T) {
+	first := generateFixture()
+	second := strings.NewReplacer("name: suites", "name: race suites", "-count=1", "-race -count=2", "15m", "5m", "./cmd/tei", "./internal/execution").Replace(first)
+	got, err := Generate(first+second, []selection{{Pattern: "TestB|TestA", Tests: []string{"TestA", "TestB"}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.ReplaceAll(first+second, "TestB|TestA", "^TestA$|^TestB$")
+	if got != want {
+		t.Fatalf("generation changed more than the selector:\n%s", got)
+	}
+}
+
+func TestGenerateRejectsMismatchedCommandSelector(t *testing.T) {
+	body := strings.Replace(generateFixture(), "-run 'TestB|TestA'", "-run 'TestDifferent'", 1)
+	if _, err := Generate(body, []selection{{Pattern: "TestB|TestA", Tests: []string{"TestA", "TestB"}}}, nil); err == nil {
+		t.Fatal("generator accepted a command whose selector disagrees with its marker")
+	}
+}
+
 // TestGenerateReachesAFixedPoint is the property that makes `-write` safe to
 // run twice: the second pass finds the region by the new marker and produces
 // the same text.
@@ -150,17 +170,19 @@ func TestCanonicalExpressionAnchorsEveryName(t *testing.T) {
 }
 
 // TestCommittedWorkflowsMatchTheGeneratedSelections is the guard the issue asks
-// for: every marked region in a committed workflow must equal what the catalog
-// generates, so a hand edit inside a region fails instead of drifting silently.
+// for: every marked region in a committed workflow must equal what the committed
+// catalog generates, so a hand edit inside a region fails instead of drifting
+// silently. The catalog is the input here, not a projection rebuilt from the
+// workflows (#8515 PR3).
 func TestCommittedWorkflowsMatchTheGeneratedSelections(t *testing.T) {
 	root := filepath.Join("..", "..")
-	built, _, err := build(root)
+	committed, err := unmarshaledCatalog(filepath.Join("testdata", "ci-selection-catalog.json"))
 	if err != nil {
-		t.Fatalf("build: %v", err)
+		t.Fatalf("read the committed catalog: %v", err)
 	}
 	byWorkflow := map[string][]selection{}
 	marked := map[string]bool{}
-	for _, part := range built.Selections {
+	for _, part := range committed.Selections {
 		byWorkflow[part.Workflow] = append(byWorkflow[part.Workflow], part)
 	}
 	paths, err := filepath.Glob(filepath.Join(root, ".github", "workflows", "*.yml"))
@@ -178,7 +200,7 @@ func TestCommittedWorkflowsMatchTheGeneratedSelections(t *testing.T) {
 		}
 		workflow := filepath.Base(path)
 		marked[workflow] = true
-		generated, genErr := Generate(body, byWorkflow[workflow], built.RequiredByWorkflow[workflow])
+		generated, genErr := Generate(body, byWorkflow[workflow], committed.RequiredByWorkflow[workflow])
 		if genErr != nil {
 			t.Fatalf("%s: %v", workflow, genErr)
 		}
@@ -278,11 +300,7 @@ func TestRequiredRegionMustBeTerminated(t *testing.T) {
 // workflow's `-run` expressions, otherwise the job waits for a test it never
 // runs and a SKIP looks like success.
 func TestEveryRequiredNameIsSelectedByItsWorkflow(t *testing.T) {
-	root := filepath.Join("..", "..")
-	built, _, err := build(root)
-	if err != nil {
-		t.Fatalf("build: %v", err)
-	}
+	built := repositoryCatalog(t).catalog
 	if len(built.RequiredByWorkflow) == 0 {
 		t.Fatal("no workflow carries a required region; the guard would pass without checking anything")
 	}

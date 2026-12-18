@@ -13,7 +13,7 @@ CI の試験選択は**正規表現**であるため、YAML を読んで「こ�
 
 この道具は、それらの式を**リポジトリの試験名の目録**に対して評価し、展開した選択を1ファイル（`testdata/ci-selection-catalog.json`）へ書く。レビューは1ファイルを読めばよく、`-run` を単一源から生成する次の段階（[#8515](https://github.com/hat47x/tei-platform/issues/8515)）には、まず現状を写したカタログが要る。
 
-**旗を付けない既定の実行は何も変えない。** カタログを書くのは `-catalog-out`、コミット済みの写しと比べるのは `-check` である。**ワークフローの `-run` と `required=` を書き換えるのは `-generate` だけで**、対象はマーカーで囲んだ領域に限る（下記の「生成」の節）。コミット済みワークフローが生成物と一致することは `TestCommittedWorkflowsMatchTheGeneratedSelections` がCIで検査する。**領域内を手で書き換えると落ちる。**
+**旗を付けない既定の実行は何も変えない。** カタログを書く（現在のワークフローから写し直す）のは `-catalog-out`、コミット済みワークフローがカタログからの生成物と一致することを調べるのは `-check`、ワークフローの `-run` と `required=` をカタログから書き換えるのは `-generate` である（対象はマーカーで囲んだ領域に限る）。**カタログは生成の入力であり、`-generate` はカタログを書き換えない**（#8515 PR3）。コミット済みワークフロー＝生成物は `TestCommittedWorkflowsMatchTheGeneratedSelections` がCIで検査する。**領域内を手で書き換えると落ちる。**
 
 ## 使い方
 
@@ -23,12 +23,13 @@ go run ./tools/repository-ci-selection -catalog-out testdata/ci-selection-catalo
 go run ./tools/repository-ci-selection -check -catalog-out testdata/ci-selection-catalog.json
 ```
 
-`-print` は要約（選択の数、どの選択も名指さない試験の数）を出す。`-catalog-out` はカタログを書く。`-check` は書き直したカタログと指定ファイルの一致を調べ、ずれていれば非0で終わる。
+`-print` は要約（選択の数、どの選択も名指さない試験の数）を出す。`-catalog-out` はカタログを書く（移行・更新の明示操作）。`-check -catalog-out` は、コミット済みワークフローがそのカタログからの生成物と一致するかを読み取り専用で調べ、ずれていれば非0で終わる。`-generate -catalog-out` はカタログを読み、マーカー領域の `-run` と `required=` を書き換える（カタログ自体は書かない）。
 
 ## 読み方
 
 - `selections[].pattern`: ワークフローの `-run` 引数（そのまま）。
 - `selections[].tests`: その式が選ぶ試験名（名前順）。
+- `selections[].package`: 生成領域が名指すパッケージ（領域の `go test` が走らせるパッケージ）。マーカーの無い選択には無い。生成は領域ごとにこのパッケージと `tests` を使う。
 - `tests` が空の選択は、**改名などで選択が空振りしている**ことを意味する（`go test` は0件を選んでも `ok` を返すため、ジョブは緑のまま試験が走らない）。
 
 リポジトリ全体の試験数は、この記録には**含めない**（`-print` は出す）。どこかに試験が1つ増えるだけでカタログが stale になるのは、選択の契約とは無関係なので避ける。この道具が stale と判定するのは、**`-run` が選ぶ試験の集合が変わったとき**だけである。
@@ -53,12 +54,14 @@ go run ./tools/repository-ci-selection -check -catalog-out testdata/ci-selection
 go run ./tools/repository-ci-selection -generate -catalog-out tools/repository-ci-selection/testdata/ci-selection-catalog.json
 ```
 
-- 生成するのは**領域内の `go test` のコマンド2行とマーカー**。タイムアウトとパッケージは領域の現在の文から読む（step の設計であり、カタログは選択を記録するもの）。
+- 生成するのは**領域内の `go test` の選択式、ログへの追記指定、マーカー**。同じ式を使う別の領域があっても、各領域のタイムアウト、パッケージ、`-race` などのフラグは保持する。
 - **ログの扱いも生成される。** 2行目は常に `<パッケージ> | tee -a "$log"` の形で書き出されるため、`| tee "$log"`（上書き）で書いていた step は、移行すると**追記に変わる**。移行の前に、その step が上書きを前提にしていないか確かめる。
 - **`required=` もカタログから生成する**（下記）。名前は `requiredByWorkflow` に1箇所だけ書き、ワークフローの `required=(` ブロックは生成物になる。
 - 式はカタログの `tests` から**決定的**に組み立てる：名前順・各名前を `^Name$` でアンカー。アンカーの無い式は `TestFoo` が `TestFooBar` にも一致するため、展開された試験名を明示する形へ変える。
 - マーカーの名前は**生成後の式**へ書き換えるので、次の実行は新しい名前で領域を見つけ、同じ本文を作る（**1回で不動点**）。
-- `-generate` は最後にカタログも書き直す（式が変わるため）。`TestCommittedWorkflowsMatchTheGeneratedSelections` が、コミット済みワークフロー＝生成物をCIで検査する。**領域内を手で書き換えると落ちる。**
+- `-generate` は**カタログを書き換えない**。カタログは入力であり、名前を1か所（カタログの `tests`）で直すと、次の生成で領域の式が変わる。`TestCommittedWorkflowsMatchTheGeneratedSelections` が、コミット済みワークフロー＝カタログからの生成物をCIで検査する。**領域内を手で書き換えると落ちる。**
+- カタログの `tests` に**実在しない試験名**を書くと `-generate` は拒む。`package` を書いた選択では、その試験が別パッケージで宣言されていても拒む（`validateCatalog`）。
+- カタログを更新するのは `-catalog-out`（明示操作）である。領域を移行したら一度これを走らせ、`package` を記録させる。
 - マーカーが対になっていない、カタログに無い式を名指す、領域のコマンドがタイムアウトやパッケージを述べていない、はエラー。
 - 移行は領域を1つずつ足すだけ。マーカーの無いワークフローは触らない。
 ## `required=` の生成
