@@ -50,8 +50,8 @@ func TestCemitCasesPass(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run the cases: %v", err)
 	}
-	if len(report.Cases) != 5 {
-		t.Fatalf("ran %d cases, want 5:\n%s", len(report.Cases), describe(report))
+	if len(report.Cases) != 6 {
+		t.Fatalf("ran %d cases, want 6:\n%s", len(report.Cases), describe(report))
 	}
 	// The kit selects an adapter by the ID a case declares. A test that calls
 	// the ID directly keeps the ratchet from reading this method as unwired;
@@ -427,6 +427,111 @@ func TestTheKitRefusesARequiredIfExpectationTheGeneratedCFails(t *testing.T) {
 	}
 	if report.Pass {
 		t.Fatalf("a wrong required-if expectation was accepted:\n%s", describe(report))
+	}
+	result, ok := report.Cases[0].Checks[conformance.CheckExecution]
+	if !ok {
+		t.Fatalf("no execution result was reported:\n%s", describe(report))
+	}
+	if result.Status == conformance.StatusNotRun && strings.Contains(result.Detail, "no C compiler") {
+		t.Skipf("no C compiler is available: %s", result.Detail)
+	}
+	if result.Status != conformance.StatusFail {
+		t.Fatalf("execution=%s, want fail: %s", result.Status, result.Detail)
+	}
+}
+
+// TestTheCHarnessAnswersANotAfterRule runs the generated date check: two date
+// readings decide one record, and an if-present rule says nothing about a
+// record with no end date.
+func TestTheCHarnessAnswersANotAfterRule(t *testing.T) {
+	design := []byte(`{"prefix":"tei","rules":[{"id":"sales.order_line.shipped_not_after_deadline","kind":"not-after","attribute":"sales.order_line.shipped_on","attributeType":"std.date","comparedAttribute":"sales.order_line.deadline_on","ifPresent":true}]}`)
+	output, err := (cemitadapter.Adapter{}).Generate(design)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if len(output.Diagnostics) != 0 {
+		t.Fatalf("the not-after rule was refused: %+v", output.Diagnostics)
+	}
+	element := "sales.order_line.shipped_not_after_deadline"
+	before, after := "2026-04-01", "2026-09-30"
+	late, early := "2026-09-30", "2026-04-01"
+	null := (*string)(nil)
+	rows := []struct {
+		name   string
+		values map[string]*string
+		want   string
+	}{
+		{"start before end", map[string]*string{"sales.order_line.shipped_on": &before, "sales.order_line.deadline_on": &after}, "satisfied"},
+		{"one day", map[string]*string{"sales.order_line.shipped_on": &before, "sales.order_line.deadline_on": &before}, "satisfied"},
+		{"start after end", map[string]*string{"sales.order_line.shipped_on": &late, "sales.order_line.deadline_on": &early}, "not-satisfied"},
+		{"no end, if present", map[string]*string{"sales.order_line.shipped_on": &before, "sales.order_line.deadline_on": null}, "satisfied"},
+		{"no start", map[string]*string{"sales.order_line.shipped_on": null, "sales.order_line.deadline_on": &after}, "undecided"},
+		{"start not read and no end", map[string]*string{"sales.order_line.deadline_on": null}, "satisfied"},
+		{"end not read", map[string]*string{"sales.order_line.shipped_on": &before}, "undecided"},
+	}
+	examples := conformance.Examples{}
+	for _, row := range rows {
+		examples.Rows = append(examples.Rows, conformance.Example{Name: row.name, Values: row.values, Expect: map[string]string{element: row.want}})
+	}
+	answers, err := (cemitadapter.Adapter{}).Execute(design, output, examples)
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	for index, row := range rows {
+		if failure := answers[index].Failure; failure != "" {
+			if strings.Contains(failure, "no C compiler") {
+				t.Skipf("no C compiler is available: %s", failure)
+			}
+			t.Fatalf("%s: %s", row.name, failure)
+		}
+		if got := answers[index].Answers[element]; got != row.want {
+			t.Fatalf("%s: answered %q, want %q", row.name, got, row.want)
+		}
+	}
+}
+
+// TestTheAdapterRefusesANotAfterRuleWithoutItsEndDate pins the design contract:
+// a not-after rule names the end date attribute it compares with.
+func TestTheAdapterRefusesANotAfterRuleWithoutItsEndDate(t *testing.T) {
+	design := []byte(`{"prefix":"tei","rules":[{"id":"sales.order_line.shipped_not_after_deadline","kind":"not-after","attribute":"sales.order_line.shipped_on","attributeType":"std.date"}]}`)
+	output, err := (cemitadapter.Adapter{}).Generate(design)
+	if err != nil {
+		t.Fatalf("the adapter returned an error for a stated refusal: %v", err)
+	}
+	if len(output.Diagnostics) != 1 || output.Diagnostics[0].Code != "UNSUPPORTED_RULE_DESIGN" {
+		t.Fatalf("diagnostics=%+v, want one UNSUPPORTED_RULE_DESIGN", output.Diagnostics)
+	}
+}
+
+// TestTheKitRefusesANotAfterExpectationTheGeneratedCFails is the negative
+// control for the date case: a start after the end must not be satisfied.
+func TestTheKitRefusesANotAfterExpectationTheGeneratedCFails(t *testing.T) {
+	source := filepath.Join(casesRoot(t), "006-not-after")
+	root := t.TempDir()
+	dest := filepath.Join(root, "006-not-after")
+	if err := os.CopyFS(dest, os.DirFS(source)); err != nil {
+		t.Fatal(err)
+	}
+	examples := `{
+  "schema": "tei.codegen.conformance-examples/draft.1",
+  "rows": [
+    {
+      "name": "the start is after the end",
+      "values": {"sales.order_line.shipped_on": "2026-09-30", "sales.order_line.deadline_on": "2026-04-01"},
+      "expect": {"sales.order_line.shipped_not_after_deadline": "satisfied"}
+    }
+  ]
+}
+`
+	if err := os.WriteFile(filepath.Join(dest, "examples.json"), []byte(examples), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	report, err := conformance.RunDir(root, cemitadapter.Adapter{})
+	if err != nil {
+		t.Fatalf("run the case: %v", err)
+	}
+	if report.Pass {
+		t.Fatalf("a wrong not-after expectation was accepted:\n%s", describe(report))
 	}
 	result, ok := report.Cases[0].Checks[conformance.CheckExecution]
 	if !ok {

@@ -104,17 +104,36 @@ func harnessSource(bindings []cemit.Binding, mapping map[core.CanonicalID]uint32
 	for id, number := range mapping {
 		byNumber[number] = id
 	}
+	// A binding states its second attribute in one of three ways: as a named
+	// Attribute (within's high bound), by number only (required-if's trigger and
+	// not-after's end date), or not at all. The number map is read backwards for
+	// the second case.
+	const (
+		readingValue = iota
+		readingPresence
+		readingDate
+	)
 	needed := make([][]attributeRef, len(bindings))
-	presence := make([]bool, len(bindings))
+	mode := make([]int, len(bindings))
+	secondary := func(binding cemit.Binding) core.CanonicalID {
+		if binding.ComparedAttr != "" {
+			return binding.ComparedAttr
+		}
+		if binding.ComparedNumber != 0 {
+			return byNumber[binding.ComparedNumber]
+		}
+		return ""
+	}
 	for index, binding := range bindings {
-		presence[index] = binding.Kind == "required-if"
+		mode[index] = readingValue
 		attributes := []core.CanonicalID{binding.ValueAttr, binding.HighAttr}
-		if presence[index] {
-			trigger := binding.ComparedAttr
-			if trigger == "" && binding.ComparedNumber != 0 {
-				trigger = byNumber[binding.ComparedNumber]
-			}
-			attributes = []core.CanonicalID{binding.ValueAttr, trigger}
+		switch binding.Kind {
+		case "required-if":
+			mode[index] = readingPresence
+			attributes = []core.CanonicalID{binding.ValueAttr, secondary(binding)}
+		case "not-after":
+			mode[index] = readingDate
+			attributes = []core.CanonicalID{binding.ValueAttr, secondary(binding)}
 		}
 		attrs := []attributeRef{}
 		for _, attribute := range attributes {
@@ -132,11 +151,14 @@ func harnessSource(bindings []cemit.Binding, mapping map[core.CanonicalID]uint32
 		}
 		needed[index] = attrs
 	}
-	anyPresence, anyValue := false, false
-	for _, one := range presence {
-		if one {
+	anyPresence, anyValue, anyDate := false, false, false
+	for _, one := range mode {
+		switch one {
+		case readingPresence:
 			anyPresence = true
-		} else {
+		case readingDate:
+			anyDate = true
+		default:
 			anyValue = true
 		}
 	}
@@ -159,6 +181,39 @@ static tei_status read_presence_entries(const reading_entry *entries, size_t cou
         case 0:
             out->state = TEI_PRESENT;
             return TEI_OK;
+        case 1:
+            out->state = TEI_NULL;
+            return TEI_OK;
+        default:
+            out->state = TEI_NOT_FETCHED;
+            return TEI_OK;
+        }
+    }
+    out->state = TEI_NOT_FETCHED;
+    return TEI_OK;
+}
+
+`)
+	}
+	if anyDate {
+		body.WriteString(`/* A date reading carries a calendar date: YYYY-MM-DD and nothing else. */
+static tei_status read_date_entries(const reading_entry *entries, size_t count,
+                                    uint32_t attribute, tei_date_reading *out) {
+    for (size_t i = 0; i < count; ++i) {
+        if (entries[i].attribute != attribute) {
+            continue;
+        }
+        switch (entries[i].state) {
+        case 0: {
+            tei_date value;
+            tei_date_status status = tei_date_from_text(entries[i].text, strlen(entries[i].text), &value);
+            if (status != TEI_DATE_OK) {
+                return TEI_INVALID_READING;
+            }
+            out->state = TEI_PRESENT;
+            out->value = value;
+            return TEI_OK;
+        }
         case 1:
             out->state = TEI_NULL;
             return TEI_OK;
@@ -222,13 +277,17 @@ static tei_status read_presence_entries(const reading_entry *entries, size_t cou
 `)
 	for index := range bindings {
 		attrs := needed[index]
-		if presence[index] {
+		switch mode[index] {
+		case readingPresence:
 			fmt.Fprintf(&body, "static tei_status read_%d(void *context, uint32_t attribute, tei_presence_reading *out) {\n", index)
 			fmt.Fprintf(&body, "    return read_presence_entries(context, %d, attribute, out);\n}\n\n", len(attrs))
-			continue
+		case readingDate:
+			fmt.Fprintf(&body, "static tei_status read_%d(void *context, uint32_t attribute, tei_date_reading *out) {\n", index)
+			fmt.Fprintf(&body, "    return read_date_entries(context, %d, attribute, out);\n}\n\n", len(attrs))
+		default:
+			fmt.Fprintf(&body, "static tei_status read_%d(void *context, uint32_t attribute, tei_reading *out) {\n", index)
+			fmt.Fprintf(&body, "    return read_entries(context, %d, attribute, out);\n}\n\n", len(attrs))
 		}
-		fmt.Fprintf(&body, "static tei_status read_%d(void *context, uint32_t attribute, tei_reading *out) {\n", index)
-		fmt.Fprintf(&body, "    return read_entries(context, %d, attribute, out);\n}\n\n", len(attrs))
 	}
 	body.WriteString("int main(void) {\n")
 	for index, row := range examples.Rows {
@@ -251,7 +310,7 @@ static tei_status read_presence_entries(const reading_entry *entries, size_t cou
 			body.WriteString("\t\t};\n")
 			body.WriteString("\t\ttei_result result = TEI_UNDECIDED;\n")
 			body.WriteString("\t\ttei_reason reason = TEI_REASON_NONE;\n")
-			if presence[bindingIndex] {
+			if mode[bindingIndex] == readingPresence || mode[bindingIndex] == readingDate {
 				body.WriteString("\t\tuint32_t about = 0;\n")
 				fmt.Fprintf(&body, "\t\ttei_status status = %s(read_%d, entries, &result, &reason, &about);\n", binding.Check, bindingIndex)
 				body.WriteString("\t\tif (status != TEI_OK) {\n")
