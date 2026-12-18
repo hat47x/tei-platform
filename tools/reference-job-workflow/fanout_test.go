@@ -216,7 +216,9 @@ func TestFanoutUnknownItemNeedsLookupAndResumeReruns(t *testing.T) {
 	if previewErr == nil || len(preview.Pending) != 1 || preview.Pending[0] != "items" {
 		t.Fatalf("pending preview=%+v err=%v", preview, previewErr)
 	}
-
+	if len(preview.PendingDetail) != 1 || preview.PendingDetail[0].StepID != "items" || preview.PendingDetail[0].Status != StepUnknown {
+		t.Fatalf("pending detail=%+v; want the unknown fanout step addressable", preview.PendingDetail)
+	}
 	resumed := options
 	resumed.Resume = true
 	resumed.Resolutions = map[string]string{"items": "not-applied"}
