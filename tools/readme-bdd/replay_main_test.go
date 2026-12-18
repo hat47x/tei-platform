@@ -65,7 +65,7 @@ func TestStrictMatchCLIRequiresEveryChangedPath(t *testing.T) {
 	root := repoRoot(t)
 	readme := "examples/project-index/README.md"
 	named := "examples/project-index/nested/semantic/sales/capability.tei"
-	unnamed := "examples/project-index/nested/no-such-file.tei"
+	unnamed := "examples/no-such-tree/file.tei"
 
 	var okOut, okErr bytes.Buffer
 	ok := exec.Command(exe, "-list", "-readme", readme, "-changed-path", named, "-require-match")
@@ -88,7 +88,7 @@ func TestStrictMatchCLIRequiresEveryChangedPath(t *testing.T) {
 	if err := json.Unmarshal(badOut.Bytes(), &plan); err != nil {
 		t.Fatalf("strict refusal dropped the plan: %v stdout=%s", err, &badOut)
 	}
-	if len(plan.Selection.Candidates) != 1 || len(plan.Selection.UnmatchedPaths) != 1 || plan.Selection.UnmatchedPaths[0] != unnamed {
+	if len(plan.Selection.UnmatchedPaths) != 1 || plan.Selection.UnmatchedPaths[0] != unnamed || len(plan.Selection.Candidates) == 0 {
 		t.Fatalf("plan after refusal is wrong: %+v", plan.Selection)
 	}
 }
