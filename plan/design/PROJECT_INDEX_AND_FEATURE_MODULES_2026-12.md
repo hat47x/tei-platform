@@ -19,7 +19,7 @@
 - 索引の自動生成・自動更新（v0 では読取り専用の投影だけを持つ）
 - Studio／Web 画面への表示
 
-**現在の状態**: 形式・読取り・投影・CLI 登録・回帰試験をこのブランチで実装しました。PR #9047 の head `2d1604b7f14e703db439bf2e064386d1e3dacc88` で repository-health を含む必要CIは成功しています（[PR checks](https://github.com/hat47x/tei-platform/pull/9047)、[全体 CI](https://github.com/hat47x/tei-platform/actions/runs/50162651678)）。ただし、実案件の大規模作業領域での観測と Studio／Web 画面への表示は未実施です。
+**現在の状態**: 形式・読取り・投影・CLI 登録・回帰試験を #9047 のstack branchで実装し、PR head `d6bfc2774e05b90651ea67b02d211b65415ad49f` の必要CI（repository-healthを含む）が成功しています（[PR checks](https://github.com/hat47x/tei-platform/pull/9047)、[repository-health実行](https://github.com/hat47x/tei-platform/actions/runs/50253256403)）。このheadには `workspace.ReadStandardDeclarations` へのcurrent-main API適応も含みます。PR #9047 はまだopenで、先行PRとのstack統合と人による初回利用者検収は未実施です。実案件の大規模作業領域での観測、およびStudio／Web画面へのProject Index表示も未実施です。
 
 ## 2. なぜ必要か
 
