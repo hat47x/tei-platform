@@ -14,6 +14,8 @@
 
 CIのworkflowは service container を使いますが、ローカルでは同じDB名を作れば同じ試験が動きます。**DB名は契約です**（workflowの「実PostgreSQLの試験を実行」ステップ冒頭のコメント）。各スイートは、接続先DB名が期待する名前と一致しない限りDDLを拒否します。
 
+remote-supplyの買い手縦断には、別の空DB `tei_supply_buyer_e2e` を使います。この試験が作るのは`public.supply_coverage_purchase_requests`だけです。DSNは`TEI_SUPPLY_BUYER_PG_DSN`および`TEI_COMMAND_STORE_PG_DSN`、明示確認は`TEI_SUPPLY_BUYER_PG_CONFIRM_ISOLATED=tei_supply_buyer_e2e`です。詳細は[供給回答統合例](../examples/supply-coverage/README.md)を参照してください。
+
 ## 1. 7つの空のデータベースを作る
 
 ```bash

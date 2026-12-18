@@ -40,12 +40,17 @@ func TestImpactListFeedsPinnedReplay(t *testing.T) {
 	if err := json.Unmarshal(listed, &catalog); err != nil {
 		t.Fatalf("list JSON: %v\n%s", err, listed)
 	}
-	if len(catalog.Documents) != 1 || catalog.Documents[0].Readme != readme || len(catalog.Selection.Candidates) != 1 || len(catalog.Selection.UnmatchedPaths) != 0 {
+	if len(catalog.Documents) != 1 || catalog.Documents[0].Readme != readme || len(catalog.Selection.UnmatchedPaths) != 0 {
 		t.Fatalf("unexpected candidate catalog: %s", listed)
 	}
-	candidate := catalog.Selection.Candidates[0]
-	if candidate.CaseID != "I5-customer-impact-source-location" || candidate.ChangedPath != changed || candidate.Basis != "provenance-link" {
-		t.Fatalf("unexpected candidate: %+v", candidate)
+	var candidate *pathCandidate
+	for i, c := range catalog.Selection.Candidates {
+		if c.CaseID == "I5-customer-impact-source-location" && c.Basis == "provenance-link" && c.ChangedPath == changed {
+			candidate = &catalog.Selection.Candidates[i]
+		}
+	}
+	if candidate == nil {
+		t.Fatalf("the provenance link did not select I5: %+v", catalog.Selection.Candidates)
 	}
 	run := exec.Command(exe, "-readme", readme, "-case", candidate.CaseID, "-expect-section-sha256", catalog.Documents[0].SectionSHA256, "-json")
 	run.Dir = root

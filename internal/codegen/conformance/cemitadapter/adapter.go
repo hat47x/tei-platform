@@ -81,26 +81,10 @@ func (Adapter) Generate(raw []byte) (conformance.Output, error) {
 	if err != nil {
 		return conformance.Output{}, err
 	}
-	rules := make([]cemit.Rule, 0, len(design.Rules))
-	for _, rule := range design.Rules {
-		if semantic.ValidationKind(rule.Kind) != semantic.ValidationPositive {
-			return refusal("UNSUPPORTED_RULE",
-				fmt.Sprintf("cemit lowers positive rules in this adapter's contract; the design states %s for %s", rule.Kind, rule.ID)), nil
-		}
-		if !contains(NumericTypes, rule.AttributeType) {
-			return refusal("UNSUPPORTED_ATTRIBUTE_TYPE",
-				fmt.Sprintf("cemit lowers positive rules over numeric attributes; the design states %s for %s", rule.AttributeType, rule.Attribute)), nil
-		}
-		rules = append(rules, cemit.Rule{
-			Validation: semantic.Validation{
-				ID:        core.CanonicalID(rule.ID),
-				Kind:      semantic.ValidationPositive,
-				Attribute: core.CanonicalID(rule.Attribute),
-			},
-			AttributeType: core.CanonicalID(rule.AttributeType),
-		})
+	if refused, ok := refusalOf(design); ok {
+		return refused, nil
 	}
-	emitted := cemit.Emit(cemit.Input{Prefix: design.Prefix, Rules: rules})
+	emitted := cemit.Emit(designInput(design))
 	output := conformance.Output{}
 	for _, file := range emitted.Files {
 		output.Files = append(output.Files, conformance.File{Path: file.Path, Content: file.Content})
@@ -119,21 +103,54 @@ func (Adapter) Generate(raw []byte) (conformance.Output, error) {
 	return output, nil
 }
 
-// Execute builds the generated C and answers each example row.
+// Execute builds the generated C with a small harness and answers each example
+// row from real execution of the generated rule functions. The harness supplies
+// the row's reading (present text, null, or not fetched) and prints the
+// three-valued answer the generated check gave.
 //
-// The C harness this adapter needs is not written yet. The method refuses to
-// invent answers: a case that declares the execution check is reported
-// not-run with this reason, rather than passing on a harness that does not
-// exist. Cases that do not declare execution are unaffected.
-func (Adapter) Execute(_ []byte, _ conformance.Output, examples conformance.Examples) ([]conformance.ExampleAnswers, error) {
-	answers := make([]conformance.ExampleAnswers, 0, len(examples.Rows))
-	for _, row := range examples.Rows {
-		answers = append(answers, conformance.ExampleAnswers{
-			Name:    row.Name,
-			Failure: "the C execution harness is not implemented by this adapter",
+// Only positive rules are run; a design with another kind is reported per row
+// as a stated failure, so a case that declares execution is not-run rather than
+// passed. A machine without a C compiler is reported the same way.
+func (a Adapter) Execute(design []byte, output conformance.Output, examples conformance.Examples) ([]conformance.ExampleAnswers, error) {
+	decoded, err := DecodeDesign(design)
+	if err != nil {
+		return nil, err
+	}
+	emitted := cemit.Emit(designInput(decoded))
+	return executePositive(design, emitted, examples)
+}
+
+// refusalOf states the contract violations this adapter refuses, if any.
+func refusalOf(design Design) (conformance.Output, bool) {
+	for _, rule := range design.Rules {
+		if semantic.ValidationKind(rule.Kind) != semantic.ValidationPositive {
+			return refusal("UNSUPPORTED_RULE",
+				fmt.Sprintf("cemit lowers positive rules in this adapter's contract; the design states %s for %s", rule.Kind, rule.ID)), true
+		}
+		if !contains(NumericTypes, rule.AttributeType) {
+			return refusal("UNSUPPORTED_ATTRIBUTE_TYPE",
+				fmt.Sprintf("cemit lowers positive rules over numeric attributes; the design states %s for %s", rule.AttributeType, rule.Attribute)), true
+		}
+	}
+	return conformance.Output{}, false
+}
+
+// designInput turns the decoded design into the C generator's input. A design
+// outside this adapter's contract is reported by the caller as a diagnostic, so
+// this function only builds the rules the contract accepts.
+func designInput(design Design) cemit.Input {
+	rules := make([]cemit.Rule, 0, len(design.Rules))
+	for _, rule := range design.Rules {
+		rules = append(rules, cemit.Rule{
+			Validation: semantic.Validation{
+				ID:        core.CanonicalID(rule.ID),
+				Kind:      semantic.ValidationPositive,
+				Attribute: core.CanonicalID(rule.Attribute),
+			},
+			AttributeType: core.CanonicalID(rule.AttributeType),
 		})
 	}
-	return answers, nil
+	return cemit.Input{Prefix: design.Prefix, Rules: rules}
 }
 
 // refusal turns a stated contract violation into the kit's diagnostic form.
