@@ -140,6 +140,72 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 		"expected-evidence-id", "expected-evidence-fingerprint", "expected-source-revision",
 		"request-out", "tool-path",
 	},
+	// The commands below accepted flags before this table had a row for them:
+	// the shared guard skipped commands it had no row for, so a recognized but
+	// unrelated flag was dropped instead of refused (#8509). The rows are seeded
+	// from sharedFlagNamesForDispatch (the flags the dispatch case names) plus the
+	// two universal scoping flags -workspace and -world, which some dispatch rows
+	// omit (12-16 note). They are a starting point, not a second source of truth:
+	// #6961 C5 replaces this table with a set derived from the declarations, and
+	// the handout of the dispatch list goes away with it.
+	"application-api":                   {"application", "out", "workspace", "world"},
+	"application-release-compatibility": {"application", "deployment", "state", "version", "workspace", "world"},
+	"application-screen":                {"application", "command-base", "out", "workspace", "world"},
+	"artifacts":                         {"application", "check", "out", "verification-output", "workspace", "world"},
+	"change-classification":             {"actual", "desired", "observation", "workspace", "world"},
+	"consumer-impact":                   {"database", "deployment", "version", "workspace", "world"},
+	"data-linkage":                      {"application", "out", "workspace", "world"},
+	"database-compatibility":            {"application", "deployment", "state", "workspace", "world"},
+	"database-reconcile":                {"actual", "database", "history", "history-dsn", "observation", "provider", "workspace", "world"},
+	"db-call":                           {"database", "input-json", "out", "provider", "query", "workspace", "world"},
+	"db-callables":                      {"catalog-schema", "check-declarations", "out", "workspace", "world"},
+	"db-measure":                        {"database", "dataset-digest", "expected-rows", "input-json", "out", "provider", "query", "records-dir", "samples", "workload-digest", "workspace", "world"},
+	"db-realization-plan":               {"database", "measurement", "out", "provider", "query", "workspace", "world"},
+	"dbcheck":                           {"dsn", "workspace", "world"},
+	"deployment-abort":                  {"expected-revision", "plugin-lock", "reason", "run", "solution", "version", "workspace", "world"},
+	"deployment-pause":                  {"expected-revision", "plugin-lock", "reason", "run", "solution", "version", "workspace", "world"},
+	"deployment-provider-plan":          {"expected-revision", "plugin-lock", "run", "solution", "version", "workspace", "world"},
+	"deployment-ready-commands":         {"expected-revision", "plugin-lock", "run", "solution", "version", "workspace", "world"},
+	"deployment-reconcile":              {"deployment", "evidence", "expected-revision", "plugin-lock", "run", "solution", "version", "workspace", "world"},
+	"deployment-record-attempt":         {"attempt", "expected-revision", "plugin-lock", "run", "solution", "version", "workspace", "world"},
+	"deployment-recovery":               {"action", "expected-revision", "plugin-lock", "reason", "run", "solution", "strategy", "target-solution", "target-version", "version", "workspace", "world"},
+	"deployment-resume":                 {"expected-revision", "plugin-lock", "run", "solution", "version", "workspace", "world"},
+	"deployment-retry":                  {"action", "expected-revision", "plugin-lock", "reason", "run", "solution", "version", "workspace", "world"},
+	"deployment-simulate":               {"deployment", "solution", "version", "workspace", "world"},
+	"deployment-start":                  {"deployment", "plugin-lock", "run-id", "solution", "version", "workspace", "world"},
+	"deployment-start-recovery":         {"expected-revision", "plugin-lock", "run", "run-id", "solution", "target-plugin-lock", "version", "workspace", "world"},
+	"desired-schema":                    {"database", "format", "provider", "workspace", "world"},
+	"event-envelope":                    {"application", "out", "workspace", "world"},
+	"external-call":                     {"binding", "document", "dry-run", "idempotency-key", "input", "journal", "lookup", "operation", "out", "path-param", "query-param", "request", "rerun", "workspace", "world"},
+	"external-contract":                 {"document", "out", "workspace", "world"},
+	"external-utilization":              {"document", "out", "workspace", "world"},
+	"grants":                            {"application", "grants-out", "workspace", "world"},
+	"index":                             {"workspace", "world"},
+	"init":                              {"workspace", "world"},
+	"integration-surface":               {"application", "out", "workspace", "world"},
+	"issue-grant":                       {"grant-access", "grant-capability", "grant-declaration", "grant-declared-scope", "grant-issuer", "grant-kind", "grant-out", "grant-reason", "grant-resolved-root", "grant-run-key", "grant-scope", "issue-log", "workspace", "world"},
+	"migration-fingerprint":             {"database", "version", "workspace", "world"},
+	"normalize-postgres-plan":           {"database", "explain", "query", "schema", "workspace", "world"},
+	"observed-index":                    {"analysis", "plan", "schema", "workspace", "world"},
+	"operation-api":                     {"application", "operation", "out", "workspace", "world"},
+	"operation-contract":                {"application", "operation", "out", "workspace", "world"},
+	"operation-dialogue":                {"application", "dialogue-channel", "dialogue-format", "operation", "out", "workspace", "world"},
+	"operation-dialogue-index":          {"application", "dialogue-channel", "dialogue-format", "out", "workspace", "world"},
+	"operation-dialogue-session":        {"application", "dialogue-answer", "dialogue-channel", "dialogue-format", "operation", "out", "workspace", "world"},
+	"operation-form":                    {"application", "operation", "out", "workspace", "world"},
+	"operations":                        {"application", "out", "workspace", "world"},
+	"periods":                           {"advance", "application", "close-capability", "period-state-file", "period-states", "workspace", "world"},
+	"plan-migration":                    {"actual", "database", "plan-out", "plan-source", "provider", "version", "workspace", "world", "write-version"},
+	"provider-capabilities":             {"out", "workspace", "world"},
+	"relation-query":                    {"workspace", "world"},
+	"release-graph":                     {"application", "deployment", "state", "version", "workspace", "world"},
+	"rename-plan":                       {"apply", "new-name", "subject-id", "subject-kind", "workspace", "world"},
+	"rule-constraint-plan":              {"format", "out", "workspace", "world"},
+	"schema-diff":                       {"actual", "desired", "workspace", "world"},
+	"solution-release-graph":            {"deployment", "solution", "version", "workspace", "world"},
+	"standard-bindings":                 {"application", "bindings", "components", "form", "pretty", "workspace", "world"},
+	"test-cases":                        {"workspace", "world"},
+	"workbench-model":                   {"analysis", "plan", "schema", "workspace", "world"},
 }
 
 // repeatableFlags lists the flags that collect several values by design. They
@@ -248,7 +314,19 @@ func rejectPositionalArguments(fs *flag.FlagSet, command string) error {
 func validateSelectedReadOnlyFlags(fs *flag.FlagSet, command string) error {
 	names, ok := selectedReadOnlyFlagAllowlist[command]
 	if !ok {
-		return nil
+		// #8509: a command the table does not describe accepts no flag. Before
+		// this change a missing row meant "skip the check", so a command outside
+		// the table silently dropped whatever flag the caller passed. The table
+		// is the one source of which flags a command reads, so a missing row is
+		// a missing entry, not permission. A flag the caller set is refused and
+		// the refusal names it.
+		var missingRowErr error
+		fs.Visit(func(f *flag.Flag) {
+			if missingRowErr == nil {
+				missingRowErr = fmt.Errorf("%s does not accept -%s", command, f.Name)
+			}
+		})
+		return missingRowErr
 	}
 	allowed := make(map[string]bool, len(names))
 	for _, name := range names {
