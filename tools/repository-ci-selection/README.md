@@ -39,9 +39,9 @@ go run ./tools/repository-ci-selection -check -catalog-out testdata/ci-selection
 - `-run` は**単一引用符で書かれたもの**だけを読む。変数経由の `-run` は読まない。
 - 領域のコマンドは、次の**書き方**を読む（移行のときに生成が2行の形へ畳み込む）:
   - 1行: `go test … -run '…' … | tee "$log"`
-  - 2行: `go test … -run '…' \` + `<パッケージ> | tee "$log"`（`2>&1` 付きも可）
-  - 3行: `go test … \` + `-run '…' \` + `<パッケージ> | tee "$log"`（`2>&1` 付きも可）
-  - パッケージは2行目に書いても、`go test` の第1引数に書いてもよい（生成は2行目へ移す）。
+  - 2行: 継続する `go test` の行（末尾のバックラッシュで次の行へ続く）と、`<パッケージ> | tee "$log"` の行（`2>&1` 付きも可）
+  - 3行: フラグの行、`-run` だけの行、`<パッケージ> | tee "$log"` の行（`2>&1` 付きも可）
+  - パッケージは最終行に書いても、`go test` の第1引数に書いてもよい（生成は最終行へ移す）。
 - `go test ./pkg/...` のように**パッケージ全体**を走らせるジョブは、`-run` を持たないので、このカタログには「選択」として現れない。到達性の判定は `tools/repository-architecture-check` の DSN 到達性ガードが受け持つ（[#8494](https://github.com/hat47x/tei-platform/issues/8494)）。
 
 ## 生成（#8515 の後半）
