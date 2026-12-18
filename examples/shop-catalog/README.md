@@ -5,6 +5,26 @@
 
 客が商品一覧を見る場面を表す。_ECサイトや一般公開Webサイトの入口に当たる。_
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [業務](#業務)
+- [規則](#規則)
+- [一覧（browse）](#一覧browse)
+- [物理](#物理)
+- [受入](#受入)
+- [注文の確定（shop.order.submit）](#注文の確定shopordersubmit)
+- [注文履歴の一覧（shop.order.history）](#注文履歴の一覧shoporderhistory)
+- [商品の単票照会（shop_catalog.product_detail）](#商品の単票照会shop_catalogproduct_detail)
+- [一覧の頁送り（after と page_size）](#一覧の頁送りafter-と-page_size)
+- [在庫の有無の告知（orderable）](#在庫の有無の告知orderable)
+- [商品名の検索（q）](#商品名の検索q)
+- [分類の一覧（categories）](#分類の一覧categories)
+- [注文明細の規則の例表（order-rules）](#注文明細の規則の例表order-rules)
+- [確かめていないこと（この例で分かること）](#確かめていないことこの例で分かること)
+- [設計資産の読み順](#設計資産の読み順)
+
 ## 業務
 
 - 商品 `Product` は、商品コード・名称・価格・在庫・分類を持つ。
@@ -186,3 +206,13 @@ go test ./cmd/tei -run '^TestShopCatalogReadsRealPostgresThroughTheProductCLI$' 
   この例は集約の規則を扱わない。
 - 注文の確定、カート、在庫の引当は、この例には無い。
 - 実ブラウザでの目視確認はしていない。HTMLの内容（列名と値）是文字列で照合しているだけである。
+
+<!-- project-index:start -->
+## 設計資産の読み順
+
+- [商品と受注](semantic/shop/index.tei.md) — 商品と受注の記録の形、および価格と受注について述べる二つの規則。（読み順 1）
+  - 最初に読む: [semantic/shop/product.tei](semantic/shop/product.tei)
+  - 最初に読む: [semantic/shop/order.tei](semantic/shop/order.tei)
+  - 最初に読む: [semantic/shop/catalog-rules.tei.md](semantic/shop/catalog-rules.tei.md)
+  - 最初に読む: [semantic/shop/order-rules.tei.md](semantic/shop/order-rules.tei.md)
+<!-- project-index:end -->

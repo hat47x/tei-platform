@@ -53,7 +53,21 @@ func validateWorkspace(out io.Writer, root string) (int, error) {
 	if printProjectedDiagnostics(out, result.Diagnostics) {
 		return 1, nil
 	}
+	hasIndexError := false
+	for _, finding := range result.IndexFindings {
+		place := finding.Path
+		if finding.Range != nil && finding.Range.Start.Line > 0 {
+			place = fmt.Sprintf("%s:%d", finding.Path, finding.Range.Start.Line)
+		}
+		fmt.Fprintf(out, "%s\tINDEX_%s\t%s (%s): %s\n", string(finding.Severity), finding.Code, place, finding.Code, finding.Message)
+		if string(finding.Severity) == "error" {
+			hasIndexError = true
+		}
+	}
 	if hasSourceRootError {
+		return 1, nil
+	}
+	if hasIndexError {
 		return 1, nil
 	}
 	fmt.Fprintln(out, "ok")
