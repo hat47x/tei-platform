@@ -29,9 +29,14 @@ func runStandardBindingsCommand(workspacePath, componentsPath, bindingsPath, app
 	if err != nil {
 		return 0, fmt.Errorf("load workspace %s: %w", workspacePath, err)
 	}
-	components := loaded.StandardComponents
-	bindings := loaded.StandardBindings
-	if componentsPath != "" {
+	var components []standardcomponent.Component
+	var bindings []standardcomponent.Binding
+	if componentsPath == "" {
+		components, bindings, err = workspace.ReadStandardDeclarations(loaded)
+		if err != nil {
+			return 0, fmt.Errorf("read workspace standard declarations: %w", err)
+		}
+	} else {
 		components, err = standardcomponent.LoadComponentsFile(componentsPath)
 		if err != nil {
 			return 0, fmt.Errorf("read components %s: %w", componentsPath, err)
