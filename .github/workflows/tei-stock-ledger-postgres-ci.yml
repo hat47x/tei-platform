@@ -18,6 +18,7 @@ on:
       - '.github/workflows/tei-stock-ledger-postgres-ci.yml'
       - 'examples/stock-ledger/**'
       - 'testdata/stock-ledger/**'
+      - 'tools/readme-bdd/**'
       - 'cmd/tei/**'
       - 'internal/workspace/**'
       - 'internal/validation/**'
@@ -120,6 +121,8 @@ jobs:
           fi
           grep -q -- '--- PASS: TestStockLedgerReadsRealPostgresThroughTheProductCLI' "$log"
           echo "stock ledger real-PostgreSQL read: PASS"
+          # Keep the full acceptance above; also verify the README's narrower selector.
+          TEI_README_BDD_STOCK_LEDGER=1 go run ./tools/readme-bdd -readme examples/stock-ledger/README.md -require-all
       - name: 在庫台帳の一覧を実PostgreSQLから読む
         shell: bash
         run: |

@@ -16,6 +16,20 @@ const (
 	maxTimeout      = 600
 )
 
+// Requires declares what an example needs from the machine before it can run.
+// It exists so an example that reads a real database can say so in the
+// README: when the environment is absent the case is reported NOT RUN with
+// the missing names, and never counted as a pass.
+//
+// A case without Requires keeps its former meaning: it runs, or it fails.
+type Requires struct {
+	// Env names environment variables that must be set and non-empty.
+	Env []string `json:"env,omitempty"`
+	// Reason says what the environment is for. It is required so a case
+	// that did not run always carries the reason with it.
+	Reason string `json:"reason,omitempty"`
+}
+
 // Case is one machine-readable example block.
 type Case struct {
 	Format         string   `json:"format"`
@@ -25,6 +39,7 @@ type Case struct {
 	Cwd            string   `json:"cwd"`
 	Argv           []string `json:"argv"`
 	TimeoutSeconds int      `json:"timeoutSeconds"`
+	Requires       Requires `json:"requires"`
 	Expect         Expect   `json:"expect"`
 }
 
