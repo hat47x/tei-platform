@@ -48,10 +48,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if [ ! -d reference/tei-dsl-surface ]; then
+            echo "reference/tei-dsl-surface is not on this base revision; nothing to build"
+            exit 0
+          fi
           go build ./reference/tei-dsl-surface/...
 
       - name: 参照DSL面の試験を実行
         shell: bash
         run: |
           set -euo pipefail
+          if [ ! -d reference/tei-dsl-surface ]; then
+            echo "reference/tei-dsl-surface is not on this base revision; nothing to test"
+            exit 0
+          fi
           go test ./reference/tei-dsl-surface -count=1
