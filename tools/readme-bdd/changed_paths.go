@@ -29,9 +29,18 @@ type notSelectedCase struct {
 	CaseID string `json:"caseId"`
 }
 
+// selectedCase is one distinct case that the changed side must re-verify.
+// Candidates carry one entry per basis, so a case named by several hints
+// appears more than once there but exactly once here.
+type selectedCase struct {
+	Readme string `json:"readme"`
+	CaseID string `json:"caseId"`
+}
+
 type pathSelection struct {
 	Scope          string            `json:"scope"`
 	Candidates     []pathCandidate   `json:"candidates"`
+	Cases          []selectedCase    `json:"cases"`
 	UnmatchedPaths []string          `json:"unmatchedPaths"`
 	NotSelected    []notSelectedCase `json:"notSelected"`
 }
@@ -117,7 +126,7 @@ func selectPaths(docs []catalogDocument, changed []string) *pathSelection {
 	if len(changed) == 0 {
 		return nil
 	}
-	s := &pathSelection{Scope: "explicit-path-matches-only", Candidates: []pathCandidate{}, UnmatchedPaths: []string{}, NotSelected: []notSelectedCase{}}
+	s := &pathSelection{Scope: "explicit-path-matches-only", Candidates: []pathCandidate{}, Cases: []selectedCase{}, UnmatchedPaths: []string{}, NotSelected: []notSelectedCase{}}
 	matched := make(map[string]bool, len(changed))
 	normalized := make([]string, 0, len(changed))
 	for _, input := range changed {
@@ -173,7 +182,9 @@ func selectPaths(docs []catalogDocument, changed []string) *pathSelection {
 	}
 	for _, d := range docs {
 		for _, c := range d.Cases {
-			if !selected[d.Readme+"\x00"+c.ID] {
+			if selected[d.Readme+"\x00"+c.ID] {
+				s.Cases = append(s.Cases, selectedCase{d.Readme, c.ID})
+			} else {
 				s.NotSelected = append(s.NotSelected, notSelectedCase{d.Readme, c.ID})
 			}
 		}
