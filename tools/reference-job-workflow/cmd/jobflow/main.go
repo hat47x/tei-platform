@@ -244,6 +244,20 @@ func runResumePreview(options jobflow.Options, asJSON bool, stdout, stderr io.Wr
 		if len(report.Pending) > 0 {
 			fmt.Fprintf(stdout, "  %-8s %s\n", "pending", strings.Join(report.Pending, ","))
 		}
+		for _, detail := range report.PendingDetail {
+			hints := make([]string, 0, 4)
+			hints = append(hints, "status="+detail.Status)
+			if detail.ExitCode != nil {
+				hints = append(hints, fmt.Sprintf("exit=%d", *detail.ExitCode))
+			}
+			if detail.EKITaskID != "" {
+				hints = append(hints, "task="+detail.EKITaskID)
+			}
+			if len(detail.Outputs) > 0 {
+				hints = append(hints, fmt.Sprintf("outputs=%d", len(detail.Outputs)))
+			}
+			fmt.Fprintf(stdout, "  lookup   %s %s\n", detail.StepID, strings.Join(hints, " "))
+		}
 		if report.Error != nil {
 			fmt.Fprintf(stdout, "  error: %s %s\n", report.Error.Code, report.Error.Message)
 		}
