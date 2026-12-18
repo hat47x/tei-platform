@@ -71,6 +71,19 @@ persist sales_core.order_lines {
 
 `candidate-only` だった表が `modelled` になり、`mapped-with-drift` が解消されたことを確認します。解消しなければ、写像の列名・`storage`・`primary-key` のいずれかが観測と合っていません。
 
+## 5. 完了の判定（`validate` の `ok` は採用の完了ではない）
+
+`tei validate` の `ok` は、宣言が読めて検証を通ったことだけを述べます。`persist` を一つも書かず、`data` と `database` だけの作業領域でも `ok` になります。**`ok` を見て作業を終えないでください。**
+
+この手順の完了は、次の2つを**両方**満たしたときです。
+
+1. `tei validate -workspace ./adopted` が `ok`。
+2. `tei adoption-plan -workspace ./adopted -observed observed2.json -aspect tables` で、採用しようとした表の `state` が `candidate-only` から `modelled` に変わり、`missingInCatalog` が空。`unmappedInMapping` は、宣言に含めないと決めた列だけが並ぶ。
+
+`modelled` が0件のまま `ok` だけが出ている場合、写像が書かれていないか、`table` のスキーマ修飾・`storage` の種類・`primary-key` の宣言が観測と合っていません。手順2の状態表へ戻り、`nextStep` が `model-table` の行から直します。
+
+`-aspect next-actions` の `author` はまだ作業が残っていることを、`none` はその対象に作業が残っていないことを述べます。`none` が全てになるまでが、この手順の到達点です。
+
 ## この手順で主張しないこと
 
 - 表名が一致したことは、その表が業務上その意味であるという**Ownerの決定**ではありません（`matching-a-table-name-is-not-an-owner-decision`）。
