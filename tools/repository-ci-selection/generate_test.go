@@ -59,6 +59,41 @@ func TestGenerateEmitsTheAnchoredSortedExpression(t *testing.T) {
 	}
 }
 
+// A step that spreads its invocation over continued lines and merges stderr into
+// its log keeps both meanings after migration: generation folds the lines into
+// the two-line shape, keeps the flags it read, and keeps the stderr redirect.
+func TestGenerateKeepsTheStderrRedirectTheBodyStated(t *testing.T) {
+	selections := []selection{{
+		Workflow: "tei-graph-declarations-postgres-ci.yml",
+		Pattern:  "TestWithStderr",
+		Tests:    []string{"TestWithStderr"},
+	}}
+	body := strings.Join([]string{
+		"      - name: suites",
+		"        shell: bash",
+		"        run: |",
+		"          set -euo pipefail",
+		generateIndent + `log="$RUNNER_TEMP/go-test.log"`,
+		generateIndent + `# BEGIN generated: ci-selection run "TestWithStderr"`,
+		generateIndent + `go test -count=1 -v -timeout 10m \`,
+		generateIndent + `  -run 'TestWithStderr' \`,
+		generateIndent + `  ./tools/reference-graph-declarations 2>&1 | tee "$log"`,
+		generateIndent + `# END generated: ci-selection run "TestWithStderr"`,
+		"",
+	}, "\n")
+	generated, err := Generate(body, selections, nil)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	wantCommand := generateIndent + "go test -count=1 -v -timeout 10m -run '^TestWithStderr$' \\"
+	if !strings.Contains(generated, wantCommand) {
+		t.Fatalf("the invocation was not folded onto one command line:\n%s", generated)
+	}
+	if !strings.Contains(generated, generateIndent+`  ./tools/reference-graph-declarations 2>&1 | tee -a "$log"`) {
+		t.Fatalf("the stderr redirect was dropped and only the log changed:\n%s", generated)
+	}
+}
+
 func TestGeneratePreservesEachInvocationWithTheSameSelector(t *testing.T) {
 	first := generateFixture()
 	second := strings.NewReplacer("name: suites", "name: race suites", "-count=1", "-race -count=2", "15m", "5m", "./cmd/tei", "./internal/execution").Replace(first)
