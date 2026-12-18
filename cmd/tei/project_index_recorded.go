@@ -119,8 +119,9 @@ type recordedFeature struct {
 		Derived bool   `json:"derived"`
 	} `json:"entries"`
 	Requires []struct {
-		ID   string `json:"id"`
-		Kind string `json:"kind"`
+		ID          string `json:"id"`
+		Kind        string `json:"kind"`
+		SubjectKind string `json:"subjectKind,omitempty"`
 	} `json:"requires"`
 	Files []string `json:"files"`
 }
@@ -214,16 +215,17 @@ func compareProjectIndexes(recorded recordedProjectIndex, current projectindex.I
 	}
 
 	type sideFeature struct {
-		id           string
-		title        string
-		summary      string
-		file         string
-		dir          string
-		parent       string
-		entries      []string
-		requires     []string
-		requireKinds map[string]string
-		files        []string
+		id                  string
+		title               string
+		summary             string
+		file                string
+		dir                 string
+		parent              string
+		entries             []string
+		requires            []string
+		requireKinds        map[string]string
+		requireSubjectKinds map[string]string
+		files               []string
 	}
 	fromCurrent := map[string]sideFeature{}
 	for _, feature := range current.Features {
@@ -238,9 +240,11 @@ func compareProjectIndexes(recorded recordedProjectIndex, current projectindex.I
 		}
 		requires := make([]string, 0, len(feature.Requires))
 		requireKinds := make(map[string]string, len(feature.Requires))
+		requireSubjectKinds := make(map[string]string, len(feature.Requires))
 		for _, require := range feature.Requires {
 			requires = append(requires, string(require.ID))
 			requireKinds[string(require.ID)] = require.Kind
+			requireSubjectKinds[string(require.ID)] = require.SubjectKind
 		}
 		var parent string
 		if feature.Parent != nil {
@@ -249,7 +253,7 @@ func compareProjectIndexes(recorded recordedProjectIndex, current projectindex.I
 		fromCurrent[string(feature.ID)] = sideFeature{
 			id: string(feature.ID), title: feature.Title, summary: feature.Summary,
 			file: feature.File, dir: feature.Dir, parent: parent,
-			entries: entries, requires: requires, requireKinds: requireKinds, files: feature.Files,
+			entries: entries, requires: requires, requireKinds: requireKinds, requireSubjectKinds: requireSubjectKinds, files: feature.Files,
 		}
 	}
 	fromRecorded := map[string]sideFeature{}
@@ -266,9 +270,11 @@ func compareProjectIndexes(recorded recordedProjectIndex, current projectindex.I
 		}
 		requires := make([]string, 0, len(feature.Requires))
 		requireKinds := make(map[string]string, len(feature.Requires))
+		requireSubjectKinds := make(map[string]string, len(feature.Requires))
 		for _, require := range feature.Requires {
 			requires = append(requires, require.ID)
 			requireKinds[require.ID] = require.Kind
+			requireSubjectKinds[require.ID] = require.SubjectKind
 		}
 		var parent string
 		if feature.Parent != nil {
@@ -277,11 +283,12 @@ func compareProjectIndexes(recorded recordedProjectIndex, current projectindex.I
 		fromRecorded[feature.ID] = sideFeature{
 			id: feature.ID, title: feature.Title, summary: feature.Summary,
 			file: feature.File, dir: feature.Dir, parent: parent,
-			entries: entries, requires: requires, requireKinds: requireKinds, files: feature.Files,
+			entries: entries, requires: requires, requireKinds: requireKinds, requireSubjectKinds: requireSubjectKinds, files: feature.Files,
 		}
 		order = append(order, feature.ID)
 	}
 
+	unqualifiedRequirementSubjects := []string{}
 	for _, id := range order {
 		before := fromRecorded[id]
 		after, ok := fromCurrent[id]
@@ -291,6 +298,11 @@ func compareProjectIndexes(recorded recordedProjectIndex, current projectindex.I
 				Reason: "the recorded feature is no longer declared",
 			})
 			continue
+		}
+		for requireID, kind := range before.requireKinds {
+			if kind == "subject" && before.requireSubjectKinds[requireID] == "" && after.requireKinds[requireID] == "subject" {
+				unqualifiedRequirementSubjects = append(unqualifiedRequirementSubjects, id+":"+requireID)
+			}
 		}
 		if before.file != after.file || before.dir != after.dir {
 			report.Drifts = append(report.Drifts, projectIndexDrift{
@@ -321,11 +333,16 @@ func compareProjectIndexes(recorded recordedProjectIndex, current projectindex.I
 		}
 		report.Drifts = compareEntryLists(report.Drifts, id, before.entries, after.entries)
 		compareStringSets(&report, id, before.requires, after.requires, projectIndexRequiresChange, "requires")
-		if !equalStringMaps(before.requireKinds, after.requireKinds) {
-			changed := changedRequirementKind(before.requireKinds, after.requireKinds)
+		for _, changed := range changedRequirementKinds(before.requireKinds, after.requireKinds,
+			before.requireSubjectKinds, after.requireSubjectKinds) {
+			reason := fmt.Sprintf("requires edge kind changed for %s: recorded %q, current %q",
+				changed.ID, changed.RecordedKind, changed.CurrentKind)
+			if changed.RecordedKind == changed.CurrentKind {
+				reason = fmt.Sprintf("requires target subject kind changed for %s: recorded %q, current %q",
+					changed.ID, changed.RecordedSubjectKind, changed.CurrentSubjectKind)
+			}
 			report.Drifts = append(report.Drifts, projectIndexDrift{
-				Kind: projectIndexRequiresChange, Feature: id, Path: after.file,
-				Reason: fmt.Sprintf("requires resolved subject kind changed for %s: recorded %q, current %q", changed.ID, changed.RecordedKind, changed.CurrentKind),
+				Kind: projectIndexRequiresChange, Feature: id, Path: after.file, Reason: reason,
 			})
 		}
 		compareStringSets(&report, id, before.files, after.files, projectIndexSourceRemoved, "files")
@@ -354,51 +371,57 @@ func compareProjectIndexes(recorded recordedProjectIndex, current projectindex.I
 		"source-content-moved: the feature map carries paths, not byte fingerprints; a content change at the same path is not observed",
 		"references: only unit-level edges are compared from the feature list; declared subject edges are not compared byte for byte",
 	)
+	if len(unqualifiedRequirementSubjects) > 0 {
+		sort.Strings(unqualifiedRequirementSubjects)
+		report.Unchecked = append(report.Unchecked, fmt.Sprintf(
+			"require-subject-kinds-unavailable: legacy recorded subject requirements omit subjectKind for %v; target-kind changes cannot be compared",
+			unqualifiedRequirementSubjects))
+	}
 	report.Remediation = suggestProjectIndexRemediation(report.Drifts)
 	report.Note = "status current means no difference was found in the map fields compared; it does not establish semantic equivalence, merge safety or design acceptance"
 	return report
 }
 
 type requirementKindChange struct {
-	ID           string
-	RecordedKind string
-	CurrentKind  string
+	ID                  string
+	RecordedKind        string
+	CurrentKind         string
+	RecordedSubjectKind string
+	CurrentSubjectKind  string
 }
 
-func equalStringMaps(left, right map[string]string) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for key, value := range left {
-		other, ok := right[key]
-		if !ok || other != value {
-			return false
-		}
-	}
-	return true
-}
-
-func changedRequirementKind(recorded, current map[string]string) requirementKindChange {
-	ids := make([]string, 0, len(recorded)+len(current))
-	seen := map[string]bool{}
-	for id := range recorded {
-		ids = append(ids, id)
-		seen[id] = true
-	}
-	for id := range current {
-		if !seen[id] {
+// changedRequirementKinds compares both the edge category (feature/subject)
+// and, for subject edges, the resolved semantic target kind. Empty subject
+// kinds mean the recorded projection predates typed target identity; do not
+// infer a change that the older record cannot establish. IDs absent on either
+// side are left to the requires membership comparison.
+func changedRequirementKinds(recordedKinds, currentKinds, recordedSubjectKinds, currentSubjectKinds map[string]string) []requirementKindChange {
+	ids := make([]string, 0, len(recordedKinds))
+	for id := range recordedKinds {
+		if _, ok := currentKinds[id]; ok {
 			ids = append(ids, id)
 		}
 	}
 	sort.Strings(ids)
+	var changes []requirementKindChange
 	for _, id := range ids {
-		before, beforeOK := recorded[id]
-		after, afterOK := current[id]
-		if beforeOK != afterOK || before != after {
-			return requirementKindChange{ID: id, RecordedKind: before, CurrentKind: after}
+		recordedKind, currentKind := recordedKinds[id], currentKinds[id]
+		if recordedKind != currentKind {
+			changes = append(changes, requirementKindChange{ID: id, RecordedKind: recordedKind, CurrentKind: currentKind})
+			continue
+		}
+		if recordedKind != "subject" {
+			continue
+		}
+		recordedSubjectKind, currentSubjectKind := recordedSubjectKinds[id], currentSubjectKinds[id]
+		if recordedSubjectKind != "" && currentSubjectKind != "" && recordedSubjectKind != currentSubjectKind {
+			changes = append(changes, requirementKindChange{
+				ID: id, RecordedKind: recordedKind, CurrentKind: currentKind,
+				RecordedSubjectKind: recordedSubjectKind, CurrentSubjectKind: currentSubjectKind,
+			})
 		}
 	}
-	return requirementKindChange{}
+	return changes
 }
 
 func compareEntryLists(drifts []projectIndexDrift, id string, recorded, current []string) []projectIndexDrift {

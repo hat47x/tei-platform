@@ -2,7 +2,6 @@ package projectindex
 
 import (
 	"sort"
-	"strconv"
 
 	"tei/internal/core"
 	"tei/internal/sourceindex"
@@ -11,6 +10,8 @@ import (
 // Trace is one feature's reading path through the projected feature map.
 // It is built from the same Index the whole map uses; it is not a second
 // computation and it does not add a dependency that the map did not observe.
+// Legacy Declares IDs and DeclaredSubjects are sorted independently; duplicate
+// bare IDs can occur, so callers must not join the slices by position.
 type Trace struct {
 	Feature  Feature   `json:"feature"`
 	Path     []Feature `json:"path"`
@@ -175,7 +176,7 @@ func (idx Index) TraceFeatureWithSources(id core.CanonicalID, sources sourceinde
 			declared[reference.Subject] = true
 		}
 	}
-	seen := map[string]bool{}
+	seen := map[subjectReaderIdentity]bool{}
 	for subject := range declared {
 		trace.Declares = append(trace.Declares, subject.ID)
 		trace.DeclaredSubjects = append(trace.DeclaredSubjects, subject)
@@ -191,8 +192,7 @@ func (idx Index) TraceFeatureWithSources(id core.CanonicalID, sources sourceinde
 		if !declared[reference.Subject] || reference.Role == sourceindex.RoleDefinition {
 			continue
 		}
-		key := reference.Subject.Kind + "\x00" + reference.Subject.ID + "\x00" + reference.ArtifactPath +
-			"\x00" + string(reference.Role) + "\x00" + rangeKey(reference.Range)
+		key := readerKey(reference.Subject.Kind, reference.Subject.ID, owner[reference.ArtifactPath], reference.ArtifactPath, string(reference.Role), reference.Range)
 		if seen[key] {
 			continue
 		}
@@ -208,16 +208,7 @@ func (idx Index) TraceFeatureWithSources(id core.CanonicalID, sources sourceinde
 		})
 	}
 	sort.Slice(trace.Readers, func(i, j int) bool {
-		if trace.Readers[i].Subject != trace.Readers[j].Subject {
-			return trace.Readers[i].Subject < trace.Readers[j].Subject
-		}
-		if trace.Readers[i].Feature != trace.Readers[j].Feature {
-			return trace.Readers[i].Feature < trace.Readers[j].Feature
-		}
-		if trace.Readers[i].ArtifactPath != trace.Readers[j].ArtifactPath {
-			return trace.Readers[i].ArtifactPath < trace.Readers[j].ArtifactPath
-		}
-		return trace.Readers[i].Range.Start.Offset < trace.Readers[j].Range.Start.Offset
+		return subjectReaderLess(trace.Readers[i], trace.Readers[j])
 	})
 	// A unit with descendants owns meaning its own files do not declare: the
 	// rules and data live in the children. Tracing the parent used to answer
@@ -244,7 +235,7 @@ func (idx Index) TraceFeatureWithSources(id core.CanonicalID, sources sourceinde
 		}
 	}
 	trace.SubtreeDeclares = len(declaredBelow)
-	seenBelow := map[string]bool{}
+	seenBelow := map[subjectReaderIdentity]bool{}
 	for _, reference := range sources.References {
 		if !declaredBelow[reference.Subject] || reference.Role == sourceindex.RoleDefinition {
 			continue
@@ -252,8 +243,7 @@ func (idx Index) TraceFeatureWithSources(id core.CanonicalID, sources sourceinde
 		if below[owner[reference.ArtifactPath]] {
 			continue
 		}
-		key := reference.Subject.Kind + "\x00" + reference.Subject.ID + "\x00" + reference.ArtifactPath +
-			"\x00" + string(reference.Role) + "\x00" + rangeKey(reference.Range)
+		key := readerKey(reference.Subject.Kind, reference.Subject.ID, owner[reference.ArtifactPath], reference.ArtifactPath, string(reference.Role), reference.Range)
 		if seenBelow[key] {
 			continue
 		}
@@ -269,13 +259,7 @@ func (idx Index) TraceFeatureWithSources(id core.CanonicalID, sources sourceinde
 		})
 	}
 	sort.Slice(trace.SubtreeReaders, func(i, j int) bool {
-		if trace.SubtreeReaders[i].Subject != trace.SubtreeReaders[j].Subject {
-			return trace.SubtreeReaders[i].Subject < trace.SubtreeReaders[j].Subject
-		}
-		if trace.SubtreeReaders[i].Feature != trace.SubtreeReaders[j].Feature {
-			return trace.SubtreeReaders[i].Feature < trace.SubtreeReaders[j].Feature
-		}
-		return trace.SubtreeReaders[i].Range.Start.Offset < trace.SubtreeReaders[j].Range.Start.Offset
+		return subjectReaderLess(trace.SubtreeReaders[i], trace.SubtreeReaders[j])
 	})
 	return trace, true
 }
@@ -310,6 +294,48 @@ func (idx Index) byID(id core.CanonicalID) (Feature, bool) {
 	return Feature{}, false
 }
 
-func rangeKey(r sourceindex.Range) string {
-	return strconv.Itoa(r.Start.Offset) + ":" + strconv.Itoa(r.End.Offset)
+type subjectReaderIdentity struct {
+	kind, subject, feature, path, role string
+	start, end                         sourceindex.Position
+}
+
+func readerKey(kind, subject string, feature core.CanonicalID, path, role string, r sourceindex.Range) subjectReaderIdentity {
+	return subjectReaderIdentity{
+		kind: kind, subject: subject, feature: string(feature), path: path, role: role,
+		start: r.Start, end: r.End,
+	}
+}
+
+func subjectReaderLess(a, b SubjectReader) bool {
+	if a.Subject != b.Subject {
+		return a.Subject < b.Subject
+	}
+	if a.SubjectKind != b.SubjectKind {
+		return a.SubjectKind < b.SubjectKind
+	}
+	if a.Feature != b.Feature {
+		return a.Feature < b.Feature
+	}
+	if a.ArtifactPath != b.ArtifactPath {
+		return a.ArtifactPath < b.ArtifactPath
+	}
+	if a.Role != b.Role {
+		return a.Role < b.Role
+	}
+	if a.Range.Start.Offset != b.Range.Start.Offset {
+		return a.Range.Start.Offset < b.Range.Start.Offset
+	}
+	if a.Range.End.Offset != b.Range.End.Offset {
+		return a.Range.End.Offset < b.Range.End.Offset
+	}
+	if a.Range.Start.Line != b.Range.Start.Line {
+		return a.Range.Start.Line < b.Range.Start.Line
+	}
+	if a.Range.Start.Column != b.Range.Start.Column {
+		return a.Range.Start.Column < b.Range.Start.Column
+	}
+	if a.Range.End.Line != b.Range.End.Line {
+		return a.Range.End.Line < b.Range.End.Line
+	}
+	return a.Range.End.Column < b.Range.End.Column
 }

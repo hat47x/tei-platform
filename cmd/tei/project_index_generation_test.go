@@ -3,9 +3,13 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"tei/internal/codegen/record"
 )
 
 // generationRecordFixture is a real published generation: the two records a
@@ -65,10 +69,12 @@ func TestProjectIndexTraceCarriesTheGenerationInJSON(t *testing.T) {
 	var envelope struct {
 		Result struct {
 			Generation *struct {
-				Directory      string `json:"directory"`
-				SourceRevision string `json:"sourceRevision"`
-				Files          int    `json:"files"`
-				Rules          []struct {
+				Directory         string                `json:"directory"`
+				SourceRevision    string                `json:"sourceRevision"`
+				Files             int                   `json:"files"`
+				InputRecordDigest string                `json:"inputRecordDigest"`
+				ManifestFiles     []record.ManifestFile `json:"manifestFiles"`
+				Rules             []struct {
 					Subject struct {
 						Kind string `json:"kind"`
 						ID   string `json:"id"`
@@ -85,12 +91,65 @@ func TestProjectIndexTraceCarriesTheGenerationInJSON(t *testing.T) {
 	if generation == nil {
 		t.Fatalf("no generation in the trace JSON:\n%s", out.String())
 	}
-	if generation.Directory == "" || generation.SourceRevision == "" || generation.Files == 0 {
-		t.Fatalf("generation=%+v, want the record identity", generation)
+	if generation.Directory == "" || generation.SourceRevision == "" || generation.Files != 5 {
+		t.Fatalf("generation=%+v, want the record identity and 5-member bundle", generation)
+	}
+	if generation.InputRecordDigest != "51f95718a9ed9849f3f1848aadddfd792b72939ace21c14b9a04526fad3dfdf9" {
+		t.Fatalf("inputRecordDigest=%q", generation.InputRecordDigest)
+	}
+	wantFiles := []record.ManifestFile{
+		{Path: "app.go", SHA256: "0a8280e5aee9e79040a7e8028430ef84b8d08fe80e8582a977d255932479e1a5", Writer: "tei.targetgen/go-application/v0"},
+		{Path: "decimal.go", SHA256: "03fdcdee32e8c3e0d67371d860970f7d137e505811a73022155652e32d44047e", Writer: "tei.targetgen/go-application/v0"},
+		{Path: "hold_reason_required_required_if.go", SHA256: "7655e15399dfd2defaf25d788fb469953bda8c32137fc12a0538a38b4ce0ade8", Writer: "tei.targetgen/go-application/v0"},
+		{Path: "presence_read.go", SHA256: "599b09537ca2a8c4c00820b7c1afb269ece23b46296ed7aee416e238627efbef", Writer: "tei.targetgen/go-application/v0"},
+		{Path: "result.go", SHA256: "f2a5db3e45d62181cb28041552b1667a88a2e0ca41d25dc48a6a27d35604bd85", Writer: "tei.targetgen/go-application/v0"},
+	}
+	if !reflect.DeepEqual(generation.ManifestFiles, wantFiles) {
+		t.Fatalf("manifestFiles=%+v, want %+v", generation.ManifestFiles, wantFiles)
 	}
 	if len(generation.Rules) != 1 || generation.Rules[0].Subject.ID != "dispatch.shipment.hold_reason_required" ||
 		generation.Rules[0].Scope != "unit" {
 		t.Fatalf("generation rules=%+v, want the unit's own rule", generation.Rules)
+	}
+}
+
+func TestProjectIndexTraceExposesLegacyManifestMembersWithoutInputDigest(t *testing.T) {
+	root := t.TempDir()
+	manifest := record.NewManifest("", []record.FileContent{{Path: "bundle.bin", Content: []byte("bundle")}}, "fixture-writer", "fixture-hook")
+	manifestFiles := append([]record.ManifestFile{}, manifest.Files...)
+	manifestJSON, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "codegen-manifest.json"), manifestJSON, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	generation, err := readProjectIndexGeneration(root)
+	if err != nil {
+		t.Fatalf("read legacy generation: %v", err)
+	}
+	if generation.Files != 1 || generation.InputRecordDigest != "" {
+		t.Fatalf("legacy bundle files=%d inputRecordDigest=%q", generation.Files, generation.InputRecordDigest)
+	}
+	if !reflect.DeepEqual(generation.ManifestFiles, manifestFiles) {
+		t.Fatalf("manifestFiles=%+v, want manifest.Files %+v", generation.ManifestFiles, manifestFiles)
+	}
+
+	emptyRoot := t.TempDir()
+	emptyManifestJSON, err := json.Marshal(record.NewManifest("", nil, "fixture-writer", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(emptyRoot, "codegen-manifest.json"), emptyManifestJSON, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	emptyGeneration, err := readProjectIndexGeneration(emptyRoot)
+	if err != nil {
+		t.Fatalf("read empty legacy generation: %v", err)
+	}
+	if emptyGeneration.Files != 0 || emptyGeneration.ManifestFiles == nil || len(emptyGeneration.ManifestFiles) != 0 {
+		t.Fatalf("empty manifest files=%#v count=%d, want non-nil empty inventory", emptyGeneration.ManifestFiles, emptyGeneration.Files)
 	}
 }
 

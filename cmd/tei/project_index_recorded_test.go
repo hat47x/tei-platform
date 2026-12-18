@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -20,8 +22,9 @@ func recordedFeatureForTest(id, file, dir string, entries, requires, files []str
 	}
 	for _, require := range requires {
 		feature.Requires = append(feature.Requires, struct {
-			ID   string `json:"id"`
-			Kind string `json:"kind"`
+			ID          string `json:"id"`
+			Kind        string `json:"kind"`
+			SubjectKind string `json:"subjectKind,omitempty"`
 		}{ID: require, Kind: "feature"})
 	}
 	return feature
@@ -186,13 +189,16 @@ func TestDerivedEntriesDoNotCountAsAuthoredReadingOrderChanges(t *testing.T) {
 	}
 }
 
-// A feature ID and a semantic subject may share the same string; the recorded
-// map comparison must distinguish the requirement's resolved kind so that a
-// `requires semantic X` that became `requires feature X` is not invisible.
-func TestCompareProjectIndexesDetectsRequirementKindChange(t *testing.T) {
+// An unqualified requirement ID can resolve to different semantic kinds in
+// two Workspace projections. Report every changed target rather than only the
+// first one encountered.
+func TestCompareProjectIndexesDetectsTypedRequirementSubjectKindChanges(t *testing.T) {
 	recordedRow := recordedFeatureForTest("design", "semantic/index.tei.md", "semantic", nil,
-		[]string{"design"}, []string{"semantic/index.tei.md"})
-	recordedRow.Requires[0].Kind = "subject"
+		[]string{"billing", "shipping"}, []string{"semantic/index.tei.md"})
+	for i, kind := range []string{"semantic-data", "semantic-relation"} {
+		recordedRow.Requires[i].Kind = "subject"
+		recordedRow.Requires[i].SubjectKind = kind
+	}
 	rec := recordedProjectIndex{
 		Workspace: &workspace.WorkspaceIdentity{
 			Name: "w", Manifest: workspace.ManifestIdentity{Path: "tei.workspace.yaml", SHA256: "sha256:manifest"},
@@ -204,22 +210,178 @@ func TestCompareProjectIndexesDetectsRequirementKindChange(t *testing.T) {
 		Mode: "indexed",
 		Features: []projectindex.Feature{
 			currentFeatureForTestWithRequirements("design", "semantic/index.tei.md", "semantic", nil,
-				[]projectindex.Requirement{{ID: core.CanonicalID("design"), Kind: "feature"}}, []string{"semantic/index.tei.md"}),
+				[]projectindex.Requirement{
+					{ID: core.CanonicalID("billing"), Kind: "subject", SubjectKind: "semantic-relation"},
+					{ID: core.CanonicalID("shipping"), Kind: "subject", SubjectKind: "semantic-data"},
+				}, []string{"semantic/index.tei.md"}),
 		},
 	}
 	cur.Coverage.ManagedFiles = 1
-	// The recorded map resolved "design" as a semantic subject; the current
-	// projection resolves the same ID as a feature. The ID set is unchanged, so
-	// only the kind comparison can report this drift.
 	report := compareProjectIndexes(rec, cur, identityForTest("w", "sha256:manifest"))
 	if report.Status != "stale" {
-		t.Fatalf("report=%+v, want stale for requirement kind change", report)
+		t.Fatalf("report=%+v, want stale for typed requirement subject kind change", report)
 	}
-	if len(report.Drifts) != 1 || report.Drifts[0].Kind != projectIndexRequiresChange {
-		t.Fatalf("drifts=%+v, want one requires-changed drift", report.Drifts)
+	if len(report.Drifts) != 2 || report.Drifts[0].Kind != projectIndexRequiresChange || report.Drifts[1].Kind != projectIndexRequiresChange {
+		t.Fatalf("drifts=%+v, want one requires-changed drift per changed target", report.Drifts)
 	}
-	if !strings.Contains(report.Drifts[0].Reason, `recorded "subject"`) || !strings.Contains(report.Drifts[0].Reason, `current "feature"`) {
-		t.Fatalf("drift reason=%q, want the before/after kind", report.Drifts[0].Reason)
+	for _, id := range []string{"billing", "shipping"} {
+		matches := 0
+		for _, drift := range report.Drifts {
+			if strings.Contains(drift.Reason, "for "+id+":") {
+				matches++
+			}
+		}
+		if matches != 1 {
+			t.Fatalf("drifts=%+v: target %q appears %d times, want exactly once", report.Drifts, id, matches)
+		}
+	}
+	if !strings.Contains(report.Drifts[1].Reason, `recorded "semantic-relation"`) || !strings.Contains(report.Drifts[1].Reason, `current "semantic-data"`) {
+		t.Fatalf("drift reason=%q, want typed before/after kinds for shipping", report.Drifts[1].Reason)
+	}
+	if len(report.Remediation.Candidates) != len(report.Drifts) || report.Remediation.Note == "" {
+		t.Fatalf("remediation=%+v, want one non-writing refresh candidate per drift", report.Remediation)
+	}
+	for _, candidate := range report.Remediation.Candidates {
+		if candidate.Kind != "refresh-recorded-project-index" {
+			t.Errorf("candidate kind=%q, want refresh-recorded-project-index", candidate.Kind)
+		}
+	}
+}
+
+// The edge category remains comparable even for legacy records that lack
+// SubjectKind: a same-ID subject edge becoming a feature edge is still stale.
+func TestCompareProjectIndexesDetectsRequirementEdgeKindChangesForLegacyAndTypedRecords(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		subjectKind string
+	}{
+		{name: "legacy record", subjectKind: ""},
+		{name: "typed record", subjectKind: "semantic-data"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recordedRow := recordedFeatureForTest("design", "semantic/index.tei.md", "semantic", nil,
+				[]string{"shipping"}, []string{"semantic/index.tei.md"})
+			recordedRow.Requires[0].Kind = "subject"
+			recordedRow.Requires[0].SubjectKind = tc.subjectKind
+			rec := recordedProjectIndex{
+				Workspace: &workspace.WorkspaceIdentity{
+					Name: "w", Manifest: workspace.ManifestIdentity{Path: "tei.workspace.yaml", SHA256: "sha256:manifest"},
+				},
+				Features: []recordedFeature{recordedRow},
+			}
+			rec.Coverage.ManagedFiles = 1
+			cur := projectindex.Index{
+				Mode: "indexed",
+				Features: []projectindex.Feature{
+					currentFeatureForTestWithRequirements("design", "semantic/index.tei.md", "semantic", nil,
+						[]projectindex.Requirement{{ID: core.CanonicalID("shipping"), Kind: "feature", SubjectKind: "feature"}},
+						[]string{"semantic/index.tei.md"}),
+				},
+			}
+			cur.Coverage.ManagedFiles = 1
+			report := compareProjectIndexes(rec, cur, identityForTest("w", "sha256:manifest"))
+			if report.Status != "stale" || len(report.Drifts) != 1 || report.Drifts[0].Kind != projectIndexRequiresChange {
+				t.Fatalf("report=%+v, want exactly one requires-changed drift", report)
+			}
+			if !strings.Contains(report.Drifts[0].Reason, `recorded "subject"`) || !strings.Contains(report.Drifts[0].Reason, `current "feature"`) {
+				t.Fatalf("drift reason=%q, want edge-category before/after", report.Drifts[0].Reason)
+			}
+		})
+	}
+}
+
+// A legacy record's missing SubjectKind is not evidence of semantic identity.
+// Keep the comparison usable, but name the unqualified target in Unchecked.
+func TestCompareProjectIndexesDoesNotInferSubjectKindInLegacyRecords(t *testing.T) {
+	const legacyRecord = `{"schemaVersion":"tei.cli.project-index/v0","ok":true,"result":{"mode":"indexed","workspace":{"name":"w","manifest":{"path":"tei.workspace.yaml","sha256":"sha256:manifest"}},"features":[{"id":"design","title":"Design","summary":"Summary","file":"semantic/index.tei.md","dir":"semantic","entries":[],"requires":[{"id":"shipping","kind":"subject"}],"files":["semantic/index.tei.md"]}],"references":[],"coverage":{"managedFiles":1,"ownedFiles":1,"indexedRoots":["semantic"],"unowned":[]},"roots":["design"],"startHere":[],"findings":[]}}`
+	path := filepath.Join(t.TempDir(), "legacy-project-index.json")
+	if err := os.WriteFile(path, []byte(legacyRecord), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := readRecordedProjectIndex(path)
+	if err != nil {
+		t.Fatalf("read legacy project-index JSON: %v", err)
+	}
+	if got := rec.Features[0].Requires[0].SubjectKind; got != "" {
+		t.Fatalf("legacy subjectKind=%q, want missing/unknown", got)
+	}
+	cur := projectindex.Index{
+		Mode: "indexed",
+		Features: []projectindex.Feature{
+			currentFeatureForTestWithRequirements("design", "semantic/index.tei.md", "semantic", nil,
+				[]projectindex.Requirement{{ID: core.CanonicalID("shipping"), Kind: "subject", SubjectKind: "semantic-relation"}}, []string{"semantic/index.tei.md"}),
+		},
+	}
+	cur.Features[0].Title = "Design"
+	cur.Features[0].Summary = "Summary"
+	cur.Coverage.ManagedFiles = 1
+	report := compareProjectIndexes(rec, cur, identityForTest("w", "sha256:manifest"))
+	if report.Status != "current" || len(report.Drifts) != 0 {
+		t.Fatalf("legacy record should remain unqualified rather than infer subject kind: %+v", report)
+	}
+	foundUnchecked := false
+	for _, note := range report.Unchecked {
+		if strings.Contains(note, "require-subject-kinds-unavailable") && strings.Contains(note, "design:shipping") {
+			foundUnchecked = true
+		}
+	}
+	if !foundUnchecked {
+		t.Fatalf("unchecked=%+v, want a note that the recorded target kind could not be compared", report.Unchecked)
+	}
+}
+
+// A removed or reclassified edge must not also be described as an unchecked
+// target-kind comparison: those transitions are already compared directly.
+func TestCompareProjectIndexesDoesNotReportUnavailableSubjectKindAfterEdgeRemovalOrReclassification(t *testing.T) {
+	recordedRow := recordedFeatureForTest("design", "semantic/index.tei.md", "semantic", nil,
+		[]string{"shipping"}, []string{"semantic/index.tei.md"})
+	recordedRow.Requires[0].Kind = "subject"
+	rec := recordedProjectIndex{
+		Workspace: &workspace.WorkspaceIdentity{
+			Name: "w", Manifest: workspace.ManifestIdentity{Path: "tei.workspace.yaml", SHA256: "sha256:manifest"},
+		},
+		Features: []recordedFeature{recordedRow},
+	}
+	rec.Coverage.ManagedFiles = 1
+	for _, tc := range []struct {
+		name               string
+		requires           []projectindex.Requirement
+		wantRequiresDrifts int
+	}{
+		{name: "subject edge removed", requires: []projectindex.Requirement{}, wantRequiresDrifts: 1},
+		{name: "edge reclassified", requires: []projectindex.Requirement{{ID: core.CanonicalID("shipping"), Kind: "feature", SubjectKind: "feature"}}, wantRequiresDrifts: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cur := projectindex.Index{
+				Mode: "indexed",
+				Features: []projectindex.Feature{
+					currentFeatureForTestWithRequirements("design", "semantic/index.tei.md", "semantic", nil,
+						tc.requires, []string{"semantic/index.tei.md"}),
+				},
+			}
+			cur.Coverage.ManagedFiles = 1
+			report := compareProjectIndexes(rec, cur, identityForTest("w", "sha256:manifest"))
+			if report.Status != "stale" {
+				t.Fatalf("report=%+v, want a membership or edge-kind drift", report)
+			}
+			requiresDrifts := 0
+			for _, drift := range report.Drifts {
+				if drift.Kind == projectIndexRequiresChange {
+					requiresDrifts++
+				}
+			}
+			if requiresDrifts != tc.wantRequiresDrifts {
+				t.Fatalf("drifts=%+v, want %d requires-changed drift(s)", report.Drifts, tc.wantRequiresDrifts)
+			}
+			if len(report.Remediation.Candidates) != len(report.Drifts) || report.Remediation.Note == "" {
+				t.Fatalf("remediation=%+v, want one non-writing refresh candidate per drift", report.Remediation)
+			}
+			for _, note := range report.Unchecked {
+				if strings.Contains(note, "require-subject-kinds-unavailable") {
+					t.Fatalf("unchecked=%+v: removed/reclassified subject edge cannot have an unobserved target-kind comparison", report.Unchecked)
+				}
+			}
+		})
 	}
 }
 

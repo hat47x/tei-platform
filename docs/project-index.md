@@ -107,7 +107,7 @@ tei project-index -workspace <work-dir> -format markdown
 
 JSON の `result.startHere` が、根から子への読み順です。各要素の `summary` を読み、自分の課題に合う最初の単位で止まり、`file` の索引と `entries` の文書を開きます。
 
-`result.features` は単位ごとの所有ファイルと子、`result.references` は依存（`declared` は索引の行、`observed` はこの Load の Source Index）、`result.findings` は直すべき点、`result.coverage` は所有の被覆です。`mode` が `unindexed` のときは、索引がまだ無いだけです。
+`result.features` は単位ごとの所有ファイルと子、`result.references` は依存（`declared` は索引の行、`observed` はこの Load の Source Index）、`result.findings` は直すべき点、`result.coverage` は所有の被覆です。`features[].requires[]` と `references[]` の `kind` は辺の分類（`feature`／`subject`）、追加の `subjectKind` は宛先の種別です。フィーチャ宛てなら `feature`、意味 Subject 宛てなら Source Index が解決した kind（例 `semantic-data`）を示します。型付き参照の結合は、requirement では `(subjectKind, id)`、reference では `(subjectKind, to)` を使います。古い記録に `subjectKind` が無い要求が現在も同じIDの `subject` 辺なら、対象種別を比較できず、その要求IDを記録比較の `unchecked` に示します。従来の `id`／`to` は変わらず、`kind` は辺の分類であり意味Subject同士の同一視には用いません。観測のみのフィーチャ参照も `subjectKind: "feature"` を持ちます。`mode` が `unindexed` のときは、索引がまだ無いだけです。
 
 ## 一つの単位を追う
 
@@ -139,7 +139,7 @@ tei project-index -workspace <work-dir> -trace sales -format text
 - 未知の feature ID は、空の地図ではなく `PROJECT_INDEX_FEATURE_UNKNOWN`（終了コード1）で返します。存在しない単位を作りません。
 - `-trace` と `-format text` の組は、同じ `Trace` を端末向けに書くだけです。第二の計算ではありません。
 - `incoming` は選択したフィーチャを宛先とする `kind: feature` の辺だけです。`outgoing` はそのフィーチャを始点とする既存の辺です。
-- `declares` は互換のためIDだけを示します。kind を保った結合では `declaredSubjects`（`kind`・`id`）を使います。`readers` は各行に `subjectKind` を含む観測読取り箇所です。`requires` に feature と複数の subject が同じIDで候補になると索引ローダーが警告し feature edge を選ぶため、このフィールドから ambiguous subject を特定したとは言いません。**変更範囲はこの Load が読んだ参照だけ**で、散文、生成物、実行時の Consumer は含みません。空は「この投影で読取り箇所を観測していない」という意味で、参照が存在しないことや変更の安全性を示しません。たとえば Relation の対象を確認するときは、フィーチャの `readers` が空でも、型付きの `tei trace` で Relation から対象Dataへの順方向と、Dataから Relation への逆方向を確認できます。
+- `declares` は互換のためIDだけを示します。kind を保った結合では `declaredSubjects`（`kind`・`id`）を使います。二つの配列は別々に整列され、順番で対応付けるものではありません。`readers` は各行に `subjectKind` を含む観測読取り箇所です。`requires` に feature と複数の subject が同じIDで候補になると索引ローダーが警告し feature edge を選ぶため、このフィールドから ambiguous subject を特定したとは言いません。**変更範囲はこの Load が読んだ参照だけ**で、散文、生成物、実行時の Consumer は含みません。空は「この投影で読取り箇所を観測していない」という意味で、参照が存在しないことや変更の安全性を示しません。たとえば Relation の対象を確認するときは、フィーチャの `readers` が空でも、型付きの `tei trace` で Relation から対象Dataへの順方向と、Dataから Relation への逆方向を確認できます。
 - `.tei.md` に書いた規則が名指す属性・名前付き演算子入力も `readers` に含めます（#8902 の `MarkdownRuleSubjectUsages` を全件へ広げた `AllMarkdownRuleSubjectUsages`）。**この2種は記録された Source Index に入れず、投影のときに Load の結果と合成します。** 印は Markdown の中のトークンで、改名や編集の対象として機械が書き換えられるものではないためです。表・規則が意味を読むことは、その文書を書き換えられる資格ではありません。
 - 決定表の `decision of <演算子>`、`after <演算子>`、`derives ... from <規則>` の印も `readers` に含めます。**表が演算子を名指すことは、その表を書き換えられる資格ではありません。**
 - 被覆の数字は読み手に合わせて言い分けます。所有・未所有は**索引された root の中だけ**で数えるので、`plugins`・`applications`・`databases` などの root を持つ作業領域では「11/64 ファイルを所有」だけだと 53 ファイルに所有者が無いように読めます。text は `索引された root（semantic）の 11 ファイルをすべて所有（管理対象 64 ファイルのうち 53 は索引の対象外）` と、三つの数の関係を示します。JSON は従来どおり `managedFiles`・`ownedFiles`・`unowned` を返します。
@@ -172,7 +172,14 @@ go run ./cmd/tei project-index -workspace examples/dispatch-reasons \
 - **「この規則がこのファイルを生んだ」とは言いません。** 入力記録は下げた規則を並べ、
   manifest は書いたファイルを並べますが、両者を結ぶ辺は記録にありません。ファイル名や
   digest から推定すれば創作になります。この投影が言えるのは「この生成はこの規則を
-  下げた」「この単位（またはその下位）はその規則を宣言する」までです。
+  下げた」「この単位（またはその下位）はその規則を宣言する」までです。`scope` の交差は
+  規則とFeatureの所属を示し、個別生成ファイルへの対応は示しません。
+- JSON の `result.generation.inputRecordDigest` は、manifest がこの束の入力記録へ張った
+  digestです。`result.generation.manifestFiles[]` は manifest に記録された束の全メンバー
+  （`path`・`sha256`・`writer`・任意の `hook`）で、`files` は従来どおりその件数です。
+  どちらも**束単位**の情報であり、個別規則と個別ファイルの因果関係や、出力ファイルの
+  現在のbytesがdigestと一致することは主張しません。旧manifestにinput digestが無い場合、
+  `inputRecordDigest` は省略されます。
 - 交差は `scope` で区別します。`unit` は対象の単位自身の宣言、`subtree` は**下位**の
   宣言です。親は自身でほとんど意味を宣言しないので、下位を見ないと「この生成は何も
   下げていない」と読めてしまいます。
@@ -183,7 +190,7 @@ go run ./cmd/tei project-index -workspace examples/dispatch-reasons \
 - 記録が読めないときは**投影を一切書かずに** `PROJECT_INDEX_GENERATION_FAILED`
   （終了コード2）で拒みます。半分答えた trace は、答えないより悪いためです。
 - JSON では `result.generation`（`directory`・`target`・`sourceRevision`・`files`・
-  `rules[]`（`subject`・`artifactPath`・`range`・`role`・`scope`））として出ます。
+  `inputRecordDigest`・`manifestFiles[]`・`rules[]`（`subject`・`artifactPath`・`range`・`role`・`scope`））として出ます。
   `-generation` を渡さない trace の JSON は変わりません。
 
 ### 記録が「いまの版」のものかを必ず言う
@@ -346,7 +353,7 @@ tei project-index -workspace <work-dir> > project-index.json
 tei project-index -workspace <work-dir> -recorded project-index.json
 ```
 
-`-recorded` は、記録した地図と現在の投影を比べ、`status` を `current` か `stale` で返します。差分は `workspace-identity-moved`、`feature-added`、`feature-removed`、`feature-moved`、`parent-changed`、`title-changed`、`summary-changed`、`source-added`、`source-removed`、`entry-added`、`entry-removed`、`entry-modified`、`requires-changed` です。`title-changed`・`summary-changed` は読取り入口の案内変更、`parent-changed` は投影された親IDの変化です。索引ファイルを移動しなくても検出します。`requires` はIDの集合に加えて、各IDが feature か subject かの解決種別を比較します。同じ文字列IDのまま投影された `kind` が変わった場合も `requires-changed` です。`current` は照合した項目に差がないという意味であり、意味の同値性や並行変更の統合可否は判定しません。
+`-recorded` は、記録した地図と現在の投影を比べ、`status` を `current` か `stale` で返します。差分は `workspace-identity-moved`、`feature-added`、`feature-removed`、`feature-moved`、`parent-changed`、`title-changed`、`summary-changed`、`source-added`、`source-removed`、`entry-added`、`entry-removed`、`entry-modified`、`requires-changed` です。`title-changed`・`summary-changed` は読取り入口の案内変更、`parent-changed` は投影された親IDの変化です。索引ファイルを移動しなくても検出します。`requires` はIDの集合、辺の `kind`（`feature`／`subject`）、さらに両方の記録にある場合は `subjectKind`（意味Subjectの種別）を比較します。同じIDの辺の `kind` が変わった場合、または subject 辺の型付き宛先が変わった場合は、対象IDごとに一件の `requires-changed` を返します。古い記録に `subjectKind` が無い要求が現在も同じIDの `subject` 辺なら、対象種別を比較できず、その要求IDを記録比較の `unchecked` に示します。追加・削除はID集合の差として別に示します。`current` は照合した項目に差がないという意味であり、意味の同値性や並行変更の統合可否は判定しません。
 
 ```json
 {

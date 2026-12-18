@@ -17,7 +17,7 @@
 4. `tei validate`が通り、同じ明細を読み直すと、新しい規則の答えが加わる。
 5. 生成したWebの画面一つで、同じ答えが見える。
 
-入力と[手書きの期待値](../testdata/destination-order-change/README.md)を使い、実PostgreSQLで1〜5を自動検査する。[初回の手順5](../docs/first-change.md)で、編集した作業領域から `tei target -reader -build` でアプリを生成し、その実行ファイルを起動する。[二回目の手順4](../docs/second-change.md)では単価規則を書き換えて再生成する。実Chromeで受注1001〜1003の判定と空表示を両方の版で確認した（[CIの実行記録](https://github.com/hat47x/tei-platform/actions/runs/48692030828)）。[第241ラウンド](evidence/TEI_DOGFOODING_ROUND241_FIRST_USER_POWERSHELL_2026-12-04/README.md)は旧版の参照フォームをPowerShellで操作した記録である。現行の生成画面まで初回利用者が独力で完走できるかは未検収である。
+入力と[手書きの期待値](../testdata/destination-order-change/README.md)を使い、実PostgreSQLで1〜5を自動検査する。[初回の手順5](../docs/first-change.md)で、編集した作業領域から `tei target -reader -build` でアプリを生成し、その実行ファイルを起動する。[二回目の手順4](../docs/second-change.md)では単価規則を書き換えて再生成する。実Chromeで受注1001〜1003の判定と空表示を両方の版で確認した（[CIの実行記録](https://github.com/hat47x/tei-platform/actions/runs/48692030828)）。[第241ラウンド](evidence/TEI_DOGFOODING_ROUND241_FIRST_USER_POWERSHELL_2026-12-04/README.md)は旧版の参照フォームをPowerShellで操作した記録である。2026-12-17にはPR #9047のhead `2d1604b7f14e703db439bf2e064386d1e3dacc88` を検査する必須CIで[`TestFirstChangeGuideRunsEndToEnd`](../tools/reference-first-web-target/first_change_guide_e2e_test.go)がPASSし、手順0〜4の掲載シェルと、手順5の生成Webを実PostgreSQL・Chromeで照合した（[実行記録](https://github.com/hat47x/tei-platform/actions/runs/50162651738)）。CIはChrome検証用バイナリの存在確認に加え、手順0〜5のE2Eがskipしていないことも検査する。このCI結果は自動試験の受入を示すが、初回利用者が補助なしで手順0〜5を完走する検収はまだ行っていない。
 
 受入れは二つである。この五つを実際のPostgreSQLで実行し、実装から独立した期待と照合する試験が、CIで毎回走ること。五つを一ページで案内する手順書があり、その手順書のとおりに打てば通ること。
 
