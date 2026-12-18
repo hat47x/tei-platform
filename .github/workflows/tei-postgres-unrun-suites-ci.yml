@@ -675,8 +675,10 @@ jobs:
           # only in synthetic tests; both databases now answer it. D1 is the
           # cross-DB half: the same requirement read on SQLite and here, with
           # the answers compared.
-          go test -count=1 -v -timeout 10m -run '^TestAnExistentialRowRuleIsDecidedFromRowsUnderPartialRead$|^TestAnExistentialRowRuleIsDecidedFromPostgreSQLRowsUnderPartialRead$|^TestD1TheSameRequirementAnswersTheSameOnPostgreSQL$|^TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders$|^TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders$' \
+          # BEGIN generated: ci-selection run "^TestAnExistentialRowRuleIsDecidedFromPostgreSQLRowsUnderPartialRead$|^TestAnExistentialRowRuleIsDecidedFromRowsUnderPartialRead$|^TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders$|^TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders$|^TestD1TheSameRequirementAnswersTheSameOnPostgreSQL$"
+          go test -count=1 -v -timeout 10m -run '^TestAnExistentialRowRuleIsDecidedFromPostgreSQLRowsUnderPartialRead$|^TestAnExistentialRowRuleIsDecidedFromRowsUnderPartialRead$|^TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders$|^TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders$|^TestD1TheSameRequirementAnswersTheSameOnPostgreSQL$' \
             ./internal/driver/validationread | tee -a "$log"
+          # END generated: ci-selection run "^TestAnExistentialRowRuleIsDecidedFromPostgreSQLRowsUnderPartialRead$|^TestAnExistentialRowRuleIsDecidedFromRowsUnderPartialRead$|^TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders$|^TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders$|^TestD1TheSameRequirementAnswersTheSameOnPostgreSQL$"
           go test -count=1 -v -timeout 10m -run 'TestStandardCRUDUpdateAgainstIsolatedPostgres' \
             ./internal/driver | tee -a "$log"
           # The business rules of a detail-set save answer BOTH entrances (the

@@ -190,9 +190,13 @@ func TestEveryGeneratedRegionPackageIsInTheWorkflowPaths(t *testing.T) {
 				dir = strings.TrimSuffix(dir, "/**")
 				dir = strings.TrimSuffix(dir, "/")
 				dir = strings.TrimSuffix(dir, "*")
-				// A filter that names the package directory, or a file inside it,
-				// starts this workflow when the region's package changes.
-				if part.Package == dir || strings.HasPrefix(dir, part.Package+"/") {
+				// Either the filter names the package directory (or a wildcard
+				// above it: internal/driver/** covers internal/driver/validationread),
+				// or it names a file inside the package: a change to the package
+				// starts this workflow in both cases.
+				if part.Package == dir ||
+					strings.HasPrefix(part.Package, dir+"/") ||
+					strings.HasPrefix(dir, part.Package+"/") {
 					covered = true
 					break
 				}
