@@ -18,6 +18,7 @@ go run ./tools/reference-job-workflow/cmd/jobflow design -spec job.json -base-di
 go run ./tools/reference-job-workflow/cmd/jobflow run    -spec job.json -journal run-journal.jsonl
 go run ./tools/reference-job-workflow/cmd/jobflow execute -spec job.json -journal run-journal.jsonl   # run と同じ入口
 go run ./tools/reference-job-workflow/cmd/jobflow resume -spec job.json -journal run-journal.jsonl
+go run ./tools/reference-job-workflow/cmd/jobflow resume -spec job.json -journal run-journal.jsonl -dry-run   # 判定だけ。実行も追記もしない
 go run ./tools/reference-job-workflow/cmd/jobflow verify -spec job.json -journal run-journal.jsonl -run-key <key>
 go run ./tools/reference-job-workflow/cmd/jobflow status -journal run-journal.jsonl
 go run ./tools/reference-job-workflow/cmd/jobflow operate -spec job.json -journal run-journal.jsonl -state-dir .jobflow-state
@@ -81,7 +82,7 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-observe -submission <run>/
 
 - 実行は `runDirRoot/<runKey>/attempt-<n>/` に書きます。ETL の公開ディレクトリは step の `outDir` です。
 - 履歴は `-journal` の JSON Lines です。1 attempt は開始時・有界な実行群の前後・最終 verdict の複数レコードとして追記され、各追記は `fsync` します。途中で落ちた場合、開始済みの記録は `running` のまま残り、未開始の後続chunkは `not-reached` です。
-- `-journal` は必須です。履歴の無い実行は、後の attempt が何が起きたかを知れません。
+- `-journal` は必須です。履歴の無い実行は、後の attempt が何が起きたかを知れません。status の各行は、最後の記録に running・unknown・delegated の step があれば esolve= でその step ID を名指します（件数だけでは照会の宛先になりません）。これは再開前に照会すべき step の提示であり、解決の代行ではありません。operate の履歴行も同じ pendingSteps を持ちます。
 - 同じ run key の既存 attempt がある場合、`-resume` なしでは拒否します（完了済みの再実行も拒否）。`-resume` は定義 digest（意味の版）が同じときだけ進みます。`description` は digest に入らないため、説明文の修正だけでは再開を妨げません。
 - 同じ journal に対して同時に走れる attempt は一つです（`<journal>.run.lock`、`O_EXCL`、24時間で stale）。tick のスケジュールロックとは別です。
 - journal の末尾が書き込み途中で切れた場合、その末尾の不完全な1行だけを読み飛ばします。それ以外の壊れた行は履歴の破損として拒否します。
@@ -100,6 +101,8 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-observe -submission <run>/
 | step が `running`（効果の直後に落ちた） | コマンド等は `unknown` と同じく照会が必要。ETL の純粋変換だけは安全に実行し直す |
 | step が `succeeded` | 出力を再観測し、digest・byte 数が一致したときだけ引き継ぐ。変わっていれば拒否（`OUTPUT_CHANGED`） |
 | step が `failed` | その step から実行し直す |
+
+`-dry-run` は実行・journal 追記・lock 取得をせず、再開判定だけを返します。判定は `-resume` と同じコード（`decideResume`）を使うため、preview が `would-resume` と言い実行が拒否する、という食い違いを作りません。応答は `carried`・`restart`・`pendingResolutions` を名指しし、`pendingResolutions` は照会すべき step の提示であって解決の代行ではありません。記録が無ければ `no-prior-attempt`（attempt 1 から始まる）を返します。
 
 ## step の意味と状態
 
