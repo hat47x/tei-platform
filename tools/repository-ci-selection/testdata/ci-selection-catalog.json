@@ -1192,6 +1192,13 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestStandardComponentBindingDrivesAPlanCommandAndPostgresReadback$",
+      "tests": [
+        "TestStandardComponentBindingDrivesAPlanCommandAndPostgresReadback"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
       "pattern": "^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$",
       "tests": [
         "TestConcurrentDigestSavesIncludeAnEmptyReplacement",
@@ -1946,6 +1953,7 @@
       "TestServeReadFromDBUnusableDoesNotLeakTheDSN",
       "TestShippedWebPageShowsRealPostgresRowAnswers",
       "TestStandardCRUDUpdateAgainstIsolatedPostgres",
+      "TestStandardComponentBindingDrivesAPlanCommandAndPostgresReadback",
       "TestStorePersistsStagesAcrossReconnect",
       "TestTextExistentialDualsDecidePartialReadsFromPostgres",
       "TestTextExistentialDualsDecidePartialReadsFromPostgres/order_1070",
