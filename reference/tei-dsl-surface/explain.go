@@ -36,7 +36,9 @@ type ExplainedForm struct {
 }
 
 // ExplainedDeclaration is one role binding: a subject and the role the source
-// declared it with, plus the authored position.
+// declared it with, plus the authored position. For an example role, the file
+// position is the loader-owned example mark; the source column is its locator,
+// while Citation remains the canonical data-subject citation.
 type ExplainedDeclaration struct {
 	File    string   `json:"file,omitempty"`
 	Subject string   `json:"subject"`
@@ -319,6 +321,13 @@ func explainDeclarations(roles []RoleBinding, index *sourceindex.Index) []Explai
 		// semantic-data and a rule subject as semantic-validation. A subject
 		// the index does not carry is cited absent, never approximated.
 		kind := roleSubjectKind(role)
+		citation := SourceIndexCite(index, kind, role.Subject)
+		if role.Role == RoleExample {
+			// Example expectations point at table data, not a semantic declaration.
+			// Keep the Loader-owned path/position above, but don't misstate it as
+			// a Source Index citation for the Data subject.
+			citation = SourceCitation{SubjectKind: kind, SubjectID: role.Subject}
+		}
 		out = append(out, ExplainedDeclaration{
 			File:     role.Source.File,
 			Subject:  role.Subject,
@@ -326,7 +335,7 @@ func explainDeclarations(roles []RoleBinding, index *sourceindex.Index) []Explai
 			Line:     role.Source.Line,
 			Col:      role.Source.Col,
 			Keys:     append([]string(nil), role.Keys...),
-			Citation: SourceIndexCite(index, kind, role.Subject),
+			Citation: citation,
 		})
 	}
 	sort.SliceStable(out, func(i, j int) bool {

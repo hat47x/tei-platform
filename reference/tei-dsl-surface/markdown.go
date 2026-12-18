@@ -21,7 +21,8 @@ func ReadMarkdown(src string) ([]Form, error) {
 }
 
 // ReadMarkdownFile reads one Markdown source while preserving its exact caller
-// path on forms and diagnostics.
+// path on forms and diagnostics. Use ReadExamplesFile for its tables so their
+// original cell locations stay attached as data.
 func ReadMarkdownFile(path, src string) ([]Form, error) {
 	return readMarkdownFile(path, src)
 }
@@ -66,7 +67,7 @@ func LowerMarkdown(path, src string) (*Workspace, error) {
 	if err != nil {
 		return nil, err
 	}
-	tables, err := ReadExamples(src)
+	tables, err := ReadExamplesFile(path, src)
 	if err != nil {
 		return nil, err
 	}

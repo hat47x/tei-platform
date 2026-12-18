@@ -206,7 +206,11 @@ func (s *Shell) Execute(line string) (ShellExit, error) {
 				if len(table.TypedRows) > 0 {
 					line += fmt.Sprintf(" typed=%d", len(table.TypedRows))
 				}
-				line += fmt.Sprintf(" line=%d", table.Line)
+				if table.File != "" {
+					line += fmt.Sprintf(" source=%s:%d:%d", table.File, table.Line, table.Col)
+				} else {
+					line += fmt.Sprintf(" line=%d", table.Line)
+				}
 				fmt.Fprintln(s.Out, line)
 				tables++
 				rows += len(table.Rows) + len(table.TypedRows)
@@ -444,7 +448,7 @@ func (s *Shell) load(path string) (ShellExit, error) {
 	if strings.HasSuffix(path, ".md") {
 		forms, err = ReadMarkdown(string(b))
 		if err == nil {
-			tables, err = ReadExamples(string(b))
+			tables, err = ReadExamplesFile(path, string(b))
 		}
 	} else {
 		forms, err = Read(b)
@@ -784,12 +788,22 @@ func (s *Shell) decideMany(ruleIDs []string) (ShellExit, error) {
 	return worst, nil
 }
 
+func exampleMismatchSource(m Mismatch) string {
+	if m.File != "" {
+		return fmt.Sprintf("%s:%d:%d:", m.File, m.Line, m.Col)
+	}
+	if m.Line > 0 {
+		return fmt.Sprintf("%d:%d:", m.Line, m.Col)
+	}
+	return "mismatch"
+}
+
 func (s *Shell) check(path string) (ShellExit, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return ShellError, err
 	}
-	tables, err := ReadExamples(string(b))
+	tables, err := ReadExamplesFile(path, string(b))
 	if err != nil {
 		return ShellError, err
 	}
@@ -798,8 +812,8 @@ func (s *Shell) check(path string) (ShellExit, error) {
 		return ShellError, err
 	}
 	for _, m := range mismatches {
-		fmt.Fprintf(s.Out, "mismatch rule=%s row=%d expected=%s got=%s reason=%s\n",
-			m.Rule, m.Row, m.Expected, m.Got, m.Reason)
+		fmt.Fprintf(s.Out, "%s mismatch rule=%s row=%d expected=%s got=%s reason=%s\n",
+			exampleMismatchSource(m), m.Rule, m.Row, m.Expected, m.Got, m.Reason)
 	}
 	if len(mismatches) > 0 {
 		fmt.Fprintf(s.Out, "mismatch %d of %d checks\n", len(mismatches), checks)
@@ -840,6 +854,17 @@ func (s *Shell) why(ruleID string) (ShellExit, error) {
 	return ShellOK, nil
 }
 
+// roleDigestProjection excludes source-only coordinates from the role digest.
+// The role's Subject, Role and Keys remain the projection; moving the source
+// without changing those uses must not move the digest.
+func roleDigestProjection(roles []RoleBinding) []RoleBinding {
+	out := append([]RoleBinding(nil), roles...)
+	for i := range out {
+		out[i].Source.File = ""
+	}
+	return out
+}
+
 func (s *Shell) digest(target string) (string, error) {
 	var v any
 	var err error
@@ -847,7 +872,7 @@ func (s *Shell) digest(target string) (string, error) {
 	case "namespace":
 		v = s.Workspace.Namespace
 	case "roles":
-		v = s.Workspace.Roles
+		v = roleDigestProjection(s.Workspace.Roles)
 	case "examples":
 		v, err = s.exampleDigestView()
 		if err != nil {
@@ -864,7 +889,7 @@ func (s *Shell) digest(target string) (string, error) {
 			Namespace any `json:"namespace"`
 			Roles     any `json:"roles"`
 			Examples  any `json:"examples"`
-		}{s.Workspace.Namespace, s.Workspace.Roles, examples}
+		}{s.Workspace.Namespace, roleDigestProjection(s.Workspace.Roles), examples}
 	case "session":
 		examples, err := s.exampleDigestView()
 		if err != nil {
@@ -875,7 +900,7 @@ func (s *Shell) digest(target string) (string, error) {
 			Roles     any `json:"roles"`
 			Examples  any `json:"examples"`
 			Rows      any `json:"rows"`
-		}{s.Workspace.Namespace, s.Workspace.Roles, examples, s.Rows}
+		}{s.Workspace.Namespace, roleDigestProjection(s.Workspace.Roles), examples, s.Rows}
 	default:
 		return "", fmt.Errorf("unknown digest target %q", target)
 	}

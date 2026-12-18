@@ -140,7 +140,7 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 				parsed, readErr = dsl.ReadMarkdownFile(path, string(b))
 				if readErr == nil {
 					var ex []dsl.ExampleTable
-					ex, readErr = dsl.ReadExamples(string(b))
+					ex, readErr = dsl.ReadExamplesFile(path, string(b))
 					tables = append(tables, ex...)
 				}
 			} else {
@@ -285,7 +285,7 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 			if err != nil {
 				return 2, err
 			}
-			parsed, err := dsl.ReadExamples(string(b))
+			parsed, err := dsl.ReadExamplesFile(path, string(b))
 			if err != nil {
 				return 3, err
 			}

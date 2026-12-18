@@ -434,11 +434,24 @@ func TestShellShowsExamplesInSourceOrder(t *testing.T) {
 
 func lineNumberOf(t *testing.T, line string) int {
 	t.Helper()
-	i := strings.Index(line, "line=")
+	i := strings.Index(line, "source=")
 	if i < 0 {
-		t.Fatalf("no line= in %q", line)
+		i = strings.Index(line, "line=")
+		if i < 0 {
+			t.Fatalf("no source position in %q", line)
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(line[i+len("line="):]))
+		if err != nil {
+			t.Fatalf("line number in %q: %v", line, err)
+		}
+		return n
 	}
-	n, err := strconv.Atoi(strings.TrimSpace(line[i+len("line="):]))
+	location := line[i+len("source="):]
+	fields := strings.Split(location, ":")
+	if len(fields) < 3 {
+		t.Fatalf("source position in %q is not file:line:col", line)
+	}
+	n, err := strconv.Atoi(fields[len(fields)-2])
 	if err != nil {
 		t.Fatalf("line number in %q: %v", line, err)
 	}
@@ -2398,7 +2411,7 @@ rule cases.order_line.quantity_positive:
 	if err != nil {
 		t.Fatalf("examples: %v", err)
 	}
-	tables, err := ReadExamples(string(exampleSource))
+	tables, err := ReadExamplesFile(filepath.Join(dir, "semantic", "cases", "examples.tei.md"), string(exampleSource))
 	if err != nil {
 		t.Fatalf("examples: %v", err)
 	}
@@ -2515,7 +2528,7 @@ rule cases.order_line.quantity_positive:
 	if err != nil {
 		t.Fatalf("examples: %v", err)
 	}
-	tables, err := ReadExamples(string(exampleSource))
+	tables, err := ReadExamplesFile(filepath.Join(dir, "semantic", "cases", "examples.tei.md"), string(exampleSource))
 	if err != nil {
 		t.Fatalf("examples: %v", err)
 	}
@@ -2530,6 +2543,15 @@ rule cases.order_line.quantity_positive:
 	}
 	if digest(wProd) == digest(wFile) {
 		t.Fatalf("roles digests were treated as equivalent")
+	}
+	beforeMove := digest(wFile)
+	for i := range wFile.Roles {
+		if wFile.Roles[i].Role == RoleExample {
+			wFile.Roles[i].Source.File = "semantic/elsewhere/renamed.tei.md"
+		}
+	}
+	if got := digest(wFile); got != beforeMove {
+		t.Fatalf("source-only file move changed the role digest: before=%q after=%q", beforeMove, got)
 	}
 }
 
@@ -2546,8 +2568,8 @@ func TestShellExamplesFullTable(t *testing.T) {
 		t.Fatalf("show examples: %v", err)
 	}
 	got := strings.TrimSpace(out.String())
-	want := "example data=cases.order_line rows=2 expectations=2 rules=cases.order_line.quantity_positive typed=2 line=9\n" +
-		"example data=cases.order_line rows=2 expectations=2 rules=cases.order_line.quantity_positive typed=2 line=15\n" +
+	want := "example data=cases.order_line rows=2 expectations=2 rules=cases.order_line.quantity_positive typed=2 source=semantic/cases/examples.tei.md:6:1\n" +
+		"example data=cases.order_line rows=2 expectations=2 rules=cases.order_line.quantity_positive typed=2 source=semantic/cases/examples.tei.md:12:1\n" +
 		"example-total tables=2 rows=4 expectations=4"
 	if got != want {
 		t.Fatalf("examples view =\n%s\nwant\n%s", got, want)
@@ -2575,7 +2597,8 @@ func TestShellCheckReportsMismatch(t *testing.T) {
 	if err != nil || code != ShellFalse {
 		t.Fatalf("code=%d err=%v out=%s", code, err, out.String())
 	}
-	if !strings.Contains(out.String(), "mismatch rule=sales.order_line.quantity_positive row=1 expected=not-satisfied got=satisfied") {
+	wantOrigin := filepath.Join("fixtures", "examples", "order-examples-wrong.tei.md") + ":17:11: mismatch rule=sales.order_line.quantity_positive row=1 expected=not-satisfied got=satisfied"
+	if !strings.Contains(out.String(), wantOrigin) {
 		t.Fatalf("out = %s", out.String())
 	}
 	if !strings.Contains(out.String(), "mismatch 1 of 1 checks") {

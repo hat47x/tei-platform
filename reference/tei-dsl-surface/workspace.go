@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"tei/internal/semantic"
+	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 )
 
@@ -87,6 +88,24 @@ func LoadWorkspace(root, namespace string) (*Workspace, error) {
 	index, indexErr := workspace.BuildSourceIndex(root, result)
 	if indexErr == nil {
 		w.SourceIndex = &index
+		// Example roles are not semantic declarations in the Source Index. The
+		// role still records the Product Loader's mark location separately.
+		for i := range w.Roles {
+			if w.Roles[i].Role != RoleExample {
+				continue
+			}
+			for _, example := range result.RuleExamples {
+				if string(example.Data) == w.Roles[i].Subject && example.File != "" {
+					w.Roles[i].Source = SourceRef{
+						File: example.File,
+						Line: example.Range.Start.Line,
+						Col:  example.Range.Start.Column,
+						Span: Span{Start: example.Range.Start.Offset, End: example.Range.End.Offset},
+					}
+					break
+				}
+			}
+		}
 	}
 	return w, nil
 }
@@ -101,7 +120,7 @@ func (w *Workspace) AttachExamples(tables []ExampleTable) {
 		for _, e := range table.Expectations {
 			keys = append(keys, "rule:"+e.Rule)
 		}
-		w.addRole(table.Data, RoleExample, keys, Form{})
+		w.addRole(table.Data, RoleExample, keys, Form{File: table.File, Line: table.Line, Col: table.Col, Span: table.Span})
 	}
 }
 
@@ -185,14 +204,15 @@ func constantFromAuthored(value string) (TypedValue, bool) {
 
 func exampleTableFromRuleExample(ex workspace.RuleExample) (ExampleTable, []Diagnostic) {
 	var diags []Diagnostic
-	line := 1
-	if len(ex.Expectations) > 0 && ex.Expectations[0].Range.Start.Line > 0 {
-		line = ex.Expectations[0].Range.Start.Line
+	tableSource := sourceRefFromIndexRange(ex.File, ex.Range)
+	table := ExampleTable{
+		File: ex.File, Data: string(ex.Data), DataSource: sourceRefFromIndexRange(ex.File, ex.DataSpan),
+		Line: tableSource.Line, Col: tableSource.Col, Span: tableSource.Span,
 	}
-	table := ExampleTable{Data: string(ex.Data), Line: line}
 	rows := make([]Row, 0, len(ex.Rows))
 	for _, item := range ex.Items {
 		table.Headers = append(table.Headers, item.Symbol)
+		table.HeaderSources = append(table.HeaderSources, sourceRefFromIndexRange(ex.File, item.Range))
 	}
 	for i, row := range ex.Rows {
 		out := Row{}
@@ -209,6 +229,8 @@ func exampleTableFromRuleExample(ex workspace.RuleExample) (ExampleTable, []Diag
 			if dg != nil {
 				bad := *dg
 				bad.Message = fmt.Sprintf("example row %d: %s", i+1, bad.Message)
+				bad.File, bad.Line, bad.Col = ex.File, cell.Range.Start.Line, cell.Range.Start.Column
+				bad.Span = Span{Start: cell.Range.Start.Offset, End: cell.Range.End.Offset}
 				diags = append(diags, bad)
 				continue
 			}
@@ -216,11 +238,31 @@ func exampleTableFromRuleExample(ex workspace.RuleExample) (ExampleTable, []Diag
 		}
 		rows = append(rows, out)
 	}
+	for _, row := range ex.Rows {
+		sources := make([]SourceRef, 0, len(row))
+		for _, cell := range row {
+			sources = append(sources, sourceRefFromIndexRange(ex.File, cell.Range))
+		}
+		table.RowSources = append(table.RowSources, sources)
+	}
 	table.TypedRows = rows
 	for _, e := range ex.Expectations {
-		table.Expectations = append(table.Expectations, ExampleExpectation{Rule: string(e.Rule), Row: e.Row, Expect: string(e.Expect)})
+		source := sourceRefFromIndexRange(ex.File, e.Range)
+		table.Expectations = append(table.Expectations, ExampleExpectation{
+			Rule: string(e.Rule), Row: e.Row, Expect: string(e.Expect),
+			File: source.File, Line: source.Line, Col: source.Col, Span: source.Span,
+		})
 	}
 	return table, diags
+}
+
+func sourceRefFromIndexRange(file string, sourceRange sourceindex.Range) SourceRef {
+	return SourceRef{
+		File: file,
+		Line: sourceRange.Start.Line,
+		Col:  sourceRange.Start.Column,
+		Span: Span{Start: sourceRange.Start.Offset, End: sourceRange.End.Offset},
+	}
 }
 
 func exampleCell(item workspace.RuleExampleItem, text string) (TypedValue, *Diagnostic) {

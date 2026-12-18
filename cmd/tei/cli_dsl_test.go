@@ -179,7 +179,7 @@ func TestDslCommandChecksFileSourceExamples(t *testing.T) {
 
 func TestDslCommandShowsExampleRoleFromFile(t *testing.T) {
 	script := filepath.Join(t.TempDir(), "script.txt")
-	if err := os.WriteFile(script, []byte(":show roles\n:quit\n"), 0o644); err != nil {
+	if err := os.WriteFile(script, []byte(":show examples\n:quit\n"), 0o644); err != nil {
 		t.Fatalf("script: %v", err)
 	}
 	var out bytes.Buffer
@@ -190,8 +190,8 @@ func TestDslCommandShowsExampleRoleFromFile(t *testing.T) {
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v out=%s", code, err, out.String())
 	}
-	if !strings.Contains(out.String(), "sales.order_line\texample\trule:") {
-		t.Fatalf("example role line missing:\n%s", out.String())
+	if !strings.Contains(out.String(), "example data=sales.order_line") {
+		t.Fatalf("example table line missing:\n%s", out.String())
 	}
 }
 

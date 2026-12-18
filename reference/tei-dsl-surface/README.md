@@ -399,14 +399,16 @@ defline OrderLine
   （`std.text`の列は`001`でもtextのまま）。
 - 空セルは「値が無い」であり、0でも空文字でもない。
 - 行ごとの期待はその1レコードに対して、`expecting <rule> <answer>`は表全体に対して問う。
-- 不一致は`mismatch`としてrule・行・expected・got・reasonを出す。
+- 不一致は`mismatch`としてrule・行・expected・got・reasonを出し、Sourceを読んだ場合は
+  authored期待セルの`file:line:column`も付ける。読み込み済み製品Workspaceは、Loaderが持つ
+  example mark位置・期待セル位置を使う。インメモリ期待値に出所が無ければ創作しない。
 
 `fixtures/examples/order-examples.tei.md`（3 checks一致）、
 `order-examples-wrong.tei.md`（1件不一致）、`order-examples-allrows.tei.md`（全行期待）で
 `TestExamplesMatchTheTypedEvaluator` 等が固定する。Shellの`:check <examples.md>`は
 明示ファイルを、`:check-examples`は読み込み済みの例示表（file source／Workspace）を再計算する。
 `:show examples`は読み込み順（製品Workspaceでは文書の宣言順）に表を並べ、表ごとの
-`data`・行数・期待数・**Source行**・**rules=<その表が答えるrule ID>**を表示する
+`data`・行数・期待数・**Source file:line:column**・**rules=<その表が答えるrule ID>**を表示する
 （`TestShellShowsExamplesInSourceOrder`・`TestShellExampleCountsMatchIndependentExpected`・
 `TestShellExamplesListCoveredRules`・`TestShellExamplesRulesFromTypedExpectations`）。表が1つ以上あるときは末尾に
 `example-total tables=... rows=... expectations=...`を出す（`TestShellExamplesTotal`）。製品Loaderが解決済みのtyped rowsは`typed=N`で示す（`TestShellExamplesShowTypedRows`・`TestShellExamplesTypedRowsCount`）。表が無い
@@ -887,7 +889,7 @@ namespace・roles・examplesの三つ、sessionはallにrowsを加えたセッ�
 行集合を読み込んでもallのdigestは変わらず、sessionのdigestだけが変わる
 （`TestShellDigestAllExcludesRows`）。namespaceは宣言のみを答え、例示のAttachや行集合の読込では
 変化しない（`TestShellDigestNamespaceIgnoresExamplesAndRows`）。
-対象が違えば同じWorkspaceでもdigestは異なる（`TestShellDigestTargetsAreDistinct`）。例示表をAttachするとexamplesのdigestが変わり、例示のRoleが加わるためrolesのdigestも変わる（`TestShellExamplesDigestTracksAttachedExamples`）。セルだけを変えるとexamplesのdigestは変わるが、Roleがセルを名指さないためrolesとnamespaceのdigestは変わらない（`TestShellExamplesDigestSeparatesCellChanges`）。examples digestはtyped rowsへ正規化し、\nfile Rowsと製品Loader TypedRowsが同じ例示なら同じdigestになる（行番号は意味に含めない。\n`TestShellExamplesDigestTypedAndRawAgree`）。
+対象が違えば同じWorkspaceでもdigestは異なる（`TestShellDigestTargetsAreDistinct`）。例示表をAttachするとexamplesのdigestが変わり、例示のRoleが加わるためrolesのdigestも変わる（`TestShellExamplesDigestTracksAttachedExamples`）。セルだけを変えるとexamplesのdigestは変わるが、Roleがセルを名指さないためrolesとnamespaceのdigestは変わらない（`TestShellExamplesDigestSeparatesCellChanges`）。role digestはReader位置を除いて計算し、同じroleのSourceを移動しても変化しない（`TestShellRolesDigestProductAndFileAreNotEquivalent`）。examples digestはtyped rowsへ正規化し、\nfile Rowsと製品Loader TypedRowsが同じ例示なら同じdigestになる（行番号は意味に含めない。\n`TestShellExamplesDigestTypedAndRawAgree`）。
 `:decide` は一件の判定JSONを出す。`:decide-many <rule>...` は読み込み済み行に対して複数ruleの
 判定を1行ずつ出し、**最も重い終了コード**（3拒否 > 2 undecided > 1 not-satisfied > 0 satisfied）を返す。
 `:check` は例示表の期待を再計算し、一致なら `ok N checks`、

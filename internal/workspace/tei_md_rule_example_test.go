@@ -83,11 +83,13 @@ func TestTEIMDRuleExampleIsReadBesideTheWorld(t *testing.T) {
 		return RuleExampleCell{Range: r}
 	}
 	want := []RuleExample{{
-		File: teiMDRuleExampleDocument, Data: "stock.item",
+		File:  teiMDRuleExampleDocument,
+		Range: rangeOf(t, doc, "棚の中の品目である。数量が空の品目は、まだ数えていない。\n\n", "<!-- tei: example of stock.item expecting stock.shelf.items.code_unique satisfied -->"),
+		Data:  "stock.item", DataSpan: rangeOf(t, doc, "<!-- tei: example of ", "stock.item"),
 		Items: []RuleExampleItem{
-			{Attribute: "stock.item.code", Symbol: "code"},
+			{Attribute: "stock.item.code", Symbol: "code", Range: rangeOf(t, doc, "<!-- tei: example of stock.item expecting stock.shelf.items.code_unique satisfied -->\n", "code")},
 			// The type is an alias of a number type.
-			{Attribute: "stock.item.quantity", Symbol: "quantity", Numeric: true},
+			{Attribute: "stock.item.quantity", Symbol: "quantity", Numeric: true, Range: rangeOf(t, doc, "code | ", "quantity")},
 		},
 		Rows: [][]RuleExampleCell{
 			{cell("--- |\n| ", "A-1"), cell("| A-1 | ", "4")},

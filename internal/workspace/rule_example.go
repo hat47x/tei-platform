@@ -19,7 +19,10 @@ import (
 type RuleExample struct {
 	// File is the Workspace-relative path of the document, with slashes.
 	File string
-	Data core.CanonicalID
+	// Range locates the table mark in the authored document.
+	Range    sourceindex.Range
+	Data     core.CanonicalID
+	DataSpan sourceindex.Range
 	// Items are the value columns, resolved to items of Data.
 	Items []RuleExampleItem
 	// Rows hold, per record, one cell per item.
@@ -31,6 +34,8 @@ type RuleExample struct {
 type RuleExampleItem struct {
 	Attribute core.CanonicalID
 	Symbol    string
+	// Range locates the item header cell.
+	Range sourceindex.Range
 	// Numeric is true when the item has a number type. Its cells were read as
 	// exact decimals, and two cells with the same number are the same value
 	// however they are written.
@@ -124,7 +129,7 @@ func resolveRuleExamples(r *Result) error {
 			}
 			continue
 		}
-		example := RuleExample{File: pending.relative, Data: table.Data}
+		example := RuleExample{File: pending.relative, Range: sourceRange(table.Mark), Data: table.Data, DataSpan: sourceRange(table.DataSpan)}
 		itemOf := map[core.CanonicalID]bool{}
 		for _, attribute := range declared.Attributes {
 			itemOf[attribute.ID] = true
@@ -147,7 +152,7 @@ func resolveRuleExamples(r *Result) error {
 			// the five is read as written and not checked here, which is the
 			// reading the one-record table already had for such an item.
 			example.Items = append(example.Items, RuleExampleItem{
-				Attribute: found.ID, Symbol: found.Symbol,
+				Attribute: found.ID, Symbol: found.Symbol, Range: sourceRange(header.Anchor),
 				Numeric: semantic.IsNumberType(types, found.TypeRef),
 				Date:    semantic.IsCalendarDateType(types, found.TypeRef),
 				Text:    semantic.IsTextType(types, found.TypeRef),

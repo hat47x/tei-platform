@@ -1,6 +1,7 @@
 package dslsurface
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -15,14 +16,20 @@ import (
 // and the answers the author expects for them. It is not a second meaning
 // source, and reading it grants nothing.
 type ExampleTable struct {
-	Data    string
-	Headers []string
-	Rows    [][]string
+	File          string
+	Data          string
+	DataSource    SourceRef
+	Headers       []string
+	HeaderSources []SourceRef
+	Rows          [][]string
+	RowSources    [][]SourceRef
 	// TypedRows carries rows a product Workspace already resolved to typed
 	// values. When set, CheckExamples uses it instead of reading Rows cells.
 	TypedRows    []Row
 	Expectations []ExampleExpectation
 	Line         int
+	Col          int
+	Span         Span
 }
 
 // ExampleExpectation is one authored answer. Row is the zero-based example
@@ -31,7 +38,10 @@ type ExampleExpectation struct {
 	Rule   string
 	Row    int
 	Expect string
+	File   string
 	Line   int
+	Col    int
+	Span   Span
 }
 
 // Mismatch is one authored expectation the typed evaluator does not reproduce.
@@ -41,15 +51,28 @@ type Mismatch struct {
 	Expected string `json:"expected"`
 	Got      string `json:"got"`
 	Reason   string `json:"reason"`
+	File     string `json:"file,omitempty"`
+	Line     int    `json:"line"`
+	Col      int    `json:"col"`
 }
 
 // ReadExamples reads every marked example table of a TEI Markdown source.
 // syntax.ScanTEIMarkdownDocument and syntax.ParseRuleExampleTable are the
 // product's own; no Markdown table scanner is added here.
 func ReadExamples(src string) ([]ExampleTable, error) {
+	return readExamples("", src)
+}
+
+// ReadExamplesFile reads example tables from one Markdown file and retains its
+// caller-provided path through diagnostics and expectation records.
+func ReadExamplesFile(path, src string) ([]ExampleTable, error) {
+	return readExamples(path, src)
+}
+
+func readExamples(path, src string) ([]ExampleTable, error) {
 	doc, err := syntax.ScanTEIMarkdownDocument(src)
 	if err != nil {
-		return nil, &Diagnostics{Items: []Diagnostic{{Code: "E_MARKDOWN_SCAN", Message: err.Error()}}}
+		return nil, &Diagnostics{Items: []Diagnostic{markdownDiagnostic(path, "E_MARKDOWN_SCAN", err, syntax.Anchor{Start: syntax.Position{Line: 1, Column: 1}, End: syntax.Position{Line: 1, Column: 1}})}}
 	}
 	var out []ExampleTable
 	var diags []Diagnostic
@@ -62,28 +85,36 @@ func ReadExamples(src string) ([]ExampleTable, error) {
 		}
 		parsed, err := syntax.ParseRuleExampleTable(table)
 		if err != nil {
-			diags = append(diags, Diagnostic{Code: "E_EXAMPLE_TABLE", Message: err.Error()})
+			diags = append(diags, markdownDiagnostic(path, "E_EXAMPLE_TABLE", err, table.Mark))
 			continue
 		}
-		ex := ExampleTable{Data: string(parsed.Data), Line: table.Mark.Start.Line}
+		tableSource := sourceRefForAnchor(path, table.Mark)
+		dataSource := sourceRefForAnchor(path, parsed.DataSpan)
+		ex := ExampleTable{
+			File: path, Data: string(parsed.Data), DataSource: dataSource,
+			Line: tableSource.Line, Col: tableSource.Col, Span: tableSource.Span,
+		}
 		for _, item := range parsed.Items {
 			ex.Headers = append(ex.Headers, item.Text)
+			ex.HeaderSources = append(ex.HeaderSources, sourceRefForAnchor(path, item.Anchor))
 		}
 		for _, row := range parsed.Rows {
 			cells := make([]string, 0, len(row))
+			sources := make([]SourceRef, 0, len(row))
 			for _, cell := range row {
 				cells = append(cells, cell.Text)
+				sources = append(sources, sourceRefForAnchor(path, cell.Anchor))
 			}
 			ex.Rows = append(ex.Rows, cells)
+			ex.RowSources = append(ex.RowSources, sources)
 		}
 		// Rule columns carry qualified rule ids and are read through the
 		// expectations below; item headers are the only row cells.
 		for _, e := range parsed.Expectations {
+			source := sourceRefForAnchor(path, e.ExpectSpan)
 			ex.Expectations = append(ex.Expectations, ExampleExpectation{
-				Rule:   string(e.Rule),
-				Row:    e.Row,
-				Expect: string(e.Expect),
-				Line:   e.ExpectSpan.Start.Line,
+				Rule: string(e.Rule), Row: e.Row, Expect: string(e.Expect),
+				File: source.File, Line: source.Line, Col: source.Col, Span: source.Span,
 			})
 		}
 		out = append(out, ex)
@@ -92,6 +123,32 @@ func ReadExamples(src string) ([]ExampleTable, error) {
 		return nil, &Diagnostics{Items: diags}
 	}
 	return out, nil
+}
+
+func sourceDiagnostic(source SourceRef, code, format string, args ...any) Diagnostic {
+	return Diagnostic{
+		File: source.File, Code: code, Message: fmt.Sprintf(format, args...),
+		Line: source.Line, Col: source.Col, Span: source.Span,
+	}
+}
+
+func sourceRefForAnchor(path string, anchor syntax.Anchor) SourceRef {
+	return SourceRef{
+		File: path,
+		Line: anchor.Start.Line,
+		Col:  anchor.Start.Column,
+		Span: Span{Start: anchor.Start.Offset, End: anchor.End.Offset},
+	}
+}
+
+func markdownDiagnostic(path, code string, err error, fallback syntax.Anchor) Diagnostic {
+	anchor := fallback
+	var parseErr *syntax.ParseError
+	if errors.As(err, &parseErr) {
+		anchor = syntax.Anchor{Start: parseErr.Pos, End: parseErr.End}
+	}
+	source := sourceRefForAnchor(path, anchor)
+	return Diagnostic{File: source.File, Code: code, Message: err.Error(), Line: source.Line, Col: source.Col, Span: source.Span}
 }
 
 // CheckExamples evaluates every authored expectation against the typed
@@ -109,8 +166,9 @@ func (w *Workspace) CheckExamples(tables []ExampleTable) (int, []Mismatch, error
 			continue
 		}
 		for _, e := range table.Expectations {
+			expectationSource := SourceRef{File: e.File, Line: e.Line, Col: e.Col, Span: e.Span}
 			if _, ok := w.RuleByID(e.Rule); !ok {
-				diags = append(diags, Diagnostic{Code: "E_EXAMPLE_RULE", Message: fmt.Sprintf("example at line %d expects rule %s, which this source does not declare", e.Line, e.Rule)})
+				diags = append(diags, sourceDiagnostic(expectationSource, "E_EXAMPLE_RULE", "example expects rule %s, which this source does not declare", e.Rule))
 				continue
 			}
 			var set RowSet
@@ -118,14 +176,14 @@ func (w *Workspace) CheckExamples(tables []ExampleTable) (int, []Mismatch, error
 				set = RowSet{Rows: rows, Coverage: CoverageComplete}
 			} else {
 				if e.Row >= len(rows) {
-					diags = append(diags, Diagnostic{Code: "E_EXAMPLE_ROW", Message: fmt.Sprintf("example expectation for rule %s names row %d, but the table has %d row(s)", e.Rule, e.Row+1, len(rows))})
+					diags = append(diags, sourceDiagnostic(expectationSource, "E_EXAMPLE_ROW", "example expectation for rule %s names row %d, but the table has %d row(s)", e.Rule, e.Row+1, len(rows)))
 					continue
 				}
 				set = RowSet{Rows: []Row{rows[e.Row]}, Coverage: CoverageComplete}
 			}
 			got, err := w.Decide(e.Rule, Rows{table.Data: set})
 			if err != nil {
-				diags = append(diags, Diagnostic{Code: "E_EXAMPLE_DECIDE", Message: err.Error()})
+				diags = append(diags, sourceDiagnostic(expectationSource, "E_EXAMPLE_DECIDE", "%v", err))
 				continue
 			}
 			checks++
@@ -135,11 +193,8 @@ func (w *Workspace) CheckExamples(tables []ExampleTable) (int, []Mismatch, error
 					row = 0
 				}
 				mismatches = append(mismatches, Mismatch{
-					Rule:     e.Rule,
-					Row:      row,
-					Expected: e.Expect,
-					Got:      got.State,
-					Reason:   got.Reason,
+					Rule: e.Rule, Row: row, Expected: e.Expect, Got: got.State, Reason: got.Reason,
+					File: e.File, Line: e.Line, Col: e.Col,
 				})
 			}
 		}
@@ -153,6 +208,13 @@ func (w *Workspace) CheckExamples(tables []ExampleTable) (int, []Mismatch, error
 // exampleRows converts the authored cells into typed rows. The type comes from
 // the declared attribute, never from the cell's spelling: a text column stays
 // text even when its value looks like a number.
+func exampleRowCellSource(table ExampleTable, row, col int) (SourceRef, bool) {
+	if row < 0 || row >= len(table.RowSources) || col < 0 || col >= len(table.RowSources[row]) {
+		return SourceRef{}, false
+	}
+	return table.RowSources[row][col], true
+}
+
 func (w *Workspace) exampleRows(table ExampleTable) ([]Row, []Diagnostic) {
 	if table.TypedRows != nil {
 		return table.TypedRows, nil
@@ -160,17 +222,28 @@ func (w *Workspace) exampleRows(table ExampleTable) ([]Row, []Diagnostic) {
 	var diags []Diagnostic
 	data := w.dataByID(table.Data)
 	if data == nil {
-		return nil, []Diagnostic{{Code: "E_EXAMPLE_DATA", Message: fmt.Sprintf("example at line %d names data %s, which this source does not declare", table.Line, table.Data)}}
+		source := table.DataSource
+		if source.Line == 0 && source.File == "" {
+			// Keep compatibility with callers that construct ExampleTable values
+			// directly, while file readers report the exact data token.
+			source = SourceRef{File: table.File, Line: table.Line, Col: table.Col, Span: table.Span}
+		}
+		return nil, []Diagnostic{sourceDiagnostic(source, "E_EXAMPLE_DATA", "example names data %s, which this source does not declare", table.Data)}
 	}
 	attrIDs := make([]string, 0, len(table.Headers))
-	for _, header := range table.Headers {
+	for headerIndex, header := range table.Headers {
 		if strings.Contains(header, ".") {
 			attrIDs = append(attrIDs, "") // a rule column, not an item
 			continue
 		}
 		attr := w.attributeOf(data, header)
 		if attr == nil {
-			diags = append(diags, Diagnostic{Code: "E_EXAMPLE_ITEM", Message: fmt.Sprintf("example item %q is not an attribute of %s", header, table.Data)})
+			headerSource := SourceRef{File: table.File, Line: table.Line, Col: table.Col, Span: table.Span}
+			if headerIndex < len(table.HeaderSources) {
+				headerSource = table.HeaderSources[headerIndex]
+			}
+			diagnostic := sourceDiagnostic(headerSource, "E_EXAMPLE_ITEM", "example item %q is not an attribute of %s", header, table.Data)
+			diags = append(diags, diagnostic)
 			attrIDs = append(attrIDs, "")
 			continue
 		}
@@ -187,6 +260,9 @@ func (w *Workspace) exampleRows(table ExampleTable) ([]Row, []Diagnostic) {
 			if dg != nil {
 				bad := *dg
 				bad.Message = fmt.Sprintf("example row %d: %s", i+1, bad.Message)
+				if source, ok := exampleRowCellSource(table, i, j); ok {
+					bad.File, bad.Line, bad.Col, bad.Span = source.File, source.Line, source.Col, source.Span
+				}
 				diags = append(diags, bad)
 				continue
 			}

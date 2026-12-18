@@ -159,12 +159,48 @@ func TestExplainWorkspaceCitesTheCanonicalIndex(t *testing.T) {
 	}
 }
 
-// TestExplainWorkspaceCitesDataSubjectsAndUsages checks that a data subject is
-// cited as semantic-data, and that the usage count travels with a citation that
-// has usages — so a reviewer sees the blast radius before editing. The data
-// itself is not read by another file in this fixture, so the count is asserted
-// through the attribute the validation reads, which is the kind that actually
-// carries cross-file uses.
+// TestExplainWorkspaceKeepsExampleMarkWithoutInventedCitation checks that a
+// loader-owned example mark remains navigable without pretending the mark was
+// indexed as a semantic declaration.
+func TestExplainWorkspaceKeepsExampleMarkWithoutInventedCitation(t *testing.T) {
+	root := writeCitationWorkspace(t)
+	manifest := filepath.Join(root, "tei.workspace.yaml")
+	manifestData, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestText := strings.Replace(string(manifestData), "sources:\n  - semantic\n", "sources:\n  - semantic\nlanguages:\n  - tei.authoring/v1\n", 1)
+	if err := os.WriteFile(manifest, []byte(manifestText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	examplePath := filepath.Join(root, "semantic", "sales", "order.tei.md")
+	exampleSource := "<!-- tei: example of sales.order_line -->\n| quantity | sales.order_line.quantity_positive |\n| --- | --- |\n| 3 | satisfied |\n"
+	if err := os.WriteFile(examplePath, []byte(exampleSource), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ws, err := LoadWorkspace(root, "sales")
+	if err != nil {
+		t.Fatal(err)
+	}
+	packet := ExplainWorkspace(ws)
+	var declaration *ExplainedDeclaration
+	for i := range packet.Declarations {
+		if packet.Declarations[i].Subject == "sales.order_line" && packet.Declarations[i].Role == RoleExample {
+			declaration = &packet.Declarations[i]
+			break
+		}
+	}
+	if declaration == nil {
+		t.Fatalf("example declaration missing from packet: %+v", packet.Declarations)
+	}
+	if declaration.File != "semantic/sales/order.tei.md" || declaration.Line != 1 || declaration.Col != 1 {
+		t.Fatalf("example mark position=%+v", declaration)
+	}
+	if declaration.Citation.Found || declaration.Citation.Range != nil {
+		t.Fatalf("the table mark is not a Source Index subject; citation=%+v", declaration.Citation)
+	}
+}
+
 func TestExplainWorkspaceCitesDataSubjectsAndUsages(t *testing.T) {
 	root := writeCitationWorkspace(t)
 	ws, err := LoadWorkspace(root, "sales")
