@@ -280,7 +280,7 @@ func checkDependencies(doc *Document, graph *Graph, matches map[string][]string)
 					// Standard-library imports are the constraint section's
 					// business, not the module policy's.
 				default:
-					module := graph.moduleFor(imported.Path)
+					module := graph.moduleFor(pkg, imported.Path)
 					if module == "" {
 						findings = append(findings, Finding{
 							Code:      "AEL_UNDECLARED_MODULE",
@@ -542,8 +542,20 @@ func symbolUses(file PackageFile, symbol string) []symbolUse {
 	return uses
 }
 
+// isInternalImport reports whether an import names a package of a module this
+// scan read. A declared nested module's own path counts as internal too: its
+// packages were scanned, so a dependency inside it is an architectural edge,
+// not an external module.
 func (g *Graph) isInternalImport(importPath string) bool {
-	return importPath == g.Module || strings.HasPrefix(importPath, g.Module+"/")
+	if importPath == g.Module || strings.HasPrefix(importPath, g.Module+"/") {
+		return true
+	}
+	for _, modulePath := range g.NestedModuleByDir {
+		if importPath == modulePath || strings.HasPrefix(importPath, modulePath+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func (g *Graph) isStandardLibrary(importPath string) bool {
@@ -554,9 +566,13 @@ func (g *Graph) isStandardLibrary(importPath string) bool {
 	return !strings.Contains(first, ".")
 }
 
-func (g *Graph) moduleFor(importPath string) string {
+// moduleFor answers which module a package's external import is declared by. The
+// answer is the importing package's own module: a nested module's dependencies
+// live in its go.mod, not in the root module's.
+func (g *Graph) moduleFor(pkg *Package, importPath string) string {
+	candidates := g.ModuleRequires[pkg.Module]
 	best := ""
-	for _, module := range g.Modules {
+	for _, module := range candidates {
 		if importPath == module || strings.HasPrefix(importPath, module+"/") {
 			if len(module) > len(best) {
 				best = module

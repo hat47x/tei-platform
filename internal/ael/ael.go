@@ -46,6 +46,15 @@ type Document struct {
 	// Roots are directories relative to the check root that are scanned for Go
 	// packages. An empty list means ["."].
 	Roots []string `json:"roots,omitempty"`
+	// NestedModules names directories whose own go.mod makes them separate Go
+	// modules, which the declaration wants read as part of this architecture.
+	// Without an entry the scanner skips such a tree and only reports that it
+	// did, because another module is a separate build unit. An entry opts that
+	// tree in: its packages are scanned, owned by the component whose path
+	// contains it, and its external imports are judged against that module's own
+	// go.mod. This is opt-in so a declaration that names nothing keeps the
+	// previous scope.
+	NestedModules []string `json:"nestedModules,omitempty"`
 	// Excludes are path prefixes, or glob patterns when they contain a wildcard,
 	// that name directories AEL does not own.
 	Excludes      []string       `json:"excludes,omitempty"`

@@ -259,6 +259,11 @@ func writeAELCheckText(out io.Writer, report ael.Report) {
 	if len(report.Scope.NestedModules) > 0 {
 		fmt.Fprintf(out, "nested-modules-not-scanned: %s\n", strings.Join(report.Scope.NestedModules, ", "))
 	}
+	// The same applies to the other side: which nested modules the declaration
+	// opted into reading is part of what the result covers.
+	if len(report.Scope.ReadNestedModules) > 0 {
+		fmt.Fprintf(out, "nested-modules-read: %s\n", strings.Join(report.Scope.ReadNestedModules, ", "))
+	}
 	fmt.Fprintf(out, "status: %s\n", report.Status)
 	for _, finding := range report.Findings {
 		location := finding.File
