@@ -912,8 +912,9 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestObservedDecimalWidthMatchesTheDeclaredWidth$",
+      "pattern": "^TestObservedDecimalWidthMatchesTheDeclaredWidth$|^TestKeyGuaranteeDiagnosticsMatchWhatTheGeneratedDDLRefuses$",
       "tests": [
+        "TestKeyGuaranteeDiagnosticsMatchWhatTheGeneratedDDLRefuses",
         "TestObservedDecimalWidthMatchesTheDeclaredWidth"
       ]
     },

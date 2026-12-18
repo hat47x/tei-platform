@@ -3,6 +3,7 @@ package validation
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
@@ -57,16 +58,24 @@ func ValidateRulePhysicalEnforcement(w ir.World) []Diagnostic {
 			if !exists || len(mappings) == 0 {
 				continue
 			}
-			enforced := false
-			var columns []string
+			// Every mapping that stores the attributes is its own table and has
+			// to refuse the duplicate itself. When none stores them, none does.
+			var uncovered, all []string
+			stored := false
 			for _, mapping := range mappings {
-				columns = append(columns, storedColumns(mapping, attributes)...)
-				if constraintCovers(mapping, attributes, relationScope(mapping, rule.Relation)) {
-					enforced = true
-					break
+				all = append(all, string(mapping.ID))
+				if !storesAll(mapping, attributes) {
+					continue
+				}
+				stored = true
+				if !constraintCovers(mapping, attributes, relationScope(mapping, rule.Relation)) {
+					uncovered = append(uncovered, string(mapping.ID))
 				}
 			}
-			if enforced {
+			if !stored {
+				uncovered = all
+			}
+			if len(uncovered) == 0 {
 				continue
 			}
 			out = append(out, Diagnostic{
@@ -74,8 +83,9 @@ func ValidateRulePhysicalEnforcement(w ir.World) []Diagnostic {
 				Severity: Warning,
 				Subject:  &ruleSubject,
 				Message: fmt.Sprintf(
-					"relation-unique semantic validation %s is declared, but no persistence mapping of %s declares a physical unique constraint over %s (alone, or together with the parent key that Relation Storage keeps for %s); the declaration does not make the database reject a duplicate. Add a unique constraint or a unique index to the persistence mapping, or treat the rule as unenforced",
+					"relation-unique semantic validation %s is declared, but persistence mapping %s of %s declares no primary key, unique constraint, or unconditional attribute-only unique index over %s (alone, or together with the parent key that Relation Storage keeps for %s); the declaration does not make that database reject a duplicate. Add a unique constraint or a unique index to the persistence mapping, or treat the rule as unenforced",
 					rule.ID,
+					strings.Join(uncovered, ", "),
 					targetID,
 					joinAttributes(attributes),
 					rule.Relation,
@@ -100,15 +110,13 @@ func ruleAttributeSet(rule semantic.Validation) map[core.CanonicalID]bool {
 	return out
 }
 
-// storedColumns returns the physical columns that store the given attributes.
-func storedColumns(mapping persistence.Mapping, attributes map[core.CanonicalID]bool) []string {
-	var out []string
+// storesAll reports whether the mapping has a column for every attribute.
+func storesAll(mapping persistence.Mapping, attributes map[core.CanonicalID]bool) bool {
+	stored := map[core.CanonicalID]bool{}
 	for _, column := range mapping.Columns {
-		if attributes[column.Attribute] {
-			out = append(out, column.Column)
-		}
+		stored[column.Attribute] = true
 	}
-	return out
+	return allStored(sortedAttributeIDs(attributes), stored)
 }
 
 // relationScope returns the parent-key attributes that the mapping's Relation
@@ -143,8 +151,8 @@ func relationScope(mapping persistence.Mapping, relation core.CanonicalID) map[c
 	return scope
 }
 
-// constraintCovers reports whether a unique constraint or a unique index in the
-// mapping enforces a relation-unique rule over the given attributes. Two shapes
+// constraintCovers reports whether one of the mapping's full-row unique
+// declarations (see fullRowUniqueSets) enforces a relation-unique rule over the given attributes. Two shapes
 // are accepted:
 //
 //   - exactly the rule attributes. This is unique over the whole table, which
@@ -183,16 +191,8 @@ func constraintCovers(mapping persistence.Mapping, attributes, scope map[core.Ca
 			scoped[attribute] = true
 		}
 	}
-	covers := func(declared []core.CanonicalID) bool {
-		return exact(declared, attributes) || exact(declared, scoped)
-	}
-	for _, constraint := range mapping.UniqueConstraints {
-		if covers(constraint.Attributes) {
-			return true
-		}
-	}
-	for _, index := range mapping.Indexes {
-		if index.Unique && covers(index.Attributes) {
+	for _, declared := range fullRowUniqueSets(mapping) {
+		if exact(declared, attributes) || exact(declared, scoped) {
 			return true
 		}
 	}

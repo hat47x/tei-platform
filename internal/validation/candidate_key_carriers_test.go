@@ -1,6 +1,7 @@
 package validation
 
 import (
+	"strings"
 	"testing"
 
 	"tei/internal/core"
@@ -121,6 +122,35 @@ func TestCandidateKeyPartialAndExpressionIndexes(t *testing.T) {
 			}}
 			if out := ValidateCandidateKeyUniquenessCorrespondence(w); len(out) != 0 {
 				t.Fatalf("diagnostics=%v, want none with an independent full unique constraint", out)
+			}
+		})
+	}
+}
+
+// A UNIQUE over an optional column admits any number of rows with no value, so
+// it does not identify every row. Declaring NULLs not distinct rejects the
+// second empty row but still does not make "no value" an identity (#8288).
+func TestCandidateKeyIsReportedWhenTheUniqueDeclarationIsNullable(t *testing.T) {
+	code := core.CanonicalID("sales.order.code")
+	for name, declare := range map[string]func(*persistence.Mapping){
+		"unique constraint": func(m *persistence.Mapping) {
+			m.UniqueConstraints = []persistence.UniqueConstraintMapping{{Name: "uq", Attributes: []core.CanonicalID{code}}}
+		},
+		"nulls not distinct index": func(m *persistence.Mapping) {
+			m.Indexes = []persistence.IndexMapping{{
+				Name: "uq", Unique: true, Attributes: []core.CanonicalID{code},
+				UniqueNullTreatment: persistence.UniqueNullTreatment("not-distinct"),
+			}}
+		},
+		"primary key": func(m *persistence.Mapping) { m.PrimaryKey = []core.CanonicalID{code} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := candidateKeyWorld(nil)
+			declare(&w.Persistence[0])
+			w.Persistence[0].Columns[0].Nullability = persistence.Optional
+			out := ValidateCandidateKeyUniquenessCorrespondence(w)
+			if len(out) != 1 || out[0].Severity != Warning || !strings.Contains(out[0].Message, "optional column") {
+				t.Fatalf("diagnostics=%v, want one warning about the optional column", out)
 			}
 		})
 	}
