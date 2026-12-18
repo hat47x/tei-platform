@@ -16,11 +16,6 @@ import (
 	"strings"
 )
 
-// modulePath is the Go module the repository declares. AEL only understands the
-// repository it is declared for; a module line that names another module is
-// refused by the scanner rather than accepted silently.
-const modulePath = "tei"
-
 // skippedDirectoryNames are directories that never belong to the architecture:
 // version-control metadata, dependency caches and local scratch. The declaration
 // may exclude more; it may not include these.
@@ -95,6 +90,12 @@ type ImportRef struct {
 // finds. A file it cannot parse, a go.mod it cannot read and a module line it
 // does not understand are errors: a check that skipped an unreadable file would
 // call a repository clean by not looking at it.
+//
+// The module path is read from the scanned repository's go.mod rather than from
+// a module name compiled into this checker. AEL runs against the repository it
+// is pointed at — TEI itself, a Plugin module, or a customer's own code — so the
+// module path is graph evidence. Naming one repository's module here would make
+// the checker applicable to exactly that repository.
 func Scan(root string, doc *Document) (*Graph, error) {
 	absolute, err := filepath.Abs(root)
 	if err != nil {
@@ -103,9 +104,6 @@ func Scan(root string, doc *Document) (*Graph, error) {
 	module, modules, err := readGoMod(absolute)
 	if err != nil {
 		return nil, err
-	}
-	if module != modulePath {
-		return nil, fmt.Errorf("ael: go.mod declares module %q; this check implements %q", module, modulePath)
 	}
 
 	roots := make([]string, 0, len(doc.Roots))
