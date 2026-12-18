@@ -515,7 +515,7 @@ func main() {
 	graphSemanticIntent := fs.String("intent", "", "graph -edit: file holding a JSON semantic intent to propose")
 	graphEditMode := fs.Bool("edit", false, "graph: answer an edit (needs -placement plus -layout-ops or -intent)")
 	providerName := fs.String("provider", "", "database provider")
-	desiredSchemaFormat := fs.String("format", "json", "desired-schema: json for the schema snapshot, sql for the statements that create it; project-index: json or text")
+	desiredSchemaFormat := fs.String("format", "json", "desired-schema: json for the schema snapshot, sql for the statements that create it; project-index: json or text; adoption-plan: json, or text for -aspect tables, relations and next-actions")
 	projectIndexTrace := fs.String("trace", "", "project-index: feature ID whose reading path is projected instead of the whole feature map")
 	migrationVersion := fs.String("version", "", "migration version/id")
 	applicationID := fs.String("application", "", "application canonical ID")
@@ -1676,7 +1676,7 @@ func main() {
 	// to a command that never reads -world. The command answers argument
 	// problems in its own result envelope (#6642).
 	if command == "adoption-plan" {
-		code, err := adoptionPlanJSON(os.Stdout, *workspacePath, adoptionObservedPaths, *adoptionPreviousPath, *adoptionAspectFlag, *adoptionCandidateSetPath, fs.NArg())
+		code, err := adoptionPlan(os.Stdout, *workspacePath, adoptionObservedPaths, *adoptionPreviousPath, *adoptionAspectFlag, *adoptionCandidateSetPath, *desiredSchemaFormat, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
