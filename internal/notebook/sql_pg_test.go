@@ -108,4 +108,3 @@ expect(total, 35, "postgres total")`)
 	}
 	assertSQLPrecisionPublication(t, session)
 }
-

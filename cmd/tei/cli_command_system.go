@@ -57,6 +57,7 @@ type cliCommandSystemCompletion = cliops.Completion
 
 // cliCommandNamespaces are the closed set a command placement may name.
 var cliCommandNamespaces = []cliNamespace{
+	{ID: "ael", Summary: "AEL declaration checks over the repository"},
 	{ID: "analysis", Summary: "interactive analysis: notebook cells, tables, figures and exports"},
 	{ID: "application", Summary: "application surface and release checks"},
 	{ID: "adoption", Summary: "adopting an existing system: plans and evidence"},
@@ -92,6 +93,7 @@ type cliCommandPlacement struct {
 // word. A test requires it to cover acceptedCommands exactly.
 var cliCommandPlacements = map[string]cliCommandPlacement{
 	"adoption-plan":                          {"adoption", "", "plan"},
+	"ael":                                    {"ael", "", "check"},
 	"application-api":                        {"application", "", "show"},
 	"application-release-compatibility":      {"application", "release", "check"},
 	"application-screen":                     {"application", "", "show"},
@@ -208,6 +210,7 @@ var cliCommandPlacements = map[string]cliCommandPlacement{
 	"solution-release-graph":                 {"build", "solution", "show"},
 	"source-index":                           {"workspace", "source-index", "show"},
 	"source-status":                          {"workspace", "source", "status"},
+	"standard-bindings":                      {"application", "bindings", "show"},
 	"target":                                 {"build", "", "build"},
 	"target-readers":                         {"build", "readers", "list"},
 	"test-cases":                             {"rule", "test-cases", "list"},
