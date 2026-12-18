@@ -21,7 +21,8 @@ func ReadMarkdown(src string) ([]Form, error) {
 }
 
 // ReadMarkdownFile reads one Markdown source while preserving its exact caller
-// path on forms and diagnostics.
+// path on forms and diagnostics. Use ReadExamplesFile for its tables so their
+// original cell locations stay attached as data.
 func ReadMarkdownFile(path, src string) ([]Form, error) {
 	return readMarkdownFile(path, src)
 }
@@ -29,7 +30,7 @@ func ReadMarkdownFile(path, src string) ([]Form, error) {
 func readMarkdownFile(path, src string) ([]Form, error) {
 	doc, err := syntax.ScanTEIMarkdownDocument(src)
 	if err != nil {
-		return nil, &Diagnostics{Items: []Diagnostic{{File: path, Code: "E_MARKDOWN_SCAN", Message: err.Error()}}}
+		return nil, &Diagnostics{Items: []Diagnostic{markdownDiagnostic(path, "E_MARKDOWN_SCAN", err, syntax.Anchor{Start: syntax.Position{Line: 1, Column: 1}, End: syntax.Position{Line: 1, Column: 1}})}}
 	}
 	var forms []Form
 	// Data item tables are part of the same authoring source. They are written
@@ -66,13 +67,16 @@ func LowerMarkdown(path, src string) (*Workspace, error) {
 	if err != nil {
 		return nil, err
 	}
-	tables, err := ReadExamples(src)
+	tables, err := ReadExamplesFile(path, src)
 	if err != nil {
 		return nil, err
 	}
 	w.AttachExamples(tables)
 	for i := range w.Roles {
 		w.Roles[i].Source.File = path
+		if w.Roles[i].Role == RoleExample {
+			w.Roles[i].Source.Origin = "reader"
+		}
 	}
 	for i := range w.Rules {
 		w.Rules[i].Source.File = path

@@ -32,10 +32,11 @@ const (
 
 // SourceRef locates one declaration in the decoded source.
 type SourceRef struct {
-	File string `json:"file,omitempty"`
-	Line int    `json:"line"`
-	Col  int    `json:"col"`
-	Span Span   `json:"-"`
+	File   string `json:"file,omitempty"`
+	Line   int    `json:"line"`
+	Col    int    `json:"col"`
+	Span   Span   `json:"-"`
+	Origin string `json:"-"`
 }
 
 // RoleBinding records one declared use of a subject. Keys are the key lines the
@@ -126,6 +127,9 @@ func LowerSource(path string, src []byte) (*Workspace, error) {
 	for i := range w.Roles {
 		if w.Roles[i].Source.File == "" {
 			w.Roles[i].Source.File = path
+			if w.Roles[i].Role == RoleExample {
+				w.Roles[i].Source.Origin = "reader"
+			}
 		}
 	}
 	for i := range w.Rules {
