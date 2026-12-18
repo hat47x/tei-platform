@@ -75,14 +75,16 @@ jobs:
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/graph-declarations.log"
-          go test ./tools/reference-graph-declarations/ -count=1 -v -timeout 10m \
-            -run '^TestReadPositionsWritesTheDeclaredCoordinates$|^TestASwappedHeaderIsRefusedByName$|^TestEmptyCellsTakeTheFlagsValue$|^TestANonNumericCoordinateIsRefused$|^TestTheDocumentParsesIntoTheHostShape$|^TestReadInstantsWritesTheDeclaredInstants$|^TestAnInstantSourceWithAPositionHeaderIsRefused$|^TestANonNumericInstantIsRefused$|^TestReadingPositionsFromRealPostgres$|^TestReadingInstantsFromRealPostgres$' \
-            2>&1 | tee -a "$log"
+          # BEGIN generated: ci-selection run "^TestANonNumericCoordinateIsRefused$|^TestANonNumericInstantIsRefused$|^TestASwappedHeaderIsRefusedByName$|^TestAnInstantSourceWithAPositionHeaderIsRefused$|^TestEmptyCellsTakeTheFlagsValue$|^TestReadInstantsWritesTheDeclaredInstants$|^TestReadPositionsWritesTheDeclaredCoordinates$|^TestReadingInstantsFromRealPostgres$|^TestReadingPositionsFromRealPostgres$|^TestTheDocumentParsesIntoTheHostShape$"
+          go test -count=1 -v -timeout 10m -run '^TestANonNumericCoordinateIsRefused$|^TestANonNumericInstantIsRefused$|^TestASwappedHeaderIsRefusedByName$|^TestAnInstantSourceWithAPositionHeaderIsRefused$|^TestEmptyCellsTakeTheFlagsValue$|^TestReadInstantsWritesTheDeclaredInstants$|^TestReadPositionsWritesTheDeclaredCoordinates$|^TestReadingInstantsFromRealPostgres$|^TestReadingPositionsFromRealPostgres$|^TestTheDocumentParsesIntoTheHostShape$' \
+            ./tools/reference-graph-declarations 2>&1 | tee -a "$log"
+          # END generated: ci-selection run "^TestANonNumericCoordinateIsRefused$|^TestANonNumericInstantIsRefused$|^TestASwappedHeaderIsRefusedByName$|^TestAnInstantSourceWithAPositionHeaderIsRefused$|^TestEmptyCellsTakeTheFlagsValue$|^TestReadInstantsWritesTheDeclaredInstants$|^TestReadPositionsWritesTheDeclaredCoordinates$|^TestReadingInstantsFromRealPostgres$|^TestReadingPositionsFromRealPostgres$|^TestTheDocumentParsesIntoTheHostShape$"
           # The command is the only surface a caller runs; its flags and
           # refusals are covered separately from the readers it wires.
-          go test ./tools/reference-graph-declarations/cmd/tei-graph-declarations/ -count=1 -v -timeout 10m \
-            -run '^TestTheCommandWritesTheDeclaredDocument$|^TestTheCommandRefusesWithoutASource$|^TestTheCommandRefusesTwoSourcesOfOneKind$|^TestTheCommandRefusesARelationWithoutADSN$|^TestTheCommandRefusesAMalformedRowWithoutAPartialDocument$|^TestTheCommandRefusesPositionalArguments$' \
-            2>&1 | tee -a "$log"
+          # BEGIN generated: ci-selection run "^TestTheCommandRefusesAMalformedRowWithoutAPartialDocument$|^TestTheCommandRefusesARelationWithoutADSN$|^TestTheCommandRefusesPositionalArguments$|^TestTheCommandRefusesTwoSourcesOfOneKind$|^TestTheCommandRefusesWithoutASource$|^TestTheCommandWritesTheDeclaredDocument$"
+          go test -count=1 -v -timeout 10m -run '^TestTheCommandRefusesAMalformedRowWithoutAPartialDocument$|^TestTheCommandRefusesARelationWithoutADSN$|^TestTheCommandRefusesPositionalArguments$|^TestTheCommandRefusesTwoSourcesOfOneKind$|^TestTheCommandRefusesWithoutASource$|^TestTheCommandWritesTheDeclaredDocument$' \
+            ./tools/reference-graph-declarations/cmd/tei-graph-declarations 2>&1 | tee -a "$log"
+          # END generated: ci-selection run "^TestTheCommandRefusesAMalformedRowWithoutAPartialDocument$|^TestTheCommandRefusesARelationWithoutADSN$|^TestTheCommandRefusesPositionalArguments$|^TestTheCommandRefusesTwoSourcesOfOneKind$|^TestTheCommandRefusesWithoutASource$|^TestTheCommandWritesTheDeclaredDocument$"
           # A skip is not a pass: this job supplies the DSN, so a skipped read
           # means the observation did not happen.
           if grep -Eq -- '^[[:space:]]*--- SKIP:' "$log"; then
@@ -121,12 +123,14 @@ jobs:
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/declarations-receipt.log"
-          go test ./tools/reference-graph-declarations/ -count=1 -v -timeout 10m \
-            -run '^TestTheDocumentDigestIsTheDigestOfTheCanonicalBytes$|^TestTheRowsDigestIsTheDigestOfTheCanonicalRows$|^TestTheRowsDigestIgnoresTheSourceKind$|^TestTheReceiptRecordsTheDeclaredValuesAndTheCounts$|^TestTheSameInputMakesTheSameReceipt$|^TestAVerifiedReceiptAcceptsItsOwnDocumentAndRefusesOthers$|^TestAnUnknownReceiptVersionIsRefused$' \
-            2>&1 | tee -a "$log"
-          go test ./tools/reference-graph-declarations/cmd/tei-graph-declarations/ -count=1 -v -timeout 10m \
-            -run '^TestTheCommandWritesAReceiptBesideTheDocument$|^TestTheCommandVerifiesTheReceiptItWrote$|^TestTheCommandRefusesAReceiptAgainstAChangedDeclaration$|^TestTheCommandRefusesAMalformedReceipt$' \
-            2>&1 | tee -a "$log"
+          # BEGIN generated: ci-selection run "^TestAVerifiedReceiptAcceptsItsOwnDocumentAndRefusesOthers$|^TestAnUnknownReceiptVersionIsRefused$|^TestTheDocumentDigestIsTheDigestOfTheCanonicalBytes$|^TestTheReceiptRecordsTheDeclaredValuesAndTheCounts$|^TestTheRowsDigestIgnoresTheSourceKind$|^TestTheRowsDigestIsTheDigestOfTheCanonicalRows$|^TestTheSameInputMakesTheSameReceipt$"
+          go test -count=1 -v -timeout 10m -run '^TestAVerifiedReceiptAcceptsItsOwnDocumentAndRefusesOthers$|^TestAnUnknownReceiptVersionIsRefused$|^TestTheDocumentDigestIsTheDigestOfTheCanonicalBytes$|^TestTheReceiptRecordsTheDeclaredValuesAndTheCounts$|^TestTheRowsDigestIgnoresTheSourceKind$|^TestTheRowsDigestIsTheDigestOfTheCanonicalRows$|^TestTheSameInputMakesTheSameReceipt$' \
+            ./tools/reference-graph-declarations 2>&1 | tee -a "$log"
+          # END generated: ci-selection run "^TestAVerifiedReceiptAcceptsItsOwnDocumentAndRefusesOthers$|^TestAnUnknownReceiptVersionIsRefused$|^TestTheDocumentDigestIsTheDigestOfTheCanonicalBytes$|^TestTheReceiptRecordsTheDeclaredValuesAndTheCounts$|^TestTheRowsDigestIgnoresTheSourceKind$|^TestTheRowsDigestIsTheDigestOfTheCanonicalRows$|^TestTheSameInputMakesTheSameReceipt$"
+          # BEGIN generated: ci-selection run "^TestTheCommandRefusesAMalformedReceipt$|^TestTheCommandRefusesAReceiptAgainstAChangedDeclaration$|^TestTheCommandVerifiesTheReceiptItWrote$|^TestTheCommandWritesAReceiptBesideTheDocument$"
+          go test -count=1 -v -timeout 10m -run '^TestTheCommandRefusesAMalformedReceipt$|^TestTheCommandRefusesAReceiptAgainstAChangedDeclaration$|^TestTheCommandVerifiesTheReceiptItWrote$|^TestTheCommandWritesAReceiptBesideTheDocument$' \
+            ./tools/reference-graph-declarations/cmd/tei-graph-declarations 2>&1 | tee -a "$log"
+          # END generated: ci-selection run "^TestTheCommandRefusesAMalformedReceipt$|^TestTheCommandRefusesAReceiptAgainstAChangedDeclaration$|^TestTheCommandVerifiesTheReceiptItWrote$|^TestTheCommandWritesAReceiptBesideTheDocument$"
           if grep -Eq -- '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
             echo "a required receipt check skipped or failed:" >&2
             grep -E -- '^[[:space:]]*--- (SKIP|FAIL):' "$log" >&2
