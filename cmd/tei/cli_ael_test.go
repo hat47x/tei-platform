@@ -224,7 +224,7 @@ func TestAELCheckRefusesUnusableInput(t *testing.T) {
 // that the repository actually satisfies, and demands the check notice.
 //
 // The broken rule is chosen to be one the repository relies on today:
-// removing the domain竊池eference allowed edge must surface the
+// removing the domain→reference allowed edge must surface the
 // AEL_FORBIDDEN_DEPENDENCY that edge was written to permit.
 func TestAELCheckFiresOnThisRepository(t *testing.T) {
 	declarationPath := filepath.Join("..", "..", "ael", "tei.ael.json")
@@ -300,7 +300,8 @@ func TestAELCheckFiresOnThisRepository(t *testing.T) {
 // contract for generality: the same declaration format checks a repository whose
 // go.mod declares a module other than "tei", and a differently named declaration
 // file is usable through -declaration. The fixture is forbidden once and
-// permitted once, so exit 0 cannot come from treating the import as external.
+// permitted once, and the forbidden case must name the exact finding code,
+// file and line, so an import misclassified as external cannot satisfy it.
 func TestAELCheckAppliesToAnotherRepositorysGoModule(t *testing.T) {
 	const module = "example.com/customer-app"
 	root := t.TempDir()
@@ -370,6 +371,9 @@ func TestAELCheckAppliesToAnotherRepositorysGoModule(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("strict report does not name the forbidden import: %+v", report.Findings)
+	}
+	if report.Module != module {
+		t.Fatalf("strict report module = %q, want %q so the judged repository is auditable", report.Module, module)
 	}
 
 	if err := os.WriteFile(declaration, []byte(permitted), 0o644); err != nil {

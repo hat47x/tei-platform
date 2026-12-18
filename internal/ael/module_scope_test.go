@@ -27,9 +27,10 @@ func writeModuleRepo(t *testing.T, module string, files map[string]string) strin
 
 // TestScanUsesTheModuleTheRepositoryDeclares proves the checker resolves the
 // module path from the scanned go.mod instead of a module name compiled into
-// this binary. The same dependency is forbidden once and permitted once. That
-// pair is what rules out a vacuous pass: if the scanner had treated the import
-// as an external module, the forbidden case would also report clean.
+// this binary. The same dependency is forbidden once and permitted once. The
+// pair is what keeps the assertion specific: an import misclassified as
+// external would not produce the named AEL_FORBIDDEN_DEPENDENCY at the import
+// line (it would be judged as an undeclared external module instead).
 func TestScanUsesTheModuleTheRepositoryDeclares(t *testing.T) {
 	const module = "example.com/acme-orders"
 	root := writeModuleRepo(t, module, map[string]string{
@@ -64,6 +65,9 @@ func TestScanUsesTheModuleTheRepositoryDeclares(t *testing.T) {
 		t.Fatalf("import path %q was not resolved as a package of the scanned module", module+"/ports")
 	}
 	report := Check(strict, "ael/fixture.json", "sha256:00", graph)
+	if report.Module != module {
+		t.Fatalf("report module = %q, want the scanned go.mod's %q, so a clean result names the module it judged", report.Module, module)
+	}
 	got := findingsWithCode(report, "AEL_FORBIDDEN_DEPENDENCY")
 	if len(got) != 1 || got[0].File != "app/use_ports.go" || got[0].Line != 3 {
 		t.Fatalf("forbidden findings = %+v, want exactly the production import of the scanned module's package", got)
