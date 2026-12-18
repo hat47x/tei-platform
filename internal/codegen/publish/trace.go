@@ -61,6 +61,9 @@ type TracedRule struct {
 
 // GenerationTrace is the two directions, derived from one published generation.
 type GenerationTrace struct {
+	// InputRecordPresent distinguishes a readable legacy manifest-only
+	// generation from a generation that recorded lowered Rules.
+	InputRecordPresent bool
 	// Members is every published member, sorted by path.
 	Members []TracedMember
 	// Rules is every lowered Rule, sorted by ID.
@@ -81,18 +84,34 @@ type GenerationTrace struct {
 // an empty trace: "nothing to trace" and "nothing was generated" are different
 // answers.
 func TraceGeneration(dir string) (GenerationTrace, error) {
+	_, _, trace, err := ReadGenerationTrace(dir)
+	return trace, err
+}
+
+// ReadGenerationTrace reads both records once and checks the listed members
+// through the same root. No records or partial trace escape a failed check.
+func ReadGenerationTrace(dir string) (record.Manifest, record.InputRecord, GenerationTrace, error) {
 	root, err := os.OpenRoot(dir)
 	if os.IsNotExist(err) {
-		return GenerationTrace{}, fmt.Errorf("no published generation in %s: %w", dir, err)
+		return record.Manifest{}, record.InputRecord{}, GenerationTrace{}, fmt.Errorf("no published generation in %s: %w", dir, err)
 	}
 	if err != nil {
-		return GenerationTrace{}, err
+		return record.Manifest{}, record.InputRecord{}, GenerationTrace{}, err
 	}
 	defer root.Close()
 	manifest, input, err := readPreviousRoot(root, dir)
 	if err != nil {
-		return GenerationTrace{}, err
+		return record.Manifest{}, record.InputRecord{}, GenerationTrace{}, err
 	}
+	trace, err := traceGenerationRoot(root, manifest, input)
+	if err != nil {
+		return record.Manifest{}, record.InputRecord{}, GenerationTrace{}, err
+	}
+	trace.InputRecordPresent = input.Schema != ""
+	return manifest, input, trace, nil
+}
+
+func traceGenerationRoot(root *os.Root, manifest record.Manifest, input record.InputRecord) (GenerationTrace, error) {
 	pins := input.Rules
 	if input.Schema == record.InputRecordSchema {
 		pins = []record.SourcePin{input.Rule}

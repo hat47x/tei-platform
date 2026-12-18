@@ -528,6 +528,7 @@ func main() {
 	desiredSchemaFormat := fs.String("format", "json", "desired-schema: json for the schema snapshot, sql for the statements that create it; project-index: json or text; adoption-plan: json, or text for -aspect tables, relations and next-actions")
 	projectIndexTrace := fs.String("trace", "", "project-index: feature ID whose reading path is projected instead of the whole feature map")
 	projectIndexGenerationDir := fs.String("generation", "", "project-index: published generation directory (input-record.json and codegen-manifest.json); `-trace` also reports lowered rules declared by the feature and JSON bundle metadata, without implying rule-to-file causality")
+	projectIndexGenerationMembers := fs.Bool("generation-members", false, "project-index: with -trace and -generation, check manifest-listed member digests and report header IDs against recorded rules")
 	migrationVersion := fs.String("version", "", "migration version/id")
 	applicationID := fs.String("application", "", "application canonical ID")
 	// The per-operation contract needs one derived operation, not a whole surface:
@@ -1324,6 +1325,13 @@ func main() {
 			}
 			os.Exit(code)
 		}
+		if *projectIndexGenerationMembers && (*projectIndexTrace == "" || *projectIndexGenerationDir == "") {
+			code, err := resultInvalidArgument(os.Stdout, "project-index", "-generation-members requires both -trace and -generation")
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+			}
+			os.Exit(code)
+		}
 		if *projectIndexGenerationDir != "" && *projectIndexTrace == "" {
 			code, err := resultInvalidArgument(os.Stdout, "project-index", "-generation describes a published generation for -trace; it does nothing without -trace")
 			if err != nil {
@@ -1332,7 +1340,7 @@ func main() {
 			os.Exit(code)
 		}
 		if *projectIndexTrace != "" {
-			code, err := projectIndexTraceCommandWithGeneration(os.Stdout, *workspacePath, *worldPath, format, *projectIndexTrace, *projectIndexGenerationDir, fs.NArg())
+			code, err := projectIndexTraceCommandWithGeneration(os.Stdout, *workspacePath, *worldPath, format, *projectIndexTrace, *projectIndexGenerationDir, *projectIndexGenerationMembers, fs.NArg())
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
 			}

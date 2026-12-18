@@ -2,6 +2,8 @@ package main
 
 import (
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -84,4 +86,20 @@ func TestDeclaredCommandRecordsAreThePublishedRecords(t *testing.T) {
 			t.Errorf("%s record changed by the declaration migration:\n got %#v\nwant %#v", name, published, expected)
 		}
 	}
+}
+
+func TestProjectIndexGenerationMembersDeclaration(t *testing.T) {
+	for _, command := range commandCatalog().Commands {
+		if command.Name != "project-index" {
+			continue
+		}
+		if command.SchemaVersion != "tei.cli.project-index/v0" ||
+			!slices.Contains(command.OptionalFlags, "generation-members") ||
+			!strings.Contains(strings.Join(command.Optional, " "), "-generation-members: requires -trace and -generation") ||
+			!strings.Contains(command.Output, "memberEvidence") {
+			t.Fatalf("project-index declaration: %+v", command)
+		}
+		return
+	}
+	t.Fatal("missing project-index command")
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -25,7 +26,7 @@ func TestProjectIndexTraceReportsThePubishedGenerationThatLoweredTheUnit(t *test
 	generation := generationRecordFixture(t)
 	var out bytes.Buffer
 	code, err := projectIndexTraceCommandWithGeneration(&out, filepath.Join(testRepositoryRoot(t), "examples", "dispatch-reasons"),
-		"", "text", "dispatch.shipment", generation, 0)
+		"", "text", "dispatch.shipment", generation, false, 0)
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
 	}
@@ -47,7 +48,7 @@ func TestProjectIndexTraceDoesNotAssignForeignGenerationRulesToCurrentUnit(t *te
 	// any recorded rule in the current feature map.
 	var out bytes.Buffer
 	code, err := projectIndexTraceCommandWithGeneration(&out, filepath.Join(testRepositoryRoot(t), "examples", "project-index", "nested"),
-		"", "text", "customer", generationRecordFixture(t), 0)
+		"", "text", "customer", generationRecordFixture(t), false, 0)
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
 	}
@@ -62,7 +63,7 @@ func TestProjectIndexTraceDoesNotAssignForeignGenerationRulesToCurrentUnit(t *te
 func TestProjectIndexTraceCarriesTheGenerationInJSON(t *testing.T) {
 	var out bytes.Buffer
 	code, err := projectIndexTraceCommandWithGeneration(&out, filepath.Join(testRepositoryRoot(t), "examples", "dispatch-reasons"),
-		"", "json", "dispatch.shipment", generationRecordFixture(t), 0)
+		"", "json", "dispatch.shipment", generationRecordFixture(t), false, 0)
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
 	}
@@ -86,6 +87,9 @@ func TestProjectIndexTraceCarriesTheGenerationInJSON(t *testing.T) {
 	}
 	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
 		t.Fatalf("decode: %v\n%s", err, out.String())
+	}
+	if strings.Contains(out.String(), "memberEvidence") {
+		t.Fatal("records-only trace included member evidence")
 	}
 	generation := envelope.Result.Generation
 	if generation == nil {
@@ -125,7 +129,7 @@ func TestProjectIndexTraceExposesLegacyManifestMembersWithoutInputDigest(t *test
 		t.Fatal(err)
 	}
 
-	generation, err := readProjectIndexGeneration(root)
+	generation, err := readProjectIndexGeneration(root, false)
 	if err != nil {
 		t.Fatalf("read legacy generation: %v", err)
 	}
@@ -134,6 +138,19 @@ func TestProjectIndexTraceExposesLegacyManifestMembersWithoutInputDigest(t *test
 	}
 	if !reflect.DeepEqual(generation.ManifestFiles, manifestFiles) {
 		t.Fatalf("manifestFiles=%+v, want manifest.Files %+v", generation.ManifestFiles, manifestFiles)
+	}
+	if _, err := readProjectIndexGeneration(root, true); !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "bundle.bin") {
+		t.Fatalf("expected missing legacy member bundle.bin, got %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "bundle.bin"), []byte("bundle"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	legacyTrace, err := readProjectIndexGeneration(root, true)
+	if err != nil {
+		t.Fatalf("trace legacy generation members: %v", err)
+	}
+	if e := legacyTrace.MemberEvidence; e == nil || e.InputRecordAvailable || !e.ManifestListedBytesMatchedRecordedDigestsWhenRead || len(e.Members) != 1 || len(e.Members[0].RecordedSubjectsNamedByHeader) != 0 {
+		t.Fatalf("legacy member evidence: %+v", legacyTrace.MemberEvidence)
 	}
 
 	emptyRoot := t.TempDir()
@@ -144,7 +161,7 @@ func TestProjectIndexTraceExposesLegacyManifestMembersWithoutInputDigest(t *test
 	if err := os.WriteFile(filepath.Join(emptyRoot, "codegen-manifest.json"), emptyManifestJSON, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	emptyGeneration, err := readProjectIndexGeneration(emptyRoot)
+	emptyGeneration, err := readProjectIndexGeneration(emptyRoot, false)
 	if err != nil {
 		t.Fatalf("read empty legacy generation: %v", err)
 	}
@@ -168,7 +185,7 @@ func TestProjectIndexTraceRefusesAnUnreadableGenerationBeforeAnyProjection(t *te
 	empty := t.TempDir()
 	var out bytes.Buffer
 	code, err := projectIndexTraceCommandWithGeneration(&out, filepath.Join(testRepositoryRoot(t), "examples", "dispatch-reasons"),
-		"", "text", "dispatch.shipment", empty, 0)
+		"", "text", "dispatch.shipment", empty, false, 0)
 	// The failure is carried in the envelope, which is how the other
 	// project-index failures are reported: a written failure is not also returned
 	// as a Go error.
@@ -191,5 +208,128 @@ func TestProjectIndexTraceRefusesAnUnreadableGenerationBeforeAnyProjection(t *te
 	}
 	if strings.Contains(out.String(), "変更範囲") {
 		t.Fatalf("the projection was written after the record failed to read:\n%s", out.String())
+	}
+}
+
+func TestProjectIndexGenerationMembersFlags(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the CLI")
+	}
+	binary := sharedCLIBinary(t)
+	root, dir := publishProjectIndexSubtree(t)
+	base := []string{"project-index", "-workspace", root, "-generation-members"}
+	for _, flags := range [][]string{nil, {"-trace", "hq"}, {"-generation", dir}} {
+		got := runCLIProcessWithStreams(t, binary, append(base, flags...)...)
+		if got.code != 2 || !strings.Contains(got.stdout, "INVALID_ARGUMENT") || !strings.Contains(got.stdout, "-generation-members requires both -trace and -generation") {
+			t.Fatalf("flags %v: %+v", flags, got)
+		}
+	}
+	got := runCLIProcessWithStreams(t, binary, append(base, "-trace", "hq.desk", "-generation", dir)...)
+	var response struct {
+		SchemaVersion string
+		Result        struct{ Generation projectIndexGeneration }
+	}
+	if got.code != 0 || json.Unmarshal([]byte(got.stdout), &response) != nil || response.SchemaVersion != "tei.cli.project-index/v0" ||
+		response.Result.Generation.MemberEvidence == nil || len(response.Result.Generation.Rules) != 1 || response.Result.Generation.Rules[0].Scope != "unit" {
+		t.Fatalf("member trace: %+v", got)
+	}
+}
+
+func TestProjectIndexGenerationMembersRejectBadBytesBeforeProjection(t *testing.T) {
+	for _, problem := range []string{"tampered", "missing", "traversal", "symlink"} {
+		t.Run(problem, func(t *testing.T) {
+			root, dir := publishProjectIndexSubtree(t)
+			memberName := "result.go"
+			path := filepath.Join(dir, memberName)
+			switch problem {
+			case "tampered":
+				writeHostFile(t, dir, "result.go", "changed")
+			case "missing":
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+			case "traversal":
+				// Use a one-member manifest so the traversal path is still a
+				// valid sorted manifest and rejection comes from os.Root containment.
+				memberName = "../result.go"
+				path = filepath.Join(dir, "result.go")
+				input, err := os.ReadFile(filepath.Join(dir, "input-record.json"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(path, filepath.Join(filepath.Dir(dir), "result.go")); err != nil {
+					t.Fatal(err)
+				}
+				manifest, err := json.Marshal(record.NewManifest(record.DigestHex(input), []record.FileContent{{Path: memberName, Content: []byte("outside")}}, "fixture", ""))
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeHostFile(t, dir, "codegen-manifest.json", string(manifest))
+			case "symlink":
+				outside := filepath.Join(t.TempDir(), "result.go")
+				if err := os.Rename(path, outside); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(outside, path); err != nil {
+					t.Skipf("symlink unavailable: %v", err)
+				}
+			}
+			var out bytes.Buffer
+			code, err := projectIndexTraceCommandWithGeneration(&out, root, "", "text", "hq", dir, true, 0)
+			if err != nil || code != 2 || !json.Valid(out.Bytes()) || !strings.Contains(out.String(), "PROJECT_INDEX_GENERATION_FAILED") || !strings.Contains(out.String(), memberName) || strings.Contains(out.String(), "memberEvidence") {
+				t.Fatalf("failure: code=%d err=%v %s", code, err, out.String())
+			}
+		})
+	}
+}
+
+func TestProjectIndexGenerationMembersLegacyWithoutInputRecord(t *testing.T) {
+	dir := t.TempDir()
+	file := record.FileContent{Path: "result.go", Content: []byte("// Code generated by TEI from dispatch.shipment;\n")}
+	writeHostFile(t, dir, file.Path, string(file.Content))
+	raw, err := json.Marshal(record.NewManifest("", []record.FileContent{file}, "fixture-writer", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeHostFile(t, dir, "codegen-manifest.json", string(raw))
+
+	g, err := readProjectIndexGeneration(dir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := g.MemberEvidence
+	if e == nil || e.InputRecordAvailable || !e.ManifestListedBytesMatchedRecordedDigestsWhenRead ||
+		len(e.Members) != 1 || len(e.Members[0].RecordedSubjectsNamedByHeader) != 0 {
+		t.Fatalf("legacy member evidence: %+v", e)
+	}
+}
+
+func TestProjectIndexGenerationMembersUnknownAndAbsentHeaders(t *testing.T) {
+	dir := t.TempDir()
+	input, err := os.ReadFile(filepath.Join(generationRecordFixture(t), "input-record.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeHostFile(t, dir, "input-record.json", string(input))
+	files := []record.FileContent{
+		{Path: "absent.go", Content: []byte("package main\n")},
+		{Path: "unknown.go", Content: []byte("// Code generated by TEI from dispatch.shipment;\n")},
+	}
+	for _, file := range files {
+		writeHostFile(t, dir, file.Path, string(file.Content))
+	}
+	raw, err := json.Marshal(record.NewManifest(record.DigestHex(input), files, "fixture-writer", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeHostFile(t, dir, "codegen-manifest.json", string(raw))
+	g, err := readProjectIndexGeneration(dir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := g.MemberEvidence.Members
+	if len(m) != 2 || len(m[0].HeaderIDs) != 0 || !reflect.DeepEqual(m[1].HeaderIDs, []string{"dispatch.shipment"}) ||
+		len(m[0].RecordedSubjectsNamedByHeader) != 0 || len(m[1].RecordedSubjectsNamedByHeader) != 0 {
+		t.Fatalf("unmatched headers: %+v", m)
 	}
 }
