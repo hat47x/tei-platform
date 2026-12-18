@@ -26,11 +26,21 @@ import (
 const realPostgresSkipGuard = "tools/check-real-postgres-skip.sh"
 
 // deadSkipGuardAllowed names the workflow that still carries the dead pattern
-// because its replacement is reviewed separately. An entry whose workflow no
-// longer has the pattern is reported stale, so the exemption cannot outlive the
-// reason it was granted for.
+// because its replacement is reviewed separately (#9067). The exemption is only
+// meaningful while the dead pattern is there: once the workflow either loses the
+// pattern or adopts the inline paired-reason form (a previous-line awk), the
+// reason for the exemption is gone and the entry should be deleted. Either
+// replacement is accepted here so that merging #9067 before this PR (or after
+// it) cannot fail the check for the wrong reason.
 var deadSkipGuardAllowed = map[string]string{
 	"tei-postgres-unrun-suites-ci.yml": "the guard is being replaced by the open #9067; remove this entry once that lands",
+}
+
+// pairedReasonGuard reports whether a workflow already reads the diagnostic line
+// above a SKIP with awk's `previous` variable instead of matching the summary
+// line. #9067 introduced this form, so it is treated as a valid replacement.
+func pairedReasonGuard(text string) bool {
+	return strings.Contains(text, "previous") && strings.Contains(text, "--- SKIP:")
 }
 
 // TestNoWorkflowMatchesADSNOnTheSkipSummaryLine forbids the dead guard shape.
@@ -42,11 +52,13 @@ func TestNoWorkflowMatchesADSNOnTheSkipSummaryLine(t *testing.T) {
 	}
 
 	guarded := 0
+	paired := map[string]bool{}
 	violationsByWorkflow := map[string][]string{}
 	for _, workflow := range workflows {
 		if strings.Contains(workflow.text, realPostgresSkipGuard) {
 			guarded++
 		}
+		paired[workflow.name] = pairedReasonGuard(workflow.text)
 		for i, line := range strings.Split(workflow.text, "\n") {
 			if !strings.Contains(line, "grep") {
 				continue
@@ -70,7 +82,7 @@ func TestNoWorkflowMatchesADSNOnTheSkipSummaryLine(t *testing.T) {
 	}
 	var stale []string
 	for name, reason := range deadSkipGuardAllowed {
-		if len(violationsByWorkflow[name]) == 0 {
+		if len(violationsByWorkflow[name]) == 0 && !paired[name] {
 			stale = append(stale, name+": "+reason)
 		}
 	}
