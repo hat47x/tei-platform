@@ -1,14 +1,18 @@
 package main
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"testing"
 	"time"
 
@@ -19,9 +23,26 @@ import (
 	"tei/internal/plugin"
 )
 
+func runCLIProcessWithDBEnv(t *testing.T, binary, dsn, variable string, args ...string) cliProcessStreams {
+	t.Helper()
+	command := exec.Command(binary, args...)
+	command.Env = append(os.Environ(), variable+"="+dsn)
+	var stdout, stderr bytes.Buffer
+	command.Stdout, command.Stderr = &stdout, &stderr
+	err := command.Run()
+	code := 0
+	if err != nil {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) {
+			t.Fatalf("argv=%q: CLI execution: %v", args, err)
+		}
+		code = exit.ExitCode()
+	}
+	return cliProcessStreams{stdout: stdout.String(), stderr: stderr.String(), code: code}
+}
+
 // TestPluginSignaturePathHoldsAlongsideARealPostgresRead checks signed-package
 // verification/adoption beside a PostgreSQL read in one CLI and Workspace.
-// This historical probe does not assert real PostgreSQL rows on the read path.
 func TestPluginSignaturePathHoldsAlongsideARealPostgresRead(t *testing.T) {
 	const databaseName = "tei_plugin_signature_e2e"
 	dsn := os.Getenv("TEI_PLUGIN_SIGN_PG_DSN")
@@ -63,31 +84,59 @@ func TestPluginSignaturePathHoldsAlongsideARealPostgresRead(t *testing.T) {
 	if _, err := db.Exec(string(ddl.stdout)); err != nil {
 		t.Fatalf("apply generated DDL: %v", err)
 	}
-	seed := runCLIProcessWithStreams(t, binary, "seed", "-workspace", workspacePath, "-data", filepath.Join(fixtures, "seed.tsv"), "-format", "sql")
-	if seed.code != 0 {
-		t.Fatalf("seed failed: code=%d stdout=%s stderr=%s", seed.code, seed.stdout, seed.stderr)
-	}
-	if _, err := db.Exec(string(seed.stdout)); err != nil {
-		t.Fatalf("apply seed: %v", err)
-	}
-	readRows := func() []string {
-		t.Helper()
-		rows, err := db.Query("select order_id from public.orders order by order_id")
+	for _, seed := range []string{"seed-orders.sql", "seed.sql"} {
+		content, err := os.ReadFile(filepath.Join(fixtures, seed))
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer rows.Close()
-		var keys []string
-		for rows.Next() {
-			var value string
-			if err := rows.Scan(&value); err != nil {
-				t.Fatal(err)
+		if _, err := db.Exec(string(content)); err != nil {
+			t.Fatalf("cannot seed %s: %v", seed, err)
+		}
+	}
+	if validated := runCLIProcessWithStreams(t, binary, "validate", "-workspace", workspacePath); validated.code != 0 {
+		t.Fatalf("the Workspace did not validate: %s%s", validated.stdout, validated.stderr)
+	}
+
+	// The real-DB witness invokes the product `view` query; direct SQL is only
+	// used to seed the isolated database and check the resulting rows.
+	readRows := func() []string {
+		t.Helper()
+		got := runCLIProcessWithDBEnv(t, binary, dsn, "TEI_VIEW_PG_DSN",
+			"view", "-workspace", workspacePath,
+			"-application", "order_entry",
+			"-pattern", "order_entry.recent_orders",
+			"-environment", "development",
+			"-input", "from=2026-01-01T00:00:00Z",
+			"-format", "json",
+		)
+		if got.code != 0 {
+			t.Fatalf("the real DB read failed: code=%d stdout=%s stderr=%s", got.code, got.stdout, got.stderr)
+		}
+		var envelope struct {
+			OK     bool `json:"ok"`
+			Result struct {
+				Rows []json.RawMessage `json:"rows"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(got.stdout), &envelope); err != nil {
+			t.Fatalf("read envelope: %v: %s", err, got.stdout)
+		}
+		if !envelope.OK {
+			t.Fatalf("the real DB read reported not-ok: %s", got.stdout)
+		}
+		// Rows arrive in the Query's selected order; compare keys after sorting so
+		// the independent Expected is about membership, not serialization order.
+		keys := make([]string, 0, len(envelope.Result.Rows))
+		for _, row := range envelope.Result.Rows {
+			var fields struct {
+				Key string `json:"key"`
 			}
-			keys = append(keys, value)
+			if err := json.Unmarshal(row, &fields); err != nil {
+				t.Fatalf("row decode: %v: %s", err, row)
+			}
+			keys = append(keys, fields.Key)
 		}
-		if err := rows.Err(); err != nil {
-			t.Fatal(err)
-		}
+		sort.Strings(keys)
 		return keys
 	}
 	wantKeys := []string{"1001", "1002", "1003"}
