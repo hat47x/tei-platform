@@ -269,11 +269,14 @@ func TestRuleSurfaceVariationsKeepTheSameMeaning(t *testing.T) {
 				t.Fatalf("validations=%d, want %d", len(got), len(canonical))
 			}
 			if variant.reversed {
-				// The declaration list follows the authored order. Without this
-				// check a converter that always returned the canonical sequence
-				// would pass an identity-only comparison.
-				if got[0].ID != canonical[1].ID || got[1].ID != canonical[0].ID {
-					t.Fatalf("reversed declarations were not converted in order: %s, %s", got[0].ID, got[1].ID)
+				// The declaration list follows the authored order. Compare against
+				// the fixture's own IDs, not against `canonical`, because a
+				// converter that reversed every list would also reverse canonical
+				// and still pass a canonical-relative check. A converter that always
+				// returned one fixed pair is excluded by the single-declaration
+				// comparison in TestRuleAuthoringExpectedFixtureCoversImplementedSurfaces.
+				if got[0].ID != bindings["SF-04"].ID || got[1].ID != bindings["SF-02"].ID {
+					t.Fatalf("reversed declarations were not converted in the authored order: %s, %s", got[0].ID, got[1].ID)
 				}
 			}
 			for i, want := range canonical {
@@ -411,8 +414,13 @@ func TestRuleFixtureRefusalCasesAreLinkedByID(t *testing.T) {
 				if diagnostic.Pos.Offset != leadingPredicate {
 					t.Fatalf("%s: refusal points at offset %d, want the leading predicate token at %d: %+v", c.ID, diagnostic.Pos.Offset, leadingPredicate, diagnostic)
 				}
-				if !strings.Contains(diagnostic.Msg, "predicate") && !strings.Contains(diagnostic.Msg, "attribute") {
-					t.Fatalf("%s: refusal does not state the predicate/attribute reason: %q", c.ID, diagnostic.Msg)
+				// Both halves of the reason are required: a diagnostic that said
+				// only "unknown attribute" at the right offset would not explain
+				// that the authored word is a predicate written too early.
+				if !strings.Contains(diagnostic.Msg, "not an attribute") ||
+					!strings.Contains(diagnostic.Msg, "predicate") ||
+					!strings.Contains(diagnostic.Msg, `"positive"`) {
+					t.Fatalf("%s: refusal does not state the predicate/attribute reason for the authored word: %q", c.ID, diagnostic.Msg)
 				}
 				repaired := mustRuleNamespace(t, repairedRule).Validations
 				if len(repaired) != 1 || !sameValidation(wantRepaired, repaired[0]) {
