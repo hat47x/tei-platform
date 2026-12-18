@@ -179,7 +179,7 @@ func TestDslCommandChecksFileSourceExamples(t *testing.T) {
 
 func TestDslCommandShowsExampleRoleFromFile(t *testing.T) {
 	script := filepath.Join(t.TempDir(), "script.txt")
-	if err := os.WriteFile(script, []byte(":show roles\n:quit\n"), 0o644); err != nil {
+	if err := os.WriteFile(script, []byte(":show examples\n:quit\n"), 0o644); err != nil {
 		t.Fatalf("script: %v", err)
 	}
 	var out bytes.Buffer
@@ -190,8 +190,10 @@ func TestDslCommandShowsExampleRoleFromFile(t *testing.T) {
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v out=%s", code, err, out.String())
 	}
-	if !strings.Contains(out.String(), "sales.order_line\texample\trule:") {
-		t.Fatalf("example role line missing:\n%s", out.String())
+	want := "example data=sales.order_line rows=3 expectations=3 rules=sales.order_line.quantity_positive source=" +
+		filepath.Join("..", "..", "reference", "tei-dsl-surface", "fixtures", "examples", "order-examples.tei.md") + ":14:1"
+	if !strings.Contains(out.String(), want) {
+		t.Fatalf("example table line missing %q:\n%s", want, out.String())
 	}
 }
 
@@ -210,6 +212,31 @@ func TestDslCommandRefusesBadArguments(t *testing.T) {
 // authored macro call (not the generated data) in the reader forms, the
 // expansion that produced the generated data, and a rule with its selected
 // implementation. Exit 0: the source is not refused.
+func TestDslCommandExplainIncludesExampleMark(t *testing.T) {
+	path := filepath.Join("..", "..", "reference", "tei-dsl-surface", "fixtures", "examples", "order-examples.tei.md")
+	var out bytes.Buffer
+	code, err := runDslCommand([]string{"-file", path, "-explain", "-json"}, &out)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v output=%s", code, err, out.String())
+	}
+	var packet dsl.Explanation
+	if err := json.Unmarshal(out.Bytes(), &packet); err != nil {
+		t.Fatal(err)
+	}
+	for _, declaration := range packet.Declarations {
+		if declaration.Role == dsl.RoleExample && declaration.Subject == "sales.order_line" {
+			if filepath.Clean(declaration.File) != filepath.Clean(path) || declaration.Line != 14 || declaration.Col != 1 {
+				t.Fatalf("example declaration=%+v", declaration)
+			}
+			if declaration.PositionSource != "reader" || declaration.Citation.Found {
+				t.Fatalf("reader example locator and citation boundary were conflated: %+v", declaration)
+			}
+			return
+		}
+	}
+	t.Fatalf("example role absent from packet: %+v", packet.Declarations)
+}
+
 func TestDslCommandExplainsASource(t *testing.T) {
 	root := filepath.Join("..", "..", "reference", "tei-dsl-surface", "fixtures")
 	path := filepath.Join(root, "integration.demo.dsl")
@@ -304,6 +331,30 @@ func TestDslExplainRejectsAnUnloadableWorkspace(t *testing.T) {
 	code, err := runDslCommand([]string{"-workspace", root, "-explain", "-json"}, &out)
 	if code != 3 || err == nil || out.Len() != 0 {
 		t.Fatalf("code=%d err=%v output=%s", code, err, &out)
+	}
+}
+
+func TestDslExplainMarkdownScannerDiagnosticRetainsCoordinates(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "unclosed.tei.md")
+	source := "# notes\n\n```tei\nnamespace sales\n"
+	if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	code, err := runDslCommand([]string{"-file", path, "-explain", "-json"}, &out)
+	if err != nil || code != 1 {
+		t.Fatalf("code=%d err=%v output=%s", code, err, out.String())
+	}
+	var packet dsl.Explanation
+	if err := json.Unmarshal(out.Bytes(), &packet); err != nil {
+		t.Fatal(err)
+	}
+	if len(packet.Diagnostics) != 1 {
+		t.Fatalf("diagnostics=%+v", packet.Diagnostics)
+	}
+	diagnostic := packet.Diagnostics[0]
+	if diagnostic.Code != "E_MARKDOWN_SCAN" || filepath.Clean(diagnostic.File) != filepath.Clean(path) || diagnostic.Line != 3 || diagnostic.Col != 1 || !strings.Contains(diagnostic.Message, "tei fence is not closed") {
+		t.Fatalf("scanner diagnostic=%+v", diagnostic)
 	}
 }
 
