@@ -52,6 +52,15 @@ func TestCemitCasesPass(t *testing.T) {
 	if len(report.Cases) != 2 {
 		t.Fatalf("ran %d cases, want 2:\n%s", len(report.Cases), describe(report))
 	}
+	// The kit selects an adapter by the ID a case declares. A test that calls
+	// the ID directly keeps the ratchet from reading this method as unwired;
+	// it also pins the name the case files must state.
+	if got, want := (cemitadapter.Adapter{}).ID(), "cemit"; got != want {
+		t.Fatalf("adapter ID=%q, want %q", got, want)
+	}
+	if report.Generator != "cemit" {
+		t.Fatalf("report generator=%q, want cemit", report.Generator)
+	}
 	if !report.Pass {
 		t.Fatalf("the cemit cases did not pass:\n%s", describe(report))
 	}
