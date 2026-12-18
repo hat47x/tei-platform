@@ -1,0 +1,45 @@
+{
+  "schema": "tei.codegen.conformance-examples/draft.1",
+  "rows": [
+    {
+      "name": "the start is before the end",
+      "values": {"sales.order_line.shipped_on": "2026-04-01", "sales.order_line.deadline_on": "2026-09-30"},
+      "expect": {"sales.order_line.shipped_not_after_deadline": "satisfied"}
+    },
+    {
+      "name": "a period of one day",
+      "values": {"sales.order_line.shipped_on": "2026-04-01", "sales.order_line.deadline_on": "2026-04-01"},
+      "expect": {"sales.order_line.shipped_not_after_deadline": "satisfied"}
+    },
+    {
+      "name": "the start is after the end",
+      "values": {"sales.order_line.shipped_on": "2026-09-30", "sales.order_line.deadline_on": "2026-04-01"},
+      "expect": {"sales.order_line.shipped_not_after_deadline": "not-satisfied"}
+    },
+    {
+      "name": "no end, and the rule speaks only of records with one",
+      "values": {"sales.order_line.shipped_on": "2026-04-01", "sales.order_line.deadline_on": null},
+      "expect": {"sales.order_line.shipped_not_after_deadline": "satisfied"}
+    },
+    {
+      "name": "no start",
+      "values": {"sales.order_line.shipped_on": null, "sales.order_line.deadline_on": "2026-09-30"},
+      "expect": {"sales.order_line.shipped_not_after_deadline": "undecided"}
+    },
+    {
+      "name": "no start and no end, if present",
+      "values": {"sales.order_line.shipped_on": null, "sales.order_line.deadline_on": null},
+      "expect": {"sales.order_line.shipped_not_after_deadline": "satisfied"}
+    },
+    {
+      "name": "the start was not read and there is no end",
+      "values": {"sales.order_line.deadline_on": null},
+      "expect": {"sales.order_line.shipped_not_after_deadline": "satisfied"}
+    },
+    {
+      "name": "the end was not read",
+      "values": {"sales.order_line.shipped_on": "2026-04-01"},
+      "expect": {"sales.order_line.shipped_not_after_deadline": "undecided"}
+    }
+  ]
+}
