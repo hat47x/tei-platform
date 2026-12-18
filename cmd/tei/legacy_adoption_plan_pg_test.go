@@ -69,6 +69,10 @@ create table ` + probeSchema + `.order_lines (
     unit_price numeric(12,2) not null,
     primary key (order_id, line_no)
 );
+create table ` + probeSchema + `.notes (
+    note_id bigint primary key,
+    body text
+);
 create table ` + probeSchema + `.audit_log (
     audit_id bigint primary key,
     happened_at timestamp not null,
@@ -114,6 +118,14 @@ data OrderLines {
     attribute unitPrice type std.money
     attribute note type std.text
 }
+
+data Notes {
+    candidate-key NoteKey {
+        field sales.notes.note_id
+    }
+    attribute noteId type std.integer
+    attribute body type std.text
+}
 `)
 	writeProbeFile(t, root, "databases/sales-core/database.tei", `database sales_core {
     kind relational
@@ -145,6 +157,17 @@ data OrderLines {
 
     primary-key sales.order_lines.order_id
     primary-key sales.order_lines.line_no
+}
+`)
+	writeProbeFile(t, root, "databases/sales-core/persistence/notes.tei", `persist sales_core.notes {
+    database sales_core
+    semantic sales.notes
+    table `+probeSchema+`.notes
+
+    column sales.notes.note_id -> note_id storage int64 required
+    column sales.notes.body -> body storage text required
+
+    primary-key sales.notes.note_id
 }
 `)
 
@@ -184,6 +207,7 @@ data OrderLines {
 		ObservedColumns     []string `json:"observedColumns"`
 		UnmappedInMapping   []string `json:"unmappedInMapping"`
 		MissingInCatalog    []string `json:"missingInCatalog"`
+		NullabilityDrift    []string `json:"nullabilityDrift"`
 		AcceptedCandidateKe []string `json:"acceptedCandidateKeys"`
 		Reasons             []string `json:"reasons"`
 	}
@@ -246,6 +270,28 @@ data OrderLines {
 		t.Fatalf("order_lines missingInCatalog=%v, want [note]", orderLines.MissingInCatalog)
 	}
 
+	// 2b. NULL drift on its own table: the declaration requires `body`, the
+	// catalog lets it be NULL, and no mapped column is missing. A row with a
+	// missing column returns before this comparison, so the two kinds of drift
+	// are pinned on separate tables.
+	notes, ok := byTable[probeSchema+".notes"]
+	if !ok {
+		t.Fatalf("the plan did not report %s.notes: %v", probeSchema, rows)
+	}
+	if notes.State != "mapped-with-drift" || notes.NextStep != "reconcile-mapping" {
+		t.Fatalf("notes=%+v, want mapped-with-drift/reconcile-mapping", notes)
+	}
+	if len(notes.MissingInCatalog) != 0 {
+		t.Fatalf("notes missingInCatalog=%v, want none", notes.MissingInCatalog)
+	}
+	if len(notes.NullabilityDrift) != 1 ||
+		notes.NullabilityDrift[0] != "body: declared required but the catalog allows NULL" {
+		t.Fatalf("notes nullabilityDrift=%v, want the body NULL drift", notes.NullabilityDrift)
+	}
+	if !legacyAdoptionHasReason(notes.Reasons, "column-nullability-drift") {
+		t.Fatalf("notes reasons=%v, want column-nullability-drift", notes.Reasons)
+	}
+
 	// 3. A table the declarations never claim is candidate-only and asks to be
 	//    modelled; it is not silently treated as not-there.
 	if audit, ok := byTable[probeSchema+".audit_log"]; !ok {
@@ -255,9 +301,9 @@ data OrderLines {
 	}
 
 	// 4. The totals must count every table once, with nothing unexplained.
-	if planTotals.Tables != 3 || planTotals.Modelled != 1 || planTotals.MappedWithDrift != 1 ||
+	if planTotals.Tables != 4 || planTotals.Modelled != 1 || planTotals.MappedWithDrift != 2 ||
 		planTotals.CandidateOnly != 1 || planTotals.Unexplained != 0 {
-		t.Fatalf("totals=%+v, want 3 tables and 1/1/1/0 by state", planTotals)
+		t.Fatalf("totals=%+v, want 4 tables and 1/2/1/0 by state", planTotals)
 	}
 
 	// 5. The physical foreign key is observed and reported as not accepted, with
@@ -331,9 +377,9 @@ data OrderLines {
 	if !actions.OK {
 		t.Fatalf("the next-actions plan did not report ok")
 	}
-	if actions.Result.Totals.Actions != 4 || actions.Result.Totals.Author != 3 ||
+	if actions.Result.Totals.Actions != 5 || actions.Result.Totals.Author != 4 ||
 		actions.Result.Totals.None != 1 || actions.Result.Totals.AskOwner != 0 {
-		t.Fatalf("next-actions totals=%+v, want 4 actions with author 3 and none 1", actions.Result.Totals)
+		t.Fatalf("next-actions totals=%+v, want 5 actions with author 4 and none 1", actions.Result.Totals)
 	}
 	kinds := map[string]string{}
 	for _, action := range actions.Result.Actions {
@@ -341,6 +387,7 @@ data OrderLines {
 	}
 	for wantObject, wantAction := range map[string]string{
 		probeSchema + ".audit_log/tables":   "author",
+		probeSchema + ".notes/tables":       "author",
 		probeSchema + ".order_lines/tables": "author",
 		// The relation action names the two observed tables it joins, not the
 		// constraint name: that is the object a caller would declare.
@@ -363,4 +410,15 @@ func writeProbeFile(t *testing.T, root, name, content string) {
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// hasReason reports whether reasons names want, so a test states which reason
+// it needs instead of comparing a whole list that may gain entries.
+func legacyAdoptionHasReason(reasons []string, want string) bool {
+	for _, reason := range reasons {
+		if reason == want {
+			return true
+		}
+	}
+	return false
 }
