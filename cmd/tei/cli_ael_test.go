@@ -119,6 +119,27 @@ func TestAELCheckTextNamesTheNestedModulesItDidNotScan(t *testing.T) {
 		t.Fatalf("text report does not name the skipped nested modules:\n%s", text)
 	}
 
+	// The other half of the distinction: a declaration that opted a nested
+	// module in must say so, so a reader can see what the result covers.
+	out.Reset()
+	writeAELCheckText(&out, ael.Report{
+		Kind:        ael.CheckKind,
+		Root:        "fixture",
+		Module:      "tei",
+		Declaration: ael.DeclarationRef{Path: "ael/fixture.json", Digest: "sha256:00", Name: "fixture"},
+		Scope: ael.ScanScope{
+			Roots:             []string{"."},
+			ReadNestedModules: []string{"plugin/extra"},
+			NestedModules:     []string{"fixtures"},
+		},
+		Status:   "clean",
+		Findings: []ael.Finding{},
+	})
+	text = out.String()
+	if !strings.Contains(text, "nested-modules-read: plugin/extra") {
+		t.Fatalf("text report does not name the nested modules it read:\n%s", text)
+	}
+
 	out.Reset()
 	writeAELCheckText(&out, ael.Report{
 		Kind:        ael.CheckKind,
