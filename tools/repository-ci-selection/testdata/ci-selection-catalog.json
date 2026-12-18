@@ -260,20 +260,21 @@
     },
     {
       "workflow": "tei-effect-fence-postgres-ci.yml",
-      "pattern": "^(TestOccurrenceMoveWithBothSetGuardsAndReceipt|TestParallelRosterOccurrencesReadByKey)$",
-      "tests": [
-        "TestOccurrenceMoveWithBothSetGuardsAndReceipt",
-        "TestParallelRosterOccurrencesReadByKey"
-      ]
-    },
-    {
-      "workflow": "tei-effect-fence-postgres-ci.yml",
       "pattern": "^TestGeneratedScreenFormReachesTheReceiptRoute$|^TestGeneratedScreenFormSubmitsInARealBrowser$|^TestTwoBrowsersRacingTheSameDigestProduceOneCommitAndOneConflict$",
       "tests": [
         "TestGeneratedScreenFormReachesTheReceiptRoute",
         "TestGeneratedScreenFormSubmitsInARealBrowser",
         "TestTwoBrowsersRacingTheSameDigestProduceOneCommitAndOneConflict"
       ]
+    },
+    {
+      "workflow": "tei-effect-fence-postgres-ci.yml",
+      "pattern": "^TestOccurrenceMoveWithBothSetGuardsAndReceipt$|^TestParallelRosterOccurrencesReadByKey$",
+      "tests": [
+        "TestOccurrenceMoveWithBothSetGuardsAndReceipt",
+        "TestParallelRosterOccurrencesReadByKey"
+      ],
+      "package": "reference/model-driven-pattern/verification"
     },
     {
       "workflow": "tei-effect-fence-postgres-ci.yml",
@@ -1394,7 +1395,8 @@
       "pattern": "^TestGeneratedSelectNullOrderWithLimitAcrossProviders$",
       "tests": [
         "TestGeneratedSelectNullOrderWithLimitAcrossProviders"
-      ]
+      ],
+      "package": "internal/database/sqlgen"
     },
     {
       "workflow": "tei-stock-ledger-postgres-ci.yml",
@@ -1458,7 +1460,8 @@
       "pattern": "^TestStockMovementRecordAgainstRealPostgres$",
       "tests": [
         "TestStockMovementRecordAgainstRealPostgres"
-      ]
+      ],
+      "package": "tools/reference-stock-movement-slice"
     },
     {
       "workflow": "tei-studio-authoring-ci.yml",
