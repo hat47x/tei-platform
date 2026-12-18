@@ -27,7 +27,7 @@ func mapReduceExampleDir(t *testing.T) string {
 }
 
 // expectedMapReduceTotal is the handwritten expected value for the example.
-// It is computed here, independently from chunk.go and reduce.go.
+// It is computed here, independently from mapreduce.go.
 func expectedMapReduceTotal(shards int, terms int64) string {
 	var total int64
 	for seed := 0; seed < shards; seed++ {
@@ -61,10 +61,8 @@ func TestMapReduceExampleRunsAGenericWorkloadWithBoundedParallelism(t *testing.T
 			t.Fatalf("step %s status=%s detail=%s", step.ID, step.Status, step.Detail)
 		}
 	}
-	// Twelve shard records must exist as their own files, and the reduce total
-	// must equal the independently computed expected value, not the program's
-	// self-report.
-	shardDir := filepath.Join(report.RunDir, "chunks")
+	artifactDir := artifactDirOf(report.RunDir)
+	shardDir := filepath.Join(artifactDir, "chunks")
 	entries, err := os.ReadDir(shardDir)
 	if err != nil {
 		t.Fatal(err)
@@ -72,8 +70,7 @@ func TestMapReduceExampleRunsAGenericWorkloadWithBoundedParallelism(t *testing.T
 	if len(entries) != 12 {
 		t.Fatalf("shard files=%d; want 12", len(entries))
 	}
-	totalPath := filepath.Join(report.RunDir, "total.txt")
-	observed := readTotal(t, totalPath)
+	observed := readTotal(t, filepath.Join(artifactDir, "total.txt"))
 	if observed != expectedMapReduceTotal(12, 1000) {
 		t.Fatalf("reduce total=%q; want the independent expected value", observed)
 	}
@@ -92,7 +89,8 @@ func readTotal(t *testing.T, path string) string {
 // non-business workload but simulates the hard case: a shard wrote its output
 // and then failed, so its effect is unknown. Recovery must use the actual
 // dispatch attempt and the observed output, not treat a missing success receipt
-// as "not applied".
+// as "not applied". The example writes to the run-scoped artifact directory, so
+// the resumed attempt's reduce step can read the carried shard outputs.
 func TestMapReduceResumeCarriesAnAppliedShardAfterAPartialFailure(t *testing.T) {
 	dir := mapReduceExampleDir(t)
 	raw, err := os.ReadFile(filepath.Join(dir, "job.json"))
@@ -103,16 +101,22 @@ func TestMapReduceResumeCarriesAnAppliedShardAfterAPartialFailure(t *testing.T) 
 	if err := json.Unmarshal(raw, &definition); err != nil {
 		t.Fatal(err)
 	}
-	// One shard only, with the simulated post-effect failure. The reduce step
-	// is dropped because a carried attempt keeps its own attempt directory.
-	definition["steps"] = []any{map[string]any{
-		"id":      "chunk-00",
-		"kind":    "command",
-		"program": "go",
-		"args":    []any{"run", "{{baseDir}}/mapreduce.go", "-mode", "map", "-seed", "0", "-out", "{{runDir}}/chunks/chunk-00.json"},
-		"env":     map[string]any{"MAPREDUCE_FAIL_AFTER_WRITE": "1"},
-		"outputs": []any{map[string]any{"name": "shard", "path": "{{runDir}}/chunks/chunk-00.json"}},
-	}}
+	steps, ok := definition["steps"].([]any)
+	if !ok {
+		t.Fatal("the example has no steps")
+	}
+	injected := false
+	for _, entry := range steps {
+		step, ok := entry.(map[string]any)
+		if !ok || step["id"] != "chunk-07" {
+			continue
+		}
+		step["env"] = map[string]any{"MAPREDUCE_FAIL_AFTER_WRITE": "1"}
+		injected = true
+	}
+	if !injected {
+		t.Fatal("the example does not declare chunk-07")
+	}
 	broken, err := json.Marshal(definition)
 	if err != nil {
 		t.Fatal(err)
@@ -133,22 +137,19 @@ func TestMapReduceResumeCarriesAnAppliedShardAfterAPartialFailure(t *testing.T) 
 		t.Fatalf("first attempt: %v", runErr)
 	}
 	if first.Verdict != VerdictFailed {
-		t.Fatalf("first attempt verdict=%s; want failed because the shard effect is unknown", first.Verdict)
+		t.Fatalf("first attempt verdict=%s; want failed because chunk-07's effect is unknown", first.Verdict)
 	}
-	shard, ok := findStepRecord(first, "chunk-00")
+	shard, ok := findStepRecord(first, "chunk-07")
 	if !ok {
-		t.Fatal("chunk-00 is missing from the first report")
+		t.Fatal("chunk-07 is missing from the first report")
 	}
 	if shard.Status != StepUnknown || len(shard.Outputs) != 1 || shard.Outputs[0].Error != "" {
-		t.Fatalf("chunk-00 did not leave observable output evidence: %+v", shard)
-	}
-	if observed := readShardSum(t, shard.Outputs[0].Path); observed != expectedShardSum(0, 1000) {
-		t.Fatalf("shard sum=%d; want the independent expected value", observed)
+		t.Fatalf("chunk-07 did not leave observable output evidence: %+v", shard)
 	}
 
 	resumed := options
 	resumed.Resume = true
-	resumed.Resolutions = map[string]string{"chunk-00": "applied"}
+	resumed.Resolutions = map[string]string{"chunk-07": "applied"}
 	second, runErr := Run(context.Background(), resumed)
 	if runErr != nil {
 		t.Fatalf("resume: %v", runErr)
@@ -156,34 +157,23 @@ func TestMapReduceResumeCarriesAnAppliedShardAfterAPartialFailure(t *testing.T) 
 	if second.Verdict != VerdictComplete || second.Attempt != 2 {
 		t.Fatalf("resume verdict=%s attempt=%d error=%s", second.Verdict, second.Attempt, second.Error)
 	}
-	carried, ok := findStepRecord(second, "chunk-00")
+	carried, ok := findStepRecord(second, "chunk-07")
 	if !ok || carried.Detail != "resolved-applied" {
-		t.Fatalf("chunk-00 was not carried as resolved-applied: %+v", carried)
+		t.Fatalf("chunk-07 was not carried as resolved-applied: %+v", carried)
 	}
-}
-
-func expectedShardSum(seed int64, terms int64) int64 {
-	var sum int64
-	for k := int64(1); k <= terms; k++ {
-		sum += seed*1009 + k*17 + k%7
+	artifactDir := artifactDirOf(second.RunDir)
+	if observed := readTotal(t, filepath.Join(artifactDir, "total.txt")); observed != expectedMapReduceTotal(12, 1000) {
+		t.Fatalf("resumed reduce total=%q; want the independent expected value", observed)
 	}
-	return sum
-}
-
-func readShardSum(t *testing.T, path string) int64 {
-	t.Helper()
-	raw, err := os.ReadFile(path)
+	entries, err := os.ReadDir(filepath.Join(artifactDir, "chunks"))
 	if err != nil {
-		t.Fatalf("read shard %s: %v", path, err)
+		t.Fatal(err)
 	}
-	var record struct {
-		Sum int64 `json:"sum"`
+	if len(entries) != 12 {
+		t.Fatalf("artifact shard files after resume=%d; want 12 shared across attempts", len(entries))
 	}
-	if err := json.Unmarshal(raw, &record); err != nil {
-		t.Fatalf("decode shard %s: %v", path, err)
-	}
-	return record.Sum
 }
+
 func findStepRecord(report RunReport, id string) (StepRecord, bool) {
 	for _, step := range report.Steps {
 		if step.ID == id {
