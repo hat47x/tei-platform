@@ -679,8 +679,10 @@ jobs:
           go test -count=1 -v -timeout 10m -run '^TestAnExistentialRowRuleIsDecidedFromPostgreSQLRowsUnderPartialRead$|^TestAnExistentialRowRuleIsDecidedFromRowsUnderPartialRead$|^TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders$|^TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders$|^TestD1TheSameRequirementAnswersTheSameOnPostgreSQL$' \
             ./internal/driver/validationread | tee -a "$log"
           # END generated: ci-selection run "^TestAnExistentialRowRuleIsDecidedFromPostgreSQLRowsUnderPartialRead$|^TestAnExistentialRowRuleIsDecidedFromRowsUnderPartialRead$|^TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders$|^TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders$|^TestD1TheSameRequirementAnswersTheSameOnPostgreSQL$"
-          go test -count=1 -v -timeout 10m -run 'TestStandardCRUDUpdateAgainstIsolatedPostgres' \
+          # BEGIN generated: ci-selection run "^TestStandardCRUDUpdateAgainstIsolatedPostgres$"
+          go test -count=1 -v -timeout 10m -run '^TestStandardCRUDUpdateAgainstIsolatedPostgres$' \
             ./internal/driver | tee -a "$log"
+          # END generated: ci-selection run "^TestStandardCRUDUpdateAgainstIsolatedPostgres$"
           # The business rules of a detail-set save answer BOTH entrances (the
           # Studio screen and the CLI): the same record must produce the same
           # COLLECTION_INPUT_* code, so no entrance re-declares the rule.
