@@ -96,6 +96,87 @@ func TestCatalogSelectsChangedReadmeWithoutExecuting(t *testing.T) {
 	}
 }
 
+func TestSelectionMatchesPathsNamedInCaseArguments(t *testing.T) {
+	nested := catalogDocument{
+		Readme: "README_A.md",
+		Cases: []catalogCase{
+			{ID: "invokes-nested", Cwd: ".", Argv: []string{"go", "run", "./cmd/tei", "project-index", "-workspace", "examples/nested", "-trace", "x"}},
+			{ID: "invokes-other", Cwd: ".", Argv: []string{"go", "run", "./cmd/tei", "project-index", "-workspace", "examples/other"}},
+			{ID: "no-path", Cwd: ".", Argv: []string{"go", "version"}},
+		},
+	}
+	for _, tt := range []struct {
+		name      string
+		changed   string
+		wantBasis string
+	}{
+		{"exact directory token", "examples/nested", "argv-path"},
+		{"file below the token directory", "examples/nested/semantic/a.tei", "argv-dir"},
+		{"only one workspace is named", "examples/other/x.tei", "argv-dir"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			sel := selectPaths([]catalogDocument{nested}, []string{tt.changed})
+			if len(sel.Candidates) != 1 || sel.Candidates[0].Basis != tt.wantBasis || len(sel.UnmatchedPaths) != 0 {
+				t.Fatalf("selection=%+v", sel)
+			}
+			if tt.wantBasis == "argv-dir" && tt.changed == "examples/other/x.tei" && sel.Candidates[0].CaseID != "invokes-other" {
+				t.Fatalf("wrong case: %+v", sel.Candidates)
+			}
+		})
+	}
+	sel := selectPaths([]catalogDocument{nested}, []string{"examples/absent.tei"})
+	if len(sel.Candidates) != 0 || len(sel.UnmatchedPaths) != 1 {
+		t.Fatalf("unmatched selection=%+v", sel)
+	}
+}
+
+// Every case that names the same argument path is selected; a first match must
+// not consume the hint for later cases.
+func TestSelectionKeepsAllCasesForASharedArgumentPath(t *testing.T) {
+	doc := catalogDocument{
+		Readme: "README_A.md",
+		Cases: []catalogCase{
+			{ID: "one", Cwd: ".", Argv: []string{"go", "run", "./cmd/tei", "-workspace", "examples/shared"}},
+			{ID: "two", Cwd: ".", Argv: []string{"go", "run", "./cmd/tei", "-workspace", "examples/shared"}},
+			{ID: "three", Cwd: ".", Argv: []string{"go", "run", "./cmd/tei", "-workspace", "examples/shared"}},
+		},
+	}
+	sel := selectPaths([]catalogDocument{doc}, []string{"examples/shared/unit.tei"})
+	if len(sel.Candidates) != 3 {
+		t.Fatalf("shared path did not select every case: %+v", sel)
+	}
+	ids := map[string]bool{}
+	for _, c := range sel.Candidates {
+		ids[c.CaseID] = true
+	}
+	if !ids["one"] || !ids["two"] || !ids["three"] {
+		t.Fatalf("missing case in %+v", sel.Candidates)
+	}
+}
+
+// The case argument paths are resolved against the case cwd, so a case that
+// runs from a subdirectory still names the same repository file.
+func TestArgumentPathsResolveAgainstCaseCwd(t *testing.T) {
+	doc := catalogDocument{
+		Readme: "README_A.md",
+		Cases: []catalogCase{
+			{ID: "file-from-subdir", Cwd: "examples/nested", Argv: []string{"go", "run", "./tool", "semantic/unit.tei"}},
+			{ID: "dir-from-subdir", Cwd: "examples/nested", Argv: []string{"go", "run", "./tool", "semantic"}},
+		},
+	}
+	sel := selectPaths([]catalogDocument{doc}, []string{"examples/nested/semantic/unit.tei"})
+	if len(sel.Candidates) != 2 {
+		t.Fatalf("cwd-relative arguments not resolved: %+v", sel)
+	}
+	bases := map[string]string{}
+	for _, c := range sel.Candidates {
+		bases[c.CaseID] = c.Basis
+	}
+	if bases["file-from-subdir"] != "argv-path" || bases["dir-from-subdir"] != "argv-dir" {
+		t.Fatalf("bases=%v", bases)
+	}
+}
+
 func TestSelectionSplitsChangedAndExistingCases(t *testing.T) {
 	docChanged := catalogDocument{
 		Readme: "README_CHANGED.md",
@@ -155,6 +236,47 @@ func TestSelectionCountsDualMatchOnce(t *testing.T) {
 	}
 }
 
+// A design-asset change under a Workspace that a case invokes selects that case
+// even when no provenance link names the changed file.
+func TestArgumentPathSelectionOnShippedProjectIndexExample(t *testing.T) {
+	root := repoRoot(t)
+	docs, err := discoverReadmes(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := "examples/project-index/nested/semantic/customer/customer.tei"
+	var out bytes.Buffer
+	if err := writeCatalog(&out, root, docs, 60, nil, []string{changed}, false); err != nil {
+		t.Fatal(err)
+	}
+	var plan struct{ Selection pathSelection }
+	if err := json.Unmarshal(out.Bytes(), &plan); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{
+		"I3-nested-reading-order-and-reference": true,
+		"I4-unknown-feature-is-refused":         true,
+		"I5-customer-impact-source-location":    true,
+	}
+	if len(plan.Selection.Candidates) != len(want) {
+		t.Fatalf("candidates=%+v", plan.Selection.Candidates)
+	}
+	for _, c := range plan.Selection.Candidates {
+		if c.Readme != "examples/project-index/README.md" || c.Basis != "argv-dir" || !want[c.CaseID] {
+			t.Fatalf("unexpected candidate: %+v", c)
+		}
+		delete(want, c.CaseID)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing candidates: %v", want)
+	}
+	for _, c := range plan.Selection.NotSelected {
+		if c.Readme == "examples/project-index/README.md" && (c.CaseID == "I3-nested-reading-order-and-reference" || c.CaseID == "I4-unknown-feature-is-refused" || c.CaseID == "I5-customer-impact-source-location") {
+			t.Fatalf("selected case leaked into notSelected: %+v", c)
+		}
+	}
+}
+
 func TestWindowsRelativeChangedPathMatchesRepositorySlashPath(t *testing.T) {
 	root := repoRoot(t)
 	docs, err := discoverReadmes(root)
@@ -170,8 +292,17 @@ func TestWindowsRelativeChangedPathMatchesRepositorySlashPath(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Selection.Candidates) != 1 || got.Selection.Candidates[0].CaseID != "I5-customer-impact-source-location" || got.Selection.Candidates[0].ChangedPath != "examples/project-index/nested/semantic/sales/capability.tei" {
-		t.Fatalf("selection=%+v", got.Selection)
+	provenance := false
+	for _, c := range got.Selection.Candidates {
+		if c.ChangedPath != "examples/project-index/nested/semantic/sales/capability.tei" {
+			t.Fatalf("candidate names a different path: %+v", c)
+		}
+		if c.CaseID == "I5-customer-impact-source-location" && c.Basis == "provenance-link" {
+			provenance = true
+		}
+	}
+	if !provenance {
+		t.Fatalf("the explicit provenance link did not select I5: %+v", got.Selection)
 	}
 	var whole struct {
 		Documents []catalogDocument
@@ -183,7 +314,17 @@ func TestWindowsRelativeChangedPathMatchesRepositorySlashPath(t *testing.T) {
 	for _, d := range whole.Documents {
 		total += len(d.Cases)
 	}
-	if len(got.Selection.Candidates)+len(got.Selection.NotSelected) != total {
-		t.Fatalf("candidates=%d notSelected=%d, want %d cases in total", len(got.Selection.Candidates), len(got.Selection.NotSelected), total)
+	seenCases := map[string]bool{}
+	for _, c := range got.Selection.Candidates {
+		seenCases[c.Readme+"/"+c.CaseID] = true
+	}
+	for _, c := range got.Selection.NotSelected {
+		seenCases[c.Readme+"/"+c.CaseID] = true
+	}
+	if len(seenCases) != total {
+		t.Fatalf("selected and notSelected cover %d cases, want %d", len(seenCases), total)
+	}
+	if len(got.Selection.Candidates) < 3 {
+		t.Fatalf("argument paths of the nested workspace did not select cases: %+v", got.Selection.Candidates)
 	}
 }
