@@ -12,6 +12,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/driver"
+	"tei/internal/failure"
 	"tei/internal/realization"
 	"tei/internal/security/legacyauth"
 	"tei/internal/semantic/capabilityinvoke"
@@ -148,6 +149,11 @@ func TestDriverKeepsAdapterResolutionAndInvocationFailuresAsExecutionErrors(t *t
 		result, err := resolver.InvokeCapability(context.Background(), "order_entry", "security.authenticate", adapters, struct{}{})
 		if err == nil {
 			t.Fatalf("未定義OutcomeがBusiness Resultとして通過しています: %#v", result)
+		}
+		// Adapterは実行済みなので、結果の拒否は「適用されていない」を意味しない。
+		rejected, ok := failure.AsFailure(err)
+		if !ok || rejected.FailureCode() != "CAPABILITY_RESULT_REJECTED" || rejected.Retryable() != failure.LookupFirst || !rejected.HasEffectUnknown() {
+			t.Fatalf("実行後の契約違反が効果不明として伝わっていません: %v", err)
 		}
 	})
 }

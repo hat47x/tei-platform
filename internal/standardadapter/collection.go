@@ -40,6 +40,7 @@ import (
 	"tei/internal/core"
 	"tei/internal/database/persistence"
 	"tei/internal/detaildigest"
+	"tei/internal/failure"
 	"tei/internal/ir"
 	"tei/internal/receiptjournal"
 	"tei/internal/semantic"
@@ -95,8 +96,8 @@ func NewCollection(world ir.World, writer *sql.DB, dialect Dialect, database cor
 // attribute identities.
 //
 // A digest mismatch is the declared `conflict` business answer, not an error:
-// the save did not run and the caller's read is stale. A statement failure is
-// an error whose effect is unknown.
+// the save did not run and the caller's read is stale. A failure before the
+// commit is rolled back; a failed commit is a failure whose effect is unknown.
 func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.CanonicalID, input any) (capabilityinvoke.BusinessResult, error) {
 	if c == nil || c.Writer == nil || c.Dialect == nil {
 		return capabilityinvoke.BusinessResult{}, errors.New("collection adapter is not composed")
@@ -289,7 +290,8 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return capabilityinvoke.BusinessResult{}, fmt.Errorf("commit the save: %w", err)
+		return capabilityinvoke.BusinessResult{}, fmt.Errorf("commit the save: %w",
+			&failure.UnknownEffectError{Code: "COMMIT_UNCERTAIN", Cause: err})
 	}
 	payload := map[string]any{"table": detailMapping.Table, "rows": len(rows)}
 	if receiptRequired {

@@ -137,6 +137,47 @@ func (e *PartialError) Unwrap() error { return e.Cause }
 // Ensure PartialError satisfies the unified failure contract.
 var _ Failure = (*PartialError)(nil)
 
+// UnknownEffectError reports that the operation was dispatched and whether its
+// effect was applied cannot be confirmed from the error: a commit whose answer
+// was lost, or a result that was rejected after the implementation had run.
+type UnknownEffectError struct {
+	Code  string
+	Cause error
+}
+
+func (e *UnknownEffectError) Error() string          { return e.Code + ": " + e.Cause.Error() }
+func (e *UnknownEffectError) Unwrap() error          { return e.Cause }
+func (e *UnknownEffectError) FailureCode() string    { return e.Code }
+func (e *UnknownEffectError) FailureMessage() string { return e.Cause.Error() }
+func (e *UnknownEffectError) FailureCause() error    { return e.Cause }
+func (e *UnknownEffectError) Kind() Kind             { return TechnicalFailure }
+func (e *UnknownEffectError) Retryable() RetryPolicy { return LookupFirst }
+func (e *UnknownEffectError) HasEffectUnknown() bool { return true }
+
+var _ Failure = (*UnknownEffectError)(nil)
+
+// RecoveryConstraints reports whether any Failure in err's whole cause chain,
+// errors.Join branches included, demands a lookup before a resend or says the
+// effect is unknown. AsFailure stops at the first Failure, so an outer
+// classification would hide an inner one; these two only ever strengthen.
+func RecoveryConstraints(err error) (lookupFirst, effectUnknown bool) {
+	if f, ok := err.(Failure); ok {
+		lookupFirst, effectUnknown = f.Retryable() == LookupFirst, f.HasEffectUnknown()
+	}
+	var causes []error
+	switch wrapper := err.(type) {
+	case interface{ Unwrap() error }:
+		causes = []error{wrapper.Unwrap()}
+	case interface{ Unwrap() []error }:
+		causes = wrapper.Unwrap()
+	}
+	for _, cause := range causes {
+		lookup, unknown := RecoveryConstraints(cause)
+		lookupFirst, effectUnknown = lookupFirst || lookup, effectUnknown || unknown
+	}
+	return lookupFirst, effectUnknown
+}
+
 // IsBusinessRejection reports whether err is a known Failure whose Kind is
 // BusinessRejection.
 func IsBusinessRejection(err error) bool {

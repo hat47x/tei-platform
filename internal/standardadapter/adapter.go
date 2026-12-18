@@ -42,6 +42,7 @@ import (
 	"tei/internal/database/persistence"
 	"tei/internal/database/sqlgen"
 	postgresdialect "tei/internal/database/sqlgen/postgres"
+	"tei/internal/failure"
 	"tei/internal/ir"
 	"tei/internal/operations"
 	"tei/internal/semantic"
@@ -619,7 +620,7 @@ func (a *Adapter) exec(ctx context.Context, statement sqlgen.SQL) (int64, error)
 		return 0, fmt.Errorf("read affected rows: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("commit write: %w", err)
+		return 0, fmt.Errorf("commit write: %w", &failure.UnknownEffectError{Code: "COMMIT_UNCERTAIN", Cause: err})
 	}
 	return affected, nil
 }

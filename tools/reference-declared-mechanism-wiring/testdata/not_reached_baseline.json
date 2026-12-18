@@ -150,7 +150,7 @@
   "internal/security/personlink/postgres": 6,
   "internal/security/personresolution": 4,
   "internal/semantic": 17,
-  "internal/semantic/capabilityinvoke": 2,
+  "internal/semantic/capabilityinvoke": 4,
   "internal/semantic/derivationref": 11,
   "internal/semantic/validationeval": 5,
   "internal/semantic/validationgen": 1,

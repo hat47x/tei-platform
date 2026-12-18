@@ -75,3 +75,8 @@ go run ./tools/reference-declared-mechanism-wiring -write-baseline tools/referen
 **件数が減ったら通る**——配線するのは良い変化であり、基準は次の再生成で追いつく。
 **基準の件数は水位であって dead の断言ではない**（interface 経由の偽陽性を含む）。
 ラチェットが守るのは**向き**である: 水位は決断なしには上がらない。
+
+### 水位を上げた記録
+
+- #8350: `internal/semantic/capabilityinvoke` 2→4（`ResultRejectedError` の `Error`・`Unwrap` と、結果検査後の呼出し口）。
+  呼出し元は `error` の interface 経由と driver 側で、この呼出しグラフが辿れない偽陽性。呼出しを足すためだけの呼出しは作らず、水位を上げた。
