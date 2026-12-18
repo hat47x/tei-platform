@@ -75,7 +75,10 @@ func TestNoWorkflowMatchesADSNOnTheSkipSummaryLine(t *testing.T) {
 
 	var violations []string
 	for name, lines := range violationsByWorkflow {
-		if _, allowed := deadSkipGuardAllowed[name]; allowed {
+		// The exemption covers the transition before a paired-reason guard
+		// exists. Once the workflow has one, a dead pattern alongside it is not
+		// transitional any more, so it is reported like anywhere else.
+		if _, allowed := deadSkipGuardAllowed[name]; allowed && !paired[name] {
 			continue
 		}
 		violations = append(violations, lines...)
