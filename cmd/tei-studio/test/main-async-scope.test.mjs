@@ -205,6 +205,32 @@ test("Operation lane: workspace change rejects a late surface and re-enables the
   assert.equal(h.element("view-operation-surface").disabled, false);
 });
 
+test("Operation lane: renders a standard component operation as read-only evidence", async () => {
+  const h = await boot();
+  h.element("application-id").value = "case_workbench";
+  const request = h.fire("view-operation-surface");
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.calls[0].method, "main.StudioBridge.ViewOperationSurface");
+  assert.deepEqual(h.calls[0].args, ["W1", "case_workbench"]);
+  h.calls[0].resolve(success({
+    effect: "read-only",
+    application: "case_workbench",
+    operations: [{id: "auth.login", kind: "standard-function", target: "tei.std.login", origin: "standard-component", autonomy: "human-gated"}],
+    gaps: [],
+    summary: {operations: 1, derived: 0, declared: 0, injected: 1, unattended: 0, gaps: 0},
+    authorityLimits: ["operation-surface-is-not-execution-authority"],
+  }));
+  await request;
+  assert.match(h.element("operations-state").textContent, /導出結果/);
+  const output = h.element("operations-output");
+  const table = output.children.find(child => child.attributes?.["aria-label"] === "tei.std.login の操作");
+  assert.ok(table, "the component must have a visible operation table");
+  assert.deepEqual(table.children[1].children.slice(0, 4).map(cell => cell.textContent), [
+    "auth.login", "standard-function", "standard-component", "human-gated",
+  ]);
+  assert.equal(h.calls.length, 1, "display must not request a form or execute the operation");
+});
+
 test("Operation lane: the form request names the typed operation and reports a plan problem", async () => {
   const h = await boot();
   const first = h.fire("view-operation-form");

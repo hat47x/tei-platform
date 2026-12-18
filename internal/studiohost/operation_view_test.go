@@ -3,11 +3,43 @@ package studiohost
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
 	"testing"
+
+	"tei/internal/operations"
 )
+
+func TestOperationSurfaceMatchesWorkspaceProjectionWithStandardComponents(t *testing.T) {
+	root := filepath.Join("..", "..", "examples", "standard-component-composition")
+	host, err := NewReadOnly([]string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const app = "case_workbench"
+	want, err := operations.SurfaceWorkspace(root, app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := host.ViewOperationSurface("workspace-1", app)
+	if !got.OK || got.Value == nil || got.Failure != nil {
+		t.Fatalf("Studio response=%+v failure=%+v", got, got.Failure)
+	}
+	found := false
+	for _, op := range got.Value.Operations {
+		if op.ID == "auth.login" && op.Origin == operations.OriginStandardComponent && op.Target == "tei.std.login" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("Studio did not report the login operation from the example's standard binding")
+	}
+	if !reflect.DeepEqual(*got.Value, want) {
+		t.Fatal("Studio and the CLI's Workspace projection disagree")
+	}
+}
 
 // These tests fix what the two new Studio entrances answer, using an expectation
 // written from the derivation rules rather than read back from the projection
@@ -606,6 +638,7 @@ func declaredOperationKindsInGo(t *testing.T, dir string) []string {
 		// kinds exist, through the exported list. Read both so the constant stays
 		// the single spelling the code paths use.
 		add(matchQuoted(t, body, `declaredCommandKind\s*=\s*"([a-z_]+)"`))
+		add(matchQuoted(t, body, `standardFunctionKind\s*=\s*"([a-z_-]+)"`))
 		for _, match := range regexp.MustCompile(`(?s)DeclaredOperationKinds\s*=\s*\[\]string\{(.*?)\}`).FindAllSubmatch(body, -1) {
 			add(matchQuoted(t, match[1], `"([a-z_]+)"`))
 		}

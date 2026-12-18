@@ -60,6 +60,7 @@ export const OPERATION_KINDS = Object.freeze([
   "update",
   "save_collection",
   "command",
+  "standard-function",
 ]);
 
 // AUTONOMY_CLASSES is the closed set the surface reports. "unattended" is a
@@ -69,10 +70,8 @@ export const OPERATION_KINDS = Object.freeze([
 // effects are reported as gaps.
 export const AUTONOMY_CLASSES = Object.freeze(["unattended", "attended", "human-gated"]);
 
-// ORIGINS is the closed set of operation origins the surface reports. A screen
-// that showed an origin outside it would invent a third state beside a derived
-// operation, a declaration and a declared replacement.
-export const ORIGINS = Object.freeze(["derived", "declared", "overridden"]);
+// ORIGINS is the closed set of operation origins the surface reports.
+export const ORIGINS = Object.freeze(["derived", "declared", "overridden", "standard-component"]);
 
 const ORIGIN_SET = new Set(ORIGINS);
 
@@ -322,9 +321,7 @@ export function planOperationSurface(surface) {
     seen.add(id);
     if (!OPERATION_KINDS.includes(kind)) problems.push(`UNKNOWN_OPERATION_KIND:${id}:${kind}`);
     if (!AUTONOMY_CLASSES.includes(autonomy)) problems.push(`UNKNOWN_AUTONOMY:${id}:${autonomy}`);
-    // The origin vocabulary is closed: a screen that shows an origin outside it
-    // would be inventing a third state beside "derived", "declared" and
-    // "overridden".
+    // Do not display a provenance class the derivation does not define.
     const origin = valueOf(operation.origin);
     if (origin && !ORIGIN_SET.has(origin)) problems.push(`UNKNOWN_ORIGIN:${id}:${origin}`);
     if (origin === "overridden" && !valueOf(operation.overriddenBy)) {
@@ -405,6 +402,7 @@ export function planOperationSurface(surface) {
     const derived = operations.filter((operation) => operation && operation.origin === "derived").length;
     const declared = operations.filter((operation) => operation && operation.origin === "declared").length;
     const overridden = operations.filter((operation) => operation && operation.origin === "overridden").length;
+    const injected = operations.filter((operation) => operation && operation.origin === "standard-component").length;
     const unattended = operations.filter((operation) => operation && operation.autonomy === "unattended").length;
     if (summary.operations !== operations.length) problems.push("SUMMARY_OPERATION_COUNT");
     if (summary.derived !== derived) problems.push("SUMMARY_DERIVED_COUNT");
@@ -417,6 +415,9 @@ export function planOperationSurface(surface) {
     }
     if (typeof summary.declared === "number" && summary.declared !== declared) {
       problems.push("SUMMARY_DECLARED_COUNT");
+    }
+    if (typeof summary.injected === "number" && summary.injected !== injected) {
+      problems.push("SUMMARY_INJECTED_COUNT");
     }
     if (typeof summary.conflicts === "number" && summary.conflicts !== conflicts.length) {
       problems.push("SUMMARY_CONFLICT_COUNT");
@@ -438,6 +439,7 @@ export function planOperationSurface(surface) {
       gaps: summary.gaps,
     };
     if (typeof summary.overridden === "number") plannedSummary.overridden = summary.overridden;
+    if (typeof summary.injected === "number") plannedSummary.injected = summary.injected;
     if (typeof summary.conflicts === "number") plannedSummary.conflicts = summary.conflicts;
   }
 

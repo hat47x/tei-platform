@@ -163,6 +163,32 @@ func TestMergeAppliesTheSideThatChanged(t *testing.T) {
 	}
 }
 
+// Cross-reference metadata edits on both sides are independently authored
+// proposals. Cross-reference roles are independently declared values, so the
+// same identity modified differently must remain explicitly conflicted.
+func TestMergeCrossReferenceRoleConflictIsNotAutoResolved(t *testing.T) {
+	base := mergeFixture(withFunctions(FunctionElement{ID: "submit", Name: "Submit"}), withData(dataElement("order", "Order")),
+		withCrossRefs(CrossReference{ID: "xref", Kind: "function-to-data", FromKind: "function", FromID: "submit", ToKind: "data", ToID: "order", Role: "reads"}))
+	ours := mergeFixture(withFunctions(FunctionElement{ID: "submit", Name: "Submit"}), withData(dataElement("order", "Order")),
+		withCrossRefs(CrossReference{ID: "xref", Kind: "function-to-data", FromKind: "function", FromID: "submit", ToKind: "data", ToID: "order", Role: "writes"}))
+	theirs := mergeFixture(withFunctions(FunctionElement{ID: "submit", Name: "Submit"}), withData(dataElement("order", "Order")),
+		withCrossRefs(CrossReference{ID: "xref", Kind: "function-to-data", FromKind: "function", FromID: "submit", ToKind: "data", ToID: "order", Role: "references"}))
+	result := MergeModels(base, ours, theirs)
+	conflict := mergeConflictFor(t, result, DiffCategoryCrossReference, "xref")
+	if result.Status != MergeStatusConflicted || conflict.Kind != MergeConflictModifyModify {
+		t.Fatalf("result=%+v conflict=%+v, want explicit role conflict", result, conflict)
+	}
+	if !strings.Contains(conflict.Base, `"role":"re...`) || !strings.Contains(conflict.Ours, `"role":"wr...`) || !strings.Contains(conflict.Theirs, `"role":"re...`) {
+		t.Fatalf("bounded conflict summaries do not identify role values: %+v", conflict)
+	}
+	if len(result.Merged.CrossReferences) != 0 {
+		t.Fatalf("merged cross references=%+v, want no guessed relation", result.Merged.CrossReferences)
+	}
+	if got := mergeResolutionFor(t, result, DiffCategoryCrossReference, "xref").Status; got != MergeResolutionConflict {
+		t.Fatalf("resolution=%q, want conflict", got)
+	}
+}
+
 // Both sides made the same change: it is applied once and is not a conflict.
 func TestMergeAcceptsIdenticalChangesOnBothSides(t *testing.T) {
 	base := mergeFixture(withData(dataElement("order", "Order")))
@@ -181,6 +207,48 @@ func TestMergeAcceptsIdenticalChangesOnBothSides(t *testing.T) {
 	}
 	if got := result.Merged.DataElements[0].Name; got != "Order (renamed)" {
 		t.Fatalf("merged name = %q, want the identical change", got)
+	}
+}
+
+// An application-pattern cross-reference and CRUD row are separate categories.
+// A change to one of each can merge cleanly, but must not silently reconcile
+// their declared operation sets; that semantic comparison belongs to Validate.
+// The fixture is read-only linkage and deliberately does not claim that a
+// direct merge checks contradictory CRUD semantics.
+func TestMergeCrossReferenceAndCRUDChangesRemainSeparate(t *testing.T) {
+	base := mergeFixture(
+		withFunctions(FunctionElement{ID: "submit", Name: "Submit"}),
+		withData(dataElement("order", "Order")),
+		withCrossRefs(CrossReference{ID: "xref", Kind: "function-to-data", FromKind: "function", FromID: "submit", ToKind: "data", ToID: "order", Role: "reads"}),
+		withCRUD(CRUDDefinition{ID: "crud", FunctionID: "submit", DataID: "order", Read: true, Source: CRUDSourceDeclared}),
+	)
+	ours := mergeFixture(
+		withFunctions(FunctionElement{ID: "submit", Name: "Submit"}),
+		withData(dataElement("order", "Order")),
+		withCrossRefs(CrossReference{ID: "xref", Kind: "function-to-data", FromKind: "function", FromID: "submit", ToKind: "data", ToID: "order", Role: "reads"}),
+		withCRUD(CRUDDefinition{ID: "crud", FunctionID: "submit", DataID: "order", Read: true, Update: true, Source: CRUDSourceDeclared}),
+	)
+	theirs := mergeFixture(
+		withFunctions(FunctionElement{ID: "submit", Name: "Submit"}),
+		withData(dataElement("order", "Order")),
+		withCrossRefs(CrossReference{ID: "xref", Kind: "function-to-data", FromKind: "function", FromID: "submit", ToKind: "data", ToID: "order", Role: "reads"}),
+		withCRUD(CRUDDefinition{ID: "crud", FunctionID: "submit", DataID: "order", Read: true, Source: CRUDSourceDeclared}),
+	)
+	result := MergeModels(base, ours, theirs)
+	if result.Status != MergeStatusClean {
+		t.Fatalf("model merge should carry nonconflicting category edits: %+v", result)
+	}
+	if result.Merged.CRUDDefinitions[0].Update != true || len(result.Merged.CrossReferences) != 1 || result.Merged.CrossReferences[0].Role != "reads" {
+		t.Fatalf("merged result=%+v", result.Merged)
+	}
+	// The merged CRUD row differs while the cross-reference is unchanged.
+	// MergeModels resolves identities per category and makes no claim that the
+	// edge's role validates, explains or derives the CRUD flags.
+	if got := mergeResolutionFor(t, result, DiffCategoryCRUD, "crud").Status; got != MergeResolutionOursOnly {
+		t.Fatalf("CRUD resolution=%q", got)
+	}
+	if got := mergeResolutionFor(t, result, DiffCategoryCrossReference, "xref").Status; got != MergeResolutionUnchanged {
+		t.Fatalf("cross-reference resolution=%q", got)
 	}
 }
 
@@ -248,6 +316,33 @@ func TestMergeReportsAddAdd(t *testing.T) {
 	}
 	if got := dataIDs(result.Merged); len(got) != 0 {
 		t.Fatalf("merged data ids = %v, want none", got)
+	}
+}
+
+// Delete/modify must be detected for relation identities as well as Data. A
+// CrossReference role can affect downstream interpretation, so the same
+// declared edge identity must not survive merely because another kind's test
+// already covers the generic merge path.
+func TestMergeCrossReferenceRoleDeleteModifyIsNotAutoResolved(t *testing.T) {
+	base := mergeFixture(withCrossRefs(CrossReference{
+		ID: "xref", Kind: "function-to-data", FromKind: "function", FromID: "submit",
+		ToKind: "data", ToID: "order", Role: "reads",
+	}))
+	deleted := mergeFixture()
+	modified := mergeFixture(withCrossRefs(CrossReference{
+		ID: "xref", Kind: "function-to-data", FromKind: "function", FromID: "submit",
+		ToKind: "data", ToID: "order", Role: "writes",
+	}))
+	result := MergeModels(base, deleted, modified)
+	conflict := mergeConflictFor(t, result, DiffCategoryCrossReference, "xref")
+	if result.Status != MergeStatusConflicted || conflict.Kind != MergeConflictDeleteModify {
+		t.Fatalf("result=%+v conflict=%+v, want delete-modify", result, conflict)
+	}
+	if len(result.Merged.CrossReferences) != 0 {
+		t.Fatalf("merged cross references=%+v, want no guessed keep/delete", result.Merged.CrossReferences)
+	}
+	if got := mergeResolutionFor(t, result, DiffCategoryCrossReference, "xref").Status; got != MergeResolutionConflict {
+		t.Fatalf("resolution=%q, want conflict", got)
 	}
 }
 

@@ -195,6 +195,43 @@ func TestFrozenDeliveryAppliesToACRUDTable(t *testing.T) {
 	}
 }
 
+// The frozen delivery binds the Source revision even when the visible CRUD
+// matrix is unchanged. Reconciliation reports both facts without refreshing it.
+func TestFrozenCRUDTableDistinguishesIndexEditFromRowChanges(t *testing.T) {
+	fixture := crudFixture(t)
+	fixture.rewrite(t, "tei.workspace.yaml", "workspace: crud_fixture\nformatVersion: 1\nsources:\n  - semantic\n  - applications\n  - databases\nlanguages:\n  - tei.authoring/v1\n")
+	const path = "semantic/sales/index.tei.md"
+	const index = "# Sales\n\n<!-- tei: feature sales -->\n| item | value |\n| --- | --- |\n| title | Sales |\n| entry | order.tei |\n"
+	fixture.rewrite(t, path, index+"| summary | Order guide. |\n")
+	request := Request{Root: fixture.root, DocumentKind: DocumentKindCRUDTable, Application: "order_entry", Frozen: true}
+	draft, err := Build(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	matrix, ok := occurrenceByID(draft, "occ-table-1")
+	if !ok || matrix.Content.Table == nil || len(matrix.Content.Table.Rows) == 0 {
+		t.Fatal("baseline must contain a CRUD matrix")
+	}
+	fixture.rewrite(t, path, index+"| summary | Read the order declaration first. |\n")
+	report, err := Reconcile(draft, fixture.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := report.ModelReference
+	if ref.Status != ModelReferenceStale || !containsString(ref.Diffs, "frozenRevision") || !containsString(ref.Diffs, "modelRevision") || containsString(ref.Diffs, "worldFingerprint") {
+		t.Fatalf("want a stale Source pin without World drift: %+v", ref)
+	}
+	for _, occurrence := range report.Occurrences {
+		if occurrence.OccurrenceID == matrix.OccurrenceID {
+			if occurrence.Status != OccurrenceConditionsChanged || occurrence.RecordedContentDigest != matrix.ContentDigest || occurrence.CurrentContentDigest != matrix.ContentDigest || !containsString(report.NeedsReconfirmation, matrix.OccurrenceID) {
+				t.Fatalf("want unchanged matrix content under changed conditions: %+v", occurrence)
+			}
+			return
+		}
+	}
+	t.Fatal("reconciliation omitted the CRUD matrix")
+}
+
 // TestUnfrozenDraftDoesNotPin pins the default: a draft without -frozen carries no
 // pin, so a reader cannot mistake a tracking draft for a delivery artifact.
 func TestUnfrozenDraftDoesNotPin(t *testing.T) {

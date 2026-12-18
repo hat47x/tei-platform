@@ -240,6 +240,14 @@ stale判定の後の**手順**は、新しい関数を要らない。既存の `
 
 **Owner判断⑤（2026-12-09）: レビュー側にはロールの語彙を作らない。** 権限は受理の時点で、#4558 と同じ1か所で扱う。レビューは判断材料であり、Roleは重みにしない（この節の境界を維持する）。
 
+## 4.7 CRUDとCrossReferenceの三方向マージ境界（2026-12-18検証）
+
+`internal/threeelement/merge_test.go` は CrossReference の `role` を、片側削除・片側変更にした場合 `delete-modify`、両側で異なる値にした場合 `modify-modify` として拒否し、競合identityを `merged` から除く。fixtureは構造上有効な参照ではなくても良いモデル文書を使うため、これは merge 演算そのものの観察であり、Validateや業務意味の受理は別である。
+
+CRUD行だけが `read` から `read/update` へ変わり、CrossReferenceが同じ場合は、カテゴリ単位でCRUDを `ours-only` として適用する。二つを突き合わせて同一性や業務整合を推論しない。この結果は「統合案を構造上作れた」だけで、整合した意味を受理したことを言わない。
+
+同時に、Workspace Sourceの並行変更については `tools/sharedacceptance/path_b_semantic_conflict_test.go` が別の経路を検証する。二ブランチの規程変更が各々単独で通っても、Git統合木の `tei validate` が意味診断を返す例である。これは変更履歴全般や任意の同時編集を自動検出する万能な意味マージではない。三要素 JSON のmerge結果を `*.tei.md` の統合器として扱わない。
+
 ## 5. まだ無いもの（状態）
 
 - **未実装**：変更履歴の「誰が記録したかの権限」（記録の**保存と列挙**は2026-12-07に実装済み: 提案台帳 `.tei/proposals` と `reference-shared-acceptance proposals`／`record-proposal`。ただしclaimは申告であって検証されない。**2026-12-09: 台帳の寿命について保証する3つの事実——自動失効なし・削除は手作業・内容アドレス——をindexの`retention`として機械可読に述べるようにした。** **Owner判断④（2026-12-09）: 保持期間は無期限（`retention-period-indefinite`）——決定台帳と寿命をそろえる。方針値は挙動事実と別の欄で返す**）、**集約結果や`merged`を正本へ適用する経路**（適用そのものは別Issue。**写しを作る前に決めるべき問いは2026-12-09に§4.3として名指し、①②③の判断も同日に確定（§4.3）。写す関数の実装は済み（#7970、§4.3）**）。**2026-12-08: `tei three-element merge -inputs DIR` を実装**——ただしこれは**固定名（`base.json`／`ours.json`／`theirs.json`）のdirectory規約**であって、一般の自動解決ではない。片方だけ欠ければ `INPUT_RESOLUTION_FAILED` で拒否。ハードリンク・シンボリックリンクで二側が同一fileになる場合も `os.SameFile` で拒否する（`internal/threeelement/merge_inputs.go`）。`-model`の自動解決は引き続き未実装。**設計方針（2026-12-09）**: `-model` の解決はworkspace宣言からの三側パス発見であり、`-inputs DIR` の固定名規約とは別の設計が必要——workspaceのSource Indexが三要素分析モデルの宣言位置を知らないため、発見の根拠（modelIdの一致・宣言fileの配置規約・明示的なmodel file登録）を選ぶ判断が要る。`-inputs DIR` の固定名規約で並行編集の最小経路は閉じているため、`-model` の自動解決は優先度が低い。**Owner判断⑤（2026-12-09）: レビュー側にロールの語彙を作らない**——権限は受理の時点で #4558 と同じ1か所で扱う（§4.6）。

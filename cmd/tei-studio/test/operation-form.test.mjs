@@ -135,6 +135,19 @@ test("surface plan groups operations by target and keeps the derivation's counts
   assert.ok(plan.limits.includes("operation-surface-is-not-execution-authority"));
 });
 
+test("surface plan shows an injected standard function without treating it as CRUD", () => {
+  const plan = planOperationSurface(surface({
+    application: "case_workbench",
+    operations: [{id: "auth.login", kind: "standard-function", target: "tei.std.login", origin: "standard-component", autonomy: "human-gated"}],
+    gaps: [],
+    summary: {operations: 1, derived: 0, declared: 0, injected: 1, unattended: 0, gaps: 0},
+  }));
+  assert.equal(plan.ok, true, plan.problems);
+  assert.equal(plan.summary.injected, 1);
+  assert.deepEqual(plan.targets.map(({target, operations}) => [target, operations[0].origin]), [["tei.std.login", "standard-component"]]);
+  assert.ok(!WRITE_KINDS.includes("standard-function"));
+});
+
 test("surface plan reports a summary that disagrees with the listed operations", () => {
   // The screen shows the list; a summary that says 9 is not the list's count and
   // a reader must not see two different totals.

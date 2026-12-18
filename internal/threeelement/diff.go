@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 )
 
 // DiffEntry is one change between two models.
@@ -560,6 +561,26 @@ const (
 	ImpactDirectionReferences   = "references"
 )
 
+// operationsWords spells the CRUD letters as the words a reader uses. An empty
+// definition says "no operation", which is different from an absent one: a
+// definition present with no bits claims no access at all.
+func operationsWords(letters string) string {
+	if letters == "" {
+		return "no operation"
+	}
+	names := map[string]string{"C": "create", "R": "read", "U": "update", "D": "delete"}
+	var words []string
+	for _, letter := range letters {
+		if name, ok := names[string(letter)]; ok {
+			words = append(words, name)
+		}
+	}
+	if len(words) == 0 {
+		return "no operation"
+	}
+	return strings.Join(words, ",")
+}
+
 var impactKindList = []string{
 	ImpactKindRelation, ImpactKindCrossReference, ImpactKindCRUD,
 	ImpactKindOperation, ImpactKindInvoke, ImpactKindActivity,
@@ -608,19 +629,32 @@ func AnalyzeImpact(model ThreeElementModel, subjectID, subjectKind string) []Mod
 			fmt.Sprintf("cross-reference %s goes %s:%s -> %s:%s", ref.ID, ref.FromKind, ref.FromID, ref.ToKind, ref.ToID))
 	}
 	// An explicit CRUD definition is a Function->Data reference.
+	//
+	// The detail names the effective operations because the question a change
+	// starts from is "who writes this" against "who reads it"; a CRUD edge that
+	// only said "links" left a newcomer to infer the operations from another
+	// edge. When the definition overrides the Function's own operations, the
+	// derived intent is named too, so the reader knows which one the model
+	// treats as effective (GenerateCRUDTable made the same choice).
+	derivedOps := derivedOperationsByPair(model)
 	for _, crud := range model.CRUDDefinitions {
 		// A CRUD definition whose Function does not resolve still names a Data
 		// element, but it does not establish that any Function uses it. Validate
 		// reports the dangling reference separately.
-		add(ImpactKindCRUD, "function", crud.FunctionID, "data", crud.DataID,
-			fmt.Sprintf("CRUD definition %s links function %s to data %s", crud.ID, crud.FunctionID, crud.DataID))
+		effective := operationsForCRUD(crud)
+		detail := fmt.Sprintf("CRUD definition %s links function %s to data %s (%s)",
+			crud.ID, crud.FunctionID, crud.DataID, operationsWords(effective))
+		if derived := derivedOps[[2]string{crud.FunctionID, crud.DataID}]; derived != "" && derived != effective {
+			detail += fmt.Sprintf("; the declared operations replace the function's own %s", operationsWords(derived))
+		}
+		add(ImpactKindCRUD, "function", crud.FunctionID, "data", crud.DataID, detail)
 	}
 	// A Function's declared operation is the same Function->Data reference by
 	// another route; GenerateCRUDTable derives a row from it.
 	for _, function := range model.FunctionElements {
 		for _, operation := range function.Operations {
 			add(ImpactKindOperation, "function", function.ID, "data", operation.DataID,
-				fmt.Sprintf("function %s declares operation %s on data %s", function.ID, operation.Operations, operation.DataID))
+				fmt.Sprintf("function %s declares operation %s on data %s", function.ID, operationsWords(strings.ToUpper(operation.Operations)), operation.DataID))
 		}
 		for _, invoked := range function.Invokes {
 			// An invoke edge is Function->Function. Only a declared callee is

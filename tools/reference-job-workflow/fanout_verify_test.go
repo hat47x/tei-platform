@@ -51,10 +51,23 @@ func fanoutAggregate(t *testing.T, report RunReport) (string, FanoutItemsReport)
 func TestVerifyDetectsChangedFanoutItemStream(t *testing.T) {
 	options, report := runFanoutForVerify(t)
 	_, aggregate := fanoutAggregate(t, report)
-	if len(aggregate.Items) != 3 || aggregate.Items[0].Stdout.Path == "" {
+	if len(aggregate.Items) != 3 {
 		t.Fatalf("aggregate items=%+v", aggregate.Items)
 	}
-	if err := os.WriteFile(aggregate.Items[0].Stdout.Path, []byte("changed stdout\n"), 0o600); err != nil {
+	var item *FanoutItemRecord
+	for i := range aggregate.Items {
+		if aggregate.Items[i].Index == 0 {
+			item = &aggregate.Items[i]
+			break
+		}
+	}
+	if item == nil {
+		t.Fatalf("missing fanout item 0: %+v", aggregate.Items)
+	}
+	if item.Stdout.Path == "" {
+		t.Fatal("fanout item 0 has no stdout path")
+	}
+	if err := os.WriteFile(item.Stdout.Path, []byte("changed stdout\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	verified, err := Verify(VerifyOptions{SpecPath: options.SpecPath, JournalPath: options.JournalPath, RunKey: "fanout-one", BaseDir: options.BaseDir})
