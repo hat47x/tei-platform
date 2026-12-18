@@ -33,6 +33,7 @@ func TestImpactListFeedsPinnedReplay(t *testing.T) {
 		Documents []struct{ Readme, SectionSHA256 string }
 		Selection struct {
 			Candidates     []pathCandidate
+			Cases          []selectedCase
 			UnmatchedPaths []string
 			NotSelected    []notSelectedCase
 		}
@@ -52,18 +53,27 @@ func TestImpactListFeedsPinnedReplay(t *testing.T) {
 	if candidate == nil {
 		t.Fatalf("the provenance link did not select I5: %+v", catalog.Selection.Candidates)
 	}
-	run := exec.Command(exe, "-readme", readme, "-case", candidate.CaseID, "-expect-section-sha256", catalog.Documents[0].SectionSHA256, "-json")
-	run.Dir = root
-	observed, err := run.CombinedOutput()
-	if err != nil {
-		t.Fatalf("pinned case: %v\n%s", err, observed)
+	// A consumer iterates selection.cases, not candidates: the same case can be
+	// named by several hints, but it must be re-verified once.
+	if len(catalog.Selection.Cases) != 3 {
+		t.Fatalf("cases=%+v", catalog.Selection.Cases)
 	}
 	var result multiReport
-	if err := json.Unmarshal(observed, &result); err != nil {
-		t.Fatalf("replay JSON: %v\n%s", err, observed)
-	}
-	if len(result.Reports) != 1 || result.Summary.Total != 1 || result.Summary.Passed != 1 || result.Reports[0].SelectedCase != candidate.CaseID || result.Reports[0].ExcludedCases != 4 || result.Reports[0].SectionSHA256 != catalog.Documents[0].SectionSHA256 {
-		t.Fatalf("candidate-to-replay mismatch: %+v", result)
+	var observed []byte
+	var run *exec.Cmd
+	for _, c := range catalog.Selection.Cases {
+		run = exec.Command(exe, "-readme", c.Readme, "-case", c.CaseID, "-expect-section-sha256", catalog.Documents[0].SectionSHA256, "-json")
+		run.Dir = root
+		observed, err = run.CombinedOutput()
+		if err != nil {
+			t.Fatalf("pinned case %s: %v\n%s", c.CaseID, err, observed)
+		}
+		if err := json.Unmarshal(observed, &result); err != nil {
+			t.Fatalf("replay JSON %s: %v\n%s", c.CaseID, err, observed)
+		}
+		if len(result.Reports) != 1 || result.Summary.Total != 1 || result.Summary.Passed != 1 || result.Reports[0].SelectedCase != c.CaseID || result.Reports[0].ExcludedCases != 4 || result.Reports[0].SectionSHA256 != catalog.Documents[0].SectionSHA256 {
+			t.Fatalf("case-to-replay mismatch for %s: %+v", c.CaseID, result)
+		}
 	}
 
 	existing := ""
@@ -112,6 +122,7 @@ func TestImpactPlanReplaysEveryCaseOfASecondWorkspace(t *testing.T) {
 		Documents []struct{ Readme, SectionSHA256 string }
 		Selection struct {
 			Candidates     []pathCandidate
+			Cases          []selectedCase
 			UnmatchedPaths []string
 			NotSelected    []notSelectedCase
 		}
