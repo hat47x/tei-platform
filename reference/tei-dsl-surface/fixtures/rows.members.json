@@ -1,0 +1,20 @@
+{
+  "club.member": [
+    {
+      "club.member.member_id": 1,
+      "club.member.name": "Ann"
+    },
+    {
+      "club.member.member_id": 1,
+      "club.member.name": ""
+    },
+    {
+      "club.member.member_id": 2,
+      "club.member.name": null
+    },
+    {
+      "club.member.member_id": 3,
+      "club.member.name": "Bob"
+    }
+  ]
+}

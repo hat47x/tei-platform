@@ -1,0 +1,33 @@
+{
+  "demo.item": {
+    "coverage": "complete",
+    "rows": [
+      {
+        "demo.item.note": "x",
+        "demo.item.flag": true
+      },
+      {
+        "demo.item.note": null,
+        "demo.item.flag": false
+      },
+      {
+        "demo.item.note": {
+          "unread": true
+        },
+        "demo.item.flag": {
+          "unread": true
+        }
+      }
+    ]
+  },
+  "demo.draft": {
+    "coverage": "complete",
+    "rows": [
+      {
+        "demo.draft.note": {
+          "unread": true
+        }
+      }
+    ]
+  }
+}
