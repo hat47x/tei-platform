@@ -72,6 +72,7 @@ const (
 const (
 	PlaceholderRunKey       = "{{runKey}}"
 	PlaceholderRunDir       = "{{runDir}}"
+	PlaceholderArtifactDir  = "{{artifactDir}}"
 	PlaceholderBaseDir      = "{{baseDir}}"
 	PlaceholderStepID       = "{{stepID}}"
 	PlaceholderAttempt      = "{{attempt}}"
@@ -82,6 +83,7 @@ const (
 var placeholders = []string{
 	PlaceholderRunKey,
 	PlaceholderRunDir,
+	PlaceholderArtifactDir,
 	PlaceholderBaseDir,
 	PlaceholderStepID,
 	PlaceholderAttempt,
@@ -645,6 +647,17 @@ func RawDigest(raw []byte) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
+// artifactDirOf derives the run-scoped artifact directory from one attempt
+// directory. The directory is shared by every attempt of the same run key, so a
+// resumed attempt can address the outputs a carried step produced earlier.
+func artifactDirOf(runDir string) string {
+	clean := filepath.Clean(runDir)
+	if clean == "" || clean == "." {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(clean), "artifacts")
+}
+
 // Expand resolves the closed placeholder set for one step. A placeholder the
 // definition does not use is simply absent from the output; an unknown one was
 // already refused by Validate.
@@ -652,6 +665,7 @@ func (s Spec) Expand(value, runKey, runDir, baseDir, stepID string, attempt int,
 	replacer := strings.NewReplacer(
 		PlaceholderRunKey, runKey,
 		PlaceholderRunDir, filepath.Clean(runDir),
+		PlaceholderArtifactDir, artifactDirOf(runDir),
 		PlaceholderBaseDir, filepath.Clean(baseDir),
 		PlaceholderStepID, stepID,
 		PlaceholderAttempt, fmt.Sprint(attempt),

@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 )
 
@@ -33,14 +34,40 @@ func selectedReadOnlyFlagError(out io.Writer, command string, err error) (int, e
 	}
 }
 
+// refuseArgumentError answers an argument error the same way for every command
+// (#8509): one INVALID_ARGUMENT answer that names the offending word, and exit
+// 2. An envelope command writes that answer on standard output; a text command
+// keeps standard output empty and writes the reason to standard error, which is
+// the stream rule the CLI already follows. The C1 commands that predate the envelope
+// keep their own report schema, so their contract does not change here.
+func refuseArgumentError(command string, err error) {
+	switch command {
+	case "inspect", "inspect-rule-dependencies", "trace":
+		code, writeErr := selectedReadOnlyFlagError(os.Stdout, command, err)
+		if writeErr != nil {
+			fmt.Fprintln(os.Stderr, writeErr)
+		}
+		os.Exit(code)
+	}
+	if isResultEnvelopeCommand(command) {
+		code, writeErr := emitResult(os.Stdout, resultFailure(command, resultCodeInvalidArgument, err), 2)
+		if writeErr != nil {
+			fmt.Fprintln(os.Stderr, writeErr)
+		}
+		os.Exit(code)
+	}
+	fmt.Fprintln(os.Stderr, err)
+	os.Exit(2)
+}
+
 // selectedReadOnlyFlagAllowlist lists, per command, every flag the command
 // reads. commandCatalog advertises the same flags, and a table-driven test
 // keeps the two in agreement. `model catalog` is not listed here because it
 // parses its own arguments instead of the shared FlagSet.
 var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"plugin-inventory":             {"workspace", "world", "environment", "plugin-lock", "plugin", "diagnose"},
-	"plugin-plan":                  {"workspace", "world", "environment", "action", "plugin", "plugin-lock", "target-lock", "source-index", "package", "signature", "trusted-key", "trusted-keys", "revocations"},
-	"plugin-plan-recheck":          {"plan", "workspace", "world", "package", "plugin-lock", "target-lock", "source-index", "signature", "trusted-key", "trusted-keys", "revocations"},
+	"plugin-plan":                  {"workspace", "world", "environment", "action", "plugin", "plugin-lock", "target-lock", "source-index"},
+	"plugin-plan-recheck":          {"plan", "workspace", "world", "plugin-lock", "target-lock", "source-index"},
 	"plugin-package-sign":          {"package", "publisher", "key", "out", "signed-at"},
 	"plugin-trust-directory":       {"from", "entry", "out", "added-at"},
 	"plugin-revocation-list":       {"from", "revoked-key", "out", "revoked-at"},
