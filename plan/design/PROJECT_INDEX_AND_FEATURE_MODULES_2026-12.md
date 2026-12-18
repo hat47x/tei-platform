@@ -253,6 +253,7 @@ tei project-index -workspace <root> -trace <feature-id>
 | 端末向けの入口 | `-format text`。`startHere`、参照、指摘、被覆を同じ投影から書く。 |
 | 一単位の追跡 | `internal/projectindex` の `TraceFeature` 試験（経路・子・読み順・未知ID）。`cmd/tei` の `TestProjectIndexTrace*` が `nested` の `sales` 経路、design の子、text 表示、未知IDの終了コード1、非canonical IDの終了コード2、常設例の経路を固定する。 |
 | 段階的な例 | `examples/project-index/` の `single-file`（未索引）、`one-feature`（一枚）、`nested`（親子と観測参照）を並べ、初見者が差分を読める。`cmd/tei` の試験が常設例の `sales` 経路を固定する。 |
+| Operation Surfaceの標準部品連携 | `TestProjectIndexOperationsIncludeStandardFunctionsOnlyOnApplicationSide` がworkspaceの宣言部品を同じLoadから投影し、`TestProjectIndexOperationsUseStandardDeclarationsFromTheSameLoad` がLoad後に原文を変えてもOperation SurfaceがLoad時snapshotを使うことを固定する。ReadStandardDeclarations errorはtraceを途中出力せずWorkspace load failureで拒む。 |
 | 生成束のJSON投影 | `-trace -generation` のfixture試験が入力記録digestとmanifest file list（path・digest・writer・hook・順序）を固定し、旧manifestのinput無しはdigestを省略する一方で記録file listを保持する。規則とファイルの因果辺を主張しない。text出力は既存のファイル件数を保つ。 |
 | README 向けの節 | `-format markdown`。マーカー、固定見出し、workspace 相対リンクを `TestProjectIndexMarkdown*` が固定する。 |
 | 記録との照合 | `-recorded`。`TestProjectIndexRecorded*` と `TestCompareProjectIndexes*` が current、feature-added、feature-moved、entry-modified、source-added、foreign snapshot、unchecked を固定する。加えて `kind`（辺分類）と `subjectKind`（意味Subjectの種別）の差分、旧JSONで `subjectKind` が省かれた場合の unchecked、削除・再分類後に不要な unchecked を出さないことを固定する。導出した読み順は著者の`entry`変更として二重計上しない（`TestDerivedEntriesDoNotCountAsAuthoredReadingOrderChanges`）。 |

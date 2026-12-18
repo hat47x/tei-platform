@@ -57,7 +57,7 @@ type projectIndexOperation struct {
 // projectIndexOperationsFor derives the surface once per Application and keeps
 // the operations the feature is on either side of. A Workspace that declares no
 // Application returns an empty projection rather than an invented one.
-func projectIndexOperationsFor(loaded workspace.Result, declared map[sourceindex.Subject]string) projectIndexOperations {
+func projectIndexOperationsFor(loaded workspace.Result, declared map[sourceindex.Subject]string) (projectIndexOperations, error) {
 	out := projectIndexOperations{
 		NotCovered: []string{"runtime-use", "whether-the-operation-is-implemented", "owner-acceptance"},
 	}
@@ -69,11 +69,15 @@ func projectIndexOperationsFor(loaded workspace.Result, declared map[sourceindex
 	out.Applications = applications
 	if len(applications) == 0 {
 		out.AuthorityLimits = operations.DeriveOperationSurface(loaded.World, "").AuthorityLimits
-		return out
+		return out, nil
+	}
+	components, bindings, err := workspace.ReadStandardDeclarations(loaded)
+	if err != nil {
+		return projectIndexOperations{}, fmt.Errorf("read standard component declarations: %w", err)
 	}
 	for _, application := range applications {
 		surface := operations.DeriveOperationSurfaceWithStandardComponents(
-			loaded.World, application, loaded.StandardComponents, loaded.StandardBindings)
+			loaded.World, application, components, bindings)
 		if out.AuthorityLimits == nil {
 			// The limits are the surface rule's, not a per-application fact.
 			out.AuthorityLimits = surface.AuthorityLimits
@@ -100,7 +104,7 @@ func projectIndexOperationsFor(loaded workspace.Result, declared map[sourceindex
 	}
 	sortOperations(out.Targeting)
 	sortOperations(out.FromApplication)
-	return out
+	return out, nil
 }
 
 // declaredSubjectsByScope classifies definitions by typed subject, so a
