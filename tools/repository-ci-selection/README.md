@@ -53,7 +53,7 @@ go run ./tools/repository-ci-selection -check -catalog-out testdata/ci-selection
 go run ./tools/repository-ci-selection -generate -catalog-out tools/repository-ci-selection/testdata/ci-selection-catalog.json
 ```
 
-- 生成するのは**領域内の `go test` のコマンド2行とマーカー**。タイムアウトとパッケージは領域の現在の文から読む（step の設計であり、カタログは選択を記録するもの）。
+- 生成するのは**領域内の `go test` の選択式、ログへの追記指定、マーカー**。同じ式を使う別の領域があっても、各領域のタイムアウト、パッケージ、`-race` などのフラグは保持する。
 - **ログの扱いも生成される。** 2行目は常に `<パッケージ> | tee -a "$log"` の形で書き出されるため、`| tee "$log"`（上書き）で書いていた step は、移行すると**追記に変わる**。移行の前に、その step が上書きを前提にしていないか確かめる。
 - **`required=` もカタログから生成する**（下記）。名前は `requiredByWorkflow` に1箇所だけ書き、ワークフローの `required=(` ブロックは生成物になる。
 - 式はカタログの `tests` から**決定的**に組み立てる：名前順・各名前を `^Name$` でアンカー。アンカーの無い式は `TestFoo` が `TestFooBar` にも一致するため、展開された試験名を明示する形へ変える。
