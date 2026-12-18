@@ -17,15 +17,24 @@ import (
 // already wrote: the input record says which design elements were lowered, and
 // the manifest says which files were written.
 //
-// It does NOT claim that a design element produced a particular file. The record
-// does not carry that edge (the manifest lists files, the input record lists the
-// lowered rules), and inventing it from file names or digests would be a guess.
+// It does NOT claim that a design element produced a particular file. The input
+// digest binds a whole input record to the manifest, and the manifest inventories
+// bundle members; neither record associates a lowered Rule with one file. The
+// unit/scope intersection in Rules is a separate feature-membership answer, not
+// per-file causality. Filenames and digests cannot fill that missing edge.
 type projectIndexGeneration struct {
-	Directory      string                `json:"directory"`
-	Target         record.TargetPin      `json:"target"`
-	SourceRevision string                `json:"sourceRevision"`
-	Files          int                   `json:"files"`
-	Rules          []projectIndexLowered `json:"rules"`
+	Directory      string           `json:"directory"`
+	Target         record.TargetPin `json:"target"`
+	SourceRevision string           `json:"sourceRevision"`
+	Files          int              `json:"files"`
+	// InputRecordDigest is the manifest's digest of the sibling input-record.json.
+	// It identifies that input record, not the manifest or output files.
+	InputRecordDigest string `json:"inputRecordDigest,omitempty"`
+	// ManifestFiles is the manifest's exact file inventory. Its entries are
+	// recorded bundle members; they do not link individual rules to files or
+	// prove that the current output bytes still match their recorded digests.
+	ManifestFiles []record.ManifestFile `json:"manifestFiles"`
+	Rules         []projectIndexLowered `json:"rules"`
 	// RecordedManifestSHA256 is the Workspace manifest digest the generation
 	// read. A digest comparison checks manifest bytes, not Workspace identity.
 	RecordedManifestSHA256 string `json:"recordedManifestSha256,omitempty"`
@@ -71,6 +80,8 @@ func readProjectIndexGeneration(dir string) (projectIndexGeneration, error) {
 		RecordedManifestSHA256: input.Workspace.SHA256,
 		SourceRevision:         input.SourceRevision,
 		Files:                  len(manifest.Files),
+		InputRecordDigest:      manifest.Input,
+		ManifestFiles:          append([]record.ManifestFile{}, manifest.Files...),
 	}
 	rules := input.Rules
 	if len(rules) == 0 && input.Rule.Subject.ID != "" {

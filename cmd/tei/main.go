@@ -518,7 +518,7 @@ func main() {
 	providerName := fs.String("provider", "", "database provider")
 	desiredSchemaFormat := fs.String("format", "json", "desired-schema: json for the schema snapshot, sql for the statements that create it; project-index: json or text")
 	projectIndexTrace := fs.String("trace", "", "project-index: feature ID whose reading path is projected instead of the whole feature map")
-	projectIndexGenerationDir := fs.String("generation", "", "project-index: published generation directory (input-record.json and codegen-manifest.json); `-trace` also reports which of its lowered rules the feature declares")
+	projectIndexGenerationDir := fs.String("generation", "", "project-index: published generation directory (input-record.json and codegen-manifest.json); `-trace` also reports lowered rules declared by the feature and JSON bundle metadata, without implying rule-to-file causality")
 	migrationVersion := fs.String("version", "", "migration version/id")
 	applicationID := fs.String("application", "", "application canonical ID")
 	// The per-operation contract needs one derived operation, not a whole surface:

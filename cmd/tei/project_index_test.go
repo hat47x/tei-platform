@@ -52,12 +52,13 @@ type projectindexResult struct {
 	Mode       string   `json:"mode"`
 	Roots      []string `json:"roots"`
 	References []struct {
-		From     string `json:"from"`
-		To       string `json:"to"`
-		Kind     string `json:"kind"`
-		Declared bool   `json:"declared"`
-		Observed bool   `json:"observed"`
-		Evidence []struct {
+		From        string `json:"from"`
+		To          string `json:"to"`
+		Kind        string `json:"kind"`
+		SubjectKind string `json:"subjectKind"`
+		Declared    bool   `json:"declared"`
+		Observed    bool   `json:"observed"`
+		Evidence    []struct {
 			Path string `json:"path"`
 		} `json:"evidence"`
 	} `json:"references"`
@@ -68,7 +69,12 @@ type projectindexResult struct {
 		Parent       string `json:"parent"`
 		ParentSource string `json:"parentSource"`
 		Depth        int    `json:"depth"`
-		Entries      []struct {
+		Requires     []struct {
+			ID          string `json:"id"`
+			Kind        string `json:"kind"`
+			SubjectKind string `json:"subjectKind"`
+		} `json:"requires"`
+		Entries []struct {
 			Path    string `json:"path"`
 			Derived bool   `json:"derived"`
 		} `json:"entries"`
@@ -118,7 +124,7 @@ func TestProjectIndexProjectsTheFeatureTreeAndFirstReadingOrder(t *testing.T) {
 		"semantic/sales/index.tei.md": "# 販売\n\n" +
 			"<!-- tei: feature sales -->\n| item | value |\n| --- | --- |\n" +
 			"| title | 販売 |\n| summary | 受注の意味と規則。 |\n| parent | customer |\n" +
-			"| entry | order.tei.md |\n| requires | customer.customer |\n",
+			"| entry | order.tei.md |\n| requires | customer |\n| requires | customer.customer |\n",
 		"semantic/sales/order.tei.md": "# 注文\n\n" +
 			"<!-- tei: data Order in sales -->\n| attribute | type |\n| --- | --- |\n| id | std.text |\n",
 	})
@@ -143,6 +149,14 @@ func TestProjectIndexProjectsTheFeatureTreeAndFirstReadingOrder(t *testing.T) {
 	if len(sales.Entries) != 1 || sales.Entries[0].Path != "semantic/sales/order.tei.md" {
 		t.Fatalf("entries=%+v", sales.Entries)
 	}
+	if len(sales.Requires) != 2 || sales.Requires[0].ID != "customer" || sales.Requires[0].Kind != "feature" || sales.Requires[0].SubjectKind != "feature" ||
+		sales.Requires[1].ID != "customer.customer" || sales.Requires[1].Kind != "subject" || sales.Requires[1].SubjectKind != "semantic-data" {
+		t.Fatalf("sales.requires=%+v, want feature and typed semantic targets", sales.Requires)
+	}
+	if len(result.References) != 2 || result.References[0].From != "sales" || result.References[0].To != "customer" ||
+		result.References[0].Kind != "feature" || result.References[0].SubjectKind != "feature" || !result.References[0].Declared || result.References[0].Observed {
+		t.Fatalf("references=%+v, want declared but unobserved feature edge with explicit target kind", result.References)
+	}
 	if len(result.StartHere) != 2 || result.StartHere[0].ID != "customer" || result.StartHere[1].ID != "sales" {
 		t.Fatalf("startHere=%+v", result.StartHere)
 	}
@@ -157,7 +171,12 @@ type projectindexResultFeature = struct {
 	Parent       string `json:"parent"`
 	ParentSource string `json:"parentSource"`
 	Depth        int    `json:"depth"`
-	Entries      []struct {
+	Requires     []struct {
+		ID          string `json:"id"`
+		Kind        string `json:"kind"`
+		SubjectKind string `json:"subjectKind"`
+	} `json:"requires"`
+	Entries []struct {
 		Path    string `json:"path"`
 		Derived bool   `json:"derived"`
 	} `json:"entries"`
@@ -182,11 +201,48 @@ func TestProjectIndexReadsTheShippedNestedFixture(t *testing.T) {
 		t.Fatalf("references=%+v", result.References)
 	}
 	reference := result.References[0]
-	if reference.From != "sales" || reference.To != "customer.customer" || !reference.Declared || !reference.Observed {
-		t.Fatalf("reference=%+v", reference)
+	if reference.From != "sales" || reference.To != "customer.customer" || reference.Kind != "subject" || reference.SubjectKind != "semantic-data" || !reference.Declared || !reference.Observed {
+		t.Fatalf("reference=%+v, want semantic-data target under a subject edge", reference)
 	}
 	if len(reference.Evidence) != 1 || reference.Evidence[0].Path != "semantic/sales/capability.tei" {
 		t.Fatalf("evidence=%+v", reference.Evidence)
+	}
+}
+
+// Cross-feature Source Index reads should surface as typed unit edges even
+// when the authored index has no matching `requires` row.
+func TestProjectIndexProjectsObservedOnlyFeatureReferenceTargetKind(t *testing.T) {
+	root := writeProjectIndexWorkspace(t, map[string]string{
+		"semantic/customer/index.tei.md": "# 顧客\n\n" +
+			"<!-- tei: feature customer -->\n| item | value |\n| --- | --- |\n" +
+			"| title | 顧客 |\n| summary | 顧客の意味。 |\n",
+		"semantic/customer/customer.tei.md": "# 顧客\n\n" +
+			"<!-- tei: data Customer in customer -->\n| attribute | type |\n| --- | --- |\n| id | std.text |\n",
+		"semantic/sales/index.tei.md": "# 販売\n\n" +
+			"<!-- tei: feature sales -->\n| item | value |\n| --- | --- |\n" +
+			"| title | 販売 |\n| summary | 受注。 |\n",
+		"semantic/sales/order.tei.md": "# 注文\n\n" +
+			"<!-- tei: data Order in sales -->\n| attribute | type |\n| --- | --- |\n| id | std.text |\n",
+		"semantic/sales/capability.tei": "namespace sales\n\n" +
+			"capability sales.order.submit {\n" +
+			"    input order sales.order\n" +
+			"    input customer customer.customer\n" +
+			"    output sales.order\n" +
+			"}\n",
+	})
+	var out bytes.Buffer
+	code, err := projectIndexCommand(&out, root, "", "json", "", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
+	}
+	_, result := decodeProjectIndex(t, &out)
+	if len(result.References) != 1 {
+		t.Fatalf("references=%+v, want one observed-only feature edge", result.References)
+	}
+	reference := result.References[0]
+	if reference.From != "sales" || reference.To != "customer" || reference.Kind != "feature" ||
+		reference.SubjectKind != "feature" || reference.Declared || !reference.Observed {
+		t.Fatalf("reference=%+v, want observed-only feature target with explicit target kind", reference)
 	}
 }
 

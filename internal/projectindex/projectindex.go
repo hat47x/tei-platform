@@ -67,16 +67,19 @@ type Entry struct {
 }
 
 // Requirement is one `requires` row, after deciding whether it named a feature
-// or a semantic subject. Observed says whether the Source Index or the feature
-// files actually read it; Declared is always true for a requirement that
-// reached this list.
+// or a semantic subject. Kind is the edge category (`feature` or `subject`);
+// SubjectKind identifies the target (`feature` for a feature, otherwise the
+// resolved Source Index subject kind such as `semantic-data`). Observed says
+// whether the Source Index or the feature files actually read it; Declared is
+// always true for a requirement that reached this list.
 type Requirement struct {
 	subject sourceindex.Subject
 
-	ID       core.CanonicalID `json:"id"`
-	Kind     string           `json:"kind"`
-	Observed bool             `json:"observed"`
-	Evidence []Evidence       `json:"evidence,omitempty"`
+	ID          core.CanonicalID `json:"id"`
+	Kind        string           `json:"kind"`
+	SubjectKind string           `json:"subjectKind,omitempty"`
+	Observed    bool             `json:"observed"`
+	Evidence    []Evidence       `json:"evidence,omitempty"`
 }
 
 // Evidence is one place a reference was observed.
@@ -106,15 +109,18 @@ type Feature struct {
 	Children     []core.CanonicalID `json:"children"`
 }
 
-// Reference is one declared dependency edge. Kind is "feature" for an edge
-// between units and "subject" for a declared semantic subject.
+// Reference is one dependency edge. Kind is the edge category (`feature` for
+// an edge between units, `subject` for a declared semantic subject); SubjectKind
+// identifies the target (`feature` or the resolved Source Index subject kind).
+// Observed-only feature edges carry SubjectKind `feature` as well.
 type Reference struct {
-	From     core.CanonicalID `json:"from"`
-	To       string           `json:"to"`
-	Kind     string           `json:"kind"`
-	Declared bool             `json:"declared"`
-	Observed bool             `json:"observed"`
-	Evidence []Evidence       `json:"evidence,omitempty"`
+	From        core.CanonicalID `json:"from"`
+	To          string           `json:"to"`
+	Kind        string           `json:"kind"`
+	SubjectKind string           `json:"subjectKind,omitempty"`
+	Declared    bool             `json:"declared"`
+	Observed    bool             `json:"observed"`
+	Evidence    []Evidence       `json:"evidence,omitempty"`
 }
 
 // Coverage reports how much of the managed inventory the feature map owns. It
@@ -556,6 +562,7 @@ func assignRequirements(features []Feature, byID map[core.CanonicalID]int, accep
 			switch {
 			case isFeature && subjectCount > 0:
 				requirement.Kind = "feature"
+				requirement.SubjectKind = "feature"
 				out.Findings = append(out.Findings, Finding{
 					Code: "FEATURE_INDEX_REQUIRE_AMBIGUOUS", Severity: SeverityWarning,
 					Message: fmt.Sprintf("feature %s requires %s, which is both a feature id and a declared subject id; the feature edge is used", index.ID, require.ID),
@@ -563,6 +570,7 @@ func assignRequirements(features []Feature, byID map[core.CanonicalID]int, accep
 				})
 			case isFeature:
 				requirement.Kind = "feature"
+				requirement.SubjectKind = "feature"
 			case subjectCount > 1:
 				out.Findings = append(out.Findings, Finding{
 					Code: "FEATURE_INDEX_REQUIRE_AMBIGUOUS", Severity: SeverityError,
@@ -572,6 +580,7 @@ func assignRequirements(features []Feature, byID map[core.CanonicalID]int, accep
 				continue
 			case subjectCount == 1:
 				requirement.Kind = "subject"
+				requirement.SubjectKind = subject.Kind
 				requirement.subject = subject
 			default:
 				out.Findings = append(out.Findings, Finding{
@@ -716,7 +725,7 @@ func assignObserved(features []Feature, byID map[core.CanonicalID]int, owned map
 		// "what does this unit read" must not have to infer it from a finding's
 		// message, and Declared=false says the authored index has no row for it.
 		out.observedOnly = append(out.observedOnly, Reference{
-			From: observedEdge.from, To: string(observedEdge.to), Kind: "feature",
+			From: observedEdge.from, To: string(observedEdge.to), Kind: "feature", SubjectKind: "feature",
 			Declared: false, Observed: true, Evidence: observedEdge.evidence,
 		})
 	}
@@ -804,7 +813,7 @@ func referencesOf(features []Feature) []Reference {
 		for j := range features[i].Requires {
 			require := features[i].Requires[j]
 			out = append(out, Reference{
-				From: features[i].ID, To: string(require.ID), Kind: require.Kind,
+				From: features[i].ID, To: string(require.ID), Kind: require.Kind, SubjectKind: require.SubjectKind,
 				Declared: true, Observed: require.Observed, Evidence: require.Evidence,
 			})
 		}
