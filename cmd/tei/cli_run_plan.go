@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
-
 	"tei/internal/command"
 	"tei/internal/core"
 	"tei/internal/execution"
@@ -269,7 +267,7 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 			PlanRevision:   planRevision,
 			SourceRevision: sourceFingerprint,
 		},
-		Resolve:        runPlanResolve(loaded.World, plan, inputs, keyValues),
+		Resolve:        runPlanResolve(loaded.World, plan, inputs, keyValues, journal),
 		World:          loaded.World,
 		Supplied:       supplied,
 		Values:         parseRunPlanInputs(inputs.OperationInputs),
@@ -320,6 +318,10 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 		if strings.TrimSpace(inputs.Application) == "" {
 			return resultInvalidArgument(out, "run-plan", "-execute requires -application; a plan names capabilities, and the command boundary needs the application that serves them")
 		}
+		receipt, err := runPlanReceipt(inputs.LifecyclePath, preflight.Attempt, plan, keyValues)
+		if err != nil {
+			return resultInvalidArgument(out, "run-plan", err.Error())
+		}
 		// A real database is opt-in and confirmed twice: the DSN names it and
 		// -store-confirm repeats the name. Either missing or disagreeing means
 		// the run stays on the in-memory reference, because a mistyped DSN must
@@ -350,10 +352,10 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 				PlanRevision:   planRevision,
 				SourceRevision: sourceFingerprint,
 			},
-			Resolve:     runPlanResolve(loaded.World, plan, inputs, keyValues),
+			Resolve:     runPlanResolve(loaded.World, plan, inputs, keyValues, journal),
 			Breakpoints: inputs.Breakpoints,
 			Supplied:    supplied,
-			Receipt:     runPlanReceipt(inputs.LifecyclePath, preflight.Attempt, plan, keyValues),
+			Receipt:     receipt,
 			InFlight:    runPlanInFlight(journal),
 		})
 		if runErr != nil {
