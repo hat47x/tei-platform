@@ -2611,6 +2611,48 @@ func TestShellCheckReportsMismatch(t *testing.T) {
 	}
 }
 
+// An empty set of example tables must not be reported as a successful check.
+// The same document is refused by :check-examples; answering "ok 0 checks" here
+// would tell a first-time user that zero expectations were verified.
+func TestShellCheckRefusesAFileWithNoExampleTables(t *testing.T) {
+	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
+	path := filepath.Join(t.TempDir(), "no-examples.tei.md")
+	const source = "```tei\nnamespace sales\n```\n\n# A document with no example mark\n\n| rule | answer |\n| --- | --- |\n| x | y |\n"
+	if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	code, err := sh.Execute(":check " + path)
+	if code != ShellError || err == nil || !strings.Contains(err.Error(), "carries no example tables") {
+		t.Fatalf("code=%d err=%v out=%s", code, err, out.String())
+	}
+	if strings.Contains(out.String(), "ok 0 checks") {
+		t.Fatalf("out = %s", out.String())
+	}
+}
+
+// A table that exists but states no expected answer is refused by the product
+// table parser, not by this shell guard. Pin that the shell reports the refusal
+// instead of treating the file as successfully checked.
+func TestShellCheckRefusesAnItemOnlyExampleTable(t *testing.T) {
+	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
+	path := filepath.Join(t.TempDir(), "item-only.tei.md")
+	const source = "```tei\nnamespace sales\n```\n\n<!-- tei: example of sales.order_line -->\n| lineNumber | quantity |\n| --- | --- |\n| 1 | 3 |\n"
+	if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	code, err := sh.Execute(":check " + path)
+	if code != ShellError || err == nil || !strings.Contains(err.Error(), "states no expected answer") {
+		t.Fatalf("code=%d err=%v out=%s", code, err, out.String())
+	}
+	if strings.Contains(out.String(), "ok 0 checks") {
+		t.Fatalf("out = %s", out.String())
+	}
+}
+
 func TestShellCheckExamplesReportsTypedCellDiagnosticsWithFile(t *testing.T) {
 	definitions := `namespace sales
 data OrderLine
