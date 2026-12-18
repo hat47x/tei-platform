@@ -46,7 +46,7 @@ psql:schema.sql:1: ERROR:  invalid byte sequence for encoding "UTF8": 0xff
         $sql = ./tei desired-schema -workspace reference/workspace -database sales_core -provider postgres -format sql
         if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($sql -join '')) { throw 'DDLを生成できませんでした。' }
         [System.IO.File]::WriteAllText($schema, ($sql -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))
-        psql $env:TEI_VIEW_PG_DSN -v ON_ERROR_STOP=1 -1 -f $schema -f testdata/destination-order-change/seed-orders.sql -f testdata/destination-order-change/seed.sql
+        psql -X -d $env:TEI_VIEW_PG_DSN -v ON_ERROR_STOP=1 -1 -f $schema -f testdata/destination-order-change/seed-orders.sql -f testdata/destination-order-change/seed.sql
         if ($LASTEXITCODE -ne 0) { throw '表の作成または初期データの投入に失敗しました。' }
     } finally {
         Remove-Item -LiteralPath $schema
@@ -63,15 +63,21 @@ export TEI_VIEW_PG_DSN='postgres://<利用者>@localhost:5432/<空のデータ�
 
 ## 0. 表を作り、明細を入れる
 
-表を作るSQLは、保存の定義から出す。第一Webの受注一覧は親の`orders`表を読むので、受注3件と明細5行をともに投入する。DDLを生成してから、表の作成と初期データの投入を一つのトランザクションで実行する。生成・実行のどちらかが失敗した場合はDBへの変更を確定しない。下のシェルブロックがエラーで終わったら、手順1へ進まず、原因を確認する。このブロックが作ったSQLの一時ファイルは終了時に削除される。SQLを確認用に残したい場合は、`desired-schema` を別に実行して、作業用ディレクトリに保存する。DBへの投入をやり直す必要はない。
+`TEI_VIEW_PG_DSN` が空だと `psql` が `PGDATABASE` などの既定の接続先を使うことがあるため、表を作ってよい空の検証用DBの名前まで指定する。`psql` の起動設定で接続先やエラー時の動作が変わらないよう、`-X` で起動ファイルを読み込まず、`-d` で接続先を渡す。
+
+表を作るSQLは、保存の定義から出す。第一Webの受注一覧は親の`orders`表を読むので、受注3件と明細5行をともに投入する。DDLを生成してから、表の作成と初期データの投入を一つのトランザクションで実行する。生成・実行のどちらかが失敗した場合はDBへの変更を確定しない。下のシェルブロックがエラーで終わったら、手順1へ進まず、原因を確認する。通信切断などで確定したか分からない場合は、指定した検証用DBの表とデータを確認し、同じ手順を無条件に再実行しない。このブロックが作ったSQLの一時ファイルは終了時に削除される。SQLを確認用に残したい場合は、`desired-schema` を別に実行して、作業用ディレクトリに保存する。DBへの投入をやり直す必要はない。
 
 ```bash
 (
 set -eu
+case "${TEI_VIEW_PG_DSN-}" in
+  *[![:space:]]*) ;;
+  *) printf '%s\n' 'TEI_VIEW_PG_DSN に検証用DBの接続先を指定してください。' >&2; exit 1 ;;
+esac
 schema_sql="$(mktemp)"
 trap 'rm -f "$schema_sql"' 0
 ./tei desired-schema -workspace reference/workspace -database sales_core -provider postgres -format sql > "$schema_sql"
-psql "$TEI_VIEW_PG_DSN" -v ON_ERROR_STOP=1 -1 \
+psql -X -d "$TEI_VIEW_PG_DSN" -v ON_ERROR_STOP=1 -1 \
   -f "$schema_sql" \
   -f testdata/destination-order-change/seed-orders.sql \
   -f testdata/destination-order-change/seed.sql
@@ -145,6 +151,8 @@ $env:TEI_FIRST_WORKSPACE
 **`result.perRow` の形は、行の`key`を鍵にしたオブジェクトである。** 行の配列の各要素に答えが付く形ではない。受注1001なら `{"1": {"sales.order_line.quantity_positive": "satisfied", …}, "2": {…}, "3": {…}}` のように、`rowCount` 件の鍵を持つ。`result.rows` の `key` と `result.perRow` の鍵は同じ明細主キーである。
 
 **各段を独立したシェル（PowerShellの別プロセスなど）で実行する場合は、各段の先頭で `TEI_VIEW_PG_DSN` を設定し直す。** ここでの「段」は、`tei` を呼ぶコマンドごとではなく、この手順書の章（手順0、1、…）を指す。同じ章の中の複数コマンドは、その章の先頭で一度設定すればよい。 環境変数は前のプロセスから引き継がれない。読みや検査が `VIEW_EXECUTION_FAILED`（`TEI_VIEW_PG_DSN must be set outside the Workspace`）で止まったら、DBや作業領域ではなく、その段のシェルに接続先が無いことを先に疑う。
+
+**`TEI_FIRST_WORKSPACE` も同じくプロセスをまたいで残らない。** 別のプロセスで続ける段では、手順1で作った**同じ作業領域の絶対パス**を `TEI_FIRST_WORKSPACE` に設定し直し、その直下に `tei.workspace.yaml` があることを確かめる。これは再試行の再開であり、初期化のやり直しではない。前の段の値が無いことを理由に、作業領域の新しい写しを黙って作らない（新しい写しには、それまでの規則追加が入っていない）。パスも分からない場合は、写しを作った場所（`TEMP` の下か、自分で決めた作業場所）を確認して同じ写しを見つける。見つからなければ、途中までの編集内容を捨てるかどうかを決めてから、手順1からやり直す。
 
 **`-application`・`-pattern`・`-environment` のIDを間違えると、選べる値の一覧が返る。** `-pattern` では `application pattern …が見つかりません; application order_entry のpattern: …` と、そのApplicationが宣言しているpatternが返り、一覧から `order_entry.order_lines` を選び直す。`-application` では `application …が見つかりません; 宣言されているapplication: …`、`-environment` では `environment … is not declared; declared environments: …` と、workspaceが宣言している値が返る。どれも作業領域の宣言から取る値であり、手順書のこの値は参照用の作業領域のものである。
 
