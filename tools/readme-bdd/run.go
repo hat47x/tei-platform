@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"os"
 	"os/exec"
 	"reflect"
 	"sort"
@@ -27,20 +28,27 @@ type Actual struct {
 	StderrBytes  int    `json:"stderrBytes"`
 }
 
-// CaseResult is one PASS, FAIL, or ERROR.
+// CaseResult is one PASS, FAIL, ERROR or NOT RUN.
+//
+// NOT RUN means the example declared its environment and the machine did not
+// supply it. It is neither a pass nor a failure: nothing was observed.
 type CaseResult struct {
 	CaseID     string   `json:"caseId"`
 	Constraint string   `json:"constraint"`
 	Kind       string   `json:"kind"`
 	Line       int      `json:"line"`
 	Status     string   `json:"status"`
+	Executed   bool     `json:"executed"`
 	DurationMs int64    `json:"durationMs"`
 	Argv       []string `json:"argv"`
 	Cwd        string   `json:"cwd"`
+	Requires   Requires `json:"requires,omitempty"`
 	Expected   Expect   `json:"expected"`
-	Actual     Actual   `json:"actual"`
+	Actual     *Actual  `json:"actual,omitempty"`
 	Failures   []string `json:"failures,omitempty"`
 	Error      string   `json:"error,omitempty"`
+	// NotRunReason names what was missing when the status is NOT RUN.
+	NotRunReason string `json:"notRunReason,omitempty"`
 }
 
 // Summary counts cases by status.
@@ -49,6 +57,10 @@ type Summary struct {
 	Passed  int `json:"passed"`
 	Failed  int `json:"failed"`
 	Errored int `json:"errored"`
+	NotRun  int `json:"notRun"`
+	// Executed is the number of cases that actually ran, whatever their
+	// result. It exists so a reader can tell "checked" from "not executed".
+	Executed int `json:"executed"`
 }
 
 // Report is the machine-readable result for one README.
@@ -122,6 +134,21 @@ func checkREADMECase(ctx context.Context, readme, root string, defaultTimeoutSec
 	return report, nil
 }
 
+// missingEnvironment names the declared environment variables that the
+// machine does not supply. An empty result means the example can run.
+func missingEnvironment(requires Requires) []string {
+	var missing []string
+	for _, name := range requires.Env {
+		if name == "" {
+			continue
+		}
+		if strings.TrimSpace(os.Getenv(name)) == "" {
+			missing = append(missing, name)
+		}
+	}
+	return missing
+}
+
 func runCase(ctx context.Context, parsed ParsedCase) CaseResult {
 	result := CaseResult{
 		CaseID:     parsed.CaseID,
@@ -130,8 +157,16 @@ func runCase(ctx context.Context, parsed ParsedCase) CaseResult {
 		Line:       parsed.Line,
 		Argv:       parsed.Argv,
 		Cwd:        parsed.CwdAbs,
+		Requires:   parsed.Requires,
 		Expected:   parsed.Expect,
 		Status:     "ERROR",
+	}
+	if len(parsed.Requires.Env) > 0 {
+		if missing := missingEnvironment(parsed.Requires); len(missing) > 0 {
+			result.Status = "NOT RUN"
+			result.NotRunReason = fmt.Sprintf("%s（未設定: %s）", parsed.Requires.Reason, strings.Join(missing, ", "))
+			return result
+		}
 	}
 	timeout := parsed.TimeoutSeconds
 	if timeout == 0 {
@@ -150,11 +185,12 @@ func runCase(ctx context.Context, parsed ParsedCase) CaseResult {
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err := cmd.Run()
+	result.Executed = cmd.Process != nil
 	result.DurationMs = time.Since(started).Milliseconds()
 
 	sumOut := sha256.Sum256(stdout.Bytes())
 	sumErr := sha256.Sum256(stderr.Bytes())
-	result.Actual = Actual{
+	result.Actual = &Actual{
 		ExitCode:     0,
 		StdoutSHA256: hex.EncodeToString(sumOut[:]),
 		StderrSHA256: hex.EncodeToString(sumErr[:]),
@@ -162,6 +198,11 @@ func runCase(ctx context.Context, parsed ParsedCase) CaseResult {
 		StderrTail:   tail(stderr.String(), 2000),
 		StdoutBytes:  stdout.Len(),
 		StderrBytes:  stderr.Len(),
+	}
+	if len(parsed.Requires.Env) > 0 {
+		// Child output may include credentials even when they were not in argv.
+		result.Actual.StdoutTail = ""
+		result.Actual.StderrTail = ""
 	}
 
 	if runCtx.Err() == context.DeadlineExceeded {
@@ -193,7 +234,11 @@ func runCase(ctx context.Context, parsed ParsedCase) CaseResult {
 		}
 	}
 
-	failures := compare(result.Expected, result.Actual, stdout.String(), stderr.String(), stdout.Truncated(), stderr.Truncated())
+	failures := compare(result.Expected, *result.Actual, stdout.String(), stderr.String(), stdout.Truncated(), stderr.Truncated())
+	if len(parsed.Requires.Env) > 0 && len(failures) > 0 {
+		// Assertion diagnostics can quote child output, including credentials.
+		failures = []string{"exit code or output did not match; diagnostics withheld for an environment-dependent case"}
+	}
 	result.Failures = failures
 	if len(failures) == 0 {
 		result.Status = "PASS"
@@ -376,11 +421,18 @@ func lookupJSONPath(root any, path string) (any, error) {
 func summarize(cases []CaseResult) Summary {
 	s := Summary{Total: len(cases)}
 	for _, c := range cases {
+		if c.Executed {
+			s.Executed++
+		}
 		switch c.Status {
 		case "PASS":
 			s.Passed++
 		case "FAIL":
 			s.Failed++
+		case "NOT RUN":
+			// Not executed, so not a pass and not a failure. Nothing was
+			// observed, so nothing may be claimed.
+			s.NotRun++
 		default:
 			s.Errored++
 		}
@@ -395,6 +447,8 @@ func mergeSummaries(summaries []Summary) Summary {
 		total.Passed += s.Passed
 		total.Failed += s.Failed
 		total.Errored += s.Errored
+		total.NotRun += s.NotRun
+		total.Executed += s.Executed
 	}
 	return total
 }
