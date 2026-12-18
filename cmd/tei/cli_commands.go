@@ -24,7 +24,9 @@ var acceptedCommands = []string{
 	"artifacts",
 	"business-procedure",
 	"change-classification",
+	"command-catalog",
 	"commands",
+	"completion",
 	"consumer-impact",
 	"data-linkage",
 	"database-compatibility",
@@ -34,6 +36,7 @@ var acceptedCommands = []string{
 	"db-introspect",
 	"db-measure",
 	"db-realization-plan",
+	"dsl",
 	"dbcheck",
 	"decide",
 	"decisions",
@@ -73,6 +76,7 @@ var acceptedCommands = []string{
 	"migration-apply",
 	"migration-fingerprint",
 	"model",
+	"notebook",
 	"normalize-postgres-plan",
 	"observed-index",
 	"okf-bundle",
@@ -100,6 +104,7 @@ var acceptedCommands = []string{
 	"self-build",
 	"settings-sheets",
 	"messages",
+	"shell",
 	"solution-release-graph",
 	"source-index",
 	"standard-bindings",
@@ -225,6 +230,18 @@ func entryHelpText() string {
 	out.WriteString("\n")
 	out.WriteString("`tei commands` lists the read-only commands this CLI advertises,\n")
 	out.WriteString("with each one's required flags and output shape.\n")
+	out.WriteString("\n")
+	out.WriteString("`tei command-catalog` lists every command this binary dispatches,\n")
+	out.WriteString("with its namespace, verb, output contract and exit-code table.\n")
+	out.WriteString("\n")
+	out.WriteString("`tei completion bash|zsh|fish|powershell` prints a completion script\n")
+	out.WriteString("generated from that catalogue.\n")
+	out.WriteString("\n")
+	out.WriteString("`tei help <namespace>` lists the commands of one namespace, for example\n")
+	out.WriteString("`tei help plugin`.\n")
+	out.WriteString("\n")
+	out.WriteString("The catalogue's namespace/verb spelling is accepted too: `tei plugin lock`\n")
+	out.WriteString("is the same command as `tei plugin-lock`. The flat name stays the wire name.\n")
 	out.WriteString("\n")
 	out.WriteString("To start a new workspace from a template, run `tei init -h`.\n")
 	out.WriteString("\n")
@@ -790,6 +807,7 @@ func printHelp(out io.Writer, fs *flag.FlagSet, command string) {
 // and fails when the two disagree, so a newly dispatched command or a
 // changed dereference cannot leave this map behind.
 var sharedFlagNamesForDispatch = map[string][]string{
+	"dsl":                               {},
 	"standard-bindings":                 {"application", "bindings", "components", "form", "pretty", "workspace"},
 	"application-api":                   {"application", "out", "workspace"},
 	"application-release-compatibility": {"application", "deployment", "state", "version"},

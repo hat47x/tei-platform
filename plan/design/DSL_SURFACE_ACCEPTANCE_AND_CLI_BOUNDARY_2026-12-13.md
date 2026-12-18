@@ -1,0 +1,194 @@
+# DSL Surfaceの受入境界とCLI掲載の判断材料（2026-12-13）
+
+- 位置づけ: **判断材料（提案）**。本Surface・`tei dsl`の採用、受理、catalogue掲載、
+  `.dsl` Sourceの製品入力化を決めるものではない。Owner判断（#1251 / #6105 / #4359 / #988）へ渡す。
+- 根拠: `reference/tei-dsl-surface/README.md` と
+  `plan/evidence/P0_4_DSL_SURFACE_2026-12-13/README.md`（331 PASS、clean baseでの
+  `cmd/tei`環境依存FAILの切り分けを含む）。
+- 現状の確認（PASSとして記録済み）:
+  - `semantic.Namespace`候補へのlowering、製品Parser/製品Loaderとの同値（3 fixture）。
+  - 2文法への射影（native `.tei`＋authoring Markdown）と例示表射影の製品Loader往復。
+  - 製品`workspace.Load`のNamespace/実装選択/例示表を読む読み取り専用ビューと`:check-examples`。
+  - `implement`と製品`BuiltinImplementations`／`ResolveImplementations`語彙の照合。
+  - 製品CLI `tei dsl` のread-only観測路（受理・Grant・Provider選択へ未接続）。
+
+## 現在地（2026-12-14、Round 226）
+
+- reference testは**331 PASS**（base `6557b4af03`）。製品builtinは47名（drift guardで全分類済み）。`go test ./reference/... -timeout 20m`はexit 0。
+- #7154の存在量化子（some-above/some-below/some-outside）をreferenceへ対応済み
+  （製品意味と照合する5テスト。`TestReferenceImplementationNamesMatchProductBuiltins`に3名を追加）。
+- 上流#8748が`HeaderDetailCoverage.Coverage`とcomplete/partial/unestablished分類を復元し、
+  `cmd/tei`のbuild failureは解消した。`go build ./cmd/tei`・`TestDsl*`・契約試験はPASS。
+- `tei dsl`の観測路は、`-decide -json`（判定JSON）、`-script`（`:show`群・`:decide`・`:digest`）、
+  `-workspace`（`workspace.Load`）と、投影済みWorkspace fixtureで実測済み。
+- `cmd/tei`全件は既存suiteの負荷依存timeoutで**NOT COMPLETED**（build不能ではない）。
+- D1のBを選ぶ場合も、`:show`群・`:project`のJSON契約は未固定のままである。`-decide -json`だけが
+  固定済みのJSON形である。
+- D2・D3・D4の状態は下記から変わらない（製品側のSource選択・scope運搬・Data表拡張は未実施）。
+- Role投影は同じではない: file loweringはdata/type/attribute/operator/rule/exampleを、`LoadWorkspace`は
+  製品意味から名指せるrule/rule-subject/exampleの最小形だけを作る。`roles` digestを両者で同一と
+  みなさない（Sourceとkeysが異なる。`TestLoadWorkspaceRolesAreMinimalByDesign`）。
+
+## 継続ゴール（提案。Ownerの直接指示でgoalへ適用する。実行台帳は`DSL_SURFACE_CONTINUATION_GOAL_2026-12-14.md`）
+
+2026-12-14の利用者指示「本作業から継続すべき計画や仕様、他セッションのテーマとの隙間にある
+課題を達成するためのゴールを設定して」を受けた提案文。autocontinueラウンドではgoal編集が
+拒否されるため、本文をここに記録し、利用者の直接ターンで`update_goal`を適用する。
+
+> P0-4．コア・標準データ構造・DSL・Shell（継続＋セッション間ギャップ）
+> TEIの標準データ型・データ構造・演算・意味Role・写像を発展させ、括弧省略Clojure系DSL・
+> 構造マクロ・宣言的記述・型付きデータ操作・Shellを共通基盤へ統合し、少数の基本概念で
+> 広範な要求を表現できることを実証する（関連：#4359、#2619、#2620）。この核心を維持した
+> うえで、本作業から継続すべき計画・仕様と、他セッションのテーマとの隙間にある課題を
+> 次に沿って達成する。
+> 1) Owner判断材料D1〜D4（catalogue JSON契約、.dsl製品Source化、per運搬、Data表Relation）
+>    を受入条件・独立Expected・未実装境界まで確定し、判断を先取りしない。
+> 2) 行集合演算の語彙を製品registryと照合する（#7154のsome-above/some-below等新規実装を
+>    含むBuiltinImplementations照合）。reference側の対応実装または明示的な範囲外記録を
+>    テストで固定する。
+> 3) coverage語彙（complete/partial）と製品のunestablished（#8748）の対応を境界テストと
+>    文書で明示する。
+> 4) NOW道1〜4（#2586実DB読取路、#1119初回利用者手順0〜5）との接続ギャップとして、
+>    射影Workspaceが同じtei validate/tei view経路を通るための受入材料（fixture・独立
+>    Expected・実行手順）を整備する。実DB実行と意味受理はOwner合意に従う。
+> 5) cmd/tei全件の負荷依存timeoutを切り分け、再現可能な完走手順（timeout・隔離・必須PASS
+>    名指し）を記録する。
+> 6) #4169構文参照文書生成・Studio一巡（#4583）との境界を明示する（reference DSLは
+>    製品parserでもStudio入力でもない）。
+> 毎ラウンド、独立worktreeで検証済み進捗と証拠（PASS/NOT RUN/UNVERIFIEDの区別）を残し、
+> 未実施・失敗を成功としない。
+
+### 他セッションのテーマとの隙間（2026-12-14時点）
+
+| 隙間 | 相手セッションのテーマ | 本作業側の現在地 | 次の一歩 |
+| --- | --- | --- | --- |
+| 存在量化子の語彙 | #7154 some-above/some-below/some-outside（targetgen＋実DB相互照合） | **対応済み**: referenceに同じ意味の実装と5テストを追加（現331 PASS） | 製品registry照合テストに3名を固定済み |
+| coverage語彙 | #8748 unestablished（realization/mapping欠落・重複） | **対応済み**: 境界テスト`TestReferenceCoverageVocabularyBoundary`が製品定数と照合し、unestablishedを行集合coverageとして拒否することを固定 | READMEに境界を明記済み |
+| 初回利用者5手順 | #1119 手順0〜5完走、#2586 実DB読取路 | **進展**: 射影one-concept Workspaceが製品`tei validate`を通過（ok/exit 0実測）。relation keyのlocal名修飾と型一致の2バグを修正。実DB経路は未接続 | 実DB受入材料はOwner合意後 |
+| per運搬 | 製品`semantic.Validation`（row-scope規則） | `E_RULE_SCOPE`で明示拒否。推測しない | D3の受入条件を製品側運搬待ちとして固定 |
+| 構文参照文書 | #4169 parser宣言表からの参照文書生成 | **対応済み**: `TestDSLHeadsAreNotProductTopLevelDeclarations`が表と生成文書の両方でDSL頭の不在を固定 | READMEに境界を明記済み |
+| Studio一巡 | #4583 Studio自己生成 | **対応済み**: `TestProductLoaderDoesNotReadDSLFiles`が.dsl非読取を固定（Studio入力でもない） | READMEに境界を明記済み |
+| cmd/tei全件 | 既存suiteの負荷依存timeout | **対応済み**: 完走手順をevidence §2.18に記録（必須PASSコア0.68s・全件は-timeout 25m・DSNゲート・環境依存失敗はclean base再現） | 全件結果はNOT COMPLETEDを成功としない |
+
+## D1. `tei dsl` を `tei commands` のdiscovery catalogueへ載せるか
+
+現状: **載せていない**（`TestDslIsAdvertisedButOutsideTheDiscoveryCatalogue`で固定）。
+usage lineには載るが、catalogueは`tei.cli.discovery/v0`のJSON契約（enveloped/plain）を
+約束する台帳であり、`tei dsl`の出力はテキストである。
+
+| 選択肢 | 影響 | 受入条件 |
+| --- | --- | --- |
+| A. 現状維持（推奨） | 発見可能性はusage lineと`tei dsl -h`のみ。catalogueのJSON契約を汚さない | 現行テストのPASS維持 |
+| B. catalogueへ追加 | 呼び出し側が機械可読に発見できる | `-json`の応答契約（`tei.cli.dsl/v0`）、成功/失敗のenvelope、exit codeの定義、Requiredの機械可読flag名、`tei commands`の説明文更新。別PRで受入試験が必要 |
+
+Bを選ぶ場合、`decide`のJSON形・`examples`のJSON形・`project`の出力形式を先に固定する。
+テキスト出力をそのままenvelopeへ包むだけでは、catalogueの「JSON契約」を満たさない。
+
+### D1のJSON契約案（未実装。Owner判断用）
+
+現状の`-decide -json`は裸の判定オブジェクトを1行出すだけで、envelopeを持たない。
+catalogueへ載せる場合の最小案を次に置く。**この案はまだ実装していない。**
+
+```json
+{
+  "schema": "tei.cli.dsl/v0",
+  "command": "decide",
+  "target": "sales.order_line.quantity_positive",
+  "ok": true,
+  "exit": 0,
+  "data": {
+    "rule": "sales.order_line.quantity_positive",
+    "state": "not-satisfied",
+    "reason": "counterexample-at-row-3",
+    "coverage": "complete"
+  }
+}
+```
+
+- `show`の`data`は、`rules`/`roles`/`operators`/`implementations`/`data`/`types`/`mappings`/
+  `namespace`/`examples`ごとに現在のテキスト行を構造化した配列とする。行の意味はShellの表示と
+  同じで、別の正本を作らない。
+- `rows`／`digest`／`check-examples`は、`data`に現在の構造をそのまま入れる（`digest`は
+  `sha256:<hex>`と`target`）。
+- 失敗は`ok:false`、`exit`はShellの終了コード、`data`は`null`、`error`に
+  `{"code": "...", "message": "..."}`を置く。既存のテキスト出力は変更しない。
+- `project`／`script`は複数行・副作用なしの出力であり、envelopeの`data`へ入れる形を別に決める
+  必要がある。ここでは案を出さない。
+
+この案を採用するかはD1の判断であり、`tei commands`への掲載・JSON Schemaの正本化・
+既存`-json`の破壊的変更を本Surface側で先取りしない。
+
+## D2. `.dsl` Sourceを製品Workspaceの正式入力にするか
+
+現状: **Reference内の候補生成**。製品`workspace.Load`は`.dsl`を読まない。
+CLIは`-file`／`-workspace`のどちらかで明示的に選ぶ。
+
+| 選択肢 | 影響 | 受入条件 |
+| --- | --- | --- |
+| A. 現状維持（推奨） | 製品のSource選択・Language Plugin選択は既存境界のまま | なし（観測路のみ） |
+| B. `internal/dsl`へ移管しLanguage Pluginとして選択 | `.dsl`が製品Sourceになる。第二Parserの禁止とOwner合意が必要 | 既存`authoring_language`のmanifest選択、exact pin、Parser Provider、Source Index、意味受理、独立Expected、実Workspaceでの`.dsl`読取の受入試験 |
+
+Bは「Referenceをruntimeにする」変更であり、#6105/#1251の合意なしに行わない。
+
+**現在の境界固定（D2-A）**: `TestProductLoaderDoesNotReadDSLFiles`が`.dsl`だけのWorkspaceを
+製品Loaderが読まないことを固定し、`TestDSLHeadsAreNotProductTopLevelDeclarations`がDSL頭
+（macro/map/implement）が製品parser表に無いことを固定する。Bへ進む場合の受入試験は次を
+独立Expectedとして要する（未実装・NOT RUN）:
+1. manifestの`authoring_language`選択で`.dsl`が選ばれ、exact pinで版が固定される。
+2. Parser Provider経由で`.dsl`が読まれ、Source Indexにbyte spanで登録される。
+3. 意味受理（validate）が`.dsl`由来の候補を通し、native/authoring射影と同じData/Ruleになる。
+4. 実Workspaceでの`.dsl`読取がCIで毎回走る（必須PASS名指し）。
+これらが揃うまで`.dsl`は観測路の候補生成に留まる。
+
+## D3. row-scope規則の`per <relation>`運搬
+
+現状: 製品`semantic.Validation`は`per` scopeを運ばない（観測）。`LoadWorkspace`は
+scopeを推測せず、row-scope規則に`E_RULE_SCOPE`を返す。
+
+- 選択肢A: 製品側の運搬（Validationへrelation scopeを追加）を待ち、本Surfaceは
+  `RuleDecl.ScopeRelation`を空のまま扱う。**推測より安全**。
+- 選択肢B: 属性接頭辞に一致するrelationが1つだけのときscopeを推論する。**不採用**。
+  別のrelation（同一target）でも一致し、意味が変わり得るため。
+- 受入条件（A）: 製品側でscopeが運搬され、`LoadWorkspace`の再構成試験が同じ
+  `semantic.Validation`からscopeを読めること。未運搬の間はNOT RUNを維持。
+- 現在の境界固定: `TestProjectExamplesAllRowsForARowScopedRule`が、`LoadWorkspace`後の
+  row-scope規則の`ScopeRelation`が空であること（接頭辞から推測しない）と、`CheckExamples`が
+  `E_RULE_SCOPE`を返すことを固定する。製品がscope運搬を実装するとこの表明が変化を検知する。
+
+## D4. Data item tableの列とRelation
+
+現状: attribute/type/requiredのみ受理。description/display/value/max-length/
+immutable/roleは拒否、Relationはnative `data`宣言のみ。
+
+- 拡張する場合は、`data`形式側に属性のdescription/display/value/max-length/
+  immutable/roleを追加し、**製品`ParseDataTable`と製品Loaderの双方**で同じDataへ
+  loweringされることを独立Expectedで確認する。片側だけの拡張はしない。
+- Relation tableの製品Parserは観測できていないため、追加しない。
+
+**現在の境界固定（D4）**: `TestDataTableSourceLowersToTheSameNamespaceAsTheProductLoader`が
+表→data形式→製品Loaderの同値を固定し、`TestAttributeUnknownModifierIsRefused`が未知修飾の
+拒否を、`TestDataTableWithoutRequiredColumn`が必須列欠落の拒否を固定する。拡張する場合の
+受入条件（未実装・NOT RUN）: 属性修飾（description/display/value/max-length/immutable/role）を
+`data`形式側へ追加し、**製品`ParseDataTable`と製品Loaderの双方**が同じDataへloweringすることを
+独立Expectedで確認する（片側だけの拡張はしない）。Relation tableは製品Parserの観測が前提。
+
+## スカラScopeは意味決定が前提（実装候補ではない）
+
+チェックリストはスカラScope（複数関係にまたがる参照・集約の外側）を「次に実装できる候補」に
+置いていたが、製品設計文書（`RULE_NORMAL_FORM_AND_OPERATOR_SIGNATURE_DECISION_2026-11.md`
+ほか）にスカラScopeの定義は**無い**（2026-12-14検索で確認）。定義のない意味を実装することは
+未採用案の確定仕様化にあたるため、**実装候補から意味決定待ちへ分類を改める**。
+
+- 現状の境界: 行スコープ演算は1 relationの行集合を一度に問う（`per <relation>`必須）。
+  複数関係のjoin・集約値の外側参照は実装しない（`E_RULE_SCOPE`／未実装を明示）。
+- 意味決定に必要な問い: (a)スカラ値はどの関係のどの読取から来るか（読取範囲の同一性、
+  §14.2 B-10と同じく一つの判断が二つの読取を混ぜない）、(b)部分読みのスカラ値は
+  どのPolicyで確定するか、(c)空関係のスカラ値は何か。これらは製品側の意味決定
+  （Owner/設計）が前提であり、本Surfaceは決定後に独立Expectedを写す。
+
+## 何を主張しないか
+
+- 意味受理・Owner判断・現在Grant・実Provider Read・`targetgen`生成・Stage1→Stage2・
+  セルフビルドの合格ではない。
+- `tei dsl`の存在を、`.dsl` Sourceの製品採用やcatalogue掲載の同意と解釈しない。
+- clean baseでも`cmd/tei`の全件は環境依存でFAILする（今回の変更に起因しない）。

@@ -11,6 +11,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	"tei/internal/cliops"
 	"tei/internal/studiohost"
 )
 
@@ -33,6 +34,22 @@ type StudioBridge struct {
 	// save is the one-cell Source change. It is nil-safe: without a
 	// -source-write-grant every Accept is refused as not configured.
 	save *studioSourceSave
+	// commandCatalog is the CLI command system loaded by -command-catalog.
+	// nil when Studio started without one; CommandPalette then returns an empty
+	// surface rather than inventing a second command list.
+	commandCatalog *cliops.Catalog
+}
+
+// CommandPalette returns the Studio command surface derived from the CLI
+// command system (#1158, #3420). The Studio names its read-only methods
+// differently from CLI words, so the surface names stay declared; namespace,
+// verb, typed output contract, flags and the command list come from the
+// catalogue the Studio was started with.
+func (b *StudioBridge) CommandPalette() []studiohost.CommandSurface {
+	if b.commandCatalog == nil {
+		return []studiohost.CommandSurface{}
+	}
+	return studiohost.ReadOnlyCommandSurfaces(*b.commandCatalog)
 }
 
 // PlanRequiredCellChange asks the selected Inspector Provider for a one-cell
@@ -232,6 +249,32 @@ func (b *StudioBridge) ExecuteCommandWithReferenceStore(workspaceID, application
 	return b.host.ExecuteCommandWithReferenceStore(workspaceID, applicationID, patternID, capabilityID, inputs, periods, allowed)
 }
 
+// verifyStudioCommandCatalog loads the CLI command system and checks that the
+// Studio read-only surface mirrors commands it still advertises. It fails
+// closed so the Studio and the CLI cannot run with different read contracts.
+func verifyStudioCommandCatalog(path string) error {
+	_, err := loadStudioCommandCatalog(path)
+	return err
+}
+
+// loadStudioCommandCatalog reads and verifies the catalogue, and returns it so
+// the Studio can serve CommandPalette from the same document it checked.
+func loadStudioCommandCatalog(path string) (cliops.Catalog, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return cliops.Catalog{}, err
+	}
+	defer file.Close()
+	catalog, err := cliops.DecodeReader(file)
+	if err != nil {
+		return cliops.Catalog{}, fmt.Errorf("read %s: %w", path, err)
+	}
+	if err := studiohost.VerifyCommandCatalog(catalog); err != nil {
+		return cliops.Catalog{}, err
+	}
+	return catalog, nil
+}
+
 func main() {
 	var paths workspaces
 	var port int
@@ -252,7 +295,17 @@ func main() {
 	var sourceWriteGrant string
 	flag.StringVar(&sourceWriteGrant, "source-write-grant", "", "operator-issued grant file (outside every workspace) that lets Studio save listed Sources")
 	flag.IntVar(&webviewDebugPort, "webview-debug-port", 0, "loopback WebView2 debugging port for desktop smoke checks")
+	var commandCatalogPath string
+	flag.StringVar(&commandCatalogPath, "command-catalog", "", "path to a `tei command-catalog` JSON; when set, the Studio's read-only surface must agree with it or Studio refuses to start")
 	flag.Parse()
+	var studioCatalog *cliops.Catalog
+	if commandCatalogPath != "" {
+		catalog, err := loadStudioCommandCatalog(commandCatalogPath)
+		if err != nil {
+			log.Fatalf("command-catalog disagrees with Studio: %v", err)
+		}
+		studioCatalog = &catalog
+	}
 	// Wails server mode honors WAILS_SERVER_HOST over ServerOptions.Host.
 	// Do not let inherited environment turn this local-only PoC into a public listener.
 	if host, set := os.LookupEnv("WAILS_SERVER_HOST"); set && host != "127.0.0.1" {
@@ -278,7 +331,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	services := []application.Service{application.NewService(&StudioBridge{host: host, save: save})}
+	services := []application.Service{application.NewService(&StudioBridge{host: host, save: save, commandCatalog: studioCatalog})}
 	if token, set := os.LookupEnv(inspectionHTTPTokenEnv); set {
 		api, err := newInspectionHTTPService(host, token)
 		if err != nil {

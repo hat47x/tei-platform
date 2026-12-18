@@ -85,15 +85,53 @@ func main() {
 		fmt.Fprint(os.Stdout, entryHelpText())
 		return
 	}
+	if len(os.Args) == 3 && os.Args[1] == "help" {
+		// P0-2: `tei help <namespace>` lists the command words of one logical
+		// namespace. `tei help` itself stays the entry help above; `help` is not
+		// a dispatched command word, so it is answered before unknown-command
+		// rejection.
+		code, err := runNamespaceHelpCommand(os.Args[2], os.Stdout, os.Stderr)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if len(os.Args) < 2 {
 		flag.Usage()
 		os.Exit(2)
+	}
+	// P0-2: the bare namespace is the namespace's help, and a failed
+	// namespaced spelling names the whole attempt in its diagnostic instead of
+	// truncating it to the namespace word.
+	if len(os.Args) == 3 && (os.Args[2] == "-h" || os.Args[2] == "-help") && isDeclaredNamespaceWord(os.Args[1]) {
+		code, err := runNamespaceHelpCommand(os.Args[1], os.Stdout, os.Stderr)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	// P0-2: accept the namespaced spelling from the catalogue (`tei plugin
+	// lock`) as an alias of the canonical flat command (`tei plugin-lock`).
+	// The rewrite happens before dispatch so every argument path (flags,
+	// -h, envelopes, exit codes) sees exactly the canonical command.
+	if canonical, rest, ok := resolveNamespaceAlias(os.Args[1:]); ok {
+		os.Args = append([]string{os.Args[0], canonical}, rest...)
 	}
 	command := os.Args[1]
 	// Reject an unknown name before any flag requirement. A caller that typed
 	// the wrong command must not be told that -workspace is missing, and the
 	// answer must not depend on which flags were attached.
 	if !isAcceptedCommand(command) {
+		if attempt, ok := failedNamespaceAliasAttempt(os.Args[1:]); ok {
+			rejectUnknownCommand(attempt, os.Stderr)
+			os.Exit(2)
+		}
 		rejectUnknownCommand(command, os.Stderr)
 		os.Exit(2)
 	}
@@ -146,6 +184,16 @@ func main() {
 	}
 	if command == "self-build" {
 		code, err := runSelfBuildCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "dsl" {
+		code, err := runDslCommand(os.Args[2:], os.Stdout)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -372,9 +420,41 @@ func main() {
 		}
 		return
 	}
+	if command == "shell" {
+		// P0-2 (#6920): the reference DSL Shell. It parses its own flags before
+		// the shared FlagSet exists, because each line it runs is a whole command
+		// with its own grammar.
+		code, err := runShellCommand(os.Args[2:], os.Stdout, os.Stderr)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "notebook" {
+		// Interactive data processing: a Markdown document whose fenced `tei`
+		// cells run against one session. It parses its own flags before the
+		// shared FlagSet exists because each cell has its own grammar.
+		code, err := runNotebookCommand(os.Args[2:], os.Stdout, os.Stderr)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "commands" {
 		if len(os.Args) == 3 && (os.Args[2] == "-h" || os.Args[2] == "-help") {
-			io.WriteString(os.Stdout, "usage: tei commands\n\tdiscovery of the selected read-only commands; no arguments\n")
+			io.WriteString(os.Stdout, "usage: tei commands [-all]\n\tdiscovery of the selected read-only commands; no other arguments\n"+cliAllCommandsHelpSuffix)
+			return
+		}
+		// #6961 C3: -all answers the whole dispatch surface as discovery/v1, while
+		// the default document stays the read-only subset v0 for existing callers.
+		if len(os.Args) == 3 && os.Args[2] == "-all" {
+			writeJSON(commandCatalogAll())
 			return
 		}
 		if len(os.Args) != 2 {
@@ -382,6 +462,31 @@ func main() {
 			os.Exit(2)
 		}
 		writeJSON(commandCatalog())
+		return
+	}
+	if command == "command-catalog" {
+		// P0-2: the whole dispatched command system as JSON, derived from the
+		// same lists dispatch reads. It is not the read-only subset `commands`
+		// advertises; see plan/design/CLI_COMMAND_SYSTEM_2026-12.md.
+		code, err := runCommandCatalogCommand(os.Args[2:], os.Stdout, os.Stderr)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "completion" {
+		// P0-2: a completion script generated from `command-catalog`, so a
+		// shell cannot suggest a command the binary refuses.
+		code, err := runCompletionCommand(os.Args[2:], os.Stdout, os.Stderr)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
 		return
 	}
 	jsonValidationRequested := command == "validate" && wantsJSONValidation(os.Args[2:])

@@ -134,6 +134,8 @@ snake_caseへの変換は、大文字の前に`_`を置き、`-`・空白・連�
 go run ./cmd/tei commands
 ```
 
+`tei commands` は読み取り専用として公開している操作の一覧です。全dispatch語は `tei commands -all`（`tei.cli.discovery/v1`）、名前空間・動詞・型付き出力・終了コード表は `tei command-catalog` がJSONで返します。名前空間ごとの語の一覧は `tei help <namespace>`、補完scriptは `tei completion bash|zsh|fish|powershell` で得られます。
+
 結果を記録して後から再現できるようにするには、使った`tei`の識別も一緒に残します。`go build`で作った実行ファイルに対して次を実行すると、埋め込まれたコミット（`vcsRevision`）、未コミット変更の有無（`vcsModified`）、Goのバージョン、OSとCPUの種類が返ります。`-json`の応答は`schemaVersion`・`ok`・`result`を持つJSONの封筒で、これらの識別は`result`の中にあります（応答の版は`tei.cli.version/v1`、識別の記録形式の版は`result.schemaVersion`の`tei.cli.version/v0`）。`-json`を指定しない場合は、識別をテキストで表示します。
 
 ```bash

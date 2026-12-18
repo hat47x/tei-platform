@@ -60,140 +60,44 @@ func refuseArgumentError(command string, err error) {
 	os.Exit(2)
 }
 
-// selectedReadOnlyFlagAllowlist lists, per command, every flag the command
-// reads. commandCatalog advertises the same flags, and a table-driven test
-// keeps the two in agreement. `model catalog` is not listed here because it
-// parses its own arguments instead of the shared FlagSet.
-var selectedReadOnlyFlagAllowlist = map[string][]string{
-	"plugin-inventory":             {"workspace", "world", "environment", "plugin-lock", "plugin", "diagnose"},
-	"plugin-plan":                  {"workspace", "world", "environment", "action", "plugin", "plugin-lock", "target-lock", "source-index"},
-	"plugin-plan-recheck":          {"plan", "workspace", "world", "plugin-lock", "target-lock", "source-index"},
-	"plugin-package-sign":          {"package", "publisher", "key", "out", "signed-at"},
-	"plugin-trust-directory":       {"from", "entry", "out", "added-at"},
-	"plugin-revocation-list":       {"from", "revoked-key", "out", "revoked-at"},
-	"plugin-package-verify":        {"package", "expected-build-plan-fingerprint", "expected-definition-fingerprint", "expected-artifact-digest", "signature", "trusted-key", "trusted-keys", "revocations"},
-	"plugin-package-adoption":      {"package", "workspace", "world", "environment", "expected-build-plan-fingerprint", "signature", "trusted-key", "trusted-keys", "revocations"},
-	"plugin-package-switch":        {"current", "target", "workspace", "world", "environment", "signature", "trusted-key", "trusted-keys", "revocations"},
-	"plugin-catalog-search":        {"workspace", "world", "plugin", "version", "capability-kind", "capability-id", "plugin-feature", "database-provider", "permission-kind", "runtime", "requires-plugin", "term", "catalog-limit"},
-	"plugin-package-conformance":   {"package", "current", "workspace", "world", "environment", "signature", "trusted-key", "trusted-keys", "revocations"},
-	"plugin-dependency-closure":    {"package", "workspace", "world"},
-	"plugin-package-materialize":   {"build-intent", "build-catalog", "out", "write"},
-	"plugin-version-compatibility": {"package"},
-	"plugin-dependency-coupling":   {"package", "workspace", "world"},
-	"plugin-candidate-set":         {"package", "workspace", "world", "capability-kind", "capability-id"},
-	"external-candidates":          {"evidence-path", "tool-version", "observation-id", "relation-id", "expected-evidence-id", "expected-received-digest", "expected-source-revision"},
-	"inspect":                      {"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
-	"inspect-rule-dependencies":    {"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
-	"view":                         {"workspace", "application", "pattern", "package", "format", "command", "input", "execute", "reference-store", "postgres-store", "period-state", "row-limit", "allow-capability", "operation-log", "lifecycle-state", "lifecycle-command", "lifecycle-owner", "lifecycle-generation", "lifecycle-takeover", "environment", "report-book", "report-font", "report-template-place", "report-issued-at", "report-inquiry", "report-delivery-id", "report-delivery-chain", "report-issuance-chain"},
-	"trace": {
-		"workspace", "scope", "subject-kind", "subject-id",
-		"direction", "mode", "offset", "limit", "expected-fingerprint",
-	},
-	"workspace-files":   {"workspace"},
-	"project-index":     {"workspace", "format", "json", "trace", "recorded"},
-	"recipes":           {"workspace", "application"},
-	"settings-sheets":   {"workspace"},
-	"messages":          {"workspace"},
-	"source-index":      {"workspace", "subject-kind", "subject-id"},
-	"okf-bundle":        {"root", "concept", "workspace", "expected-bundle-revision", "max-file-bytes", "max-bundle-bytes", "max-concepts", "project"},
-	"operations-manual": {"root", "workspace", "governance-workspace"},
-	"knowledge-context": {
-		"workspace", "subject-kind", "subject-id", "disclose",
-		"expected-data-design-fingerprint", "expected-disclosure-fingerprint",
-	},
-	"knowledge-qualify": {"workspace", "subject-kind", "subject-id", "qualification-requirements"},
-	"knowledge-review-plan": {"workspace", "subject-kind", "subject-id",
-		"expected-review-plan-fingerprint"},
-	"knowledge-review-handoff": {"workspace", "subject-kind", "subject-id",
-		"qualification-requirements", "expected-review-handoff-fingerprint"},
-	"knowledge-review-disclose": {"workspace", "subject-kind", "subject-id",
-		"review-handoff", "expected-review-handoff-fingerprint", "expected-disclosure-fingerprint"},
-	"knowledge-data-design-candidate-review": {"workspace", "subject-kind", "subject-id",
-		"data-design-candidate-kind", "data-design-candidate-fingerprint",
-		"expected-data-design-fingerprint",
-		"expected-data-design-candidate-evidence-requirement-fingerprint",
-		"expected-data-design-candidate-review-fingerprint"},
-	"adoption-plan": {"workspace", "observed", "aspect", "previous", "candidate-set", "format"},
-	"graph":         {"workspace", "figure", "layout", "width", "height", "padding", "declarations", "graph-op", "to-subject-kind", "to-subject-id", "direction", "depth", "max-depth", "max-paths", "nodes", "subject-kind", "subject-id", "scope", "diagram", "edit", "placement", "layout-ops", "intent"},
-	"version":       {"json"},
-	"validate":      {"workspace", "world", "json"},
-	"decide":        {"workspace", "operator", "values", "records", "format"},
-	"decisions":     {"workspace", "operator", "format"},
-	"world":         {"workspace", "world"},
-	"requirements":  {"workspace", "world"},
-	"run-plan": {
-		"workspace", "run-plan", "input", "period-states", "period-state-file", "run-log",
-		"business-date", "time-zone", "holidays", "output-dsn", "lifecycle", "execute", "application", "operation-input", "store-dsn", "store-confirm", "grant-env",
-		"lookup-binding", "lookup-document", "lookup-operation", "lookup-key-template", "lookup-observed-means",
-	},
-	"plugin-lock":         {"workspace", "world", "environment", "out", "pin-generator"},
-	"plugin-resolve":      {"workspace", "world", "environment", "plugin-lock", "diagnostic-candidates"},
-	"plugin-runtime-plan": {"workspace", "world", "environment", "plugin-lock"},
-	// `three-element` is deliberately absent. Its subcommands parse their own
-	// FlagSets, and `runThreeElementCommand` returns from main() before the
-	// shared FlagSet is built, so no shared allowlist governs its flags. An
-	// entry here advertised a flag set that nothing enforced and that `tei
-	// commands` did not list (#2332 checked the two tables against each other
-	// and failed on exactly that).
-	"rea-evidence": {
-		"analysis-output", "view", "request", "provider-version",
-		"expected-evidence-id", "expected-evidence-fingerprint", "expected-source-revision",
-		"request-out", "tool-path",
-	},
+// selectedReadOnlyFlagAllowlist is derived from the single command declarations
+// (C5): AcceptedFlags is the whole accepted flag set, written once per command.
+// Commands that parse their own FlagSet have no entry; their grammar is named
+// by selfParsedFlagNames. `model catalog` is not listed here because it parses
+// its own arguments instead of the shared FlagSet.
+var selectedReadOnlyFlagAllowlist = declaredAcceptedFlags()
+
+func declaredAcceptedFlags() map[string][]string {
+	out := map[string][]string{}
+	for _, declaration := range declaredCommandDecls() {
+		if len(declaration.AcceptedFlags) == 0 {
+			continue
+		}
+		out[declaration.Name] = append([]string(nil), declaration.AcceptedFlags...)
+	}
+	return out
 }
 
-// repeatableFlags lists the flags that collect several values by design. They
-// are registered with flag.Var rather than flag.String/Int, so repeating them
-// appends instead of overwriting. Every other advertised flag holds one value:
-// a second occurrence would silently replace the first, so it is refused
-// (#3675).
-var repeatableFlags = map[string]map[string]bool{
-	"view":                                   {"input": true, "allow-capability": true},
-	"validate":                               {},
-	"decide":                                 {},
-	"decisions":                              {},
-	"knowledge-context":                      {},
-	"inspect":                                {},
-	"inspect-rule-dependencies":              {},
-	"trace":                                  {},
-	"source-index":                           {},
-	"okf-bundle":                             {},
-	"operations-manual":                      {},
-	"workspace-files":                        {},
-	"recipes":                                {},
-	"settings-sheets":                        {},
-	"messages":                               {},
-	"requirements":                           {},
-	"plugin-lock":                            {},
-	"plugin-resolve":                         {},
-	"plugin-runtime-plan":                    {},
-	"plugin-inventory":                       {},
-	"plugin-plan":                            {},
-	"plugin-package-verify":                  {"trusted-key": true},
-	"plugin-package-adoption":                {},
-	"plugin-package-switch":                  {},
-	"plugin-catalog-search":                  {},
-	"plugin-package-conformance":             {},
-	"plugin-dependency-closure":              {},
-	"plugin-package-materialize":             {},
-	"plugin-version-compatibility":           {},
-	"plugin-dependency-coupling":             {},
-	"plugin-candidate-set":                   {},
-	"knowledge-qualify":                      {},
-	"knowledge-review-plan":                  {},
-	"knowledge-review-handoff":               {},
-	"knowledge-review-disclose":              {},
-	"knowledge-data-design-candidate-review": {},
-	"model catalog":                          {},
-	"model locate":                           {},
-	"model overview":                         {},
-	"model search":                           {},
-	"model document-draft":                   {"section": true},
-	"business-procedure":                     {},
-	"adoption-plan":                          {"observed": true, "format": true},
-	"graph":                                  {"nodes": true},
-	"run-plan":                               {"input": true, "operation-input": true},
-	"external-call":                          {"input": true, "path-param": true, "query-param": true},
+// repeatableFlags is derived from the single command declarations (C5): a
+// declaration's RepeatableFlags is the only list of flags that collect several
+// values by design. They are registered with flag.Var rather than
+// flag.String/Int, so repeating them appends instead of overwriting. Every
+// other advertised flag holds one value: a second occurrence would silently
+// replace the first, so it is refused (#3675). A command with no repeatable
+// flag gets an empty set, which `validateRepeatableArguments` reads the same as
+// "holds one value".
+var repeatableFlags = declaredRepeatableFlags()
+
+func declaredRepeatableFlags() map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	for _, declaration := range declaredCommandDecls() {
+		set := map[string]bool{}
+		for _, flag := range declaration.RepeatableFlags {
+			set[strings.TrimPrefix(flag, "-")] = true
+		}
+		out[declaration.Name] = set
+	}
+	return out
 }
 
 // validateRepeatableArguments refuses a flag that was supplied more than once
@@ -300,94 +204,23 @@ func validateNoEmptyStringArguments(fs *flag.FlagSet, command string) error {
 // comparison (-expected-fingerprint and friends). A path or an output target
 // stays out of this list, because "" there already means "not given" and the
 // command reports its own required-argument error.
-var emptyStringGuardedFlags = map[string]map[string]bool{
-	"external-candidates": {
-		"expected-evidence-id": true, "expected-received-digest": true, "expected-source-revision": true,
-	},
-	"inspect": {
-		"subject-kind": true, "subject-id": true, "workspace": true,
-		"expected-fingerprint": true,
-	},
-	"inspect-rule-dependencies": {
-		"workspace": true, "subject-kind": true, "subject-id": true, "expected-fingerprint": true,
-	},
-	"trace": {
-		"workspace": true, "scope": true, "subject-kind": true, "subject-id": true,
-		"direction": true, "mode": true, "expected-fingerprint": true,
-	},
-	"okf-bundle": {
-		"root": true, "concept": true, "workspace": true,
-		"expected-bundle-revision": true,
-	},
-	"operations-manual": {
-		"root": true, "workspace": true, "governance-workspace": true,
-	},
-	"source-index": {
-		"workspace": true, "subject-kind": true, "subject-id": true,
-	},
-	"workspace-files": {"workspace": true},
-	"project-index":   {"trace": true},
-	"recipes":         {"workspace": true, "application": true},
-	"settings-sheets": {"workspace": true},
-	"messages":        {"workspace": true},
-	"knowledge-context": {
-		"workspace": true, "subject-kind": true, "subject-id": true,
-		"disclose":                         true,
-		"expected-data-design-fingerprint": true,
-		"expected-disclosure-fingerprint":  true,
-	},
-	"knowledge-qualify": {
-		"workspace": true, "subject-kind": true, "subject-id": true,
-		"qualification-requirements": true,
-	},
-	"knowledge-review-plan": {
-		"workspace": true, "subject-kind": true, "subject-id": true,
-		"expected-review-plan-fingerprint": true,
-	},
-	"knowledge-review-handoff": {
-		"workspace": true, "subject-kind": true, "subject-id": true,
-		"qualification-requirements":          true,
-		"expected-review-handoff-fingerprint": true,
-	},
-	"knowledge-review-disclose": {
-		"workspace": true, "subject-kind": true, "subject-id": true,
-		"review-handoff":                      true,
-		"expected-review-handoff-fingerprint": true,
-		"expected-disclosure-fingerprint":     true,
-	},
-	"knowledge-data-design-candidate-review": {
-		"workspace": true, "subject-kind": true, "subject-id": true,
-		"data-design-candidate-kind":                                      true,
-		"data-design-candidate-fingerprint":                               true,
-		"expected-data-design-fingerprint":                                true,
-		"expected-data-design-candidate-evidence-requirement-fingerprint": true,
-		"expected-data-design-candidate-review-fingerprint":               true,
-	},
-	"requirements": {"workspace": true},
-	"adoption-plan": {
-		"workspace": true, "observed": true, "aspect": true, "previous": true,
-		"candidate-set": true, "format": true,
-	},
-	"graph": {
-		"workspace": true, "figure": true, "layout": true,
-		"width": true, "height": true, "padding": true,
-		"declarations": true,
-		"graph-op":     true, "to-subject-kind": true, "to-subject-id": true, "direction": true,
-		"depth": true, "max-depth": true, "max-paths": true, "nodes": true,
-		"subject-kind": true, "subject-id": true, "scope": true, "diagram": true,
-		"edit": true, "placement": true, "layout-ops": true, "intent": true,
-	},
-	"run-plan": {
-		"workspace": true, "run-plan": true, "input": true,
-		"period-states": true, "period-state-file": true, "run-log": true,
-		"business-date": true, "time-zone": true, "holidays": true, "output-dsn": true, "lifecycle": true, "execute": true, "application": true, "operation-input": true, "store-dsn": true, "store-confirm": true, "grant-env": true,
-		"lookup-binding": true, "lookup-document": true, "lookup-operation": true, "lookup-key-template": true, "lookup-observed-means": true,
-	},
-	"plugin-lock": {"workspace": true, "environment": true, "out": true, "pin-generator": true},
-	"plugin-resolve": {
-		"workspace": true, "environment": true, "plugin-lock": true,
-	},
-	"plugin-runtime-plan": {
-		"workspace": true, "environment": true, "plugin-lock": true,
-	},
+// emptyStringGuardedFlags is derived from the single command declarations
+// (C5): EmptyStringGuards names the flags for which an explicit empty string is
+// a different claim than an omitted flag. A command with no entry accepts "" as
+// "not given" and reports its own required-argument error.
+var emptyStringGuardedFlags = declaredEmptyStringGuardedFlags()
+
+func declaredEmptyStringGuardedFlags() map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	for _, declaration := range declaredCommandDecls() {
+		if len(declaration.EmptyStringGuards) == 0 {
+			continue
+		}
+		set := map[string]bool{}
+		for _, flag := range declaration.EmptyStringGuards {
+			set[strings.TrimPrefix(flag, "-")] = true
+		}
+		out[declaration.Name] = set
+	}
+	return out
 }

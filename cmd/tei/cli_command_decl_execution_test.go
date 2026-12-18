@@ -514,12 +514,10 @@ func declExecutionRepeatableCase(t *testing.T, name, flag, packagePath string) (
 // evidence; where the flag's full success path needs infrastructure the case
 // does not build, the note says so.
 //
-// The catalogue derives RepeatableFlags from the declarations, and the
-// declarations currently advertise only view (-input, -allow-capability) and
-// plugin-package-verify (-trusted-key). The implementation's repeatableFlags
-// map knows more repeatable flags than the declarations list; the gap is logged
-// here as evidence, and closing it is a declaration change this test does not
-// make.
+// The implementation's repeatableFlags map is derived from the declarations
+// (C5), so the advertisement and the duplicate refusal read the same list: a
+// repeatable flag a declaration does not list is refused instead of silently
+// accepted.
 func TestCommandDeclExecutionRepeatableFlagAccepted(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and runs the CLI")

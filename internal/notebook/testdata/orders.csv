@@ -1,0 +1,6 @@
+region,product,amount,qty
+East,Alpha,120,2
+West,Beta,80,3
+East,Beta,45,1
+West,Alpha,200,4
+North,Alpha,60,2

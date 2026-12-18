@@ -5,26 +5,22 @@ import (
 	"fmt"
 )
 
-// emptyStringFlagsNotAllowed lists, per command, the string flags whose empty
-// value is a mistake rather than "the caller omitted the flag".
-//
-// The list is deliberately narrow. Many flags default to "" and mean "no input"
-// when the caller leaves them out; their empty value is the same as omitted, so
-// rejecting it would add noise without changing behaviour. The flags below are
-// different: each has a nonempty default or a nonempty-only meaning, and an
-// empty value silently selects a third outcome that matches neither the
-// advertised default nor "absent" (#3605). The MCP reference adapter already
-// rejects these as empty strings, so listing them here is what makes the CLI
-// and MCP answer the same way.
-var emptyStringFlagsNotAllowed = map[string][]string{
-	"trace":                    {"mode", "direction", "expected-fingerprint"},
-	"model catalog":            {"namespace"},
-	"model locate":             {"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
-	"model overview":           {"workspace", "expected-fingerprint"},
-	"model search":             {"workspace", "term", "kind"},
-	"model document-draft":     {"workspace", "subject-kind", "subject-id", "relation-id", "document-kind", "application"},
-	"model document-reconcile": {"workspace", "draft"},
-	"inspect":                  {"subject-kind"},
+// emptyStringFlagsNotAllowed is the self-parsed commands' view of the same
+// declaration field: EmptyStringGuards names the string flags whose empty value
+// is a mistake rather than "the caller omitted the flag". It is derived from
+// the single command declarations (C5); the shared parser's view
+// (emptyStringGuardedFlags) is derived from the same field.
+var emptyStringFlagsNotAllowed = declaredEmptyStringFlagsNotAllowed()
+
+func declaredEmptyStringFlagsNotAllowed() map[string][]string {
+	out := map[string][]string{}
+	for _, declaration := range declaredCommandDecls() {
+		if len(declaration.EmptyStringGuards) == 0 {
+			continue
+		}
+		out[declaration.Name] = append([]string(nil), declaration.EmptyStringGuards...)
+	}
+	return out
 }
 
 // emptyStringFlag returns the first flag in names that the caller passed with

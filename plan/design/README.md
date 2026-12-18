@@ -37,6 +37,10 @@
 | [`INFRASTRUCTURE_COMPOSITION_AND_OPTIONAL_GENERATION_PLUGINS_2026-12.md`](INFRASTRUCTURE_COMPOSITION_AND_OPTIONAL_GENERATION_PLUGINS_2026-12.md) | 非機能要件シートから構成案・構成図・対象別生成物を作り、既存資産を読み戻す参照スライスと、生成器・取り込み器を任意の単位として明示選択する境界。判定は宣言表に基づき測定ではない。生成は配備でなく、取り込みは権威の移転でない。TEIの実行時経路とCapabilityKindの追加は未実装・未決。 |
 | [`INFRASTRUCTURE_COMPOSITION_CAPABILITY_CONTRACT_IMPACT_2026-12.md`](INFRASTRUCTURE_COMPOSITION_CAPABILITY_CONTRACT_IMPACT_2026-12.md) | インフラ構成プラグイン群をApplication Runtime Capabilityではなくauthoring/build toolingのTool Capabilityとして位置づけ、#951のgeneric Capability Contractの五つの面・移行状態（R0→R1→R2→P1）・AV-01〜05・Owner判断へ対応づける設計影響分析。production schema・CapabilityKind・Lock・Grantは変更しない。 |
 | [`REPORT_MEDIA_EXPANSION_FROM_STANDARD_DATA_2026-12.md`](REPORT_MEDIA_EXPANSION_FROM_STANDARD_DATA_2026-12.md) | 帳票・Excel・PDF・印刷・書籍を、解決済み投影から作る媒体中立の文書と二つの媒体Rendererへ分ける設計。改ページ・見出し繰返しは宣言を写し、空と未取得を区別し、書体が運べない文字は拒否する。`tei view -format xlsx\|pdf`の初版が動く（#3815/#1130/#5846/#3827/#5864、実装中）。 |
+| [`NOTEBOOK_INTERACTIVE_DATA_PROCESSING_2026-12.md`](NOTEBOOK_INTERACTIVE_DATA_PROCESSING_2026-12.md) | `tei notebook` の試行面（Markdown/`.ipynb` セル、`-repl`、表変換・集約・統計・図・SQL・read-only `cli()`、1表1シートXLSX、単体分析アプリ、`-promote` の再現成果物）と、試行から正式アプリへの引渡しの設計。 |
+| [`NOTEBOOK_AUTHORITY_BOUNDARY_DECISION_2026-12.md`](NOTEBOOK_AUTHORITY_BOUNDARY_DECISION_2026-12.md) | `cli()`/`sql()` の権限境界。grant で read-only 許可表を広げない、子プロセスへ grant を合成しない、plugin 宣言への自動追随、観測は `-json` transcript とする決定。 |
+| [`DSL_CLI_JSON_AND_SESSION_CONTRACT_DECISION_2026-12.md`](DSL_CLI_JSON_AND_SESSION_CONTRACT_DECISION_2026-12.md) | `tei dsl -json` の v0 契約（raw decision + exit code）と、session server/cache を notebook の `-repl` と重複させない決定案。3入口の境界試験と未決を記録。 |
+| [`NOTEBOOK_AND_DSL_CONVERGENCE_PLAN_2026-12.md`](NOTEBOOK_AND_DSL_CONVERGENCE_PLAN_2026-12.md) | notebook を P0-2 CLI統合・P0-4 DSL Surface・P0-3 plugin CLI・P0-6 target・Report media・authz/観測へ合流させる収束計画。台帳・全入口・DSL意味のlowering・shell/dsl/notebook境界・`tei dsl -json`・権限境界・PDF/帳票・実Consumer受領・main統合の受入を定める。 |
 | [`BOOK_LAYOUT_CONTRACT_2026-12.md`](BOOK_LAYOUT_CONTRACT_2026-12.md) | 書籍版面の付番（章・頁・目次・索引・奥付・継続）を一走りの版面計算から答える契約。三つの答えが食い違う構造を持たない。索引の印字と前付・柱、束ねの判断は未実装（#3815/#1130）。 |
 | [`DATA_MODEL_PHYSICAL_DB_ROUNDTRIP_2026-12.md`](DATA_MODEL_PHYSICAL_DB_ROUNDTRIP_2026-12.md) | データモデルと物理DBの往復（差分検出・変更の分類・スキーマ変更・データ移行・逆解析・互換性）の層境界と、各層が判定しないことの書き分け。実装済み入口と未実装判定を分けて記す。 |
 | [`DERIVED_PROJECTIONS_RUNTIME_AND_MIGRATION_ACCEPTANCE_2026-11.md`](DERIVED_PROJECTIONS_RUNTIME_AND_MIGRATION_ACCEPTANCE_2026-11.md) | 設計書・図・帳票・実ロード版・DB移行に加え、Web／API／一括取込の更新Intent、開示、NULL・省略、確定・採番同期の受入を既存Scenarioへつなぐ横断計画（実装前）。 |
@@ -160,6 +164,8 @@ evocation-freshness\（供給された一覧が今も正しいか）は notEstab
 | [`CLI_C2_DISCLOSURE_BOUNDARY_DESIGN.md`](CLI_C2_DISCLOSURE_BOUNDARY_DESIGN.md) | CLIのinspect・traceで、開示してよい内容を既存のAuthorization Capabilityで判定する境界の設計候補（[GitHub #1178](https://github.com/hat47x/tei-platform/issues/1178)） |
 | [`CLI_JSON_OUTPUT_CONTRACT_2026-10.md`](CLI_JSON_OUTPUT_CONTRACT_2026-10.md) | `tei commands`が広告する読取りコマンドのJSON出力の現状一覧、`tei.cli.*/v0`の互換変更の区別の規則案、schemaVersion追加と失敗時形式の決定案（[GitHub #2354](https://github.com/hat47x/tei-platform/issues/2354)、提案中） |
 | [`CLI_FIRST_INTERFACE_DESIGN.md`](CLI_FIRST_INTERFACE_DESIGN.md) | CLIを主入口とし、画面・API・CLIで共通にする意味（対象ID・版・検証結果・受理の成否など）を分けるインターフェース設計の初期案 |
+| [`CLI_COMMAND_SYSTEM_2026-12.md`](CLI_COMMAND_SYSTEM_2026-12.md) | CLIの全dispatch語を名前空間・共通動詞・型付き出力・補完・終了コードの単一台帳（`tei command-catalog`／`tei completion`）へ導出し、DSL Shell・Studio・MCP・外部AIが同じ語彙を読む土台を定める設計（[#6920](https://github.com/hat47x/tei-platform/issues/6920)・[#1158](https://github.com/hat47x/tei-platform/issues/1158)・[#6961](https://github.com/hat47x/tei-platform/issues/6961)、一部実装） |
+| [`CROSS_SESSION_CLI_CONVERGENCE_2026-12-13.md`](CROSS_SESSION_CLI_CONVERGENCE_2026-12-13.md) | P0-2完了後に、並行セッションのP0-4 `tei dsl`／DSL shellとP0-6 target検証flagを、単一command宣言・台帳・補完・終了コード・シェル境界へ収束させる決定記録と統合手順 |
 | [`CORDIS_CONTINUOUS_PLUGIN_UPDATE_EVALUATION_2026-10.md`](CORDIS_CONTINUOUS_PLUGIN_UPDATE_EVALUATION_2026-10.md) | Cordis由来の合成機構とTEIプラグインの継続更新の比較検討記録（[ADR-0032](../adr/0032-composition-kernel-replacement.md)で前提が置き換えられた） |
 | [`CORE_SUBPROJECT_ISOLATION_PROBE_2026-10.md`](CORE_SUBPROJECT_ISOLATION_PROBE_2026-10.md) | 合成基盤を独立して構築できるかを確かめる局所的な検証手順（[ADR-0033](../adr/0033-core-and-plugin-subprojects.md)に関連） |
 | [`CRITICAL_LOWERING_CONTRACT_DESIGN.md`](CRITICAL_LOWERING_CONTRACT_DESIGN.md) | 宣言からTargetの実現へ段階的に接続するCritical Lowering契約の候補 |
@@ -424,6 +430,8 @@ S1 realistic intent / candidate frontier
 | [`STANDARD_GRAPH_OPERATIONS_AND_VIEW_SEPARATION_2026-12.md`](STANDARD_GRAPH_OPERATIONS_AND_VIEW_SEPARATION_2026-12.md) | 標準グラフ（`tei.modelref.v0`）の近傍・到達閉包・単純経路・次数・誘導部分グラフ・和結合と、意味投影／配置を分けた図への射影（隠れた欠落を Loss として明示）。Go 参照実装と単体試験のみで、CLI・Studio・製品図法の採用は未実施。 |
 | [`NODE_EDIT_SESSION_LAYOUT_AND_PROPOSAL_SEPARATION_2026-12.md`](NODE_EDIT_SESSION_LAYOUT_AND_PROPOSAL_SEPARATION_2026-12.md) | ノードベース編集を配置の編集と意味の提案に型で分け、配置は受理を要さず意味の変更は提案に留めて sourceWrites を空にする編集セッション（stale 判定・原子的適用・配置のみの Undo）。Go 参照実装と単体試験のみで、画面・Source 書込み・受理接続は未実施。 |
 | [`GRAPH_CLI_READ_ONLY_SURFACE_2026-12.md`](GRAPH_CLI_READ_ONLY_SURFACE_2026-12.md) | `tei graph` として、図法への投影と任意の配置を読み取り専用のCLI面に出す。図法ごとの Loss を返し、未知の図法は読み込み前の引数エラーにする。実参照Workspaceでの実測つき、Studio・書込み・受理は未接続。 |
+| [`DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md`](DSL_SURFACE_ACCEPTANCE_AND_CLI_BOUNDARY_2026-12-13.md) | P0-4 DSL Surfaceの受入境界と`tei dsl`のCLI掲載・終了コード・シェル境界の判断材料（採用・受理・Owner判断ではない）。reference `tei-dsl-surface` の実測と未決D1〜D4を記録する。 |
+| [`DSL_SURFACE_CONTINUATION_GOAL_2026-12-14.md`](DSL_SURFACE_CONTINUATION_GOAL_2026-12-14.md) | P0-4 DSL Surfaceの継続ゴール: 少数の概念で複数の要求族を表す統合fixtureと手書きExpected、残る受入条件とP0-2統合（`tei dsl`の台帳・終了コード・シェル境界）への引渡しを記録する |
 | [`HASH_DERIVED_ID_SCHEME_DESIGN_2026-11.md`](HASH_DERIVED_ID_SCHEME_DESIGN_2026-11.md) | （追記） |
 
 判定段階の前に確定していない領域について、先回りして設計文書は作りません。

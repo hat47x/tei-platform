@@ -1,4 +1,4 @@
-name: TEI 実PostgreSQL未実行スイートの検証
+﻿name: TEI 実PostgreSQL未実行スイートの検証
 
 # #3681: 実PostgreSQLを前提にしながら、どのworkflowからも環境変数を設定されて
 # いなかった4系統を、使い捨てのservice containerで実行する。
@@ -9,6 +9,7 @@ on:
     branches: [main]
     types: [opened, reopened, synchronize, ready_for_review]
     paths:
+      - 'internal/notebook/**'
       - 'internal/database/providers/postgres/**'
       - 'internal/database/sqlgen/**'
       - 'internal/command/lifecyclepg/**'
@@ -66,6 +67,8 @@ on:
       - 'cmd/tei/destination_order_runtime_pg_test.go'
       - 'cmd/tei/operator_multi_input_pg_test.go'
       - 'cmd/tei/row_scoped_operator_pg_test.go'
+      - 'cmd/tei/cli_query_convergence_pg_test.go'
+      - 'reference/tei-dsl-surface/**'
       - 'cmd/tei/view_row_count_test.go'
       - 'cmd/tei/screen_key_column_real_db_test.go'
       - 'cmd/tei/destination_data_form_independent_pg_test.go'
@@ -219,6 +222,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'internal/notebook/**'
       - 'internal/database/providers/postgres/**'
       - 'internal/database/sqlgen/**'
       - 'internal/saveunit/**'
@@ -249,6 +253,8 @@ on:
       - 'cmd/tei/destination_order_runtime_pg_test.go'
       - 'cmd/tei/operator_multi_input_pg_test.go'
       - 'cmd/tei/row_scoped_operator_pg_test.go'
+      - 'cmd/tei/cli_query_convergence_pg_test.go'
+      - 'reference/tei-dsl-surface/**'
       - 'cmd/tei/view_row_count_test.go'
       - 'cmd/tei/screen_key_column_real_db_test.go'
       - 'cmd/tei/destination_data_form_independent_pg_test.go'
@@ -519,6 +525,8 @@ jobs:
       # database of its own.
       TEI_CONCERN_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_concern_e2e?sslmode=disable
       TEI_CONCERN_PG_CONFIRM_ISOLATED: tei_concern_e2e
+      TEI_NOTEBOOK_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_notebook_e2e?sslmode=disable
+      TEI_NOTEBOOK_PG_CONFIRM_ISOLATED: tei_notebook_e2e
       TEI_VIEW_BROWSER_BINARY: google-chrome
       PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
@@ -569,6 +577,7 @@ jobs:
             cmd/tei/realization_unreachable_real_db_test.go \
             cmd/tei/operator_multi_input_pg_test.go \
             cmd/tei/row_scoped_operator_pg_test.go \
+            cmd/tei/cli_query_convergence_pg_test.go \
             cmd/tei/view_row_count_test.go \
             cmd/tei/screen_key_column_real_db_test.go \
             cmd/tei/typed_absent_mapping_real_db_test.go \
@@ -647,10 +656,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for name in tei_command_e2e tei_command_pg_e2e tei_standard_crud_e2e tei_expected_state_e2e tei_web_scoped_e2e tei_org_axis_e2e tei_destination_order_e2e tei_fixture tei_saveunit_e2e tei_validation_read_e2e tei_concern_e2e tei_etl_quality_e2e tei_three_element_e2e tei_acq_obs_e2e tei_concurrent_e2e tei_adapter_e2e tei_create_e2e tei_relation_query_e2e tei_function_call_e2e tei_studio_e2e; do
+          for name in tei_command_e2e tei_command_pg_e2e tei_standard_crud_e2e tei_expected_state_e2e tei_web_scoped_e2e tei_org_axis_e2e tei_destination_order_e2e tei_fixture tei_saveunit_e2e tei_validation_read_e2e tei_concern_e2e tei_etl_quality_e2e tei_three_element_e2e tei_acq_obs_e2e tei_concurrent_e2e tei_adapter_e2e tei_create_e2e tei_notebook_e2e tei_relation_query_e2e tei_function_call_e2e tei_studio_e2e; do
             docker exec "${{ job.services.postgres.id }}" \
               psql -v ON_ERROR_STOP=1 -U tei -d postgres -c "CREATE DATABASE ${name}"
           done
+
+      - name: Notebookの数値列を実PostgreSQLで検証
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${TEI_NOTEBOOK_PG_DSN:-}"
+          test "${TEI_NOTEBOOK_PG_CONFIRM_ISOLATED:-}" = tei_notebook_e2e
+          log="$RUNNER_TEMP/notebook-postgres.log"
+          go test -count=1 -v -timeout 10m ./internal/notebook | tee "$log"
+          grep -Eq -- '^--- PASS: TestSQLPostgresReadsNumericColumns \(' "$log" || {
+            echo "Notebook real PostgreSQL numeric test did not PASS" >&2
+            exit 1
+          }
 
       - name: 実PostgreSQLの試験を実行
         shell: bash
@@ -882,7 +904,10 @@ jobs:
             ./internal/driver/queryruntime/postgres | tee -a "$log"
           # plan/NOW.md road item 5: a rule decided by the multi-input operator
           # must be answered for rows that actually came from PostgreSQL.
-          go test -count=1 -v -timeout 10m -run '^TestMultipleInputOperatorDecidesRealPostgresRows$|^TestMultipleInputOperatorDataRangeIsAnEvaluationError$|^TestMultipleInputOperatorWithoutASelectionIsRefused$|^TestRowScopedOperatorRuleIsAnsweredPerRelationFromPostgres$|^TestTheViewStatesHowManyRowsItRead$|^TestTheGeneratedScreenNamesEachRowByItsKey$|^TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead$' ./cmd/tei | tee -a "$log"
+          # BEGIN generated: ci-selection run "^TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead$|^TestDslAndNotebookEvaluateObservedPostgresQuantities$|^TestMultipleInputOperatorDataRangeIsAnEvaluationError$|^TestMultipleInputOperatorDecidesRealPostgresRows$|^TestMultipleInputOperatorWithoutASelectionIsRefused$|^TestRowScopedOperatorRuleIsAnsweredPerRelationFromPostgres$|^TestTheGeneratedScreenNamesEachRowByItsKey$|^TestTheViewStatesHowManyRowsItRead$"
+          go test -count=1 -v -timeout 10m -run '^TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead$|^TestDslAndNotebookEvaluateObservedPostgresQuantities$|^TestMultipleInputOperatorDataRangeIsAnEvaluationError$|^TestMultipleInputOperatorDecidesRealPostgresRows$|^TestMultipleInputOperatorWithoutASelectionIsRefused$|^TestRowScopedOperatorRuleIsAnsweredPerRelationFromPostgres$|^TestTheGeneratedScreenNamesEachRowByItsKey$|^TestTheViewStatesHowManyRowsItRead$' \
+            ./cmd/tei | tee -a "$log"
+          # END generated: ci-selection run "^TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead$|^TestDslAndNotebookEvaluateObservedPostgresQuantities$|^TestMultipleInputOperatorDataRangeIsAnEvaluationError$|^TestMultipleInputOperatorDecidesRealPostgresRows$|^TestMultipleInputOperatorWithoutASelectionIsRefused$|^TestRowScopedOperatorRuleIsAnsweredPerRelationFromPostgres$|^TestTheGeneratedScreenNamesEachRowByItsKey$|^TestTheViewStatesHowManyRowsItRead$"
           go test -count=1 -v -timeout 10m -run 'TestPostgresReadRunnerAnswersTheRowsPostgreSQLReturned' \
             ./tools/reference-first-web-target | tee -a "$log"
           # Road item 2's remaining half: the page a browser opens must carry
@@ -1105,6 +1130,11 @@ jobs:
             'TestDeclaredWrongDatabase'
             'TestDesiredSchemaSQLCreatesTheTableTheReadNeeds'
             'TestDestinationOrderChangeReadViaCLIFromPostgres'
+            'TestDslAndNotebookEvaluateObservedPostgresQuantities'
+            'TestDslAndNotebookEvaluateObservedPostgresQuantities/1001'
+            'TestDslAndNotebookEvaluateObservedPostgresQuantities/1002'
+            'TestDslAndNotebookEvaluateObservedPostgresQuantities/1002_limited'
+            'TestDslAndNotebookEvaluateObservedPostgresQuantities/1003_empty'
             'TestEnvironmentDateInputReadsRealPostgresRows'
             'TestEnvironmentDateInputReadsRealPostgresRows/2026-04-01'
             'TestEnvironmentDateInputReadsRealPostgresRows/2026-05-01'

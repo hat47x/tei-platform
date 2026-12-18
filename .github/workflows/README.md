@@ -75,7 +75,7 @@
 | [`tei-person-link-postgres-ci.yml`](tei-person-link-postgres-ci.yml) | TEI Person Link 実PostgreSQL検証 | `pull_request`, `push` | はい |
 | [`tei-planning-cpm-ci.yml`](tei-planning-cpm-ci.yml) | TEI Planning CPM Reference CI | `pull_request`, `push` | はい |
 | [`tei-plugin-signature-real-pg-ci.yml`](tei-plugin-signature-real-pg-ci.yml) | TEI プラグイン署名・導入経路の実PostgreSQL往復 | `pull_request` | はい |
-| [`tei-postgres-unrun-suites-ci.yml`](tei-postgres-unrun-suites-ci.yml) | TEI 実PostgreSQL未実行スイートの検証 | `pull_request`, `push`, `workflow_dispatch` | はい |
+| [`tei-postgres-unrun-suites-ci.yml`](tei-postgres-unrun-suites-ci.yml) | (no name field) | `pull_request`, `push`, `workflow_dispatch` | はい |
 | [`tei-product-skill-qualification.yml`](tei-product-skill-qualification.yml) | TEI Product Skill bounded qualification | `pull_request`, `push`, `workflow_dispatch` | はい |
 | [`tei-project-advice-authority-ci.yml`](tei-project-advice-authority-ci.yml) | TEI 案件補助・Runtime Authority境界参照検証 | `pull_request` | はい |
 | [`tei-query-nullability-postgres-ci.yml`](tei-query-nullability-postgres-ci.yml) | TEI Query入力NULLの実PostgreSQL証拠 | `pull_request` | はい |

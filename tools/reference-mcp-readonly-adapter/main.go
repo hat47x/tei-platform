@@ -24,7 +24,9 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"unicode"
 
+	"tei/internal/cliops"
 	"tei/internal/modelref"
 	"tei/internal/operations"
 	"tei/internal/sourceindex"
@@ -127,17 +129,199 @@ type tool struct {
 	InputSchema map[string]any `json:"inputSchema"`
 }
 
+// mcpToolCLICommand maps each advertised tool to the CLI command that performs
+// the same operation. The mapping is declared, not derived by a string
+// transform, because the two surfaces name operations differently
+// (`model catalog` vs `tei_model_catalog`).
+var mcpToolCLICommand = map[string]string{
+	"tei_model_catalog":  "model catalog",
+	"tei_model_locate":   "model locate",
+	"tei_model_overview": "model overview",
+	"tei_inspect":        "inspect",
+	"tei_trace":          "trace",
+	"tei_validate":       "validate",
+}
+
+// servedTools is the tool list the running server advertises. It is nil until
+// -command-catalog supplies the catalogue; then main replaces the static
+// templates with schemas derived from it (#3420). currentTools keeps tools/list
+// and tools/call reading one list, so the advertised contract and the accepted
+// arguments cannot disagree.
+var servedTools []tool
+
+func currentTools() []tool {
+	if servedTools != nil {
+		return servedTools
+	}
+	return toolList()
+}
+
+// verifyToolsAgainstCatalog checks the adapter's hand-written tool definitions
+// against the CLI's machine-readable command system: the command exists, is
+// advertised read-only, has the response version the tool claims, and accepts
+// exactly the input properties and closed value sets the tool advertises.
+// It is used by the opt-in -command-catalog startup check and by the parity
+// test, so the runtime and the test share one implementation.
+func verifyToolsAgainstCatalog(tools []tool, catalog cliops.Catalog) error {
+	for _, advertised := range tools {
+		command, ok := mcpToolCLICommand[advertised.Name]
+		if !ok {
+			return fmt.Errorf("tool %q has no CLI command mapping", advertised.Name)
+		}
+		entry, found := cliops.LookupCommand(catalog, command)
+		if !found {
+			return fmt.Errorf("tool %q maps to %q, which the command catalogue does not list", advertised.Name, command)
+		}
+		if !entry.Advertised || entry.Effect != "read-only" {
+			return fmt.Errorf("%q must be advertised read-only, got advertised=%v effect=%q", command, entry.Advertised, entry.Effect)
+		}
+		if !strings.Contains(advertised.Description, "`tei "+command) {
+			return fmt.Errorf("tool %q description does not name `tei %s`", advertised.Name, command)
+		}
+		properties, ok := advertised.InputSchema["properties"].(map[string]any)
+		if !ok {
+			return fmt.Errorf("tool %q has no properties object", advertised.Name)
+		}
+		required := catalogStringSet(advertised.InputSchema["required"])
+		for propertyName, raw := range properties {
+			flag := catalogCLIFlagForArgument(propertyName)
+			if !catalogStringSetContains(entry.RequiredFlags, flag) && !catalogStringSetContains(entry.OptionalFlags, flag) {
+				return fmt.Errorf("tool %q accepts %q, but `tei %s` does not read -%s", advertised.Name, propertyName, command, flag)
+			}
+			if required[propertyName] && !catalogStringSetContains(entry.RequiredFlags, flag) {
+				return fmt.Errorf("tool %q requires %q, but `tei %s` does not require -%s", advertised.Name, propertyName, command, flag)
+			}
+			property, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			values, hasEnum := catalogStringList(property["enum"])
+			if !hasEnum {
+				continue
+			}
+			catalogValues, ok := entry.ArgumentValues[flag]
+			if !ok {
+				return fmt.Errorf("tool %q advertises an enum for %q, but `tei %s` advertises no value set for -%s", advertised.Name, propertyName, command, flag)
+			}
+			if !catalogSameStringSet(values, catalogValues) {
+				return fmt.Errorf("tool %q enum for %q = %v, `tei %s` advertises %v", advertised.Name, propertyName, values, command, catalogValues)
+			}
+		}
+	}
+	return nil
+}
+
+// catalogCLIFlagForArgument maps an MCP argument name to the CLI flag it names
+// (subjectKind -> subject-kind).
+func catalogCLIFlagForArgument(name string) string {
+	var out strings.Builder
+	for index, r := range name {
+		if unicode.IsUpper(r) {
+			if index > 0 {
+				out.WriteByte('-')
+			}
+			out.WriteRune(unicode.ToLower(r))
+			continue
+		}
+		out.WriteRune(r)
+	}
+	return out.String()
+}
+
+func catalogStringSet(raw any) map[string]bool {
+	values, _ := catalogStringList(raw)
+	set := map[string]bool{}
+	for _, value := range values {
+		set[value] = true
+	}
+	return set
+}
+
+// catalogStringList accepts either the []string a schema literal carries or the
+// []any a JSON round-trip produces.
+func catalogStringList(raw any) ([]string, bool) {
+	switch typed := raw.(type) {
+	case []string:
+		return typed, true
+	case []any:
+		out := make([]string, 0, len(typed))
+		for _, item := range typed {
+			value, ok := item.(string)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, value)
+		}
+		return out, true
+	}
+	return nil, false
+}
+
+func catalogStringSetContains(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
+func catalogSameStringSet(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	sortedLeft := append([]string(nil), left...)
+	sortedRight := append([]string(nil), right...)
+	sort.Strings(sortedLeft)
+	sort.Strings(sortedRight)
+	for index := range sortedLeft {
+		if sortedLeft[index] != sortedRight[index] {
+			return false
+		}
+	}
+	return true
+}
+
 func main() {
 	workspace := flag.String("workspace", "", "TEI workspace directory fixed for this adapter process")
+	commandCatalog := flag.String("command-catalog", "", "path to a `tei command-catalog` JSON; when set, advertised tools must agree or the adapter refuses to start")
 	flag.Parse()
 	if *workspace == "" {
 		fmt.Fprintln(os.Stderr, "reference-mcp-readonly-adapter requires -workspace")
 		os.Exit(2)
 	}
+	if *commandCatalog != "" {
+		// Derive the advertised schemas from the catalogue instead of trusting
+		// the hand-written templates (#3420); a disagreement in either direction
+		// stops startup.
+		derived, err := loadServedTools(*commandCatalog)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "command-catalog disagrees with this adapter: %v\n", err)
+			os.Exit(2)
+		}
+		servedTools = derived
+	}
 	if err := serve(os.Stdin, os.Stdout, *workspace); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+// checkCommandCatalog loads the CLI command system and verifies the adapter's
+// tool definitions against it. It fails closed: a document the adapter cannot
+// read or a disagreement both stop startup, so the two entrances cannot run
+// with different contracts (#1158).
+func checkCommandCatalog(path string) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	catalog, err := cliops.DecodeReader(file)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", path, err)
+	}
+	return verifyToolsAgainstCatalog(toolList(), catalog)
 }
 
 // maxRequestBytes bounds one request line. A larger line is refused as an
@@ -304,7 +488,7 @@ func handle(request rpcRequest, workspace string) rpcResponse {
 	case "ping":
 		response.Result = map[string]any{}
 	case "tools/list":
-		response.Result = map[string]any{"tools": toolList()}
+		response.Result = map[string]any{"tools": currentTools()}
 	case "tools/call":
 		result, err := callTool(request.Params, workspace)
 		if err != nil {
@@ -468,7 +652,7 @@ func declaredArguments(tool tool) []string {
 
 // toolByName finds an advertised tool.
 func toolByName(name string) (tool, bool) {
-	for _, candidate := range toolList() {
+	for _, candidate := range currentTools() {
 		if candidate.Name == name {
 			return candidate, true
 		}

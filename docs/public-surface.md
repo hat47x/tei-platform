@@ -27,7 +27,7 @@ go build -o tei ./cmd/tei
 ./tei validate -workspace reference/workspace -json
 ```
 
-`tei commands` は**すべてのコマンドの一覧ではありません**。`scope` が `selected-read-only-commands` の場合は、読み取りや事前確認に使える入口を選んだ一覧です。同じコマンドのすべての実行モードが読み取り専用とは限りません。全体のコマンド名は `tei -h` で、各コマンドの引数は `tei <command> -h` で確認してください。
+`tei commands` は**すべてのコマンドの一覧ではありません**。既定の `scope` が `selected-read-only-commands` の場合は、読み取りや事前確認に使える入口を選んだ一覧です。同じコマンドのすべての実行モードが読み取り専用とは限りません。全dispatch語は `tei commands -all`（`tei.cli.discovery/v1`）と `tei command-catalog`（`tei.cli.command-catalog/v0`、名前空間・動詞・型付き出力・終了コード表）で読めます。各コマンドの引数は `tei <command> -h`、名前空間ごとの語の一覧は `tei help <namespace>`（例: `tei help plugin`）で確認してください。
 
 `tei -h` と `tei help` は全体のヘルプを標準出力へ出して終了コード0を返します（[#6612](https://github.com/hat47x/tei-platform/issues/6612)）。新しい作業領域を作る場合は `tei init -h` を参照してください。
 

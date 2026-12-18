@@ -185,23 +185,30 @@ const (
 // (tools/reference-critical-path-evidence-audit/live-r1-smoke.mjs) digests its
 // stdout bytes against the accepted derived World, so wrapping it is a
 // separate contract decision recorded on #2354.
-func isResultEnvelopeCommand(command string) bool {
-	switch command {
-	case "workspace-files", "project-index", "source-index", "requirements", "okf-bundle", "operations-manual",
-		"plugin-lock", "plugin-resolve", "plugin-runtime-plan", "plugin-inventory",
-		"plugin-plan", "plugin-plan-recheck", "plugin-package-sign", "plugin-trust-directory", "plugin-revocation-list", "plugin-package-verify", "plugin-package-adoption", "plugin-package-switch",
-		"plugin-catalog-search", "plugin-package-conformance", "plugin-dependency-closure",
-		"plugin-package-materialize", "plugin-version-compatibility", "plugin-dependency-coupling",
-		"plugin-candidate-set",
-		"run-plan",
-		"knowledge-context", "knowledge-qualify",
-		"knowledge-review-plan", "knowledge-review-handoff",
-		"knowledge-review-disclose", "knowledge-data-design-candidate-review",
-		"rea-evidence", "recipes", "adoption-plan", "graph",
-		"settings-sheets", "messages", "target", "target-readers", "migration-apply":
-		return true
+// resultEnvelopeCommands is derived from the single command declarations (C5):
+// ResultEnvelope marks the commands that wrap their output in the shared result
+// envelope (#2354). The auxiliary declarations carry the unadvertised commands
+// whose grammar is not migrated yet, so the envelope answer still comes from a
+// declaration rather than a second switch.
+var resultEnvelopeCommands = declaredResultEnvelopeCommands()
+
+func declaredResultEnvelopeCommands() map[string]bool {
+	out := map[string]bool{}
+	for _, declaration := range declaredCommandDecls() {
+		if declaration.ResultEnvelope {
+			out[declaration.Name] = true
+		}
 	}
-	return false
+	for _, declaration := range envelopeAuxiliaryCommandDecls() {
+		if declaration.ResultEnvelope {
+			out[declaration.Name] = true
+		}
+	}
+	return out
+}
+
+func isResultEnvelopeCommand(command string) bool {
+	return resultEnvelopeCommands[command]
 }
 
 // versionResponseSchemaVersion is the schemaVersion of the `version -json`
@@ -249,15 +256,11 @@ func resultSchemaVersion(command string) string {
 }
 
 // envelopeExitCode maps an error.code to the process exit code for the
-// result envelope. This is the beginning of #6961 C4. Codes outside this
-// table still have call-site exceptions, such as STALE_SNAPSHOT in trace.
+// result envelope. The decision lives in one table, cliExitCodeRules
+// (cli_command_system.go, #6961 C4 / P0-2), so a new failure code is added
+// once and every envelope path and `tei command-catalog` agree about it.
 func envelopeExitCode(code string) int {
-	switch code {
-	case "SUBJECT_NOT_FOUND", "SUBJECT_AMBIGUOUS":
-		return 1
-	default:
-		return 2
-	}
+	return failureExitCode(code)
 }
 
 func resultEnvelope(command, mode string, result any) cliResultEnvelope {

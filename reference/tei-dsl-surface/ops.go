@@ -1,0 +1,700 @@
+package dslsurface
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"os"
+	"strings"
+	"time"
+
+	"tei/internal/semantic"
+)
+
+// State is the three-valued answer the typed evaluator reports. It is not the
+// product evaluator's Decision type: this reference exists to show that one
+// canonical operation can be read from several surfaces, and it says so
+// explicitly instead of borrowing the product's acceptance status.
+const (
+	StateSatisfied    = "satisfied"
+	StateNotSatisfied = "not-satisfied"
+	StateUndecided    = "undecided"
+	CoverageComplete  = "complete"
+	CoveragePartial   = "partial"
+)
+
+// ValueKind is the kind carried with one typed value. A number and the text
+// "5" are two different values.
+type ValueKind string
+
+const (
+	ValueNumber ValueKind = "number"
+	ValueText   ValueKind = "text"
+	ValueTruth  ValueKind = "truth"
+	ValueDate   ValueKind = "date"
+	ValueAbsent ValueKind = "absent"
+	// ValueUnread is a cell the reader did not return. It is not an absent
+	// value: nobody read the cell, so a rule cannot settle on it.
+	ValueUnread ValueKind = "unread"
+)
+
+// TypedValue is one cell read from a row set.
+type TypedValue struct {
+	Kind   ValueKind
+	Number float64
+	Text   string
+	Truth  bool
+}
+
+func (v TypedValue) IsAbsent() bool { return v.Kind == ValueAbsent }
+
+func (v TypedValue) IsUnread() bool { return v.Kind == ValueUnread }
+
+// Row maps canonical attribute ids to typed values. Reading a local symbol
+// here would be a second, guessed identity; the loader refuses it.
+type Row map[string]TypedValue
+
+// RowSet is the rows read for one data plus the coverage the reader states.
+// Coverage is explicit: "" means the reader claims every row was read.
+type RowSet struct {
+	Rows     []Row
+	Coverage string
+	// Form records how the rows were written: "array", "coverage" or "csv".
+	// It is input provenance, not part of the decision.
+	Form string
+}
+
+// Rows maps canonical data ids to the rows that were read for them.
+type Rows map[string]RowSet
+
+// Decision is the reported answer for one rule.
+type Decision struct {
+	Rule     string `json:"rule"`
+	State    string `json:"state"`
+	Reason   string `json:"reason"`
+	Coverage string `json:"coverage"`
+}
+
+// LoadRowsFile reads a row-set JSON file. The format is
+//
+//	{"<data id>": [{"<attribute id>": value, ...}, ...]}
+//
+// or, when the reader knows it read only part of the data,
+//
+//	{"<data id>": {"coverage": "partial", "rows": [...]}}
+//
+// where value is a JSON number, string, boolean, null or the object
+// {"unread": true}. Arrays and other objects are refused: a cell is one value,
+// except that an unread column is stated as a reader fact rather than a value.
+func LoadRowsFile(path string) (Rows, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRows(b)
+}
+
+// ParseRows parses the row-set JSON documented on LoadRowsFile.
+func ParseRows(src []byte) (Rows, error) {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(src, &raw); err != nil {
+		return nil, &Diagnostics{Items: []Diagnostic{{Code: "E_ROWS_JSON", Message: err.Error()}}}
+	}
+	var diags []Diagnostic
+	out := Rows{}
+	for dataID, rawSet := range raw {
+		if _, ok := parseCanonical(dataID); !ok || !strings.Contains(dataID, ".") {
+			diags = append(diags, Diagnostic{Code: "E_ROWS_DATA_ID", Message: fmt.Sprintf("row set key %q is not a qualified canonical data id", dataID)})
+			continue
+		}
+		set, dg := decodeRowSet(rawSet)
+		if dg != nil {
+			diags = append(diags, *dg)
+			continue
+		}
+		out[dataID] = set
+	}
+	if len(diags) > 0 {
+		return nil, &Diagnostics{Items: diags}
+	}
+	return out, nil
+}
+
+func decodeRowSet(raw json.RawMessage) (RowSet, *Diagnostic) {
+	trimmed := strings.TrimSpace(string(raw))
+	switch {
+	case strings.HasPrefix(trimmed, "["):
+		var rows []map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &rows); err != nil {
+			bad := Diagnostic{Code: "E_ROWS_JSON", Message: err.Error()}
+			return RowSet{}, &bad
+		}
+		decoded, diags := decodeRows(rows)
+		if len(diags) > 0 {
+			return RowSet{}, &diags[0]
+		}
+		return RowSet{Rows: decoded, Coverage: CoverageComplete, Form: "array"}, nil
+	case strings.HasPrefix(trimmed, "{"):
+		var set struct {
+			Coverage string                        `json:"coverage"`
+			Rows     *[]map[string]json.RawMessage `json:"rows"`
+		}
+		if err := json.Unmarshal(raw, &set); err != nil {
+			bad := Diagnostic{Code: "E_ROWS_JSON", Message: err.Error()}
+			return RowSet{}, &bad
+		}
+		if set.Rows == nil {
+			bad := Diagnostic{Code: "E_ROWS_COVERAGE", Message: "a coverage object must state its rows; a missing rows array is not an empty read"}
+			return RowSet{}, &bad
+		}
+		switch set.Coverage {
+		case "", CoverageComplete:
+			set.Coverage = CoverageComplete
+		case CoveragePartial:
+		default:
+			bad := Diagnostic{Code: "E_ROWS_COVERAGE", Message: fmt.Sprintf("coverage must be complete or partial, got %q", set.Coverage)}
+			return RowSet{}, &bad
+		}
+		decoded, diags := decodeRows(*set.Rows)
+		if len(diags) > 0 {
+			return RowSet{}, &diags[0]
+		}
+		return RowSet{Rows: decoded, Coverage: set.Coverage, Form: "coverage"}, nil
+	default:
+		bad := Diagnostic{Code: "E_ROWS_SHAPE", Message: "a row set is an array of rows or an object with coverage and rows"}
+		return RowSet{}, &bad
+	}
+}
+
+func decodeRows(raw []map[string]json.RawMessage) ([]Row, []Diagnostic) {
+	var diags []Diagnostic
+	rows := make([]Row, 0, len(raw))
+	for _, rr := range raw {
+		row := Row{}
+		for attr, cell := range rr {
+			if _, ok := parseCanonical(attr); !ok || !strings.Contains(attr, ".") {
+				diags = append(diags, Diagnostic{Code: "E_ROWS_ATTRIBUTE_ID", Message: fmt.Sprintf("cell key %q is not a qualified canonical attribute id", attr)})
+				continue
+			}
+			v, dg := decodeCell(cell)
+			if dg != nil {
+				diags = append(diags, *dg)
+				continue
+			}
+			row[attr] = v
+		}
+		rows = append(rows, row)
+	}
+	return rows, diags
+}
+
+func decodeCell(raw json.RawMessage) (TypedValue, *Diagnostic) {
+	trimmed := strings.TrimSpace(string(raw))
+	switch {
+	case trimmed == "null":
+		return TypedValue{Kind: ValueAbsent}, nil
+	case trimmed == "true" || trimmed == "false":
+		return TypedValue{Kind: ValueTruth, Truth: trimmed == "true"}, nil
+	case strings.HasPrefix(trimmed, `"`):
+		var s string
+		if err := json.Unmarshal(raw, &s); err != nil {
+			bad := Diagnostic{Code: "E_ROWS_CELL", Message: "unquoted text cannot be read as a cell"}
+			return TypedValue{}, &bad
+		}
+		return TypedValue{Kind: ValueText, Text: s}, nil
+	case strings.HasPrefix(trimmed, "{"):
+		// { "unread": true } is the only object a cell accepts. It states that
+		// the reader did not return this column, which is not the same as a
+		// value the record does not hold (null).
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &obj); err != nil || len(obj) != 1 || strings.TrimSpace(string(obj["unread"])) != "true" {
+			bad := Diagnostic{Code: "E_ROWS_CELL", Message: "a cell holds one value; only {\"unread\": true} marks an unread cell"}
+			return TypedValue{}, &bad
+		}
+		return TypedValue{Kind: ValueUnread}, nil
+	case strings.HasPrefix(trimmed, "["):
+		bad := Diagnostic{Code: "E_ROWS_CELL", Message: "a cell holds one value; arrays and objects are refused"}
+		return TypedValue{}, &bad
+	default:
+		var n float64
+		if err := json.Unmarshal(raw, &n); err != nil {
+			bad := Diagnostic{Code: "E_ROWS_CELL", Message: fmt.Sprintf("cannot read %q as a number", trimmed)}
+			return TypedValue{}, &bad
+		}
+		if math.IsNaN(n) || math.IsInf(n, 0) {
+			bad := Diagnostic{Code: "E_ROWS_CELL", Message: "NaN and infinity are not row values"}
+			return TypedValue{}, &bad
+		}
+		return TypedValue{Kind: ValueNumber, Number: n}, nil
+	}
+}
+
+// operatorImpl is one reference implementation of a declared operator. A
+// declaration alone never authorizes execution: the evaluator looks the
+// implementation up by canonical id and refuses when it is absent.
+type operatorImpl func(args []TypedValue) (bool, error)
+
+// EvaluateBuiltin applies one of the reference built-in implementations to
+// typed arguments. The shared scalar operations live in internal/semantic.
+// An operator still
+// has to be declared and given an implementation in a Workspace before the
+// rule evaluator accepts it; this function performs the implementation only.
+func EvaluateBuiltin(id string, args []TypedValue) (bool, error) {
+	implementation, ok := referenceOperators[id]
+	if !ok {
+		return false, fmt.Errorf("reference builtin %q is not implemented here", id)
+	}
+	return implementation(args)
+}
+
+var referenceOperators = map[string]operatorImpl{
+	"tei.number.non-negative": func(args []TypedValue) (bool, error) {
+		if len(args) != 1 {
+			return false, fmt.Errorf("sales.non_negative takes one value, got %d", len(args))
+		}
+		if args[0].Kind != ValueNumber {
+			return false, fmt.Errorf("sales.non_negative reads a number")
+		}
+		return args[0].Number >= 0, nil
+	},
+	"tei.number.within": func(args []TypedValue) (bool, error) {
+		if len(args) != 3 {
+			return false, fmt.Errorf("sales.within takes value, low and high")
+		}
+		for i, a := range args {
+			if a.Kind != ValueNumber {
+				return false, fmt.Errorf("sales.within input %d is not a number", i+1)
+			}
+		}
+		if args[1].Number > args[2].Number {
+			return false, fmt.Errorf("sales.within low %g is greater than high %g; the range is wrong, not the value", args[1].Number, args[2].Number)
+		}
+		return args[0].Number >= args[1].Number && args[0].Number <= args[2].Number, nil
+	},
+	"tei.text.non-empty": func(args []TypedValue) (bool, error) {
+		if len(args) != 1 {
+			return false, fmt.Errorf("club.non_empty takes one value, got %d", len(args))
+		}
+		if args[0].Kind != ValueText {
+			return false, fmt.Errorf("club.non_empty reads text")
+		}
+		// An empty string is a value; a null cell is absence and never reaches
+		// this implementation. The two states stay distinct.
+		return semantic.TextNonEmpty(args[0].Text), nil
+	},
+	// tei.truth.is-false is the product's single-record truth predicate: a
+	// present truth is asked whether it is false. A row that holds no value
+	// or was not read never reaches this implementation; the evaluator keeps
+	// those undecided rather than inventing a truth.
+	"tei.truth.is-false": func(args []TypedValue) (bool, error) {
+		if len(args) != 1 {
+			return false, fmt.Errorf("tei.truth.is-false takes one value, got %d", len(args))
+		}
+		if args[0].Kind != ValueTruth {
+			return false, fmt.Errorf("tei.truth.is-false reads a truth, got %s", args[0].Kind)
+		}
+		return semantic.TruthIsFalse(args[0].Truth), nil
+	},
+	"tei.number.every-at-most": func(args []TypedValue) (bool, error) {
+		if len(args) != 2 {
+			return false, fmt.Errorf("tei.number.every-at-most takes value and limit")
+		}
+		for i, a := range args {
+			if a.Kind != ValueNumber {
+				return false, fmt.Errorf("tei.number.every-at-most input %d is not a number", i+1)
+			}
+		}
+		return semantic.Float64AtMost(args[0].Number, args[1].Number), nil
+	},
+	"stock.at_most_limit": func(args []TypedValue) (bool, error) {
+		if len(args) != 2 {
+			return false, fmt.Errorf("stock.at_most_limit takes value and limit")
+		}
+		for i, a := range args {
+			if a.Kind != ValueNumber {
+				return false, fmt.Errorf("stock.at_most_limit input %d is not a number", i+1)
+			}
+		}
+		return args[0].Number <= args[1].Number, nil
+	},
+	"tei.date.not_after": func(args []TypedValue) (bool, error) {
+		if len(args) != 2 {
+			return false, fmt.Errorf("tei.date.not_after takes value and limit")
+		}
+		for i, a := range args {
+			if _, err := parseCalendarDay(a.Text); err != nil {
+				return false, fmt.Errorf("tei.date.not_after input %d: %v", i+1, err)
+			}
+		}
+		return args[0].Text <= args[1].Text, nil
+	},
+}
+
+func parseCalendarDay(s string) (time.Time, error) {
+	if len(s) != len("2006-01-02") {
+		return time.Time{}, fmt.Errorf("a calendar day is written YYYY-MM-DD, got %q", s)
+	}
+	return time.Parse("2006-01-02", s)
+}
+
+// RuleByID returns the lowered rule with the given canonical id.
+func (w *Workspace) RuleByID(id string) (*RuleDecl, bool) {
+	for i := range w.Rules {
+		if string(w.Rules[i].Rule.ID) == id {
+			return &w.Rules[i], true
+		}
+	}
+	return nil, false
+}
+
+// referenceImplementationExists reports whether this reference carries the
+// selected implementation. The program's carried implementations and the
+// relation's rows are different facts: a missing implementation is refused
+// before any row is read.
+func referenceImplementationExists(implID string, rowScoped bool) bool {
+	if implID == "" {
+		return false
+	}
+	if rowScoped {
+		_, ok := rowReferenceOperators[implID]
+		return ok
+	}
+	_, ok := referenceOperators[implID]
+	return ok
+}
+
+// Decide evaluates one lowered rule over the rows that were read for its
+// subject. It is deterministic and uses no clock, locale or randomness.
+func (w *Workspace) Decide(ruleID string, rows Rows) (Decision, error) {
+	d, ok := w.RuleByID(ruleID)
+	if !ok {
+		return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_RULE_UNKNOWN", Message: fmt.Sprintf("no lowered rule %q", ruleID)}}}
+	}
+	set, present := rows[d.Subject]
+	if !present {
+		return Decision{Rule: ruleID, State: StateUndecided, Reason: "rows-not-read", Coverage: CoveragePartial}, nil
+	}
+	coverage := set.Coverage
+	if coverage == "" {
+		coverage = CoverageComplete
+	}
+	if coverage != CoverageComplete && coverage != CoveragePartial {
+		return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_ROWS_COVERAGE", Message: fmt.Sprintf("rule %s read rows with unknown coverage %q", ruleID, coverage)}}}
+	}
+	refutes, confirms := false, false
+	rowScoped := false
+	implID := ""
+	if d.Rule.Kind == semantic.ValidationOperator {
+		op := w.Operators[d.OperatorID]
+		selected, ok := w.Implementations[d.OperatorID]
+		if !ok {
+			return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_NO_IMPLEMENTATION", Message: fmt.Sprintf("operator %s has no selected implementation; a declaration is not execution authority", d.OperatorID)}}}
+		}
+		implID = selected
+		refutes, confirms = op.RefutesOnSomeRows, op.ConfirmsOnSomeRows
+		rowScoped = operatorHasEachRowInput(op)
+		if !referenceImplementationExists(implID, rowScoped) {
+			// A selected implementation the program does not carry is refused
+			// whatever the rows are: the missing implementation is a property
+			// of the program, not of this relation.
+			return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_NO_IMPLEMENTATION", Message: fmt.Sprintf("operator %s selects implementation %s, which this reference does not provide", d.OperatorID, implID)}}}
+		}
+	}
+	if len(set.Rows) == 0 {
+		// A row-scoped fold has an identity: "every row holds" over no rows
+		// holds, and "some row holds" over no rows fails. A rule that is not
+		// row-scoped holds no witness and no counterexample, so it stays undecided.
+		if !rowScoped {
+			return Decision{Rule: ruleID, State: StateUndecided, Reason: "no-rows", Coverage: coverage}, nil
+		}
+	}
+	if d.ScopeRelation == "" && rowScoped {
+		// A row-scoped rule is asked of a relation's rows. Forgetting the scope
+		// would answer from a data this rule never named.
+		return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_RULE_SCOPE", Message: fmt.Sprintf("rule %s reads every row but names no relation; write per <relation>", d.Rule.ID)}}}
+	}
+	if d.ScopeRelation != "" && d.Target == "" {
+		// A scope the source does not declare is not guessed: the evaluator
+		// refuses rather than reading rows from an invented data.
+		return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_RULE_RELATION", Message: fmt.Sprintf("rule %s reads rows per %s, whose target this source does not declare", d.Rule.ID, d.ScopeRelation)}}}
+	}
+
+	switch d.Rule.Kind {
+	case semantic.ValidationPositive:
+		return decideEach(set.Rows, coverage, refutes, confirms, string(d.Rule.ID), func(row Row, i int) (bool, bool, bool, *Diagnostic) {
+			v, ok := row[d.Attribute]
+			if !ok {
+				return false, true, false, nil
+			}
+			if v.IsUnread() {
+				return false, false, true, nil
+			}
+			if v.IsAbsent() {
+				return false, true, false, nil
+			}
+			if v.Kind != ValueNumber {
+				bad := Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("rule %s reads a number at row %d, got %s", d.Rule.ID, i+1, v.Kind)}
+				return false, false, false, &bad
+			}
+			return v.Number > 0, false, false, nil
+		})
+	case semantic.ValidationRelationUnique:
+		return decideUnique(set.Rows, coverage, d)
+	case semantic.ValidationNotAfter:
+		return decideNotAfter(set.Rows, coverage, refutes, confirms, d)
+	case semantic.ValidationOperator:
+		op := w.Operators[d.OperatorID]
+		if rowScoped {
+			return decideRowScopedOperator(set.Rows, coverage, refutes, confirms, d, op, implID)
+		}
+		return decideOperator(set.Rows, coverage, refutes, confirms, d, op, implID)
+	default:
+		return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_RULE_KIND", Message: fmt.Sprintf("rule %s has no reference operation for kind %q", ruleID, d.Rule.Kind)}}}
+	}
+}
+
+type rowCheck func(row Row, index int) (holds bool, absent bool, unread bool, diag *Diagnostic)
+
+// decideEach applies a universal check with the declared coverage policy.
+// A refutation settles a partial read only when the operator declares
+// `refutes on some rows`; a witness settles it only with `confirms on some rows`.
+func decideEach(rows []Row, coverage string, refutes, confirms bool, ruleID string, check rowCheck) (Decision, error) {
+	out := Decision{Rule: ruleID, Coverage: coverage}
+	unreadAt := 0
+	for i, row := range rows {
+		holds, absent, unread, dg := check(row, i)
+		if dg != nil {
+			return Decision{}, &Diagnostics{Items: []Diagnostic{*dg}}
+		}
+		if unread {
+			// A row that was not read cannot be compared, but it also cannot
+			// hide a counterexample another row states: keep scanning and
+			// report the counterexample if one is found.
+			if unreadAt == 0 {
+				unreadAt = i + 1
+			}
+			continue
+		}
+		if absent {
+			out.State = StateUndecided
+			out.Reason = fmt.Sprintf("value-absent-at-row-%d", i+1)
+			out.Coverage = CoveragePartial
+			return out, nil
+		}
+		if !holds {
+			if coverage == CoverageComplete || refutes {
+				out.State = StateNotSatisfied
+				out.Reason = fmt.Sprintf("counterexample-at-row-%d", i+1)
+				return out, nil
+			}
+			out.State = StateUndecided
+			out.Reason = fmt.Sprintf("counterexample-in-partial-read-at-row-%d", i+1)
+			out.Coverage = CoveragePartial
+			return out, nil
+		}
+	}
+	if unreadAt > 0 {
+		out.State = StateUndecided
+		out.Reason = fmt.Sprintf("value-not-read-at-row-%d", unreadAt)
+		out.Coverage = CoveragePartial
+		return out, nil
+	}
+	if coverage == CoverageComplete || confirms {
+		out.State = StateSatisfied
+		out.Reason = "all-rows-hold"
+		if confirms && coverage != CoverageComplete {
+			out.Reason = "witness-confirmed-in-partial-read"
+		}
+		return out, nil
+	}
+	out.State = StateUndecided
+	out.Reason = "rows-partially-read"
+	return out, nil
+}
+
+func decideUnique(rows []Row, coverage string, d *RuleDecl) (Decision, error) {
+	if d.Target == "" {
+		return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_RULE_RELATION", Message: fmt.Sprintf("rule %s names relation %s but this source does not declare its target; the evaluator will not guess it", d.Rule.ID, d.Rule.Relation)}}}
+	}
+	out := Decision{Rule: string(d.Rule.ID), Coverage: coverage}
+	seen := map[string]int{}
+	for i, row := range rows {
+		v, ok := row[d.Attribute]
+		if !ok || v.IsAbsent() {
+			out.State = StateUndecided
+			out.Reason = fmt.Sprintf("value-absent-at-row-%d", i+1)
+			out.Coverage = CoveragePartial
+			return out, nil
+		}
+		key := string(v.Kind) + ":" + fmt.Sprintf("%g", v.Number) + ":" + v.Text
+		if prev, dup := seen[key]; dup {
+			if coverage == CoverageComplete {
+				out.State = StateNotSatisfied
+				out.Reason = fmt.Sprintf("duplicate-at-row-%d-of-row-%d", i+1, prev)
+				return out, nil
+			}
+			out.State = StateUndecided
+			out.Reason = fmt.Sprintf("duplicate-in-partial-read-at-row-%d-of-row-%d", i+1, prev)
+			out.Coverage = CoveragePartial
+			return out, nil
+		}
+		seen[key] = i + 1
+	}
+	if coverage == CoverageComplete {
+		out.State = StateSatisfied
+		out.Reason = "all-values-unique"
+		return out, nil
+	}
+	out.State = StateUndecided
+	out.Reason = "rows-partially-read"
+	return out, nil
+}
+
+func decideNotAfter(rows []Row, coverage string, refutes, confirms bool, d *RuleDecl) (Decision, error) {
+	return decideEach(rows, coverage, refutes, confirms, string(d.Rule.ID), func(row Row, i int) (bool, bool, bool, *Diagnostic) {
+		start, ok := row[d.Attribute]
+		if !ok {
+			return false, true, false, nil
+		}
+		if start.IsUnread() {
+			return false, false, true, nil
+		}
+		if start.IsAbsent() {
+			return false, true, false, nil
+		}
+		end, ok := row[d.Compared]
+		if !ok {
+			if d.IfPresent {
+				return true, false, false, nil
+			}
+			return false, true, false, nil
+		}
+		if end.IsUnread() {
+			return false, false, true, nil
+		}
+		if end.IsAbsent() {
+			if d.IfPresent {
+				// `if present` states that a record without the second date
+				// satisfies the rule. It is never assumed.
+				return true, false, false, nil
+			}
+			return false, true, false, nil
+		}
+		if _, err := parseCalendarDay(start.Text); err != nil {
+			bad := Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("row %d: subject date: %v", i+1, err)}
+			return false, false, false, &bad
+		}
+		if _, err := parseCalendarDay(end.Text); err != nil {
+			bad := Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("row %d: compared date: %v", i+1, err)}
+			return false, false, false, &bad
+		}
+		return start.Text <= end.Text, false, false, nil
+	})
+}
+
+func decideOperator(rows []Row, coverage string, refutes, confirms bool, d *RuleDecl, op semantic.Operator, implID string) (Decision, error) {
+	impl, ok := referenceOperators[implID]
+	if !ok {
+		return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_NO_IMPLEMENTATION", Message: fmt.Sprintf("operator %s selects implementation %s, which this reference does not provide", d.OperatorID, implID)}}}
+	}
+	if len(d.Inputs) == 0 {
+		return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_INPUT_UNBOUND", Message: fmt.Sprintf("rule %s binds no input", d.Rule.ID)}}}
+	}
+	return decideEach(rows, coverage, refutes, confirms, string(d.Rule.ID), func(row Row, i int) (bool, bool, bool, *Diagnostic) {
+		args := make([]TypedValue, 0, len(d.Inputs))
+		for _, in := range d.Inputs {
+			decl := operatorInputByName(op, in.Name)
+			var v TypedValue
+			if in.Constant != nil {
+				v = *in.Constant
+			} else {
+				read, ok := row[in.Ref]
+				if ok && read.IsUnread() {
+					return false, false, true, nil
+				}
+				if !ok || read.IsAbsent() {
+					if in.IfPresent {
+						return true, false, false, nil
+					}
+					mapping := in.AbsentAs
+					if mapping == "" {
+						mapping = decl.AbsentAs
+					}
+					mapped, ok := mapAbsent(mapping)
+					if !ok {
+						return false, true, false, nil
+					}
+					read = mapped
+				}
+				v = read
+			}
+			if dg := checkValueKind(decl.Type, v, in.Name); dg != nil {
+				return false, false, false, dg
+			}
+			args = append(args, v)
+		}
+		got, err := impl(args)
+		if err != nil {
+			bad := Diagnostic{Code: "E_OPERATION", Message: err.Error()}
+			return false, false, false, &bad
+		}
+		return got, false, false, nil
+	})
+}
+
+// mapAbsent reads the explicit absent-value mapping a declaration or rule
+// stated. No name is invented: an absent value without a mapping is undecided.
+func mapAbsent(name string) (TypedValue, bool) {
+	switch name {
+	case "zero":
+		return TypedValue{Kind: ValueNumber, Number: 0}, true
+	case "empty":
+		return TypedValue{Kind: ValueText, Text: ""}, true
+	default:
+		return TypedValue{}, false
+	}
+}
+
+func operatorInputByName(op semantic.Operator, name string) semantic.OperatorInputDeclaration {
+	for _, in := range op.Inputs {
+		if in.Name == name {
+			return in
+		}
+	}
+	// A rule may name an input the operator does not declare only if lowering
+	// refused it; at this point the declaration is authoritative.
+	return semantic.OperatorInputDeclaration{}
+}
+
+func checkValueKind(want semantic.OperatorInput, v TypedValue, name string) *Diagnostic {
+	var expected ValueKind
+	switch want {
+	case semantic.OperatorInputNumber:
+		expected = ValueNumber
+	case semantic.OperatorInputText:
+		expected = ValueText
+	case semantic.OperatorInputTruth:
+		expected = ValueTruth
+	case semantic.OperatorInputDate:
+		expected = ValueDate
+		if v.Kind == ValueText {
+			if _, err := parseCalendarDay(v.Text); err != nil {
+				bad := Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("input %s: %v", name, err)}
+				return &bad
+			}
+			return nil
+		}
+	case semantic.OperatorInputAny, semantic.OperatorInputPresence:
+		// A presence input asks whether a row holds a value, not which value
+		// it holds: the reading's state, not its kind, is the answer.
+		return nil
+	default:
+		bad := Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("input %s has an input kind this reference cannot check: %q", name, want)}
+		return &bad
+	}
+	if v.Kind != expected {
+		bad := Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("input %s expects %s, got %s", name, expected, v.Kind)}
+		return &bad
+	}
+	return nil
+}

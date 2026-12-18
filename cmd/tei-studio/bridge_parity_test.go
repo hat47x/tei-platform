@@ -104,6 +104,10 @@ func TestStudioBridgeRegistersEveryClientMethod(t *testing.T) {
 		// it back when saving. It is called the same way (main.js, direct), and
 		// client.mjs stays byte-pinned for the same reason.
 		"StoredDerivedDigest": "digest read called by assets/main.js via OPERATION_CALLS; client.mjs is byte-pinned",
+		// CommandPalette returns the catalogue-derived read-only surface.
+		// The bootstrap calls it directly through Call.ByName in main.js;
+		// the shared client.mjs remains byte-pinned.
+		"CommandPalette": "catalogue-derived command palette read projection called directly by assets/main.js; client.mjs is byte-pinned",
 	}
 	for name := range registered {
 		if names[name] {

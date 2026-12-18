@@ -25,6 +25,7 @@
 | 構成・依存関係・実装規約・検証条件を宣言して検査する | [AELによる構成の宣言と検査](ael.md) | [全体構成](architecture.md) |
 | 実際に動かす | [TEIを動かす](getting-started.md) | [現在の実装状況](status.md) |
 | 小さい例から順に試す | [実行できる例](../examples/README.md) | [TEIを動かす](getting-started.md) |
+| 手元の表・DBを対話的に分析する | [ノートブック](notebook.md) | [実行できる例](../examples/notebook/README.md) |
 | 新しい案件を始める | [案件を始めるためのテンプレート](../templates/README.md) | [TEIを動かす](getting-started.md) |
 | 既存のデータベースから少しずつTEIへ寄せる | [既存データベースから少しずつTEIへ寄せる](adopting-an-existing-database.md) | [現在の実装状況](status.md) |
 | 設計資産をフィーチャ単位に分け、初見者の読み順を得る | [設計資産をフィーチャ単位に分ける](project-index.md) | [設計資産のフィーチャ単位モジュール化](../plan/design/PROJECT_INDEX_AND_FEATURE_MODULES_2026-12.md) |

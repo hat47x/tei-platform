@@ -36,7 +36,7 @@ func TestGeneratedGoServicesRunThroughRealHost(t *testing.T) {
 	// surface, it fails the count.
 	want := []string{
 		"AcceptRequiredCellChange",
-		"CatalogWorkspace", "ExecuteCommand", "ExecuteCommandWithPeriods",
+		"CatalogWorkspace", "CommandPalette", "ExecuteCommand", "ExecuteCommandWithPeriods",
 		"ExecuteCommandWithPolicy", "ExecuteCommandWithReferenceStore", "ExecuteDerivedOperation",
 		"GraphProjection",
 		"InspectSubject", "InspectSubjectAtSnapshot", "ListWorkspaces", "LookupRequiredCellChange", "ObserveXead", "OpenShoDocument",
@@ -52,6 +52,10 @@ func TestGeneratedGoServicesRunThroughRealHost(t *testing.T) {
 		if bridgeType.Method(i).Name != method {
 			t.Fatalf("unexpected Wails service method %d: %s", i, bridgeType.Method(i).Name)
 		}
+	}
+	// A generated Host must use the same read-only catalogue boundary.
+	if palette := bridge.CommandPalette(); len(palette) != 0 {
+		t.Fatalf("generated Host without a command catalogue invented a palette: %+v", palette)
 	}
 	if refs := bridge.ListWorkspaces(); !refs.OK || len(refs.Value) != 1 || refs.Value[0].ID != "workspace-1" {
 		t.Fatalf("allowlist lost: %+v", refs)

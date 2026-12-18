@@ -303,6 +303,10 @@ func discoveryCatalogueNames() map[string]bool {
 func ownFlagSetHelpCommands() map[string]bool {
 	return map[string]bool{
 		"commands":                               true, // usage line only; no arguments by contract
+		"shell":                                  true, // shellFlagSet; each line is a whole command
+		"notebook":                               true, // notebookFlagSet; the cell grammar is its own
+		"command-catalog":                        true, // dedicated branch; prints the command system
+		"completion":                             true, // dedicated branch; prints a completion script
 		"ael":                                    true, // aelCheckFlagSet / aelVerifyFlagSet
 		"business-procedure":                     true, // businessProcedureFlagSet
 		"collection-save":                        true, // collectionSaveFlagSet

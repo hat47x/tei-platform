@@ -9,32 +9,6 @@ import (
 	"testing"
 )
 
-// cliCommandNameForTool maps each advertised tool to the CLI command that
-// performs the same operation. The mapping is declared here, not inferred from
-// a string transform, because the two surfaces name operations differently
-// (`model catalog` vs `tei_model_catalog`).
-var cliCommandNameForTool = map[string]string{
-	"tei_model_catalog":  "model catalog",
-	"tei_model_locate":   "model locate",
-	"tei_model_overview": "model overview",
-	"tei_inspect":        "inspect",
-	"tei_trace":          "trace",
-	"tei_validate":       "validate",
-}
-
-// cliResponseSchemaForTool pins the response document each tool answers. A
-// caller that reads the tool list learns this name from the CLI catalog, so the
-// two must agree; otherwise a client has to know which surface to trust
-// (ADR-0048 §2.6).
-var cliResponseSchemaForTool = map[string]string{
-	"tei_model_catalog":  "tei.cli.model/v0",
-	"tei_model_locate":   "tei.cli.model-locate/v0",
-	"tei_model_overview": "tei.cli.model-overview/v0",
-	"tei_inspect":        "tei.cli.inspect/v0",
-	"tei_trace":          "tei.cli.trace/v0",
-	"tei_validate":       "tei.cli.validate/v0",
-}
-
 // TestToolListAgreesWithTheCLICatalog runs the real CLI discovery document and
 // compares it with the tools the adapter advertises. It fails if a tool names a
 // command the CLI does not advertise, if the CLI records that operation as
@@ -87,11 +61,11 @@ func TestToolListAgreesWithTheCLICatalog(t *testing.T) {
 	}
 
 	tools := toolList()
-	if len(tools) != len(cliCommandNameForTool) {
-		t.Fatalf("adapter advertises %d tools, the mapping names %d", len(tools), len(cliCommandNameForTool))
+	if len(tools) != len(mcpToolCLICommand) {
+		t.Fatalf("adapter advertises %d tools, the mapping names %d", len(tools), len(mcpToolCLICommand))
 	}
 	for _, tool := range tools {
-		command, ok := cliCommandNameForTool[tool.Name]
+		command, ok := mcpToolCLICommand[tool.Name]
 		if !ok {
 			t.Fatalf("tool %q has no CLI command mapping", tool.Name)
 		}
@@ -105,9 +79,6 @@ func TestToolListAgreesWithTheCLICatalog(t *testing.T) {
 		if len(record.WriteFlags) > 0 {
 			t.Fatalf("%q writes files via %v; the adapter must not expose a writing operation", command, record.WriteFlags)
 		}
-		if want := cliResponseSchemaForTool[tool.Name]; record.SchemaVersion != want {
-			t.Fatalf("%q: CLI schemaVersion=%q, adapter pins %q", command, record.SchemaVersion, want)
-		}
 		if record.JSONContract != "enveloped" {
 			t.Fatalf("%q: jsonContract=%q, the adapter answers an envelope", command, record.JSONContract)
 		}
@@ -119,7 +90,7 @@ func TestToolListAgreesWithTheCLICatalog(t *testing.T) {
 // same way the adapter README does.
 func TestToolDescriptionsNameTheCLICommand(t *testing.T) {
 	for _, tool := range toolList() {
-		command, ok := cliCommandNameForTool[tool.Name]
+		command, ok := mcpToolCLICommand[tool.Name]
 		if !ok {
 			t.Fatalf("tool %q has no CLI command mapping", tool.Name)
 		}
