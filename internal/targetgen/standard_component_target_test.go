@@ -234,7 +234,11 @@ func TestAWorkspaceWithoutStandardComponentsIsUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(loaded.StandardComponents) != 0 || len(loaded.StandardBindings) != 0 {
+	components, bindings, err := workspace.ReadStandardDeclarations(loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(components) != 0 || len(bindings) != 0 {
 		t.Fatalf("the fixture declares standard components after all")
 	}
 }
