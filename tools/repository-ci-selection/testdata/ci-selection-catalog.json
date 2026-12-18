@@ -168,6 +168,13 @@
     },
     {
       "workflow": "tei-browse-read-postgres-ci.yml",
+      "pattern": "^TestARealPostgresUniqueViolationClassifiesAsBusinessRejection$",
+      "tests": [
+        "TestARealPostgresUniqueViolationClassifiesAsBusinessRejection"
+      ]
+    },
+    {
+      "workflow": "tei-browse-read-postgres-ci.yml",
       "pattern": "^TestBrowseListPageShowsTheRealRowsInARealBrowser$",
       "tests": [
         "TestBrowseListPageShowsTheRealRowsInARealBrowser"
