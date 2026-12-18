@@ -31,6 +31,7 @@ func main() {
 	flag.Var(&readmes, "readme", "検査するREADME（複数回指定できる。cwdはリポジトリのルートを基準にする）")
 	jsonOut := flag.Bool("json", false, "機械可読な結果をstdoutへ出す")
 	list := flag.Bool("list", false, "例を実行せず、制約と例の位置をJSONで列挙する")
+	requireMatch := flag.Bool("require-match", false, "-list で、-changed-path の各パスが少なくとも一つの例と一致することを要求する")
 	discover := flag.Bool("discover", false, "リポジトリ内で「振る舞い仕様」節を持つREADMEを探して検査する")
 	root := flag.String("root", "", "リポジトリのルート（省略時はgo.modを上へ探す）")
 	defaultTimeoutFlag := flag.Int("default-timeout", defaultTimeout, "timeoutSecondsを省略した例の制限秒数")
@@ -56,6 +57,10 @@ func main() {
 	}
 	if caseID != "" && sectionPin == "" {
 		fmt.Fprintln(os.Stderr, "readme-bdd: -case には -expect-section-sha256 の指定が必要")
+		os.Exit(2)
+	}
+	if *requireMatch && (!*list || len(changedPaths) == 0) {
+		fmt.Fprintln(os.Stderr, "readme-bdd: -require-match には -list と -changed-path が必要")
 		os.Exit(2)
 	}
 	if len(changedPaths) > 0 && !*list {
@@ -116,7 +121,7 @@ func main() {
 	}
 
 	if *list {
-		if err := writeCatalog(os.Stdout, resolvedRoot, selected, *defaultTimeoutFlag, readmeErrors, changedPaths); err != nil {
+		if err := writeCatalog(os.Stdout, resolvedRoot, selected, *defaultTimeoutFlag, readmeErrors, changedPaths, *requireMatch); err != nil {
 			fmt.Fprintf(os.Stderr, "readme-bdd: %v\n", err)
 			os.Exit(1)
 		}

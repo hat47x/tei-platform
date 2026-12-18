@@ -78,7 +78,7 @@ func TestCatalogSelectsChangedReadmeWithoutExecuting(t *testing.T) {
 	}))
 	changed := filepath.Base(p)
 	var out bytes.Buffer
-	if err := writeCatalog(&out, root, []string{p}, 60, nil, []string{changed, "untracked.tei", changed}); err != nil {
+	if err := writeCatalog(&out, root, []string{p}, 60, nil, []string{changed, "untracked.tei", changed}, false); err != nil {
 		t.Fatal(err)
 	}
 	var got struct{ Selection pathSelection }
@@ -163,7 +163,7 @@ func TestWindowsRelativeChangedPathMatchesRepositorySlashPath(t *testing.T) {
 	}
 	var out bytes.Buffer
 	input := `examples\project-index\nested\semantic\sales\capability.tei`
-	if err := writeCatalog(&out, root, docs, 60, nil, []string{input}); err != nil {
+	if err := writeCatalog(&out, root, docs, 60, nil, []string{input}, false); err != nil {
 		t.Fatal(err)
 	}
 	var got struct{ Selection pathSelection }
