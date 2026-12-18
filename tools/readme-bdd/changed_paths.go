@@ -20,10 +20,20 @@ type pathCandidate struct {
 	Basis       string `json:"basis"`
 }
 
+// notSelectedCase names a case that no explicit path hint selected. Callers
+// can use it as the existing-behaviour side of a change: the cases that
+// describe what the code already promises. The list is not evidence that a
+// change leaves those cases unaffected; only an execution shows that.
+type notSelectedCase struct {
+	Readme string `json:"readme"`
+	CaseID string `json:"caseId"`
+}
+
 type pathSelection struct {
-	Scope          string          `json:"scope"`
-	Candidates     []pathCandidate `json:"candidates"`
-	UnmatchedPaths []string        `json:"unmatchedPaths"`
+	Scope          string            `json:"scope"`
+	Candidates     []pathCandidate   `json:"candidates"`
+	UnmatchedPaths []string          `json:"unmatchedPaths"`
+	NotSelected    []notSelectedCase `json:"notSelected"`
 }
 
 func validRepoPath(p string) bool {
@@ -80,7 +90,7 @@ func selectPaths(docs []catalogDocument, changed []string) *pathSelection {
 	if len(changed) == 0 {
 		return nil
 	}
-	s := &pathSelection{Scope: "explicit-path-matches-only", Candidates: []pathCandidate{}, UnmatchedPaths: []string{}}
+	s := &pathSelection{Scope: "explicit-path-matches-only", Candidates: []pathCandidate{}, UnmatchedPaths: []string{}, NotSelected: []notSelectedCase{}}
 	matched := make(map[string]bool, len(changed))
 	for _, input := range changed {
 		p, err := normalizeChangedPath(input)
@@ -89,6 +99,7 @@ func selectPaths(docs []catalogDocument, changed []string) *pathSelection {
 		}
 		matched[p] = false
 	}
+	selected := make(map[string]bool)
 	for _, d := range docs {
 		links := make(map[string]string, len(d.Constraints))
 		for _, c := range d.Constraints {
@@ -98,12 +109,21 @@ func selectPaths(docs []catalogDocument, changed []string) *pathSelection {
 			if _, ok := matched[d.Readme]; ok {
 				s.Candidates = append(s.Candidates, pathCandidate{d.Readme, c.ID, d.Readme, "readme"})
 				matched[d.Readme] = true
+				selected[d.Readme+"\x00"+c.ID] = true
 			}
 			if p := links[c.Constraint]; p != d.Readme {
 				if _, ok := matched[p]; ok {
 					s.Candidates = append(s.Candidates, pathCandidate{d.Readme, c.ID, p, "provenance-link"})
 					matched[p] = true
+					selected[d.Readme+"\x00"+c.ID] = true
 				}
+			}
+		}
+	}
+	for _, d := range docs {
+		for _, c := range d.Cases {
+			if !selected[d.Readme+"\x00"+c.ID] {
+				s.NotSelected = append(s.NotSelected, notSelectedCase{d.Readme, c.ID})
 			}
 		}
 	}

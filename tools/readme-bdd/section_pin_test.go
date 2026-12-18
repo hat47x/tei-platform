@@ -11,7 +11,8 @@ import (
 )
 
 // This test connects the README's I5 impact candidate to an actual one-case
-// replay guarded by the section digest returned by list.
+// replay guarded by the section digest returned by list, and then replays one
+// notSelected case of the same document as the existing-behaviour side.
 func TestImpactListFeedsPinnedReplay(t *testing.T) {
 	binDir := t.TempDir()
 	exe := filepath.Join(binDir, "readme-bdd.exe")
@@ -33,6 +34,7 @@ func TestImpactListFeedsPinnedReplay(t *testing.T) {
 		Selection struct {
 			Candidates     []pathCandidate
 			UnmatchedPaths []string
+			NotSelected    []notSelectedCase
 		}
 	}
 	if err := json.Unmarshal(listed, &catalog); err != nil {
@@ -57,6 +59,28 @@ func TestImpactListFeedsPinnedReplay(t *testing.T) {
 	}
 	if len(result.Reports) != 1 || result.Summary.Total != 1 || result.Summary.Passed != 1 || result.Reports[0].SelectedCase != candidate.CaseID || result.Reports[0].ExcludedCases != 4 || result.Reports[0].SectionSHA256 != catalog.Documents[0].SectionSHA256 {
 		t.Fatalf("candidate-to-replay mismatch: %+v", result)
+	}
+
+	existing := ""
+	for _, c := range catalog.Selection.NotSelected {
+		if c.Readme == readme && c.CaseID == "I1-unindexed-is-not-a-failure" {
+			existing = c.CaseID
+		}
+	}
+	if existing == "" {
+		t.Fatalf("the plan has no existing-side case for %s: %+v", readme, catalog.Selection.NotSelected)
+	}
+	run = exec.Command(exe, "-readme", readme, "-case", existing, "-expect-section-sha256", catalog.Documents[0].SectionSHA256, "-json")
+	run.Dir = root
+	observed, err = run.CombinedOutput()
+	if err != nil {
+		t.Fatalf("existing side %s: %v\n%s", existing, err, observed)
+	}
+	if err := json.Unmarshal(observed, &result); err != nil {
+		t.Fatalf("existing side JSON: %v\n%s", err, observed)
+	}
+	if len(result.Reports) != 1 || result.Summary.Passed != 1 || result.Reports[0].SelectedCase != existing {
+		t.Fatalf("existing side did not replay exactly its case: %+v", result)
 	}
 }
 

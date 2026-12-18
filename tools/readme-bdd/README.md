@@ -28,11 +28,17 @@ go run ./tools/readme-bdd -readme examples/project-index/README.md -case I5-cust
 
 # コマンドを起動せず、候補となる例を列挙する
 go run ./tools/readme-bdd -discover -list
+
+# 変更の両側を確かめる。候補で変更した側を、全例回帰で既存側を実行する
+$plan = go run ./tools/readme-bdd -discover -list -changed-path <変更したリポジトリ相対パス> -json | ConvertFrom-Json
+# 1) 変更した側: $plan.selection.candidates の各例を、その文書の sectionSha256 を付けて -case で再実行する
+# 2) 既存機能側: $plan.selection.notSelected を含む全例を -discover で実行する
+go run ./tools/readme-bdd -discover
 ```
 
 `-list` は `tei.readme-bdd.catalog/v0` のJSONを返します。制約表の出典と例のID・行・種類・cwd・argv・expectを列挙するだけで、例のコマンドを起動せず、合否や網羅性は判定しません。例が `go test` の `-run` 等を指定するときは、その例を名指す再検証試験を追加し、全例回帰のCIで到達を確かめます。例自身のPASSだけで、その再検証試験まで動いたとは見なしません。`-changed-path`を使うと、明示リンクを介した候補を選びますが、これは依存探索でも変更影響の完全判定でもありません。未解釈のREADMEがある場合も選定範囲は部分的です。解析に失敗した文書は `errors` に載り、終了コード1になります。
 
-`-list -changed-path <リポジトリ相対パス>` は、指定パスと文書自身、または出典欄全体が一つの単純な相対Markdownリンクである場合のリンク先を完全一致で照合します。Windowsの安全な相対パス区切り `\` は `/` に正規化し、ドライブ指定・UNC・rooted・`..` を含むパスは拒否します。行アンカーは比較しません。複数パスを指定できます。正規化後に同じパスとなる指定は一つにまとめて照合します。`selection.candidates` は再検証候補と根拠、`unmatchedPaths` は解析できた文書の範囲で一致しなかった入力です。一致しないことは影響がない証拠ではありません。リンク先を読まず、依存を推論せず、例は実行しません。
+`-list -changed-path <リポジトリ相対パス>` は、指定パスと文書自身、または出典欄全体が一つの単純な相対Markdownリンクである場合のリンク先を完全一致で照合します。Windowsの安全な相対パス区切り `\` は `/` に正規化し、ドライブ指定・UNC・rooted・`..` を含むパスは拒否します。行アンカーは比較しません。複数パスを指定できます。正規化後に同じパスとなる指定は一つにまとめて照合します。`selection.candidates` は再検証候補と根拠、`unmatchedPaths` は解析できた文書の範囲で一致しなかった入力です。`selection.notSelected` は、解析できた文書のうちどの明示一致でも選ばれなかった例です。候補と `notSelected` は重複せず、解析できた全例を二つに分けます。前者は変更した側の再検証に、後者は既存機能側の回帰確認に使えます。ただし `notSelected` は「影響を受けない」証明ではなく、既存側も実行して初めて確かめられます。一致しないことは影響がない証拠ではありません。リンク先を読まず、依存を推論せず、例は実行しません。
 
 `-case` は一つの `-readme` 内のIDに完全一致し、`-expect-section-sha256` が必須です。`-list` で得た節全体のハッシュを渡します。文書全体を解析して選択したIDと完全一致の後、ハッシュが同じ場合だけ、その例を実行します。未知のIDや古いハッシュでは起動せずに失敗します。JSONでは `selectedCase` と、他の例がある場合は `excludedCases` が対象範囲を示します。除外した例に合否は付きません。照合対象はBDD節だけで、DSL・外部Expected・実行環境の同一性は保証しません。これは実行前の比較であり、比較後のREADME同時編集をロックしたり、同時変更を拒否したりはしません。
 
