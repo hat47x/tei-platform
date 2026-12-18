@@ -144,7 +144,7 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-observe -submission <run>/
 5. run の verdict が `complete` か（失敗した attempt は、出力がたまたま一致しても `ok` にしない）
 6. `-run-dir` を指定したとき、record の run ディレクトリと一致するか
 
-`-spec` を省いた場合は定義 digest の照合をしないので、`unchecked` に `definition-not-compared` を残します。`-journal` と `-run-key` は必須です（run ディレクトリだけでは、照合できる主張がありません）。
+`-spec` を省いた場合は定義 digest の照合をしないので、`unchecked` に `definition-not-compared` を残します。`-journal` と `-run-key` は必須です（run ディレクトリだけでは、照合できる主張がありません）。`fanout` step の集約（`items.json`）がある場合、verify は集約の digest に加えて、集約が記録した各 item の stdout/stderr の digest・byte 数も再観測し、`fanout-items:<step>` として別の答えを返します。集約だけが一致しても item の出力が変わっていれば `ok` にしません。
 
 **公開一式の読み戻しは Consumer の実読取ではありません。** また verify は EKI Task の実行や `tei` の業務結果を確認しません。
 

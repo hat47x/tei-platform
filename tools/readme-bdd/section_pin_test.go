@@ -89,6 +89,61 @@ func TestImpactListFeedsPinnedReplay(t *testing.T) {
 	}
 }
 
+// The plan is not specific to one example: a change inside a second shipped
+// Workspace selects that Workspace's cases by their arguments, and every
+// selected case replays under the section pin.
+func TestImpactPlanReplaysEveryCaseOfASecondWorkspace(t *testing.T) {
+	binDir := t.TempDir()
+	exe := filepath.Join(binDir, "readme-bdd.exe")
+	build := exec.Command("go", "build", "-o", exe, ".")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build CLI: %v\n%s", err, out)
+	}
+	root := repoRoot(t)
+	readme := "examples/stock-ledger/README.md"
+	changed := "examples/stock-ledger/applications/stock-ledger/application.tei"
+	cmd := exec.Command(exe, "-list", "-readme", readme, "-changed-path", changed)
+	cmd.Dir = root
+	listed, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("list plan: %v\n%s", err, listed)
+	}
+	var plan struct {
+		Documents []struct{ Readme, SectionSHA256 string }
+		Selection struct {
+			Candidates     []pathCandidate
+			UnmatchedPaths []string
+			NotSelected    []notSelectedCase
+		}
+	}
+	if err := json.Unmarshal(listed, &plan); err != nil {
+		t.Fatalf("plan JSON: %v\n%s", err, listed)
+	}
+	if len(plan.Documents) != 1 || plan.Documents[0].Readme != readme || len(plan.Selection.Candidates) != 4 || len(plan.Selection.NotSelected) != 0 || len(plan.Selection.UnmatchedPaths) != 0 {
+		t.Fatalf("plan did not cover the workspace cases: %+v", plan)
+	}
+	for _, c := range plan.Selection.Candidates {
+		if c.Readme != readme || c.Basis != "argv-dir" || c.ChangedPath != changed {
+			t.Fatalf("unexpected candidate: %+v", c)
+		}
+	}
+	for _, c := range plan.Selection.Candidates {
+		run := exec.Command(exe, "-readme", readme, "-case", c.CaseID, "-expect-section-sha256", plan.Documents[0].SectionSHA256, "-json")
+		run.Dir = root
+		observed, err := run.CombinedOutput()
+		if err != nil {
+			t.Fatalf("replay %s: %v\n%s", c.CaseID, err, observed)
+		}
+		var result multiReport
+		if err := json.Unmarshal(observed, &result); err != nil {
+			t.Fatalf("replay JSON %s: %v\n%s", c.CaseID, err, observed)
+		}
+		if len(result.Reports) != 1 || result.Summary.Passed != 1 || result.Reports[0].SelectedCase != c.CaseID || result.Reports[0].ExcludedCases != 3 {
+			t.Fatalf("case %s was not replayed alone and distinct: %+v", c.CaseID, result)
+		}
+	}
+}
+
 func TestReplayCLIEmitsValidJSON(t *testing.T) {
 	binDir := t.TempDir()
 	exe := filepath.Join(binDir, "readme-bdd.exe")
