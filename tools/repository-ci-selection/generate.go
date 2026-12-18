@@ -96,7 +96,7 @@ func generatedRegionPackages(body string) map[string]string {
 				break
 			}
 			if m := regionTargetRe.FindStringSubmatch(lines[j]); m != nil {
-				out[pattern] = strings.TrimPrefix(m[1], "./")
+				out[pattern] = normalizeRegionPackage(m[1])
 				break
 			}
 		}
@@ -104,7 +104,22 @@ func generatedRegionPackages(body string) map[string]string {
 	return out
 }
 
+// normalizeRegionPackage is the package name the catalog states: no leading "./"
+// and no trailing slash (a step may write ./pkg/ whereas the package is pkg).
+func normalizeRegionPackage(pkg string) string {
+	pkg = strings.TrimPrefix(pkg, "./")
+	return strings.TrimSuffix(pkg, "/")
+}
+
 var regionTargetRe = regexp.MustCompile(`^\s+(\./[A-Za-z0-9_.\-/]+)( 2>&1)? \| tee (?:-a )?"\$log"$`)
+
+// A migration may move the package to the command's first argument and leave only
+// the redirect on the last line (`go test ./pkg ... \` … `2>&1 | tee`); the
+// generated region states the package on its own line either way.
+var regionTeeOnlyRe = regexp.MustCompile(`^\s+( 2>&1)? \| tee (?:-a )?"\$log"$`)
+
+// packageArgRe is the package the command names as its first argument.
+var packageArgRe = regexp.MustCompile(`^go test (\./[A-Za-z0-9_.\-/]+)`)
 
 // Rewrite only the selector of this occurrence. The catalog does not own the
 // invocation flags or package, even when another step uses the same selector.
@@ -128,8 +143,9 @@ func regionCommand(lines []string, start int, pattern, generated string) (string
 		return "", "", fmt.Errorf("run region %q must enclose a command and its package | tee line", pattern)
 	}
 	target := regionTargetRe.FindStringSubmatch(body[len(body)-1])
-	if target == nil {
-		return "", "", fmt.Errorf("run region %q must end with a package | tee line", pattern)
+	teeOnly := regionTeeOnlyRe.FindStringSubmatch(body[len(body)-1])
+	if target == nil && teeOnly == nil {
+		return "", "", fmt.Errorf("run region %q must end with a package or redirect | tee line", pattern)
 	}
 	commandParts := make([]string, 0, len(body)-1)
 	for _, line := range body[:len(body)-1] {
@@ -141,6 +157,19 @@ func regionCommand(lines []string, start int, pattern, generated string) (string
 	invocation := strings.TrimSpace(strings.Join(commandParts, " "))
 	if !strings.HasPrefix(invocation, "go test ") || !timeoutPatternRe.MatchString(invocation) {
 		return "", "", fmt.Errorf("unsupported go test command in run region %q", pattern)
+	}
+	// The package the region runs is either stated on the tee line or is the
+	// command's first argument; the generated region states it on its own line.
+	packageExpr := ""
+	if target != nil {
+		packageExpr = normalizeRegionPackage(target[1])
+	} else {
+		m := packageArgRe.FindStringSubmatchIndex(invocation)
+		if m == nil {
+			return "", "", fmt.Errorf("run region %q states no package to run", pattern)
+		}
+		packageExpr = normalizeRegionPackage(invocation[m[2]:m[3]])
+		invocation = strings.TrimSpace(invocation[:m[2]] + strings.TrimSpace(invocation[m[3]:]))
 	}
 	matches := runPatternRe.FindAllStringSubmatchIndex(invocation, -1)
 	if len(matches) != 1 {
@@ -154,11 +183,18 @@ func regionCommand(lines []string, start int, pattern, generated string) (string
 	// into the log keeps `2>&1`, so migration does not silently stop capturing
 	// failures that only the log records.
 	tee := ` | tee -a "$log"`
-	if len(target) > 2 && target[2] == " 2>&1" {
+	mergedStderr := ""
+	if target != nil && len(target) > 2 {
+		mergedStderr = target[2]
+	}
+	if teeOnly != nil && len(teeOnly) > 1 {
+		mergedStderr = teeOnly[1]
+	}
+	if mergedStderr == " 2>&1" {
 		tee = ` 2>&1 | tee -a "$log"`
 	}
 	command := invocation[:arg[2]] + generated + invocation[arg[3]:] + ` \`
-	return command, regionIndent + "  " + target[1] + tee, nil
+	return command, regionIndent + "  ./" + packageExpr + tee, nil
 }
 
 // Generate rewrites every marked region in one workflow body from the catalog.
