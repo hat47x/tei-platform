@@ -177,15 +177,39 @@ func TestSupplyInquiryAndBuyerPurchaseStaySeparateAgainstRealPostgres(t *testing
 	quoteBody := readSupplierAnswerBody(t, address, token, "Q-PG-1")
 	assertSupplierMethods(t, methods, http.MethodGet)
 	observedAt := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
-	quote, ok := (quotationMapping{
-		supplier: "process-supplier", item: "A-100", unit: "piece", version: "v2",
-	}).read(quoteBody, observedAt)
+	agreed := quotationMapping{supplier: "process-supplier", item: "A-100", unit: "piece", version: "v2"}
+	quote, ok := agreed.read(quoteBody, observedAt)
 	if !ok || quote.Quantity != 2 || quote.SupplierName != "process-supplier" {
 		t.Fatalf("explicit consumer mapping did not accept fixture quote: %+v ok=%v", quote, ok)
 	}
 	if err := quotationValidity(quote.ValidUntil.Format(time.DateOnly), observedAt); err != nil {
 		t.Fatalf("consumer's explicit quote-validity check: %v", err)
 	}
+
+	// The consumer's own agreement chooses the unit and the requested version;
+	// an answer about another unit, another version, or with an expired
+	// quotation is refused instead of being read into the purchase.
+	t.Run("a quotation for another unit, version or period is refused", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			mapping quotationMapping
+		}{
+			{"another agreed unit", quotationMapping{supplier: "process-supplier", item: "A-100", unit: "box", version: "v2"}},
+			{"another agreed version", quotationMapping{supplier: "process-supplier", item: "A-100", unit: "piece", version: "v3"}},
+			{"another agreed item", quotationMapping{supplier: "process-supplier", item: "B-200", unit: "piece", version: "v2"}},
+		} {
+			if _, accepted := tc.mapping.read(quoteBody, observedAt); accepted {
+				t.Fatalf("%s: the answer was accepted as this buyer's quotation", tc.name)
+			}
+		}
+		if err := quotationValidity(quote.ValidUntil.Format(time.DateOnly), quote.ValidUntil.AddDate(0, 0, 1)); err == nil {
+			t.Fatal("an expired quotation was accepted")
+		}
+		if got := buyerRequestCount(t, ctx, db); got != 0 {
+			t.Fatalf("a refused quotation reached the buyer relation: %d rows", got)
+		}
+	})
+
 	shortage, err := Shortage(ShortageInput{Demand: intPtr(9), Stock: intPtr(3), Receipt: intPtr(2)})
 	if err != nil || shortage != 4 {
 		t.Fatalf("independent buyer shortage Expected=4; got %d err=%v", shortage, err)
