@@ -88,6 +88,17 @@ func writeAdoptionTablesText(out io.Writer, plan adoption.Plan) error {
 		totals.Tables, totals.Modelled, totals.MappedWithDrift, totals.CandidateOnly, totals.Unexplained); err != nil {
 		return err
 	}
+	// At scale the projection reports the same candidate diagnostics for every
+	// table, and one line per table repeats it into hundreds of identical lines.
+	// When every table carries the same diagnostics, they are stated once; when
+	// they differ, each table states its own below its line.
+	uniformDiagnostics := adoptionTextUniformDiagnostics(plan.Tables)
+	if uniformDiagnostics != nil {
+		if _, err := fmt.Fprintf(out, "candidate diagnostics (all %d tables): %s\n",
+			len(plan.Tables), strings.Join(uniformDiagnostics, ", ")); err != nil {
+			return err
+		}
+	}
 	for _, table := range plan.Tables {
 		data := string(table.SemanticData)
 		if data == "" {
@@ -107,8 +118,10 @@ func writeAdoptionTablesText(out io.Writer, plan adoption.Plan) error {
 		if err := writeAdoptionTextDetail(out, "nullability drift", table.NullabilityDrift); err != nil {
 			return err
 		}
-		if err := writeAdoptionTextDetail(out, "candidate diagnostics", table.CandidateDiagnostics); err != nil {
-			return err
+		if uniformDiagnostics == nil {
+			if err := writeAdoptionTextDetail(out, "candidate diagnostics", table.CandidateDiagnostics); err != nil {
+				return err
+			}
 		}
 		// A next step whose owner surface is not printed is a step the reader
 		// has to look up. The text form names it here, including the prerequisite
@@ -232,4 +245,26 @@ func writeAdoptionTextOwners(out io.Writer, owners []adoption.OwnerHandoff) {
 	if remaining := len(owners) - printed; remaining > 0 {
 		fmt.Fprintf(out, "  more surfaces: %d (see the JSON or -aspect next-actions)\n", remaining)
 	}
+}
+
+// adoptionTextUniformDiagnostics returns the diagnostics every table shares, or
+// nil when they differ. A nil answer also covers the case where only some tables
+// carry diagnostics: those must stay beside their own table, because a reader
+// checking a table needs to see its diagnostics on that table's line.
+func adoptionTextUniformDiagnostics(tables []adoption.TableAdoption) []string {
+	if len(tables) == 0 || len(tables[0].CandidateDiagnostics) == 0 {
+		return nil
+	}
+	first := tables[0].CandidateDiagnostics
+	for _, table := range tables[1:] {
+		if len(table.CandidateDiagnostics) != len(first) {
+			return nil
+		}
+		for index, diagnostic := range table.CandidateDiagnostics {
+			if diagnostic != first[index] {
+				return nil
+			}
+		}
+	}
+	return first
 }

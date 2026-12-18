@@ -231,4 +231,60 @@ func TestAdoptionPlanTextNamesTheOwnerSurfaceOfANextStep(t *testing.T) {
 	}
 }
 
+// At scale, every table can carry the same candidate diagnostics. Printing that
+// line under every row turns a forty-table report into eighty lines of the same
+// sentence and buries the rows. The summary is stated once when it is uniform,
+// and each table keeps its own diagnostics when they differ.
+func TestAdoptionPlanTextStatesUniformDiagnosticsOnce(t *testing.T) {
+	makeTable := func(name string, diagnostics []string) adoption.TableAdoption {
+		return adoption.TableAdoption{
+			Table: name, State: adoption.CoverageCandidateOnly, NextStep: adoption.StepModelTable,
+			CandidateDiagnostics: diagnostics,
+		}
+	}
+	plan := adoption.Plan{
+		Database: "sales_core",
+		Tables: []adoption.TableAdoption{
+			makeTable("public.t01", []string{"physical-pk-requires-owner-acceptance"}),
+			makeTable("public.t02", []string{"physical-pk-requires-owner-acceptance"}),
+			makeTable("public.t03", []string{"physical-pk-requires-owner-acceptance"}),
+		},
+		Totals: adoption.PlanTotals{Tables: 3, CandidateOnly: 3},
+	}
+	var out bytes.Buffer
+	if err := writeAdoptionTablesText(&out, plan); err != nil {
+		t.Fatalf("uniform: %v", err)
+	}
+	if strings.Count(out.String(), "physical-pk-requires-owner-acceptance") != 1 {
+		t.Fatalf("the uniform diagnostic is repeated:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "candidate diagnostics (all 3 tables): physical-pk-requires-owner-acceptance") {
+		t.Fatalf("the uniform diagnostic is not summarised once:\n%s", out.String())
+	}
+
+	// The diagnostics differ, so each table must state its own.
+	plan.Tables[2].CandidateDiagnostics = []string{"no-candidate-key"}
+	out.Reset()
+	if err := writeAdoptionTablesText(&out, plan); err != nil {
+		t.Fatalf("mixed: %v", err)
+	}
+	if !strings.Contains(out.String(), "  candidate diagnostics: physical-pk-requires-owner-acceptance") ||
+		!strings.Contains(out.String(), "  candidate diagnostics: no-candidate-key") {
+		t.Fatalf("a table lost its own diagnostics:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), "(all 3 tables)") {
+		t.Fatalf("a mixed report still summarised as uniform:\n%s", out.String())
+	}
+
+	// One table differs only by having no diagnostics: that is not uniform either.
+	plan.Tables[1].CandidateDiagnostics = nil
+	out.Reset()
+	if err := writeAdoptionTablesText(&out, plan); err != nil {
+		t.Fatalf("one-empty: %v", err)
+	}
+	if strings.Contains(out.String(), "(all 3 tables)") {
+		t.Fatalf("a report with one empty row was summarised as uniform:\n%s", out.String())
+	}
+}
+
 var _ io.Writer = (*bytes.Buffer)(nil)
