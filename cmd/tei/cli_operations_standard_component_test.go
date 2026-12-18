@@ -99,7 +99,11 @@ func TestStandardBindingsFormProjectsTypedInputsForTheShippedExample(t *testing.
 	if err != nil {
 		t.Fatalf("load workspace: %v", err)
 	}
-	forms, err := standardcomponent.ResolveForms(loaded.World, loaded.StandardComponents, loaded.StandardBindings, "case_workbench")
+	components, bindings, err := workspace.ReadStandardDeclarations(loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forms, err := standardcomponent.ResolveForms(loaded.World, components, bindings, "case_workbench")
 	if err != nil {
 		t.Fatalf("projecting the forms failed: %v", err)
 	}
@@ -162,11 +166,15 @@ func TestComponentFormsProjectionIsDeterministic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := standardcomponent.ResolveForms(loaded.World, loaded.StandardComponents, loaded.StandardBindings, "")
+	components, bindings, err := workspace.ReadStandardDeclarations(loaded)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := standardcomponent.ResolveForms(loaded.World, loaded.StandardComponents, loaded.StandardBindings, "")
+	first, err := standardcomponent.ResolveForms(loaded.World, components, bindings, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := standardcomponent.ResolveForms(loaded.World, components, bindings, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +199,11 @@ func TestComponentFormsProjectionStatesItsAuthorityLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	forms, err := standardcomponent.ResolveForms(loaded.World, loaded.StandardComponents, loaded.StandardBindings, "case_workbench")
+	components, bindings, err := workspace.ReadStandardDeclarations(loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forms, err := standardcomponent.ResolveForms(loaded.World, components, bindings, "case_workbench")
 	if err != nil {
 		t.Fatal(err)
 	}
