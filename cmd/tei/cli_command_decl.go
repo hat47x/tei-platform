@@ -96,6 +96,21 @@ func cloneStringSetMap(in map[string][]string) map[string][]string {
 // The declarations migrated so far. Each row is written once here; the
 // catalogue entry is versionCommandDecl.record() etc.
 var (
+	// aelCommandDecl publishes the AEL entry point in the read-only discovery
+	// catalogue. Effect "read-only" follows the catalogue's definition: it does
+	// not change canonical meaning. `ael verify` executes the command
+	// conditions the declaration names, so those commands can write; the Output
+	// text states that boundary instead of hiding it.
+	aelCommandDecl = cliCommandDecl{
+		Name:          "ael",
+		Effect:        "read-only",
+		Required:      []string{"no flags are required"},
+		Optional:      []string{"-root", "-declaration", "-format", "-fail-on", "-only"},
+		Output:        "json (check: tei.ael.check/v0; verify: tei.ael.verify/v0); text when -format text. verify runs the declared command conditions in the repository root, so the effect on files is theirs, and the report names what it actually ran.",
+		SchemaVersion: "tei.cli.ael/v0",
+		JSONContract:  "plain",
+	}
+
 	versionCommandDecl = cliCommandDecl{
 		Name:          "version",
 		Effect:        "read-only",
@@ -190,9 +205,9 @@ var (
 	runPlanCommandDecl = cliCommandDecl{
 		Name:            "run-plan",
 		Effect:          "read-only",
-		WriteFlags:      []string{"-execute"}, // Preflight, including -run-log alone, only reads.
+		WriteFlags:      []string{"-execute"}, // -run-log alone only reads the journal.
 		Required:        []string{"-workspace", "-run-plan"},
-		Optional:        []string{"-input (repeatable, name=value)", "-business-date", "-time-zone", "-holidays", "-output-dsn", "-lifecycle", "-execute (with -run-log and -application: runs the plan)", "-operation-input (repeatable, name=value; the capability input names)", "-store-dsn (with -execute: applies the effects to a real database; writes business data)", "-store-confirm (with -store-dsn: the database name, must agree)", "-grant-env (with -execute: the environment whose grants authorize the run)", "-period-states", "-period-state-file", "-run-log"},
+		Optional:        []string{"-input (repeatable, name=value)", "-business-date", "-time-zone", "-holidays", "-output-dsn", "-lifecycle", "-execute (with -run-log and -application: runs the plan)", "-operation-input (repeatable, name=value; the capability input names)", "-store-dsn (with -execute: applies the effects to a real database; writes business data)", "-store-confirm (with -store-dsn: the database name, must agree)", "-grant-env (with -execute: the environment whose grants authorize the run)", "-period-states", "-period-state-file", "-run-log", "-lookup-binding <Binding JSON: base URL, credential env name, timeout, lookup path>", "-lookup-document <published contract JSON>", "-lookup-operation <imported operation the lookup addresses>", "-lookup-key-template <identity of the earlier attempt's send; {operation} and {runKey}>", "-lookup-observed-means blocked|applied|not-applied (what an observed inquiry answer means for the earlier effect)"},
 		Output:          "json; what a declared run plan would do, decided without running it; no operation runs and no run record is written, unless -execute says otherwise",
 		SchemaVersion:   "tei.cli.run-plan/v0",
 		JSONContract:    "enveloped",
@@ -550,8 +565,8 @@ var (
 		Name:          "project-index",
 		Effect:        "read-only",
 		Required:      []string{"-workspace"},
-		Optional:      []string{"-format text: the reading order, purposes, first documents, references and findings for a first-time reader", "-json: the envelope spelling of -format json", "-trace <feature-id>: project one feature's hierarchy path, entries, files, requirements, incoming and outgoing references, reading position and findings instead of the whole map"},
-		Output:        "json; the feature tree, first-reading order, file ownership, declared and observed references, coverage, and findings from the Workspace's index.tei.md documents; an unindexed Workspace is a valid empty map, not an error. -format text writes the same projection for a reader. -trace projects one feature's path; an unknown feature is an error, not an empty map",
+		Optional:      []string{"-format text: the reading order, purposes, first documents, references and findings for a first-time reader", "-format markdown: a reading-order section a README can carry", "-json: the envelope spelling of -format json", "-trace <feature-id>: project one feature's hierarchy path, entries, files, requirements, incoming and outgoing references, reading position and findings instead of the whole map", "-recorded <map.json>: compare a recorded project-index map with the current projection"},
+		Output:        "json; the feature tree, first-reading order, file ownership, declared and observed references, coverage, and findings from the Workspace's index.tei.md documents; an unindexed Workspace is a valid empty map, not an error. -format text writes the same projection for a reader. -format markdown writes a README section. -trace projects one feature's path; an unknown feature is an error, not an empty map. -recorded compares a recorded map with this projection; stale is not a process failure",
 		SchemaVersion: "tei.cli.project-index/v0",
 		JSONContract:  "enveloped",
 		Modes:         []string{resultModeTrace},
@@ -764,35 +779,28 @@ var (
 	}
 
 	pluginPlanRecheckCommandDecl = cliCommandDecl{
-		Name:            "plugin-plan-recheck",
-		Effect:          "read-only",
-		Required:        []string{"-plan", "-workspace or -world"},
-		Optional:        []string{"-package (a recorded install plan needs the same incoming package)", "-plugin-lock (a recorded plan made with a lock needs it)", "-target-lock", "-source-index", "-signature", "-trusted-key (repeatable; requires -signature)", "-trusted-keys <trust-directory JSON (requires -signature)>", "-revocations <revocation list JSON (requires -signature)>"},
-		Output:          "json; whether the facts a recorded plan was made from still hold, naming every field that moved; a movement is not a refusal, and applying stays a separate qualified operation",
-		SchemaVersion:   "tei.cli.plugin-plan-recheck/v0",
-		JSONContract:    "enveloped",
-		RepeatableFlags: []string{"-trusted-key"},
-		// AcceptedFlags and ResultEnvelope follow the P0-2 declaration fields:
-		// the command was added to main before those fields existed, so the
-		// convergence adds the typed surface the catalogue and the parser share.
-		AcceptedFlags:  []string{"plan", "workspace", "world", "package", "plugin-lock", "target-lock", "source-index", "signature", "trusted-key", "trusted-keys", "revocations"},
+		Name:           "plugin-plan-recheck",
+		Effect:         "read-only",
+		Required:       []string{"-plan", "-workspace or -world"},
+		Optional:       []string{"-plugin-lock (a plan made with this lock needs it)", "-target-lock (an update plan needs the same target lock)", "-source-index (when recorded provenance is source-index)"},
+		Output:         "json; whether the facts a recorded plan was made from still hold, naming every field that moved; a movement is not an error",
+		SchemaVersion:  "tei.cli.plugin-plan-recheck/v1",
+		JSONContract:   "enveloped",
+		AcceptedFlags:  []string{"plan", "workspace", "world", "plugin-lock", "target-lock", "source-index"},
 		ResultEnvelope: true,
 	}
 
 	pluginPlanCommandDecl = cliCommandDecl{
-		Name:            "plugin-plan",
-		Effect:          "read-only",
-		Required:        []string{"exactly one of -workspace or -world", "-environment", "-action (install requires -package; the other actions require -plugin)"},
-		Optional:        []string{"-plugin-lock", "-target-lock (update only)", "-source-index", "-package (install: the verified SB-1 package the plan would add; never built from bytes the command has not read)", "-signature (install only: a checked-and-refused signature stops the plan)", "-trusted-key (install only; repeatable; requires -signature)", "-trusted-keys <trust-directory JSON (install only; requires -signature)>", "-revocations <revocation list JSON (install only; requires -signature)>"},
-		Output:          "json; a read-only change plan, not an application",
-		SchemaVersion:   "tei.cli.plugin-plan/v0",
-		JSONContract:    "enveloped",
-		RepeatableFlags: []string{"-trusted-key"},
-		ArgumentValues:  valueSets("plugin-plan"),
-		ArgumentType:    valueTypes("plugin-plan"),
-
-		AcceptedFlags: []string{"workspace", "world", "environment", "action", "plugin", "plugin-lock", "target-lock", "source-index", "package", "signature", "trusted-key", "trusted-keys", "revocations"},
-
+		Name:           "plugin-plan",
+		Effect:         "read-only",
+		Required:       []string{"exactly one of -workspace or -world", "-environment", "-action", "-plugin"},
+		Optional:       []string{"-plugin-lock", "-target-lock (update only)", "-source-index (supplied to reproduce the plan snapshot)"},
+		Output:         "json; a read-only preview for an explicit edit to the environment selection; does not edit Source or the shared lock",
+		SchemaVersion:  "tei.cli.plugin-plan/v1",
+		JSONContract:   "enveloped",
+		ArgumentValues: valueSets("plugin-plan"),
+		ArgumentType:   valueTypes("plugin-plan"),
+		AcceptedFlags:  []string{"workspace", "world", "environment", "action", "plugin", "plugin-lock", "target-lock", "source-index"},
 		ResultEnvelope: true,
 	}
 
@@ -893,8 +901,8 @@ var (
 		Name:            "adoption-plan",
 		Effect:          "read-only",
 		Required:        []string{"-workspace", "-observed"},
-		Optional:        []string{"-aspect: tables for Data coverage (default), relations for foreign-key coverage, stages for the release-plan phase each object sits in, progress for a before/after comparison, next-actions for what a caller can do now, overview for several databases at once (repeat -observed), external-evidence for the analyzer candidates attached to the observed tables, model-candidate for the projection's candidate model per observed table", "-previous: the earlier snapshot -aspect progress compares against", "-candidate-set: the typed REA CandidateSet/v0 JSON -aspect external-evidence attaches"},
-		Output:          "json; one row per observed table or foreign key with its accepted-coverage state and smallest next increment; no Source, database or World change",
+		Optional:        []string{"-aspect: tables for Data coverage (default), relations for foreign-key coverage, stages for the release-plan phase each object sits in, progress for a before/after comparison, next-actions for what a caller can do now, overview for several databases at once (repeat -observed), external-evidence for the analyzer candidates attached to the observed tables, model-candidate for the projection's candidate model per observed table", "-previous: the earlier snapshot -aspect progress compares against", "-candidate-set: the typed REA CandidateSet/v0 JSON -aspect external-evidence attaches", "-format text: one line per object for -aspect tables, relations and next-actions; the other aspects stay JSON because their meaning is in the field names"},
+		Output:          "json; one row per observed table or foreign key with its accepted-coverage state and smallest next increment; no Source, database or World change. -format text writes the same tables, relations or next-actions report as one line per object, for a person",
 		SchemaVersion:   "tei.cli.adoption-plan/v0",
 		JSONContract:    "enveloped",
 		Modes:           []string{resultModeAdoptionTables, resultModeAdoptionRelations, resultModeAdoptionStages, resultModeAdoptionProgress, resultModeAdoptionActions, resultModeAdoptionOverview, resultModeAdoptionEvidence, resultModeAdoptionModel},

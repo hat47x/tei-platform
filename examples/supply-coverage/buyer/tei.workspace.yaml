@@ -1,0 +1,8 @@
+workspace: supply_coverage_buyer
+formatVersion: 1
+sources:
+  - semantic
+  - applications
+
+languages:
+  - tei.authoring/v1

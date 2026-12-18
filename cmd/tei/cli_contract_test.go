@@ -49,6 +49,12 @@ func TestCommandCatalogReadOnlyDiscovery(t *testing.T) {
 			if cmd.Name == "graph" {
 				want = "tei.cli.graph/v1"
 			}
+			if cmd.Name == "plugin-plan" {
+				want = "tei.cli.plugin-plan/v1"
+			}
+			if cmd.Name == "plugin-plan-recheck" {
+				want = "tei.cli.plugin-plan-recheck/v1"
+			}
 			if cmd.SchemaVersion != want && cmd.SchemaVersion != "tei.cli.model/v0" {
 				t.Fatalf("%s has an unexpected schemaVersion %q", cmd.Name, cmd.SchemaVersion)
 			}
@@ -134,6 +140,12 @@ func TestDiscoveryAdvertisesTheCommandsOwnSchemaVersion(t *testing.T) {
 		// Graph has a single v1 contract after the selector and exit code change.
 		if cmd.Name == "graph" {
 			want = "tei.cli.graph/v1"
+		}
+		if cmd.Name == "plugin-plan" {
+			want = "tei.cli.plugin-plan/v1"
+		}
+		if cmd.Name == "plugin-plan-recheck" {
+			want = "tei.cli.plugin-plan-recheck/v1"
 		}
 		if cmd.Name != "model catalog" && cmd.SchemaVersion != want {
 			t.Errorf("%s schemaVersion=%q", cmd.Name, cmd.SchemaVersion)
@@ -225,7 +237,7 @@ func TestDiscoverySchemaVersionsMatchActualResponses(t *testing.T) {
 	})
 	t.Run("project-index", func(t *testing.T) {
 		var out bytes.Buffer
-		if code, err := projectIndexCommand(&out, root, "", "json", 0); err != nil || code != 0 {
+		if code, err := projectIndexCommand(&out, root, "", "json", "", 0); err != nil || code != 0 {
 			t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
 		}
 		assertAdvertisedVersion(t, "project-index", decode(t, &out))

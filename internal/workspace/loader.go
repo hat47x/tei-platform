@@ -96,6 +96,10 @@ type Result struct {
 	// of the World: a display text is not a business rule, and a translation
 	// change must not read as a model change.
 	MessageTables []MessageTable
+	// These declarations are not part of the World. Track source order
+	// here and project the full design only when a consumer asks for it.
+	standardComponentSources []string
+	standardBindingSources   []string
 	// FeatureIndexes are the feature indexes of the Workspace, in source order.
 	// They are not part of the World: an index names design units and their
 	// reading order; it defines no meaning.
@@ -378,6 +382,14 @@ func loadWithStackHooks(root string, visiting map[string]bool, hooks loadHooks) 
 				return Result{}, err
 			}
 			if err := loadHeaderDetailContractQueryBindings(root, &r); err != nil {
+				return Result{}, err
+			}
+		case "standard-components":
+			if err := loadStandardComponents(root, &r); err != nil {
+				return Result{}, err
+			}
+		case "standard-bindings":
+			if err := loadStandardBindings(root, &r); err != nil {
 				return Result{}, err
 			}
 		case "databases":
@@ -696,6 +708,71 @@ func loadBundles(root string, r *Result) error {
 		}
 		r.World.Bundles = append(r.World.Bundles, b)
 		r.Sources["bundle:"+string(b.ID)+"@"+b.Version] = SourceLocation{File: relPath(root, path), Line: 1, Column: 1}
+	}
+	return nil
+}
+
+// loadStandardComponents reads the `standard-components` root. The declaration
+// is a plugin's standard business part: its item groups, Context and injected
+// functions. The loader reads it verbatim; it does not select a plugin, accept
+// the declaration or resolve it against an Application.
+func loadStandardComponents(root string, r *Result) error {
+	files, err := listPinnedDomainSources(root, r, "standard-components", func(name string) bool {
+		return strings.HasSuffix(name, ".tei")
+	})
+	if err != nil {
+		return err
+	}
+	for _, path := range files {
+		src, err := readSourceForLoad(root, r, path)
+		if err != nil {
+			return err
+		}
+		key, err := syntax.StandardComponentKey(string(src))
+		if err != nil {
+			if err := r.collectSourceError(path, err); err != nil {
+				return err
+			}
+			continue
+		}
+		location := SourceLocation{File: relPath(root, path), Line: 1, Column: 1}
+		if previous, exists := r.Sources[key]; exists {
+			return fmt.Errorf("duplicate standard declaration %s: %s and %s", key, previous.File, location.File)
+		}
+		r.standardComponentSources = append(r.standardComponentSources, location.File)
+		r.Sources[key] = location
+	}
+	return nil
+}
+
+// loadStandardBindings reads the `standard-bindings` root. A binding names the
+// case's semantic attribute for each plugin item and the Context values. It is
+// not part of the Canonical World and does not accept either side.
+func loadStandardBindings(root string, r *Result) error {
+	files, err := listPinnedDomainSources(root, r, "standard-bindings", func(name string) bool {
+		return strings.HasSuffix(name, ".tei")
+	})
+	if err != nil {
+		return err
+	}
+	for _, path := range files {
+		src, err := readSourceForLoad(root, r, path)
+		if err != nil {
+			return err
+		}
+		key, err := syntax.StandardBindingKey(string(src))
+		if err != nil {
+			if err := r.collectSourceError(path, err); err != nil {
+				return err
+			}
+			continue
+		}
+		location := SourceLocation{File: relPath(root, path), Line: 1, Column: 1}
+		if previous, exists := r.Sources[key]; exists {
+			return fmt.Errorf("duplicate standard declaration %s: %s and %s", key, previous.File, location.File)
+		}
+		r.standardBindingSources = append(r.standardBindingSources, location.File)
+		r.Sources[key] = location
 	}
 	return nil
 }

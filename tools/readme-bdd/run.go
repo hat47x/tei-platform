@@ -60,6 +60,8 @@ type Report struct {
 	Cases         []CaseResult `json:"cases"`
 	Summary       Summary      `json:"summary"`
 	Authority     string       `json:"authority"`
+	SelectedCase  string       `json:"selectedCase,omitempty"`
+	ExcludedCases int          `json:"excludedCases,omitempty"`
 }
 
 type readmeError struct {
@@ -78,9 +80,31 @@ type multiReport struct {
 const authorityNote = "verification-only: 観測した範囲の一致だけを言い、意味受理・配備・認可・副作用の不在を意味しない"
 
 func checkREADME(ctx context.Context, readme, root string, defaultTimeoutSeconds int) (*Report, error) {
+	return checkREADMECase(ctx, readme, root, defaultTimeoutSeconds, "", "")
+}
+
+func checkREADMECase(ctx context.Context, readme, root string, defaultTimeoutSeconds int, caseID, sectionPin string) (*Report, error) {
 	doc, err := parseREADME(readme, root, defaultTimeoutSeconds)
 	if err != nil {
 		return nil, err
+	}
+	if sectionPin != "" && doc.SectionSHA256 != sectionPin {
+		return nil, fmt.Errorf("README section changed: expected SHA-256 %s, actual %s; list cases again", sectionPin, doc.SectionSHA256)
+	}
+	cases := doc.Cases
+	excluded := 0
+	if caseID != "" {
+		cases = nil
+		for _, c := range doc.Cases {
+			if c.CaseID == caseID {
+				cases = []ParsedCase{c}
+				break
+			}
+		}
+		if len(cases) == 0 {
+			return nil, fmt.Errorf("case ID %q was not found", caseID)
+		}
+		excluded = len(doc.Cases) - 1
 	}
 	report := &Report{
 		Format:        resultFormat,
@@ -88,8 +112,10 @@ func checkREADME(ctx context.Context, readme, root string, defaultTimeoutSeconds
 		SectionLine:   doc.SectionLine,
 		SectionSHA256: doc.SectionSHA256,
 		Authority:     authorityNote,
+		SelectedCase:  caseID,
+		ExcludedCases: excluded,
 	}
-	for _, parsed := range doc.Cases {
+	for _, parsed := range cases {
 		report.Cases = append(report.Cases, runCase(ctx, parsed))
 	}
 	report.Summary = summarize(report.Cases)
@@ -190,13 +216,25 @@ func compare(expected Expect, actual Actual, stdout, stderr string, stdoutTrunca
 	if stdoutTruncated || stderrTruncated {
 		failures = append(failures, "output: captured output was truncated; reduce output before asserting")
 	}
-	if len(expected.StdoutJSONSubset) > 0 {
+	if len(expected.StdoutJSONSubset) > 0 || len(expected.StdoutJSONArrayContains) > 0 {
 		var decoded any
+		jsonOK := true
 		if err := decodeStrictJSON(strings.TrimSpace(stdout), &decoded); err != nil {
-			failures = append(failures, fmt.Sprintf("stdoutJSONSubset: stdout is not JSON: %v; stdout=%q", err, excerpt(stdout, 300)))
-		} else {
+			jsonOK = false
+			prefix := "stdoutJSONSubset"
+			if len(expected.StdoutJSONSubset) == 0 {
+				prefix = "stdoutJSONArrayContains"
+			}
+			failures = append(failures, fmt.Sprintf("%s: stdout is not JSON: %v; stdout=%q", prefix, err, excerpt(stdout, 300)))
+		}
+		if jsonOK {
 			for _, diff := range compareJSONSubset("$", expected.StdoutJSONSubset, decoded) {
 				failures = append(failures, "stdoutJSONSubset: "+diff)
+			}
+			for _, spec := range expected.StdoutJSONArrayContains {
+				for _, diff := range compareJSONArrayContains(spec, decoded) {
+					failures = append(failures, "stdoutJSONArrayContains: "+diff)
+				}
 			}
 		}
 	}
@@ -283,6 +321,56 @@ func compareJSONSubset(path string, expected, actual any) []string {
 		}
 		return nil
 	}
+}
+
+// compareJSONArrayContains finds at least one array element matching the
+// expected subset. The array's length and order are not part of the
+// expectation; the selector fields in Match are.
+func compareJSONArrayContains(spec JSONArrayContains, root any) []string {
+	value, err := lookupJSONPath(root, spec.Path)
+	if err != nil {
+		return []string{fmt.Sprintf("%q: %v", spec.Path, err)}
+	}
+	array, ok := value.([]any)
+	if !ok {
+		return []string{fmt.Sprintf("%q: expected an array, actual %T", spec.Path, value)}
+	}
+	var bestDiff []string
+	bestIndex := -1
+	for i, element := range array {
+		diffs := compareJSONSubset(fmt.Sprintf("$.%s[%d]", spec.Path, i), spec.Match, element)
+		if len(diffs) == 0 {
+			return nil
+		}
+		if bestIndex < 0 || len(diffs) < len(bestDiff) {
+			bestDiff = diffs
+			bestIndex = i
+		}
+	}
+	if bestIndex < 0 {
+		return []string{fmt.Sprintf("%q: array is empty", spec.Path)}
+	}
+	detail := bestDiff
+	if len(detail) > 3 {
+		detail = detail[:3]
+	}
+	return []string{fmt.Sprintf("%q: no element of %d matches the expected subset; closest element[%d]: %s", spec.Path, len(array), bestIndex, strings.Join(detail, "; "))}
+}
+
+func lookupJSONPath(root any, path string) (any, error) {
+	current := root
+	for _, segment := range strings.Split(path, ".") {
+		object, ok := current.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("path segment %q is not under an object", segment)
+		}
+		value, exists := object[segment]
+		if !exists {
+			return nil, fmt.Errorf("path segment %q is missing", segment)
+		}
+		current = value
+	}
+	return current, nil
 }
 
 func summarize(cases []CaseResult) Summary {

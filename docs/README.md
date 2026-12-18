@@ -21,10 +21,13 @@
 | 要求と検証根拠のつながり | [上位の受け入れシナリオとの追跡関係](../plan/UPSTREAM_ACCEPTANCE_SCENARIO_TRACEABILITY.md) | [TEIの計画](../plan/README.md) |
 | 宣言をどこに書くか（構文の参照） | [構文の参照](syntax-reference.md) | [はじめてTEIを読む方へ](for-readers.md) |
 | 現在どこまで動くか | [現在の実装状況](status.md) | [TEIの計画](../plan/README.md) |
+| 操作契約の実行面（計画所属・順序・再開・同時実行・作用・receipt・委譲）を読む | [操作契約の実行面を読み、確かめる](operation-execution-face.md) | [現在の実装状況](status.md) |
+| 構成・依存関係・実装規約・検証条件を宣言して検査する | [AELによる構成の宣言と検査](ael.md) | [全体構成](architecture.md) |
 | 実際に動かす | [TEIを動かす](getting-started.md) | [現在の実装状況](status.md) |
 | 小さい例から順に試す | [実行できる例](../examples/README.md) | [TEIを動かす](getting-started.md) |
 | 手元の表・DBを対話的に分析する | [ノートブック](notebook.md) | [実行できる例](../examples/notebook/README.md) |
 | 新しい案件を始める | [案件を始めるためのテンプレート](../templates/README.md) | [TEIを動かす](getting-started.md) |
+| 既存のデータベースから少しずつTEIへ寄せる | [既存データベースから少しずつTEIへ寄せる](adopting-an-existing-database.md) | [現在の実装状況](status.md) |
 | 設計資産をフィーチャ単位に分け、初見者の読み順を得る | [設計資産をフィーチャ単位に分ける](project-index.md) | [設計資産のフィーチャ単位モジュール化](../plan/design/PROJECT_INDEX_AND_FEATURE_MODULES_2026-12.md) |
 | 自分のプログラムや道具から使う | [外から使える入口](public-surface.md) | [実行できる例](../examples/README.md) |
 | 規則を一つ足して答えが変わるのを確かめる | [はじめての一変更](first-change.md) | [いま進めること](../plan/NOW.md) |

@@ -26,6 +26,9 @@ var rootEntriesAreDeclared = []string{
 	".github",
 	".gitignore",
 	"AGENTS.md",
+	// ael/ is TEI's own AEL declaration: `tei ael check` reads it, the health
+	// check runs it, and AGENTS.md asks every change to keep it true.
+	"ael",
 	"CLAUDE.md",
 	"CONTRIBUTING.md",
 	"LICENSE",
