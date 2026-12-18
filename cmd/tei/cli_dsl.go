@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	dsl "tei/reference/tei-dsl-surface"
@@ -90,6 +91,28 @@ func writeDslExplanation(out io.Writer, packet dsl.Explanation, jsonOut bool) er
 	return err
 }
 
+func exampleRoleDeclarations(roles []dsl.RoleBinding) []dsl.ExplainedDeclaration {
+	var out []dsl.ExplainedDeclaration
+	for _, role := range roles {
+		if role.Role != dsl.RoleExample {
+			continue
+		}
+		positionSource := "reader"
+		if role.Source.Origin != "" {
+			positionSource = role.Source.Origin
+		}
+		out = append(out, dsl.ExplainedDeclaration{
+			File: role.Source.File, Subject: role.Subject, Role: role.Role,
+			Line: role.Source.Line, Col: role.Source.Col, PositionSource: positionSource,
+			Keys: append([]string(nil), role.Keys...),
+			Citation: dsl.SourceCitation{
+				SubjectKind: "semantic-data", SubjectID: role.Subject,
+			},
+		})
+	}
+	return out
+}
+
 func runDslCommand(args []string, out io.Writer) (int, error) {
 	fs := flag.NewFlagSet("dsl", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -140,7 +163,7 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 				parsed, readErr = dsl.ReadMarkdownFile(path, string(b))
 				if readErr == nil {
 					var ex []dsl.ExampleTable
-					ex, readErr = dsl.ReadExamples(string(b))
+					ex, readErr = dsl.ReadExamplesFile(path, string(b))
 					tables = append(tables, ex...)
 				}
 			} else {
@@ -191,7 +214,22 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 		// a -workspace load explains its lowered view.
 		var packet dsl.Explanation
 		if *workspaceRoot == "" {
+			// Explain the authored forms to preserve macro call provenance. Add
+			// the attached example roles from the already-lowered file Workspace;
+			// their navigation position is separate from the meaning digest.
 			packet = dsl.ExplainForms(authoredForms)
+			if ws != nil {
+				packet.Declarations = append(packet.Declarations, exampleRoleDeclarations(ws.Roles)...)
+			}
+			sort.SliceStable(packet.Declarations, func(i, j int) bool {
+				if packet.Declarations[i].Line != packet.Declarations[j].Line {
+					return packet.Declarations[i].Line < packet.Declarations[j].Line
+				}
+				if packet.Declarations[i].Col != packet.Declarations[j].Col {
+					return packet.Declarations[i].Col < packet.Declarations[j].Col
+				}
+				return packet.Declarations[i].Subject < packet.Declarations[j].Subject
+			})
 		} else {
 			if err != nil {
 				return 3, err
@@ -285,7 +323,7 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 			if err != nil {
 				return 2, err
 			}
-			parsed, err := dsl.ReadExamples(string(b))
+			parsed, err := dsl.ReadExamplesFile(path, string(b))
 			if err != nil {
 				return 3, err
 			}

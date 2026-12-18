@@ -9,11 +9,10 @@ import (
 )
 
 // The Shell's descriptive answers for one source are fixed as a checked-in
-// expected text: the same script a user can run with `-script` is read here and
-// its output compared line by line. The file was written from the declarations
-// in fixtures/concepts.demo.dsl and the documented view formats (and the
-// fixture must be updated together with it), so a view that silently changes
-// shape fails in this suite.
+// expected text: the same script a user can run with `-script` is read here.
+// The output is compared line by line against declared source facts and formats.
+// The expected file and fixture must be updated together, so a silently
+// changed view shape fails in this suite.
 func TestShellObservationsMatchTheExpectedOutput(t *testing.T) {
 	w := lowerFiles(t, filepath.Join("fixtures", "concepts.demo.dsl"))
 	script, err := os.ReadFile(filepath.Join("fixtures", "concepts.script"))
