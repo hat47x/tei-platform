@@ -107,7 +107,7 @@ go run ./cmd/tei ael check -root . -format text
 go run ./cmd/tei ael verify -root . -format text
 ```
 
-`check` は宣言とソースを読むだけで、ビルドもテストも実行しません。`verify` は宣言した検証条件を実行します。まず `check` を通し、その後に必要なときだけ `verify` を実行してください。
+`check` は宣言とソースを読むだけで、ビルドもテストも実行しません。`verify` は宣言した検証条件を実行します。まず `check` を通し、その後に必要なときだけ `verify` を実行してください。`verify` の報告も `module` と `scope` を持ち、実行した条件がどのリポジトリ・どの読み取り範囲に対して試されたかを示します（text出力では `module=` と `scope:` の行）。
 
 `tei commands` は、この読み取り専用の発見面に `ael` を載せています。`check` は宣言を変えない読み取り、`verify` は宣言したcommand条件を実行する操作です。`ael` の `effect: read-only` は「正本の意味を変えない」という意味であり、`verify` が走らせるコマンドの副作用を保証しません。
 
