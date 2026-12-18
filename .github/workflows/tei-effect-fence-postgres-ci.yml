@@ -119,6 +119,7 @@ jobs:
             'TestDeclaredProviderRequiredRunnerConcurrentSameOperationCommitsOnce'
             'TestDeclaredProviderRequiredRunnerConcurrentRevokeIsAllOrNothing'
             'TestDeclaredProviderRequiredRunnerBlocksOnUncommittedRevocation'
+            'TestDeclaredProviderRequiredRunnerExecutorLocksBeforeRevocation'
             'TestDeclaredProviderRequiredRunnerPreCommitFailureLeavesNoReceiptNorOwnerEffect'
             'TestTrustedOwnerProviderDeclaresProvisionalAtomicWithCommit'
             'TestOtherPostgresProvidersDeclareNothingAndAreRefused'
