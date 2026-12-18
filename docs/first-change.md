@@ -21,6 +21,8 @@ $env:TMP = $env:TEMP
 New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
 ```
 
+**手順0で書き込む前に接続先を確かめる（POSIX・PowerShell共通）。** 接続文字列を設定したら、POSIXでは `psql -X -d "${TEI_VIEW_PG_DSN:?検証用DBの接続先を設定してください}" -c 'SELECT current_database(), inet_server_addr(), inet_server_port();'` を実行する。PowerShellでは `$env:TEI_VIEW_PG_DSN` が未設定・空・空白だけでないことを確認してから、`psql -X -d $env:TEI_VIEW_PG_DSN -c 'SELECT current_database(), inet_server_addr(), inet_server_port();'` を実行する。返ったDB名を、**自分が今回作った使い捨てDBの名前**と照合する。別のサーバーにも同名のDBがあり得るため、接続先のホストとポートも確認する（Unixソケット接続ではアドレスとポートは表示されない）。接続に失敗した場合や、接続先が違う・特定できない場合は、手順0を実行せず、接続文字列を直してこの照会をやり直す。この照会は表を作成しない。セットアップ自体による接続先の自動照合ではないため、接続文字列を変更したら再確認する。
+
 **Windows PowerShell 5.1の`>`は既定でUTF-16LEで書く。** PowerShellの版によってリダイレクトの挙動は異なる。 そのため手順0の
 
 ```powershell
@@ -33,7 +35,7 @@ New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
 psql:schema.sql:1: ERROR:  invalid byte sequence for encoding "UTF8": 0xff
 ```
 
-で止まる。**BOMが付いたUTF-16のファイルをPostgreSQLが拒否する**ためで、CLIやSQLの内容の問題ではない。PowerShellで手順0のSQL出力をUTF-8にする場合の例:
+で止まる。**BOMが付いたUTF-16のファイルをPostgreSQLが拒否する**ためで、CLIやSQLの内容の問題ではない。同じ理由で、**手順2・4の読み取り結果や手順5の照合結果を `>` でファイルへ残すとUTF-16LEになり、厳密なUTF-8のJSONとして読み直せない**。記録を残すときは `[System.IO.File]::WriteAllText($path, $json, [System.Text.UTF8Encoding]::new($false))` のようにBOM無しUTF-8で書く（PowerShellの版によっては `Out-File -Encoding utf8` でもよいが、BOMの有無を確認する）。**日本語を含む `.ps1` はUTF-8 BOM付きで保存する。** PowerShell 5.1はBOM無しのUTF-8スクリプトをANSIとして読むため、`@'…'@` の中の日本語や `throw` のメッセージが化け、構文や照合が食い違う。**記録を `Add-Content` や `>>` で追記する場合も、既定のエンコーディングは環境依存で、UTF-8の記録にANSIの行が混ざると読めなくなる。`Add-Content -Encoding utf8` のように文字コードを指定するか、全体をUTF-8で書き直す。** PowerShellで手順0のSQL出力をUTF-8にする場合の例:
 
 ```powershell
 & {
@@ -44,7 +46,7 @@ psql:schema.sql:1: ERROR:  invalid byte sequence for encoding "UTF8": 0xff
         $sql = ./tei desired-schema -workspace reference/workspace -database sales_core -provider postgres -format sql
         if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($sql -join '')) { throw 'DDLを生成できませんでした。' }
         [System.IO.File]::WriteAllText($schema, ($sql -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))
-        psql $env:TEI_VIEW_PG_DSN -v ON_ERROR_STOP=1 -1 -f $schema -f testdata/destination-order-change/seed-orders.sql -f testdata/destination-order-change/seed.sql
+        psql -X -d $env:TEI_VIEW_PG_DSN -v ON_ERROR_STOP=1 -1 -f $schema -f testdata/destination-order-change/seed-orders.sql -f testdata/destination-order-change/seed.sql
         if ($LASTEXITCODE -ne 0) { throw '表の作成または初期データの投入に失敗しました。' }
     } finally {
         Remove-Item -LiteralPath $schema
@@ -61,15 +63,21 @@ export TEI_VIEW_PG_DSN='postgres://<利用者>@localhost:5432/<空のデータ�
 
 ## 0. 表を作り、明細を入れる
 
-表を作るSQLは、保存の定義から出す。第一Webの受注一覧は親の`orders`表を読むので、受注3件と明細5行をともに投入する。DDLを生成してから、表の作成と初期データの投入を一つのトランザクションで実行する。生成・実行のどちらかが失敗した場合はDBへの変更を確定しない。下のシェルブロックがエラーで終わったら、手順1へ進まず、原因を確認する。このブロックが作ったSQLの一時ファイルは終了時に削除される。SQLを確認用に残したい場合は、`desired-schema` を別に実行して、作業用ディレクトリに保存する。DBへの投入をやり直す必要はない。
+`TEI_VIEW_PG_DSN` が空だと `psql` が `PGDATABASE` などの既定の接続先を使うことがあるため、表を作ってよい空の検証用DBの名前まで指定する。`psql` の起動設定で接続先やエラー時の動作が変わらないよう、`-X` で起動ファイルを読み込まず、`-d` で接続先を渡す。
+
+表を作るSQLは、保存の定義から出す。第一Webの受注一覧は親の`orders`表を読むので、受注3件と明細5行をともに投入する。DDLを生成してから、表の作成と初期データの投入を一つのトランザクションで実行する。生成・実行のどちらかが失敗した場合はDBへの変更を確定しない。下のシェルブロックがエラーで終わったら、手順1へ進まず、原因を確認する。通信切断などで確定したか分からない場合は、指定した検証用DBの表とデータを確認し、同じ手順を無条件に再実行しない。このブロックが作ったSQLの一時ファイルは終了時に削除される。SQLを確認用に残したい場合は、`desired-schema` を別に実行して、作業用ディレクトリに保存する。DBへの投入をやり直す必要はない。
 
 ```bash
 (
 set -eu
+case "${TEI_VIEW_PG_DSN-}" in
+  *[![:space:]]*) ;;
+  *) printf '%s\n' 'TEI_VIEW_PG_DSN に検証用DBの接続先を指定してください。' >&2; exit 1 ;;
+esac
 schema_sql="$(mktemp)"
 trap 'rm -f "$schema_sql"' 0
 ./tei desired-schema -workspace reference/workspace -database sales_core -provider postgres -format sql > "$schema_sql"
-psql "$TEI_VIEW_PG_DSN" -v ON_ERROR_STOP=1 -1 \
+psql -X -d "$TEI_VIEW_PG_DSN" -v ON_ERROR_STOP=1 -1 \
   -f "$schema_sql" \
   -f testdata/destination-order-change/seed-orders.sql \
   -f testdata/destination-order-change/seed.sql
@@ -143,6 +151,8 @@ $env:TEI_FIRST_WORKSPACE
 **`result.perRow` の形は、行の`key`を鍵にしたオブジェクトである。** 行の配列の各要素に答えが付く形ではない。受注1001なら `{"1": {"sales.order_line.quantity_positive": "satisfied", …}, "2": {…}, "3": {…}}` のように、`rowCount` 件の鍵を持つ。`result.rows` の `key` と `result.perRow` の鍵は同じ明細主キーである。
 
 **各段を独立したシェル（PowerShellの別プロセスなど）で実行する場合は、各段の先頭で `TEI_VIEW_PG_DSN` を設定し直す。** ここでの「段」は、`tei` を呼ぶコマンドごとではなく、この手順書の章（手順0、1、…）を指す。同じ章の中の複数コマンドは、その章の先頭で一度設定すればよい。 環境変数は前のプロセスから引き継がれない。読みや検査が `VIEW_EXECUTION_FAILED`（`TEI_VIEW_PG_DSN must be set outside the Workspace`）で止まったら、DBや作業領域ではなく、その段のシェルに接続先が無いことを先に疑う。
+
+**`TEI_FIRST_WORKSPACE` も同じくプロセスをまたいで残らない。** 別のプロセスで続ける段では、手順1で作った**同じ作業領域の絶対パス**を `TEI_FIRST_WORKSPACE` に設定し直し、その直下に `tei.workspace.yaml` があることを確かめる。これは再試行の再開であり、初期化のやり直しではない。前の段の値が無いことを理由に、作業領域の新しい写しを黙って作らない（新しい写しには、それまでの規則追加が入っていない）。パスも分からない場合は、写しを作った場所（`TEMP` の下か、自分で決めた作業場所）を確認して同じ写しを見つける。見つからなければ、途中までの編集内容を捨てるかどうかを決めてから、手順1からやり直す。
 
 **`-application`・`-pattern`・`-environment` のIDを間違えると、選べる値の一覧が返る。** `-pattern` では `application pattern …が見つかりません; application order_entry のpattern: …` と、そのApplicationが宣言しているpatternが返り、一覧から `order_entry.order_lines` を選び直す。`-application` では `application …が見つかりません; 宣言されているapplication: …`、`-environment` では `environment … is not declared; declared environments: …` と、workspaceが宣言している値が返る。どれも作業領域の宣言から取る値であり、手順書のこの値は参照用の作業領域のものである。
 
@@ -264,7 +274,7 @@ rule sales.order_line.unit_price_positive:
 
 Applicationへの登録先が見つからない、複数ある、または追加する規則が既に登録されている場合は、元の`application.tei`を上書きせずにエラーで止まる。言語設定がすでにある場合はそのまま使う。規則ファイルが存在する、前回の`.next`が残っている場合に加え、作業領域の入口・配置先のディレクトリ・Applicationの元ファイルがシンボリックリンクなどで確認できない場合も、**どのSourceも上書き・削除せずに停止する**。登録先の検査に失敗したときは、三つのSourceを変更しない。今回作成した`.next`は失敗時に削除するが、書込み途中の別のエラーまで三ファイル一括で巻き戻すものではない。手順3のシェルブロックがエラーで終わったら手順4へ進まず、新しい作業領域を作り直して試す。
 
-**このブロックをPowerShellへ置き換える場合、検査は次の3つである。** 言語宣言の検査は**行単位**で行う（`^[ \t]*languages:` を複数行として探す。ファイル全体を1行として照合しない）。 (1) 三つのファイルが存在し、シンボリックリンクでない。(2) Applicationに `uses validation sales.order_line.quantity_positive` が**ちょうど1件**ある。(3) 追加する `uses validation sales.order_line.unit_price_positive` が**0件**である。三つを満たした後に、`unit-price.tei.md` を `semantic/sales/` へ写し、Applicationへ1行を挿入する（`uses validation sales.order_line.quantity_positive` の行の直後）。**`Join-Path` は引数を2つ以上渡す。** **`[System.IO.File]::Copy` は絶対パスで渡す**（.NETはPowerShellの現在地を使わないため、`testdata/...` の相対パスで失敗する）。検査の言い回しや失敗時のメッセージは問わないが、**検査を通した後にだけ書き換える**という順序は保つ。**`.next` と `mv` による一時ファイルの作り方は、途中で失敗しても元を壊さないためのPOSIXの書き方であり、PowerShellで再現しなくてよい。** **言語宣言の確認も検査の一部である。** 既にあれば何も追記せず、無ければ追記する（参照用の作業領域は既にあるため、追記は起きない）。
+**このブロックをPowerShellへ置き換える場合、検査は次の3つである。** 言語宣言の検査は**行単位**で行う（`^[ \t]*languages:` を複数行として探す。ファイル全体を1行として照合しない）。 (1) 作業領域の入口と配置先はリンクではない既存のディレクトリで、`tei.workspace.yaml` と `applications/order-entry/application.tei` はリンクではない読取り可能な既存ファイルである。追加先の `semantic/sales/unit-price.tei.md` と `application.tei.next` は存在しない（リンクも不可）。コピー元はリポジトリ側の `testdata/destination-order-change/edit/unit-price.tei.md` であり、追加先と取り違えない。(2) Applicationに `uses validation sales.order_line.quantity_positive` が**ちょうど1件**ある。(3) 追加する `uses validation sales.order_line.unit_price_positive` が**0件**である。三つを満たした後に、`unit-price.tei.md` を `semantic/sales/` へ写し、Applicationへ1行を挿入する（`uses validation sales.order_line.quantity_positive` の行の直後）。**`Join-Path` は引数を2つ以上渡す。** **`[System.IO.File]::Copy` は絶対パスで渡す**（.NETはPowerShellの現在地を使わないため、`testdata/...` の相対パスで失敗する）。検査の言い回しや失敗時のメッセージは問わないが、**検査を通した後にだけ書き換える**という順序は保つ。**`.next` と `mv` による一時ファイルの作り方は、途中で失敗しても元を壊さないためのPOSIXの書き方であり、PowerShellで再現しなくてよい。** **言語宣言の確認も検査の一部である。** 既にあれば何も追記せず、無ければ追記する（参照用の作業領域は既にあるため、追記は起きない）。
 
 この手順で行うのは、既存規則の書換えではなく**新しい規則の追加**である。確認するのは、言語の指定、規則を記した設計文書、Applicationの利用登録の3ファイル。言語の指定が既にあれば実際に変更するのは残りの2ファイルである。通常開発との作業量の比較では、確認したファイルと変更したファイルを区別する。既存規則と例だけを書き換える二回目以降の変更は、別の受入として評価する。
 
@@ -285,6 +295,8 @@ Applicationへの登録先が見つからない、複数ある、または追加
 手順2と同じように受注1001・1002・1003を一件ずつ読み直す。変更前と同じ主キーで照合すると、追加した規則 `sales.order_line.unit_price_positive` は受注1001の単価0の明細（`key` 3）だけが `not-satisfied` で、ほかの4行は `satisfied` となる。受注1003には行ごとの答えは増えない。数量の判定と明細番号の一意性は変わらない。データベースもプログラムも変えていない。
 
 実際に記録した結果を、手書きの期待値（[追加前](../testdata/destination-order-change/expected-before.json)・[追加後](../testdata/destination-order-change/expected-after.json)）と照合する。期待値の `perLine` はCLIの `perRow`、`perOrder` は `perRelation` に対応する（[期待の読み方](../testdata/destination-order-change/README.md#期待の読み方)）。**手順2の読みは `expected-before.json`、手順4の読み直しは `expected-after.json` と照合する。** 追加した規則の答えは後者にだけ入っている。**照合は意味で行う。** `perRow`・`perLine` は入れ子のオブジェクトであり、鍵の順序・空白・整形は問わない。鍵の集合と値が一致すればよい（文字列としての一致を求めない）。 **その受注で期待に入っている鍵の集合と、読んだ `perRow` の鍵の集合は一致させる。** 期待に無い鍵が出ていれば、それは答えの食い違いであり、無視しない（参照用の作業領域が宣言する規則の数と、期待ファイルの数は揃っている）。
+
+**手順4の照合は、既存のREADME駆動BDDで行う。** 作業用のMarkdownに「振る舞い仕様（README駆動BDD）」の節を作り、`argv` に上の読み直しコマンド、`expect.stdoutJSONSubset` に `result.perRow.<明細の主キー>.<規則ID>` の期待を書いて、`go run ./tools/readme-bdd -readme <そのMarkdown>` を実行する。節とケースの書き方は[stock-ledgerのREADME](../examples/stock-ledger/README.md)の「振る舞い仕様（README駆動BDD）」節を見本にする。一致なら終了コード0、食い違えば終了コード1で、食い違ったパスと期待・実際の値を表示する。**自前の比較に置き換える場合は、不一致のときに終了コード非0を返すこと。** 一致しても不一致でも0を返す比較では、合否を判定できない。期待の値は期待ファイルの `perLine`・`perOrder` から転記する（転記そのものが、独立した期待を書く作業になる）。`stdoutJSONSubset` は**部分一致**であり、名指したパスだけを照合する。名指さないフィールドの一致は保証しないため、その受注の鍵の集合と値は上のように書き出して照合する。子プロセスが既定のTEMPやGoのビルドキャッシュへ書けない環境では、手順0のTEMP退避に加えて `GOCACHE` も書き込める場所へ向ける。
 
 ## 5. Webの画面で同じ答えを見る
 
@@ -322,6 +334,8 @@ PY
 )
 ```
 
+起動した端末に `serving on 127.0.0.1:8080` と表示され、アプリが動き続けていることを確かめてから、ブラウザを開く。エラーで終了したときは、別のアプリが同じポートで動いていることもあるため、ブラウザを開かず原因を確認する。8080 が使用中なら、既存のアプリを止めず、上の起動用コードブロック内で設定している `TEI_TARGET_ADDR` を別の空いているループバックのポートに変更して再実行し、以下の URL も表示されたアドレスに合わせる。Windows でも同じ確認を行う。待受の案内は DB の読取りや規則の判定が成功したことまでは示さない。
+
 ブラウザで [受注1001](http://127.0.0.1:8080/?order_id=1001) を開く。 **ブラウザを使えない環境では、同じURLをHTTPで取得し、応答コードと本文の見出し・行の答えを確認してよい**（画面の見出し先頭列が明細の主キーであることも確かめる）。3行のうち、数量が0の行では `quantity_positive` だけが、単価が0の行では `unit_price_positive` だけが `not-satisfied` になる。[受注1002](http://127.0.0.1:8080/?order_id=1002) は2行とも両方が `satisfied`、[受注1003](http://127.0.0.1:8080/?order_id=1003) は `No rows.` になる。**表の最初の列は明細の主キー（`sales.order_line.order_line_id`）で、その次の `row number` は検索ごとの表示位置である。** 受注1001では主キー1・2・3が表示位置1・2・3と一致するため区別がつかないが、受注1002では主キー4・5が表示位置1・2になる。手順4の `key` と同じ数が最初の列に出ていることを確かめれば、CLIと画面が同じ行を読んでいることが分かる。主キーを読めなかった行は、その列に `not read` または `NULL` と出る（値の有無と、そもそも読めたかは別である）。画面が示すのは取得した行の判定だけで、全件取得や明細番号の一意性は保証しない。
 
 **画面が行ではなくエラーを返すときは、状態コードが原因の種類を分けている。** 503 はDBへ届いていない（TEI_TARGET_PG_DSN が空、接続先が解釈できない、接続できない）。502 はDBへは届いたが読み取りが失敗した（表や列が無い、SQLが拒否された）。本文には 
@@ -329,7 +343,7 @@ PY
 
 確認後は端末で Ctrl+C を押す。生成物は一時ディレクトリごと片付け、手順3の編集は残す。`-no-checkout` を指定したため、生成記録にコミットは含まれない（代わりに何かを記録へ入れる必要はない）。起動前の照合は生成時のバイト列との一致を確かめるもので、発行者の署名を検証するものではない。
 
-**Windowsで `-serve` を別プロセスとして起動した場合は、Ctrl+C の代わりにそのプロセスを停止する。** 例えば `Start-Process "`"$work\app.exe`"`" -ArgumentList '-serve' -PassThru` で起動し、`Stop-Process -Id $proc.Id` で止める。`out` や `app.exe` を残すか消すかは手順の成否に影響しない（次の生成では `-out` に新しい名前を使う）。
+**Windowsで `-serve` を別プロセスとして起動した場合は、Ctrl+C の代わりにそのプロセスを停止する。** 下の例の最後の起動行を `$proc = Start-Process -FilePath "$work\app.exe" -ArgumentList '-serve' -PassThru -ErrorAction Stop` に置き換える。同じ PowerShell で、確認後に `if (-not $proc.HasExited) { Stop-Process -InputObject $proc }` を実行し、自分が起動したプロセスだけを止める。`out` や `app.exe` を残すか消すかは手順の成否に影響しない（次の生成では `-out` に新しい名前を使う）。
 
 **Windowsで手順5を実行する場合の二点。** 生成される実行ファイルは Windows でも名前が `target-app` で、**拡張子 `.exe` が付かないため、その名前のままでは起動できない**（`app.exe` などの名前で写してから起動する）。中身は Windows の実行形式（先頭が `MZ`）だが、PowerShell からは拡張子なしの名前では起動できないため、照合したバイト列を `app.exe` などの名前で写してから起動する。上の POSIX ブロックの `"$work/app" -serve` はそのままでは貼り付けられない。
 

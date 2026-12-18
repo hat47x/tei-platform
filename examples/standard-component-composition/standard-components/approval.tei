@@ -48,7 +48,6 @@ component tei.std.approval v1.0.0 {
         input approval_case
         output approval_action
         capability org.approval.decide
-        validation org.approval.actor_not_applicant
         pattern case_workbench.approve
         context application
         context clock

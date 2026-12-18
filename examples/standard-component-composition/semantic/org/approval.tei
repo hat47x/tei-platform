@@ -39,7 +39,3 @@ capability org.approval.decide {
     output org.approval_action
     effect create org.approval_action
 }
-
-validation org.approval.actor_not_applicant positive {
-    attribute org.approval_case.applicant
-}

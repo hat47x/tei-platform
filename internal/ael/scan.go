@@ -16,11 +16,6 @@ import (
 	"strings"
 )
 
-// modulePath is the Go module the repository declares. AEL only understands the
-// repository it is declared for; a module line that names another module is
-// refused by the scanner rather than accepted silently.
-const modulePath = "tei"
-
 // skippedDirectoryNames are directories that never belong to the architecture:
 // version-control metadata, dependency caches and local scratch. The declaration
 // may exclude more; it may not include these.
@@ -95,6 +90,14 @@ type ImportRef struct {
 // finds. A file it cannot parse, a go.mod it cannot read and a module line it
 // does not understand are errors: a check that skipped an unreadable file would
 // call a repository clean by not looking at it.
+//
+// The module path is read from the scanned repository's go.mod rather than from
+// a module name compiled into this checker. AEL runs against the repository it
+// is pointed at — TEI itself, a Plugin module, or a customer's own code — so the
+// module path is graph evidence. A declaration that pins Document.Module is
+// checked against it; a declaration that does not stays generic. Naming one
+// repository's module in the checker itself would make AEL applicable to exactly
+// that repository.
 func Scan(root string, doc *Document) (*Graph, error) {
 	absolute, err := filepath.Abs(root)
 	if err != nil {
@@ -104,8 +107,9 @@ func Scan(root string, doc *Document) (*Graph, error) {
 	if err != nil {
 		return nil, err
 	}
-	if module != modulePath {
-		return nil, fmt.Errorf("ael: go.mod declares module %q; this check implements %q", module, modulePath)
+	if doc.Module != "" && doc.Module != module {
+		return nil, fmt.Errorf("ael: declaration %q was written for module %q; the checked go.mod declares %q",
+			doc.Name, doc.Module, module)
 	}
 
 	roots := make([]string, 0, len(doc.Roots))
@@ -151,6 +155,25 @@ func Scan(root string, doc *Document) (*Graph, error) {
 	return graph, nil
 }
 
+// unquoteGoModPath accepts the two spellings go.mod allows for a module path: a
+// bare token, or a double-quoted string. The scanned value is compared with the
+// declaration's pinned module, so keeping the quotes would turn a legitimate
+// quoted module line into a false mismatch and, in the generic mode, would make
+// every internal import look external.
+func unquoteGoModPath(token string) (string, error) {
+	if !strings.HasPrefix(token, `"`) {
+		return token, nil
+	}
+	value, err := strconv.Unquote(token)
+	if err != nil {
+		return "", fmt.Errorf("invalid quoted module path %q: %w", token, err)
+	}
+	if value == "" {
+		return "", fmt.Errorf("module path is empty")
+	}
+	return value, nil
+}
+
 // readGoMod reads the module line and the require block. Indirect modules count
 // too: an import of a module go.mod already pins is declared, whether or not the
 // repository itself authored the pin.
@@ -174,7 +197,11 @@ func readGoMod(root string) (string, []string, error) {
 			continue
 		}
 		if match := moduleLine.FindStringSubmatch(line); match != nil {
-			module = match[1]
+			unquoted, err := unquoteGoModPath(match[1])
+			if err != nil {
+				return "", nil, fmt.Errorf("ael: read the module line: %w", err)
+			}
+			module = unquoted
 			continue
 		}
 		if strings.HasPrefix(line, "require (") {

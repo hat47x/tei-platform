@@ -10,9 +10,9 @@ import (
 	"net/http"
 
 	"tei/internal/messagedecl"
-	"tei/internal/messageresolve"
 	"tei/internal/settingmaint"
 	"tei/internal/settingsop"
+	"tei/tools/reference-first-web-target/messageresolve"
 )
 
 const webTargetServerHasPresentation = true

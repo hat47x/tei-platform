@@ -16,7 +16,6 @@ import (
 	"tei/internal/plugin/implementation"
 	"tei/internal/semantic"
 	"tei/internal/sourceindex"
-	"tei/internal/standardcomponent"
 	"tei/internal/stdlib"
 	"tei/internal/syntax"
 )
@@ -97,12 +96,10 @@ type Result struct {
 	// of the World: a display text is not a business rule, and a translation
 	// change must not read as a model change.
 	MessageTables []MessageTable
-	// StandardComponents and StandardBindings are declarations read from the
-	// `standard-components` and `standard-bindings` source roots. They are not
-	// part of the Canonical World: a binding names which case attribute fills a
-	// plugin-declared item, and does not change the Data, the item or the rule.
-	StandardComponents []standardcomponent.Component
-	StandardBindings   []standardcomponent.Binding
+	// These declarations are not part of the World. Track source order
+	// here and project the full design only when a consumer asks for it.
+	standardComponentSources []string
+	standardBindingSources   []string
 	// FeatureIndexes are the feature indexes of the Workspace, in source order.
 	// They are not part of the World: an index names design units and their
 	// reading order; it defines no meaning.
@@ -731,19 +728,18 @@ func loadStandardComponents(root string, r *Result) error {
 		if err != nil {
 			return err
 		}
-		component, err := syntax.ParseStandardComponent(string(src))
+		key, err := syntax.StandardComponentKey(string(src))
 		if err != nil {
 			if err := r.collectSourceError(path, err); err != nil {
 				return err
 			}
 			continue
 		}
-		key := "standard-component:" + string(component.ID) + "@" + component.Version
 		location := SourceLocation{File: relPath(root, path), Line: 1, Column: 1}
 		if previous, exists := r.Sources[key]; exists {
 			return fmt.Errorf("duplicate standard declaration %s: %s and %s", key, previous.File, location.File)
 		}
-		r.StandardComponents = append(r.StandardComponents, component)
+		r.standardComponentSources = append(r.standardComponentSources, location.File)
 		r.Sources[key] = location
 	}
 	return nil
@@ -764,19 +760,18 @@ func loadStandardBindings(root string, r *Result) error {
 		if err != nil {
 			return err
 		}
-		binding, err := syntax.ParseStandardBinding(string(src))
+		key, err := syntax.StandardBindingKey(string(src))
 		if err != nil {
 			if err := r.collectSourceError(path, err); err != nil {
 				return err
 			}
 			continue
 		}
-		key := "standard-binding:" + string(binding.Application) + "@" + string(binding.Component) + "@" + binding.Version
 		location := SourceLocation{File: relPath(root, path), Line: 1, Column: 1}
 		if previous, exists := r.Sources[key]; exists {
 			return fmt.Errorf("duplicate standard declaration %s: %s and %s", key, previous.File, location.File)
 		}
-		r.StandardBindings = append(r.StandardBindings, binding)
+		r.standardBindingSources = append(r.standardBindingSources, location.File)
 		r.Sources[key] = location
 	}
 	return nil

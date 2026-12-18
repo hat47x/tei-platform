@@ -81,18 +81,16 @@ func TestALookupOnlyAttemptIsNotMistakenForTheSender(t *testing.T) {
 		t.Fatalf("the error does not name the attempt it asked: %v", resolveErr)
 	}
 
-	// The wrong rule (asking the newest attempt, 2) would find no receipt and
-	// answer not-applied: that is the release this test prevents.
+	// A lookup at the wrong identity finds no receipt. It must now stop too,
+	// but cannot answer about the sender's receipt.
 	wrong := execution.ResolveFromLifecycle(store, execution.ReceiptKeys(senderRunKey(), 2))
-	if resolution, err := wrong(context.Background(), "organization.case.transfer"); err != nil || resolution != execution.ResolutionNotApplied {
-		t.Fatalf("the fixture does not reproduce the failure: resolution=%q err=%v", resolution, err)
+	if resolution, err := wrong(context.Background(), "organization.case.transfer"); resolution != "" || err == nil || !strings.Contains(err.Error(), "no lifecycle receipt") {
+		t.Fatalf("the wrong identity must not release the step: resolution=%q err=%v", resolution, err)
 	}
 }
 
-// TestTheSenderReceiptAnswersTheLookup fixes the other two answers from the
-// sender's own receipt: committed means applied, a clean rejection means
-// not applied. A receipt that is absent under the sender's key is also not
-// applied, but for a different reason: nothing was sent under that identity.
+// TestTheSenderReceiptAnswersTheLookup distinguishes a committed receipt
+// from missing evidence about a recorded sender.
 func TestTheSenderReceiptAnswersTheLookup(t *testing.T) {
 	store, err := command.OpenDurableLifecycle(t.TempDir() + "/lifecycle.json")
 	if err != nil {
@@ -107,6 +105,15 @@ func TestTheSenderReceiptAnswersTheLookup(t *testing.T) {
 		Unresolved:         []string{"organization.case.transfer"},
 		UnresolvedAttempts: map[string]int{"organization.case.transfer": 1},
 	}
+	emptyStore, err := command.OpenDurableLifecycle(t.TempDir() + "/empty-lifecycle.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := execution.ResolveFromReceipts(emptyStore, senderRunKey(), last, true)
+	if resolution, err := missing(context.Background(), "organization.case.transfer"); resolution != "" || err == nil || !strings.Contains(err.Error(), "sending attempt 1") {
+		t.Fatalf("a missing receipt must leave the effect unknown: resolution=%q err=%v", resolution, err)
+	}
+
 	resolver := execution.ResolveFromReceipts(store, senderRunKey(), last, true)
 	resolution, resolveErr := resolver(context.Background(), "organization.case.transfer")
 	if resolveErr != nil {
