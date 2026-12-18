@@ -634,7 +634,7 @@ func decideResume(spec Spec, digest string, prior RunRecord, options Options) (r
 			if observed.Digest != output.Digest || observed.Bytes != output.Bytes {
 				return resumeDecision{}, refused("OUTPUT_CHANGED", "step %q output %q changed since attempt %d; it is not carried", id, output.Name, prior.Attempt)
 			}
-			if output.Name == "items" {
+			if output.Name == "items" && step.Kind == KindFanout {
 				// A fan-out step's aggregate names the per-item stream digests.
 				// Carrying only the aggregate digest would let a changed item
 				// stream ride along into the resumed attempt.

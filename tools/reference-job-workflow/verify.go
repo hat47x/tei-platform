@@ -217,7 +217,7 @@ func verifyRecord(report VerifyReport, record RunRecord, options VerifyOptions) 
 	// checked above, but an item stream can change without changing it.
 	for _, step := range record.Steps {
 		for _, output := range step.Outputs {
-			if output.Name != "items" {
+			if output.Name != "items" || step.Kind != KindFanout {
 				continue
 			}
 			ok, detail, problems := verifyFanoutItems(step.ID, output.Path)
