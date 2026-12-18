@@ -102,7 +102,7 @@ export TEI_TEST_POSTGRES_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/
 | コマンドのライフサイクル | `TEI_COMMAND_PG_DSN` | `internal/command/lifecyclepg` |
 | 標準CRUD | `TEI_STANDARD_CRUD_PG_DSN` | `internal/driver/standard_crud_pg_roundtrip_test.go` |
 | 汎用保存機構（親子を一取引で保存） | `TEI_SAVEUNIT_PG_DSN` | `internal/saveunit/postgres_pg_test.go` |
-| 宣言効果の実PostgreSQL適用（Command経路・CLI入口） | `TEI_COMMAND_STORE_PG_DSN` | `internal/command/postgres_store_pg_test.go`・`cmd/tei/cli_postgres_store_pg_test.go` |
+| 宣言効果の実PostgreSQL適用（Command経路・CLI入口・RunPlan/標準部品入力） | `TEI_COMMAND_STORE_PG_DSN`（DB名 `tei_command_pg_e2e` を確認） | `internal/command/postgres_store_pg_test.go`・`cmd/tei/cli_postgres_store_pg_test.go`・`cmd/tei/cli_run_plan_standard_component_pg_test.go` |
 | 期待状態の更新 | `TEI_EXPECTED_STATE_PG_DSN` | `tools/reference-expected-state-update` |
 | Webのスコープ | `TEI_WEB_SCOPED_PG_DSN` | `reference/web-api-contract` |
 | 組織軸の as-of | `TEI_ORG_AXIS_PG_DSN` | `internal/operations/org_axis_*` |
@@ -152,6 +152,19 @@ go test -count=1 -v -timeout 10m \
 
 go test -count=1 -v -timeout 10m -run '^TestPostgres' ./internal/numberingpostgres
 ```
+
+### 4.2.1 標準部品入力からRunPlan・PostgreSQL保存まで
+
+既存の `order_entry.order_create` record Pattern と名前付き `CommandInputBinding` に、`standardcomponent.Resolve` のBoundItemをcanonical Attributeで照合し、既存のRunPlan・Invoker・PostgresDataExecutorを通して専用テーブルへ保存します。このテストのjoinは証拠用であり、製品のComponent runtime/adapterではありません。X-TEAの `sales.month` を閉じ日20で分割した状態には、テストは明示的に `sales.month#1` をopenとして与えます。
+
+ローカルの使い捨てDB `tei_command_pg_e2e` が必要です。既存の `TEI_COMMAND_STORE_PG_DSN` と `TEI_COMMAND_STORE_PG_CONFIRM_ISOLATED=tei_command_pg_e2e` を設定したうえで、次を実行します。
+
+```bash
+go test -count=1 -v -timeout 10m \
+  -run '^TestStandardComponentBindingDrivesAPlanCommandAndPostgresReadback$' ./cmd/tei
+```
+
+テストが作成・削除するのは `public.tei_component_plan_orders` だけです。Applicationの永続化宣言は一時Workspace内でその表へ向け、実行後は `PostgresPersistenceObserver` と別SQL読戻しを確認します。DSNが無ければtestはSKIPします。CIでは同じ試験を `tei-postgres-unrun-suites-ci.yml` が明示的に要求し、PASSと非SKIPを照合します。
 
 ### 4.3 到達点のCLI・Operator
 

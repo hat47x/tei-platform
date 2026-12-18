@@ -44,6 +44,7 @@ on:
       - 'cmd/tei/unbound_column_real_db_test.go'
       - 'cmd/tei/realization_unreachable_real_db_test.go'
       - 'cmd/tei/cli_postgres_store_pg_test.go'
+      - 'cmd/tei/cli_run_plan_standard_component_pg_test.go'
       - 'cmd/tei/cli_xtea_example_end_to_end_pg_test.go'
       - 'cmd/tei/cli_xtea_example_adoption_pg_test.go'
       - 'cmd/tei/cli_reference_relation_storage_pg_test.go'
@@ -240,6 +241,7 @@ on:
       - 'cmd/tei/cli_collection_save_receipt_pg_test.go'
       - 'cmd/tei/cli_collection_receipt_identity_pg_test.go'
       - 'cmd/tei/cli_postgres_store_pg_test.go'
+      - 'cmd/tei/cli_run_plan_standard_component_pg_test.go'
       - 'cmd/tei/cli_view_environment.go'
       - 'cmd/tei/cli_view_environment_test.go'
       - 'cmd/tei/cli_view_environment_names_test.go'
@@ -922,6 +924,18 @@ jobs:
             grep -E -- '^[[:space:]]*--- FAIL:' "$log" >&2
             exit 1
           fi
+          # The RunPlan test is the standard-component-to-PostgreSQL vertical
+          # slice; require its real DB execution, not its opt-in SKIP.
+          go test -count=1 -v -timeout 10m -run '^TestStandardComponentBindingDrivesAPlanCommandAndPostgresReadback$' \
+            ./cmd/tei | tee -a "$log"
+          grep -Eq '^--- PASS: TestStandardComponentBindingDrivesAPlanCommandAndPostgresReadback \(' "$log" || {
+            echo 'the standard-component RunPlan PostgreSQL test did not PASS' >&2
+            exit 1
+          }
+          if grep -Eq '^[[:space:]]*--- SKIP: TestStandardComponentBindingDrivesAPlanCommandAndPostgresReadback' "$log"; then
+            echo 'the standard-component RunPlan PostgreSQL test skipped; its DSN did not reach it' >&2
+            exit 1
+          fi
           # Name the tests so a rename or a removed call cannot turn this job
           # green by running nothing.
           # BEGIN generated: ci-selection required
@@ -1201,6 +1215,7 @@ jobs:
             'TestServeReadFromDBUnusableDoesNotLeakTheDSN'
             'TestShippedWebPageShowsRealPostgresRowAnswers'
             'TestStandardCRUDUpdateAgainstIsolatedPostgres'
+            'TestStandardComponentBindingDrivesAPlanCommandAndPostgresReadback'
             'TestStorePersistsStagesAcrossReconnect'
             'TestTextExistentialDualsDecidePartialReadsFromPostgres'
             'TestTextExistentialDualsDecidePartialReadsFromPostgres/order_1070'
