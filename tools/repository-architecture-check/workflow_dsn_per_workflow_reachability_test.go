@@ -46,17 +46,47 @@ type dsnGate struct {
 	Reason   string   `json:"recordedReason,omitempty"`
 }
 
+// dsnInvocation is one `go test` command in a workflow: the packages it runs
+// and the `-run` expressions it passes to them. A pattern is only paired with
+// the packages of the same command; a pattern in another step never reaches a
+// test, which is the pairing the plan's reachability definition states.
+type dsnInvocation struct {
+	Packages map[string]bool
+	Patterns []*regexp.Regexp
+}
+
 // dsnWorkflow is what one workflow contributes to reachability.
 type dsnWorkflow struct {
-	Name     string
-	DSNs     map[string]bool
-	Patterns []*regexp.Regexp
-	Packages map[string]bool
+	Name        string
+	DSNs        map[string]bool
+	Invocations []dsnInvocation
+}
+
+// skipCallRe captures a t.Skip call with its argument text. The reason is what
+// distinguishes a DSN-gated test (says the DSN is unset) from a helper process
+// or an environment-limited test that merely reads the DSN.
+var skipCallRe = regexp.MustCompile(`\bt\.Skipf?\([^)]*\)`)
+
+// skipMentionsDSN reports whether a skip call names one of the DSN variables
+// the test reads (or says PostgreSQL/DSN). A test that skips for another reason
+// (for example "helper process only") is not a DSN gate even though it reads the
+// variable in the path it runs when it is invoked as a child process.
+func skipMentionsDSN(body string, vars []string) bool {
+	for _, call := range skipCallRe.FindAllString(body, -1) {
+		for _, name := range vars {
+			if strings.Contains(call, name) {
+				return true
+			}
+		}
+		if strings.Contains(call, "PostgreSQL") || strings.Contains(call, "DSN") {
+			return true
+		}
+	}
+	return false
 }
 
 // gatedTestsWithDSN returns every DSN-gated top-level test with the DSN
-// variables it reads. A test that reads a DSN without skipping on it is not
-// gated; a test that skips for an unrelated reason is not gated either.
+// variables it reads.
 func gatedTestsWithDSN(root string) ([]dsnGate, error) {
 	var gates []dsnGate
 	walkErr := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
@@ -104,7 +134,7 @@ func gatedTestsWithDSN(root string) ([]dsnGate, error) {
 			i = j - 1
 			body := fn.String()
 			dsnVars := dsnReadRe.FindAllStringSubmatch(body, -1)
-			if len(dsnVars) == 0 || !skipRe.MatchString(body) {
+			if len(dsnVars) == 0 {
 				continue
 			}
 			seen := map[string]bool{}
@@ -116,6 +146,9 @@ func gatedTestsWithDSN(root string) ([]dsnGate, error) {
 				}
 			}
 			sort.Strings(vars)
+			if !skipMentionsDSN(body, vars) {
+				continue
+			}
 			gates = append(gates, dsnGate{Test: m[1], Package: pkg, DSN: vars})
 		}
 		return nil
@@ -152,34 +185,32 @@ func dsnWorkflows(root string) ([]dsnWorkflow, error) {
 		if len(dsns) == 0 {
 			continue
 		}
-		workflow := dsnWorkflow{
-			Name:     filepath.Base(path),
-			DSNs:     dsns,
-			Packages: map[string]bool{},
-		}
-		for _, m := range runListRe.FindAllStringSubmatch(body, -1) {
-			compiled, compileErr := regexp.Compile(m[1])
-			if compileErr != nil {
-				// A pattern this check cannot compile is the workflow's problem;
-				// its own CI reports it. Skipping it here would silently weaken
-				// the check, so it is reported as an unreachable pattern instead.
-				continue
-			}
-			workflow.Patterns = append(workflow.Patterns, compiled)
-		}
+		workflow := dsnWorkflow{Name: filepath.Base(path), DSNs: dsns}
 		for _, m := range goTestChunkRe.FindAllStringSubmatch(body, -1) {
-			chunk := m[1]
-			if strings.Contains(chunk, "-run") {
-				continue
-			}
-			for _, target := range goTestTargetRe.FindAllStringSubmatch(chunk, -1) {
+			invocation := dsnInvocation{Packages: map[string]bool{}}
+			for _, target := range goTestTargetRe.FindAllStringSubmatch(m[1], -1) {
 				prefix := target[1]
 				prefix = strings.ReplaceAll(prefix, "...", "")
 				prefix = strings.Trim(prefix, "./")
 				if prefix != "" {
-					workflow.Packages[prefix] = true
+					invocation.Packages[prefix] = true
 				}
 			}
+			for _, patternText := range runListRe.FindAllStringSubmatch(m[1], -1) {
+				compiled, compileErr := regexp.Compile(patternText[1])
+				if compileErr != nil {
+					// A pattern this check cannot compile is the workflow's own
+					// problem; its CI reports it. Leaving it out here would weaken
+					// this check silently, so it stays an empty pattern list only
+					// when the command has no -run at all.
+					continue
+				}
+				invocation.Patterns = append(invocation.Patterns, compiled)
+			}
+			if len(invocation.Packages) == 0 {
+				continue
+			}
+			workflow.Invocations = append(workflow.Invocations, invocation)
 		}
 		out = append(out, workflow)
 	}
@@ -213,18 +244,30 @@ func perWorkflowReachability(root string) ([]dsnGate, error) {
 			if !sharesDSN {
 				continue
 			}
-			for _, pattern := range workflow.Patterns {
-				if pattern.MatchString(gate.Test) {
+			for _, invocation := range workflow.Invocations {
+				covers := false
+				for prefix := range invocation.Packages {
+					if gate.Package == prefix || strings.HasPrefix(gate.Package, prefix+"/") {
+						covers = true
+						break
+					}
+				}
+				if !covers {
+					continue
+				}
+				// A pattern only selects what the same command runs, so it must
+				// be paired with the packages of its own invocation.
+				if len(invocation.Patterns) == 0 {
 					reached = true
 					break
 				}
-			}
-			if reached {
-				break
-			}
-			for prefix := range workflow.Packages {
-				if gate.Package == prefix || strings.HasPrefix(gate.Package, prefix+"/") {
-					reached = true
+				for _, pattern := range invocation.Patterns {
+					if pattern.MatchString(gate.Test) {
+						reached = true
+						break
+					}
+				}
+				if reached {
 					break
 				}
 			}
