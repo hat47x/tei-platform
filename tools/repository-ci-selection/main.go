@@ -112,6 +112,26 @@ func testIndex(root string) (map[string]map[string]bool, error) {
 // selections returns every `-run` argument in the workflows with the tests it
 // selects. A pattern that compiles but selects nothing is kept with an empty
 // list: that is the case a reader most needs to see.
+// stripCommentLines removes full-line comments from a workflow body before it is
+// scanned for -run selections. A commented-out command is prose, not a selection.
+// Generated markers stay: they are comments by syntax but carry the region
+// identity the scan reads.
+func stripCommentLines(body string) string {
+	lines := strings.Split(body, "\n")
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "#") &&
+			!strings.HasPrefix(trimmed, "# BEGIN generated: ci-selection") &&
+			!strings.HasPrefix(trimmed, "# END generated: ci-selection") {
+			out = append(out, "")
+			continue
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n")
+}
+
 func selections(root string, names map[string]map[string]bool) ([]selection, error) {
 	paths, err := filepath.Glob(filepath.Join(root, ".github", "workflows", "*.yml"))
 	if err != nil {
@@ -126,7 +146,7 @@ func selections(root string, names map[string]map[string]bool) ([]selection, err
 		if readErr != nil {
 			return nil, readErr
 		}
-		body := string(text)
+		body := stripCommentLines(string(text))
 		workflow := filepath.Base(path)
 		regionPackages := generatedRegionPackages(body)
 		for _, match := range runPatternRe.FindAllStringSubmatch(body, -1) {

@@ -21,8 +21,7 @@ var runListReInChunk = regexp.MustCompile(`-run '([^']*)'`)
 func duplicateInvocations(text string) []string {
 	type key struct{ pkg, name string }
 	selected := map[key][]int{}
-	for i, chunkMatch := range goTestChunkRe.FindAllStringSubmatch(text, -1) {
-		chunk := chunkMatch[1]
+	for i, chunk := range goTestChunks(text) {
 		var packages []string
 		for _, target := range goTestTargetRe.FindAllStringSubmatch(chunk, -1) {
 			pkg := normalizeGuardPackage(target[1])
@@ -64,8 +63,7 @@ func duplicateInvocations(text string) []string {
 func wholePackageOverlaps(text string) []string {
 	selected := map[string][]string{}
 	wholesale := map[string][]int{}
-	for i, chunkMatch := range goTestChunkRe.FindAllStringSubmatch(text, -1) {
-		chunk := chunkMatch[1]
+	for i, chunk := range goTestChunks(text) {
 		var packages []string
 		for _, target := range goTestTargetRe.FindAllStringSubmatch(chunk, -1) {
 			pkg := normalizeGuardPackage(target[1])

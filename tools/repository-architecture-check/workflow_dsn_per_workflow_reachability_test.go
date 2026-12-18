@@ -186,9 +186,9 @@ func dsnWorkflows(root string) ([]dsnWorkflow, error) {
 			continue
 		}
 		workflow := dsnWorkflow{Name: filepath.Base(path), DSNs: dsns}
-		for _, m := range goTestChunkRe.FindAllStringSubmatch(body, -1) {
+		for _, chunk := range goTestChunks(body) {
 			invocation := dsnInvocation{Packages: map[string]bool{}}
-			for _, target := range goTestTargetRe.FindAllStringSubmatch(m[1], -1) {
+			for _, target := range goTestTargetRe.FindAllStringSubmatch(chunk, -1) {
 				prefix := target[1]
 				prefix = strings.ReplaceAll(prefix, "...", "")
 				prefix = strings.Trim(prefix, "./")
@@ -196,7 +196,7 @@ func dsnWorkflows(root string) ([]dsnWorkflow, error) {
 					invocation.Packages[prefix] = true
 				}
 			}
-			for _, patternText := range runListRe.FindAllStringSubmatch(m[1], -1) {
+			for _, patternText := range runListRe.FindAllStringSubmatch(chunk, -1) {
 				compiled, compileErr := regexp.Compile(patternText[1])
 				if compileErr != nil {
 					// A pattern this check cannot compile is the workflow's own
