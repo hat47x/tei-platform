@@ -82,7 +82,7 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-observe -submission <run>/
 
 - 実行は `runDirRoot/<runKey>/attempt-<n>/` に書きます。ETL の公開ディレクトリは step の `outDir` です。
 - 履歴は `-journal` の JSON Lines です。1 attempt は開始時・有界な実行群の前後・最終 verdict の複数レコードとして追記され、各追記は `fsync` します。途中で落ちた場合、開始済みの記録は `running` のまま残り、未開始の後続chunkは `not-reached` です。
-- `-journal` は必須です。履歴の無い実行は、後の attempt が何が起きたかを知れません。
+- `-journal` は必須です。履歴の無い実行は、後の attempt が何が起きたかを知れません。status の各行は、最後の記録に running・unknown・delegated の step があれば esolve= でその step ID を名指します（件数だけでは照会の宛先になりません）。これは再開前に照会すべき step の提示であり、解決の代行ではありません。operate の履歴行も同じ pendingSteps を持ちます。
 - 同じ run key の既存 attempt がある場合、`-resume` なしでは拒否します（完了済みの再実行も拒否）。`-resume` は定義 digest（意味の版）が同じときだけ進みます。`description` は digest に入らないため、説明文の修正だけでは再開を妨げません。
 - 同じ journal に対して同時に走れる attempt は一つです（`<journal>.run.lock`、`O_EXCL`、24時間で stale）。tick のスケジュールロックとは別です。
 - journal の末尾が書き込み途中で切れた場合、その末尾の不完全な1行だけを読み飛ばします。それ以外の壊れた行は履歴の破損として拒否します。
