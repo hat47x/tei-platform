@@ -1192,14 +1192,20 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$",
+      "pattern": "^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestASaveLeavesColumnsTheModelDoesNotDeclareUntouched$|^TestASaveComposesWithTheExistingTablesOwnMechanisms$|^TestADetailSetWithACalendarDayIsReadableAndSavable$|^TestADetailSetWithADeclaredJSONIsReadableAndSavable$|^TestADetailSetCanDeclareEveryStorageTheCanonicalFormSupports$|^TestTheSameDetailSetDigestsTheSameOnTwoProviders$",
       "tests": [
+        "TestADetailSetCanDeclareEveryStorageTheCanonicalFormSupports",
+        "TestADetailSetWithACalendarDayIsReadableAndSavable",
+        "TestADetailSetWithADeclaredJSONIsReadableAndSavable",
+        "TestASaveComposesWithTheExistingTablesOwnMechanisms",
+        "TestASaveLeavesColumnsTheModelDoesNotDeclareUntouched",
         "TestConcurrentDigestSavesIncludeAnEmptyReplacement",
         "TestConcurrentDigestSavesOnDifferentParentsBothApply",
         "TestConcurrentDigestSavesSerializeOnTheParentRow",
         "TestConcurrentExpectedStateUpdatesSerializeOnOneRow",
         "TestTheAdapterWritesAgainstRealPostgres",
-        "TestTheReferenceCreatePathRunsAgainstRealPostgres"
+        "TestTheReferenceCreatePathRunsAgainstRealPostgres",
+        "TestTheSameDetailSetDigestsTheSameOnTwoProviders"
       ]
     },
     {

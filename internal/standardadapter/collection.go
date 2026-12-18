@@ -734,6 +734,12 @@ func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail
 	// row text), explicit expressions (a decimal is read as its exact text so
 	// the provider cannot round it), and the declared identifier key for the
 	// order.
+	//
+	// A date and a moment are read as their text for the same reason: the one
+	// canonical form takes the text of those storages, and PostgreSQL hands a
+	// `date` column back as a `time.Time`. Reading the column as text is what
+	// makes a detail set that declares a calendar day usable at all; it is the
+	// same rule the decimal already followed, not a new one.
 	columns := make([]detaildigest.Column, 0, len(detail.Columns))
 	selects := make([]string, 0, len(detail.Columns))
 	for _, column := range detail.Columns {
@@ -743,8 +749,8 @@ func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail
 			Precision: column.Precision,
 			Scale:     column.Scale,
 		})
-		if column.Storage == persistence.StorageDecimal {
-			selects = append(selects, column.Column+"::text")
+		if readsAsText(column.Storage) {
+			selects = append(selects, "CAST("+column.Column+" AS TEXT)")
 			continue
 		}
 		selects = append(selects, column.Column)
@@ -1001,6 +1007,41 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 	return nil
 }
 
+// readsAsText reports whether the adapter reads a declared column as its text.
+//
+// The canonical form of a value is text, so a storage whose database type
+// cannot be handed over as a Go string without the provider deciding its shape
+// has to be read as text: a decimal would otherwise arrive rounded to a
+// provider type, a `date` would arrive as a `time.Time` the calendar-day form
+// refuses (decision section 7), a `jsonb` arrives as bytes, and a boolean
+// arrives as a Go bool here but as int64 on SQLite, whose realization declares a
+// boolean as an INTEGER.
+//
+// The text of a jsonb is the database's own normal form of the VALUE (key order
+// and whitespace settled by jsonb itself), not a rendering of the session, so it
+// is stable across environments and safe to hash. A boolean read as text is
+// "true"/"false" on PostgreSQL and "1"/"0" on SQLite; the canonical form already
+// settles both spellings to one value, which is what makes the two providers
+// agree.
+//
+// A MOMENT (StorageDateTimeTZ) is deliberately NOT here. PostgreSQL renders a
+// timestamptz as text in the SESSION's timezone (measured: an instant stated as
+// +00 came back as "2026-11-30 21:00:00+09" on a JST session), so asking the
+// database for the text would make the digest depend on the session's TimeZone
+// and the same row would hash differently in CI (UTC) and locally. A moment
+// therefore has its own canonical form (UTC, a fixed six-digit fraction, a
+// trailing Z; #8981) which takes the `time.Time` the driver returns as well as
+// the caller's RFC3339 text, so this adapter reads the column as it is and
+// still gets one text per instant.
+func readsAsText(storage persistence.StorageType) bool {
+	switch storage {
+	case persistence.StorageDecimal, persistence.StorageDate, persistence.StorageJSON, persistence.StorageBoolean:
+		return true
+	default:
+		return false
+	}
+}
+
 // storedDetailRow is one stored detail row: its canonical value per mapping
 // column, with nil meaning SQL NULL.
 type storedDetailRow struct {
@@ -1014,6 +1055,10 @@ type storedDetailRow struct {
 func (c *CollectionAdapter) readStoredDetailRows(ctx context.Context, tx *sql.Tx, detail persistence.Mapping, detailFK core.CanonicalID, parentValue any, parentCanonical *string) (map[string]storedDetailRow, error) {
 	selects := make([]string, 0, len(detail.Columns))
 	for _, column := range detail.Columns {
+		if readsAsText(column.Storage) {
+			selects = append(selects, "CAST("+column.Column+" AS TEXT)")
+			continue
+		}
 		selects = append(selects, column.Column)
 	}
 	parentColumn, ok := columnMappingForAttribute(detail, detailFK)
