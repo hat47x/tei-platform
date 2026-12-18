@@ -18,18 +18,24 @@ func TestThreeElementImpactNamesTheEffectiveCRUDOperations(t *testing.T) {
 		t.Fatalf("code=%d ok=%v error=%+v", code, envelope.OK, envelope.Error)
 	}
 	crud := 0
+	equalCrud := 0
 	for _, impact := range envelope.Result.Impacts {
 		if impact.Impact != "crud-definition" {
 			continue
 		}
 		crud++
-		// The fixture's explicit definitions state more than the Function's own
-		// operations, so each CRUD edge names the effective set and the replaced
-		// intent.
-		for _, want := range []string{"(create,read)", "the declared operations replace the function's own create"} {
-			if impact.SubjectID != "submitOrder" {
-				continue
+		if impact.SubjectKind == "function" && impact.SubjectID == "listOrders" && impact.Direction == "referenced-by" {
+			equalCrud++
+			if !strings.Contains(impact.Detail, "(read)") || strings.Contains(impact.Detail, "the declared operations replace the function's own") {
+				t.Fatalf("equal CRUD and Function operations must report read without replacement: %q", impact.Detail)
 			}
+		}
+		// The fixture's submitOrder definition states more than the Function's
+		// own operations, so that CRUD edge names the effective set and replacement.
+		if impact.SubjectKind != "function" || impact.SubjectID != "submitOrder" {
+			continue
+		}
+		for _, want := range []string{"(create,read)", "the declared operations replace the function's own create"} {
 			if !strings.Contains(impact.Detail, want) {
 				t.Fatalf("submitOrder's CRUD detail lacks %q: %q", want, impact.Detail)
 			}
@@ -37,6 +43,9 @@ func TestThreeElementImpactNamesTheEffectiveCRUDOperations(t *testing.T) {
 	}
 	if crud == 0 {
 		t.Fatalf("no CRUD edge was reported: %+v", envelope.Result.Impacts)
+	}
+	if equalCrud != 1 {
+		t.Fatalf("expected exactly one listOrders CRUD edge with equal operations, got %d: %+v", equalCrud, envelope.Result.Impacts)
 	}
 	// The Function's own edge keeps its own words, so a reader can see the two
 	// declarations are different and which one the model treats as effective.

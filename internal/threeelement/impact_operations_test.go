@@ -57,6 +57,36 @@ func TestImpactOfADataNamesTheEffectiveCRUDOperations(t *testing.T) {
 
 // A definition that claims no operation says so instead of rendering an empty
 // parenthesis, because "no access" and "access not stated" must not read alike.
+func TestImpactOfADataDoesNotClaimReplacementForEqualCRUDOperations(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{ID: "order", Name: "Order"}}
+	model.FunctionElements = []FunctionElement{{ID: "list", Name: "List",
+		Operations: []FunctionOperation{{DataID: "order", Operations: "R"}}}}
+	model.CRUDDefinitions = []CRUDDefinition{{
+		ID: "crud-list", FunctionID: "list", DataID: "order", Read: true,
+	}}
+
+	analysis, err := AnalyzeChangeImpact(model, "order", ImpactSubjectKindData)
+	if err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	matches := 0
+	for _, impact := range analysis.Impacts {
+		if impact.Impact != ImpactKindCRUD || impact.SubjectKind != "function" ||
+			impact.SubjectID != "list" || impact.Direction != ImpactDirectionReferencedBy {
+			continue
+		}
+		matches++
+		if !strings.Contains(impact.Detail, "(read)") ||
+			strings.Contains(impact.Detail, "the declared operations replace the function's own") {
+			t.Fatalf("equal CRUD and Function operations must report read without replacement: %q", impact.Detail)
+		}
+	}
+	if matches != 1 {
+		t.Fatalf("expected exactly one list CRUD edge, got %d: %+v", matches, analysis.Impacts)
+	}
+}
+
 func TestImpactOfADataSaysWhenACRUDSpecifiesNoOperation(t *testing.T) {
 	model := NewThreeElementModel("probe", "Probe")
 	model.DataElements = []DataElement{{ID: "order", Name: "Order"}}
