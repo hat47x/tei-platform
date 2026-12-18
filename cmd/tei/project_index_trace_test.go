@@ -80,6 +80,139 @@ func TestProjectIndexTraceProjectsTheFeatureReadingPath(t *testing.T) {
 	}
 }
 
+func TestProjectIndexTraceCountsARulesAttributeTokensAsReaders(t *testing.T) {
+	// A rule written as Markdown names the attributes it reads. Those tokens are
+	// kept out of the recorded Source Index (a plan must not claim it can
+	// rewrite them), so the change scope has to merge them, the same way it
+	// merges the decision table's operator tokens. Without this the rule that
+	// reads an attribute this feature owns would be invisible.
+	root := filepath.Join(testRepositoryRoot(t), "examples", "dispatch-reasons")
+	var out bytes.Buffer
+	code, err := projectIndexTraceCommand(&out, root, "", "json", "dispatch.shipment", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("json code=%d err=%v body=%s", code, err, out.String())
+	}
+	_, ok, result := decodeProjectIndexTrace(t, &out)
+	if !ok {
+		t.Fatalf("dispatch.shipment was not found: %s", out.String())
+	}
+	readers, _ := result["readers"].([]any)
+	found := false
+	for _, item := range readers {
+		reader, _ := item.(map[string]any)
+		if reader["artifactPath"] == "semantic/dispatch/hold-reason-rules.tei.md" && reader["role"] == "usage" {
+			found = true
+			if subject, _ := reader["subject"].(string); subject == "" {
+				t.Fatalf("reader has no subject: %+v", reader)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("readers=%+v, want the Markdown rule's attribute token", readers)
+	}
+
+	var text bytes.Buffer
+	code, err = projectIndexTraceCommand(&text, root, "", "text", "dispatch.shipment", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("text code=%d err=%v body=%s", code, err, text.String())
+	}
+	if !strings.Contains(text.String(), "semantic/dispatch/hold-reason-rules.tei.md から") {
+		t.Fatalf("change scope does not count the Markdown rule as an internal reader:\n%s", text.String())
+	}
+}
+
+func TestProjectIndexTraceSummarisesALargeFeatureForAReader(t *testing.T) {
+	root := filepath.Join(testRepositoryRoot(t), "examples", "regulation-governance")
+	var text bytes.Buffer
+	code, err := projectIndexTraceCommand(&text, root, "", "text", "governance", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v body=%s", code, err, text.String())
+	}
+	// A large unit owns twelve Data and dozens of attributes. Listing every
+	// attribute ID is a wall a reader cannot use; the projection names the
+	// Data with an attribute count and keeps every ID in the JSON.
+	for _, want := range []string{
+		"宣言する意味（Data・型）:",
+		"governance.exception（属性 37 件）",
+		"governance.regulation（属性 12 件）",
+		"変更範囲（この単位の外から読む箇所）:",
+		"なし（この単位の外に、Source Index が観測した読取りは無い",
+		"同じ単位の中の参照",
+	} {
+		if !strings.Contains(text.String(), want) {
+			t.Fatalf("large-unit text lacks %q:\n%s", want, text.String())
+		}
+	}
+	// The question "what outside this unit breaks" must not be answered by a
+	// list the reader has to count; the internal references are grouped.
+	if strings.Count(text.String(), "governance.exception.") > 40 {
+		t.Fatalf("the text still lists attribute-level IDs one by one:\n%s", text.String())
+	}
+
+	// The JSON keeps every declared subject for a machine consumer.
+	var out bytes.Buffer
+	code, err = projectIndexTraceCommand(&out, root, "", "json", "governance", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("json code=%d err=%v body=%s", code, err, out.String())
+	}
+	_, ok, result := decodeProjectIndexTrace(t, &out)
+	if !ok {
+		t.Fatalf("governance was not found: %s", out.String())
+	}
+	declares, _ := result["declares"].([]any)
+	if len(declares) < 50 {
+		t.Fatalf("declares=%d, want every attribute kept in JSON", len(declares))
+	}
+	readers, _ := result["readers"].([]any)
+	if len(readers) < 30 {
+		t.Fatalf("readers=%d, want every observed position kept in JSON", len(readers))
+	}
+}
+
+func TestProjectIndexTraceCountsADecisionTableAsAReader(t *testing.T) {
+	root := filepath.Join(testRepositoryRoot(t), "examples", "decision-table")
+	var out bytes.Buffer
+	code, err := projectIndexTraceCommand(&out, root, "", "json", "sales.shipping", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
+	}
+	_, ok, result := decodeProjectIndexTrace(t, &out)
+	if !ok {
+		t.Fatalf("sales.shipping was not found: %s", out.String())
+	}
+	declares, _ := result["declares"].([]any)
+	found := false
+	for _, subject := range declares {
+		if subject == "sales.shipping_band" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("declares=%+v, want the operator sales.shipping_band", declares)
+	}
+	readers, _ := result["readers"].([]any)
+	if len(readers) != 1 {
+		t.Fatalf("readers=%+v, want the decision table reading the operator", readers)
+	}
+	reader, _ := readers[0].(map[string]any)
+	if reader["subject"] != "sales.shipping_band" || reader["feature"] != "sales.shipping" ||
+		reader["artifactPath"] != "semantic/sales/shipping-band.tei.md" || reader["role"] != "usage" {
+		t.Fatalf("reader=%+v", reader)
+	}
+
+	var text bytes.Buffer
+	code, err = projectIndexTraceCommand(&text, root, "", "text", "sales.shipping", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("text code=%d err=%v body=%s", code, err, text.String())
+	}
+	// The decision table is in the same unit, so the cross-unit section is
+	// empty and the internal references name the table's file.
+	if !strings.Contains(text.String(), "同じ単位の中の参照 1 件") ||
+		!strings.Contains(text.String(), "semantic/sales/shipping-band.tei.md から 1 件") {
+		t.Fatalf("change scope does not count the decision table as an internal reader:\n%s", text.String())
+	}
+}
+
 func TestProjectIndexTraceShowsChangeScopeOfDeclaredMeaning(t *testing.T) {
 	root := filepath.Join(testRepositoryRoot(t), "testdata", "project-index", "nested")
 	var out bytes.Buffer
@@ -116,7 +249,7 @@ func TestProjectIndexTraceShowsChangeScopeOfDeclaredMeaning(t *testing.T) {
 	if err != nil || code != 0 {
 		t.Fatalf("text code=%d err=%v body=%s", code, err, text.String())
 	}
-	for _, want := range []string{"宣言する意味:", "customer.customer", "変更範囲", "customer.customer <- sales"} {
+	for _, want := range []string{"宣言する意味（Data・型）:", "customer.customer", "変更範囲", "customer.customer <- sales (使用)"} {
 		if !strings.Contains(text.String(), want) {
 			t.Fatalf("change-scope text lacks %q:\n%s", want, text.String())
 		}
