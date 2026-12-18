@@ -19,7 +19,7 @@ func TestProjectIndexTraceSaysWhenTheGenerationIsAnotherVersion(t *testing.T) {
 	// Fresh: the fixture was published from this example, so the managed Source
 	// set is the same one this Load sees.
 	var fresh bytes.Buffer
-	code, err := projectIndexTraceCommandWithGeneration(&fresh, source, "", "text", "dispatch.shipment", generation, 0)
+	code, err := projectIndexTraceCommandWithGeneration(&fresh, source, "", "text", "dispatch.shipment", generation, false, 0)
 	if err != nil || code != 0 {
 		t.Fatalf("fresh code=%d err=%v body=%s", code, err, fresh.String())
 	}
@@ -34,7 +34,7 @@ func TestProjectIndexTraceSaysWhenTheGenerationIsAnotherVersion(t *testing.T) {
 		return strings.Replace(shipment, "attribute destination type std.code", "attribute destination type std.text", 1)
 	})
 	var stale bytes.Buffer
-	code, err = projectIndexTraceCommandWithGeneration(&stale, root, "", "text", "dispatch.shipment", generation, 0)
+	code, err = projectIndexTraceCommandWithGeneration(&stale, root, "", "text", "dispatch.shipment", generation, false, 0)
 	if err != nil || code != 0 {
 		t.Fatalf("stale code=%d err=%v body=%s", code, err, stale.String())
 	}
@@ -48,7 +48,7 @@ func TestProjectIndexTraceSaysWhenTheGenerationIsAnotherVersion(t *testing.T) {
 	}
 
 	var jsonOut bytes.Buffer
-	code, err = projectIndexTraceCommandWithGeneration(&jsonOut, root, "", "json", "dispatch.shipment", generation, 0)
+	code, err = projectIndexTraceCommandWithGeneration(&jsonOut, root, "", "json", "dispatch.shipment", generation, false, 0)
 	if err != nil || code != 0 {
 		t.Fatalf("json code=%d err=%v body=%s", code, err, jsonOut.String())
 	}
@@ -81,7 +81,7 @@ func TestProjectIndexTraceGenerationRevisionChangesAfterIndexOnlyEdit(t *testing
 	observe := func() projectIndexTraceValue {
 		t.Helper()
 		var out bytes.Buffer
-		code, err := projectIndexTraceCommandWithGeneration(&out, root, "", "json", "dispatch.shipment", generation, 0)
+		code, err := projectIndexTraceCommandWithGeneration(&out, root, "", "json", "dispatch.shipment", generation, false, 0)
 		if err != nil || code != 0 {
 			t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
 		}
@@ -131,7 +131,7 @@ func TestProjectIndexTraceSaysWhenTheGenerationIsAnotherWorkspace(t *testing.T) 
 			"| title | 出荷 |\n| summary | 出荷の単位。 |\n",
 	})
 	var out bytes.Buffer
-	code, err := projectIndexTraceCommandWithGeneration(&out, root, "", "text", "dispatch.shipment", generationRecordFixture(t), 0)
+	code, err := projectIndexTraceCommandWithGeneration(&out, root, "", "text", "dispatch.shipment", generationRecordFixture(t), false, 0)
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
 	}

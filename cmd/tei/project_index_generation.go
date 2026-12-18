@@ -47,7 +47,46 @@ type projectIndexGeneration struct {
 	CurrentSourceRevision string `json:"currentSourceRevision,omitempty"`
 	// SourcesMatch reports equality with a present recorded Source revision.
 	// If false, the projection leaves current feature ownership unclassified.
-	SourcesMatch bool `json:"sourcesMatch"`
+	SourcesMatch   bool                        `json:"sourcesMatch"`
+	MemberEvidence *projectIndexMemberEvidence `json:"memberEvidence,omitempty"`
+}
+
+type projectIndexMemberEvidence struct {
+	InputRecordAvailable                              bool                 `json:"inputRecordAvailable"`
+	ManifestListedBytesMatchedRecordedDigestsWhenRead bool                 `json:"manifestListedBytesMatchedRecordedDigestsWhenRead"`
+	Members                                           []projectIndexMember `json:"members"`
+}
+
+type projectIndexMember struct {
+	Path                          string                `json:"path"`
+	SHA256                        string                `json:"sha256"`
+	HeaderIDs                     []string              `json:"headerIds"`
+	RecordedSubjectsNamedByHeader []sourceindex.Subject `json:"recordedSubjectsNamedByHeader"`
+}
+
+// Only publish's recorded rules supply kinds. Header IDs alone never
+// participate in the current Workspace scope lookup.
+func memberEvidence(trace publish.GenerationTrace, input record.InputRecord) *projectIndexMemberEvidence {
+	named := make(map[string][]sourceindex.Subject)
+	for _, rule := range trace.Rules {
+		for _, path := range rule.Members {
+			named[path] = append(named[path], sourceindex.Subject{Kind: rule.Kind, ID: rule.ID})
+		}
+	}
+	e := &projectIndexMemberEvidence{
+		InputRecordAvailable:                              trace.InputRecordPresent,
+		ManifestListedBytesMatchedRecordedDigestsWhenRead: true,
+		Members: make([]projectIndexMember, 0, len(trace.Members)),
+	}
+	for _, member := range trace.Members {
+		e.Members = append(e.Members, projectIndexMember{
+			Path:                          member.Path,
+			SHA256:                        member.Digest,
+			HeaderIDs:                     append([]string{}, member.Subjects...),
+			RecordedSubjectsNamedByHeader: append([]sourceindex.Subject{}, named[member.Path]...),
+		})
+	}
+	return e
 }
 
 // projectIndexLowered is one design element the generation lowered, with the
@@ -66,15 +105,29 @@ type projectIndexLowered struct {
 // readProjectIndexGeneration reads a published generation directory. A
 // directory without the records is refused with the same guidance the publish
 // path gives, so a caller is not left guessing which of the two cases it has.
-func readProjectIndexGeneration(dir string) (projectIndexGeneration, error) {
-	manifest, input, exists, err := publish.ReadPrevious(dir)
+func readProjectIndexGeneration(dir string, members bool) (projectIndexGeneration, error) {
+	var manifest record.Manifest
+	var input record.InputRecord
+	var evidence *projectIndexMemberEvidence
+	var err error
+	if members {
+		var trace publish.GenerationTrace
+		manifest, input, trace, err = publish.ReadGenerationTrace(dir)
+		if err == nil {
+			evidence = memberEvidence(trace, input)
+		}
+	} else {
+		var exists bool
+		manifest, input, exists, err = publish.ReadPrevious(dir)
+		if err == nil && !exists {
+			err = fmt.Errorf("%s holds no published generation (no %s)", dir, publish.ManifestName)
+		}
+	}
 	if err != nil {
 		return projectIndexGeneration{}, err
 	}
-	if !exists {
-		return projectIndexGeneration{}, fmt.Errorf("%s holds no published generation (no %s)", dir, publish.ManifestName)
-	}
 	generation := projectIndexGeneration{
+		MemberEvidence:         evidence,
 		Directory:              dir,
 		Target:                 input.Target,
 		RecordedManifestSHA256: input.Workspace.SHA256,
@@ -131,6 +184,10 @@ func (g *projectIndexGeneration) markFreshness(identity workspace.WorkspaceIdent
 // intersection says what it is: the traced unit's meaning was not lowered by
 // this generation, which is not proof that no generated file reads it.
 func writeGenerationText(out io.Writer, trace projectindex.Trace, generation projectIndexGeneration) {
+	writeGenerationProvenanceText(out, trace, generation, generation.MemberEvidence)
+}
+
+func writeGenerationProvenanceText(out io.Writer, trace projectindex.Trace, generation projectIndexGeneration, evidence *projectIndexMemberEvidence) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n生成への入力（公開された生成記録から）:\n")
 	fmt.Fprintf(&b, "  記録: %s\n", generation.Directory)
@@ -156,6 +213,9 @@ func writeGenerationText(out io.Writer, trace projectindex.Trace, generation pro
 	if !generation.ManifestMatches || !generation.SourcesMatch {
 		fmt.Fprintln(&b, "  現在の単位・下位への所属: 未判定（記録の規則と位置は JSON を参照）")
 		io.WriteString(out, b.String())
+		if evidence != nil {
+			writeMemberEvidenceText(out, evidence)
+		}
 		return
 	}
 	matched := 0
@@ -185,6 +245,27 @@ func writeGenerationText(out io.Writer, trace projectindex.Trace, generation pro
 		fmt.Fprintf(&b, "  なし（この単位もその下位も、この生成が下げた規則に含まれない。生成物が意味を読まないことの証明ではない）\n")
 	}
 	io.WriteString(out, b.String())
+	if evidence != nil {
+		writeMemberEvidenceText(out, evidence)
+	}
+}
+
+func writeMemberEvidenceText(out io.Writer, evidence *projectIndexMemberEvidence) {
+	fmt.Fprintln(out, "\n生成記録とファイルのヘッダー（読み取り時点）:")
+	if !evidence.InputRecordAvailable {
+		fmt.Fprintln(out, "  入力記録なし。規則との照合はありません。")
+	} else {
+		fmt.Fprintln(out, "  manifest に載った各ファイルのバイト列は、読み取り時に記録済みのダイジェストと一致しました。")
+	}
+	for _, member := range evidence.Members {
+		fmt.Fprintf(out, "  %s — ヘッダーの ID: %s\n", member.Path, emptyAsNone(strings.Join(member.HeaderIDs, ", ")))
+		if len(member.RecordedSubjectsNamedByHeader) == 0 {
+			fmt.Fprintln(out, "    生成記録の規則 ID との一致なし")
+		}
+		for _, subject := range member.RecordedSubjectsNamedByHeader {
+			fmt.Fprintf(out, "    ヘッダーにある生成記録の規則 ID: %s（%s）\n", subject.ID, subject.Kind)
+		}
+	}
 }
 
 func emptyAsNone(value string) string {

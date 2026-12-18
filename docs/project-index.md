@@ -167,19 +167,36 @@ go run ./cmd/tei project-index -workspace examples/dispatch-reasons \
     dispatch.shipment.hold_reason_required — 規則 …（semantic/dispatch/hold-reason-rules.tei.md:17）
 ```
 
-- 読むのは**生成器が既に書いた記録**です。新しい台帳は作りません
+次の任意オプションは、記録だけを読む従来の動作を変えずに、生成物メンバーの追加証拠を示します。
+
+```sh
+go run ./cmd/tei project-index -workspace examples/dispatch-reasons \
+  -trace dispatch.shipment -generation /tmp/gen -generation-members -format text
+```
+
+- `-generation-members` を指定しない場合に読むのは**生成器が既に書いた記録**だけです。新しい台帳は作りません
   （`publish.ReadPrevious` で読み、記録の検証も既存のものを使います）。
 - **「この規則がこのファイルを生んだ」とは言いません。** 入力記録は下げた規則を並べ、
   manifest は書いたファイルを並べますが、両者を結ぶ辺は記録にありません。ファイル名や
-  digest から推定すれば創作になります。この投影が言えるのは「この生成はこの規則を
+  digest から推定すれば創作になります。この二つの記録だけから言えるのは「この生成はこの規則を
   下げた」「この単位（またはその下位）はその規則を宣言する」までです。`scope` の交差は
   規則とFeatureの所属を示し、個別生成ファイルへの対応は示しません。
 - JSON の `result.generation.inputRecordDigest` は、manifest がこの束の入力記録へ張った
   digestです。`result.generation.manifestFiles[]` は manifest に記録された束の全メンバー
   （`path`・`sha256`・`writer`・任意の `hook`）で、`files` は従来どおりその件数です。
-  どちらも**束単位**の情報であり、個別規則と個別ファイルの因果関係や、出力ファイルの
-  現在のbytesがdigestと一致することは主張しません。旧manifestにinput digestが無い場合、
+  `-generation-members` を使わない場合、これらは**束単位**の情報であり、個別規則と個別ファイルの
+  因果関係や、出力ファイルの現在のbytesがdigestと一致することは主張しません。旧manifestにinput digestが無い場合、
   `inputRecordDigest` は省略されます。
+- `-trace <id> -generation <dir> -generation-members` は追加で、manifestが列挙する各メンバーを読み、
+  読み取ったバイト列を記録済みのSHA-256と照合します。すべて一致した場合に限り、JSONの
+  `result.generation.memberEvidence.manifestListedBytesMatchedRecordedDigestsWhenRead` が `true` となり（旧manifestで入力記録が無ければ、ファイル照合はできますが規則との照合はありません）、
+  `members[]` にパス、ダイジェスト、生成ヘッダーから読み取った `headerIds`、およびヘッダーIDと一致した入力記録上の
+  規則の種別・ID（`recordedSubjectsNamedByHeader`）を示します。テキスト形式でも別節に表示します。一つでも読み取り不能、またはダイジェスト不一致なら、
+  投影を出力せず `PROJECT_INDEX_GENERATION_FAILED`（終了コード2）で拒否します。`-generation-members` には `-trace` と `-generation` の両方が必要です。
+- `memberEvidence` は**読み取り時点**でのmanifest列挙メンバーと記録ダイジェストおよびヘッダーIDの照合です。
+  ヘッダーIDが規則を示す証拠は、規則がそのファイルを生成した因果関係の証明ではありません。規則との一致には、生成記録にある規則IDと種別を使います。
+  ヘッダー形式はIDの構文や生成主体の認証までは検証せず、読み取った文字列と記録済み規則IDを照合します。ファイル内容はハッシュ照合後に変わり得るため、これも読取り後の現在性の保証ではありません。
+  古いSourceや別Workspaceに対する記録のままなら、ヘッダー証拠は履歴として別節に表示しても、現在の単位・下位への所属は未判定のままです。
 - 交差は `scope` で区別します。`unit` は対象の単位自身の宣言、`subtree` は**下位**の
   宣言です。親は自身でほとんど意味を宣言しないので、下位を見ないと「この生成は何も
   下げていない」と読めてしまいます。

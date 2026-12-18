@@ -19,14 +19,14 @@ import (
 // reading path itself. The generation form below takes the extra argument, so
 // existing callers do not have to name an empty one.
 func projectIndexTraceCommand(out io.Writer, workspacePath, worldPath, format, traceID string, extraArgs int) (int, error) {
-	return projectIndexTraceCommandWithGeneration(out, workspacePath, worldPath, format, traceID, "", extraArgs)
+	return projectIndexTraceCommandWithGeneration(out, workspacePath, worldPath, format, traceID, "", false, extraArgs)
 }
 
 // projectIndexTraceCommandWithGeneration also reports which lowered rules of a
 // published generation the traced unit declares. The generation is read before
 // any projection is written, so a record that cannot be read fails the command
 // instead of half-answering.
-func projectIndexTraceCommandWithGeneration(out io.Writer, workspacePath, worldPath, format, traceID, generationDir string, extraArgs int) (int, error) {
+func projectIndexTraceCommandWithGeneration(out io.Writer, workspacePath, worldPath, format, traceID, generationDir string, members bool, extraArgs int) (int, error) {
 	if workspacePath == "" || worldPath != "" {
 		return resultInvalidArgument(out, "project-index", "project-index requires -workspace and does not accept -world")
 	}
@@ -40,7 +40,7 @@ func projectIndexTraceCommandWithGeneration(out io.Writer, workspacePath, worldP
 	if generationDir != "" {
 		// A record that cannot be read is refused before any projection is
 		// written: a trace that half-answers is worse than no trace.
-		read, err := readProjectIndexGeneration(generationDir)
+		read, err := readProjectIndexGeneration(generationDir, members)
 		if err != nil {
 			return emitResult(out, resultFailure("project-index", "PROJECT_INDEX_GENERATION_FAILED", err), 2)
 		}
