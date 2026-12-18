@@ -526,6 +526,28 @@ func verifyDeclaredOutputEvidence(spec Spec, recorded StepRecord, prior RunRecor
 	return nil
 }
 
+// pendingResolutionSteps names the steps whose earlier attempt ended without
+// saying whether the effect was applied and for which the caller supplied no
+// resolution. The ETL slice is excluded because a pure conversion can be rerun
+// safely. The list is the operator's lookup target; it is not an answer.
+func pendingResolutionSteps(spec Spec, prior RunRecord, options Options) []string {
+	var unknown []string
+	for _, step := range prior.Steps {
+		switch step.Status {
+		case StepUnknown, StepRunning, StepDelegated:
+			resolution := strings.TrimSpace(options.Resolutions[step.ID])
+			if resolution == "applied" || resolution == "not-applied" {
+				continue
+			}
+			if step.Kind == KindETL {
+				continue
+			}
+			unknown = append(unknown, step.ID)
+		}
+	}
+	sort.Strings(unknown)
+	return unknown
+}
 func decideResume(spec Spec, digest string, prior RunRecord, options Options) (resumeDecision, error) {
 	if prior.Verdict == VerdictComplete {
 		return resumeDecision{}, refused("RUN_COMPLETED", "run %q attempt %d is already complete; a completed run is not resumed", prior.RunKey, prior.Attempt)
@@ -534,7 +556,6 @@ func decideResume(spec Spec, digest string, prior RunRecord, options Options) (r
 		return resumeDecision{}, refused("DEFINITION_CHANGED", "run %q was recorded under definition digest %s, the current definition is %s; the same run key is not resumed across a changed definition", prior.RunKey, prior.SpecDigest, digest)
 	}
 	decision := resumeDecision{carried: map[string]StepRecord{}, restart: map[string]bool{}}
-	var unknown []string
 	for _, step := range prior.Steps {
 		switch step.Status {
 		case StepSucceeded:
@@ -572,12 +593,10 @@ func decideResume(spec Spec, digest string, prior RunRecord, options Options) (r
 					decision.restart[step.ID] = true
 					continue
 				}
-				unknown = append(unknown, step.ID)
 			}
 		}
 	}
-	if len(unknown) > 0 {
-		sort.Strings(unknown)
+	if unknown := pendingResolutionSteps(spec, prior, options); len(unknown) > 0 {
 		return resumeDecision{}, refused("EFFECT_UNKNOWN", "run %q has steps whose earlier attempt ended without saying whether the effect was applied: %s; look each one up and pass -resolve <step>=applied|not-applied before resuming", prior.RunKey, strings.Join(unknown, ", "))
 	}
 	for id := range options.Resolutions {

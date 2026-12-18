@@ -1,6 +1,7 @@
 {
   "version": "tei.ael/v0",
   "name": "tei-platform",
+  "module": "tei",
   "roots": ["."],
   "components": [
     {

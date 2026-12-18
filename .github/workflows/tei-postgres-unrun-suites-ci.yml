@@ -921,11 +921,16 @@ jobs:
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/go-test.log"
-          # The DSN-gated tests are the reason this workflow exists: a SKIP that
-          # names the DSN means the environment did not reach the test.
-          if grep -Eq -- '^[[:space:]]*--- SKIP: .*(PostgreSQL|PG_DSN|tenant PostgreSQL)' "$log"; then
-            echo "a DSN-gated test skipped although the DSNs are set:" >&2
-            grep -E -- '^[[:space:]]*--- SKIP:' "$log" >&2
+          # go test -v puts a single-line skip reason in a source diagnostic
+          # before the summary. Inspect that diagnostic, not the test name.
+          # This is supplemental: required PASS below also detects missing tests
+          # and skips whose reasons cannot be associated by this text check.
+          dsn_skips="$(awk '
+            /^[[:space:]]*--- SKIP:/ && previous ~ /^[[:space:]]+[^[:space:]]+\.go:[0-9]+:.*(PG_DSN|POSTGRES_DSN|PostgreSQL)/ { print previous; print }
+            { previous = $0 }
+          ' "$log")"
+          if [[ -n "$dsn_skips" ]]; then
+            printf 'a DSN-gated test skipped although the DSNs are set:\n%s\n' "$dsn_skips" >&2
             exit 1
           fi
           if grep -Eq -- '^[[:space:]]*--- FAIL:' "$log"; then
