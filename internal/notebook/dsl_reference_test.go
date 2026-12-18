@@ -151,3 +151,44 @@ func TestLoweredPredicateDoesNotHideNull(t *testing.T) {
 		t.Fatalf("error=%v", err)
 	}
 }
+
+// TestFilterDoesNotSkipNullAfterMatch pins the row-specific consequence of the
+// boundary above: a predicate that already matched an earlier row must still
+// abort on a later null comparison instead of returning the rows it kept so
+// far. The guarded form is the expectation a domain reader would write by
+// hand: isNull() short-circuits the order comparison, so only 4 is kept.
+func TestFilterDoesNotSkipNullAfterMatch(t *testing.T) {
+	table := &Table{
+		Columns: []Column{{Name: "qty", Kind: KindNumber}},
+		Rows:    [][]Value{{Number(4)}, {Null()}, {Number(6)}},
+	}
+	session := NewSession(SessionOptions{})
+	defer session.Close()
+	session.bindings["rows"] = TableValue(table)
+
+	observations, err := session.Execute(`filter(rows, qty <= 5)`)
+	if err == nil {
+		t.Fatal("a null comparison after a matching row was not reported")
+	}
+	if !strings.Contains(err.Error(), "filter row 2") || !strings.Contains(err.Error(), "null has no order") {
+		t.Fatalf("error=%v", err)
+	}
+	if len(observations) != 0 {
+		t.Fatalf("observations=%d want 0", len(observations))
+	}
+
+	observations, err = session.Execute(`filter(rows, !isNull(qty) && qty <= 5)`)
+	if err != nil {
+		t.Fatalf("guarded filter: %v", err)
+	}
+	if len(observations) != 1 {
+		t.Fatalf("observations=%d want 1", len(observations))
+	}
+	result := observations[0].Value.Table
+	if result.Height() != 1 {
+		t.Fatalf("rows=%d want 1", result.Height())
+	}
+	if result.Rows[0][0].Number != 4 {
+		t.Fatalf("kept qty=%v want 4", result.Rows[0][0])
+	}
+}
