@@ -134,6 +134,11 @@ func ValidateWorkspace(root string) (WorkspaceValidation, error) {
 	// and waiting for a read would report it as ok here and as a failure
 	// there.
 	diagnostics = append(diagnostics, CheckOperatorSelection(loaded, index, validationeval.BuiltinImplementations())...)
+	// The same operation-surface findings `tei validate -world` prints (an
+	// ambiguous identity key, #8563). They name no source position.
+	for _, d := range OperationKindDiagnostics(loaded.World) {
+		diagnostics = append(diagnostics, workspace.ProjectedDiagnostic{Diagnostic: d})
+	}
 	if definitionsAccepted {
 		diagnostics = append(diagnostics, CheckRuleExamples(loaded, validationeval.BuiltinImplementations())...)
 		diagnostics = append(diagnostics, CheckDecisionTables(loaded)...)

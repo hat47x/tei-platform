@@ -95,15 +95,11 @@ func deriveCollectionOperations(
 					continue
 				}
 				capability := candidates[0]
-				key := surfaceKey(header, mapping)
+				key, keyGap := surfaceKey(header, mapping)
 				if len(key) == 0 {
-					gaps = append(gaps, SurfaceGap{
-						Target: string(header.ID),
-						Kind:   "save_collection",
-						Reason: "missing-semantics",
-						Detail: fmt.Sprintf("capability %s can replace %s of %s, but the header has no key to save under",
-							capability, detail.ID, header.ID),
-					})
+					gaps = append(gaps, keyGap.gap(string(header.ID), "save_collection",
+						fmt.Sprintf("capability %s can replace %s of %s, but the header has no key to save under",
+							capability, detail.ID, header.ID)))
 					continue
 				}
 				ops = append(ops, Operation{
