@@ -28,6 +28,20 @@ func TestWorkspaceExamplesGetAnExampleRole(t *testing.T) {
 	if found != 2 {
 		t.Fatalf("example bindings = %d, want 2 (two tables)", found)
 	}
+	wantMarks := []struct {
+		line int
+		file string
+	}{{6, "semantic/cases/examples.tei.md"}, {12, "semantic/cases/examples.tei.md"}}
+	seen := 0
+	for _, binding := range w.Roles {
+		if binding.Role != RoleExample || binding.Subject != "cases.order_line" {
+			continue
+		}
+		if binding.Source.Line != wantMarks[seen].line || binding.Source.File != wantMarks[seen].file || binding.Source.Col != 1 || binding.Source.Origin != "product-loader" {
+			t.Fatalf("example role %d source=%+v want %s:%d:1 product-loader", seen, binding.Source, wantMarks[seen].file, wantMarks[seen].line)
+		}
+		seen++
+	}
 	if diags := ValidateRoles(w); len(diags) > 0 {
 		t.Fatalf("loaded Workspace roles: %v", diags)
 	}
@@ -75,6 +89,9 @@ func TestLowerMarkdownAttachesExamplesAndRoles(t *testing.T) {
 	for _, binding := range w.Roles {
 		if binding.Role == RoleExample && binding.Subject == "sales.order_line" {
 			found = true
+			if binding.Source.Origin != "reader" || binding.Source.File != "inline" || binding.Source.Line != 14 {
+				t.Fatalf("file-lowered example locator=%+v", binding.Source)
+			}
 			if !hasKeyPrefix(binding.Keys, "rule:") {
 				t.Fatalf("example binding = %+v", binding)
 			}

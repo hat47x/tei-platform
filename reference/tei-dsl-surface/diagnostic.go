@@ -9,15 +9,22 @@ import (
 // Diagnostic is one reader or lowering refusal. It always carries the source
 // line and column; nothing is refused without a position in the Source.
 type Diagnostic struct {
-	File    string `json:"file,omitempty"`
-	Code    string `json:"code"`
-	Message string `json:"message"`
-	Line    int    `json:"line"`
-	Col     int    `json:"col"`
-	Span    Span   `json:"-"`
+	File           string `json:"file,omitempty"`
+	Code           string `json:"code"`
+	Message        string `json:"message"`
+	Line           int    `json:"line"`
+	Col            int    `json:"col"`
+	PositionSource string `json:"positionSource,omitempty"`
+	Span           Span   `json:"-"`
 }
 
 func (d Diagnostic) Error() string {
+	if d.File != "" {
+		if d.Line > 0 {
+			return fmt.Sprintf("%s:%d:%d: %s: %s", d.File, d.Line, d.Col, d.Code, d.Message)
+		}
+		return fmt.Sprintf("%s: %s: %s", d.File, d.Code, d.Message)
+	}
 	if d.Line <= 0 {
 		return fmt.Sprintf("%s: %s", d.Code, d.Message)
 	}
