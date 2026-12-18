@@ -2,6 +2,7 @@ package syntax_test
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -300,5 +301,80 @@ func TestRuleSurfaceVariationsKeepTheSameMeaning(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Two fixture rows were previously covered by tests that carried the ID but
+// pinned a different input: N-09 named a repeated clause word on the rule
+// surface, while the fixture's N-09 is the legacy attribute declaration refused
+// at its second role token. EX-15/N-10 ask for an explicit rejection of reordered
+// clauses and had no ID-linked assertion. This test links those four rows to
+// the surface each one names. The behaviour itself is already tested; this
+// supplies the ID-to-case connection without a second expectation.
+func TestRuleFixtureRefusalCasesAreLinkedByID(t *testing.T) {
+	const duplicateRole = "namespace sales\ndata Order {\n  attribute orderId type std.identifier role business-key role audit-amount\n}\n"
+	const reorderedRule = "namespace sales\nrule sales.q: positive is a.b\n"
+
+	groups := map[string]string{
+		"EX-13": "static diagnostics",
+		"N-09":  "negative references and presence",
+		"EX-15": "static diagnostics",
+		"N-10":  "negative references and presence",
+	}
+	fixture := loadRuleExpectedFixture(t)
+	seen := map[string]bool{}
+	for _, group := range fixture.CaseGroups {
+		for _, c := range group.Cases {
+			wantedGroup, selected := groups[c.ID]
+			if !selected {
+				continue
+			}
+			if seen[c.ID] {
+				t.Fatalf("duplicate fixture case %s", c.ID)
+			}
+			if group.Group != wantedGroup {
+				t.Fatalf("%s is in group %q, want %q", c.ID, group.Group, wantedGroup)
+			}
+			seen[c.ID] = true
+			switch c.ID {
+			case "EX-13", "N-09":
+				var expected struct {
+					RejectedAt string `json:"rejectedAt"`
+					Code       string `json:"code"`
+				}
+				if err := json.Unmarshal(c.Expected, &expected); err != nil || expected.RejectedAt != "second role token" {
+					t.Fatalf("%s: independent expectation: %+v / %v", c.ID, expected, err)
+				}
+				if c.ID == "EX-13" && expected.Code != "PARSE_ERROR" {
+					t.Fatalf("EX-13: code=%q want PARSE_ERROR", expected.Code)
+				}
+				_, err := syntax.NewParser(duplicateRole).ParseSemanticFile()
+				var diagnostic *syntax.ParseError
+				if !errors.As(err, &diagnostic) {
+					t.Fatalf("%s: the second role token was not refused as a parse error: %v", c.ID, err)
+				}
+				if want := strings.LastIndex(duplicateRole, "role "); diagnostic.Pos.Offset != want || !strings.Contains(diagnostic.Msg, "duplicate role option") {
+					t.Fatalf("%s: diagnostic=%+v, want offset %d", c.ID, diagnostic, want)
+				}
+				if _, err := syntax.ParseSemanticFileAnchored(duplicateRole); err == nil {
+					t.Fatalf("%s: the anchored path accepted the duplicate role", c.ID)
+				}
+			case "EX-15", "N-10":
+				var expected struct {
+					Result string `json:"result"`
+				}
+				if err := json.Unmarshal(c.Expected, &expected); err != nil || !strings.Contains(expected.Result, "explicit rejection") {
+					t.Fatalf("%s: independent expectation: %+v / %v", c.ID, expected, err)
+				}
+				if _, err := syntax.ParseRuleAuthoringFile(reorderedRule); err == nil {
+					t.Fatalf("%s: a reordered clause was silently interpreted", c.ID)
+				}
+			}
+		}
+	}
+	for id := range groups {
+		if !seen[id] {
+			t.Errorf("missing selected fixture case %s", id)
+		}
 	}
 }
