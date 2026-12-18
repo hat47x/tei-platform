@@ -243,4 +243,8 @@ AELは、TEIの並列開発で次の四つの場面に使います。README駆�
 | `AEL_FILE_NAME_MISMATCH` | warning | ファイル名が規約に合わない |
 | `AEL_VERIFICATION_TEST_MISSING` | error | 名指したテストがない |
 | `AEL_VERIFICATION_PACKAGE_MISSING` | error | 名指したパッケージがない |
+
+### 一つの違反に複数の指摘が出る場合
+
+宣言は、層の順序と `constraints` で同じ禁止を二度述べることがあります（TEIの宣言では `product-does-not-depend-on-development-tools` が層の禁止を言い直しています）。これは、層だけを緩めた編集が開発ツールを製品コードへ開かないための二重の表明です。そのため同じ`file:line`のimportに `AEL_FORBIDDEN_DEPENDENCY` と `AEL_FORBIDDEN_IMPORT` が並ぶことがあり、**指摘2件は違反2件ではなく、1件の違反を2つの規則が述べたもの**です。AELは重複を畳みません。どちらの規則も単独で捕まえられることは `internal/ael/overlapping_rules_test.go` が固定しています。片方を「他方が覆っている」として消すと、層を広げたときの再発防止も失います。
 | `AEL_COMPONENT_EMPTY` | warning | 構成単位のパスが何も含んでいない |
