@@ -299,12 +299,20 @@ func readGoMod(root string) (string, []string, error) {
 				continue
 			}
 			if match := blockLine.FindStringSubmatch(line); match != nil {
-				modules = append(modules, match[1])
+				required, err := unquoteGoModPath(match[1])
+				if err != nil {
+					return "", nil, fmt.Errorf("ael: read a require line: %w", err)
+				}
+				modules = append(modules, required)
 			}
 			continue
 		}
 		if match := requireLine.FindStringSubmatch(line); match != nil {
-			modules = append(modules, match[1])
+			required, err := unquoteGoModPath(match[1])
+			if err != nil {
+				return "", nil, fmt.Errorf("ael: read a require line: %w", err)
+			}
+			modules = append(modules, required)
 		}
 	}
 	if err := scanner.Err(); err != nil {
