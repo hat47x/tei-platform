@@ -46,6 +46,15 @@
 3. 各定義を別の journal・run-dir-root で実行し、外側で壁時計時間を測る。直列は試行ごとに新しい journal を使い、完了 run の再開拒否に当たらないようにする。
 4. 試行1はビルドを含むため除外する。
 
+## fanout の item 並列の追記（2026-12-19）
+
+同じホスト・同じ考え方で、`fanout` の `itemsParallel` を測った。`go run` のコンパイル時間を除くため CLI を事前に `go build` し、8 個の item を各 250ms sleep する program で処理する。`itemsParallel=1`（直列）と `itemsParallel=4` を比べる。
+
+- 環境: Windows、`go1.27.0 windows/amd64`、Intel Core i7-8750H、論理12プロセッサ。同一ホストで他の開発作業が並行。
+- 方法: 事前ビルドした `jobflow.exe` で、8 item の `fanout` step を別 journal・run-dir-root で5回ずつ実行し、外側で壁時計時間を測った。
+- 生の測定値（秒、終了コードはすべて0）: 直列 2.71 / 2.82 / 2.84 / 2.67 / 2.86（中央値 2.78）、4並列 1.02 / 0.94 / 1.04 / 0.96 / 1.01（中央値 0.99）。
+- 判定: この測定では直列の約2.8倍短い。ただし理論下限は直列2.0秒・4並列0.5秒で、実測との差は主に item ごとのプロセス起動と待ち合わせである。
+- 非主張: 制御されたベンチマーク、他ホスト、分散worker、itemの外部I/O・DB/EKIを含む性能、製品性能。fanout の item 並列は一プロセス内 chunk であり、CI の合否条件にしていない。
 ## 関連
 
 - bounded parallel の意味と安全性: [#9133](https://github.com/hat47x/tei-platform/pull/9133)（main 統合済み）
