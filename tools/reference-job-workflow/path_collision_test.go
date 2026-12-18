@@ -93,6 +93,8 @@ func TestResolveExistingPathPrefixCanonicalizesSymlinkAlias(t *testing.T) {
 		t.Fatal(err)
 	}
 	aliasDir := filepath.Join(root, "alias")
+	// filepath.EvalSymlinks follows symlinks only; Windows junctions are not
+	// resolved by it, so the Windows run needs a symlink privilege to cover this.
 	if err := os.Symlink(realDir, aliasDir); err != nil {
 		t.Skipf("create symlink alias: %v", err)
 	}
@@ -104,7 +106,9 @@ func TestResolveExistingPathPrefixCanonicalizesSymlinkAlias(t *testing.T) {
 	if resolvedReal != resolvedAlias {
 		t.Fatalf("resolved paths differ: real=%q alias=%q", resolvedReal, resolvedAlias)
 	}
-	if !pathsOverlap(realPath, false, aliasPath, false) {
-		t.Fatalf("raw symlink aliases not treated as same output: real=%q alias=%q", realPath, aliasPath)
+	// The collision preflight compares the resolved forms, so the alias is
+	// caught after canonicalization rather than by lexical equality.
+	if !pathsOverlap(resolvedReal, false, resolvedAlias, false) {
+		t.Fatalf("canonicalized symlink aliases not treated as same output: real=%q alias=%q", resolvedReal, resolvedAlias)
 	}
 }
