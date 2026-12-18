@@ -87,7 +87,7 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-observe -submission <run>/
 - journal の末尾が書き込み途中で切れた場合、その末尾の不完全な1行だけを読み飛ばします。それ以外の壊れた行は履歴の破損として拒否します。
 - `limits.maxDuration` は実行全体の期限として実際に適用されます（step の `timeout` との短い方）。`limits.maxParallel` は省略・`0`・`1`なら直列、`2..32`なら依存レベル内の上限です。この値は定義digestに含まれ、resume時に変えると`DEFINITION_CHANGED`になります。
 
-`maxParallel` は一プロセス・一 attempt 内の実行上限であり、worker pool・分散実行・Host間排他ではありません。`design` と `run` は `execution.mode` と実効上限を返します。並列化では宣言済みファイル出力およびETL公開ディレクトリの同一/入れ子衝突を開始前に拒否します。独立stepは固定幅chunk単位で `running` と結果をjournalへfsyncし、失敗後はchunkの兄弟を待って後続chunk/依存レベルを開始しません。停電・kill時に `running` 記録のstepは副作用が不明としてresumeで解決が必要です。
+`maxParallel` は一プロセス・一 attempt 内の実行上限であり、worker pool・分散実行・Host間排他ではありません。`design` と `run` は `execution.mode` と実効上限を返します。並列化では宣言済みファイル出力およびETL公開ディレクトリの同一/入れ子衝突を開始前に拒否します。パス比較は既存の symlink prefix を解決し、Windows の未作成 leaf output 同士は事前に同一性を証明できない場合に安全側で衝突扱いにします。独立stepは固定幅chunk単位で `running` と結果をjournalへfsyncし、失敗後はchunkの兄弟を待って後続chunk/依存レベルを開始しません。停電・kill時に `running` 記録のstepは副作用が不明としてresumeで解決が必要です。
 
 
 ### 再開の規則
@@ -96,7 +96,7 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-observe -submission <run>/
 | --- | --- |
 | `complete` | 拒否（`RUN_COMPLETED`） |
 | 定義 digest が違う | 拒否（`DEFINITION_CHANGED`） |
-| step が `unknown`（効果が適用されたか不明） | 拒否。`-resolve <step>=applied\|not-applied` で解消したときだけ進む（`applied` は再実行せず引き継ぐ） |
+| step が `unknown`（効果が適用されたか不明） | 拒否。`-resolve <step>=applied\|not-applied` で解消したときだけ進む。`applied` は再実行せず引き継ぐが、宣言出力がある場合は前 attempt の出力観測記録と、期待パスでの現在の digest・byte 数がすべて一致する必要がある。証拠が欠落・読取不能・変更済みなら `OUTPUT_CHANGED` で拒否し、解決指定で証拠を作らない |
 | step が `running`（効果の直後に落ちた） | コマンド等は `unknown` と同じく照会が必要。ETL の純粋変換だけは安全に実行し直す |
 | step が `succeeded` | 出力を再観測し、digest・byte 数が一致したときだけ引き継ぐ。変わっていれば拒否（`OUTPUT_CHANGED`） |
 | step が `failed` | その step から実行し直す |

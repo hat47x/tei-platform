@@ -565,7 +565,7 @@ func checkTemplate(what, value string) error {
 
 // Order returns a stable topological order and dependency levels. A level is
 // the longest-path depth of a step, so every consumer is scheduled after all of
-// its prerequisites.
+// its prerequisites. Declaration order breaks ties within each level.
 func (s Spec) Order() ([]string, [][]string, error) {
 	remaining := make(map[string]int, len(s.Steps))
 	children := make(map[string][]string, len(s.Steps))
@@ -575,8 +575,8 @@ func (s Spec) Order() ([]string, [][]string, error) {
 			children[dep] = append(children[dep], step.ID)
 		}
 	}
-	order := make([]string, 0, len(s.Steps))
 	depth := make(map[string]int, len(s.Steps))
+	processed := make(map[string]bool, len(s.Steps))
 	var ready []string
 	for _, step := range s.Steps {
 		if remaining[step.ID] == 0 {
@@ -585,30 +585,38 @@ func (s Spec) Order() ([]string, [][]string, error) {
 	}
 	for len(ready) > 0 {
 		level := append([]string(nil), ready...)
-		order = append(order, level...)
-		var next []string
+		for _, id := range level {
+			processed[id] = true
+		}
 		for _, id := range level {
 			for _, child := range children[id] {
 				remaining[child]--
 				if depth[child] < depth[id]+1 {
 					depth[child] = depth[id] + 1
 				}
-				if remaining[child] == 0 {
-					next = append(next, child)
-				}
+			}
+		}
+		var next []string
+		for _, step := range s.Steps {
+			if !processed[step.ID] && remaining[step.ID] == 0 {
+				next = append(next, step.ID)
 			}
 		}
 		ready = next
 	}
-	if len(order) != len(s.Steps) {
+	if len(processed) != len(s.Steps) {
 		return nil, nil, fmt.Errorf("the dependency graph has a cycle among the remaining steps")
 	}
 	levels := make([][]string, 0)
-	for _, id := range order {
-		for len(levels) <= depth[id] {
+	order := make([]string, 0, len(s.Steps))
+	for _, step := range s.Steps {
+		for len(levels) <= depth[step.ID] {
 			levels = append(levels, nil)
 		}
-		levels[depth[id]] = append(levels[depth[id]], id)
+		levels[depth[step.ID]] = append(levels[depth[step.ID]], step.ID)
+	}
+	for _, level := range levels {
+		order = append(order, level...)
 	}
 	return order, levels, nil
 }

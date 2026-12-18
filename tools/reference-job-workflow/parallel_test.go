@@ -86,25 +86,7 @@ func TestIndependentStepsRunConcurrentlyAndJournalInDeterministicOrder(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	entries, err := os.ReadDir(markers)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 2 {
-		t.Fatalf("markers=%d", len(entries))
-	}
-	var starts []time.Time
-	for _, entry := range entries {
-		b, err := os.ReadFile(filepath.Join(markers, entry.Name()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		v, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(string(b)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		starts = append(starts, v)
-	}
+	starts := readStarts(t, markers, 2)
 	if d := starts[0].Sub(starts[1]); d > 600*time.Millisecond || d < -600*time.Millisecond {
 		t.Fatalf("starts not concurrent: %s", d)
 	}
@@ -123,6 +105,40 @@ func TestIndependentStepsRunConcurrentlyAndJournalInDeterministicOrder(t *testin
 	}
 	if len(records[1].Steps) < 2 || records[1].Steps[0].Status != StepRunning || records[1].Steps[1].Status != StepRunning {
 		t.Fatalf("start record=%+v", records[1].Steps)
+	}
+}
+
+func TestParallelStepDurationsExcludeSiblingWaitTime(t *testing.T) {
+	dir := t.TempDir()
+	fast := helperCommand("fast", filepath.Join(dir, "fast"), "100ms", 1, "")
+	slow := helperCommand("slow", filepath.Join(dir, "slow"), "900ms", 0, "")
+	report, err := Run(context.Background(), Options{SpecPath: parallelSpec(t, dir, fast+","+slow), BaseDir: dir, JournalPath: filepath.Join(dir, "journal.jsonl")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Verdict != VerdictFailed {
+		t.Fatalf("verdict=%s", report.Verdict)
+	}
+	var fastRecord, slowRecord StepRecord
+	for _, step := range report.Steps {
+		switch step.ID {
+		case "fast":
+			fastRecord = step
+		case "slow":
+			slowRecord = step
+		}
+	}
+	if fastRecord.FinishedAt.IsZero() || slowRecord.FinishedAt.IsZero() {
+		t.Fatalf("missing finish times: fast=%+v slow=%+v", fastRecord, slowRecord)
+	}
+	if fastRecord.DurationMS >= slowRecord.DurationMS-250 {
+		t.Fatalf("fast step duration includes sibling wait: fast=%dms slow=%dms", fastRecord.DurationMS, slowRecord.DurationMS)
+	}
+	if slowRecord.DurationMS < 700 {
+		t.Fatalf("slow duration=%dms; want >=700ms", slowRecord.DurationMS)
+	}
+	if fastRecord.FinishedAt.After(slowRecord.FinishedAt) {
+		t.Fatalf("fast finished after slow: fast=%s slow=%s", fastRecord.FinishedAt, slowRecord.FinishedAt)
 	}
 }
 
@@ -177,27 +193,34 @@ func TestSerialRemainsTheDefaultExecutionContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entries, err := os.ReadDir(markers)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 2 {
-		t.Fatalf("markers=%d", len(entries))
-	}
-	var starts []time.Time
-	for _, entry := range entries {
-		b, _ := os.ReadFile(filepath.Join(markers, entry.Name()))
-		v, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(string(b)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		starts = append(starts, v)
-	}
+	starts := readStarts(t, markers, 2)
 	if d := starts[0].Sub(starts[1]); d < 300*time.Millisecond && d > -300*time.Millisecond {
 		t.Fatalf("serial default overlapped: %s", d)
 	}
 	if report.Execution.Mode != "serial" || report.Execution.MaxParallel != 1 {
 		t.Fatalf("execution=%+v", report.Execution)
+	}
+}
+
+func TestParallelLevelRejectsSymlinkAliasedOutputsBeforeStarting(t *testing.T) {
+	dir := t.TempDir()
+	realDir := filepath.Join(dir, "real")
+	if err := os.MkdirAll(realDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	aliasDir := filepath.Join(dir, "alias")
+	if err := os.Symlink(realDir, aliasDir); err != nil {
+		t.Skipf("create symlink alias: %v", err)
+	}
+	markers := filepath.Join(dir, "starts")
+	steps := helperCommand("a", filepath.Join(markers, "a"), "0s", 0, filepath.Join(realDir, "shared.txt")) + "," +
+		helperCommand("b", filepath.Join(markers, "b"), "0s", 0, filepath.Join(aliasDir, "shared.txt"))
+	report, err := Run(context.Background(), Options{SpecPath: parallelSpec(t, dir, steps), BaseDir: dir, JournalPath: filepath.Join(dir, "journal.jsonl")})
+	if err == nil || !strings.Contains(err.Error(), "overlapping output paths") {
+		t.Fatalf("symlink-aliased output paths not refused: report=%+v err=%v", report, err)
+	}
+	if _, err := os.Stat(markers); !os.IsNotExist(err) {
+		t.Fatalf("started before symlink-collision refusal: %v", err)
 	}
 }
 
@@ -219,8 +242,7 @@ func TestParallelETLOutDirCollisionIsRefusedBeforeJournalStart(t *testing.T) {
 	dir := t.TempDir()
 	base := exampleDir(t)
 	etl := func(id, out string) string {
-		return fmt.Sprintf(`{"id":%q,"kind":"etl","workspace":%q,"input":%q,"rates":%q,"expected":%q,"rateBaseCurrency":"JPY","rateFiscalYear":2026,"rateMonth":4,"outDir":%q}`, id,
-			filepath.Join(base, "workspace"), filepath.Join(base, "input", "orders.tsv"), filepath.Join(base, "input", "rates.tsv"), filepath.Join(base, "expected", "order-summary.tsv"), out)
+		return fmt.Sprintf(`{"id":%q,"kind":"etl","workspace":%q,"input":%q,"rates":%q,"expected":%q,"rateBaseCurrency":"JPY","rateFiscalYear":2026,"rateMonth":4,"outDir":%q}`, id, filepath.Join(base, "workspace"), filepath.Join(base, "input", "orders.tsv"), filepath.Join(base, "input", "rates.tsv"), filepath.Join(base, "expected", "order-summary.tsv"), out)
 	}
 	body := fmt.Sprintf(`{"schemaVersion":%q,"id":"etl-collision","revision":"1","runKey":{"source":"fixed","value":"one"},"limits":{"maxParallel":2},"steps":[%s]}`, SchemaVersion, etl("a", "out")+","+etl("b", "out"))
 	specPath := writeSpec(t, dir, "etl-collision.json", body)
@@ -250,10 +272,7 @@ func TestParallelSharedPrerequisiteDiamondDoesNotBlockTransitiveDependency(t *te
 	dir := t.TempDir()
 	markers := filepath.Join(dir, "starts")
 	body := fmt.Sprintf(`{"schemaVersion":%q,"id":"diamond","revision":"1","runKey":{"source":"fixed","value":"one"},"limits":{"maxParallel":2},"steps":[%s]}`, SchemaVersion,
-		helperCommandWithDependencies("a", filepath.Join(markers, "a"), nil)+","+
-			helperCommandWithDependencies("b", filepath.Join(markers, "b"), []string{"a"})+","+
-			helperCommandWithDependencies("c", filepath.Join(markers, "c"), []string{"b"})+","+
-			helperCommandWithDependencies("d", filepath.Join(markers, "d"), []string{"a", "c"}))
+		helperCommandWithDependencies("a", filepath.Join(markers, "a"), nil)+","+helperCommandWithDependencies("b", filepath.Join(markers, "b"), []string{"a"})+","+helperCommandWithDependencies("c", filepath.Join(markers, "c"), []string{"b"})+","+helperCommandWithDependencies("d", filepath.Join(markers, "d"), []string{"a", "c"}))
 	spec := writeSpec(t, dir, "diamond.json", body)
 	report, err := Run(context.Background(), Options{SpecPath: spec, BaseDir: dir, JournalPath: filepath.Join(dir, "journal.jsonl")})
 	if err != nil || report.Verdict != VerdictComplete {
@@ -300,5 +319,113 @@ func TestParallelFailureWaitsForSiblingsAndDoesNotStartDependentWave(t *testing.
 		if step.Status == StepRunning {
 			t.Fatalf("final record left step running: %+v", step)
 		}
+	}
+}
+
+func TestAppliedResolutionDoesNotInventDeclaredOutputEvidence(t *testing.T) {
+	spec := Spec{ID: "job", Revision: "1", RunKey: RunKeySpec{Value: "one"}, Steps: []Step{{ID: "write", Kind: KindCommand, Program: "echo", Outputs: []Output{{Name: "result", Path: "result.txt"}}}}}
+	prior := RunRecord{SchemaVersion: JournalSchemaVersion, RunKey: "one", SpecID: "job", SpecRevision: "1", SpecDigest: "same", RunDir: t.TempDir(), Attempt: 1, Verdict: VerdictRunning, Steps: []StepRecord{{ID: "write", Kind: KindCommand, Status: StepRunning, EffectState: "unknown"}}}
+	_, err := decideResume(spec, "same", prior, Options{Resume: true, Resolutions: map[string]string{"write": "applied"}})
+	if err == nil || !strings.Contains(err.Error(), "no observation") {
+		t.Fatalf("applied resolution carried a declared output without evidence: %v", err)
+	}
+}
+
+func TestAppliedResolutionRequiresDeclaredOutputAtOriginalAttemptPath(t *testing.T) {
+	baseDir := t.TempDir()
+	spec := Spec{ID: "job", Revision: "1", RunKey: RunKeySpec{Value: "one"}, Steps: []Step{{ID: "write", Kind: KindCommand, Program: "echo", Outputs: []Output{{Name: "result", Path: "result.txt"}}}}}
+	runDir := t.TempDir()
+	path := filepath.Join(baseDir, "result.txt")
+	if err := os.WriteFile(path, []byte("observed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	observed, err := observeOutput("result", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prior := RunRecord{SchemaVersion: JournalSchemaVersion, RunKey: "one", SpecID: "job", SpecRevision: "1", SpecDigest: "same", RunDir: runDir, Attempt: 1, Verdict: VerdictRunning, Steps: []StepRecord{{ID: "write", Kind: KindCommand, Status: StepRunning, EffectState: "unknown", Outputs: []OutputRecord{observed}}}}
+	decision, err := decideResume(spec, "same", prior, Options{Resume: true, BaseDir: baseDir, Resolutions: map[string]string{"write": "applied"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decision.carried["write"].Status != StepSucceeded {
+		t.Fatalf("applied step was not carried: %+v", decision)
+	}
+}
+
+func TestRelativeSpecOutputHelper(t *testing.T) {
+	if os.Getenv("JOBFLOW_RELATIVE_OUTPUT_HELPER") != "1" {
+		t.Skip("helper process")
+	}
+	path := os.Getenv("JOBFLOW_RELATIVE_OUTPUT_PATH")
+	if err := os.WriteFile(path, []byte("observed output"), 0o600); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	fmt.Println("output written")
+	os.Exit(1)
+}
+
+func TestResumeAppliedOutputWithRelativeSpecPathUsesResolvedBaseDir(t *testing.T) {
+	root := t.TempDir()
+	baseDir := filepath.Join(root, "jobs")
+	if err := os.MkdirAll(baseDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+
+	outputPath := filepath.Join(baseDir, "result.txt")
+	steps := fmt.Sprintf(`{"id":"write","kind":"command","program":%q,"args":["-test.run=TestRelativeSpecOutputHelper"],"env":{"JOBFLOW_RELATIVE_OUTPUT_HELPER":"1","JOBFLOW_RELATIVE_OUTPUT_PATH":%q},"outputs":[{"name":"out","path":"{{baseDir}}/result.txt"}]}`, os.Args[0], outputPath)
+	body := fmt.Sprintf(`{"schemaVersion":%q,"id":"relative-resume","revision":"1","runKey":{"source":"fixed","value":"one"},"steps":[%s]}`, SchemaVersion, steps)
+	writeSpec(t, baseDir, "job.json", body)
+	options := Options{
+		SpecPath:    filepath.Join("jobs", "job.json"),
+		JournalPath: filepath.Join(root, "journal.jsonl"),
+		RunDirRoot:  filepath.Join(root, "runs"),
+	}
+	first, err := Run(context.Background(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Verdict != VerdictFailed || len(first.Steps) != 1 || first.Steps[0].Status != StepUnknown {
+		t.Fatalf("setup attempt did not leave an unknown effect: %+v", first)
+	}
+	if len(first.Steps[0].Outputs) != 1 || first.Steps[0].Outputs[0].Error != "" {
+		t.Fatalf("setup attempt did not record the declared output: %+v", first.Steps[0].Outputs)
+	}
+	if _, err := os.Stat(outputPath); err != nil {
+		t.Fatalf("failed helper did not create the declared output: %v", err)
+	}
+
+	resumed := options
+	resumed.Resume = true
+	resumed.Resolutions = map[string]string{"write": "applied"}
+	second, err := Run(context.Background(), resumed)
+	if err != nil {
+		t.Fatalf("resume with the recorded output evidence: %v", err)
+	}
+	if second.Verdict != VerdictComplete || second.Attempt != 2 || second.Steps[0].Detail != "resolved-applied" {
+		t.Fatalf("the evidence was not carried by the relative-spec resume: %+v", second)
+	}
+}
+
+func TestAppliedResolutionRefusesChangedDeclaredOutputEvidence(t *testing.T) {
+	baseDir := t.TempDir()
+	path := filepath.Join(baseDir, "result.txt")
+	if err := os.WriteFile(path, []byte("before"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	observed, err := observeOutput("result", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := Spec{ID: "job", Revision: "1", RunKey: RunKeySpec{Value: "one"}, Steps: []Step{{ID: "write", Kind: KindCommand, Program: "echo", Outputs: []Output{{Name: "result", Path: "result.txt"}}}}}
+	prior := RunRecord{SchemaVersion: JournalSchemaVersion, RunKey: "one", SpecID: "job", SpecRevision: "1", SpecDigest: "same", RunDir: t.TempDir(), Attempt: 1, Verdict: VerdictRunning, Steps: []StepRecord{{ID: "write", Kind: KindCommand, Status: StepRunning, EffectState: "unknown", Outputs: []OutputRecord{observed}}}}
+	if err := os.WriteFile(path, []byte("after"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = decideResume(spec, "same", prior, Options{Resume: true, BaseDir: baseDir, Resolutions: map[string]string{"write": "applied"}})
+	if err == nil || !strings.Contains(err.Error(), "changed since attempt") {
+		t.Fatalf("applied resolution carried a changed output: %v", err)
 	}
 }

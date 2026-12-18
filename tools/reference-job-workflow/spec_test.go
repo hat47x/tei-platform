@@ -75,6 +75,29 @@ func TestSpecLevelsPlaceEveryStepAfterAllDependencies(t *testing.T) {
 	}
 }
 
+func TestSpecOrderPreservesDeclarationOrderWithinDependencyLevels(t *testing.T) {
+	body := minimalSpec(`
+		{"id":"a","kind":"command","program":"go"},
+		{"id":"b","kind":"command","program":"go"},
+		{"id":"c","kind":"command","program":"go","dependsOn":["b"]},
+		{"id":"d","kind":"command","program":"go","dependsOn":["a"]}`)
+	path := writeSpec(t, t.TempDir(), "order.json", body)
+	spec, _, err := LoadSpec(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	order, levels, err := spec.Order()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(order, ","); got != "a,b,c,d" {
+		t.Fatalf("order=%s; want stable topological declaration order", got)
+	}
+	if got := fmt.Sprint(levels); got != "[[a b] [c d]]" {
+		t.Fatalf("levels=%s; want declaration order within each depth", got)
+	}
+}
+
 func TestSpecRefusesDependencyCycle(t *testing.T) {
 	path := writeSpec(t, t.TempDir(), "spec.json", minimalSpec(`{"id":"a","kind":"command","program":"go","dependsOn":["b"]},
     {"id":"b","kind":"command","program":"go","dependsOn":["a"]}`))

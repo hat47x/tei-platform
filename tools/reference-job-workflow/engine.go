@@ -277,14 +277,32 @@ func loadFrom(options Options) (Spec, []byte, string, error) {
 	return spec, raw, specPath, nil
 }
 
+func effectiveBaseDir(options Options) string {
+	baseDir := options.BaseDir
+	if baseDir == "" {
+		if options.SpecPath == "" {
+			return ""
+		}
+		if specPath, err := filepath.Abs(options.SpecPath); err == nil {
+			return filepath.Dir(specPath)
+		}
+		return filepath.Dir(options.SpecPath)
+	}
+	if abs, err := filepath.Abs(baseDir); err == nil {
+		return abs
+	}
+	return baseDir
+}
+
 func baseDirOf(options Options, specPath string) string {
 	if options.BaseDir != "" {
-		if abs, err := filepath.Abs(options.BaseDir); err == nil {
-			return abs
-		}
-		return options.BaseDir
+		return effectiveBaseDir(options)
 	}
-	return filepath.Dir(specPath)
+	abs, err := filepath.Abs(specPath)
+	if err != nil {
+		return filepath.Dir(specPath)
+	}
+	return filepath.Dir(abs)
 }
 
 func failureFrom(err error) *Failure {
@@ -338,6 +356,9 @@ func Run(ctx context.Context, options Options) (RunReport, error) {
 		return failureReport("JOB_DIGEST_FAILED", "%v", err), err
 	}
 	baseDir := baseDirOf(options, specPath)
+	// Resume evidence paths must use the same effective base directory as the
+	// original attempt, including when -spec was relative and -base-dir omitted.
+	options.BaseDir = baseDir
 	if bound := runDurationBound(spec, options.MaxDuration); bound > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, bound)
@@ -457,6 +478,54 @@ type resumeDecision struct {
 	restart map[string]bool
 }
 
+// verifyDeclaredOutputEvidence requires an applied resolution to carry only
+// outputs that were observed for the sender's original attempt. An operator's
+// answer about the external effect does not manufacture missing file evidence.
+func verifyDeclaredOutputEvidence(spec Spec, recorded StepRecord, prior RunRecord, baseDir string) error {
+	definition, ok := spec.StepByID(recorded.ID)
+	if !ok {
+		return fmt.Errorf("step is not in the current definition")
+	}
+	if len(definition.Outputs) == 0 {
+		return nil
+	}
+	if recorded.Status != StepRunning && recorded.Status != StepUnknown && recorded.Status != StepDelegated {
+		return nil
+	}
+	observed := make(map[string]OutputRecord, len(recorded.Outputs))
+	for _, output := range recorded.Outputs {
+		if _, duplicate := observed[output.Name]; duplicate {
+			return fmt.Errorf("output %q has duplicate recorded evidence", output.Name)
+		}
+		observed[output.Name] = output
+	}
+	for _, declared := range definition.Outputs {
+		output, found := observed[declared.Name]
+		if !found {
+			return fmt.Errorf("declared output %q has no observation in attempt %d", declared.Name, prior.Attempt)
+		}
+		if output.Error != "" {
+			return fmt.Errorf("declared output %q was not observed in attempt %d: %s", declared.Name, prior.Attempt, output.Error)
+		}
+		path := spec.Expand(declared.Path, prior.RunKey, prior.RunDir, baseDir, recorded.ID, prior.Attempt, prior.SpecRevision, prior.BusinessDate)
+		path, err := spec.ResolvePath(path, baseDir)
+		if err != nil {
+			return fmt.Errorf("declared output %q path cannot be resolved for attempt %d: %w", declared.Name, prior.Attempt, err)
+		}
+		if !samePath(path, output.Path) {
+			return fmt.Errorf("declared output %q was recorded at %q, expected %q for attempt %d", declared.Name, output.Path, path, prior.Attempt)
+		}
+		current, err := observeOutput(declared.Name, path)
+		if err != nil {
+			return fmt.Errorf("declared output %q cannot be re-observed: %w", declared.Name, err)
+		}
+		if current.Digest != output.Digest || current.Bytes != output.Bytes {
+			return fmt.Errorf("declared output %q changed since attempt %d", declared.Name, prior.Attempt)
+		}
+	}
+	return nil
+}
+
 func decideResume(spec Spec, digest string, prior RunRecord, options Options) (resumeDecision, error) {
 	if prior.Verdict == VerdictComplete {
 		return resumeDecision{}, refused("RUN_COMPLETED", "run %q attempt %d is already complete; a completed run is not resumed", prior.RunKey, prior.Attempt)
@@ -481,6 +550,10 @@ func decideResume(spec Spec, digest string, prior RunRecord, options Options) (r
 				if step.Kind == KindEKI {
 					// Resolving the submission cannot prove the delegated task ran.
 					return resumeDecision{}, refused("EFFECT_UNKNOWN", "EKI step %q has no observed execution result; resolving submission as applied does not complete the task", step.ID)
+				}
+				baseDir := effectiveBaseDir(options)
+				if err := verifyDeclaredOutputEvidence(spec, step, prior, baseDir); err != nil {
+					return resumeDecision{}, refused("OUTPUT_CHANGED", "step %q cannot be carried as applied: %v", step.ID, err)
 				}
 				step.Status = StepSucceeded
 				step.Detail = "resolved-applied"
@@ -732,8 +805,6 @@ func (e *runExecution) run(ctx context.Context, raw []byte) (RunReport, error) {
 			for _, step := range chunk {
 				outcome := outcomes[step.ID]
 				timing := e.stepTimes[step.ID]
-				timing.finished = time.Now()
-				e.stepTimes[step.ID] = timing
 				final := StepRecord{ID: step.ID, Kind: step.Kind, Status: outcome.status, StartedAt: timing.started, FinishedAt: timing.finished,
 					DurationMS: timing.finished.Sub(timing.started).Milliseconds(), Detail: outcome.detail, ExitCode: outcome.exitCode,
 					Outputs: outcome.outputs, Diagnostics: outcome.diagnostics, EffectState: outcome.effectState, PublicationDir: outcome.publicationDir}
@@ -867,6 +938,13 @@ func (e *runExecution) appendJournal(record RunRecord) error {
 	return e.journal.Append(record)
 }
 
+type stepExecutionResult struct {
+	id       string
+	outcome  stepOutcome
+	started  time.Time
+	finished time.Time
+}
+
 func (e *runExecution) executeWave(ctx context.Context, steps []Step) map[string]stepOutcome {
 	limit := e.spec.Limits.MaxParallel
 	if limit < 1 {
@@ -876,12 +954,7 @@ func (e *runExecution) executeWave(ctx context.Context, steps []Step) map[string
 	if limit > len(steps) {
 		limit = len(steps)
 	}
-	type result struct {
-		id      string
-		outcome stepOutcome
-		started time.Time
-	}
-	results := make(chan result, len(steps))
+	results := make(chan stepExecutionResult, len(steps))
 	var workers sync.WaitGroup
 	for start := 0; start < len(steps); start += limit {
 		end := start + limit
@@ -896,16 +969,16 @@ func (e *runExecution) executeWave(ctx context.Context, steps []Step) map[string
 				defer workers.Done()
 				started := time.Now()
 				outcome := e.executeStep(ctx, step)
-				results <- result{id: step.ID, outcome: outcome, started: started}
+				finished := time.Now()
+				results <- stepExecutionResult{id: step.ID, outcome: outcome, started: started, finished: finished}
 			}()
 		}
 		workers.Wait()
 	}
 	close(results)
 	for result := range results {
-		finished := time.Now()
 		outcomes[result.id] = result.outcome
-		e.stepTimes[result.id] = stepTiming{started: result.started, finished: finished}
+		e.stepTimes[result.id] = stepTiming{started: result.started, finished: result.finished}
 	}
 	return outcomes
 }
@@ -926,6 +999,30 @@ type outputResource struct {
 	dir    bool
 }
 
+// resolveExistingPathPrefix resolves every existing prefix of a not-yet-created
+// output path. This catches symlink aliases while retaining a lexical suffix for
+// the file or directories the step intends to create.
+func resolveExistingPathPrefix(path string) string {
+	clean := filepath.Clean(path)
+	current := clean
+	var suffix []string
+	for {
+		resolved, err := filepath.EvalSymlinks(current)
+		if err == nil {
+			for index := len(suffix) - 1; index >= 0; index-- {
+				resolved = filepath.Join(resolved, suffix[index])
+			}
+			return filepath.Clean(resolved)
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return clean
+		}
+		suffix = append(suffix, filepath.Base(current))
+		current = parent
+	}
+}
+
 func outputCollisionForSpec(steps []Step, spec Spec, runKey, runDir, baseDir string, attempt int, specDigest, businessDate string) string {
 	var resources []outputResource
 	add := func(step Step, value string, isDir bool, label string) string {
@@ -934,10 +1031,7 @@ func outputCollisionForSpec(steps []Step, spec Spec, runKey, runDir, baseDir str
 		if err != nil {
 			return fmt.Sprintf("step %q %s cannot be resolved before parallel execution: %v", step.ID, label, err)
 		}
-		canonical := filepath.Clean(path)
-		if runtime.GOOS == "windows" {
-			canonical = strings.ToLower(canonical)
-		}
+		canonical := resolveExistingPathPrefix(filepath.Clean(path))
 		for _, prior := range resources {
 			if prior.stepID == step.ID {
 				continue
@@ -965,8 +1059,26 @@ func outputCollisionForSpec(steps []Step, spec Spec, runKey, runDir, baseDir str
 }
 
 func pathsOverlap(left string, leftDir bool, right string, rightDir bool) bool {
-	if left == right {
+	if samePath(left, right) {
 		return true
+	}
+	if runtime.GOOS == "windows" {
+		if leftDir == rightDir && strings.EqualFold(left, right) {
+			leftInfo, leftErr := os.Stat(left)
+			rightInfo, rightErr := os.Stat(right)
+			if leftErr == nil && rightErr == nil {
+				return os.SameFile(leftInfo, rightInfo)
+			}
+			// An output may not exist during preflight. If the filesystem cannot
+			// yet prove case-only names are distinct, refuse the possible alias.
+			return true
+		}
+		if leftDir != rightDir {
+			// Directory declarations reserve their descendants. Compare that
+			// namespace case-insensitively even on case-sensitive NTFS folders.
+			left = strings.ToLower(left)
+			right = strings.ToLower(right)
+		}
 	}
 	contains := func(parent, child string) bool {
 		rel, err := filepath.Rel(parent, child)
