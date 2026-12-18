@@ -169,7 +169,7 @@ func readAll(paths []string) ([]dsl.Form, []dsl.ExampleTable, error) {
 			f, err = dsl.ReadMarkdown(string(b))
 			if err == nil {
 				var ex []dsl.ExampleTable
-				ex, err = dsl.ReadExamples(string(b))
+				ex, err = dsl.ReadExamplesFile(path, string(b))
 				tables = append(tables, ex...)
 			}
 			if err != nil {

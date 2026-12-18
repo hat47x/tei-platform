@@ -36,14 +36,17 @@ type ExplainedForm struct {
 }
 
 // ExplainedDeclaration is one role binding: a subject and the role the source
-// declared it with, plus the authored position.
+// declared it with, plus the position this view can navigate to. PositionSource
+// distinguishes Reader positions, Product Loader example locators, and the
+// canonical Source Index citation when those origins differ.
 type ExplainedDeclaration struct {
-	File    string   `json:"file,omitempty"`
-	Subject string   `json:"subject"`
-	Role    string   `json:"role"`
-	Line    int      `json:"line"`
-	Col     int      `json:"col"`
-	Keys    []string `json:"keys,omitempty"`
+	File           string   `json:"file,omitempty"`
+	Subject        string   `json:"subject"`
+	Role           string   `json:"role"`
+	Line           int      `json:"line"`
+	Col            int      `json:"col"`
+	PositionSource string   `json:"positionSource,omitempty"`
+	Keys           []string `json:"keys,omitempty"`
 	// Implementation is the implementation selected for this operator, when
 	// the Workspace declares one. It is carried on every row and set only for
 	// an operator, because a selection is the contract and the implementation
@@ -115,11 +118,9 @@ type Explanation struct {
 	Types        []ExplainedType        `json:"types,omitempty"`
 	Expansions   []MacroExpansion       `json:"expansions,omitempty"`
 	Diagnostics  []Diagnostic           `json:"diagnostics,omitempty"`
-	// Citations states where the packet's positions come from. "reader" means
-	// the surface read the source itself and its line/column is the authored
-	// position. "source-index" means the product's canonical Source Index
-	// supplied the position and the packet only cites it. An explanation that
-	// mixes the two says so here rather than leaving a reader to guess.
+	// Citations states the origin of canonical citations. Authored navigation
+	// positions carry PositionSource on declarations when their origin differs
+	// from this canonical citation source.
 	Citations string `json:"citations,omitempty"`
 }
 
@@ -176,9 +177,9 @@ func ExplainForms(forms []Form) Explanation {
 // path because it keeps the Workspace, not the source bytes.
 //
 // When the Workspace carries a Source Index (LoadWorkspace attaches one), the
-// packet cites that index for every subject it carries and says
-// citations=source-index. When it does not, the packet's line/column comes from
-// the surface's own reading and says citations=reader.
+// packet cites that index for canonical subjects and says citations=source-index.
+// Product example-role positions remain separately identified as Loader locators.
+// Without an index, authored file positions come from the surface reader.
 func ExplainWorkspace(workspace *Workspace) Explanation {
 	// The authored forms are what the author wrote; the expanded Forms carry
 	// the call site span but not the macro declarations. A Workspace lowered
@@ -319,14 +320,20 @@ func explainDeclarations(roles []RoleBinding, index *sourceindex.Index) []Explai
 		// semantic-data and a rule subject as semantic-validation. A subject
 		// the index does not carry is cited absent, never approximated.
 		kind := roleSubjectKind(role)
+		citation := SourceIndexCite(index, kind, role.Subject)
+		positionSource := role.Source.Origin
+		if positionSource == "" && index != nil {
+			positionSource = "source-index"
+		}
 		out = append(out, ExplainedDeclaration{
-			File:     role.Source.File,
-			Subject:  role.Subject,
-			Role:     role.Role,
-			Line:     role.Source.Line,
-			Col:      role.Source.Col,
-			Keys:     append([]string(nil), role.Keys...),
-			Citation: SourceIndexCite(index, kind, role.Subject),
+			File:           role.Source.File,
+			Subject:        role.Subject,
+			Role:           role.Role,
+			Line:           role.Source.Line,
+			Col:            role.Source.Col,
+			PositionSource: positionSource,
+			Keys:           append([]string(nil), role.Keys...),
+			Citation:       citation,
 		})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
@@ -376,8 +383,7 @@ func indexDefinitionDeclarations(workspace *Workspace, existing []ExplainedDecla
 		}
 		covered[id] = true
 		row := ExplainedDeclaration{
-			Subject:  id,
-			Role:     role,
+			Subject: id, Role: role, PositionSource: "source-index",
 			Citation: citation,
 		}
 		// An operator's selected implementation travels with it: a contract
@@ -481,6 +487,11 @@ func markdownTableCell(value string) string {
 
 func (e Explanation) hasReaderFile() bool {
 	if e.Citations == "source-index" {
+		for _, declaration := range e.Declarations {
+			if declaration.PositionSource == "product-loader" {
+				return true
+			}
+		}
 		return false
 	}
 	for _, form := range e.Forms {
@@ -489,7 +500,7 @@ func (e Explanation) hasReaderFile() bool {
 		}
 	}
 	for _, declaration := range e.Declarations {
-		if declaration.File != "" {
+		if declaration.File != "" && (declaration.PositionSource == "" || declaration.PositionSource == "reader") {
 			return true
 		}
 	}
@@ -513,7 +524,7 @@ func (e Explanation) Markdown() string {
 		out.WriteString("- meaning digest: `" + e.Digest + "`\n")
 	}
 	if e.Citations != "" {
-		out.WriteString("- positions come from: " + e.Citations + "\n")
+		out.WriteString("- canonical citations come from: " + e.Citations + "\n")
 	}
 	hasReaderFile := e.hasReaderFile()
 	if hasReaderFile {
@@ -528,14 +539,25 @@ func (e Explanation) Markdown() string {
 		}
 	}
 	if len(e.Diagnostics) > 0 {
-		out.WriteString("\n## Diagnostics\n\n| line | col | code | message |\n| --- | --- | --- | --- |\n")
+		if hasReaderFile {
+			out.WriteString("\n## Diagnostics\n\n| file | line | col | code | message |\n| --- | --- | --- | --- | --- |\n")
+		} else {
+			out.WriteString("\n## Diagnostics\n\n| line | col | code | message |\n| --- | --- | --- | --- |\n")
+		}
 		for _, diagnostic := range e.Diagnostics {
-			message := diagnostic.Message
-			if diagnostic.File != "" {
-				message = strconv.Quote(diagnostic.File) + ": " + message
+			message := markdownTableCell(diagnostic.Message)
+			code := diagnostic.Code
+			if diagnostic.PositionSource != "" {
+				code += " (" + diagnostic.PositionSource + " position)"
 			}
-			message = markdownTableCell(message)
-			fmt.Fprintf(&out, "| %d | %d | %s | %s |\n", diagnostic.Line, diagnostic.Col, markdownCodeSpan(diagnostic.Code), message)
+			if hasReaderFile {
+				fmt.Fprintf(&out, "| %s | %d | %d | %s | %s |\n", markdownTableCell(diagnostic.File), diagnostic.Line, diagnostic.Col, markdownCodeSpan(code), message)
+			} else {
+				if diagnostic.File != "" {
+					message = markdownTableCell(strconv.Quote(diagnostic.File) + ": " + diagnostic.Message)
+				}
+				fmt.Fprintf(&out, "| %d | %d | %s | %s |\n", diagnostic.Line, diagnostic.Col, markdownCodeSpan(code), message)
+			}
 		}
 	}
 	if len(e.Expansions) > 0 {
@@ -649,15 +671,19 @@ func (e Explanation) Markdown() string {
 			hasDeclarationFile = hasDeclarationFile || declaration.File != ""
 		}
 		if hasDeclarationFile {
-			out.WriteString("\n## Declarations and source positions\n\n| file | line | col | subject | role | implementation | keys | source |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n")
+			out.WriteString("\n## Declarations and source positions\n\n| file | line | col | subject | role | implementation | keys | position origin / citation |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n")
 		} else {
 			out.WriteString("\n## Declarations and source positions\n\n| line | col | subject | role | implementation | keys | source |\n| --- | --- | --- | --- | --- | --- | --- |\n")
 		}
 		for _, declaration := range e.Declarations {
+			citation := citationSummary(declaration.Citation)
+			if declaration.PositionSource != "" {
+				citation = "position=" + declaration.PositionSource + "; " + citation
+			}
 			if hasDeclarationFile {
-				fmt.Fprintf(&out, "| %s | %d | %d | %s | %s | %s | %s | %s |\n", markdownTableCell(declaration.File), declaration.Line, declaration.Col, markdownCodeSpan(declaration.Subject), markdownTableCell(declaration.Role), markdownTableCell(declarationImplementationText(declaration)), markdownTableCell(strings.Join(declaration.Keys, ", ")), markdownTableCell(citationSummary(declaration.Citation)))
+				fmt.Fprintf(&out, "| %s | %d | %d | %s | %s | %s | %s | %s |\n", markdownTableCell(declaration.File), declaration.Line, declaration.Col, markdownCodeSpan(declaration.Subject), markdownTableCell(declaration.Role), markdownTableCell(declarationImplementationText(declaration)), markdownTableCell(strings.Join(declaration.Keys, ", ")), markdownTableCell(citation))
 			} else {
-				fmt.Fprintf(&out, "| %d | %d | %s | %s | %s | %s | %s |\n", declaration.Line, declaration.Col, markdownCodeSpan(declaration.Subject), markdownTableCell(declaration.Role), markdownTableCell(declarationImplementationText(declaration)), markdownTableCell(strings.Join(declaration.Keys, ", ")), markdownTableCell(citationSummary(declaration.Citation)))
+				fmt.Fprintf(&out, "| %d | %d | %s | %s | %s | %s | %s |\n", declaration.Line, declaration.Col, markdownCodeSpan(declaration.Subject), markdownTableCell(declaration.Role), markdownTableCell(declarationImplementationText(declaration)), markdownTableCell(strings.Join(declaration.Keys, ", ")), markdownTableCell(citation))
 			}
 		}
 	}
