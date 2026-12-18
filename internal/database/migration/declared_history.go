@@ -54,6 +54,9 @@ type historyQueryer interface {
 // absence is tested with to_regclass so "no table" and "unreadable table" stay
 // different answers — a permission failure must not be mistaken for a fresh
 // database, because a fresh database is exactly what an apply proceeds on.
+// The same holds when row level security applies to the current role: the rows
+// it hides look like migrations that never ran, so the history is
+// unestablished and refused.
 func ReadHistoryFromDatabase(ctx context.Context, db historyQueryer, database core.CanonicalID) (HistorySnapshot, error) {
 	var present *string
 	if err := db.QueryRowContext(ctx,
@@ -62,6 +65,16 @@ func ReadHistoryFromDatabase(ctx context.Context, db historyQueryer, database co
 	}
 	if present == nil {
 		return HistorySnapshot{Database: database, Tool: ToolNative}, nil
+	}
+	// False for superusers, BYPASSRLS roles and an owner without FORCE.
+	var filtered bool
+	if err := db.QueryRowContext(ctx,
+		`SELECT pg_catalog.row_security_active($1::text::regclass)`, "public."+MigrationHistoryTable).Scan(&filtered); err != nil {
+		return HistorySnapshot{}, fmt.Errorf("read whether row level security filters the migration history: %w", err)
+	}
+	if filtered {
+		return HistorySnapshot{}, fmt.Errorf("the migration history is unestablished: row level security on public.%s applies to the current role, so rows may be hidden; connect as the table owner or a role with BYPASSRLS, or disable row level security on the table",
+			MigrationHistoryTable)
 	}
 	rows, err := db.QueryContext(ctx,
 		`SELECT "database", "id", "state", "checksum", "applied_at", "tool", "description", "server_identity"

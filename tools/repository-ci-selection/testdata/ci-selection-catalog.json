@@ -742,15 +742,18 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestDeclaredApplyBoundaryEnforcesDriftAndConsent$|^TestDeclaredWrongDatabase$|^TestDeclaredCommitReplyLost$|^TestApplyDataStepsBackfillsAndVerifiesRealRows$|^TestApplyDataStepsVerifyFailureOnRealRows$|^TestApplyDataStepsStopsOnRealExecutionError$|^TestReverseEngineeringReadsRealPostgresColumns$|^TestAnInstructionStepAppliesAlongsideSchema$",
+      "pattern": "^TestDeclaredApplyBoundaryEnforcesDriftAndConsent$|^TestDeclaredWrongDatabase$|^TestDeclaredCommitReplyLost$|^TestApplyDataStepsBackfillsAndVerifiesRealRows$|^TestApplyDataStepsVerifyFailureOnRealRows$|^TestApplyDataStepsStopsOnRealExecutionError$|^TestReverseEngineeringReadsRealPostgresColumns$|^TestAnInstructionStepAppliesAlongsideSchema$|^TestHistoryRowWithUnknownStateIsRefusedOnRealPostgreSQL$|^TestCompareHistoryRejectsUnknownWithMatchingChecksum$|^TestHistoryFilteredByRowSecurityIsUnestablishedOnRealPostgreSQL$",
       "tests": [
         "TestAnInstructionStepAppliesAlongsideSchema",
         "TestApplyDataStepsBackfillsAndVerifiesRealRows",
         "TestApplyDataStepsStopsOnRealExecutionError",
         "TestApplyDataStepsVerifyFailureOnRealRows",
+        "TestCompareHistoryRejectsUnknownWithMatchingChecksum",
         "TestDeclaredApplyBoundaryEnforcesDriftAndConsent",
         "TestDeclaredCommitReplyLost",
         "TestDeclaredWrongDatabase",
+        "TestHistoryFilteredByRowSecurityIsUnestablishedOnRealPostgreSQL",
+        "TestHistoryRowWithUnknownStateIsRefusedOnRealPostgreSQL",
         "TestReverseEngineeringReadsRealPostgresColumns"
       ]
     },
@@ -1698,6 +1701,7 @@
       "TestB2UnitOfWorkBeginRefusesMissingAndNilTransactions",
       "TestB3AnUnclassifiedAdapterFailureIsUncertainAndStopsAnOptionalGuard",
       "TestCLIAppliesADeclaredEffectToRealPostgres",
+      "TestCompareHistoryRejectsUnknownWithMatchingChecksum",
       "TestConnectionTargetSelectsBeforeReadingSecrets",
       "TestConnectionTargetSiblingInstances",
       "TestCrossDBConstraintClassificationAgrees",
@@ -1742,6 +1746,8 @@
       "TestFirstWebAcceptsARuleChangeEndToEnd/after/chrome-dom",
       "TestFirstWebAcceptsARuleChangeEndToEnd/before",
       "TestFirstWebAcceptsARuleChangeEndToEnd/before/chrome-dom",
+      "TestHistoryFilteredByRowSecurityIsUnestablishedOnRealPostgreSQL",
+      "TestHistoryRowWithUnknownStateIsRefusedOnRealPostgreSQL",
       "TestIndependentWarehouseDataFormThroughProductView",
       "TestLegacySchemaAdoptionPlanReportsEveryCoverageState",
       "TestMigrationApplyRefusesADestructivePlanAgainstRealPostgres",
