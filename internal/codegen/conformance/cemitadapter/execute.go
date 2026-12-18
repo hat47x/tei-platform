@@ -257,7 +257,8 @@ func compileAndRun(files []conformance.File, harness []byte) (string, error) {
 	args = append(args, "harness.c", "-o", "harness")
 	var build, run *exec.Cmd
 	if wsl {
-		build = exec.Command("wsl.exe", append(append([]string{"--cd", dir, "-e", "gcc"}, args...))...)
+		wslArgs := append([]string{"--cd", dir, "-e", "gcc"}, args...)
+		build = exec.Command("wsl.exe", wslArgs...)
 		run = exec.Command("wsl.exe", "--cd", dir, "-e", "./harness")
 	} else {
 		build = exec.Command(native, args...)
