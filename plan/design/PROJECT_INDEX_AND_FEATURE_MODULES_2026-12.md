@@ -315,7 +315,7 @@ Load が 1.3 s なので、Source Index と Build と合成を合わせた増分
 5. **`startHere` の人向け表示** — JSON の pre-order を、Markdown の目次や CLI の text へ投影する。散文との対応を壊さない形が要る。
 6. **索引の意味的正しさ** — `summary` が単位の実際の境界と合っているかは機械では判定できない。Owner の確認と、Source Index の被覆を別の証拠として扱う。
 
-次の最小段階は、索引の更新（移動・改名・追加の追随）を提案として返すこと、README-BDD (#8817) との結合試験、100フィーチャ超の限界測定です。`-format text`、`-trace <feature-id>`、`testdata/project-index` と `examples/project-index` の段階的な例、`-format markdown`、`-recorded` は実装に含めました。いずれも新しい意味正本や第二の索引を作りません。
+次の最小段階は、索引の更新（移動・改名・追加の追随）を提案として返すことと、100フィーチャ超の限界測定です。README-BDD (#8817) との接点は §11 のとおり統合済みで、READMEの読み順ブロックを投影と照合しています。`-format text`、`-trace <feature-id>`、`testdata/project-index` と `examples/project-index` の段階的な例、`-format markdown`、`-recorded` は実装に含めました。いずれも新しい意味正本や第二の索引を作りません。
 
 ### Trace の静的到達性検査
 
