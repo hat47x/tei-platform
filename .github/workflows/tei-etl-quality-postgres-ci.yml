@@ -83,9 +83,10 @@ jobs:
           export TEI_ETL_QUALITY_PG_CONFIRM_ISOLATED='tei_etl_quality_e2e'
           test -n "$TEI_ETL_QUALITY_PG_DSN" || { echo "TEI_ETL_QUALITY_PG_DSN is empty; the test would skip" >&2; exit 1; }
           log="$RUNNER_TEMP/etl-quality-go-test.log"
-          go test -count=1 -v -timeout 15m \
-            -run '^TestTheQualityGateAnswersARealPostgreSQLReadLikeTheOtherPaths$' \
-            ./tools/reference-etl-batch-slice | tee "$log"
+          # BEGIN generated: ci-selection run "^TestTheQualityGateAnswersARealPostgreSQLReadLikeTheOtherPaths$"
+          go test -count=1 -v -timeout 15m -run '^TestTheQualityGateAnswersARealPostgreSQLReadLikeTheOtherPaths$' \
+            ./tools/reference-etl-batch-slice | tee -a "$log"
+          # END generated: ci-selection run "^TestTheQualityGateAnswersARealPostgreSQLReadLikeTheOtherPaths$"
           # A SKIP whose reason names the DSN means the environment did not reach the
           # test. A skipped test exits 0, so the skip is rejected here instead.
           bash tools/check-real-postgres-skip.sh "$log"
