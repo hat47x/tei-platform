@@ -93,6 +93,14 @@ func readerSource(reader Reader, rules []Rule) ([]byte, error) {
 		fmt.Fprintf(&b, "\t{Column: %s, Attribute: %s},\n", quote(column.Column), quote(string(column.Attribute)))
 	}
 	b.WriteString("}\n\n")
+	b.WriteString("// readerKeyAttributes names the declared detail identity, not the row position.\n")
+	b.WriteString("var readerKeyAttributes = []string{")
+	if reader.Coverage != nil {
+		for _, key := range reader.Coverage.KeyAttributes {
+			fmt.Fprintf(&b, "%s,", quote(string(key)))
+		}
+	}
+	b.WriteString("}\n\n")
 
 	// Which Rules the query supplies. A Rule whose Attribute no column fills
 	// would be answered against a record that never holds it, so the
@@ -127,8 +135,8 @@ func readerSource(reader Reader, rules []Rule) ([]byte, error) {
 		}
 	}
 	b.WriteString("// readerCoverageStatus is the three-valued coverage the generator resolved:\n")
-	b.WriteString("// the same word `tei view` reports. Only a complete read may answer a\n")
-	b.WriteString("// relation-wide rule; a partial read read a part, and an unestablished read\n")
+	b.WriteString("// the same word `tei view` reports. Only a complete read can support an\n")
+	b.WriteString("// answer that requires every row; a partial read covers only a part, and an unestablished read\n")
 	b.WriteString("// established neither a query nor a mapping. The generated program still\n")
 	b.WriteString("// re-checks the physical table in the read transaction before claiming complete.\n")
 	fmt.Fprintf(&b, "const readerCoverageStatus = %s\n\n", quote(coverageStatus))
@@ -259,20 +267,31 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 	if err != nil {
 		return readerRead{}, fmt.Errorf("reader %s could not read the result columns: %w", readerID, err)
 	}
-	// The query's result must carry every column the declaration maps. A
-	// query whose shape no longer matches the declaration would put a value
-	// in the wrong Attribute, so it is refused rather than read.
+	// The query's result must carry every column the declaration maps, exactly
+	// once. A query whose shape no longer matches the declaration would put a
+	// value in the wrong Attribute, so it is refused rather than read; a query
+	// that returns a declared column twice is refused for the same reason, because
+	// the read then cannot say which of the two values the declaration means.
 	position := make(map[string]int, len(columns))
+	occurrences := make(map[string]int, len(columns))
 	for i, name := range columns {
 		position[name] = i
+		occurrences[name]++
 	}
 	for _, column := range readerColumns {
-		if _, ok := position[column.Column]; !ok {
+		switch occurrences[column.Column] {
+		case 0:
 			rows.Close()
 			return readerRead{}, fmt.Errorf("reader %s: the query does not return the declared column %q", readerID, column.Column)
+		case 1:
+		default:
+			rows.Close()
+			return readerRead{}, fmt.Errorf("reader %s: the query returns the declared column %q %d times, so the read cannot say which value the declaration means",
+				readerID, column.Column, occurrences[column.Column])
 		}
 	}
 	var out []readerRow
+	seenKeys := make(map[string]struct{})
 	for rows.Next() {
 		cells := make([]any, len(columns))
 		destinations := make([]any, len(columns))
@@ -292,6 +311,25 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 			}
 			text := formatCell(cell)
 			row[column.Attribute] = &text
+		}
+		if len(readerKeyAttributes) != 0 {
+			var key strings.Builder
+			for _, attribute := range readerKeyAttributes {
+				value, present := row[attribute]
+				if !present || value == nil {
+					rows.Close()
+					return readerRead{}, fmt.Errorf("reader %s: result row %d has no value for declared detail key attribute %q", readerID, len(out)+1, attribute)
+				}
+				// Length framing keeps distinct composite keys distinct even
+				// when the values contain separators or empty strings.
+				fmt.Fprintf(&key, "%d:%s", len(*value), *value)
+			}
+			identity := key.String()
+			if _, repeated := seenKeys[identity]; repeated {
+				rows.Close()
+				return readerRead{}, fmt.Errorf("reader %s: result row %d repeats a declared detail key", readerID, len(out)+1)
+			}
+			seenKeys[identity] = struct{}{}
 		}
 		out = append(out, row)
 	}

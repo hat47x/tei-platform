@@ -139,7 +139,7 @@ JSONは `tei.ael.check/v0` で、`status` は `clean`、`warnings`、`violations
 
 2026年12月16日に、`origin/main`から切ったこのブランチで `go run ./cmd/tei ael check -root . -format text` を実行し、`packages=670 components=7 rules=11 findings=0 errors=0 warnings=0`、`status: clean`、終了コード0を観測しました。`scope` は `roots=["."]`、`files=6762`、`filesExcludedByBuildConstraints=101`、`nestedModules=3` でした。これは「宣言した十一の規則に反する指摘がない」という意味であり、TEIの品質全体の証明ではありません。
 
-`roots` はリポジトリ直下です。これにより、被覆規則そのものが「読まれていないGoパッケージがない」ことを保証します。以前は`cmd`・`core`・`internal`・`plugins`・`tools`の五つのrootを名指していましたが、`reference/`・`research/`・`examples/`・`plan/`・`spikes/`・`templates/`・`tmp_repro/`（合わせて483ファイル）は読んでおらず、それらの樹が`tei/internal`を760回importしている事実は見えていませんでした。
+`roots` はリポジトリ直下です。被覆規則は、このルートから現在のビルド条件で読み取ったGoパッケージに、構成単位の所有者がいるかを検査します。以前は`cmd`・`core`・`internal`・`plugins`・`tools`の五つのrootを名指していましたが、`reference/`・`research/`・`examples/`・`plan/`・`spikes/`・`templates/`・`tmp_repro/`（合わせて483ファイル）は読んでおらず、それらの樹が`tei/internal`を760回importしている事実は見えていませんでした。
 
 この変更を作る途中で、完全な被覆が初めて実辺を出しました。`tools/`から`reference/`へ48件、`reference/`から`tools/`へ4件の相互import、`domain`のテストから`reference/`へ1件、所有単位のない`tmp_repro`が1件です。相互importは開発側の二つの樹の実際の姿として`tooling`と`reference`を双方向に許可する層で表現し、`domain→reference`の1件は製品の試験が参照実装を証人として読む例として`allowedEdges`に理由つきで記録し、`tmp_repro`は`reference`構成単位のパスへ加えました。規則を緩めて違反を隠すのではなく、実在の辺を宣言の言葉で表現しています。
 
@@ -163,6 +163,8 @@ JSONは `tei.ael.check/v0` で、`status` は `clean`、`warnings`、`violations
 
 層で表せない一対の構成単位だけを`allowedEdges`に書きます。各辺は`reason`を持ち、なぜ層の順序では表現できないかを読み手に示します。辺が増えたら、本当に層の分け方が足りないのかを先に確かめてください。
 
+`domain → reference` の許可自体は、テストファイルに限定されません。そこで既存の `forbidden-import` を組み合わせ、`domain` の非テストGoファイルから `tei/reference` およびその配下への直接importを拒否します。生成ファイルと `package main` もこの制約の対象です。`internal/workspace` の試験から参照Readerを比較対象として読むことは引き続き可能です。この制約はビルド条件で読まなかったファイルや、成果物に実際にリンクされた依存までは判定しません。
+
 制約の`includeTests`は既定が種別によって異なります。importの制約（`forbidden-import`）は消費者がコンパイルするライブラリについてのもので、テストのimportもテストバイナリへコンパイルされるため既定でtrueです。記号の制約（`forbidden-symbol`）は作成コードの決定についてのもので、テストは何も決定しないため既定でfalseです。明示的な指定はどちらも行えます。製品のライブラリだけに制約をかけたい場合は、`forbidden-import`に`includeTests: false`を指定します。
 
 ## TEI自身の開発への適用
@@ -180,17 +182,20 @@ AELは、TEIの並列開発で次の四つの場面に使います。README駆�
 
 ### 他のセッションの変更を検査する（影響分析）
 
-自分のworktreeだけでなく、他セッションのPR.headを同じ宣言で検査できます。宣言が`tei/internal/ael`の検証条件を名指すため、`check`はAELを取り込んだmainの子孫ブランチではそのまま通ります（検証条件の`test-presence`は各ブランチのソースを読みます）。`verifications`を除いた写しは不要でした。
+他セッションの変更を比較するときは、取得した `origin/main` のコミットを固定し、その版のCLIと宣言を使います。`-root` は検査対象、`-declaration` は適用する規則です。`-declaration` を省略すると対象branchの宣言を読むため、比較の途中で規則も変わり得ます。
 
 ```sh
-# 他セッションの作業branchをworktreeに取り、その根を検査する
-git -C tei-platform worktree add ../wt-<branch> <branch>
-tei ael check -root ../wt-<branch> -format json
+# main、merge-base、PR headをそれぞれ固定したworktreeに用意する。
+(cd "$main_tree" && go build -o "$tei_bin" ./cmd/tei)
+"$tei_bin" ael check -root "$base_tree" -declaration "$main_tree/ael/tei.ael.json" -format json
+"$tei_bin" ael check -root "$head_tree" -declaration "$main_tree/ael/tei.ael.json" -format json
 ```
 
-2026年12月16日に、オープンPR #8936・#8941・#8944・#8964・#8965・#8966 のheadをこの方法で検査し、6件とも`clean`（指摘0件）でした。 packages数はheadごとに599でした。`check`は静的検査なので、他セッションのCIを待たずに構成・依存の観点から影響を確かめられます。
+変数には絶対パスを入れます。両報告の `declaration.digest` と `scope.roots` を照合し、対象コミット、`scope.nestedModules`、ビルド制約による除外、指摘の差分を記録します。`test-presence` は対象側のソースを読みます。基準版に試験がなければ、その指摘を基準版の結果に残し、PRが新たに持ち込んだ違反と区別します。解析できない宣言（終了コード2）は未検査として扱います。
 
-検査結果は「Goの構成・依存・規約・制約の範囲で新しい違反なし」までを言います。PRの内容の正しさ、文書の整合、テストの合否は、それぞれのPRのCIとREADME駆動BDDが担当します。
+`scope.filesExcludedByBuildConstraints` は件数であり、除外されたファイル名の一覧ではありません。件数が同じでも、同じファイルを読んだとは限りません。`clean` の場合も、変更されたGoファイルのビルド条件（タグ、OS・アーキテクチャ）と、変更先が別モジュールかどうかを確認します。読み取らなかった変更については、該当する条件の既存テストやCIへ引き継ぎ、確認できなければ未検証と記録します。
+
+[PR #9030 の比較例](https://github.com/hat47x/tei-platform/pull/9030#issuecomment-7806651352)では、base/headとも指摘0件でしたが、ビルド制約で除外されたファイルが101件から102件になりました。差分から `api_standard_declarations_test.go` のビルド条件を確認し、`go test -count=1 -tags 'tei_api_only,tei_order_only' -run '^TestAPIOrderWithStandardDeclarations$' -v ./tools/reference-first-web-target` で試験が実行され、通過したことを確かめました。この試験はHTTPハンドラーの応答を確認するもので、リンク済み成果物の同梱境界は[既存の成果物検査](https://github.com/hat47x/tei-platform/actions/runs/49939275999/job/153922765414)で別に確認します。
 
 ### 配線検査の既知の観測限界
 
@@ -202,6 +207,8 @@ tei ael check -root ../wt-<branch> -format json
 - 既定のビルド（現在のGOOS/GOARCH、追加タグなし）に含まれるファイルだけを読みます。ビルド制約で除外されたファイルのimportや記号は検査しません。
 - `roots` の省略時はリポジトリ直下のGoパッケージも読みます。正規化後に重複・包含するroot、明示rootの非ディレクトリや途中のシンボリックリンク、除外ディレクトリ・別モジュールの配下への直接指定は拒否します。
 - `testdata`、入れ子の`go.mod`を持つ別モジュール、宣言が`excludes`で除いたディレクトリは読みません。読まなかったものを「適合」とは呼びません。
+- 対象リポジトリのモジュールパスは、その`go.mod`の`module`行から読みます。TEIのモジュール名を検査器に埋め込んでいないため、宣言形式`tei.ael/v0`は別モジュールのGoリポジトリにも適用できます。ただし、入れ子の`go.mod`を持つ樹、Goモジュールでないディレクトリ、複数モジュールの同時検査は扱いません。宣言の既定パスは`<root>/ael/tei.ael.json`なので、別のファイル名を使うリポジトリは`-declaration`で明示します。
+- 読み取ったモジュールは `check` の `module` 欄と text 出力の `module=` に現れます。`clean` はそのモジュールの範囲で宣言を満たしたという意味であり、期待したモジュールと一致した保証ではありません。`-root` の取り違えを機械で拒否する仕組みは持たず、`verify` は宣言した command をその root で実行するため、root の指定は呼出し側が確認します。
 - 外部モジュールについては、`go.mod`に載っているかだけを見ます。取得、ライセンス、脆弱性、実際のビルド可否は見ません。
 - Goのソースと宣言だけを読み、Markdown、ワークフロー、JSON、SQLなどの非Go資産は検査しません。文書やCIの規約は、それぞれの既存検査が担当します。
 - `verify` はargvを直接実行しますが、シェルを介さないことは隔離でも権限検査でもありません。コマンドは呼出し元の環境・権限を引き継ぎ、ファイルを書き換え得ます。引数・期待文字列・失敗時の出力末尾は報告に含まれ、秘密値の自動除去は行いません。信頼できる宣言だけを実行し、報告を共有する前に内容を確認してください。

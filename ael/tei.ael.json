@@ -104,6 +104,17 @@
   ],
   "constraints": [
     {
+      "id": "domain-must-not-import-reference-in-non-test-files",
+      "kind": "forbidden-import",
+      "scope": {"components": ["domain"]},
+      "import": "tei/reference",
+      "importPrefix": true,
+      "includeTests": false,
+      "includeGenerated": true,
+      "includeMainPackages": true,
+      "reason": "the reference reader is a test witness, not a dependency of production domain code"
+    },
+    {
       "id": "product-does-not-depend-on-development-tools",
       "kind": "forbidden-import",
       "scope": {"components": ["core", "domain", "plugin"]},
