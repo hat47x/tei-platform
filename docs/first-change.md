@@ -296,6 +296,8 @@ Applicationへの登録先が見つからない、複数ある、または追加
 
 実際に記録した結果を、手書きの期待値（[追加前](../testdata/destination-order-change/expected-before.json)・[追加後](../testdata/destination-order-change/expected-after.json)）と照合する。期待値の `perLine` はCLIの `perRow`、`perOrder` は `perRelation` に対応する（[期待の読み方](../testdata/destination-order-change/README.md#期待の読み方)）。**手順2の読みは `expected-before.json`、手順4の読み直しは `expected-after.json` と照合する。** 追加した規則の答えは後者にだけ入っている。**照合は意味で行う。** `perRow`・`perLine` は入れ子のオブジェクトであり、鍵の順序・空白・整形は問わない。鍵の集合と値が一致すればよい（文字列としての一致を求めない）。 **その受注で期待に入っている鍵の集合と、読んだ `perRow` の鍵の集合は一致させる。** 期待に無い鍵が出ていれば、それは答えの食い違いであり、無視しない（参照用の作業領域が宣言する規則の数と、期待ファイルの数は揃っている）。
 
+**機械照合は既存のREADME駆動BDDで行える。** 作業用のMarkdownに「振る舞い仕様（README駆動BDD）」の節を作り、`argv` に上の読み直しコマンド、`expect.stdoutJSONSubset` に `result.perRow.<明細の主キー>.<規則ID>` の期待を書いて、`go run ./tools/readme-bdd -readme <そのMarkdown>` を実行する。一致なら終了コード0、食い違えば終了コード1で、食い違ったパスと期待・実際の値を表示する。期待の値は期待ファイルの `perLine`・`perOrder` から転記する（転記そのものが、独立した期待を書く作業になる）。`stdoutJSONSubset` は**部分一致**であり、名指したパスだけを照合する。名指さないフィールドの一致は保証しないため、その受注の鍵の集合と値は上のように書き出して照合する。子プロセスが既定のTEMPやGoのビルドキャッシュへ書けない環境では、手順0のTEMP退避に加えて `GOCACHE` も書き込める場所へ向ける。
+
 ## 5. Webの画面で同じ答えを見る
 
 手順3で編集した作業領域から、数量と単価の二つの規則を選んで読取り専用のアプリを生成する。手順4と同じDBを使う。認証のない検証用画面なので、手元の検証用DBだけに接続し、待受先はループバックのままにする。
