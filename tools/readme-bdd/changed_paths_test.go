@@ -88,6 +88,7 @@ func TestCatalogSelectsChangedReadmeWithoutExecuting(t *testing.T) {
 	want := pathSelection{
 		Scope:          "explicit-path-matches-only",
 		Candidates:     []pathCandidate{{changed, "probe", changed, "readme"}},
+		Cases:          []selectedCase{{changed, "probe"}},
 		UnmatchedPaths: []string{"untracked.tei"},
 		NotSelected:    []notSelectedCase{},
 	}
@@ -217,8 +218,30 @@ func TestSelectionSplitsChangedAndExistingCases(t *testing.T) {
 	}
 }
 
+// A case may be named by several hints. Each basis is a candidate entry, but the
+// case to re-verify appears exactly once in selection.cases.
+func TestSelectionListsEachSelectedCaseOnce(t *testing.T) {
+	doc := catalogDocument{
+		Readme: "README_A.md",
+		Constraints: []catalogConstraint{
+			{ID: "C1", Statement: "d", Provenance: "[x](README_A.md#L1)"},
+		},
+		Cases: []catalogCase{{
+			ID: "dual", Constraint: "C1", Cwd: ".",
+			Argv: []string{"go", "run", "./cmd/tei", "-workspace", "README_A.md"},
+		}},
+	}
+	sel := selectPaths([]catalogDocument{doc}, []string{"README_A.md"})
+	if len(sel.Candidates) != 2 || len(sel.Cases) != 1 || len(sel.NotSelected) != 0 {
+		t.Fatalf("selection=%+v", sel)
+	}
+	if sel.Cases[0].Readme != doc.Readme || sel.Cases[0].CaseID != "dual" {
+		t.Fatalf("distinct case list is wrong: %+v", sel.Cases)
+	}
+}
+
 // A case matched by both the README path and its provenance link is one case
-// for verification: it must appear once in candidates and never in notSelected.
+// for verification: it must appear once in cases and never in notSelected.
 func TestSelectionCountsDualMatchOnce(t *testing.T) {
 	doc := catalogDocument{
 		Readme: "README_A.md",
@@ -323,6 +346,18 @@ func TestWindowsRelativeChangedPathMatchesRepositorySlashPath(t *testing.T) {
 	}
 	if len(seenCases) != total {
 		t.Fatalf("selected and notSelected cover %d cases, want %d", len(seenCases), total)
+	}
+	if len(got.Selection.Cases) != len(seenCases)-len(got.Selection.NotSelected) {
+		t.Fatalf("cases=%d notSelected=%d candidates=%d, want distinct selected cases", len(got.Selection.Cases), len(got.Selection.NotSelected), len(got.Selection.Candidates))
+	}
+	counted := 0
+	for _, c := range got.Selection.Cases {
+		if c.CaseID == "I5-customer-impact-source-location" {
+			counted++
+		}
+	}
+	if counted != 1 {
+		t.Fatalf("I5 appears %d times in selection.cases, want exactly once: %+v", counted, got.Selection.Cases)
 	}
 	if len(got.Selection.Candidates) < 3 {
 		t.Fatalf("argument paths of the nested workspace did not select cases: %+v", got.Selection.Candidates)
