@@ -149,7 +149,7 @@ func selections(root string, names map[string]map[string]bool) ([]selection, err
 				// package to this region, so the region's entry only takes tests
 				// that package declares: the catalog's tests are the set the
 				// command actually executes.
-				if regionPackage != "" && !names[name][regionPackage] {
+				if !packageMatchesRegion(regionPackage, names[name]) {
 					continue
 				}
 				selected = append(selected, name)
@@ -197,6 +197,26 @@ func build(root string) (catalog, int, error) {
 	return catalog{Schema: schema, Selections: parts, RequiredByWorkflow: required}, len(index), nil
 }
 
+// packageMatchesRegion reports whether a package set belongs to the package
+// expression a generated region states. A region may name a subtree
+// (./internal/concern/...), in which case packages under that directory match;
+// otherwise the package must be declared exactly.
+func packageMatchesRegion(packageExpr string, pkgs map[string]bool) bool {
+	if packageExpr == "" {
+		return true
+	}
+	if strings.HasSuffix(packageExpr, "/...") {
+		prefix := strings.TrimSuffix(packageExpr, "/...")
+		for pkg := range pkgs {
+			if pkg == prefix || strings.HasPrefix(pkg, prefix+"/") {
+				return true
+			}
+		}
+		return false
+	}
+	return pkgs[packageExpr]
+}
+
 // validateCatalog checks the half of the contract that does not need a
 // workflow: every test name a catalog selection lists must exist in the
 // repository, and when a selection states a package the test must be declared
@@ -211,7 +231,7 @@ func validateCatalog(cat catalog, index map[string]map[string]bool) error {
 				return fmt.Errorf("%s: selection %q lists %q, which is not a test in the repository",
 					part.Workflow, part.Pattern, name)
 			}
-			if part.Package != "" && !pkgs[part.Package] {
+			if !packageMatchesRegion(part.Package, pkgs) {
 				return fmt.Errorf("%s: selection %q states package %q but %q is not declared there",
 					part.Workflow, part.Pattern, part.Package, name)
 			}

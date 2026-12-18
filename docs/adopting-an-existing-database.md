@@ -4,6 +4,7 @@
 
 - 対象: `tei db-introspect`（既存DBのカタログを読む）→ `tei adoption-plan`（表ごとの採用状態と次の一手を読む）→ 写像（`persist`）の宣言 → `tei validate`。
 - 前提: ビルド済みの`./tei`（[TEIを動かす](getting-started.md)）、既存DBの読み取り用接続先、DBの名前を自分で確認できること。
+- **コマンドを実行する場所**: この文書のコマンドは、`./tei` をビルドした**リポジトリのルート**で実行します。`go run ./cmd/tei …` を使う場合も同じです。作業領域（`./adopted`）をリポジトリの外に作っても、`go run` をその外のディレクトリで実行すると `go.mod file not found` で失敗し、`tei`自身の診断ではありません。
 
 ## 1. 既存DBを観測する
 
@@ -61,7 +62,9 @@ persist sales_core.order_lines {
 }
 ```
 
-- `storage` は `int64`・`varchar`・`text`・`datetime-tz`・`date`・`decimal`・`json`・`boolean` のいずれかです（`int32` などは `INVALID_PERSISTENCE_STORAGE_TYPE` で拒否されます）。
+- `persist` の `semantic` と `column` に書く canonical ID は、各dot区間が `[a-z][a-z0-9_]*`（**小文字のみ**）です。`sales.Customer` のように大文字を含めると `PARSE_ERROR invalid canonical id` で止まります。`data` の宣言で使った名前をそのまま使うのが最短です。
+
+`storage` は `int64`・`varchar`・`text`・`datetime-tz`・`date`・`decimal`・`json`・`boolean` のいずれかです（`int32` などは `INVALID_PERSISTENCE_STORAGE_TYPE` で拒否されます）。
 - `primary-key` を書かないと、`tei validate` は `CANDIDATE_KEY_NOT_CARRIED_BY_STORAGE` を**警告**として返します。行を一意に決める宣言が写像側に無いためです。警告のまま進めると、その写像は行の識別子を主張しません。
 - `table` はスキーマ修飾した実表名にします。観測が `sales.order_lines` なら `public.order_lines` ではありません。
 
