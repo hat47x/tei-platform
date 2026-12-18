@@ -159,6 +159,7 @@ func runRun(args []string, stdout, stderr io.Writer, forceResume bool) int {
 	ekiURL := fs.String("eki-url", "", "EKI Control Plane base URL (default: EKI_CONTROL_URL)")
 	ekiTokenEnv := fs.String("eki-token-env", "", "environment variable holding the EKI bearer token (default: EKI_CONTROL_TOKEN)")
 	resume := fs.Bool("resume", forceResume, "resume the recorded attempt instead of refusing an existing run key")
+	dryRun := fs.Bool("dry-run", false, "compute the resume decision without running or writing a record")
 	asJSON := fs.Bool("json", false, "write one JSON run report")
 	resolve := multiFlag{}
 	fs.Var(&resolve, "resolve", "resolve an unknown step's effect: step=applied|not-applied (repeatable)")
@@ -178,6 +179,17 @@ func runRun(args []string, stdout, stderr io.Writer, forceResume bool) int {
 			return 2
 		}
 		resolutions[parts[0]] = parts[1]
+	}
+	if *dryRun {
+		if !forceResume {
+			fmt.Fprintf(stderr, "-dry-run is only for resume: it previews the decision instead of running\n")
+			return 2
+		}
+		return runResumePreview(jobflow.Options{
+			SpecPath: *specPath, BaseDir: *baseDir, JournalPath: *journalPath,
+			RunDirRoot: *runDirRoot, RunKey: *runKey, BusinessDate: *businessDate,
+			Resume: true, Resolutions: resolutions,
+		}, *asJSON, stdout, stderr)
 	}
 	ctx := context.Background()
 	if *timeout > 0 {
@@ -217,6 +229,34 @@ func runRun(args []string, stdout, stderr io.Writer, forceResume bool) int {
 	return code
 }
 
+func runResumePreview(options jobflow.Options, asJSON bool, stdout, stderr io.Writer) int {
+	report, err := jobflow.PreviewResume(options)
+	if asJSON {
+		encodeJSON(stdout, report)
+	} else {
+		fmt.Fprintf(stdout, "resume preview %s: %s next attempt %d\n", report.RunKey, report.Verdict, report.NextAttempt)
+		if len(report.Carried) > 0 {
+			fmt.Fprintf(stdout, "  %-8s %s\n", "carried", strings.Join(report.Carried, ","))
+		}
+		if len(report.Restart) > 0 {
+			fmt.Fprintf(stdout, "  %-8s %s\n", "restart", strings.Join(report.Restart, ","))
+		}
+		if len(report.Pending) > 0 {
+			fmt.Fprintf(stdout, "  %-8s %s\n", "pending", strings.Join(report.Pending, ","))
+		}
+		if report.Error != nil {
+			fmt.Fprintf(stdout, "  error: %s %s\n", report.Error.Code, report.Error.Message)
+		}
+	}
+	if err != nil {
+		if report.Verdict == jobflow.VerdictRefused {
+			return 3
+		}
+		fmt.Fprintf(stderr, "resume preview failed: %v\n", err)
+		return 1
+	}
+	return 0
+}
 func reportExitCode(report jobflow.RunReport, err error) int {
 	if err != nil {
 		if report.Verdict == jobflow.VerdictRefused {
