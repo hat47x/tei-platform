@@ -125,7 +125,7 @@ func TestCommittedCatalogStatesThePackageOfEveryGeneratedRegion(t *testing.T) {
 				continue
 			}
 			for _, name := range entry.Tests {
-				if !index[name][entry.Package] {
+				if !packageMatchesRegion(entry.Package, index[name]) {
 					t.Errorf("%s: %q is not declared in the stated package %q",
 						workflow, name, entry.Package)
 				}
@@ -184,6 +184,9 @@ func TestEveryGeneratedRegionPackageIsInTheWorkflowPaths(t *testing.T) {
 				continue
 			}
 			checked++
+			// A region may name a subtree (./internal/concern/...); the directory
+			// half is what a paths filter has to cover.
+			pkgDir := strings.TrimSuffix(part.Package, "/...")
 			covered := false
 			for _, filter := range filters {
 				dir := strings.TrimPrefix(filter, "./")
@@ -194,9 +197,9 @@ func TestEveryGeneratedRegionPackageIsInTheWorkflowPaths(t *testing.T) {
 				// above it: internal/driver/** covers internal/driver/validationread),
 				// or it names a file inside the package: a change to the package
 				// starts this workflow in both cases.
-				if part.Package == dir ||
-					strings.HasPrefix(part.Package, dir+"/") ||
-					strings.HasPrefix(dir, part.Package+"/") {
+				if pkgDir == dir ||
+					strings.HasPrefix(pkgDir, dir+"/") ||
+					strings.HasPrefix(dir, pkgDir+"/") {
 					covered = true
 					break
 				}
