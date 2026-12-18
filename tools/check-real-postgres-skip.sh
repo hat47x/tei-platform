@@ -14,6 +14,11 @@
 # A skip for an unrelated reason (for example an optional browser) does not
 # match and stays allowed.
 #
+# Known limit: the check pairs a SKIP with the line directly above it. With
+# `t.Parallel` interleaving, `=== CONT` or another test's output can sit in
+# between, and a parallel DSN skip could be missed. Make DSN-gated tests
+# non-parallel, or demand their named PASS receipt, when that matters.
+#
 # usage: check-real-postgres-skip.sh <go-test-log>
 set -euo pipefail
 
