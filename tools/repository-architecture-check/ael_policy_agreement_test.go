@@ -193,10 +193,24 @@ func (d aelDeclarationPolicy) aelProductionPermits(t *testing.T, module, sourceD
 	return dependencyPermitted && !constraintDenied
 }
 
+// architectureForbids is the repository's actual answer for one production
+// import: two independent classifiers run, boundaryViolation for the internal
+// tree and coreBoundaryViolation for the module-root core tree. A row is
+// forbidden when either one fires, so a regression in the core classifier
+// cannot hide behind the other.
+func architectureForbids(edge importEdge, module string) bool {
+	return boundaryViolation(edge, module) != "" || coreBoundaryViolation(edge, module) != ""
+}
+
 // TestAELAndArchitectureCheckAgreeOnProductionImports compares the two
 // mechanisms on the same edges. Each row states the expected answer independently
-// of both implementations, then asserts that this package's classifier and the
+// of both implementations, then asserts that this package's classifiers and the
 // declaration's policy both produce it. A one-sided policy change fails the row.
+//
+// The rows model a production file that is not generated and not in package main.
+// That is the scope the constraints' includeGenerated and includeMainPackages
+// flags gate, and internal/ael honours them; a generated archive or a main
+// package needs its own rows before this comparison covers it.
 func TestAELAndArchitectureCheckAgreeOnProductionImports(t *testing.T) {
 	root := filepath.Join("..", "..")
 	declaration := readAELDeclarationPolicy(t, root)
@@ -214,6 +228,7 @@ func TestAELAndArchitectureCheckAgreeOnProductionImports(t *testing.T) {
 	}{
 		{"core cannot reach a product package", "core/generation", module + "/internal/plugin", true, true},
 		{"core cannot reach the binary", "core/generation", module + "/cmd/tei", true, true},
+		{"core cannot reach a plugin package", "core/generation", module + "/plugins/reference-order-quote", true, true},
 		{"core may reach itself", "core/generation", module + "/core/effect", false, false},
 		{"internal cannot reach the binary", "internal/composition", module + "/cmd/tei", true, true},
 		{"internal cannot reach tooling", "internal/semantic", module + "/tools/diagnostics", true, true},
@@ -224,7 +239,7 @@ func TestAELAndArchitectureCheckAgreeOnProductionImports(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			edge := importEdge{source: tc.source, path: tc.imported, file: tc.source + "/probe.go"}
-			if got := boundaryViolation(edge, module) != ""; got != tc.architecture {
+			if got := architectureForbids(edge, module); got != tc.architecture {
 				t.Errorf("%s: architecture-check forbids=%v, want %v", tc.name, got, tc.architecture)
 			}
 			if got := !declaration.aelProductionPermits(t, module, tc.source, tc.imported); got != tc.ael {
@@ -235,15 +250,26 @@ func TestAELAndArchitectureCheckAgreeOnProductionImports(t *testing.T) {
 }
 
 // TestAELKeepsTheReferenceWitnessTestScoped pins the other half of the
-// agreement: the domain->reference allowed edge exists because a test may read a
-// reference implementation, and a *test file* is legal there. A forbidden-import
-// constraint defaults to checking tests as well, so only an explicit
-// includeTests=false keeps that test witness legal while still denying the
-// production import. If the flag is dropped, AEL starts failing on the witness
-// this package deliberately allows.
+// agreement. The witness is legal because two declaration pieces coexist: the
+// component-level domain->reference allowed edge, which this package's boundary
+// rules do not share, and a forbidden-import constraint that defaults to
+// checking tests as well. Only an explicit includeTests=false keeps the test
+// witness legal while still denying the production import. Dropping either piece
+// breaks the witness, so both are asserted.
 func TestAELKeepsTheReferenceWitnessTestScoped(t *testing.T) {
 	root := filepath.Join("..", "..")
 	declaration := readAELDeclarationPolicy(t, root)
+
+	witnessEdge := false
+	for _, edge := range declaration.Dependencies.AllowedEdges {
+		if edge.From == "domain" && edge.To == "reference" {
+			witnessEdge = true
+		}
+	}
+	if !witnessEdge {
+		t.Fatalf("the domain->reference allowed edge is gone; the test witness internal/workspace/tei_md_selected_source_pressure_test.go would now be a forbidden production dependency")
+	}
+
 	for _, want := range []string{"tei/reference", "tei/examples"} {
 		found := false
 		for _, constraint := range declaration.Constraints {
