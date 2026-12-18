@@ -793,6 +793,12 @@ func (s *Shell) check(path string) (ShellExit, error) {
 	if err != nil {
 		return ShellError, err
 	}
+	// An empty set of example tables is not a successful check. The same
+	// situation is refused by :check-examples, and answering "ok 0 checks" here
+	// would report success for zero verified expectations.
+	if len(tables) == 0 {
+		return ShellError, fmt.Errorf("this source carries no example tables")
+	}
 	checks, mismatches, err := s.Workspace.CheckExamples(tables)
 	if err != nil {
 		return ShellError, err

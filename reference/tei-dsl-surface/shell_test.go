@@ -2583,6 +2583,27 @@ func TestShellCheckReportsMismatch(t *testing.T) {
 	}
 }
 
+// An empty set of example tables must not be reported as a successful check.
+// The same document is refused by :check-examples; answering "ok 0 checks" here
+// would tell a first-time user that zero expectations were verified.
+func TestShellCheckRefusesAFileWithNoExampleTables(t *testing.T) {
+	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
+	path := filepath.Join(t.TempDir(), "no-examples.tei.md")
+	const source = "```tei\nnamespace sales\n```\n\n# A document with no example mark\n\n| rule | answer |\n| --- | --- |\n| x | y |\n"
+	if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	sh := &Shell{Workspace: w, Out: &out, Rows: Rows{}}
+	code, err := sh.Execute(":check " + path)
+	if code != ShellError || err == nil || !strings.Contains(err.Error(), "carries no example tables") {
+		t.Fatalf("code=%d err=%v out=%s", code, err, out.String())
+	}
+	if strings.Contains(out.String(), "ok 0 checks") {
+		t.Fatalf("out = %s", out.String())
+	}
+}
+
 func TestShellCheckRequiresAnArgument(t *testing.T) {
 	w, _ := lowerMarkdownFile(t, filepath.Join("fixtures", "examples", "order-examples.tei.md"))
 	var out bytes.Buffer
