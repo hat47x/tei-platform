@@ -2,6 +2,8 @@
 
 要求が受け入れシナリオや検証根拠にどう結び付くかを整理する文書を置きます。要求そのものは[`requirements/`](../../requirements/README.md)、段階判定の記録と実行手順は[`gate/`](../gate/README.md)、現在の実装状況は[`docs/status.md`](../../docs/status.md)を参照してください。
 
+**dated evidence is immutable as a record, not the current API contract.** The Plugin evidence entries captured before #7155 Plan/Recheck v1 (notably install and incoming-trust cases) describe the CLI surface observed at their recorded revision. Do not use historical raw JSON as expected v1 output; the current CLI/version contract is in [`docs/plugins.md`](../../docs/plugins.md) and [`CLI_JSON_OUTPUT_CONTRACT_2026-10.md`](../design/CLI_JSON_OUTPUT_CONTRACT_2026-10.md).
+
 - [フィーチャ索引が局所理解と索引の手動管理をどこまで減らすかの実測](PROJECT_INDEX_LOCAL_UNDERSTANDING_2026-12-15/README.md)（`examples/decision-table`・`examples/dispatch-reasons`・`examples/project-index/nested` で `-trace`/`-format markdown` の出力だけを根拠に6問を評価。変更範囲（`declares`/`readers`）の追加、空の意味の明示、`entry` 省略時の読み順導出（`derived`）、`-recorded` の二重計上防止を実装。S0→S3 の成長試験を含む。意味受理・Build・実行・Consumer読取りは示さない）
 - [標準業務部品の意味的バインディング実装・検証記録](PLUGIN_STANDARD_COMPONENT_BINDING_2026-12-14/README.md)（部品・項目群・Context・標準機能注入のDSL/loaderと製品CLI。4部品8機能のfixture、Workspace宣言のみの経路、診断被覆を確認。実Plugin選択・実DB・Effect・意味受理は未確認。委任先CrowLLMの失敗も記録）
 
@@ -12,7 +14,7 @@
 - [補償は契約から導けない](COMPENSATION_NOT_DERIVED_2026-12-16/README.md)（公開文書は取消操作を宣言せず、文書自身の未解決（outcome未導出）を取込みは運ばない。取込みの沈黙を「文書が述べている」証拠と読まないこと、authority limitsが取消・補償を主張しないことを実データで固定）
 - [遠隔供給回答を業務Operation→公開契約→取込み→実送出→照会→再実行→合成で通した](REMOTE_SUPPLY_OPERATION_REMOTE_REALIZATION_2026-12-15/README.md)（`examples/remote-supply`＋`tools/reference-remote-supply`。出荷CLIの実argv・実HTTPで公開文書と導出の同和、取込み、202受領、照会、rerun判定、秘密非漏洩を縦断。同一`composition.Contract`のlocal/remote両実現を固定。**security方式名が取込み投影を渡らない隙間**を試験で固定し、Owner判断へ還元）
 - [三要素モデルの宣言写像で実 PostgreSQL から行を読んだ](THREE_ELEMENT_REAL_PG_READ_2026-12-08/README.md)（`main` `fb4eff14a` 統合後。ローカルの `pg_hba.conf` は全て `scram-sha-256` で資格情報が無いため、**`initdb --auth=trust` の使い捨てクラスタを自分で作り**、別ポート 55433 で実 PostgreSQL 17.12 を観測した（既存クラスタには触れていない）。キーを強制する実表を読むと違反0件（判定は常時オンではない）、制約の無い実表を読むと**重複キー1件と非null許容欄のNULLを名指し**（`violated: 1`・`generatorOutput: false`・`nulls: [order.amount]`）。列は宣言された2列だけを読む。宣言の無いモデルは**接続の前に** `PERSISTENCE_UNMAPPED` で拒む。Owner の意味受理・全表走査・関係の格納先は未確認）
-- [Publisher署名と install・enable を、実材料化したSB-1バイト列と実CLIで通した](PLUGIN_SIGNATURE_INSTALL_2026-12-09/README.md)（親コミット `f626ed822`、[run.sh](PLUGIN_SIGNATURE_INSTALL_2026-12-09/run.sh) の手順で6観測。観測で見つかった「署名を検査した後もパッケージ観測の天井が publisher-signature を列挙し続ける」曖昧さも記録）
+- [Publisher署名と当時の install/enable Plan 出力を観測した（pre-#7155 v1 historical CLI evidence）](PLUGIN_SIGNATURE_INSTALL_2026-12-09/README.md)（親コミット `f626ed822`、[run.sh](PLUGIN_SIGNATURE_INSTALL_2026-12-09/run.sh) の6観測。installとincoming署名欄は現行Plan v1契約ではない。rawは履歴）
 - [鍵台帳の束縛と失効の拒否を、実材料化したSB-1バイト列と実CLIで通した](PLUGIN_TRUST_REVOCATION_2026-12-10/README.md)（親コミット `723f3b9f4`、[run.sh](PLUGIN_TRUST_REVOCATION_2026-12-10/run.sh) の手順で4観測。**失効は束縛より先に答えられる**ことと、**失効一覧は過剰に拒否しない**ことの両方を実測）
 - [Publisher署名・導入経路を実使い捨てPostgreSQLの読みと並べて通した](PLUGIN_SIGNATURE_REAL_PG_2026-12-10/README.md)（親コミット `bbdae9844`、CI試験 `cmd/tei/plugin_signature_real_pg_test.go` と [run.sh](PLUGIN_SIGNATURE_REAL_PG_2026-12-10/run.sh) の手順で6観測。**実DB読みの前後で同じ行が読めること**を含めて実環境で固定）
 - [信頼の材料を決定の入口と受け渡しへ通した](PLUGIN_TRUST_DECISION_2026-12-11/README.md)（親コミット `9bce44853`、[run.sh](PLUGIN_TRUST_DECISION_2026-12-11/run.sh) の6観測。**拒否された署名では計画を作らない**ことと、**adoptionの答えが材料で変わらない**ことを実CLIで固定）

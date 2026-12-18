@@ -577,27 +577,25 @@ var (
 	}
 
 	pluginPlanRecheckCommandDecl = cliCommandDecl{
-		Name:            "plugin-plan-recheck",
-		Effect:          "read-only",
-		Required:        []string{"-plan", "-workspace or -world"},
-		Optional:        []string{"-package (a recorded install plan needs the same incoming package)", "-plugin-lock (a recorded plan made with a lock needs it)", "-target-lock", "-source-index", "-signature", "-trusted-key (repeatable; requires -signature)", "-trusted-keys <trust-directory JSON (requires -signature)>", "-revocations <revocation list JSON (requires -signature)>"},
-		Output:          "json; whether the facts a recorded plan was made from still hold, naming every field that moved; a movement is not a refusal, and applying stays a separate qualified operation",
-		SchemaVersion:   "tei.cli.plugin-plan-recheck/v0",
-		JSONContract:    "enveloped",
-		RepeatableFlags: []string{"-trusted-key"},
+		Name:          "plugin-plan-recheck",
+		Effect:        "read-only",
+		Required:      []string{"-plan", "-workspace or -world"},
+		Optional:      []string{"-plugin-lock (a plan made with this lock needs it)", "-target-lock (an update plan needs the same target lock)", "-source-index (when recorded provenance is source-index)"},
+		Output:        "json; whether the facts a recorded plan was made from still hold, naming every field that moved; a movement is not an error",
+		SchemaVersion: "tei.cli.plugin-plan-recheck/v1",
+		JSONContract:  "enveloped",
 	}
 
 	pluginPlanCommandDecl = cliCommandDecl{
-		Name:            "plugin-plan",
-		Effect:          "read-only",
-		Required:        []string{"exactly one of -workspace or -world", "-environment", "-action (install requires -package; the other actions require -plugin)"},
-		Optional:        []string{"-plugin-lock", "-target-lock (update only)", "-source-index", "-package (install: the verified SB-1 package the plan would add; never built from bytes the command has not read)", "-signature (install only: a checked-and-refused signature stops the plan)", "-trusted-key (install only; repeatable; requires -signature)", "-trusted-keys <trust-directory JSON (install only; requires -signature)>", "-revocations <revocation list JSON (install only; requires -signature)>"},
-		Output:          "json; a read-only change plan, not an application",
-		SchemaVersion:   "tei.cli.plugin-plan/v0",
-		JSONContract:    "enveloped",
-		RepeatableFlags: []string{"-trusted-key"},
-		ArgumentValues:  valueSets("plugin-plan"),
-		ArgumentType:    valueTypes("plugin-plan"),
+		Name:           "plugin-plan",
+		Effect:         "read-only",
+		Required:       []string{"exactly one of -workspace or -world", "-environment", "-action", "-plugin"},
+		Optional:       []string{"-plugin-lock", "-target-lock (update only)", "-source-index (supplied to reproduce the plan snapshot)"},
+		Output:         "json; a read-only preview for an explicit edit to the environment selection; does not edit Source or the shared lock",
+		SchemaVersion:  "tei.cli.plugin-plan/v1",
+		JSONContract:   "enveloped",
+		ArgumentValues: valueSets("plugin-plan"),
+		ArgumentType:   valueTypes("plugin-plan"),
 	}
 
 	pluginPackageSignCommandDecl = cliCommandDecl{
