@@ -626,13 +626,6 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "TestStandardCRUDUpdateAgainstIsolatedPostgres",
-      "tests": [
-        "TestStandardCRUDUpdateAgainstIsolatedPostgres"
-      ]
-    },
-    {
-      "workflow": "tei-postgres-unrun-suites-ci.yml",
       "pattern": "TestTheGeneratedApplicationReadsRealRows|TestTheGeneratedApplicationRefusesWithoutAConnectionString|TestTheGeneratedApplicationRefusesAMissingRequiredInput|TestTheGeneratedApplicationAgreesWithTheProductReadPath|TestTheGeneratedServerReadsRealRowsOverHTTP|TestTheGeneratedServerWithoutAReaderOffersNoRead|TestTheGeneratedApplicationRefusesAnotherDatabase|TestTheGeneratedApplicationRefusesADuplicatedResultColumn",
       "tests": [
         "TestTheGeneratedApplicationAgreesWithTheProductReadPath",
@@ -1204,6 +1197,14 @@
         "TestFirstWebAcceptsARuleChangeEndToEnd",
         "TestShippedWebPageShowsRealPostgresRowAnswers"
       ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestStandardCRUDUpdateAgainstIsolatedPostgres$",
+      "tests": [
+        "TestStandardCRUDUpdateAgainstIsolatedPostgres"
+      ],
+      "package": "internal/driver"
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
