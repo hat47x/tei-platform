@@ -230,9 +230,10 @@ jobs:
           test -f "$TEI_PLAYWRIGHT_ROOT/node_modules/playwright-core/index.mjs"
           export TEI_TEST_BROWSER=google-chrome
           log="$RUNNER_TEMP/u8-screen-browser-go-test.log"
-          go test -count=1 -v -timeout 10m \
-            -run '^TestGeneratedScreenFormReachesTheReceiptRoute$|^TestGeneratedScreenFormSubmitsInARealBrowser$|^TestTwoBrowsersRacingTheSameDigestProduceOneCommitAndOneConflict$' \
-            ./reference/model-driven-pattern/verification | tee "$log"
+          # BEGIN generated: ci-selection run "^TestGeneratedScreenFormReachesTheReceiptRoute$|^TestGeneratedScreenFormSubmitsInARealBrowser$|^TestTwoBrowsersRacingTheSameDigestProduceOneCommitAndOneConflict$"
+          go test -count=1 -v -timeout 10m -run '^TestGeneratedScreenFormReachesTheReceiptRoute$|^TestGeneratedScreenFormSubmitsInARealBrowser$|^TestTwoBrowsersRacingTheSameDigestProduceOneCommitAndOneConflict$' \
+            ./reference/model-driven-pattern/verification | tee -a "$log"
+          # END generated: ci-selection run "^TestGeneratedScreenFormReachesTheReceiptRoute$|^TestGeneratedScreenFormSubmitsInARealBrowser$|^TestTwoBrowsersRacingTheSameDigestProduceOneCommitAndOneConflict$"
           grep -Eq '^--- PASS: TestGeneratedScreenFormReachesTheReceiptRoute \(' "$log" || {
             echo 'the operation-ID refusal was not verified against real PostgreSQL' >&2
             exit 1
