@@ -104,7 +104,7 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-observe -submission <run>/
 | step が `succeeded` | 出力を再観測し、digest・byte 数が一致したときだけ引き継ぐ。変わっていれば拒否（`OUTPUT_CHANGED`） |
 | step が `failed` | その step から実行し直す |
 
-`-dry-run` は実行・journal 追記・lock 取得をせず、再開判定だけを返します。判定は `-resume` と同じコード（`decideResume`）を使うため、preview が `would-resume` と言い実行が拒否する、という食い違いを作りません。応答は `carried`・`restart`・`pendingResolutions` を名指しし、`pendingResolutions` は照会すべき step の提示であって解決の代行ではありません。`pendingDetails` は各 step について前 attempt が実際に記録した観測（status・exit code・宣言出力のパスと digest・EKI の受理 task id）を返します。これらは照会を始めるための手掛かりであり、効果が適用されたことの証明ではありません。記録が無ければ `no-prior-attempt`（attempt 1 から始まる）を返します。
+`-dry-run` は実行・journal 追記・lock 取得をせず、再開判定だけを返します。判定は `-resume` と同じコード（`decideResume`）を使うため、preview が `would-resume` と言い実行が拒否する、という食い違いを作りません。応答は `carried`・`restart`・`pendingResolutions` を名指しし、`pendingResolutions` は照会すべき step の提示であって解決の代行ではありません。`pendingDetails` は各 step について前 attempt が実際に記録した観測（status・exit code・宣言出力のパスと digest・EKI の受理 task id）を返します。fanout step では集約から item の件数（全体・実行済み・成功・失敗・unknown・未実行）も `fanoutItems` として返し、CLI テキストは `items=<成功>/<全体> unknown=<n> not-run=<n>` を出します。これらは照会を始めるための手掛かりであり、効果が適用されたことの証明ではありません。記録が無ければ `no-prior-attempt`（attempt 1 から始まる）を返します。
 
 ## step の意味と状態
 
