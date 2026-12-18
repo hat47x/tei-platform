@@ -1354,13 +1354,6 @@
       ]
     },
     {
-      "workflow": "tei-self-build-qualification.yml",
-      "pattern": "^TestSelectedRuleGoThroughRealCLISelfBuild$",
-      "tests": [
-        "TestSelectedRuleGoThroughRealCLISelfBuild"
-      ]
-    },
-    {
       "workflow": "tei-shop-catalog-postgres-ci.yml",
       "pattern": "^TestShopCatalogListPageShowsEveryListedProductInARealBrowser$",
       "tests": [
