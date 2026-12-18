@@ -786,7 +786,8 @@
         "TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows",
         "TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase",
         "TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck"
-      ]
+      ],
+      "package": "cmd/tei"
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
@@ -1240,7 +1241,8 @@
       "pattern": "^TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres$",
       "tests": [
         "TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres"
-      ]
+      ],
+      "package": "internal/studiohost"
     },
     {
       "workflow": "tei-ra2-browse-disposable-postgres.yml",
