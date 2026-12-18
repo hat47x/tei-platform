@@ -186,20 +186,26 @@ func TestSupplyInquiryAndBuyerPurchaseStaySeparateAgainstRealPostgres(t *testing
 		t.Fatalf("consumer's explicit quote-validity check: %v", err)
 	}
 
-	// The consumer's own agreement chooses the unit and the requested version;
-	// an answer about another unit, another version, or with an expired
-	// quotation is refused instead of being read into the purchase.
-	t.Run("a quotation for another unit, version or period is refused", func(t *testing.T) {
+	// The consumer's own agreement chooses the unit and the requested version.
+	// Reading the answer under that agreement does not verify them; the explicit
+	// identity comparison does. An answer about another item, unit or version,
+	// and an expired quotation, are refused instead of being read into the
+	// purchase.
+	t.Run("a quotation for another identity or period is refused", func(t *testing.T) {
+		demand := demandIdentity{Item: "A-100", Unit: "piece", RequestedVersion: "v2"}
+		if err := matchQuotationIdentity(demand, quotationIdentity{Item: quote.Item, Unit: quote.Unit, RequestedVersion: quote.Version}); err != nil {
+			t.Fatalf("the agreed quotation was not matched: %v", err)
+		}
 		for _, tc := range []struct {
-			name    string
-			mapping quotationMapping
+			name      string
+			quotation quotationIdentity
 		}{
-			{"another agreed unit", quotationMapping{supplier: "process-supplier", item: "A-100", unit: "box", version: "v2"}},
-			{"another agreed version", quotationMapping{supplier: "process-supplier", item: "A-100", unit: "piece", version: "v3"}},
-			{"another agreed item", quotationMapping{supplier: "process-supplier", item: "B-200", unit: "piece", version: "v2"}},
+			{"another item", quotationIdentity{Item: "B-200", Unit: "piece", RequestedVersion: "v2"}},
+			{"another unit", quotationIdentity{Item: "A-100", Unit: "box", RequestedVersion: "v2"}},
+			{"another requested version", quotationIdentity{Item: "A-100", Unit: "piece", RequestedVersion: "v3"}},
 		} {
-			if _, accepted := tc.mapping.read(quoteBody, observedAt); accepted {
-				t.Fatalf("%s: the answer was accepted as this buyer's quotation", tc.name)
+			if err := matchQuotationIdentity(demand, tc.quotation); err == nil {
+				t.Fatalf("%s was accepted as this demand's quotation", tc.name)
 			}
 		}
 		if err := quotationValidity(quote.ValidUntil.Format(time.DateOnly), quote.ValidUntil.AddDate(0, 0, 1)); err == nil {
