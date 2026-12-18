@@ -70,6 +70,8 @@ status: clean
 | 名指したテスト/コマンドを検証条件にする | `verifications`（`test-presence`、`command`） |
 | 自前`go.mod`を持つ下位の樹を検査対象にする | `nestedModules`にディレクトリを列挙する |
 
+構成単位のパスの内側に未列挙の入れ子モジュールがあると、宣言が所有を主張しているのに読んでいない樹として警告 `AEL_NESTED_MODULE_NOT_SCANNED` が出ます。`nestedModules`へ追加するか、その樹を構成単位の`exclude`へ入れてください。
+
 `verifications`の`command`は、`verify`でのみ実行されます。`verify`は宣言したargvを`-root`で実行するため、信頼できる宣言だけを使ってください。`check`はビルドもテストも実行しません。
 
 ## 4. CIへ組み込む
