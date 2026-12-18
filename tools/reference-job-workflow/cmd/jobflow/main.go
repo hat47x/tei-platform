@@ -401,8 +401,12 @@ func runOperate(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "operate %s at %s: runs=%d lock=%t\n", report.JobID,
 			report.Now.Format(time.RFC3339), len(report.Runs), report.Lock.Present)
 		for _, row := range report.Runs {
-			fmt.Fprintf(stdout, "  %s attempt %d %-8s steps=%d ok=%d failed=%d unknown=%d\n",
+			fmt.Fprintf(stdout, "  %s attempt %d %-8s steps=%d ok=%d failed=%d unknown=%d",
 				row.RunKey, row.Attempt, row.Verdict, row.Steps, row.Succeeded, row.Failed, row.Unknown)
+			if len(row.PendingSteps) > 0 {
+				fmt.Fprintf(stdout, " resolve=%s", strings.Join(row.PendingSteps, ","))
+			}
+			fmt.Fprintln(stdout)
 		}
 		if report.Lock.Present {
 			fmt.Fprintf(stdout, "  lock held by pid %d on %s since %s (stale=%t)\n",
