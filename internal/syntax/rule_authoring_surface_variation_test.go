@@ -1,0 +1,228 @@
+package syntax_test
+
+import (
+	"strings"
+	"testing"
+
+	"tei/internal/semantic"
+	"tei/internal/syntax"
+	"tei/internal/validation"
+)
+
+// S4 (#4365) asks for a one-factor repair per applicable rejection and for
+// surface-only changes (whitespace, newlines, comments, declaration order) to
+// keep the authored meaning. The existing pairs cover most rows; these tests
+// add the rows they do not. They introduce no second oracle: the canonical
+// meaning is already compared to the S0 fixture by
+// TestRuleAuthoringExpectedFixtureCoversImplementedSurfaces, so a variant that
+// equals the canonical value inherits that independent expectation.
+
+func TestRuleSurfaceRemainingRejectionsHaveSingleFactorRepairs(t *testing.T) {
+	cases := []struct {
+		name       string
+		broken     string
+		brokeWhy   string
+		repaired   string
+		repairNote string
+	}{
+		{
+			name:       "P-02 empty body",
+			broken:     "namespace sales\nrule sales.quantity_positive:\n",
+			brokeWhy:   "expected the constrained attribute",
+			repaired:   "namespace sales\nrule sales.quantity_positive:\n  sales.order_line.quantity is positive\n",
+			repairNote: "the constrained attribute clause is the only addition",
+		},
+		{
+			name:       "P-03 missing predicate",
+			broken:     "namespace sales\nrule sales.q: sales.order_line.quantity is\n",
+			brokeWhy:   "expected a rule predicate",
+			repaired:   "namespace sales\nrule sales.q: sales.order_line.quantity is positive\n",
+			repairNote: "the predicate word is the only addition",
+		},
+		{
+			name:       "no declaration",
+			broken:     "namespace sales\n",
+			brokeWhy:   "declares no rule",
+			repaired:   "namespace sales\nrule sales.q: a.b is positive\n",
+			repairNote: "the rule declaration is the only addition",
+		},
+		{
+			name:       "nested namespace",
+			broken:     "namespace sales.core\nrule sales.core.q: a.b is positive\n",
+			brokeWhy:   "must be a top-level canonical id",
+			repaired:   "namespace sales\nrule sales.core.q: a.b is positive\n",
+			repairNote: "the namespace declaration is the only change",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := syntax.ParseRuleAuthoringFile(tc.broken)
+			if err == nil {
+				t.Fatal("the broken source was accepted")
+			}
+			msg, ok := syntax.ErrorMessage(err)
+			if !ok || !strings.Contains(msg, tc.brokeWhy) {
+				t.Fatalf("refusal reason=%q want %q", msg, tc.brokeWhy)
+			}
+			file, err := syntax.ParseRuleAuthoringFile(tc.repaired)
+			if err != nil {
+				t.Fatalf("the one-factor repair (%s) was rejected: %v", tc.repairNote, err)
+			}
+			if len(file.Rules) == 0 {
+				t.Fatal("the repaired source parsed no rule")
+			}
+		})
+	}
+}
+
+// The validator refusal for an undeclared relation is repaired by naming the
+// declared relation, not by relaxing the rule kind or dropping the scope.
+func TestRuleUnknownRelationHasSingleFactorRepair(t *testing.T) {
+	const unique = "namespace sales\nrule sales.order.lines.line_number_unique:\n  sales.order_line.line_number is unique per sales.order.lines\n"
+	broken := strings.Replace(unique, "per sales.order.lines", "per sales.order.nope", 1)
+	repaired := strings.Replace(broken, "per sales.order.nope", "per sales.order.lines", 1)
+
+	check := func(t *testing.T, src string) []validation.Diagnostic {
+		t.Helper()
+		return validation.Validate(ruleValidatorWorld(mustRuleNamespace(t, src).Validations...))
+	}
+	violations := check(t, broken)
+	found := false
+	for _, d := range violations {
+		if d.Code == "UNKNOWN_SEMANTIC_VALIDATION_RELATION" && d.Severity == validation.Error {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the undeclared relation was accepted: %v", violations)
+	}
+	for _, d := range check(t, repaired) {
+		if d.Severity == validation.Error {
+			t.Fatalf("the one-factor repair was still refused: %s %s", d.Code, d.Message)
+		}
+	}
+	if mustRuleNamespace(t, repaired).Validations[0].Kind != semantic.ValidationRelationUnique {
+		t.Fatal("the repair changed the rule kind instead of the relation")
+	}
+}
+
+// The cross-grammar duplicate is repaired by changing only the candidate rule
+// identity while keeping both declarations. This is the row the existing
+// validator control did not pair: it validated a single candidate declaration,
+// so it could not show that retaining both declarations and fixing one identity
+// succeeds.
+func TestRuleCrossGrammarDuplicateHasSingleFactorRepair(t *testing.T) {
+	const legacySource = "namespace sales\nvalidation sales.order_line.quantity_positive positive {\n    attribute sales.order_line.quantity\n}\n"
+	const candidateSource = "namespace sales\nrule sales.order_line.quantity_positive:\n  sales.order_line.quantity is positive\n"
+	const repairedID = "sales.order_line.quantity_positive_legacy_pair"
+
+	legacy, err := syntax.NewParser(legacySource).ParseSemanticFile()
+	if err != nil {
+		t.Fatalf("parse legacy: %v", err)
+	}
+	candidate := mustRuleNamespace(t, candidateSource)
+	if len(legacy.Validations) != 1 || len(candidate.Validations) != 1 ||
+		!sameValidation(legacy.Validations[0], candidate.Validations[0]) {
+		t.Fatal("the two declarations must resolve to the same rule before the repair")
+	}
+
+	validate := func(t *testing.T, validations ...semantic.Validation) []validation.Diagnostic {
+		t.Helper()
+		return validation.Validate(ruleValidatorWorld(validations...))
+	}
+	duplicate := validate(t, append(append([]semantic.Validation{}, legacy.Validations...), candidate.Validations...)...)
+	found := false
+	for _, d := range duplicate {
+		if d.Code == "DUPLICATE_SEMANTIC_VALIDATION" && d.Severity == validation.Error {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the same identity in both grammars was accepted: %v", duplicate)
+	}
+
+	repairedSource := strings.Replace(candidateSource, "rule sales.order_line.quantity_positive:", "rule "+repairedID+":", 1)
+	repaired := mustRuleNamespace(t, repairedSource).Validations
+	combined := append(append([]semantic.Validation{}, legacy.Validations...), repaired...)
+	for _, d := range validate(t, combined...) {
+		if d.Severity == validation.Error {
+			t.Fatalf("the repaired pair was refused: %s %s", d.Code, d.Message)
+		}
+	}
+	if len(combined) != 2 || combined[0].ID == combined[1].ID {
+		t.Fatalf("the repaired pair is not two declarations: %#v", combined)
+	}
+	// Only the identity may differ; the meaning of the repaired declaration is
+	// still the legacy one. Symbol is derived from the identity, so it moves
+	// with the ID and is restored with it.
+	restored := combined[1]
+	restored.ID = combined[0].ID
+	restored.Symbol = combined[0].Symbol
+	if !sameValidation(combined[0], restored) {
+		t.Fatalf("the repair changed more than the identity: %#v vs %#v", combined[0], combined[1])
+	}
+}
+
+// Surface-only changes must keep the authored meaning. Every variant is
+// compared to the canonical ruleAuthoringBoth values, which the fixture test
+// above already pins to the independent S0 expectations.
+func TestRuleSurfaceVariationsKeepTheSameMeaning(t *testing.T) {
+	canonical := mustRuleNamespace(t, ruleAuthoringBoth).Validations
+	if len(canonical) != 2 {
+		t.Fatalf("canonical validations=%d, want 2", len(canonical))
+	}
+
+	variants := []struct {
+		name     string
+		source   string
+		reversed bool
+	}{
+		{
+			name:   "blank lines and irregular spacing",
+			source: "namespace sales\n\n\nrule sales.order_line.quantity_positive:\n    sales.order_line.quantity   is   positive\n\n\nrule sales.order.lines.line_number_unique:\n  sales.order_line.line_number is unique   per   sales.order.lines\n",
+		},
+		{
+			name:   "CRLF line endings",
+			source: strings.ReplaceAll(ruleAuthoringBoth, "\n", "\r\n"),
+		},
+		{
+			name:   "comments between the clauses",
+			source: "namespace sales\n# the first rule\nrule sales.order_line.quantity_positive:\n  # the constrained attribute\n  sales.order_line.quantity is positive\n# the second rule\nrule sales.order.lines.line_number_unique:\n  sales.order_line.line_number is unique per sales.order.lines\n",
+		},
+		{
+			name:     "reversed declaration order",
+			reversed: true,
+			source:   "namespace sales\n\nrule sales.order.lines.line_number_unique:\n  sales.order_line.line_number is unique per sales.order.lines\n\nrule sales.order_line.quantity_positive:\n  sales.order_line.quantity is positive\n",
+		},
+	}
+
+	for _, variant := range variants {
+		t.Run(variant.name, func(t *testing.T) {
+			got := mustRuleNamespace(t, variant.source).Validations
+			if len(got) != len(canonical) {
+				t.Fatalf("validations=%d, want %d", len(got), len(canonical))
+			}
+			for i, want := range canonical {
+				at := i
+				if variant.reversed {
+					// A longer variant may reorder the declarations; only the
+					// identity, not the position, is part of the meaning.
+					found := -1
+					for j := range got {
+						if got[j].ID == want.ID {
+							found = j
+						}
+					}
+					if found < 0 {
+						t.Fatalf("the variant dropped %s: %#v", want.ID, got)
+					}
+					at = found
+				}
+				if !sameValidation(want, got[at]) {
+					t.Fatalf("variant changed the meaning of %s:\ncanonical %#v\nvariant   %#v", want.ID, want, got[at])
+				}
+			}
+		})
+	}
+}
