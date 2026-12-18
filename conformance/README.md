@@ -19,7 +19,7 @@
 
 | ケース | 何を確かめるか |
 | --- | --- |
-| `001-positive-decimal` | 正値規則の生成が決定的で、診断を出さず、ケース入力を変えない |
+| `001-positive-decimal` | 正値規則の生成が決定的で、診断を出さず、ケース入力を変えない。**生成したCをハーネスと一緒にコンパイルして実行し**、6行の読み（値4・0・-1・2.5・null・未取得）への三値の答えを期待と照合する |
 | `002-refused-operator-rule` | この適応器の契約外の規則種別を、期待した診断で拒否する（成功しない） |
 
 `conformance/customer-generator/cases/` の2ケース（顧客が所有する別moduleの生成器を、キットが**import せずプロセスとして駆動**する）:
@@ -46,7 +46,7 @@
 ## 誰が読むか
 
 - `internal/codegen/conformance/validationgenadapter/adapter_test.go` が `conformance/validationgen/cases` を読み、適合試験を実行する。
-- `internal/codegen/conformance/cemitadapter/adapter_test.go` が `conformance/cemit/cases` を読み、同じキットを C の Target に実行する。C の実行検査は適応器に走査器（ハーネス）がまだ無いため `not-run` と理由を返す（偽の合格を出さない）。
+- `internal/codegen/conformance/cemitadapter/adapter_test.go` が `conformance/cemit/cases` を読み、同じキットを C の Target に実行する。C の実行検査は、生成した `.c` と適応器のハーネスをそのマシンの C コンパイラでビルドし、行ごとの読（present／null／未取得）に対する三値の答えを実実行から取る。**正値規則だけを走らせ**、契約外の種別やコンパイラの無いマシンは行ごとの理由付き `not-run` にして偽の合格を出さない。
 - `internal/codegen/conformance/procgenerator/adapter_test.go` が `conformance/customer-generator/cases` を読み、**repository のmoduleではない**顧客生成器をビルドしてキットで判定する。顧客生成器のmoduleは一時ディレクトリに作られ、その依存に `tei` を含まないことを試験が確かめる。プロセス契約は実行検査のハーネスを定めていないため、実行検査を宣言したケースは `not-run` と理由を返す。
 - 説明の正本は [生成器の適合試験キットの設計](../plan/design/GENERATOR_CONFORMANCE_KIT_2026-12.md) と
   [実装状況](../docs/status.md) の「生成器の適合試験キット」の行。ここには役割と構成だけを置き、設計の説明を複製しない。
