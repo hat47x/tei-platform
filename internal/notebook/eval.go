@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"tei/internal/semantic"
 )
 
 // evalContext carries the names an expression may read. A session binding is
@@ -897,7 +899,7 @@ func evalAggregate(call *callNode, table *Table, rows []int, context *evalContex
 		}
 		return Number(float64(len(distinct))), KindNumber, nil
 	case "sum", "avg":
-		numbers := make([]float64, 0, len(values))
+		var total semantic.Float64Total
 		for _, value := range values {
 			if value.Kind == KindNull {
 				continue
@@ -906,21 +908,18 @@ func evalAggregate(call *callNode, table *Table, rows []int, context *evalContex
 			if !ok {
 				return Null(), KindNull, fmt.Errorf("%s needs numbers, found %s", call.name, value.TypeName())
 			}
-			numbers = append(numbers, number)
+			total.Add(number)
 		}
-		if len(numbers) == 0 {
+		if total.Count() == 0 {
 			// SQL SUM/AVG over an all-NULL set is NULL, not 0: the notebook
 			// keeps "no value was there" distinct from "the total was zero".
 			return Null(), KindNumber, nil
 		}
-		total := 0.0
-		for _, number := range numbers {
-			total += number
-		}
 		if call.name == "avg" {
-			total /= float64(len(numbers))
+			mean, _ := total.Mean()
+			return Number(mean), KindNumber, nil
 		}
-		return Number(total), KindNumber, nil
+		return Number(total.Sum()), KindNumber, nil
 	case "min", "max":
 		chosen := Null()
 		for _, value := range values {

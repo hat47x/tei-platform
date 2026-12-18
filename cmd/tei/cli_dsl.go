@@ -167,7 +167,7 @@ func runDslCommand(args []string, out io.Writer) (int, error) {
 	}
 	if *scriptPath == "" {
 		code, err := sh.Run(os.Stdin)
-		return int(code), err
+		return dslExit(int(code), err), err
 	}
 	b, err := os.ReadFile(*scriptPath)
 	if err != nil {
