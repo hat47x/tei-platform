@@ -317,7 +317,7 @@
     },
     {
       "workflow": "tei-graph-declarations-postgres-ci.yml",
-      "pattern": "^TestReadPositionsWritesTheDeclaredCoordinates$|^TestASwappedHeaderIsRefusedByName$|^TestEmptyCellsTakeTheFlagsValue$|^TestANonNumericCoordinateIsRefused$|^TestTheDocumentParsesIntoTheHostShape$|^TestReadInstantsWritesTheDeclaredInstants$|^TestAnInstantSourceWithAPositionHeaderIsRefused$|^TestANonNumericInstantIsRefused$|^TestReadingPositionsFromRealPostgres$|^TestReadingInstantsFromRealPostgres$",
+      "pattern": "^TestANonNumericCoordinateIsRefused$|^TestANonNumericInstantIsRefused$|^TestASwappedHeaderIsRefusedByName$|^TestAnInstantSourceWithAPositionHeaderIsRefused$|^TestEmptyCellsTakeTheFlagsValue$|^TestReadInstantsWritesTheDeclaredInstants$|^TestReadPositionsWritesTheDeclaredCoordinates$|^TestReadingInstantsFromRealPostgres$|^TestReadingPositionsFromRealPostgres$|^TestTheDocumentParsesIntoTheHostShape$",
       "tests": [
         "TestANonNumericCoordinateIsRefused",
         "TestANonNumericInstantIsRefused",
@@ -329,33 +329,12 @@
         "TestReadingInstantsFromRealPostgres",
         "TestReadingPositionsFromRealPostgres",
         "TestTheDocumentParsesIntoTheHostShape"
-      ]
+      ],
+      "package": "tools/reference-graph-declarations"
     },
     {
       "workflow": "tei-graph-declarations-postgres-ci.yml",
-      "pattern": "^TestTheCommandWritesAReceiptBesideTheDocument$|^TestTheCommandVerifiesTheReceiptItWrote$|^TestTheCommandRefusesAReceiptAgainstAChangedDeclaration$|^TestTheCommandRefusesAMalformedReceipt$",
-      "tests": [
-        "TestTheCommandRefusesAMalformedReceipt",
-        "TestTheCommandRefusesAReceiptAgainstAChangedDeclaration",
-        "TestTheCommandVerifiesTheReceiptItWrote",
-        "TestTheCommandWritesAReceiptBesideTheDocument"
-      ]
-    },
-    {
-      "workflow": "tei-graph-declarations-postgres-ci.yml",
-      "pattern": "^TestTheCommandWritesTheDeclaredDocument$|^TestTheCommandRefusesWithoutASource$|^TestTheCommandRefusesTwoSourcesOfOneKind$|^TestTheCommandRefusesARelationWithoutADSN$|^TestTheCommandRefusesAMalformedRowWithoutAPartialDocument$|^TestTheCommandRefusesPositionalArguments$",
-      "tests": [
-        "TestTheCommandRefusesAMalformedRowWithoutAPartialDocument",
-        "TestTheCommandRefusesARelationWithoutADSN",
-        "TestTheCommandRefusesPositionalArguments",
-        "TestTheCommandRefusesTwoSourcesOfOneKind",
-        "TestTheCommandRefusesWithoutASource",
-        "TestTheCommandWritesTheDeclaredDocument"
-      ]
-    },
-    {
-      "workflow": "tei-graph-declarations-postgres-ci.yml",
-      "pattern": "^TestTheDocumentDigestIsTheDigestOfTheCanonicalBytes$|^TestTheRowsDigestIsTheDigestOfTheCanonicalRows$|^TestTheRowsDigestIgnoresTheSourceKind$|^TestTheReceiptRecordsTheDeclaredValuesAndTheCounts$|^TestTheSameInputMakesTheSameReceipt$|^TestAVerifiedReceiptAcceptsItsOwnDocumentAndRefusesOthers$|^TestAnUnknownReceiptVersionIsRefused$",
+      "pattern": "^TestAVerifiedReceiptAcceptsItsOwnDocumentAndRefusesOthers$|^TestAnUnknownReceiptVersionIsRefused$|^TestTheDocumentDigestIsTheDigestOfTheCanonicalBytes$|^TestTheReceiptRecordsTheDeclaredValuesAndTheCounts$|^TestTheRowsDigestIgnoresTheSourceKind$|^TestTheRowsDigestIsTheDigestOfTheCanonicalRows$|^TestTheSameInputMakesTheSameReceipt$",
       "tests": [
         "TestAVerifiedReceiptAcceptsItsOwnDocumentAndRefusesOthers",
         "TestAnUnknownReceiptVersionIsRefused",
@@ -364,7 +343,32 @@
         "TestTheRowsDigestIgnoresTheSourceKind",
         "TestTheRowsDigestIsTheDigestOfTheCanonicalRows",
         "TestTheSameInputMakesTheSameReceipt"
-      ]
+      ],
+      "package": "tools/reference-graph-declarations"
+    },
+    {
+      "workflow": "tei-graph-declarations-postgres-ci.yml",
+      "pattern": "^TestTheCommandRefusesAMalformedReceipt$|^TestTheCommandRefusesAReceiptAgainstAChangedDeclaration$|^TestTheCommandVerifiesTheReceiptItWrote$|^TestTheCommandWritesAReceiptBesideTheDocument$",
+      "tests": [
+        "TestTheCommandRefusesAMalformedReceipt",
+        "TestTheCommandRefusesAReceiptAgainstAChangedDeclaration",
+        "TestTheCommandVerifiesTheReceiptItWrote",
+        "TestTheCommandWritesAReceiptBesideTheDocument"
+      ],
+      "package": "tools/reference-graph-declarations/cmd/tei-graph-declarations"
+    },
+    {
+      "workflow": "tei-graph-declarations-postgres-ci.yml",
+      "pattern": "^TestTheCommandRefusesAMalformedRowWithoutAPartialDocument$|^TestTheCommandRefusesARelationWithoutADSN$|^TestTheCommandRefusesPositionalArguments$|^TestTheCommandRefusesTwoSourcesOfOneKind$|^TestTheCommandRefusesWithoutASource$|^TestTheCommandWritesTheDeclaredDocument$",
+      "tests": [
+        "TestTheCommandRefusesAMalformedRowWithoutAPartialDocument",
+        "TestTheCommandRefusesARelationWithoutADSN",
+        "TestTheCommandRefusesPositionalArguments",
+        "TestTheCommandRefusesTwoSourcesOfOneKind",
+        "TestTheCommandRefusesWithoutASource",
+        "TestTheCommandWritesTheDeclaredDocument"
+      ],
+      "package": "tools/reference-graph-declarations/cmd/tei-graph-declarations"
     },
     {
       "workflow": "tei-graphview-renderer-bridge-ci.yml",
