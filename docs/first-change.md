@@ -146,6 +146,8 @@ $env:TEI_FIRST_WORKSPACE
 
 **各段を独立したシェル（PowerShellの別プロセスなど）で実行する場合は、各段の先頭で `TEI_VIEW_PG_DSN` を設定し直す。** ここでの「段」は、`tei` を呼ぶコマンドごとではなく、この手順書の章（手順0、1、…）を指す。同じ章の中の複数コマンドは、その章の先頭で一度設定すればよい。 環境変数は前のプロセスから引き継がれない。読みや検査が `VIEW_EXECUTION_FAILED`（`TEI_VIEW_PG_DSN must be set outside the Workspace`）で止まったら、DBや作業領域ではなく、その段のシェルに接続先が無いことを先に疑う。
 
+**`TEI_FIRST_WORKSPACE` も同じくプロセスをまたいで残らない。** 別のプロセスで続ける段では、手順1で作った**同じ作業領域の絶対パス**を `TEI_FIRST_WORKSPACE` に設定し直し、その直下に `tei.workspace.yaml` があることを確かめる。これは再試行の再開であり、初期化のやり直しではない。前の段の値が無いことを理由に、作業領域の新しい写しを黙って作らない（新しい写しには、それまでの規則追加が入っていない）。パスも分からない場合は、写しを作った場所（`TEMP` の下か、自分で決めた作業場所）を確認して同じ写しを見つける。見つからなければ、途中までの編集内容を捨てるかどうかを決めてから、手順1からやり直す。
+
 **`-application`・`-pattern`・`-environment` のIDを間違えると、選べる値の一覧が返る。** `-pattern` では `application pattern …が見つかりません; application order_entry のpattern: …` と、そのApplicationが宣言しているpatternが返り、一覧から `order_entry.order_lines` を選び直す。`-application` では `application …が見つかりません; 宣言されているapplication: …`、`-environment` では `environment … is not declared; declared environments: …` と、workspaceが宣言している値が返る。どれも作業領域の宣言から取る値であり、手順書のこの値は参照用の作業領域のものである。
 
 | 受注 | 明細の主キー | 数量が正か（`sales.order_line.quantity_positive`） | 明細番号が一意か（`sales.order.lines.line_number_unique`） |
