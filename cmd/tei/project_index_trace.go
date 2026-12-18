@@ -89,7 +89,10 @@ func projectIndexTraceCommandWithGeneration(out io.Writer, workspacePath, worldP
 			generation.markScopes(declared)
 		}
 	}
-	operationsProjection := projectIndexOperationsFor(result, declared)
+	operationsProjection, err := projectIndexOperationsFor(result, declared)
+	if err != nil {
+		return emitResult(out, resultFailure("project-index", resultCodeWorkspaceLoadFailed, err), 2)
+	}
 	if format == "text" {
 		if err := writeProjectIndexTraceText(out, trace, index); err != nil {
 			return 2, err

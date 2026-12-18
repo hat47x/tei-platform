@@ -24,10 +24,13 @@ func TestProjectIndexOperationsIncludeStandardFunctionsOnlyOnApplicationSide(t *
 	}
 	// The application declaration normally lives outside a feature's semantic
 	// directory. Supply the scope here to exercise the projection, not loading.
-	projection := projectIndexOperationsFor(loaded, map[sourceindex.Subject]string{
+	projection, err := projectIndexOperationsFor(loaded, map[sourceindex.Subject]string{
 		{Kind: "application", ID: "case_workbench"}:  "subtree",
 		{Kind: "semantic-data", ID: "tei.std.login"}: "unit",
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	found := false
 	for _, op := range projection.FromApplication {
 		if op.ID == "auth.login" && op.Application == "case_workbench" {
@@ -45,6 +48,55 @@ func TestProjectIndexOperationsIncludeStandardFunctionsOnlyOnApplicationSide(t *
 			t.Fatalf("component target mistaken for same-named Data: %+v", op)
 		}
 	}
+}
+
+func TestProjectIndexOperationsUseStandardDeclarationsFromTheSameLoad(t *testing.T) {
+	source := filepath.Join(testRepositoryRoot(t), "examples", "standard-component-composition")
+	root := copyWorkspaceTree(t, source, "semantic/auth", "# Auth\n\n<!-- tei: feature auth -->\n| item | value |\n| --- | --- |\n| title | Auth |\n| summary | Authentication. |\n")
+	workspaceManifest, err := os.ReadFile(filepath.Join(root, "tei.workspace.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeWorkspaceFile(t, root, "tei.workspace.yaml", string(workspaceManifest)+"\nlanguages:\n  - tei.authoring/v1\n")
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	componentPath := filepath.Join(root, "standard-components", "login.tei")
+	componentBytes, err := os.ReadFile(componentPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bindingPath := filepath.Join(root, "standard-bindings", "case-workbench-login.tei")
+	bindingBytes, err := os.ReadFile(bindingPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Replace the binding after Load. The projection must use exactly the
+	// snapshot Load validated and pinned, not re-scan these files.
+	changedBinding := strings.Replace(string(bindingBytes), "application case_workbench", "application other_app", 1)
+	if err := os.WriteFile(componentPath, componentBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bindingPath, []byte(changedBinding), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	projection, err := projectIndexOperationsFor(loaded, map[sourceindex.Subject]string{
+		{Kind: "application", ID: "case_workbench"}: "unit",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range projection.FromApplication {
+		if op.ID == "auth.login" && op.Application == "case_workbench" {
+			if op.Kind != "standard-function" || op.Target != "tei.std.login" || op.Scope != "unit" {
+				t.Fatalf("projected operation does not use the loaded declaration and binding: %+v", op)
+			}
+			return
+		}
+	}
+	t.Fatalf("loaded standard function auth.login is missing: %+v", projection)
 }
 
 func TestProjectIndexScopeKeepsSubjectsWithTheSameIDSeparate(t *testing.T) {
