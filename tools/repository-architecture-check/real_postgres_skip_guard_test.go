@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -97,6 +98,41 @@ func itoa(n int) string {
 		n /= 10
 	}
 	return string(digits)
+}
+
+// TestEveryRealPostgresWorkflowProtectsAgainstASilentSkip is the floor for a
+// new real-PostgreSQL job: setting a DSN and running `go test` is not enough.
+// The job must either call the shared guard, grep the log for SKIP (negatively
+// or with the paired reason form), demand named PASS receipts, or assert per
+// case that the database-backed cases passed. A workflow with none of these can
+// go green with an empty database, which is the failure this check exists for.
+func TestEveryRealPostgresWorkflowProtectsAgainstASilentSkip(t *testing.T) {
+	dnsWorkflows := 0
+	var unprotected []string
+	for _, workflow := range readWorkflows(t, filepath.Join("..", "..")) {
+		text := workflow.text
+		if !regexp.MustCompile(`(?m)^\s+TEI[A-Za-z0-9_]*_PG_DSN:|^\s+POSTGRES_DSN:`).MatchString(text) {
+			continue
+		}
+		if !strings.Contains(text, "go test") {
+			continue
+		}
+		dnsWorkflows++
+		protected := strings.Contains(text, realPostgresSkipGuard) ||
+			regexp.MustCompile(`grep[^\n]*SKIP`).MatchString(text) ||
+			strings.Contains(text, "required=(") ||
+			strings.Contains(text, "'pass'")
+		if !protected {
+			unprotected = append(unprotected, workflow.name)
+		}
+	}
+	if dnsWorkflows < 8 {
+		t.Fatalf("read only %d real-PostgreSQL workflows; the check would pass on an empty scan", dnsWorkflows)
+	}
+	if len(unprotected) > 0 {
+		t.Fatalf("real-PostgreSQL workflows can go green with a skipped database test; add the shared guard or a named/state receipt: %s",
+			strings.Join(unprotected, ", "))
+	}
 }
 
 // findBash locates a bash that can run the guard script.
