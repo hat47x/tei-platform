@@ -45,9 +45,13 @@ type DesignRule struct {
 	Kind          string `json:"kind"`
 	Attribute     string `json:"attribute"`
 	AttributeType string `json:"attributeType"`
-	// ComparedAttribute is the Attribute whose value makes Attribute required,
-	// for a required-if rule.
+	// ComparedAttribute is the second Attribute a rule names: the attribute whose
+	// value makes Attribute required (required-if), or the end date Attribute
+	// (not-after).
 	ComparedAttribute string `json:"comparedAttribute,omitempty"`
+	// IfPresent states that a not-after rule speaks only about records whose end
+	// date holds a value.
+	IfPresent bool `json:"ifPresent,omitempty"`
 	// Within states the resolved parts of a within rule: the operator, the high
 	// bound's attribute and type, the low constant, and whether an absent high
 	// value is read as zero. A within rule without it is refused.
@@ -152,8 +156,10 @@ const (
 	kindNonNegative      = "non-negative"
 	kindWithin           = "within"
 	kindRequiredIf       = "required-if"
+	kindNotAfter         = "not-after"
 	nonNegativeOperator  = "tei.number.non-negative"
 	withinImplementation = "tei.number.within"
+	dateType             = "std.date"
 )
 
 // refusalOf states the contract violations this adapter refuses, if any.
@@ -167,6 +173,17 @@ func refusalOf(design Design) (conformance.Output, bool) {
 			if rule.ComparedAttribute == "" {
 				return refusal("UNSUPPORTED_RULE_DESIGN",
 					fmt.Sprintf("a required-if rule names the attribute whose value makes it required; the design states none for %s", rule.ID)), true
+			}
+			continue
+		}
+		if rule.Kind == kindNotAfter {
+			if rule.ComparedAttribute == "" {
+				return refusal("UNSUPPORTED_RULE_DESIGN",
+					fmt.Sprintf("a not-after rule names the end date attribute; the design states none for %s", rule.ID)), true
+			}
+			if rule.AttributeType != dateType {
+				return refusal("UNSUPPORTED_ATTRIBUTE_TYPE",
+					fmt.Sprintf("a not-after rule reads two std.date attributes; the design states %s for %s", rule.AttributeType, rule.ID)), true
 			}
 			continue
 		}
@@ -195,7 +212,7 @@ func refusalOf(design Design) (conformance.Output, bool) {
 // supportedKind states whether this adapter lowers one rule kind.
 func supportedKind(kind string) bool {
 	switch kind {
-	case kindPositive, kindNonNegative, kindWithin, kindRequiredIf:
+	case kindPositive, kindNonNegative, kindWithin, kindRequiredIf, kindNotAfter:
 		return true
 	}
 	return false
@@ -207,6 +224,20 @@ func supportedKind(kind string) bool {
 func designInput(design Design) cemit.Input {
 	rules := make([]cemit.Rule, 0, len(design.Rules))
 	for _, rule := range design.Rules {
+		if rule.Kind == kindNotAfter {
+			rules = append(rules, cemit.Rule{
+				Validation: semantic.Validation{
+					ID:        core.CanonicalID(rule.ID),
+					Kind:      semantic.ValidationNotAfter,
+					Attribute: core.CanonicalID(rule.Attribute),
+					Compared:  core.CanonicalID(rule.ComparedAttribute),
+					IfPresent: rule.IfPresent,
+				},
+				AttributeType: dateType,
+				ComparedType:  dateType,
+			})
+			continue
+		}
 		if rule.Kind == kindRequiredIf {
 			rules = append(rules, cemit.Rule{
 				Validation: semantic.Validation{
