@@ -131,7 +131,9 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-observe -submission <run>/
 - `manual` は `tick` が拒否します。
 - 重なり: `overlap=forbid` は `state-dir/jobflow.lock` を `O_EXCL` で取ります。取れなければ occurrence を `skipped` として報告し、失敗にはしません。`-stale-after` を超えたロックだけを stale として取り替えます。
 - 状態は `state-dir/schedule-state.json` に原子的に書きます（`tmp` → `rename`）。
-- 失敗した occurrence では状態を進めません。次の `tick` は同じ occurrence を `-resume` で続けます。unknown 効果が残る場合は照会が要るため、その occurrence は operator が解消するまで止まります。
+- **選択は日付カーソルです。** `tick` は前回の occurrence と `catchUp` から due を選びます。状態が無い初回と `catchUp=false` は最新の取りこぼし1回だけを選び、履歴を全再生しません。
+- 失敗した occurrence では状態を進めません。ただし**次の `tick` が必ず同じ occurrence を選ぶとは限りません**。選択規則が最新1回へ切り詰める場合、未確定の古い occurrence は選択から外れ得ます。未確定の occurrence の存在は `status`/journal で別に確認し、業務日付を明示した呼び出しや operator の照会で解消します。この選択規則を、未確定回を見失わないことの証明にはしません。
+- `tick` の状態・表示・終了コードは、業務完了の証拠ではありません。unknown 効果が残る occurrence は、operator が照会で解消するまで進めてはなりません。
 - `tick` はデーモンではありません。`-now` で評価時刻を固定でき、`-dry-run` は実行せず due だけ返します。
 
 ## EKI 連携
