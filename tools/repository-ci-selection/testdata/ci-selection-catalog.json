@@ -633,16 +633,6 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "TestStorePersistsStagesAcrossReconnect|TestRowLockBlocksASecondWriter|TestTwoProcessesCannotBothDispatch|TestTwoProcessesCannotBothTakeOver",
-      "tests": [
-        "TestRowLockBlocksASecondWriter",
-        "TestStorePersistsStagesAcrossReconnect",
-        "TestTwoProcessesCannotBothDispatch",
-        "TestTwoProcessesCannotBothTakeOver"
-      ]
-    },
-    {
-      "workflow": "tei-postgres-unrun-suites-ci.yml",
       "pattern": "TestTheGeneratedApplicationReadsRealRows|TestTheGeneratedApplicationRefusesWithoutAConnectionString|TestTheGeneratedApplicationRefusesAMissingRequiredInput|TestTheGeneratedApplicationAgreesWithTheProductReadPath|TestTheGeneratedServerReadsRealRowsOverHTTP|TestTheGeneratedServerWithoutAReaderOffersNoRead|TestTheGeneratedApplicationRefusesAnotherDatabase|TestTheGeneratedApplicationRefusesADuplicatedResultColumn",
       "tests": [
         "TestTheGeneratedApplicationAgreesWithTheProductReadPath",
@@ -1176,6 +1166,17 @@
         "TestRelationQueryPostgresIntegration",
         "TestTwoStepRelationQueryPostgresIntegration"
       ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestRowLockBlocksASecondWriter$|^TestStorePersistsStagesAcrossReconnect$|^TestTwoProcessesCannotBothDispatch$|^TestTwoProcessesCannotBothTakeOver$",
+      "tests": [
+        "TestRowLockBlocksASecondWriter",
+        "TestStorePersistsStagesAcrossReconnect",
+        "TestTwoProcessesCannotBothDispatch",
+        "TestTwoProcessesCannotBothTakeOver"
+      ],
+      "package": "internal/command/lifecyclepg"
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",

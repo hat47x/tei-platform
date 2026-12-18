@@ -666,8 +666,10 @@ jobs:
           # Named DB probes and the source/IR contract keep the job short and
           # make "no SKIP" mean something about these tests rather than about
           # every unrelated skip in the package.
-          go test -count=1 -v -timeout 25m -run 'TestStorePersistsStagesAcrossReconnect|TestRowLockBlocksASecondWriter|TestTwoProcessesCannotBothDispatch|TestTwoProcessesCannotBothTakeOver' \
+          # BEGIN generated: ci-selection run "^TestRowLockBlocksASecondWriter$|^TestStorePersistsStagesAcrossReconnect$|^TestTwoProcessesCannotBothDispatch$|^TestTwoProcessesCannotBothTakeOver$"
+          go test -count=1 -v -timeout 25m -run '^TestRowLockBlocksASecondWriter$|^TestStorePersistsStagesAcrossReconnect$|^TestTwoProcessesCannotBothDispatch$|^TestTwoProcessesCannotBothTakeOver$' \
             ./internal/command/lifecyclepg | tee -a "$log"
+          # END generated: ci-selection run "^TestRowLockBlocksASecondWriter$|^TestStorePersistsStagesAcrossReconnect$|^TestTwoProcessesCannotBothDispatch$|^TestTwoProcessesCannotBothTakeOver$"
           # The validation-read suite decides row-scoped rules over the rows a
           # database returned. The existential half (the witness statement) was
           # only in synthetic tests; both databases now answer it. D1 is the
