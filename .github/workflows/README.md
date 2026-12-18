@@ -90,6 +90,7 @@
 | [`tei-reference-regulation-governance-ci.yml`](tei-reference-regulation-governance-ci.yml) | TEI regulation governance reference | `pull_request`, `push` | はい |
 | [`tei-reference-xtea-model-cli-ci.yml`](tei-reference-xtea-model-cli-ci.yml) | X-TEAモデルCLIの検査 | `pull_request`, `push` | はい |
 | [`tei-regulation-governance-postgres-ci.yml`](tei-regulation-governance-postgres-ci.yml) | TEI 規程ガバナンスの実PostgreSQL受入 | `pull_request` | はい |
+| [`tei-remote-supply-buyer-postgres-ci.yml`](tei-remote-supply-buyer-postgres-ci.yml) | TEI remote-supply buyer handoff against disposable PostgreSQL | `pull_request`, `push` | はい |
 | [`tei-repository-health-ci.yml`](tei-repository-health-ci.yml) | TEI PR・main 健全性確認 | `pull_request`, `push` | いいえ |
 | [`tei-repository-health-manual.yml`](tei-repository-health-manual.yml) | TEI 全体健全性の確認（手動） | `workflow_dispatch` | いいえ |
 | [`tei-rule-shape-stage-reentry.yml`](tei-rule-shape-stage-reentry.yml) | TEI rule-shape Stage1 to Stage2 generation | `pull_request`, `workflow_dispatch` | はい |
