@@ -50,8 +50,8 @@ func TestCemitCasesPass(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run the cases: %v", err)
 	}
-	if len(report.Cases) != 4 {
-		t.Fatalf("ran %d cases, want 4:\n%s", len(report.Cases), describe(report))
+	if len(report.Cases) != 5 {
+		t.Fatalf("ran %d cases, want 5:\n%s", len(report.Cases), describe(report))
 	}
 	// The kit selects an adapter by the ID a case declares. A test that calls
 	// the ID directly keeps the ratchet from reading this method as unwired;
@@ -335,6 +335,110 @@ func TestTheKitRefusesAWithinExpectationTheGeneratedCFails(t *testing.T) {
 
 // ptrOf returns a pointer to text, for an example row that states a value.
 func ptrOf(text string) *string { return &text }
+
+// TestTheCHarnessAnswersARequiredIfRule runs the generated presence check: the
+// rule speaks only about records whose trigger holds a value, and an unread
+// trigger is undecided rather than satisfied.
+func TestTheCHarnessAnswersARequiredIfRule(t *testing.T) {
+	design := []byte(`{"prefix":"tei","rules":[{"id":"sales.order_line.discount_reason_required","kind":"required-if","attribute":"sales.order_line.discount_reason","comparedAttribute":"sales.order_line.discount"}]}`)
+	output, err := (cemitadapter.Adapter{}).Generate(design)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if len(output.Diagnostics) != 0 {
+		t.Fatalf("the required-if rule was refused: %+v", output.Diagnostics)
+	}
+	element := "sales.order_line.discount_reason_required"
+	present := "A-100"
+	null := (*string)(nil)
+	trigger := "10"
+	rows := []struct {
+		name   string
+		values map[string]*string
+		want   string
+	}{
+		{"trigger and required hold a value", map[string]*string{"sales.order_line.discount": &trigger, "sales.order_line.discount_reason": &present}, "satisfied"},
+		{"trigger holds a value and required does not", map[string]*string{"sales.order_line.discount": &trigger, "sales.order_line.discount_reason": null}, "not-satisfied"},
+		{"trigger holds no value", map[string]*string{"sales.order_line.discount": null, "sales.order_line.discount_reason": null}, "satisfied"},
+		{"trigger was not read and required holds no value", map[string]*string{"sales.order_line.discount_reason": null}, "undecided"},
+		{"neither was read", map[string]*string{}, "undecided"},
+	}
+	examples := conformance.Examples{}
+	for _, row := range rows {
+		examples.Rows = append(examples.Rows, conformance.Example{Name: row.name, Values: row.values, Expect: map[string]string{element: row.want}})
+	}
+	answers, err := (cemitadapter.Adapter{}).Execute(design, output, examples)
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	for index, row := range rows {
+		if failure := answers[index].Failure; failure != "" {
+			if strings.Contains(failure, "no C compiler") {
+				t.Skipf("no C compiler is available: %s", failure)
+			}
+			t.Fatalf("%s: %s", row.name, failure)
+		}
+		if got := answers[index].Answers[element]; got != row.want {
+			t.Fatalf("%s: answered %q, want %q", row.name, got, row.want)
+		}
+	}
+}
+
+// TestTheAdapterRefusesARequiredIfRuleWithoutItsTrigger pins the design
+// contract: the attribute whose value makes the rule speak is stated.
+func TestTheAdapterRefusesARequiredIfRuleWithoutItsTrigger(t *testing.T) {
+	design := []byte(`{"prefix":"tei","rules":[{"id":"sales.order_line.discount_reason_required","kind":"required-if","attribute":"sales.order_line.discount_reason"}]}`)
+	output, err := (cemitadapter.Adapter{}).Generate(design)
+	if err != nil {
+		t.Fatalf("the adapter returned an error for a stated refusal: %v", err)
+	}
+	if len(output.Diagnostics) != 1 || output.Diagnostics[0].Code != "UNSUPPORTED_RULE_DESIGN" {
+		t.Fatalf("diagnostics=%+v, want one UNSUPPORTED_RULE_DESIGN", output.Diagnostics)
+	}
+}
+
+// TestTheKitRefusesARequiredIfExpectationTheGeneratedCFails is the negative
+// control for the presence case: a record whose trigger holds a value and whose
+// required attribute does not must not be satisfied.
+func TestTheKitRefusesARequiredIfExpectationTheGeneratedCFails(t *testing.T) {
+	source := filepath.Join(casesRoot(t), "005-required-if")
+	root := t.TempDir()
+	dest := filepath.Join(root, "005-required-if")
+	if err := os.CopyFS(dest, os.DirFS(source)); err != nil {
+		t.Fatal(err)
+	}
+	examples := `{
+  "schema": "tei.codegen.conformance-examples/draft.1",
+  "rows": [
+    {
+      "name": "trigger holds a value and required does not",
+      "values": {"sales.order_line.discount": "10", "sales.order_line.discount_reason": null},
+      "expect": {"sales.order_line.discount_reason_required": "satisfied"}
+    }
+  ]
+}
+`
+	if err := os.WriteFile(filepath.Join(dest, "examples.json"), []byte(examples), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	report, err := conformance.RunDir(root, cemitadapter.Adapter{})
+	if err != nil {
+		t.Fatalf("run the case: %v", err)
+	}
+	if report.Pass {
+		t.Fatalf("a wrong required-if expectation was accepted:\n%s", describe(report))
+	}
+	result, ok := report.Cases[0].Checks[conformance.CheckExecution]
+	if !ok {
+		t.Fatalf("no execution result was reported:\n%s", describe(report))
+	}
+	if result.Status == conformance.StatusNotRun && strings.Contains(result.Detail, "no C compiler") {
+		t.Skipf("no C compiler is available: %s", result.Detail)
+	}
+	if result.Status != conformance.StatusFail {
+		t.Fatalf("execution=%s, want fail: %s", result.Status, result.Detail)
+	}
+}
 
 // TestTheCAdapterRefusesADesignOutsideItsContract is the negative control for
 // the adapter: a Rule kind this adapter does not lower is reported as the
