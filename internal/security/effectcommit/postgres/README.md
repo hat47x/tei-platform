@@ -59,7 +59,8 @@ PostgreSQLの`SELECT ... FOR UPDATE`には対象表への更新権限が必要�
 | 観点 | 試験 | 検出できる変異 |
 | --- | --- | --- |
 | 宣言の経路別の出し分け（DB不要） | `guarantee_declaration_test.go`の`TestTrustedOwnerProviderDeclaresProvisionalAtomicWithCommit`、`TestOtherPostgresProvidersDeclareNothingAndAreRefused`、`TestWrapperDeclarationDoesNotLeakThroughNamedField`、`TestEmbeddingWrapperInheritsDeclarationKnownLimitation` | 宣言の付与・撤回 |
-| **権限行ロック**: 失効UPDATEが未commitの間、Executeがブロックし、失効commit後にDeniedで効果・受領ゼロ | `TestDeclaredProviderRequiredRunnerBlocksOnUncommittedRevocation`（決定的） | `lock_authority`の`FOR UPDATE`除去、`CheckAuthority`がロック関数を呼ばず常にtrue |
+| 失効側が先に行ロックを得る順 | 失効UPDATEが未commitの間、Executeがブロックし、失効commit後にDeniedで効果・受領ゼロ | `TestDeclaredProviderRequiredRunnerBlocksOnUncommittedRevocation`（決定的） | `lock_authority`の`FOR UPDATE`除去、`CheckAuthority`がロック関数を呼ばず常にtrue |
+| Execute側が先に行ロックを得る順 | barrierでExecuteの`CheckAuthority`成功後もtransactionを保持し、`pg_blocking_pids`でrevokerがexecutorを待つことを確認。効果とReceiptが先にcommitし、その後の失効は古いGrantによるReceipt再生を拒否する（先に行ロックを得た許可を後着の失効が遡及して覆す保証ではない） | `TestDeclaredProviderRequiredRunnerExecutorLocksBeforeRevocation`（決定的な順序指定） | authority lockをCommitより前に解放する、Scope違いの行をロックする、失効を同じauthority row/epochへ反映しない |
 | **受領が同一commit**: commit前に失敗（Rollbackしてerror）したとき、受領もOwner効果も残らない | `TestDeclaredProviderRequiredRunnerPreCommitFailureLeavesNoReceiptNorOwnerEffect` | 受領INSERTを別接続（commit外）にする、Owner効果を別接続にする |
 | **Owner効果が同一commit**: 受領INSERT失敗で全Owner効果がRollback、関数欠落でfail-closed | 旧`trusted_owner_integration_test.go`の`TestTrustedOwnerRoutineReceiptFailureRollsBackAndMissingRoutineFailsClosed`ほか（根拠はこちら） | Owner効果を別接続（commit外）にする |
 | 版衝突・Owner拒否・入力不正の分類と、非commit時にDBを変えないこと | `TestTrustedOwnerRoutineDistinguishesVersionConflictOwnerDenialAndInvalidInput` | Owner効果のcommit外化 |
