@@ -105,9 +105,14 @@ main `d5a9185f31` からCLIをビルドし、同じコミットの宣言を `-de
 
 判断: この制約はAELの新しい規則種別（コメント参照の検査）で扱わない。コメントの整合は既存の文書検査（`tools/repository-plan-check`）とREADME駆動BDDが持ち、AELはGoの構造に徹する。AELを巨大な開発管理システムへ膨らませないための方針である。
 
-### 既存機構との相互関係（2026-12-16整理）
+### 既存機構との相互関係（2026-12-16整理、2026-12-18追記）
 
 AELを他の機構と混同しないため、何がどの対象を扱うかを整理した。いずれも main の実物を読んで確認した。
+
+| 機構 | 扱う対象 | AELとの関係 |
+| --- | --- | --- |
+| `tools/repository-architecture-check` | 本番importの境界（`internal/`発の`cmd`・`tools`・`examples`・`reference`禁止、モジュール直下`core/`の閉鎖、`internal/`内部の下位グループ`core`・`subject`・`composition`・`permission`・`semantic`・`stdlib`の許可関係） | 粒度の違う重複。AELは構成単位をまたぐ辺を宣言で判定し、同機構は`internal/`内部の下位グループまで判定する。機構側は`internal/`を1つの構成単位（`domain`）としてしか見ないため、下位グループの規則はAELで表せない。逆に`plugins/`境界と`tools`→`cmd`はAELだけが持つ。重複部分の食い違いを防ぐため、`ael_policy_agreement_test.go` がAEL宣言のcoarse policy（`core`の`mayDependOn`空、`domain→cmd/tools/examples/reference`禁止、`tei/reference`制約の`includeTests:false`）を同じ問いへの答えとして照合する |
+| （上記の帰結）`internal/ael`とのコード共有 | AELの層規則は`tooling`に`internal/ael`（`architecture-checker`、層`tooling`）への依存を許さない。実測でも`tei/internal/ael`をimportするのは`cmd/tei`だけ（`cmd/tei/cli_ael.go`） | したがって両検査はライブラリを共有できず、宣言JSONを唯一の協調点にするしかない。統合ではなく「同じ問いに2つの機構が答える」状態を残し、食い違いだけを機械で止める。どちらが下位グループを所有するかは未決（Owner判断が要る） |
 
 | 機構 | 扱う対象 | AELとの関係 |
 | --- | --- | --- |
