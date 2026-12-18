@@ -130,8 +130,11 @@ func TestImpactPlanReplaysEveryCaseOfASecondWorkspace(t *testing.T) {
 	if err := json.Unmarshal(listed, &plan); err != nil {
 		t.Fatalf("plan JSON: %v\n%s", err, listed)
 	}
-	if len(plan.Documents) != 1 || plan.Documents[0].Readme != readme || len(plan.Selection.Candidates) != 4 || len(plan.Selection.NotSelected) != 0 || len(plan.Selection.UnmatchedPaths) != 0 {
+	if len(plan.Documents) != 1 || plan.Documents[0].Readme != readme || len(plan.Selection.Candidates) != 4 || len(plan.Selection.Cases) != 4 || len(plan.Selection.UnmatchedPaths) != 0 {
 		t.Fatalf("plan did not cover the workspace cases: %+v", plan)
+	}
+	if len(plan.Selection.NotSelected) != 1 || plan.Selection.NotSelected[0].CaseID != "S5-postgres-warehouse-movements" {
+		t.Fatalf("the gated real-DB case must stay on the existing side: %+v", plan.Selection.NotSelected)
 	}
 	for _, c := range plan.Selection.Candidates {
 		if c.Readme != readme || c.Basis != "argv-dir" || c.ChangedPath != changed {
@@ -149,9 +152,30 @@ func TestImpactPlanReplaysEveryCaseOfASecondWorkspace(t *testing.T) {
 		if err := json.Unmarshal(observed, &result); err != nil {
 			t.Fatalf("replay JSON %s: %v\n%s", c.CaseID, err, observed)
 		}
-		if len(result.Reports) != 1 || result.Summary.Passed != 1 || result.Reports[0].SelectedCase != c.CaseID || result.Reports[0].ExcludedCases != 3 {
+		if len(result.Reports) != 1 || result.Summary.Passed != 1 || result.Reports[0].SelectedCase != c.CaseID || result.Reports[0].ExcludedCases != 4 {
 			t.Fatalf("case %s was not replayed alone and distinct: %+v", c.CaseID, result)
 		}
+	}
+
+	// The existing side may be gated: replaying it without the environment
+	// reports NOT RUN, not PASS, and stays distinguishable from execution.
+	gated := plan.Selection.NotSelected[0]
+	gate := exec.Command(exe, "-readme", gated.Readme, "-case", gated.CaseID, "-expect-section-sha256", plan.Documents[0].SectionSHA256, "-json")
+	gate.Dir = root
+	gateObserved, err := gate.CombinedOutput()
+	if err != nil {
+		t.Fatalf("gated case replay: %v\n%s", err, gateObserved)
+	}
+	var gateReport multiReport
+	if err := json.Unmarshal(gateObserved, &gateReport); err != nil {
+		t.Fatalf("gated replay JSON: %v\n%s", err, gateObserved)
+	}
+	if len(gateReport.Reports) != 1 || len(gateReport.Reports[0].Cases) != 1 {
+		t.Fatalf("gated replay report is wrong: %+v", gateReport)
+	}
+	gateCase := gateReport.Reports[0].Cases[0]
+	if gateCase.Status != "NOT RUN" || gateCase.Executed || gateCase.NotRunReason == "" || gateCase.Actual != nil {
+		t.Fatalf("gated case was not reported as NOT RUN: %+v", gateCase)
 	}
 }
 
