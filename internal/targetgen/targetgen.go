@@ -1186,6 +1186,23 @@ func Generate(opts Options) (Application, error) {
 				"reader %s does not declare a header-detail binding covering %s with a resolved coverage", reader.ID, rule.Relation)}
 		}
 	}
+	// Report that the declaration does not establish full coverage. A partial
+	// read can still carry a decisive witness, but cannot support an answer
+	// that requires every row. Name the reader, rules and qualifier's reason.
+	if reader != nil && reader.Coverage != nil && reader.Coverage.Status != "complete" {
+		var incomplete []string
+		for _, rule := range chosen {
+			if rule.RelationUnique || rule.NoOverlap || rule.RowComparison {
+				incomplete = append(incomplete, rule.ID)
+			}
+		}
+		if len(incomplete) != 0 {
+			sort.Strings(incomplete)
+			warnings = append(warnings, fmt.Sprintf(
+				"reader %s declares a read whose coverage is %q, so the relation rule(s) %s cannot report a relation-wide answer that requires every row: %s",
+				reader.ID, reader.Coverage.Status, strings.Join(incomplete, ", "), reader.Coverage.Reason))
+		}
+	}
 	// The standard business parts the Workspace declares are read through the
 	// one standardcomponent.Resolve the view and the operation surface use; the
 	// reading is about what this generation does with them, not a second
