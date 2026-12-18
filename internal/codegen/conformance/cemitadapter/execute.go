@@ -262,7 +262,11 @@ func compileAndRun(files []conformance.File, harness []byte) (string, error) {
 	} else {
 		build = exec.Command(native, args...)
 		build.Dir = dir
-		run = exec.Command(filepath.Join(dir, "harness"))
+		name := "harness"
+		if runtime.GOOS == "windows" {
+			name = "harness.exe"
+		}
+		run = exec.Command(filepath.Join(dir, name))
 		run.Dir = dir
 	}
 	if output, err := build.CombinedOutput(); err != nil {
