@@ -1,6 +1,8 @@
 package ael
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -42,6 +44,37 @@ func TestDeclarationModulePinRefusesAnotherRepository(t *testing.T) {
 		t.Fatal("a declaration pinned to one module accepted another repository; a wrong -root would be reported as that repository's result")
 	} else if !strings.Contains(err.Error(), pinned) || !strings.Contains(err.Error(), other) {
 		t.Fatalf("refusal does not name both modules: %v", err)
+	}
+}
+
+// TestQuotedModuleLineIsComparedWithoutItsQuotes keeps the guard from refusing a
+// legitimate repository: go.mod may spell the module path as a quoted string,
+// and the declaration pins the path itself. Comparing the raw token would report
+// a mismatch on a repository that is exactly the pinned one.
+func TestQuotedModuleLineIsComparedWithoutItsQuotes(t *testing.T) {
+	const module = "example.com/quoted-app"
+	root := writeModuleRepo(t, module, map[string]string{
+		"svc/svc.go": "package svc\n",
+	})
+	quoted := filepath.Join(root, "go.mod")
+	if err := os.WriteFile(quoted, []byte("module \"example.com/quoted-app\"\n\ngo 1.26.0\n"), 0o644); err != nil {
+		t.Fatalf("write quoted go.mod: %v", err)
+	}
+
+	declaration := parseDeclaration(t, `{
+	  "version": "tei.ael/v0",
+	  "name": "customer",
+	  "module": "`+module+`",
+	  "roots": ["."],
+	  "components": [{"id": "svc", "layer": "base", "paths": ["svc"]}],
+	  "dependencies": {"layers": [{"id": "base", "mayDependOn": []}]}
+	}`)
+	graph, err := Scan(root, declaration)
+	if err != nil {
+		t.Fatalf("scan a quoted module line against its own pin: %v", err)
+	}
+	if graph.Module != module {
+		t.Fatalf("graph module = %q, want the unquoted %q", graph.Module, module)
 	}
 }
 

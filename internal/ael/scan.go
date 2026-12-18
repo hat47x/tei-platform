@@ -155,6 +155,25 @@ func Scan(root string, doc *Document) (*Graph, error) {
 	return graph, nil
 }
 
+// unquoteGoModPath accepts the two spellings go.mod allows for a module path: a
+// bare token, or a double-quoted string. The scanned value is compared with the
+// declaration's pinned module, so keeping the quotes would turn a legitimate
+// quoted module line into a false mismatch and, in the generic mode, would make
+// every internal import look external.
+func unquoteGoModPath(token string) (string, error) {
+	if !strings.HasPrefix(token, `"`) {
+		return token, nil
+	}
+	value, err := strconv.Unquote(token)
+	if err != nil {
+		return "", fmt.Errorf("invalid quoted module path %q: %w", token, err)
+	}
+	if value == "" {
+		return "", fmt.Errorf("module path is empty")
+	}
+	return value, nil
+}
+
 // readGoMod reads the module line and the require block. Indirect modules count
 // too: an import of a module go.mod already pins is declared, whether or not the
 // repository itself authored the pin.
@@ -178,7 +197,11 @@ func readGoMod(root string) (string, []string, error) {
 			continue
 		}
 		if match := moduleLine.FindStringSubmatch(line); match != nil {
-			module = match[1]
+			unquoted, err := unquoteGoModPath(match[1])
+			if err != nil {
+				return "", nil, fmt.Errorf("ael: read the module line: %w", err)
+			}
+			module = unquoted
 			continue
 		}
 		if strings.HasPrefix(line, "require (") {
