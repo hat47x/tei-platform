@@ -13,7 +13,7 @@ import (
 // repository does not declare, and never writes it back.
 
 func TestValidateCatalogRejectsATestNameTheRepositoryDoesNotDeclare(t *testing.T) {
-	index := map[string]string{"TestAlpha": "cmd/tei"}
+	index := map[string]map[string]bool{"TestAlpha": {"cmd/tei": true}}
 	for _, tc := range []struct {
 		name string
 		cat  catalog
@@ -40,7 +40,7 @@ func TestValidateCatalogRejectsATestNameTheRepositoryDoesNotDeclare(t *testing.T
 }
 
 func TestValidateCatalogAcceptsTheDeclaredNameAndPackage(t *testing.T) {
-	index := map[string]string{"TestAlpha": "cmd/tei"}
+	index := map[string]map[string]bool{"TestAlpha": {"cmd/tei": true}}
 	cat := catalog{Selections: []selection{{
 		Workflow: "w.yml", Pattern: "^TestAlpha$", Tests: []string{"TestAlpha"}, Package: "cmd/tei",
 	}}}
@@ -125,9 +125,9 @@ func TestCommittedCatalogStatesThePackageOfEveryGeneratedRegion(t *testing.T) {
 				continue
 			}
 			for _, name := range entry.Tests {
-				if index[name] != entry.Package {
-					t.Errorf("%s: %q is declared in %q, not the stated package %q",
-						workflow, name, index[name], entry.Package)
+				if !index[name][entry.Package] {
+					t.Errorf("%s: %q is not declared in the stated package %q",
+						workflow, name, entry.Package)
 				}
 			}
 		}
