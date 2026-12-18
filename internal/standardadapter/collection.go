@@ -39,6 +39,7 @@ import (
 	"encoding/json"
 	"tei/internal/core"
 	"tei/internal/database/persistence"
+	"tei/internal/database/realization"
 	"tei/internal/detaildigest"
 	"tei/internal/ir"
 	"tei/internal/receiptjournal"
@@ -179,7 +180,7 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 	// that contradicts the caller's own parent, and a value whose declared
 	// storage type has no canonical form are all refused with their reason -
 	// not silently overwritten, ignored, or handed to SQL.
-	if err := validateDetailRows(detailMapping, detailFK, parentKey, rows); err != nil {
+	if err := validateDetailRows(detailMapping, detailFK, parentKey, rows, realization.SemanticAttributeIndex(c.World)); err != nil {
 		return capabilityinvoke.BusinessResult{}, err
 	}
 
@@ -1232,7 +1233,7 @@ func bindDeclaredValue(column persistence.ColumnMapping, raw any) (any, error) {
 // leaves the stored set untouched. It does not fill the parent key - it only
 // refuses a row that NAMES a different parent (review B4: the silent overwrite
 // is gone).
-func validateDetailRows(detail persistence.Mapping, detailFK core.CanonicalID, parentKey any, rows []any) error {
+func validateDetailRows(detail persistence.Mapping, detailFK core.CanonicalID, parentKey any, rows []any, attributes map[core.CanonicalID]semantic.Attribute) error {
 	declared := make(map[string]persistence.ColumnMapping, len(detail.Columns))
 	for _, column := range detail.Columns {
 		declared[string(column.Attribute)] = column
@@ -1332,6 +1333,9 @@ func validateDetailRows(detail persistence.Mapping, detailFK core.CanonicalID, p
 			if _, valueErr := detaildigest.CanonicalValue(digestColumnOf(column), value); valueErr != nil {
 				return &CollectionInputError{Code: "COLLECTION_INPUT_VALUE_TYPE",
 					Message: fmt.Sprintf("detail row %d attribute %s: %v", i+1, column.Attribute, valueErr)}
+			}
+			if err := checkMaxLength(attributes, column.Attribute, value, fmt.Sprintf("detail row %d attribute ", i+1)); err != nil {
+				return err
 			}
 		}
 	}

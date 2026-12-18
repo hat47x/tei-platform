@@ -859,7 +859,7 @@ jobs:
           # The standard adapter writes against real PostgreSQL, the reference
           # create path runs there, and two concurrent expected-state updates
           # serialize on one row.
-          go test -count=1 -v -timeout 10m -run '^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$' \
+          go test -count=1 -v -timeout 10m -run '^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestMaxLengthAgainstRealPostgres(CountsCodePoints|CombiningAndAstral)$' \
             ./internal/standardadapter | tee -a "$log"
           # The acquisition observer must take the row locks it reports before
           # it observes them.

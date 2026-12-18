@@ -108,7 +108,7 @@ func (c ColumnMapping) VarcharWidth() (maxLength int, ok bool) {
 
 // MaxVarcharLength is the widest varchar width this mapping accepts. It is the
 // smallest of the limits the supported providers carry (PostgreSQL allows
-// 10485760, Oracle 4000), so a declaration is refused rather than silently
+// 10485760, Oracle 4000 bytes), so a declaration is refused rather than silently
 // narrowed when a provider could not hold it.
 const MaxVarcharLength = 4000
 

@@ -49,22 +49,28 @@ func (RealizationPolicy) DecimalType(precision, scale int) (string, error) {
 	return fmt.Sprintf("NUMBER(%d,%d)", precision, scale), nil
 }
 
-// VarcharType renders a declared maximum length as Oracle's VARCHAR2(n).
-// Oracle measures a VARCHAR2 length in bytes by default, so a declaration in
-// characters can exceed the column's capacity for multibyte text. The
-// byte-semantics variant (`VARCHAR2(n CHAR)`) is a separate decision this
-// policy does not take on its own; the caller is told the width was carried as
-// a plain VARCHAR2 so the difference stays visible.
+// VarcharType renders a declared maximum length as Oracle's VARCHAR2(n CHAR).
+// The declared length counts Unicode code points, and CHAR semantics make Oracle
+// count the same unit instead of bytes. A VARCHAR2 column still cannot exceed
+// 4000 bytes and a code point takes up to 4 bytes in AL32UTF8, so a length that
+// the byte limit could not hold in the worst case is refused at generation time
+// rather than narrowed (#6939 ruling of 2026-12-12).
 func (RealizationPolicy) VarcharType(maxLength int) (string, error) {
-	if maxLength < 1 || maxLength > maxOracleVarcharLength {
-		return "", fmt.Errorf("varchar length %d is outside 1..%d for Oracle", maxLength, maxOracleVarcharLength)
+	if maxLength < 1 || maxLength > maxOracleVarcharChars {
+		return "", fmt.Errorf("varchar length %d is outside 1..%d for Oracle: VARCHAR2(n CHAR) is limited to %d bytes and a character takes up to %d bytes",
+			maxLength, maxOracleVarcharChars, maxOracleVarcharBytes, maxBytesPerChar)
 	}
-	return fmt.Sprintf("VARCHAR2(%d)", maxLength), nil
+	return fmt.Sprintf("VARCHAR2(%d CHAR)", maxLength), nil
 }
 
-// maxOracleVarcharLength is the largest length Oracle accepts on a VARCHAR2
-// declaration.
-const maxOracleVarcharLength = 4000
+const (
+	// maxOracleVarcharBytes is the largest size Oracle accepts on a VARCHAR2.
+	maxOracleVarcharBytes = 4000
+	// maxBytesPerChar is the widest UTF-8 encoding of one code point.
+	maxBytesPerChar = 4
+	// maxOracleVarcharChars is the longest declared length that always fits.
+	maxOracleVarcharChars = maxOracleVarcharBytes / maxBytesPerChar
+)
 
 func (RealizationPolicy) IndexDefaults() persistence.IndexDefaults {
 	return persistence.IndexDefaults{}

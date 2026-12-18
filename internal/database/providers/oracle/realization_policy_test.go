@@ -129,16 +129,18 @@ func TestDecimalTypeRefusesAnInvalidWidth(t *testing.T) {
 	}
 }
 
-// "VarcharType renders a declared maximum length as Oracle's VARCHAR2(n)."
-func TestVarcharTypeRendersTheDeclaredLength(t *testing.T) {
+// #6939 ruling: the declared length counts code points, so the column is
+// VARCHAR2(n CHAR). The expected strings are written out, not derived.
+func TestVarcharTypeRendersTheDeclaredLengthInCharacters(t *testing.T) {
 	var policy RealizationPolicy
 	cases := []struct {
 		maxLength int
 		want      string
 	}{
-		{1, "VARCHAR2(1)"},
-		{255, "VARCHAR2(255)"},
-		{4000, "VARCHAR2(4000)"},
+		{1, "VARCHAR2(1 CHAR)"},
+		{20, "VARCHAR2(20 CHAR)"},
+		{255, "VARCHAR2(255 CHAR)"},
+		{1000, "VARCHAR2(1000 CHAR)"},
 	}
 	for _, c := range cases {
 		got, err := policy.VarcharType(c.maxLength)
@@ -151,32 +153,14 @@ func TestVarcharTypeRendersTheDeclaredLength(t *testing.T) {
 	}
 }
 
-// The accepted range is 1..4000, and the ends belong to it.
-func TestVarcharTypeRefusesALengthOutsideTheAcceptedRange(t *testing.T) {
+// 1000 characters of 4 bytes fill the 4000-byte limit; 1001 could not be held,
+// so generation refuses instead of silently narrowing.
+func TestVarcharTypeRefusesALengthTheByteLimitCannotHold(t *testing.T) {
 	var policy RealizationPolicy
-	for _, n := range []int{0, -1, maxOracleVarcharLength + 1} {
+	for _, n := range []int{0, -1, 1001, 4000} {
 		if got, err := policy.VarcharType(n); err == nil {
-			t.Fatalf("VarcharType(%d) accepted a length outside 1..%d and returned %q",
-				n, maxOracleVarcharLength, got)
+			t.Fatalf("VarcharType(%d) accepted a length Oracle cannot always hold and returned %q", n, got)
 		}
-	}
-}
-
-// "Oracle measures a VARCHAR2 length in bytes by default, so a declaration in
-// characters can exceed the column's capacity for multibyte text ... the caller
-// is told the width was carried as a plain VARCHAR2 so the difference stays
-// visible."
-//
-// The visible signal is the absence of the byte-semantics variant: the rendered
-// type must be a plain VARCHAR2(n), not `VARCHAR2(n CHAR)`.
-func TestVarcharTypeKeepsTheByteSemanticsVisible(t *testing.T) {
-	var policy RealizationPolicy
-	got, err := policy.VarcharType(255)
-	if err != nil {
-		t.Fatalf("VarcharType(255): %v", err)
-	}
-	if strings.Contains(strings.ToUpper(got), "CHAR)") {
-		t.Fatalf("VarcharType rendered %q; the policy does not take on CHAR byte semantics on its own", got)
 	}
 }
 
