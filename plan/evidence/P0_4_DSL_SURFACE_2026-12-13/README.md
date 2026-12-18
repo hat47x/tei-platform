@@ -85,7 +85,7 @@ ChatGPT利用上限（"You\u2019ve hit your usage limit"）で**開始前に失�
 ### 2.1 Go試験
 
 ```bash
-cd D:/GIT/hat47x/tei-wt-p04dsl
+# リポジトリのルートで
 go test ./reference/tei-dsl-surface/... -count=1
 ```
 
