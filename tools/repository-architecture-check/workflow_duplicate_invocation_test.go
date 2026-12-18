@@ -110,3 +110,20 @@ func TestWholePackageOverlapsAreReported(t *testing.T) {
 		t.Fatalf("a whole-package run plus a selection was not reported: %v", problems)
 	}
 }
+
+// A command that appears only in a comment is prose, not an invocation; it must
+// neither count as a duplicate nor as a whole-package run.
+func TestCommentedCommandsAreNotInvocations(t *testing.T) {
+	text := strings.Join([]string{
+		"      - run: |",
+		"          # previously: go test -run '^TestDoubled$' ./internal/driver",
+		"          # previously: go test ./internal/driver",
+		"          go test -count=1 -run '^TestDoubled$' ./internal/driver | tee -a \"$log\"",
+	}, "\n")
+	if problems := duplicateInvocations(text); len(problems) != 0 {
+		t.Fatalf("a commented invocation was reported as a duplicate: %v", problems)
+	}
+	if problems := wholePackageOverlaps(text); len(problems) != 0 {
+		t.Fatalf("a commented invocation was reported as a whole-package run: %v", problems)
+	}
+}
