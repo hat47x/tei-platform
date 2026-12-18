@@ -106,7 +106,7 @@ gofmt -l tools/readme-bdd/*.go
 go vet ./tools/readme-bdd
 ```
 
-`*_test.go` は、正常な解析とfail-closed拒否、独立Expectedの一致・不一致、プロセス起動失敗とタイムアウト後の扱い、JSON封筒、README変更時のsection-pin拒否、未知/不正な単独再実行引数を固定する。`catalog_test.go` と `changed_paths_test.go` は、例の列挙、provenance候補の範囲、曖昧/敵対的なpath、プロセスを起動しないことを固定する。`TestDiscoveredRepositoryReadmesPass` は、登録下限を名指す例が全て見つかりPASSすることを要求する。
+`*_test.go` は、正常な解析とfail-closed拒否、独立Expectedの一致・不一致、プロセス起動失敗とタイムアウト後の扱い、JSON封筒、README変更時のsection-pin拒否、未知/不正な単独再実行引数を固定する。`catalog_test.go` と `changed_paths_test.go` は、例の列挙、provenance候補の範囲、曖昧/敵対的なpath、プロセスを起動しないことを固定する。`TestDiscoveredRepositoryReadmesPass` は、登録下限を名指す例が全て見つかりPASSすることを要求する。 `Fuzz*` は `-changed-path` の正規化（受理値のリポジトリ内包含・冪等）と、選定がパス名の結合に留まることを、通常の `go test` で種を実行し `-fuzz` で探索する。
 
 **新しい文書に節を足すと、`-discover` と `TestDiscoveredRepositoryReadmesPass` が自動で拾う。** 実行対象の登録一覧は無い。既存11適用先の38例は検証範囲が縮まらないよう回帰下限として名指しする。節を持つ文書が一つも見つからない場合や、節の解析に失敗する場合は、検査対象0件の成功ではなく失敗になる。
 全体ヘルスチェックは発見した契約を実行するが、docs-onlyの検査経路ではBDDの実行を保証しない。
