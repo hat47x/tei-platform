@@ -35,7 +35,7 @@ New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
 psql:schema.sql:1: ERROR:  invalid byte sequence for encoding "UTF8": 0xff
 ```
 
-で止まる。**BOMが付いたUTF-16のファイルをPostgreSQLが拒否する**ためで、CLIやSQLの内容の問題ではない。同じ理由で、**手順2・4の読み取り結果や手順5の照合結果を `>` でファイルへ残すとUTF-16LEになり、厳密なUTF-8のJSONとして読み直せない**。記録を残すときは `[System.IO.File]::WriteAllText($path, $json, [System.Text.UTF8Encoding]::new($false))` のようにBOM無しUTF-8で書く（PowerShellの版によっては `Out-File -Encoding utf8` でもよいが、BOMの有無を確認する）。**日本語を含む `.ps1` はUTF-8 BOM付きで保存する。** PowerShell 5.1はBOM無しのUTF-8スクリプトをANSIとして読むため、`@'…'@` の中の日本語や `throw` のメッセージが化け、構文や照合が食い違う。PowerShellで手順0のSQL出力をUTF-8にする場合の例:
+で止まる。**BOMが付いたUTF-16のファイルをPostgreSQLが拒否する**ためで、CLIやSQLの内容の問題ではない。同じ理由で、**手順2・4の読み取り結果や手順5の照合結果を `>` でファイルへ残すとUTF-16LEになり、厳密なUTF-8のJSONとして読み直せない**。記録を残すときは `[System.IO.File]::WriteAllText($path, $json, [System.Text.UTF8Encoding]::new($false))` のようにBOM無しUTF-8で書く（PowerShellの版によっては `Out-File -Encoding utf8` でもよいが、BOMの有無を確認する）。**日本語を含む `.ps1` はUTF-8 BOM付きで保存する。** PowerShell 5.1はBOM無しのUTF-8スクリプトをANSIとして読むため、`@'…'@` の中の日本語や `throw` のメッセージが化け、構文や照合が食い違う。**記録を `Add-Content` や `>>` で追記する場合も、既定のエンコーディングは環境依存で、UTF-8の記録にANSIの行が混ざると読めなくなる。`Add-Content -Encoding utf8` のように文字コードを指定するか、全体をUTF-8で書き直す。** PowerShellで手順0のSQL出力をUTF-8にする場合の例:
 
 ```powershell
 & {
