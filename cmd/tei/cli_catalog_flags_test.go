@@ -6,8 +6,10 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -67,18 +69,43 @@ func TestCommandCatalogFlagsMatchAcceptedFlags(t *testing.T) {
 	for _, record := range commandCatalog().Commands {
 		advertised[record.Name] = true
 	}
+	// #8509: `tei commands` is a narrower discovery surface than the commands
+	// the shared FlagSet dispatches, so a row may also describe a command the
+	// dispatcher handles (its `-h` list is the same set). A row for a command
+	// that is neither advertised nor dispatched is stale.
+	dispatched := map[string]bool{}
+	for name := range sharedFlagNamesForDispatch {
+		dispatched[name] = true
+	}
 	for name := range selectedReadOnlyFlagAllowlist {
-		if !advertised[name] {
-			t.Errorf("%s accepts a flag list but is not advertised", name)
+		if advertised[name] || dispatched[name] {
+			continue
+		}
+		if !dispatcherHandlesCommand(name) {
+			t.Errorf("%s accepts a flag list but is neither advertised nor dispatched", name)
 		}
 	}
 }
 
+// dispatcherHandlesCommand reports whether main.go has an `if command == "name"`
+// dispatch guard for the name. db-introspect is dispatched that way but is absent
+// from sharedFlagNamesForDispatch, whose -h derivation does not reach it.
+func dispatcherHandlesCommand(name string) bool {
+	data, err := os.ReadFile("main.go")
+	if err != nil {
+		return false
+	}
+	return strings.Contains(string(data), `command == "`+name+`"`)
+}
+
 func TestAdvertisedCommandsRejectUnrelatedFlags(t *testing.T) {
-	unrelated := []string{"reason", "run-id", "strategy", "expected-revision"}
+	seeded := []string{"reason", "run-id", "strategy", "expected-revision", "catalog-limit"}
 	for command, allowed := range selectedReadOnlyFlagAllowlist {
 		t.Run(command, func(t *testing.T) {
-			for _, bad := range unrelated {
+			for _, bad := range seeded {
+				if slices.Contains(allowed, bad) {
+					continue
+				}
 				fs := flag.NewFlagSet(command, flag.ContinueOnError)
 				fs.SetOutput(io.Discard)
 				for _, name := range append(append([]string{}, allowed...), bad) {

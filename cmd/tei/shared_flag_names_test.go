@@ -215,13 +215,30 @@ func TestSharedFlagNamesFollowTheDispatchTable(t *testing.T) {
 			t.Errorf("%s is dispatched but sharedFlagNamesForDispatch has no entry; `tei %s -h` cannot list its flags", command, command)
 			continue
 		}
-		if len(got) != len(want) {
-			t.Errorf("%s lists %d flag(s) %v, dispatch reads %d %v", command, len(got), got, len(want), want)
-			continue
+		// #8509 option A: the -h list is the authority for which flags the
+		// command accepts, so it may name a flag the dispatch case does not
+		// dereference only when that flag is one of the two universal scoping
+		// flags. -workspace/-world are read by the shared guard rather than by
+		// every case, and a command whose guard requires one of them accepts it.
+		// Every flag the case does read must still appear, so a gained or lost
+		// flag still fails here.
+		listedFlags := map[string]bool{}
+		for _, name := range got {
+			listedFlags[name] = true
 		}
-		for index := range want {
-			if got[index] != want[index] {
-				t.Errorf("%s flag %d is %q, dispatch reads %q", command, index, got[index], want[index])
+		for _, name := range want {
+			if !listedFlags[name] {
+				t.Errorf("%s does not list %q, which its dispatch case reads", command, name)
+			}
+		}
+		universal := map[string]bool{"workspace": true, "world": true}
+		read := map[string]bool{}
+		for _, name := range want {
+			read[name] = true
+		}
+		for _, name := range got {
+			if !read[name] && !universal[name] {
+				t.Errorf("%s lists %q, which neither its dispatch case reads nor the shared guard supplies", command, name)
 			}
 		}
 	}
