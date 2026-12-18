@@ -94,7 +94,22 @@ persist sales_core.order_lines {
 
 `modelled` が0件のまま `ok` だけが出ている場合、写像が書かれていないか、`table` のスキーマ修飾・`storage` の種類・`primary-key` の宣言が観測と合っていません。手順2の状態表へ戻り、`nextStep` が `model-table` の行から直します。
 
-`-aspect next-actions` の `author` はまだ作業が残っていることを、`none` はその対象に作業が残っていないことを述べます。`none` が全てになるまでが、この手順の到達点です。
+### `modelled` でも Owner の決定が残る場合
+
+写像が全部の列を覆っていても、`nextStep` が `author-candidate-key` のまま残ることがあります。業務キーが**構造上の候補**のままで、まだ受理されていないためです。この状態は次のように出ます。
+
+- `-aspect tables`: `state=modelled`、`next=author-candidate-key`
+- `-aspect next-actions`: `action=ask-owner`、`gate=accepted-business-key`、`owner: tei knowledge-data-design-candidate-review`、`why:` に「再読取では満たせない」旨
+- `-aspect stages`: `populate` のままで、`contract` へ進む関門が `accepted-business-key`
+
+**`ask-owner` は、写像・列・`primary-key` の作業が終わっていないという意味ではありません。** 残っているのは「この構造上のキーを業務のキーとして受理するか」という、CLIの再読取では生まれない決定です。手順3〜4の作業（採用）は完了しており、完了条件の2番目は満たしています。決定は `owner` が名指す窓口へ引き継ぎます（`tei knowledge-context -disclose data-design` が返す fingerprint を前提に `tei knowledge-data-design-candidate-review` へ渡す。前提が満たせるかは `owner[].prerequisite` と `followable` が述べます）。
+
+### 2つの終わりを混ぜない
+
+- **採用の終わり**: 採用しようとした表が `modelled` で `missingInCatalog` が空。写像の作業が残っていない。
+- **残作業ゼロ**: `-aspect next-actions` の `author` が0。**`ask-owner` は呼出し側の作業ではない**ので、これが残っていても「採用の終わり」は判定できる。
+
+`author` が残るうちは、その対象（未採用の表、未宣言の外部キー、driftした写像）に写像の作業が残っています。`none` が全てになるのは、採用対象をすべて終え、かつOwnerの決定まで済んだ後です。
 
 ## この手順で主張しないこと
 
