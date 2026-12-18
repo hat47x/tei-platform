@@ -12,6 +12,26 @@ import (
 	"tei/internal/validation"
 )
 
+// Where each S4 (#4365) group is checked, so a reader can move from a reported
+// group to the test that owns it:
+//
+//   - 正例 / 業務不成立 / 評価不能 / 空集合: the existing evaluator cases in
+//     rule_authoring_validation_test.go and rule_authoring_expected_contract_test.go.
+//   - 静的診断: the existing validator cases, plus the EX-13/N-09 linkage below;
+//     N-07/EX-14 stay with the Workspace owner (validator code and source span).
+//   - 一因子修復: TestRuleSurfaceRemainingRejectionsHaveSingleFactorRepairs,
+//     TestRuleUnknownRelationHasSingleFactorRepair and
+//     TestRuleCrossGrammarDuplicateHasSingleFactorRepair.
+//   - 旧構文回帰: TestExistingValidationGrammarProducesTheSameValues.
+//   - 表層差: TestRuleSurfaceVariationsKeepTheSameMeaning, with each factor isolated
+//     and the reversed order compared to the fixture's own SF-02/SF-04 identities.
+//   - fixture ID linkage: TestRuleFixtureRefusalCasesAreLinkedByID (EX-13/N-09,
+//     EX-15/N-10 and N-05), including the owner's reorder-and-repair control.
+//
+// The canonical meaning stays pinned by TestRuleAuthoringExpectedFixtureCoversImplementedSurfaces;
+// this file adds controls, not a second oracle. N-11 (file move / no-op save)
+// stays with the source owners and SF-05/SF-06 are NOT IMPLEMENTED by design.
+
 // fixtureRuleBinding is the identity the S0 fixture declares for one rule
 // surface. It is read from the fixture rather than restated here.
 type fixtureRuleBinding struct {
