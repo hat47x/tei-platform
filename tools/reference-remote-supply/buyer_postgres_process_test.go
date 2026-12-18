@@ -199,13 +199,14 @@ func TestSupplyInquiryAndBuyerPurchaseStaySeparateAgainstRealPostgres(t *testing
 		t.Fatalf("buyer operation projection quantity checks=%v, want declared rule %s", projection.QuantityChecks, rule.ID)
 	}
 
-	runBuyer := func(requestID string, quantity int) (int, string, string) {
+	runBuyer := func(requestID string, quantity int, extra ...string) (int, string, string) {
 		t.Helper()
 		args := []string{"view", "-workspace", buyerRoot, "-application", "buyer_desk", "-pattern", "buyer_desk.request_purchase",
 			"-command", "purchase.purchase_request.request", "-input", "request_id=" + requestID,
 			"-input", "item_code=A-100", "-input", "unit=piece", "-input", "requested_version=v2",
 			"-input", fmt.Sprintf("quantity=%d", quantity), "-input", "sourced_from=process-supplier",
 			"-execute", "-postgres-store", "-format", "json"}
+		args = append(args, extra...)
 		cmd := exec.Command(binary, args...)
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -275,6 +276,30 @@ func TestSupplyInquiryAndBuyerPurchaseStaySeparateAgainstRealPostgres(t *testing
 		}
 		if count := buyerRequestCount(t, ctx, db); count != 1 {
 			t.Fatalf("a refused duplicate changed the row count to %d", count)
+		}
+	})
+
+	// A caller the allow-list does not permit must be refused before the
+	// declared effect reaches the database.
+	t.Run("an operation outside the allow-list does not write", func(t *testing.T) {
+		code, stdout, stderr := runBuyer("PR-Q-PG-DENIED", int(remainder)+1, "-allow-capability", "purchase.unrelated.operation")
+		if code == 0 || stderr != "" {
+			t.Fatalf("an unauthorized create ran: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+		}
+		var envelope struct {
+			OK    bool `json:"ok"`
+			Error *struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal([]byte(stdout), &envelope); err != nil {
+			t.Fatalf("decode the authorization refusal envelope: %v (%q)", err, stdout)
+		}
+		if envelope.OK || envelope.Error == nil || envelope.Error.Code != "COMMAND_UNAUTHORIZED" {
+			t.Fatalf("the refusal did not name an unauthorized command: %q", stdout)
+		}
+		if count := buyerRequestCount(t, ctx, db); count != 1 {
+			t.Fatalf("an unauthorized create changed the row count to %d", count)
 		}
 	})
 
