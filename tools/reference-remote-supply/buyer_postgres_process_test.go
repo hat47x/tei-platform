@@ -132,6 +132,26 @@ func TestSupplyInquiryAndBuyerPurchaseStaySeparateAgainstRealPostgres(t *testing
 		t.Fatalf("dry-run reached buyer relation: %d rows", got)
 	}
 
+	// A result inquiry for a key this receiver never received is not a send
+	// outcome and is not a write. It is reported as lookup-not-found, and the
+	// caller must not read that as "nothing was sent" or as "the buyer applied".
+	t.Run("an inquiry for a never-sent key is neither a send nor a write", func(t *testing.T) {
+		neverJournal := filepath.Join(work, "never-sent.jsonl")
+		neverArgs := []string{"external-call", "-document", document, "-binding", binding,
+			"-operation", "POST:/supply/answers", "-journal", neverJournal,
+			"-idempotency-key", "Q-PG-NEVER", "-lookup"}
+		run, code := runExternalCall(t, binary, env, neverArgs...)
+		if code != 0 || !run.envelope.OK || run.envelope.Result.Outcome != "lookup-not-found" ||
+			run.envelope.Result.ExternalEffect != "unknown" || run.envelope.Result.Lookup == nil ||
+			run.envelope.Result.Lookup.Status != http.StatusNotFound {
+			t.Fatalf("a never-sent key was not reported as lookup-not-found: code=%d result=%+v", code, run.envelope.Result)
+		}
+		assertSupplierMethods(t, methods, http.MethodGet)
+		if got := buyerRequestCount(t, ctx, db); got != 0 {
+			t.Fatalf("a never-sent lookup reached the buyer relation: %d rows", got)
+		}
+	})
+
 	accepted, code := runExternalCall(t, binary, env, send...)
 	if code != 0 || !accepted.envelope.OK || accepted.envelope.Result.Outcome != "accepted-pending" || accepted.envelope.Result.ExternalEffect != "unknown" || accepted.envelope.Result.Response == nil || accepted.envelope.Result.Response.Status != http.StatusAccepted {
 		t.Fatalf("inquiry acceptance was misreported: code=%d result=%+v", code, accepted.envelope.Result)
