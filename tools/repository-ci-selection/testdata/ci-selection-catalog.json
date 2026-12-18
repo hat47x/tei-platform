@@ -719,6 +719,18 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead$|^TestDslAndNotebookEvaluateObservedPostgresQuantities$|^TestMultipleInputOperatorDataRangeIsAnEvaluationError$|^TestMultipleInputOperatorDecidesRealPostgresRows$|^TestMultipleInputOperatorWithoutASelectionIsRefused$|^TestRowScopedOperatorRuleIsAnsweredPerRelationFromPostgres$",
+      "tests": [
+        "TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead",
+        "TestDslAndNotebookEvaluateObservedPostgresQuantities",
+        "TestMultipleInputOperatorDataRangeIsAnEvaluationError",
+        "TestMultipleInputOperatorDecidesRealPostgresRows",
+        "TestMultipleInputOperatorWithoutASelectionIsRefused",
+        "TestRowScopedOperatorRuleIsAnsweredPerRelationFromPostgres"
+      ]
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
       "pattern": "^TestAnExistentialRowRuleIsDecidedFromRowsUnderPartialRead$|^TestAnExistentialRowRuleIsDecidedFromPostgreSQLRowsUnderPartialRead$|^TestD1TheSameRequirementAnswersTheSameOnPostgreSQL$|^TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders$|^TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders$",
       "tests": [
         "TestAnExistentialRowRuleIsDecidedFromPostgreSQLRowsUnderPartialRead",
@@ -892,17 +904,6 @@
         "TestFirstChangeGuideSQLSetupIsAtomicInPostgres",
         "TestFirstChangeGuideSetupFailsClosed",
         "TestFirstChangeWalkthroughWebUsesEditedWorkspace"
-      ]
-    },
-    {
-      "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestMultipleInputOperatorDecidesRealPostgresRows$|^TestMultipleInputOperatorDataRangeIsAnEvaluationError$|^TestMultipleInputOperatorWithoutASelectionIsRefused$|^TestRowScopedOperatorRuleIsAnsweredPerRelationFromPostgres$|^TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead$",
-      "tests": [
-        "TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead",
-        "TestMultipleInputOperatorDataRangeIsAnEvaluationError",
-        "TestMultipleInputOperatorDecidesRealPostgresRows",
-        "TestMultipleInputOperatorWithoutASelectionIsRefused",
-        "TestRowScopedOperatorRuleIsAnsweredPerRelationFromPostgres"
       ]
     },
     {
@@ -1773,6 +1774,11 @@
       "TestDeclaredWrongDatabase",
       "TestDesiredSchemaSQLCreatesTheTableTheReadNeeds",
       "TestDestinationOrderChangeReadViaCLIFromPostgres",
+      "TestDslAndNotebookEvaluateObservedPostgresQuantities",
+      "TestDslAndNotebookEvaluateObservedPostgresQuantities/1001",
+      "TestDslAndNotebookEvaluateObservedPostgresQuantities/1002",
+      "TestDslAndNotebookEvaluateObservedPostgresQuantities/1002_limited",
+      "TestDslAndNotebookEvaluateObservedPostgresQuantities/1003_empty",
       "TestEnvironmentDateInputReadsRealPostgresRows",
       "TestEnvironmentDateInputReadsRealPostgresRows/2026-04-01",
       "TestEnvironmentDateInputReadsRealPostgresRows/2026-05-01",

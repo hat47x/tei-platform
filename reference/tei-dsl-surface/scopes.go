@@ -273,7 +273,7 @@ func sumAtMost(cols map[string][]RowReading, amountName, operator string) (Tri, 
 	if !known {
 		return TriMaybe, reason, nil
 	}
-	sum := 0.0
+	var total semantic.Float64Total
 	for i, a := range amounts {
 		if a.State != RowPresent {
 			// An amount nobody could read leaves the total unknown. It is not
@@ -283,9 +283,9 @@ func sumAtMost(cols map[string][]RowReading, amountName, operator string) (Tri, 
 		if a.Value.Kind != ValueNumber {
 			return TriMaybe, "", &Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("%s reads numbers at row %d", operator, i+1)}
 		}
-		sum += a.Value.Number
+		total.Add(a.Value.Number)
 	}
-	if sum > limit {
+	if total.Sum() > limit {
 		return TriNo, "", nil
 	}
 	return TriYes, "", nil
@@ -683,7 +683,7 @@ func meanAtMost(cols map[string][]RowReading, amountName string) (Tri, string, *
 	if !known {
 		return TriMaybe, reason, nil
 	}
-	sum := 0.0
+	var total semantic.Float64Total
 	for i, a := range amounts {
 		if a.State != RowPresent {
 			return TriMaybe, rowReason(a, a, i), nil
@@ -691,9 +691,10 @@ func meanAtMost(cols map[string][]RowReading, amountName string) (Tri, string, *
 		if a.Value.Kind != ValueNumber {
 			return TriMaybe, "", &Diagnostic{Code: "E_TYPE", Message: fmt.Sprintf("tei.number.mean-at-most reads numbers at row %d", i+1)}
 		}
-		sum += a.Value.Number
+		total.Add(a.Value.Number)
 	}
-	if mean := sum / float64(len(amounts)); mean > limit {
+	// Empty input returned above; every remaining row was admitted.
+	if mean, _ := total.Mean(); mean > limit {
 		return TriNo, "", nil
 	}
 	return TriYes, "", nil
