@@ -100,7 +100,7 @@ AELは、目的で挙げた五つの面を一つの文書にまとめ、それ�
 
 ## 実行する
 
-リポジトリの根で実行します。
+リポジトリの根で実行します。TEI以外のGoリポジトリやPluginモジュールに適用する手順と、最小の宣言例は[自分のGoリポジトリへ適用する](ael-adoption.md)にまとめています。
 
 ```sh
 go run ./cmd/tei ael check -root . -format text
