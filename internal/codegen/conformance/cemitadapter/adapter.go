@@ -45,6 +45,24 @@ type DesignRule struct {
 	Kind          string `json:"kind"`
 	Attribute     string `json:"attribute"`
 	AttributeType string `json:"attributeType"`
+	// Within states the resolved parts of a within rule: the operator, the high
+	// bound's attribute and type, the low constant, and whether an absent high
+	// value is read as zero. A within rule without it is refused.
+	Within *DesignWithin `json:"within,omitempty"`
+}
+
+// DesignWithin is the resolved within contract one rule states.
+type DesignWithin struct {
+	// Operator is the declared operator the rule assigns its inputs to.
+	Operator string `json:"operator"`
+	// HighAttribute is the Attribute the high bound is read from.
+	HighAttribute string `json:"highAttribute"`
+	// HighAttributeType is the resolved type of the high Attribute.
+	HighAttributeType string `json:"highAttributeType"`
+	// Low is the plain decimal constant the rule compares against.
+	Low string `json:"low"`
+	// HighAsZero states that an absent high value is read as zero.
+	HighAsZero bool `json:"highAsZero,omitempty"`
 }
 
 // NumericTypes are the attribute types this generator lowers a value rule for.
@@ -120,13 +138,16 @@ func (a Adapter) Execute(design []byte, output conformance.Output, examples conf
 	return executePositive(design, emitted, examples)
 }
 
-// The rule kinds this adapter's contract lowers. They are the value rules a
-// single reader can answer: "positive" (zero is not satisfied) and
-// "non-negative" (zero is satisfied).
+// The rule kinds this adapter's contract lowers: the value rules a single reader
+// answers ("positive": zero is not satisfied, "non-negative": zero is satisfied)
+// and "within" (low <= value <= high, whose low bound is a constant and whose
+// high bound is a second attribute).
 const (
-	kindPositive        = "positive"
-	kindNonNegative     = "non-negative"
-	nonNegativeOperator = "tei.number.non-negative"
+	kindPositive         = "positive"
+	kindNonNegative      = "non-negative"
+	kindWithin           = "within"
+	nonNegativeOperator  = "tei.number.non-negative"
+	withinImplementation = "tei.number.within"
 )
 
 // refusalOf states the contract violations this adapter refuses, if any.
@@ -134,11 +155,25 @@ func refusalOf(design Design) (conformance.Output, bool) {
 	for _, rule := range design.Rules {
 		if !supportedKind(rule.Kind) {
 			return refusal("UNSUPPORTED_RULE",
-				fmt.Sprintf("cemit lowers positive and non-negative rules in this adapter's contract; the design states %s for %s", rule.Kind, rule.ID)), true
+				fmt.Sprintf("cemit lowers positive, non-negative and within rules in this adapter's contract; the design states %s for %s", rule.Kind, rule.ID)), true
 		}
 		if !contains(NumericTypes, rule.AttributeType) {
 			return refusal("UNSUPPORTED_ATTRIBUTE_TYPE",
 				fmt.Sprintf("cemit lowers value rules over numeric attributes; the design states %s for %s", rule.AttributeType, rule.Attribute)), true
+		}
+		if rule.Kind == kindWithin {
+			if rule.Within == nil {
+				return refusal("UNSUPPORTED_RULE_DESIGN",
+					fmt.Sprintf("a within rule states its resolved operator, high attribute and low constant; the design states none for %s", rule.ID)), true
+			}
+			if rule.Within.Operator == "" || rule.Within.HighAttribute == "" {
+				return refusal("UNSUPPORTED_RULE_DESIGN",
+					fmt.Sprintf("a within rule names its operator and high attribute; the design states neither for %s", rule.ID)), true
+			}
+			if !contains(NumericTypes, rule.Within.HighAttributeType) {
+				return refusal("UNSUPPORTED_ATTRIBUTE_TYPE",
+					fmt.Sprintf("a within rule's high attribute is numeric; the design states %s for %s", rule.Within.HighAttributeType, rule.ID)), true
+			}
 		}
 	}
 	return conformance.Output{}, false
@@ -146,7 +181,11 @@ func refusalOf(design Design) (conformance.Output, bool) {
 
 // supportedKind states whether this adapter lowers one rule kind.
 func supportedKind(kind string) bool {
-	return kind == kindPositive || kind == kindNonNegative
+	switch kind {
+	case kindPositive, kindNonNegative, kindWithin:
+		return true
+	}
+	return false
 }
 
 // designInput turns the decoded design into the C generator's input. A design
@@ -165,6 +204,43 @@ func designInput(design Design) cemit.Input {
 				},
 				AttributeType: core.CanonicalID(rule.AttributeType),
 				NonNegative:   true,
+			})
+			continue
+		}
+		if rule.Kind == kindWithin {
+			within := rule.Within
+			absentAs := ""
+			if within.HighAsZero {
+				absentAs = "zero"
+			}
+			operator := semantic.Operator{
+				ID:     core.CanonicalID(within.Operator),
+				Symbol: "within",
+				Input:  semantic.OperatorInputNumber,
+				Inputs: []semantic.OperatorInputDeclaration{
+					{Name: "value", Type: semantic.OperatorInputNumber},
+					{Name: "low", Type: semantic.OperatorInputNumber},
+					{Name: "high", Type: semantic.OperatorInputNumber, AbsentAs: absentAs},
+				},
+			}
+			rules = append(rules, cemit.Rule{
+				Validation: semantic.Validation{
+					ID:        core.CanonicalID(rule.ID),
+					Kind:      semantic.ValidationOperator,
+					Attribute: core.CanonicalID(rule.Attribute),
+					Operator:  core.CanonicalID(within.Operator),
+					Inputs: []semantic.ValidationInputAssignment{
+						{Name: "low", Value: within.Low},
+						{Name: "high", Value: within.HighAttribute, AbsentAs: absentAs},
+					},
+				},
+				AttributeType: core.CanonicalID(rule.AttributeType),
+				Within: &cemit.WithinBinding{
+					Operator:          operator,
+					Implementation:    withinImplementation,
+					HighAttribute:     core.CanonicalID(within.HighAttribute),
+					HighAttributeType: core.CanonicalID(within.HighAttributeType),
+				},
 			})
 			continue
 		}
