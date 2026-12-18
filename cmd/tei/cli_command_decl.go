@@ -214,7 +214,7 @@ var (
 		RepeatableFlags: []string{"-input", "-operation-input"},
 
 		EmptyStringGuards: []string{"workspace", "run-plan", "input", "period-states", "period-state-file", "run-log", "business-date", "time-zone", "holidays", "output-dsn", "lifecycle", "execute", "application", "operation-input", "store-dsn", "store-confirm", "grant-env"},
-		AcceptedFlags:     []string{"workspace", "run-plan", "input", "period-states", "period-state-file", "run-log", "business-date", "time-zone", "holidays", "output-dsn", "lifecycle", "execute", "application", "operation-input", "store-dsn", "store-confirm", "grant-env"},
+		AcceptedFlags:     []string{"workspace", "run-plan", "input", "period-states", "period-state-file", "run-log", "business-date", "time-zone", "holidays", "output-dsn", "lifecycle", "execute", "application", "operation-input", "store-dsn", "store-confirm", "grant-env", "lookup-binding", "lookup-document", "lookup-operation", "lookup-key-template", "lookup-observed-means"},
 
 		ResultEnvelope: true,
 	}

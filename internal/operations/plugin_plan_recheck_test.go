@@ -9,12 +9,12 @@ import (
 // varies whichever fields the test is about.
 func snapshotFixture() (PlanSnapshot, PlanSnapshot) {
 	return PlanSnapshot{
-			DeclarationFingerprint: "decl-1", SourceFingerprint: "src-1",
-			PluginLockFingerprint: "lock-1", Permission: "unknown",
-		}, PlanSnapshot{
-			DeclarationFingerprint: "decl-1", SourceFingerprint: "src-1",
-			PluginLockFingerprint: "lock-1", Permission: "unknown",
-		}
+		DeclarationFingerprint: "decl-1", SourceFingerprint: "src-1",
+		PluginLockFingerprint: "lock-1", Permission: "unknown",
+	}, PlanSnapshot{
+		DeclarationFingerprint: "decl-1", SourceFingerprint: "src-1",
+		PluginLockFingerprint: "lock-1", Permission: "unknown",
+	}
 }
 
 // The projection answers the question the plan's own contract asks: are the
