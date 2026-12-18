@@ -1,0 +1,19 @@
+{
+  "rows.existentials.json": {
+    "demo.line.any_above": {
+      "state": "satisfied",
+      "reason": "witness-in-rows",
+      "coverage": "complete"
+    },
+    "demo.line.any_below": {
+      "state": "not-satisfied",
+      "reason": "counterexample-in-rows",
+      "coverage": "complete"
+    },
+    "demo.line.any_outside": {
+      "state": "satisfied",
+      "reason": "witness-in-rows",
+      "coverage": "complete"
+    }
+  }
+}

@@ -66,8 +66,8 @@ func refuseArgumentError(command string, err error) {
 // parses its own arguments instead of the shared FlagSet.
 var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"plugin-inventory":             {"workspace", "world", "environment", "plugin-lock", "plugin", "diagnose"},
-	"plugin-plan":                  {"workspace", "world", "environment", "action", "plugin", "plugin-lock", "target-lock", "source-index", "package", "signature", "trusted-key", "trusted-keys", "revocations"},
-	"plugin-plan-recheck":          {"plan", "workspace", "world", "package", "plugin-lock", "target-lock", "source-index", "signature", "trusted-key", "trusted-keys", "revocations"},
+	"plugin-plan":                  {"workspace", "world", "environment", "action", "plugin", "plugin-lock", "target-lock", "source-index"},
+	"plugin-plan-recheck":          {"plan", "workspace", "world", "plugin-lock", "target-lock", "source-index"},
 	"plugin-package-sign":          {"package", "publisher", "key", "out", "signed-at"},
 	"plugin-trust-directory":       {"from", "entry", "out", "added-at"},
 	"plugin-revocation-list":       {"from", "revoked-key", "out", "revoked-at"},
@@ -113,7 +113,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 		"expected-data-design-fingerprint",
 		"expected-data-design-candidate-evidence-requirement-fingerprint",
 		"expected-data-design-candidate-review-fingerprint"},
-	"adoption-plan": {"workspace", "observed", "aspect", "previous", "candidate-set"},
+	"adoption-plan": {"workspace", "observed", "aspect", "previous", "candidate-set", "format"},
 	"graph":         {"workspace", "figure", "layout", "width", "height", "padding", "declarations", "graph-op", "to-subject-kind", "to-subject-id", "direction", "depth", "max-depth", "max-paths", "nodes", "subject-kind", "subject-id", "scope", "diagram", "edit", "placement", "layout-ops", "intent"},
 	"version":       {"json"},
 	"validate":      {"workspace", "world", "json"},
@@ -190,7 +190,7 @@ var repeatableFlags = map[string]map[string]bool{
 	"model search":                           {},
 	"model document-draft":                   {"section": true},
 	"business-procedure":                     {},
-	"adoption-plan":                          {"observed": true},
+	"adoption-plan":                          {"observed": true, "format": true},
 	"graph":                                  {"nodes": true},
 	"run-plan":                               {"input": true, "operation-input": true},
 	"external-call":                          {"input": true, "path-param": true, "query-param": true},
@@ -366,7 +366,7 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 	"requirements": {"workspace": true},
 	"adoption-plan": {
 		"workspace": true, "observed": true, "aspect": true, "previous": true,
-		"candidate-set": true,
+		"candidate-set": true, "format": true,
 	},
 	"graph": {
 		"workspace": true, "figure": true, "layout": true,

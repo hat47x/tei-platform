@@ -121,16 +121,11 @@ effect-rule stock.movement.records_on_hand {
 
 `stock.warehouse.stock` と `stock.warehouse.movements` の親キー列（`warehouse_id`）は、Persistence Mapping ではなく Relation Storage が持つ。これは参照Workspaceの `sales.order.lines` と同じ形である。
 
-## 物理制約で強制していない規則（未解決）
+## 関係の一意を物理制約で強制する
 
-`stock.warehouse.stock.sku_unique`（倉庫の中で SKU が一意）は、**宣言だけで、データベースは重複を拒否しない**。`tei validate` が `RULE_PHYSICAL_ENFORCEMENT_UNDECLARED` の警告でこの状態を示す。
+`stock.warehouse.stock.sku_unique`（倉庫の中で SKU が一意）は、**親キー付きの複合一意制約**（`warehouse_id` と `sku`）でデータベースが強制する。Persistence Mapping の `unique stock_items_warehouse_sku_key` がそれを宣言し、`tei desired-schema` の DDL に `UNIQUE ("warehouse_id", "sku")` が出る。`tei validate` はこの規則に `RULE_PHYSICAL_ENFORCEMENT_UNDECLARED` を出さない。同じ倉庫に同じ SKU を入れると `23505`（重複キー）で拒否され、別の倉庫の同じ SKU は通る（2026-12-18に実PostgreSQLで確認）。
 
-強制できない理由は二つある。
-
-1. 倉庫の列（`warehouse_id`）は Relation Storage が持ち、Persistence Mapping の列ではない。TEI の物理一意制約は Persistence Mapping の属性にしか付けられない。
-2. `internal/validation/rule_physical_enforcement.go` の `constraintCovers` は、規則の属性集合と**完全に同じ**集合の一意制約だけを強制済みと認める。`(warehouse_id, sku)` の複合一意制約を付けられても、この判定は「過剰」として受理しない。
-
-SKU 単独の一意制約を付けると、別の倉庫に同じ SKU を持つ正しいデータを拒否してしまう。**意味より厳しい制約を付けてはならない**ので、この規則は未強制のまま残す。参照Workspaceの `sales.order.lines.line_number_unique` も同じ警告を受けており、既知の制約である。
+以前は、SKU 単独の一意制約では別倉庫の正しいデータを拒否してしまうため強制できず、`warehouse_id` を併せた複合一意も「規則の属性と完全一致しない」として強制と認められなかった。親キー付きの複合一意を強制として扱う変更（`a55a8ec5c9`）の後、この規則は強制済みになっている。`stock_ledger_cli_cycle_real_db_test.go` は制約を外すと重複が保存でき、答えが変わることも確かめている（規則の宣言だけでは強制されないという限界の観測）。参照Workspaceの `sales.order.lines.line_number_unique` は物理制約が無く、`tei validate` が `RULE_PHYSICAL_ENFORCEMENT_UNDECLARED` を出す（こちらは未強制のまま）。
 
 ## 受入
 
