@@ -307,6 +307,7 @@ func ownFlagSetHelpCommands() map[string]bool {
 		"notebook":                               true, // notebookFlagSet; the cell grammar is its own
 		"command-catalog":                        true, // dedicated branch; prints the command system
 		"completion":                             true, // dedicated branch; prints a completion script
+		"ael":                                    true, // aelCheckFlagSet / aelVerifyFlagSet
 		"business-procedure":                     true, // businessProcedureFlagSet
 		"collection-save":                        true, // collectionSaveFlagSet
 		"db-introspect":                          true, // dedicated branch

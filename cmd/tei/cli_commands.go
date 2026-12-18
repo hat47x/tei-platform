@@ -18,6 +18,7 @@ var acceptedCommands = []string{
 	"collection-save",
 	"application-release-compatibility",
 	"adoption-plan",
+	"ael",
 	"application-api",
 	"artifact-status",
 	"artifacts",
@@ -106,6 +107,7 @@ var acceptedCommands = []string{
 	"shell",
 	"solution-release-graph",
 	"source-index",
+	"standard-bindings",
 	"three-element",
 	"trace",
 	"type-storage",
@@ -700,6 +702,21 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "\napplying a migration is a write: -confirm must name the database, and -dsn is required with -apply.\nA run with neither -plan nor -workspace with -version only reports what it would do.\n")
 			return out.String()
 		}
+		if command == "ael" {
+			// ael parses its own FlagSet before the shared FlagSet exists, so the
+			// listing is derived from that FlagSet rather than restated by hand.
+			// The prose says what a check reads and what it does not do, because
+			// a report that looked like a build or a test run would claim more
+			// than the command performed.
+			var checkArgs aelCheckArgs
+			fmt.Fprintf(&out, "usage: tei ael check [options]\n")
+			writeFlagHelp(&out, aelCheckFlagSet(&checkArgs), "ael check", nil)
+			var verifyArgs aelVerifyArgs
+			fmt.Fprintf(&out, "\nusage: tei ael verify [options]\n")
+			writeFlagHelp(&out, aelVerifyFlagSet(&verifyArgs), "ael verify", nil)
+			fmt.Fprintf(&out, "\nsubcommands: check, verify\n\ncheck reads one AEL declaration (ael/tei.ael.json by default) and the Go packages under the roots it names, then reports every disagreement: a package no component owns, a package two components own, an import the layer order forbids, an external module go.mod does not pin, a forbidden import or symbol, a convention violation, and a verification condition that is missing. Exit 0 is clean (or warnings only), exit 1 is at least one error at the -fail-on severity, exit 2 is an unusable argument or declaration.\n\nverify runs the verification conditions the declaration states: a test-presence condition checks that the named test exists in the scanned source, and a command condition runs the declared argv in the repository root without a shell and compares the exit code and requested output. Exit 0 is every selected condition passed, exit 1 is at least one failed, exit 2 is an unusable argument or declaration. Verify runs repository code; check never does.\n")
+			return out.String()
+		}
 		if strings.HasPrefix(command, "three-element") {
 			// three-element's subcommands parse their own FlagSets and are
 			// dispatched before the shared FlagSet exists, so they cannot carry
@@ -791,6 +808,7 @@ func printHelp(out io.Writer, fs *flag.FlagSet, command string) {
 // changed dereference cannot leave this map behind.
 var sharedFlagNamesForDispatch = map[string][]string{
 	"dsl":                               {},
+	"standard-bindings":                 {"application", "bindings", "components", "form", "pretty", "workspace"},
 	"application-api":                   {"application", "out", "workspace"},
 	"application-release-compatibility": {"application", "deployment", "state", "version"},
 	"application-screen":                {"application", "command-base", "out", "workspace"},
@@ -844,7 +862,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"relation-query":                    {},
 	"release-graph":                     {"application", "deployment", "state", "version"},
 	"rule-constraint-plan":              {"format", "out", "workspace"},
-	"run-plan":                          {"application", "breakpoint", "business-date", "execute", "grant-env", "holidays", "lifecycle", "operation-input", "output-dsn", "store-confirm", "store-dsn", "period-state-file", "period-states", "run-log", "run-plan", "time-zone", "workspace"},
+	"run-plan":                          {"application", "breakpoint", "business-date", "execute", "grant-env", "holidays", "lifecycle", "lookup-binding", "lookup-document", "lookup-key-template", "lookup-observed-means", "lookup-operation", "operation-input", "output-dsn", "store-confirm", "store-dsn", "period-state-file", "period-states", "run-log", "run-plan", "time-zone", "workspace"},
 	"rename-plan":                       {"apply", "new-name", "subject-id", "subject-kind", "workspace"},
 	"schema-diff":                       {"actual", "desired"},
 	"solution-release-graph":            {"deployment", "solution", "version"},

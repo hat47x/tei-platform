@@ -55,7 +55,7 @@ verified-at: 2026-12-09
 | --- | --- | --- | --- |
 | build-generated-web | manual:build-generated-web | - | 書き換え後のWorkspaceから `tei target -reader -build` で生成する |
 | verify-generated-binary | manual:verify-generated-binary | - | `binaryDigest` と実行ファイルのSHA-256を照合する。不一致なら起動しない |
-| start-generated-web | manual:start-generated-web | - | 検証用DBとループバックで生成アプリを起動する |
+| start-generated-web | manual:start-generated-web | - | 検証用DBとループバックで生成アプリを起動し、`serving on` のアドレスと動作の継続を確認する。エラー終了なら画面確認へ進まない。ポート変更時はURLも合わせる |
 | check-generated-1001 | screen:generated-order-reader | - | 受注1001。新規則名、単価0はsatisfied、数量0はnot-satisfied |
 | check-generated-1002 | screen:generated-order-reader | - | 受注1002。2行とも数量・単価規則が成立 |
 | check-generated-1003 | screen:generated-order-reader | - | 受注1003。No rows. を確認。全件性の証明とはしない |

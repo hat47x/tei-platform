@@ -9,6 +9,7 @@ import (
 	"tei/internal/database/persistence"
 	"tei/internal/driver"
 	"tei/internal/environment"
+	"tei/internal/query"
 	"tei/internal/realization"
 	"tei/internal/workspace"
 )
@@ -76,6 +77,11 @@ type ReaderCoverage struct {
 	PhysicalTable  string
 	// DeclaredColumns are the persistence columns the table must hold.
 	DeclaredColumns []string
+	// KeyAttributes are the Attributes the persistence mapping names as
+	// identifying a row. The screen shows them beside the display position, so
+	// a person can match a row to the key the command line prints. It is empty
+	// when the mapping states no primary key.
+	KeyAttributes []core.CanonicalID
 }
 
 // ReaderInput is one parameter the SQL takes and the input that fills it.
@@ -188,6 +194,48 @@ func resolveReaders(loaded workspace.Result) ([]Reader, error) {
 	return readers, nil
 }
 
+// readerKeyAttributes names the Attributes the persistence mapping uses to
+// identify a row of targetData in the given database.
+//
+// A row's identity does not depend on whether this read covers the whole
+// relation: a filtered read is exactly where a person most needs the key, because
+// the list is already known to be incomplete and the display position cannot
+// stand in for the entity. The key columns are therefore read from the mapping
+// before the coverage verdict can return.
+//
+// A key is usable only when the mapping is declared once, has a physical table,
+// names a non-empty key, and this read fills every Attribute that key is made of.
+// A part of a composite key identifies nothing, so it is not shown as one, and an
+// Attribute the read did not fetch is never invented.
+func readerKeyAttributes(loaded workspace.Result, database core.CanonicalID, targetData core.CanonicalID, columns []query.ResultColumnMapping) []core.CanonicalID {
+	var mapping *persistence.Mapping
+	for i := range loaded.World.Persistence {
+		candidate := &loaded.World.Persistence[i]
+		if candidate.Database != database || candidate.SemanticData != targetData {
+			continue
+		}
+		if mapping != nil {
+			return nil
+		}
+		mapping = candidate
+	}
+	if mapping == nil || mapping.Table == "" || len(mapping.PrimaryKey) == 0 {
+		return nil
+	}
+	fills := map[core.CanonicalID]bool{}
+	for _, column := range columns {
+		if column.Attribute != "" {
+			fills[column.Attribute] = true
+		}
+	}
+	for _, key := range mapping.PrimaryKey {
+		if !fills[key] {
+			return nil
+		}
+	}
+	return append([]core.CanonicalID(nil), mapping.PrimaryKey...)
+}
+
 // resolveReaderCoverage resolves what the Workspace says about whether this
 // reader returns every row of its header-detail relation, using the shared
 // qualifier in internal/driver. It returns nil when the Workspace declares no
@@ -257,6 +305,12 @@ func resolveReaderCoverage(loaded workspace.Result, sqlReading realization.Contr
 	if qualification.Complete {
 		out.Status = "complete"
 	}
+	// The key is read from the mapping, not from the coverage verdict, so a
+	// filtered read still lets a person bind a displayed row to the entity.
+	if keys := readerKeyAttributes(loaded, binding.Target.Database, targetData,
+		sqlReading.ResultColumns); len(keys) != 0 {
+		out.KeyAttributes = keys
+	}
 	if !qualification.Complete {
 		return out
 	}
@@ -290,6 +344,8 @@ func resolveReaderCoverage(loaded workspace.Result, sqlReading realization.Contr
 			out.DeclaredColumns = append(out.DeclaredColumns, column.Column)
 		}
 	}
+	// The key is set above, before the coverage verdict can return, so a partial
+	// read keeps it too. It is not repeated here.
 	return out
 }
 
@@ -397,16 +453,38 @@ func (r Resources) ChooseReader(rules []Rule) (Reader, error) {
 // fillsAll reports whether this reader maps a column for every needed
 // Attribute.
 func (r Reader) fillsAll(needed map[core.CanonicalID]bool) bool {
-	filled := map[core.CanonicalID]bool{}
-	for _, column := range r.Columns {
-		filled[column.Attribute] = true
-	}
+	filled := r.filledAttributes()
 	for attribute := range needed {
 		if !filled[attribute] {
 			return false
 		}
 	}
 	return true
+}
+
+// filledAttributes indexes the mapped columns once per coverage check, so
+// checking multiple required attributes does not rescan every result column.
+func (r Reader) filledAttributes() map[core.CanonicalID]bool {
+	filled := map[core.CanonicalID]bool{}
+	for _, column := range r.Columns {
+		filled[column.Attribute] = true
+	}
+	return filled
+}
+
+// unfilledAttributes names the needed Attributes this reader does not map a
+// column for, in a stable order. A refusal that names them tells the author
+// which Query to fix; one that does not leaves them to guess.
+func (r Reader) unfilledAttributes(needed map[core.CanonicalID]bool) []string {
+	filled := r.filledAttributes()
+	var missing []string
+	for attribute := range needed {
+		if !filled[attribute] {
+			missing = append(missing, string(attribute))
+		}
+	}
+	sort.Strings(missing)
+	return missing
 }
 
 // ReaderByID chooses the named reader, refusing when it is not declared or
@@ -466,12 +544,12 @@ func (r Resources) ChooseNamedReader(rules []Rule, readerID string) (Reader, err
 			if reader.ID != readerID {
 				continue
 			}
-			if !reader.fillsAll(needed) {
-				return Reader{}, fmt.Errorf("the named reader %s does not fill every Attribute the selected Rules read",
-					readerID)
+			if missing := reader.unfilledAttributes(needed); len(missing) != 0 {
+				return Reader{}, fmt.Errorf("the named reader %s does not fill every Attribute the selected Rules read: %s",
+					readerID, strings.Join(missing, ", "))
 			}
 			return reader, nil
 		}
 	}
-	return Reader{}, fmt.Errorf("the named reader %s is not declared by this Workspace", readerID)
+	return Reader{}, readerNotDeclared(r, readerID)
 }

@@ -32,7 +32,7 @@
 - ファイル名は必ず `index.tei.md`。`semantic` 配下に置きます。
 - 印の直後に、`item` と `value` の 2 列の表を置きます。
 - `title` と `summary` は必須です。`entry` は最初に読む文書、`requires` は別の単位への依存です。
-- `entry` は索引のあるディレクトリからの相対パスで、自分の所有する文書だけを書きます。
+- `entry` は索引のあるディレクトリからの相対パスで、自分の所有する文書だけを書きます。**省略できます。** 省略した場合、この単位が所有する文書をパス順に読む既定の順序になり、`derived: true` として投影されます。所有ファイルの列挙を索引へ書き写す必要はありません。
 
 この索引を一枚足すと、`semantic/sales` のファイルは `sales` が所有し、それ以外のファイルは「まだ索引の無いファイル」として残ります。警告は、索引を持つソースルートの中だけに出ます。
 
@@ -82,6 +82,7 @@ semantic/
 ```text
 tei project-index -workspace <work-dir>
 tei project-index -workspace <work-dir> -format text
+tei project-index -workspace <work-dir> -format markdown
 ```
 `-format text` は、端末でそのまま読める入口の一覧です。
 ```text
@@ -137,10 +138,56 @@ tei project-index -workspace <work-dir> -trace sales -format text
 - `-trace` を省略すると全体を表示します。明示的な空文字は終了コード2で拒否します。
 - 未知の feature ID は、空の地図ではなく `PROJECT_INDEX_FEATURE_UNKNOWN`（終了コード1）で返します。存在しない単位を作りません。
 - `-trace` と `-format text` の組は、同じ `Trace` を端末向けに書くだけです。第二の計算ではありません。
-- `incoming` は選択したフィーチャを宛先とする `kind: feature` の辺だけです。所有する意味IDへの `kind: subject` の参照を逆引きした全利用者一覧ではありません。`outgoing` はそのフィーチャを始点とする既存の辺です。
+- `incoming` は選択したフィーチャを宛先とする `kind: feature` の辺だけです。`outgoing` はそのフィーチャを始点とする既存の辺です。
+- `declares` は所有ファイルが Source Index で宣言している意味ID、`readers` はその意味を読む `usage` などの参照です。**変更範囲はこの Load の Source Index が観測した参照だけ**で、決定表の `decision of` の印、散文、生成物、実行時の Consumer は含みません。空は「読まれていない」ではなく「Source Index に参照が無い」と読みます。
 - 参照は宣言とこの Load の Source Index の観測だけです。実行時に依存が満たされた証明ではありません。
 
 この投影は「どこから読むか」を答えます。実装済み・検証済み・実行時に依存が満たされることは答えません。それらは `tei validate`、`tei status`、実際の実行と、別の検証根拠で確かめます。
+
+### README に差し込む
+
+`-format markdown` は、README にそのまま置ける独立した節を返します。
+
+```markdown
+<!-- project-index:start -->
+## 設計資産の読み順
+
+- [設計資産](semantic/index.tei.md) — 販売と顧客の意味をまとめた作業領域の入口。
+  - [顧客](semantic/customer/index.tei.md) — 顧客の識別子と名前の意味。
+    - 最初に読む: [semantic/customer/customer.tei.md](semantic/customer/customer.tei.md)
+<!-- project-index:end -->
+```
+
+- 開始・終了マーカーの間だけを丸ごと差し替えられます。周りの散文は触りません。
+- リンクは**作業領域のルートからの相対パス**です。README を別のディレクトリへ置く場合は、リンクの基準を読み手が調整してください。
+- 見出しは `## 設計資産の読み順` で、README-BDD の BDD 節とは別の見出しです。同じ README に併存させる前提で、BDD の節探索にこの節を BDD として読ませません。README-BDD 側の実装（#8817）との結合試験はまだ行っていません。
+- 生成した節は投影です。索引を直したら再生成し、古い節を残さないでください。
+
+### 記録した地図と比べる
+
+```text
+tei project-index -workspace <work-dir> > project-index.json
+tei project-index -workspace <work-dir> -recorded project-index.json
+```
+
+`-recorded` は、記録した地図と現在の投影を比べ、`status` を `current` か `stale` で返します。差分は `workspace-identity-moved`、`feature-added`、`feature-removed`、`feature-moved`、`source-added`、`source-removed`、`entry-added`、`entry-removed`、`entry-modified`、`requires-changed` です。
+
+```json
+{
+  "status": "current",
+  "workspace": {"checked": true, "matched": true},
+  "recorded": {"features": 3, "managedFiles": 6},
+  "current": {"features": 3, "managedFiles": 6},
+  "drifts": [],
+  "remediation": {"candidates": [], "note": "..."},
+  "unchecked": ["source-content-moved: ...", "references: ..."]
+}
+```
+
+- `status: stale` は成功（終了コード0）です。失敗と現在性の差を混ぜないため、呼び出し側が `status` を見て判断します。
+- 記録側に `workspace` が無い場合は `workspace.checked:false` とし、所属を確立したとは書きません。
+- 地図は**パスを持ち、バイト指紋を持ちません**。同じパスの中身だけが変わった場合は検出しないため、`source-content-moved` は `unchecked` に残します。バイトの現在性は `tei source-status` が担当します。
+- 候補は `refresh-recorded-project-index` だけで、記録の書き換え・Sourceの変更・Consumerの読取りは行いません。
 
 ## 直すときの目安
 
@@ -162,5 +209,5 @@ tei project-index -workspace <work-dir> -trace sales -format text
 - 索引は意味の正本ではありません。Data・Rule・Operator は従来どおり各 Source に書きます。
 - 索引の散文と表が食い違うとき、機械が読むのは表だけです。散文は入口の説明として書きます。
 - `summary` は「この単位が何のためか」を一文で書きます。ファイル名の言い換えでは、初見者は選べません。
-- `entry` の順序は、著者が意図した読み順です。順序を変えると `startHere` も変わります。
+- `entry` の順序は、著者が意図した読み順です。順序を変えると `startHere` も変わります。既定のパス順で足りるときは `entry` を書かず、所有から導出させます。順序自体が設計判断のときだけ書きます。
 - 索引を足しても、既存の `*.tei.md` の意味は変わりません。`tei validate` の結果が同じであることを確かめてから次へ進みます。

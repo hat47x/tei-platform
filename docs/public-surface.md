@@ -27,19 +27,7 @@ go build -o tei ./cmd/tei
 ./tei validate -workspace reference/workspace -json
 ```
 
-`tei commands` は**すべてのコマンドの一覧ではありません**。既定の `scope` が `selected-read-only-commands` の場合は、読み取り専用として公開している操作の一覧です。全dispatch語は `tei commands -all`（`tei.cli.discovery/v1`）と `tei command-catalog`（`tei.cli.command-catalog/v0`、名前空間・動詞・型付き出力・終了コード表）で読めます。各コマンドの引数は `tei <command> -h`、名前空間ごとの語の一覧は `tei help <namespace>`（例: `tei help plugin`）で確認してください。
-
-補完は `tei completion bash|zsh|fish|powershell` が `tei command-catalog` から生成します。コマンド語・flag名・広告された閉じた値集合（`argumentValues`）を提案し、バイナリが受け付けない語は提案しません。`-flag=value` の1語形では `=` の後ろの値を同じ集合から提案します。先頭2語より深い名前空間綴り（`plugin package verify` など）の語・flag位置は、4 shellすべてが同じクエリAPIへ委ねます。ファイル引数は台帳が列挙しないため、クエリに答えが無い位置を各shell自身のファイル補完へ委ねます。プロセス境界しかない道具は `tei completion -complete <word> [-- <typed...>]` で同じ候補を1行1件で得られます。MCP参照Adapterは `-command-catalog` を渡すとtoolの説明・入力schema（`argumentConstraints` の型・最小・最大を含む）・応答schemaVersion・名前空間の一行説明を、Studioは `CommandPalette` でread-onlyコマンド面と名前空間説明を台帳から導出してbootstrapのコマンドパレットに表示します（#3420。Workbenchの補完接続は未実装）。MCPのusage errorはJSON-RPC errorの`data.failureCode`にCLIと同じ`INVALID_ARGUMENT`を載せます。
-
-台帳の名前空間＋動詞の綴りもargvで受け付けます。`tei plugin lock` は `tei plugin-lock`、`tei database introspect` は `tei db-introspect` と同じコマンドです。台帳・help・補完・履歴の正本は平坦な名前のままで、名前空間だけを打って `-h` を付けると（`tei plugin -h`）その名前空間の一覧になります。
-
-`tei shell -script <file>` は、`tei` のコマンドを並べた各行を同じバイナリで実行し、`-workspace`／`-application` を宣言が受理するコマンドへ補った上で、実行した行を `-history` に再生可能なscriptとして書き出します（#6920のbatch reference。UTF-8 BOM付きのscript/stdinも受け付けます。session server・読込みキャッシュ・対話clientは未実装）。
-
-mainが追加した `plugin-package-sign`・`plugin-trust-directory`・`plugin-revocation-list` は、読み取り専用の正準文書作成・署名の入口として `tei commands`（v0 discovery）と台帳に載ります。`collection-save` は業務データを書く入口なので既定の discovery には載せず、`tei command-catalog` と `tei commands -all` に未広告command（effect: write）としてflags付きで載ります。
-
-`tei dsl` はDSL Surfaceのread-only観測路です（P0-4、reference `tei-dsl-surface`）。`tei shell` はDSLの `:commands` を解釈しません。`tei dsl` は既定の `tei commands`（JSON契約）には載らず、`tei command-catalog` と `tei commands -all` に未広告commandとしてflags付きで載ります。`tei dsl` のCLI終了コードは上記の終了コード規約（0=満足、1=否定、2=引数・入力・source error）に従います。
-
-終了コードはLinuxの慣行に合わせます。0は成功、1は実行できたが答えが否定（不成立・対象なし・staleなど）または実行時失敗、2は呼出し側のargv・入力・workspaceが使えない、3は定期検査がnot currentです。失敗時の `error.code` と終了コードの対応は `tei command-catalog` の `exitCodes` に一覧があります。
+`tei commands` は**すべてのコマンドの一覧ではありません**。既定の `scope` が `selected-read-only-commands` の場合は、読み取りや事前確認に使える入口を選んだ一覧です。同じコマンドのすべての実行モードが読み取り専用とは限りません。全dispatch語は `tei commands -all`（`tei.cli.discovery/v1`）と `tei command-catalog`（`tei.cli.command-catalog/v0`、名前空間・動詞・型付き出力・終了コード表）で読めます。各コマンドの引数は `tei <command> -h`、名前空間ごとの語の一覧は `tei help <namespace>`（例: `tei help plugin`）で確認してください。
 
 `tei -h` と `tei help` は全体のヘルプを標準出力へ出して終了コード0を返します（[#6612](https://github.com/hat47x/tei-platform/issues/6612)）。新しい作業領域を作る場合は `tei init -h` を参照してください。
 
@@ -62,13 +50,176 @@ TEIの共通Hostなしで実行できること、生成したソースを別の�
 ## よくある誤解
 
 - **「`core/` が公開パッケージだ」**: `core/` は `internal/` の外にありますが、外部向けの安定した API として設計されたものではありません。互換性の約束もありません。
-- **「`tei commands` が全機能の一覧だ」**: 読み取り専用として公開している操作の一覧です。`effect: "read-only"` は正本の意味を変更しないことを示しますが、ファイルを一切書かないという意味ではありません。ファイルへの書き込みを避けるには `writeFlags` も確認してください。読み取り専用であることは、外部への情報開示が許可されていることを意味しません。
+- **「`effect: "read-only"` ならどの引数でも書き込まない」**: 一覧が対象とする読取り・事前確認の範囲の説明です。すべての引数の組合せが無書き込みであることや、情報開示・実行の許可は表しません。`writeFlags` はファイルを書き得るフラグを示す任意欄です。欄の省略だけでは無書き込みと判断せず、実行モードと引数も確認してください。例えば `run-plan` は既定でプレビューを返し、`-run-log` を渡しても既存ログを読むだけです。`-execute` ではログを書き得ます。実DBへの反映には別の明示指定と確認が必要です。
 - **「MCP アダプタが製品の入口だ」**: 参照実装です。`internal/operations` を CLI と同じ形で呼ぶ薄い層で、第二の解釈や権限モデルを作りません。
 - **「生成物を使うにはTEIが必要だ」**: TEIの共通Hostを前提としないことが設計方針です。外部でのビルド・保守の確認範囲は上記のとおりです。
 
 ## 将来
 
 外部のGoプログラムから使えるSDKを出すかは、**決まっていません**。決まっているのは、CLI・MCP・HTTP API・Web・Desktopで共通の操作契約を使うという方針（[ADR-0048](../plan/adr/0048-shared-application-api-and-transport-adapters.md)、[#3419](https://github.com/hat47x/tei-platform/issues/3419)）です。SDKはその一つの入口になり得ますが、この文書はその約束をしません。
+
+## 振る舞い仕様（README駆動BDD）
+
+この節は、上の入口の約束を**実行可能な例**で固定する。外部の道具や生成AIは、ここに書いた戻りを `tei` の契約として読んでよい。方法と限界は[README駆動BDD](readme-driven-bdd.md)を参照する。次のコマンドで検査する。
+
+```bash
+go run ./tools/readme-bdd -readme docs/public-surface.md
+```
+
+例は `go run ./cmd/tei` で起動する。この文書が示す `./tei`（ビルド済みバイナリ）と同じ引数で、同じ応答を返す。`go run` は子プロセスの非0終了を終了コード1に写すため、**終了コードの値そのものは固定せず、非0であることだけを固定する**。
+
+`world` の生JSONや `commands` の一覧、`help` のテキストは封筒形式とは別の契約です。`ok: true` でも警告が残る場合があり、終了コードだけから業務上の意味を判断しません。
+
+| 制約ID | 業務上の制約 | 独立Expectedの由来 |
+| --- | --- | --- |
+| E1 | 封筒形式を宣言するJSON入口は、`schemaVersion` と `ok` を返す。成功だけでなく拒否時の `ok` と終了状態も確認する | 本節「`tei` コマンドを外部から使う」と[CLI JSON出力の契約](../plan/design/CLI_JSON_OUTPUT_CONTRACT_2026-10.md)。2026-12-15に `version -json` と `validate -workspace reference/workspace -json` で実測。`version -json -x` の拒否は同契約の #6961 と `TestVersionCommandRejectsUnknownArguments` に基づく |
+| E2 | `tei commands` は全コマンド一覧ではない。`validate` の必須引数・`effect`・`schemaVersion` と、`view` の必須フラグ・`effect`・ファイルを書き得るフラグ（`writeFlags`）を案内する | 本節「よくある誤解」と[CLI JSON出力の契約](../plan/design/CLI_JSON_OUTPUT_CONTRACT_2026-10.md)、実測（`scope`・`validate`・`view` の各欄、2026-12-15） |
+| E3 | `tei help` は全体のヘルプを標準出力へ出し、終了コード0で終わる | 本節の記述と #6612（2026-12-15実測: 標準出力15行・終了コード0） |
+| E4 | 未知のコマンドは受理されず、標準出力へ結果を出さない | 本節「よくある誤解」の裏返しと実測（2026-12-15: 標準出力0行・stderrが未知の名前を名指す） |
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "E1-version-envelope",
+  "constraint": "E1",
+  "kind": "normal",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "version", "-json"],
+  "timeoutSeconds": 180,
+  "expect": {
+    "exitCode": 0,
+    "stdoutJSONSubset": {
+      "schemaVersion": "tei.cli.version/v1",
+      "ok": true,
+      "result": {
+        "schemaVersion": "tei.cli.version/v0",
+        "effect": "read-only"
+      }
+    }
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "E1-validate-envelope",
+  "constraint": "E1",
+  "kind": "normal",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "validate", "-workspace", "reference/workspace", "-json"],
+  "timeoutSeconds": 300,
+  "expect": {
+    "exitCode": 0,
+    "stdoutJSONSubset": {
+      "schemaVersion": "tei.cli.validate/v0",
+      "ok": true
+    }
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "E1-version-refusal-envelope",
+  "constraint": "E1",
+  "kind": "error",
+  "cwd": ".",
+  "argv": [
+    "go",
+    "run",
+    "./cmd/tei",
+    "version",
+    "-json",
+    "-x"
+  ],
+  "timeoutSeconds": 180,
+  "expect": {
+    "exitNonZero": true,
+    "stdoutJSONSubset": {
+      "schemaVersion": "tei.cli.version/v1",
+      "ok": false,
+      "error": {
+        "code": "INVALID_ARGUMENT"
+      }
+    }
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "E2-commands-discovery",
+  "constraint": "E2",
+  "kind": "normal",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "commands"],
+  "timeoutSeconds": 180,
+  "expect": {
+    "exitCode": 0,
+    "stdoutJSONSubset": {
+      "schemaVersion": "tei.cli.discovery/v0",
+      "scope": "selected-read-only-commands"
+    },
+    "stdoutJSONArrayContains": [
+      {
+        "path": "commands",
+        "match": {
+          "name": "validate",
+          "effect": "read-only",
+          "required": ["exactly one of -workspace or -world"],
+          "requiredFlags": ["workspace", "world"],
+          "schemaVersion": "tei.cli.validate/v0"
+        }
+      },
+      {
+        "path": "commands",
+        "match": {
+          "name": "view",
+          "effect": "read-only",
+          "requiredFlags": ["workspace", "application"],
+          "writeFlags": ["-operation-log", "-lifecycle-state"]
+        }
+      }
+    ]
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "E3-help-is-success",
+  "constraint": "E3",
+  "kind": "boundary",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "help"],
+  "timeoutSeconds": 180,
+  "expect": {
+    "exitCode": 0,
+    "stdoutContains": ["usage: tei ", "Run a command with `-h` to read its own flags"]
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "E4-unknown-command-is-not-accepted",
+  "constraint": "E4",
+  "kind": "error",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "definitely-unknown-command"],
+  "timeoutSeconds": 180,
+  "expect": {
+    "exitNonZero": true,
+    "stdoutEmpty": true,
+    "stderrContains": ["unknown command", "definitely-unknown-command"]
+  }
+}
+```
 
 ## 関連する文書
 

@@ -120,6 +120,11 @@ jobs:
 
       - name: 正規の全体健全性確認を実行
         shell: bash
+        env:
+          # AEL's command verification conditions run repository code. The CI
+          # runner can execute them, so this job opts in; a local health check
+          # without the variable records them as unrun instead.
+          TEI_AEL_VERIFY: '1'
         run: |
           set -euo pipefail
           go version

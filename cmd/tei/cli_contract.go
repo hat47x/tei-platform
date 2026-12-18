@@ -153,6 +153,7 @@ func commandCatalog() cliCommandCatalog {
 		reaEvidenceCommandDecl.record(),
 		adoptionPlanCommandDecl.record(),
 		graphCommandDecl.record(),
+		aelCommandDecl.record(),
 	}
 	fillFlagNameSets(commands)
 	fillSubcommandSets(commands)
