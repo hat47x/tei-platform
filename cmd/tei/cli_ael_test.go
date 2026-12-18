@@ -224,7 +224,7 @@ func TestAELCheckRefusesUnusableInput(t *testing.T) {
 // that the repository actually satisfies, and demands the check notice.
 //
 // The broken rule is chosen to be one the repository relies on today:
-// removing the domain→reference allowed edge must surface the
+// removing the domain竊池eference allowed edge must surface the
 // AEL_FORBIDDEN_DEPENDENCY that edge was written to permit.
 func TestAELCheckFiresOnThisRepository(t *testing.T) {
 	declarationPath := filepath.Join("..", "..", "ael", "tei.ael.json")
@@ -293,5 +293,100 @@ func TestAELCheckFiresOnThisRepository(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("broken report has no AEL_FORBIDDEN_DEPENDENCY: %+v", report.Findings)
+	}
+}
+
+// TestAELCheckAppliesToAnotherRepositorysGoModule fixes the user-facing
+// contract for generality: the same declaration format checks a repository whose
+// go.mod declares a module other than "tei", and a differently named declaration
+// file is usable through -declaration. The fixture is forbidden once and
+// permitted once, so exit 0 cannot come from treating the import as external.
+func TestAELCheckAppliesToAnotherRepositorysGoModule(t *testing.T) {
+	const module = "example.com/customer-app"
+	root := t.TempDir()
+	files := map[string]string{
+		"go.mod":            "module " + module + "\n\ngo 1.26.0\n",
+		"svc/svc.go":        "package svc\n",
+		"shared/shared.go":  "package shared\n\nfunc Value() int { return 1 }\n",
+		"svc/use_shared.go": "package svc\n\nimport \"" + module + "/shared\"\n\nvar _ = shared.Value\n",
+	}
+	for relative, content := range files {
+		full := filepath.Join(root, filepath.FromSlash(relative))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatalf("create fixture dir: %v", err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatalf("write fixture %s: %v", relative, err)
+		}
+	}
+	declaration := filepath.Join(root, "config", "architecture.ael.json")
+	strict := `{
+	  "version": "tei.ael/v0",
+	  "name": "customer",
+	  "roots": ["."],
+	  "components": [
+	    {"id": "svc", "layer": "low", "paths": ["svc"]},
+	    {"id": "shared", "layer": "high", "paths": ["shared"]}
+	  ],
+	  "dependencies": {"layers": [{"id": "low", "mayDependOn": []}, {"id": "high", "mayDependOn": []}]}
+	}`
+	permitted := `{
+	  "version": "tei.ael/v0",
+	  "name": "customer",
+	  "roots": ["."],
+	  "components": [
+	    {"id": "svc", "layer": "low", "paths": ["svc"]},
+	    {"id": "shared", "layer": "high", "paths": ["shared"]}
+	  ],
+	  "dependencies": {
+	    "layers": [{"id": "low", "mayDependOn": []}, {"id": "high", "mayDependOn": []}],
+	    "allowedEdges": [{"from": "svc", "to": "shared", "reason": "declared customer edge"}]
+	  }
+	}`
+	if err := os.MkdirAll(filepath.Dir(declaration), 0o755); err != nil {
+		t.Fatalf("create declaration dir: %v", err)
+	}
+	if err := os.WriteFile(declaration, []byte(strict), 0o644); err != nil {
+		t.Fatalf("write strict declaration: %v", err)
+	}
+
+	var strictOut bytes.Buffer
+	code, err := runAELCheckCommand([]string{"-root", root, "-declaration", declaration}, &strictOut)
+	if err != nil {
+		t.Fatalf("check a foreign Go module: %v", err)
+	}
+	if code != 1 {
+		t.Fatalf("strict exit=%d out=%s, want 1 for the forbidden import", code, strictOut.String())
+	}
+	var report ael.Report
+	if err := json.Unmarshal(strictOut.Bytes(), &report); err != nil {
+		t.Fatalf("strict report is not JSON: %v\n%s", err, strictOut.String())
+	}
+	found := false
+	for _, finding := range report.Findings {
+		if finding.Code == "AEL_FORBIDDEN_DEPENDENCY" && finding.File == "svc/use_shared.go" && finding.Line == 3 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("strict report does not name the forbidden import: %+v", report.Findings)
+	}
+
+	if err := os.WriteFile(declaration, []byte(permitted), 0o644); err != nil {
+		t.Fatalf("write permitting declaration: %v", err)
+	}
+	var permittedOut bytes.Buffer
+	code, err = runAELCheckCommand([]string{"-root", root, "-declaration", declaration}, &permittedOut)
+	if err != nil {
+		t.Fatalf("check the permitted declaration: %v", err)
+	}
+	if code != 0 {
+		t.Fatalf("permitted exit=%d out=%s, want 0 once the edge is declared", code, permittedOut.String())
+	}
+	if err := json.Unmarshal(permittedOut.Bytes(), &report); err != nil {
+		t.Fatalf("permitted report is not JSON: %v\n%s", err, permittedOut.String())
+	}
+	if report.Status != "clean" || report.Summary.Packages != 2 {
+		t.Fatalf("permitted report status=%s packages=%d, want clean over both packages", report.Status, report.Summary.Packages)
 	}
 }
