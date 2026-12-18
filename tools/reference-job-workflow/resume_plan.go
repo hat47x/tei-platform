@@ -1,6 +1,8 @@
 package jobflow
 
 import (
+	"encoding/json"
+	"os"
 	"sort"
 	"strings"
 )
@@ -45,6 +47,21 @@ type PendingResolutionDetail struct {
 	Detail      string         `json:"detail,omitempty"`
 	Outputs     []OutputRecord `json:"outputs,omitempty"`
 	EKITaskID   string         `json:"ekiTaskId,omitempty"`
+	// FanoutItems summarises the aggregate record of a fan-out step, so an
+	// operator sees how many items succeeded, failed or never ran before
+	// deciding how to resolve the step.
+	FanoutItems *FanoutPendingCounts `json:"fanoutItems,omitempty"`
+}
+
+// FanoutPendingCounts is the item count summary of one fan-out step's
+// aggregate. The aggregate remains the evidence; these are counts for a reader.
+type FanoutPendingCounts struct {
+	Total     int `json:"total"`
+	Executed  int `json:"executed"`
+	Succeeded int `json:"succeeded"`
+	Failed    int `json:"failed"`
+	Unknown   int `json:"unknown"`
+	NotRun    int `json:"notRun"`
 }
 
 // pendingResolutionDetails maps the pending step names to the recorded fields.
@@ -77,9 +94,37 @@ func pendingResolutionDetails(spec Spec, prior RunRecord, options Options) []Pen
 				break
 			}
 		}
+		if record.Kind == KindFanout {
+			detail.FanoutItems = fanoutPendingCounts(record)
+		}
 		details = append(details, detail)
 	}
 	return details
+}
+
+// fanoutPendingCounts reads the aggregate a fan-out step already observed. It
+// only summarises what the record carries; an unreadable aggregate returns nil
+// and the detail keeps the raw output record for a human.
+func fanoutPendingCounts(record StepRecord) *FanoutPendingCounts {
+	for _, output := range record.Outputs {
+		if output.Name != "items" || output.Path == "" || output.Error != "" {
+			continue
+		}
+		raw, err := os.ReadFile(output.Path)
+		if err != nil {
+			return nil
+		}
+		var aggregate FanoutItemsReport
+		if err := json.Unmarshal(raw, &aggregate); err != nil {
+			return nil
+		}
+		return &FanoutPendingCounts{
+			Total: aggregate.Total, Executed: aggregate.Executed,
+			Succeeded: aggregate.Succeeded, Failed: aggregate.Failed,
+			Unknown: aggregate.Unknown, NotRun: aggregate.NotRun,
+		}
+	}
+	return nil
 }
 
 // PreviewResume computes the resume decision for the recorded attempt. It

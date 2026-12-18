@@ -256,6 +256,11 @@ func runResumePreview(options jobflow.Options, asJSON bool, stdout, stderr io.Wr
 			if len(detail.Outputs) > 0 {
 				hints = append(hints, fmt.Sprintf("outputs=%d", len(detail.Outputs)))
 			}
+			if detail.FanoutItems != nil {
+				hints = append(hints, fmt.Sprintf("items=%d/%d unknown=%d not-run=%d",
+					detail.FanoutItems.Succeeded, detail.FanoutItems.Total,
+					detail.FanoutItems.Unknown, detail.FanoutItems.NotRun))
+			}
 			fmt.Fprintf(stdout, "  lookup   %s %s\n", detail.StepID, strings.Join(hints, " "))
 		}
 		if report.Error != nil {
