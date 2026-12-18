@@ -94,8 +94,10 @@ type ImportRef struct {
 // The module path is read from the scanned repository's go.mod rather than from
 // a module name compiled into this checker. AEL runs against the repository it
 // is pointed at — TEI itself, a Plugin module, or a customer's own code — so the
-// module path is graph evidence. Naming one repository's module here would make
-// the checker applicable to exactly that repository.
+// module path is graph evidence. A declaration that pins Document.Module is
+// checked against it; a declaration that does not stays generic. Naming one
+// repository's module in the checker itself would make AEL applicable to exactly
+// that repository.
 func Scan(root string, doc *Document) (*Graph, error) {
 	absolute, err := filepath.Abs(root)
 	if err != nil {
@@ -104,6 +106,10 @@ func Scan(root string, doc *Document) (*Graph, error) {
 	module, modules, err := readGoMod(absolute)
 	if err != nil {
 		return nil, err
+	}
+	if doc.Module != "" && doc.Module != module {
+		return nil, fmt.Errorf("ael: declaration %q was written for module %q; the checked go.mod declares %q",
+			doc.Name, doc.Module, module)
 	}
 
 	roots := make([]string, 0, len(doc.Roots))
