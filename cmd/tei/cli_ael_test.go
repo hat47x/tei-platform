@@ -190,6 +190,43 @@ func TestAELVerifyReportsFailure(t *testing.T) {
 	}
 }
 
+// TestAELVerifyTextNamesTheJudgedRepository fixes the human rendering of
+// verify: a reader must be able to see which module and scan scope the executed
+// conditions were exercised against. The skipped/read nested-module lines are
+// part of that scope.
+func TestAELVerifyTextNamesTheJudgedRepository(t *testing.T) {
+	var out bytes.Buffer
+	writeAELVerifyText(&out, ael.VerifyReport{
+		Kind:   ael.VerifyKind,
+		Root:   "fixture",
+		Module: "example.com/acme-orders",
+		Declaration: ael.DeclarationRef{
+			Path: "ael/fixture.json", Digest: "sha256:00", Name: "fixture",
+		},
+		Scope: ael.ScanScope{
+			Roots:             []string{"."},
+			Files:             42,
+			NestedModules:     []string{"fixtures"},
+			ReadNestedModules: []string{"plugin/extra"},
+		},
+		Summary: ael.VerifySummary{Total: 1, Passed: 1},
+		Status:  ael.VerifyPassed,
+		Results: []ael.VerificationRun{},
+	})
+	text := out.String()
+	for _, wanted := range []string{
+		"module=example.com/acme-orders",
+		"scope: roots=. files=42",
+		"nested-modules-not-scanned: fixtures",
+		"nested-modules-read: plugin/extra",
+		"verifications=1 passed=1",
+	} {
+		if !strings.Contains(text, wanted) {
+			t.Fatalf("verify text does not contain %q:\n%s", wanted, text)
+		}
+	}
+}
+
 // TestAELIsAdvertisedInTheReadOnlyCatalogue fixes the discovery contract: the
 // command that checks the repository's own architecture is discoverable by the
 // same `tei commands` document every other read-only command uses.
