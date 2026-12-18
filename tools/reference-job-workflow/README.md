@@ -63,6 +63,7 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-observe -submission <run>/
 | `runKey` | `fixed`（同じ値）か `business-date`（occurrence の現地日付）。同じキーの実行は一つの run として扱い、再開判定はこのキーで引く |
 | `schedule` | `manual`・`interval`（`every` と `timeZone` が必須）・`daily`（`at` と必須の `timeZone`）・`cron`（5欄の式と必須の `timeZone`）。`catchUp` は取りこぼした occurrence を全部実行する（既定は最新だけ）。`overlap` は `forbid`（既定、ロックを取る）か `allow` |
 | `dependsOn` | 依存する step ID。循環・未知の ID は設計時に拒否 |
+| `limits.maxParallel` | 省略・`0`・`1` は直列。`2..32` は依存レベル内の局所並列上限。値は定義 digest に含まれ、再開時の変更は `DEFINITION_CHANGED` |
 | step `kind` | `etl`・`command`・`tei`・`eki` |
 | `outputs` | その step が作るはずのファイル。無い・digest が変わった場合は verify が問題として名指す |
 
@@ -79,12 +80,15 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-observe -submission <run>/
 ## 実行と journal
 
 - 実行は `runDirRoot/<runKey>/attempt-<n>/` に書きます。ETL の公開ディレクトリは step の `outDir` です。
-- 履歴は `-journal` の JSON Lines です。1 attempt は開始時・step 完了ごと・最終 verdict の複数レコードとして追記され、各追記は `fsync` します。途中で落ちた場合は最後の record が `running` のまま残り、再開の判断材料になります。
+- 履歴は `-journal` の JSON Lines です。1 attempt は開始時・有界な実行群の前後・最終 verdict の複数レコードとして追記され、各追記は `fsync` します。途中で落ちた場合、開始済みの記録は `running` のまま残り、未開始の後続chunkは `not-reached` です。
 - `-journal` は必須です。履歴の無い実行は、後の attempt が何が起きたかを知れません。
 - 同じ run key の既存 attempt がある場合、`-resume` なしでは拒否します（完了済みの再実行も拒否）。`-resume` は定義 digest（意味の版）が同じときだけ進みます。`description` は digest に入らないため、説明文の修正だけでは再開を妨げません。
 - 同じ journal に対して同時に走れる attempt は一つです（`<journal>.run.lock`、`O_EXCL`、24時間で stale）。tick のスケジュールロックとは別です。
 - journal の末尾が書き込み途中で切れた場合、その末尾の不完全な1行だけを読み飛ばします。それ以外の壊れた行は履歴の破損として拒否します。
-- `limits.maxDuration` は実行全体の期限として実際に適用されます（step の `timeout` との短い方）。
+- `limits.maxDuration` は実行全体の期限として実際に適用されます（step の `timeout` との短い方）。`limits.maxParallel` は省略・`0`・`1`なら直列、`2..32`なら依存レベル内の上限です。この値は定義digestに含まれ、resume時に変えると`DEFINITION_CHANGED`になります。
+
+`maxParallel` は一プロセス・一 attempt 内の実行上限であり、worker pool・分散実行・Host間排他ではありません。`design` と `run` は `execution.mode` と実効上限を返します。並列化では宣言済みファイル出力およびETL公開ディレクトリの同一/入れ子衝突を開始前に拒否します。パス比較は既存の symlink prefix を解決し、Windows の未作成 leaf output 同士は事前に同一性を証明できない場合に安全側で衝突扱いにします。独立stepは固定幅chunk単位で `running` と結果をjournalへfsyncし、失敗後はchunkの兄弟を待って後続chunk/依存レベルを開始しません。停電・kill時に `running` 記録のstepは副作用が不明としてresumeで解決が必要です。
+
 
 ### 再開の規則
 
@@ -92,7 +96,7 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-observe -submission <run>/
 | --- | --- |
 | `complete` | 拒否（`RUN_COMPLETED`） |
 | 定義 digest が違う | 拒否（`DEFINITION_CHANGED`） |
-| step が `unknown`（効果が適用されたか不明） | 拒否。`-resolve <step>=applied\|not-applied` で解消したときだけ進む（`applied` は再実行せず引き継ぐ） |
+| step が `unknown`（効果が適用されたか不明） | 拒否。`-resolve <step>=applied\|not-applied` で解消したときだけ進む。`applied` は再実行せず引き継ぐが、宣言出力がある場合は前 attempt の出力観測記録と、期待パスでの現在の digest・byte 数がすべて一致する必要がある。証拠が欠落・読取不能・変更済みなら `OUTPUT_CHANGED` で拒否し、解決指定で証拠を作らない |
 | step が `running`（効果の直後に落ちた） | コマンド等は `unknown` と同じく照会が必要。ETL の純粋変換だけは安全に実行し直す |
 | step が `succeeded` | 出力を再観測し、digest・byte 数が一致したときだけ引き継ぐ。変わっていれば拒否（`OUTPUT_CHANGED`） |
 | step が `failed` | その step から実行し直す |
