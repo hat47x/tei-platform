@@ -50,8 +50,8 @@ func TestCemitCasesPass(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run the cases: %v", err)
 	}
-	if len(report.Cases) != 3 {
-		t.Fatalf("ran %d cases, want 3:\n%s", len(report.Cases), describe(report))
+	if len(report.Cases) != 4 {
+		t.Fatalf("ran %d cases, want 4:\n%s", len(report.Cases), describe(report))
 	}
 	// The kit selects an adapter by the ID a case declares. A test that calls
 	// the ID directly keeps the ratchet from reading this method as unwired;
@@ -224,6 +224,117 @@ func TestTheKitRefusesANonNegativeExpectationThatSaysZeroFails(t *testing.T) {
 		t.Fatalf("execution=%s, want fail: %s", result.Status, result.Detail)
 	}
 }
+
+// TestTheCKernelAnswersAWithinRule runs the generated within check itself: the
+// low bound is a constant, the high bound is a second attribute, and an absent
+// high value mapped to zero decides only the zero value as satisfied.
+func TestTheCHarnessAnswersAWithinRule(t *testing.T) {
+	design := []byte(`{"prefix":"tei","rules":[{"id":"sales.order_line.quantity_within_limit","kind":"within","attribute":"sales.order_line.quantity","attributeType":"std.decimal","within":{"operator":"tei.number.within","highAttribute":"sales.order_line.max_quantity","highAttributeType":"std.decimal","low":"0","highAsZero":true}}]}`)
+	output, err := (cemitadapter.Adapter{}).Generate(design)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if len(output.Diagnostics) != 0 {
+		t.Fatalf("the within rule was refused: %+v", output.Diagnostics)
+	}
+	element := "sales.order_line.quantity_within_limit"
+	low := "0"
+	high := "2.5"
+	positive := "1.5"
+	above := "4"
+	null := (*string)(nil)
+	rows := []struct {
+		name   string
+		values map[string]*string
+		want   string
+	}{
+		{"inclusive low", map[string]*string{"sales.order_line.quantity": &low, "sales.order_line.max_quantity": &high}, "satisfied"},
+		{"inclusive high", map[string]*string{"sales.order_line.quantity": &high, "sales.order_line.max_quantity": &high}, "satisfied"},
+		{"above high", map[string]*string{"sales.order_line.quantity": &above, "sales.order_line.max_quantity": &high}, "not-satisfied"},
+		{"below low", map[string]*string{"sales.order_line.quantity": ptrOf("-1"), "sales.order_line.max_quantity": &high}, "not-satisfied"},
+		{"null high mapped to zero accepts zero", map[string]*string{"sales.order_line.quantity": &low, "sales.order_line.max_quantity": null}, "satisfied"},
+		{"null high mapped to zero excludes positive", map[string]*string{"sales.order_line.quantity": &positive, "sales.order_line.max_quantity": null}, "not-satisfied"},
+		{"high not fetched", map[string]*string{"sales.order_line.quantity": &above}, "undecided"},
+	}
+	examples := conformance.Examples{}
+	for _, row := range rows {
+		examples.Rows = append(examples.Rows, conformance.Example{Name: row.name, Values: row.values, Expect: map[string]string{element: row.want}})
+	}
+	answers, err := (cemitadapter.Adapter{}).Execute(design, output, examples)
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	for index, row := range rows {
+		if failure := answers[index].Failure; failure != "" {
+			if strings.Contains(failure, "no C compiler") {
+				t.Skipf("no C compiler is available: %s", failure)
+			}
+			t.Fatalf("%s: %s", row.name, failure)
+		}
+		if got := answers[index].Answers[element]; got != row.want {
+			t.Fatalf("%s: answered %q, want %q", row.name, got, row.want)
+		}
+	}
+}
+
+// TestTheAdapterRefusesAWithinRuleWithoutItsResolvedParts pins the design
+// contract: a within rule that states no operator/high attribute is a stated
+// refusal, not a silently different rule.
+func TestTheAdapterRefusesAWithinRuleWithoutItsResolvedParts(t *testing.T) {
+	design := []byte(`{"prefix":"tei","rules":[{"id":"sales.order_line.quantity_within_limit","kind":"within","attribute":"sales.order_line.quantity","attributeType":"std.decimal"}]}`)
+	output, err := (cemitadapter.Adapter{}).Generate(design)
+	if err != nil {
+		t.Fatalf("the adapter returned an error for a stated refusal: %v", err)
+	}
+	if len(output.Diagnostics) != 1 || output.Diagnostics[0].Code != "UNSUPPORTED_RULE_DESIGN" {
+		t.Fatalf("diagnostics=%+v, want one UNSUPPORTED_RULE_DESIGN", output.Diagnostics)
+	}
+}
+
+// TestTheKitRefusesAWithinExpectationTheGeneratedCFails is the negative control
+// for the within case: a value above the high bound must not be satisfied.
+func TestTheKitRefusesAWithinExpectationTheGeneratedCFails(t *testing.T) {
+	source := filepath.Join(casesRoot(t), "004-within")
+	root := t.TempDir()
+	dest := filepath.Join(root, "004-within")
+	if err := os.CopyFS(dest, os.DirFS(source)); err != nil {
+		t.Fatal(err)
+	}
+	examples := `{
+  "schema": "tei.codegen.conformance-examples/draft.1",
+  "rows": [
+    {
+      "name": "just above high",
+      "values": {"sales.order_line.quantity": "4", "sales.order_line.max_quantity": "2"},
+      "expect": {"sales.order_line.quantity_within_limit": "satisfied"}
+    }
+  ]
+}
+`
+	if err := os.WriteFile(filepath.Join(dest, "examples.json"), []byte(examples), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	report, err := conformance.RunDir(root, cemitadapter.Adapter{})
+	if err != nil {
+		t.Fatalf("run the case: %v", err)
+	}
+	if report.Pass {
+		t.Fatalf("a wrong within expectation was accepted:\n%s", describe(report))
+	}
+	result, ok := report.Cases[0].Checks[conformance.CheckExecution]
+	if !ok {
+		t.Fatalf("no execution result was reported:\n%s", describe(report))
+	}
+	if result.Status == conformance.StatusNotRun && strings.Contains(result.Detail, "no C compiler") {
+		t.Skipf("no C compiler is available: %s", result.Detail)
+	}
+	if result.Status != conformance.StatusFail {
+		t.Fatalf("execution=%s, want fail: %s", result.Status, result.Detail)
+	}
+}
+
+// ptrOf returns a pointer to text, for an example row that states a value.
+func ptrOf(text string) *string { return &text }
 
 // TestTheCAdapterRefusesADesignOutsideItsContract is the negative control for
 // the adapter: a Rule kind this adapter does not lower is reported as the
