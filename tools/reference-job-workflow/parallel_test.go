@@ -19,12 +19,40 @@ func parallelSpec(t *testing.T, directory string, steps string) string {
 }
 
 func helperCommand(id, marker, delay string, code int, output string) string {
+	return helperCommandWaiting(id, marker, delay, code, output, "")
+}
+
+// helperCommandWaiting adds an optional start barrier: the helper writes its
+// own marker, then waits for the sibling's marker before running its delay.
+// The barrier proves that two steps were actually in flight at the same time
+// without depending on process start latency.
+func helperCommandWaiting(id, marker, delay string, code int, output, waitFor string) string {
 	outputs := "[]"
 	if output != "" {
 		outputs = fmt.Sprintf(`[{"name":"out","path":%q}]`, output)
 	}
-	return fmt.Sprintf(`{"id":%q,"kind":"command","program":%q,"args":["-test.run=TestJobflowParallelHelper"],"env":{"JOBFLOW_PARALLEL_HELPER":"1","JOBFLOW_PARALLEL_MARKER":%q,"JOBFLOW_PARALLEL_DELAY":%q,"JOBFLOW_PARALLEL_EXIT":%q},"outputs":%s}`, id, os.Args[0], marker, delay, strconv.Itoa(code), outputs)
+	waiting := ""
+	if waitFor != "" {
+		waiting = fmt.Sprintf(`,"JOBFLOW_PARALLEL_WAIT_FOR":%q`, waitFor)
+	}
+	return fmt.Sprintf(`{"id":%q,"kind":"command","program":%q,"args":["-test.run=TestJobflowParallelHelper"],"env":{"JOBFLOW_PARALLEL_HELPER":"1","JOBFLOW_PARALLEL_MARKER":%q,"JOBFLOW_PARALLEL_DELAY":%q,"JOBFLOW_PARALLEL_EXIT":%q%s},"outputs":%s}`, id, os.Args[0], marker, delay, strconv.Itoa(code), waiting, outputs)
 }
+
+func readTimestamp(t *testing.T, path string) time.Time {
+	t.Helper()
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read helper marker %s: %v", path, err)
+	}
+	stamp, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(string(body)))
+	if err != nil {
+		t.Fatalf("parse helper marker %s: %v", path, err)
+	}
+	return stamp
+}
+
+func startMarker(marker string) string { return marker }
+func endMarker(marker string) string   { return marker + ".end" }
 
 func readStarts(t *testing.T, directory string, count int) []time.Time {
 	t.Helper()
@@ -34,6 +62,9 @@ func readStarts(t *testing.T, directory string, count int) []time.Time {
 	}
 	var starts []time.Time
 	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".end") {
+			continue
+		}
 		body, err := os.ReadFile(filepath.Join(directory, entry.Name()))
 		if err != nil {
 			t.Fatal(err)
@@ -59,19 +90,41 @@ func TestJobflowParallelHelper(t *testing.T) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
-	f, err := os.OpenFile(marker, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
+	writeTimestamp := func(path string) error {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintln(f, time.Now().UTC().Format(time.RFC3339Nano))
+		return f.Close()
+	}
+	if err := writeTimestamp(marker); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
-	_, _ = fmt.Fprintln(f, time.Now().UTC().Format(time.RFC3339Nano))
-	_ = f.Close()
+	if sibling := os.Getenv("JOBFLOW_PARALLEL_WAIT_FOR"); sibling != "" {
+		deadline := time.Now().Add(8 * time.Second)
+		for {
+			if _, err := os.Stat(sibling); err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				fmt.Fprintln(os.Stderr, "waiting for the sibling step to start timed out")
+				os.Exit(2)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
 	delay, err := time.ParseDuration(os.Getenv("JOBFLOW_PARALLEL_DELAY"))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
 	time.Sleep(delay)
+	if err := writeTimestamp(marker + ".end"); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 	code, _ := strconv.Atoi(os.Getenv("JOBFLOW_PARALLEL_EXIT"))
 	os.Exit(code)
 }
@@ -79,16 +132,41 @@ func TestJobflowParallelHelper(t *testing.T) {
 func TestIndependentStepsRunConcurrentlyAndJournalInDeterministicOrder(t *testing.T) {
 	dir := t.TempDir()
 	markers := filepath.Join(dir, "starts")
-	steps := helperCommand("b", filepath.Join(markers, "b"), "700ms", 0, "") + "," + helperCommand("a", filepath.Join(markers, "a"), "700ms", 0, "")
+	markerA, markerB := filepath.Join(markers, "a"), filepath.Join(markers, "b")
+	barrier := time.Second
+	// Both helpers wait for the sibling's start marker before proceeding. A
+	// serial executor would starve one of them until the 8s barrier timeout,
+	// so this proves real overlap without relying on process start latency.
+	steps := helperCommandWaiting("b", markerB, barrier.String(), 0, "", markerA) + "," +
+		helperCommandWaiting("a", markerA, barrier.String(), 0, "", markerB)
 	spec := parallelSpec(t, dir, steps)
 	journalPath := filepath.Join(dir, "journal.jsonl")
 	report, err := Run(context.Background(), Options{SpecPath: spec, BaseDir: dir, JournalPath: journalPath})
 	if err != nil {
 		t.Fatal(err)
 	}
-	starts := readStarts(t, markers, 2)
-	if d := starts[0].Sub(starts[1]); d > 600*time.Millisecond || d < -600*time.Millisecond {
-		t.Fatalf("starts not concurrent: %s", d)
+	if report.Verdict != VerdictComplete {
+		t.Fatalf("concurrent steps did not both complete: %+v", report)
+	}
+	// The recorded finish of each step must be after its own helper end marker.
+	for _, id := range []string{"a", "b"} {
+		var record *StepRecord
+		for index := range report.Steps {
+			if report.Steps[index].ID == id {
+				record = &report.Steps[index]
+			}
+		}
+		if record == nil {
+			t.Fatalf("step %q is missing from the report", id)
+		}
+		marker := markerA
+		if id == "b" {
+			marker = markerB
+		}
+		end := readTimestamp(t, endMarker(marker))
+		if record.FinishedAt.Before(end) {
+			t.Fatalf("step %q finished at %s, before its own observed end %s", id, record.FinishedAt, end)
+		}
 	}
 	if report.Execution.Mode != "bounded-parallel" || report.Execution.MaxParallel != 2 {
 		t.Fatalf("execution=%+v", report.Execution)
@@ -110,8 +188,10 @@ func TestIndependentStepsRunConcurrentlyAndJournalInDeterministicOrder(t *testin
 
 func TestParallelStepDurationsExcludeSiblingWaitTime(t *testing.T) {
 	dir := t.TempDir()
-	fast := helperCommand("fast", filepath.Join(dir, "fast"), "100ms", 1, "")
-	slow := helperCommand("slow", filepath.Join(dir, "slow"), "900ms", 0, "")
+	fastMarker := filepath.Join(dir, "fast")
+	slowMarker := filepath.Join(dir, "slow")
+	fast := helperCommandWaiting("fast", fastMarker, "100ms", 1, "", slowMarker)
+	slow := helperCommandWaiting("slow", slowMarker, "900ms", 0, "", fastMarker)
 	report, err := Run(context.Background(), Options{SpecPath: parallelSpec(t, dir, fast+","+slow), BaseDir: dir, JournalPath: filepath.Join(dir, "journal.jsonl")})
 	if err != nil {
 		t.Fatal(err)
@@ -131,8 +211,18 @@ func TestParallelStepDurationsExcludeSiblingWaitTime(t *testing.T) {
 	if fastRecord.FinishedAt.IsZero() || slowRecord.FinishedAt.IsZero() {
 		t.Fatalf("missing finish times: fast=%+v slow=%+v", fastRecord, slowRecord)
 	}
-	if fastRecord.DurationMS >= slowRecord.DurationMS-250 {
-		t.Fatalf("fast step duration includes sibling wait: fast=%dms slow=%dms", fastRecord.DurationMS, slowRecord.DurationMS)
+	slowEnd := readTimestamp(t, endMarker(slowMarker))
+	// The fast step's recorded completion must be its own observation, not
+	// the moment the whole wave finished. Comparing against the sibling's
+	// actual process end keeps the assertion independent of host load.
+	if fastRecord.FinishedAt.Before(readTimestamp(t, startMarker(fastMarker))) {
+		t.Fatalf("fast step finished before it started: %s", fastRecord.FinishedAt)
+	}
+	if fastRecord.FinishedAt.After(slowEnd) {
+		t.Fatalf("fast step completion %s was recorded after sibling process end %s: the wave end leaked into the fast step", fastRecord.FinishedAt, slowEnd)
+	}
+	if slowRecord.FinishedAt.Before(slowEnd) {
+		t.Fatalf("slow step completion %s precedes its own process end %s", slowRecord.FinishedAt, slowEnd)
 	}
 	if slowRecord.DurationMS < 700 {
 		t.Fatalf("slow duration=%dms; want >=700ms", slowRecord.DurationMS)
