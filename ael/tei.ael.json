@@ -115,6 +115,17 @@
       "reason": "the reference reader is a test witness, not a dependency of production domain code"
     },
     {
+      "id": "domain-must-not-import-examples-in-non-test-files",
+      "kind": "forbidden-import",
+      "scope": {"components": ["domain"]},
+      "import": "tei/examples",
+      "importPrefix": true,
+      "includeTests": false,
+      "includeGenerated": true,
+      "includeMainPackages": true,
+      "reason": "the examples tree is a development witness like the reference tree; the component-level domain->reference edge above does not make it a production dependency. This keeps AEL's answer identical to tools/repository-architecture-check, which forbids internal sources from importing examples"
+    },
+    {
       "id": "product-does-not-depend-on-development-tools",
       "kind": "forbidden-import",
       "scope": {"components": ["core", "domain", "plugin"]},

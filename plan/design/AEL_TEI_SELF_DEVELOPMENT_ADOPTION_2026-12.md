@@ -105,9 +105,14 @@ main `d5a9185f31` からCLIをビルドし、同じコミットの宣言を `-de
 
 判断: この制約はAELの新しい規則種別（コメント参照の検査）で扱わない。コメントの整合は既存の文書検査（`tools/repository-plan-check`）とREADME駆動BDDが持ち、AELはGoの構造に徹する。AELを巨大な開発管理システムへ膨らませないための方針である。
 
-### 既存機構との相互関係（2026-12-16整理）
+### 既存機構との相互関係（2026-12-16整理、2026-12-18追記）
 
 AELを他の機構と混同しないため、何がどの対象を扱うかを整理した。いずれも main の実物を読んで確認した。
+
+| 機構 | 扱う対象 | AELとの関係 |
+| --- | --- | --- |
+| `tools/repository-architecture-check` | 本番importの境界（`internal/`発の`cmd`・`tools`・`examples`・`reference`禁止、モジュール直下`core/`の閉鎖、`internal/`内部の下位グループ`core`・`subject`・`composition`・`permission`・`semantic`・`stdlib`の許可関係） | 粒度の違う重複。AELは構成単位をまたぐ辺を宣言で判定し、同機構は`internal/`内部の下位グループまで判定する。現在の宣言は`internal/`を`domain`1つとして扱い、`internal/ael`だけを`architecture-checker`に除く。下位グループの規則は、宣言の構成単位を細分化すればAELでも表せるが、現在は表していない。逆に`plugins/`境界と`tools`→`cmd`はAELだけが持つ。重複部分を同じ答えに保つため、`ael_policy_agreement_test.go` が宣言の本番import判定を評価し、同機構の分類と同じ合成辺で比較する（`core/`の閉鎖、`internal/`→`cmd`/`tools`/`reference`/`examples`の禁止、許可対照）。`internal/`→`examples`は以前AELが構成単位の許可辺だけで通していたが、本番では同機構が禁止するため、`domain-must-not-import-examples-in-non-test-files` を足して答えを揃えた |
+| （上記の帰結）`internal/ael`とのコード共有 | AELの層規則は`tooling`に`internal/ael`（`architecture-checker`、層`tooling`）への依存を許さない。実測でも`tei/internal/ael`をimportするのは`cmd/tei`だけ（`cmd/tei/cli_ael.go`） | したがって両検査はライブラリを共有できず、宣言JSONを協調点に選んだ。統合ではなく「同じ問いに2つの機構が答える」状態を残し、食い違いだけを機械で止める。走査範囲も同一ではない: 同機構はビルド制約を評価せず本番ファイルを読むが、AELは`build.MatchFile`で既定ビルドに絞る。どちらの機構が下位グループを所有するかは未決（Owner判断が要る） |
 
 | 機構 | 扱う対象 | AELとの関係 |
 | --- | --- | --- |
