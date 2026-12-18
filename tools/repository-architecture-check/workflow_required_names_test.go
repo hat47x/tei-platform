@@ -31,9 +31,6 @@ var quotedNameRe = regexp.MustCompile(`'([^']+)'`)
 // runRegexRe finds the anchored names inside a -run '...' argument.
 var runRegexRe = regexp.MustCompile(`-run '([^']*)'`)
 
-// runNameRe finds one `^Name$` alternative inside a -run regex.
-var runNameRe = regexp.MustCompile(`\^([A-Za-z0-9_]+)\$`)
-
 var testFuncRe = regexp.MustCompile(`^func (Test[A-Za-z0-9_]+)\(`)
 
 // goTestNamesIn returns the test function names declared by the *_test.go files
