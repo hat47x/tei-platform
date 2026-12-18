@@ -1,0 +1,29 @@
+{
+  "rows.concepts.json": {
+    "demo.item.qty_positive": {
+      "state": "satisfied",
+      "reason": "all-rows-hold",
+      "coverage": "complete"
+    },
+    "demo.item.qty_in_range": {
+      "state": "satisfied",
+      "reason": "all-rows-hold",
+      "coverage": "complete"
+    },
+    "demo.item.qty_at_most": {
+      "state": "not-satisfied",
+      "reason": "counterexample-in-rows",
+      "coverage": "complete"
+    },
+    "demo.item.some_above_cap": {
+      "state": "satisfied",
+      "reason": "witness-in-rows",
+      "coverage": "complete"
+    },
+    "demo.item.sum_at_most": {
+      "state": "satisfied",
+      "reason": "rows-hold",
+      "coverage": "complete"
+    }
+  }
+}
