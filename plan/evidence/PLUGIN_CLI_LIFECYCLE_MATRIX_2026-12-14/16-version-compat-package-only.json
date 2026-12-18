@@ -1,0 +1,70 @@
+{
+  "schemaVersion": "tei.cli.plugin-version-compatibility/v0",
+  "ok": true,
+  "result": {
+    "schemaVersion": "tei.plugin-version-compatibility/v0",
+    "compatible": true,
+    "rows": [
+      {
+        "axis": "package-format",
+        "packageSide": "1",
+        "hostSide": "1",
+        "verdict": "compatible",
+        "rule": "the package format version must equal the host's"
+      },
+      {
+        "axis": "payload-definition",
+        "packageSide": "1.0.0",
+        "verdict": "not-applicable",
+        "rule": "the payload is the plugin's own version; the host compares the format, not the plugin version",
+        "message": "a plugin version is a choice for an environment, not a host compatibility fact"
+      },
+      {
+        "axis": "builder-contract",
+        "verdict": "not-applicable",
+        "rule": "the builder's contract major must be one this host accepts",
+        "message": "the SB-1 manifest does not carry a builder contract version, so it was not compared"
+      },
+      {
+        "axis": "build-plan-format",
+        "hostSide": "1",
+        "verdict": "not-applicable",
+        "rule": "the build plan format version must equal the host's",
+        "message": "the SB-1 manifest carries the plan fingerprint, not the plan, so its format version was not compared"
+      },
+      {
+        "axis": "runtime-kind",
+        "packageSide": "builtin",
+        "verdict": "compatible",
+        "rule": "the host must model the runtime kind the package declares"
+      },
+      {
+        "axis": "environment-major",
+        "verdict": "not-applicable",
+        "rule": "an environment's required major is a selection fact, not a package compatibility fact"
+      }
+    ],
+    "incompatible": [],
+    "unknown": [],
+    "checked": [
+      "package-format",
+      "runtime-kind"
+    ],
+    "notChecked": [
+      "build-plan-format",
+      "builder-contract",
+      "environment-major"
+    ],
+    "notEstablished": [
+      "build-execution",
+      "source-to-build-binding",
+      "publication-or-origin",
+      "publisher-signature",
+      "contract-conformance",
+      "consumer-adoption",
+      "runtime-authority",
+      "install-or-enable",
+      "semantic-version-intent"
+    ]
+  }
+}

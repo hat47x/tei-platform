@@ -55,10 +55,23 @@ func roleStatuses() []RoleStatus {
 		out = append(out, entry)
 	}
 
-	add("language-plugin", RoleNotAdopted, []string{}, "Language Plugin の契約は未採用（#988/#1018）")
-	add("operator", RoleNotAdopted, []string{}, "Operator の契約は未採用（#988）")
+	// These two targets are NOT unsupported: each has its own selection
+	// mechanism outside this contract. The note names that mechanism, because
+	// "role-contract-not-adopted" alone reads as "TEI cannot do this", and a
+	// reader would stop looking. Naming where the choice actually happens keeps
+	// the report honest without adopting a contract (#951 decides that).
+	add("language-plugin", RoleNotAdopted, []string{},
+		"Language Plugin の契約は未採用（#988/#1018）。言語の選択は workspace.resolveAuthoringLanguages が行い、この契約を通らない")
+	add("operator", RoleNotAdopted, []string{},
+		"Operator の契約は未採用（#988）。実装の選択は validationeval.ResolveImplementations が行い、この契約を通らない")
 	add("data-provider", RoleRepresented, []string{string(plugin.CapabilityDatabaseProvider), string(plugin.CapabilityContractQueryExecutor)}, "")
-	add("target-generator", RoleBuildInput, []string{}, "Build 入力の軸でありプラグイン行とは別（#943/#1121）")
+	// The target generator is further along than the two above: it is not a
+	// CapabilityKind, but the CLI target path already looks up its executable pin
+	// from this Lock (plugin.LookupLockedGeneratorExecutable over
+	// generationInputs[]). Naming both facts keeps "build-input-axis" from
+	// reading as either "a plugin row" or "not connected at all".
+	add("target-generator", RoleBuildInput, []string{},
+		"Build 入力の軸でありプラグイン行とは別（#943/#1121）。生成は targetgen.Resolve が行い、生成器の実行物ピンは Lock の generationInputs から cmd/tei/cli_target_shared_lock.go が照合する")
 	add("ui-studio-extension", RolePartial, []string{string(plugin.CapabilityEditorIntelligence)}, "UI Kit は別軸（#997）")
 	add("external-integration", RoleExternal, []string{}, "ExternalRequirement{scope,kind,name} として宣言できる")
 	add("test-diagnostic", RoleNotAdopted, []string{}, "プラグイン契約に種別が無い（#4225/#3267/#1180）")

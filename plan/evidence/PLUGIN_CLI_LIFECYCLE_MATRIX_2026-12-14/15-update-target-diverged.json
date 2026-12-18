@@ -1,0 +1,93 @@
+{
+  "schemaVersion": "tei.cli.plugin-plan/v0",
+  "ok": true,
+  "result": {
+    "schemaVersion": "tei.plugin-management.plan/v0",
+    "action": "update",
+    "environment": "development",
+    "requested": {
+      "action": "update",
+      "plugin": "tei.database.postgres",
+      "environment": "development"
+    },
+    "candidates": [
+      "tei.database.postgres"
+    ],
+    "additional": [],
+    "unchanged": [
+      "tei.database.observer.reference",
+      "tei.database.oracle",
+      "tei.editor.intelligence.sql",
+      "tei.health.reference",
+      "tei.migration.atlas",
+      "tei.runtime.reference",
+      "tei.traffic.reference"
+    ],
+    "optionalFeaturesLost": [],
+    "optionalFeaturesGained": [],
+    "optionalDependencyNotModelled": true,
+    "unresolved": [],
+    "cycles": [],
+    "conflicts": [],
+    "reasons": [
+      {
+        "code": "contract-mismatch",
+        "subject": "tei.database.postgres",
+        "message": "target lock fingerprint diverges from the declared tei.database.postgres@1.0.0"
+      }
+    ],
+    "confirmationRequired": false,
+    "restartRequired": [
+      "tei.database.postgres"
+    ],
+    "regenerationRequired": [],
+    "sourcesPreserved": true,
+    "dataPreserved": true,
+    "selectionChanged": false,
+    "standardEditorAvailable": true,
+    "snapshot": {
+      "settingsVersion": null,
+      "declarationFingerprint": "sha256:958640dda705774f8cb641c5eb3c3c904f118418745d8e9fbe67abe5c755e53e",
+      "sourceFingerprint": "sha256:c770586a3fe226c68a9ad50a27ca27cc9408745f3ecf32aa91094f1bd7a997a2",
+      "sourceFingerprintProvenance": "manifest",
+      "pluginLockFingerprint": "c30e5404bbaec8a234c4141e1b501592e6946be023666a04ad0f5c126369411b",
+      "targetLockFingerprint": "3424b6c207dd96821123deb2de6b100ab0e32064697f241ba8606743cc50c496",
+      "permission": "unknown"
+    },
+    "diff": {
+      "plugin": "tei.database.postgres",
+      "currentVersion": "1.0.0",
+      "targetVersion": "1.0.0",
+      "versionChanged": false,
+      "contractChanged": true,
+      "providerChanged": false,
+      "artifactChanged": false,
+      "buildPlanChanged": false,
+      "dependencyChanged": false
+    },
+    "digest": "sha256:c5f008de05fc39f654ace32be0a6362d47e26d20e9e969037f7fc7914814ed01",
+    "authorityLimits": [
+      "a restart is required to load an updated plugin; hot-apply is not claimed",
+      "a verified signature is not a permission to install; it records that the signature question was answered, and publisher trust stays the caller's",
+      "confirmation does not apply the plan; applying is a separate qualified operation",
+      "optional dependencies are not modelled; optional feature loss is not captured",
+      "plugin-plan is read-only; it applies nothing and grants no permission"
+    ],
+    "notModelled": [
+      "effect",
+      "enable",
+      "install",
+      "invocation",
+      "optional-dependency",
+      "settings-version"
+    ]
+  },
+  "workspace": {
+    "name": "tei_reference",
+    "formatVersion": 1,
+    "manifest": {
+      "path": "tei.workspace.yaml",
+      "sha256": "sha256:c770586a3fe226c68a9ad50a27ca27cc9408745f3ecf32aa91094f1bd7a997a2"
+    }
+  }
+}

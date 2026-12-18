@@ -115,6 +115,27 @@ type ResolverReason struct {
 	Message        string `json:"message,omitempty"`
 }
 
+// ResolverOutcomeOf projects the resolution a caller already holds, so a reader
+// of that resolution does not have to switch commands to learn what the resolver
+// said about it.
+//
+// It deliberately answers LESS than Derive: a ResolvedSet carries no lock, so the
+// lock fields (LockFormat/LockFingerprint/PlanBuilt) stay zero and never claim an
+// unknown fact. Callers that need those read plugin-inventory, which derives them
+// from the lock it was given. This function never resolves, never re-orders and
+// never falls back to another provider; it only describes the set it is handed.
+func ResolverOutcomeOf(resolved plugin.ResolvedSet) ResolverOutcome {
+	out := ResolverOutcome{Resolved: true}
+	if len(resolved.Plugins) == 0 {
+		// An environment that resolves to nothing is still a resolution, but a
+		// reader must not mistake it for an unreported refusal either. The
+		// selection is empty, which is a fact about this environment, not a gap.
+		out.ReasonCodes = append(out.ReasonCodes, ReasonScanIncomplete)
+	}
+	out.ReasonCodes = sortedUnique(out.ReasonCodes)
+	return out
+}
+
 // ResolverOutcome is the single resolution the inventory reports. The
 // inventory never resolves twice, never resolves in another order and never
 // falls back to another provider.

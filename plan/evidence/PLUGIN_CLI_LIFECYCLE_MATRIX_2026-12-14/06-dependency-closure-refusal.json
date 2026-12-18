@@ -1,0 +1,8 @@
+{
+  "schemaVersion": "tei.cli.plugin-dependency-closure/v0",
+  "ok": false,
+  "error": {
+    "code": "INVALID_ARGUMENT",
+    "message": "plugin-dependency-closure requires -package"
+  }
+}

@@ -1,6 +1,7 @@
 package management
 
 import (
+	"strings"
 	"testing"
 
 	"tei/internal/environment"
@@ -73,6 +74,62 @@ func TestRoleTableKeepsUnrepresentedTargetsOut(t *testing.T) {
 			if role.Status != RoleBuildInput {
 				t.Fatalf("%s must be %s, got %s", role.Target, RoleBuildInput, role.Status)
 			}
+		}
+	}
+}
+
+// TestUnadoptedRolesNameWhereTheChoiceActuallyHappens keeps the report from
+// reading as "TEI cannot do this" (P0-3, #951).
+//
+// Language and Operator ARE supported; each is selected by its own mechanism
+// outside this contract. A row that only says "role-contract-not-adopted"
+// invites a reader to stop looking, which is the misreading this record itself
+// made before checking the imports. The note must name the mechanism, and the
+// status must stay unadopted: naming a mechanism is not adopting a contract.
+func TestUnadoptedRolesNameWhereTheChoiceActuallyHappens(t *testing.T) {
+	// The mechanism each target actually uses, written out independently of the
+	// note text so a reworded note cannot silently drop the pointer.
+	mechanism := map[string]string{
+		"language-plugin": "resolveAuthoringLanguages",
+		"operator":        "ResolveImplementations",
+	}
+	byTarget := map[string]RoleStatus{}
+	for _, role := range roleStatuses() {
+		byTarget[role.Target] = role
+	}
+	for target, want := range mechanism {
+		role, ok := byTarget[target]
+		if !ok {
+			t.Fatalf("the role table lost %s", target)
+		}
+		if role.Status != RoleNotAdopted {
+			t.Errorf("%s status=%q; naming a mechanism must not adopt the contract", target, role.Status)
+		}
+		if len(role.CapabilityKinds) != 0 {
+			t.Errorf("%s must still name no capability kind: %+v", target, role.CapabilityKinds)
+		}
+		if !strings.Contains(role.Note, want) {
+			t.Errorf("%s note must name the selecting mechanism %q so a reader does not conclude it is unsupported: %s",
+				target, want, role.Note)
+		}
+	}
+
+	// The target generator differs from those two: it is a build-input axis, and
+	// its executable pin IS already looked up from this Lock — but the connection
+	// lives in the CLI layer, not in internal/targetgen. The note must carry all
+	// three halves, so the axis is not read as a plugin row, not read as
+	// disconnected, and not read as connected inside the generator package.
+	generator, ok := byTarget["target-generator"]
+	if !ok {
+		t.Fatal("the role table lost target-generator")
+	}
+	if generator.Status != RoleBuildInput {
+		t.Errorf("target-generator status=%q want %s", generator.Status, RoleBuildInput)
+	}
+	for _, want := range []string{"targetgen.Resolve", "generationInputs", "cli_target_shared_lock"} {
+		if !strings.Contains(generator.Note, want) {
+			t.Errorf("target-generator note must name %q (its mechanism, its pin, and the layer that reads it): %s",
+				want, generator.Note)
 		}
 	}
 }

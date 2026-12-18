@@ -12,10 +12,22 @@ import (
 	"tei/internal/knowledgecontext"
 	"tei/internal/operations"
 	"tei/internal/plugin"
+	"tei/internal/plugin/management"
 	pluginruntime "tei/internal/plugin/runtime"
 	"tei/internal/validation"
 	"tei/internal/workspace"
 )
+
+// pluginResolveReport is the plugin-resolve answer: the resolved set, beside what
+// the resolver itself says about that set. plugin-inventory has always carried
+// the latter, so answering without it made the same resolution look like a
+// different, unexplained one depending on which command a reader used. The
+// embedding keeps the resolved set's fields at the top level, so a reader that
+// read the old shape (environment/plugins/capabilities) keeps working.
+type pluginResolveReport struct {
+	plugin.ResolvedSet
+	Resolver management.ResolverOutcome `json:"resolver"`
+}
 
 // The result envelope wraps the JSON outputs of the read-only commands that
 // previously printed their internal structures bare (#2354). It is additive:
@@ -595,7 +607,15 @@ func resultCommandJSON(out io.Writer, command, workspacePath, worldPath, environ
 					Error:         pluginResolveFailure(resultCodePluginResolveFailed, err),
 				}, 2)
 			}
-			return emitResult(out, resultEnvelopeWithWorkspace(command, "", r, identity), 0)
+			// A successful resolution still reports what the resolver itself
+			// says about it, beside the set it chose. plugin-inventory has always
+			// carried this projection; answering without it made the same
+			// resolution look like a different, unexplained one depending on which
+			// of the two commands a reader used. Adding it here does not re-resolve
+			// or reinterpret anything: management.ResolverOutcomeOf reads the
+			// ResolvedSet that was just produced.
+			resolveReport := pluginResolveReport{ResolvedSet: r, Resolver: management.ResolverOutcomeOf(r)}
+			return emitResult(out, resultEnvelopeWithWorkspace(command, "", resolveReport, identity), 0)
 		}
 		lock, lockErr := decodePluginLockFile(pluginLockPath)
 		if lockErr != nil {

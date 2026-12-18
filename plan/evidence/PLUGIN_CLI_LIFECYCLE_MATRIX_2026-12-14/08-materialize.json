@@ -1,0 +1,96 @@
+{
+  "schemaVersion": "tei.cli.plugin-package-materialize/v0",
+  "ok": true,
+  "result": {
+    "schemaVersion": "tei.cli.plugin-package-materialize/v0",
+    "outputPath": ".tmp-p03\\pkg.json",
+    "bytesDigest": "sha256:a9e1d5ec5e91185ec65dd9a7243c7cdd9dbcc868b0005b7ea4d8de357a7ddb53",
+    "bytesLength": 452,
+    "planFingerprint": "b3fe4d6b385e1aeee52db7af4e9c74dc6e4c982cf84914bed98e42edc1b9ba91",
+    "definitionFingerprint": "4dd64a6e4f2c16967c93df1d82f2480a0d6e66403f61f40b8a970da52fe2d303",
+    "plan": {
+      "formatVersion": 1,
+      "plugin": {
+        "id": "tei.memo.store",
+        "version": "1.0.0"
+      },
+      "pluginDefinitionFingerprint": "4dd64a6e4f2c16967c93df1d82f2480a0d6e66403f61f40b8a970da52fe2d303",
+      "sources": [
+        {
+          "kind": "plugin-definition",
+          "id": "declaration",
+          "locator": "plugins/tei-memo-store/1.0.0/plugin.tei",
+          "digest": "sha256:b701bcf435a253a413fcbda566c9f78368c8f60ce895c5e0fe6776a6c41c0869"
+        }
+      ],
+      "builder": {
+        "id": "tei.builder.package.author",
+        "version": "1.0.0",
+        "contractVersion": "tei.plugin-build/v1",
+        "artifactDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "recipe": {
+        "kind": "tei-plugin-package",
+        "entrypoint": "plugins/tei-memo-store/1.0.0/plugin.tei"
+      },
+      "outputKind": "plugin-package",
+      "target": "plugin-package",
+      "profile": "author"
+    },
+    "verification": {
+      "schemaVersion": "tei.plugin-package.verify/v0",
+      "verified": true,
+      "bytesDigest": "sha256:a9e1d5ec5e91185ec65dd9a7243c7cdd9dbcc868b0005b7ea4d8de357a7ddb53",
+      "bytesLength": 452,
+      "formatVersion": 1,
+      "plugin": {
+        "id": "tei.memo.store",
+        "version": "1.0.0"
+      },
+      "buildPlanFingerprint": "b3fe4d6b385e1aeee52db7af4e9c74dc6e4c982cf84914bed98e42edc1b9ba91",
+      "definitionFingerprint": "4dd64a6e4f2c16967c93df1d82f2480a0d6e66403f61f40b8a970da52fe2d303",
+      "definition": {
+        "id": "tei.memo.store",
+        "version": "1.0.0",
+        "runtime": {
+          "kind": "builtin"
+        },
+        "artifact": {},
+        "provides": [
+          {
+            "kind": "database-provider",
+            "id": "database.memo",
+            "databaseProviders": [
+              "postgres"
+            ]
+          }
+        ]
+      },
+      "findings": [],
+      "checked": [
+        "buildPlanFingerprint"
+      ],
+      "notEstablished": [
+        "build-execution",
+        "source-to-build-binding",
+        "publication-or-origin",
+        "publisher-signature",
+        "contract-conformance",
+        "consumer-adoption",
+        "runtime-authority",
+        "install-or-enable"
+      ]
+    },
+    "written": true,
+    "notEstablished": [
+      "build-execution",
+      "source-to-build-binding",
+      "publication-or-origin",
+      "publisher-signature",
+      "contract-conformance",
+      "consumer-adoption",
+      "runtime-authority",
+      "install-or-enable"
+    ]
+  }
+}

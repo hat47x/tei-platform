@@ -262,8 +262,9 @@ var (
 	pluginDependencyClosureCommandDecl = cliCommandDecl{
 		Name:          "plugin-dependency-closure",
 		Effect:        "read-only",
-		Required:      []string{"-package", "exactly one of -workspace or -world"},
-		Output:        "json; the declared dependency closure of the package with every unsatisfied requirement and the path that reached it; uses the resolver's own version choice and adds no second selection",
+		Required:      []string{"exactly one of -package or -plugin", "exactly one of -workspace or -world"},
+		Optional:      []string{"-package", "-plugin", "-version (declared mode only: select the version when the workspace declares the same id more than once)"},
+		Output:        "json; the declared dependency closure with every unsatisfied requirement and the path that reached it; `-package` walks verified package bytes, `-plugin` walks a plugin the workspace already declares; both use the resolver's own version choice and add no second selection",
 		SchemaVersion: "tei.cli.plugin-dependency-closure/v0",
 		JSONContract:  "enveloped",
 	}
@@ -280,8 +281,9 @@ var (
 	pluginDependencyCouplingCommandDecl = cliCommandDecl{
 		Name:          "plugin-dependency-coupling",
 		Effect:        "read-only",
-		Required:      []string{"-package", "exactly one of -workspace or -world"},
-		Output:        "json; for each resolved dependency, the capability keys it provides and the external requirements it drags in, so an author can see the vendor surface one plugin id binds them to; proposes no declaration change",
+		Required:      []string{"exactly one of -package or -plugin", "exactly one of -workspace or -world"},
+		Optional:      []string{"-package", "-plugin", "-version (declared mode only: select the version when the workspace declares the same id more than once)"},
+		Output:        "json; for each resolved dependency, the capability keys it provides and the external requirements it drags in, so an author can see the vendor surface one plugin id binds them to; `-package` walks verified package bytes, `-plugin` walks a plugin the workspace already declares; proposes no declaration change",
 		SchemaVersion: "tei.cli.plugin-dependency-coupling/v0",
 		JSONContract:  "enveloped",
 	}
@@ -289,9 +291,9 @@ var (
 	pluginCandidateSetCommandDecl = cliCommandDecl{
 		Name:          "plugin-candidate-set",
 		Effect:        "read-only",
-		Required:      []string{"-package", "exactly one of -workspace or -world"},
-		Optional:      []string{"-capability-kind and -capability-id (together; ask which plugins could provide a capability)"},
-		Output:        "json; which catalog plugins could satisfy each declared requirement, and where the choice is still open; makes no choice and changes no existing resolution",
+		Required:      []string{"exactly one of -package or -plugin", "exactly one of -workspace or -world"},
+		Optional:      []string{"-capability-kind and -capability-id (together; ask which plugins could provide a capability)", "-package", "-plugin", "-version (declared mode only: select the version when the workspace declares the same id more than once)"},
+		Output:        "json; which catalog plugins could satisfy each declared requirement, and where the choice is still open; `-package` reads verified package bytes, `-plugin` reads a plugin the workspace already declares; makes no choice and changes no existing resolution",
 		SchemaVersion: "tei.cli.plugin-candidate-set/v0",
 		JSONContract:  "enveloped",
 	}

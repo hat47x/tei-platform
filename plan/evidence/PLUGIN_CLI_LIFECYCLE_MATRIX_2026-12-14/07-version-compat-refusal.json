@@ -1,0 +1,8 @@
+{
+  "schemaVersion": "tei.cli.plugin-version-compatibility/v0",
+  "ok": false,
+  "error": {
+    "code": "INVALID_ARGUMENT",
+    "message": "plugin-version-compatibility requires -package"
+  }
+}

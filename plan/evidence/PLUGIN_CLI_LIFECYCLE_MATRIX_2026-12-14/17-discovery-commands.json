@@ -1,0 +1,2211 @@
+{
+  "schemaVersion": "tei.cli.discovery/v0",
+  "scope": "selected-read-only-commands",
+  "commands": [
+    {
+      "name": "version",
+      "effect": "read-only",
+      "required": [
+        "no flags are required"
+      ],
+      "optional": [
+        "-json"
+      ],
+      "requiredFlags": [],
+      "optionalFlags": [
+        "json"
+      ],
+      "output": "text; json when -json",
+      "schemaVersion": "tei.cli.version/v1",
+      "jsonContract": "enveloped",
+      "successShape": "envelope"
+    },
+    {
+      "name": "model catalog",
+      "effect": "read-only",
+      "required": [
+        "-workspace"
+      ],
+      "optional": [
+        "-namespace"
+      ],
+      "requiredFlags": [
+        "workspace"
+      ],
+      "optionalFlags": [
+        "namespace"
+      ],
+      "output": "json",
+      "schemaVersion": "tei.cli.model/v0",
+      "jsonContract": "enveloped"
+    },
+    {
+      "name": "model overview",
+      "effect": "read-only",
+      "required": [
+        "-workspace"
+      ],
+      "optional": [
+        "-limit",
+        "-expected-fingerprint"
+      ],
+      "requiredFlags": [
+        "workspace"
+      ],
+      "optionalFlags": [
+        "limit",
+        "expected-fingerprint"
+      ],
+      "output": "json",
+      "schemaVersion": "tei.cli.model-overview/v0",
+      "jsonContract": "enveloped"
+    },
+    {
+      "name": "model locate",
+      "effect": "read-only",
+      "required": [
+        "-workspace",
+        "-subject-kind",
+        "-subject-id"
+      ],
+      "optional": [
+        "-limit",
+        "-expected-fingerprint"
+      ],
+      "requiredFlags": [
+        "workspace",
+        "subject-kind",
+        "subject-id"
+      ],
+      "optionalFlags": [
+        "limit",
+        "expected-fingerprint"
+      ],
+      "output": "json",
+      "schemaVersion": "tei.cli.model-locate/v0",
+      "jsonContract": "enveloped"
+    },
+    {
+      "name": "model search",
+      "effect": "read-only",
+      "required": [
+        "-workspace"
+      ],
+      "optional": [
+        "-term (required unless -kind is given)",
+        "-kind",
+        "-limit",
+        "-offset"
+      ],
+      "requiredFlags": [
+        "workspace"
+      ],
+      "optionalFlags": [
+        "term",
+        "kind",
+        "limit",
+        "offset"
+      ],
+      "output": "json",
+      "schemaVersion": "tei.cli.model-search/v0",
+      "jsonContract": "enveloped",
+      "argumentValues": {
+        "kind": [
+          "semantic",
+          "semantic-type",
+          "semantic-data",
+          "semantic-attribute",
+          "semantic-relation",
+          "semantic-candidate-key",
+          "semantic-functional-dependency",
+          "semantic-capability",
+          "semantic-validation",
+          "semantic-period",
+          "semantic-calendar",
+          "semantic-effect-rule",
+          "semantic-run-plan",
+          "application",
+          "application-pattern",
+          "query",
+          "migration",
+          "application-release",
+          "database-release",
+          "solution-release",
+          "database",
+          "environment",
+          "persistence-mapping"
+        ]
+      },
+      "argumentType": {
+        "kind": "string"
+      }
+    },
+    {
+      "name": "model document-draft",
+      "effect": "read-only",
+      "required": [
+        "-workspace",
+        "-subject-kind",
+        "-subject-id"
+      ],
+      "optional": [
+        "-relation-id",
+        "-title"
+      ],
+      "requiredFlags": [
+        "workspace",
+        "subject-kind",
+        "subject-id"
+      ],
+      "optionalFlags": [
+        "relation-id",
+        "title",
+        "document-kind",
+        "application",
+        "frozen",
+        "section",
+        "model"
+      ],
+      "output": "json",
+      "schemaVersion": "tei.cli.model-document-draft/v0",
+      "jsonContract": "enveloped",
+      "repeatableFlags": [
+        "-section"
+      ]
+    },
+    {
+      "name": "model document-reconcile",
+      "effect": "read-only",
+      "required": [
+        "-workspace",
+        "-draft"
+      ],
+      "requiredFlags": [
+        "workspace",
+        "draft"
+      ],
+      "optionalFlags": null,
+      "output": "json",
+      "schemaVersion": "tei.cli.model-document-reconcile/v0",
+      "jsonContract": "enveloped"
+    },
+    {
+      "name": "workspace-files",
+      "effect": "read-only",
+      "required": [
+        "-workspace"
+      ],
+      "requiredFlags": [
+        "workspace"
+      ],
+      "optionalFlags": [],
+      "output": "json",
+      "schemaVersion": "tei.cli.workspace-files/v0",
+      "jsonContract": "enveloped"
+    },
+    {
+      "name": "recipes",
+      "effect": "read-only",
+      "required": [
+        "-workspace"
+      ],
+      "optional": [
+        "-application"
+      ],
+      "requiredFlags": [
+        "workspace"
+      ],
+      "optionalFlags": [
+        "application"
+      ],
+      "output": "json; one composition per Data the standard derivation carries, with its declarations, its gaps and one next step",
+      "schemaVersion": "tei.cli.recipes/v0",
+      "jsonContract": "enveloped"
+    },
+    {
+      "name": "settings-sheets",
+      "effect": "read-only",
+      "required": [
+        "-workspace"
+      ],
+      "requiredFlags": [
+        "workspace"
+      ],
+      "optionalFlags": [],
+      "output": "json; declared settings structure and value owner only, no current value, deployment configuration, or secret",
+      "schemaVersion": "tei.cli.settings-sheets/v0",
+      "jsonContract": "enveloped"
+    },
+    {
+      "name": "messages",
+      "effect": "read-only",
+      "required": [
+        "-workspace"
+      ],
+      "requiredFlags": [
+        "workspace"
+      ],
+      "optionalFlags": [],
+      "output": "json; declared message structure, source texts and delegated language columns only, no current translation or fallback result",
+      "schemaVersion": "tei.cli.messages/v0",
+      "jsonContract": "enveloped"
+    },
+    {
+      "name": "external-candidates",
+      "effect": "read-only",
+      "required": [
+        "-evidence-path",
+        "-tool-version",
+        "-observation-id",
+        "-relation-id"
+      ],
+      "optional": [
+        "-expected-evidence-id",
+        "-expected-received-digest",
+        "-expected-source-revision"
+      ],
+      "requiredFlags": [
+        "evidence-path",
+        "tool-version",
+        "observation-id",
+        "relation-id"
+      ],
+      "optionalFlags": [
+        "expected-evidence-id",
+        "expected-received-digest",
+        "expected-source-revision"
+      ],
+      "output": "json; saved local Evidence only, no remote path/disclosure authority",
+      "schemaVersion": "tei.cli.external-candidates/v0",
+      "jsonContract": "enveloped"
+    },
+    {
+      "name": "inspect",
+      "effect": "read-only",
+      "required": [
+        "-workspace",
+        "-subject-kind",
+        "-subject-id"
+      ],
+      "optional": [
+        "-expected-fingerprint"
+      ],
+      "requiredFlags": [
+        "workspace",
+        "subject-kind",
+        "subject-id"
+      ],
+      "optionalFlags": [
+        "expected-fingerprint"
+      ],
+      "output": "json",
+      "schemaVersion": "tei.cli.inspect/v0",
+      "jsonContract": "enveloped",
+      "argumentValues": {
+        "subject-kind": [
+          "semantic",
+          "semantic-type",
+          "semantic-data",
+          "semantic-attribute",
+          "semantic-relation",
+          "semantic-candidate-key",
+          "semantic-functional-dependency",
+          "semantic-capability",
+          "semantic-validation",
+          "semantic-period",
+          "semantic-calendar",
+          "semantic-effect-rule",
+          "semantic-run-plan",
+          "application",
+          "application-pattern",
+          "query",
+          "migration",
+          "application-release",
+          "database-release",
+          "solution-release",
+          "database",
+          "environment",
+          "persistence-mapping"
+        ]
+      },
+      "argumentType": {
+        "subject-kind": "string"
+      }
+    },
+    {
+      "name": "inspect-rule-dependencies",
+      "effect": "read-only",
+      "required": [
+        "-workspace",
+        "-subject-kind",
+        "-subject-id"
+      ],
+      "optional": [
+        "-expected-fingerprint"
+      ],
+      "requiredFlags": [
+        "workspace",
+        "subject-kind",
+        "subject-id"
+      ],
+      "optionalFlags": [
+        "expected-fingerprint"
+      ],
+      "output": "json; declared direct reads only, transitive dependencies unknown; not actual reads or disclosure authority",
+      "schemaVersion": "tei.cli.inspect-rule-dependencies/v0",
+      "jsonContract": "enveloped",
+      "argumentValues": {
+        "subject-kind": [
+          "semantic-validation"
+        ]
+      },
+      "argumentType": {
+        "subject-kind": "string"
+      }
+    },
+    {
+      "name": "view",
+      "effect": "read-only",
+      "required": [
+        "-workspace",
+        "-application"
+      ],
+      "optional": [
+        "-format: text|json for -application alone or -package; text|json|html|xlsx|pdf for -environment with -pattern (print rejected; the media carry the read values); text|json|html|print|xlsx|pdf for a record, header-detail or browse -pattern; text|json for a command -pattern; a declared print-template whose asset is an XLSX workbook is used as the workbook's own form for -format xlsx and the document's field values fill the cells the asset names beside their labels",
+        "at most one of -pattern, -package, -command",
+        "-input and -execute with -command",
+        "-reference-store with -execute",
+        "-postgres-store with -execute: apply the declared effect to a real PostgreSQL database through the generic save mechanism; the DSN comes from TEI_COMMAND_STORE_PG_DSN",
+        "-period-state with -execute",
+        "-row-limit with -environment and a browse -pattern: how many rows the report keeps (default 200, 0 keeps every row); rows beyond it are counted, not kept",
+        "-allow-capability with -execute",
+        "-operation-log with -execute",
+        "-lifecycle-state and -lifecycle-command with -execute",
+        "-lifecycle-owner and -lifecycle-generation with -lifecycle-state",
+        "-lifecycle-takeover with -lifecycle-state and -lifecycle-command",
+        "-report-book and -report-font with -format pdf; -report-font names a .ttf the caller supplies and licenses",
+        "-report-template-place with -format xlsx; -report-template-place below fills each field's value into the cell under the label that names it; right is the default",
+        "-report-issued-at with a media format records the issuance of the rendered bytes and the face that carried the text",
+        "-report-inquiry prints the delivery inquiry instead of rendering a medium; with -report-delivery-id, -report-delivery-chain and -report-issuance-chain"
+      ],
+      "requiredFlags": [
+        "workspace",
+        "application"
+      ],
+      "optionalFlags": [
+        "pattern",
+        "package",
+        "format",
+        "command",
+        "input",
+        "execute",
+        "reference-store",
+        "postgres-store",
+        "period-state",
+        "row-limit",
+        "allow-capability",
+        "operation-log",
+        "lifecycle-state",
+        "lifecycle-command",
+        "lifecycle-owner",
+        "lifecycle-generation",
+        "lifecycle-takeover",
+        "environment",
+        "report-book",
+        "report-font",
+        "report-template-place",
+        "report-issued-at",
+        "report-inquiry",
+        "report-delivery-id",
+        "report-delivery-chain",
+        "report-issuance-chain"
+      ],
+      "output": "text; json when -format json; html when -format html; print when -format print; an XLSX workbook when -format xlsx; a PDF when -format pdf (a successful medium is written to stdout as its own bytes with no envelope; a refused medium, like every other failure, is the JSON envelope on stdout with ok:false). A PDF that must carry text outside the built-in faces needs -report-font, because TEI embeds no font of its own",
+      "schemaVersion": "tei.cli.view/v0",
+      "jsonContract": "enveloped",
+      "argumentValues": {
+        "format": [
+          "text",
+          "json",
+          "html",
+          "print",
+          "xlsx",
+          "pdf"
+        ],
+        "report-template-place": [
+          "right",
+          "below"
+        ]
+      },
+      "argumentType": {
+        "format": "string",
+        "report-template-place": "string"
+      },
+      "argumentDefaults": {
+        "format": "text",
+        "report-template-place": "right"
+      },
+      "repeatableFlags": [
+        "-input",
+        "-allow-capability"
+      ],
+      "writeFlags": [
+        "-operation-log",
+        "-lifecycle-state"
+      ]
+    },
+    {
+      "name": "trace",
+      "effect": "read-only",
+      "required": [
+        "-workspace",
+        "-scope",
+        "-subject-kind",
+        "-subject-id"
+      ],
+      "optional": [
+        "-direction",
+        "-mode",
+        "-offset and -limit (full only)",
+        "-expected-fingerprint"
+      ],
+      "requiredFlags": [
+        "workspace",
+        "scope",
+        "subject-kind",
+        "subject-id"
+      ],
+      "optionalFlags": [
+        "direction",
+        "mode",
+        "offset",
+        "limit",
+        "expected-fingerprint"
+      ],
+      "output": "json",
+      "schemaVersion": "tei.cli.trace/v0",
+      "jsonContract": "enveloped",
+      "argumentValues": {
+        "direction": [
+          "outgoing",
+          "incoming",
+          "both"
+        ],
+        "mode": [
+          "summary",
+          "full"
+        ],
+        "subject-kind": [
+          "semantic",
+          "semantic-type",
+          "semantic-data",
+          "semantic-attribute",
+          "semantic-relation",
+          "semantic-validation",
+          "semantic-capability",
+          "application",
+          "application-pattern",
+          "query",
+          "database",
+          "database-contract",
+          "database-contract-query"
+        ]
+      },
+      "argumentType": {
+        "direction": "string",
+        "mode": "string",
+        "subject-kind": "string"
+      },
+      "argumentDefaults": {
+        "direction": "both",
+        "mode": "summary"
+      }
+    },
+    {
+      "name": "okf-bundle",
+      "effect": "read-only",
+      "required": [
+        "-root"
+      ],
+      "optional": [
+        "-concept",
+        "-workspace",
+        "-expected-bundle-revision",
+        "-max-file-bytes",
+        "-max-bundle-bytes",
+        "-max-concepts",
+        "-project"
+      ],
+      "requiredFlags": [
+        "root"
+      ],
+      "optionalFlags": [
+        "concept",
+        "workspace",
+        "expected-bundle-revision",
+        "max-file-bytes",
+        "max-bundle-bytes",
+        "max-concepts",
+        "project"
+      ],
+      "output": "json",
+      "schemaVersion": "tei.cli.okf-bundle/v0",
+      "jsonContract": "enveloped",
+      "modes": [
+        "bundle",
+        "concept"
+      ]
+    },
+    {
+      "name": "source-index",
+      "effect": "read-only",
+      "required": [
+        "-workspace"
+      ],
+      "optional": [
+        "-subject-kind and -subject-id together"
+      ],
+      "requiredFlags": [
+        "workspace"
+      ],
+      "optionalFlags": [
+        "subject-kind",
+        "subject-id"
+      ],
+      "output": "json",
+      "schemaVersion": "tei.cli.source-index/v0",
+      "jsonContract": "enveloped",
+      "modes": [
+        "index",
+        "subject"
+      ]
+    },
+    {
+      "name": "knowledge-context",
+      "effect": "read-only",
+      "required": [
+        "-workspace"
+      ],
+      "optional": [
+        "-subject-kind",
+        "-subject-id",
+        "-disclose",
+        "-expected-data-design-fingerprint",
+        "-expected-disclosure-fingerprint"
+      ],
+      "requiredFlags": [
+        "workspace"
+      ],
+      "optionalFlags": [
+        "subject-kind",
+        "subject-id",
+        "disclose",
+        "expected-data-design-fingerprint",
+        "expected-disclosure-fingerprint"
+      ],
+      "output": "json",
+      "schemaVersion": "tei.cli.knowledge-context/v0",
+      "jsonContract": "enveloped",
+      "modes": [
+        "context",
+        "disclosure"
+      ],
+      "argumentValues": {
+        "disclose": [
+          "data-design",
+          "definition",
+          "dependencies",
+          "source"
+        ]
+      },
+      "argumentType": {
+        "disclose": "comma-separated string"
+      }
+    },
+    {
+      "name": "knowledge-qualify",
+      "effect": "read-only",
+      "required": [
+        "-workspace",
+        "-subject-kind",
+        "-subject-id",
+        "-qualification-requirements"
+      ],
+      "requiredFlags": [
+        "workspace",
+        "subject-kind",
+        "subject-id",
+        "qualification-requirements"
+      ],
+      "optionalFlags": [],
+      "output": "json",
+      "schemaVersion": "tei.cli.knowledge-qualify/v0",
+      "jsonContract": "enveloped",
+      "modes": [
+        "qualification"
+      ]
+    },
+    {
+      "name": "knowledge-review-plan",
+      "effect": "read-only",
+      "required": [
+        "-workspace",
+        "-subject-kind",
+        "-subject-id"
+      ],
+      "optional": [
+        "-expected-review-plan-fingerprint"
+      ],
+      "requiredFlags": [
+        "workspace",
+        "subject-kind",
+        "subject-id"
+      ],
+      "optionalFlags": [
+        "expected-review-plan-fingerprint"
+      ],
+      "output": "json",
+      "schemaVersion": "tei.cli.knowledge-review-plan/v0",
+      "jsonContract": "enveloped",
+      "modes": [
+        "plan"
+      ]
+    },
+    {
+      "name": "knowledge-review-handoff",
+      "effect": "read-only",
+      "required": [
+        "-workspace",
+        "-subject-kind",
+        "-subject-id",
+        "-qualification-requirements"
+      ],
+      "optional": [
+        "-expected-review-handoff-fingerprint"
+      ],
+      "requiredFlags": [
+        "workspace",
+        "subject-kind",
+        "subject-id",
+        "qualification-requirements"
+      ],
+      "optionalFlags": [
+        "expected-review-handoff-fingerprint"
+      ],
+      "output": "json",
+      "schemaVersion": "tei.cli.knowledge-review-handoff/v0",
+      "jsonContract": "enveloped",
+      "modes": [
+        "handoff"
+      ]
+    },
+    {
+      "name": "knowledge-review-disclose",
+      "effect": "read-only",
+      "required": [
+        "-workspace",
+        "-subject-kind",
+        "-subject-id",
+        "-review-handoff"
+      ],
+      "optional": [
+        "-expected-review-handoff-fingerprint",
+        "-expected-disclosure-fingerprint"
+      ],
+      "requiredFlags": [
+        "workspace",
+        "subject-kind",
+        "subject-id",
+        "review-handoff"
+      ],
+      "optionalFlags": [
+        "expected-review-handoff-fingerprint",
+        "expected-disclosure-fingerprint"
+      ],
+      "output": "json",
+      "schemaVersion": "tei.cli.knowledge-review-disclose/v0",
+      "jsonContract": "enveloped",
+      "modes": [
+        "disclosure"
+      ]
+    },
+    {
+      "name": "knowledge-data-design-candidate-review",
+      "effect": "read-only",
+      "required": [
+        "-workspace",
+        "-subject-kind",
+        "-subject-id",
+        "-data-design-candidate-kind",
+        "-data-design-candidate-fingerprint"
+      ],
+      "optional": [
+        "-expected-data-design-fingerprint",
+        "-expected-data-design-candidate-evidence-requirement-fingerprint",
+        "-expected-data-design-candidate-review-fingerprint"
+      ],
+      "requiredFlags": [
+        "workspace",
+        "subject-kind",
+        "subject-id",
+        "data-design-candidate-kind",
+        "data-design-candidate-fingerprint"
+      ],
+      "optionalFlags": [
+        "expected-data-design-fingerprint",
+        "expected-data-design-candidate-evidence-requirement-fingerprint",
+        "expected-data-design-candidate-review-fingerprint"
+      ],
+      "output": "json",
+      "schemaVersion": "tei.cli.knowledge-data-design-candidate-review/v0",
+      "jsonContract": "enveloped",
+      "modes": [
+        "review"
+      ],
+      "argumentValues": {
+        "data-design-candidate-kind": [
+          "business-identity",
+          "functional-dependency"
+        ]
+      },
+      "argumentType": {
+        "data-design-candidate-kind": "string"
+      }
+    },
+    {
+      "name": "operations-manual",
+      "effect": "read-only",
+      "required": [
+        "-root",
+        "-workspace"
+      ],
+      "optional": [
+        "-governance-workspace"
+      ],
+      "requiredFlags": [
+        "root",
+        "workspace"
+      ],
+      "optionalFlags": [
+        "governance-workspace"
+      ],
+      "output": "json; manuals read as knowledge assets, bidirectional consistency checks, specification candidates, generated scenario proposals and the grounds a generative assistant may answer from; every proposal is a proposal; -governance-workspace adds a second read-only comparison with the regulation governance model (validations and decision tables); the command takes no -world because the manuals are compared with the Workspace's derived meaning",
+      "schemaVersion": "tei.cli.operations-manual/v0",
+      "jsonContract": "enveloped"
+    },
+    {
+      "name": "operations-timeline",
+      "effect": "read-only",
+      "required": [
+        "at least one of -run-log, -effect-journal, -access-journal, -issue-log or -operation-log"
+      ],
+      "optional": [
+        "-find with -find-kind",
+        "no record path is required twice",
+        "no -workspace: the records are named by path"
+      ],
+      "requiredFlags": null,
+      "optionalFlags": [
+        "run-log",
+        "effect-journal",
+        "access-journal",
+        "issue-log",
+        "operation-log",
+        "find-kind",
+        "find"
+      ],
+      "output": "json",
+      "schemaVersion": "tei.cli.operations-timeline/v0",
+      "jsonContract": "enveloped",
+      "argumentValues": {
+        "find-kind": [
+          "run-key",
+          "plan",
+          "capability",
+          "rule",
+          "application",
+          "pattern"
+        ]
+      },
+      "argumentType": {
+        "find-kind": "string"
+      }
+    },
+    {
+      "name": "deployment-status",
+      "effect": "read-only",
+      "required": [
+        "-environment",
+        "exactly one of -workspace or -world"
+      ],
+      "optional": [
+        "-run: the durable deployment run to judge against the declaration",
+        "-current: a fresh observation to compare with what the run last recorded; requires -run",
+        "-plugin-lock: the current resolved Plugin Lock; requires -run, and compares the run's pinned plugin lock and runtime policy with the current declaration"
+      ],
+      "requiredFlags": [
+        "environment"
+      ],
+      "optionalFlags": [
+        "run",
+        "current",
+        "plugin-lock",
+        "workspace",
+        "world"
+      ],
+      "output": "json; with -plugin-lock the status carries pins (checked, both fingerprints, and drifts) and a step may become start-new-run",
+      "schemaVersion": "tei.cli.deployment-status/v0",
+      "jsonContract": "enveloped"
+    },
+    {
+      "name": "artifact-status",
+      "effect": "read-only",
+      "required": [
+        "-workspace",
+        "-application",
+        "-published"
+      ],
+      "requiredFlags": [
+        "workspace",
+        "application",
+        "published"
+      ],
+      "optionalFlags": null,
+      "output": "json; the differences between a published artifact set and the set the current declaration derives, and one repair candidate or the current-set fact that leaves each difference without one; not a publication and not a consumer read",
+      "schemaVersion": "tei.cli.artifact-status/v0",
+      "jsonContract": "enveloped"
+    },
+    {
+      "name": "plugin-lock-status",
+      "effect": "read-only",
+      "required": [
+        "-environment",
+        "-plugin-lock",
+        "exactly one of -workspace or -world"
+      ],
+      "requiredFlags": [
+        "environment",
+        "plugin-lock"
+      ],
+      "optionalFlags": [
+        "workspace",
+        "world"
+      ],
+      "output": "json; the differences between a recorded Plugin Lock and the selection the current declaration resolves to, and one new-lock candidate or the current-declaration fact that leaves each difference without one; not a lock issuance and not a host state observation",
+      "schemaVersion": "tei.cli.plugin-lock-status/v0",
+      "jsonContract": "enveloped"
+    },
+    {
+      "name": "settings-status",
+      "effect": "read-only",
+      "required": [
+        "-workspace",
+        "-values"
+      ],
+      "optional": [
+        "-secret-delivery: handle|file|environment; omit when the deployment declared no channel"
+      ],
+      "requiredFlags": [
+        "workspace",
+        "values"
+      ],
+      "optionalFlags": [
+        "secret-delivery"
+      ],
+      "output": "json; the startup settings check for one deployment configuration observation, the declared rules it breaks, and one candidate action or the declaration fact that leaves each finding without one; not a deployment read and not an application start",
+      "schemaVersion": "tei.cli.settings-status/v0",
+      "jsonContract": "enveloped"
+    },
+    {
+      "name": "source-status",
+      "effect": "read-only",
+      "required": [
+        "-workspace",
+        "-recorded"
+      ],
+      "requiredFlags": [
+        "workspace",
+        "recorded"
+      ],
+      "optionalFlags": null,
+      "output": "json; the differences between a recorded Source Index and the current managed Source bytes, and one refresh candidate or the fact that leaves each difference without one; not a re-index and not a consumer read",
+      "schemaVersion": "tei.cli.source-status/v0",
+      "jsonContract": "enveloped"
+    },
+    {
+      "name": "lifecycle-status",
+      "effect": "read-only",
+      "required": [
+        "-workspace"
+      ],
+      "optional": [
+        "-environment",
+        "-run",
+        "-current (requires -run)",
+        "-application with -published",
+        "-plugin-lock (requires -environment)",
+        "-values",
+        "-secret-delivery",
+        "-recorded",
+        "-fail-on-stale: exit 3 when the rolled-up status is not current"
+      ],
+      "requiredFlags": [
+        "workspace"
+      ],
+      "optionalFlags": [
+        "environment",
+        "run",
+        "current",
+        "application",
+        "published",
+        "plugin-lock",
+        "values",
+        "secret-delivery",
+        "recorded",
+        "fail-on-stale"
+      ],
+      "output": "json; the lifecycle domains whose inputs were supplied, each with its own status/detail/counts, and a rolled-up status; domains without inputs are listed as not-checked. Not a periodic runner and not a health claim",
+      "schemaVersion": "tei.cli.lifecycle-status/v0",
+      "jsonContract": "enveloped"
+    },
+    {
+      "name": "three-element",
+      "effect": "read-only",
+      "required": [
+        "a subcommand: dev-check|diagnose-progress|check-rows|persistence|test-data|diagnose|validate|crud|crud-snapshot|crud-cell|cross-reference|diff|obligation-regression|obligations|impact|merge|rea-intake|rea-candidates|rea-compare"
+      ],
+      "optional": [
+        "flags are specific to each subcommand; consult its help"
+      ],
+      "requiredFlags": null,
+      "optionalFlags": null,
+      "output": "json",
+      "schemaVersion": "tei.cli.three-element/v0",
+      "jsonContract": "enveloped",
+      "subcommands": [
+        {
+          "name": "dev-check",
+          "requiredFlags": [
+            "model"
+          ],
+          "optionalFlags": [
+            "rows",
+            "rows-file",
+            "rows-dsn",
+            "db-limit",
+            "persist",
+            "gate"
+          ],
+          "conditionalRequirements": [
+            "at most one of -rows, -rows-file and -rows-dsn; omitting all three reads the default row count"
+          ],
+          "output": "tei.cli.three-element.dev-check/v0"
+        },
+        {
+          "name": "check-rows",
+          "requiredFlags": [
+            "model"
+          ],
+          "optionalFlags": [
+            "rows",
+            "rows-file",
+            "rows-dsn",
+            "db-limit",
+            "persist"
+          ],
+          "conditionalRequirements": [
+            "at most one of -rows, -rows-file and -rows-dsn; omitting all three reads the default row count"
+          ],
+          "output": "tei.cli.three-element.check-rows/v0"
+        },
+        {
+          "name": "persistence",
+          "requiredFlags": [
+            "model"
+          ],
+          "optionalFlags": [
+            "persist"
+          ],
+          "output": "tei.cli.three-element.persistence/v0"
+        },
+        {
+          "name": "test-data",
+          "requiredFlags": [
+            "model"
+          ],
+          "optionalFlags": [
+            "rows"
+          ],
+          "output": "tei.cli.three-element.test-data/v0"
+        },
+        {
+          "name": "diagnose-progress",
+          "requiredFlags": [
+            "before",
+            "after"
+          ],
+          "optionalFlags": null,
+          "output": "tei.cli.three-element.diagnose-progress/v0"
+        },
+        {
+          "name": "diagnose",
+          "requiredFlags": [
+            "model"
+          ],
+          "optionalFlags": null,
+          "output": "tei.cli.three-element.diagnose/v0"
+        },
+        {
+          "name": "validate",
+          "requiredFlags": [
+            "model"
+          ],
+          "optionalFlags": null,
+          "output": "tei.cli.three-element.validate/v0"
+        },
+        {
+          "name": "crud",
+          "requiredFlags": [
+            "model"
+          ],
+          "optionalFlags": null,
+          "output": "tei.cli.three-element.crud/v0"
+        },
+        {
+          "name": "crud-snapshot",
+          "requiredFlags": [
+            "model"
+          ],
+          "optionalFlags": null,
+          "output": "tei.cli.three-element.crud-snapshot/v0"
+        },
+        {
+          "name": "crud-gaps",
+          "requiredFlags": [
+            "model"
+          ],
+          "optionalFlags": null,
+          "output": "tei.cli.three-element.crud-gaps/v0"
+        },
+        {
+          "name": "crud-cell",
+          "requiredFlags": [
+            "model",
+            "expected-fingerprint",
+            "function",
+            "data"
+          ],
+          "optionalFlags": null,
+          "output": "tei.cli.three-element.crud-cell/v0"
+        },
+        {
+          "name": "cross-reference",
+          "requiredFlags": [
+            "model"
+          ],
+          "optionalFlags": null,
+          "output": "tei.cli.three-element.cross-reference/v0"
+        },
+        {
+          "name": "diff",
+          "requiredFlags": [
+            "before",
+            "after"
+          ],
+          "optionalFlags": null,
+          "output": "tei.cli.three-element.diff/v0"
+        },
+        {
+          "name": "obligation-regression",
+          "requiredFlags": [
+            "before",
+            "after"
+          ],
+          "optionalFlags": [
+            "gate"
+          ],
+          "output": "tei.cli.three-element.obligation-regression/v0"
+        },
+        {
+          "name": "obligations",
+          "requiredFlags": [
+            "model"
+          ],
+          "optionalFlags": null,
+          "output": "tei.cli.three-element.obligations/v0"
+        },
+        {
+          "name": "impact",
+          "requiredFlags": [
+            "model",
+            "subject-id",
+            "subject-kind"
+          ],
+          "optionalFlags": null,
+          "output": "tei.cli.three-element.impact/v0"
+        },
+        {
+          "name": "merge",
+          "requiredFlags": [],
+          "optionalFlags": [
+            "base",
+            "ours",
+            "theirs",
+            "expected-base-fingerprint",
+            "inputs"
+          ],
+          "conditionalRequirements": [
+            "-base/-ours/-theirs の三側または -inputs のどちらかが必要（両方の指定は拒否）"
+          ],
+          "output": "tei.cli.three-element.merge/v0"
+        },
+        {
+          "name": "merge-currentness",
+          "requiredFlags": [
+            "proposal",
+            "base",
+            "ours",
+            "theirs"
+          ],
+          "optionalFlags": null,
+          "output": "tei.cli.three-element.merge-currentness/v0"
+        },
+        {
+          "name": "review-aggregate",
+          "requiredFlags": [
+            "merge"
+          ],
+          "optionalFlags": [
+            "review"
+          ],
+          "output": "tei.cli.three-element.review-aggregate/v0"
+        },
+        {
+          "name": "review-resolve",
+          "requiredFlags": [
+            "merge",
+            "ours",
+            "theirs"
+          ],
+          "optionalFlags": [
+            "review"
+          ],
+          "output": "tei.cli.three-element.review-resolve/v0"
+        },
+        {
+          "name": "history",
+          "requiredFlags": [
+            "model"
+          ],
+          "optionalFlags": null,
+          "output": "tei.cli.three-element.history/v0"
+        },
+        {
+          "name": "claims",
+          "requiredFlags": [
+            "scope"
+          ],
+          "optionalFlags": [
+            "merge"
+          ],
+          "output": "tei.cli.three-element.claims/v0"
+        },
+        {
+          "name": "rea-intake",
+          "requiredFlags": [
+            "evidence"
+          ],
+          "optionalFlags": [
+            "model",
+            "mapping",
+            "workspace",
+            "before",
+            "output"
+          ],
+          "conditionalRequirements": [
+            "-mapping requires -workspace"
+          ],
+          "output": "tei.cli.three-element.rea-intake/v0"
+        },
+        {
+          "name": "rea-candidates",
+          "requiredFlags": [
+            "evidence"
+          ],
+          "optionalFlags": [
+            "output",
+            "relation-id"
+          ],
+          "output": "tei.cli.three-element.rea-candidates/v0"
+        },
+        {
+          "name": "rea-compare",
+          "requiredFlags": [
+            "before",
+            "after"
+          ],
+          "optionalFlags": null,
+          "output": "tei.cli.three-element.rea-compare/v0"
+        }
+      ]
+    },
+    {
+      "name": "business-procedure",
+      "effect": "read-only",
+      "required": [
+        "-workspace",
+        "-procedure"
+      ],
+      "requiredFlags": [
+        "workspace",
+        "procedure"
+      ],
+      "optionalFlags": null,
+      "output": "json; one-level business procedure projected read-only; every Function reference resolves to one declared target and its Source, or is reported unresolved",
+      "schemaVersion": "tei.cli.business-procedure/v0",
+      "jsonContract": "enveloped"
+    },
+    {
+      "name": "run-plan",
+      "effect": "read-only",
+      "required": [
+        "-workspace",
+        "-run-plan"
+      ],
+      "optional": [
+        "-input (repeatable, name=value)",
+        "-business-date",
+        "-time-zone",
+        "-holidays",
+        "-output-dsn",
+        "-lifecycle",
+        "-execute (with -run-log and -application: runs the plan)",
+        "-operation-input (repeatable, name=value; the capability input names)",
+        "-store-dsn (with -execute: applies the effects to a real database; writes business data)",
+        "-store-confirm (with -store-dsn: the database name, must agree)",
+        "-grant-env (with -execute: the environment whose grants authorize the run)",
+        "-period-states",
+        "-period-state-file",
+        "-run-log"
+      ],
+      "requiredFlags": [
+        "workspace",
+        "run-plan"
+      ],
+      "optionalFlags": [
+        "input",
+        "period-states",
+        "period-state-file",
+        "run-log",
+        "business-date",
+        "time-zone",
+        "holidays",
+        "output-dsn",
+        "lifecycle",
+        "execute",
+        "application",
+        "operation-input",
+        "store-dsn",
+        "store-confirm",
+        "grant-env"
+      ],
+      "output": "json; what a declared run plan would do, decided without running it; no operation runs and no run record is written, unless -execute says otherwise",
+      "schemaVersion": "tei.cli.run-plan/v0",
+      "jsonContract": "enveloped",
+      "repeatableFlags": [
+        "-input",
+        "-operation-input"
+      ]
+    },
+    {
+      "name": "validate",
+      "effect": "read-only",
+      "required": [
+        "exactly one of -workspace or -world"
+      ],
+      "optional": [
+        "-json"
+      ],
+      "requiredFlags": [
+        "workspace",
+        "world"
+      ],
+      "optionalFlags": [
+        "json"
+      ],
+      "output": "text; json when -workspace -json",
+      "schemaVersion": "tei.cli.validate/v0",
+      "jsonContract": "enveloped"
+    },
+    {
+      "name": "decide",
+      "effect": "read-only",
+      "required": [
+        "-workspace",
+        "-operator"
+      ],
+      "optional": [
+        "-values",
+        "-records",
+        "-format"
+      ],
+      "requiredFlags": [
+        "workspace",
+        "operator"
+      ],
+      "optionalFlags": [
+        "values",
+        "records",
+        "format"
+      ],
+      "output": "text; json when -format json; a Markdown page of one record's answer when -format markdown",
+      "schemaVersion": "tei.cli.decide/v1",
+      "jsonContract": "enveloped"
+    },
+    {
+      "name": "decisions",
+      "effect": "read-only",
+      "required": [
+        "-workspace"
+      ],
+      "optional": [
+        "-operator",
+        "-format"
+      ],
+      "requiredFlags": [
+        "workspace"
+      ],
+      "optionalFlags": [
+        "operator",
+        "format"
+      ],
+      "output": "text; json when -format json; a Markdown page when -format markdown; a Mermaid diagram when -format mermaid",
+      "schemaVersion": "tei.cli.decisions/v1",
+      "jsonContract": "enveloped"
+    },
+    {
+      "name": "world",
+      "effect": "read-only",
+      "required": [
+        "exactly one of -workspace or -world"
+      ],
+      "requiredFlags": [
+        "workspace",
+        "world"
+      ],
+      "optionalFlags": [],
+      "output": "json",
+      "jsonContract": "raw"
+    },
+    {
+      "name": "requirements",
+      "effect": "read-only",
+      "required": [
+        "exactly one of -workspace or -world"
+      ],
+      "requiredFlags": [
+        "workspace",
+        "world"
+      ],
+      "optionalFlags": [],
+      "output": "json",
+      "schemaVersion": "tei.cli.requirements/v0",
+      "jsonContract": "enveloped",
+      "resultShape": "array"
+    },
+    {
+      "name": "plugin-lock",
+      "effect": "read-only",
+      "required": [
+        "exactly one of -workspace or -world"
+      ],
+      "optional": [
+        "-environment",
+        "-out",
+        "-pin-generator (requires -out)"
+      ],
+      "requiredFlags": [
+        "workspace",
+        "world"
+      ],
+      "optionalFlags": [
+        "environment",
+        "out",
+        "pin-generator"
+      ],
+      "output": "json",
+      "schemaVersion": "tei.cli.plugin-lock/v0",
+      "jsonContract": "enveloped",
+      "modes": [
+        "",
+        "environment"
+      ],
+      "argumentValues": {
+        "pin-generator": [
+          "c",
+          "go"
+        ]
+      },
+      "writeFlags": [
+        "-out"
+      ]
+    },
+    {
+      "name": "plugin-resolve",
+      "effect": "read-only",
+      "required": [
+        "exactly one of -workspace or -world",
+        "-environment"
+      ],
+      "optional": [
+        "-plugin-lock",
+        "-diagnostic-candidates"
+      ],
+      "requiredFlags": [
+        "workspace",
+        "world",
+        "environment"
+      ],
+      "optionalFlags": [
+        "plugin-lock",
+        "diagnostic-candidates"
+      ],
+      "output": "json",
+      "schemaVersion": "tei.cli.plugin-resolve/v0",
+      "jsonContract": "enveloped",
+      "modes": [
+        "",
+        "unvalidated-candidates"
+      ]
+    },
+    {
+      "name": "plugin-runtime-plan",
+      "effect": "read-only",
+      "required": [
+        "exactly one of -workspace or -world",
+        "-environment",
+        "-plugin-lock"
+      ],
+      "requiredFlags": [
+        "workspace",
+        "world",
+        "environment",
+        "plugin-lock"
+      ],
+      "optionalFlags": [],
+      "output": "json",
+      "schemaVersion": "tei.cli.plugin-runtime-plan/v0",
+      "jsonContract": "enveloped"
+    },
+    {
+      "name": "plugin-inventory",
+      "effect": "read-only",
+      "required": [
+        "exactly one of -workspace or -world",
+        "-environment"
+      ],
+      "optional": [
+        "-plugin-lock",
+        "-plugin",
+        "-diagnose"
+      ],
+      "requiredFlags": [
+        "workspace",
+        "world",
+        "environment"
+      ],
+      "optionalFlags": [
+        "plugin-lock",
+        "plugin",
+        "diagnose"
+      ],
+      "output": "json; current environment inventory is a read-only projection, not runtime authorization",
+      "schemaVersion": "tei.cli.plugin-inventory/v0",
+      "jsonContract": "enveloped",
+      "modes": [
+        "",
+        "detail",
+        "diagnose"
+      ]
+    },
+    {
+      "name": "plugin-plan",
+      "effect": "read-only",
+      "required": [
+        "exactly one of -workspace or -world",
+        "-environment",
+        "-action (install requires -package; the other actions require -plugin)"
+      ],
+      "optional": [
+        "-plugin-lock",
+        "-target-lock (update only)",
+        "-source-index",
+        "-package (install: the verified SB-1 package the plan would add; never built from bytes the command has not read)",
+        "-signature (install only: a checked-and-refused signature stops the plan)",
+        "-trusted-key (install only; repeatable; requires -signature)",
+        "-trusted-keys \u003ctrust-directory JSON (install only; requires -signature)\u003e",
+        "-revocations \u003crevocation list JSON (install only; requires -signature)\u003e"
+      ],
+      "requiredFlags": [
+        "workspace",
+        "world",
+        "environment",
+        "action",
+        "package",
+        "plugin"
+      ],
+      "optionalFlags": [
+        "plugin-lock",
+        "target-lock",
+        "source-index",
+        "signature",
+        "trusted-key",
+        "trusted-keys",
+        "revocations"
+      ],
+      "output": "json; a read-only change plan, not an application",
+      "schemaVersion": "tei.cli.plugin-plan/v0",
+      "jsonContract": "enveloped",
+      "argumentValues": {
+        "action": [
+          "disable",
+          "remove",
+          "delete-data",
+          "convert-data",
+          "update",
+          "enable",
+          "install"
+        ]
+      },
+      "argumentType": {
+        "action": "string"
+      },
+      "repeatableFlags": [
+        "-trusted-key"
+      ]
+    },
+    {
+      "name": "plugin-plan-recheck",
+      "effect": "read-only",
+      "required": [
+        "-plan",
+        "-workspace or -world"
+      ],
+      "optional": [
+        "-package (a recorded install plan needs the same incoming package)",
+        "-plugin-lock (a recorded plan made with a lock needs it)",
+        "-target-lock",
+        "-source-index",
+        "-signature",
+        "-trusted-key (repeatable; requires -signature)",
+        "-trusted-keys \u003ctrust-directory JSON (requires -signature)\u003e",
+        "-revocations \u003crevocation list JSON (requires -signature)\u003e"
+      ],
+      "requiredFlags": [
+        "plan",
+        "workspace",
+        "world"
+      ],
+      "optionalFlags": [
+        "package",
+        "plugin-lock",
+        "target-lock",
+        "source-index",
+        "signature",
+        "trusted-key",
+        "trusted-keys",
+        "revocations"
+      ],
+      "output": "json; whether the facts a recorded plan was made from still hold, naming every field that moved; a movement is not a refusal, and applying stays a separate qualified operation",
+      "schemaVersion": "tei.cli.plugin-plan-recheck/v0",
+      "jsonContract": "enveloped",
+      "repeatableFlags": [
+        "-trusted-key"
+      ]
+    },
+    {
+      "name": "plugin-package-sign",
+      "effect": "read-only",
+      "required": [
+        "-package",
+        "-publisher",
+        "-key",
+        "-out"
+      ],
+      "optional": [
+        "-signed-at (RFC3339; omitted means now (UTC), a record and never a check)"
+      ],
+      "requiredFlags": [
+        "package",
+        "publisher",
+        "key",
+        "out"
+      ],
+      "optionalFlags": [
+        "signed-at"
+      ],
+      "output": "json; the sidecar this command wrote and what a consumer needs to check it (the public key fingerprint, never the private key); the sidecar itself is written to -out and an existing file is never overwritten",
+      "schemaVersion": "tei.cli.plugin-package-sign/v0",
+      "jsonContract": "enveloped",
+      "writeFlags": [
+        "-out"
+      ]
+    },
+    {
+      "name": "plugin-trust-directory",
+      "effect": "read-only",
+      "required": [
+        "-out"
+      ],
+      "optional": [
+        "-from (an existing canonical trust directory to carry forward)",
+        "-entry publisher=hexkey (repeatable)",
+        "-added-at (RFC3339; omitted means now (UTC), a record and never a check)"
+      ],
+      "requiredFlags": [
+        "out"
+      ],
+      "optionalFlags": [
+        "from",
+        "entry",
+        "added-at"
+      ],
+      "output": "json; the canonical trust-directory document this command wrote and the pairs it added. It records the caller's own trust claims; it does not decide who is trustworthy",
+      "schemaVersion": "tei.cli.plugin-trust-directory/v0",
+      "jsonContract": "enveloped",
+      "repeatableFlags": [
+        "-entry"
+      ],
+      "writeFlags": [
+        "-out"
+      ]
+    },
+    {
+      "name": "plugin-revocation-list",
+      "effect": "read-only",
+      "required": [
+        "-out"
+      ],
+      "optional": [
+        "-from (an existing canonical revocation list to carry forward)",
+        "-revoked-key hex or publisher=hex (repeatable)",
+        "-revoked-at (RFC3339; omitted means now (UTC), a record and never a check)"
+      ],
+      "requiredFlags": [
+        "out"
+      ],
+      "optionalFlags": [
+        "from",
+        "revoked-key",
+        "revoked-at"
+      ],
+      "output": "json; the canonical revocation-list document this command wrote and the keys it added. It records withdrawals the caller declared; it does not decide that a key is unusable now",
+      "schemaVersion": "tei.cli.plugin-revocation-list/v0",
+      "jsonContract": "enveloped",
+      "repeatableFlags": [
+        "-revoked-key"
+      ],
+      "writeFlags": [
+        "-out"
+      ]
+    },
+    {
+      "name": "plugin-package-verify",
+      "effect": "read-only",
+      "required": [
+        "-package"
+      ],
+      "optional": [
+        "-expected-build-plan-fingerprint",
+        "-expected-definition-fingerprint",
+        "-expected-artifact-digest",
+        "-signature",
+        "-trusted-key (repeatable; requires -signature)",
+        "-trusted-keys \u003ctrust-directory JSON (requires -signature)\u003e",
+        "-revocations \u003crevocation list JSON (requires -signature; a listed key refuses the signature)\u003e"
+      ],
+      "requiredFlags": [
+        "package"
+      ],
+      "optionalFlags": [
+        "expected-build-plan-fingerprint",
+        "expected-definition-fingerprint",
+        "expected-artifact-digest",
+        "signature",
+        "trusted-key",
+        "trusted-keys",
+        "revocations"
+      ],
+      "output": "json; a byte-level package observation, not a build, publication, conformance or runtime grant; -signature checks a publisher sidecar and reports it in the signature field with the key binding when trusted keys were supplied, and no -signature keeps publisher-signature in notEstablished",
+      "schemaVersion": "tei.cli.plugin-package-verify/v0",
+      "jsonContract": "enveloped",
+      "repeatableFlags": [
+        "-trusted-key"
+      ]
+    },
+    {
+      "name": "plugin-package-adoption",
+      "effect": "read-only",
+      "required": [
+        "-package",
+        "exactly one of -workspace or -world",
+        "-environment"
+      ],
+      "optional": [
+        "-expected-build-plan-fingerprint",
+        "-signature",
+        "-trusted-key (repeatable; requires -signature)",
+        "-trusted-keys \u003ctrust-directory JSON (requires -signature)\u003e",
+        "-revocations \u003crevocation list JSON (requires -signature; a listed key refuses the signature)\u003e"
+      ],
+      "requiredFlags": [
+        "package",
+        "workspace",
+        "world",
+        "environment"
+      ],
+      "optionalFlags": [
+        "expected-build-plan-fingerprint",
+        "signature",
+        "trusted-key",
+        "trusted-keys",
+        "revocations"
+      ],
+      "output": "json; whether the existing resolver would still resolve with this package and whether the environment already grants its permissions; not an install, enable or runtime grant",
+      "schemaVersion": "tei.cli.plugin-package-adoption/v0",
+      "jsonContract": "enveloped",
+      "repeatableFlags": [
+        "-trusted-key"
+      ]
+    },
+    {
+      "name": "plugin-package-switch",
+      "effect": "read-only",
+      "required": [
+        "-current",
+        "-target",
+        "exactly one of -workspace or -world",
+        "-environment"
+      ],
+      "optional": [
+        "-signature (the target's sidecar)",
+        "-trusted-key (repeatable; requires -signature)",
+        "-trusted-keys \u003ctrust-directory JSON (requires -signature)\u003e",
+        "-revocations \u003crevocation list JSON (requires -signature)\u003e"
+      ],
+      "requiredFlags": [
+        "current",
+        "target",
+        "workspace",
+        "world",
+        "environment"
+      ],
+      "optionalFlags": [
+        "signature",
+        "trusted-key",
+        "trusted-keys",
+        "revocations"
+      ],
+      "output": "json; what changes if this environment moved from the current package to the target package; not a switch, restart or rollback. Trust material answers the target's signature question and is reported in targetTrust beside the switch answer; it never moves switchable",
+      "schemaVersion": "tei.cli.plugin-package-switch/v0",
+      "jsonContract": "enveloped",
+      "repeatableFlags": [
+        "-trusted-key"
+      ]
+    },
+    {
+      "name": "plugin-catalog-search",
+      "effect": "read-only",
+      "required": [
+        "exactly one of -workspace or -world"
+      ],
+      "optional": [
+        "-plugin",
+        "-version",
+        "-capability-kind",
+        "-capability-id",
+        "-plugin-feature",
+        "-database-provider",
+        "-permission-kind",
+        "-runtime",
+        "-requires-plugin",
+        "-term",
+        "-catalog-limit"
+      ],
+      "requiredFlags": [
+        "workspace",
+        "world"
+      ],
+      "optionalFlags": [
+        "plugin",
+        "version",
+        "capability-kind",
+        "capability-id",
+        "plugin-feature",
+        "database-provider",
+        "permission-kind",
+        "runtime",
+        "requires-plugin",
+        "term",
+        "catalog-limit"
+      ],
+      "output": "json; which declared plugins declare these capabilities, providers, features or dependencies; not a selection, resolution or acceptance",
+      "schemaVersion": "tei.cli.plugin-catalog-search/v0",
+      "jsonContract": "enveloped"
+    },
+    {
+      "name": "plugin-package-conformance",
+      "effect": "read-only",
+      "required": [
+        "-package",
+        "exactly one of -workspace or -world",
+        "-environment"
+      ],
+      "optional": [
+        "-current",
+        "-signature",
+        "-trusted-key (repeatable; requires -signature)",
+        "-trusted-keys \u003ctrust-directory JSON (requires -signature)\u003e",
+        "-revocations \u003crevocation list JSON (requires -signature)\u003e"
+      ],
+      "requiredFlags": [
+        "package",
+        "workspace",
+        "world",
+        "environment"
+      ],
+      "optionalFlags": [
+        "current",
+        "signature",
+        "trusted-key",
+        "trusted-keys",
+        "revocations"
+      ],
+      "output": "json; an ordered report (bytes, signature, declaration, environment, comparison) that names the first stage to fix; composes the existing projections and adds no new refusal vocabulary",
+      "schemaVersion": "tei.cli.plugin-package-conformance/v0",
+      "jsonContract": "enveloped",
+      "repeatableFlags": [
+        "-trusted-key"
+      ]
+    },
+    {
+      "name": "plugin-dependency-closure",
+      "effect": "read-only",
+      "required": [
+        "-package",
+        "exactly one of -workspace or -world"
+      ],
+      "requiredFlags": [
+        "package",
+        "workspace",
+        "world"
+      ],
+      "optionalFlags": [],
+      "output": "json; the declared dependency closure of the package with every unsatisfied requirement and the path that reached it; uses the resolver's own version choice and adds no second selection",
+      "schemaVersion": "tei.cli.plugin-dependency-closure/v0",
+      "jsonContract": "enveloped"
+    },
+    {
+      "name": "plugin-package-materialize",
+      "effect": "read-only",
+      "required": [
+        "-build-intent",
+        "-build-catalog",
+        "-out"
+      ],
+      "optional": [
+        "-write (default true; false is a dry run that still verifies)"
+      ],
+      "requiredFlags": [
+        "build-intent",
+        "build-catalog",
+        "out"
+      ],
+      "optionalFlags": [
+        "write"
+      ],
+      "output": "json; the canonical SB-1 bytes written, the plan they were derived from, and an independent re-read of the file; not a build execution, publication or runtime grant",
+      "schemaVersion": "tei.cli.plugin-package-materialize/v0",
+      "jsonContract": "enveloped",
+      "writeFlags": [
+        "-out"
+      ]
+    },
+    {
+      "name": "plugin-version-compatibility",
+      "effect": "read-only",
+      "required": [
+        "-package"
+      ],
+      "requiredFlags": [
+        "package"
+      ],
+      "optionalFlags": [],
+      "output": "json; one row per version axis (package format, payload, builder contract, build plan format, runtime kind, environment major) with what was compared and what was not; not a compatibility judgement about a running plugin",
+      "schemaVersion": "tei.cli.plugin-version-compatibility/v0",
+      "jsonContract": "enveloped"
+    },
+    {
+      "name": "plugin-dependency-coupling",
+      "effect": "read-only",
+      "required": [
+        "-package",
+        "exactly one of -workspace or -world"
+      ],
+      "requiredFlags": [
+        "package",
+        "workspace",
+        "world"
+      ],
+      "optionalFlags": [],
+      "output": "json; for each resolved dependency, the capability keys it provides and the external requirements it drags in, so an author can see the vendor surface one plugin id binds them to; proposes no declaration change",
+      "schemaVersion": "tei.cli.plugin-dependency-coupling/v0",
+      "jsonContract": "enveloped"
+    },
+    {
+      "name": "plugin-candidate-set",
+      "effect": "read-only",
+      "required": [
+        "-package",
+        "exactly one of -workspace or -world"
+      ],
+      "optional": [
+        "-capability-kind and -capability-id (together; ask which plugins could provide a capability)"
+      ],
+      "requiredFlags": [
+        "package",
+        "workspace",
+        "world"
+      ],
+      "optionalFlags": [
+        "capability-kind",
+        "capability-id"
+      ],
+      "output": "json; which catalog plugins could satisfy each declared requirement, and where the choice is still open; makes no choice and changes no existing resolution",
+      "schemaVersion": "tei.cli.plugin-candidate-set/v0",
+      "jsonContract": "enveloped"
+    },
+    {
+      "name": "rea-evidence",
+      "effect": "read-only",
+      "required": [
+        "-analysis-output"
+      ],
+      "optional": [
+        "-provider-version",
+        "-view",
+        "-request",
+        "-expected-evidence-id",
+        "-expected-evidence-fingerprint",
+        "-expected-source-revision",
+        "-request-out",
+        "-tool-path"
+      ],
+      "requiredFlags": [
+        "analysis-output"
+      ],
+      "optionalFlags": [
+        "view",
+        "request",
+        "provider-version",
+        "expected-evidence-id",
+        "expected-evidence-fingerprint",
+        "expected-source-revision",
+        "request-out",
+        "tool-path"
+      ],
+      "output": "json",
+      "schemaVersion": "tei.cli.rea-evidence/v0",
+      "jsonContract": "enveloped",
+      "modes": [
+        "evidence",
+        "request",
+        "view",
+        "request-view"
+      ],
+      "writeFlags": [
+        "-request-out"
+      ]
+    },
+    {
+      "name": "adoption-plan",
+      "effect": "read-only",
+      "required": [
+        "-workspace",
+        "-observed"
+      ],
+      "optional": [
+        "-aspect: tables for Data coverage (default), relations for foreign-key coverage, stages for the release-plan phase each object sits in, progress for a before/after comparison, next-actions for what a caller can do now, overview for several databases at once (repeat -observed), external-evidence for the analyzer candidates attached to the observed tables, model-candidate for the projection's candidate model per observed table",
+        "-previous: the earlier snapshot -aspect progress compares against",
+        "-candidate-set: the typed REA CandidateSet/v0 JSON -aspect external-evidence attaches"
+      ],
+      "requiredFlags": [
+        "workspace",
+        "observed"
+      ],
+      "optionalFlags": [
+        "aspect",
+        "previous",
+        "candidate-set"
+      ],
+      "output": "json; one row per observed table or foreign key with its accepted-coverage state and smallest next increment; no Source, database or World change",
+      "schemaVersion": "tei.cli.adoption-plan/v0",
+      "jsonContract": "enveloped",
+      "modes": [
+        "tables",
+        "relations",
+        "stages",
+        "progress",
+        "next-actions",
+        "overview",
+        "external-evidence",
+        "model-candidate"
+      ],
+      "argumentValues": {
+        "aspect": [
+          "tables",
+          "relations",
+          "stages",
+          "progress",
+          "next-actions",
+          "overview",
+          "external-evidence",
+          "model-candidate"
+        ]
+      },
+      "argumentType": {
+        "aspect": "string"
+      },
+      "repeatableFlags": [
+        "-observed"
+      ]
+    },
+    {
+      "name": "graph",
+      "effect": "read-only",
+      "required": [
+        "exactly one of -figure, -graph-op or -edit",
+        "-workspace or -diagram for projection or walks (-diagram supports walks only)"
+      ],
+      "optional": [
+        "-layout",
+        "-width",
+        "-height",
+        "-padding",
+        "-declarations (with -layout geo or timeline: a JSON file naming the CRS, axis order, clock, positions and instants)",
+        "-direction",
+        "-depth",
+        "-max-depth",
+        "-max-paths",
+        "neighborhood and reachable require -subject-kind and -subject-id",
+        "paths requires -subject-kind, -subject-id, -to-subject-kind, -to-subject-id and positive -max-depth and -max-paths",
+        "induced requires -nodes \u003ckind\u003e:\u003cid\u003e (comma-separated, repeatable); degrees takes no selectors",
+        "-scope is required with -diagram; use Workspace trace kinds with -workspace and three-element kinds with -diagram",
+        "-placement",
+        "-layout-ops",
+        "-intent"
+      ],
+      "requiredFlags": [
+        "figure",
+        "graph-op",
+        "edit",
+        "workspace",
+        "diagram"
+      ],
+      "optionalFlags": [
+        "layout",
+        "width",
+        "height",
+        "padding",
+        "declarations",
+        "to-subject-kind",
+        "to-subject-id",
+        "direction",
+        "depth",
+        "max-depth",
+        "max-paths",
+        "nodes",
+        "subject-kind",
+        "subject-id",
+        "scope",
+        "placement",
+        "layout-ops",
+        "intent"
+      ],
+      "output": "json; with -figure, the typed candidate graph projected into one figure, with the losses that figure cannot show and, when -layout is given, the coordinates for the requested canvas; with -graph-op, one walk (degrees, neighborhood, reachable, paths, induced) with the edges it could not follow; with -edit, either the edited placement (presentation only, projection fingerprint unchanged) or a semantic proposal carrying sourceWrites:[] and accepted:false; the typed graph is read in the scope -scope names (default reference-observation from a Workspace; -diagram reads a document draft's three-element diagram and requires -scope) and projections and walks echo result.scope; no Source, World or Acceptance change",
+      "schemaVersion": "tei.cli.graph/v1",
+      "jsonContract": "enveloped",
+      "argumentValues": {
+        "direction": [
+          "outgoing",
+          "incoming",
+          "both"
+        ],
+        "figure": [
+          "network",
+          "hierarchy",
+          "matrix",
+          "table",
+          "sequence",
+          "flow",
+          "state",
+          "map",
+          "time-series"
+        ],
+        "graph-op": [
+          "degrees",
+          "neighborhood",
+          "reachable",
+          "paths",
+          "induced"
+        ],
+        "subject-kind": [
+          "semantic",
+          "semantic-type",
+          "semantic-data",
+          "semantic-attribute",
+          "semantic-relation",
+          "semantic-validation",
+          "semantic-capability",
+          "application",
+          "application-pattern",
+          "query",
+          "database",
+          "database-contract",
+          "database-contract-query",
+          "three-element-data",
+          "three-element-function",
+          "three-element-business"
+        ],
+        "to-subject-kind": [
+          "semantic",
+          "semantic-type",
+          "semantic-data",
+          "semantic-attribute",
+          "semantic-relation",
+          "semantic-validation",
+          "semantic-capability",
+          "application",
+          "application-pattern",
+          "query",
+          "database",
+          "database-contract",
+          "database-contract-query",
+          "three-element-data",
+          "three-element-function",
+          "three-element-business"
+        ]
+      },
+      "argumentType": {
+        "direction": "string",
+        "figure": "string",
+        "graph-op": "string",
+        "subject-kind": "string",
+        "to-subject-kind": "string"
+      },
+      "repeatableFlags": [
+        "-nodes"
+      ]
+    }
+  ]
+}

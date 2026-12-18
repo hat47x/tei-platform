@@ -1,0 +1,76 @@
+{
+  "schemaVersion": "tei.cli.plugin-plan/v0",
+  "ok": true,
+  "result": {
+    "schemaVersion": "tei.plugin-management.plan/v0",
+    "action": "install",
+    "environment": "development",
+    "requested": {
+      "action": "install",
+      "plugin": "tei.memo.store",
+      "environment": "development"
+    },
+    "candidates": [],
+    "additional": [],
+    "unchanged": [],
+    "optionalFeaturesLost": [],
+    "optionalFeaturesGained": [],
+    "optionalDependencyNotModelled": true,
+    "unresolved": [],
+    "cycles": [],
+    "conflicts": [],
+    "reasons": [
+      {
+        "code": "plan-tampered",
+        "subject": "tei.memo.store",
+        "message": "plugin tei.memo.store is already declared at 1.0.0; install would repeat the declaration"
+      }
+    ],
+    "confirmationRequired": false,
+    "restartRequired": [],
+    "regenerationRequired": [],
+    "sourcesPreserved": true,
+    "dataPreserved": true,
+    "selectionChanged": false,
+    "standardEditorAvailable": true,
+    "snapshot": {
+      "settingsVersion": null,
+      "declarationFingerprint": "sha256:d11abf2b5ec9bbd5e1bd809fe2ae20342f73e0c239cae9721abc8f5f9a43fdc9",
+      "sourceFingerprint": "sha256:fa733a042f96a9b455529f01722de0ecf65c0661d0a21a1329e5c086b56a352d",
+      "sourceFingerprintProvenance": "manifest",
+      "permission": "unknown",
+      "incoming": {
+        "definitionFingerprint": "4dd64a6e4f2c16967c93df1d82f2480a0d6e66403f61f40b8a970da52fe2d303",
+        "artifactDigest": "sha256:a9e1d5ec5e91185ec65dd9a7243c7cdd9dbcc868b0005b7ea4d8de357a7ddb53",
+        "trust": {
+          "signature": "not-asked",
+          "revocationAsked": false
+        }
+      }
+    },
+    "digest": "sha256:e837ea8dc976c6873eee4176de8fd927a4dce35fbb24ea0828c916ea9bc7176b",
+    "authorityLimits": [
+      "a restart is required to load an updated plugin; hot-apply is not claimed",
+      "a verified signature is not a permission to install; it records that the signature question was answered, and publisher trust stays the caller's",
+      "confirmation does not apply the plan; applying is a separate qualified operation",
+      "optional dependencies are not modelled; optional feature loss is not captured",
+      "plugin-plan is read-only; it applies nothing and grants no permission"
+    ],
+    "notModelled": [
+      "effect",
+      "enable",
+      "install",
+      "invocation",
+      "optional-dependency",
+      "settings-version"
+    ]
+  },
+  "workspace": {
+    "name": "plugin_guide",
+    "formatVersion": 1,
+    "manifest": {
+      "path": "tei.workspace.yaml",
+      "sha256": "sha256:fa733a042f96a9b455529f01722de0ecf65c0661d0a21a1329e5c086b56a352d"
+    }
+  }
+}
