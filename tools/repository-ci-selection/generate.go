@@ -121,6 +121,47 @@ var regionTeeOnlyRe = regexp.MustCompile(`^\s+( 2>&1)? \| tee (?:-a )?"\$log"$`)
 // packageArgRe is the package the command names as its first argument.
 var packageArgRe = regexp.MustCompile(`^go test (\./[A-Za-z0-9_.\-/]+)`)
 
+// singleLineTeeRe captures a one-line `go test ... | tee "$log"` step and whether
+// it merged stderr first.
+var singleLineTeeRe = regexp.MustCompile(`^(.*?)( 2>&1)? \| tee (?:-a )?"\$log"$`)
+
+// anyPackageRe finds the package a command runs when the flags come first.
+var anyPackageRe = regexp.MustCompile(`(\./[A-Za-z0-9_.\-/]+)`)
+
+// singleLineRegion migrates a step whose whole invocation is one line ending in
+// `| tee "$log"`. Regions select tests, so a command without -run is refused; the
+// flags it reads (including a missing -timeout) are carried unchanged.
+func singleLineRegion(line, pattern, generated string) (string, string, error) {
+	m := singleLineTeeRe.FindStringSubmatch(strings.TrimSpace(line))
+	if m == nil {
+		return "", "", fmt.Errorf("run region %q is one line but does not end with a tee pipeline", pattern)
+	}
+	invocation := strings.TrimSpace(m[1])
+	if !strings.HasPrefix(invocation, "go test ") {
+		return "", "", fmt.Errorf("run region %q does not state a go test command", pattern)
+	}
+	pkgMatch := anyPackageRe.FindStringSubmatchIndex(invocation)
+	if pkgMatch == nil {
+		return "", "", fmt.Errorf("run region %q states no package to run", pattern)
+	}
+	packageExpr := normalizeRegionPackage(invocation[pkgMatch[2]:pkgMatch[3]])
+	invocation = strings.TrimSpace(invocation[:pkgMatch[2]] + strings.TrimSpace(invocation[pkgMatch[3]:]))
+	matches := runPatternRe.FindAllStringSubmatchIndex(invocation, -1)
+	if len(matches) != 1 {
+		return "", "", fmt.Errorf("run region %q must state exactly one -run selector", pattern)
+	}
+	arg := matches[0]
+	if invocation[arg[2]:arg[3]] != pattern {
+		return "", "", fmt.Errorf("run region %q disagrees with its command's selector", pattern)
+	}
+	tee := ` | tee -a "$log"`
+	if m[2] == " 2>&1" {
+		tee = ` 2>&1 | tee -a "$log"`
+	}
+	command := invocation[:arg[2]] + generated + invocation[arg[3]:] + ` \`
+	return command, regionIndent + "  ./" + packageExpr + tee, nil
+}
+
 // Rewrite only the selector of this occurrence. The catalog does not own the
 // invocation flags or package, even when another step uses the same selector.
 // The marked body may spread the invocation over several continued lines (a step
@@ -139,8 +180,11 @@ func regionCommand(lines []string, start int, pattern, generated string) (string
 		return "", "", fmt.Errorf("run region %q has no END marker", pattern)
 	}
 	body := lines[start+1 : end]
-	if len(body) < 2 {
-		return "", "", fmt.Errorf("run region %q must enclose a command and its package | tee line", pattern)
+	if len(body) == 0 {
+		return "", "", fmt.Errorf("run region %q encloses no command", pattern)
+	}
+	if len(body) == 1 {
+		return singleLineRegion(body[0], pattern, generated)
 	}
 	target := regionTargetRe.FindStringSubmatch(body[len(body)-1])
 	teeOnly := regionTeeOnlyRe.FindStringSubmatch(body[len(body)-1])
@@ -155,7 +199,7 @@ func regionCommand(lines []string, start int, pattern, generated string) (string
 		commandParts = append(commandParts, strings.TrimSpace(strings.TrimSuffix(line, ` \`)))
 	}
 	invocation := strings.TrimSpace(strings.Join(commandParts, " "))
-	if !strings.HasPrefix(invocation, "go test ") || !timeoutPatternRe.MatchString(invocation) {
+	if !strings.HasPrefix(invocation, "go test ") {
 		return "", "", fmt.Errorf("unsupported go test command in run region %q", pattern)
 	}
 	// The package the region runs is either stated on the tee line or is the
