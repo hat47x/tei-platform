@@ -107,3 +107,17 @@ func TestHelperSkipIsNotADSNGate(t *testing.T) {
 		t.Fatalf("a helper that skips for another reason is not a DSN gate; gates=%+v", gates)
 	}
 }
+
+// A command named only in a comment is prose, not an invocation: the comment
+// must not make the package look reachable.
+func TestCommentedCommandDoesNotMakeAPackageRun(t *testing.T) {
+	root := writePairingRepo(t, "      - run: |\n          # historically this step ran go test ./pkgA\n          true\n",
+		map[string]string{"pkgA/target_test.go": gatedTestSource()})
+	gaps, err := perWorkflowReachability(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gaps) != 1 || gaps[0].Test != "TestTarget" || gaps[0].Package != "pkgA" {
+		t.Fatalf("a commented command hid an unreached test; gaps=%+v", gaps)
+	}
+}
