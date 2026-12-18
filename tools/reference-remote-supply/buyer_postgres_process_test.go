@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	"net/url"
 	"os"
@@ -18,6 +19,11 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/stdlib"
+
+	"tei/internal/core"
+	"tei/internal/semantic"
+	"tei/internal/semantic/validationeval"
+	"tei/internal/workspace"
 )
 
 // TestSupplyInquiryAndBuyerPurchaseStaySeparateAgainstRealPostgres crosses
@@ -183,6 +189,15 @@ func TestSupplyInquiryAndBuyerPurchaseStaySeparateAgainstRealPostgres(t *testing
 		!containsAll(projection.InputRequired, []string{"request_id", "item_code", "unit", "requested_version", "quantity", "sourced_from"}) {
 		t.Fatalf("buyer API projection did not derive the declared request fields: %+v", projection)
 	}
+	// The rule this buyer applies below is not restated here: the same rule
+	// identity the operation projection names is read from the Workspace.
+	rule := buyerDeclaredRule(t, buyerRoot, "purchase.purchase_request.quantity_positive")
+	if rule.Kind != semantic.ValidationPositive || rule.Attribute != "purchase.purchase_request.quantity" {
+		t.Fatalf("buyer quantity rule=%+v, want a positive rule over the purchase quantity", rule)
+	}
+	if !containsAll(projection.QuantityChecks, []string{string(rule.ID)}) {
+		t.Fatalf("buyer operation projection quantity checks=%v, want declared rule %s", projection.QuantityChecks, rule.ID)
+	}
 
 	runBuyer := func(requestID string, quantity int) (int, string, string) {
 		t.Helper()
@@ -205,6 +220,33 @@ func TestSupplyInquiryAndBuyerPurchaseStaySeparateAgainstRealPostgres(t *testing
 			}
 		}
 		return code, stdout.String(), stderr.String()
+	}
+	// The buyer applies the rule its Workspace declares before it writes. The
+	// shipped view command does not evaluate declared validations before
+	// executing, so the consumer performs that check here instead of assuming
+	// the write path did it.
+	t.Run("a shortage of zero is not a purchase act", func(t *testing.T) {
+		zeroShortage, err := Shortage(ShortageInput{Demand: intPtr(3), Stock: intPtr(2), Receipt: intPtr(1)})
+		if err != nil || zeroShortage != 0 {
+			t.Fatalf("independent buyer shortage Expected=0; got %d err=%v", zeroShortage, err)
+		}
+		zeroRemainder, err := OrderRemainder(&zeroShortage, intPtr(0))
+		if err != nil || zeroRemainder != 0 {
+			t.Fatalf("independent buyer remainder Expected=0; got %d err=%v", zeroRemainder, err)
+		}
+		if decision := decideQuantityRule(t, rule, intPtr(zeroRemainder)); decision.Result != validationeval.ResultNotSatisfied {
+			t.Fatalf("declared rule %s did not refuse a zero purchase: %+v", rule.ID, decision)
+		}
+		if decision := decideQuantityRule(t, rule, nil); decision.Result != "" || decision.Undecided == nil ||
+			decision.Undecided.Reason != validationeval.UndecidedValueNotFetched {
+			t.Fatalf("declared rule %s answered an unread quantity as %+v, want undecided", rule.ID, decision)
+		}
+		if got := buyerRequestCount(t, ctx, db); got != 0 {
+			t.Fatalf("a refused zero purchase reached the buyer relation: %d rows", got)
+		}
+	})
+	if decision := decideQuantityRule(t, rule, intPtr(remainder)); decision.Result != validationeval.ResultSatisfied {
+		t.Fatalf("declared rule %s did not accept the composed quantity %d: %+v", rule.ID, remainder, decision)
 	}
 	if code, stdout, stderr := runBuyer("PR-Q-PG-1", int(remainder)); code != 0 || stderr != "" {
 		t.Fatalf("buyer's declared create via shipped CLI: code=%d stdout=%q stderr=%q", code, stdout, stderr)
@@ -275,10 +317,14 @@ type buyerAPIProjection struct {
 	Paths         map[string]json.RawMessage `json:"paths"`
 	Components    struct {
 		Schemas map[string]struct {
-			Required []string `json:"required"`
+			Required   []string `json:"required"`
+			Properties map[string]struct {
+				Checks []string `json:"x-tei-checks"`
+			} `json:"properties"`
 		} `json:"schemas"`
 	} `json:"components"`
-	InputRequired []string `json:"-"`
+	InputRequired  []string `json:"-"`
+	QuantityChecks []string `json:"-"`
 }
 
 func runBuyerOperationAPI(t *testing.T, binary, workspace string) buyerAPIProjection {
@@ -295,7 +341,68 @@ func runBuyerOperationAPI(t *testing.T, binary, workspace string) buyerAPIProjec
 		t.Fatalf("decode derived buyer operation-api: %v", err)
 	}
 	projection.InputRequired = projection.Components.Schemas["buyer_desk.create.purchase.purchase_requestInput"].Required
+	projection.QuantityChecks = projection.Components.Schemas["buyer_desk.create.purchase.purchase_requestInput"].Properties["quantity"].Checks
 	return projection
+}
+
+// buyerDeclaredRule reads one validation rule from the Workspace the buyer
+// application is declared in. The rule's kind and attribute are read here rather
+// than restated, so this test's expectation is the declaration itself.
+func buyerDeclaredRule(t *testing.T, root, ruleID string) semantic.Validation {
+	t.Helper()
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatalf("load the buyer workspace: %v", err)
+	}
+	var found []semantic.Validation
+	for _, namespace := range loaded.World.Semantics {
+		for _, rule := range namespace.Validations {
+			if string(rule.ID) == ruleID {
+				found = append(found, rule)
+			}
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("the buyer workspace declares %d rules named %s, want exactly one", len(found), ruleID)
+	}
+	return found[0]
+}
+
+// quantityRuleSource reports the state of one purchase quantity to the
+// evaluator. It answers for that attribute only: a rule that asks about another
+// attribute is a reader error, not an undecided answer.
+type quantityRuleSource struct {
+	attribute core.CanonicalID
+	state     validationeval.ValueState
+	value     *big.Rat
+}
+
+func (s quantityRuleSource) ReadNumber(attribute core.CanonicalID) (validationeval.NumberReading, error) {
+	if attribute != s.attribute {
+		return validationeval.NumberReading{}, fmt.Errorf("the rule read %s, but the purchase quantity is %s", attribute, s.attribute)
+	}
+	return validationeval.NumberReading{State: s.state, Value: s.value}, nil
+}
+
+func (s quantityRuleSource) ReadRelationKeys(relation, attribute core.CanonicalID) (validationeval.RelationReading, error) {
+	return validationeval.RelationReading{}, fmt.Errorf("rule reads relation %s/%s, which a purchase quantity does not have", relation, attribute)
+}
+
+// decideQuantityRule evaluates the declared rule for one stated quantity. A
+// nil quantity is "not read", which the rule must answer as undecided rather
+// than as zero.
+func decideQuantityRule(t *testing.T, rule semantic.Validation, quantity *int) validationeval.Decision {
+	t.Helper()
+	source := quantityRuleSource{attribute: rule.Attribute, state: validationeval.ValueNotFetched}
+	if quantity != nil {
+		source.state = validationeval.ValuePresent
+		source.value = new(big.Rat).SetInt64(int64(*quantity))
+	}
+	decision, err := validationeval.Decide(rule, source, validationeval.Operators{})
+	if err != nil {
+		t.Fatalf("evaluate the declared rule %s: %v", rule.ID, err)
+	}
+	return decision
 }
 
 func validateBuyerCreateOperation(t *testing.T, binary, workspace string) error {
