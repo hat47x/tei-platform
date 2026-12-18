@@ -82,6 +82,12 @@ func writeAdoptionTablesText(out io.Writer, plan adoption.Plan) error {
 	if _, err := fmt.Fprintf(out, "database %s  aspect tables  (read-only)\n", plan.Database); err != nil {
 		return err
 	}
+	totals := plan.Totals
+	if _, err := fmt.Fprintf(out,
+		"tables=%d  modelled=%d  mapped-with-drift=%d  candidate-only=%d  unexplained=%d\n",
+		totals.Tables, totals.Modelled, totals.MappedWithDrift, totals.CandidateOnly, totals.Unexplained); err != nil {
+		return err
+	}
 	for _, table := range plan.Tables {
 		data := string(table.SemanticData)
 		if data == "" {
@@ -113,12 +119,6 @@ func writeAdoptionTablesText(out io.Writer, plan adoption.Plan) error {
 			writeAdoptionTextOwners(out, table.Owner)
 		}
 	}
-	totals := plan.Totals
-	if _, err := fmt.Fprintf(out,
-		"tables=%d  modelled=%d  mapped-with-drift=%d  candidate-only=%d  unexplained=%d\n",
-		totals.Tables, totals.Modelled, totals.MappedWithDrift, totals.CandidateOnly, totals.Unexplained); err != nil {
-		return err
-	}
 	fmt.Fprintln(out, "the plan is read-only: it changes no Source, database or World; a plan is not evidence that a migration was applied")
 	return nil
 }
@@ -128,6 +128,13 @@ func writeAdoptionTablesText(out io.Writer, plan adoption.Plan) error {
 // declared one so a reader sees the correspondence the plan reported.
 func writeAdoptionRelationText(out io.Writer, plan adoption.RelationPlan) error {
 	if _, err := fmt.Fprintf(out, "database %s  aspect relations  (read-only)\n", plan.Database); err != nil {
+		return err
+	}
+	totals := plan.Totals
+	if _, err := fmt.Fprintf(out,
+		"relations=%d  modelled=%d  accepted-not-stored=%d  stored-not-accepted=%d  candidate-only=%d  unexplained=%d\n",
+		totals.Relations, totals.Modelled, totals.AcceptedNotStored,
+		totals.StoredNotAccepted, totals.CandidateOnly, totals.Unexplained); err != nil {
 		return err
 	}
 	for _, relation := range plan.Relations {
@@ -149,13 +156,6 @@ func writeAdoptionRelationText(out io.Writer, plan adoption.RelationPlan) error 
 			writeAdoptionTextOwners(out, relation.Owner)
 		}
 	}
-	totals := plan.Totals
-	if _, err := fmt.Fprintf(out,
-		"relations=%d  modelled=%d  accepted-not-stored=%d  stored-not-accepted=%d  candidate-only=%d  unexplained=%d\n",
-		totals.Relations, totals.Modelled, totals.AcceptedNotStored,
-		totals.StoredNotAccepted, totals.CandidateOnly, totals.Unexplained); err != nil {
-		return err
-	}
 	return nil
 }
 
@@ -164,6 +164,12 @@ func writeAdoptionRelationText(out io.Writer, plan adoption.RelationPlan) error 
 // named is a step a reader cannot take.
 func writeAdoptionNextActionsText(out io.Writer, report adoption.NextActionsReport) error {
 	if _, err := fmt.Fprintf(out, "database %s  aspect next-actions  (read-only)\n", report.Database); err != nil {
+		return err
+	}
+	totals := report.Totals
+	if _, err := fmt.Fprintf(out,
+		"actions=%d  observe=%d  author=%d  ask-owner=%d  none=%d\n",
+		totals.Actions, totals.Observe, totals.Author, totals.AskOwner, totals.None); err != nil {
 		return err
 	}
 	for _, action := range report.Actions {
@@ -185,12 +191,6 @@ func writeAdoptionNextActionsText(out io.Writer, report adoption.NextActionsRepo
 				return err
 			}
 		}
-	}
-	totals := report.Totals
-	if _, err := fmt.Fprintf(out,
-		"actions=%d  observe=%d  author=%d  ask-owner=%d  none=%d\n",
-		totals.Actions, totals.Observe, totals.Author, totals.AskOwner, totals.None); err != nil {
-		return err
 	}
 	fmt.Fprintln(out, "an author action is not permission to write, and an ask-owner action is not an owner decision")
 	return nil
