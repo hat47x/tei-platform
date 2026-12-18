@@ -91,3 +91,18 @@ Workspaceの著者が決める値です。生成した束縛は Cortex-M0+ の�
 - **実機への書き込みと実行。** ボードは接続しておらず、スケッチは書き込んでいません。
 - **実データベース。** この例は関係と規則を宣言するだけで、読み取りの実装を持ちません。
 - **複数の車両にまたがる計画の最適性。** 規則は同じ車の重なりだけを述べます。
+
+## この例のフィーチャ索引
+
+下の読み順は `tei project-index -format markdown` の出力そのものです。
+手で書いた一覧ではないので、索引かファイル構成を変えたら同じコマンドで作り直します。
+`cmd/tei/project_index_readme_test.go` が、この節と現在の投影の一致を検査します。
+
+<!-- project-index:start -->
+## 設計資産の読み順
+
+- [予約](semantic/rentals/index.tei.md) — 予約の記録の形と、期間の重なり・予約の一意を述べる二つの規則。（読み順 1）
+  - 最初に読む: [semantic/rentals/booking.tei](semantic/rentals/booking.tei)
+  - 最初に読む: [semantic/rentals/overlap-rules.tei.md](semantic/rentals/overlap-rules.tei.md)
+  - 最初に読む: [semantic/rentals/unique-rules.tei.md](semantic/rentals/unique-rules.tei.md)
+<!-- project-index:end -->
