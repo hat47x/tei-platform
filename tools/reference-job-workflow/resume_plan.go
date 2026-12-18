@@ -12,22 +12,74 @@ const ResumePlanSchemaVersion = "tei.reference.job-workflow.resume-plan/v0"
 // writing a journal record, or taking a lock. It is the same decision the runner
 // makes; a preview that says run and an execution that refuses would be a defect.
 type ResumePlanReport struct {
-	SchemaVersion   string   `json:"schemaVersion"`
-	Mode            string   `json:"mode"`
-	OK              bool     `json:"ok"`
-	Verdict         string   `json:"verdict"`
-	RunKey          string   `json:"runKey"`
-	SpecID          string   `json:"specId"`
-	SpecRevision    string   `json:"specRevision"`
-	SpecDigest      string   `json:"specDigest"`
-	PriorAttempt    int      `json:"priorAttempt,omitempty"`
-	NextAttempt     int      `json:"nextAttempt"`
-	PriorVerdict    string   `json:"priorVerdict,omitempty"`
-	Carried         []string `json:"carried,omitempty"`
-	Restart         []string `json:"restart,omitempty"`
-	Pending         []string `json:"pendingResolutions,omitempty"`
-	AuthorityLimits []string `json:"authorityLimits"`
-	Error           *Failure `json:"error,omitempty"`
+	SchemaVersion string   `json:"schemaVersion"`
+	Mode          string   `json:"mode"`
+	OK            bool     `json:"ok"`
+	Verdict       string   `json:"verdict"`
+	RunKey        string   `json:"runKey"`
+	SpecID        string   `json:"specId"`
+	SpecRevision  string   `json:"specRevision"`
+	SpecDigest    string   `json:"specDigest"`
+	PriorAttempt  int      `json:"priorAttempt,omitempty"`
+	NextAttempt   int      `json:"nextAttempt"`
+	PriorVerdict  string   `json:"priorVerdict,omitempty"`
+	Carried       []string `json:"carried,omitempty"`
+	Restart       []string `json:"restart,omitempty"`
+	Pending       []string `json:"pendingResolutions,omitempty"`
+	// PendingDetail carries the recorded observations an operator can start
+	// a lookup from. They are evidence of what the attempt observed, not a
+	// answer about whether the effect landed.
+	PendingDetail   []PendingResolutionDetail `json:"pendingDetails,omitempty"`
+	AuthorityLimits []string                  `json:"authorityLimits"`
+	Error           *Failure                  `json:"error,omitempty"`
+}
+
+// PendingResolutionDetail is one step that needs an operator lookup, with the
+// observations the earlier attempt actually recorded. A step name alone does
+// not tell the operator which file, exit code or admitted Task to look up.
+type PendingResolutionDetail struct {
+	StepID      string         `json:"stepId"`
+	Status      string         `json:"status"`
+	EffectState string         `json:"effectState,omitempty"`
+	ExitCode    *int           `json:"exitCode,omitempty"`
+	Detail      string         `json:"detail,omitempty"`
+	Outputs     []OutputRecord `json:"outputs,omitempty"`
+	EKITaskID   string         `json:"ekiTaskId,omitempty"`
+}
+
+// pendingResolutionDetails maps the pending step names to the recorded fields.
+func pendingResolutionDetails(spec Spec, prior RunRecord, options Options) []PendingResolutionDetail {
+	ids := pendingResolutionSteps(spec, prior, options)
+	if len(ids) == 0 {
+		return nil
+	}
+	records := make(map[string]StepRecord, len(prior.Steps))
+	for _, step := range prior.Steps {
+		records[step.ID] = step
+	}
+	details := make([]PendingResolutionDetail, 0, len(ids))
+	for _, id := range ids {
+		record, ok := records[id]
+		if !ok {
+			continue
+		}
+		detail := PendingResolutionDetail{
+			StepID:      record.ID,
+			Status:      record.Status,
+			EffectState: record.EffectState,
+			ExitCode:    record.ExitCode,
+			Detail:      record.Detail,
+			Outputs:     record.Outputs,
+		}
+		for _, diagnostic := range record.Diagnostics {
+			if strings.HasPrefix(diagnostic, "eki-task-id:") {
+				detail.EKITaskID = strings.TrimPrefix(diagnostic, "eki-task-id:")
+				break
+			}
+		}
+		details = append(details, detail)
+	}
+	return details
 }
 
 // PreviewResume computes the resume decision for the recorded attempt. It
@@ -85,6 +137,7 @@ func PreviewResume(options Options) (ResumePlanReport, error) {
 	report.PriorAttempt = prior.Attempt
 	report.PriorVerdict = prior.Verdict
 	report.Pending = pendingResolutionSteps(spec, prior, options)
+	report.PendingDetail = pendingResolutionDetails(spec, prior, options)
 	decision, decisionErr := decideResume(spec, digest, prior, options)
 	if decisionErr != nil {
 		code := "RESUME_REFUSED"
