@@ -12,6 +12,48 @@ import (
 	"tei/internal/validation"
 )
 
+// fixtureRuleBinding is the identity the S0 fixture declares for one rule
+// surface. It is read from the fixture rather than restated here.
+type fixtureRuleBinding struct {
+	ID        core.CanonicalID        `json:"id"`
+	Kind      semantic.ValidationKind `json:"kind"`
+	Attribute core.CanonicalID        `json:"attribute"`
+	Relation  core.CanonicalID        `json:"relation"`
+}
+
+// loadFixtureRuleBindings reads the four same-meaning rows once. SF-01/SF-03
+// declare the existing grammar's value and SF-02/SF-04 declare the rule
+// surface's value; the fixture asserts both are equal per pair.
+func loadFixtureRuleBindings(t *testing.T) map[string]fixtureRuleBinding {
+	t.Helper()
+	fixture := loadRuleExpectedFixture(t)
+	bindings := map[string]fixtureRuleBinding{}
+	for _, group := range fixture.CaseGroups {
+		if group.Group != "same-meaning surfaces" {
+			continue
+		}
+		for _, c := range group.Cases {
+			switch c.ID {
+			case "SF-01", "SF-02", "SF-03", "SF-04":
+			default:
+				continue
+			}
+			if _, exists := bindings[c.ID]; exists {
+				t.Fatalf("duplicate independent binding %s", c.ID)
+			}
+			var b fixtureRuleBinding
+			if err := json.Unmarshal(c.Expected, &b); err != nil || b.ID == "" {
+				t.Fatalf("%s: invalid independent binding: %v", c.ID, err)
+			}
+			bindings[c.ID] = b
+		}
+	}
+	if len(bindings) != 4 {
+		t.Fatalf("S0 fixture supplied %d same-meaning bindings, want 4", len(bindings))
+	}
+	return bindings
+}
+
 // S4 (#4365) asks for a one-factor repair per applicable rejection and for
 // surface-only changes (whitespace, newlines, comments, declaration order) to
 // keep the authored meaning. The existing pairs cover most rows; these tests
@@ -186,35 +228,7 @@ func TestRuleSurfaceVariationsKeepTheSameMeaning(t *testing.T) {
 
 	// The two rule surfaces in the fixture declare the same expected value as
 	// SF-01 and SF-03, so those rows name the independent expectation once.
-	type ruleBinding struct {
-		ID        core.CanonicalID        `json:"id"`
-		Kind      semantic.ValidationKind `json:"kind"`
-		Attribute core.CanonicalID        `json:"attribute"`
-		Relation  core.CanonicalID        `json:"relation"`
-	}
-	bindings := map[string]ruleBinding{}
-	fixture := loadRuleExpectedFixture(t)
-	for _, group := range fixture.CaseGroups {
-		if group.Group != "same-meaning surfaces" {
-			continue
-		}
-		for _, c := range group.Cases {
-			if c.ID != "SF-01" && c.ID != "SF-03" {
-				continue
-			}
-			if _, exists := bindings[c.ID]; exists {
-				t.Fatalf("duplicate independent binding %s", c.ID)
-			}
-			var b ruleBinding
-			if err := json.Unmarshal(c.Expected, &b); err != nil || b.ID == "" {
-				t.Fatalf("%s: invalid independent binding: %v", c.ID, err)
-			}
-			bindings[c.ID] = b
-		}
-	}
-	if len(bindings) != 2 {
-		t.Fatalf("S0 fixture supplied %d bindings, want 2", len(bindings))
-	}
+	bindings := loadFixtureRuleBindings(t)
 
 	variants := []struct {
 		name     string
@@ -308,19 +322,38 @@ func TestRuleSurfaceVariationsKeepTheSameMeaning(t *testing.T) {
 // pinned a different input: N-09 named a repeated clause word on the rule
 // surface, while the fixture's N-09 is the legacy attribute declaration refused
 // at its second role token. EX-15/N-10 ask for an explicit rejection of reordered
-// clauses and had no ID-linked assertion. This test links those four rows to
-// the surface each one names. The behaviour itself is already tested; this
-// supplies the ID-to-case connection without a second expectation.
+// clauses, and N-05 asks for a bare subject to be refused after parsing.
+//
+// The order and bare-subject controls follow the owner's direct comparison:
+// the same three tokens are authored in the rejected order and then reordered
+// into the accepted one; the refusal must name the leading token and the reason,
+// and the repair must resolve to the complete SF-02 value with no issues. The
+// fixture stays the source of the expected identity; no value is read back from
+// the parser output.
 func TestRuleFixtureRefusalCasesAreLinkedByID(t *testing.T) {
 	const duplicateRole = "namespace sales\ndata Order {\n  attribute orderId type std.identifier role business-key role audit-amount\n}\n"
-	const reorderedRule = "namespace sales\nrule sales.q: positive is a.b\n"
+	const reorderedRule = "namespace sales\nrule sales.order_line.quantity_positive: positive is sales.order_line.quantity\n"
+	const bareSubjectRule = "namespace sales\nrule sales.order_line.quantity_positive: quantity is positive\n"
+	const repairedRule = "namespace sales\nrule sales.order_line.quantity_positive:\n  sales.order_line.quantity is positive\n"
 
 	groups := map[string]string{
 		"EX-13": "static diagnostics",
 		"N-09":  "negative references and presence",
 		"EX-15": "static diagnostics",
 		"N-10":  "negative references and presence",
+		"N-05":  "negative references and presence",
 	}
+	// The repaired rule must resolve to the rule surface's own fixture value.
+	bind := loadFixtureRuleBindings(t)["SF-02"]
+	localName := string(bind.ID)
+	if at := strings.LastIndex(localName, "."); at >= 0 {
+		localName = localName[at+1:]
+	}
+	wantRepaired := semantic.Validation{
+		ID: bind.ID, Symbol: localName, Kind: bind.Kind,
+		Attribute: bind.Attribute, Relation: bind.Relation,
+	}
+
 	fixture := loadRuleExpectedFixture(t)
 	seen := map[string]bool{}
 	for _, group := range fixture.CaseGroups {
@@ -366,8 +399,59 @@ func TestRuleFixtureRefusalCasesAreLinkedByID(t *testing.T) {
 				if err := json.Unmarshal(c.Expected, &expected); err != nil || !strings.Contains(expected.Result, "explicit rejection") {
 					t.Fatalf("%s: independent expectation: %+v / %v", c.ID, expected, err)
 				}
-				if _, err := syntax.ParseRuleAuthoringFile(reorderedRule); err == nil {
-					t.Fatalf("%s: a reordered clause was silently interpreted", c.ID)
+				_, err := syntax.ParseRuleAuthoringFile(reorderedRule)
+				var diagnostic *syntax.ParseError
+				if !errors.As(err, &diagnostic) {
+					t.Fatalf("%s: a reordered clause was silently interpreted: %v", c.ID, err)
+				}
+				// The leading predicate token is the first `positive` written
+				// after the rule ID; subtracting it from the ID's own spelling
+				// would point at the wrong token.
+				leadingPredicate := strings.Index(reorderedRule, "positive is")
+				if diagnostic.Pos.Offset != leadingPredicate {
+					t.Fatalf("%s: refusal points at offset %d, want the leading predicate token at %d: %+v", c.ID, diagnostic.Pos.Offset, leadingPredicate, diagnostic)
+				}
+				if !strings.Contains(diagnostic.Msg, "predicate") && !strings.Contains(diagnostic.Msg, "attribute") {
+					t.Fatalf("%s: refusal does not state the predicate/attribute reason: %q", c.ID, diagnostic.Msg)
+				}
+				repaired := mustRuleNamespace(t, repairedRule).Validations
+				if len(repaired) != 1 || !sameValidation(wantRepaired, repaired[0]) {
+					t.Fatalf("%s: the reordered repair is not the SF-02 value: %#v", c.ID, repaired)
+				}
+			case "N-05":
+				var expected struct {
+					Issue string `json:"issue"`
+				}
+				if err := json.Unmarshal(c.Expected, &expected); err != nil || expected.Issue == "" {
+					t.Fatalf("N-05: independent expectation: %+v / %v", expected, err)
+				}
+				file, err := syntax.ParseRuleAuthoringFile(bareSubjectRule)
+				if err != nil {
+					t.Fatalf("N-05: the bare subject was refused at parse time instead of conversion: %v", err)
+				}
+				value, issues := syntax.RuleNamespace(file)
+				if len(issues) != 1 {
+					t.Fatalf("N-05: issues=%d, want the one conversion issue: %+v", len(issues), issues)
+				}
+				issue := issues[0]
+				if issue.RuleID != bind.ID {
+					t.Fatalf("N-05: issue names rule %q, want %s", issue.RuleID, bind.ID)
+				}
+				if !strings.Contains(issue.Msg, expected.Issue) {
+					t.Fatalf("N-05: issue=%q does not state the fixture's %q", issue.Msg, expected.Issue)
+				}
+				// The bare subject is the last `quantity` token; the rule ID
+				// carries the same word earlier in the same line.
+				start := strings.LastIndex(bareSubjectRule, "quantity")
+				if issue.Span.Start.Offset != start || issue.Span.End.Offset != start+len("quantity") {
+					t.Fatalf("N-05: issue span=%+v, want the authored quantity token at %d:%d", issue.Span, start, start+len("quantity"))
+				}
+				if len(value.Validations) != 0 {
+					t.Fatalf("N-05: a bare subject still produced meaning: %#v", value.Validations)
+				}
+				repaired := mustRuleNamespace(t, repairedRule).Validations
+				if len(repaired) != 1 || !sameValidation(wantRepaired, repaired[0]) {
+					t.Fatalf("N-05: the qualified repair is not the SF-02 value: %#v", repaired)
 				}
 			}
 		}
