@@ -4,14 +4,6 @@
   "scope": "DSN ゲート試験のうち、同じ1つのワークフローが「その試験の読む DSN を設定し、かつその試験を選ぶ（-run の正規表現一致、またはパッケージ全体実行）」を満たさないもの。新規の未到達は落ちる。ここから消えたものも落ちる（縮むことだけ許す）。",
   "gaps": [
     {
-      "test": "TestARealPostgresUniqueViolationClassifiesAsBusinessRejection",
-      "package": "internal/database/sqlgen",
-      "dsn": [
-        "TEI_VIEW_PG_DSN"
-      ],
-      "recordedReason": "tei-sqlgen-ci.yml runs ./internal/database/sqlgen wholesale but sets TEI_VALIDATION_READ_PG_DSN, so this test skips there; the global rule counted that as reachable. Decide whether the test should read the validation-read DSN or the workflow should also provide TEI_VIEW_PG_DSN, then remove this entry."
-    },
-    {
       "test": "TestB1AgainstRealPostgres",
       "package": "tools/reference-application-binary",
       "dsn": [
