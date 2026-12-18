@@ -322,7 +322,7 @@ func explainDeclarations(roles []RoleBinding, index *sourceindex.Index) []Explai
 		kind := roleSubjectKind(role)
 		citation := SourceIndexCite(index, kind, role.Subject)
 		positionSource := role.Source.Origin
-		if positionSource == "" && index != nil {
+		if positionSource == "" && citation.Found {
 			positionSource = "source-index"
 		}
 		out = append(out, ExplainedDeclaration{

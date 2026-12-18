@@ -154,6 +154,11 @@ func TestExplainWorkspaceCitesTheCanonicalIndex(t *testing.T) {
 	if packet.Rules[0].Line != 0 || packet.Rules[0].Col != 0 {
 		t.Fatalf("surface position=%d:%d, want 0:0 on a source-index citation", packet.Rules[0].Line, packet.Rules[0].Col)
 	}
+	for _, declaration := range packet.Declarations {
+		if declaration.Role == RoleRule && declaration.Subject == "sales.order_line.quantity_positive" && declaration.PositionSource != "source-index" {
+			t.Fatalf("rule position source=%q, want source-index", declaration.PositionSource)
+		}
+	}
 	if !strings.Contains(packet.Markdown(), "semantic/sales/validation.tei") {
 		t.Fatal("the packet does not show the canonical artifact")
 	}
