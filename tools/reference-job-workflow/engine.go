@@ -252,6 +252,7 @@ func stepResolvedFields(step Step) map[string]string {
 		"expected":  step.Expected,
 		"outDir":    step.OutDir,
 		"dir":       step.Dir,
+		"itemsFile": step.ItemsFile,
 	}
 }
 
@@ -571,6 +572,10 @@ func decideResume(spec Spec, digest string, prior RunRecord, options Options) (r
 				if step.Kind == KindEKI {
 					// Resolving the submission cannot prove the delegated task ran.
 					return resumeDecision{}, refused("EFFECT_UNKNOWN", "EKI step %q has no observed execution result; resolving submission as applied does not complete the task", step.ID)
+				}
+				if step.Kind == KindFanout {
+					// Per-item evidence cannot be summarised into one "applied" answer.
+					return resumeDecision{}, refused("EFFECT_UNKNOWN", "fanout step %q has per-item outcomes; %q does not prove every item landed. Fix the items outside the runner or resolve the step as not-applied to rerun it", step.ID, "applied")
 				}
 				baseDir := effectiveBaseDir(options)
 				if err := verifyDeclaredOutputEvidence(spec, step, prior, baseDir); err != nil {
