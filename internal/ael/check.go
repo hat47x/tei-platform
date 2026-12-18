@@ -89,6 +89,10 @@ func Check(doc *Document, declarationPath, declarationDigest string, graph *Grap
 	matches := assignComponents(doc.Components, graph)
 
 	report.Findings = append(report.Findings, checkCoverage(doc.Components, graph, matches)...)
+	// A nested module the declaration owns but does not read is the case where
+	// "clean" would speak for a tree the scan never looked at. Report it next to
+	// coverage, before the rules that only see read packages.
+	report.Findings = append(report.Findings, checkUnreadClaimedTrees(doc, graph)...)
 	report.Findings = append(report.Findings, checkDependencies(doc, graph, matches)...)
 	report.Findings = append(report.Findings, checkConstraints(doc, graph, matches)...)
 	report.Findings = append(report.Findings, checkConventions(doc, graph, matches)...)
@@ -160,6 +164,37 @@ func directoryWithin(dir, declared string) bool {
 		return true
 	}
 	return dir == declared || strings.HasPrefix(dir, declared+"/")
+}
+
+// checkUnreadClaimedTrees reports a separate Go module that sits inside a
+// component's path without being declared in nestedModules. The declaration
+// claims the tree, the scan skips it as another build unit, and a clean result
+// would otherwise be read as covering it. It is a warning because the fix is a
+// declaration decision: opt the tree in, or exclude it from the component.
+// A skipped nested module outside every component path is not reported here; no
+// component claims it, and AEL_PACKAGE_NOT_IN_COMPONENT already covers the
+// packages it would contain if it were read.
+func checkUnreadClaimedTrees(doc *Document, graph *Graph) []Finding {
+	findings := []Finding{}
+	for _, dir := range graph.Scope.NestedModules {
+		for _, component := range doc.Components {
+			if !componentOwnsDirectory(component, dir) {
+				continue
+			}
+			findings = append(findings, Finding{
+				Code:      "AEL_NESTED_MODULE_NOT_SCANNED",
+				Severity:  SeverityWarning,
+				Rule:      "scope",
+				Component: component.ID,
+				File:      dir,
+				Message: fmt.Sprintf(
+					"%s is a separate Go module inside component %q's path; the declaration does not read it (add it to nestedModules, or exclude the tree from the component)",
+					dir, component.ID),
+			})
+			break
+		}
+	}
+	return findings
 }
 
 func checkCoverage(declared []Component, graph *Graph, matches map[string][]string) []Finding {
