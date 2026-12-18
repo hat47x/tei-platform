@@ -178,7 +178,38 @@ selection.notSelected → その例も含めて -discover で全例を実行（�
 
 逆に、期待が文書の散文にしかない場合（例: 「例外が期間外なら義務は残る」という一文）は、節の `expect` がその一文の**実行可能な写し**になる。この写しは転記ではなく、散文の意味を機械が読める形に一度だけ置いたものである。どちらに置いたかを、制約表の「独立Expectedの由来」欄へ書く。
 
-## 9. 関連
+## 9. 変更の計画と実行
+
+**変更を入れるときは、一つの計画から「変更した側」と「既存機能側」の両方を実行する。** 計画はコマンドの出力（JSON）であり、登録一覧ではない。
+
+```text
+go run ./tools/readme-bdd -discover -list -changed-path <変更したリポジトリ相対パス> -json
+        ↓
+selection.candidates   根拠ごとの候補（basis: readme / provenance-link / argv-path / argv-dir）
+selection.cases        再検証する例の一覧（同じ例は一度だけ）
+selection.notSelected  選ばれなかった例（既存機能側）
+selection.unmatchedPaths  解析できた文書の範囲で一致しなかった入力
+```
+
+| 側 | 何を実行するか | 何を言えるか |
+| --- | --- | --- |
+| 変更した側 | `selection.cases` の各例を、その文書の `sectionSha256` を付けて `-case` で単独再実行する | その例が書いた観測と、いまの実測が一致したこと |
+| 既存機能側 | `-discover` で全例を実行する（`selection.notSelected` を含む） | 既存の約束が今も成立したこと |
+
+**`-require-match` は採用・置換で使う。** 指定したすべての変更パスが、解析できた文書のいずれかの例に名指しされていることを要求する。一致しないパスがあれば、計画JSONを出した後に終了コード1で失敗し、未一致のパスを名指しする。解析に失敗した文書がある場合は、パスの不一致ではなく解析失敗を理由にする。
+
+**置換で例を減らすときは、件数下限を同じ変更で下げる。** `TestDiscoveredRepositoryReadmesPass` は発見した例数が `minDiscoveredCases` を割ったことを失敗として報告する。改名・移動は件数も名指し回帰下限も変えないため、差分レビューと名指し回帰下限（`required`）が担う。
+
+**この計画が言わないこと。**
+
+- 候補は「明示された出典リンクまたは例の `argv` がそのパスを名指す」だけを根拠にする。影響の完全な特定でも、依存グラフの探索でもない。
+- `notSelected` は「影響を受けない」証明ではない。既存側も実行して初めて確かめられる。
+- `-case` の節ピンはREADMEの節の一致だけを示す。DSL・独立Expected・実行環境の同一性は保証しない。
+- まだ実行できない例（環境が無いもの）の区別は、この計画の外にある。未実行をPASSと読まない扱いは、別の変更で扱う。
+
+**外部から使うとき。** CLI・Plugin・Studio・CIは同じ計画JSONを読む。`selection.cases` を反復し、文書の `sectionSha256` を付けて自分の実行器で再実行すればよい。実行器・登録・プロセスの強制は無い。
+
+## 10. 関連
 
 - [開発エージェント作業ガイド](agent-development-guide.md) §3（独立Expected、fail-closed）
 - [TEI文書品質ガイド](documentation-quality.md) §5（具体例を設計検証に使う）
