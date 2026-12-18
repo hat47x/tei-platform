@@ -2,21 +2,18 @@ package numbering
 
 import "testing"
 
-// Overflow says what a numbering sequence does when it runs out. The choice
-// changes whether a document is refused or wraps, so both values are named here
-// (#4032).
-func TestOverflowValuesAreCovered(t *testing.T) {
-	values := []Overflow{OverflowStop, OverflowWrap}
-	want := []string{"stop", "wrap"}
-	if len(values) != len(want) {
-		t.Fatalf("an overflow value was dropped: %d values", len(values))
-	}
-	for i, value := range values {
-		if string(value) != want[i] {
-			t.Fatalf("values[%d]=%q want %q", i, value, want[i])
+// The declared values are what a row or a generated part writes, so their
+// spelling is pinned (#4032, #5798).
+func TestDeclaredValuesAreCovered(t *testing.T) {
+	for got, want := range map[string]string{
+		string(OverflowStop): "stop",
+		string(GapsAllowed):  "allowed", string(GapsNotAllowed): "not-allowed",
+		string(ResetNever): "never", string(ResetYearly): "yearly",
+		string(ResetMonthly): "monthly", string(ResetDaily): "daily",
+		string(DatePartYear): "year", string(DatePartMonth): "month", string(DatePartDay): "day",
+	} {
+		if got != want {
+			t.Errorf("value %q want %q", got, want)
 		}
-	}
-	if OverflowStop == OverflowWrap {
-		t.Fatal("stop and wrap share a value")
 	}
 }

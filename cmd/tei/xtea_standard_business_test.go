@@ -154,6 +154,8 @@ func TestXTEAExampleDeclaresStandardBusinessRoles(t *testing.T) {
 			"master.numbering_rule.prefix":   "ORD-",
 			"master.numbering_rule.check":    "T",
 			"master.numbering_rule.overflow": "stop",
+			"master.numbering_rule.reset":    "never",
+			"master.numbering_rule.gaps":     "allowed",
 		},
 		{
 			"master.numbering_rule.rule":     "invoice",
@@ -162,6 +164,8 @@ func TestXTEAExampleDeclaresStandardBusinessRoles(t *testing.T) {
 			"master.numbering_rule.prefix":   "INV-",
 			"master.numbering_rule.check":    "F",
 			"master.numbering_rule.overflow": "stop",
+			"master.numbering_rule.reset":    "never",
+			"master.numbering_rule.gaps":     "allowed",
 		},
 	}
 	rules, err := numbering.ResolveRules(loaded.World, "master.numbering_rule", rows)

@@ -1,4 +1,6 @@
-// Package numberingsqlite is a SQLite-backed numbering.CounterStore.
+// Package numberingsqlite is a SQLite-backed numbering.CounterStore. A Store
+// commits each write by itself (gaps: allowed); InTx joins the caller's business
+// transaction (gaps: not-allowed).
 //
 // It keeps the same version check as the in-memory store: Load returns the
 // counter and its version, and Save writes only when the version still matches.
@@ -66,18 +68,59 @@ func Open(path string) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
+// InTx returns the counter store that joins the caller's business transaction.
+// The transaction must be on the database file Open prepared. SQLite has one
+// writer, so another issuer waits for the whole transaction, for as long as its
+// own busy_timeout allows. Begin the transaction immediate (_txlock=immediate):
+// a deferred one that has already read can be refused instead of waiting.
+func InTx(tx *sql.Tx) numbering.JoinedStore { return joined{tx: tx} }
+
+// querier is what both *sql.DB and *sql.Tx offer.
+type querier interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+type joined struct{ tx *sql.Tx }
+
+func (joined) JoinsBusinessTransaction() {}
+
+// Load writes before it reads, so the transaction holds the write lock from here.
+func (j joined) Load(ctx context.Context, ruleID string) (numbering.State, int, error) {
+	if ruleID == "" {
+		return numbering.State{}, 0, fmt.Errorf("numbering store: rule id is required")
+	}
+	if _, err := j.tx.ExecContext(ctx,
+		`INSERT OR IGNORE INTO numbering_counter (rule_id, current, version) VALUES (?, 0, 0)`, ruleID); err != nil {
+		return numbering.State{}, 0, fmt.Errorf("numbering store: open %s: %w", ruleID, err)
+	}
+	return load(ctx, j.tx, ruleID)
+}
+
+// Save writes the row Load opened.
+func (j joined) Save(ctx context.Context, ruleID string, expectedVersion int, state numbering.State) error {
+	if state.Current < 0 {
+		return fmt.Errorf("numbering store: counter %d is negative", state.Current)
+	}
+	return update(ctx, j.tx, ruleID, expectedVersion, state)
+}
+
 // Close closes the store.
 func (s *Store) Close() error { return s.db.Close() }
 
 // Load returns the counter and its version. A rule with no row reads as zero at
 // version zero, which is the state a rule starts in.
 func (s *Store) Load(ctx context.Context, ruleID string) (numbering.State, int, error) {
+	return load(ctx, s.db, ruleID)
+}
+
+func load(ctx context.Context, q querier, ruleID string) (numbering.State, int, error) {
 	if ruleID == "" {
 		return numbering.State{}, 0, fmt.Errorf("numbering store: rule id is required")
 	}
 	var current sql.NullInt64
 	var version sql.NullInt64
-	err := s.db.QueryRowContext(ctx,
+	err := q.QueryRowContext(ctx,
 		`SELECT current, version FROM numbering_counter WHERE rule_id = ?`, ruleID).
 		Scan(&current, &version)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -111,7 +154,9 @@ func (s *Store) Save(ctx context.Context, ruleID string, expectedVersion int, st
 		// The first write for a rule inserts it. The insert is refused when a row
 		// appeared meanwhile, so a first write also races safely.
 		result, err := tx.ExecContext(ctx,
-			`INSERT INTO numbering_counter (rule_id, current, version) VALUES (?, ?, 1)`,
+			// A row at version 0 was opened by a joined store and never written.
+			`INSERT INTO numbering_counter (rule_id, current, version) VALUES (?, ?, 1)
+				ON CONFLICT (rule_id) DO UPDATE SET current = excluded.current, version = 1 WHERE version = 0`,
 			ruleID, state.Current)
 		if err != nil {
 			return fmt.Errorf("%w: rule %s", numbering.ErrNumberingConflict, ruleID)
@@ -126,7 +171,14 @@ func (s *Store) Save(ctx context.Context, ruleID string, expectedVersion int, st
 		return tx.Commit()
 	}
 
-	result, err := tx.ExecContext(ctx,
+	if err := update(ctx, tx, ruleID, expectedVersion, state); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func update(ctx context.Context, q querier, ruleID string, expectedVersion int, state numbering.State) error {
+	result, err := q.ExecContext(ctx,
 		`UPDATE numbering_counter SET current = ?, version = version + 1 WHERE rule_id = ? AND version = ?`,
 		state.Current, ruleID, expectedVersion)
 	if err != nil {
@@ -139,7 +191,7 @@ func (s *Store) Save(ctx context.Context, ruleID string, expectedVersion int, st
 	if affected != 1 {
 		return fmt.Errorf("%w: rule %s moved from version %d", numbering.ErrNumberingConflict, ruleID, expectedVersion)
 	}
-	return tx.Commit()
+	return nil
 }
 
 // retryBusy runs a statement until SQLite stops reporting that the database is

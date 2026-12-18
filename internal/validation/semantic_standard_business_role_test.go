@@ -17,7 +17,7 @@ func TestValidateStandardBusinessRolesAreAccepted(t *testing.T) {
 		"tax-applies-from", "tax-applies-until", "tax-category", "tax-value", "tax-rounding",
 		"currency-rate-currency", "currency-rate-fiscal-year", "currency-rate-month-sequence",
 		"currency-rate-middle", "currency-rate-buying", "currency-rate-selling",
-		"numbering-counter", "numbering-digits", "numbering-prefix", "numbering-check", "numbering-overflow",
+		"numbering-counter", "numbering-digits", "numbering-prefix", "numbering-check", "numbering-overflow", "numbering-date-part", "numbering-reset", "numbering-gaps",
 		"holiday-date",
 	}
 	for _, role := range roles {

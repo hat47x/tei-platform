@@ -14,6 +14,8 @@ func ruleWorld(role bool) ir.World {
 		{ID: "seq.rule.counter", TypeRef: "std.integer", Role: numbering.RoleCounter},
 		{ID: "seq.rule.digits", TypeRef: "std.integer", Role: numbering.RoleDigits},
 		{ID: "seq.rule.prefix", TypeRef: "std.text", Role: numbering.RolePrefix},
+		{ID: "seq.rule.reset", TypeRef: "std.code", Role: numbering.RoleReset},
+		{ID: "seq.rule.gaps", TypeRef: "std.code", Role: numbering.RoleGaps},
 	}
 	if role {
 		attributes = append(attributes, semantic.Attribute{ID: "seq.rule.rule", TypeRef: "std.identifier", Role: numbering.RoleRule})
@@ -26,8 +28,8 @@ func ruleWorld(role bool) ir.World {
 
 func ruleRows(shared bool) []map[core.CanonicalID]string {
 	rows := []map[core.CanonicalID]string{
-		{"seq.rule.counter": "41", "seq.rule.digits": "5", "seq.rule.prefix": "ORD-"},
-		{"seq.rule.counter": "7", "seq.rule.digits": "3", "seq.rule.prefix": "INV-"},
+		{"seq.rule.counter": "41", "seq.rule.digits": "5", "seq.rule.reset": "never", "seq.rule.gaps": "allowed", "seq.rule.prefix": "ORD-"},
+		{"seq.rule.counter": "7", "seq.rule.digits": "3", "seq.rule.reset": "never", "seq.rule.gaps": "allowed", "seq.rule.prefix": "INV-"},
 	}
 	if shared {
 		rows[0]["seq.rule.rule"] = "order"

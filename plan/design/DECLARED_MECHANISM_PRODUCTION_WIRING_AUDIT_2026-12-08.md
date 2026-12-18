@@ -252,21 +252,19 @@ TEI は「宣言を書けば機構が動く」形を採る。**だが機構が�
 
 | パッケージ | 本番 importer | 中身 |
 | --- | --- | --- |
-| `internal/numbering` | **4**（下記の内訳） | 規則と `CounterStore` 契約（`State`・`ErrNumberingConflict` ほか）|
+| `internal/numbering` | **3**（下記の内訳） | 規則と `CounterStore` 契約（`State`・`ErrNumberingConflict` ほか）|
 | `internal/numberingsqlite` | **0** | SQLite のカウンタ保存 |
 | `internal/numberingpostgres` | **0** | PostgreSQL のカウンタ保存 |
-| `internal/numberingcommand` | **0** | command からの適配（`adapter.go`）|
 
-**`numbering` の4つの importer の内訳:**
+**`numbering` の3つの importer の内訳**（`internal/numberingcommand` は [#5798](https://github.com/hat47x/tei-platform/issues/5798) の判断で廃止したため含めない）**:**
 
 | importer | 何か |
 | --- | --- |
 | `internal/numberingsqlite/sqlite.go:24` | **本番未接続の兄弟パッケージ** |
 | `internal/numberingpostgres/store.go:10` | **本番未接続の兄弟パッケージ** |
-| `internal/numberingcommand/adapter.go:15` | **本番未接続の兄弟パッケージ** |
 | `tools/reference-order-confirm-slice/confirm.go:11` | **参照ツール**（製品の単一バイナリではない）|
 
-**つまり `internal/numbering` を import するのは、未接続の兄弟3つと参照ツール1つだけであり、`cmd/tei` からは到達しない。** 一族全体が製品の経路の外に在る。
+**つまり `internal/numbering` を import するのは、未接続の兄弟2つと参照ツール1つだけであり、`cmd/tei` からは到達しない。** 一族全体が製品の経路の外に在る。
 
 **したがって「番号のPostgreSQL実装は実装済みで試験も緑」と「製品は番号を永続化できる」は別である。** 前者は真、後者はこの測定では根拠が無い。
 
@@ -331,7 +329,7 @@ internal/database/sqlgen/sqlite/window_standard_boundary_test.go   (試験)
 | **HELPER**（試験補助） | `codegen/dateexpectations`・`codegen/goemit/goemittest`・`codegen/nonnegativeexpectations`・`codegen/overlapexpectations`・`codegen/presenceexpectations`・`codegen/uniqueexpectations`・`codegen/withinexpectations` |
 | **IMPL-1** | `command/lifecyclepg`（226行/試験333）・`currencyrate`（873/877）・`desktophost`（559/812）・`driver/queryruntime/sqlite`（262/231）・**`query/standard`（2,296/1,459）**・`taxrate`（361/341）・`usersetting`（484/428） |
 | **IMPL-n** | `plugin/inputprofile`（415/115）・`security/effectcommit/commandadapter`（176/688）・`semantic/validationgen`（34/3,313） |
-| **SELF-ONLY** | `codegen/constrainedadapter`・`codegen/decisiongen`・`codegen/diag/fromworkspace`・**`directexecution`**・`formatversion/teicodec`・`numberingcommand`・`numberingsqlite`・`plugin/database`・`security/legacyauthorization/commandbinding`・`security/orgperson/postgres`・`security/personresolution` |
+| **SELF-ONLY** | `codegen/constrainedadapter`・`codegen/decisiongen`・`codegen/diag/fromworkspace`・**`directexecution`**・`formatversion/teicodec`・`numberingsqlite`・`plugin/database`・`security/legacyauthorization/commandbinding`・`security/orgperson/postgres`・`security/personresolution` |
 
 ### 9.2 SELF-ONLY の意味
 
