@@ -1,9 +1,11 @@
 package syntax_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
+	"tei/internal/core"
 	"tei/internal/semantic"
 	"tei/internal/syntax"
 	"tei/internal/validation"
@@ -153,6 +155,12 @@ func TestRuleCrossGrammarDuplicateHasSingleFactorRepair(t *testing.T) {
 	if len(combined) != 2 || combined[0].ID == combined[1].ID {
 		t.Fatalf("the repaired pair is not two declarations: %#v", combined)
 	}
+	// The converter must produce the requested identity, not merely some other
+	// valid one: an unrelated ID would still avoid the duplicate but would
+	// change the rule the author asked for.
+	if combined[1].ID != repairedID || combined[1].Symbol != "quantity_positive_legacy_pair" {
+		t.Fatalf("repaired identity=%s/%s want %s/quantity_positive_legacy_pair", combined[1].ID, combined[1].Symbol, repairedID)
+	}
 	// Only the identity may differ; the meaning of the repaired declaration is
 	// still the legacy one. Symbol is derived from the identity, so it moves
 	// with the ID and is restored with it.
@@ -165,12 +173,46 @@ func TestRuleCrossGrammarDuplicateHasSingleFactorRepair(t *testing.T) {
 }
 
 // Surface-only changes must keep the authored meaning. Every variant is
-// compared to the canonical ruleAuthoringBoth values, which the fixture test
-// above already pins to the independent S0 expectations.
+// compared to the canonical ruleAuthoringBoth values and, directly, to the
+// identity/kind/attribute/relation the independent S0 fixture declares for
+// both rules. The direct comparison keeps the fixture authoritative: a drift
+// in the canonical constant cannot silently redefine the expectation.
 func TestRuleSurfaceVariationsKeepTheSameMeaning(t *testing.T) {
 	canonical := mustRuleNamespace(t, ruleAuthoringBoth).Validations
 	if len(canonical) != 2 {
 		t.Fatalf("canonical validations=%d, want 2", len(canonical))
+	}
+
+	// The two rule surfaces in the fixture declare the same expected value as
+	// SF-01 and SF-03, so those rows name the independent expectation once.
+	type ruleBinding struct {
+		ID        core.CanonicalID        `json:"id"`
+		Kind      semantic.ValidationKind `json:"kind"`
+		Attribute core.CanonicalID        `json:"attribute"`
+		Relation  core.CanonicalID        `json:"relation"`
+	}
+	bindings := map[string]ruleBinding{}
+	fixture := loadRuleExpectedFixture(t)
+	for _, group := range fixture.CaseGroups {
+		if group.Group != "same-meaning surfaces" {
+			continue
+		}
+		for _, c := range group.Cases {
+			if c.ID != "SF-01" && c.ID != "SF-03" {
+				continue
+			}
+			if _, exists := bindings[c.ID]; exists {
+				t.Fatalf("duplicate independent binding %s", c.ID)
+			}
+			var b ruleBinding
+			if err := json.Unmarshal(c.Expected, &b); err != nil || b.ID == "" {
+				t.Fatalf("%s: invalid independent binding: %v", c.ID, err)
+			}
+			bindings[c.ID] = b
+		}
+	}
+	if len(bindings) != 2 {
+		t.Fatalf("S0 fixture supplied %d bindings, want 2", len(bindings))
 	}
 
 	variants := []struct {
@@ -179,16 +221,24 @@ func TestRuleSurfaceVariationsKeepTheSameMeaning(t *testing.T) {
 		reversed bool
 	}{
 		{
-			name:   "blank lines and irregular spacing",
-			source: "namespace sales\n\n\nrule sales.order_line.quantity_positive:\n    sales.order_line.quantity   is   positive\n\n\nrule sales.order.lines.line_number_unique:\n  sales.order_line.line_number is unique   per   sales.order.lines\n",
+			// One factor only: the blank-line count. Layout and token spacing
+			// stay canonical so a failure names the factor that moved the meaning.
+			name:   "extra blank lines only",
+			source: "namespace sales\n\n\nrule sales.order_line.quantity_positive:\n  sales.order_line.quantity is positive\n\n\n\nrule sales.order.lines.line_number_unique:\n  sales.order_line.line_number is unique per sales.order.lines\n",
+		},
+		{
+			// One factor only: indentation and token spacing, with the canonical
+			// line structure.
+			name:   "irregular indentation and spacing only",
+			source: "namespace sales\n\nrule sales.order_line.quantity_positive:\n    sales.order_line.quantity    is    positive\n\nrule sales.order.lines.line_number_unique:\n  sales.order_line.line_number  is  unique  per  sales.order.lines\n",
 		},
 		{
 			name:   "CRLF line endings",
 			source: strings.ReplaceAll(ruleAuthoringBoth, "\n", "\r\n"),
 		},
 		{
-			name:   "comments between the clauses",
-			source: "namespace sales\n# the first rule\nrule sales.order_line.quantity_positive:\n  # the constrained attribute\n  sales.order_line.quantity is positive\n# the second rule\nrule sales.order.lines.line_number_unique:\n  sales.order_line.line_number is unique per sales.order.lines\n",
+			name:   "comments with the canonical layout",
+			source: "namespace sales\n# the first rule\n\nrule sales.order_line.quantity_positive:\n  # the constrained attribute\n  sales.order_line.quantity is positive\n\n# the second rule\nrule sales.order.lines.line_number_unique:\n  sales.order_line.line_number is unique per sales.order.lines\n",
 		},
 		{
 			name:     "reversed declaration order",
@@ -202,6 +252,14 @@ func TestRuleSurfaceVariationsKeepTheSameMeaning(t *testing.T) {
 			got := mustRuleNamespace(t, variant.source).Validations
 			if len(got) != len(canonical) {
 				t.Fatalf("validations=%d, want %d", len(got), len(canonical))
+			}
+			if variant.reversed {
+				// The declaration list follows the authored order. Without this
+				// check a converter that always returned the canonical sequence
+				// would pass an identity-only comparison.
+				if got[0].ID != canonical[1].ID || got[1].ID != canonical[0].ID {
+					t.Fatalf("reversed declarations were not converted in order: %s, %s", got[0].ID, got[1].ID)
+				}
 			}
 			for i, want := range canonical {
 				at := i
@@ -221,6 +279,24 @@ func TestRuleSurfaceVariationsKeepTheSameMeaning(t *testing.T) {
 				}
 				if !sameValidation(want, got[at]) {
 					t.Fatalf("variant changed the meaning of %s:\ncanonical %#v\nvariant   %#v", want.ID, want, got[at])
+				}
+			}
+			// Independent comparison, not a second oracle: the fields come
+			// from the S0 fixture rows the rule surface is defined to equal.
+			for _, id := range []string{"SF-01", "SF-03"} {
+				want := bindings[id]
+				found := -1
+				for j := range got {
+					if got[j].ID == want.ID {
+						found = j
+					}
+				}
+				if found < 0 {
+					t.Fatalf("%s: the variant dropped the rule the fixture names", id)
+				}
+				rule := got[found]
+				if rule.Kind != want.Kind || rule.Attribute != want.Attribute || rule.Relation != want.Relation {
+					t.Fatalf("%s: variant disagrees with the independent fixture:\ngot  %#v\nwant %#v", id, rule, want)
 				}
 			}
 		})
