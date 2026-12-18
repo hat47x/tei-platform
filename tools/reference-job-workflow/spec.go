@@ -3,9 +3,11 @@
 //
 // It adds no second type system, second workflow semantics or second scheduler
 // to the product: a job definition only names existing steps (the deterministic
-// ETL slice, an operating-system command, or the tei CLI), the order between
-// them, and when the run is due. The run records what it actually observed and
-// never promotes an exit code to a business result.
+// ETL slice, an operating-system command, or the tei CLI), their dependencies,
+// and when the run is due. The runner executes dependency-ready steps serially
+// by default; an explicit bounded parallelism limit is an opt-in reference
+// feature. The run records what it actually observed and never promotes an exit
+// code to a business result.
 package jobflow
 
 import (
@@ -215,11 +217,14 @@ type EKIObserveSpec struct {
 	Interval string `json:"interval,omitempty"`
 }
 
-// Limits bounds a run. The values are advisory unless the runner enforces
-// them; `design` reports which ones it will enforce.
+// Limits are enforced run bounds and design reports which ones are declared.
 type Limits struct {
 	MaxSteps    int    `json:"maxSteps,omitempty"`
 	MaxDuration string `json:"maxDuration,omitempty"`
+	// MaxParallel bounds the number of independent steps in one dependency
+	// level. Zero preserves serial execution; values above 1 opt into parallel
+	// execution in this reference runner only.
+	MaxParallel int `json:"maxParallel,omitempty"`
 }
 
 // LoadSpec reads one definition. It refuses trailing content, unknown fields
@@ -276,6 +281,9 @@ func (s Spec) Validate() error {
 	}
 	if s.Limits.MaxSteps < 0 {
 		return fmt.Errorf("limits.maxSteps is negative")
+	}
+	if s.Limits.MaxParallel < 0 || s.Limits.MaxParallel > 32 {
+		return fmt.Errorf("limits.maxParallel must be between 0 (serial) and 32")
 	}
 	if s.Limits.MaxDuration != "" {
 		if _, err := time.ParseDuration(s.Limits.MaxDuration); err != nil {
@@ -555,44 +563,60 @@ func checkTemplate(what, value string) error {
 	}
 }
 
-// Order returns the step order and levels of the dependency graph. Ties are
-// broken by declaration order, so two runs of the same definition produce the
-// same order instead of depending on a map iteration.
+// Order returns a stable topological order and dependency levels. A level is
+// the longest-path depth of a step, so every consumer is scheduled after all of
+// its prerequisites. Declaration order breaks ties within each level.
 func (s Spec) Order() ([]string, [][]string, error) {
-	index := make(map[string]int, len(s.Steps))
-	for i, step := range s.Steps {
-		index[step.ID] = i
-	}
 	remaining := make(map[string]int, len(s.Steps))
+	children := make(map[string][]string, len(s.Steps))
 	for _, step := range s.Steps {
 		remaining[step.ID] = len(step.DependsOn)
+		for _, dep := range step.DependsOn {
+			children[dep] = append(children[dep], step.ID)
+		}
 	}
-	order := make([]string, 0, len(s.Steps))
-	var levels [][]string
-	placed := make(map[string]bool, len(s.Steps))
-	for len(order) < len(s.Steps) {
-		var ready []string
-		for _, step := range s.Steps {
-			if placed[step.ID] || remaining[step.ID] != 0 {
-				continue
-			}
+	depth := make(map[string]int, len(s.Steps))
+	processed := make(map[string]bool, len(s.Steps))
+	var ready []string
+	for _, step := range s.Steps {
+		if remaining[step.ID] == 0 {
 			ready = append(ready, step.ID)
 		}
-		if len(ready) == 0 {
-			return nil, nil, fmt.Errorf("the dependency graph has a cycle among the remaining steps")
+	}
+	for len(ready) > 0 {
+		level := append([]string(nil), ready...)
+		for _, id := range level {
+			processed[id] = true
 		}
-		levels = append(levels, ready)
-		for _, id := range ready {
-			placed[id] = true
-			order = append(order, id)
-		}
-		for _, step := range s.Steps {
-			for _, dep := range step.DependsOn {
-				if placed[dep] {
-					remaining[step.ID]--
+		for _, id := range level {
+			for _, child := range children[id] {
+				remaining[child]--
+				if depth[child] < depth[id]+1 {
+					depth[child] = depth[id] + 1
 				}
 			}
 		}
+		var next []string
+		for _, step := range s.Steps {
+			if !processed[step.ID] && remaining[step.ID] == 0 {
+				next = append(next, step.ID)
+			}
+		}
+		ready = next
+	}
+	if len(processed) != len(s.Steps) {
+		return nil, nil, fmt.Errorf("the dependency graph has a cycle among the remaining steps")
+	}
+	levels := make([][]string, 0)
+	order := make([]string, 0, len(s.Steps))
+	for _, step := range s.Steps {
+		for len(levels) <= depth[step.ID] {
+			levels = append(levels, nil)
+		}
+		levels[depth[step.ID]] = append(levels[depth[step.ID]], step.ID)
+	}
+	for _, level := range levels {
+		order = append(order, level...)
 	}
 	return order, levels, nil
 }
