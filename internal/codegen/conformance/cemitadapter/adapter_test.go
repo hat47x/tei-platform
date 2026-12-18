@@ -2,6 +2,7 @@ package cemitadapter_test
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -85,6 +86,50 @@ func TestCemitCasesPass(t *testing.T) {
 	}
 }
 
+// TestTheKitRefusesAnExecutionExpectationTheGeneratedCFails is the negative
+// control for the execution check: one expectation is changed from
+// not-satisfied to satisfied, and the kit must report that row as a failure
+// instead of accepting the run.
+func TestTheKitRefusesAnExecutionExpectationTheGeneratedCFails(t *testing.T) {
+	source := filepath.Join(casesRoot(t), "001-positive-decimal")
+	root := t.TempDir()
+	dest := filepath.Join(root, "001-positive-decimal")
+	if err := os.CopyFS(dest, os.DirFS(source)); err != nil {
+		t.Fatal(err)
+	}
+	examples := `{
+  "schema": "tei.codegen.conformance-examples/draft.1",
+  "rows": [
+    {
+      "name": "zero",
+      "values": {"sales.order_line.quantity": "0"},
+      "expect": {"sales.order_line.quantity_positive": "satisfied"}
+    }
+  ]
+}
+`
+	if err := os.WriteFile(filepath.Join(dest, "examples.json"), []byte(examples), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	report, err := conformance.RunDir(root, cemitadapter.Adapter{})
+	if err != nil {
+		t.Fatalf("run the case: %v", err)
+	}
+	if report.Pass {
+		t.Fatalf("a wrong expectation was accepted:\n%s", describe(report))
+	}
+	result, ok := report.Cases[0].Checks[conformance.CheckExecution]
+	if !ok {
+		t.Fatalf("no execution result was reported:\n%s", describe(report))
+	}
+	if result.Status == conformance.StatusNotRun && strings.Contains(result.Detail, "no C compiler") {
+		t.Skipf("no C compiler is available: %s", result.Detail)
+	}
+	if result.Status != conformance.StatusFail {
+		t.Fatalf("execution=%s, want fail: %s", result.Status, result.Detail)
+	}
+}
+
 // TestTheCAdapterRefusesADesignOutsideItsContract is the negative control for
 // the adapter: a Rule kind this adapter does not lower is reported as the
 // diagnostic the case expects, not as a silently narrower generation.
@@ -135,15 +180,26 @@ func TestTheCAdapterReportsTheRuleItLowered(t *testing.T) {
 	if !found {
 		t.Fatalf("the symbol names %q, which is not one of %v", symbol.File, paths)
 	}
-	// A case that declares execution is reported not-run rather than passing
-	// on a harness that does not exist yet.
+	// The execution check asks the generated C, not the adapter's opinion: a
+	// present 4 must be answered "satisfied" by running the generated check.
+	// A machine with no C compiler states that the answer was not observed.
+	value := "4"
 	answers, err := (cemitadapter.Adapter{}).Execute(design, output, conformance.Examples{
-		Rows: []conformance.Example{{Name: "one", Values: map[string]*string{}, Expect: map[string]string{symbol.Element: "satisfied"}}},
+		Rows: []conformance.Example{{Name: "four", Values: map[string]*string{symbol.Element: nil, "sales.order_line.quantity": &value}, Expect: map[string]string{symbol.Element: "satisfied"}}},
 	})
 	if err != nil {
 		t.Fatalf("execute: %v", err)
 	}
-	if len(answers) != 1 || answers[0].Failure == "" {
-		t.Fatalf("answers=%+v, want a stated failure instead of an answer", answers)
+	if len(answers) != 1 {
+		t.Fatalf("answers=%+v, want one row", answers)
+	}
+	if failure := answers[0].Failure; failure != "" {
+		if strings.Contains(failure, "no C compiler") {
+			t.Skipf("no C compiler is available: %s", failure)
+		}
+		t.Fatalf("the generated C gave no answer: %s", failure)
+	}
+	if got := answers[0].Answers[symbol.Element]; got != "satisfied" {
+		t.Fatalf("the generated C answered 4 as %q, want satisfied", got)
 	}
 }

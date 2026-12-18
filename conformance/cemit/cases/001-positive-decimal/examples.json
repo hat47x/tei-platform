@@ -1,4 +1,35 @@
 {
   "schema": "tei.codegen.conformance-examples/draft.1",
-  "rows": []
+  "rows": [
+    {
+      "name": "positive value",
+      "values": {"sales.order_line.quantity": "4"},
+      "expect": {"sales.order_line.quantity_positive": "satisfied"}
+    },
+    {
+      "name": "zero",
+      "values": {"sales.order_line.quantity": "0"},
+      "expect": {"sales.order_line.quantity_positive": "not-satisfied"}
+    },
+    {
+      "name": "negative value",
+      "values": {"sales.order_line.quantity": "-1"},
+      "expect": {"sales.order_line.quantity_positive": "not-satisfied"}
+    },
+    {
+      "name": "fractional positive",
+      "values": {"sales.order_line.quantity": "2.5"},
+      "expect": {"sales.order_line.quantity_positive": "satisfied"}
+    },
+    {
+      "name": "null value",
+      "values": {"sales.order_line.quantity": null},
+      "expect": {"sales.order_line.quantity_positive": "undecided"}
+    },
+    {
+      "name": "value not fetched",
+      "values": {},
+      "expect": {"sales.order_line.quantity_positive": "undecided"}
+    }
+  ]
 }
