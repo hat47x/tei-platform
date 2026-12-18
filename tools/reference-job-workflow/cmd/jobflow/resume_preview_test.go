@@ -60,7 +60,12 @@ func TestResumePreviewCLIReadsTheSameDecision(t *testing.T) {
 	var report struct {
 		Verdict string   `json:"verdict"`
 		Pending []string `json:"pendingResolutions"`
-		Error   *struct {
+		Details []struct {
+			StepID   string `json:"stepId"`
+			Status   string `json:"status"`
+			ExitCode *int   `json:"exitCode"`
+		} `json:"pendingDetails"`
+		Error *struct {
 			Code string `json:"code"`
 		} `json:"error"`
 	}
@@ -72,6 +77,9 @@ func TestResumePreviewCLIReadsTheSameDecision(t *testing.T) {
 	}
 	if got := strings.Join(report.Pending, ","); got != "once" {
 		t.Fatalf("pending=%q; want the unresolved step id", got)
+	}
+	if len(report.Details) != 1 || report.Details[0].StepID != "once" || report.Details[0].Status != "unknown" || report.Details[0].ExitCode == nil {
+		t.Fatalf("pendingDetails=%+v; want the recorded lookup target", report.Details)
 	}
 
 	var resolvedOut, resolvedErr bytes.Buffer
