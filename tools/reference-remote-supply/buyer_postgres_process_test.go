@@ -252,6 +252,32 @@ func TestSupplyInquiryAndBuyerPurchaseStaySeparateAgainstRealPostgres(t *testing
 		t.Fatalf("buyer's declared create via shipped CLI: code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 
+	// A second create under the same business key must not add a row or replace
+	// the first one. The test states the refusal and the unchanged row; the
+	// command boundary's own error code is recorded in the failure message
+	// rather than declared here as business meaning.
+	t.Run("the same business key is refused, not replaced", func(t *testing.T) {
+		code, stdout, stderr := runBuyer("PR-Q-PG-1", int(remainder)+1)
+		if code == 0 || stderr != "" {
+			t.Fatalf("the same business key was accepted twice: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+		}
+		var envelope struct {
+			OK bool `json:"ok"`
+		}
+		if err := json.Unmarshal([]byte(stdout), &envelope); err != nil {
+			t.Fatalf("decode the duplicate refusal envelope: %v (%q)", err, stdout)
+		}
+		if envelope.OK {
+			t.Fatalf("a refused duplicate reported ok: %q", stdout)
+		}
+		if got := readBuyerRequest(t, ctx, db, "PR-Q-PG-1"); got.Quantity != 2 {
+			t.Fatalf("a refused duplicate changed the stored quantity to %d", got.Quantity)
+		}
+		if count := buyerRequestCount(t, ctx, db); count != 1 {
+			t.Fatalf("a refused duplicate changed the row count to %d", count)
+		}
+	})
+
 	// The physical Expected also refuses non-positive rows. This distinguishes
 	// database constraint refusal from the separate semantic validation that is
 	// currently read-only in the shipped view command.
