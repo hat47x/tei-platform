@@ -1,0 +1,31 @@
+{
+  "sales.order_line": {
+    "coverage": "complete",
+    "rows": [
+      {
+        "sales.order_line.amount": 3,
+        "sales.order_line.limit": 5,
+        "sales.order_line.floor": 3,
+        "sales.order_line.ceiling": 7,
+        "sales.order_line.distinct_limit": 2,
+        "sales.order_line.code": "a"
+      },
+      {
+        "sales.order_line.amount": 5,
+        "sales.order_line.limit": 5,
+        "sales.order_line.floor": 3,
+        "sales.order_line.ceiling": 7,
+        "sales.order_line.distinct_limit": 2,
+        "sales.order_line.code": "a"
+      },
+      {
+        "sales.order_line.amount": null,
+        "sales.order_line.limit": 5,
+        "sales.order_line.floor": 3,
+        "sales.order_line.ceiling": 7,
+        "sales.order_line.distinct_limit": 2,
+        "sales.order_line.code": null
+      }
+    ]
+  }
+}
