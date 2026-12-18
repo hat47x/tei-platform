@@ -9,7 +9,11 @@ on:
   pull_request:
     paths:
       - ".github/workflows/tei-reference-dsl-surface-ci.yml"
-      - "reference/tei-dsl-surface/**"
+      # reference/tei-dsl-surface is not on the default branch yet, so a filter
+      # naming it alone would match no tracked file (repository-architecture-check).
+      # reference/** matches tracked files today and still triggers when the surface
+      # arrives; the job skips itself while the directory is absent.
+      - "reference/**"
       - "go.mod"
       - "go.sum"
   workflow_dispatch:
