@@ -1,0 +1,31 @@
+{
+  "schemaVersion": "tei.dsn-per-workflow-reachability-baseline/v0",
+  "measuredAt": "2026-12-18",
+  "scope": "DSN ゲート試験のうち、同じ1つのワークフローが「その試験の読む DSN を設定し、かつその試験を選ぶ（-run の正規表現一致、またはパッケージ全体実行）」を満たさないもの。新規の未到達は落ちる。ここから消えたものも落ちる（縮むことだけ許す）。",
+  "gaps": [
+    {
+      "test": "TestARealPostgresUniqueViolationClassifiesAsBusinessRejection",
+      "package": "internal/database/sqlgen",
+      "dsn": [
+        "TEI_VIEW_PG_DSN"
+      ],
+      "recordedReason": "tei-sqlgen-ci.yml runs ./internal/database/sqlgen wholesale but sets TEI_VALIDATION_READ_PG_DSN, so this test skips there; the global rule counted that as reachable. Decide whether the test should read the validation-read DSN or the workflow should also provide TEI_VIEW_PG_DSN, then remove this entry."
+    },
+    {
+      "test": "TestB1AgainstRealPostgres",
+      "package": "tools/reference-application-binary",
+      "dsn": [
+        "TEI_TASK9_PG_DSN"
+      ],
+      "recordedReason": "No workflow sets TEI_TASK9_PG_DSN, and reference-application-binary has no dedicated workflow job; only the repo-wide go test runs the package, where both tests skip (their README states the opt-in). Wire the package and DSN into a workflow, or keep this recorded as manual-only and remove the entry when that is decided."
+    },
+    {
+      "test": "TestB1MatchesHandWiredReference",
+      "package": "tools/reference-application-binary",
+      "dsn": [
+        "TEI_TASK9_PG_DSN"
+      ],
+      "recordedReason": "Same as TestB1AgainstRealPostgres: the unrun-suites pattern ^Test(R[1-6]|B[1-3]|F[3-4]) matches the name but belongs to another package and sets no TEI_TASK9_PG_DSN, so the global rule hid this skip."
+    }
+  ]
+}
