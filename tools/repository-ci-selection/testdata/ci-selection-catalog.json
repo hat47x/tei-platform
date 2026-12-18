@@ -633,16 +633,6 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "TestStorePersistsStagesAcrossReconnect|TestRowLockBlocksASecondWriter|TestTwoProcessesCannotBothDispatch|TestTwoProcessesCannotBothTakeOver",
-      "tests": [
-        "TestRowLockBlocksASecondWriter",
-        "TestStorePersistsStagesAcrossReconnect",
-        "TestTwoProcessesCannotBothDispatch",
-        "TestTwoProcessesCannotBothTakeOver"
-      ]
-    },
-    {
-      "workflow": "tei-postgres-unrun-suites-ci.yml",
       "pattern": "TestTheGeneratedApplicationReadsRealRows|TestTheGeneratedApplicationRefusesWithoutAConnectionString|TestTheGeneratedApplicationRefusesAMissingRequiredInput|TestTheGeneratedApplicationAgreesWithTheProductReadPath|TestTheGeneratedServerReadsRealRowsOverHTTP|TestTheGeneratedServerWithoutAReaderOffersNoRead|TestTheGeneratedApplicationRefusesAnotherDatabase|TestTheGeneratedApplicationRefusesADuplicatedResultColumn",
       "tests": [
         "TestTheGeneratedApplicationAgreesWithTheProductReadPath",
@@ -776,7 +766,8 @@
         "TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows",
         "TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase",
         "TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck"
-      ]
+      ],
+      "package": "cmd/tei"
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
@@ -1179,6 +1170,17 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestRowLockBlocksASecondWriter$|^TestStorePersistsStagesAcrossReconnect$|^TestTwoProcessesCannotBothDispatch$|^TestTwoProcessesCannotBothTakeOver$",
+      "tests": [
+        "TestRowLockBlocksASecondWriter",
+        "TestStorePersistsStagesAcrossReconnect",
+        "TestTwoProcessesCannotBothDispatch",
+        "TestTwoProcessesCannotBothTakeOver"
+      ],
+      "package": "internal/command/lifecyclepg"
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
       "pattern": "^TestSecondChangeGuideRewritesTheRuleEndToEnd$",
       "tests": [
         "TestSecondChangeGuideRewritesTheRuleEndToEnd"
@@ -1248,7 +1250,8 @@
       "pattern": "^TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres$",
       "tests": [
         "TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres"
-      ]
+      ],
+      "package": "internal/studiohost"
     },
     {
       "workflow": "tei-ra2-browse-disposable-postgres.yml",

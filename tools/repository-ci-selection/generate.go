@@ -76,6 +76,34 @@ func isEndMarker(line string) bool {
 	return strings.HasPrefix(strings.TrimSpace(line), endPrefix)
 }
 
+// generatedRegionPackages reports the package each marked region names, keyed by
+// the expression its BEGIN marker carries. A workflow with two regions naming the
+// same expression keeps the first package here; generation checks each
+// occurrence's own body, so the map is only a catalog-building helper.
+func generatedRegionPackages(body string) map[string]string {
+	out := map[string]string{}
+	lines := strings.Split(body, "\n")
+	for i := 0; i < len(lines); i++ {
+		pattern, ok := markedPattern(lines[i])
+		if !ok {
+			continue
+		}
+		if _, seen := out[pattern]; seen {
+			continue
+		}
+		for j := i + 1; j < len(lines); j++ {
+			if isEndMarker(lines[j]) {
+				break
+			}
+			if m := regionTargetRe.FindStringSubmatch(lines[j]); m != nil {
+				out[pattern] = strings.TrimPrefix(m[1], "./")
+				break
+			}
+		}
+	}
+	return out
+}
+
 var regionTargetRe = regexp.MustCompile(`^\s+(\./[A-Za-z0-9_.\-/]+) \| tee (?:-a )?"\$log"$`)
 
 // Rewrite only the selector of this occurrence. The catalog does not own the
@@ -104,10 +132,23 @@ func regionCommand(lines []string, start int, pattern, generated string) (string
 // catalog does not hold: a region nobody can regenerate is exactly the drift
 // this tool exists to stop.
 func Generate(body string, selectionsForWorkflow []selection, required []string) (string, error) {
-	byPattern := map[string]selection{}
+	// A region is keyed by (expression, occurrence). The expression it currently
+	// carries may be either the pattern recorded before a migration or the
+	// canonical expression built from the tests, so both are lookup keys; the
+	// occurrence counter picks the k-th region with the same expression when a
+	// workflow states it twice.
+	byExpression := map[string][]selection{}
 	for _, part := range selectionsForWorkflow {
-		byPattern[part.Pattern] = part
+		if len(part.Tests) == 0 {
+			continue
+		}
+		canonical := canonicalExpression(part.Tests)
+		byExpression[part.Pattern] = append(byExpression[part.Pattern], part)
+		if canonical != part.Pattern {
+			byExpression[canonical] = append(byExpression[canonical], part)
+		}
 	}
+	used := map[string]int{}
 	lines := strings.Split(body, "\n")
 	var out []string
 	inside := false
@@ -140,10 +181,16 @@ func Generate(body string, selectionsForWorkflow []selection, required []string)
 			}
 			inside = true
 			currentPattern = named
-			part, known := byPattern[named]
-			if !known {
+			candidates := byExpression[named]
+			if len(candidates) == 0 {
 				return "", fmt.Errorf("the workflow has a generated region naming %q that the catalog does not hold", named)
 			}
+			index := used[named]
+			if index >= len(candidates) {
+				index = len(candidates) - 1
+			}
+			used[named]++
+			part := candidates[index]
 			if len(part.Tests) == 0 {
 				return "", fmt.Errorf("the region %q selects no test; refusing to generate an empty -run", named)
 			}
@@ -222,6 +269,42 @@ func generateWorkflows(root string, built catalog) ([]string, error) {
 		changed = append(changed, workflow)
 	}
 	return changed, nil
+}
+
+// checkWorkflows compares every workflow that carries a generated region with
+// what the catalog would generate, without writing anything. It is the read-only
+// half of generation: `-check` answers "are the committed workflows still the
+// generation from the committed catalog", and the catalog is the input, not a
+// projection rebuilt from the workflows (#8515 PR3).
+func checkWorkflows(root string, built catalog) ([]string, error) {
+	paths, err := filepath.Glob(filepath.Join(root, ".github", "workflows", "*.yml"))
+	if err != nil {
+		return nil, err
+	}
+	byWorkflow := map[string][]selection{}
+	for _, part := range built.Selections {
+		byWorkflow[part.Workflow] = append(byWorkflow[part.Workflow], part)
+	}
+	var mismatched []string
+	for _, path := range paths {
+		raw, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return nil, readErr
+		}
+		body := string(raw)
+		if !strings.Contains(body, beginPrefix) && !strings.Contains(body, requiredBegin) {
+			continue
+		}
+		workflow := filepath.Base(path)
+		generated, genErr := Generate(body, byWorkflow[workflow], built.RequiredByWorkflow[workflow])
+		if genErr != nil {
+			return nil, fmt.Errorf("%s: %w", workflow, genErr)
+		}
+		if generated != body {
+			mismatched = append(mismatched, workflow)
+		}
+	}
+	return mismatched, nil
 }
 
 // requiredRegions reads the committed required list of every workflow that
