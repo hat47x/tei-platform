@@ -1,6 +1,6 @@
 # GitHub Actions のワークフロー
 
-このリポジトリの CI は、ここに置いた 122 本のワークフローで構成しています。**この表は各ファイルの `name:` と `on:` から生成しています。**各ワークフローが何を検査するかは、ファイル本体とその検査対象の文書を正とします。
+このリポジトリの CI は、ここに置いた 123 本のワークフローで構成しています。**この表は各ファイルの `name:` と `on:` から生成しています。**各ワークフローが何を検査するかは、ファイル本体とその検査対象の文書を正とします。
 
 **この表は手で編集しません。** `go run ./tools/repository-workflow-inventory -write` で作り直し、`TestWorkflowReadmeMatchesTheWorkflowFiles` が生成物との一致を検査します。
 
@@ -84,6 +84,7 @@
 | [`tei-ra2-browse-disposable-postgres.yml`](tei-ra2-browse-disposable-postgres.yml) | TEI RA-2 disposable PostgreSQL Browse reference | `pull_request` | はい |
 | [`tei-recipes-real-cli-node-ci.yml`](tei-recipes-real-cli-node-ci.yml) | TEI recipes real CLI to independent Node consumer | `pull_request`, `push`, `workflow_dispatch` | はい |
 | [`tei-reference-domain-toolkits-ci.yml`](tei-reference-domain-toolkits-ci.yml) | TEI 専門分野の参照実装の手計算 Expected を名指しで検収する | `pull_request` | はい |
+| [`tei-reference-dsl-surface-ci.yml`](tei-reference-dsl-surface-ci.yml) | TEI参照DSL面の検証 | `pull_request`, `workflow_dispatch` | はい |
 | [`tei-reference-project-advice-lit-browser-ci.yml`](tei-reference-project-advice-lit-browser-ci.yml) | TEI 案件Lit実Chrome参照検証 | `pull_request` | はい |
 | [`tei-reference-project-advice-lit-ci.yml`](tei-reference-project-advice-lit-ci.yml) | TEI 案件Go・Lit補助参照テスト | `pull_request` | はい |
 | [`tei-reference-regulation-governance-ci.yml`](tei-reference-regulation-governance-ci.yml) | TEI regulation governance reference | `pull_request`, `push` | はい |
