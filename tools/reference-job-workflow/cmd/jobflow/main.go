@@ -339,9 +339,13 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	for _, row := range rows {
-		fmt.Fprintf(stdout, "%s attempt %d %-8s %s/%s steps=%d ok=%d failed=%d unknown=%d\n",
+		fmt.Fprintf(stdout, "%s attempt %d %-8s %s/%s steps=%d ok=%d failed=%d unknown=%d",
 			row.RunKey, row.Attempt, row.Verdict, row.SpecID, row.SpecRevision,
 			row.Steps, row.Succeeded, row.Failed, row.Unknown)
+		if len(row.PendingSteps) > 0 {
+			fmt.Fprintf(stdout, " resolve=%s", strings.Join(row.PendingSteps, ","))
+		}
+		fmt.Fprintln(stdout)
 	}
 	return 0
 }
