@@ -26,6 +26,7 @@ func TestDiagnosticCodesAreTheContractWords(t *testing.T) {
 		{"TYPE_NOT_STRING", CodeTypeNotString, "TYPE_NOT_STRING"},
 		{"INDEX_FRONTMATTER_NOT_ROOT", CodeIndexFrontmatterRoot, "INDEX_FRONTMATTER_NOT_ROOT"},
 		{"FILE_NOT_UTF8", CodeFileNotUTF8, "FILE_NOT_UTF8"},
+		{"NUL_BYTE_IN_DOCUMENT", CodeNULByteInDocument, "NUL_BYTE_IN_DOCUMENT"},
 		{"FILE_TOO_LARGE", CodeFileTooLarge, "FILE_TOO_LARGE"},
 		{"BUNDLE_TOO_LARGE", CodeBundleTooLarge, "BUNDLE_TOO_LARGE"},
 		{"TOO_MANY_CONCEPTS", CodeTooManyConcepts, "TOO_MANY_CONCEPTS"},

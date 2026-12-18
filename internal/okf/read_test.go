@@ -1,6 +1,9 @@
 package okf
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -761,7 +764,58 @@ func TestStatusAbsentIsStableButRecorded(t *testing.T) {
 	}
 }
 
-// TestVerifiedShapes covers the tolerant readings of `verified`.
+// TestNULBytesMakeTheReadPartial covers the two NUL bytes found in the SUI knowledge bundle.
+func TestNULBytesMakeTheReadPartial(t *testing.T) {
+	for _, path := range []string{"data/bad.md", "index.md", "log.md"} {
+		t.Run(path, func(t *testing.T) {
+			bad := "---\ntype: Note\ntitle: Bad\n---\n\nBefore\x00After\n"
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{
+				"data/good.md": "---\ntype: Note\ntitle: Good\n---\n\nReadable.\n",
+				path:           bad,
+			})
+
+			bundle, err := Read(root, Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			after, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(path)))
+			if err != nil || string(after) != bad {
+				t.Fatalf("reader changed or removed source: err=%v", err)
+			}
+			if bundle.Completeness.Complete || bundle.Revision.Scope != "partial" ||
+				!hasCode(bundle.Completeness.Reasons, CodeNULByteInDocument) || bundle.Format.Conformant {
+				t.Fatalf("NUL-containing bundle was reported complete/conformant: completeness=%+v format=%+v", bundle.Completeness, bundle.Format)
+			}
+			count := 0
+			for _, d := range bundle.Diagnostics {
+				if d.Code == CodeNULByteInDocument {
+					count++
+					if d.Path != path || d.Severity != SeverityError {
+						t.Fatalf("NUL diagnostic = %+v, want %s/error", d, path)
+					}
+				}
+			}
+			if count != 1 || findConcept(bundle, strings.TrimSuffix(path, ".md")) != nil || findConcept(bundle, "data/good") == nil {
+				t.Fatalf("diagnostic or read isolation failed: %+v concepts=%v", bundle.Diagnostics, conceptIDs(bundle))
+			}
+			if path == "index.md" && len(bundle.Indexes) != 0 || path == "log.md" && len(bundle.Logs) != 0 {
+				t.Fatalf("NUL-containing reserved document was parsed: indexes=%+v logs=%+v", bundle.Indexes, bundle.Logs)
+			}
+			p := Project(bundle)
+			if p.Completeness.Complete || p.CandidateSetComplete || p.Revision.Scope != "partial" ||
+				!hasCode(p.Completeness.Reasons, CodeNULByteInDocument) {
+				t.Fatalf("projection concealed the partial read: %+v", p)
+			}
+			for _, candidate := range p.Candidates {
+				if candidate.ProposedID == "candidate:"+strings.TrimSuffix(path, ".md") {
+					t.Fatalf("projection advertised unreadable source: %+v", candidate)
+				}
+			}
+		})
+	}
+}
+
 func TestVerifiedShapes(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
