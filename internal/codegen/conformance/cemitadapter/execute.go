@@ -306,6 +306,8 @@ func parseAnswers(examples conformance.Examples, bindings []cemit.Binding, raw s
 		elements[string(binding.Element)] = true
 	}
 	for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
+		// A native Windows compiler writes CRLF; the answer is the same.
+		line = strings.TrimRight(line, "\r")
 		if line == "" {
 			continue
 		}
