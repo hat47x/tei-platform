@@ -37,6 +37,7 @@ go run ./tools/repository-ci-selection -check -catalog-out testdata/ci-selection
 ## 限界
 
 - `-run` は**単一引用符で書かれたもの**だけを読む。変数経由の `-run` は読まない。
+- **コメント行は読まない。** コメントに書かれた `go test` や `-run '…'` は選択にも実行にも数えない（生成マーカーの `# BEGIN/END generated: ci-selection …` は例外として読む）。
 - 領域のコマンドは、次の**書き方**を読む（移行のときに生成が2行の形へ畳み込む）:
   - 1行: `go test … -run '…' … | tee "$log"`
   - 2行: 継続する `go test` の行（末尾のバックラッシュで次の行へ続く）と、`<パッケージ> | tee "$log"` の行（`2>&1` 付きも可）
