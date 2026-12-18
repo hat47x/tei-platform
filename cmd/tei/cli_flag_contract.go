@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 )
 
@@ -31,6 +32,32 @@ func selectedReadOnlyFlagError(out io.Writer, command string, err error) (int, e
 	default:
 		return 2, fmt.Errorf("unsupported JSON argument-error command %q", command)
 	}
+}
+
+// refuseArgumentError answers an argument error the same way for every command
+// (#8509): one INVALID_ARGUMENT answer that names the offending word, and exit
+// 2. An envelope command writes that answer on standard output; a text command
+// keeps standard output empty and writes the reason to standard error, which is
+// the stream rule the CLI already follows. The C1 commands that predate the envelope
+// keep their own report schema, so their contract does not change here.
+func refuseArgumentError(command string, err error) {
+	switch command {
+	case "inspect", "inspect-rule-dependencies", "trace":
+		code, writeErr := selectedReadOnlyFlagError(os.Stdout, command, err)
+		if writeErr != nil {
+			fmt.Fprintln(os.Stderr, writeErr)
+		}
+		os.Exit(code)
+	}
+	if isResultEnvelopeCommand(command) {
+		code, writeErr := emitResult(os.Stdout, resultFailure(command, resultCodeInvalidArgument, err), 2)
+		if writeErr != nil {
+			fmt.Fprintln(os.Stderr, writeErr)
+		}
+		os.Exit(code)
+	}
+	fmt.Fprintln(os.Stderr, err)
+	os.Exit(2)
 }
 
 // selectedReadOnlyFlagAllowlist lists, per command, every flag the command

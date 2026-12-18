@@ -710,18 +710,28 @@ func main() {
 		return
 	}
 
-	// #7099: a flag the command does not accept must be reported as that, before
-	// any command-specific required-flag check runs. Nine commands return early
-	// (below) and never reached the envelope reporting further down, so `-bogus`
-	// came back as "requires -package" and the caller added the missing flag
-	// without learning the unknown one had been dropped. This block was already
-	// here, further down; it runs here too so the early-return commands see it.
-	if isResultEnvelopeCommand(command) && parseErr != nil {
-		code, writeErr := emitResult(os.Stdout, resultFailure(command, resultCodeInvalidArgument, parseErr), 2)
-		if writeErr != nil {
-			fmt.Fprintln(os.Stderr, writeErr)
+	// #7099/#8509: an argument the command does not accept is reported as that,
+	// before any command-specific required-flag check and before an early
+	// dispatch reads its inputs. The accepted-flag table
+	// (cli_flag_contract.go) is the one source of "which flags this command
+	// reads", so it is checked right after Parse for every command, not only
+	// for the commands that reach the shared guard further down: a command
+	// that dispatched early used to accept a recognized but unrelated flag and
+	// drop it, so `plugin-catalog-search -signature x` and `-out x` both exited
+	// 0 without reading the flag. The refusal is one answer for every command:
+	// INVALID_ARGUMENT naming the offending flag, exit 2 (#6961). Running it
+	// here also means an unreadable input file cannot hide the argument error.
+	//
+	// `validate -json` keeps its own parse-error answer further down
+	// (invalidJSONValidationParse); its JSON contract predates the envelope and
+	// must not change here.
+	if !jsonValidationRequested {
+		if parseErr == nil {
+			parseErr = validateSelectedReadOnlyFlags(fs, command)
 		}
-		os.Exit(code)
+		if parseErr != nil {
+			refuseArgumentError(command, parseErr)
+		}
 	}
 
 	// external-contract reads one external API document without loading a
