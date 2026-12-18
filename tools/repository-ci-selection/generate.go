@@ -22,8 +22,8 @@
 // and keeps the expansion equal to the expression, which is what makes the two
 // guards (expansion and generation) agree.
 //
-// What is not generated: the timeout and the package. Those are step design and
-// are read from the region's current text. The log handling IS rewritten: the
+// Test flags other than -run and the package are step design and are kept from
+// the current region. The log handling IS rewritten: the
 // region's second line is always emitted as `<pkg> | tee -a "$log"`, so a step
 // that truncated its log with `| tee "$log"` becomes an append when it is
 // migrated. The required array is generated too, from requiredByWorkflow.
@@ -76,65 +76,27 @@ func isEndMarker(line string) bool {
 	return strings.HasPrefix(strings.TrimSpace(line), endPrefix)
 }
 
-// regionCommand returns the command line and its continuation line for a
-// selection, using the package and timeout the workflow already states.
-//
-// Both are read from the region's current text rather than from the catalog: a
-// package and a timeout are step design, and the catalog records selections, not
-// steps. Reading them here keeps the catalog free of fields another half of the
-// tool would have to maintain.
-func regionCommand(body, pattern string, tests []string) (string, string, error) {
-	timeout, pkg, err := readRegionShape(body, pattern)
-	if err != nil {
-		return "", "", err
-	}
-	generated := canonicalExpression(tests)
-	return regionIndent + "go test -count=1 -v -timeout " + timeout + " -run '" + generated + `' \`,
-		regionIndent + "  " + pkg + ` | tee -a "$log"`, nil
-}
+var regionTargetRe = regexp.MustCompile(`^\s+(\./[A-Za-z0-9_.\-/]+) \| tee (?:-a )?"\$log"$`)
 
-// readRegionShape finds the `-timeout` and the package of the command that the
-// region named by pattern encloses.
-func readRegionShape(body, pattern string) (string, string, error) {
-	lines := strings.Split(body, "\n")
-	start := -1
-	for i, line := range lines {
-		if named, ok := markedPattern(line); ok && named == pattern {
-			start = i
-			break
-		}
+// Rewrite only the selector of this occurrence. The catalog does not own the
+// invocation flags or package, even when another step uses the same selector.
+func regionCommand(lines []string, start int, pattern, generated string) (string, string, error) {
+	if start+3 >= len(lines) || strings.TrimSpace(lines[start+3]) != endPrefix+`"`+pattern+`"` {
+		return "", "", fmt.Errorf("run region %q must enclose exactly two command lines and a matching END marker", pattern)
 	}
-	if start < 0 {
-		return "", "", fmt.Errorf("no generated region names %q", pattern)
+	command := lines[start+1]
+	matches := runPatternRe.FindAllStringSubmatchIndex(command, -1)
+	target := regionTargetRe.FindStringSubmatch(lines[start+2])
+	if !strings.HasPrefix(strings.TrimSpace(command), "go test ") || !strings.HasSuffix(command, ` \`) ||
+		!timeoutPatternRe.MatchString(command) || len(matches) != 1 || target == nil {
+		return "", "", fmt.Errorf("unsupported go test command in run region %q", pattern)
 	}
-	timeoutRe := timeoutPatternRe
-	pkgRe := packageTargetRe
-	for i := start + 1; i < len(lines); i++ {
-		if isEndMarker(lines[i]) {
-			break
-		}
-		if !strings.Contains(lines[i], "go test ") {
-			continue
-		}
-		timeout := ""
-		if m := timeoutRe.FindStringSubmatch(lines[i]); m != nil {
-			timeout = m[1]
-		}
-		packageArg := ""
-		if m := pkgRe.FindStringSubmatch(lines[i]); m != nil {
-			packageArg = "./" + m[1]
-		}
-		if packageArg == "" && i+1 < len(lines) {
-			if m := pkgRe.FindStringSubmatch(lines[i+1]); m != nil {
-				packageArg = "./" + m[1]
-			}
-		}
-		if timeout == "" || packageArg == "" {
-			return "", "", fmt.Errorf("the command in the region %q states no timeout or no package", pattern)
-		}
-		return timeout, packageArg, nil
+	arg := matches[0]
+	if command[arg[2]:arg[3]] != pattern {
+		return "", "", fmt.Errorf("run region %q disagrees with its command's selector", pattern)
 	}
-	return "", "", fmt.Errorf("the region %q encloses no go test command", pattern)
+	return command[:arg[2]] + generated + command[arg[3]:],
+		regionIndent + "  " + target[1] + ` | tee -a "$log"`, nil
 }
 
 // Generate rewrites every marked region in one workflow body from the catalog.
@@ -185,11 +147,11 @@ func Generate(body string, selectionsForWorkflow []selection, required []string)
 			if len(part.Tests) == 0 {
 				return "", fmt.Errorf("the region %q selects no test; refusing to generate an empty -run", named)
 			}
-			command, continuation, err := regionCommand(body, named, part.Tests)
+			generated := canonicalExpression(part.Tests)
+			command, continuation, err := regionCommand(lines, i, named, generated)
 			if err != nil {
 				return "", err
 			}
-			generated := canonicalExpression(part.Tests)
 			out = append(out,
 				regionIndent+beginPrefix+`"`+generated+`"`,
 				command,
