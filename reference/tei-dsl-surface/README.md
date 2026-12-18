@@ -405,6 +405,10 @@ defline OrderLine
 `order-examples-wrong.tei.md`（1件不一致）、`order-examples-allrows.tei.md`（全行期待）で
 `TestExamplesMatchTheTypedEvaluator` 等が固定する。Shellの`:check <examples.md>`は
 明示ファイルを、`:check-examples`は読み込み済みの例示表（file source／Workspace）を再計算する。
+`:check <examples.md>`は、例表が1つも無いファイルを「this source carries no example tables」で拒否し、
+期待値を1つも述べない例表（製品パーサが`the example states no expected answer`で拒否する）も
+成功として扱わない。どちらも`ok 0 checks`を出さない
+（`TestShellCheckRefusesAFileWithNoExampleTables`・`TestShellCheckRefusesAnItemOnlyExampleTable`）。
 `:show examples`は読み込み順（製品Workspaceでは文書の宣言順）に表を並べ、表ごとの
 `data`・行数・期待数・**Source行**・**rules=<その表が答えるrule ID>**を表示する
 （`TestShellShowsExamplesInSourceOrder`・`TestShellExampleCountsMatchIndependentExpected`・
