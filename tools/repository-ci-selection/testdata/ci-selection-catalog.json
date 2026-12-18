@@ -123,22 +123,6 @@
     },
     {
       "workflow": "tei-auth-security-postgres-ci.yml",
-      "pattern": "TestCaseDatabaseReadsTheExistingTablesAndMappings|TestDecideThroughOrgAccessGatesTheExistingBusinessOperation|TestCaseDatabaseRefusesAnOldPolicyRoleTableByNameAndMappingSQLRepairsIt",
-      "tests": [
-        "TestCaseDatabaseReadsTheExistingTablesAndMappings",
-        "TestCaseDatabaseRefusesAnOldPolicyRoleTableByNameAndMappingSQLRepairsIt",
-        "TestDecideThroughOrgAccessGatesTheExistingBusinessOperation"
-      ]
-    },
-    {
-      "workflow": "tei-auth-security-postgres-ci.yml",
-      "pattern": "TestOrgAccessPreconditionsGateARunPlanDecidedFromRealPostgres",
-      "tests": [
-        "TestOrgAccessPreconditionsGateARunPlanDecidedFromRealPostgres"
-      ]
-    },
-    {
-      "workflow": "tei-auth-security-postgres-ci.yml",
       "pattern": "TestPostgresDG01|TestPostgresDG02|TestPostgresDG03|TestPostgresDG04|TestPostgresDG05|TestPostgresDG06|TestPostgresDG07|TestPostgresDG08|TestPostgresDG09|TestPostgresDG10|TestPostgresDG11|TestPostgresDG12|TestPostgresDG13|TestPostgresDG14|TestPostgresPWF01|TestPostgresC5",
       "tests": [
         "TestPostgresC5ThroughOfflineToCredit",
@@ -165,6 +149,24 @@
         "TestPostgresDG14bRefusesAnEmptyPrincipal",
         "TestPostgresPWF01ApprovalPinnedToQuoteDigest"
       ]
+    },
+    {
+      "workflow": "tei-auth-security-postgres-ci.yml",
+      "pattern": "^TestCaseDatabaseReadsTheExistingTablesAndMappings$|^TestCaseDatabaseRefusesAnOldPolicyRoleTableByNameAndMappingSQLRepairsIt$|^TestDecideThroughOrgAccessGatesTheExistingBusinessOperation$",
+      "tests": [
+        "TestCaseDatabaseReadsTheExistingTablesAndMappings",
+        "TestCaseDatabaseRefusesAnOldPolicyRoleTableByNameAndMappingSQLRepairsIt",
+        "TestDecideThroughOrgAccessGatesTheExistingBusinessOperation"
+      ],
+      "package": "tools/reference-order-assist-provider-offline"
+    },
+    {
+      "workflow": "tei-auth-security-postgres-ci.yml",
+      "pattern": "^TestOrgAccessPreconditionsGateARunPlanDecidedFromRealPostgres$",
+      "tests": [
+        "TestOrgAccessPreconditionsGateARunPlanDecidedFromRealPostgres"
+      ],
+      "package": "internal/execution"
     },
     {
       "workflow": "tei-browse-read-postgres-ci.yml",
