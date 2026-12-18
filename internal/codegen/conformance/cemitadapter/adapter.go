@@ -120,19 +120,33 @@ func (a Adapter) Execute(design []byte, output conformance.Output, examples conf
 	return executePositive(design, emitted, examples)
 }
 
+// The rule kinds this adapter's contract lowers. They are the value rules a
+// single reader can answer: "positive" (zero is not satisfied) and
+// "non-negative" (zero is satisfied).
+const (
+	kindPositive        = "positive"
+	kindNonNegative     = "non-negative"
+	nonNegativeOperator = "tei.number.non-negative"
+)
+
 // refusalOf states the contract violations this adapter refuses, if any.
 func refusalOf(design Design) (conformance.Output, bool) {
 	for _, rule := range design.Rules {
-		if semantic.ValidationKind(rule.Kind) != semantic.ValidationPositive {
+		if !supportedKind(rule.Kind) {
 			return refusal("UNSUPPORTED_RULE",
-				fmt.Sprintf("cemit lowers positive rules in this adapter's contract; the design states %s for %s", rule.Kind, rule.ID)), true
+				fmt.Sprintf("cemit lowers positive and non-negative rules in this adapter's contract; the design states %s for %s", rule.Kind, rule.ID)), true
 		}
 		if !contains(NumericTypes, rule.AttributeType) {
 			return refusal("UNSUPPORTED_ATTRIBUTE_TYPE",
-				fmt.Sprintf("cemit lowers positive rules over numeric attributes; the design states %s for %s", rule.AttributeType, rule.Attribute)), true
+				fmt.Sprintf("cemit lowers value rules over numeric attributes; the design states %s for %s", rule.AttributeType, rule.Attribute)), true
 		}
 	}
 	return conformance.Output{}, false
+}
+
+// supportedKind states whether this adapter lowers one rule kind.
+func supportedKind(kind string) bool {
+	return kind == kindPositive || kind == kindNonNegative
 }
 
 // designInput turns the decoded design into the C generator's input. A design
@@ -141,6 +155,19 @@ func refusalOf(design Design) (conformance.Output, bool) {
 func designInput(design Design) cemit.Input {
 	rules := make([]cemit.Rule, 0, len(design.Rules))
 	for _, rule := range design.Rules {
+		if rule.Kind == kindNonNegative {
+			rules = append(rules, cemit.Rule{
+				Validation: semantic.Validation{
+					ID:        core.CanonicalID(rule.ID),
+					Kind:      semantic.ValidationOperator,
+					Attribute: core.CanonicalID(rule.Attribute),
+					Operator:  nonNegativeOperator,
+				},
+				AttributeType: core.CanonicalID(rule.AttributeType),
+				NonNegative:   true,
+			})
+			continue
+		}
 		rules = append(rules, cemit.Rule{
 			Validation: semantic.Validation{
 				ID:        core.CanonicalID(rule.ID),

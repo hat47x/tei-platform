@@ -12,7 +12,6 @@ import (
 	"tei/internal/codegen/cemit"
 	"tei/internal/codegen/conformance"
 	"tei/internal/core"
-	"tei/internal/semantic"
 )
 
 // executePositive runs the generated C for each example row and reads the
@@ -32,8 +31,8 @@ func executePositive(design []byte, emitted cemit.Output, examples conformance.E
 		return nil, err
 	}
 	for _, rule := range decoded.Rules {
-		if semantic.ValidationKind(rule.Kind) != semantic.ValidationPositive {
-			return failures(examples, fmt.Sprintf("the C execution harness asks positive rules only; the design states %s", rule.Kind)), nil
+		if !supportedKind(rule.Kind) {
+			return failures(examples, fmt.Sprintf("the C execution harness asks value rules only; the design states %s", rule.Kind)), nil
 		}
 	}
 	if emitted.Err() != nil {
