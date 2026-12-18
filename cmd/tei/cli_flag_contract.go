@@ -113,7 +113,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 		"expected-data-design-fingerprint",
 		"expected-data-design-candidate-evidence-requirement-fingerprint",
 		"expected-data-design-candidate-review-fingerprint"},
-	"adoption-plan": {"workspace", "observed", "aspect", "previous", "candidate-set"},
+	"adoption-plan": {"workspace", "observed", "aspect", "previous", "candidate-set", "format"},
 	"graph":         {"workspace", "figure", "layout", "width", "height", "padding", "declarations", "graph-op", "to-subject-kind", "to-subject-id", "direction", "depth", "max-depth", "max-paths", "nodes", "subject-kind", "subject-id", "scope", "diagram", "edit", "placement", "layout-ops", "intent"},
 	"version":       {"json"},
 	"validate":      {"workspace", "world", "json"},
@@ -190,7 +190,7 @@ var repeatableFlags = map[string]map[string]bool{
 	"model search":                           {},
 	"model document-draft":                   {"section": true},
 	"business-procedure":                     {},
-	"adoption-plan":                          {"observed": true},
+	"adoption-plan":                          {"observed": true, "format": true},
 	"graph":                                  {"nodes": true},
 	"run-plan":                               {"input": true, "operation-input": true},
 	"external-call":                          {"input": true, "path-param": true, "query-param": true},
@@ -366,7 +366,7 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 	"requirements": {"workspace": true},
 	"adoption-plan": {
 		"workspace": true, "observed": true, "aspect": true, "previous": true,
-		"candidate-set": true,
+		"candidate-set": true, "format": true,
 	},
 	"graph": {
 		"workspace": true, "figure": true, "layout": true,
