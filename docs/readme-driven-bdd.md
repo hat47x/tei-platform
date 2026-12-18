@@ -196,6 +196,25 @@ selection.unmatchedPaths  解析できた文書の範囲で一致しなかった
 | 変更した側 | `selection.cases` の各例を、その文書の `sectionSha256` を付けて `-case` で単独再実行する | その例が書いた観測と、いまの実測が一致したこと |
 | 既存機能側 | `-discover` で全例を実行する（`selection.notSelected` を含む） | 既存の約束が今も成立したこと |
 
+**一つの変更を計画から実行する例（2026年12月18日の実測）。** 出荷例の `examples/project-index/nested/semantic/sales/capability.tei` を変えた場合である。
+
+```text
+変更したパス ──▶ -discover -list -changed-path
+                   ├─ selection.candidates   4件（I5 は provenance-link と argv-dir の二根拠、I3・I4 は argv-dir）
+                   ├─ selection.cases        3件（I3・I4・I5。同じ例は一度だけ）
+                   └─ selection.notSelected  49件（例: I1・I2）
+                          │
+        ┌─────────────────┴──────────────────┐
+        ▼                                    ▼
+ -case × 3（各文書の sectionSha256）   -discover（全52例）
+ PASS（変更した側）                   PASS（既存機能側）
+```
+
+- 変更した側: `go run ./tools/readme-bdd -readme examples/project-index/README.md -case <caseId> -expect-section-sha256 <その文書のsectionSha256> -json` を `selection.cases` の件数だけ繰り返す。各回で `selectedCase` が一致し、除外件数が 4（その文書の例5件のうち1件を選んだため）であることを確かめる。
+- 既存機能側: `go run ./tools/readme-bdd -discover` を実行し、`selection.notSelected` の例も含めて全例がPASSすることを確かめる。
+- 被覆を要求する場合: 同じ `-changed-path` に `-require-match` を付ける。未名指しのパスがあれば計画を出した後に終了コード1になる。
+
+件数はこの時点の実測であり、例を足せば増える。固定値として扱わない。
 **`-require-match` は採用・置換で使う。** 指定したすべての変更パスが、解析できた文書のいずれかの例に名指しされていることを要求する。一致しないパスがあれば、計画JSONを出した後に終了コード1で失敗し、未一致のパスを名指しする。解析に失敗した文書がある場合は、パスの不一致ではなく解析失敗を理由にする。
 
 **置換で例を減らすときは、件数下限を同じ変更で下げる。** `TestDiscoveredRepositoryReadmesPass` は発見した例数が `minDiscoveredCases` を割ったことを失敗として報告する。改名・移動は件数も名指し回帰下限も変えないため、差分レビューと名指し回帰下限（`required`）が担う。
