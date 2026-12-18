@@ -85,9 +85,73 @@ func TestCatalogSelectsChangedReadmeWithoutExecuting(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	want := pathSelection{"explicit-path-matches-only", []pathCandidate{{changed, "probe", changed, "readme"}}, []string{"untracked.tei"}}
+	want := pathSelection{
+		Scope:          "explicit-path-matches-only",
+		Candidates:     []pathCandidate{{changed, "probe", changed, "readme"}},
+		UnmatchedPaths: []string{"untracked.tei"},
+		NotSelected:    []notSelectedCase{},
+	}
 	if !reflect.DeepEqual(got.Selection, want) {
 		t.Fatalf("selection=%+v want %+v", got.Selection, want)
+	}
+}
+
+func TestSelectionSplitsChangedAndExistingCases(t *testing.T) {
+	docChanged := catalogDocument{
+		Readme: "README_CHANGED.md",
+		Cases:  []catalogCase{{ID: "changed-1", Constraint: "C1"}, {ID: "changed-2", Constraint: "C1"}},
+	}
+	docExisting := catalogDocument{
+		Readme: "README_EXISTING.md",
+		Cases:  []catalogCase{{ID: "existing-1", Constraint: "C2"}, {ID: "existing-2", Constraint: "C2"}},
+	}
+	sel := selectPaths([]catalogDocument{docChanged, docExisting}, []string{"README_CHANGED.md"})
+	if len(sel.Candidates) != 2 || len(sel.NotSelected) != 2 {
+		t.Fatalf("split=%+v", sel)
+	}
+	for _, c := range sel.Candidates {
+		if c.Readme != docChanged.Readme {
+			t.Fatalf("candidate outside the changed document: %+v", c)
+		}
+	}
+	for _, c := range sel.NotSelected {
+		if c.Readme != docExisting.Readme {
+			t.Fatalf("notSelected case came from the changed document: %+v", c)
+		}
+	}
+	seen := map[string]int{}
+	for _, c := range sel.Candidates {
+		seen[c.Readme+"/"+c.CaseID]++
+	}
+	for _, c := range sel.NotSelected {
+		seen[c.Readme+"/"+c.CaseID]++
+	}
+	if len(seen) != 4 {
+		t.Fatalf("cases are missing or duplicated: %v", seen)
+	}
+	for key, count := range seen {
+		if count != 1 {
+			t.Fatalf("case %q appears %d times; candidates and notSelected must not overlap", key, count)
+		}
+	}
+}
+
+// A case matched by both the README path and its provenance link is one case
+// for verification: it must appear once in candidates and never in notSelected.
+func TestSelectionCountsDualMatchOnce(t *testing.T) {
+	doc := catalogDocument{
+		Readme: "README_A.md",
+		Constraints: []catalogConstraint{
+			{ID: "C1", Statement: "d", Provenance: "[x](README_A.md#L1)"},
+		},
+		Cases: []catalogCase{{ID: "dual", Constraint: "C1"}},
+	}
+	sel := selectPaths([]catalogDocument{doc}, []string{"README_A.md"})
+	if len(sel.Candidates) != 1 || sel.Candidates[0].Basis != "readme" {
+		t.Fatalf("self provenance link must not add a second basis: %+v", sel.Candidates)
+	}
+	if len(sel.NotSelected) != 0 {
+		t.Fatalf("selected case leaked into notSelected: %+v", sel.NotSelected)
 	}
 }
 
@@ -108,5 +172,18 @@ func TestWindowsRelativeChangedPathMatchesRepositorySlashPath(t *testing.T) {
 	}
 	if len(got.Selection.Candidates) != 1 || got.Selection.Candidates[0].CaseID != "I5-customer-impact-source-location" || got.Selection.Candidates[0].ChangedPath != "examples/project-index/nested/semantic/sales/capability.tei" {
 		t.Fatalf("selection=%+v", got.Selection)
+	}
+	var whole struct {
+		Documents []catalogDocument
+	}
+	if err := json.Unmarshal(out.Bytes(), &whole); err != nil {
+		t.Fatal(err)
+	}
+	total := 0
+	for _, d := range whole.Documents {
+		total += len(d.Cases)
+	}
+	if len(got.Selection.Candidates)+len(got.Selection.NotSelected) != total {
+		t.Fatalf("candidates=%d notSelected=%d, want %d cases in total", len(got.Selection.Candidates), len(got.Selection.NotSelected), total)
 	}
 }
