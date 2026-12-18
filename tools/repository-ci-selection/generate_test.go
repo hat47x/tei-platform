@@ -170,14 +170,19 @@ func TestCanonicalExpressionAnchorsEveryName(t *testing.T) {
 }
 
 // TestCommittedWorkflowsMatchTheGeneratedSelections is the guard the issue asks
-// for: every marked region in a committed workflow must equal what the catalog
-// generates, so a hand edit inside a region fails instead of drifting silently.
+// for: every marked region in a committed workflow must equal what the committed
+// catalog generates, so a hand edit inside a region fails instead of drifting
+// silently. The catalog is the input here, not a projection rebuilt from the
+// workflows (#8515 PR3).
 func TestCommittedWorkflowsMatchTheGeneratedSelections(t *testing.T) {
 	root := filepath.Join("..", "..")
-	built := repositoryCatalog(t).catalog
+	committed, err := unmarshaledCatalog(filepath.Join("testdata", "ci-selection-catalog.json"))
+	if err != nil {
+		t.Fatalf("read the committed catalog: %v", err)
+	}
 	byWorkflow := map[string][]selection{}
 	marked := map[string]bool{}
-	for _, part := range built.Selections {
+	for _, part := range committed.Selections {
 		byWorkflow[part.Workflow] = append(byWorkflow[part.Workflow], part)
 	}
 	paths, err := filepath.Glob(filepath.Join(root, ".github", "workflows", "*.yml"))
@@ -195,7 +200,7 @@ func TestCommittedWorkflowsMatchTheGeneratedSelections(t *testing.T) {
 		}
 		workflow := filepath.Base(path)
 		marked[workflow] = true
-		generated, genErr := Generate(body, byWorkflow[workflow], built.RequiredByWorkflow[workflow])
+		generated, genErr := Generate(body, byWorkflow[workflow], committed.RequiredByWorkflow[workflow])
 		if genErr != nil {
 			t.Fatalf("%s: %v", workflow, genErr)
 		}
