@@ -8,6 +8,7 @@ import (
 	"io"
 	"os/exec"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -67,18 +68,33 @@ func TestCommandCatalogFlagsMatchAcceptedFlags(t *testing.T) {
 	for _, record := range commandCatalog().Commands {
 		advertised[record.Name] = true
 	}
+	// A row may also describe a command the dispatcher handles but the discovery
+	// catalog does not list: `tei commands` is a narrower surface than the CLI's
+	// accepted commands (#8509 gave every shared-FlagSet command a row). A row
+	// that is neither advertised nor dispatched is stale.
 	for name := range selectedReadOnlyFlagAllowlist {
-		if !advertised[name] {
-			t.Errorf("%s accepts a flag list but is not advertised", name)
+		if advertised[name] {
+			continue
 		}
+		if _, dispatched := sharedFlagNamesForDispatch[name]; dispatched {
+			continue
+		}
+		t.Errorf("%s accepts a flag list but is neither advertised nor dispatched", name)
 	}
 }
 
 func TestAdvertisedCommandsRejectUnrelatedFlags(t *testing.T) {
+	// A candidate is only unrelated to a command whose row does not already
+	// accept it; deployment commands do accept -reason, so that candidate is
+	// skipped there rather than registered twice (#8509 added rows for those
+	// commands, which made this assumption visible).
 	unrelated := []string{"reason", "run-id", "strategy", "expected-revision"}
 	for command, allowed := range selectedReadOnlyFlagAllowlist {
 		t.Run(command, func(t *testing.T) {
 			for _, bad := range unrelated {
+				if slices.Contains(allowed, bad) {
+					continue
+				}
 				fs := flag.NewFlagSet(command, flag.ContinueOnError)
 				fs.SetOutput(io.Discard)
 				for _, name := range append(append([]string{}, allowed...), bad) {
