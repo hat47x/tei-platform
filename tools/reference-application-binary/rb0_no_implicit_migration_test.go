@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"database/sql"
 	"fmt"
 	"os"
@@ -144,4 +145,201 @@ func rb0SchemaNames(t *testing.T, db *sql.DB) string {
 		t.Fatalf("SQLite schema rows: %v", err)
 	}
 	return strings.Join(parts, "\n")
+}
+
+// #4657: the read-only diagnosis of a SQLite database refuses another schema
+// version with a reason, and leaves the database files as they were.
+func TestRB0SchemaDiagnosisRefusesAndWritesNothing(t *testing.T) {
+	if os.Getenv("GOOS") != "" || os.Getenv("GOARCH") != "" {
+		t.Skip("requires native generated-binary execution")
+	}
+	ws := l5SQLiteWorkspace(t)
+	migrations := filepath.Join(ws, "databases", "sales-core", "migrations")
+	l5WriteMigration(t, migrations, l5MigrationID, `CREATE TABLE orders (id TEXT PRIMARY KEY, customer_id TEXT, amount TEXT, currency TEXT, created_at TEXT);`)
+	current := l5Build(t, ws)
+
+	l5WriteMigration(t, migrations, "20261299_001", `CREATE TABLE later (id TEXT);`)
+	newer := l5Build(t, ws)
+	if err := os.RemoveAll(filepath.Join(migrations, "20261299_001")); err != nil {
+		t.Fatalf("drop the later version: %v", err)
+	}
+	l5WriteMigration(t, migrations, l5MigrationID, `CREATE TABLE orders (id TEXT PRIMARY KEY);`)
+	changed := l5Build(t, ws)
+
+	for _, journal := range []string{"delete", "wal"} {
+		dir := t.TempDir()
+		at := filepath.Join(dir, "at-current.db")
+		ahead := filepath.Join(dir, "ahead.db")
+		for dsn, binary := range map[string]string{at: current, ahead: newer} {
+			if out, err := l5Run(t, binary, dsn, "migrate"); err != nil {
+				t.Fatalf("migrate: %v, %s", err, out)
+			}
+			db, err := sql.Open("sqlite", dsn)
+			if err != nil {
+				t.Fatalf("open fixture db: %v", err)
+			}
+			if _, err := db.Exec("PRAGMA journal_mode=" + journal); err != nil {
+				t.Fatalf("journal mode %s: %v", journal, err)
+			}
+			db.Close()
+		}
+		empty := filepath.Join(dir, "never-migrated.db")
+		if err := os.WriteFile(empty, nil, 0o644); err != nil {
+			t.Fatalf("create empty db: %v", err)
+		}
+
+		for _, c := range []struct {
+			name, binary, dsn, verb, want string
+		}{
+			{"matching version", current, at, "query", ""},
+			{"unapplied", current, empty, "query", "run `order_entry migrate` first"},
+			{"changed definition", changed, at, "query", "applied from a different definition"},
+			{"changed definition command", changed, at, "command", "applied from a different definition"},
+			{"database ahead", current, ahead, "query", "does not carry (20261299_001)"},
+			{"database ahead command", current, ahead, "command", "does not carry (20261299_001)"},
+		} {
+			args := []string{c.verb, "order_entry.recent_orders", "1"}
+			if c.verb == "command" {
+				args = []string{c.verb, "order_entry.submit_order"}
+			}
+			before := rb0Files(t, dir)
+			out, err := l5Run(t, c.binary, c.dsn, args...)
+			if c.want == "" && err != nil {
+				t.Errorf("%s/%s: %v, %s", journal, c.name, err, out)
+			}
+			if c.want != "" && (err == nil || !strings.Contains(out, c.want)) {
+				t.Errorf("%s/%s: want refusal %q, got %v, %s", journal, c.name, c.want, err, out)
+			}
+			if after := rb0Files(t, dir); after != before {
+				t.Errorf("%s/%s wrote to the database directory:\nbefore %s\nafter  %s", journal, c.name, before, after)
+			}
+		}
+	}
+}
+
+// #4657: a refused verb leaves alone what a connection opened for writing would
+// change on its own: a log left by a live writer (checkpointed on close) and the
+// file header (rewritten by a journal_mode pragma in the DSN).
+func TestRB0RefusalLeavesLeftoverLogAndDSNPragmaUnapplied(t *testing.T) {
+	if os.Getenv("GOOS") != "" || os.Getenv("GOARCH") != "" {
+		t.Skip("requires native generated-binary execution")
+	}
+	ws := l5SQLiteWorkspace(t)
+	migrations := filepath.Join(ws, "databases", "sales-core", "migrations")
+	l5WriteMigration(t, migrations, l5MigrationID, `CREATE TABLE orders (id TEXT PRIMARY KEY, customer_id TEXT, amount TEXT, currency TEXT, created_at TEXT);`)
+	current := l5Build(t, ws)
+	l5WriteMigration(t, migrations, l5MigrationID, `CREATE TABLE orders (id TEXT PRIMARY KEY);`)
+	changed := l5Build(t, ws)
+
+	source := filepath.Join(t.TempDir(), "orders.db")
+	if out, err := l5Run(t, current, source, "migrate"); err != nil {
+		t.Fatalf("migrate: %v, %s", err, out)
+	}
+	plain, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatalf("read db: %v", err)
+	}
+	writer, err := sql.Open("sqlite", source)
+	if err != nil {
+		t.Fatalf("open writer: %v", err)
+	}
+	defer writer.Close()
+	writer.SetMaxOpenConns(1)
+	for _, stmt := range []string{
+		"PRAGMA journal_mode=wal",
+		"PRAGMA wal_autocheckpoint=0",
+		"INSERT INTO orders (id) VALUES ('o1')",
+	} {
+		if _, err := writer.Exec(stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	// Copied while the writer holds it, so the copy keeps a non-empty log.
+	live, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatalf("read live db: %v", err)
+	}
+	wal, err := os.ReadFile(source + "-wal")
+	if err != nil || len(wal) == 0 {
+		t.Fatalf("fixture needs a non-empty log: %d bytes, %v", len(wal), err)
+	}
+
+	for _, fixture := range []struct {
+		name, query string
+		db, wal     []byte
+	}{
+		{"leftover wal", "", live, wal},
+		{"journal_mode pragma", "?_pragma=journal_mode(wal)", plain, nil},
+	} {
+		for _, args := range [][]string{
+			{"query", "order_entry.recent_orders", "1"},
+			{"command", "order_entry.submit_order"},
+		} {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "orders.db")
+			if err := os.WriteFile(path, fixture.db, 0o644); err != nil {
+				t.Fatalf("write db: %v", err)
+			}
+			if fixture.wal != nil {
+				if err := os.WriteFile(path+"-wal", fixture.wal, 0o644); err != nil {
+					t.Fatalf("write wal: %v", err)
+				}
+			}
+			dsn := path
+			if fixture.query != "" {
+				dsn = "file:" + filepath.ToSlash(path) + fixture.query
+			}
+			before := rb0Files(t, dir)
+			out, err := l5Run(t, changed, dsn, args...)
+			if err == nil || !strings.Contains(out, "applied from a different definition") {
+				t.Errorf("%s %s: want refusal, got %v, %s", fixture.name, args[0], err, out)
+			}
+			if after := rb0Files(t, dir); after != before {
+				t.Errorf("%s %s wrote to the database directory:\nbefore %s\nafter  %s", fixture.name, args[0], before, after)
+			}
+		}
+	}
+}
+
+// Every database's migrations share one history keyed by version id, so
+// generation refuses an id the binary could never record twice.
+func TestRB0GenerationRefusesSharedMigrationID(t *testing.T) {
+	ws := l5SQLiteWorkspace(t)
+	other := filepath.Join(ws, "databases", "other", "migrations", l5MigrationID)
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	for _, dialect := range []string{"sqlite", "postgresql"} {
+		body := "migration " + l5MigrationID + " {\n    database other\n    schema sql " + dialect + " {\n        CREATE TABLE other (id TEXT);\n    }\n}\n"
+		if err := os.WriteFile(filepath.Join(other, "migration.tei"), []byte(body), 0o644); err != nil {
+			t.Fatalf("write migration: %v", err)
+		}
+		_, err := appgen.ExtractModel(ws, l5ApplicationID)
+		if err == nil || !strings.Contains(err.Error(), "migration id "+l5MigrationID+" is declared 2 times") {
+			t.Errorf("%s: want duplicate id refusal, got %v", dialect, err)
+		}
+	}
+}
+
+// rb0Files lists every file in dir with its content digest. On a WAL database a
+// reader itself creates or removes the shared-memory index and an empty log, so
+// those two are not writes to the database; a log with content still counts.
+func rb0Files(t *testing.T, dir string) string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read dir: %v", err)
+	}
+	var parts []string
+	for _, e := range entries {
+		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatalf("read file: %v", err)
+		}
+		if strings.HasSuffix(e.Name(), "-shm") || (strings.HasSuffix(e.Name(), "-wal") && len(b) == 0) {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s=%x", e.Name(), sha256.Sum256(b)))
+	}
+	return strings.Join(parts, " ")
 }

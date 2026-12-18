@@ -76,7 +76,12 @@ func run() error {
 
 		// SQLite mode=ro/rw opens only an existing database. Normal business
 		// operations must never initialize or migrate a database implicitly.
-		db, err := openExistingSQLite(cfg.DSN, strings.EqualFold(os.Args[1], "query"))
+		// A database at another schema version is a state to report, not to
+		// paper over. It is checked before any connection that could write.
+		if err := diagnoseSchema(context.Background(), cfg.DSN); err != nil {
+			return err
+		}
+		db, err := openExistingSQLite(cfg.DSN, strings.EqualFold(os.Args[1], "query"), false)
 		if err != nil {
 			return fmt.Errorf("open existing database: %w", err)
 		}
@@ -84,12 +89,6 @@ func run() error {
 
 		if err := db.Ping(); err != nil {
 			return fmt.Errorf("ping existing database: %w", err)
-		}
-
-		// A migration this binary can apply and this database has not applied
-		// is a state to report, not to paper over: the caller runs migrate.
-		if err := migrateHint(context.Background(), db); err != nil {
-			return err
 		}
 
 		if strings.EqualFold(os.Args[1], "query") {
@@ -100,6 +99,20 @@ func run() error {
 		return fmt.Errorf("unknown command: %s", os.Args[1])
 	}
 	return nil
+}
+
+// diagnoseSchema runs the version check on its own read-only connection and
+// closes it before the caller opens the one it works with.
+func diagnoseSchema(ctx context.Context, dsn string) error {
+	db, err := openExistingSQLite(dsn, true, true)
+	if err != nil {
+		return fmt.Errorf("open existing database: %w", err)
+	}
+	defer db.Close()
+	if err := db.PingContext(ctx); err != nil {
+		return fmt.Errorf("ping existing database: %w", err)
+	}
+	return checkSchemaVersion(ctx, db)
 }
 
 func dispatchQuery(cfg *Config, db *sql.DB) error {
