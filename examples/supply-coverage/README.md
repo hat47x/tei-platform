@@ -15,8 +15,8 @@ PR #8808（HTTP送出・照会・再実行）と #8888（業務Operationから�
 2. Provider候補が未pinningなら`ambiguous-providers`で拒否し、供給者Aの失敗後にBへ自動切替しません。
 3. 品目・単位・要求版の不一致、見積期限切れ、鮮度上限超過を消費側mappingが拒否します。
 4. `tools/reference-remote-supply`の別プロセス試験が、導出公開文書と出荷`external-call` CLIでHTTPを送受信し、202・lookup・journal・再送判断の差を検査します。
-5. **実PostgreSQL opt-in試験**`TestSupplyInquiryAndBuyerPurchaseStaySeparateAgainstRealPostgres`は、生成OpenAPI→`external-call`→別OSプロセスの供給Host→買い手が明示した回答mapping→出荷`view -execute -postgres-store`→独立SQL読取の順を通します。GET応答schemaが契約に無いことを保ち、POST/lookup後に買い手行が増えないこと、買い手操作後に固定Expectedの1行だけが読めることを検査します。専用CI workflowは実DBテストを名指しし、SKIPをPASSに数えません。
-6. `buyer/` WorkspaceのPurchaseRequest・正数量規則・Postgres persistenceを`tei validate`で受理し、導出operationの6入力とcreate effectを照合します。positive validationは生成contract/operation projectionの規則として見えます。しかし現行の`view -execute -postgres-store`はこの規則を実行前に評価しません。別保証と誤認しないよう、実DB Expectedには独立した`CHECK (quantity > 0)`を置きます。このCHECKが守るのは物理DB制約であり、TEIが意味Validationを実行した証拠ではありません。
+5. **実PostgreSQL opt-in試験**`TestSupplyInquiryAndBuyerPurchaseStaySeparateAgainstRealPostgres`は、生成OpenAPI→`external-call`→別OSプロセスの供給Host→買い手が明示した回答mapping→出荷`view -execute -postgres-store`→独立SQL読取の順を通します。買い手は書き込みの前に、自分のWorkspaceが宣言する正数量規則を**宣言から読んで**評価します（規則名・種類・対象属性を試験側で写さない）。不足0は発注行為なしとして拒否され、CLIを呼ばず買い手行も増えません。GET応答schemaが契約に無いことを保ち、POST/lookup後に買い手行が増えないこと、買い手操作後に固定Expectedの1行だけが読めることを検査します。専用CI workflowは実DBテストを名指しし、SKIPをPASSに数えません。
+6. `buyer/` WorkspaceのPurchaseRequest・正数量規則・Postgres persistenceを`tei validate`で受理し、導出operationの6入力とcreate effectを照合します。positive validationは生成contract/operation projectionの規則として見え、その規則名が入力`quantity`の`x-tei-checks`に載ることも照合します。ただし現行の`view -execute -postgres-store`はこの規則を実行前に評価しないため、意味Validationを書き込み経路が実行したとは主張しません。実DB Expectedには独立した`CHECK (quantity > 0)`を置き、このCHECKが守るのは物理DB制約であってTEIが意味Validationを実行した証拠ではないことを区別します。規則の評価は上記5の買い手side stepが行います。
 
 ## 実PostgreSQL試験を手元で実行する場合
 
