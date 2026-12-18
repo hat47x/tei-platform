@@ -186,3 +186,19 @@ func TestDesignDoesNotResolveRuntimePlaceholders(t *testing.T) {
 		t.Fatalf("design rewrote the runtime placeholder to %q", got)
 	}
 }
+
+func TestFanoutWarnsThatItemsFileIsReadAtRunTime(t *testing.T) {
+	body := minimalSpec(`{"id":"items","kind":"fanout","program":"go","itemsFile":"{{baseDir}}/items.json"}`)
+	path := writeSpec(t, t.TempDir(), "fanout-warning.json", body)
+	spec, _, err := LoadSpec(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(spec.Warnings(), " ")
+	if !strings.Contains(joined, "itemsFile is read at run time") {
+		t.Fatalf("warnings=%q; want the run-time item-set warning", joined)
+	}
+	if !strings.Contains(joined, "1..100") {
+		t.Fatalf("warnings=%q; want the item-count bound", joined)
+	}
+}
