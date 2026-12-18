@@ -68,11 +68,13 @@ type catalog struct {
 	RequiredByWorkflow map[string][]string `json:"requiredByWorkflow,omitempty"`
 }
 
-// testIndex returns every top-level test name in the module, mapped to the
-// package directory that declares it. The directory is what lets the catalog
-// validate that a region's stated package agrees with the tests it selects.
-func testIndex(root string) (map[string]string, error) {
-	index := map[string]string{}
+// testIndex returns every top-level test name in the module, mapped to the set
+// of package directories that declare it. A test name can be declared in more
+// than one package (lifecyclepg and lifecyclesqlite both declare
+// TestTwoProcessesCannotBothDispatch), so a single package would silently
+// mis-attribute the name; the set keeps both.
+func testIndex(root string) (map[string]map[string]bool, error) {
+	index := map[string]map[string]bool{}
 	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -97,7 +99,10 @@ func testIndex(root string) (map[string]string, error) {
 		}
 		pkg = filepath.ToSlash(pkg)
 		for _, match := range testFuncStartRe.FindAllStringSubmatch(string(text), -1) {
-			index[match[1]] = pkg
+			if index[match[1]] == nil {
+				index[match[1]] = map[string]bool{}
+			}
+			index[match[1]][pkg] = true
 		}
 		return nil
 	})
@@ -107,7 +112,7 @@ func testIndex(root string) (map[string]string, error) {
 // selections returns every `-run` argument in the workflows with the tests it
 // selects. A pattern that compiles but selects nothing is kept with an empty
 // list: that is the case a reader most needs to see.
-func selections(root string, names map[string]string) ([]selection, error) {
+func selections(root string, names map[string]map[string]bool) ([]selection, error) {
 	paths, err := filepath.Glob(filepath.Join(root, ".github", "workflows", "*.yml"))
 	if err != nil {
 		return nil, err
@@ -133,11 +138,21 @@ func selections(root string, names map[string]string) ([]selection, error) {
 				out = append(out, selection{Workflow: workflow, Pattern: pattern, Tests: []string{}})
 				continue
 			}
+			regionPackage := regionPackages[pattern]
 			selected := []string{}
 			for name := range names {
-				if compiled.MatchString(name) {
-					selected = append(selected, name)
+				if !compiled.MatchString(name) {
+					continue
 				}
+				// A generated region runs exactly one package. A repo-wide name
+				// expansion would attribute a same-named test declared in another
+				// package to this region, so the region's entry only takes tests
+				// that package declares: the catalog's tests are the set the
+				// command actually executes.
+				if regionPackage != "" && !names[name][regionPackage] {
+					continue
+				}
+				selected = append(selected, name)
 			}
 			sort.Strings(selected)
 			out = append(out, selection{
@@ -188,17 +203,17 @@ func build(root string) (catalog, int, error) {
 // in that package. A name that does not exist is exactly the drift the catalog
 // is supposed to prevent, so generation refuses it instead of emitting an
 // expression that can never match.
-func validateCatalog(cat catalog, index map[string]string) error {
+func validateCatalog(cat catalog, index map[string]map[string]bool) error {
 	for _, part := range cat.Selections {
 		for _, name := range part.Tests {
-			pkg, known := index[name]
-			if !known {
+			pkgs, known := index[name]
+			if !known || len(pkgs) == 0 {
 				return fmt.Errorf("%s: selection %q lists %q, which is not a test in the repository",
 					part.Workflow, part.Pattern, name)
 			}
-			if part.Package != "" && pkg != part.Package {
-				return fmt.Errorf("%s: selection %q states package %q but %q is declared in %q",
-					part.Workflow, part.Pattern, part.Package, name, pkg)
+			if part.Package != "" && !pkgs[part.Package] {
+				return fmt.Errorf("%s: selection %q states package %q but %q is not declared there",
+					part.Workflow, part.Pattern, part.Package, name)
 			}
 		}
 	}
