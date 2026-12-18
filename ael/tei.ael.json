@@ -3,6 +3,7 @@
   "name": "tei-platform",
   "module": "tei",
   "roots": ["."],
+  "nestedModules": ["cmd/tei-studio", "tools/reference-plugin-registry"],
   "components": [
     {
       "id": "cli",

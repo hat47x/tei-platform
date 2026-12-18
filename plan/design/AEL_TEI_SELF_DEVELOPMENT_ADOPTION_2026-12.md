@@ -38,7 +38,7 @@
 - **生成物・テスト・package mainの除外**: 既定では制約の対象外。生成物のimportや記号の危険は別の検査で扱う必要がある。
 - **verifyの隔離なし**: argvを直接実行するが、シェルを介さないことは隔離でも権限検査でもない。コマンドは呼出し元の環境・権限を引き継ぎ、ファイルを書き換え得る。引数・期待文字列・失敗時の出力末尾は報告に含まれ、秘密値の自動除去はない。信頼できる宣言だけを実行する。
 - **Windows実行環境**: 子プロセスが`%TEMP%`へ書き込めない環境があり、`verify`の`go test`条件は実行できない。この環境では静的検査だけを実行し、command条件を合格と記録しない。CI（Linux）での実行結果を正とする。
-- **入れ子モジュールを読まない**: 自前の`go.mod`を持つディレクトリは別モジュールとして`scope.nestedModules`に列挙するだけで、その配下のパッケージ・import・テストは検査しない。実測（main `7651337f85`）では`ael/fixtures/undeclared`・`cmd/tei-studio`・`tools/reference-plugin-registry`の3つで、うち後者2つは宣言の構成単位パス（`cmd`、`tools`）の内側にある。`cmd/tei-studio`はGoファイル30件（テスト18件）、`tools/reference-plugin-registry`は3件（テスト1件）で、いずれも宣言が所有を主張する範囲にありながらAELは読んでいない。`clean`はこの33ファイルを合格と言わない。両モジュールは`tei/...`をimportしないため、取り込みを有効にしても層の判定は変わらない見込みだが、外部モジュールの宣言は各モジュールの`go.mod`が持つため、モジュール別のrequire集合が要る。取り込みは宣言の設計判断（`#9147`）として未実施。
+- **入れ子モジュールは宣言が列挙したものだけを読む**: 自前の`go.mod`を持つディレクトリは別モジュールで、既定では`scope.nestedModules`に列挙するだけで、その配下のパッケージ・import・テストは検査しない。実測（main `7651337f85`）では`ael/fixtures/undeclared`・`cmd/tei-studio`・`tools/reference-plugin-registry`の3つで、うち後者2つは宣言の構成単位パス（`cmd`、`tools`）の内側にあり、33ファイルが読まれていなかった。宣言に`nestedModules`として列挙すると、その樹はそのモジュールの`module`行からimport pathを作り、外部モジュールはそのモジュールの`require`で判定して読む。TEIの宣言は`cmd/tei-studio`と`tools/reference-plugin-registry`を列挙し、実測では673→676パッケージ、`files`6901→6925（ビルド制約除外103→112）、指摘0件のままで、読んだ入れ子モジュールは`scope.readNestedModules`とtextの`nested-modules-read:`に現れる。`ael/fixtures/undeclared`は未列挙のままで、`nested-modules-not-scanned:`に残る。読まない既定は変えていないため、列挙しない宣言の`clean`は依然としてその樹を含まない。
 - **規則の妥当性**: AELは宣言した規則に反しないことを検査する。規則が緩すぎる場合も`clean`になる。規則の追加・削除は設計判断であり、この文書とPRに理由を残す。
 - **他セッションの変更範囲**: 各セッションのworktreeで`check`を実行した結果は、その時点のソースと宣言の組み合わせに限る。共有mainへの統合後に再実行する必要がある。
 
