@@ -113,6 +113,12 @@ func runDesign(args []string, stdout, stderr io.Writer) int {
 			report.Schedule.Kind, report.Schedule.Every, report.Schedule.At,
 			report.Schedule.TimeZone, report.Schedule.CatchUp, report.Schedule.Overlap)
 	}
+
+	if report.Execution.Mode == "bounded-parallel" {
+		fmt.Fprintf(stdout, "execution: mode=%s maxParallel=%d\n", report.Execution.Mode, report.Execution.MaxParallel)
+	} else {
+		fmt.Fprintf(stdout, "execution: mode=serial\n")
+	}
 	fmt.Fprintf(stdout, "order: %s\n", strings.Join(report.Order, " -> "))
 	for _, step := range report.Steps {
 		fmt.Fprintf(stdout, "  [%s] %s", step.Kind, step.ID)

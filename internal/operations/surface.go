@@ -154,8 +154,11 @@ func SurfaceWorkspace(root, applicationFilter string) (OperationSurface, error) 
 	if err != nil {
 		return OperationSurface{}, err
 	}
-	out := DeriveOperationSurfaceWithStandardComponents(
-		loaded.World, applicationFilter, loaded.StandardComponents, loaded.StandardBindings)
+	components, bindings, err := workspace.ReadStandardDeclarations(loaded)
+	if err != nil {
+		return OperationSurface{}, &ValidationFailure{Stage: StageLoad, Err: err}
+	}
+	out := DeriveOperationSurfaceWithStandardComponents(loaded.World, applicationFilter, components, bindings)
 	out.WorldFingerprint = worldFP
 	out.ModelRevision = sourceindex.ModelRevision(idx)
 	return out, nil
