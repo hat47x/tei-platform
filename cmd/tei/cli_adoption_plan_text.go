@@ -104,6 +104,14 @@ func writeAdoptionTablesText(out io.Writer, plan adoption.Plan) error {
 		if err := writeAdoptionTextDetail(out, "candidate diagnostics", table.CandidateDiagnostics); err != nil {
 			return err
 		}
+		// A next step whose owner surface is not printed is a step the reader
+		// has to look up. The text form names it here, including the prerequisite
+		// when the surface cannot run alone: an `author-candidate-key` row goes to
+		// an Owner decision, and that decision is reached through a command whose
+		// argument comes from another command.
+		if table.NextStep != adoption.StepNone {
+			writeAdoptionTextOwners(out, table.Owner)
+		}
 	}
 	totals := plan.Totals
 	if _, err := fmt.Fprintf(out,
@@ -136,6 +144,9 @@ func writeAdoptionRelationText(out io.Writer, plan adoption.RelationPlan) error 
 			relation.ToTable, strings.Join(relation.ToColumns, ","),
 			relation.State, relation.NextStep, observed, declared); err != nil {
 			return err
+		}
+		if relation.NextStep != adoption.RelationStepNone {
+			writeAdoptionTextOwners(out, relation.Owner)
 		}
 	}
 	totals := plan.Totals
@@ -196,4 +207,29 @@ func writeAdoptionTextDetail(out io.Writer, label string, values []string) error
 		return err
 	}
 	return nil
+}
+
+// writeAdoptionTextOwners prints the first owner surface a report named for one
+// object. The first surface is the one the plan's next step names; the others are
+// alternatives, so they stay in the JSON and in -aspect next-actions rather than
+// turning a one-line summary into a list. The prerequisite is printed when it
+// exists because a surface that cannot run alone would otherwise send the reader
+// into a failed command.
+func writeAdoptionTextOwners(out io.Writer, owners []adoption.OwnerHandoff) {
+	printed := 0
+	for _, owner := range owners {
+		if owner.Command == "" || printed > 0 {
+			continue
+		}
+		if prereq := owner.Prerequisite; prereq != nil && prereq.Command != "" {
+			fmt.Fprintf(out, "  owner: %s  (first: %s, which produces %s)\n",
+				owner.Command, prereq.Command, prereq.Produces)
+		} else {
+			fmt.Fprintf(out, "  owner: %s\n", owner.Command)
+		}
+		printed++
+	}
+	if remaining := len(owners) - printed; remaining > 0 {
+		fmt.Fprintf(out, "  more surfaces: %d (see the JSON or -aspect next-actions)\n", remaining)
+	}
 }
