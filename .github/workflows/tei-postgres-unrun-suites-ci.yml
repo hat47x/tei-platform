@@ -45,6 +45,7 @@ on:
       - 'cmd/tei/realization_unreachable_real_db_test.go'
       - 'cmd/tei/cli_postgres_store_pg_test.go'
       - 'cmd/tei/cli_run_plan_standard_component_pg_test.go'
+      - 'examples/xtea-lowcode/**'
       - 'cmd/tei/cli_xtea_example_end_to_end_pg_test.go'
       - 'cmd/tei/cli_xtea_example_adoption_pg_test.go'
       - 'cmd/tei/cli_reference_relation_storage_pg_test.go'
