@@ -18,6 +18,7 @@ import (
 	"tei/internal/saveunit"
 	"tei/internal/semantic"
 	"tei/internal/standardcomponent"
+	"tei/internal/syntax"
 	"tei/internal/validation"
 	"tei/internal/workspace"
 
@@ -87,7 +88,8 @@ func TestStandardComponentBindingDrivesAPlanCommandAndPostgresReadback(t *testin
 		t.Fatalf("fixture world failed semantic validation: %+v", diagnostics)
 	}
 
-	bindingReport, err := standardcomponent.Resolve(loaded.World, loaded.StandardComponents, loaded.StandardBindings)
+	components, bindings := readStandardDeclarationsForTest(t, root)
+	bindingReport, err := standardcomponent.Resolve(loaded.World, components, bindings)
 	if err != nil {
 		t.Fatalf("resolve standard component: %v", err)
 	}
@@ -422,6 +424,29 @@ func componentInputsForCommand(
 		out[name] = value
 	}
 	return out, nil
+}
+
+func readStandardDeclarationsForTest(t *testing.T, root string) ([]standardcomponent.Component, []standardcomponent.Binding) {
+	t.Helper()
+	componentPath := filepath.Join(root, "standard-components", "order.tei")
+	componentSource, err := os.ReadFile(componentPath)
+	if err != nil {
+		t.Fatalf("read test component source %s: %v", componentPath, err)
+	}
+	component, err := syntax.ParseStandardComponent(string(componentSource))
+	if err != nil {
+		t.Fatalf("parse test component source %s: %v", componentPath, err)
+	}
+	bindingPath := filepath.Join(root, "standard-bindings", "order-entry.tei")
+	bindingSource, err := os.ReadFile(bindingPath)
+	if err != nil {
+		t.Fatalf("read test binding source %s: %v", bindingPath, err)
+	}
+	binding, err := syntax.ParseStandardBinding(string(bindingSource))
+	if err != nil {
+		t.Fatalf("parse test binding source %s: %v", bindingPath, err)
+	}
+	return []standardcomponent.Component{component}, []standardcomponent.Binding{binding}
 }
 
 func capabilityInputsFor(t *testing.T, world ir.World, capabilityID core.CanonicalID) []semantic.Parameter {
