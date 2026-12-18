@@ -3,6 +3,7 @@ package jobflow
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -51,10 +52,14 @@ func fanoutAggregate(t *testing.T, report RunReport) (string, FanoutItemsReport)
 func TestVerifyDetectsChangedFanoutItemStream(t *testing.T) {
 	options, report := runFanoutForVerify(t)
 	_, aggregate := fanoutAggregate(t, report)
-	if len(aggregate.Items) != 3 || aggregate.Items[0].Stdout.Path == "" {
+	if len(aggregate.Items) != 3 {
 		t.Fatalf("aggregate items=%+v", aggregate.Items)
 	}
-	if err := os.WriteFile(aggregate.Items[0].Stdout.Path, []byte("changed stdout\n"), 0o600); err != nil {
+	target := aggregate.Items[0]
+	if target.Stdout.Path == "" {
+		t.Fatalf("first aggregate item has no stdout path: %+v", target)
+	}
+	if err := os.WriteFile(target.Stdout.Path, []byte("changed stdout\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	verified, err := Verify(VerifyOptions{SpecPath: options.SpecPath, JournalPath: options.JournalPath, RunKey: "fanout-one", BaseDir: options.BaseDir})
@@ -65,7 +70,7 @@ func TestVerifyDetectsChangedFanoutItemStream(t *testing.T) {
 		t.Fatalf("verify reported ok after an item stream changed: %+v", verified.Checks)
 	}
 	joined := strings.Join(verified.Problems, " ")
-	if !strings.Contains(joined, "fanout item 0 stdout changed") {
+	if !strings.Contains(joined, fmt.Sprintf("fanout item %d stdout changed", target.Index)) {
 		t.Fatalf("verify did not name the changed item stream: %v", verified.Problems)
 	}
 	checkOK := false
