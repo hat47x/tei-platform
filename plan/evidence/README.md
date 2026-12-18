@@ -660,3 +660,4 @@
 - [DSL Surfaceの受入境界と`tei dsl`観測路を実測した](P0_4_DSL_SURFACE_2026-12-13/README.md)（reference 394 PASS、製品Parser/Loaderとの同値と全fixtureの製品validate境界を固定。意味受理・実DB・catalogue掲載・`.dsl`製品入力化は未判断/NOT RUN）
 - [DSL説明面の受入を実測した](DSL_COMPREHENSION_SURFACE_2026-12-15/README.md)（reader forms・rules・macro provenance・types・診断を1 packetに集約し、`:explain`と`tei dsl -explain [-json]`の入口を実バイナリで固定。数式・Graph・関数チェーンの合成fixtureと人間の受領は未実施）
 - [jobflow の bounded parallel の実測（2026-12-18）](JOBFLOW_PARALLEL_WALLTIME_2026-12-18/README.md)：test-only 参照実行で、同じ4つの独立 500ms step を `limits.maxParallel=1` と `4` で実行した壁時計時間を記録。負荷ありホストでの生値・中央値、再現手順、非主張（制御ベンチマーク・分散・製品性能）を載せる。
+- [reference-job-workflow の到達点と残る判断（2026-12-19）](JOBFLOW_REFERENCE_LANE_HANDOFF_2026-12-19/README.md)：test-only 参照実装で main に統合済みの有界並列・再開の出力証拠・照会/プレビュー・artifactDir・fanout・EKI並列観測・非業務例を一覧し、未主張（製品入口・常駐スケジューラ・EKI実行・分散/複数host・実運用性能）と Owner判断待ち（#8826・#9028・#9136/#9141・#6962）を分けて書く。
