@@ -9,6 +9,7 @@ import (
 	"tei/internal/database/persistence"
 	"tei/internal/driver"
 	"tei/internal/environment"
+	"tei/internal/query"
 	"tei/internal/realization"
 	"tei/internal/workspace"
 )
@@ -193,6 +194,48 @@ func resolveReaders(loaded workspace.Result) ([]Reader, error) {
 	return readers, nil
 }
 
+// readerKeyAttributes names the Attributes the persistence mapping uses to
+// identify a row of targetData in the given database.
+//
+// A row's identity does not depend on whether this read covers the whole
+// relation: a filtered read is exactly where a person most needs the key, because
+// the list is already known to be incomplete and the display position cannot
+// stand in for the entity. The key columns are therefore read from the mapping
+// before the coverage verdict can return.
+//
+// A key is usable only when the mapping is declared once, has a physical table,
+// names a non-empty key, and this read fills every Attribute that key is made of.
+// A part of a composite key identifies nothing, so it is not shown as one, and an
+// Attribute the read did not fetch is never invented.
+func readerKeyAttributes(loaded workspace.Result, database core.CanonicalID, targetData core.CanonicalID, columns []query.ResultColumnMapping) []core.CanonicalID {
+	var mapping *persistence.Mapping
+	for i := range loaded.World.Persistence {
+		candidate := &loaded.World.Persistence[i]
+		if candidate.Database != database || candidate.SemanticData != targetData {
+			continue
+		}
+		if mapping != nil {
+			return nil
+		}
+		mapping = candidate
+	}
+	if mapping == nil || mapping.Table == "" || len(mapping.PrimaryKey) == 0 {
+		return nil
+	}
+	fills := map[core.CanonicalID]bool{}
+	for _, column := range columns {
+		if column.Attribute != "" {
+			fills[column.Attribute] = true
+		}
+	}
+	for _, key := range mapping.PrimaryKey {
+		if !fills[key] {
+			return nil
+		}
+	}
+	return append([]core.CanonicalID(nil), mapping.PrimaryKey...)
+}
+
 // resolveReaderCoverage resolves what the Workspace says about whether this
 // reader returns every row of its header-detail relation, using the shared
 // qualifier in internal/driver. It returns nil when the Workspace declares no
@@ -262,6 +305,15 @@ func resolveReaderCoverage(loaded workspace.Result, sqlReading realization.Contr
 	if qualification.Complete {
 		out.Status = "complete"
 	}
+	// The key is read from the mapping, not from the coverage verdict, so a
+	// filtered read still lets a person bind a displayed row to the entity.
+	if keys := readerKeyAttributes(loaded, binding.Target.Database, targetData,
+		sqlReading.ResultColumns); len(keys) != 0 {
+		out.KeyAttributes = keys
+	}
+	if !qualification.Complete {
+		return out
+	}
 	var mapping *persistence.Mapping
 	for i := range loaded.World.Persistence {
 		candidate := &loaded.World.Persistence[i]
@@ -269,23 +321,11 @@ func resolveReaderCoverage(loaded workspace.Result, sqlReading realization.Contr
 			continue
 		}
 		if mapping != nil {
-			if !qualification.Complete {
-				return out
-			}
 			out.Complete, out.Basis = false, ""
 			out.Reason = fmt.Sprintf("database %s declares more than one persistence mapping of %s", binding.Target.Database, targetData)
 			return out
 		}
 		mapping = candidate
-	}
-	// Identity is independent of coverage: partial reads can still decide
-	// from a witness, but two projections of the same detail are not two
-	// witnesses. Retain the declared key even when the SQL cannot qualify.
-	if mapping != nil {
-		out.KeyAttributes = append([]core.CanonicalID(nil), mapping.PrimaryKey...)
-	}
-	if !qualification.Complete {
-		return out
 	}
 	if mapping == nil || mapping.Table == "" {
 		out.Complete, out.Basis = false, ""
@@ -304,6 +344,8 @@ func resolveReaderCoverage(loaded workspace.Result, sqlReading realization.Contr
 			out.DeclaredColumns = append(out.DeclaredColumns, column.Column)
 		}
 	}
+	// The key is set above, before the coverage verdict can return, so a partial
+	// read keeps it too. It is not repeated here.
 	return out
 }
 
