@@ -193,6 +193,10 @@ AELは、TEIの並列開発で次の四つの場面に使います。README駆�
 
 変数には絶対パスを入れます。両報告の `declaration.digest` と `scope.roots` を照合し、対象コミット、`scope.nestedModules`、ビルド制約による除外、指摘の差分を記録します。`test-presence` は対象側のソースを読みます。基準版に試験がなければ、その指摘を基準版の結果に残し、PRが新たに持ち込んだ違反と区別します。解析できない宣言（終了コード2）は未検査として扱います。
 
+比較を始める前に、両側がその宣言の対象を含むかを確かめます。`ael/` の宣言ファイル、宣言が名指す構成単位のパス（例 `internal/ael`）、`verifications` が指すパッケージとテストが対象側にあるかを見ます。無ければ、その版は現行宣言より前の履歴であり、比較は**不適用**です。
+
+不適用の例: PRのmerge-baseとheadのどちらにも `ael/` と `internal/ael` が無い場合、現行宣言の `architecture-checker` 構成単位と3つの `test-presence`（`tei/internal/ael` ×2、`tei/cmd/tei` ×1）は「対象に無い」と報告されます。この指摘は変更影響ではなく、履歴の欠落です。base/headで同一の指摘が並ぶときは、まずこの不適用を疑い、rebase後の再接続で判定します。実際に観測した例では、`ael/` を持たない古いWIP branchで `AEL_COMPONENT_EMPTY` 1件・`AEL_VERIFICATION_PACKAGE_MISSING` 2件・`AEL_VERIFICATION_TEST_MISSING` 1件に加え、既知の負債`AEL_PACKAGE_DOC_MISSING` 2件と`AEL_TEST_FILE_MISSING` 1件の計7件がbase/headで同一でした。
+
 `scope.filesExcludedByBuildConstraints` は件数であり、除外されたファイル名の一覧ではありません。件数が同じでも、同じファイルを読んだとは限りません。`clean` の場合も、変更されたGoファイルのビルド条件（タグ、OS・アーキテクチャ）と、変更先が別モジュールかどうかを確認します。読み取らなかった変更については、該当する条件の既存テストやCIへ引き継ぎ、確認できなければ未検証と記録します。
 
 [PR #9030 の比較例](https://github.com/hat47x/tei-platform/pull/9030#issuecomment-7806651352)では、base/headとも指摘0件でしたが、ビルド制約で除外されたファイルが101件から102件になりました。差分から `api_standard_declarations_test.go` のビルド条件を確認し、`go test -count=1 -tags 'tei_api_only,tei_order_only' -run '^TestAPIOrderWithStandardDeclarations$' -v ./tools/reference-first-web-target` で試験が実行され、通過したことを確かめました。この試験はHTTPハンドラーの応答を確認するもので、リンク済み成果物の同梱境界は[既存の成果物検査](https://github.com/hat47x/tei-platform/actions/runs/49939275999/job/153922765414)で別に確認します。
