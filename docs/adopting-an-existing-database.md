@@ -19,7 +19,11 @@
 
 ```bash
 ./tei adoption-plan -workspace ./adopted -observed observed.json -aspect tables
+# 人向けの要約（1表1行）: 同じ事実をJSONではなく行で読む
+./tei adoption-plan -workspace ./adopted -observed observed.json -aspect tables -format text
 ```
+
+`-format text` は `-aspect tables`・`relations`・`next-actions` の3つで使えます。表・外部キー・次の一手ごとに1行、その下に説明が必要な事実（`missing in catalog:` など）を出します。他のaspectは、行の意味がfield名にあるためJSONのままです（`-format text` を渡すとその旨の引数エラーになります）。
 
 `-workspace` は、既存DBへ寄せたい宣言を置くTEIの作業領域です。まだ何も宣言していない場合は、観測した表がすべて `candidate-only` になります（`no-accepted-mapping-claims-this-table`）。状態は4つです。
 
@@ -79,6 +83,11 @@ persist sales_core.order_lines {
 
 1. `tei validate -workspace ./adopted` が `ok`。
 2. `tei adoption-plan -workspace ./adopted -observed observed2.json -aspect tables` で、採用しようとした表の `state` が `candidate-only` から `modelled` に変わり、`missingInCatalog` が空。`unmappedInMapping` は、宣言に含めないと決めた列だけが並ぶ。
+
+```bash
+# 完了の確認はこの1行で足りる（modelled が増え、missing in catalog が消えている）
+./tei adoption-plan -workspace ./adopted -observed observed2.json -aspect tables -format text
+```
 
 `modelled` が0件のまま `ok` だけが出ている場合、写像が書かれていないか、`table` のスキーマ修飾・`storage` の種類・`primary-key` の宣言が観測と合っていません。手順2の状態表へ戻り、`nextStep` が `model-table` の行から直します。
 
