@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"tei/core/identity"
-	"tei/internal/messageresolve"
+	"tei/tools/reference-first-web-target/messageresolve"
 )
 
 // table builds one messageresolve.Message table with the given languages and messages.

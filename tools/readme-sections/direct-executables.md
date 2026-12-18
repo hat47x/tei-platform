@@ -27,6 +27,7 @@
 | [`verify-e2a1-postgres-archive.py`](../verify-e2a1-postgres-archive.py) | 保存済みのE2a-1実PostgreSQL試験記録1件について、保存内容の不変と試験限りの範囲を照合する。PostgreSQLの再実行はしない |
 | [`test-e2a1-postgres-archive.py`](../test-e2a1-postgres-archive.py) | E2a-1保存記録の改ざんを想定した回帰試験 |
 | [`check-core-isolation.sh`](../check-core-isolation.sh) | 合成基盤の隔離試験と別モジュールからの公開API試験 |
+| [`check-real-postgres-skip.sh`](../check-real-postgres-skip.sh) | `go test -v` のSKIPが実PostgreSQLのDSN理由で起きていないことを、SKIP行の直前の診断行から確かめる。DSNゲート試験の名前付きPASS必須要求を補う |
 | [`verify-composition-reference.sh`](../verify-composition-reference.sh) | 固定したクリーンな版で合成基盤・項目対応・実Process・中核独立性を検査し、結果を標準出力へ返す。全体健全性と本番移行の判定は別に行い、申し送りは[#1223](https://github.com/hat47x/tei-platform/issues/1223)へ記載する |
 | [`repository-health-check.sh`](../repository-health-check.sh) | 形式、静的検査、全Goテスト、参照Workspaceの検証 |
 | [`run-business-procedure-gate-a.sh`](../run-business-procedure-gate-a.sh) | 業務手順Gate Aの検証 |

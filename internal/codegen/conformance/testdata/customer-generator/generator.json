@@ -1,0 +1,6 @@
+{
+  "schema": "tei.codegen.generator-manifest/draft.1",
+  "id": "customer-line-amount",
+  "protocol": "tei.codegen.generator-process/draft.1",
+  "description": "a generator the customer owns: its own module, no TEI import, one design document in and files out"
+}

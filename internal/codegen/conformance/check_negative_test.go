@@ -33,11 +33,26 @@ func TestFormattingCheckRejectsOutputThatIsNotGofmtOutput(t *testing.T) {
 		t.Fatalf("the refusal does not name the reason: %q", unformatted.Detail)
 	}
 
-	// A file that is not Go is not this check's subject; it must not be refused
-	// for formatting.
+	// A file that is not Go is not this check's subject, so it is not refused
+	// for formatting. An output that holds only non-Go files is not-applicable
+	// rather than a pass: the kit must not report a formatter's pass for
+	// targets its formatter never looked at.
 	other := checkFormatting(Output{Files: []File{goFile("notes.md", "not go")}}, nil)
-	if other.Status != StatusPass {
-		t.Fatalf("a non-Go file was refused by the formatting check: %+v", other)
+	if other.Status != StatusNotApplicable {
+		t.Fatalf("an output with no Go file was reported as checked formatting: %+v", other)
+	}
+	if !strings.Contains(other.Detail, "no .go file") {
+		t.Fatalf("the not-applicable result does not state the reason: %q", other.Detail)
+	}
+
+	// Go files beside other files are checked; the report names the files the
+	// formatter did not judge.
+	mixed := checkFormatting(Output{Files: []File{goFile("a.go", tabIndented), goFile("tei_rules.c", "int main(void) { return 0; }\n")}}, nil)
+	if mixed.Status != StatusPass {
+		t.Fatalf("gofmt Go beside a non-Go file was refused: %+v", mixed)
+	}
+	if !strings.Contains(mixed.Detail, "1 non-Go file") {
+		t.Fatalf("the pass does not name the unchecked file count: %q", mixed.Detail)
 	}
 }
 

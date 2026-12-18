@@ -270,6 +270,10 @@ type RunSummary struct {
 	Succeeded    int       `json:"succeeded"`
 	Failed       int       `json:"failed"`
 	Unknown      int       `json:"unknown"`
+	// PendingSteps names the steps an operator must resolve before the run can
+	// continue: a running, unknown or delegated step may have applied its
+	// effect without a receipt. A count alone cannot be looked up.
+	PendingSteps []string `json:"pendingSteps,omitempty"`
 }
 
 // Summaries folds the journal to one row per run key.
@@ -302,6 +306,10 @@ func (j Journal) Summaries() ([]RunSummary, error) {
 				row.Failed++
 			case StepUnknown:
 				row.Unknown++
+			}
+			switch step.Status {
+			case StepRunning, StepUnknown, StepDelegated:
+				row.PendingSteps = append(row.PendingSteps, step.ID)
 			}
 		}
 		rows = append(rows, row)

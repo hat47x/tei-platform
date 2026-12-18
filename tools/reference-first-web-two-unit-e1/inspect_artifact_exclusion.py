@@ -219,17 +219,16 @@ RUNTIME_EXPECTED = (
     # The display-text route answers a message in the language the user asked
     # for. The leaf table shape (messagedecl) travels in the startup input, and
     # the resolver (messageresolve) matches the requested tag and substitutes a
-    # delegated column's current text. Both are runtime coverage of the API
-    # unit: the Target imports messageresolve for the route, and messagedecl is
+    # delegated column's current text. The resolver now lives under the artifact
+    # itself (#8529), so the artifact-owned boundary below covers it and it is
+    # not a TEI dependency to list. messagedecl remains runtime coverage: it is
     # the shape both the loader's projection and the resolver read. Measured on
     # feat/display-text-route f0c3bf8a19: `go list -deps -tags
     # tei_order_only,tei_api_only ./tools/reference-first-web-target` shows
-    #   tei/tools/reference-first-web-target -> tei/internal/messageresolve
-    #   tei/internal/messageresolve -> tei/internal/messagedecl
+    #   tei/tools/reference-first-web-target -> tei/internal/messagedecl
     # Neither pulls the Workspace loader or the syntax parser: the frozen-World
     # closure check (tei/internal/(workspace|syntax) absent) still passes.
     "tei/internal/messagedecl",
-    "tei/internal/messageresolve",
 )
 # Both API profiles build ./tools/reference-first-web-target. This boundary
 # is policy, not a package list inferred from the candidate's metadata.

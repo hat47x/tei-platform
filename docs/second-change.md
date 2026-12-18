@@ -10,6 +10,8 @@
 - [初回の手順](first-change.md)の0〜4を終えた作業領域（`TEI_FIRST_WORKSPACE`に位置を入れておく）。そこには、初回で追加した`semantic/sales/unit-price.tei.md`と、Applicationの登録行がある。
 - [初回の手順](first-change.md)と同じ「用意するもの」（`./tei`（[getting-started.md](getting-started.md)の手順でビルドしたCLI）、実PostgreSQL、DSN）。DB接続の秘密は環境変数から読み、作業領域へ書かない。
 
+**この手順を初回とは別のシェル（別プロセス）で始める場合は、初回で使った同じ作業領域の絶対パスを `TEI_FIRST_WORKSPACE` に、同じ検証用DBの接続先を `TEI_VIEW_PG_DSN` に設定し直す。** 両方とも前のプロセスから引き継がれない。写しの直下に `tei.workspace.yaml` があること、初回で追加した `semantic/sales/unit-price.tei.md` とApplicationの登録行があることを確かめる。無い場合は、初回の変更が終わっていない写しを見ているか、新しい写しを作ってしまっている。**この段階で新しい写しを作らない**（作り直すと初回の追加が失われ、この手順の前提が満たされない）。再設定の詳しい手順は[初回の手順](first-change.md)の手順1・手順2の注記にある。
+
 書き換えで触るファイルは3つである。すべて**既存のSourceの書換え**であり、新しいファイルは作らない。
 
 | ファイル | 変更 |

@@ -72,10 +72,6 @@
       "code",
       "type-descriptor"
     ],
-    "tei/internal/messageresolve": [
-      "code",
-      "type-descriptor"
-    ],
     "tei/internal/permission": [
       "code",
       "type-descriptor"
@@ -246,10 +242,6 @@
       "type-descriptor"
     ],
     "tei/internal/messagedecl": [
-      "code",
-      "type-descriptor"
-    ],
-    "tei/internal/messageresolve": [
       "code",
       "type-descriptor"
     ],

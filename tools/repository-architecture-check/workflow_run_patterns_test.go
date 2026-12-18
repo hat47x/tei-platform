@@ -32,9 +32,13 @@ var runPatternRe = regexp.MustCompile(`-run '([^']*)'`)
 // file, so this one carries the multiline flag.
 var multilineTestFuncStartRe = regexp.MustCompile(`(?m)^func (Test[A-Za-z0-9_]+)\(`)
 
-// topLevelTestNames returns every top-level test function name in the
-// repository.
+// topLevelTestNames returns every top-level test function name in the repository.
 func topLevelTestNames(root string) (map[string]bool, error) {
+	return cachedTopLevelTestNames(root)
+}
+
+func scanTopLevelTestNames(root string) (map[string]bool, error) {
+	// Retained as the direct scanner for fixture-specific comparisons.
 	names := map[string]bool{}
 	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {

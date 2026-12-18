@@ -86,8 +86,8 @@ func argumentValueSets(name string) (map[string][]string, map[string]string) {
 		return map[string][]string{"data-design-candidate-kind": candidateKinds},
 			map[string]string{"data-design-candidate-kind": "string"}
 	case "plugin-plan":
-		// The closed action set the planner accepts; there is deliberately no
-		// apply, because applying is a separate qualified operation (#2550).
+		// The closed, read-only preview action set. Selection changes are made
+		// in the existing environment Source; this command never applies them.
 		return map[string][]string{"action": operations.PlanActions()},
 			map[string]string{"action": "string"}
 	case "adoption-plan":

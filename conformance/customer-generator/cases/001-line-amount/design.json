@@ -1,0 +1,6 @@
+{
+  "schema": "customer.line-amount/draft.1",
+  "rule": "customer.line_amount.total",
+  "scale": 2,
+  "rounding": "half-up"
+}

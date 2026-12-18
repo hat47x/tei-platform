@@ -3,6 +3,7 @@ formatVersion: 1
 sources:
   - semantic
   - applications
+  - databases
 
 languages:
   - tei.authoring/v1

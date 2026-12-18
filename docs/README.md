@@ -26,6 +26,7 @@
 | 実際に動かす | [TEIを動かす](getting-started.md) | [現在の実装状況](status.md) |
 | 小さい例から順に試す | [実行できる例](../examples/README.md) | [TEIを動かす](getting-started.md) |
 | 新しい案件を始める | [案件を始めるためのテンプレート](../templates/README.md) | [TEIを動かす](getting-started.md) |
+| 既存のデータベースから少しずつTEIへ寄せる | [既存データベースから少しずつTEIへ寄せる](adopting-an-existing-database.md) | [現在の実装状況](status.md) |
 | 設計資産をフィーチャ単位に分け、初見者の読み順を得る | [設計資産をフィーチャ単位に分ける](project-index.md) | [設計資産のフィーチャ単位モジュール化](../plan/design/PROJECT_INDEX_AND_FEATURE_MODULES_2026-12.md) |
 | 自分のプログラムや道具から使う | [外から使える入口](public-surface.md) | [実行できる例](../examples/README.md) |
 | 規則を一つ足して答えが変わるのを確かめる | [はじめての一変更](first-change.md) | [いま進めること](../plan/NOW.md) |

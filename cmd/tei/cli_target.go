@@ -58,6 +58,9 @@ type targetCLIArgs struct {
 	// records and compares the answers with the expectations those tables
 	// state. It requires -build.
 	verifyExamples bool
+	// trace reads a published generation and reports where each member came
+	// from and where each Rule was declared, without generating anything.
+	trace bool
 	// conformance runs the generator checks in one pass: determinism,
 	// formatting, the Workspace's examples, incremental publication and
 	// isolation. It requires -build and -module, and writes only temporary
@@ -94,6 +97,7 @@ func targetFlagSet(args *targetCLIArgs) *flag.FlagSet {
 	fs.BoolVar(&args.place, "place", false, "write into a Host directory that may hold files this generation does not manage; a conflicting Host path is refused")
 	fs.BoolVar(&args.requireClosure, "require-closure", false, "refuse the build unless its dependency closure is recorded; requires -build")
 	fs.BoolVar(&args.verifyExamples, "verify-examples", false, "ask the built application the Workspace's example records and compare with the answers the examples state; requires -build")
+	fs.BoolVar(&args.trace, "trace", false, "read a published generation at -out and report the Source each member and Rule came from; writes nothing")
 	fs.BoolVar(&args.conformance, "conformance", false, "run the generator checks (determinism, formatting, examples, incremental, isolation) in one pass; requires -build and -module")
 	fs.StringVar(&args.language, "target", "go", "target language: go (default) or c")
 	fs.BoolVar(&args.sourceInventory, "source-inventory", false, "include the managed Source inventory in a C publication (experimental)")
@@ -269,6 +273,16 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 	}
 	if fs.NArg() != 0 {
 		return resultInvalidArgument(out, targetCommand, "target does not accept positional arguments")
+	}
+	if cli.trace {
+		// A trace reads a generation that was already published; it does not
+		// generate, build, publish or verify anything. Combining it with those
+		// is refused rather than half-run, because a caller would then not know
+		// which of the two commands answered.
+		if combined := targetTraceConflicts(cli); combined != "" {
+			return resultInvalidArgument(out, targetCommand, "-trace cannot be combined with "+combined)
+		}
+		return runTargetTraceCommand(cli, out)
 	}
 	if strings.TrimSpace(cli.workspace) == "" {
 		return resultInvalidArgument(out, targetCommand, "-workspace is required")

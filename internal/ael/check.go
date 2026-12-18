@@ -52,8 +52,13 @@ type Summary struct {
 
 // Report is the answer of one check.
 type Report struct {
-	Kind        string         `json:"kind"`
-	Root        string         `json:"root"`
+	Kind string `json:"kind"`
+	Root string `json:"root"`
+	// Module is the Go module the scan read from the checked repository's
+	// go.mod. It is reported because a clean result is only meaningful for the
+	// module that was actually read: the checker no longer refuses a
+	// repository by name, so the report has to say which repository it judged.
+	Module      string         `json:"module"`
 	Declaration DeclarationRef `json:"declaration"`
 	Summary     Summary        `json:"summary"`
 	Scope       ScanScope      `json:"scope"`
@@ -64,8 +69,9 @@ type Report struct {
 // Check compares the declaration with the scanned repository.
 func Check(doc *Document, declarationPath, declarationDigest string, graph *Graph) Report {
 	report := Report{
-		Kind: CheckKind,
-		Root: graph.Root,
+		Kind:   CheckKind,
+		Root:   graph.Root,
+		Module: graph.Module,
 		Declaration: DeclarationRef{
 			Path:   declarationPath,
 			Digest: declarationDigest,

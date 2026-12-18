@@ -1,0 +1,115 @@
+name: TEI remote-supply buyer handoff against disposable PostgreSQL
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - '.github/workflows/tei-remote-supply-buyer-postgres-ci.yml'
+      - '.github/workflows/README.md'
+      - 'examples/remote-supply/**'
+      - 'examples/supply-coverage/**'
+      - 'docs/postgres-local-suites.md'
+      - 'tools/reference-remote-supply/**'
+      - 'tools/repository-plan-check/**'
+      - 'tools/repository-architecture-check/**'
+      - 'tools/repository-workflow-inventory/**'
+      - 'ael/**'
+      - 'cmd/tei/**'
+      - 'internal/applicationview/**'
+      - 'internal/command/**'
+      - 'internal/saveunit/**'
+      - 'internal/semantic/**'
+      - 'internal/workspace/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tei-remote-supply-buyer-postgres-ci.yml'
+      - '.github/workflows/README.md'
+      - 'examples/remote-supply/**'
+      - 'examples/supply-coverage/**'
+      - 'docs/postgres-local-suites.md'
+      - 'tools/reference-remote-supply/**'
+      - 'tools/repository-plan-check/**'
+      - 'tools/repository-architecture-check/**'
+      - 'tools/repository-workflow-inventory/**'
+      - 'ael/**'
+      - 'cmd/tei/**'
+      - 'internal/applicationview/**'
+      - 'internal/command/**'
+      - 'internal/saveunit/**'
+      - 'internal/semantic/**'
+      - 'internal/workspace/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tei-remote-supply-buyer-postgres-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  buyer-postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: tei_fixture
+          POSTGRES_PASSWORD: local_fixture_only
+          POSTGRES_DB: tei_supply_buyer_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tei_fixture -d tei_supply_buyer_e2e"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      GOENV: off
+      GOWORK: off
+      GOFLAGS: ''
+      GOTOOLCHAIN: local
+      TEI_SUPPLY_BUYER_PG_DSN: postgres://tei_fixture:local_fixture_only@127.0.0.1:5432/tei_supply_buyer_e2e?sslmode=disable
+      TEI_SUPPLY_BUYER_PG_CONFIRM_ISOLATED: tei_supply_buyer_e2e
+      TEI_COMMAND_STORE_PG_DSN: postgres://tei_fixture:local_fixture_only@127.0.0.1:5432/tei_supply_buyer_e2e?sslmode=disable
+    steps:
+      - name: Check out the pull-request merge candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check source identity and clean checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
+      - name: Set Go version
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          check-latest: false
+          cache: false
+      - name: Run process path and require PostgreSQL PASS
+        shell: bash
+        run: |
+          set -euo pipefail
+          go vet ./tools/reference-remote-supply
+          go test -count=1 -v ./tools/reference-remote-supply | tee "$RUNNER_TEMP/supply-test.log"
+          # TestSupplyProcessHost is the intentional child-only harness skip
+          # under the parent `go test`; every other skip, including the opt-in
+          # real-PostgreSQL test, is fatal.
+          skip_lines="$(grep -E '^[[:space:]]*--- SKIP:' "$RUNNER_TEMP/supply-test.log" || true)"
+          unexpected_skips="$(printf '%s\n' "$skip_lines" | grep -Ev '^[[:space:]]*--- SKIP: TestSupplyProcessHost \(' || true)"
+          if [[ -n "$unexpected_skips" ]]; then
+            echo 'SKIP is not real-PostgreSQL evidence:' >&2
+            printf '%s\n' "$unexpected_skips" >&2
+            exit 1
+          fi
+          grep -q -- '--- PASS: TestSupplyInquiryAndBuyerPurchaseStaySeparateAgainstRealPostgres' "$RUNNER_TEMP/supply-test.log"
+          go run ./cmd/tei validate -workspace examples/remote-supply
+          go run ./cmd/tei validate -workspace examples/supply-coverage/buyer
+          go run ./cmd/tei ael check -root . -format text
+          go test -count=1 ./tools/repository-plan-check ./tools/repository-architecture-check

@@ -1,6 +1,7 @@
 package jobflow
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,6 +36,65 @@ func TestSpecRefusesUnknownField(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "unknown field") {
 		t.Fatalf("the error does not name the unknown field: %v", err)
+	}
+}
+
+func TestSpecLevelsPlaceEveryStepAfterAllDependencies(t *testing.T) {
+	body := minimalSpec(`
+		{"id":"a","kind":"command","program":"go"},
+		{"id":"b","kind":"command","program":"go","dependsOn":["a"]},
+		{"id":"c","kind":"command","program":"go","dependsOn":["b"]},
+		{"id":"d","kind":"command","program":"go","dependsOn":["a","c"]}`)
+	path := writeSpec(t, t.TempDir(), "levels.json", body)
+	spec, _, err := LoadSpec(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	order, levels, err := spec.Order()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(order, ",") != "a,b,c,d" {
+		t.Fatalf("order=%v", order)
+	}
+	if got := fmt.Sprint(levels); got != "[[a] [b] [c] [d]]" {
+		t.Fatalf("levels=%v; want longest-path levels", levels)
+	}
+	levelOf := map[string]int{}
+	for index, level := range levels {
+		for _, id := range level {
+			levelOf[id] = index
+		}
+	}
+	for _, step := range spec.Steps {
+		for _, dep := range step.DependsOn {
+			if levelOf[step.ID] <= levelOf[dep] {
+				t.Fatalf("dependency %s not before %s: levels=%v", dep, step.ID, levels)
+			}
+		}
+	}
+}
+
+func TestSpecOrderPreservesDeclarationOrderWithinDependencyLevels(t *testing.T) {
+	body := minimalSpec(`
+		{"id":"a","kind":"command","program":"go"},
+		{"id":"b","kind":"command","program":"go"},
+		{"id":"c","kind":"command","program":"go","dependsOn":["b"]},
+		{"id":"d","kind":"command","program":"go","dependsOn":["a"]}`)
+	path := writeSpec(t, t.TempDir(), "order.json", body)
+	spec, _, err := LoadSpec(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	order, levels, err := spec.Order()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(order, ","); got != "a,b,c,d" {
+		t.Fatalf("order=%s; want stable topological declaration order", got)
+	}
+	if got := fmt.Sprint(levels); got != "[[a b] [c d]]" {
+		t.Fatalf("levels=%s; want declaration order within each depth", got)
 	}
 }
 

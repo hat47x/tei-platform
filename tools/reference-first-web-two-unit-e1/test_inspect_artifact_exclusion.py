@@ -538,21 +538,29 @@ class EffectiveAllowanceTests(unittest.TestCase):
                 r = module.analyze_symbols(core + [local + ".Use[tei/internal/studiohost.T]"], profile)
                 self.assertIn("tei/internal/studiohost", r["forbiddenHits"])
 
-    def test_resolver_relocation_narrows_but_an_external_same_leaf_widens(self):
+    def test_relocated_resolver_is_covered_by_the_boundary_and_cannot_be_replaced(self):
+        # State after the relocation (#8529): the resolver lives under the
+        # artifact-owned prefix, so no table lists it and a same-leaf package
+        # added outside the prefix must still widen. The shape was measured
+        # before the move in #8955; this pins the post-move state.
         old = "tei/internal/messageresolve"
         outside = "tei/tools/other-target/messageresolve"
         profiles = ("frozen-world", "json-api")
         kinds = ("code", "type-descriptor")
-        narrowed = [f"{profile} {old} {kind}" for profile in profiles for kind in kinds]
+        self.assertNotIn(old, module.RUNTIME_EXPECTED)
+        self.assertNotIn(old, module.KNOWN_INTRUSION)
+        self.assertNotIn(old, module.TYPE_ONLY_LINKAGE)
         widened = [f"{profile} {outside} {kind}" for profile in profiles for kind in kinds]
-        runtime = tuple(p for p in module.RUNTIME_EXPECTED if p != old)
-        for addition, exit_code, expected_widened in (((), 0, []), ((outside,), 1, widened)):
+        restored = [f"{profile} {old} {kind}" for profile in profiles for kind in kinds]
+        for addition, exit_code, expected_widened in (
+                ((outside,), 1, widened),
+                ((old,), 1, restored)):
             with self.subTest(addition=addition), mock.patch.object(
-                    module, "RUNTIME_EXPECTED", runtime + addition), mock.patch(
+                    module, "RUNTIME_EXPECTED", module.RUNTIME_EXPECTED + addition), mock.patch(
                     "sys.stdout", new_callable=io.StringIO) as stdout:
                 self.assertEqual(module.main(["--compare-to-policy", str(SOURCE)]), exit_code)
                 self.assertEqual(json.loads(stdout.getvalue()), {
-                    "widened": expected_widened, "narrowed": narrowed,
+                    "widened": expected_widened, "narrowed": [],
                 })
 
     def test_comparison_rejects_missing_or_changed_artifact_boundary(self):

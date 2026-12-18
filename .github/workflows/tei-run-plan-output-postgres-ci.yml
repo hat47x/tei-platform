@@ -91,13 +91,9 @@ jobs:
           go test -count=1 -v -timeout 15m \
             -run '^TestRunPlanOutputReportCarriesTheCountTheDatabaseHas$' \
             ./cmd/tei | tee "$log"
-          # A SKIP that names the DSN means the environment did not reach the
+          # A SKIP whose reason names the DSN means the environment did not reach the
           # test. A skipped test exits 0, so the skip is rejected here instead.
-          if grep -Eq -- '^[[:space:]]*--- SKIP: .*TEI_RUN_PLAN_REPORT_PG_DSN' "$log"; then
-            echo "the run plan output test skipped although the DSN is set:" >&2
-            grep -E -- '^[[:space:]]*--- SKIP:' "$log" >&2
-            exit 1
-          fi
+          bash tools/check-real-postgres-skip.sh "$log"
           if grep -Eq -- '^[[:space:]]*--- FAIL:' "$log"; then
             echo "the run plan output test failed:" >&2
             grep -E -- '^[[:space:]]*--- FAIL:' "$log" >&2

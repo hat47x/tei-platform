@@ -246,6 +246,7 @@ func declarationDisplayPath(root, declarationPath string) string {
 
 func writeAELCheckText(out io.Writer, report ael.Report) {
 	fmt.Fprintf(out, "ael check: root=%s declaration=%s\n", report.Root, report.Declaration.Path)
+	fmt.Fprintf(out, "module=%s\n", report.Module)
 	fmt.Fprintf(out, "packages=%d components=%d rules=%d findings=%d errors=%d warnings=%d\n",
 		report.Summary.Packages, report.Summary.Components, report.Summary.Rules,
 		report.Summary.Findings, report.Summary.Errors, report.Summary.Warnings)

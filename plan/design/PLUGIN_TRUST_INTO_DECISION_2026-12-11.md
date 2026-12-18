@@ -1,4 +1,6 @@
-# 信頼の証拠を、決定の入口と受け渡しへ通す（2026-12-11）
+# 信頼の証拠をverify/adoptionへ渡す（2026-12-11、historical proposal）
+
+> **本書のPlan install経路・incoming snapshot提案は現行契約ではありません。** #7155 PR2では`plugin-plan -action install`、`Incoming`、Plan内署名/信頼事実を撤去し、package eligibilityは`plugin-package-adoption`が担います。検証・信頼の実際の供給境界はverify/adoptionの現在のCLI契約を参照し、歴史的raw証拠は当時の観測としてそのまま保全します。
 
 Issue: [#2044](https://github.com/hat47x/tei-platform/issues/2044)・[#5877](https://github.com/hat47x/tei-platform/issues/5877)・[#6055](https://github.com/hat47x/tei-platform/issues/6055)・[#2550](https://github.com/hat47x/tei-platform/issues/2550)
 

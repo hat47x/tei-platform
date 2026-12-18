@@ -9,12 +9,12 @@ import (
 
 // TestPluginPlanSchemaVersionIsPinned keeps the plan's schema identifier named by
 // a test. The version is part of the external contract: a caller that reads
-// tei.plugin-management.plan/v0 must be able to tell when the shape changes, so
+// tei.plugin-management.plan/v1 must be able to tell when the shape changes, so
 // a change to the constant has to be a deliberate act with a test behind it
 // rather than a silent one.
 func TestPluginPlanSchemaVersionIsPinned(t *testing.T) {
-	if PluginPlanSchemaVersion != "tei.plugin-management.plan/v0" {
-		t.Fatalf("PluginPlanSchemaVersion = %q, want tei.plugin-management.plan/v0; "+
+	if PluginPlanSchemaVersion != "tei.plugin-management.plan/v1" {
+		t.Fatalf("PluginPlanSchemaVersion = %q, want tei.plugin-management.plan/v1; "+
 			"changing it changes the external contract", PluginPlanSchemaVersion)
 	}
 	b := pbuiltin(t, "b")

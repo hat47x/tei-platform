@@ -62,7 +62,7 @@ func (m *messageScreenStore) LookupText(sheet, message core.CanonicalID, languag
 }
 
 // Approved implements the review-state read, so the surface's own read half
-// matches what internal/messageresolve consults.
+// matches what the artifact's own resolver (messageresolve) consults.
 func (m *messageScreenStore) Approved(sheet, message core.CanonicalID, language string) (bool, bool, error) {
 	approved, ok := m.approved[string(message)+"@"+language]
 	return approved, ok, nil

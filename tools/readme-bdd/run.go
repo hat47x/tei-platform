@@ -60,6 +60,8 @@ type Report struct {
 	Cases         []CaseResult `json:"cases"`
 	Summary       Summary      `json:"summary"`
 	Authority     string       `json:"authority"`
+	SelectedCase  string       `json:"selectedCase,omitempty"`
+	ExcludedCases int          `json:"excludedCases,omitempty"`
 }
 
 type readmeError struct {
@@ -78,9 +80,31 @@ type multiReport struct {
 const authorityNote = "verification-only: 観測した範囲の一致だけを言い、意味受理・配備・認可・副作用の不在を意味しない"
 
 func checkREADME(ctx context.Context, readme, root string, defaultTimeoutSeconds int) (*Report, error) {
+	return checkREADMECase(ctx, readme, root, defaultTimeoutSeconds, "", "")
+}
+
+func checkREADMECase(ctx context.Context, readme, root string, defaultTimeoutSeconds int, caseID, sectionPin string) (*Report, error) {
 	doc, err := parseREADME(readme, root, defaultTimeoutSeconds)
 	if err != nil {
 		return nil, err
+	}
+	if sectionPin != "" && doc.SectionSHA256 != sectionPin {
+		return nil, fmt.Errorf("README section changed: expected SHA-256 %s, actual %s; list cases again", sectionPin, doc.SectionSHA256)
+	}
+	cases := doc.Cases
+	excluded := 0
+	if caseID != "" {
+		cases = nil
+		for _, c := range doc.Cases {
+			if c.CaseID == caseID {
+				cases = []ParsedCase{c}
+				break
+			}
+		}
+		if len(cases) == 0 {
+			return nil, fmt.Errorf("case ID %q was not found", caseID)
+		}
+		excluded = len(doc.Cases) - 1
 	}
 	report := &Report{
 		Format:        resultFormat,
@@ -88,8 +112,10 @@ func checkREADME(ctx context.Context, readme, root string, defaultTimeoutSeconds
 		SectionLine:   doc.SectionLine,
 		SectionSHA256: doc.SectionSHA256,
 		Authority:     authorityNote,
+		SelectedCase:  caseID,
+		ExcludedCases: excluded,
 	}
-	for _, parsed := range doc.Cases {
+	for _, parsed := range cases {
 		report.Cases = append(report.Cases, runCase(ctx, parsed))
 	}
 	report.Summary = summarize(report.Cases)

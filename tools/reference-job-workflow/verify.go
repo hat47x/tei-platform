@@ -2,7 +2,9 @@ package jobflow
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -19,7 +21,23 @@ func samePath(first, second string) bool {
 	if err != nil {
 		secondAbs = second
 	}
-	return strings.EqualFold(filepath.Clean(firstAbs), filepath.Clean(secondAbs))
+	firstClean := filepath.Clean(firstAbs)
+	secondClean := filepath.Clean(secondAbs)
+	if firstClean == secondClean || runtime.GOOS != "windows" {
+		return firstClean == secondClean
+	}
+	if !strings.EqualFold(firstClean, secondClean) {
+		return false
+	}
+	// On Windows, ask the filesystem whether the existing names identify the
+	// same object. Some NTFS directories are case-sensitive; folding every
+	// path unconditionally can otherwise accept distinct files.
+	firstInfo, firstErr := os.Stat(firstClean)
+	secondInfo, secondErr := os.Stat(secondClean)
+	if firstErr != nil || secondErr != nil {
+		return false
+	}
+	return os.SameFile(firstInfo, secondInfo)
 }
 
 // VerifySchemaVersion is the verify report's envelope version.
