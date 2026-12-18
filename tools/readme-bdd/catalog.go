@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 )
 
 const catalogFormat = "tei.readme-bdd.catalog/v0"
@@ -33,7 +34,7 @@ type catalogDocument struct {
 }
 
 // writeCatalog shares the execution parser but never starts a command.
-func writeCatalog(w io.Writer, root string, paths []string, timeout int, initialErrors []readmeError, changedPaths []string) error {
+func writeCatalog(w io.Writer, root string, paths []string, timeout int, initialErrors []readmeError, changedPaths []string, requireMatch bool) error {
 	catalog := struct {
 		Format    string            `json:"format"`
 		Documents []catalogDocument `json:"documents"`
@@ -71,6 +72,11 @@ func writeCatalog(w io.Writer, root string, paths []string, timeout int, initial
 	}
 	if len(catalog.Errors) != 0 {
 		return fmt.Errorf("catalog: %d documents could not be listed", len(catalog.Errors))
+	}
+	// The strict check runs only when every document parsed: a partial catalog
+	// can leave a path unmatched merely because its document failed to parse.
+	if requireMatch && catalog.Selection != nil && len(catalog.Selection.UnmatchedPaths) != 0 {
+		return fmt.Errorf("catalog: %d changed paths matched no documented example: %s", len(catalog.Selection.UnmatchedPaths), strings.Join(catalog.Selection.UnmatchedPaths, ", "))
 	}
 	return nil
 }

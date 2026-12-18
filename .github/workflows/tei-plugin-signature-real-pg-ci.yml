@@ -97,11 +97,7 @@ jobs:
           go test -count=1 -v -timeout 15m \
             -run '^TestPluginSignaturePathHoldsAlongsideARealPostgresRead$' \
             ./cmd/tei | tee "$log"
-          if grep -Eq -- '^[[:space:]]*--- SKIP: .*TEI_PLUGIN_SIGN_PG_DSN' "$log"; then
-            echo "the plugin signature round trip skipped although the DSN is set:" >&2
-            grep -E -- '^[[:space:]]*--- SKIP:' "$log" >&2
-            exit 1
-          fi
+          bash tools/check-real-postgres-skip.sh "$log"
           if grep -Eq -- '^[[:space:]]*--- FAIL:' "$log"; then
             echo "the plugin signature round trip failed:" >&2
             grep -E -- '^[[:space:]]*--- FAIL:' "$log" >&2
