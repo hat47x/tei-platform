@@ -451,7 +451,7 @@ func TestDiscoveredRepositoryReadmesPass(t *testing.T) {
 		"examples/first-workspace/README.md":            {"W1-minimal-workspace-validates", "W2-source-location", "W3-world-normalized-meaning"},
 		"ael/README.md":                                 {"A1-repository-clean", "A2-undeclared-package"},
 		"examples/regulation-governance/README.md":      {"G1-exception-in-period-false", "G2-exception-all-true", "G3-regulation-does-not-apply", "G4-unknown-decision-is-refused", "G5-validate-declares-the-gap"},
-		"examples/project-index/README.md":              {"I1-unindexed-is-not-a-failure", "I2-one-index-makes-one-unit", "I3-nested-reading-order-and-reference", "I4-unknown-feature-is-refused"},
+		"examples/project-index/README.md":              {"I1-unindexed-is-not-a-failure", "I2-one-index-makes-one-unit", "I3-nested-reading-order-and-reference", "I4-unknown-feature-is-refused", "I5-customer-impact-source-location"},
 		"tools/repository-workflow-inventory/README.md": {"V1-index-matches-workflows", "V2-index-says-it-is-generated"},
 		"examples/first-plugin/README.md":               {"F1-development-resolves-one-provider", "F2-inventory-keeps-the-unverified-gaps", "F3-inventory-does-not-claim-invocation"},
 		"docs/public-surface.md":                        {"E1-version-envelope", "E1-validate-envelope", "E1-version-refusal-envelope", "E2-commands-discovery", "E3-help-is-success", "E4-unknown-command-is-not-accepted"},
