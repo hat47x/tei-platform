@@ -38,6 +38,7 @@
 - **生成物・テスト・package mainの除外**: 既定では制約の対象外。生成物のimportや記号の危険は別の検査で扱う必要がある。
 - **verifyの隔離なし**: argvを直接実行するが、シェルを介さないことは隔離でも権限検査でもない。コマンドは呼出し元の環境・権限を引き継ぎ、ファイルを書き換え得る。引数・期待文字列・失敗時の出力末尾は報告に含まれ、秘密値の自動除去はない。信頼できる宣言だけを実行する。
 - **Windows実行環境**: 子プロセスが`%TEMP%`へ書き込めない環境があり、`verify`の`go test`条件は実行できない。この環境では静的検査だけを実行し、command条件を合格と記録しない。CI（Linux）での実行結果を正とする。
+- **入れ子モジュールを読まない**: 自前の`go.mod`を持つディレクトリは別モジュールとして`scope.nestedModules`に列挙するだけで、その配下のパッケージ・import・テストは検査しない。実測（main `7651337f85`）では`ael/fixtures/undeclared`・`cmd/tei-studio`・`tools/reference-plugin-registry`の3つで、うち後者2つは宣言の構成単位パス（`cmd`、`tools`）の内側にある。`cmd/tei-studio`はGoファイル30件（テスト18件）、`tools/reference-plugin-registry`は3件（テスト1件）で、いずれも宣言が所有を主張する範囲にありながらAELは読んでいない。`clean`はこの33ファイルを合格と言わない。両モジュールは`tei/...`をimportしないため、取り込みを有効にしても層の判定は変わらない見込みだが、外部モジュールの宣言は各モジュールの`go.mod`が持つため、モジュール別のrequire集合が要る。取り込みは宣言の設計判断（`#9147`）として未実施。
 - **規則の妥当性**: AELは宣言した規則に反しないことを検査する。規則が緩すぎる場合も`clean`になる。規則の追加・削除は設計判断であり、この文書とPRに理由を残す。
 - **他セッションの変更範囲**: 各セッションのworktreeで`check`を実行した結果は、その時点のソースと宣言の組み合わせに限る。共有mainへの統合後に再実行する必要がある。
 
@@ -105,9 +106,14 @@ main `d5a9185f31` からCLIをビルドし、同じコミットの宣言を `-de
 
 判断: この制約はAELの新しい規則種別（コメント参照の検査）で扱わない。コメントの整合は既存の文書検査（`tools/repository-plan-check`）とREADME駆動BDDが持ち、AELはGoの構造に徹する。AELを巨大な開発管理システムへ膨らませないための方針である。
 
-### 既存機構との相互関係（2026-12-16整理）
+### 既存機構との相互関係（2026-12-16整理、2026-12-18追記）
 
 AELを他の機構と混同しないため、何がどの対象を扱うかを整理した。いずれも main の実物を読んで確認した。
+
+| 機構 | 扱う対象 | AELとの関係 |
+| --- | --- | --- |
+| `tools/repository-architecture-check` | 本番importの境界（`internal/`発の`cmd`・`tools`・`examples`・`reference`禁止、モジュール直下`core/`の閉鎖、`internal/`内部の下位グループ`core`・`subject`・`composition`・`permission`・`semantic`・`stdlib`の許可関係） | 粒度の違う重複。AELは構成単位をまたぐ辺を宣言で判定し、同機構は`internal/`内部の下位グループまで判定する。現在の宣言は`internal/`を`domain`1つとして扱い、`internal/ael`だけを`architecture-checker`に除く。下位グループの規則は、宣言の構成単位を細分化すればAELでも表せるが、現在は表していない。逆に`plugins/`境界と`tools`→`cmd`はAELだけが持つ。重複部分を同じ答えに保つため、`ael_policy_agreement_test.go` が宣言の本番import判定を評価し、同機構の分類と同じ合成辺で比較する（`core/`の閉鎖、`internal/`→`cmd`/`tools`/`reference`/`examples`の禁止、許可対照）。`internal/`→`examples`は以前AELが構成単位の許可辺だけで通していたが、本番では同機構が禁止するため、`domain-must-not-import-examples-in-non-test-files` を足して答えを揃えた |
+| （上記の帰結）`internal/ael`とのコード共有 | AELの層規則は`tooling`に`internal/ael`（`architecture-checker`、層`tooling`）への依存を許さない。実測でも`tei/internal/ael`をimportするのは`cmd/tei`だけ（`cmd/tei/cli_ael.go`） | したがって両検査はライブラリを共有できず、宣言JSONを協調点に選んだ。統合ではなく「同じ問いに2つの機構が答える」状態を残し、食い違いだけを機械で止める。走査範囲も同一ではない: 同機構はビルド制約を評価せず本番ファイルを読むが、AELは`build.MatchFile`で既定ビルドに絞る。どちらの機構が下位グループを所有するかは未決（Owner判断が要る） |
 
 | 機構 | 扱う対象 | AELとの関係 |
 | --- | --- | --- |

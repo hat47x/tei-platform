@@ -1,0 +1,198 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"strings"
+	"testing"
+
+	"tei/internal/adoption"
+)
+
+// The adoption plan is a large JSON report. A person adopting an existing
+// database needs four facts from it: which tables are covered, which state each
+// is in, what the smallest next step is, and whether the work is finished. The
+// text form states those facts, one line per object, and keeps the JSON for
+// machines. It must not invent a state the JSON does not carry.
+func TestAdoptionPlanTextStatesTheSameFactsAsTheJSON(t *testing.T) {
+	root := writeAdoptionWorkspace(t)
+	observed := writeObservedSnapshot(t, observedCustomersTable)
+
+	var jsonOut bytes.Buffer
+	if code, err := adoptionPlanJSON(&jsonOut, root, pathList{observed}, "", "", "", 0); err != nil || code != 0 {
+		t.Fatalf("json: code=%d err=%v body=%s", code, err, jsonOut.String())
+	}
+	var envelope struct {
+		OK     bool          `json:"ok"`
+		Result adoption.Plan `json:"result"`
+	}
+	if err := json.Unmarshal(jsonOut.Bytes(), &envelope); err != nil {
+		t.Fatalf("json: %v", err)
+	}
+
+	var textOut bytes.Buffer
+	code, err := adoptionPlan(&textOut, root, pathList{observed}, "", "tables", "", "text", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("text: code=%d err=%v body=%s", code, err, textOut.String())
+	}
+	body := textOut.String()
+	// The text invocation must not dress as an envelope: a caller that asks for
+	// text and receives JSON would parse human output as data.
+	if strings.HasPrefix(strings.TrimSpace(body), "{") {
+		t.Fatalf("the text invocation answered JSON: %s", body)
+	}
+	for _, want := range []string{
+		"database sales_core",
+		"public.customers",
+		string(adoption.CoverageModelled),
+		"next=none",
+		"data=sales.customers",
+		"tables=1",
+		"modelled=1",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("the text form does not state %q:\n%s", want, body)
+		}
+	}
+	// Every table the JSON reports must appear, so a summary cannot hide a row.
+	for _, table := range envelope.Result.Tables {
+		if !strings.Contains(body, table.Table) {
+			t.Fatalf("the text form omits the table %s:\n%s", table.Table, body)
+		}
+	}
+}
+
+// The three aspects a person reads while adopting get a text form. The others
+// stay JSON-only, and asking for text on one of them is refused with a message
+// that names the supported aspects: silently answering JSON to a text caller is
+// the failure this refusal prevents.
+func TestAdoptionPlanTextRefusesUnsupportedAspects(t *testing.T) {
+	root := writeAdoptionWorkspace(t)
+	observed := writeObservedSnapshot(t, observedCustomersTable)
+	cases := []struct {
+		name     string
+		aspect   string
+		previous string
+		want     string
+	}{
+		{name: "stages stay JSON", aspect: "stages", want: "tables, relations, next-actions"},
+		{name: "model-candidate stays JSON", aspect: "model-candidate", want: "tables, relations, next-actions"},
+		{name: "progress stays JSON", aspect: "progress", previous: observed, want: "tables, relations, next-actions"},
+		{
+			// The overview reads several snapshots and answers JSON; text is
+			// refused before it loads them, so the refusal states why.
+			name: "overview stays JSON", aspect: "overview", want: "overview answers JSON only",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			code, err := adoptionPlan(&out, root, pathList{observed}, tc.previous, tc.aspect, "", "text", 0)
+			if err != nil {
+				t.Fatalf("err=%v", err)
+			}
+			if code != 2 {
+				t.Fatalf("code=%d, want 2 (body=%s)", code, out.String())
+			}
+			var envelope cliResultEnvelope
+			if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
+				t.Fatalf("the refusal is not the shared error envelope: %v: %s", err, out.String())
+			}
+			if envelope.Error == nil || !strings.Contains(envelope.Error.Message, tc.want) {
+				t.Fatalf("the refusal does not state %q: %s", tc.want, out.String())
+			}
+		})
+	}
+}
+
+// An unknown format is an argument error, not a silent fallback to JSON.
+func TestAdoptionPlanRefusesAnUnknownFormat(t *testing.T) {
+	root := writeAdoptionWorkspace(t)
+	observed := writeObservedSnapshot(t, observedCustomersTable)
+	var out bytes.Buffer
+	code, err := adoptionPlan(&out, root, pathList{observed}, "", "tables", "", "markdown", 0)
+	if err != nil {
+		t.Fatalf("err=%v", err)
+	}
+	if code != 2 {
+		t.Fatalf("code=%d, want 2: %s", code, out.String())
+	}
+	var envelope cliResultEnvelope
+	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
+		t.Fatalf("not the shared error envelope: %v: %s", err, out.String())
+	}
+	if envelope.Error == nil || !strings.Contains(envelope.Error.Message, "json or text") {
+		t.Fatalf("the refusal does not name the accepted formats: %s", out.String())
+	}
+}
+
+// A relation row and a next-action row carry what the text form prints. The
+// fixtures below are the report values themselves, so the renderer is pinned to
+// the same structs the JSON uses rather than to a copy of their strings.
+func TestAdoptionPlanTextRendersRelationAndNextActionRows(t *testing.T) {
+	relations := adoption.RelationPlan{
+		Database: "sales_core",
+		Relations: []adoption.RelationAdoption{{
+			Name:             "order_lines_customer_fk",
+			FromTable:        "public.order_lines",
+			ToTable:          "public.customers",
+			FromColumns:      []string{"order_id"},
+			ToColumns:        []string{"customer_id"},
+			State:            adoption.RelationCandidateOnly,
+			NextStep:         adoption.RelationStepDeclareAndStore,
+			ObservedOnDelete: "no-action",
+		}},
+		Totals: adoption.RelationTotals{Relations: 1, CandidateOnly: 1},
+	}
+	var out bytes.Buffer
+	if err := writeAdoptionRelationText(&out, relations); err != nil {
+		t.Fatalf("relations: %v", err)
+	}
+	for _, want := range []string{
+		"database sales_core",
+		"public.order_lines(order_id) -> public.customers(customer_id)",
+		string(adoption.RelationCandidateOnly),
+		"next=declare-and-store",
+		"onDelete=no-action",
+		"declared=none",
+		"relations=1",
+		"candidate-only=1",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("relations text does not state %q:\n%s", want, out.String())
+		}
+	}
+
+	report := adoption.NextActionsReport{
+		Database: "sales_core",
+		Actions: []adoption.NextAction{{
+			Object:   "public.audit_log",
+			Aspect:   "tables",
+			Stage:    "expand",
+			Coverage: string(adoption.CoverageCandidateOnly),
+			Action:   adoption.ActionAuthor,
+			Owner:    []adoption.OwnerHandoff{{Command: "tei adoption-plan -aspect model-candidate"}},
+			Reasons:  []string{"the-gate-is-closed-by-an-authored-declaration"},
+		}},
+		Totals: adoption.NextActionTotals{Actions: 1, Author: 1},
+	}
+	out.Reset()
+	if err := writeAdoptionNextActionsText(&out, report); err != nil {
+		t.Fatalf("next-actions: %v", err)
+	}
+	for _, want := range []string{
+		"database sales_core",
+		"public.audit_log",
+		"action=author",
+		"owner: tei adoption-plan -aspect model-candidate",
+		"actions=1",
+		"author=1",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("next-actions text does not state %q:\n%s", want, out.String())
+		}
+	}
+}
+
+var _ io.Writer = (*bytes.Buffer)(nil)

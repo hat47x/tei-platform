@@ -35,7 +35,7 @@ New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
 psql:schema.sql:1: ERROR:  invalid byte sequence for encoding "UTF8": 0xff
 ```
 
-で止まる。**BOMが付いたUTF-16のファイルをPostgreSQLが拒否する**ためで、CLIやSQLの内容の問題ではない。PowerShellで手順0のSQL出力をUTF-8にする場合の例:
+で止まる。**BOMが付いたUTF-16のファイルをPostgreSQLが拒否する**ためで、CLIやSQLの内容の問題ではない。同じ理由で、**手順2・4の読み取り結果や手順5の照合結果を `>` でファイルへ残すとUTF-16LEになり、厳密なUTF-8のJSONとして読み直せない**。記録を残すときは `[System.IO.File]::WriteAllText($path, $json, [System.Text.UTF8Encoding]::new($false))` のようにBOM無しUTF-8で書く（PowerShellの版によっては `Out-File -Encoding utf8` でもよいが、BOMの有無を確認する）。**日本語を含む `.ps1` はUTF-8 BOM付きで保存する。** PowerShell 5.1はBOM無しのUTF-8スクリプトをANSIとして読むため、`@'…'@` の中の日本語や `throw` のメッセージが化け、構文や照合が食い違う。**記録を `Add-Content` や `>>` で追記する場合も、既定のエンコーディングは環境依存で、UTF-8の記録にANSIの行が混ざると読めなくなる。`Add-Content -Encoding utf8` のように文字コードを指定するか、全体をUTF-8で書き直す。** PowerShellで手順0のSQL出力をUTF-8にする場合の例:
 
 ```powershell
 & {
@@ -46,7 +46,7 @@ psql:schema.sql:1: ERROR:  invalid byte sequence for encoding "UTF8": 0xff
         $sql = ./tei desired-schema -workspace reference/workspace -database sales_core -provider postgres -format sql
         if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($sql -join '')) { throw 'DDLを生成できませんでした。' }
         [System.IO.File]::WriteAllText($schema, ($sql -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))
-        psql $env:TEI_VIEW_PG_DSN -v ON_ERROR_STOP=1 -1 -f $schema -f testdata/destination-order-change/seed-orders.sql -f testdata/destination-order-change/seed.sql
+        psql -X -d $env:TEI_VIEW_PG_DSN -v ON_ERROR_STOP=1 -1 -f $schema -f testdata/destination-order-change/seed-orders.sql -f testdata/destination-order-change/seed.sql
         if ($LASTEXITCODE -ne 0) { throw '表の作成または初期データの投入に失敗しました。' }
     } finally {
         Remove-Item -LiteralPath $schema
@@ -63,15 +63,21 @@ export TEI_VIEW_PG_DSN='postgres://<利用者>@localhost:5432/<空のデータ�
 
 ## 0. 表を作り、明細を入れる
 
-表を作るSQLは、保存の定義から出す。第一Webの受注一覧は親の`orders`表を読むので、受注3件と明細5行をともに投入する。DDLを生成してから、表の作成と初期データの投入を一つのトランザクションで実行する。生成・実行のどちらかが失敗した場合はDBへの変更を確定しない。下のシェルブロックがエラーで終わったら、手順1へ進まず、原因を確認する。このブロックが作ったSQLの一時ファイルは終了時に削除される。SQLを確認用に残したい場合は、`desired-schema` を別に実行して、作業用ディレクトリに保存する。DBへの投入をやり直す必要はない。
+`TEI_VIEW_PG_DSN` が空だと `psql` が `PGDATABASE` などの既定の接続先を使うことがあるため、表を作ってよい空の検証用DBの名前まで指定する。`psql` の起動設定で接続先やエラー時の動作が変わらないよう、`-X` で起動ファイルを読み込まず、`-d` で接続先を渡す。
+
+表を作るSQLは、保存の定義から出す。第一Webの受注一覧は親の`orders`表を読むので、受注3件と明細5行をともに投入する。DDLを生成してから、表の作成と初期データの投入を一つのトランザクションで実行する。生成・実行のどちらかが失敗した場合はDBへの変更を確定しない。下のシェルブロックがエラーで終わったら、手順1へ進まず、原因を確認する。通信切断などで確定したか分からない場合は、指定した検証用DBの表とデータを確認し、同じ手順を無条件に再実行しない。このブロックが作ったSQLの一時ファイルは終了時に削除される。SQLを確認用に残したい場合は、`desired-schema` を別に実行して、作業用ディレクトリに保存する。DBへの投入をやり直す必要はない。
 
 ```bash
 (
 set -eu
+case "${TEI_VIEW_PG_DSN-}" in
+  *[![:space:]]*) ;;
+  *) printf '%s\n' 'TEI_VIEW_PG_DSN に検証用DBの接続先を指定してください。' >&2; exit 1 ;;
+esac
 schema_sql="$(mktemp)"
 trap 'rm -f "$schema_sql"' 0
 ./tei desired-schema -workspace reference/workspace -database sales_core -provider postgres -format sql > "$schema_sql"
-psql "$TEI_VIEW_PG_DSN" -v ON_ERROR_STOP=1 -1 \
+psql -X -d "$TEI_VIEW_PG_DSN" -v ON_ERROR_STOP=1 -1 \
   -f "$schema_sql" \
   -f testdata/destination-order-change/seed-orders.sql \
   -f testdata/destination-order-change/seed.sql
@@ -145,6 +151,8 @@ $env:TEI_FIRST_WORKSPACE
 **`result.perRow` の形は、行の`key`を鍵にしたオブジェクトである。** 行の配列の各要素に答えが付く形ではない。受注1001なら `{"1": {"sales.order_line.quantity_positive": "satisfied", …}, "2": {…}, "3": {…}}` のように、`rowCount` 件の鍵を持つ。`result.rows` の `key` と `result.perRow` の鍵は同じ明細主キーである。
 
 **各段を独立したシェル（PowerShellの別プロセスなど）で実行する場合は、各段の先頭で `TEI_VIEW_PG_DSN` を設定し直す。** ここでの「段」は、`tei` を呼ぶコマンドごとではなく、この手順書の章（手順0、1、…）を指す。同じ章の中の複数コマンドは、その章の先頭で一度設定すればよい。 環境変数は前のプロセスから引き継がれない。読みや検査が `VIEW_EXECUTION_FAILED`（`TEI_VIEW_PG_DSN must be set outside the Workspace`）で止まったら、DBや作業領域ではなく、その段のシェルに接続先が無いことを先に疑う。
+
+**`TEI_FIRST_WORKSPACE` も同じくプロセスをまたいで残らない。** 別のプロセスで続ける段では、手順1で作った**同じ作業領域の絶対パス**を `TEI_FIRST_WORKSPACE` に設定し直し、その直下に `tei.workspace.yaml` があることを確かめる。これは再試行の再開であり、初期化のやり直しではない。前の段の値が無いことを理由に、作業領域の新しい写しを黙って作らない（新しい写しには、それまでの規則追加が入っていない）。パスも分からない場合は、写しを作った場所（`TEMP` の下か、自分で決めた作業場所）を確認して同じ写しを見つける。見つからなければ、途中までの編集内容を捨てるかどうかを決めてから、手順1からやり直す。
 
 **`-application`・`-pattern`・`-environment` のIDを間違えると、選べる値の一覧が返る。** `-pattern` では `application pattern …が見つかりません; application order_entry のpattern: …` と、そのApplicationが宣言しているpatternが返り、一覧から `order_entry.order_lines` を選び直す。`-application` では `application …が見つかりません; 宣言されているapplication: …`、`-environment` では `environment … is not declared; declared environments: …` と、workspaceが宣言している値が返る。どれも作業領域の宣言から取る値であり、手順書のこの値は参照用の作業領域のものである。
 
@@ -287,6 +295,8 @@ Applicationへの登録先が見つからない、複数ある、または追加
 手順2と同じように受注1001・1002・1003を一件ずつ読み直す。変更前と同じ主キーで照合すると、追加した規則 `sales.order_line.unit_price_positive` は受注1001の単価0の明細（`key` 3）だけが `not-satisfied` で、ほかの4行は `satisfied` となる。受注1003には行ごとの答えは増えない。数量の判定と明細番号の一意性は変わらない。データベースもプログラムも変えていない。
 
 実際に記録した結果を、手書きの期待値（[追加前](../testdata/destination-order-change/expected-before.json)・[追加後](../testdata/destination-order-change/expected-after.json)）と照合する。期待値の `perLine` はCLIの `perRow`、`perOrder` は `perRelation` に対応する（[期待の読み方](../testdata/destination-order-change/README.md#期待の読み方)）。**手順2の読みは `expected-before.json`、手順4の読み直しは `expected-after.json` と照合する。** 追加した規則の答えは後者にだけ入っている。**照合は意味で行う。** `perRow`・`perLine` は入れ子のオブジェクトであり、鍵の順序・空白・整形は問わない。鍵の集合と値が一致すればよい（文字列としての一致を求めない）。 **その受注で期待に入っている鍵の集合と、読んだ `perRow` の鍵の集合は一致させる。** 期待に無い鍵が出ていれば、それは答えの食い違いであり、無視しない（参照用の作業領域が宣言する規則の数と、期待ファイルの数は揃っている）。
+
+**手順4の照合は、既存のREADME駆動BDDで行う。** 作業用のMarkdownに「振る舞い仕様（README駆動BDD）」の節を作り、`argv` に上の読み直しコマンド、`expect.stdoutJSONSubset` に `result.perRow.<明細の主キー>.<規則ID>` の期待を書いて、`go run ./tools/readme-bdd -readme <そのMarkdown>` を実行する。節とケースの書き方は[stock-ledgerのREADME](../examples/stock-ledger/README.md)の「振る舞い仕様（README駆動BDD）」節を見本にする。一致なら終了コード0、食い違えば終了コード1で、食い違ったパスと期待・実際の値を表示する。**自前の比較に置き換える場合は、不一致のときに終了コード非0を返すこと。** 一致しても不一致でも0を返す比較では、合否を判定できない。期待の値は期待ファイルの `perLine`・`perOrder` から転記する（転記そのものが、独立した期待を書く作業になる）。`stdoutJSONSubset` は**部分一致**であり、名指したパスだけを照合する。名指さないフィールドの一致は保証しないため、その受注の鍵の集合と値は上のように書き出して照合する。子プロセスが既定のTEMPやGoのビルドキャッシュへ書けない環境では、手順0のTEMP退避に加えて `GOCACHE` も書き込める場所へ向ける。
 
 ## 5. Webの画面で同じ答えを見る
 
