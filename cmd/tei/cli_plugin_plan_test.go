@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -19,9 +20,8 @@ import (
 	"tei/internal/plugin/management"
 )
 
-// TestPluginPlanCommandsAdvertisement checks that `plugin-plan` appears in
-// `tei commands` with exactly the flags it accepts and no write flags, since it
-// is a read-only command that creates and modifies nothing.
+// TestPluginPlanCommandsAdvertisement pins the plan-v1 closed action and flag
+// sets separately from command execution; the preview itself edits no Source.
 func TestPluginPlanCommandsAdvertisement(t *testing.T) {
 	binary := buildCLIForLifecycle(t)
 	commandsRaw, code := runCLIProcess(t, binary, "commands")
@@ -41,27 +41,36 @@ func TestPluginPlanCommandsAdvertisement(t *testing.T) {
 	if record == nil {
 		t.Fatal("plugin-plan is not advertised by tei commands")
 	}
-	if record.Effect != "read-only" || record.SchemaVersion != "tei.cli.plugin-plan/v0" || record.JSONContract != "enveloped" {
-		t.Fatalf("plugin-plan record: %+v", record)
+	if record.Effect != "read-only" || record.SchemaVersion != "tei.cli.plugin-plan/v1" || resultSchemaVersion("plugin-plan") != "tei.cli.plugin-plan/v1" || record.JSONContract != "enveloped" {
+		t.Fatalf("plugin-plan record/emitter version: %+v, emitted=%q", record, resultSchemaVersion("plugin-plan"))
+	}
+	targetLockUpdateOnly := false
+	for _, description := range record.Optional {
+		if description == "-target-lock (update only)" {
+			targetLockUpdateOnly = true
+		}
+	}
+	if !targetLockUpdateOnly {
+		t.Fatalf("plugin-plan must describe -target-lock as update-only: %v", record.Optional)
 	}
 	if len(record.WriteFlags) != 0 {
 		t.Fatalf("a read-only plan must advertise no writeFlags, got %v", record.WriteFlags)
 	}
 	got := append(append([]string{}, record.RequiredFlags...), record.OptionalFlags...)
 	sort.Strings(got)
-	want := []string{"action", "environment", "package", "plugin", "plugin-lock", "revocations", "signature", "source-index", "target-lock", "trusted-key", "trusted-keys", "workspace", "world"}
+	want := []string{"action", "environment", "plugin", "plugin-lock", "source-index", "target-lock", "workspace", "world"}
 	sort.Strings(want)
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("plugin-plan advertises flags %v, want %v", got, want)
 	}
-	// The closed action set is advertised, and there is no apply.
-	sets := record.ArgumentValues["action"]
-	if len(sets) != 7 {
-		t.Fatalf("plugin-plan must advertise the seven actions, got %v", sets)
+	// The action list is an independent Expected; install and apply are excluded.
+	wantActions := []string{"disable", "remove", "delete-data", "convert-data", "update", "enable"}
+	if !reflect.DeepEqual(record.ArgumentValues["action"], wantActions) {
+		t.Fatalf("plugin-plan action values=%v, want exactly %v", record.ArgumentValues["action"], wantActions)
 	}
-	for _, a := range sets {
-		if a == "apply" {
-			t.Fatal("plugin-plan must not advertise an apply action")
+	for _, name := range append(record.RequiredFlags, record.OptionalFlags...) {
+		if name == "package" || name == "signature" || name == "trusted-key" || name == "trusted-keys" || name == "revocations" {
+			t.Fatalf("adoption/trust flag %q must not belong to plugin-plan", name)
 		}
 	}
 }
@@ -152,7 +161,7 @@ func TestPluginPlanCLIEnvelopesAndNonMutation(t *testing.T) {
 		if err := json.Unmarshal(stdout.Bytes(), &envelope); err != nil {
 			t.Fatalf("argv=%q is not one envelope: %v (%q)", args, err, stdout.String())
 		}
-		if envelope.SchemaVersion != "tei.cli.plugin-plan/v0" {
+		if envelope.SchemaVersion != "tei.cli.plugin-plan/v1" {
 			t.Fatalf("argv=%q schemaVersion=%q", args, envelope.SchemaVersion)
 		}
 		return envelope
@@ -187,6 +196,23 @@ func TestPluginPlanCLIEnvelopesAndNonMutation(t *testing.T) {
 	}
 	if len(disablePlan.Digest) == 0 {
 		t.Fatal("a plan must carry a digest")
+	}
+
+	// Re-enabling an already selected plugin returns the exact no-change result.
+	enable := run(0, "plugin-plan", "-workspace", reference, "-environment", "development",
+		"-action", "enable", "-plugin", "tei.database.oracle")
+	var enablePlan operations.Plan
+	if err := reMarshal(enable.Result, &enablePlan); err != nil {
+		t.Fatalf("enable plan shape: %v", err)
+	}
+	if !enable.OK || enablePlan.SchemaVersion != "tei.plugin-management.plan/v1" || enablePlan.Action != "enable" ||
+		enablePlan.Requested.Plugin != "tei.database.oracle" || len(enablePlan.Candidates) != 0 ||
+		len(enablePlan.Additional) != 0 || !reflect.DeepEqual(enablePlan.Unchanged, []string{"tei.database.oracle"}) || len(enablePlan.Reasons) != 0 ||
+		len(enablePlan.Conflicts) != 0 || len(enablePlan.Unresolved) != 0 || len(enablePlan.Cycles) != 0 ||
+		len(enablePlan.RestartRequired) != 0 || len(enablePlan.RegenerationRequired) != 0 ||
+		len(enablePlan.OptionalFeaturesGained) != 0 || enablePlan.ConfirmationRequired || enablePlan.SelectionChanged ||
+		!reflect.DeepEqual(enablePlan.Unchanged, []string{"tei.database.oracle"}) || !reflect.DeepEqual(enablePlan.NotModelled, []string{"effect", "invocation"}) {
+		t.Fatalf("already-selected enable must be a reason-free no-op: %+v", enablePlan)
 	}
 
 	// An update plan without a target lock names the missing input rather than
@@ -257,7 +283,16 @@ func TestPluginPlanCLIEnvelopesAndNonMutation(t *testing.T) {
 		t.Fatalf("an in-process plugin update must require a restart, got %v", updateDiffPlan.RestartRequired)
 	}
 
-	// Argument failures keep the machine-readable codes.
+	// An update-only lock cannot be silently accepted and carried into a
+	// non-update snapshot where recheck would then require it.
+	unusedTargetLock := filepath.Join(dir, "unused-target-lock.json")
+	if err := os.WriteFile(unusedTargetLock, []byte("not a lock"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(2, "plugin-plan", "-workspace", reference, "-environment", "development",
+		"-action", "disable", "-plugin", "tei.database.oracle", "-target-lock", unusedTargetLock); got.Error == nil || got.Error.Code != resultCodeInvalidArgument {
+		t.Fatalf("non-update action must reject -target-lock before decoding it: %+v", got)
+	}
 	if got := run(2, "plugin-plan", "-workspace", reference, "-environment", "development", "-action", "apply", "-plugin", "tei.database.oracle"); !got.OK && got.Error != nil && got.Error.Code == resultCodeInvalidArgument {
 	} else {
 		t.Fatalf("apply must be refused as INVALID_ARGUMENT: %+v", got)
