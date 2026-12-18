@@ -287,4 +287,86 @@ func TestAdoptionPlanTextStatesUniformDiagnosticsOnce(t *testing.T) {
 	}
 }
 
+// At scale the same owner surface and the same reason line repeat for every
+// object, and one copy per object buries the rows. They are stated once when
+// every object states the same block; a mixed report keeps each object's own
+// block, because a summary would then describe something the report does not say.
+func TestAdoptionPlanTextStatesUniformOwnerAndReasonBlocksOnce(t *testing.T) {
+	owner := []adoption.OwnerHandoff{{Command: "tei db-introspect", Followable: true}}
+	tables := []adoption.TableAdoption{
+		{Table: "public.t01", State: adoption.CoverageCandidateOnly, NextStep: adoption.StepModelTable,
+			CandidateDiagnostics: []string{"physical-pk-requires-owner-acceptance"}, Owner: owner},
+		{Table: "public.t02", State: adoption.CoverageCandidateOnly, NextStep: adoption.StepModelTable,
+			CandidateDiagnostics: []string{"physical-pk-requires-owner-acceptance"}, Owner: owner},
+		{Table: "public.t03", State: adoption.CoverageCandidateOnly, NextStep: adoption.StepModelTable,
+			CandidateDiagnostics: []string{"physical-pk-requires-owner-acceptance"}, Owner: owner},
+	}
+	plan := adoption.Plan{Database: "sales_core", Tables: tables,
+		Totals: adoption.PlanTotals{Tables: 3, CandidateOnly: 3}}
+	var out bytes.Buffer
+	if err := writeAdoptionTablesText(&out, plan); err != nil {
+		t.Fatalf("tables: %v", err)
+	}
+	if strings.Count(out.String(), "  owner: tei db-introspect") != 1 {
+		t.Fatalf("the uniform owner line is repeated:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "owner (all 3 tables with a next step):") {
+		t.Fatalf("the uniform owner block is not summarised:\n%s", out.String())
+	}
+
+	// Mixed owners: each table states its own surface again.
+	plan.Tables[2].Owner = []adoption.OwnerHandoff{{Command: "tei adoption-plan -aspect model-candidate", Followable: true}}
+	out.Reset()
+	if err := writeAdoptionTablesText(&out, plan); err != nil {
+		t.Fatalf("tables mixed: %v", err)
+	}
+	if strings.Contains(out.String(), "(all 3 tables with a next step)") ||
+		!strings.Contains(out.String(), "  owner: tei db-introspect") ||
+		!strings.Contains(out.String(), "  owner: tei adoption-plan -aspect model-candidate") {
+		t.Fatalf("a mixed owner block was summarised or lost:\n%s", out.String())
+	}
+
+	reasons := []string{"the-gate-is-closed-by-an-authored-declaration"}
+	actions := []adoption.NextAction{
+		{Object: "public.t01", Aspect: "tables", Coverage: "candidate-only", Stage: "expand",
+			Action: adoption.ActionAuthor, Gate: "accepted-data-and-mapping", Owner: owner, Reasons: reasons},
+		{Object: "public.t02", Aspect: "tables", Coverage: "candidate-only", Stage: "expand",
+			Action: adoption.ActionAuthor, Gate: "accepted-data-and-mapping", Owner: owner, Reasons: reasons},
+		{Object: "public.t03", Aspect: "tables", Coverage: "candidate-only", Stage: "expand",
+			Action: adoption.ActionAuthor, Gate: "accepted-data-and-mapping", Owner: owner, Reasons: reasons},
+	}
+	report := adoption.NextActionsReport{Database: "sales_core", Actions: actions,
+		Totals: adoption.NextActionTotals{Actions: 3, Author: 3}}
+	out.Reset()
+	if err := writeAdoptionNextActionsText(&out, report); err != nil {
+		t.Fatalf("next-actions: %v", err)
+	}
+	for _, want := range []string{
+		"owner (all 3 actions with an owner):",
+		"why (all 3 actions with an owner):",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("next-actions does not state %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Count(out.String(), "  owner: tei db-introspect") != 1 ||
+		strings.Count(out.String(), "  why: the-gate-is-closed-by-an-authored-declaration") != 1 {
+		t.Fatalf("a uniform block is repeated per action:\n%s", out.String())
+	}
+
+	// Mixed reasons: every action states its own reason again.
+	report.Actions[2].Reasons = []string{"mapping-complete-but-no-accepted-business-key"}
+	out.Reset()
+	if err := writeAdoptionNextActionsText(&out, report); err != nil {
+		t.Fatalf("next-actions mixed: %v", err)
+	}
+	if strings.Contains(out.String(), "why (all 3 actions with an owner):") {
+		t.Fatalf("mixed reasons were summarised:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "  why: the-gate-is-closed-by-an-authored-declaration") ||
+		!strings.Contains(out.String(), "  why: mapping-complete-but-no-accepted-business-key") {
+		t.Fatalf("a mixed reason line was lost:\n%s", out.String())
+	}
+}
+
 var _ io.Writer = (*bytes.Buffer)(nil)
