@@ -10,15 +10,15 @@ import (
 
 // The repository answers "may this package import that one?" in two places:
 // AEL's declaration (ael/tei.ael.json, checked by internal/ael) and this
-// package's production-import boundary rules. They overlap on the coarse
-// component edges and cannot share code: AEL's own layer rule forbids `tools`
-// from importing `internal/ael`, so this package may not call the checker
-// library. That leaves policy data as the only coordination point, so this test
-// compares the two policies where they answer the same question and fails when
-// they drift apart.
+// package's production-import boundary rules. They cannot share code — AEL's
+// layer rule keeps `tooling` from depending on the `architecture-checker`
+// component, and only cmd/tei imports tei/internal/ael — so the declaration
+// data is the coordination point. This test evaluates the declaration's
+// production-import policy itself and compares it with this package's
+// classification on the same synthetic edges.
 //
-// This does not add a boundary rule. It keeps one existing rule from being
-// restated differently in a second mechanism.
+// It adds no boundary rule. It stops one existing rule from being restated
+// with a different answer in the second mechanism.
 
 type aelLayerPolicy struct {
 	ID          string   `json:"id"`
@@ -26,22 +26,25 @@ type aelLayerPolicy struct {
 }
 
 type aelComponentPolicy struct {
-	ID    string   `json:"id"`
-	Layer string   `json:"layer"`
-	Paths []string `json:"paths"`
+	ID      string   `json:"id"`
+	Layer   string   `json:"layer"`
+	Paths   []string `json:"paths"`
+	Exclude []string `json:"exclude"`
 }
 
 type aelEdgePolicy struct {
-	From   string `json:"from"`
-	To     string `json:"to"`
-	Reason string `json:"reason"`
+	From string `json:"from"`
+	To   string `json:"to"`
 }
 
 type aelConstraintPolicy struct {
 	ID           string `json:"id"`
 	Kind         string `json:"kind"`
 	Import       string `json:"import"`
+	ImportPrefix bool   `json:"importPrefix"`
 	IncludeTests *bool  `json:"includeTests"`
+	IncludeMain  bool   `json:"includeMainPackages"`
+	IncludeGen   bool   `json:"includeGenerated"`
 	Scope        struct {
 		Components []string `json:"components"`
 	} `json:"scope"`
@@ -72,27 +75,58 @@ func readAELDeclarationPolicy(t *testing.T, root string) aelDeclarationPolicy {
 	return declaration
 }
 
-func componentOwningPath(declaration aelDeclarationPolicy, path string) (aelComponentPolicy, bool) {
-	for _, component := range declaration.Components {
-		for _, owned := range component.Paths {
-			if owned == path {
-				return component, true
+// componentFor resolves the component that owns a directory, honouring the
+// declaration's exclude list. It fails closed: an unowned directory is an
+// error, not a skipped row, because a skipped row is a comparison that
+// silently proves nothing.
+func (d aelDeclarationPolicy) componentFor(t *testing.T, dir string) aelComponentPolicy {
+	t.Helper()
+	var found *aelComponentPolicy
+	matches := 0
+	for index := range d.Components {
+		component := d.Components[index]
+		owned := false
+		for _, declared := range component.Paths {
+			if dir == declared || strings.HasPrefix(dir, declared+"/") {
+				owned = true
+				break
 			}
 		}
-	}
-	return aelComponentPolicy{}, false
-}
-
-func layerPolicy(declaration aelDeclarationPolicy, id string) (aelLayerPolicy, bool) {
-	for _, layer := range declaration.Dependencies.Layers {
-		if layer.ID == id {
-			return layer, true
+		if !owned {
+			continue
+		}
+		for _, excluded := range component.Exclude {
+			if dir == excluded || strings.HasPrefix(dir, excluded+"/") {
+				owned = false
+				break
+			}
+		}
+		if owned {
+			found = &d.Components[index]
+			matches++
 		}
 	}
-	return aelLayerPolicy{}, false
+	if matches == 0 {
+		t.Fatalf("declaration has no component owning %q", dir)
+	}
+	if matches > 1 {
+		t.Fatalf("declaration has %d components owning %q; ownership must be unambiguous", matches, dir)
+	}
+	return *found
 }
 
-func allowsLayer(layer aelLayerPolicy, target string) bool {
+func (d aelDeclarationPolicy) layerFor(t *testing.T, id string) aelLayerPolicy {
+	t.Helper()
+	for _, layer := range d.Dependencies.Layers {
+		if layer.ID == id {
+			return layer
+		}
+	}
+	t.Fatalf("declaration names layer %q, which it does not define", id)
+	return aelLayerPolicy{}
+}
+
+func (d aelDeclarationPolicy) allowsLayer(layer aelLayerPolicy, target string) bool {
 	for _, allowed := range layer.MayDependOn {
 		if allowed == target {
 			return true
@@ -101,79 +135,145 @@ func allowsLayer(layer aelLayerPolicy, target string) bool {
 	return false
 }
 
-func layerOfDeclaredComponent(declaration aelDeclarationPolicy, id string) (string, bool) {
-	for _, component := range declaration.Components {
-		if component.ID == id {
-			return component.Layer, true
+func (d aelDeclarationPolicy) allowsEdge(from, to string) bool {
+	for _, edge := range d.Dependencies.AllowedEdges {
+		if edge.From == from && edge.To == to {
+			return true
 		}
 	}
-	return "", false
+	return false
 }
 
-// TestAELAgreesWithTheCoarseProductionBoundaries is the coordination guard for
-// the overlap with this package's boundaryViolation rules. Each case names the
-// edge this package forbids and the AEL declaration shape that has to keep
-// forbidding it. A change to either policy alone breaks this test, which is the
-// point: the two mechanisms must move together.
-func TestAELAgreesWithTheCoarseProductionBoundaries(t *testing.T) {
+func (c aelConstraintPolicy) matches(path string) bool {
+	if c.ImportPrefix {
+		return path == c.Import || strings.HasPrefix(path, c.Import+"/")
+	}
+	return path == c.Import
+}
+
+func (c aelConstraintPolicy) scopesComponent(id string) bool {
+	for _, scoped := range c.Scope.Components {
+		if scoped == id {
+			return true
+		}
+	}
+	return false
+}
+
+// aelProductionPermits answers the declaration's question for one production
+// import. The dependency rule and the constraint rules are independent findings
+// in internal/ael: an allowed edge clears the layer-order finding, and a
+// forbidden-import constraint that scopes the source component still denies the
+// import. A production import is permitted only when neither fires. The target
+// is resolved after stripping the module prefix, because components own
+// directories while imports carry the module path.
+func (d aelDeclarationPolicy) aelProductionPermits(t *testing.T, module, sourceDir, importPath string) bool {
+	t.Helper()
+	from := d.componentFor(t, sourceDir)
+	toDir := strings.TrimPrefix(importPath, module+"/")
+	to := d.componentFor(t, toDir)
+
+	dependencyPermitted := from.ID == to.ID ||
+		d.allowsEdge(from.ID, to.ID) ||
+		d.allowsLayer(d.layerFor(t, from.Layer), to.Layer)
+
+	constraintDenied := false
+	for _, constraint := range d.Constraints {
+		if constraint.Kind != "forbidden-import" || !constraint.scopesComponent(from.ID) {
+			continue
+		}
+		// includeTests only decides whether *_test.go files are also checked.
+		// A production file is neither a test nor excluded by the other scope
+		// flags, so every matching constraint denies it either way.
+		if constraint.matches(importPath) {
+			constraintDenied = true
+			break
+		}
+	}
+	return dependencyPermitted && !constraintDenied
+}
+
+// TestAELAndArchitectureCheckAgreeOnProductionImports compares the two
+// mechanisms on the same edges. Each row states the expected answer independently
+// of both implementations, then asserts that this package's classifier and the
+// declaration's policy both produce it. A one-sided policy change fails the row.
+func TestAELAndArchitectureCheckAgreeOnProductionImports(t *testing.T) {
 	root := filepath.Join("..", "..")
 	declaration := readAELDeclarationPolicy(t, root)
-
-	// boundaryViolation/CoreProductionDependencyBoundaries: the module-root core
-	// tree may import only itself, so the component owning "core" must sit on a
-	// layer that may depend on nothing else.
-	coreComponent, ok := componentOwningPath(declaration, "core")
-	if !ok {
-		t.Fatal("AEL declares no component owning the module-root core/ tree")
-	}
-	coreLayer, ok := layerPolicy(declaration, coreComponent.Layer)
-	if !ok {
-		t.Fatalf("AEL component %q names layer %q, which the declaration does not define", coreComponent.ID, coreComponent.Layer)
-	}
-	if len(coreLayer.MayDependOn) != 0 {
-		t.Fatalf("AEL layer %q now lets module-root core/ depend on %v; this package's core boundary forbids any such import",
-			coreLayer.ID, coreLayer.MayDependOn)
+	module, err := readModulePath(root)
+	if err != nil {
+		t.Fatalf("read the module path: %v", err)
 	}
 
-	// boundaryViolation: internal sources may not import executable, reference,
-	// example or tooling trees. AEL expresses that by keeping those layers out
-	// of the layer that owns "internal".
-	domainComponent, ok := componentOwningPath(declaration, "internal")
-	if !ok {
-		t.Fatal("AEL declares no component owning the internal/ tree")
+	for _, tc := range []struct {
+		name         string
+		source       string
+		imported     string
+		architecture bool // this package forbids the production import
+		ael          bool // the declaration forbids the production import
+	}{
+		{"core cannot reach a product package", "core/generation", module + "/internal/plugin", true, true},
+		{"core cannot reach the binary", "core/generation", module + "/cmd/tei", true, true},
+		{"core may reach itself", "core/generation", module + "/core/effect", false, false},
+		{"internal cannot reach the binary", "internal/composition", module + "/cmd/tei", true, true},
+		{"internal cannot reach tooling", "internal/semantic", module + "/tools/diagnostics", true, true},
+		{"internal production cannot reach the reference tree", "internal/workspace", module + "/reference/tei-md-graph-reader", true, true},
+		{"internal production cannot reach the examples tree", "internal/workspace", module + "/examples/process-plugin", true, true},
+		{"internal may reach core", "internal/semantic", module + "/core", false, false},
+		{"internal groups are not judged by this shared rule", "internal/plugin", module + "/internal/core", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			edge := importEdge{source: tc.source, path: tc.imported, file: tc.source + "/probe.go"}
+			if got := boundaryViolation(edge, module) != ""; got != tc.architecture {
+				t.Errorf("%s: architecture-check forbids=%v, want %v", tc.name, got, tc.architecture)
+			}
+			if got := !declaration.aelProductionPermits(t, module, tc.source, tc.imported); got != tc.ael {
+				t.Errorf("%s: AEL declaration forbids=%v, want %v; the two mechanisms answer the same question and must not disagree", tc.name, got, tc.ael)
+			}
+		})
 	}
-	domainLayer, ok := layerPolicy(declaration, domainComponent.Layer)
-	if !ok {
-		t.Fatalf("AEL component %q names layer %q, which the declaration does not define", domainComponent.ID, domainComponent.Layer)
-	}
-	for _, forbidden := range []string{"cmd", "tools", "examples", "reference"} {
-		other, declared := layerOfDeclaredComponent(declaration, forbidden)
-		if !declared {
-			continue
-		}
-		if allowsLayer(domainLayer, other) {
-			t.Fatalf("AEL layer %q now lets the internal/ tree depend on layer %q (%s); this package's boundary rules forbid that production import",
-				domainLayer.ID, other, forbidden)
-		}
-	}
+}
 
-	// ProductionImports excludes *_test.go. AEL may permit the domain->
-	// reference edge only because a constraint keeps that allowance out of non
-	// test files; if the constraint loses its explicit includeTests=false, the
-	// two mechanisms stop agreeing on production sources.
-	testScoped := false
-	for _, constraint := range declaration.Constraints {
-		if constraint.Kind != "forbidden-import" {
-			continue
+// TestAELKeepsTheReferenceWitnessTestScoped pins the other half of the
+// agreement: the domain->reference allowed edge exists because a test may read a
+// reference implementation, and a *test file* is legal there. A forbidden-import
+// constraint defaults to checking tests as well, so only an explicit
+// includeTests=false keeps that test witness legal while still denying the
+// production import. If the flag is dropped, AEL starts failing on the witness
+// this package deliberately allows.
+func TestAELKeepsTheReferenceWitnessTestScoped(t *testing.T) {
+	root := filepath.Join("..", "..")
+	declaration := readAELDeclarationPolicy(t, root)
+	for _, want := range []string{"tei/reference", "tei/examples"} {
+		found := false
+		for _, constraint := range declaration.Constraints {
+			if constraint.Kind != "forbidden-import" || !constraint.matches(want) {
+				continue
+			}
+			if constraint.IncludeTests == nil || *constraint.IncludeTests {
+				t.Fatalf("constraint %q no longer excludes test files from the %q ban; a test-only witness would start failing", constraint.ID, want)
+			}
+			found = true
 		}
-		if !strings.HasPrefix(constraint.Import, "tei/reference") {
-			continue
-		}
-		if constraint.IncludeTests != nil && !*constraint.IncludeTests {
-			testScoped = true
+		if !found {
+			t.Fatalf("the declaration has no forbidden-import constraint covering %q; the production answer for that tree would diverge from architecture-check", want)
 		}
 	}
-	if !testScoped {
-		t.Fatal("AEL no longer keeps the reference import out of non-test files with an explicit includeTests=false; this package's production scan would judge a different source set")
+}
+
+// TestAELAgreementGuardFailsClosed keeps the comparison from degrading into
+// skipped rows: an unowned source or target must be an error. It uses the real
+// declaration, so a component that stops owning a path is caught here rather
+// than silently dropping rows above.
+func TestAELAgreementGuardFailsClosed(t *testing.T) {
+	root := filepath.Join("..", "..")
+	declaration := readAELDeclarationPolicy(t, root)
+	module, err := readModulePath(root)
+	if err != nil {
+		t.Fatalf("read the module path: %v", err)
 	}
+	for _, dir := range []string{"core/generation", "internal/semantic", "plugins/reference-order-quote", "tools/repository-architecture-check", "cmd/tei"} {
+		declaration.componentFor(t, dir)
+	}
+	_ = declaration.aelProductionPermits(t, module, "core/generation", module+"/core/effect")
 }
