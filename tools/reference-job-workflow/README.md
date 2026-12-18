@@ -209,6 +209,20 @@ tei run-plan -workspace <fixture> -run-plan monthly_close \
 - jobflow の run は `complete`、step は `succeeded`。DB接続は step の標準出力として観測され、jobflow自身はDBを読み書きしない。
 - **観測していないこと**: 実運用DB、書込み、`-execute` 経路、EKIの実行結果。3行はこの試行のfixtureが作った表である。
 
+## 汎用ワークロードの参照例（map/reduce）
+
+業務バッチ以外にも同じ機構が使えることを示す参照例が `examples/map-reduce/job.json` です。12 個の決定的な数値 shard を `limits.maxParallel=4` で並列に処理し、依存する reduce step が shard の件数を確認して合計を書きます。業務データ・DB・外部 Effect は扱いません。
+
+```text
+go run ./tools/reference-job-workflow/cmd/jobflow run \
+  -spec tools/reference-job-workflow/examples/map-reduce/job.json \
+  -journal /tmp/map-reduce.jsonl -run-dir-root /tmp/map-reduce-runs
+```
+
+- 合計の期待値は `mapreduce_example_test.go` が独立に計算します（example program の自己申告を使いません）。
+- `TestMapReduceResumeCarriesAnAppliedShardAfterAPartialFailure` は、shard が出力を書いた後に失敗したケースを再現します。`-resolve <step>=applied` は前 attempt の宣言出力の観測と現在の再観測が一致するときだけ引き継ぎ、成功の受領記録が無いことを「未適用」とみなしません。
+- ここで示すのは DAG・bounded parallel・journal・出力証拠・再開の参照実装上の動作です。分散 worker、複数 host の排他、EKI の実行結果、科学計算や生成AI処理の実運用性能は主張しません。
+- **未実装の制約**: carried step の出力は前 attempt の run directory に残ります。再開した attempt の `{{runDir}}` は新しい試行のディレクトリを指すため、carry された出力を後続 step が `{{runDir}}` 経由で読む経路はありません（例の resume 試験は単一 shard で、この制約を跨がない）。試行を跨ぐ成果物の参照は未設計です。
 ## この版で未実施のこと
 
 - EKI Task の実行完了・結果 body の受領・業務結果への昇格（受理の観測まで。`eki-control` を起動しての 202 は上で実測済み）
