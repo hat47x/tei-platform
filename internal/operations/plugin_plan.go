@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 
 	"tei/internal/core"
@@ -14,14 +13,14 @@ import (
 	"tei/internal/plugin"
 )
 
-// PluginPlanSchemaVersion identifies a read-only plugin management plan (#4377).
-// It is a plan, not an application: nothing here changes a Source, a setting, a
-// data byte or an Artifact.
-const PluginPlanSchemaVersion = "tei.plugin-management.plan/v0"
+// PluginPlanSchemaVersion identifies the read-only plan projection. Removing
+// install and snapshot fields changes the wire contract; keep this generation
+// distinct rather than silently reshaping v0 records.
+const PluginPlanSchemaVersion = "tei.plugin-management.plan/v1"
 
-// The closed action set. There is deliberately no "apply": applying a plan is a
-// separate, qualified operation owned by #2550/#2553, and a plan that could
-// apply itself would let a read collapse into a write.
+// The closed read-only preview vocabulary. There is deliberately no "apply":
+// selection changes are explicit Source edits using the existing Writer paths,
+// not a privilege the plan conveys.
 const (
 	PlanActionDisable     = "disable"
 	PlanActionRemove      = "remove"
@@ -29,7 +28,6 @@ const (
 	PlanActionConvertData = "convert-data"
 	PlanActionUpdate      = "update"
 	PlanActionEnable      = "enable"
-	PlanActionInstall     = "install"
 )
 
 // PlanActions returns the closed set in report order. `tei commands` advertises
@@ -38,7 +36,6 @@ func PlanActions() []string {
 	return []string{
 		PlanActionDisable, PlanActionRemove, PlanActionDeleteData,
 		PlanActionConvertData, PlanActionUpdate, PlanActionEnable,
-		PlanActionInstall,
 	}
 }
 
@@ -57,10 +54,9 @@ func IsPlanAction(action string) bool {
 // internal/plugin/management because that package transitively imports net,
 // which the operation boundary forbids (dependency_test.go). A cmd/tei test
 // pins the overlapping codes byte-equal to management so the two vocabularies
-// cannot drift. The codes that are genuinely new to planning (contract
-// mismatch, a dependent that must be stopped, an irreversible data change and
-// a tampered plan) have no resolver counterpart and therefore no
-// PLUGIN_RESOLVE_* mapping.
+// cannot drift. The genuinely new planning codes (contract mismatch, a dependent
+// that must be stopped and an irreversible data change) have no resolver
+// counterpart and therefore no PLUGIN_RESOLVE_* mapping.
 const (
 	PlanReasonPluginNotDeclared         = "plugin-not-declared"
 	PlanReasonEnvNotSelected            = "env-not-selected"
@@ -73,12 +69,6 @@ const (
 	PlanReasonSourceFingerprintMismatch = "source-fingerprint-mismatch"
 	PlanReasonDependentMustBeStopped    = "dependent-must-be-stopped"
 	PlanReasonIrreversibleOperation     = "irreversible-operation"
-	PlanReasonPlanTampered              = "plan-tampered"
-	// PlanReasonIncomingSignatureRefused means the incoming package's signature
-	// was asked about and refused. The bytes are still canonical, so the
-	// refusal reason cannot be folded into a byte-level refusal: what makes the
-	// package unusable is the answer the signature check gave, not the bytes.
-	PlanReasonIncomingSignatureRefused = "incoming-signature-refused"
 )
 
 // planResolverCodeByReason is the single table mapping a plan reason code to
@@ -86,8 +76,8 @@ const (
 // internal/plugin/diagnostics.go) it corresponds to. It mirrors the management
 // mapping and lives here, once, so the two vocabularies cannot both claim to be
 // the reason. A plan reason with no resolver counterpart (a data change, a
-// contract mismatch found by comparing a lock to its declaration, a tampered
-// plan) maps to the empty string and carries no resolver code.
+// contract mismatch found by comparing a lock to its declaration) maps to the
+// empty string and carries no resolver code.
 var planResolverCodeByReason = map[string]string{
 	PlanReasonVersionUnsupported:   plugin.DiagnosticNoCompatiblePlugin,
 	PlanReasonDependencyCycle:      plugin.DiagnosticDependencyCycle,
@@ -143,14 +133,11 @@ type PlanRequested struct {
 	Environment string `json:"environment"`
 }
 
-// PlanSnapshot is the fact set the plan was made from. An applier rechecks it
-// before applying and changes nothing when one field has moved (#2550).
+// PlanSnapshot is the fact set a read-only preview was made from. A separate
+// recheck compares it but never applies the preview (#2550).
 type PlanSnapshot struct {
-	// SettingsVersion is nil: TEI has no settings store yet (#4378), and a
-	// fabricated value would make every recheck look current.
-	SettingsVersion        *string `json:"settingsVersion"`
-	DeclarationFingerprint string  `json:"declarationFingerprint"`
-	SourceFingerprint      string  `json:"sourceFingerprint,omitempty"`
+	DeclarationFingerprint string `json:"declarationFingerprint"`
+	SourceFingerprint      string `json:"sourceFingerprint,omitempty"`
 	// SourceFingerprintProvenance names where SourceFingerprint came from.
 	// Without it a recheck cannot rebuild the same fact: the same field carries
 	// either the manifest's digest or a supplied Source Index's digest, and a
@@ -166,11 +153,6 @@ type PlanSnapshot struct {
 	TargetLockFingerprint string `json:"targetLockFingerprint,omitempty"`
 	// Permission is "unknown": a plan reads declarations, not a live grant.
 	Permission string `json:"permission"`
-	// Incoming is present only when the plan was made from an incoming package
-	// (install). It carries what the plan was made from and what trust material
-	// was asked about, so an applier can recheck both. The trust facts are
-	// facts about the question and its answer, never a permission.
-	Incoming *PlanIncoming `json:"incoming,omitempty"`
 }
 
 // The closed set of provenances SourceFingerprint can have. A caller that
@@ -184,22 +166,6 @@ const (
 	// of a Source Index file the caller supplied.
 	SourceFingerprintProvenanceSourceIndex = "source-index"
 )
-
-// PlanIncoming is the incoming-package half of the snapshot.
-type PlanIncoming struct {
-	// DefinitionFingerprint is the definition fingerprint the package declares.
-	DefinitionFingerprint string `json:"definitionFingerprint,omitempty"`
-	// ArtifactDigest is the digest of the bytes actually read (the same value
-	// package verification reports as bytesDigest), so a recheck can tell the
-	// exact bytes apart from a different package with the same definition.
-	ArtifactDigest string            `json:"artifactDigest,omitempty"`
-	Trust          PlanIncomingTrust `json:"trust"`
-}
-
-// PlanIncomingTrust is the trust facts the plan recorded. It is the shared
-// projection every entry that reports trust facts uses, so the words are
-// learned once.
-type PlanIncomingTrust = plugin.PackageTrustFacts
 
 // PlanUpdateDiff is the before/after separation an update plan returns. Each
 // field is a separate fact so a caller can tell a contract change from a mere
@@ -216,8 +182,8 @@ type PlanUpdateDiff struct {
 	DependencyChanged bool   `json:"dependencyChanged"`
 }
 
-// Plan is the whole read-only proposal. Nothing is changed until a separate,
-// qualified applier accepts it.
+// Plan is the whole read-only preview. It changes no Source; a person makes
+// any selected change by editing the existing environment declaration.
 type Plan struct {
 	SchemaVersion string `json:"schemaVersion"`
 	Action        string `json:"action"`
@@ -225,20 +191,17 @@ type Plan struct {
 
 	Requested PlanRequested `json:"requested"`
 
-	Candidates           []string `json:"candidates"`
-	Additional           []string `json:"additional"`
-	Unchanged            []string `json:"unchanged"`
-	OptionalFeaturesLost []string `json:"optionalFeaturesLost"`
-	// OptionalFeaturesGained is what the environment gains when the plan adds a
-	// plugin to the selection (enable, install). Losing and gaining are
-	// separate fields: a caller that reads one mixed field cannot tell which
-	// way the change goes.
-	OptionalFeaturesGained        []string       `json:"optionalFeaturesGained"`
-	OptionalDependencyNotModelled bool           `json:"optionalDependencyNotModelled"`
-	Unresolved                    []string       `json:"unresolved"`
-	Cycles                        []string       `json:"cycles"`
-	Conflicts                     []PlanConflict `json:"conflicts"`
-	Reasons                       []PlanReason   `json:"reasons"`
+	Candidates []string `json:"candidates"`
+	Additional []string `json:"additional"`
+	Unchanged  []string `json:"unchanged"`
+	// OptionalFeaturesGained is what the environment gains when an unselected
+	// declared plugin is added to the preview selection. Losing and gaining
+	// remain separate fields: a caller must know the direction of each change.
+	OptionalFeaturesGained []string       `json:"optionalFeaturesGained"`
+	Unresolved             []string       `json:"unresolved"`
+	Cycles                 []string       `json:"cycles"`
+	Conflicts              []PlanConflict `json:"conflicts"`
+	Reasons                []PlanReason   `json:"reasons"`
 
 	ConfirmationRequired bool     `json:"confirmationRequired"`
 	RestartRequired      []string `json:"restartRequired"`
@@ -273,12 +236,9 @@ type PluginPlanInput struct {
 	Lock *plugin.Lock
 	// TargetLock is the target resolved plugin lock; required by update.
 	TargetLock *plugin.Lock
-	// Incoming is the verified SB-1 package an install plan would add. It must
-	// carry Verified: a plan is never built from bytes the verifier refused.
-	Incoming *plugin.PackageVerification
-	// SourceFingerprint is the Workspace/Source fingerprint the plan was read
-	// at, when the caller has one. It rides in the snapshot so an applier can
-	// detect a Source that moved after the plan.
+	// SourceFingerprint is the Workspace/Source fingerprint the preview was read
+	// at, when the caller has one. It rides in the snapshot so recheck can
+	// identify when the observed Source later moves.
 	SourceFingerprint string
 	// SourceFingerprintProvenance names where SourceFingerprint came from
 	// (SourceFingerprintProvenanceManifest or
@@ -435,10 +395,9 @@ func (g declaredGraph) findCycle(subset map[string]bool) []string {
 	return nil
 }
 
-// PluginPlan derives a read-only plan. It never writes, never starts a plugin,
-// never grants permission and never mutates its input: every definition is
-// worked on through a deep copy, so the caller's World is byte-identical after
-// the call.
+// PluginPlan derives a read-only preview. It never edits a selection, writes a
+// lock, starts a plugin or grants permission, and never mutates input: every
+// definition is worked on through a deep copy.
 func PluginPlan(in PluginPlanInput) (Plan, error) {
 	if !IsPlanAction(in.Action) {
 		return Plan{}, &InvalidPlanActionError{Action: in.Action}
@@ -453,22 +412,20 @@ func PluginPlan(in PluginPlanInput) (Plan, error) {
 	plugins := clonePlugins(in.Plugins)
 
 	plan := Plan{
-		SchemaVersion:                 PluginPlanSchemaVersion,
-		Action:                        in.Action,
-		Environment:                   string(env.ID),
-		Requested:                     PlanRequested{Action: in.Action, Plugin: string(in.Plugin), Environment: string(env.ID)},
-		Candidates:                    []string{},
-		Additional:                    []string{},
-		Unchanged:                     []string{},
-		OptionalFeaturesLost:          []string{},
-		OptionalFeaturesGained:        []string{},
-		OptionalDependencyNotModelled: true,
-		Unresolved:                    []string{},
-		Cycles:                        []string{},
-		Conflicts:                     []PlanConflict{},
-		Reasons:                       []PlanReason{},
-		RestartRequired:               []string{},
-		RegenerationRequired:          []string{},
+		SchemaVersion:          PluginPlanSchemaVersion,
+		Action:                 in.Action,
+		Environment:            string(env.ID),
+		Requested:              PlanRequested{Action: in.Action, Plugin: string(in.Plugin), Environment: string(env.ID)},
+		Candidates:             []string{},
+		Additional:             []string{},
+		Unchanged:              []string{},
+		OptionalFeaturesGained: []string{},
+		Unresolved:             []string{},
+		Cycles:                 []string{},
+		Conflicts:              []PlanConflict{},
+		Reasons:                []PlanReason{},
+		RestartRequired:        []string{},
+		RegenerationRequired:   []string{},
 		// disable/remove/update never touch a data byte; delete-data and
 		// convert-data do, and are marked below.
 		SourcesPreserved:        true,
@@ -479,24 +436,29 @@ func PluginPlan(in PluginPlanInput) (Plan, error) {
 		NotModelled:             planNotModelled(in.Action),
 	}
 	plan.Snapshot = PlanSnapshot{
-		SettingsVersion:             nil,
 		DeclarationFingerprint:      declarationFingerprint(plugins),
 		SourceFingerprint:           in.SourceFingerprint,
 		SourceFingerprintProvenance: in.SourceFingerprintProvenance,
 		Permission:                  "unknown",
 	}
-	// The incoming package is not part of the declarations, so its fingerprint
-	// and byte digest must ride in the snapshot or an applier cannot tell that
-	// the bytes changed after the plan. The trust facts are recorded the same
-	// way: what was asked, and what it answered.
-	if in.Action == PlanActionInstall && in.Incoming != nil {
-		plan.Snapshot.Incoming = planIncomingFacts(in.Incoming)
-	}
-
 	catalog := plugin.Catalog{Plugins: plugins, Bundles: in.Bundles}
 	g := buildGraph(plugins)
-	active := activePluginIDs(catalog, env, plugins)
-	runtimeKind := runtimeKindByID(plugins)
+	active, resolvedSelection, selectionErr := activePluginIDs(catalog, env, plugins)
+	// The selection can be unresolved while planning the remaining literal row
+	// graph. Only carry runtime facts for a fully resolved selection; do not let
+	// declaration order stand in for a selected version.
+	var resolvedIdentities []plugin.Identity
+	if selectionErr == nil {
+		resolvedIdentities = resolvedSelection.Plugins
+	}
+	runtimeKind := runtimeKindByResolvedIdentities(plugins, resolvedIdentities)
+	if selectionErr != nil {
+		// The literal-row fallback can still yield stop/data candidates, but a
+		// failed environment resolution cannot tell us which version is active.
+		// Conservatively require a restart for an ID if any declaration could be
+		// builtin; a missing restart is less safe than an extra restart request.
+		runtimeKind = possibleBuiltinRuntimeByID(plugins)
+	}
 
 	// Duplicate declarations are a conflict the resolver also refuses; name it
 	// here so the plan distinguishes it from a cycle or a missing dependency.
@@ -522,13 +484,9 @@ func PluginPlan(in PluginPlanInput) (Plan, error) {
 	case PlanActionDeleteData, PlanActionConvertData:
 		planDataChange(&plan, g, active, runtimeKind, in.Plugin, in.Action)
 	case PlanActionUpdate:
-		planUpdate(&plan, g, active, runtimeKind, plugins, in)
+		planUpdate(&plan, g, active, plugins, in)
 	case PlanActionEnable:
-		planEnable(&plan, active, catalog, env, plugins, in.Plugin)
-	case PlanActionInstall:
-		if err := planInstall(&plan, active, catalog, env, in); err != nil {
-			return Plan{}, err
-		}
+		planEnable(&plan, active, resolvedSelection, selectionErr, catalog, env, plugins, in.Plugin)
 	}
 
 	if in.Lock != nil {
@@ -539,8 +497,9 @@ func PluginPlan(in PluginPlanInput) (Plan, error) {
 	// An update is made from two locks. The diff describes what those two said,
 	// so the target lock rides in the snapshot the same way the current one
 	// does: a recheck that did not rebuild it would vouch for a diff that no
-	// longer describes the facts.
-	if in.TargetLock != nil {
+	// longer describes the facts. Other actions do not consume or snapshot a
+	// target lock.
+	if in.Action == PlanActionUpdate && in.TargetLock != nil {
 		if fp, err := plugin.EnvironmentLockFingerprint(*in.TargetLock, env.ID); err == nil {
 			plan.Snapshot.TargetLockFingerprint = fp
 		}
@@ -550,45 +509,65 @@ func PluginPlan(in PluginPlanInput) (Plan, error) {
 	return plan, nil
 }
 
-// planEnable plans returning a declared-but-unselected plugin to the
-// environment's selection: the inverse of disable. The answer comes from the
-// same scoped resolution the resolver and the lock use, so what enable joins is
-// what running with it selected would actually resolve.
-func planEnable(plan *Plan, active map[string]bool, catalog plugin.Catalog, env environment.Environment, plugins []plugin.Definition, target core.CanonicalID) {
+// planEnable previews returning an unselected, declared plugin to the
+// environment's selection. Already-resolved direct or Bundle selections are
+// no-ops before version analysis; otherwise the existing resolver picks within
+// one explicit/unique compatible major. This changes no Source.
+func planEnable(plan *Plan, active map[string]bool, currentResolution plugin.ResolvedSet, selectionErr error, catalog plugin.Catalog, env environment.Environment, plugins []plugin.Definition, target core.CanonicalID) {
 	tid := string(target)
 	refuse := func(reason PlanReason) {
 		plan.Reasons = append(plan.Reasons, reason)
 	}
-	var definition plugin.Definition
-	found := false
+	var definitions []plugin.Definition
 	for _, p := range plugins {
-		if string(p.ID) == tid {
-			definition = p
-			found = true
-			break
+		if p.ID == target {
+			definitions = append(definitions, p)
 		}
 	}
-	if !found {
+	if len(definitions) == 0 {
 		refuse(planReason(PlanReasonPluginNotDeclared, tid, "plugin "+tid+" is not declared"))
 		return
 	}
-	if active[tid] {
-		refuse(planReason(PlanReasonEnvNotSelected, tid, "plugin "+tid+" is already active in this environment"))
+	if selectionErr != nil {
+		// The resolver refused the current selection (possibly while expanding an
+		// unrelated Bundle); the error-path fallback IDs are not a successful
+		// resolution and cannot make any enable request an apparent no-op.
+		appendResolveFailureReasons(plan, selectionErr, target)
 		return
 	}
+	if active[tid] {
+		// The resolver has already confirmed a direct row, Bundle expansion or
+		// transitive dependency; report no proposed change or version choice.
+		plan.Unchanged = append(plan.Unchanged, tid)
+		return
+	}
+	major := 0
+	for _, definition := range definitions {
+		parsed, err := plugin.ParseVersion(definition.Version)
+		if err != nil || parsed[0] < 1 {
+			message := fmt.Sprintf("select %s at one valid compatible major; declaration version %q is not supported", tid, definition.Version)
+			refuse(planReason(PlanReasonVersionUnsupported, tid, message))
+			return
+		}
+		if major == 0 {
+			major = parsed[0]
+			continue
+		}
+		if major != parsed[0] {
+			refuse(planReason(PlanReasonVersionUnsupported, tid,
+				"select "+tid+" at one explicit compatible major; declarations span multiple majors"))
+			return
+		}
+	}
 	// The selection the enable would produce: this environment plus the target
-	// at the major it declares.
+	// at its single declared major. If several versions share that major, the
+	// existing resolver's normal highest-compatible-version rule selects them.
 	withTarget := env
 	withTarget.Plugins = append(append([]environment.ExtensionRequirement(nil), env.Plugins...),
-		environment.ExtensionRequirement{ID: target, CompatibleMajor: declaredMajor(definition.Version)})
+		environment.ExtensionRequirement{ID: target, CompatibleMajor: major})
 	resolved, err := catalog.ResolveEnvironmentScoped(withTarget)
 	if err != nil {
-		for _, diagnostic := range plugin.ResolveDiagnostics(err) {
-			refuse(planReason(PlanReasonDependencyUnresolved, string(diagnostic.Subject), diagnostic.Message))
-		}
-		if len(plan.Reasons) == 0 {
-			refuse(planReason(PlanReasonDependencyUnresolved, tid, err.Error()))
-		}
+		appendResolveFailureReasons(plan, err, target)
 		return
 	}
 	var additional []string
@@ -602,78 +581,46 @@ func planEnable(plan *Plan, active map[string]bool, catalog plugin.Catalog, env 
 	plan.Additional = additional
 	plan.Unchanged = unchangedFrom(active, append(additional, tid))
 	// The capability set the selection gains, from the same resolution.
-	current, _ := catalog.ResolveEnvironmentScoped(env)
-	plan.OptionalFeaturesGained = capabilityGained(current, resolved)
-	plan.RestartRequired = builtinCandidates(append(additional, tid), runtimeKindByID(plugins))
+	plan.OptionalFeaturesGained = capabilityGained(currentResolution, resolved)
+	plan.RestartRequired = builtinCandidates(append(additional, tid), runtimeKindByResolvedIdentities(plugins, resolved.Plugins))
 	plan.ConfirmationRequired = true
-}
-
-// planInstall plans adding a verified package from outside the Workspace to the
-// environment. The package is never added silently: the plan reports what the
-// selection would resolve with it present, and refuses an identity the
-// Workspace already declares.
-func planInstall(plan *Plan, active map[string]bool, catalog plugin.Catalog, env environment.Environment, in PluginPlanInput) error {
-	incoming := in.Incoming
-	if incoming == nil || !incoming.Verified || incoming.Definition == nil {
-		return fmt.Errorf("install plan requires a verified package: the plan is never built from bytes the verifier refused")
-	}
-	tid := string(incoming.Definition.ID)
-	refuse := func(reason PlanReason) {
-		plan.Reasons = append(plan.Reasons, reason)
-	}
-	// A signature that was asked about and refused is not a byte-level refusal:
-	// the bytes are canonical, and what makes the package unusable is the answer
-	// the signature check gave. A signature nobody asked about is not a refusal
-	// either — the plan is made as before and publisher-signature stays in the
-	// ceiling, so skipping the question never reads as passing or failing it.
-	if incoming.Signature != nil && incoming.Signature.Status != plugin.SignatureVerified {
-		refuse(planReason(PlanReasonIncomingSignatureRefused, tid,
-			"the incoming package's signature was checked and refused; the plan is not built under a refused signature"))
-		return nil
-	}
-	for _, p := range catalog.Plugins {
-		if string(p.ID) == tid {
-			refuse(planReason(PlanReasonPlanTampered, tid, "plugin "+tid+" is already declared at "+p.Version+"; install would repeat the declaration"))
-			return nil
-		}
-	}
-	augmented := plugin.Catalog{
-		Plugins: append(append([]plugin.Definition(nil), catalog.Plugins...), *incoming.Definition),
-		Bundles: append([]plugin.Bundle(nil), catalog.Bundles...),
-	}
-	withIncoming := env
-	withIncoming.Plugins = append(append([]environment.ExtensionRequirement(nil), env.Plugins...),
-		environment.ExtensionRequirement{ID: incoming.Definition.ID, CompatibleMajor: declaredMajor(incoming.Definition.Version)})
-	resolved, err := augmented.ResolveEnvironmentScoped(withIncoming)
-	if err != nil {
-		for _, diagnostic := range plugin.ResolveDiagnostics(err) {
-			refuse(planReason(PlanReasonDependencyUnresolved, string(diagnostic.Subject), diagnostic.Message))
-		}
-		if len(plan.Reasons) == 0 {
-			refuse(planReason(PlanReasonDependencyUnresolved, tid, err.Error()))
-		}
-		return nil
-	}
-	var additional []string
-	for _, ident := range resolved.Plugins {
-		if !active[string(ident.ID)] {
-			additional = append(additional, string(ident.ID))
-		}
-	}
-	sort.Strings(additional)
-	plan.Candidates = append([]string{tid}, additional...)
-	plan.Additional = additional
-	plan.Unchanged = unchangedFrom(active, append(additional, tid))
-	current, _ := catalog.ResolveEnvironmentScoped(env)
-	plan.OptionalFeaturesGained = capabilityGained(current, resolved)
-	plan.RestartRequired = builtinCandidates(append(additional, tid), runtimeKindByID(augmented.Plugins))
-	plan.ConfirmationRequired = true
-	return nil
 }
 
 // capabilityGained names the capability keys the new resolution carries that
 // the current one does not. Losing and gaining are separate facts in separate
 // fields.
+func appendResolveFailureReasons(plan *Plan, err error, fallback core.CanonicalID) {
+	diagnostics := plugin.ResolveDiagnostics(err)
+	for _, diagnostic := range diagnostics {
+		code := PlanReasonDependencyUnresolved
+		switch diagnostic.Code {
+		case plugin.DiagnosticNoCompatiblePlugin, plugin.DiagnosticNoCompatibleBundle:
+			code = PlanReasonVersionUnsupported
+		case plugin.DiagnosticIncompatibleTransitive:
+			code = PlanReasonContractIncompatible
+		case plugin.DiagnosticDependencyCycle:
+			code = PlanReasonDependencyCycle
+		}
+		plan.Reasons = append(plan.Reasons,
+			planReasonWithResolverCode(code, diagnostic.Code, string(diagnostic.Subject), diagnostic.Message))
+	}
+	if len(diagnostics) == 0 {
+		// This fallback is not a resolver diagnostic. Do not invent a resolver
+		// code just because the generic plan reason has a legacy mapping.
+		plan.Reasons = append(plan.Reasons,
+			planReasonWithResolverCode(PlanReasonDependencyUnresolved, "", string(fallback), err.Error()))
+	}
+}
+
+func planReasonWithResolverCode(code, resolverCode, subject, message string) PlanReason {
+	return PlanReason{
+		Code:         code,
+		ResolverCode: resolverCode,
+		Subject:      subject,
+		Message:      message,
+	}
+}
+
 func capabilityGained(current, resolved plugin.ResolvedSet) []string {
 	held := map[string]bool{}
 	for _, rc := range current.Capabilities {
@@ -691,21 +638,6 @@ func capabilityGained(current, resolved plugin.ResolvedSet) []string {
 
 func capabilityKeyString(rc plugin.ResolvedCapability) string {
 	return string(rc.Capability.Kind) + " " + string(rc.Capability.ID)
-}
-
-// declaredMajor returns the major of a declared version string. An
-// unparseable version yields 0, which the resolver treats as no constraint on
-// the major — the same leniency the environment selection itself shows.
-func declaredMajor(version string) int {
-	dot := strings.IndexByte(version, '.')
-	if dot <= 0 {
-		return 0
-	}
-	major, err := strconv.Atoi(version[:dot])
-	if err != nil {
-		return 0
-	}
-	return major
 }
 
 // planStopClosure computes the candidate set for disable/remove: the target
@@ -801,7 +733,7 @@ func planDataChange(plan *Plan, g declaredGraph, active map[string]bool, runtime
 
 // planUpdate compares the current and target locks for one plugin and separates
 // the change kinds. It never claims a hot apply.
-func planUpdate(plan *Plan, g declaredGraph, active map[string]bool, runtimeKind map[string]string, plugins []plugin.Definition, in PluginPlanInput) {
+func planUpdate(plan *Plan, g declaredGraph, active map[string]bool, plugins []plugin.Definition, in PluginPlanInput) {
 	tid := string(in.Plugin)
 	if !g.declared[tid] {
 		plan.Reasons = append(plan.Reasons, planReason(PlanReasonPluginNotDeclared, tid, "plugin "+tid+" is not declared"))
@@ -857,8 +789,9 @@ func planUpdate(plan *Plan, g declaredGraph, active map[string]bool, runtimeKind
 	if changed {
 		plan.Candidates = []string{tid}
 		// A static Go single binary loads a plugin in-process: a changed plugin
-		// is not live until the host restarts. Never claim a hot apply.
-		if runtimeKind[tid] == string(plugin.RuntimeBuiltin) {
+		// is not live until the host restarts. Resolve the target lock's exact
+		// version instead of inferring runtime from another catalog version.
+		if hasBuiltinRuntimeForVersion(plugins, in.Plugin, tgt.Version) {
 			plan.RestartRequired = []string{tid}
 		}
 		// Regeneration is required only when the build inputs moved.
@@ -869,26 +802,12 @@ func planUpdate(plan *Plan, g declaredGraph, active map[string]bool, runtimeKind
 	plan.Unchanged = unchangedFrom(active, plan.Candidates)
 }
 
-// VerifyPlan rechecks a plan's digest. It returns plan-tampered when the stored
-// digest does not match the plan content, so an applier refuses a plan whose
-// bytes moved after it was produced. It is read-only.
-func VerifyPlan(plan Plan) []string {
-	if plan.Digest == "" {
-		return []string{PlanReasonPlanTampered}
-	}
-	if planDigest(plan) != plan.Digest {
-		return []string{PlanReasonPlanTampered}
-	}
-	return nil
-}
-
 // finishPlan sorts every list and computes the digest, so the same input yields
-// byte-identical JSON and a tampered plan is detectable.
+// byte-identical JSON and the record is bound to its own content.
 func finishPlan(plan *Plan) {
 	plan.Candidates = sortedUnique(plan.Candidates)
 	plan.Additional = sortedUnique(plan.Additional)
 	plan.Unchanged = sortedUnique(plan.Unchanged)
-	plan.OptionalFeaturesLost = sortedUnique(plan.OptionalFeaturesLost)
 	plan.OptionalFeaturesGained = sortedUnique(plan.OptionalFeaturesGained)
 	plan.Unresolved = sortedUnique(plan.Unresolved)
 	plan.Cycles = sortedUnique(plan.Cycles)
@@ -919,7 +838,6 @@ func finishPlan(plan *Plan) {
 	plan.Candidates = nonNilStrings(plan.Candidates)
 	plan.Additional = nonNilStrings(plan.Additional)
 	plan.Unchanged = nonNilStrings(plan.Unchanged)
-	plan.OptionalFeaturesLost = nonNilStrings(plan.OptionalFeaturesLost)
 	plan.OptionalFeaturesGained = nonNilStrings(plan.OptionalFeaturesGained)
 	plan.Unresolved = nonNilStrings(plan.Unresolved)
 	plan.Cycles = nonNilStrings(plan.Cycles)
@@ -931,7 +849,7 @@ func finishPlan(plan *Plan) {
 }
 
 // planDigest hashes the plan content with the digest field cleared, so a change
-// to any candidate changes the digest and a mismatch names a tampered plan.
+// to any candidate changes the plan's content fingerprint.
 func planDigest(plan Plan) string {
 	plan.Digest = ""
 	raw, err := json.Marshal(plan)
@@ -942,51 +860,34 @@ func planDigest(plan Plan) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-// planIncomingFacts builds the snapshot's record of the incoming package. It
-// records what the plan was made from (definition fingerprint and the digest of
-// the bytes actually read) and the trust questions that were asked.
-//
-// The trust record separates the question from the answer on purpose:
-// "not-asked" is a record of a question nobody asked, so an applier cannot read
-// a plan made without trust material as one made under a verified signature.
-func planIncomingFacts(incoming *plugin.PackageVerification) *PlanIncoming {
-	return &PlanIncoming{
-		DefinitionFingerprint: incoming.DefinitionFingerprint,
-		ArtifactDigest:        incoming.BytesDigest,
-		Trust:                 plugin.ProjectPackageTrustFacts(incoming.Signature),
-	}
-}
-
 func planAuthorityLimits() []string {
 	return []string{
-		"plugin-plan is read-only; it applies nothing and grants no permission",
+		"plugin-plan is a read-only preview; it writes no Source, setting, lock, data or Artifact",
+		"a plan never applies or authorizes a change; a person edits the existing environment.tei Source and uses the existing shared-lock writer",
+		"a no-op has no reason: no environment row needs to be added to change the existing Source",
 		"a restart is required to load an updated plugin; hot-apply is not claimed",
-		"confirmation does not apply the plan; applying is a separate qualified operation",
 		"optional dependencies are not modelled; optional feature loss is not captured",
-		"a verified signature is not a permission to install; it records that the signature question was answered, and publisher trust stays the caller's",
 	}
 }
 func planNotModelled(action string) []string {
-	base := []string{
-		"install", "enable", "settings-version", "invocation", "effect", "optional-dependency",
-	}
+	base := []string{"invocation", "effect"}
 	if action == PlanActionDeleteData || action == PlanActionConvertData {
 		base = append(base, "retained-data")
 	}
 	return base
 }
 
-// activePluginIDs returns the plugin ids resolved for the environment. It reuses
-// the existing resolver exactly once; when the resolver refuses (a cycle or a
-// version conflict elsewhere) it falls back to the declared selections so the
-// plan can still name the target, and the graph analysis reports the refusal.
-func activePluginIDs(catalog plugin.Catalog, env environment.Environment, plugins []plugin.Definition) map[string]bool {
+// activePluginIDs returns the IDs selected by direct Plugin or Bundle rows and
+// their declared transitive dependencies. It uses the existing resolution when
+// that succeeds, and the literal row graph only as the error-path fallback.
+func activePluginIDs(catalog plugin.Catalog, env environment.Environment, plugins []plugin.Definition) (map[string]bool, plugin.ResolvedSet, error) {
 	active := map[string]bool{}
-	if resolved, err := catalog.ResolveEnvironmentScoped(env); err == nil {
+	resolved, resolveErr := catalog.ResolveEnvironmentScoped(env)
+	if resolveErr == nil {
 		for _, ident := range resolved.Plugins {
 			active[string(ident.ID)] = true
 		}
-		return active
+		return active, resolved, nil
 	}
 	selected := map[string]bool{}
 	for _, req := range env.Plugins {
@@ -1024,9 +925,11 @@ func activePluginIDs(catalog plugin.Catalog, env environment.Environment, plugin
 			}
 		}
 	}
-	return active
+	return active, plugin.ResolvedSet{}, resolveErr
 }
 
+// multipleProviderConflicts reports provider overlap in the current selected
+// environment. It does not include any prospective enable target.
 func multipleProviderConflicts(catalog plugin.Catalog, env environment.Environment, plugins []plugin.Definition) []PlanConflict {
 	resolved, err := catalog.ResolveEnvironmentScoped(env)
 	if err != nil {
@@ -1142,12 +1045,49 @@ func builtinCandidates(candidates []string, runtimeKind map[string]string) []str
 	return out
 }
 
-func runtimeKindByID(plugins []plugin.Definition) map[string]string {
-	out := map[string]string{}
-	for _, p := range plugins {
-		out[string(p.ID)] = string(p.Runtime.Kind)
+func runtimeKindByResolvedIdentities(plugins []plugin.Definition, identities []plugin.Identity) map[string]string {
+	out := make(map[string]string, len(identities))
+	for _, ident := range identities {
+		selected, ok := exactPlugin(plugins, ident.ID, ident.Version)
+		if !ok {
+			continue
+		}
+		out[string(ident.ID)] = string(selected.Runtime.Kind)
 	}
 	return out
+}
+
+func possibleBuiltinRuntimeByID(plugins []plugin.Definition) map[string]string {
+	out := make(map[string]string, len(plugins))
+	for _, definition := range plugins {
+		id := string(definition.ID)
+		if definition.Runtime.Kind == plugin.RuntimeBuiltin {
+			// Resolution failed, so the selected version is unknown. If any
+			// declaration can run in-process, report the conservative restart need.
+			out[id] = string(plugin.RuntimeBuiltin)
+			continue
+		}
+		if _, alreadyBuiltin := out[id]; !alreadyBuiltin {
+			out[id] = string(definition.Runtime.Kind)
+		}
+	}
+	return out
+}
+
+func hasBuiltinRuntimeForVersion(plugins []plugin.Definition, id core.CanonicalID, version string) bool {
+	found, builtin := false, false
+	for _, definition := range plugins {
+		if definition.ID != id || definition.Version != version {
+			continue
+		}
+		found = true
+		if definition.Runtime.Kind == plugin.RuntimeBuiltin {
+			builtin = true
+		}
+	}
+	// A malformed duplicate pin may disagree about runtime. Be conservative:
+	// if any matching declaration is builtin, request the restart.
+	return found && builtin
 }
 
 func unchangedFrom(active map[string]bool, candidates []string) []string {

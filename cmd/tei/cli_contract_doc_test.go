@@ -18,7 +18,7 @@ func contractDocTableRows(t *testing.T) map[string]string {
 	if err != nil {
 		t.Fatalf("read the CLI JSON contract: %v", err)
 	}
-	row := regexp.MustCompile("(?m)^\\| `([^|]+?)` \\| `(tei\\.cli\\.[^`]+)` \\|")
+	row := regexp.MustCompile("(?m)^\\| `([^|]+?)` \\| `(tei\\.cli\\.[^`]+)`(?:（[^|]*）)? \\|")
 	rows := map[string]string{}
 	for _, match := range row.FindAllStringSubmatch(string(body), -1) {
 		rows[strings.TrimSpace(match[1])] = match[2]

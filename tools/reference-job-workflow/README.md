@@ -71,7 +71,7 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-observe -submission <run>/
 
 パス・引数・環境値に使えるのは次の閉じた集合だけです。未知の `{{...}}` は拒否します。
 
-`{{runKey}}` `{{runDir}}` `{{baseDir}}` `{{stepID}}` `{{attempt}}` `{{specRevision}}` `{{businessDate}}`
+`{{runKey}}` `{{runDir}}` `{{artifactDir}}` `{{baseDir}}` `{{stepID}}` `{{attempt}}` `{{specRevision}}` `{{businessDate}}`
 
 ### 相対パス
 
@@ -222,7 +222,8 @@ go run ./tools/reference-job-workflow/cmd/jobflow run \
 - 合計の期待値は `mapreduce_example_test.go` が独立に計算します（example program の自己申告を使いません）。
 - `TestMapReduceResumeCarriesAnAppliedShardAfterAPartialFailure` は、shard が出力を書いた後に失敗したケースを再現します。`-resolve <step>=applied` は前 attempt の宣言出力の観測と現在の再観測が一致するときだけ引き継ぎ、成功の受領記録が無いことを「未適用」とみなしません。
 - ここで示すのは DAG・bounded parallel・journal・出力証拠・再開の参照実装上の動作です。分散 worker、複数 host の排他、EKI の実行結果、科学計算や生成AI処理の実運用性能は主張しません。
-- **未実装の制約**: carried step の出力は前 attempt の run directory に残ります。再開した attempt の `{{runDir}}` は新しい試行のディレクトリを指すため、carry された出力を後続 step が `{{runDir}}` 経由で読む経路はありません（例の resume 試験は単一 shard で、この制約を跨がない）。試行を跨ぐ成果物の参照は未設計です。
+- **試行を跨ぐ出力**: `{{artifactDir}}` は同じ run key の全 attempt で同じディレクトリ（`runs/<runKey>/artifacts`）を指します。carried step が前 attempt で書いた宣言出力を、再開した attempt の後続 step がこの placeholder 経由で読めます。例の shard と reduce は `{{artifactDir}}` を使うため、失敗した shard を `applied` として引き継いだ後も reduce が12 shard を読めます。
+  - 注意: 同じ attempt でも retry は同じ場所へ書き換えます。effect step の証拠保持はこの placeholder ではなく、journal の観測記録と `verify` の再観測に依存します。既存出力と異なる byte を書く step を再実行すると、carry は `OUTPUT_CHANGED` で拒否されます。
 ## この版で未実施のこと
 
 - EKI Task の実行完了・結果 body の受領・業務結果への昇格（受理の観測まで。`eki-control` を起動しての 202 は上で実測済み）
