@@ -251,6 +251,20 @@ export const WORKBENCH_RECIPES_COMPOSITION_APPLICATION_CLOSURE = Object.freeze({
   'reference/tei-studio-workbench/presentation.ts': 'd798173a5457d0f2e1e03356ed7d556b0b562e31',
 });
 
+// #8911: settings projection lifetime and its fail-closed Reader. The prior
+// composition pin stays immutable; the new source and its regression tests
+// are named explicitly rather than permitting an arbitrary checkout.
+// Supersedes the unmerged #8911 candidate after the secret-mark type review.
+export const WORKBENCH_SETTINGS_SCOPE_HEAD = 'd2a2796b1c3e2508881d489e15eac3eebc89775b';
+export const WORKBENCH_SETTINGS_SCOPE_MAIN_BLOB = '8554577dba3b05f7a3343e38febc44fbc48606cb';
+export const WORKBENCH_SETTINGS_SCOPE_CLOSURE = Object.freeze({
+  ...WORKBENCH_RECIPES_COMPOSITION_APPLICATION_CLOSURE,
+  'reference/tei-studio-workbench/settings-design-view.ts': '3fd7dd3150dc17e734421b763b9855d2bdf6024a',
+  'reference/tei-studio-workbench/settings-design-view.test.mjs': '6e6109317866fa86914c7852a1381f3b54cc7bb6',
+  'reference/tei-studio-workbench/responses.wiring-contract.test.mjs': 'c7373679800040244576fecbda5a6703a5080248',
+  'reference/tei-studio-workbench/responses.workspace-switch.test.mjs': 'bc9e633d22f5612cc3349932e1640f86366872a5',
+});
+
 export const WORKBENCH_PINS = Object.freeze([
   Object.freeze({head: WORKBENCH_HEAD, mainBlob: WORKBENCH_MAIN_BLOB,
     commandHead: '26f47772ed49f5c4a9e1c50026c335783bc5e153',
@@ -435,6 +449,13 @@ export const WORKBENCH_PINS = Object.freeze([
     responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
     graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
     closureBlobs: WORKBENCH_RECIPES_COMPOSITION_APPLICATION_CLOSURE}),
+  Object.freeze({head: WORKBENCH_SETTINGS_SCOPE_HEAD,
+    mainBlob: WORKBENCH_SETTINGS_SCOPE_MAIN_BLOB,
+    commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
+    commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
+    responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
+    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    closureBlobs: WORKBENCH_SETTINGS_SCOPE_CLOSURE}),
 ]);
 const graphImport = 'import { mountReadonlyGraph } from "../tei-studio-graph/graph.ts";\n';
 const commandImport = 'import { mountCommandPanel } from "../tei-studio-command/command.ts";\n';
