@@ -4,9 +4,11 @@ import (
 	"archive/zip"
 	"bytes"
 	"database/sql"
+	"encoding/xml"
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -135,15 +137,59 @@ func TestReadValuesReachTheMediaFromRealPostgres(t *testing.T) {
 	}
 
 	sheet := workbookSheetText(t, []byte(workbook.stdout))
-	for _, want := range []string{"1001", "1002", "1003", "12500.00", "8300.00", "6200.00"} {
-		if !strings.Contains(sheet, want) {
-			t.Fatalf("the workbook does not carry the seeded value %q:\n%s", want, sheet)
-		}
+	// The declarations prepend the row key to the five Query columns.
+	// The seed and ORDER BY fix the three data rows in descending date order.
+	// Inspect the actual worksheet structure, not just substrings: the
+	// declared read bounds must include the amount, and each amount must
+	// belong to its own order (as text with both decimal digits).
+	var parsed struct {
+		Dimension struct {
+			Ref string `xml:"ref,attr"`
+		} `xml:"dimension"`
+		Rows []struct {
+			Number int `xml:"r,attr"`
+			Cells  []struct {
+				Ref  string `xml:"r,attr"`
+				Type string `xml:"t,attr"`
+				Text string `xml:"is>t"`
+			} `xml:"c"`
+		} `xml:"sheetData>row"`
 	}
-	// The decimal keeps the text the database returned: 12500.00 must not
-	// become 12500 or 12500.0.
-	if strings.Contains(sheet, "12500.0<") && !strings.Contains(sheet, "12500.00") {
-		t.Fatalf("a decimal was reformatted in the workbook:\n%s", sheet)
+	if err := xml.Unmarshal([]byte(sheet), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if want := "A1:F" + strconv.Itoa(len(parsed.Rows)); parsed.Dimension.Ref != want {
+		t.Fatalf("worksheet dimension = %q, want %q", parsed.Dimension.Ref, want)
+	}
+	wantRows := [][4]string{
+		{"1001", "11", "draft", "12500.00"},
+		{"1002", "12", "draft", "8300.00"},
+		{"1003", "13", "draft", "6200.00"},
+	}
+	matched := 0
+	for _, row := range parsed.Rows {
+		cells := row.Cells
+		if len(cells) == 0 || (cells[0].Text != "1001" && cells[0].Text != "1002" && cells[0].Text != "1003") {
+			continue
+		}
+		if matched >= len(wantRows) || len(cells) != 6 {
+			t.Fatalf("unexpected data row: %+v", cells)
+		}
+		for i, cell := range cells {
+			if want := string(rune('A'+i)) + strconv.Itoa(row.Number); cell.Ref != want {
+				t.Fatalf("cell reference = %q, want %q", cell.Ref, want)
+			}
+		}
+		want := wantRows[matched]
+		if cells[0].Text != want[0] || cells[1].Text != want[0] ||
+			cells[2].Text != want[1] || cells[4].Text != want[2] ||
+			cells[5].Text != want[3] || cells[5].Type != "inlineStr" {
+			t.Fatalf("data row %d = %+v, want order/customer/status/amount %v", matched, cells, want)
+		}
+		matched++
+	}
+	if matched != len(wantRows) {
+		t.Fatalf("matched %d seeded rows, want %d", matched, len(wantRows))
 	}
 	page := pdfPageText(t, []byte(pdf.stdout))
 	for _, want := range []string{"1001", "12500.00"} {
