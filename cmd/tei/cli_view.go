@@ -90,6 +90,10 @@ type cliViewReport struct {
 	WorldFingerprint       string                `json:"worldFingerprint,omitempty"`
 	SourceIndexFingerprint string                `json:"sourceIndexFingerprint,omitempty"`
 	Error                  *cliInspectionFailure `json:"error,omitempty"`
+	// Coverage is the three-valued acquisition statement (#6346). A read that
+	// FAILED establishes nothing, so its answer is "unestablished" - the spec
+	// puts a read failure inside that value, not inside "a part was read".
+	Coverage string `json:"coverage,omitempty"`
 	// Workspace identifies which Workspace the view was read from (#3455).
 	Workspace *workspace.WorkspaceIdentity `json:"workspace,omitempty"`
 }
@@ -623,6 +627,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 				return fail("INVALID_ARGUMENT", err.Error(), 2)
 			}
 			if err != nil {
+				report.Coverage = "unestablished"
 				return fail("VIEW_EXECUTION_FAILED", err.Error(), 1)
 			}
 			report.OK = true
@@ -658,6 +663,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 			return fail("INVALID_ARGUMENT", err.Error(), 2)
 		}
 		if err != nil {
+			report.Coverage = "unestablished"
 			return fail("VIEW_EXECUTION_FAILED", err.Error(), 1)
 		}
 		report.OK = true
