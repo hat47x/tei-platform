@@ -112,6 +112,134 @@ func TestDecodeVerificationCasesRefusesAFileItCannotUse(t *testing.T) {
 	}
 }
 
+func TestDecodeVerificationCasesRefusesRepeatedObjectMembers(t *testing.T) {
+	const prefix = `{"schemaVersion":"tei.cli.target-verification/v0","cases":[`
+	for _, one := range []struct {
+		name string
+		raw  string
+	}{
+		{"schema", `{"schemaVersion":"tei.cli.target-verification/v0","schemaVersion":"tei.cli.target-verification/v0","cases":[{"name":"a","expect":{"r":"satisfied"}}]}`},
+		{"case field", prefix + `{"name":"a","name":"b","expect":{"r":"satisfied"}}]}`},
+		{"record different values", prefix + `{"name":"a","record":{"q":"1","q":"0"},"expect":{"r":"satisfied"}}]}`},
+		{"record same value", prefix + `{"name":"a","record":{"q":null,"q":null},"expect":{"r":"undecided"}}]}`},
+		{"expect different answers", prefix + `{"name":"a","expect":{"r":"not-satisfied","r":"satisfied"}}]}`},
+		{"expect same answer", prefix + `{"name":"a","expect":{"r":"satisfied","r":"satisfied"}}]}`},
+		{"escaped member", prefix + `{"name":"a","record":{"q":"1","\u0071":"0"},"expect":{"r":"satisfied"}}]}`},
+	} {
+		t.Run(one.name, func(t *testing.T) {
+			_, err := DecodeVerificationCases(strings.NewReader(one.raw))
+			if err == nil || !strings.Contains(err.Error(), "declared more than once") {
+				t.Fatalf("error=%v, want a repeated JSON object member refusal", err)
+			}
+		})
+	}
+}
+
+// Malformed Unicode must not turn distinct record or expectation keys into
+// one replacement character before the verifier can detect the collision.
+func TestDecodeVerificationCasesRefusesMalformedUnicode(t *testing.T) {
+	const prefix = `{"schemaVersion":"tei.cli.target-verification/v0","cases":[{"name":"a",`
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"high surrogate record key", prefix + `"record":{"\uD800":"old","\uFFFD":"new"},"expect":{"r":"satisfied"}}]}`, "unpaired Unicode surrogate"},
+		{"low surrogate expectation key", prefix + `"expect":{"\uFFFD":"not-satisfied","\uDC00":"satisfied"}}]}`, "unpaired Unicode surrogate"},
+		{"high surrogate literal replacement", prefix + `"record":{"\uD800":"old","�":"new"},"expect":{"r":"satisfied"}}]}`, "unpaired Unicode surrogate"},
+		{"invalid UTF-8 record key", prefix + `"record":{"` + string([]byte{0xff}) + `":"old","�":"new"},"expect":{"r":"satisfied"}}]}`, "not valid UTF-8"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := DecodeVerificationCases(strings.NewReader(tc.raw))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error=%v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestDecodeVerificationCasesKeepsValidUnicodeScalars(t *testing.T) {
+	cases := decodeCases(t, `{"schemaVersion":"tei.cli.target-verification/v0","cases":[
+		{"name":"pair and replacement","record":{"\uD83D\uDE00":"pair","\uFFFD":"replacement"},"expect":{"r":"satisfied"}},
+		{"name":"replacement alone","expect":{"�":"undecided"}}
+	]}`)
+	if len(cases.Cases) != 2 {
+		t.Fatalf("decoded unexpected cases: %+v", cases)
+	}
+	record := cases.Cases[0].Record
+	if len(record) != 2 || record["😀"] == nil || *record["😀"] != "pair" ||
+		record["�"] == nil || *record["�"] != "replacement" ||
+		len(cases.Cases[1].Expect) != 1 || cases.Cases[1].Expect["�"] != "undecided" {
+		t.Fatalf("decoded unexpected cases: %+v", cases)
+	}
+}
+
+func TestDecodeVerificationCasesKeepsObjectMemberScopeAndCase(t *testing.T) {
+	cases := decodeCases(t, `{"schemaVersion":"tei.cli.target-verification/v0","cases":[
+		{"name":"a","record":{"q":"1","Q":"2","r":null},"expect":{"r":"satisfied"}},
+		{"name":"b","record":{"q":"3"},"expect":{"r":"undecided"}}
+	]}`)
+	if len(cases.Cases) != 2 || len(cases.Cases[0].Record) != 3 ||
+		cases.Cases[0].Record["q"] == nil || *cases.Cases[0].Record["q"] != "1" ||
+		cases.Cases[0].Record["Q"] == nil || *cases.Cases[0].Record["Q"] != "2" ||
+		cases.Cases[1].Record["q"] == nil || *cases.Cases[1].Record["q"] != "3" {
+		t.Fatalf("decoded unexpected cases: %+v", cases)
+	}
+}
+
+func TestDecodeVerificationCasesRefusesRepeatedStructFieldAliases(t *testing.T) {
+	const prefix = `{"schemaVersion":"tei.cli.target-verification/v0","cases":[`
+	for _, one := range []struct {
+		name string
+		raw  string
+	}{
+		{"schema", `{"schemaVersion":"tei.cli.target-verification/v0","SCHEMAVERSION":"tei.cli.target-verification/v0","cases":[{"name":"a","expect":{"r":"satisfied"}}]}`},
+		{"cases", `{"schemaVersion":"tei.cli.target-verification/v0","cases":[],"Cases":[{"name":"a","expect":{"r":"satisfied"}}]}`},
+		{"case name", prefix + `{"name":"a","Name":"b","expect":{"r":"satisfied"}}]}`},
+		{"record overwrite", prefix + `{"name":"a","record":{"q":null},"Record":{"q":"5"},"expect":{"r":"satisfied"}}]}`},
+		{"expect overwrite", prefix + `{"name":"a","expect":{"r":"not-satisfied"},"EXPECT":{"r":"satisfied"}}]}`},
+		{"expect merge", prefix + `{"name":"a","expect":{"r":"satisfied"},"Expect":{"s":"undecided"}}]}`},
+		{"Unicode alias", prefix + `{"name":"a","expect":{"r":"satisfied"},"\u0045XPECT":{"r":"satisfied"}}]}`},
+		{"Unicode long s in schema", `{"schemaVersion":"old","\u017fchemaVersion":"tei.cli.target-verification/v0","cases":[{"name":"a","expect":{"r":"satisfied"}}]}`},
+		{"Unicode long s in cases", `{"schemaVersion":"tei.cli.target-verification/v0","cases":[],"ca\u017fes":[{"name":"a","expect":{"r":"satisfied"}}]}`},
+	} {
+		t.Run(one.name, func(t *testing.T) {
+			_, err := DecodeVerificationCases(strings.NewReader(one.raw))
+			if err == nil || !strings.Contains(err.Error(), "case-folded alias") {
+				t.Fatalf("error=%v, want a struct field alias refusal", err)
+			}
+		})
+	}
+}
+
+func TestDecodeVerificationCasesKeepsSingleStructAliases(t *testing.T) {
+	cases := decodeCases(t, `{"SCHEMAVERSION":"tei.cli.target-verification/v0","Cases":[
+		{"Name":"a","Record":{"q":"1","Q":"2"},"EXPECT":{"r":"satisfied","R":"undecided"}}
+	]}`)
+	one := cases.Cases[0]
+	if len(cases.Cases) != 1 || one.Name != "a" || len(one.Record) != 2 ||
+		one.Record["q"] == nil || *one.Record["q"] != "1" ||
+		one.Record["Q"] == nil || *one.Record["Q"] != "2" ||
+		len(one.Expect) != 2 || one.Expect["r"] != "satisfied" || one.Expect["R"] != "undecided" {
+		t.Fatalf("decoded unexpected cases: %+v", cases)
+	}
+}
+
+func TestDecodeVerificationCasesKeepsUnicodeStructAliasesAndIDs(t *testing.T) {
+	cases := decodeCases(t, `{"\u017fchemaVersion":"tei.cli.target-verification/v0","ca\u017fes":[
+		{"name":"a","record":{"s":"1","\u017f":"2"},"expect":{"s":"satisfied","\u017f":"undecided"}}
+	]}`)
+	if len(cases.Cases) != 1 {
+		t.Fatalf("decoded unexpected cases: %+v", cases)
+	}
+	one := cases.Cases[0]
+	if len(one.Record) != 2 || one.Record["s"] == nil || *one.Record["s"] != "1" ||
+		one.Record["ſ"] == nil || *one.Record["ſ"] != "2" ||
+		len(one.Expect) != 2 || one.Expect["s"] != "satisfied" || one.Expect["ſ"] != "undecided" {
+		t.Fatalf("decoded unexpected case: %+v", one)
+	}
+}
+
 // The three words a generated application prints are stated once: a caller's
 // case file, the answer parser and the comparison all read the same three.
 func TestAnswerWordsAreTheThreeWordsTheApplicationPrints(t *testing.T) {
@@ -239,5 +367,40 @@ func TestVerifyCasesRefusesAnExpectationThisRunDidNotLower(t *testing.T) {
 	_, err := VerifyCases([]Rule{{ID: "sales.order_line.quantity_positive"}}, answersFor(t, nil), cases)
 	if err == nil || !strings.Contains(err.Error(), "did not lower") {
 		t.Fatalf("error=%v", err)
+	}
+}
+
+func TestDecodeVerificationCasesKeepsEmptyRecordMember(t *testing.T) {
+	cases := decodeCases(t, `{"schemaVersion":"tei.cli.target-verification/v0","cases":[
+		{"name":"a","record":{"":"extra","q":"5","literal":"\\uD800"},"expect":{"r":"satisfied"}}
+	]}`)
+	record := cases.Cases[0].Record
+	if len(record) != 3 || record[""] == nil || *record[""] != "extra" ||
+		record["q"] == nil || *record["q"] != "5" ||
+		record["literal"] == nil || *record["literal"] != `\uD800` {
+		t.Fatalf("record changed: %+v", record)
+	}
+	raw, err := cases.Cases[0].RecordJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]*string
+	if err := json.Unmarshal(raw, &decoded); err != nil || decoded[""] == nil || *decoded[""] != "extra" {
+		t.Fatalf("record JSON lost the extra key: %s, %v", raw, err)
+	}
+}
+
+func TestDecodeVerificationCasesRefusesEmptyMemberCollisionsAndExpectations(t *testing.T) {
+	const prefix = `{"schemaVersion":"tei.cli.target-verification/v0","cases":[{"name":"a",`
+	for _, tc := range []struct {
+		raw  string
+		want string
+	}{
+		{prefix + `"record":{"":"old","":"new"},"expect":{"r":"satisfied"}}]}`, "declared more than once"},
+		{prefix + `"expect":{"":"satisfied"}}]}`, "unnamed Rule"},
+	} {
+		if _, err := DecodeVerificationCases(strings.NewReader(tc.raw)); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("error=%v, want %q", err, tc.want)
+		}
 	}
 }
