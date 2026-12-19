@@ -473,6 +473,7 @@ func helpText(fs *flag.FlagSet, command string) string {
 			var args targetReadersArgs
 			writeFlagHelp(&out, targetReadersFlagSet(&args), command, nil)
 			fmt.Fprintf(&out, "\nlists the readers a Workspace declares: each ID, the query it reads, the\ndatabase it belongs to, the inputs it takes and the Attributes it fills.\n`tei target -reader` takes one of these IDs.\n\n`tei target` refuses a generation that finds more than one fitting reader and\nnames the candidates; this command answers what those candidates are, without\nopening the Workspace's files by hand.\n\nlisting what a Workspace declares does not choose one, does not prove the SQL\nruns against a database, and is not Owner acceptance.\n")
+			fmt.Fprint(&out, "\nheaderDetailRelation, when present, names the relation of the resolved\nheader-detail binding, not whether all rows are read. Use tei target -plan\nwith the chosen reader to check which rules would be lowered.\n")
 			return out.String()
 		}
 		if command == "external-call" {

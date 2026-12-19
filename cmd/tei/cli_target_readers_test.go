@@ -3,8 +3,11 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -193,5 +196,131 @@ func TestTargetReadersRejectsBadArguments(t *testing.T) {
 	}
 	if envelope.Error == nil || envelope.Error.Code != resultCodeWorkspaceLoadFailed {
 		t.Fatalf("an absent Workspace did not report a load failure: %+v", envelope.Error)
+	}
+}
+
+// The two shipped readers return the same Attributes. The date-filtered reader
+// is only partial, but it still has a declared header-detail Relation. Removing
+// the other reader's binding must not remove it from the listing or select it.
+func TestTargetReadersReportHeaderDetailRelationWithoutQualifyingTheRead(t *testing.T) {
+	const firstID = "sales_core/sales_core.order_line/find_by_order/sql/postgres"
+	const filteredID = "sales_core/sales_core.order_line/find_by_order_from_day/sql/postgres"
+	const relation = "sales.order.lines"
+	const rule = "sales.order.lines.line_number_unique"
+	const relationKey = "headerDetailRelation"
+	const applications = "applications/order-entry"
+	const binding = "realizations/header-detail/order-lines.tei"
+	const pattern = "patterns/order-lines.tei"
+	source := filepath.Join("..", "..", "reference", "workspace")
+	binary := sharedCLIBinary(t)
+
+	list := func(t *testing.T, root string) []map[string]json.RawMessage {
+		t.Helper()
+		got := runCLIProcessWithStreams(t, binary, "target-readers", "-workspace", root)
+		var envelope struct {
+			SchemaVersion string `json:"schemaVersion"`
+			OK            bool
+			Mode          string
+			Result        struct {
+				Readers  []map[string]json.RawMessage
+				Boundary string
+			}
+		}
+		if err := json.Unmarshal([]byte(got.stdout), &envelope); err != nil || got.code != 0 ||
+			!envelope.OK || envelope.Mode != "declared" || envelope.SchemaVersion != "tei.cli.target-readers/v0" {
+			t.Fatalf("expected a successful declaration listing: %d %s %v", got.code, got.stdout, err)
+		}
+		if !strings.Contains(envelope.Result.Boundary, "does not choose one") ||
+			!strings.Contains(envelope.Result.Boundary, "does not prove the SQL runs") {
+			t.Fatalf("listing must not claim selection or runtime authority: %q", envelope.Result.Boundary)
+		}
+		return envelope.Result.Readers
+	}
+	plan := func(t *testing.T, root, reader string, wantExit int) {
+		t.Helper()
+		dest := filepath.Join(t.TempDir(), "app")
+		got := runCLIProcessWithStreams(t, binary, "target", "-workspace", root, "-out", dest,
+			"-no-checkout", "-plan", "-reader", reader, "-rule", rule)
+		var envelope targetEnvelope
+		if err := json.Unmarshal([]byte(got.stdout), &envelope); err != nil || got.code != wantExit {
+			t.Fatalf("unexpected target plan: %d %s %v", got.code, got.stdout, err)
+		}
+		if wantExit == 0 {
+			if !envelope.OK || envelope.Result.Reader != reader || envelope.Result.Plan == nil ||
+				!envelope.Result.Plan.ReadOnly || len(envelope.Result.Rules) != 1 || envelope.Result.Rules[0].ID != rule {
+				t.Fatalf("expected a read-only plan for the rule with the named reader: %s", got.stdout)
+			}
+		} else if envelope.OK || envelope.Error == nil ||
+			envelope.Error.Code != resultCodeTargetRuleNotLowerable || !strings.Contains(envelope.Error.Message, "covering "+relation+" ") {
+			t.Fatalf("expected the reader-specific plan refusal: %s", got.stdout)
+		}
+		if _, err := os.Lstat(dest); !os.IsNotExist(err) {
+			t.Fatalf("a plan must not create the destination: %v", err)
+		}
+	}
+	quoted := func(value string) string { return strconv.Quote(value) }
+	initial := list(t, source)
+	if len(initial) != 2 || string(initial[0]["id"]) != quoted(firstID) ||
+		string(initial[1]["id"]) != quoted(filteredID) ||
+		!bytes.Equal(initial[0]["attributes"], initial[1]["attributes"]) {
+		t.Fatalf("expected two different readers with the same Attributes in ID order: %+v", initial)
+	}
+	for i, id := range []string{firstID, filteredID} {
+		if string(initial[i][relationKey]) != quoted(relation) {
+			t.Fatalf("reader %s did not report its declared header-detail Relation: %s", id, initial[i][relationKey])
+		}
+		plan(t, source, id, 0)
+	}
+	for _, mode := range []string{"missing binding", "ambiguous binding", "unknown relation"} {
+		t.Run(mode, func(t *testing.T) {
+			root := t.TempDir()
+			copyTreeForDestination(t, source, root)
+			app := filepath.Join(root, applications)
+			switch mode {
+			case "missing binding":
+				if err := os.Remove(filepath.Join(app, binding)); err != nil {
+					t.Fatal(err)
+				}
+			case "ambiguous binding":
+				// Identity is the application and Pattern. A second Pattern can
+				// legitimately name the same query, which makes the Reader's
+				// target alone insufficient to select its binding.
+				for _, path := range []string{binding, pattern} {
+					p := filepath.Join(app, path)
+					raw, err := os.ReadFile(p)
+					if err != nil {
+						t.Fatal(err)
+					}
+					duplicate := bytes.ReplaceAll(raw, []byte("order_entry.order_lines"), []byte("order_entry.order_lines_alternate"))
+					if err := os.WriteFile(filepath.Join(filepath.Dir(p), "order-lines-alternate.tei"), duplicate, 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			case "unknown relation":
+				p := filepath.Join(app, pattern)
+				raw, err := os.ReadFile(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, bytes.ReplaceAll(raw, []byte(relation), []byte("sales.order.missing")), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				got := runCLIProcessWithStreams(t, binary, "target-readers", "-workspace", root)
+				var envelope targetReadersEnvelope
+				if err := json.Unmarshal([]byte(got.stdout), &envelope); err != nil || got.code != 1 ||
+					envelope.OK || envelope.Error == nil || envelope.Error.Code != resultCodeValidationFailed ||
+					!strings.Contains(envelope.Error.Message, "UNKNOWN_APPLICATION_PATTERN_RELATION") || len(envelope.Result.Readers) != 0 {
+					t.Fatalf("the undeclared relation must be refused before listing readers: %d %s %v", got.code, got.stdout, err)
+				}
+				return
+			}
+			want := []map[string]json.RawMessage{maps.Clone(initial[0]), initial[1]}
+			delete(want[0], relationKey)
+			if got := list(t, root); !reflect.DeepEqual(got, want) {
+				t.Fatalf("only the unresolved reader's Relation should disappear; the IDs, order and all other fields must stay the same: %+v", got)
+			}
+			plan(t, root, firstID, 2)
+			plan(t, root, filteredID, 0)
+		})
 	}
 }
