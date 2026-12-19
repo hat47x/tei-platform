@@ -29,7 +29,8 @@ import (
 //
 //	0 committed    "submitted order N operation=ID"
 //	0 replayed     "already submitted order N operation=ID"
-//	3 not-committed "not submitted order N (denied|resource-conflict)"
+//	3 not-committed "not submitted order N (denied|resource-conflict)"; for
+//	                lookup-order, "cannot confirm submission for order N"
 //	4 uncertain    "unconfirmed order N; run lookup-order N"
 //	5 failed       "failed order N"
 //	6 not-recorded "no record for order N"
@@ -80,8 +81,13 @@ func cliOrderRun(ctx context.Context, caller submit.Caller, args []string, stdou
 	} else {
 		out, err = caller.Lookup(ctx, grant, cliIntent(id))
 	}
+	lookup := args[0] == "lookup-order"
 	if errors.Is(err, submit.ErrIntentRejected) {
-		fmt.Fprintf(stdout, "not submitted order %d (rejected)\n", id)
+		if lookup {
+			fmt.Fprintf(stdout, "cannot confirm submission for order %d\n", id)
+		} else {
+			fmt.Fprintf(stdout, "not submitted order %d (rejected)\n", id)
+		}
 		return cliExitNotCommitted
 	}
 	if err != nil {
@@ -96,6 +102,11 @@ func cliOrderRun(ctx context.Context, caller submit.Caller, args []string, stdou
 		fmt.Fprintf(stdout, "already submitted order %d operation=%s\n", id, out.OperationID)
 		return cliExitOK
 	case submit.NotCommitted:
+		if lookup {
+			// A refused lookup says nothing about an earlier submit.
+			fmt.Fprintf(stdout, "cannot confirm submission for order %d\n", id)
+			return cliExitNotCommitted
+		}
 		fmt.Fprintf(stdout, "not submitted order %d (%s)\n", id, out.Status)
 		return cliExitNotCommitted
 	case submit.Uncertain:
