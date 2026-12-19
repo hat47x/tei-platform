@@ -46,6 +46,9 @@ func ApplyPostgresWithFreshObservation(ctx context.Context, definition Definitio
 	if err != nil {
 		return err
 	}
+	if err := validateHistoryChangeTargets(diff); err != nil {
+		return err
+	}
 
 	observation, err := observe(ctx)
 	if err != nil {
