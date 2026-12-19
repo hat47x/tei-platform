@@ -318,3 +318,86 @@ func TestResolveReviewsStatesItsAuthorityLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveReviewsHandlesConflictedHeaderFields(t *testing.T) {
+	base, ours, theirs := mergeFixture(), mergeFixture(), mergeFixture()
+	base.ModelID, base.Name, base.Description = "base-model", "Base name", "Base description"
+	ours.ModelID, ours.Name, ours.Description = "ours-model", "Ours name", "Ours description"
+	theirs.ModelID, theirs.Name, theirs.Description = "theirs-model", "Theirs name", "Theirs description"
+	merge := MergeModels(base, ours, theirs)
+	if merge.Status != MergeStatusConflicted || len(merge.Conflicts) != 3 ||
+		merge.Merged.ModelID != "base-model" || merge.Merged.Name != "Base name" || merge.Merged.Description != "Base description" {
+		t.Fatalf("unresolved header must retain base: %+v", merge)
+	}
+	for _, tc := range []struct {
+		choice, id, name, description string
+		applied, unresolved           int
+	}{
+		{ReviewChoiceKeepOurs, "ours-model", "Ours name", "Ours description", 3, 0},
+		{ReviewChoiceKeepTheirs, "theirs-model", "Theirs name", "Theirs description", 3, 0},
+		{ReviewChoiceOmit, "base-model", "Base name", "Base description", 3, 0},
+		{ReviewChoiceDefer, "base-model", "Base name", "Base description", 0, 3},
+		{"", "base-model", "Base name", "Base description", 0, 3},
+	} {
+		t.Run(tc.choice, func(t *testing.T) {
+			var reviews []MergeReview
+			if tc.choice != "" {
+				reviews = []MergeReview{{Reviewer: "reviewer", Decisions: []ReviewDecision{
+					{Category: DiffCategoryModel, ID: "modelId", Choice: tc.choice},
+					{Category: DiffCategoryModel, ID: "name", Choice: tc.choice},
+					{Category: DiffCategoryModel, ID: "description", Choice: tc.choice},
+				}}}
+			}
+			aggregation, err := AggregateReviews(merge, reviews)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resolution, err := ResolveReviews(merge, ours, theirs, aggregation)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := resolution.Resolved; got.ModelID != tc.id || got.Name != tc.name || got.Description != tc.description {
+				t.Fatalf("resolved header = %+v, want %q / %q / %q", got, tc.id, tc.name, tc.description)
+			}
+			if len(resolution.Applied) != tc.applied || len(resolution.Unresolved) != tc.unresolved {
+				t.Fatalf("applied=%+v unresolved=%+v", resolution.Applied, resolution.Unresolved)
+			}
+			for _, applied := range resolution.Applied {
+				if applied.Category != DiffCategoryModel || applied.Choice != tc.choice {
+					t.Fatalf("unexpected applied review: %+v", applied)
+				}
+			}
+		})
+	}
+
+	t.Run("mixed-choices", func(t *testing.T) {
+		aggregation, err := AggregateReviews(merge, []MergeReview{{Reviewer: "reviewer", Decisions: []ReviewDecision{
+			{Category: DiffCategoryModel, ID: "modelId", Choice: ReviewChoiceKeepOurs},
+			{Category: DiffCategoryModel, ID: "name", Choice: ReviewChoiceKeepTheirs},
+			{Category: DiffCategoryModel, ID: "description", Choice: ReviewChoiceOmit},
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		resolution, err := ResolveReviews(merge, ours, theirs, aggregation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := resolution.Resolved; got.ModelID != "ours-model" || got.Name != "Theirs name" || got.Description != "Base description" {
+			t.Fatalf("mixed header choices resolved to %+v", got)
+		}
+		if len(resolution.Applied) != 3 || len(resolution.Unresolved) != 0 {
+			t.Fatalf("applied=%+v unresolved=%+v", resolution.Applied, resolution.Unresolved)
+		}
+		want := map[string]string{"modelId": ReviewChoiceKeepOurs, "name": ReviewChoiceKeepTheirs, "description": ReviewChoiceOmit}
+		for _, applied := range resolution.Applied {
+			if applied.Category != DiffCategoryModel || want[applied.ID] != applied.Choice {
+				t.Fatalf("unexpected applied review: %+v", applied)
+			}
+			delete(want, applied.ID)
+		}
+		if len(want) != 0 {
+			t.Fatalf("missing applied choices: %+v", want)
+		}
+	})
+}
