@@ -164,7 +164,7 @@ var requiredSettingSheetColumns = []SettingSheetColumn{
 
 // settingMarkOptions is the closed set of key=value options a settings mark
 // may carry.
-var settingMarkOptions = []string{"owner", "refresh"}
+var settingMarkOptions = []string{"owner", "refresh", "database"}
 
 func settingMarkOptionsText() string {
 	parts := make([]string, 0, len(settingMarkOptions))
@@ -205,17 +205,19 @@ type SettingRow struct {
 // SettingSheetAuthoring is one parsed settings table. Spans are byte ranges of
 // the entire document.
 type SettingSheetAuthoring struct {
-	Sheet   core.CanonicalID
-	Owner   SettingOwner
-	Refresh SettingRefresh
+	Sheet         core.CanonicalID
+	Owner         SettingOwner
+	Refresh       SettingRefresh
+	DatabaseAlias core.LocalName
 	// Rows are the declared settings in table order. The order is the design's,
 	// and it is kept: a sheet is one definition, and its rows are not sorted
 	// behind the author's back.
 	Rows []SettingRow
 
-	SheetSpan   Anchor
-	OwnerSpan   Anchor
-	RefreshSpan Anchor
+	SheetSpan    Anchor
+	OwnerSpan    Anchor
+	RefreshSpan  Anchor
+	DatabaseSpan Anchor
 }
 
 // settingSpanError reports a problem at a byte range that was already resolved.
@@ -232,7 +234,7 @@ func ParseSettingsTable(table MarkdownTable) (SettingSheetAuthoring, error) {
 	}
 	words := table.Words
 	if len(words) == 0 || words[0].Text != "settings" {
-		return out, markError("unknown tei mark; a settings table is marked <!-- tei: settings <name> [owner=<owner>] [refresh=<when>] -->")
+		return out, markError("unknown tei mark; a settings table is marked <!-- tei: settings <name> [owner=<owner>] [refresh=<when>] [database=<alias>] -->")
 	}
 	if len(words) < 2 {
 		return out, markError("a settings mark must name the sheet it defines")
@@ -276,10 +278,20 @@ func ParseSettingsTable(table MarkdownTable) (SettingSheetAuthoring, error) {
 					"settings refresh %q is not a refresh; %s", value, settingRefreshHelp))
 			}
 			out.Refresh, out.RefreshSpan = refresh, word.Anchor
+		case "database":
+			alias, err := core.ParseLocalName(value)
+			if err != nil {
+				return out, cellError(word, fmt.Sprintf("settings database must name an Application database alias: %v", err))
+			}
+			out.DatabaseAlias, out.DatabaseSpan = alias, word.Anchor
 		default:
 			return out, cellError(word, fmt.Sprintf(
 				"settings mark has no option named %q; a settings mark takes %s", name, settingMarkOptionsText()))
 		}
+	}
+
+	if out.DatabaseAlias != "" && out.Owner != SettingOwnerOperation {
+		return out, settingSpanError(out.DatabaseSpan, "database= applies only to owner=operation settings")
 	}
 
 	columns := map[SettingSheetColumn]int{}
