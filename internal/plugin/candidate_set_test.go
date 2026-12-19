@@ -9,6 +9,23 @@ import (
 	"tei/internal/plugin"
 )
 
+func mustResolveCandidates(t *testing.T, definition plugin.Definition, catalog plugin.Catalog, requirement *plugin.CapabilityRequirement) plugin.CandidateSet {
+	t.Helper()
+	got, err := plugin.ResolveCandidates(definition, catalog, requirement)
+	if err != nil {
+		t.Fatalf("ResolveCandidates(%+v): %v", requirement, err)
+	}
+	return got
+}
+
+func TestCandidateSetRejectsAnUnknownCapabilityKind(t *testing.T) {
+	requirement := plugin.CapabilityRequirement{Kind: "operator", ID: "database.memo", Optional: true}
+	got, err := plugin.ResolveCandidates(plugin.Definition{}, plugin.Catalog{}, &requirement)
+	if err == nil || !strings.Contains(err.Error(), `"operator"`) || got.SchemaVersion != "" || got.Requirements != nil {
+		t.Fatalf("unknown optional requirement must be refused, not reported missing: %+v, %v", got, err)
+	}
+}
+
 func candidateSetEntry(set plugin.CandidateSet, key string) (plugin.RequirementCandidates, bool) {
 	for _, entry := range set.Requirements {
 		if entry.Capability == key || entry.Plugin == key {
@@ -36,7 +53,7 @@ func TestCandidateSetByPluginIdUsesTheResolverVersionRule(t *testing.T) {
 		Runtime:  plugin.Runtime{Kind: plugin.RuntimeBuiltin},
 		Requires: []plugin.Requirement{{Plugin: older.ID, CompatibleMajor: 1}},
 	}
-	set := plugin.ResolveCandidates(definition, catalog, nil)
+	set := mustResolveCandidates(t, definition, catalog, nil)
 	entry, ok := candidateSetEntry(set, "tei.runtime.pick")
 	if !ok {
 		t.Fatalf("the requirement is missing: %+v", set.Requirements)
@@ -76,7 +93,7 @@ func TestCandidateSetReportsSameVersionAsAmbiguous(t *testing.T) {
 		Runtime:  plugin.Runtime{Kind: plugin.RuntimeBuiltin},
 		Requires: []plugin.Requirement{{Plugin: first.ID, CompatibleMajor: 1}},
 	}
-	set := plugin.ResolveCandidates(definition, catalog, nil)
+	set := mustResolveCandidates(t, definition, catalog, nil)
 	entry, _ := candidateSetEntry(set, "tei.runtime.dup")
 	if !entry.Ambiguous {
 		t.Fatal("two candidates of the same version must be ambiguous")
@@ -125,7 +142,7 @@ func TestCandidateSetByCapabilityCollectsEveryProvider(t *testing.T) {
 		Kind: plugin.CapabilityDatabaseProvider,
 		ID:   core.MustCanonicalID("database.any"),
 	}
-	set := plugin.ResolveCandidates(definition, catalog, &requirement)
+	set := mustResolveCandidates(t, definition, catalog, &requirement)
 	entry, ok := candidateSetEntry(set, requirement.Key())
 	if !ok {
 		t.Fatalf("the capability requirement is missing: %+v", set.Requirements)
@@ -161,7 +178,7 @@ func TestCandidateSetReportsMissingCapability(t *testing.T) {
 		Kind: plugin.CapabilityDatabaseProvider,
 		ID:   core.MustCanonicalID("database.absent"),
 	}
-	set := plugin.ResolveCandidates(definition, catalog, &requirement)
+	set := mustResolveCandidates(t, definition, catalog, &requirement)
 	entry, _ := candidateSetEntry(set, requirement.Key())
 	if !entry.Missing {
 		t.Fatal("a capability nobody provides must be missing")
@@ -203,8 +220,8 @@ func TestCandidateSetIsDeterministicAndReadOnly(t *testing.T) {
 		ID:   core.MustCanonicalID("database.any"),
 	}
 	before := len(catalog.Plugins)
-	a := plugin.ResolveCandidates(definition, catalog, &requirement)
-	b := plugin.ResolveCandidates(definition, catalog, &requirement)
+	a := mustResolveCandidates(t, definition, catalog, &requirement)
+	b := mustResolveCandidates(t, definition, catalog, &requirement)
 	if len(catalog.Plugins) != before {
 		t.Fatalf("catalog grew to %d entries", len(catalog.Plugins))
 	}
@@ -225,7 +242,7 @@ func TestCandidateSetVocabularyIsStable(t *testing.T) {
 	if plugin.CandidateSetSchemaVersion != "tei.plugin-candidate-set/v0" {
 		t.Fatalf("CandidateSetSchemaVersion = %q", plugin.CandidateSetSchemaVersion)
 	}
-	got := plugin.ResolveCandidates(plugin.Definition{}, plugin.Catalog{}, nil)
+	got := mustResolveCandidates(t, plugin.Definition{}, plugin.Catalog{}, nil)
 	if got.SchemaVersion != "tei.plugin-candidate-set/v0" {
 		t.Fatalf("result schemaVersion = %q", got.SchemaVersion)
 	}
