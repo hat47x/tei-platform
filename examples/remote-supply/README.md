@@ -19,6 +19,11 @@ PR #8808 で統合した外部連携経路（`external-contract` 取込み → `
    - `-dry-run` はサーバへ接触しない
    - 202 は `accepted-pending`。**外部効果は常に `unknown`**——2xxは外部効果の証拠ではない
    - `-lookup` は受信側の応答を**観測**として返す。業務完了の判定ではない
+   - 終了コード0でも、`result.outcome` が `lookup-error` なら照会は成功していません。[ローカル試験](https://github.com/hat47x/tei-platform/issues/1174#issuecomment-7732508213)で照会が拒否されたときの応答の抜粋です。
+     ```json
+     {"result":{"outcome":"lookup-error","lookup":{"status":403},"externalEffect":"unknown"}}
+     ```
+     未適用とみなして再送せず、照会が許可されてから同じキーで照会し直します。
    - `-rerun` はjournalの記録で判定する: 受信済みは照会を要求、拒否済みは再送を拒否、結果不明（server-error・transport-error）は**記録済みの照会 not-found** があるときだけ同じキーで許される
    - 秘密値はstdout・`-out`・URL・エラーへ出ない
 7. `tools/reference-remote-supply` は、**公開文書だけ**を読む供給側の実装（自社の在庫モデルは非開示）。同一契約を `composition` のRegistryで local実装と遠隔実装として宣言すると、消費側の要求（Contract）は不変のまま、実現方式の選択だけが変わることを試験で固定する。未pinningの選抜は**曖昧**として拒否され、pinningは候補＋検証対象を返す——選択は消費者（Owner）の判断である。
