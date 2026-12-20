@@ -415,11 +415,11 @@ func serve() {
 		if detailReader != nil {
 			detailLink = &screenDetailLink{Reader: detailReader, Bindings: detailBindings}
 		}
-		writeScreenHandler(&b, reader, rules, "/", detailLink)
+		writeScreenHandler(&b, reader, rules, "/", false, detailLink)
 		writeIdentityHandler(&b, reader)
 		if detailReader != nil {
 			var detail bytes.Buffer
-			writeScreenHandler(&detail, detailReader, nil, "/detail", nil)
+			writeScreenHandler(&detail, detailReader, nil, "/detail", true, nil)
 			writeIdentityHandler(&detail, detailReader)
 			renamed, err := renameGeneratedIdentifiers(detail.Bytes(), detailIdentifierMap())
 			if err != nil {

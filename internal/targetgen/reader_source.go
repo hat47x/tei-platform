@@ -526,7 +526,7 @@ var readerIdentifierNames = []string{
 // prefix.
 var screenIdentifierNames = []string{
 	"screenData", "screenInput", "screenValue", "screenRowReason", "screenRelation",
-	"screenRow", "screenAnswer", "screenAttributes", "screenRules",
+	"screenRow", "screenAnswer", "screenAttributes", "screenProjectionAttributes", "screenRules",
 	"screenRelationRules", "screenKeyAttributes", "screenTemplateSource",
 	"screenTemplate", "screenPage", "identityValue", "identityRow",
 	"identityResult", "identityHandler",

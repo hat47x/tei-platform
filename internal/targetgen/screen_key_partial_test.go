@@ -86,15 +86,25 @@ func TestTheScreenKeepsTheBusinessKeyForAListQueryWithoutAHeaderDetailBinding(t 
 	if !carries {
 		t.Fatal("the list screen does not show the business key from the persistence mapping")
 	}
-	projectedVersion := false
+	var displayLine, projectionLine string
 	for _, file := range app.Files {
-		if strings.Contains(string(file.Content), `"sales.order.version"`) &&
-			strings.Contains(string(file.Content), `var screenAttributes`) {
-			projectedVersion = true
+		for _, line := range strings.Split(string(file.Content), "\n") {
+			if strings.HasPrefix(line, "var screenAttributes =") {
+				displayLine = line
+			}
+			if strings.HasPrefix(line, "var screenProjectionAttributes =") {
+				projectionLine = line
+			}
 		}
 	}
-	if !projectedVersion {
-		t.Fatal("the list screen does not project the selected typed version attribute")
+	if !strings.Contains(projectionLine, `"sales.order.version"`) {
+		t.Fatalf("the internal typed projection does not carry the declared version: %q", projectionLine)
+	}
+	if !strings.Contains(displayLine, `"sales.order.total"`) {
+		t.Fatalf("the visible columns lost the Rule-declared display attribute: %q", displayLine)
+	}
+	if strings.Contains(displayLine, `"sales.order.version"`) {
+		t.Fatalf("the internal version projection leaked into visible columns: %q", displayLine)
 	}
 }
 
