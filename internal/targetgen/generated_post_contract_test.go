@@ -3,7 +3,10 @@ package targetgen_test
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,6 +29,9 @@ import (
 	"tei/internal/ir"
 	"tei/internal/realization"
 	"tei/internal/saveunit"
+	"tei/internal/security/identitylink"
+	"tei/internal/security/identitylink/oidcjws"
+	"tei/internal/security/identitylink/oidclogin"
 	"tei/internal/security/legacyauth"
 	"tei/internal/security/legacyauthorization"
 	"tei/internal/semantic/capabilityinvoke"
@@ -175,7 +181,7 @@ func TestTheGeneratedPostRouteCarriesOneDeclaredCommandToTheExistingHostAndStore
 		t.Fatal(err)
 	}
 
-	hostURL := startExistingSessionHost(t, db, loaded.World, operation.CommandOperation)
+	hostURL, editorToken, viewerToken := startExistingSessionHost(t, db, loaded.World, operation.CommandOperation)
 	before := orderLineRows(t, db)
 
 	addr := freeAddress(t)
@@ -217,15 +223,15 @@ func TestTheGeneratedPostRouteCarriesOneDeclaredCommandToTheExistingHostAndStore
 	if err != nil {
 		t.Fatal(err)
 	}
-	post := func(session, csrf string, body []byte) (*http.Response, []byte) {
+	post := func(token, csrf string, body []byte) (*http.Response, []byte) {
 		t.Helper()
 		req, err := http.NewRequest(http.MethodPost, "http://"+addr+generatedUpdateRoute, bytes.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
 		}
 		req.Header.Set("Content-Type", "application/json")
-		if session != "" {
-			req.Header.Set("X-Synthetic-Session", session)
+		if token != "" {
+			req.Header.Set("X-TEI-Identity-Token", token)
 		}
 		if csrf != "" {
 			req.Header.Set("X-Synthetic-CSRF", csrf)
@@ -242,7 +248,7 @@ func TestTheGeneratedPostRouteCarriesOneDeclaredCommandToTheExistingHostAndStore
 		return resp, response
 	}
 
-	resp, response := post("corporate-editor", "matching", raw)
+	resp, response := post(editorToken, "matching", raw)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("generated POST answered %d: %s", resp.StatusCode, response)
 	}
@@ -297,7 +303,7 @@ func TestTheGeneratedPostRouteCarriesOneDeclaredCommandToTheExistingHostAndStore
 	}
 
 	// A stale displayed version is a business conflict, not an unknown failure.
-	resp, response = post("corporate-editor", "matching", makeBody(generatedUpdatePattern, "1", "30", "25"))
+	resp, response = post(editorToken, "matching", makeBody(generatedUpdatePattern, "1", "30", "25"))
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatalf("stale version answered %d: %s", resp.StatusCode, response)
 	}
@@ -312,7 +318,7 @@ func TestTheGeneratedPostRouteCarriesOneDeclaredCommandToTheExistingHostAndStore
 	}
 
 	// The expected state is also consulted with a matching current version.
-	resp, response = post("corporate-editor", "matching", makeBody(generatedUpdatePattern, "2", "25", "0"))
+	resp, response = post(editorToken, "matching", makeBody(generatedUpdatePattern, "2", "25", "0"))
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatalf("mismatched expected state answered %d: %s", resp.StatusCode, response)
 	}
@@ -326,7 +332,7 @@ func TestTheGeneratedPostRouteCarriesOneDeclaredCommandToTheExistingHostAndStore
 
 	// An explicit operation id that does not match this route is refused before
 	// the Command is built.
-	resp, response = post("corporate-editor", "matching", makeBody("order_entry.order_update", "2", "30", "25"))
+	resp, response = post(editorToken, "matching", makeBody("order_entry.order_update", "2", "30", "25"))
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("the wrong operation id answered %d: %s", resp.StatusCode, response)
 	}
@@ -336,7 +342,7 @@ func TestTheGeneratedPostRouteCarriesOneDeclaredCommandToTheExistingHostAndStore
 
 	// A verified viewer is denied by the existing canonical authorization; a
 	// missing session never reaches the Host's Invoke handler.
-	resp, response = post("corporate-viewer", "matching", makeBody(generatedUpdatePattern, "2", "30", "25"))
+	resp, response = post(viewerToken, "matching", makeBody(generatedUpdatePattern, "2", "30", "25"))
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("the viewer answered %d: %s", resp.StatusCode, response)
 	}
@@ -421,7 +427,7 @@ func writeOrderLineAuthorizationFixture(t *testing.T) string {
 	return path
 }
 
-func startExistingSessionHost(t *testing.T, db *sql.DB, world ir.World, operation *targetgen.CommandOperation) string {
+func startExistingSessionHost(t *testing.T, db *sql.DB, world ir.World, operation *targetgen.CommandOperation) (string, string, string) {
 	t.Helper()
 	var selected application.Pattern
 	found := false
@@ -466,9 +472,55 @@ func startExistingSessionHost(t *testing.T, db *sql.DB, world ir.World, operatio
 	usersPath := filepath.Join(repositoryRoot(t), "reference", "legacy-auth", "users.json")
 	authorizationPath := writeOrderLineAuthorizationFixture(t)
 	resolver := driver.NewResolver(world)
-	issuer := "https://issuer.example.invalid/tenant1"
+	fixtureStore, err := legacyauth.LoadFixtureStore(usersPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuer := "https://idp.example.test/tenant-a"
+	clientID := "tei-order-entry"
+	providerID := "corp-idp"
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 20, 15, 0, 0, 0, time.UTC)
+	signToken := func(subject string) string {
+		t.Helper()
+		header, err := json.Marshal(map[string]any{"alg": "EdDSA", "kid": "ed-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		claims, err := json.Marshal(map[string]any{
+			"iss": issuer, "sub": subject, "aud": clientID,
+			"exp": now.Add(time.Hour).Unix(), "iat": now.Add(-time.Minute).Unix(),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		encode := func(data []byte) string { return base64.RawURLEncoding.EncodeToString(data) }
+		input := encode(header) + "." + encode(claims)
+		return input + "." + encode(ed25519.Sign(private, []byte(input)))
+	}
+	editorToken, viewerToken := signToken("oidc-editor"), signToken("oidc-viewer")
+	sessionVerifier := webcomposition.TokenSessionVerifier{
+		HeaderName: "X-TEI-Identity-Token",
+		Config: oidclogin.Config{
+			ProviderID: providerID, ExpectedIssuer: issuer, ClientID: clientID,
+			ClockSkew: 30 * time.Second, Keys: []oidcjws.Key{{Kid: "ed-1", Alg: oidcjws.AlgEdDSA, Public: public}},
+		},
+		PrincipalID: func(identity identitylink.ExternalIdentity) (string, error) {
+			switch identity.Subject {
+			case "oidc-editor":
+				return "employee-1", nil
+			case "oidc-viewer":
+				return "employee-2", nil
+			}
+			return "", fmt.Errorf("no application principal for %s", identity.Subject)
+		},
+		Now: func() time.Time { return now },
+	}
 	links := func(_ context.Context, subject webcomposition.ExternalSubject) (webcomposition.SubjectLink, bool, error) {
-		if subject.ProviderID != "corporate" || subject.Issuer != issuer {
+		if subject.ProviderID != providerID || subject.Issuer != issuer {
 			return webcomposition.SubjectLink{}, false, nil
 		}
 		switch subject.Subject {
@@ -478,6 +530,10 @@ func startExistingSessionHost(t *testing.T, db *sql.DB, world ir.World, operatio
 			return webcomposition.SubjectLink{PrincipalID: "employee-2", SubjectID: "subject-order-viewer"}, true, nil
 		}
 		return webcomposition.SubjectLink{}, false, nil
+	}
+	links, err = webcomposition.NewActiveLegacySubjectLinks(links, fixtureStore, func() time.Time { return now })
+	if err != nil {
+		t.Fatalf("compose the existing active legacy subject links: %v", err)
 	}
 	adapters := hostAdapterResolver(func(_ context.Context, binding realization.CustomGoBinding) (capabilityinvoke.Adapter, error) {
 		if binding.Identity() != "order_entry/security.authorize" {
@@ -619,17 +675,9 @@ func startExistingSessionHost(t *testing.T, db *sql.DB, world ir.World, operatio
 
 	hostHandler, err := webcomposition.NewHost(webcomposition.Policy{
 		Path: operation.Route, Method: http.MethodPost, ActionID: string(operation.Pattern),
-		Providers: map[string]string{"corporate": issuer},
+		Providers: map[string]string{providerID: issuer},
 	}, webcomposition.Dependencies{
-		VerifySession: func(r *http.Request) (webcomposition.Principal, error) {
-			switch r.Header.Get("X-Synthetic-Session") {
-			case "corporate-editor":
-				return webcomposition.Principal{ProviderID: "corporate", Issuer: issuer, Subject: "oidc-editor", PrincipalID: "employee-1"}, nil
-			case "corporate-viewer":
-				return webcomposition.Principal{ProviderID: "corporate", Issuer: issuer, Subject: "oidc-viewer", PrincipalID: "employee-2"}, nil
-			}
-			return webcomposition.Principal{}, fmt.Errorf("no synthetic session")
-		},
+		VerifySession: sessionVerifier.VerifySession,
 		VerifyCSRF: func(r *http.Request, _ webcomposition.Principal) bool {
 			return r.Header.Get("X-Synthetic-CSRF") == "matching"
 		},
@@ -642,7 +690,7 @@ func startExistingSessionHost(t *testing.T, db *sql.DB, world ir.World, operatio
 	}
 	server := httptest.NewServer(hostHandler)
 	t.Cleanup(server.Close)
-	return server.URL
+	return server.URL, editorToken, viewerToken
 }
 
 type orderLineRow struct {
