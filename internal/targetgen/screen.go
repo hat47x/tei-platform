@@ -111,12 +111,33 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 </html>
 `
 
-// screenAttributesFor returns the Attributes the Query selected as value
-// columns, each named once, excluding the business keys already shown as key
-// columns. The page shows every column the selected Query reads, not only the
-// ones a Rule happens to use: a detail or list screen must be able to show the
-// row it actually read, including a declared version attribute.
-func screenAttributesFor(reader *Reader) []string {
+// screenAttributesFor returns the Attributes the selected Rules declare as
+// visible value columns, in rule order, each named once. This is the page's
+// display-column contract and deliberately does not grow to every column a
+// Query happens to read.
+func screenAttributesFor(rules []Rule) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, rule := range rules {
+		if rule.RelationUnique || rule.NoOverlap || rule.RowComparison {
+			continue
+		}
+		for _, attribute := range []string{rule.Attribute, rule.HighAttribute, rule.LimitAttribute, rule.FloorAttribute, rule.ComparedAttribute} {
+			if attribute == "" || seen[attribute] {
+				continue
+			}
+			seen[attribute] = true
+			out = append(out, attribute)
+		}
+	}
+	return out
+}
+
+// screenProjectionAttributesFor returns every Attribute the Query selected,
+// excluding the business keys already shown as key columns. This is the
+// internal key/version projection used by /identity and the selected-row
+// summary, not the visible table-column contract.
+func screenProjectionAttributesFor(reader *Reader) []string {
 	if reader == nil {
 		return nil
 	}
@@ -143,7 +164,7 @@ func screenAttributesFor(reader *Reader) []string {
 // The page reads through the same openReader/readRows/evaluate the JSON routes
 // use: the answer a person sees on the screen is the answer the command line
 // printed, made by the same function rather than by a second renderer.
-func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPath string, detailLink *screenDetailLink) {
+func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPath string, displayAll bool, detailLink *screenDetailLink) {
 	// A raw string in the generated file holds the template. The emitter
 	// carries the delimiter separately so the template's own text needs no
 	// escaping.
@@ -213,9 +234,25 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPat
 	b.WriteString("// evaluate returned, so the screen and the command line cannot disagree.\n")
 	b.WriteString("type screenAnswer struct{ State string }\n\n")
 
-	fmt.Fprintf(b, "// screenAttributes are the Attributes the page prints as value columns.\n")
+	displayAttributes := screenAttributesFor(rules)
+	if displayAll {
+		// The optional detail screen has no Rules to declare columns; its
+		// declared result columns are the visible fields. A primary/list
+		// screen keeps its Rule-derived display columns unchanged.
+		displayAttributes = screenProjectionAttributesFor(reader)
+	}
+	fmt.Fprintf(b, "// screenAttributes are the Attributes the page prints as visible value columns.\n")
 	fmt.Fprintf(b, "var screenAttributes = []string{")
-	for i, attribute := range screenAttributesFor(reader) {
+	for i, attribute := range displayAttributes {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		fmt.Fprintf(b, "%s", quote(attribute))
+	}
+	b.WriteString("}\n\n")
+	fmt.Fprintf(b, "// screenProjectionAttributes are the selected row's internal typed values.\n")
+	fmt.Fprintf(b, "var screenProjectionAttributes = []string{")
+	for i, attribute := range screenProjectionAttributesFor(reader) {
 		if i > 0 {
 			b.WriteString(", ")
 		}
@@ -454,8 +491,12 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPat
 	b.WriteString("\t\t\tfor i, attribute := range screenKeyAttributes {\n")
 	b.WriteString("\t\t\t\tdata.SelectedValues = append(data.SelectedValues, screenValue{Attribute: attribute, Value: pageRow.Keys[i]})\n")
 	b.WriteString("\t\t\t}\n")
-	b.WriteString("\t\t\tfor i, attribute := range screenAttributes {\n")
-	b.WriteString("\t\t\t\tdata.SelectedValues = append(data.SelectedValues, screenValue{Attribute: attribute, Value: pageRow.Values[i]})\n")
+	b.WriteString("\t\t\tfor _, attribute := range screenProjectionAttributes {\n")
+	b.WriteString("\t\t\t\tvalue := \"NULL\"\n")
+	b.WriteString("\t\t\t\tif cell := row[attribute]; cell != nil {\n")
+	b.WriteString("\t\t\t\t\tvalue = *cell\n")
+	b.WriteString("\t\t\t\t}\n")
+	b.WriteString("\t\t\t\tdata.SelectedValues = append(data.SelectedValues, screenValue{Attribute: attribute, Value: value})\n")
 	b.WriteString("\t\t\t}\n")
 	b.WriteString("\t\t}\n")
 	if detailLink != nil {
@@ -601,11 +642,11 @@ func writeIdentityHandler(b *bytes.Buffer, reader *Reader) {
 	b.WriteString("\tfor index, row := range reading.Rows {\n")
 	b.WriteString("\t\tpageRow := identityRow{Position: strconv.Itoa(index + 1),\n")
 	b.WriteString("\t\t\tKey: make([]identityValue, 0, len(screenKeyAttributes)),\n")
-	b.WriteString("\t\t\tValues: make([]identityValue, 0, len(screenAttributes))}\n")
+	b.WriteString("\t\t\tValues: make([]identityValue, 0, len(screenProjectionAttributes))}\n")
 	b.WriteString("\t\tfor _, attribute := range screenKeyAttributes {\n")
 	b.WriteString("\t\t\tpageRow.Key = append(pageRow.Key, identityValue{Attribute: attribute, Value: row[attribute]})\n")
 	b.WriteString("\t\t}\n")
-	b.WriteString("\t\tfor _, attribute := range screenAttributes {\n")
+	b.WriteString("\t\tfor _, attribute := range screenProjectionAttributes {\n")
 	b.WriteString("\t\t\tpageRow.Values = append(pageRow.Values, identityValue{Attribute: attribute, Value: row[attribute]})\n")
 	b.WriteString("\t\t}\n")
 	b.WriteString("\t\tresult.Rows = append(result.Rows, pageRow)\n")

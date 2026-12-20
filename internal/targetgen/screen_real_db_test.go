@@ -283,17 +283,15 @@ func TestTheGeneratedScreenShowsRealRowsAndAnswers(t *testing.T) {
 	if got := screenAnswers(t, boundary); len(got) != 2 {
 		t.Fatalf("the boundary-day screen shows %d answer rows, want 2:\n%s", len(got), boundary)
 	}
-	// The two displayed detail values are A's seed amounts 140 and 270. Together
-	// with the two keys above, the tax-exclusive total is 410.
-	for _, want := range []struct{ key, value string }{{"71", "140"}, {"72", "270"}} {
-		start := strings.Index(boundary, `<td class="key">`+want.key+`</td>`)
-		if start < 0 {
-			t.Fatalf("A's detail key %s is absent:\n%s", want.key, boundary)
-		}
-		end := strings.Index(boundary[start:], "</tr>")
-		if end < 0 || !strings.Contains(boundary[start:start+end], ">"+want.value+"</td>") {
-			t.Fatalf("A's detail line %s does not show its amount %s:\n%s", want.key, want.value, boundary)
-		}
+	// This standalone build has only quantity_positive lowered, so its visible
+	// columns remain the Rule-declared ones. Amounts are read through the later
+	// list application's optional detail screen, not by adding every reader
+	// column to every primary screen.
+	if !strings.Contains(boundary, `<th>sales.order_line.quantity</th>`) {
+		t.Fatalf("the standalone detail screen lost its Rule-declared display column:\n%s", boundary)
+	}
+	if strings.Contains(boundary, `<th>sales.order_line.unit_price</th>`) {
+		t.Fatalf("a reader-only attribute leaked into the standalone screen columns:\n%s", boundary)
 	}
 
 	// An explicit search after the boundary is a successful empty page, not a
@@ -402,19 +400,17 @@ func TestTheGeneratedScreenShowsRealRowsAndAnswers(t *testing.T) {
 			t.Fatalf("the list screen included an excluded order %q:\n%s", excluded, listed)
 		}
 	}
-	// The Query selected the declared version attribute, so it is projected
-	// under its typed Attribute name and A carries the seeded version 17. A
-	// version the Query did not read must not be invented; this one was read.
-	if !strings.Contains(listed, `<th>sales.order.version</th>`) {
-		t.Fatalf("the list screen does not project the selected typed version column:\n%s", listed)
+	// Visible columns stay the Rule-declared display columns. The typed
+	// version is internal projection, so it must not add a table column just
+	// because the Query selected it.
+	if !strings.Contains(listed, `<th>sales.order.total</th>`) {
+		t.Fatalf("the list screen lost its Rule-declared display column:\n%s", listed)
 	}
-	rowStart := strings.Index(listed, `<td class="key">R-701</td>`)
-	if rowStart < 0 {
+	if strings.Contains(listed, `<th>sales.order.version</th>`) {
+		t.Fatalf("the internal version projection leaked into the visible table columns:\n%s", listed)
+	}
+	if !strings.Contains(listed, `<td class="key">R-701</td>`) {
 		t.Fatalf("A's row with key R-701 is absent:\n%s", listed)
-	}
-	rowEnd := strings.Index(listed[rowStart:], "</tr>")
-	if rowEnd < 0 || !strings.Contains(listed[rowStart:rowStart+rowEnd], `>17</td>`) {
-		t.Fatalf("A's seeded version 17 is not shown in its row:\n%s", listed)
 	}
 
 	// The row exposes the detail link in the same generated application. Its
