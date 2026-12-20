@@ -20,7 +20,7 @@ import (
 //
 // The generated program takes no opinion on whether a Rule should hold; it
 // prints the Rule's answer.
-func callerSource(out goemit.Output, rules []Rule, reader *Reader, detailReader *Reader, detailBindings map[string]string) ([]byte, error) {
+func callerSource(out goemit.Output, rules []Rule, reader *Reader, detailReader *Reader, detailBindings map[string]string, operation *CommandOperation) ([]byte, error) {
 	if len(out.Trace) == 0 {
 		return nil, fmt.Errorf("no traced Rule to call from the application")
 	}
@@ -82,6 +82,9 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader, detailReader 
 		b.WriteString("\t\"net/http\"\n")
 		b.WriteString("\t\"os\"\n")
 		b.WriteString("\t\"sort\"\n")
+		if operation != nil {
+			b.WriteString("\t\"strings\"\n")
+		}
 		b.WriteString(")\n\n")
 	}
 	b.WriteString("// record is what the application knows about one row. An attribute the\n")
@@ -245,80 +248,37 @@ func readRecord(input io.Reader) (record, error) {
 	if len(relationEntries) != 0 {
 		writeRelationEmitter(&b, relationEntries)
 	}
-	if reader != nil {
+	if reader != nil || operation != nil {
 		// serve() calls serveRoutes, and the routes it adds differ by whether
-		// this application carries a reader. The variable is emitted here so
-		// serve() stays one template and a program without a reader never
-		// mentions the reader symbols.
+		// this application carries a reader or one declared command route. The
+		// variable is emitted here so serve() stays one template and a program
+		// without either never mentions the reader symbols.
 		b.WriteString("// serveRoutes adds the routes this application answers beyond /healthz and\n")
-		b.WriteString("// /evaluate. A program without a declared reader adds none.\n")
+		b.WriteString("// /evaluate. A program without a declared reader or command route adds none.\n")
 		b.WriteString("var serveRoutes = func(mux *http.ServeMux) {\n")
-		b.WriteString("\t// /read answers one GET by running the Workspace's declared SQL and\n")
-		b.WriteString("\t// evaluating every Rule against each row it returns. The inputs are\n")
-		b.WriteString("\t// query parameters; an input the declaration says may be absent is\n")
-		b.WriteString("\t// bound as SQL NULL when it is not given.\n")
-		b.WriteString("\tmux.HandleFunc(\"/read\", func(w http.ResponseWriter, r *http.Request) {\n")
-		b.WriteString("\t\tif r.Method != http.MethodGet {\n")
-		b.WriteString("\t\t\thttp.Error(w, \"use GET with the declared inputs as query parameters\", http.StatusMethodNotAllowed)\n")
-		b.WriteString("\t\t\treturn\n")
-		b.WriteString("\t\t}\n")
-		b.WriteString("\t\tvalues := map[string]any{}\n")
-		b.WriteString("\t\tfor _, parameter := range readerInputs {\n")
-		b.WriteString("\t\t\tif given, ok := r.URL.Query()[parameter]; ok && len(given) != 0 {\n")
-		b.WriteString("\t\t\t\tvalues[parameter] = given[len(given)-1]\n")
-		b.WriteString("\t\t\t}\n")
-		b.WriteString("\t\t}\n")
-		b.WriteString("\t\tnullable := map[string]bool{\n")
-		for _, input := range reader.Inputs {
-			if input.Nullable {
-				fmt.Fprintf(&b, "\t\t\t%s: true,\n", quote(input.Parameter))
-			}
-		}
-		b.WriteString("\t\t}\n")
-		b.WriteString("\t\tctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)\n")
-		b.WriteString("\t\tdefer cancel()\n")
-		b.WriteString("\t\tdb, err := openReader(ctx)\n")
-		b.WriteString("\t\tif err != nil {\n")
-		b.WriteString("\t\t\thttp.Error(w, err.Error(), http.StatusServiceUnavailable)\n")
-		b.WriteString("\t\t\treturn\n")
-		b.WriteString("\t\t}\n")
-		b.WriteString("\t\tdefer db.Close()\n")
-		b.WriteString("\t\treading, err := readRows(ctx, db, values, nullable)\n")
-		b.WriteString("\t\tif err != nil {\n")
-		b.WriteString("\t\t\thttp.Error(w, err.Error(), http.StatusBadGateway)\n")
-		b.WriteString("\t\t\treturn\n")
-		b.WriteString("\t\t}\n")
-		b.WriteString("\t\tw.Header().Set(\"TEI-Coverage\", reading.Coverage)\n")
-		b.WriteString("\t\tw.Header().Set(\"TEI-Coverage-Why\", reading.Why)\n")
-		b.WriteString("\t\trows := reading.Rows\n")
-		b.WriteString("\t\tanswers := make([]map[string]string, 0, len(rows))\n")
-		b.WriteString("\t\trowReasons := make([]map[string]string, 0, len(rows))\n")
-		b.WriteString("\t\tfor _, row := range rows {\n")
-		b.WriteString("\t\t\trowAnswers, reasons := evaluate(recordOf(row))\n")
-		b.WriteString("\t\t\tanswers = append(answers, rowAnswers)\n")
-		b.WriteString("\t\t\trowReasons = append(rowReasons, reasons)\n")
-		b.WriteString("\t\t}\n")
-		b.WriteString("\t\tbody := any(answers)\n")
-		b.WriteString("\t\tif r.URL.Query().Get(\"reasons\") == \"1\" {\n")
-		b.WriteString("\t\t\tbody = map[string]any{\"coverage\": reading.Coverage, \"why\": reading.Why, \"answers\": answers, \"reasons\": rowReasons}\n")
-		b.WriteString("\t\t}\n")
-		b.WriteString("\t\tw.Header().Set(\"Content-Type\", \"application/json\")\n")
-		b.WriteString("\t\tif err := json.NewEncoder(w).Encode(body); err != nil {\n")
-		b.WriteString("\t\t\thttp.Error(w, err.Error(), http.StatusInternalServerError)\n")
-		b.WriteString("\t\t}\n")
-		b.WriteString("\t})\n")
-		if len(relationEntries) != 0 {
-			// /relations answers the rules that speak about the relation as a
-			// whole. It reads the declared SQL once and reports the relation
-			// answers beside the coverage of that read.
-			b.WriteString("\tmux.HandleFunc(\"/relations\", func(w http.ResponseWriter, r *http.Request) {\n")
+		if reader != nil {
+			b.WriteString("\t// /read answers one GET by running the Workspace's declared SQL and\n")
+			b.WriteString("\t// evaluating every Rule against each row it returns. The inputs are\n")
+			b.WriteString("\t// query parameters; an input the declaration says may be absent is\n")
+			b.WriteString("\t// bound as SQL NULL when it is not given.\n")
+			b.WriteString("\tmux.HandleFunc(\"/read\", func(w http.ResponseWriter, r *http.Request) {\n")
+			b.WriteString("\t\tif r.Method != http.MethodGet {\n")
+			b.WriteString("\t\t\thttp.Error(w, \"use GET with the declared inputs as query parameters\", http.StatusMethodNotAllowed)\n")
+			b.WriteString("\t\t\treturn\n")
+			b.WriteString("\t\t}\n")
 			b.WriteString("\t\tvalues := map[string]any{}\n")
 			b.WriteString("\t\tfor _, parameter := range readerInputs {\n")
 			b.WriteString("\t\t\tif given, ok := r.URL.Query()[parameter]; ok && len(given) != 0 {\n")
 			b.WriteString("\t\t\t\tvalues[parameter] = given[len(given)-1]\n")
 			b.WriteString("\t\t\t}\n")
 			b.WriteString("\t\t}\n")
-			b.WriteString("\t\tnullable := map[string]bool{}\n")
+			b.WriteString("\t\tnullable := map[string]bool{\n")
+			for _, input := range reader.Inputs {
+				if input.Nullable {
+					fmt.Fprintf(&b, "\t\t\t%s: true,\n", quote(input.Parameter))
+				}
+			}
+			b.WriteString("\t\t}\n")
 			b.WriteString("\t\tctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)\n")
 			b.WriteString("\t\tdefer cancel()\n")
 			b.WriteString("\t\tdb, err := openReader(ctx)\n")
@@ -332,24 +292,102 @@ func readRecord(input io.Reader) (record, error) {
 			b.WriteString("\t\t\thttp.Error(w, err.Error(), http.StatusBadGateway)\n")
 			b.WriteString("\t\t\treturn\n")
 			b.WriteString("\t\t}\n")
-			b.WriteString("\t\tanswers, reasons, abouts := evaluateRelations(reading.Rows, reading.Coverage)\n")
+			b.WriteString("\t\tw.Header().Set(\"TEI-Coverage\", reading.Coverage)\n")
+			b.WriteString("\t\tw.Header().Set(\"TEI-Coverage-Why\", reading.Why)\n")
+			b.WriteString("\t\trows := reading.Rows\n")
+			b.WriteString("\t\tanswers := make([]map[string]string, 0, len(rows))\n")
+			b.WriteString("\t\trowReasons := make([]map[string]string, 0, len(rows))\n")
+			b.WriteString("\t\tfor _, row := range rows {\n")
+			b.WriteString("\t\t\trowAnswers, reasons := evaluate(recordOf(row))\n")
+			b.WriteString("\t\t\tanswers = append(answers, rowAnswers)\n")
+			b.WriteString("\t\t\trowReasons = append(rowReasons, reasons)\n")
+			b.WriteString("\t\t}\n")
+			b.WriteString("\t\tbody := any(answers)\n")
+			b.WriteString("\t\tif r.URL.Query().Get(\"reasons\") == \"1\" {\n")
+			b.WriteString("\t\t\tbody = map[string]any{\"coverage\": reading.Coverage, \"why\": reading.Why, \"answers\": answers, \"reasons\": rowReasons}\n")
+			b.WriteString("\t\t}\n")
 			b.WriteString("\t\tw.Header().Set(\"Content-Type\", \"application/json\")\n")
-			b.WriteString("\t\tif err := json.NewEncoder(w).Encode(map[string]any{\"coverage\": reading.Coverage, \"why\": reading.Why, \"answers\": answers, \"reasons\": reasons, \"abouts\": abouts}); err != nil {\n")
+			b.WriteString("\t\tif err := json.NewEncoder(w).Encode(body); err != nil {\n")
 			b.WriteString("\t\t\thttp.Error(w, err.Error(), http.StatusInternalServerError)\n")
 			b.WriteString("\t\t}\n")
 			b.WriteString("\t})\n")
+			if len(relationEntries) != 0 {
+				// /relations answers the rules that speak about the relation as a
+				// whole. It reads the declared SQL once and reports the relation
+				// answers beside the coverage of that read.
+				b.WriteString("\tmux.HandleFunc(\"/relations\", func(w http.ResponseWriter, r *http.Request) {\n")
+				b.WriteString("\t\tvalues := map[string]any{}\n")
+				b.WriteString("\t\tfor _, parameter := range readerInputs {\n")
+				b.WriteString("\t\t\tif given, ok := r.URL.Query()[parameter]; ok && len(given) != 0 {\n")
+				b.WriteString("\t\t\t\tvalues[parameter] = given[len(given)-1]\n")
+				b.WriteString("\t\t\t}\n")
+				b.WriteString("\t\t}\n")
+				b.WriteString("\t\tnullable := map[string]bool{}\n")
+				b.WriteString("\t\tctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)\n")
+				b.WriteString("\t\tdefer cancel()\n")
+				b.WriteString("\t\tdb, err := openReader(ctx)\n")
+				b.WriteString("\t\tif err != nil {\n")
+				b.WriteString("\t\t\thttp.Error(w, err.Error(), http.StatusServiceUnavailable)\n")
+				b.WriteString("\t\t\treturn\n")
+				b.WriteString("\t\t}\n")
+				b.WriteString("\t\tdefer db.Close()\n")
+				b.WriteString("\t\treading, err := readRows(ctx, db, values, nullable)\n")
+				b.WriteString("\t\tif err != nil {\n")
+				b.WriteString("\t\t\thttp.Error(w, err.Error(), http.StatusBadGateway)\n")
+				b.WriteString("\t\t\treturn\n")
+				b.WriteString("\t\t}\n")
+				b.WriteString("\t\tanswers, reasons, abouts := evaluateRelations(reading.Rows, reading.Coverage)\n")
+				b.WriteString("\t\tw.Header().Set(\"Content-Type\", \"application/json\")\n")
+				b.WriteString("\t\tif err := json.NewEncoder(w).Encode(map[string]any{\"coverage\": reading.Coverage, \"why\": reading.Why, \"answers\": answers, \"reasons\": reasons, \"abouts\": abouts}); err != nil {\n")
+				b.WriteString("\t\t\thttp.Error(w, err.Error(), http.StatusInternalServerError)\n")
+				b.WriteString("\t\t}\n")
+				b.WriteString("\t})\n")
+			}
+			b.WriteString("\t// / is the page a person opens: the rows the declared SQL returns,\n")
+			b.WriteString("\t// with each generated Rule's answer beside them. It reads through\n")
+			b.WriteString("\t// the same openReader, readRows and evaluate the JSON routes use.\n")
+			b.WriteString("\t// /identity answers the typed key and selected values of each read row.\n")
+			b.WriteString("\tmux.HandleFunc(\"/identity\", identityHandler)\n")
+			if detailReader != nil {
+				b.WriteString("\t// /detail opens the second read-only reader by its own typed inputs.\n")
+				b.WriteString("\tmux.HandleFunc(\"/detail/identity\", detailIdentityHandler)\n")
+				b.WriteString("\tmux.HandleFunc(\"/detail\", detailScreenPage)\n")
+			}
+			b.WriteString("\tmux.HandleFunc(\"/\", screenPage)\n")
 		}
-		b.WriteString("\t// / is the page a person opens: the rows the declared SQL returns,\n")
-		b.WriteString("\t// with each generated Rule's answer beside them. It reads through\n")
-		b.WriteString("\t// the same openReader, readRows and evaluate the JSON routes use.\n")
-		b.WriteString("\t// /identity answers the typed key and selected values of each read row.\n")
-		b.WriteString("\tmux.HandleFunc(\"/identity\", identityHandler)\n")
-		if detailReader != nil {
-			b.WriteString("\t// /detail opens the second read-only reader by its own typed inputs.\n")
-			b.WriteString("\tmux.HandleFunc(\"/detail/identity\", detailIdentityHandler)\n")
-			b.WriteString("\tmux.HandleFunc(\"/detail\", detailScreenPage)\n")
+		if operation != nil {
+			b.WriteString("\t// " + operation.Route + " is the declared http-api command route. It forwards\n")
+			b.WriteString("\t// the request to the Host named by TEI_TARGET_HOST_URL; the generated\n")
+			b.WriteString("\t// application holds no command, Store or grant of its own.\n")
+			b.WriteString("\tmux.HandleFunc(" + quote(operation.Route) + ", func(w http.ResponseWriter, r *http.Request) {\n")
+			b.WriteString("\t\tif r.Method != http.MethodPost {\n")
+			b.WriteString("\t\t\thttp.Error(w, \"use POST for the declared http-api operation\", http.StatusMethodNotAllowed)\n")
+			b.WriteString("\t\t\treturn\n")
+			b.WriteString("\t\t}\n")
+			b.WriteString("\t\thost := strings.TrimSpace(os.Getenv(\"TEI_TARGET_HOST_URL\"))\n")
+			b.WriteString("\t\tif host == \"\" {\n")
+			b.WriteString("\t\t\thttp.Error(w, \"TEI_TARGET_HOST_URL is not configured\", http.StatusServiceUnavailable)\n")
+			b.WriteString("\t\t\treturn\n")
+			b.WriteString("\t\t}\n")
+			b.WriteString("\t\treq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, strings.TrimRight(host, \"/\")+r.URL.RequestURI(), r.Body)\n")
+			b.WriteString("\t\tif err != nil {\n")
+			b.WriteString("\t\t\thttp.Error(w, err.Error(), http.StatusBadGateway)\n")
+			b.WriteString("\t\t\treturn\n")
+			b.WriteString("\t\t}\n")
+			b.WriteString("\t\treq.Header = r.Header.Clone()\n")
+			b.WriteString("\t\tresp, err := http.DefaultClient.Do(req)\n")
+			b.WriteString("\t\tif err != nil {\n")
+			b.WriteString("\t\t\thttp.Error(w, err.Error(), http.StatusBadGateway)\n")
+			b.WriteString("\t\t\treturn\n")
+			b.WriteString("\t\t}\n")
+			b.WriteString("\t\tdefer resp.Body.Close()\n")
+			b.WriteString("\t\tif value := resp.Header.Get(\"Content-Type\"); value != \"\" {\n")
+			b.WriteString("\t\t\tw.Header().Set(\"Content-Type\", value)\n")
+			b.WriteString("\t\t}\n")
+			b.WriteString("\t\tw.WriteHeader(resp.StatusCode)\n")
+			b.WriteString("\t\t_, _ = io.Copy(w, resp.Body)\n")
+			b.WriteString("\t})\n")
 		}
-		b.WriteString("\tmux.HandleFunc(\"/\", screenPage)\n")
 		b.WriteString("}\n\n")
 	} else {
 		b.WriteString("// serveRoutes adds the routes this application answers beyond /healthz and\n")
