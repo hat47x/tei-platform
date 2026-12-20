@@ -99,6 +99,38 @@ const (
 	ResendNotEstablished Resend = "not-established"
 )
 
+// ActionKind is the machine-readable next action the display offers to the
+// user. The human sentence is View.NextAction; this value is what an existing
+// UI/CLI can bind to a button or command without parsing the sentence. It is
+// display vocabulary, not a new operation or response contract.
+type ActionKind string
+
+const (
+	// ActionNone: no further action is required (the operation is confirmed
+	// and the display is current).
+	ActionNone ActionKind = "none"
+	// ActionRereadTarget: re-read the target key; do not re-execute the
+	// operation.
+	ActionRereadTarget ActionKind = "reread-target"
+	// ActionRereadTargetThenNewOperation: re-read the target key and decide
+	// whether to perform a new explicit operation with the current version.
+	ActionRereadTargetThenNewOperation ActionKind = "reread-target-then-new-operation"
+	// ActionLookupOperation: look up the same operation identity through the
+	// existing result inquiry.
+	ActionLookupOperation ActionKind = "lookup-operation"
+	// ActionRereadList: retry only the list read; do not resend the operation.
+	ActionRereadList ActionKind = "reread-list"
+	// ActionCheckInput: fix the input or authority before a new explicit
+	// operation.
+	ActionCheckInput ActionKind = "check-input"
+	// ActionReviewReason: review the stated refusal/failure reason; change
+	// the condition before a new explicit operation.
+	ActionReviewReason ActionKind = "review-reason"
+	// ActionRetryOperation: the contract explicitly says the same operation
+	// may be retried without a prior lookup.
+	ActionRetryOperation ActionKind = "retry-operation"
+)
+
 // ReadOutcome is one separate read attempt (a list or target re-read), not a
 // result of the operation. Error text is never printed: a read failure must
 // not leak provider detail, and the display only needs the fact that the read
@@ -128,6 +160,7 @@ type View struct {
 	Write          WriteState `json:"write"`
 	Display        string     `json:"display"`
 	NextAction     string     `json:"nextAction"`
+	Action         ActionKind `json:"action"`
 	Resend         Resend     `json:"resend"`
 	ResendAllowed  bool       `json:"resendAllowed"`
 	LookupRequired bool       `json:"lookupRequired"`
@@ -387,6 +420,7 @@ func knownConflict() View {
 	return View{
 		Category: CategoryKnownConflict, Write: WriteNotAppliedConfirmed,
 		Display: displayKnownConflict, NextAction: nextKnownConflict,
+		Action: ActionRereadTargetThenNewOperation,
 		Resend: ResendAfterReread, ResendAllowed: false, RereadRequired: true,
 	}
 }
@@ -395,6 +429,7 @@ func knownRejection() View {
 	return View{
 		Category: CategoryKnownRejection, Write: WriteNotAppliedConfirmed,
 		Display: displayKnownRejection, NextAction: nextKnownRejection,
+		Action: ActionReviewReason,
 		Resend: ResendAfterReread, ResendAllowed: false,
 	}
 }
@@ -403,6 +438,7 @@ func knownRejectionWithCode() View {
 	return View{
 		Category: CategoryKnownRejection, Write: WriteNotAppliedConfirmed,
 		Display: displayRejectedWithCode, NextAction: nextRejectedWithCode,
+		Action: ActionReviewReason,
 		Resend: ResendAfterReread, ResendAllowed: false,
 	}
 }
@@ -411,6 +447,7 @@ func preExecutionRejection() View {
 	return View{
 		Category: CategoryKnownRejection, Write: WriteNotAppliedConfirmed,
 		Display: displayPreExecutionRejection, NextAction: nextPreExecutionRejection,
+		Action: ActionCheckInput,
 		Resend: ResendNever, ResendAllowed: false,
 	}
 }
@@ -419,6 +456,7 @@ func outcomeUnknown() View {
 	return View{
 		Category: CategoryOutcomeUnknown, Write: WriteUnknown,
 		Display: displayOutcomeUnknown, NextAction: nextOutcomeUnknown,
+		Action: ActionLookupOperation,
 		Resend: ResendAfterLookup, ResendAllowed: false, LookupRequired: true,
 	}
 }
@@ -427,6 +465,7 @@ func confirmed() View {
 	return View{
 		Category: CategoryConfirmed, Write: WriteAppliedConfirmed,
 		Display: displayConfirmed, NextAction: nextConfirmed,
+		Action: ActionNone,
 		Resend: ResendNever, ResendAllowed: false,
 	}
 }
@@ -435,6 +474,7 @@ func confirmedRereadFailed() View {
 	return View{
 		Category: CategoryConfirmedRereadFailed, Write: WriteAppliedConfirmed,
 		Display: displayConfirmedRereadFailed, NextAction: nextConfirmedRereadFailed,
+		Action: ActionRereadList,
 		Resend: ResendNever, ResendAllowed: false, RereadRequired: true,
 	}
 }
@@ -443,6 +483,7 @@ func replayed() View {
 	return View{
 		Category: CategoryReplayed, Write: WriteAppliedConfirmed,
 		Display: displayReplayed, NextAction: nextReplayed,
+		Action: ActionRereadTarget,
 		Resend: ResendNever, ResendAllowed: false, RereadRequired: true,
 	}
 }
@@ -451,6 +492,7 @@ func lookupNotRecorded() View {
 	return View{
 		Category: CategoryLookupNotRecorded, Write: WriteNotEstablished,
 		Display: displayLookupNotRecorded, NextAction: nextLookupNotRecorded,
+		Action: ActionRereadTarget,
 		Resend: ResendAfterReread, ResendAllowed: false, RereadRequired: true,
 	}
 }
@@ -459,10 +501,12 @@ func failedTyped(retryable bool) View {
 	view := View{
 		Category: CategoryFailed, Write: WriteNotEstablished,
 		Display: displayFailedTyped, NextAction: nextFailedTypedNotRetryable,
+		Action: ActionReviewReason,
 		Resend: ResendNever, ResendAllowed: false,
 	}
 	if retryable {
 		view.NextAction = nextFailedTypedRetryable
+		view.Action = ActionRetryOperation
 		view.Resend = ResendNow
 		view.ResendAllowed = true
 	}
@@ -475,6 +519,7 @@ func failedResult() View {
 	return View{
 		Category: CategoryFailed, Write: WriteNotEstablished,
 		Display: displayFailedResult, NextAction: nextFailedResult,
+		Action: ActionLookupOperation,
 		Resend: ResendNotEstablished, ResendAllowed: false, LookupRequired: true,
 	}
 }
@@ -489,6 +534,7 @@ func confirmedRecordUnconfirmed() View {
 	return View{
 		Category: CategoryConfirmedRecordUnconfirmed, Write: WriteAppliedConfirmed,
 		Display: displayConfirmedRecordUnconfirmed, NextAction: nextConfirmedRecordUnconfirmed,
+		Action: ActionLookupOperation,
 		Resend: ResendNever, ResendAllowed: false, LookupRequired: true, RereadRequired: true,
 	}
 }

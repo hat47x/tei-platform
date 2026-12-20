@@ -31,15 +31,17 @@ The test fixtures in `testdata/` freeze these existing shapes:
 
 ## The three starting classes
 
-| Class | Established by the current result types | Display | Next action | Resend |
-| --- | --- | --- | --- | --- |
-| Known conflict (write absence confirmed) | `submit.Outcome{Disposition: not-committed, Status: resource-conflict}`; a failure with `BusinessRejection` and an existing conflict code | 既知の競合: 書込みは行われていません（書込み無しが確認済み）。 | Re-read the target key under the current authority, confirm its content, then perform a new explicit operation | Not allowed blind; `after-reread-and-new-operation` |
-| Outcome unknown (write presence undecided) | `submit.Outcome{Disposition: uncertain}`; any failure with `HasEffectUnknown()` or `Retryable()==lookup_first`; `PartialSuccess` | 結果不明: 操作が確定したかどうかを確認できません（書込みの有無は未決です）。 | Look up the same operation ID with the existing result inquiry. A row disappearing from a list, or a list re-read, is not proof of success | Not allowed blind; `after-lookup` |
-| Confirmed, then list re-read failed | `submit.Outcome{Disposition: committed}` (or `SaveResult.Committed`) **plus** a separate read attempt that failed | 確定済み（再読失敗）: 操作は確定しましたが、一覧の再読に失敗し、表示の更新だけ確認できていません。 | Only retry the read ("re-read the list"). Do not resend the operation | Never |
+| Class | Established by the current result types | Display | Next action | Action | Resend |
+| --- | --- | --- | --- | --- | --- |
+| Known conflict (write absence confirmed) | `submit.Outcome{Disposition: not-committed, Status: resource-conflict}`; a failure with `BusinessRejection` and an existing conflict code | 既知の競合: 書込みは行われていません（書込み無しが確認済み）。 | Re-read the target key under the current authority, confirm its content, then perform a new explicit operation | `reread-target-then-new-operation` | Not allowed blind; `after-reread-and-new-operation` |
+| Outcome unknown (write presence undecided) | `submit.Outcome{Disposition: uncertain}`; any failure with `HasEffectUnknown()` or `Retryable()==lookup_first`; `PartialSuccess` | 結果不明: 操作が確定したかどうかを確認できません（書込みの有無は未決です）。 | Look up the same operation ID with the existing result inquiry. A row disappearing from a list, or a list re-read, is not proof of success | `lookup-operation` | Not allowed blind; `after-lookup` |
+| Confirmed, then list re-read failed | `submit.Outcome{Disposition: committed}` (or `SaveResult.Committed`) **plus** a separate read attempt that failed | 確定済み（再読失敗）: 操作は確定しましたが、一覧の再読に失敗し、表示の更新だけ確認できていません。 | Only retry the read ("re-read the list"). Do not resend the operation | `reread-list` | Never |
 
 The three have different categories, different write states, different display
-text, different next actions, and different resend policies. The test checks
-all of those pairwise.
+text, different next actions, different machine-readable action kinds, and
+different resend policies. The test checks all of those pairwise. The action
+kind lets an existing UI/CLI bind a button or command without parsing the human
+sentence; a test also keeps it consistent with the resend/lookup/re-read flags.
 
 ## Controls
 
