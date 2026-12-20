@@ -123,10 +123,11 @@ func TestRenameApplyKeepsQualifiedUsageForEverySpelling(t *testing.T) {
 func TestRenameApplyRefusalsLeaveSourceAndGeneratedFilesUnchanged(t *testing.T) {
 	derived := map[string]string{"semantic/sales/extra.tei": "namespace sales\n\ndata Extra {\n    attribute extraId type std.identifier\n}\n"}
 	cases := []struct {
-		name  string
-		extra map[string]string
-		patch func(t *testing.T, root string)
-		to    string
+		name    string
+		extra   map[string]string
+		patch   func(t *testing.T, root string)
+		to      string
+		subject string // "kind id"。空なら sales.order.quantity
 	}{
 		{name: "empty new name", to: " "},
 		{name: "leading digit", to: "1qty"},
@@ -137,6 +138,12 @@ func TestRenameApplyRefusalsLeaveSourceAndGeneratedFilesUnchanged(t *testing.T) 
 			ciPatch(t, root, "semantic/sales/extra.tei", "attribute extraId type std.identifier", "attribute extraId type std.identifier\n    attribute ordered_qty type std.integer")
 			ciPatch(t, root, "semantic/sales/order.tei", "attribute quantity type std.integer", "attribute quantity type std.integer\n    attribute ordered_qty type std.integer")
 		}},
+		// 宣言が修飾名の主体は、修飾子を保った新名だけを受ける。
+		{name: "qualified subject given a bare new name", to: "x2", subject: "semantic-validation sales.order.quantity_positive"},
+		{name: "qualified subject given a deeper path", to: "sales.order.deep.qty_positive", subject: "semantic-validation sales.order.quantity_positive"},
+		// 計画は完全でも、適用結果が検証で落ちる: data を改名すると、外から属性を指す
+		// 規則（sales.order.quantity）は追随しないので、書く前の検証が止める。
+		{name: "verification stops a complete plan whose result fails validation", to: "Purchase", subject: "semantic-data sales.order"},
 		// 別の定義が同じ綴り quantity で宣言されている: 現行は索引外の出現として不完全扱いにし、
 		// 適用しない（どちらの定義か分類して進めるのは別件）。
 		{name: "another definition is written with the same spelling", to: "orderedQty", extra: map[string]string{
@@ -152,10 +159,16 @@ func TestRenameApplyRefusalsLeaveSourceAndGeneratedFilesUnchanged(t *testing.T) 
 			if c.patch != nil {
 				c.patch(t, root)
 			}
+			// 既存の生成物は Workspace の中（root のハッシュにも入る）と外の両方に置く。
+			ciWrite(t, root, "generated/app/main.go", "package main\n")
 			generated := filepath.Join(filepath.Dir(root), "generated")
 			ciWrite(t, generated, "app/main.go", "package main\n")
 			srcBefore, genBefore := ciTreeHash(t, root), ciTreeHash(t, generated)
-			r := ciTei(t, "rename-plan", "-workspace", root, "-subject-kind", "semantic-attribute", "-subject-id", "sales.order.quantity", "-new-name", c.to, "-apply")
+			kind, id := "semantic-attribute", "sales.order.quantity"
+			if c.subject != "" {
+				kind, id, _ = strings.Cut(c.subject, " ")
+			}
+			r := ciTei(t, "rename-plan", "-workspace", root, "-subject-kind", kind, "-subject-id", id, "-new-name", c.to, "-apply")
 			if r.code == 0 || strings.Contains(r.out, `"applied": true`) || strings.Contains(r.out, `"applied":true`) {
 				t.Fatalf("a candidate that must not apply was applied (exit %d): %s", r.code, r.out)
 			}
@@ -191,7 +204,7 @@ func TestRenameApplyVerificationRefusesABrokenPlanBeforeWriting(t *testing.T) {
 		t.Fatalf("plan: %v complete=%v", err, plan.Complete)
 	}
 	// 健全な計画は検証を通る。
-	if err := verifyRenameOnCopy(root, plan, loaded, index); err != nil {
+	if _, err := verifyRenameOnCopy(root, plan, loaded, index); err != nil {
 		t.Fatalf("a correct plan failed verification: %v", err)
 	}
 	// 旧欠陥: 使用箇所が新名だけ。ApplyRename単体では書けてしまう形を、検証が止める。
@@ -201,7 +214,7 @@ func TestRenameApplyVerificationRefusesABrokenPlanBeforeWriting(t *testing.T) {
 		}
 	}
 	srcBefore := ciTreeHash(t, root)
-	if err := verifyRenameOnCopy(root, plan, loaded, index); err == nil || !strings.Contains(err.Error(), "verification_failed") {
+	if _, err := verifyRenameOnCopy(root, plan, loaded, index); err == nil || !strings.Contains(err.Error(), "verification_failed") {
 		t.Fatalf("a plan that breaks the Source passed verification: %v", err)
 	}
 	if ciTreeHash(t, root) != srcBefore {
@@ -214,5 +227,57 @@ func TestRenameApplyVerificationRefusesABrokenPlanBeforeWriting(t *testing.T) {
 	}
 	if ciTreeHash(t, root) != srcBefore {
 		t.Fatal("a refused apply wrote into the Workspace")
+	}
+}
+
+// data の改名は、そこに書かれた属性の identity も動かす。外から属性を指す箇所が無ければ
+// 適用でき、旧主体の子（属性）が消えて新しい子が同数現れる。
+func TestRenameApplyOfDataMovesItsAttributesTogether(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "ws")
+	ciWrite(t, root, "tei.workspace.yaml", "workspace: rar\nformatVersion: 1\nsources:\n  - semantic\n")
+	ciWrite(t, root, "semantic/sales/order.tei", rarOrder)
+	_, before := rarIndex(t, root)
+	r := ciTei(t, "rename-plan", "-workspace", root, "-subject-kind", "semantic-data", "-subject-id", "sales.order", "-new-name", "Purchase", "-apply")
+	if r.code != 0 {
+		t.Fatalf("apply refused: %s", r.out)
+	}
+	if v := ciValidate(t, root); v.code != 0 {
+		t.Fatalf("the renamed Source does not validate: %s", v.out)
+	}
+	_, after := rarIndex(t, root)
+	for k, n := range before {
+		moved := strings.Replace(k, "sales.order", "sales.purchase", 1)
+		if after[moved] != n {
+			t.Fatalf("%s had %d place(s); %s has %d", k, n, moved, after[moved])
+		}
+	}
+}
+
+// 宣言が修飾名の主体（validation）は、修飾子を保った新名で適用でき、使用箇所を持たない。
+func TestRenameApplyOfAQualifiedDeclarationKeepsTheNamespace(t *testing.T) {
+	root := rarWorkspace(t, nil)
+	r := ciTei(t, "rename-plan", "-workspace", root, "-subject-kind", "semantic-validation", "-subject-id", "sales.order.quantity_positive", "-new-name", "sales.order.qty_positive", "-apply")
+	if r.code != 0 {
+		t.Fatalf("apply refused: %s", r.out)
+	}
+	b, _ := os.ReadFile(filepath.Join(root, "semantic", "sales", "validation.tei"))
+	if want := strings.Replace(rarRules, "validation sales.order.quantity_positive ", "validation sales.order.qty_positive ", 1); string(b) != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", b, want)
+	}
+	if v := ciValidate(t, root); v.code != 0 {
+		t.Fatalf("does not validate: %s", v.out)
+	}
+}
+
+// Workspace 内の symlink/junction 等は、検証コピーの邪魔をしない（Source が通常ファイル
+// なら適用でき、Source 自体が通常ファイルでなければ読込で失敗して拒否される）。
+func TestRenameApplyIgnoresNonRegularFilesOutsideTheSource(t *testing.T) {
+	root := rarWorkspace(t, nil)
+	if err := os.Symlink(filepath.Join(root, "semantic"), filepath.Join(root, "alias")); err != nil {
+		t.Skipf("cannot create a symlink here: %v", err)
+	}
+	r := ciTei(t, "rename-plan", "-workspace", root, "-subject-kind", "semantic-attribute", "-subject-id", "sales.order.quantity", "-new-name", "orderedQty", "-apply")
+	if r.code != 0 {
+		t.Fatalf("a link outside the Source blocked the rename: %s", r.out)
 	}
 }
