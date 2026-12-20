@@ -286,7 +286,18 @@ func (e ReferenceDataExecutor) Execute(_ context.Context, request Request) (Resu
 			}
 		}
 	}
-	plan, _ := applicationview.BuildCommandPlan(e.World, request.Application, request.Pattern, request.Capability, request.Inputs)
+	plan, planErr := applicationview.BuildCommandPlan(e.World, request.Application, request.Pattern, request.Capability, request.Inputs)
+	if planErr != nil {
+		return Result{}, planErr
+	}
+	for _, input := range plan.Inputs {
+		if input.Expected && input.Provided {
+			// The in-memory reference store has no compare-and-swap guard. It
+			// refuses a request that states an expectation instead of applying
+			// the change while silently dropping the expectation.
+			return Result{}, fmt.Errorf("the reference store does not compare expected state; use a store that does")
+		}
+	}
 	targetAttributes := attributeValues(plan)
 	var applied []AppliedOperation
 	if capability.Effect != nil && capability.Effect.Kind == semantic.DataEffectDelete {
@@ -441,7 +452,7 @@ func (e ReferenceDataExecutor) checkImmutableInputs(request Request) error {
 		}
 	}
 	for _, input := range plan.Inputs {
-		if !input.Provided || !immutable[input.Attribute] {
+		if !input.Provided || input.Expected || !immutable[input.Attribute] {
 			continue
 		}
 		if old, exists := record[input.Name]; exists && old != input.Value {
@@ -542,6 +553,9 @@ func (e ReferenceDataExecutor) checkRequiredInputs(request Request) error {
 	provided := map[core.CanonicalID]bool{}
 	bound := false
 	for _, input := range plan.Inputs {
+		if input.Expected {
+			continue
+		}
 		if input.Attribute != "" {
 			bound = true
 		}
@@ -689,7 +703,7 @@ func normalizeValue(typeRef core.CanonicalID, value string, types map[core.Canon
 func attributeValues(plan applicationview.CommandPlan) map[core.CanonicalID]string {
 	out := map[core.CanonicalID]string{}
 	for _, input := range plan.Inputs {
-		if input.Provided && input.Attribute != "" {
+		if input.Provided && !input.Expected && input.Attribute != "" {
 			out[input.Attribute] = input.Value
 		}
 	}
