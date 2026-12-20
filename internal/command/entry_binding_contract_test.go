@@ -350,6 +350,54 @@ func TestTheHTTPRequestJSONCarriesTheTypedPreconditionFields(t *testing.T) {
 	}
 }
 
+// An HTTP-style ETag or a resend identifier is not the business version. When
+// the mapping declares a version column, an update that states neither the
+// version input nor Request.ExpectedVersion is refused before the store.
+func TestHTTPLikeTagsAndRequestIDsDoNotSatisfyTheBusinessVersion(t *testing.T) {
+	world := loadLineUpdateContractWorld(t)
+	for i := range world.Persistence {
+		if world.Persistence[i].SemanticData == "sales.order_line" {
+			world.Persistence[i].VersionAttribute = "sales.order_line.line_number"
+		}
+	}
+	capability := capabilityFor(t, world, lineUpdateCapability)
+	values := map[string]string{
+		"order_line_id": "3",
+		"unit_price":    "25",
+		"etag":          "\"http-expression-version\"",
+		"request_id":    "resend-identifier-1",
+	}
+	plan, err := applicationview.BuildCommandPlan(world, lineUpdateApplication, lineUpdatePattern, lineUpdateCapability, values)
+	if err != nil {
+		t.Fatalf("build the update-line command plan: %v", err)
+	}
+	_, state, version, err := extractCheckInputs(plan, values)
+	if err != nil {
+		t.Fatalf("extract check inputs: %v", err)
+	}
+	if version != nil || len(state) != 0 {
+		t.Fatalf("version=%v expectedState=%v, want neither from tags or request identifiers", version, state)
+	}
+	attributeValues, err := postgresAttributeValues(world, plan, capability.Effect.Data)
+	if err != nil {
+		t.Fatalf("resolve write inputs: %v", err)
+	}
+	change, err := postgresEntityChange(world, capability.Effect, attributeValues)
+	if err != nil {
+		t.Fatalf("build the change: %v", err)
+	}
+	err = applyPostgresExpectations(world, capability.Effect, change, Request{
+		Application:     plan.Application,
+		Pattern:         plan.Pattern,
+		Capability:      plan.Capability,
+		ExpectedState:   state,
+		ExpectedVersion: version,
+	}, nil)
+	if err == nil || !strings.Contains(err.Error(), "must state the version") {
+		t.Fatalf("error=%v, want the missing business version refused", err)
+	}
+}
+
 // The versioned store fixture must use the existing input contract, not the
 // removed `expect` declaration. Loading it without PostgreSQL keeps that
 // grammar regression visible even when the real-database suite is skipped.
