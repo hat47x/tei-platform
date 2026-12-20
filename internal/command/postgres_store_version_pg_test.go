@@ -164,14 +164,14 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 	initialLines := readLines()
 
 	t.Run("a matching business version is written once and the version advances", func(t *testing.T) {
-		version := "7"
 		result, err := invoke(Request{
 			Application: versionTestApplication,
 			Pattern:     versionTestPattern,
 			Capability:  versionTestUpdate,
-			Inputs:      map[string]string{"order_id": "9001", "status": "closed"},
-			// The version is a precondition, not a field that requests a new value.
-			ExpectedVersion: &version,
+			Inputs: map[string]string{
+				"order_id": "9001", "status": "closed",
+				"expected_version": "7", "expected_status": "open",
+			},
 		})
 		if err != nil {
 			t.Fatalf("the versioned update failed: %v", err)
@@ -193,13 +193,14 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 	})
 
 	t.Run("the same old version from a second actor is a conflict with no write", func(t *testing.T) {
-		version := "7"
 		_, err := invoke(Request{
-			Application:     versionTestApplication,
-			Pattern:         versionTestPattern,
-			Capability:      versionTestUpdate,
-			Inputs:          map[string]string{"order_id": "9001", "status": "reopened"},
-			ExpectedVersion: &version,
+			Application: versionTestApplication,
+			Pattern:     versionTestPattern,
+			Capability:  versionTestUpdate,
+			Inputs: map[string]string{
+				"order_id": "9001", "status": "reopened",
+				"expected_version": "7", "expected_status": "closed",
+			},
 		})
 		var conflict *saveunit.ExpectedStateConflict
 		if !errors.As(err, &conflict) {
@@ -222,10 +223,13 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 			Application: versionTestApplication,
 			Pattern:     versionTestPattern,
 			Capability:  versionTestUpdate,
-			Inputs:      map[string]string{"order_id": "9002", "status": "closed"},
+			Inputs: map[string]string{
+				"order_id": "9002", "status": "closed",
+				"expected_status": "open",
+			},
 		})
-		if err == nil || !strings.Contains(err.Error(), "must state the version") {
-			t.Fatalf("err=%v, expected a refusal that names the missing version", err)
+		if err == nil || !strings.Contains(err.Error(), "expected_version") {
+			t.Fatalf("err=%v, expected a refusal that names the missing expected_version", err)
 		}
 		status, _, payment, revision := readOrder(9002)
 		if status != "open" || payment != "PAY-9002" || revision != 3 {
@@ -234,16 +238,17 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 	})
 
 	t.Run("a paid cancel refuses on the read-time NULL state and writes nothing", func(t *testing.T) {
-		version := "3"
 		_, err := invoke(Request{
 			Application: versionTestApplication,
 			Pattern:     versionTestPattern,
 			Capability:  versionTestCancel,
-			Inputs:      map[string]string{"order_id": "9002", "status": "cancelled"},
+			Inputs: map[string]string{
+				"order_id": "9002", "status": "cancelled",
+				"expected_version": "3",
+			},
 			ExpectedState: map[string]*string{
 				"payment_instruction": nil,
 			},
-			ExpectedVersion: &version,
 		})
 		var conflict *saveunit.ExpectedStateConflict
 		if !errors.As(err, &conflict) {
@@ -256,18 +261,14 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 	})
 
 	t.Run("a read-time value expectation refuses a different stored value and then matches", func(t *testing.T) {
-		expectedClosed := "closed"
-		expectedOpen := "open"
-		version := "2"
 		_, err := invoke(Request{
 			Application: versionTestApplication,
 			Pattern:     versionTestPattern,
 			Capability:  versionTestUpdate,
-			Inputs:      map[string]string{"order_id": "9005", "status": "cancelled"},
-			ExpectedState: map[string]*string{
-				"status": &expectedClosed,
+			Inputs: map[string]string{
+				"order_id": "9005", "status": "cancelled",
+				"expected_version": "2", "expected_status": "closed",
 			},
-			ExpectedVersion: &version,
 		})
 		var conflict *saveunit.ExpectedStateConflict
 		if !errors.As(err, &conflict) {
@@ -281,11 +282,10 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 			Application: versionTestApplication,
 			Pattern:     versionTestPattern,
 			Capability:  versionTestUpdate,
-			Inputs:      map[string]string{"order_id": "9005", "status": "closed"},
-			ExpectedState: map[string]*string{
-				"status": &expectedOpen,
+			Inputs: map[string]string{
+				"order_id": "9005", "status": "closed",
+				"expected_version": "2", "expected_status": "open",
 			},
-			ExpectedVersion: &version,
 		})
 		if err != nil {
 			t.Fatalf("the matching value expectation failed: %v", err)
@@ -297,16 +297,17 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 	})
 
 	t.Run("a cancel whose read-time payment instruction is still NULL succeeds", func(t *testing.T) {
-		version := "8"
 		_, err := invoke(Request{
 			Application: versionTestApplication,
 			Pattern:     versionTestPattern,
 			Capability:  versionTestCancel,
-			Inputs:      map[string]string{"order_id": "9001", "status": "cancelled"},
+			Inputs: map[string]string{
+				"order_id": "9001", "status": "cancelled",
+				"expected_version": "8",
+			},
 			ExpectedState: map[string]*string{
 				"payment_instruction": nil,
 			},
-			ExpectedVersion: &version,
 		})
 		if err != nil {
 			t.Fatalf("the un-paid cancel failed: %v", err)
@@ -318,12 +319,11 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 	})
 
 	t.Run("two actors using the same version produce one success and one conflict", func(t *testing.T) {
-		version := "1"
 		requests := []Request{
 			{Application: versionTestApplication, Pattern: versionTestPattern, Capability: versionTestUpdate,
-				Inputs: map[string]string{"order_id": "9004", "status": "won-a"}, ExpectedVersion: &version},
+				Inputs: map[string]string{"order_id": "9004", "status": "won-a", "expected_version": "1", "expected_status": "open"}},
 			{Application: versionTestApplication, Pattern: versionTestPattern, Capability: versionTestUpdate,
-				Inputs: map[string]string{"order_id": "9004", "status": "won-b"}, ExpectedVersion: &version},
+				Inputs: map[string]string{"order_id": "9004", "status": "won-b", "expected_version": "1", "expected_status": "open"}},
 		}
 		start := make(chan struct{})
 		errorsByActor := make([]error, len(requests))
@@ -481,10 +481,13 @@ capability create_order_versioned {
 		"        item sales.order.status\n" +
 		"        item sales.order.order_date\n" +
 		"        command sales.update_order_status {\n" +
+		"            expect expected_version sales.order.revision\n" +
+		"            expect expected_status sales.order.status\n" +
 		"            input order_id sales.order.order_id\n" +
 		"            input status sales.order.status\n" +
 		"        }\n" +
 		"        command sales.cancel_order_status {\n" +
+		"            expect expected_version sales.order.revision\n" +
 		"            input order_id sales.order.order_id\n" +
 		"            input status sales.order.status\n" +
 		"        }\n" +
