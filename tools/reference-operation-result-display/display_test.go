@@ -331,6 +331,13 @@ func TestFailureAxesDriveTheDisplayAndDoNotInventACause(t *testing.T) {
 		conflict.Action != ActionRereadTargetThenNewOperation || conflict.ResendAllowed {
 		t.Fatalf("conflict failure = %+v", conflict)
 	}
+	expectedStateConflict := mustClassify(t, Evidence{Error: fixtureFailure(t, "failure-expected-state-conflict.json")})
+	if expectedStateConflict.Category != CategoryKnownConflict ||
+		expectedStateConflict.Write != WriteNotAppliedConfirmed ||
+		expectedStateConflict.Action != ActionRereadTargetThenNewOperation ||
+		expectedStateConflict.ResendAllowed {
+		t.Fatalf("expected-state conflict failure = %+v", expectedStateConflict)
+	}
 	denied := mustClassify(t, Evidence{Error: fixtureFailure(t, "failure-denied.json")})
 	if denied.Category != CategoryKnownRejection || denied.Write != WriteNotAppliedConfirmed ||
 		denied.Action != ActionReviewReason || denied.ResendAllowed {
@@ -395,6 +402,31 @@ func TestDisplayKeepsUnknownWhenTheCommandWrapperDropsIt(t *testing.T) {
 	if view.Category != CategoryOutcomeUnknown || view.Write != WriteUnknown ||
 		!view.LookupRequired || view.ResendAllowed || view.Resend != ResendAfterLookup {
 		t.Fatalf("wrapped saveunit unknown was flattened: %+v", view)
+	}
+}
+
+// TestSaveUnitExpectedStateConflictIsAKnownConflict uses the actual save-unit
+// conflict type through the same command wrapper the Invoker builds. The new
+// business-version/state precondition work reports this type; the display must
+// show it as a known conflict with no write, not as a generic failure.
+func TestSaveUnitExpectedStateConflictIsAKnownConflict(t *testing.T) {
+	conflict := &saveunit.ExpectedStateConflict{
+		Data: "sales.order_line",
+		Key:  "order_line_id=3",
+	}
+	wrapped := &command.ExecutionError{
+		Code:          "COMMAND_EXECUTION_FAILED",
+		Message:       conflict.Error(),
+		Cause:         conflict,
+		EffectUnknown: command.EffectMayBeUnknown(conflict),
+	}
+	view := mustClassify(t, Evidence{Error: wrapped})
+	if view.Category != CategoryKnownConflict || view.Write != WriteNotAppliedConfirmed ||
+		view.Action != ActionRereadTargetThenNewOperation || view.ResendAllowed {
+		t.Fatalf("wrapped saveunit ExpectedStateConflict = %+v", view)
+	}
+	if strings.Contains(view.Display, "結果不明") {
+		t.Fatalf("known conflict was reported as unknown: %q", view.Display)
 	}
 }
 
@@ -656,6 +688,7 @@ func TestActionKindAgreesWithResendAndRequiredFlags(t *testing.T) {
 		{"replayed", Evidence{Outcome: fixtureOutcome(t, "replayed.json")}},
 		{"lookup not recorded", Evidence{Outcome: fixtureOutcome(t, "lookup-not-recorded.json")}},
 		{"failed outcome", Evidence{Outcome: fixtureOutcome(t, "failed.json")}},
+		{"expected-state conflict", Evidence{Error: fixtureFailure(t, "failure-expected-state-conflict.json")}},
 		{"retryable failure", Evidence{Error: fixtureFailure(t, "failure-retryable.json")}},
 		{"not-retryable failure", Evidence{Error: fixtureFailure(t, "failure-not-retryable.json")}},
 		{"unknown failure", Evidence{Error: fixtureFailure(t, "failure-commit-unknown.json")}},
