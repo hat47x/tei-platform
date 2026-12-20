@@ -865,6 +865,15 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestPostgresDataExecutorAgainstIsolatedPostgres$",
+      "tests": [
+        "TestCommandVersionAndStatePreconditionsReachRealPostgres",
+        "TestPostgresDataExecutorAgainstIsolatedPostgres"
+      ],
+      "package": "internal/command"
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
       "pattern": "^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$",
       "tests": [
         "TestConcurrentDigestSavesIncludeAnEmptyReplacement",
@@ -978,14 +987,6 @@
         "TestPGTwoConnectionsApplyExactlyOneUpdate"
       ],
       "package": "tools/reference-expected-state-update"
-    },
-    {
-      "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestPostgresDataExecutorAgainstIsolatedPostgres$",
-      "tests": [
-        "TestPostgresDataExecutorAgainstIsolatedPostgres"
-      ],
-      "package": "internal/command"
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
@@ -1731,6 +1732,7 @@
       "TestB2UnitOfWorkBeginRefusesMissingAndNilTransactions",
       "TestB3AnUnclassifiedAdapterFailureIsUncertainAndStopsAnOptionalGuard",
       "TestCLIAppliesADeclaredEffectToRealPostgres",
+      "TestCommandVersionAndStatePreconditionsReachRealPostgres",
       "TestConnectionTargetSelectsBeforeReadingSecrets",
       "TestConnectionTargetSiblingInstances",
       "TestCrossDBConstraintClassificationAgrees",
