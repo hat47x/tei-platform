@@ -151,6 +151,40 @@ func TestTheLineEntryCarriesOnlyReservedCheckInputs(t *testing.T) {
 	}
 }
 
+// The check input may name the attribute by its complete canonical ID or by a
+// unique local name. The entry passes the name unchanged; the operation
+// contract resolves it, and the value still reaches the expected state.
+func TestTheReservedExpectedNameMayUseTheLocalAttributeName(t *testing.T) {
+	world := loadLineUpdateContractWorld(t)
+	capability := capabilityFor(t, world, lineUpdateCapability)
+	values := map[string]string{
+		"order_line_id":       "3",
+		"unit_price":          "25",
+		"expected:unit_price": "0",
+	}
+	plan, err := applicationview.BuildCommandPlan(world, lineUpdateApplication, lineUpdatePattern, lineUpdateCapability, values)
+	if err != nil {
+		t.Fatalf("build the update-line command plan: %v", err)
+	}
+	_, state, version, err := extractCheckInputs(plan, values)
+	if err != nil {
+		t.Fatalf("extract check inputs: %v", err)
+	}
+	if state["unit_price"] == nil || *state["unit_price"] != "0" {
+		t.Fatalf("expected state=%v, want the local name unit_price=0 passed unchanged", state)
+	}
+	if version != nil {
+		t.Fatalf("ExpectedVersion=%q, want nil", *version)
+	}
+	change := changeForRequest(t, world, plan, capability, state, version)
+	if got := change.ExpectedState["sales.order_line.unit_price"]; got != "0" {
+		t.Fatalf("ExpectedState=%v, want the resolved sales.order_line.unit_price=0", change.ExpectedState)
+	}
+	if change.Key != "order_line_id=3" {
+		t.Fatalf("change key=%q, want order_line_id=3", change.Key)
+	}
+}
+
 // The business version has its own reserved input name and its own Request
 // field. It is not mixed into ExpectedState; the operation contract compares
 // it through ExpectedVersion.
