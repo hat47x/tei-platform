@@ -375,6 +375,31 @@ func TestFailureAxesDriveTheDisplayAndDoNotInventACause(t *testing.T) {
 	}
 }
 
+// TestCommitFailureAndLostResponseStayUnknownWithoutACause keeps the DB
+// observation cases apart in the direction the current types support: a commit
+// failure and a lost commit acknowledgement both arrive as effect-unknown, and
+// the display must neither invent which event happened nor turn either into a
+// clean refusal. A post-Commit record failure is only treated differently when
+// saveunit separately reports Committed=true (covered below).
+func TestCommitFailureAndLostResponseStayUnknownWithoutACause(t *testing.T) {
+	commitFailure := mustClassify(t, Evidence{Error: fixtureFailure(t, "failure-commit-unknown.json")})
+	lostResponse := mustClassify(t, Evidence{Outcome: fixtureOutcome(t, "outcome-unknown.json")})
+	receiptErrorAlone := mustClassify(t, Evidence{Error: fixtureFailure(t, "failure-receipt-unknown.json")})
+	if commitFailure != lostResponse || receiptErrorAlone != lostResponse {
+		t.Fatalf("effect-unknown cases displayed differently:\n commit=%+v\n lost=%+v\n receipt-only=%+v",
+			commitFailure, lostResponse, receiptErrorAlone)
+	}
+	if commitFailure.Write != WriteUnknown || commitFailure.Action != ActionLookupOperation ||
+		commitFailure.ResendAllowed || !commitFailure.LookupRequired {
+		t.Fatalf("commit failure = %+v", commitFailure)
+	}
+	for _, forbidden := range []string{"COMMIT", "commit", "記録", "書込み無し", "書込みは行われていません"} {
+		if strings.Contains(commitFailure.Display, forbidden) {
+			t.Fatalf("unknown display invented a DB event (%q): %q", forbidden, commitFailure.Display)
+		}
+	}
+}
+
 // TestDisplayKeepsUnknownWhenTheCommandWrapperDropsIt constructs the wrapper
 // the way command.Invoker.execute does today. The current outer
 // command.ExecutionError can report no effect-unknown even though its saveunit
