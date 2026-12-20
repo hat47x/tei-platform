@@ -69,6 +69,9 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	if err != nil {
 		return Result{}, err
 	}
+	if err := applyPostgresExpectations(e.World, capability.Effect, change, request); err != nil {
+		return Result{}, err
+	}
 
 	// The caller's rows are detail lines of the parent the effect names. They
 	// join the same save unit, so a failure in any row leaves no row behind.
@@ -333,6 +336,80 @@ func postgresEntityChange(world ir.World, effect *semantic.DataEffect, values ma
 		Key:    strings.Join(parts, "/"),
 		Fields: fields,
 	}, nil
+}
+
+// applyPostgresExpectations moves the caller's read-time preconditions onto the
+// save change, apart from the fields that request a new value. It refuses an
+// expectation on a create or delete, names an undeclared attribute instead of
+// dropping it, and keeps the business version out of ordinary expected-state:
+// the declared version column is owned by the store, not by a caller-supplied
+// change field.
+func applyPostgresExpectations(world ir.World, effect *semantic.DataEffect, change *saveunit.EntityChange, request Request) error {
+	if effect == nil {
+		return fmt.Errorf("the capability declares no effect")
+	}
+	if len(request.ExpectedState) == 0 && request.ExpectedVersion == nil {
+		if change.Kind != saveunit.ChangeKindUpdate {
+			return nil
+		}
+		mapping, ok := persistenceMappingFor(world, effect.Data)
+		if ok && mapping.VersionAttribute != "" {
+			return fmt.Errorf("%s declares the version column %s, so an update must state the version it read", effect.Data, mapping.VersionAttribute)
+		}
+		return nil
+	}
+	if change.Kind != saveunit.ChangeKindUpdate {
+		return fmt.Errorf("expected state or version applies only to an update, but the effect is %s", change.Kind)
+	}
+	attributes := dataAttributes(world, effect.Data)
+	for name, value := range request.ExpectedState {
+		attribute, ok := expectedAttribute(attributes, name)
+		if !ok {
+			return fmt.Errorf("expected state names %s, which is not an attribute of %s", name, effect.Data)
+		}
+		if value == nil {
+			if change.ExpectedNullState == nil {
+				change.ExpectedNullState = map[core.CanonicalID]bool{}
+			}
+			change.ExpectedNullState[attribute] = true
+			continue
+		}
+		if change.ExpectedState == nil {
+			change.ExpectedState = map[core.CanonicalID]string{}
+		}
+		change.ExpectedState[attribute] = *value
+	}
+
+	mapping, ok := persistenceMappingFor(world, effect.Data)
+	if !ok {
+		return fmt.Errorf("%s has no persistence mapping, so the effect has nowhere to be applied", effect.Data)
+	}
+	versionAttribute := mapping.VersionAttribute
+	if versionAttribute != "" {
+		if _, named := change.ExpectedState[versionAttribute]; named {
+			return fmt.Errorf("%s declares %s as its version column; state it through the business version, not as an ordinary expected state", effect.Data, versionAttribute)
+		}
+		if change.ExpectedNullState[versionAttribute] {
+			return fmt.Errorf("%s declares %s as its version column; state it through the business version, not as expected NULL", effect.Data, versionAttribute)
+		}
+		if request.ExpectedVersion == nil {
+			return fmt.Errorf("%s declares the version column %s, so an update must state the version it read", effect.Data, versionAttribute)
+		}
+		change.ExpectedVersion = request.ExpectedVersion
+	} else if request.ExpectedVersion != nil {
+		return fmt.Errorf("%s declares no version column, so the expected version cannot be compared", effect.Data)
+	}
+	return nil
+}
+
+// expectedAttribute resolves an expected-state key through either the complete
+// canonical ID or a unique local name. Two local matches are refused rather
+// than choosing one.
+func expectedAttribute(attributes map[core.CanonicalID]semantic.Attribute, name string) (core.CanonicalID, bool) {
+	if _, ok := attributes[core.CanonicalID(name)]; ok {
+		return core.CanonicalID(name), true
+	}
+	return localNameMatch(attributes, name)
 }
 
 // persistence.MappingFor は Data の永続化マッピングを一つ選ぶ。
