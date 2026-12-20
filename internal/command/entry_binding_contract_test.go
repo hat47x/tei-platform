@@ -285,6 +285,16 @@ func TestTheInvokerCarriesReservedCheckInputsIntoTheRequest(t *testing.T) {
 	}
 }
 
+// The versioned store fixture must use the existing input contract, not the
+// removed `expect` declaration. Loading it without PostgreSQL keeps that
+// grammar regression visible even when the real-database suite is skipped.
+func TestTheVersionedFixtureLoadsWithTheExistingInputContract(t *testing.T) {
+	world := loadVersionedStoreWorld(t)
+	if len(world.Persistence) == 0 || len(world.Applications) == 0 {
+		t.Fatalf("the versioned fixture did not load its declarations: persistence=%d applications=%d", len(world.Persistence), len(world.Applications))
+	}
+}
+
 func ptr(value string) *string { return &value }
 
 type capturingExecutor struct {
