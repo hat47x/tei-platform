@@ -341,6 +341,8 @@ func readRecord(input io.Reader) (record, error) {
 		b.WriteString("\t// / is the page a person opens: the rows the declared SQL returns,\n")
 		b.WriteString("\t// with each generated Rule's answer beside them. It reads through\n")
 		b.WriteString("\t// the same openReader, readRows and evaluate the JSON routes use.\n")
+		b.WriteString("\t// /identity answers the typed key and selected values of each read row.\n")
+		b.WriteString("\tmux.HandleFunc(\"/identity\", identityHandler)\n")
 		b.WriteString("\tmux.HandleFunc(\"/\", screenPage)\n")
 		b.WriteString("}\n\n")
 	} else {
@@ -404,6 +406,7 @@ func serve() {
 		// carries a reader: a program that takes a record has no page to show,
 		// and the handler would refer to symbols it does not carry.
 		writeScreenHandler(&b, reader, rules)
+		writeIdentityHandler(&b, reader)
 	}
 	b.WriteString(`// readPositive reads one attribute and evaluates the generated check.
 // A value the record does not hold, or holds as null, is undecided and keeps
