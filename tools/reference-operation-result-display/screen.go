@@ -31,7 +31,9 @@ type Screen struct {
 	SelectedMissing bool
 	selectionEpoch  int
 	pending         map[string]PendingOperation
+	pendingLookup   map[string]PendingOperation
 	completed       map[string]View
+	operationTarget map[string]string
 	Result          *View
 	StaleResults    int
 }
@@ -39,9 +41,11 @@ type Screen struct {
 // NewScreen builds a screen with the given rows and no selection.
 func NewScreen(rows ...string) *Screen {
 	return &Screen{
-		Rows:      append([]string(nil), rows...),
-		pending:   map[string]PendingOperation{},
-		completed: map[string]View{},
+		Rows:            append([]string(nil), rows...),
+		pending:         map[string]PendingOperation{},
+		pendingLookup:   map[string]PendingOperation{},
+		completed:       map[string]View{},
+		operationTarget: map[string]string{},
 	}
 }
 
@@ -64,6 +68,7 @@ func (s *Screen) Select(key string) bool {
 	}
 	s.SelectedKey = key
 	s.SelectedMissing = false
+	s.Result = nil
 	s.selectionEpoch++
 	return true
 }
@@ -134,11 +139,60 @@ func (s *Screen) BeginOperation(operationID, targetKey string) bool {
 	if _, ok := s.completed[operationID]; ok && !s.CanResend(operationID) {
 		return false
 	}
+	s.operationTarget[operationID] = targetKey
 	s.pending[operationID] = PendingOperation{
 		OperationID:    operationID,
 		TargetKey:      targetKey,
 		selectionEpoch: s.selectionEpoch,
 	}
+	return true
+}
+
+// BeginLookup records that the user asked for the existing result inquiry of
+// the same operation identity after an unknown outcome. It is a read, not an
+// operation start: the identity stays recordable for lookup, and no Execute is
+// started. The key that owns the result must still be the current selection,
+// even when that key is marked missing in the list; a result never applies to
+// another selection.
+func (s *Screen) BeginLookup(operationID, targetKey string) bool {
+	if operationID == "" || targetKey == "" || targetKey != s.SelectedKey {
+		return false
+	}
+	if s.operationTarget[operationID] != targetKey {
+		return false
+	}
+	view, ok := s.completed[operationID]
+	if !ok || view.Action != ActionLookupOperation {
+		return false
+	}
+	if _, busy := s.pendingLookup[operationID]; busy {
+		return false
+	}
+	s.pendingLookup[operationID] = PendingOperation{
+		OperationID:    operationID,
+		TargetKey:      targetKey,
+		selectionEpoch: s.selectionEpoch,
+	}
+	return true
+}
+
+// ReceiveLookupResult records the result inquiry's outcome. Like an operation
+// result, a lookup for an older selection is stale for the current view; the
+// lookup result itself is still recorded against the operation identity.
+func (s *Screen) ReceiveLookupResult(operationID string, view View) bool {
+	pending, ok := s.pendingLookup[operationID]
+	if !ok {
+		s.StaleResults++
+		return false
+	}
+	delete(s.pendingLookup, operationID)
+	s.completed[operationID] = view
+	if pending.TargetKey != s.SelectedKey || pending.selectionEpoch != s.selectionEpoch {
+		s.StaleResults++
+		return false
+	}
+	current := view
+	s.Result = &current
 	return true
 }
 

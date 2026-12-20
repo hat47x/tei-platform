@@ -60,6 +60,8 @@ The tests also hold these controls:
 | Result after `Commit` is recorded but its record is unconfirmed | `SaveResult.Committed=true` plus an effect-unknown error is its own observation: the rows are known stored, the operation record is not confirmed. It is not the unknown-commit example |
 | A disappears from the list | A re-read that removes the selected key keeps it visible and marked missing, refuses operations on it, never selects the new first row, and does not upgrade unknown/conflict to success. The missing mark clears only when the same key returns |
 | Stale response | A response for an operation started under an older selection does not overwrite the current selection or become its result |
+| Result lookup after unknown | The screen allows the existing result lookup of the same operation identity (read, not resend), applies the lookup outcome without allowing a resend, and ties the lookup to the operation's target key even while that key is missing from the list |
+| Stale lookup response | A lookup response for an earlier selection does not become the current view; the outcome is still recorded against the operation identity |
 | Selection by key | A key that moved position stays selected; a key outside the list cannot be selected |
 | Confirmed operation resend | The view says never, and the display-side screen refuses to start the same operation identity again |
 | Contradictory evidence | A committed save next to a known conflict (or an uncommitted save next to a confirmed result) is refused as inconsistent evidence |

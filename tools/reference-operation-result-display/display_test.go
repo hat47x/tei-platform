@@ -619,6 +619,95 @@ func TestSelectionIsByKeyNotPosition(t *testing.T) {
 	}
 }
 
+// TestUnknownResultRecoversThroughLookupWithoutResending models the recovery
+// path for the unknown class: the user asks for the existing result inquiry of
+// the same operation identity, then sees the lookup outcome. The operation is
+// never restarted, and no lookup outcome (including no record) allows a resend.
+func TestUnknownResultRecoversThroughLookupWithoutResending(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		fixture string
+		want    Category
+	}{
+		{"replayed", "replayed.json", CategoryReplayed},
+		{"not-recorded", "lookup-not-recorded.json", CategoryLookupNotRecorded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			screen := NewScreen("A", "D")
+			if !screen.Select("A") || !screen.BeginOperation("op-a", "A") {
+				t.Fatal("could not start A's operation")
+			}
+			unknown := mustClassify(t, Evidence{Outcome: fixtureOutcome(t, "outcome-unknown.json")})
+			if !screen.ReceiveResult("op-a", unknown) {
+				t.Fatal("unknown result was not applied")
+			}
+			if screen.CanResend("op-a") {
+				t.Fatal("unknown identity was offered for resend")
+			}
+			if screen.BeginOperation("op-a", "A") {
+				t.Fatal("unknown identity was restarted instead of looked up")
+			}
+			if !screen.BeginLookup("op-a", "A") {
+				t.Fatal("result lookup after unknown was refused")
+			}
+			lookup := mustClassify(t, Evidence{Outcome: fixtureOutcome(t, tc.fixture)})
+			if !screen.ReceiveLookupResult("op-a", lookup) {
+				t.Fatal("lookup result was not applied")
+			}
+			if screen.Result == nil || screen.Result.Category != tc.want {
+				t.Fatalf("lookup result = %+v, want %s", screen.Result, tc.want)
+			}
+			if screen.CanResend("op-a") {
+				t.Fatal("a lookup outcome allowed the operation to be resent")
+			}
+			if screen.BeginLookup("op-a", "A") {
+				t.Fatal("lookup was offered again after a settled result")
+			}
+		})
+	}
+}
+
+// TestLookupRespectsTargetSelectionAndMissingKey keeps a lookup tied to the
+// operation's own target key. A lookup never applies A's result to D's view,
+// remains available when A is marked missing from the list (the result inquiry
+// does not need the row), and a stale lookup response does not overwrite the
+// current selection.
+func TestLookupRespectsTargetSelectionAndMissingKey(t *testing.T) {
+	screen := NewScreen("A", "D")
+	if !screen.Select("A") || !screen.BeginOperation("op-a", "A") {
+		t.Fatal("could not start A's operation")
+	}
+	unknown := mustClassify(t, Evidence{Outcome: fixtureOutcome(t, "outcome-unknown.json")})
+	if !screen.ReceiveResult("op-a", unknown) {
+		t.Fatal("unknown result was not applied")
+	}
+	screen.ApplyReread([]string{"D"})
+	if screen.SelectedKey != "A" || !screen.SelectedMissing {
+		t.Fatalf("missing selection = key %q missing=%t", screen.SelectedKey, screen.SelectedMissing)
+	}
+	if !screen.BeginLookup("op-a", "A") {
+		t.Fatal("lookup was refused while A was missing from the list")
+	}
+	// Selecting D before the lookup response makes that response stale for the
+	// current view, but the lookup is still recorded against op-a.
+	if !screen.Select("D") {
+		t.Fatal("could not select D")
+	}
+	replayed := mustClassify(t, Evidence{Outcome: fixtureOutcome(t, "replayed.json")})
+	if screen.ReceiveLookupResult("op-a", replayed) {
+		t.Fatal("A's stale lookup response became D's result")
+	}
+	if screen.SelectedKey != "D" || screen.Result != nil || screen.StaleResults != 1 {
+		t.Fatalf("stale lookup selection=%q result=%+v stale=%d", screen.SelectedKey, screen.Result, screen.StaleResults)
+	}
+	if screen.CanResend("op-a") {
+		t.Fatal("a confirmed lookup replay allowed a resend")
+	}
+	if screen.BeginLookup("op-a", "D") {
+		t.Fatal("lookup for A's operation was accepted for D")
+	}
+}
+
 // TestStaleResponseDoesNotOverrideNewSelection is the response-owner control.
 // A's response arriving after the user selected D is stale for D's view: it
 // does not change the selection, does not become D's result, and does not
