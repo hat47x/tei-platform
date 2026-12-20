@@ -285,8 +285,8 @@ func TestTheInvokerCarriesReservedCheckInputsIntoTheRequest(t *testing.T) {
 		t.Fatalf("write inputs=%v, want the ordinary capability inputs", got.Inputs)
 	}
 
-	// Stating the same precondition through both the typed Request field and
-	// the reserved input name is refused rather than choosing one silently.
+	// Stating the same value through both sources is not an overwrite: the
+	// equality is verified and the operation proceeds.
 	_, err = invoker.Invoke(context.Background(), Request{
 		Application: lineUpdateApplication,
 		Pattern:     lineUpdatePattern,
@@ -298,8 +298,25 @@ func TestTheInvokerCarriesReservedCheckInputsIntoTheRequest(t *testing.T) {
 		},
 		ExpectedState: map[string]*string{"sales.order_line.unit_price": ptr("0")},
 	})
-	if err == nil || !strings.Contains(err.Error(), "duplicate statement is refused") {
-		t.Fatalf("error=%v, want the duplicate statement refused", err)
+	if err != nil {
+		t.Fatalf("equal values from both sources were refused: %v", err)
+	}
+
+	// A different value from the second source is a mismatch, not a silent
+	// choice between them.
+	_, err = invoker.Invoke(context.Background(), Request{
+		Application: lineUpdateApplication,
+		Pattern:     lineUpdatePattern,
+		Capability:  lineUpdateCapability,
+		Inputs: map[string]string{
+			"order_line_id":                        "3",
+			"unit_price":                           "25",
+			"expected:sales.order_line.unit_price": "0",
+		},
+		ExpectedState: map[string]*string{"sales.order_line.unit_price": ptr("1")},
+	})
+	if err == nil || !strings.Contains(err.Error(), "mismatch is refused") {
+		t.Fatalf("error=%v, want the mismatched expected state refused", err)
 	}
 
 	// An explicit empty map is still an explicit typed source. It must not be
@@ -315,8 +332,8 @@ func TestTheInvokerCarriesReservedCheckInputsIntoTheRequest(t *testing.T) {
 		},
 		ExpectedState: map[string]*string{},
 	})
-	if err == nil || !strings.Contains(err.Error(), "duplicate statement is refused") {
-		t.Fatalf("error=%v, want the duplicate statement refused for an explicit empty map", err)
+	if err == nil || !strings.Contains(err.Error(), "explicit empty map") {
+		t.Fatalf("error=%v, want the explicit empty map refused", err)
 	}
 }
 
