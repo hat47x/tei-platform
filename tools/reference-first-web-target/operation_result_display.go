@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	"strings"
 
 	"tei/internal/security/effectcommit"
 	"tei/internal/security/effectcommit/submit"
@@ -75,6 +76,45 @@ func customSubmitResultDisplay(result commandScenarioResult, err error) (operati
 	default:
 		return operationresultdisplay.View{}, false, nil
 	}
+}
+
+// customSubmitCommandWasAttempted reports whether this page is after a
+// Command was invoked (or may have been). A validation or authorization denial
+// before the Command keeps the input form so the person can correct the
+// condition; after a Command, the page must not invite the same operation again.
+func customSubmitCommandWasAttempted(result commandScenarioResult) bool {
+	if result.Command != nil || result.Stage == "completed" || result.Stage == "observation" {
+		return true
+	}
+	return strings.HasPrefix(result.Stage, "command-")
+}
+
+// customSubmitNoResendNotice is the notice shown in place of the input form
+// after a Command was attempted. It never invites the same operation again; the
+// next action comes from the display classification.
+func customSubmitNoResendNotice(result commandScenarioResult, hasNotice bool, view operationresultdisplay.View) string {
+	if hasNotice {
+		switch view.Category {
+		case operationresultdisplay.CategoryConfirmed:
+			return "操作は確定しました。同じ操作を再送しないでください。"
+		case operationresultdisplay.CategoryConfirmedRereadFailed:
+			return "操作は確定しています。再送せず、一覧を読み直してください。"
+		case operationresultdisplay.CategoryConfirmedRecordUnconfirmed:
+			return "書込みは確定しています。再送せず、結果を確認してください。"
+		case operationresultdisplay.CategoryOutcomeUnknown:
+			return "結果を確認する前に再送しないでください。"
+		case operationresultdisplay.CategoryKnownConflict:
+			return "この競合を確認してから、必要な場合だけ新しい操作を行ってください。"
+		case operationresultdisplay.CategoryKnownRejection:
+			return "この拒否を確認してから、必要な場合だけ新しい操作を行ってください。"
+		case operationresultdisplay.CategoryReplayed:
+			return "この操作は既に確定しています。再送しないでください。"
+		}
+	}
+	if result.Stage == "completed" {
+		return "操作は完了しました。同じ操作を再送しないでください。"
+	}
+	return "結果を確認する前に再送しないでください。"
 }
 
 // customSubmitDisplayForStatus turns one existing effectcommit status into the

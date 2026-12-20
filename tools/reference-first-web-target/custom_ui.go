@@ -21,6 +21,7 @@ type customSubmitPageData struct {
 	ResultJSONOmitted  string
 	ResultNotice       string
 	ResultNoticeAction string
+	SubmitUnavailable  string
 	InputError         string
 	Error              string
 }
@@ -160,6 +161,9 @@ func (s *webTargetServer) handleCustomSubmit(w http.ResponseWriter, r *http.Requ
 			data.ResultNotice = notice.Display + " " + notice.NextAction
 			data.ResultNoticeAction = string(notice.Action)
 		}
+		if customSubmitCommandWasAttempted(result) {
+			data.SubmitUnavailable = customSubmitNoResendNotice(result, hasNotice, notice)
+		}
 		status := http.StatusOK
 		if err != nil {
 			status = http.StatusUnprocessableEntity
@@ -268,6 +272,11 @@ details { margin-top: 20px; }
 Reference専用UIです。credentialはruntime inputとしてのみ使い、結果へ保持しません。
 </div>
 
+{{if .SubmitUnavailable}}
+<section class="notice" id="submit-unavailable">
+<p>{{.SubmitUnavailable}}</p>
+</section>
+{{else}}
 <section class="card">
 <h2>Submit input</h2>
 <form method="post" action="/custom-submit" autocomplete="off">
@@ -288,7 +297,7 @@ Reference専用UIです。credentialはruntime inputとしてのみ使い、結�
 <button type="submit">Submit selected order</button>
 </form>
 </section>
-
+{{end}}
 {{if .Result}}
 <section class="card">
 <div class="status-line">
