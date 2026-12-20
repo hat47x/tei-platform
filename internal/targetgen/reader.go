@@ -48,6 +48,12 @@ type Reader struct {
 	// value means the reader cannot qualify its read, and the generated program
 	// reports partial for every request.
 	Coverage *ReaderCoverage
+	// KeyAttributes are the Attributes the persistence mapping of the Query's
+	// result Data names as identifying a row, when this read fills every one of
+	// them. The key is shown for a list read too, not only for a header-detail
+	// relation: the display position never identifies the entity. It is empty
+	// when the Query's result Data has no usable mapping or key.
+	KeyAttributes []core.CanonicalID
 }
 
 // ReaderCoverage is what generation resolved about whether this reader returns
@@ -77,11 +83,6 @@ type ReaderCoverage struct {
 	PhysicalTable  string
 	// DeclaredColumns are the persistence columns the table must hold.
 	DeclaredColumns []string
-	// KeyAttributes are the Attributes the persistence mapping names as
-	// identifying a row. The screen shows them beside the display position, so
-	// a person can match a row to the key the command line prints. It is empty
-	// when the mapping states no primary key.
-	KeyAttributes []core.CanonicalID
 }
 
 // ReaderInput is one parameter the SQL takes and the input that fills it.
@@ -169,6 +170,14 @@ func resolveReaders(loaded workspace.Result) ([]Reader, error) {
 			return reader.Columns[i].Attribute < reader.Columns[j].Attribute
 		})
 		reader.Coverage = resolveReaderCoverage(loaded, realization)
+		// The key comes from the Query's result Data, so a list Query that has
+		// no header-detail binding still shows the business key beside the
+		// display position. The mapping and the read columns decide whether a
+		// key is usable; the coverage verdict does not.
+		if resultData := contractQueryResultData(loaded, realization.Target); resultData != "" {
+			reader.KeyAttributes = readerKeyAttributes(loaded, realization.Target.Database, resultData,
+				realization.ResultColumns)
+		}
 		readers = append(readers, reader)
 		nativeTargets[realization.Target.Identity()] = realization.Identity()
 	}
@@ -234,6 +243,28 @@ func readerKeyAttributes(loaded workspace.Result, database core.CanonicalID, tar
 		}
 	}
 	return append([]core.CanonicalID(nil), mapping.PrimaryKey...)
+}
+
+// contractQueryResultData returns the Semantic Data a Contract Query declares
+// as its result. A list Query reads that Data just as a detail Query does, so
+// it is the Data whose persistence key identifies the returned rows.
+func contractQueryResultData(loaded workspace.Result, target realization.ContractQueryTarget) core.CanonicalID {
+	for _, database := range loaded.World.Databases {
+		if database.ID != target.Database {
+			continue
+		}
+		for _, contract := range database.Contracts {
+			if contract.ID != target.Contract {
+				continue
+			}
+			for _, query := range contract.Queries {
+				if query.Name == string(target.Query) {
+					return query.Result
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // resolveReaderCoverage resolves what the Workspace says about whether this
@@ -305,12 +336,6 @@ func resolveReaderCoverage(loaded workspace.Result, sqlReading realization.Contr
 	if qualification.Complete {
 		out.Status = "complete"
 	}
-	// The key is read from the mapping, not from the coverage verdict, so a
-	// filtered read still lets a person bind a displayed row to the entity.
-	if keys := readerKeyAttributes(loaded, binding.Target.Database, targetData,
-		sqlReading.ResultColumns); len(keys) != 0 {
-		out.KeyAttributes = keys
-	}
 	if !qualification.Complete {
 		return out
 	}
@@ -344,8 +369,6 @@ func resolveReaderCoverage(loaded workspace.Result, sqlReading realization.Contr
 			out.DeclaredColumns = append(out.DeclaredColumns, column.Column)
 		}
 	}
-	// The key is set above, before the coverage verdict can return, so a partial
-	// read keeps it too. It is not repeated here.
 	return out
 }
 
