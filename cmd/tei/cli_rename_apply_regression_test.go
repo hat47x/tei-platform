@@ -98,6 +98,32 @@ func TestRenameApplyKeepsQualifiedUsageForEverySpelling(t *testing.T) {
 			if v := ciValidate(t, root); v.code != 0 {
 				t.Fatalf("the renamed Source does not validate: %s", v.out)
 			}
+			// 明示参照の綴りを、索引が返した範囲のバイトで直接読む: 使用は新しい
+			// 修飾名どおりで、その主体の宣言はちょうど1つ（改名した宣言）。
+			idx, _ := rarIndex(t, root)
+			newID := "sales.order." + c.segment
+			decls, uses := 0, 0
+			for _, r := range idx.References {
+				if r.Subject.Kind != "semantic-attribute" || r.Subject.ID != newID {
+					continue
+				}
+				b, _ := os.ReadFile(filepath.Join(root, filepath.FromSlash(r.ArtifactPath)))
+				text := string(b[r.Range.Start.Offset:r.Range.End.Offset])
+				if r.Role == sourceindex.RoleDefinition {
+					decls++
+					if text != c.newName || r.ArtifactPath != "semantic/sales/order.tei" {
+						t.Fatalf("declaration is %q in %s", text, r.ArtifactPath)
+					}
+					continue
+				}
+				uses++
+				if text != newID || r.ArtifactPath != "semantic/sales/validation.tei" {
+					t.Fatalf("usage is %q in %s, want %q in the rule file", text, r.ArtifactPath, newID)
+				}
+			}
+			if decls != 1 || uses != 1 {
+				t.Fatalf("%s has %d declaration(s) and %d usage(s)", newID, decls, uses)
+			}
 			// 明示参照が意図した定義を指す: 旧主体は消え、新主体が定義1・使用1を持つ。
 			_, after := rarIndex(t, root)
 			newKey := "semantic-attribute sales.order." + c.segment
