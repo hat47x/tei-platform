@@ -33,6 +33,9 @@ func UndeclaredOperationInputs(world ir.World, plan semantic.RunPlan, values map
 		for _, input := range capability.Inputs {
 			declared[string(input.Name)] = true
 		}
+		for _, name := range expectedInputNamesForOperation(world, operation) {
+			declared[name] = true
+		}
 	}
 	var undeclared []string
 	for name := range values {
@@ -55,6 +58,43 @@ func DeclaredInputNames(world ir.World, plan semantic.RunPlan) []string {
 		}
 		for _, input := range capability.Inputs {
 			names[string(input.Name)] = true
+		}
+		for _, name := range expectedInputNamesForOperation(world, operation) {
+			names[name] = true
+		}
+	}
+	out := make([]string, 0, len(names))
+	for name := range names {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// expectedInputNamesForOperation returns the expected-state binding names the
+// Application patterns declare for one capability. Those names belong to the
+// pattern's command, not to the capability, and the command boundary reads
+// them as preconditions, so the input validation and the preflight report must
+// count them too. Scanning every Application is conservative: a name declared
+// for the same capability in another Application is accepted here and is
+// still checked against the selected pattern when the plan actually runs.
+func expectedInputNamesForOperation(world ir.World, operation core.CanonicalID) []string {
+	names := map[string]bool{}
+	for _, app := range world.Applications {
+		for _, pattern := range app.Patterns {
+			if pattern.Interaction == nil {
+				continue
+			}
+			for _, command := range pattern.Interaction.Commands {
+				if command.Capability != operation {
+					continue
+				}
+				for _, binding := range command.Inputs {
+					if binding.Expected {
+						names[binding.Name] = true
+					}
+				}
+			}
 		}
 	}
 	out := make([]string, 0, len(names))
