@@ -134,6 +134,9 @@ func (app Application) publication(dir string, opts PublicationOptions) (publish
 		}
 		expected["detail_reader.go"] = detailText
 	}
+	if app.Operation != nil {
+		expected["operation.go"] = operationSource(*app.Operation)
+	}
 	for _, file := range app.Emitted.Files {
 		if _, exists := expected[file.Path]; exists {
 			return publish.Generation{}, fmt.Errorf("generated file path %s is repeated or reserved", file.Path)
