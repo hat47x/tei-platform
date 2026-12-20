@@ -195,6 +195,18 @@ func TestACapabilityInputNameCollidingWithACheckInputIsRefused(t *testing.T) {
 	}
 }
 
+// Both spellings of the version input name state the same precondition. Even
+// the same value stated twice is refused instead of letting map order decide.
+func TestBothVersionInputSpellingsTogetherAreRefused(t *testing.T) {
+	_, _, _, err := extractCheckInputs(applicationview.CommandPlan{}, map[string]string{
+		ExpectedVersionInput: "7",
+		ExpectedVersionAlias: "7",
+	})
+	if err == nil || !strings.Contains(err.Error(), "stated more than once") {
+		t.Fatalf("error=%v, want the duplicate version statement refused", err)
+	}
+}
+
 // Invoker removes the reserved check names from the write input map and passes
 // their values, unchanged, through the operation contract fields. Pattern and
 // capability (the explicit operation IDs) and ordinary inputs stay unchanged.
