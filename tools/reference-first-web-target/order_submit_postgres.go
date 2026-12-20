@@ -44,6 +44,11 @@ var (
 // The reference Store has no OperationID/receipt-based replay facility.
 var errOrderSubmitCommitUnconfirmed = errors.New("action completion unconfirmed; inspect authoritative state before retrying")
 
+// errOrderObservationAfterCommandText is the fixed message when the Command
+// completed but the separate Observation read failed. It must not read like an
+// unknown Commit: the write is confirmed, only the display refresh is not.
+const errOrderObservationAfterCommandText = "command completed, but the follow-up observation could not be read; re-read the state and do not resubmit"
+
 // postgresOrderSubmitStore writes public.orders (the physical table declared by
 // databases/sales-core/persistence/order.tei) over one pool and reads over a
 // second pool, so the read does not reuse the writer's session.
