@@ -253,6 +253,13 @@ func (e ReferenceDataExecutor) Execute(_ context.Context, request Request) (Resu
 	if e.Store == nil {
 		return Result{}, fmt.Errorf("reference store is not configured")
 	}
+	if len(request.ExpectedState) > 0 || request.ExpectedVersion != nil {
+		// The reference Executor has no compare-and-swap guard. Declared
+		// expectations are refused below after the plan is read; the typed
+		// Request can state a value, NULL or a version before any plan input,
+		// and must be refused here rather than applied while dropping the guard.
+		return Result{}, fmt.Errorf("the reference store does not compare expected state or business version; use a store that does")
+	}
 	var capability *semantic.Capability
 	for i := range e.World.Semantics {
 		for j := range e.World.Semantics[i].Capabilities {

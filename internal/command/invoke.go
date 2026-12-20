@@ -237,12 +237,30 @@ func NewUnknownExecutionError(code, message string, cause error) *ExecutionError
 
 // EffectMayBeUnknownは、失敗した呼出しのデータ効果が適用された可能性があるかを
 // 返す。未知のerrorは「適用されていない」と決めつけない。
+//
+// 外側のExecutionErrorがEffectUnknown=falseでも、そのCauseに効果不明を告げる
+// Store失敗が入っていることがある。外側の印だけを読むと、実際には適用された
+// 可能性がある呼出しを確定した拒否として扱ってしまうため、原因を辿って
+// どれか一つでも不明を告げるならtrueにする。
 func EffectMayBeUnknown(err error) bool {
-	var executionError *ExecutionError
-	if !errors.As(err, &executionError) {
+	return errorChainMayHaveUnknownEffect(err, 0)
+}
+
+func errorChainMayHaveUnknownEffect(err error, depth int) bool {
+	if err == nil || depth > 100 {
 		return false
 	}
-	return executionError.EffectUnknown
+	if unknown, ok := err.(interface{ HasEffectUnknown() bool }); ok && unknown.HasEffectUnknown() {
+		return true
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, cause := range joined.Unwrap() {
+			if errorChainMayHaveUnknownEffect(cause, depth+1) {
+				return true
+			}
+		}
+	}
+	return errorChainMayHaveUnknownEffect(errors.Unwrap(err), depth+1)
 }
 
 // effectContractViolationは、Executorが実行された後に宣言から外れた結果を
