@@ -42,13 +42,13 @@ func TestTheGeneratedScreenShowsRealRowsAndAnswers(t *testing.T) {
 		quantity numeric not null,
 		unit_price numeric not null,
 		shipped_on date,
-		order_id bigint not null
+		order_id varchar not null
 	)`); err != nil {
 		t.Fatalf("create the table the declared SQL reads: %v", err)
 	}
 	if _, err := db.Exec(`insert into public.order_lines
 		(order_line_id, line_number, item_code, quantity, unit_price, order_id)
-		values (1, 1, 'A-100', 3, 100, 1001), (2, 2, 'B-200', 0, 250, 1001)`); err != nil {
+		values (1, 1, 'A-100', 3, 100, '1001'), (2, 2, 'B-200', 0, 250, '1001')`); err != nil {
 		t.Fatalf("seed the rows: %v", err)
 	}
 
@@ -211,15 +211,17 @@ func TestTheGeneratedScreenShowsRealRowsAndAnswers(t *testing.T) {
 	}
 
 	// DSH04: the same generated screen reads the date-filtered detail Query.
-	// The rows below are independent of the Query: order 2001 has two lines
-	// on the boundary day, and order 2002 has one line on the day before.
+	// The rows below are independent of the Query: A/P-101 has two lines
+	// (11, 12) on the boundary day, and B/P-102 has line 21 on the day before.
 	// The Query owns the boundary comparison, so our expectation is written
 	// from the seeded days, not from the screen.
 	if _, err := db.Exec(`insert into public.order_lines
 		(order_line_id, line_number, item_code, quantity, unit_price, shipped_on, order_id) values
-		(11, 1, 'A-100', 1, 100, '2025-12-19', 2001),
-		(12, 2, 'B-200', 1, 250, '2025-12-19', 2001),
-		(13, 1, 'C-300', 1, 300, '2025-12-18', 2002)`); err != nil {
+		(11, 1, 'A-100', 1, 100, '2025-12-19', 'P-101'),
+		(12, 2, 'B-200', 1, 250, '2025-12-19', 'P-101'),
+		(21, 1, 'B-200', 1, 250, '2025-12-18', 'P-102'),
+		(31, 1, 'C-300', 1, 300, '2026-12-18', 'P-103'),
+		(41, 1, 'D-400', 1, 200, '2026-12-19', 'P-104')`); err != nil {
 		t.Fatalf("seed the boundary-day rows: %v", err)
 	}
 	dated, err := targetgen.Generate(targetgen.Options{
@@ -265,7 +267,7 @@ func TestTheGeneratedScreenShowsRealRowsAndAnswers(t *testing.T) {
 
 	// The boundary day is included, the day before is not. The page names the
 	// rows by their persistence key 11 and 12, not by the display positions.
-	boundary, status := getScreen(t, "http://"+datedAddr+"/?order_id=2001&ordered_on=2025-12-19")
+	boundary, status := getScreen(t, "http://"+datedAddr+"/?order_id=P-101&ordered_on=2025-12-19")
 	if status != http.StatusOK {
 		t.Fatalf("the boundary-day screen answered %d: %s", status, boundary)
 	}
@@ -280,10 +282,22 @@ func TestTheGeneratedScreenShowsRealRowsAndAnswers(t *testing.T) {
 	if got := screenAnswers(t, boundary); len(got) != 2 {
 		t.Fatalf("the boundary-day screen shows %d answer rows, want 2:\n%s", len(got), boundary)
 	}
+	// The two displayed detail values are A's seed amounts 100 and 250. Together
+	// with the two keys above, the tax-exclusive total is 350.
+	for _, want := range []struct{ key, value string }{{"11", "100"}, {"12", "250"}} {
+		start := strings.Index(boundary, `<td class="key">`+want.key+`</td>`)
+		if start < 0 {
+			t.Fatalf("A's detail key %s is absent:\n%s", want.key, boundary)
+		}
+		end := strings.Index(boundary[start:], "</tr>")
+		if end < 0 || !strings.Contains(boundary[start:start+end], ">"+want.value+"</td>") {
+			t.Fatalf("A's detail line %s does not show its amount %s:\n%s", want.key, want.value, boundary)
+		}
+	}
 
 	// An explicit search after the boundary is a successful empty page, not a
 	// missing read: the Query answered and this is its zero.
-	empty, status := getScreen(t, "http://"+datedAddr+"/?order_id=2001&ordered_on=2025-12-20")
+	empty, status := getScreen(t, "http://"+datedAddr+"/?order_id=P-101&ordered_on=2025-12-20")
 	if status != http.StatusOK || !strings.Contains(empty, "No rows.") {
 		t.Fatalf("the empty search answered %d without a zero-row page: %s", status, empty)
 	}
@@ -295,7 +309,7 @@ func TestTheGeneratedScreenShowsRealRowsAndAnswers(t *testing.T) {
 	// explicit zero above nor an unsearched list page. This is the current
 	// contract, and the initial-unsearched screen is still a gap recorded for
 	// the generated-list work.
-	_, status = getScreen(t, "http://"+datedAddr+"/?order_id=2001")
+	_, status = getScreen(t, "http://"+datedAddr+"/?order_id=P-101")
 	if status != http.StatusBadRequest {
 		t.Fatalf("a missing date input answered %d, want 400", status)
 	}
@@ -308,7 +322,7 @@ func TestTheGeneratedScreenShowsRealRowsAndAnswers(t *testing.T) {
 	}
 	t.Cleanup(func() { _, _ = db.Exec(`drop table if exists public.orders cascade`) })
 	if _, err := db.Exec(`create table public.orders (
-		order_id bigint not null primary key,
+		order_id varchar not null primary key,
 		customer_id bigint not null,
 		ordered_at timestamptz not null,
 		status varchar not null,
@@ -321,9 +335,9 @@ func TestTheGeneratedScreenShowsRealRowsAndAnswers(t *testing.T) {
 	}
 	if _, err := db.Exec(`insert into public.orders
 		(order_id, customer_id, ordered_at, status, total_amount, ordered_on, row_version) values
-		(2001, 11, '2025-12-19T09:00:00Z', 'F', 12500.00, '2025-12-19', 7),
-		(2002, 12, '2025-12-18T23:59:59Z', 'F', 8300.00, '2025-12-18', 3),
-		(2003, 13, '2026-12-18T00:00:00Z', 'T', 6200.00, '2026-12-18', 4)`); err != nil {
+		('P-101', 11, '2025-12-19T09:00:00Z', 'F', 12500.00, '2025-12-19', 7),
+		('P-102', 12, '2025-12-18T23:59:59Z', 'F', 8300.00, '2025-12-18', 3),
+		('P-103', 13, '2026-12-18T00:00:00Z', 'T', 6200.00, '2026-12-18', 4)`); err != nil {
 		t.Fatalf("cannot seed the open requests: %v", err)
 	}
 	listRoot := provisionalPaymentListWorkspace(t)
@@ -374,10 +388,10 @@ func TestTheGeneratedScreenShowsRealRowsAndAnswers(t *testing.T) {
 	if !strings.Contains(listed, `<th class="key">sales.order.order_id</th>`) {
 		t.Fatalf("the list screen does not name the business key column:\n%s", listed)
 	}
-	if !strings.Contains(listed, `<td class="key">2001</td>`) {
-		t.Fatalf("the list screen does not show A by key 2001:\n%s", listed)
+	if !strings.Contains(listed, `<td class="key">P-101</td>`) {
+		t.Fatalf("the list screen does not show A by key P-101:\n%s", listed)
 	}
-	for _, excluded := range []string{`<td class="key">2002</td>`, `<td class="key">2003</td>`} {
+	for _, excluded := range []string{`<td class="key">P-102</td>`, `<td class="key">P-103</td>`} {
 		if strings.Contains(listed, excluded) {
 			t.Fatalf("the list screen included an excluded request %q:\n%s", excluded, listed)
 		}
@@ -388,34 +402,42 @@ func TestTheGeneratedScreenShowsRealRowsAndAnswers(t *testing.T) {
 	if !strings.Contains(listed, `<th>sales.order.version</th>`) {
 		t.Fatalf("the list screen does not project the selected typed version column:\n%s", listed)
 	}
-	rowStart := strings.Index(listed, `<td class="key">2001</td>`)
+	rowStart := strings.Index(listed, `<td class="key">P-101</td>`)
 	if rowStart < 0 {
-		t.Fatalf("A's row with key 2001 is absent:\n%s", listed)
+		t.Fatalf("A's row with key P-101 is absent:\n%s", listed)
 	}
 	rowEnd := strings.Index(listed[rowStart:], "</tr>")
 	if rowEnd < 0 || !strings.Contains(listed[rowStart:rowStart+rowEnd], `>7</td>`) {
 		t.Fatalf("A's seeded version 7 is not shown in its row:\n%s", listed)
 	}
 
-	// A same-day control row sorts after A by the Query's order_id tiebreak.
+	// An explicit search after the boundary is a successful empty result, not
+	// a missing read: the same Query answered and no seeded row qualifies.
+	emptyList, status := getScreen(t, "http://"+listAddr+"/?from=2025-12-20")
+	if status != http.StatusOK || !strings.Contains(emptyList, "No rows.") {
+		t.Fatalf("the empty list search answered %d without a zero-row page: %s", status, emptyList)
+	}
+
+	// D/P-104 is the separate selection-accident control: newer than A and
+	// still open, so on this reread it is first. A's key and version remain
+	// A's, and the list does not silently select D.
 	if _, err := db.Exec(`insert into public.orders
 		(order_id, customer_id, ordered_at, status, total_amount, ordered_on, row_version) values
-		(2004, 14, '2025-12-19T08:00:00Z', 'F', 100.00, '2025-12-19', 2)`); err != nil {
+		('P-104', 14, '2026-12-19T08:00:00Z', 'F', 100.00, '2026-12-19', 5)`); err != nil {
 		t.Fatalf("cannot add the list control row: %v", err)
 	}
 	withControl, status := getScreen(t, "http://"+listAddr+"/?from=2025-12-19")
 	if status != http.StatusOK {
 		t.Fatalf("the reread list answered %d: %s", status, withControl)
 	}
-	first, second := strings.Index(withControl, `<td class="key">2001</td>`), strings.Index(withControl, `<td class="key">2004</td>`)
+	first, second := strings.Index(withControl, `<td class="key">P-104</td>`), strings.Index(withControl, `<td class="key">P-101</td>`)
 	if first < 0 || second < 0 || first > second {
-		t.Fatalf("the same-day list does not keep A (2001) before the control row (2004):\n%s", withControl)
+		t.Fatalf("the reread list does not put D/P-104 before A/P-101:\n%s", withControl)
+	}
+	if !strings.Contains(withControl, `<td class="key">P-101</td>`) {
+		t.Fatalf("the reread lost A's key P-101:\n%s", withControl)
 	}
 
-	emptyList, status := getScreen(t, "http://"+listAddr+"/?from=2025-12-20")
-	if status != http.StatusOK || !strings.Contains(emptyList, "No rows.") {
-		t.Fatalf("the empty list search answered %d without a zero-row page: %s", status, emptyList)
-	}
 	initialList, status := getScreen(t, "http://"+listAddr+"/")
 	if status != http.StatusOK || !strings.Contains(initialList, "Not searched yet") {
 		t.Fatalf("the initial list screen answered %d without the unsearched state: %s", status, initialList)
@@ -427,7 +449,7 @@ func TestTheGeneratedScreenShowsRealRowsAndAnswers(t *testing.T) {
 	// Every screen read above was a read: A's two lines and the four requests
 	// are still the rows this test seeded.
 	var detailLines, orderRows int
-	if err := db.QueryRow(`select count(*) from public.order_lines where order_id = 2001`).Scan(&detailLines); err != nil {
+	if err := db.QueryRow(`select count(*) from public.order_lines where order_id = 'P-101'`).Scan(&detailLines); err != nil {
 		t.Fatalf("cannot count A's lines after the screen reads: %v", err)
 	}
 	if err := db.QueryRow(`select count(*) from public.orders`).Scan(&orderRows); err != nil {
