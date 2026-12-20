@@ -66,6 +66,9 @@ type renameOccurrenceView struct {
 	} `json:"range"`
 	Text string `json:"text"`
 	Role string `json:"role"`
+	// Replacement is what an editor writes over the range. It differs per place:
+	// a usage keeps its qualifier.
+	Replacement string `json:"replacement,omitempty"`
 }
 
 // prepareRenameResult answers textDocument/prepareRename.
@@ -199,9 +202,10 @@ func (s *server) rename(params json.RawMessage) (any, error) {
 // review). One read, one meaning.
 func (s *server) renameOccurrenceView(content []byte, occurrence sourceedit.RenameOccurrence) renameOccurrenceView {
 	view := renameOccurrenceView{
-		URI:  s.artifactURI(occurrence.ArtifactPath),
-		Text: occurrence.Text,
-		Role: string(occurrence.Role),
+		URI:         s.artifactURI(occurrence.ArtifactPath),
+		Text:        occurrence.Text,
+		Role:        string(occurrence.Role),
+		Replacement: occurrence.Replacement,
 	}
 	if content == nil {
 		return view

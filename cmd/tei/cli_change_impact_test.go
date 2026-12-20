@@ -400,10 +400,10 @@ func TestChangeImpactRenameDefinition(t *testing.T) {
 	}
 }
 
-// 実測(欠陥): 完全な plan でも、-apply は qualified ID の使用箇所へ「新しい名前だけ」
-// を書く。Source は壊れ、rename-plan 自体は検査しない（validate が初めて検出する）。
-// 修正したらこの試験は落ちる。そのとき期待を「usage は qualified ID の新綴り」へ反転する。
-func TestChangeImpactObservedDefectApplyWritesBareNameIntoUsage(t *testing.T) {
+// 回帰(旧・実測した欠陥): 完全な plan を適用すると、qualified ID の使用箇所へ新しい名前
+// だけが書かれ、Source が壊れていた。修正後は使用箇所が修飾子を保ったまま最後の
+// segment だけ新綴りになる。詳しい対照は cli_rename_apply_regression_test.go。
+func TestChangeImpactApplyKeepsTheQualifierInUsage(t *testing.T) {
 	root := t.TempDir()
 	ciWrite(t, root, "tei.workspace.yaml", "workspace: mini\nformatVersion: 1\nsources:\n  - semantic\n")
 	ciWrite(t, root, "semantic/sales/order.tei", "namespace sales\n\ndata Order {\n    attribute orderId type std.identifier\n    attribute quantity type std.integer\n}\n")
@@ -413,11 +413,11 @@ func TestChangeImpactObservedDefectApplyWritesBareNameIntoUsage(t *testing.T) {
 		t.Fatalf("apply on a complete plan: %s", r.out)
 	}
 	data, _ := os.ReadFile(filepath.Join(root, "semantic", "sales", "validation.tei"))
-	if !strings.Contains(string(data), "attribute orderedQty\n") {
-		t.Fatalf("defect no longer reproduces: %s", data)
+	if !strings.Contains(string(data), "attribute sales.order.ordered_qty\n") {
+		t.Fatalf("the usage lost its qualifier or was not renamed: %s", data)
 	}
-	if v := ciValidate(t, root); v.code == 0 || !strings.Contains(v.out, "PARSE_ERROR") {
-		t.Fatalf("the written Source does not fail with PARSE_ERROR; the defect changed: %s", v.out)
+	if v := ciValidate(t, root); v.code != 0 {
+		t.Fatalf("the written Source does not validate: %s", v.out)
 	}
 }
 
