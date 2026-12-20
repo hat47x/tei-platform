@@ -93,12 +93,10 @@ func readerSource(reader Reader, rules []Rule) ([]byte, error) {
 		fmt.Fprintf(&b, "\t{Column: %s, Attribute: %s},\n", quote(column.Column), quote(string(column.Attribute)))
 	}
 	b.WriteString("}\n\n")
-	b.WriteString("// readerKeyAttributes names the declared detail identity, not the row position.\n")
+	b.WriteString("// readerKeyAttributes names the declared business identity, not the row position.\n")
 	b.WriteString("var readerKeyAttributes = []string{")
-	if reader.Coverage != nil {
-		for _, key := range reader.Coverage.KeyAttributes {
-			fmt.Fprintf(&b, "%s,", quote(string(key)))
-		}
+	for _, key := range reader.KeyAttributes {
+		fmt.Fprintf(&b, "%s,", quote(string(key)))
 	}
 	b.WriteString("}\n\n")
 

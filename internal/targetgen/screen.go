@@ -25,6 +25,10 @@ h1{font-size:1.4rem;margin:0 0 .5rem}
 .meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));gap:.25rem .9rem;color:#444;margin:.5rem 0}
 .meta span{font-variant-numeric:tabular-nums}
 .coverage{border-left:4px solid #b8860b;padding:.5rem .9rem;margin:1rem 0;background:rgba(184,134,11,.08)}
+.search{display:flex;flex-wrap:wrap;align-items:end;gap:.5rem 1rem;margin:1rem 0}
+.search label{display:flex;flex-direction:column;gap:.2rem;font-size:.85rem}
+.search input{padding:.3rem .45rem}
+.unsearched{color:#444;margin:1rem 0}
 .scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
 table{width:100%;border-collapse:collapse;margin-top:.75rem}
 th,td{border:1px solid #bbb;padding:.35rem .6rem;text-align:left;vertical-align:top;font-size:.9rem}
@@ -47,7 +51,12 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 <div class="meta">
 {{range .Meta}}<span>{{.}}</span>
 {{end}}</div>
-<div class="coverage"><strong>coverage: {{.Coverage}}</strong> — {{.CoverageWhy}}</div>
+{{if .Inputs}}<form class="search" method="get" action="/">
+{{range .Inputs}}<label>{{.Name}} <input name="{{.Name}}" value="{{.Value}}"{{if .Required}} required{{end}}></label>{{end}}
+<button type="submit">Search</button>
+</form>
+{{end}}
+{{if .Searched}}<div class="coverage"><strong>coverage: {{.Coverage}}</strong> — {{.CoverageWhy}}</div>
 {{if .Rows}}<div class="scroll">
 <table>
 <thead><tr>{{range .Keys}}<th class="key">{{.}}</th>{{end}}<th>row number</th>{{range .Columns}}<th>{{.}}</th>{{end}}{{range .Rules}}<th>{{.}}</th>{{end}}</tr></thead>
@@ -76,6 +85,7 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 {{end}}</tbody>
 </table>
 </div>
+{{end}}{{else}}<p class="unsearched">Not searched yet. Enter the conditions and search.</p>
 {{end}}</main>
 </body>
 </html>
@@ -123,6 +133,8 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("type screenData struct {\n")
 	b.WriteString("\tTitle       string\n")
 	b.WriteString("\tMeta        []string\n")
+	b.WriteString("\tInputs      []screenInput\n")
+	b.WriteString("\tSearched    bool\n")
 	b.WriteString("\tCoverage    string\n")
 	b.WriteString("\tCoverageWhy string\n")
 	b.WriteString("\tColumns     []string\n")
@@ -135,6 +147,12 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("\tRelations   []screenRelation\n")
 	b.WriteString("\tRows        []screenRow\n")
 	b.WriteString("\tReasons     []screenRowReason\n")
+	b.WriteString("}\n\n")
+	b.WriteString("// screenInput is one declared search input shown in the page's GET form.\n")
+	b.WriteString("type screenInput struct {\n")
+	b.WriteString("\tName     string\n")
+	b.WriteString("\tValue    string\n")
+	b.WriteString("\tRequired bool\n")
 	b.WriteString("}\n\n")
 	b.WriteString("// screenRowReason is one undecided answer's reason, shown beside the\n")
 	b.WriteString("// answer so a reader is not left with a bare word.\n")
@@ -205,14 +223,12 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("// identifying a row. The page shows them before the display position.\n")
 	b.WriteString("var screenKeyAttributes = []string{")
 	firstKey := true
-	if reader.Coverage != nil {
-		for _, key := range reader.Coverage.KeyAttributes {
-			if !firstKey {
-				b.WriteString(", ")
-			}
-			firstKey = false
-			fmt.Fprintf(b, "%s", quote(string(key)))
+	for _, key := range reader.KeyAttributes {
+		if !firstKey {
+			b.WriteString(", ")
 		}
+		firstKey = false
+		fmt.Fprintf(b, "%s", quote(string(key)))
 	}
 	b.WriteString("}\n\n")
 	b.WriteString("// screenTemplateSource is the page itself. It follows the DOM contract the\n")
@@ -227,8 +243,10 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("// screenPage answers GET / with the rows the declared SQL returns and\n")
 	b.WriteString("// every generated Rule's answer beside them.\n")
 	b.WriteString("//\n")
-	b.WriteString("// A required input the request does not carry is refused before the database\n")
-	b.WriteString("// is opened, and the refusal names the inputs: a page that read with a missing\n")
+	b.WriteString("// A page request with no query parameters is the initial unsearched page: it\n")
+	b.WriteString("// shows the GET search form and reads nothing. A request that carries some\n")
+	b.WriteString("// parameters but lacks a required input is refused before the database is\n")
+	b.WriteString("// opened, and the refusal names the inputs: a page that read with a missing\n")
 	b.WriteString("// input would either fail with a raw error or, worse, answer fewer rows than\n")
 	b.WriteString("// the request asked for.\n")
 	b.WriteString("func screenPage(w http.ResponseWriter, r *http.Request) {\n")
@@ -252,6 +270,35 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 			fmt.Fprintf(b, "\t\t%s: true,\n", quote(input.Parameter))
 		}
 	}
+	b.WriteString("\t}\n")
+	b.WriteString("\tinputs := make([]screenInput, 0, len(readerInputs))\n")
+	b.WriteString("\tfor _, parameter := range readerInputs {\n")
+	b.WriteString("\t\tvalue := \"\"\n")
+	b.WriteString("\t\tif given, ok := values[parameter]; ok {\n")
+	b.WriteString("\t\t\tvalue = fmt.Sprint(given)\n")
+	b.WriteString("\t\t}\n")
+	b.WriteString("\t\tinputs = append(inputs, screenInput{Name: parameter, Value: value, Required: !nullable[parameter]})\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tdata := screenData{\n")
+	b.WriteString("\t\tTitle:  " + quote(reader.ID) + ",\n")
+	b.WriteString("\t\tInputs: inputs,\n")
+	fmt.Fprintf(b, "\t\tMeta: []string{\n")
+	fmt.Fprintf(b, "\t\t\t%s,\n", quote("reader: "+reader.ID))
+	fmt.Fprintf(b, "\t\t\t%s,\n", quote("database: "+string(reader.Database)))
+	fmt.Fprintf(b, "\t\t\t%s,\n", quote("contract: "+string(reader.Contract)))
+	fmt.Fprintf(b, "\t\t\t%s,\n", quote("query: "+reader.Query))
+	b.WriteString("\t\t},\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\t// A page request with no query parameters is the initial, unsearched\n")
+	b.WriteString("\t// state: it shows the search form and reads nothing. A request that\n")
+	b.WriteString("\t// carries some parameters but lacks a required one is still refused\n")
+	b.WriteString("\t// below, so a partial search can never become an empty result.\n")
+	b.WriteString("\tif len(r.URL.Query()) == 0 && len(readerInputs) != 0 {\n")
+	b.WriteString("\t\tw.Header().Set(\"Content-Type\", \"text/html; charset=utf-8\")\n")
+	b.WriteString("\t\tif err := screenTemplate.Execute(w, data); err != nil {\n")
+	b.WriteString("\t\t\thttp.Error(w, err.Error(), http.StatusInternalServerError)\n")
+	b.WriteString("\t\t}\n")
+	b.WriteString("\t\treturn\n")
 	b.WriteString("\t}\n")
 	b.WriteString("\tvar missing []string\n")
 	b.WriteString("\tfor _, parameter := range readerInputs {\n")
@@ -280,20 +327,12 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("\t\treturn\n")
 	b.WriteString("\t}\n")
 	b.WriteString("\trows := reading.Rows\n")
-	b.WriteString("\tdata := screenData{\n")
-	b.WriteString("\t\tTitle:       " + quote(reader.ID) + ",\n")
-	b.WriteString("\t\tCoverage:    reading.Coverage,\n")
-	b.WriteString("\t\tCoverageWhy: reading.Why,\n")
-	b.WriteString("\t\tColumns:     screenAttributes,\n")
-	b.WriteString("\t\tKeys:        screenKeyAttributes,\n")
-	b.WriteString("\t\tRules:       screenRules,\n")
-	fmt.Fprintf(b, "\t\tMeta: []string{\n")
-	fmt.Fprintf(b, "\t\t\t%s,\n", quote("reader: "+reader.ID))
-	fmt.Fprintf(b, "\t\t\t%s,\n", quote("database: "+string(reader.Database)))
-	fmt.Fprintf(b, "\t\t\t%s,\n", quote("contract: "+string(reader.Contract)))
-	fmt.Fprintf(b, "\t\t\t%s,\n", quote("query: "+reader.Query))
-	b.WriteString("\t\t},\n")
-	b.WriteString("\t}\n")
+	b.WriteString("\tdata.Searched = true\n")
+	b.WriteString("\tdata.Coverage = reading.Coverage\n")
+	b.WriteString("\tdata.CoverageWhy = reading.Why\n")
+	b.WriteString("\tdata.Columns = screenAttributes\n")
+	b.WriteString("\tdata.Keys = screenKeyAttributes\n")
+	b.WriteString("\tdata.Rules = screenRules\n")
 	b.WriteString("\tfor index, row := range rows {\n")
 	b.WriteString("\t\tpageRow := screenRow{Position: strconv.Itoa(index + 1)}\n")
 	b.WriteString("\t\t// A key the record does not hold is shown as a missing key rather\n")

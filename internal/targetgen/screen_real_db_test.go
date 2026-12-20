@@ -183,16 +183,24 @@ func TestTheGeneratedScreenShowsRealRowsAndAnswers(t *testing.T) {
 		}
 	}
 
-	// A required input the request does not carry is refused, and the refusal
-	// names it. The page must not read with a missing input and show fewer
-	// rows as if that were the answer.
-	_, status = getScreen(t, "http://"+addr+"/")
-	if status != http.StatusBadRequest {
-		t.Fatalf("GET / without the required input answered %d, want 400", status)
+	// A page request with no query parameters is the initial unsearched page:
+	// it shows the search form and no rows, and it did not read the database.
+	initial, status := getScreen(t, "http://"+addr+"/")
+	if status != http.StatusOK {
+		t.Fatalf("the initial page answered %d, want 200: %s", status, initial)
 	}
-	refusal, _ := getScreen(t, "http://"+addr+"/")
-	if !strings.Contains(refusal, "order_id") {
-		t.Fatalf("the refusal does not name the missing input: %s", refusal)
+	if !strings.Contains(initial, "Not searched yet") || !strings.Contains(initial, `name="order_id"`) {
+		t.Fatalf("the initial page does not show the unsearched state and search form: %s", initial)
+	}
+	if strings.Contains(initial, "No rows.") {
+		t.Fatalf("the unsearched page was shown as an empty successful search: %s", initial)
+	}
+
+	// The JSON read route still refuses a missing required input and names it;
+	// the initial page above is an unsearched page, not a successful zero.
+	refusalBody, refusalStatus := getScreen(t, "http://"+addr+"/read")
+	if refusalStatus == http.StatusOK || !strings.Contains(refusalBody, "order_id") {
+		t.Fatalf("GET /read without the required input answered %d: %s", refusalStatus, refusalBody)
 	}
 
 	// A path other than / is not the page: the screen answers the page, not
@@ -200,6 +208,218 @@ func TestTheGeneratedScreenShowsRealRowsAndAnswers(t *testing.T) {
 	_, status = getScreen(t, "http://"+addr+"/not-a-page")
 	if status != http.StatusNotFound {
 		t.Fatalf("an unknown path answered %d, want 404", status)
+	}
+
+	// DSH04: the same generated screen reads the date-filtered detail Query.
+	// The rows below are independent of the Query: order 2001 has two lines
+	// on the boundary day, and order 2002 has one line on the day before.
+	// The Query owns the boundary comparison, so our expectation is written
+	// from the seeded days, not from the screen.
+	if _, err := db.Exec(`insert into public.order_lines
+		(order_line_id, line_number, item_code, quantity, unit_price, shipped_on, order_id) values
+		(11, 1, 'A-100', 1, 100, '2025-12-19', 2001),
+		(12, 2, 'B-200', 1, 250, '2025-12-19', 2001),
+		(13, 1, 'C-300', 1, 300, '2025-12-18', 2002)`); err != nil {
+		t.Fatalf("seed the boundary-day rows: %v", err)
+	}
+	dated, err := targetgen.Generate(targetgen.Options{
+		Root:     root,
+		Rules:    []string{"sales.order_line.quantity_positive"},
+		ReaderID: "sales_core/sales_core.order_line/find_by_order_from_day/sql/postgres",
+	})
+	if err != nil {
+		t.Fatalf("generate the date-filtered screen: %v", err)
+	}
+	datedBuild, err := targetgen.Build(targetgen.BuildOptions{
+		Generation: dated,
+		Dir:        filepath.Join(t.TempDir(), "dated-build"),
+		ModulePath: "example.com/dated-screen-app",
+	})
+	if err != nil {
+		t.Fatalf("build the date-filtered screen: %v", err)
+	}
+	datedBinary := filepath.Join(t.TempDir(), "dated-app")
+	if runtime.GOOS == "windows" {
+		datedBinary += ".exe"
+	}
+	if err := os.WriteFile(datedBinary, datedBuild.Binary, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	datedAddr := freeAddress(t)
+	datedCmd := exec.Command(datedBinary, "-serve")
+	datedCmd.Env = append(os.Environ(),
+		"TEI_TARGET_ADDR="+datedAddr,
+		"TEI_TARGET_PG_DSN="+os.Getenv("TEI_TEST_POSTGRES_DSN"))
+	var datedStderr bytes.Buffer
+	datedCmd.Stderr = &datedStderr
+	if err := datedCmd.Start(); err != nil {
+		t.Fatalf("start the date-filtered screen: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = datedCmd.Process.Kill()
+		_, _ = datedCmd.Process.Wait()
+	})
+	if err := waitForServer(datedAddr, 20*time.Second); err != nil {
+		t.Fatalf("the date-filtered screen did not answer: %v\n%s", err, datedStderr.String())
+	}
+
+	// The boundary day is included, the day before is not. The page names the
+	// rows by their persistence key 11 and 12, not by the display positions.
+	boundary, status := getScreen(t, "http://"+datedAddr+"/?order_id=2001&ordered_on=2025-12-19")
+	if status != http.StatusOK {
+		t.Fatalf("the boundary-day screen answered %d: %s", status, boundary)
+	}
+	for _, want := range []string{`<td class="key">11</td>`, `<td class="key">12</td>`} {
+		if !strings.Contains(boundary, want) {
+			t.Fatalf("the boundary-day screen does not name %q:\n%s", want, boundary)
+		}
+	}
+	if strings.Contains(boundary, `<td class="key">13</td>`) {
+		t.Fatalf("the boundary-day screen included the day-before line 13:\n%s", boundary)
+	}
+	if got := screenAnswers(t, boundary); len(got) != 2 {
+		t.Fatalf("the boundary-day screen shows %d answer rows, want 2:\n%s", len(got), boundary)
+	}
+
+	// An explicit search after the boundary is a successful empty page, not a
+	// missing read: the Query answered and this is its zero.
+	empty, status := getScreen(t, "http://"+datedAddr+"/?order_id=2001&ordered_on=2025-12-20")
+	if status != http.StatusOK || !strings.Contains(empty, "No rows.") {
+		t.Fatalf("the empty search answered %d without a zero-row page: %s", status, empty)
+	}
+	if !strings.Contains(empty, "coverage:") {
+		t.Fatalf("the zero-row page does not state its coverage: %s", empty)
+	}
+
+	// A missing required input is refused before the read; it is neither the
+	// explicit zero above nor an unsearched list page. This is the current
+	// contract, and the initial-unsearched screen is still a gap recorded for
+	// the generated-list work.
+	_, status = getScreen(t, "http://"+datedAddr+"/?order_id=2001")
+	if status != http.StatusBadRequest {
+		t.Fatalf("a missing date input answered %d, want 400", status)
+	}
+
+	// The generated list screen reads the provisional open-request Query. It
+	// has no header-detail binding, so before this work its key column was
+	// absent; the key now comes from the Query's result Data and persistence.
+	if _, err := db.Exec(`drop table if exists public.orders cascade`); err != nil {
+		t.Fatalf("cannot reset the orders table: %v", err)
+	}
+	t.Cleanup(func() { _, _ = db.Exec(`drop table if exists public.orders cascade`) })
+	if _, err := db.Exec(`create table public.orders (
+		order_id bigint not null primary key,
+		customer_id bigint not null,
+		ordered_at timestamptz not null,
+		status varchar not null,
+		total_amount numeric not null,
+		external_id varchar,
+		ordered_on date
+	)`); err != nil {
+		t.Fatalf("cannot create the orders table: %v", err)
+	}
+	if _, err := db.Exec(`insert into public.orders
+		(order_id, customer_id, ordered_at, status, total_amount, ordered_on) values
+		(2001, 11, '2025-12-19T09:00:00Z', 'F', 12500.00, '2025-12-19'),
+		(2002, 12, '2025-12-18T23:59:59Z', 'F', 8300.00, '2025-12-18'),
+		(2003, 13, '2026-12-18T00:00:00Z', 'T', 6200.00, '2026-12-18')`); err != nil {
+		t.Fatalf("cannot seed the open requests: %v", err)
+	}
+	listRoot := provisionalPaymentListWorkspace(t)
+	listApp, err := targetgen.Generate(targetgen.Options{
+		Root:     listRoot,
+		ReaderID: "sales_core/sales_core.order/find_open/sql/postgres",
+	})
+	if err != nil {
+		t.Fatalf("generate the list screen: %v", err)
+	}
+	listBuild, err := targetgen.Build(targetgen.BuildOptions{
+		Generation: listApp,
+		Dir:        filepath.Join(t.TempDir(), "list-build"),
+		ModulePath: "example.com/list-screen-app",
+	})
+	if err != nil {
+		t.Fatalf("build the list screen: %v", err)
+	}
+	listBinary := filepath.Join(t.TempDir(), "list-app")
+	if runtime.GOOS == "windows" {
+		listBinary += ".exe"
+	}
+	if err := os.WriteFile(listBinary, listBuild.Binary, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	listAddr := freeAddress(t)
+	listCmd := exec.Command(listBinary, "-serve")
+	listCmd.Env = append(os.Environ(),
+		"TEI_TARGET_ADDR="+listAddr,
+		"TEI_TARGET_PG_DSN="+os.Getenv("TEI_TEST_POSTGRES_DSN"))
+	var listStderr bytes.Buffer
+	listCmd.Stderr = &listStderr
+	if err := listCmd.Start(); err != nil {
+		t.Fatalf("start the list screen: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = listCmd.Process.Kill()
+		_, _ = listCmd.Process.Wait()
+	})
+	if err := waitForServer(listAddr, 20*time.Second); err != nil {
+		t.Fatalf("the list screen did not answer: %v\n%s", err, listStderr.String())
+	}
+
+	listed, status := getScreen(t, "http://"+listAddr+"/?from=2025-12-19")
+	if status != http.StatusOK {
+		t.Fatalf("the list screen answered %d: %s", status, listed)
+	}
+	if !strings.Contains(listed, `<th class="key">sales.order.order_id</th>`) {
+		t.Fatalf("the list screen does not name the business key column:\n%s", listed)
+	}
+	if !strings.Contains(listed, `<td class="key">2001</td>`) {
+		t.Fatalf("the list screen does not show A by key 2001:\n%s", listed)
+	}
+	for _, excluded := range []string{`<td class="key">2002</td>`, `<td class="key">2003</td>`} {
+		if strings.Contains(listed, excluded) {
+			t.Fatalf("the list screen included an excluded request %q:\n%s", excluded, listed)
+		}
+	}
+
+	// A same-day control row sorts after A by the Query's order_id tiebreak.
+	if _, err := db.Exec(`insert into public.orders
+		(order_id, customer_id, ordered_at, status, total_amount, ordered_on) values
+		(2004, 14, '2025-12-19T08:00:00Z', 'F', 100.00, '2025-12-19')`); err != nil {
+		t.Fatalf("cannot add the list control row: %v", err)
+	}
+	withControl, status := getScreen(t, "http://"+listAddr+"/?from=2025-12-19")
+	if status != http.StatusOK {
+		t.Fatalf("the reread list answered %d: %s", status, withControl)
+	}
+	first, second := strings.Index(withControl, `<td class="key">2001</td>`), strings.Index(withControl, `<td class="key">2004</td>`)
+	if first < 0 || second < 0 || first > second {
+		t.Fatalf("the same-day list does not keep A (2001) before the control row (2004):\n%s", withControl)
+	}
+
+	emptyList, status := getScreen(t, "http://"+listAddr+"/?from=2025-12-20")
+	if status != http.StatusOK || !strings.Contains(emptyList, "No rows.") {
+		t.Fatalf("the empty list search answered %d without a zero-row page: %s", status, emptyList)
+	}
+	initialList, status := getScreen(t, "http://"+listAddr+"/")
+	if status != http.StatusOK || !strings.Contains(initialList, "Not searched yet") {
+		t.Fatalf("the initial list screen answered %d without the unsearched state: %s", status, initialList)
+	}
+	if strings.Contains(initialList, "No rows.") {
+		t.Fatalf("the initial list screen was shown as an empty successful search: %s", initialList)
+	}
+
+	// Every screen read above was a read: A's two lines and the four requests
+	// are still the rows this test seeded.
+	var detailLines, orderRows int
+	if err := db.QueryRow(`select count(*) from public.order_lines where order_id = 2001`).Scan(&detailLines); err != nil {
+		t.Fatalf("cannot count A's lines after the screen reads: %v", err)
+	}
+	if err := db.QueryRow(`select count(*) from public.orders`).Scan(&orderRows); err != nil {
+		t.Fatalf("cannot count requests after the screen reads: %v", err)
+	}
+	if detailLines != 2 || orderRows != 4 {
+		t.Fatalf("the screen reads changed the fixture: A lines=%d orders=%d, want 2 and 4", detailLines, orderRows)
 	}
 }
 
