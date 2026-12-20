@@ -1,0 +1,50 @@
+# 変更影響を現行CLIで説明できるか（合成Workspaceの3対照）
+
+基盤開発者が一つの設計項目を変えるとき、**何が変わり／変わらず／再生成・再検証すべきか**を、新機構なしの既存CLIで判断できるかを確かめた。基線は main `144046f13`。再現は次の1コマンド。合成Workspaceと期待値は [`cmd/tei/cli_change_impact_test.go`](../../cmd/tei/cli_change_impact_test.go) にある。
+
+```powershell
+go test ./cmd/tei -run TestChangeImpact -count=1
+```
+
+- 合成Workspace: [`examples/shop-catalog`](../../examples/shop-catalog)の写しに、表示名、別レコード `Quote`（`name`・`price` という同じ語を持ち `Product` を指す）、`shop.product.price` を引用する説明文を足したもの。試験が実行時に組み立てる。
+- 使った既存機構: `rename-plan`、`validate`、`inspect`、`trace -scope semantic`、`desired-schema`、`target -plan`。計画段階で Source と公開済み生成物が変わらないことは、ツリーのハッシュ比較で確認した。適用は一時コピーでだけ試した。
+- Issue本文の機能は実装と見なしていない。`project-index -trace -generation`（#9016）は **main に無い**（`-generation` フラグ自体が未実装、PRはOPEN）。#950 は Source を忠実に読む adapter の話で、本試験の対象ではない。#1143 は設計候補で CLI は無い。
+
+## 対照1: 表示名だけ（`display "商品名"` → `"品名"`）
+
+| 項目 | 内容 |
+| --- | --- |
+| 期待 | 表示は変わる。業務キー、型付き参照、物理スキーマ、生成物は不変 |
+| 実測 | `inspect` の `display` だけが変わる。候補キー、`trace` の辺、`desired-schema` は同一。`target -plan` は 7ファイル全て kept（added/removed/changed が 0）。Source は無変更 |
+| 未観測 | 画面・帳票へ実際に出る表示（`view` は DB が要る）。生成物の実行 |
+| 修正候補 | 入力記録の digest は動く（Source全体の版を含むため）。digest だけで「再生成要」と読むと過大判定。判定は `target -plan` の diff を正とする、と出力に添える |
+
+## 対照2: 参照される定義名（`shop.product.price` → `listPrice`）
+
+| 項目 | 内容 |
+| --- | --- |
+| 期待 | 追随できる明示参照と追随できない箇所を見分ける。`Quote.price`・説明文は誤更新しない。原本と編集候補を分ける |
+| 実測 | `rename-plan` は宣言1件だけを計画し `complete=false`、15件を `uncovered` に並べる。`-apply` は `incomplete_plan` で拒否し原本は無変更。宣言だけ直した写しは `validate` が `has no item "price"` で検出する。追随する明示参照（永続化・問い合わせ・規則・規則内の例の表見出し）だけ直した写しは `validate` が通り、物理スキーマは不変、`target -plan` は 1 added / 1 removed / 1 changed。`Quote.price` は不変 |
+| 未観測 | SQL列名・説明文を人が直すべきかの判断。生成物のビルドと実行。実DBでの問い合わせ |
+| 修正候補 | 下記の「最初に判断不能になる箇所」と「欠陥」 |
+
+**最初に判断不能になる箇所**: `uncovered` は綴り（`text` が qualified か宣言綴りか）しか持たず、「何の出現か」を持たない。同じ配列に、追随すべき qualified ID（永続化・規則）、追随できない物理列名・SQL、説明文、別項目 `Quote.price`（unqualified の宣言）が混ざり、人が1件ずつ読み分けるほかない。`trace` は規則→属性の辺を持つ（試験で固定）が、問い合わせの結果列→属性の辺は持たない（試験で固定）。規則内の例の表見出しの辺は、辺の一覧に現れないことからの推定で、個別には未固定。
+**最小の一手**: `UncoveredOccurrence` に、その範囲が他の主題の索引済みの宣言・参照と一致するかを足す（`Quote.price` の宣言は索引にあるはずだが、`rename-plan` 経由では未観測の推定）。SQL・説明文との区別は索引だけでは付かず、その部分は人の判断として残る。新しい索引や編集器は要らない。
+
+**欠陥（実測）**: 完全な plan の `-apply` は、qualified ID の使用箇所に新しい名前だけを書く（`attribute sales.order.quantity` → `attribute orderedQty`）。camelCase の新名では Source が `PARSE_ERROR` になる（小文字の新名でも qualified ID でなくなるため名前解決で壊れるが、そちらは未実測）。`rename-plan` は検査しない。既存の単体試験もこの結果を期待値にしている。最小の一手は、使用箇所へ「名前空間付きの新ID」を書くことと、`typed_edit` と同じ validate → 失敗時復元を適用の後に付けること。
+
+## 対照3: 業務キーの構成（`ProductKey {product_id}` → `{code}` と `{code, category}`）
+
+| 項目 | 内容 |
+| --- | --- |
+| 期待 | 単なる改名とせず、操作の対象特定・生成物・物理スキーマのどこに響くかを示す。根拠が足りなければ自動確定しない |
+| 実測 | `{code}`: `validate` は無警告、`desired-schema`・`target -plan`・`trace` の辺はすべて不変（`code` に unique が偶然あるため）。`trace` は `semantic-candidate-key` を `UNSUPPORTED_SUBJECT_KIND` で拒む。`{code, category}`: `validate` が `CANDIDATE_KEY_NOT_CARRIED_BY_STORAGE`（保存側が一意性を担保しない）を警告。スキーマは自動では変わらない |
+| 未観測 | 操作の対象特定（誰がこのキーで行を指すか）。`Quote.product` がどのキーで `Product` を指すか。`target` は規則しか生成しないので、生成物への影響そのもの |
+| 修正候補 | 物理スキーマへの影響は既存の警告で拾えるが、**操作・参照への影響は何も言わない**。最初に判断不能になるのは「このキーを使う操作と関係」を引く段。最小の一手は `trace` が候補キーを主題として受け、`field` の使用と、関係の指す先を辺として出すこと。キー変更を計画する別機構は作らず、辺が無いことを「未確認」と出す |
+
+## 結論
+
+- 表示名変更は、`target` が生成する規則7ファイルが変わらないことまで言い切れる。画面・帳票は未確認。
+- 定義名変更は、計画と適用拒否、宣言漏れの検出までは働く。**追随の可否を人に渡すための分類**が最初に欠ける。さらに適用に欠陥がある。
+- キー変更は、物理スキーマへの警告だけが働き、操作・参照への影響は判断できない。
+- 生成入力までの追跡（#9016）は main に無いため試験していない。生成物の動作・候補の適用結果・実DBは確認していない。
