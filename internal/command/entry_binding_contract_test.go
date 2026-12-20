@@ -415,7 +415,7 @@ func changeForPlan(t *testing.T, world ir.World, plan applicationview.CommandPla
 		Capability:      plan.Capability,
 		ExpectedState:   expectedState,
 		ExpectedVersion: expectedVersion,
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatalf("apply the operation's expectations to the change: %v", err)
 	}
 	return change
