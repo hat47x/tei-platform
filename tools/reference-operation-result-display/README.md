@@ -53,6 +53,7 @@ The tests also hold these controls:
 | Replayed receipt | Already confirmed; this call did not write; resend is never offered |
 | Lookup with no record | "No receipt in this DB" is not "no write"; next action is a re-read |
 | Typed failure | A technical failure without effect-unknown does not claim unknown; resend is offered only when the contract says `retryable` |
+| Unclassified executor cause under `COMMAND_EXECUTION_FAILED` | The display does not offer a blind retry; it requires a result lookup. A typed cause keeps its own retry policy through the same wrapper |
 | Expected-state conflict | The existing `saveunit.ExpectedStateConflict` through the command wrapper is a known conflict (no write, re-read then a new operation), not `outcome unknown` |
 | Commit failure vs lost response | Both arrive as effect-unknown, display identically, and name no DB event. A receipt error alone stays unknown; only `SaveResult.Committed=true` makes the post-Commit record failure distinct |
 | Unclassified error | The write is not claimed absent; the display requires a result lookup and offers no blind resend |
@@ -88,6 +89,14 @@ not modify the entry or save boundaries.
    rejected result outside this display layer. The display here walks the
    unwrap chain and still shows unknown, but the upstream loss should be fixed
    by the save/command owner.
+   *Follow-up:* PR #9281 adds cause-chain preservation to
+   `EffectMayBeUnknown` and `ReportedFailure`, so the effect-unknown loss above
+   is being fixed by the save/command owner. The display still walks the chain
+   and works with either version. A separate case remains at the boundary: a
+   plain executor error (not satisfying `failure.Failure`) under
+   `COMMAND_EXECUTION_FAILED` gets the wrapper's derived `retryable` policy, so
+   the display treats that unclassified wrapper as lookup-required and does not
+   offer a blind retry; the boundary should classify its pre-write refusals.
 2. **`submit.Outcome` does not carry the cause of `Uncertain`.** A commit
    failure, a lost commit acknowledgement, and a post-commit record failure
    all become `Uncertain` at that layer. The display therefore never names a

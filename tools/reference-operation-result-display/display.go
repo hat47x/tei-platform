@@ -298,6 +298,15 @@ func fromError(err error) View {
 	if rejected {
 		return knownRejectionWithCode()
 	}
+	// The Invoker's catch-all wraps an executor error that does not satisfy the
+	// failure contract as COMMAND_EXECUTION_FAILED, and its Retryable() derives
+	// "retryable" from that code alone. A plain cause does not establish that a
+	// retry is safe (a deterministic pre-write refusal and an effect that may
+	// have landed look the same here), so the display does not offer a blind
+	// retry. A typed cause keeps its own axes, handled below.
+	if unclassifiedCommandExecutionFailure(nodes) {
+		return failedUnclassified()
+	}
 	retryable := true
 	for _, f := range nodes {
 		if f.Kind() != failure.TechnicalFailure || f.Retryable() != failure.Retryable {
@@ -318,6 +327,25 @@ func failureNodes(err error) []failure.Failure {
 		}
 	}
 	return nodes
+}
+
+// unclassifiedCommandExecutionFailure reports the Invoker's catch-all wrapper
+// around a cause that does not itself satisfy the failure contract. The wrapper's
+// code says "retryable" but cannot have established that from the cause.
+func unclassifiedCommandExecutionFailure(nodes []failure.Failure) bool {
+	if len(nodes) != 1 {
+		return false
+	}
+	outer := nodes[0]
+	if outer.FailureCode() != "COMMAND_EXECUTION_FAILED" {
+		return false
+	}
+	cause := outer.FailureCause()
+	if cause == nil {
+		return false
+	}
+	_, classified := failure.AsFailure(cause)
+	return !classified
 }
 
 // isConflictCode names the existing public codes that establish a conflict.

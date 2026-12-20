@@ -430,6 +430,39 @@ func TestDisplayKeepsUnknownWhenTheCommandWrapperDropsIt(t *testing.T) {
 	}
 }
 
+func TestUnclassifiedCommandExecutionFailureDoesNotOfferBlindRetry(t *testing.T) {
+	plain := errors.New("expected state input x names no attribute")
+	unclassified := &command.ExecutionError{
+		Code:          "COMMAND_EXECUTION_FAILED",
+		Message:       plain.Error(),
+		Cause:         plain,
+		EffectUnknown: command.EffectMayBeUnknown(plain),
+	}
+	view := mustClassify(t, Evidence{Error: unclassified})
+	if view.Category != CategoryFailed || view.Write != WriteNotEstablished ||
+		view.Action != ActionLookupOperation || view.Resend != ResendNotEstablished ||
+		view.ResendAllowed || !view.LookupRequired {
+		t.Fatalf("plain executor cause under COMMAND_EXECUTION_FAILED = %+v", view)
+	}
+	if strings.Contains(view.Display, "再試行できます") {
+		t.Fatalf("unclassified executor failure offers a blind retry: %q", view.Display)
+	}
+
+	// A typed retryable cause keeps its own policy through the same wrapper.
+	typedRetry := fixtureFailure(t, "failure-retryable.json")
+	wrapped := &command.ExecutionError{
+		Code:          "COMMAND_EXECUTION_FAILED",
+		Message:       typedRetry.Error(),
+		Cause:         typedRetry,
+		EffectUnknown: command.EffectMayBeUnknown(typedRetry),
+	}
+	retryView := mustClassify(t, Evidence{Error: wrapped})
+	if retryView.Category != CategoryFailed || retryView.Action != ActionRetryOperation ||
+		retryView.Resend != ResendNow || !retryView.ResendAllowed || retryView.LookupRequired {
+		t.Fatalf("typed retryable cause = %+v", retryView)
+	}
+}
+
 // TestSaveUnitExpectedStateConflictIsAKnownConflict uses the actual save-unit
 // conflict type through the same command wrapper the Invoker builds. The new
 // business-version/state precondition work reports this type; the display must
