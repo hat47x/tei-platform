@@ -37,6 +37,10 @@ type CommandPlanInput struct {
 	Label     string           `json:"label,omitempty"`
 	Value     string           `json:"value,omitempty"`
 	Provided  bool             `json:"provided"`
+	// Expected marks the value the caller read before the change. The plan
+	// requires it when the command declares it, and the save path compares it
+	// instead of writing it.
+	Expected bool `json:"expected,omitempty"`
 }
 
 // CommandPeriodRefは、Commandの効果が及ぶDataを統制する期間である。
@@ -142,6 +146,7 @@ func BuildCommandPlan(world ir.World, applicationID, patternID, capabilityID cor
 			Label:     input.Label,
 			Value:     value,
 			Provided:  provided,
+			Expected:  input.Expected,
 		})
 		if !provided {
 			plan.Missing = append(plan.Missing, input.Name)
