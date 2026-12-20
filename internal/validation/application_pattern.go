@@ -887,26 +887,8 @@ func validateRecordPatternInteraction(
 		}
 		capabilityInputs := semanticCapabilityInputs[command.Capability]
 		seenInputs := map[string]bool{}
-		seenExpectedAttributes := map[core.CanonicalID]bool{}
 		for _, binding := range command.Inputs {
-			parameterType, parameterOK := capabilityInputs[binding.Name]
-			if binding.Expected {
-				if seenExpectedAttributes[binding.Attribute] {
-					out = append(out, errFor(
-						patternSubject,
-						"APPLICATION_PATTERN_INTERACTION_COMMAND_EXPECTATION_DUPLICATE",
-						"record pattern %s states the expected state of %s more than once for command %s",
-						pattern.ID,
-						binding.Attribute,
-						command.Capability,
-					))
-				}
-				seenExpectedAttributes[binding.Attribute] = true
-				// An expected-state binding names an attribute of the pattern's
-				// Data, not a capability parameter. The Command writes only the
-				// capability's inputs and compares this attribute in the guard.
-				parameterType, parameterOK = "", false
-			} else if !parameterOK {
+			if _, ok := capabilityInputs[binding.Name]; !ok {
 				out = append(out, errFor(
 					patternSubject,
 					"UNKNOWN_APPLICATION_PATTERN_INTERACTION_COMMAND_INPUT",
@@ -927,6 +909,7 @@ func validateRecordPatternInteraction(
 				))
 			}
 			seenInputs[binding.Name] = true
+			parameterType, parameterOK := capabilityInputs[binding.Name]
 			// A binding joins an attribute to a capability parameter. Two
 			// failures are possible, and the more specific one is reported.
 			//

@@ -311,6 +311,40 @@ func (i Invoker) Invoke(ctx context.Context, request Request) (Result, error) {
 	if err != nil {
 		return Result{}, &ExecutionError{Code: "COMMAND_NOT_DECLARED", Message: err.Error(), Cause: err}
 	}
+	writeInputs, expectedState, expectedVersion, err := extractCheckInputs(plan, request.Inputs)
+	if err != nil {
+		return Result{}, &ExecutionError{Code: "INVALID_COMMAND_INPUT", Message: err.Error(), Cause: err}
+	}
+	if request.ExpectedVersion != nil && expectedVersion != nil {
+		return Result{}, &ExecutionError{
+			Code:    "INVALID_COMMAND_INPUT",
+			Message: "the business version is stated both in Request.ExpectedVersion and as a reserved input name; the duplicate statement is refused",
+		}
+	}
+	if len(expectedState) > 0 {
+		if request.ExpectedState == nil {
+			request.ExpectedState = expectedState
+		} else {
+			merged := make(map[string]*string, len(request.ExpectedState)+len(expectedState))
+			for attribute, value := range request.ExpectedState {
+				merged[attribute] = value
+			}
+			for attribute, value := range expectedState {
+				if _, duplicate := merged[attribute]; duplicate {
+					return Result{}, &ExecutionError{
+						Code:    "INVALID_COMMAND_INPUT",
+						Message: fmt.Sprintf("expected state for %s is stated both in Request.ExpectedState and as a reserved input name; the duplicate statement is refused", attribute),
+					}
+				}
+				merged[attribute] = value
+			}
+			request.ExpectedState = merged
+		}
+	}
+	request.Inputs = writeInputs
+	if request.ExpectedVersion == nil {
+		request.ExpectedVersion = expectedVersion
+	}
 	if !plan.Ready {
 		message := "command input is not ready"
 		if len(plan.Missing) > 0 {
@@ -319,23 +353,6 @@ func (i Invoker) Invoke(ctx context.Context, request Request) (Result, error) {
 			message = fmt.Sprintf("invalid input %s: %s", plan.Invalid[0].Input, plan.Invalid[0].Message)
 		}
 		return Result{}, &ExecutionError{Code: "INVALID_COMMAND_INPUT", Message: message}
-	}
-	// A declared expected-state input and a declared business-version input are
-	// preconditions, not columns to write. Carry their named values unchanged
-	// into the fields the operation contract owns. An entry that already stated
-	// them explicitly keeps its own values; the two representations are not
-	// merged.
-	if request.ExpectedState == nil || request.ExpectedVersion == nil {
-		expectedState, expectedVersion, err := planExpectedInputs(i.World, plan)
-		if err != nil {
-			return Result{}, &ExecutionError{Code: "INVALID_COMMAND_INPUT", Message: err.Error(), Cause: err}
-		}
-		if request.ExpectedState == nil {
-			request.ExpectedState = expectedState
-		}
-		if request.ExpectedVersion == nil {
-			request.ExpectedVersion = expectedVersion
-		}
 	}
 	if i.Executor == nil {
 		return Result{}, &ExecutionError{Code: "COMMAND_EXECUTOR_UNAVAILABLE", Message: "no executor is configured for this command boundary"}
@@ -400,44 +417,6 @@ func (i Invoker) Invoke(ctx context.Context, request Request) (Result, error) {
 	result.Persistence = i.observePersistence(ctx, request, declaredEffect(plan))
 	result.AuthorizationMode = mode
 	return result, nil
-}
-
-// planExpectedInputs translates the typed expected-state inputs the command
-// declared into the operation contract's two carriers: the business version
-// (one attribute named by the persistence mapping's version declaration) and
-// the ordinary expected state (attributes the caller read). The values are
-// unchanged; only their destination is decided here.
-func planExpectedInputs(world ir.World, plan applicationview.CommandPlan) (map[string]*string, *string, error) {
-	var state map[string]*string
-	var version *string
-	var versionAttribute core.CanonicalID
-	if plan.Effect != nil {
-		if mapping, ok := persistenceMappingFor(world, plan.Effect.Data); ok {
-			versionAttribute = mapping.VersionAttribute
-		}
-	}
-	for _, input := range plan.Inputs {
-		if !input.Provided || !input.Expected {
-			continue
-		}
-		if input.Attribute == "" {
-			return nil, nil, fmt.Errorf("expected state input %s names no attribute", input.Name)
-		}
-		if versionAttribute != "" && input.Attribute == versionAttribute {
-			if version != nil {
-				return nil, nil, fmt.Errorf("the business version %s is stated more than once", versionAttribute)
-			}
-			value := input.Value
-			version = &value
-			continue
-		}
-		if state == nil {
-			state = map[string]*string{}
-		}
-		value := input.Value
-		state[string(input.Attribute)] = &value
-	}
-	return state, version, nil
 }
 
 // declaredEffect projects the plan's declared effect for the persistence

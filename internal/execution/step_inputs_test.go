@@ -153,53 +153,36 @@ func TestTheRequestCarriesOnlyDeclaredInputs(t *testing.T) {
 	}
 }
 
-// The Request filter also carries a command's declared expected-state binding.
-// These names come from the selected pattern, not from the capability, so a
-// filter that reads only the capability would drop them before the boundary
-// could require the precondition.
-func TestTheRequestCarriesDeclaredExpectedState(t *testing.T) {
+// The Request filter carries the reserved check-input namespace along with the
+// capability's parameters. These names come from the operation contract, not
+// from a pattern declaration, so dropping them would lose the precondition
+// before the Command boundary can move them to Request.ExpectedState/Version.
+func TestTheRequestCarriesReservedCheckInputs(t *testing.T) {
 	world := inputFilterWorld()
-	world.Applications = []application.Application{{
-		ID: "app",
-		Patterns: []application.Pattern{{
-			ID:   "app.close_record",
-			Kind: application.PatternRecord,
-			Data: "sales.order",
-			Interaction: &application.Interaction{Commands: []application.InteractionCommand{{
-				Capability: "sales.close",
-				Inputs: []application.CommandInputBinding{
-					{Name: "order", Attribute: "sales.order.order_id"},
-					{Name: "expected_status", Attribute: "sales.order.status", Expected: true},
-				},
-			}}},
-		}},
-	}}
+	world.Applications = append(world.Applications, applicationWithInputPatterns())
 	commands := execution.NewPlanCommands(world, "app")
 	request, err := commands.Request("sales.close", map[string]string{
-		"order": "O-1", "expected_status": "open", "recipient": "R-1",
+		"order":                       "O-1",
+		"expectedVersion":             "7",
+		"expected:sales.order.status": "open",
+		"recipient":                   "R-1",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(request.Inputs) != 2 || request.Inputs["order"] != "O-1" || request.Inputs["expected_status"] != "open" {
-		t.Fatalf("inputs=%v, want order and expected_status", request.Inputs)
+	if len(request.Inputs) != 3 {
+		t.Fatalf("inputs=%v, want the capability input and the two reserved check inputs", request.Inputs)
 	}
-	if _, ok := request.Inputs["recipient"]; ok {
-		t.Fatalf("the request carried an undeclared value: %v", request.Inputs)
+	if request.Inputs["order"] != "O-1" || request.Inputs["expectedVersion"] != "7" || request.Inputs["expected:sales.order.status"] != "open" {
+		t.Fatalf("inputs=%v, want the values unchanged", request.Inputs)
 	}
-	plan := world.Semantics[0].RunPlans[0]
-	if undeclared := execution.UndeclaredOperationInputs(world, plan, map[string]string{
-		"order": "O-1", "expected_status": "open", "recipient": "R-1",
+	onlyClose := semantic.RunPlan{ID: "sales.only_close", Operations: []core.CanonicalID{"sales.close"}, Autonomy: "attended"}
+	if undeclared := execution.UndeclaredOperationInputs(world, onlyClose, map[string]string{
+		"expectedVersion": "7", "expected:sales.order.status": "open",
 	}); len(undeclared) != 0 {
-		t.Fatalf("the declared expected-state name was refused as undeclared: %v", undeclared)
+		t.Fatalf("the reserved check inputs were refused as undeclared: %v", undeclared)
 	}
-	found := false
-	for _, name := range execution.DeclaredInputNames(world, plan) {
-		if name == "expected_status" {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatal("DeclaredInputNames does not name the command's expected-state input")
+	if undeclared := execution.UndeclaredOperationInputs(world, onlyClose, map[string]string{"recipient": "R-1"}); len(undeclared) != 1 || undeclared[0] != "recipient" {
+		t.Fatalf("undeclared=%v, want only the ordinary undeclared value recipient", undeclared)
 	}
 }

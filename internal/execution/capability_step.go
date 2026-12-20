@@ -60,56 +60,18 @@ func (p PlanCommands) Request(operation core.CanonicalID, values map[string]stri
 		return command.Request{}, fmt.Errorf("operation %s: %d declared command patterns use this capability (%s); name the one to run instead of letting the plan pick", operation, len(patterns), strings.Join(names, ", "))
 	}
 	pattern := patterns[0]
-	inputs := declaredInputs(p.capability(operation), values)
-	// Expected-state and business-version bindings are declared on the
-	// pattern's command, not on the capability. They are read by the same
-	// command boundary as preconditions, so the filter must carry them too;
-	// dropping them here would make the plan report a missing expected state
-	// even though the caller supplied it under the declared name.
-	for _, command := range patternCommands(pattern, operation) {
-		for _, binding := range command.Inputs {
-			if !binding.Expected {
-				continue
-			}
-			value, ok := values[binding.Name]
-			if !ok {
-				continue
-			}
-			if inputs == nil {
-				inputs = map[string]string{}
-			}
-			inputs[binding.Name] = value
-		}
-	}
 	return command.Request{
 		Application: p.Application,
 		Pattern:     pattern.ID,
 		Capability:  operation,
-		// Only the inputs this capability declares, plus the expected-state
-		// bindings its selected command declares, are carried. The plan has
+		// Only the inputs this capability declares are carried. The plan has
 		// one value map for every step, and each capability declares which
 		// names it reads, so passing the rest would hand the boundary values
 		// it ignores without a word. Filtering here makes "this step read
 		// this value" a fact rather than a guess; the names left out are
 		// reported by the preflight answer instead.
-		Inputs: inputs,
+		Inputs: declaredInputs(p.capability(operation), values),
 	}, nil
-}
-
-// patternCommands returns the commands a pattern declares for one capability.
-// A command pattern carries the capability itself; a record pattern carries it
-// inside the interaction.
-func patternCommands(pattern application.Pattern, capability core.CanonicalID) []application.InteractionCommand {
-	if pattern.Interaction == nil {
-		return nil
-	}
-	var out []application.InteractionCommand
-	for _, command := range pattern.Interaction.Commands {
-		if command.Capability == capability {
-			out = append(out, command)
-		}
-	}
-	return out
 }
 
 // capability returns the declared capability the operation names.
