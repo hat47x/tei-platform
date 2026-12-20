@@ -149,14 +149,9 @@ type HookRowSource struct {
 }
 
 // CommandInputBindingは、Commandの入力を対話の項目へ結びつける。
-//
-// Expectedが真の項目は、変更して書く値ではなく、呼出し側が読んだ時点の
-// 値（期待状態）である。入口はこの値を保存の前提へ渡し、変更欄へは
-// 書かない。必須の期待状態が渡されなければ、Commandは実行前に拒否する。
 type CommandInputBinding struct {
 	Name      string           `json:"name"`
 	Attribute core.CanonicalID `json:"attribute"`
-	Expected  bool             `json:"expected,omitempty"`
 }
 
 // PatternにはApplication上の意図だけを保持する。

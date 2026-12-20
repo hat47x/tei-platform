@@ -207,7 +207,7 @@ func postgresAttributeValues(world ir.World, plan applicationview.CommandPlan, d
 	attributes := dataAttributes(world, data)
 	out := map[core.CanonicalID]string{}
 	for _, input := range plan.Inputs {
-		if !input.Provided || input.Expected {
+		if !input.Provided {
 			continue
 		}
 		attribute, ok := bindings[input.Name]

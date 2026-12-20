@@ -2,7 +2,6 @@ package command
 
 import (
 	"context"
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -11,7 +10,6 @@ import (
 
 	"tei/internal/applicationview"
 	"tei/internal/core"
-	"tei/internal/database/persistence"
 	"tei/internal/ir"
 	"tei/internal/saveunit"
 	"tei/internal/semantic"
@@ -26,40 +24,51 @@ import (
 //	order_line_id=3, order_id=1001, line_number=2, unit_price=0
 //
 // The screen displays line_number 2 for both rows, so the displayed number is
-// not the permanent key. These tests pin the typed boundary from the declared
-// CommandInputBinding, through applicationview.BuildCommandPlan, to the
-// saveunit.EntityChange that PostgresDataExecutor would hand to the store.
-// They use no database: the change is the exact value the executor builds, and
-// the fixture values come from the public seed rather than from the executor.
+// not the permanent key. The precondition is stated through the existing input
+// map's reserved names (expectedVersion, expected:<attribute>); a normal
+// capability input is declared as before. These tests pin the typed boundary
+// from that input map, through the command plan, to the saveunit.EntityChange
+// the operation contract builds. They use no database.
 //
 // The reference Workspace declares no update operation for order_line, so the
 // test adds update_line and cancel_line plus one record pattern to a temporary
-// copy. That declaration is test-local, not an existing product operation and
-// not evidence that the generated application has an approve or cancel entry.
+// copy. That declaration is test-local, not existing product evidence.
 func TestTheLineEntryKeepsThePermanentKeyAndNotTheDisplayedLineNumber(t *testing.T) {
 	world := loadLineUpdateContractWorld(t)
 	capability := capabilityFor(t, world, lineUpdateCapability)
 
 	// Permanent key 3 is the row whose displayed line_number is 2 and whose
 	// unit_price is 0. Only unit_price is changed, to 25.
-	plan, err := applicationview.BuildCommandPlan(world, lineUpdateApplication, lineUpdatePattern, lineUpdateCapability, map[string]string{
-		"order_line_id":       "3",
-		"unit_price":          "25",
-		"expected_unit_price": "0",
-	})
+	values := map[string]string{
+		"order_line_id":                        "3",
+		"unit_price":                           "25",
+		"expected:sales.order_line.unit_price": "0",
+	}
+	plan, err := applicationview.BuildCommandPlan(world, lineUpdateApplication, lineUpdatePattern, lineUpdateCapability, values)
 	if err != nil {
 		t.Fatalf("build the update-line command plan: %v", err)
 	}
 	if !plan.Ready {
 		t.Fatalf("plan is not ready: missing=%v invalid=%v", plan.Missing, plan.Invalid)
 	}
-	change := changeForPlan(t, world, plan, capability)
-
+	writeInputs, expectedState, expectedVersion, err := extractCheckInputs(plan, values)
+	if err != nil {
+		t.Fatalf("extract the reserved check inputs: %v", err)
+	}
+	if expectedVersion != nil {
+		t.Fatalf("ExpectedVersion=%q, want nil for a non-versioned fixture", *expectedVersion)
+	}
+	if expectedState["sales.order_line.unit_price"] == nil || *expectedState["sales.order_line.unit_price"] != "0" {
+		t.Fatalf("expected state=%v, want sales.order_line.unit_price=0", expectedState)
+	}
+	if _, leaked := writeInputs["expected:sales.order_line.unit_price"]; leaked {
+		t.Fatalf("the reserved check input remained in the write input map: %v", writeInputs)
+	}
+	change := changeForRequest(t, world, plan, capability, expectedState, expectedVersion)
 	if change.Key != "order_line_id=3" {
 		t.Fatalf("change key=%q, want the permanent key order_line_id=3", change.Key)
 	}
-	field, ok := change.Fields["sales.order_line.unit_price"]
-	if !ok || field.Value == nil || *field.Value != "25" {
+	if field, ok := change.Fields["sales.order_line.unit_price"]; !ok || field.Value == nil || *field.Value != "25" {
 		t.Fatalf("unit_price field=%+v, want only 25", field)
 	}
 	if len(change.Fields) != 1 {
@@ -69,22 +78,27 @@ func TestTheLineEntryKeepsThePermanentKeyAndNotTheDisplayedLineNumber(t *testing
 		t.Fatalf("expected state=%v, want the read value 0 for sales.order_line.unit_price", change.ExpectedState)
 	}
 	if len(change.ExpectedState) != 1 {
-		t.Fatalf("expected state=%v, want only the declared sales.order_line.unit_price", change.ExpectedState)
+		t.Fatalf("expected state=%v, want only sales.order_line.unit_price", change.ExpectedState)
 	}
 
 	// Counterexample: line_number 2 is the displayed number of row 3, but it
 	// is also the permanent key of a different row (order_line_id=2, unit_price
 	// 250). If a caller substitutes the displayed number for the key, the entry
 	// cannot tell and the change addresses that other row.
-	swapped, err := applicationview.BuildCommandPlan(world, lineUpdateApplication, lineUpdatePattern, lineUpdateCapability, map[string]string{
-		"order_line_id":       "2",
-		"unit_price":          "25",
-		"expected_unit_price": "250",
-	})
+	swappedValues := map[string]string{
+		"order_line_id":                        "2",
+		"unit_price":                           "25",
+		"expected:sales.order_line.unit_price": "250",
+	}
+	swappedPlan, err := applicationview.BuildCommandPlan(world, lineUpdateApplication, lineUpdatePattern, lineUpdateCapability, swappedValues)
 	if err != nil {
 		t.Fatalf("build the swapped-value command plan: %v", err)
 	}
-	swappedChange := changeForPlan(t, world, swapped, capability)
+	_, swappedState, swappedVersion, err := extractCheckInputs(swappedPlan, swappedValues)
+	if err != nil {
+		t.Fatalf("extract the swapped check inputs: %v", err)
+	}
+	swappedChange := changeForRequest(t, world, swappedPlan, capability, swappedState, swappedVersion)
 	if swappedChange.Key != "order_line_id=2" {
 		t.Fatalf("swapped change key=%q, want it to address the other row order_line_id=2", swappedChange.Key)
 	}
@@ -93,117 +107,98 @@ func TestTheLineEntryKeepsThePermanentKeyAndNotTheDisplayedLineNumber(t *testing
 	}
 }
 
-// TestTheLineEntryCarriesOnlyTheDeclaredExpectedStateAndDropsAnOpaqueVersion
-// pins the typed carrier added for #9138: a command declaration can state the
-// value it read before the change with `expect <name> <attribute>`. That value
-// reaches EntityChange.ExpectedState and is not written as a field. An input
-// that is not declared, such as an HTTP expression tag or request identifier
-// passed under a different name, is not a business version and is dropped by
-// the typed plan.
-func TestTheLineEntryCarriesOnlyTheDeclaredExpectedStateAndDropsAnOpaqueVersion(t *testing.T) {
+// TestTheLineEntryCarriesOnlyReservedCheckInputs checks that the precondition
+// namespace is separate from write inputs. A request identifier, an HTTP
+// expression tag or an ordinary input named version is not a business version.
+func TestTheLineEntryCarriesOnlyReservedCheckInputs(t *testing.T) {
 	world := loadLineUpdateContractWorld(t)
 	capability := capabilityFor(t, world, lineUpdateCapability)
-
-	plan, err := applicationview.BuildCommandPlan(world, lineUpdateApplication, lineUpdatePattern, lineUpdateCapability, map[string]string{
-		"order_line_id":         "3",
-		"unit_price":            "25",
-		"expected_unit_price":   "0",
-		"version":               "7",
-		"If-Match":              "\"http-expression-version\"",
-		"request_id":            "resend-identifier-1",
-		"displayed_line_number": "2",
-	})
+	values := map[string]string{
+		"order_line_id":                        "3",
+		"unit_price":                           "25",
+		"expected:sales.order_line.unit_price": "0",
+		"version":                              "7",
+		"If-Match":                             "\"http-expression-version\"",
+		"request_id":                           "resend-identifier-1",
+		"displayed_line_number":                "2",
+	}
+	plan, err := applicationview.BuildCommandPlan(world, lineUpdateApplication, lineUpdatePattern, lineUpdateCapability, values)
 	if err != nil {
 		t.Fatalf("build the update-line command plan: %v", err)
 	}
-	if !plan.Ready {
-		t.Fatalf("plan is not ready: missing=%v invalid=%v", plan.Missing, plan.Invalid)
+	writeInputs, expectedState, expectedVersion, err := extractCheckInputs(plan, values)
+	if err != nil {
+		t.Fatalf("extract check inputs: %v", err)
 	}
-	expectedCount := 0
-	for _, input := range plan.Inputs {
-		switch input.Name {
-		case "version", "If-Match", "request_id", "displayed_line_number":
-			t.Fatalf("input %s reached the typed plan; only a declared expectation may", input.Name)
-		case "expected_unit_price":
-			if !input.Expected {
-				t.Fatal("expected_unit_price reached the plan without the expected marker")
-			}
-			expectedCount++
+	if expectedVersion != nil {
+		t.Fatalf("ExpectedVersion=%q, want nil: only expectedVersion is the business version", *expectedVersion)
+	}
+	if len(expectedState) != 1 || expectedState["sales.order_line.unit_price"] == nil || *expectedState["sales.order_line.unit_price"] != "0" {
+		t.Fatalf("expectedState=%v, want only sales.order_line.unit_price=0", expectedState)
+	}
+	for _, name := range []string{"expected:sales.order_line.unit_price", "version", "If-Match", "request_id", "displayed_line_number"} {
+		if _, ok := writeInputs[name]; ok && strings.HasPrefix(name, "expected:") {
+			t.Fatalf("reserved check name %s stayed in the write input map", name)
 		}
 	}
-	if expectedCount != 1 {
-		t.Fatalf("typed expected inputs=%d, want exactly the declared expected_unit_price", expectedCount)
-	}
-	change := changeForPlan(t, world, plan, capability)
-	if got := change.ExpectedState["sales.order_line.unit_price"]; got != "0" {
-		t.Fatalf("ExpectedState=%v, want sales.order_line.unit_price=0", change.ExpectedState)
-	}
+	change := changeForRequest(t, world, plan, capability, expectedState, expectedVersion)
 	if len(change.ExpectedState) != 1 {
-		t.Fatalf("ExpectedState=%v, want only the declared expectation; HTTP tags and request identifiers are not business versions", change.ExpectedState)
+		t.Fatalf("ExpectedState=%v, want only the reserved expected-state input", change.ExpectedState)
 	}
-	if _, written := change.Fields["sales.order_line.unit_price"]; !written {
-		t.Fatalf("fields=%v, want the new unit_price as the only change", change.Fields)
-	}
-	if len(change.Fields) != 1 {
-		t.Fatalf("fields=%v, want the new unit_price and no expectation written as a field", change.Fields)
-	}
-	if change.Key != "order_line_id=3" {
-		t.Fatalf("change key=%q, want order_line_id=3", change.Key)
-	}
-	if _, leaked := change.Fields["sales.order_line.line_number"]; leaked {
-		t.Fatal("the displayed line number was written as a field")
+	if len(change.Fields) != 1 || change.Fields["sales.order_line.unit_price"].Value == nil || *change.Fields["sales.order_line.unit_price"].Value != "25" {
+		t.Fatalf("fields=%v, want only the new unit_price", change.Fields)
 	}
 }
 
-// TestTheLineEntryRefusesAMissingDeclaredExpectationBeforeExecution proves the
-// requirement the missing-precondition case needs: the typed plan is not ready
-// without the declared expected state, and the Command Invoker refuses before
-// an executor can run.
-func TestTheLineEntryRefusesAMissingDeclaredExpectationBeforeExecution(t *testing.T) {
-	world := loadLineUpdateContractWorld(t)
-	plan, err := applicationview.BuildCommandPlan(world, lineUpdateApplication, lineUpdatePattern, lineUpdateCapability, map[string]string{
-		"order_line_id": "3",
-		"unit_price":    "25",
-	})
-	if err != nil {
-		t.Fatalf("build the update-line command plan: %v", err)
-	}
-	if plan.Ready {
-		t.Fatal("the plan is ready without the declared expected state")
-	}
-	if len(plan.Missing) != 1 || plan.Missing[0] != "expected_unit_price" {
-		t.Fatalf("missing=%v, want only expected_unit_price", plan.Missing)
-	}
-
-	executor := &unexpectedExecutor{t: t}
-	invoker := Invoker{
-		World:      world,
-		Executor:   executor,
-		Authorizer: ReferenceAuthorizer{},
-	}
-	_, err = invoker.Invoke(context.Background(), Request{
+// The business version has its own reserved input name and its own Request
+// field. It is not mixed into ExpectedState; the operation contract compares
+// it through ExpectedVersion.
+func TestTheReservedVersionInputGoesToTheVersionCarrier(t *testing.T) {
+	plan := applicationview.CommandPlan{
 		Application: lineUpdateApplication,
 		Pattern:     lineUpdatePattern,
 		Capability:  lineUpdateCapability,
-		Inputs: map[string]string{
-			"order_line_id": "3",
-			"unit_price":    "25",
-		},
-	})
-	var execution *ExecutionError
-	if !errors.As(err, &execution) || execution.Code != "INVALID_COMMAND_INPUT" {
-		t.Fatalf("error=%v, want INVALID_COMMAND_INPUT before execution", err)
+		Effect:      &applicationview.CommandEffect{Kind: "update", Data: "sales.order_line"},
 	}
-	if executor.called {
-		t.Fatal("the executor ran although the declared expected state was missing")
+	writeInputs, state, version, err := extractCheckInputs(plan, map[string]string{
+		"expectedVersion":                      "7",
+		"expected:sales.order_line.unit_price": "0",
+		"order_line_id":                        "3",
+		"unit_price":                           "25",
+	})
+	if err != nil {
+		t.Fatalf("extract check inputs: %v", err)
+	}
+	if version == nil || *version != "7" {
+		t.Fatalf("ExpectedVersion=%v, want 7", version)
+	}
+	if state == nil || state["sales.order_line.unit_price"] == nil || *state["sales.order_line.unit_price"] != "0" {
+		t.Fatalf("ExpectedState=%v, want sales.order_line.unit_price=0", state)
+	}
+	if _, wrong := state["revision"]; wrong {
+		t.Fatalf("the version was also kept in ExpectedState: %v", state)
+	}
+	if len(writeInputs) != 2 || writeInputs["order_line_id"] != "3" || writeInputs["unit_price"] != "25" {
+		t.Fatalf("write inputs=%v, want only the capability inputs", writeInputs)
 	}
 }
 
-// Invoker translates a declared expected-state input into Request.ExpectedState
-// before the executor runs. The value is unchanged and the ordinary input map
-// is still present; the executor sees the precondition through the contract
-// field, not as a column to assign.
-func TestTheInvokerCarriesDeclaredExpectedStateIntoTheRequest(t *testing.T) {
+// A capability input that uses a reserved check name is ambiguous. It is
+// refused instead of letting one meaning overwrite the other.
+func TestACapabilityInputNameCollidingWithACheckInputIsRefused(t *testing.T) {
+	plan := applicationview.CommandPlan{
+		Inputs: []applicationview.CommandPlanInput{{Name: ExpectedVersionInput}},
+	}
+	_, _, _, err := extractCheckInputs(plan, map[string]string{ExpectedVersionInput: "7"})
+	if err == nil || !strings.Contains(err.Error(), "name collision is refused") {
+		t.Fatalf("error=%v, want the reserved-name collision refused", err)
+	}
+}
+
+// Invoker removes the reserved check names from the write input map and passes
+// their values, unchanged, through the operation contract fields. Pattern and
+// capability (the explicit operation IDs) and ordinary inputs stay unchanged.
+func TestTheInvokerCarriesReservedCheckInputsIntoTheRequest(t *testing.T) {
 	world := loadLineUpdateContractWorld(t)
 	executor := &capturingExecutor{delegate: ReferenceExecutor{World: world}}
 	invoker := Invoker{World: world, Executor: executor, Authorizer: ReferenceAuthorizer{}}
@@ -212,9 +207,9 @@ func TestTheInvokerCarriesDeclaredExpectedStateIntoTheRequest(t *testing.T) {
 		Pattern:     lineUpdatePattern,
 		Capability:  lineUpdateCapability,
 		Inputs: map[string]string{
-			"order_line_id":       "3",
-			"unit_price":          "25",
-			"expected_unit_price": "0",
+			"order_line_id":                        "3",
+			"unit_price":                           "25",
+			"expected:sales.order_line.unit_price": "0",
 		},
 	})
 	if err != nil {
@@ -234,9 +229,34 @@ func TestTheInvokerCarriesDeclaredExpectedStateIntoTheRequest(t *testing.T) {
 		t.Fatalf("ExpectedState=%v, want sales.order_line.unit_price=0", got.ExpectedState)
 	}
 	if len(got.ExpectedState) != 1 {
-		t.Fatalf("ExpectedState=%v, want only the declared expected state", got.ExpectedState)
+		t.Fatalf("ExpectedState=%v, want only the reserved expected-state input", got.ExpectedState)
+	}
+	if _, leaked := got.Inputs["expected:sales.order_line.unit_price"]; leaked {
+		t.Fatalf("the check input stayed in the executor's write input map: %v", got.Inputs)
+	}
+	if got.Inputs["order_line_id"] != "3" || got.Inputs["unit_price"] != "25" {
+		t.Fatalf("write inputs=%v, want the ordinary capability inputs", got.Inputs)
+	}
+
+	// Stating the same precondition through both the typed Request field and
+	// the reserved input name is refused rather than choosing one silently.
+	_, err = invoker.Invoke(context.Background(), Request{
+		Application: lineUpdateApplication,
+		Pattern:     lineUpdatePattern,
+		Capability:  lineUpdateCapability,
+		Inputs: map[string]string{
+			"order_line_id":                        "3",
+			"unit_price":                           "25",
+			"expected:sales.order_line.unit_price": "0",
+		},
+		ExpectedState: map[string]*string{"sales.order_line.unit_price": ptr("0")},
+	})
+	if err == nil || !strings.Contains(err.Error(), "duplicate statement is refused") {
+		t.Fatalf("error=%v, want the duplicate statement refused", err)
 	}
 }
+
+func ptr(value string) *string { return &value }
 
 type capturingExecutor struct {
 	delegate Executor
@@ -248,69 +268,26 @@ func (e *capturingExecutor) Execute(ctx context.Context, request Request) (Resul
 	return e.delegate.Execute(ctx, request)
 }
 
-// The operation contract separates the business version from ordinary expected
-// state. A declared expectation on the persistence mapping's version attribute
-// becomes Request.ExpectedVersion; other declared attributes stay in state.
-func TestPlanExpectedInputsSendsTheVersionToItsOwnCarrier(t *testing.T) {
-	world := ir.World{Persistence: []persistence.Mapping{{
-		SemanticData:     "sales.order_line",
-		VersionAttribute: "sales.order_line.revision",
-	}}}
-	plan := applicationview.CommandPlan{
-		Application: lineUpdateApplication,
-		Pattern:     lineUpdatePattern,
-		Capability:  lineUpdateCapability,
-		Effect:      &applicationview.CommandEffect{Kind: "update", Data: "sales.order_line"},
-		Inputs: []applicationview.CommandPlanInput{
-			{Name: "expected_unit_price", Attribute: "sales.order_line.unit_price", Value: "0", Provided: true, Expected: true},
-			{Name: "version", Attribute: "sales.order_line.revision", Value: "7", Provided: true, Expected: true},
-		},
-	}
-	state, version, err := planExpectedInputs(world, plan)
-	if err != nil {
-		t.Fatalf("translate expected inputs: %v", err)
-	}
-	if version == nil || *version != "7" {
-		t.Fatalf("ExpectedVersion=%v, want 7", version)
-	}
-	if state == nil || state["sales.order_line.unit_price"] == nil || *state["sales.order_line.unit_price"] != "0" {
-		t.Fatalf("ExpectedState=%v, want sales.order_line.unit_price=0", state)
-	}
-	if _, wrong := state["sales.order_line.revision"]; wrong {
-		t.Fatalf("the version was also kept in ExpectedState: %v", state)
-	}
-}
-
-type unexpectedExecutor struct {
-	t      *testing.T
-	called bool
-}
-
 // The in-memory reference store has no expected-state guard. It must refuse a
 // request that states an expectation rather than applying the write while
 // silently dropping the expectation.
 func TestTheReferenceStoreRefusesAStatedExpectationInsteadOfDroppingIt(t *testing.T) {
 	world := loadLineUpdateContractWorld(t)
+	world = ir.World{Persistence: world.Persistence, Semantics: world.Semantics, Applications: world.Applications}
 	executor := ReferenceDataExecutor{World: world, Store: NewMemoryStore()}
 	_, err := executor.Execute(context.Background(), Request{
 		Application: lineUpdateApplication,
 		Pattern:     lineUpdatePattern,
 		Capability:  lineUpdateCapability,
 		Inputs: map[string]string{
-			"order_line_id":       "3",
-			"unit_price":          "25",
-			"expected_unit_price": "0",
+			"order_line_id": "3",
+			"unit_price":    "25",
 		},
+		ExpectedState: map[string]*string{"sales.order_line.unit_price": ptr("0")},
 	})
 	if err == nil || !strings.Contains(err.Error(), "does not compare expected state") {
 		t.Fatalf("error=%v, want the reference store to refuse a stated expectation", err)
 	}
-}
-
-func (e *unexpectedExecutor) Execute(context.Context, Request) (Result, error) {
-	e.called = true
-	e.t.Error("executor was called for an input plan that is not ready")
-	return Result{}, nil
 }
 
 // TestTheLineEntryKeepsTheExplicitOperationAndDoesNotFallBack checks that the
@@ -339,12 +316,9 @@ func TestTheLineEntryKeepsTheExplicitOperationAndDoesNotFallBack(t *testing.T) {
 	}
 
 	// Values shaped for update_line must not select or complete cancel_line.
-	// The undeclared unit_price is ignored by the typed plan and the declared
-	// reason is reported missing; the other operation is not substituted.
 	withUpdateValues, err := applicationview.BuildCommandPlan(world, lineUpdateApplication, lineUpdatePattern, lineCancelCapability, map[string]string{
-		"order_line_id":       "3",
-		"unit_price":          "25",
-		"expected_unit_price": "0",
+		"order_line_id": "3",
+		"unit_price":    "25",
 	})
 	if err != nil {
 		t.Fatalf("build cancel plan with update-shaped values: %v", err)
@@ -359,7 +333,7 @@ func TestTheLineEntryKeepsTheExplicitOperationAndDoesNotFallBack(t *testing.T) {
 		t.Fatalf("missing=%v, want only reason", withUpdateValues.Missing)
 	}
 	for _, input := range withUpdateValues.Inputs {
-		if input.Name == "unit_price" || input.Name == "expected_unit_price" || input.Expected {
+		if input.Name == "unit_price" {
 			t.Fatalf("input %+v belongs to update_line, not cancel_line, and must not appear in the cancel plan", input)
 		}
 	}
@@ -392,7 +366,7 @@ func capabilityFor(t *testing.T, world ir.World, id core.CanonicalID) *semantic.
 	return nil
 }
 
-func changeForPlan(t *testing.T, world ir.World, plan applicationview.CommandPlan, capability *semantic.Capability) *saveunit.EntityChange {
+func changeForRequest(t *testing.T, world ir.World, plan applicationview.CommandPlan, capability *semantic.Capability, expectedState map[string]*string, expectedVersion *string) *saveunit.EntityChange {
 	t.Helper()
 	if capability.Effect == nil {
 		t.Fatalf("capability %s declares no effect", capability.ID)
@@ -400,10 +374,6 @@ func changeForPlan(t *testing.T, world ir.World, plan applicationview.CommandPla
 	values, err := postgresAttributeValues(world, plan, capability.Effect.Data)
 	if err != nil {
 		t.Fatalf("resolve plan inputs to attributes: %v", err)
-	}
-	expectedState, expectedVersion, err := planExpectedInputs(world, plan)
-	if err != nil {
-		t.Fatalf("translate expected-state inputs to the operation contract: %v", err)
 	}
 	change, err := postgresEntityChange(world, capability.Effect, values)
 	if err != nil {
@@ -449,7 +419,6 @@ capability cancel_line {
         command sales.update_line {
             input order_line_id sales.order_line.order_line_id
             input unit_price sales.order_line.unit_price
-            expect expected_unit_price sales.order_line.unit_price
         }
         command sales.cancel_line {
             input order_line_id sales.order_line.order_line_id
