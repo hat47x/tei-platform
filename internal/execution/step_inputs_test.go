@@ -152,3 +152,39 @@ func TestTheRequestCarriesOnlyDeclaredInputs(t *testing.T) {
 		t.Fatalf("the request carried an input the capability does not declare: %v", request.Inputs)
 	}
 }
+
+// The Request filter also carries a command's declared expected-state binding.
+// These names come from the selected pattern, not from the capability, so a
+// filter that reads only the capability would drop them before the boundary
+// could require the precondition.
+func TestTheRequestCarriesDeclaredExpectedState(t *testing.T) {
+	world := inputFilterWorld()
+	world.Applications = []application.Application{{
+		ID: "app",
+		Patterns: []application.Pattern{{
+			ID:   "app.close_record",
+			Kind: application.PatternRecord,
+			Data: "sales.order",
+			Interaction: &application.Interaction{Commands: []application.InteractionCommand{{
+				Capability: "sales.close",
+				Inputs: []application.CommandInputBinding{
+					{Name: "order", Attribute: "sales.order.order_id"},
+					{Name: "expected_status", Attribute: "sales.order.status", Expected: true},
+				},
+			}}},
+		}},
+	}}
+	commands := execution.NewPlanCommands(world, "app")
+	request, err := commands.Request("sales.close", map[string]string{
+		"order": "O-1", "expected_status": "open", "recipient": "R-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(request.Inputs) != 2 || request.Inputs["order"] != "O-1" || request.Inputs["expected_status"] != "open" {
+		t.Fatalf("inputs=%v, want order and expected_status", request.Inputs)
+	}
+	if _, ok := request.Inputs["recipient"]; ok {
+		t.Fatalf("the request carried an undeclared value: %v", request.Inputs)
+	}
+}
