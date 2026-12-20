@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"fmt"
 	"go/format"
+	"go/scanner"
+	"go/token"
 	"sort"
 	"strconv"
 	"strings"
@@ -465,6 +467,92 @@ func formatSource(b *bytes.Buffer) ([]byte, error) {
 		return nil, fmt.Errorf("generated reader is not valid Go: %w\n%s", err, b.String())
 	}
 	return formatted, nil
+}
+
+// renameGeneratedIdentifiers renames only Go identifier tokens. The SQL is a
+// string literal and is left byte-for-byte unchanged. A second reader can
+// therefore reuse the same generator with its own namespace instead of a
+// second copy of the reader rules.
+func renameGeneratedIdentifiers(source []byte, names map[string]string) ([]byte, error) {
+	fset := token.NewFileSet()
+	file := fset.AddFile("generated.go", fset.Base(), len(source))
+	var scan scanner.Scanner
+	scan.Init(file, source, nil, scanner.ScanComments)
+	type edit struct {
+		start, end int
+		text       string
+	}
+	var edits []edit
+	for {
+		pos, tok, lit := scan.Scan()
+		if tok == token.EOF {
+			break
+		}
+		if tok != token.IDENT {
+			continue
+		}
+		replacement, ok := names[lit]
+		if !ok {
+			continue
+		}
+		offset := file.Offset(pos)
+		edits = append(edits, edit{start: offset, end: offset + len(lit), text: replacement})
+	}
+	sort.Slice(edits, func(i, j int) bool { return edits[i].start > edits[j].start })
+	out := append([]byte(nil), source...)
+	for _, edit := range edits {
+		out = append(out[:edit.start], append([]byte(edit.text), out[edit.end:]...)...)
+	}
+	formatted, err := format.Source(out)
+	if err != nil {
+		return nil, fmt.Errorf("renamed generated Go is invalid: %w\n%s", err, out)
+	}
+	return formatted, nil
+}
+
+// readerIdentifierNames are the top-level names a generated reader file
+// declares. A second reader gets every one of them under its own prefix.
+var readerIdentifierNames = []string{
+	"readerQuery", "readerDSNEnv", "readerID", "readerDatabase", "readerInputs",
+	"readerColumns", "readerKeyAttributes", "readerRules", "readerCoverageStatus",
+	"readerCoverageComplete", "readerCoverageBasis", "readerCoverageReason",
+	"readerPhysicalSchema", "readerPhysicalTable", "readerPhysicalColumns",
+	"readerColumn", "readerRow", "readerRead", "openReader", "readerDatabaseName",
+	"readRows", "readerPhysicalReadQualifies", "formatCell", "recordOf",
+}
+
+// screenIdentifierNames are the top-level names the generated screen and
+// identity files declare. A second screen gets every one of them under its own
+// prefix.
+var screenIdentifierNames = []string{
+	"screenData", "screenInput", "screenValue", "screenRowReason", "screenRelation",
+	"screenRow", "screenAnswer", "screenAttributes", "screenRules",
+	"screenRelationRules", "screenKeyAttributes", "screenTemplateSource",
+	"screenTemplate", "screenPage", "identityValue", "identityRow",
+	"identityResult", "identityHandler",
+}
+
+// detailIdentifierMap renames the reader, screen and identity declarations into
+// the detail namespace. Only Go identifiers are renamed; SQL and template text
+// stay unchanged.
+func detailIdentifierMap() map[string]string {
+	names := map[string]string{}
+	for _, list := range [][]string{readerIdentifierNames, screenIdentifierNames} {
+		for _, name := range list {
+			names[name] = "detail" + strings.ToUpper(name[:1]) + name[1:]
+		}
+	}
+	return names
+}
+
+// detailReaderSource emits the second reader file with a detail prefix so its
+// declarations neither collide with nor reuse the primary reader's symbols.
+func detailReaderSource(reader Reader, rules []Rule) ([]byte, error) {
+	source, err := readerSource(reader, rules)
+	if err != nil {
+		return nil, err
+	}
+	return renameGeneratedIdentifiers(source, detailIdentifierMap())
 }
 
 // bindDeclaredSQL rewrites the Workspace's SQL into PostgreSQL's positional

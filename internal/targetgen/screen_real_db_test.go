@@ -343,8 +343,13 @@ func TestTheGeneratedScreenShowsRealRowsAndAnswers(t *testing.T) {
 	}
 	listRoot := provisionalPaymentListWorkspace(t)
 	listApp, err := targetgen.Generate(targetgen.Options{
-		Root:     listRoot,
-		ReaderID: "sales_core/sales_core.order/find_open/sql/postgres",
+		Root:           listRoot,
+		ReaderID:       "sales_core/sales_core.order/find_open/sql/postgres",
+		DetailReaderID: "sales_core/sales_core.order_line/find_by_order_from_day/sql/postgres",
+		DetailInputFromRow: map[string]string{
+			"order_id":   "sales.order.order_id",
+			"ordered_on": "sales.order.ordered_on",
+		},
 	})
 	if err != nil {
 		t.Fatalf("generate the list screen: %v", err)
@@ -410,6 +415,35 @@ func TestTheGeneratedScreenShowsRealRowsAndAnswers(t *testing.T) {
 	rowEnd := strings.Index(listed[rowStart:], "</tr>")
 	if rowEnd < 0 || !strings.Contains(listed[rowStart:rowStart+rowEnd], `>7</td>`) {
 		t.Fatalf("A's seeded version 7 is not shown in its row:\n%s", listed)
+	}
+
+	// The row exposes the detail link in the same generated application. Its
+	// target is built only from explicit bindings to the list row's key and
+	// ordered_on value, not from the display position.
+	if !strings.Contains(listed, `<th>detail</th>`) {
+		t.Fatalf("the list screen does not name the detail column:\n%s", listed)
+	}
+	listDetailLink := strings.Index(listed, `<a href="/detail?`)
+	if listDetailLink < 0 {
+		t.Fatalf("the list screen exposes no detail link:\n%s", listed)
+	}
+	hrefStart := listDetailLink + len(`<a href="`)
+	hrefEnd := strings.Index(listed[hrefStart:], `"`)
+	if hrefEnd < 0 {
+		t.Fatalf("the detail link has no closing quote:\n%s", listed)
+	}
+	detailHref := strings.ReplaceAll(listed[hrefStart:hrefStart+hrefEnd], "&amp;", "&")
+	if !strings.Contains(detailHref, "order_id=P-101") || !strings.Contains(detailHref, "ordered_on=2025-12-19") {
+		t.Fatalf("the detail link is not bound to A's key and ordered_on: %q", detailHref)
+	}
+	linkedDetail, status := getScreen(t, "http://"+listAddr+detailHref)
+	if status != http.StatusOK {
+		t.Fatalf("following the list's detail link answered %d: %s", status, linkedDetail)
+	}
+	for _, want := range []string{`<td class="key">11</td>`, `<td class="key">12</td>`, `>100</td>`, `>250</td>`} {
+		if !strings.Contains(linkedDetail, want) {
+			t.Fatalf("the detail opened from the list link does not contain %q:\n%s", want, linkedDetail)
+		}
 	}
 
 	// The typed identity route carries the same key and version as typed
@@ -481,6 +515,37 @@ func TestTheGeneratedScreenShowsRealRowsAndAnswers(t *testing.T) {
 	if status != http.StatusOK || strings.Contains(missingPage, `class="selected"`) ||
 		!strings.Contains(missingPage, "The selected key is not in this result.") {
 		t.Fatalf("a selected key outside the result selected another row: %s", missingPage)
+	}
+
+	// The same generated application exposes its optional second reader under
+	// /detail. Opening A by its full key reads the two lines and their typed
+	// values; the detail page has its own inputs and does not reuse the list
+	// selection state.
+	detailPage, status := getScreen(t, "http://"+listAddr+"/detail?order_id=P-101&ordered_on=2025-12-19")
+	if status != http.StatusOK {
+		t.Fatalf("the detail page answered %d: %s", status, detailPage)
+	}
+	for _, key := range []string{"11", "12"} {
+		if !strings.Contains(detailPage, `<td class="key">`+key+`</td>`) {
+			t.Fatalf("the detail page does not name line %s:\n%s", key, detailPage)
+		}
+	}
+	for _, amount := range []string{"100", "250"} {
+		if !strings.Contains(detailPage, ">"+amount+"</td>") {
+			t.Fatalf("the detail page does not show amount %s:\n%s", amount, detailPage)
+		}
+	}
+	detailIdentity, status := getScreen(t, "http://"+listAddr+"/detail/identity?order_id=P-101&ordered_on=2025-12-19")
+	if status != http.StatusOK ||
+		!strings.Contains(detailIdentity, `"attribute":"sales.order_line.order_line_id","value":"11"`) ||
+		!strings.Contains(detailIdentity, `"attribute":"sales.order_line.order_line_id","value":"12"`) ||
+		!strings.Contains(detailIdentity, `"attribute":"sales.order_line.unit_price","value":"100"`) ||
+		!strings.Contains(detailIdentity, `"attribute":"sales.order_line.unit_price","value":"250"`) {
+		t.Fatalf("the detail identity route does not carry typed line keys and values: %s", detailIdentity)
+	}
+	detailInitial, status := getScreen(t, "http://"+listAddr+"/detail")
+	if status != http.StatusOK || !strings.Contains(detailInitial, "Not searched yet") {
+		t.Fatalf("the detail page did not offer its initial unsearched state: %s", detailInitial)
 	}
 
 	// An explicit search after the boundary is a successful empty result, not
