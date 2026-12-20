@@ -370,6 +370,27 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 		// Neither losing actor may have written a status of its own.
 	})
 
+	t.Run("an unauthorized actor cannot write the versioned row", func(t *testing.T) {
+		denied := invoker
+		denied.Authorizer = AllowListAuthorizer{versionTestCancel} // update is not allowed here
+		version := "5"
+		_, err := denied.Invoke(ctx, Request{
+			Application:     versionTestApplication,
+			Pattern:         versionTestPattern,
+			Capability:      versionTestUpdate,
+			Inputs:          map[string]string{"order_id": "9003", "status": "closed", "expected_status": "open"},
+			ExpectedVersion: &version,
+		})
+		var execution *ExecutionError
+		if !errors.As(err, &execution) || execution.Code != "COMMAND_UNAUTHORIZED" {
+			t.Fatalf("err=%v, expected COMMAND_UNAUTHORIZED before any write", err)
+		}
+		status, _, payment, revision := readOrder(9003)
+		if status != "open" || payment != "" || revision != 5 {
+			t.Fatalf("denied update changed 9003: status=%q payment=%q revision=%d", status, payment, revision)
+		}
+	})
+
 	t.Run("a create starts the business version at one", func(t *testing.T) {
 		_, err := invoke(Request{
 			Application: versionTestApplication,
