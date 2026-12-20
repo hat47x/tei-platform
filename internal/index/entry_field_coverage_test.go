@@ -50,6 +50,7 @@ var entryFieldCoverage = []struct {
 		dropped: map[string]string{
 			"RelationStorage":   "#4001: not carried by the entry type",
 			"PrimaryKey":        "#4001: not carried by the entry type",
+			"VersionAttribute":  "#9138: not carried by the entry type",
 			"UniqueConstraints": "#4001: not carried by the entry type",
 			"Indexes":           "#4001: not carried by the entry type",
 			"ForeignKeys":       "#4001: not carried by the entry type",
