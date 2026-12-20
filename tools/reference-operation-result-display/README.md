@@ -54,6 +54,7 @@ The tests also hold these controls:
 | Lookup with no record | "No receipt in this DB" is not "no write"; next action is a re-read |
 | Typed failure | A technical failure without effect-unknown does not claim unknown; resend is offered only when the contract says `retryable` |
 | Expected-state conflict | The existing `saveunit.ExpectedStateConflict` through the command wrapper is a known conflict (no write, re-read then a new operation), not `outcome unknown` |
+| Commit failure vs lost response | Both arrive as effect-unknown, display identically, and name no DB event. A receipt error alone stays unknown; only `SaveResult.Committed=true` makes the post-Commit record failure distinct |
 | Unclassified error | The write is not claimed absent; the display requires a result lookup and offers no blind resend |
 | Result after `Commit` is recorded but its record is unconfirmed | `SaveResult.Committed=true` plus an effect-unknown error is its own observation: the rows are known stored, the operation record is not confirmed. It is not the unknown-commit example |
 | A disappears from the list | A re-read that removes the selected key clears the selection, never selects the new first row, and does not upgrade unknown/conflict to success |
