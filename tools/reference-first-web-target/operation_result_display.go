@@ -3,6 +3,8 @@
 package main
 
 import (
+	"errors"
+
 	"tei/internal/security/effectcommit"
 	"tei/internal/security/effectcommit/submit"
 	operationresultdisplay "tei/tools/reference-operation-result-display"
@@ -12,6 +14,8 @@ import (
 // the display classification where the user's next action differs from a
 // generic Execution error:
 //
+//   - known conflict, denial, or replay: the existing submit.Outcome Status is
+//     carried through the reference runner as a wrapped sentinel;
 //   - the Command committed and the later Observation read failed: the write
 //     is confirmed, only the display refresh is unconfirmed; the next action is
 //     to re-read, never to submit again;
@@ -19,12 +23,28 @@ import (
 //     unknown; the next action is the same-operation result lookup.
 //
 // Other errors keep the existing Execution error rendering. This helper changes
-// only the UI classification; it does not change the Scenario runner, the HTTP
-// JSON result, or the save path.
+// only the UI classification; it does not change the HTTP JSON result or the
+// save path.
 func customSubmitResultDisplay(result commandScenarioResult, err error) (operationresultdisplay.View, bool, error) {
 	if err == nil {
 		return operationresultdisplay.View{}, false, nil
 	}
+
+	// Specific wrapped sentinels first: each also matches
+	// errOrderNotSubmittable.
+	switch {
+	case errors.Is(err, errOrderVersionConflict):
+		return customSubmitDisplayForStatus(effectcommit.StatusConflict)
+	case errors.Is(err, errOrderDenied):
+		return customSubmitDisplayForStatus(effectcommit.StatusDenied)
+	case errors.Is(err, errOrderAlreadySubmitted):
+		return customSubmitDisplayForStatus(effectcommit.StatusReplayed)
+	case errors.Is(err, errOrderNotSubmittable):
+		// A direct Store or an early runner refusal did not state which of the
+		// three it was. Show the known no-write refusal without inventing one.
+		return customSubmitDisplayForStatus(effectcommit.StatusDenied)
+	}
+
 	switch result.Stage {
 	case "observation":
 		// Only a completed Command whose separate Observation did not run is
@@ -55,4 +75,16 @@ func customSubmitResultDisplay(result commandScenarioResult, err error) (operati
 	default:
 		return operationresultdisplay.View{}, false, nil
 	}
+}
+
+// customSubmitDisplayForStatus turns one existing effectcommit status into the
+// display view through the same target-neutral submit classifier the runner's
+// mapSubmitOutcome uses.
+func customSubmitDisplayForStatus(status effectcommit.Status) (operationresultdisplay.View, bool, error) {
+	outcome := submit.Classify(effectcommit.Result{Status: status}, nil)
+	view, err := operationresultdisplay.Classify(operationresultdisplay.Evidence{Outcome: &outcome})
+	if err != nil {
+		return operationresultdisplay.View{}, false, err
+	}
+	return view, true, nil
 }

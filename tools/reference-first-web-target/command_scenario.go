@@ -356,7 +356,11 @@ func (r *referenceCommandScenarioRunner) runAuthenticatedSubjectCommandWithEffec
 			if err := r.submitStore.Submit(invokeCtx, actualOrderID); err != nil {
 				result.Stage = "command-effect-failed"
 				if errors.Is(err, errOrderNotSubmittable) {
-					return capabilityinvoke.BusinessResult{}, errOrderNotSubmittable
+					// Keep the wrapped known-outcome sentinel (version conflict,
+					// denial, or replay) so the display can name the class
+					// without inventing a cause. errors.Is still matches the
+					// base errOrderNotSubmittable for existing callers.
+					return capabilityinvoke.BusinessResult{}, err
 				}
 				if errors.Is(err, errPhysicalSchemaNotReady) {
 					result.Stage = "physical-schema-not-ready"

@@ -150,6 +150,28 @@ func TestRunnerOrderSubmitMapsEveryOutcome(t *testing.T) {
 	}
 }
 
+func TestRunnerOrderSubmitPreservesKnownNonCommitOutcomesForDisplay(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status effectcommit.Status
+		want   error
+	}{
+		{"replayed", effectcommit.StatusReplayed, errOrderAlreadySubmitted},
+		{"denied", effectcommit.StatusDenied, errOrderDenied},
+		{"conflict", effectcommit.StatusConflict, errOrderVersionConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := mapSubmitOutcome(effectcommit.Result{Status: tc.status}, nil)
+			if got == nil || !errors.Is(got, tc.want) {
+				t.Fatalf("got %v want %v", got, tc.want)
+			}
+			if !errors.Is(got, errOrderNotSubmittable) {
+				t.Fatalf("wrapped sentinel no longer matches the refusal boundary: %v", got)
+			}
+		})
+	}
+}
+
 func TestRunnerOrderSubmitDeniedBeforeEffectWritesNothing(t *testing.T) {
 	p := newFakeSubmit()
 	p.tx.allowed = false
