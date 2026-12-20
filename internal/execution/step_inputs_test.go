@@ -187,4 +187,19 @@ func TestTheRequestCarriesDeclaredExpectedState(t *testing.T) {
 	if _, ok := request.Inputs["recipient"]; ok {
 		t.Fatalf("the request carried an undeclared value: %v", request.Inputs)
 	}
+	plan := world.Semantics[0].RunPlans[0]
+	if undeclared := execution.UndeclaredOperationInputs(world, plan, map[string]string{
+		"order": "O-1", "expected_status": "open", "recipient": "R-1",
+	}); len(undeclared) != 0 {
+		t.Fatalf("the declared expected-state name was refused as undeclared: %v", undeclared)
+	}
+	found := false
+	for _, name := range execution.DeclaredInputNames(world, plan) {
+		if name == "expected_status" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("DeclaredInputNames does not name the command's expected-state input")
+	}
 }

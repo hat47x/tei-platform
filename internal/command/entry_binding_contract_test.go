@@ -224,6 +224,9 @@ func TestTheInvokerCarriesDeclaredExpectedStateIntoTheRequest(t *testing.T) {
 		t.Fatalf("executor received %d requests, want one", len(executor.requests))
 	}
 	got := executor.requests[0]
+	if got.Pattern != lineUpdatePattern || got.Capability != lineUpdateCapability {
+		t.Fatalf("request pattern=%s capability=%s, want the explicit operation IDs unchanged", got.Pattern, got.Capability)
+	}
 	if got.ExpectedVersion != nil {
 		t.Fatalf("ExpectedVersion=%q, want nil: the fixture has no version column", *got.ExpectedVersion)
 	}
@@ -327,6 +330,9 @@ func TestTheLineEntryKeepsTheExplicitOperationAndDoesNotFallBack(t *testing.T) {
 	}
 	if cancelPlan.Capability != lineCancelCapability {
 		t.Fatalf("plan capability=%s, want the explicitly requested %s", cancelPlan.Capability, lineCancelCapability)
+	}
+	if cancelPlan.Pattern != lineUpdatePattern {
+		t.Fatalf("plan pattern=%s, want the explicit operation pattern %s unchanged", cancelPlan.Pattern, lineUpdatePattern)
 	}
 	if !cancelPlan.Ready {
 		t.Fatalf("cancel plan is not ready: missing=%v invalid=%v", cancelPlan.Missing, cancelPlan.Invalid)
