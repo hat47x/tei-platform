@@ -66,6 +66,7 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader) ([]byte, erro
 		b.WriteString("\t\"math/big\"\n")
 		b.WriteString("\t\"net\"\n")
 		b.WriteString("\t\"net/http\"\n")
+		b.WriteString("\t\"net/url\"\n")
 		b.WriteString("\t\"os\"\n")
 		b.WriteString("\t\"sort\"\n")
 		b.WriteString("\t\"strconv\"\n")

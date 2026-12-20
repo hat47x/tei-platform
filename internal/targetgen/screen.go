@@ -29,6 +29,12 @@ h1{font-size:1.4rem;margin:0 0 .5rem}
 .search label{display:flex;flex-direction:column;gap:.2rem;font-size:.85rem}
 .search input{padding:.3rem .45rem}
 .unsearched{color:#444;margin:1rem 0}
+tr.selected{background:rgba(255,215,0,.18)}
+.selected-row{border-left:4px solid #2e6da4;padding:.5rem .9rem;margin:1rem 0;background:rgba(46,109,164,.08)}
+.selected-row dl{display:grid;grid-template-columns:max-content 1fr;gap:.15rem .7rem;margin:.3rem 0 0}
+.selected-row dt{font-weight:600}
+.selected-row dd{margin:0}
+.selected-missing{color:#a93226;margin:.5rem 0}
 .scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
 table{width:100%;border-collapse:collapse;margin-top:.75rem}
 th,td{border:1px solid #bbb;padding:.35rem .6rem;text-align:left;vertical-align:top;font-size:.9rem}
@@ -53,15 +59,20 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 {{end}}</div>
 {{if .Inputs}}<form class="search" method="get" action="/">
 {{range .Inputs}}<label>{{.Name}} <input name="{{.Name}}" value="{{.Value}}"{{if .Required}} required{{end}}></label>{{end}}
+{{if .SelectedToken}}<input type="hidden" name="selected" value="{{.SelectedToken}}">{{end}}
 <button type="submit">Search</button>
 </form>
 {{end}}
 {{if .Searched}}<div class="coverage"><strong>coverage: {{.Coverage}}</strong> — {{.CoverageWhy}}</div>
+{{if .SelectedValues}}<div class="selected-row"><strong>Selected row</strong><dl>
+{{range .SelectedValues}}<dt>{{.Attribute}}</dt><dd>{{.Value}}</dd>{{end}}</dl></div>
+{{end}}
+{{if .SelectedMissing}}<p class="selected-missing">The selected key is not in this result.</p>{{end}}
 {{if .Rows}}<div class="scroll">
 <table>
 <thead><tr>{{range .Keys}}<th class="key">{{.}}</th>{{end}}<th>row number</th>{{range .Columns}}<th>{{.}}</th>{{end}}{{range .Rules}}<th>{{.}}</th>{{end}}</tr></thead>
 <tbody>
-{{range .Rows}}<tr>{{range .Keys}}<td class="key">{{.}}</td>{{end}}<td>{{.Position}}</td>{{range .Values}}<td>{{.}}</td>{{end}}{{range .Answers}}<td class="answer-{{.State}}">{{.State}}</td>{{end}}</tr>
+{{range .Rows}}<tr{{if .Selected}} class="selected"{{end}}>{{range .Keys}}<td class="key">{{.}}</td>{{end}}<td>{{if .SelectHref}}<a href="{{.SelectHref}}">{{.Position}}</a>{{else}}{{.Position}}{{end}}</td>{{range .Values}}<td>{{.}}</td>{{end}}{{range .Answers}}<td class="answer-{{.State}}">{{.State}}</td>{{end}}</tr>
 {{end}}</tbody>
 </table>
 </div>
@@ -137,6 +148,9 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("\tMeta        []string\n")
 	b.WriteString("\tInputs      []screenInput\n")
 	b.WriteString("\tSearched    bool\n")
+	b.WriteString("\tSelectedToken   string\n")
+	b.WriteString("\tSelectedValues  []screenValue\n")
+	b.WriteString("\tSelectedMissing bool\n")
 	b.WriteString("\tCoverage    string\n")
 	b.WriteString("\tCoverageWhy string\n")
 	b.WriteString("\tColumns     []string\n")
@@ -156,6 +170,11 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("\tValue    string\n")
 	b.WriteString("\tRequired bool\n")
 	b.WriteString("}\n\n")
+	b.WriteString("// screenValue is one typed Attribute value of the selected row.\n")
+	b.WriteString("type screenValue struct {\n")
+	b.WriteString("\tAttribute string\n")
+	b.WriteString("\tValue     string\n")
+	b.WriteString("}\n\n")
 	b.WriteString("// screenRowReason is one undecided answer's reason, shown beside the\n")
 	b.WriteString("// answer so a reader is not left with a bare word.\n")
 	b.WriteString("type screenRowReason struct {\n")
@@ -172,10 +191,12 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("// screenRow is one row the declared SQL returned: its position, the values the\n")
 	b.WriteString("// Rules read, and one answer per Rule.\n")
 	b.WriteString("type screenRow struct {\n")
-	b.WriteString("\tPosition string\n")
-	b.WriteString("\tKeys    []string\n")
-	b.WriteString("\tValues  []string\n")
-	b.WriteString("\tAnswers []screenAnswer\n")
+	b.WriteString("\tPosition    string\n")
+	b.WriteString("\tKeys        []string\n")
+	b.WriteString("\tValues      []string\n")
+	b.WriteString("\tAnswers     []screenAnswer\n")
+	b.WriteString("\tSelected    bool\n")
+	b.WriteString("\tSelectHref  string\n")
 	b.WriteString("}\n\n")
 	b.WriteString("// screenAnswer is one Rule's answer for one row. State is the same word\n")
 	b.WriteString("// evaluate returned, so the screen and the command line cannot disagree.\n")
@@ -335,6 +356,17 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("\tdata.Columns = screenAttributes\n")
 	b.WriteString("\tdata.Keys = screenKeyAttributes\n")
 	b.WriteString("\tdata.Rules = screenRules\n")
+	b.WriteString("\tselectedToken := \"\"\n")
+	b.WriteString("\tif raw := r.URL.Query().Get(\"selected\"); raw != \"\" {\n")
+	b.WriteString("\t\tvar parsed map[string]string\n")
+	b.WriteString("\t\tif err := json.Unmarshal([]byte(raw), &parsed); err == nil {\n")
+	b.WriteString("\t\t\tif canonical, err := json.Marshal(parsed); err == nil {\n")
+	b.WriteString("\t\t\t\tselectedToken = string(canonical)\n")
+	b.WriteString("\t\t\t\tdata.SelectedToken = selectedToken\n")
+	b.WriteString("\t\t\t}\n")
+	b.WriteString("\t\t}\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tmatchedSelection := false\n")
 	b.WriteString("\tfor index, row := range rows {\n")
 	b.WriteString("\t\tpageRow := screenRow{Position: strconv.Itoa(index + 1)}\n")
 	b.WriteString("\t\t// A key the record does not hold is shown as a missing key rather\n")
@@ -351,12 +383,41 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("\t\t\t}\n")
 	b.WriteString("\t\t\tpageRow.Keys = append(pageRow.Keys, key)\n")
 	b.WriteString("\t\t}\n")
+	b.WriteString("\t\tif len(screenKeyAttributes) != 0 {\n")
+	b.WriteString("\t\t\tkeyValues := map[string]string{}\n")
+	b.WriteString("\t\t\tfor i, attribute := range screenKeyAttributes {\n")
+	b.WriteString("\t\t\t\tkeyValues[attribute] = pageRow.Keys[i]\n")
+	b.WriteString("\t\t\t}\n")
+	b.WriteString("\t\t\tif token, err := json.Marshal(keyValues); err == nil {\n")
+	b.WriteString("\t\t\t\trowToken := string(token)\n")
+	b.WriteString("\t\t\t\tlinkQuery := url.Values{}\n")
+	b.WriteString("\t\t\t\tfor _, parameter := range readerInputs {\n")
+	b.WriteString("\t\t\t\t\tif given, ok := values[parameter]; ok {\n")
+	b.WriteString("\t\t\t\t\t\tlinkQuery.Set(parameter, fmt.Sprint(given))\n")
+	b.WriteString("\t\t\t\t\t}\n")
+	b.WriteString("\t\t\t\t}\n")
+	b.WriteString("\t\t\t\tlinkQuery.Set(\"selected\", rowToken)\n")
+	b.WriteString("\t\t\t\tpageRow.SelectHref = \"/?\" + linkQuery.Encode()\n")
+	b.WriteString("\t\t\t\tif selectedToken != \"\" && rowToken == selectedToken {\n")
+	b.WriteString("\t\t\t\t\tpageRow.Selected = true\n")
+	b.WriteString("\t\t\t\t\tmatchedSelection = true\n")
+	b.WriteString("\t\t\t\t}\n")
+	b.WriteString("\t\t\t}\n")
+	b.WriteString("\t\t}\n")
 	b.WriteString("\t\tfor _, attribute := range screenAttributes {\n")
 	b.WriteString("\t\t\tvalue := \"NULL\"\n")
 	b.WriteString("\t\t\tif cell := row[attribute]; cell != nil {\n")
 	b.WriteString("\t\t\t\tvalue = *cell\n")
 	b.WriteString("\t\t\t}\n")
 	b.WriteString("\t\t\tpageRow.Values = append(pageRow.Values, value)\n")
+	b.WriteString("\t\t}\n")
+	b.WriteString("\t\tif pageRow.Selected {\n")
+	b.WriteString("\t\t\tfor i, attribute := range screenKeyAttributes {\n")
+	b.WriteString("\t\t\t\tdata.SelectedValues = append(data.SelectedValues, screenValue{Attribute: attribute, Value: pageRow.Keys[i]})\n")
+	b.WriteString("\t\t\t}\n")
+	b.WriteString("\t\t\tfor i, attribute := range screenAttributes {\n")
+	b.WriteString("\t\t\t\tdata.SelectedValues = append(data.SelectedValues, screenValue{Attribute: attribute, Value: pageRow.Values[i]})\n")
+	b.WriteString("\t\t\t}\n")
 	b.WriteString("\t\t}\n")
 	b.WriteString("\t\tanswers, reasons := evaluate(recordOf(row))\n")
 	b.WriteString("\t\tfor _, rule := range screenRules {\n")
@@ -370,6 +431,9 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("\t\t\t}\n")
 	b.WriteString("\t\t}\n")
 	b.WriteString("\t\tdata.Rows = append(data.Rows, pageRow)\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tif selectedToken != \"\" && !matchedSelection {\n")
+	b.WriteString("\t\tdata.SelectedMissing = true\n")
 	b.WriteString("\t}\n")
 	hasRelationRules := false
 	for _, rule := range rules {

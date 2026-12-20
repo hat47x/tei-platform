@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -459,6 +460,29 @@ func TestTheGeneratedScreenShowsRealRowsAndAnswers(t *testing.T) {
 		t.Fatalf("the identity read without a required input answered %d, want 400", status)
 	}
 
+	// Selection is by the typed business key, not by the display position.
+	// There is no implicit selection when the query returns rows, and a row
+	// carries a normal anchor so pointer activation and Enter on the focused
+	// link both submit the same selection URL.
+	if strings.Contains(listed, `class="selected"`) || strings.Contains(listed, "Selected row") {
+		t.Fatalf("a list with no selected key marked a row as selected:\n%s", listed)
+	}
+	selectedA := url.QueryEscape(`{"sales.order.order_id":"P-101"}`)
+	selectedPage, status := getScreen(t, "http://"+listAddr+"/?from=2025-12-19&selected="+selectedA)
+	if status != http.StatusOK || strings.Count(selectedPage, `class="selected"`) != 1 ||
+		!strings.Contains(selectedPage, "Selected row") || !strings.Contains(selectedPage, "P-101") {
+		t.Fatalf("selecting A by key did not mark its row: %s", selectedPage)
+	}
+	if strings.Count(selectedPage, `<a href="/?`) != 1 {
+		t.Fatalf("the selected list does not expose the row selection link:\n%s", selectedPage)
+	}
+	missingSelection := url.QueryEscape(`{"sales.order.order_id":"P-999"}`)
+	missingPage, status := getScreen(t, "http://"+listAddr+"/?from=2025-12-19&selected="+missingSelection)
+	if status != http.StatusOK || strings.Contains(missingPage, `class="selected"`) ||
+		!strings.Contains(missingPage, "The selected key is not in this result.") {
+		t.Fatalf("a selected key outside the result selected another row: %s", missingPage)
+	}
+
 	// An explicit search after the boundary is a successful empty result, not
 	// a missing read: the same Query answered and no seeded row qualifies.
 	emptyList, status := getScreen(t, "http://"+listAddr+"/?from=2025-12-20")
@@ -484,6 +508,28 @@ func TestTheGeneratedScreenShowsRealRowsAndAnswers(t *testing.T) {
 	}
 	if !strings.Contains(withControl, `<td class="key">P-101</td>`) {
 		t.Fatalf("the reread lost A's key P-101:\n%s", withControl)
+	}
+	// Rereading with D first keeps A selected by its key, not by position 1.
+	// The selection also carries A's seen version 7, not D's version 5.
+	rereadSelected, status := getScreen(t, "http://"+listAddr+"/?from=2025-12-19&selected="+selectedA)
+	if status != http.StatusOK || strings.Count(rereadSelected, `class="selected"`) != 1 ||
+		!strings.Contains(rereadSelected, "Selected row") ||
+		!strings.Contains(rereadSelected, `<td class="key">P-101</td>`) {
+		t.Fatalf("the reread did not keep A selected by key after D moved to the front: %s", rereadSelected)
+	}
+	if strings.Count(rereadSelected, `<a href="/?`) != 2 {
+		t.Fatalf("the reread does not expose both row selection links:\n%s", rereadSelected)
+	}
+	selectedBlockStart := strings.Index(rereadSelected, "Selected row")
+	if selectedBlockStart < 0 {
+		t.Fatalf("the reread has no selected row block: %s", rereadSelected)
+	}
+	selectedBlockEnd := strings.Index(rereadSelected[selectedBlockStart:], "</div>")
+	if selectedBlockEnd < 0 ||
+		!strings.Contains(rereadSelected[selectedBlockStart:selectedBlockStart+selectedBlockEnd],
+			"<dt>sales.order.version</dt><dd>7</dd>") ||
+		strings.Contains(rereadSelected[selectedBlockStart:selectedBlockStart+selectedBlockEnd], "<dd>5</dd>") {
+		t.Fatalf("the reread selected A but showed D's version instead: %s", rereadSelected)
 	}
 
 	initialList, status := getScreen(t, "http://"+listAddr+"/")
