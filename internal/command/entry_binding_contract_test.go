@@ -11,6 +11,7 @@ import (
 
 	"tei/internal/applicationview"
 	"tei/internal/core"
+	"tei/internal/database/persistence"
 	"tei/internal/ir"
 	"tei/internal/saveunit"
 	"tei/internal/semantic"
@@ -198,6 +199,88 @@ func TestTheLineEntryRefusesAMissingDeclaredExpectationBeforeExecution(t *testin
 	}
 }
 
+// Invoker translates a declared expected-state input into Request.ExpectedState
+// before the executor runs. The value is unchanged and the ordinary input map
+// is still present; the executor sees the precondition through the contract
+// field, not as a column to assign.
+func TestTheInvokerCarriesDeclaredExpectedStateIntoTheRequest(t *testing.T) {
+	world := loadLineUpdateContractWorld(t)
+	executor := &capturingExecutor{delegate: ReferenceExecutor{World: world}}
+	invoker := Invoker{World: world, Executor: executor, Authorizer: ReferenceAuthorizer{}}
+	_, err := invoker.Invoke(context.Background(), Request{
+		Application: lineUpdateApplication,
+		Pattern:     lineUpdatePattern,
+		Capability:  lineUpdateCapability,
+		Inputs: map[string]string{
+			"order_line_id":       "3",
+			"unit_price":          "25",
+			"expected_unit_price": "0",
+		},
+	})
+	if err != nil {
+		t.Fatalf("invoke the update: %v", err)
+	}
+	if len(executor.requests) != 1 {
+		t.Fatalf("executor received %d requests, want one", len(executor.requests))
+	}
+	got := executor.requests[0]
+	if got.Pattern != lineUpdatePattern || got.Capability != lineUpdateCapability {
+		t.Fatalf("request pattern=%s capability=%s, want the explicit operation IDs unchanged", got.Pattern, got.Capability)
+	}
+	if got.ExpectedVersion != nil {
+		t.Fatalf("ExpectedVersion=%q, want nil: the fixture has no version column", *got.ExpectedVersion)
+	}
+	if got.ExpectedState == nil || got.ExpectedState["sales.order_line.unit_price"] == nil || *got.ExpectedState["sales.order_line.unit_price"] != "0" {
+		t.Fatalf("ExpectedState=%v, want sales.order_line.unit_price=0", got.ExpectedState)
+	}
+	if len(got.ExpectedState) != 1 {
+		t.Fatalf("ExpectedState=%v, want only the declared expected state", got.ExpectedState)
+	}
+}
+
+type capturingExecutor struct {
+	delegate Executor
+	requests []Request
+}
+
+func (e *capturingExecutor) Execute(ctx context.Context, request Request) (Result, error) {
+	e.requests = append(e.requests, request)
+	return e.delegate.Execute(ctx, request)
+}
+
+// The operation contract separates the business version from ordinary expected
+// state. A declared expectation on the persistence mapping's version attribute
+// becomes Request.ExpectedVersion; other declared attributes stay in state.
+func TestPlanExpectedInputsSendsTheVersionToItsOwnCarrier(t *testing.T) {
+	world := ir.World{Persistence: []persistence.Mapping{{
+		SemanticData:     "sales.order_line",
+		VersionAttribute: "sales.order_line.revision",
+	}}}
+	plan := applicationview.CommandPlan{
+		Application: lineUpdateApplication,
+		Pattern:     lineUpdatePattern,
+		Capability:  lineUpdateCapability,
+		Effect:      &applicationview.CommandEffect{Kind: "update", Data: "sales.order_line"},
+		Inputs: []applicationview.CommandPlanInput{
+			{Name: "expected_unit_price", Attribute: "sales.order_line.unit_price", Value: "0", Provided: true, Expected: true},
+			{Name: "version", Attribute: "sales.order_line.revision", Value: "7", Provided: true, Expected: true},
+		},
+	}
+	state, version, err := planExpectedInputs(world, plan)
+	if err != nil {
+		t.Fatalf("translate expected inputs: %v", err)
+	}
+	if version == nil || *version != "7" {
+		t.Fatalf("ExpectedVersion=%v, want 7", version)
+	}
+	if state == nil || state["sales.order_line.unit_price"] == nil || *state["sales.order_line.unit_price"] != "0" {
+		t.Fatalf("ExpectedState=%v, want sales.order_line.unit_price=0", state)
+	}
+	if _, wrong := state["sales.order_line.revision"]; wrong {
+		t.Fatalf("the version was also kept in ExpectedState: %v", state)
+	}
+}
+
 type unexpectedExecutor struct {
 	t      *testing.T
 	called bool
@@ -247,6 +330,9 @@ func TestTheLineEntryKeepsTheExplicitOperationAndDoesNotFallBack(t *testing.T) {
 	}
 	if cancelPlan.Capability != lineCancelCapability {
 		t.Fatalf("plan capability=%s, want the explicitly requested %s", cancelPlan.Capability, lineCancelCapability)
+	}
+	if cancelPlan.Pattern != lineUpdatePattern {
+		t.Fatalf("plan pattern=%s, want the explicit operation pattern %s unchanged", cancelPlan.Pattern, lineUpdatePattern)
 	}
 	if !cancelPlan.Ready {
 		t.Fatalf("cancel plan is not ready: missing=%v invalid=%v", cancelPlan.Missing, cancelPlan.Invalid)
@@ -315,15 +401,23 @@ func changeForPlan(t *testing.T, world ir.World, plan applicationview.CommandPla
 	if err != nil {
 		t.Fatalf("resolve plan inputs to attributes: %v", err)
 	}
-	expected, err := postgresExpectedValues(world, plan, capability.Effect.Data)
+	expectedState, expectedVersion, err := planExpectedInputs(world, plan)
 	if err != nil {
-		t.Fatalf("resolve expected-state inputs to attributes: %v", err)
+		t.Fatalf("translate expected-state inputs to the operation contract: %v", err)
 	}
 	change, err := postgresEntityChange(world, capability.Effect, values)
 	if err != nil {
 		t.Fatalf("build the entity change: %v", err)
 	}
-	change.ExpectedState = expected
+	if err := applyPostgresExpectations(world, capability.Effect, change, Request{
+		Application:     plan.Application,
+		Pattern:         plan.Pattern,
+		Capability:      plan.Capability,
+		ExpectedState:   expectedState,
+		ExpectedVersion: expectedVersion,
+	}, nil); err != nil {
+		t.Fatalf("apply the operation's expectations to the change: %v", err)
+	}
 	return change
 }
 
