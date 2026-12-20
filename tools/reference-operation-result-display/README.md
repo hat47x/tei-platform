@@ -1,0 +1,107 @@
+# Reference: operation result display
+
+This directory is a display-side reference and pre-verification harness for the
+payment-request vertical slice. It reads the public operation-result types and
+turns them into a user's display, next action, and resend policy.
+
+It is **not** a product entry, a new response contract, or an operation
+implementation. It sends nothing, writes nothing, and opens no database. Its
+tests substitute results only at the display boundary. Integration into an
+existing UI/CLI still waits for the typed operation and re-read paths from the
+other lanes.
+
+## Existing result types read
+
+| Source | What the display uses |
+| --- | --- |
+| [`internal/security/effectcommit/submit`](../../internal/security/effectcommit/submit/submit.go) | `Outcome{Disposition, Status, OperationID}` from `Classify` / `ClassifyLookup`, and the pre-execution sentinels `ErrIntentRejected`, `ErrInvalidIntent`, `ErrGrantUnavailable` |
+| [`internal/failure`](../../internal/failure/failure.go) | the unified failure axes: `Kind`, `Retryable`, `HasEffectUnknown` |
+| [`internal/command`](../../internal/command/invoke.go) | `ExecutionError` (as a `failure.Failure`), including the wrapper `Invoker.execute` builds |
+| [`internal/saveunit`](../../internal/saveunit/saveunit.go) | `SaveResult.Committed` and `SaveError` / `ReferenceFailure` / `HookFailure` (all `failure.Failure`) |
+
+The test fixtures in `testdata/` freeze these existing shapes:
+
+- `known-conflict.json`, `outcome-unknown.json`, `confirmed.json`, `rejected.json`,
+  `replayed.json`, `lookup-not-recorded.json`, `failed.json` are `submit.Outcome`
+  values (the existing fields `Disposition`, `Status`, `OperationID`).
+- `failure-*.json` uses the existing machine-readable failure fields already
+  exposed by the CLI: `code`, `message`, `kind`, `retryable`, `effectUnknown`.
+- `read-failed.json` is a **test-side** separate read attempt
+  (`ReadOutcome{Attempted, Failed}`). It is not proposed as a response item.
+
+## The three starting classes
+
+| Class | Established by the current result types | Display | Next action | Resend |
+| --- | --- | --- | --- | --- |
+| Known conflict (write absence confirmed) | `submit.Outcome{Disposition: not-committed, Status: resource-conflict}`; a failure with `BusinessRejection` and an existing conflict code | 既知の競合: 書込みは行われていません（書込み無しが確認済み）。 | Re-read the target key under the current authority, confirm its content, then perform a new explicit operation | Not allowed blind; `after-reread-and-new-operation` |
+| Outcome unknown (write presence undecided) | `submit.Outcome{Disposition: uncertain}`; any failure with `HasEffectUnknown()` or `Retryable()==lookup_first`; `PartialSuccess` | 結果不明: 操作が確定したかどうかを確認できません（書込みの有無は未決です）。 | Look up the same operation ID with the existing result inquiry. A row disappearing from a list, or a list re-read, is not proof of success | Not allowed blind; `after-lookup` |
+| Confirmed, then list re-read failed | `submit.Outcome{Disposition: committed}` (or `SaveResult.Committed`) **plus** a separate read attempt that failed | 確定済み（再読失敗）: 操作は確定しましたが、一覧の再読に失敗し、表示の更新だけ確認できていません。 | Only retry the read ("re-read the list"). Do not resend the operation | Never |
+
+The three have different categories, different write states, different display
+text, different next actions, and different resend policies. The test checks
+all of those pairwise.
+
+## Controls
+
+The tests also hold these controls:
+
+| Control | What the test expects |
+| --- | --- |
+| Known rejection | `not-committed/denied` and a business rejection show a refusal with no write, separately from a conflict |
+| Replayed receipt | Already confirmed; this call did not write; resend is never offered |
+| Lookup with no record | "No receipt in this DB" is not "no write"; next action is a re-read |
+| Typed failure | A technical failure without effect-unknown does not claim unknown; resend is offered only when the contract says `retryable` |
+| Unclassified error | The write is not claimed absent; the display requires a result lookup and offers no blind resend |
+| Result after `Commit` is recorded but its record is unconfirmed | `SaveResult.Committed=true` plus an effect-unknown error is its own observation: the rows are known stored, the operation record is not confirmed. It is not the unknown-commit example |
+| A disappears from the list | A re-read that removes the selected key clears the selection, never selects the new first row, and does not upgrade unknown/conflict to success |
+| Stale response | A response for an operation started under an older selection does not overwrite the current selection or become its result |
+| Selection by key | A key that moved position stays selected; a key outside the list cannot be selected |
+| Confirmed operation resend | The view says never, and the display-side screen refuses to start the same operation identity again |
+| Contradictory evidence | A committed save next to a known conflict (or an uncommitted save next to a confirmed result) is refused as inconsistent evidence |
+| Pre-execution refusal | `ErrIntentRejected` / `ErrInvalidIntent` / `ErrGrantUnavailable` and `NotCommitted` without a Runner status show a no-write, not-executed refusal |
+
+## Run
+
+```bash
+go test ./tools/reference-operation-result-display -count=1 -v
+```
+
+## Result-type findings handed back to the save/command lane
+
+These are current-code observations from this display work. This change does
+not modify the entry or save boundaries.
+
+1. **The command wrapper drops a save-unit effect-unknown.** `Invoker.execute`
+   ([`internal/command/invoke.go`](../../internal/command/invoke.go)) wraps an
+   executor error as `ExecutionError{Code: "COMMAND_EXECUTION_FAILED",
+   EffectUnknown: EffectMayBeUnknown(err)}`. `command.EffectMayBeUnknown`
+   only checks `*ExecutionError`, so a `saveunit.SaveError{EffectUnknown: true}`
+   underneath is not seen. The outer axes currently read
+   `code=COMMAND_EXECUTION_FAILED retryable=retryable effectUnknown=false`
+   (the test logs this). `command.ReportedFailure` and
+   `execution.CapabilityStepRunner.StepFunc` read these axes, so a lost commit
+   or a post-commit receipt failure can be shown as an ordinary retryable /
+   rejected result outside this display layer. The display here walks the
+   unwrap chain and still shows unknown, but the upstream loss should be fixed
+   by the save/command owner.
+2. **`submit.Outcome` does not carry the cause of `Uncertain`.** A commit
+   failure, a lost commit acknowledgement, and a post-commit record failure
+   all become `Uncertain` at that layer. The display therefore never names a
+   cause there; it shows the unknown class and directs the user to the
+   operation-result lookup.
+3. **The receipt failure is distinguishable only when `saveunit.SaveResult` is
+   available.** `SAVE_RECEIPT_FAILED` carries `EffectUnknown` but the save
+   unit separately returns `Committed=true`. With only the higher-level error,
+   the display keeps the unknown class and does not claim the rows were stored.
+4. **`not-recorded` is not proof of no write.** `submit`'s own comment says so;
+   the display keeps it separate from both unknown and refusal.
+
+## Limits
+
+- No real UI, browser, CLI, HTTP, or database is exercised.
+- Results are substituted at the display boundary only. This does not prove
+  that a generated application reaches these paths or that an operation was
+  actually executed.
+- The display output is not an adopted wire contract. It exists so the
+  existing UI/CLI lanes can attach wording and actions after their typed
+  results and re-read paths exist.
