@@ -3,6 +3,7 @@ package targetgen_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -210,6 +211,33 @@ capability update_order_status {
 	}
 	if otherStatus != "F" || otherVersion != 3 {
 		t.Fatalf("the other order changed: status=%q version=%d", otherStatus, otherVersion)
+	}
+
+	// The same displayed version is now stale. A second explicit operation
+	// carrying the old generated value must be a business conflict and leave
+	// the row at cancelled/8; it must not be rewritten to another operation.
+	_, err = invoker.Invoke(t.Context(), command.Request{
+		Application: "order_entry",
+		Pattern:     "order_entry.order_update",
+		Capability:  "sales.update_order_status",
+		Inputs: map[string]string{
+			"order_id":         key,
+			"status":           "reopened",
+			"expected_version": version,
+		},
+	})
+	var conflict *saveunit.ExpectedStateConflict
+	if !errors.As(err, &conflict) {
+		t.Fatalf("error=%v, want the stale displayed version to be a conflict", err)
+	}
+	if conflict.FailureCode() != "SAVE_EXPECTED_STATE_CONFLICT" {
+		t.Fatalf("failure code=%s, want SAVE_EXPECTED_STATE_CONFLICT", conflict.FailureCode())
+	}
+	if err := db.QueryRow(`select status, row_version from public.orders where order_id = $1`, key).Scan(&statusAfter, &versionAfter); err != nil {
+		t.Fatalf("independent readback after stale replay: %v", err)
+	}
+	if statusAfter != "cancelled" || versionAfter != 8 {
+		t.Fatalf("stale replay changed the row: status=%q version=%d", statusAfter, versionAfter)
 	}
 }
 
