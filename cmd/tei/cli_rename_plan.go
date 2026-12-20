@@ -142,19 +142,16 @@ func verifyRenameOnCopy(root string, plan sourceedit.RenamePlan, before workspac
 	if err != nil {
 		return nil, fmt.Errorf("verification_failed: the renamed Source does not load: %s", scrubCopyPath(err.Error(), tmp))
 	}
-	baseline := map[string]int{}
+	// A Workspace that already fails validation cannot show that the rename did
+	// not make it worse: errors of the same code could trade places and still add
+	// up. The rename waits until the Source is valid, and the result must be valid.
 	for _, d := range validation.Validate(before.World) {
 		if d.Severity == validation.Error {
-			baseline[d.Code]++
+			return nil, fmt.Errorf("verification_failed: the Workspace fails validation before the rename (%s: %s); fix it first so the rename can be checked", d.Code, d.Message)
 		}
 	}
-	seen := map[string]int{}
 	for _, d := range validation.Validate(after.World) {
-		if d.Severity != validation.Error {
-			continue
-		}
-		seen[d.Code]++
-		if seen[d.Code] > baseline[d.Code] {
+		if d.Severity == validation.Error {
 			return nil, fmt.Errorf("verification_failed: the renamed Source fails validation: %s: %s", d.Code, scrubCopyPath(d.Message, tmp))
 		}
 	}
