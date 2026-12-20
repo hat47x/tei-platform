@@ -90,10 +90,10 @@ func TestTheGeneratedScreenNamesEachRowByItsKey(t *testing.T) {
 	}
 	// The generation itself must know the keys the mapping names; the screen
 	// cannot show a key this build did not resolve.
-	if len(app.Reader.Coverage.KeyAttributes) != 1 ||
-		string(app.Reader.Coverage.KeyAttributes[0]) != "sales.order_line.order_line_id" {
+	if len(app.Reader.KeyAttributes) != 1 ||
+		string(app.Reader.KeyAttributes[0]) != "sales.order_line.order_line_id" {
 		t.Fatalf("resolved key attributes=%v, want the mapping's primary key sales.order_line.order_line_id",
-			app.Reader.Coverage.KeyAttributes)
+			app.Reader.KeyAttributes)
 	}
 	built, err := targetgen.Build(targetgen.BuildOptions{
 		Generation: app,

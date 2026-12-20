@@ -80,6 +80,14 @@ type Options struct {
 	// with. Without it a generation that finds exactly one fitting reader uses
 	// it, and one that finds several is refused rather than guessing.
 	ReaderID string
+	// DetailReaderID names a second declared reader the generated application
+	// can open by key after a list row is selected. It is read-only and carries
+	// no Rules; its screen and identity route live under /detail.
+	DetailReaderID string
+	// DetailInputFromRow binds each detail reader input to an Attribute the
+	// list reader fills. The binding is explicit: the generator does not infer
+	// a detail key from equal input names or from a display position.
+	DetailInputFromRow map[string]string
 }
 
 // Checkout is what the caller observed about its checkout. It is optional: a
@@ -177,6 +185,11 @@ type Application struct {
 	// caller named one or exactly one fits the selected Rules. A nil pointer
 	// means the application reads a record through its input instead.
 	Reader *Reader
+	// DetailReader is the optional second reader the application exposes under
+	// /detail. It is read-only and answers no Rules of its own.
+	DetailReader *Reader
+	// DetailBindings maps each detail reader input to a list-row Attribute.
+	DetailBindings map[string]string
 	// Warnings are the Workspace diagnostics the product reports but still reads.
 	// They are carried so a caller can report them; a warning is not a refusal.
 	Warnings []string
@@ -1165,6 +1178,47 @@ func Generate(opts Options) (Application, error) {
 		// only way to read the values its Rules need.
 		reader = &selected
 	}
+	var detailReader *Reader
+	var detailBindings map[string]string
+	if opts.DetailReaderID != "" {
+		if reader == nil {
+			return Application{}, fmt.Errorf("detail reader %s needs a primary reader", opts.DetailReaderID)
+		}
+		selected, err := resources.ReaderByID(opts.DetailReaderID)
+		if err != nil {
+			return Application{}, err
+		}
+		detailReader = &selected
+		detailBindings = map[string]string{}
+		declared := map[string]ReaderInput{}
+		for _, input := range selected.Inputs {
+			declared[input.Parameter] = input
+		}
+		for parameter := range opts.DetailInputFromRow {
+			if _, ok := declared[parameter]; !ok {
+				return Application{}, fmt.Errorf("detail input binding %q is not an input of reader %s", parameter, selected.ID)
+			}
+		}
+		filled := map[string]bool{}
+		for _, column := range reader.Columns {
+			filled[string(column.Attribute)] = true
+		}
+		for _, input := range selected.Inputs {
+			source := opts.DetailInputFromRow[input.Parameter]
+			if source == "" {
+				if input.Nullable {
+					continue
+				}
+				return Application{}, fmt.Errorf("detail reader %s requires input %q; give DetailInputFromRow a list-row Attribute for it",
+					selected.ID, input.Parameter)
+			}
+			if !filled[source] {
+				return Application{}, fmt.Errorf("detail input %q is bound to %q, which the list reader does not fill",
+					input.Parameter, source)
+			}
+			detailBindings[input.Parameter] = source
+		}
+	}
 	// No reader, or more than one: the application reads a record through its
 	// input. Several fitting readers is a choice the caller has to make, not
 	// an error in a generation that never asked for one.
@@ -1262,7 +1316,7 @@ func Generate(opts Options) (Application, error) {
 	for _, file := range out.Files {
 		files = append(files, record.FileContent{Path: file.Path, Content: file.Content})
 	}
-	caller, err := callerSource(out, chosen, reader)
+	caller, err := callerSource(out, chosen, reader, detailReader, detailBindings)
 	if err != nil {
 		return Application{}, err
 	}
@@ -1277,7 +1331,14 @@ func Generate(opts Options) (Application, error) {
 		}
 		files = append(files, record.FileContent{Path: "reader.go", Content: readerFile})
 	}
-	return Application{Files: files, Input: input, Rules: chosen, Skipped: skipped, Emitted: out, Reader: reader, Warnings: warnings, StandardFunctions: standardFunctions}, nil
+	if detailReader != nil {
+		detailFile, err := detailReaderSource(*detailReader, nil)
+		if err != nil {
+			return Application{}, err
+		}
+		files = append(files, record.FileContent{Path: "detail_reader.go", Content: detailFile})
+	}
+	return Application{Files: files, Input: input, Rules: chosen, Skipped: skipped, Emitted: out, Reader: reader, DetailReader: detailReader, DetailBindings: detailBindings, Warnings: warnings, StandardFunctions: standardFunctions}, nil
 }
 
 // presenceRowBinding resolves one presence row operator: one presence input over
