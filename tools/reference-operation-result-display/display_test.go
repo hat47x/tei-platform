@@ -784,6 +784,32 @@ func TestConfirmedOperationCannotBeResent(t *testing.T) {
 	}
 }
 
+// TestEveryConfirmedCategoryForbidsResend makes the "do not resend a confirmed
+// write" guarantee explicit for every class whose write state is applied-
+// confirmed, including the post-Commit record-unconfirmed observation.
+func TestEveryConfirmedCategoryForbidsResend(t *testing.T) {
+	views := map[string]View{
+		"confirmed": mustClassify(t, Evidence{Outcome: fixtureOutcome(t, "confirmed.json")}),
+		"replayed":  mustClassify(t, Evidence{Outcome: fixtureOutcome(t, "replayed.json")}),
+		"confirmed-reread-failed": mustClassify(t, Evidence{
+			Outcome: fixtureOutcome(t, "confirmed.json"),
+			Reread:  fixtureRead(t, "read-failed.json"),
+		}),
+		"confirmed-record-unconfirmed": mustClassify(t, Evidence{
+			Error: &saveunit.SaveError{Code: "SAVE_RECEIPT_FAILED", Message: "record", EffectUnknown: true},
+			Save:  &saveunit.SaveResult{Committed: true},
+		}),
+	}
+	for name, view := range views {
+		if view.Write != WriteAppliedConfirmed {
+			t.Fatalf("%s: write state = %s, want %s", name, view.Write, WriteAppliedConfirmed)
+		}
+		if view.ResendAllowed || view.Resend != ResendNever || view.Action == ActionRetryOperation {
+			t.Fatalf("%s: a confirmed write still offers a resend: %+v", name, view)
+		}
+	}
+}
+
 // TestRetryableFailureCanStartTheSameIdentityAgain is the counterpart control
 // to the confirmed result: the boundary explicitly says ResendNow, so the
 // display does not treat it as a confirmed operation.
