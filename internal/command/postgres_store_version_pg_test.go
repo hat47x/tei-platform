@@ -164,14 +164,16 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 	initialLines := readLines()
 
 	t.Run("a matching business version is written once and the version advances", func(t *testing.T) {
+		version := "7"
 		result, err := invoke(Request{
 			Application: versionTestApplication,
 			Pattern:     versionTestPattern,
 			Capability:  versionTestUpdate,
 			Inputs: map[string]string{
 				"order_id": "9001", "status": "closed",
-				"expected_version": "7", "expected_status": "open",
+				"expected_status": "open",
 			},
+			ExpectedVersion: &version,
 		})
 		if err != nil {
 			t.Fatalf("the versioned update failed: %v", err)
@@ -193,14 +195,16 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 	})
 
 	t.Run("the same old version from a second actor is a conflict with no write", func(t *testing.T) {
+		version := "7"
 		_, err := invoke(Request{
 			Application: versionTestApplication,
 			Pattern:     versionTestPattern,
 			Capability:  versionTestUpdate,
 			Inputs: map[string]string{
 				"order_id": "9001", "status": "reopened",
-				"expected_version": "7", "expected_status": "closed",
+				"expected_status": "closed",
 			},
+			ExpectedVersion: &version,
 		})
 		var conflict *saveunit.ExpectedStateConflict
 		if !errors.As(err, &conflict) {
@@ -228,8 +232,8 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 				"expected_status": "open",
 			},
 		})
-		if err == nil || !strings.Contains(err.Error(), "expected_version") {
-			t.Fatalf("err=%v, expected a refusal that names the missing expected_version", err)
+		if err == nil || !strings.Contains(err.Error(), "must state the version") {
+			t.Fatalf("err=%v, expected a refusal that names the missing business version", err)
 		}
 		status, _, payment, revision := readOrder(9002)
 		if status != "open" || payment != "PAY-9002" || revision != 3 {
@@ -261,14 +265,16 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 	})
 
 	t.Run("a read-time value expectation refuses a different stored value and then matches", func(t *testing.T) {
+		version := "2"
 		_, err := invoke(Request{
 			Application: versionTestApplication,
 			Pattern:     versionTestPattern,
 			Capability:  versionTestUpdate,
 			Inputs: map[string]string{
 				"order_id": "9005", "status": "cancelled",
-				"expected_version": "2", "expected_status": "closed",
+				"expected_status": "closed",
 			},
+			ExpectedVersion: &version,
 		})
 		var conflict *saveunit.ExpectedStateConflict
 		if !errors.As(err, &conflict) {
@@ -284,8 +290,9 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 			Capability:  versionTestUpdate,
 			Inputs: map[string]string{
 				"order_id": "9005", "status": "closed",
-				"expected_version": "2", "expected_status": "open",
+				"expected_status": "open",
 			},
+			ExpectedVersion: &version,
 		})
 		if err != nil {
 			t.Fatalf("the matching value expectation failed: %v", err)
@@ -319,11 +326,12 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 	})
 
 	t.Run("two actors using the same version produce one success and one conflict", func(t *testing.T) {
+		version := "1"
 		requests := []Request{
 			{Application: versionTestApplication, Pattern: versionTestPattern, Capability: versionTestUpdate,
-				Inputs: map[string]string{"order_id": "9004", "status": "won-a", "expected_version": "1", "expected_status": "open"}},
+				Inputs: map[string]string{"order_id": "9004", "status": "won-a", "expected_status": "open"}, ExpectedVersion: &version},
 			{Application: versionTestApplication, Pattern: versionTestPattern, Capability: versionTestUpdate,
-				Inputs: map[string]string{"order_id": "9004", "status": "won-b", "expected_version": "1", "expected_status": "open"}},
+				Inputs: map[string]string{"order_id": "9004", "status": "won-b", "expected_status": "open"}, ExpectedVersion: &version},
 		}
 		start := make(chan struct{})
 		errorsByActor := make([]error, len(requests))
@@ -481,7 +489,6 @@ capability create_order_versioned {
 		"        item sales.order.status\n" +
 		"        item sales.order.order_date\n" +
 		"        command sales.update_order_status {\n" +
-		"            expect expected_version sales.order.revision\n" +
 		"            expect expected_status sales.order.status\n" +
 		"            input order_id sales.order.order_id\n" +
 		"            input status sales.order.status\n" +
