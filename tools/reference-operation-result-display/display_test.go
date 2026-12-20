@@ -226,6 +226,29 @@ func TestSubmitClassifierFeedsTheDisplay(t *testing.T) {
 	}); view.Category != CategoryConfirmedRereadFailed {
 		t.Fatalf("classified commit plus failed re-read displayed as %+v", view)
 	}
+
+	// The existing execution-result lookup is the recovery path for the
+	// unknown class. Its two known answers must reach the right display
+	// classes: a matching receipt is a replay, and no receipt is not proof of
+	// a refusal or of no write.
+	lookupReplayed := submit.ClassifyLookup(effectcommit.Result{
+		Status:  effectcommit.StatusReplayed,
+		Receipt: effectcommit.Receipt{OperationID: "op-lookup-replayed"},
+	}, nil)
+	if lookupReplayed.Disposition != submit.Replayed {
+		t.Fatalf("submit.ClassifyLookup(replayed) = %+v", lookupReplayed)
+	}
+	if view := mustClassify(t, Evidence{Outcome: &lookupReplayed}); view.Category != CategoryReplayed {
+		t.Fatalf("classified lookup replay displayed as %+v", view)
+	}
+
+	lookupMissing := submit.ClassifyLookup(effectcommit.Result{Status: effectcommit.StatusNotRecorded}, nil)
+	if lookupMissing.Disposition != submit.NotRecorded {
+		t.Fatalf("submit.ClassifyLookup(not recorded) = %+v", lookupMissing)
+	}
+	if view := mustClassify(t, Evidence{Outcome: &lookupMissing}); view.Category != CategoryLookupNotRecorded {
+		t.Fatalf("classified lookup miss displayed as %+v", view)
+	}
 }
 
 func TestControlsForTheOtherExistingClasses(t *testing.T) {
