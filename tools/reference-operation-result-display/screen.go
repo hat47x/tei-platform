@@ -16,21 +16,24 @@ type PendingOperation struct {
 //
 // The rules the tests hold it to are the display side of the vertical slice:
 //   - selection uses a typed key, never a row position;
-//   - a re-read that removes the selected key clears the selection and does
-//     not select the new first row;
+//   - a re-read that removes the selected key marks it missing and refuses
+//     operations on it, but keeps the key visible and does not select the new
+//     first row (the generated screen keeps the selected token and shows that
+//     it is absent from the result);
 //   - a response for an operation started under an older selection does not
 //     overwrite the current selection;
 //   - a confirmed operation cannot be offered for resend under the same
 //     operation identity. Only a result that says ResendNow may start the
 //     same identity again.
 type Screen struct {
-	Rows           []string
-	SelectedKey    string
-	selectionEpoch int
-	pending        map[string]PendingOperation
-	completed      map[string]View
-	Result         *View
-	StaleResults   int
+	Rows            []string
+	SelectedKey     string
+	SelectedMissing bool
+	selectionEpoch  int
+	pending         map[string]PendingOperation
+	completed       map[string]View
+	Result          *View
+	StaleResults    int
 }
 
 // NewScreen builds a screen with the given rows and no selection.
@@ -60,32 +63,36 @@ func (s *Screen) Select(key string) bool {
 		return false
 	}
 	s.SelectedKey = key
+	s.SelectedMissing = false
 	s.selectionEpoch++
 	return true
 }
 
-// ApplyReread replaces the rows with a fresh list read. The selection is kept
-// only if the same key is still present; if it disappeared, the selection is
-// cleared and the first row is not selected implicitly. A key that moved
-// position stays selected because the selection is by key, not by position.
+// ApplyReread replaces the rows with a fresh list read. The selected key is
+// kept visible when the read no longer contains it, and is marked missing; the
+// first row is never selected implicitly. While it is missing, CanSubmit is
+// false and BeginOperation refuses it. A key that moved position stays selected
+// because the selection is by key, not by position. If the key returns in a
+// later read, the missing mark clears.
 func (s *Screen) ApplyReread(rows []string) {
 	s.Rows = append([]string(nil), rows...)
 	if s.SelectedKey == "" {
+		s.SelectedMissing = false
 		return
 	}
 	for _, row := range s.Rows {
 		if row == s.SelectedKey {
+			s.SelectedMissing = false
 			return
 		}
 	}
-	s.SelectedKey = ""
-	s.selectionEpoch++
+	s.SelectedMissing = true
 }
 
 // CanSubmit reports whether the screen currently has an explicit selection
 // that exists in the rows. It does not send anything.
 func (s *Screen) CanSubmit() bool {
-	if s.SelectedKey == "" {
+	if s.SelectedKey == "" || s.SelectedMissing {
 		return false
 	}
 	for _, row := range s.Rows {

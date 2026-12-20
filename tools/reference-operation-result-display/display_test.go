@@ -530,9 +530,10 @@ func TestSaveBoundaryKeepsReceiptFailureSeparateFromUnknown(t *testing.T) {
 }
 
 // TestReReadDoesNotPromoteUnknownOrConflict is the "A disappeared from the
-// list" control. A list re-read that removes the selected row clears the
-// selection (it never selects the new first row), and it does not upgrade an
-// unknown or conflicting operation result to success.
+// list" control. A list re-read that removes the selected row keeps the key
+// visible and marks it missing, refuses operations on it, never selects the
+// new first row, and does not upgrade an unknown or conflicting operation
+// result to success.
 func TestReReadDoesNotPromoteUnknownOrConflict(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -555,11 +556,14 @@ func TestReReadDoesNotPromoteUnknownOrConflict(t *testing.T) {
 				t.Fatal("the current result was not applied")
 			}
 			screen.ApplyReread([]string{"D"})
-			if screen.SelectedKey != "" {
-				t.Fatalf("removed key left a selection %q", screen.SelectedKey)
+			if screen.SelectedKey != "A" || !screen.SelectedMissing {
+				t.Fatalf("removed key was not kept as missing: key=%q missing=%t", screen.SelectedKey, screen.SelectedMissing)
 			}
 			if screen.CanSubmit() {
-				t.Fatal("the screen can submit without an explicit selection")
+				t.Fatal("the screen can submit a missing selected key")
+			}
+			if screen.Select("A") {
+				t.Fatal("a missing key was selectable without returning in the read")
 			}
 			if screen.Result == nil || screen.Result.Category != tc.want {
 				t.Fatalf("a list re-read changed the operation class: %+v", screen.Result)
@@ -571,6 +575,27 @@ func TestReReadDoesNotPromoteUnknownOrConflict(t *testing.T) {
 				t.Fatal("an explicit selection of D must be the only way to start D")
 			}
 		})
+	}
+}
+
+// TestMissingSelectionClearsWhenTheKeyReturns mirrors the generated screen's
+// selected token: a key that disappears is marked missing, and the mark clears
+// only when the same key is present in a later read. The selection never moves
+// to another row.
+func TestMissingSelectionClearsWhenTheKeyReturns(t *testing.T) {
+	screen := NewScreen("A", "D")
+	if !screen.Select("A") {
+		t.Fatal("could not select A")
+	}
+	screen.ApplyReread([]string{"D"})
+	if screen.SelectedKey != "A" || !screen.SelectedMissing || screen.CanSubmit() {
+		t.Fatalf("missing selection state = key %q missing=%t canSubmit=%t",
+			screen.SelectedKey, screen.SelectedMissing, screen.CanSubmit())
+	}
+	screen.ApplyReread([]string{"D", "A"})
+	if screen.SelectedKey != "A" || screen.SelectedMissing || !screen.CanSubmit() {
+		t.Fatalf("returned key state = key %q missing=%t canSubmit=%t",
+			screen.SelectedKey, screen.SelectedMissing, screen.CanSubmit())
 	}
 }
 
