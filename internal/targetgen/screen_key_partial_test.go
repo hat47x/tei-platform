@@ -129,8 +129,15 @@ func provisionalPaymentListWorkspace(t *testing.T) string {
 	if strings.Count(string(persistence), orderedOnColumn) != 1 {
 		t.Fatalf("the order persistence does not hold %q exactly once:\n%s", orderedOnColumn, persistence)
 	}
-	if err := os.WriteFile(persistencePath, []byte(strings.Replace(string(persistence), orderedOnColumn,
-		orderedOnColumn+"    column sales.order.version -> row_version storage int64 required\n", 1)), 0o644); err != nil {
+	persistenceText := strings.Replace(string(persistence), orderedOnColumn,
+		orderedOnColumn+"    column sales.order.version -> row_version storage int64 required\n", 1)
+	const orderIDColumn = "    column sales.order.order_id -> order_id storage int64 required\n"
+	if strings.Count(persistenceText, orderIDColumn) != 1 {
+		t.Fatalf("the order persistence does not hold %q exactly once:\n%s", orderIDColumn, persistenceText)
+	}
+	persistenceText = strings.Replace(persistenceText, orderIDColumn,
+		"    column sales.order.order_id -> order_id storage varchar required\n", 1)
+	if err := os.WriteFile(persistencePath, []byte(persistenceText), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
