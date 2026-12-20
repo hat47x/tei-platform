@@ -1,0 +1,14 @@
+contract-query-sql-realization {
+    database sale_core
+    contract sale_core.customer
+    query find_by_key
+    sql postgres file "customer-find-by-key.sql"
+    input customer_id -> customer_id
+    result {
+        column customer_id -> sale.customer.customer_id
+        column postal_code -> sale.customer.postal_code
+        column phone -> sale.customer.phone
+        column address_line1 -> sale.customer.address_line1
+        column address_line2 -> sale.customer.address_line2
+    }
+}
