@@ -840,6 +840,91 @@ func TestCustomSubmitAndJSONSeparateCommitUncertaintyFromObservationFailure(t *t
 	}
 }
 
+func TestCustomSubmitDisplaysConfirmedReadFailureAndUnknownAsTheirOwnClasses(t *testing.T) {
+	loaded, err := workspace.Load(referenceWorkspacePath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	projection, err := buildWebTargetProjection(loaded.World, projectionConfig{
+		HandoverBaselineID: testBaselineID, BaselineRepositoryRevision: testBaselineRevision,
+		TargetBuildRevision: testTargetRevision, ApplicationID: core.MustCanonicalID("order_entry"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct {
+		name        string
+		stage       string
+		status      int
+		wantAction  string
+		wantText    []string
+		wantCommand bool
+		store       func() orderSubmitStore
+	}{
+		{
+			name: "confirmed write, failed read", stage: "observation", status: http.StatusUnprocessableEntity,
+			wantAction: "reread-list", wantCommand: true,
+			wantText: []string{
+				`id="result-notice"`,
+				`data-action="reread-list"`,
+				"確定済み（再読失敗）",
+				"一覧を読み直す",
+				"操作を再送しない",
+			},
+			store: func() orderSubmitStore { return &observationReadFailureStore{} },
+		},
+		{
+			name: "commit answer lost", stage: "command-commit-unconfirmed", status: http.StatusInternalServerError,
+			wantAction: "lookup-operation", wantCommand: false,
+			wantText: []string{
+				`id="result-notice"`,
+				`data-action="lookup-operation"`,
+				"結果不明",
+				"同じ操作IDの実行結果を照会",
+				"一覧から消えたこと",
+			},
+			store: func() orderSubmitStore { return &uncertainCommitOrderStore{} },
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server, err := newWebTargetServer(projection,
+				newReferenceReadScenarioRunner(loaded.World),
+				newOrderSubmitRunner(t, test.store()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			response := postCustomSubmit(t, server.Handler(), url.Values{
+				"loginId": {"legacy-order-editor"}, "credential": {"editor-secret"},
+				"from": {"2026-09-18T08:30:00Z"}, "row": {"0"},
+			})
+			if response.Code != test.status {
+				t.Fatalf("status=%d want=%d body=%s", response.Code, test.status, response.Body.String())
+			}
+			body := response.Body.String()
+			for _, want := range append(append([]string{}, test.wantText...), `data-action="`+test.wantAction+`"`) {
+				if !strings.Contains(body, want) {
+					t.Fatalf("Custom UI result notice is missing %q", want)
+				}
+			}
+			if strings.Contains(body, `id="command-result"`) != test.wantCommand {
+				t.Fatalf("Command result presence=%t want=%t", strings.Contains(body, `id="command-result"`), test.wantCommand)
+			}
+			if strings.Contains(body, "Execution error") || strings.Contains(body, `id="execution-error"`) {
+				t.Fatal("confirmed/unknown result was rendered as a generic Execution error")
+			}
+			if strings.Contains(body, "Separate Observation") {
+				t.Fatal("an Observation that did not run was rendered as present")
+			}
+			for _, private := range []string{"fixture-secret", "internal-db", "postgres://", "editor-secret"} {
+				if strings.Contains(body, private) {
+					t.Fatalf("Custom UI disclosed private detail %q", private)
+				}
+			}
+		})
+	}
+}
+
 func postCustomSubmit(t *testing.T, handler http.Handler, form url.Values) *httptest.ResponseRecorder {
 	t.Helper()
 	request := httptest.NewRequest(http.MethodPost, "/custom-submit", strings.NewReader(form.Encode()))
