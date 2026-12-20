@@ -416,6 +416,9 @@ func TestCustomSubmitUIStructuresSuccessfulScenarioForVisualReview(t *testing.T)
 	if strings.Contains(body, "editor-secret") {
 		t.Fatal("successful Custom UI echoed credential")
 	}
+	if strings.Contains(body, "Submit selected order") || !strings.Contains(body, "操作は完了しました。同じ操作を再送しないでください。") {
+		t.Fatal("successful Custom UI still offers the submit form or does not say not to resend")
+	}
 }
 
 func TestCustomSubmitUISeparatesValidationAuthorizationAndExecutionErrorStates(t *testing.T) {
@@ -473,6 +476,9 @@ func TestCustomSubmitUISeparatesValidationAuthorizationAndExecutionErrorStates(t
 	if !strings.Contains(validationBody, "この応答には、処理後の状態を確認した結果がありません") {
 		t.Fatal("Validation-only response lost its observation boundary")
 	}
+	if !strings.Contains(validationBody, "Submit selected order") {
+		t.Fatal("Validation-not-satisfied hid the form needed to correct the condition")
+	}
 	for _, forbidden := range []string{"Command Business Result", "Separate Observation", "Execution error"} {
 		if strings.Contains(validationBody, forbidden) {
 			t.Fatalf("Validation state incorrectly contains %q", forbidden)
@@ -502,6 +508,9 @@ func TestCustomSubmitUISeparatesValidationAuthorizationAndExecutionErrorStates(t
 	}
 	if !strings.Contains(authorizationBody, "この応答には、処理後の状態を確認した結果がありません") {
 		t.Fatal("Authorization-only response lost its observation boundary")
+	}
+	if !strings.Contains(authorizationBody, "Submit selected order") {
+		t.Fatal("Authorization denial hid the form needed to correct the condition")
 	}
 	if strings.Contains(authorizationBody, "Execution error") {
 		t.Fatal("Authorization denial was rendered as Execution Error")
@@ -913,6 +922,9 @@ func TestCustomSubmitDisplaysConfirmedReadFailureAndUnknownAsTheirOwnClasses(t *
 			if strings.Contains(body, "Execution error") || strings.Contains(body, `id="execution-error"`) {
 				t.Fatal("confirmed/unknown result was rendered as a generic Execution error")
 			}
+			if strings.Contains(body, "Submit selected order") {
+				t.Fatal("page after a Command still offers the submit form")
+			}
 			if strings.Contains(body, "Separate Observation") {
 				t.Fatal("an Observation that did not run was rendered as present")
 			}
@@ -992,6 +1004,9 @@ func TestCustomSubmitDisplaysKnownConflictDenialAndReplayAsDistinctResults(t *te
 			}
 			if strings.Contains(body, "Execution error") || strings.Contains(body, `id="execution-error"`) {
 				t.Fatal("known non-commit result was rendered as a generic Execution error")
+			}
+			if strings.Contains(body, "Submit selected order") {
+				t.Fatal("page after a Command still offers the submit form")
 			}
 			for _, private := range []string{"fixture-secret", "internal-db", "postgres://", "editor-secret"} {
 				if strings.Contains(body, private) {
