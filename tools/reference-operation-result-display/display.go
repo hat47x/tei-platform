@@ -279,6 +279,8 @@ func fromError(err error) View {
 			return outcomeUnknown()
 		}
 	}
+	var expectedStateConflict *saveunit.ExpectedStateConflict
+	expectedStateConflictSeen := errors.As(err, &expectedStateConflict)
 	conflict := false
 	rejected := false
 	for _, f := range nodes {
@@ -286,7 +288,7 @@ func fromError(err error) View {
 			continue
 		}
 		rejected = true
-		if isConflictCode(f.FailureCode()) {
+		if expectedStateConflictSeen || isConflictCode(f.FailureCode()) {
 			conflict = true
 		}
 	}
@@ -323,7 +325,7 @@ func failureNodes(err error) []failure.Failure {
 // not a guessed conflict.
 func isConflictCode(code string) bool {
 	switch code {
-	case "COMMAND_RESOURCE_CONFLICT", "SAVE_DETAIL_DIGEST_CONFLICT":
+	case "COMMAND_RESOURCE_CONFLICT", "SAVE_DETAIL_DIGEST_CONFLICT", "SAVE_EXPECTED_STATE_CONFLICT":
 		return true
 	default:
 		return false

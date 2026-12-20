@@ -33,7 +33,7 @@ The test fixtures in `testdata/` freeze these existing shapes:
 
 | Class | Established by the current result types | Display | Next action | Action | Resend |
 | --- | --- | --- | --- | --- | --- |
-| Known conflict (write absence confirmed) | `submit.Outcome{Disposition: not-committed, Status: resource-conflict}`; a failure with `BusinessRejection` and an existing conflict code | 既知の競合: 書込みは行われていません（書込み無しが確認済み）。 | Re-read the target key under the current authority, confirm its content, then perform a new explicit operation | `reread-target-then-new-operation` | Not allowed blind; `after-reread-and-new-operation` |
+| Known conflict (write absence confirmed) | `submit.Outcome{Disposition: not-committed, Status: resource-conflict}`; a failure that is (or wraps) `*saveunit.ExpectedStateConflict`; a `BusinessRejection` with an existing conflict code | 既知の競合: 書込みは行われていません（書込み無しが確認済み）。 | Re-read the target key under the current authority, confirm its content, then perform a new explicit operation | `reread-target-then-new-operation` | Not allowed blind; `after-reread-and-new-operation` |
 | Outcome unknown (write presence undecided) | `submit.Outcome{Disposition: uncertain}`; any failure with `HasEffectUnknown()` or `Retryable()==lookup_first`; `PartialSuccess` | 結果不明: 操作が確定したかどうかを確認できません（書込みの有無は未決です）。 | Look up the same operation ID with the existing result inquiry. A row disappearing from a list, or a list re-read, is not proof of success | `lookup-operation` | Not allowed blind; `after-lookup` |
 | Confirmed, then list re-read failed | `submit.Outcome{Disposition: committed}` (or `SaveResult.Committed`) **plus** a separate read attempt that failed | 確定済み（再読失敗）: 操作は確定しましたが、一覧の再読に失敗し、表示の更新だけ確認できていません。 | Only retry the read ("re-read the list"). Do not resend the operation | `reread-list` | Never |
 
@@ -53,6 +53,7 @@ The tests also hold these controls:
 | Replayed receipt | Already confirmed; this call did not write; resend is never offered |
 | Lookup with no record | "No receipt in this DB" is not "no write"; next action is a re-read |
 | Typed failure | A technical failure without effect-unknown does not claim unknown; resend is offered only when the contract says `retryable` |
+| Expected-state conflict | The existing `saveunit.ExpectedStateConflict` through the command wrapper is a known conflict (no write, re-read then a new operation), not `outcome unknown` |
 | Unclassified error | The write is not claimed absent; the display requires a result lookup and offers no blind resend |
 | Result after `Commit` is recorded but its record is unconfirmed | `SaveResult.Committed=true` plus an effect-unknown error is its own observation: the rows are known stored, the operation record is not confirmed. It is not the unknown-commit example |
 | A disappears from the list | A re-read that removes the selected key clears the selection, never selects the new first row, and does not upgrade unknown/conflict to success |
