@@ -145,6 +145,8 @@ JSONは `tei.ael.check/v0` で、`status` は `clean`、`warnings`、`violations
 
 この変更を作る途中で、完全な被覆が初めて実辺を出しました。`tools/`から`reference/`へ48件、`reference/`から`tools/`へ4件の相互import、`domain`のテストから`reference/`へ1件、所有単位のない`tmp_repro`が1件です。相互importは開発側の二つの樹の実際の姿として`tooling`と`reference`を双方向に許可する層で表現し、`domain→reference`の1件は製品の試験が参照実装を証人として読む例として`allowedEdges`に理由つきで記録し、`tmp_repro`は`reference`構成単位のパスへ加えました。規則を緩めて違反を隠すのではなく、実在の辺を宣言の言葉で表現しています。
 
+その後、一時再現プログラム`tmp_repro`を撤去したため、現在の宣言は`tmp_repro`を含みません（#6105）。
+
 以前の記録として、`plugins/reference-cognition-choice`にテストファイルがない警告が出たときは`choice_test.go`を足して解消し、entry層からtoolingへの依存を禁止する案は`cmd/tei/cli_etl_batch.go`ほかの実在するimportが出たため採用しませんでした。いずれも、警告と違反を隠さず件数と場所で示しています。
 
 現在の七つの構成単位は次のとおりです。`internal/`は一つではなく、宣言自身の検査器（`architecture-checker`）を除いた製品実装（`domain`）と、その検査器に分かれています。`architecture-checker`は実測でTEIのどのパッケージもimportしておらず、importするのは`cmd/tei`だけです。
@@ -155,7 +157,7 @@ JSONは `tei.ael.check/v0` で、`status` は `clean`、`warnings`、`violations
 | `core` | core | `core` | 他のすべてが使える最小の共通型 |
 | `domain` | domain | `internal`（`internal/ael`を除く） | 製品の意味・ソース・永続化・投影・生成 |
 | `architecture-checker` | tooling | `internal/ael` | AELの宣言読み取りと検査。開発用であり製品ではない |
-| `reference` | reference | `reference`・`research`・`examples`・`plan`・`spikes`・`templates`・`tmp_repro` | 参照実装・研究・例・証拠生成・再現プログラム |
+| `reference` | reference | `reference`・`research`・`examples`・`plan`・`spikes`・`templates` | 参照実装・研究・例・証拠生成・再現プログラム |
 | `plugin` | plugin | `plugins` | 読み込めるプラグイン |
 | `tooling` | tooling | `tools` | リポジトリ検査 |
 

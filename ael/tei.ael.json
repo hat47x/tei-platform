@@ -34,7 +34,7 @@
       "id": "reference",
       "layer": "reference",
       "description": "reference implementations, research probes, evidence generators, example programs and reproducers; development-side code that uses the product and the tooling it exercises",
-      "paths": ["reference", "research", "examples", "plan", "spikes", "templates", "tmp_repro"]
+      "paths": ["reference", "research", "examples", "plan", "spikes", "templates"]
     },
     {
       "id": "plugin",
