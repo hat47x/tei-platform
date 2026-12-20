@@ -3,12 +3,14 @@ package main
 import (
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"tei/internal/sourceedit"
 	"tei/internal/sourceindex"
+	"tei/internal/validation"
 	"tei/internal/workspace"
 )
 
@@ -77,6 +79,12 @@ func runRenamePlanCommand(inputs renamePlanInputs, out io.Writer) (int, error) {
 
 	applied := false
 	if inputs.Apply {
+		// The plan is applied to a copy first. The Source is written only when the
+		// copy loads, introduces no validation error, and every explicit reference
+		// of the subject points at the renamed definition and nothing else moved.
+		if err := verifyRenameOnCopy(inputs.Workspace, plan, loaded, index); err != nil {
+			return emitResult(out, resultFailure("rename-plan", "RENAME_APPLY_REFUSED", err), 1)
+		}
 		if err := sourceedit.ApplyRename(plan, inputs.Workspace); err != nil {
 			return emitResult(out, resultFailure("rename-plan", "RENAME_APPLY_REFUSED", err), 1)
 		}
@@ -103,4 +111,106 @@ func readRenameSources(root string, index sourceindex.Index) (map[string][]byte,
 		sources[artifact.Path] = data
 	}
 	return sources, nil
+}
+
+// verifyRenameOnCopy applies the plan to a copy of the Workspace and checks the
+// result. It never touches root. A plan that passes the sourceedit checks can
+// still produce a Source that does not load, fails a rule, or leaves a usage
+// pointing at nothing; those are refused here, before the first byte is written.
+func verifyRenameOnCopy(root string, plan sourceedit.RenamePlan, before workspace.Result, beforeIndex sourceindex.Index) error {
+	tmp, err := os.MkdirTemp("", "tei-rename-verify-")
+	if err != nil {
+		return fmt.Errorf("verification_failed: %w", err)
+	}
+	defer os.RemoveAll(tmp)
+	if err := copyWorkspaceFiles(root, tmp); err != nil {
+		return fmt.Errorf("verification_failed: copy the Workspace: %w", err)
+	}
+	if err := sourceedit.ApplyRename(plan, tmp); err != nil {
+		return fmt.Errorf("verification_failed: apply to the copy: %w", err)
+	}
+	after, err := workspace.Load(tmp)
+	if err != nil {
+		return fmt.Errorf("verification_failed: the renamed Source does not load: %w", err)
+	}
+	baseline := map[string]int{}
+	for _, d := range validation.Validate(before.World) {
+		if d.Severity == validation.Error {
+			baseline[d.Code]++
+		}
+	}
+	seen := map[string]int{}
+	for _, d := range validation.Validate(after.World) {
+		if d.Severity != validation.Error {
+			continue
+		}
+		seen[d.Code]++
+		if seen[d.Code] > baseline[d.Code] {
+			return fmt.Errorf("verification_failed: the renamed Source fails validation: %s: %s", d.Code, d.Message)
+		}
+	}
+	afterIndex, err := workspace.BuildSourceIndex(tmp, after)
+	if err != nil {
+		return fmt.Errorf("verification_failed: the renamed Source has no index: %w", err)
+	}
+	type key struct {
+		kind, id string
+		role     sourceindex.Role
+	}
+	count := func(index sourceindex.Index) map[key]int {
+		out := map[key]int{}
+		for _, r := range index.References {
+			out[key{r.Subject.Kind, r.Subject.ID, r.Role}]++
+		}
+		return out
+	}
+	was, now := count(beforeIndex), count(afterIndex)
+	for k, n := range was {
+		target := k
+		if k.kind == plan.Subject.Kind && k.id == plan.Subject.ID {
+			target.id = plan.NewID
+		}
+		if now[target] != n {
+			return fmt.Errorf("verification_failed: %s %s has %d %s place(s) before and %d after the rename (looked up as %s)", k.kind, k.id, n, k.role, now[target], target.id)
+		}
+	}
+	for k, n := range now {
+		source := k
+		if k.kind == plan.Subject.Kind && k.id == plan.NewID {
+			source.id = plan.Subject.ID
+		}
+		if was[source] != n {
+			return fmt.Errorf("verification_failed: %s %s gained %d %s place(s) it did not have", k.kind, k.id, n-was[source], k.role)
+		}
+	}
+	return nil
+}
+
+// copyWorkspaceFiles copies the regular files of one Workspace tree. A tree
+// that holds anything else (a link, a device) is refused: the copy would not be
+// the Source the apply is about to write.
+func copyWorkspaceFiles(from, to string) error {
+	return filepath.WalkDir(from, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(from, path)
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			if entry.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			return os.MkdirAll(filepath.Join(to, rel), 0o755)
+		}
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("%s is not a regular file", rel)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(to, rel), data, 0o644)
+	})
 }

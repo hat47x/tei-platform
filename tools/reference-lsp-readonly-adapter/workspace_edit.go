@@ -91,7 +91,7 @@ func planToWorkspaceEdit(plan sourceedit.RenamePlan, sources map[string][]byte, 
 			Edits:        make([]textEdit, 0, len(views)),
 		}
 		for _, view := range views {
-			e := textEdit{NewText: plan.To}
+			e := textEdit{NewText: view.Replacement}
 			e.Range.Start = view.Range.Start
 			e.Range.End = view.Range.End
 			edit.Edits = append(edit.Edits, e)

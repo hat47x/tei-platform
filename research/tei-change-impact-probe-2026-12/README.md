@@ -31,7 +31,7 @@ go test ./cmd/tei -run TestChangeImpact -count=1
 **最初に判断不能になる箇所**: `uncovered` は綴り（`text` が qualified か宣言綴りか）しか持たず、「何の出現か」を持たない。同じ配列に、追随すべき qualified ID（永続化・規則）、追随できない物理列名・SQL、説明文、別項目 `Quote.price`（unqualified の宣言）が混ざり、人が1件ずつ読み分けるほかない。`trace` は規則→属性の辺を持つ（試験で固定）が、問い合わせの結果列→属性の辺は持たない（試験で固定）。規則内の例の表見出しの辺は、辺の一覧に現れないことからの推定で、個別には未固定。
 **最小の一手**: `UncoveredOccurrence` に、その範囲が他の主題の索引済みの宣言・参照と一致するかを足す（`Quote.price` の宣言は索引にあるはずだが、`rename-plan` 経由では未観測の推定）。SQL・説明文との区別は索引だけでは付かず、その部分は人の判断として残る。新しい索引や編集器は要らない。
 
-**欠陥（実測）**: 完全な plan の `-apply` は、qualified ID の使用箇所に新しい名前だけを書く（`attribute sales.order.quantity` → `attribute orderedQty`）。camelCase の新名では Source が `PARSE_ERROR` になる（小文字の新名でも qualified ID でなくなるため名前解決で壊れるが、そちらは未実測）。`rename-plan` は検査しない。既存の単体試験もこの結果を期待値にしている。最小の一手は、使用箇所へ「名前空間付きの新ID」を書くことと、`typed_edit` と同じ validate → 失敗時復元を適用の後に付けること。
+**欠陥（修正済み。実測は修正前main `5e3658c60`）**: 完全な plan の `-apply` は、qualified ID の使用箇所に新しい名前だけを書いた（`attribute sales.order.quantity` → `attribute orderedQty`）。camelCase の新名では Source が `PARSE_ERROR` になった。修正後は、計画が占める場所ごとに `replacement` を持ち、使用箇所は修飾子を保って最後の segment だけを新名の identity 形（`orderedQty` → `ordered_qty`）にする。適用前に一時コピーへ適用し、読込・検証・参照先の対応（旧主体が消え、新主体が定義と使用の同数を持ち、他の主体は不変）を確かめてから書く。LSP アダプタの編集も同じ `replacement` を使う。回帰試験は `cmd/tei/cli_rename_apply_regression_test.go`。未対応（今回の範囲外）: `uncovered` の分類、同じ綴りの別定義があるときの進め方（現行は不完全として拒否）、候補キー、画面・帳票・生成物の実行。
 
 ## 対照3: 業務キーの構成（`ProductKey {product_id}` → `{code}` と `{code, category}`）
 
