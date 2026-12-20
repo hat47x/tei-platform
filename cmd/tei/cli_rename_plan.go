@@ -162,18 +162,44 @@ func verifyRenameOnCopy(root string, plan sourceedit.RenamePlan, before workspac
 	if err != nil {
 		return nil, fmt.Errorf("verification_failed: the renamed Source has no index: %w", err)
 	}
+	// A place is counted per file as well, so a place that moved from one file to
+	// another cannot cancel against one that moved the other way.
 	type key struct {
-		kind, id string
-		role     sourceindex.Role
+		kind, id, artifact string
+		role               sourceindex.Role
 	}
 	count := func(index sourceindex.Index) map[key]int {
 		out := map[key]int{}
 		for _, r := range index.References {
-			out[key{r.Subject.Kind, r.Subject.ID, r.Role}]++
+			out[key{r.Subject.Kind, r.Subject.ID, r.ArtifactPath, r.Role}]++
 		}
 		return out
 	}
 	was, now := count(beforeIndex), count(afterIndex)
+	// Every explicit reference of the renamed subject must be written as the new
+	// identity and resolve to the subject that has the renamed declaration.
+	newSubject := sourceindex.Subject{Kind: plan.Subject.Kind, ID: plan.NewID}
+	definitions := 0
+	for _, r := range afterIndex.References {
+		if r.Subject != newSubject {
+			continue
+		}
+		content, err := os.ReadFile(filepath.Join(tmp, filepath.FromSlash(r.ArtifactPath)))
+		if err != nil || r.Range.Start.Offset < 0 || r.Range.End.Offset > len(content) || r.Range.Start.Offset > r.Range.End.Offset {
+			return nil, fmt.Errorf("verification_failed: a place of %s in %s cannot be read back", plan.NewID, r.ArtifactPath)
+		}
+		written := string(content[r.Range.Start.Offset:r.Range.End.Offset])
+		if r.Role == sourceindex.RoleDefinition {
+			definitions++
+			continue
+		}
+		if written != plan.NewID {
+			return nil, fmt.Errorf("verification_failed: a usage of %s in %s is written %q", plan.NewID, r.ArtifactPath, written)
+		}
+	}
+	if definitions != 1 {
+		return nil, fmt.Errorf("verification_failed: %s has %d declarations after the rename, want 1", plan.NewID, definitions)
+	}
 	for k, n := range was {
 		target := k
 		target.id = renamedID(plan, k.kind, k.id, true)
