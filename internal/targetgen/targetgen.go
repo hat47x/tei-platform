@@ -88,6 +88,12 @@ type Options struct {
 	// list reader fills. The binding is explicit: the generator does not infer
 	// a detail key from equal input names or from a display position.
 	DetailInputFromRow map[string]string
+	// CommandPatternID names one declared command Pattern whose interaction
+	// command has an http-api binding. When set, the generated application
+	// serves that one declared POST route and forwards the request to the
+	// Host URL named by TEI_TARGET_HOST_URL. The generated application does
+	// not execute the command or import TEI.
+	CommandPatternID string
 }
 
 // Checkout is what the caller observed about its checkout. It is optional: a
@@ -190,6 +196,9 @@ type Application struct {
 	DetailReader *Reader
 	// DetailBindings maps each detail reader input to a list-row Attribute.
 	DetailBindings map[string]string
+	// CommandOperation is the one declared command POST route this generation
+	// exposes, when Options.CommandPatternID named it.
+	CommandOperation *CommandOperation
 	// Warnings are the Workspace diagnostics the product reports but still reads.
 	// They are carried so a caller can report them; a warning is not a refusal.
 	Warnings []string
@@ -1312,11 +1321,15 @@ func Generate(opts Options) (Application, error) {
 	if err != nil {
 		return Application{}, fmt.Errorf("record the inputs of this generation: %w", err)
 	}
+	operation, err := resolveCommandOperation(loaded, opts.CommandPatternID)
+	if err != nil {
+		return Application{}, err
+	}
 	files := make([]record.FileContent, 0, len(out.Files)+1)
 	for _, file := range out.Files {
 		files = append(files, record.FileContent{Path: file.Path, Content: file.Content})
 	}
-	caller, err := callerSource(out, chosen, reader, detailReader, detailBindings)
+	caller, err := callerSource(out, chosen, reader, detailReader, detailBindings, operation)
 	if err != nil {
 		return Application{}, err
 	}
@@ -1338,7 +1351,7 @@ func Generate(opts Options) (Application, error) {
 		}
 		files = append(files, record.FileContent{Path: "detail_reader.go", Content: detailFile})
 	}
-	return Application{Files: files, Input: input, Rules: chosen, Skipped: skipped, Emitted: out, Reader: reader, DetailReader: detailReader, DetailBindings: detailBindings, Warnings: warnings, StandardFunctions: standardFunctions}, nil
+	return Application{Files: files, Input: input, Rules: chosen, Skipped: skipped, Emitted: out, Reader: reader, DetailReader: detailReader, DetailBindings: detailBindings, CommandOperation: operation, Warnings: warnings, StandardFunctions: standardFunctions}, nil
 }
 
 // presenceRowBinding resolves one presence row operator: one presence input over

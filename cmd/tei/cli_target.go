@@ -37,6 +37,9 @@ type targetCLIArgs struct {
 	detailInputs stringList
 	// detailBindings is parsed from detailInputs before generation.
 	detailBindings map[string]string
+	// command names one declared command pattern whose http-api binding
+	// becomes the generated application's one POST operation route.
+	command string
 	// atomic replaces the published directory as a whole, so a reader sees the
 	// atomic stages the whole generation. The destination can briefly be absent.
 	atomic bool
@@ -99,6 +102,7 @@ func targetFlagSet(args *targetCLIArgs) *flag.FlagSet {
 	fs.StringVar(&args.reader, "reader", "", "declared Contract Query SQL realization the application reads rows with; omit when only one fits")
 	fs.StringVar(&args.detailReader, "detail-reader", "", "optional second declared reader exposed under /detail; requires -reader")
 	fs.Var(&args.detailInputs, "detail-input", "detail reader input bound to a list-row Attribute as input=attribute; repeatable with -detail-reader")
+	fs.StringVar(&args.command, "command", "", "one declared command pattern whose http-api binding becomes the generated application's POST operation route")
 	fs.BoolVar(&args.atomic, "atomic", false, "replace the whole generated-only directory; unlisted files may be removed and the destination can briefly be absent")
 	fs.BoolVar(&args.noCheckout, "no-checkout", false, "do not observe the checkout; the input record then names no commit")
 	fs.StringVar(&args.verify, "verify", "", "file of records and the answers the caller expects the built application to print; requires -build")
@@ -675,6 +679,7 @@ func generateGoTarget(cli targetCLIArgs) (targetgen.Application, string, error) 
 		ReaderID:           cli.reader,
 		DetailReaderID:     cli.detailReader,
 		DetailInputFromRow: cli.detailBindings,
+		CommandPatternID:   cli.command,
 	})
 	if err != nil {
 		var notLowerable targetgen.RuleNotLowerableError
