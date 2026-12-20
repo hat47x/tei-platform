@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"encoding/json"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -282,6 +283,36 @@ func TestTheInvokerCarriesReservedCheckInputsIntoTheRequest(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "duplicate statement is refused") {
 		t.Fatalf("error=%v, want the duplicate statement refused for an explicit empty map", err)
+	}
+}
+
+// An HTTP entry can decode the operation contract's JSON fields directly into
+// Request. The key and values stay in Inputs, while the preconditions use the
+// typed fields; no reserved flat input name is required for this path.
+func TestTheHTTPRequestJSONCarriesTheTypedPreconditionFields(t *testing.T) {
+	raw := `{
+		"application":"order_entry",
+		"pattern":"order_entry.line_update",
+		"capability":"sales.update_line",
+		"inputs":{"order_line_id":"3","unit_price":"25"},
+		"expectedState":{"sales.order_line.unit_price":"0"},
+		"expectedVersion":"7"
+	}`
+	var request Request
+	if err := json.Unmarshal([]byte(raw), &request); err != nil {
+		t.Fatalf("decode the HTTP request body: %v", err)
+	}
+	if request.Pattern != lineUpdatePattern || request.Capability != lineUpdateCapability {
+		t.Fatalf("request pattern=%s capability=%s, want the explicit operation IDs unchanged", request.Pattern, request.Capability)
+	}
+	if request.Inputs["order_line_id"] != "3" || request.Inputs["unit_price"] != "25" {
+		t.Fatalf("inputs=%v, want the key and the changed value", request.Inputs)
+	}
+	if request.ExpectedState == nil || request.ExpectedState["sales.order_line.unit_price"] == nil || *request.ExpectedState["sales.order_line.unit_price"] != "0" {
+		t.Fatalf("ExpectedState=%v, want sales.order_line.unit_price=0", request.ExpectedState)
+	}
+	if request.ExpectedVersion == nil || *request.ExpectedVersion != "7" {
+		t.Fatalf("ExpectedVersion=%v, want 7", request.ExpectedVersion)
 	}
 }
 
