@@ -23,6 +23,8 @@ import (
 // business version without the row position. This test takes only those values
 // from the real generated binary, sends them through the existing Command input
 // namespace to the existing Store, and independently reads the row back. It
+// exercises two separate explicit operations (an approval-like update and a
+// separate cancellation) and a stale replay of the first displayed version. It
 // does not claim that the generated application has a write HTTP route yet.
 func TestTheGeneratedIdentityKeyAndVersionDriveTheExistingCommandPrecondition(t *testing.T) {
 	db := realReaderDatabase(t)
@@ -72,6 +74,13 @@ capability update_order_status {
     outcome updated sales.order
     effect update sales.order
 }
+
+capability cancel_order_status {
+    input order_id sales.order_id
+    input status sales.order_status
+    outcome cancelled sales.order
+    effect update sales.order
+}
 `)
 	writeTestFile(t, root, "applications/order-entry/patterns/order-update.tei", `pattern order_entry.order_update record {
     data sales.order
@@ -85,6 +94,33 @@ capability update_order_status {
     }
 }
 `)
+	writeTestFile(t, root, "applications/order-entry/patterns/order-cancel.tei", `pattern order_entry.order_cancel record {
+    data sales.order
+    interaction {
+        item sales.order.order_id
+        item sales.order.status
+        command sales.cancel_order_status {
+            input order_id sales.order.order_id
+            input status sales.order.status
+        }
+    }
+}
+`)
+	// The provisional Query filters by status F. For this test the same real
+	// generated identity route must still name the row after the first
+	// operation changes its status, so the date filter remains and the status
+	// filter is removed in this test-local workspace copy only.
+	sqlPath := filepath.Join(root, "databases", "sales-core", "query-realizations", "order-find-open.sql")
+	sqlText, err := os.ReadFile(sqlPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(sqlText), "  AND o.status = 'F'\n") != 1 {
+		t.Fatalf("the provisional Query does not hold the status filter once")
+	}
+	if err := os.WriteFile(sqlPath, []byte(strings.Replace(string(sqlText), "  AND o.status = 'F'\n", "", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	app, err := targetgen.Generate(targetgen.Options{
 		Root:     root,
@@ -126,38 +162,42 @@ capability update_order_status {
 		t.Fatalf("the generated application did not answer: %v\n%s", err, stderr.String())
 	}
 
-	identityBody, status := getScreen(t, "http://"+addr+"/identity?from=2025-12-19")
-	if status != 200 {
-		t.Fatalf("the generated identity route answered %d: %s", status, identityBody)
-	}
-	var identity struct {
-		Rows []struct {
-			Key []struct {
-				Attribute string  `json:"attribute"`
-				Value     *string `json:"value"`
-			} `json:"key"`
-			Values []struct {
-				Attribute string  `json:"attribute"`
-				Value     *string `json:"value"`
-			} `json:"values"`
-		} `json:"rows"`
-	}
-	if err := json.Unmarshal([]byte(identityBody), &identity); err != nil {
-		t.Fatalf("the generated identity route is not JSON: %v", err)
-	}
-	var key, version string
-	for _, row := range identity.Rows {
-		for _, k := range row.Key {
-			if k.Attribute == "sales.order.order_id" && k.Value != nil {
-				key = *k.Value
+	readIdentity := func() (string, string) {
+		identityBody, status := getScreen(t, "http://"+addr+"/identity?from=2025-12-19")
+		if status != 200 {
+			t.Fatalf("the generated identity route answered %d: %s", status, identityBody)
+		}
+		var identity struct {
+			Rows []struct {
+				Key []struct {
+					Attribute string  `json:"attribute"`
+					Value     *string `json:"value"`
+				} `json:"key"`
+				Values []struct {
+					Attribute string  `json:"attribute"`
+					Value     *string `json:"value"`
+				} `json:"values"`
+			} `json:"rows"`
+		}
+		if err := json.Unmarshal([]byte(identityBody), &identity); err != nil {
+			t.Fatalf("the generated identity route is not JSON: %v", err)
+		}
+		var key, version string
+		for _, row := range identity.Rows {
+			for _, k := range row.Key {
+				if k.Attribute == "sales.order.order_id" && k.Value != nil {
+					key = *k.Value
+				}
+			}
+			for _, value := range row.Values {
+				if value.Attribute == "sales.order.version" && value.Value != nil {
+					version = *value.Value
+				}
 			}
 		}
-		for _, value := range row.Values {
-			if value.Attribute == "sales.order.version" && value.Value != nil {
-				version = *value.Value
-			}
-		}
+		return key, version
 	}
+	key, version := readIdentity()
 	if key != "P-101" || version != "7" {
 		t.Fatalf("generated identity key=%q version=%q, want the typed key P-101 and displayed version 7", key, version)
 	}
@@ -189,7 +229,7 @@ capability update_order_status {
 		Capability:  "sales.update_order_status",
 		Inputs: map[string]string{
 			"order_id":         key,
-			"status":           "cancelled",
+			"status":           "closed",
 			"expected_version": version,
 		},
 	})
@@ -201,8 +241,8 @@ capability update_order_status {
 	if err := db.QueryRow(`select status, row_version from public.orders where order_id = $1`, key).Scan(&statusAfter, &versionAfter); err != nil {
 		t.Fatalf("independent readback: %v", err)
 	}
-	if statusAfter != "cancelled" || versionAfter != 8 {
-		t.Fatalf("stored status=%q version=%d, want cancelled/8", statusAfter, versionAfter)
+	if statusAfter != "closed" || versionAfter != 8 {
+		t.Fatalf("stored status=%q version=%d, want closed/8", statusAfter, versionAfter)
 	}
 	var otherStatus string
 	var otherVersion int64
@@ -236,8 +276,35 @@ capability update_order_status {
 	if err := db.QueryRow(`select status, row_version from public.orders where order_id = $1`, key).Scan(&statusAfter, &versionAfter); err != nil {
 		t.Fatalf("independent readback after stale replay: %v", err)
 	}
-	if statusAfter != "cancelled" || versionAfter != 8 {
+	if statusAfter != "closed" || versionAfter != 8 {
 		t.Fatalf("stale replay changed the row: status=%q version=%d", statusAfter, versionAfter)
+	}
+
+	// The second explicit operation is a separate cancellation. It gets the
+	// freshly displayed version from the generated identity route and uses its
+	// own pattern/capability, not the approval operation with a new meaning.
+	keyAgain, versionAgain := readIdentity()
+	if keyAgain != key || versionAgain != "8" {
+		t.Fatalf("generated identity after the first operation key=%q version=%q, want %q/8", keyAgain, versionAgain, key)
+	}
+	_, err = invoker.Invoke(t.Context(), command.Request{
+		Application: "order_entry",
+		Pattern:     "order_entry.order_cancel",
+		Capability:  "sales.cancel_order_status",
+		Inputs: map[string]string{
+			"order_id":         keyAgain,
+			"status":           "cancelled",
+			"expected_version": versionAgain,
+		},
+	})
+	if err != nil {
+		t.Fatalf("invoke the separate cancel operation with the fresh generated version: %v", err)
+	}
+	if err := db.QueryRow(`select status, row_version from public.orders where order_id = $1`, key).Scan(&statusAfter, &versionAfter); err != nil {
+		t.Fatalf("independent readback after cancel: %v", err)
+	}
+	if statusAfter != "cancelled" || versionAfter != 9 {
+		t.Fatalf("stored after cancel status=%q version=%d, want cancelled/9", statusAfter, versionAfter)
 	}
 }
 
