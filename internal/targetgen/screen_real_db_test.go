@@ -411,6 +411,54 @@ func TestTheGeneratedScreenShowsRealRowsAndAnswers(t *testing.T) {
 		t.Fatalf("A's seeded version 7 is not shown in its row:\n%s", listed)
 	}
 
+	// The typed identity route carries the same key and version as typed
+	// Attribute values. It is not the display position and it is not inferred
+	// from the HTML table.
+	identityBody, status := getScreen(t, "http://"+listAddr+"/identity?from=2025-12-19")
+	if status != http.StatusOK {
+		t.Fatalf("the identity read answered %d: %s", status, identityBody)
+	}
+	var identity struct {
+		Reader        string   `json:"reader"`
+		KeyAttributes []string `json:"keyAttributes"`
+		RowCount      int      `json:"rowCount"`
+		Rows          []struct {
+			Position string `json:"position"`
+			Key      []struct {
+				Attribute string  `json:"attribute"`
+				Value     *string `json:"value"`
+			} `json:"key"`
+			Values []struct {
+				Attribute string  `json:"attribute"`
+				Value     *string `json:"value"`
+			} `json:"values"`
+		} `json:"rows"`
+	}
+	if err := json.Unmarshal([]byte(identityBody), &identity); err != nil {
+		t.Fatalf("the identity read is not JSON: %v\n%s", err, identityBody)
+	}
+	if identity.RowCount != 1 || len(identity.Rows) != 1 || len(identity.Rows[0].Key) != 1 ||
+		identity.Rows[0].Key[0].Attribute != "sales.order.order_id" ||
+		identity.Rows[0].Key[0].Value == nil || *identity.Rows[0].Key[0].Value != "P-101" {
+		t.Fatalf("the identity read does not carry A's typed key: %s", identityBody)
+	}
+	if len(identity.KeyAttributes) != 1 || identity.KeyAttributes[0] != "sales.order.order_id" {
+		t.Fatalf("identity keyAttributes=%v, want the typed order key", identity.KeyAttributes)
+	}
+	foundVersion := false
+	for _, value := range identity.Rows[0].Values {
+		if value.Attribute == "sales.order.version" && value.Value != nil && *value.Value == "7" {
+			foundVersion = true
+		}
+	}
+	if !foundVersion {
+		t.Fatalf("the identity read does not carry A's typed version 7: %s", identityBody)
+	}
+	_, status = getScreen(t, "http://"+listAddr+"/identity")
+	if status != http.StatusBadRequest {
+		t.Fatalf("the identity read without a required input answered %d, want 400", status)
+	}
+
 	// An explicit search after the boundary is a successful empty result, not
 	// a missing read: the same Query answered and no seeded row qualifies.
 	emptyList, status := getScreen(t, "http://"+listAddr+"/?from=2025-12-20")
