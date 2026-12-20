@@ -315,33 +315,20 @@ func (i Invoker) Invoke(ctx context.Context, request Request) (Result, error) {
 	if err != nil {
 		return Result{}, &ExecutionError{Code: "INVALID_COMMAND_INPUT", Message: err.Error(), Cause: err}
 	}
-	if request.ExpectedVersion != nil && expectedVersion != nil {
+	// The contract has two spellings for a precondition: the typed Request
+	// fields and the reserved input names. When both are present, even as an
+	// empty map or a single value, choose neither silently: refuse the
+	// duplicate statement instead of letting one source cover the other.
+	if (request.ExpectedState != nil || request.ExpectedVersion != nil) && (len(expectedState) > 0 || expectedVersion != nil) {
 		return Result{}, &ExecutionError{
 			Code:    "INVALID_COMMAND_INPUT",
-			Message: "the business version is stated both in Request.ExpectedVersion and as a reserved input name; the duplicate statement is refused",
-		}
-	}
-	if len(expectedState) > 0 {
-		if request.ExpectedState == nil {
-			request.ExpectedState = expectedState
-		} else {
-			merged := make(map[string]*string, len(request.ExpectedState)+len(expectedState))
-			for attribute, value := range request.ExpectedState {
-				merged[attribute] = value
-			}
-			for attribute, value := range expectedState {
-				if _, duplicate := merged[attribute]; duplicate {
-					return Result{}, &ExecutionError{
-						Code:    "INVALID_COMMAND_INPUT",
-						Message: fmt.Sprintf("expected state for %s is stated both in Request.ExpectedState and as a reserved input name; the duplicate statement is refused", attribute),
-					}
-				}
-				merged[attribute] = value
-			}
-			request.ExpectedState = merged
+			Message: "preconditions are stated both in the typed Request fields and as reserved input names; the duplicate statement is refused",
 		}
 	}
 	request.Inputs = writeInputs
+	if request.ExpectedState == nil {
+		request.ExpectedState = expectedState
+	}
 	if request.ExpectedVersion == nil {
 		request.ExpectedVersion = expectedVersion
 	}

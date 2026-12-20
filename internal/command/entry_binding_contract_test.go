@@ -254,6 +254,23 @@ func TestTheInvokerCarriesReservedCheckInputsIntoTheRequest(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "duplicate statement is refused") {
 		t.Fatalf("error=%v, want the duplicate statement refused", err)
 	}
+
+	// An explicit empty map is still an explicit typed source. It must not be
+	// silently filled from the reserved input names either.
+	_, err = invoker.Invoke(context.Background(), Request{
+		Application: lineUpdateApplication,
+		Pattern:     lineUpdatePattern,
+		Capability:  lineUpdateCapability,
+		Inputs: map[string]string{
+			"order_line_id":                        "3",
+			"unit_price":                           "25",
+			"expected:sales.order_line.unit_price": "0",
+		},
+		ExpectedState: map[string]*string{},
+	})
+	if err == nil || !strings.Contains(err.Error(), "duplicate statement is refused") {
+		t.Fatalf("error=%v, want the duplicate statement refused for an explicit empty map", err)
+	}
 }
 
 func ptr(value string) *string { return &value }
