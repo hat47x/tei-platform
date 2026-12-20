@@ -290,11 +290,14 @@ func (e ReferenceDataExecutor) Execute(_ context.Context, request Request) (Resu
 	if planErr != nil {
 		return Result{}, planErr
 	}
+	if request.ExpectedState != nil || request.ExpectedVersion != nil {
+		// The in-memory reference store has no compare-and-swap guard. It
+		// refuses a request that states an expectation instead of applying
+		// the change while silently dropping the expectation.
+		return Result{}, fmt.Errorf("the reference store does not compare expected state; use a store that does")
+	}
 	for _, input := range plan.Inputs {
 		if input.Expected && input.Provided {
-			// The in-memory reference store has no compare-and-swap guard. It
-			// refuses a request that states an expectation instead of applying
-			// the change while silently dropping the expectation.
 			return Result{}, fmt.Errorf("the reference store does not compare expected state; use a store that does")
 		}
 	}
