@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"html/template"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/workspace"
+	operationresultdisplay "tei/tools/reference-operation-result-display"
 )
 
 // The consumer must not receive a partial page or an HTTP success when a
@@ -1012,6 +1014,91 @@ func TestCustomSubmitDisplaysKnownConflictDenialAndReplayAsDistinctResults(t *te
 				if strings.Contains(body, private) {
 					t.Fatalf("Custom UI disclosed private detail %q", private)
 				}
+			}
+		})
+	}
+}
+
+func TestCustomSubmitResultDisplayDoesNotConfirmWithoutCommand(t *testing.T) {
+	readErr := errors.New("observation read failed")
+	command := &businessResultProjection{Capability: "order_entry.submit"}
+	observation := &observationProjection{}
+	for _, test := range []struct {
+		name         string
+		result       commandScenarioResult
+		err          error
+		wantNotice   bool
+		wantCategory operationresultdisplay.Category
+	}{
+		{
+			name:         "observation error after a completed command",
+			result:       commandScenarioResult{Stage: "observation", Command: command},
+			err:          readErr,
+			wantNotice:   true,
+			wantCategory: operationresultdisplay.CategoryConfirmedRereadFailed,
+		},
+		{
+			name:       "observation stage without a command",
+			result:     commandScenarioResult{Stage: "observation"},
+			err:        readErr,
+			wantNotice: false,
+		},
+		{
+			name:       "observation error with an observation already present",
+			result:     commandScenarioResult{Stage: "observation", Command: command, Observation: observation},
+			err:        readErr,
+			wantNotice: false,
+		},
+		{
+			name:         "commit answer lost",
+			result:       commandScenarioResult{Stage: "command-commit-unconfirmed"},
+			err:          readErr,
+			wantNotice:   true,
+			wantCategory: operationresultdisplay.CategoryOutcomeUnknown,
+		},
+		{
+			name:       "successful completion without error",
+			result:     commandScenarioResult{Stage: "completed", Command: command, Observation: observation},
+			err:        nil,
+			wantNotice: false,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			view, notice, err := customSubmitResultDisplay(test.result, test.err)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if notice != test.wantNotice {
+				t.Fatalf("notice=%t want=%t view=%+v", notice, test.wantNotice, view)
+			}
+			if notice && view.Category != test.wantCategory {
+				t.Fatalf("category=%s want=%s", view.Category, test.wantCategory)
+			}
+			if !notice && view != (operationresultdisplay.View{}) {
+				t.Fatalf("a non-notice result returned a view: %+v", view)
+			}
+		})
+	}
+}
+
+func TestCustomSubmitCommandWasAttemptedKeepsPreCommandDenialsEditable(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		result  commandScenarioResult
+		attempt bool
+	}{
+		{"completed", commandScenarioResult{Stage: "completed"}, true},
+		{"observation", commandScenarioResult{Stage: "observation"}, true},
+		{"command effect failed", commandScenarioResult{Stage: "command-effect-failed"}, true},
+		{"command commit unconfirmed", commandScenarioResult{Stage: "command-commit-unconfirmed"}, true},
+		{"command result present", commandScenarioResult{Stage: "validation-not-satisfied", Command: &businessResultProjection{}}, true},
+		{"validation denial", commandScenarioResult{Stage: "validation-not-satisfied"}, false},
+		{"authorization denial", commandScenarioResult{Stage: "authorization-denied"}, false},
+		{"command stage without a command result", commandScenarioResult{Stage: "command"}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := customSubmitCommandWasAttempted(test.result); got != test.attempt {
+				t.Fatalf("attempted=%t want=%t", got, test.attempt)
 			}
 		})
 	}
