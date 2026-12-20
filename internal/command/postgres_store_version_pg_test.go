@@ -510,12 +510,10 @@ capability create_order_versioned {
 		"        item sales.order.status\n" +
 		"        item sales.order.order_date\n" +
 		"        command sales.update_order_status {\n" +
-		"            expect expected_status sales.order.status\n" +
 		"            input order_id sales.order.order_id\n" +
 		"            input status sales.order.status\n" +
 		"        }\n" +
 		"        command sales.cancel_order_status {\n" +
-		"            expect expected_version sales.order.revision\n" +
 		"            input order_id sales.order.order_id\n" +
 		"            input status sales.order.status\n" +
 		"        }\n" +
