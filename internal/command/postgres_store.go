@@ -64,11 +64,16 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	if err != nil {
 		return Result{}, err
 	}
+	expected, err := postgresExpectedValues(e.World, plan, capability.Effect.Data)
+	if err != nil {
+		return Result{}, err
+	}
 
 	change, err := postgresEntityChange(e.World, capability.Effect, values)
 	if err != nil {
 		return Result{}, err
 	}
+	change.ExpectedState = expected
 
 	// The caller's rows are detail lines of the parent the effect names. They
 	// join the same save unit, so a failure in any row leaves no row behind.
@@ -205,7 +210,7 @@ func postgresAttributeValues(world ir.World, plan applicationview.CommandPlan, d
 	attributes := dataAttributes(world, data)
 	out := map[core.CanonicalID]string{}
 	for _, input := range plan.Inputs {
-		if !input.Provided {
+		if !input.Provided || input.Expected {
 			continue
 		}
 		attribute, ok := bindings[input.Name]
@@ -216,6 +221,34 @@ func postgresAttributeValues(world ir.World, plan applicationview.CommandPlan, d
 			return nil, fmt.Errorf("input %s does not name an attribute of %s, so the effect has no column to write", input.Name, data)
 		}
 		out[attribute] = input.Value
+	}
+	return out, nil
+}
+
+// postgresExpectedValues turns the plan's expected-state inputs into the
+// stored values the save must still see. They are compared in the same UPDATE
+// condition, never assigned as columns. A value naming an attribute outside
+// the effect's Data is refused before the store is called.
+func postgresExpectedValues(world ir.World, plan applicationview.CommandPlan, data core.CanonicalID) (map[core.CanonicalID]string, error) {
+	attributes := dataAttributes(world, data)
+	out := map[core.CanonicalID]string{}
+	for _, input := range plan.Inputs {
+		if !input.Provided || !input.Expected {
+			continue
+		}
+		if input.Attribute == "" {
+			return nil, fmt.Errorf("expected state input %s names no attribute", input.Name)
+		}
+		if _, ok := attributes[input.Attribute]; !ok {
+			return nil, fmt.Errorf("expected state input %s names %s, which is not an attribute of %s", input.Name, input.Attribute, data)
+		}
+		if previous, duplicate := out[input.Attribute]; duplicate && previous != input.Value {
+			return nil, fmt.Errorf("expected state names %s more than once with different values", input.Attribute)
+		}
+		out[input.Attribute] = input.Value
+	}
+	if len(out) == 0 {
+		return nil, nil
 	}
 	return out, nil
 }

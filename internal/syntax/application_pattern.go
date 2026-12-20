@@ -651,8 +651,23 @@ func (p *Parser) parsePatternInteraction() (*application.Interaction, error) {
 							return nil, bindErr
 						}
 						command.Bindings = append(command.Bindings, *binding)
+					case "expect":
+						_, _ = p.next()
+						nameTok, err := p.expect(TokenIdent)
+						if err != nil {
+							return nil, err
+						}
+						attrTok, err := p.expect(TokenIdent)
+						if err != nil {
+							return nil, err
+						}
+						attribute, err := core.ParseCanonicalID(attrTok.Text)
+						if err != nil {
+							return nil, p.errAt(attrTok, err.Error())
+						}
+						command.Inputs = append(command.Inputs, application.CommandInputBinding{Name: nameTok.Text, Attribute: attribute, Expected: true})
 					default:
-						return nil, p.errAt(entry, "expected input or bind in command binding")
+						return nil, p.errAt(entry, "expected input, expect, or bind in command binding")
 					}
 				}
 			}

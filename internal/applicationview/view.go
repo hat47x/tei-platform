@@ -67,6 +67,9 @@ type CommandInput struct {
 	Type      core.CanonicalID `json:"type"`
 	Attribute core.CanonicalID `json:"attribute,omitempty"`
 	Label     string           `json:"label,omitempty"`
+	// Expected marks a value the caller read before the change. It is a
+	// precondition for the write, not a column to assign.
+	Expected bool `json:"expected,omitempty"`
 }
 
 // CommandOutcomeは、Commandの正常終了で得られる業務上の結末である。
@@ -320,6 +323,24 @@ func Build(world ir.World, applicationID, patternID core.CanonicalID) (View, err
 				resolvedInput.Label = labelOf(attribute)
 			}
 			resolved.Inputs = append(resolved.Inputs, resolvedInput)
+		}
+		// Expected-state bindings do not replace capability parameters: they
+		// name the values the caller read, which the write compares in its guard.
+		for _, binding := range command.Inputs {
+			if !binding.Expected {
+				continue
+			}
+			attribute, ok := attributes[binding.Attribute]
+			if !ok {
+				return View{}, fmt.Errorf("command %s expected state %s binds %s that is not an attribute of %s", command.Capability, binding.Name, binding.Attribute, pattern.Data)
+			}
+			resolved.Inputs = append(resolved.Inputs, CommandInput{
+				Name:      binding.Name,
+				Type:      attribute.TypeRef,
+				Attribute: binding.Attribute,
+				Label:     labelOf(attribute),
+				Expected:  true,
+			})
 		}
 		for _, outcome := range capability.Outcomes {
 			resolved.Outcomes = append(resolved.Outcomes, CommandOutcome{Name: string(outcome.Name), Payload: outcome.Payload})
