@@ -30,6 +30,13 @@ type targetCLIArgs struct {
 	// Without it a generation that finds exactly one fitting reader uses it,
 	// and one that finds several reads a record through its input instead.
 	reader string
+	// detailReader names the optional second reader behind /detail. detailInputs
+	// are repeatable "input=rowAttribute" bindings from that reader's input to
+	// the Attribute a list row fills.
+	detailReader string
+	detailInputs stringList
+	// detailBindings is parsed from detailInputs before generation.
+	detailBindings map[string]string
 	// atomic replaces the published directory as a whole, so a reader sees the
 	// atomic stages the whole generation. The destination can briefly be absent.
 	atomic bool
@@ -90,6 +97,8 @@ func targetFlagSet(args *targetCLIArgs) *flag.FlagSet {
 	fs.BoolVar(&args.build, "build", false, "build the generated application and publish its module files and available dependency closure")
 	fs.BoolVar(&args.replace, "replace", false, "replace a published generation whose files were changed after it was written")
 	fs.StringVar(&args.reader, "reader", "", "declared Contract Query SQL realization the application reads rows with; omit when only one fits")
+	fs.StringVar(&args.detailReader, "detail-reader", "", "optional second declared reader exposed under /detail; requires -reader")
+	fs.Var(&args.detailInputs, "detail-input", "detail reader input bound to a list-row Attribute as input=attribute; repeatable with -detail-reader")
 	fs.BoolVar(&args.atomic, "atomic", false, "replace the whole generated-only directory; unlisted files may be removed and the destination can briefly be absent")
 	fs.BoolVar(&args.noCheckout, "no-checkout", false, "do not observe the checkout; the input record then names no commit")
 	fs.StringVar(&args.verify, "verify", "", "file of records and the answers the caller expects the built application to print; requires -build")
@@ -307,6 +316,31 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 	language := cli.language
 	if language == "" {
 		language = "go"
+	}
+	if cli.detailReader != "" {
+		if strings.TrimSpace(cli.reader) == "" {
+			return resultInvalidArgument(out, targetCommand, "-detail-reader requires -reader")
+		}
+		if language != "go" {
+			return resultInvalidArgument(out, targetCommand, "-detail-reader is available for -target go only")
+		}
+	} else if len(cli.detailInputs) != 0 {
+		return resultInvalidArgument(out, targetCommand, "-detail-input requires -detail-reader")
+	}
+	if len(cli.detailInputs) != 0 {
+		bindings := map[string]string{}
+		for _, binding := range cli.detailInputs {
+			name, attribute, ok := strings.Cut(binding, "=")
+			name, attribute = strings.TrimSpace(name), strings.TrimSpace(attribute)
+			if !ok || name == "" || attribute == "" {
+				return resultInvalidArgument(out, targetCommand, "-detail-input must be input=attribute: "+binding)
+			}
+			if _, exists := bindings[name]; exists {
+				return resultInvalidArgument(out, targetCommand, "duplicate -detail-input for "+name)
+			}
+			bindings[name] = attribute
+		}
+		cli.detailBindings = bindings
 	}
 	// The verification cases are asked of the executable the build produces, so
 	// they are only available on the path that has one.
@@ -637,8 +671,10 @@ func generateGoTarget(cli targetCLIArgs) (targetgen.Application, string, error) 
 		// writes names the commit and the changes that were not committed,
 		// which is what makes a generation from a working tree distinguishable
 		// from one from a committed revision.
-		ObserveCheckout: !cli.noCheckout,
-		ReaderID:        cli.reader,
+		ObserveCheckout:    !cli.noCheckout,
+		ReaderID:           cli.reader,
+		DetailReaderID:     cli.detailReader,
+		DetailInputFromRow: cli.detailBindings,
 	})
 	if err != nil {
 		var notLowerable targetgen.RuleNotLowerableError
