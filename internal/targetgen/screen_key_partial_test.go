@@ -86,6 +86,16 @@ func TestTheScreenKeepsTheBusinessKeyForAListQueryWithoutAHeaderDetailBinding(t 
 	if !carries {
 		t.Fatal("the list screen does not show the business key from the persistence mapping")
 	}
+	projectedVersion := false
+	for _, file := range app.Files {
+		if strings.Contains(string(file.Content), `"sales.order.version"`) &&
+			strings.Contains(string(file.Content), `var screenAttributes`) {
+			projectedVersion = true
+		}
+	}
+	if !projectedVersion {
+		t.Fatal("the list screen does not project the selected typed version attribute")
+	}
 }
 
 // provisionalPaymentListWorkspace copies the reference Workspace and adds a
@@ -96,6 +106,33 @@ func provisionalPaymentListWorkspace(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	copyTree(t, filepath.Join(repositoryRoot(t), "reference", "workspace"), root)
+
+	semanticPath := filepath.Join(root, "semantic", "sales", "order.tei")
+	semantic, err := os.ReadFile(semanticPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const orderedOn = "    attribute orderedOn type std.date\n"
+	if strings.Count(string(semantic), orderedOn) != 1 {
+		t.Fatalf("the Order Data does not hold %q exactly once:\n%s", orderedOn, semantic)
+	}
+	if err := os.WriteFile(semanticPath, []byte(strings.Replace(string(semantic), orderedOn,
+		orderedOn+"    attribute version type std.integer\n", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	persistencePath := filepath.Join(root, "databases", "sales-core", "persistence", "order.tei")
+	persistence, err := os.ReadFile(persistencePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const orderedOnColumn = "    column sales.order.ordered_on -> ordered_on storage date optional\n"
+	if strings.Count(string(persistence), orderedOnColumn) != 1 {
+		t.Fatalf("the order persistence does not hold %q exactly once:\n%s", orderedOnColumn, persistence)
+	}
+	if err := os.WriteFile(persistencePath, []byte(strings.Replace(string(persistence), orderedOnColumn,
+		orderedOnColumn+"    column sales.order.version -> row_version storage int64 required\n", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	validationPath := filepath.Join(root, "semantic", "sales", "validation.tei")
 	validation, err := os.ReadFile(validationPath)
@@ -138,6 +175,7 @@ func provisionalPaymentListWorkspace(t *testing.T) string {
         column ordered_at -> sales.order.ordered_at
         column status -> sales.order.status
         column total_amount -> sales.order.total
+        column row_version -> sales.order.version
     }
 }
 `), 0o644); err != nil {
@@ -148,7 +186,8 @@ func provisionalPaymentListWorkspace(t *testing.T) string {
     o.customer_id,
     o.ordered_at,
     o.status,
-    o.total_amount
+    o.total_amount,
+    o.row_version
 FROM public.orders AS o
 WHERE o.ordered_on >= :from
   AND o.status = 'F'

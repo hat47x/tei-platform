@@ -314,15 +314,16 @@ func TestTheGeneratedScreenShowsRealRowsAndAnswers(t *testing.T) {
 		status varchar not null,
 		total_amount numeric not null,
 		external_id varchar,
-		ordered_on date
+		ordered_on date,
+		row_version bigint not null
 	)`); err != nil {
 		t.Fatalf("cannot create the orders table: %v", err)
 	}
 	if _, err := db.Exec(`insert into public.orders
-		(order_id, customer_id, ordered_at, status, total_amount, ordered_on) values
-		(2001, 11, '2025-12-19T09:00:00Z', 'F', 12500.00, '2025-12-19'),
-		(2002, 12, '2025-12-18T23:59:59Z', 'F', 8300.00, '2025-12-18'),
-		(2003, 13, '2026-12-18T00:00:00Z', 'T', 6200.00, '2026-12-18')`); err != nil {
+		(order_id, customer_id, ordered_at, status, total_amount, ordered_on, row_version) values
+		(2001, 11, '2025-12-19T09:00:00Z', 'F', 12500.00, '2025-12-19', 7),
+		(2002, 12, '2025-12-18T23:59:59Z', 'F', 8300.00, '2025-12-18', 3),
+		(2003, 13, '2026-12-18T00:00:00Z', 'T', 6200.00, '2026-12-18', 4)`); err != nil {
 		t.Fatalf("cannot seed the open requests: %v", err)
 	}
 	listRoot := provisionalPaymentListWorkspace(t)
@@ -381,11 +382,25 @@ func TestTheGeneratedScreenShowsRealRowsAndAnswers(t *testing.T) {
 			t.Fatalf("the list screen included an excluded request %q:\n%s", excluded, listed)
 		}
 	}
+	// The Query selected the declared version attribute, so it is projected
+	// under its typed Attribute name and A carries the seeded version 7. A
+	// version the Query did not read must not be invented; this one was read.
+	if !strings.Contains(listed, `<th>sales.order.version</th>`) {
+		t.Fatalf("the list screen does not project the selected typed version column:\n%s", listed)
+	}
+	rowStart := strings.Index(listed, `<td class="key">2001</td>`)
+	if rowStart < 0 {
+		t.Fatalf("A's row with key 2001 is absent:\n%s", listed)
+	}
+	rowEnd := strings.Index(listed[rowStart:], "</tr>")
+	if rowEnd < 0 || !strings.Contains(listed[rowStart:rowStart+rowEnd], `>7</td>`) {
+		t.Fatalf("A's seeded version 7 is not shown in its row:\n%s", listed)
+	}
 
 	// A same-day control row sorts after A by the Query's order_id tiebreak.
 	if _, err := db.Exec(`insert into public.orders
-		(order_id, customer_id, ordered_at, status, total_amount, ordered_on) values
-		(2004, 14, '2025-12-19T08:00:00Z', 'F', 100.00, '2025-12-19')`); err != nil {
+		(order_id, customer_id, ordered_at, status, total_amount, ordered_on, row_version) values
+		(2004, 14, '2025-12-19T08:00:00Z', 'F', 100.00, '2025-12-19', 2)`); err != nil {
 		t.Fatalf("cannot add the list control row: %v", err)
 	}
 	withControl, status := getScreen(t, "http://"+listAddr+"/?from=2025-12-19")
