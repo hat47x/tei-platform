@@ -116,8 +116,11 @@ func TestFrozenResponsesKeepTheThreeClassesApart(t *testing.T) {
 			rereadFailed:  false,
 		},
 		{
-			name:          "outcome unknown: the write may or may not have happened",
-			evidence:      Evidence{Outcome: fixtureOutcome(t, "outcome-unknown.json")},
+			name: "outcome unknown: the write may or may not have happened, with a usable lookup",
+			evidence: Evidence{
+				Outcome:         fixtureOutcome(t, "outcome-unknown.json"),
+				LookupAvailable: true,
+			},
 			category:      CategoryOutcomeUnknown,
 			write:         WriteUnknown,
 			display:       "結果不明: 操作が確定したかどうかを確認できません（書込みの有無は未決です）。",
@@ -272,7 +275,7 @@ func TestControlsForTheOtherExistingClasses(t *testing.T) {
 		{"rejected", Evidence{Outcome: fixtureOutcome(t, "rejected.json")}, CategoryKnownRejection, WriteNotAppliedConfirmed, ActionReviewReason, false, false},
 		{"replayed", Evidence{Outcome: fixtureOutcome(t, "replayed.json")}, CategoryReplayed, WriteAppliedConfirmed, ActionRereadTarget, false, true},
 		{"lookup not recorded", Evidence{Outcome: fixtureOutcome(t, "lookup-not-recorded.json")}, CategoryLookupNotRecorded, WriteNotEstablished, ActionRereadTarget, false, true},
-		{"failed outcome", Evidence{Outcome: fixtureOutcome(t, "failed.json")}, CategoryFailed, WriteNotEstablished, ActionLookupOperation, true, false},
+		{"failed outcome", Evidence{Outcome: fixtureOutcome(t, "failed.json"), LookupAvailable: true}, CategoryFailed, WriteNotEstablished, ActionLookupOperation, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			view := mustClassify(t, tc.evidence)
@@ -300,14 +303,81 @@ func TestControlsForTheOtherExistingClasses(t *testing.T) {
 	}
 }
 
+// TestLookupGuidanceRequiresOperationIDAndAuthorizedEntry keeps lookup advice
+// conditional: only an operation ID plus a caller-stated, actually usable
+// authorized lookup entry permits ActionLookupOperation. Otherwise the outcome
+// remains unknown/failed, but the display says lookup is unavailable and never
+// recommends a resend.
+func TestLookupGuidanceRequiresOperationIDAndAuthorizedEntry(t *testing.T) {
+	unknownWithID := fixtureOutcome(t, "outcome-unknown.json")
+	unknownWithoutID := *unknownWithID
+	unknownWithoutID.OperationID = ""
+	commitFailure := fixtureFailure(t, "failure-commit-unknown.json")
+	receiptErr := &saveunit.SaveError{
+		Code: "SAVE_RECEIPT_FAILED", Message: "record", EffectUnknown: true,
+	}
+	committedSave := &saveunit.SaveResult{Committed: true}
+
+	cases := []struct {
+		name          string
+		evidence      Evidence
+		wantAvailable bool
+	}{
+		{"operation ID and usable entry", Evidence{Outcome: unknownWithID, LookupAvailable: true}, true},
+		{"operation ID without usable entry", Evidence{Outcome: unknownWithID}, false},
+		{"entry without operation ID", Evidence{Outcome: &unknownWithoutID, LookupAvailable: true}, false},
+		{"error with explicit ID and entry", Evidence{Error: commitFailure, OperationID: "op-explicit", LookupAvailable: true}, true},
+		{"error with entry but no ID", Evidence{Error: commitFailure, LookupAvailable: true}, false},
+		{"error with ID but no entry", Evidence{Error: commitFailure, OperationID: "op-explicit"}, false},
+		{"failed outcome with ID and entry", Evidence{Outcome: fixtureOutcome(t, "failed.json"), LookupAvailable: true}, true},
+		{"record unconfirmed with ID and entry", Evidence{Error: receiptErr, Save: committedSave, OperationID: "op-record", LookupAvailable: true}, true},
+		{"record unconfirmed without entry", Evidence{Error: receiptErr, Save: committedSave, OperationID: "op-record"}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			view := mustClassify(t, tc.evidence)
+			if view.LookupRequired != true {
+				t.Fatalf("lookup-requiring result lost LookupRequired: %+v", view)
+			}
+			if tc.wantAvailable {
+				if view.Action != ActionLookupOperation || !view.LookupAvailable || view.LookupUnavailable ||
+					view.ResendAllowed {
+					t.Fatalf("usable lookup was not offered: %+v", view)
+				}
+				if strings.Contains(view.Display, "照会不可") {
+					t.Fatalf("usable lookup was labelled unavailable: %q", view.Display)
+				}
+				return
+			}
+			if view.Action != ActionLookupUnavailable || view.LookupAvailable || !view.LookupUnavailable ||
+				view.ResendAllowed || view.Resend != ResendNever {
+				t.Fatalf("missing lookup was still offered as an action: %+v", view)
+			}
+			if !strings.Contains(view.Display, "照会不可") ||
+				strings.Contains(view.Display, "同じ操作IDの実行結果を照会してください") ||
+				strings.Contains(view.NextAction, "照会してください") {
+				t.Fatalf("unavailable lookup still guides lookup: display=%q next=%q", view.Display, view.NextAction)
+			}
+		})
+	}
+}
+
 // TestFailureAxesDriveTheDisplayAndDoNotInventACause uses the existing
 // failure response shape (code, message, kind, retryable, effectUnknown).
 // Two distinct codes with the same axes must produce the same unknown display:
 // the display does not claim which DB event happened when the type does not
 // establish it.
 func TestFailureAxesDriveTheDisplayAndDoNotInventACause(t *testing.T) {
-	commitUnknown := mustClassify(t, Evidence{Error: fixtureFailure(t, "failure-commit-unknown.json")})
-	receiptUnknown := mustClassify(t, Evidence{Error: fixtureFailure(t, "failure-receipt-unknown.json")})
+	commitUnknown := mustClassify(t, Evidence{
+		Error:           fixtureFailure(t, "failure-commit-unknown.json"),
+		OperationID:     "op-unknown",
+		LookupAvailable: true,
+	})
+	receiptUnknown := mustClassify(t, Evidence{
+		Error:           fixtureFailure(t, "failure-receipt-unknown.json"),
+		OperationID:     "op-unknown",
+		LookupAvailable: true,
+	})
 	for _, view := range []View{commitUnknown, receiptUnknown} {
 		if view.Category != CategoryOutcomeUnknown || view.Write != WriteUnknown ||
 			!view.LookupRequired || view.ResendAllowed || view.Resend != ResendAfterLookup {
@@ -359,7 +429,11 @@ func TestFailureAxesDriveTheDisplayAndDoNotInventACause(t *testing.T) {
 
 	// An error outside the failure contract does not prove the write was
 	// absent. The display must neither say "not applied" nor offer a resend.
-	plain := mustClassify(t, Evidence{Error: errors.New("unclassified failure")})
+	plain := mustClassify(t, Evidence{
+		Error:           errors.New("unclassified failure"),
+		OperationID:     "op-plain",
+		LookupAvailable: true,
+	})
 	if plain.Category != CategoryFailed || plain.Write != WriteNotEstablished ||
 		plain.Action != ActionLookupOperation || plain.ResendAllowed || !plain.LookupRequired {
 		t.Fatalf("unclassified error = %+v", plain)
@@ -368,7 +442,11 @@ func TestFailureAxesDriveTheDisplayAndDoNotInventACause(t *testing.T) {
 		t.Fatalf("unclassified error invented an absence: %q", plain.Display)
 	}
 
-	partial := mustClassify(t, Evidence{Error: &failure.PartialError{Code: "PARTIAL", Message: "some effects landed"}})
+	partial := mustClassify(t, Evidence{
+		Error:           &failure.PartialError{Code: "PARTIAL", Message: "some effects landed"},
+		OperationID:     "op-partial",
+		LookupAvailable: true,
+	})
 	if partial.Category != CategoryOutcomeUnknown || partial.Action != ActionLookupOperation ||
 		!partial.LookupRequired || partial.ResendAllowed {
 		t.Fatalf("partial success = %+v", partial)
@@ -382,9 +460,20 @@ func TestFailureAxesDriveTheDisplayAndDoNotInventACause(t *testing.T) {
 // clean refusal. A post-Commit record failure is only treated differently when
 // saveunit separately reports Committed=true (covered below).
 func TestCommitFailureAndLostResponseStayUnknownWithoutACause(t *testing.T) {
-	commitFailure := mustClassify(t, Evidence{Error: fixtureFailure(t, "failure-commit-unknown.json")})
-	lostResponse := mustClassify(t, Evidence{Outcome: fixtureOutcome(t, "outcome-unknown.json")})
-	receiptErrorAlone := mustClassify(t, Evidence{Error: fixtureFailure(t, "failure-receipt-unknown.json")})
+	commitFailure := mustClassify(t, Evidence{
+		Error:           fixtureFailure(t, "failure-commit-unknown.json"),
+		OperationID:     "op-unknown",
+		LookupAvailable: true,
+	})
+	lostResponse := mustClassify(t, Evidence{
+		Outcome:         fixtureOutcome(t, "outcome-unknown.json"),
+		LookupAvailable: true,
+	})
+	receiptErrorAlone := mustClassify(t, Evidence{
+		Error:           fixtureFailure(t, "failure-receipt-unknown.json"),
+		OperationID:     "op-unknown",
+		LookupAvailable: true,
+	})
 	if commitFailure != lostResponse || receiptErrorAlone != lostResponse {
 		t.Fatalf("effect-unknown cases displayed differently:\n commit=%+v\n lost=%+v\n receipt-only=%+v",
 			commitFailure, lostResponse, receiptErrorAlone)
@@ -423,7 +512,11 @@ func TestDisplayKeepsUnknownWhenTheCommandWrapperDropsIt(t *testing.T) {
 			outer.FailureCode(), outer.Retryable(), outer.HasEffectUnknown())
 	}
 
-	view := mustClassify(t, Evidence{Error: wrapped})
+	view := mustClassify(t, Evidence{
+		Error:           wrapped,
+		OperationID:     "op-commit",
+		LookupAvailable: true,
+	})
 	if view.Category != CategoryOutcomeUnknown || view.Write != WriteUnknown ||
 		!view.LookupRequired || view.ResendAllowed || view.Resend != ResendAfterLookup {
 		t.Fatalf("wrapped saveunit unknown was flattened: %+v", view)
@@ -440,9 +533,12 @@ func TestUnclassifiedCommandExecutionFailureDoesNotOfferBlindRetry(t *testing.T)
 	}
 	view := mustClassify(t, Evidence{Error: unclassified})
 	if view.Category != CategoryFailed || view.Write != WriteNotEstablished ||
-		view.Action != ActionLookupOperation || view.Resend != ResendNotEstablished ||
-		view.ResendAllowed || !view.LookupRequired {
+		view.Action != ActionLookupUnavailable || view.Resend != ResendNever ||
+		view.ResendAllowed || !view.LookupRequired || !view.LookupUnavailable || view.LookupAvailable {
 		t.Fatalf("plain executor cause under COMMAND_EXECUTION_FAILED = %+v", view)
+	}
+	if !strings.Contains(view.Display, "照会不可") {
+		t.Fatalf("lookup-unavailable display is missing 照会不可: %q", view.Display)
 	}
 	if strings.Contains(view.Display, "再試行できます") {
 		t.Fatalf("unclassified executor failure offers a blind retry: %q", view.Display)
@@ -637,7 +733,10 @@ func TestUnknownResultRecoversThroughLookupWithoutResending(t *testing.T) {
 			if !screen.Select("A") || !screen.BeginOperation("op-a", "A") {
 				t.Fatal("could not start A's operation")
 			}
-			unknown := mustClassify(t, Evidence{Outcome: fixtureOutcome(t, "outcome-unknown.json")})
+			unknown := mustClassify(t, Evidence{
+				Outcome:         fixtureOutcome(t, "outcome-unknown.json"),
+				LookupAvailable: true,
+			})
 			if !screen.ReceiveResult("op-a", unknown) {
 				t.Fatal("unknown result was not applied")
 			}
@@ -677,7 +776,10 @@ func TestLookupRespectsTargetSelectionAndMissingKey(t *testing.T) {
 	if !screen.Select("A") || !screen.BeginOperation("op-a", "A") {
 		t.Fatal("could not start A's operation")
 	}
-	unknown := mustClassify(t, Evidence{Outcome: fixtureOutcome(t, "outcome-unknown.json")})
+	unknown := mustClassify(t, Evidence{
+		Outcome:         fixtureOutcome(t, "outcome-unknown.json"),
+		LookupAvailable: true,
+	})
 	if !screen.ReceiveResult("op-a", unknown) {
 		t.Fatal("unknown result was not applied")
 	}
@@ -706,6 +808,111 @@ func TestLookupRespectsTargetSelectionAndMissingKey(t *testing.T) {
 	if screen.BeginLookup("op-a", "D") {
 		t.Fatal("lookup for A's operation was accepted for D")
 	}
+}
+
+// TestSameKeyOutOfOrderCompletionKeepsLatestResult is the out-of-order
+// completion control: two operations started for the same key share the same
+// selection epoch. When the newer-started operation's result is displayed, a
+// late response from the older-started operation must not overwrite it.
+func TestSameKeyOutOfOrderCompletionKeepsLatestResult(t *testing.T) {
+	newer := mustClassify(t, Evidence{Outcome: fixtureOutcome(t, "confirmed.json")})
+	older := mustClassify(t, Evidence{Outcome: fixtureOutcome(t, "known-conflict.json")})
+
+	t.Run("newer completes first, older late response is stale", func(t *testing.T) {
+		screen := NewScreen("A")
+		if !screen.Select("A") ||
+			!screen.BeginOperation("op-old", "A") ||
+			!screen.BeginOperation("op-new", "A") {
+			t.Fatal("could not start both operations on A")
+		}
+		if !screen.ReceiveResult("op-new", newer) {
+			t.Fatal("newer result was not applied")
+		}
+		if screen.ReceiveResult("op-old", older) {
+			t.Fatal("older-started operation's late response overwrote the newer result")
+		}
+		if screen.Result == nil || screen.Result.Category != CategoryConfirmed {
+			t.Fatalf("latest display was overwritten: %+v", screen.Result)
+		}
+		if screen.StaleResults != 1 {
+			t.Fatalf("stale results = %d, want 1", screen.StaleResults)
+		}
+	})
+
+	t.Run("older completes first, newer later replaces it", func(t *testing.T) {
+		screen := NewScreen("A")
+		if !screen.Select("A") ||
+			!screen.BeginOperation("op-old", "A") ||
+			!screen.BeginOperation("op-new", "A") {
+			t.Fatal("could not start both operations on A")
+		}
+		if !screen.ReceiveResult("op-old", older) {
+			t.Fatal("older result was not applied")
+		}
+		if !screen.ReceiveResult("op-new", newer) {
+			t.Fatal("newer result did not replace the older one")
+		}
+		if screen.Result == nil || screen.Result.Category != CategoryConfirmed {
+			t.Fatalf("newer result was not the latest display: %+v", screen.Result)
+		}
+		if screen.StaleResults != 0 {
+			t.Fatalf("stale results = %d, want 0", screen.StaleResults)
+		}
+	})
+}
+
+// TestOlderSameKeyLookupCannotOverwriteNewerResult extends the ordering rule
+// to a lookup started for an older operation on the same key.
+func TestOlderSameKeyLookupCannotOverwriteNewerResult(t *testing.T) {
+	oldUnknown := mustClassify(t, Evidence{
+		Outcome:         fixtureOutcome(t, "outcome-unknown.json"),
+		LookupAvailable: true,
+	})
+	newer := mustClassify(t, Evidence{Outcome: fixtureOutcome(t, "confirmed.json")})
+	replayed := mustClassify(t, Evidence{Outcome: fixtureOutcome(t, "replayed.json")})
+
+	t.Run("begin lookup after newer result is refused", func(t *testing.T) {
+		screen := NewScreen("A")
+		if !screen.Select("A") ||
+			!screen.BeginOperation("op-old", "A") ||
+			!screen.BeginOperation("op-new", "A") {
+			t.Fatal("could not start both operations on A")
+		}
+		if !screen.ReceiveResult("op-old", oldUnknown) ||
+			!screen.ReceiveResult("op-new", newer) {
+			t.Fatal("could not apply both results")
+		}
+		if screen.BeginLookup("op-old", "A") {
+			t.Fatal("lookup for the older operation was offered after the newer result")
+		}
+	})
+
+	t.Run("in-flight lookup response after newer result is stale", func(t *testing.T) {
+		screen := NewScreen("A")
+		if !screen.Select("A") ||
+			!screen.BeginOperation("op-old", "A") ||
+			!screen.BeginOperation("op-new", "A") {
+			t.Fatal("could not start both operations on A")
+		}
+		if !screen.ReceiveResult("op-old", oldUnknown) {
+			t.Fatal("older unknown result was not applied")
+		}
+		if !screen.BeginLookup("op-old", "A") {
+			t.Fatal("lookup for the then-latest operation was refused")
+		}
+		if !screen.ReceiveResult("op-new", newer) {
+			t.Fatal("newer result was not applied")
+		}
+		if screen.ReceiveLookupResult("op-old", replayed) {
+			t.Fatal("older lookup response overwrote the newer result")
+		}
+		if screen.Result == nil || screen.Result.Category != CategoryConfirmed {
+			t.Fatalf("latest display was overwritten by older lookup: %+v", screen.Result)
+		}
+		if screen.StaleResults != 1 {
+			t.Fatalf("stale results = %d, want 1", screen.StaleResults)
+		}
+	})
 }
 
 // TestStaleResponseDoesNotOverrideNewSelection is the response-owner control.
@@ -877,6 +1084,10 @@ func TestActionKindAgreesWithResendAndRequiredFlags(t *testing.T) {
 	}{
 		{"known conflict", Evidence{Outcome: fixtureOutcome(t, "known-conflict.json")}},
 		{"unknown", Evidence{Outcome: fixtureOutcome(t, "outcome-unknown.json")}},
+		{"unknown with usable lookup", Evidence{
+			Outcome:         fixtureOutcome(t, "outcome-unknown.json"),
+			LookupAvailable: true,
+		}},
 		{"confirmed", Evidence{Outcome: fixtureOutcome(t, "confirmed.json")}},
 		{"confirmed with failed re-read", Evidence{
 			Outcome: fixtureOutcome(t, "confirmed.json"),
@@ -905,8 +1116,23 @@ func TestActionKindAgreesWithResendAndRequiredFlags(t *testing.T) {
 			if view.ResendAllowed && view.Action != ActionRetryOperation {
 				t.Fatalf("resend allowed without the retry action: %+v", view)
 			}
-			if view.Action == ActionLookupOperation && !view.LookupRequired {
-				t.Fatalf("lookup action without LookupRequired: %+v", view)
+			if view.LookupAvailable && view.LookupUnavailable {
+				t.Fatalf("lookup cannot be both available and unavailable: %+v", view)
+			}
+			if view.Action == ActionLookupOperation &&
+				(!view.LookupRequired || !view.LookupAvailable || view.LookupUnavailable) {
+				t.Fatalf("lookup action without an available authorized lookup: %+v", view)
+			}
+			if view.Action == ActionLookupUnavailable &&
+				(!view.LookupRequired || view.LookupAvailable || !view.LookupUnavailable ||
+					view.ResendAllowed || view.Resend != ResendNever) {
+				t.Fatalf("lookup-unavailable action has inconsistent flags: %+v", view)
+			}
+			if view.LookupAvailable && view.Action != ActionLookupOperation {
+				t.Fatalf("lookup flagged available but no lookup action: %+v", view)
+			}
+			if view.LookupUnavailable && view.ResendAllowed {
+				t.Fatalf("lookup-unavailable result still allows resend: %+v", view)
 			}
 			switch view.Action {
 			case ActionRereadList, ActionRereadTarget, ActionRereadTargetThenNewOperation:

@@ -21,7 +21,9 @@ import (
 //     is confirmed, only the display refresh is unconfirmed; the next action is
 //     to re-read, never to submit again;
 //   - the Commit answer was lost (command-commit-unconfirmed): the outcome is
-//     unknown; the next action is the same-operation result lookup.
+//     unknown. This reference UI has no result-lookup entry and the result has
+//     no operation ID, so the display says lookup is unavailable and offers no
+//     resend instead of pointing at a lookup the person cannot use.
 //
 // Other errors keep the existing Execution error rendering. This helper changes
 // only the UI classification; it does not change the HTTP JSON result or the
@@ -94,6 +96,9 @@ func customSubmitCommandWasAttempted(result commandScenarioResult) bool {
 // next action comes from the display classification.
 func customSubmitNoResendNotice(result commandScenarioResult, hasNotice bool, view operationresultdisplay.View) string {
 	if hasNotice {
+		if view.LookupUnavailable {
+			return "照会入口が使えないため結果を確認できません。同じ操作を再送しないでください。"
+		}
 		switch view.Category {
 		case operationresultdisplay.CategoryConfirmed:
 			return "操作は確定しました。同じ操作を再送しないでください。"

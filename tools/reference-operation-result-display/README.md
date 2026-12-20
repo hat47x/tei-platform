@@ -43,6 +43,16 @@ different resend policies. The test checks all of those pairwise. The action
 kind lets an existing UI/CLI bind a button or command without parsing the human
 sentence; a test also keeps it consistent with the resend/lookup/re-read flags.
 
+**Lookup guidance is conditional.** The unknown-row next action and
+`lookup-operation` action require both an operation ID (`Outcome.OperationID`,
+or an explicit `Evidence.OperationID` for an error-only result) and
+`Evidence.LookupAvailable=true`, which the caller sets only when an actually
+usable, authorized lookup entry exists. If either is missing, the class is
+unchanged but the view has `action=lookup-unavailable`,
+`lookupUnavailable=true`, `resend=never`, display text containing `照会不可`,
+and no suggestion to look up or resend. `lookupAvailable` is true only on the
+usable guided path.
+
 ## Controls
 
 The tests also hold these controls:
@@ -53,15 +63,18 @@ The tests also hold these controls:
 | Replayed receipt | Already confirmed; this call did not write; resend is never offered |
 | Lookup with no record | "No receipt in this DB" is not "no write"; next action is a re-read |
 | Typed failure | A technical failure without effect-unknown does not claim unknown; resend is offered only when the contract says `retryable` |
-| Unclassified executor cause under `COMMAND_EXECUTION_FAILED` | The display does not offer a blind retry; it requires a result lookup. A typed cause keeps its own retry policy through the same wrapper |
+| Unclassified executor cause under `COMMAND_EXECUTION_FAILED` | The display does not offer a blind retry. A result lookup is offered only when an operation ID and `LookupAvailable` are supplied; otherwise it says `照会不可` and never resends. A typed cause keeps its own retry policy through the same wrapper |
+| Lookup guidance condition | Both an operation ID and a caller-stated usable authorized lookup entry (`Evidence.LookupAvailable=true`) are required for `lookup-operation`. Missing either yields `lookup-unavailable`, display `照会不可`, `resend=never`, and no resend |
+| Same-key out-of-order completion | Two operations on the same key share a selection epoch; after the newer-started operation's result is displayed, a late response from the older-started operation is stale and does not overwrite it. Older-first then newer-later still replaces normally |
 | Expected-state conflict | The existing `saveunit.ExpectedStateConflict` through the command wrapper is a known conflict (no write, re-read then a new operation), not `outcome unknown` |
 | Commit failure vs lost response | Both arrive as effect-unknown, display identically, and name no DB event. A receipt error alone stays unknown; only `SaveResult.Committed=true` makes the post-Commit record failure distinct |
-| Unclassified error | The write is not claimed absent; the display requires a result lookup and offers no blind resend |
+| Unclassified error | The write is not claimed absent; the display needs a result lookup and offers no blind resend. It guides that lookup only with an operation ID and `LookupAvailable=true`; otherwise it says `照会不可` |
 | Result after `Commit` is recorded but its record is unconfirmed | `SaveResult.Committed=true` plus an effect-unknown error is its own observation: the rows are known stored, the operation record is not confirmed. It is not the unknown-commit example |
 | A disappears from the list | A re-read that removes the selected key keeps it visible and marked missing, refuses operations on it, never selects the new first row, and does not upgrade unknown/conflict to success. The missing mark clears only when the same key returns |
 | Stale response | A response for an operation started under an older selection does not overwrite the current selection or become its result |
 | Result lookup after unknown | The screen allows the existing result lookup of the same operation identity (read, not resend), applies the lookup outcome without allowing a resend, and ties the lookup to the operation's target key even while that key is missing from the list |
 | Stale lookup response | A lookup response for an earlier selection does not become the current view; the outcome is still recorded against the operation identity |
+| Older same-key lookup | A lookup for an older-started operation on the same key is refused after a newer result; an in-flight old lookup response is stale and cannot overwrite the newer display |
 | Selection by key | A key that moved position stays selected; a key outside the list cannot be selected |
 | Confirmed operation resend | The view says never, and the display-side screen refuses to start the same operation identity again |
 | Contradictory evidence | A committed save next to a known conflict (or an uncommitted save next to a confirmed result) is refused as inconsistent evidence |
@@ -97,13 +110,17 @@ not modify the entry or save boundaries.
    and works with either version. A separate case remains at the boundary: a
    plain executor error (not satisfying `failure.Failure`) under
    `COMMAND_EXECUTION_FAILED` gets the wrapper's derived `retryable` policy, so
-   the display treats that unclassified wrapper as lookup-required and does not
-   offer a blind retry; the boundary should classify its pre-write refusals.
+   the display treats that unclassified wrapper as needing a lookup and does
+   not offer a blind retry; lookup is guided only with a supplied operation ID
+   and usable authorized entry, otherwise it says `照会不可`. The boundary
+   should classify its pre-write refusals.
 2. **`submit.Outcome` does not carry the cause of `Uncertain`.** A commit
    failure, a lost commit acknowledgement, and a post-commit record failure
    all become `Uncertain` at that layer. The display therefore never names a
-   cause there; it shows the unknown class and directs the user to the
-   operation-result lookup.
+   cause there; it shows the unknown class. It directs the user to the
+   operation-result lookup only when both an operation ID and a usable
+   authorized lookup entry are supplied; otherwise it says `照会不可` and does
+   not recommend a resend.
 3. **The receipt failure is distinguishable only when `saveunit.SaveResult` is
    available.** `SAVE_RECEIPT_FAILED` carries `EffectUnknown` but the save
    unit separately returns `Committed=true`. With only the higher-level error,
