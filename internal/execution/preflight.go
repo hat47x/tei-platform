@@ -418,7 +418,24 @@ func PreflightRun(req PreflightRequest) (Preflight, error) {
 			if !ok {
 				continue
 			}
-			out.Steps[i].InputsNotRead = InputsNotReadByStep(capability, req.Values)
+			notRead := InputsNotReadByStep(capability, req.Values)
+			if len(notRead) > 0 {
+				expected := expectedInputNamesForOperation(req.World, core.CanonicalID(out.Steps[i].Operation))
+				if len(expected) > 0 {
+					skip := make(map[string]bool, len(expected))
+					for _, name := range expected {
+						skip[name] = true
+					}
+					filtered := notRead[:0]
+					for _, name := range notRead {
+						if !skip[name] {
+							filtered = append(filtered, name)
+						}
+					}
+					notRead = filtered
+				}
+			}
+			out.Steps[i].InputsNotRead = notRead
 		}
 	}
 
