@@ -887,13 +887,13 @@ func TestCustomSubmitDisplaysConfirmedReadFailureAndUnknownAsTheirOwnClasses(t *
 		},
 		{
 			name: "commit answer lost", stage: "command-commit-unconfirmed", status: http.StatusInternalServerError,
-			wantAction: "lookup-operation", wantCommand: false,
+			wantAction: "lookup-unavailable", wantCommand: false,
 			wantText: []string{
 				`id="result-notice"`,
-				`data-action="lookup-operation"`,
 				"結果不明",
-				"同じ操作IDの実行結果を照会",
-				"一覧から消えたこと",
+				"照会不可",
+				"照会入口が使えないため結果を確認できません",
+				"再送しない",
 			},
 			store: func() orderSubmitStore { return &uncertainCommitOrderStore{} },
 		},
@@ -923,6 +923,11 @@ func TestCustomSubmitDisplaysConfirmedReadFailureAndUnknownAsTheirOwnClasses(t *
 			}
 			if strings.Contains(body, "Execution error") || strings.Contains(body, `id="execution-error"`) {
 				t.Fatal("confirmed/unknown result was rendered as a generic Execution error")
+			}
+			if test.wantAction == "lookup-unavailable" &&
+				(strings.Contains(body, `data-action="lookup-operation"`) ||
+					strings.Contains(body, "同じ操作IDの実行結果を照会してください")) {
+				t.Fatal("the reference UI pointed at a lookup entry it does not have")
 			}
 			if strings.Contains(body, "Submit selected order") {
 				t.Fatal("page after a Command still offers the submit form")

@@ -89,7 +89,12 @@ func cliOrderRun(ctx context.Context, caller submit.Caller, args []string, stdou
 		fmt.Fprintf(stdout, "failed order %d\n", id)
 		return cliExitFailed
 	}
-	view, _ := operationresultdisplay.Classify(operationresultdisplay.Evidence{Outcome: &out})
+	// This CLI has an actual lookup-order entry and reaches it with the same
+	// grant source as the submit; the operation ID comes from the Outcome.
+	view, _ := operationresultdisplay.Classify(operationresultdisplay.Evidence{
+		Outcome:         &out,
+		LookupAvailable: true,
+	})
 	switch out.Disposition {
 	case submit.Committed:
 		fmt.Fprintf(stdout, "submitted order %d operation=%s\n", id, out.OperationID)

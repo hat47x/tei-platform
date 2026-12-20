@@ -118,6 +118,10 @@ const (
 	// ActionLookupOperation: look up the same operation identity through the
 	// existing result inquiry.
 	ActionLookupOperation ActionKind = "lookup-operation"
+	// ActionLookupUnavailable: a lookup would be needed, but the operation ID
+	// or an actually usable authorized lookup entry is absent. Do not offer a
+	// lookup button or recommend a resend.
+	ActionLookupUnavailable ActionKind = "lookup-unavailable"
 	// ActionRereadList: retry only the list read; do not resend the operation.
 	ActionRereadList ActionKind = "reread-list"
 	// ActionCheckInput: fix the input or authority before a new explicit
@@ -151,21 +155,30 @@ type Evidence struct {
 	Error   error
 	Save    *saveunit.SaveResult
 	Reread  ReadOutcome
+	// OperationID is the operation identity to look up when only an Error is
+	// available (or the Outcome has no ID). Outcome.OperationID wins when set.
+	OperationID string
+	// LookupAvailable is set by the caller only when an actually usable,
+	// authorized result-inquiry entry exists for this operation now. It is
+	// never inferred from the presence of a result or an operation ID.
+	LookupAvailable bool
 }
 
 // View is the display projection. The fields are display output, not a new
 // wire contract. A UI or CLI may render them in its own language and layout.
 type View struct {
-	Category       Category   `json:"category"`
-	Write          WriteState `json:"write"`
-	Display        string     `json:"display"`
-	NextAction     string     `json:"nextAction"`
-	Action         ActionKind `json:"action"`
-	Resend         Resend     `json:"resend"`
-	ResendAllowed  bool       `json:"resendAllowed"`
-	LookupRequired bool       `json:"lookupRequired"`
-	RereadRequired bool       `json:"rereadRequired"`
-	RereadFailed   bool       `json:"rereadFailed"`
+	Category          Category   `json:"category"`
+	Write             WriteState `json:"write"`
+	Display           string     `json:"display"`
+	NextAction        string     `json:"nextAction"`
+	Action            ActionKind `json:"action"`
+	Resend            Resend     `json:"resend"`
+	ResendAllowed     bool       `json:"resendAllowed"`
+	LookupRequired    bool       `json:"lookupRequired"`
+	LookupAvailable   bool       `json:"lookupAvailable"`
+	LookupUnavailable bool       `json:"lookupUnavailable"`
+	RereadRequired    bool       `json:"rereadRequired"`
+	RereadFailed      bool       `json:"rereadFailed"`
 }
 
 // Classify projects the given evidence onto a display view. It refuses
@@ -212,6 +225,22 @@ func Classify(ev Evidence) (View, error) {
 			view.NextAction = nextReplayed
 		}
 		view.RereadFailed = true
+	}
+
+	// A lookup is guided only when both the operation identity and an actually
+	// usable, authorized lookup entry are stated by the caller. Otherwise the
+	// result stays unknown/unconfirmed, but the display says lookup is
+	// unavailable and does not recommend resend.
+	if view.Action == ActionLookupOperation {
+		lookupID := ev.OperationID
+		if ev.Outcome != nil && ev.Outcome.OperationID != "" {
+			lookupID = ev.Outcome.OperationID
+		}
+		if lookupID != "" && ev.LookupAvailable {
+			view.LookupAvailable = true
+		} else {
+			view = lookupUnavailableFor(view)
+		}
 	}
 	return view, nil
 }
@@ -444,7 +473,30 @@ const (
 
 	displayConfirmedRecordUnconfirmed = "確定済み・記録未確認: 書込みは確定していますが、操作結果の記録を確認できていません。"
 	nextConfirmedRecordUnconfirmed    = "同じ操作IDの実行結果を照会し、対象キーを権限に従って再読してください。操作を再送しないでください。"
+
+	displayLookupUnavailableSuffix                  = " 照会不可: 操作IDまたは認可済み照会入口がありません。再送しないでください。"
+	nextLookupUnavailable                           = "照会入口が使えないため結果を確認できません。同じ操作を再送しないでください。"
+	nextConfirmedRecordUnconfirmedLookupUnavailable = "対象キーを権限に従って再読してください。照会入口が使えないため、操作結果の記録は照会できません。操作を再送しないでください。"
 )
+
+// lookupUnavailableFor is applied when a result needs a lookup but the caller
+// did not establish both an operation ID and an actually usable authorized
+// lookup entry. It keeps the result category, but offers no lookup action and
+// no resend.
+func lookupUnavailableFor(view View) View {
+	view.Action = ActionLookupUnavailable
+	view.LookupAvailable = false
+	view.LookupUnavailable = true
+	view.Resend = ResendNever
+	view.ResendAllowed = false
+	view.Display += displayLookupUnavailableSuffix
+	if view.Category == CategoryConfirmedRecordUnconfirmed {
+		view.NextAction = nextConfirmedRecordUnconfirmedLookupUnavailable
+	} else {
+		view.NextAction = nextLookupUnavailable
+	}
+	return view
+}
 
 func knownConflict() View {
 	return View{

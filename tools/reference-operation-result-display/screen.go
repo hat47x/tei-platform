@@ -7,6 +7,9 @@ type PendingOperation struct {
 	OperationID    string
 	TargetKey      string
 	selectionEpoch int
+	// startSeq orders operations started for the same target. A late response
+	// from an older-started operation must not overwrite a newer result.
+	startSeq int
 }
 
 // Screen is a display-side sketch of a list, the current selection, and the
@@ -22,6 +25,9 @@ type PendingOperation struct {
 //     it is absent from the result);
 //   - a response for an operation started under an older selection does not
 //     overwrite the current selection;
+//   - when several operations on the same key complete out of order, a
+//     response from an older-started operation does not overwrite the result
+//     of the newer-started operation;
 //   - a confirmed operation cannot be offered for resend under the same
 //     operation identity. Only a result that says ResendNow may start the
 //     same identity again.
@@ -34,6 +40,9 @@ type Screen struct {
 	pendingLookup   map[string]PendingOperation
 	completed       map[string]View
 	operationTarget map[string]string
+	operationStart  map[string]int
+	operationSeq    int
+	appliedSeq      map[string]int
 	Result          *View
 	StaleResults    int
 }
@@ -46,6 +55,8 @@ func NewScreen(rows ...string) *Screen {
 		pendingLookup:   map[string]PendingOperation{},
 		completed:       map[string]View{},
 		operationTarget: map[string]string{},
+		operationStart:  map[string]int{},
+		appliedSeq:      map[string]int{},
 	}
 }
 
@@ -139,11 +150,14 @@ func (s *Screen) BeginOperation(operationID, targetKey string) bool {
 	if _, ok := s.completed[operationID]; ok && !s.CanResend(operationID) {
 		return false
 	}
+	s.operationSeq++
 	s.operationTarget[operationID] = targetKey
+	s.operationStart[operationID] = s.operationSeq
 	s.pending[operationID] = PendingOperation{
 		OperationID:    operationID,
 		TargetKey:      targetKey,
 		selectionEpoch: s.selectionEpoch,
+		startSeq:       s.operationSeq,
 	}
 	return true
 }
@@ -161,6 +175,10 @@ func (s *Screen) BeginLookup(operationID, targetKey string) bool {
 	if s.operationTarget[operationID] != targetKey {
 		return false
 	}
+	seq, known := s.operationStart[operationID]
+	if !known || seq < s.appliedSeq[targetKey] {
+		return false
+	}
 	view, ok := s.completed[operationID]
 	if !ok || view.Action != ActionLookupOperation {
 		return false
@@ -172,6 +190,7 @@ func (s *Screen) BeginLookup(operationID, targetKey string) bool {
 		OperationID:    operationID,
 		TargetKey:      targetKey,
 		selectionEpoch: s.selectionEpoch,
+		startSeq:       seq,
 	}
 	return true
 }
@@ -187,10 +206,12 @@ func (s *Screen) ReceiveLookupResult(operationID string, view View) bool {
 	}
 	delete(s.pendingLookup, operationID)
 	s.completed[operationID] = view
-	if pending.TargetKey != s.SelectedKey || pending.selectionEpoch != s.selectionEpoch {
+	if pending.TargetKey != s.SelectedKey || pending.selectionEpoch != s.selectionEpoch ||
+		pending.startSeq < s.appliedSeq[pending.TargetKey] {
 		s.StaleResults++
 		return false
 	}
+	s.appliedSeq[pending.TargetKey] = pending.startSeq
 	current := view
 	s.Result = &current
 	return true
@@ -214,6 +235,14 @@ func (s *Screen) ReceiveResult(operationID string, view View) bool {
 		s.StaleResults++
 		return false
 	}
+	// Several operations can be in flight for the same key. A response from an
+	// older-started operation is stale once a newer-started operation's result
+	// has been applied, even though both share the same selection and epoch.
+	if pending.startSeq <= s.appliedSeq[pending.TargetKey] {
+		s.StaleResults++
+		return false
+	}
+	s.appliedSeq[pending.TargetKey] = pending.startSeq
 	current := view
 	s.Result = &current
 	return true
