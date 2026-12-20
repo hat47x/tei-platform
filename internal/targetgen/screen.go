@@ -91,26 +91,28 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 </html>
 `
 
-// screenAttributesFor returns the Attributes the page shows as value columns:
-// the ones the selected Rules read, in rule order, each named once.
-//
-// Showing only the answers would leave a reader unable to tell which row an
-// answer belongs to, and showing every column the SQL returns would print
-// values the Rules never use.
-func screenAttributesFor(rules []Rule) []string {
+// screenAttributesFor returns the Attributes the Query selected as value
+// columns, each named once, excluding the business keys already shown as key
+// columns. The page shows every column the selected Query reads, not only the
+// ones a Rule happens to use: a detail or list screen must be able to show the
+// row it actually read, including a declared version attribute.
+func screenAttributesFor(reader *Reader) []string {
+	if reader == nil {
+		return nil
+	}
+	keys := map[string]bool{}
+	for _, key := range reader.KeyAttributes {
+		keys[string(key)] = true
+	}
 	var out []string
 	seen := map[string]bool{}
-	for _, rule := range rules {
-		if rule.RelationUnique || rule.NoOverlap || rule.RowComparison {
+	for _, column := range reader.Columns {
+		attribute := string(column.Attribute)
+		if attribute == "" || keys[attribute] || seen[attribute] {
 			continue
 		}
-		for _, attribute := range []string{rule.Attribute, rule.HighAttribute, rule.LimitAttribute, rule.FloorAttribute, rule.ComparedAttribute} {
-			if attribute == "" || seen[attribute] {
-				continue
-			}
-			seen[attribute] = true
-			out = append(out, attribute)
-		}
+		seen[attribute] = true
+		out = append(out, attribute)
 	}
 	return out
 }
@@ -181,7 +183,7 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 
 	fmt.Fprintf(b, "// screenAttributes are the Attributes the page prints as value columns.\n")
 	fmt.Fprintf(b, "var screenAttributes = []string{")
-	for i, attribute := range screenAttributesFor(rules) {
+	for i, attribute := range screenAttributesFor(reader) {
 		if i > 0 {
 			b.WriteString(", ")
 		}
