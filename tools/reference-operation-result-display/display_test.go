@@ -94,6 +94,7 @@ func TestFrozenResponsesKeepTheThreeClassesApart(t *testing.T) {
 		write         WriteState
 		display       string
 		next          string
+		action        ActionKind
 		resend        Resend
 		resendAllowed bool
 		lookup        bool
@@ -107,6 +108,7 @@ func TestFrozenResponsesKeepTheThreeClassesApart(t *testing.T) {
 			write:         WriteNotAppliedConfirmed,
 			display:       "既知の競合: 書込みは行われていません（書込み無しが確認済み）。",
 			next:          "対象キーを権限に従って再読し、現在の内容を確認してから、改めて明示的に操作してください。",
+			action:        ActionRereadTargetThenNewOperation,
 			resend:        ResendAfterReread,
 			resendAllowed: false,
 			lookup:        false,
@@ -120,6 +122,7 @@ func TestFrozenResponsesKeepTheThreeClassesApart(t *testing.T) {
 			write:         WriteUnknown,
 			display:       "結果不明: 操作が確定したかどうかを確認できません（書込みの有無は未決です）。",
 			next:          "同じ操作IDの実行結果を照会してください。一覧から消えたことや一覧の再読結果を、確定の根拠にしないでください。",
+			action:        ActionLookupOperation,
 			resend:        ResendAfterLookup,
 			resendAllowed: false,
 			lookup:        true,
@@ -133,6 +136,7 @@ func TestFrozenResponsesKeepTheThreeClassesApart(t *testing.T) {
 			write:         WriteAppliedConfirmed,
 			display:       "確定済み（再読失敗）: 操作は確定しましたが、一覧の再読に失敗し、表示の更新だけ確認できていません。",
 			next:          "「一覧を読み直す」で読み取りだけをやり直してください。操作を再送しないでください。",
+			action:        ActionRereadList,
 			resend:        ResendNever,
 			resendAllowed: false,
 			lookup:        false,
@@ -148,11 +152,12 @@ func TestFrozenResponsesKeepTheThreeClassesApart(t *testing.T) {
 			views = append(views, view)
 			if view.Category != tc.category || view.Write != tc.write ||
 				view.Display != tc.display || view.NextAction != tc.next ||
+				view.Action != tc.action ||
 				view.Resend != tc.resend || view.ResendAllowed != tc.resendAllowed ||
 				view.LookupRequired != tc.lookup || view.RereadRequired != tc.reread ||
 				view.RereadFailed != tc.rereadFailed {
-				t.Fatalf("unexpected view:\n got  %+v\n want category=%s write=%s display=%q next=%q resend=%s allowed=%t lookup=%t reread=%t rereadFailed=%t",
-					view, tc.category, tc.write, tc.display, tc.next, tc.resend,
+				t.Fatalf("unexpected view:\n got  %+v\n want category=%s write=%s display=%q next=%q action=%s resend=%s allowed=%t lookup=%t reread=%t rereadFailed=%t",
+					view, tc.category, tc.write, tc.display, tc.next, tc.action, tc.resend,
 					tc.resendAllowed, tc.lookup, tc.reread, tc.rereadFailed)
 			}
 		})
@@ -171,6 +176,9 @@ func TestFrozenResponsesKeepTheThreeClassesApart(t *testing.T) {
 			}
 			if views[i].NextAction == views[j].NextAction {
 				t.Errorf("cases %d and %d share next action", i, j)
+			}
+			if views[i].Action == views[j].Action {
+				t.Errorf("cases %d and %d share action kind %q", i, j, views[i].Action)
 			}
 			if views[i].Resend == views[j].Resend {
 				t.Errorf("cases %d and %d share resend policy %q", i, j, views[i].Resend)
@@ -257,20 +265,21 @@ func TestControlsForTheOtherExistingClasses(t *testing.T) {
 		evidence Evidence
 		want     Category
 		write    WriteState
+		action   ActionKind
 		lookup   bool
 		reread   bool
 	}{
-		{"rejected", Evidence{Outcome: fixtureOutcome(t, "rejected.json")}, CategoryKnownRejection, WriteNotAppliedConfirmed, false, false},
-		{"replayed", Evidence{Outcome: fixtureOutcome(t, "replayed.json")}, CategoryReplayed, WriteAppliedConfirmed, false, true},
-		{"lookup not recorded", Evidence{Outcome: fixtureOutcome(t, "lookup-not-recorded.json")}, CategoryLookupNotRecorded, WriteNotEstablished, false, true},
-		{"failed outcome", Evidence{Outcome: fixtureOutcome(t, "failed.json")}, CategoryFailed, WriteNotEstablished, true, false},
+		{"rejected", Evidence{Outcome: fixtureOutcome(t, "rejected.json")}, CategoryKnownRejection, WriteNotAppliedConfirmed, ActionReviewReason, false, false},
+		{"replayed", Evidence{Outcome: fixtureOutcome(t, "replayed.json")}, CategoryReplayed, WriteAppliedConfirmed, ActionRereadTarget, false, true},
+		{"lookup not recorded", Evidence{Outcome: fixtureOutcome(t, "lookup-not-recorded.json")}, CategoryLookupNotRecorded, WriteNotEstablished, ActionRereadTarget, false, true},
+		{"failed outcome", Evidence{Outcome: fixtureOutcome(t, "failed.json")}, CategoryFailed, WriteNotEstablished, ActionLookupOperation, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			view := mustClassify(t, tc.evidence)
-			if view.Category != tc.want || view.Write != tc.write ||
+			if view.Category != tc.want || view.Write != tc.write || view.Action != tc.action ||
 				view.LookupRequired != tc.lookup || view.RereadRequired != tc.reread {
-				t.Fatalf("view = %+v, want category=%s write=%s lookup=%t reread=%t",
-					view, tc.want, tc.write, tc.lookup, tc.reread)
+				t.Fatalf("view = %+v, want category=%s write=%s action=%s lookup=%t reread=%t",
+					view, tc.want, tc.write, tc.action, tc.lookup, tc.reread)
 			}
 			if view.ResendAllowed {
 				t.Fatalf("%s must not allow a blind resend: %+v", tc.name, view)
@@ -318,21 +327,23 @@ func TestFailureAxesDriveTheDisplayAndDoNotInventACause(t *testing.T) {
 	}
 
 	conflict := mustClassify(t, Evidence{Error: fixtureFailure(t, "failure-conflict.json")})
-	if conflict.Category != CategoryKnownConflict || conflict.Write != WriteNotAppliedConfirmed || conflict.ResendAllowed {
+	if conflict.Category != CategoryKnownConflict || conflict.Write != WriteNotAppliedConfirmed ||
+		conflict.Action != ActionRereadTargetThenNewOperation || conflict.ResendAllowed {
 		t.Fatalf("conflict failure = %+v", conflict)
 	}
 	denied := mustClassify(t, Evidence{Error: fixtureFailure(t, "failure-denied.json")})
-	if denied.Category != CategoryKnownRejection || denied.Write != WriteNotAppliedConfirmed || denied.ResendAllowed {
+	if denied.Category != CategoryKnownRejection || denied.Write != WriteNotAppliedConfirmed ||
+		denied.Action != ActionReviewReason || denied.ResendAllowed {
 		t.Fatalf("denied failure = %+v", denied)
 	}
 	retryable := mustClassify(t, Evidence{Error: fixtureFailure(t, "failure-retryable.json")})
-	if retryable.Category != CategoryFailed || retryable.Resend != ResendNow ||
-		!retryable.ResendAllowed || retryable.LookupRequired {
+	if retryable.Category != CategoryFailed || retryable.Action != ActionRetryOperation ||
+		retryable.Resend != ResendNow || !retryable.ResendAllowed || retryable.LookupRequired {
 		t.Fatalf("retryable failure = %+v", retryable)
 	}
 	notRetryable := mustClassify(t, Evidence{Error: fixtureFailure(t, "failure-not-retryable.json")})
-	if notRetryable.Category != CategoryFailed || notRetryable.Resend != ResendNever ||
-		notRetryable.ResendAllowed || notRetryable.LookupRequired {
+	if notRetryable.Category != CategoryFailed || notRetryable.Action != ActionReviewReason ||
+		notRetryable.Resend != ResendNever || notRetryable.ResendAllowed || notRetryable.LookupRequired {
 		t.Fatalf("not-retryable failure = %+v", notRetryable)
 	}
 	if notRetryable.Display != "失敗: 操作は完了しませんでした（結果不明ではありません）。" {
@@ -343,7 +354,7 @@ func TestFailureAxesDriveTheDisplayAndDoNotInventACause(t *testing.T) {
 	// absent. The display must neither say "not applied" nor offer a resend.
 	plain := mustClassify(t, Evidence{Error: errors.New("unclassified failure")})
 	if plain.Category != CategoryFailed || plain.Write != WriteNotEstablished ||
-		plain.ResendAllowed || !plain.LookupRequired {
+		plain.Action != ActionLookupOperation || plain.ResendAllowed || !plain.LookupRequired {
 		t.Fatalf("unclassified error = %+v", plain)
 	}
 	if strings.Contains(plain.Display, "書込みは行われていません") || strings.Contains(plain.Display, "書込み無し") {
@@ -351,7 +362,8 @@ func TestFailureAxesDriveTheDisplayAndDoNotInventACause(t *testing.T) {
 	}
 
 	partial := mustClassify(t, Evidence{Error: &failure.PartialError{Code: "PARTIAL", Message: "some effects landed"}})
-	if partial.Category != CategoryOutcomeUnknown || !partial.LookupRequired || partial.ResendAllowed {
+	if partial.Category != CategoryOutcomeUnknown || partial.Action != ActionLookupOperation ||
+		!partial.LookupRequired || partial.ResendAllowed {
 		t.Fatalf("partial success = %+v", partial)
 	}
 }
@@ -610,7 +622,8 @@ func TestClassifyRefusesContradictoryEvidence(t *testing.T) {
 func TestPreExecutionRefusalDoesNotClaimARunnerResult(t *testing.T) {
 	view := mustClassify(t, Evidence{Error: submit.ErrIntentRejected})
 	if view.Category != CategoryKnownRejection || view.Write != WriteNotAppliedConfirmed ||
-		view.ResendAllowed || view.Display != "拒否（未実行）: 操作は実行されていません（書込み無し）。" {
+		view.Action != ActionCheckInput || view.ResendAllowed ||
+		view.Display != "拒否（未実行）: 操作は実行されていません（書込み無し）。" {
 		t.Fatalf("pre-execution refusal = %+v", view)
 	}
 	// The neutral helper returns NotCommitted with no Status when it refuses
@@ -620,6 +633,60 @@ func TestPreExecutionRefusalDoesNotClaimARunnerResult(t *testing.T) {
 	if empty.Write != WriteNotAppliedConfirmed || empty.ResendAllowed ||
 		!strings.Contains(empty.Display, "未実行") {
 		t.Fatalf("NotCommitted without a Runner status = %+v", empty)
+	}
+}
+
+// TestActionKindAgreesWithResendAndRequiredFlags keeps the machine-readable
+// action consistent with the other flags, so an existing UI/CLI cannot bind a
+// "retry" button to a result that forbids a resend, or a "lookup" button to a
+// result that needs none.
+func TestActionKindAgreesWithResendAndRequiredFlags(t *testing.T) {
+	cases := []struct {
+		name     string
+		evidence Evidence
+	}{
+		{"known conflict", Evidence{Outcome: fixtureOutcome(t, "known-conflict.json")}},
+		{"unknown", Evidence{Outcome: fixtureOutcome(t, "outcome-unknown.json")}},
+		{"confirmed", Evidence{Outcome: fixtureOutcome(t, "confirmed.json")}},
+		{"confirmed with failed re-read", Evidence{
+			Outcome: fixtureOutcome(t, "confirmed.json"),
+			Reread:  fixtureRead(t, "read-failed.json"),
+		}},
+		{"rejected", Evidence{Outcome: fixtureOutcome(t, "rejected.json")}},
+		{"replayed", Evidence{Outcome: fixtureOutcome(t, "replayed.json")}},
+		{"lookup not recorded", Evidence{Outcome: fixtureOutcome(t, "lookup-not-recorded.json")}},
+		{"failed outcome", Evidence{Outcome: fixtureOutcome(t, "failed.json")}},
+		{"retryable failure", Evidence{Error: fixtureFailure(t, "failure-retryable.json")}},
+		{"not-retryable failure", Evidence{Error: fixtureFailure(t, "failure-not-retryable.json")}},
+		{"unknown failure", Evidence{Error: fixtureFailure(t, "failure-commit-unknown.json")}},
+		{"unclassified failure", Evidence{Error: errors.New("unclassified")}},
+		{"pre-execution refusal", Evidence{Error: submit.ErrIntentRejected}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			view := mustClassify(t, tc.evidence)
+			if view.Action == "" {
+				t.Fatalf("result has no action kind: %+v", view)
+			}
+			if (view.Action == ActionRetryOperation) != view.ResendAllowed {
+				t.Fatalf("action %q disagrees with ResendAllowed=%t: %+v", view.Action, view.ResendAllowed, view)
+			}
+			if view.ResendAllowed && view.Action != ActionRetryOperation {
+				t.Fatalf("resend allowed without the retry action: %+v", view)
+			}
+			if view.Action == ActionLookupOperation && !view.LookupRequired {
+				t.Fatalf("lookup action without LookupRequired: %+v", view)
+			}
+			switch view.Action {
+			case ActionRereadList, ActionRereadTarget, ActionRereadTargetThenNewOperation:
+				if !view.RereadRequired {
+					t.Fatalf("action %q without RereadRequired: %+v", view.Action, view)
+				}
+			}
+			if view.Action == ActionNone && (view.ResendAllowed || view.LookupRequired || view.RereadRequired) {
+				t.Fatalf("no-action result still requires an action: %+v", view)
+			}
+		})
 	}
 }
 
