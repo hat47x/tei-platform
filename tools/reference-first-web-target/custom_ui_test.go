@@ -925,6 +925,83 @@ func TestCustomSubmitDisplaysConfirmedReadFailureAndUnknownAsTheirOwnClasses(t *
 	}
 }
 
+type fixedSubmitErrorStore struct{ err error }
+
+func (s *fixedSubmitErrorStore) Submit(context.Context, int64) error { return s.err }
+func (*fixedSubmitErrorStore) ReadStatus(context.Context, int64) (string, error) {
+	return "", nil
+}
+
+func TestCustomSubmitDisplaysKnownConflictDenialAndReplayAsDistinctResults(t *testing.T) {
+	loaded, err := workspace.Load(referenceWorkspacePath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	projection, err := buildWebTargetProjection(loaded.World, projectionConfig{
+		HandoverBaselineID: testBaselineID, BaselineRepositoryRevision: testBaselineRevision,
+		TargetBuildRevision: testTargetRevision, ApplicationID: core.MustCanonicalID("order_entry"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct {
+		name       string
+		err        error
+		wantAction string
+		wantText   []string
+	}{
+		{
+			name: "version conflict", err: errOrderVersionConflict,
+			wantAction: "reread-target-then-new-operation",
+			wantText:   []string{"既知の競合", "書込みは行われていません", "対象キーを権限に従って再読", "改めて明示的に操作"},
+		},
+		{
+			name: "denied", err: errOrderDenied,
+			wantAction: "review-reason",
+			wantText:   []string{"拒否:", "条件を満たさない", "書込みは行われていません", "理由を確認"},
+		},
+		{
+			name: "replayed", err: errOrderAlreadySubmitted,
+			wantAction: "reread-target",
+			wantText:   []string{"確定済み（記録再確認）", "既に確定しています", "今回の送信では書き込んでいません", "再読"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server, err := newWebTargetServer(projection,
+				newReferenceReadScenarioRunner(loaded.World),
+				newOrderSubmitRunner(t, &fixedSubmitErrorStore{err: test.err}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			response := postCustomSubmit(t, server.Handler(), url.Values{
+				"loginId": {"legacy-order-editor"}, "credential": {"editor-secret"},
+				"from": {"2026-09-18T08:30:00Z"}, "row": {"0"},
+			})
+			if response.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("status=%d want=%d body=%s", response.Code, http.StatusUnprocessableEntity, response.Body.String())
+			}
+			body := response.Body.String()
+			for _, want := range test.wantText {
+				if !strings.Contains(body, want) {
+					t.Fatalf("Custom UI result notice is missing %q", want)
+				}
+			}
+			if !strings.Contains(body, `data-action="`+test.wantAction+`"`) {
+				t.Fatalf("Custom UI result notice is missing data-action=%q", test.wantAction)
+			}
+			if strings.Contains(body, "Execution error") || strings.Contains(body, `id="execution-error"`) {
+				t.Fatal("known non-commit result was rendered as a generic Execution error")
+			}
+			for _, private := range []string{"fixture-secret", "internal-db", "postgres://", "editor-secret"} {
+				if strings.Contains(body, private) {
+					t.Fatalf("Custom UI disclosed private detail %q", private)
+				}
+			}
+		})
+	}
+}
+
 func postCustomSubmit(t *testing.T, handler http.Handler, form url.Values) *httptest.ResponseRecorder {
 	t.Helper()
 	request := httptest.NewRequest(http.MethodPost, "/custom-submit", strings.NewReader(form.Encode()))
