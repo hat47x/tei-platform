@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"io/fs"
@@ -82,7 +84,13 @@ func runRenamePlanCommand(inputs renamePlanInputs, out io.Writer) (int, error) {
 		// The plan is applied to a copy first. The Source is written only when the
 		// copy loads, introduces no validation error, and every explicit reference
 		// of the subject points at the renamed definition and nothing else moved.
-		if err := verifyRenameOnCopy(inputs.Workspace, plan, loaded, index); err != nil {
+		digests, err := verifyRenameOnCopy(inputs.Workspace, plan, loaded, index)
+		if err != nil {
+			return emitResult(out, resultFailure("rename-plan", "RENAME_APPLY_REFUSED", err), 1)
+		}
+		// What was verified is what is on disk now; a Source edited in between is
+		// re-planned, not written over. (The check and the write are not atomic.)
+		if err := workspaceMatchesDigests(inputs.Workspace, digests); err != nil {
 			return emitResult(out, resultFailure("rename-plan", "RENAME_APPLY_REFUSED", err), 1)
 		}
 		if err := sourceedit.ApplyRename(plan, inputs.Workspace); err != nil {
@@ -117,21 +125,22 @@ func readRenameSources(root string, index sourceindex.Index) (map[string][]byte,
 // result. It never touches root. A plan that passes the sourceedit checks can
 // still produce a Source that does not load, fails a rule, or leaves a usage
 // pointing at nothing; those are refused here, before the first byte is written.
-func verifyRenameOnCopy(root string, plan sourceedit.RenamePlan, before workspace.Result, beforeIndex sourceindex.Index) error {
+func verifyRenameOnCopy(root string, plan sourceedit.RenamePlan, before workspace.Result, beforeIndex sourceindex.Index) (map[string]string, error) {
 	tmp, err := os.MkdirTemp("", "tei-rename-verify-")
 	if err != nil {
-		return fmt.Errorf("verification_failed: %w", err)
+		return nil, fmt.Errorf("verification_failed: %w", err)
 	}
 	defer os.RemoveAll(tmp)
-	if err := copyWorkspaceFiles(root, tmp); err != nil {
-		return fmt.Errorf("verification_failed: copy the Workspace: %w", err)
+	digests, err := copyWorkspaceFiles(root, tmp)
+	if err != nil {
+		return nil, fmt.Errorf("verification_failed: copy the Workspace: %w", err)
 	}
 	if err := sourceedit.ApplyRename(plan, tmp); err != nil {
-		return fmt.Errorf("verification_failed: apply to the copy: %w", err)
+		return nil, fmt.Errorf("verification_failed: apply to the copy: %w", err)
 	}
 	after, err := workspace.Load(tmp)
 	if err != nil {
-		return fmt.Errorf("verification_failed: the renamed Source does not load: %w", err)
+		return nil, fmt.Errorf("verification_failed: the renamed Source does not load: %s", scrubCopyPath(err.Error(), tmp))
 	}
 	baseline := map[string]int{}
 	for _, d := range validation.Validate(before.World) {
@@ -146,12 +155,12 @@ func verifyRenameOnCopy(root string, plan sourceedit.RenamePlan, before workspac
 		}
 		seen[d.Code]++
 		if seen[d.Code] > baseline[d.Code] {
-			return fmt.Errorf("verification_failed: the renamed Source fails validation: %s: %s", d.Code, d.Message)
+			return nil, fmt.Errorf("verification_failed: the renamed Source fails validation: %s: %s", d.Code, scrubCopyPath(d.Message, tmp))
 		}
 	}
 	afterIndex, err := workspace.BuildSourceIndex(tmp, after)
 	if err != nil {
-		return fmt.Errorf("verification_failed: the renamed Source has no index: %w", err)
+		return nil, fmt.Errorf("verification_failed: the renamed Source has no index: %w", err)
 	}
 	type key struct {
 		kind, id string
@@ -167,30 +176,56 @@ func verifyRenameOnCopy(root string, plan sourceedit.RenamePlan, before workspac
 	was, now := count(beforeIndex), count(afterIndex)
 	for k, n := range was {
 		target := k
-		if k.kind == plan.Subject.Kind && k.id == plan.Subject.ID {
-			target.id = plan.NewID
-		}
+		target.id = renamedID(plan, k.kind, k.id, true)
 		if now[target] != n {
-			return fmt.Errorf("verification_failed: %s %s has %d %s place(s) before and %d after the rename (looked up as %s)", k.kind, k.id, n, k.role, now[target], target.id)
+			return nil, fmt.Errorf("verification_failed: %s %s has %d %s place(s) before and %d after the rename (looked up as %s)", k.kind, k.id, n, k.role, now[target], target.id)
 		}
 	}
 	for k, n := range now {
 		source := k
-		if k.kind == plan.Subject.Kind && k.id == plan.NewID {
-			source.id = plan.Subject.ID
-		}
+		source.id = renamedID(plan, k.kind, k.id, false)
 		if was[source] != n {
-			return fmt.Errorf("verification_failed: %s %s gained %d %s place(s) it did not have", k.kind, k.id, n-was[source], k.role)
+			return nil, fmt.Errorf("verification_failed: %s %s gained %d %s place(s) it did not have", k.kind, k.id, n-was[source], k.role)
 		}
 	}
-	return nil
+	return digests, nil
 }
 
-// copyWorkspaceFiles copies the regular files of one Workspace tree. A tree
-// that holds anything else (a link, a device) is refused: the copy would not be
-// the Source the apply is about to write.
-func copyWorkspaceFiles(from, to string) error {
-	return filepath.WalkDir(from, func(path string, entry fs.DirEntry, err error) error {
+// renamedID maps an identity across the rename. The subject itself moves to its
+// new identity, and so do the identities that are written under it (the
+// attributes of a renamed data), whatever their kind. forward maps old to new;
+// otherwise new to old.
+func renamedID(plan sourceedit.RenamePlan, kind, id string, forward bool) string {
+	from, to := plan.Subject.ID, plan.NewID
+	if !forward {
+		from, to = to, from
+	}
+	if kind == plan.Subject.Kind && id == from {
+		return to
+	}
+	if strings.HasPrefix(id, from+".") {
+		return to + id[len(from):]
+	}
+	return id
+}
+
+// scrubCopyPath keeps the verification copy's location out of a message: the
+// caller never sees that directory.
+func scrubCopyPath(message, copyRoot string) string {
+	for _, spelling := range []string{copyRoot, filepath.ToSlash(copyRoot)} {
+		message = strings.ReplaceAll(message, spelling, "<verification copy>")
+	}
+	return message
+}
+
+// copyWorkspaceFiles copies the regular files of one Workspace tree and returns
+// each file's digest. Anything that is not a regular file (a link, a junction)
+// is left out: a Source the loader needs would then be missing from the copy and
+// the load would fail, which refuses the rename; one it does not need cannot
+// change the answer.
+func copyWorkspaceFiles(from, to string) (map[string]string, error) {
+	digests := map[string]string{}
+	err := filepath.WalkDir(from, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -205,12 +240,30 @@ func copyWorkspaceFiles(from, to string) error {
 			return os.MkdirAll(filepath.Join(to, rel), 0o755)
 		}
 		if !entry.Type().IsRegular() {
-			return fmt.Errorf("%s is not a regular file", rel)
+			return nil
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
+		sum := sha256.Sum256(data)
+		digests[filepath.ToSlash(rel)] = hex.EncodeToString(sum[:])
 		return os.WriteFile(filepath.Join(to, rel), data, 0o644)
 	})
+	return digests, err
+}
+
+// workspaceMatchesDigests refuses when a file the verification read has changed.
+func workspaceMatchesDigests(root string, digests map[string]string) error {
+	for rel, want := range digests {
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			return fmt.Errorf("verification_failed: %s was read for the verification and cannot be read now: %w", rel, err)
+		}
+		sum := sha256.Sum256(data)
+		if hex.EncodeToString(sum[:]) != want {
+			return fmt.Errorf("verification_failed: %s changed after it was verified; plan again", rel)
+		}
+	}
+	return nil
 }

@@ -236,7 +236,18 @@ func PlanRename(input RenamePlanInput, subject sourceindex.Subject, to string) (
 	// A subject whose declaration is itself written qualified has one spelling
 	// everywhere, so the new name is that spelling in every place.
 	replacementID := to
-	if !strings.Contains(declared, ".") {
+	if strings.Contains(declared, ".") {
+		// The new name is the whole qualified spelling, so it must keep the
+		// subject's namespace and add no level: a bare `x2` would leave a usage
+		// that names nothing, and a deeper path changes where the subject lives.
+		dot := strings.LastIndex(subject.ID, ".")
+		if dot < 0 || !strings.HasPrefix(to, subject.ID[:dot+1]) || strings.Contains(to[dot+1:], ".") {
+			return RenamePlan{}, fmt.Errorf(
+				"%s is written qualified, so the new identifier must be written %s<name> (got %q)",
+				subject.ID, subject.ID[:max(dot, 0)+1], to,
+			)
+		}
+	} else {
 		var err error
 		if replacementID, err = renamedIdentity(subject.ID, declared, to); err != nil {
 			return RenamePlan{}, err
