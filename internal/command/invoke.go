@@ -316,22 +316,50 @@ func (i Invoker) Invoke(ctx context.Context, request Request) (Result, error) {
 		return Result{}, &ExecutionError{Code: "INVALID_COMMAND_INPUT", Message: err.Error(), Cause: err}
 	}
 	// The contract has two spellings for a precondition: the typed Request
-	// fields and the reserved input names. When both are present, even as an
-	// empty map or a single value, choose neither silently: refuse the
-	// duplicate statement instead of letting one source cover the other.
-	if (request.ExpectedState != nil || request.ExpectedVersion != nil) && (len(expectedState) > 0 || expectedVersion != nil) {
-		return Result{}, &ExecutionError{
-			Code:    "INVALID_COMMAND_INPUT",
-			Message: "preconditions are stated both in the typed Request fields and as reserved input names; the duplicate statement is refused",
+	// fields and the reserved input names. When both name the same field,
+	// verify that they agree; a duplicate of the same value is not an
+	// overwrite, while a mismatch is refused. An explicitly empty state map is
+	// not silently filled from a second source either.
+	if expectedVersion != nil {
+		if request.ExpectedVersion == nil {
+			request.ExpectedVersion = expectedVersion
+		} else if *request.ExpectedVersion != *expectedVersion {
+			return Result{}, &ExecutionError{
+				Code:    "INVALID_COMMAND_INPUT",
+				Message: fmt.Sprintf("the business version is stated both in Request.ExpectedVersion (%q) and as a reserved input name (%q); the mismatch is refused", *request.ExpectedVersion, *expectedVersion),
+			}
+		}
+	}
+	if len(expectedState) > 0 {
+		if request.ExpectedState == nil {
+			request.ExpectedState = expectedState
+		} else {
+			if len(request.ExpectedState) == 0 {
+				return Result{}, &ExecutionError{
+					Code:    "INVALID_COMMAND_INPUT",
+					Message: "expected state is an explicit empty map and also stated as reserved input names; the second source is refused",
+				}
+			}
+			merged := make(map[string]*string, len(request.ExpectedState)+len(expectedState))
+			for attribute, value := range request.ExpectedState {
+				merged[attribute] = value
+			}
+			for attribute, value := range expectedState {
+				if prior, duplicate := merged[attribute]; duplicate {
+					if prior == nil || value == nil || *prior != *value {
+						return Result{}, &ExecutionError{
+							Code:    "INVALID_COMMAND_INPUT",
+							Message: fmt.Sprintf("expected state for %s is stated both in Request.ExpectedState and as a reserved input name with different values; the mismatch is refused", attribute),
+						}
+					}
+					continue
+				}
+				merged[attribute] = value
+			}
+			request.ExpectedState = merged
 		}
 	}
 	request.Inputs = writeInputs
-	if request.ExpectedState == nil {
-		request.ExpectedState = expectedState
-	}
-	if request.ExpectedVersion == nil {
-		request.ExpectedVersion = expectedVersion
-	}
 	if !plan.Ready {
 		message := "command input is not ready"
 		if len(plan.Missing) > 0 {

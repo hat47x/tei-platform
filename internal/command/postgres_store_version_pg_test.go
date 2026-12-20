@@ -171,7 +171,7 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 			Capability:  versionTestUpdate,
 			Inputs: map[string]string{
 				"order_id": "9001", "status": "closed",
-				"expected_status": "open",
+				"expected:status": "open",
 			},
 			ExpectedVersion: &version,
 		})
@@ -202,7 +202,7 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 			Capability:  versionTestUpdate,
 			Inputs: map[string]string{
 				"order_id": "9001", "status": "reopened",
-				"expected_status": "closed",
+				"expected:status": "closed",
 			},
 			ExpectedVersion: &version,
 		})
@@ -229,7 +229,7 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 			Capability:  versionTestUpdate,
 			Inputs: map[string]string{
 				"order_id": "9002", "status": "closed",
-				"expected_status": "open",
+				"expected:status": "open",
 			},
 		})
 		if err == nil || !strings.Contains(err.Error(), "must state the version") {
@@ -272,7 +272,7 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 			Capability:  versionTestUpdate,
 			Inputs: map[string]string{
 				"order_id": "9005", "status": "cancelled",
-				"expected_status": "closed",
+				"expected:status": "closed",
 			},
 			ExpectedVersion: &version,
 		})
@@ -290,7 +290,7 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 			Capability:  versionTestUpdate,
 			Inputs: map[string]string{
 				"order_id": "9005", "status": "closed",
-				"expected_status": "open",
+				"expected:status": "open",
 			},
 			ExpectedVersion: &version,
 		})
@@ -329,9 +329,9 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 		version := "1"
 		requests := []Request{
 			{Application: versionTestApplication, Pattern: versionTestPattern, Capability: versionTestUpdate,
-				Inputs: map[string]string{"order_id": "9004", "status": "won-a", "expected_status": "open"}, ExpectedVersion: &version},
+				Inputs: map[string]string{"order_id": "9004", "status": "won-a", "expected:status": "open"}, ExpectedVersion: &version},
 			{Application: versionTestApplication, Pattern: versionTestPattern, Capability: versionTestUpdate,
-				Inputs: map[string]string{"order_id": "9004", "status": "won-b", "expected_status": "open"}, ExpectedVersion: &version},
+				Inputs: map[string]string{"order_id": "9004", "status": "won-b", "expected:status": "open"}, ExpectedVersion: &version},
 		}
 		start := make(chan struct{})
 		errorsByActor := make([]error, len(requests))
@@ -378,7 +378,7 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 			Application:     versionTestApplication,
 			Pattern:         versionTestPattern,
 			Capability:      versionTestUpdate,
-			Inputs:          map[string]string{"order_id": "9003", "status": "closed", "expected_status": "open"},
+			Inputs:          map[string]string{"order_id": "9003", "status": "closed", "expected:status": "open"},
 			ExpectedVersion: &version,
 		})
 		var execution *ExecutionError
