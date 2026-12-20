@@ -46,12 +46,12 @@ func TestTheGeneratedIdentityKeyAndVersionDriveTheExistingCommandPrecondition(t 
 	}
 	if _, err := db.Exec(`insert into public.orders
 		(order_id, customer_id, ordered_at, status, total_amount, ordered_on, row_version) values
-		('P-101', 11, '2025-12-19T09:00:00Z', 'F', 12500.00, '2025-12-19', 7),
-		('P-102', 12, '2025-12-18T23:59:59Z', 'F', 8300.00, '2025-12-18', 3)`); err != nil {
+		('P-101', 11, '2025-12-19T09:00:00Z', 'open', 12500.00, '2025-12-19', 7),
+		('P-102', 12, '2025-12-18T23:59:59Z', 'open', 8300.00, '2025-12-18', 3)`); err != nil {
 		t.Fatalf("seed the open requests: %v", err)
 	}
 
-	root := provisionalPaymentListWorkspace(t)
+	root := provisionalOrderListWorkspace(t)
 	// The generated reader projects the declared version; the existing Command
 	// path needs the persistence mapping to name that column as the version.
 	persistencePath := filepath.Join(root, "databases", "sales-core", "persistence", "order.tei")
@@ -115,10 +115,10 @@ capability cancel_order_status {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Count(string(sqlText), "  AND o.status = 'F'\n") != 1 {
+	if strings.Count(string(sqlText), "  AND o.status = 'open'\n") != 1 {
 		t.Fatalf("the provisional Query does not hold the status filter once")
 	}
-	if err := os.WriteFile(sqlPath, []byte(strings.Replace(string(sqlText), "  AND o.status = 'F'\n", "", 1)), 0o644); err != nil {
+	if err := os.WriteFile(sqlPath, []byte(strings.Replace(string(sqlText), "  AND o.status = 'open'\n", "", 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -249,7 +249,7 @@ capability cancel_order_status {
 	if err := db.QueryRow(`select status, row_version from public.orders where order_id = 'P-102'`).Scan(&otherStatus, &otherVersion); err != nil {
 		t.Fatalf("independent control readback: %v", err)
 	}
-	if otherStatus != "F" || otherVersion != 3 {
+	if otherStatus != "open" || otherVersion != 3 {
 		t.Fatalf("the other order changed: status=%q version=%d", otherStatus, otherVersion)
 	}
 
