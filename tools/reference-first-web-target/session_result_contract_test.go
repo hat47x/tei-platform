@@ -37,6 +37,7 @@ func TestProtectedSessionResultNeverTreatsUnconfirmedCommandAsSuccess(t *testing
 		{"effect authorization outage", "effect-authorization", false, false, internal, http.StatusServiceUnavailable, securityFailure},
 		{"unconfirmed command effect", "command", false, false, internal, http.StatusInternalServerError, effectUnknown},
 		{"observation error after command", "observation", true, false, internal, http.StatusInternalServerError, observationFailed},
+		{"observation stage without command", "observation", false, false, internal, http.StatusInternalServerError, effectUnknown},
 		{"read error", "read", false, false, internal, http.StatusInternalServerError, effectUnknown},
 		{"nonterminal stage without error", "command", false, false, nil, http.StatusInternalServerError, effectUnknown},
 		{"completed without command", "completed", false, true, nil, http.StatusInternalServerError, effectUnknown},
