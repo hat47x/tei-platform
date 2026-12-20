@@ -164,6 +164,10 @@ func TestRenameApplyRefusalsLeaveSourceAndGeneratedFilesUnchanged(t *testing.T) 
 			ciPatch(t, root, "semantic/sales/extra.tei", "attribute extraId type std.identifier", "attribute extraId type std.identifier\n    attribute ordered_qty type std.integer")
 			ciPatch(t, root, "semantic/sales/order.tei", "attribute quantity type std.integer", "attribute quantity type std.integer\n    attribute ordered_qty type std.integer")
 		}},
+		// 改名前から検証に落ちる Workspace は、改名が悪化させないことを示せないので適用しない。
+		{name: "the Workspace already fails validation", to: "orderedQty", patch: func(t *testing.T, root string) {
+			ciPatch(t, root, "semantic/sales/validation.tei", "validation sales.invoice.quantity_billed_positive positive {\n    attribute sales.invoice.quantity_billed", "validation sales.invoice.quantity_billed_positive positive {\n    attribute sales.invoice.missing_attr")
+		}},
 		// 宣言が修飾名の主体は、修飾子を保った新名だけを受ける。
 		{name: "qualified subject given a bare new name", to: "x2", subject: "semantic-validation sales.order.quantity_positive"},
 		{name: "qualified subject given a deeper path", to: "sales.order.deep.qty_positive", subject: "semantic-validation sales.order.quantity_positive"},
