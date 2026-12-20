@@ -88,6 +88,9 @@ type Options struct {
 	// list reader fills. The binding is explicit: the generator does not infer
 	// a detail key from equal input names or from a display position.
 	DetailInputFromRow map[string]string
+	// Operation declares the one save route the application exposes. Nil
+	// means the application only reads.
+	Operation *Operation
 }
 
 // Checkout is what the caller observed about its checkout. It is optional: a
@@ -190,6 +193,8 @@ type Application struct {
 	DetailReader *Reader
 	// DetailBindings maps each detail reader input to a list-row Attribute.
 	DetailBindings map[string]string
+	// Operation is the declared save route, when the caller named one.
+	Operation *Operation
 	// Warnings are the Workspace diagnostics the product reports but still reads.
 	// They are carried so a caller can report them; a warning is not a refusal.
 	Warnings []string
@@ -1338,7 +1343,13 @@ func Generate(opts Options) (Application, error) {
 		}
 		files = append(files, record.FileContent{Path: "detail_reader.go", Content: detailFile})
 	}
-	return Application{Files: files, Input: input, Rules: chosen, Skipped: skipped, Emitted: out, Reader: reader, DetailReader: detailReader, DetailBindings: detailBindings, Warnings: warnings, StandardFunctions: standardFunctions}, nil
+	if opts.Operation != nil {
+		if err := validateOperation(*opts.Operation, loaded); err != nil {
+			return Application{}, err
+		}
+		files = append(files, record.FileContent{Path: "operation.go", Content: operationSource(*opts.Operation)})
+	}
+	return Application{Files: files, Input: input, Rules: chosen, Skipped: skipped, Emitted: out, Reader: reader, DetailReader: detailReader, DetailBindings: detailBindings, Operation: opts.Operation, Warnings: warnings, StandardFunctions: standardFunctions}, nil
 }
 
 // presenceRowBinding resolves one presence row operator: one presence input over

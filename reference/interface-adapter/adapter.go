@@ -9,12 +9,14 @@ package interfaceadapter
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"tei/internal/command"
 	"tei/internal/core"
 	"tei/internal/failure"
 	"tei/internal/ir"
+	"tei/internal/saveunit"
 )
 
 // Principal is the verified identity handed to an adapter by its host. It is
@@ -74,8 +76,8 @@ func (f Failure) Retryable() failure.RetryPolicy {
 
 // HasEffectUnknown reports whether the failure may have left partial effects
 // applied. Adapter transport failures are clean refusals with no side effects,
-// so this is always false.
-func (f Failure) HasEffectUnknown() bool { return false }
+// so this is false unless the core itself reported that the effect is unknown.
+func (f Failure) HasEffectUnknown() bool { return f.Code == "COMMAND_EFFECT_UNKNOWN" }
 
 // Result is the typed operation result shared by the adapters.
 type Result struct {
@@ -129,6 +131,17 @@ func (c Core) Invoke(ctx context.Context, principal Principal, request Request) 
 		Inputs:      request.Inputs,
 	})
 	if err != nil {
+		// The entrance reports the reason the core made machine-readable, so a
+		// stale expectation is not flattened into a generic failure (#3807).
+		if code, message, ok := command.ReportedFailure(err); ok {
+			// The Store's expectation mismatch is wrapped by the generic
+			// execution failure; a caller must tell it from a technical error.
+			var conflict *saveunit.ExpectedStateConflict
+			if code == "COMMAND_EXECUTION_FAILED" && errors.As(err, &conflict) {
+				code = conflict.FailureCode()
+			}
+			return Result{Failure: &Failure{Code: code, Message: message}}
+		}
 		return Result{Failure: &Failure{Code: "COMMAND_FAILED", Message: err.Error()}}
 	}
 	outcome := ""

@@ -141,8 +141,10 @@ func statusFor(result Result) int {
 		return http.StatusUnauthorized
 	case "FORBIDDEN":
 		return http.StatusForbidden
-	case "STALE_REVISION":
+	case "STALE_REVISION", "SAVE_EXPECTED_STATE_CONFLICT":
 		return http.StatusConflict
+	case "COMMAND_EFFECT_UNKNOWN":
+		return http.StatusBadGateway
 	default:
 		return http.StatusBadRequest
 	}
