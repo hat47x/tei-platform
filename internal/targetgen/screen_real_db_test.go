@@ -458,6 +458,23 @@ func TestTheGeneratedScreenShowsRealRowsAndAnswers(t *testing.T) {
 	if detailLines != 2 || orderRows != 4 {
 		t.Fatalf("the screen reads changed the fixture: A lines=%d orders=%d, want 2 and 4", detailLines, orderRows)
 	}
+
+	// A failed read is a fetch failure, not an empty successful page. Removing
+	// each table makes the same query fail at the database boundary.
+	if _, err := db.Exec(`drop table public.order_lines`); err != nil {
+		t.Fatalf("cannot remove order_lines for the failure control: %v", err)
+	}
+	failedDetail, status := getScreen(t, "http://"+datedAddr+"/?order_id=P-101&ordered_on=2025-12-19")
+	if status != http.StatusBadGateway || strings.Contains(failedDetail, "No rows.") {
+		t.Fatalf("the failed detail read answered %d as if it were an empty page: %s", status, failedDetail)
+	}
+	if _, err := db.Exec(`drop table public.orders`); err != nil {
+		t.Fatalf("cannot remove orders for the failure control: %v", err)
+	}
+	failedList, status := getScreen(t, "http://"+listAddr+"/?from=2025-12-19")
+	if status != http.StatusBadGateway || strings.Contains(failedList, "No rows.") {
+		t.Fatalf("the failed list read answered %d as if it were an empty page: %s", status, failedList)
+	}
 }
 
 // getScreen issues one GET and returns its body and status.
