@@ -98,6 +98,33 @@ func TestTheScreenKeepsTheBusinessKeyForAListQueryWithoutAHeaderDetailBinding(t 
 	}
 }
 
+// A detail link is built from explicit bindings. Without a binding for a
+// required detail input, or with a binding to an Attribute the list reader does
+// not fill, generation stops instead of guessing from an equal name or from the
+// display position.
+func TestTheDetailReaderNeedsExplicitRowBindings(t *testing.T) {
+	root := provisionalPaymentListWorkspace(t)
+	base := targetgen.Options{
+		Root:           root,
+		ReaderID:       "sales_core/sales_core.order/find_open/sql/postgres",
+		DetailReaderID: "sales_core/sales_core.order_line/find_by_order_from_day/sql/postgres",
+	}
+	if _, err := targetgen.Generate(base); err == nil || !strings.Contains(err.Error(), "order_id") {
+		t.Fatalf("missing detail bindings were accepted or did not name the input: %v", err)
+	}
+	base.DetailInputFromRow = map[string]string{"order_id": "sales.order.order_id"}
+	if _, err := targetgen.Generate(base); err == nil || !strings.Contains(err.Error(), "ordered_on") {
+		t.Fatalf("a missing ordered_on binding was accepted or did not name the input: %v", err)
+	}
+	base.DetailInputFromRow = map[string]string{
+		"order_id":   "sales.order.not_read",
+		"ordered_on": "sales.order.ordered_on",
+	}
+	if _, err := targetgen.Generate(base); err == nil || !strings.Contains(err.Error(), "does not fill") {
+		t.Fatalf("a binding to an unread Attribute was accepted: %v", err)
+	}
+}
+
 // provisionalPaymentListWorkspace copies the reference Workspace and adds a
 // date-filtered open-request Query with its Contract declaration, SQL
 // realization and one numeric Rule. It is a read-only fixture for the list and
@@ -183,6 +210,7 @@ func provisionalPaymentListWorkspace(t *testing.T) string {
         column status -> sales.order.status
         column total_amount -> sales.order.total
         column row_version -> sales.order.version
+        column ordered_on -> sales.order.ordered_on
     }
 }
 `), 0o644); err != nil {
@@ -194,7 +222,8 @@ func provisionalPaymentListWorkspace(t *testing.T) string {
     o.ordered_at,
     o.status,
     o.total_amount,
-    o.row_version
+    o.row_version,
+    o.ordered_on
 FROM public.orders AS o
 WHERE o.ordered_on >= :from
   AND o.status = 'F'

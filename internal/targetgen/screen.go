@@ -3,7 +3,16 @@ package targetgen
 import (
 	"bytes"
 	"fmt"
+	"strings"
 )
+
+// screenDetailLink is the optional link from a list row to another generated
+// reader. Bindings are explicit: each detail input names the list-row
+// Attribute whose value it takes. The display position is never a binding.
+type screenDetailLink struct {
+	Reader   *Reader
+	Bindings map[string]string
+}
 
 // screenHTML is the page the generated application serves at GET /.
 //
@@ -70,9 +79,9 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 {{if .SelectedMissing}}<p class="selected-missing">The selected key is not in this result.</p>{{end}}
 {{if .Rows}}<div class="scroll">
 <table>
-<thead><tr>{{range .Keys}}<th class="key">{{.}}</th>{{end}}<th>row number</th>{{range .Columns}}<th>{{.}}</th>{{end}}{{range .Rules}}<th>{{.}}</th>{{end}}</tr></thead>
+<thead><tr>{{range .Keys}}<th class="key">{{.}}</th>{{end}}<th>row number</th>{{range .Columns}}<th>{{.}}</th>{{end}}{{range .Rules}}<th>{{.}}</th>{{end}}{{if .DetailColumn}}<th>detail</th>{{end}}</tr></thead>
 <tbody>
-{{range .Rows}}<tr{{if .Selected}} class="selected"{{end}}>{{range .Keys}}<td class="key">{{.}}</td>{{end}}<td>{{if .SelectHref}}<a href="{{.SelectHref}}">{{.Position}}</a>{{else}}{{.Position}}{{end}}</td>{{range .Values}}<td>{{.}}</td>{{end}}{{range .Answers}}<td class="answer-{{.State}}">{{.State}}</td>{{end}}</tr>
+{{range .Rows}}<tr{{if .Selected}} class="selected"{{end}}>{{range .Keys}}<td class="key">{{.}}</td>{{end}}<td>{{if .SelectHref}}<a href="{{.SelectHref}}">{{.Position}}</a>{{else}}{{.Position}}{{end}}</td>{{range .Values}}<td>{{.}}</td>{{end}}{{range .Answers}}<td class="answer-{{.State}}">{{.State}}</td>{{end}}{{if $.DetailColumn}}<td>{{if .DetailHref}}<a href="{{.DetailHref}}">Detail</a>{{end}}</td>{{end}}</tr>
 {{end}}</tbody>
 </table>
 </div>
@@ -134,7 +143,7 @@ func screenAttributesFor(reader *Reader) []string {
 // The page reads through the same openReader/readRows/evaluate the JSON routes
 // use: the answer a person sees on the screen is the answer the command line
 // printed, made by the same function rather than by a second renderer.
-func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
+func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPath string, detailLink *screenDetailLink) {
 	// A raw string in the generated file holds the template. The emitter
 	// carries the delimiter separately so the template's own text needs no
 	// escaping.
@@ -151,6 +160,7 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("\tSelectedToken   string\n")
 	b.WriteString("\tSelectedValues  []screenValue\n")
 	b.WriteString("\tSelectedMissing bool\n")
+	b.WriteString("\tDetailColumn    bool\n")
 	b.WriteString("\tCoverage    string\n")
 	b.WriteString("\tCoverageWhy string\n")
 	b.WriteString("\tColumns     []string\n")
@@ -197,6 +207,7 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("\tAnswers     []screenAnswer\n")
 	b.WriteString("\tSelected    bool\n")
 	b.WriteString("\tSelectHref  string\n")
+	b.WriteString("\tDetailHref  string\n")
 	b.WriteString("}\n\n")
 	b.WriteString("// screenAnswer is one Rule's answer for one row. State is the same word\n")
 	b.WriteString("// evaluate returned, so the screen and the command line cannot disagree.\n")
@@ -258,10 +269,35 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("// product's own browse page uses, so a browser adapter observes both the\n")
 	b.WriteString("// same way: a header row of columns, a row number cell, answer cells carrying\n")
 	b.WriteString("// answer-<state>, and a coverage statement.\n")
-	b.WriteString("const screenTemplateSource = " + delim + screenHTML + delim + "\n\n")
+	templateSource := screenHTML
+	if screenPath != "/" {
+		templateSource = strings.Replace(templateSource, `action="/"`, `action="`+screenPath+`"`, 1)
+	}
+	b.WriteString("const screenTemplateSource = " + delim + templateSource + delim + "\n\n")
 	b.WriteString("// screenTemplate is the parsed page. It is parsed once at start so a\n")
 	b.WriteString("// request cannot decide what the page says.\n")
 	b.WriteString("var screenTemplate = template.Must(template.New(\"screen\").Parse(screenTemplateSource))\n\n")
+	if detailLink != nil {
+		b.WriteString("// screenDetailInputs are the second reader's inputs, in declaration order.\n")
+		b.WriteString("var screenDetailInputs = []string{")
+		for i, input := range detailLink.Reader.Inputs {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			b.WriteString(quote(input.Parameter))
+		}
+		b.WriteString("}\n\n")
+		b.WriteString("// screenDetailBindings map each detail input to the list-row Attribute it takes.\n")
+		b.WriteString("var screenDetailBindings = map[string]string{\n")
+		for _, input := range detailLink.Reader.Inputs {
+			source, ok := detailLink.Bindings[input.Parameter]
+			if !ok {
+				continue
+			}
+			fmt.Fprintf(b, "\t%s: %s,\n", quote(input.Parameter), quote(source))
+		}
+		b.WriteString("}\n\n")
+	}
 
 	b.WriteString("// screenPage answers GET / with the rows the declared SQL returns and\n")
 	b.WriteString("// every generated Rule's answer beside them.\n")
@@ -273,7 +309,7 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("// input would either fail with a raw error or, worse, answer fewer rows than\n")
 	b.WriteString("// the request asked for.\n")
 	b.WriteString("func screenPage(w http.ResponseWriter, r *http.Request) {\n")
-	b.WriteString("\tif r.URL.Path != \"/\" {\n")
+	b.WriteString("\tif r.URL.Path != " + quote(screenPath) + " {\n")
 	b.WriteString("\t\thttp.NotFound(w, r)\n")
 	b.WriteString("\t\treturn\n")
 	b.WriteString("\t}\n")
@@ -356,6 +392,9 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("\tdata.Columns = screenAttributes\n")
 	b.WriteString("\tdata.Keys = screenKeyAttributes\n")
 	b.WriteString("\tdata.Rules = screenRules\n")
+	if detailLink != nil {
+		b.WriteString("\tdata.DetailColumn = true\n")
+	}
 	b.WriteString("\tselectedToken := \"\"\n")
 	b.WriteString("\tif raw := r.URL.Query().Get(\"selected\"); raw != \"\" {\n")
 	b.WriteString("\t\tvar parsed map[string]string\n")
@@ -397,7 +436,7 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("\t\t\t\t\t}\n")
 	b.WriteString("\t\t\t\t}\n")
 	b.WriteString("\t\t\t\tlinkQuery.Set(\"selected\", rowToken)\n")
-	b.WriteString("\t\t\t\tpageRow.SelectHref = \"/?\" + linkQuery.Encode()\n")
+	b.WriteString("\t\t\t\tpageRow.SelectHref = " + quote(screenPath+"?") + " + linkQuery.Encode()\n")
 	b.WriteString("\t\t\t\tif selectedToken != \"\" && rowToken == selectedToken {\n")
 	b.WriteString("\t\t\t\t\tpageRow.Selected = true\n")
 	b.WriteString("\t\t\t\t\tmatchedSelection = true\n")
@@ -419,6 +458,25 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("\t\t\t\tdata.SelectedValues = append(data.SelectedValues, screenValue{Attribute: attribute, Value: pageRow.Values[i]})\n")
 	b.WriteString("\t\t\t}\n")
 	b.WriteString("\t\t}\n")
+	if detailLink != nil {
+		b.WriteString("\t\tdetailQuery := url.Values{}\n")
+		b.WriteString("\t\tdetailComplete := true\n")
+		b.WriteString("\t\tfor _, parameter := range screenDetailInputs {\n")
+		b.WriteString("\t\t\tsource, ok := screenDetailBindings[parameter]\n")
+		b.WriteString("\t\t\tif !ok {\n")
+		b.WriteString("\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tcell, ok := row[source]\n")
+		b.WriteString("\t\t\tif !ok || cell == nil {\n")
+		b.WriteString("\t\t\t\tdetailComplete = false\n")
+		b.WriteString("\t\t\t\tbreak\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tdetailQuery.Set(parameter, *cell)\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tif detailComplete && len(detailQuery) != 0 {\n")
+		b.WriteString("\t\t\tpageRow.DetailHref = \"/detail?\" + detailQuery.Encode()\n")
+		b.WriteString("\t\t}\n")
+	}
 	b.WriteString("\t\tanswers, reasons := evaluate(recordOf(row))\n")
 	b.WriteString("\t\tfor _, rule := range screenRules {\n")
 	b.WriteString("\t\t\tstate := answers[rule]\n")
