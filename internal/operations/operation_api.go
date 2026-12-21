@@ -411,16 +411,17 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 	}
 	out.Unresolved = append(out.Unresolved, requestGaps...)
 
+	keyed := map[core.CanonicalID]bool{}
+	for _, field := range contract.BusinessKey {
+		keyed[field.Attribute] = true
+	}
+	var mutableInputNames []string
 	// An update whose writable scope the contract derives also accepts those
 	// attributes. They are optional properties: the contract states which
 	// attributes may change, not which must be sent. An attribute the contract
 	// carries no type for is reported instead of being published as a bare
 	// string.
 	if contract.Kind == "update" && contract.UpdateScope != nil && contract.UpdateScope.Derived {
-		keyed := map[core.CanonicalID]bool{}
-		for _, field := range contract.BusinessKey {
-			keyed[field.Attribute] = true
-		}
 		for _, attributeID := range contract.UpdateScope.Attributes {
 			if fixedAttributes[attributeID] {
 				continue
@@ -438,6 +439,9 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 				continue
 			}
 			field.Required = false
+			if name, named := localNameFor(attributeID); named {
+				mutableInputNames = append(mutableInputNames, string(name))
+			}
 			properties, _, gaps, scopeErr := apiPropertySet([]ContractField{field}, types, values, attributeFacets, true, false, false)
 			if scopeErr != nil {
 				return OperationAPI{}, scopeErr
@@ -449,6 +453,36 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 				requestProperties[name] = schema
 			}
 			out.Unresolved = append(out.Unresolved, gaps...)
+		}
+	}
+	if contract.Kind == "update" {
+		// The generated update entry requires the reserved read-value object
+		// ("expected") for ordinary updates, while a transition may omit it
+		// because its fixed state is bound by the server. Both forms accept it
+		// when mutable inputs are sent. Only client-mutable input names may be
+		// keys; a server-fixed transition input is never offered here.
+		expectedProperties := map[string]any{}
+		for _, name := range mutableInputNames {
+			expectedProperties[name] = map[string]any{"type": "string"}
+		}
+		expected := map[string]any{
+			"type":                 "object",
+			"properties":           expectedProperties,
+			"additionalProperties": false,
+			"description":          "value read before the update for each mutable input sent in this request; a server-fixed transition input is never a key",
+			"x-tei-role":           "read-state",
+		}
+		requestProperties[DeclaredUpdateExpectedField] = expected
+		if contract.Transition == nil {
+			requestRequired = append(requestRequired, DeclaredUpdateExpectedField)
+		}
+		if operationDeclaresVersion(world, core.CanonicalID(contract.Target)) {
+			requestProperties[DeclaredUpdateExpectedVersionField] = map[string]any{
+				"type":        "string",
+				"description": "the business row version read before this update",
+				"x-tei-role":  "read-version",
+			}
+			requestRequired = append(requestRequired, DeclaredUpdateExpectedVersionField)
 		}
 	}
 	// A declared digest guard is a required input the contract names without
@@ -553,6 +587,15 @@ func contractFieldFor(contract OperationContract, attributeID core.CanonicalID) 
 		}
 	}
 	return ContractField{}, false
+}
+
+func operationDeclaresVersion(world ir.World, target core.CanonicalID) bool {
+	for _, mapping := range world.Persistence {
+		if mapping.SemanticData == target && mapping.VersionAttribute != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // apiTitle names the document from the operation, not from a hand-written header.

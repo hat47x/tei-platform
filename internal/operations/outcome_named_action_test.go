@@ -619,6 +619,99 @@ func TestTransitionKeepsClientMutableInputsSeparateFromFixedState(t *testing.T) 
 	}
 }
 
+func outcomeNamedActionVersionedWorld() ir.World {
+	world := outcomeNamedActionOperationWorld()
+	world.Semantics[0].Data[0].Attributes = append(world.Semantics[0].Data[0].Attributes,
+		semantic.Attribute{ID: "sales.order.row_version", Symbol: "rowVersion", TypeRef: "std.integer", Required: true})
+	world.Persistence[0].Columns = append(world.Persistence[0].Columns, persistence.ColumnMapping{
+		Attribute: "sales.order.row_version", Column: "row_version",
+		Storage: persistence.StorageInt64, Nullability: persistence.Required,
+	})
+	world.Persistence[0].VersionAttribute = "sales.order.row_version"
+	return world
+}
+
+// TestUpdateAPIProjectsRequiredReservedFieldsForNormalAndTransition pins the
+// reserved read-value fields in the same closed request schema as the key and
+// mutable inputs. The generated entry requires expected for an ordinary update
+// and expectedVersion whenever a version is declared; a transition may omit
+// expected because its state is server-fixed, but it still requires the version
+// when versioned. The fixed state is never a property or an expected-map key.
+func TestUpdateAPIProjectsRequiredReservedFieldsForNormalAndTransition(t *testing.T) {
+	world := outcomeNamedActionVersionedWorld()
+	for _, id := range []string{
+		"order_entry.update.sales.order",
+		"order_entry.approve_order",
+		"order_entry.cancel_order",
+	} {
+		api, err := BuildOperationAPI(world, "order_entry", core.CanonicalID(id))
+		if err != nil {
+			t.Fatalf("API %s: %v", id, err)
+		}
+		properties := schemaProperties(t, api, id+"Input")
+		expected, ok := properties["expected"].(map[string]any)
+		if !ok || expected["type"] != "object" || expected["additionalProperties"] != false {
+			t.Fatalf("API %s expected schema=%#v", id, properties["expected"])
+		}
+		expectedProperties, ok := expected["properties"].(map[string]any)
+		if !ok {
+			t.Fatalf("API %s expected properties=%#v", id, expected["properties"])
+		}
+		required, _ := schemaObject(t, api, id+"Input")["required"].([]string)
+		isTransition := id != "order_entry.update.sales.order"
+		if containsString(required, "expected") == isTransition {
+			t.Fatalf("API %s required=%v, expected is required only for the ordinary update", id, required)
+		}
+		if _, ok := expectedProperties["status"]; ok == isTransition {
+			t.Fatalf("API %s expected keys=%v, status must be a mutable key only for the ordinary update", id, expectedProperties)
+		}
+		version, ok := properties["expectedVersion"].(map[string]any)
+		if !ok || version["type"] != "string" {
+			t.Fatalf("API %s expectedVersion schema=%#v", id, properties["expectedVersion"])
+		}
+		if !containsString(required, "expectedVersion") {
+			t.Fatalf("API %s required=%v, the versioned operation requires expectedVersion", id, required)
+		}
+	}
+
+	nonVersioned := outcomeNamedActionOperationWorld()
+	api, err := BuildOperationAPI(nonVersioned, "order_entry", "order_entry.update.sales.order")
+	if err != nil {
+		t.Fatalf("non-versioned API: %v", err)
+	}
+	if _, exists := schemaProperties(t, api, "order_entry.update.sales.orderInput")["expectedVersion"]; exists {
+		t.Fatal("a non-versioned update must not publish expectedVersion")
+	}
+
+	for _, id := range []string{"order_entry.approve_order", "order_entry.cancel_order"} {
+		update, err := DeriveDeclaredUpdate(world, "order_entry", core.CanonicalID(id))
+		if err != nil {
+			t.Fatalf("derived update %s: %v", id, err)
+		}
+		if !update.Versioned || len(update.Mutable) != 0 || len(update.FixedInputs) != 1 {
+			t.Fatalf("derived update %s=%+v, reserved fields must not become Mutable", id, update)
+		}
+		for _, reserved := range []string{"expected", "expectedVersion"} {
+			if _, writable := update.Mutable[reserved]; writable {
+				t.Fatalf("derived update %s misread reserved field %s as writable: %+v", id, reserved, update.Mutable)
+			}
+		}
+	}
+	generic, err := DeriveDeclaredUpdate(world, "order_entry", "order_entry.update.sales.order")
+	if err != nil {
+		t.Fatalf("ordinary derived update: %v", err)
+	}
+	if !generic.Versioned || len(generic.FixedInputs) != 0 ||
+		generic.Mutable["status"] != "sales.order.status" {
+		t.Fatalf("ordinary derived update=%+v, want mutable status and no fixed inputs", generic)
+	}
+	for _, reserved := range []string{"expected", "expectedVersion"} {
+		if _, writable := generic.Mutable[reserved]; writable {
+			t.Fatalf("ordinary update misread reserved field %s as writable: %+v", reserved, generic.Mutable)
+		}
+	}
+}
+
 func TestNamedActionsWithUnresolvedTransitionStopBeforeContract(t *testing.T) {
 	for name, mutate := range map[string]func(*application.Pattern){
 		"unknown state attribute": func(pattern *application.Pattern) {
