@@ -11,6 +11,7 @@
 | `xtea_explicit_key.py` | `examples/xtea-lowcode` の作業コピーに明示対応だけを足した前後比較（本体の例は不変） |
 | `resolve.py` | 主キー／一意な代替キー／一意でない代替キー／複合キー全成分／一部欠落／keyless を、導出した期待値と実測で対比 |
 | `generate.py`（`BUILD=1`） | 宣言→生成→生成物のビルド。Rule が無いと生成しない点の切り分けを含む |
+| `db_call.py` | `tei db-call` による TEI 実行（DB関数形）。鍵→一行、0件 |
 | `read_pg.py` | 生成物が実PostgreSQL（使い捨て）で鍵→一行を読む。正例・0件・複数件 |
 
 ## 段別の結果（期待は先に導出し、実測と分けた）
@@ -34,8 +35,11 @@ persistence 宣言（PK・unique）から作った表で、`target-readers` が�
 - 一意でない代替キー: 同じ値の行が2件作れ、宣言済みSQLは**2行を返す**＝一意に解決できない。
 - 複合キー: 全成分で1行。id だけでは2行ある表で、一部成分の読取りは2行になる（宣言段の拒否がこれを実行前に止める）。
 
-### TEI実行
-**未観測。** `tei view` は reference Pattern を読まない（#9287 停止点1）。
+### TEI実行（`tei db-call`、`db_call.py`）
+既存の `tei db-call` は、宣言した Contract Query を TEI 自身の SQL runner と結果写像（read-only transaction）で実行する。実行するのは **DB関数形** の realization だけで、native-sql 形は `no database-function realization is declared` で止まる。そこで A の native-sql 実現を、同じ Contract Query の DB関数形（鍵で1行を返す `sale_api.find_customer`）に置き換えた作業コピーで確かめた（関数の body は DB 側の資産で、TEI は読まない）。
+- 鍵 C-1 → 1行（100-0001）。同名 Hanako の別顧客 C-2 → 別の1行（200-0002）。
+- 未解決の鍵 C-9、表示名 `Hanako`、郵便番号 `100-0001` → 0行。先頭行・表示名・郵便番号で代用しない。
+- 限界: 確かめたのは「宣言した入力→関数引数の写像と結果写像で、鍵から一行を解決する」こと。native-sql 形の SQL 実現と reference Pattern 経由（`tei view`、入口が無い）の TEI 実行は未観測。実行は db-call の CLI 入力で、lookup の選択値から呼ばれたものではない。
 
 ### 生成物実行（実PostgreSQL、`read_pg.py`）
 使い捨てのローカル `postgres:16`（既存イメージ、127.0.0.1:55439、検証後に破棄）。persistence 宣言どおりの表（主キー）と合成 seed。生成物は `tei target … -build` で作ったもの。
@@ -45,13 +49,13 @@ persistence 宣言（PK・unique）から作った表で、`target-readers` が�
 - 複数件: 主キー制約で同じ鍵の2行目は作れない（根拠）。宣言に反する制約なしの表に重複行を作ると、生成物は拒否せず2行とも評価する（一行の保証は DB 制約が担う。`result … one` を生成物は検査しない）。
 - B（別名・別Binding・別物理名）も同じ結果: 鍵 K-1/K-2/K-5、0件（未解決鍵・表示名・郵便番号）、制約なしの表の重複2行まで A と一致（`read_pg.py` は A/B 両方を走らせる）。
 - 限界: 評価した Rule は存在確認であり、lookup の一意性検査ではない。読取りSQLは宣言済みSQLそのもの。
-- **TEI実行の段**: 参照 lookup を TEI 自身が実行する入口は現行に無い（`tei view` は header-detail Pattern のみ。reference Pattern は `…はheader-detailではありません`）。ここは停止点であり、生成物実行を TEI 実行とは数えない。次の最小差分は view に reference Pattern の入口を足すこと（既存契約の拡張なので採否が先）。
+- 生成物実行は TEI 実行に数えない。TEI実行の段は上の `db-call`。reference Pattern 経由（`tei view`）は入口が無く停止点（`…はheader-detailではありません`）。
 
 ## 最初に方針へ届かない箇所と、次の最小差分案
 
 1. **一意性の根拠を宣言検証が見ない**: 一意でない代替キーでも `validate` ok。次の最小差分: lookup／参照Patternが使う key 対応の対象属性に、persistence の primary-key か unique が当たっていなければ警告または拒否する（`CANDIDATE_KEY_NOT_CARRIED_BY_STORAGE` の判定の再利用）。拒否にするかは決める点。
 2. **keyless でも reader は生成対象になる**: reader の宣言・選択が relation の key 対応を見ない。次の最小差分: reader 選択で、その contract query を使う参照Patternの relation が keyless なら、一行特定の読取りとして選ばない（または理由つきで skip）。契約変更を伴うので、方針の採否が先。
 3. **一行の保証が生成物に無い**: 次の最小差分: contract query の `result … one` を生成物の読取りが検査し、2行目で拒否する（0件は現状どおり）。新しい実行機構ではなく既存の reader 生成への追加。
-4. **TEI実行の入口**: `tei view` に reference Pattern を足す（上記）。
+4. **TEI実行の入口**: `tei db-call` を native-sql 形にも広げるか、`tei view` に reference Pattern を足す（どちらも既存契約の拡張。採否が先）。
 
 いずれも #9290 の差分には混ぜていない。保存・複数項目コピー・外部サービスは対象外。
