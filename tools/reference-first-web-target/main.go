@@ -223,6 +223,7 @@ func runCombinedWebTargetWithHost(ctx context.Context, wiring webHostWiring, arg
 		readScenario    readScenarioRunner
 		commandScenario commandScenarioRunner
 		options         []webTargetOption
+		commandEffect   func(context.Context, string, string) error
 	)
 	switch appID {
 	case core.MustCanonicalID("order_entry"):
@@ -282,6 +283,7 @@ func runCombinedWebTargetWithHost(ctx context.Context, wiring webHostWiring, arg
 			hostEffect = wiring.hostEffect
 		}
 		command.hostEffect = hostBoundEffect(ctx, hostEffect)
+		commandEffect = command.hostEffect
 		command.submitStore = submitStore
 		// The read endpoint and the Command's validation must use the same
 		// selected read source. A future PostgreSQL-backed read must never
@@ -303,7 +305,7 @@ func runCombinedWebTargetWithHost(ctx context.Context, wiring webHostWiring, arg
 			return fmt.Errorf("-declared-update-config is available only for order_entry")
 		}
 		declared, err := buildDeclaredUpdateWiring(
-			*declaredUpdateConfig, appID, loaded, *workspacePath, *legacyUsers, *legacyAuthz, wiring.readDatabase,
+			*declaredUpdateConfig, appID, loaded, *workspacePath, *legacyUsers, *legacyAuthz, wiring.readDatabase, commandEffect,
 		)
 		if err != nil {
 			return fmt.Errorf("DECLARED_UPDATE_CONFIG_INVALID: %w", err)
