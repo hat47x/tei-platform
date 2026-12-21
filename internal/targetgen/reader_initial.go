@@ -4,9 +4,76 @@ import (
 	"fmt"
 	"strings"
 
+	"tei/internal/application"
 	"tei/internal/syntax"
 	"tei/internal/workspace"
 )
+
+// bindReaderInputInitials connects one browse Application Pattern's Filter
+// initial values to the generated screen's reader inputs. The binding is
+// explicit and screen-level: only Filter.Parameter matching ReaderInput.Input
+// is used. The Query SQL realization and other consumers of the Query carry no
+// initial value and are not changed by this option.
+func bindReaderInputInitials(loaded workspace.Result, reader *Reader, patternID string) error {
+	patternID = strings.TrimSpace(patternID)
+	if patternID == "" {
+		return nil
+	}
+	if reader == nil {
+		return fmt.Errorf("initial filter pattern %s needs a primary reader", patternID)
+	}
+	var pattern *application.Pattern
+	for _, app := range loaded.World.Applications {
+		for i := range app.Patterns {
+			if string(app.Patterns[i].ID) != patternID {
+				continue
+			}
+			if pattern != nil {
+				return fmt.Errorf("initial filter pattern %s is declared more than once", patternID)
+			}
+			pattern = &app.Patterns[i]
+		}
+	}
+	if pattern == nil {
+		return fmt.Errorf("initial filter pattern %s is not a declared application pattern", patternID)
+	}
+	if pattern.Kind != application.PatternBrowse {
+		return fmt.Errorf("initial filter pattern %s is %s, not browse", patternID, pattern.Kind)
+	}
+	bound := 0
+	for _, filter := range pattern.Filters {
+		if filter.Initial == nil {
+			continue
+		}
+		if filter.Parameter == "" {
+			return fmt.Errorf("initial filter pattern %s filter %s has no parameter to bind", patternID, filter.Attribute)
+		}
+		var matches []int
+		for i, input := range reader.Inputs {
+			if input.Input == filter.Parameter {
+				matches = append(matches, i)
+			}
+		}
+		if len(matches) == 0 {
+			return fmt.Errorf("initial filter pattern %s filter %s names parameter %q, which reader %s does not take as an input", patternID, filter.Attribute, filter.Parameter, reader.ID)
+		}
+		if len(matches) != 1 {
+			return fmt.Errorf("initial filter pattern %s filter %s names parameter %q %d times in reader %s; the screen binding needs one input", patternID, filter.Attribute, filter.Parameter, len(matches), reader.ID)
+		}
+		index := matches[0]
+		if reader.Inputs[index].Initial != nil {
+			return fmt.Errorf("initial filter pattern %s binds reader %s input %s more than once", patternID, reader.ID, filter.Parameter)
+		}
+		// The Filter owns the initial value; the generated reader only takes a
+		// copy for the screen's display. The Query mapping is not changed.
+		reader.Inputs[index].Initial = filter.Initial
+		bound++
+	}
+	if bound == 0 {
+		return fmt.Errorf("initial filter pattern %s declares no Filter initial values", patternID)
+	}
+	return nil
+}
 
 // validateReaderInputInitials checks the two Settings an input's Draft initial
 // declaration names. The generator resolves the declaration only; the generated

@@ -93,44 +93,6 @@ func TestParseContractQuerySQLRealizationRejectsDuplicatePhysicalParameter(t *te
 	}
 }
 
-func TestParseContractQuerySQLRealizationKeepsAnOptionalSettingsInitialExplicit(t *testing.T) {
-	src := `contract-query-sql-realization {
-    database sales_core
-    contract sales_core.order
-    query find_open
-    sql postgres { select * from public.orders where ordered_on >= :from }
-    input from -> from initial date businessDate minus fromOffsetDays
-    result { column order_id -> sales.order.order_id }
-}`
-
-	authoring, err := NewParser(src).ParseContractQuerySQLRealizationAuthoring()
-	if err != nil {
-		t.Fatalf("initial setting reference was not parsed: %v", err)
-	}
-	if len(authoring.Value.Inputs) != 1 {
-		t.Fatalf("inputs=%#v", authoring.Value.Inputs)
-	}
-	initial := authoring.Value.Inputs[0].Initial
-	if initial == nil || initial.DateSetting != "businessDate" || initial.SubtractDaysSetting != "fromOffsetDays" {
-		t.Fatalf("initial=%#v, want date businessDate minus fromOffsetDays", initial)
-	}
-}
-
-func TestParseContractQuerySQLRealizationRejectsAnIncompleteSettingsInitial(t *testing.T) {
-	src := `contract-query-sql-realization {
-    database sales_core
-    contract sales_core.order
-    query find_open
-    sql postgres { select * from public.orders where ordered_on >= :from }
-    input from -> from initial businessDate
-    result { column order_id -> sales.order.order_id }
-}`
-
-	if _, err := NewParser(src).ParseContractQuerySQLRealizationAuthoring(); err == nil {
-		t.Fatal("an initial without date and minus setting was accepted")
-	}
-}
-
 func TestParseContractQuerySQLRealizationDoesNotAcceptProviderAsTargetIdentity(t *testing.T) {
 	src := `contract-query-sql-realization {
     database master_data

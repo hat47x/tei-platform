@@ -3,6 +3,7 @@ package targetgen_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"net/http"
 	"os"
 	"os/exec"
@@ -43,18 +44,51 @@ func defaultFromSettingsWorkspace(t *testing.T) string {
 		t.Fatal(err)
 	}
 
-	realizationPath := filepath.Join(root, "databases", "sales-core", "query-realizations", "order-find-open.tei")
-	text, err := os.ReadFile(realizationPath)
-	if err != nil {
+	// The initial value is declared and owned by an application browse Filter.
+	// Its Query is the application-layer entry (the same input name and type as
+	// the Contract Query reader); targetgen receives an explicit screen binding
+	// to this pattern and does not put the initial on the SQL realization.
+	applicationDir := filepath.Join(root, "applications", "order-entry")
+	queryDir := filepath.Join(applicationDir, "queries")
+	patternDir := filepath.Join(applicationDir, "patterns")
+	if err := os.WriteFile(filepath.Join(queryDir, "find_open.tei"), []byte(`query order_entry.find_open {
+    input from std.date
+    datasource sales
+    sql postgres file "find_open.sql"
+    result {
+        column order_id -> sales.order.order_id
+        column customer_id -> sales.order.customer_id
+        column ordered_at -> sales.order.ordered_at
+        column status -> sales.order.status
+        column total_amount -> sales.order.total
+        column row_version -> sales.order.version
+        column ordered_on -> sales.order.ordered_on
+    }
+}
+`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	const inputLine = "    input from -> from\n"
-	if strings.Count(string(text), inputLine) != 1 {
-		t.Fatalf("the order list realization lacks exactly one input line:\n%s", text)
+	if err := os.WriteFile(filepath.Join(queryDir, "find_open.sql"), []byte(`SELECT
+    o.order_id,
+    o.customer_id,
+    o.ordered_at,
+    o.status,
+    o.total_amount,
+    o.row_version,
+    o.ordered_on
+FROM public.orders AS o
+WHERE o.ordered_on >= :from
+  AND o.status = 'open'
+ORDER BY o.ordered_on DESC, o.order_id ASC
+`), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	text = []byte(strings.Replace(string(text), inputLine,
-		"    input from -> from initial date businessDate minus fromOffsetDays\n", 1))
-	if err := os.WriteFile(realizationPath, text, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(patternDir, "find-open.tei"), []byte(`pattern order_entry.find_open browse {
+    data sales.order
+    query order_entry.find_open
+    filter sales.order.ordered_on { ge } parameter from initial date businessDate minus fromOffsetDays
+}
+`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return root
@@ -111,14 +145,8 @@ func generatedFile(t *testing.T, app targetgen.Application, path string) string 
 	return ""
 }
 
-// TestTheListScreenShowsItsSettingsDerivedDefaultAndKeepsExplicitFrom is the
-// implementation counterpart of the #6070 acceptance observation. Its expected
-// dates are decided by hand: 2032-03-14 minus 365 days is 2031-03-15.
-//
-// The screen's initial GET is still unsearched. Only an explicit search reaches
-// the Query, and its from is passed unchanged, including at the >= boundary.
-// The two environment settings are deployment inputs, not arguments to SQL.
-func TestTheListScreenShowsItsSettingsDerivedDefaultAndKeepsExplicitFrom(t *testing.T) {
+func seedDefaultFromOrders(t *testing.T) *sql.DB {
+	t.Helper()
 	db := realReaderDatabase(t)
 	if _, err := db.Exec(`drop table if exists public.order_lines`); err != nil {
 		t.Fatal(err)
@@ -148,11 +176,24 @@ func TestTheListScreenShowsItsSettingsDerivedDefaultAndKeepsExplicitFrom(t *test
 		('R-703', 13, '2031-04-20T00:00:00Z', 'closed', 6200.00, '2031-04-20', 9)`); err != nil {
 		t.Fatalf("seed the order rows: %v", err)
 	}
+	return db
+}
+
+// TestTheListScreenShowsItsSettingsDerivedDefaultAndKeepsExplicitFrom is the
+// implementation counterpart of the #6070 acceptance observation. Its expected
+// dates are decided by hand: 2032-03-14 minus 365 days is 2031-03-15.
+//
+// The screen's initial GET is still unsearched. Only an explicit search reaches
+// the Query, and its from is passed unchanged, including at the >= boundary.
+// The two environment settings are deployment inputs, not arguments to SQL.
+func TestTheListScreenShowsItsSettingsDerivedDefaultAndKeepsExplicitFrom(t *testing.T) {
+	db := seedDefaultFromOrders(t)
 
 	root := defaultFromSettingsWorkspace(t)
 	app, err := targetgen.Generate(targetgen.Options{
-		Root:     root,
-		ReaderID: "sales_core/sales_core.order/find_open/sql/postgres",
+		Root:                 root,
+		ReaderID:             "sales_core/sales_core.order/find_open/sql/postgres",
+		InitialFilterPattern: "order_entry.find_open",
 	})
 	if err != nil {
 		t.Fatalf("generate the default-from screen: %v", err)
@@ -328,5 +369,157 @@ func TestTheListScreenShowsItsSettingsDerivedDefaultAndKeepsExplicitFrom(t *test
 	restartedInitial, status := getScreen(t, "http://"+restartAddr+"/")
 	if status != http.StatusOK || !strings.Contains(restartedInitial, `<input name="from" value="2032-03-13" required>`) {
 		t.Fatalf("the restarted server did not read its new setting: %d\n%s", status, restartedInitial)
+	}
+}
+
+// TestFilterInitialBindingChangesOnlyTheScreenConsumer is the controlled
+// comparison requested for #9299's adoption review. Both binaries are
+// generated from the same Workspace, the same ReaderID and the same SQL
+// Query. Only the explicit InitialFilterPattern screen binding differs.
+//
+// The non-screen consumers (the generated -read CLI and the JSON /read route)
+// must be identical: no Settings are needed, no default fills a missing from,
+// and an explicit from returns the same body. The screen alone displays the
+// Filter initial, and only the binary with the explicit screen binding needs
+// the deployment Settings at -serve startup.
+func TestFilterInitialBindingChangesOnlyTheScreenConsumer(t *testing.T) {
+	seedDefaultFromOrders(t)
+	root := defaultFromSettingsWorkspace(t)
+	const readerID = "sales_core/sales_core.order/find_open/sql/postgres"
+
+	bound, err := targetgen.Generate(targetgen.Options{
+		Root:                 root,
+		ReaderID:             readerID,
+		InitialFilterPattern: "order_entry.find_open",
+	})
+	if err != nil {
+		t.Fatalf("generate the explicitly bound screen: %v", err)
+	}
+	control, err := targetgen.Generate(targetgen.Options{Root: root, ReaderID: readerID})
+	if err != nil {
+		t.Fatalf("generate the same reader without the screen binding: %v", err)
+	}
+	// The Filter declaration is in both Workspaces. Only the explicit screen
+	// binding carries it to the generated reader; the control Query stays
+	// untouched even though the Workspace declares the Filter initial.
+	if strings.Contains(generatedFile(t, control, "reader.go"), "readerInputInitials") {
+		t.Fatal("the Filter initial reached the reader without the explicit screen binding")
+	}
+
+	boundBinary := defaultFromBinary(t, bound)
+	controlBinary := defaultFromBinary(t, control)
+	dsn := os.Getenv("TEI_TEST_POSTGRES_DSN")
+
+	runRead := func(binary string, withSettings bool, arguments ...string) (string, string, error) {
+		cmd := exec.Command(binary, append([]string{"-read"}, arguments...)...)
+		env := envWithout(os.Environ(), "BUSINESSDATE", "FROMOFFSETDAYS")
+		if withSettings {
+			env = append(env, "BUSINESSDATE="+defaultFromBusinessDate, "FROMOFFSETDAYS=365")
+		}
+		cmd.Env = append(env, "TEI_TARGET_PG_DSN="+dsn)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		err := cmd.Run()
+		return stdout.String(), stderr.String(), err
+	}
+
+	// The explicit -read CLI does not need either deployment Setting. Both
+	// binaries use the same Query and print the same answer rows for the same
+	// explicit from: the initial value did not become a Query input default.
+	boundOut, boundErr, err := runRead(boundBinary, false, "from="+defaultFromBoundaryDay)
+	if err != nil || boundErr != "" {
+		t.Fatalf("the screen-bound binary's -read needed Settings or failed: %v\n%s", err, boundErr)
+	}
+	controlOut, controlErr, err := runRead(controlBinary, false, "from="+defaultFromBoundaryDay)
+	if err != nil || controlErr != "" {
+		t.Fatalf("the control binary's -read failed: %v\n%s", err, controlErr)
+	}
+	if strings.TrimSpace(boundOut) == "" {
+		t.Fatal("the explicit -read returned no answer rows")
+	}
+	if boundOut != controlOut {
+		t.Fatalf("the initial declaration changed the explicit -read result:\nbound:\n%s\ncontrol:\n%s", boundOut, controlOut)
+	}
+
+	// Even when the deployment Settings are present, omitting from on the CLI
+	// is refused in both binaries. The initial value is not applied there.
+	boundMissingOut, boundMissingErr, boundMissingRun := runRead(boundBinary, true)
+	controlMissingOut, controlMissingErr, controlMissingRun := runRead(controlBinary, true)
+	if boundMissingRun == nil || controlMissingRun == nil {
+		t.Fatalf("missing from on -read was accepted: bound=%v control=%v", boundMissingRun, controlMissingRun)
+	}
+	for _, stderr := range []string{boundMissingErr, controlMissingErr} {
+		if !strings.Contains(stderr, `needs the input "from"`) {
+			t.Fatalf("-read without from did not report the missing Query input:\n%s", stderr)
+		}
+	}
+	if boundMissingOut != controlMissingOut || boundMissingErr != controlMissingErr {
+		t.Fatalf("the initial declaration changed the missing -read result:\nbound out=%q err=%q\ncontrol out=%q err=%q",
+			boundMissingOut, boundMissingErr, controlMissingOut, controlMissingErr)
+	}
+
+	startServer := func(binary string, withSettings bool) (string, func()) {
+		addr := freeAddress(t)
+		cmd := exec.Command(binary, "-serve")
+		env := envWithout(os.Environ(), "BUSINESSDATE", "FROMOFFSETDAYS")
+		if withSettings {
+			env = append(env, "BUSINESSDATE="+defaultFromBusinessDate, "FROMOFFSETDAYS=365")
+		}
+		cmd.Env = append(env, "TEI_TARGET_ADDR="+addr, "TEI_TARGET_PG_DSN="+dsn)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		if err := cmd.Start(); err != nil {
+			t.Fatalf("start the generated server: %v", err)
+		}
+		stop := func() {
+			_ = cmd.Process.Kill()
+			_, _ = cmd.Process.Wait()
+		}
+		t.Cleanup(stop)
+		if err := waitForServer(addr, 20*time.Second); err != nil {
+			stop()
+			t.Fatalf("the generated server did not answer: %v\n%s", err, stderr.String())
+		}
+		return addr, stop
+	}
+
+	// Without the explicit screen binding the same Query's JSON/screen app
+	// starts without any deployment Settings, and its form has no initial.
+	controlNoSettingsAddr, stopControlNoSettings := startServer(controlBinary, false)
+	controlInitial, controlStatus := getScreen(t, "http://"+controlNoSettingsAddr+"/")
+	if controlStatus != http.StatusOK || !strings.Contains(controlInitial, `<input name="from" value="" required>`) {
+		t.Fatalf("the unbound control screen unexpectedly got a settings initial: %d\n%s", controlStatus, controlInitial)
+	}
+	stopControlNoSettings()
+
+	// With Settings present, the control still has an empty form: only the
+	// explicit screen binding may consume the Filter initial.
+	boundAddr, _ := startServer(boundBinary, true)
+	controlAddr, _ := startServer(controlBinary, true)
+	controlInitialWithSettings, controlStatus := getScreen(t, "http://"+controlAddr+"/")
+	if controlStatus != http.StatusOK || !strings.Contains(controlInitialWithSettings, `<input name="from" value="" required>`) {
+		t.Fatalf("Settings alone filled the unbound control form: %d\n%s", controlStatus, controlInitialWithSettings)
+	}
+	boundInitial, boundStatus := getScreen(t, "http://"+boundAddr+"/")
+	if boundStatus != http.StatusOK || !strings.Contains(boundInitial, `<input name="from" value="`+defaultFromBoundaryDay+`" required>`) {
+		t.Fatalf("the explicitly bound screen lost its Filter initial: %d\n%s", boundStatus, boundInitial)
+	}
+
+	// The JSON read route is a non-screen consumer of the same Query. With an
+	// explicit from it must return the same response in both binaries, and
+	// without from it must refuse rather than apply the screen initial.
+	boundRead, boundStatus := getScreen(t, "http://"+boundAddr+"/read?from="+defaultFromBoundaryDay)
+	controlRead, controlStatus := getScreen(t, "http://"+controlAddr+"/read?from="+defaultFromBoundaryDay)
+	if boundStatus != http.StatusOK || controlStatus != http.StatusOK {
+		t.Fatalf("explicit /read failed: bound=%d control=%d\n%s\n%s", boundStatus, controlStatus, boundRead, controlRead)
+	}
+	if boundRead != controlRead || !strings.Contains(boundRead, "sales.order.total_positive") {
+		t.Fatalf("/read differed with the screen initial:\nbound:\n%s\ncontrol:\n%s", boundRead, controlRead)
+	}
+	boundMissingRead, boundReadStatus := getScreen(t, "http://"+boundAddr+"/read")
+	controlMissingRead, controlReadStatus := getScreen(t, "http://"+controlAddr+"/read")
+	if boundReadStatus != http.StatusBadGateway || controlReadStatus != http.StatusBadGateway || boundMissingRead != controlMissingRead {
+		t.Fatalf("/read without from was changed by the initial: bound=%d %q control=%d %q",
+			boundReadStatus, boundMissingRead, controlReadStatus, controlMissingRead)
 	}
 }
