@@ -77,12 +77,21 @@ func normalStartWorkspace(t *testing.T) string {
 		}
 	}
 	edit("semantic/sales/order.tei", "    attribute shippedOn type std.date\n}", "    attribute shippedOn type std.date\n    attribute version type std.integer\n}")
+	edit("semantic/sales/order.tei",
+		"    attribute orderedOn type std.date\n    relation customer",
+		"    attribute orderedOn type std.date\n    attribute version type std.integer\n    relation customer")
 	edit("databases/sales-core/persistence/order-line.tei",
 		"    column sales.order_line.shipped_on -> shipped_on storage date optional\n",
 		"    column sales.order_line.shipped_on -> shipped_on storage date optional\n    column sales.order_line.version -> row_version storage int64 required\n")
 	edit("databases/sales-core/persistence/order-line.tei",
 		"    primary-key sales.order_line.order_line_id\n",
 		"    primary-key sales.order_line.order_line_id\n    version sales.order_line.version\n")
+	edit("databases/sales-core/persistence/order.tei",
+		"    column sales.order.ordered_on -> ordered_on storage date optional\n",
+		"    column sales.order.ordered_on -> ordered_on storage date optional\n    column sales.order.version -> row_version storage int64 required\n")
+	edit("databases/sales-core/persistence/order.tei",
+		"    primary-key sales.order.order_id\n",
+		"    primary-key sales.order.order_id\n    version sales.order.version\n")
 	edit("databases/sales-core/query-realizations/order-line-find-by-order.tei",
 		"        column shipped_on -> sales.order_line.shipped_on\n",
 		"        column shipped_on -> sales.order_line.shipped_on\n        column row_version -> sales.order_line.version\n")
@@ -162,7 +171,7 @@ func normalStartLineTables(t *testing.T, db *sql.DB) {
 	t.Helper()
 	for _, statement := range []string{
 		`drop table if exists public.order_lines`, `drop table if exists public.orders`,
-		`create table public.orders (order_id bigint primary key, customer_id bigint not null, ordered_at timestamptz not null, status varchar not null, total_amount numeric not null, external_id varchar, ordered_on date)`,
+		`create table public.orders (order_id bigint primary key, customer_id bigint not null, ordered_at timestamptz not null, status varchar not null, total_amount numeric not null, external_id varchar, ordered_on date, row_version bigint not null default 1)`,
 		`create table public.order_lines (order_line_id bigint primary key, order_id bigint not null, line_number bigint not null, item_code varchar not null, quantity numeric not null, unit_price numeric not null, shipped_on date, row_version bigint not null default 1)`,
 	} {
 		if _, err := db.Exec(statement); err != nil {
@@ -200,7 +209,7 @@ func normalStartSnapshot(t *testing.T, db *sql.DB) []string {
 		out = append(out, line)
 	}
 	rows.Close()
-	orders, err := db.Query(`select 'order|'||order_id||'|'||status||'|'||total_amount::numeric(12,2) from public.orders order by order_id`)
+	orders, err := db.Query(`select 'order|'||order_id||'|'||status||'|'||total_amount::numeric(12,2)||'|v'||row_version from public.orders order by order_id`)
 	if err != nil {
 		t.Fatal(err)
 	}
