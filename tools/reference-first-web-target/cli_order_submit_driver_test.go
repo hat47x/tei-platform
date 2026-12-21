@@ -10,6 +10,7 @@ import (
 	"strconv"
 
 	"tei/internal/security/effectcommit/submit"
+	operationresultdisplay "tei/tools/reference-operation-result-display"
 )
 
 // cliOrderRun is a TEST-ONLY, in-process stand-in for a second consumer of the
@@ -29,10 +30,10 @@ import (
 //
 //	0 committed    "submitted order N operation=ID"
 //	0 replayed     "already submitted order N operation=ID"
-//	3 not-committed "not submitted order N (denied|resource-conflict)"
+//	3 not-committed "not submitted order N (denied|resource-conflict); <next action>"
 //	4 uncertain    "unconfirmed order N; run lookup-order N"
-//	5 failed       "failed order N"
-//	6 not-recorded "no record for order N"
+//	5 failed       "failed order N; inspect the result with lookup-order N"
+//	6 not-recorded "no record for order N; inspect the order before retrying"
 //	2 usage error  "usage: submit-order <id> | lookup-order <id>"
 const (
 	cliExitOK             = 0
@@ -88,6 +89,12 @@ func cliOrderRun(ctx context.Context, caller submit.Caller, args []string, stdou
 		fmt.Fprintf(stdout, "failed order %d\n", id)
 		return cliExitFailed
 	}
+	// This CLI has an actual lookup-order entry and reaches it with the same
+	// grant source as the submit; the operation ID comes from the Outcome.
+	view, _ := operationresultdisplay.Classify(operationresultdisplay.Evidence{
+		Outcome:         &out,
+		LookupAvailable: true,
+	})
 	switch out.Disposition {
 	case submit.Committed:
 		fmt.Fprintf(stdout, "submitted order %d operation=%s\n", id, out.OperationID)
@@ -96,16 +103,31 @@ func cliOrderRun(ctx context.Context, caller submit.Caller, args []string, stdou
 		fmt.Fprintf(stdout, "already submitted order %d operation=%s\n", id, out.OperationID)
 		return cliExitOK
 	case submit.NotCommitted:
-		fmt.Fprintf(stdout, "not submitted order %d (%s)\n", id, out.Status)
+		suffix := ""
+		switch view.Action {
+		case operationresultdisplay.ActionRereadTargetThenNewOperation:
+			suffix = "; re-read the order before a new operation"
+		case operationresultdisplay.ActionReviewReason:
+			suffix = "; review the reason before retrying"
+		}
+		fmt.Fprintf(stdout, "not submitted order %d (%s)%s\n", id, out.Status, suffix)
 		return cliExitNotCommitted
 	case submit.Uncertain:
 		fmt.Fprintf(stdout, "unconfirmed order %d; run lookup-order %d\n", id, id)
 		return cliExitUncertain
 	case submit.NotRecorded:
-		fmt.Fprintf(stdout, "no record for order %d\n", id)
+		suffix := ""
+		if view.Action == operationresultdisplay.ActionRereadTarget {
+			suffix = "; inspect the order before retrying"
+		}
+		fmt.Fprintf(stdout, "no record for order %d%s\n", id, suffix)
 		return cliExitNotRecorded
 	default:
-		fmt.Fprintf(stdout, "failed order %d\n", id)
+		if view.Action == operationresultdisplay.ActionLookupOperation {
+			fmt.Fprintf(stdout, "failed order %d; inspect the result with lookup-order %d\n", id, id)
+		} else {
+			fmt.Fprintf(stdout, "failed order %d\n", id)
+		}
 		return cliExitFailed
 	}
 }
