@@ -305,7 +305,7 @@ func runCombinedWebTargetWithHost(ctx context.Context, wiring webHostWiring, arg
 			return fmt.Errorf("-declared-update-config is available only for order_entry")
 		}
 		declared, err := buildDeclaredUpdateWiring(
-			*declaredUpdateConfig, appID, loaded, *workspacePath, *legacyUsers, *legacyAuthz, wiring.readDatabase, commandEffect,
+			*declaredUpdateConfig, appID, loaded, *workspacePath, *legacyUsers, *legacyAuthz, wiring.readDatabase, commandEffect, nil,
 		)
 		if err != nil {
 			return fmt.Errorf("DECLARED_UPDATE_CONFIG_INVALID: %w", err)

@@ -51,6 +51,12 @@ type DeclaredUpdateHandler struct {
 	Invoker command.Invoker
 	// Revision is the Workspace revision this Host executes.
 	Revision string
+	// GuardExpected is set by the Host after evaluating Transition.Requires
+	// against the stored row through the existing validationread/evaluator. It
+	// maps each stored attribute the guards read to the value that was read;
+	// a nil value is SQL NULL. A nil map with a non-empty Requires means the
+	// Host has not evaluated the guards, and the handler refuses the write.
+	GuardExpected map[string]*string
 }
 
 func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -103,8 +109,12 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 			invalid("TRANSITION_UNRESOLVED", "the named action declares no complete source/target transition")
 			return
 		}
-		if len(u.Transition.Requires) != 0 {
-			invalid("TRANSITION_GUARD_UNRESOLVED", "the declared transition requires validations that the existing Command/Store boundary does not evaluate")
+		if len(u.Transition.Requires) != 0 && h.GuardExpected == nil {
+			invalid("TRANSITION_GUARD_UNRESOLVED", "the declared transition requires validations that have not been evaluated against the stored row")
+			return
+		}
+		if len(u.Transition.Requires) == 0 && len(h.GuardExpected) != 0 {
+			invalid("TRANSITION_GUARD_UNRESOLVED", "stored guard expectations are supplied for a transition with no declared guard")
 			return
 		}
 		if len(u.FixedInputs) != 1 {
@@ -209,11 +219,39 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		}
 		inputs["expected_version"] = version
 	}
+	// Every stored attribute the guards read joins the same UPDATE condition.
+	// The value is typed: nil is SQL NULL, "" is an empty string. When the
+	// caller already stated an expectation for the same attribute through its
+	// changed input, an equal value is one condition; a different value is
+	// refused instead of dropping either statement.
+	var guardExpected map[string]*string
+	if u.Transition != nil && len(u.Transition.Requires) != 0 {
+		guardExpected = map[string]*string{}
+		for _, attribute := range u.TransitionGuardReads {
+			value, provided := h.GuardExpected[string(attribute)]
+			if !provided {
+				invalid("TRANSITION_GUARD_UNRESOLVED", "the Host did not state the stored value the guard reads for "+string(attribute))
+				return
+			}
+			if prior, supplied := inputs["expected:"+string(attribute)]; supplied {
+				if value == nil || prior != *value {
+					invalid("TRANSITION_GUARD_EXPECTATION_CONFLICT", "the caller's expected value for "+string(attribute)+" differs from the stored value the guard was evaluated on")
+					return
+				}
+				continue
+			}
+			guardExpected[string(attribute)] = value
+		}
+		if len(guardExpected) == 0 {
+			guardExpected = nil
+		}
+	}
 	_, err := h.Invoker.Invoke(r.Context(), command.Request{
-		Application: core.CanonicalID(u.Application),
-		Pattern:     core.CanonicalID(u.Pattern),
-		Capability:  core.CanonicalID(u.Capability),
-		Inputs:      inputs,
+		Application:   core.CanonicalID(u.Application),
+		Pattern:       core.CanonicalID(u.Pattern),
+		Capability:    core.CanonicalID(u.Capability),
+		Inputs:        inputs,
+		ExpectedState: guardExpected,
 	})
 	var conflict *saveunit.ExpectedStateConflict
 	switch {
