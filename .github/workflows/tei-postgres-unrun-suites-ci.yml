@@ -726,10 +726,10 @@ jobs:
           # real database through the generic save mechanism, and the CLI entry
           # that selects this store (-postgres-store). The database name is
           # confirmed before any DDL.
-          # BEGIN generated: ci-selection run "^TestPostgresDataExecutorAgainstIsolatedPostgres$"
-          go test -count=1 -v -timeout 10m -run '^TestPostgresDataExecutorAgainstIsolatedPostgres$' \
+          # BEGIN generated: ci-selection run "^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestPostgresDataExecutorAgainstIsolatedPostgres$"
+          go test -count=1 -v -timeout 10m -run '^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestPostgresDataExecutorAgainstIsolatedPostgres$' \
             ./internal/command | tee -a "$log"
-          # END generated: ci-selection run "^TestPostgresDataExecutorAgainstIsolatedPostgres$"
+          # END generated: ci-selection run "^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestPostgresDataExecutorAgainstIsolatedPostgres$"
           # The foreign key's delete and update actions must be read back from the
           # catalog, compared with the declaration, and a delete-action change
           # must be planned and applied. The update-time action has no
@@ -1158,6 +1158,7 @@ jobs:
             'TestB2UnitOfWorkBeginRefusesMissingAndNilTransactions'
             'TestB3AnUnclassifiedAdapterFailureIsUncertainAndStopsAnOptionalGuard'
             'TestCLIAppliesADeclaredEffectToRealPostgres'
+            'TestCommandVersionAndStatePreconditionsReachRealPostgres'
             'TestConnectionTargetSelectsBeforeReadingSecrets'
             'TestConnectionTargetSiblingInstances'
             'TestCrossDBConstraintClassificationAgrees'
