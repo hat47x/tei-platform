@@ -507,6 +507,18 @@ func businessDateOf(plan applicationview.CommandPlan, period applicationview.Com
 func (i Invoker) execute(ctx context.Context, request Request, plan applicationview.CommandPlan) (Result, error) {
 	result, err := i.Executor.Execute(ctx, request)
 	if err != nil {
+		// A refusal of the expected-state or business-version input is a
+		// deterministic precondition error, not an uncertain Provider write.
+		// Keep it a non-retryable INVALID_COMMAND_INPUT instead of the
+		// technical, retryable COMMAND_EXECUTION_FAILED wrapper below.
+		var inputErr *expectedInputError
+		if errors.As(err, &inputErr) {
+			return Result{}, &ExecutionError{
+				Code:    "INVALID_COMMAND_INPUT",
+				Message: inputErr.Error(),
+				Cause:   err,
+			}
+		}
 		// A Provider that cannot tell whether its write landed reports an
 		// unknown effect. Preserve that marker across the boundary so the
 		// lifecycle does not record the call as a clean rejection.
