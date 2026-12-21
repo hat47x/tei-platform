@@ -176,6 +176,9 @@ type APIOperationRef struct {
 	// with its reason instead of being omitted, so a reader cannot mistake
 	// "no writable attribute was derived" for "everything may change".
 	UpdateScope *UpdateScope `json:"updateScope,omitempty"`
+	// FixedInputs are server-bound values. They are not request properties:
+	// a generated client cannot choose their value or publish a free target.
+	FixedInputs []FixedInput `json:"fixedInputs,omitempty"`
 	// Transition is the declared source state, fixed target state and extra
 	// validation rules of a named action. It is absent for an ordinary update.
 	Transition *application.Transition `json:"transition,omitempty"`
@@ -326,6 +329,7 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 			Binding:           contract.Binding,
 			Basis:             contract.Basis,
 			UpdateScope:       contract.UpdateScope,
+			FixedInputs:       contract.FixedInputs,
 			Transition:        contract.Transition,
 			DetailSet:         contract.DetailSet,
 			Rules:             contract.Rules,
@@ -383,7 +387,18 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 	}
 	out.XTeiOperation.BusinessKey = businessKey
 
-	requestProperties, requestRequired, requestGaps, err := apiPropertySet(contract.Inputs, types, values, attributeFacets, true, true, proposeInitial)
+	fixedAttributes := map[core.CanonicalID]bool{}
+	for _, fixed := range contract.FixedInputs {
+		fixedAttributes[fixed.Attribute] = true
+	}
+	requestInputs := make([]ContractField, 0, len(contract.Inputs))
+	for _, field := range contract.Inputs {
+		if fixedAttributes[field.Attribute] {
+			continue
+		}
+		requestInputs = append(requestInputs, field)
+	}
+	requestProperties, requestRequired, requestGaps, err := apiPropertySet(requestInputs, types, values, attributeFacets, true, true, proposeInitial)
 	if err != nil {
 		return OperationAPI{}, err
 	}
@@ -400,6 +415,9 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 			keyed[field.Attribute] = true
 		}
 		for _, attributeID := range contract.UpdateScope.Attributes {
+			if fixedAttributes[attributeID] {
+				continue
+			}
 			if keyed[attributeID] {
 				continue
 			}

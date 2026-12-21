@@ -31,8 +31,15 @@ type DeclaredUpdate struct {
 	Method     string
 	// Key lists the Capability input names that carry the permanent key.
 	Key []string
-	// Mutable maps each changeable Capability input name to its Attribute.
+	// Mutable maps each client-changeable input name to its Attribute. A
+	// transition state is not here even though UpdateScope still allows the
+	// operation to write it; it is a FixedInput instead.
 	Mutable map[string]string
+	// FixedInputs are inputs the server binds from the declared transition.
+	// They are not in Mutable and the caller cannot choose their value. A
+	// transition whose only write is the fixed state has one FixedInput and no
+	// Mutable entries; a normal update has no FixedInputs.
+	FixedInputs []FixedInput
 	// Versioned is true when the persistence mapping declares a business row
 	// version for the target Data.
 	Versioned bool
@@ -101,6 +108,7 @@ func DeriveDeclaredUpdate(world ir.World, applicationID, operationID core.Canoni
 		Route:       route,
 		Method:      "POST",
 		Mutable:     map[string]string{},
+		FixedInputs: append([]FixedInput(nil), op.FixedInputs...),
 		Transition:  op.Transition,
 	}
 	for _, name := range op.BusinessKey {
@@ -123,7 +131,21 @@ func DeriveDeclaredUpdate(world ir.World, applicationID, operationID core.Canoni
 		}
 		out.Mutable[name] = property.Attribute
 	}
-	if len(out.Mutable) == 0 {
+	if op.Transition != nil && len(out.FixedInputs) != 1 {
+		return DeclaredUpdate{}, fmt.Errorf("operation %s declares a transition but exposes %d server-fixed inputs", operationID, len(out.FixedInputs))
+	}
+	if op.Transition == nil && len(out.FixedInputs) != 0 {
+		return DeclaredUpdate{}, fmt.Errorf("operation %s exposes server-fixed inputs without a transition", operationID)
+	}
+	for _, fixed := range out.FixedInputs {
+		if _, collision := out.Mutable[string(fixed.Name)]; collision {
+			return DeclaredUpdate{}, fmt.Errorf("operation %s: server-fixed input %s is also listed as a client-mutable input", operationID, fixed.Name)
+		}
+		if !writable[string(fixed.Attribute)] {
+			return DeclaredUpdate{}, fmt.Errorf("operation %s: server-fixed input %s names attribute %s outside the writable scope", operationID, fixed.Name, fixed.Attribute)
+		}
+	}
+	if len(out.Mutable) == 0 && len(out.FixedInputs) == 0 {
 		return DeclaredUpdate{}, fmt.Errorf("operation %s exposes no changeable input", operationID)
 	}
 	for _, mapping := range world.Persistence {
