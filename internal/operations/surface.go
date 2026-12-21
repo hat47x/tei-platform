@@ -73,6 +73,11 @@ type Operation struct {
 	Inputs        []string `json:"inputs,omitempty"`
 	Preconditions []string `json:"preconditions,omitempty"`
 	Effects       []string `json:"effects,omitempty"`
+	// Transition is the declared source/target state movement and the
+	// operation-specific business rules that go with it. It is present only
+	// when the action declares it; a named action without it is not given a
+	// standard operation contract (the caller sees the missing-input gap).
+	Transition *application.Transition `json:"transition,omitempty"`
 	// Concurrency names how an update detects a concurrent change. The PoC
 	// hypothesis is expected-state comparison; a version attribute would be a
 	// second, declared method (see plan/workstreams/POC_HYPOTHESES_2026-11.md).

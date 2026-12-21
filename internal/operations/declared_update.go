@@ -36,6 +36,10 @@ type DeclaredUpdate struct {
 	// Versioned is true when the persistence mapping declares a business row
 	// version for the target Data.
 	Versioned bool
+	// Transition is the declared source state, fixed target state and extra
+	// validation rules of an explicit named action. It is nil for ordinary
+	// updates. The save boundary, not this derivation, evaluates it.
+	Transition *application.Transition
 }
 
 // The body fields beyond the derived inputs.
@@ -97,6 +101,7 @@ func DeriveDeclaredUpdate(world ir.World, applicationID, operationID core.Canoni
 		Route:       route,
 		Method:      "POST",
 		Mutable:     map[string]string{},
+		Transition:  op.Transition,
 	}
 	for _, name := range op.BusinessKey {
 		out.Key = append(out.Key, string(name))
