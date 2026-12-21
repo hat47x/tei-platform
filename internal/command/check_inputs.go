@@ -74,3 +74,20 @@ func extractCheckInputs(plan applicationview.CommandPlan, inputs map[string]stri
 	}
 	return writeInputs, state, version, nil
 }
+
+// expectedInputError marks a deterministic refusal of the caller's
+// precondition input (an unknown attribute, a missing or conflicting version,
+// or a value the declared counter cannot carry). Invoker.execute maps this
+// error to INVALID_COMMAND_INPUT, not to the retryable
+// COMMAND_EXECUTION_FAILED technical failure. A Postgres executor sees the
+// same error after building the typed change, before any write reaches the
+// Store.
+type expectedInputError struct {
+	message string
+}
+
+func (e *expectedInputError) Error() string { return e.message }
+
+func invalidExpectedInput(format string, args ...any) error {
+	return &expectedInputError{message: fmt.Sprintf(format, args...)}
+}
