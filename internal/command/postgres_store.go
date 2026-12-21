@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"tei/internal/applicationview"
@@ -64,9 +65,11 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	if err != nil {
 		return Result{}, err
 	}
-
 	change, err := postgresEntityChange(e.World, capability.Effect, values)
 	if err != nil {
+		return Result{}, err
+	}
+	if err := applyPostgresExpectations(e.World, capability.Effect, change, request, nil); err != nil {
 		return Result{}, err
 	}
 
@@ -333,6 +336,137 @@ func postgresEntityChange(world ir.World, effect *semantic.DataEffect, values ma
 		Key:    strings.Join(parts, "/"),
 		Fields: fields,
 	}, nil
+}
+
+// applyPostgresExpectations moves the caller's read-time preconditions onto the
+// save change, apart from the fields that request a new value. The existing
+// input namespace carries declarations as expected_version/expectedVersion and
+// expected:<attribute>; a typed Request may also state values and SQL NULL
+// where the pattern contract needs absence. Both sources are merged rather
+// than one silently winning. An expectation on a create or delete is refused,
+// as is an undeclared attribute.
+//
+// The mapping's declared version attribute is split out of expected state: its
+// value becomes ExpectedVersion and is advanced by the Store in the same UPDATE,
+// while ordinary expected values stay in ExpectedState and NULL expectations in
+// ExpectedNullState.
+func applyPostgresExpectations(world ir.World, effect *semantic.DataEffect, change *saveunit.EntityChange, request Request, declared map[core.CanonicalID]string) error {
+	if effect == nil {
+		return fmt.Errorf("the capability declares no effect")
+	}
+	hasExpectation := len(declared) > 0 || len(request.ExpectedState) > 0 || request.ExpectedVersion != nil
+	if change.Kind != saveunit.ChangeKindUpdate {
+		if hasExpectation {
+			return invalidExpectedInput("expected state or version applies only to an update, but the effect is %s", change.Kind)
+		}
+		return nil
+	}
+	mapping, ok := persistenceMappingFor(world, effect.Data)
+	if !ok {
+		return fmt.Errorf("%s has no persistence mapping, so the effect has nowhere to be applied", effect.Data)
+	}
+	attributes := dataAttributes(world, effect.Data)
+	expected := map[core.CanonicalID]string{}
+	expectedNull := map[core.CanonicalID]bool{}
+	setValue := func(attribute core.CanonicalID, value string) error {
+		if expectedNull[attribute] {
+			return invalidExpectedInput("%s expects %s to be both a value and NULL", effect.Data, attribute)
+		}
+		if previous, duplicate := expected[attribute]; duplicate && previous != value {
+			return invalidExpectedInput("expected state names %s more than once with different values", attribute)
+		}
+		expected[attribute] = value
+		return nil
+	}
+	setNull := func(attribute core.CanonicalID) error {
+		if _, named := expected[attribute]; named {
+			return invalidExpectedInput("%s expects %s to be both a value and NULL", effect.Data, attribute)
+		}
+		expectedNull[attribute] = true
+		return nil
+	}
+	for attribute, value := range declared {
+		if _, ok := attributes[attribute]; !ok {
+			return invalidExpectedInput("expected state names %s, which is not an attribute of %s", attribute, effect.Data)
+		}
+		if _, mapped := mappedColumnForAttribute(mapping, attribute); !mapped {
+			return invalidExpectedInput("expected state names %s, which the persistence mapping of %s does not store", attribute, effect.Data)
+		}
+		if err := setValue(attribute, value); err != nil {
+			return err
+		}
+	}
+	for name, value := range request.ExpectedState {
+		attribute, ok := expectedAttribute(attributes, name)
+		if !ok {
+			return invalidExpectedInput("expected state names %s, which is not an attribute of %s", name, effect.Data)
+		}
+		if _, mapped := mappedColumnForAttribute(mapping, attribute); !mapped {
+			return invalidExpectedInput("expected state names %s, which the persistence mapping of %s does not store", name, effect.Data)
+		}
+		if value == nil {
+			if err := setNull(attribute); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := setValue(attribute, *value); err != nil {
+			return err
+		}
+	}
+
+	versionAttribute := mapping.VersionAttribute
+	if versionAttribute != "" {
+		if expectedNull[versionAttribute] {
+			return invalidExpectedInput("%s declares %s as its version column; that required counter cannot be expected NULL", effect.Data, versionAttribute)
+		}
+		version, hasVersion := expected[versionAttribute]
+		if request.ExpectedVersion != nil {
+			if hasVersion && version != *request.ExpectedVersion {
+				return invalidExpectedInput("%s has two different business versions: %q and %q", effect.Data, version, *request.ExpectedVersion)
+			}
+			version = *request.ExpectedVersion
+			hasVersion = true
+		}
+		if !hasVersion {
+			return invalidExpectedInput("%s declares the version column %s, so an update must state the version it read", effect.Data, versionAttribute)
+		}
+		if column, mapped := mappedColumnForAttribute(mapping, versionAttribute); mapped && column.Storage == persistence.StorageInt64 {
+			if _, err := strconv.ParseInt(version, 10, 64); err != nil {
+				return invalidExpectedInput("business version %q is not an int64 counter for %s", version, effect.Data)
+			}
+		}
+		delete(expected, versionAttribute)
+		change.ExpectedVersion = &version
+	} else if request.ExpectedVersion != nil {
+		return invalidExpectedInput("%s declares no version column, so the expected version cannot be compared", effect.Data)
+	}
+	if len(expected) > 0 {
+		change.ExpectedState = expected
+	}
+	if len(expectedNull) > 0 {
+		change.ExpectedNullState = expectedNull
+	}
+	return nil
+}
+
+func mappedColumnForAttribute(mapping persistence.Mapping, attribute core.CanonicalID) (persistence.ColumnMapping, bool) {
+	for _, column := range mapping.Columns {
+		if column.Attribute == attribute {
+			return column, true
+		}
+	}
+	return persistence.ColumnMapping{}, false
+}
+
+// expectedAttribute resolves an expected-state key through either the complete
+// canonical ID or a unique local name. Two local matches are refused rather
+// than choosing one.
+func expectedAttribute(attributes map[core.CanonicalID]semantic.Attribute, name string) (core.CanonicalID, bool) {
+	if _, ok := attributes[core.CanonicalID(name)]; ok {
+		return core.CanonicalID(name), true
+	}
+	return localNameMatch(attributes, name)
 }
 
 // persistence.MappingFor は Data の永続化マッピングを一つ選ぶ。
