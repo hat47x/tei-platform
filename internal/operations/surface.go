@@ -20,21 +20,21 @@ const (
 	OperationSurfaceSchemaVersion = "tei.operations.operation-surface/v0"
 
 	operationSurfaceRuleID      = "tei.operation-surface/standard-crud"
-	operationSurfaceRuleVersion = "v3"
+	operationSurfaceRuleVersion = "v4"
 )
 
 // operationSurfaceRulePolicy is the derivation policy text covered by the rule
 // fingerprint. Changing a derivation rule without changing this text, or the
 // version, must fail review: the fingerprint is what lets a consumer tell that
 // two surfaces were produced by the same rules.
-const operationSurfaceRulePolicy = `standard-crud/v3
+const operationSurfaceRulePolicy = `standard-crud/v4
 list: requires a readable datasource alias and a persistence mapping
 read: requires a candidate key on the semantic data, else a persistence primary key
 autonomy: list and read are unattended because they have no effect
 conflicts carry the application whose declarations competed; with no application filter
           two applications can report the same target, kind and detail and still be
           told apart
-declared-pattern-priority/v1:
+declared-pattern-priority/v2:
 ` + declaredPatternPolicy
 
 // OperationSurface is a read-only, target-neutral derivation over the accepted
@@ -73,6 +73,11 @@ type Operation struct {
 	Inputs        []string `json:"inputs,omitempty"`
 	Preconditions []string `json:"preconditions,omitempty"`
 	Effects       []string `json:"effects,omitempty"`
+	// Transition is the declared source/target state movement and the
+	// operation-specific business rules that go with it. It is present only
+	// when the action declares it; a named action without it is not given a
+	// standard operation contract (the caller sees the missing-input gap).
+	Transition *application.Transition `json:"transition,omitempty"`
 	// Concurrency names how an update detects a concurrent change. The PoC
 	// hypothesis is expected-state comparison; a version attribute would be a
 	// second, declared method (see plan/workstreams/POC_HYPOTHESES_2026-11.md).

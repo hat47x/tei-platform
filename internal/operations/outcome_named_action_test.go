@@ -1,0 +1,338 @@
+package operations
+
+import (
+	"strings"
+	"testing"
+
+	"tei/internal/application"
+	"tei/internal/core"
+	"tei/internal/database"
+	"tei/internal/ir"
+	"tei/internal/semantic"
+)
+
+// outcomeNamedActionWorld is the minimal synthetic example for two explicit
+// state actions that share one update effect. The capability outcomes name
+// different business results and the two command Patterns name different
+// actions. The world is intentionally independent of every product workspace.
+func outcomeNamedActionWorld() ir.World {
+	world := surfaceTestWorld(database.AccessReadWrite, true)
+	world.Semantics[0].Data[0].Attributes = append(world.Semantics[0].Data[0].Attributes,
+		semantic.Attribute{
+			ID: "sales.order.payment_instruction_no", Symbol: "paymentInstructionNo", TypeRef: "std.code",
+		})
+	world.Semantics[0].Validations = []semantic.Validation{{
+		ID: "sales.order.cancel_without_payment_instruction", Symbol: "cancelWithoutPaymentInstruction",
+		Kind: semantic.ValidationOperator, Attribute: "sales.order.payment_instruction_no",
+		Operator: "tei.presence.is-absent",
+	}}
+	world.Semantics[0].Capabilities = []semantic.Capability{
+		{
+			ID:       "sales.order.approve",
+			Inputs:   []semantic.Parameter{{Name: "order", Type: "sales.order"}},
+			Output:   "sales.order",
+			Outcomes: []semantic.Outcome{{Name: "approved", Payload: "sales.order"}},
+			Effect:   &semantic.DataEffect{Kind: semantic.DataEffectUpdate, Data: "sales.order"},
+		},
+		{
+			ID:       "sales.order.cancel",
+			Inputs:   []semantic.Parameter{{Name: "order", Type: "sales.order"}},
+			Output:   "sales.order",
+			Outcomes: []semantic.Outcome{{Name: "cancelled", Payload: "sales.order"}},
+			Effect:   &semantic.DataEffect{Kind: semantic.DataEffectUpdate, Data: "sales.order"},
+		},
+	}
+	return withPatterns(world,
+		application.Pattern{
+			ID: "order_entry.approve_order", Kind: application.PatternCommand,
+			Capability: "sales.order.approve",
+			Transition: &application.Transition{
+				Attribute: "sales.order.status", From: "F", To: "T",
+			},
+			Interaction: &application.Interaction{Commands: []application.InteractionCommand{{
+				Capability: "sales.order.approve",
+				Bindings: []application.InteractionBinding{{
+					Entry: "http-api", Route: "/orders/approve", Method: "post", BodyFormat: "json",
+				}},
+			}}},
+		},
+		application.Pattern{
+			ID: "order_entry.cancel_order", Kind: application.PatternCommand,
+			Capability: "sales.order.cancel",
+			Transition: &application.Transition{
+				Attribute: "sales.order.status", From: "T", To: "F",
+				Requires: []core.CanonicalID{"sales.order.cancel_without_payment_instruction"},
+			},
+			Interaction: &application.Interaction{Commands: []application.InteractionCommand{{
+				Capability: "sales.order.cancel",
+				Bindings: []application.InteractionBinding{{
+					Entry: "http-api", Route: "/orders/cancel", Method: "post", BodyFormat: "json",
+				}},
+			}}},
+		},
+	)
+}
+
+// TestOutcomeNamedActionsKeepSeparateIDsAndSharedEffect is the hand-written
+// expected for the minimal example. Two explicit state actions are not two
+// claims on the one derived update: each command Pattern keeps its own
+// operation id and capability binding, and both carry the same update effect.
+func TestOutcomeNamedActionsKeepSeparateIDsAndSharedEffect(t *testing.T) {
+	world := outcomeNamedActionOperationWorld()
+	surface := DeriveOperationSurface(world, "order_entry")
+
+	if len(surface.Conflicts) != 0 {
+		t.Fatalf("two named actions sharing an update effect must not conflict: %+v", surface.Conflicts)
+	}
+	if generic, ok := findOperation(surface, "order_entry.update.sales.order"); !ok ||
+		generic.Origin != "derived" {
+		t.Fatalf("the standard update must remain alongside named actions: %+v", surface.Operations)
+	}
+
+	for _, id := range []string{"order_entry.approve_order", "order_entry.cancel_order"} {
+		operation, ok := findOperation(surface, id)
+		if !ok {
+			t.Fatalf("named action operation %s is missing: %+v", id, surface.Operations)
+		}
+		if operation.Kind != "update" || operation.Target != "sales.order" ||
+			operation.Origin != "derived" || operation.OverriddenBy != "" {
+			t.Fatalf("named action must keep its own update operation identity: %+v", operation)
+		}
+		if len(operation.Effects) != 1 || operation.Effects[0] != "update:sales.order" {
+			t.Fatalf("named action must carry the shared update effect: %+v", operation)
+		}
+		if operation.Concurrency != "expected-state" {
+			t.Fatalf("named action must keep the update's expected-state concurrency: %+v", operation)
+		}
+		if operation.Transition == nil || operation.Transition.Attribute != "sales.order.status" ||
+			operation.Transition.From == "" || operation.Transition.To == "" {
+			t.Fatalf("named action must carry its declared source and fixed target state: %+v", operation)
+		}
+		if operation.Basis != "declared:"+id {
+			t.Fatalf("named action must retain its declaration basis: %+v", operation)
+		}
+	}
+
+	approve, _ := findOperation(surface, "order_entry.approve_order")
+	cancel, _ := findOperation(surface, "order_entry.cancel_order")
+	if approve.Binding != "sales.order.approve" || cancel.Binding != "sales.order.cancel" {
+		t.Fatalf("named actions must retain different capability bindings: approve=%+v cancel=%+v", approve, cancel)
+	}
+	if approve.ID == cancel.ID {
+		t.Fatal("two named actions must not collapse into one operation id")
+	}
+	if approve.Transition.From != "F" || approve.Transition.To != "T" || len(approve.Transition.Requires) != 0 {
+		t.Fatalf("approval must declare F -> T with no additional rule: %+v", approve.Transition)
+	}
+	if cancel.Transition.From != "T" || cancel.Transition.To != "F" ||
+		len(cancel.Transition.Requires) != 1 ||
+		cancel.Transition.Requires[0] != "sales.order.cancel_without_payment_instruction" {
+		t.Fatalf("cancellation must declare T -> F and its payment-instruction guard: %+v", cancel.Transition)
+	}
+	if !containsString(cancel.Preconditions, "sales.order.cancel_without_payment_instruction") ||
+		containsString(approve.Preconditions, "sales.order.cancel_without_payment_instruction") {
+		t.Fatalf("only cancellation must carry the extra validation precondition: approve=%v cancel=%v",
+			approve.Preconditions, cancel.Preconditions)
+	}
+	for id, outcome := range map[string]string{
+		"order_entry.approve_order": "approved",
+		"order_entry.cancel_order":  "cancelled",
+	} {
+		contract, err := BuildOperationContract(world, "order_entry", core.CanonicalID(id))
+		if err != nil {
+			t.Fatalf("named action %s must keep an operation contract: %v", id, err)
+		}
+		if contract.Kind != "update" || contract.Binding == "" || contract.Operation != id {
+			t.Fatalf("named action %s contract lost its identity: %+v", id, contract)
+		}
+		if contract.Transition == nil || contract.Transition.Attribute != "sales.order.status" {
+			t.Fatalf("named action %s contract lost its transition: %+v", id, contract.Transition)
+		}
+		if len(contract.Outcomes) != 1 || contract.Outcomes[0].Name != core.LocalName(outcome) {
+			t.Fatalf("named action %s contract lost its outcome %s: %+v", id, outcome, contract.Outcomes)
+		}
+		hasGuard := false
+		for _, rule := range contract.Rules {
+			if rule.ID == "sales.order.cancel_without_payment_instruction" {
+				hasGuard = true
+			}
+		}
+		if hasGuard != (id == "order_entry.cancel_order") {
+			t.Fatalf("named action %s guard rules = %+v", id, contract.Rules)
+		}
+		api, err := BuildOperationAPI(world, "order_entry", core.CanonicalID(id))
+		if err != nil {
+			t.Fatalf("named action %s must keep its operation API: %v", id, err)
+		}
+		if api.XTeiOperation.Kind != "update" || api.XTeiOperation.Binding == "" {
+			t.Fatalf("named action %s API lost its kind or binding: %+v", id, api.XTeiOperation)
+		}
+		if api.XTeiOperation.Transition == nil || api.XTeiOperation.Transition.To == "" {
+			t.Fatalf("named action %s API lost its fixed transition target: %+v", id, api.XTeiOperation)
+		}
+	}
+
+	missing := 0
+	for _, gap := range surface.Gaps {
+		if gap.Target == "sales.order" && gap.Kind == "update" &&
+			strings.Contains(gap.Detail, "no transition precondition contract") {
+			missing++
+		}
+	}
+	if missing != 0 {
+		t.Fatalf("a fully declared transition must not be reported as missing its precondition: %+v", surface.Gaps)
+	}
+}
+
+// TestNamedActionsWithoutTransitionStopBeforeContract fixes the safe stop:
+// named outcome-bearing actions still keep their operation ids, but without a
+// declared transition clause they get no standard operation contract and the
+// surface states the missing declaration. No outcome name is read as a state.
+func TestNamedActionsWithoutTransitionStopBeforeContract(t *testing.T) {
+	world := outcomeNamedActionOperationWorld()
+	for i := range world.Applications[0].Patterns {
+		world.Applications[0].Patterns[i].Transition = nil
+	}
+	surface := DeriveOperationSurface(world, "order_entry")
+	for _, id := range []string{"order_entry.approve_order", "order_entry.cancel_order"} {
+		operation, ok := findOperation(surface, id)
+		if !ok || operation.Transition != nil {
+			t.Fatalf("named action %s must stay visible without an invented transition: %+v", id, operation)
+		}
+		if _, err := BuildOperationContract(world, "order_entry", core.CanonicalID(id)); err == nil ||
+			!strings.Contains(err.Error(), "no valid transition declaration") {
+			t.Fatalf("named action %s without transition must receive no standard contract: %v", id, err)
+		}
+		if _, err := BuildOperationAPI(world, "order_entry", core.CanonicalID(id)); err == nil {
+			t.Fatalf("named action %s without transition must receive no operation API", id)
+		}
+		if _, err := DeriveDeclaredUpdate(world, "order_entry", core.CanonicalID(id)); err == nil {
+			t.Fatalf("named action %s without transition must not reach the declared update path", id)
+		}
+	}
+	found := 0
+	for _, gap := range surface.Gaps {
+		if strings.Contains(gap.Detail, "no transition clause") {
+			found++
+		}
+	}
+	if found != 2 {
+		t.Fatalf("both undeclared named actions must be stated as gaps: %+v", surface.Gaps)
+	}
+}
+
+func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
+// outcomeNamedActionOperationWorld adds the declarations the existing declared
+// update path already asks for: one record Pattern whose commands run the two
+// capabilities, and a Database Contract that permits the status attribute to
+// be written. It is the same synthetic action example, not a product fixture.
+func outcomeNamedActionOperationWorld() ir.World {
+	world := outcomeNamedActionWorld()
+	world.Databases = []database.Database{{
+		ID: "sales_core", Kind: "relational", Ownership: database.OwnershipManagedHere,
+		Contracts: []database.Contract{{
+			ID: "sales_core.order", Version: database.ContractVersion{Major: 1, Minor: 0},
+			Reads: []core.CanonicalID{"sales.order"}, Writes: []core.CanonicalID{"sales.order.status"},
+		}},
+	}}
+	world.Applications[0].Databases[0].RequiredContracts = []database.ContractRequirement{
+		{ContractID: "sales_core.order", CompatibleMajor: 1},
+	}
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.order_actions", Kind: application.PatternRecord, Data: "sales.order",
+		Interaction: &application.Interaction{Commands: []application.InteractionCommand{
+			{Capability: "sales.order.approve"},
+			{Capability: "sales.order.cancel"},
+		}},
+	})
+	return world
+}
+
+// TestOutcomeNamedActionsReachTheExistingDeclaredUpdatePath fixes that the new
+// operation ids are not a new operation API: the existing declared-update
+// derivation can select both named actions when the record Pattern and write
+// declaration the existing path already requires are present.
+func TestOutcomeNamedActionsReachTheExistingDeclaredUpdatePath(t *testing.T) {
+	world := outcomeNamedActionOperationWorld()
+	for id, want := range map[string]struct {
+		route      string
+		capability string
+		from       string
+		to         string
+	}{
+		"order_entry.approve_order": {route: "/orders/approve", capability: "sales.order.approve", from: "F", to: "T"},
+		"order_entry.cancel_order":  {route: "/orders/cancel", capability: "sales.order.cancel", from: "T", to: "F"},
+	} {
+		update, err := DeriveDeclaredUpdate(world, "order_entry", core.CanonicalID(id))
+		if err != nil {
+			t.Fatalf("the existing declared-update path must accept named action %s: %v", id, err)
+		}
+		if update.Operation != id || update.Capability != want.capability {
+			t.Fatalf("named action %s selected the wrong update: %+v", id, update)
+		}
+		if update.Route != want.route {
+			t.Fatalf("named action %s route = %q, want %q", id, update.Route, want.route)
+		}
+		if update.Transition == nil || update.Transition.From != want.from || update.Transition.To != want.to {
+			t.Fatalf("named action %s lost its declared transition: %+v", id, update.Transition)
+		}
+		if got := len(update.Transition.Requires); got != map[string]int{"order_entry.approve_order": 0, "order_entry.cancel_order": 1}[id] {
+			t.Fatalf("named action %s transition requires=%v", id, update.Transition.Requires)
+		}
+		if update.Pattern != "order_entry.order_actions" {
+			t.Fatalf("named action %s pattern = %q, want the shared record action pattern", id, update.Pattern)
+		}
+	}
+}
+
+func TestNamedActionsWithUnresolvedTransitionStopBeforeContract(t *testing.T) {
+	for name, mutate := range map[string]func(*application.Pattern){
+		"unknown state attribute": func(pattern *application.Pattern) {
+			pattern.Transition.Attribute = "sales.order.missing_state"
+		},
+		"unknown guard validation": func(pattern *application.Pattern) {
+			pattern.Transition.Requires = []core.CanonicalID{"sales.order.missing_guard"}
+		},
+		"guard on another data": func(pattern *application.Pattern) {
+			pattern.Transition.Requires = []core.CanonicalID{"sales.other.rule"}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			world := outcomeNamedActionWorld()
+			mutate(&world.Applications[0].Patterns[0])
+			if name == "guard on another data" {
+				world.Semantics[0].Validations = append(world.Semantics[0].Validations, semantic.Validation{
+					ID: "sales.other.rule", Kind: semantic.ValidationPositive, Attribute: "sales.other.status",
+				})
+				world.Semantics[0].Data = append(world.Semantics[0].Data, semantic.Data{
+					ID: "sales.other", Attributes: []semantic.Attribute{{ID: "sales.other.status", TypeRef: "std.code"}},
+				})
+			}
+			surface := DeriveOperationSurface(world, "order_entry")
+			if _, ok := findOperation(surface, "order_entry.approve_order"); !ok {
+				t.Fatalf("the incomplete named action must still be visible: %+v", surface.Operations)
+			}
+			missing := false
+			for _, gap := range surface.Gaps {
+				if gap.Target == "sales.order" && gap.Kind == "update" &&
+					strings.Contains(gap.Detail, "no transition precondition contract") {
+					missing = true
+				}
+			}
+			if !missing {
+				t.Fatalf("the unresolved transition must be a gap: %+v", surface.Gaps)
+			}
+			if _, err := BuildOperationContract(world, "order_entry", "order_entry.approve_order"); err == nil {
+				t.Fatal("an unresolved transition must not receive a standard contract")
+			}
+		})
+	}
+}
