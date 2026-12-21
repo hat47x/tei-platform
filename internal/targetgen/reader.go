@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"tei/internal/application"
 	"tei/internal/core"
 	"tei/internal/database/persistence"
 	"tei/internal/driver"
@@ -95,9 +96,10 @@ type ReaderInput struct {
 	// bound to SQL NULL rather than refused.
 	Nullable bool
 	// Initial optionally names the environment Settings from which the screen
-	// derives the input's initial date. It is a Draft extension (#6070) and
-	// changes only the value shown in the unsearched GET form.
-	Initial *realization.ContractQueryInputInitial
+	// derives the input's initial date. It is a Draft extension (#6070), bound
+	// explicitly from an application browse Filter to this screen; it changes
+	// only the value shown in the unsearched GET form.
+	Initial *application.FilterInitial
 }
 
 // ReaderColumn is one result column and the Attribute it holds.
@@ -159,7 +161,6 @@ func resolveReaders(loaded workspace.Result) ([]Reader, error) {
 				Input:     string(input.Input),
 				Parameter: input.Parameter,
 				Nullable:  input.Nullable,
-				Initial:   input.Initial,
 			})
 		}
 		for _, column := range realization.ResultColumns {

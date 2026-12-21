@@ -23,26 +23,6 @@ type ContractQueryInputParameterMapping struct {
 	Input     core.LocalName `json:"input"`
 	Parameter string         `json:"parameter"`
 	Nullable  bool           `json:"nullable,omitempty"`
-	// Initial is an optional, screen-level starting value for this input.
-	//
-	// It is a Draft extension (#6070): the generator has no path from a
-	// browse pattern's Filter to the native SQL reader it emits, so this
-	// declaration travels with the input mapping the reader already carries.
-	// It supplies a value to a GET form only. The Query still decides whether
-	// the input may be omitted and how SQL compares a submitted value.
-	Initial *ContractQueryInputInitial `json:"initial,omitempty"`
-}
-
-// ContractQueryInputInitial describes a date initial value derived from two
-// environment-owned Settings: DateSetting minus SubtractionSetting days.
-//
-// This is a deliberately small, unadopted Draft contract. The setting names
-// are declared in a settings sheet; the values belong to the deployment and
-// are read when the generated server starts. It is not an expression language,
-// and it creates no new Query evaluation or SQL comparison.
-type ContractQueryInputInitial struct {
-	DateSetting         string `json:"dateSetting"`
-	SubtractDaysSetting string `json:"subtractDaysSetting"`
 }
 
 // ContractQuerySQLRealizationは、一つのDatabase-owned Contract Queryをnative SQLで実現するための
