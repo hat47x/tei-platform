@@ -251,6 +251,7 @@ func DeriveOperationSurfaceWithStandardComponents(
 // once per surface so the derivation stays a pure function of the World.
 type surfaceIndex struct {
 	data         map[core.CanonicalID]semantic.Data
+	types        map[core.CanonicalID]semantic.Type
 	validations  map[core.CanonicalID]semantic.Validation
 	updateIntent map[core.CanonicalID]bool
 	// binding maps "<effect kind>\x00<data>" to the capability that declares it.
@@ -267,6 +268,7 @@ type surfaceIndex struct {
 func newSurfaceIndex(world ir.World) surfaceIndex {
 	index := surfaceIndex{
 		data:         semanticDataIndex(world),
+		types:        semantic.TypeIndex(world.Semantics),
 		validations:  map[core.CanonicalID]semantic.Validation{},
 		updateIntent: map[core.CanonicalID]bool{},
 		binding:      map[string]string{},
