@@ -181,3 +181,92 @@ func TestAPartialListReadShowsTypedKeyAndVersionWithoutClaimingCompleteCoverage(
 		t.Fatalf("selecting a key changed the partial coverage verdict, status=%d:\n%s", status, selectedPage)
 	}
 }
+
+// The partial list screen above is only half of the contrast: the coverage
+// statement must actually switch words on the same screen route. This control
+// uses the shipped complete reader for the order-lines relation, whose
+// header-detail binding `covers sales.order.lines` qualifies completely. The
+// page must say complete there and must not carry the partial word, so a
+// template that always prints partial, or ignores .Coverage, is caught.
+func TestTheCompleteReaderScreenReportsCompleteCoverage(t *testing.T) {
+	db := realReaderDatabase(t)
+	if _, err := db.Exec(`drop table if exists public.order_lines`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = db.Exec(`drop table if exists public.order_lines`) })
+	if _, err := db.Exec(`create table public.order_lines (
+		order_line_id bigint not null primary key,
+		line_number bigint not null,
+		item_code varchar not null,
+		quantity numeric not null,
+		unit_price numeric not null,
+		shipped_on date,
+		order_id bigint not null
+	)`); err != nil {
+		t.Fatalf("create the table: %v", err)
+	}
+	if _, err := db.Exec(`insert into public.order_lines
+		(order_line_id, line_number, item_code, quantity, unit_price, order_id)
+		values (41, 7, 'A-100', 3, 100, 1001), (53, 9, 'B-200', 0, 250, 1001)`); err != nil {
+		t.Fatalf("seed the rows: %v", err)
+	}
+
+	app, err := targetgen.Generate(targetgen.Options{
+		Root:     filepath.Join("..", "..", "reference", "workspace"),
+		Rules:    []string{"sales.order_line.quantity_positive", "sales.order_line.line_number_positive"},
+		ReaderID: "sales_core/sales_core.order_line/find_by_order/sql/postgres",
+	})
+	if err != nil {
+		t.Fatalf("generate the complete reader screen: %v", err)
+	}
+	if app.Reader == nil || app.Reader.Coverage == nil ||
+		app.Reader.Coverage.Status != "complete" || !app.Reader.Coverage.Complete {
+		t.Fatalf("the shipped reader is not completely qualified: %+v", app.Reader)
+	}
+	built, err := targetgen.Build(targetgen.BuildOptions{
+		Generation: app,
+		Dir:        filepath.Join(t.TempDir(), "build"),
+		ModulePath: "example.com/complete-coverage-screen",
+	})
+	if err != nil {
+		t.Fatalf("build the complete reader screen: %v", err)
+	}
+	binary := filepath.Join(t.TempDir(), "app")
+	if runtime.GOOS == "windows" {
+		binary += ".exe"
+	}
+	if err := os.WriteFile(binary, built.Binary, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	addr := freeAddress(t)
+	cmd := exec.Command(binary, "-serve")
+	cmd.Env = append(os.Environ(),
+		"TEI_TARGET_ADDR="+addr,
+		"TEI_TARGET_PG_DSN="+os.Getenv("TEI_TEST_POSTGRES_DSN"))
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start the complete reader screen: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+	})
+	if err := waitForServer(addr, 20*time.Second); err != nil {
+		t.Fatalf("the complete reader screen did not answer: %v\n%s", err, stderr.String())
+	}
+
+	page, status := getScreen(t, "http://"+addr+"/?order_id=1001")
+	if status != http.StatusOK {
+		t.Fatalf("the complete reader screen answered %d: %s", status, page)
+	}
+	if !strings.Contains(page, "<strong>coverage: complete</strong>") {
+		t.Fatalf("the complete reader screen does not report complete coverage:\n%s", page)
+	}
+	if strings.Contains(page, "coverage: partial") {
+		t.Fatalf("the complete reader screen was presented as partial:\n%s", page)
+	}
+	if !strings.Contains(page, "does not claim the list is complete") {
+		t.Fatalf("the complete coverage statement dropped what it leaves open:\n%s", page)
+	}
+}
