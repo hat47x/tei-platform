@@ -1,8 +1,10 @@
 package operations
 
 import (
+	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"tei/internal/application"
 	"tei/internal/core"
@@ -42,6 +44,9 @@ is a named action operation:
   replace the single derived update
 a named action states its transition explicitly with an attribute, a source
   state, a fixed target state, and zero or more rule ids in requires
+the source and fixed target values must fit the state attribute's declared
+  value vocabulary and primitive type; an unreadable type or out-of-domain
+  value is a missing-input gap
 outcome names never stand for state values; a missing or unresolved transition
   is a missing-input gap and the action receives no standard operation contract
 reference -> read, header-detail -> list and read, on the relation target data
@@ -591,18 +596,25 @@ func declaredTransitionForNamedAction(claim declaredClaim, index surfaceIndex) (
 	if !ok {
 		return nil, "the transition target data is not declared"
 	}
-	attributes := map[core.CanonicalID]bool{}
+	attributes := map[core.CanonicalID]semantic.Attribute{}
 	for _, attribute := range target.Attributes {
-		attributes[attribute.ID] = true
+		attributes[attribute.ID] = attribute
 	}
 	if declared.Attribute == "" {
 		return nil, "the transition names no state attribute"
 	}
-	if !attributes[declared.Attribute] {
+	stateAttribute, ok := attributes[declared.Attribute]
+	if !ok {
 		return nil, "transition attribute " + string(declared.Attribute) + " is not an attribute of " + string(claim.candidate.target)
 	}
 	if declared.From == "" || declared.To == "" {
 		return nil, "the transition must state both its source state and fixed target state"
+	}
+	if problem := stateValueProblem(index.types, stateAttribute, declared.From); problem != "" {
+		return nil, "the transition source state " + problem
+	}
+	if problem := stateValueProblem(index.types, stateAttribute, declared.To); problem != "" {
+		return nil, "the transition fixed target state " + problem
 	}
 	requires := append([]core.CanonicalID(nil), declared.Requires...)
 	sort.Slice(requires, func(i, j int) bool { return requires[i] < requires[j] })
@@ -616,7 +628,7 @@ func declaredTransitionForNamedAction(claim declaredClaim, index surfaceIndex) (
 		if !ok {
 			return nil, "transition requires validation " + string(id) + ", which is not declared"
 		}
-		if !attributes[validation.Attribute] {
+		if _, ok := attributes[validation.Attribute]; !ok {
 			return nil, "transition requires validation " + string(id) + ", which does not name an attribute of " + string(claim.candidate.target)
 		}
 	}
@@ -626,6 +638,77 @@ func declaredTransitionForNamedAction(claim declaredClaim, index surfaceIndex) (
 		To:        declared.To,
 		Requires:  requires,
 	}, ""
+}
+
+// stateValueProblem checks a declared state literal against the state
+// attribute's existing value vocabulary and type declaration. It does not
+// define a new validation language: it reads semantic.Type's own Values and
+// the parsers the semantic contract already uses for numbers, dates and
+// truths. If the type cannot be read, the transition stops rather than treating
+// an unchecked literal as compatible.
+func stateValueProblem(types map[core.CanonicalID]semantic.Type, attribute semantic.Attribute, value string) string {
+	if value == "" {
+		return "must not be empty"
+	}
+	if vocabulary, declared := semantic.EffectiveTypeValues(types, attribute.TypeRef); declared {
+		inDomain := false
+		for _, allowed := range vocabulary {
+			if value == allowed {
+				inDomain = true
+				break
+			}
+		}
+		if !inDomain {
+			return fmt.Sprintf("%q is outside the declared value domain of %s (%s)", value, attribute.TypeRef, strings.Join(vocabulary, ", "))
+		}
+	}
+	root := attribute.TypeRef
+	seen := map[core.CanonicalID]bool{}
+	for {
+		if seen[root] {
+			return fmt.Sprintf("cannot be checked because type %s has an alias cycle", attribute.TypeRef)
+		}
+		seen[root] = true
+		typ, known := types[root]
+		if !known {
+			return fmt.Sprintf("cannot be checked because type %s is not declared", root)
+		}
+		if typ.Kind != semantic.TypeAlias {
+			break
+		}
+		if typ.Underlying == "" {
+			return fmt.Sprintf("cannot be checked because alias %s names no underlying type", root)
+		}
+		root = typ.Underlying
+	}
+	switch root {
+	case "std.integer":
+		number, err := semantic.ParseOperatorCaseValue(value)
+		if err != nil || !number.IsInt() {
+			return fmt.Sprintf("%q is not an integer for type %s", value, attribute.TypeRef)
+		}
+	case "std.decimal", "std.money":
+		if _, err := semantic.ParseOperatorCaseValue(value); err != nil {
+			return fmt.Sprintf("%q is not a decimal for type %s", value, attribute.TypeRef)
+		}
+	case "std.date":
+		if _, err := semantic.ParseCalendarDate(value); err != nil {
+			return fmt.Sprintf("%q is not a calendar date for type %s", value, attribute.TypeRef)
+		}
+	case "std.boolean":
+		if _, err := semantic.ParseOperatorTruthValue(value); err != nil {
+			return fmt.Sprintf("%q is not a truth for type %s", value, attribute.TypeRef)
+		}
+	case "std.text", "std.code", "std.identifier", "std.datetime", "std.time", "std.binary", "std.json":
+		// These primitives have no narrower literal reader in this package.
+		// The declared value vocabulary above, when present, is still enforced.
+	default:
+		return fmt.Sprintf("cannot be checked because type %s has no transition-state value reader", attribute.TypeRef)
+	}
+	if attribute.MaxLength != nil && utf8.RuneCountInString(value) > *attribute.MaxLength {
+		return fmt.Sprintf("has %d characters, exceeding the declared max-length %d of %s", utf8.RuneCountInString(value), *attribute.MaxLength, attribute.TypeRef)
+	}
+	return ""
 }
 
 // namedTransitionOperation copies the standard update's typed contract fields

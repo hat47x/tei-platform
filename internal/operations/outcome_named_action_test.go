@@ -17,6 +17,18 @@ import (
 // actions. The world is intentionally independent of every product workspace.
 func outcomeNamedActionWorld() ir.World {
 	world := surfaceTestWorld(database.AccessReadWrite, true)
+	world.Semantics[0].Types = []semantic.Type{
+		{ID: "std.code", Symbol: "code", Kind: semantic.TypePrimitive},
+		{ID: "std.integer", Symbol: "integer", Kind: semantic.TypePrimitive},
+		{ID: "std.boolean", Symbol: "boolean", Kind: semantic.TypePrimitive},
+		{ID: "std.date", Symbol: "date", Kind: semantic.TypePrimitive},
+		{ID: "sales.order_status", Symbol: "orderStatus", Kind: semantic.TypeAlias, Underlying: "std.code", Values: []string{"F", "T"}},
+	}
+	for i := range world.Semantics[0].Data[0].Attributes {
+		if world.Semantics[0].Data[0].Attributes[i].ID == "sales.order.status" {
+			world.Semantics[0].Data[0].Attributes[i].TypeRef = "sales.order_status"
+		}
+	}
 	world.Semantics[0].Data[0].Attributes = append(world.Semantics[0].Data[0].Attributes,
 		semantic.Attribute{
 			ID: "sales.order.payment_instruction_no", Symbol: "paymentInstructionNo", TypeRef: "std.code",
@@ -335,4 +347,89 @@ func TestNamedActionsWithUnresolvedTransitionStopBeforeContract(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestTransitionStateValuesRespectDeclaredDomainAndType adds the negative
+// counterparts to the F -> T / T -> F positive example: a literal outside the
+// type's declared Values, and a literal of the wrong primitive type, both stop
+// before an operation contract or the existing declared-update path exists.
+func TestTransitionStateValuesRespectDeclaredDomainAndType(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mutate func(ir.World)
+		want   string
+	}{
+		"source outside declared domain": {
+			mutate: func(world ir.World) {
+				world.Applications[0].Patterns[0].Transition.From = "PENDING"
+			},
+			want: "outside the declared value domain",
+		},
+		"fixed target outside declared domain": {
+			mutate: func(world ir.World) {
+				world.Applications[0].Patterns[0].Transition.To = "PENDING"
+			},
+			want: "outside the declared value domain",
+		},
+		"source type mismatch": {
+			mutate: func(world ir.World) {
+				stateAttribute(&world).TypeRef = "std.integer"
+			},
+			want: "not an integer",
+		},
+		"fixed target type mismatch": {
+			mutate: func(world ir.World) {
+				stateAttribute(&world).TypeRef = "std.integer"
+				world.Applications[0].Patterns[0].Transition.From = "1"
+			},
+			want: "fixed target state",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			world := outcomeNamedActionOperationWorld()
+			tc.mutate(world)
+			surface := DeriveOperationSurface(world, "order_entry")
+			approved, ok := findOperation(surface, "order_entry.approve_order")
+			if !ok || approved.Transition != nil {
+				t.Fatalf("an invalid state value must not produce a transition contract: %+v", approved)
+			}
+			found := false
+			for _, gap := range surface.Gaps {
+				if gap.Target == "sales.order" && gap.Kind == "update" &&
+					strings.Contains(gap.Detail, tc.want) &&
+					strings.Contains(gap.Detail, "no transition precondition contract") {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("the rejected state value must be stated as a gap: %+v", surface.Gaps)
+			}
+			for label, call := range map[string]func() error{
+				"operation contract": func() error {
+					_, err := BuildOperationContract(world, "order_entry", "order_entry.approve_order")
+					return err
+				},
+				"operation API": func() error {
+					_, err := BuildOperationAPI(world, "order_entry", "order_entry.approve_order")
+					return err
+				},
+				"declared update": func() error {
+					_, err := DeriveDeclaredUpdate(world, "order_entry", "order_entry.approve_order")
+					return err
+				},
+			} {
+				if err := call(); err == nil {
+					t.Fatalf("%s accepted a transition with an invalid state value", label)
+				}
+			}
+		})
+	}
+}
+
+func stateAttribute(world *ir.World) *semantic.Attribute {
+	for i := range world.Semantics[0].Data[0].Attributes {
+		if world.Semantics[0].Data[0].Attributes[i].ID == "sales.order.status" {
+			return &world.Semantics[0].Data[0].Attributes[i]
+		}
+	}
+	panic("test world has no sales.order.status attribute")
 }
