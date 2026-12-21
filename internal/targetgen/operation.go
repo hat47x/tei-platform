@@ -179,12 +179,12 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 	body["workspaceRevision"] = revision
 	payload, err := json.Marshal(body)
 	if err != nil {
-		answer(w, http.StatusInternalServerError, operationAnswer{Status: "rejected", Code: "INTERNAL", Message: err.Error()})
+		answer(w, http.StatusInternalServerError, operationAnswer{Status: "rejected", Code: "OPERATION_INTERNAL_ERROR", Message: err.Error()})
 		return
 	}
 	forward, err := http.NewRequestWithContext(r.Context(), http.MethodPost, host+opRoute, bytes.NewReader(payload))
 	if err != nil {
-		answer(w, http.StatusInternalServerError, operationAnswer{Status: "rejected", Code: "INTERNAL", Message: err.Error()})
+		answer(w, http.StatusInternalServerError, operationAnswer{Status: "rejected", Code: "OPERATION_INTERNAL_ERROR", Message: err.Error()})
 		return
 	}
 	// The caller's credentials travel unchanged; the Host decides who they are.
