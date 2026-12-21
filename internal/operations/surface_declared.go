@@ -628,6 +628,11 @@ func declaredTransitionForNamedAction(claim declaredClaim, index surfaceIndex) (
 		if !ok {
 			return nil, "transition requires validation " + string(id) + ", which is not declared"
 		}
+		if validation.Kind == semantic.ValidationOperator {
+			if _, ok := index.operators[validation.Operator]; !ok {
+				return nil, "transition requires validation " + string(id) + ", whose operator " + string(validation.Operator) + " is not declared"
+			}
+		}
 		if _, ok := attributes[validation.Attribute]; !ok {
 			return nil, "transition requires validation " + string(id) + ", which does not name an attribute of " + string(claim.candidate.target)
 		}
