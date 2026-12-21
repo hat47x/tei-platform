@@ -286,6 +286,9 @@ func requireDeclaredUpdateScope(r *http.Request, db *sql.DB, scopeOrderID string
 		}
 		return nil
 	}
+	if !(len(keyNames) == 1 && keyNames[0] == "order_line_id") {
+		return errors.New("the declared business-key structure is not supported for scoped writes")
+	}
 	var lineID string
 	if err := json.Unmarshal(requested["order_line_id"], &lineID); err != nil || lineID == "" {
 		return errors.New("the update request must state its declared business key")
