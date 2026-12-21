@@ -60,8 +60,8 @@ def make_table(d, name, constrained=True, pk=None, uniq=None):
         for u in uniqs:
             defs.append("UNIQUE (" + ", ".join(cols[a] for a in u) + ")")
     q = f"{schema}.{table}"
-    rc, _ = psql(f"CREATE SCHEMA IF NOT EXISTS {schema}; DROP TABLE IF EXISTS {q}; CREATE TABLE {q} ({', '.join(defs)});")
-    assert rc == 0
+    rc, o = psql(f"CREATE SCHEMA IF NOT EXISTS {schema}; DROP TABLE IF EXISTS {q}; CREATE TABLE {q} ({', '.join(defs)});")
+    assert rc == 0, o
     return q, cols
 
 
@@ -165,9 +165,11 @@ def run(name):
     d = r.build(name, ["base", "alt"], composite_pk=True)
     q, cols = make_table(d, name)
     fill(q, cols, name, [(k1, "X-1", "A"), (k1, "X-2", "B")])
+    # 結果に代替キー列は載らないので、どの行が返ったかは郵便番号で見分ける
+    psql(f"UPDATE {q} SET {cols[postal]} = 'P-' || {cols[c['alt'][0]]};")
     before = digest(q)
     rc, got = view(d, name, {src_base: k1, src_alt: "X-2"})
-    say("TEI-VIEW", rc == 0 and isinstance(got, dict) and got["rowCount"] == 1 and got["rows"][0].get(c["alt"][0]) == "X-2" and got["keyBasis"] == "primary-key",
+    say("TEI-VIEW", rc == 0 and isinstance(got, dict) and got["rowCount"] == 1 and got["rows"][0].get(postal) == "P-X-2" and got["keyBasis"] == "primary-key",
         f"{name}/S3 複合キー全成分 -> 1行（id だけでは2行ある表で組で1行に絞る）")
     rc, m = view(d, name, {src_base: k1})
     say("TEI-VIEW", rc == 2 and isinstance(m, str) and src_alt in m, f"{name}/S3 複合キーの -input が一部欠落 -> 拒否（引数エラー。欠けた属性を名指し）")
