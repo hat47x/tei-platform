@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"tei/internal/command"
@@ -46,6 +48,10 @@ type declaredUpdateStartupConfig struct {
 	} `json:"session"`
 	CSRFKey string            `json:"csrfKey"`
 	Links   map[string]string `json:"links"`
+	// ScopeOrderID is the server-side business context for this Draft. A line
+	// is writable only when the mapping row says it belongs to this order. It
+	// is deployment configuration, not a value accepted from the request body.
+	ScopeOrderID string `json:"scopeOrderId"`
 }
 
 type declaredUpdateBindingAdapters func(context.Context, realization.CustomGoBinding) (capabilityinvoke.Adapter, error)
@@ -78,6 +84,9 @@ func readDeclaredUpdateStartupConfig(path string) (declaredUpdateStartupConfig, 
 	}
 	if len(config.Links) == 0 {
 		return declaredUpdateStartupConfig{}, errors.New("declared update config needs links")
+	}
+	if config.ScopeOrderID == "" {
+		return declaredUpdateStartupConfig{}, errors.New("declared update config needs the server-side scopeOrderId; without it writes are refused")
 	}
 	return config, nil
 }
@@ -193,6 +202,14 @@ func buildDeclaredUpdateWiring(
 		VerifyCSRF:    csrfVerifier.VerifyCSRF,
 		Authorize:     authorize,
 		Invoke: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if err := requireDeclaredUpdateScope(r, db, config.ScopeOrderID); err != nil {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusForbidden)
+				_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{
+					Status: "rejected", Code: "TARGET_OUT_OF_SCOPE", Message: err.Error(),
+				})
+				return
+			}
 			webcomposition.DeclaredUpdateHandler{Update: update, Invoker: invoker, Revision: revision}.ServeHTTP(w, r)
 		}),
 		Audit: func(webcomposition.AuditRecord) {},
@@ -201,4 +218,37 @@ func buildDeclaredUpdateWiring(
 		return nil, err
 	}
 	return &declaredUpdateWiring{Route: update.Route, Handler: host}, nil
+}
+
+// requireDeclaredUpdateScope verifies the requested order line belongs to the
+// server-side business context before the existing handler can write. It
+// restores the request body for the handler. A lookup failure or a missing line
+// is a refusal, never a write.
+func requireDeclaredUpdateScope(r *http.Request, db *sql.DB, scopeOrderID string) error {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<16+1))
+	if err != nil {
+		return errors.New("the update request body could not be read")
+	}
+	r.Body = io.NopCloser(strings.NewReader(string(raw)))
+	if len(raw) > 1<<16 {
+		return errors.New("the update request is too large")
+	}
+	var requested struct {
+		OrderLineID string `json:"order_line_id"`
+	}
+	if err := json.Unmarshal(raw, &requested); err != nil || requested.OrderLineID == "" {
+		return errors.New("the update request must state its declared business key")
+	}
+	var orderID string
+	err = db.QueryRow(`select order_id::text from public.order_lines where order_line_id::text = $1`, requested.OrderLineID).Scan(&orderID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return errors.New("the requested line is outside the verified business context")
+		}
+		return errors.New("the requested line's business context could not be verified")
+	}
+	if orderID != scopeOrderID {
+		return errors.New("the requested line is outside the verified business context")
+	}
+	return nil
 }
