@@ -88,6 +88,11 @@ type Options struct {
 	// list reader fills. The binding is explicit: the generator does not infer
 	// a detail key from equal input names or from a display position.
 	DetailInputFromRow map[string]string
+	// OperationID names a derived update operation (for example
+	// order_entry.update.sales.order_line) whose declared http-api route the
+	// application serves. The route, key and changeable inputs are derived;
+	// empty means the application only reads.
+	OperationID string
 }
 
 // Checkout is what the caller observed about its checkout. It is optional: a
@@ -190,6 +195,8 @@ type Application struct {
 	DetailReader *Reader
 	// DetailBindings maps each detail reader input to a list-row Attribute.
 	DetailBindings map[string]string
+	// Operation is the declared update route, when the caller named one.
+	Operation *Operation
 	// Warnings are the Workspace diagnostics the product reports but still reads.
 	// They are carried so a caller can report them; a warning is not a refusal.
 	Warnings []string
@@ -1338,7 +1345,16 @@ func Generate(opts Options) (Application, error) {
 		}
 		files = append(files, record.FileContent{Path: "detail_reader.go", Content: detailFile})
 	}
-	return Application{Files: files, Input: input, Rules: chosen, Skipped: skipped, Emitted: out, Reader: reader, DetailReader: detailReader, DetailBindings: detailBindings, Warnings: warnings, StandardFunctions: standardFunctions}, nil
+	var operation *Operation
+	if opts.OperationID != "" {
+		derived, err := deriveOperation(opts.Root, loaded, opts.OperationID)
+		if err != nil {
+			return Application{}, fmt.Errorf("derive operation %s: %w", opts.OperationID, err)
+		}
+		operation = &derived
+		files = append(files, record.FileContent{Path: "operation.go", Content: operationSource(derived)})
+	}
+	return Application{Files: files, Input: input, Rules: chosen, Skipped: skipped, Emitted: out, Reader: reader, DetailReader: detailReader, DetailBindings: detailBindings, Operation: operation, Warnings: warnings, StandardFunctions: standardFunctions}, nil
 }
 
 // presenceRowBinding resolves one presence row operator: one presence input over
