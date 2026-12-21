@@ -203,7 +203,7 @@ func buildDeclaredUpdateWiring(
 		VerifyCSRF:    csrfVerifier.VerifyCSRF,
 		Authorize:     authorize,
 		Invoke: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if err := requireDeclaredUpdateScope(r, db, config.ScopeOrderID); err != nil {
+			if err := requireDeclaredUpdateScope(r, db, config.ScopeOrderID, update.Key); err != nil {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusForbidden)
 				_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{
@@ -261,7 +261,7 @@ func buildDeclaredUpdateWiring(
 // server-side business context before the existing handler can write. It
 // restores the request body for the handler. A lookup failure or a missing line
 // is a refusal, never a write.
-func requireDeclaredUpdateScope(r *http.Request, db *sql.DB, scopeOrderID string) error {
+func requireDeclaredUpdateScope(r *http.Request, db *sql.DB, scopeOrderID string, keyNames []string) error {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<16+1))
 	if err != nil {
 		return errors.New("the update request body could not be read")
@@ -270,14 +270,26 @@ func requireDeclaredUpdateScope(r *http.Request, db *sql.DB, scopeOrderID string
 	if len(raw) > 1<<16 {
 		return errors.New("the update request is too large")
 	}
-	var requested struct {
-		OrderLineID string `json:"order_line_id"`
+	var requested map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &requested); err != nil {
+		return errors.New("the update request must state its declared business key")
 	}
-	if err := json.Unmarshal(raw, &requested); err != nil || requested.OrderLineID == "" {
+	if len(keyNames) == 1 && keyNames[0] == "order_id" {
+		var orderID string
+		if err := json.Unmarshal(requested["order_id"], &orderID); err != nil || orderID == "" {
+			return errors.New("the update request must state its declared business key")
+		}
+		if orderID != scopeOrderID {
+			return errors.New("the requested order is outside the verified business context")
+		}
+		return nil
+	}
+	var lineID string
+	if err := json.Unmarshal(requested["order_line_id"], &lineID); err != nil || lineID == "" {
 		return errors.New("the update request must state its declared business key")
 	}
 	var orderID string
-	err = db.QueryRow(`select order_id::text from public.order_lines where order_line_id::text = $1`, requested.OrderLineID).Scan(&orderID)
+	err = db.QueryRow(`select order_id::text from public.order_lines where order_line_id::text = $1`, lineID).Scan(&orderID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return errors.New("the requested line is outside the verified business context")
