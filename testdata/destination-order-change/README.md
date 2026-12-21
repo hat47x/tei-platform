@@ -12,6 +12,7 @@
 | `expected-before.json` | 変更の前に、受注ごと・行ごとに出る規則の答え |
 | `expected-after.json` | 変更の後の答え。二回目の手順の出発点でもある |
 | `expected-rewrite-after.json` | 二回目の手順（既存規則の書換え）の後の答え。正の規則の鍵が`unit_price_non_negative`に変わり、単価0の明細が`satisfied`になる |
+| `verify/first-change.json`, `verify/second-change.json` | `tei target -build -verify`が作るアプリケーションへ、境界の入力（数量0、単価0、負の値、nullと未取得）を一件ずつ尋ねる質問と、規則の文面から手で決めた答え。初回後は`unit_price_positive`、二回目後は`unit_price_non_negative`を固定する（[試験](../../cmd/tei/destination_order_change_verify_test.go)） |
 | `workload.json` | 初回と二回目の**比較用の記録**（変更するSource、手順書全体のbashブロック数・`./tei `を含む行数、手書き期待の件数）。記載数は初回の別の移行手順（手順6）を含むため、手順0〜5の実行回数ではない。`tools/reference-first-web-target/change_workload_test.go` が記載数・期待件数・対象Sourceの変更を照合する。deltaの値の変化と回答キーの入替の区別はJSONのnoteを参照（deltaは試験の照合対象外）。所要時間・人的工数・費用は含まない |
 
 ## 状態
@@ -24,7 +25,7 @@
 
 ## 期待の読み方
 
-期待のファイルでは、`perLine`が行ごとに尋ねる規則の答えで、明細の`order_line_id`で行を指す。`perOrder`は受注一件の明細すべてに一度尋ねる規則の答えである。`tei view -environment`の結果では、同じものが`perRow`と`perRelation`という一般の名前で返り、行は`rows[].key`（永続化の定義が宣言する主キー）で指す。明細のない受注1003では、行ごとの答えは0個になる。明細番号の一意を「成立」と判断できるのは、宣言とQueryの対応に加え、**その読取で**必要な行を取得できたと確認できる場合だけである。物理表のRLSなどで見えない行の可能性が残れば`undecided`と理由を返す。一方、実際に読めた行同士に重複があれば、部分取得であっても`not-satisfied`と判断できる。
+期待のファイルでは、`perLine`が行ごとに尋ねる規則の答えで、明細の`order_line_id`で行を指す。`perOrder`は受注一件の明細すべてに一度尋ねる規則の答えである。`tei view -environment`の結果では、同じものが`perRow`と`perRelation`という一般の名前で返り、行は`rows[].key`（永続化の定義が宣言する主キー）で指す。明細のない受注1003では、行ごとの答えは0個になる。明細番号の一意を「成立」と判断できるのは、宣言とQueryの対応に加え、**その読取で**必要な行を取得できたと確認できる場合だけである。物理表のRLSなどで見えない行の可能性が残れば`undecided`と理由を返す。一方、実際に読めた行同士に重複があれば、部分取得であっても`not-satisfied`と判断できる。**読むべき受注自体が存在しない場合は、この期待の対象にならない。** `tei view` は存在しない受注でも行0件・`coverage: complete`・関係全体の規則 `satisfied` を返し、明細0行の受注1003と区別できない（2026-12-18に実PostgreSQLで確認）。0行の結果を「規則が満たされた」と読み替えず、受注の存在は別に確かめる。
 
 ## 初回利用者へ引き渡す条件
 

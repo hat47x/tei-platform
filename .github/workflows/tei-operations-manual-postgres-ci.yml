@@ -103,15 +103,15 @@ jobs:
           export TEI_VIEW_PG_CONFIRM_ISOLATED='tei_manual_expectation_e2e'
           test -n "$TEI_VIEW_PG_DSN" || { echo "TEI_VIEW_PG_DSN is empty; the test would skip" >&2; exit 1; }
           log="$RUNNER_TEMP/operations-manual-postgres.log"
-          go test -count=1 -v -timeout 20m \
-            -run '^TestManualExpectationsOnRealPostgresRowsRecordWhatWasObserved$' \
-            ./cmd/tei | tee "$log"
-          # A SKIP that names the DSN means the provisioned environment did not
-          # reach the test, so no row was observed.
-          if grep -Eq -- '^[[:space:]]*--- SKIP: .*TEI_VIEW_PG_DSN' "$log"; then
-            echo "the real PostgreSQL read skipped; the DSN did not reach the test" >&2
-            exit 1
-          fi
+          # BEGIN generated: ci-selection run "^TestManualExpectationsOnRealPostgresRowsRecordWhatWasObserved$"
+          go test -count=1 -v -timeout 20m -run '^TestManualExpectationsOnRealPostgresRowsRecordWhatWasObserved$' \
+            ./cmd/tei | tee -a "$log"
+          # END generated: ci-selection run "^TestManualExpectationsOnRealPostgresRowsRecordWhatWasObserved$"
+          # go test -v writes the skip reason on the diagnostic line above the
+          # `--- SKIP:` summary; the shared guard reads that line. A SKIP whose
+          # reason names the DSN means the provisioned environment did not reach
+          # the test, so no row was observed.
+          bash tools/check-real-postgres-skip.sh "$log"
           # A successful go test with no matching tests is not evidence.
           grep -Eq -- '^--- PASS: TestManualExpectationsOnRealPostgresRowsRecordWhatWasObserved \(' "$log"
           grep -Fq -- 'manual-observation-json:' "$log"

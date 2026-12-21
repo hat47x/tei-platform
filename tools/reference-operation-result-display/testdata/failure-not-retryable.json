@@ -1,0 +1,7 @@
+{
+  "code": "COMMAND_EXECUTION_FAILED",
+  "message": "stop",
+  "kind": "technical_failure",
+  "retryable": "not_retryable",
+  "effectUnknown": false
+}

@@ -48,8 +48,11 @@ func verifyRelationQueryWithPostgres(t *testing.T) {
 		t.Fatalf("refusing to create fixture in unexpected database: %q", dbName)
 	}
 
-	// Create fixture tables
+	// Create fixture tables. The drop first makes the fixture independent of an
+	// earlier run, and of another test in this package that named the same
+	// tables (a many-to-many fixture uses orders too).
 	if _, err := db.ExecContext(ctx, `
+		DROP TABLE IF EXISTS public.orders, public.customers;
 		CREATE TABLE public.orders (
 			id VARCHAR PRIMARY KEY,
 			customer_id VARCHAR NOT NULL,

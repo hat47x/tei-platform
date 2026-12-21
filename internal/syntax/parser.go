@@ -1866,6 +1866,20 @@ func (p *Parser) ParsePersistence() (persistence.Mapping, error) {
 				return m, p.errAt(a, err.Error())
 			}
 			m.PrimaryKey = append(m.PrimaryKey, attr)
+		case "version":
+			_, _ = p.next()
+			a, err := p.expect(TokenIdent)
+			if err != nil {
+				return m, err
+			}
+			attr, err := core.ParseCanonicalID(a.Text)
+			if err != nil {
+				return m, p.errAt(a, err.Error())
+			}
+			if m.VersionAttribute != "" {
+				return m, p.errAt(a, "persistence mapping declares more than one version attribute")
+			}
+			m.VersionAttribute = attr
 		case "index", "unique-index":
 			unique := t.Text == "unique-index"
 			_, _ = p.next()
@@ -2019,7 +2033,7 @@ func (p *Parser) ParsePersistence() (persistence.Mapping, error) {
 			}
 			m.ForeignKeys = append(m.ForeignKeys, fk)
 		default:
-			return m, p.errAt(t, "expected database, semantic, table, column, primary-key, unique, index, unique-index, or foreign-key")
+			return m, p.errAt(t, "expected database, semantic, table, column, primary-key, version, unique, index, unique-index, or foreign-key")
 		}
 	}
 	return m, p.expectEOF()
@@ -2911,7 +2925,7 @@ func blockOnlyEntryHint(text string) string {
 		return "environment staging { ... ; bind <application>.<alias> -> <database-instance> }"
 	case "resource", "grant", "lease-policy", "deployment-executor", "observation-provider", "evidence-provider", "feature":
 		return "environment staging { ... ; " + text + " ... }"
-	case "column", "primary-key", "index":
+	case "column", "primary-key", "version", "index":
 		return "persist <database>.<id> { ... ; " + text + " ... }"
 	}
 	return ""

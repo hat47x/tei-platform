@@ -72,10 +72,6 @@
       "code",
       "type-descriptor"
     ],
-    "tei/internal/messageresolve": [
-      "code",
-      "type-descriptor"
-    ],
     "tei/internal/permission": [
       "code",
       "type-descriptor"
@@ -156,11 +152,11 @@
       "code",
       "type-descriptor"
     ],
-    "tei/reference/web-composition/go-host": [
+    "tei/internal/settingtype": [
       "code",
       "type-descriptor"
     ],
-    "tei/tools/reference-first-web-target/sharedprojection": [
+    "tei/reference/web-composition/go-host": [
       "code",
       "type-descriptor"
     ]
@@ -249,10 +245,6 @@
       "code",
       "type-descriptor"
     ],
-    "tei/internal/messageresolve": [
-      "code",
-      "type-descriptor"
-    ],
     "tei/internal/permission": [
       "code",
       "type-descriptor"
@@ -337,6 +329,10 @@
       "code",
       "type-descriptor"
     ],
+    "tei/internal/settingtype": [
+      "code",
+      "type-descriptor"
+    ],
     "tei/internal/sourceindex": [
       "code",
       "type-descriptor"
@@ -362,10 +358,6 @@
       "type-descriptor"
     ],
     "tei/reference/web-composition/go-host": [
-      "code",
-      "type-descriptor"
-    ],
-    "tei/tools/reference-first-web-target/sharedprojection": [
       "code",
       "type-descriptor"
     ]

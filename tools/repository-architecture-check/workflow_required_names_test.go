@@ -31,9 +31,6 @@ var quotedNameRe = regexp.MustCompile(`'([^']+)'`)
 // runRegexRe finds the anchored names inside a -run '...' argument.
 var runRegexRe = regexp.MustCompile(`-run '([^']*)'`)
 
-// runNameRe finds one `^Name$` alternative inside a -run regex.
-var runNameRe = regexp.MustCompile(`\^([A-Za-z0-9_]+)\$`)
-
 var testFuncRe = regexp.MustCompile(`^func (Test[A-Za-z0-9_]+)\(`)
 
 // goTestNamesIn returns the test function names declared by the *_test.go files
@@ -58,15 +55,22 @@ func goTestNamesIn(dir string) (map[string]bool, error) {
 	return names, nil
 }
 
-// testNamesByDir walks the root module and maps each package directory to the
-// test functions it declares. Nested modules are their own build units and are
-// skipped, matching the paths check's scope.
+// testNamesByDir returns a defensive copy of the per-package test-name snapshot.
+// Nested modules remain separate build units, matching the paths check's scope.
 func testNamesByDir(t *testing.T, root string) map[string]map[string]bool {
 	t.Helper()
+	byDir, err := cachedTestNamesByDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return byDir
+}
+
+func scanTestNamesByDir(root string) (map[string]map[string]bool, error) {
 	byDir := map[string]map[string]bool{}
 	entries, err := os.ReadDir(root)
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	for _, entry := range entries {
 		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
@@ -97,10 +101,10 @@ func testNamesByDir(t *testing.T, root string) map[string]map[string]bool {
 			return nil
 		})
 		if walkErr != nil {
-			t.Fatal(walkErr)
+			return nil, walkErr
 		}
 	}
-	return byDir
+	return byDir, nil
 }
 
 func anyPackageDeclares(byDir map[string]map[string]bool, name string) bool {
@@ -120,33 +124,32 @@ func testFunctionName(required string) string {
 	return required
 }
 
-func readWorkflows(t *testing.T, root string) []struct {
-	name string
-	text string
-} {
+func readWorkflows(t *testing.T, root string) []workflowDocument {
 	t.Helper()
-	paths, err := filepath.Glob(filepath.Join(root, ".github", "workflows", "*.yml"))
+	workflows, err := cachedWorkflows(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(paths) == 0 {
-		t.Fatal("no workflows found; a check that reads none would pass by accident")
+	return workflows
+}
+
+func scanWorkflows(root string) ([]workflowDocument, error) {
+	paths, err := filepath.Glob(filepath.Join(root, ".github", "workflows", "*.yml"))
+	if err != nil {
+		return nil, err
 	}
-	out := make([]struct {
-		name string
-		text string
-	}, 0, len(paths))
+	if len(paths) == 0 {
+		return nil, fmt.Errorf("no workflows found; a check that reads none would pass by accident")
+	}
+	out := make([]workflowDocument, 0, len(paths))
 	for _, path := range paths {
 		text, readErr := os.ReadFile(path)
 		if readErr != nil {
-			t.Fatal(readErr)
+			return nil, readErr
 		}
-		out = append(out, struct {
-			name string
-			text string
-		}{name: filepath.Base(path), text: string(text)})
+		out = append(out, workflowDocument{name: filepath.Base(path), text: string(text)})
 	}
-	return out
+	return out, nil
 }
 
 // TestWorkflowRequiredNamesAreTestFunctions reports every required name that is

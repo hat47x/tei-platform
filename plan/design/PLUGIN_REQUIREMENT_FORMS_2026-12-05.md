@@ -1,4 +1,6 @@
-# 外部作者の依存宣言: 現在の形と、足りない三つ
+# 外部作者の依存宣言: 当時の形と、足りない三つ（2026-12-05）
+
+> 本文は初回執筆時点の観測です。Plan v1はこの設計を再実装するものではありません。optional dependencyとLockに関する判断は、この日付の原文および後続の採用決定を参照してください。
 
 - 対象: `internal/plugin` の `Requirement` と、`*.tei.md` の `requires plugin <id> ^<major>`
 - 位置づけ: **設計の増分**。実装は含まない。何が表現でき、何が表現できないかを、実装から読める事実として残す
@@ -42,7 +44,6 @@ requires capability database-provider postgres   # 案。未実装
 
 「あれば使う、無くても動く」依存を書けない。すべての`requires`は必須であり、満たされなければ解決全体が止まる。
 
-`internal/operations/plugin_plan.go`は`OptionalDependencyNotModelled: true`を**常に**返す。これは「任意依存はまだモデル化していない」という表明であり、実装されているという意味ではない。計画の読み手に「この計画は任意依存を見ていない」と伝えるための欄である。
 
 **未決の点**: 任意依存を許すと、`ResolveEnvironment`の結果が「環境ごとに異なる閉包」になる。`Lock`は解決済み集合を固定するが、**任意依存が満たされた場合と満たされなかった場合で同じLockを使ってよいか**が決まっていない。
 
@@ -64,4 +65,4 @@ requires capability database-provider postgres   # 案。未実装
 2. **任意依存**（2.2）。Lockの意味を変えるため、`Lock`の形式版を上げる判断が要る
 3. **依存スコープ**（2.3）。現時点で必要とする利用場面が無いため、最後
 
-**この三つはいずれも未実装である。** 実装したように書かない。`OptionalDependencyNotModelled`は今も`true`を返し続ける。
+**この三つの依存設計の論点は当時未決だった。** 後年追加されたoptional capability requirement syntax/projectionと、PluginPlan v1のnotModelled vocabularyは別論点であり、この歴史的提案を現在の実装状況や出力契約として読まない。
