@@ -1,0 +1,153 @@
+package operations
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+
+	"tei/internal/application"
+	"tei/internal/core"
+	"tei/internal/ir"
+)
+
+// DeclaredUpdate is the one-row update an application declares for HTTP: the
+// route and method of its `bind http-api` command, the permanent key, the
+// attributes its Contract lets an update write, and the record pattern the
+// existing Command path executes. Everything is read from the declaration and
+// the derived operation contract; nothing is a transport default.
+//
+// A caller of the declared route also states what it read: the value of each
+// attribute it changes (Expected), the business row version when the mapping
+// declares one (ExpectedVersion), and the Workspace revision its own generation
+// came from (WorkspaceRevision). Those three body fields are part of the
+// declared contract of an update; see DeclaredUpdateExpectedField and friends.
+type DeclaredUpdate struct {
+	Operation   string
+	Application string
+	// Pattern is the record pattern whose command runs the Capability.
+	Pattern    string
+	Capability string
+	Route      string
+	Method     string
+	// Key lists the Capability input names that carry the permanent key.
+	Key []string
+	// Mutable maps each changeable Capability input name to its Attribute.
+	Mutable map[string]string
+	// Versioned is true when the persistence mapping declares a business row
+	// version for the target Data.
+	Versioned bool
+}
+
+// The body fields beyond the derived inputs.
+const (
+	DeclaredUpdateExpectedField          = "expected"
+	DeclaredUpdateExpectedVersionField   = "expectedVersion"
+	DeclaredUpdateWorkspaceRevisionField = "workspaceRevision"
+)
+
+// DeriveDeclaredUpdate derives the declared update of operationID. It refuses
+// an operation that is not an update, has no declared http-api binding, has no
+// derived write scope, or whose route does not use POST with a JSON body.
+func DeriveDeclaredUpdate(world ir.World, applicationID, operationID core.CanonicalID) (DeclaredUpdate, error) {
+	api, err := BuildOperationAPI(world, applicationID, operationID)
+	if err != nil {
+		return DeclaredUpdate{}, err
+	}
+	op := api.XTeiOperation
+	if op.Kind != "update" {
+		return DeclaredUpdate{}, fmt.Errorf("operation %s is a %s, not an update", operationID, op.Kind)
+	}
+	if op.UpdateScope == nil || !op.UpdateScope.Derived || len(op.UpdateScope.Attributes) == 0 {
+		return DeclaredUpdate{}, fmt.Errorf("operation %s derives no writable attribute, so no field may change", operationID)
+	}
+	if op.Binding == "" {
+		return DeclaredUpdate{}, fmt.Errorf("operation %s has no bound Capability", operationID)
+	}
+	var route, method string
+	for path, item := range api.Paths {
+		for verb := range item {
+			if route != "" {
+				return DeclaredUpdate{}, fmt.Errorf("operation %s declares more than one route", operationID)
+			}
+			route, method = path, verb
+		}
+	}
+	if route == "" || api.XTeiTransport.Binding != "http-api" {
+		return DeclaredUpdate{}, fmt.Errorf("operation %s declares no http-api binding", operationID)
+	}
+	if method != "post" {
+		return DeclaredUpdate{}, fmt.Errorf("operation %s declares method %s; a declared update uses post", operationID, method)
+	}
+	raw, err := json.Marshal(api.Components.Schemas[api.Operation+apiRequestSchemaSuffix])
+	if err != nil {
+		return DeclaredUpdate{}, err
+	}
+	var schema struct {
+		Properties map[string]struct {
+			Attribute string `json:"x-tei-attribute"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		return DeclaredUpdate{}, err
+	}
+	out := DeclaredUpdate{
+		Operation:   api.Operation,
+		Application: string(applicationID),
+		Capability:  op.Binding,
+		Route:       route,
+		Method:      "POST",
+		Mutable:     map[string]string{},
+	}
+	for _, name := range op.BusinessKey {
+		out.Key = append(out.Key, string(name))
+	}
+	keyed := map[string]bool{}
+	for _, name := range out.Key {
+		keyed[name] = true
+	}
+	writable := map[string]bool{}
+	for _, attribute := range op.UpdateScope.Attributes {
+		writable[string(attribute)] = true
+	}
+	for name, property := range schema.Properties {
+		if keyed[name] {
+			continue
+		}
+		if !writable[property.Attribute] {
+			return DeclaredUpdate{}, fmt.Errorf("operation %s: input %s is neither key nor writable", operationID, name)
+		}
+		out.Mutable[name] = property.Attribute
+	}
+	if len(out.Mutable) == 0 {
+		return DeclaredUpdate{}, fmt.Errorf("operation %s exposes no changeable input", operationID)
+	}
+	for _, mapping := range world.Persistence {
+		if string(mapping.SemanticData) == string(op.Target) && mapping.VersionAttribute != "" {
+			out.Versioned = true
+		}
+	}
+	// The record pattern the Command path runs: it carries the Capability as a
+	// command of the target Data.
+	var patterns []string
+	for _, app := range world.Applications {
+		if app.ID != applicationID {
+			continue
+		}
+		for _, pattern := range app.Patterns {
+			if pattern.Kind != application.PatternRecord || pattern.Data != op.Target || pattern.Interaction == nil {
+				continue
+			}
+			for _, command := range pattern.Interaction.Commands {
+				if string(command.Capability) == op.Binding {
+					patterns = append(patterns, string(pattern.ID))
+				}
+			}
+		}
+	}
+	sort.Strings(patterns)
+	if len(patterns) != 1 {
+		return DeclaredUpdate{}, fmt.Errorf("operation %s: want exactly one record pattern of %s running %s, found %v", operationID, op.Target, op.Binding, patterns)
+	}
+	out.Pattern = patterns[0]
+	return out, nil
+}

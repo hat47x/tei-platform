@@ -9,14 +9,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -45,19 +43,17 @@ import (
 // not:
 //
 //   - The application binary is generated and built by targetgen from a
-//     Workspace that declares the row version and the http-api binding, and it
-//     serves the read (/identity) the typed key and displayed values come from.
-//   - The write goes through the Host composition that exists today
+//     Workspace that declares the row version and the http-api binding. It
+//     serves the read (/identity) the typed key and displayed values come from
+//     and the declared update route, which forwards to the Host with the
+//     caller's credentials unchanged.
+//   - The Host is the composition that exists today
 //     (webcomposition.NewHost): an OIDC ID token verified by TokenSessionVerifier,
 //     the signed double-submit CSRF boundary, SubjectLink and the current
 //     security.authorize Capability (legacy fixture rules), then the existing
 //     command.Invoker with PostgresDataExecutor and saveunit.PostgresStore.
-//   - The route, method and body fields are derived with
-//     operations.BuildOperationAPI from the declared `bind http-api` command.
-//   - NOT adopted, so test-only: the three precondition fields of the body
-//     (expected, expectedVersion, workspaceRevision) and the Host handler that
-//     turns the body into command.Request. The generated binary has no write
-//     route: the product has no decision on that wire yet.
+//   - The route, method, key and changeable inputs are derived by
+//     operations.DeriveDeclaredUpdate from the declared `bind http-api` command.
 //
 // The tokens are signed by a key this test generates; that is a real signature
 // check, but it is not a production identity provider.
@@ -116,24 +112,12 @@ func startDeclaredHost(t *testing.T, db *sql.DB, root string) hostWorld {
 	}
 	revision := sourceindex.ModelRevision(index)
 
-	// Route and method come from the declaration, through the existing API
-	// projection; nothing below spells them.
-	api, err := operations.BuildOperationAPI(loaded.World, "order_entry", core.CanonicalID("order_entry.update.sales.order_line"))
+	// Route, method, key and changeable inputs come from the declaration.
+	update, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", core.CanonicalID("order_entry.update.sales.order_line"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var paths map[string]map[string]json.RawMessage
-	raw, _ := json.Marshal(api.Paths)
-	if err := json.Unmarshal(raw, &paths); err != nil || len(paths) != 1 {
-		t.Fatalf("the declaration must derive exactly one route: %s %v", raw, err)
-	}
-	var route string
-	for path, methods := range paths {
-		route = path
-		if _, ok := methods["post"]; !ok || len(methods) != 1 {
-			t.Fatalf("the declaration must derive POST only: %s", raw)
-		}
-	}
+	route := update.Route
 
 	mappings, err := command.PostgresMappingsFromWorld(loaded.World)
 	if err != nil {
@@ -239,7 +223,7 @@ func startDeclaredHost(t *testing.T, db *sql.DB, root string) hostWorld {
 		Authorize:     authorize,
 		Invoke: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			world.Reached.Add(1)
-			handleDeclaredLineSave(w, r, invoker, revision)
+			webcomposition.DeclaredUpdateHandler{Update: update, Invoker: invoker, Revision: revision}.ServeHTTP(w, r)
 		}),
 		Audit: func(webcomposition.AuditRecord) {},
 	})
@@ -252,81 +236,7 @@ func startDeclaredHost(t *testing.T, db *sql.DB, root string) hostWorld {
 	return world
 }
 
-// lineSaveBody is the derived body (order_line_id, unit_price) plus the three
-// precondition fields, which are the test-only proposal.
-type lineSaveBody struct {
-	OrderLineID       string            `json:"order_line_id"`
-	UnitPrice         string            `json:"unit_price"`
-	Expected          map[string]string `json:"expected"`
-	ExpectedVersion   *string           `json:"expectedVersion"`
-	WorkspaceRevision string            `json:"workspaceRevision"`
-}
-
-type hostAnswer struct {
-	Status string `json:"status"`
-	Code   string `json:"code,omitempty"`
-	// Conflict says which comparison failed: row-version or expected-state.
-	Conflict string `json:"conflict,omitempty"`
-	Message  string `json:"message,omitempty"`
-}
-
-func handleDeclaredLineSave(w http.ResponseWriter, r *http.Request, invoker command.Invoker, revision string) {
-	answer := func(status int, a hostAnswer) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(a)
-	}
-	var body lineSaveBody
-	decoder := json.NewDecoder(io.LimitReader(r.Body, 1<<16))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&body); err != nil {
-		answer(http.StatusBadRequest, hostAnswer{Status: "rejected", Code: "INVALID_REQUEST", Message: err.Error()})
-		return
-	}
-	if body.WorkspaceRevision != revision {
-		answer(http.StatusConflict, hostAnswer{Status: "rejected", Code: "STALE_WORKSPACE_REVISION", Conflict: "workspace-revision"})
-		return
-	}
-	expectedPrice, ok := body.Expected["unit_price"]
-	if body.OrderLineID == "" || body.UnitPrice == "" || !ok || body.ExpectedVersion == nil || len(body.Expected) != 1 {
-		answer(http.StatusUnprocessableEntity, hostAnswer{Status: "rejected", Code: "PRECONDITION_REQUIRED"})
-		return
-	}
-	_, err := invoker.Invoke(r.Context(), command.Request{
-		Application: "order_entry",
-		Pattern:     "order_entry.line_update",
-		Capability:  "sales.update_line",
-		Inputs: map[string]string{
-			"order_line_id":                        body.OrderLineID,
-			"unit_price":                           body.UnitPrice,
-			"expected:sales.order_line.unit_price": expectedPrice,
-			"expected_version":                     *body.ExpectedVersion,
-		},
-	})
-	var conflict *saveunit.ExpectedStateConflict
-	switch {
-	case err == nil:
-		answer(http.StatusOK, hostAnswer{Status: "applied"})
-	case command.EffectMayBeUnknown(err):
-		// Not "not applied": the commit may have landed. No resend.
-		answer(http.StatusBadGateway, hostAnswer{Status: "unknown", Code: "COMMAND_EFFECT_UNKNOWN", Message: "read the row before deciding; do not resend"})
-	case errors.As(err, &conflict):
-		kind := "expected-state"
-		if conflict.Missing {
-			kind = "missing"
-		} else if conflict.ExpectedVersion != nil && conflict.Stored != nil {
-			for attribute, stored := range conflict.Stored {
-				if strings.HasSuffix(attribute, "version") && stored != nil && *stored != *conflict.ExpectedVersion {
-					kind = "row-version"
-				}
-			}
-		}
-		answer(http.StatusConflict, hostAnswer{Status: "rejected", Code: conflict.FailureCode(), Conflict: kind})
-	default:
-		code, message, _ := command.ReportedFailure(err)
-		answer(http.StatusInternalServerError, hostAnswer{Status: "rejected", Code: code, Message: message})
-	}
-}
+type hostAnswer = webcomposition.DeclaredUpdateAnswer
 
 func (h hostWorld) token(t *testing.T, subject string, key ed25519.PrivateKey) string {
 	t.Helper()
@@ -347,9 +257,10 @@ type hostCall struct {
 	NoCSRF     bool
 }
 
-func (h hostWorld) save(t *testing.T, call hostCall, body string) (int, hostAnswer) {
+// save posts to the generated application, which forwards to the Host.
+func (h hostWorld) save(t *testing.T, app string, call hostCall, body string) (int, hostAnswer) {
 	t.Helper()
-	request, err := http.NewRequest(http.MethodPost, h.URL+h.Route, strings.NewReader(body))
+	request, err := http.NewRequest(http.MethodPost, "http://"+app+h.Route, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -442,9 +353,9 @@ func snapshotLines(t *testing.T, db *sql.DB) []string {
 	return out
 }
 
-func startReadApp(t *testing.T, root string) string {
+func startDeclaredApp(t *testing.T, root, hostURL string) string {
 	t.Helper()
-	app, err := targetgen.Generate(targetgen.Options{Root: root, ReaderID: "sales_core/sales_core.order_line/find_by_order/sql/postgres"})
+	app, err := targetgen.Generate(targetgen.Options{Root: root, ReaderID: "sales_core/sales_core.order_line/find_by_order/sql/postgres", OperationID: "order_entry.update.sales.order_line"})
 	if err != nil {
 		t.Fatalf("generate the application: %v", err)
 	}
@@ -462,7 +373,7 @@ func startReadApp(t *testing.T, root string) string {
 	t.Logf("generated binary digest=%s", built.BinaryDigest)
 	addr := freeAddress(t)
 	cmd := exec.Command(binary, "-serve")
-	cmd.Env = append(os.Environ(), "TEI_TARGET_ADDR="+addr, "TEI_TARGET_PG_DSN="+os.Getenv("TEI_TEST_POSTGRES_DSN"))
+	cmd.Env = append(os.Environ(), "TEI_TARGET_ADDR="+addr, "TEI_TARGET_PG_DSN="+os.Getenv("TEI_TEST_POSTGRES_DSN"), "TEI_TARGET_HOST_URL="+hostURL)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
@@ -523,133 +434,6 @@ func readLineFromApp(t *testing.T, addr, want string) (price, version string, ke
 		}
 	}
 	return price, version, keys
-}
-
-func TestTheDeclaredLineSaveThroughRealSessionChangesOnlyTheNamedPriceAndVersion(t *testing.T) {
-	db := realReaderDatabase(t)
-	verify := openIndependentConnection(t)
-	for _, order := range []string{"line_number, order_line_id", "line_number, unit_price, order_line_id"} {
-		t.Run("ORDER BY "+order, func(t *testing.T) {
-			versionedLineTables(t, db)
-			root := declaredLineSaveWorkspace(t, "ORDER BY "+order)
-			app := startReadApp(t, root)
-			host := startDeclaredHost(t, db, root)
-			editor := hostCall{Subject: "editor"}
-
-			price, version, keys := readLineFromApp(t, app, "3")
-			want := []string{"1", "2", "3"}
-			if strings.Contains(order, "unit_price") {
-				want = []string{"1", "3", "2"}
-			}
-			if !reflect.DeepEqual(keys, want) {
-				t.Fatalf("displayed key order=%v, want %v", keys, want)
-			}
-			if price != "0" || version != "1" {
-				t.Fatalf("generated read of key 3: unit_price=%q version=%q, want 0 and 1", price, version)
-			}
-			// Hand-written from seed.sql with row_version 1 everywhere.
-			base := []string{
-				"1|1001|1|A-100|2.00|100.00||v1", "2|1001|2|B-200|0.00|250.00||v1", "3|1001|2|C-300|5.00|0.00||v1",
-				"4|1002|1|A-100|3.00|100.00||v1", "5|1002|2|B-200|12.00|250.00||v1",
-				"order|1001|draft|12500.00", "order|1002|draft|8300.00", "order|1003|draft|6200.00",
-			}
-			assertSnapshot := func(want []string) {
-				t.Helper()
-				if got := snapshotLines(t, verify); !reflect.DeepEqual(got, want) {
-					t.Fatalf("independent snapshot\n got %v\nwant %v", got, want)
-				}
-			}
-			assertSnapshot(base)
-
-			body := func(mutate func(map[string]any)) string {
-				m := map[string]any{
-					"order_line_id": "3", "unit_price": "25",
-					"expected":          map[string]string{"unit_price": price},
-					"expectedVersion":   version,
-					"workspaceRevision": host.Revision,
-				}
-				if mutate != nil {
-					mutate(m)
-				}
-				raw, _ := json.Marshal(m)
-				return string(raw)
-			}
-			refusals := []struct {
-				name     string
-				call     hostCall
-				body     string
-				status   int
-				code     string
-				conflict string
-				reached  bool
-			}{
-				{"no identity token", hostCall{NoToken: true, Subject: "editor"}, body(nil), 401, "", "", false},
-				{"token signed by another key", hostCall{Subject: "editor", ForgeToken: true}, body(nil), 401, "", "", false},
-				{"missing CSRF", hostCall{Subject: "editor", NoCSRF: true}, body(nil), 403, "", "", false},
-				{"viewer is not granted", hostCall{Subject: "viewer"}, body(nil), 403, "", "", false},
-				{"old Workspace revision", editor, body(func(m map[string]any) { m["workspaceRevision"] = "sha256:stale" }), 409, "STALE_WORKSPACE_REVISION", "workspace-revision", true},
-				{"old row version", editor, body(func(m map[string]any) { m["expectedVersion"] = "0" }), 409, "SAVE_EXPECTED_STATE_CONFLICT", "row-version", true},
-				{"old price", editor, body(func(m map[string]any) { m["expected"] = map[string]string{"unit_price": "250"} }), 409, "SAVE_EXPECTED_STATE_CONFLICT", "expected-state", true},
-				{"field outside the declaration", editor, body(func(m map[string]any) { m["quantity"] = "6" }), 400, "INVALID_REQUEST", "", true},
-				{"no precondition", editor, body(func(m map[string]any) { delete(m, "expectedVersion") }), 422, "PRECONDITION_REQUIRED", "", true},
-			}
-			for _, refusal := range refusals {
-				before := host.Reached.Load()
-				status, answer := host.save(t, refusal.call, refusal.body)
-				if status != refusal.status || answer.Status == "applied" {
-					t.Fatalf("%s: status=%d answer=%+v, want %d and no application", refusal.name, status, answer, refusal.status)
-				}
-				if refusal.code != "" && answer.Code != refusal.code {
-					t.Fatalf("%s: code=%q, want %q", refusal.name, answer.Code, refusal.code)
-				}
-				if answer.Conflict != refusal.conflict {
-					t.Fatalf("%s: conflict=%q, want %q", refusal.name, answer.Conflict, refusal.conflict)
-				}
-				if reached := host.Reached.Load() != before; reached != refusal.reached {
-					t.Fatalf("%s: reached the Action=%v, want %v", refusal.name, reached, refusal.reached)
-				}
-				t.Logf("refused %-30s HTTP %d code=%s conflict=%s", refusal.name, status, answer.Code, answer.Conflict)
-				assertSnapshot(base)
-			}
-
-			// A revoked link is current authorization changing between requests.
-			host.RevokeEditorLink.Store(true)
-			if status, answer := host.save(t, editor, body(nil)); status != 403 {
-				t.Fatalf("revoked link: status=%d answer=%+v, want 403", status, answer)
-			}
-			host.RevokeEditorLink.Store(false)
-			assertSnapshot(base)
-
-			// Unknown outcome: the commit lands, the acknowledgement is lost.
-			// The answer must not say "not applied", and nothing resends.
-			host.LoseAcknowledgement.Store(true)
-			status, answer := host.save(t, editor, body(nil))
-			host.LoseAcknowledgement.Store(false)
-			if status != 502 || answer.Status != "unknown" {
-				t.Fatalf("lost acknowledgement: status=%d answer=%+v, want 502 unknown", status, answer)
-			}
-			applied := append([]string(nil), base...)
-			applied[2] = "3|1001|2|C-300|5.00|25.00||v2"
-			assertSnapshot(applied) // the row did change although the answer was "unknown"
-
-			// Back to the seed for the success case.
-			versionedLineTables(t, db)
-			assertSnapshot(base)
-			status, answer = host.save(t, editor, body(nil))
-			if status != 200 || answer.Status != "applied" {
-				t.Fatalf("save: status=%d answer=%+v, want applied", status, answer)
-			}
-			assertSnapshot(applied)
-
-			// The same request again carries version 1 and is refused.
-			status, answer = host.save(t, editor, body(nil))
-			if status != 409 || answer.Conflict != "row-version" {
-				t.Fatalf("replay: status=%d answer=%+v, want a 409 row-version conflict", status, answer)
-			}
-			assertSnapshot(applied)
-			_ = fmt.Sprint
-		})
-	}
 }
 
 // No existing mechanism restricts a one-line save to the lines of one order:
