@@ -114,6 +114,31 @@ func (p *Parser) parseContractQueryInputMapping(seenInputs map[core.LocalName]bo
 	}
 	seenInputs[input] = true
 	seenParameters[parameterTok.Text] = true
-	*out = append(*out, realization.ContractQueryInputParameterMapping{Input: input, Parameter: parameterTok.Text})
+	mapping := realization.ContractQueryInputParameterMapping{Input: input, Parameter: parameterTok.Text}
+	// A screen may start an input with a date derived from two deployment
+	// Settings. This is an optional Draft extension of the existing input line
+	// (#6070), not another clause in the Query or a second comparison rule.
+	if next, _ := p.peek(); next.Text == "initial" {
+		_, _ = p.next()
+		if _, err := p.expectText("date"); err != nil {
+			return err
+		}
+		dateTok, err := p.expect(TokenIdent)
+		if err != nil {
+			return err
+		}
+		if _, err := p.expectText("minus"); err != nil {
+			return err
+		}
+		daysTok, err := p.expect(TokenIdent)
+		if err != nil {
+			return err
+		}
+		mapping.Initial = &realization.ContractQueryInputInitial{
+			DateSetting:         dateTok.Text,
+			SubtractDaysSetting: daysTok.Text,
+		}
+	}
+	*out = append(*out, mapping)
 	return nil
 }

@@ -1219,6 +1219,16 @@ func Generate(opts Options) (Application, error) {
 			detailBindings[input.Parameter] = source
 		}
 	}
+	if err := validateReaderInputInitials(loaded, reader); err != nil {
+		return Application{}, err
+	}
+	if detailReader != nil {
+		for _, input := range detailReader.Inputs {
+			if input.Initial != nil {
+				return Application{}, fmt.Errorf("detail reader %s input %s declares a settings initial; this Draft supports only the primary list reader", detailReader.ID, input.Parameter)
+			}
+		}
+	}
 	// No reader, or more than one: the application reads a record through its
 	// input. Several fitting readers is a choice the caller has to make, not
 	// an error in a generation that never asked for one.
