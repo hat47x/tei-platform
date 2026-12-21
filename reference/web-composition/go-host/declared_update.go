@@ -82,17 +82,22 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	for name := range u.Mutable {
 		allowed[name] = true
 	}
+	for _, fixed := range u.FixedInputs {
+		// The wire may carry the declared fixed value (the generated route
+		// injects it); it is validated below and never becomes a client choice.
+		allowed[string(fixed.Name)] = true
+	}
 	for name := range body {
 		if !allowed[name] {
 			reply(http.StatusBadRequest, DeclaredUpdateAnswer{Status: "rejected", Code: "INVALID_REQUEST", Message: "field " + name + " is not part of this operation"})
 			return
 		}
 	}
-	// A named transition is not a free state input. The stored source is
-	// checked from the declaration (through the Store's existing expected-state
-	// comparison), the target is fixed by the declaration, and a rule this
-	// boundary cannot evaluate refuses the write before the Command runs.
-	transitionInput := ""
+	// A named transition is bound from FixedInputs, not discovered among the
+	// client-mutable inputs. The stored source is checked from the declaration
+	// through the Store's existing expected-state comparison, the target is
+	// fixed by the declaration, and a rule this boundary cannot evaluate
+	// refuses the write before the Command runs.
 	if u.Transition != nil {
 		if u.Transition.Attribute == "" || u.Transition.From == "" || u.Transition.To == "" {
 			invalid("TRANSITION_UNRESOLVED", "the named action declares no complete source/target transition")
@@ -102,17 +107,19 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 			invalid("TRANSITION_GUARD_UNRESOLVED", "the declared transition requires validations that the existing Command/Store boundary does not evaluate")
 			return
 		}
-		var matching []string
-		for name, attribute := range u.Mutable {
-			if attribute == string(u.Transition.Attribute) {
-				matching = append(matching, name)
-			}
-		}
-		if len(matching) != 1 {
-			invalid("TRANSITION_UNRESOLVED", "the transition attribute is not one declared changeable input")
+		if len(u.FixedInputs) != 1 {
+			invalid("TRANSITION_UNRESOLVED", "the transition declares no single server-fixed input")
 			return
 		}
-		transitionInput = matching[0]
+		fixed := u.FixedInputs[0]
+		if fixed.Name == "" || fixed.Attribute == "" || fixed.Value == "" ||
+			string(fixed.Attribute) != string(u.Transition.Attribute) || fixed.Value != u.Transition.To {
+			invalid("TRANSITION_UNRESOLVED", "the server-fixed input does not match the declared transition")
+			return
+		}
+	} else if len(u.FixedInputs) != 0 {
+		invalid("TRANSITION_UNRESOLVED", "server-fixed inputs are declared without a transition")
+		return
 	}
 	text := func(name string) (string, bool) {
 		var value string
@@ -121,6 +128,16 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 			return "", false
 		}
 		return value, true
+	}
+	if u.Transition != nil {
+		fixed := u.FixedInputs[0]
+		if _, exists := body[string(fixed.Name)]; exists {
+			value, ok := text(string(fixed.Name))
+			if !ok || value != fixed.Value {
+				invalid("TRANSITION_TARGET_FIXED", "the transition target is fixed to "+fixed.Value)
+				return
+			}
+		}
 	}
 	var revision string
 	if value, ok := text(operations.DeclaredUpdateWorkspaceRevisionField); !ok || value == "" {
@@ -152,9 +169,6 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	changed := 0
 	usedExpected := 0
 	for name, attribute := range u.Mutable {
-		if name == transitionInput {
-			continue
-		}
 		value, present := text(name)
 		if _, sent := body[name]; sent && !present {
 			invalid("INVALID_REQUEST", name+" must be a string")
@@ -174,20 +188,14 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		usedExpected++
 	}
 	if u.Transition != nil {
-		if value, present := text(transitionInput); present && value != u.Transition.To {
-			invalid("TRANSITION_TARGET_FIXED", "the transition target is fixed to "+u.Transition.To)
+		fixed := u.FixedInputs[0]
+		if _, supplied := expected[string(fixed.Name)]; supplied {
+			invalid("TRANSITION_SOURCE_MISMATCH", "the expected state for "+string(fixed.Name)+" is not a client input")
 			return
 		}
-		if got, supplied := expected[transitionInput]; supplied {
-			if got != u.Transition.From {
-				invalid("TRANSITION_SOURCE_MISMATCH", "the expected state for "+transitionInput+" must be "+u.Transition.From)
-				return
-			}
-			usedExpected++
-		}
 		changed++
-		inputs[transitionInput] = u.Transition.To
-		inputs["expected:"+string(u.Transition.Attribute)] = u.Transition.From
+		inputs[string(fixed.Name)] = fixed.Value
+		inputs["expected:"+string(fixed.Attribute)] = u.Transition.From
 	}
 	if changed == 0 || len(expected) != usedExpected {
 		invalid("PRECONDITION_REQUIRED", "name at least one changed input, each with exactly its expected value")
