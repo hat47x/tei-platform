@@ -123,6 +123,46 @@ func TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedAp
 	})
 	normalStartWaitHTTP(t, "http://"+appAddress+"/healthz", 20*time.Second)
 
+	// key 4 is a real line of order 1002. It is outside the server-side
+	// business context (order 1001) even though it is a valid row version in
+	// the same table; it must be refused before the Command can write.
+	outOfScope, err := json.Marshal(map[string]any{
+		"order_line_id": "4", "unit_price": "125",
+		"expected": map[string]string{"unit_price": "100"}, "expectedVersion": "1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outRequest, err := http.NewRequest(http.MethodPost, "http://"+appAddress+update.Route, bytes.NewReader(outOfScope))
+	if err != nil {
+		t.Fatal(err)
+	}
+	outRequest.Header.Set("Content-Type", "application/json")
+	outRequest.Header.Set(normalStartHostHeader, normalStartToken(t, sessionKey, "editor"))
+	outCSRF, err := csrfIssuer.Issue(webcomposition.Principal{
+		ProviderID: normalStartHostProvider, Issuer: normalStartHostIssuer,
+		Subject: "editor", PrincipalID: "principal-editor",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outRequest.AddCookie(outCSRF.Cookie)
+	outRequest.Header.Set("X-CSRF-Token", outCSRF.Token)
+	outResponse, err := http.DefaultClient.Do(outRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawOut, _ := io.ReadAll(outResponse.Body)
+	outResponse.Body.Close()
+	var outAnswer webcomposition.DeclaredUpdateAnswer
+	_ = json.Unmarshal(rawOut, &outAnswer)
+	if outResponse.StatusCode != http.StatusForbidden || outAnswer.Status != "rejected" || outAnswer.Code != "TARGET_OUT_OF_SCOPE" {
+		t.Fatalf("out-of-scope line: status=%d answer=%+v body=%s", outResponse.StatusCode, outAnswer, rawOut)
+	}
+	if got := normalStartSnapshot(t, db); strings.Join(got, "\n") != strings.Join(before, "\n") {
+		t.Fatalf("out-of-scope line changed the database: %v", got)
+	}
+
 	body := map[string]any{
 		"order_line_id": "3", "unit_price": "25",
 		"expected":        map[string]string{"unit_price": "0"},
@@ -212,8 +252,9 @@ func normalStartCommandConfig(t *testing.T, _ string) (string, string, ed25519.P
 			"publicKey":       base64.RawURLEncoding.EncodeToString(public),
 			"principalPrefix": "principal-",
 		},
-		"csrfKey": base64.RawURLEncoding.EncodeToString(csrfKey),
-		"links":   map[string]string{"editor": "subject-order-editor", "viewer": "subject-order-viewer"},
+		"csrfKey":      base64.RawURLEncoding.EncodeToString(csrfKey),
+		"links":        map[string]string{"editor": "subject-order-editor", "viewer": "subject-order-viewer"},
+		"scopeOrderId": "1001",
 	}
 	raw, err := json.Marshal(config)
 	if err != nil {
