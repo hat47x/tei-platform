@@ -120,7 +120,28 @@ func TestEffectMayBeUnknown(t *testing.T) {
 	if !EffectMayBeUnknown(NewUnknownExecutionError("PROVIDER_PARTIAL", "partial write", nil)) {
 		t.Fatal("an explicitly unknown execution error was not detected")
 	}
+
+	// A wrapper's false flag must not hide an unknown effect in its cause. The
+	// real case is an ExecutionError wrapping a Store failure whose own
+	// EffectUnknown is true.
+	outer := &ExecutionError{
+		Code:          "COMMAND_EXECUTION_FAILED",
+		Message:       "the store could not confirm the effect",
+		Cause:         unknownEffectCause{},
+		EffectUnknown: false,
+	}
+	if !EffectMayBeUnknown(outer) {
+		t.Fatal("an unknown effect in the cause was hidden by the outer false flag")
+	}
+	if code, _, ok := ReportedFailure(outer); !ok || code != "COMMAND_EFFECT_UNKNOWN" {
+		t.Fatalf("ReportedFailure code=%q ok=%v, want COMMAND_EFFECT_UNKNOWN", code, ok)
+	}
 }
+
+type unknownEffectCause struct{}
+
+func (unknownEffectCause) Error() string          { return "commit state is unknown" }
+func (unknownEffectCause) HasEffectUnknown() bool { return true }
 
 type sequentialExecutor struct {
 	results []Result
