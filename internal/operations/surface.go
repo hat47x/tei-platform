@@ -78,6 +78,13 @@ type Operation struct {
 	// when the action declares it; a named action without it is not given a
 	// standard operation contract (the caller sees the missing-input gap).
 	Transition *application.Transition `json:"transition,omitempty"`
+	// TransitionGuards is the existing direct-read projection of each
+	// Transition.Requires rule. TransitionGuardReads is the sorted union of
+	// the stored attributes those rules read; it is the set whose values must
+	// also be bound into the same save condition before a pre-save validation
+	// verdict can still be relied on.
+	TransitionGuards     []semantic.RuleDirectReads `json:"transitionGuards,omitempty"`
+	TransitionGuardReads []core.CanonicalID         `json:"transitionGuardReads,omitempty"`
 	// Concurrency names how an update detects a concurrent change. The PoC
 	// hypothesis is expected-state comparison; a version attribute would be a
 	// second, declared method (see plan/workstreams/POC_HYPOTHESES_2026-11.md).

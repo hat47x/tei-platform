@@ -36,11 +36,18 @@ type OperationContract struct {
 	// Transition is the declared source state, fixed target state and additional
 	// validation rules of an explicit named action. It is copied from the
 	// operation surface; a named action without it does not receive a contract.
-	Transition  *application.Transition `json:"transition,omitempty"`
-	Inputs      []ContractField         `json:"inputs,omitempty"`
-	Outputs     []ContractField         `json:"outputs,omitempty"`
-	BusinessKey []ContractField         `json:"businessKey,omitempty"`
-	Rules       []ContractRule          `json:"rules,omitempty"`
+	Transition *application.Transition `json:"transition,omitempty"`
+	// TransitionGuards and TransitionGuardReads are copied from the operation
+	// surface. The direct-read projection names the existing Operator signature
+	// and inputs; TransitionGuardReads is the sorted stored-attribute union to
+	// include in the SaveUnit expected-state condition. Neither is an
+	// executable verdict.
+	TransitionGuards     []semantic.RuleDirectReads `json:"transitionGuards,omitempty"`
+	TransitionGuardReads []core.CanonicalID         `json:"transitionGuardReads,omitempty"`
+	Inputs               []ContractField            `json:"inputs,omitempty"`
+	Outputs              []ContractField            `json:"outputs,omitempty"`
+	BusinessKey          []ContractField            `json:"businessKey,omitempty"`
+	Rules                []ContractRule             `json:"rules,omitempty"`
 	// UpdateScope is what an update may change. The surface derives none today,
 	// so the field is present with derived=false instead of absent (an absent
 	// field would read like "everything may change"). A transition's fixed
@@ -183,18 +190,20 @@ func BuildOperationContract(world ir.World, applicationID, operationID core.Cano
 
 func contractForOperation(world ir.World, applicationID core.CanonicalID, operation Operation) (OperationContract, error) {
 	out := OperationContract{
-		SchemaVersion: OperationContractSchemaVersion,
-		Effect:        "read-only",
-		Operation:     operation.ID,
-		Kind:          operation.Kind,
-		Target:        operation.Target,
-		Origin:        operation.Origin,
-		OverriddenBy:  operation.OverriddenBy,
-		Transition:    operation.Transition,
-		Concurrency:   operation.Concurrency,
-		Binding:       operation.Binding,
-		Autonomy:      operation.Autonomy,
-		Basis:         operation.Basis,
+		SchemaVersion:        OperationContractSchemaVersion,
+		Effect:               "read-only",
+		Operation:            operation.ID,
+		Kind:                 operation.Kind,
+		Target:               operation.Target,
+		Origin:               operation.Origin,
+		OverriddenBy:         operation.OverriddenBy,
+		Transition:           operation.Transition,
+		TransitionGuards:     operation.TransitionGuards,
+		TransitionGuardReads: operation.TransitionGuardReads,
+		Concurrency:          operation.Concurrency,
+		Binding:              operation.Binding,
+		Autonomy:             operation.Autonomy,
+		Basis:                operation.Basis,
 		AuthorityLimits: []string{
 			"contract-is-derived-from-the-same-world-as-the-surface",
 			contractAuthorityLimit,

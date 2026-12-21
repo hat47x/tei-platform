@@ -8,6 +8,7 @@ import (
 	"tei/internal/application"
 	"tei/internal/core"
 	"tei/internal/ir"
+	"tei/internal/semantic"
 )
 
 // DeclaredUpdate is the one-row update an application declares for HTTP: the
@@ -47,6 +48,12 @@ type DeclaredUpdate struct {
 	// validation rules of an explicit named action. It is nil for ordinary
 	// updates. The save boundary, not this derivation, evaluates it.
 	Transition *application.Transition
+	// TransitionGuards is the existing direct-read projection of Requires;
+	// TransitionGuardReads is the sorted stored-attribute union those guards
+	// read. A caller that evaluates a guard before saving must also include
+	// these attributes in the save's expected-state comparison.
+	TransitionGuards     []semantic.RuleDirectReads
+	TransitionGuardReads []core.CanonicalID
 }
 
 // The body fields beyond the derived inputs.
@@ -102,14 +109,16 @@ func DeriveDeclaredUpdate(world ir.World, applicationID, operationID core.Canoni
 		return DeclaredUpdate{}, err
 	}
 	out := DeclaredUpdate{
-		Operation:   api.Operation,
-		Application: string(applicationID),
-		Capability:  op.Binding,
-		Route:       route,
-		Method:      "POST",
-		Mutable:     map[string]string{},
-		FixedInputs: append([]FixedInput(nil), op.FixedInputs...),
-		Transition:  op.Transition,
+		Operation:            api.Operation,
+		Application:          string(applicationID),
+		Capability:           op.Binding,
+		Route:                route,
+		Method:               "POST",
+		Mutable:              map[string]string{},
+		FixedInputs:          append([]FixedInput(nil), op.FixedInputs...),
+		Transition:           op.Transition,
+		TransitionGuards:     append([]semantic.RuleDirectReads(nil), op.TransitionGuards...),
+		TransitionGuardReads: append([]core.CanonicalID(nil), op.TransitionGuardReads...),
 	}
 	for _, name := range op.BusinessKey {
 		out.Key = append(out.Key, string(name))
