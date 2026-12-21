@@ -44,8 +44,8 @@ func normalStartTransitionWorkspace(t *testing.T) string {
 	write("semantic/sales/order-approval-actions.tei", `namespace sales
 
 capability sales.order.approve_reference {
-    input order_id sales.order.order_id
-    input status sales.order.status
+    input order_id sales.order_id
+    input status sales.order_status
     outcome approved sales.order
     effect update sales.order
 }
@@ -101,8 +101,15 @@ func TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG(t
 	if len(update.Key) != 1 || update.Key[0] != "order_id" {
 		t.Fatalf("derived transition key = %v, want order_id", update.Key)
 	}
-	if _, ok := update.Mutable["status"]; !ok {
-		t.Fatalf("derived transition mutable inputs = %v, want status", update.Mutable)
+	if len(update.Mutable) != 0 {
+		t.Fatalf("derived transition client-mutable inputs = %v, want none", update.Mutable)
+	}
+	if len(update.FixedInputs) != 1 || string(update.FixedInputs[0].Name) != "status" ||
+		string(update.FixedInputs[0].Attribute) != "sales.order.status" || update.FixedInputs[0].Value != "approved" {
+		t.Fatalf("derived transition fixed inputs = %+v", update.FixedInputs)
+	}
+	if !update.Versioned {
+		t.Fatal("the order fixture declares a row version, so the transition must be versioned")
 	}
 	index, err := workspace.BuildSourceIndex(root, loaded)
 	if err != nil {
@@ -154,18 +161,16 @@ func TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG(t
 		_ = json.Unmarshal(rawResponse, &answer)
 		return response.StatusCode, answer
 	}
-	body := func(status string, expectedStatus string) map[string]any {
+	body := func(version string) map[string]any {
 		return map[string]any{
-			"order_id": "1001", "status": status,
-			"expected":          map[string]string{"status": expectedStatus},
+			"order_id":          "1001",
+			"expectedVersion":   version,
 			"workspaceRevision": revision,
 		}
 	}
 
 	outOfScope := map[string]any{
-		"order_id": "1002", "status": "approved",
-		"expected":          map[string]string{"status": "draft"},
-		"workspaceRevision": revision,
+		"order_id": "1002", "expectedVersion": "1", "workspaceRevision": revision,
 	}
 	code, answer := send(outOfScope)
 	if code != http.StatusForbidden || answer.Code != "TARGET_OUT_OF_SCOPE" {
@@ -177,7 +182,9 @@ func TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG(t
 
 	// A caller-chosen value other than the fixed target is refused before the
 	// Command runs.
-	code, answer = send(body("cancelled", "draft"))
+	freeTarget := body("1")
+	freeTarget["status"] = "cancelled"
+	code, answer = send(freeTarget)
 	if code != http.StatusUnprocessableEntity || answer.Code != "TRANSITION_TARGET_FIXED" {
 		t.Fatalf("free target: status=%d answer=%+v, want 422 TRANSITION_TARGET_FIXED", code, answer)
 	}
@@ -185,9 +192,23 @@ func TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG(t
 		t.Fatalf("free target changed the database: %v", got)
 	}
 
+	// A present but ill-typed transition field is a malformed target, not an
+	// absent field that may be replaced by the fixed target.
+	invalidType := body("1")
+	invalidType["status"] = true
+	code, answer = send(invalidType)
+	if code != http.StatusUnprocessableEntity || answer.Code != "TRANSITION_TARGET_FIXED" {
+		t.Fatalf("ill-typed transition target: status=%d answer=%+v, want 422 TRANSITION_TARGET_FIXED", code, answer)
+	}
+	if got := normalStartSnapshot(t, db); strings.Join(got, "\n") != strings.Join(before, "\n") {
+		t.Fatalf("ill-typed transition target changed the database: %v", got)
+	}
+
 	// The caller's claim about the source is not the transition declaration:
-	// an expected state other than the declared source is refused as well.
-	code, answer = send(body("approved", "approved"))
+	// a client expected value for the server-fixed state is not accepted.
+	callerSourceClaim := body("1")
+	callerSourceClaim["expected"] = map[string]string{"status": "approved"}
+	code, answer = send(callerSourceClaim)
 	if code != http.StatusUnprocessableEntity || answer.Code != "TRANSITION_SOURCE_MISMATCH" {
 		t.Fatalf("caller source claim: status=%d answer=%+v, want 422 TRANSITION_SOURCE_MISMATCH", code, answer)
 	}
@@ -195,7 +216,17 @@ func TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG(t
 		t.Fatalf("caller source claim changed the database: %v", got)
 	}
 
-	code, answer = send(body("approved", "draft"))
+	// A stale row version is refused by the same atomic Store precondition as
+	// a normal update, before the state transition is accepted.
+	code, answer = send(body("0"))
+	if code != http.StatusConflict || answer.Conflict != webcomposition.ConflictRowVersion {
+		t.Fatalf("stale version: status=%d answer=%+v, want 409 row-version", code, answer)
+	}
+	if got := normalStartSnapshot(t, db); strings.Join(got, "\n") != strings.Join(before, "\n") {
+		t.Fatalf("stale version changed the database: %v", got)
+	}
+
+	code, answer = send(body("1"))
 	if code != http.StatusOK || answer.Status != "applied" {
 		t.Fatalf("declared transition: status=%d answer=%+v", code, answer)
 	}
@@ -204,7 +235,8 @@ func TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG(t
 	changed := 0
 	for i, row := range want {
 		if strings.HasPrefix(row, "order|1001|draft|") {
-			want[i] = strings.Replace(row, "order|1001|draft|", "order|1001|approved|", 1)
+			updated := strings.Replace(row, "order|1001|draft|", "order|1001|approved|", 1)
+			want[i] = strings.TrimSuffix(updated, "|v1") + "|v2"
 			changed++
 		}
 	}
@@ -215,11 +247,20 @@ func TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG(t
 		t.Fatalf("declared transition changed the wrong rows:\n got %v\nwant %v", after, want)
 	}
 
-	// The Store's atomic source-state comparison is already at approved; a
-	// fresh request with the same declared draft source cannot write again.
-	code, answer = send(body("approved", "draft"))
+	// With the current version but the old declared source, the Store refuses
+	// on the state precondition (not on the version).
+	code, answer = send(body("2"))
 	if code != http.StatusConflict || answer.Conflict != webcomposition.ConflictExpectedState {
-		t.Fatalf("replayed transition: status=%d answer=%+v, want 409 expected-state", code, answer)
+		t.Fatalf("old source at current version: status=%d answer=%+v, want 409 expected-state", code, answer)
+	}
+	if got := normalStartSnapshot(t, db); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("old source at current version changed the database: %v", got)
+	}
+
+	// Replaying the first request's old version and source cannot write again.
+	code, answer = send(body("1"))
+	if code != http.StatusConflict || answer.Conflict != webcomposition.ConflictRowVersion {
+		t.Fatalf("replayed transition: status=%d answer=%+v, want 409 row-version", code, answer)
 	}
 	if got := normalStartSnapshot(t, db); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("replayed transition changed the database: %v", got)
