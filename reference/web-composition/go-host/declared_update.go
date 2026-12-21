@@ -1,0 +1,190 @@
+package webcomposition
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+
+	"tei/internal/command"
+	"tei/internal/core"
+	"tei/internal/operations"
+	"tei/internal/saveunit"
+)
+
+// DeclaredUpdateAnswer is the typed result of a declared update. Status says
+// what is known: applied, rejected (nothing was written) or unknown (the effect
+// may have landed; read the row, do not resend). Code is the machine-readable
+// reason from the core; Conflict says which comparison failed.
+type DeclaredUpdateAnswer struct {
+	Status   string `json:"status"`
+	Code     string `json:"code,omitempty"`
+	Conflict string `json:"conflict,omitempty"`
+	Message  string `json:"message,omitempty"`
+}
+
+// Conflict kinds a declared update can report.
+const (
+	ConflictWorkspaceRevision = "workspace-revision"
+	ConflictRowVersion        = "row-version"
+	ConflictExpectedState     = "expected-state"
+	ConflictMissing           = "missing"
+)
+
+// DeclaredUpdateHandler runs the declared one-row update of an application
+// through the existing command.Invoker. It is the Action NewHost invokes after
+// session, CSRF and authorization have passed; it reads no principal from the
+// body, which has none.
+//
+// The body is the derived request (key and changeable inputs) plus the three
+// fields a declared update states: expected (the value read for each changed
+// input), expectedVersion (when the mapping declares a row version) and
+// workspaceRevision (the Workspace revision the caller was generated from). They
+// reach the Invoker through the existing reserved input names expected:<attribute>
+// and expected_version.
+type DeclaredUpdateHandler struct {
+	Update operations.DeclaredUpdate
+	// Invoker must carry the durable executor and the current Authorizer.
+	Invoker command.Invoker
+	// Revision is the Workspace revision this Host executes.
+	Revision string
+}
+
+func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	u := h.Update
+	reply := func(status int, a DeclaredUpdateAnswer) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(a)
+	}
+	invalid := func(code, message string) {
+		reply(http.StatusUnprocessableEntity, DeclaredUpdateAnswer{Status: "rejected", Code: code, Message: message})
+	}
+	var body map[string]json.RawMessage
+	decoder := json.NewDecoder(io.LimitReader(r.Body, 1<<16))
+	if err := decoder.Decode(&body); err != nil {
+		reply(http.StatusBadRequest, DeclaredUpdateAnswer{Status: "rejected", Code: "INVALID_REQUEST", Message: err.Error()})
+		return
+	}
+	allowed := map[string]bool{
+		operations.DeclaredUpdateExpectedField:          true,
+		operations.DeclaredUpdateWorkspaceRevisionField: true,
+	}
+	if u.Versioned {
+		allowed[operations.DeclaredUpdateExpectedVersionField] = true
+	}
+	for _, name := range u.Key {
+		allowed[name] = true
+	}
+	for name := range u.Mutable {
+		allowed[name] = true
+	}
+	for name := range body {
+		if !allowed[name] {
+			reply(http.StatusBadRequest, DeclaredUpdateAnswer{Status: "rejected", Code: "INVALID_REQUEST", Message: "field " + name + " is not part of this operation"})
+			return
+		}
+	}
+	text := func(name string) (string, bool) {
+		var value string
+		raw, ok := body[name]
+		if !ok || json.Unmarshal(raw, &value) != nil {
+			return "", false
+		}
+		return value, true
+	}
+	var revision string
+	if value, ok := text(operations.DeclaredUpdateWorkspaceRevisionField); !ok || value == "" {
+		invalid("WORKSPACE_REVISION_REQUIRED", "the caller must state the Workspace revision it was generated from")
+		return
+	} else {
+		revision = value
+	}
+	if revision != h.Revision {
+		reply(http.StatusConflict, DeclaredUpdateAnswer{Status: "rejected", Code: "STALE_WORKSPACE_REVISION", Conflict: ConflictWorkspaceRevision})
+		return
+	}
+	inputs := map[string]string{}
+	for _, name := range u.Key {
+		value, ok := text(name)
+		if !ok || value == "" {
+			invalid("KEY_INCOMPLETE", "the request must carry the whole key: "+strings.Join(u.Key, ", "))
+			return
+		}
+		inputs[name] = value
+	}
+	var expected map[string]string
+	if raw, ok := body[operations.DeclaredUpdateExpectedField]; ok {
+		if err := json.Unmarshal(raw, &expected); err != nil {
+			invalid("PRECONDITION_REQUIRED", "expected must map each changed input to the value it was read with")
+			return
+		}
+	}
+	changed := 0
+	for name, attribute := range u.Mutable {
+		value, present := text(name)
+		if _, sent := body[name]; sent && !present {
+			invalid("INVALID_REQUEST", name+" must be a string")
+			return
+		}
+		if !present {
+			continue
+		}
+		changed++
+		read, ok := expected[name]
+		if !ok {
+			invalid("PRECONDITION_REQUIRED", "no expected value for "+name)
+			return
+		}
+		inputs[name] = value
+		inputs["expected:"+attribute] = read
+	}
+	if changed == 0 || len(expected) != changed {
+		invalid("PRECONDITION_REQUIRED", "name at least one changed input, each with exactly its expected value")
+		return
+	}
+	if u.Versioned {
+		version, ok := text(operations.DeclaredUpdateExpectedVersionField)
+		if !ok || version == "" {
+			invalid("PRECONDITION_REQUIRED", "this operation is versioned: state the row version that was read")
+			return
+		}
+		inputs["expected_version"] = version
+	}
+	_, err := h.Invoker.Invoke(r.Context(), command.Request{
+		Application: core.CanonicalID(u.Application),
+		Pattern:     core.CanonicalID(u.Pattern),
+		Capability:  core.CanonicalID(u.Capability),
+		Inputs:      inputs,
+	})
+	var conflict *saveunit.ExpectedStateConflict
+	switch {
+	case err == nil:
+		reply(http.StatusOK, DeclaredUpdateAnswer{Status: "applied"})
+	case command.EffectMayBeUnknown(err):
+		reply(http.StatusBadGateway, DeclaredUpdateAnswer{Status: "unknown", Code: "COMMAND_EFFECT_UNKNOWN", Message: "the change may have been applied; read the row before deciding, do not resend"})
+	case errors.As(err, &conflict):
+		reply(http.StatusConflict, DeclaredUpdateAnswer{Status: "rejected", Code: conflict.FailureCode(), Conflict: conflictKind(conflict)})
+	default:
+		code, message, _ := command.ReportedFailure(err)
+		status := http.StatusBadRequest
+		if code == "" {
+			code, message, status = "COMMAND_FAILED", err.Error(), http.StatusInternalServerError
+		}
+		reply(status, DeclaredUpdateAnswer{Status: "rejected", Code: code, Message: message})
+	}
+}
+
+// conflictKind tells a stale row version from a stale expected value.
+func conflictKind(conflict *saveunit.ExpectedStateConflict) string {
+	if conflict.Missing {
+		return ConflictMissing
+	}
+	if conflict.VersionAttribute != "" && conflict.ExpectedVersion != nil {
+		if stored, ok := conflict.Stored[string(conflict.VersionAttribute)]; ok && stored != nil && *stored != *conflict.ExpectedVersion {
+			return ConflictRowVersion
+		}
+	}
+	return ConflictExpectedState
+}

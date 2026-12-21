@@ -34,6 +34,7 @@ type targetCLIArgs struct {
 	// are repeatable "input=rowAttribute" bindings from that reader's input to
 	// the Attribute a list row fills.
 	detailReader string
+	operation    string
 	detailInputs stringList
 	// detailBindings is parsed from detailInputs before generation.
 	detailBindings map[string]string
@@ -98,6 +99,7 @@ func targetFlagSet(args *targetCLIArgs) *flag.FlagSet {
 	fs.BoolVar(&args.replace, "replace", false, "replace a published generation whose files were changed after it was written")
 	fs.StringVar(&args.reader, "reader", "", "declared Contract Query SQL realization the application reads rows with; omit when only one fits")
 	fs.StringVar(&args.detailReader, "detail-reader", "", "optional second declared reader exposed under /detail; requires -reader")
+	fs.StringVar(&args.operation, "operation", "", "derived update operation (for example order_entry.update.sales.order_line) whose declared http-api route the application serves; requires -reader")
 	fs.Var(&args.detailInputs, "detail-input", "detail reader input bound to a list-row Attribute as input=attribute; repeatable with -detail-reader")
 	fs.BoolVar(&args.atomic, "atomic", false, "replace the whole generated-only directory; unlisted files may be removed and the destination can briefly be absent")
 	fs.BoolVar(&args.noCheckout, "no-checkout", false, "do not observe the checkout; the input record then names no commit")
@@ -326,6 +328,9 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		}
 	} else if len(cli.detailInputs) != 0 {
 		return resultInvalidArgument(out, targetCommand, "-detail-input requires -detail-reader")
+	}
+	if cli.operation != "" && (language != "go" || strings.TrimSpace(cli.reader) == "") {
+		return resultInvalidArgument(out, targetCommand, "-operation requires -reader and is available for -target go only")
 	}
 	if len(cli.detailInputs) != 0 {
 		bindings := map[string]string{}
@@ -675,6 +680,7 @@ func generateGoTarget(cli targetCLIArgs) (targetgen.Application, string, error) 
 		ReaderID:           cli.reader,
 		DetailReaderID:     cli.detailReader,
 		DetailInputFromRow: cli.detailBindings,
+		OperationID:        cli.operation,
 	})
 	if err != nil {
 		var notLowerable targetgen.RuleNotLowerableError
