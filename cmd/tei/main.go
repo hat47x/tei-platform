@@ -467,6 +467,7 @@ func main() {
 	var evidencePaths pathList
 	var measurementPaths pathList
 	dbCallInputPath := fs.String("input-json", "", "db-call: JSON object of Contract Query inputs")
+	dbCallForm := fs.String("execution-form", "", "db-call: execution form, database-function (default) or native-sql")
 	dbMeasureExpectedRows := fs.String("expected-rows", "", "db-measure: JSON array of independent Expected rows")
 	dbMeasureDatasetDigest := fs.String("dataset-digest", "", "db-measure: digest naming the dataset")
 	dbMeasureWorkloadDigest := fs.String("workload-digest", "", "db-measure: digest naming the workload")
@@ -2201,7 +2202,7 @@ func main() {
 		}
 		return
 	case "db-call":
-		if err := runDBCallCommand(*workspacePath, *databaseID, *queryID, *providerName, *dbCallInputPath, *artifactOutDir); err != nil {
+		if err := runDBCallFormCommand(*workspacePath, *databaseID, *queryID, *providerName, *dbCallForm, *dbCallInputPath, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

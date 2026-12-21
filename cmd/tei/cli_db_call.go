@@ -25,17 +25,17 @@ const DBCallSchemaVersion = "tei.cli.db-call/v0"
 // provider, the Semantic rows the declared function returned, and the limits of
 // what this answer grants.
 type dbCallSurface struct {
-	SchemaVersion   string                            `json:"schemaVersion"`
-	Effect          string                            `json:"effect"`
-	Database        core.CanonicalID                  `json:"database"`
-	Contract        core.CanonicalID                  `json:"contract"`
-	Query           core.LocalName                    `json:"query"`
-	Provider        environment.DatabaseProvider      `json:"provider"`
-	Form            realization.DBExecutionForm       `json:"form"`
-	Callable        realization.ContractQueryCallable `json:"callable"`
-	Rows            []map[string]any                  `json:"rows"`
-	RowAccounting   string                            `json:"rowAccounting"`
-	AuthorityLimits []string                          `json:"authorityLimits"`
+	SchemaVersion   string                             `json:"schemaVersion"`
+	Effect          string                             `json:"effect"`
+	Database        core.CanonicalID                   `json:"database"`
+	Contract        core.CanonicalID                   `json:"contract"`
+	Query           core.LocalName                     `json:"query"`
+	Provider        environment.DatabaseProvider       `json:"provider"`
+	Form            realization.DBExecutionForm        `json:"form"`
+	Callable        *realization.ContractQueryCallable `json:"callable,omitempty"`
+	Rows            []map[string]any                   `json:"rows"`
+	RowAccounting   string                             `json:"rowAccounting"`
+	AuthorityLimits []string                           `json:"authorityLimits"`
 }
 
 // runDBCallCommand executes one declared database-function realization
@@ -47,6 +47,21 @@ type dbCallSurface struct {
 // connection is a server-enforced read-only transaction, and the DSN comes from
 // the environment rather than the Workspace.
 func runDBCallCommand(workspacePath, databaseFilter, queryFilter, providerFlag, inputJSONPath, outPath string) error {
+	return runDBCallFormCommand(workspacePath, databaseFilter, queryFilter, providerFlag, "", inputJSONPath, outPath)
+}
+
+// runDBCallFormCommand is runDBCallCommand with the execution form chosen
+// explicitly: "database-function" (the default) or "native-sql". The form is
+// never inferred from which realization happens to be declared.
+func runDBCallFormCommand(workspacePath, databaseFilter, queryFilter, providerFlag, formFlag, inputJSONPath, outPath string) error {
+	form := realization.DBExecutionFormDatabaseFunction
+	switch formFlag {
+	case "", string(realization.DBExecutionFormDatabaseFunction):
+	case string(realization.DBExecutionFormNativeSQL):
+		form = realization.DBExecutionFormNativeSQL
+	default:
+		return fmt.Errorf("db-call composes the database-function and native-sql forms only, not %q", formFlag)
+	}
 	if workspacePath == "" {
 		return fmt.Errorf("db-call requires -workspace")
 	}
@@ -76,9 +91,17 @@ func runDBCallCommand(workspacePath, databaseFilter, queryFilter, providerFlag, 
 	if err != nil {
 		return err
 	}
-	realizationDef, err := callableRealizationForDBCall(loaded.World, target, provider)
-	if err != nil {
-		return err
+	var callable *realization.ContractQueryCallable
+	if form == realization.DBExecutionFormNativeSQL {
+		if err := sqlRealizationForDBCall(loaded.World, target, provider); err != nil {
+			return err
+		}
+	} else {
+		realizationDef, err := callableRealizationForDBCall(loaded.World, target, provider)
+		if err != nil {
+			return err
+		}
+		callable = &realizationDef.Callable
 	}
 	rawInputs, err := readDBCallInputs(inputJSONPath)
 	if err != nil {
@@ -118,7 +141,7 @@ func runDBCallCommand(workspacePath, databaseFilter, queryFilter, providerFlag, 
 			Instance:    "db-call",
 			Target:      target,
 			Executor:    "database.query.postgres",
-			Form:        realization.DBExecutionFormDatabaseFunction,
+			Form:        form,
 		},
 		provider,
 		postgresquery.Runner{DB: tx},
@@ -130,7 +153,7 @@ func runDBCallCommand(workspacePath, databaseFilter, queryFilter, providerFlag, 
 	if err != nil {
 		// A database error can contain SQL and connection details; the CLI
 		// answer names the failure without echoing them.
-		return fmt.Errorf("the declared database function did not produce a readable result; check the declaration, inputs and database grant")
+		return fmt.Errorf("the declared %s realization did not produce a readable result; check the declaration, inputs and database grant", form)
 	}
 	surface := dbCallSurface{
 		SchemaVersion: DBCallSchemaVersion,
@@ -139,8 +162,8 @@ func runDBCallCommand(workspacePath, databaseFilter, queryFilter, providerFlag, 
 		Contract:      target.Contract,
 		Query:         target.Query,
 		Provider:      provider,
-		Form:          realizationDef.Form,
-		Callable:      realizationDef.Callable,
+		Form:          form,
+		Callable:      callable,
 		Rows:          make([]map[string]any, 0, len(result.Rows)),
 		RowAccounting: "this answer lists the rows the declared function returned; it does not establish that the function, its scope or its coverage is complete",
 		AuthorityLimits: []string{
@@ -148,6 +171,14 @@ func runDBCallCommand(workspacePath, databaseFilter, queryFilter, providerFlag, 
 			"the-declared-result-mapping-is-not-a-semantic-acceptance-of-the-function-body",
 			"this-command-does-not-prove-grant-coverage-or-complete-rowset",
 		},
+	}
+	if form == realization.DBExecutionFormNativeSQL {
+		surface.RowAccounting = "this answer lists the rows the declared SQL returned; it does not establish that the SQL, its scope or its coverage is complete"
+		surface.AuthorityLimits = []string{
+			"a-read-only-transaction-is-not-evidence-that-the-sql-is-semantically-read-only",
+			"the-declared-result-mapping-is-not-a-semantic-acceptance-of-the-sql",
+			"this-command-does-not-prove-grant-coverage-or-complete-rowset",
+		}
 	}
 	for _, row := range result.Rows {
 		out := make(map[string]any, len(row.Attributes))
@@ -233,6 +264,24 @@ func callableRealizationForDBCall(world ir.World, target realization.ContractQue
 		return realization.ContractQueryCallableRealization{}, fmt.Errorf("%s / provider %s declares more than one database-function realization; db-call does not choose one", target.Identity(), provider)
 	}
 	return found, nil
+}
+
+// sqlRealizationForDBCall requires exactly one native-sql realization for the
+// target and provider; it does not choose between several.
+func sqlRealizationForDBCall(world ir.World, target realization.ContractQueryTarget, provider environment.DatabaseProvider) error {
+	count := 0
+	for _, candidate := range world.ContractQuerySQLRealizations {
+		if candidate.Target == target && candidate.Provider == provider {
+			count++
+		}
+	}
+	switch {
+	case count == 0:
+		return fmt.Errorf("no native-sql realization is declared for %s / provider %s", target.Identity(), provider)
+	case count > 1:
+		return fmt.Errorf("%s / provider %s declares more than one native-sql realization; db-call does not choose one", target.Identity(), provider)
+	}
+	return nil
 }
 
 // readDBCallInputs reads a JSON object of Contract Query inputs. Values are

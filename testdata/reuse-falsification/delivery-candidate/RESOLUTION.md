@@ -11,7 +11,7 @@
 | `xtea_explicit_key.py` | `examples/xtea-lowcode` の作業コピーに明示対応だけを足した前後比較（本体の例は不変） |
 | `resolve.py` | 主キー／一意な代替キー／一意でない代替キー／複合キー全成分／一部欠落／keyless を、導出した期待値と実測で対比 |
 | `generate.py`（`BUILD=1`） | 宣言→生成→生成物のビルド。Rule が無いと生成しない点の切り分けを含む |
-| `db_call.py` | `tei db-call` による TEI 実行（DB関数形）。鍵→一行、0件 |
+| `db_call.py` | `tei db-call` による TEI 実行（DB関数形と native-sql 形）。鍵→一行、0件。native-sql 形は別 Draft のCLIが前提 |
 | `read_pg.py` | 生成物が実PostgreSQL（使い捨て）で鍵→一行を読む。正例・0件・複数件 |
 
 ## 段別の結果（期待は先に導出し、実測と分けた）
@@ -36,10 +36,10 @@ persistence 宣言（PK・unique）から作った表で、`target-readers` が�
 - 複合キー: 全成分で1行。id だけでは2行ある表で、一部成分の読取りは2行になる（宣言段の拒否がこれを実行前に止める）。
 
 ### TEI実行（`tei db-call`、`db_call.py`）
-既存の `tei db-call` は、宣言した Contract Query を TEI 自身の SQL runner と結果写像（read-only transaction）で実行する。実行するのは **DB関数形** の realization だけで、native-sql 形は `no database-function realization is declared` で止まる。そこで A の native-sql 実現を、同じ Contract Query の DB関数形（鍵で1行を返す `sale_api.find_customer`）に置き換えた作業コピーで確かめた（関数の body は DB 側の資産で、TEI は読まない）。
-- 鍵 C-1 → 1行（100-0001）。同名 Hanako の別顧客 C-2 → 別の1行（200-0002）。
-- 未解決の鍵 C-9、表示名 `Hanako`、郵便番号 `100-0001` → 0行。先頭行・表示名・郵便番号で代用しない。
-- 限界: 確かめたのは「宣言した入力→関数引数の写像と結果写像で、鍵から一行を解決する」こと。native-sql 形の SQL 実現と reference Pattern 経由（`tei view`、入口が無い）の TEI 実行は未観測。実行は db-call の CLI 入力で、lookup の選択値から呼ばれたものではない。
+`tei db-call` は宣言した Contract Query を TEI 自身の SQL runner と結果写像（server-enforced read-only transaction）で実行する。既定は DB関数形で、native-sql 形は **別 Draft の差分**（`-execution-form native-sql`。executor の合成は既存の `composeContractQueryExecutor` を使う）で明示して実行できる。形は宣言から推測しない。
+- native-sql 形（A/B の元の宣言のまま、置き換えなし）: 鍵 C-1/K-1 → 1行、同名 Hanako の別顧客 C-2/K-2 → 別の1行、未解決の鍵・表示名 `Hanako`・郵便番号 `100-0001` → 0行。先頭行・表示名・郵便番号で代用しない。
+- DB関数形（A を関数形に置いた作業コピー）: 同じ結果。
+- 限界: 実行は db-call の CLI 入力で、lookup の選択値から呼ばれたものではない。reference Pattern 経由（`tei view`、入口が無い）は未観測の停止点。native-sql 形の db-call は本ブランチの差分が前提（#9294 単体の CLI では実行できない）。
 
 ### 生成物実行（実PostgreSQL、`read_pg.py`）
 使い捨てのローカル `postgres:16`（既存イメージ、127.0.0.1:55439、検証後に破棄）。persistence 宣言どおりの表（主キー）と合成 seed。生成物は `tei target … -build` で作ったもの。
@@ -56,6 +56,6 @@ persistence 宣言（PK・unique）から作った表で、`target-readers` が�
 1. **一意性の根拠を宣言検証が見ない**: 一意でない代替キーでも `validate` ok。次の最小差分: lookup／参照Patternが使う key 対応の対象属性に、persistence の primary-key か unique が当たっていなければ警告または拒否する（`CANDIDATE_KEY_NOT_CARRIED_BY_STORAGE` の判定の再利用）。拒否にするかは決める点。
 2. **keyless でも reader は生成対象になる**: reader の宣言・選択が relation の key 対応を見ない。次の最小差分: reader 選択で、その contract query を使う参照Patternの relation が keyless なら、一行特定の読取りとして選ばない（または理由つきで skip）。契約変更を伴うので、方針の採否が先。
 3. **一行の保証が生成物に無い**: 次の最小差分: contract query の `result … one` を生成物の読取りが検査し、2行目で拒否する（0件は現状どおり）。新しい実行機構ではなく既存の reader 生成への追加。
-4. **TEI実行の入口**: `tei db-call` を native-sql 形にも広げるか、`tei view` に reference Pattern を足す（どちらも既存契約の拡張。採否が先）。
+4. **TEI実行の入口**: `tei db-call` の native-sql 形は別 Draft で用意した。`tei view` に reference Pattern を足すのは未着手（既存契約の拡張。採否が先）。
 
 いずれも #9290 の差分には混ぜていない。保存・複数項目コピー・外部サービスは対象外。
