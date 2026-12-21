@@ -6,6 +6,7 @@ import (
 	"errors"
 	"testing"
 
+	"tei/internal/core"
 	"tei/internal/failure"
 	"tei/internal/saveunit"
 )
@@ -26,18 +27,20 @@ func TestInvalidExpectedPreconditionsAreInvalidCommandInputs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create the store: %v", err)
 	}
+	unit := &MemoryUnitOfWork{}
 	invoker := Invoker{
 		World:      world,
 		Executor:   PostgresDataExecutor{World: world, Store: store},
-		UnitOfWork: &MemoryUnitOfWork{},
+		UnitOfWork: unit,
 		Periods:    NewMemoryPeriodState(),
-		Authorizer: AllowListAuthorizer{versionTestUpdate},
+		Authorizer: AllowListAuthorizer{versionTestUpdate, versionTestCreate},
 	}
 	version := "7"
 	badVersion := "not-a-number"
 
 	cases := []struct {
 		name            string
+		capability      core.CanonicalID
 		inputs          map[string]string
 		expectedState   map[string]*string
 		expectedVersion *string
@@ -82,14 +85,47 @@ func TestInvalidExpectedPreconditionsAreInvalidCommandInputs(t *testing.T) {
 			expectedState:   map[string]*string{"status": ptr("closed")},
 			expectedVersion: &version,
 		},
+		{
+			name: "reserved version input is not an integer counter",
+			inputs: map[string]string{
+				"order_id": "9001", "status": "closed",
+				"expected:status": "open", "expected_version": "not-a-number",
+			},
+		},
+		{
+			name: "the same expected attribute is named by its local and canonical names with different values",
+			inputs: map[string]string{
+				"order_id": "9001", "status": "closed", "expected_version": "7",
+				"expected:status": "open", "expected:sales.order.status": "won",
+			},
+		},
+		{
+			name: "reserved expected-state version disagrees with the stated version",
+			inputs: map[string]string{
+				"order_id": "9001", "status": "closed",
+				"expected_version": "7", "expected:revision": "8",
+			},
+		},
+		{
+			name:       "a create states a reserved expectation",
+			capability: versionTestCreate,
+			inputs: map[string]string{
+				"order_id": "9100", "status": "open", "order_date": "2026-12-07", "expected_version": "0",
+			},
+		},
 	}
 
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
-			_, err := invoker.Invoke(context.Background(), Request{
+			capability := test.capability
+			if capability == "" {
+				capability = versionTestUpdate
+			}
+			commitsBefore, _ := unit.Counts()
+			result, err := invoker.Invoke(context.Background(), Request{
 				Application:     versionTestApplication,
 				Pattern:         versionTestPattern,
-				Capability:      versionTestUpdate,
+				Capability:      capability,
 				Inputs:          test.inputs,
 				ExpectedState:   test.expectedState,
 				ExpectedVersion: test.expectedVersion,
@@ -112,6 +148,15 @@ func TestInvalidExpectedPreconditionsAreInvalidCommandInputs(t *testing.T) {
 			}
 			if execution.EffectUnknown {
 				t.Fatal("a precondition refusal was marked as an unknown effect")
+			}
+			if EffectMayBeUnknown(err) {
+				t.Fatal("a precondition refusal has an effect-unknown cause")
+			}
+			if result.Effect != nil || result.Outcome != nil || len(result.Applied) != 0 {
+				t.Fatalf("result=%+v, want no effect, outcome or applied operation", result)
+			}
+			if commitsAfter, _ := unit.Counts(); commitsAfter != commitsBefore {
+				t.Fatalf("commits=%d before=%d, want the precondition refusal to commit nothing", commitsAfter, commitsBefore)
 			}
 		})
 	}
