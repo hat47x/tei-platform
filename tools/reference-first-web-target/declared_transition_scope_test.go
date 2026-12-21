@@ -111,6 +111,16 @@ func TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG(t
 	if !update.Versioned {
 		t.Fatal("the order fixture declares a row version, so the transition must be versioned")
 	}
+	// A different ordinary update operation in the same Workspace keeps its
+	// client-mutable field and has no server-fixed transition input.
+	ordinary, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", "order_entry.update.sales.order_line")
+	if err != nil {
+		t.Fatalf("derive the ordinary update beside the transition: %v", err)
+	}
+	if len(ordinary.FixedInputs) != 0 || ordinary.Mutable["unit_price"] != "sales.order_line.unit_price" ||
+		ordinary.Route == update.Route {
+		t.Fatalf("ordinary update was changed by the transition contract: %+v", ordinary)
+	}
 	index, err := workspace.BuildSourceIndex(root, loaded)
 	if err != nil {
 		t.Fatal(err)
