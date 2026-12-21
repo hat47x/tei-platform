@@ -632,6 +632,24 @@ func (c *CollectionAdapter) StoredDigest(ctx context.Context, capability core.Ca
 	if err != nil {
 		return "", err
 	}
+	// The screen supplies text even for integer keys. Only convert that
+	// text for a declared integer column, using the same binding as the
+	// replacement. For text keys "007" and "7" are distinct.
+	if text, ok := parentKey.(string); ok {
+		column, found := columnMappingForAttribute(detailMapping, detailFK)
+		if !found {
+			return "", fmt.Errorf("the detail mapping %s has no column for the parent key %s", detailMapping.ID, detailFK)
+		}
+		if !column.Storage.Valid() {
+			return "", fmt.Errorf("the parent key column %s has invalid storage %q", detailFK, column.Storage)
+		}
+		if column.Storage == persistence.StorageInt64 {
+			parentKey, err = bindDeclaredValue(column, text)
+			if err != nil {
+				return "", fmt.Errorf("bind the parent key %s: %w", detailFK, err)
+			}
+		}
+	}
 	tx, err := c.Writer.BeginTx(ctx, nil)
 	if err != nil {
 		return "", fmt.Errorf("begin the read transaction: %w", err)

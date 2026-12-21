@@ -404,7 +404,7 @@ func TestCommandDeclExecutionClosedSetValue(t *testing.T) {
 // be false evidence.
 var declExecutionRepeatScanRoute = map[string]bool{
 	"inspect": true, "trace": true, "inspect-rule-dependencies": true,
-	"workspace-files": true, "recipes": true, "settings-sheets": true,
+	"workspace-files": true, "project-index": true, "recipes": true, "settings-sheets": true,
 	"messages": true, "source-index": true, "okf-bundle": true,
 	"knowledge-context": true, "knowledge-qualify": true,
 	"knowledge-review-plan": true, "knowledge-review-handoff": true,
@@ -692,6 +692,8 @@ func TestCommandDeclExecutionNormalResult(t *testing.T) {
 			args: []string{"model", "document-reconcile", "-workspace", ref, "-draft", draftPath}},
 		{command: "workspace-files", contract: "envelope",
 			args: []string{"workspace-files", "-workspace", ref}},
+		{command: "project-index", contract: "envelope",
+			args: []string{"project-index", "-workspace", ref}},
 		{command: "recipes", contract: "envelope",
 			args: []string{"recipes", "-workspace", ref, "-application", "order_entry"}},
 		{command: "settings-sheets", contract: "envelope",

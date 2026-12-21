@@ -128,4 +128,29 @@ func TestAMissingStorageDeclarationIsUnestablished(t *testing.T) {
 		t.Fatalf("%s=%q, want not-satisfied: the rows were read and their periods share April",
 			noOverlapRuleID, answer)
 	}
+
+	// The generated application reads the same rows through the same declared
+	// SQL, so it must report the same word. Before the coverage word travelled
+	// to the generated reader, it could only say `partial`, which claims a part
+	// of the relation was read while nothing said how the relation is stored.
+	application := buildNoOverlapApplication(t, root,
+		"sales_core/sales_core.order_line/find_by_order/sql/postgres",
+		noOverlapRuleID)
+	server := startGeneratedServer(t, application, dsn)
+	defer server.stop()
+	body := fetchRelationAnswers(t, server, "1200")
+	if body.Coverage != "unestablished" {
+		t.Fatalf("generated coverage=%q, want unestablished (the view reports %q)", body.Coverage, read.Coverage)
+	}
+	if !strings.Contains(body.Why, "does not say how") {
+		t.Fatalf("the generated reason does not name the missing storage: %q", body.Why)
+	}
+	if body.Answers[noOverlapRuleID] != "not-satisfied" {
+		t.Fatalf("generated %s=%q, want not-satisfied: the same rows were read",
+			noOverlapRuleID, body.Answers[noOverlapRuleID])
+	}
+	page := server.get(t, "/?order_id=1200")
+	if !strings.Contains(page, "coverage: unestablished") {
+		t.Fatalf("the generated screen does not state the unestablished coverage:\n%s", page)
+	}
 }

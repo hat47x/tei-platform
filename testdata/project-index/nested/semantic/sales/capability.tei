@@ -1,0 +1,7 @@
+namespace sales
+
+capability sales.order.submit {
+    input order sales.order
+    input customer customer.customer
+    output sales.order
+}

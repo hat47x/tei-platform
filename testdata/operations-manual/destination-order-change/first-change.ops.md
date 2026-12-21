@@ -36,14 +36,14 @@ verified-at: 2026-12-13
 ```tei-ops-step
 | step id | action | expect | note |
 | --- | --- | --- | --- |
-| read-before-lines | manual:run-tei-view-order-lines | - | 受注1001の明細を`tei view -environment`で読む |
+| read-before-lines | manual:run-tei-view-order-lines | - | `tei view -environment`で受注1001・1002・1003を一件ずつ読む |
 | check-before-quantity | rule:sales.order_line.quantity_positive | - | 数量0の明細が`not-satisfied`になる |
-| check-before-unique | rule:sales.order.lines.line_number_unique | - | 明細番号が重なっている受注1001は`not-satisfied`。0行の受注1003は`satisfied` |
+| check-before-unique | rule:sales.order.lines.line_number_unique | - | 明細番号の重複と取得範囲を併せて確認する |
 ```
 
 この段の二つの規則は、参照用の作業領域にすでに宣言されている。したがって`manual-to-design`は未解決を返さない。**未解決が出るのは、初回がこれから作る規則だけ**である。
 
-受注1003で`satisfied`になるのは、明細が0行で反例が無いためであり、データを確かめた結果ではない。`rows`が0行であることを一緒に読む。
+[初回の手順2](../../../docs/first-change.md#2-明細を読み規則の答えを見る)に従い、明細の件数、取得範囲、一意性の答えを一緒に読む。受注1003の表示が0行でも、全件を取得できたか分からなければ一意とは断定しない。
 
 ## 規則を一つ足す
 
@@ -63,7 +63,7 @@ verified-at: 2026-12-13
 | step id | action | expect | note |
 | --- | --- | --- | --- |
 | validate-after-edit | manual:run-tei-validate | - | 写しが`ok`で通る |
-| read-after-lines | manual:run-tei-view-order-lines | - | 手順2と同じ受注1001を読み直す |
+| read-after-lines | manual:run-tei-view-order-lines | - | 手順2の3件を読み直し、追加した単価の判定と、変わらない数量・一意性の判定を照合する |
 | check-after-price | rule:sales.order_line.unit_price_positive | - | 単価0の明細にこの規則の答えが増え、`not-satisfied`になる |
 ```
 
@@ -76,7 +76,7 @@ verified-at: 2026-12-13
 | --- | --- | --- | --- |
 | build-generated-web | manual:build-generated-web | - | 写しから`tei target -reader -build`で生成する |
 | verify-generated-binary | manual:verify-generated-binary | - | `binaryDigest`と実行ファイルのSHA-256を照合する。不一致なら起動しない |
-| start-generated-web | manual:start-generated-web | - | 検証用DBとループバックで生成アプリを起動する |
+| start-generated-web | manual:start-generated-web | - | 検証用DBとループバックで生成アプリを起動し、`serving on` のアドレスと動作の継続を確認する。エラー終了なら画面確認へ進まない。ポート変更時はURLも合わせる |
 | check-generated-1001 | screen:generated-order-reader | - | 受注1001。数量0の行は数量規則だけが不成立、単価0の行は単価規則だけが不成立 |
 | check-generated-1002 | screen:generated-order-reader | - | 受注1002。2行とも両方の規則が成立 |
 | check-generated-1003 | screen:generated-order-reader | - | 受注1003。`No rows.`を確認。全件性の証明とはしない |

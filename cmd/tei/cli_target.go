@@ -30,6 +30,13 @@ type targetCLIArgs struct {
 	// Without it a generation that finds exactly one fitting reader uses it,
 	// and one that finds several reads a record through its input instead.
 	reader string
+	// detailReader names the optional second reader behind /detail. detailInputs
+	// are repeatable "input=rowAttribute" bindings from that reader's input to
+	// the Attribute a list row fills.
+	detailReader string
+	detailInputs stringList
+	// detailBindings is parsed from detailInputs before generation.
+	detailBindings map[string]string
 	// atomic replaces the published directory as a whole, so a reader sees the
 	// atomic stages the whole generation. The destination can briefly be absent.
 	atomic bool
@@ -58,6 +65,9 @@ type targetCLIArgs struct {
 	// records and compares the answers with the expectations those tables
 	// state. It requires -build.
 	verifyExamples bool
+	// trace reads a published generation and reports where each member came
+	// from and where each Rule was declared, without generating anything.
+	trace bool
 	// conformance runs the generator checks in one pass: determinism,
 	// formatting, the Workspace's examples, incremental publication and
 	// isolation. It requires -build and -module, and writes only temporary
@@ -87,6 +97,8 @@ func targetFlagSet(args *targetCLIArgs) *flag.FlagSet {
 	fs.BoolVar(&args.build, "build", false, "build the generated application and publish its module files and available dependency closure")
 	fs.BoolVar(&args.replace, "replace", false, "replace a published generation whose files were changed after it was written")
 	fs.StringVar(&args.reader, "reader", "", "declared Contract Query SQL realization the application reads rows with; omit when only one fits")
+	fs.StringVar(&args.detailReader, "detail-reader", "", "optional second declared reader exposed under /detail; requires -reader")
+	fs.Var(&args.detailInputs, "detail-input", "detail reader input bound to a list-row Attribute as input=attribute; repeatable with -detail-reader")
 	fs.BoolVar(&args.atomic, "atomic", false, "replace the whole generated-only directory; unlisted files may be removed and the destination can briefly be absent")
 	fs.BoolVar(&args.noCheckout, "no-checkout", false, "do not observe the checkout; the input record then names no commit")
 	fs.StringVar(&args.verify, "verify", "", "file of records and the answers the caller expects the built application to print; requires -build")
@@ -94,6 +106,7 @@ func targetFlagSet(args *targetCLIArgs) *flag.FlagSet {
 	fs.BoolVar(&args.place, "place", false, "write into a Host directory that may hold files this generation does not manage; a conflicting Host path is refused")
 	fs.BoolVar(&args.requireClosure, "require-closure", false, "refuse the build unless its dependency closure is recorded; requires -build")
 	fs.BoolVar(&args.verifyExamples, "verify-examples", false, "ask the built application the Workspace's example records and compare with the answers the examples state; requires -build")
+	fs.BoolVar(&args.trace, "trace", false, "read a published generation at -out and report the Source each member and Rule came from; writes nothing")
 	fs.BoolVar(&args.conformance, "conformance", false, "run the generator checks (determinism, formatting, examples, incremental, isolation) in one pass; requires -build and -module")
 	fs.StringVar(&args.language, "target", "go", "target language: go (default) or c")
 	fs.BoolVar(&args.sourceInventory, "source-inventory", false, "include the managed Source inventory in a C publication (experimental)")
@@ -118,6 +131,11 @@ type targetResult struct {
 	// SkippedRules lists the rules the default selection did not lower, with
 	// the generator's reason. It is absent when -rule named every rule.
 	SkippedRules []targetSkippedRule `json:"skippedRules,omitempty"`
+	// StandardFunctions lists the standard business parts functions the
+	// Workspace declares and what this generation does about each one. The Go
+	// application target carries Rules, not injected standard functions, so a
+	// caller sees their absence rather than inferring it from silence.
+	StandardFunctions []targetStandardFunction `json:"standardFunctions,omitempty"`
 	// Files lists what was written, with the digest of each.
 	Files []record.ManifestFile `json:"files"`
 	// InputRecordDigest names the input record written beside the output.
@@ -172,10 +190,64 @@ type targetRuleResult struct {
 	File      string `json:"file"`
 }
 
-// targetSkippedRule is one rule the default selection did not lower.
+// targetSkippedRule is one rule the default selection did not lower. Code is
+// the machine-readable reason a caller branches on; Reason is prose for a
+// person. A skipped rule is not a rule that answered "undecided": the
+// application does not carry it at all, and the caller has to be able to see
+// that without matching a sentence.
 type targetSkippedRule struct {
 	ID     string `json:"id"`
+	Code   string `json:"code"`
 	Reason string `json:"reason"`
+}
+
+// targetStandardFunction is one standard business part function the Workspace
+// declares, with the state this generation left it in.
+type targetStandardFunction struct {
+	Application      string                     `json:"application"`
+	Component        string                     `json:"component"`
+	ComponentVersion string                     `json:"componentVersion"`
+	Function         string                     `json:"function"`
+	Intent           string                     `json:"intent"`
+	Injection        string                     `json:"injection"`
+	Status           string                     `json:"status"`
+	Code             string                     `json:"code"`
+	Reason           string                     `json:"reason,omitempty"`
+	Validations      []targetStandardValidation `json:"validations,omitempty"`
+}
+
+// targetStandardValidation is one Validation a standard function names, and
+// whether this generation lowered it.
+type targetStandardValidation struct {
+	ID      string `json:"id"`
+	Carried bool   `json:"carried"`
+	Code    string `json:"code"`
+}
+
+// targetStandardFunctions projects the Workspace standard functions the
+// generation read.
+func targetStandardFunctions(app targetgen.Application) []targetStandardFunction {
+	out := make([]targetStandardFunction, 0, len(app.StandardFunctions))
+	for _, function := range app.StandardFunctions {
+		entry := targetStandardFunction{
+			Application:      function.Application,
+			Component:        function.Component,
+			ComponentVersion: function.ComponentVersion,
+			Function:         function.Function,
+			Intent:           function.Intent,
+			Injection:        function.Injection,
+			Status:           function.Status,
+			Code:             function.Code,
+			Reason:           function.Reason,
+		}
+		for _, validation := range function.Validations {
+			entry.Validations = append(entry.Validations, targetStandardValidation{
+				ID: validation.ID, Carried: validation.Carried, Code: validation.Code,
+			})
+		}
+		out = append(out, entry)
+	}
+	return out
 }
 
 // targetDiffResult is the change from the previously published generation.
@@ -211,6 +283,16 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 	if fs.NArg() != 0 {
 		return resultInvalidArgument(out, targetCommand, "target does not accept positional arguments")
 	}
+	if cli.trace {
+		// A trace reads a generation that was already published; it does not
+		// generate, build, publish or verify anything. Combining it with those
+		// is refused rather than half-run, because a caller would then not know
+		// which of the two commands answered.
+		if combined := targetTraceConflicts(cli); combined != "" {
+			return resultInvalidArgument(out, targetCommand, "-trace cannot be combined with "+combined)
+		}
+		return runTargetTraceCommand(cli, out)
+	}
 	if strings.TrimSpace(cli.workspace) == "" {
 		return resultInvalidArgument(out, targetCommand, "-workspace is required")
 	}
@@ -234,6 +316,31 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 	language := cli.language
 	if language == "" {
 		language = "go"
+	}
+	if cli.detailReader != "" {
+		if strings.TrimSpace(cli.reader) == "" {
+			return resultInvalidArgument(out, targetCommand, "-detail-reader requires -reader")
+		}
+		if language != "go" {
+			return resultInvalidArgument(out, targetCommand, "-detail-reader is available for -target go only")
+		}
+	} else if len(cli.detailInputs) != 0 {
+		return resultInvalidArgument(out, targetCommand, "-detail-input requires -detail-reader")
+	}
+	if len(cli.detailInputs) != 0 {
+		bindings := map[string]string{}
+		for _, binding := range cli.detailInputs {
+			name, attribute, ok := strings.Cut(binding, "=")
+			name, attribute = strings.TrimSpace(name), strings.TrimSpace(attribute)
+			if !ok || name == "" || attribute == "" {
+				return resultInvalidArgument(out, targetCommand, "-detail-input must be input=attribute: "+binding)
+			}
+			if _, exists := bindings[name]; exists {
+				return resultInvalidArgument(out, targetCommand, "duplicate -detail-input for "+name)
+			}
+			bindings[name] = attribute
+		}
+		cli.detailBindings = bindings
 	}
 	// The verification cases are asked of the executable the build produces, so
 	// they are only available on the path that has one.
@@ -306,31 +413,19 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		}
 		verificationCases = cases
 	}
-	executable, err := verifyWorkspaceGeneratorExecutable(cli.workspace, generatorPinTargets[language], cli.generatorLock != "")
-	if err != nil {
-		return emitResult(out, resultFailure(targetCommand, resultCodeInvalidPluginLock, err), 2)
-	}
-	if executable != nil && cli.generatorLock != "" {
-		return resultInvalidArgument(out, targetCommand, "Workspace generator pin and -generator-lock cannot be used together")
-	}
-	if cli.language == "c" {
+	if language == "c" {
+		executable, err := verifyWorkspaceGeneratorExecutable(cli.workspace, generatorPinTargets[language], cli.generatorLock != "")
+		if err != nil {
+			return emitResult(out, resultFailure(targetCommand, resultCodeInvalidPluginLock, err), 2)
+		}
+		if executable != nil && cli.generatorLock != "" {
+			return resultInvalidArgument(out, targetCommand, "Workspace generator pin and -generator-lock cannot be used together")
+		}
 		return runTargetCommandC(cli, out, executable)
 	}
-	app, err := targetgen.Generate(targetgen.Options{
-		Root:  cli.workspace,
-		Rules: cli.rules,
-		// The command observes the checkout itself: the input record it
-		// writes names the commit and the changes that were not committed,
-		// which is what makes a generation from a working tree distinguishable
-		// from one from a committed revision.
-		ObserveCheckout: !cli.noCheckout,
-		ReaderID:        cli.reader,
-	})
+	app, code, err := generateGoTarget(cli)
 	if err != nil {
-		return emitResult(out, resultFailure(targetCommand, resultCodeWorkspaceLoadFailed, err), 2)
-	}
-	if executable != nil {
-		app.Input.ExternalInputs = append(app.Input.ExternalInputs, *executable)
+		return emitResult(out, resultFailure(targetCommand, code, err), 2)
 	}
 	if len(verificationCases.Cases) != 0 {
 		if err := validateVerificationSubjects(verificationCases, app.Rules); err != nil {
@@ -362,16 +457,7 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		if err := os.MkdirAll(parent, 0o755); err != nil {
 			return emitResult(out, resultFailure(targetCommand, resultCodeTargetBuildFailed, err), 1)
 		}
-		buildDir, err := os.MkdirTemp(parent, ".tei-target-build-")
-		if err != nil {
-			return emitResult(out, resultFailure(targetCommand, resultCodeTargetBuildFailed, err), 1)
-		}
-		defer os.RemoveAll(buildDir)
-		built, err := targetgen.Build(targetgen.BuildOptions{
-			Generation: app,
-			Dir:        buildDir,
-			ModulePath: cli.module,
-		})
+		built, err := buildGoTargetInScratch(cli, parent, app)
 		if err != nil {
 			return emitResult(out, resultFailure(targetCommand, resultCodeTargetBuildFailed, err), 1)
 		}
@@ -406,8 +492,7 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		if err != nil {
 			return emitResult(out, resultFailure(targetCommand, resultCodeWorkspaceLoadFailed, err), 2)
 		}
-		parent := filepath.Dir(filepath.Clean(cli.out))
-		verified, notChecked, err := verifyExamplesWithBuiltApplication(parent, binary, loaded, app.Rules)
+		verified, notChecked, err := verifyExamplesWithBuiltApplication(cli, binary, loaded, app)
 		if err != nil {
 			return emitResult(out, resultFailure(targetCommand, resultCodeTargetExamplesFailed, err), 1)
 		}
@@ -420,6 +505,7 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		}
 		examples = &report
 		if !verified.Passed() {
+			report.Boundary = targetExamplesFailedBoundary
 			result := targetResult{
 				Workspace: cli.workspace,
 				Rules:     targetRuleResults(app.Rules),
@@ -462,6 +548,7 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		}
 		verification = &report
 		if !verified.Passed() {
+			report.Boundary = targetVerificationFailedBoundary
 			result := targetResult{
 				Workspace:    cli.workspace,
 				Rules:        targetRuleResults(app.Rules),
@@ -529,14 +616,89 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 			"%d rule(s) were not lowered because the Go application target does not lower them; see skippedRules",
 			len(result.SkippedRules)))
 	}
+	result.StandardFunctions = targetStandardFunctions(app)
+	if len(result.StandardFunctions) != 0 {
+		// A Workspace that declares standard business parts is told what the
+		// generator did with them: the Go target carries Rules, not injected
+		// standard functions, so their absence is a statement rather than a
+		// silence a caller has to discover later.
+		notCarried := 0
+		for _, function := range result.StandardFunctions {
+			if function.Code == targetgen.StandardFunctionNotCarried {
+				notCarried++
+			}
+		}
+		result.Warnings = append(result.Warnings, fmt.Sprintf(
+			"%d standard function(s) are declared by the Workspace but not carried by the Go application target; see standardFunctions",
+			notCarried))
+	}
 	return emitResult(out, resultEnvelope(targetCommand, "generate", result), 0)
+}
+
+// Built retains the binary and module bytes. End this run's scratch lifetime
+// before reloading examples: the output parent can itself be a managed source.
+func buildGoTargetInScratch(cli targetCLIArgs, parent string, app targetgen.Application) (built targetgen.Built, err error) {
+	prefix := ".tei-target-build-"
+	if cli.conformance {
+		prefix = ".tei-conformance-build-"
+	}
+	if _, statErr := os.Stat(parent); statErr != nil {
+		return targetgen.Built{}, buildDirFailure(parent, fmt.Errorf("the parent of -out must exist: %w", statErr))
+	}
+	dir, err := os.MkdirTemp(parent, prefix)
+	if err != nil {
+		return targetgen.Built{}, buildDirFailure(parent, err)
+	}
+	defer func() {
+		if cleanupErr := os.RemoveAll(dir); cleanupErr != nil && err == nil && (cli.verifyExamples || cli.conformance) {
+			err = fmt.Errorf("remove the temporary build before rereading examples: %w", cleanupErr)
+		}
+	}()
+	return targetgen.Build(targetgen.BuildOptions{Generation: app, Dir: dir, ModulePath: cli.module})
+}
+
+// generateGoTarget observes the Workspace and its optional executable pin
+// afresh for each generation, including both runs of -conformance.
+func generateGoTarget(cli targetCLIArgs) (targetgen.Application, string, error) {
+	executable, err := verifyWorkspaceGeneratorExecutable(cli.workspace, generatorPinTargets["go"], false)
+	if err != nil {
+		return targetgen.Application{}, resultCodeInvalidPluginLock, err
+	}
+	app, err := targetgen.Generate(targetgen.Options{
+		Root:  cli.workspace,
+		Rules: cli.rules,
+		// The command observes the checkout itself: the input record it
+		// writes names the commit and the changes that were not committed,
+		// which is what makes a generation from a working tree distinguishable
+		// from one from a committed revision.
+		ObserveCheckout:    !cli.noCheckout,
+		ReaderID:           cli.reader,
+		DetailReaderID:     cli.detailReader,
+		DetailInputFromRow: cli.detailBindings,
+	})
+	if err != nil {
+		var notLowerable targetgen.RuleNotLowerableError
+		if errors.As(err, &notLowerable) {
+			// The Workspace was read and the caller named this Rule, so the
+			// refusal is about the Rule's own declaration. It gets its own code
+			// instead of WORKSPACE_LOAD_FAILED, so a caller can tell "the
+			// Workspace would not load" from "this target cannot realize the
+			// Rule you named".
+			return targetgen.Application{}, resultCodeTargetRuleNotLowerable, err
+		}
+		return targetgen.Application{}, resultCodeWorkspaceLoadFailed, err
+	}
+	if executable != nil {
+		app.Input.ExternalInputs = append(app.Input.ExternalInputs, *executable)
+	}
+	return app, "", nil
 }
 
 // targetSkippedRules projects the Rules the default selection did not lower.
 func targetSkippedRules(app targetgen.Application) []targetSkippedRule {
 	skipped := make([]targetSkippedRule, 0, len(app.Skipped))
 	for _, one := range app.Skipped {
-		skipped = append(skipped, targetSkippedRule{ID: one.ID, Reason: one.Reason})
+		skipped = append(skipped, targetSkippedRule{ID: one.ID, Code: one.Code, Reason: one.Reason})
 	}
 	return skipped
 }

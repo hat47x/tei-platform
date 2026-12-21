@@ -1,0 +1,14 @@
+{
+  "rows.partial.json": {
+    "sales.order_line.quantity_positive": {
+      "state": "undecided",
+      "reason": "counterexample-in-partial-read-at-row-2",
+      "coverage": "partial"
+    },
+    "sales.order_line.quantity_in_range": {
+      "state": "not-satisfied",
+      "reason": "counterexample-at-row-2",
+      "coverage": "partial"
+    }
+  }
+}

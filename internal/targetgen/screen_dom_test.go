@@ -23,9 +23,10 @@ type screenDOMObservation struct {
 	PageErrors   []any    `json:"pageErrors"`
 	Headers      []string `json:"headers"`
 	Rows         []struct {
-		Key     string   `json:"key"`
-		Values  []string `json:"values"`
-		Answers []string `json:"answers"`
+		Key      string   `json:"key"`
+		Position string   `json:"position"`
+		Values   []string `json:"values"`
+		Answers  []string `json:"answers"`
 	} `json:"rows"`
 }
 
@@ -135,11 +136,20 @@ func TestTheGeneratedScreenShowsItsAnswersInARealBrowser(t *testing.T) {
 	if len(observed.Rows) != 2 {
 		t.Fatalf("the browser holds %d row(s), the SQL returns 2: %+v", len(observed.Rows), observed.Rows)
 	}
-	// The adapter calls its first cell Key. Here it holds a result position,
-	// distinct from both order_line_id (41, 53) and line_number (7, 9).
-	if len(observed.Headers) == 0 || observed.Headers[0] != "row number" ||
-		observed.Rows[0].Key != "1" || observed.Rows[1].Key != "2" {
-		t.Fatalf("expected labelled result positions: %+v", observed)
+	// The page names each row by the key the persistence mapping declares and
+	// keeps the display position beside it. This seed makes the two differ: the
+	// keys are 41 and 53 while the positions are 1 and 2, and neither key is the
+	// line number (7, 9). A page that showed only the position would let a
+	// reader take 1 and 2 for the row's identity.
+	if len(observed.Headers) == 0 || observed.Headers[1] != "row number" ||
+		observed.Headers[0] != "sales.order_line.order_line_id" {
+		t.Fatalf("expected the key column before the result position: %+v", observed.Headers)
+	}
+	if observed.Rows[0].Key != "41" || observed.Rows[1].Key != "53" {
+		t.Fatalf("the page does not name the rows by their keys 41 and 53: %+v", observed.Rows)
+	}
+	if observed.Rows[0].Position != "1" || observed.Rows[1].Position != "2" {
+		t.Fatalf("the page does not keep the display positions 1 and 2: %+v", observed.Rows)
 	}
 	for row := range observed.Rows {
 		if len(observed.Rows[row].Answers) != len(ruleColumns) {

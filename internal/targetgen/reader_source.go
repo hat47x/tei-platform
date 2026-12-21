@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"fmt"
 	"go/format"
+	"go/scanner"
+	"go/token"
 	"sort"
 	"strconv"
 	"strings"
@@ -93,6 +95,12 @@ func readerSource(reader Reader, rules []Rule) ([]byte, error) {
 		fmt.Fprintf(&b, "\t{Column: %s, Attribute: %s},\n", quote(column.Column), quote(string(column.Attribute)))
 	}
 	b.WriteString("}\n\n")
+	b.WriteString("// readerKeyAttributes names the declared business identity, not the row position.\n")
+	b.WriteString("var readerKeyAttributes = []string{")
+	for _, key := range reader.KeyAttributes {
+		fmt.Fprintf(&b, "%s,", quote(string(key)))
+	}
+	b.WriteString("}\n\n")
 
 	// Which Rules the query supplies. A Rule whose Attribute no column fills
 	// would be answered against a record that never holds it, so the
@@ -113,16 +121,25 @@ func readerSource(reader Reader, rules []Rule) ([]byte, error) {
 	// physical checks below repeat the same conditions in the read
 	// transaction. A reader with no qualification reports partial and says why.
 	coverageComplete := false
+	coverageStatus := "partial"
 	coverageBasis, coverageReason := "", "the generated reader carries no coverage qualification"
 	if reader.Coverage != nil {
 		coverageComplete = reader.Coverage.Complete
 		coverageBasis = reader.Coverage.Basis
 		coverageReason = reader.Coverage.Reason
+		if reader.Coverage.Status != "" {
+			coverageStatus = reader.Coverage.Status
+		}
 		if coverageComplete {
-			coverageReason = ""
+			coverageStatus, coverageReason = "complete", ""
 		}
 	}
-	b.WriteString("// readerCoverageComplete is the coverage qualification the generator\n")
+	b.WriteString("// readerCoverageStatus is the three-valued coverage the generator resolved:\n")
+	b.WriteString("// the same word `tei view` reports. Only a complete read can support an\n")
+	b.WriteString("// answer that requires every row; a partial read covers only a part, and an unestablished read\n")
+	b.WriteString("// established neither a query nor a mapping. The generated program still\n")
+	b.WriteString("// re-checks the physical table in the read transaction before claiming complete.\n")
+	fmt.Fprintf(&b, "const readerCoverageStatus = %s\n\n", quote(coverageStatus))
 	b.WriteString("// resolved: true only when the declared SQL was matched to the relation's\n")
 	b.WriteString("// storage by the same authority `tei view` uses. The generated program\n")
 	b.WriteString("// still re-checks the physical table in the read transaction.\n")
@@ -250,20 +267,31 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 	if err != nil {
 		return readerRead{}, fmt.Errorf("reader %s could not read the result columns: %w", readerID, err)
 	}
-	// The query's result must carry every column the declaration maps. A
-	// query whose shape no longer matches the declaration would put a value
-	// in the wrong Attribute, so it is refused rather than read.
+	// The query's result must carry every column the declaration maps, exactly
+	// once. A query whose shape no longer matches the declaration would put a
+	// value in the wrong Attribute, so it is refused rather than read; a query
+	// that returns a declared column twice is refused for the same reason, because
+	// the read then cannot say which of the two values the declaration means.
 	position := make(map[string]int, len(columns))
+	occurrences := make(map[string]int, len(columns))
 	for i, name := range columns {
 		position[name] = i
+		occurrences[name]++
 	}
 	for _, column := range readerColumns {
-		if _, ok := position[column.Column]; !ok {
+		switch occurrences[column.Column] {
+		case 0:
 			rows.Close()
 			return readerRead{}, fmt.Errorf("reader %s: the query does not return the declared column %q", readerID, column.Column)
+		case 1:
+		default:
+			rows.Close()
+			return readerRead{}, fmt.Errorf("reader %s: the query returns the declared column %q %d times, so the read cannot say which value the declaration means",
+				readerID, column.Column, occurrences[column.Column])
 		}
 	}
 	var out []readerRow
+	seenKeys := make(map[string]struct{})
 	for rows.Next() {
 		cells := make([]any, len(columns))
 		destinations := make([]any, len(columns))
@@ -284,6 +312,25 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 			text := formatCell(cell)
 			row[column.Attribute] = &text
 		}
+		if len(readerKeyAttributes) != 0 {
+			var key strings.Builder
+			for _, attribute := range readerKeyAttributes {
+				value, present := row[attribute]
+				if !present || value == nil {
+					rows.Close()
+					return readerRead{}, fmt.Errorf("reader %s: result row %d has no value for declared detail key attribute %q", readerID, len(out)+1, attribute)
+				}
+				// Length framing keeps distinct composite keys distinct even
+				// when the values contain separators or empty strings.
+				fmt.Fprintf(&key, "%d:%s", len(*value), *value)
+			}
+			identity := key.String()
+			if _, repeated := seenKeys[identity]; repeated {
+				rows.Close()
+				return readerRead{}, fmt.Errorf("reader %s: result row %d repeats a declared detail key", readerID, len(out)+1)
+			}
+			seenKeys[identity] = struct{}{}
+		}
 		out = append(out, row)
 	}
 	if err := rows.Err(); err != nil {
@@ -294,12 +341,21 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 	// below runs in the same transaction.
 	rows.Close()
 
+	// The generated statement starts from the word the generator resolved. A
+	// complete qualification is only claimed when this transaction also
+	// verifies the physical table; when it does not, the read is partial (a
+	// part was read), never "complete". An unestablished qualification stays
+	// unestablished: nothing said how the rows are stored.
 	reading := readerRead{Rows: out, Coverage: "partial", Why: readerCoverageReason}
+	if readerCoverageStatus == "unestablished" {
+		reading.Coverage = "unestablished"
+	}
 	if readerCoverageComplete {
 		if ok, why := readerPhysicalReadQualifies(ctx, tx); ok {
 			reading.Coverage = "complete"
 			reading.Why = readerCoverageBasis
 		} else {
+			reading.Coverage = "partial"
 			reading.Why = why
 		}
 	}
@@ -411,6 +467,92 @@ func formatSource(b *bytes.Buffer) ([]byte, error) {
 		return nil, fmt.Errorf("generated reader is not valid Go: %w\n%s", err, b.String())
 	}
 	return formatted, nil
+}
+
+// renameGeneratedIdentifiers renames only Go identifier tokens. The SQL is a
+// string literal and is left byte-for-byte unchanged. A second reader can
+// therefore reuse the same generator with its own namespace instead of a
+// second copy of the reader rules.
+func renameGeneratedIdentifiers(source []byte, names map[string]string) ([]byte, error) {
+	fset := token.NewFileSet()
+	file := fset.AddFile("generated.go", fset.Base(), len(source))
+	var scan scanner.Scanner
+	scan.Init(file, source, nil, scanner.ScanComments)
+	type edit struct {
+		start, end int
+		text       string
+	}
+	var edits []edit
+	for {
+		pos, tok, lit := scan.Scan()
+		if tok == token.EOF {
+			break
+		}
+		if tok != token.IDENT {
+			continue
+		}
+		replacement, ok := names[lit]
+		if !ok {
+			continue
+		}
+		offset := file.Offset(pos)
+		edits = append(edits, edit{start: offset, end: offset + len(lit), text: replacement})
+	}
+	sort.Slice(edits, func(i, j int) bool { return edits[i].start > edits[j].start })
+	out := append([]byte(nil), source...)
+	for _, edit := range edits {
+		out = append(out[:edit.start], append([]byte(edit.text), out[edit.end:]...)...)
+	}
+	formatted, err := format.Source(out)
+	if err != nil {
+		return nil, fmt.Errorf("renamed generated Go is invalid: %w\n%s", err, out)
+	}
+	return formatted, nil
+}
+
+// readerIdentifierNames are the top-level names a generated reader file
+// declares. A second reader gets every one of them under its own prefix.
+var readerIdentifierNames = []string{
+	"readerQuery", "readerDSNEnv", "readerID", "readerDatabase", "readerInputs",
+	"readerColumns", "readerKeyAttributes", "readerRules", "readerCoverageStatus",
+	"readerCoverageComplete", "readerCoverageBasis", "readerCoverageReason",
+	"readerPhysicalSchema", "readerPhysicalTable", "readerPhysicalColumns",
+	"readerColumn", "readerRow", "readerRead", "openReader", "readerDatabaseName",
+	"readRows", "readerPhysicalReadQualifies", "formatCell", "recordOf",
+}
+
+// screenIdentifierNames are the top-level names the generated screen and
+// identity files declare. A second screen gets every one of them under its own
+// prefix.
+var screenIdentifierNames = []string{
+	"screenData", "screenInput", "screenValue", "screenRowReason", "screenRelation",
+	"screenRow", "screenAnswer", "screenAttributes", "screenProjectionAttributes", "screenRules",
+	"screenRelationRules", "screenKeyAttributes", "screenTemplateSource",
+	"screenTemplate", "screenPage", "identityValue", "identityRow",
+	"identityResult", "identityHandler",
+}
+
+// detailIdentifierMap renames the reader, screen and identity declarations into
+// the detail namespace. Only Go identifiers are renamed; SQL and template text
+// stay unchanged.
+func detailIdentifierMap() map[string]string {
+	names := map[string]string{}
+	for _, list := range [][]string{readerIdentifierNames, screenIdentifierNames} {
+		for _, name := range list {
+			names[name] = "detail" + strings.ToUpper(name[:1]) + name[1:]
+		}
+	}
+	return names
+}
+
+// detailReaderSource emits the second reader file with a detail prefix so its
+// declarations neither collide with nor reuse the primary reader's symbols.
+func detailReaderSource(reader Reader, rules []Rule) ([]byte, error) {
+	source, err := readerSource(reader, rules)
+	if err != nil {
+		return nil, err
+	}
+	return renameGeneratedIdentifiers(source, detailIdentifierMap())
 }
 
 // bindDeclaredSQL rewrites the Workspace's SQL into PostgreSQL's positional

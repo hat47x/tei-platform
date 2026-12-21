@@ -1,237 +1,236 @@
 package operations
 
 import (
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
-	"tei/internal/core"
-	"tei/internal/deployment"
 	"tei/internal/environment"
 	"tei/internal/plugin"
 )
 
-// installFixture builds a catalog where the environment selects a root plugin,
-// and materializes one verified package that is NOT in the catalog. The
-// package provides an observation capability, so the install gains something
-// measurable.
-func installFixture(t *testing.T) (PluginPlanInput, plugin.PackageVerification, []byte) {
-	t.Helper()
+// This is a literal independent Expected for the complete already-selected
+// result, not just a check that env-not-selected disappeared.
+func TestEnablePlanAlreadySelectedIsAnExactNoOp(t *testing.T) {
 	root := pbuiltin(t, "tei.plan.root")
-	env := penv(t, "development", "tei.plan.root")
-	plugins := []plugin.Definition{root}
-
-	source := plugin.Definition{
-		ID:      core.MustCanonicalID("tei.plan.incoming"),
-		Version: "1.0.0",
-		Runtime: plugin.Runtime{Kind: plugin.RuntimeBuiltin},
-		Provides: []plugin.Capability{{
-			Kind:    plugin.CapabilityObservationProvider,
-			ID:      core.MustCanonicalID("observation.plan.gain"),
-			Actions: []deployment.ActionKind{deployment.ActionApplicationStart},
-		}},
+	child := pbuiltin(t, "tei.plan.child", preq(t, "tei.plan.root", 1))
+	env := penv(t, "development", "tei.plan.root", "tei.plan.child")
+	plan, err := PluginPlan(PluginPlanInput{
+		Plugins: []plugin.Definition{root, child}, Environments: []environment.Environment{env},
+		Environment: env.ID, Action: PlanActionEnable, Plugin: root.ID,
+	})
+	if err != nil {
+		t.Fatalf("plan already-selected enable: %v", err)
 	}
-	plan := plugin.BuildPlan{
-		FormatVersion:               plugin.BuildPlanFormatVersion,
-		Plugin:                      plugin.Identity{ID: source.ID, Version: source.Version},
-		PluginDefinitionFingerprint: plugin.BuildDefinitionFingerprint(source),
-		Sources: []plugin.BuildSource{{
-			Kind:    "plugin-definition",
-			ID:      "source",
-			Locator: "plugins/tei-plan-incoming/1.0.0/plugin.tei",
-			Digest:  "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		}},
-		Builder: plugin.BuilderIdentity{
-			ID:              core.MustCanonicalID("tei.builder.package.seed"),
-			Version:         "1.0.0",
-			ContractVersion: "tei.plugin-build/v1",
-			ArtifactDigest:  "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+
+	want := Plan{
+		SchemaVersion: "tei.plugin-management.plan/v1", Action: "enable", Environment: "development",
+		Requested:  PlanRequested{Action: "enable", Plugin: "tei.plan.root", Environment: "development"},
+		Candidates: []string{}, Additional: []string{}, Unchanged: []string{"tei.plan.root"},
+		OptionalFeaturesGained: []string{}, Unresolved: []string{}, Cycles: []string{},
+		Conflicts: []PlanConflict{}, Reasons: []PlanReason{}, ConfirmationRequired: false,
+		RestartRequired: []string{}, RegenerationRequired: []string{},
+		SourcesPreserved: true, DataPreserved: true, SelectionChanged: false, StandardEditorAvailable: true,
+		Snapshot: PlanSnapshot{DeclarationFingerprint: declarationFingerprint([]plugin.Definition{root, child}), Permission: "unknown"},
+		AuthorityLimits: []string{
+			"a no-op has no reason: no environment row needs to be added to change the existing Source",
+			"a plan never applies or authorizes a change; a person edits the existing environment.tei Source and uses the existing shared-lock writer",
+			"a restart is required to load an updated plugin; hot-apply is not claimed",
+			"optional dependencies are not modelled; optional feature loss is not captured",
+			"plugin-plan is a read-only preview; it writes no Source, setting, lock, data or Artifact",
 		},
-		Recipe: plugin.BuildRecipe{
-			Kind:       "tei-plugin-package",
-			Entrypoint: "plugins/tei-plan-incoming/1.0.0/plugin.tei",
-		},
-		OutputKind: plugin.BuildOutputPluginPackage,
-		Target:     "plugin-package",
-		Profile:    "reference",
+		NotModelled: []string{"effect", "invocation"},
 	}
-	raw, err := plugin.MaterializePluginPackage(source, plan)
-	if err != nil {
-		t.Fatalf("materialize: %v", err)
+	want.Digest = planDigest(want)
+	if !reflect.DeepEqual(plan, want) {
+		t.Fatalf("already-selected enable differs from literal no-op Expected:\n got=%+v\nwant=%+v", plan, want)
 	}
-	verification := plugin.VerifyPluginPackage(plugin.PackageVerifyInput{Bytes: raw})
-	if !verification.Verified {
-		t.Fatalf("fixture package refused: %+v", verification.Findings)
-	}
-	input := PluginPlanInput{
-		Plugins:      plugins,
-		Environments: []environment.Environment{env},
-		Environment:  env.ID,
-	}
-	return input, verification, raw
-}
-
-// An install plan for a verified package reports what joins the resolution
-// (the package plus what it brings), what capabilities the environment gains,
-// and that a separate qualified operation must apply it.
-func TestInstallPlanReportsTheJoinAndTheGain(t *testing.T) {
-	input, verification, _ := installFixture(t)
-	input.Action = PlanActionInstall
-	input.Incoming = &verification
-	input.Plugin = verification.Plugin.ID
-
-	plan, err := PluginPlan(input)
-	if err != nil {
-		t.Fatalf("install plan: %v", err)
-	}
-	if plan.Action != PlanActionInstall {
-		t.Fatalf("the action must be install: %s", plan.Action)
-	}
-	foundIncoming := false
-	for _, id := range plan.Additional {
-		if id == string(verification.Plugin.ID) {
-			foundIncoming = true
-		}
-	}
-	if !foundIncoming {
-		t.Fatalf("the incoming plugin must join the resolution: %+v", plan.Additional)
-	}
-	if len(plan.OptionalFeaturesGained) == 0 {
-		t.Fatalf("the gain must be named: %+v", plan.OptionalFeaturesGained)
-	}
-	if !plan.ConfirmationRequired {
-		t.Fatal("an install plan must require confirmation: a plan does not apply itself")
+	if !VerifyPlanDigest(plan) {
+		t.Fatal("no-op preview digest must verify")
 	}
 }
 
-// An install plan is never built from bytes the verifier refused.
-func TestInstallPlanRefusesAnUnverifiedPackage(t *testing.T) {
-	input, _, _ := installFixture(t)
-	input.Action = PlanActionInstall
-	input.Incoming = &plugin.PackageVerification{Verified: false}
-	input.Plugin = pcid(t, "tei.plan.incoming")
-
-	if _, err := PluginPlan(input); err == nil {
-		t.Fatal("an unverified package must not produce an install plan")
-	}
-	if _, err := PluginPlan(input); err == nil {
-		t.Fatal("a nil incoming must not produce an install plan either")
-	}
-}
-
-// An install whose identity the Workspace already declares is refused: the
-// plan does not pick between two declarations of the same plugin.
-func TestInstallPlanRefusesAnAlreadyDeclaredIdentity(t *testing.T) {
-	input, verification, _ := installFixture(t)
-	// Add the incoming plugin to the catalog under the same id.
-	declared := *verification.Definition
-	input.Plugins = append(input.Plugins, declared)
-	input.Action = PlanActionInstall
-	input.Incoming = &verification
-	input.Plugin = verification.Plugin.ID
-
-	plan, err := PluginPlan(input)
+func TestEnablePlanResolverFailurePreservesCycleAndDiagnosticCode(t *testing.T) {
+	a := pbuiltin(t, "tei.plan.a", preq(t, "tei.plan.b", 1))
+	b := pbuiltin(t, "tei.plan.b", preq(t, "tei.plan.a", 1))
+	env := penv(t, "development", "tei.plan.a", "tei.plan.b")
+	plan, err := PluginPlan(PluginPlanInput{
+		Plugins: []plugin.Definition{a, b}, Environments: []environment.Environment{env},
+		Environment: env.ID, Action: PlanActionEnable, Plugin: a.ID,
+	})
 	if err != nil {
-		t.Fatalf("install plan: %v", err)
+		t.Fatal(err)
 	}
-	found := false
+	if len(plan.Reasons) < 2 {
+		t.Fatalf("resolver chain should preserve the wrapper and inner diagnostics: %+v", plan.Reasons)
+	}
+	foundCycle, foundWrapper := false, false
 	for _, reason := range plan.Reasons {
-		if reason.Code == PlanReasonPlanTampered {
-			found = true
+		if reason.ResolverCode == plugin.DiagnosticDependencyCycle {
+			foundCycle = reason.Code == PlanReasonDependencyCycle && reason.Subject == string(a.ID)
+		}
+		if reason.ResolverCode == plugin.DiagnosticInvalidRequirement {
+			foundWrapper = reason.Code == PlanReasonDependencyUnresolved
 		}
 	}
-	if !found {
-		t.Fatalf("a repeated declaration must be refused: %+v", plan.Reasons)
+	if !foundCycle || !foundWrapper {
+		t.Fatalf("cycle and wrapper diagnostics must retain their own codes and management reasons: %+v", plan.Reasons)
 	}
 }
 
-// An enable plan returns a declared-but-unselected plugin to the selection,
-// naming what the selection gains. Its inverse (disable) names what is lost in
-// a separate field; enable names the gain in its own.
-func TestEnablePlanReportsTheGainAndStaysConfirmed(t *testing.T) {
-	root := pbuiltin(t, "tei.plan.root")
-	disabled := plugin.Definition{
-		ID:      pcid(t, "tei.plan.disabled"),
-		Version: "1.0.0",
-		Runtime: plugin.Runtime{Kind: plugin.RuntimeBuiltin},
-		Provides: []plugin.Capability{{
-			Kind: plugin.CapabilityObservationProvider,
-			ID:   pcid(t, "observation.plan.enable"),
-		}},
-	}
-	env := penv(t, "development", "tei.plan.root")
-	input := PluginPlanInput{
-		Plugins:      []plugin.Definition{root, disabled},
-		Environments: []environment.Environment{env},
-		Environment:  env.ID,
-		Action:       PlanActionEnable,
-		Plugin:       disabled.ID,
-	}
-	plan, err := PluginPlan(input)
+func TestEnablePlanTargetResolverFailureMapsIncompatibleTransitive(t *testing.T) {
+	selected := pbuiltin(t, "tei.plan.selected", preq(t, "tei.plan.shared", 1))
+	target := pbuiltin(t, "tei.plan.target", preq(t, "tei.plan.shared", 2))
+	sharedV1 := pbuiltin(t, "tei.plan.shared")
+	sharedV2 := sharedV1
+	sharedV2.Version = "2.0.0"
+	env := penv(t, "development", "tei.plan.selected")
+	plan, err := PluginPlan(PluginPlanInput{
+		Plugins: []plugin.Definition{selected, target, sharedV1, sharedV2}, Environments: []environment.Environment{env},
+		Environment: env.ID, Action: PlanActionEnable, Plugin: target.ID,
+	})
 	if err != nil {
-		t.Fatalf("enable plan: %v", err)
+		t.Fatal(err)
 	}
-	found := false
-	for _, id := range plan.Additional {
-		if id == "tei.plan.disabled" {
-			found = true
-		}
+	reason, ok := findPlanReason(plan, PlanReasonContractIncompatible)
+	if !ok || reason.ResolverCode != plugin.DiagnosticIncompatibleTransitive || reason.Subject != string(sharedV1.ID) {
+		t.Fatalf("enable-target resolution must retain incompatible-transitive identity and diagnostic code: %+v", plan.Reasons)
 	}
-	if !found {
-		t.Fatalf("the enabled plugin must join the selection: %+v", plan.Additional)
-	}
-	if len(plan.OptionalFeaturesGained) == 0 {
-		t.Fatalf("the gain must be named: %+v", plan.OptionalFeaturesGained)
-	}
-	if !plan.ConfirmationRequired {
-		t.Fatal("an enable plan must require confirmation: a plan does not apply itself")
+	if len(plan.Candidates) != 0 {
+		t.Fatalf("a failed enable-target resolution must not produce candidates: %+v", plan)
 	}
 }
 
-// An enable plan for a plugin that is already active is refused: enable is the
-// inverse of disable, not a no-op report.
-func TestEnablePlanRefusesAnAlreadyActivePlugin(t *testing.T) {
-	root := pbuiltin(t, "tei.plan.root")
-	env := penv(t, "development", "tei.plan.root")
-	input := PluginPlanInput{
-		Plugins:      []plugin.Definition{root},
-		Environments: []environment.Environment{env},
-		Environment:  env.ID,
-		Action:       PlanActionEnable,
-		Plugin:       root.ID,
-	}
-	plan, err := PluginPlan(input)
+func TestEnablePlanResolverFailureMapsIncompatibleTransitiveToContractIncompatible(t *testing.T) {
+	a := pbuiltin(t, "tei.plan.a", preq(t, "tei.plan.b", 1), preq(t, "tei.plan.c", 1))
+	b := pbuiltin(t, "tei.plan.b", preq(t, "tei.plan.c", 2))
+	c1 := pbuiltin(t, "tei.plan.c")
+	c2 := c1
+	c2.Version = "2.0.0"
+	env := penv(t, "development", "tei.plan.a")
+	plan, err := PluginPlan(PluginPlanInput{
+		Plugins: []plugin.Definition{a, b, c1, c2}, Environments: []environment.Environment{env},
+		Environment: env.ID, Action: PlanActionEnable, Plugin: a.ID,
+	})
 	if err != nil {
-		t.Fatalf("enable plan: %v", err)
+		t.Fatal(err)
 	}
-	found := false
-	for _, reason := range plan.Reasons {
-		if reason.Code == PlanReasonEnvNotSelected {
-			found = true
-		}
+	reason, ok := findPlanReason(plan, PlanReasonContractIncompatible)
+	if !ok || reason.ResolverCode != plugin.DiagnosticIncompatibleTransitive || reason.Subject != string(c1.ID) {
+		t.Fatalf("incompatible transitive requirements need their management code and resolver code: %+v", plan.Reasons)
 	}
-	if !found {
-		t.Fatalf("an already-active plugin must be refused: %+v", plan.Reasons)
+	if hasPlanReason(plan, PlanReasonVersionUnsupported) {
+		t.Fatalf("an already-resolved identity asked at an incompatible major is not a catalog version shortage: %+v", plan.Reasons)
 	}
 }
 
-// The closed action set now includes enable and install, and every action the
-// set advertises is accepted by the planner's guard.
-func TestEnableAndInstallJoinTheClosedActionSet(t *testing.T) {
-	actions := PlanActions()
-	foundEnable, foundInstall := false, false
-	for _, action := range actions {
-		if action == PlanActionEnable {
-			foundEnable = true
+func TestEnablePlanDoesNotNoOpWhenTheExistingDirectSelectionCannotResolve(t *testing.T) {
+	target := pbuiltin(t, "tei.plan.target")
+	env := penv(t, "development", "tei.plan.target")
+	env.Plugins[0].CompatibleMajor = 2
+	plan, err := PluginPlan(PluginPlanInput{Plugins: []plugin.Definition{target}, Environments: []environment.Environment{env}, Environment: env.ID, Action: PlanActionEnable, Plugin: target.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Candidates) != 0 || len(plan.Additional) != 0 || len(plan.Unchanged) != 0 || plan.ConfirmationRequired ||
+		len(plan.Reasons) != 1 || plan.Reasons[0].Code != PlanReasonVersionUnsupported ||
+		plan.Reasons[0].ResolverCode != plugin.DiagnosticNoCompatiblePlugin || plan.Reasons[0].Subject != string(target.ID) || plan.Reasons[0].Message == "" {
+		t.Fatalf("a failed current selection must report the resolver failure, not no-op: %+v", plan)
+	}
+}
+
+// A selection without a direct row (no Bundle) must not silently choose a
+// catalog version when compatible majors are ambiguous, regardless of order.
+func TestEnablePlanRefusesCrossMajorVersionsWithoutChoosingCatalogOrder(t *testing.T) {
+	v1 := pbuiltin(t, "tei.plan.target")
+	v2 := v1
+	v2.Version = "2.0.0"
+	env := penv(t, "development")
+	for _, definitions := range [][]plugin.Definition{{v1, v2}, {v2, v1}} {
+		plan, err := PluginPlan(PluginPlanInput{Plugins: definitions, Environments: []environment.Environment{env}, Environment: env.ID, Action: PlanActionEnable, Plugin: v1.ID})
+		if err != nil {
+			t.Fatal(err)
 		}
-		if action == PlanActionInstall {
-			foundInstall = true
+		if len(plan.Candidates) != 0 || len(plan.Additional) != 0 || plan.ConfirmationRequired ||
+			len(plan.Reasons) != 1 || plan.Reasons[0].Code != PlanReasonVersionUnsupported ||
+			plan.Reasons[0].Subject != "tei.plan.target" || !strings.Contains(plan.Reasons[0].Message, "explicit compatible major") {
+			t.Fatalf("cross-major declarations must fail closed independent of order: %+v", plan)
 		}
 	}
-	if !foundEnable || !foundInstall {
-		t.Fatalf("enable and install must join the closed set: %+v", actions)
+}
+
+// Within one major, the existing resolver (not input iteration order) chooses
+// its highest compatible version and resolves that definition's dependency.
+func TestEnablePlanSameMajorUsesExistingHighestVersionResolver(t *testing.T) {
+	older := pbuiltin(t, "tei.plan.target", preq(t, "tei.plan.missing", 1))
+	newer := pbuiltin(t, "tei.plan.target", preq(t, "tei.plan.available", 1))
+	newer.Version = "1.1.0"
+	available := pbuiltin(t, "tei.plan.available")
+	env := penv(t, "development")
+	want := []string{"tei.plan.available", "tei.plan.target"}
+	for _, definitions := range [][]plugin.Definition{{older, newer, available}, {available, newer, older}} {
+		plan, err := PluginPlan(PluginPlanInput{Plugins: definitions, Environments: []environment.Environment{env}, Environment: env.ID, Action: PlanActionEnable, Plugin: older.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(plan.Candidates, want) || !slices.Equal(plan.Additional, want) || len(plan.Reasons) != 0 || !plan.ConfirmationRequired {
+			t.Fatalf("same-major choice must come from the resolver's highest-compatible rule, independent of order: %+v", plan)
+		}
 	}
-	for _, action := range actions {
+}
+
+func TestEnablePlanRestartRequirementUsesExactResolvedVersion(t *testing.T) {
+	builtin := pbuiltin(t, "tei.plan.target")
+	process := builtin
+	process.Version = "1.1.0"
+	process.Runtime = plugin.Runtime{Kind: plugin.RuntimeProcess, Command: "worker"}
+	env := penv(t, "development")
+	for _, definitions := range [][]plugin.Definition{{builtin, process}, {process, builtin}} {
+		plan, err := PluginPlan(PluginPlanInput{
+			Plugins: definitions, Environments: []environment.Environment{env},
+			Environment: env.ID, Action: PlanActionEnable, Plugin: builtin.ID,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(plan.Candidates, []string{string(builtin.ID)}) || len(plan.RestartRequired) != 0 {
+			t.Fatalf("highest process version must not inherit builtin restart from catalog order: candidates=%v restart=%v", plan.Candidates, plan.RestartRequired)
+		}
+	}
+}
+
+// A version inside a selected Bundle is already resolved by the normal
+// Resolver. Enable must see that no-op before trying to infer a second major.
+func TestEnablePlanSelectedBundleTargetIsNoOpAcrossVersionOrder(t *testing.T) {
+	selected := pbuiltin(t, "tei.plan.target")
+	selected.Version = "1.3.0"
+	newer := selected
+	newer.Version = "1.8.0"
+	unselectedMajor := selected
+	unselectedMajor.Version = "2.0.0"
+	bundle := plugin.Bundle{ID: pcid(t, "tei.plan.bundle"), Version: "1.0.0", Plugins: []plugin.Requirement{{Plugin: selected.ID, CompatibleMajor: 1}}}
+	env := environment.Environment{ID: pcid(t, "development"), Bundles: []environment.ExtensionRequirement{{ID: bundle.ID, CompatibleMajor: 1}}}
+	wantUnchanged := []string{"tei.plan.target"}
+	for _, definitions := range [][]plugin.Definition{{selected, newer, unselectedMajor}, {unselectedMajor, newer, selected}} {
+		plan, err := PluginPlan(PluginPlanInput{Plugins: definitions, Bundles: []plugin.Bundle{bundle}, Environments: []environment.Environment{env}, Environment: env.ID, Action: PlanActionEnable, Plugin: selected.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Candidates) != 0 || len(plan.Additional) != 0 || len(plan.Reasons) != 0 || len(plan.RestartRequired) != 0 || plan.ConfirmationRequired || !slices.Equal(plan.Unchanged, wantUnchanged) {
+			t.Fatalf("a Bundle-selected plugin already resolved by the resolver must be a no-op; order-independent got %+v", plan)
+		}
+	}
+}
+
+func TestPlanV1ActionSetIsClosed(t *testing.T) {
+	want := []string{"disable", "remove", "delete-data", "convert-data", "update", "enable"}
+	if !slices.Equal(PlanActions(), want) || IsPlanAction("install") {
+		t.Fatalf("actions=%v, want closed plan-v1 vocabulary %v and reject install", PlanActions(), want)
+	}
+	for _, action := range want {
 		if !IsPlanAction(action) {
-			t.Fatalf("the advertised action %q is not accepted", action)
+			t.Errorf("advertised action %q is rejected", action)
 		}
 	}
 }
