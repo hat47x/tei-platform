@@ -31,10 +31,17 @@ var DeclaredOperationKinds = []string{declaredCommandKind}
 // command Pattern is, when the capability's effect cannot be read as a standard
 // write) and the declared read/list of a known subject. They are never executed
 // through the surface: the surface stays a reading.
-const declaredPatternPolicy = `declared-pattern-priority/v1
+const declaredPatternPolicy = `declared-pattern-priority/v2
 browse -> list and record -> read, on the declared data
 command -> create or update, only when the referenced capability declares that
           effect on the same data and the derived operation is bound to it
+an update command whose capability names outcomes is a named action operation:
+  its id is the command Pattern's id, its binding is the capability, it keeps
+  the capability's update effect on the same data, and it does not claim or
+  replace the single derived update
+a named action declaration has no slot for a source state or a guard yet: the
+  surface keeps the operation id and effect and reports the missing transition
+  precondition as a gap instead of inferring it from outcome names
 reference -> read, header-detail -> list and read, on the relation target data
 a declaration replaces the derived operation of the same kind and target:
   origin becomes "overridden" and overriddenBy carries the pattern id
@@ -78,10 +85,11 @@ func relationTargets(world ir.World) map[core.CanonicalID]core.CanonicalID {
 // relation records the read-through that decided the subject, so the provenance
 // can be written into the declared operation's basis.
 type patternCandidate struct {
-	kind     string
-	target   core.CanonicalID
-	binding  string
-	relation core.CanonicalID
+	kind            string
+	target          core.CanonicalID
+	binding         string
+	relation        core.CanonicalID
+	namedTransition bool
 }
 
 // patternProblem is a declaration the rule cannot read as a derived operation.
@@ -192,6 +200,18 @@ func resolveDeclaredPattern(
 					" has no standard operation in this rule",
 			}}
 			return candidate, problem
+		}
+		// A named outcome on an update capability makes the command an authored
+		// action, not another spelling of the one generic update. The operation
+		// id is the Pattern's id, so two commands can keep their separate ids
+		// while both carry the same update effect. No source state or guard is
+		// declared here; the gap is reported by the caller rather than inferred
+		// from the outcome names.
+		if kind == "update" && len(capability.Outcomes) > 0 {
+			return []patternCandidate{{
+				kind: kind, target: capability.Effect.Data, binding: string(pattern.Capability),
+				namedTransition: true,
+			}}, nil
 		}
 		return []patternCandidate{{
 			kind: kind, target: capability.Effect.Data, binding: string(pattern.Capability),
@@ -341,9 +361,12 @@ func MatchesDeclaredClaim(operation Operation, claim DeclaredPatternClaim) bool 
 // origin "declared" together with the gap that says what derivation was missing.
 //
 // Two declarations that claim one operation are reported as a conflict and
-// neither one is applied: the rule never picks a winner. It only reads: no
-// identifier, operation or acceptance is written back to the World, and the
-// result is not execution authority.
+// neither one is applied: the rule never picks a winner. An update command
+// whose capability names outcomes is a named action operation instead: it
+// keeps its own id and binding beside the shared update effect and does not
+// claim the one derived update. It only reads: no identifier, operation or
+// acceptance is written back to the World, and the result is not execution
+// authority.
 func applyDeclaredPatternLinks(
 	world ir.World,
 	app application.Application,
@@ -363,6 +386,7 @@ func applyDeclaredPatternLinks(
 
 	addedGaps := []SurfaceGap{}
 	claims := map[string][]declaredClaim{}
+	namedTransitions := []declaredClaim{}
 
 	// Phase 1: read every declaration, collect the operations it claims, and
 	// report the declarations (or parts of them) the rule could not read.
@@ -376,6 +400,9 @@ func applyDeclaredPatternLinks(
 		}
 		if hasInteractionEffects(pattern) {
 			for _, candidate := range candidates {
+				if candidate.namedTransition {
+					continue
+				}
 				addedGaps = append(addedGaps, SurfaceGap{
 					Target: string(candidate.target), Kind: candidate.kind, Reason: "out-of-scope",
 					Detail: "pattern " + string(pattern.ID) +
@@ -384,6 +411,12 @@ func applyDeclaredPatternLinks(
 			}
 		}
 		for _, candidate := range candidates {
+			if candidate.namedTransition {
+				namedTransitions = append(namedTransitions, declaredClaim{
+					patternID: string(pattern.ID), pattern: pattern, candidate: candidate,
+				})
+				continue
+			}
 			key := operationKey(candidate.kind, string(candidate.target))
 			claims[key] = append(claims[key], declaredClaim{
 				patternID: string(pattern.ID), pattern: pattern, candidate: candidate,
@@ -478,12 +511,80 @@ func applyDeclaredPatternLinks(
 		}
 	}
 
+	// A named update action keeps its own operation id even though it shares
+	// the update effect with another action. The standard update stays in the
+	// surface: these are additional named operations, not replacements for it.
+	// The declaration has no source state or guard slot yet, so the missing
+	// transition precondition is stated as a gap and is not guessed from the
+	// outcome name.
+	seenOperationIDs := map[string]bool{}
+	for i := range ops {
+		seenOperationIDs[ops[i].ID] = true
+	}
+	for _, claim := range namedTransitions {
+		target := string(claim.candidate.target)
+		templateIndex, ok := byKey[operationKey("update", target)]
+		if !ok {
+			addedGaps = append(addedGaps, SurfaceGap{
+				Target: target, Kind: "update", Reason: "missing-input",
+				Detail: "pattern " + claim.patternID +
+					" names a named update action, but no derived update operation on " +
+					target + " exists to carry the shared write contract",
+			})
+			continue
+		}
+		op := namedTransitionOperation(ops[templateIndex], claim, index)
+		if seenOperationIDs[op.ID] {
+			addedGaps = append(addedGaps, SurfaceGap{
+				Target: target, Kind: "update", Reason: "missing-input",
+				Detail: "named update action pattern " + claim.patternID +
+					" cannot keep its operation id because another operation already uses it",
+			})
+			continue
+		}
+		ops = append(ops, op)
+		seenOperationIDs[op.ID] = true
+		addedGaps = append(addedGaps, SurfaceGap{
+			Target: target, Kind: "update", Reason: "missing-input",
+			Detail: "pattern " + claim.patternID +
+				" declares an update effect with named outcomes, but the declaration names no source state, target state or guard; the operation id and shared effect are kept, while the transition precondition is not derived",
+		})
+	}
+
 	gaps = append(gaps, addedGaps...)
 	gaps = dedupeGaps(gaps)
 	sortGaps(gaps)
 	conflicts = dedupeConflicts(conflicts)
 	sortConflicts(conflicts)
 	return ops, gaps, conflicts
+}
+
+// namedTransitionOperation copies the standard update's typed contract fields
+// to an explicit action operation. It keeps a distinct operation id and its
+// own capability binding, while the effect stays the one shared update effect.
+// The declaration has no source/target state or guard, so no such precondition
+// is invented here.
+func namedTransitionOperation(base Operation, claim declaredClaim, index surfaceIndex) Operation {
+	op := base
+	op.ID = claim.patternID
+	op.Kind = "update"
+	op.Target = string(claim.candidate.target)
+	op.Origin = "derived"
+	op.OverriddenBy = ""
+	op.Inputs = append([]string(nil), base.Inputs...)
+	op.Preconditions = append([]string(nil), base.Preconditions...)
+	op.Effects = []string{"update:" + op.Target}
+	op.Concurrency = base.Concurrency
+	op.Binding = claim.candidate.binding
+	op.EffectRules = nil
+	if rules := index.effectRules[core.CanonicalID(claim.candidate.binding)]; len(rules) > 0 {
+		op.EffectRules = append([]string(nil), rules...)
+	}
+	op.Period = base.Period
+	op.PeriodRejects = append([]string(nil), base.PeriodRejects...)
+	op.Autonomy = declaredAutonomy(claim.pattern, "update", &base)
+	op.Basis = declaredBasis(claim.pattern, claim.candidate)
+	return op
 }
 
 // declaredOperationID names a declared operation. A derived counterpart would
