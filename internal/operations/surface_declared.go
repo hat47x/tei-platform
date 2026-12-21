@@ -35,13 +35,15 @@ const declaredPatternPolicy = `declared-pattern-priority/v2
 browse -> list and record -> read, on the declared data
 command -> create or update, only when the referenced capability declares that
           effect on the same data and the derived operation is bound to it
-an update command whose capability names outcomes is a named action operation:
+an update command whose capability names outcomes, or that declares a transition,
+is a named action operation:
   its id is the command Pattern's id, its binding is the capability, it keeps
   the capability's update effect on the same data, and it does not claim or
   replace the single derived update
-a named action declaration has no slot for a source state or a guard yet: the
-  surface keeps the operation id and effect and reports the missing transition
-  precondition as a gap instead of inferring it from outcome names
+a named action states its transition explicitly with an attribute, a source
+  state, a fixed target state, and zero or more rule ids in requires
+outcome names never stand for state values; a missing or unresolved transition
+  is a missing-input gap and the action receives no standard operation contract
 reference -> read, header-detail -> list and read, on the relation target data
 a declaration replaces the derived operation of the same kind and target:
   origin becomes "overridden" and overriddenBy carries the pattern id
@@ -204,10 +206,10 @@ func resolveDeclaredPattern(
 		// A named outcome on an update capability makes the command an authored
 		// action, not another spelling of the one generic update. The operation
 		// id is the Pattern's id, so two commands can keep their separate ids
-		// while both carry the same update effect. No source state or guard is
-		// declared here; the gap is reported by the caller rather than inferred
-		// from the outcome names.
-		if kind == "update" && len(capability.Outcomes) > 0 {
+		// while both carry the same update effect. The source/target state and
+		// extra rules come only from the Pattern's transition clause; the caller
+		// validates them and never infers them from the outcome names.
+		if kind == "update" && (len(capability.Outcomes) > 0 || pattern.Transition != nil) {
 			return []patternCandidate{{
 				kind: kind, target: capability.Effect.Data, binding: string(pattern.Capability),
 				namedTransition: true,
@@ -533,6 +535,7 @@ func applyDeclaredPatternLinks(
 			})
 			continue
 		}
+		transition, problem := declaredTransitionForNamedAction(claim, index)
 		op := namedTransitionOperation(ops[templateIndex], claim, index)
 		if seenOperationIDs[op.ID] {
 			addedGaps = append(addedGaps, SurfaceGap{
@@ -542,13 +545,29 @@ func applyDeclaredPatternLinks(
 			})
 			continue
 		}
+		if problem == "" {
+			op.Transition = transition
+			seen := map[string]bool{}
+			for _, precondition := range op.Preconditions {
+				seen[precondition] = true
+			}
+			for _, required := range transition.Requires {
+				if !seen[string(required)] {
+					op.Preconditions = append(op.Preconditions, string(required))
+					seen[string(required)] = true
+				}
+			}
+			sort.Strings(op.Preconditions)
+		}
 		ops = append(ops, op)
 		seenOperationIDs[op.ID] = true
-		addedGaps = append(addedGaps, SurfaceGap{
-			Target: target, Kind: "update", Reason: "missing-input",
-			Detail: "pattern " + claim.patternID +
-				" declares an update effect with named outcomes, but the declaration names no source state, target state or guard; the operation id and shared effect are kept, while the transition precondition is not derived",
-		})
+		if problem != "" {
+			addedGaps = append(addedGaps, SurfaceGap{
+				Target: target, Kind: "update", Reason: "missing-input",
+				Detail: "pattern " + claim.patternID + " names an update action, but " + problem +
+					"; the operation id and shared effect are kept, while no transition precondition contract is derived",
+			})
+		}
 	}
 
 	gaps = append(gaps, addedGaps...)
@@ -559,11 +578,61 @@ func applyDeclaredPatternLinks(
 	return ops, gaps, conflicts
 }
 
+// declaredTransitionForNamedAction reads only the explicit declaration on the
+// command Pattern. Outcome names are business results, not state values. An
+// absent or unresolved declaration returns a gap text; it never guesses a
+// source state, target state or guard.
+func declaredTransitionForNamedAction(claim declaredClaim, index surfaceIndex) (*application.Transition, string) {
+	declared := claim.pattern.Transition
+	if declared == nil {
+		return nil, "the declaration has no transition clause"
+	}
+	target, ok := index.data[claim.candidate.target]
+	if !ok {
+		return nil, "the transition target data is not declared"
+	}
+	attributes := map[core.CanonicalID]bool{}
+	for _, attribute := range target.Attributes {
+		attributes[attribute.ID] = true
+	}
+	if declared.Attribute == "" {
+		return nil, "the transition names no state attribute"
+	}
+	if !attributes[declared.Attribute] {
+		return nil, "transition attribute " + string(declared.Attribute) + " is not an attribute of " + string(claim.candidate.target)
+	}
+	if declared.From == "" || declared.To == "" {
+		return nil, "the transition must state both its source state and fixed target state"
+	}
+	requires := append([]core.CanonicalID(nil), declared.Requires...)
+	sort.Slice(requires, func(i, j int) bool { return requires[i] < requires[j] })
+	seen := map[core.CanonicalID]bool{}
+	for _, id := range requires {
+		if seen[id] {
+			return nil, "transition requires validation " + string(id) + " more than once"
+		}
+		seen[id] = true
+		validation, ok := index.validations[id]
+		if !ok {
+			return nil, "transition requires validation " + string(id) + ", which is not declared"
+		}
+		if !attributes[validation.Attribute] {
+			return nil, "transition requires validation " + string(id) + ", which does not name an attribute of " + string(claim.candidate.target)
+		}
+	}
+	return &application.Transition{
+		Attribute: declared.Attribute,
+		From:      declared.From,
+		To:        declared.To,
+		Requires:  requires,
+	}, ""
+}
+
 // namedTransitionOperation copies the standard update's typed contract fields
 // to an explicit action operation. It keeps a distinct operation id and its
 // own capability binding, while the effect stays the one shared update effect.
-// The declaration has no source/target state or guard, so no such precondition
-// is invented here.
+// State and extra business conditions come only from the declared transition;
+// this helper does not infer them from outcome names.
 func namedTransitionOperation(base Operation, claim declaredClaim, index surfaceIndex) Operation {
 	op := base
 	op.ID = claim.patternID
