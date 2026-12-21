@@ -7,8 +7,12 @@ import (
 	"tei/internal/application"
 	"tei/internal/core"
 	"tei/internal/database"
+	"tei/internal/database/persistence"
+	"tei/internal/driver"
+	"tei/internal/driver/validationread"
 	"tei/internal/ir"
 	"tei/internal/semantic"
+	"tei/internal/semantic/validationeval"
 )
 
 // outcomeNamedActionWorld is the minimal synthetic example for two explicit
@@ -22,6 +26,7 @@ func outcomeNamedActionWorld() ir.World {
 		{ID: "std.integer", Symbol: "integer", Kind: semantic.TypePrimitive},
 		{ID: "std.boolean", Symbol: "boolean", Kind: semantic.TypePrimitive},
 		{ID: "std.date", Symbol: "date", Kind: semantic.TypePrimitive},
+		{ID: "std.text", Symbol: "text", Kind: semantic.TypePrimitive},
 		{ID: "sales.order_status", Symbol: "orderStatus", Kind: semantic.TypeAlias, Underlying: "std.code", Values: []string{"F", "T"}},
 	}
 	for i := range world.Semantics[0].Data[0].Attributes {
@@ -36,7 +41,12 @@ func outcomeNamedActionWorld() ir.World {
 	world.Semantics[0].Validations = []semantic.Validation{{
 		ID: "sales.order.cancel_without_payment_instruction", Symbol: "cancelWithoutPaymentInstruction",
 		Kind: semantic.ValidationOperator, Attribute: "sales.order.payment_instruction_no",
-		Operator: "tei.presence.is-absent",
+		Operator: "sales.line_is_absent",
+	}}
+	world.Semantics[0].Operators = []semantic.Operator{{
+		ID: "sales.line_is_absent", Symbol: "lineIsAbsent",
+		Input: semantic.OperatorInputPresence, InputName: "value",
+		Inputs: []semantic.OperatorInputDeclaration{{Name: "value", Type: semantic.OperatorInputPresence}},
 	}}
 	world.Semantics[0].Capabilities = []semantic.Capability{
 		{
@@ -305,6 +315,310 @@ func TestOutcomeNamedActionsReachTheExistingDeclaredUpdatePath(t *testing.T) {
 	}
 }
 
+// TestTransitionExposesStateAsServerFixedNotClientMutable pins the boundary:
+// the transition state remains in the update write scope, but it is a
+// server-fixed input rather than a request property, DeclaredUpdate.Mutable
+// entry, or nullable free caller value. A state-only transition still derives.
+func TestTransitionExposesStateAsServerFixedNotClientMutable(t *testing.T) {
+	world := outcomeNamedActionOperationWorld()
+	for id, want := range map[string]string{
+		"order_entry.approve_order": "T",
+		"order_entry.cancel_order":  "F",
+	} {
+		contract, err := BuildOperationContract(world, "order_entry", core.CanonicalID(id))
+		if err != nil {
+			t.Fatalf("contract %s: %v", id, err)
+		}
+		if len(contract.FixedInputs) != 1 ||
+			contract.FixedInputs[0].Name != "status" ||
+			contract.FixedInputs[0].Attribute != "sales.order.status" ||
+			contract.FixedInputs[0].Value != want {
+			t.Fatalf("contract %s fixed inputs=%+v", id, contract.FixedInputs)
+		}
+		if !hasCanonicalAttribute(contract.UpdateScope, "sales.order.status") {
+			t.Fatalf("contract %s must keep the fixed state in the declared write scope: %+v", id, contract.UpdateScope)
+		}
+
+		api, err := BuildOperationAPI(world, "order_entry", core.CanonicalID(id))
+		if err != nil {
+			t.Fatalf("API %s: %v", id, err)
+		}
+		if len(api.XTeiOperation.FixedInputs) != 1 ||
+			api.XTeiOperation.FixedInputs[0].Name != "status" ||
+			api.XTeiOperation.FixedInputs[0].Attribute != "sales.order.status" ||
+			api.XTeiOperation.FixedInputs[0].Value != want {
+			t.Fatalf("API %s fixed inputs=%+v", id, api.XTeiOperation.FixedInputs)
+		}
+		properties := schemaProperties(t, api, id+"Input")
+		if _, offered := properties["status"]; offered {
+			t.Fatalf("API %s offered the server-fixed state as a client property: %#v", id, properties)
+		}
+		object := schemaObject(t, api, id+"Input")
+		if required, ok := object["required"].([]string); ok {
+			if containsString(required, "status") {
+				t.Fatalf("API %s required the caller to supply the server-fixed state: %v", id, required)
+			}
+		}
+
+		update, err := DeriveDeclaredUpdate(world, "order_entry", core.CanonicalID(id))
+		if err != nil {
+			t.Fatalf("state-only declared update %s: %v", id, err)
+		}
+		if len(update.Mutable) != 0 {
+			t.Fatalf("transition-only update %s must expose no client-mutable input: %+v", id, update.Mutable)
+		}
+		if len(update.FixedInputs) != 1 ||
+			update.FixedInputs[0].Name != "status" ||
+			update.FixedInputs[0].Attribute != "sales.order.status" ||
+			update.FixedInputs[0].Value != want {
+			t.Fatalf("declared update %s fixed inputs=%+v", id, update.FixedInputs)
+		}
+	}
+
+	// The ordinary derived update is neither removed nor fixed: its mutable
+	// state property and ordinary UpdateScope stay exactly as before.
+	generic, err := BuildOperationAPI(world, "order_entry", "order_entry.update.sales.order")
+	if err != nil {
+		t.Fatalf("generic update API: %v", err)
+	}
+	if len(generic.XTeiOperation.FixedInputs) != 0 {
+		t.Fatalf("ordinary update acquired server-fixed inputs: %+v", generic.XTeiOperation.FixedInputs)
+	}
+	if _, ok := schemaProperties(t, generic, "order_entry.update.sales.orderInput")["status"]; !ok {
+		t.Fatal("ordinary update lost its caller-mutable status property")
+	}
+}
+
+func hasCanonicalAttribute(scope *UpdateScope, want core.CanonicalID) bool {
+	if scope == nil || !scope.Derived {
+		return false
+	}
+	for _, attribute := range scope.Attributes {
+		if attribute == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestTransitionGuardExposesExistingSingleRowReads(t *testing.T) {
+	world := outcomeNamedActionOperationWorld()
+	contract, err := BuildOperationContract(world, "order_entry", "order_entry.cancel_order")
+	if err != nil {
+		t.Fatalf("cancel contract: %v", err)
+	}
+	if len(contract.TransitionGuards) != 1 {
+		t.Fatalf("cancel transition guards=%+v", contract.TransitionGuards)
+	}
+	guard := contract.TransitionGuards[0]
+	if guard.Rule != "sales.order.cancel_without_payment_instruction" ||
+		guard.Kind != semantic.ValidationOperator ||
+		guard.Operator != "sales.line_is_absent" {
+		t.Fatalf("guard lost its existing Validation/Operator identity: %+v", guard)
+	}
+	if len(guard.Inputs) != 1 ||
+		guard.Inputs[0].Name != "value" ||
+		guard.Inputs[0].Type != semantic.OperatorInputPresence ||
+		guard.Inputs[0].Attribute != "sales.order.payment_instruction_no" ||
+		guard.Inputs[0].OfEachRow ||
+		guard.Inputs[0].IsLiteral {
+		t.Fatalf("guard direct reads=%+v", guard.Inputs)
+	}
+	if len(contract.TransitionGuardReads) != 1 ||
+		contract.TransitionGuardReads[0] != "sales.order.payment_instruction_no" {
+		t.Fatalf("guards' stored read union=%v", contract.TransitionGuardReads)
+	}
+	api, err := BuildOperationAPI(world, "order_entry", "order_entry.cancel_order")
+	if err != nil {
+		t.Fatalf("cancel API: %v", err)
+	}
+	if len(api.XTeiOperation.TransitionGuards) != 1 ||
+		len(api.XTeiOperation.TransitionGuardReads) != 1 ||
+		api.XTeiOperation.TransitionGuardReads[0] != "sales.order.payment_instruction_no" {
+		t.Fatalf("API lost the guard reads: %+v", api.XTeiOperation)
+	}
+	update, err := DeriveDeclaredUpdate(world, "order_entry", "order_entry.cancel_order")
+	if err != nil {
+		t.Fatalf("cancel declared update: %v", err)
+	}
+	if len(update.TransitionGuards) != 1 ||
+		len(update.TransitionGuardReads) != 1 ||
+		update.TransitionGuardReads[0] != "sales.order.payment_instruction_no" {
+		t.Fatalf("DeclaredUpdate lost the guard reads: %+v", update)
+	}
+
+	approve, err := BuildOperationContract(world, "order_entry", "order_entry.approve_order")
+	if err != nil {
+		t.Fatalf("approve contract: %v", err)
+	}
+	if len(approve.TransitionGuards) != 0 || len(approve.TransitionGuardReads) != 0 {
+		t.Fatalf("approval has no Requires and must have no guard reads: %+v", approve)
+	}
+}
+
+func TestRelationAndRowScopedTransitionGuardsStopBeforeContract(t *testing.T) {
+	for name, add := range map[string]func(*ir.World){
+		"relation-unique": func(world *ir.World) {
+			world.Semantics[0].Validations = append(world.Semantics[0].Validations, semantic.Validation{
+				ID: "sales.order.cancel_relation_guard", Symbol: "cancelRelationGuard",
+				Kind: semantic.ValidationRelationUnique, Attribute: "sales.order.status",
+				Relation: "sales.order.guard_lines",
+			})
+			setTransitionRequires(world, "order_entry.cancel_order", "sales.order.cancel_relation_guard")
+		},
+		"row-scoped operator": func(world *ir.World) {
+			world.Semantics[0].Operators = append(world.Semantics[0].Operators, semantic.Operator{
+				ID: "sales.line_is_absent_rows", Symbol: "lineIsAbsentRows",
+				Input: semantic.OperatorInputPresence, InputName: "value",
+				Inputs: []semantic.OperatorInputDeclaration{{
+					Name: "value", Type: semantic.OperatorInputPresence, OfEachRow: true,
+				}},
+			})
+			world.Semantics[0].Validations = append(world.Semantics[0].Validations, semantic.Validation{
+				ID: "sales.order.cancel_rows_guard", Symbol: "cancelRowsGuard",
+				Kind: semantic.ValidationOperator, Attribute: "sales.order.payment_instruction_no",
+				Operator: "sales.line_is_absent_rows",
+			})
+			setTransitionRequires(world, "order_entry.cancel_order", "sales.order.cancel_rows_guard")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			world := outcomeNamedActionWorld()
+			add(&world)
+			surface := DeriveOperationSurface(world, "order_entry")
+			found := false
+			for _, gap := range surface.Gaps {
+				if gap.Target == "sales.order" && gap.Kind == "update" &&
+					strings.Contains(gap.Detail, "no transition precondition contract") &&
+					strings.Contains(gap.Detail, "not one stored row") {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("a guard that is not single-row must be a gap: %+v", surface.Gaps)
+			}
+			if _, err := BuildOperationContract(world, "order_entry", "order_entry.cancel_order"); err == nil {
+				t.Fatal("a relation or row-scoped guard must not receive a standard contract")
+			}
+		})
+	}
+}
+
+func setTransitionRequires(world *ir.World, patternID string, validationID string) {
+	for i := range world.Applications[0].Patterns {
+		if string(world.Applications[0].Patterns[i].ID) == patternID {
+			world.Applications[0].Patterns[i].Transition.Requires = []core.CanonicalID{core.CanonicalID(validationID)}
+			return
+		}
+	}
+	panic("test world has no pattern " + patternID)
+}
+
+func TestTransitionGuardRowsUseExistingPresenceSemantics(t *testing.T) {
+	world := outcomeNamedActionWorld()
+	var validation semantic.Validation
+	for _, candidate := range world.Semantics[0].Validations {
+		if candidate.ID == "sales.order.cancel_without_payment_instruction" {
+			validation = candidate
+			break
+		}
+	}
+	if validation.ID == "" {
+		t.Fatal("test world has no cancel guard validation")
+	}
+	attribute := core.CanonicalID("sales.order.payment_instruction_no")
+	rows := []driver.ContractQueryRow{
+		{Attributes: map[core.CanonicalID]any{attribute: nil}},
+		{Attributes: map[core.CanonicalID]any{attribute: ""}},
+		{Attributes: map[core.CanonicalID]any{attribute: "PI-100"}},
+		{Attributes: map[core.CanonicalID]any{attribute: 42}},
+		{Attributes: map[core.CanonicalID]any{}},
+	}
+	relation := semantic.Relation{
+		ID: "sales.order.guard_rows", Symbol: "guardRows",
+		Target: "sales.order", Cardinality: semantic.CardinalityOne,
+	}
+	detail, err := validationread.NewDetail(
+		world.Semantics, relation, world.Semantics[0].Data[0], rows, validationeval.CoverageComplete)
+	if err != nil {
+		t.Fatalf("build independent synthetic guard rows: %v", err)
+	}
+	implementations, err := validationeval.ResolveImplementations(
+		[]validationeval.ImplementationSelection{{
+			Operator: "sales.line_is_absent", Implementation: "tei.presence.is-absent",
+		}},
+		validationeval.BuiltinImplementations(), nil)
+	if err != nil {
+		t.Fatalf("resolve the existing presence implementation: %v", err)
+	}
+	operators := validationeval.Operators{
+		Declared:        []semantic.Operator{world.Semantics[0].Operators[0]},
+		Implementations: implementations,
+	}
+	decisions, err := detail.Decide(validation, operators)
+	if err != nil {
+		t.Fatalf("decide the presence guard from existing rows: %v", err)
+	}
+	want := []string{"satisfied", "not-satisfied", "not-satisfied", "not-satisfied"}
+	if len(decisions.Rows) != len(want)+1 {
+		t.Fatalf("row decisions=%d, want %d", len(decisions.Rows), len(want)+1)
+	}
+	for i, expected := range want {
+		if decisions.Rows[i].Result != validationeval.Result(expected) {
+			t.Fatalf("row %d result=%q, want %q (decisions=%+v)", i, decisions.Rows[i].Result, expected, decisions)
+		}
+	}
+	if last := decisions.Rows[len(want)]; last.Result != "" ||
+		last.Undecided == nil ||
+		last.Undecided.Reason != validationeval.UndecidedValueNotFetched ||
+		last.Undecided.Attribute != attribute {
+		t.Fatalf("an unfetched guard attribute must stay undecided: %+v", last)
+	}
+}
+
+// outcomeNamedActionMixedWorld adds a second, client-changeable attribute to
+// the transition fixture. The state stays server-fixed while the client still
+// supplies the other writable input; the two sets must not collapse.
+func outcomeNamedActionMixedWorld() ir.World {
+	world := outcomeNamedActionOperationWorld()
+	world.Semantics[0].Data[0].Attributes = append(world.Semantics[0].Data[0].Attributes,
+		semantic.Attribute{ID: "sales.order.memo", Symbol: "memo", TypeRef: "std.text"})
+	world.Persistence[0].Columns = append(world.Persistence[0].Columns, persistence.ColumnMapping{
+		Attribute: "sales.order.memo", Column: "memo",
+		Storage: persistence.StorageVarchar, Nullability: persistence.Optional,
+	})
+	world.Databases[0].Contracts[0].Writes = append(world.Databases[0].Contracts[0].Writes, "sales.order.memo")
+	return world
+}
+
+func TestTransitionKeepsClientMutableInputsSeparateFromFixedState(t *testing.T) {
+	world := outcomeNamedActionMixedWorld()
+	api, err := BuildOperationAPI(world, "order_entry", "order_entry.approve_order")
+	if err != nil {
+		t.Fatalf("mixed transition API: %v", err)
+	}
+	properties := schemaProperties(t, api, "order_entry.approve_orderInput")
+	if _, offered := properties["status"]; offered {
+		t.Fatalf("mixed transition offered the server-fixed state: %#v", properties)
+	}
+	if _, offered := properties["memo"]; !offered {
+		t.Fatalf("mixed transition lost the client-mutable memo property: %#v", properties)
+	}
+	update, err := DeriveDeclaredUpdate(world, "order_entry", "order_entry.approve_order")
+	if err != nil {
+		t.Fatalf("mixed transition declared update: %v", err)
+	}
+	if len(update.Mutable) != 1 || update.Mutable["memo"] != "sales.order.memo" {
+		t.Fatalf("mixed transition client-mutable inputs=%+v", update.Mutable)
+	}
+	if len(update.FixedInputs) != 1 || update.FixedInputs[0].Attribute != "sales.order.status" {
+		t.Fatalf("mixed transition server-fixed inputs=%+v", update.FixedInputs)
+	}
+	if _, collision := update.Mutable["status"]; collision {
+		t.Fatalf("server-fixed state leaked into client Mutable: %+v", update.Mutable)
+	}
+}
+
 func TestNamedActionsWithUnresolvedTransitionStopBeforeContract(t *testing.T) {
 	for name, mutate := range map[string]func(*application.Pattern){
 		"unknown state attribute": func(pattern *application.Pattern) {
@@ -346,6 +660,32 @@ func TestNamedActionsWithUnresolvedTransitionStopBeforeContract(t *testing.T) {
 				t.Fatal("an unresolved transition must not receive a standard contract")
 			}
 		})
+	}
+}
+
+func TestNamedActionsWithUnknownGuardOperatorStopBeforeContract(t *testing.T) {
+	world := outcomeNamedActionOperationWorld()
+	world.Semantics[0].Operators = nil
+	surface := DeriveOperationSurface(world, "order_entry")
+	found := false
+	for _, gap := range surface.Gaps {
+		if gap.Target == "sales.order" && gap.Kind == "update" &&
+			strings.Contains(gap.Detail, "operator sales.line_is_absent is not declared") &&
+			strings.Contains(gap.Detail, "no transition precondition contract") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the unresolved guard operator must be stated as a gap: %+v", surface.Gaps)
+	}
+	if _, err := BuildOperationContract(world, "order_entry", "order_entry.cancel_order"); err == nil {
+		t.Fatal("an unresolved guard operator must not receive a standard contract")
+	}
+	if _, err := BuildOperationAPI(world, "order_entry", "order_entry.cancel_order"); err == nil {
+		t.Fatal("an unresolved guard operator must not receive an operation API")
+	}
+	if _, err := DeriveDeclaredUpdate(world, "order_entry", "order_entry.cancel_order"); err == nil {
+		t.Fatal("an unresolved guard operator must not reach the declared update path")
 	}
 }
 
