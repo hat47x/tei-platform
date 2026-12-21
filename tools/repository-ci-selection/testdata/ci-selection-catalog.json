@@ -1298,6 +1298,7 @@
         "TestRunnerOrderSubmitMapsEveryOutcome",
         "TestRunnerOrderSubmitMissingGrantSourceFailsClosed",
         "TestRunnerOrderSubmitObservationFailureAfterCommit",
+        "TestRunnerOrderSubmitPreservesKnownNonCommitOutcomesForDisplay",
         "TestRunnerOrderSubmitRealPostgresAT1CallersKeepPayloadTargetConsistentWithOperation",
         "TestRunnerOrderSubmitRealPostgresAT1TargetRefusesPayloadNotReconciledWithOperationBeforeExecution",
         "TestRunnerOrderSubmitRealPostgresAT2ResultTypeAndAuditAcrossFailureCells",

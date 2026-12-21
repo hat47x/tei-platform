@@ -29,10 +29,25 @@ type orderSubmitStore interface {
 
 var errOrderNotSubmittable = errors.New("ORDER_NOT_SUBMITTABLE")
 
+// Known non-commit outcomes keep their typed distinction for display while
+// still satisfying errors.Is(err, errOrderNotSubmittable) for callers that only
+// need the refusal boundary. The reference Store's second submit is Replayed
+// (already committed), not a business denial.
+var (
+	errOrderVersionConflict  = fmt.Errorf("%w: version conflict", errOrderNotSubmittable)
+	errOrderDenied           = fmt.Errorf("%w: denied", errOrderNotSubmittable)
+	errOrderAlreadySubmitted = fmt.Errorf("%w: already submitted", errOrderNotSubmittable)
+)
+
 // A failed Commit acknowledgement does not prove that the UPDATE rolled back.
 // This public sentinel deliberately excludes database connection details.
 // The reference Store has no OperationID/receipt-based replay facility.
 var errOrderSubmitCommitUnconfirmed = errors.New("action completion unconfirmed; inspect authoritative state before retrying")
+
+// errOrderObservationAfterCommandText is the fixed message when the Command
+// completed but the separate Observation read failed. It must not read like an
+// unknown Commit: the write is confirmed, only the display refresh is not.
+const errOrderObservationAfterCommandText = "command completed, but the follow-up observation could not be read; re-read the state and do not resubmit"
 
 // postgresOrderSubmitStore writes public.orders (the physical table declared by
 // databases/sales-core/persistence/order.tei) over one pool and reads over a

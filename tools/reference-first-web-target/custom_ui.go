@@ -18,9 +18,12 @@ type customSubmitPageData struct {
 	// the Scenario result is too large to repeat in the page. The page then says
 	// how large it was and where the same bytes can be read, so a reader is never
 	// left thinking the page showed the whole result.
-	ResultJSONOmitted string
-	InputError        string
-	Error             string
+	ResultJSONOmitted  string
+	ResultNotice       string
+	ResultNoticeAction string
+	SubmitUnavailable  string
+	InputError         string
+	Error              string
 }
 
 // customSubmitDiagnosticJSONLimit bounds the indented copy of the Scenario result
@@ -142,11 +145,24 @@ func (s *webTargetServer) handleCustomSubmit(w http.ResponseWriter, r *http.Requ
 			return
 		}
 
+		notice, hasNotice, noticeErr := customSubmitResultDisplay(result, err)
+		if noticeErr != nil {
+			http.Error(w, "classify custom UI result", http.StatusInternalServerError)
+			return
+		}
+
 		data := customSubmitPageData{
 			Projection:        s.projection,
 			Result:            &result,
 			ResultJSON:        encoded,
 			ResultJSONOmitted: omitted,
+		}
+		if hasNotice {
+			data.ResultNotice = notice.Display + " " + notice.NextAction
+			data.ResultNoticeAction = string(notice.Action)
+		}
+		if customSubmitCommandWasAttempted(result) {
+			data.SubmitUnavailable = customSubmitNoResendNotice(result, hasNotice, notice)
 		}
 		status := http.StatusOK
 		if err != nil {
@@ -154,7 +170,9 @@ func (s *webTargetServer) handleCustomSubmit(w http.ResponseWriter, r *http.Requ
 			if result.Stage == "command-commit-unconfirmed" {
 				status = http.StatusInternalServerError
 			}
-			data.Error = "command scenario could not complete: " + err.Error()
+			if !hasNotice {
+				data.Error = "command scenario could not complete: " + err.Error()
+			}
 		}
 		s.renderCustomSubmit(w, status, data)
 	default:
@@ -254,6 +272,11 @@ details { margin-top: 20px; }
 Reference専用UIです。credentialはruntime inputとしてのみ使い、結果へ保持しません。
 </div>
 
+{{if .SubmitUnavailable}}
+<section class="notice" id="submit-unavailable">
+<p>{{.SubmitUnavailable}}</p>
+</section>
+{{else}}
 <section class="card">
 <h2>Submit input</h2>
 <form method="post" action="/custom-submit" autocomplete="off">
@@ -274,7 +297,7 @@ Reference専用UIです。credentialはruntime inputとしてのみ使い、結�
 <button type="submit">Submit selected order</button>
 </form>
 </section>
-
+{{end}}
 {{if .Result}}
 <section class="card">
 <div class="status-line">
@@ -299,6 +322,13 @@ Reference専用UIです。credentialはruntime inputとしてのみ使い、結�
 <p id="operation-evidence-note" role="note">この応答には、処理後の状態を確認した結果がありません。画面の進行段階だけで更新の成否を判断しないでください。</p>
 {{end}}
 </section>
+
+{{if .ResultNotice}}
+<section class="notice" id="result-notice" data-action="{{.ResultNoticeAction}}">
+<h2>操作結果</h2>
+<p>{{.ResultNotice}}</p>
+</section>
+{{end}}
 
 <section class="result-grid">
 {{if .Result.Authentication}}
