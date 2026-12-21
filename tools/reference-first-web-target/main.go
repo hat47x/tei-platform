@@ -151,8 +151,9 @@ func runCombinedWebTargetWithHost(ctx context.Context, wiring webHostWiring, arg
 		// connection secret out of process arguments and out of logs. Without
 		// this flag the shipped fixture rows stay, so a page cannot claim a
 		// database it was not given.
-		serveReadFromDB = flags.Bool("serve-read-from-db", false, "serve the order-line read from the PostgreSQL DSN in "+readDSNEnv+" (otherwise the fixture rows stay)")
-		scopedRoutes    = flags.Bool("scoped-routes", false, "diagnostic: expose only the selected Application's HTTP routes")
+		serveReadFromDB      = flags.Bool("serve-read-from-db", false, "serve the order-line read from the PostgreSQL DSN in "+readDSNEnv+" (otherwise the fixture rows stay)")
+		scopedRoutes         = flags.Bool("scoped-routes", false, "diagnostic: expose only the selected Application's HTTP routes")
+		declaredUpdateConfig = flags.String("declared-update-config", "", "JSON config for one declared update route; uses the existing session verifier, CSRF verifier, canonical authorizer and -serve-read-from-db")
 	)
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -293,6 +294,21 @@ func runCombinedWebTargetWithHost(ctx context.Context, wiring webHostWiring, arg
 		options = append(options, withCustomerLookup(newReferenceCustomerLookupScenarioRunner(loaded.World)))
 	default:
 		return fmt.Errorf("no scenario runner exists for Application %s (supported: order_entry, repair_intake)", appID)
+	}
+	if *declaredUpdateConfig != "" {
+		if wiring.declaredUpdate != nil {
+			return fmt.Errorf("declared update route is configured both by the embedding Host and by -declared-update-config")
+		}
+		if appID != core.MustCanonicalID("order_entry") {
+			return fmt.Errorf("-declared-update-config is available only for order_entry")
+		}
+		declared, err := buildDeclaredUpdateWiring(
+			*declaredUpdateConfig, appID, loaded, *workspacePath, *legacyUsers, *legacyAuthz, wiring.readDatabase,
+		)
+		if err != nil {
+			return fmt.Errorf("DECLARED_UPDATE_CONFIG_INVALID: %w", err)
+		}
+		wiring.declaredUpdate = declared
 	}
 	if wiring.declaredUpdate != nil {
 		options = append(options, withDeclaredUpdate(wiring.declaredUpdate.Route, wiring.declaredUpdate.Handler))
