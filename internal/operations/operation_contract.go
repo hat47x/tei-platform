@@ -43,8 +43,15 @@ type OperationContract struct {
 	Rules       []ContractRule          `json:"rules,omitempty"`
 	// UpdateScope is what an update may change. The surface derives none today,
 	// so the field is present with derived=false instead of absent (an absent
-	// field would read like "everything may change").
+	// field would read like "everything may change"). A transition's fixed
+	// state remains in this scope because the operation writes it, and is also
+	// named in FixedInputs so the caller's request does not offer it.
 	UpdateScope *UpdateScope `json:"updateScope,omitempty"`
+	// FixedInputs are the inputs bound by the server rather than supplied by
+	// the caller. They remain inside UpdateScope because the operation really
+	// writes them, but an API request must not offer a free caller value for
+	// them. A normal update has no FixedInputs.
+	FixedInputs []FixedInput `json:"fixedInputs,omitempty"`
 	// AttributeContract is the per-attribute half of this contract: for every
 	// attribute the operation takes or may change, the facets derived from the
 	// World (initial value, derivation, required, editable, selection range,
@@ -136,6 +143,15 @@ type UpdateScope struct {
 	Derived    bool               `json:"derived"`
 	Attributes []core.CanonicalID `json:"attributes,omitempty"`
 	Reason     string             `json:"reason,omitempty"`
+}
+
+// FixedInput binds one operation input to a value the declaration fixes. It is
+// distinct from the client's mutable inputs: the caller must not choose this
+// value and the generated request schema must not publish it as a property.
+type FixedInput struct {
+	Name      core.LocalName   `json:"name"`
+	Attribute core.CanonicalID `json:"attribute"`
+	Value     string           `json:"value"`
 }
 
 // ContractOutcome is one confirmed business result and its payload Data.
@@ -339,6 +355,32 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 				),
 			}
 		}
+		name, ok := localNameFor(operation.Transition.Attribute)
+		if !ok {
+			return OperationContract{}, &ValidationFailure{
+				Stage: StageLoad,
+				Err: fmt.Errorf(
+					"operation %s declares transition attribute %s with no JSON input name",
+					operation.ID, operation.Transition.Attribute,
+				),
+			}
+		}
+		for _, key := range out.BusinessKey {
+			if key.Attribute == operation.Transition.Attribute {
+				return OperationContract{}, &ValidationFailure{
+					Stage: StageLoad,
+					Err: fmt.Errorf(
+						"operation %s binds transition attribute %s as a server-fixed input, but that attribute is also the business key the caller must identify",
+						operation.ID, operation.Transition.Attribute,
+					),
+				}
+			}
+		}
+		out.FixedInputs = append([]FixedInput{{
+			Name:      name,
+			Attribute: operation.Transition.Attribute,
+			Value:     operation.Transition.To,
+		}}, out.FixedInputs...)
 	}
 	if operation.Kind == "save_collection" {
 		out.DetailSet = detailSetFor(world, data, operation.Inputs, operation.Binding)

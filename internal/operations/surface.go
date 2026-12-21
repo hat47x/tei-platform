@@ -253,6 +253,7 @@ type surfaceIndex struct {
 	data         map[core.CanonicalID]semantic.Data
 	types        map[core.CanonicalID]semantic.Type
 	validations  map[core.CanonicalID]semantic.Validation
+	operators    map[core.CanonicalID]semantic.Operator
 	updateIntent map[core.CanonicalID]bool
 	// binding maps "<effect kind>\x00<data>" to the capability that declares it.
 	binding map[string]string
@@ -270,6 +271,7 @@ func newSurfaceIndex(world ir.World) surfaceIndex {
 		data:         semanticDataIndex(world),
 		types:        semantic.TypeIndex(world.Semantics),
 		validations:  map[core.CanonicalID]semantic.Validation{},
+		operators:    map[core.CanonicalID]semantic.Operator{},
 		updateIntent: map[core.CanonicalID]bool{},
 		binding:      map[string]string{},
 		periods:      map[core.CanonicalID]semantic.Period{},
@@ -280,6 +282,11 @@ func newSurfaceIndex(world ir.World) surfaceIndex {
 		for _, validation := range namespace.Validations {
 			if _, exists := index.validations[validation.ID]; !exists {
 				index.validations[validation.ID] = validation
+			}
+		}
+		for _, operator := range namespace.Operators {
+			if _, exists := index.operators[operator.ID]; !exists {
+				index.operators[operator.ID] = operator
 			}
 		}
 		for _, period := range namespace.Periods {
