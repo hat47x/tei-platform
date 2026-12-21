@@ -102,6 +102,7 @@ func buildDeclaredUpdateWiring(
 	usersPath string,
 	authorizationPath string,
 	db *sql.DB,
+	hostEffect func(context.Context, string, string) error,
 ) (*declaredUpdateWiring, error) {
 	config, err := readDeclaredUpdateStartupConfig(configPath)
 	if err != nil {
@@ -209,6 +210,42 @@ func buildDeclaredUpdateWiring(
 					Status: "rejected", Code: "TARGET_OUT_OF_SCOPE", Message: err.Error(),
 				})
 				return
+			}
+			if hostEffect != nil {
+				principal, ok := webcomposition.PrincipalFromContext(r.Context())
+				if !ok {
+					http.Error(w, "the verified session is unavailable", http.StatusUnauthorized)
+					return
+				}
+				link, found, err := links(r.Context(), webcomposition.ExternalSubject{
+					ProviderID: principal.ProviderID, Issuer: principal.Issuer, Subject: principal.Subject,
+				})
+				if err != nil || !found || link.PrincipalID != principal.PrincipalID {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusForbidden)
+					_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{
+						Status: "rejected", Code: "TARGET_PERMISSION_UNAVAILABLE",
+						Message: "the verified subject link is unavailable for this target",
+					})
+					return
+				}
+				if err := hostEffect(r.Context(), link.SubjectID, "order/"+config.ScopeOrderID); err != nil {
+					w.Header().Set("Content-Type", "application/json")
+					if errors.Is(err, errHostEffectDenied) {
+						w.WriteHeader(http.StatusForbidden)
+						_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{
+							Status: "rejected", Code: "TARGET_PERMISSION_DENIED",
+							Message: "the subject is not authorized for this target",
+						})
+					} else {
+						w.WriteHeader(http.StatusServiceUnavailable)
+						_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{
+							Status: "rejected", Code: "TARGET_PERMISSION_UNAVAILABLE",
+							Message: "the target permission could not be determined",
+						})
+					}
+					return
+				}
 			}
 			webcomposition.DeclaredUpdateHandler{Update: update, Invoker: invoker, Revision: revision}.ServeHTTP(w, r)
 		}),
