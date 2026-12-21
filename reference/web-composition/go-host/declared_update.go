@@ -174,9 +174,12 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		usedExpected++
 	}
 	if u.Transition != nil {
-		if value, present := text(transitionInput); present && value != u.Transition.To {
-			invalid("TRANSITION_TARGET_FIXED", "the transition target is fixed to "+u.Transition.To)
-			return
+		if _, exists := body[transitionInput]; exists {
+			value, ok := text(transitionInput)
+			if !ok || value != u.Transition.To {
+				invalid("TRANSITION_TARGET_FIXED", "the transition target is fixed to "+u.Transition.To)
+				return
+			}
 		}
 		if got, supplied := expected[transitionInput]; supplied {
 			if got != u.Transition.From {

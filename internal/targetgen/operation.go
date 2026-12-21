@@ -31,6 +31,12 @@ type Operation struct {
 	Mutable []string
 	// Versioned is true when the request must state the row version it read.
 	Versioned bool
+	// TransitionInput is the derived input carrying TransitionAttribute. It is
+	// not caller-writable: the generated route supplies TransitionTo itself and
+	// lets the Host check the stored source state.
+	TransitionInput string
+	TransitionFrom  string
+	TransitionTo    string
 	// Revision is the Workspace revision this generation read.
 	Revision string
 }
@@ -66,6 +72,30 @@ func deriveOperation(root string, loaded workspace.Result, operationID string) (
 		op.Mutable = append(op.Mutable, name)
 	}
 	sort.Strings(op.Mutable)
+	if declared.Transition != nil {
+		if declared.Transition.Attribute == "" || declared.Transition.From == "" || declared.Transition.To == "" {
+			return Operation{}, fmt.Errorf("operation %s declares an incomplete transition", operationID)
+		}
+		var matching []string
+		for name, attribute := range declared.Mutable {
+			if attribute == string(declared.Transition.Attribute) {
+				matching = append(matching, name)
+			}
+		}
+		if len(matching) != 1 {
+			return Operation{}, fmt.Errorf("operation %s transition attribute needs one declared input", operationID)
+		}
+		op.TransitionInput = matching[0]
+		op.TransitionFrom = declared.Transition.From
+		op.TransitionTo = declared.Transition.To
+		filtered := op.Mutable[:0]
+		for _, name := range op.Mutable {
+			if name != op.TransitionInput {
+				filtered = append(filtered, name)
+			}
+		}
+		op.Mutable = filtered
+	}
 	return op, nil
 }
 
@@ -90,8 +120,10 @@ func operationSource(op Operation) []byte {
 	b.WriteString("// The declared update route. It validates the request against the declaration\n")
 	b.WriteString("// and forwards it to the Host; it holds no store, no principal and no grant.\n\n")
 	b.WriteString("package main\n\nimport (\n\t\"bytes\"\n\t\"encoding/json\"\n\t\"io\"\n\t\"net/http\"\n\t\"os\"\n\t\"strings\"\n\t\"time\"\n)\n\n")
-	fmt.Fprintf(&b, "const (\n\topOperation = %s\n\topRoute     = %s\n\topVersioned = %t\n\t// opRevision is the Workspace revision this program was generated from.\n\topRevision = %s\n)\n\n",
-		strconv.Quote(op.ID), strconv.Quote(op.Route), op.Versioned, strconv.Quote(op.Revision))
+	fmt.Fprintf(&b, "const (\n\topOperation = %s\n\topRoute     = %s\n\topVersioned = %t\n\t// opTransitionInput is the server-bound transition input. It is never accepted from the caller.\n\topTransitionInput = %s\n\topTransitionFrom  = %s\n\topTransitionTo    = %s\n\topTransitionToJSON = %s\n\t// opRevision is the Workspace revision this program was generated from.\n\topRevision = %s\n)\n\n",
+		strconv.Quote(op.ID), strconv.Quote(op.Route), op.Versioned,
+		strconv.Quote(op.TransitionInput), strconv.Quote(op.TransitionFrom), strconv.Quote(op.TransitionTo),
+		strconv.Quote(strconv.Quote(op.TransitionTo)), strconv.Quote(op.Revision))
 	fmt.Fprintf(&b, "var (\n\topKey     = %s\n\topMutable = %s\n)\n\n", quoteList(op.Key), quoteList(op.Mutable))
 	b.WriteString(operationHandlerSource)
 	return b.Bytes()
@@ -166,13 +198,22 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 			changed++
 		}
 	}
+	if opTransitionInput != "" {
+		changed++
+	}
 	if changed == 0 {
 		answer(w, http.StatusUnprocessableEntity, operationAnswer{Status: "rejected", Code: "NOTHING_TO_SET"})
 		return
 	}
-	if _, ok := body["expected"]; !ok || (opVersioned && body["expectedVersion"] == nil) {
+	if _, ok := body["expected"]; (!ok && opTransitionInput == "") || (opVersioned && body["expectedVersion"] == nil) {
 		answer(w, http.StatusUnprocessableEntity, operationAnswer{Status: "rejected", Code: "PRECONDITION_REQUIRED", Message: "state the values that were read"})
 		return
+	}
+	if opTransitionInput != "" {
+		// A transition is not a caller-chosen mutable field. The generated
+		// route supplies the declared target; the Host still checks the stored
+		// source and applies the same fixed binding to direct requests.
+		body[opTransitionInput] = json.RawMessage(opTransitionToJSON)
 	}
 	// The generation, not the caller, says which Workspace this program is from.
 	revision, _ := json.Marshal(opRevision)
