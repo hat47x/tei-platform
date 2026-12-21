@@ -10,7 +10,8 @@
 | `run.py`（#9287/#9290） | A/B の正負例（#9290 の拒否と代替キーの正例）。修正前CLIでは負例4件が FAIL、#9290 では 0 不一致 |
 | `xtea_explicit_key.py` | `examples/xtea-lowcode` の作業コピーに明示対応だけを足した前後比較（本体の例は不変） |
 | `resolve.py` | 主キー／一意な代替キー／一意でない代替キー／複合キー全成分／一部欠落／keyless を、導出した期待値と実測で対比 |
-| `generate.py`（`BUILD=1`） | 宣言→生成→生成物。Rule が無いと生成しない点の切り分けを含む |
+| `generate.py`（`BUILD=1`） | 宣言→生成→生成物のビルド。Rule が無いと生成しない点の切り分けを含む |
+| `read_pg.py` | 生成物が実PostgreSQL（使い捨て）で鍵→一行を読む。正例・0件・複数件 |
 
 ## 段別の結果（期待は先に導出し、実測と分けた）
 
@@ -34,18 +35,21 @@ persistence 宣言（PK・unique）から作った表で、`target-readers` が�
 - 複合キー: 全成分で1行。id だけでは2行ある表で、一部成分の読取りは2行になる（宣言段の拒否がこれを実行前に止める）。
 
 ### TEI実行
-**未観測。** `tei view` は reference Pattern を読まず（#9287 停止点1）、PostgreSQL が無い環境でドライバ経路の読取りは実行していない。
+**未観測。** `tei view` は reference Pattern を読まない（#9287 停止点1）。
 
-### 生成物実行
-- 生成まで: `tei target` は Rule が無いと生成しない（#9287 停止点2）。既存の presence 演算子で、reader が埋める郵便番号に掛かる Rule を1件足すと、宣言した reader で生成でき、`-build` でビルドできた（A/B）。生成物（静的）の読取りSQLは宣言済みSQLの鍵条件をそのまま持つ。
-- 生成物の実行: Rule の評価（値あり=satisfied、NULL=not-satisfied）は観測した。これは **lookup の読取りではない**。`-read` は `TEI_TARGET_PG_DSN` の PostgreSQL 接続を要求し、無ければ読まずに終了する（拒否を観測）。**鍵→一行を生成物が読む段は未観測。ここが最初の停止点（環境: PostgreSQL 無し）。**
-- 静的な読取り: 生成物は返った行を全て評価する。複数件の拒否も先頭行の採用も無い。生成器は contract query の `result … one` を使っていない。
+### 生成物実行（実PostgreSQL、`read_pg.py`）
+使い捨てのローカル `postgres:16`（既存イメージ、127.0.0.1:55439、検証後に破棄）。persistence 宣言どおりの表（主キー）と合成 seed。生成物は `tei target … -build` で作ったもの。
+- 切り分け: `tei view` は reference Pattern を読まない（停止点1）。`tei target` は Rule が無いと生成しない（停止点2）。既存の presence 演算子で郵便番号の Rule を1件足すと生成・ビルドでき、新しい実行機構は要らなかった。
+- 正例（宣言→生成→生成物で読取り）: 鍵 C-1 → 1行 satisfied。同名 Hanako の別顧客 C-2 → 1行（名称で取り違えない）。郵便番号NULLの C-5 → 1行 not-satisfied。
+- 0件: 未解決の鍵 C-9、表示名 `Hanako`、郵便番号 `100-0001` を鍵として渡すと0行（`reader returned no rows`）。先頭行や別の顧客で代用しない。鍵を渡さなければ読まずに終了。
+- 複数件: 主キー制約で同じ鍵の2行目は作れない（根拠）。宣言に反する制約なしの表に重複行を作ると、生成物は拒否せず2行とも評価する（一行の保証は DB 制約が担う。`result … one` を生成物は検査しない）。
+- 限界: 評価した Rule は存在確認であり、lookup の一意性検査ではない。読取りSQLは宣言済みSQLそのもの。TEI の `view` 経由の実行は未観測。B の生成物は生成・ビルドまでで、DB での読取りは未実施。
 
 ## 最初に方針へ届かない箇所と、次の最小差分案
 
 1. **一意性の根拠を宣言検証が見ない**: 一意でない代替キーでも `validate` ok。次の最小差分: lookup／参照Patternが使う key 対応の対象属性に、persistence の primary-key か unique が当たっていなければ警告または拒否する（`CANDIDATE_KEY_NOT_CARRIED_BY_STORAGE` の判定の再利用）。拒否にするかは決める点。
 2. **keyless でも reader は生成対象になる**: reader の宣言・選択が relation の key 対応を見ない。次の最小差分: reader 選択で、その contract query を使う参照Patternの relation が keyless なら、一行特定の読取りとして選ばない（または理由つきで skip）。契約変更を伴うので、方針の採否が先。
 3. **一行の保証が生成物に無い**: 次の最小差分: contract query の `result … one` を生成物の読取りが検査し、2行目で拒否する（0件は現状どおり）。新しい実行機構ではなく既存の reader 生成への追加。
-4. **生成物の読取りの観測**: PostgreSQL がある環境で `docs/postgres-local-suites.md` の手順に沿い、A/B の生成物を `-read` する（本ブランチのスクリプトの続き）。
+4. **B の生成物の読取り**: A と同じ `read_pg.py` を B の reader（`crm_store/crm_store.client/resolve_client/sql/postgres`）へ広げる（未実施）。
 
 いずれも #9290 の差分には混ぜていない。保存・複数項目コピー・外部サービスは対象外。

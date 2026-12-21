@@ -81,12 +81,12 @@ def run(name):
             say("ARTIFACT", rec("100-0001") == f"{attr}_present:satisfied" and rec(None) == f"{attr}_present:not-satisfied",
                 f"{name}: 生成物の実行（Rule の評価のみ。lookup の読取りではない）: 値あり=satisfied / NULL=not-satisfied")
             p = subprocess.run([exe, "-read", f"{inp}=K-1"], capture_output=True, text=True, env={k: v for k, v in os.environ.items() if k != "TEI_TARGET_PG_DSN"})
-            say("ARTIFACT", p.returncode != 0 and "TEI_TARGET_PG_DSN" in p.stderr, f"{name}: 生成物の -read は PostgreSQL 接続を要求し、無ければ読まずに終了する（拒否を観測。読取りは未観測）")
+            say("ARTIFACT", p.returncode != 0 and "TEI_TARGET_PG_DSN" in p.stderr, f"{name}: 生成物の -read は PostgreSQL 接続を要求し、無ければ読まずに終了する（DB無しの拒否を観測。DBでの読取りは read_pg.py）")
         else:
             gap(f"{name}: -build の生成物が無い（go/依存の供給不足）。生成物の実行は未観測")
     else:
         gap(f"{name}: BUILD=1 でないため生成物のビルド・実行は未実施")
-    gap(f"{name}: PostgreSQL が無い環境のため、生成物で鍵 -> 一行を読む段（宣言→生成→生成物で読取り）の最後は未観測。ここが最初の停止点")
+    gap(f"{name}: 生成物で鍵 -> 一行を読む段は DB が要る。使い捨てPostgreSQLでの確認は read_pg.py（A のみ）")
 
 
 def _w(text):
