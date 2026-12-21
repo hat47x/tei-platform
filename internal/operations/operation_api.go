@@ -176,6 +176,9 @@ type APIOperationRef struct {
 	// with its reason instead of being omitted, so a reader cannot mistake
 	// "no writable attribute was derived" for "everything may change".
 	UpdateScope *UpdateScope `json:"updateScope,omitempty"`
+	// Transition is the declared source state, fixed target state and extra
+	// validation rules of a named action. It is absent for an ordinary update.
+	Transition *application.Transition `json:"transition,omitempty"`
 	// DetailSet is copied from the contract for a multi-level save, including
 	// the guard and receipt gaps it states.
 	DetailSet *DetailSetContract `json:"detailSet,omitempty"`
@@ -323,6 +326,7 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 			Binding:           contract.Binding,
 			Basis:             contract.Basis,
 			UpdateScope:       contract.UpdateScope,
+			Transition:        contract.Transition,
 			DetailSet:         contract.DetailSet,
 			Rules:             contract.Rules,
 			AttributeContract: contract.AttributeContract,

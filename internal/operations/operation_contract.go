@@ -3,6 +3,7 @@ package operations
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"tei/internal/application"
 	"tei/internal/core"
@@ -31,11 +32,15 @@ type OperationContract struct {
 	// OverriddenBy names the declared Pattern that replaced the derived
 	// operation when origin is "overridden". It is copied from the surface so a
 	// consumer can find the authored route without reading the surface.
-	OverriddenBy string          `json:"overriddenBy,omitempty"`
-	Inputs       []ContractField `json:"inputs,omitempty"`
-	Outputs      []ContractField `json:"outputs,omitempty"`
-	BusinessKey  []ContractField `json:"businessKey,omitempty"`
-	Rules        []ContractRule  `json:"rules,omitempty"`
+	OverriddenBy string `json:"overriddenBy,omitempty"`
+	// Transition is the declared source state, fixed target state and additional
+	// validation rules of an explicit named action. It is copied from the
+	// operation surface; a named action without it does not receive a contract.
+	Transition  *application.Transition `json:"transition,omitempty"`
+	Inputs      []ContractField         `json:"inputs,omitempty"`
+	Outputs     []ContractField         `json:"outputs,omitempty"`
+	BusinessKey []ContractField         `json:"businessKey,omitempty"`
+	Rules       []ContractRule          `json:"rules,omitempty"`
 	// UpdateScope is what an update may change. The surface derives none today,
 	// so the field is present with derived=false instead of absent (an absent
 	// field would read like "everything may change").
@@ -169,6 +174,7 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 		Target:        operation.Target,
 		Origin:        operation.Origin,
 		OverriddenBy:  operation.OverriddenBy,
+		Transition:    operation.Transition,
 		Concurrency:   operation.Concurrency,
 		Binding:       operation.Binding,
 		Autonomy:      operation.Autonomy,
@@ -209,6 +215,16 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 			Err: fmt.Errorf(
 				"operation %s has origin %q (basis %q); a standard-operation contract is derived only for an operation the derivation carries (origin derived or overridden). A declared-only operation is design intent: the operation surface keeps its declaration and gap, and an individual Query/Capability contract is a separate contract",
 				operation.ID, operation.Origin, operation.Basis,
+			),
+		}
+	}
+	if operation.Origin == "derived" && operation.Kind == "update" &&
+		strings.HasPrefix(operation.Basis, "declared:") && operation.Transition == nil {
+		return OperationContract{}, &ValidationFailure{
+			Stage: StageLoad,
+			Err: fmt.Errorf(
+				"operation %s is a declared named update action with no valid transition declaration; its source state, fixed target state and guard are missing, so no standard operation contract is derived",
+				operation.ID,
 			),
 		}
 	}
@@ -303,6 +319,26 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 	}
 	if operation.Kind == "update" {
 		out.UpdateScope = updateScopeFor(world, applicationID, data, mapping)
+	}
+	if operation.Transition != nil {
+		writable := false
+		if out.UpdateScope != nil && out.UpdateScope.Derived {
+			for _, attribute := range out.UpdateScope.Attributes {
+				if attribute == operation.Transition.Attribute {
+					writable = true
+					break
+				}
+			}
+		}
+		if !writable {
+			return OperationContract{}, &ValidationFailure{
+				Stage: StageLoad,
+				Err: fmt.Errorf(
+					"operation %s declares transition attribute %s, but the derived update scope does not make that attribute writable",
+					operation.ID, operation.Transition.Attribute,
+				),
+			}
+		}
 	}
 	if operation.Kind == "save_collection" {
 		out.DetailSet = detailSetFor(world, data, operation.Inputs, operation.Binding)
