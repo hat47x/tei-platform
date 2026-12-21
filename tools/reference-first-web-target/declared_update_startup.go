@@ -105,6 +105,7 @@ func buildDeclaredUpdateWiring(
 	authorizationPath string,
 	db *sql.DB,
 	hostEffect func(context.Context, string, string) error,
+	afterGuardRead func(),
 ) (*declaredUpdateWiring, error) {
 	config, err := readDeclaredUpdateStartupConfig(configPath)
 	if err != nil {
@@ -122,6 +123,10 @@ func buildDeclaredUpdateWiring(
 		return nil, fmt.Errorf("index the Workspace for the declared update revision: %w", err)
 	}
 	revision := sourceindex.ModelRevision(index)
+	operators, err := workspaceOperatorSet(loaded)
+	if err != nil {
+		return nil, fmt.Errorf("compose the workspace operator implementations for the declared update: %w", err)
+	}
 
 	publicKey, err := base64.RawURLEncoding.DecodeString(config.Session.PublicKey)
 	if err != nil || len(publicKey) != ed25519.PublicKeySize {
@@ -249,7 +254,16 @@ func buildDeclaredUpdateWiring(
 					return
 				}
 			}
-			webcomposition.DeclaredUpdateHandler{Update: update, Invoker: invoker, Revision: revision}.ServeHTTP(w, r)
+			declared := webcomposition.DeclaredUpdateHandler{Update: update, Invoker: invoker, Revision: revision}
+			if update.Transition != nil && len(update.Transition.Requires) != 0 {
+				guardExpected, refusal := evaluateDeclaredTransitionGuards(r, update, loaded, store, operators, afterGuardRead)
+				if refusal != nil {
+					writeGuardRefusal(w, refusal)
+					return
+				}
+				declared.GuardExpected = guardExpected
+			}
+			declared.ServeHTTP(w, r)
 		}),
 		Audit: func(webcomposition.AuditRecord) {},
 	})
