@@ -28,40 +28,59 @@ def sql(text):
     return p.returncode, p.stdout + p.stderr
 
 
-d = g.with_rule("a")
-out_dir = os.path.join(tempfile.mkdtemp(prefix="tei-pg-"), "g")
-rc, out = g.tei("target", "-workspace", d, "-out", out_dir, "-module", "example.com/deliv", "-reader", g.CFG["a"][2], "-build")
-exe = os.path.join(out_dir, "target-app")
-say("GENERATE", rc == 0 and os.path.exists(exe), "宣言した reader で生成・ビルド")
-
-DDL = "DROP TABLE IF EXISTS public.customers; CREATE TABLE public.customers (customer_id varchar PRIMARY KEY, name varchar NOT NULL, postal_code varchar, phone varchar, address_line1 varchar, address_line2 varchar);"
-SEED = "INSERT INTO public.customers VALUES ('C-1','Hanako','100-0001',NULL,NULL,NULL),('C-2','Hanako','200-0002',NULL,NULL,NULL),('C-5','Jiro',NULL,NULL,NULL,NULL);"
-rc, _ = sql(DDL + SEED)
-say("SEED", rc == 0, "persistence 宣言どおりの表（主キー）と合成 seed")
-rc, o = sql("INSERT INTO public.customers(customer_id,name) VALUES ('C-1','X');")
-say("SEED", rc != 0 and "customers_pkey" in o, "同じ主キーの2行目は PRIMARY KEY 制約で作れない（複数件になりえない根拠）")
-
-
-def read(**kv):
-    env = dict(os.environ, TEI_TARGET_PG_DSN=DSN)
-    p = subprocess.run([exe, "-read", *[f"{k}={v}" for k, v in kv.items()]], capture_output=True, text=True, env=env)
-    return p.returncode, p.stdout.strip(), p.stderr.strip()
+# 配置ごとの物理表。A/B は同じ意味を別名で書いた（表・列・鍵・Rule 名が違う）
+T = {
+    "a": dict(table="public.customers", cols="customer_id varchar PRIMARY KEY, name varchar NOT NULL, postal_code varchar, phone varchar, address_line1 varchar, address_line2 varchar",
+              nopk="customer_id varchar, name varchar NOT NULL, postal_code varchar, phone varchar, address_line1 varchar, address_line2 varchar",
+              rows=[("C-1", "Hanako", "100-0001"), ("C-2", "Hanako", "200-0002"), ("C-5", "Jiro", None)], dup=("C-1", "X"), pkname="customers_pkey",
+              schema="public", col_key="customer_id", col_name="name", col_postal="postal_code", ins=lambda r: f"({q(r[0])},{q(r[1])},{q(r[2])},NULL,NULL,NULL)"),
+    "b": dict(table="app.clients", cols="cref varchar PRIMARY KEY, bld varchar, tel varchar, zip varchar, st varchar",
+              nopk="cref varchar, bld varchar, tel varchar, zip varchar, st varchar",
+              rows=[("K-1", "Hanako", "100-0001"), ("K-2", "Hanako", "200-0002"), ("K-5", "Jiro", None)], dup=("K-1", "X"), pkname="clients_pkey",
+              schema="app", col_key="cref", col_name="bld", col_postal="zip", ins=lambda r: f"({q(r[0])},{q(r[1])},NULL,{q(r[2])},NULL)"),
+}
 
 
-R = "sale.customer.postal_code_present"
-# 期待（導出）: C-1 は郵便番号あり -> 1行 satisfied / C-5 は NULL -> 1行 not-satisfied / 未解決の鍵・表示名・郵便番号は0行
-say("ARTIFACT", read(customer_id="C-1") == (0, f"1\t{R}\tsatisfied", ""), "TEI生成物: 鍵 C-1 -> 1行、satisfied（宣言→生成→生成物で読取り）")
-say("ARTIFACT", read(customer_id="C-2") == (0, f"1\t{R}\tsatisfied", ""), "鍵 C-2（同名 Hanako の別顧客）-> 1行。名称で C-1 と取り違えない")
-say("ARTIFACT", read(customer_id="C-5") == (0, f"1\t{R}\tnot-satisfied", ""), "鍵 C-5（郵便番号NULL）-> 1行、not-satisfied。NULL を値あり扱いしない")
-for k in ("C-9", "Hanako", "100-0001"):
-    rc_, o_, e_ = read(customer_id=k)
-    say("ARTIFACT", rc_ == 0 and o_ == "" and e_ == "reader returned no rows", f"鍵 {k!r} -> 0行（先頭行・表示名・郵便番号で代用しない）")
-rc_, o_, e_ = read()
-say("ARTIFACT", rc_ != 0 and "needs the input" in e_, "鍵を渡さなければ読まずに終了する")
-# 複数件: 宣言（主キー）に反する物理表（制約なし）に重複行を作ると、生成物は拒否せず全行を評価する
-sql("DROP TABLE public.customers; CREATE TABLE public.customers (customer_id varchar, name varchar NOT NULL, postal_code varchar, phone varchar, address_line1 varchar, address_line2 varchar); INSERT INTO public.customers VALUES ('C-1','A','100-0001',NULL,NULL,NULL),('C-1','B',NULL,NULL,NULL,NULL);")
-rc_, o_, e_ = read(customer_id="C-1")
-say("ARTIFACT", rc_ == 0 and o_.splitlines() == [f"1\t{R}\tsatisfied", f"2\t{R}\tnot-satisfied"], "（宣言に反する物理表）同じ鍵が2行 -> 生成物は2行とも評価し拒否しない = 一行の保証は DB 制約だけが担う")
-sql(DDL)
+def q(v):
+    return "NULL" if v is None else "'" + v + "'"
+
+
+def run(name):
+    t = T[name]
+    ns, attr, reader, inp, _ = g.CFG[name]
+    d = g.with_rule(name)
+    out_dir = os.path.join(tempfile.mkdtemp(prefix="tei-pg-"), "g")
+    rc, out = g.tei("target", "-workspace", d, "-out", out_dir, "-module", "example.com/deliv", "-reader", reader, "-build")
+    exe = os.path.join(out_dir, "target-app")
+    say("GENERATE", rc == 0 and os.path.exists(exe), f"{name}: 宣言した reader で生成・ビルド")
+    ddl = f"DROP TABLE IF EXISTS {t['table']}; CREATE SCHEMA IF NOT EXISTS {t['schema']}; CREATE TABLE {t['table']} ({t['cols']});"
+    rc, _ = sql(ddl + f"INSERT INTO {t['table']} VALUES " + ",".join(t["ins"](r) for r in t["rows"]) + ";")
+    say("SEED", rc == 0, f"{name}: persistence 宣言どおりの表（主キー）と合成 seed")
+    rc, o = sql(f"INSERT INTO {t['table']}({t['col_key']},{t['col_name']}) VALUES ('{t['dup'][0]}','{t['dup'][1]}');")
+    say("SEED", rc != 0 and t["pkname"] in o, f"{name}: 同じ主キーの2行目は PRIMARY KEY 制約で作れない（複数件になりえない根拠）")
+
+    def read(**kv):
+        env = dict(os.environ, TEI_TARGET_PG_DSN=DSN)
+        p = subprocess.run([exe, "-read", *[f"{k}={v}" for k, v in kv.items()]], capture_output=True, text=True, env=env)
+        return p.returncode, p.stdout.strip(), p.stderr.strip()
+
+    R = attr + "_present"
+    (k1, n1, _), (k2, _, _), (k5, _, _) = t["rows"]
+    say("ARTIFACT", read(**{inp: k1}) == (0, f"1\t{R}\tsatisfied", ""), f"{name}: 鍵 {k1} -> 1行、satisfied（宣言→生成→生成物で読取り）")
+    say("ARTIFACT", read(**{inp: k2}) == (0, f"1\t{R}\tsatisfied", ""), f"{name}: 鍵 {k2}（同名 {n1} の別顧客）-> 1行。名称で取り違えない")
+    say("ARTIFACT", read(**{inp: k5}) == (0, f"1\t{R}\tnot-satisfied", ""), f"{name}: 鍵 {k5}（郵便番号NULL）-> 1行、not-satisfied")
+    for k in ("X-9", n1, "100-0001"):
+        rc_, o_, e_ = read(**{inp: k})
+        say("ARTIFACT", rc_ == 0 and o_ == "" and e_ == "reader returned no rows", f"{name}: 鍵 {k!r} -> 0行（先頭行・表示名・郵便番号で代用しない）")
+    rc_, o_, e_ = read()
+    say("ARTIFACT", rc_ != 0 and "needs the input" in e_, f"{name}: 鍵を渡さなければ読まずに終了する")
+    sql(f"DROP TABLE {t['table']}; CREATE TABLE {t['table']} ({t['nopk']}); INSERT INTO {t['table']} VALUES " + ",".join(t["ins"]((k1, "A", "100-0001")) if i == 0 else t["ins"]((k1, "B", None)) for i in range(2)) + ";")
+    rc_, o_, e_ = read(**{inp: k1})
+    say("ARTIFACT", rc_ == 0 and o_.splitlines() == [f"1\t{R}\tsatisfied", f"2\t{R}\tnot-satisfied"], f"{name}: （宣言に反する物理表）同じ鍵が2行 -> 生成物は2行とも評価し拒否しない")
+    sql(f"DROP TABLE {t['table']};")
+
+
+for n in ("a", "b"):
+    run(n)
 print("\nRESULT:", "FAIL" if fails else "no mismatch", f"({len(fails)} mismatches)")
 sys.exit(1 if fails else 0)

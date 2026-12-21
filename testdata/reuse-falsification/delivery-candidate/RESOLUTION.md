@@ -43,13 +43,15 @@ persistence 宣言（PK・unique）から作った表で、`target-readers` が�
 - 正例（宣言→生成→生成物で読取り）: 鍵 C-1 → 1行 satisfied。同名 Hanako の別顧客 C-2 → 1行（名称で取り違えない）。郵便番号NULLの C-5 → 1行 not-satisfied。
 - 0件: 未解決の鍵 C-9、表示名 `Hanako`、郵便番号 `100-0001` を鍵として渡すと0行（`reader returned no rows`）。先頭行や別の顧客で代用しない。鍵を渡さなければ読まずに終了。
 - 複数件: 主キー制約で同じ鍵の2行目は作れない（根拠）。宣言に反する制約なしの表に重複行を作ると、生成物は拒否せず2行とも評価する（一行の保証は DB 制約が担う。`result … one` を生成物は検査しない）。
-- 限界: 評価した Rule は存在確認であり、lookup の一意性検査ではない。読取りSQLは宣言済みSQLそのもの。TEI の `view` 経由の実行は未観測。B の生成物は生成・ビルドまでで、DB での読取りは未実施。
+- B（別名・別Binding・別物理名）も同じ結果: 鍵 K-1/K-2/K-5、0件（未解決鍵・表示名・郵便番号）、制約なしの表の重複2行まで A と一致（`read_pg.py` は A/B 両方を走らせる）。
+- 限界: 評価した Rule は存在確認であり、lookup の一意性検査ではない。読取りSQLは宣言済みSQLそのもの。
+- **TEI実行の段**: 参照 lookup を TEI 自身が実行する入口は現行に無い（`tei view` は header-detail Pattern のみ。reference Pattern は `…はheader-detailではありません`）。ここは停止点であり、生成物実行を TEI 実行とは数えない。次の最小差分は view に reference Pattern の入口を足すこと（既存契約の拡張なので採否が先）。
 
 ## 最初に方針へ届かない箇所と、次の最小差分案
 
 1. **一意性の根拠を宣言検証が見ない**: 一意でない代替キーでも `validate` ok。次の最小差分: lookup／参照Patternが使う key 対応の対象属性に、persistence の primary-key か unique が当たっていなければ警告または拒否する（`CANDIDATE_KEY_NOT_CARRIED_BY_STORAGE` の判定の再利用）。拒否にするかは決める点。
 2. **keyless でも reader は生成対象になる**: reader の宣言・選択が relation の key 対応を見ない。次の最小差分: reader 選択で、その contract query を使う参照Patternの relation が keyless なら、一行特定の読取りとして選ばない（または理由つきで skip）。契約変更を伴うので、方針の採否が先。
 3. **一行の保証が生成物に無い**: 次の最小差分: contract query の `result … one` を生成物の読取りが検査し、2行目で拒否する（0件は現状どおり）。新しい実行機構ではなく既存の reader 生成への追加。
-4. **B の生成物の読取り**: A と同じ `read_pg.py` を B の reader（`crm_store/crm_store.client/resolve_client/sql/postgres`）へ広げる（未実施）。
+4. **TEI実行の入口**: `tei view` に reference Pattern を足す（上記）。
 
 いずれも #9290 の差分には混ぜていない。保存・複数項目コピー・外部サービスは対象外。
