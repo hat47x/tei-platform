@@ -24,6 +24,8 @@ type webTargetServer struct {
 	protectedSessionConfig      *protectedSessionCommandConfig
 	protectedSessionHandler     http.Handler
 	protectedSessionOptionCount int
+	declaredUpdateRoute         string
+	declaredUpdateHandler       http.Handler
 	customerLookup              customerLookupRunner
 	index                       *template.Template
 	customSubmit                *template.Template
@@ -62,6 +64,17 @@ type webTargetOption func(*webTargetServer)
 
 func withCustomerLookup(runner customerLookupRunner) webTargetOption {
 	return func(s *webTargetServer) { s.customerLookup = runner }
+}
+
+// withDeclaredUpdate mounts one declared update operation on the Host's
+// existing Handler. The handler is already composed behind the existing Host
+// session, CSRF and canonical action authorization; this option only places it
+// on the same server as the Target's normal routes.
+func withDeclaredUpdate(route string, handler http.Handler) webTargetOption {
+	return func(s *webTargetServer) {
+		s.declaredUpdateRoute = route
+		s.declaredUpdateHandler = handler
+	}
 }
 
 // withOperationSettings attaches the operation-owned settings reader, so the
@@ -148,6 +161,12 @@ func newWebTargetServer(
 			return nil, err
 		}
 	}
+	if (server.declaredUpdateHandler == nil) != (server.declaredUpdateRoute == "") {
+		return nil, fmt.Errorf("declared update needs both a route and a handler")
+	}
+	if server.declaredUpdateHandler != nil && server.declaredUpdateRoute == "" {
+		return nil, fmt.Errorf("declared update needs a route")
+	}
 	if err := server.configureProtectedSessionCommand(); err != nil {
 		return nil, err
 	}
@@ -178,6 +197,9 @@ func (s *webTargetServer) Handler() http.Handler {
 	}
 
 	registerCombinedScenarioRoutes(mux, s)
+	if s.declaredUpdateHandler != nil {
+		mux.Handle(s.declaredUpdateRoute, s.declaredUpdateHandler)
+	}
 	return mux
 }
 

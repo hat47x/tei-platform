@@ -100,6 +100,15 @@ type webHostWiring struct {
 	// not be built. Publishing HTTP with a fixture in its place would show a page
 	// that claims a read it did not make, so the host refuses instead.
 	readDatabaseError error
+	// declaredUpdate is the one already-composed, Host-protected declared
+	// update route an embedding Host attaches to this Target's normal server.
+	// nil leaves the shipped Target unchanged.
+	declaredUpdate *declaredUpdateWiring
+}
+
+type declaredUpdateWiring struct {
+	Route   string
+	Handler http.Handler
 }
 
 // bindCommandToSelectedRead gives the HTTP read and Command validation the
@@ -284,6 +293,9 @@ func runCombinedWebTargetWithHost(ctx context.Context, wiring webHostWiring, arg
 		options = append(options, withCustomerLookup(newReferenceCustomerLookupScenarioRunner(loaded.World)))
 	default:
 		return fmt.Errorf("no scenario runner exists for Application %s (supported: order_entry, repair_intake)", appID)
+	}
+	if wiring.declaredUpdate != nil {
+		options = append(options, withDeclaredUpdate(wiring.declaredUpdate.Route, wiring.declaredUpdate.Handler))
 	}
 	target, err := newWebTargetServer(projection, readScenario, commandScenario, options...)
 	if err != nil {
