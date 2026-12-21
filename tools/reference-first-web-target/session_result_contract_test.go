@@ -18,6 +18,7 @@ func TestProtectedSessionResultNeverTreatsUnconfirmedCommandAsSuccess(t *testing
 	internal := errors.New("private adapter credential or provider exception")
 	const securityFailure = "trusted identity or authorization resolution unavailable"
 	const effectUnknown = "action completion unconfirmed; inspect authoritative state before retrying"
+	const observationFailed = "command completed, but the follow-up observation could not be read; re-read the state and do not resubmit"
 	for _, tc := range []struct {
 		name        string
 		stage       string
@@ -35,7 +36,8 @@ func TestProtectedSessionResultNeverTreatsUnconfirmedCommandAsSuccess(t *testing
 		{"first authorization outage", "authorization", false, false, internal, http.StatusServiceUnavailable, securityFailure},
 		{"effect authorization outage", "effect-authorization", false, false, internal, http.StatusServiceUnavailable, securityFailure},
 		{"unconfirmed command effect", "command", false, false, internal, http.StatusInternalServerError, effectUnknown},
-		{"observation error after command", "observation", true, false, internal, http.StatusInternalServerError, effectUnknown},
+		{"observation error after command", "observation", true, false, internal, http.StatusInternalServerError, observationFailed},
+		{"observation stage without command", "observation", false, false, internal, http.StatusInternalServerError, effectUnknown},
 		{"read error", "read", false, false, internal, http.StatusInternalServerError, effectUnknown},
 		{"nonterminal stage without error", "command", false, false, nil, http.StatusInternalServerError, effectUnknown},
 		{"completed without command", "completed", false, true, nil, http.StatusInternalServerError, effectUnknown},
