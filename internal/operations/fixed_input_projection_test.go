@@ -1,10 +1,12 @@
 package operations
 
 import (
+	"sort"
 	"strings"
 	"testing"
 
 	"tei/internal/core"
+	"tei/internal/ir"
 )
 
 // TestTransitionFixedInputIsReadOnlyInFormAndDialogue pins that the form and
@@ -104,4 +106,166 @@ func TestFixedInputMarkingLeavesOrdinaryUpdateAndMutableFieldsEditable(t *testin
 	if slot.ReadOnly || slot.FixedValue != "" {
 		t.Fatalf("ordinary update dialogue slot became read-only: %+v", slot)
 	}
+}
+
+// TestFixedInputProjectionsAgreeOnCallerChoices compares every operations
+// projection of the same operation: the contract's update scope and fixed
+// inputs, the closed API request schema, the form, the dialogue channel and
+// DeclaredUpdate. The caller-choice set is the same in all of them; a
+// transition's fixed state is never in it, while ordinary update fields are.
+func TestFixedInputProjectionsAgreeOnCallerChoices(t *testing.T) {
+	type testCase struct {
+		world  ir.World
+		op     string
+		choice []string
+		fixed  []string
+	}
+	cases := []testCase{
+		{outcomeNamedActionVersionedWorld(), "order_entry.approve_order", nil, []string{"status=sales.order.status=T"}},
+		{outcomeNamedActionVersionedWorld(), "order_entry.cancel_order", nil, []string{"status=sales.order.status=F"}},
+		{outcomeNamedActionVersionedWorld(), "order_entry.update.sales.order", []string{"status"}, nil},
+		{outcomeNamedActionMixedWorld(), "order_entry.approve_order", []string{"memo"}, []string{"status=sales.order.status=T"}},
+		{outcomeNamedActionMixedWorld(), "order_entry.update.sales.order", []string{"memo", "status"}, nil},
+	}
+	for _, tc := range cases {
+		contract, err := BuildOperationContract(tc.world, "order_entry", core.CanonicalID(tc.op))
+		if err != nil {
+			t.Fatalf("contract %s: %v", tc.op, err)
+		}
+		api, err := BuildOperationAPI(tc.world, "order_entry", core.CanonicalID(tc.op))
+		if err != nil {
+			t.Fatalf("api %s: %v", tc.op, err)
+		}
+		form, err := BuildOperationForm(tc.world, "order_entry", core.CanonicalID(tc.op))
+		if err != nil {
+			t.Fatalf("form %s: %v", tc.op, err)
+		}
+		channel, err := BuildDialogueChannel(tc.world, "order_entry", core.CanonicalID(tc.op))
+		if err != nil {
+			t.Fatalf("dialogue %s: %v", tc.op, err)
+		}
+		update, err := DeriveDeclaredUpdate(tc.world, "order_entry", core.CanonicalID(tc.op))
+		if err != nil {
+			t.Fatalf("declared update %s: %v", tc.op, err)
+		}
+
+		apiChoices := apiCallerChoiceNames(t, api, tc.op)
+		formChoices := formCallerChoiceNames(form)
+		slotChoices := dialogueCallerChoiceNames(channel)
+		mutableChoices := mapKeys(update.Mutable)
+		for name, got := range map[string][]string{
+			"contract choice complement": contractCallerChoiceNames(contract),
+			"api request":                apiChoices,
+			"form fields":                formChoices,
+			"dialogue slots":             slotChoices,
+			"declared update Mutable":    mutableChoices,
+		} {
+			if strings.Join(got, ",") != strings.Join(tc.choice, ",") {
+				t.Fatalf("%s %s: %v=%v, want %v", tc.op, name, got, got, tc.choice)
+			}
+		}
+		gotFixed := fixedInputKinds(contract.FixedInputs)
+		for name, got := range map[string][]string{
+			"form FixedInputs":     fixedInputKinds(form.FixedInputs),
+			"dialogue FixedInputs": fixedInputKinds(channel.FixedInputs),
+			"declared FixedInputs": fixedInputKinds(update.FixedInputs),
+		} {
+			if strings.Join(got, ",") != strings.Join(tc.fixed, ",") {
+				t.Fatalf("%s %s: %v=%v, want %v", tc.op, name, got, got, tc.fixed)
+			}
+		}
+		if got := strings.Join(gotFixed, ","); got != strings.Join(tc.fixed, ",") {
+			t.Fatalf("%s contract FixedInputs=%v, want %v", tc.op, gotFixed, tc.fixed)
+		}
+	}
+}
+
+func contractCallerChoiceNames(contract OperationContract) []string {
+	if contract.UpdateScope == nil || !contract.UpdateScope.Derived {
+		return nil
+	}
+	fixed := map[core.CanonicalID]bool{}
+	for _, input := range contract.FixedInputs {
+		fixed[input.Attribute] = true
+	}
+	names := make([]string, 0)
+	for _, attribute := range contract.UpdateScope.Attributes {
+		if fixed[attribute] {
+			continue
+		}
+		names = append(names, localPart(string(attribute)))
+	}
+	sort.Strings(names)
+	return names
+}
+
+func apiCallerChoiceNames(t *testing.T, api OperationAPI, operation string) []string {
+	t.Helper()
+	keyed := map[string]bool{}
+	for _, name := range api.XTeiOperation.BusinessKey {
+		keyed[string(name)] = true
+	}
+	reserved := map[string]bool{
+		DeclaredUpdateExpectedField:          true,
+		DeclaredUpdateExpectedVersionField:   true,
+		DeclaredUpdateWorkspaceRevisionField: true,
+	}
+	names := make([]string, 0)
+	for name := range schemaProperties(t, api, operation+"Input") {
+		if keyed[name] || reserved[name] {
+			continue
+		}
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func formCallerChoiceNames(form OperationForm) []string {
+	names := make([]string, 0)
+	for _, field := range form.Fields {
+		if field.ReadOnly || field.Key || field.FixedValue != "" {
+			continue
+		}
+		names = append(names, string(field.Name))
+	}
+	sort.Strings(names)
+	return names
+}
+
+func dialogueCallerChoiceNames(channel DialogueChannel) []string {
+	names := make([]string, 0)
+	for _, slot := range channel.Slots {
+		if slot.ReadOnly || slot.Key || slot.FixedValue != "" {
+			continue
+		}
+		names = append(names, slot.Name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func fixedInputKinds(inputs []FixedInput) []string {
+	out := make([]string, 0, len(inputs))
+	for _, input := range inputs {
+		out = append(out, string(input.Name)+"="+string(input.Attribute)+"="+input.Value)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func localPart(id string) string {
+	if i := strings.LastIndex(id, "."); i >= 0 {
+		return id[i+1:]
+	}
+	return id
+}
+
+func mapKeys[V any](values map[string]V) []string {
+	out := make([]string, 0, len(values))
+	for key := range values {
+		out = append(out, key)
+	}
+	sort.Strings(out)
+	return out
 }
