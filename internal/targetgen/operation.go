@@ -238,7 +238,10 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 	// Without GetBody the transport cannot replay the POST by itself, which it
 	// otherwise does when the caller sent an idempotency header.
 	forward.GetBody = nil
-	response, err := (&http.Client{Timeout: 30 * time.Second}).Do(forward)
+	// A redirect is not followed either: the page it leads to cannot say whether
+	// the Host wrote, so a redirected save stays unknown.
+	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	response, err := client.Do(forward)
 	if err != nil {
 		answer(w, http.StatusBadGateway, unknown)
 		return
