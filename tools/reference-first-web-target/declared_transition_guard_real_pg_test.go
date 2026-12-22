@@ -402,6 +402,21 @@ func TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpd
 		assertUnchanged("viewer guard request", before)
 	})
 
+	t.Run("stale version with a failing guard reports row-version first", func(t *testing.T) {
+		setGuardOrder(t, db, "approved", "PI-100", 2)
+		before := guardRows(t, independent)
+		code, answer := cancel.send(t, cancelServer.URL, cancelBody("1"))
+		if code != http.StatusConflict || answer.Conflict != webcomposition.ConflictRowVersion {
+			t.Fatalf("stale version with failing guard: status=%d answer=%+v, want 409 row-version", code, answer)
+		}
+		assertUnchanged("stale version with failing guard", before)
+		code, answer = cancel.send(t, cancelServer.URL, cancelBody("2"))
+		if code != http.StatusUnprocessableEntity || answer.Code != "TRANSITION_GUARD_NOT_SATISFIED" {
+			t.Fatalf("current version with failing guard: status=%d answer=%+v, want 422 TRANSITION_GUARD_NOT_SATISFIED", code, answer)
+		}
+		assertUnchanged("current version with failing guard", before)
+	})
+
 	t.Run("old row version is a row-version conflict", func(t *testing.T) {
 		setGuardOrder(t, db, "approved", nil, 1)
 		before := guardRows(t, independent)
@@ -633,6 +648,21 @@ func TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromThe
 			t.Fatalf("normal guarded POST old version: status=%d answer=%+v stderr=%s", code, answer, chain.hostStderr.String())
 		}
 		assertUnchanged("normal guarded POST old version", before)
+	})
+
+	t.Run("stale version with a failing guard reports row-version first (normal CLI)", func(t *testing.T) {
+		setGuardOrder(t, db, "approved", "PI-100", 2)
+		before := guardRows(t, independent)
+		code, answer := fixture.send(t, chain.appURL, body("1"))
+		if code != http.StatusConflict || answer.Conflict != webcomposition.ConflictRowVersion {
+			t.Fatalf("normal stale version with failing guard: status=%d answer=%+v stderr=%s", code, answer, chain.hostStderr.String())
+		}
+		assertUnchanged("normal stale version with failing guard", before)
+		code, answer = fixture.send(t, chain.appURL, body("2"))
+		if code != http.StatusUnprocessableEntity || answer.Code != "TRANSITION_GUARD_NOT_SATISFIED" {
+			t.Fatalf("normal current version with failing guard: status=%d answer=%+v stderr=%s", code, answer, chain.hostStderr.String())
+		}
+		assertUnchanged("normal current version with failing guard", before)
 	})
 
 	t.Run("SQL NULL satisfies the guard and the real transition is applied", func(t *testing.T) {
