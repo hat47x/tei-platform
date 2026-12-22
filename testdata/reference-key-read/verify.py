@@ -156,6 +156,14 @@ def cases(tmp):
     expect_refusal("one-zero-rows", r)
     r = view("zero-or-one-zero-rows", "member_optional", [member + "m-999"])
     expect_rows("zero-or-one-zero-rows", r, 0)
+    # 任意属性 memo: NULL はキーありの null、空文字は ""、値は文字列のまま。行なしは上の rowCount 0。
+    for case, key, memo, present in (("memo-value", "m-001", "MEMO-ALPHA", ["MEMO-ALPHA"]),
+                                     ("memo-null", "m-005", None, []), ("memo-empty", "m-006", "", [])):
+        r = view(case, "member_optional", [member + key])
+        expect_rows(case, r, 1, present)
+        rows = ((r["json"] or {}).get("result") or {}).get("rows") or [{}]
+        got = rows[0].get("lib.member.memo", "<absent>")
+        check(case, f"memo is {memo!r}", got == memo, memo, got)
     r = view("text-format", "member_one", [member + "m-001"], fmt="text")
     # text は値を出さず行キーだけの場合がある(header-detail と同様)。どちらかで選択行を確認する。
     check("text-format", "exit 0 with only the selected row",

@@ -5,7 +5,7 @@ CREATE TABLE public.members (
   card_code varchar NOT NULL CONSTRAINT members_card_code_key UNIQUE,
   phone_code varchar NOT NULL,
   display_name varchar NOT NULL,
-  memo varchar NOT NULL
+  memo varchar
 );
 CREATE TABLE public.copies (
   branch_code varchar NOT NULL,
@@ -30,7 +30,9 @@ CREATE TABLE public.loan_items (
 INSERT INTO public.members VALUES
   ('m-001','card-a','ph-1','Sato Hanako','MEMO-ALPHA'),
   ('m-002','card-b','ph-2','Sato Hanako','MEMO-BRAVO'),
-  ('m-003','card-c','ph-3','Ito Ken','MEMO-CHARLIE');
+  ('m-003','card-c','ph-3','Ito Ken','MEMO-CHARLIE'),
+  ('m-005','card-e','ph-5','Abe Yui',NULL),
+  ('m-006','card-f','ph-6','Ueda Jun','');
 INSERT INTO public.copies VALUES
   ('br-east',1,'TITLE-EAST-ONE'),
   ('br-east',2,'TITLE-EAST-TWO'),

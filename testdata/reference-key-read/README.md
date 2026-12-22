@@ -17,6 +17,10 @@ python3 -I verify.py
 
 終了コードは全件 PASS で 0、FAIL があれば 1。`BASELINE_TEI` がなければ一致確認は SKIP と表示する(合格ではない)。
 
+## 任意属性の見分け
+
+`members.memo` だけは任意列。`member_optional` の一行読取りで、NULL(`m-005`)は `lib.member.memo` キーを持つ JSON `null`、空文字(`m-006`)は `""`、値(`m-001`)は文字列、行なし(`m-999`)は `rowCount` 0 と区別できることを確認する。
+
 ## 無変更の確認が見る範囲
 
 CLI 呼び出しごとに前後を比べる。利用者 schema の全テーブルの行数と行内容の md5、schema・relation・制約・関数の一覧、sequence の現在値。見ないもの: 一時テーブル、role・権限・設定、統計、トランザクション ID、他の database。読取り専用トランザクションそのものは観測せず、INSERT を含む realization の拒否と無変更で代替する。
