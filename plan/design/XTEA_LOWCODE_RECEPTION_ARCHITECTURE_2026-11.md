@@ -903,6 +903,7 @@ PoC #2521が実装した範囲と、まだ実装していない範囲を分け�
 | 一覧（browse）ビュー | 実装済み（Query結果列を表示名・型で解決） |
 | 一覧の絞り込み（項目・演算子） | 実装済み（`filter <attribute> { eq ne }`、HTMLの絞り込み欄） |
 | Query入力と絞り込みの結びつけ | 実装済み（`query input <name> <type>`、`filter ... parameter <name>`、型一致を検査） |
+| 絞り込みの日付初期値 | 実装済み（#6070、PoC採用。`filter ... parameter <name> initial date <日付設定> minus <日数設定>`。`tei target -initial-filter-pattern` で結んだ生成一覧だけが未検索の入力欄に表示。固定の暦日数を引く規則で、前年同日ではない。CLI・JSON `/read`・未結線の画面は補わない） |
 | Query入力のSQL参照検査 | 実装済み（`:name`・`$name`・`@name`の参照を警告） |
 | 一覧の並び順（`sort`） | 実装済み（`sort <attribute> asc`・`desc`、HTMLの並び順表示） |
 | 一覧のページ件数（`page-size`） | 実装済み（1..1000、HTMLの件数表示） |

@@ -93,6 +93,12 @@ type Options struct {
 	// application serves. The route, key and changeable inputs are derived;
 	// empty means the application only reads.
 	OperationID string
+	// InitialFilterPattern explicitly binds a browse Application Pattern's
+	// Filter initial values to the primary reader's screen inputs. It is the
+	// explicit screen binding (#6070): a Filter.Parameter matches
+	// ReaderInput.Input, and only Filter.Initial is taken from the pattern.
+	// The reader's Query and its other consumers do not receive the initial.
+	InitialFilterPattern string
 }
 
 // Checkout is what the caller observed about its checkout. It is optional: a
@@ -1225,6 +1231,15 @@ func Generate(opts Options) (Application, error) {
 			}
 			detailBindings[input.Parameter] = source
 		}
+	}
+	// The Filter owns the initial value. A caller that wants the generated list
+	// screen to use it names that Application Pattern explicitly; the reader's
+	// Query SQL realization and every other consumer remain untouched.
+	if err := bindReaderInputInitials(loaded, resources.rootType, reader, opts.InitialFilterPattern); err != nil {
+		return Application{}, err
+	}
+	if err := validateReaderInputInitials(loaded, reader); err != nil {
+		return Application{}, err
 	}
 	// No reader, or more than one: the application reads a record through its
 	// input. Several fitting readers is a choice the caller has to make, not
