@@ -227,7 +227,8 @@ func BuildDialogueChannel(world ir.World, applicationID, operationID core.Canoni
 	out.Projections = dialogueProjections(out,
 		dialogueViewPatterns(world, applicationID, core.CanonicalID(form.Target)),
 		capabilityHasCommandPattern(world, applicationID, out.Binding),
-		httpBindingForCapability(world, out.Binding))
+		httpBindingForCapability(world, out.Binding, contract.Basis),
+		contract.Transition != nil)
 	return out, nil
 }
 
@@ -367,7 +368,7 @@ func dialogueUtterance(channel, template string, slots []string) DialogueUtteran
 // binding, which is the route `tei view -command` actually runs. A bound
 // write without one has no receiver on the CLI: the projection reports the
 // gap instead of publishing a command that fails.
-func dialogueProjections(channel DialogueChannel, viewPatterns []string, hasCommandPattern bool, httpBinding *application.InteractionBinding) []ChannelProjection {
+func dialogueProjections(channel DialogueChannel, viewPatterns []string, hasCommandPattern bool, httpBinding *application.InteractionBinding, hasTransition bool) []ChannelProjection {
 	deferred := deferredSlots(channel.Slots)
 
 	gui := ChannelProjection{
@@ -418,6 +419,15 @@ func dialogueProjections(channel DialogueChannel, viewPatterns []string, hasComm
 	default:
 		cli.Support = dialogueChannelUnsupported
 		cli.Reason = "the derived write names no capability, so no channel can execute it yet; the CLI runs capabilities rather than derived operation IDs"
+	}
+	if hasTransition {
+		// A declared transition needs its fixed target, source state and guards
+		// applied together. The capability-level CLI route does not bind those
+		// declarations, so this entry is not advertised for the operation until
+		// the CLI can carry them.
+		cli.Support = dialogueChannelUnsupported
+		cli.Name = channel.Operation
+		cli.Reason = "a declared transition binds a source state, fixed target and guards; the CLI view -command route does not apply those declarations, so this operation is not advertised through the CLI"
 	}
 	httpAPI := ChannelProjection{
 		Channel: dialogueChannelHTTPAPI,
