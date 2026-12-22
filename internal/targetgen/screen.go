@@ -78,11 +78,11 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 {{end}}
 {{if .SelectedMissing}}<p class="selected-missing">The selected key is not in this result.</p>{{end}}
 {{if .OperationForms}}<section class="operations"><h2>Operations on the selected row</h2>
-{{range .OperationForms}}<form class="operation" method="post" action="{{.Route}}" data-operation-id="{{.ID}}" data-body="{{.Body}}" onsubmit="return screenOperationSubmit(event, this)">
+{{range .OperationForms}}<form class="operation" method="post" action="{{.Route}}" data-operation-id="{{.ID}}" data-target-key="{{$.SelectedToken}}" data-body="{{.Body}}" onsubmit="return screenOperationSubmit(event, this)">
 <h3>{{.ID}}</h3>
 {{range .Mutable}}<label>{{.Name}} <input name="{{.Name}}" value="{{.Value}}"></label>
 {{end}}<button type="submit">Send operation</button>
-<pre class="operation-answer"></pre></form>
+<div class="operation-answer" role="status" aria-live="polite"></div></form>
 {{end}}</section>{{end}}
 {{if .Rows}}<div class="scroll">
 <table>
@@ -114,21 +114,208 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 </div>
 {{end}}{{else}}<p class="unsearched">Not searched yet. Enter the conditions and search.</p>
 {{end}}{{if .OperationForms}}<script>
+// The generated operation route returns the existing operationAnswer shape
+// (status, code, conflict, message). This display classification mirrors the
+// existing DeclaredUpdateAnswerEvidence plus Classify: an unrecognised answer
+// is never made successful, an unknown outcome never offers a resend, and a
+// confirmed write whose separate re-read failed stays its own class.
+// The message text is not used for classification and is not shown.
+var screenOperationViews = {
+  confirmed: {
+    category: "confirmed", write: "applied-confirmed",
+    display: "確定: 操作は確定しました。",
+    nextAction: "表示を最新にする必要があるときだけ、一覧を読み直してください。操作を再送しないでください。",
+    action: "none", resend: "never", resendAllowed: false,
+    lookupRequired: false, lookupAvailable: false, lookupUnavailable: false,
+    rereadRequired: false, rereadFailed: false
+  },
+  confirmedRereadFailed: {
+    category: "confirmed-reread-failed", write: "applied-confirmed",
+    display: "確定済み（再読失敗）: 操作は確定しましたが、一覧の再読に失敗し、表示の更新だけ確認できていません。",
+    nextAction: "「一覧を読み直す」で読み取りだけをやり直してください。操作を再送しないでください。",
+    action: "reread-list", resend: "never", resendAllowed: false,
+    lookupRequired: false, lookupAvailable: false, lookupUnavailable: false,
+    rereadRequired: true, rereadFailed: true
+  },
+  knownConflict: {
+    category: "known-conflict", write: "not-applied-confirmed",
+    display: "既知の競合: 書込みは行われていません（書込み無しが確認済み）。",
+    nextAction: "対象キーを権限に従って再読し、現在の内容を確認してから、改めて明示的に操作してください。",
+    action: "reread-target-then-new-operation", resend: "after-reread-and-new-operation", resendAllowed: false,
+    lookupRequired: false, lookupAvailable: false, lookupUnavailable: false,
+    rereadRequired: true, rereadFailed: false
+  },
+  knownRejection: {
+    category: "known-rejection", write: "not-applied-confirmed",
+    display: "拒否（未実行）: 操作は実行されていません（書込み無し）。",
+    nextAction: "入力または権限を確認してください。",
+    action: "check-input", resend: "never", resendAllowed: false,
+    lookupRequired: false, lookupAvailable: false, lookupUnavailable: false,
+    rereadRequired: false, rereadFailed: false
+  },
+  failedUnavailable: {
+    category: "failed", write: "not-established",
+    display: "失敗: 操作は完了しませんでした。確定したかどうかは確認できません。 照会不可: 操作IDまたは認可済み照会入口がありません。再送しないでください。",
+    nextAction: "照会入口が使えないため結果を確認できません。同じ操作を再送しないでください。読み直して期待した値になっていても、この操作が書いた証拠にはなりません。",
+    action: "lookup-unavailable", resend: "never", resendAllowed: false,
+    lookupRequired: true, lookupAvailable: false, lookupUnavailable: true,
+    rereadRequired: false, rereadFailed: false
+  },
+  unknownUnavailable: {
+    category: "outcome-unknown", write: "unknown",
+    display: "結果不明: 操作が確定したかどうかを確認できません（書込みの有無は未決です）。 照会不可: 操作IDまたは認可済み照会入口がありません。再送しないでください。",
+    nextAction: "照会入口が使えないため結果を確認できません。同じ操作を再送しないでください。読み直して期待した値になっていても、この操作が書いた証拠にはなりません。",
+    action: "lookup-unavailable", resend: "never", resendAllowed: false,
+    lookupRequired: true, lookupAvailable: false, lookupUnavailable: true,
+    rereadRequired: false, rereadFailed: false
+  }
+};
+
+function screenOperationViewCopy(view) {
+  var copy = {};
+  for (var key in view) { copy[key] = view[key]; }
+  return copy;
+}
+
+function screenOperationClassify(answer, rereadFailed) {
+  var status = answer && typeof answer.status === "string" ? answer.status : "";
+  var code = answer && typeof answer.code === "string" ? answer.code : "";
+  var conflict = answer && typeof answer.conflict === "string" ? answer.conflict : "";
+  var view;
+  if (status === "applied" && code === "" && conflict === "") {
+    view = screenOperationViews.confirmed;
+  } else if (status === "rejected") {
+    if (code === "COMMAND_EXECUTION_FAILED" || code === "TIMEOUT") {
+      view = screenOperationViews.failedUnavailable;
+    } else if (code === "COMMAND_EFFECT_UNKNOWN" || code === "COMMAND_PARTIAL_SUCCESS" ||
+        code === "COMMAND_RECORD_FAILED" || code === "PROVIDER_PARTIAL") {
+      view = screenOperationViews.unknownUnavailable;
+    } else if (!(code === "STALE_WORKSPACE_REVISION" || conflict === "workspace-revision") &&
+        (conflict === "row-version" || conflict === "expected-state" || conflict === "missing" ||
+          code === "COMMAND_RESOURCE_CONFLICT" || code === "SAVE_DETAIL_DIGEST_CONFLICT" ||
+          code === "SAVE_EXPECTED_STATE_CONFLICT")) {
+      view = screenOperationViews.knownConflict;
+    } else {
+      view = screenOperationViews.knownRejection;
+    }
+  } else {
+    view = screenOperationViews.unknownUnavailable;
+  }
+  view = screenOperationViewCopy(view);
+  if (rereadFailed) {
+    if (view.category === "confirmed") {
+      view = screenOperationViewCopy(screenOperationViews.confirmedRereadFailed);
+    } else {
+      view.rereadFailed = true;
+    }
+  }
+  return view;
+}
+
+var screenOperationState = {seq: 0, pending: {}, appliedSeq: {}, completed: {}};
+
+function screenOperationRender(form, id, view, stale) {
+  var slot = form.querySelector(".operation-answer");
+  if (!slot) { return; }
+  slot.setAttribute("data-operation-id", id);
+  slot.setAttribute("data-category", view.category);
+  slot.setAttribute("data-write", view.write);
+  slot.setAttribute("data-action", view.action);
+  slot.setAttribute("data-resend", view.resend);
+  slot.setAttribute("data-resend-allowed", String(view.resendAllowed));
+  slot.setAttribute("data-lookup-unavailable", String(view.lookupUnavailable));
+  slot.setAttribute("data-reread-failed", String(view.rereadFailed));
+  slot.setAttribute("data-stale", stale ? "true" : "false");
+  slot.textContent = "";
+  var display = document.createElement("p");
+  display.className = "operation-result-display";
+  display.textContent = view.display;
+  slot.appendChild(display);
+  var next = document.createElement("p");
+  next.className = "operation-result-next";
+  next.textContent = view.nextAction;
+  slot.appendChild(next);
+  if (stale) {
+    var old = document.createElement("p");
+    old.className = "operation-result-stale";
+    old.textContent = "この応答は、同じ対象のより新しい操作の応答より古いため、現在の表示には反映していません。";
+    slot.appendChild(old);
+  }
+  var button = form.querySelector('button[type="submit"]');
+  if (button && !view.resendAllowed) { button.disabled = true; }
+}
+
+function screenOperationAccept(form, id, seq, target, answer, rereadFailed, afterReread) {
+  if (!afterReread) {
+    var pending = screenOperationState.pending[id];
+    if (!pending || pending.seq !== seq) { return; }
+    delete screenOperationState.pending[id];
+  } else {
+    var done = screenOperationState.completed[id];
+    if (!done || done.seq !== seq) { return; }
+  }
+  var view = screenOperationClassify(answer, rereadFailed);
+  var stale = seq < (screenOperationState.appliedSeq[target] || 0);
+  if (!stale) { screenOperationState.appliedSeq[target] = seq; }
+  screenOperationState.completed[id] = {seq: seq, target: target, view: view, answer: answer};
+  screenOperationRender(form, id, view, stale);
+  if (view.category === "confirmed" && !rereadFailed) {
+    fetch(window.location.href, {method: "GET", cache: "no-store", credentials: "same-origin"})
+      .then(function(response) {
+        if (response.ok) { return; }
+        screenOperationAccept(form, id, seq, target, answer, true, true);
+      })
+      .catch(function() {
+        screenOperationAccept(form, id, seq, target, answer, true, true);
+      });
+  }
+}
+
+function screenOperationAnswerFromText(text, httpOK) {
+  var parsed;
+  try { parsed = JSON.parse(text); } catch (error) { parsed = null; }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) { parsed = null; }
+  if (!parsed || (!httpOK && parsed.status === "applied")) {
+    return {status: "unknown", code: "HOST_OUTCOME_UNKNOWN"};
+  }
+  return parsed;
+}
+
 function screenOperationSubmit(event, form) {
   event.preventDefault();
-  var body = JSON.parse(form.getAttribute("data-body"));
+  var id = form.getAttribute("data-operation-id");
+  var target = form.getAttribute("data-target-key") || "";
+  if (screenOperationState.pending[id]) { return false; }
+  var prior = screenOperationState.completed[id];
+  if (prior && !prior.view.resendAllowed) {
+    var priorSlot = form.querySelector(".operation-answer");
+    if (priorSlot) { priorSlot.setAttribute("data-refused-resend", "true"); }
+    return false;
+  }
+  var body;
+  try { body = JSON.parse(form.getAttribute("data-body")); } catch (error) { return false; }
   new FormData(form).forEach(function(value, name) { body[name] = value; });
-  var answer = form.querySelector(".operation-answer");
+  var button = form.querySelector('button[type="submit"]');
+  if (button) { button.disabled = true; }
+  var slot = form.querySelector(".operation-answer");
+  if (slot) { slot.removeAttribute("data-refused-resend"); slot.textContent = "送信中…"; }
+  var seq = ++screenOperationState.seq;
+  screenOperationState.pending[id] = {seq: seq, target: target};
   fetch(form.getAttribute("action"), {
     method: "POST",
     headers: {"Content-Type": "application/json"},
-    body: JSON.stringify(body)
+    body: JSON.stringify(body),
+    credentials: "same-origin"
   }).then(function(response) {
-    return response.text().then(function(text) { return {status: response.status, text: text}; });
+    return response.text().then(function(text) {
+      return {ok: response.ok, text: text};
+    });
   }).then(function(result) {
-    if (answer) { answer.textContent = result.status + " " + result.text; }
-  }).catch(function(error) {
-    if (answer) { answer.textContent = String(error); }
+    var answer = screenOperationAnswerFromText(result.text, result.ok);
+    screenOperationAccept(form, id, seq, target, answer, false);
+  }).catch(function() {
+    // The transport is not an answer about the write. It stays unknown.
+    screenOperationAccept(form, id, seq, target, {status: "unknown", code: "HOST_OUTCOME_UNKNOWN"}, false);
   });
   return false;
 }
