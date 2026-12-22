@@ -247,6 +247,10 @@ func PlanRename(input RenamePlanInput, subject sourceindex.Subject, to string) (
 				subject.ID, subject.ID[:max(dot, 0)+1], to,
 			)
 		}
+		// It is written as is in every place, so it must already be an identity.
+		if _, err := identity.ParseCanonicalID(to); err != nil {
+			return RenamePlan{}, fmt.Errorf("the new identifier cannot name %s: %w", subject.ID, err)
+		}
 	} else {
 		var err error
 		if replacementID, err = renamedIdentity(subject.ID, declared, to); err != nil {
