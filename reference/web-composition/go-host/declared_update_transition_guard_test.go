@@ -98,3 +98,54 @@ func TestDeclaredUpdateRefusesAClientExpectedValueThatDiffersFromTheEvaluatedGua
 		t.Fatalf("body=%s, want TRANSITION_GUARD_EXPECTATION_CONFLICT", response.Body.String())
 	}
 }
+
+func TestDeclaredUpdateRefusesANullStringFieldInsteadOfTreatingItAsAnEmptyString(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		code string
+	}{
+		{
+			name: "changed input null",
+			body: `{"order_id":"1001","status":null,"expected":{"status":"draft"},"workspaceRevision":"rev"}`,
+			code: "INVALID_REQUEST",
+		},
+		{
+			name: "key null",
+			body: `{"order_id":null,"status":"approved","expected":{"status":"draft"},"workspaceRevision":"rev"}`,
+			code: "KEY_INCOMPLETE",
+		},
+		{
+			name: "expected value null",
+			body: `{"order_id":"1001","status":"approved","expected":{"status":null},"workspaceRevision":"rev"}`,
+			code: "PRECONDITION_REQUIRED",
+		},
+		{
+			name: "expected object null",
+			body: `{"order_id":"1001","status":"approved","expected":null,"workspaceRevision":"rev"}`,
+			code: "PRECONDITION_REQUIRED",
+		},
+		{
+			name: "workspace revision null",
+			body: `{"order_id":"1001","status":"approved","expected":{"status":"draft"},"workspaceRevision":null}`,
+			code: "WORKSPACE_REVISION_REQUIRED",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := DeclaredUpdateHandler{Update: operations.DeclaredUpdate{
+				Application: "order_entry", Pattern: "order_entry.line_update_http",
+				Capability: "sales.update_line", Operation: "order_entry.update.sales.order_line",
+				Key: []string{"order_id"}, Mutable: map[string]string{"status": "sales.order.status"},
+			}, Revision: "rev"}
+			request := httptest.NewRequest(http.MethodPost, "/orders/update", bytes.NewBufferString(tc.body))
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if response.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("status=%d body=%s, want 422", response.Code, response.Body.String())
+			}
+			if !bytes.Contains(response.Body.Bytes(), []byte(`"code":"`+tc.code+`"`)) {
+				t.Fatalf("body=%s, want code %s", response.Body.String(), tc.code)
+			}
+		})
+	}
+}
