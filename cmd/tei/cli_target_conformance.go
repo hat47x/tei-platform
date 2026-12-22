@@ -28,6 +28,9 @@ const targetConformanceSchema = "tei.cli.target-conformance/draft.1"
 // artifact runs on a Host.
 const targetConformanceBoundary = "the checks in this run passed for this Workspace's generation; this is not Owner acceptance, conformance for every Workspace or execution authority, and a passed run does not prove the artifact runs on a Host"
 
+// A failed run can include checks that could not be performed.
+const targetConformanceFailedBoundary = "this run did not pass; the checks distinguish failure from not-run; this is not Owner acceptance or execution authority and does not prove the artifact runs on a Host"
+
 // targetConformanceCheck is one check's outcome.
 type targetConformanceCheck struct {
 	Name   string `json:"name"`
@@ -45,11 +48,12 @@ type targetConformanceReport struct {
 
 // The checks one conformance run performs, in order.
 const (
-	conformanceDeterminism = "determinism"
-	conformanceFormatting  = "formatting"
-	conformanceExamples    = "examples"
-	conformanceIncremental = "incremental"
-	conformanceIsolation   = "isolation"
+	conformanceDeterminism     = "determinism"
+	conformanceReproducibility = "reproducibility"
+	conformanceFormatting      = "formatting"
+	conformanceExamples        = "examples"
+	conformanceIncremental     = "incremental"
+	conformanceIsolation       = "isolation"
 )
 
 const (
@@ -67,7 +71,7 @@ const (
 // beside the caller's output directory; the output directory itself is not
 // written.
 func runTargetConformanceCommand(cli targetCLIArgs, app targetgen.Application, out io.Writer) (int, error) {
-	report := targetConformanceReport{Schema: targetConformanceSchema, Boundary: targetConformanceBoundary}
+	report := targetConformanceReport{Schema: targetConformanceSchema}
 	failed := false
 	record := func(name, status, detail string) {
 		if status != conformancePass {
@@ -76,16 +80,25 @@ func runTargetConformanceCommand(cli targetCLIArgs, app targetgen.Application, o
 		report.Checks = append(report.Checks, targetConformanceCheck{Name: name, Status: status, Detail: detail})
 	}
 	finish := func() (int, error) {
-		report.Pass = !failed && len(report.Checks) == 5
+		report.Pass = !failed && len(report.Checks) == 6
+		report.Boundary = targetConformanceFailedBoundary
+		if report.Pass {
+			report.Boundary = targetConformanceBoundary
+		}
 		result := targetResult{
 			Workspace:   cli.workspace,
 			Rules:       targetRuleResults(app.Rules),
 			Reader:      targetReaderID(app.Reader),
 			Warnings:    app.Warnings,
 			Conformance: &report,
-			Boundary:    targetConformanceBoundary,
+			Boundary:    report.Boundary,
 		}
-		envelope := resultEnvelope(targetCommand, "conformance", result)
+		envelope := cliResultEnvelope{
+			SchemaVersion: resultSchemaVersion(targetCommand),
+			OK:            report.Pass,
+			Mode:          "conformance",
+			Result:        result,
+		}
 		if !report.Pass {
 			envelope.Error = &cliFailure{
 				Code:    resultCodeTargetConformanceFailed,
@@ -98,12 +111,7 @@ func runTargetConformanceCommand(cli targetCLIArgs, app targetgen.Application, o
 
 	// Determinism is about the generation the checks run on, so it is asked
 	// before anything is built and whether or not the later steps succeed.
-	second, err := targetgen.Generate(targetgen.Options{
-		Root:            cli.workspace,
-		Rules:           cli.rules,
-		ObserveCheckout: !cli.noCheckout,
-		ReaderID:        cli.reader,
-	})
+	second, _, err := generateGoTarget(cli)
 	if err != nil {
 		record(conformanceDeterminism, conformanceFail, "the second generation failed: "+err.Error())
 	} else if detail := generationDiff(app, second); detail != "" {
@@ -128,20 +136,24 @@ func runTargetConformanceCommand(cli targetCLIArgs, app targetgen.Application, o
 		record(conformanceIsolation, conformanceNotRun, "the executable was not built")
 		return finish()
 	}
-	buildDir, err := os.MkdirTemp(parent, ".tei-conformance-build-")
+	built, err := buildGoTargetInScratch(cli, parent, app)
 	if err != nil {
-		record(conformanceExamples, conformanceNotRun, "make the build directory: "+err.Error())
-		record(conformanceIncremental, conformanceNotRun, "the executable was not built")
-		record(conformanceIsolation, conformanceNotRun, "the executable was not built")
+		record(conformanceReproducibility, conformanceNotRun, "the executable was not built")
+		record(conformanceExamples, conformanceNotRun, "build the generated application: "+err.Error())
+		record(conformanceIncremental, conformanceNotRun, "the build step did not complete")
+		record(conformanceIsolation, conformanceNotRun, "the build step did not complete")
 		return finish()
 	}
-	defer os.RemoveAll(buildDir)
-	built, err := targetgen.Build(targetgen.BuildOptions{Generation: app, Dir: buildDir, ModulePath: cli.module})
-	if err != nil {
-		record(conformanceExamples, conformanceNotRun, "build the generated application: "+err.Error())
-		record(conformanceIncremental, conformanceNotRun, "the executable was not built")
-		record(conformanceIsolation, conformanceNotRun, "the executable was not built")
-		return finish()
+
+	// Determinism above is about the generation: two generations of the same
+	// Workspace produce the same files. This is about the artifact: two builds
+	// of the same generation produce the same executable bytes. A caller that
+	// keeps the digest to reproduce the artifact needs both, and the digest of
+	// a build that varies would make every later comparison meaningless.
+	if detail := reproducibilityDiff(cli, parent, app, built); detail != "" {
+		record(conformanceReproducibility, conformanceFail, detail)
+	} else {
+		record(conformanceReproducibility, conformancePass, "")
 	}
 
 	// The example check is the same question -verify-examples asks: does the
@@ -150,7 +162,7 @@ func runTargetConformanceCommand(cli targetCLIArgs, app targetgen.Application, o
 	if err != nil {
 		record(conformanceExamples, conformanceFail, "load the Workspace examples: "+err.Error())
 	} else {
-		verified, notChecked, err := verifyExamplesWithBuiltApplication(parent, built.Binary, loaded, app.Rules)
+		verified, notChecked, err := verifyExamplesWithBuiltApplication(cli, built.Binary, loaded, app)
 		switch {
 		case err != nil:
 			record(conformanceExamples, conformanceFail, err.Error())
@@ -241,6 +253,25 @@ func runTargetConformanceCommand(cli targetCLIArgs, app targetgen.Application, o
 	}
 	record(conformanceIsolation, conformancePass, "an edited published member was refused and stayed as written")
 	return finish()
+}
+
+// reproducibilityDiff builds the same generation a second time in a fresh
+// directory and compares the executable bytes. It returns an empty string when
+// the digests agree, and a sentence naming both digests when they do not.
+//
+// The second build happens beside the caller's output directory, like the
+// first, and is removed afterwards: a conformance run writes only temporary
+// directories and never the output directory.
+func reproducibilityDiff(cli targetCLIArgs, parent string, app targetgen.Application, first targetgen.Built) string {
+	second, err := buildGoTargetInScratch(cli, parent, app)
+	if err != nil {
+		return "the second build failed: " + err.Error()
+	}
+	if first.BinaryDigest != second.BinaryDigest {
+		return fmt.Sprintf("the second build of the same generation produced %s, the first produced %s",
+			first.BinaryDigest, second.BinaryDigest)
+	}
+	return ""
 }
 
 // publishConformance publishes the built generation with the same options the

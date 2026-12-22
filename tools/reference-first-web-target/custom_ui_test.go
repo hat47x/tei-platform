@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"html/template"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/workspace"
+	operationresultdisplay "tei/tools/reference-operation-result-display"
 )
 
 // The consumer must not receive a partial page or an HTTP success when a
@@ -416,6 +418,9 @@ func TestCustomSubmitUIStructuresSuccessfulScenarioForVisualReview(t *testing.T)
 	if strings.Contains(body, "editor-secret") {
 		t.Fatal("successful Custom UI echoed credential")
 	}
+	if strings.Contains(body, "Submit selected order") || !strings.Contains(body, "操作は完了しました。同じ操作を再送しないでください。") {
+		t.Fatal("successful Custom UI still offers the submit form or does not say not to resend")
+	}
 }
 
 func TestCustomSubmitUISeparatesValidationAuthorizationAndExecutionErrorStates(t *testing.T) {
@@ -473,6 +478,9 @@ func TestCustomSubmitUISeparatesValidationAuthorizationAndExecutionErrorStates(t
 	if !strings.Contains(validationBody, "この応答には、処理後の状態を確認した結果がありません") {
 		t.Fatal("Validation-only response lost its observation boundary")
 	}
+	if !strings.Contains(validationBody, "Submit selected order") {
+		t.Fatal("Validation-not-satisfied hid the form needed to correct the condition")
+	}
 	for _, forbidden := range []string{"Command Business Result", "Separate Observation", "Execution error"} {
 		if strings.Contains(validationBody, forbidden) {
 			t.Fatalf("Validation state incorrectly contains %q", forbidden)
@@ -502,6 +510,9 @@ func TestCustomSubmitUISeparatesValidationAuthorizationAndExecutionErrorStates(t
 	}
 	if !strings.Contains(authorizationBody, "この応答には、処理後の状態を確認した結果がありません") {
 		t.Fatal("Authorization-only response lost its observation boundary")
+	}
+	if !strings.Contains(authorizationBody, "Submit selected order") {
+		t.Fatal("Authorization denial hid the form needed to correct the condition")
 	}
 	if strings.Contains(authorizationBody, "Execution error") {
 		t.Fatal("Authorization denial was rendered as Execution Error")
@@ -837,6 +848,270 @@ func TestCustomSubmitAndJSONSeparateCommitUncertaintyFromObservationFailure(t *t
 				}
 			})
 		}
+	}
+}
+
+func TestCustomSubmitDisplaysConfirmedReadFailureAndUnknownAsTheirOwnClasses(t *testing.T) {
+	loaded, err := workspace.Load(referenceWorkspacePath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	projection, err := buildWebTargetProjection(loaded.World, projectionConfig{
+		HandoverBaselineID: testBaselineID, BaselineRepositoryRevision: testBaselineRevision,
+		TargetBuildRevision: testTargetRevision, ApplicationID: core.MustCanonicalID("order_entry"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct {
+		name        string
+		stage       string
+		status      int
+		wantAction  string
+		wantText    []string
+		wantCommand bool
+		store       func() orderSubmitStore
+	}{
+		{
+			name: "confirmed write, failed read", stage: "observation", status: http.StatusUnprocessableEntity,
+			wantAction: "reread-list", wantCommand: true,
+			wantText: []string{
+				`id="result-notice"`,
+				`data-action="reread-list"`,
+				"確定済み（再読失敗）",
+				"一覧を読み直す",
+				"操作を再送しない",
+				"この結果画面をブラウザで更新（再読込み）しないでください", "読み取りだけを行う入口はまだありません",
+			},
+			store: func() orderSubmitStore { return &observationReadFailureStore{} },
+		},
+		{
+			name: "commit answer lost", stage: "command-commit-unconfirmed", status: http.StatusInternalServerError,
+			wantAction: "lookup-unavailable", wantCommand: false,
+			wantText: []string{
+				`id="result-notice"`,
+				"結果不明",
+				"照会不可",
+				"照会入口が使えないため結果を確認できません",
+				"再送しない",
+				"この操作が書いた証拠にはなりません",
+				"この結果画面をブラウザで更新（再読込み）しないでください", "読み取りだけを行う入口はまだありません",
+			},
+			store: func() orderSubmitStore { return &uncertainCommitOrderStore{} },
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server, err := newWebTargetServer(projection,
+				newReferenceReadScenarioRunner(loaded.World),
+				newOrderSubmitRunner(t, test.store()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			response := postCustomSubmit(t, server.Handler(), url.Values{
+				"loginId": {"legacy-order-editor"}, "credential": {"editor-secret"},
+				"from": {"2026-09-18T08:30:00Z"}, "row": {"0"},
+			})
+			if response.Code != test.status {
+				t.Fatalf("status=%d want=%d body=%s", response.Code, test.status, response.Body.String())
+			}
+			body := response.Body.String()
+			for _, want := range append(append([]string{}, test.wantText...), `data-action="`+test.wantAction+`"`) {
+				if !strings.Contains(body, want) {
+					t.Fatalf("Custom UI result notice is missing %q", want)
+				}
+			}
+			if strings.Contains(body, `id="command-result"`) != test.wantCommand {
+				t.Fatalf("Command result presence=%t want=%t", strings.Contains(body, `id="command-result"`), test.wantCommand)
+			}
+			if strings.Contains(body, "Execution error") || strings.Contains(body, `id="execution-error"`) {
+				t.Fatal("confirmed/unknown result was rendered as a generic Execution error")
+			}
+			if test.wantAction == "lookup-unavailable" &&
+				(strings.Contains(body, `data-action="lookup-operation"`) ||
+					strings.Contains(body, "同じ操作IDの実行結果を照会してください")) {
+				t.Fatal("the reference UI pointed at a lookup entry it does not have")
+			}
+			if strings.Contains(body, "Submit selected order") {
+				t.Fatal("page after a Command still offers the submit form")
+			}
+			if strings.Contains(body, "Separate Observation") {
+				t.Fatal("an Observation that did not run was rendered as present")
+			}
+			for _, private := range []string{"fixture-secret", "internal-db", "postgres://", "editor-secret"} {
+				if strings.Contains(body, private) {
+					t.Fatalf("Custom UI disclosed private detail %q", private)
+				}
+			}
+		})
+	}
+}
+
+type fixedSubmitErrorStore struct{ err error }
+
+func (s *fixedSubmitErrorStore) Submit(context.Context, int64) error { return s.err }
+func (*fixedSubmitErrorStore) ReadStatus(context.Context, int64) (string, error) {
+	return "", nil
+}
+
+func TestCustomSubmitDisplaysKnownConflictDenialAndReplayAsDistinctResults(t *testing.T) {
+	loaded, err := workspace.Load(referenceWorkspacePath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	projection, err := buildWebTargetProjection(loaded.World, projectionConfig{
+		HandoverBaselineID: testBaselineID, BaselineRepositoryRevision: testBaselineRevision,
+		TargetBuildRevision: testTargetRevision, ApplicationID: core.MustCanonicalID("order_entry"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct {
+		name       string
+		err        error
+		wantAction string
+		wantText   []string
+	}{
+		{
+			name: "version conflict", err: errOrderVersionConflict,
+			wantAction: "reread-target-then-new-operation",
+			wantText:   []string{"既知の競合", "書込みは行われていません", "対象キーを権限に従って再読", "改めて明示的に操作"},
+		},
+		{
+			name: "denied", err: errOrderDenied,
+			wantAction: "review-reason",
+			wantText:   []string{"拒否:", "条件を満たさない", "書込みは行われていません", "理由を確認"},
+		},
+		{
+			name: "replayed", err: errOrderAlreadySubmitted,
+			wantAction: "reread-target",
+			wantText:   []string{"確定済み（記録再確認）", "既に確定しています", "今回の送信では書き込んでいません", "再読"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server, err := newWebTargetServer(projection,
+				newReferenceReadScenarioRunner(loaded.World),
+				newOrderSubmitRunner(t, &fixedSubmitErrorStore{err: test.err}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			response := postCustomSubmit(t, server.Handler(), url.Values{
+				"loginId": {"legacy-order-editor"}, "credential": {"editor-secret"},
+				"from": {"2026-09-18T08:30:00Z"}, "row": {"0"},
+			})
+			if response.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("status=%d want=%d body=%s", response.Code, http.StatusUnprocessableEntity, response.Body.String())
+			}
+			body := response.Body.String()
+			for _, want := range test.wantText {
+				if !strings.Contains(body, want) {
+					t.Fatalf("Custom UI result notice is missing %q", want)
+				}
+			}
+			if !strings.Contains(body, `data-action="`+test.wantAction+`"`) {
+				t.Fatalf("Custom UI result notice is missing data-action=%q", test.wantAction)
+			}
+			if !strings.Contains(body, "この結果画面をブラウザで更新（再読込み）しないでください") {
+				t.Fatal("result page does not warn against reloading the POST response")
+			}
+			if strings.Contains(body, "Execution error") || strings.Contains(body, `id="execution-error"`) {
+				t.Fatal("known non-commit result was rendered as a generic Execution error")
+			}
+			if strings.Contains(body, "Submit selected order") {
+				t.Fatal("page after a Command still offers the submit form")
+			}
+			for _, private := range []string{"fixture-secret", "internal-db", "postgres://", "editor-secret"} {
+				if strings.Contains(body, private) {
+					t.Fatalf("Custom UI disclosed private detail %q", private)
+				}
+			}
+		})
+	}
+}
+
+func TestCustomSubmitResultDisplayDoesNotConfirmWithoutCommand(t *testing.T) {
+	readErr := errors.New("observation read failed")
+	command := &businessResultProjection{Capability: "order_entry.submit"}
+	observation := &observationProjection{}
+	for _, test := range []struct {
+		name         string
+		result       commandScenarioResult
+		err          error
+		wantNotice   bool
+		wantCategory operationresultdisplay.Category
+	}{
+		{
+			name:         "observation error after a completed command",
+			result:       commandScenarioResult{Stage: "observation", Command: command},
+			err:          readErr,
+			wantNotice:   true,
+			wantCategory: operationresultdisplay.CategoryConfirmedRereadFailed,
+		},
+		{
+			name:       "observation stage without a command",
+			result:     commandScenarioResult{Stage: "observation"},
+			err:        readErr,
+			wantNotice: false,
+		},
+		{
+			name:       "observation error with an observation already present",
+			result:     commandScenarioResult{Stage: "observation", Command: command, Observation: observation},
+			err:        readErr,
+			wantNotice: false,
+		},
+		{
+			name:         "commit answer lost",
+			result:       commandScenarioResult{Stage: "command-commit-unconfirmed"},
+			err:          readErr,
+			wantNotice:   true,
+			wantCategory: operationresultdisplay.CategoryOutcomeUnknown,
+		},
+		{
+			name:       "successful completion without error",
+			result:     commandScenarioResult{Stage: "completed", Command: command, Observation: observation},
+			err:        nil,
+			wantNotice: false,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			view, notice, err := customSubmitResultDisplay(test.result, test.err)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if notice != test.wantNotice {
+				t.Fatalf("notice=%t want=%t view=%+v", notice, test.wantNotice, view)
+			}
+			if notice && view.Category != test.wantCategory {
+				t.Fatalf("category=%s want=%s", view.Category, test.wantCategory)
+			}
+			if !notice && view != (operationresultdisplay.View{}) {
+				t.Fatalf("a non-notice result returned a view: %+v", view)
+			}
+		})
+	}
+}
+
+func TestCustomSubmitCommandWasAttemptedKeepsPreCommandDenialsEditable(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		result  commandScenarioResult
+		attempt bool
+	}{
+		{"completed", commandScenarioResult{Stage: "completed"}, true},
+		{"observation", commandScenarioResult{Stage: "observation"}, true},
+		{"command effect failed", commandScenarioResult{Stage: "command-effect-failed"}, true},
+		{"command commit unconfirmed", commandScenarioResult{Stage: "command-commit-unconfirmed"}, true},
+		{"command result present", commandScenarioResult{Stage: "validation-not-satisfied", Command: &businessResultProjection{}}, true},
+		{"validation denial", commandScenarioResult{Stage: "validation-not-satisfied"}, false},
+		{"authorization denial", commandScenarioResult{Stage: "authorization-denied"}, false},
+		{"command stage without a command result", commandScenarioResult{Stage: "command"}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := customSubmitCommandWasAttempted(test.result); got != test.attempt {
+				t.Fatalf("attempted=%t want=%t", got, test.attempt)
+			}
+		})
 	}
 }
 

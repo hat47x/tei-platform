@@ -1,0 +1,28 @@
+component tei.std.login v1.0.0 {
+    plugin tei.auth.standard v1.0.0
+    kind login
+    item-group principal {
+        item subjectId type std.identifier multiplicity one required
+        item displayName type std.text multiplicity optional
+    }
+    item-group session {
+        item sessionId type std.identifier required
+        item subjectId type std.identifier required
+        item startedAt type std.datetime required
+    }
+    context application
+    context database-alias
+    context clock
+    function auth.current_subject {
+        intent query
+        output principal
+        context application
+    }
+    function auth.login {
+        intent command
+        output session
+        context application
+        context database-alias
+        context clock
+    }
+}

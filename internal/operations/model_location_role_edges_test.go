@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"tei/internal/ir"
+	"tei/internal/semantic"
 	"tei/internal/sourceindex"
 )
 
@@ -17,8 +18,26 @@ import (
 // is written by hand from `linkWorld`'s declarations; it fails when a family
 // stops producing an edge, when the edge points somewhere else, and when a role
 // is advertised without an edge behind it.
-func TestEveryAdvertisedRoleProducesItsDeclaredEdge(t *testing.T) {
+func linkWorldWithNamedDateInput() ir.World {
 	world := linkWorld()
+	ns := &world.Semantics[0]
+	ns.Operators = []semantic.Operator{{
+		ID: "sales.before", Input: semantic.OperatorInputDate,
+		Inputs: []semantic.OperatorInputDeclaration{
+			{Name: "value", Type: semantic.OperatorInputDate},
+			{Name: "cutoff", Type: semantic.OperatorInputDate},
+		},
+	}}
+	ns.Validations = append(ns.Validations, semantic.Validation{
+		ID: "sales.order.shipped_before_cutoff", Kind: semantic.ValidationOperator,
+		Attribute: "sales.order.shipped_on", Operator: "sales.before",
+		Inputs: []semantic.ValidationInputAssignment{{Name: "cutoff", Value: "sales.order.deadline_on"}},
+	})
+	return world
+}
+
+func TestEveryAdvertisedRoleProducesItsDeclaredEdge(t *testing.T) {
+	world := linkWorldWithNamedDateInput()
 	want := []struct {
 		role     string
 		from     sourceindex.Subject
@@ -45,6 +64,9 @@ func TestEveryAdvertisedRoleProducesItsDeclaredEdge(t *testing.T) {
 		{LinkRoleValidationGroupBy,
 			sourceindex.Subject{Kind: "semantic-validation", ID: "sales.order.lot_no_overlap"},
 			sourceindex.Subject{Kind: "semantic-attribute", ID: "sales.order.lot"}, true},
+		{LinkRoleValidationInputAttribute,
+			sourceindex.Subject{Kind: "semantic-validation", ID: "sales.order.shipped_before_cutoff"},
+			sourceindex.Subject{Kind: "semantic-attribute", ID: "sales.order.deadline_on"}, true},
 		// Capability families.
 		{LinkRoleCapabilityInput,
 			sourceindex.Subject{Kind: "semantic-capability", ID: "sales.order.submit"},
@@ -129,4 +151,31 @@ func catalogEntriesBySubject(world ir.World) map[sourceindex.Subject]ModelCatalo
 		}
 	}
 	return byKey
+}
+
+// A normalized World can come from a non-Markdown source. It must not pick
+// one of two operator declarations or one of two targets even if they agree.
+func TestNamedRuleInputKeepsAmbiguousReferencesUnresolved(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		makeAmbiguous func(*semantic.Namespace)
+	}{
+		{"operator", func(ns *semantic.Namespace) { ns.Operators = append(ns.Operators, ns.Operators[0]) }},
+		{"target", func(ns *semantic.Namespace) {
+			ns.Data[0].Attributes = append(ns.Data[0].Attributes, ns.Data[0].Attributes[2])
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			world := linkWorldWithNamedDateInput()
+			tc.makeAmbiguous(&world.Semantics[0])
+			rule := sourceindex.Subject{Kind: "semantic-validation", ID: "sales.order.shipped_before_cutoff"}
+			result := locate(t, world, rule, 50)
+			links, _ := linksOf(result, LinkRoleValidationInputAttribute)
+			want := ModelLocationLink{Role: LinkRoleValidationInputAttribute, From: rule,
+				To: sourceindex.Subject{Kind: "semantic-attribute", ID: "sales.order.deadline_on"}, InputName: "cutoff", Resolved: false}
+			if len(links) != 1 || links[0] != want {
+				t.Fatalf("got %+v; want the written unresolved reference %+v", links, want)
+			}
+		})
+	}
 }
