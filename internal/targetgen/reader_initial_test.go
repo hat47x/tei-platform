@@ -6,6 +6,7 @@ import (
 
 	"tei/internal/application"
 	"tei/internal/core"
+	"tei/internal/database"
 	"tei/internal/ir"
 	"tei/internal/syntax"
 	"tei/internal/workspace"
@@ -39,7 +40,16 @@ func initialReaderFixture() *Reader {
 
 func initialFilterWorkspace() workspace.Result {
 	w := initialSettingsFixture()
-	w.World = ir.World{Applications: []application.Application{{
+	w.World = ir.World{Databases: []database.Database{{
+		ID: "sales_core",
+		Contracts: []database.Contract{{
+			ID: "sales_core.order",
+			Queries: []database.QueryContract{{
+				Name:   "find_open",
+				Inputs: []database.QueryInput{{Name: "from", Type: "std.date"}},
+			}},
+		}},
+	}}, Applications: []application.Application{{
 		ID: "order_entry",
 		Patterns: []application.Pattern{{
 			ID:   "order_entry.find_open",
@@ -61,8 +71,14 @@ func initialFilterWorkspace() workspace.Result {
 // The Filter owns the initial value; the Query input name is the binding key,
 // even when its physical SQL parameter has another spelling.
 func TestBindReaderInputInitialsBindsAScreenInputByQueryInputName(t *testing.T) {
-	reader := &Reader{ID: "reader/screen", Inputs: []ReaderInput{{Input: "from", Parameter: "p_from"}}}
-	if err := bindReaderInputInitials(initialFilterWorkspace(), reader, "order_entry.find_open"); err != nil {
+	reader := &Reader{
+		ID:       "reader/screen",
+		Database: "sales_core",
+		Contract: "sales_core.order",
+		Query:    "find_open",
+		Inputs:   []ReaderInput{{Input: "from", Parameter: "p_from"}},
+	}
+	if err := bindReaderInputInitials(initialFilterWorkspace(), Resources{}.rootType, reader, "order_entry.find_open"); err != nil {
 		t.Fatalf("the explicit screen binding was refused: %v", err)
 	}
 	if reader.Inputs[0].Initial == nil || reader.Inputs[0].Initial.DateSetting != "businessDate" {
@@ -72,7 +88,7 @@ func TestBindReaderInputInitialsBindsAScreenInputByQueryInputName(t *testing.T) 
 
 func TestBindReaderInputInitialsLeavesTheQueryUnboundWithoutTheScreenOption(t *testing.T) {
 	reader := &Reader{ID: "reader/screen", Inputs: []ReaderInput{{Input: "from", Parameter: "p_from"}}}
-	if err := bindReaderInputInitials(initialFilterWorkspace(), reader, ""); err != nil {
+	if err := bindReaderInputInitials(initialFilterWorkspace(), Resources{}.rootType, reader, ""); err != nil {
 		t.Fatalf("an omitted screen binding was refused: %v", err)
 	}
 	if reader.Inputs[0].Initial != nil {
@@ -90,6 +106,7 @@ func TestBindReaderInputInitialsRefusesAmbiguousOrMissingScreenBindings(t *testi
 		{"unknown pattern", "order_entry.missing", initialReaderFixture(), "not a declared application pattern"},
 		{"pattern is not browse", "order_entry.find_open", initialReaderFixture(), "not browse"},
 		{"reader does not take parameter", "order_entry.find_open", &Reader{Inputs: []ReaderInput{{Input: "other", Parameter: "other"}}}, "does not take as an input"},
+		{"input type the Contract Query does not declare", "order_entry.find_open", &Reader{Inputs: []ReaderInput{{Input: "from", Parameter: "from"}}}, "does not resolve"},
 		{"same input more than once", "order_entry.find_open", &Reader{Inputs: []ReaderInput{{Input: "from", Parameter: "from"}, {Input: "from", Parameter: "from_again"}}}, "needs one input"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -97,7 +114,7 @@ func TestBindReaderInputInitialsRefusesAmbiguousOrMissingScreenBindings(t *testi
 			if tc.name == "pattern is not browse" {
 				got.World.Applications[0].Patterns[0].Kind = application.PatternRecord
 			}
-			if err := bindReaderInputInitials(got, tc.reader, tc.pattern); err == nil || !strings.Contains(err.Error(), tc.wantText) {
+			if err := bindReaderInputInitials(got, Resources{}.rootType, tc.reader, tc.pattern); err == nil || !strings.Contains(err.Error(), tc.wantText) {
 				t.Fatalf("bad screen binding was accepted: %v", err)
 			}
 		})
