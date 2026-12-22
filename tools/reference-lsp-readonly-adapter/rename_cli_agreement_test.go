@@ -226,47 +226,47 @@ func TestRenameAgreementWhenTheIdentityChanges(t *testing.T) {
 		{"qty2", "qty2"}, {"orderQTY", "order_qty"}, {"amount", "amount"},
 	} {
 		t.Run(c.newName, func(t *testing.T) {
-				root, generated := agreementWorkspace(t, "quantity")
-				edit, complete, err := lspEdits(t, root, "semantic/sales/order.tei", "quantity", c.newName)
-				if err != nil || !complete {
-					t.Fatalf("the adapter offers no edit (complete=%v): %v", complete, err)
-				}
-				viaLSP := applyEdits(t, root, edit)
+			root, generated := agreementWorkspace(t, "quantity")
+			edit, complete, err := lspEdits(t, root, "semantic/sales/order.tei", "quantity", c.newName)
+			if err != nil || !complete {
+				t.Fatalf("the adapter offers no edit (complete=%v): %v", complete, err)
+			}
+			viaLSP := applyEdits(t, root, edit)
 
-				out, code := runCLI(t, "rename-plan", "-workspace", root, "-subject-kind", "semantic-attribute", "-subject-id", "sales.order.quantity", "-new-name", c.newName, "-apply")
-				if code != 0 {
-					t.Fatalf("the CLI refused a plan the adapter offers: %s", out)
+			out, code := runCLI(t, "rename-plan", "-workspace", root, "-subject-kind", "semantic-attribute", "-subject-id", "sales.order.quantity", "-new-name", c.newName, "-apply")
+			if code != 0 {
+				t.Fatalf("the CLI refused a plan the adapter offers: %s", out)
+			}
+			viaCLI := treeBytes(t, root)
+			for path, want := range treeBytes(t, viaLSP) {
+				rel, _ := filepath.Rel(viaLSP, path)
+				if got := viaCLI[filepath.Join(root, rel)]; got != want {
+					t.Errorf("%s differs between the CLI and the LSP edit:\nCLI:\n%s\nLSP:\n%s", rel, got, want)
 				}
-				viaCLI := treeBytes(t, root)
-				for path, want := range treeBytes(t, viaLSP) {
-					rel, _ := filepath.Rel(viaLSP, path)
-					if got := viaCLI[filepath.Join(root, rel)]; got != want {
-						t.Errorf("%s differs between the CLI and the LSP edit:\nCLI:\n%s\nLSP:\n%s", rel, got, want)
-					}
-				}
+			}
 
-				read := func(rel string) string { return viaCLI[filepath.Join(root, filepath.FromSlash(rel))] }
-				if !strings.Contains(read("semantic/sales/order.tei"), "    attribute "+c.newName+" type std.integer\n") {
-					t.Errorf("the declaration is not written as the new spelling:\n%s", read("semantic/sales/order.tei"))
-				}
-				rules := read("semantic/sales/validation.tei")
-				if !strings.Contains(rules, "    attribute sales.order."+c.segment+"\n") {
-					t.Errorf("the usage lost its qualifier or the identity form:\n%s", rules)
-				}
-				if !strings.Contains(rules, "validation sales.order.quantity_positive positive") {
-					t.Errorf("a name that only shares the word was rewritten:\n%s", rules)
-				}
-				if want := "namespace sales\n\n// how many were billed, not how many were ordered\ndata Invoice {\n    attribute invoiceId type std.identifier\n    attribute quantityBilled type std.integer\n}\n"; read("semantic/sales/invoice.tei") != want {
-					t.Errorf("the unrelated definition or its comment changed:\n%s", read("semantic/sales/invoice.tei"))
-				}
-				if got := treeBytes(t, generated); len(got) != 1 {
-					t.Errorf("existing generated files changed: %v", got)
-				}
-				if out, code := runCLI(t, "validate", "-workspace", root); code != 0 {
-					t.Errorf("the CLI result does not validate: %s", out)
-				}
-				assertResolvesTo(t, root, c.newName, c.segment)
-				assertResolvesTo(t, viaLSP, c.newName, c.segment)
+			read := func(rel string) string { return viaCLI[filepath.Join(root, filepath.FromSlash(rel))] }
+			if !strings.Contains(read("semantic/sales/order.tei"), "    attribute "+c.newName+" type std.integer\n") {
+				t.Errorf("the declaration is not written as the new spelling:\n%s", read("semantic/sales/order.tei"))
+			}
+			rules := read("semantic/sales/validation.tei")
+			if !strings.Contains(rules, "    attribute sales.order."+c.segment+"\n") {
+				t.Errorf("the usage lost its qualifier or the identity form:\n%s", rules)
+			}
+			if !strings.Contains(rules, "validation sales.order.quantity_positive positive") {
+				t.Errorf("a name that only shares the word was rewritten:\n%s", rules)
+			}
+			if want := "namespace sales\n\n// how many were billed, not how many were ordered\ndata Invoice {\n    attribute invoiceId type std.identifier\n    attribute quantityBilled type std.integer\n}\n"; read("semantic/sales/invoice.tei") != want {
+				t.Errorf("the unrelated definition or its comment changed:\n%s", read("semantic/sales/invoice.tei"))
+			}
+			if got := treeBytes(t, generated); len(got) != 1 {
+				t.Errorf("existing generated files changed: %v", got)
+			}
+			if out, code := runCLI(t, "validate", "-workspace", root); code != 0 {
+				t.Errorf("the CLI result does not validate: %s", out)
+			}
+			assertResolvesTo(t, root, c.newName, c.segment)
+			assertResolvesTo(t, viaLSP, c.newName, c.segment)
 		})
 	}
 }
