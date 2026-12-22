@@ -185,11 +185,17 @@ func (s *server) editorMatchesSaved() error {
 			continue
 		}
 		saved, err := workspace.ReadSource(s.workspace, rel, maxSourceReadBytes)
-		if err != nil || string(saved) != doc.text {
+		if err != nil || editorText(saved) != editorText([]byte(doc.text)) {
 			return fmt.Errorf("%s in the editor differs from the saved file; save it and rename again", rel)
 		}
 	}
 	return nil
+}
+
+// editorText is content as an editor holds it: without a byte order mark and
+// with one kind of line end. Neither moves a line or a column of what remains.
+func editorText(content []byte) string {
+	return strings.ReplaceAll(strings.TrimPrefix(string(content), "\xef\xbb\xbf"), "\r\n", "\n")
 }
 
 // hasBOM reports a leading UTF-8 byte order mark. Editors drop it from the

@@ -444,6 +444,16 @@ func TestRenameRefusesWhileTheEditorAndTheSavedSourceDisagree(t *testing.T) {
 		arrange      func(t *testing.T, s *server)
 	}{
 		{"open and saved", "", func(t *testing.T, s *server) { open(t, s, order, keep); open(t, s, rules, keep) }},
+		{"an unrelated open file with a byte order mark and mixed line ends", "", func(t *testing.T, s *server) {
+			const invoice = "semantic/sales/invoice.tei"
+			path := filepath.Join(s.workspace, filepath.FromSlash(invoice))
+			text, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, path, "\xef\xbb\xbf"+strings.Replace(string(text), "\n", "\r\n", 1))
+			open(t, s, invoice, func(string) string { return string(text) })
+		}},
 		{"another identifier at the same place", "differs from the saved file", func(t *testing.T, s *server) {
 			open(t, s, order, func(text string) string { return strings.Replace(text, "quantity", "altitude", 1) })
 		}},
@@ -471,5 +481,23 @@ func TestRenameRefusesWhileTheEditorAndTheSavedSourceDisagree(t *testing.T) {
 				t.Fatal("planning wrote into the Workspace")
 			}
 		})
+	}
+}
+
+// 改名できない位置への答えは null の result である。result も error も無い応答は、実物の
+// VS Code のクライアントが拒否する。
+func TestRenameWhereNothingIsNamedAnswersAnExplicitNull(t *testing.T) {
+	root, _ := agreementWorkspace(t, "quantity")
+	s := &server{workspace: root, docs: map[string]*document{}}
+	s.handle(rpcRequest{JSONRPC: "2.0", ID: []byte("0"), Method: "initialize", Params: []byte("{}")})
+	for _, method := range []string{"textDocument/prepareRename", "textDocument/rename"} {
+		response, _ := s.handle(rpcRequest{JSONRPC: "2.0", ID: []byte("1"), Method: method, Params: mustJSON(t, map[string]any{
+			"textDocument": map[string]any{"uri": fileURI(filepath.Join(root, "semantic", "sales", "order.tei"))},
+			"position":     map[string]any{"line": 1, "character": 0},
+			"newName":      "other",
+		})})
+		if raw := string(mustJSON(t, response)); !strings.Contains(raw, `"result":null`) {
+			t.Errorf("%s answers %s", method, raw)
+		}
 	}
 }

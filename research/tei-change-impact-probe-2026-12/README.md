@@ -78,7 +78,7 @@ camelCase の新名で観測した結果を、全ての綴りへ一般化して�
 ## 独立確認: CLI の適用と LSP の編集候補（`rename_cli_agreement_test.go`）
 同じ合成入力（無関係な定義 `Invoice.quantityBilled` と、それを説明するコメントを含む）に当てた。
 
-LSP の `textDocument/rename` が返すのは計画であり、WorkspaceEdit ではない。`planToWorkspaceEdit` に製品コードの呼出し元は無く、VS Code で実際に適用するのはクライアントの `applyPlan.ts` である。`applyPlan.ts` には全出現へ `to` を書く同じ欠陥があり、各出現の `replacement` を書くよう直した（`replacement` が無い計画は拒否。`extension.test.mjs`）。実エディタでの確認（`run-in-editor.mjs`）は実行していない。
+LSP の `textDocument/rename` が返すのは計画であり、WorkspaceEdit ではない。`planToWorkspaceEdit` に製品コードの呼出し元は無く、VS Code で実際に適用するのはクライアントの `applyPlan.ts` である。`applyPlan.ts` には全出現へ `to` を書く同じ欠陥があり、各出現の `replacement` を書くよう直した（`replacement` が無い計画は拒否。`extension.test.mjs`）。実エディタ（VS Code 1.91.0、Windows）でも、別ファイルに使用箇所を持つ改名の適用と、下の拒否を確かめた（`e1-editor.test.ts`）。
 
 | 場合 | CLI（`-apply`） | LSP の編集候補（`planToWorkspaceEdit`） |
 | --- | --- | --- |
