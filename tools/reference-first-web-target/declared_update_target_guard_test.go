@@ -52,9 +52,16 @@ func guardedShelfEdit(t *testing.T, root, path, old, replacement string) {
 }
 
 // guardedShelfWorkspace extends the shelf label fixture. With mapRecall false
-// the guard attribute is declared but not stored in any column.
-func guardedShelfWorkspace(t *testing.T, mapRecall bool) string {
+// the guard attribute is declared but not stored in any column. With
+// statusInput false the cancel Capability does not declare the state as an
+// input; only the transition states it.
+func guardedShelfWorkspace(t *testing.T, mapRecall, statusInput bool) string {
 	t.Helper()
+	capabilityStatus, bindingStatus := "", ""
+	if statusInput {
+		capabilityStatus = "    input status sales.order_status\n"
+		bindingStatus = "            input status sales.shelf_label.status\n"
+	}
 	root := shelfWorkspace(t, shelfShape{statusInput: true})
 	write := func(path, content string) {
 		t.Helper()
@@ -74,8 +81,7 @@ func guardedShelfWorkspace(t *testing.T, mapRecall bool) string {
 
 capability sales.shelf_label.cancel {
     input label_code sales.label_code
-    input status sales.order_status
-    outcome cancelled sales.shelf_label
+`+capabilityStatus+`    outcome cancelled sales.shelf_label
     effect update sales.shelf_label
 }
 `)
@@ -85,8 +91,7 @@ capability sales.shelf_label.cancel {
         item sales.shelf_label.label_code
         command sales.shelf_label.cancel {
             input label_code sales.shelf_label.label_code
-            input status sales.shelf_label.status
-        }
+`+bindingStatus+`        }
     }
 }
 `)
@@ -96,8 +101,7 @@ capability sales.shelf_label.cancel {
     interaction {
         command sales.shelf_label.cancel {
             input label_code sales.shelf_label.label_code
-            input status sales.shelf_label.status
-            bind http-api {
+`+bindingStatus+`            bind http-api {
                 route "/shelf-labels/cancel"
                 method post
                 body json
@@ -131,7 +135,7 @@ type guardedShelfFixture struct {
 	csrf       webcomposition.CSRFIssuer
 }
 
-func guardedShelfSetup(t *testing.T) guardedShelfFixture {
+func guardedShelfSetup(t *testing.T, statusInput bool) guardedShelfFixture {
 	t.Helper()
 	db := normalStartDB(t)
 	normalStartLineTables(t, db)
@@ -145,7 +149,7 @@ func guardedShelfSetup(t *testing.T) guardedShelfFixture {
 			t.Fatalf("%s: %v", statement, err)
 		}
 	}
-	f := guardedShelfFixture{db: db, other: guardIndependentDB(t), root: guardedShelfWorkspace(t, true)}
+	f := guardedShelfFixture{db: db, other: guardIndependentDB(t), root: guardedShelfWorkspace(t, true, statusInput)}
 	if got := shelfSnapshot(t, f.other); got != guardedShelfRows {
 		t.Fatalf("seed = %s, want %s", got, guardedShelfRows)
 	}
@@ -330,9 +334,10 @@ func guardedShelfHostDSN() string {
 }
 
 // The normal CLI builds the application, and the normally started Host binary
-// serves it. Rows are compared on the test's own connection.
+// serves it. Rows are compared on the test's own connection. The Capability has no
+// state input here; the in-process tests below declare one.
 func TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget(t *testing.T) {
-	f := guardedShelfSetup(t)
+	f := guardedShelfSetup(t, false)
 	hostBinary := guardedShelfBuild(t, "first-web-target", "./tools/reference-first-web-target")
 	cli := guardedShelfBuild(t, "tei", "./cmd/tei")
 
@@ -499,8 +504,8 @@ func TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget(t *testing.T) {
 // A guard attribute with no stored column cannot be observed: the normally
 // started Host refuses to serve the operation.
 func TestGuardedShelfNormalHostRefusesAnUnmappedGuardRead(t *testing.T) {
-	f := guardedShelfSetup(t)
-	root := guardedShelfWorkspace(t, false)
+	f := guardedShelfSetup(t, true)
+	root := guardedShelfWorkspace(t, false, true)
 	hostBinary := guardedShelfBuild(t, "first-web-target", "./tools/reference-first-web-target")
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
@@ -522,7 +527,7 @@ func TestGuardedShelfEmbeddedStartup(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	start := func(mapRecall, versioned bool, scope string) error {
-		root := guardedShelfWorkspace(t, mapRecall)
+		root := guardedShelfWorkspace(t, mapRecall, true)
 		if !versioned {
 			guardedShelfEdit(t, root, "databases/sales-core/persistence/shelf-label.tei", "    version sales.shelf_label.version\n", "")
 		}
@@ -559,7 +564,7 @@ func TestGuardedShelfEmbeddedStartup(t *testing.T) {
 // hook-free form of this race is in the normal Host test. The hook counts completed
 // evaluations, not reads; the table lock tests are the evidence of no read.
 func TestGuardedShelfEmbeddedAfterGuardReadHook(t *testing.T) {
-	f := guardedShelfSetup(t)
+	f := guardedShelfSetup(t, true)
 	calls := 0
 	wiring, err := buildDeclaredUpdateWiring(f.configPath, "order_entry", f.loaded, f.root,
 		f.usersPath, f.authzPath, f.db, nil, func() {
@@ -619,7 +624,7 @@ func (f guardedShelfFixture) postRaw(t *testing.T, base, body string) shelfAnswe
 // In process: the embedding Host's check, and request bodies that name no
 // single usable key.
 func TestGuardedShelfEmbeddedHostCheckAndKeys(t *testing.T) {
-	f := guardedShelfSetup(t)
+	f := guardedShelfSetup(t, true)
 	appendRule(t, f.authzPath, "ORDER_EDITOR", guardedShelfOperation, shelfResource+"SL/9")
 
 	// answers[i] is what call i+1 of one request returns; later calls allow.
