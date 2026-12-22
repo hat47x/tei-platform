@@ -30,7 +30,11 @@ const textBlankDocument = "# 空白のコード\n\n" +
 	"  sales.order_line.code_char is sales.no_code\n\n" +
 	"rule sales.order_line.var_blank_code:\n" +
 	"  sales.order_line.code_var is sales.blank_code\n" +
-	"```\n"
+	"```\n" +
+	"\n<!-- tei: cases of sales.no_code -->\n" +
+	"| value | expect |\n| --- | --- |\n" +
+	"| \"\" | satisfied |\n| \"       \" | satisfied |\n" +
+	"| \"P000001\" | not-satisfied |\n| \"\u3000\" | not-satisfied |\n"
 
 func textBlankWorkspace(t *testing.T) string {
 	t.Helper()
