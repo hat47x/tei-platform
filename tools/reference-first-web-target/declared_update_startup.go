@@ -11,14 +11,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"strings"
 	"time"
 
+	"tei/internal/applicationview"
 	"tei/internal/command"
 	"tei/internal/core"
 	"tei/internal/driver"
+	"tei/internal/ir"
 	"tei/internal/operations"
 	"tei/internal/realization"
 	"tei/internal/saveunit"
@@ -27,6 +30,8 @@ import (
 	"tei/internal/security/identitylink/oidclogin"
 	"tei/internal/security/legacyauth"
 	"tei/internal/security/legacyauthorization"
+	"tei/internal/security/legacyauthorization/commandbinding"
+	"tei/internal/semantic"
 	"tei/internal/semantic/capabilityinvoke"
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
@@ -50,9 +55,11 @@ type declaredUpdateStartupConfig struct {
 	} `json:"session"`
 	CSRFKey string            `json:"csrfKey"`
 	Links   map[string]string `json:"links"`
-	// ScopeOrderID is the server-side business context for this Draft. A line
-	// is writable only when the mapping row says it belongs to this order. It
-	// is deployment configuration, not a value accepted from the request body.
+	// ScopeOrderID is the server-side business context of an order or order-line
+	// update: a line is writable only when the mapping row says it belongs to
+	// this order. It is deployment configuration, not a value accepted from the
+	// request body. Any other business key is authorized per target and must not
+	// state it.
 	ScopeOrderID string `json:"scopeOrderId"`
 }
 
@@ -87,15 +94,89 @@ func readDeclaredUpdateStartupConfig(path string) (declaredUpdateStartupConfig, 
 	if len(config.Links) == 0 {
 		return declaredUpdateStartupConfig{}, errors.New("declared update config needs links")
 	}
-	if config.ScopeOrderID == "" {
-		return declaredUpdateStartupConfig{}, errors.New("declared update config needs the server-side scopeOrderId; without it writes are refused")
-	}
 	return config, nil
+}
+
+// orderScopedKey reports whether the derived key is one the order scope guard
+// understands. Every other key is authorized per target.
+func orderScopedKey(key []string) bool {
+	return len(key) == 1 && (key[0] == "order_id" || key[0] == "order_line_id")
+}
+
+// declaredTargetResource names the row a request addresses: the Data ID plus
+// the complete key the Store will use. It returns "" (which CommandAuthorizer
+// refuses) when the key cannot be derived. A key value holding "/" cannot write:
+// the Store's key parser refuses the extra part it spells.
+func declaredTargetResource(world ir.World, request command.Request) string {
+	plan, err := applicationview.BuildCommandPlan(world, request.Application, request.Pattern, request.Capability, request.Inputs)
+	if err != nil || plan.Effect == nil {
+		return ""
+	}
+	key, err := command.PostgresEffectKey(world, request, &semantic.DataEffect{
+		Kind: semantic.DataEffectKind(plan.Effect.Kind), Data: plan.Effect.Data,
+	})
+	if err != nil || key == "" {
+		return ""
+	}
+	return string(plan.Effect.Data) + "/" + key
+}
+
+// guardReadsStored reports whether a transition guard reads at least one
+// attribute and every attribute it reads has a mapped column.
+func guardReadsStored(world ir.World, reads []core.CanonicalID) bool {
+	mapped := map[core.CanonicalID]bool{}
+	for _, mapping := range world.Persistence {
+		for _, column := range mapping.Columns {
+			mapped[column.Attribute] = true
+		}
+	}
+	for _, read := range reads {
+		if !mapped[read] {
+			return false
+		}
+	}
+	return len(reads) != 0
+}
+
+// targetAuthorizer asks the existing rules about the exact target, then lets the
+// embedding Host and the Host's own lifetime refuse the same target.
+type targetAuthorizer struct {
+	rules  commandbinding.CommandAuthorizer
+	effect func(context.Context, string, string) error
+}
+
+// The refusal reason stays in the Host's log; the answer carries fixed text.
+func (a targetAuthorizer) Authorize(ctx context.Context, request command.Request) error {
+	if err := a.rules.Authorize(ctx, request); err != nil {
+		log.Printf("declared update refused: %v", err)
+		return err
+	}
+	if a.effect == nil {
+		return nil
+	}
+	err := a.effect(ctx, a.rules.Subject, a.rules.Resource(request))
+	if err == nil {
+		return nil
+	}
+	log.Printf("declared update refused by the Host effect check: %v", err)
+	if errors.Is(err, errHostEffectDenied) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", webcomposition.ErrTargetPermissionUnavailable, err)
+}
+
+func refuseDeclaredUpdate(w http.ResponseWriter, status int, code, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{Status: "rejected", Code: code, Message: message})
 }
 
 // buildDeclaredUpdateWiring composes the one declared update behind the existing
 // webcomposition.NewHost boundary and the existing canonical action authorizer.
 // The workspace revision comes from the loaded workspace's own Source index.
+//
+// hostEffect is the standard order permission and applies to order keys only.
+// targetEffect is what the embedding Host adds for any other key.
 func buildDeclaredUpdateWiring(
 	configPath string,
 	applicationID core.CanonicalID,
@@ -106,6 +187,7 @@ func buildDeclaredUpdateWiring(
 	db *sql.DB,
 	hostEffect func(context.Context, string, string) error,
 	afterGuardRead func(),
+	targetEffect ...func(context.Context, string, string) error,
 ) (*declaredUpdateWiring, error) {
 	config, err := readDeclaredUpdateStartupConfig(configPath)
 	if err != nil {
@@ -114,6 +196,20 @@ func buildDeclaredUpdateWiring(
 	update, err := operations.DeriveDeclaredUpdate(loaded.World, applicationID, core.CanonicalID(config.OperationID))
 	if err != nil {
 		return nil, err
+	}
+	orderScoped := orderScopedKey(update.Key)
+	switch {
+	case orderScoped && config.ScopeOrderID == "":
+		return nil, errors.New("declared update config needs the server-side scopeOrderId; without it writes are refused")
+	case !orderScoped && config.ScopeOrderID != "":
+		return nil, fmt.Errorf("declared update config scopeOrderId applies only to order keys; %s is keyed by %s", config.OperationID, strings.Join(update.Key, ", "))
+	case !orderScoped && !update.Versioned:
+		// Without a row version the save cannot refuse a stale writer.
+		return nil, fmt.Errorf("declared update %s has no business row version, which per-target authorization requires", config.OperationID)
+	case !orderScoped && update.Transition != nil && len(update.Transition.Requires) != 0 &&
+		!guardReadsStored(loaded.World, update.TransitionGuardReads):
+		// What the guard decides on must be columns the same UPDATE can compare.
+		return nil, fmt.Errorf("declared update %s has transition requirements that read no stored column or an unmapped attribute, which per-target authorization does not support", config.OperationID)
 	}
 	if db == nil {
 		return nil, errors.New("declared update needs the Host's PostgreSQL connection (-serve-read-from-db and " + readDSNEnv + ")")
@@ -196,9 +292,15 @@ func buildDeclaredUpdateWiring(
 	if err != nil {
 		return nil, err
 	}
+	// The declared transition target is written even when the Capability has no
+	// input for it.
+	fixed := map[core.CanonicalID]string{}
+	for _, input := range update.FixedInputs {
+		fixed[input.Attribute] = input.Value
+	}
 	invoker := command.Invoker{
 		World:        loaded.World,
-		Executor:     command.PostgresDataExecutor{World: loaded.World, Store: store},
+		Executor:     command.PostgresDataExecutor{World: loaded.World, Store: store, FixedValues: fixed},
 		Authorizer:   command.ReferenceAuthorizer{},
 		DurableStore: true,
 	}
@@ -210,6 +312,79 @@ func buildDeclaredUpdateWiring(
 		VerifyCSRF:    csrfVerifier.VerifyCSRF,
 		Authorize:     authorize,
 		Invoke: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// subject resolves the verified session through the configured links;
+			// nothing in the request body can name a subject.
+			subject := func() (string, bool) {
+				principal, ok := webcomposition.PrincipalFromContext(r.Context())
+				if !ok {
+					http.Error(w, "the verified session is unavailable", http.StatusUnauthorized)
+					return "", false
+				}
+				link, found, err := links(r.Context(), webcomposition.ExternalSubject{
+					ProviderID: principal.ProviderID, Issuer: principal.Issuer, Subject: principal.Subject,
+				})
+				if err != nil || !found || link.PrincipalID != principal.PrincipalID {
+					refuseDeclaredUpdate(w, http.StatusForbidden, "TARGET_PERMISSION_UNAVAILABLE",
+						"the verified subject link is unavailable for this target")
+					return "", false
+				}
+				return link.SubjectID, true
+			}
+			if !orderScoped {
+				subjectID, ok := subject()
+				if !ok {
+					return
+				}
+				// Read the files on every request so a revocation applies without a restart.
+				users, err := legacyauth.LoadFixtureStore(usersPath)
+				var rule *legacyauthorization.FixtureRule
+				if err == nil {
+					rule, err = legacyauthorization.LoadFixtureRule(authorizationPath)
+				}
+				if err != nil {
+					refuseDeclaredUpdate(w, http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE",
+						"the target permission could not be determined")
+					return
+				}
+				authorizer := targetAuthorizer{rules: commandbinding.CommandAuthorizer{
+					Subject: subjectID,
+					Action:  func(command.Request) string { return update.Operation },
+					Resource: func(request command.Request) string {
+						return declaredTargetResource(loaded.World, request)
+					},
+					Store: users, Rule: rule,
+				}}
+				if len(targetEffect) != 0 {
+					authorizer.effect = targetEffect[0]
+				}
+				perTarget := invoker
+				perTarget.Authorizer = authorizer
+				declared := webcomposition.DeclaredUpdateHandler{Update: update, Invoker: perTarget, Revision: revision}
+				if update.Transition != nil && len(update.Transition.Requires) != 0 {
+					// The same rules judge this subject, operation and complete key
+					// before the guard reads the row. The Invoker judges the full
+					// request again before the write.
+					authorizeTarget := func(request command.Request) *guardRefusal {
+						err := authorizer.Authorize(r.Context(), request)
+						switch {
+						case err == nil:
+							return nil
+						case errors.Is(err, webcomposition.ErrTargetPermissionUnavailable):
+							return &guardRefusal{status: http.StatusServiceUnavailable, code: "TARGET_PERMISSION_UNAVAILABLE", message: "the target permission could not be determined"}
+						default:
+							return &guardRefusal{status: http.StatusForbidden, code: "COMMAND_UNAUTHORIZED", message: "the subject is not authorized for this target"}
+						}
+					}
+					guardExpected, refusal := evaluateDeclaredTransitionGuards(r, update, loaded, store, operators, authorizeTarget, afterGuardRead)
+					if refusal != nil {
+						writeGuardRefusal(w, refusal)
+						return
+					}
+					declared.GuardExpected = guardExpected
+				}
+				declared.ServeHTTP(w, r)
+				return
+			}
 			if err := requireDeclaredUpdateScope(r, db, config.ScopeOrderID, update.Key); err != nil {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusForbidden)
@@ -219,44 +394,24 @@ func buildDeclaredUpdateWiring(
 				return
 			}
 			if hostEffect != nil {
-				principal, ok := webcomposition.PrincipalFromContext(r.Context())
+				subjectID, ok := subject()
 				if !ok {
-					http.Error(w, "the verified session is unavailable", http.StatusUnauthorized)
 					return
 				}
-				link, found, err := links(r.Context(), webcomposition.ExternalSubject{
-					ProviderID: principal.ProviderID, Issuer: principal.Issuer, Subject: principal.Subject,
-				})
-				if err != nil || !found || link.PrincipalID != principal.PrincipalID {
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(http.StatusForbidden)
-					_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{
-						Status: "rejected", Code: "TARGET_PERMISSION_UNAVAILABLE",
-						Message: "the verified subject link is unavailable for this target",
-					})
-					return
-				}
-				if err := hostEffect(r.Context(), link.SubjectID, "order/"+config.ScopeOrderID); err != nil {
-					w.Header().Set("Content-Type", "application/json")
+				if err := hostEffect(r.Context(), subjectID, "order/"+config.ScopeOrderID); err != nil {
 					if errors.Is(err, errHostEffectDenied) {
-						w.WriteHeader(http.StatusForbidden)
-						_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{
-							Status: "rejected", Code: "TARGET_PERMISSION_DENIED",
-							Message: "the subject is not authorized for this target",
-						})
+						refuseDeclaredUpdate(w, http.StatusForbidden, "TARGET_PERMISSION_DENIED",
+							"the subject is not authorized for this target")
 					} else {
-						w.WriteHeader(http.StatusServiceUnavailable)
-						_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{
-							Status: "rejected", Code: "TARGET_PERMISSION_UNAVAILABLE",
-							Message: "the target permission could not be determined",
-						})
+						refuseDeclaredUpdate(w, http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE",
+							"the target permission could not be determined")
 					}
 					return
 				}
 			}
 			declared := webcomposition.DeclaredUpdateHandler{Update: update, Invoker: invoker, Revision: revision}
 			if update.Transition != nil && len(update.Transition.Requires) != 0 {
-				guardExpected, refusal := evaluateDeclaredTransitionGuards(r, update, loaded, store, operators, afterGuardRead)
+				guardExpected, refusal := evaluateDeclaredTransitionGuards(r, update, loaded, store, operators, nil, afterGuardRead)
 				if refusal != nil {
 					writeGuardRefusal(w, refusal)
 					return

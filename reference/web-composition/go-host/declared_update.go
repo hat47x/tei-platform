@@ -59,6 +59,10 @@ type DeclaredUpdateHandler struct {
 	GuardExpected map[string]*string
 }
 
+// ErrTargetPermissionUnavailable is what a Command authorizer wraps when it
+// could not determine the permission, as opposed to a denial.
+var ErrTargetPermissionUnavailable = errors.New("the target permission could not be determined")
+
 func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	u := h.Update
 	reply := func(status int, a DeclaredUpdateAnswer) {
@@ -264,6 +268,14 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	default:
 		code, message, _ := command.ReportedFailure(err)
 		status := http.StatusBadRequest
+		if code == "COMMAND_UNAUTHORIZED" {
+			// The authorizer's reason names the rule's action and resource, so
+			// it is not repeated to the caller.
+			status, message = http.StatusForbidden, "the subject is not authorized for this target"
+			if errors.Is(err, ErrTargetPermissionUnavailable) {
+				status, code, message = http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "the target permission could not be determined"
+			}
+		}
 		if code == "" {
 			code, message, status = "COMMAND_FAILED", err.Error(), http.StatusInternalServerError
 		}
