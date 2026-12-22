@@ -320,22 +320,25 @@ async function runD2WarningCase(mode, casePort) {
     }
 
     if (mode === "stale") {
-      // The candidate is generated at plan time from the current revision, so a
-      // re-review is never stale. Staleness manifests at Accept: the reviewed
-      // candidate's base revision no longer matches after the manifest changes,
-      // and Accept must refuse with the Source unchanged and no warning line.
+      // The inspection snapshot is bound to the inspected Source. Changing a
+      // semantic source file after Review changes the World/SourceIndex
+      // fingerprint, so asking for a new Review with the old snapshot must be
+      // refused and must not show a "validate warning:" line.
       if (review.state !== "reviewed") throw Error("D-2 stale: the initial Review must be reviewed");
-      const manifestPath = join(workspace, "tei.workspace.yaml");
-      writeFileSync(manifestPath, readFileSync(manifestPath, "utf8") + "\n# D-2 stale snapshot after Review\n");
-      await click("#accept-required");
-      staleReview = await pollUntil("the stale Accept", async () => {
+      const sourceFile = join(workspace, sourcePath);
+      writeFileSync(sourceFile, readFileSync(sourceFile, "utf8") + "\n<!-- D-2 stale snapshot after Review -->\n");
+      const afterChange = files(workspace, workspace);
+      await click("#review-required");
+      staleReview = await pollUntil("the stale-snapshot refusal", async () => {
         const r = await readReview();
         return r?.state === "refused" ? r : null;
       });
       const after = files(workspace, workspace);
-      const unchanged = Buffer.compare(after[sourcePath], before[sourcePath]) === 0;
+      const unchanged = Object.keys(afterChange).every((p) => after[p] && Buffer.compare(after[p], afterChange[p]) === 0) &&
+        Object.keys(after).every((p) => p in afterChange);
       const ok = staleReview.acceptDisabled === true &&
-        !staleReview.status.includes("validate warning:") && unchanged;
+        !staleReview.review.includes("validate warning:") &&
+        staleReview.status.includes("Reviewを取得できません") && unchanged;
       return { mode, ok, review, staleReview, sourceUnchanged: unchanged };
     }
 
