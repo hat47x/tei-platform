@@ -235,6 +235,9 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 	forward.Header.Set("Content-Type", "application/json")
 	unknown := operationAnswer{Status: "unknown", Code: "HOST_OUTCOME_UNKNOWN", Message: "the change may or may not have been applied; read the row before deciding, do not resend"}
 	// One attempt only: a resend after an unknown outcome could apply twice.
+	// Without GetBody the transport cannot replay the POST by itself, which it
+	// otherwise does when the caller sent an idempotency header.
+	forward.GetBody = nil
 	response, err := (&http.Client{Timeout: 30 * time.Second}).Do(forward)
 	if err != nil {
 		answer(w, http.StatusBadGateway, unknown)
