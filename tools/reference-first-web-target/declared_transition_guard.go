@@ -42,12 +42,18 @@ type guardRefusal struct {
 // them in the same UPDATE as the version and the source state, so a guard
 // change between this read and the write makes the write conflict instead of
 // silently passing an old decision.
+//
+// authorizeTarget, when not nil, judges the key-only request before the key is
+// derived and the row is read, so a refused caller causes no read and learns
+// nothing from the guard. nil means the caller has already checked the scope of
+// the target (order keys). Its answer is not a permission for the write.
 func evaluateDeclaredTransitionGuards(
 	r *http.Request,
 	update operations.DeclaredUpdate,
 	loaded workspace.Result,
 	store *saveunit.PostgresStore,
 	operators validationeval.Operators,
+	authorizeTarget func(command.Request) *guardRefusal,
 	afterGuardRead func(),
 ) (map[string]*string, *guardRefusal) {
 	if update.Transition == nil || len(update.Transition.Requires) == 0 {
@@ -82,6 +88,11 @@ func evaluateDeclaredTransitionGuards(
 		Pattern:     core.CanonicalID(update.Pattern),
 		Capability:  core.CanonicalID(update.Capability),
 		Inputs:      keyInputs,
+	}
+	if authorizeTarget != nil {
+		if refusal := authorizeTarget(request); refusal != nil {
+			return nil, refusal
+		}
 	}
 	key, err := command.PostgresEffectKey(loaded.World, request, &semantic.DataEffect{Kind: semantic.DataEffectUpdate, Data: target})
 	if err != nil {
