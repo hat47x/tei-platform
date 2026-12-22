@@ -55,7 +55,7 @@ func guardedShelfEdit(t *testing.T, root, path, old, replacement string) {
 // the guard attribute is declared but not stored in any column.
 func guardedShelfWorkspace(t *testing.T, mapRecall bool) string {
 	t.Helper()
-	root := shelfWorkspace(t, "")
+	root := shelfWorkspace(t, shelfShape{statusInput: true})
 	write := func(path, content string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(path)), []byte(content), 0o644); err != nil {
