@@ -62,7 +62,8 @@
 | 型の変更 | contract | not-required | undetermined（拡大か縮小か未観測） |
 | 既定値の変更・削除 | contract | not-required | keeps |
 | 主キーの追加（既存表） | contract（`populate`でなく） | 既存行の件数で決める | keeps |
-| 主キーの置換・削除 | contract | — | keeps |
+| 主キーの置換（キーを広げる場合も含む） | contract | 既存行の件数で決める | keeps |
+| 主キーの削除 | contract | — | keeps |
 | 一意制約・外部キーの追加（既存表） | contract | 既存行の件数で決める | keeps |
 | 一意制約・外部キーの削除 | expand | not-required | keeps |
 | 制約名の変更 | expand（観測が古ければ undetermined） | not-required | keeps |

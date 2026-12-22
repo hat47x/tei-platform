@@ -170,8 +170,9 @@ func assessAlterColumn(assessment *Assessment, change schemadiff.Change) {
 }
 
 // assessPrimaryKey judges one primary-key change. Adding a key to an existing
-// table needs the existing rows to satisfy it, so the provider's counts decide
-// whether the change is judged and whether it needs data work.
+// table, or replacing its key, needs the existing rows to satisfy the new key,
+// so the provider's counts decide whether the data question is answered and
+// whether it needs data work.
 func assessPrimaryKey(assessment *Assessment, change schemadiff.Change, created map[string]bool, counts map[string]ConstraintRowCounts) {
 	before, after := change.BeforePrimaryKey, change.PrimaryKey
 	switch {
@@ -187,6 +188,7 @@ func assessPrimaryKey(assessment *Assessment, change schemadiff.Change, created 
 	default:
 		assessment.Class = releaseplan.ChangeClassContract
 		assessment.Reason = "replacing the primary key changes the identity a writer and a reader built before the change address a row by"
+		assessExistingRows(assessment, change, counts)
 	}
 }
 
@@ -201,7 +203,13 @@ func assessNarrowingConstraint(assessment *Assessment, change schemadiff.Change,
 		assessment.Reason = fmt.Sprintf("the %s is added to a table the same diff creates, so no writer built before it can observe the restriction", what)
 		return
 	}
+	assessExistingRows(assessment, change, counts)
+}
 
+// assessExistingRows answers whether existing rows must be written before the
+// constraint can hold, and appends that answer to the reason the caller already
+// stated. An absent or failed count stays undetermined.
+func assessExistingRows(assessment *Assessment, change schemadiff.Change, counts map[string]ConstraintRowCounts) {
 	check, ok := lookupConstraintCounts(change, counts)
 	if !ok {
 		assessment.DataMigration = DataMigrationUndetermined
