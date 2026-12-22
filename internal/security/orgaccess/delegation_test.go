@@ -1,7 +1,9 @@
 package orgaccess
 
 import (
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -20,6 +22,59 @@ func delegationAt(id string, grantor, agent PersonID) Delegation {
 
 func grantRequest(d Delegation) DelegationRequest {
 	return DelegationRequest{Actor: "admin-01", Basis: "delegation-request-01", Delegation: d}
+}
+
+func TestGrantDelegationRetainsOriginInMemory(t *testing.T) {
+	input := delegationAt("del-origin-01", "p1", "p2")
+	// Caller-supplied origin is not trusted; the request is authoritative for
+	// what this in-memory record says was supplied to GrantDelegation.
+	input.GrantActor = "stale-actor"
+	input.GrantBasis = "stale-basis"
+	input.RevokeActor = "stale-revoker"
+	input.RevokeBasis = "stale-revocation-basis"
+
+	got, err := GrantDelegation(nil, DelegationRequest{
+		Actor: "admin-42", Basis: "approval-917", Delegation: input,
+	}, testTime)
+	if err != nil {
+		t.Fatalf("grant: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("got %d delegations, want 1", len(got))
+	}
+	if got[0].GrantActor != "admin-42" || got[0].GrantBasis != "approval-917" ||
+		got[0].RevokeActor != "" || got[0].RevokeBasis != "" {
+		t.Fatalf("grant origin was not replaced/isolated from caller data: %+v", got[0])
+	}
+
+	// The grant history is value-carried through eligibility filtering, but
+	// origin is not an authority input to the decision.
+	active := ActiveDelegations(got, testTime)
+	if len(active) != 1 || active[0].GrantActor != "admin-42" || active[0].GrantBasis != "approval-917" {
+		t.Fatalf("active delegation lost its grant origin: %+v", active)
+	}
+	decision, err := DecideApproval(baseDataset(), active, approvalRequest("p2"))
+	if err != nil || decision.Outcome != DecisionEligible || decision.Reason != ReasonDelegation {
+		t.Fatalf("a valid grant was changed by provenance retention: %+v err=%v", decision, err)
+	}
+}
+
+func TestDelegationJSONOmitsRequestProvenance(t *testing.T) {
+	delegation := delegationAt("del-json-01", "p1", "p2")
+	delegation.GrantActor = "admin-42"
+	delegation.GrantBasis = "approval-917"
+	delegation.RevokeActor = "revoker-02"
+	delegation.RevokeBasis = "revoke-reason-02"
+
+	encoded, err := json.Marshal(delegation)
+	if err != nil {
+		t.Fatalf("marshal delegation: %v", err)
+	}
+	for _, sensitive := range []string{delegation.GrantActor, delegation.GrantBasis, delegation.RevokeActor, delegation.RevokeBasis} {
+		if strings.Contains(string(encoded), sensitive) {
+			t.Fatalf("in-memory provenance leaked in JSON: %s", encoded)
+		}
+	}
 }
 
 func TestGrantDelegationInvariants(t *testing.T) {
@@ -128,9 +183,26 @@ func TestGrantDelegationInvariants(t *testing.T) {
 		t.Fatalf("DG-10: got %v", err)
 	}
 
-	// DG-11: provenance is mandatory.
-	if _, err := GrantDelegation(nil, DelegationRequest{Delegation: delegationAt("del-11", "p1", "p2")}, testTime); !errors.Is(err, ErrDelegationInput) {
-		t.Fatalf("DG-11: got %v", err)
+	// DG-11: grant provenance is independently mandatory.
+	for _, tc := range []struct {
+		name  string
+		actor string
+		basis string
+	}{
+		{name: "actor missing", basis: "basis-11"},
+		{name: "basis missing", actor: "actor-11"},
+		{name: "actor blank", actor: "  ", basis: "basis-11"},
+		{name: "basis blank", actor: "actor-11", basis: "  "},
+	} {
+		t.Run("DG-11/"+tc.name, func(t *testing.T) {
+			_, err := GrantDelegation(nil, DelegationRequest{
+				Actor: tc.actor, Basis: tc.basis,
+				Delegation: delegationAt("del-11", "p1", "p2"),
+			}, testTime)
+			if !errors.Is(err, ErrDelegationInput) {
+				t.Fatalf("got %v, want ErrDelegationInput", err)
+			}
+		})
 	}
 
 	// DG-12: absent time is a configuration defect.
@@ -140,12 +212,16 @@ func TestGrantDelegationInvariants(t *testing.T) {
 }
 
 func TestRevokeDelegation(t *testing.T) {
-	existing := []Delegation{delegationAt("del-20", "p1", "p2")}
+	existing, err := GrantDelegation(nil, grantRequest(delegationAt("del-20", "p1", "p2")), testTime)
+	if err != nil {
+		t.Fatalf("grant setup: %v", err)
+	}
 
-	// DG-13: revocation marks the row and keeps history.
+	// DG-13: revocation marks the row, keeps grant origin and adds distinct
+	// revoke origin. Both are inputs, not proof that either actor had authority.
 	got, err := RevokeDelegation(existing, RevokeRequest{
 		ID: "del-20", Grantor: "p1", Agent: "p2", Action: "approve",
-		Actor: "admin-01", Basis: "revocation-01", At: testTime,
+		Actor: "revoker-02", Basis: "revoke-reason-02", At: testTime,
 	})
 	if err != nil {
 		t.Fatalf("DG-13: %v", err)
@@ -153,7 +229,13 @@ func TestRevokeDelegation(t *testing.T) {
 	if len(got) != 1 || !got[0].Revoked || !got[0].RevokedAt.Equal(testTime) {
 		t.Fatalf("DG-13: got %+v", got)
 	}
-	if existing[0].Revoked {
+	if got[0].GrantActor != "admin-01" || got[0].GrantBasis != "delegation-request-01" ||
+		got[0].RevokeActor != "revoker-02" || got[0].RevokeBasis != "revoke-reason-02" {
+		t.Fatalf("DG-13: grant/revoke origin was not retained independently: %+v", got[0])
+	}
+	if existing[0].Revoked || existing[0].GrantActor != "admin-01" ||
+		existing[0].GrantBasis != "delegation-request-01" ||
+		existing[0].RevokeActor != "" || existing[0].RevokeBasis != "" {
 		t.Fatalf("DG-13: input was mutated: %+v", existing)
 	}
 
@@ -177,11 +259,26 @@ func TestRevokeDelegation(t *testing.T) {
 		t.Fatalf("DG-15: got %v", err)
 	}
 
-	// DG-16: provenance is mandatory.
-	if _, err := RevokeDelegation(existing, RevokeRequest{
-		ID: "del-20", Grantor: "p1", Agent: "p2", Action: "approve", At: testTime,
-	}); !errors.Is(err, ErrDelegationInput) {
-		t.Fatalf("DG-16: got %v", err)
+	// DG-16: revoke provenance is independently mandatory.
+	for _, tc := range []struct {
+		name  string
+		actor string
+		basis string
+	}{
+		{name: "actor missing", basis: "basis-16"},
+		{name: "basis missing", actor: "actor-16"},
+		{name: "actor blank", actor: "  ", basis: "basis-16"},
+		{name: "basis blank", actor: "actor-16", basis: "  "},
+	} {
+		t.Run("DG-16/"+tc.name, func(t *testing.T) {
+			_, err := RevokeDelegation(existing, RevokeRequest{
+				ID: "del-20", Grantor: "p1", Agent: "p2", Action: "approve",
+				Actor: tc.actor, Basis: tc.basis, At: testTime,
+			})
+			if !errors.Is(err, ErrDelegationInput) {
+				t.Fatalf("got %v, want ErrDelegationInput", err)
+			}
+		})
 	}
 }
 

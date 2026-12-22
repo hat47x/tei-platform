@@ -34,7 +34,7 @@ Application 側の `Binding` は、どの項目群のどの項目を、どの Se
 - **alias**：同じ値を二つの項目が要求するときは、属性を複製せず `item subject.subjectId of principal.principalId` と書きます。`of <component>/<group>.<item>` は `requires` で宣言した部品の結合項目を指します。解決後の属性は1件で、`aliasOf` が参照元を示します。
 - **型**：要求型と属性型は完全一致が原則です。基底型だけが一致する場合は `STANDARD_BINDING_ITEM_TYPE_ALIAS_MISMATCH` として別名型の差を名指し、自動受理はしません。
 - **部品間接続**：`requires tei.std.login v1.0.0` で別部品を前提にできます。必須の要求が同じApplicationで解決しなければ依存部品も`unresolved`。`optional` は `optional-absent` として残り、解決を止めません。
-- **機能の合成**：`function auth.login { ... capability auth.session.start validation auth.session.started_at_required }`。存在と適合を読むだけで、呼出しもEffectも行いません。
+- **機能の合成**：出荷例の `function auth.login` は `capability auth.session.start` を参照します。検証宣言も機能から参照できますが、いずれも存在と適合を読むだけで、呼出しもEffectも行いません。
 - **Context kind**：`context clock kind time`。値が何を位置づけるかの分類で、解決規則は変わりません。
 
 専用のBinderは増やしません。新しい標準業務領域も、既存のCapability・Pattern・Validation・Query・Operatorへ名前で接続します。
@@ -97,4 +97,15 @@ bind standard-component tei.std.login v1.0.0 {
 - `summary.injected` が件数を数えます。
 
 `reference/workspace` のように標準部品を宣言しないWorkspaceでは、投影は従来と同一です（`tei operations` の回帰試験が固定します）。
+
+## 入力の形（form）の投影
+
+`ResolveForms` は、注入された標準機能が利用者に求める入力を、型付きの欄として投影します。`tei standard-bindings -form -workspace <dir>` がこれを返します。
+
+- 欄は**入力群の宣言**から作ります（結合済みの属性からではありません）。未結合の optional 項目も行として残り、補完候補を伴います。必須の要件が消えません。
+- `attribute` は案件自身の Semantic 属性。`type` はその属性が宣言する型で、`control` はその型が示す操作（`std.date` → `date`）。alias はその primitive と同じ操作を得ます。レンダラは Semantic モデルを知る必要がありません。
+- `proposals` は未結合項目の候補です。採用は Source の明示的な編集を要し、投影は選びません。
+- `context` は機能が必要とする値と、その出所（`application` / `binding`）と `kind` です。
+
+form は CRUD の操作契約とは別の投影です。標準機能は一つの Data を対象とする操作ではないため、`tei operation-form` はそれを拒否し、この投影がその位置を占めます。`injected` は実行許可ではなく、`required` も実行時の検査ではありません。
 

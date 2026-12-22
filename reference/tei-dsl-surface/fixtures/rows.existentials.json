@@ -1,0 +1,12 @@
+{
+  "demo.line": [
+    {
+      "demo.line.qty": 5,
+      "demo.line.cap": 4
+    },
+    {
+      "demo.line.qty": 6,
+      "demo.line.cap": 10
+    }
+  ]
+}

@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"tei/internal/operations"
+	"tei/internal/standardcomponent"
+	"tei/internal/workspace"
 )
 
 // TestOperationsSurfaceShowsInjectedStandardFunctions fixes that the product
@@ -88,9 +90,133 @@ func TestStandardComponentOriginIsSeparateFromDerived(t *testing.T) {
 	}
 }
 
-// TestReferenceWorkspaceSurfaceIsUnchangedByStandardComponents fixes that the
-// shipped reference workspace, which declares no standard components, produces
-// exactly the same surface as before.
+// TestStandardBindingsFormProjectsTypedInputsForTheShippedExample fixes that
+// the CLI can project the typed input of an injected standard function, so a
+// renderer reads the application's own attributes instead of re-deriving them.
+func TestStandardBindingsFormProjectsTypedInputsForTheShippedExample(t *testing.T) {
+	root := filepath.Join("..", "..", "examples", "standard-component-composition")
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatalf("load workspace: %v", err)
+	}
+	components, bindings, err := workspace.ReadStandardDeclarations(loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forms, err := standardcomponent.ResolveForms(loaded.World, components, bindings, "case_workbench")
+	if err != nil {
+		t.Fatalf("projecting the forms failed: %v", err)
+	}
+	if len(forms) == 0 {
+		t.Fatal("no form for the shipped example")
+	}
+	byFunction := map[string]standardcomponent.ComponentForm{}
+	for _, form := range forms {
+		byFunction[string(form.Function)] = form
+	}
+	assign, ok := byFunction["org.assign"]
+	if !ok {
+		t.Fatal("org.assign has no form")
+	}
+	if assign.Injection != "injected" || assign.Application != "case_workbench" {
+		t.Fatalf("form=%+v", assign)
+	}
+	// The organization component's assignment group: three bound items and
+	// one unbound optional item.
+	if len(assign.Fields) != 4 {
+		t.Fatalf("fields=%+v", assign.Fields)
+	}
+	bound := 0
+	for _, field := range assign.Fields {
+		if field.Bound {
+			bound++
+		}
+	}
+	if bound != 3 {
+		t.Fatalf("bound=%d, want the three required items", bound)
+	}
+	// The declared type decides the control, so a date item is a date control
+	// without the renderer knowing the semantic model.
+	wantControls := map[string]string{
+		"org.assignment.person_id":  "text",
+		"org.assignment.role_code":  "text",
+		"org.assignment.valid_from": "date",
+		"org.assignment.valid_to":   "date",
+	}
+	for _, field := range assign.Fields {
+		if !field.Bound {
+			continue
+		}
+		if want, ok := wantControls[string(field.Attribute)]; ok && field.Control != want {
+			t.Fatalf("%s control=%s, want %s", field.Attribute, field.Control, want)
+		}
+	}
+	// The unbound optional item keeps its candidates.
+	last := assign.Fields[len(assign.Fields)-1]
+	if last.Bound || len(last.Proposals) == 0 {
+		t.Fatalf("unbound item lost its candidates: %+v", last)
+	}
+}
+
+// TestComponentFormsProjectionIsDeterministic fixes the same rule the rest of
+// the projections hold.
+func TestComponentFormsProjectionIsDeterministic(t *testing.T) {
+	root := filepath.Join("..", "..", "examples", "standard-component-composition")
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	components, bindings, err := workspace.ReadStandardDeclarations(loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := standardcomponent.ResolveForms(loaded.World, components, bindings, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := standardcomponent.ResolveForms(loaded.World, components, bindings, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	encodedFirst, err := json.Marshal(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encodedSecond, err := json.Marshal(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(encodedFirst) != string(encodedSecond) {
+		t.Fatal("the component form projection is not deterministic")
+	}
+}
+
+// TestComponentFormsProjectionStatesItsAuthorityLimits fixes that a form
+// response carries the boundary with it.
+func TestComponentFormsProjectionStatesItsAuthorityLimits(t *testing.T) {
+	root := filepath.Join("..", "..", "examples", "standard-component-composition")
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	components, bindings, err := workspace.ReadStandardDeclarations(loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forms, err := standardcomponent.ResolveForms(loaded.World, components, bindings, "case_workbench")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(forms) == 0 || len(forms[0].AuthorityLimits) == 0 {
+		t.Fatal("a form must state what it does not claim")
+	}
+	for _, limit := range forms[0].AuthorityLimits {
+		if strings.Contains(limit, "does not call a plugin") {
+			return
+		}
+	}
+	t.Fatal("authority limits do not state the plugin boundary")
+}
 func TestReferenceWorkspaceSurfaceIsUnchangedByStandardComponents(t *testing.T) {
 	root := filepath.Join("..", "..", "reference", "workspace")
 	withComponents, err := operations.SurfaceWorkspace(root, "")

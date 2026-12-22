@@ -178,7 +178,9 @@ type externalCallResult struct {
 	Outcome        string `json:"outcome"`
 	ExternalEffect string `json:"externalEffect"`
 	Retry          struct {
-		Policy string `json:"policy"`
+		Policy         string `json:"policy"`
+		KeyBasis       string `json:"keyBasis"`
+		KeyBasisDetail string `json:"keyBasisDetail"`
 	} `json:"retry"`
 	Request struct {
 		URL         string   `json:"url"`
@@ -257,6 +259,24 @@ func TestExternalCallCLIEndToEnd(t *testing.T) {
 		}
 		if envelope.Result.Request.HeaderNames == nil || envelope.Result.Request.BodyDigest == "" {
 			t.Fatalf("dry run states no request: %+v", envelope.Result.Request)
+		}
+	})
+
+	// The contract's own words decide whether a same-key resend is backed by
+	// the document. The retained fixture declares only X-Correlation-Id, so the
+	// identity the Binding names is the caller's assertion, and the result says
+	// so instead of implying the receiver honours it.
+	t.Run("the result states what the contract says about the key", func(t *testing.T) {
+		envelope, code, _ := runExternalCall(t, binary, env, append(base, append(inputs,
+			"-idempotency-key", "E2E-KEYBASIS", "-journal", filepath.Join(t.TempDir(), "journal.jsonl"))...)...)
+		if code != 0 || !envelope.OK {
+			t.Fatalf("code=%d envelope=%+v", code, envelope)
+		}
+		if envelope.Result.Retry.KeyBasis != "caller-asserted" {
+			t.Fatalf("keyBasis = %q, want caller-asserted", envelope.Result.Retry.KeyBasis)
+		}
+		if !strings.Contains(envelope.Result.Retry.KeyBasisDetail, "X-Correlation-Id") {
+			t.Fatalf("detail = %q does not name the declared header", envelope.Result.Retry.KeyBasisDetail)
 		}
 	})
 
@@ -496,6 +516,34 @@ func TestExternalCallCLIEndToEnd(t *testing.T) {
 			append(base, append(ncInputs, "-idempotency-key", "E2E-NC", "-journal", ncJournal, "-rerun")...)...)
 		if code != 2 || envelope.OK || envelope.Error == nil || envelope.Error.Code != "RERUN_OF_REFUSED_ATTEMPT" {
 			t.Fatalf("rerun: code=%d error=%v envelope=%+v", code, envelope.Error, envelope)
+		}
+	})
+
+	// A contract that names a different idempotency header contradicts the
+	// Binding's identity: a resend under the Binding's header would use an
+	// identity the receiver is not documented to read. The refusal happens
+	// before anything is sent and comes from the document, not from the journal.
+	t.Run("a rerun whose contract names another idempotency header is refused", func(t *testing.T) {
+		body, err := os.ReadFile(documentPath(t))
+		if err != nil {
+			t.Fatalf("read document: %v", err)
+		}
+		otherKeyDocument := filepath.Join(t.TempDir(), "other-key-api.json")
+		if err := os.WriteFile(otherKeyDocument,
+			bytes.ReplaceAll(body, []byte(`"X-Correlation-Id"`), []byte(`"X-Idempotency-Key"`)), 0o644); err != nil {
+			t.Fatalf("write document: %v", err)
+		}
+		before := server.hitCount()
+		args := []string{"external-call", "-document", otherKeyDocument, "-binding", bindingPath,
+			"-operation", "createOrder", "-idempotency-key", "E2E-OTHER-KEY",
+			"-journal", filepath.Join(t.TempDir(), "journal.jsonl"), "-rerun"}
+		args = append(args, inputs...)
+		envelope, code, _ := runExternalCall(t, binary, env, args...)
+		if code != 2 || envelope.OK || envelope.Error == nil || envelope.Error.Code != "RERUN_KEY_NOT_DECLARED_BY_CONTRACT" {
+			t.Fatalf("code=%d envelope=%+v", code, envelope)
+		}
+		if server.hitCount() != before {
+			t.Fatalf("a refused rerun contacted the server")
 		}
 	})
 

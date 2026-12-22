@@ -32,30 +32,71 @@ func startUpstream(t *testing.T) (*Server, *httptest.Server) {
 	return upstream, server
 }
 
-// upstreamQuotation reads the upstream answer as the composed supplier reads
-// it: its own local contract over the observed body.
-func upstreamQuotation(t *testing.T, baseURL, downstreamKey string,
-	demandItem, demandUnit, demandVersion string, observedAt time.Time) (UpstreamQuotation, bool) {
-	t.Helper()
-	answer := inquireRaw(t, baseURL, "upstream-token", demandItem, ComposeInquiryKey(downstreamKey))
-	quoted := intOf(answer["available_quantity"])
-	if quoted == nil {
+// quotationMapping is the project's explicit agreement for one selected
+// supplier and item. Unit and item version are not in the OpenAPI disclosure;
+// they must not be copied from the demand or confused with quote_revision.
+type quotationMapping struct {
+	supplier, item, unit, version string
+}
+
+func (m quotationMapping) read(answer map[string]any, observedAt time.Time) (UpstreamQuotation, bool) {
+	item := stringOf(answer["item_code"])
+	supplier := stringOf(answer["supplier_name"])
+	quantity := intOf(answer["available_quantity"])
+	deadline, err := time.Parse(time.DateOnly, stringOf(answer["quote_valid_until"]))
+	if m.supplier == "" || m.item == "" || m.unit == "" || m.version == "" ||
+		supplier != m.supplier || item != m.item || quantity == nil || err != nil || observedAt.IsZero() {
 		return UpstreamQuotation{}, false
 	}
-	quotation := UpstreamQuotation{
-		Item:         demandItem,
-		Unit:         demandUnit,
-		Version:      demandVersion,
-		SupplierName: stringOf(answer["supplier_name"]),
-		Quantity:     *quoted,
-		ObservedAt:   observedAt,
+	return UpstreamQuotation{Item: item, Unit: m.unit, Version: m.version,
+		SupplierName: supplier, Quantity: *quantity, ValidUntil: deadline, ObservedAt: observedAt}, true
+}
+
+// observedAt is the consumer's observation time, not the age of stock at the
+// supplier. The test clock supplies it independently of the HTTP body.
+func upstreamQuotation(t *testing.T, baseURL, token, upstreamKey string,
+	mapping quotationMapping, observedAt time.Time) (UpstreamQuotation, bool) {
+	t.Helper()
+	return mapping.read(inquireRaw(t, baseURL, token, mapping.item, upstreamKey), observedAt)
+}
+
+func TestQuotationMappingRequiresIndependentEvidence(t *testing.T) {
+	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name          string
+		unit, version string
+		item, vendor  string
+		deadline      string
+		observedAt    time.Time
+		want          int
+		wantErr       error
+	}{
+		{"agreed mapping", "piece", "v2", "A-100", "supplier-2", "2026-12-25", now, 5, nil},
+		{"missing unit", "", "v2", "A-100", "supplier-2", "2026-12-25", now, 0, ErrUpstreamUnavailable},
+		{"missing version despite offer revision", "piece", "", "A-100", "supplier-2", "2026-12-25", now, 0, ErrUpstreamUnavailable},
+		{"different agreed unit", "box", "v2", "A-100", "supplier-2", "2026-12-25", now, 0, ErrUpstreamIdentity},
+		{"different agreed version", "piece", "v3", "A-100", "supplier-2", "2026-12-25", now, 0, ErrUpstreamIdentity},
+		{"wrong observed item", "piece", "v2", "B-200", "supplier-2", "2026-12-25", now, 0, ErrUpstreamUnavailable},
+		{"wrong observed supplier", "piece", "v2", "A-100", "supplier-3", "2026-12-25", now, 0, ErrUpstreamUnavailable},
+		{"missing expiry", "piece", "v2", "A-100", "supplier-2", "", now, 0, ErrUpstreamUnavailable},
+		{"unreadable expiry", "piece", "v2", "A-100", "supplier-2", "unknown", now, 0, ErrUpstreamUnavailable},
+		{"missing observation time", "piece", "v2", "A-100", "supplier-2", "2026-12-25", time.Time{}, 0, ErrUpstreamUnavailable},
+		{"stale observation", "piece", "v2", "A-100", "supplier-2", "2026-12-25", now.Add(-time.Hour), 0, ErrUpstreamStale},
+		{"expired offer", "piece", "v2", "A-100", "supplier-2", "2026-12-14", now, 0, ErrUpstreamExpired},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mapping := quotationMapping{"supplier-2", "A-100", tc.unit, tc.version}
+			quote, ok := mapping.read(map[string]any{
+				"item_code": tc.item, "supplier_name": tc.vendor, "available_quantity": float64(2),
+				"quote_valid_until": tc.deadline, "quote_revision": "v2",
+			}, tc.observedAt)
+			got, err := ComposeAnswer(3, SupplierIdentity{}, "A-100", "piece", "v2", quote, ok, now,
+				CompositionLimits{Freshness: 30 * time.Minute})
+			if got != tc.want || !errors.Is(err, tc.wantErr) {
+				t.Fatalf("compose = %d, %v; want %d, %v", got, err, tc.want, tc.wantErr)
+			}
+		})
 	}
-	if validUntil, ok := answer["quote_valid_until"].(string); ok {
-		if parsed, err := time.Parse(time.DateOnly, validUntil); err == nil {
-			quotation.ValidUntil = parsed
-		}
-	}
-	return quotation, true
 }
 
 func stringOf(value any) string {
@@ -76,7 +117,7 @@ func TestComposedSupplierPublishesOnlyItsTotal(t *testing.T) {
 
 	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
 	limits := CompositionLimits{Freshness: 30 * time.Minute}
-	quotation, ok := upstreamQuotation(t, upstream.URL, "CHAIN-1", "A-100", "piece", "v2", now.Add(-5*time.Minute))
+	quotation, ok := upstreamQuotation(t, upstream.URL, "upstream-token", "UP-supplier-2/CHAIN-1", quotationMapping{"supplier-2", "A-100", "piece", "v2"}, now.Add(-5*time.Minute))
 	if !ok {
 		t.Fatal("the upstream leg returned no quotation")
 	}
@@ -155,11 +196,11 @@ func TestTwoTierCompositionKeepsTheChainBoundaries(t *testing.T) {
 	limits := CompositionLimits{Freshness: 30 * time.Minute}
 
 	// Supplier-1's own stock plus the upstream quotation: 3 + 2 = 5.
-	total, observation, err := AnswerComposed(context.Background(), "buyer-CHAIN-2", 3,
+	total, observation, err := AnswerComposed(context.Background(), "supplier-2", "buyer-CHAIN-2", 3,
 		SupplierIdentity{Name: "supplier-1", Revision: "rev-s1"},
 		"A-100", "piece", "v2",
 		func(_ context.Context, upstreamKey string) (UpstreamQuotation, bool) {
-			return upstreamQuotation(t, upstream.URL, "buyer-CHAIN-2", "A-100", "piece", "v2",
+			return upstreamQuotation(t, upstream.URL, "upstream-token", upstreamKey, quotationMapping{"supplier-2", "A-100", "piece", "v2"},
 				now.Add(-5*time.Minute))
 		},
 		now, limits)
@@ -169,7 +210,7 @@ func TestTwoTierCompositionKeepsTheChainBoundaries(t *testing.T) {
 	if total != 5 {
 		t.Fatalf("composed total = %d, want 5", total)
 	}
-	if observation.UpstreamKey != "UP-buyer-CHAIN-2" {
+	if observation.UpstreamKey != "UP-supplier-2/buyer-CHAIN-2" {
 		t.Fatalf("upstream key = %q", observation.UpstreamKey)
 	}
 	// The downstream arithmetic uses the composed total exactly as it would use
@@ -194,7 +235,7 @@ func TestTwoTierCompositionKeepsTheChainBoundaries(t *testing.T) {
 	}
 	// A composed answer that comes from an expired upstream quotation refuses
 	// before the arithmetic: demand is not covered by an unbacked number.
-	_, _, err = AnswerComposed(context.Background(), "buyer-CHAIN-3", 3,
+	_, _, err = AnswerComposed(context.Background(), "supplier-2", "buyer-CHAIN-3", 3,
 		SupplierIdentity{Name: "supplier-1", Revision: "rev-s1"},
 		"A-100", "piece", "v2",
 		func(_ context.Context, upstreamKey string) (UpstreamQuotation, bool) {
@@ -215,7 +256,7 @@ func TestTwoTierCompositionKeepsTheChainBoundaries(t *testing.T) {
 // answer, never as a number computed from the composed supplier's own stock.
 func TestComposedSupplierFailureIsVisibleToTheBuyer(t *testing.T) {
 	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
-	_, _, err := AnswerComposed(context.Background(), "buyer-CHAIN-4", 3,
+	_, _, err := AnswerComposed(context.Background(), "supplier-2", "buyer-CHAIN-4", 3,
 		SupplierIdentity{Name: "supplier-1", Revision: "rev-s1"},
 		"A-100", "piece", "v2",
 		func(_ context.Context, _ string) (UpstreamQuotation, bool) {
@@ -240,7 +281,7 @@ func TestComposedSupplierFailureIsVisibleToTheBuyer(t *testing.T) {
 func TestComposedSupplierNeverSubstitutesTheUpstreamProvider(t *testing.T) {
 	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
 	calls := 0
-	_, _, err := AnswerComposed(context.Background(), "buyer-CHAIN-5", 3,
+	_, _, err := AnswerComposed(context.Background(), "supplier-2", "buyer-CHAIN-5", 3,
 		SupplierIdentity{Name: "supplier-1"},
 		"A-100", "piece", "v2",
 		func(_ context.Context, _ string) (UpstreamQuotation, bool) {

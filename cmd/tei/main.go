@@ -7,7 +7,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	_ "github.com/jackc/pgx/v5/stdlib"
 	"io"
 	"os"
 	"strconv"
@@ -147,6 +146,16 @@ func main() {
 	}
 	if command == "self-build" {
 		code, err := runSelfBuildCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "dsl" {
+		code, err := runDslCommand(os.Args[2:], os.Stdout)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -403,6 +412,7 @@ func main() {
 	standardComponentsPath := fs.String("components", "", "standard-bindings: JSON file holding standard components")
 	standardBindingsPath := fs.String("bindings", "", "standard-bindings: JSON file holding application bindings")
 	standardBindingsPretty := fs.Bool("pretty", true, "standard-bindings: indent the JSON report")
+	standardBindingsForm := fs.Bool("form", false, "standard-bindings: project the typed input of each injected function instead of the binding report")
 	opsManualGovernanceWorkspace := fs.String("governance-workspace", "", "operations-manual: optional regulation-governance Workspace read to resolve approval, exception, control and decision references (read-only; no authority is granted)")
 	reaEvidencePath := fs.String("analysis-output", "", "rea-evidence: saved external analysis output (raw bytes as received)")
 	reaViewPath := fs.String("view", "", "rea-evidence: saved view delivery to inspect")
@@ -515,7 +525,7 @@ func main() {
 	graphSemanticIntent := fs.String("intent", "", "graph -edit: file holding a JSON semantic intent to propose")
 	graphEditMode := fs.Bool("edit", false, "graph: answer an edit (needs -placement plus -layout-ops or -intent)")
 	providerName := fs.String("provider", "", "database provider")
-	desiredSchemaFormat := fs.String("format", "json", "desired-schema: json for the schema snapshot, sql for the statements that create it; project-index: json or text")
+	desiredSchemaFormat := fs.String("format", "json", "desired-schema: json for the schema snapshot, sql for the statements that create it; project-index: json or text; adoption-plan: json, or text for -aspect tables, relations and next-actions")
 	projectIndexTrace := fs.String("trace", "", "project-index: feature ID whose reading path is projected instead of the whole feature map")
 	migrationVersion := fs.String("version", "", "migration version/id")
 	applicationID := fs.String("application", "", "application canonical ID")
@@ -596,6 +606,11 @@ func main() {
 	runPlanTimeZone := fs.String("time-zone", "", "run-plan: IANA zone the business date is read in; required with -business-date")
 	runPlanHolidays := fs.String("holidays", "", "run-plan: JSON array of YYYY-MM-DD dates the calendar excludes (business data, supplied by the caller)")
 	runPlanOutputDSN := fs.String("output-dsn", "", "run-plan: PostgreSQL DSN; when set, also count each declared output's rows (reads business data, so it is opt-in)")
+	runPlanLookupBinding := fs.String("lookup-binding", "", "run-plan: external call Binding JSON for a delegated operation's result inquiry; with it, an unresolved delegated step is looked up through the external call boundary")
+	runPlanLookupDocument := fs.String("lookup-document", "", "run-plan: published contract JSON the -lookup-binding lookup request belongs to")
+	runPlanLookupOperation := fs.String("lookup-operation", "", "run-plan: imported operation the lookup addresses; needed when -lookup-document declares several")
+	runPlanLookupKeyTemplate := fs.String("lookup-key-template", "", "run-plan: identity template of the earlier attempt's send; {operation} and {runKey} are known (default {operation})")
+	runPlanLookupObserved := fs.String("lookup-observed-means", "blocked", "run-plan: what an observed inquiry answer means for the earlier attempt's effect: blocked (undecided, the default), applied, or not-applied")
 	runPlanLifecyclePath := fs.String("lifecycle", "", "run-plan: command lifecycle state JSON; when set, the preflight reports what a lookup of an unresolved operation would conclude (read only)")
 	runPlanExecute := fs.Bool("execute", false, "run-plan: with -run-log and -application, run the plan through the command boundary after the preflight says it is runnable")
 	runPlanStoreDSN := fs.String("store-dsn", "", "run-plan: with -execute, PostgreSQL DSN the declared effects are applied to (reads and writes business data, so it is opt-in)")
@@ -641,8 +656,8 @@ func main() {
 	pluginInventoryDiagnose := fs.Bool("diagnose", false, "plugin-inventory: report only rows that carry a reason code")
 	pluginPlanTargetLock := fs.String("target-lock", "", "plugin-plan: target resolved plugin lock JSON (update)")
 	pluginPlanSourceIndex := fs.String("source-index", "", "plugin-plan: optional source-index file whose fingerprint binds the plan snapshot")
-	pluginPlanRecheckPath := fs.String("recheck-plan", "", "plugin-plan-recheck: the recorded plan JSON (the CLI output or its result) to recheck against the facts that hold now; -plan is the same path for this command")
-	pluginPackageVerifyPath := fs.String("package", "", "plugin-package-verify: exact SB-1 package bytes to verify; plugin-plan -action install: the verified package the plan would add")
+	pluginPlanRecheckPath := fs.String("recheck-plan", "", "plugin-plan-recheck: plan JSON to compare with the facts that hold now; -plan is the same path for this command")
+	pluginPackageVerifyPath := fs.String("package", "", "plugin-package-verify/plugin-package-adoption: exact SB-1 package bytes to verify")
 	materializeIntentPath := fs.String("build-intent", "", "plugin-package-materialize: BuildIntent JSON that names the plugin and its sources")
 	materializeCatalogPath := fs.String("build-catalog", "", "plugin-package-materialize: build catalog JSON; its directory is the source root")
 	materializeWrite := fs.Bool("write", true, "plugin-package-materialize: write -out; false is a dry run that still re-reads and verifies")
@@ -659,11 +674,11 @@ func main() {
 	pluginPackageExpectedPlan := fs.String("expected-build-plan-fingerprint", "", "plugin-package-verify: build plan fingerprint the package must declare")
 	pluginPackageExpectedDefinition := fs.String("expected-definition-fingerprint", "", "plugin-package-verify: definition fingerprint the package must declare")
 	pluginPackageExpectedDigest := fs.String("expected-artifact-digest", "", "plugin-package-verify: sha256 digest the package bytes must have")
-	pluginPackageSignaturePath := fs.String("signature", "", "plugin-package-verify/plugin-plan install/plugin-package-adoption: publisher signature sidecar JSON; empty means the signature is not checked and stays in notEstablished")
+	pluginPackageSignaturePath := fs.String("signature", "", "plugin-package-verify/plugin-package-adoption: publisher signature sidecar JSON; empty means the signature is not checked and stays in notEstablished")
 	var pluginTrustedKeys pathList
-	pluginTrustedKeysPath := fs.String("trusted-keys", "", "plugin-package-verify/plugin-plan install/plugin-package-adoption: trust-directory JSON the caller vouches for whole; repeatable -trusted-key and this file are both supply sources; requires -signature")
-	pluginRevocationsPath := fs.String("revocations", "", "plugin-package-verify/plugin-plan install/plugin-package-adoption: revocation list JSON of withdrawn keys; a signing key on the list refuses the signature; requires -signature")
-	fs.Var(&pluginTrustedKeys, "trusted-key", "plugin-package-verify/plugin-plan install/plugin-package-adoption: publisher=hexkey pairs the caller vouches for; repeatable; requires -signature")
+	pluginTrustedKeysPath := fs.String("trusted-keys", "", "plugin-package-verify/plugin-package-adoption: trust-directory JSON; repeatable -trusted-key and this file are both inputs; requires -signature")
+	pluginRevocationsPath := fs.String("revocations", "", "plugin-package-verify/plugin-package-adoption: revocation list JSON; a signing key on the list refuses the signature; requires -signature")
+	fs.Var(&pluginTrustedKeys, "trusted-key", "plugin-package-verify/plugin-package-adoption: publisher=hexkey pairs the caller vouches for; repeatable; requires -signature")
 	pluginPackageCurrentPath := fs.String("current", "", "plugin-package-switch: current SB-1 package bytes")
 	pluginPackageTargetPath := fs.String("target", "", "plugin-package-switch: target SB-1 package bytes")
 	catalogSearchCapabilityKind := fs.String("capability-kind", "", "plugin-catalog-search: match plugins declaring this capability kind")
@@ -678,7 +693,7 @@ func main() {
 	targetPluginLockPath := fs.String("target-plugin-lock", "", "plugin lock for a new recovery run; defaults to -plugin-lock")
 	runID := fs.String("run-id", "", "durable deployment run ID")
 	attemptPath := fs.String("attempt", "", "deployment executor result JSON")
-	actionID := fs.String("action", "", "durable deployment action ID; plugin-plan action: disable|remove|delete-data|convert-data|update|enable|install")
+	actionID := fs.String("action", "", "durable deployment action ID; plugin-plan action: disable|remove|delete-data|convert-data|update|enable")
 	reason := fs.String("reason", "", "operator reason")
 	recoveryStrategy := fs.String("strategy", "", "recovery strategy: retry|forward-fix|rollback|manual")
 	targetSolutionID := fs.String("target-solution", "", "recovery target solution release ID")
@@ -705,18 +720,28 @@ func main() {
 		return
 	}
 
-	// #7099: a flag the command does not accept must be reported as that, before
-	// any command-specific required-flag check runs. Nine commands return early
-	// (below) and never reached the envelope reporting further down, so `-bogus`
-	// came back as "requires -package" and the caller added the missing flag
-	// without learning the unknown one had been dropped. This block was already
-	// here, further down; it runs here too so the early-return commands see it.
-	if isResultEnvelopeCommand(command) && parseErr != nil {
-		code, writeErr := emitResult(os.Stdout, resultFailure(command, resultCodeInvalidArgument, parseErr), 2)
-		if writeErr != nil {
-			fmt.Fprintln(os.Stderr, writeErr)
+	// #7099/#8509: an argument the command does not accept is reported as that,
+	// before any command-specific required-flag check and before an early
+	// dispatch reads its inputs. The accepted-flag table
+	// (cli_flag_contract.go) is the one source of "which flags this command
+	// reads", so it is checked right after Parse for every command, not only
+	// for the commands that reach the shared guard further down: a command
+	// that dispatched early used to accept a recognized but unrelated flag and
+	// drop it, so `plugin-catalog-search -signature x` and `-out x` both exited
+	// 0 without reading the flag. The refusal is one answer for every command:
+	// INVALID_ARGUMENT naming the offending flag, exit 2 (#6961). Running it
+	// here also means an unreadable input file cannot hide the argument error.
+	//
+	// `validate -json` keeps its own parse-error answer further down
+	// (invalidJSONValidationParse); its JSON contract predates the envelope and
+	// must not change here.
+	if !jsonValidationRequested {
+		if parseErr == nil {
+			parseErr = validateSelectedReadOnlyFlags(fs, command)
 		}
-		os.Exit(code)
+		if parseErr != nil {
+			refuseArgumentError(command, parseErr)
+		}
 	}
 
 	// external-contract reads one external API document without loading a
@@ -1232,7 +1257,7 @@ func main() {
 		if recordedPlanPath == "" && len(planPaths) > 0 {
 			recordedPlanPath = planPaths[0]
 		}
-		code, err := pluginPlanRecheckJSON(os.Stdout, recordedPlanPath, *workspacePath, *worldPath, *pluginPackageVerifyPath, *pluginPackageSignaturePath, pluginTrustedKeys, *pluginTrustedKeysPath, *pluginRevocationsPath, *pluginLockPath, *pluginPlanTargetLock, *pluginPlanSourceIndex, fs.NArg())
+		code, err := pluginPlanRecheckJSON(os.Stdout, recordedPlanPath, *workspacePath, *worldPath, *pluginLockPath, *pluginPlanTargetLock, *pluginPlanSourceIndex, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -1242,7 +1267,7 @@ func main() {
 		return
 	}
 	if command == "plugin-plan" {
-		code, err := pluginPlanJSON(os.Stdout, *workspacePath, *worldPath, *environmentID, *actionID, *pluginInventoryID, *pluginLockPath, *pluginPlanTargetLock, *pluginPlanSourceIndex, *pluginPackageVerifyPath, *pluginPackageSignaturePath, pluginTrustedKeys, *pluginTrustedKeysPath, *pluginRevocationsPath, fs.NArg())
+		code, err := pluginPlanJSON(os.Stdout, *workspacePath, *worldPath, *environmentID, *actionID, *pluginInventoryID, *pluginLockPath, *pluginPlanTargetLock, *pluginPlanSourceIndex, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -1272,7 +1297,7 @@ func main() {
 		return
 	}
 	if command == "standard-bindings" {
-		code, err := runStandardBindingsCommand(*workspacePath, *standardComponentsPath, *standardBindingsPath, *standardBindingsPretty, os.Stdout)
+		code, err := runStandardBindingsCommand(*workspacePath, *standardComponentsPath, *standardBindingsPath, *applicationID, *standardBindingsForm, *standardBindingsPretty, os.Stdout)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
@@ -1431,24 +1456,29 @@ func main() {
 	// would answer `unsupported command run-plan`.
 	if command == "run-plan" {
 		code, err := runRunPlanCommand(runPlanInputs{
-			Workspace:       *workspacePath,
-			Plan:            *runPlanID,
-			Inputs:          runPlanInputPairs,
-			Periods:         *periodStates,
-			PeriodFile:      *periodStatePath,
-			RunLogPath:      *runPlanLogPath,
-			BusinessDate:    *runPlanBusinessDate,
-			TimeZone:        *runPlanTimeZone,
-			Holidays:        *runPlanHolidays,
-			OutputDSN:       *runPlanOutputDSN,
-			LifecyclePath:   *runPlanLifecyclePath,
-			Execute:         *runPlanExecute,
-			OperationInputs: runPlanOperationPairs,
-			Breakpoints:     runPlanBreakpoints,
-			StoreDSN:        *runPlanStoreDSN,
-			StoreConfirm:    *runPlanStoreConfirm,
-			GrantEnv:        *runPlanGrantEnv,
-			Application:     *applicationID,
+			Workspace:           *workspacePath,
+			Plan:                *runPlanID,
+			Inputs:              runPlanInputPairs,
+			Periods:             *periodStates,
+			PeriodFile:          *periodStatePath,
+			RunLogPath:          *runPlanLogPath,
+			BusinessDate:        *runPlanBusinessDate,
+			TimeZone:            *runPlanTimeZone,
+			Holidays:            *runPlanHolidays,
+			OutputDSN:           *runPlanOutputDSN,
+			LifecyclePath:       *runPlanLifecyclePath,
+			LookupBindingPath:   *runPlanLookupBinding,
+			LookupDocumentPath:  *runPlanLookupDocument,
+			LookupOperation:     *runPlanLookupOperation,
+			LookupKeyTemplate:   *runPlanLookupKeyTemplate,
+			LookupObservedMeans: *runPlanLookupObserved,
+			Execute:             *runPlanExecute,
+			OperationInputs:     runPlanOperationPairs,
+			Breakpoints:         runPlanBreakpoints,
+			StoreDSN:            *runPlanStoreDSN,
+			StoreConfirm:        *runPlanStoreConfirm,
+			GrantEnv:            *runPlanGrantEnv,
+			Application:         *applicationID,
 		}, os.Stdout)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -1656,7 +1686,7 @@ func main() {
 	// to a command that never reads -world. The command answers argument
 	// problems in its own result envelope (#6642).
 	if command == "adoption-plan" {
-		code, err := adoptionPlanJSON(os.Stdout, *workspacePath, adoptionObservedPaths, *adoptionPreviousPath, *adoptionAspectFlag, *adoptionCandidateSetPath, fs.NArg())
+		code, err := adoptionPlan(os.Stdout, *workspacePath, adoptionObservedPaths, *adoptionPreviousPath, *adoptionAspectFlag, *adoptionCandidateSetPath, *desiredSchemaFormat, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -1817,24 +1847,29 @@ func main() {
 		// Dispatched earlier, before the shared result-envelope branch: its
 		// inputs are its own flags, not the shared -workspace/-environment set.
 		code, err := runRunPlanCommand(runPlanInputs{
-			Workspace:       *workspacePath,
-			Plan:            *runPlanID,
-			Inputs:          runPlanInputPairs,
-			Periods:         *periodStates,
-			PeriodFile:      *periodStatePath,
-			RunLogPath:      *runPlanLogPath,
-			BusinessDate:    *runPlanBusinessDate,
-			TimeZone:        *runPlanTimeZone,
-			Holidays:        *runPlanHolidays,
-			OutputDSN:       *runPlanOutputDSN,
-			LifecyclePath:   *runPlanLifecyclePath,
-			Execute:         *runPlanExecute,
-			OperationInputs: runPlanOperationPairs,
-			Breakpoints:     runPlanBreakpoints,
-			StoreDSN:        *runPlanStoreDSN,
-			StoreConfirm:    *runPlanStoreConfirm,
-			GrantEnv:        *runPlanGrantEnv,
-			Application:     *applicationID,
+			Workspace:           *workspacePath,
+			Plan:                *runPlanID,
+			Inputs:              runPlanInputPairs,
+			Periods:             *periodStates,
+			PeriodFile:          *periodStatePath,
+			RunLogPath:          *runPlanLogPath,
+			BusinessDate:        *runPlanBusinessDate,
+			TimeZone:            *runPlanTimeZone,
+			Holidays:            *runPlanHolidays,
+			OutputDSN:           *runPlanOutputDSN,
+			LifecyclePath:       *runPlanLifecyclePath,
+			LookupBindingPath:   *runPlanLookupBinding,
+			LookupDocumentPath:  *runPlanLookupDocument,
+			LookupOperation:     *runPlanLookupOperation,
+			LookupKeyTemplate:   *runPlanLookupKeyTemplate,
+			LookupObservedMeans: *runPlanLookupObserved,
+			Execute:             *runPlanExecute,
+			OperationInputs:     runPlanOperationPairs,
+			Breakpoints:         runPlanBreakpoints,
+			StoreDSN:            *runPlanStoreDSN,
+			StoreConfirm:        *runPlanStoreConfirm,
+			GrantEnv:            *runPlanGrantEnv,
+			Application:         *applicationID,
 		}, os.Stdout)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -1894,11 +1929,11 @@ func main() {
 		}
 		pid := environment.DatabaseProvider(*providerName)
 		if !pid.Known() || pid == environment.ProviderGeneric {
-			fmt.Fprintf(os.Stderr, "unsupported concrete database provider %q\n", pid)
+			fmt.Fprintln(os.Stderr, unsupportedProviderMessage(string(pid)))
 			os.Exit(2)
 		}
 		if _, ok := findDatabase(w, canonicalOrExit("database", *databaseID)); !ok {
-			fmt.Fprintf(os.Stderr, "unknown database %s\n", *databaseID)
+			fmt.Fprintln(os.Stderr, unknownDatabaseMessage(w, *databaseID))
 			os.Exit(2)
 		}
 		// The meaning layer states the length; the Persistence Mapping states
@@ -1944,7 +1979,7 @@ func main() {
 		dbid := canonicalOrExit("database", *databaseID)
 		db, ok := findDatabase(w, dbid)
 		if !ok {
-			fmt.Fprintf(os.Stderr, "unknown database %s\n", dbid)
+			fmt.Fprintln(os.Stderr, unknownDatabaseMessage(w, *databaseID))
 			os.Exit(2)
 		}
 		if db.Ownership != database.OwnershipManagedHere {
@@ -1953,7 +1988,7 @@ func main() {
 		}
 		pid := environment.DatabaseProvider(*providerName)
 		if !pid.Known() || pid == environment.ProviderGeneric {
-			fmt.Fprintf(os.Stderr, "unsupported concrete database provider %q\n", pid)
+			fmt.Fprintln(os.Stderr, unsupportedProviderMessage(string(pid)))
 			os.Exit(2)
 		}
 		desiredMappings := realization.WithSemanticVarcharWidths(w.Persistence, realization.SemanticAttributeIndex(w))
@@ -2087,7 +2122,7 @@ func main() {
 		dbid := canonicalOrExit("database", *databaseID)
 		pid := environment.DatabaseProvider(*providerName)
 		if !pid.Known() || pid == environment.ProviderGeneric {
-			fmt.Fprintf(os.Stderr, "unsupported concrete database provider %q\n", pid)
+			fmt.Fprintln(os.Stderr, unsupportedProviderMessage(string(pid)))
 			os.Exit(2)
 		}
 		desiredMappings := realization.WithSemanticVarcharWidths(w.Persistence, realization.SemanticAttributeIndex(w))

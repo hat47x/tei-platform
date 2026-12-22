@@ -1,33 +1,37 @@
 # 需要・在庫・入荷・供給回答を組み合わせる例
 
-PR #8808（実HTTP送出・照会・再実行）と PR #8888（業務Operationからの公開契約導出・遠隔供給・実現方式の選択）の上で、**需要・在庫・入荷・供給回答**を組み合わせ、次の区別を保持したまま検証します。
+PR #8808（HTTP送出・照会・再実行）と #8888（業務Operationからの公開契約導出・遠隔供給・実現方式選択）を土台に、需要・在庫・入荷・供給回答を組み合わせます。状態は分けて扱います。
 
-- **供給回答と発注**： 回答は見積であり確定ではない。発注は別のOperationで、回答から導出されない。
-- **計算と外部作用**： 不足の算術（需要−在庫−入荷）は消費側の業務計算の参照実装であり、出荷Operatorではない。TEIは各入力の既知性（値・NULL・未取得）を型付き読取で保証する。
-- **受付と確定**： 照会の202は受領。発注の確定は既存の effectcommit 境界（Receipt・OperationID）で行い、同一ID再送はreplayedで行を増やさず、同ID異内容はresource-conflict。
-- **遠隔処理とローカル代替**： 供給者Aの失敗は消費側へ伝わり、**供給者Bへ無条件に切り替えない**。切替は消費者の明示判断。
-- **複数の供給者・非開示**： 供給者AとBは同一の公開契約に各自の非公開在庫で答える。回答は供給者ごとに異なる（独立Expectedで固定）。
-- **単位・品目識別・要求版**: 回答と需要行の識別3組（品目・単位・要求版）の食い違いは、位置一致や部分一致ではなく**明示対応の拒否**として固定する。
-- **見積期限**： 引用符の期限は供給者自身の語彙で運ばれ、消費側が期限切れの引用符を発注に使わない（TEIの機構としては未決判断の範囲。参照実装が振る舞いを記録する）。
-- **部分取得**： 未取得の入力は不足を**確定不能**にする。0として計算しない（`ErrShortageUndecidable`）。
+- **供給回答と発注**：供給者の回答は見積の観測であり、発注とは別の買い手Operationです。回答だけから発注を導出しません。
+- **計算と外部作用**：不足（需要−在庫−入荷）と追加要求量は消費側参照実装の計算です。未取得は`ErrShortageUndecidable`とし、0として扱いません。
+- **受付・観測・確定**：POSTの202は受領、GETは回答の観測です。いずれも業務確定ではありません。買い手DBへのPurchaseRequest保存は、別の買い手CLI操作です。
+- **API契約と買い手の判断**：公開契約はPOSTの要求・echo形を記述し、GET結果の応答schemaは記述しません。サンプルHostのGET本文にある可用数・供給者・見積revision・期限は公開契約外の供給者固有語彙です。購入者の参照試験は明示的なproject mappingでこれを読みます。単位と要求版は独立して対応づけ、`quote_revision`を要求版とみなしません。
+- **DB所有境界**：`buyer/` Workspaceが買い手のPurchaseRequestとDB mappingを宣言します。別プロセスの供給Hostは買い手DBを書きません。202/lookup後は買い手テーブル0件、買い手CLIのcreate後は独立読取でExpected行1件を確かめます。
+- **Provider選択と補償**：曖昧なpinningは拒否し、障害時に別Providerへ無条件切替しません。契約にキャンセルoperationがないため、補償を推測しません。
 
 ## 確かめられること
 
-1. `tools/reference-remote-supply` の `Shortage` が独立Expected表どおりに答える: (9,3,2)→4、(9,3,1)→5、(9,3,0)→6、未取得→undecidable。
-2. 供給者AとBが同一の公開契約（`examples/remote-supply/published/…json`）に各自の回答を返す。A: A-100→5/2026-12-18、B: A-100→3/2026-12-22。
-3. `composition.Registry` の未pinning選抜は `ambiguous-providers` で拒否し、pinningで選んだ供給者の回答が返る。
-4. 供給者Aの故障注入 → 消費側はAの失敗を観測し、Bへの照会回数は増えない（実HTTPで計数）。
-5. 期限切れの引用符は消費側の有効性判定が拒否し、有効な引用符は受理する。
-6. 識別3組の食い違い（単位・品目・要求版）は拒否される。
-7. 不足4 → 引用2 → 発注残2 → effectcommitで `committed`、同一ID再送は `replayed`、同ID異内容は `resource-conflict`。
-8. 消費側Workspace（`buyer/`）は発注数量が正である規則と例の表を持ち、`tei validate` が例を評価器に当てて照合する（数量0はnot-satisfied、空はundecided）。
+1. `Shortage`と`OrderRemainder`を独立Expectedで照合します。需要9・在庫3・入荷2の不足4に、明示した見積2を当てた追加要求量は2です。
+2. Provider候補が未pinningなら`ambiguous-providers`で拒否し、供給者Aの失敗後にBへ自動切替しません。
+3. 品目・単位・要求版の不一致、見積期限切れ、鮮度上限超過を消費側mappingが拒否します。
+4. `tools/reference-remote-supply`の別プロセス試験が、導出公開文書と出荷`external-call` CLIでHTTPを送受信し、202・lookup・journal・再送判断の差を検査します。
+5. **実PostgreSQL opt-in試験**`TestSupplyInquiryAndBuyerPurchaseStaySeparateAgainstRealPostgres`は、生成OpenAPI→`external-call`→別OSプロセスの供給Host→買い手が明示した回答mapping→出荷`view -execute -postgres-store`→独立SQL読取の順を通します。買い手は書き込みの前に、自分のWorkspaceが宣言する正数量規則を**宣言から読んで**評価します（規則名・種類・対象属性を試験側で写さない）。不足0は発注行為なしとして拒否され、CLIを呼ばず買い手行も増えません。GET応答schemaが契約に無いことを保ち、POST/lookup後に買い手行が増えないこと、買い手操作後に固定Expectedの1行だけが読めることを検査します。あわせて次の拒否を実DBで固定します: 同一business keyの再作成は置換されず拒否され行数1のまま、allow-list外の呼出しは`COMMAND_UNAUTHORIZED`で書込みなし、未送信キーの照会は`lookup-not-found`で送信でも書込みでもない、他品目・他単位・他要求版・期限切れの見積りは明示的な対応の拒否として発注に使われない。専用CI workflowは実DBテストを名指しし、SKIPをPASSに数えません。
+6. `buyer/` WorkspaceのPurchaseRequest・正数量規則・Postgres persistenceを`tei validate`で受理し、導出operationの6入力とcreate effectを照合します。positive validationは生成contract/operation projectionの規則として見え、その規則名が入力`quantity`の`x-tei-checks`に載ることも照合します。ただし現行の`view -execute -postgres-store`はこの規則を実行前に評価しないため、意味Validationを書き込み経路が実行したとは主張しません。実DB Expectedには独立した`CHECK (quantity > 0)`を置き、このCHECKが守るのは物理DB制約であってTEIが意味Validationを実行した証拠ではないことを区別します。規則の評価は上記5の買い手side stepが行います。
 
-- **実行権限と業務拒否**： 認可失効は発注確定の境界に入る前に消費側で拒否される。境界は認可拒否と業務拒否の両方を`StatusDenied`で返すため、消費側は自分の現在の認可状態を知ったうえで分類する。版競合（同一OperationID・異内容）は`resource-conflict`で、拒否とも読まない。
-- **鮮度**： 観測はある時点で読んだ値である。消費側は自分の観測時刻と鮮度上限を持ち、古い回答を新しい不足算術へ混ぜず再照会する。未来の観測時刻も拒否する。
-- **遠隔とローカル代替（組み合わせ全体）**： 同じ照会に対して local実装と遠隔供給者が同じ業務値を返し、残り不足と発注が実現方式に依存しないことを固定する。
-- **再帰的合成（2段の連鎖）**： 供給者自身が公開契約の消費者になる。第1段の供給者は自分の在庫と第2段の引用を合わせて回答し、下流には**合計だけ**を公開する（第2段の数量・供給者名は非開示）。第2段の引用が古い・期限切れ・識別違い・取得不能なら、第1段は自社在庫だけで答えず**拒否**する（その数字は上流の寄与が不明なのに実在の可用数に見えるため）。上流の失敗は下流の拒否として見え、別の上流Providerへの無条件切替はしない（上流呼出しは1回だけ）。
+## 実PostgreSQL試験を手元で実行する場合
 
-## 実行
+空の使い捨てDB `tei_supply_buyer_e2e`だけを使用してください。DSNと明示的なDB名確認の両方が必要です。
+
+```sh
+TEI_SUPPLY_BUYER_PG_DSN='postgres://<user>:<password>@localhost:5432/tei_supply_buyer_e2e?sslmode=disable' \
+TEI_SUPPLY_BUYER_PG_CONFIRM_ISOLATED=tei_supply_buyer_e2e \
+TEI_COMMAND_STORE_PG_DSN='postgres://<user>:<password>@localhost:5432/tei_supply_buyer_e2e?sslmode=disable' \
+go test ./tools/reference-remote-supply -run '^TestSupplyInquiryAndBuyerPurchaseStaySeparateAgainstRealPostgres$' -count=1 -v
+```
+
+試験は専用fixture表`public.supply_coverage_purchase_requests`だけを作成・削除します。DB自体は削除しません。本番DBや共有DBは使用しないでください。
+
+軽量確認:
 
 ```sh
 go test ./tools/reference-remote-supply
@@ -36,7 +40,7 @@ go run ./cmd/tei validate -workspace examples/supply-coverage/buyer
 
 ## 確かめられないこと
 
-- **第三者サービス・TLS・実DB判定**： 相手はローカル `httptest` のみ。不足算術の実DB判定は、出荷Operatorに算術が無いため現行のTEIでは表現できない（未決判断の範囲）。
-- **公開文書とsecurity方式名の運搬**： 導出文書の方式名は `x-tei-transport` 拡張にあり、`external-contract` の取込みが運ぶsecurityは空（PR #8888 の実測記録で固定済みのまま）。
-- **見積有効性・識別対応のTEI機構**： 参照実装の振る舞いを記録するもので、宣言機構を新設しない（U14/U15/U18の未決判断）。
-- **分散原子性**： 企業間の原子性を仮定しない。発注の確定は消費側の自店の効果確定であり、供給者の受領は別の観測である（未実施）。
+- 第三者サービス、TLS、本番資格情報、Ownerによる受理や実運用認可。
+- 公開契約にないGET結果schema、単位・要求版・見積期限の業務上の正しさ。テストのproject mappingはfixtureで明示した判断であり、API契約ではありません。
+- 企業間原子性、発注後の供給者応答、出荷・納品、契約に記載されていない補償。
+- `external-call` CLIによるGET本文の業務値への取り込み。これはbody digestとtransport観測を出力するため、この試験の別の明示的なproject mapping/HTTP clientで応答本文を読む経路とは異なります。

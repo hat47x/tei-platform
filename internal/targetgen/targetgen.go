@@ -80,6 +80,14 @@ type Options struct {
 	// with. Without it a generation that finds exactly one fitting reader uses
 	// it, and one that finds several is refused rather than guessing.
 	ReaderID string
+	// DetailReaderID names a second declared reader the generated application
+	// can open by key after a list row is selected. It is read-only and carries
+	// no Rules; its screen and identity route live under /detail.
+	DetailReaderID string
+	// DetailInputFromRow binds each detail reader input to an Attribute the
+	// list reader fills. The binding is explicit: the generator does not infer
+	// a detail key from equal input names or from a display position.
+	DetailInputFromRow map[string]string
 }
 
 // Checkout is what the caller observed about its checkout. It is optional: a
@@ -177,9 +185,21 @@ type Application struct {
 	// caller named one or exactly one fits the selected Rules. A nil pointer
 	// means the application reads a record through its input instead.
 	Reader *Reader
+	// DetailReader is the optional second reader the application exposes under
+	// /detail. It is read-only and answers no Rules of its own.
+	DetailReader *Reader
+	// DetailBindings maps each detail reader input to a list-row Attribute.
+	DetailBindings map[string]string
 	// Warnings are the Workspace diagnostics the product reports but still reads.
 	// They are carried so a caller can report them; a warning is not a refusal.
 	Warnings []string
+	// StandardFunctions lists the standard business parts' functions the
+	// Workspace declares, with what this generation does about each one. The
+	// Go application target carries Rules, not injected standard functions,
+	// so a Workspace that declares them is told that here rather than left to
+	// infer their absence from silence. It is empty for a Workspace that
+	// declares none.
+	StandardFunctions []StandardFunctionReport
 }
 
 // SkippedRule is one Rule the default selection did not lower, with the reason
@@ -345,7 +365,7 @@ func (r Resources) Select(opts Options) ([]Rule, []goemit.Rule, []SkippedRule, e
 		canonical := core.MustCanonicalID(id)
 		rule, ok := r.rules[canonical]
 		if !ok {
-			return nil, nil, nil, fmt.Errorf("Rule %s is not declared in the Workspace", id)
+			return nil, nil, nil, ruleNotDeclared(r, id)
 		}
 		loweredRule, err := r.lower(rule)
 		if err != nil {
@@ -1158,6 +1178,47 @@ func Generate(opts Options) (Application, error) {
 		// only way to read the values its Rules need.
 		reader = &selected
 	}
+	var detailReader *Reader
+	var detailBindings map[string]string
+	if opts.DetailReaderID != "" {
+		if reader == nil {
+			return Application{}, fmt.Errorf("detail reader %s needs a primary reader", opts.DetailReaderID)
+		}
+		selected, err := resources.ReaderByID(opts.DetailReaderID)
+		if err != nil {
+			return Application{}, err
+		}
+		detailReader = &selected
+		detailBindings = map[string]string{}
+		declared := map[string]ReaderInput{}
+		for _, input := range selected.Inputs {
+			declared[input.Parameter] = input
+		}
+		for parameter := range opts.DetailInputFromRow {
+			if _, ok := declared[parameter]; !ok {
+				return Application{}, fmt.Errorf("detail input binding %q is not an input of reader %s", parameter, selected.ID)
+			}
+		}
+		filled := map[string]bool{}
+		for _, column := range reader.Columns {
+			filled[string(column.Attribute)] = true
+		}
+		for _, input := range selected.Inputs {
+			source := opts.DetailInputFromRow[input.Parameter]
+			if source == "" {
+				if input.Nullable {
+					continue
+				}
+				return Application{}, fmt.Errorf("detail reader %s requires input %q; give DetailInputFromRow a list-row Attribute for it",
+					selected.ID, input.Parameter)
+			}
+			if !filled[source] {
+				return Application{}, fmt.Errorf("detail input %q is bound to %q, which the list reader does not fill",
+					input.Parameter, source)
+			}
+			detailBindings[input.Parameter] = source
+		}
+	}
 	// No reader, or more than one: the application reads a record through its
 	// input. Several fitting readers is a choice the caller has to make, not
 	// an error in a generation that never asked for one.
@@ -1179,6 +1240,53 @@ func Generate(opts Options) (Application, error) {
 				"reader %s does not declare a header-detail binding covering %s with a resolved coverage", reader.ID, rule.Relation)}
 		}
 	}
+	// Report that the declaration does not establish full coverage. A partial
+	// read can still carry a decisive witness, but cannot support an answer
+	// that requires every row. Name the reader, rules and qualifier's reason.
+	if reader != nil && reader.Coverage != nil && reader.Coverage.Status != "complete" {
+		var incomplete []string
+		for _, rule := range chosen {
+			if rule.RelationUnique || rule.NoOverlap || rule.RowComparison {
+				incomplete = append(incomplete, rule.ID)
+			}
+		}
+		if len(incomplete) != 0 {
+			sort.Strings(incomplete)
+			warnings = append(warnings, fmt.Sprintf(
+				"reader %s declares a read whose coverage is %q, so the relation rule(s) %s cannot report a relation-wide answer that requires every row: %s",
+				reader.ID, reader.Coverage.Status, strings.Join(incomplete, ", "), reader.Coverage.Reason))
+		}
+	}
+	// The standard business parts the Workspace declares are read through the
+	// one standardcomponent.Resolve the view and the operation surface use; the
+	// reading is about what this generation does with them, not a second
+	// resolution. It is empty for a Workspace that declares none.
+	loweredIDs := make(map[core.CanonicalID]bool, len(lowered))
+	for _, rule := range chosen {
+		loweredIDs[core.CanonicalID(rule.ID)] = true
+	}
+	components, bindings, err := workspace.ReadStandardDeclarations(loaded)
+	if err != nil {
+		return Application{}, err
+	}
+	standardFunctions, standardInputs, err := standardComponentReading(standardComponentLoad{
+		world:      loaded.World,
+		components: components,
+		bindings:   bindings,
+	}, loweredIDs)
+	if err != nil {
+		return Application{}, err
+	}
+	// A caller that named a Rule a standard function also names cannot get
+	// that Rule as if the function had resolved: the Workspace states the
+	// function reads an item or Context that is unbound or unresolved, so the
+	// meaning the Rule belongs to is not settled. The refusal names the rule,
+	// the function and the reason.
+	if len(opts.Rules) != 0 {
+		if refusal := standardFunctionRefusal(opts.Rules, standardFunctions); refusal != nil {
+			return Application{}, *refusal
+		}
+	}
 	// The input record comes from the same Load the Rules were lowered from.
 	recordOptions := inputrecord.Options{
 		ObserveSelectedAuthoring: true,
@@ -1193,6 +1301,7 @@ func Generate(opts Options) (Application, error) {
 	if reader != nil {
 		recordOptions.Target.Reader = reader.ID
 	}
+	recordOptions.ExternalInputs = append(recordOptions.ExternalInputs, standardInputs...)
 	// The built-in path knows its identity, but has not observed its own
 	// Source bytes. Use the record format that represents that distinction.
 	recordOptions.Rules = make([]string, 0, len(chosen))
@@ -1207,7 +1316,7 @@ func Generate(opts Options) (Application, error) {
 	for _, file := range out.Files {
 		files = append(files, record.FileContent{Path: file.Path, Content: file.Content})
 	}
-	caller, err := callerSource(out, chosen, reader)
+	caller, err := callerSource(out, chosen, reader, detailReader, detailBindings)
 	if err != nil {
 		return Application{}, err
 	}
@@ -1222,7 +1331,14 @@ func Generate(opts Options) (Application, error) {
 		}
 		files = append(files, record.FileContent{Path: "reader.go", Content: readerFile})
 	}
-	return Application{Files: files, Input: input, Rules: chosen, Skipped: skipped, Emitted: out, Reader: reader, Warnings: warnings}, nil
+	if detailReader != nil {
+		detailFile, err := detailReaderSource(*detailReader, nil)
+		if err != nil {
+			return Application{}, err
+		}
+		files = append(files, record.FileContent{Path: "detail_reader.go", Content: detailFile})
+	}
+	return Application{Files: files, Input: input, Rules: chosen, Skipped: skipped, Emitted: out, Reader: reader, DetailReader: detailReader, DetailBindings: detailBindings, Warnings: warnings, StandardFunctions: standardFunctions}, nil
 }
 
 // presenceRowBinding resolves one presence row operator: one presence input over
