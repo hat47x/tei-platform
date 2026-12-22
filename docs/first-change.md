@@ -61,6 +61,13 @@ go build -o tei ./cmd/tei
 export TEI_VIEW_PG_DSN='postgres://<利用者>@localhost:5432/<空のデータベース>?sslmode=disable'
 ```
 
+PowerShellでは、出力名に `.exe` を付ける。付けないと `./tei` を実行できず、手順0の例は `DDLを生成できませんでした。` で止まる。`tei.exe` を作れば、以降の `./tei` はそのまま使える。
+
+```powershell
+go build -o tei.exe ./cmd/tei
+$env:TEI_VIEW_PG_DSN = 'postgres://<利用者>@localhost:5432/<空のデータベース>?sslmode=disable'
+```
+
 ## 0. 表を作り、明細を入れる
 
 `TEI_VIEW_PG_DSN` が空だと `psql` が `PGDATABASE` などの既定の接続先を使うことがあるため、表を作ってよい空の検証用DBの名前まで指定する。`psql` の起動設定で接続先やエラー時の動作が変わらないよう、`-X` で起動ファイルを読み込まず、`-d` で接続先を渡す。
@@ -361,6 +368,20 @@ if ($p) {
 
 **Windowsで手順5を実行する場合の二点。** 生成される実行ファイルは Windows でも名前が `target-app` で、**拡張子 `.exe` が付かないため、その名前のままでは起動できない**（`app.exe` などの名前で写してから起動する）。中身は Windows の実行形式（先頭が `MZ`）だが、PowerShell からは拡張子なしの名前では起動できないため、照合したバイト列を `app.exe` などの名前で写してから起動する。上の POSIX ブロックの `"$work/app" -serve` はそのままでは貼り付けられない。
 
+PowerShellでは、次のように生成し、応答を `build.json` に保存する。
+
+```powershell
+$work = Join-Path $env:TEMP "tei-first-target-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+New-Item -ItemType Directory -Path $work | Out-Null
+$json = ./tei target -workspace $env:TEI_FIRST_WORKSPACE -out "$work\out" `
+    -module example.com/firstchange -build -no-checkout `
+    -reader sales_core/sales_core.order_line/find_by_order/sql/postgres `
+    -rule sales.order_line.quantity_positive `
+    -rule sales.order_line.unit_price_positive
+if ($LASTEXITCODE -ne 0) { throw ($json -join "`n") }
+[System.IO.File]::WriteAllText("$work\build.json", ($json -join "`n"), (New-Object System.Text.UTF8Encoding($false)))
+```
+
 この照合例は、別途生成した `build.json` と `out/target-app` が残っているディレクトリを、PowerShellの `$work` に設定した状態で使う。上のPOSIXブロックは終了時に `trap` で一時ディレクトリを削除するため、Pythonの照合に失敗した後、その一時ディレクトリをこの例で使い直すことはできない。
 
 **このPowerShellの例は、POSIXブロックのPythonによる照合と同じ検査である**（`build.json` の `binaryDigest` と `out/target-app` の SHA-256 を照合し、一致したバイト列を起動用の名前で写す）。片方だけ実行すればよい。
@@ -478,7 +499,7 @@ printf '移行版の保存先: %s\n' "$migration_demo/workspace/databases/sales-
 - 編集後の作業領域一式。
 - 応答の `inputRecordDigest` と `binaryDigest`、出力の `build-closure.json`（Goの版・OS・CPUを含む）、PostgreSQLの版。
 
-別のPCの結果と比べるときは、まず `inputRecordDigest` を比べる。同じTEIの版・作業領域・規則・読取りの指定から生成すると、Goの版やOSが違っても一致する。`binaryDigest` は、Goの版やOSが違うと、同じ候補でも変わる。片方だけ `-no-checkout` を外すと、記録にコミットが入り `inputRecordDigest` も変わるため、指定をそろえる。
+別のPCの結果と比べるときは、まず `inputRecordDigest` を比べる。同じTEIの版・作業領域・規則・読取りの指定から生成すると、Goの版やOSが違っても一致する。`binaryDigest` は、Goの版やOSが違うと、同じ候補でも変わる。作業領域がGitの中にある場合は、`-no-checkout` を外すと記録にコミットが入り `inputRecordDigest` も変わるため、指定をそろえる。
 
 ## 補足　この作業領域に、まだ届いていない宣言がある
 
