@@ -21,7 +21,7 @@ $env:TMP = $env:TEMP
 New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
 ```
 
-**手順0で書き込む前に接続先を確かめる（POSIX・PowerShell共通）。** 接続文字列を設定したら、POSIXでは `psql -X -d "${TEI_VIEW_PG_DSN:?検証用DBの接続先を設定してください}" -c 'SELECT current_database(), inet_server_addr(), inet_server_port();'` を実行する。PowerShellでは `$env:TEI_VIEW_PG_DSN` が未設定・空・空白だけでないことを確認してから、`psql -X -d $env:TEI_VIEW_PG_DSN -c 'SELECT current_database(), inet_server_addr(), inet_server_port();'` を実行する。返ったDB名を、**自分が今回作った使い捨てDBの名前**と照合する。別のサーバーにも同名のDBがあり得るため、接続先のホストとポートも確認する（Unixソケット接続ではアドレスとポートは表示されない）。接続に失敗した場合や、接続先が違う・特定できない場合は、手順0を実行せず、接続文字列を直してこの照会をやり直す。この照会は表を作成しない。セットアップ自体による接続先の自動照合ではないため、接続文字列を変更したら再確認する。
+**手順0で書き込む前に接続先を確かめる（POSIX・PowerShell共通）。** 接続文字列を設定したら、POSIXでは `psql -X -d "${TEI_VIEW_PG_DSN:?検証用DBの接続先を設定してください}" -c 'SELECT current_database(), inet_server_addr(), inet_server_port();'` を実行する。PowerShellでは `$env:TEI_VIEW_PG_DSN` が未設定・空・空白だけでないことを確認してから、`psql -X -d $env:TEI_VIEW_PG_DSN -c 'SELECT current_database(), inet_server_addr(), inet_server_port();'` を実行する。返ったDB名を、**自分が今回作った使い捨てDBの名前**と照合する。別のサーバーにも同名のDBがあり得るため、接続先のホストとポートも確認する（Unixソケット接続ではアドレスとポートは表示されない）。コンテナやポート転送を経由すると、表示されるのはサーバー側から見たアドレスとポートであり、接続文字列の値とは一致しない。その場合は、コンテナや転送の設定で対応を確かめる。接続に失敗した場合や、接続先が違う・特定できない場合は、手順0を実行せず、接続文字列を直してこの照会をやり直す。この照会は表を作成しない。セットアップ自体による接続先の自動照合ではないため、接続文字列を変更したら再確認する。
 
 **Windows PowerShell 5.1の`>`は既定でUTF-16LEで書く。** PowerShellの版によってリダイレクトの挙動は異なる。 そのため手順0の
 
@@ -353,6 +353,8 @@ if ($p) {
 **画面が行ではなくエラーを返すときは、状態コードが原因の種類を分けている。** 503 はDBへ届いていない（TEI_TARGET_PG_DSN が空、接続先が解釈できない、接続できない）。502 はDBへは届いたが読み取りが失敗した（表や列が無い、SQLが拒否された）。本文には 
 `needs a PostgreSQL connection in TEI_TARGET_PG_DSN` のような対処の分かる文が入るので、まずその文を読む。状態コードだけで判断せず、本文が名指す原因を確かめる。
 
+**表の形が同じ別のDBへつないだ場合は、エラーにならず、そのDBの行に対する答えが出る。** 画面の `database: sales_core` は作業領域が宣言した論理名で、実際の接続先ではない。取り違えを止めるには、起動前に `TEI_TARGET_PG_DATABASE` へ、手順0で確かめた物理DBの名前（`current_database()` の値）を設定する。名前が違うDBへつながると、画面は503と `refusing to read another database's rows` を返し、行を読まない。照合するのは名前だけなので、別のサーバーにある同名のDBは区別しない。`TEI_TARGET_PG_DATABASE` を設定しなければ照合しない。`tei view` はこの変数を使わない。
+
 確認後は端末で Ctrl+C を押す。生成物は一時ディレクトリごと片付け、手順3の編集は残す。`-no-checkout` を指定したため、生成記録にコミットは含まれない（代わりに何かを記録へ入れる必要はない）。起動前の照合は生成時のバイト列との一致を確かめるもので、発行者の署名を検証するものではない。
 
 **Windowsで `-serve` を別プロセスとして起動した場合は、Ctrl+C の代わりにそのプロセスを停止する。** 下の例の最後の起動行を `$proc = Start-Process -FilePath "$work\app.exe" -ArgumentList '-serve' -PassThru -ErrorAction Stop` に置き換える。同じ PowerShell で、確認後に `if (-not $proc.HasExited) { Stop-Process -InputObject $proc }` を実行し、自分が起動したプロセスだけを止める。`out` や `app.exe` を残すか消すかは手順の成否に影響しない（次の生成では `-out` に新しい名前を使う）。
@@ -469,6 +471,14 @@ printf '移行版の保存先: %s\n' "$migration_demo/workspace/databases/sales-
 自動Chrome試験が成功しても、初回利用者が公開手順を実行できることの証明にはならない。初めてTEIを使う検収者が、空の検証用PostgreSQLデータベースと新しい作業領域を使い、このページの手順0〜5を同じシェルで順に進める。開発者によるコマンドの修正や、事前に編集したWorkspace・起動済みWebを使った代行は、完走として数えない。手順の不明点や失敗箇所も記録し、途中で追加の説明が必要になった場合は未完了とする。
 
 受入記録には、使用した版、手順0〜5の実行結果、編集前後で増えたRule、受注1001の主キー2（数量0）と主キー3（単価0）の判定、受注1002の明細とCLIのRelation判定、生成画面で指定した受注IDと画面上の回答を残す。補足の参照フォームを試した場合は、フォームの選択値とRelation判定を別に記録する。SourceやDBの接続情報そのもの、合成Credentialは記録に転記しない。RLSなどの理由で全件取得を確認できなければ、`undecided`を正しい留保として扱い、成立したことにはしない。これは初回利用者の操作性と回答の受入であり、Ownerによる業務意味受理、正式なSource受理、Hostの実行認可を代替しない。
+
+**別のPCで同じ候補を確かめ直せるように、次の値も残す。** 手順5は終了時に生成物を消すため、手順5と同じ `./tei target` を、`-out` だけ残しておける新しい場所に変えて実行し、その応答と出力を保存する。
+
+- リポジトリの `git rev-parse HEAD` と、未コミットの変更の有無（`git status --short`）。作業領域の写しがGitの外にあると、`-no-checkout` を外しても生成記録にコミットは入らない。
+- 編集後の作業領域一式。
+- 応答の `inputRecordDigest` と `binaryDigest`、出力の `build-closure.json`（Goの版・OS・CPUを含む）、PostgreSQLの版。
+
+別のPCの結果と比べるときは、まず `inputRecordDigest` を比べる。同じTEIの版・作業領域・規則・読取りの指定から生成すると、Goの版やOSが違っても一致する。`binaryDigest` は、Goの版やOSが違うと、同じ候補でも変わる。片方だけ `-no-checkout` を外すと、記録にコミットが入り `inputRecordDigest` も変わるため、指定をそろえる。
 
 ## 補足　この作業領域に、まだ届いていない宣言がある
 
