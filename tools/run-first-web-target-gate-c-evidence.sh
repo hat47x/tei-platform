@@ -183,21 +183,21 @@ curl --silent --show-error --fail \
   >"$artifact_dir/custom-submit-get.html"
 
 printf '%s' 'loginId=legacy-order-editor&credential=editor-secret&from=2026-09-18T08%3A30%3A00Z&row=0' | \
-  curl --silent --show-error --fail \
+  curl --silent --show-error --fail --location --max-redirs 1 \
     -H 'content-type: application/x-www-form-urlencoded' \
     --data-binary @- \
     "$base_url/custom-submit" \
     >"$artifact_dir/custom-submit-success.html"
 
 printf '%s' 'loginId=legacy-order-viewer&credential=viewer-secret&from=2026-09-18T08%3A30%3A00Z&row=0' | \
-  curl --silent --show-error --fail \
+  curl --silent --show-error --fail --location --max-redirs 1 \
     -H 'content-type: application/x-www-form-urlencoded' \
     --data-binary @- \
     "$base_url/custom-submit" \
     >"$artifact_dir/custom-submit-authorization-denied.html"
 
 printf '%s' 'loginId=legacy-order-editor&credential=editor-secret&from=2026-09-18T08%3A00%3A00Z&row=1' | \
-  curl --silent --show-error --fail \
+  curl --silent --show-error --fail --location --max-redirs 1 \
     -H 'content-type: application/x-www-form-urlencoded' \
     --data-binary @- \
     "$base_url/custom-submit" \
@@ -205,7 +205,7 @@ printf '%s' 'loginId=legacy-order-editor&credential=editor-secret&from=2026-09-1
 
 custom_execution_status="$(
   printf '%s' 'loginId=legacy-order-editor&credential=editor-secret&from=2026-09-18T07%3A00%3A00Z&row=2' | \
-    curl --silent --show-error \
+    curl --silent --show-error --location --max-redirs 1 \
       -o "$artifact_dir/custom-submit-execution-error.html" \
       -w '%{http_code}' \
       -H 'content-type: application/x-www-form-urlencoded' \

@@ -76,6 +76,12 @@ try {
     submit.click(),
   ]);
   if (!posted || posted.status() !== 200) throw new Error("the submitted shipped form was rejected");
+  const resultUrl = page.url();
+  const resultPath = new URL(resultUrl).pathname;
+  if (!/^\/custom-submit\/result\/[A-Za-z0-9_-]+$/.test(resultPath) ||
+      new URL(resultUrl).search !== "") {
+    throw new Error("the shipped form's POST did not land on a GET-only display receipt");
+  }
   await page.locator("#read-result").waitFor({ state: "attached" });
   if (postRequests.length !== 1 || postRequests[0].url() !== `${base}/custom-submit` ||
       crossOrigin.size !== 0 || pageErrors.length !== 0) {
@@ -94,7 +100,66 @@ try {
   if (!dom.includes('id="order-lines"') || !dom.includes('id="read-identity"')) {
     throw new Error("the shipped form did not render the real order-line read");
   }
-  process.stdout.write(dom);
+
+  // Reload the shown result page. After the POST's 303 this is a GET of the
+  // display receipt: it must redraw the same result and must not POST again.
+  const reloaded = await page.reload({ waitUntil: "domcontentloaded" });
+  if (!reloaded || reloaded.status() !== 200 || page.url() !== resultUrl) {
+    throw new Error("reloading the GET result receipt did not return the same page");
+  }
+  const afterReload = await page.content();
+  if (!afterReload.includes('id="order-lines"') || !afterReload.includes('id="read-identity"') ||
+      !afterReload.includes('id="reread-link"')) {
+    throw new Error("the reloaded GET receipt lost the result or its read-only link");
+  }
+  if (postRequests.length !== 1) {
+    throw new Error("browser reload of the result page REPOSTED the command");
+  }
+
+  // Back goes to the original GET form page; forward returns to the GET
+  // receipt. Neither navigation may POST the command again.
+  await page.goBack({ waitUntil: "domcontentloaded" });
+  if (new URL(page.url()).pathname !== "/custom-submit" ||
+      await page.locator('form[method="post"][action="/custom-submit"]').count() !== 1) {
+    throw new Error("Back from the result did not return to the GET-only form page");
+  }
+  if (postRequests.length !== 1) {
+    throw new Error("browser Back after the result REPOSTED the command");
+  }
+  await page.goForward({ waitUntil: "domcontentloaded" });
+  if (page.url() !== resultUrl || await page.locator("#read-result").count() !== 1) {
+    throw new Error("Forward to the result page did not return to the GET display receipt");
+  }
+  if (postRequests.length !== 1) {
+    throw new Error("browser Forward to the result REPOSTED the command");
+  }
+
+  // The only re-read link is the existing GET-only diagnostic read slice.
+  const reread = page.locator("#reread-link a");
+  if (await reread.count() !== 1) throw new Error("the result page has no existing GET read link");
+  const rereadHref = await reread.getAttribute("href");
+  if (!rereadHref || !rereadHref.startsWith("/scenario/read?")) {
+    throw new Error("the result page re-read link is not the existing GET read route");
+  }
+  const [readPage] = await Promise.all([
+    page.waitForNavigation({ waitUntil: "domcontentloaded" }),
+    reread.click(),
+  ]);
+  if (!readPage || readPage.status() !== 200 ||
+      new URL(page.url()).pathname !== "/scenario/read") {
+    throw new Error("the existing GET read route did not answer the re-read link");
+  }
+  if (postRequests.length !== 1) {
+    throw new Error("following the GET re-read link REPOSTED the command");
+  }
+  await page.goBack({ waitUntil: "domcontentloaded" });
+  if (page.url() !== resultUrl || await page.locator("#read-result").count() !== 1) {
+    throw new Error("Back from the re-read did not return to the GET result receipt");
+  }
+  if (postRequests.length !== 1 || crossOrigin.size !== 0 || pageErrors.length !== 0) {
+    throw new Error("reload/back/re-read made an unexpected request or failed in the browser");
+  }
+  process.stdout.write(await page.content());
 } finally {
   await browser.close();
 }
