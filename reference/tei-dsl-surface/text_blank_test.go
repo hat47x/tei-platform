@@ -19,15 +19,19 @@ rule demo.item.code_blank:
 	if err != nil {
 		t.Fatal(err)
 	}
-	for text, want := range map[string]string{
-		"": StateSatisfied, "       ": StateSatisfied,
-		"P1": StateNotSatisfied, "\t": StateNotSatisfied, "\u3000": StateNotSatisfied,
+	text := func(value string) TypedValue { return TypedValue{Kind: ValueText, Text: value} }
+	for _, test := range []struct {
+		value TypedValue
+		want  string
+	}{
+		{text(""), StateSatisfied}, {text("       "), StateSatisfied}, {TypedValue{Kind: ValueAbsent}, StateSatisfied},
+		{text("P1"), StateNotSatisfied}, {text("\t"), StateNotSatisfied}, {text("\u3000"), StateNotSatisfied},
 	} {
 		got, err := w.Decide("demo.item.code_blank", Rows{"demo.item": RowSet{
-			Rows: []Row{{"demo.item.code": {Kind: ValueText, Text: text}}}, Coverage: CoverageComplete,
+			Rows: []Row{{"demo.item.code": test.value}}, Coverage: CoverageComplete,
 		}})
-		if err != nil || got.State != want {
-			t.Errorf("%q: got %+v, %v; want %s", text, got, err, want)
+		if err != nil || got.State != test.want {
+			t.Errorf("%+v: got %+v, %v; want %s", test.value, got, err, test.want)
 		}
 	}
 }
