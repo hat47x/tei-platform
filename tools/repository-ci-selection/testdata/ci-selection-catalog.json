@@ -206,9 +206,10 @@
     },
     {
       "workflow": "tei-browse-read-postgres-ci.yml",
-      "pattern": "^TestAGeneratedApplicationWithoutAReaderCarriesNoScreen$|^TestTheGeneratedScreenShowsItsAnswersInARealBrowser$|^TestTheGeneratedScreenShowsRealRowsAndAnswers$",
+      "pattern": "^TestAGeneratedApplicationWithoutAReaderCarriesNoScreen$|^TestTheChosenCompositeKeyRowStaysTheSameRowFromListToDetail$|^TestTheGeneratedScreenShowsItsAnswersInARealBrowser$|^TestTheGeneratedScreenShowsRealRowsAndAnswers$",
       "tests": [
         "TestAGeneratedApplicationWithoutAReaderCarriesNoScreen",
+        "TestTheChosenCompositeKeyRowStaysTheSameRowFromListToDetail",
         "TestTheGeneratedScreenShowsItsAnswersInARealBrowser",
         "TestTheGeneratedScreenShowsRealRowsAndAnswers"
       ],
