@@ -39,7 +39,7 @@ type targetCLIArgs struct {
 	detailBindings map[string]string
 	// initialFilterPattern names the application browse pattern whose Filter
 	// initial values seed the primary reader's generated list screen. It is an
-	// unadopted Draft screen binding (#6070) and requires -reader.
+	// explicit screen binding (#6070) and requires -reader.
 	initialFilterPattern string
 	// atomic replaces the published directory as a whole, so a reader sees the
 	// atomic stages the whole generation. The destination can briefly be absent.
@@ -103,7 +103,7 @@ func targetFlagSet(args *targetCLIArgs) *flag.FlagSet {
 	fs.StringVar(&args.reader, "reader", "", "declared Contract Query SQL realization the application reads rows with; omit when only one fits")
 	fs.StringVar(&args.detailReader, "detail-reader", "", "optional second declared reader exposed under /detail; requires -reader")
 	fs.Var(&args.detailInputs, "detail-input", "detail reader input bound to a list-row Attribute as input=attribute; repeatable with -detail-reader")
-	fs.StringVar(&args.initialFilterPattern, "initial-filter-pattern", "", "Draft: application browse pattern whose Filter initial values seed the primary list screen; requires -reader")
+	fs.StringVar(&args.initialFilterPattern, "initial-filter-pattern", "", "application browse pattern whose Filter initial values seed the primary list screen; requires -reader")
 	fs.BoolVar(&args.atomic, "atomic", false, "replace the whole generated-only directory; unlisted files may be removed and the destination can briefly be absent")
 	fs.BoolVar(&args.noCheckout, "no-checkout", false, "do not observe the checkout; the input record then names no commit")
 	fs.StringVar(&args.verify, "verify", "", "file of records and the answers the caller expects the built application to print; requires -build")
