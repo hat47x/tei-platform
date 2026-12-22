@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"tei/internal/application"
+	"tei/internal/core"
 	"tei/internal/syntax"
 	"tei/internal/workspace"
 )
@@ -14,7 +15,10 @@ import (
 // explicit and screen-level: only Filter.Parameter matching ReaderInput.Input
 // is used. The Query SQL realization and other consumers of the Query carry no
 // initial value and are not changed by this option.
-func bindReaderInputInitials(loaded workspace.Result, reader *Reader, patternID string) error {
+//
+// rootType follows a type alias to the type it stands for, so an alias of
+// std.date is a date here as it is everywhere else in the generation.
+func bindReaderInputInitials(loaded workspace.Result, rootType func(core.CanonicalID) core.CanonicalID, reader *Reader, patternID string) error {
 	patternID = strings.TrimSpace(patternID)
 	if patternID == "" {
 		return nil
@@ -64,6 +68,15 @@ func bindReaderInputInitials(loaded workspace.Result, reader *Reader, patternID 
 		if reader.Inputs[index].Initial != nil {
 			return fmt.Errorf("initial filter pattern %s binds reader %s input %s more than once", patternID, reader.ID, filter.Parameter)
 		}
+		// The initial value is a date, so the input it seeds has to be declared
+		// std.date, or an alias of it, by the Contract Query this reader realizes.
+		declared, ok := contractQueryInputType(loaded, reader, filter.Parameter)
+		if !ok {
+			return fmt.Errorf("initial filter pattern %s filter %s names reader %s input %s, whose declared type the workspace does not resolve", patternID, filter.Attribute, reader.ID, filter.Parameter)
+		}
+		if rootType(declared) != "std.date" {
+			return fmt.Errorf("initial filter pattern %s filter %s names reader %s input %s, declared %s; an initial date needs a std.date input", patternID, filter.Attribute, reader.ID, filter.Parameter, declared)
+		}
 		// The Filter owns the initial value; the generated reader only takes a
 		// copy for the screen's display. The Query mapping is not changed.
 		reader.Inputs[index].Initial = filter.Initial
@@ -73,6 +86,33 @@ func bindReaderInputInitials(loaded workspace.Result, reader *Reader, patternID 
 		return fmt.Errorf("initial filter pattern %s declares no Filter initial values", patternID)
 	}
 	return nil
+}
+
+// contractQueryInputType returns the type the reader's Contract Query declares
+// for the named input. It reports false when the workspace declares no such
+// input or declares no type for it.
+func contractQueryInputType(loaded workspace.Result, reader *Reader, name string) (core.CanonicalID, bool) {
+	for _, database := range loaded.World.Databases {
+		if database.ID != reader.Database {
+			continue
+		}
+		for _, contract := range database.Contracts {
+			if contract.ID != reader.Contract {
+				continue
+			}
+			for _, query := range contract.Queries {
+				if query.Name != reader.Query {
+					continue
+				}
+				for _, input := range query.Inputs {
+					if string(input.Name) == name {
+						return input.Type, input.Type != ""
+					}
+				}
+			}
+		}
+	}
+	return "", false
 }
 
 // validateReaderInputInitials checks the two Settings an input's Draft initial

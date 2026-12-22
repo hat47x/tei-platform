@@ -1228,7 +1228,7 @@ func Generate(opts Options) (Application, error) {
 	// The Filter owns the initial value. A caller that wants the generated list
 	// screen to use it names that Application Pattern explicitly; the reader's
 	// Query SQL realization and every other consumer remain untouched.
-	if err := bindReaderInputInitials(loaded, reader, opts.InitialFilterPattern); err != nil {
+	if err := bindReaderInputInitials(loaded, resources.rootType, reader, opts.InitialFilterPattern); err != nil {
 		return Application{}, err
 	}
 	if err := validateReaderInputInitials(loaded, reader); err != nil {

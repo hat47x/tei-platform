@@ -94,6 +94,105 @@ ORDER BY o.ordered_on DESC, o.order_id ASC
 	return root
 }
 
+// replaceOnce rewrites the single occurrence of old in one Workspace file.
+func replaceOnce(t *testing.T, path, old, replacement string) {
+	t.Helper()
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(content), old) != 1 {
+		t.Fatalf("%s does not hold %q exactly once:\n%s", path, old, content)
+	}
+	if err := os.WriteFile(path, []byte(strings.Replace(string(content), old, replacement, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The screen offers a date for a Filter initial, so generation refuses a
+// Contract Query input that is not declared std.date. No database is needed:
+// the refusal is decided from the declarations.
+func TestGenerateRefusesAFilterInitialOnANonDateInput(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		mutate   func(t *testing.T, root string)
+		input    string
+		declared string
+	}{
+		{"integer Contract input", func(t *testing.T, root string) {
+			replaceOnce(t, filepath.Join(root, "databases", "sales-core", "contracts", "order.tei"),
+				"input from type std.date", "input from type std.integer")
+		}, "from", "std.integer"},
+		{"text throughout on an external_id eq filter", func(t *testing.T, root string) {
+			database := filepath.Join(root, "databases", "sales-core")
+			application := filepath.Join(root, "applications", "order-entry")
+			replaceOnce(t, filepath.Join(database, "contracts", "order.tei"),
+				"input from type std.date", "input external type std.text")
+			replaceOnce(t, filepath.Join(database, "query-realizations", "order-find-open.tei"),
+				"input from -> from", "input external -> external")
+			replaceOnce(t, filepath.Join(database, "query-realizations", "order-find-open.sql"),
+				"o.ordered_on >= :from", "o.external_id = :external")
+			replaceOnce(t, filepath.Join(application, "queries", "find_open.tei"),
+				"input from std.date", "input external std.text")
+			replaceOnce(t, filepath.Join(application, "queries", "find_open.sql"),
+				"o.ordered_on >= :from", "o.external_id = :external")
+			replaceOnce(t, filepath.Join(application, "patterns", "find-open.tei"),
+				"filter sales.order.ordered_on { ge } parameter from",
+				"filter sales.order.external_id { eq } parameter external")
+		}, "external", "std.text"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := defaultFromSettingsWorkspace(t)
+			tc.mutate(t, root)
+			_, err := targetgen.Generate(targetgen.Options{
+				Root:                 root,
+				ReaderID:             "sales_core/sales_core.order/find_open/sql/postgres",
+				InitialFilterPattern: "order_entry.find_open",
+			})
+			if err == nil {
+				t.Fatalf("a date initial on a %s input was generated", tc.declared)
+			}
+			for _, want := range []string{
+				"order_entry.find_open",
+				"sales_core/sales_core.order/find_open/sql/postgres",
+				"input " + tc.input + ", declared " + tc.declared,
+			} {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("the refusal does not name %q: %v", want, err)
+				}
+			}
+		})
+	}
+}
+
+// An alias of std.date is still a date: the same type used consistently by the
+// Attribute, the Contract Query and the application Query keeps its initial.
+func TestGenerateAcceptsAFilterInitialOnAnAliasOfDate(t *testing.T) {
+	root := defaultFromSettingsWorkspace(t)
+	semantic := filepath.Join(root, "semantic", "sales", "order.tei")
+	replaceOnce(t, semantic, "type OrderStatus from std.code\n",
+		"type OrderStatus from std.code\ntype OrderDay from std.date\n")
+	replaceOnce(t, semantic, "attribute orderedOn type std.date", "attribute orderedOn type sales.order_day")
+	replaceOnce(t, filepath.Join(root, "databases", "sales-core", "contracts", "order.tei"),
+		"input from type std.date", "input from type sales.order_day")
+	// The reference header-detail binding passes the same Attribute.
+	replaceOnce(t, filepath.Join(root, "databases", "sales-core", "contracts", "order-line.tei"),
+		"input ordered_on type std.date", "input ordered_on type sales.order_day")
+	replaceOnce(t, filepath.Join(root, "applications", "order-entry", "queries", "find_open.tei"),
+		"input from std.date", "input from sales.order_day")
+	app, err := targetgen.Generate(targetgen.Options{
+		Root:                 root,
+		ReaderID:             "sales_core/sales_core.order/find_open/sql/postgres",
+		InitialFilterPattern: "order_entry.find_open",
+	})
+	if err != nil {
+		t.Fatalf("an initial on an alias of std.date was refused: %v", err)
+	}
+	if !strings.Contains(generatedFile(t, app, "reader.go"), `DateSetting: "businessDate"`) {
+		t.Fatal("the alias input lost its initial value")
+	}
+}
+
 // envWithout returns a copy of environ with the named variables removed, so a
 // missing-setting case is not accidentally satisfied by the developer's shell.
 func envWithout(environ []string, names ...string) []string {
