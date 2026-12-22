@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"tei/internal/core"
+	"tei/internal/database"
+	"tei/internal/database/persistence"
 	"tei/internal/driver"
 	"tei/internal/driver/queryresult"
 	postgresquery "tei/internal/driver/queryruntime/postgres"
@@ -47,10 +49,9 @@ type referenceRead struct {
 	// Keys is the complete key mapping the Pattern declared. Nothing is added
 	// from the target's primary or candidate keys.
 	Keys []referenceKeyRead `json:"keys"`
-	// KeyBasis says what the Workspace's persistence declares about the target
-	// attributes the key reaches: "primary-key", "unique-constraint" or
-	// "undeclared". It is reported, not required: the declared result
-	// cardinality decides what a read may return.
+	// KeyBasis names the persistence declaration that makes the target
+	// attributes the key reaches unique: "primary-key", "unique-constraint" or
+	// "unique-index". A read without one is refused before connecting.
 	KeyBasis string `json:"keyBasis"`
 	// ResultCardinality is the declared result cardinality the row count was
 	// checked against: one is exactly one row, zero-or-one is none or one.
@@ -60,7 +61,7 @@ type referenceRead struct {
 	Note              string           `json:"note"`
 }
 
-const referenceReadNote = "this answers the declared Contract Query for the given selection values; it is not a call made from a screen selection and does not establish the one-row guarantee of a generated program"
+const referenceReadNote = "this answers the declared Contract Query for the given selection values; it is not a call made from a screen selection and does not establish the one-row guarantee of a generated program; application rules are not evaluated by this read"
 
 // readReferenceRows runs one reference Pattern's Contract Query through the
 // Environment binding, inside a server-enforced read-only transaction, with the
@@ -68,8 +69,9 @@ const referenceReadNote = "this answers the declared Contract Query for the give
 //
 // Everything that needs no database is refused before the connection is
 // opened: a Relation with no key, an -input that is missing or not a key, a
-// key the Pattern's Contract Query binding leaves unbound, and an Environment
-// that does not bind the datasource. The result row count is checked by the
+// Query whose result is many, key target attributes that no declared
+// uniqueness covers, a key the Pattern's Contract Query binding leaves
+// unbound, and an Environment that does not bind the datasource. The result row count is checked by the
 // existing driver against the Query's declared cardinality; a violation is
 // returned as an error, never narrowed to the first row.
 func readReferenceRows(world ir.World, appID, patternID, envID core.CanonicalID, inputs map[string]string) (referenceRead, error) {
@@ -105,6 +107,14 @@ func readReferenceRows(world ir.World, appID, patternID, envID core.CanonicalID,
 		}
 	}
 	prepared0, err := resolver.ResolveReferenceContractQuery(appID, patternID)
+	if err != nil {
+		return referenceRead{}, err
+	}
+	// This entry reads one row. The set reference contract itself is unchanged.
+	if prepared0.Query.ResultCardinality == database.QueryResultMany {
+		return referenceRead{}, fmt.Errorf("reference Pattern %s: Query %s declares result many; tei view reads one row and requires one or zero-or-one (the set reference contract is unchanged)", patternID, prepared0.Invocation.Query)
+	}
+	keyBasis, err := referenceKeyBasis(world, prepared0.Database.ID, resolution.Relation.Target.ID, relation)
 	if err != nil {
 		return referenceRead{}, err
 	}
@@ -204,7 +214,7 @@ func readReferenceRows(world ir.World, appID, patternID, envID core.CanonicalID,
 		Relation:          relation.ID,
 		Contract:          target.Contract.ID,
 		Query:             target.Invocation.Query,
-		KeyBasis:          referenceKeyBasis(world, target.Database.ID, resolution.Relation.Target.ID, relation.Keys),
+		KeyBasis:          keyBasis,
 		ResultCardinality: string(target.Query.ResultCardinality),
 		Rows:              make([]map[string]any, 0, len(execution.Execution.Result.Rows)),
 		Note:              referenceReadNote,
@@ -227,37 +237,42 @@ func readReferenceRows(world ir.World, appID, patternID, envID core.CanonicalID,
 	return result, nil
 }
 
-// referenceKeyBasis reports whether the target attributes the key reaches are
-// the persistence's primary key, a declared unique constraint, or neither. The
-// comparison is on the set of attributes, so a partial key is not a basis.
-func referenceKeyBasis(world ir.World, databaseID, dataID core.CanonicalID, keys []semantic.RelationKey) string {
-	want := make([]string, 0, len(keys))
-	for _, key := range keys {
-		want = append(want, string(key.TargetAttribute))
+// referenceKeyBasis requires every mapping of the target Data in the Database
+// to declare a unique attribute set contained in the key's target attributes,
+// so the key identifies at most one row. Nothing is completed from those
+// declarations; they are only checked. The reported basis is that of the first
+// mapping.
+func referenceKeyBasis(world ir.World, databaseID, dataID core.CanonicalID, relation semantic.Relation) (string, error) {
+	targets := make([]string, 0, len(relation.Keys))
+	reached := map[core.CanonicalID]bool{}
+	for _, key := range relation.Keys {
+		targets = append(targets, string(key.TargetAttribute))
+		reached[key.TargetAttribute] = true
 	}
-	sort.Strings(want)
-	same := func(attributes []core.CanonicalID) bool {
-		have := make([]string, 0, len(attributes))
-		for _, attribute := range attributes {
-			have = append(have, string(attribute))
-		}
-		sort.Strings(have)
-		return slices.Equal(want, have)
-	}
+	basis := ""
 	for _, mapping := range world.Persistence {
 		if mapping.Database != databaseID || mapping.SemanticData != dataID {
 			continue
 		}
-		if same(mapping.PrimaryKey) {
-			return "primary-key"
+		sets := mapping.UniqueAttributeSets()
+		i := slices.IndexFunc(sets, func(set persistence.UniqueAttributeSet) bool {
+			return !slices.ContainsFunc(set.Attributes, func(a core.CanonicalID) bool { return !reached[a] })
+		})
+		if i < 0 {
+			basis = ""
+			break
 		}
-		for _, unique := range mapping.UniqueConstraints {
-			if same(unique.Attributes) {
-				return "unique-constraint"
-			}
+		if basis == "" {
+			basis = sets[i].Kind
 		}
 	}
-	return "undeclared"
+	if basis == "" {
+		return "", fmt.Errorf(
+			"Relation %s cannot resolve one row: its key target attributes (%s) are not declared unique; every persistence mapping of %s in database %s must declare a primary key, unique constraint or unconditional attribute-only unique index whose attributes are all among them",
+			relation.ID, strings.Join(targets, ", "), dataID, databaseID,
+		)
+	}
+	return basis, nil
 }
 
 func writeReferenceReadText(out io.Writer, read referenceRead) (int, error) {

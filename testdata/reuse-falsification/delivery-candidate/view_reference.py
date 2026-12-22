@@ -147,19 +147,13 @@ def run(name):
         q, cols = make_table(d, name)
         tag = "S1 一意な代替キー" if unique else "S2 一意でない代替キー"
         res = fill(q, cols, name, [(k1, "X-1", "Hanako"), (k2, "X-2", "Hanako")])
-        rc, got = view(d, name, {src_alt: "X-1"})
-        basis = "unique-constraint" if unique else "undeclared"
-        say("TEI-VIEW", rc == 0 and expect_row(got, c["base"][0], k1) and got["keyBasis"] == basis, f"{name}/{tag}: 代替キー X-1 -> 1行、key basis {basis}")
+        rc, got = view(d, name, {src_alt: "X-1"}, no_dsn=not unique)
         if unique:
+            say("TEI-VIEW", rc == 0 and expect_row(got, c["base"][0], k1) and got["keyBasis"] == "unique-constraint", f"{name}/{tag}: 代替キー X-1 -> 1行、key basis unique-constraint")
             dup = insert(q, cols, **{c["base"][0]: "Z-9", c["alt"][0]: "X-1"})
             say("TEI-VIEW", not dup[0] and "unique" in dup[1].lower(), f"{name}/{tag}: 代替キーの重複は UNIQUE 制約で作れない（複数件になりえない根拠）")
         else:
-            q2, cols2 = make_table(d, name, constrained=True)  # 制約はあるが代替キーには無い
-            fill(q2, cols2, name, [(k1, "X-1", "Hanako"), (k2, "X-1", "Hanako")])
-            before = digest(q2)
-            rc, m = view(d, name, {src_alt: "X-1"})
-            say("TEI-VIEW", rc == 1 and isinstance(m, str) and "oneを要求しますが、正常結果は2件" in m, f"{name}/{tag}: 代替キーが重複 -> 契約違反として拒否（実行前には止まらない。basis undeclared を報告）")
-            say("TEI-VIEW", digest(q2) == before, f"{name}/{tag}: 読取り前後で表の内容が同一")
+            say("TEI-VIEW", rc == 1 and isinstance(got, str) and "not declared unique" in got and "TEI_VIEW_PG_DSN" not in got, f"{name}/{tag}: 一意性の宣言が無い代替キー -> 接続前に拒否")
 
     # ---- S3 複合キー全成分 / S4 一部欠落 ----
     d = r.build(name, ["base", "alt"], composite_pk=True)

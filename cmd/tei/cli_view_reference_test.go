@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"tei/internal/core"
+	"tei/internal/database/persistence"
 	"tei/internal/workspace"
 )
 
@@ -68,6 +70,63 @@ func TestViewReferenceRefusesBeforeConnecting(t *testing.T) {
 	}
 }
 
+// The key must be covered by declared uniqueness, and the read is one row:
+// both are refused before connecting, and keyless or not, loading still works.
+func TestViewReferenceRequiresDeclaredUniquenessAndOneRow(t *testing.T) {
+	t.Setenv("TEI_VIEW_PG_DSN", "")
+	app, pattern, env := core.CanonicalID("sale_entry"), core.CanonicalID("sale_entry.customer_reference"), core.CanonicalID("development")
+	inputs := map[string]string{"sale.order.customer_id": "C-1"}
+	const id, name = core.CanonicalID("sale.customer.customer_id"), core.CanonicalID("sale.customer.name")
+	for label, testCase := range map[string]struct {
+		change func(*persistence.Mapping)
+		want   string
+	}{
+		"undeclared alternate key": {func(m *persistence.Mapping) { m.PrimaryKey = []core.CanonicalID{name} }, "not declared unique"},
+		"part of a composite key":  {func(m *persistence.Mapping) { m.PrimaryKey = []core.CanonicalID{id, name} }, "not declared unique"},
+		"unique constraint": {func(m *persistence.Mapping) {
+			m.PrimaryKey = []core.CanonicalID{name}
+			m.UniqueConstraints = []persistence.UniqueConstraintMapping{{Attributes: []core.CanonicalID{id}}}
+		}, "TEI_VIEW_PG_DSN"},
+		"unique index": {func(m *persistence.Mapping) {
+			m.PrimaryKey = nil
+			m.Indexes = []persistence.IndexMapping{{Unique: true, Attributes: []core.CanonicalID{id}}}
+		}, "TEI_VIEW_PG_DSN"},
+	} {
+		loaded := loadReferenceFixture(t, referenceFixture)
+		for i := range loaded.World.Persistence {
+			if loaded.World.Persistence[i].SemanticData == "sale.customer" {
+				testCase.change(&loaded.World.Persistence[i])
+			}
+		}
+		if _, err := readReferenceRows(loaded.World, app, pattern, env, inputs); err == nil || !strings.Contains(err.Error(), testCase.want) {
+			t.Errorf("%s: want %q, got %v", label, testCase.want, err)
+		}
+	}
+
+	root := referenceFixtureCopy(t)
+	contract := filepath.Join(root, "databases", "sale_core", "contracts", "customer.tei")
+	text, err := os.ReadFile(contract)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := strings.Replace(string(text), "result sale.customer one", "result sale.customer many", 1)
+	if changed == string(text) {
+		t.Fatal("the fixture contract has no result line to change")
+	}
+	if err := os.WriteFile(contract, []byte(changed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readReferenceRows(loadReferenceFixture(t, root).World, app, pattern, env, inputs); err == nil || !strings.Contains(err.Error(), "result many") {
+		t.Errorf("a many result must be refused before connecting: %v", err)
+	}
+
+	var out bytes.Buffer
+	code, err := runViewCommand([]string{"-workspace", referenceFixture, "-application", string(app), "-pattern", string(pattern), "-environment", string(env), "-input", "sale.order.customer_id=C-1", "-format", "html"}, &out)
+	if code != 2 {
+		t.Errorf("html must be refused with exit 2: code=%d err=%v out=%s", code, err, out.String())
+	}
+}
+
 // The declared result cardinality decides the read on a real PostgreSQL: one
 // row by key, a violation (none, or more than the contract allows) is an error
 // and never the first row, and the table is unchanged by the read.
@@ -82,6 +141,14 @@ func TestViewReferenceHonoursResultCardinalityOnRealPostgreSQL(t *testing.T) {
 	}
 	defer db.Close()
 	ctx := context.Background()
+	const databaseName = "tei_reference_read_e2e"
+	if os.Getenv("TEI_VIEW_PG_CONFIRM_ISOLATED") != databaseName {
+		t.Fatal("refusing to modify a database without explicit disposable database confirmation")
+	}
+	var actualName string
+	if err := db.QueryRowContext(ctx, "select current_database()").Scan(&actualName); err != nil || actualName != databaseName {
+		t.Fatalf("isolated PostgreSQL database check failed: actual=%q err=%v", actualName, err)
+	}
 	const table = "public.customers"
 	for _, statement := range []string{
 		"DROP TABLE IF EXISTS " + table,
