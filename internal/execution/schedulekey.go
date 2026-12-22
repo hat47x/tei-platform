@@ -2,7 +2,6 @@ package execution
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
@@ -101,28 +100,17 @@ func scheduleKeyFor(world ir.World, key core.CanonicalID, date time.Time, holida
 // for a missing period instead of a conflicting one. The run key would be one of
 // two different values in the second case, so it is refused rather than picked.
 func periodForKeyAttribute(world ir.World, attribute core.CanonicalID) (semantic.Period, error) {
-	var found semantic.Period
-	var claiming []core.CanonicalID
-	for _, namespace := range world.Semantics {
-		for _, period := range namespace.Periods {
-			if period.BusinessDate != attribute {
-				continue
-			}
-			found = period
-			claiming = append(claiming, period.ID)
-		}
-	}
+	claiming := businesscalendar.PeriodsForBusinessDate(world, attribute)
 	switch len(claiming) {
 	case 0:
 		return semantic.Period{}, fmt.Errorf("%w: key %s is not the business date of any declared period", ErrNoScheduleKey, attribute)
 	case 1:
-		return found, nil
+		return claiming[0], nil
 	default:
 		names := make([]string, 0, len(claiming))
-		for _, id := range claiming {
-			names = append(names, string(id))
+		for _, period := range claiming {
+			names = append(names, string(period.ID))
 		}
-		sort.Strings(names)
 		return semantic.Period{}, fmt.Errorf("%w: key %s is the business date of %d periods (%s); the run key would be one of %d different values",
 			ErrNoScheduleKey, attribute, len(names), strings.Join(names, ", "), len(names))
 	}

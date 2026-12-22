@@ -269,11 +269,53 @@ func TestTargetReaderBuildDoesNotReadTheWorkingDirectoryModule(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			// A successful build does not rule out an unused replace directive.
+			// Inspect the published module itself with Go's module parser.
+			env := append(os.Environ(), "GOFLAGS=", "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local")
+			inspect := exec.Command("go", "mod", "edit", "-json")
+			inspect.Dir, inspect.Env = received, env
+			moduleJSON, err := inspect.Output()
+			if err != nil {
+				t.Fatalf("inspect the received module: %v", err)
+			}
+			var module struct {
+				Module struct {
+					Path string
+				}
+				Require []struct {
+					Path string
+				}
+				Replace []json.RawMessage
+			}
+			if err := json.Unmarshal(moduleJSON, &module); err != nil {
+				t.Fatal(err)
+			}
+			if module.Module.Path != "example.com/generated-reader" || len(module.Replace) != 0 {
+				t.Fatalf("unexpected module path or replacement directives: %s", moduleJSON)
+			}
+			for _, req := range module.Require {
+				if req.Path == "tei" || strings.HasPrefix(req.Path, "tei/") {
+					t.Fatalf("received module requires TEI: %s", req.Path)
+				}
+			}
+			// Inspect package dependencies separately from module directives
+			// and the modules actually linked into the executable.
+			list := exec.Command("go", "list", "-mod=readonly", "-deps", ".")
+			list.Dir, list.Env = received, env
+			deps, err := list.CombinedOutput()
+			if err != nil {
+				t.Fatalf("list received package dependencies: %v\n%s", err, deps)
+			}
+			for _, dep := range strings.Fields(string(deps)) {
+				if dep == "tei" || strings.HasPrefix(dep, "tei/") {
+					t.Fatalf("received application depends on a TEI package: %s", dep)
+				}
+			}
 			// Rebuild without editing the module, using the prepared cache.
 			rebuilt := filepath.Join(t.TempDir(), "reader-rebuilt")
 			build := exec.Command("go", "build", "-mod=readonly", "-trimpath", "-o", rebuilt, ".")
 			build.Dir = received
-			build.Env = append(os.Environ(), "GOFLAGS=", "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local")
+			build.Env = env
 			if output, err := build.CombinedOutput(); err != nil {
 				t.Fatalf("rebuild the published Reader: %v\n%s", err, output)
 			}

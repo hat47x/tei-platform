@@ -19,9 +19,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"go/format"
+	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -244,6 +247,23 @@ func RunDir(root string, adapter Adapter) (Report, error) {
 	return report, nil
 }
 
+// decodeConformanceJSON accepts exactly one value, including trailing whitespace.
+func decodeConformanceJSON(r io.Reader, target any) error {
+	decoder := json.NewDecoder(r)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return err
+	}
+	var extra json.RawMessage
+	if err := decoder.Decode(&extra); err != io.EOF {
+		if err == nil {
+			return fmt.Errorf("unexpected additional JSON value")
+		}
+		return fmt.Errorf("invalid trailing JSON: %w", err)
+	}
+	return nil
+}
+
 // checkCase runs the checks one case asks for.
 func checkCase(dir string, file CaseFile, adapter Adapter) (CaseReport, error) {
 	report := CaseReport{Dir: relDir(dir), Checks: map[string]CheckResult{}}
@@ -281,9 +301,7 @@ func checkCase(dir string, file CaseFile, adapter Adapter) (CaseReport, error) {
 		return report, err
 	}
 	var examples Examples
-	decoder := json.NewDecoder(bytes.NewReader(examplesRaw))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&examples); err != nil {
+	if err := decodeConformanceJSON(bytes.NewReader(examplesRaw), &examples); err != nil {
 		return report, fmt.Errorf("%s: decode examples: %w", required.Examples, err)
 	}
 	if examples.Schema != ExamplesSchema {
@@ -297,7 +315,8 @@ func checkCase(dir string, file CaseFile, adapter Adapter) (CaseReport, error) {
 	if err != nil {
 		return report, err
 	}
-	output, genErr := adapter.Generate(design)
+	output, genErr := adapter.Generate(bytes.Clone(design))
+	output = snapshotOutput(output)
 	for _, check := range file.Checks {
 		switch check {
 		case CheckDiagnostics:
@@ -312,20 +331,31 @@ func checkCase(dir string, file CaseFile, adapter Adapter) (CaseReport, error) {
 			report.Checks[CheckExecution] = checkExecution(adapter, design, output, genErr, examples)
 		case CheckIncremental:
 			report.Checks[CheckIncremental] = checkIncremental(adapter, design, output, genErr)
-		case CheckIsolation:
-			report.Checks[CheckIsolation] = checkIsolation(dir, required, before, genErr)
 		}
 	}
-	report.Pass = len(report.Checks) != 0
-	for _, result := range report.Checks {
-		switch result.Status {
-		case StatusPass, StatusNotApplicable:
-		default:
-			// A failure and a check that did not run are both not a pass.
-			report.Pass = false
-		}
+	// Observe isolation only after every adapter invocation has finished,
+	// regardless of where the case listed the isolation check.
+	if listsCheck(file.Checks, CheckIsolation) {
+		report.Checks[CheckIsolation] = checkIsolation(dir, required, before, genErr)
 	}
+	report.Pass = checksPassed(report.Checks)
 	return report, nil
+}
+
+// checksPassed requires at least one observed success. An inapplicable check
+// does not fail an otherwise successful case, but cannot certify it alone.
+func checksPassed(checks map[string]CheckResult) bool {
+	passed := false
+	for _, result := range checks {
+		switch result.Status {
+		case StatusPass:
+			passed = true
+		case StatusNotApplicable:
+		default:
+			return false
+		}
+	}
+	return passed
 }
 
 // defaults fills the conventional file names a case may omit.
@@ -351,9 +381,7 @@ func loadCaseFile(dir string) (CaseFile, error) {
 		return CaseFile{}, err
 	}
 	var file CaseFile
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&file); err != nil {
+	if err := decodeConformanceJSON(bytes.NewReader(raw), &file); err != nil {
 		return CaseFile{}, fmt.Errorf("decode case.json: %w", err)
 	}
 	if file.Schema != CaseSchema {
@@ -435,9 +463,7 @@ func loadDiagnostics(path string) ([]Diagnostic, error) {
 			continue
 		}
 		var one Diagnostic
-		decoder := json.NewDecoder(strings.NewReader(line))
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&one); err != nil {
+		if err := decodeConformanceJSON(strings.NewReader(line), &one); err != nil {
 			return nil, fmt.Errorf("diagnostics line %q: %w", line, err)
 		}
 		diagnostics = append(diagnostics, one)
@@ -448,7 +474,7 @@ func loadDiagnostics(path string) ([]Diagnostic, error) {
 // snapshotInputs hashes the case's input files before the generator runs, so
 // the isolation check can report a generator that changed them.
 func snapshotInputs(dir string, file CaseFile) (map[string]string, error) {
-	paths := []string{file.Design, file.Examples, file.Diagnostics, filepath.ToSlash(file.Expected)}
+	paths := []string{"case.json", file.Design, file.Examples, file.Diagnostics, filepath.ToSlash(file.Expected)}
 	hashes := map[string]string{}
 	for _, path := range paths {
 		abs := filepath.Join(dir, filepath.FromSlash(path))
@@ -563,7 +589,8 @@ func checkDeterminism(adapter Adapter, design []byte, first Output, firstErr err
 	if firstErr != nil {
 		return CheckResult{Status: StatusFail, Detail: "the first generation did not produce output: " + firstErr.Error()}
 	}
-	second, err := adapter.Generate(design)
+	first = snapshotOutput(first)
+	second, err := adapter.Generate(bytes.Clone(design))
 	if err != nil {
 		return CheckResult{Status: StatusFail, Detail: "the second generation did not produce output: " + err.Error()}
 	}
@@ -587,14 +614,23 @@ func checkDeterminism(adapter Adapter, design []byte, first Output, firstErr err
 
 // checkFormatting requires every generated .go file to be gofmt output and
 // formatting it twice to be a no-op.
+//
+// gofmt is Go's formatter, so this check is only about Go. An output that holds
+// no .go file is not-applicable rather than a pass: a C or another-language
+// generator would otherwise receive a passing "formatting" receipt for
+// something this kit never looked at. The report names the files it did not
+// judge, so a caller can tell a formatting claim from an unchecked one.
 func checkFormatting(output Output, genErr error) CheckResult {
 	if genErr != nil {
 		return CheckResult{Status: StatusFail, Detail: "the generator did not produce output: " + genErr.Error()}
 	}
+	goFiles, otherFiles := 0, 0
 	for _, file := range sortedFiles(output.Files) {
 		if !strings.HasSuffix(file.Path, ".go") {
+			otherFiles++
 			continue
 		}
+		goFiles++
 		formatted, err := format.Source(file.Content)
 		if err != nil {
 			return CheckResult{Status: StatusFail, Detail: file.Path + " does not parse as Go: " + err.Error()}
@@ -607,6 +643,12 @@ func checkFormatting(output Output, genErr error) CheckResult {
 			return CheckResult{Status: StatusFail, Detail: file.Path + " changes when formatted a second time"}
 		}
 	}
+	if goFiles == 0 {
+		return CheckResult{Status: StatusNotApplicable, Detail: "the output holds no .go file; gofmt is the only formatter this check knows, so other targets are not judged"}
+	}
+	if otherFiles > 0 {
+		return CheckResult{Status: StatusPass, Detail: fmt.Sprintf("%d non-Go file(s) were not checked by this formatter", otherFiles)}
+	}
 	return CheckResult{Status: StatusPass}
 }
 
@@ -618,7 +660,12 @@ func checkExecution(adapter Adapter, design []byte, output Output, genErr error,
 	if len(examples.Rows) == 0 {
 		return CheckResult{Status: StatusFail, Detail: "the examples file states no row"}
 	}
-	answers, err := adapter.Execute(design, output, examples)
+	for i, row := range examples.Rows {
+		if len(row.Expect) == 0 {
+			return CheckResult{Status: StatusFail, Detail: fmt.Sprintf("example row %d (%q) states no expected answer", i+1, row.Name)}
+		}
+	}
+	answers, err := adapter.Execute(bytes.Clone(design), snapshotOutput(output), snapshotExamples(examples))
 	if err != nil {
 		return CheckResult{Status: StatusFail, Detail: "the built output did not run: " + err.Error()}
 	}
@@ -632,7 +679,8 @@ func checkExecution(adapter Adapter, design []byte, output Output, genErr error,
 		if answers[i].Name != "" && answers[i].Name != row.Name {
 			return CheckResult{Status: StatusFail, Detail: fmt.Sprintf("row %d is %q, expected %q", i+1, answers[i].Name, row.Name)}
 		}
-		for symbol, want := range row.Expect {
+		for _, symbol := range slices.Sorted(maps.Keys(row.Expect)) {
+			want := row.Expect[symbol]
 			got, ok := answers[i].Answers[symbol]
 			if !ok {
 				return CheckResult{Status: StatusFail, Detail: fmt.Sprintf("row %q printed no answer for %s", row.Name, symbol)}
@@ -654,7 +702,7 @@ func checkIncremental(adapter Adapter, design []byte, full Output, genErr error)
 	if !ok {
 		return CheckResult{Status: StatusNotApplicable, Detail: "the generator declares no incremental mode"}
 	}
-	next, err := incremental.GenerateIncremental(design, full)
+	next, err := incremental.GenerateIncremental(bytes.Clone(design), snapshotOutput(full))
 	if err != nil {
 		return CheckResult{Status: StatusFail, Detail: "the incremental generation failed: " + err.Error()}
 	}
@@ -681,13 +729,54 @@ func checkIsolation(dir string, file CaseFile, before map[string]string, genErr 
 	if len(after) != len(before) {
 		return CheckResult{Status: StatusFail, Detail: "the generator added or removed a case input"}
 	}
-	for path, hash := range before {
-		if after[path] != hash {
+	for _, path := range slices.Sorted(maps.Keys(before)) {
+		if after[path] != before[path] {
 			return CheckResult{Status: StatusFail, Detail: path + " changed during the generation"}
 		}
 	}
 	_ = genErr
 	return CheckResult{Status: StatusPass}
+}
+
+// snapshotOutput preserves the observations from a completed generation even
+// when the adapter reuses its slices or buffers on a later invocation.
+func snapshotOutput(output Output) Output {
+	output.Files = slices.Clone(output.Files)
+	for i := range output.Files {
+		output.Files[i].Content = bytes.Clone(output.Files[i].Content)
+	}
+	output.Diagnostics = slices.Clone(output.Diagnostics)
+	output.Symbols = slices.Clone(output.Symbols)
+	return output
+}
+
+// snapshotExamples separates the adapter's input from the independent expected
+// answers. A nil value is a read NULL; an absent map key is not fetched.
+func snapshotExamples(examples Examples) Examples {
+	examples.Rows = slices.Clone(examples.Rows)
+	for i := range examples.Rows {
+		row := &examples.Rows[i]
+		if row.Values != nil {
+			values := make(map[string]*string, len(row.Values))
+			for name, value := range row.Values {
+				if value == nil {
+					values[name] = nil
+					continue
+				}
+				copied := *value
+				values[name] = &copied
+			}
+			row.Values = values
+		}
+		if row.Expect != nil {
+			expect := make(map[string]string, len(row.Expect))
+			for name, answer := range row.Expect {
+				expect[name] = answer
+			}
+			row.Expect = expect
+		}
+	}
+	return examples
 }
 
 // sortedFiles returns the output's files sorted by path.

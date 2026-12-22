@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 )
 
@@ -33,14 +34,40 @@ func selectedReadOnlyFlagError(out io.Writer, command string, err error) (int, e
 	}
 }
 
+// refuseArgumentError answers an argument error the same way for every command
+// (#8509): one INVALID_ARGUMENT answer that names the offending word, and exit
+// 2. An envelope command writes that answer on standard output; a text command
+// keeps standard output empty and writes the reason to standard error, which is
+// the stream rule the CLI already follows. The C1 commands that predate the envelope
+// keep their own report schema, so their contract does not change here.
+func refuseArgumentError(command string, err error) {
+	switch command {
+	case "inspect", "inspect-rule-dependencies", "trace":
+		code, writeErr := selectedReadOnlyFlagError(os.Stdout, command, err)
+		if writeErr != nil {
+			fmt.Fprintln(os.Stderr, writeErr)
+		}
+		os.Exit(code)
+	}
+	if isResultEnvelopeCommand(command) {
+		code, writeErr := emitResult(os.Stdout, resultFailure(command, resultCodeInvalidArgument, err), 2)
+		if writeErr != nil {
+			fmt.Fprintln(os.Stderr, writeErr)
+		}
+		os.Exit(code)
+	}
+	fmt.Fprintln(os.Stderr, err)
+	os.Exit(2)
+}
+
 // selectedReadOnlyFlagAllowlist lists, per command, every flag the command
 // reads. commandCatalog advertises the same flags, and a table-driven test
 // keeps the two in agreement. `model catalog` is not listed here because it
 // parses its own arguments instead of the shared FlagSet.
 var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"plugin-inventory":             {"workspace", "world", "environment", "plugin-lock", "plugin", "diagnose"},
-	"plugin-plan":                  {"workspace", "world", "environment", "action", "plugin", "plugin-lock", "target-lock", "source-index", "package", "signature", "trusted-key", "trusted-keys", "revocations"},
-	"plugin-plan-recheck":          {"plan", "workspace", "world", "package", "plugin-lock", "target-lock", "source-index", "signature", "trusted-key", "trusted-keys", "revocations"},
+	"plugin-plan":                  {"workspace", "world", "environment", "action", "plugin", "plugin-lock", "target-lock", "source-index"},
+	"plugin-plan-recheck":          {"plan", "workspace", "world", "plugin-lock", "target-lock", "source-index"},
 	"plugin-package-sign":          {"package", "publisher", "key", "out", "signed-at"},
 	"plugin-trust-directory":       {"from", "entry", "out", "added-at"},
 	"plugin-revocation-list":       {"from", "revoked-key", "out", "revoked-at"},
@@ -63,6 +90,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 		"direction", "mode", "offset", "limit", "expected-fingerprint",
 	},
 	"workspace-files":   {"workspace"},
+	"project-index":     {"workspace", "format", "json", "trace", "recorded"},
 	"recipes":           {"workspace", "application"},
 	"settings-sheets":   {"workspace"},
 	"messages":          {"workspace"},
@@ -85,7 +113,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 		"expected-data-design-fingerprint",
 		"expected-data-design-candidate-evidence-requirement-fingerprint",
 		"expected-data-design-candidate-review-fingerprint"},
-	"adoption-plan": {"workspace", "observed", "aspect", "previous", "candidate-set"},
+	"adoption-plan": {"workspace", "observed", "aspect", "previous", "candidate-set", "format"},
 	"graph":         {"workspace", "figure", "layout", "width", "height", "padding", "declarations", "graph-op", "to-subject-kind", "to-subject-id", "direction", "depth", "max-depth", "max-paths", "nodes", "subject-kind", "subject-id", "scope", "diagram", "edit", "placement", "layout-ops", "intent"},
 	"version":       {"json"},
 	"validate":      {"workspace", "world", "json"},
@@ -96,6 +124,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"run-plan": {
 		"workspace", "run-plan", "input", "period-states", "period-state-file", "run-log",
 		"business-date", "time-zone", "holidays", "output-dsn", "lifecycle", "execute", "application", "operation-input", "store-dsn", "store-confirm", "grant-env",
+		"lookup-binding", "lookup-document", "lookup-operation", "lookup-key-template", "lookup-observed-means",
 	},
 	"plugin-lock":         {"workspace", "world", "environment", "out", "pin-generator"},
 	"plugin-resolve":      {"workspace", "world", "environment", "plugin-lock", "diagnostic-candidates"},
@@ -161,9 +190,10 @@ var repeatableFlags = map[string]map[string]bool{
 	"model search":                           {},
 	"model document-draft":                   {"section": true},
 	"business-procedure":                     {},
-	"adoption-plan":                          {"observed": true},
+	"adoption-plan":                          {"observed": true, "format": true},
 	"graph":                                  {"nodes": true},
 	"run-plan":                               {"input": true, "operation-input": true},
+	"external-call":                          {"input": true, "path-param": true, "query-param": true},
 }
 
 // validateRepeatableArguments refuses a flag that was supplied more than once
@@ -296,6 +326,7 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 		"workspace": true, "subject-kind": true, "subject-id": true,
 	},
 	"workspace-files": {"workspace": true},
+	"project-index":   {"trace": true},
 	"recipes":         {"workspace": true, "application": true},
 	"settings-sheets": {"workspace": true},
 	"messages":        {"workspace": true},
@@ -335,7 +366,7 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 	"requirements": {"workspace": true},
 	"adoption-plan": {
 		"workspace": true, "observed": true, "aspect": true, "previous": true,
-		"candidate-set": true,
+		"candidate-set": true, "format": true,
 	},
 	"graph": {
 		"workspace": true, "figure": true, "layout": true,
@@ -350,6 +381,7 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 		"workspace": true, "run-plan": true, "input": true,
 		"period-states": true, "period-state-file": true, "run-log": true,
 		"business-date": true, "time-zone": true, "holidays": true, "output-dsn": true, "lifecycle": true, "execute": true, "application": true, "operation-input": true, "store-dsn": true, "store-confirm": true, "grant-env": true,
+		"lookup-binding": true, "lookup-document": true, "lookup-operation": true, "lookup-key-template": true, "lookup-observed-means": true,
 	},
 	"plugin-lock": {"workspace": true, "environment": true, "out": true, "pin-generator": true},
 	"plugin-resolve": {

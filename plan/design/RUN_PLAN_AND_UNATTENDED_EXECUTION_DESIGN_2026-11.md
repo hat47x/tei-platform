@@ -13,7 +13,7 @@
 
 - 月次締めの技術検証用サンプル（`order-month-close-correction`）が、**P-JOB-01**（業務キーによる再開、二重起動の拒否、完了後の再実行の拒否）をサンプル側のコードで実現し、実PostgreSQLで確かめている（[サンプル11のREADME](../../reference/month-end-close-correction/README.md)、設計は[4.11節](TECH_VALIDATION_SAMPLES_2026-10.md)）。
 - 配備の実行には、所有の記録（フェンシングトークン）、`lease-policy`（`max-lifetime`・`renew-before`・`revoke-timeout`・`renewal-failure fail-closed`）、試行の記録がある（[`reference/workspace/environments/production/environment.tei`](../../reference/workspace/environments/production/environment.tei)、`cmd/tei` の `deployment-*`）。
-- 一括処理の意味上の規則（一括実行識別子、項目キー、チャンク、項目ごとの四状態、再開、取消）は副作用の設計8章にある。
+- 一括処理の意味上の規則（一括実行識別子、項目キー、チャンク、項目ごとの状態、再開、取消）は副作用の設計8章にある。**状態の数はこの文書では書かない**（8章が定める）。
 
 不足。
 
@@ -42,8 +42,8 @@ run-plan sales.monthly_close {
 | --- | --- | --- |
 | `operation` | 必須（複数可） | 順に実行する操作。操作は既存の `capability` か、操作面が導出した標準操作を指す |
 | `key` | 必須 | 実行を業務上同定する入力項目。処理日付、対象月、取引先など。実行の識別子はここから決まる |
-| `concurrency` | 任意 | `singleton`（同じ業務キーで同時に一つ）／`per-key`（キーごとに一つ）。既定は `singleton` |
-| `resume` | 任意 | `checkpoint`（項目の進捗から再開する）／`none`（途中で止まったら次回は最初から。既定）。`none` の場合は出力の冪等を別に要求する |
+| `concurrency` | 任意 | `singleton` は同じ計画の別の未完了 run を、単一 journal の観測から開始前に検査する。`per-key` と省略時は横断検査をしない。どちらも原子的な排他を保証しない |
+| `resume` | 任意 | `checkpoint` は進捗からの再開を許すが、不明な作用の再実行を許さない。`none` または省略では未完了の同じ run key を再開しない |
 | `output` | 任意 | 実行の結果として生成する出力（帳票・確認一覧）。読み取り専用の投影である |
 | `autonomy` | 任意 | `unattended` を宣言する場合だけ書く。宣言が無ければ `attended`（操作面の設計8章） |
 
@@ -74,7 +74,7 @@ fenceEpoch = 所有の世代（リースの更新ごとに増える）
 
 ## 4. 項目ごとの結果
 
-一括の結果は、件数の集計ではなく、項目ごとの記録から導出する。項目の状態は副作用の設計8章の五つ（確定した／確定しなかった／不明／対象外として飛ばした／未着手）をそのまま使う。
+一括の結果は、件数の集計ではなく、項目ごとの記録から導出する。項目の状態は**副作用の設計8章が定める語彙をそのまま使う**（この文書は数や語を列挙しない）。
 
 - `不明` の項目は、再処理の前に照会で解消する。解消しないまま再処理しない。
 - 集計（件数、金額、失敗の内訳）は、項目の記録から決定的に導出する。集計値を別に保存して正としない。
@@ -137,6 +137,28 @@ go test ./tools/reference-run-plan -count=1
 go test ./tools/reference-month-end-close-correction -count=1
 ```
 
+### 同時実行の意味と既定（#9028）
+
+[2026-12-17 の委任判断](https://github.com/hat47x/tei-platform/issues/9028#issuecomment-7802124464)に従い、実装（`internal/execution/concurrency.go`）の検査範囲と Host の排他責務を分ける。
+
+| 宣言 | 意味 | 具体例 | 保証しないこと |
+| --- | --- | --- | --- |
+| `singleton` | **計画単位の開始前検査**。同じ journal に別の未完了 run が見えれば拒否する | 9月分が未完了と記録されていると、10月分を拒否する | 二つの runner がどちらも追記前に検査すると、同じ journal でも両方が開始し得る |
+| `per-key` | **横断検査をしない**。同じキーは同じ run key になるが、キー単位の排他も提供しない | 9月分の未完了記録だけでは10月分を拒否しない | 異なるキーでも書き込み先が重なれば、並行実行が安全とはいえない |
+| 宣言なし | **横断検査をしない**（`per-key` と同じ）。契約は `not-declared` と述べ、実行で何をするかを理由に書く | 既存の計画を変えずに走らせる | 宣言なしを黙って計画全体の排他に読み替えること（所有者のレビューで却下された） |
+
+**既定値を `singleton` にしない理由**：宣言していない計画を黙って計画全体の排他に変えると、既存の計画の並行性が理由の説明なしに失われる。既定値を作るなら宣言の側（構文・検証）で明示し、契約と実行を同時に揃える。いまは「宣言なし＝検査なし」を契約が明示し、`internal/execution/concurrency_divergence_test.go` が性格づけとして固定している。
+
+**回復の手順にしないこと**：未完了の run が他のキーを止めているとき、回復は「別のキーへ振り替える」でも「履歴を消す」でもない。未完了の run を再開して完了させるか、その run の未解決の作用を照会で確定させることである。`singleton` と `resume none`（または `resume` の省略）の組では、未完了 run を `run-plan` で再開できず、別キーも開始前検査で止まり得る。新規計画では正当な回復手順がない限りこの組み合わせを避ける。既存計画を一律に検証で拒否する変更は採用しない。
+
+### 照会が問う試行（2026-12-16 の修正）
+
+未解決の作用を照会するとき、**直前の試行ではなく、実際に送出した試行**を問う。試行2が照会だけで止まった場合、直前（試行2）の受領は存在せず、未発見から「未作用」と読むと試行1が送出した仕事を再実行してしまう。ジャーナルの記録は `unresolvedAttempts`（操作→試行）を運び、`execution.ResolveFromReceipts` が `ReceiptKeys(runKey, その試行)` で照会する。この欄より前の記録では送出した試行を特定できないため、**照会は答えず停止**する（「未発見＝未作用」と読まない）。
+
+Checkpoint の存在は、それ自体では安全な再開の根拠にならない。`resume checkpoint` は再開を許す宣言であり、作用の有無は記録と照会で確かめる。
+
+排他が必要な構成では、既存 Host・DB・スケジューラが開始判定から業務作用の確定までを適切な範囲で保護する。通常の cron との接続例は [cron-run-plan](../../examples/cron-run-plan/README.md) を参照（事前判定のみ）。
+
 **注（2026-12-13 実測）**: 上の4つのうち `go run ./cmd/tei validate -workspace reference/run-plan/workspace` と `go test ./tools/reference-run-plan -count=1` は**計画時の名前**で、`git log --all -- <path>` が0件——リポジトリの履歴に存在しない。現在の実装で同じ検証をする入口は `go test ./internal/validation -run 'RunPlan' -count=1`と `tei run-plan`（実装状況の「実行計画（意味の宣言）」の行）。設計文書としての記録は残し、実行できる入口をここに併記する。
 
 ## 8. 作業分解
@@ -146,7 +168,7 @@ go test ./tools/reference-month-end-close-correction -count=1
 | W1 | `run-plan` の構文と意味モデル | `internal/syntax/run_plan.go`（新規）、`parser.go`、`internal/semantic/`、`internal/ir/` | 正負の構文試験。`key` が入力に存在するかの検査 | M |
 | W2 | 実行の同定と再開の規則 | `internal/validation/run_plan.go`（新規）、`internal/operations/` | `singleton`／`per-key`、完了後の拒否、`resume` の整合の正負試験 | M |
 | W3 | 自律区分の判定 | `internal/operations/surface.go`（操作面の設計の導出規則を拡張） | 8章の四条件を満たさない `unattended` を拒否する試験 | S |
-| W4 | 項目の記録と集計の導出 | `tools/reference-run-plan/`（新規） | 五状態の記録から集計が決定的に出る。`不明` の扱いを固定 | M |
+| W4 | 項目の記録と集計の導出 | `tools/reference-run-plan/`（新規） | 項目の状態の記録から集計が決定的に出る。`不明` の扱いは副作用の設計8章に従う | M |
 | W5 | 出力の決定性 | 同上 | 同じ三つから同じバイト列。二回生成の照合試験 | S |
 | W6 | 所有の記録との接続 | `internal/deployment/`（既存）と #2146 の実装 | `fenceEpoch` の不一致で書込みが止まる結合試験 | M |
 | W7 | 受入用の作業領域 | `reference/run-plan/workspace/`（新規） | N-1130-01〜05 を一か所で再現できる | S |
@@ -190,7 +212,7 @@ run-plan monthly_close {
 ```
 
 - `operation` は複数回書ける（宣言順に実行）。`key` も複数回書ける（複数の入力で実行を同定する）。
-- `concurrency`・`resume`・`autonomy` は省略できる（省略時は操作面の既定 `attended`、同時実行は `singleton`、再開は `none`）。
+- `concurrency`・`resume`・`autonomy` は省略できる。省略時は同時実行の横断検査をせず、未完了の同じ run key を再開せず、自律区分は `attended` と同じ停止条件で扱う。
 - 識別子は名前空間に属する（`monthly_close` は `sales.monthly_close` として解決）。
 
 **検証**（`internal/validation/runplan.go`）
@@ -448,7 +470,7 @@ run-plan sales.monthly_close operations sales.close key sales.period.month concu
 | 手動（人・CLI） | 呼び出し元が与える key（`-input`） | 与えた値の組 | 誰が押してよいか（権限の所有者） |
 | スケジュール（Host・cron・運用者） | 業務日付から導いた key（`-business-date`） | 暦と期間で決まる実行 | いつ発火するか、欠損時刻の補正、キャッチアップ（第2章の非目標） |
 | イベント（データ変化・外部通知） | **イベントが運ぶ業務キー** | そのキーが指す実行 | 配送の保証、順序、重複の排除（イベント側の Owner） |
-| バッチ（一括） | **バッチ識別子＋項目キー** | バッチの一項目 | 項目ごとの四状態の判定（副作用の設計8章） |
+| バッチ（一括） | **バッチ識別子＋項目キー** | バッチの一項目 | 項目ごとの状態の判定（副作用の設計8章） |
 
 **イベント起動で変わらないこと**（既存の規則がそのまま効きます）:
 

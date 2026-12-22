@@ -314,14 +314,14 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 	}
 	firstHeaders, firstRows := screenTable(t, firstPage)
 	if !reflect.DeepEqual(firstHeaders, []string{
-		"row number", "stock.stock_item.on_hand", "stock.stock_item.on_hand_non_negative",
+		"stock.stock_item.stock_item_id", "row number", "stock.stock_item.on_hand", "stock.stock_item.on_hand_non_negative",
 	}) {
 		t.Fatalf("the first screen's columns are %v", firstHeaders)
 	}
 	if !reflect.DeepEqual(firstRows, [][]string{
-		{"1", "120", "satisfied"},
-		{"2", "0", "satisfied"},
-		{"3", "-15", "not-satisfied"},
+		{"11", "1", "120", "satisfied"},
+		{"12", "2", "0", "satisfied"},
+		{"13", "3", "-15", "not-satisfied"},
 	}) {
 		t.Fatalf("the first screen's rows are %v", firstRows)
 	}
@@ -423,7 +423,7 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 	}
 	secondHeaders, secondRows := screenTable(t, secondServer.get(t, "/?warehouse_id=1"))
 	if !reflect.DeepEqual(secondHeaders, []string{
-		"row number", "stock.stock_item.on_hand", "stock.stock_item.reserved",
+		"stock.stock_item.stock_item_id", "row number", "stock.stock_item.on_hand", "stock.stock_item.reserved",
 		"stock.stock_item.on_hand_non_negative", "stock.stock_item.reserved_non_negative",
 	}) {
 		t.Fatalf("the regenerated screen's columns are %v", secondHeaders)
@@ -431,9 +431,9 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 	// The regenerated screen must show every answer in its own rule's cell:
 	// row 2 carries the only not-satisfied answer, and it is the added rule's.
 	if !reflect.DeepEqual(secondRows, [][]string{
-		{"1", "120", "20", "satisfied", "satisfied"},
-		{"2", "0", "-5", "satisfied", "not-satisfied"},
-		{"3", "-15", "0", "not-satisfied", "satisfied"},
+		{"11", "1", "120", "20", "satisfied", "satisfied"},
+		{"12", "2", "0", "-5", "satisfied", "not-satisfied"},
+		{"13", "3", "-15", "0", "not-satisfied", "satisfied"},
 	}) {
 		t.Fatalf("the regenerated screen's rows are %v", secondRows)
 	}
@@ -522,7 +522,7 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 	}
 	atMostHeaders, atMostRows := screenTable(t, atMostServer.get(t, "/?warehouse_id=1"))
 	if !reflect.DeepEqual(atMostHeaders, []string{
-		"row number", "stock.stock_item.on_hand", "stock.stock_item.reserved",
+		"stock.stock_item.stock_item_id", "row number", "stock.stock_item.on_hand", "stock.stock_item.reserved",
 		"stock.stock_item.on_hand_non_negative", "stock.stock_item.reserved_at_most_on_hand",
 		"stock.stock_item.reserved_non_negative",
 	}) {
@@ -532,9 +532,9 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 	// counterexample (0 is not at most -15) in the comparison rule's own cell.
 	// The rule columns follow the generation's rule order (sorted by ID).
 	if !reflect.DeepEqual(atMostRows, [][]string{
-		{"1", "120", "20", "satisfied", "satisfied", "satisfied"},
-		{"2", "0", "-5", "satisfied", "satisfied", "not-satisfied"},
-		{"3", "-15", "0", "not-satisfied", "not-satisfied", "satisfied"},
+		{"11", "1", "120", "20", "satisfied", "satisfied", "satisfied"},
+		{"12", "2", "0", "-5", "satisfied", "satisfied", "not-satisfied"},
+		{"13", "3", "-15", "0", "not-satisfied", "not-satisfied", "satisfied"},
 	}) {
 		t.Fatalf("the comparison screen's rows are %v", atMostRows)
 	}
@@ -627,16 +627,16 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 	// on_hand_at_least_reserved < on_hand_non_negative < reserved_at_most_on_hand
 	// < reserved_non_negative.
 	if !reflect.DeepEqual(atLeastHeaders, []string{
-		"row number", "stock.stock_item.on_hand", "stock.stock_item.reserved",
+		"stock.stock_item.stock_item_id", "row number", "stock.stock_item.on_hand", "stock.stock_item.reserved",
 		"stock.stock_item.on_hand_at_least_reserved", "stock.stock_item.on_hand_non_negative",
 		"stock.stock_item.reserved_at_most_on_hand", "stock.stock_item.reserved_non_negative",
 	}) {
 		t.Fatalf("the at-least screen's columns are %v", atLeastHeaders)
 	}
 	if !reflect.DeepEqual(atLeastRows, [][]string{
-		{"1", "120", "20", "satisfied", "satisfied", "satisfied", "satisfied"},
-		{"2", "0", "-5", "satisfied", "satisfied", "satisfied", "not-satisfied"},
-		{"3", "-15", "0", "not-satisfied", "not-satisfied", "not-satisfied", "satisfied"},
+		{"11", "1", "120", "20", "satisfied", "satisfied", "satisfied", "satisfied"},
+		{"12", "2", "0", "-5", "satisfied", "satisfied", "satisfied", "not-satisfied"},
+		{"13", "3", "-15", "0", "not-satisfied", "not-satisfied", "not-satisfied", "satisfied"},
 	}) {
 		t.Fatalf("the at-least screen's rows are %v", atLeastRows)
 	}
@@ -700,9 +700,9 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 		t.Fatalf("the Query change altered the screen's columns: %v", thirdHeaders)
 	}
 	if !reflect.DeepEqual(thirdRows, [][]string{
-		{"1", "-15", "0", "not-satisfied", "satisfied"},
-		{"2", "0", "-5", "satisfied", "not-satisfied"},
-		{"3", "120", "20", "satisfied", "satisfied"},
+		{"13", "1", "-15", "0", "not-satisfied", "satisfied"},
+		{"12", "2", "0", "-5", "satisfied", "not-satisfied"},
+		{"11", "3", "120", "20", "satisfied", "satisfied"},
 	}) {
 		t.Fatalf("the screen after the Query change shows %v", thirdRows)
 	}
@@ -909,6 +909,13 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 			t.Fatalf("stock item %s on_hand_at_least_reorder_point=%q, expected %q", key, got, answer)
 		}
 	}
+	// The undecided row states why, and the sentence names the attribute the
+	// comparison could not read. Item 12 holds NULL for reorder_point, which is
+	// a value that is absent rather than one that was never fetched.
+	const wantReorderReason = "value-null (attribute stock.stock_item.reorder_point)"
+	if got := reorderReport.Result.PerRowUndecided["12"]["stock.stock_item.on_hand_at_least_reorder_point"]; got != wantReorderReason {
+		t.Fatalf("the view's row reason is %q, expected %q", got, wantReorderReason)
+	}
 
 	reorder := generateTarget(t, cli, workspace, filepath.Join(t.TempDir(), "reorder"), "example.com/stockcycle",
 		"stock.stock_item.on_hand_non_negative", "stock.stock_item.on_hand_at_least_reorder_point")
@@ -932,9 +939,36 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 	if !reflect.DeepEqual(reorderAnswers, wantReorderAnswers) {
 		t.Fatalf("the reorder point answers are %v, hand-written %v", reorderAnswers, wantReorderAnswers)
 	}
+	// The generated application reports the same reason for the same row. The
+	// answers array keeps its shape for callers that only need the answer;
+	// `reasons=1` adds the reasons beside them.
+	var reorderDetail struct {
+		Coverage string              `json:"coverage"`
+		Answers  []map[string]string `json:"answers"`
+		Reasons  []map[string]string `json:"reasons"`
+	}
+	if err := json.Unmarshal([]byte(reorderServer.get(t, "/read?warehouse_id=1&reasons=1")), &reorderDetail); err != nil {
+		t.Fatalf("the generated reason response is not JSON: %v", err)
+	}
+	if reorderDetail.Coverage != "complete" {
+		t.Fatalf("the generated read is %q, expected complete", reorderDetail.Coverage)
+	}
+	if !reflect.DeepEqual(reorderDetail.Answers, wantReorderAnswers) {
+		t.Fatalf("the generated reason response answers are %v, hand-written %v", reorderDetail.Answers, wantReorderAnswers)
+	}
+	if got := reorderDetail.Reasons[1]["stock.stock_item.on_hand_at_least_reorder_point"]; got != wantReorderReason {
+		t.Fatalf("the generated row reason is %q, expected %q", got, wantReorderReason)
+	}
+	for _, row := range []int{0, 2} {
+		for rule, reason := range reorderDetail.Reasons[row] {
+			if reason != "" {
+				t.Fatalf("decided row %d carries the reason %q for %s", row, reason, rule)
+			}
+		}
+	}
 	reorderHeaders, reorderRows := screenTable(t, reorderServer.get(t, "/?warehouse_id=1"))
 	if !reflect.DeepEqual(reorderHeaders, []string{
-		"row number", "stock.stock_item.on_hand", "stock.stock_item.reorder_point",
+		"stock.stock_item.stock_item_id", "row number", "stock.stock_item.on_hand", "stock.stock_item.reorder_point",
 		"stock.stock_item.on_hand_at_least_reorder_point", "stock.stock_item.on_hand_non_negative",
 	}) {
 		t.Fatalf("the reorder point screen's columns are %v", reorderHeaders)
@@ -942,11 +976,15 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 	// A value that the database returned as NULL is shown as NULL and makes
 	// the comparison undecided; it is not read as zero.
 	if !reflect.DeepEqual(reorderRows, [][]string{
-		{"1", "-15", "-20", "satisfied", "not-satisfied"},
-		{"2", "0", "NULL", "undecided", "satisfied"},
-		{"3", "120", "10", "satisfied", "satisfied"},
+		{"13", "1", "-15", "-20", "satisfied", "not-satisfied"},
+		{"12", "2", "0", "NULL", "undecided", "satisfied"},
+		{"11", "3", "120", "10", "satisfied", "satisfied"},
 	}) {
 		t.Fatalf("the reorder point screen's rows are %v", reorderRows)
+	}
+	reorderPage := reorderServer.get(t, "/?warehouse_id=1")
+	if !strings.Contains(reorderPage, `<td class="reason">`+wantReorderReason+`</td>`) {
+		t.Fatalf("the screen does not state the undecided row's reason:\n%s", reorderPage)
 	}
 	reorderServer.stop()
 
@@ -1057,10 +1095,10 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 	}
 	if partialBody.Coverage != "partial" ||
 		partialBody.Answers["stock.warehouse.stock.sku_unique"] != "undecided" ||
-		partialBody.Reasons["stock.warehouse.stock.sku_unique"] != "relation-partially-read" {
+		partialBody.Reasons["stock.warehouse.stock.sku_unique"] != "relation-partially-read (relation stock.warehouse.stock / attribute stock.stock_item.sku)" {
 		t.Fatalf("a partly read relation did not stay undecided with its reason: %s", rawPartial)
 	}
-	if !strings.Contains(partialPage, `<td>stock.warehouse.stock.sku_unique</td><td class="answer-undecided">undecided</td><td>relation-partially-read</td>`) {
+	if !strings.Contains(partialPage, `<td>stock.warehouse.stock.sku_unique</td><td class="answer-undecided">undecided</td><td>relation-partially-read (relation stock.warehouse.stock / attribute stock.stock_item.sku)</td>`) {
 		t.Fatalf("the screen does not show the undecided relation answer and its reason in cells:\n%s", partialPage)
 	}
 	relationServer.stop()
@@ -1332,6 +1370,98 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 		t.Fatalf("the screen does not show the some-row answer in its own cell:\n%s", rowSetPage)
 	}
 	rowSetServer.stop()
+
+	// A relation whose storage is not declared: nothing says how the rows are
+	// stored, so the read is `unestablished` rather than `partial`. The
+	// relation-unique rule is withdrawn with the declaration (the evaluator
+	// refuses a relation-unique answer whose coverage it cannot establish),
+	// and the row-set comparisons stay: they answer from the rows that were
+	// read and report the same word the view does.
+	storagePath := filepath.Join(workspace, "databases", "stock-core", "relation-storage", "warehouse-stock.tei")
+	if err := os.Remove(storagePath); err != nil {
+		t.Fatalf("cannot remove the relation storage declaration: %v", err)
+	}
+	unestablishedApplication, err := os.ReadFile(applicationPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unregistered := strings.Replace(string(unestablishedApplication),
+		"    uses validation stock.warehouse.stock.sku_unique\n", "", 1)
+	if unregistered == string(unestablishedApplication) {
+		t.Fatal("the Application did not carry the relation-unique registration the unestablished read withdraws")
+	}
+	if err := writeFile(applicationPath, unregistered); err != nil {
+		t.Fatal(err)
+	}
+	if validated := runCLIWithEnv(t, cli, nil, "validate", "-workspace", workspace); validated.code != 0 {
+		t.Fatalf("the Workspace without a storage declaration did not validate: code=%d stdout=%s stderr=%s",
+			validated.code, validated.stdout, validated.stderr)
+	}
+	unestablishedView := runCLIWithEnv(t, cli, nil,
+		"view", "-workspace", workspace,
+		"-application", "stock_ledger",
+		"-pattern", "stock_ledger.warehouse_stock",
+		"-environment", "development",
+		"-input", "warehouse_id=1", "-format", "json",
+	)
+	if unestablishedView.code != 0 {
+		t.Fatalf("view without a storage declaration failed: code=%d stdout=%s stderr=%s",
+			unestablishedView.code, unestablishedView.stdout, unestablishedView.stderr)
+	}
+	unestablishedReport := decodeView(t, unestablishedView.stdout)
+	if unestablishedReport.Result.Coverage != "unestablished" {
+		t.Fatalf("the view's coverage is %q, expected unestablished (nothing says how the relation is stored)",
+			unestablishedReport.Result.Coverage)
+	}
+	if !strings.Contains(unestablishedView.stdout, "does not say how") {
+		t.Fatalf("the view's reason does not name the missing storage:\n%s", unestablishedView.stdout)
+	}
+	// Warehouse 1 holds 120, 0 and -15: the every-row comparison is refuted and
+	// the some-row comparison has a witness, however much else is unknown.
+	for _, want := range []struct{ rule, answer string }{
+		{everyRule, "not-satisfied"},
+		{someRule, "satisfied"},
+	} {
+		if got := unestablishedReport.Result.PerRelation[want.rule]; got != want.answer {
+			t.Fatalf("the view without storage answered %s=%q, expected %q", want.rule, got, want.answer)
+		}
+		if reason, held := unestablishedReport.Result.PerRelationUndecided[want.rule]; held {
+			t.Fatalf("the view without storage left %s undecided (%q) beside a settled answer", want.rule, reason)
+		}
+	}
+
+	unestablishedTarget := generateTarget(t, cli, workspace, filepath.Join(t.TempDir(), "unestablished"),
+		"example.com/stockcycle", everyRule, someRule)
+	unestablishedServer := startGeneratedServer(t, unestablishedTarget.binary, dsn)
+	rawUnestablished := unestablishedServer.get(t, "/relations?warehouse_id=1")
+	var unestablishedBody struct {
+		Coverage string            `json:"coverage"`
+		Why      string            `json:"why"`
+		Answers  map[string]string `json:"answers"`
+	}
+	if err := json.Unmarshal([]byte(rawUnestablished), &unestablishedBody); err != nil {
+		t.Fatalf("/relations did not answer JSON for the unestablished read: %v (%s)", err, rawUnestablished)
+	}
+	if unestablishedBody.Coverage != unestablishedReport.Result.Coverage {
+		t.Fatalf("the generated coverage is %q, the view reports %q",
+			unestablishedBody.Coverage, unestablishedReport.Result.Coverage)
+	}
+	if !strings.Contains(unestablishedBody.Why, "does not say how") {
+		t.Fatalf("the generated reason does not name the missing storage: %q", unestablishedBody.Why)
+	}
+	for _, want := range []struct{ rule, answer string }{
+		{everyRule, "not-satisfied"},
+		{someRule, "satisfied"},
+	} {
+		if got := unestablishedBody.Answers[want.rule]; got != want.answer {
+			t.Fatalf("the generated read answered %s=%q, expected %q (%s)", want.rule, got, want.answer, rawUnestablished)
+		}
+	}
+	unestablishedPage := unestablishedServer.get(t, "/?warehouse_id=1")
+	if !strings.Contains(unestablishedPage, "coverage: unestablished") {
+		t.Fatalf("the generated screen does not state the unestablished coverage:\n%s", unestablishedPage)
+	}
+	unestablishedServer.stop()
 }
 
 // environmentWithMigrationCredential is the example environment plus the secret
@@ -1686,7 +1816,8 @@ func (s *generatedServer) get(t *testing.T, path string) string {
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		t.Fatalf("GET %s answered %d", path, response.StatusCode)
+		errorBody, _ := io.ReadAll(response.Body)
+		t.Fatalf("GET %s answered %d: %s", path, response.StatusCode, errorBody)
 	}
 	body, err := io.ReadAll(response.Body)
 	if err != nil {
@@ -1711,6 +1842,13 @@ func decodeReadAnswers(t *testing.T, body string) []map[string]string {
 // rule names somewhere on the page would not catch that.
 func screenTable(t *testing.T, screen string) ([]string, [][]string) {
 	t.Helper()
+	// The page may carry a second table (the undecided reasons). This helper
+	// reads the first table, the one with a row per read row.
+	if start := strings.Index(screen, "<table>"); start >= 0 {
+		if end := strings.Index(screen[start:], "</table>"); end >= 0 {
+			screen = screen[start : start+end]
+		}
+	}
 	rowExpression := regexp.MustCompile(`(?s)<tr>(.*?)</tr>`)
 	cellExpression := regexp.MustCompile(`(?s)<td[^>]*>(.*?)</td>`)
 	rows := rowExpression.FindAllStringSubmatch(screen, -1)
@@ -1718,7 +1856,10 @@ func screenTable(t *testing.T, screen string) ([]string, [][]string) {
 		t.Fatalf("the screen has no table: %s", screen)
 	}
 	var headers []string
-	for _, match := range regexp.MustCompile(`(?s)<th>(.*?)</th>`).FindAllStringSubmatch(rows[0][1], -1) {
+	// A header may carry a class (the generated key column does), so the
+	// pattern must accept attributes; matching a bare <th> would silently drop
+	// the key header while keeping its cell.
+	for _, match := range regexp.MustCompile(`(?s)<th[^>]*>(.*?)</th>`).FindAllStringSubmatch(rows[0][1], -1) {
 		headers = append(headers, cellText(match[1]))
 	}
 	var body [][]string
@@ -1783,10 +1924,12 @@ func redactDSNs(args []string) []string {
 type viewReport struct {
 	OK     bool `json:"ok"`
 	Result struct {
-		Coverage    string                       `json:"coverage"`
-		Rows        []json.RawMessage            `json:"rows"`
-		PerRow      map[string]map[string]string `json:"perRow"`
-		PerRelation map[string]string            `json:"perRelation"`
+		Coverage             string                       `json:"coverage"`
+		Rows                 []json.RawMessage            `json:"rows"`
+		PerRow               map[string]map[string]string `json:"perRow"`
+		PerRowUndecided      map[string]map[string]string `json:"perRowUndecided"`
+		PerRelation          map[string]string            `json:"perRelation"`
+		PerRelationUndecided map[string]string            `json:"perRelationUndecided"`
 	} `json:"result"`
 }
 

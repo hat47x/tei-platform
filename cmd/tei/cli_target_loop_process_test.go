@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -92,6 +94,123 @@ func TestTheTargetFoundationRunsFromOneShippedCLI(t *testing.T) {
 	for _, name := range []string{"app.go", "quantity_is_positive.go", "codegen-manifest.json", "target-app"} {
 		if _, err := os.Stat(filepath.Join(host, name)); err != nil {
 			t.Fatalf("the placement wrote no %s: %v", name, err)
+		}
+	}
+
+	// The placed executable runs from the Host directory it was placed into,
+	// and answers the rule text rather than the generation records. The
+	// expected answers are decided by the rule ("positive" is greater than
+	// zero), not read back from the program.
+	//
+	// The published member carries no platform extension, so on Windows the
+	// Host adds one before running it (the same step a Host user performs).
+	executable := filepath.Join(host, "target-app")
+	if runtime.GOOS == "windows" {
+		raw, err := os.ReadFile(executable)
+		if err != nil {
+			t.Fatal(err)
+		}
+		executable += ".exe"
+		if err := os.WriteFile(executable, raw, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Remove(executable)
+	}
+	if runtime.GOOS == "windows" {
+		// The Host runs the bytes the placement wrote, with the extension this
+		// platform requires; the copy must not be a different executable.
+		placedBytes, err := os.ReadFile(filepath.Join(host, "target-app"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		copiedBytes, err := os.ReadFile(executable)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(placedBytes, copiedBytes) {
+			t.Fatal("the Host executable is not the placed member")
+		}
+	}
+	recordPath := filepath.Join(host, "record.json")
+	if err := os.WriteFile(recordPath, []byte(`{"stock.item.quantity":"4"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	placed := exec.Command(executable, recordPath)
+	placed.Dir = host
+	answer, err := placed.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the placed executable did not run from the Host: %v\n%s", err, answer)
+	}
+	if got := strings.TrimSpace(string(answer)); got != "stock.item.quantity_positive:satisfied" {
+		t.Fatalf("the placed executable answered %q, want %q", got, "stock.item.quantity_positive:satisfied")
+	}
+	if err := os.WriteFile(recordPath, []byte(`{"stock.item.quantity":"0"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	second := exec.Command(executable, recordPath)
+	second.Dir = host
+	answer, err = second.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the placed executable did not answer a second record: %v\n%s", err, answer)
+	}
+	ruleID, decision, ok := strings.Cut(strings.TrimSpace(string(answer)), ":")
+	if !ok || ruleID != "stock.item.quantity_positive" || decision != "not-satisfied" {
+		t.Fatalf("the placed executable answered zero as %q, want stock.item.quantity_positive:not-satisfied", answer)
+	}
+
+	// Follow this execution result into the same placement's records, then
+	// follow the generated member back to the checked Source declaration.
+	traceCommand := exec.Command(binary, "target", "-trace", "-out", host, "-workspace", workspaceRoot)
+	traceCommand.Dir = host
+	rawTrace, err := traceCommand.CombinedOutput()
+	if err != nil {
+		t.Fatalf("trace the placed generation: %v\n%s", err, rawTrace)
+	}
+	var traced traceEnvelope
+	if err := json.Unmarshal(rawTrace, &traced); err != nil || !traced.OK || traced.Mode != "trace" {
+		t.Fatalf("expected a successful trace: %v\n%s", err, rawTrace)
+	}
+	const memberPath = "quantity_is_positive.go"
+	const sourcePath = "semantic/stock/c-rules.tei.md"
+	linked := false
+	for _, rule := range traced.Result.Rules {
+		if rule.ID != ruleID {
+			continue
+		}
+		if rule.ArtifactPath != sourcePath || rule.Line != 6 || len(rule.Members) != 1 || rule.Members[0] != memberPath {
+			t.Fatalf("the reported decision traces to the wrong declaration or member: %+v", rule)
+		}
+		linked = true
+	}
+	if !linked {
+		t.Fatalf("the placed executable reported %q, which is absent from the trace", ruleID)
+	}
+	linked = false
+	for _, member := range traced.Result.Members {
+		if member.Path == memberPath && len(member.Subjects) == 1 && member.Subjects[0] == ruleID {
+			linked = true
+		}
+	}
+	if !linked {
+		t.Fatalf("member %s does not trace back to %s: %+v", memberPath, ruleID, traced.Result.Members)
+	}
+	linked = false
+	for _, source := range traced.Result.Sources {
+		if source.ID == ruleID && source.ArtifactPath == sourcePath && source.Line == 6 && source.Matches {
+			linked = true
+		}
+	}
+	if !linked {
+		t.Fatalf("the reverse trace did not confirm the original Source: %+v", traced.Result.Sources)
+	}
+	// Remove the Host-side copies before the next plan so the plan sees the
+	// generation the placement wrote, not the test's temporary files.
+	if err := os.Remove(recordPath); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		if err := os.Remove(executable); err != nil {
+			t.Fatal(err)
 		}
 	}
 

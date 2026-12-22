@@ -108,6 +108,12 @@ const (
 	// member path the Host directory already holds outside a generation. The
 	// caller decides what to do with its own file; nothing was written.
 	resultCodeTargetPlacementRefused = "TARGET_PLACEMENT_REFUSED"
+	// resultCodeTargetRuleNotLowerable is for a generation whose caller named a
+	// Rule this target does not lower. It is not WORKSPACE_LOAD_FAILED: the
+	// Workspace was read, and the Rule's own declaration is what the target
+	// cannot realize. Naming a Rule and getting nothing for it is a refusal,
+	// not a skip, so it gets its own code.
+	resultCodeTargetRuleNotLowerable = "TARGET_RULE_NOT_LOWERABLE"
 	// resultCodeMigrationScopeRefused is for a plan this command will not
 	// apply: the database it names is not the one the caller confirmed, its
 	// provider is not PostgreSQL, or it drops something without the caller
@@ -141,6 +147,10 @@ const (
 	resultModeReview        = "review"
 	resultModeBundle        = "bundle"
 	resultModeConcept       = "concept"
+	// resultModeTrace selects one feature's reading path from the project-index
+	// map. It is a different result shape from the whole map, so it is part of
+	// the advertised contract.
+	resultModeTrace = "trace"
 	// resultModeInventoryDetail selects one plugin's row plus the report-level
 	// context; resultModeInventoryDiagnose restricts the report to rows that
 	// carry a reason code. Both are plugin-inventory shapes (#4376).
@@ -177,7 +187,7 @@ const (
 // separate contract decision recorded on #2354.
 func isResultEnvelopeCommand(command string) bool {
 	switch command {
-	case "workspace-files", "source-index", "requirements", "okf-bundle", "operations-manual",
+	case "workspace-files", "project-index", "source-index", "requirements", "okf-bundle", "operations-manual",
 		"plugin-lock", "plugin-resolve", "plugin-runtime-plan", "plugin-inventory",
 		"plugin-plan", "plugin-plan-recheck", "plugin-package-sign", "plugin-trust-directory", "plugin-revocation-list", "plugin-package-verify", "plugin-package-adoption", "plugin-package-switch",
 		"plugin-catalog-search", "plugin-package-conformance", "plugin-dependency-closure",
@@ -226,6 +236,14 @@ func resultSchemaVersion(command string) string {
 		return decideResponseSchemaVersion
 	case "decisions":
 		return decisionsResponseSchemaVersion
+	case "plugin-plan":
+		// #7155 PR2 changes the plan and flag/action surface together; the
+		// outer CLI envelope version is independent from the inner Plan record.
+		return "tei.cli.plugin-plan/v1"
+	case "plugin-plan-recheck":
+		// The result's checked-word/input contract changed independently from
+		// the Plan DTO, so its envelope carries its own version.
+		return "tei.cli.plugin-plan-recheck/v1"
 	}
 	return "tei.cli." + command + "/v0"
 }
