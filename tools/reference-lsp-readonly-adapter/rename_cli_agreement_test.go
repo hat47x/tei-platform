@@ -219,45 +219,91 @@ func applyEdits(t *testing.T, root string, edit workspaceEditResult) string {
 
 // 同じ入力を CLI と LSP に当てる。ID が変わる通常の改名では、CLI が書いた木と、LSP の
 // 編集候補を当てた木がバイト単位で一致し、宣言・修飾付き参照・無関係な定義が意図どおりである。
+// 解決先は、両方の木を再索引して確かめる（バイト一致や置換の有無だけにしない）。
 func TestRenameAgreementWhenTheIdentityChanges(t *testing.T) {
-	root, generated := agreementWorkspace(t, "quantity")
-	edit, complete, err := lspEdits(t, root, "semantic/sales/order.tei", "quantity", "orderedQty")
-	if err != nil || !complete {
-		t.Fatalf("the adapter offers no edit (complete=%v): %v", complete, err)
-	}
-	viaLSP := applyEdits(t, root, edit)
+	for _, c := range []struct{ newName, segment string }{
+		{"orderedQty", "ordered_qty"}, {"OrderedQty", "ordered_qty"}, {"ordered_qty", "ordered_qty"},
+		{"qty2", "qty2"}, {"orderQTY", "order_qty"}, {"amount", "amount"},
+	} {
+		t.Run(c.newName, func(t *testing.T) {
+				root, generated := agreementWorkspace(t, "quantity")
+				edit, complete, err := lspEdits(t, root, "semantic/sales/order.tei", "quantity", c.newName)
+				if err != nil || !complete {
+					t.Fatalf("the adapter offers no edit (complete=%v): %v", complete, err)
+				}
+				viaLSP := applyEdits(t, root, edit)
 
-	out, code := runCLI(t, "rename-plan", "-workspace", root, "-subject-kind", "semantic-attribute", "-subject-id", "sales.order.quantity", "-new-name", "orderedQty", "-apply")
-	if code != 0 {
-		t.Fatalf("the CLI refused a plan the adapter offers: %s", out)
+				out, code := runCLI(t, "rename-plan", "-workspace", root, "-subject-kind", "semantic-attribute", "-subject-id", "sales.order.quantity", "-new-name", c.newName, "-apply")
+				if code != 0 {
+					t.Fatalf("the CLI refused a plan the adapter offers: %s", out)
+				}
+				viaCLI := treeBytes(t, root)
+				for path, want := range treeBytes(t, viaLSP) {
+					rel, _ := filepath.Rel(viaLSP, path)
+					if got := viaCLI[filepath.Join(root, rel)]; got != want {
+						t.Errorf("%s differs between the CLI and the LSP edit:\nCLI:\n%s\nLSP:\n%s", rel, got, want)
+					}
+				}
+
+				read := func(rel string) string { return viaCLI[filepath.Join(root, filepath.FromSlash(rel))] }
+				if !strings.Contains(read("semantic/sales/order.tei"), "    attribute "+c.newName+" type std.integer\n") {
+					t.Errorf("the declaration is not written as the new spelling:\n%s", read("semantic/sales/order.tei"))
+				}
+				rules := read("semantic/sales/validation.tei")
+				if !strings.Contains(rules, "    attribute sales.order."+c.segment+"\n") {
+					t.Errorf("the usage lost its qualifier or the identity form:\n%s", rules)
+				}
+				if !strings.Contains(rules, "validation sales.order.quantity_positive positive") {
+					t.Errorf("a name that only shares the word was rewritten:\n%s", rules)
+				}
+				if want := "namespace sales\n\n// how many were billed, not how many were ordered\ndata Invoice {\n    attribute invoiceId type std.identifier\n    attribute quantityBilled type std.integer\n}\n"; read("semantic/sales/invoice.tei") != want {
+					t.Errorf("the unrelated definition or its comment changed:\n%s", read("semantic/sales/invoice.tei"))
+				}
+				if got := treeBytes(t, generated); len(got) != 1 {
+					t.Errorf("existing generated files changed: %v", got)
+				}
+				if out, code := runCLI(t, "validate", "-workspace", root); code != 0 {
+					t.Errorf("the CLI result does not validate: %s", out)
+				}
+				assertResolvesTo(t, root, c.newName, c.segment)
+				assertResolvesTo(t, viaLSP, c.newName, c.segment)
+		})
 	}
-	viaCLI := treeBytes(t, root)
-	for path, want := range treeBytes(t, viaLSP) {
-		rel, _ := filepath.Rel(viaLSP, path)
-		if got := viaCLI[filepath.Join(root, rel)]; got != want {
-			t.Errorf("%s differs between the CLI and the LSP edit:\nCLI:\n%s\nLSP:\n%s", rel, got, want)
+}
+
+// assertResolvesTo re-indexes root: the renamed attribute has one declaration
+// and one usage, both under its identity, and nothing is left under the old one.
+func assertResolvesTo(t *testing.T, root, spelling, segment string) {
+	t.Helper()
+	index, err := (&server{workspace: root}).buildIndex()
+	if err != nil {
+		t.Fatalf("index %s: %v", root, err)
+	}
+	id := "sales.order." + segment
+	var got []string
+	for _, ref := range index.References {
+		if ref.Subject.Kind != "semantic-attribute" {
+			continue
 		}
+		if ref.Subject.ID == "sales.order.quantity" {
+			t.Errorf("%s still has a place of the old subject", ref.ArtifactPath)
+		}
+		if ref.Subject.ID != id {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(ref.ArtifactPath)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, string(ref.Role)+" "+ref.ArtifactPath+" "+string(data[ref.Range.Start.Offset:ref.Range.End.Offset]))
 	}
-
-	read := func(rel string) string { return viaCLI[filepath.Join(root, filepath.FromSlash(rel))] }
-	if !strings.Contains(read("semantic/sales/order.tei"), "    attribute orderedQty type std.integer\n") {
-		t.Errorf("the declaration is not written as the new spelling:\n%s", read("semantic/sales/order.tei"))
+	sort.Strings(got)
+	want := []string{
+		"definition semantic/sales/order.tei " + spelling,
+		"usage semantic/sales/validation.tei " + id,
 	}
-	rules := read("semantic/sales/validation.tei")
-	if !strings.Contains(rules, "    attribute sales.order.ordered_qty\n") {
-		t.Errorf("the usage lost its qualifier or the identity form:\n%s", rules)
-	}
-	if !strings.Contains(rules, "validation sales.order.quantity_positive positive") {
-		t.Errorf("a name that only shares the word was rewritten:\n%s", rules)
-	}
-	if want := "namespace sales\n\n// how many were billed, not how many were ordered\ndata Invoice {\n    attribute invoiceId type std.identifier\n    attribute quantityBilled type std.integer\n}\n"; read("semantic/sales/invoice.tei") != want {
-		t.Errorf("the unrelated definition or its comment changed:\n%s", read("semantic/sales/invoice.tei"))
-	}
-	if got := treeBytes(t, generated); len(got) != 1 {
-		t.Errorf("existing generated files changed: %v", got)
-	}
-	if out, code := runCLI(t, "validate", "-workspace", root); code != 0 {
-		t.Errorf("the CLI result does not validate: %s", out)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("%s resolves to %q, want %q", id, got, want)
 	}
 }
 
@@ -265,8 +311,10 @@ func TestRenameAgreementWhenTheIdentityChanges(t *testing.T) {
 //
 // 実測（保留）: LSP の編集候補は宣言を書き換え、使用箇所には同じ綴りを書く編集（実質
 // 無変更）を含む。CLI は書かずに拒否する（no_replacement。使用箇所に新しい綴りが無い）。
-// 同じ ID の綴り変更を許すかを決める既存の契約は見つかっていないため、ここでは差を
-// 固定するだけで、どちらかに寄せない。許すと決めるときは、この試験と ApplyRename の
+// 既存の文書（#3788 の 2026-12-01 コメント「改名の意図と生成名変更を分離する」と、
+// plan/design/DSL_NEUTRAL_UNICODE_AUTHORING_AND_SAFE_AI_2026-11.md §9.2）は、これを
+// 別の変更候補・別の診断として扱うが、適用を許すか拒むかは決めていない。そのため
+// ここでは差を固定するだけで、どちらかに寄せない。許すと決めるときは、この試験と ApplyRename の
 // 「新旧が同じ出現は書かない」を一緒に直す。
 func TestRenameAgreementWhenOnlyTheSpellingChanges(t *testing.T) {
 	root, generated := agreementWorkspace(t, "orderedQty")
@@ -296,6 +344,42 @@ func TestRenameAgreementWhenOnlyTheSpellingChanges(t *testing.T) {
 	}
 	if treeDigest(t, root, generated) != before {
 		t.Fatal("a refused rename changed the Source or an existing generated file")
+	}
+}
+
+// 対照: 使用箇所が無ければ、CLI は綴りだけの変更を適用し、ID は変わらない。
+func TestRenameCLIAppliesASpellingOnlyChangeWithoutUsages(t *testing.T) {
+	root, _ := agreementWorkspace(t, "orderedQty")
+	if err := os.Remove(filepath.Join(root, "semantic", "sales", "validation.tei")); err != nil {
+		t.Fatal(err)
+	}
+	out, code := runCLI(t, "rename-plan", "-workspace", root, "-subject-kind", "semantic-attribute", "-subject-id", "sales.order.ordered_qty", "-new-name", "OrderedQty", "-apply")
+	if code != 0 {
+		t.Fatalf("the CLI refused (exit %d): %s", code, out)
+	}
+	index, err := (&server{workspace: root}).buildIndex()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, ref := range index.References {
+		if ref.Subject.ID != "sales.order.ordered_qty" {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(ref.ArtifactPath)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := string(data[ref.Range.Start.Offset:ref.Range.End.Offset]); got != "OrderedQty" {
+			t.Errorf("the declaration is %q", got)
+		}
+		found++
+	}
+	if found != 1 {
+		t.Errorf("the subject has %d places, want the declaration only", found)
+	}
+	if out, code := runCLI(t, "validate", "-workspace", root); code != 0 {
+		t.Errorf("the result does not validate: %s", out)
 	}
 }
 

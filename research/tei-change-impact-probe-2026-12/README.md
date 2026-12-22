@@ -34,7 +34,7 @@ go test ./internal/sourceedit ./tools/reference-lsp-readonly-adapter -count=1
 **最初に判断不能になる箇所**: `uncovered` は綴り（`text` が qualified か宣言綴りか）しか持たず、「何の出現か」を持たない。同じ配列に、追随すべき qualified ID（永続化・規則）、追随できない物理列名・SQL、説明文、別項目 `Quote.price`（unqualified の宣言）が混ざり、人が1件ずつ読み分けるほかない。`trace` は規則→属性の辺を持つ（試験で固定）が、問い合わせの結果列→属性の辺は持たない（試験で固定）。規則内の例の表見出しの辺は、辺の一覧に現れないことからの推定で、個別には未固定。
 **最小の一手**: `UncoveredOccurrence` に、その範囲が他の主題の索引済みの宣言・参照と一致するかを足す（`Quote.price` の宣言は索引にあるはずだが、`rename-plan` 経由では未観測の推定）。SQL・説明文との区別は索引だけでは付かず、その部分は人の判断として残る。新しい索引や編集器は要らない。
 
-**欠陥（修正済み）**: 完全な plan の `-apply` は、qualified ID の使用箇所に新しい名前だけを書いた（`attribute sales.order.quantity` → `attribute orderedQty`）。camelCase の新名では Source が `PARSE_ERROR` になった。修正後は、計画が占める場所ごとに `replacement` を持ち、使用箇所は修飾子を保って最後の segment だけを新名の identity 形（`orderedQty` → `ordered_qty`）にする。適用前に一時コピーへ適用し、読込・検証・参照先の対応（旧主体が消え、新主体が定義と使用の同数を持ち、他の主体は不変）を確かめてから書く。LSP アダプタの編集も同じ `replacement` を使う。回帰試験は `cmd/tei/cli_rename_apply_regression_test.go`。未対応（今回の範囲外）: `uncovered` の分類、同じ綴りの別定義があるときの進め方（現行は不完全として拒否）、候補キー、画面・帳票・生成物の実行。
+**欠陥（修正済み）**: 完全な plan の `-apply` は、qualified ID の使用箇所に新しい名前だけを書いた（`attribute sales.order.quantity` → `attribute orderedQty`）。camelCase の新名では Source が `PARSE_ERROR` になった。修正後は、計画が占める場所ごとに `replacement` を持ち、使用箇所は修飾子を保って最後の segment だけを新名の identity 形（`orderedQty` → `ordered_qty`）にする。適用前に一時コピーへ適用し、読込・検証・参照先の対応（旧主体が消え、新主体が定義と使用の同数を持ち、他の主体は不変）を確かめてから書く。LSP の経路も同じ `replacement` を使う（下の「独立確認」）。回帰試験は `cmd/tei/cli_rename_apply_regression_test.go`。未対応（今回の範囲外）: `uncovered` の分類、同じ綴りの別定義があるときの進め方（現行は不完全として拒否）、候補キー、画面・帳票・生成物の実行。
 
 ## 対照3: 業務キーの構成（`ProductKey {product_id}` → `{code}` と `{code, category}`）
 
@@ -48,7 +48,7 @@ go test ./internal/sourceedit ./tools/reference-lsp-readonly-adapter -count=1
 ## 結論
 
 - 表示名変更は、`target -plan` が返す規則7ファイルが全て kept（変わらない）ことまで言い切れる。画面・帳票・生成物の実行は未観測。
-- 定義名変更は、計画と適用拒否、宣言漏れの検出までは働く。完全な計画の適用は、修飾子を保ち意図した定義に解決される（欠陥は修正済み）。**追随の可否を人に渡すための分類**が最初に欠ける。
+- 定義名変更は、計画と適用拒否、宣言漏れの検出までは働く。IDが変わる改名の合格条件は、置換されたことではなく、適用後の再索引で使用箇所が修飾子を保ち意図した定義に解決されること（完全な計画の適用は満たす。欠陥は修正済み）。**追随の可否を人に渡すための分類**が最初に欠ける。
 - キー変更は、物理スキーマへの警告だけが働き、操作・参照への影響は判断できない。
 - 生成入力までの追跡（#9016）は main に無いため試験していない。生成物の動作・候補の適用結果・実DBは確認していない。
 
@@ -78,11 +78,14 @@ camelCase の新名で観測した結果を、全ての綴りへ一般化して�
 ## 独立確認: CLI の適用と LSP の編集候補（`rename_cli_agreement_test.go`）
 同じ合成入力（無関係な定義 `Invoice.quantityBilled` と、それを説明するコメントを含む）に当てた。
 
-| 場合 | CLI（`-apply`） | LSP（`planToWorkspaceEdit`） |
+LSP の `textDocument/rename` が返すのは計画であり、WorkspaceEdit ではない。`planToWorkspaceEdit` に製品コードの呼出し元は無く、VS Code で実際に適用するのはクライアントの `applyPlan.ts` である。`applyPlan.ts` には全出現へ `to` を書く同じ欠陥があり、各出現の `replacement` を書くよう直した（`replacement` が無い計画は拒否。`extension.test.mjs`）。実エディタでの確認（`run-in-editor.mjs`）は実行していない。
+
+| 場合 | CLI（`-apply`） | LSP の編集候補（`planToWorkspaceEdit`） |
 | --- | --- | --- |
-| ID が変わる通常改名（`quantity` → `orderedQty`） | 適用。宣言は新綴り、使用は `sales.order.ordered_qty`、無関係な定義・コメント・規則名は不変、`validate` ok | 編集候補を当てた木が、CLI の木とバイト単位で一致 |
-| 宣言の綴りだけが変わり ID は同じ（`orderedQty` → `OrderedQty`） | **拒否**（`no_replacement`: 使用箇所に新しい綴りが無い）。Source と既存生成物は不変（ハッシュ） | 編集候補を返す（宣言の編集1件と、同じ綴りを書く実質無変更の使用の編集1件） |
+| ID が変わる通常改名（`quantity` → 上の6綴り） | 適用。宣言は新綴り、使用は修飾子つきの新 ID、無関係な定義・コメント・規則名は不変、`validate` ok | 編集候補を当てた木が、CLI の木とバイト単位で一致。両方の木の再索引で、宣言1・使用1が新 ID に解決 |
+| ID は同じで綴りだけ変更（`orderedQty` → `OrderedQty`）、使用箇所あり | **拒否**（`no_replacement`: 使用箇所に新しい綴りが無い）。Source と既存生成物は不変（ハッシュ） | 編集候補を返す（宣言の編集1件と、同じ綴りを書く実質無変更の使用の編集1件） |
+| 同上、使用箇所なし | 適用。ID は不変、`validate` ok | この試験では未観測 |
 | 計画は完全だが、適用結果が検証に落ちる（data `Order` → `Purchase`。外の規則が属性を旧 identity で参照） | `verification_failed` で拒否。Source と既存生成物は不変（ハッシュ） | 編集候補を返す。当てた木は `validate` に落ちる |
 
-- **保留**: 同じ ID の綴り変更を許すかを決める既存の契約は見つからなかった。CLI の拒否と LSP の候補の差を固定しただけで、どちらにも寄せていない。許すと決めるときは、この試験と `ApplyRename` の「新旧が同じ出現は書かない」を一緒に直す。拒否メッセージ（`has no new spelling`）は、この場合の理由として分かりにくい。
+- **保留（別課題）**: #3788 の 2026-12-01 コメント「改名の意図と生成名変更を分離する」は、表示名・表層シンボル・canonical ID・対象の物理名の変更を別の変更候補として示し、同じ ID になるシンボル変更は別の診断とする。[`DSL_NEUTRAL_UNICODE_AUTHORING_AND_SAFE_AI_2026-11.md`](../../plan/design/DSL_NEUTRAL_UNICODE_AUTHORING_AND_SAFE_AI_2026-11.md) §9.2 は、Source のシンボル改名を意味を保つ**候補**と呼ぶ。どちらも、適用を許すか拒むかは決めていない。使用箇所ありの拒否は Source を変えないので、この PR では変えない。許すと決めるときの推奨は、共有の `ApplyRename` で置換後が現在の文字列と同じ出現を書かずに飛ばし、一時コピーの検証はそのまま通すこと。拒否メッセージ（`has no new spelling`）は、この場合の理由として分かりにくい。
 - **LSP の編集候補は、CLI の適用前検証の成功ではない**。LSP の答えは計画の写しで、一時コピーへの適用・検証・参照先の対応は行わない（設計どおり、適用は編集側の責任）。

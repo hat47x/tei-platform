@@ -16,6 +16,8 @@
 
 import * as vscode from "vscode";
 
+import { replacementFor } from "./command";
+
 // renamePlan is the shape the adapter answers textDocument/rename with.
 // The occurrence ranges are computed from the same bytes the plan was
 // computed from, so an edit built from them replaces exactly the bytes the
@@ -34,6 +36,7 @@ export interface renamePlan {
     };
     text: string;
     role: string;
+    replacement?: string;
   }>;
   uncovered?: Array<{ uri: string }>;
   authorityLimits: string[];
@@ -41,8 +44,8 @@ export interface renamePlan {
 
 // buildWorkspaceEdit converts a complete plan into a WorkspaceEdit. The
 // conversion is mechanical: one edit per occurrence, replacing exactly the
-// bytes the plan recorded (occurrence.text) with the plan's new name
-// (plan.to), at the range the plan carries. The ranges mean the plan's bytes;
+// bytes the plan recorded (occurrence.text) with that occurrence's own
+// replacement, at the range the plan carries. The ranges mean the plan's bytes;
 // a caller that applies them against a buffer whose bytes differ would
 // rewrite the wrong span, so the caller re-plans instead of forcing it.
 export function buildWorkspaceEdit(plan: renamePlan): vscode.WorkspaceEdit {
@@ -60,7 +63,7 @@ export function buildWorkspaceEdit(plan: renamePlan): vscode.WorkspaceEdit {
       occurrence.range.end.line,
       occurrence.range.end.character,
     );
-    edit.replace(uri, range, plan.to);
+    edit.replace(uri, range, replacementFor(occurrence));
   }
   return edit;
 }

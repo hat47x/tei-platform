@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { resolveServerOptions, utf8ByteCharacter } from "./out/command.js";
+import { replacementFor, resolveServerOptions, utf8ByteCharacter } from "./out/command.js";
 
 test("an empty workspace is a configuration error, not a default", () => {
   const result = resolveServerOptions("/bin/tei-lsp", "", "/repo");
@@ -81,4 +81,12 @@ test("an emoji outside the BMP counts as 4 bytes and 2 UTF-16 units", () => {
 
 test("an offset past the end clamps to the whole line", () => {
   assert.equal(utf8ByteCharacter("あ", 99), 3);
+});
+
+test("each place of a rename takes its own replacement, never a guess", () => {
+  const uri = "file:///ws/a.tei";
+  assert.equal(replacementFor({ uri, replacement: "orderedQty" }), "orderedQty");
+  assert.equal(replacementFor({ uri, replacement: "sales.order.ordered_qty" }), "sales.order.ordered_qty");
+  assert.throws(() => replacementFor({ uri }), /no replacement/);
+  assert.throws(() => replacementFor({ uri, replacement: "" }), /no replacement/);
 });
