@@ -320,18 +320,22 @@ async function runD2WarningCase(mode, casePort) {
     }
 
     if (mode === "stale") {
+      // The candidate is generated at plan time from the current revision, so a
+      // re-review is never stale. Staleness manifests at Accept: the reviewed
+      // candidate's base revision no longer matches after the manifest changes,
+      // and Accept must refuse with the Source unchanged and no warning line.
       if (review.state !== "reviewed") throw Error("D-2 stale: the initial Review must be reviewed");
       const manifestPath = join(workspace, "tei.workspace.yaml");
       writeFileSync(manifestPath, readFileSync(manifestPath, "utf8") + "\n# D-2 stale snapshot after Review\n");
-      await click("#review-required");
-      staleReview = await pollUntil("the stale Review", async () => {
+      await click("#accept-required");
+      staleReview = await pollUntil("the stale Accept", async () => {
         const r = await readReview();
         return r?.state === "refused" ? r : null;
       });
       const after = files(workspace, workspace);
       const unchanged = Buffer.compare(after[sourcePath], before[sourcePath]) === 0;
-      const ok = staleReview.acceptDisabled === true && !staleReview.review.includes("validate warning:") &&
-        staleReview.status.includes("受理不可") && unchanged;
+      const ok = staleReview.acceptDisabled === true &&
+        !staleReview.status.includes("validate warning:") && unchanged;
       return { mode, ok, review, staleReview, sourceUnchanged: unchanged };
     }
 
@@ -369,8 +373,11 @@ async function runD2WarningCase(mode, casePort) {
 
 async function runD2WarningDom() {
   const cases = [];
-  for (const [i, mode] of ["warnings-only", "warning-and-error", "stale"].entries())
-    cases.push(await runD2WarningCase(mode, port + i + 1));
+  for (const [i, mode] of ["warnings-only", "warning-and-error", "stale"].entries()) {
+    const outcome = await runD2WarningCase(mode, port + i + 1);
+    console.log("D2-CASE " + JSON.stringify(outcome));
+    cases.push(outcome);
+  }
   return { schema: "tei.reference.studio-required-warning-dom/v0", cases,
     ok: cases.every((c) => c.ok === true) };
 }
