@@ -28,10 +28,20 @@ type Operation struct {
 	Route string
 	// Key lists the input names carrying the permanent key.
 	Key []string
+	// KeyAttributes maps each key input name to the Attribute on a read row
+	// that supplies its displayed value. A name without an entry cannot be
+	// materialized from that row.
+	KeyAttributes map[string]core.CanonicalID
 	// Mutable lists the input names the update may change, sorted.
 	Mutable []string
+	// MutableAttributes maps each mutable input name to the Attribute whose
+	// displayed value is both the expected value and the initial screen value.
+	MutableAttributes map[string]core.CanonicalID
 	// Versioned is true when the request must state the row version it read.
 	Versioned bool
+	// VersionAttribute is the Attribute the persistence mapping declares as
+	// the row version. Its displayed value is the expectedVersion.
+	VersionAttribute core.CanonicalID
 	// FixedInputs are the server-bound inputs (the declared transition). They
 	// are never accepted from the caller; the generated route supplies them.
 	FixedInputs    []operations.FixedInput
@@ -56,21 +66,46 @@ func deriveOperation(root string, loaded workspace.Result, operationID string) (
 	if err != nil {
 		return Operation{}, err
 	}
+	form, err := operations.BuildOperationForm(loaded.World, applicationID, core.CanonicalID(operationID))
+	if err != nil {
+		return Operation{}, err
+	}
 	index, err := workspace.BuildSourceIndex(root, loaded)
 	if err != nil {
 		return Operation{}, fmt.Errorf("index the Workspace: %w", err)
 	}
 	op := Operation{
-		ID:        declared.Operation,
-		Route:     declared.Route,
-		Key:       append([]string(nil), declared.Key...),
-		Versioned: declared.Versioned,
-		Revision:  sourceindex.ModelRevision(index),
+		ID:                declared.Operation,
+		Route:             declared.Route,
+		Key:               append([]string(nil), declared.Key...),
+		KeyAttributes:     make(map[string]core.CanonicalID),
+		MutableAttributes: make(map[string]core.CanonicalID, len(declared.Mutable)),
+		Versioned:         declared.Versioned,
+		Revision:          sourceindex.ModelRevision(index),
+	}
+	attributeByName := make(map[string]core.CanonicalID, len(form.Fields))
+	for _, field := range form.Fields {
+		attributeByName[string(field.Name)] = field.Attribute
+	}
+	for _, name := range declared.Key {
+		if attribute, ok := attributeByName[name]; ok {
+			op.KeyAttributes[name] = attribute
+		}
 	}
 	for name := range declared.Mutable {
 		op.Mutable = append(op.Mutable, name)
+		op.MutableAttributes[name] = core.CanonicalID(declared.Mutable[name])
 	}
 	sort.Strings(op.Mutable)
+	if declared.Versioned {
+		target := core.CanonicalID(form.Target)
+		for _, mapping := range loaded.World.Persistence {
+			if mapping.SemanticData == target && mapping.VersionAttribute != "" {
+				op.VersionAttribute = mapping.VersionAttribute
+				break
+			}
+		}
+	}
 	if declared.Transition != nil {
 		if declared.Transition.Attribute == "" || declared.Transition.From == "" || declared.Transition.To == "" {
 			return Operation{}, fmt.Errorf("operation %s declares an incomplete transition", operationID)
