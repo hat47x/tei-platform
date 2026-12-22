@@ -320,16 +320,20 @@ func dialoguePrimitiveRefusal(primitive, typeRef, raw string) (string, bool) {
 		if trimmed == "" {
 			return "the type expects a number", false
 		}
-		dotSeen := false
+		dotSeen, digitSeen := false, false
 		for i, r := range trimmed {
 			switch {
 			case r >= '0' && r <= '9':
+				digitSeen = true
 			case (r == '-' || r == '+') && i == 0:
-			case r == '.' && !dotSeen && typeRef != "std.integer":
+			case r == '.' && !dotSeen && primitive != "std.integer":
 				dotSeen = true
 			default:
 				return "the type " + typeRef + " expects a number, not " + raw, false
 			}
+		}
+		if !digitSeen {
+			return "the type " + typeRef + " expects a number, not " + raw, false
 		}
 	case "std.boolean":
 		switch strings.ToLower(raw) {
