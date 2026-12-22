@@ -17,11 +17,12 @@ import (
 // existing Command path executes. Everything is read from the declaration and
 // the derived operation contract; nothing is a transport default.
 //
-// A caller of the declared route also states what it read: the value of each
-// attribute it changes (Expected), the business row version when the mapping
-// declares one (ExpectedVersion), and the Workspace revision its own generation
-// came from (WorkspaceRevision). Those three body fields are part of the
-// declared contract of an update; see DeclaredUpdateExpectedField and friends.
+// An ordinary caller of the generated declared route also states what it read:
+// the value of each mutable input it sends (Expected), and the business row
+// version when the mapping declares one (ExpectedVersion). The generated route
+// attaches the Workspace revision it was generated from (WorkspaceRevision)
+// itself; a caller does not supply that field. The reserved body-field names
+// are the contract constants below.
 type DeclaredUpdate struct {
 	Operation   string
 	Application string
@@ -132,6 +133,14 @@ func DeriveDeclaredUpdate(world ir.World, applicationID, operationID core.Canoni
 		writable[string(attribute)] = true
 	}
 	for name, property := range schema.Properties {
+		if property.Attribute == "" {
+			switch name {
+			case DeclaredUpdateExpectedField, DeclaredUpdateExpectedVersionField, DeclaredUpdateWorkspaceRevisionField:
+				// Reserved request fields are not semantic write attributes:
+				// their values are read value/version guards handled below.
+				continue
+			}
+		}
 		if keyed[name] {
 			continue
 		}
