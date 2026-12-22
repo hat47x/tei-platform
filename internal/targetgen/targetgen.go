@@ -90,7 +90,7 @@ type Options struct {
 	DetailInputFromRow map[string]string
 	// InitialFilterPattern explicitly binds a browse Application Pattern's
 	// Filter initial values to the primary reader's screen inputs. It is the
-	// unadopted Draft screen binding (#6070): a Filter.Parameter matches
+	// explicit screen binding (#6070): a Filter.Parameter matches
 	// ReaderInput.Input, and only Filter.Initial is taken from the pattern.
 	// The reader's Query and its other consumers do not receive the initial.
 	InitialFilterPattern string

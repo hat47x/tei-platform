@@ -115,7 +115,7 @@ func contractQueryInputType(loaded workspace.Result, reader *Reader, name string
 	return "", false
 }
 
-// validateReaderInputInitials checks the two Settings an input's Draft initial
+// validateReaderInputInitials checks the two Settings an input's initial
 // declaration names. The generator resolves the declaration only; the generated
 // server reads the deployment's values when it starts.
 //

@@ -24,7 +24,7 @@ const (
 )
 
 // defaultFromSettingsWorkspace returns the #9283 synthetic list Workspace with
-// two environment settings and one explicit Draft initial reference. The rows
+// two environment settings and one explicit initial reference. The rows
 // are inserted by the test, independently of the Workspace declaration.
 func defaultFromSettingsWorkspace(t *testing.T) string {
 	t.Helper()

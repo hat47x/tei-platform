@@ -160,7 +160,7 @@ func (p *Parser) ParseApplicationPattern() (application.Pattern, error) {
 				filter.Parameter = paramTok.Text
 			}
 			// A screen filter may own the initial value of its parameter. The
-			// Draft #6070 extension references two Settings; the Query still
+			// #6070 initial clause references two Settings; the Query still
 			// owns comparison and whether an omitted input is allowed.
 			if next, _ := p.peek(); next.Text == "initial" {
 				if filter.Parameter == "" {

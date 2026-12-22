@@ -96,7 +96,7 @@ type ReaderInput struct {
 	// bound to SQL NULL rather than refused.
 	Nullable bool
 	// Initial optionally names the environment Settings from which the screen
-	// derives the input's initial date. It is a Draft extension (#6070), bound
+	// derives the input's initial date. It is (#6070) bound
 	// explicitly from an application browse Filter to this screen; it changes
 	// only the value shown in the unsearched GET form.
 	Initial *application.FilterInitial
