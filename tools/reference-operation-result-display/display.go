@@ -475,7 +475,7 @@ const (
 	nextConfirmedRecordUnconfirmed    = "同じ操作IDの実行結果を照会し、対象キーを権限に従って再読してください。操作を再送しないでください。"
 
 	displayLookupUnavailableSuffix                  = " 照会不可: 操作IDまたは認可済み照会入口がありません。再送しないでください。"
-	nextLookupUnavailable                           = "照会入口が使えないため結果を確認できません。同じ操作を再送しないでください。"
+	nextLookupUnavailable                           = "照会入口が使えないため結果を確認できません。同じ操作を再送しないでください。読み直して期待した値になっていても、この操作が書いた証拠にはなりません。"
 	nextConfirmedRecordUnconfirmedLookupUnavailable = "対象キーを権限に従って再読してください。照会入口が使えないため、操作結果の記録は照会できません。操作を再送しないでください。"
 )
 
