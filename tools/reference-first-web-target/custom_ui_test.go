@@ -882,6 +882,7 @@ func TestCustomSubmitDisplaysConfirmedReadFailureAndUnknownAsTheirOwnClasses(t *
 				"確定済み（再読失敗）",
 				"一覧を読み直す",
 				"操作を再送しない",
+				"この結果画面をブラウザで更新（再読込み）しないでください", "読み取りだけを行う入口はまだありません",
 			},
 			store: func() orderSubmitStore { return &observationReadFailureStore{} },
 		},
@@ -894,6 +895,8 @@ func TestCustomSubmitDisplaysConfirmedReadFailureAndUnknownAsTheirOwnClasses(t *
 				"照会不可",
 				"照会入口が使えないため結果を確認できません",
 				"再送しない",
+				"この操作が書いた証拠にはなりません",
+				"この結果画面をブラウザで更新（再読込み）しないでください", "読み取りだけを行う入口はまだありません",
 			},
 			store: func() orderSubmitStore { return &uncertainCommitOrderStore{} },
 		},
@@ -1008,6 +1011,9 @@ func TestCustomSubmitDisplaysKnownConflictDenialAndReplayAsDistinctResults(t *te
 			}
 			if !strings.Contains(body, `data-action="`+test.wantAction+`"`) {
 				t.Fatalf("Custom UI result notice is missing data-action=%q", test.wantAction)
+			}
+			if !strings.Contains(body, "この結果画面をブラウザで更新（再読込み）しないでください") {
+				t.Fatal("result page does not warn against reloading the POST response")
 			}
 			if strings.Contains(body, "Execution error") || strings.Contains(body, `id="execution-error"`) {
 				t.Fatal("known non-commit result was rendered as a generic Execution error")
