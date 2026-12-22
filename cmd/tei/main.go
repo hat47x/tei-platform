@@ -1977,15 +1977,7 @@ func main() {
 			os.Exit(2)
 		}
 		dbid := canonicalOrExit("database", *databaseID)
-		db, ok := findDatabase(w, dbid)
-		if !ok {
-			fmt.Fprintln(os.Stderr, unknownDatabaseMessage(w, *databaseID))
-			os.Exit(2)
-		}
-		if db.Ownership != database.OwnershipManagedHere {
-			fmt.Fprintf(os.Stderr, "database %s is %s; TEI does not own its migration lifecycle\n", dbid, db.Ownership)
-			os.Exit(2)
-		}
+		managedDatabaseOrExit(w, dbid)
 		pid := environment.DatabaseProvider(*providerName)
 		if !pid.Known() || pid == environment.ProviderGeneric {
 			fmt.Fprintln(os.Stderr, unsupportedProviderMessage(string(pid)))
@@ -2120,6 +2112,7 @@ func main() {
 			os.Exit(2)
 		}
 		dbid := canonicalOrExit("database", *databaseID)
+		managedDatabaseOrExit(w, dbid)
 		pid := environment.DatabaseProvider(*providerName)
 		if !pid.Known() || pid == environment.ProviderGeneric {
 			fmt.Fprintln(os.Stderr, unsupportedProviderMessage(string(pid)))
@@ -2962,6 +2955,22 @@ func findSolutionRelease(w ir.World, id core.CanonicalID, version string) (relea
 		}
 	}
 	return releaseplan.Definition{}, false
+}
+
+// managedDatabaseOrExit stops a command that reads the difference between the
+// mapping and the database as a pending change. Only a managed-here database
+// has a desired schema: on any other, what the mapping omits belongs to the
+// database's owner and is not a removal.
+func managedDatabaseOrExit(w ir.World, id core.CanonicalID) {
+	db, ok := findDatabase(w, id)
+	if !ok {
+		fmt.Fprintln(os.Stderr, unknownDatabaseMessage(w, string(id)))
+		os.Exit(2)
+	}
+	if db.Ownership != database.OwnershipManagedHere {
+		fmt.Fprintf(os.Stderr, "database %s is %s; TEI does not own its migration lifecycle. Read how the mapping covers it with adoption-plan\n", id, db.Ownership)
+		os.Exit(2)
+	}
 }
 
 func findApplicationRelease(w ir.World, applicationID core.CanonicalID, version string) (apprelease.Definition, bool) {
