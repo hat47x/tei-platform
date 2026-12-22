@@ -33,6 +33,10 @@ type PostgresDataExecutor struct {
 	Store *saveunit.PostgresStore
 	// Saver は保存単位を実行する。nil なら Store から組み立てる。
 	Saver *saveunit.Saver
+	// FixedValues are attribute values the server binds, such as a declared
+	// transition target. A Capability need not declare them as inputs. They are
+	// deliberately not part of Request, so no caller can state them.
+	FixedValues map[core.CanonicalID]string
 }
 
 // Execute は要求された宣言効果を一つの保存単位として実DBへ適用する。
@@ -63,6 +67,9 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	}
 	values, err := postgresAttributeValues(e.World, plan, capability.Effect.Data)
 	if err != nil {
+		return Result{}, err
+	}
+	if err := mergeFixedValues(e.World, capability.Effect, values, e.FixedValues); err != nil {
 		return Result{}, err
 	}
 	change, err := postgresEntityChange(e.World, capability.Effect, values)
@@ -194,6 +201,45 @@ func candidateKeyAttributes(world ir.World, data core.CanonicalID) [][]core.Cano
 		}
 	}
 	return out
+}
+
+// mergeFixedValues adds the server-bound values to the values the caller's
+// inputs resolved to. A value that cannot be written as stated is refused.
+func mergeFixedValues(world ir.World, effect *semantic.DataEffect, values, fixed map[core.CanonicalID]string) error {
+	if len(fixed) == 0 {
+		return nil
+	}
+	if effect.Kind != semantic.DataEffectUpdate {
+		return fmt.Errorf("fixed values apply only to an update of %s, not to %s", effect.Data, effect.Kind)
+	}
+	mapping, ok := persistenceMappingFor(world, effect.Data)
+	if !ok {
+		return fmt.Errorf("%s has no persistence mapping, so the effect has nowhere to be applied", effect.Data)
+	}
+	mapped := map[core.CanonicalID]bool{}
+	for _, column := range mapping.Columns {
+		mapped[column.Attribute] = true
+	}
+	mapped[mapping.VersionAttribute] = false
+	for _, attribute := range keyAttributesFor(world, effect.Data, mapping) {
+		mapped[attribute] = false
+	}
+	attributes := dataAttributes(world, effect.Data)
+	inputs := make([]applicationview.CommandPlanInput, 0, len(fixed))
+	for attribute, value := range fixed {
+		declared, ok := attributes[attribute]
+		if !ok || !mapped[attribute] {
+			return fmt.Errorf("%s cannot be a fixed value of %s: it must be a stored attribute other than the key and the row version", attribute, effect.Data)
+		}
+		if stated, ok := values[attribute]; ok && stated != value {
+			return fmt.Errorf("%s is fixed to %q and cannot also be written as %q", attribute, value, stated)
+		}
+		values[attribute] = value
+		inputs = append(inputs, applicationview.CommandPlanInput{
+			Name: string(attribute), Type: declared.TypeRef, Attribute: attribute, Value: value, Provided: true,
+		})
+	}
+	return checkValueDomains(world, applicationview.CommandPlan{Inputs: inputs})
 }
 
 // postgresAttributeValues は、解決済みの入力-plan を「属性→値」の形にする。
