@@ -138,7 +138,9 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	text := func(name string) (string, bool) {
 		var value string
 		raw, ok := body[name]
-		if !ok || json.Unmarshal(raw, &value) != nil {
+		// JSON null decodes into a string as "" without an error. A present
+		// null is not an empty string and is not treated as an omitted field.
+		if !ok || strings.TrimSpace(string(raw)) == "null" || json.Unmarshal(raw, &value) != nil {
 			return "", false
 		}
 		return value, true
@@ -175,9 +177,19 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	}
 	var expected map[string]string
 	if raw, ok := body[operations.DeclaredUpdateExpectedField]; ok {
-		if err := json.Unmarshal(raw, &expected); err != nil {
-			invalid("PRECONDITION_REQUIRED", "expected must map each changed input to the value it was read with")
+		var values map[string]json.RawMessage
+		if strings.TrimSpace(string(raw)) == "null" || json.Unmarshal(raw, &values) != nil {
+			invalid("PRECONDITION_REQUIRED", "expected must be an object mapping each changed input to the value it was read with")
 			return
+		}
+		expected = make(map[string]string, len(values))
+		for name, rawValue := range values {
+			var value string
+			if strings.TrimSpace(string(rawValue)) == "null" || json.Unmarshal(rawValue, &value) != nil {
+				invalid("PRECONDITION_REQUIRED", "expected."+name+" must be a string; null and non-string values are not accepted")
+				return
+			}
+			expected[name] = value
 		}
 	}
 	changed := 0
