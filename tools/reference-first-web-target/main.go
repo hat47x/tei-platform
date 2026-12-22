@@ -81,6 +81,10 @@ type webHostWiring struct {
 	// which re-derives authorization from the legacy authorization files.
 	// Return errHostEffectDenied (wrapped is fine) for a denial; any other
 	// error is reported as HOST_EFFECT_GRANT_UNAVAILABLE.
+	//
+	// A declared update keyed by anything but an order or order line passes the
+	// resource "<Data ID>/<label>=<value>" instead, runs no standard check when
+	// nil, and reports an error as TARGET_PERMISSION_UNAVAILABLE.
 	hostEffect func(ctx context.Context, subjectID, resourceID string) error
 	// submitStore makes the order_entry submit Command write real state.
 	submitStore orderSubmitStore
@@ -298,6 +302,12 @@ func runCombinedWebTargetWithHost(ctx context.Context, wiring webHostWiring, arg
 		return fmt.Errorf("no scenario runner exists for Application %s (supported: order_entry, repair_intake)", appID)
 	}
 	if *declaredUpdateConfig != "" {
+		// Per-target updates take only the embedding Host's hook, never the standard
+		// order permission; hostBoundEffect keeps "no write after the Host is gone".
+		targetEffect := wiring.hostEffect
+		if targetEffect == nil {
+			targetEffect = func(context.Context, string, string) error { return nil }
+		}
 		if wiring.declaredUpdate != nil {
 			return fmt.Errorf("declared update route is configured both by the embedding Host and by -declared-update-config")
 		}
@@ -306,6 +316,7 @@ func runCombinedWebTargetWithHost(ctx context.Context, wiring webHostWiring, arg
 		}
 		declared, err := buildDeclaredUpdateWiring(
 			*declaredUpdateConfig, appID, loaded, *workspacePath, *legacyUsers, *legacyAuthz, wiring.readDatabase, commandEffect, nil,
+			hostBoundEffect(ctx, targetEffect),
 		)
 		if err != nil {
 			return fmt.Errorf("DECLARED_UPDATE_CONFIG_INVALID: %w", err)
