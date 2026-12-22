@@ -134,6 +134,8 @@ func dialogueSlotWhy(slot DialogueSlot) string {
 		return "; it is an opaque digest, so the value is supplied from the screen"
 	case slot.Key:
 		return "; it identifies the row"
+	case slot.FixedValue != "":
+		return "; the server binds this value from the transition declaration"
 	case slot.ReadOnly:
 		return "; the contract does not offer it as editable input"
 	default:
