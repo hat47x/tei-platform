@@ -1,6 +1,9 @@
 package operationresultdisplay
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // The fields are the ones in the Host's DeclaredUpdateAnswer and the generated
 // operationAnswer. These are synthetic result values at the display boundary;
@@ -84,6 +87,54 @@ func TestDeclaredUpdateAnswerMapsAppliedConflictRefusalAndUnknown(t *testing.T) 
 			action: ActionCheckInput, resend: ResendNever,
 		},
 		{
+			name:   "a rejected execution failure does not establish no write",
+			status: "rejected", code: "COMMAND_EXECUTION_FAILED",
+			category: CategoryFailed, write: WriteNotEstablished,
+			action: ActionLookupUnavailable, resend: ResendNever, lookupUnavailable: true,
+		},
+		{
+			name:   "a rejected timeout does not establish no write",
+			status: "rejected", code: "TIMEOUT",
+			category: CategoryFailed, write: WriteNotEstablished,
+			action: ActionLookupUnavailable, resend: ResendNever, lookupUnavailable: true,
+		},
+		{
+			name:   "an execution failure wins over a conflict value",
+			status: "rejected", code: "COMMAND_EXECUTION_FAILED", conflict: "row-version",
+			category: CategoryFailed, write: WriteNotEstablished,
+			action: ActionLookupUnavailable, resend: ResendNever, lookupUnavailable: true,
+		},
+		{
+			name:   "a rejected effect-unknown code is unknown",
+			status: "rejected", code: "COMMAND_EFFECT_UNKNOWN",
+			category: CategoryOutcomeUnknown, write: WriteUnknown,
+			action: ActionLookupUnavailable, resend: ResendNever, lookupUnavailable: true,
+		},
+		{
+			name:   "a rejected partial success is unknown",
+			status: "rejected", code: "COMMAND_PARTIAL_SUCCESS",
+			category: CategoryOutcomeUnknown, write: WriteUnknown,
+			action: ActionLookupUnavailable, resend: ResendNever, lookupUnavailable: true,
+		},
+		{
+			name:   "a rejected record failure is unknown",
+			status: "rejected", code: "COMMAND_RECORD_FAILED",
+			category: CategoryOutcomeUnknown, write: WriteUnknown,
+			action: ActionLookupUnavailable, resend: ResendNever, lookupUnavailable: true,
+		},
+		{
+			name:   "a rejected provider partial is unknown",
+			status: "rejected", code: "PROVIDER_PARTIAL",
+			category: CategoryOutcomeUnknown, write: WriteUnknown,
+			action: ActionLookupUnavailable, resend: ResendNever, lookupUnavailable: true,
+		},
+		{
+			name:   "an effect-unknown code wins over a conflict value",
+			status: "rejected", code: "COMMAND_EFFECT_UNKNOWN", conflict: "expected-state",
+			category: CategoryOutcomeUnknown, write: WriteUnknown,
+			action: ActionLookupUnavailable, resend: ResendNever, lookupUnavailable: true,
+		},
+		{
 			name:   "an effect-unknown command is unknown",
 			status: "unknown", code: "COMMAND_EFFECT_UNKNOWN",
 			category: CategoryOutcomeUnknown, write: WriteUnknown,
@@ -108,6 +159,9 @@ func TestDeclaredUpdateAnswerMapsAppliedConflictRefusalAndUnknown(t *testing.T) 
 				view.ResendAllowed || view.LookupUnavailable != tc.lookupUnavailable {
 				t.Fatalf("view=%+v, want category=%s write=%s action=%s resend=%s lookupUnavailable=%t",
 					view, tc.category, tc.write, tc.action, tc.resend, tc.lookupUnavailable)
+			}
+			if tc.lookupUnavailable && !strings.Contains(view.NextAction, "この操作が書いた証拠にはなりません") {
+				t.Fatalf("next action=%q, want a reread not treated as proof of this write", view.NextAction)
 			}
 		})
 	}

@@ -12,11 +12,14 @@ import (
 // It adds no result or classification vocabulary: an applied answer becomes a
 // committed submit.Outcome, a row-version/expected-state refusal becomes a
 // not-committed outcome with an effectcommit conflict status, a result unknown
-// answer becomes an uncertain outcome, and every other rejected answer is a
-// not-committed outcome without a Runner status (the boundary established that
-// nothing was written). The existing Classify then supplies display text,
-// actions and resend policy. Message is deliberately not part of the input:
-// provider text is not classification evidence and is not shown.
+// answer becomes an uncertain outcome. A rejected answer whose code reports a
+// failure after the executor was reached does not establish that nothing was
+// written: it becomes a failed or uncertain outcome, even beside a conflict
+// value. Every other rejected answer is a not-committed outcome without a Runner
+// status (the boundary established that nothing was written). The existing
+// Classify then supplies display text, actions and resend policy. Message is
+// deliberately not part of the input: provider text is not classification
+// evidence and is not shown.
 //
 // reread is the client's separate read observation. A failed reread after a
 // committed answer keeps the write confirmed and uses the existing
@@ -39,9 +42,16 @@ func DeclaredUpdateAnswerEvidence(status, code, conflict string, reread ReadOutc
 			outcome = submit.Outcome{Disposition: submit.Uncertain}
 		}
 	case "rejected":
-		outcome = submit.Outcome{Disposition: submit.NotCommitted}
-		if declaredUpdateConflict(code, conflict) {
-			outcome.Status = effectcommit.StatusConflict
+		switch code {
+		case "COMMAND_EXECUTION_FAILED", "TIMEOUT":
+			outcome = submit.Outcome{Disposition: submit.Failed}
+		case "COMMAND_EFFECT_UNKNOWN", "COMMAND_PARTIAL_SUCCESS", "COMMAND_RECORD_FAILED", "PROVIDER_PARTIAL":
+			outcome = submit.Outcome{Disposition: submit.Uncertain}
+		default:
+			outcome = submit.Outcome{Disposition: submit.NotCommitted}
+			if declaredUpdateConflict(code, conflict) {
+				outcome.Status = effectcommit.StatusConflict
+			}
 		}
 	case "unknown":
 		outcome = submit.Outcome{Disposition: submit.Uncertain}

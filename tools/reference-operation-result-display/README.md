@@ -66,9 +66,15 @@ The message text is not an input to classification.
 | --- | --- | --- |
 | `status=applied` (no code/conflict) | `Committed` | `confirmed`, write applied; no resend |
 | `status=rejected` with `SAVE_EXPECTED_STATE_CONFLICT` or `row-version`/`expected-state`/`missing` conflict, or an existing conflict code such as `COMMAND_RESOURCE_CONFLICT` | `NotCommitted` + `StatusConflict` | `known-conflict`; reread then a new explicit operation; no resend allowed |
+| `status=rejected` with `COMMAND_EXECUTION_FAILED` or `TIMEOUT`, even beside a conflict value | `Failed` | `failed`, write not established (the code does not show that nothing was written); `lookup-unavailable` and no resend |
+| `status=rejected` with `COMMAND_EFFECT_UNKNOWN`, `COMMAND_PARTIAL_SUCCESS`, `COMMAND_RECORD_FAILED`, or `PROVIDER_PARTIAL`, even beside a conflict value | `Uncertain` | `outcome-unknown` (the code contradicts the status); `lookup-unavailable` and no resend |
 | `status=rejected` otherwise, including `TRANSITION_GUARD_UNRESOLVED`, `TRANSITION_TARGET_FIXED`, `TARGET_OUT_OF_SCOPE`, `HOST_REFUSED`, `HOST_NOT_CONFIGURED`, and `STALE_WORKSPACE_REVISION` | `NotCommitted` with no Runner status | `known-rejection`, write not applied; `check-input`; no resend |
 | `status=unknown`, including `COMMAND_EFFECT_UNKNOWN` and `HOST_OUTCOME_UNKNOWN` | `Uncertain` | `outcome-unknown`; no operation ID or usable lookup entry exists in this answer, so `lookup-unavailable` and no resend |
 | unrecognized status, or `applied` with a rejection field | `Uncertain` | stays unknown; never guessed successful |
+
+For an unknown or failed result without a usable lookup entry, the next action
+also says that a re-read showing the expected value is not evidence that this
+operation wrote it.
 
 A stale Workspace revision is a refusal of this generated program, not a
 row-version conflict of the target row, so it is a known rejection rather than
