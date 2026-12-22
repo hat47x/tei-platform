@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 
 	"tei/internal/core"
 	"tei/internal/operations"
@@ -117,6 +118,22 @@ func operationSource(op Operation) []byte {
 	fmt.Fprintf(&b, "var (\n\topKey     = %s\n\topMutable = %s\n)\n\n", quoteList(op.Key), quoteList(op.Mutable))
 	b.WriteString(operationHandlerSource)
 	return b.Bytes()
+}
+
+// suffixOperationSource gives the identifiers of one generated operation file
+// a unique suffix. The template is deliberately reused rather than duplicated:
+// each additional operation in the same generated application still carries
+// exactly the single-operation route logic (fixed values, key, expected state,
+// revision and the one-attempt forward).
+func suffixOperationSource(source, suffix string) []byte {
+	for _, name := range []string{
+		"operationAnswer", "operationHandler", "opTransitionToJSON",
+		"opTransitionInput", "opTransitionFrom", "opTransitionTo",
+		"opOperation", "opVersioned", "opRevision", "opMutable", "opRoute", "opKey", "answer",
+	} {
+		source = strings.ReplaceAll(source, name, name+suffix)
+	}
+	return []byte(source)
 }
 
 const operationHandlerSource = `func init() {
