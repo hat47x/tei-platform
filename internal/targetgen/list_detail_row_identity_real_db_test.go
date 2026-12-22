@@ -175,7 +175,11 @@ func TestTheChosenCompositeKeyRowStaysTheSameRowFromListToDetail(t *testing.T) {
 	if got := selectedValue(t, changed, "sales.delivery_line.row_version"); got != "4" {
 		t.Fatalf("the Selected row shows version %q after the change, want 4:\n%s", got, changed)
 	}
-	wantDetail(t, open(listedRow(t, changed, keyT).detailHref), keyT, "note-T")
+	current := open(listedRow(t, changed, keyT).detailHref)
+	wantDetail(t, current, keyT, "note-T")
+	if version, quantity := detailCell(t, current, "sales.delivery_line.row_version"), detailCell(t, current, "sales.delivery_line.quantity"); version != "4" || quantity != "6" {
+		t.Fatalf("the detail shows version %q and quantity %q after the change, want 4 and 6:\n%s", version, quantity, current)
+	}
 
 	// C3: T leaves the search conditions. Nothing else becomes selected, and
 	// the link the old page carried still opens T.
