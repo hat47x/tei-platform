@@ -103,6 +103,18 @@ func TestViewReferenceRequiresDeclaredUniquenessAndOneRow(t *testing.T) {
 		}
 	}
 
+	// With a second mapping the read cannot tell which table the Query answers.
+	twice := loadReferenceFixture(t, referenceFixture)
+	for _, mapping := range twice.World.Persistence {
+		if mapping.SemanticData == "sale.customer" {
+			mapping.ID += "_archive"
+			twice.World.Persistence = append(twice.World.Persistence, mapping)
+		}
+	}
+	if _, err := readReferenceRows(twice.World, app, pattern, env, inputs); err == nil || !strings.Contains(err.Error(), "exactly one persistence mapping") {
+		t.Errorf("a second persistence mapping must be refused with its own reason: %v", err)
+	}
+
 	root := referenceFixtureCopy(t)
 	contract := filepath.Join(root, "databases", "sale_core", "contracts", "customer.tei")
 	text, err := os.ReadFile(contract)
