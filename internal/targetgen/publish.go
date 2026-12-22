@@ -134,7 +134,21 @@ func (app Application) publication(dir string, opts PublicationOptions) (publish
 		}
 		expected["detail_reader.go"] = detailText
 	}
-	if app.Operation != nil {
+	switch {
+	case len(app.Operations) > 1:
+		for i, operation := range app.Operations {
+			name := "operation.go"
+			content := operationSource(operation)
+			if i > 0 {
+				suffix := fmt.Sprintf("_%d", i+1)
+				name = fmt.Sprintf("operation_%d.go", i+1)
+				content = suffixOperationSource(string(content), suffix)
+			}
+			expected[name] = content
+		}
+	case len(app.Operations) == 1:
+		expected["operation.go"] = operationSource(app.Operations[0])
+	case app.Operation != nil:
 		expected["operation.go"] = operationSource(*app.Operation)
 	}
 	for _, file := range app.Emitted.Files {
