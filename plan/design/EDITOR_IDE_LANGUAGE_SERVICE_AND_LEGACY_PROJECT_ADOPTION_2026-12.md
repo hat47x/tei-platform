@@ -164,12 +164,12 @@ TEI側には既にJava向けの生成物がある（`tools/reference-generator-s
 CLI入口（`tei rename-plan -apply`）は動いた。実IDE経由の適用は、**サーバは書かず、エディタが書く**形で設計する。これはLSPの自然な流れであり、TEIの原則（元のSourceと編集位置を保持する）と一致する。
 
 1. **計画はサーバが算出する**（`PlanRename`。全体か無か）。
-2. **計画をWorkspaceEditへ写す。** occurrenceのバイト区間は位置へ変換済み（`rangeToLSP`）なので、`documentChanges` の各編集は計画の `Text` から `To` への置換になる。
+2. **計画をWorkspaceEditへ写す。** occurrenceのバイト区間は位置へ変換済み（`rangeToLSP`）なので、`documentChanges` の各編集は計画の `Text` から、その出現の `Replacement` への置換になる（宣言は新しい綴り、使用箇所は修飾子を保つ）。
 3. **サーバは `workspace/applyEdit` でエディタに頼む。** エディタが自分のバッファへ適用し、保存する。**サーバは1バイトも書かない** — 読み取り専用の境界は、サーバが書かないという形で保たれる。書く権限はエディタの保存経路にあり、保存されたSourceは既存の意味受理と共有受理を通る。
 4. **計画はエディタのバッファに対して算出する。** diskのbytesではなく、didOpen/didChangeで保持している本文から計画する（Adapterは既に本文を保持する）。stale拒否（`ApplyRename` の `stale_plan`）の相当は、**計画を返す前に算出し直す**ことで満たされる。適用の瞬間にdiskが変わる道はエディタの保存であり、そこはエディタ自身の競合検出に任せる。
 5. **`Uncovered` がある計画はWorkspaceEditへ写さない。** 部分的な適用は、Subjectが二つの綴りで呼ばれるSourceを残す。`Complete: false` なら、未収載の場所を読むようエディタへ答える（計画は提示するが、applyEditは頼まない）。
 
-**計画からWorkspaceEditへの写しは確かめた**：`planToWorkspaceEdit` が、完全な計画をURI順のdocumentChangesへ写す（各編集は計画のTextからToへの置換）。**部分的な計画は写さない** — 適用するとSubjectが二つの綴りで呼ばれるSourceが残るため、変換が拒む（実測： 試験が拒否を確かめる）。範囲は計画と同じbytesから計算されるので、offsetsが別のbytesを指すことはない。**実エディタでの適用も確かめた**：クライアント拡張が `applyPlan.applyRenamePlan` で計画をWorkspaceEditへ写し、`Workspace.applyEdit` に渡す。実測は `raw-plan complete=true occurrences=1` と `apply-path=applied`（バッファが新しい綴りを持ち、古い綴りは消える）。**サーバは1バイトも書いていない。**
+**計画からWorkspaceEditへの写しは確かめた**：`planToWorkspaceEdit` が、完全な計画をURI順のdocumentChangesへ写す（各編集は計画のTextから、その出現のReplacementへの置換）。**部分的な計画は写さない** — 適用するとSubjectが二つの綴りで呼ばれるSourceが残るため、変換が拒む（実測： 試験が拒否を確かめる）。範囲は計画と同じbytesから計算されるので、offsetsが別のbytesを指すことはない。**実エディタでの適用も確かめた**：クライアント拡張が `applyPlan.applyRenamePlan` で計画をWorkspaceEditへ写し、`Workspace.applyEdit` に渡す。実測は `raw-plan complete=true occurrences=1` と `apply-path=applied`（バッファが新しい綴りを持ち、古い綴りは消える）。**サーバは1バイトも書いていない。**
 
 #### 5.4.1 失敗契約のC#への写し方（設計・未検証）
 
