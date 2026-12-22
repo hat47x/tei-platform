@@ -203,6 +203,24 @@ type Filter struct {
 	Attribute core.CanonicalID `json:"attribute"`
 	Operators []string         `json:"operators,omitempty"`
 	Parameter string           `json:"parameter,omitempty"`
+	// Initial is the screen-input initial value owned by this filter.
+	//
+	// It is an optional reference to two environment Settings and changes
+	// only the value a generated GET form shows before the first search.
+	// Query comparison (where), optionality (where optional), and the value a
+	// submitted input carries stay with the Query and the explicit request.
+	Initial *FilterInitial `json:"initial,omitempty"`
+}
+
+// FilterInitial is a date input initial derived from two environment-owned
+// Settings: DateSetting minus SubtractDaysSetting days.
+//
+// The rule is a fixed count of calendar days (#6070), not "the same day last
+// year": 365 days before 2025-02-28 is 2024-02-29. It is not an expression
+// language and does not carry a Query comparison.
+type FilterInitial struct {
+	DateSetting         string `json:"dateSetting"`
+	SubtractDaysSetting string `json:"subtractDaysSetting"`
 }
 
 // Aggregateは、header-detailの明細に対する集計の宣言である。

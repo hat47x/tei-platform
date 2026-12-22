@@ -370,9 +370,20 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPat
 	b.WriteString("\tinputs := make([]screenInput, 0, len(readerInputs))\n")
 	b.WriteString("\tfor _, parameter := range readerInputs {\n")
 	b.WriteString("\t\tvalue := \"\"\n")
-	b.WriteString("\t\tif given, ok := values[parameter]; ok {\n")
-	b.WriteString("\t\t\tvalue = fmt.Sprint(given)\n")
-	b.WriteString("\t\t}\n")
+	if readerHasInputInitials(reader) {
+		// Only an absent URL parameter gets the settings-derived value. An
+		// explicit empty or non-empty parameter is already in values and is
+		// kept as submitted; the default never overwrites an explicit input.
+		b.WriteString("\t\tif given, ok := values[parameter]; ok {\n")
+		b.WriteString("\t\t\tvalue = fmt.Sprint(given)\n")
+		b.WriteString("\t\t} else if initial, ok := readerInitialValues[parameter]; ok {\n")
+		b.WriteString("\t\t\tvalue = initial\n")
+		b.WriteString("\t\t}\n")
+	} else {
+		b.WriteString("\t\tif given, ok := values[parameter]; ok {\n")
+		b.WriteString("\t\t\tvalue = fmt.Sprint(given)\n")
+		b.WriteString("\t\t}\n")
+	}
 	b.WriteString("\t\tinputs = append(inputs, screenInput{Name: parameter, Value: value, Required: !nullable[parameter]})\n")
 	b.WriteString("\t}\n")
 	b.WriteString("\tdata := screenData{\n")
