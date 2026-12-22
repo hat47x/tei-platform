@@ -292,9 +292,15 @@ func buildDeclaredUpdateWiring(
 	if err != nil {
 		return nil, err
 	}
+	// The declared transition target is written even when the Capability has no
+	// input for it.
+	fixed := map[core.CanonicalID]string{}
+	for _, input := range update.FixedInputs {
+		fixed[input.Attribute] = input.Value
+	}
 	invoker := command.Invoker{
 		World:        loaded.World,
-		Executor:     command.PostgresDataExecutor{World: loaded.World, Store: store},
+		Executor:     command.PostgresDataExecutor{World: loaded.World, Store: store, FixedValues: fixed},
 		Authorizer:   command.ReferenceAuthorizer{},
 		DurableStore: true,
 	}

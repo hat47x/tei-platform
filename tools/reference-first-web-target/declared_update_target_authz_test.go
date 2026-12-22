@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,8 +34,35 @@ const (
 	shelfResource  = "sales.shelf_label/label_code="
 )
 
-func shelfWorkspace(t *testing.T, requires string) string {
+type shelfShape struct {
+	requires string
+	// statusInput declares the transition state as a Capability input too; a
+	// declared transition does not need it.
+	statusInput bool
+	// caption adds one client-mutable input beside the transition.
+	caption bool
+}
+
+func shelfWorkspace(t *testing.T, shape shelfShape) string {
 	t.Helper()
+	capabilityInputs := "    input label_code sales.label_code\n"
+	bindings := "            input label_code sales.shelf_label.label_code\n"
+	writes := "    write sales.shelf_label.status\n"
+	if shape.statusInput {
+		capabilityInputs += "    input status sales.order_status\n"
+		bindings += "            input status sales.shelf_label.status\n"
+	}
+	if shape.caption {
+		capabilityInputs += "    input caption std.text\n"
+		bindings += "            input caption sales.shelf_label.caption\n"
+		writes += "    write sales.shelf_label.caption\n"
+	}
+	captionAttribute, captionColumn := "", ""
+	if shape.caption {
+		captionAttribute = "    attribute caption type std.text\n"
+		captionColumn = "    column sales.shelf_label.caption -> caption storage varchar optional\n"
+	}
+	requires := shape.requires
 	root := normalStartWorkspace(t)
 	write := func(path, content string) {
 		t.Helper()
@@ -53,13 +81,11 @@ type LabelCode from std.code
 data ShelfLabel {
     attribute labelCode type sales.label_code
     attribute status type sales.order_status
-    attribute version type std.integer
+`+captionAttribute+`    attribute version type std.integer
 }
 
 capability sales.shelf_label.approve {
-    input label_code sales.label_code
-    input status sales.order_status
-    outcome approved sales.shelf_label
+`+capabilityInputs+`    outcome approved sales.shelf_label
     effect update sales.shelf_label
 }
 `)
@@ -74,7 +100,7 @@ capability sales.shelf_label.approve {
 
     column sales.shelf_label.label_code -> label_code storage varchar required
     column sales.shelf_label.status -> status storage varchar required
-    column sales.shelf_label.version -> row_version storage int64 required
+`+captionColumn+`    column sales.shelf_label.version -> row_version storage int64 required
 
     primary-key sales.shelf_label.label_code
     version sales.shelf_label.version
@@ -82,8 +108,7 @@ capability sales.shelf_label.approve {
 `)
 	write("databases/sales-core/contracts/shelf-label.tei", `contract sales_core.shelf_label v1.0 {
     read sales.shelf_label
-    write sales.shelf_label.status
-}
+`+writes+`}
 `)
 	application := filepath.Join(root, "applications", "order-entry", "application.tei")
 	raw, err := os.ReadFile(application)
@@ -101,9 +126,7 @@ capability sales.shelf_label.approve {
     interaction {
         item sales.shelf_label.label_code
         command sales.shelf_label.approve {
-            input label_code sales.shelf_label.label_code
-            input status sales.shelf_label.status
-        }
+`+bindings+`        }
     }
 }
 `)
@@ -112,9 +135,7 @@ capability sales.shelf_label.approve {
     transition sales.shelf_label.status from draft -> approved`+requires+`
     interaction {
         command sales.shelf_label.approve {
-            input label_code sales.shelf_label.label_code
-            input status sales.shelf_label.status
-            bind http-api {
+`+bindings+`            bind http-api {
                 route "/shelf-labels/approve"
                 method post
                 body json
@@ -132,8 +153,8 @@ func shelfTables(t *testing.T, db *sql.DB) {
 	t.Cleanup(func() { _, _ = db.Exec(`drop table if exists public.shelf_labels`) })
 	for _, statement := range []string{
 		`drop table if exists public.shelf_labels`,
-		`create table public.shelf_labels (label_code varchar primary key, status varchar not null, row_version bigint not null)`,
-		`insert into public.shelf_labels values ('SL-1','draft',1), ('SL-2','draft',1), ('SL/3','draft',1)`,
+		`create table public.shelf_labels (label_code varchar primary key, status varchar not null, row_version bigint not null, caption varchar)`,
+		`insert into public.shelf_labels values ('SL-1','draft',1,'old'), ('SL-2','draft',1,'old'), ('SL/3','draft',1,'old')`,
 	} {
 		if _, err := db.Exec(statement); err != nil {
 			t.Fatalf("%s: %v", statement, err)
@@ -257,11 +278,16 @@ func shelfRefused(t *testing.T, label string, got shelfAnswer, status int, code 
 // The normal CLI builds the Host and the application; the application POST is
 // authorized per target, and another connection compares every row.
 func TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget(t *testing.T) {
+	t.Run("status is a capability input", func(t *testing.T) { normalHostShelfApproval(t, shelfShape{statusInput: true}) })
+	t.Run("status is only the declared transition", func(t *testing.T) { normalHostShelfApproval(t, shelfShape{}) })
+}
+
+func normalHostShelfApproval(t *testing.T, shape shelfShape) {
 	db := normalStartDB(t)
 	normalStartLineTables(t, db)
 	shelfTables(t, db)
 	before := shelfSnapshot(t, db)
-	root := shelfWorkspace(t, "")
+	root := shelfWorkspace(t, shape)
 	loaded, err := workspace.Load(root)
 	if err != nil {
 		t.Fatal(err)
@@ -429,7 +455,7 @@ func TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget(t *testing.T) {
 	if got := send("editor", "SL-1", "1"); got.status != http.StatusOK || got.answer.Status != "applied" {
 		t.Fatalf("allowed target: status=%d body=%s host=%s", got.status, got.raw, stderr.String())
 	}
-	want := strings.Replace(before, "(SL-1,draft,1)", "(SL-1,approved,2)", 1)
+	want := strings.Replace(before, "(SL-1,draft,1,old)", "(SL-1,approved,2,old)", 1)
 	if got := shelfSnapshot(t, db); got != want || want == before {
 		t.Fatalf("allowed target changed the wrong rows:\n got %s\nwant %s", got, want)
 	}
@@ -448,7 +474,7 @@ func TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates(t *testing.
 	normalStartLineTables(t, db)
 	shelfTables(t, db)
 	before := shelfSnapshot(t, db)
-	root := shelfWorkspace(t, "")
+	root := shelfWorkspace(t, shelfShape{statusInput: true})
 	loaded, err := workspace.Load(root)
 	if err != nil {
 		t.Fatal(err)
@@ -560,7 +586,7 @@ func TestPerTargetDeclaredUpdateRefusesAnOrderScopeAndUnmappedRequiresAtStart(t 
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	start := func(requires, scope string, versioned bool, edit ...func(root string)) error {
-		root := shelfWorkspace(t, requires)
+		root := shelfWorkspace(t, shelfShape{requires: requires, statusInput: true})
 		for _, apply := range edit {
 			apply(root)
 		}
@@ -614,5 +640,68 @@ func TestPerTargetDeclaredUpdateRefusesAnOrderScopeAndUnmappedRequiresAtStart(t 
 	}
 	if err := start("sales.shelf_label.still_draft", "", true, unmappedRead); err == nil || !strings.Contains(err.Error(), "transition requirements") {
 		t.Fatalf("unmapped read: %v", err)
+	}
+}
+
+// A transition with one client-mutable input beside it: the state and that
+// column change in the same UPDATE, or neither does, and the caller cannot
+// choose the state.
+func TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether(t *testing.T) {
+	db := normalStartDB(t)
+	normalStartLineTables(t, db)
+	shelfTables(t, db)
+	before := shelfSnapshot(t, db)
+	root := shelfWorkspace(t, shelfShape{caption: true})
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := workspace.BuildSourceIndex(root, loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath, authzPath, sessionKey, csrfIssuer := shelfConfig(t, root)
+	for _, label := range []string{"SL-1", "SL-2"} {
+		appendRule(t, authzPath, "ORDER_EDITOR", shelfOperation, shelfResource+label)
+	}
+	wiring, err := buildDeclaredUpdateWiring(configPath, "order_entry", loaded, root,
+		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(wiring.Handler)
+	t.Cleanup(server.Close)
+	send := func(label string, extra map[string]any) shelfAnswer {
+		body := map[string]any{
+			"label_code": label, "caption": "new", "expected": map[string]string{"caption": "old"},
+			"expectedVersion": "1", "workspaceRevision": sourceindex.ModelRevision(index),
+		}
+		for name, value := range extra {
+			body[name] = value
+		}
+		return shelfPost(t, server.URL+wiring.Route, sessionKey, csrfIssuer, "editor", body)
+	}
+	if got := send("SL-1", map[string]any{"status": "cancelled"}); got.status == http.StatusOK {
+		t.Fatalf("a caller-chosen state was accepted: %s", got.raw)
+	}
+	if got := shelfSnapshot(t, db); got != before {
+		t.Fatalf("a caller-chosen state changed the database: %s", got)
+	}
+	if got := send("SL-1", nil); got.status != http.StatusOK {
+		t.Fatalf("transition with a caption: status=%d body=%s", got.status, got.raw)
+	}
+	want := strings.Replace(before, "(SL-1,draft,1,old)", "(SL-1,approved,2,new)", 1)
+	if got := shelfSnapshot(t, db); got != want || want == before {
+		t.Fatalf("transition with a caption:\n got %s\nwant %s", got, want)
+	}
+	if _, err := db.Exec(`update public.shelf_labels set status = 'cancelled' where label_code = 'SL-2'`); err != nil {
+		t.Fatal(err)
+	}
+	moved := shelfSnapshot(t, db)
+	if got := send("SL-2", nil); got.status != http.StatusConflict || got.answer.Conflict != webcomposition.ConflictExpectedState {
+		t.Fatalf("old source state: status=%d body=%s", got.status, got.raw)
+	}
+	if got := shelfSnapshot(t, db); got != moved {
+		t.Fatalf("a refused transition wrote: %s", got)
 	}
 }
