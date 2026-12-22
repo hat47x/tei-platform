@@ -1,0 +1,12 @@
+persist lib_core.copy {
+    database lib_core
+    semantic lib.copy
+    table public.copies
+
+    column lib.copy.branch_code -> branch_code storage varchar required
+    column lib.copy.copy_no -> copy_no storage int64 required
+    column lib.copy.title -> title storage varchar required
+
+    primary-key lib.copy.branch_code
+    primary-key lib.copy.copy_no
+}

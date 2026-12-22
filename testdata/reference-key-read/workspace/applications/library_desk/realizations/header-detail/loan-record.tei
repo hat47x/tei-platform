@@ -1,0 +1,10 @@
+header-detail-contract-query-binding {
+    application library_desk
+    pattern library_desk.loan_record
+    datasource main
+    database lib_core
+    contract lib_core.loan_item
+    query find_by_loan
+    input lib.loan.loan_id to loan_id
+    covers lib.loan.items
+}

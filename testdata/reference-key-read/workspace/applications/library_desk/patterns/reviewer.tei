@@ -1,0 +1,4 @@
+pattern library_desk.reviewer reference {
+    relation lib.loan.reviewer
+    datasource main
+}
