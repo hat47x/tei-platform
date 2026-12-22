@@ -178,6 +178,32 @@ func validatePostgresMapping(entry PostgresStoreMapping) error {
 			}
 		}
 	}
+	if entry.Mapping.VersionAttribute != "" {
+		mapped, ok := columnForAttribute(entry.Mapping, entry.Mapping.VersionAttribute)
+		if !ok {
+			return &ConfigError{
+				Code: "SAVE_PG_VERSION_ATTRIBUTE_UNMAPPED",
+				Message: fmt.Sprintf("%s declares version attribute %s, which its persistence mapping does not store",
+					entry.Mapping.SemanticData, entry.Mapping.VersionAttribute),
+			}
+		}
+		if mapped.Storage != persistence.StorageInt64 || mapped.Nullability != persistence.Required {
+			return &ConfigError{
+				Code: "SAVE_PG_VERSION_UNSUPPORTED",
+				Message: fmt.Sprintf("%s version column %s is %s/%s; this store can compare and advance only a required int64 counter",
+					entry.Mapping.SemanticData, mapped.Column, mapped.Storage, mapped.Nullability),
+			}
+		}
+		for _, key := range entry.Mapping.PrimaryKey {
+			if key == entry.Mapping.VersionAttribute {
+				return &ConfigError{
+					Code: "SAVE_PG_VERSION_KEY_ATTRIBUTE",
+					Message: fmt.Sprintf("%s declares version attribute %s as part of its primary key",
+						entry.Mapping.SemanticData, entry.Mapping.VersionAttribute),
+				}
+			}
+		}
+	}
 	seenLabels := map[string]bool{}
 	for _, part := range entry.Key {
 		if part.Label == "" {
@@ -1102,6 +1128,30 @@ func (s *PostgresStore) insertChange(ctx context.Context, tx *sql.Tx, entry Post
 			values[field.mapped.Column] = bound
 		}
 	}
+	if entry.Mapping.VersionAttribute != "" {
+		versionColumn, ok := columnForAttribute(entry.Mapping, entry.Mapping.VersionAttribute)
+		if !ok {
+			return &ConfigError{
+				Code: "SAVE_PG_VERSION_ATTRIBUTE_UNMAPPED",
+				Message: fmt.Sprintf("%s declares version attribute %s, which its persistence mapping does not store",
+					entry.Mapping.SemanticData, entry.Mapping.VersionAttribute),
+			}
+		}
+		for _, field := range fields {
+			if field.mapped.Attribute == entry.Mapping.VersionAttribute {
+				return &SaveError{
+					Code: "SAVE_PG_VERSION_CHANGE_FIELD",
+					Message: fmt.Sprintf("%s create names its version column %s as a change field; the store sets the initial version",
+						change.Data, versionColumn.Column),
+				}
+			}
+		}
+		// The first version is the store's value, not an input. A create that
+		// otherwise satisfies its required columns starts this counter at 1.
+		if _, present := values[versionColumn.Column]; !present {
+			values[versionColumn.Column] = int64(1)
+		}
+	}
 	for _, column := range entry.Mapping.Columns {
 		if column.Nullability != persistence.Required {
 			continue
@@ -1164,8 +1214,50 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 	if err != nil {
 		return err
 	}
-	assignments := make([]string, 0, len(fields))
-	args := make([]any, 0, len(fields)+len(keyValues))
+	versionColumn, hasVersion := persistence.ColumnMapping{}, false
+	if entry.Mapping.VersionAttribute != "" {
+		versionColumn, hasVersion = columnForAttribute(entry.Mapping, entry.Mapping.VersionAttribute)
+		if !hasVersion {
+			return &ConfigError{
+				Code: "SAVE_PG_VERSION_ATTRIBUTE_UNMAPPED",
+				Message: fmt.Sprintf("%s declares version attribute %s, which its persistence mapping does not store",
+					entry.Mapping.SemanticData, entry.Mapping.VersionAttribute),
+			}
+		}
+		if change.ExpectedVersion == nil {
+			return &SaveError{
+				Code: "SAVE_PG_VERSION_REQUIRED",
+				Message: fmt.Sprintf("%s update does not state the business version it read from column %s",
+					change.Data, versionColumn.Column),
+			}
+		}
+		for _, field := range fields {
+			if field.mapped.Attribute != entry.Mapping.VersionAttribute {
+				continue
+			}
+			return &SaveError{
+				Code: "SAVE_PG_VERSION_CHANGE_FIELD",
+				Message: fmt.Sprintf("%s update names its version column %s as a change field; the store advances the version, the caller states only the value it read",
+					change.Data, versionColumn.Column),
+			}
+		}
+		if _, named := change.ExpectedState[entry.Mapping.VersionAttribute]; named {
+			return &SaveError{
+				Code: "SAVE_PG_VERSION_AS_EXPECTED_STATE",
+				Message: fmt.Sprintf("%s names version attribute %s in expected state; state it through the business version",
+					change.Data, entry.Mapping.VersionAttribute),
+			}
+		}
+		if change.ExpectedNullState[entry.Mapping.VersionAttribute] {
+			return &SaveError{
+				Code: "SAVE_PG_VERSION_AS_EXPECTED_STATE",
+				Message: fmt.Sprintf("%s expects version attribute %s to be NULL; this store compares a stated required counter",
+					change.Data, entry.Mapping.VersionAttribute),
+			}
+		}
+	}
+	assignments := make([]string, 0, len(fields)+1)
+	args := make([]any, 0, len(fields)+len(keyValues)+1)
 	for _, field := range fields {
 		switch {
 		case field.change.Unchanged:
@@ -1220,6 +1312,16 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 			Message: fmt.Sprintf("%s update names no column to change", change.Data),
 		}
 	}
+	if hasVersion {
+		quotedVersion, err := quotePostgresIdentifier(versionColumn.Column)
+		if err != nil {
+			return err
+		}
+		// The next value is derived from the stored value inside the same
+		// statement that compares the old one. A caller cannot supply 7 + 1 as
+		// an ordinary field and make the version disagree with this write.
+		assignments = append(assignments, quotedVersion+" = "+quotedVersion+" + 1")
+	}
 	where, keyArgs, err := s.keyConditionFromKey(change.Data, change.Key, len(args)+1)
 	if err != nil {
 		return err
@@ -1239,6 +1341,26 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 		where += " and " + guard
 		args = append(args, guardArgs...)
 	}
+	guarded := guard != ""
+	if hasVersion {
+		expected, err := postgresValue(versionColumn, *change.ExpectedVersion)
+		if err != nil {
+			return &SaveError{
+				Code:    "SAVE_PG_VERSION_TYPE",
+				Message: fmt.Sprintf("%s version column %s cannot carry the value %q the caller read", change.Data, versionColumn.Column, *change.ExpectedVersion),
+				Cause:   err,
+			}
+		}
+		quotedVersion, err := quotePostgresIdentifier(versionColumn.Column)
+		if err != nil {
+			return err
+		}
+		// Compare the exact stored counter and write the next one under the same
+		// WHERE. A second writer that read the same old counter matches zero rows.
+		where += fmt.Sprintf(" and %s = $%d", quotedVersion, len(args)+1)
+		args = append(args, expected)
+		guarded = true
+	}
 
 	statement := "update " + table + " set " + strings.Join(assignments, ", ") + " where " + where
 	result, err := tx.ExecContext(ctx, statement, args...)
@@ -1249,7 +1371,7 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 	if err != nil {
 		return &SaveError{Code: "SAVE_PG_ROWS_AFFECTED", Message: err.Error(), Cause: err}
 	}
-	return s.updateMatchedRow(ctx, tx, change, guard, affected)
+	return s.updateMatchedRow(ctx, tx, change, guarded, affected)
 }
 
 // updateMatchedRow turns how many rows an update changed into the save result.
@@ -1257,13 +1379,13 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 // that cannot answer is its own fault (SAVE_PG_ROWS_AFFECTED), and a statement
 // that matched nothing is a missing row.
 //
-// `guard` is the expected-state condition this update carried ("" when the caller
-// did not ask for one). With a guard, zero rows means either the row is gone or
-// its stored value moved; both are the caller's stale state, and the answer names
-// which one the store can prove by re-reading under the same transaction.
-func (s *PostgresStore) updateMatchedRow(ctx context.Context, tx *sql.Tx, change EntityChange, guard string, affected int64) error {
+// guarded reports whether this update carried an expected-state or
+// expected-version condition. With one, zero rows means either the row is gone
+// or its stored value moved; both are the caller's stale state, and the answer
+// names which one the store can prove by re-reading under the same transaction.
+func (s *PostgresStore) updateMatchedRow(ctx context.Context, tx *sql.Tx, change EntityChange, guarded bool, affected int64) error {
 	if affected == 0 {
-		if guard != "" {
+		if guarded {
 			return s.expectedStateConflict(ctx, tx, change)
 		}
 		return &SaveError{
@@ -1279,11 +1401,14 @@ func (s *PostgresStore) updateMatchedRow(ctx context.Context, tx *sql.Tx, change
 // stored value is not the one the caller read. It is a business rejection: the
 // same request sent again answers the same way until the caller re-reads.
 type ExpectedStateConflict struct {
-	Data     core.CanonicalID
-	Key      string
-	Missing  bool
-	Expected map[core.CanonicalID]string
-	Stored   map[string]*string
+	Data              core.CanonicalID
+	Key               string
+	Missing           bool
+	Expected          map[core.CanonicalID]string
+	ExpectedNullState map[core.CanonicalID]bool
+	VersionAttribute  core.CanonicalID
+	ExpectedVersion   *string
+	Stored            map[string]*string
 }
 
 func (e *ExpectedStateConflict) Error() string {
@@ -1318,22 +1443,36 @@ var _ failure.Failure = (*ExpectedStateConflict)(nil)
 // the honest cursor: the store does not invent a comparison the caller did not ask
 // for, and the save's result therefore does not claim one happened.
 func (s *PostgresStore) expectedStateCondition(change EntityChange, firstPlaceholder int) (string, []any, error) {
-	if len(change.ExpectedState) == 0 {
+	if len(change.ExpectedState) == 0 && len(change.ExpectedNullState) == 0 {
 		return "", nil, nil
 	}
 	entry, err := s.mappingFor(change.Data)
 	if err != nil {
 		return "", nil, err
 	}
-	attributes := make([]core.CanonicalID, 0, len(change.ExpectedState))
+	attributes := make([]core.CanonicalID, 0, len(change.ExpectedState)+len(change.ExpectedNullState))
 	for attribute := range change.ExpectedState {
+		attributes = append(attributes, attribute)
+	}
+	for attribute, null := range change.ExpectedNullState {
+		if !null {
+			continue
+		}
 		attributes = append(attributes, attribute)
 	}
 	sort.Slice(attributes, func(i, j int) bool { return attributes[i] < attributes[j] })
 
 	parts := make([]string, 0, len(attributes))
 	args := make([]any, 0, len(attributes))
-	for i, attribute := range attributes {
+	seen := map[core.CanonicalID]bool{}
+	for _, attribute := range attributes {
+		if seen[attribute] {
+			return "", nil, &SaveError{
+				Code:    "SAVE_PG_EXPECTED_STATE_AMBIGUOUS",
+				Message: fmt.Sprintf("%s expects %s to be both a value and NULL", change.Data, attribute),
+			}
+		}
+		seen[attribute] = true
 		mapped, ok := columnForAttribute(entry.Mapping, attribute)
 		if !ok {
 			return "", nil, &SaveError{
@@ -1346,11 +1485,15 @@ func (s *PostgresStore) expectedStateCondition(change EntityChange, firstPlaceho
 		if err != nil {
 			return "", nil, err
 		}
+		if change.ExpectedNullState[attribute] {
+			parts = append(parts, quoted+" is null")
+			continue
+		}
 		bound, err := postgresValue(mapped, change.ExpectedState[attribute])
 		if err != nil {
 			return "", nil, err
 		}
-		parts = append(parts, fmt.Sprintf("%s = $%d", quoted, firstPlaceholder+i))
+		parts = append(parts, fmt.Sprintf("%s = $%d", quoted, firstPlaceholder+len(args)))
 		args = append(args, bound)
 	}
 	return strings.Join(parts, " and "), args, nil
@@ -1368,10 +1511,15 @@ func (s *PostgresStore) expectedStateConflict(ctx context.Context, tx *sql.Tx, c
 	}
 	row, stored := snapshot[EntityKey{Data: change.Data, Key: change.Key}]
 	conflict := &ExpectedStateConflict{
-		Data:     change.Data,
-		Key:      change.Key,
-		Expected: change.ExpectedState,
-		Stored:   map[string]*string{},
+		Data:              change.Data,
+		Key:               change.Key,
+		Expected:          change.ExpectedState,
+		ExpectedNullState: change.ExpectedNullState,
+		ExpectedVersion:   change.ExpectedVersion,
+		Stored:            map[string]*string{},
+	}
+	if entry, err := s.mappingFor(change.Data); err == nil && entry.Mapping.VersionAttribute != "" {
+		conflict.VersionAttribute = entry.Mapping.VersionAttribute
 	}
 	if !stored {
 		conflict.Missing = true
