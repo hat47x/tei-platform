@@ -121,6 +121,23 @@ func declaredTargetResource(world ir.World, request command.Request) string {
 	return string(plan.Effect.Data) + "/" + key
 }
 
+// guardReadsStored reports whether a transition guard reads at least one
+// attribute and every attribute it reads has a mapped column.
+func guardReadsStored(world ir.World, reads []core.CanonicalID) bool {
+	mapped := map[core.CanonicalID]bool{}
+	for _, mapping := range world.Persistence {
+		for _, column := range mapping.Columns {
+			mapped[column.Attribute] = true
+		}
+	}
+	for _, read := range reads {
+		if !mapped[read] {
+			return false
+		}
+	}
+	return len(reads) != 0
+}
+
 // targetAuthorizer asks the existing rules about the exact target, then lets the
 // embedding Host and the Host's own lifetime refuse the same target.
 type targetAuthorizer struct {
@@ -189,9 +206,10 @@ func buildDeclaredUpdateWiring(
 	case !orderScoped && !update.Versioned:
 		// Without a row version the save cannot refuse a stale writer.
 		return nil, fmt.Errorf("declared update %s has no business row version, which per-target authorization requires", config.OperationID)
-	case !orderScoped && update.Transition != nil && len(update.Transition.Requires) != 0:
-		// The guard reads the stored row before the per-target decision.
-		return nil, fmt.Errorf("declared update %s has transition requirements, which are not supported with per-target authorization", config.OperationID)
+	case !orderScoped && update.Transition != nil && len(update.Transition.Requires) != 0 &&
+		!guardReadsStored(loaded.World, update.TransitionGuardReads):
+		// What the guard decides on must be columns the same UPDATE can compare.
+		return nil, fmt.Errorf("declared update %s has transition requirements that read no stored column or an unmapped attribute, which per-target authorization does not support", config.OperationID)
 	}
 	if db == nil {
 		return nil, errors.New("declared update needs the Host's PostgreSQL connection (-serve-read-from-db and " + readDSNEnv + ")")
@@ -335,7 +353,30 @@ func buildDeclaredUpdateWiring(
 				}
 				perTarget := invoker
 				perTarget.Authorizer = authorizer
-				webcomposition.DeclaredUpdateHandler{Update: update, Invoker: perTarget, Revision: revision}.ServeHTTP(w, r)
+				declared := webcomposition.DeclaredUpdateHandler{Update: update, Invoker: perTarget, Revision: revision}
+				if update.Transition != nil && len(update.Transition.Requires) != 0 {
+					// The same rules judge this subject, operation and complete key
+					// before the guard reads the row. The Invoker judges the full
+					// request again before the write.
+					authorizeTarget := func(request command.Request) *guardRefusal {
+						err := authorizer.Authorize(r.Context(), request)
+						switch {
+						case err == nil:
+							return nil
+						case errors.Is(err, webcomposition.ErrTargetPermissionUnavailable):
+							return &guardRefusal{status: http.StatusServiceUnavailable, code: "TARGET_PERMISSION_UNAVAILABLE", message: "the target permission could not be determined"}
+						default:
+							return &guardRefusal{status: http.StatusForbidden, code: "COMMAND_UNAUTHORIZED", message: "the subject is not authorized for this target"}
+						}
+					}
+					guardExpected, refusal := evaluateDeclaredTransitionGuards(r, update, loaded, store, operators, authorizeTarget, afterGuardRead)
+					if refusal != nil {
+						writeGuardRefusal(w, refusal)
+						return
+					}
+					declared.GuardExpected = guardExpected
+				}
+				declared.ServeHTTP(w, r)
 				return
 			}
 			if err := requireDeclaredUpdateScope(r, db, config.ScopeOrderID, update.Key); err != nil {
@@ -364,7 +405,7 @@ func buildDeclaredUpdateWiring(
 			}
 			declared := webcomposition.DeclaredUpdateHandler{Update: update, Invoker: invoker, Revision: revision}
 			if update.Transition != nil && len(update.Transition.Requires) != 0 {
-				guardExpected, refusal := evaluateDeclaredTransitionGuards(r, update, loaded, store, operators, afterGuardRead)
+				guardExpected, refusal := evaluateDeclaredTransitionGuards(r, update, loaded, store, operators, nil, afterGuardRead)
 				if refusal != nil {
 					writeGuardRefusal(w, refusal)
 					return

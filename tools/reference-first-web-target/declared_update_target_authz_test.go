@@ -552,15 +552,18 @@ func TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates(t *testing.
 	}
 }
 
-func TestPerTargetDeclaredUpdateRefusesAnOrderScopeAndRequiresAtStart(t *testing.T) {
+func TestPerTargetDeclaredUpdateRefusesAnOrderScopeAndUnmappedRequiresAtStart(t *testing.T) {
 	// The start refusals happen before the database is used; this one never connects.
 	db, err := sql.Open("pgx", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	start := func(requires, scope string, versioned bool) error {
+	start := func(requires, scope string, versioned bool, edit ...func(root string)) error {
 		root := shelfWorkspace(t, requires)
+		for _, apply := range edit {
+			apply(root)
+		}
 		if !versioned {
 			mapping := filepath.Join(root, "databases", "sales-core", "persistence", "shelf-label.tei")
 			raw, err := os.ReadFile(mapping)
@@ -590,7 +593,26 @@ func TestPerTargetDeclaredUpdateRefusesAnOrderScopeAndRequiresAtStart(t *testing
 	if err := start("", "1001", true); err == nil || !strings.Contains(err.Error(), "scopeOrderId applies only to order keys") {
 		t.Fatalf("scopeOrderId: %v", err)
 	}
-	if err := start("sales.shelf_label.still_draft", "", true); err == nil || !strings.Contains(err.Error(), "transition requirements") {
-		t.Fatalf("requires: %v", err)
+	if err := start("sales.shelf_label.still_draft", "", true); err != nil {
+		t.Fatalf("requires on a mapped read must start: %v", err)
+	}
+	// The same rule, reading an attribute that no column stores.
+	unmappedRead := func(root string) {
+		for path, change := range map[string][2]string{
+			"semantic/sales/shelf.tei":          {"    attribute version", "    attribute note type std.code\n    attribute version"},
+			"semantic/sales/shelf-guard.tei.md": {"sales.shelf_label.status is", "sales.shelf_label.note is"},
+		} {
+			full := filepath.Join(root, filepath.FromSlash(path))
+			raw, err := os.ReadFile(full)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(full, []byte(strings.Replace(string(raw), change[0], change[1], 1)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := start("sales.shelf_label.still_draft", "", true, unmappedRead); err == nil || !strings.Contains(err.Error(), "transition requirements") {
+		t.Fatalf("unmapped read: %v", err)
 	}
 }
