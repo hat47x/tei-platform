@@ -1342,38 +1342,13 @@ func Generate(opts Options) (Application, error) {
 	if err != nil {
 		return Application{}, fmt.Errorf("record the inputs of this generation: %w", err)
 	}
-	files := make([]record.FileContent, 0, len(out.Files)+1)
-	for _, file := range out.Files {
-		files = append(files, record.FileContent{Path: file.Path, Content: file.Content})
-	}
-	caller, err := callerSource(out, chosen, reader, detailReader, detailBindings)
-	if err != nil {
-		return Application{}, err
-	}
-	files = append(files, record.FileContent{Path: "app.go", Content: caller})
-	if reader != nil {
-		// The reader is a second generated file, not part of app.go: it is
-		// the only file that talks to a database, so a reader of it can tell
-		// which code depends on a connection.
-		readerFile, err := readerSource(*reader, chosen)
-		if err != nil {
-			return Application{}, err
-		}
-		files = append(files, record.FileContent{Path: "reader.go", Content: readerFile})
-	}
-	if detailReader != nil {
-		detailFile, err := detailReaderSource(*detailReader, nil)
-		if err != nil {
-			return Application{}, err
-		}
-		files = append(files, record.FileContent{Path: "detail_reader.go", Content: detailFile})
-	}
 	var operation *Operation
 	var operations []Operation
 	operationIDs := opts.OperationIDs
 	if len(operationIDs) == 0 && opts.OperationID != "" {
 		operationIDs = []string{opts.OperationID}
 	}
+	var operationFiles []record.FileContent
 	if len(operationIDs) > 0 {
 		seenIDs := map[string]bool{}
 		seenRoutes := map[string]bool{}
@@ -1395,7 +1370,7 @@ func Generate(opts Options) (Application, error) {
 		switch len(operations) {
 		case 1:
 			operation = &operations[0]
-			files = append(files, record.FileContent{Path: "operation.go", Content: operationSource(operations[0])})
+			operationFiles = append(operationFiles, record.FileContent{Path: "operation.go", Content: operationSource(operations[0])})
 		default:
 			for i, derived := range operations {
 				name := "operation.go"
@@ -1405,10 +1380,37 @@ func Generate(opts Options) (Application, error) {
 					name = fmt.Sprintf("operation_%d.go", i+1)
 					content = suffixOperationSource(string(content), suffix)
 				}
-				files = append(files, record.FileContent{Path: name, Content: content})
+				operationFiles = append(operationFiles, record.FileContent{Path: name, Content: content})
 			}
 		}
 	}
+	files := make([]record.FileContent, 0, len(out.Files)+1+len(operationFiles))
+	for _, file := range out.Files {
+		files = append(files, record.FileContent{Path: file.Path, Content: file.Content})
+	}
+	caller, err := callerSource(out, chosen, reader, detailReader, detailBindings, operations)
+	if err != nil {
+		return Application{}, err
+	}
+	files = append(files, record.FileContent{Path: "app.go", Content: caller})
+	if reader != nil {
+		// The reader is a second generated file, not part of app.go: it is
+		// the only file that talks to a database, so a reader of it can tell
+		// which code depends on a connection.
+		readerFile, err := readerSource(*reader, chosen)
+		if err != nil {
+			return Application{}, err
+		}
+		files = append(files, record.FileContent{Path: "reader.go", Content: readerFile})
+	}
+	if detailReader != nil {
+		detailFile, err := detailReaderSource(*detailReader, nil)
+		if err != nil {
+			return Application{}, err
+		}
+		files = append(files, record.FileContent{Path: "detail_reader.go", Content: detailFile})
+	}
+	files = append(files, operationFiles...)
 	return Application{Files: files, Input: input, Rules: chosen, Skipped: skipped, Emitted: out, Reader: reader, DetailReader: detailReader, DetailBindings: detailBindings, Operation: operation, Operations: operations, Warnings: warnings, StandardFunctions: standardFunctions}, nil
 }
 

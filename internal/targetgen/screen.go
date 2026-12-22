@@ -77,6 +77,13 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 {{range .SelectedValues}}<dt>{{.Attribute}}</dt><dd>{{.Value}}</dd>{{end}}</dl></div>
 {{end}}
 {{if .SelectedMissing}}<p class="selected-missing">The selected key is not in this result.</p>{{end}}
+{{if .OperationForms}}<section class="operations"><h2>Operations on the selected row</h2>
+{{range .OperationForms}}<form class="operation" method="post" action="{{.Route}}" data-operation-id="{{.ID}}" data-body="{{.Body}}" onsubmit="return screenOperationSubmit(event, this)">
+<h3>{{.ID}}</h3>
+{{range .Mutable}}<label>{{.Name}} <input name="{{.Name}}" value="{{.Value}}"></label>
+{{end}}<button type="submit">Send operation</button>
+<pre class="operation-answer"></pre></form>
+{{end}}</section>{{end}}
 {{if .Rows}}<div class="scroll">
 <table>
 <thead><tr>{{range .Keys}}<th class="key">{{.}}</th>{{end}}<th>row number</th>{{range .Columns}}<th>{{.}}</th>{{end}}{{range .Rules}}<th>{{.}}</th>{{end}}{{if .DetailColumn}}<th>detail</th>{{end}}</tr></thead>
@@ -106,9 +113,85 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 </table>
 </div>
 {{end}}{{else}}<p class="unsearched">Not searched yet. Enter the conditions and search.</p>
-{{end}}</main>
+{{end}}{{if .OperationForms}}<script>
+function screenOperationSubmit(event, form) {
+  event.preventDefault();
+  var body = JSON.parse(form.getAttribute("data-body"));
+  new FormData(form).forEach(function(value, name) { body[name] = value; });
+  var answer = form.querySelector(".operation-answer");
+  fetch(form.getAttribute("action"), {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(body)
+  }).then(function(response) {
+    return response.text().then(function(text) { return {status: response.status, text: text}; });
+  }).then(function(result) {
+    if (answer) { answer.textContent = result.status + " " + result.text; }
+  }).catch(function(error) {
+    if (answer) { answer.textContent = String(error); }
+  });
+  return false;
+}
+</script>{{end}}</main>
 </body>
 </html>
+`
+
+const screenOperationFormSource = `
+// screenOperationFormsFor materializes, for one selected read row, the request
+// fields the declared operation route accepts. The key, expected mutable values
+// and expectedVersion are the strings this page currently displays. It does
+// not read the database again; a later change must surface as the Host's
+// conflict or refusal rather than being hidden by a fresh read.
+func screenOperationFormsFor(row readerRow) []screenOperationForm {
+	var out []screenOperationForm
+	for _, operation := range screenOperations {
+		body := map[string]any{}
+		complete := true
+		for _, field := range operation.Key {
+			value, fetched := row[field.Attribute]
+			if !fetched || value == nil {
+				complete = false
+				break
+			}
+			body[field.Name] = *value
+		}
+		if !complete {
+			continue
+		}
+		expected := map[string]string{}
+		var controls []screenOperationControl
+		for _, field := range operation.Mutable {
+			value, fetched := row[field.Attribute]
+			if !fetched || value == nil {
+				complete = false
+				break
+			}
+			body[field.Name] = *value
+			expected[field.Name] = *value
+			controls = append(controls, screenOperationControl{Name: field.Name, Value: *value})
+		}
+		if !complete {
+			continue
+		}
+		if len(expected) != 0 {
+			body["expected"] = expected
+		}
+		if operation.Versioned {
+			value, fetched := row[operation.VersionAttribute]
+			if !fetched || value == nil {
+				continue
+			}
+			body["expectedVersion"] = *value
+		}
+		raw, err := json.Marshal(body)
+		if err != nil {
+			continue
+		}
+		out = append(out, screenOperationForm{ID: operation.ID, Route: operation.Route, Body: string(raw), Mutable: controls})
+	}
+	return out
+}
 `
 
 // screenAttributesFor returns the Attributes the selected Rules declare as
@@ -158,13 +241,83 @@ func screenProjectionAttributesFor(reader *Reader) []string {
 	return out
 }
 
+// operationScreenField is one operation input and the Attribute on the row
+// whose displayed value supplies it. The operation's input name is not
+// guessed from the Attribute: the contract's form supplies that spelling.
+type operationScreenField struct {
+	name      string
+	attribute string
+}
+
+// operationScreenSpec is one declared operation whose complete key, current
+// mutable values and displayed version are all present in a read row this
+// screen shows. It is static: no value is captured when the application is
+// generated.
+type operationScreenSpec struct {
+	id               string
+	route            string
+	versioned        bool
+	versionAttribute string
+	key              []operationScreenField
+	mutable          []operationScreenField
+}
+
+// operationScreenSpecs filters the declared operations to the ones this
+// screen's reader actually displays every field of. An operation whose key,
+// mutable value or required version is not in the read result is not offered
+// from this screen; the screen never invents a missing value.
+func operationScreenSpecs(operations []Operation, reader *Reader) []operationScreenSpec {
+	if reader == nil {
+		return nil
+	}
+	available := make(map[string]bool, len(reader.Columns))
+	for _, column := range reader.Columns {
+		available[string(column.Attribute)] = true
+	}
+	var out []operationScreenSpec
+	for _, operation := range operations {
+		spec := operationScreenSpec{id: operation.ID, route: operation.Route, versioned: operation.Versioned}
+		usable := true
+		for _, name := range operation.Key {
+			attribute, ok := operation.KeyAttributes[name]
+			if !ok || !available[string(attribute)] {
+				usable = false
+				break
+			}
+			spec.key = append(spec.key, operationScreenField{name: name, attribute: string(attribute)})
+		}
+		if !usable {
+			continue
+		}
+		for _, name := range operation.Mutable {
+			attribute, ok := operation.MutableAttributes[name]
+			if !ok || !available[string(attribute)] {
+				usable = false
+				break
+			}
+			spec.mutable = append(spec.mutable, operationScreenField{name: name, attribute: string(attribute)})
+		}
+		if !usable {
+			continue
+		}
+		if operation.Versioned {
+			if operation.VersionAttribute == "" || !available[string(operation.VersionAttribute)] {
+				continue
+			}
+			spec.versionAttribute = string(operation.VersionAttribute)
+		}
+		out = append(out, spec)
+	}
+	return out
+}
+
 // writeScreenHandler emits the source of the page handler, its data types and
 // the template constant.
 //
 // The page reads through the same openReader/readRows/evaluate the JSON routes
 // use: the answer a person sees on the screen is the answer the command line
 // printed, made by the same function rather than by a second renderer.
-func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPath string, displayAll bool, detailLink *screenDetailLink) {
+func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPath string, displayAll bool, detailLink *screenDetailLink, operations []Operation) {
 	// A raw string in the generated file holds the template. The emitter
 	// carries the delimiter separately so the template's own text needs no
 	// escaping.
@@ -181,6 +334,9 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPat
 	b.WriteString("\tSelectedToken   string\n")
 	b.WriteString("\tSelectedValues  []screenValue\n")
 	b.WriteString("\tSelectedMissing bool\n")
+	b.WriteString("\t// OperationForms is the operation submission material for the one\n")
+	b.WriteString("\t// selected row. It is built from displayed values only, never re-read.\n")
+	b.WriteString("\tOperationForms  []screenOperationForm\n")
 	b.WriteString("\tDetailColumn    bool\n")
 	b.WriteString("\tCoverage    string\n")
 	b.WriteString("\tCoverageWhy string\n")
@@ -233,6 +389,32 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPat
 	b.WriteString("// screenAnswer is one Rule's answer for one row. State is the same word\n")
 	b.WriteString("// evaluate returned, so the screen and the command line cannot disagree.\n")
 	b.WriteString("type screenAnswer struct{ State string }\n\n")
+
+	specs := operationScreenSpecs(operations, reader)
+	b.WriteString("// screenOperationField names one operation input and the displayed Attribute that supplies it.\n")
+	b.WriteString("type screenOperationField struct {\n\tName string\n\tAttribute string\n}\n\n")
+	b.WriteString("// screenOperationSpec is one declared operation whose readable material exists in this screen.\n")
+	b.WriteString("type screenOperationSpec struct {\n\tID string\n\tRoute string\n\tVersioned bool\n\tVersionAttribute string\n\tKey []screenOperationField\n\tMutable []screenOperationField\n}\n\n")
+	b.WriteString("// screenOperationControl is one editable mutable input for the selected row.\n")
+	b.WriteString("type screenOperationControl struct {\n\tName string\n\tValue string\n}\n\n")
+	b.WriteString("// screenOperationForm is the operation submission material for the selected row.\n")
+	b.WriteString("type screenOperationForm struct {\n\tID string\n\tRoute string\n\tBody string\n\tMutable []screenOperationControl\n}\n\n")
+	b.WriteString("// screenOperations are the declared operations this screen's reader can materialize from a row.\n")
+	b.WriteString("var screenOperations = []screenOperationSpec{\n")
+	for _, spec := range specs {
+		fmt.Fprintf(b, "\t{ID: %s, Route: %s, Versioned: %t, VersionAttribute: %s, Key: []screenOperationField{",
+			quote(spec.id), quote(spec.route), spec.versioned, quote(spec.versionAttribute))
+		for _, field := range spec.key {
+			fmt.Fprintf(b, "{Name: %s, Attribute: %s}, ", quote(field.name), quote(field.attribute))
+		}
+		b.WriteString("}, Mutable: []screenOperationField{")
+		for _, field := range spec.mutable {
+			fmt.Fprintf(b, "{Name: %s, Attribute: %s}, ", quote(field.name), quote(field.attribute))
+		}
+		b.WriteString("}},\n")
+	}
+	b.WriteString("}\n\n")
+	b.WriteString(screenOperationFormSource)
 
 	displayAttributes := screenAttributesFor(rules)
 	if displayAll {
@@ -454,6 +636,8 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPat
 	b.WriteString("\t\t}\n")
 	b.WriteString("\t}\n")
 	b.WriteString("\tmatchedSelection := false\n")
+	b.WriteString("\tvar selectedRow readerRow\n")
+	b.WriteString("\tselectedRowFound := false\n")
 	b.WriteString("\tfor index, row := range rows {\n")
 	b.WriteString("\t\tpageRow := screenRow{Position: strconv.Itoa(index + 1)}\n")
 	b.WriteString("\t\t// A key the record does not hold is shown as a missing key rather\n")
@@ -488,6 +672,10 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPat
 	b.WriteString("\t\t\t\tif selectedToken != \"\" && rowToken == selectedToken {\n")
 	b.WriteString("\t\t\t\t\tpageRow.Selected = true\n")
 	b.WriteString("\t\t\t\t\tmatchedSelection = true\n")
+	b.WriteString("\t\t\t\t\tif !selectedRowFound {\n")
+	b.WriteString("\t\t\t\t\t\tselectedRow = row\n")
+	b.WriteString("\t\t\t\t\t\tselectedRowFound = true\n")
+	b.WriteString("\t\t\t\t\t}\n")
 	b.WriteString("\t\t\t\t}\n")
 	b.WriteString("\t\t\t}\n")
 	b.WriteString("\t\t}\n")
@@ -541,6 +729,9 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPat
 	b.WriteString("\t\t\t}\n")
 	b.WriteString("\t\t}\n")
 	b.WriteString("\t\tdata.Rows = append(data.Rows, pageRow)\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tif selectedRowFound {\n")
+	b.WriteString("\t\tdata.OperationForms = screenOperationFormsFor(selectedRow)\n")
 	b.WriteString("\t}\n")
 	b.WriteString("\tif selectedToken != \"\" && !matchedSelection {\n")
 	b.WriteString("\t\tdata.SelectedMissing = true\n")
