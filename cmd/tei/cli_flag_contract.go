@@ -140,6 +140,64 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 		"expected-evidence-id", "expected-evidence-fingerprint", "expected-source-revision",
 		"request-out", "tool-path",
 	},
+	"application-api":                   {"application", "out", "workspace"},
+	"application-release-compatibility": {"application", "deployment", "state", "version", "workspace"},
+	"application-screen":                {"application", "command-base", "out", "workspace"},
+	"artifacts":                         {"application", "check", "out", "verification-output", "workspace"},
+	"change-classification":             {"actual", "desired", "observation"},
+	"consumer-impact":                   {"database", "deployment", "version", "workspace"},
+	"data-linkage":                      {"application", "out", "workspace"},
+	"database-compatibility":            {"application", "deployment", "state", "workspace"},
+	"database-reconcile":                {"actual", "database", "history", "history-dsn", "observation", "provider", "workspace"},
+	"db-call":                           {"database", "input-json", "out", "provider", "query", "workspace"},
+	"db-callables":                      {"catalog-schema", "check-declarations", "out", "workspace"},
+	"db-measure":                        {"database", "dataset-digest", "expected-rows", "input-json", "out", "provider", "query", "records-dir", "samples", "workload-digest", "workspace"},
+	"db-realization-plan":               {"database", "measurement", "out", "provider", "query", "workspace"},
+	"dbcheck":                           {"dsn"},
+	"deployment-abort":                  {"expected-revision", "plugin-lock", "reason", "run", "solution", "version", "workspace"},
+	"deployment-pause":                  {"expected-revision", "plugin-lock", "reason", "run", "solution", "version", "workspace"},
+	"deployment-provider-plan":          {"expected-revision", "plugin-lock", "run", "solution", "version", "workspace"},
+	"deployment-ready-commands":         {"expected-revision", "plugin-lock", "run", "solution", "version", "workspace"},
+	"deployment-reconcile":              {"deployment", "evidence", "expected-revision", "plugin-lock", "run", "solution", "version", "workspace"},
+	"deployment-record-attempt":         {"attempt", "expected-revision", "plugin-lock", "run", "solution", "version", "workspace"},
+	"deployment-recovery":               {"action", "expected-revision", "plugin-lock", "reason", "run", "solution", "strategy", "target-solution", "target-version", "version", "workspace"},
+	"deployment-resume":                 {"expected-revision", "plugin-lock", "run", "solution", "version", "workspace"},
+	"deployment-retry":                  {"action", "expected-revision", "plugin-lock", "reason", "run", "solution", "version", "workspace"},
+	"deployment-simulate":               {"deployment", "solution", "version", "workspace"},
+	"deployment-start":                  {"deployment", "plugin-lock", "run-id", "solution", "version", "workspace"},
+	"deployment-start-recovery":         {"expected-revision", "plugin-lock", "run", "run-id", "solution", "target-plugin-lock", "version", "workspace"},
+	"desired-schema":                    {"database", "format", "provider", "workspace"},
+	"event-envelope":                    {"application", "out", "workspace"},
+	"external-call":                     {"binding", "document", "dry-run", "idempotency-key", "input", "journal", "lookup", "operation", "out", "path-param", "query-param", "request", "rerun"},
+	"external-contract":                 {"document", "out"},
+	"external-utilization":              {"document", "out"},
+	"grants":                            {"application", "grants-out", "workspace"},
+	"index":                             {"workspace"},
+	"integration-surface":               {"application", "out", "workspace"},
+	"issue-grant":                       {"grant-access", "grant-capability", "grant-declaration", "grant-declared-scope", "grant-issuer", "grant-kind", "grant-out", "grant-reason", "grant-resolved-root", "grant-run-key", "grant-scope", "issue-log"},
+	"migration-fingerprint":             {"database", "version", "workspace"},
+	"normalize-postgres-plan":           {"database", "explain", "query", "schema"},
+	"observed-index":                    {"analysis", "plan", "schema", "workspace"},
+	"operation-api":                     {"application", "operation", "out", "workspace"},
+	"operation-contract":                {"application", "operation", "out", "workspace"},
+	"operation-dialogue":                {"application", "dialogue-channel", "dialogue-format", "operation", "out", "workspace"},
+	"operation-dialogue-index":          {"application", "dialogue-channel", "dialogue-format", "out", "workspace"},
+	"operation-dialogue-session":        {"application", "dialogue-answer", "dialogue-channel", "dialogue-format", "operation", "out", "workspace"},
+	"operation-form":                    {"application", "operation", "out", "workspace"},
+	"operations":                        {"application", "out", "workspace"},
+	"periods":                           {"advance", "application", "close-capability", "period-state-file", "period-states", "workspace"},
+	"plan-migration":                    {"actual", "database", "plan-out", "plan-source", "provider", "version", "workspace", "write-version"},
+	"provider-capabilities":             {"out"},
+	"relation-query":                    {"workspace"},
+	"release-graph":                     {"application", "deployment", "state", "version", "workspace"},
+	"rename-plan":                       {"apply", "new-name", "subject-id", "subject-kind", "workspace"},
+	"rule-constraint-plan":              {"format", "out", "workspace"},
+	"schema-diff":                       {"actual", "desired"},
+	"solution-release-graph":            {"deployment", "solution", "version", "workspace"},
+	"standard-bindings":                 {"application", "bindings", "components", "form", "pretty", "workspace"},
+	"test-cases":                        {},
+	"workbench-model":                   {"analysis", "plan", "schema", "workspace"},
+	"db-introspect":                     {"database", "dsn", "observed", "provider", "semantic", "semantic-source", "snapshot-out"},
 }
 
 // repeatableFlags lists the flags that collect several values by design. They
@@ -248,7 +306,19 @@ func rejectPositionalArguments(fs *flag.FlagSet, command string) error {
 func validateSelectedReadOnlyFlags(fs *flag.FlagSet, command string) error {
 	names, ok := selectedReadOnlyFlagAllowlist[command]
 	if !ok {
-		return nil
+		// #8509: a command the table does not describe accepts no flag of its own.
+		// Before this change a missing row meant "skip the check", so a dispatched
+		// command silently dropped whatever flag the caller passed. The table is
+		// the one source of which flags a command reads, so a missing row is a
+		// missing entry, not permission: a flag the caller set is refused and the
+		// refusal names it. Commands that parse their own FlagSet never reach here.
+		var missingRowErr error
+		fs.Visit(func(f *flag.Flag) {
+			if missingRowErr == nil {
+				missingRowErr = fmt.Errorf("%s does not accept -%s", command, f.Name)
+			}
+		})
+		return missingRowErr
 	}
 	allowed := make(map[string]bool, len(names))
 	for _, name := range names {
