@@ -354,7 +354,7 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 	// external caller reaches it. When it does, the route, verb and body format
 	// stop being not-derived, and the secret name becomes the document's
 	// security statement — the value stays in the environment that declares it.
-	if bound := httpBindingForCapability(world, contract.Binding); bound != nil {
+	if bound := httpBindingForCapability(world, contract.Binding, contract.Basis); bound != nil {
 		out.XTeiTransport = APITransport{
 			Binding:  bound.Entry,
 			Reason:   "the interaction command of the pattern that drives this capability declares this route, verb and body format",
@@ -534,14 +534,24 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 // pattern declares, or nil when none does. The pattern's interaction carries the
 // binding; the lookup reads the World rather than a second declaration, so a
 // pattern and a document cannot disagree about the route.
-func httpBindingForCapability(world ir.World, capabilityID string) *application.InteractionBinding {
+//
+// A named operation is one Pattern (basis "declared:<pattern>"). Several
+// operations, in one or more applications, may run the same capability, so only
+// that Pattern's binding is the operation's route. A basis that names no
+// declared Pattern keeps the capability-level lookup: there is no operation
+// identity to narrow it to.
+func httpBindingForCapability(world ir.World, capabilityID, basis string) *application.InteractionBinding {
 	if capabilityID == "" {
 		return nil
 	}
+	declaredBy := patternIDFromDeclaredBasis(basis)
 	for i := range world.Applications {
 		for j := range world.Applications[i].Patterns {
 			pattern := &world.Applications[i].Patterns[j]
 			if pattern.Kind != application.PatternCommand || string(pattern.Capability) != capabilityID {
+				continue
+			}
+			if declaredBy != "" && string(pattern.ID) != declaredBy {
 				continue
 			}
 			if pattern.Interaction == nil {
