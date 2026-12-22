@@ -111,8 +111,7 @@ func TestCustomSubmitUIUsesSameCommandScenarioRunnerAsJSONEndpoint(t *testing.T)
 		strings.NewReader(form.Encode()),
 	)
 	customRequest.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	customRecorder := httptest.NewRecorder()
-	handler.ServeHTTP(customRecorder, customRequest)
+	customRecorder := postCustomSubmitRequest(t, handler, customRequest)
 	if customRecorder.Code != http.StatusOK {
 		t.Fatalf("Custom UI status=%d body=%s", customRecorder.Code, customRecorder.Body.String())
 	}
@@ -335,8 +334,7 @@ func TestCustomSubmitUIKeepsBusinessDenialAsRenderedResult(t *testing.T) {
 	form.Set("row", "0")
 	request := httptest.NewRequest(http.MethodPost, "/custom-submit", strings.NewReader(form.Encode()))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	recorder := httptest.NewRecorder()
-	server.Handler().ServeHTTP(recorder, request)
+	recorder := postCustomSubmitRequest(t, server.Handler(), request)
 
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("Business denial Custom UI status=%d body=%s", recorder.Code, recorder.Body.String())
@@ -664,8 +662,7 @@ func TestCustomSubmitUIRejectsMissingOrInvalidRowBeforeCommand(t *testing.T) {
 		}.Encode()
 		request := httptest.NewRequest(http.MethodPost, "/custom-submit?row=0", strings.NewReader(body))
 		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		response := httptest.NewRecorder()
-		server.Handler().ServeHTTP(response, request)
+		response := postCustomSubmitRequest(t, server.Handler(), request)
 		if response.Code != http.StatusBadRequest ||
 			!strings.Contains(response.Body.String(), "selected row is required") {
 			t.Fatalf("URL query supplied a missing POST row: status=%d body=%q", response.Code, response.Body.String())
@@ -702,8 +699,7 @@ func TestCustomSubmitUIRejectsMissingOrInvalidRowBeforeCommand(t *testing.T) {
 				request := httptest.NewRequest(http.MethodPost,
 					"/custom-submit?"+query.Encode(), strings.NewReader(tc.form.Encode()))
 				request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-				response := httptest.NewRecorder()
-				server.Handler().ServeHTTP(response, request)
+				response := postCustomSubmitRequest(t, server.Handler(), request)
 				if response.Code != http.StatusBadRequest ||
 					!strings.Contains(response.Body.String(), tc.want) ||
 					!strings.Contains(response.Body.String(), `id="input-error"`) {
@@ -730,8 +726,7 @@ func TestCustomSubmitUIRejectsMissingOrInvalidRowBeforeCommand(t *testing.T) {
 		request := httptest.NewRequest(http.MethodPost,
 			"/custom-submit?"+query.Encode(), strings.NewReader(body))
 		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		response := httptest.NewRecorder()
-		server.Handler().ServeHTTP(response, request)
+		response := postCustomSubmitRequest(t, server.Handler(), request)
 		if response.Code != http.StatusOK || len(recording.calls) != 1 {
 			t.Fatalf("valid POST without read time rejected: status=%d calls=%d", response.Code, len(recording.calls))
 		}
@@ -758,8 +753,7 @@ func TestCustomSubmitUIRejectsMissingOrInvalidRowBeforeCommand(t *testing.T) {
 		request := httptest.NewRequest(http.MethodPost,
 			"/custom-submit?"+query.Encode(), strings.NewReader(form.Encode()))
 		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		response := httptest.NewRecorder()
-		server.Handler().ServeHTTP(response, request)
+		response := postCustomSubmitRequest(t, server.Handler(), request)
 		if response.Code != http.StatusOK {
 			t.Fatalf("submitted body failed: status=%d", response.Code)
 		}
@@ -882,7 +876,7 @@ func TestCustomSubmitDisplaysConfirmedReadFailureAndUnknownAsTheirOwnClasses(t *
 				"確定済み（再読失敗）",
 				"一覧を読み直す",
 				"操作を再送しない",
-				"この結果画面をブラウザで更新（再読込み）しないでください", "読み取りだけを行う入口はまだありません",
+				"この画面はGETで表示しています", "同じ送信が再実行されることはありません", "認可済みの照会入口は用意していません",
 			},
 			store: func() orderSubmitStore { return &observationReadFailureStore{} },
 		},
@@ -896,7 +890,7 @@ func TestCustomSubmitDisplaysConfirmedReadFailureAndUnknownAsTheirOwnClasses(t *
 				"照会入口が使えないため結果を確認できません",
 				"再送しない",
 				"この操作が書いた証拠にはなりません",
-				"この結果画面をブラウザで更新（再読込み）しないでください", "読み取りだけを行う入口はまだありません",
+				"この画面はGETで表示しています", "同じ送信が再実行されることはありません", "認可済みの照会入口は用意していません",
 			},
 			store: func() orderSubmitStore { return &uncertainCommitOrderStore{} },
 		},
@@ -1012,8 +1006,9 @@ func TestCustomSubmitDisplaysKnownConflictDenialAndReplayAsDistinctResults(t *te
 			if !strings.Contains(body, `data-action="`+test.wantAction+`"`) {
 				t.Fatalf("Custom UI result notice is missing data-action=%q", test.wantAction)
 			}
-			if !strings.Contains(body, "この結果画面をブラウザで更新（再読込み）しないでください") {
-				t.Fatal("result page does not warn against reloading the POST response")
+			if !strings.Contains(body, "この画面はGETで表示しています") ||
+				!strings.Contains(body, "同じ送信が再実行されることはありません") {
+				t.Fatal("result page does not state that reload is a GET without resending")
 			}
 			if strings.Contains(body, "Execution error") || strings.Contains(body, `id="execution-error"`) {
 				t.Fatal("known non-commit result was rendered as a generic Execution error")
@@ -1119,9 +1114,27 @@ func postCustomSubmit(t *testing.T, handler http.Handler, form url.Values) *http
 	t.Helper()
 	request := httptest.NewRequest(http.MethodPost, "/custom-submit", strings.NewReader(form.Encode()))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	return postCustomSubmitRequest(t, handler, request)
+}
+
+// postCustomSubmitRequest sends the POST and follows its 303 to the GET
+// display receipt, the same navigation a browser performs. The returned
+// recorder is the result page's response.
+func postCustomSubmitRequest(t *testing.T, handler http.Handler, request *http.Request) *httptest.ResponseRecorder {
+	t.Helper()
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
-	return recorder
+	if recorder.Code != http.StatusSeeOther {
+		t.Fatalf("custom-submit POST status=%d want 303: %s", recorder.Code, recorder.Body.String())
+	}
+	location := recorder.Header().Get("Location")
+	if !strings.HasPrefix(location, customSubmitResultPrefix) {
+		t.Fatalf("custom-submit POST redirected to %q, want a GET display receipt", location)
+	}
+	get := httptest.NewRequest(http.MethodGet, location, nil)
+	result := httptest.NewRecorder()
+	handler.ServeHTTP(result, get)
+	return result
 }
 
 type recordingCommandScenarioRunner struct {
