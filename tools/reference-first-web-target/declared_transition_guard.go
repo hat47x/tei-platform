@@ -26,9 +26,10 @@ import (
 // or cannot be decided against the stored row. It is produced before the
 // Command runs, so no write starts on this path.
 type guardRefusal struct {
-	status  int
-	code    string
-	message string
+	status   int
+	code     string
+	conflict string
+	message  string
 }
 
 // evaluateDeclaredTransitionGuards reads every attribute the declared guard
@@ -103,6 +104,27 @@ func evaluateDeclaredTransitionGuards(
 		return nil, &guardRefusal{status: http.StatusServiceUnavailable, code: "TRANSITION_GUARD_UNAVAILABLE", message: "the stored row for the guard could not be read"}
 	}
 	row := snapshot[saveunit.EntityKey{Data: target, Key: key}]
+	// A stale request is a conflict before it is a business rejection: the
+	// caller read a row that is no longer the stored one, so the guard must
+	// not be decided against a row the caller never saw. The Invoker repeats
+	// both comparisons inside the UPDATE; this only orders the answers.
+	if update.Versioned {
+		var expected string
+		if err := json.Unmarshal(body[operations.DeclaredUpdateExpectedVersionField], &expected); err == nil && expected != "" {
+			for _, mapping := range loaded.World.Persistence {
+				if mapping.SemanticData != target || mapping.VersionAttribute == "" {
+					continue
+				}
+				if stored, ok := row[string(mapping.VersionAttribute)]; ok && stored != nil && *stored != expected {
+					return nil, &guardRefusal{
+						status: http.StatusConflict, code: "SAVE_EXPECTED_STATE_CONFLICT",
+						conflict: webcomposition.ConflictRowVersion,
+						message:  "the row version the caller read is no longer the stored one",
+					}
+				}
+			}
+		}
+	}
 
 	data, ok := semanticData(loaded.World, target)
 	if !ok {
@@ -222,6 +244,6 @@ func writeGuardRefusal(w http.ResponseWriter, refusal *guardRefusal) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(refusal.status)
 	_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{
-		Status: "rejected", Code: refusal.code, Message: refusal.message,
+		Status: "rejected", Code: refusal.code, Conflict: refusal.conflict, Message: refusal.message,
 	})
 }

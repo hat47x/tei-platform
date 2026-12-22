@@ -24,8 +24,7 @@ type webTargetServer struct {
 	protectedSessionConfig      *protectedSessionCommandConfig
 	protectedSessionHandler     http.Handler
 	protectedSessionOptionCount int
-	declaredUpdateRoute         string
-	declaredUpdateHandler       http.Handler
+	declaredUpdates             []declaredUpdateMount
 	customerLookup              customerLookupRunner
 	index                       *template.Template
 	customSubmit                *template.Template
@@ -66,14 +65,19 @@ func withCustomerLookup(runner customerLookupRunner) webTargetOption {
 	return func(s *webTargetServer) { s.customerLookup = runner }
 }
 
+type declaredUpdateMount struct {
+	route   string
+	handler http.Handler
+}
+
 // withDeclaredUpdate mounts one declared update operation on the Host's
 // existing Handler. The handler is already composed behind the existing Host
 // session, CSRF and canonical action authorization; this option only places it
-// on the same server as the Target's normal routes.
+// on the same server as the Target's normal routes. Calling it repeatedly
+// mounts each declared operation on its own declared route.
 func withDeclaredUpdate(route string, handler http.Handler) webTargetOption {
 	return func(s *webTargetServer) {
-		s.declaredUpdateRoute = route
-		s.declaredUpdateHandler = handler
+		s.declaredUpdates = append(s.declaredUpdates, declaredUpdateMount{route: route, handler: handler})
 	}
 }
 
@@ -161,11 +165,15 @@ func newWebTargetServer(
 			return nil, err
 		}
 	}
-	if (server.declaredUpdateHandler == nil) != (server.declaredUpdateRoute == "") {
-		return nil, fmt.Errorf("declared update needs both a route and a handler")
-	}
-	if server.declaredUpdateHandler != nil && server.declaredUpdateRoute == "" {
-		return nil, fmt.Errorf("declared update needs a route")
+	seenDeclaredRoutes := map[string]bool{}
+	for _, declared := range server.declaredUpdates {
+		if declared.handler == nil || declared.route == "" {
+			return nil, fmt.Errorf("declared update needs both a route and a handler")
+		}
+		if seenDeclaredRoutes[declared.route] {
+			return nil, fmt.Errorf("declared update route %s is mounted more than once", declared.route)
+		}
+		seenDeclaredRoutes[declared.route] = true
 	}
 	if err := server.configureProtectedSessionCommand(); err != nil {
 		return nil, err
@@ -197,8 +205,8 @@ func (s *webTargetServer) Handler() http.Handler {
 	}
 
 	registerCombinedScenarioRoutes(mux, s)
-	if s.declaredUpdateHandler != nil {
-		mux.Handle(s.declaredUpdateRoute, s.declaredUpdateHandler)
+	for _, declared := range s.declaredUpdates {
+		mux.Handle(declared.route, declared.handler)
 	}
 	return mux
 }

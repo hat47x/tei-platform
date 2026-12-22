@@ -93,6 +93,11 @@ type Options struct {
 	// application serves. The route, key and changeable inputs are derived;
 	// empty means the application only reads.
 	OperationID string
+	// OperationIDs names several derived operations whose declared http-api
+	// routes the same generated application serves. Each operation keeps its
+	// own declared route, key, mutable inputs, fixed values and version. Empty
+	// keeps the single OperationID behaviour unchanged.
+	OperationIDs []string
 	// InitialFilterPattern explicitly binds a browse Application Pattern's
 	// Filter initial values to the primary reader's screen inputs. It is the
 	// explicit screen binding (#6070): a Filter.Parameter matches
@@ -203,6 +208,9 @@ type Application struct {
 	DetailBindings map[string]string
 	// Operation is the declared update route, when the caller named one.
 	Operation *Operation
+	// Operations are the several declared update routes when the caller named
+	// more than one operation. Operation stays nil in that case.
+	Operations []Operation
 	// Warnings are the Workspace diagnostics the product reports but still reads.
 	// They are carried so a caller can report them; a warning is not a refusal.
 	Warnings []string
@@ -1361,15 +1369,47 @@ func Generate(opts Options) (Application, error) {
 		files = append(files, record.FileContent{Path: "detail_reader.go", Content: detailFile})
 	}
 	var operation *Operation
-	if opts.OperationID != "" {
-		derived, err := deriveOperation(opts.Root, loaded, opts.OperationID)
-		if err != nil {
-			return Application{}, fmt.Errorf("derive operation %s: %w", opts.OperationID, err)
-		}
-		operation = &derived
-		files = append(files, record.FileContent{Path: "operation.go", Content: operationSource(derived)})
+	var operations []Operation
+	operationIDs := opts.OperationIDs
+	if len(operationIDs) == 0 && opts.OperationID != "" {
+		operationIDs = []string{opts.OperationID}
 	}
-	return Application{Files: files, Input: input, Rules: chosen, Skipped: skipped, Emitted: out, Reader: reader, DetailReader: detailReader, DetailBindings: detailBindings, Operation: operation, Warnings: warnings, StandardFunctions: standardFunctions}, nil
+	if len(operationIDs) > 0 {
+		seenIDs := map[string]bool{}
+		seenRoutes := map[string]bool{}
+		for _, operationID := range operationIDs {
+			if seenIDs[operationID] {
+				return Application{}, fmt.Errorf("operation %s is requested more than once", operationID)
+			}
+			seenIDs[operationID] = true
+			derived, err := deriveOperation(opts.Root, loaded, operationID)
+			if err != nil {
+				return Application{}, fmt.Errorf("derive operation %s: %w", operationID, err)
+			}
+			if seenRoutes[derived.Route] {
+				return Application{}, fmt.Errorf("operations %v share the declared route %s", operationIDs, derived.Route)
+			}
+			seenRoutes[derived.Route] = true
+			operations = append(operations, derived)
+		}
+		switch len(operations) {
+		case 1:
+			operation = &operations[0]
+			files = append(files, record.FileContent{Path: "operation.go", Content: operationSource(operations[0])})
+		default:
+			for i, derived := range operations {
+				name := "operation.go"
+				content := operationSource(derived)
+				if i > 0 {
+					suffix := fmt.Sprintf("_%d", i+1)
+					name = fmt.Sprintf("operation_%d.go", i+1)
+					content = suffixOperationSource(string(content), suffix)
+				}
+				files = append(files, record.FileContent{Path: name, Content: content})
+			}
+		}
+	}
+	return Application{Files: files, Input: input, Rules: chosen, Skipped: skipped, Emitted: out, Reader: reader, DetailReader: detailReader, DetailBindings: detailBindings, Operation: operation, Operations: operations, Warnings: warnings, StandardFunctions: standardFunctions}, nil
 }
 
 // presenceRowBinding resolves one presence row operator: one presence input over
