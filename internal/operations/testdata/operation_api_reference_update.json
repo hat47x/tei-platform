@@ -29,9 +29,21 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
+          "expected",
           "order_id"
         ],
         "properties": {
+          "expected": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "description": "value read before the update for each mutable input sent in this request; a server-fixed transition input is never a key",
+            "x-tei-role": "read-state"
+          },
           "order_id": {
             "type": "string",
             "x-tei-attribute": "sales.order.order_id",

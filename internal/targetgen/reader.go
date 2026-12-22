@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"tei/internal/application"
 	"tei/internal/core"
 	"tei/internal/database/persistence"
 	"tei/internal/driver"
@@ -94,6 +95,11 @@ type ReaderInput struct {
 	// Nullable says the input may be absent, in which case the parameter is
 	// bound to SQL NULL rather than refused.
 	Nullable bool
+	// Initial optionally names the environment Settings from which the screen
+	// derives the input's initial date. It is (#6070) bound
+	// explicitly from an application browse Filter to this screen; it changes
+	// only the value shown in the unsearched GET form.
+	Initial *application.FilterInitial
 }
 
 // ReaderColumn is one result column and the Attribute it holds.
