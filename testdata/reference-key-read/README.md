@@ -25,4 +25,4 @@ CLI 呼び出しごとに前後を比べる。利用者 schema の全テーブ�
 
 - 基準版はすべての参照読取りを拒否するため、拒否ケースの PASS は基準版でも出る。合否は全件で判断する。
 - 拒否理由の文言は設計で固定していないので、接続失敗と区別できることと主要語だけを見る。
-- REPEATABLE READ の指定、生成物・UI での実行、PostgreSQL 16 以外、部分 index・式 index による一意性、複数 persistence mapping は未確認。
+- REPEATABLE READ の指定、生成物・UI での実行、PostgreSQL 16 以外、部分 index・式 index による一意性、複数 persistence mapping、decimal・日時型キーの型不正、browse の回帰は未確認。

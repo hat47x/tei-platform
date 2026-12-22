@@ -183,7 +183,7 @@ def cases(tmp):
     unbound = variant(tmp, "unbound", "applications/library_desk/patterns/copy-full.tei",
                       lambda s: re.sub(r"\n\s*input lib\.copy\.copy_no -> copy_no", "", s))
     validate("composite-unbound", unbound, False)
-    expect_refusal("composite-unbound", view("composite-unbound", "copy_full", [branch + "br-west", no + "1"], ws=unbound), (1, 2))
+    expect_preconnect("composite-unbound", "copy_full", [branch + "br-west", no + "1"], r"lib\.copy\.copy_no.*binding", connfail, ws=unbound)
     expect_preconnect("partial-relation", "copy_branch_only", [branch + "br-west"], r"unique|primary|一意|主キー", connfail)
 
     expect_rows("unique-alternate", view("unique-alternate", "card_holder", ["lib.loan.card_code=card-b"]), 1, ["MEMO-BRAVO"])

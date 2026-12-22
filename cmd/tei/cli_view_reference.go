@@ -67,12 +67,14 @@ const referenceReadNote = "this answers the declared Contract Query for the give
 // Environment binding, inside a server-enforced read-only transaction, with the
 // key correspondence the Pattern's Relation declares.
 //
-// Everything that needs no database is refused before the connection is
-// opened: a Relation with no key, an -input that is missing or not a key, a
+// These are refused before the connection is opened: a Relation with no key, an -input that is missing or not a key, a
 // Query whose result is many, key target attributes that no declared
 // uniqueness covers, a key the Pattern's Contract Query binding leaves
-// unbound, and an Environment that does not bind the datasource. The result row count is checked by the
-// existing driver against the Query's declared cardinality; a violation is
+// unbound, and an Environment that does not bind the datasource. The executor
+// binding is resolved by the driver after connecting, and so is the database's
+// own rejection of a mistyped decimal or date-time key.
+//
+// The result row count is checked by the existing driver against the Query's declared cardinality; a violation is
 // returned as an error, never narrowed to the first row.
 func readReferenceRows(world ir.World, appID, patternID, envID core.CanonicalID, inputs map[string]string) (referenceRead, error) {
 	resolver := driver.NewResolver(world)
@@ -237,11 +239,11 @@ func readReferenceRows(world ir.World, appID, patternID, envID core.CanonicalID,
 	return result, nil
 }
 
-// referenceKeyBasis requires every mapping of the target Data in the Database
-// to declare a unique attribute set contained in the key's target attributes,
-// so the key identifies at most one row. Nothing is completed from those
-// declarations; they are only checked. The reported basis is that of the first
-// mapping.
+// referenceKeyBasis requires the one persistence mapping of the target Data in
+// the Database to declare a unique attribute set contained in the key's target
+// attributes, so the key identifies at most one row. Nothing is completed from
+// that declaration; it is only checked. Several mappings are refused, as the
+// header-detail read does: the read cannot tell which table the Query answers.
 func referenceKeyBasis(world ir.World, databaseID, dataID core.CanonicalID, relation semantic.Relation) (string, error) {
 	targets := make([]string, 0, len(relation.Keys))
 	reached := map[core.CanonicalID]bool{}
@@ -249,30 +251,24 @@ func referenceKeyBasis(world ir.World, databaseID, dataID core.CanonicalID, rela
 		targets = append(targets, string(key.TargetAttribute))
 		reached[key.TargetAttribute] = true
 	}
-	basis := ""
+	var mappings []persistence.Mapping
 	for _, mapping := range world.Persistence {
-		if mapping.Database != databaseID || mapping.SemanticData != dataID {
-			continue
-		}
-		sets := mapping.UniqueAttributeSets()
-		i := slices.IndexFunc(sets, func(set persistence.UniqueAttributeSet) bool {
-			return !slices.ContainsFunc(set.Attributes, func(a core.CanonicalID) bool { return !reached[a] })
-		})
-		if i < 0 {
-			basis = ""
-			break
-		}
-		if basis == "" {
-			basis = sets[i].Kind
+		if mapping.Database == databaseID && mapping.SemanticData == dataID {
+			mappings = append(mappings, mapping)
 		}
 	}
-	if basis == "" {
-		return "", fmt.Errorf(
-			"Relation %s cannot resolve one row: its key target attributes (%s) are not declared unique; every persistence mapping of %s in database %s must declare a primary key, unique constraint or unconditional attribute-only unique index whose attributes are all among them",
-			relation.ID, strings.Join(targets, ", "), dataID, databaseID,
-		)
+	if len(mappings) != 1 {
+		return "", fmt.Errorf("Relation %s cannot resolve one row: Data %s needs exactly one persistence mapping in database %s; found %d", relation.ID, dataID, databaseID, len(mappings))
 	}
-	return basis, nil
+	for _, set := range mappings[0].UniqueAttributeSets() {
+		if !slices.ContainsFunc(set.Attributes, func(a core.CanonicalID) bool { return !reached[a] }) {
+			return set.Kind, nil
+		}
+	}
+	return "", fmt.Errorf(
+		"Relation %s cannot resolve one row: its key target attributes (%s) are not declared unique; the persistence mapping of %s in database %s must declare a primary key, unique constraint or unconditional attribute-only unique index whose attributes are all among them",
+		relation.ID, strings.Join(targets, ", "), dataID, databaseID,
+	)
 }
 
 func writeReferenceReadText(out io.Writer, read referenceRead) (int, error) {
