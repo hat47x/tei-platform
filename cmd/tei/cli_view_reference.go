@@ -260,7 +260,7 @@ func referenceKeyBasis(world ir.World, databaseID, dataID core.CanonicalID, rela
 	if len(mappings) != 1 {
 		return "", fmt.Errorf("Relation %s cannot resolve one row: Data %s needs exactly one persistence mapping in database %s; found %d", relation.ID, dataID, databaseID, len(mappings))
 	}
-	for _, set := range mappings[0].UniqueAttributeSets() {
+	for _, set := range persistence.UniqueAttributeSets(mappings[0]) {
 		if !slices.ContainsFunc(set.Attributes, func(a core.CanonicalID) bool { return !reached[a] }) {
 			return set.Kind, nil
 		}

@@ -75,9 +75,9 @@ func ValidateCandidateKeyUniquenessCorrespondence(w ir.World) []Diagnostic {
 					stored[column.Attribute] = true
 				}
 				// All three physical declarations that can carry uniqueness
-				// count; see Mapping.UniqueAttributeSets.
+				// count; see persistence.UniqueAttributeSets.
 				declared := map[string]bool{}
-				for _, set := range mapping.UniqueAttributeSets() {
+				for _, set := range persistence.UniqueAttributeSets(mapping) {
 					declared[attributeSetKey(set.Attributes)] = true
 				}
 				for _, key := range data.CandidateKeys {

@@ -92,7 +92,7 @@ type UniqueAttributeSet struct {
 // key first, then unique constraints, then unique indexes. A partial index does
 // not cover every row, and an index with an expression key is not uniqueness of
 // its attribute keys alone, so neither is returned. Empty sets are omitted.
-func (m Mapping) UniqueAttributeSets() []UniqueAttributeSet {
+func UniqueAttributeSets(m Mapping) []UniqueAttributeSet {
 	var out []UniqueAttributeSet
 	add := func(kind string, attributes []core.CanonicalID) {
 		if len(attributes) > 0 {
