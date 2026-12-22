@@ -1449,6 +1449,9 @@ func validateBrowseFilters(
 				out = append(out, errFor(patternSubject, "APPLICATION_PATTERN_FILTER_OPERATOR_UNSUPPORTED", "browse pattern %s filter %s uses unsupported operator %s", pattern.ID, filter.Attribute, operator))
 			}
 		}
+		if filter.Initial != nil && filter.Parameter == "" {
+			out = append(out, errFor(patternSubject, "APPLICATION_PATTERN_FILTER_INITIAL_REQUIRES_PARAMETER", "browse pattern %s filter %s declares an initial value without the parameter that owns it", pattern.ID, filter.Attribute))
+		}
 		if filter.Parameter != "" {
 			inputs := queryInputs[pattern.Query]
 			parameterType, ok := inputs[filter.Parameter]
