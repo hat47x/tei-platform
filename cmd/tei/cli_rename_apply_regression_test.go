@@ -234,7 +234,7 @@ func TestRenameApplyVerificationRefusesABrokenPlanBeforeWriting(t *testing.T) {
 		t.Fatalf("plan: %v complete=%v", err, plan.Complete)
 	}
 	// 健全な計画は検証を通る。
-	if _, err := verifyRenameOnCopy(root, plan, loaded, index); err != nil {
+	if _, err := sourceedit.VerifyRename(root, plan); err != nil {
 		t.Fatalf("a correct plan failed verification: %v", err)
 	}
 	// 旧欠陥: 使用箇所が新名だけ。ApplyRename単体では書けてしまう形を、検証が止める。
@@ -244,7 +244,7 @@ func TestRenameApplyVerificationRefusesABrokenPlanBeforeWriting(t *testing.T) {
 		}
 	}
 	srcBefore := ciTreeHash(t, root)
-	if _, err := verifyRenameOnCopy(root, plan, loaded, index); err == nil || !strings.Contains(err.Error(), "verification_failed") {
+	if _, err := sourceedit.VerifyRename(root, plan); err == nil || !strings.Contains(err.Error(), "verification_failed") {
 		t.Fatalf("a plan that breaks the Source passed verification: %v", err)
 	}
 	if ciTreeHash(t, root) != srcBefore {

@@ -372,12 +372,14 @@ export async function run(): Promise<void> {
   const probeDocLines = probeDoc.getText().split("\n");
   const probeDeclLine = probeDocLines.findIndex((l) => l.startsWith("operator sales.emoji_probe:"));
   const probeDeclColumn = probeDocLines[probeDeclLine].indexOf("sales.emoji_probe");
-  const plan = await vscode.commands.executeCommand<Record<string, unknown>>(
-    "tei.rename.plan",
-    probeUri,
-    { line: probeDeclLine, character: probeDeclColumn },
-    "sales.probe_renamed",
-  );
+  const requestPlan = () =>
+    vscode.commands.executeCommand<Record<string, unknown>>(
+      "tei.rename.plan",
+      probeUri,
+      { line: probeDeclLine, character: probeDeclColumn },
+      "sales.probe_renamed",
+    );
+  const plan = await requestPlan();
   const complete = plan && (plan as { complete?: boolean }).complete === true;
   const occurrenceCount =
     plan && (plan as { occurrences?: unknown[] }).occurrences
@@ -389,7 +391,10 @@ export async function run(): Promise<void> {
   if (!complete) {
     console.log("E1-EDITOR-INFO the subject's plan is partial; the apply is skipped");
   } else {
-    const applied = await applyRenamePlan(plan as unknown as Parameters<typeof applyRenamePlan>[0]);
+    const applied = await applyRenamePlan(
+      plan as unknown as Parameters<typeof applyRenamePlan>[0],
+      requestPlan as unknown as Parameters<typeof applyRenamePlan>[1],
+    );
     assert.ok(applied, "the editor refused the edit for a complete plan");
     // The buffer changed: the declared spelling is replaced with the new one.
     const after = probeDoc.getText();

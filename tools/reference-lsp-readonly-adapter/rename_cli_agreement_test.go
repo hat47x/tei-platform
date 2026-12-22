@@ -16,9 +16,9 @@ import (
 )
 
 // 同じ合成入力に、CLI の適用（tei rename-plan -apply）と LSP の編集候補
-// （planToWorkspaceEdit）を当てて比べる。LSP の編集候補は計画の写しであり、CLI が
-// 書く前に行う適用前検証（一時コピーへ適用し、読込・検証・参照先の対応を確かめる）を
-// 通ったものではない。この試験は、その差が実際にどこに出るかを固定する。
+// （planToWorkspaceEdit）を当てて比べる。どちらも書いてよいかは同じ適用前検証
+// （sourceedit.VerifyRename: 一時コピーへ適用し、読込・検証・参照先の対応を確かめる）で決め、
+// LSP はその結果を applicable で答える。
 //
 // Source は ASCII だけで書く: LSP の位置（行・文字）をバイト列へ戻す補助を単純にする。
 
@@ -307,44 +307,13 @@ func assertResolvesTo(t *testing.T, root, spelling, segment string) {
 	}
 }
 
-// 宣言の綴りだけが変わり、SymbolToSegment 後の ID が同じになる改名。
-//
-// 実測（保留）: LSP の編集候補は宣言を書き換え、使用箇所には同じ綴りを書く編集（実質
-// 無変更）を含む。CLI は書かずに拒否する（no_replacement。使用箇所に新しい綴りが無い）。
-// 既存の文書（#3788 の 2026-12-01 コメント「改名の意図と生成名変更を分離する」と、
-// plan/design/DSL_NEUTRAL_UNICODE_AUTHORING_AND_SAFE_AI_2026-11.md §9.2）は、これを
-// 別の変更候補・別の診断として扱うが、適用を許すか拒むかは決めていない。そのため
-// ここでは差を固定するだけで、どちらかに寄せない。許すと決めるときは、この試験と ApplyRename の
-// 「新旧が同じ出現は書かない」を一緒に直す。
+// 宣言の綴りだけが変わり、SymbolToSegment 後の ID が同じになる改名は、使用箇所があると
+// 両方の経路が同じ理由（no_replacement）で書かない。適用を許すかは既存の文書では決まって
+// いない（別課題）。許すと決めるときは、この試験と ApplyRename の「新旧が同じ出現は書かない」を
+// 一緒に直す。
 func TestRenameAgreementWhenOnlyTheSpellingChanges(t *testing.T) {
 	root, generated := agreementWorkspace(t, "orderedQty")
-	edit, complete, err := lspEdits(t, root, "semantic/sales/order.tei", "orderedQty", "OrderedQty")
-	if err != nil || !complete {
-		t.Fatalf("the adapter offers no edit (complete=%v): %v", complete, err)
-	}
-	noOps, real := 0, 0
-	for _, change := range edit.DocumentChanges {
-		for _, e := range change.Edits {
-			if strings.HasSuffix(change.TextDocument.URI, "validation.tei") && e.NewText == "sales.order.ordered_qty" {
-				noOps++
-			}
-			if strings.HasSuffix(change.TextDocument.URI, "order.tei") && e.NewText == "OrderedQty" {
-				real++
-			}
-		}
-	}
-	if noOps != 1 || real != 1 {
-		t.Fatalf("the LSP edit set is not (1 declaration edit, 1 no-op usage edit): %+v", edit)
-	}
-
-	before := treeDigest(t, root, generated)
-	out, code := runCLI(t, "rename-plan", "-workspace", root, "-subject-kind", "semantic-attribute", "-subject-id", "sales.order.ordered_qty", "-new-name", "OrderedQty", "-apply")
-	if code == 0 || strings.Contains(out, `"applied": true`) || !strings.Contains(out, "no_replacement") {
-		t.Fatalf("the CLI no longer refuses a spelling-only rename the way this test records (exit %d): %s", code, out)
-	}
-	if treeDigest(t, root, generated) != before {
-		t.Fatal("a refused rename changed the Source or an existing generated file")
-	}
+	assertBothRefuse(t, root, generated, "semantic-attribute", "sales.order.ordered_qty", "orderedQty", "OrderedQty", "no_replacement")
 }
 
 // 対照: 使用箇所が無ければ、CLI は綴りだけの変更を適用し、ID は変わらない。
@@ -383,28 +352,124 @@ func TestRenameCLIAppliesASpellingOnlyChangeWithoutUsages(t *testing.T) {
 	}
 }
 
-// LSP の編集候補は、CLI の適用前検証を通ったものではない。data の改名は属性の identity も
-// 動かすが、外の規則が属性を旧い identity で書いている。計画は完全なので LSP は編集を出す
-// が、それを当てた木は検証に落ちる。CLI は書く前に止め、Source と既存生成物は変わらない。
-func TestRenameLSPEditIsNotTheCLIPreApplyVerification(t *testing.T) {
-	root, generated := agreementWorkspace(t, "quantity")
-	edit, complete, err := lspEdits(t, root, "semantic/sales/order.tei", "Order", "Purchase")
-	if err != nil || !complete {
-		t.Fatalf("the adapter offers no edit (complete=%v): %v", complete, err)
-	}
-	if len(edit.DocumentChanges) == 0 {
-		t.Fatal("the adapter offered an empty edit")
-	}
-	if out, code := runCLI(t, "validate", "-workspace", applyEdits(t, root, edit)); code == 0 {
-		t.Fatalf("the LSP edit result validates, so this fixture no longer shows the difference: %s", out)
-	}
-
+// assertBothRefuse asks both entries for a rename whose plan is complete but
+// whose result is not safe: neither offers it for writing, both say why, and
+// nothing on disk changes.
+func assertBothRefuse(t *testing.T, root, generated, kind, id, needle, newName, reason string) {
+	t.Helper()
 	before := treeDigest(t, root, generated)
-	out, code := runCLI(t, "rename-plan", "-workspace", root, "-subject-kind", "semantic-data", "-subject-id", "sales.order", "-new-name", "Purchase", "-apply")
-	if code == 0 || strings.Contains(out, `"applied": true`) || !strings.Contains(out, "verification_failed") {
-		t.Fatalf("the CLI did not stop at its verification (exit %d): %s", code, out)
+	result, err := renameAt(t, &server{workspace: root, docs: map[string]*document{}}, "semantic/sales/order.tei", needle, newName)
+	if err != nil {
+		t.Fatalf("the adapter could not plan the rename: %v", err)
+	}
+	if !result.Complete || result.Applicable || !strings.Contains(result.Refusal, reason) {
+		t.Fatalf("complete=%v applicable=%v refusal=%q, want a complete plan refused for %s", result.Complete, result.Applicable, result.Refusal, reason)
+	}
+	out, code := runCLI(t, "rename-plan", "-workspace", root, "-subject-kind", kind, "-subject-id", id, "-new-name", newName, "-apply")
+	if code == 0 || strings.Contains(out, `"applied": true`) || !strings.Contains(out, reason) {
+		t.Fatalf("the CLI did not refuse for %s (exit %d): %s", reason, code, out)
 	}
 	if treeDigest(t, root, generated) != before {
 		t.Fatal("a refused rename changed the Source or an existing generated file")
+	}
+}
+
+// renameAt sends textDocument/rename for the first needle in relFile.
+func renameAt(t *testing.T, s *server, relFile, needle, newName string) (renamePlanResult, error) {
+	t.Helper()
+	path := filepath.Join(s.workspace, filepath.FromSlash(relFile))
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pos := bytePositionAt(content, strings.Index(string(content), needle))
+	answer, err := s.rename(mustJSON(t, map[string]any{
+		"textDocument": map[string]any{"uri": fileURI(path)},
+		"position":     map[string]any{"line": pos.Line, "character": pos.Character + 1},
+		"newName":      newName,
+	}))
+	result, _ := answer.(renamePlanResult)
+	return result, err
+}
+
+// 計画は完全でも結果が安全でない3件。以前は CLI だけが拒否し、LSP の計画は書けた。
+func TestRenameUnsafeResultsAreRefusedByBothEntries(t *testing.T) {
+	patch := func(t *testing.T, root, rel, old, new string) {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		data, err := os.ReadFile(path)
+		if err != nil || !strings.Contains(string(data), old) {
+			t.Fatalf("%s does not hold %q: %v", rel, old, err)
+		}
+		write(t, path, strings.Replace(string(data), old, new, 1))
+	}
+	t.Run("the identity is declared twice", func(t *testing.T) {
+		root, generated := agreementWorkspace(t, "quantity")
+		patch(t, root, "semantic/sales/order.tei", "    attribute quantity type std.integer\n", "    attribute quantity type std.integer\n    attribute Quantity type std.integer\n")
+		assertBothRefuse(t, root, generated, "semantic-attribute", "sales.order.quantity", "quantity", "orderedQty", "DUPLICATE_SEMANTIC_ELEMENT")
+	})
+	t.Run("the Workspace already fails validation", func(t *testing.T) {
+		root, generated := agreementWorkspace(t, "quantity")
+		write(t, filepath.Join(root, "semantic", "sales", "broken.tei"), "namespace sales\n\nvalidation sales.order.missing_positive positive {\n    attribute sales.order.missing\n}\n")
+		assertBothRefuse(t, root, generated, "semantic-attribute", "sales.order.quantity", "quantity", "orderedQty", "before the rename fails validation")
+	})
+	t.Run("a rule outside keeps the old identity of a renamed data", func(t *testing.T) {
+		root, generated := agreementWorkspace(t, "quantity")
+		assertBothRefuse(t, root, generated, "semantic-data", "sales.order", "Order", "Purchase", "renamed Source fails validation")
+	})
+}
+
+// エディタの本文が保存済みと違う間、または BOM で桁が確定しない間は、計画を返さない。
+// 同じ位置が別の識別子を指し得るためで、結果が検証を通ることは選んだ定義の保証にならない。
+func TestRenameRefusesWhileTheEditorAndTheSavedSourceDisagree(t *testing.T) {
+	const order, rules = "semantic/sales/order.tei", "semantic/sales/validation.tei"
+	open := func(t *testing.T, s *server, rel string, edit func(string) string) {
+		path := filepath.Join(s.workspace, filepath.FromSlash(rel))
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.didOpen(mustJSON(t, map[string]any{"textDocument": map[string]any{"uri": fileURI(path), "languageId": "tei", "version": 2, "text": edit(string(data))}}))
+	}
+	keep := func(text string) string { return text }
+	bom := func(t *testing.T, root, rel string) {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, path, "\xef\xbb\xbf"+string(data))
+	}
+	for _, c := range []struct {
+		name, reason string
+		arrange      func(t *testing.T, s *server)
+	}{
+		{"open and saved", "", func(t *testing.T, s *server) { open(t, s, order, keep); open(t, s, rules, keep) }},
+		{"another identifier at the same place", "differs from the saved file", func(t *testing.T, s *server) {
+			open(t, s, order, func(text string) string { return strings.Replace(text, "quantity", "altitude", 1) })
+		}},
+		{"an unsaved usage in another file", "differs from the saved file", func(t *testing.T, s *server) {
+			open(t, s, order, keep)
+			open(t, s, rules, func(text string) string { return text + "\n// draft\n" })
+		}},
+		{"a byte order mark in the file renamed from", "byte order mark", func(t *testing.T, s *server) { bom(t, s.workspace, order) }},
+		{"a byte order mark in a file with a usage", "byte order mark", func(t *testing.T, s *server) { bom(t, s.workspace, rules) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root, _ := agreementWorkspace(t, "quantity")
+			s := &server{workspace: root, docs: map[string]*document{}}
+			c.arrange(t, s)
+			before := treeDigest(t, root)
+			result, err := renameAt(t, s, order, "quantity", "orderedQty")
+			if c.reason == "" {
+				if err != nil || !result.Applicable {
+					t.Fatalf("a saved, valid rename is refused: %v %q", err, result.Refusal)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), c.reason) {
+				t.Fatalf("want a refusal for %q, got %+v, %v", c.reason, result, err)
+			}
+			if treeDigest(t, root) != before {
+				t.Fatal("planning wrote into the Workspace")
+			}
+		})
 	}
 }

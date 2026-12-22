@@ -83,10 +83,11 @@ LSP の `textDocument/rename` が返すのは計画であり、WorkspaceEdit で
 | 場合 | CLI（`-apply`） | LSP の編集候補（`planToWorkspaceEdit`） |
 | --- | --- | --- |
 | ID が変わる通常改名（`quantity` → 上の6綴り） | 適用。宣言は新綴り、使用は修飾子つきの新 ID、無関係な定義・コメント・規則名は不変、`validate` ok | 編集候補を当てた木が、CLI の木とバイト単位で一致。両方の木の再索引で、宣言1・使用1が新 ID に解決 |
-| ID は同じで綴りだけ変更（`orderedQty` → `OrderedQty`）、使用箇所あり | **拒否**（`no_replacement`: 使用箇所に新しい綴りが無い）。Source と既存生成物は不変（ハッシュ） | 編集候補を返す（宣言の編集1件と、同じ綴りを書く実質無変更の使用の編集1件） |
+| ID は同じで綴りだけ変更（`orderedQty` → `OrderedQty`）、使用箇所あり | **拒否**（`no_replacement`: 使用箇所に新しい綴りが無い）。Source と既存生成物は不変（ハッシュ） | **拒否**（`applicable: false`、同じ `no_replacement`） |
 | 同上、使用箇所なし | 適用。ID は不変、`validate` ok | この試験では未観測 |
-| 計画は完全だが、適用結果が検証に落ちる（data `Order` → `Purchase`。外の規則が属性を旧 identity で参照） | `verification_failed` で拒否。Source と既存生成物は不変（ハッシュ） | 編集候補を返す。当てた木は `validate` に落ちる |
+| 計画は完全だが、適用結果が検証に落ちる（data `Order` → `Purchase`。外の規則が属性を旧 identity で参照） | `verification_failed` で拒否。Source と既存生成物は不変（ハッシュ） | **拒否**（`applicable: false`、同じ `verification_failed`） |
 
 - **保留（別課題）**: #3788 の 2026-12-01 コメント「改名の意図と生成名変更を分離する」は、表示名・表層シンボル・canonical ID・対象の物理名の変更を別の変更候補として示し、同じ ID になるシンボル変更は別の診断とする。[`DSL_NEUTRAL_UNICODE_AUTHORING_AND_SAFE_AI_2026-11.md`](../../plan/design/DSL_NEUTRAL_UNICODE_AUTHORING_AND_SAFE_AI_2026-11.md) §9.2 は、Source のシンボル改名を意味を保つ**候補**と呼ぶ。どちらも、適用を許すか拒むかは決めていない。使用箇所ありの拒否は Source を変えないので、この PR では変えない。許すと決めるときの推奨は、共有の `ApplyRename` で置換後が現在の文字列と同じ出現を書かずに飛ばし、一時コピーの検証はそのまま通すこと。拒否メッセージ（`has no new spelling`）は、この場合の理由として分かりにくい。
-- **LSP の編集候補は、CLI の適用前検証の成功ではない**。LSP の答えは計画の写しで、一時コピーへの適用・検証・参照先の対応は行わない（設計どおり、適用は編集側の責任）。
-- **「何も書かずに拒否」の保証範囲**: 不完全な計画、ID の衝突、不正な新名は、共有の計画側で拒否するので全経路で書かれない。同じ ID の宣言の重複（`quantity` と `Quantity`）、改名前から検証に落ちる Workspace、外側の参照が残る data 改名は、CLI の適用前検証だけが拒否する。LSP は完全な計画を返し、エディタ側で適用すると書かれる（最新 main から同じ挙動。別課題）。
+- **書いてよいかは、両方の経路が同じ検証で決める**（`sourceedit.VerifyRename`）。独立レビュー（#9317）の指摘を受けて、CLI だけにあった適用前検証を LSP からも呼ぶようにした。LSP は計画を `applicable` と理由つきで返し、VS Code のクライアントは `applicable` が `true` の計画だけを書く。
+- **「何も書かずに拒否」の保証範囲**: 不完全な計画、ID の衝突、不正な新名、同じ ID の宣言の重複（`quantity` と `Quantity`）、改名前から検証に落ちる Workspace、外側の参照が残る data 改名は、どちらの経路でも書かれない。エディタ経由では、開いている本文が保存済みと違う場合、BOM 付きの場合、計画の後で Workspace が変わった場合も書かない。
+- **保証しないこと**: 確認の直後から書込みまでの間に入った同時編集。CLI もエディタも、確認と書込みは不可分ではない。
