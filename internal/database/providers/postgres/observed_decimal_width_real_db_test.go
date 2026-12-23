@@ -28,11 +28,14 @@ func TestObservedDecimalWidthMatchesTheDeclaredWidth(t *testing.T) {
 
 	ctx := context.Background()
 	if _, err := db.Exec(`
+		CREATE DOMAIN public.short AS varchar(5);
 		CREATE TABLE public.amounts (
 			id bigint PRIMARY KEY,
 			with_width numeric(12,3),
 			bare numeric,
-			label varchar(40)
+			label varchar(40),
+			open varchar,
+			domained public.short
 		)`); err != nil {
 		t.Fatalf("setup: %v", err)
 	}
@@ -64,11 +67,12 @@ func TestObservedDecimalWidthMatchesTheDeclaredWidth(t *testing.T) {
 	if got := observed["bare"]; got != "pg_catalog.numeric" {
 		t.Fatalf("bare observed as %q, want pg_catalog.numeric", got)
 	}
-	// A varchar width is not TEI's to declare, so the observation keeps the
-	// base type. Appending (40) here would make every hand-written
-	// pg_catalog.varchar desired column drift.
-	if got := observed["label"]; got != "pg_catalog.varchar" {
-		t.Fatalf("label observed as %q, want pg_catalog.varchar", got)
+	// A varchar length is declared the same way (storage varchar(40)).
+	if got := observed["label"]; got != "pg_catalog.varchar(40)" {
+		t.Fatalf("label observed as %q, want pg_catalog.varchar(40)", got)
+	}
+	if got := observed["open"]; got != "pg_catalog.varchar" {
+		t.Fatalf("open observed as %q, want pg_catalog.varchar", got)
 	}
 
 	// The Desired Schema that declared the width now converges with what the
@@ -82,7 +86,9 @@ func TestObservedDecimalWidthMatchesTheDeclaredWidth(t *testing.T) {
 				{Name: "id", PhysicalType: "pg_catalog.int8", Nullable: false},
 				{Name: "with_width", PhysicalType: "pg_catalog.numeric(12,3)", Nullable: true},
 				{Name: "bare", PhysicalType: "pg_catalog.numeric", Nullable: true},
-				{Name: "label", PhysicalType: "pg_catalog.varchar", Nullable: true},
+				{Name: "label", PhysicalType: "pg_catalog.varchar(40)", Nullable: true},
+				{Name: "open", PhysicalType: "pg_catalog.varchar", Nullable: true},
+				{Name: "domained", PhysicalType: "public.short", Nullable: true},
 			},
 			PrimaryKey: []string{"id"},
 		}},

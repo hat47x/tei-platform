@@ -58,18 +58,16 @@ func (r SQLCatalogReader) Columns(ctx context.Context) ([]ColumnMeta, error) {
 	// created. pg_attribute.atttypmod carries the modifier, and format_type
 	// renders it the way the declaration spells it.
 	//
-	// The width is appended only for the decimal family, because a declared
-	// width is only expressible in TEI's persistence mapping for a decimal
-	// column (StorageDecimal's Precision and Scale). Appending "(20)" to a
-	// varchar, whose width TEI cannot declare, would make every hand-written
-	// "pg_catalog.varchar" desired column drift against the database it had
-	// just created. The base name keeps the namespace prefix the rest of the
+	// The width is appended for the types whose width a persistence mapping can
+	// declare: a decimal and a varchar. A mapping that states no varchar length
+	// does not drift against a column that has one; schemadiff reads it as
+	// unstated. The base name keeps the namespace prefix the rest of the
 	// provider's output uses.
 	rows, err := r.DB.QueryContext(ctx, `
 SELECT ns.nspname, cls.relname, att.attname,
        typ_ns.nspname || '.' || typ.typname ||
          CASE
-           WHEN typ.typname IN ('numeric', 'decimal') AND att.atttypmod >= 0
+           WHEN typ.typname IN ('numeric', 'decimal', 'varchar') AND att.atttypmod >= 0
            THEN substring(pg_catalog.format_type(att.atttypid, att.atttypmod)
                           FROM position('(' IN pg_catalog.format_type(att.atttypid, att.atttypmod)))
            ELSE ''
