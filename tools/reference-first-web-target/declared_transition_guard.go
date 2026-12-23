@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
 
 	"tei/internal/command"
 	"tei/internal/core"
@@ -117,13 +116,8 @@ func evaluateDeclaredTransitionGuards(
 				if mapping.SemanticData != target || mapping.VersionAttribute == "" {
 					continue
 				}
-				if stored, ok := row[string(mapping.VersionAttribute)]; ok && stored != nil {
-					// Compared as the UPDATE does; a spelling it refuses stays an input error.
-					want, wantErr := strconv.ParseInt(expected, 10, 64)
-					have, haveErr := strconv.ParseInt(*stored, 10, 64)
-					if wantErr == nil && haveErr == nil && want != have {
-						return map[string]*string{}, &guardRefusal{stale: true}
-					}
+				if stored, ok := row[string(mapping.VersionAttribute)]; ok && stored != nil && webcomposition.RowVersionStale(expected, *stored) {
+					return map[string]*string{}, &guardRefusal{stale: true}
 				}
 			}
 		}
