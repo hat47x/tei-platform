@@ -226,9 +226,11 @@ func Classify(diff schemadiff.Diff, facts Facts) Report {
 		counts[c.identity()] = c
 	}
 
+	retyped := retypedColumns(diff)
+
 	report := Report{Database: diff.Database}
 	for _, change := range diff.Changes {
-		assessment := assessChange(change, created, counts)
+		assessment := assessChange(change, created, counts, retyped)
 		if assessment.Class == releaseplan.ChangeClassUndetermined {
 			report.UndeterminedCount++
 		}

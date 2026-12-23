@@ -344,6 +344,68 @@ func TestChangeClassificationKeepsTheObservedOldKey(t *testing.T) {
 	}
 }
 
+// TestChangeClassificationDoesNotTrustAZeroCountedBeforeATypeChange pins the
+// same rule through the command: varchar(7) 'AB' and 'AB ' are two values, and
+// one value once the column is char(7), so the zero counted before does not
+// answer the new key.
+func TestChangeClassificationDoesNotTrustAZeroCountedBeforeATypeChange(t *testing.T) {
+	binary := sharedCLIBinary(t)
+	keyed := func(codeType, key string) physical.SchemaSnapshot {
+		return physical.SchemaSnapshot{Database: core.MustCanonicalID("sales_core"), Tables: []physical.Table{{
+			Schema: "public", Name: "codes", Kind: physical.TableKindTable,
+			Columns:    []physical.Column{{Name: "id", PhysicalType: "pg_catalog.int8"}, {Name: "code", PhysicalType: codeType}},
+			PrimaryKey: []string{key},
+		}}}
+	}
+	actual := keyed("pg_catalog.varchar(7)", "id")
+	raw, err := json.Marshal(postgres.SchemaObservation{Snapshot: actual, ConstraintData: []postgres.ConstraintDataCheck{{
+		Kind: postgres.ConstraintDataPrimaryKeyReplace, Table: "public.codes",
+		Columns: []string{"code"}, BeforeColumns: []string{"id"}, Observed: true,
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for codeType, want := range map[string]string{"pg_catalog.varchar(7)": "not-required", "pg_catalog.bpchar(7)": "undetermined"} {
+		t.Run(codeType, func(t *testing.T) {
+			dir := t.TempDir()
+			observationPath := filepath.Join(dir, "observation.json")
+			if err := os.WriteFile(observationPath, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command(binary, "change-classification",
+				"-desired", writeSnapshotFile(t, dir, "desired.json", keyed(codeType, "code")),
+				"-actual", writeSnapshotFile(t, dir, "actual.json", actual),
+				"-observation", observationPath).Output()
+			if err != nil {
+				t.Fatalf("change-classification failed: %v", err)
+			}
+			var response struct {
+				Assessments []struct {
+					DataMigration string `json:"dataMigration"`
+					Change        struct {
+						Kind string `json:"kind"`
+					} `json:"change"`
+				} `json:"assessments"`
+			}
+			if err := json.Unmarshal(out, &response); err != nil {
+				t.Fatalf("decode: %v\n%s", err, out)
+			}
+			found := false
+			for _, assessment := range response.Assessments {
+				if assessment.Change.Kind == "change-primary-key" {
+					found = true
+					if assessment.DataMigration != want {
+						t.Errorf("dataMigration=%q want %q", assessment.DataMigration, want)
+					}
+				}
+			}
+			if !found {
+				t.Fatalf("the key change was not judged: %s", out)
+			}
+		})
+	}
+}
+
 func TestChangeClassificationRefusesForeignObservationDatabase(t *testing.T) {
 	binary := sharedCLIBinary(t)
 	dir := t.TempDir()
