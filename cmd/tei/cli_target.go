@@ -30,6 +30,18 @@ type targetCLIArgs struct {
 	// Without it a generation that finds exactly one fitting reader uses it,
 	// and one that finds several reads a record through its input instead.
 	reader string
+	// detailReader names the optional second reader behind /detail. detailInputs
+	// are repeatable "input=rowAttribute" bindings from that reader's input to
+	// the Attribute a list row fills.
+	detailReader string
+	operations   stringList
+	detailInputs stringList
+	// detailBindings is parsed from detailInputs before generation.
+	detailBindings map[string]string
+	// initialFilterPattern names the application browse pattern whose Filter
+	// initial values seed the primary reader's generated list screen. It is an
+	// explicit screen binding (#6070) and requires -reader.
+	initialFilterPattern string
 	// atomic replaces the published directory as a whole, so a reader sees the
 	// atomic stages the whole generation. The destination can briefly be absent.
 	atomic bool
@@ -58,6 +70,9 @@ type targetCLIArgs struct {
 	// records and compares the answers with the expectations those tables
 	// state. It requires -build.
 	verifyExamples bool
+	// trace reads a published generation and reports where each member came
+	// from and where each Rule was declared, without generating anything.
+	trace bool
 	// conformance runs the generator checks in one pass: determinism,
 	// formatting, the Workspace's examples, incremental publication and
 	// isolation. It requires -build and -module, and writes only temporary
@@ -87,6 +102,10 @@ func targetFlagSet(args *targetCLIArgs) *flag.FlagSet {
 	fs.BoolVar(&args.build, "build", false, "build the generated application and publish its module files and available dependency closure")
 	fs.BoolVar(&args.replace, "replace", false, "replace a published generation whose files were changed after it was written")
 	fs.StringVar(&args.reader, "reader", "", "declared Contract Query SQL realization the application reads rows with; omit when only one fits")
+	fs.StringVar(&args.detailReader, "detail-reader", "", "optional second declared reader exposed under /detail; requires -reader")
+	fs.Var(&args.operations, "operation", "derived update operation (for example order_entry.update.sales.order_line) whose declared http-api route the application serves; repeatable to serve several declared operations from one generated application; requires -reader")
+	fs.Var(&args.detailInputs, "detail-input", "detail reader input bound to a list-row Attribute as input=attribute; repeatable with -detail-reader")
+	fs.StringVar(&args.initialFilterPattern, "initial-filter-pattern", "", "application browse pattern whose Filter initial values seed the primary list screen; requires -reader")
 	fs.BoolVar(&args.atomic, "atomic", false, "replace the whole generated-only directory; unlisted files may be removed and the destination can briefly be absent")
 	fs.BoolVar(&args.noCheckout, "no-checkout", false, "do not observe the checkout; the input record then names no commit")
 	fs.StringVar(&args.verify, "verify", "", "file of records and the answers the caller expects the built application to print; requires -build")
@@ -94,6 +113,7 @@ func targetFlagSet(args *targetCLIArgs) *flag.FlagSet {
 	fs.BoolVar(&args.place, "place", false, "write into a Host directory that may hold files this generation does not manage; a conflicting Host path is refused")
 	fs.BoolVar(&args.requireClosure, "require-closure", false, "refuse the build unless its dependency closure is recorded; requires -build")
 	fs.BoolVar(&args.verifyExamples, "verify-examples", false, "ask the built application the Workspace's example records and compare with the answers the examples state; requires -build")
+	fs.BoolVar(&args.trace, "trace", false, "read a published generation at -out and report the Source each member and Rule came from; writes nothing")
 	fs.BoolVar(&args.conformance, "conformance", false, "run the generator checks (determinism, formatting, examples, incremental, isolation) in one pass; requires -build and -module")
 	fs.StringVar(&args.language, "target", "go", "target language: go (default) or c")
 	fs.BoolVar(&args.sourceInventory, "source-inventory", false, "include the managed Source inventory in a C publication (experimental)")
@@ -270,6 +290,16 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 	if fs.NArg() != 0 {
 		return resultInvalidArgument(out, targetCommand, "target does not accept positional arguments")
 	}
+	if cli.trace {
+		// A trace reads a generation that was already published; it does not
+		// generate, build, publish or verify anything. Combining it with those
+		// is refused rather than half-run, because a caller would then not know
+		// which of the two commands answered.
+		if combined := targetTraceConflicts(cli); combined != "" {
+			return resultInvalidArgument(out, targetCommand, "-trace cannot be combined with "+combined)
+		}
+		return runTargetTraceCommand(cli, out)
+	}
 	if strings.TrimSpace(cli.workspace) == "" {
 		return resultInvalidArgument(out, targetCommand, "-workspace is required")
 	}
@@ -293,6 +323,42 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 	language := cli.language
 	if language == "" {
 		language = "go"
+	}
+	if cli.detailReader != "" {
+		if strings.TrimSpace(cli.reader) == "" {
+			return resultInvalidArgument(out, targetCommand, "-detail-reader requires -reader")
+		}
+		if language != "go" {
+			return resultInvalidArgument(out, targetCommand, "-detail-reader is available for -target go only")
+		}
+	} else if len(cli.detailInputs) != 0 {
+		return resultInvalidArgument(out, targetCommand, "-detail-input requires -detail-reader")
+	}
+	if len(cli.operations) != 0 && (language != "go" || strings.TrimSpace(cli.reader) == "") {
+		return resultInvalidArgument(out, targetCommand, "-operation requires -reader and is available for -target go only")
+	}
+	if cli.initialFilterPattern != "" {
+		if strings.TrimSpace(cli.reader) == "" {
+			return resultInvalidArgument(out, targetCommand, "-initial-filter-pattern requires -reader")
+		}
+		if language != "go" {
+			return resultInvalidArgument(out, targetCommand, "-initial-filter-pattern is available for -target go only")
+		}
+	}
+	if len(cli.detailInputs) != 0 {
+		bindings := map[string]string{}
+		for _, binding := range cli.detailInputs {
+			name, attribute, ok := strings.Cut(binding, "=")
+			name, attribute = strings.TrimSpace(name), strings.TrimSpace(attribute)
+			if !ok || name == "" || attribute == "" {
+				return resultInvalidArgument(out, targetCommand, "-detail-input must be input=attribute: "+binding)
+			}
+			if _, exists := bindings[name]; exists {
+				return resultInvalidArgument(out, targetCommand, "duplicate -detail-input for "+name)
+			}
+			bindings[name] = attribute
+		}
+		cli.detailBindings = bindings
 	}
 	// The verification cases are asked of the executable the build produces, so
 	// they are only available on the path that has one.
@@ -594,9 +660,12 @@ func buildGoTargetInScratch(cli targetCLIArgs, parent string, app targetgen.Appl
 	if cli.conformance {
 		prefix = ".tei-conformance-build-"
 	}
+	if _, statErr := os.Stat(parent); statErr != nil {
+		return targetgen.Built{}, buildDirFailure(parent, fmt.Errorf("the parent of -out must exist: %w", statErr))
+	}
 	dir, err := os.MkdirTemp(parent, prefix)
 	if err != nil {
-		return targetgen.Built{}, fmt.Errorf("make the build directory: %w", err)
+		return targetgen.Built{}, buildDirFailure(parent, err)
 	}
 	defer func() {
 		if cleanupErr := os.RemoveAll(dir); cleanupErr != nil && err == nil && (cli.verifyExamples || cli.conformance) {
@@ -620,8 +689,12 @@ func generateGoTarget(cli targetCLIArgs) (targetgen.Application, string, error) 
 		// writes names the commit and the changes that were not committed,
 		// which is what makes a generation from a working tree distinguishable
 		// from one from a committed revision.
-		ObserveCheckout: !cli.noCheckout,
-		ReaderID:        cli.reader,
+		ObserveCheckout:      !cli.noCheckout,
+		ReaderID:             cli.reader,
+		DetailReaderID:       cli.detailReader,
+		DetailInputFromRow:   cli.detailBindings,
+		InitialFilterPattern: cli.initialFilterPattern,
+		OperationIDs:         cli.operations,
 	})
 	if err != nil {
 		var notLowerable targetgen.RuleNotLowerableError

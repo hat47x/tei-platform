@@ -3,10 +3,13 @@
 package productivitybenchmark
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -26,7 +29,7 @@ type Environment struct {
 }
 
 type Metrics struct {
-	TTFWCSeconds         float64 `json:"ttfwcSeconds"`
+	TTFWCSeconds         float64 `json:"ttfwcSeconds,omitempty"`
 	HumanInterventions   int     `json:"humanInterventions"`
 	RevalidationRequired int     `json:"revalidationRequired"`
 	RevalidationRun      int     `json:"revalidationRun"`
@@ -125,8 +128,8 @@ func Validate(run Run) error {
 			return fmt.Errorf("%s is required", name)
 		}
 	}
-	if run.Metrics.TTFWCSeconds <= 0 {
-		return fmt.Errorf("ttfwcSeconds must be positive")
+	if run.Metrics.TTFWCSeconds < 0 || (run.Completion.Met && run.Metrics.TTFWCSeconds == 0) {
+		return fmt.Errorf("ttfwcSeconds must be positive when completion is met and must not be negative")
 	}
 	if run.Metrics.TTFWCSeconds > ended.Sub(started).Seconds()+1 {
 		return fmt.Errorf("ttfwcSeconds exceeds the recorded duration")
@@ -156,18 +159,122 @@ func Record(inputPath, outDir string) (Run, error) {
 	if err != nil {
 		return Run{}, err
 	}
+	outDir, err = filepath.Abs(outDir)
+	if err != nil {
+		return Run{}, fmt.Errorf("resolve run output directory: %w", err)
+	}
+	createdDirs, err := missingRunDirectoryAncestors(outDir)
+	if err != nil {
+		return Run{}, err
+	}
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return Run{}, err
 	}
 	name := fmt.Sprintf("%s-%s-%d.json", safeName(run.TaskID), run.Method, run.RunIndex)
+	path := filepath.Join(outDir, name)
+	// Atomic no-replace publication below serializes both same-process and
+	// cross-process submitters for this trial path.
 	raw, err := json.MarshalIndent(run, "", "  ")
 	if err != nil {
 		return Run{}, err
 	}
-	if err := os.WriteFile(filepath.Join(outDir, name), append(raw, '\n'), 0o644); err != nil {
-		return Run{}, err
+	// Stage in a separate directory so aggregate's top-level *.json scan
+	// cannot observe an incomplete record. On POSIX this also has mode 0700.
+	stageDir, err := os.MkdirTemp(outDir, ".benchmark-run-*")
+	if err != nil {
+		return Run{}, fmt.Errorf("create temporary run directory: %w", err)
+	}
+	defer os.RemoveAll(stageDir)
+	// The file inherits the previous 0644-and-umask permission while its
+	// staging directory keeps it private; link only after content is complete.
+	tempPath := filepath.Join(stageDir, "record.tmp")
+	f, err := os.OpenFile(tempPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return Run{}, fmt.Errorf("create temporary run record: %w", err)
+	}
+	if _, err := f.Write(append(raw, '\n')); err != nil {
+		_ = f.Close()
+		return Run{}, fmt.Errorf("write temporary run record: %w", err)
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return Run{}, fmt.Errorf("sync temporary run record: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return Run{}, fmt.Errorf("close temporary run record: %w", err)
+	}
+	// Link is an atomic no-replace publication on supported filesystems. Unlike
+	// Lstat+rename, it cannot overwrite a concurrently-created trial path.
+	if err := os.Link(tempPath, path); errors.Is(err, os.ErrExist) {
+		existing, readErr := readRun(path)
+		if readErr == nil {
+			return Run{}, fmt.Errorf("task %s method %s runIndex %d already exists (ttfwcSeconds %.3g, endedAt %s); refusing to replace recorded trial", existing.TaskID, existing.Method, existing.RunIndex, existing.Metrics.TTFWCSeconds, existing.EndedAt)
+		}
+		if errors.Is(readErr, os.ErrNotExist) {
+			return Run{}, fmt.Errorf("task %s method %s runIndex %d changed while checking existing record %s; retry after inspecting the directory: %w", run.TaskID, run.Method, run.RunIndex, path, readErr)
+		}
+		current, statErr := os.ReadFile(path)
+		if statErr == nil && !bytes.Equal(current, []byte("")) {
+			return Run{}, fmt.Errorf("task %s method %s runIndex %d already has an invalid record at %s; quarantine that file before retrying: %w", run.TaskID, run.Method, run.RunIndex, path, readErr)
+		}
+		if statErr != nil {
+			return Run{}, fmt.Errorf("task %s method %s runIndex %d existing record at %s could not be read; do not retry until inspected: %w", run.TaskID, run.Method, run.RunIndex, path, statErr)
+		}
+		return Run{}, fmt.Errorf("task %s method %s runIndex %d already has an empty invalid record at %s; quarantine that file before retrying", run.TaskID, run.Method, run.RunIndex, path)
+	} else if err != nil {
+		return Run{}, fmt.Errorf("publish run record exclusively; verify whether %s was created before retrying (output filesystem must support hard links): %w", path, err)
+	}
+	if runtime.GOOS != "windows" {
+		// Sync output first, then its parents up to the existing ancestor: the
+		// output sync persists the run link and its parent sync persists each
+		// newly-created directory entry.
+		dirs := append([]string(nil), createdDirs...)
+		if len(dirs) == 0 {
+			dirs = []string{outDir}
+		} else {
+			dirs = append([]string{filepath.Dir(dirs[0])}, dirs...)
+		}
+		for left, right := 0, len(dirs)-1; left < right; left, right = left+1, right-1 {
+			dirs[left], dirs[right] = dirs[right], dirs[left]
+		}
+		for _, directory := range dirs {
+			if err := syncRunDirectory(directory); err != nil {
+				return run, fmt.Errorf("run record published at %s but durability is unconfirmed because syncing directory %s failed; inspect the visible file before retrying: %w", path, directory, err)
+			}
+		}
 	}
 	return run, nil
+}
+
+func syncRunDirectory(path string) error {
+	dir, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	if err := dir.Sync(); err != nil {
+		_ = dir.Close()
+		return err
+	}
+	return dir.Close()
+}
+
+func missingRunDirectoryAncestors(path string) ([]string, error) {
+	var missing []string
+	for current := path; ; current = filepath.Dir(current) {
+		if _, err := os.Stat(current); err == nil {
+			for left, right := 0, len(missing)-1; left < right; left, right = left+1, right-1 {
+				missing[left], missing[right] = missing[right], missing[left]
+			}
+			return missing, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("inspect run output parent %s: %w", current, err)
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return nil, fmt.Errorf("no existing ancestor for run output %s", path)
+		}
+		missing = append(missing, current)
+	}
 }
 
 func safeName(value string) string {
@@ -238,11 +345,21 @@ func Aggregate(dir string) (Summary, error) {
 		if len(runs) != 3 {
 			return Summary{}, fmt.Errorf("method %s has %d runs; exactly 3 are required", method, len(runs))
 		}
+		for _, run := range runs {
+			if !run.Completion.Met {
+				return Summary{}, fmt.Errorf("task %s method %s runIndex %d did not meet completion; aggregate requires completed runs", taskID, method, run.RunIndex)
+			}
+		}
 		ttfwc := make([]float64, len(runs))
 		interventions := make([]int, len(runs))
 		runScope := make([]int, len(runs))
 		requiredScope := make([]int, len(runs))
+		var seen [4]bool // Validate has checked runIndex is in 1..3.
 		for i, run := range runs {
+			if seen[run.RunIndex] {
+				return Summary{}, fmt.Errorf("task %s method %s has duplicate runIndex %d", taskID, method, run.RunIndex)
+			}
+			seen[run.RunIndex] = true
 			ttfwc[i] = run.Metrics.TTFWCSeconds
 			interventions[i] = run.Metrics.HumanInterventions
 			runScope[i] = run.Metrics.RevalidationRun

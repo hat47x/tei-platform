@@ -49,7 +49,7 @@ func (p *Parser) ParseApplicationPattern() (application.Pattern, error) {
 		return out, err
 	}
 
-	var hasData, hasRelation, hasQuery, hasCapability, hasDatasource, hasContractQuery, hasInteraction bool
+	var hasData, hasRelation, hasQuery, hasCapability, hasDatasource, hasContractQuery, hasInteraction, hasTransition bool
 	for {
 		t, err := p.peek()
 		if err != nil {
@@ -158,6 +158,33 @@ func (p *Parser) ParseApplicationPattern() (application.Pattern, error) {
 					return out, err
 				}
 				filter.Parameter = paramTok.Text
+			}
+			// A screen filter may own the initial value of its parameter. The
+			// #6070 initial clause references two Settings; the Query still
+			// owns comparison and whether an omitted input is allowed.
+			if next, _ := p.peek(); next.Text == "initial" {
+				if filter.Parameter == "" {
+					return out, p.errAt(next, "filter initial requires parameter; the initial value belongs to the filter's explicit input parameter")
+				}
+				_, _ = p.next()
+				if _, err := p.expectText("date"); err != nil {
+					return out, err
+				}
+				dateTok, err := p.expect(TokenIdent)
+				if err != nil {
+					return out, err
+				}
+				if _, err := p.expectText("minus"); err != nil {
+					return out, err
+				}
+				daysTok, err := p.expect(TokenIdent)
+				if err != nil {
+					return out, err
+				}
+				filter.Initial = &application.FilterInitial{
+					DateSetting:         dateTok.Text,
+					SubtractDaysSetting: daysTok.Text,
+				}
 			}
 			out.Filters = append(out.Filters, filter)
 		case "sort":
@@ -277,6 +304,60 @@ func (p *Parser) ParseApplicationPattern() (application.Pattern, error) {
 				return out, err
 			}
 			out.ContractQuery = invocation
+		case "transition":
+			if hasTransition {
+				return out, p.errAt(t, "transition can be defined once per pattern")
+			}
+			hasTransition = true
+			_, _ = p.next()
+			attributeTok, err := p.expect(TokenIdent)
+			if err != nil {
+				return out, err
+			}
+			attribute, err := core.ParseCanonicalID(attributeTok.Text)
+			if err != nil {
+				return out, p.errAt(attributeTok, err.Error())
+			}
+			if _, err := p.expectText("from"); err != nil {
+				return out, err
+			}
+			from, err := p.parseTransitionStateValue()
+			if err != nil {
+				return out, err
+			}
+			if _, err := p.expect(TokenArrow); err != nil {
+				return out, err
+			}
+			to, err := p.parseTransitionStateValue()
+			if err != nil {
+				return out, err
+			}
+			transition := &application.Transition{Attribute: attribute, From: from, To: to}
+			seenRequires := map[core.CanonicalID]bool{}
+			for {
+				next, peekErr := p.peek()
+				if peekErr != nil {
+					return out, peekErr
+				}
+				if next.Kind != TokenIdent || next.Text != "requires" {
+					break
+				}
+				_, _ = p.next()
+				requireTok, err := p.expect(TokenIdent)
+				if err != nil {
+					return out, err
+				}
+				requireID, err := core.ParseCanonicalID(requireTok.Text)
+				if err != nil {
+					return out, p.errAt(requireTok, err.Error())
+				}
+				if seenRequires[requireID] {
+					return out, p.errAt(requireTok, fmt.Sprintf("transition requires %s more than once", requireID))
+				}
+				seenRequires[requireID] = true
+				transition.Requires = append(transition.Requires, requireID)
+			}
+			out.Transition = transition
 		case "interaction":
 			if hasInteraction {
 				return out, p.errAt(t, "interaction can be defined once per pattern")
@@ -305,7 +386,7 @@ func (p *Parser) ParseApplicationPattern() (application.Pattern, error) {
 			}
 			out.Interaction = interaction
 		default:
-			return out, p.errAt(t, "expected data, relation, query, capability, datasource, contract-query, or interaction")
+			return out, p.errAt(t, "expected data, relation, query, capability, datasource, contract-query, transition, or interaction")
 		}
 	}
 
@@ -400,10 +481,27 @@ func (p *Parser) ParseApplicationPattern() (application.Pattern, error) {
 			return out, fmt.Errorf("header-detail pattern %s does not accept contract-query", out.ID)
 		}
 	}
+	if out.Transition != nil && out.Kind != application.PatternCommand {
+		return out, fmt.Errorf("%s pattern %s does not accept transition", out.Kind, out.ID)
+	}
 	if err := p.expectEOF(); err != nil {
 		return out, err
 	}
 	return out, nil
+}
+
+func (p *Parser) parseTransitionStateValue() (string, error) {
+	tok, err := p.next()
+	if err != nil {
+		return "", err
+	}
+	if tok.Kind != TokenIdent && tok.Kind != TokenString {
+		return "", p.errAt(tok, "transition state value must be an identifier or a quoted string")
+	}
+	if tok.Text == "" {
+		return "", p.errAt(tok, "transition state value must not be empty")
+	}
+	return tok.Text, nil
 }
 
 // parsePatternInteractionは、Pattern内のinteractionブロックを読み取る。
