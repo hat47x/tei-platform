@@ -206,7 +206,7 @@
     },
     {
       "workflow": "tei-browse-read-postgres-ci.yml",
-      "pattern": "^TestAGeneratedApplicationWithoutAReaderCarriesNoScreen$|^TestTheChosenCompositeKeyRowStaysTheSameRowFromListToDetail$|^TestTheGeneratedMultiOperationScreenKeepsSameKeyArrivalOrderInARealBrowser$|^TestTheGeneratedScreenCarriesOperationMaterialFromTheSelectedRow$|^TestTheGeneratedScreenDoesNotConfirmNoWriteAfterTheBrowserRetriesAPost$|^TestTheGeneratedScreenDoesNotOfferEmptyKeyOrVersionMaterial$|^TestTheGeneratedScreenFollowsTheRereadForEveryOperationInARealBrowser$|^TestTheGeneratedScreenShowsItsAnswersInARealBrowser$|^TestTheGeneratedScreenShowsRealRowsAndAnswers$|^TestTheGeneratedScreenShowsTheOperationResultWithoutRePostingInARealBrowser$",
+      "pattern": "^TestAGeneratedApplicationWithoutAReaderCarriesNoScreen$|^TestTheChosenCompositeKeyRowStaysTheSameRowFromListToDetail$|^TestTheGeneratedMultiOperationScreenKeepsSameKeyArrivalOrderInARealBrowser$|^TestTheGeneratedScreenCarriesOperationMaterialFromTheSelectedRow$|^TestTheGeneratedScreenDoesNotConfirmNoWriteAfterTheBrowserRetriesAPost$|^TestTheGeneratedScreenDoesNotOfferEmptyKeyOrVersionMaterial$|^TestTheGeneratedScreenFollowsTheRereadForEveryOperationInARealBrowser$|^TestTheGeneratedScreenSavesThroughTheReferenceBFFWithBrowserCSRF$|^TestTheGeneratedScreenShowsItsAnswersInARealBrowser$|^TestTheGeneratedScreenShowsRealRowsAndAnswers$|^TestTheGeneratedScreenShowsTheOperationResultWithoutRePostingInARealBrowser$",
       "tests": [
         "TestAGeneratedApplicationWithoutAReaderCarriesNoScreen",
         "TestTheChosenCompositeKeyRowStaysTheSameRowFromListToDetail",
@@ -215,6 +215,7 @@
         "TestTheGeneratedScreenDoesNotConfirmNoWriteAfterTheBrowserRetriesAPost",
         "TestTheGeneratedScreenDoesNotOfferEmptyKeyOrVersionMaterial",
         "TestTheGeneratedScreenFollowsTheRereadForEveryOperationInARealBrowser",
+        "TestTheGeneratedScreenSavesThroughTheReferenceBFFWithBrowserCSRF",
         "TestTheGeneratedScreenShowsItsAnswersInARealBrowser",
         "TestTheGeneratedScreenShowsRealRowsAndAnswers",
         "TestTheGeneratedScreenShowsTheOperationResultWithoutRePostingInARealBrowser"
