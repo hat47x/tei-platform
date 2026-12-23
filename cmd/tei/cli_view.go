@@ -652,13 +652,17 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 			if err != nil {
 				return fail("VIEW_EXECUTION_FAILED", err.Error(), 1)
 			}
+			if *format == "html" {
+				code, err := writeLookupProposalHTML(out, loaded.World, proposal, values, typed)
+				if code == 1 {
+					return fail("VIEW_EXECUTION_FAILED", err.Error(), 1)
+				}
+				return code, err
+			}
 			report.OK = true
 			report.Result = proposal
 			if *format == "json" {
 				return writeViewReport(out, report, 0)
-			}
-			if *format == "html" {
-				return writeLookupProposalHTML(out, loaded.World, proposal, values, typed)
 			}
 			return writeLookupProposalText(out, proposal)
 		}

@@ -18,6 +18,9 @@ func TestFillOfKeepsTheValueOrSaysWhyNot(t *testing.T) {
 	}{
 		"text":               {item: Item{Input: "text"}, value: " a ", want: Fill{Value: " a "}},
 		"line break":         {item: Item{Input: "text"}, value: "a\nb", want: Fill{Value: "a\nb", Multiline: true}},
+		"carriage return":    {item: Item{Input: "text"}, value: "a\r\nb", refused: true},
+		"not a number":       {item: Item{Input: "number"}, value: "NaN", refused: true},
+		"far date":           {item: Item{Input: "date"}, value: day.AddDate(9000, 0, 0), refused: true},
 		"integer":            {item: Item{Input: "number"}, value: int64(0), want: Fill{Value: "0"}},
 		"decimal text":       {item: Item{Input: "number"}, value: "12.30", want: Fill{Value: "12.30"}},
 		"date":               {item: Item{Input: "date"}, value: day, want: Fill{Value: "2026-01-02"}},
@@ -43,18 +46,20 @@ func TestFillOfKeepsTheValueOrSaysWhyNot(t *testing.T) {
 func TestRenderEntryHTML(t *testing.T) {
 	view := View{Pattern: "o.record", Items: []Item{
 		{Attribute: "o.customer", Input: "text", Lookup: &Lookup{Pattern: "o.ref"}},
+		{Attribute: "o.branch", Input: "text", Values: []string{"1", "2"}}, // a key part without its own lookup
 		{Attribute: "o.postal", Input: "text", Immutable: true},
 		{Attribute: "o.memo", Input: "text"},
 		{Attribute: "o.kind", Input: "text", Values: []string{"a", "b"}},
 	}}
 	page, err := RenderEntryHTML(view, "新規", map[core.CanonicalID]Fill{
-		"o.customer": {Value: "C-1"}, "o.postal": {Value: `"><script>x</script>`}, "o.memo": {Value: "\nb", Multiline: true},
+		"o.customer": {Value: "C-1", Selected: true}, "o.branch": {Value: "2", Selected: true}, "o.postal": {Value: `"><script>x</script>`}, "o.memo": {Value: "\nb", Multiline: true},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
 		`name="o.customer" type="text" value="C-1" readonly>`,
+		`name="o.branch" type="text" value="2" readonly>`,
 		`name="o.postal" type="text" value="&#34;&gt;&lt;script&gt;x&lt;/script&gt;">`, // editable although immutable
 		"<textarea id=\"o.memo\" name=\"o.memo\">\n\nb</textarea>",                     // HTML drops the first line break
 		`<option value=""></option><option value="a">a</option><option value="b">b</option>`,

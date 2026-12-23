@@ -2,6 +2,7 @@ package applicationview
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"html/template"
 	"slices"
@@ -17,14 +18,15 @@ type Fill struct {
 	Value     string
 	Checked   bool
 	Multiline bool
+	Selected  bool // part of the key that selected the row; changing it alone would leave the proposals of another row
 	Note      string
 }
 
-// A new entry may still set an immutable attribute, so only the lookup key is
-// read-only here. A select starts empty unless the value is one of its options:
+// A new entry may still set an immutable attribute, so only the selection key,
+// every part of it, is read-only here. A select starts empty unless the value is one of its options:
 // the browser would otherwise pick the first one on its own.
-var _ = template.Must(htmlTemplate.New("entry-input").Parse(`{{$value := ""}}{{$checked := false}}{{$multiline := false}}{{with .Fill}}{{$value = .Value}}{{$checked = .Checked}}{{$multiline = .Multiline}}{{end -}}
-{{if .Lookup}}<input id="{{.Attribute}}" name="{{.Attribute}}" type="text" value="{{$value}}" readonly>
+var _ = template.Must(htmlTemplate.New("entry-input").Parse(`{{$value := ""}}{{$checked := false}}{{$multiline := false}}{{$selected := false}}{{with .Fill}}{{$value = .Value}}{{$checked = .Checked}}{{$multiline = .Multiline}}{{$selected = .Selected}}{{end -}}
+{{if or .Lookup $selected}}<input id="{{.Attribute}}" name="{{.Attribute}}" type="text" value="{{$value}}" readonly>
 {{- else if .Values}}<select id="{{.Attribute}}" name="{{.Attribute}}"{{if .Required}} required{{end}}><option value=""></option>{{range .Values}}<option value="{{.}}"{{if eq . $value}} selected{{end}}>{{.}}</option>{{end}}</select>
 {{- else if $multiline}}<textarea id="{{.Attribute}}" name="{{.Attribute}}"{{if .Required}} required{{end}}>
 {{$value}}</textarea>
@@ -75,10 +77,21 @@ func FillOf(item Item, value any, source string) Fill {
 			return refused
 		}
 	}
+	// The browser empties a number or date it cannot parse, and turns every CR into LF.
+	var number float64
+	if item.Input == "number" && json.Unmarshal([]byte(fill.Value), &number) != nil {
+		return refused
+	}
+	if _, err := time.Parse(time.DateOnly, fill.Value); item.Input == "date" && err != nil {
+		return refused
+	}
+	if strings.Contains(fill.Value, "\r") {
+		return refused
+	}
 	if len(item.Values) > 0 && !slices.Contains(item.Values, fill.Value) {
 		return refused
 	}
-	fill.Multiline = strings.ContainsAny(fill.Value, "\r\n")
+	fill.Multiline = strings.Contains(fill.Value, "\n")
 	return fill
 }
 

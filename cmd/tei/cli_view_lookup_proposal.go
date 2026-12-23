@@ -208,7 +208,10 @@ func writeLookupProposalHTML(out io.Writer, world ir.World, proposal lookupPropo
 	}
 	fills := map[core.CanonicalID]applicationview.Fill{}
 	for name, value := range inputs {
-		fills[core.CanonicalID(name)] = applicationview.Fill{Value: value}
+		if !slices.ContainsFunc(view.Items, func(i applicationview.Item) bool { return string(i.Attribute) == name }) {
+			return 1, fmt.Errorf("the key attribute %s is not an interaction item of %s, so the page cannot show which row is selected", name, proposal.Pattern)
+		}
+		fills[core.CanonicalID(name)] = applicationview.Fill{Value: value, Selected: true}
 	}
 	for _, proposed := range proposal.Items {
 		source := string(proposed.SourceAttribute)

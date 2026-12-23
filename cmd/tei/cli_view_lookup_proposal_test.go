@@ -152,6 +152,16 @@ func TestLookupProposalSelectsTheLookupByItsKey(t *testing.T) {
 	}
 }
 
+func TestLookupProposalPageNeedsTheWholeKey(t *testing.T) {
+	world := loadReferenceFixture(t, lookupOutputFixture(t)).World
+	proposal := lookupProposal{Application: "sale_entry", Pattern: "sale_entry.order_record", RowCount: 1}
+	var page bytes.Buffer
+	if _, err := writeLookupProposalHTML(&page, world, proposal, map[string]string{"sale.order.customer_id": "C-1", "sale.order.branch_no": "2"}, nil); err == nil ||
+		!strings.Contains(err.Error(), "sale.order.branch_no") || page.Len() != 0 {
+		t.Fatalf("a key part missing from the page was dropped: err=%v page=%s", err, page.String())
+	}
+}
+
 // checkLookupProposalOnRealPostgreSQL runs inside the reference read's real
 // PostgreSQL test, on the table that test prepared.
 func checkLookupProposalOnRealPostgreSQL(t *testing.T, db *sql.DB, digest func() string) {
