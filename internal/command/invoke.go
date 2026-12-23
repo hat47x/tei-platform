@@ -519,6 +519,13 @@ func (i Invoker) execute(ctx context.Context, request Request, plan applicationv
 				Cause:   err,
 			}
 		}
+		// A denial found by ConfirmInTransaction was raised before anything
+		// was written, so it stays a denial. An Executor's own
+		// COMMAND_UNAUTHORIZED proves no such thing: it may follow a write.
+		var refused confirmRefusal
+		if errors.As(err, &refused) && !EffectMayBeUnknown(err) {
+			return Result{}, refused.denied
+		}
 		// A Provider that cannot tell whether its write landed reports an
 		// unknown effect. Preserve that marker across the boundary so the
 		// lifecycle does not record the call as a clean rejection.

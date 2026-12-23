@@ -2,7 +2,9 @@ package command
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"testing"
 
 	"tei/internal/application"
@@ -116,6 +118,30 @@ func TestInvokeSeparatesExecutionFailure(t *testing.T) {
 	_, err := invoker.Invoke(context.Background(), request())
 	if code := executionCode(t, err); code != "COMMAND_EXECUTION_FAILED" {
 		t.Fatalf("code=%s err=%v", code, err)
+	}
+}
+
+func TestInvokeKeepsOnlyAnInTransactionDenialAsUnauthorized(t *testing.T) {
+	denial := &ExecutionError{Code: "COMMAND_UNAUTHORIZED", Message: "revoked"}
+	unknown := &ExecutionError{Code: "COMMAND_UNAUTHORIZED", Message: "revoked", EffectUnknown: true}
+	confirm := func(answer error) error {
+		return markRefusal(func(context.Context, *sql.Tx) error { return answer })(context.Background(), nil)
+	}
+	for _, c := range []struct {
+		err  error
+		code string
+	}{
+		{fmt.Errorf("save: %w", confirm(denial)), "COMMAND_UNAUTHORIZED"},
+		{errors.Join(confirm(denial), unknown), "COMMAND_EXECUTION_FAILED"},
+		{confirm(errors.New("could not serialize access")), "COMMAND_EXECUTION_FAILED"},
+		// Not from the check: the Executor may already have written.
+		{fmt.Errorf("after a write: %w", denial), "COMMAND_EXECUTION_FAILED"},
+	} {
+		invoker := Invoker{World: commandWorld(), Authorizer: ReferenceAuthorizer{}, Executor: fakeExecutor{err: c.err}}
+		_, err := invoker.Invoke(context.Background(), request())
+		if code := executionCode(t, err); code != c.code {
+			t.Fatalf("code=%s want %s for %v", code, c.code, c.err)
+		}
 	}
 }
 
