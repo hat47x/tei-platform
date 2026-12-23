@@ -35,6 +35,18 @@ import (
 // expression `go test` evaluates) or runs `go test` on the test's package with no
 // `-run`. The recorded gaps are shrink-only: a new one fails, and a recorded one
 // that disappears also fails.
+//
+// A test is DSN-gated when its own body, or a function it calls, both reads a DSN
+// and skips for lack of it. The calls are followed by plain name, to any depth,
+// through the _test.go files of the same directory. A helper that reads a DSN and
+// does not skip for it (it passes the DSN on, or fails) gates nobody.
+//
+// What the scan does not see: methods, functions of other packages or of non-test
+// files, a function passed as a value without being called, a DSN name built at
+// run time or taken from another package's constant, and a read in one function
+// whose skip is in another. A skip inside a subtest or behind a condition counts
+// for the whole test. A workflow counts as setting a DSN when it names it
+// anywhere, whichever job or step the name is in.
 
 // dsnGate is one DSN-gated test: its package, the DSN variables it reads, and
 // where it is declared.
@@ -85,10 +97,132 @@ func skipMentionsDSN(body string, vars []string) bool {
 	return false
 }
 
-// gatedTestsWithDSN returns every DSN-gated top-level test with the DSN
-// variables it reads.
-func gatedTestsWithDSN(root string) ([]dsnGate, error) {
+// dsnFunc is what one top-level function of a test file adds to the scan.
+type dsnFunc struct {
+	gateVars []string // the DSN variables it reads, only when it also skips for one
+	calls    []string // the names it calls
+}
+
+// readDSNFunc reads one function body. consts maps a constant's name to the DSN
+// variable names it holds.
+func readDSNFunc(body string, consts map[string][]string) dsnFunc {
+	var fn dsnFunc
+	for _, call := range plainCallRe.FindAllStringIndex(body, -1) {
+		if call[0] > 0 && body[call[0]-1] == '.' {
+			continue
+		}
+		fn.calls = append(fn.calls, body[call[0]:call[1]-1])
+	}
+	var vars, idents []string
+	for _, m := range dsnReadRe.FindAllStringSubmatch(body, -1) {
+		vars = append(vars, m[1])
+	}
+	for _, m := range dsnConstReadRe.FindAllStringSubmatch(body, -1) {
+		if values, ok := consts[m[1]]; ok {
+			vars = append(vars, values...)
+			idents = append(idents, m[1])
+		}
+	}
+	// A skip reason may spell the variable or use the constant that holds it.
+	if len(vars) > 0 && skipMentionsDSN(body, append(idents, vars...)) {
+		fn.gateVars = vars
+	}
+	return fn
+}
+
+// reachedDSNVars returns the DSN variables that gate start, directly or through
+// the functions it calls. Functions of one name (build-tagged twins) all count.
+func reachedDSNVars(name string, start dsnFunc, funcs map[string][]dsnFunc) []string {
+	visited := map[string]bool{name: true}
+	found := map[string]bool{}
+	queue := []dsnFunc{start}
+	for len(queue) > 0 {
+		fn := queue[0]
+		queue = queue[1:]
+		for _, v := range fn.gateVars {
+			found[v] = true
+		}
+		for _, callee := range fn.calls {
+			if !visited[callee] {
+				visited[callee] = true
+				queue = append(queue, funcs[callee]...)
+			}
+		}
+	}
+	var vars []string
+	for v := range found {
+		vars = append(vars, v)
+	}
+	sort.Strings(vars)
+	return vars
+}
+
+// packageGates returns the DSN-gated tests of one directory. paths are its .go
+// files: constants are read from all of them, functions only from _test.go.
+func packageGates(pkg string, paths []string) ([]dsnGate, error) {
+	consts := map[string][]string{}
+	var sources []string
+	for _, path := range paths {
+		raw, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return nil, readErr
+		}
+		text := string(raw)
+		for _, m := range dsnConstRe.FindAllStringSubmatch(text, -1) {
+			consts[m[1]] = append(consts[m[1]], m[2])
+		}
+		if strings.HasSuffix(path, "_test.go") {
+			sources = append(sources, text)
+		}
+	}
+	type testFunc struct {
+		name string
+		fn   dsnFunc
+	}
+	funcs := map[string][]dsnFunc{}
+	var tests []testFunc
+	for _, source := range sources {
+		lines := strings.Split(source, "\n")
+		for i := 0; i < len(lines); i++ {
+			if !otherFuncStartRe.MatchString(lines[i]) {
+				continue
+			}
+			var body strings.Builder
+			j := i
+			for ; j < len(lines); j++ {
+				if j > i && otherFuncStartRe.MatchString(lines[j]) {
+					break
+				}
+				// A comment, such as the next function's, is not code.
+				if strings.HasPrefix(strings.TrimSpace(lines[j]), "//") {
+					continue
+				}
+				body.WriteString(lines[j])
+				body.WriteString("\n")
+			}
+			fn := readDSNFunc(body.String(), consts)
+			if m := topFuncNameRe.FindStringSubmatch(lines[i]); m != nil {
+				funcs[m[1]] = append(funcs[m[1]], fn)
+			}
+			if m := testFuncStartRe.FindStringSubmatch(lines[i]); m != nil {
+				tests = append(tests, testFunc{name: m[1], fn: fn})
+			}
+			i = j - 1
+		}
+	}
 	var gates []dsnGate
+	for _, test := range tests {
+		if vars := reachedDSNVars(test.name, test.fn, funcs); len(vars) > 0 {
+			gates = append(gates, dsnGate{Test: test.name, Package: pkg, DSN: vars})
+		}
+	}
+	return gates, nil
+}
+
+// gatedTestsWithDSN returns every DSN-gated top-level test with the DSN
+// variables that gate it.
+func gatedTestsWithDSN(root string) ([]dsnGate, error) {
+	directories := map[string][]string{}
 	walkErr := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -100,61 +234,26 @@ func gatedTestsWithDSN(root string) ([]dsnGate, error) {
 			}
 			return nil
 		}
-		if !strings.HasSuffix(entry.Name(), "_test.go") {
-			return nil
-		}
-		text, readErr := os.ReadFile(path)
-		if readErr != nil {
-			return readErr
-		}
-		body := string(text)
-		if !dsnReadRe.MatchString(body) || !skipRe.MatchString(body) {
-			return nil
-		}
-		pkg, relErr := filepath.Rel(root, filepath.Dir(path))
-		if relErr != nil {
-			return relErr
-		}
-		pkg = filepath.ToSlash(pkg)
-		lines := strings.Split(body, "\n")
-		for i := 0; i < len(lines); i++ {
-			m := testFuncStartRe.FindStringSubmatch(lines[i])
-			if m == nil {
-				continue
-			}
-			var fn strings.Builder
-			j := i + 1
-			for ; j < len(lines); j++ {
-				if otherFuncStartRe.MatchString(lines[j]) {
-					break
-				}
-				fn.WriteString(lines[j])
-				fn.WriteString("\n")
-			}
-			i = j - 1
-			body := fn.String()
-			dsnVars := dsnReadRe.FindAllStringSubmatch(body, -1)
-			if len(dsnVars) == 0 {
-				continue
-			}
-			seen := map[string]bool{}
-			var vars []string
-			for _, part := range dsnVars {
-				if !seen[part[1]] {
-					seen[part[1]] = true
-					vars = append(vars, part[1])
-				}
-			}
-			sort.Strings(vars)
-			if !skipMentionsDSN(body, vars) {
-				continue
-			}
-			gates = append(gates, dsnGate{Test: m[1], Package: pkg, DSN: vars})
+		if strings.HasSuffix(entry.Name(), ".go") {
+			dir := filepath.Dir(path)
+			directories[dir] = append(directories[dir], path)
 		}
 		return nil
 	})
 	if walkErr != nil {
 		return nil, walkErr
+	}
+	var gates []dsnGate
+	for dir, paths := range directories {
+		pkg, relErr := filepath.Rel(root, dir)
+		if relErr != nil {
+			return nil, relErr
+		}
+		found, err := packageGates(filepath.ToSlash(pkg), paths)
+		if err != nil {
+			return nil, err
+		}
+		gates = append(gates, found...)
 	}
 	sort.Slice(gates, func(i, j int) bool {
 		if gates[i].Package != gates[j].Package {
