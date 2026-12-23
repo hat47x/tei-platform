@@ -2,6 +2,7 @@ package schemadiff
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -165,19 +166,19 @@ func Compare(desired, actual physical.SchemaSnapshot) (Diff, error) {
 }
 
 // refuseNamesDifferingOnlyInCase refuses a declared name that more than one
-// observed object answers to. Names are compared without case, so one of the two
+// observed object, or another declaration, answers to. Names are compared without case, so one of the two
 // would stand for the other, and a change could be planned for the wrong one.
 func refuseNamesDifferingOnlyInCase(desired, actual physical.SchemaSnapshot) error {
-	check := func(kind string, declared, observed []string) error {
+	check := func(owner, kind string, declared, others []string) error {
 		for _, name := range declared {
 			var same []string
-			for _, other := range observed {
-				if norm(other) == norm(name) {
-					same = append(same, strconv.Quote(other))
+			for _, other := range others {
+				if quoted := strconv.Quote(other); norm(other) == norm(name) && !slices.Contains(same, quoted) {
+					same = append(same, quoted)
 				}
 			}
 			if len(same) > 1 {
-				return fmt.Errorf("the database has %s that differ only in case: %s. TEI compares names without case, so it cannot tell which one the declaration of %s means", kind, strings.Join(same, ", "), name)
+				return fmt.Errorf("%s %s that differ only in case: %s. TEI compares names without case, so it cannot tell which one the declaration of %s means", owner, kind, strings.Join(same, ", "), name)
 			}
 		}
 		return nil
@@ -188,16 +189,23 @@ func refuseNamesDifferingOnlyInCase(desired, actual physical.SchemaSnapshot) err
 		}
 		return out
 	}
-	if err := check("tables", names(desired), names(actual)); err != nil {
+	const database, declarations = "the database has", "the declarations name"
+	if err := check(declarations, "tables", names(desired), names(desired)); err != nil {
+		return err
+	}
+	if err := check(database, "tables", names(desired), names(actual)); err != nil {
 		return err
 	}
 	observed := tableMap(actual)
 	for _, table := range desired.Tables {
 		other := observed[norm(table.QualifiedName())]
-		if err := check("columns of "+table.QualifiedName(), columnNames(table), columnNames(other)); err != nil {
+		if err := check(database, "columns of "+table.QualifiedName(), columnNames(table), columnNames(other)); err != nil {
 			return err
 		}
-		if err := check("indexes on "+table.QualifiedName(), indexNames(table), indexNames(other)); err != nil {
+		if err := check(declarations, "indexes on "+table.QualifiedName(), indexNames(table), indexNames(table)); err != nil {
+			return err
+		}
+		if err := check(database, "indexes on "+table.QualifiedName(), indexNames(table), indexNames(other)); err != nil {
 			return err
 		}
 	}
