@@ -14,8 +14,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: pr8920-main
-            ref: 00605483e4739e29e5bf630ed7d5ab3ca83b6c55
+          - name: pr8920-delete
+            ref: e809cd0331e9a9e4a9aa8dc0b01ec3fb80578691
+          - name: delete-combined
+            ref: 0a9c6387240ce5c1c189ef263c51bcb5112ee9a1
     name: measure (${{ matrix.name }})
     services:
       postgres:
@@ -59,12 +61,15 @@ jobs:
           go vet ./internal/command 2>&1 | tee "$RUNNER_TEMP/vet.log"
           go test -count=1 -v -timeout 10m -run '^TestAKeyAddressesTheSameRowForReadAndSave$|^TestAnOperationOnASharedKeyDoesNotChangeTwoRows$' ./internal/command > "$RUNNER_TEMP/test.log" 2>&1
           code=$?
+          go test -count=1 -v -timeout 10m ./internal/command > "$RUNNER_TEMP/pkg.log" 2>&1
           {
             echo "HEAD $(git rev-parse HEAD) exit $code"
             echo '```text'
             head -c 6000 "$RUNNER_TEMP/vet.log"
             echo "PASS $(grep -c -- '--- PASS' "$RUNNER_TEMP/test.log") FAIL $(grep -c -- '--- FAIL' "$RUNNER_TEMP/test.log") SKIP $(grep -c -- '--- SKIP' "$RUNNER_TEMP/test.log")"
             grep -a -E 'OBS\||--- FAIL|panic|\[build failed\]|^#|\.go:[0-9]+:[0-9]+:' "$RUNNER_TEMP/test.log" | sed -E 's/^ +[a-z_]+_test\.go:[0-9]+: //' | cut -c1-330
+            echo "PACKAGE PASS $(grep -c -- '--- PASS' "$RUNNER_TEMP/pkg.log") FAIL $(grep -c -- '--- FAIL' "$RUNNER_TEMP/pkg.log") SKIP $(grep -c -- '--- SKIP' "$RUNNER_TEMP/pkg.log")"
+            grep -a -A4 -E '^ *--- FAIL' "$RUNNER_TEMP/pkg.log" | grep -v 'SameRowForReadAndSave\|SharedKeyDoesNot\|OBS|' | cut -c1-300 | head -60 | sed 's/^/PKG /'
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
           exit $code
@@ -75,8 +80,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: pr8920-main
-            ref: 00605483e4739e29e5bf630ed7d5ab3ca83b6c55
+          - name: pr8920-delete
+            ref: e809cd0331e9a9e4a9aa8dc0b01ec3fb80578691
     name: whole (${{ matrix.name }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

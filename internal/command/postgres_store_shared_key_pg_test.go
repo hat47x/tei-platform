@@ -71,6 +71,9 @@ func TestAnOperationOnASharedKeyDoesNotChangeTwoRows(t *testing.T) {
 		{name: "version=1 and note=before0", versioned: true, version: text("1"), state: map[string]*string{"note": text("before0")}, fits: true},
 		{name: "note=stale", state: map[string]*string{"note": text("stale")}},
 		{name: "version=9", versioned: true, version: text("9")},
+		{name: "versioned, no version", versioned: true},
+		{name: "versioned, only note=before0", versioned: true, state: map[string]*string{"note": text("before0")}},
+		{name: "versioned, only note=stale", versioned: true, state: map[string]*string{"note": text("stale")}},
 	}
 	for _, operation := range []string{"update", "delete"} {
 		for _, precondition := range preconditions {
