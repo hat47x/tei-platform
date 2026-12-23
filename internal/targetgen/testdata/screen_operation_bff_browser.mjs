@@ -137,6 +137,18 @@ try {
   await waitCategory(pageA, "confirmed");
   check("the first operation made exactly one operation POST", report.operationPosts.length === 1);
 
+  if (input.expectRereadRefresh) {
+    await pageA.waitForFunction(() => {
+      const slot = document.querySelector("form.operation .operation-answer");
+      return slot && slot.getAttribute("data-reread-applied") === "true";
+    }, { timeout: 10000 });
+    const afterRefreshView = await csrfReady(pageA);
+    check("the successful re-read keeps the same CSRF token",
+      afterRefreshView && afterRefreshView.token === firstView.token);
+    check("the successful re-read updates the displayed form version to 4",
+      await readExpectedVersion(pageA) === "4");
+  }
+
   const tokenBeforeReload = firstView.token;
   await pageA.reload({ waitUntil: "domcontentloaded" });
   await pageA.waitForSelector("form.operation");
