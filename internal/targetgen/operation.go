@@ -70,6 +70,25 @@ func deriveOperation(root string, loaded workspace.Result, operationID string) (
 	if err != nil {
 		return Operation{}, err
 	}
+	readState := map[string]bool{}
+	versioned := false
+	var versionAttribute core.CanonicalID
+	for _, precondition := range form.ReadPreconditions {
+		switch precondition.Role {
+		case "read-state":
+			for _, name := range precondition.Fields {
+				readState[string(name)] = true
+			}
+		case "read-version":
+			if precondition.Required && precondition.Name == operations.DeclaredUpdateExpectedVersionField {
+				versioned = true
+				versionAttribute = precondition.Attribute
+			}
+		}
+	}
+	if versioned != declared.Versioned {
+		return Operation{}, fmt.Errorf("operation %s: form and declared update disagree about whether it is versioned", operationID)
+	}
 	index, err := workspace.BuildSourceIndex(root, loaded)
 	if err != nil {
 		return Operation{}, fmt.Errorf("index the Workspace: %w", err)
@@ -80,7 +99,8 @@ func deriveOperation(root string, loaded workspace.Result, operationID string) (
 		Key:               append([]string(nil), declared.Key...),
 		KeyAttributes:     make(map[string]core.CanonicalID),
 		MutableAttributes: make(map[string]core.CanonicalID, len(declared.Mutable)),
-		Versioned:         declared.Versioned,
+		Versioned:         versioned,
+		VersionAttribute:  versionAttribute,
 		Revision:          sourceindex.ModelRevision(index),
 	}
 	attributeByName := make(map[string]core.CanonicalID, len(form.Fields))
@@ -93,18 +113,20 @@ func deriveOperation(root string, loaded workspace.Result, operationID string) (
 		}
 	}
 	for name := range declared.Mutable {
+		if !readState[name] {
+			return Operation{}, fmt.Errorf("operation %s: declared mutable input %s is not in the form's read-state fields", operationID, name)
+		}
 		op.Mutable = append(op.Mutable, name)
 		op.MutableAttributes[name] = core.CanonicalID(declared.Mutable[name])
 	}
-	sort.Strings(op.Mutable)
-	if declared.Versioned {
-		target := core.CanonicalID(form.Target)
-		for _, mapping := range loaded.World.Persistence {
-			if mapping.SemanticData == target && mapping.VersionAttribute != "" {
-				op.VersionAttribute = mapping.VersionAttribute
-				break
-			}
+	for name := range readState {
+		if _, ok := declared.Mutable[name]; !ok {
+			return Operation{}, fmt.Errorf("operation %s: form read-state field %s is not a declared mutable input", operationID, name)
 		}
+	}
+	sort.Strings(op.Mutable)
+	if versioned && versionAttribute == "" {
+		return Operation{}, fmt.Errorf("operation %s: form says read-version without a version attribute", operationID)
 	}
 	if declared.Transition != nil {
 		if declared.Transition.Attribute == "" || declared.Transition.From == "" || declared.Transition.To == "" {
