@@ -1,0 +1,37 @@
+name: checks for 5877 option B
+on:
+  push:
+    branches: [review/02-5877-b-20261223]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {mode: main, sha: 9f5bc8a99ad50a322e782c03addf72f41c645642}
+          - {mode: change, sha: 8996982cda43f98106102a41fc5b194abf93a8fe}
+    services:
+      postgres:
+        image: postgres:17.4-alpine
+        env: {POSTGRES_PASSWORD: local_fixture_only}
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {path: review}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: "${{ matrix.sha }}", path: src}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: {go-version-file: src/go.mod, cache-dependency-path: src/go.sum}
+      - name: run
+        working-directory: src
+        env: {PGPASSWORD: local_fixture_only, NEW: "8996982cda43f98106102a41fc5b194abf93a8fe"}
+        run: |
+          go build -o ../tei ./cmd/tei; rc=0
+          echo "## pairs"; python3 ../review/checks/fk.py ../tei || rc=1
+          git fetch -q --depth 1 origin $NEW; git show FETCH_HEAD:cmd/tei/cli_foreign_key_types_test.go > cmd/tei/cli_foreign_key_types_test.go
+          go test -count=1 -run AForeignKeyPostgres ./cmd/tei 2>&1 | cut -c1-200 | grep -E "^ok|FAIL|exit [0-9]" || true; exit $rc
