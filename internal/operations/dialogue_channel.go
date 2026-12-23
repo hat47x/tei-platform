@@ -227,9 +227,22 @@ func BuildDialogueChannel(world ir.World, applicationID, operationID core.Canoni
 	out.Projections = dialogueProjections(out,
 		dialogueViewPatterns(world, applicationID, core.CanonicalID(form.Target)),
 		capabilityHasCommandPattern(world, applicationID, out.Binding),
-		httpBindingForCapability(world, out.Binding, contract.Basis),
-		contract.Transition != nil)
+		httpBindingForCapability(world, out.Binding, routeBasis(contract.Basis, contract.OverriddenBy)),
+		capabilityRunsTransition(world, out.Binding))
 	return out, nil
+}
+
+// capabilityRunsTransition reports whether a transition of any application runs
+// the capability. The CLI names only the capability, so the store refuses it.
+func capabilityRunsTransition(world ir.World, capability string) bool {
+	for _, app := range world.Applications {
+		for _, pattern := range app.Patterns {
+			if capability != "" && pattern.Transition != nil && string(pattern.Capability) == capability {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // dialogueSlotFor turns one contract field into the slot every channel asks
@@ -240,11 +253,12 @@ func BuildDialogueChannel(world ir.World, applicationID, operationID core.Canoni
 // free-text value without a second type table.
 func dialogueSlotFor(field FormField, declared map[core.CanonicalID]semantic.Type, kind string) DialogueSlot {
 	slot := DialogueSlot{
-		Name:       string(field.Name),
-		Label:      field.Label,
-		Type:       string(field.Type),
-		Required:   field.Required,
-		ReadOnly:   field.ReadOnly,
+		Name:     string(field.Name),
+		Label:    field.Label,
+		Type:     string(field.Type),
+		Required: field.Required,
+		// A create still needs the first value of an attribute no later update may change.
+		ReadOnly:   field.ReadOnly && (kind != "create" || field.FixedValue != ""),
 		FixedValue: field.FixedValue,
 		Key:        field.Key,
 		Values:     append([]string(nil), field.Values...),

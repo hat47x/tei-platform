@@ -7,7 +7,9 @@ import (
 
 	"tei/internal/application"
 	"tei/internal/core"
+	"tei/internal/database/persistence"
 	"tei/internal/ir"
+	"tei/internal/semantic"
 )
 
 // routeBasisSharedCapabilityWorld makes the two named operations run the same
@@ -221,7 +223,8 @@ func TestUpdateDialogueAsksForTheRowKeyAndSkipsServerFixedValues(t *testing.T) {
 // TestTransitionDialogueDoesNotAdvertiseTheCLIRoute records the dependency: the
 // CLI capability route does not apply a declared transition's source state,
 // fixed target or guards, so the dialogue projection must not say that the CLI
-// can drive the transition. An ordinary update keeps its CLI advertisement.
+// can drive the transition. The ordinary update here shares its capability with
+// a transition, so it is not advertised either.
 func TestTransitionDialogueDoesNotAdvertiseTheCLIRoute(t *testing.T) {
 	world := outcomeNamedActionMixedWorld()
 	for _, id := range []string{"order_entry.approve_order", "order_entry.cancel_order"} {
@@ -248,8 +251,143 @@ func TestTransitionDialogueDoesNotAdvertiseTheCLIRoute(t *testing.T) {
 		t.Fatalf("ordinary update dialogue: %v", err)
 	}
 	for _, projection := range ordinary.Projections {
-		if projection.Channel == dialogueChannelCLI && projection.Support != dialogueChannelDerived {
-			t.Fatalf("ordinary update lost its CLI projection: %+v", projection)
+		if projection.Channel == dialogueChannelCLI && projection.Support != dialogueChannelUnsupported {
+			t.Fatalf("ordinary update shares its Capability with a transition, so the store refuses it: %+v", projection)
 		}
+	}
+}
+
+func routeCommand(id, capability, route string) application.Pattern {
+	command := application.InteractionCommand{Capability: core.CanonicalID(capability)}
+	if route != "" {
+		command.Bindings = []application.InteractionBinding{{Entry: "http-api", Route: route, Method: "post", BodyFormat: "json"}}
+	}
+	return application.Pattern{ID: core.CanonicalID(id), Kind: application.PatternCommand,
+		Capability:  core.CanonicalID(capability),
+		Interaction: &application.Interaction{Commands: []application.InteractionCommand{command}}}
+}
+
+// routeBasisOverriddenCreateWorld overrides the derived create with a Pattern of
+// order_entry, while an application sorted before it routes the same capability.
+func routeBasisOverriddenCreateWorld(ownRoute string) ir.World {
+	world := outcomeNamedActionMixedWorld()
+	world.Semantics[0].Capabilities = append(world.Semantics[0].Capabilities, semantic.Capability{
+		ID: "sales.order.register", Inputs: []semantic.Parameter{{Name: "order", Type: "sales.order"}},
+		Output: "sales.order", Effect: &semantic.DataEffect{Kind: semantic.DataEffectCreate, Data: "sales.order"},
+	})
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns,
+		routeCommand("order_entry.register", "sales.order.register", ownRoute))
+	other := application.Application{ID: "aaa_intake", Patterns: []application.Pattern{
+		routeCommand("aaa_intake.register", "sales.order.register", "/intake/register")}}
+	world.Applications = append([]application.Application{other}, world.Applications...)
+	return world
+}
+
+func TestOverriddenOperationUsesOnlyTheOverridingPatternRoute(t *testing.T) {
+	const op = "order_entry.create.sales.order"
+	for _, tc := range []struct{ name, ownRoute, want string }{
+		{"own route wins over another application", "/orders/register", "/orders/register"},
+		{"no own route publishes none", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			world := routeBasisOverriddenCreateWorld(tc.ownRoute)
+			operation, ok := findOperation(DeriveOperationSurface(world, "order_entry"), op)
+			if !ok || operation.OverriddenBy != "order_entry.register" {
+				t.Fatalf("fixture must override the derived create: %+v", operation)
+			}
+			assertOperationRoute(t, world, op, tc.want)
+		})
+	}
+}
+
+func TestRouteComesFromTheCommandOfTheSameCapability(t *testing.T) {
+	world := outcomeNamedActionMixedWorld()
+	interaction := world.Applications[0].Patterns[0].Interaction
+	foreign := routeCommand("order_entry.unused", "sales.order.cancel", "/orders/other-capability").Interaction.Commands
+	interaction.Commands = append(foreign, interaction.Commands...)
+	assertOperationRoute(t, world, "order_entry.approve_order", "/orders/approve")
+}
+
+// immutableAttributeWorld adds a required attribute no update may change.
+func immutableAttributeWorld() ir.World {
+	world := outcomeNamedActionMixedWorld()
+	world.Semantics[0].Data[0].Attributes = append(world.Semantics[0].Data[0].Attributes, semantic.Attribute{
+		ID: "sales.order.customer_code", Symbol: "customerCode", TypeRef: "std.code", Required: true, Immutable: true})
+	world.Persistence[0].Columns = append(world.Persistence[0].Columns, persistence.ColumnMapping{
+		Attribute: "sales.order.customer_code", Column: "customer_code",
+		Storage: persistence.StorageVarchar, Nullability: persistence.Required})
+	world.Databases[0].Contracts[0].Writes = append(world.Databases[0].Contracts[0].Writes, "sales.order.customer_code")
+	return world
+}
+
+func TestImmutableAttributeIsAskedOnCreateOnly(t *testing.T) {
+	for _, tc := range []struct {
+		op   string
+		want []string
+	}{
+		{"order_entry.create.sales.order", []string{"customer_code", "memo", "order_id", "status"}},
+		{"order_entry.update.sales.order", []string{"memo", "order_id", "status"}},
+		{"order_entry.approve_order", []string{"memo", "order_id"}},
+	} {
+		t.Run(tc.op, func(t *testing.T) {
+			session, err := StartDialogueSession(immutableAttributeWorld(), "order_entry", core.CanonicalID(tc.op), "gui-form")
+			if err != nil {
+				t.Fatalf("session: %v", err)
+			}
+			remaining := append([]string(nil), session.Remaining...)
+			sort.Strings(remaining)
+			if !reflect.DeepEqual(remaining, tc.want) {
+				t.Fatalf("remaining=%v, want %v", remaining, tc.want)
+			}
+		})
+	}
+}
+
+// The update here is bound to sales.order.approve; each case moves the
+// transitions relative to that capability.
+func TestOrdinaryUpdateCLIProjectionFollowsTransitionCapability(t *testing.T) {
+	withoutTransitions := func(keep core.CanonicalID) ir.World {
+		world := outcomeNamedActionMixedWorld()
+		for i := range world.Applications[0].Patterns {
+			if pattern := &world.Applications[0].Patterns[i]; pattern.Capability != keep {
+				pattern.Transition = nil
+			}
+		}
+		return world
+	}
+	elsewhere := withoutTransitions("")
+	foreign := routeCommand("aaa_intake.approve_order", "sales.order.approve", "/intake/approve")
+	foreign.Transition = &application.Transition{Attribute: "sales.order.status", From: "F", To: "T"}
+	elsewhere.Applications = append(elsewhere.Applications,
+		application.Application{ID: "aaa_intake", Patterns: []application.Pattern{foreign}})
+
+	for _, tc := range []struct {
+		name  string
+		world ir.World
+		want  string
+	}{
+		{"no transition at all", withoutTransitions(""), dialogueChannelDerived},
+		{"transition on another capability", withoutTransitions("sales.order.cancel"), dialogueChannelDerived},
+		{"transition on the same capability", withoutTransitions("sales.order.approve"), dialogueChannelUnsupported},
+		{"transition only in another application", elsewhere, dialogueChannelUnsupported},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			channel, err := BuildDialogueChannel(tc.world, "order_entry", "order_entry.update.sales.order")
+			if err != nil {
+				t.Fatalf("dialogue: %v", err)
+			}
+			if channel.Binding != "sales.order.approve" {
+				t.Fatalf("fixture binding=%q", channel.Binding)
+			}
+			var got []string
+			for _, projection := range channel.Projections {
+				if projection.Channel == dialogueChannelCLI {
+					got = append(got, projection.Support)
+				}
+			}
+			if !reflect.DeepEqual(got, []string{tc.want}) {
+				t.Fatalf("CLI support=%v, want %s", got, tc.want)
+			}
+		})
 	}
 }
