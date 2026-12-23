@@ -55,7 +55,7 @@ jobs:
       - name: run
         shell: bash
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           cp tests/internal/command/postgres_store_{composite_key_text,key_read_update,shared_key}_pg_test.go product/internal/command/
           cd product
           go vet ./internal/command 2>&1 | tee "$RUNNER_TEMP/vet.log"
