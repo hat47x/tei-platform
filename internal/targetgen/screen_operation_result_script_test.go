@@ -180,7 +180,7 @@ func TestGeneratedScreenOperationResultClassificationMatchesTheAdapterVocabulary
 // The shared, hand-written table of answers, including fields that are not
 // strings, run through the script the generated screen carries.
 func TestGeneratedScreenOperationResultMatchesTheSharedAnswerTable(t *testing.T) {
-	const wantRows = 201
+	const wantRows = 209
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node is not available; generated screen script classification was not observed")
