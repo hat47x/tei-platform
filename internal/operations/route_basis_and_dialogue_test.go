@@ -381,6 +381,42 @@ func TestCreateFormOffersRequiredImmutableAttribute(t *testing.T) {
 	if updateField.ReadOnly != true || updateField.FixedValue != "" {
 		t.Fatalf("update form customer_code=%+v; want read-only and not server-fixed", updateField)
 	}
+	updateChannel, err := BuildDialogueChannel(world, "order_entry", "order_entry.update.sales.order")
+	if err != nil {
+		t.Fatalf("update dialogue: %v", err)
+	}
+	updateSlot := dialogueSlotOf(t, updateChannel, "customer_code")
+	if !updateSlot.ReadOnly || updateSlot.FixedValue != "" {
+		t.Fatalf("update dialogue customer_code=%+v; want read-only", updateSlot)
+	}
+	if update.ReadPreconditions != nil {
+		for _, precondition := range update.ReadPreconditions {
+			for _, name := range precondition.Fields {
+				if name == "customer_code" {
+					t.Fatalf("update ReadPreconditions offers the immutable attribute as an expected input: %+v", precondition)
+				}
+			}
+		}
+	}
+	api, err := BuildOperationAPI(world, "order_entry", "order_entry.update.sales.order")
+	if err != nil {
+		t.Fatalf("update api: %v", err)
+	}
+	requestProperties := schemaProperties(t, api, "order_entry.update.sales.orderInput")
+	if property, ok := requestProperties["customer_code"].(map[string]any); !ok || property["x-tei-editable"] != false {
+		t.Fatalf("update request no longer states the immutable attribute is not editable: %+v", requestProperties["customer_code"])
+	}
+	expectedProperties, _ := requestProperties["expected"].(map[string]any)["properties"].(map[string]any)
+	if _, offered := expectedProperties["customer_code"]; offered {
+		t.Fatalf("expected object offers the immutable attribute as a mutable key: %+v", expectedProperties)
+	}
+	updateDeclared, err := DeriveDeclaredUpdate(world, "order_entry", "order_entry.update.sales.order")
+	if err != nil {
+		t.Fatalf("update declared: %v", err)
+	}
+	if _, offered := updateDeclared.Mutable["customer_code"]; offered {
+		t.Fatalf("DeclaredUpdate.Mutable offers the immutable attribute: %v", updateDeclared.Mutable)
+	}
 }
 
 // The update here is bound to sales.order.approve; each case moves the

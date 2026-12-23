@@ -25,6 +25,12 @@ type DialogueSession struct {
 	Effect        string `json:"effect"`
 	Operation     string `json:"operation"`
 	Channel       string `json:"channel"`
+	// ReadPreconditions are the displayed-read inputs the channel takes from the
+	// row the caller read (read-version/read-state). They are carried here so a
+	// session's caller sees the same API reservation without reopening the form;
+	// they are not slots the dialogue can answer, and Complete does not count
+	// them as answers.
+	ReadPreconditions []ReadPrecondition `json:"readPreconditions,omitempty"`
 	// Filled maps a slot name to the value collected for it. A slot that is not
 	// present has not been answered.
 	Filled map[string]string `json:"filled"`
@@ -77,12 +83,13 @@ func StartDialogueSession(world ir.World, applicationID, operationID core.Canoni
 		return DialogueSession{}, err
 	}
 	out := DialogueSession{
-		SchemaVersion:   DialogueSessionSchemaVersion,
-		Effect:          dialogueChannelEffectRO,
-		Operation:       channel.Operation,
-		Channel:         channelName,
-		Filled:          map[string]string{},
-		AuthorityLimits: append([]string(nil), dialogueSessionAuthorityLimits...),
+		SchemaVersion:     DialogueSessionSchemaVersion,
+		Effect:            dialogueChannelEffectRO,
+		Operation:         channel.Operation,
+		Channel:           channelName,
+		ReadPreconditions: append([]ReadPrecondition(nil), channel.ReadPreconditions...),
+		Filled:            map[string]string{},
+		AuthorityLimits:   append([]string(nil), dialogueSessionAuthorityLimits...),
 	}
 	// The parameter map is carried with the channel so a caller does not have to
 	// look it up again; the session applies it when it emits Inputs, and

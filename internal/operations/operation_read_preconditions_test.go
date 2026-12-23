@@ -133,3 +133,28 @@ func TestReadPreconditionsRequireTheDisplayedVersionOnlyWhenMapped(t *testing.T)
 		})
 	}
 }
+
+// TestDialogueSessionCarriesReadPreconditions makes the dialogue consumer see
+// the same reservation as its channel without turning those displayed values
+// into answer slots.
+func TestDialogueSessionCarriesReadPreconditions(t *testing.T) {
+	world := outcomeNamedActionVersionedWorld()
+	channel, err := BuildDialogueChannel(world, "order_entry", "order_entry.update.sales.order")
+	if err != nil {
+		t.Fatalf("channel: %v", err)
+	}
+	session, err := StartDialogueSession(world, "order_entry", "order_entry.update.sales.order", "gui-form")
+	if err != nil {
+		t.Fatalf("session: %v", err)
+	}
+	if !reflect.DeepEqual(session.ReadPreconditions, channel.ReadPreconditions) {
+		t.Fatalf("session readPreconditions=%+v, want channel %+v", session.ReadPreconditions, channel.ReadPreconditions)
+	}
+	for _, reserved := range []string{DeclaredUpdateExpectedField, DeclaredUpdateExpectedVersionField} {
+		for _, name := range session.Remaining {
+			if name == reserved {
+				t.Fatalf("the session asks %s as an answer slot: %v", reserved, session.Remaining)
+			}
+		}
+	}
+}
