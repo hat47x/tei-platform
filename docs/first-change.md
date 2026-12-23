@@ -319,6 +319,7 @@ Applicationへの登録先が見つからない、複数ある、または追加
   : "${TEI_FIRST_WORKSPACE:?}" "${TEI_VIEW_PG_DSN:?}"
   work=$(mktemp -d)
   trap 'rm -rf -- "$work"' 0
+  trap 'exit 130' INT
   ./tei target -workspace "$TEI_FIRST_WORKSPACE" -out "$work/out" \
     -module example.com/firstchange -build -no-checkout \
     -reader sales_core/sales_core.order_line/find_by_order/sql/postgres \
@@ -337,6 +338,7 @@ app.chmod(0o700)
 PY
   export TEI_TARGET_PG_DSN="$TEI_VIEW_PG_DSN"
   export TEI_TARGET_ADDR=127.0.0.1:8080
+  echo "受入記録の元（終了時に消える）: $work"
   "$work/app" -serve
 )
 ```
@@ -357,7 +359,7 @@ if ($p) {
 
 ブラウザで [受注1001](http://127.0.0.1:8080/?order_id=1001) を開く。 **ブラウザを使えない環境では、同じURLをHTTPで取得し、応答コードと本文の見出し・行の答えを確認してよい**（画面の見出し先頭列が明細の主キーであることも確かめる）。3行のうち、数量が0の行では `quantity_positive` だけが、単価が0の行では `unit_price_positive` だけが `not-satisfied` になる。[受注1002](http://127.0.0.1:8080/?order_id=1002) は2行とも両方が `satisfied`、[受注1003](http://127.0.0.1:8080/?order_id=1003) は `No rows.` になる。**表の最初の列は明細の主キー（`sales.order_line.order_line_id`）で、その次の `row number` は検索ごとの表示位置である。** 受注1001では主キー1・2・3が表示位置1・2・3と一致するため区別がつかないが、受注1002では主キー4・5が表示位置1・2になる。手順4の `key` と同じ数が最初の列に出ていることを確かめれば、CLIと画面が同じ行を読んでいることが分かる。主キーを読めなかった行は、その列に `not read` または `NULL` と出る（値の有無と、そもそも読めたかは別である）。画面が示すのは取得した行の判定だけで、全件取得や明細番号の一意性は保証しない。
 
-**画面が行ではなくエラーを返すときは、状態コードが原因の種類を分けている。** 503 はDBへ届いていない（TEI_TARGET_PG_DSN が空、接続先が解釈できない、接続できない）。502 はDBへは届いたが読み取りが失敗した（表や列が無い、SQLが拒否された）。本文には 
+**画面が行ではなくエラーを返すときは、状態コードが原因の種類を分けている。** 503 は行を読む前に止まった（TEI_TARGET_PG_DSN が空、接続先が解釈できない、接続できない、または `TEI_TARGET_PG_DATABASE` と違う名前のDBへつながった）。502 はDBへは届いたが読み取りが失敗した（表や列が無い、SQLが拒否された）。本文には
 `needs a PostgreSQL connection in TEI_TARGET_PG_DSN` のような対処の分かる文が入るので、まずその文を読む。状態コードだけで判断せず、本文が名指す原因を確かめる。
 
 **表の形が同じ別のDBへつないだ場合は、エラーにならず、そのDBの行に対する答えが出る。** 画面の `database: sales_core` は作業領域が宣言した論理名で、実際の接続先ではない。取り違えを止めるには、起動前に `TEI_TARGET_PG_DATABASE` へ、手順0で確かめた物理DBの名前（`current_database()` の値）を設定する。名前が違うDBへつながると、画面は503と `refusing to read another database's rows` を返し、行を読まない。照合するのは名前だけなので、別のサーバーにある同名のDBは区別しない。`TEI_TARGET_PG_DATABASE` を設定しなければ照合しない。`tei view` はこの変数を使わない。
@@ -493,13 +495,13 @@ printf '移行版の保存先: %s\n' "$migration_demo/workspace/databases/sales-
 
 受入記録には、使用した版、手順0〜5の実行結果、編集前後で増えたRule、受注1001の主キー2（数量0）と主キー3（単価0）の判定、受注1002の明細とCLIのRelation判定、生成画面で指定した受注IDと画面上の回答を残す。補足の参照フォームを試した場合は、フォームの選択値とRelation判定を別に記録する。SourceやDBの接続情報そのもの、合成Credentialは記録に転記しない。RLSなどの理由で全件取得を確認できなければ、`undecided`を正しい留保として扱い、成立したことにはしない。これは初回利用者の操作性と回答の受入であり、Ownerによる業務意味受理、正式なSource受理、Hostの実行認可を代替しない。
 
-**別のPCで同じ候補を確かめ直せるように、次の値も残す。** 手順5は終了時に生成物を消すため、手順5と同じ `./tei target` を、`-out` だけ残しておける新しい場所に変えて実行し、その応答と出力を保存する。
+**別のPCで同じ候補を確かめ直せるように、次の値も残す。** 手順5のPOSIXブロックは終了時に生成物を消すため、**アプリを止める前に**、表示された「受入記録の元」（PowerShellでは `$work`）から `build.json` と `out/build-closure.json` を、別の場所へコピーする。止めた後に生成し直したものは別の実行の記録であり、確かめたアプリの記録にはならない。
 
 - リポジトリの `git rev-parse HEAD` と、未コミットの変更の有無（`git status --short`）。作業領域の写しがGitの外にあると、`-no-checkout` を外しても生成記録にコミットは入らない。
 - 編集後の作業領域一式。
-- 応答の `inputRecordDigest` と `binaryDigest`、出力の `build-closure.json`（Goの版・OS・CPUを含む）、PostgreSQLの版。
+- `build.json` の `inputRecordDigest` と `binaryDigest`、`build-closure.json`（Goの版・OS・CPUを含む）、PostgreSQLの版。
 
-別のPCの結果と比べるときは、まず `inputRecordDigest` を比べる。同じTEIの版・作業領域・規則・読取りの指定から生成すると、Goの版やOSが違っても一致する。`binaryDigest` は、Goの版やOSが違うと、同じ候補でも変わる。作業領域がGitの中にある場合は、`-no-checkout` を外すと記録にコミットが入り `inputRecordDigest` も変わるため、指定をそろえる。
+別のPCの結果と比べるときは、リポジトリのコミットと `inputRecordDigest` の両方を比べる。`inputRecordDigest` は、改行コードまで同じ作業領域と、同じ規則・読取りの指定から生成すると、Goの版やOSが違っても一致する。ただしTEIの版は区別せず、版が違って生成コードが変わっても同じ値になることがある。`binaryDigest` は、Goの版やOSが違うと、同じ候補でも変わる。作業領域がGitの中にある場合は、`-no-checkout` を外すと記録にコミットが入り `inputRecordDigest` も変わるため、指定をそろえる。
 
 ## 補足　この作業領域に、まだ届いていない宣言がある
 
