@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"tei/internal/database/physical"
@@ -21,7 +22,8 @@ var foreignKeyTypePairs = map[[2]string]bool{
 }
 
 // RefuseForeignKeyTypes refuses a diff that adds a foreign key whose declared
-// column types PostgreSQL cannot join. Whatever the rows hold, that statement
+// column types PostgreSQL cannot join, or that changes a column of a declared
+// foreign key to such a type. Whatever the rows hold, that statement
 // fails with 42804, so it is reported while the plan is made (#5877).
 func RefuseForeignKeyTypes(desired physical.SchemaSnapshot, diff schemadiff.Diff) error {
 	types := map[string]string{}
@@ -31,9 +33,31 @@ func RefuseForeignKeyTypes(desired physical.SchemaSnapshot, diff schemadiff.Diff
 			types[key(table.QualifiedName(), column.Name)] = column.PhysicalType
 		}
 	}
+	var judged []schemadiff.Change
+	retyped := map[string]bool{}
 	for _, change := range diff.Changes {
+		switch {
+		case change.Kind == schemadiff.AddForeignKey && change.ForeignKey != nil:
+			judged = append(judged, change)
+		case change.Kind == schemadiff.AlterColumn && change.Column != nil && change.BeforeColumn != nil:
+			if !strings.EqualFold(change.Column.PhysicalType, change.BeforeColumn.PhysicalType) {
+				retyped[key(change.Table, change.Column.Name)] = true
+			}
+		}
+	}
+	// PostgreSQL checks a foreign key it already has again when a column changes type.
+	for _, table := range desired.Tables {
+		for _, fk := range table.ForeignKeys {
+			referenced := physical.Table{Schema: fk.ReferencedSchema, Name: fk.ReferencedTable}.QualifiedName()
+			if slices.ContainsFunc(fk.Columns, func(column string) bool { return retyped[key(table.QualifiedName(), column)] }) ||
+				slices.ContainsFunc(fk.ReferencedColumns, func(column string) bool { return retyped[key(referenced, column)] }) {
+				judged = append(judged, schemadiff.Change{Table: table.QualifiedName(), ForeignKey: &fk})
+			}
+		}
+	}
+	for _, change := range judged {
 		fk := change.ForeignKey
-		if change.Kind != schemadiff.AddForeignKey || fk == nil || len(fk.Columns) != len(fk.ReferencedColumns) {
+		if len(fk.Columns) != len(fk.ReferencedColumns) {
 			continue
 		}
 		referencedTable := physical.Table{Schema: fk.ReferencedSchema, Name: fk.ReferencedTable}.QualifiedName()

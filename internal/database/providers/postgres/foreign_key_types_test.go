@@ -54,6 +54,33 @@ func TestForeignKeyTypesAreJudgedOnlyForAKeyThePlanAdds(t *testing.T) {
 	}
 }
 
+// PostgreSQL checks a key it already has again when a column of it changes type,
+// so the plan is refused as it is for a key the plan adds.
+func TestForeignKeyTypesAreJudgedWhenAColumnOfTheKeyChangesType(t *testing.T) {
+	const int8, numeric = "pg_catalog.int8", "pg_catalog.numeric"
+	alter := func(table, column, before, after string) []schemadiff.Change {
+		return []schemadiff.Change{{Kind: schemadiff.AlterColumn, Table: table,
+			Column: &physical.Column{Name: column, PhysicalType: after}, BeforeColumn: &physical.Column{Name: column, PhysicalType: before}}}
+	}
+	for name, tc := range map[string]struct {
+		child, parent string
+		changes       []schemadiff.Change
+		refused       bool
+	}{
+		"the referencing column":    {numeric, int8, alter("public.lines", "order_id", int8, numeric), true},
+		"the referenced column":     {"pg_catalog.text", int8, alter("public.orders", "id", "pg_catalog.varchar", int8), true},
+		"to a type that still fits": {int8, numeric, alter("public.orders", "id", int8, numeric), false},
+		"another column":            {numeric, int8, alter("public.lines", "note", int8, numeric), false},
+		"only its nullability":      {numeric, int8, alter("public.lines", "order_id", numeric, numeric), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := refusalFor(t, tc.child, tc.parent, tc.changes); (err != nil) != tc.refused {
+				t.Fatalf("refused=%v, want %v (%v)", err != nil, tc.refused, err)
+			}
+		})
+	}
+}
+
 // refusalFor declares Lines.order_id -> Orders.id and judges changes, or, when
 // there are none, the plan that creates both tables.
 func refusalFor(t *testing.T, child, parent string, changes []schemadiff.Change) error {
