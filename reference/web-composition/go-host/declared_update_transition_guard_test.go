@@ -24,7 +24,7 @@ func TestDeclaredUpdateRefusesAnUnresolvedTransitionGuardBeforeInvoking(t *testi
 			Attribute: "sales.order.status", From: "draft", To: "approved",
 			Requires: []core.CanonicalID{"sales.order.some_guard"},
 		},
-	}}
+	}, Revision: "rev"}
 	request := httptest.NewRequest(http.MethodPost, "/orders/approve-reference", bytes.NewBufferString(
 		`{"order_id":"1001","status":"approved","expected":{"status":"draft"},"workspaceRevision":"rev"}`))
 	response := httptest.NewRecorder()

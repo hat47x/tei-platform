@@ -63,6 +63,200 @@ type DeclaredUpdateHandler struct {
 	StaleVersion bool
 }
 
+// DeclaredUpdateInput is the request the declared update handler passes to its
+// Invoker after the static checks of the request have passed. The stores still
+// check the input against the declared capability when they execute it.
+type DeclaredUpdateInput struct {
+	Inputs          map[string]string
+	ExpectedVersion string
+}
+
+// ValidateDeclaredUpdateRequest performs the request checks that depend only
+// on the declaration and the request body: admitted fields, transition shape,
+// the Workspace revision, complete keys, changed inputs with their expected
+// values, and a business version that the UPDATE can parse. It does not decide
+// a stored guard, a stale row version or an authorization.
+//
+// The Handler calls this before it looks at its stored guard result. A Host that
+// evaluates a guard before invoking the Handler calls the same function after
+// authorization and before the guard read, so an invalid request is answered as
+// the input error it is instead of as a guard refusal.
+func ValidateDeclaredUpdateRequest(
+	update operations.DeclaredUpdate, revision string, body map[string]json.RawMessage,
+) (DeclaredUpdateInput, int, *DeclaredUpdateAnswer) {
+	return validateDeclaredUpdateRequest(update, revision, body, nil)
+}
+
+// validateRequest is the Handler's form of the same validation. It also applies
+// the Handler's existing checks that a required guard result is present before
+// it inspects the rest of the request, preserving the Handler's answer order.
+func (h DeclaredUpdateHandler) validateRequest(body map[string]json.RawMessage) (DeclaredUpdateInput, int, *DeclaredUpdateAnswer) {
+	return validateDeclaredUpdateRequest(h.Update, h.Revision, body, &h.GuardExpected)
+}
+
+func validateDeclaredUpdateRequest(
+	update operations.DeclaredUpdate, revision string, body map[string]json.RawMessage,
+	guardExpected *map[string]*string,
+) (DeclaredUpdateInput, int, *DeclaredUpdateAnswer) {
+	refuse := func(status int, answer DeclaredUpdateAnswer) (DeclaredUpdateInput, int, *DeclaredUpdateAnswer) {
+		answer.Status = "rejected"
+		return DeclaredUpdateInput{}, status, &answer
+	}
+	invalid := func(code, message string) (DeclaredUpdateInput, int, *DeclaredUpdateAnswer) {
+		return refuse(http.StatusUnprocessableEntity, DeclaredUpdateAnswer{Code: code, Message: message})
+	}
+
+	allowed := map[string]bool{
+		operations.DeclaredUpdateExpectedField:          true,
+		operations.DeclaredUpdateWorkspaceRevisionField: true,
+	}
+	if update.Versioned {
+		allowed[operations.DeclaredUpdateExpectedVersionField] = true
+	}
+	for _, name := range update.Key {
+		allowed[name] = true
+	}
+	for name := range update.Mutable {
+		allowed[name] = true
+	}
+	for _, fixed := range update.FixedInputs {
+		// The wire may carry the declared fixed value (the generated route
+		// injects it); it is validated below and never becomes a client choice.
+		allowed[string(fixed.Name)] = true
+	}
+	for name := range body {
+		if !allowed[name] {
+			return refuse(http.StatusBadRequest, DeclaredUpdateAnswer{
+				Code: "INVALID_REQUEST", Message: "field " + name + " is not part of this operation",
+			})
+		}
+	}
+	// A named transition is bound from FixedInputs, not discovered among the
+	// client-mutable inputs.
+	if update.Transition != nil {
+		if update.Transition.Attribute == "" || update.Transition.From == "" || update.Transition.To == "" {
+			return invalid("TRANSITION_UNRESOLVED", "the named action declares no complete source/target transition")
+		}
+		if len(update.FixedInputs) != 1 {
+			return invalid("TRANSITION_UNRESOLVED", "the transition declares no single server-fixed input")
+		}
+		fixed := update.FixedInputs[0]
+		if fixed.Name == "" || fixed.Attribute == "" || fixed.Value == "" ||
+			string(fixed.Attribute) != string(update.Transition.Attribute) || fixed.Value != update.Transition.To {
+			return invalid("TRANSITION_UNRESOLVED", "the server-fixed input does not match the declared transition")
+		}
+	} else if len(update.FixedInputs) != 0 {
+		return invalid("TRANSITION_UNRESOLVED", "server-fixed inputs are declared without a transition")
+	}
+	if guardExpected != nil && update.Transition != nil {
+		if len(update.Transition.Requires) != 0 && *guardExpected == nil {
+			return invalid("TRANSITION_GUARD_UNRESOLVED", "the declared transition requires validations that have not been evaluated against the stored row")
+		}
+		if len(update.Transition.Requires) == 0 && len(*guardExpected) != 0 {
+			return invalid("TRANSITION_GUARD_UNRESOLVED", "stored guard expectations are supplied for a transition with no declared guard")
+		}
+	}
+	text := func(name string) (string, bool) {
+		var value string
+		raw, ok := body[name]
+		// JSON null decodes into a string as "" without an error. A present
+		// null is not an empty string and is not treated as an omitted field.
+		if !ok || strings.TrimSpace(string(raw)) == "null" || json.Unmarshal(raw, &value) != nil {
+			return "", false
+		}
+		return value, true
+	}
+	if update.Transition != nil {
+		fixed := update.FixedInputs[0]
+		if _, exists := body[string(fixed.Name)]; exists {
+			value, ok := text(string(fixed.Name))
+			if !ok || value != fixed.Value {
+				return invalid("TRANSITION_TARGET_FIXED", "the transition target is fixed to "+fixed.Value)
+			}
+		}
+	}
+	var requestedRevision string
+	if value, ok := text(operations.DeclaredUpdateWorkspaceRevisionField); !ok || value == "" {
+		return invalid("WORKSPACE_REVISION_REQUIRED", "the caller must state the Workspace revision it was generated from")
+	} else {
+		requestedRevision = value
+	}
+	if requestedRevision != revision {
+		return refuse(http.StatusConflict, DeclaredUpdateAnswer{
+			Code: "STALE_WORKSPACE_REVISION", Conflict: ConflictWorkspaceRevision,
+		})
+	}
+	inputs := map[string]string{}
+	for _, name := range update.Key {
+		value, ok := text(name)
+		if !ok || value == "" {
+			return invalid("KEY_INCOMPLETE", "the request must carry the whole key: "+strings.Join(update.Key, ", "))
+		}
+		inputs[name] = value
+	}
+	var expected map[string]string
+	if raw, ok := body[operations.DeclaredUpdateExpectedField]; ok {
+		var values map[string]json.RawMessage
+		if strings.TrimSpace(string(raw)) == "null" || json.Unmarshal(raw, &values) != nil {
+			return invalid("PRECONDITION_REQUIRED", "expected must be an object mapping each changed input to the value it was read with")
+		}
+		expected = make(map[string]string, len(values))
+		for name, rawValue := range values {
+			var value string
+			if strings.TrimSpace(string(rawValue)) == "null" || json.Unmarshal(rawValue, &value) != nil {
+				return invalid("PRECONDITION_REQUIRED", "expected."+name+" must be a string; null and non-string values are not accepted")
+			}
+			expected[name] = value
+		}
+	}
+	changed := 0
+	usedExpected := 0
+	for name, attribute := range update.Mutable {
+		value, present := text(name)
+		if _, sent := body[name]; sent && !present {
+			return invalid("INVALID_REQUEST", name+" must be a string")
+		}
+		if !present {
+			continue
+		}
+		changed++
+		read, ok := expected[name]
+		if !ok {
+			return invalid("PRECONDITION_REQUIRED", "no expected value for "+name)
+		}
+		inputs[name] = value
+		inputs["expected:"+attribute] = read
+		usedExpected++
+	}
+	if update.Transition != nil {
+		fixed := update.FixedInputs[0]
+		if _, supplied := expected[string(fixed.Name)]; supplied {
+			return invalid("TRANSITION_SOURCE_MISMATCH", "the expected state for "+string(fixed.Name)+" is not a client input")
+		}
+		changed++
+		inputs[string(fixed.Name)] = fixed.Value
+		inputs["expected:"+string(fixed.Attribute)] = update.Transition.From
+	}
+	if changed == 0 || len(expected) != usedExpected {
+		return invalid("PRECONDITION_REQUIRED", "name at least one changed input, each with exactly its expected value")
+	}
+	var expectedVersion string
+	if update.Versioned {
+		version, ok := text(operations.DeclaredUpdateExpectedVersionField)
+		if !ok || version == "" {
+			return invalid("PRECONDITION_REQUIRED", "this operation is versioned: state the row version that was read")
+		}
+		if _, err := strconv.ParseInt(version, 10, 64); err != nil {
+			return refuse(http.StatusBadRequest, DeclaredUpdateAnswer{
+				Code: "INVALID_COMMAND_INPUT", Message: "business version " + strconv.Quote(version) + " is not an int64 counter",
+			})
+		}
+		expectedVersion = version
+		inputs["expected_version"] = version
+	}
+	return DeclaredUpdateInput{Inputs: inputs, ExpectedVersion: expectedVersion}, 0, nil
+}
+
 // ErrTargetPermissionUnavailable is what a Command authorizer wraps when it
 // could not determine the permission, as opposed to a denial.
 var ErrTargetPermissionUnavailable = errors.New("the target permission could not be determined")
@@ -83,162 +277,14 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		reply(http.StatusBadRequest, DeclaredUpdateAnswer{Status: "rejected", Code: "INVALID_REQUEST", Message: err.Error()})
 		return
 	}
-	allowed := map[string]bool{
-		operations.DeclaredUpdateExpectedField:          true,
-		operations.DeclaredUpdateWorkspaceRevisionField: true,
-	}
-	if u.Versioned {
-		allowed[operations.DeclaredUpdateExpectedVersionField] = true
-	}
-	for _, name := range u.Key {
-		allowed[name] = true
-	}
-	for name := range u.Mutable {
-		allowed[name] = true
-	}
-	for _, fixed := range u.FixedInputs {
-		// The wire may carry the declared fixed value (the generated route
-		// injects it); it is validated below and never becomes a client choice.
-		allowed[string(fixed.Name)] = true
-	}
-	for name := range body {
-		if !allowed[name] {
-			reply(http.StatusBadRequest, DeclaredUpdateAnswer{Status: "rejected", Code: "INVALID_REQUEST", Message: "field " + name + " is not part of this operation"})
-			return
-		}
-	}
-	// A named transition is bound from FixedInputs, not discovered among the
-	// client-mutable inputs. The stored source is checked from the declaration
-	// through the Store's existing expected-state comparison, the target is
-	// fixed by the declaration, and a rule this boundary cannot evaluate
-	// refuses the write before the Command runs.
-	if u.Transition != nil {
-		if u.Transition.Attribute == "" || u.Transition.From == "" || u.Transition.To == "" {
-			invalid("TRANSITION_UNRESOLVED", "the named action declares no complete source/target transition")
-			return
-		}
-		if len(u.Transition.Requires) != 0 && h.GuardExpected == nil {
-			invalid("TRANSITION_GUARD_UNRESOLVED", "the declared transition requires validations that have not been evaluated against the stored row")
-			return
-		}
-		if len(u.Transition.Requires) == 0 && len(h.GuardExpected) != 0 {
-			invalid("TRANSITION_GUARD_UNRESOLVED", "stored guard expectations are supplied for a transition with no declared guard")
-			return
-		}
-		if len(u.FixedInputs) != 1 {
-			invalid("TRANSITION_UNRESOLVED", "the transition declares no single server-fixed input")
-			return
-		}
-		fixed := u.FixedInputs[0]
-		if fixed.Name == "" || fixed.Attribute == "" || fixed.Value == "" ||
-			string(fixed.Attribute) != string(u.Transition.Attribute) || fixed.Value != u.Transition.To {
-			invalid("TRANSITION_UNRESOLVED", "the server-fixed input does not match the declared transition")
-			return
-		}
-	} else if len(u.FixedInputs) != 0 {
-		invalid("TRANSITION_UNRESOLVED", "server-fixed inputs are declared without a transition")
+	input, status, refusal := h.validateRequest(body)
+	if refusal != nil {
+		reply(status, *refusal)
 		return
 	}
-	text := func(name string) (string, bool) {
-		var value string
-		raw, ok := body[name]
-		// JSON null decodes into a string as "" without an error. A present
-		// null is not an empty string and is not treated as an omitted field.
-		if !ok || strings.TrimSpace(string(raw)) == "null" || json.Unmarshal(raw, &value) != nil {
-			return "", false
-		}
-		return value, true
-	}
-	if u.Transition != nil {
-		fixed := u.FixedInputs[0]
-		if _, exists := body[string(fixed.Name)]; exists {
-			value, ok := text(string(fixed.Name))
-			if !ok || value != fixed.Value {
-				invalid("TRANSITION_TARGET_FIXED", "the transition target is fixed to "+fixed.Value)
-				return
-			}
-		}
-	}
-	var revision string
-	if value, ok := text(operations.DeclaredUpdateWorkspaceRevisionField); !ok || value == "" {
-		invalid("WORKSPACE_REVISION_REQUIRED", "the caller must state the Workspace revision it was generated from")
-		return
-	} else {
-		revision = value
-	}
-	if revision != h.Revision {
-		reply(http.StatusConflict, DeclaredUpdateAnswer{Status: "rejected", Code: "STALE_WORKSPACE_REVISION", Conflict: ConflictWorkspaceRevision})
-		return
-	}
-	inputs := map[string]string{}
-	for _, name := range u.Key {
-		value, ok := text(name)
-		if !ok || value == "" {
-			invalid("KEY_INCOMPLETE", "the request must carry the whole key: "+strings.Join(u.Key, ", "))
-			return
-		}
-		inputs[name] = value
-	}
-	var expected map[string]string
-	if raw, ok := body[operations.DeclaredUpdateExpectedField]; ok {
-		var values map[string]json.RawMessage
-		if strings.TrimSpace(string(raw)) == "null" || json.Unmarshal(raw, &values) != nil {
-			invalid("PRECONDITION_REQUIRED", "expected must be an object mapping each changed input to the value it was read with")
-			return
-		}
-		expected = make(map[string]string, len(values))
-		for name, rawValue := range values {
-			var value string
-			if strings.TrimSpace(string(rawValue)) == "null" || json.Unmarshal(rawValue, &value) != nil {
-				invalid("PRECONDITION_REQUIRED", "expected."+name+" must be a string; null and non-string values are not accepted")
-				return
-			}
-			expected[name] = value
-		}
-	}
-	changed := 0
-	usedExpected := 0
-	for name, attribute := range u.Mutable {
-		value, present := text(name)
-		if _, sent := body[name]; sent && !present {
-			invalid("INVALID_REQUEST", name+" must be a string")
-			return
-		}
-		if !present {
-			continue
-		}
-		changed++
-		read, ok := expected[name]
-		if !ok {
-			invalid("PRECONDITION_REQUIRED", "no expected value for "+name)
-			return
-		}
-		inputs[name] = value
-		inputs["expected:"+attribute] = read
-		usedExpected++
-	}
-	if u.Transition != nil {
-		fixed := u.FixedInputs[0]
-		if _, supplied := expected[string(fixed.Name)]; supplied {
-			invalid("TRANSITION_SOURCE_MISMATCH", "the expected state for "+string(fixed.Name)+" is not a client input")
-			return
-		}
-		changed++
-		inputs[string(fixed.Name)] = fixed.Value
-		inputs["expected:"+string(fixed.Attribute)] = u.Transition.From
-	}
-	if changed == 0 || len(expected) != usedExpected {
-		invalid("PRECONDITION_REQUIRED", "name at least one changed input, each with exactly its expected value")
-		return
-	}
-	if u.Versioned {
-		version, ok := text(operations.DeclaredUpdateExpectedVersionField)
-		if !ok || version == "" {
-			invalid("PRECONDITION_REQUIRED", "this operation is versioned: state the row version that was read")
-			return
-		}
-		inputs["expected_version"] = version
-	}
+	// The request alone is now valid. The stored guard result and the source
+	// state are checked after this point; an invalid field or counter spelling
+	// above must not be reported as a guard that the row failed.
 	if h.StaleVersion {
 		reply(http.StatusConflict, DeclaredUpdateAnswer{Status: "rejected", Code: "SAVE_EXPECTED_STATE_CONFLICT", Conflict: ConflictRowVersion, Message: "the row version the caller read is no longer the stored one"})
 		return
@@ -257,7 +303,7 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 				invalid("TRANSITION_GUARD_UNRESOLVED", "the Host did not state the stored value the guard reads for "+string(attribute))
 				return
 			}
-			if prior, supplied := inputs["expected:"+string(attribute)]; supplied {
+			if prior, supplied := input.Inputs["expected:"+string(attribute)]; supplied {
 				if value == nil || prior != *value {
 					invalid("TRANSITION_GUARD_EXPECTATION_CONFLICT", "the caller's expected value for "+string(attribute)+" differs from the stored value the guard was evaluated on")
 					return
@@ -274,7 +320,7 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		Application:   core.CanonicalID(u.Application),
 		Pattern:       core.CanonicalID(u.Pattern),
 		Capability:    core.CanonicalID(u.Capability),
-		Inputs:        inputs,
+		Inputs:        input.Inputs,
 		ExpectedState: guardExpected,
 	})
 	var conflict *saveunit.ExpectedStateConflict

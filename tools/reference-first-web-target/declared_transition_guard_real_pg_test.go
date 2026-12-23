@@ -399,6 +399,10 @@ func TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpd
 		if code != http.StatusForbidden {
 			t.Fatalf("viewer guard request: status=%d answer=%+v, want 403", code, answer)
 		}
+		code, answer = cancel.sendAs(t, "viewer", cancelServer.URL, cancelBody("abc"))
+		if code != http.StatusForbidden {
+			t.Fatalf("viewer request with an unreadable version: status=%d answer=%+v, want 403", code, answer)
+		}
 		assertUnchanged("viewer guard request", before)
 	})
 
@@ -490,6 +494,9 @@ func TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpd
 		{name: "stale with another target", version: "1", stored: 2, extra: map[string]any{"status": "draft"}, status: http.StatusUnprocessableEntity, code: "TRANSITION_TARGET_FIXED"},
 		{name: "stale with failing guard", payment: "PI-100", version: "1", stored: 2, status: http.StatusConflict, code: "SAVE_EXPECTED_STATE_CONFLICT", conflict: webcomposition.ConflictRowVersion},
 		{name: "current with failing guard", payment: "PI-100", version: "2", stored: 2, status: http.StatusUnprocessableEntity, code: "TRANSITION_GUARD_NOT_SATISFIED"},
+		{name: "current with unknown field and failing guard is an input error", payment: "PI-100", version: "2", stored: 2, extra: map[string]any{"bogus": "x"}, status: http.StatusBadRequest, code: "INVALID_REQUEST"},
+		{name: "unreadable version and failing guard is an input error", payment: "PI-100", version: "abc", stored: 2, status: http.StatusBadRequest, code: "INVALID_COMMAND_INPUT"},
+		{name: "overflowing version and failing guard is an input error", payment: "PI-100", version: "9223372036854775808", stored: 2, status: http.StatusBadRequest, code: "INVALID_COMMAND_INPUT"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var payment any
@@ -708,6 +715,22 @@ func TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromThe
 			t.Fatalf("normal current version with failing guard: status=%d answer=%+v stderr=%s", code, answer, chain.hostStderr.String())
 		}
 		assertUnchanged("normal current version with failing guard", before)
+	})
+
+	t.Run("invalid input is not reported as a failing guard (normal CLI)", func(t *testing.T) {
+		setGuardOrder(t, db, "approved", "PI-100", 2)
+		before := guardRows(t, independent)
+		code, answer := fixture.send(t, chain.appURL, body("abc"))
+		if code != http.StatusBadRequest || answer.Code != "INVALID_COMMAND_INPUT" {
+			t.Fatalf("normal guarded POST unreadable version: status=%d answer=%+v stderr=%s", code, answer, chain.hostStderr.String())
+		}
+		code, answer = fixture.send(t, chain.appURL, map[string]any{
+			"order_id": "1001", "expectedVersion": "2", "bogus": "x",
+		})
+		if code != http.StatusBadRequest || answer.Code != "INVALID_REQUEST" {
+			t.Fatalf("normal guarded POST unknown field: status=%d answer=%+v stderr=%s", code, answer, chain.hostStderr.String())
+		}
+		assertUnchanged("normal guarded POST invalid input", before)
 	})
 
 	t.Run("SQL NULL satisfies the guard and the real transition is applied", func(t *testing.T) {
