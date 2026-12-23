@@ -80,6 +80,9 @@ on:
       - 'testdata/operations-manual/destination-order-change/**'
       - 'tools/reference-first-web-target/guide_shipped_form_chrome.mjs'
       - 'tools/reference-first-web-target/first_change_sql_setup_test.go'
+      - 'tools/reference-first-web-target/declared_*.go'
+      - 'reference/web-composition/go-host/**'
+      - 'internal/operations/declared_update*.go'
       - 'docs/first-change.md'
       - 'docs/second-change.md'
       - 'testdata/destination-order-change/edit/rewrite-unit-price.tei.md'
@@ -266,6 +269,9 @@ on:
       - 'testdata/operations-manual/destination-order-change/**'
       - 'tools/reference-first-web-target/guide_shipped_form_chrome.mjs'
       - 'tools/reference-first-web-target/first_change_sql_setup_test.go'
+      - 'tools/reference-first-web-target/declared_*.go'
+      - 'reference/web-composition/go-host/**'
+      - 'internal/operations/declared_update*.go'
       - 'docs/first-change.md'
       - 'docs/second-change.md'
       - 'testdata/destination-order-change/edit/rewrite-unit-price.tei.md'
@@ -976,6 +982,14 @@ jobs:
           go test -count=1 -v -timeout 10m -run '^TestFirstChangeGuideExecutesLiteralRuleEdit$|^TestFirstChangeGuideSQLSetupIsAtomicInPostgres$|^TestFirstChangeGuideSetupFailsClosed$|^TestFirstChangeWalkthroughWebUsesEditedWorkspace$' \
             ./tools/reference-first-web-target | tee -a "$log"
           # END generated: ci-selection run "^TestFirstChangeGuideExecutesLiteralRuleEdit$|^TestFirstChangeGuideSQLSetupIsAtomicInPostgres$|^TestFirstChangeGuideSetupFailsClosed$|^TestFirstChangeWalkthroughWebUsesEditedWorkspace$"
+          # The declared update, transition and order-scope tests start the normal
+          # Host and a CLI-generated application against the fixture database. They
+          # skip inside a shared helper when the DSN is unset, so only this step
+          # runs them against PostgreSQL (#9138).
+          # BEGIN generated: ci-selection run "^TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate$|^TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether$|^TestGuardedShelfEmbeddedAfterGuardReadHook$|^TestGuardedShelfEmbeddedHostCheckAndKeys$|^TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget$|^TestGuardedShelfNormalHostRefusesAnUnmappedGuardRead$|^TestOneNormalHostAndOneGeneratedAppSelectTwoDeclaredOperationsByRoute$|^TestOperationsSharingOneCapabilityReachTheirOwnDeclaredRoute$|^TestScopeRaceBetweenScopeSelectAndUpdate$|^TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpdate$|^TestTheDeclaredTransitionGuardRefusesAnOperatorWithNoSelectedImplementation$|^TestTheDeclaredTransitionGuardRefusesAnUnfetchedRead$|^TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG$|^TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry$|^TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget$|^TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank$|^TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates$|^TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow$|^TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched$|^TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp$|^TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate$"
+          go test -count=1 -v -timeout 20m -run '^TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate$|^TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether$|^TestGuardedShelfEmbeddedAfterGuardReadHook$|^TestGuardedShelfEmbeddedHostCheckAndKeys$|^TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget$|^TestGuardedShelfNormalHostRefusesAnUnmappedGuardRead$|^TestOneNormalHostAndOneGeneratedAppSelectTwoDeclaredOperationsByRoute$|^TestOperationsSharingOneCapabilityReachTheirOwnDeclaredRoute$|^TestScopeRaceBetweenScopeSelectAndUpdate$|^TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpdate$|^TestTheDeclaredTransitionGuardRefusesAnOperatorWithNoSelectedImplementation$|^TestTheDeclaredTransitionGuardRefusesAnUnfetchedRead$|^TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG$|^TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry$|^TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget$|^TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank$|^TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates$|^TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow$|^TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched$|^TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp$|^TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate$' \
+            ./tools/reference-first-web-target | tee -a "$log"
+          # END generated: ci-selection run "^TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate$|^TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether$|^TestGuardedShelfEmbeddedAfterGuardReadHook$|^TestGuardedShelfEmbeddedHostCheckAndKeys$|^TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget$|^TestGuardedShelfNormalHostRefusesAnUnmappedGuardRead$|^TestOneNormalHostAndOneGeneratedAppSelectTwoDeclaredOperationsByRoute$|^TestOperationsSharingOneCapabilityReachTheirOwnDeclaredRoute$|^TestScopeRaceBetweenScopeSelectAndUpdate$|^TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpdate$|^TestTheDeclaredTransitionGuardRefusesAnOperatorWithNoSelectedImplementation$|^TestTheDeclaredTransitionGuardRefusesAnUnfetchedRead$|^TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG$|^TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry$|^TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget$|^TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank$|^TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates$|^TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow$|^TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched$|^TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp$|^TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate$"
 
       - name: Studio入口の実PostgreSQL派生書込みを独立検証
         if: ${{ !cancelled() && steps.postgres_setup.outcome == 'success' }}
@@ -1019,6 +1033,7 @@ jobs:
           # green by running nothing.
           # BEGIN generated: ci-selection required
           required=(
+            'TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate'
             'TestAColumnWhoseInputComesFromAnotherAttributeIsAPartialRead'
             'TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute'
             'TestACoverageClaimIsWithheldForATableWithInheritedRows'
@@ -1033,6 +1048,7 @@ jobs:
             'TestACrossSourceAssignmentIsReadByTheEvaluator/order_1002'
             'TestADateOperatorIsDecidedFromTheReferenceCalendarDayColumn'
             'TestADayRuleDecidesRealPostgresRows'
+            'TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether'
             'TestADuplicatePersistenceMappingIsRefusedBeforeTheCoverageIsQualified'
             'TestADuplicateRelationStorageDeclarationIsRefusedBeforeTheCoverage'
             'TestADuplicateSQLRealizationIsRefusedAtLoad'
@@ -1207,6 +1223,10 @@ jobs:
             'TestFirstWebAcceptsARuleChangeEndToEnd/after/chrome-dom'
             'TestFirstWebAcceptsARuleChangeEndToEnd/before'
             'TestFirstWebAcceptsARuleChangeEndToEnd/before/chrome-dom'
+            'TestGuardedShelfEmbeddedAfterGuardReadHook'
+            'TestGuardedShelfEmbeddedHostCheckAndKeys'
+            'TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget'
+            'TestGuardedShelfNormalHostRefusesAnUnmappedGuardRead'
             'TestIndependentWarehouseDataFormThroughProductView'
             'TestLegacySchemaAdoptionPlanReportsEveryCoverageState'
             'TestMigrationApplyRefusesADestructivePlanAgainstRealPostgres'
@@ -1227,6 +1247,8 @@ jobs:
             'TestObservedDecimalWidthMatchesTheDeclaredWidth'
             'TestOnDeletePolicyIsEnforcedByRealPostgres'
             'TestOnDeletePolicyRoundTripsThroughIntrospectionOnRealPostgres'
+            'TestOneNormalHostAndOneGeneratedAppSelectTwoDeclaredOperationsByRoute'
+            'TestOperationsSharingOneCapabilityReachTheirOwnDeclaredRoute'
             'TestOrgAxisAsOfActualPostgresOptIn'
             'TestOrgAxisAsOfBitemporalRectangleCandidateOptIn'
             'TestOrgAxisAsOfExclusionConstraintCandidateOptIn'
@@ -1287,6 +1309,7 @@ jobs:
             'TestRowScopedRuleDecidedFromPostgresRows/partial_visible_counterexample'
             'TestRowSetExampleNoValueSpellingsAreAnsweredFromPostgres'
             'TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings'
+            'TestScopeRaceBetweenScopeSelectAndUpdate'
             'TestScopedPostgresAgainstIsolatedDatabase'
             'TestScopedPostgresDefaultOrderRevealsUnpublishedOrderedAt'
             'TestScopedTenantPostgresAgainstIsolatedDatabase'
@@ -1321,6 +1344,11 @@ jobs:
             'TestTheDayNotAfterImplementationsDecideRealPostgresRows'
             'TestTheDayNotAfterImplementationsDecideRealPostgresRows/order_2001'
             'TestTheDayNotAfterImplementationsDecideRealPostgresRows/order_2002'
+            'TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpdate'
+            'TestTheDeclaredTransitionGuardRefusesAnOperatorWithNoSelectedImplementation'
+            'TestTheDeclaredTransitionGuardRefusesAnUnfetchedRead'
+            'TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG'
+            'TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry'
             'TestTheFixedCandidateFixtureAnswersRealPostgresRows'
             'TestTheGeneratedApplicationAgreesWithTheProductReadPath'
             'TestTheGeneratedApplicationAgreesWithTheViewOnARowComparison'
@@ -1330,9 +1358,18 @@ jobs:
             'TestTheGeneratedApplicationAgreesWithTheViewOnTheNumberDuals'
             'TestTheGeneratedScreenNamesEachRowByItsKey'
             'TestTheMigrationRoleFromObservationToAppliedDeclaration'
+            'TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget'
+            'TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank'
+            'TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates'
+            'TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow'
+            'TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched'
+            'TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp'
+            'TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp'
+            'TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp'
             'TestTheObservedDeleteActionIsComparedAndChangedByARealPlan'
             'TestTheObservedUpdateActionIsReportedAsUndeclared'
             'TestTheObservedUpdateCascadeIsEnforced'
+            'TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate'
             'TestThePlanFileRoundTripsThroughJSON'
             'TestTheQualityGateAnswersARealPostgreSQLReadLikeTheOtherPaths'
             'TestTheReceiptIdentityNamesTheWholeTarget'

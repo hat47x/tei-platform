@@ -46,11 +46,15 @@ type DialogueChannel struct {
 	// FixedInputs are the server-bound values carried from the contract. A
 	// matching slot is read-only and names its FixedValue; a channel must not
 	// ask the caller to choose it.
-	FixedInputs     []FixedInput        `json:"fixedInputs,omitempty"`
-	Utterances      []DialogueUtterance `json:"utterances,omitempty"`
-	Outcomes        []DialogueOutcome   `json:"outcomes,omitempty"`
-	Projections     []ChannelProjection `json:"projections"`
-	AuthorityLimits []string            `json:"authorityLimits"`
+	FixedInputs []FixedInput `json:"fixedInputs,omitempty"`
+	// ReadPreconditions are the same displayed-read reservations the form
+	// carries. They name read-version/read-state inputs a channel takes from
+	// the displayed row, not values it invents for the caller to choose.
+	ReadPreconditions []ReadPrecondition  `json:"readPreconditions,omitempty"`
+	Utterances        []DialogueUtterance `json:"utterances,omitempty"`
+	Outcomes          []DialogueOutcome   `json:"outcomes,omitempty"`
+	Projections       []ChannelProjection `json:"projections"`
+	AuthorityLimits   []string            `json:"authorityLimits"`
 }
 
 // DialogueSlot is one value a channel must obtain. Name is the same local name
@@ -177,17 +181,18 @@ func BuildDialogueChannel(world ir.World, applicationID, operationID core.Canoni
 	}
 	form := formForContract(world, contract)
 	out := DialogueChannel{
-		SchemaVersion:   DialogueChannelSchemaVersion,
-		Effect:          dialogueChannelEffectRO,
-		Operation:       form.Operation,
-		Kind:            form.Kind,
-		Target:          form.Target,
-		Title:           form.Title,
-		Origin:          form.Origin,
-		OverriddenBy:    form.OverriddenBy,
-		Binding:         contract.Binding,
-		FixedInputs:     append([]FixedInput(nil), contract.FixedInputs...),
-		AuthorityLimits: append([]string(nil), dialogueChannelAuthorityLimits...),
+		SchemaVersion:     DialogueChannelSchemaVersion,
+		Effect:            dialogueChannelEffectRO,
+		Operation:         form.Operation,
+		Kind:              form.Kind,
+		Target:            form.Target,
+		Title:             form.Title,
+		Origin:            form.Origin,
+		OverriddenBy:      form.OverriddenBy,
+		Binding:           contract.Binding,
+		FixedInputs:       append([]FixedInput(nil), contract.FixedInputs...),
+		ReadPreconditions: append([]ReadPrecondition(nil), form.ReadPreconditions...),
+		AuthorityLimits:   append([]string(nil), dialogueChannelAuthorityLimits...),
 	}
 
 	for _, field := range form.Fields {
@@ -253,12 +258,11 @@ func capabilityRunsTransition(world ir.World, capability string) bool {
 // free-text value without a second type table.
 func dialogueSlotFor(field FormField, declared map[core.CanonicalID]semantic.Type, kind string) DialogueSlot {
 	slot := DialogueSlot{
-		Name:     string(field.Name),
-		Label:    field.Label,
-		Type:     string(field.Type),
-		Required: field.Required,
-		// A create still needs the first value of an attribute no later update may change.
-		ReadOnly:   field.ReadOnly && (kind != "create" || field.FixedValue != ""),
+		Name:       string(field.Name),
+		Label:      field.Label,
+		Type:       string(field.Type),
+		Required:   field.Required,
+		ReadOnly:   field.ReadOnly,
 		FixedValue: field.FixedValue,
 		Key:        field.Key,
 		Values:     append([]string(nil), field.Values...),
