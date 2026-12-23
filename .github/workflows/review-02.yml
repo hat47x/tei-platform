@@ -8,6 +8,10 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        fix: ['', with-fix]
     services:
       postgres:
         image: postgres:17.4-alpine
@@ -26,5 +30,6 @@ jobs:
       - name: run
         env: {PGPASSWORD: local_fixture_only}
         run: |
+          [ -z "${{ matrix.fix }}" ] || git -C new apply -v ../review/checks/fix.patch
           (cd old && go build -o ../tei-old ./cmd/tei); (cd new && go build -o ../tei-new ./cmd/tei)
           python3 review/checks/chg.py ./tei-old ./tei-new
