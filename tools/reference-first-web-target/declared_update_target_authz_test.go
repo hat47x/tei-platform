@@ -755,6 +755,13 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 				create trigger fail_save before update on public.order_lines for each row execute function public.fail_save();
 				create trigger fail_save before update on public.shelf_labels for each row execute function public.fail_save()`,
 				`drop function public.fail_save() cascade`, http.StatusBadRequest, "COMMAND_BUSINESS_DENIED"},
+			{"reference restricts", `alter table public.order_lines add constraint driver_line_key unique (order_line_id, unit_price);
+				create table public.driver_line_ref as select order_line_id, unit_price from public.order_lines;
+				alter table public.driver_line_ref add constraint driver_line_fk foreign key (order_line_id, unit_price) references public.order_lines (order_line_id, unit_price) on update restrict;
+				alter table public.shelf_labels add constraint driver_shelf_key unique (label_code, status);
+				create table public.driver_shelf_ref as select label_code, status from public.shelf_labels;
+				alter table public.driver_shelf_ref add constraint driver_shelf_fk foreign key (label_code, status) references public.shelf_labels (label_code, status) on update restrict`,
+				`drop table public.driver_line_ref, public.driver_shelf_ref`, http.StatusBadRequest, "COMMAND_BUSINESS_DENIED"},
 			{"scope unreadable", `alter table public.order_lines rename column order_id to driver_text`,
 				`alter table public.order_lines rename column driver_text to order_id`, http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE"},
 		} {
@@ -770,6 +777,11 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 				exec(fault.install)
 				got := send()
 				exec(fault.restore)
+				var version, language string
+				if err := db.QueryRow(`select current_setting('server_version'), current_setting('lc_messages')`).Scan(&version, &language); err != nil {
+					t.Fatal(err)
+				}
+				t.Logf("OBS pg=%s lang=%s %s/%s status=%d body=%s row=%s", version, language, path.name, fault.name, got.status, got.raw, path.row())
 				shelfRefused(t, fault.name, got, fault.status, fault.code)
 				if strings.Contains(got.raw, "driver") || strings.Contains(got.raw, "SQLSTATE") {
 					t.Errorf("the driver's text reached the caller: %s", got.raw)
