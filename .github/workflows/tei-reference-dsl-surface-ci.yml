@@ -67,3 +67,13 @@ jobs:
             exit 0
           fi
           go test ./reference/tei-dsl-surface -count=1
+
+      - name: 参照BFFの認証・CSRF境界を試験
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -d reference/web-composition/browser-bff ]; then
+            echo "reference/web-composition/browser-bff is not on this revision; nothing to test"
+            exit 0
+          fi
+          go test ./reference/web-composition/browser-bff -count=1

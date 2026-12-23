@@ -245,6 +245,44 @@ function screenOperationClassify(answer, rereadFailed) {
 
 var screenOperationState = {seq: 0, pending: {}, appliedSeq: {}, completed: {}};
 
+// A BFF may add this non-secret marker to the generated page. Its authenticated
+// same-origin token endpoint is read once when the page is loaded; the token
+// itself is not placed in the HTML. A screen without the marker keeps the
+// original request path (the tests that supply their own Host credentials use
+// that path), while the Host still requires CSRF independently.
+var screenOperationCSRF = {delivery: false, ready: null};
+(function () {
+  if (typeof document === "undefined") { return; }
+  var meta = document.querySelector('meta[name="tei-csrf-delivery"]');
+  if (!meta) { return; }
+  var tokenPath = meta.getAttribute("content") || "";
+  screenOperationCSRF.delivery = true;
+  if (!tokenPath) {
+    // A present but empty delivery marker is a configuration error, not a
+    // request to fall back to sending without a CSRF proof.
+    screenOperationCSRF.ready = Promise.resolve(null);
+    return;
+  }
+  screenOperationCSRF.ready = fetch(tokenPath, {
+    method: "GET",
+    headers: {"Accept": "application/json"},
+    credentials: "same-origin",
+    cache: "no-store",
+    redirect: "error"
+  }).then(function(response) {
+    if (!response.ok) { throw new Error("csrf token unavailable"); }
+    return response.json();
+  }).then(function(delivery) {
+    if (!delivery || typeof delivery.token !== "string" || delivery.token === "" ||
+        typeof delivery.header !== "string" || delivery.header === "") {
+      throw new Error("csrf token unavailable");
+    }
+    return delivery;
+  }).catch(function() {
+    return null;
+  });
+})();
+
 function screenOperationRender(form, id, view, stale) {
   var slot = form.querySelector(".operation-answer");
   if (!slot) { return; }
@@ -392,6 +430,29 @@ function screenOperationAnswerFromText(text, httpOK) {
   return parsed;
 }
 
+// A token that could not be obtained before sending is not a write result.
+// Release the pending reservation and make no POST; only a fresh page load can
+// try to read the token again.
+function screenOperationNotSent(form, id, seq) {
+  var pending = screenOperationState.pending[id];
+  if (!pending || pending.seq !== seq) { return; }
+  delete screenOperationState.pending[id];
+  var button = form.querySelector('button[type="submit"]');
+  if (button) { button.disabled = false; }
+  var slot = form.querySelector(".operation-answer");
+  if (!slot) { return; }
+  slot.setAttribute("data-operation-id", id);
+  slot.setAttribute("data-category", "not-sent");
+  slot.setAttribute("data-write", "not-written");
+  slot.setAttribute("data-action", "none");
+  slot.setAttribute("data-resend", "never");
+  slot.setAttribute("data-resend-allowed", "false");
+  slot.setAttribute("data-lookup-unavailable", "false");
+  slot.setAttribute("data-reread-failed", "false");
+  slot.setAttribute("data-stale", "false");
+  slot.textContent = "認証情報を取得できませんでした。操作は送信していません。ページを読み直してください。";
+}
+
 function screenOperationSubmit(event, form) {
   event.preventDefault();
   var id = form.getAttribute("data-operation-id");
@@ -412,21 +473,34 @@ function screenOperationSubmit(event, form) {
   if (slot) { slot.removeAttribute("data-refused-resend"); slot.textContent = "送信中…"; }
   var seq = ++screenOperationState.seq;
   screenOperationState.pending[id] = {seq: seq, target: target};
-  fetch(form.getAttribute("action"), {
-    method: "POST",
-    headers: {"Content-Type": "application/json"},
-    body: JSON.stringify(body),
-    credentials: "same-origin"
-  }).then(function(response) {
-    return response.text().then(function(text) {
-      return {ok: response.ok, text: text};
+  function send(headers) {
+    fetch(form.getAttribute("action"), {
+      method: "POST",
+      headers: headers,
+      body: JSON.stringify(body),
+      credentials: "same-origin",
+      redirect: "manual"
+    }).then(function(response) {
+      return response.text().then(function(text) {
+        return {ok: response.ok, text: text};
+      });
+    }).then(function(result) {
+      var answer = screenOperationAnswerFromText(result.text, result.ok);
+      screenOperationAccept(form, id, seq, target, answer, false);
+    }).catch(function() {
+      // The transport is not an answer about the write. It stays unknown.
+      screenOperationAccept(form, id, seq, target, {status: "unknown", code: "HOST_OUTCOME_UNKNOWN"}, false);
     });
-  }).then(function(result) {
-    var answer = screenOperationAnswerFromText(result.text, result.ok);
-    screenOperationAccept(form, id, seq, target, answer, false);
-  }).catch(function() {
-    // The transport is not an answer about the write. It stays unknown.
-    screenOperationAccept(form, id, seq, target, {status: "unknown", code: "HOST_OUTCOME_UNKNOWN"}, false);
+  }
+  if (!screenOperationCSRF.delivery) {
+    send({"Content-Type": "application/json"});
+    return false;
+  }
+  screenOperationCSRF.ready.then(function(delivery) {
+    if (!delivery) { screenOperationNotSent(form, id, seq); return; }
+    var headers = {"Content-Type": "application/json"};
+    headers[delivery.header] = delivery.token;
+    send(headers);
   });
   return false;
 }
