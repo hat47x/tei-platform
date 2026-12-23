@@ -163,6 +163,7 @@ rule sales.order_line.unit_price_non_negative:
   : "${TEI_FIRST_WORKSPACE:?}" "${TEI_VIEW_PG_DSN:?}"
   work=$(mktemp -d)
   trap 'rm -rf -- "$work"' 0
+  trap 'exit 130' INT
   ./tei target -workspace "$TEI_FIRST_WORKSPACE" -out "$work/out" \
     -module example.com/firstchange -build -no-checkout \
     -reader sales_core/sales_core.order_line/find_by_order/sql/postgres \
@@ -181,6 +182,7 @@ app.chmod(0o700)
 PY
   export TEI_TARGET_PG_DSN="$TEI_VIEW_PG_DSN"
   export TEI_TARGET_ADDR=127.0.0.1:8080
+  echo "受入記録の元（終了時に消える）: $work"
   "$work/app" -serve
 )
 ```
