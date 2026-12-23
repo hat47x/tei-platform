@@ -378,6 +378,9 @@ func TestBFFUnauthenticatedRefusalsDoNotSetClearingCookies(t *testing.T) {
 		if resp.StatusCode != http.StatusUnauthorized {
 			t.Fatalf("%s %s status=%d, want 401", tc.method, tc.path, resp.StatusCode)
 		}
+		if resp.Header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s %s refusal cache-control=%q, want no-store", tc.method, tc.path, resp.Header.Get("Cache-Control"))
+		}
 		if len(resp.Cookies()) != 0 {
 			t.Fatalf("%s %s refusal set cookies: %#v", tc.method, tc.path, resp.Cookies())
 		}
