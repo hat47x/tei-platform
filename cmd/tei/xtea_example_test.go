@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"tei/internal/applicationview"
@@ -91,8 +92,17 @@ func TestXTEAExampleLifecycle(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := invoke("order_entry.order_delete", "sales.delete_order", map[string]string{"order_id": "ORD-1"}); err == nil {
+	refused := invoke("order_entry.order_delete", "sales.delete_order", map[string]string{"order_id": "ORD-1"})
+	if refused == nil {
 		t.Fatal("restricting payment did not block order delete")
+	}
+	if outcome, ok := command.FailureOutcome(refused); !ok || outcome != "rule-rejected" {
+		t.Fatalf("outcome=%q ok=%t error=%v", outcome, ok, refused)
+	}
+	for _, want := range []string{"sales.payment.order", "delete of sales.order order_id=ORD-1"} {
+		if !strings.Contains(refused.Error(), want) {
+			t.Fatalf("refusal %q does not name %q", refused, want)
+		}
 	}
 	if len(store.Records("sales.order")) != 1 || len(store.Records("sales.order_line")) != 1 || len(store.Records("sales.payment")) != 1 {
 		t.Fatalf("restricted delete was not rolled back: orders=%d lines=%d payments=%d",
