@@ -68,6 +68,25 @@ func TestTypedFillSaysWhenTheInputCannotShowTheValue(t *testing.T) {
 	}
 }
 
+func TestInitialFillPutsInOnlyWhatTheInputShows(t *testing.T) {
+	for _, c := range []struct {
+		item        Item
+		value, want string
+		checked     bool
+		note        string
+	}{
+		{Item{Input: "text"}, "港区", "港区", false, "初期値"},
+		{Item{Input: "text"}, "", "", false, "初期値"},
+		{Item{Input: "checkbox"}, "true", "true", true, "初期値"},
+		{Item{Input: "number"}, "abc", "", false, "初期値 abc をこの欄に入れられません"},
+		{Item{Input: "text", Values: []string{"a"}}, "b", "", false, "初期値 b をこの欄に入れられません"},
+	} {
+		if got := InitialFill(c.item, c.value); got.Value != c.want || got.Checked != c.checked || got.Note != c.note {
+			t.Errorf("%s %q: %+v", c.item.Input, c.value, got)
+		}
+	}
+}
+
 func TestRenderEntryHTML(t *testing.T) {
 	view := View{Pattern: "o.record", Items: []Item{
 		{Attribute: "o.customer", Input: "text", Lookup: &Lookup{Pattern: "o.ref"}},

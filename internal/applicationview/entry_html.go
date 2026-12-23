@@ -111,6 +111,17 @@ func TypedFill(item Item, value string) Fill {
 	return fill
 }
 
+// InitialFill is the value the attribute declares for a new entry. A value the
+// input cannot show is named in the note and not put in.
+func InitialFill(item Item, value string) Fill {
+	fill := TypedFill(item, value)
+	if fill.Note != "入力した値" {
+		return Fill{Note: "初期値 " + value + " をこの欄に入れられません"}
+	}
+	fill.Note = "初期値"
+	return fill
+}
+
 var (
 	htmlNumber = regexp.MustCompile(`^-?([0-9]+|[0-9]*\.[0-9]+)([eE][-+]?[0-9]+)?$`)
 	htmlMoment = regexp.MustCompile(`^([0-9]{4,})-([0-9]{2}-[0-9]{2})([T ]([0-9]{2}:[0-9]{2})(:[0-5][0-9](\.[0-9]{1,3})?)?)?$`)

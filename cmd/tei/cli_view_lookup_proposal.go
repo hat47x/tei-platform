@@ -226,15 +226,40 @@ func splitTypedItems(world ir.World, appID, patternID core.CanonicalID, inputs m
 	return keys, typed
 }
 
+// initialEntryFills gives the declared initial values of the items that no lookup
+// may fill. An item a lookup may fill stays empty when there is nothing to propose.
+func initialEntryFills(world ir.World, view applicationview.View, outputs map[core.CanonicalID][]application.InteractionLookupOutput) map[core.CanonicalID]applicationview.Fill {
+	proposable := map[core.CanonicalID]bool{}
+	for _, declared := range outputs {
+		for _, output := range declared {
+			proposable[output.Item] = true
+		}
+	}
+	fills := map[core.CanonicalID]applicationview.Fill{}
+	for _, namespace := range world.Semantics {
+		for _, data := range namespace.Data {
+			for _, attribute := range data.Attributes {
+				index := slices.IndexFunc(view.Items, func(i applicationview.Item) bool { return i.Attribute == attribute.ID })
+				if index >= 0 && attribute.Value != nil && !proposable[attribute.ID] {
+					fills[attribute.ID] = applicationview.InitialFill(view.Items[index], *attribute.Value)
+				}
+			}
+		}
+	}
+	return fills
+}
+
 // writeLookupProposalHTML draws the proposal as a new-entry page. A typed value,
-// even an emptied one, stays; every other item follows the selected key. The page
+// even an emptied one, stays; then come the values of the selected row, and the
+// declared initial values where no lookup may propose one. The page
 // only holds input: it has no save, and what the user types is not sent anywhere.
 func writeLookupProposalHTML(out io.Writer, world ir.World, proposal lookupProposal, inputs, typed map[string]string) (int, error) {
 	view, err := applicationview.Build(world, proposal.Application, proposal.Pattern)
 	if err != nil {
 		return 1, err
 	}
-	fills := map[core.CanonicalID]applicationview.Fill{}
+	_, outputs := lookupOutputs(world, proposal.Application, proposal.Pattern)
+	fills := initialEntryFills(world, view, outputs)
 	for name, value := range inputs {
 		if !slices.ContainsFunc(view.Items, func(i applicationview.Item) bool { return string(i.Attribute) == name }) {
 			return 1, fmt.Errorf("the key attribute %s is not an interaction item of %s, so the page cannot show which row is selected", name, proposal.Pattern)

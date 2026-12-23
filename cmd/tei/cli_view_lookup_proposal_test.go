@@ -252,6 +252,45 @@ func TestEntryPageValuesReachTheDeclaredCommand(t *testing.T) {
 	}
 }
 
+// withInitialValues declares an initial value for an item no lookup fills, and for
+// one a lookup does.
+func withInitialValues(t *testing.T, root string) string {
+	t.Helper()
+	order := filepath.Join(root, "semantic", "sale", "order.tei")
+	replaceInFixture(t, order, "attribute shipAddress type std.text\n", "attribute shipAddress type std.text value \"店頭\"\n")
+	replaceInFixture(t, order, "attribute shipPhone type std.code\n", "attribute shipPhone type std.code value \"000\"\n")
+	return root
+}
+
+// The order of precedence: typed (also emptied), then the selected row, then the
+// declared initial value, which never stands in for a missing proposal.
+func TestEntryPageInitialValuesComeLast(t *testing.T) {
+	world := loadReferenceFixture(t, withInitialValues(t, orderEntryFixture(t))).World
+	phone := lookupProposalItem{Item: "sale.order.ship_phone", SourceAttribute: "sale.customer.phone", State: lookupNoValue}
+	for label, c := range map[string]struct {
+		rows           int
+		items          []lookupProposalItem
+		typed          map[string]string
+		address, phone string
+	}{
+		"nothing typed":    {1, []lookupProposalItem{phone}, nil, "店頭", ""},
+		"typed":            {1, []lookupProposalItem{phone}, map[string]string{"sale.order.ship_address": "港区", "sale.order.ship_phone": "090"}, "港区", "090"},
+		"emptied":          {1, []lookupProposalItem{phone}, map[string]string{"sale.order.ship_address": ""}, "", ""},
+		"no such customer": {0, nil, nil, "店頭", ""},
+	} {
+		var page bytes.Buffer
+		proposal := lookupProposal{Application: "sale_entry", Pattern: "sale_entry.order_record", RowCount: c.rows, Items: c.items}
+		if _, err := writeLookupProposalHTML(&page, world, proposal, map[string]string{"sale.order.customer_id": "C-1"}, c.typed); err != nil {
+			t.Fatal(err)
+		}
+		for name, want := range map[string]string{"ship_address": c.address, "ship_phone": c.phone} {
+			if !strings.Contains(page.String(), `name="sale.order.`+name+`" type="text" value="`+want+`"`) {
+				t.Errorf("%s: %s is not %q in %s", label, name, want, page.String())
+			}
+		}
+	}
+}
+
 var entryField = regexp.MustCompile(`<input id="[^"]*" name="([^"]*)" type="[^"]*" value="([^"]*)"`)
 
 // confirmEntryPage sends exactly the values the page shows, through the bindings
@@ -354,6 +393,20 @@ func checkEntryConfirmOnRealPostgreSQL(t *testing.T, db *sql.DB, dsn string, dig
 	other := strings.Replace(page, "200-0002", "000-0000", 1)
 	if code, out := confirmEntryPage(t, root, other, "-postgres-store"); code == 0 || orders() != first {
 		t.Errorf("a second confirmation changed the order: code=%d orders=%s out=%s", code, orders(), out)
+	}
+	// An untouched item with a declared initial value is saved as the page shows it;
+	// the customer has no phone, and the declared phone does not stand in for it.
+	initial := withInitialValues(t, orderEntryFixture(t))
+	code, page, err := viewLookupProposal(initial, "html", "sale.order.customer_id=C-2", "sale.order.order_id=O-2")
+	if code != 0 {
+		t.Fatalf("code=%d err=%v page=%s", code, err, page)
+	}
+	if code, out := confirmEntryPage(t, initial, page, "-postgres-store"); code != 0 {
+		t.Fatalf("code=%d out=%s", code, out)
+	}
+	var address2, phone2 string
+	if err := db.QueryRowContext(context.Background(), "SELECT ship_address, ship_phone FROM public.orders WHERE order_id = 'O-2'").Scan(&address2, &phone2); err != nil || address2 != "店頭" || phone2 != "" {
+		t.Errorf("address=%q phone=%q err=%v", address2, phone2, err)
 	}
 	if digest() != changed {
 		t.Error("the confirmation changed the customer")
