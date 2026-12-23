@@ -138,6 +138,7 @@ func DeriveDeclaredUpdate(world ir.World, applicationID, operationID core.Canoni
 			editable[facet.Attribute] = facet.Editable.Editable
 		}
 	}
+	fixedByContract := map[string]bool{}
 	for name, property := range schema.Properties {
 		if property.Attribute == "" {
 			switch name {
@@ -154,12 +155,23 @@ func DeriveDeclaredUpdate(world ir.World, applicationID, operationID core.Canoni
 			// The request schema keeps the property to carry the contract's
 			// non-editable statement, but no generated route may offer it as
 			// a caller-chosen mutable input.
+			fixedByContract[name] = true
 			continue
 		}
 		if !writable[property.Attribute] {
 			return DeclaredUpdate{}, fmt.Errorf("operation %s: input %s is neither key nor writable", operationID, name)
 		}
 		out.Mutable[name] = property.Attribute
+	}
+	// The Command requires every input its Capability declares. One that this
+	// request may not carry would leave no request able to save, so it is refused
+	// here and not at the first save.
+	if capability, ok := capabilityFor(world, core.CanonicalID(op.Binding)); ok {
+		for _, input := range capability.Inputs {
+			if fixedByContract[string(input.Name)] {
+				return DeclaredUpdate{}, fmt.Errorf("operation %s: Capability %s requires input %s, which an update may not change; remove it from the Capability's inputs", operationID, op.Binding, input.Name)
+			}
+		}
 	}
 	if op.Transition != nil && len(out.FixedInputs) != 1 {
 		return DeclaredUpdate{}, fmt.Errorf("operation %s declares a transition but exposes %d server-fixed inputs", operationID, len(out.FixedInputs))

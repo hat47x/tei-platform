@@ -3,6 +3,7 @@ package operations
 import (
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 
 	"tei/internal/application"
@@ -416,6 +417,36 @@ func TestCreateFormOffersRequiredImmutableAttribute(t *testing.T) {
 	}
 	if _, offered := updateDeclared.Mutable["customer_code"]; offered {
 		t.Fatalf("DeclaredUpdate.Mutable offers the immutable attribute: %v", updateDeclared.Mutable)
+	}
+}
+
+// TestUpdateRefusesACapabilityThatRequiresAnImmutableInput: the Command requires
+// every declared input and the update request may not carry an immutable one, so
+// the declaration leaves no request that can save. It is refused by name. The
+// same declaration without that input still derives.
+func TestUpdateRefusesACapabilityThatRequiresAnImmutableInput(t *testing.T) {
+	const op = "order_entry.update.sales.order"
+	bound, err := DeriveDeclaredUpdate(immutableAttributeWorld(), "order_entry", op)
+	if err != nil {
+		t.Fatalf("the Capability that does not ask for customer_code: %v", err)
+	}
+	for _, input := range []core.LocalName{"customer_code", "memo"} {
+		world := immutableAttributeWorld()
+		for i := range world.Semantics[0].Capabilities {
+			if capability := &world.Semantics[0].Capabilities[i]; string(capability.ID) == bound.Capability {
+				capability.Inputs = append(capability.Inputs, semantic.Parameter{Name: input, Type: "std.code"})
+			}
+		}
+		_, err := DeriveDeclaredUpdate(world, "order_entry", op)
+		if input == "memo" {
+			if err != nil {
+				t.Fatalf("a changeable Capability input is refused: %v", err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), "requires input customer_code") {
+			t.Fatalf("Capability requiring the immutable customer_code: err=%v", err)
+		}
 	}
 }
 
