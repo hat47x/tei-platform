@@ -14,10 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: pr8920-delete
-            ref: e809cd0331e9a9e4a9aa8dc0b01ec3fb80578691
-          - name: delete-combined
-            ref: 0a9c6387240ce5c1c189ef263c51bcb5112ee9a1
+          - name: integer-key
+            ref: a5c54f1b70f9ac04c46053a1afaf50dd424ed6a9
     name: measure (${{ matrix.name }})
     services:
       postgres:
@@ -80,8 +78,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: pr8920-delete
-            ref: e809cd0331e9a9e4a9aa8dc0b01ec3fb80578691
+          - name: integer-key
+            ref: a5c54f1b70f9ac04c46053a1afaf50dd424ed6a9
     name: whole (${{ matrix.name }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
