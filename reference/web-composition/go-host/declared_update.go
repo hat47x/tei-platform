@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"tei/internal/command"
 	"tei/internal/core"
+	"tei/internal/failure"
 	"tei/internal/operations"
 	"tei/internal/saveunit"
 )
@@ -338,12 +340,20 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 			// The authorizer's reason names the rule's action and resource, so
 			// it is not repeated to the caller.
 			status, message = http.StatusForbidden, "the subject is not authorized for this target"
-			if errors.Is(err, ErrTargetPermissionUnavailable) {
-				status, code, message = http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "the target permission could not be determined"
-			}
+		}
+		// Asked before the save or inside its transaction, nothing was written.
+		if errors.Is(err, ErrTargetPermissionUnavailable) {
+			status, code, message = http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "the target permission could not be determined"
 		}
 		if code == "" {
-			code, message, status = "COMMAND_FAILED", err.Error(), http.StatusInternalServerError
+			code, status = "COMMAND_FAILED", http.StatusInternalServerError
+		}
+		// A technical failure and a save's own error carry the driver's text: the
+		// connection, a constraint, a trigger's message. That belongs in the log.
+		var save *saveunit.SaveError
+		if code != "TARGET_PERMISSION_UNAVAILABLE" && (errors.As(err, &save) || !failure.IsBusinessRejection(err)) {
+			log.Printf("declared update failed: %v", err)
+			message = "the update was not saved; the Host's log has the reason"
 		}
 		reply(status, DeclaredUpdateAnswer{Status: "rejected", Code: code, Message: message})
 	}
