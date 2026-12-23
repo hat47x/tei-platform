@@ -45,6 +45,10 @@ func RenderEntryHTML(view View, note string, fills map[core.CanonicalID]Fill) (s
 	view.Items = slices.Clone(view.Items)
 	for i := range view.Items {
 		if fill, ok := fills[view.Items[i].Attribute]; ok {
+			// Whatever filled it: the read-only input of one line drops a line break.
+			if (fill.Selected || view.Items[i].Lookup != nil) && strings.ContainsAny(fill.Value, "\r\n") {
+				return "", fmt.Errorf("the value of the key item %s holds a line break; the page would show and submit another key", view.Items[i].Attribute)
+			}
 			view.Items[i].Fill = &fill
 		}
 	}

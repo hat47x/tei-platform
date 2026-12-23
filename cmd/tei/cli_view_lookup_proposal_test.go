@@ -184,6 +184,25 @@ func TestLookupProposalPageNeedsTheWholeKey(t *testing.T) {
 	if _, err := writeLookupProposalHTML(&page, world, proposal, map[string]string{"sale.order.customer_id": "C\n1"}, nil); err == nil || page.Len() != 0 {
 		t.Fatalf("a key the page cannot hold was shown: err=%v page=%s", err, page.String())
 	}
+	// So is the key of a second lookup, which proposes nothing and arrives as a typed value.
+	for _, pattern := range world.Applications[0].Patterns {
+		if pattern.ID != "sale_entry.order_record" {
+			continue
+		}
+		for i := range pattern.Interaction.Items {
+			if item := &pattern.Interaction.Items[i]; item.Attribute == "sale.order.ship_address" {
+				item.Lookup = &application.InteractionLookup{Pattern: "sale_entry.customer_reference", TargetAttribute: "sale.customer.customer_id"}
+			}
+		}
+	}
+	for value, shown := range map[string]bool{"C-2": true, "C\n2": false} {
+		page.Reset()
+		keys, typed := splitTypedItems(world, "sale_entry", "sale_entry.order_record", map[string]string{"sale.order.customer_id": "C-1", "sale.order.ship_address": value})
+		_, err := writeLookupProposalHTML(&page, world, proposal, keys, typed)
+		if (err == nil) != shown || strings.Contains(page.String(), `name="sale.order.ship_address" type="text" value="C-2" readonly`) != shown {
+			t.Errorf("second lookup %q: err=%v page=%s", value, err, page.String())
+		}
+	}
 }
 
 func TestSplitTypedItemsKeepsEveryItemThatIsNoKey(t *testing.T) {

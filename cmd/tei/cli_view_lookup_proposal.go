@@ -264,9 +264,6 @@ func writeLookupProposalHTML(out io.Writer, world ir.World, proposal lookupPropo
 		if !slices.ContainsFunc(view.Items, func(i applicationview.Item) bool { return string(i.Attribute) == name }) {
 			return 1, fmt.Errorf("the key attribute %s is not an interaction item of %s, so the page cannot show which row is selected", name, proposal.Pattern)
 		}
-		if strings.ContainsAny(value, "\r\n") {
-			return 1, fmt.Errorf("the value of the key attribute %s holds a line break; the page would show and submit another key", name)
-		}
 		fills[core.CanonicalID(name)] = applicationview.Fill{Value: value, Selected: true}
 	}
 	for _, proposed := range proposal.Items {
