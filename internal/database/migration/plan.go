@@ -3,6 +3,7 @@ package migration
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"tei/internal/core"
@@ -43,28 +44,29 @@ func CompareApplicationSchema(desired, actual physical.SchemaSnapshot, provider 
 
 // KeepUnmappedColumns leaves out of a plan every removal of a column the
 // Workspace does not map, with the unique constraints, foreign keys and indexes
-// on such a column, and returns what it kept.
+// on such a column, and of a mapped column's default. It returns what it kept.
 //
 // Neither the version Source nor the applied history records which columns TEI
 // created, so "the mapping no longer names it" cannot be told from "TEI never
 // owned it". An unknown origin is not removed; a person who means the removal
 // writes the DROP in the version (#6964).
 //
-// shortcut: an index that reaches the column only through an expression or a
-// predicate is still planned for removal; upgrade when the observation lists the
-// columns an expression reads.
+// The observation does not list the columns an index expression or predicate
+// reads, so on a table with an unmapped column such an index is kept too.
 func KeepUnmappedColumns(diff schemadiff.Diff) (schemadiff.Diff, []string) {
 	key := func(parts ...string) string { return strings.ToLower(strings.Join(parts, "\x1f")) }
-	unmapped, declared := map[string]bool{}, map[string]bool{}
+	unmapped, unmappedIn, declared := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, change := range diff.Changes {
 		if change.Kind == schemadiff.DropColumn && change.BeforeColumn != nil {
 			unmapped[key(change.Table, change.BeforeColumn.Name)] = true
+			unmappedIn[key(change.Table)] = true
 		}
 		// A removal followed by an addition of the same name is a replacement the
-		// mapping declares, so it stays in the plan.
+		// mapping declares, so it stays in the plan. A foreign key and an index may
+		// share a name without replacing each other.
 		if change.Kind == schemadiff.AddUniqueConstraint || change.Kind == schemadiff.AddForeignKey || change.Kind == schemadiff.AddIndex {
 			_, name, _ := constraintOrIndex(change)
-			declared[key(change.Table, name)] = true
+			declared[key(change.Table, name, strconv.FormatBool(change.ForeignKey != nil))] = true
 		}
 	}
 	var changes []schemadiff.Change
@@ -78,15 +80,38 @@ func KeepUnmappedColumns(diff schemadiff.Diff) (schemadiff.Diff, []string) {
 			}
 		case schemadiff.DropUniqueConstraint, schemadiff.DropForeignKey, schemadiff.DropIndex:
 			kind, name, columns := constraintOrIndex(change)
-			if !declared[key(change.Table, name)] && slices.ContainsFunc(columns, func(column string) bool { return unmapped[key(change.Table, column)] }) {
-				kept = append(kept, kind+" "+name+" on "+change.Table)
+			item := kind + " " + name + " on " + change.Table
+			keep := slices.ContainsFunc(columns, func(column string) bool { return unmapped[key(change.Table, column)] })
+			if !keep && unmappedIn[key(change.Table)] && readsUnlistedColumns(change.Index) {
+				keep = true
+				item += " (which columns its expression or predicate reads was not observed)"
+			}
+			if keep && !declared[key(change.Table, name, strconv.FormatBool(change.ForeignKey != nil))] {
+				kept = append(kept, item)
 				continue
+			}
+		case schemadiff.AlterColumn:
+			// A mapping has no way to state a default, so its absence is not a
+			// request to drop the one the database has.
+			if change.Column != nil && change.BeforeColumn != nil && change.Column.Default == "" && change.BeforeColumn.Default != "" {
+				kept = append(kept, "default of "+change.Table+"."+change.BeforeColumn.Name)
+				column := *change.Column
+				column.Default = change.BeforeColumn.Default
+				change.Column = &column
+				if strings.EqualFold(column.PhysicalType, change.BeforeColumn.PhysicalType) && column.Nullable == change.BeforeColumn.Nullable {
+					continue
+				}
 			}
 		}
 		changes = append(changes, change)
 	}
 	diff.Changes = changes
 	return diff, kept
+}
+
+func readsUnlistedColumns(index *physical.Index) bool {
+	return index != nil && (index.Predicate != nil ||
+		slices.ContainsFunc(index.Keys, func(key physical.IndexKey) bool { return key.Expression != nil }))
 }
 
 func constraintOrIndex(change schemadiff.Change) (kind, name string, columns []string) {

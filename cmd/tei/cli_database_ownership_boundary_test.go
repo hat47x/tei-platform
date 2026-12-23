@@ -350,3 +350,38 @@ func TestMappedColumnDifferenceIsReportedAndNothingIsRewritten(t *testing.T) {
 		t.Fatalf("a command rewrote the snapshot (err=%v)", err)
 	}
 }
+
+// The mapped columns match the catalog; the only thing no Source states is the
+// default the database gives "code".
+const ownershipCatalogDefault = `{"schema":"public","name":"orders","kind":"table","columns":[
+  {"name":"order_id","physicalType":"pg_catalog.int8","nullable":false,"ordinal":1},
+  {"name":"code","physicalType":"pg_catalog.text","nullable":NULLABLE,"default":"''::text","ordinal":2}],
+  "primaryKey":["order_id"]}`
+
+func TestManagedHerePlanKeepsADefaultNoSourceStates(t *testing.T) {
+	for name, tc := range map[string]struct{ nullable, statement string }{
+		"only the default differs":     {"false", ""},
+		"another change on the column": {"true", `ALTER COLUMN "code" SET NOT NULL`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := ownershipWorkspace(t, "managed-here")
+			planPath := filepath.Join(t.TempDir(), "plan.json")
+			actual := ownershipSnapshot(t, strings.ReplaceAll(ownershipCatalogDefault, "NULLABLE", tc.nullable))
+			code, out, errOut := ownershipCLI(t, ownershipPlanArgs(root, actual, "-plan-out", planPath)...)
+			if code != 0 {
+				t.Fatalf("plan-migration: code=%d out=%s err=%s", code, out, errOut)
+			}
+			if !strings.Contains(errOut, "kept default of public.orders.code") {
+				t.Errorf("does not say it kept the default: %q", errOut)
+			}
+			plan, err := os.ReadFile(planPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(plan), "DROP DEFAULT") || strings.Contains(string(plan), "ALTER COLUMN") != (tc.statement != "") ||
+				!strings.Contains(strings.ReplaceAll(string(plan), `\"`, `"`), tc.statement) {
+				t.Errorf("plan = %s", plan)
+			}
+		})
+	}
+}
