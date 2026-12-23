@@ -515,3 +515,136 @@ func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedAp
 	}
 	_ = stderr
 }
+
+// A Capability input whose name is bound to another attribute is refused where
+// the declaration becomes a declared update: CLI generation and Host wiring.
+// The positive declaration is exercised by the existing generated-app -> Host
+// tests.
+func TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring(t *testing.T) {
+	root := normalStartWorkspace(t)
+	patternPath := filepath.Join(root, "applications", "order-entry", "patterns", "line-update-http.tei")
+	raw, err := os.ReadFile(patternPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const original = "            input unit_price sales.order_line.unit_price\n"
+	const misbound = "            input unit_price sales.order_line.quantity\n"
+	if strings.Count(string(raw), original) != 1 {
+		t.Fatalf("line-update-http does not hold the original unit_price binding exactly once")
+	}
+	if err := os.WriteFile(patternPath, []byte(strings.Replace(string(raw), original, misbound, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// The misbound declaration still loads and validates; only the update
+	// derivation refuses it, before either entry can generate or listen.
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatalf("the misbound declaration no longer reaches the derivation boundary: %v", err)
+	}
+	db := normalStartDB(t)
+	configPath, authzPath, _, _ := normalStartCommandConfig(t, root)
+	want := "input unit_price is bound to attribute sales.order_line.quantity"
+	_, err = buildDeclaredUpdateWiring(
+		configPath, "order_entry", loaded, root,
+		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil,
+	)
+	if err == nil || !strings.Contains(err.Error(), want) ||
+		!strings.Contains(err.Error(), "request field named unit_price is attribute sales.order_line.unit_price") {
+		t.Fatalf("Host wiring error=%v, want the misbound Capability input refused with both attributes", err)
+	}
+
+	repo := filepath.Clean(filepath.Join(referenceWorkspacePath(t), "..", ".."))
+	cli := filepath.Join(t.TempDir(), "tei")
+	if runtime.GOOS == "windows" {
+		cli += ".exe"
+	}
+	build := exec.Command("go", "build", "-o", cli, "./cmd/tei")
+	build.Dir = repo
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build tei CLI: %v\n%s", err, out)
+	}
+	dest := filepath.Join(t.TempDir(), "app")
+	out, err := exec.Command(cli, "target",
+		"-workspace", root, "-out", dest, "-module", "example.com/misbound-proof",
+		"-reader", "sales_core/sales_core.order_line/find_by_order/sql/postgres",
+		"-operation", normalStartOperationID, "-build", "-no-checkout",
+	).CombinedOutput()
+	if err == nil {
+		t.Fatalf("CLI generated a misbound declared update: %s", out)
+	}
+	if !strings.Contains(string(out), want) {
+		t.Fatalf("CLI generation error does not name the misbinding: %v\n%s", err, out)
+	}
+}
+
+// An attribute that the Contract permits writing but no Capability input names
+// used to be offered as a request field and then silently dropped. It is now
+// refused where the update declaration is derived, before CLI generation and
+// Host wiring can advertise a write the Command cannot make.
+func TestAWriteScopeFieldWithoutCapabilityInputIsRefusedBeforeCLIGenerationAndHostWiring(t *testing.T) {
+	root := normalStartWorkspace(t)
+	edit := func(path, old, replacement string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(path))
+		raw, err := os.ReadFile(full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(raw), old) != 1 {
+			t.Fatalf("%s does not hold %q exactly once", path, old)
+		}
+		if err := os.WriteFile(full, []byte(strings.Replace(string(raw), old, replacement, 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Add a writable attribute to the Contract and mapping but to no Capability
+	// input or command binding. The declarations validate, yet a generated
+	// route would advertise a write that the Command cannot perform.
+	edit("semantic/sales/order.tei",
+		"    attribute version type std.integer\n}",
+		"    attribute version type std.integer\n    attribute memo type std.text\n}")
+	edit("databases/sales-core/persistence/order-line.tei",
+		"    column sales.order_line.version -> row_version storage int64 required\n",
+		"    column sales.order_line.version -> row_version storage int64 required\n    column sales.order_line.memo -> memo storage varchar optional\n")
+	edit("databases/sales-core/contracts/order-line.tei",
+		"    write sales.order_line.unit_price\n",
+		"    write sales.order_line.unit_price\n    write sales.order_line.memo\n")
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatalf("the write-scope declaration no longer reaches the derivation boundary: %v", err)
+	}
+	db := normalStartDB(t)
+	configPath, authzPath, _, _ := normalStartCommandConfig(t, root)
+	want := "declared update field memo is not an input of Capability sales.update_line"
+	_, err = buildDeclaredUpdateWiring(
+		configPath, "order_entry", loaded, root,
+		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil,
+	)
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("Host wiring error=%v, want the write-scope-only field refused", err)
+	}
+
+	repo := filepath.Clean(filepath.Join(referenceWorkspacePath(t), "..", ".."))
+	cli := filepath.Join(t.TempDir(), "tei")
+	if runtime.GOOS == "windows" {
+		cli += ".exe"
+	}
+	build := exec.Command("go", "build", "-o", cli, "./cmd/tei")
+	build.Dir = repo
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build tei CLI: %v\n%s", err, out)
+	}
+	dest := filepath.Join(t.TempDir(), "app")
+	out, err := exec.Command(cli, "target",
+		"-workspace", root, "-out", dest, "-module", "example.com/write-scope-only-proof",
+		"-reader", "sales_core/sales_core.order_line/find_by_order/sql/postgres",
+		"-operation", normalStartOperationID, "-build", "-no-checkout",
+	).CombinedOutput()
+	if err == nil {
+		t.Fatalf("CLI generated a write-scope-only declared update: %s", out)
+	}
+	if !strings.Contains(string(out), want) {
+		t.Fatalf("CLI generation error does not name the write-scope-only field: %v\n%s", err, out)
+	}
+}
