@@ -53,6 +53,57 @@ unchanged but the view has `action=lookup-unavailable`,
 and no suggestion to look up or resend. `lookupAvailable` is true only on the
 usable guided path.
 
+## Declared update answer adapter (generated POST boundary)
+
+`DeclaredUpdateAnswerEvidence(status, code, conflict, reread)` adapts the
+response fields shared by the Host's `DeclaredUpdateAnswer` and the generated
+`operationAnswer` to the existing `submit.Outcome` inside `Evidence`. It adds no
+enum or result type; the caller then uses the ordinary `Classify`, as in
+`Classify(DeclaredUpdateAnswerEvidence(answer.Status, answer.Code, answer.Conflict, read))`.
+The message text is not an input to classification.
+
+| Existing answer | Mapping to `submit.Outcome` | Existing display |
+| --- | --- | --- |
+| `status=applied` (no code/conflict) | `Committed` | `confirmed`, write applied; no resend |
+| `status=rejected` with `COMMAND_EXECUTION_FAILED` or `TIMEOUT`, even beside a conflict value | `Failed` | `failed`, write not established (the code does not show that nothing was written); `lookup-unavailable` and no resend |
+| `status=rejected` with `SAVE_EXPECTED_STATE_CONFLICT` and no conflict or `row-version`/`expected-state`/`missing`; or `COMMAND_RESOURCE_CONFLICT` / `SAVE_DETAIL_DIGEST_CONFLICT` and no conflict | `NotCommitted` + `StatusConflict` | `known-conflict`; reread then a new explicit operation; no resend allowed |
+| `status=rejected` with `STALE_WORKSPACE_REVISION` and no conflict or `workspace-revision` | `NotCommitted` with no Runner status | `known-rejection`, write not applied; `check-input`; no resend |
+| `status=rejected` with no conflict and a code confirmed to be returned before any write (listed in `declaredUpdateRefusal`), such as `INVALID_REQUEST`, `HOST_REFUSED`, `TRANSITION_GUARD_UNRESOLVED`, `TARGET_OUT_OF_SCOPE`, or `COMMAND_UNAUTHORIZED` | `NotCommitted` with no Runner status | `known-rejection`, write not applied; `check-input`; no resend |
+| every other `status=rejected`: an empty or unlisted code (including `COMMAND_EFFECT_UNKNOWN`, `COMMAND_PARTIAL_SUCCESS`, `COMMAND_RECORD_FAILED`, `PROVIDER_PARTIAL`), or a code that contradicts its conflict value | `Uncertain` | `outcome-unknown`; `lookup-unavailable` and no resend |
+| `status=unknown`, including `COMMAND_EFFECT_UNKNOWN` and `HOST_OUTCOME_UNKNOWN` | `Uncertain` | `outcome-unknown`; no operation ID or usable lookup entry exists in this answer, so `lookup-unavailable` and no resend |
+| unrecognized status, or `applied` with a rejection field | `Uncertain` | stays unknown; never guessed successful |
+
+For an unknown or failed result without a usable lookup entry, the next action
+also says that a re-read showing the expected value is not evidence that this
+operation wrote it.
+
+A stale Workspace revision is a refusal of this generated program, not a
+row-version conflict of the target row, so it is a known rejection rather than
+a known conflict. Conflict recognition uses only the machine-readable
+`conflict`/`code` values; it does not parse message text.
+A conflict value alone does not establish a conflict. A code added later reads
+as an unknown result until it is listed. The generated screen applies the same
+rules and also reads a non-string `status`/`code`/`conflict` as unknown; the
+shared table `testdata/declared_update_answers.json` holds both to them.
+
+One difference is deliberate. A browser may repeat a POST when a reused
+connection closes before the answer, and the page then sees only the second
+answer. So the generated screen keeps the category, but shows the write as
+`not-established` (`screenWrite` in the table) and asks for a reread, unless
+the refusal is decided from the request and the declaration alone. This Go boundary reads the
+answer to one request, so its `not-applied-confirmed` is unchanged.
+
+`reread` is the caller's separate read observation. On `applied` with a failed
+read the write stays `applied-confirmed` and the existing display is
+`confirmed-reread-failed`; on `unknown` it stays `outcome-unknown` with
+`rereadFailed=true`. Neither state offers a resend.
+
+This is a display-boundary adapter only. The current Host and generated app do
+not call it, do not carry a per-operation ID or lookup entry, and do not carry
+an attempted/failed reread fact in their answer; the caller has to supply that
+read observation separately. The tests feed the existing answer field values
+synthetically and do not start a Host, generated app, HTTP request, or database.
+
 ## Controls
 
 The tests also hold these controls:

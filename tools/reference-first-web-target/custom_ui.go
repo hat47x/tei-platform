@@ -275,6 +275,7 @@ Reference専用UIです。credentialはruntime inputとしてのみ使い、結�
 {{if .SubmitUnavailable}}
 <section class="notice" id="submit-unavailable">
 <p>{{.SubmitUnavailable}}</p>
+<p>この結果画面をブラウザで更新（再読込み）しないでください。同じ送信が繰り返されることがあります。この画面には、読み取りだけを行う入口はまだありません。</p>
 </section>
 {{else}}
 <section class="card">
