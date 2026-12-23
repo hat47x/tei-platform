@@ -32,6 +32,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 
 	"tei/internal/database/persistence"
 )
@@ -172,15 +173,172 @@ func CanonicalValue(column Column, raw any) (*string, error) {
 		default:
 			return nil, &SchemaError{Code: "DETAIL_DIGEST_VALUE_TYPE", Message: fmt.Sprintf("a boolean column received %T", raw)}
 		}
-	case persistence.StorageVarchar, persistence.StorageText, persistence.StorageJSON, persistence.StorageDate, persistence.StorageDateTimeTZ:
+	case persistence.StorageVarchar, persistence.StorageText, persistence.StorageJSON, persistence.StorageDate:
 		text, ok := raw.(string)
 		if !ok {
 			return nil, &SchemaError{Code: "DETAIL_DIGEST_VALUE_TYPE", Message: fmt.Sprintf("a %s column received %T", column.Storage, raw)}
 		}
 		return &text, nil
+	case persistence.StorageDateTimeTZ:
+		return canonicalMoment(raw)
 	default:
 		return nil, &SchemaError{Code: "DETAIL_DIGEST_STORAGE_UNSUPPORTED", Message: "storage type " + string(column.Storage) + " has no canonical text"}
 	}
+}
+
+// MomentCanonicalLayout is the one text form a moment is digested as: the instant
+// in UTC with a fixed six-digit fraction of a second and a trailing Z.
+//
+// The digits are fixed rather than trimmed (a decimal trims its trailing zeros)
+// because a moment's precision is part of its type: two instants one microsecond
+// apart must not render the same text, and a text column's lexicographic order
+// must remain the order of the instants.
+const MomentCanonicalLayout = "2006-01-02T15:04:05.000000Z"
+
+// momentFractionDigits is the precision the canonical form keeps: six digits,
+// the precision a PostgreSQL timestamptz holds.
+const momentFractionDigits = 6
+
+// TakesExactText reports whether the canonical form of a declared storage is the
+// EXACT TEXT the column holds, so that a read has to ask the database for that
+// text instead of the value in whatever Go type the provider returns.
+//
+// It is a fact about the canonical form, not about one adapter, so every read
+// that builds a digest asks this one function. Two reads that each decided this
+// privately is how a decimal got cast while a date and a JSON value arrived as
+// their provider types and were refused.
+//
+// A TRUTH is here because its provider types are not one shape: PostgreSQL hands
+// back a bool, which the canonical form takes, while SQLite declares a boolean as
+// an INTEGER and hands back an int64, which it does not. Reading a truth as its
+// text is the shape both providers' values settle from ("true"/"false" and
+// "1"/"0").
+//
+// A moment is NOT here: the canonical form takes a time.Time as well as the text
+// (see canonicalMoment), so reading the column as its own type is correct there
+// and avoids the session TimeZone being baked into the text.
+func TakesExactText(storage persistence.StorageType) bool {
+	switch storage {
+	case persistence.StorageDecimal, persistence.StorageDate, persistence.StorageJSON, persistence.StorageBoolean:
+		return true
+	default:
+		return false
+	}
+}
+
+// canonicalMoment renders a moment as MomentCanonicalLayout.
+//
+// It accepts a time.Time (what a PostgreSQL driver hands back for a timestamptz,
+// in whatever zone the session runs) and the caller's text. Both go through the
+// same function so that one instant has one digest regardless of the zone the
+// session or the caller used, and so no read has to ask the database to render
+// its text (that rendering depends on the session's TimeZone).
+//
+// The original offset is neither kept nor digested: PostgreSQL's timestamptz
+// does not hold it, so keeping it would digest the same instant differently
+// depending on who wrote it. A business need for the offset is a separate
+// attribute to declare, not something this form invents.
+//
+// What is REFUSED, with the reason named in the message:
+//   - text with no zone (2026-11-30 12:00:00, 2026-11-30): the zone would have
+//     to be guessed, and PostgreSQL would guess it from the session instead;
+//   - a fraction of seven or more digits whose digits past the sixth are not
+//     zero: rounding would silently lose a stated difference. A trailing zero
+//     past the sixth digit is accepted and dropped because nothing is lost;
+//   - a leap second (:60), a year outside 0001..9999, a lowercase t or z,
+//     surrounding whitespace, and Go's own time.Time String() form.
+func canonicalMoment(raw any) (*string, error) {
+	var instant time.Time
+	switch value := raw.(type) {
+	case time.Time:
+		instant = value
+	case string:
+		parsed, err := parseMomentText(value)
+		if err != nil {
+			return nil, err
+		}
+		instant = parsed
+	default:
+		return nil, momentRefusal(fmt.Sprintf("received %T; a moment column takes a time.Time or an RFC3339 text with a zone", raw))
+	}
+	instant = instant.UTC()
+	if year := instant.Year(); year < 1 || year > 9999 {
+		return nil, momentRefusal(fmt.Sprintf("the instant's year %d is outside 0001..9999", year))
+	}
+	text := instant.Format(MomentCanonicalLayout)
+	return &text, nil
+}
+
+// parseMomentText reads the caller's RFC3339 text and refuses the forms the
+// canonical moment does not hold. Go's own parser does the actual parsing so this
+// package does not grow a hand-written date parser.
+func parseMomentText(text string) (time.Time, error) {
+	if text == "" {
+		return time.Time{}, momentRefusal("received empty text")
+	}
+	if strings.TrimSpace(text) != text {
+		return time.Time{}, momentRefusal(fmt.Sprintf("%q has surrounding whitespace", text))
+	}
+	if len(text) < len("2006-01-02T15:04:05Z") {
+		return time.Time{}, momentRefusal(fmt.Sprintf("%q is shorter than a moment", text))
+	}
+	// The date and the `T` separator must be spelled exactly: a lowercase `t`
+	// and any other separator are refused rather than normalized, so one dialect
+	// does not become the digest and another the digest of a different spelling.
+	if text[10] != 'T' {
+		return time.Time{}, momentRefusal(fmt.Sprintf("%q does not put an uppercase T between the day and the time (Go's time.Time String form is one of these)", text))
+	}
+	if strings.HasSuffix(text, "z") {
+		return time.Time{}, momentRefusal(fmt.Sprintf("%q ends with a lowercase z", text))
+	}
+	// A leap second cannot be represented as an instant, so it is refused instead
+	// of being carried into the next day.
+	if len(text) > 19 && text[17:19] == "60" {
+		return time.Time{}, momentRefusal(fmt.Sprintf("%q states a leap second", text))
+	}
+	// Refuse a fraction that would have to be rounded, accept one that only adds
+	// zeros past the canonical precision.
+	if trimmed, err := trimMomentFraction(text); err != nil {
+		return time.Time{}, err
+	} else {
+		text = trimmed
+	}
+	instant, err := time.Parse(time.RFC3339Nano, text)
+	if err != nil {
+		return time.Time{}, momentRefusal(fmt.Sprintf("%q is not an RFC3339 instant with a zone: %v", text, err))
+	}
+	return instant, nil
+}
+
+// trimMomentFraction drops digits past the canonical precision when they are all
+// zero, and refuses the text when they are not.
+func trimMomentFraction(text string) (string, error) {
+	dot := strings.IndexByte(text[19:], '.')
+	if dot < 0 {
+		return text, nil
+	}
+	dot += 19
+	end := dot + 1
+	for end < len(text) && text[end] >= '0' && text[end] <= '9' {
+		end++
+	}
+	digits := text[dot+1 : end]
+	if len(digits) <= momentFractionDigits {
+		return text, nil
+	}
+	for _, digit := range digits[momentFractionDigits:] {
+		if digit != '0' {
+			return "", momentRefusal(fmt.Sprintf("%q states more than %d digits of a second and would have to round the %q", text, momentFractionDigits, string(digit)))
+		}
+	}
+	return text[:dot+1+momentFractionDigits] + text[end:], nil
+}
+
+// momentRefusal names one refused moment text. The code is the existing value-type
+// code: a moment that cannot be given a canonical text is a value of the wrong
+// shape for its declared storage, and the message says which shape was wrong.
+func momentRefusal(reason string) error {
+	return &SchemaError{Code: "DETAIL_DIGEST_VALUE_TYPE", Message: "a moment column " + reason}
 }
 
 // canonicalDecimal renders a decimal as the canonical text of its value: no
