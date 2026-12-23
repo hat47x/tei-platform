@@ -104,6 +104,16 @@ func main() {
 		}
 		return
 	}
+	if command == "relation-query" {
+		code, err := runRelationQueryCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "model" {
 		code, err := runModelCommand(os.Args[2:], os.Stdout)
 		if err != nil {
@@ -2631,11 +2641,6 @@ func main() {
 	case "index":
 		validateOrExit(w)
 		writeJSON(index.Build(w))
-	case "relation-query":
-		if err := runRelationQueryCommand(os.Args[2:], os.Stdout); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
 	default:
 		flag.Usage()
 		os.Exit(2)
