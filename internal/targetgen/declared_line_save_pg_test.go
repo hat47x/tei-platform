@@ -436,12 +436,12 @@ func readLineFromApp(t *testing.T, addr, want string) (price, version string, ke
 	return price, version, keys
 }
 
-// No existing mechanism restricts a one-line save to the lines of one order:
-// the Store addresses a row by its primary key alone. This test names the
-// unmet condition instead of passing without it.
-func TestTheDeclaredLineSaveRefusesALineOutsideTheOrder(t *testing.T) {
-	t.Skip("unmet: no declared or existing mechanism scopes the save to order 1001; key 4 (order 1002) would be saved with a matching precondition")
-}
+// A line outside the order is not refused by this package: the Store addresses a
+// row by its primary key alone. The normally started Host refuses it before the
+// Command runs, and TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp
+// (tools/reference-first-web-target) observes that through the generated
+// application: key 4 of order 1002 answers 403 TARGET_OUT_OF_SCOPE and no row
+// changes.
 
 // openIndependentConnection opens a connection the executor and the generated
 // binary do not share, for reading the stored rows back.
