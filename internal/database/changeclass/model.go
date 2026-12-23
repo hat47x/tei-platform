@@ -148,8 +148,12 @@ type ConstraintRowCounts struct {
 	Table           string   `json:"table"`
 	Columns         []string `json:"columns,omitempty"`
 	ReferencedTable string   `json:"referencedTable,omitempty"`
-	Observed        bool     `json:"observed"`
-	Reason          string   `json:"reason,omitempty"`
+	// BeforeColumns is, for a primary-key replacement or removal, the key the
+	// provider observed as the existing one. Counts taken for another old key
+	// do not answer the change.
+	BeforeColumns []string `json:"beforeColumns,omitempty"`
+	Observed      bool     `json:"observed"`
+	Reason        string   `json:"reason,omitempty"`
 	// DuplicateRows counts rows whose key repeats, MissingReferenceRows counts
 	// foreign-key rows with no referenced row, and NullKeyRows counts rows
 	// with a NULL in a primary-key column.
@@ -181,6 +185,7 @@ func (c ConstraintRowCounts) identity() string {
 		strings.TrimSpace(c.Kind), normalizedName(c.Table),
 		strings.Join(normalizedNames(c.Columns), "\x1f"),
 		normalizedName(c.ReferencedTable),
+		strings.Join(normalizedNames(c.BeforeColumns), "\x1f"),
 		strings.TrimSpace(c.RenameKind), strings.TrimSpace(c.BeforeName), strings.TrimSpace(c.NewName),
 	}, "\x1e")
 }

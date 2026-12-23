@@ -1,6 +1,7 @@
 package changeclass_test
 
 import (
+	"strings"
 	"testing"
 
 	"tei/internal/database/changeclass"
@@ -77,6 +78,7 @@ func TestPrimaryKeyReplacementIsJudgedByObservedRows(t *testing.T) {
 					observation.Kind = "primary-key-replace"
 					observation.Table = "public.order_lines"
 					observation.Columns = key.after
+					observation.BeforeColumns = key.before
 					facts.ConstraintData = []changeclass.ConstraintRowCounts{observation}
 				}
 
@@ -91,6 +93,9 @@ func TestPrimaryKeyReplacementIsJudgedByObservedRows(t *testing.T) {
 				}
 				if assessment.Evidence != tc.evidence {
 					t.Errorf("evidence=%q want %q", assessment.Evidence, tc.evidence)
+				}
+				if !strings.Contains(assessment.Reason, "replacing the primary key") {
+					t.Errorf("reason=%q does not say the key is replaced", assessment.Reason)
 				}
 				if assessment.ObservedRows != tc.rows || assessment.ObservedRowsKnown != tc.known {
 					t.Errorf("observedRows=%d known=%v want %d %v", assessment.ObservedRows, assessment.ObservedRowsKnown, tc.rows, tc.known)
@@ -108,5 +113,43 @@ func TestPrimaryKeyReplacementIsJudgedByObservedRows(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// 件数は、同じ旧キーから同じ新キーへの置換を数えた観測だけが答えになる。旧キー
+// が違う観測、旧キーを述べない観測は、この変更の観測ではない。
+func TestPrimaryKeyReplacementUsesOnlyTheObservationOfTheSameOldKey(t *testing.T) {
+	observed := func(before []string, duplicates int64) changeclass.ConstraintRowCounts {
+		return changeclass.ConstraintRowCounts{
+			Kind: "primary-key-replace", Table: "public.order_lines",
+			Columns: []string{"line_no"}, BeforeColumns: before,
+			Observed: true, DuplicateRows: duplicates,
+		}
+	}
+	matching := []string{"order_no", "line_no"}
+	other := []string{"other_no", "line_no"}
+	cases := map[string]struct {
+		observations []changeclass.ConstraintRowCounts
+		data         changeclass.DataMigration
+		rows         int64
+		known        bool
+	}{
+		"same old key, clean":      {[]changeclass.ConstraintRowCounts{observed(matching, 0)}, changeclass.DataMigrationNotRequired, 0, true},
+		"same old key, duplicates": {[]changeclass.ConstraintRowCounts{observed(matching, 2)}, changeclass.DataMigrationRequired, 2, true},
+		"another old key":          {[]changeclass.ConstraintRowCounts{observed(other, 0)}, changeclass.DataMigrationUndetermined, 0, false},
+		"old key in another order": {[]changeclass.ConstraintRowCounts{observed([]string{"line_no", "order_no"}, 0)}, changeclass.DataMigrationUndetermined, 0, false},
+		"old key not stated":       {[]changeclass.ConstraintRowCounts{observed(nil, 0)}, changeclass.DataMigrationUndetermined, 0, false},
+		"both, matching first":     {[]changeclass.ConstraintRowCounts{observed(matching, 2), observed(other, 0)}, changeclass.DataMigrationRequired, 2, true},
+		"both, matching last":      {[]changeclass.ConstraintRowCounts{observed(other, 0), observed(matching, 2)}, changeclass.DataMigrationRequired, 2, true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			diff := orderLineKeyDiff(t, matching, []string{"line_no"})
+			assessment := singleAssessment(t, changeclass.Classify(diff, changeclass.Facts{ConstraintData: tc.observations}))
+			if assessment.DataMigration != tc.data || assessment.ObservedRows != tc.rows || assessment.ObservedRowsKnown != tc.known {
+				t.Fatalf("dataMigration=%q rows=%d known=%v, want %q %d %v",
+					assessment.DataMigration, assessment.ObservedRows, assessment.ObservedRowsKnown, tc.data, tc.rows, tc.known)
+			}
+		})
 	}
 }
