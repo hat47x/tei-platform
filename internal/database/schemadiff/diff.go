@@ -180,6 +180,11 @@ func diffTable(name string, desired, actual physical.Table) ([]Change, []Unresol
 	for _, n := range names {
 		d, dok := dc[n]
 		a, aok := ac[n]
+		// A bare varchar states no length, so a length the database has is not a
+		// difference, and no other change of the column may drop it.
+		if dok && aok && norm(d.PhysicalType) == "pg_catalog.varchar" && strings.HasPrefix(norm(a.PhysicalType), "pg_catalog.varchar(") {
+			d.PhysicalType = a.PhysicalType
+		}
 		switch {
 		case dok && !aok:
 			cc := d
