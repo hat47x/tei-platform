@@ -125,3 +125,34 @@ func TestARefusedMomentNamesTheReason(t *testing.T) {
 		t.Fatalf("an int was accepted as a moment")
 	}
 }
+
+// Review #2 on #9009: the typed and text arms must refuse the same silent loss
+// and the parser must not accept a comma fraction, an out-of-range offset, or
+// a year that only becomes 0001 after the UTC conversion.
+func TestMomentRefusesRoundingAndOutOfRangeInput(t *testing.T) {
+	refused := map[string]any{
+		"time.Time with 100ns":  time.Date(2026, 11, 30, 12, 0, 0, 100, time.UTC),
+		"comma fraction":        "2026-11-30T12:00:00,0000001Z",
+		"offset +24:00":         "2026-11-30T12:00:00+24:00",
+		"offset minute 60":      "2026-11-30T12:00:00+00:60",
+		"input year 0000":       "0000-12-31T23:00:00-02:00",
+	}
+	for name, raw := range refused {
+		if _, err := CanonicalValue(momentColumn(), raw); err == nil {
+			t.Fatalf("%s (%#v) was accepted; it would be rounded or misread", name, raw)
+		}
+	}
+
+	// Controls: a whole microsecond in time.Time and a valid boundary offset
+	// remain acceptable; this is not a blanket refusal.
+	ok := map[string]any{
+		"time.Time one microsecond": time.Date(2026, 11, 30, 12, 0, 0, 1000, time.UTC),
+		"offset +23:59":             "2026-11-30T12:00:00+23:59",
+	}
+	for name, raw := range ok {
+		canonical, err := CanonicalValue(momentColumn(), raw)
+		if err != nil || canonical == nil {
+			t.Fatalf("%s was refused: %v", name, err)
+		}
+	}
+}

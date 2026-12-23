@@ -265,6 +265,12 @@ func canonicalMoment(raw any) (*string, error) {
 	if year := instant.Year(); year < 1 || year > 9999 {
 		return nil, momentRefusal(fmt.Sprintf("the instant's year %d is outside 0001..9999", year))
 	}
+	// A time.Time may carry a nanosecond the six-digit canonical text cannot
+	// keep. The text arm refuses such a value; the typed arm must not round it
+	// silently. PostgreSQL's timestamptz never produces sub-microsecond digits.
+	if instant.Nanosecond()%1000 != 0 {
+		return nil, momentRefusal(fmt.Sprintf("the instant has %d nanoseconds; only whole microseconds can be written in the canonical text", instant.Nanosecond()))
+	}
 	text := instant.Format(MomentCanonicalLayout)
 	return &text, nil
 }
@@ -281,6 +287,20 @@ func parseMomentText(text string) (time.Time, error) {
 	}
 	if len(text) < len("2006-01-02T15:04:05Z") {
 		return time.Time{}, momentRefusal(fmt.Sprintf("%q is shorter than a moment", text))
+	}
+	// The digits and separators are checked at their fixed positions so another
+	// spelling cannot become the same digest through Go's lenient parser
+	// (it accepts a comma before a fraction, and offsets like +24:00 or +00:60).
+	for _, pos := range []int{0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18} {
+		if text[pos] < '0' || text[pos] > '9' {
+			return time.Time{}, momentRefusal(fmt.Sprintf("%q is not YYYY-MM-DDTHH:MM:SS with ASCII digits at the fixed positions", text))
+		}
+	}
+	if text[4] != '-' || text[7] != '-' || text[13] != ':' || text[16] != ':' {
+		return time.Time{}, momentRefusal(fmt.Sprintf("%q does not use the fixed YYYY-MM-DDTHH:MM:SS separators", text))
+	}
+	if year, err := strconv.Atoi(text[:4]); err != nil || year < 1 || year > 9999 {
+		return time.Time{}, momentRefusal(fmt.Sprintf("%q states a year outside 0001..9999", text))
 	}
 	// The date and the `T` separator must be spelled exactly: a lowercase `t`
 	// and any other separator are refused rather than normalized, so one dialect
@@ -303,11 +323,45 @@ func parseMomentText(text string) (time.Time, error) {
 	} else {
 		text = trimmed
 	}
+	if len(text) > 19 && text[19] != '.' && text[19] != 'Z' && text[19] != '+' && text[19] != '-' {
+		return time.Time{}, momentRefusal(fmt.Sprintf("%q uses %q after the seconds; a fraction needs a dot", text, string(text[19])))
+	}
+	if err := checkMomentOffset(text); err != nil {
+		return time.Time{}, err
+	}
 	instant, err := time.Parse(time.RFC3339Nano, text)
 	if err != nil {
 		return time.Time{}, momentRefusal(fmt.Sprintf("%q is not an RFC3339 instant with a zone: %v", text, err))
 	}
 	return instant, nil
+}
+
+// checkMomentOffset refuses an offset outside the RFC3339 grammar's range.
+// Go's parser accepts +24:00 and +00:60, which would name a different zone
+// instant than the text appears to state.
+func checkMomentOffset(text string) error {
+	if strings.HasSuffix(text, "Z") {
+		return nil
+	}
+	relative := strings.LastIndexAny(text[19:], "+-")
+	if relative < 0 {
+		return momentRefusal(fmt.Sprintf("%q has no zone", text))
+	}
+	zone := text[19+relative:]
+	if len(zone) != 6 || zone[3] != ':' {
+		return momentRefusal(fmt.Sprintf("%q has a malformed offset %q", text, zone))
+	}
+	for _, pos := range []int{1, 2, 4, 5} {
+		if zone[pos] < '0' || zone[pos] > '9' {
+			return momentRefusal(fmt.Sprintf("%q has a non-ASCII offset %q", text, zone))
+		}
+	}
+	hours, _ := strconv.Atoi(zone[1:3])
+	minutes, _ := strconv.Atoi(zone[4:6])
+	if hours > 23 || minutes > 59 {
+		return momentRefusal(fmt.Sprintf("%q has an offset outside 00:00..23:59: %q", text, zone))
+	}
+	return nil
 }
 
 // trimMomentFraction drops digits past the canonical precision when they are all
