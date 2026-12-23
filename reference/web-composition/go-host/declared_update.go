@@ -348,11 +348,12 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		if code == "" {
 			code, status = "COMMAND_FAILED", http.StatusInternalServerError
 		}
-		// A technical failure carries the driver's text: the connection, the SQL
-		// state, a trigger's message. That belongs in the Host's log.
-		if code != "TARGET_PERMISSION_UNAVAILABLE" && !failure.IsBusinessRejection(err) {
+		// A technical failure and a save's own error carry the driver's text: the
+		// connection, a constraint, a trigger's message. That belongs in the log.
+		var save *saveunit.SaveError
+		if code != "TARGET_PERMISSION_UNAVAILABLE" && (errors.As(err, &save) || !failure.IsBusinessRejection(err)) {
 			log.Printf("declared update failed: %v", err)
-			message = "the update failed; the Host's log has the reason"
+			message = "the update was not saved; the Host's log has the reason"
 		}
 		reply(status, DeclaredUpdateAnswer{Status: "rejected", Code: code, Message: message})
 	}
