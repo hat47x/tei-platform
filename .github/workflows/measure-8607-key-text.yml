@@ -1,5 +1,5 @@
 # Measurement only (#8607). Runs on this proposal branch and nowhere else; it is
-# not meant to be merged. The same tests run on main and on the #8920 head.
+# not meant to be merged. The tests run on the #9358 head.
 name: measure 8607 key text
 on:
   push:
@@ -14,10 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: main
-            ref: a1a969526a0d54888239a57c691a35a12a46864b
-          - name: pr8920
-            ref: 7f13cf8c3d03423182ac5ccce701cdae5d81caf5
+          - name: pr9358
+            ref: 91a5e89a3f75495bd398826bfa66a469db833ee0
     name: measure (${{ matrix.name }})
     services:
       postgres:
