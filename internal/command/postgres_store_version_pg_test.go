@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
@@ -26,6 +27,7 @@ const (
 	versionTestUpdate      = core.CanonicalID("sales.update_order_status")
 	versionTestCancel      = core.CanonicalID("sales.cancel_order_status")
 	versionTestCreate      = core.CanonicalID("sales.create_order_versioned")
+	versionTestDelete      = core.CanonicalID("sales.delete_order_versioned")
 )
 
 // TestCommandVersionAndStatePreconditionsReachRealPostgres exercises the
@@ -130,7 +132,7 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 		Executor:   PostgresDataExecutor{World: world, Store: store},
 		UnitOfWork: &MemoryUnitOfWork{},
 		Periods:    periods,
-		Authorizer: AllowListAuthorizer{versionTestUpdate, versionTestCancel, versionTestCreate},
+		Authorizer: AllowListAuthorizer{versionTestUpdate, versionTestCancel, versionTestCreate, versionTestDelete},
 		Recorder:   nil,
 	}
 	invoker.DurableStore = true
@@ -411,6 +413,132 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 		}
 	})
 
+	// Rows 9011 to 9015 belong to the delete cases only.
+	if _, err := writeDB.ExecContext(ctx, `insert into public.versioned_orders
+		(order_id, status, order_date, payment_instruction, revision) values
+		(9011, 'open', '2026-12-07', null, 4),
+		(9012, 'open', '2026-12-07', 'PAY-9012', 4),
+		(9013, 'open', '2026-12-07', null, 4),
+		(9014, 'open', '2026-12-07', null, 4),
+		(9015, 'open', '2026-12-07', null, 4)`); err != nil {
+		t.Fatalf("seed the delete rows: %v", err)
+	}
+	allOrders := func() string {
+		t.Helper()
+		var rows string
+		if err := readDB.QueryRowContext(ctx, `select coalesce(string_agg(order_id::text || ':' || status || ':' ||
+			coalesce(payment_instruction, 'NULL') || ':' || revision::text, ',' order by order_id), '')
+			from public.versioned_orders`).Scan(&rows); err != nil {
+			t.Fatalf("independent read of all orders: %v", err)
+		}
+		return rows
+	}
+	remove := func(by Invoker, state map[string]*string, inputs ...string) error {
+		request := Request{Application: versionTestApplication, Pattern: versionTestPattern,
+			Capability: versionTestDelete, Inputs: map[string]string{}, ExpectedState: state}
+		for i := 0; i < len(inputs); i += 2 {
+			request.Inputs[inputs[i]] = inputs[i+1]
+		}
+		_, err := by.Invoke(ctx, request)
+		return err
+	}
+	if _, err := writeDB.ExecContext(ctx, `update public.versioned_orders
+		set status = 'changed-by-another', revision = 5 where order_id = 9011`); err != nil {
+		t.Fatalf("advance 9011 as another actor: %v", err)
+	}
+	deniedDelete := invoker
+	deniedDelete.Authorizer = AllowListAuthorizer{versionTestUpdate}
+	isConflict := func(err error) bool {
+		var conflict *saveunit.ExpectedStateConflict
+		return errors.As(err, &conflict)
+	}
+	hasCode := func(code string) func(error) bool {
+		return func(err error) bool {
+			var execution *ExecutionError
+			return errors.As(err, &execution) && execution.Code == code
+		}
+	}
+	for _, refusal := range []struct {
+		name   string
+		by     Invoker
+		state  map[string]*string
+		inputs []string
+		want   func(error) bool
+	}{
+		{"the version read before another actor's change", invoker, nil, []string{"order_id", "9011", "expected_version", "4"}, isConflict},
+		{"a value that is no longer stored", invoker, nil, []string{"order_id", "9011", "expected_version", "5", "expected:status", "open"}, isConflict},
+		{"an instruction expected NULL that is present", invoker, map[string]*string{"payment_instruction": nil},
+			[]string{"order_id", "9012", "expected_version", "4"}, isConflict},
+		{"a versioned row that does not exist", invoker, nil, []string{"order_id", "9099", "expected_version", "4"}, func(err error) bool {
+			var conflict *saveunit.ExpectedStateConflict
+			return errors.As(err, &conflict) && conflict.Missing
+		}},
+		{"the key alone", invoker, nil, []string{"order_id", "9012"}, hasCode("INVALID_COMMAND_INPUT")},
+		{"a value without the version", invoker, nil, []string{"order_id", "9012", "expected:status", "open"}, hasCode("INVALID_COMMAND_INPUT")},
+		{"a version that is not a counter", invoker, nil, []string{"order_id", "9012", "expected_version", "four"}, hasCode("INVALID_COMMAND_INPUT")},
+		{"an actor without permission", deniedDelete, nil, []string{"order_id", "9012", "expected_version", "4"}, hasCode("COMMAND_UNAUTHORIZED")},
+	} {
+		t.Run("a delete is refused and removes nothing: "+refusal.name, func(t *testing.T) {
+			before := allOrders()
+			if err := remove(refusal.by, refusal.state, refusal.inputs...); !refusal.want(err) {
+				t.Fatalf("err=%v", err)
+			}
+			if after := allOrders(); after != before {
+				t.Fatalf("a refused delete changed the table:\nbefore %s\nafter  %s", before, after)
+			}
+		})
+	}
+	for _, accepted := range []struct {
+		name, row string
+		state     map[string]*string
+		inputs    []string
+	}{
+		{"the current version", "9012:open:PAY-9012:4", nil, []string{"order_id", "9012", "expected_version", "4"}},
+		{"the current version and a NULL instruction", "9013:open:NULL:4", map[string]*string{"payment_instruction": nil},
+			[]string{"order_id", "9013", "expected_version", "4"}},
+		{"the version read after another actor's change", "9011:changed-by-another:NULL:5", nil, []string{"order_id", "9011", "expected_version", "5"}},
+	} {
+		t.Run("a delete removes only its row: "+accepted.name, func(t *testing.T) {
+			before := allOrders()
+			if err := remove(invoker, accepted.state, accepted.inputs...); err != nil {
+				t.Fatalf("the delete failed: %v", err)
+			}
+			want := strings.Replace(","+before, ","+accepted.row, "", 1)
+			if after := "," + allOrders(); after != want || len(want) == len(before)+1 {
+				t.Fatalf("rows after the delete:\nwant %s\ngot  %s", want, after)
+			}
+		})
+	}
+	t.Run("a delete that waits for another actor's update compares the committed version", func(t *testing.T) {
+		tx, err := writeDB.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		if _, err := tx.ExecContext(ctx, `update public.versioned_orders set revision = 5 where order_id = 9014`); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- remove(invoker, nil, "order_id", "9014", "expected_version", "4") }()
+		waiting := false
+		for i := 0; i < 200 && !waiting; i++ {
+			if err := readDB.QueryRowContext(ctx, `select exists(select 1 from pg_stat_activity
+				where datname = current_database() and wait_event_type = 'Lock' and query like 'delete from %versioned_orders%')`).Scan(&waiting); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; !waiting || !isConflict(err) {
+			t.Fatalf("waiting=%v err=%v, want a delete that waited and then conflicted", waiting, err)
+		}
+		if _, _, _, revision := readOrder(9014); revision != 5 {
+			t.Fatalf("9014 revision=%d, want the other actor's 5", revision)
+		}
+	})
+
 	// The rows other than the target remain at their seed values. This is the
 	// independent observation the final report relies on, not an in-test
 	// comparison of expected values.
@@ -478,6 +606,12 @@ capability create_order_versioned {
     outcome created sales.order
     effect create sales.order
 }
+
+capability delete_order_versioned {
+    input order_id std.identifier
+    outcome deleted sales.order
+    effect delete sales.order
+}
 `)...)
 	if err := os.WriteFile(semanticPath, semantic, 0o644); err != nil {
 		t.Fatalf("write the semantic source: %v", err)
@@ -521,6 +655,9 @@ capability create_order_versioned {
 		"            input order_id sales.order.order_id\n" +
 		"            input status sales.order.status\n" +
 		"            input order_date sales.order.order_date\n" +
+		"        }\n" +
+		"        command sales.delete_order_versioned {\n" +
+		"            input order_id sales.order.order_id\n" +
 		"        }\n" +
 		"    }\n" +
 		"}\n"

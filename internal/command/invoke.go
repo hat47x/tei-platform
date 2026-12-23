@@ -20,13 +20,13 @@ type Request struct {
 	Inputs      map[string]string `json:"inputs,omitempty"`
 	// ExpectedStateは、変更の前提として呼出し側が読んだ属性値である。
 	// キーは属性の完全IDまたは一意な局所名、値は読んだ値で、nilはSQL NULLを
-	// 期待する。変更欄（Inputs・Rows）とは別に持ち、書込みと同じUPDATE条件へ
-	// 運ぶ。マップがnilなら前提を述べていない。空文字は値でありNULLではない。
+	// 期待する。変更欄（Inputs・Rows）とは別に持ち、書込みと同じUPDATEまたは
+	// DELETEの条件へ運ぶ。マップがnilなら前提を述べていない。空文字は値でありNULLではない。
 	ExpectedState map[string]*string `json:"expectedState,omitempty"`
 	// ExpectedVersionは、呼出し側が読んだ業務版である。対応する永続化
 	// マッピングが版列を宣言している更新で必須であり、ストアは旧版の比較と
 	// 次版の書込みを同じUPDATE文で行う。nilは「版を述べていない」であり、
-	// 版列を持つDataでは任意一致として扱わない。
+	// 版列を持つDataでは任意一致として扱わず、更新も削除も拒否する。
 	ExpectedVersion *string `json:"expectedVersion,omitempty"`
 	// Rowsは、親1件に明細行が付く保存（save_collection）の明細行である。
 	// 一つの map が一行を表し、キーは属性の局所名（"line_no" など）、値は
