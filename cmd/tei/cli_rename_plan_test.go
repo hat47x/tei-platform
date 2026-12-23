@@ -97,8 +97,9 @@ func TestRenamePlanApplyWritesAndKeepsTheRuleName(t *testing.T) {
 		t.Fatalf("the declaration was not renamed: %s", declaration)
 	}
 	usage := readRenameFile(t, root, "semantic/sales/validation.tei")
-	if !strings.Contains(usage, "attribute amount") {
-		t.Fatalf("the use was not renamed: %s", usage)
+	// The use keeps its qualifier; a bare `attribute amount` would not parse.
+	if !strings.Contains(usage, "attribute sales.order.amount\n") {
+		t.Fatalf("the use was not renamed with its qualifier kept: %s", usage)
 	}
 	if !strings.Contains(usage, "quantity_positive") {
 		t.Fatalf("the rule's own name was touched: %s", usage)
