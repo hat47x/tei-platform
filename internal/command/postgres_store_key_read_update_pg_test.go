@@ -47,9 +47,9 @@ func threePartKeyWorld(order ...string) ir.World {
 		if name == "line" {
 			storage = persistence.StorageInt64
 		}
-		attributes = append(attributes, semantic.Attribute{ID: id(name), Symbol: core.LocalName(name), TypeRef: "std.identifier", Required: true})
+		attributes = append(attributes, semantic.Attribute{ID: id(name), Symbol: name, TypeRef: "std.identifier", Required: true})
 		columns = append(columns, persistence.ColumnMapping{Attribute: id(name), Column: name, Storage: storage, Nullability: persistence.Required})
-		params = append(params, semantic.Parameter{Name: name, Type: "std.identifier"})
+		params = append(params, semantic.Parameter{Name: core.LocalName(name), Type: "std.identifier"})
 		inputs = append(inputs, application.CommandInputBinding{Name: name, Attribute: id(name)})
 	}
 	world := ir.World{
