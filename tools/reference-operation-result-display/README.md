@@ -114,6 +114,20 @@ target has started, the older reread stays stale and changes neither display.
 If it cannot identify the fresh screen, it leaves the display alone and
 reports `confirmed-reread-failed`. No path turns either case into a resend.
 
+The real generated multi-operation screen is exercised with two named
+operations on the same order-line key and row version. Each operation has its
+own route and form; the test holds both POST answers to reverse when the page
+receives them. When the newer-started conflict answer arrives first, the late
+older `applied` answer is `stale`, its later GET does not change the displayed
+row/version or the other operation, and the newer result remains current.
+When the older success finishes first, its successful reread updates the
+selected row and the submitted form's version; a later newer conflict result
+becomes current without reverting that display. A success whose reread GET is
+`503` stays `confirmed-reread-failed` when a later newer conflict arrives.
+Another complete key has its own ordering boundary, and re-selecting the same
+row loads a fresh page with both forms at the new version and no result or
+extra POST.
+
 `reread` is the caller's separate read observation. On `applied` with a failed
 read the write stays `applied-confirmed` and the existing display is
 `confirmed-reread-failed`; on `unknown` it stays `outcome-unknown` with
