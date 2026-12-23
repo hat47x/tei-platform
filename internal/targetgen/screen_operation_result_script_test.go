@@ -99,7 +99,7 @@ func TestGeneratedScreenOperationResultClassificationMatchesTheAdapterVocabulary
 		Category: "known-rejection", Write: "not-applied-confirmed", Display: rejectText,
 		Action: "check-input", Resend: "never",
 	}
-	storedValueRejection := screenOperationJSView{
+	resentRejection := screenOperationJSView{
 		Category: "known-rejection", Write: "not-established",
 		Display: "拒否: この応答の処理では書き込んでいません。ただし、通信の再送により、先に届いた同じ操作が書き込んだ可能性があります。",
 		Action:  "check-input", Resend: "never",
@@ -125,9 +125,9 @@ func TestGeneratedScreenOperationResultClassificationMatchesTheAdapterVocabulary
 		{name: "rejected timeout", answer: screenOperationJSAnswer{Status: "rejected", Code: "TIMEOUT"}, want: failed},
 		{name: "rejected effect unknown", answer: screenOperationJSAnswer{Status: "rejected", Code: "COMMAND_EFFECT_UNKNOWN"}, want: unknown},
 		{name: "rejected partial success reread failed", answer: screenOperationJSAnswer{Status: "rejected", Code: "PROVIDER_PARTIAL"}, rereadFailed: true, want: func() screenOperationJSView { v := unknown; v.RereadFailed = true; return v }()},
-		{name: "rejected guard expectation conflict", answer: screenOperationJSAnswer{Status: "rejected", Code: "TRANSITION_GUARD_EXPECTATION_CONFLICT"}, want: storedValueRejection},
+		{name: "rejected guard expectation conflict", answer: screenOperationJSAnswer{Status: "rejected", Code: "TRANSITION_GUARD_EXPECTATION_CONFLICT"}, want: resentRejection},
 		{name: "rejected invalid request", answer: screenOperationJSAnswer{Status: "rejected", Code: "INVALID_REQUEST"}, want: knownRejection},
-		{name: "rejected stale workspace", answer: screenOperationJSAnswer{Status: "rejected", Code: "STALE_WORKSPACE_REVISION", Conflict: "workspace-revision"}, want: knownRejection},
+		{name: "rejected stale workspace", answer: screenOperationJSAnswer{Status: "rejected", Code: "STALE_WORKSPACE_REVISION", Conflict: "workspace-revision"}, want: resentRejection},
 		{name: "rejected without code", answer: screenOperationJSAnswer{Status: "rejected"}, want: unknown},
 		{name: "unknown status", answer: screenOperationJSAnswer{Status: "unknown", Code: "HOST_OUTCOME_UNKNOWN"}, want: unknown},
 		{name: "unrecognised status is unknown", answer: screenOperationJSAnswer{Status: "something-new"}, want: unknown},

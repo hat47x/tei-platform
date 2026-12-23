@@ -195,13 +195,12 @@ var screenOperationPreWriteCodes = [
 
 // A browser may send one fetch twice: when a reused connection closes before
 // the answer, it repeats the POST and the script sees only the second answer.
-// The first may have written, so a refusal decided from stored values does not
-// establish here that the operation wrote nothing. A refusal decided from the
-// request alone would have refused the first one as well.
-var screenOperationStoredValueCodes = [
-  "TRANSITION_GUARD_UNRESOLVED", "TRANSITION_GUARD_NOT_SATISFIED", "TRANSITION_GUARD_UNDECIDED",
-  "TRANSITION_GUARD_EXPECTATION_CONFLICT", "TARGET_OUT_OF_SCOPE",
-  "COMMAND_PERIOD_SCOPE_UNKNOWN", "COMMAND_PERIOD_CORRECTION_REQUIRED", "COMMAND_PERIOD_CLOSED"
+// The first may have written. Only a refusal decided from the request and the
+// declaration alone would have refused the first one as well; any other one,
+// including a code added later, does not establish that nothing was written.
+var screenOperationRequestOnlyCodes = [
+  "METHOD_NOT_ALLOWED", "INVALID_REQUEST", "KEY_INCOMPLETE", "NOTHING_TO_SET", "PRECONDITION_REQUIRED",
+  "TRANSITION_TARGET_FIXED", "TRANSITION_SOURCE_MISMATCH", "WORKSPACE_REVISION_REQUIRED", "INVALID_COMMAND_INPUT"
 ];
 
 function screenOperationClassify(answer, rereadFailed) {
@@ -227,11 +226,12 @@ function screenOperationClassify(answer, rereadFailed) {
   }
   view = screenOperationViewCopy(view);
   if (view.category === "known-conflict" ||
-      (view.category === "known-rejection" && screenOperationStoredValueCodes.indexOf(code) !== -1)) {
+      (view.category === "known-rejection" && screenOperationRequestOnlyCodes.indexOf(code) === -1)) {
     view.write = "not-established";
     view.display = (view.category === "known-conflict" ? "既知の競合: " : "拒否: ") +
       "この応答の処理では書き込んでいません。ただし、通信の再送により、先に届いた同じ操作が書き込んだ可能性があります。";
-    view.nextAction = "対象を読み直して現在の内容を確認してください。必要な場合だけ、改めて明示的に操作してください。";
+    view.nextAction = (view.category === "known-rejection" ? "入力または権限を確認してください。" : "") +
+      "対象を読み直して現在の内容を確認してください。必要な場合だけ、改めて明示的に操作してください。";
   }
   if (rereadFailed) {
     if (view.category === "confirmed") {
