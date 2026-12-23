@@ -1,0 +1,72 @@
+# Measurement only (#8607). Runs on this proposal branch and nowhere else; it is
+# not meant to be merged. The same tests run on main and on the #8920 head.
+name: measure 8607 key text
+on:
+  push:
+    branches: ['proposal/8607-key-text-counterexample-20261223']
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: main
+            ref: a1a969526a0d54888239a57c691a35a12a46864b
+          - name: pr8920
+            ref: 7f13cf8c3d03423182ac5ccce701cdae5d81caf5
+    name: measure (${{ matrix.name }})
+    services:
+      postgres:
+        image: postgres:17.4-alpine
+        env:
+          POSTGRES_USER: tei
+          POSTGRES_PASSWORD: tei_integration_only
+          POSTGRES_DB: tei_command_pg_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tei -d tei_command_pg_e2e"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      GOTOOLCHAIN: local
+      TEI_COMMAND_STORE_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_command_pg_e2e?sslmode=disable
+      TEI_COMMAND_STORE_PG_CONFIRM_ISOLATED: tei_command_pg_e2e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          path: tests
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.ref }}
+          path: product
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: product/go.mod
+          check-latest: false
+          cache: false
+      - name: run
+        shell: bash
+        run: |
+          set -uo pipefail
+          cp tests/internal/command/postgres_store_{composite_key_text,key_read_update,shared_key}_pg_test.go product/internal/command/
+          cd product
+          go vet ./internal/command 2>&1 | tee "$RUNNER_TEMP/vet.log"
+          go test -count=1 -v -timeout 10m -run '^TestAKeyAddressesTheSameRowForReadAndSave$|^TestAnOperationOnASharedKeyDoesNotChangeTwoRows$' ./internal/command > "$RUNNER_TEMP/test.log" 2>&1
+          code=$?
+          {
+            echo "HEAD $(git rev-parse HEAD) exit $code"
+            echo '```text'
+            head -c 6000 "$RUNNER_TEMP/vet.log"
+            echo "PASS $(grep -c -- '--- PASS' "$RUNNER_TEMP/test.log") FAIL $(grep -c -- '--- FAIL' "$RUNNER_TEMP/test.log") SKIP $(grep -c -- '--- SKIP' "$RUNNER_TEMP/test.log")"
+            grep -a -E 'OBS\||--- FAIL|panic|\[build failed\]|^#|\.go:[0-9]+:[0-9]+:' "$RUNNER_TEMP/test.log" | sed -E 's/^ +[a-z_]+_test\.go:[0-9]+: //' | cut -c1-330
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit $code
