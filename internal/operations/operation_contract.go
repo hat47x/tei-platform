@@ -53,6 +53,10 @@ type OperationContract struct {
 	// field would read like "everything may change"). A transition's fixed
 	// state remains in this scope because the operation writes it, and is also
 	// named in FixedInputs so the caller's request does not offer it.
+	// For an operation whose command Pattern declares input bindings, the
+	// scope also keeps only attributes the bound Capability can supply (plus
+	// the server-fixed transition target). A Database Contract write that this
+	// Capability cannot name is not this operation's request field.
 	UpdateScope *UpdateScope `json:"updateScope,omitempty"`
 	// FixedInputs are the inputs bound by the server rather than supplied by
 	// the caller. They remain inside UpdateScope because the operation really
@@ -351,6 +355,11 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 	}
 	if operation.Kind == "update" {
 		out.UpdateScope = updateScopeFor(world, applicationID, data, mapping)
+		fixedTransition := core.CanonicalID("")
+		if operation.Transition != nil {
+			fixedTransition = operation.Transition.Attribute
+		}
+		out.UpdateScope = updateScopeForCapabilityInputs(world, applicationID, out.Binding, out.UpdateScope, fixedTransition)
 	}
 	if operation.Kind == "update" {
 		if name := reservedUpdateInputName(out); name != "" {

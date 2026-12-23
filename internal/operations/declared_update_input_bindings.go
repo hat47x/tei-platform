@@ -8,6 +8,74 @@ import (
 	"tei/internal/ir"
 )
 
+// updateScopeForCapabilityInputs narrows an update's derived write scope to
+// the attributes its bound Capability can actually supply. A Database Contract
+// may permit several writes and several operations may share that Contract:
+// one operation's Capability need not name every permitted attribute. A field
+// the Command does not accept was previously offered as a request property and
+// silently ignored, which is neither a write nor a refusal. It is removed from
+// this operation's request scope; a caller that sends it is refused by the
+// existing closed-request check of the generated route or Host. A declaration
+// whose command Pattern states no input bindings keeps the legacy scope, since
+// there is no declared binding to read. A transition's fixed target attribute
+// stays in the scope when it is a permitted write: the server binds it even if
+// the Capability does not name it as an input.
+func updateScopeForCapabilityInputs(world ir.World, applicationID core.CanonicalID, binding string, scope *UpdateScope, fixedTransition core.CanonicalID) *UpdateScope {
+	if scope == nil || !scope.Derived || binding == "" {
+		return scope
+	}
+	if !updatePatternDeclaresInputBindings(world, applicationID, binding) {
+		return scope
+	}
+	capability, ok := capabilityFor(world, core.CanonicalID(binding))
+	if !ok {
+		return scope
+	}
+	inputs := map[string]bool{}
+	for _, input := range capability.Inputs {
+		inputs[string(input.Name)] = true
+	}
+	attributes := make([]core.CanonicalID, 0, len(scope.Attributes))
+	for _, attribute := range scope.Attributes {
+		if attribute == fixedTransition {
+			attributes = append(attributes, attribute)
+			continue
+		}
+		name, ok := localNameFor(attribute)
+		if ok && inputs[string(name)] {
+			attributes = append(attributes, attribute)
+		}
+	}
+	narrowed := *scope
+	narrowed.Attributes = attributes
+	return &narrowed
+}
+
+// updatePatternDeclaresInputBindings reports whether any command Pattern in
+// the operation's application that runs this Capability states input
+// bindings. A legacy Pattern that states none cannot distinguish a bound
+// attribute from a parameter of the same name, so the scope is not narrowed.
+func updatePatternDeclaresInputBindings(world ir.World, applicationID core.CanonicalID, capabilityID string) bool {
+	for i := range world.Applications {
+		if world.Applications[i].ID != applicationID {
+			continue
+		}
+		for j := range world.Applications[i].Patterns {
+			pattern := &world.Applications[i].Patterns[j]
+			if pattern.Interaction == nil {
+				continue
+			}
+			for k := range pattern.Interaction.Commands {
+				command := &pattern.Interaction.Commands[k]
+				if string(command.Capability) == capabilityID && len(command.Inputs) > 0 {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // updateCommandInputBindings returns the input bindings of the command Pattern
 // whose http-api binding supplies this operation's route. A Pattern that
 // declares no input bindings leaves the capability's parameter names as its
