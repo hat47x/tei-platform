@@ -239,34 +239,41 @@ func columnForAttribute(mapping persistence.Mapping, attribute core.CanonicalID)
 	return persistence.ColumnMapping{}, false
 }
 
-// columnForExpectedAttribute resolves an expectation either to a mapped
-// semantic attribute or to one relation-owned support column. The latter is
-// named by its relation source attribute, as a relation-storage declaration
-// names it, and is compared against the same physical column by the UPDATE.
-// More than one support column for the same source attribute is ambiguous and
-// is not chosen by position.
+// columnForExpectedAttribute resolves an expectation to exactly one mapped
+// semantic attribute or one relation-owned support column. The latter is named
+// by its relation source attribute, as a relation-storage declaration names it,
+// and is compared against the same physical column by the UPDATE. If both a
+// normal column and a relation storage component name the same attribute, or
+// more than one support column does, it is not chosen by position.
 func columnForExpectedAttribute(mapping persistence.Mapping, attribute core.CanonicalID) (persistence.ColumnMapping, bool) {
-	if column, ok := columnForAttribute(mapping, attribute); ok {
-		return column, true
-	}
-	var found persistence.ColumnMapping
-	matches := 0
+	normal, hasNormal := columnForAttribute(mapping, attribute)
+	var relation persistence.ColumnMapping
+	hasRelation := false
 	for _, storage := range mapping.RelationStorage {
 		for _, component := range storage.Components {
 			if component.SourceAttribute != attribute {
 				continue
 			}
-			matches++
-			found = persistence.ColumnMapping{
+			if hasRelation {
+				return persistence.ColumnMapping{}, false
+			}
+			hasRelation = true
+			relation = persistence.ColumnMapping{
 				Attribute: attribute, Column: component.Column,
 				Storage: component.Storage, Nullability: component.Nullability,
 			}
 		}
 	}
-	if matches != 1 {
+	if hasNormal && hasRelation {
 		return persistence.ColumnMapping{}, false
 	}
-	return found, true
+	if hasNormal {
+		return normal, true
+	}
+	if !hasRelation {
+		return persistence.ColumnMapping{}, false
+	}
+	return relation, true
 }
 
 // keyColumn is one resolved key part: its label and the mapped column.
@@ -1507,7 +1514,7 @@ func (s *PostgresStore) expectedStateCondition(change EntityChange, firstPlaceho
 		if !ok {
 			return "", nil, &SaveError{
 				Code: "SAVE_PG_UNKNOWN_FIELD",
-				Message: fmt.Sprintf("%s states an expected value for %s, which its mapping does not store",
+				Message: fmt.Sprintf("%s states an expected value for %s, which its mapping does not store as one unambiguous column",
 					change.Data, attribute),
 			}
 		}
