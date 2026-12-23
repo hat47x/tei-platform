@@ -123,7 +123,20 @@ func BuildDialogueTurnPlan(world ir.World, applicationID, operationID core.Canon
 // channel must be able to say where the value came from.
 func dialogueSlotsFor(channel DialogueChannel, channelName string) []DialogueSlot {
 	_ = channelName
-	return channel.Slots
+	return askedDialogueSlots(channel.Slots)
+}
+
+// askedDialogueSlots leaves out a value the caller cannot supply, such as a
+// server-fixed transition state. A key is read-only because an update does not
+// change it, but the caller still has to say which row is meant.
+func askedDialogueSlots(slots []DialogueSlot) []DialogueSlot {
+	var out []DialogueSlot
+	for _, slot := range slots {
+		if !slot.ReadOnly || slot.Key || slot.Role != "" {
+			out = append(out, slot)
+		}
+	}
+	return out
 }
 
 func dialogueSlotWhy(slot DialogueSlot) string {
@@ -134,6 +147,8 @@ func dialogueSlotWhy(slot DialogueSlot) string {
 		return "; it is an opaque digest, so the value is supplied from the screen"
 	case slot.Key:
 		return "; it identifies the row"
+	case slot.FixedValue != "":
+		return "; the server binds this value from the transition declaration"
 	case slot.ReadOnly:
 		return "; the contract does not offer it as editable input"
 	default:
@@ -263,7 +278,7 @@ func BuildDialogueBinding(channel DialogueChannel, slotName, raw string) (Dialog
 		out.Reason = "this slot is supplied from the screen, not from a spoken value"
 		return out, nil
 	}
-	if slot.ReadOnly {
+	if slot.ReadOnly && !slot.Key {
 		out.Reason = "the contract does not offer this slot as editable input"
 		return out, nil
 	}
