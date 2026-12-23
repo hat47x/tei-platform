@@ -810,13 +810,15 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestAnExistentialRowRuleIsDecidedFromPostgreSQLRowsUnderPartialRead$|^TestAnExistentialRowRuleIsDecidedFromRowsUnderPartialRead$|^TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders$|^TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders$|^TestD1TheSameRequirementAnswersTheSameOnPostgreSQL$",
+      "pattern": "^TestAnExistentialRowRuleIsDecidedFromPostgreSQLRowsUnderPartialRead$|^TestAnExistentialRowRuleIsDecidedFromRowsUnderPartialRead$|^TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders$|^TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders$|^TestD1TheSameRequirementAnswersTheSameOnPostgreSQL$|^TestDatesAndEmptyValuesAreReadFromPostgreSQL$|^TestOrderLinesOfTheReferenceWorkspaceAreReadFromPostgreSQL$",
       "tests": [
         "TestAnExistentialRowRuleIsDecidedFromPostgreSQLRowsUnderPartialRead",
         "TestAnExistentialRowRuleIsDecidedFromRowsUnderPartialRead",
         "TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders",
         "TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders",
-        "TestD1TheSameRequirementAnswersTheSameOnPostgreSQL"
+        "TestD1TheSameRequirementAnswersTheSameOnPostgreSQL",
+        "TestDatesAndEmptyValuesAreReadFromPostgreSQL",
+        "TestOrderLinesOfTheReferenceWorkspaceAreReadFromPostgreSQL"
       ],
       "package": "internal/driver/validationread"
     },
@@ -1065,6 +1067,14 @@
         "TestReadRowsStatesWhetherItSawEveryRow"
       ],
       "package": "internal/threeelementpg"
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestReferenceRuntimePreservesShippedOn$",
+      "tests": [
+        "TestReferenceRuntimePreservesShippedOn"
+      ],
+      "package": "tools/reference-postgres-header-detail-runtime"
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
@@ -1778,6 +1788,7 @@
       "TestConnectionTargetSelectsBeforeReadingSecrets",
       "TestConnectionTargetSiblingInstances",
       "TestCrossDBConstraintClassificationAgrees",
+      "TestDatesAndEmptyValuesAreReadFromPostgreSQL",
       "TestDayExistentialDualsDecidePartialReadsFromPostgres",
       "TestDayExistentialDualsDecidePartialReadsFromPostgres/order_2001",
       "TestDayExistentialDualsDecidePartialReadsFromPostgres/order_2002",
@@ -1845,6 +1856,7 @@
       "TestOnDeletePolicyRoundTripsThroughIntrospectionOnRealPostgres",
       "TestOneNormalHostAndOneGeneratedAppSelectTwoDeclaredOperationsByRoute",
       "TestOperationsSharingOneCapabilityReachTheirOwnDeclaredRoute",
+      "TestOrderLinesOfTheReferenceWorkspaceAreReadFromPostgreSQL",
       "TestOrgAxisAsOfActualPostgresOptIn",
       "TestOrgAxisAsOfBitemporalRectangleCandidateOptIn",
       "TestOrgAxisAsOfExclusionConstraintCandidateOptIn",
@@ -1893,6 +1905,7 @@
       "TestR6AnUncertainBusinessRejectionFromARequiredObserverIsStillTechnical",
       "TestR6AnUncertainBusinessRejectionFromAnOptionalObserverIsStillTechnical",
       "TestR6TheEngineRecordsHandlerSuppliedMessagesWithoutRedaction",
+      "TestReferenceRuntimePreservesShippedOn",
       "TestReverseEngineeringReadsRealPostgresColumns",
       "TestRowLockBlocksASecondWriter",
       "TestRowScopedOperatorRuleIsAnsweredPerRelationFromPostgres",

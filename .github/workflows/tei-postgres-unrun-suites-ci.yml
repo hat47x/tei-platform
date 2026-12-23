@@ -205,6 +205,7 @@ on:
       - 'tools/reference-first-web-target/read_env_dsn_refusal_test.go'
       - 'testdata/destination-order-change/**'
       - 'tools/reference-expected-state-update/**'
+      - 'tools/reference-postgres-header-detail-runtime/**'
       - 'reference/web-api-contract/**'
       - 'reference/org-staged-axis/**'
       - 'reference/workspace/**'
@@ -397,6 +398,7 @@ on:
       - 'tools/reference-first-web-target/read_env_dsn_refusal_test.go'
       - 'testdata/destination-order-change/**'
       - 'tools/reference-expected-state-update/**'
+      - 'tools/reference-postgres-header-detail-runtime/**'
       - 'reference/web-api-contract/**'
       - 'reference/org-staged-axis/**'
       - 'reference/workspace/**'
@@ -688,10 +690,16 @@ jobs:
           # only in synthetic tests; both databases now answer it. D1 is the
           # cross-DB half: the same requirement read on SQLite and here, with
           # the answers compared.
-          # BEGIN generated: ci-selection run "^TestAnExistentialRowRuleIsDecidedFromPostgreSQLRowsUnderPartialRead$|^TestAnExistentialRowRuleIsDecidedFromRowsUnderPartialRead$|^TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders$|^TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders$|^TestD1TheSameRequirementAnswersTheSameOnPostgreSQL$"
-          go test -count=1 -v -timeout 10m -run '^TestAnExistentialRowRuleIsDecidedFromPostgreSQLRowsUnderPartialRead$|^TestAnExistentialRowRuleIsDecidedFromRowsUnderPartialRead$|^TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders$|^TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders$|^TestD1TheSameRequirementAnswersTheSameOnPostgreSQL$' \
+          # BEGIN generated: ci-selection run "^TestAnExistentialRowRuleIsDecidedFromPostgreSQLRowsUnderPartialRead$|^TestAnExistentialRowRuleIsDecidedFromRowsUnderPartialRead$|^TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders$|^TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders$|^TestD1TheSameRequirementAnswersTheSameOnPostgreSQL$|^TestDatesAndEmptyValuesAreReadFromPostgreSQL$|^TestOrderLinesOfTheReferenceWorkspaceAreReadFromPostgreSQL$"
+          go test -count=1 -v -timeout 10m -run '^TestAnExistentialRowRuleIsDecidedFromPostgreSQLRowsUnderPartialRead$|^TestAnExistentialRowRuleIsDecidedFromRowsUnderPartialRead$|^TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders$|^TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders$|^TestD1TheSameRequirementAnswersTheSameOnPostgreSQL$|^TestDatesAndEmptyValuesAreReadFromPostgreSQL$|^TestOrderLinesOfTheReferenceWorkspaceAreReadFromPostgreSQL$' \
             ./internal/driver/validationread | tee -a "$log"
-          # END generated: ci-selection run "^TestAnExistentialRowRuleIsDecidedFromPostgreSQLRowsUnderPartialRead$|^TestAnExistentialRowRuleIsDecidedFromRowsUnderPartialRead$|^TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders$|^TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders$|^TestD1TheSameRequirementAnswersTheSameOnPostgreSQL$"
+          # END generated: ci-selection run "^TestAnExistentialRowRuleIsDecidedFromPostgreSQLRowsUnderPartialRead$|^TestAnExistentialRowRuleIsDecidedFromRowsUnderPartialRead$|^TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders$|^TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders$|^TestD1TheSameRequirementAnswersTheSameOnPostgreSQL$|^TestDatesAndEmptyValuesAreReadFromPostgreSQL$|^TestOrderLinesOfTheReferenceWorkspaceAreReadFromPostgreSQL$"
+          # The reference header-detail query must hand a date column over as the
+          # stored calendar day, read back here through the product path.
+          # BEGIN generated: ci-selection run "^TestReferenceRuntimePreservesShippedOn$"
+          go test -count=1 -v -timeout 10m -run '^TestReferenceRuntimePreservesShippedOn$' \
+            ./tools/reference-postgres-header-detail-runtime | tee -a "$log"
+          # END generated: ci-selection run "^TestReferenceRuntimePreservesShippedOn$"
           # BEGIN generated: ci-selection run "^TestStandardCRUDUpdateAgainstIsolatedPostgres$"
           go test -count=1 -v -timeout 10m -run '^TestStandardCRUDUpdateAgainstIsolatedPostgres$' \
             ./internal/driver | tee -a "$log"
@@ -1182,6 +1190,7 @@ jobs:
             'TestConnectionTargetSelectsBeforeReadingSecrets'
             'TestConnectionTargetSiblingInstances'
             'TestCrossDBConstraintClassificationAgrees'
+            'TestDatesAndEmptyValuesAreReadFromPostgreSQL'
             'TestDayExistentialDualsDecidePartialReadsFromPostgres'
             'TestDayExistentialDualsDecidePartialReadsFromPostgres/order_2001'
             'TestDayExistentialDualsDecidePartialReadsFromPostgres/order_2002'
@@ -1249,6 +1258,7 @@ jobs:
             'TestOnDeletePolicyRoundTripsThroughIntrospectionOnRealPostgres'
             'TestOneNormalHostAndOneGeneratedAppSelectTwoDeclaredOperationsByRoute'
             'TestOperationsSharingOneCapabilityReachTheirOwnDeclaredRoute'
+            'TestOrderLinesOfTheReferenceWorkspaceAreReadFromPostgreSQL'
             'TestOrgAxisAsOfActualPostgresOptIn'
             'TestOrgAxisAsOfBitemporalRectangleCandidateOptIn'
             'TestOrgAxisAsOfExclusionConstraintCandidateOptIn'
@@ -1297,6 +1307,7 @@ jobs:
             'TestR6AnUncertainBusinessRejectionFromARequiredObserverIsStillTechnical'
             'TestR6AnUncertainBusinessRejectionFromAnOptionalObserverIsStillTechnical'
             'TestR6TheEngineRecordsHandlerSuppliedMessagesWithoutRedaction'
+            'TestReferenceRuntimePreservesShippedOn'
             'TestReverseEngineeringReadsRealPostgresColumns'
             'TestRowLockBlocksASecondWriter'
             'TestRowScopedOperatorRuleIsAnsweredPerRelationFromPostgres'
