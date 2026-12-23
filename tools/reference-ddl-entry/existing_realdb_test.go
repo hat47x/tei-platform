@@ -297,3 +297,44 @@ func TestRealPostgresExistingTablesWithoutObservationAreUnresolved(t *testing.T)
 		}
 	})
 }
+
+// The count answers for the foreign key PostgreSQL will add, which compares by
+// the referenced column's type: a varchar keeps its trailing blanks, a char(n)
+// does not. PostgreSQL itself is the expectation here.
+func TestRealPostgresMissingReferencesAgreeWithTheForeignKey(t *testing.T) {
+	db := throwawayDB(t, realDSN(t))
+	ctx := context.Background()
+	exec := func(statement string) error { _, err := db.ExecContext(ctx, statement); return err }
+	if err := exec(`CREATE DOMAIN padded AS char(7); CREATE DOMAIN open AS varchar(7)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		parentType, parent, childType, child string
+		missing                              int64
+	}{
+		{"varchar(7)", "AB ", "char(7)", "AB", 1},
+		{"varchar(7)", "AB", "char(7)", "AB", 0},
+		{"varchar(7)", "AB ", "padded", "AB", 1},
+		{"open", "AB ", "char(7)", "AB", 1},
+		{"text", "AB ", "char(7)", "AB", 1},
+		{"char(7)", "AB", "varchar(7)", "AB ", 0},
+		{"char(7)", "AB", "text", "AB ", 0},
+		{"varchar(7)", "AB ", "varchar(7)", "AB", 1},
+		{"varchar(3)", "abc", "text", "abcdef", 1},
+	} {
+		t.Run(tc.parentType+" "+tc.parent+" from "+tc.childType+" "+tc.child, func(t *testing.T) {
+			if err := exec(fmt.Sprintf(`DROP TABLE IF EXISTS c, p; CREATE TABLE p (n int, k %s, PRIMARY KEY (n, k)); CREATE TABLE c (n int, r %s);
+				INSERT INTO p VALUES (1, '%s'); INSERT INTO c VALUES (1, '%s'), (1, NULL)`, tc.parentType, tc.childType, tc.parent, tc.child)); err != nil {
+				t.Fatal(err)
+			}
+			missing, err := postgres.SQLCatalogReader{DB: db}.CountMissingReferences(ctx, postgres.RelationIdentity{Schema: "public", Name: "c"}, []string{"n", "r"},
+				postgres.RelationIdentity{Schema: "public", Name: "p"}, []string{"n", "k"}, false)
+			if err != nil || missing != tc.missing {
+				t.Errorf("missing=%d err=%v, want %d", missing, err, tc.missing)
+			}
+			if err := exec(`ALTER TABLE c ADD FOREIGN KEY (n, r) REFERENCES p (n, k)`); (err != nil) != (tc.missing > 0) {
+				t.Errorf("the foreign key answered %v, want %d missing", err, tc.missing)
+			}
+		})
+	}
+}
