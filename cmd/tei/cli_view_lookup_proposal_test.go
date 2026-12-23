@@ -12,6 +12,7 @@ import (
 
 	"tei/internal/application"
 	"tei/internal/core"
+	"tei/internal/semantic"
 )
 
 // lookupOutputFixture is the reference fixture whose record Pattern also
@@ -116,13 +117,28 @@ func TestLookupProposalSelectsTheLookupByItsKey(t *testing.T) {
 	}
 	world.Applications[0].Patterns = append(world.Applications[0].Patterns,
 		application.Pattern{ID: "sale_entry.payer_reference", Kind: application.PatternReference, Relation: "sale.order.payer"})
-	order := []core.CanonicalID{"sale_entry.customer_reference", "sale_entry.payer_reference"}
+	for i := range world.Semantics {
+		for j := range world.Semantics[i].Data {
+			if data := &world.Semantics[i].Data[j]; data.ID == "sale.order" {
+				// Its key contains the customer key.
+				branch := data.Relations[0]
+				branch.ID = "sale.order.branch"
+				branch.Keys = append(branch.Keys[:1:1], semantic.RelationKey{SourceAttribute: "sale.order.branch_no", TargetAttribute: "sale.customer.name"})
+				data.Relations = append(data.Relations, branch)
+			}
+		}
+	}
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns,
+		application.Pattern{ID: "sale_entry.branch_reference", Kind: application.PatternReference, Relation: "sale.order.branch"})
+	order := []core.CanonicalID{"sale_entry.customer_reference", "sale_entry.payer_reference", "sale_entry.branch_reference"}
 	for _, c := range []struct {
 		names []string
 		want  core.CanonicalID
 	}{
 		{[]string{"sale.order.customer_id"}, order[0]},
 		{[]string{"sale.order.payer_id"}, order[1]},
+		{[]string{"sale.order.customer_id", "sale.order.branch_no"}, order[2]},
+		{[]string{"sale.order.branch_no"}, ""},
 		{nil, ""},
 		{[]string{"sale.order.customer_id", "sale.order.payer_id"}, ""},
 	} {

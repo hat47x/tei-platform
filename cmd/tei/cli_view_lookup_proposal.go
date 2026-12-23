@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"tei/internal/application"
 	"tei/internal/core"
@@ -86,38 +87,42 @@ func readLookupProposal(world ir.World, appID, patternID, envID core.CanonicalID
 	return proposeLookupOutputs(read, patternID, outputs[lookup])
 }
 
-// selectedLookup picks the lookup whose key the inputs name. One lookup needs no
+// selectedLookup picks the lookup whose complete key is exactly what the inputs
+// name, so a key contained in another one stays selectable. One lookup needs no
 // choice; its own read then reports a missing or unknown key.
 func selectedLookup(world ir.World, appID core.CanonicalID, order []core.CanonicalID, inputs map[string]string) (core.CanonicalID, error) {
 	if len(order) == 1 {
 		return order[0], nil
 	}
-	keys := map[core.CanonicalID][]core.CanonicalID{}
+	keys := map[core.CanonicalID][]string{}
 	for _, namespace := range world.Semantics {
 		for _, data := range namespace.Data {
 			for _, relation := range data.Relations {
 				for _, key := range relation.Keys {
-					keys[relation.ID] = append(keys[relation.ID], key.SourceAttribute)
+					keys[relation.ID] = append(keys[relation.ID], string(key.SourceAttribute))
 				}
 			}
 		}
 	}
 	var named []core.CanonicalID
+	var declared []string
 	for _, app := range world.Applications {
 		if app.ID != appID {
 			continue
 		}
 		for _, pattern := range app.Patterns {
-			if slices.Contains(order, pattern.ID) && slices.ContainsFunc(keys[pattern.Relation], func(k core.CanonicalID) bool {
-				_, given := inputs[string(k)]
-				return given
-			}) {
+			if !slices.Contains(order, pattern.ID) {
+				continue
+			}
+			key := keys[pattern.Relation]
+			declared = append(declared, fmt.Sprintf("%s (%s)", pattern.ID, strings.Join(key, ", ")))
+			if len(key) == len(inputs) && !slices.ContainsFunc(key, func(k string) bool { _, given := inputs[k]; return !given }) {
 				named = append(named, pattern.ID)
 			}
 		}
 	}
 	if len(named) != 1 {
-		return "", fmt.Errorf("%w: -input must give the key of exactly one lookup that declares outputs; the declared ones are %v and the given names reach %v", errViewEnvironmentInput, order, named)
+		return "", fmt.Errorf("%w: -input must give exactly the complete key of one lookup that declares outputs; the lookups and their keys are %s; %d match", errViewEnvironmentInput, strings.Join(declared, ", "), len(named))
 	}
 	return named[0], nil
 }
@@ -158,8 +163,11 @@ func writeLookupProposalText(out io.Writer, proposal lookupProposal) (int, error
 		if item.State == lookupValue {
 			value := item.Value
 			// Quoted, so a line break inside a value cannot look like an output line.
-			if s, ok := value.(string); ok {
-				value = strconv.Quote(s)
+			switch v := value.(type) {
+			case string:
+				value = strconv.Quote(v)
+			case time.Time:
+				value = v.Format(time.RFC3339Nano) // as in the JSON
 			}
 			fmt.Fprintf(&text, " %v", value)
 		}
