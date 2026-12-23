@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 
 	"tei/internal/command"
 	"tei/internal/core"
@@ -26,10 +27,11 @@ import (
 // or cannot be decided against the stored row. It is produced before the
 // Command runs, so no write starts on this path.
 type guardRefusal struct {
-	status   int
-	code     string
-	conflict string
-	message  string
+	// stale defers to the handler, which answers 409 once it has judged the request.
+	stale   bool
+	status  int
+	code    string
+	message string
 }
 
 // evaluateDeclaredTransitionGuards reads every attribute the declared guard
@@ -115,11 +117,12 @@ func evaluateDeclaredTransitionGuards(
 				if mapping.SemanticData != target || mapping.VersionAttribute == "" {
 					continue
 				}
-				if stored, ok := row[string(mapping.VersionAttribute)]; ok && stored != nil && *stored != expected {
-					return nil, &guardRefusal{
-						status: http.StatusConflict, code: "SAVE_EXPECTED_STATE_CONFLICT",
-						conflict: webcomposition.ConflictRowVersion,
-						message:  "the row version the caller read is no longer the stored one",
+				if stored, ok := row[string(mapping.VersionAttribute)]; ok && stored != nil {
+					// Compared as the UPDATE does; a spelling it refuses stays an input error.
+					want, wantErr := strconv.ParseInt(expected, 10, 64)
+					have, haveErr := strconv.ParseInt(*stored, 10, 64)
+					if wantErr == nil && haveErr == nil && want != have {
+						return map[string]*string{}, &guardRefusal{stale: true}
 					}
 				}
 			}
@@ -244,6 +247,6 @@ func writeGuardRefusal(w http.ResponseWriter, refusal *guardRefusal) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(refusal.status)
 	_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{
-		Status: "rejected", Code: refusal.code, Conflict: refusal.conflict, Message: refusal.message,
+		Status: "rejected", Code: refusal.code, Message: refusal.message,
 	})
 }
