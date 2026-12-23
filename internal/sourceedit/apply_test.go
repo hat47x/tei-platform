@@ -67,8 +67,10 @@ func TestApplyRenameWritesEveryOccurrence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(usage), "attribute amount") {
-		t.Fatalf("the qualified use was not renamed: %s", usage)
+	// The use keeps its qualifier: only the last segment changes. A bare
+	// `attribute amount` would not parse (it was the old, broken expectation).
+	if !strings.Contains(string(usage), "attribute sales.order.amount\n") {
+		t.Fatalf("the qualified use was not renamed with its qualifier kept: %s", usage)
 	}
 	if !strings.Contains(string(usage), "quantity_positive") {
 		t.Fatalf("the rule's own name was touched: %s", usage)
