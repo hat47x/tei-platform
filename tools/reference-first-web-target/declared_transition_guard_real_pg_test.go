@@ -403,6 +403,12 @@ func TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpd
 		if code != http.StatusForbidden {
 			t.Fatalf("viewer request with an unreadable version: status=%d answer=%+v, want 403", code, answer)
 		}
+		code, answer = cancel.sendAs(t, "viewer", cancelServer.URL, map[string]any{
+			"order_id": "1001", "expectedVersion": "1", "bogus": "x",
+		})
+		if code != http.StatusForbidden {
+			t.Fatalf("viewer request with an unknown field: status=%d answer=%+v, want 403", code, answer)
+		}
 		assertUnchanged("viewer guard request", before)
 	})
 
