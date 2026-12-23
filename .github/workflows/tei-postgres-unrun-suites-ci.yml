@@ -1444,6 +1444,11 @@ jobs:
             exit 1
           }
 
+      - name: 使い捨て枝だけの確認（選択の生成物照合と構造検査）
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: go test -count=1 -v ./tools/repository-ci-selection ./tools/repository-architecture-check
+
       - name: 検証後の変更を検出
         if: always()
         shell: bash
