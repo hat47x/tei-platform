@@ -30,6 +30,9 @@ func refuseRepeatedDeclarations(desired physical.SchemaSnapshot) error {
 	if err := check("a table", tables); err != nil {
 		return err
 	}
+	if err := refuseUncertainSchema(desired); err != nil {
+		return err
+	}
 	for _, table := range desired.Tables {
 		var columns, indexes []string
 		for _, column := range table.Columns {
@@ -43,6 +46,26 @@ func refuseRepeatedDeclarations(desired physical.SchemaSnapshot) error {
 		}
 		if err := check("an index on "+table.QualifiedName(), indexes); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// refuseUncertainSchema refuses a table declared without a schema when another
+// declaration gives a schema to the same table name. The connection decides
+// which schema the first one means, so both may be one table. Compared as two,
+// the columns of the first are created elsewhere and removed from the second. A
+// provider that holds one namespace has given every table that name by now.
+func refuseUncertainSchema(desired physical.SchemaSnapshot) error {
+	unqualified := map[string]string{}
+	for _, table := range desired.Tables {
+		if norm(table.Schema) == "" {
+			unqualified[norm(table.Name)] = table.Name
+		}
+	}
+	for _, table := range desired.Tables {
+		if name, found := unqualified[norm(table.Name)]; found && norm(table.Schema) != "" {
+			return fmt.Errorf("the declarations name table %q without a schema and also %q. The connection decides which schema the first one means, so they may be one table. Write the schema in every declaration of this table name", name, table.QualifiedName())
 		}
 	}
 	return nil
