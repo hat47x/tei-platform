@@ -40,6 +40,27 @@ func CompareApplicationSchema(desired, actual physical.SchemaSnapshot, provider 
 	return schemadiff.Compare(desired.Normalize(), actual.Normalize())
 }
 
+// KeepUnmappedColumns leaves out of a plan every removal of a column the
+// Workspace does not map, and returns the columns it kept as table.column.
+//
+// Neither the version Source nor the applied history records which columns TEI
+// created, so "the mapping no longer names it" cannot be told from "TEI never
+// owned it". An unknown origin is not removed; a person who means the removal
+// writes DROP COLUMN in the version (#6964).
+func KeepUnmappedColumns(diff schemadiff.Diff) (schemadiff.Diff, []string) {
+	var changes []schemadiff.Change
+	var kept []string
+	for _, change := range diff.Changes {
+		if change.Kind == schemadiff.DropColumn && change.BeforeColumn != nil {
+			kept = append(kept, change.Table+"."+change.BeforeColumn.Name)
+			continue
+		}
+		changes = append(changes, change)
+	}
+	diff.Changes = changes
+	return diff, kept
+}
+
 func Plan(id string, database core.CanonicalID, actualFingerprint string, diff schemadiff.Diff, provider environment.DatabaseProvider) (Definition, error) {
 	return planWithRenderer(id, database, actualFingerprint, diff, provider, func() ([]string, error) {
 		return Render(provider, diff)

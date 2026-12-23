@@ -21,7 +21,7 @@ database sales_core {
 | `ownership` | 選ぶ場面 | 写像に書いていない列・表の扱い |
 | --- | --- | --- |
 | `external-observed` | 旧システムなど、TEIの外でDBの構造を管理している。**既存DBはここから始める** | 事実として報告するだけ。`plan-migration`・`database-reconcile` は拒否され、移行の版を置くと `validate` がエラーにする |
-| `managed-here` | このDBの構造をTEIの宣言で管理する | **今の `plan-migration` は、写像に無い列の `DROP COLUMN` を計画に含める。** 書き漏らした列と消したい列を区別しない |
+| `managed-here` | このDBの構造をTEIの宣言で管理する | `plan-migration` は写像に無い列を消さず、残した列を標準エラーに出す。消すときは、版に `DROP COLUMN` を自分で書く。`database-reconcile` は差分として `drop-column` を返す |
 
 - この手順の `db-introspect`・`adoption-plan`・`validate` は、どちらでも同じように使えます。ただし `-aspect overview` は、`external-observed` のDBを `unmanaged` として合計から除きます。
 - `managed-here` へ切り替えるのは、残す列と制約をすべて写像に書き、`adoption-plan` の `unmappedInMapping` が空になってからです。写像に無い外部キー・一意制約・索引と、列の既定値は `unmappedInMapping` に出ません。切り替えた直後に `database-reconcile` の差分を読み、意図しない `drop-*` と `alter-column` が無いことを確かめます。

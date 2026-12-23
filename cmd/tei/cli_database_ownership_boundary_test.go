@@ -153,22 +153,38 @@ func TestExternalObservedDatabaseAcceptsNoMigration(t *testing.T) {
 	}
 }
 
-func TestManagedHereRemovalPlanNeedsNamingBeforeAnyConnection(t *testing.T) {
+func TestManagedHerePlanKeepsUnmappedColumnsAndNamesDestructiveChanges(t *testing.T) {
 	root := ownershipWorkspace(t, "managed-here")
 	actual := ownershipSnapshot(t, ownershipCatalogOrders)
 	planPath := filepath.Join(t.TempDir(), "plan.json")
-	if code, out, errOut := ownershipCLI(t, ownershipPlanArgs(root, actual, "-plan-out", planPath)...); code != 0 {
-		t.Fatalf("plan-migration: code=%d out=%s err=%s", code, out, errOut)
+	planCode, out, errOut := ownershipCLI(t, ownershipPlanArgs(root, actual, "-plan-out", planPath)...)
+	if planCode != 0 {
+		t.Fatalf("plan-migration: code=%d out=%s err=%s", planCode, out, errOut)
 	}
+	// #6964: who created these columns is recorded nowhere, so they are kept and
+	// the caller is told, never planned for removal.
+	plan, err := os.ReadFile(planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(plan), "legacy_") || strings.Contains(string(plan), "drop-column") {
+		t.Fatalf("the plan touches a column no mapping names: %s", plan)
+	}
+	for _, want := range []string{"public.orders.legacy_note", "public.orders.legacy_flag"} {
+		if !strings.Contains(errOut, "kept "+want) {
+			t.Fatalf("plan-migration does not say it kept %s: %q", want, errOut)
+		}
+	}
+	// The type change on the mapped column is still destructive.
 	// Nothing listens on port 1: reaching the connection would report a
 	// connection failure instead of the naming refusal.
 	apply := []string{"-plan", planPath, "-confirm", "sales_core", "-apply", "-dsn", "postgres://127.0.0.1:1/none?sslmode=disable"}
 	code, envelope := runMigrationApply(t, apply...)
 	if code == 0 || migrationErrorCode(envelope) != resultCodeMigrationScopeRefused {
-		t.Fatalf("an unnamed removal was not refused: code=%d envelope=%+v", code, envelope)
+		t.Fatalf("an unnamed destructive plan was not refused: code=%d envelope=%+v", code, envelope)
 	}
 	message := migrationErrorMessage(envelope)
-	for _, want := range []string{"-allow-destructive 1", `DROP COLUMN "legacy_note"`, `DROP COLUMN "legacy_flag"`} {
+	for _, want := range []string{"-allow-destructive 1", `ALTER COLUMN "code"`} {
 		if !strings.Contains(message, want) {
 			t.Fatalf("the refusal does not name %s: %q", want, message)
 		}
@@ -177,6 +193,35 @@ func TestManagedHereRemovalPlanNeedsNamingBeforeAnyConnection(t *testing.T) {
 	code, envelope = runMigrationApply(t, append(apply, "-allow-destructive", "1")...)
 	if code == 0 || migrationErrorCode(envelope) != resultCodeMigrationApplyFailed {
 		t.Fatalf("the named run did not stop at the connection: code=%d envelope=%+v", code, envelope)
+	}
+}
+
+// The version a person can edit carries no removal either, and a schema whose
+// only difference is an unmapped column plans no statement.
+func TestManagedHereVersionKeepsUnmappedColumns(t *testing.T) {
+	root := ownershipWorkspace(t, "managed-here")
+	onlyUnmapped := strings.NewReplacer("pg_catalog.bpchar(8)\",\"nullable\":true", "pg_catalog.text\",\"nullable\":false").Replace(ownershipCatalogOrders)
+	code, out, errOut := ownershipCLI(t, ownershipPlanArgs(root, ownershipSnapshot(t, onlyUnmapped))...)
+	var plan struct {
+		Realizations []struct {
+			Statements []string `json:"statements"`
+		} `json:"realizations"`
+	}
+	if code != 0 || json.Unmarshal([]byte(out), &plan) != nil || len(plan.Realizations) != 1 ||
+		len(plan.Realizations[0].Statements) != 0 || !strings.Contains(errOut, "kept public.orders.legacy_note") {
+		t.Fatalf("code=%d out=%s err=%s", code, out, errOut)
+	}
+
+	code, out, errOut = ownershipCLI(t, ownershipPlanArgs(root, ownershipSnapshot(t, ownershipCatalogOrders), "-write-version")...)
+	if code != 0 {
+		t.Fatalf("write-version: code=%d out=%s err=%s", code, out, errOut)
+	}
+	version, err := os.ReadFile(filepath.Join(root, "databases/sales-core/migrations/1/migration.tei"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(version), "legacy_") || !strings.Contains(string(version), `"code"`) {
+		t.Fatalf("version: %s", version)
 	}
 }
 
