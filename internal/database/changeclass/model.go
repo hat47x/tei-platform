@@ -167,6 +167,9 @@ type ConstraintRowCounts struct {
 	NewName        string `json:"newName,omitempty"`
 	SourceFound    bool   `json:"sourceFound,omitempty"`
 	NameOccupiedBy string `json:"nameOccupiedBy,omitempty"`
+	// retyped is set by Classify, never by an observation: the diff changes the
+	// type the rows were counted in.
+	retyped bool
 }
 
 // ViolatingRows returns the number of existing rows this observation says do
@@ -226,9 +229,11 @@ func Classify(diff schemadiff.Diff, facts Facts) Report {
 		counts[c.identity()] = c
 	}
 
+	retyped := retypedColumns(diff)
+
 	report := Report{Database: diff.Database}
 	for _, change := range diff.Changes {
-		assessment := assessChange(change, created, counts)
+		assessment := assessChange(change, created, retyped.mark(change, counts))
 		if assessment.Class == releaseplan.ChangeClassUndetermined {
 			report.UndeterminedCount++
 		}
