@@ -1622,7 +1622,7 @@ func (s *PostgresStore) deleteChange(ctx context.Context, tx *sql.Tx, entry Post
 	}
 	// The preconditions the caller stated go into the same WHERE as the key, as
 	// they do for an update, so no other writer fits between the comparison and
-	// the delete. A delete that states none is an explicit delete by key.
+	// the delete. Only a mapping without a version column accepts the key alone.
 	guard, guardArgs, err := s.deletePrecondition(entry, change, len(args)+1)
 	if err != nil {
 		return err
@@ -1655,6 +1655,7 @@ func (s *PostgresStore) deleteChange(ctx context.Context, tx *sql.Tx, entry Post
 // deletePrecondition builds the condition for the state and the business version
 // the caller read before this delete. A stated precondition that cannot be
 // compared is refused: dropping it would delete a row the caller did not mean.
+// A mapping that declares a version column requires the version, as for an update.
 func (s *PostgresStore) deletePrecondition(entry PostgresStoreMapping, change EntityChange, firstPlaceholder int) (string, []any, error) {
 	version := entry.Mapping.VersionAttribute
 	_, versionAsState := change.ExpectedState[version]
@@ -1663,6 +1664,12 @@ func (s *PostgresStore) deletePrecondition(entry PostgresStoreMapping, change En
 			Code: "SAVE_PG_VERSION_AS_EXPECTED_STATE",
 			Message: fmt.Sprintf("%s names version attribute %s in expected state; state it through the business version",
 				change.Data, version),
+		}
+	}
+	if version != "" && change.ExpectedVersion == nil {
+		return "", nil, &SaveError{
+			Code:    "SAVE_PG_VERSION_REQUIRED",
+			Message: fmt.Sprintf("%s delete does not state the business version it read from %s", change.Data, version),
 		}
 	}
 	condition, args, err := s.expectedStateCondition(change, firstPlaceholder)

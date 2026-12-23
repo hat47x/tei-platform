@@ -466,13 +466,15 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 		want   func(error) bool
 	}{
 		{"the version read before another actor's change", invoker, nil, []string{"order_id", "9011", "expected_version", "4"}, isConflict},
-		{"a value that is no longer stored", invoker, nil, []string{"order_id", "9011", "expected:status", "open"}, isConflict},
+		{"a value that is no longer stored", invoker, nil, []string{"order_id", "9011", "expected_version", "5", "expected:status", "open"}, isConflict},
 		{"an instruction expected NULL that is present", invoker, map[string]*string{"payment_instruction": nil},
 			[]string{"order_id", "9012", "expected_version", "4"}, isConflict},
 		{"a versioned row that does not exist", invoker, nil, []string{"order_id", "9099", "expected_version", "4"}, func(err error) bool {
 			var conflict *saveunit.ExpectedStateConflict
 			return errors.As(err, &conflict) && conflict.Missing
 		}},
+		{"the key alone", invoker, nil, []string{"order_id", "9012"}, hasCode("INVALID_COMMAND_INPUT")},
+		{"a value without the version", invoker, nil, []string{"order_id", "9012", "expected:status", "open"}, hasCode("INVALID_COMMAND_INPUT")},
 		{"a version that is not a counter", invoker, nil, []string{"order_id", "9012", "expected_version", "four"}, hasCode("INVALID_COMMAND_INPUT")},
 		{"an actor without permission", deniedDelete, nil, []string{"order_id", "9012", "expected_version", "4"}, hasCode("COMMAND_UNAUTHORIZED")},
 	} {
@@ -494,7 +496,7 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 		{"the current version", "9012:open:PAY-9012:4", nil, []string{"order_id", "9012", "expected_version", "4"}},
 		{"the current version and a NULL instruction", "9013:open:NULL:4", map[string]*string{"payment_instruction": nil},
 			[]string{"order_id", "9013", "expected_version", "4"}},
-		{"the key only, whatever the version", "9011:changed-by-another:NULL:5", nil, []string{"order_id", "9011"}},
+		{"the version read after another actor's change", "9011:changed-by-another:NULL:5", nil, []string{"order_id", "9011", "expected_version", "5"}},
 	} {
 		t.Run("a delete removes only its row: "+accepted.name, func(t *testing.T) {
 			before := allOrders()

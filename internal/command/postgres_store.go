@@ -344,8 +344,8 @@ func postgresEntityChange(world ir.World, effect *semantic.DataEffect, values ma
 // expected:<attribute>; a typed Request may also state values and SQL NULL
 // where the pattern contract needs absence. Both sources are merged rather
 // than one silently winning. An expectation on a create is refused, as is an
-// undeclared attribute. A delete may state none: it is then an explicit delete
-// by key, and only the preconditions the caller did state are compared.
+// undeclared attribute. An update or a delete of a Data whose mapping declares a
+// version column must state the version it read.
 //
 // The mapping's declared version attribute is split out of expected state: its
 // value becomes ExpectedVersion and is advanced by the Store in the same UPDATE,
@@ -356,8 +356,7 @@ func applyPostgresExpectations(world ir.World, effect *semantic.DataEffect, chan
 		return fmt.Errorf("the capability declares no effect")
 	}
 	hasExpectation := len(declared) > 0 || len(request.ExpectedState) > 0 || request.ExpectedVersion != nil
-	isDelete := change.Kind == saveunit.ChangeKindDelete
-	if change.Kind != saveunit.ChangeKindUpdate && !isDelete {
+	if change.Kind != saveunit.ChangeKindUpdate && change.Kind != saveunit.ChangeKindDelete {
 		if hasExpectation {
 			return invalidExpectedInput("expected state or version applies only to an update or a delete, but the effect is %s", change.Kind)
 		}
@@ -430,8 +429,8 @@ func applyPostgresExpectations(world ir.World, effect *semantic.DataEffect, chan
 			version = *request.ExpectedVersion
 			hasVersion = true
 		}
-		if !hasVersion && !isDelete {
-			return invalidExpectedInput("%s declares the version column %s, so an update must state the version it read", effect.Data, versionAttribute)
+		if !hasVersion {
+			return invalidExpectedInput("%s declares the version column %s, so an update or a delete must state the version it read", effect.Data, versionAttribute)
 		}
 		if hasVersion {
 			if column, mapped := mappedColumnForAttribute(mapping, versionAttribute); mapped && column.Storage == persistence.StorageInt64 {
