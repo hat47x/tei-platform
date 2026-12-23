@@ -283,23 +283,24 @@ function screenOperationRender(form, id, view, stale) {
 // slot stays in this document so the person can still read what was confirmed;
 // the submitted form's material is replaced by the freshly read version for
 // the next page load and remains unable to resend this completed operation.
-// If a newer operation has started for the same target, or the fresh document
-// lacks the parts this screen can identify, leave this response's display
-// alone instead of overwriting newer state or guessing at a page shape.
+// A newer operation for the same target makes this reread stale: it must not
+// overwrite the newer state or turn the older confirmed result into a failure.
+// If the fresh document lacks the parts this screen can identify, the display
+// update is unconfirmed rather than guessed at a page shape.
 function screenOperationRefreshFromReread(html, form, seq, target) {
-  if (seq < (screenOperationState.appliedSeq[target] || 0)) { return false; }
+  if (seq < (screenOperationState.appliedSeq[target] || 0)) { return "stale"; }
   for (var pendingID in screenOperationState.pending) {
     var pending = screenOperationState.pending[pendingID];
-    if (pending && pending.target === target && pending.seq > seq) { return false; }
+    if (pending && pending.target === target && pending.seq > seq) { return "stale"; }
   }
   var fresh;
-  try { fresh = new DOMParser().parseFromString(html, "text/html"); } catch (error) { return false; }
-  if (!fresh) { return false; }
+  try { fresh = new DOMParser().parseFromString(html, "text/html"); } catch (error) { return "unavailable"; }
+  if (!fresh) { return "unavailable"; }
   var currentRows = document.querySelector("[data-screen-rows]");
   var freshRows = fresh.querySelector("[data-screen-rows]");
   var currentSelected = document.querySelector("[data-screen-selected]");
   var freshSelected = fresh.querySelector("[data-screen-selected]");
-  if (!currentRows || !freshRows || !currentSelected || !freshSelected) { return false; }
+  if (!currentRows || !freshRows || !currentSelected || !freshSelected) { return "unavailable"; }
   var freshForm = null;
   var freshForms = fresh.querySelectorAll("form.operation");
   for (var i = 0; i < freshForms.length; i++) {
@@ -308,7 +309,7 @@ function screenOperationRefreshFromReread(html, form, seq, target) {
       break;
     }
   }
-  if (!freshForm) { return false; }
+  if (!freshForm) { return "unavailable"; }
   var freshBody = freshForm.getAttribute("data-body");
   var freshInputs = freshForm.querySelectorAll("input[name]");
   var freshValues = {};
@@ -325,7 +326,7 @@ function screenOperationRefreshFromReread(html, form, seq, target) {
       currentInputs[k].value = freshValues[name];
     }
   }
-  return true;
+  return "applied";
 }
 
 function screenOperationAccept(form, id, seq, target, answer, rereadFailed, afterReread) {
@@ -349,7 +350,9 @@ function screenOperationAccept(form, id, seq, target, answer, rereadFailed, afte
         return response.text();
       })
       .then(function(html) {
-        if (!screenOperationRefreshFromReread(html, form, seq, target)) {
+        var refreshState = screenOperationRefreshFromReread(html, form, seq, target);
+        if (refreshState === "stale") { return; }
+        if (refreshState !== "applied") {
           screenOperationAccept(form, id, seq, target, answer, true, true);
           return;
         }
