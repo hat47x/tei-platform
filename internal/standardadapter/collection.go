@@ -38,6 +38,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"tei/internal/core"
+	"tei/internal/database/blankpadded"
 	"tei/internal/database/persistence"
 	"tei/internal/detaildigest"
 	"tei/internal/ir"
@@ -767,6 +768,10 @@ func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail
 		return "", fmt.Errorf("read the stored detail set: %w", err)
 	}
 	defer rows.Close()
+	padded, err := blankpadded.Columns(rows)
+	if err != nil {
+		return "", fmt.Errorf("read the stored detail column types: %w", err)
+	}
 
 	var digestRows []detaildigest.Row
 	for rows.Next() {
@@ -778,6 +783,7 @@ func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail
 		if err := rows.Scan(pointers...); err != nil {
 			return "", fmt.Errorf("read a detail row: %w", err)
 		}
+		blankpadded.Values(raw, padded)
 		row := make(detaildigest.Row, len(columns))
 		for i, column := range columns {
 			canonical, err := detaildigest.CanonicalValue(column, raw[i])
@@ -1036,6 +1042,10 @@ func (c *CollectionAdapter) readStoredDetailRows(ctx context.Context, tx *sql.Tx
 		return nil, fmt.Errorf("read the stored detail set: %w", err)
 	}
 	defer dbRows.Close()
+	padded, err := blankpadded.Columns(dbRows)
+	if err != nil {
+		return nil, fmt.Errorf("read the stored detail column types: %w", err)
+	}
 	out := map[string]storedDetailRow{}
 	for dbRows.Next() {
 		raw := make([]any, len(detail.Columns))
@@ -1046,6 +1056,7 @@ func (c *CollectionAdapter) readStoredDetailRows(ctx context.Context, tx *sql.Tx
 		if err := dbRows.Scan(pointers...); err != nil {
 			return nil, fmt.Errorf("read a detail row: %w", err)
 		}
+		blankpadded.Values(raw, padded)
 		values := make(map[core.CanonicalID]*string, len(detail.Columns))
 		var key *string
 		for i, column := range detail.Columns {

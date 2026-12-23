@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"tei/internal/database/blankpadded"
 	postgresprovider "tei/internal/database/providers/postgres"
 	sqlgenpostgres "tei/internal/database/sqlgen/postgres"
 	"tei/internal/driver/queryresult"
@@ -70,6 +71,10 @@ func (r Runner) ExecuteSQL(
 		return sqlquery.RawExecution{}, fmt.Errorf("PostgreSQL Contract Queryのraw result列の型を取得できません: %w", err)
 	}
 	isCalendarDay := calendarDayColumns(columnTypes)
+	padded, err := blankpadded.Columns(rows)
+	if err != nil {
+		return sqlquery.RawExecution{}, fmt.Errorf("PostgreSQL Contract Queryのraw result列の型を取得できません: %w", err)
+	}
 
 	rawRows := make([][]any, 0)
 	for rows.Next() {
@@ -85,6 +90,7 @@ func (r Runner) ExecuteSQL(
 			values[i] = stabilizeRawValue(value)
 		}
 		calendarDayValues(values, isCalendarDay)
+		blankpadded.Values(values, padded)
 		rawRows = append(rawRows, values)
 	}
 	if err := rows.Err(); err != nil {
