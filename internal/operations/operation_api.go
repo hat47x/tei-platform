@@ -440,7 +440,13 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 			}
 			field.Required = false
 			if name, named := localNameFor(attributeID); named {
-				mutableInputNames = append(mutableInputNames, string(name))
+				// An attribute the facet marks not editable (an immutable one,
+				// for example) stays in the request schema as the contract's
+				// x-tei-editable=false statement, but it is not a client
+				// mutable input and therefore not a key of expected.
+				if facet, known := attributeFacets[attributeID]; !known || facet.Editable.Editable {
+					mutableInputNames = append(mutableInputNames, string(name))
+				}
 			}
 			properties, _, gaps, scopeErr := apiPropertySet([]ContractField{field}, types, values, attributeFacets, true, false, false)
 			if scopeErr != nil {
@@ -612,12 +618,7 @@ func contractFieldFor(contract OperationContract, attributeID core.CanonicalID) 
 }
 
 func operationDeclaresVersion(world ir.World, target core.CanonicalID) bool {
-	for _, mapping := range world.Persistence {
-		if mapping.SemanticData == target && mapping.VersionAttribute != "" {
-			return true
-		}
-	}
-	return false
+	return operationVersionAttribute(world, target) != ""
 }
 
 // apiTitle names the document from the operation, not from a hand-written header.
