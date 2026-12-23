@@ -149,6 +149,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 // (#3675).
 var repeatableFlags = map[string]map[string]bool{
 	"view":                                   {"input": true, "allow-capability": true},
+	"operation-dialogue-session":             {"dialogue-answer": true},
 	"validate":                               {},
 	"decide":                                 {},
 	"decisions":                              {},

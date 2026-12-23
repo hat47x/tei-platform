@@ -228,7 +228,7 @@ func operationExecutionFor(world ir.World, operation Operation) *OperationExecut
 	}
 	sort.Slice(plans, func(i, j int) bool { return plans[i].Plan < plans[j].Plan })
 	effect := executionEffectContract(capability)
-	delegation := executionDelegationFor(world, operation.Binding)
+	delegation := executionDelegationFor(world, operation.Binding, routeBasis(operation.Basis, operation.OverriddenBy))
 	if len(plans) == 0 && delegation.Mode != "declared" &&
 		capability.Receipt != semantic.ReceiptRequired && capability.DetailGuard != semantic.DetailGuardDigest {
 		return nil
@@ -283,8 +283,8 @@ func retryVocabulary() []string {
 // declares an external execution environment. It reuses the binding lookup the
 // operation-api projection already performs, so a route and method here and in
 // the OpenAPI projection are the same values from the same declaration.
-func executionDelegationFor(world ir.World, bindingID string) ExecutionDelegation {
-	binding := httpBindingForCapability(world, bindingID)
+func executionDelegationFor(world ir.World, bindingID, basis string) ExecutionDelegation {
+	binding := httpBindingForCapability(world, bindingID, basis)
 	if binding == nil {
 		return ExecutionDelegation{
 			Mode:   "not-derived",
