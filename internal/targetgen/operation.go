@@ -1,0 +1,334 @@
+package targetgen
+
+import (
+	"bytes"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+
+	"tei/internal/core"
+	"tei/internal/operations"
+	"tei/internal/sourceindex"
+	"tei/internal/workspace"
+)
+
+// Operation is the declared one-row update a generated application serves. It
+// is derived, never written by the caller: the route and method come from the
+// `bind http-api` command of the Workspace, the key and the changeable inputs
+// from the derived operation contract, and Revision is the Workspace revision
+// the generation read. The generated route holds no store and no principal; it
+// checks the request against this declaration and hands it, with the caller's
+// credentials unchanged, to the Host named by TEI_TARGET_HOST_URL, which owns
+// session, CSRF, current authorization and the existing Command and Store.
+type Operation struct {
+	// ID is the derived operation ID, for example order_entry.update.sales.order_line.
+	ID string
+	// Route is the declared route; the method is always POST.
+	Route string
+	// Key lists the input names carrying the permanent key.
+	Key []string
+	// KeyAttributes maps each key input name to the Attribute on a read row
+	// that supplies its displayed value. A name without an entry cannot be
+	// materialized from that row.
+	KeyAttributes map[string]core.CanonicalID
+	// Mutable lists the input names the update may change, sorted.
+	Mutable []string
+	// MutableAttributes maps each mutable input name to the Attribute whose
+	// displayed value is both the expected value and the initial screen value.
+	MutableAttributes map[string]core.CanonicalID
+	// Versioned is true when the request must state the row version it read.
+	Versioned bool
+	// VersionAttribute is the Attribute the persistence mapping declares as
+	// the row version. Its displayed value is the expectedVersion.
+	VersionAttribute core.CanonicalID
+	// FixedInputs are the server-bound inputs (the declared transition). They
+	// are never accepted from the caller; the generated route supplies them.
+	FixedInputs    []operations.FixedInput
+	TransitionFrom string
+	// Revision is the Workspace revision this generation read.
+	Revision string
+}
+
+// deriveOperation resolves the operation ID against the Workspace.
+func deriveOperation(root string, loaded workspace.Result, operationID string) (Operation, error) {
+	var applicationID core.CanonicalID
+	for _, app := range loaded.World.Applications {
+		prefix := string(app.ID) + "."
+		if len(operationID) > len(prefix) && operationID[:len(prefix)] == prefix {
+			applicationID = app.ID
+		}
+	}
+	if applicationID == "" {
+		return Operation{}, fmt.Errorf("operation %s does not belong to a declared application", operationID)
+	}
+	declared, err := operations.DeriveDeclaredUpdate(loaded.World, applicationID, core.CanonicalID(operationID))
+	if err != nil {
+		return Operation{}, err
+	}
+	form, err := operations.BuildOperationForm(loaded.World, applicationID, core.CanonicalID(operationID))
+	if err != nil {
+		return Operation{}, err
+	}
+	index, err := workspace.BuildSourceIndex(root, loaded)
+	if err != nil {
+		return Operation{}, fmt.Errorf("index the Workspace: %w", err)
+	}
+	op := Operation{
+		ID:                declared.Operation,
+		Route:             declared.Route,
+		Key:               append([]string(nil), declared.Key...),
+		KeyAttributes:     make(map[string]core.CanonicalID),
+		MutableAttributes: make(map[string]core.CanonicalID, len(declared.Mutable)),
+		Versioned:         declared.Versioned,
+		Revision:          sourceindex.ModelRevision(index),
+	}
+	attributeByName := make(map[string]core.CanonicalID, len(form.Fields))
+	for _, field := range form.Fields {
+		attributeByName[string(field.Name)] = field.Attribute
+	}
+	for _, name := range declared.Key {
+		if attribute, ok := attributeByName[name]; ok {
+			op.KeyAttributes[name] = attribute
+		}
+	}
+	for name := range declared.Mutable {
+		op.Mutable = append(op.Mutable, name)
+		op.MutableAttributes[name] = core.CanonicalID(declared.Mutable[name])
+	}
+	sort.Strings(op.Mutable)
+	if declared.Versioned {
+		target := core.CanonicalID(form.Target)
+		for _, mapping := range loaded.World.Persistence {
+			if mapping.SemanticData == target && mapping.VersionAttribute != "" {
+				op.VersionAttribute = mapping.VersionAttribute
+				break
+			}
+		}
+	}
+	if declared.Transition != nil {
+		if declared.Transition.Attribute == "" || declared.Transition.From == "" || declared.Transition.To == "" {
+			return Operation{}, fmt.Errorf("operation %s declares an incomplete transition", operationID)
+		}
+		if len(declared.FixedInputs) != 1 {
+			return Operation{}, fmt.Errorf("operation %s transition needs one server-fixed input", operationID)
+		}
+		op.FixedInputs = append([]operations.FixedInput(nil), declared.FixedInputs...)
+		op.TransitionFrom = declared.Transition.From
+	}
+	return op, nil
+}
+
+func quoteList(names []string) string {
+	var b bytes.Buffer
+	b.WriteString("[]string{")
+	for i, name := range names {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(strconv.Quote(name))
+	}
+	b.WriteString("}")
+	return b.String()
+}
+
+// operationSource is the generated operation.go. It imports only the standard
+// library and does not depend on the reader file.
+func operationSource(op Operation) []byte {
+	var b bytes.Buffer
+	transitionInput, transitionFrom, transitionTo := "", "", ""
+	if len(op.FixedInputs) == 1 {
+		transitionInput = string(op.FixedInputs[0].Name)
+		transitionFrom = op.TransitionFrom
+		transitionTo = op.FixedInputs[0].Value
+	}
+	b.WriteString("// Code generated by TEI targetgen; DO NOT EDIT.\n//\n")
+	b.WriteString("// The declared update route. It validates the request against the declaration\n")
+	b.WriteString("// and forwards it to the Host; it holds no store, no principal and no grant.\n\n")
+	b.WriteString("package main\n\nimport (\n\t\"bytes\"\n\t\"encoding/json\"\n\t\"io\"\n\t\"net/http\"\n\t\"os\"\n\t\"strings\"\n\t\"time\"\n)\n\n")
+	fmt.Fprintf(&b, "const (\n\topOperation = %s\n\topRoute     = %s\n\topVersioned = %t\n\t// opTransitionInput is the server-bound transition input. It is never accepted from the caller.\n\topTransitionInput = %s\n\topTransitionFrom  = %s\n\topTransitionTo    = %s\n\topTransitionToJSON = %s\n\t// opRevision is the Workspace revision this program was generated from.\n\topRevision = %s\n)\n\n",
+		strconv.Quote(op.ID), strconv.Quote(op.Route), op.Versioned,
+		strconv.Quote(transitionInput), strconv.Quote(transitionFrom), strconv.Quote(transitionTo),
+		strconv.Quote(strconv.Quote(transitionTo)), strconv.Quote(op.Revision))
+	fmt.Fprintf(&b, "var (\n\topKey     = %s\n\topMutable = %s\n)\n\n", quoteList(op.Key), quoteList(op.Mutable))
+	b.WriteString(operationHandlerSource)
+	return b.Bytes()
+}
+
+// suffixOperationSource gives the identifiers of one generated operation file
+// a unique suffix. The template is deliberately reused rather than duplicated:
+// each additional operation in the same generated application still carries
+// exactly the single-operation route logic (fixed values, key, expected state,
+// revision and the one-attempt forward).
+func suffixOperationSource(source, suffix string) []byte {
+	for _, name := range []string{
+		"operationAnswer", "operationHandler", "opTransitionToJSON",
+		"opTransitionInput", "opTransitionFrom", "opTransitionTo",
+		"opOperation", "opVersioned", "opRevision", "opMutable", "opRoute", "opKey", "answer",
+	} {
+		source = strings.ReplaceAll(source, name, name+suffix)
+	}
+	return []byte(source)
+}
+
+const operationHandlerSource = `func init() {
+	previous := serveRoutes
+	serveRoutes = func(mux *http.ServeMux) {
+		previous(mux)
+		mux.HandleFunc(opRoute, operationHandler)
+	}
+}
+
+// operationAnswer separates what happened from why: applied, rejected (nothing
+// was written) or unknown (the Host may have committed; read the row, do not
+// resend).
+type operationAnswer struct {
+	Status   string ` + "`json:\"status\"`" + `
+	Code     string ` + "`json:\"code,omitempty\"`" + `
+	Conflict string ` + "`json:\"conflict,omitempty\"`" + `
+	Message  string ` + "`json:\"message,omitempty\"`" + `
+}
+
+func answer(w http.ResponseWriter, status int, a operationAnswer) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(a)
+}
+
+func operationHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		answer(w, http.StatusMethodNotAllowed, operationAnswer{Status: "rejected", Code: "METHOD_NOT_ALLOWED"})
+		return
+	}
+	host := strings.TrimRight(os.Getenv("TEI_TARGET_HOST_URL"), "/")
+	if host == "" {
+		answer(w, http.StatusServiceUnavailable, operationAnswer{Status: "rejected", Code: "HOST_NOT_CONFIGURED", Message: "no Host authenticates and authorizes the change, so no write starts"})
+		return
+	}
+	var body map[string]json.RawMessage
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
+		answer(w, http.StatusBadRequest, operationAnswer{Status: "rejected", Code: "INVALID_REQUEST", Message: err.Error()})
+		return
+	}
+	allowed := map[string]bool{"expected": true}
+	if opVersioned {
+		allowed["expectedVersion"] = true
+	}
+	for _, name := range opKey {
+		allowed[name] = true
+	}
+	for _, name := range opMutable {
+		allowed[name] = true
+	}
+	for name := range body {
+		if !allowed[name] {
+			answer(w, http.StatusBadRequest, operationAnswer{Status: "rejected", Code: "INVALID_REQUEST", Message: "field " + name + " is not part of this operation"})
+			return
+		}
+	}
+	for _, name := range opKey {
+		var value string
+		if json.Unmarshal(body[name], &value) != nil || value == "" {
+			answer(w, http.StatusUnprocessableEntity, operationAnswer{Status: "rejected", Code: "KEY_INCOMPLETE", Message: "the request must carry the whole key: " + strings.Join(opKey, ", ")})
+			return
+		}
+	}
+	changed := 0
+	for _, name := range opMutable {
+		if _, sent := body[name]; sent {
+			changed++
+		}
+	}
+	if opTransitionInput != "" {
+		changed++
+	}
+	if changed == 0 {
+		answer(w, http.StatusUnprocessableEntity, operationAnswer{Status: "rejected", Code: "NOTHING_TO_SET"})
+		return
+	}
+	if _, ok := body["expected"]; (!ok && opTransitionInput == "") || (opVersioned && body["expectedVersion"] == nil) {
+		answer(w, http.StatusUnprocessableEntity, operationAnswer{Status: "rejected", Code: "PRECONDITION_REQUIRED", Message: "state the values that were read"})
+		return
+	}
+	if opTransitionInput != "" {
+		if _, supplied := body[opTransitionInput]; supplied {
+			answer(w, http.StatusUnprocessableEntity, operationAnswer{Status: "rejected", Code: "TRANSITION_TARGET_FIXED", Message: "the transition input is server-fixed"})
+			return
+		}
+		// A transition is not a caller-chosen mutable field. The generated
+		// route supplies the declared target; the Host still checks the stored
+		// source and applies the same fixed binding to direct requests.
+		body[opTransitionInput] = json.RawMessage(opTransitionToJSON)
+	}
+	// The generation, not the caller, says which Workspace this program is from.
+	revision, _ := json.Marshal(opRevision)
+	body["workspaceRevision"] = revision
+	payload, err := json.Marshal(body)
+	if err != nil {
+		answer(w, http.StatusInternalServerError, operationAnswer{Status: "rejected", Code: "OPERATION_INTERNAL_ERROR", Message: err.Error()})
+		return
+	}
+	forward, err := http.NewRequestWithContext(r.Context(), http.MethodPost, host+opRoute, bytes.NewReader(payload))
+	if err != nil {
+		answer(w, http.StatusInternalServerError, operationAnswer{Status: "rejected", Code: "OPERATION_INTERNAL_ERROR", Message: err.Error()})
+		return
+	}
+	// The caller's credentials travel unchanged; the Host decides who they are.
+	for name, values := range r.Header {
+		switch http.CanonicalHeaderKey(name) {
+		case "Content-Length", "Content-Type", "Host", "Connection":
+			continue
+		}
+		for _, value := range values {
+			forward.Header.Add(name, value)
+		}
+	}
+	forward.Header.Set("Content-Type", "application/json")
+	unknown := operationAnswer{Status: "unknown", Code: "HOST_OUTCOME_UNKNOWN", Message: "the change may or may not have been applied; read the row before deciding, do not resend"}
+	// One attempt only: a resend after an unknown outcome could apply twice.
+	// Without GetBody the transport cannot replay the POST by itself, which it
+	// otherwise does when the caller sent an idempotency header.
+	forward.GetBody = nil
+	// A redirect is not followed either: the page it leads to cannot say whether
+	// the Host wrote, so a redirected save stays unknown.
+	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	response, err := client.Do(forward)
+	if err != nil {
+		answer(w, http.StatusBadGateway, unknown)
+		return
+	}
+	defer response.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(response.Body, 1<<20+1))
+	if err != nil {
+		answer(w, http.StatusBadGateway, unknown)
+		return
+	}
+	var host200 operationAnswer
+	parsed := len(raw) <= 1<<20 && json.Unmarshal(raw, &host200) == nil && (host200.Status == "applied" || host200.Status == "rejected" || host200.Status == "unknown")
+	// A body that starts as a JSON object is an attempted operation answer
+	// unless it is one complete object without a status. An attempt that cannot
+	// be read does not establish that nothing was written.
+	attempted := false
+	if text := bytes.TrimSpace(raw); bytes.HasPrefix(text, []byte("{")) {
+		var fields map[string]json.RawMessage
+		broken := len(raw) > 1<<20 || json.Unmarshal(text, &fields) != nil
+		_, statesStatus := fields["status"]
+		attempted = broken || statesStatus
+	}
+	switch {
+	case parsed && host200.Status == "applied" && response.StatusCode == http.StatusOK:
+		answer(w, http.StatusOK, host200)
+	case parsed && host200.Status == "rejected" && response.StatusCode >= 400 && response.StatusCode < 500:
+		answer(w, response.StatusCode, host200)
+	case parsed && host200.Status == "unknown":
+		answer(w, http.StatusBadGateway, host200)
+	case !parsed && !attempted && response.StatusCode >= 400 && response.StatusCode < 500:
+		// The Host refused before running the change (session, CSRF, route or
+		// authorization): nothing was written.
+		answer(w, response.StatusCode, operationAnswer{Status: "rejected", Code: "HOST_REFUSED", Message: strings.TrimSpace(string(raw))})
+	default:
+		answer(w, http.StatusBadGateway, unknown)
+	}
+}
+`
