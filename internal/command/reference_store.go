@@ -225,6 +225,12 @@ func keyText(inputs map[string]string, keys []string) string {
 	return strings.Join(parts, "\x00")
 }
 
+// displayRecordKey renders a record key for a message: the separator between key
+// fields is a NUL byte, which must not reach a caller's output.
+func displayRecordKey(key string) string {
+	return strings.ReplaceAll(key, "\x00", ", ")
+}
+
 func copyAttributes(values map[core.CanonicalID]string) map[core.CanonicalID]string {
 	out := make(map[core.CanonicalID]string, len(values))
 	for key, value := range values {
@@ -298,18 +304,23 @@ func (e ReferenceDataExecutor) Execute(_ context.Context, request Request) (Resu
 		return Result{}, planErr
 	}
 	targetAttributes := attributeValues(plan)
+	key := recordKeyFields(request.Inputs, e.KeyFields)
 	var applied []AppliedOperation
+	// A delete applies its cascade before its own record, so a refusal at either
+	// step puts the whole store back: a delete happens completely or not at all.
+	restore := func() {}
 	if capability.Effect != nil && capability.Effect.Kind == semantic.DataEffectDelete {
 		snapshot := e.Store.Snapshot()
-		cascaded, err := e.checkDeletePolicy(capability.Effect.Data, targetAttributes)
+		restore = func() { e.Store.Restore(snapshot) }
+		cascaded, err := e.checkDeletePolicy(capability.Effect.Data, key, targetAttributes)
 		if err != nil {
-			e.Store.Restore(snapshot)
+			restore()
 			return Result{}, err
 		}
 		applied = append(applied, cascaded...)
 	}
-	key := recordKeyFields(request.Inputs, e.KeyFields)
 	if err := e.Store.ApplyRecord(capability.Effect, key, request.Inputs, targetAttributes); err != nil {
+		restore()
 		return Result{}, err
 	}
 	applied = append(applied, AppliedOperation{Kind: capability.Effect.Kind, Data: capability.Effect.Data, Key: key})
@@ -578,15 +589,19 @@ func (e ReferenceDataExecutor) checkRequiredInputs(request Request) error {
 	return nil
 }
 
-func (e ReferenceDataExecutor) checkDeletePolicy(target core.CanonicalID, targetAttributes map[core.CanonicalID]string) ([]AppliedOperation, error) {
+func (e ReferenceDataExecutor) checkDeletePolicy(target core.CanonicalID, targetKey string, targetAttributes map[core.CanonicalID]string) ([]AppliedOperation, error) {
 	var applied []AppliedOperation
-	if err := e.cascadeDelete(target, targetAttributes, map[string]bool{}, &applied); err != nil {
+	if err := e.cascadeDelete(target, targetKey, targetAttributes, map[string]bool{}, &applied); err != nil {
 		return nil, err
 	}
 	return applied, nil
 }
 
-func (e ReferenceDataExecutor) cascadeDelete(target core.CanonicalID, targetAttributes map[core.CanonicalID]string, visited map[string]bool, applied *[]AppliedOperation) error {
+// cascadeDelete follows the relations that point at the record being deleted. A
+// refusal names the relation that restricts, the record it protects and, when the
+// relation declares keys, the referring record. Without keys the check is per
+// Data, so no single referring record can be named.
+func (e ReferenceDataExecutor) cascadeDelete(target core.CanonicalID, targetKey string, targetAttributes map[core.CanonicalID]string, visited map[string]bool, applied *[]AppliedOperation) error {
 	for _, namespace := range e.World.Semantics {
 		for _, data := range namespace.Data {
 			for _, relation := range data.Relations {
@@ -616,12 +631,13 @@ func (e ReferenceDataExecutor) cascadeDelete(target core.CanonicalID, targetAttr
 							visited[visitKey] = true
 							e.Store.DeleteKey(data.ID, record.Key)
 							*applied = append(*applied, AppliedOperation{Kind: semantic.DataEffectDelete, Data: data.ID, Key: record.Key})
-							if err := e.cascadeDelete(data.ID, record.Attributes, visited, applied); err != nil {
+							if err := e.cascadeDelete(data.ID, record.Key, record.Attributes, visited, applied); err != nil {
 								return err
 							}
 						case "preserve":
 						default:
-							return referenceFailure(ReferenceRuleRejected, "delete-policy", "inbound relation %s restricts delete of %s", relation.ID, target)
+							return referenceFailure(ReferenceRuleRejected, "delete-policy", "inbound relation %s restricts delete of %s %s: referenced by %s %s",
+								relation.ID, target, displayRecordKey(targetKey), data.ID, displayRecordKey(record.Key))
 						}
 					}
 					continue
@@ -639,13 +655,14 @@ func (e ReferenceDataExecutor) cascadeDelete(target core.CanonicalID, targetAttr
 						visited[visitKey] = true
 						e.Store.DeleteKey(data.ID, record.Key)
 						*applied = append(*applied, AppliedOperation{Kind: semantic.DataEffectDelete, Data: data.ID, Key: record.Key})
-						if err := e.cascadeDelete(data.ID, record.Attributes, visited, applied); err != nil {
+						if err := e.cascadeDelete(data.ID, record.Key, record.Attributes, visited, applied); err != nil {
 							return err
 						}
 					}
 				case "preserve":
 				default:
-					return referenceFailure(ReferenceRuleRejected, "delete-policy", "inbound relation %s restricts delete of %s", relation.ID, target)
+					return referenceFailure(ReferenceRuleRejected, "delete-policy", "inbound relation %s restricts delete of %s %s",
+						relation.ID, target, displayRecordKey(targetKey))
 				}
 			}
 		}
