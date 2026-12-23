@@ -21,7 +21,7 @@ $env:TMP = $env:TEMP
 New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
 ```
 
-**手順0で書き込む前に接続先を確かめる（POSIX・PowerShell共通）。** 接続文字列を設定したら、POSIXでは `psql -X -d "${TEI_VIEW_PG_DSN:?検証用DBの接続先を設定してください}" -c 'SELECT current_database(), inet_server_addr(), inet_server_port();'` を実行する。PowerShellでは `$env:TEI_VIEW_PG_DSN` が未設定・空・空白だけでないことを確認してから、`psql -X -d $env:TEI_VIEW_PG_DSN -c 'SELECT current_database(), inet_server_addr(), inet_server_port();'` を実行する。返ったDB名を、**自分が今回作った使い捨てDBの名前**と照合する。別のサーバーにも同名のDBがあり得るため、接続先のホストとポートも確認する（Unixソケット接続ではアドレスとポートは表示されない）。コンテナやポート転送を経由すると、表示されるのはサーバー側から見たアドレスとポートであり、接続文字列の値とは一致しない。その場合は、コンテナや転送の設定で対応を確かめる。接続に失敗した場合や、接続先が違う・特定できない場合は、手順0を実行せず、接続文字列を直してこの照会をやり直す。この照会は表を作成しない。セットアップ自体による接続先の自動照合ではないため、接続文字列を変更したら再確認する。
+**手順0で書き込む前に接続先を確かめる（POSIX・PowerShell共通）。** 接続文字列を設定したら、POSIXでは `psql -X -d "${TEI_VIEW_PG_DSN:?検証用DBの接続先を設定してください}" -c 'SELECT current_database(), inet_server_addr(), inet_server_port(), system_identifier FROM pg_control_system();'` を実行する。PowerShellでは `$env:TEI_VIEW_PG_DSN` が未設定・空・空白だけでないことを確認してから、`psql -X -d $env:TEI_VIEW_PG_DSN -c 'SELECT current_database(), inet_server_addr(), inet_server_port(), system_identifier FROM pg_control_system();'` を実行する。返ったDB名を、**自分が今回作った使い捨てDBの名前**と照合する。別のサーバーにも同名のDBがあり得るため、接続先のホストとポートも確認する（Unixソケット接続ではアドレスとポートは表示されない）。コンテナやポート転送を経由すると、表示されるのはサーバー側から見たアドレスとポートであり、接続文字列の値とは一致しない。その場合は、コンテナや転送の設定で対応を確かめる。`system_identifier` はデータベースクラスターを初期化したときに決まる値で、DB名・アドレス・ポートがすべて同じ別のサーバーも見分けられる（物理コピーで作ったサーバーは元と同じ値になる）。接続に失敗した場合や、接続先が違う・特定できない場合は、手順0を実行せず、接続文字列を直してこの照会をやり直す。この照会は表を作成しない。セットアップ自体による接続先の自動照合ではないため、接続文字列を変更したら再確認する。
 
 **Windows PowerShell 5.1の`>`は既定でUTF-16LEで書く。** PowerShellの版によってリダイレクトの挙動は異なる。 そのため手順0の
 
@@ -501,7 +501,22 @@ printf '移行版の保存先: %s\n' "$migration_demo/workspace/databases/sales-
 - 編集後の作業領域一式。
 - `build.json` の `inputRecordDigest` と `binaryDigest`、`build-closure.json`（Goの版・OS・CPUを含む）、PostgreSQLの版。
 
-**これらは同じ試行の一組として記録する。** 手順0の接続先証拠（`current_database()`、`inet_server_addr()`、`inet_server_port()`）、手順5で起動したアプリのCLI（`-read`）とHTTPの検証結果、その試行の `build.json` の `inputRecordDigest`・`binaryDigest`、`out/build-closure.json` を対応づけて残す。接続先・作業領域・規則を変えて実行し直したら別の試行とし、後から生成し直した値で前の組を補わない。
+**これらは同じ試行の一組として記録する。** 手順0の接続先証拠（`current_database()`、`inet_server_addr()`、`inet_server_port()`、`system_identifier`）、手順5で起動したアプリのCLI（`-read`）とHTTPの検証結果、その試行の `build.json` の `inputRecordDigest`・`binaryDigest`、`out/build-closure.json` を対応づけて残す。接続先・作業領域・規則を変えて実行し直したら別の試行とし、後から生成し直した値で前の組を補わない。
+
+CLIとHTTPの結果は、アプリを止めずに、別の端末から同じ実行ファイルと同じアドレスで取る（POSIXの例）。
+
+```bash
+work='<「受入記録の元」に表示されたパス>'
+export TEI_TARGET_PG_DSN='<手順0で確かめた接続先>'
+record="$(mktemp -d)" && echo "記録の保存先: $record"
+cp "$work/build.json" "$work/out/build-closure.json" "$record/"
+for id in 1001 1002 1003; do
+  "$work/app" -read "order_id=$id" > "$record/read-$id.txt" || echo "CLIの読取りに失敗: $id" >&2
+  curl -fsS "http://127.0.0.1:8080/read?order_id=$id" > "$record/http-$id.json" || echo "HTTPの読取りに失敗: $id" >&2
+done
+```
+
+`read-*.txt` の先頭の数は表示位置で、明細の主キーではない。受注1003は明細がないため、`read-1003.txt` は空、`http-1003.json` は `[]` になる。
 
 別のPCの結果と比べるときは、リポジトリのコミットと `inputRecordDigest` の両方を比べる。`inputRecordDigest` は、改行コードまで同じ作業領域と、同じ規則・読取りの指定から生成すると、Goの版やOSが違っても一致する。ただしTEIの版は区別せず、版が違って生成コードが変わっても同じ値になることがある。`binaryDigest` は、Goの版やOSが違うと、同じ候補でも変わる。作業領域がGitの中にある場合は、`-no-checkout` を外すと記録にコミットが入り `inputRecordDigest` も変わるため、指定をそろえる。
 
