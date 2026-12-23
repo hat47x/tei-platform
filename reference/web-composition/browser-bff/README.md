@@ -75,6 +75,7 @@ Chrome/Chromiumが要ります。HTTPSの証明書は試験が作ります。試
   set -euo pipefail
   pw=$(mktemp -d); db=''
   trap '[ -z "$db" ] || docker rm -fv "$db" >/dev/null; rm -rf -- "$pw"' EXIT
+  export TMPDIR="$pw"
   npm install --prefix "$pw" --ignore-scripts --no-audit --no-fund --no-save --no-package-lock playwright-core@1.56.1
   db=$(docker run -d -e POSTGRES_PASSWORD=local_only -e POSTGRES_DB=tei_fixture -p 127.0.0.1::5432 postgres:16)
   for i in $(seq 60); do docker exec "$db" pg_isready -q -h 127.0.0.1 -U postgres && break; sleep 1; done
@@ -86,6 +87,43 @@ Chrome/Chromiumが要ります。HTTPSの証明書は試験が作ります。試
   grep -q 'browser checks passed' "$pw/test.log"
 )
 ```
+
+Windows PowerShell 5.1 では、既に使い捨ての `tei_fixture` を指す
+`TEI_TEST_POSTGRES_DSN` を設定してから、Dockerを使わず次を実行します
+（**このDBの `orders` と `order_lines` は削除されます**）。
+
+```powershell
+& {
+  $ErrorActionPreference = 'Continue'   # PS 5.1: native stderr (npm, go) must not abort the block
+  if (-not $env:TEI_TEST_POSTGRES_DSN) { throw 'Set TEI_TEST_POSTGRES_DSN to a DISPOSABLE database named tei_fixture (orders/order_lines are dropped).' }
+  $saved = @{}
+  foreach ($n in 'TEI_TEST_POSTGRES_CONFIRM_ISOLATED', 'TEI_PLAYWRIGHT_ROOT') { $saved[$n] = [Environment]::GetEnvironmentVariable($n) }
+  $enc = [Console]::OutputEncoding
+  $pw = Join-Path ([IO.Path]::GetTempPath()) ('tei-pw-' + [guid]::NewGuid())
+  try {
+    New-Item -ItemType Directory $pw -ErrorAction Stop | Out-Null
+    npm.cmd install --prefix $pw --ignore-scripts --no-audit --no-fund --no-save --no-package-lock playwright-core@1.56.1
+    if ($LASTEXITCODE -ne 0) { throw 'npm install failed' }
+    $env:TEI_TEST_POSTGRES_CONFIRM_ISOLATED = 'tei_fixture'
+    $env:TEI_PLAYWRIGHT_ROOT = $pw
+    [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
+    go test ./internal/targetgen -run '^TestTheGeneratedScreenSavesThroughTheReferenceBFFWithBrowserCSRF$' -count=1 -v | Tee-Object -Variable log | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'go test failed' }
+    if (@($log -match 'browser checks passed').Count -eq 0) { throw 'The browser checks did not run (no "browser checks passed" line).' }
+  }
+  finally {
+    [Console]::OutputEncoding = $enc
+    foreach ($n in $saved.Keys) { [Environment]::SetEnvironmentVariable($n, $saved[$n]) }
+    Remove-Item -Recurse -Force $pw -ErrorAction SilentlyContinue
+  }
+}
+```
+
+Windowsの手順はPowerShell 5.1で実測済みです（PowerShell 7と、Windowsのコンソールでの
+Ctrl-Cおよびブロック途中停止は未確認）。LinuxのブロックはSIGINT/SIGTERMで一時ファイルが残り、
+`TMPDIR="$pw"` を付けると消えます。`go test` だけを中断すると `orders` / `order_lines` は残り、
+次の実行が作り直します。Windowsで `targetgen.test.exe` だけを止めると**生成アプリが動き続けて
+ポートを使い続ける**ため、中断後は生成アプリが残っていないかと表を確認してください。
 
 BFF単体の境界試験は CI の `reference-dsl-surface` でも走ります。手元では
 `go test ./reference/web-composition/browser-bff -count=1` です。login の Origin / Referer / state、
