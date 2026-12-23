@@ -17,7 +17,7 @@ browser -- HTTPS, one origin --> BFF -- HTTP, internal --> generated UI -- exist
   生成 UI の既存 operation handler が既存 Host へ通します。
 - BFF は upstream へ `RoundTrip` を一度だけ実行します。redirect を追わず、失敗した POST を再送しません。
   空ボディの POST も Transport に再送可能と扱われないよう、不透明な空ボディで送ります。
-  session 認証後に proxy する HTML / JSON / 結果応答には `Cache-Control: no-store` を付けます。
+  BFF が返す応答（認証後の proxied HTML / JSON / 結果応答、拒否、redirect）には `Cache-Control: no-store` を付けます。
   これはブラウザ履歴や既に開いたタブの DOM を消す保証ではなく、再取得時に現在の session を使わせるための境界です。
 - 生成 UI は BFF が HTML に置く非秘密の `tei-csrf-delivery` marker があるページだけで、
   読み込み時に同じ origin の認証済み token 配信口を GET します。token はメモリだけに保持し、
