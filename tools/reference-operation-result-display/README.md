@@ -88,9 +88,9 @@ shared table `testdata/declared_update_answers.json` holds both to them.
 
 One difference is deliberate. A browser may repeat a POST when a reused
 connection closes before the answer, and the page then sees only the second
-answer. So the generated screen keeps the category of a conflict, and of a
-refusal decided from stored values, but shows its write as `not-established`
-(`screenWrite` in the table) and asks for a reread. This Go boundary reads the
+answer. So the generated screen keeps the category, but shows the write as
+`not-established` (`screenWrite` in the table) and asks for a reread, unless
+the refusal is decided from the request and the declaration alone. This Go boundary reads the
 answer to one request, so its `not-applied-confirmed` is unchanged.
 
 `reread` is the caller's separate read observation. On `applied` with a failed
