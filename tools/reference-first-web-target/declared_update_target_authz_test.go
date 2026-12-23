@@ -751,6 +751,10 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 				create trigger fail_save before update on public.order_lines for each row execute function public.fail_save();
 				create trigger fail_save before update on public.shelf_labels for each row execute function public.fail_save()`,
 				`drop function public.fail_save() cascade`, http.StatusBadRequest, "COMMAND_EXECUTION_FAILED"},
+			{"constraint refuses", `create function public.fail_save() returns trigger language plpgsql as $$ begin raise exception 'driver text' using errcode = '23505'; end $$;
+				create trigger fail_save before update on public.order_lines for each row execute function public.fail_save();
+				create trigger fail_save before update on public.shelf_labels for each row execute function public.fail_save()`,
+				`drop function public.fail_save() cascade`, http.StatusBadRequest, "COMMAND_EXECUTION_FAILED"},
 			{"scope unreadable", `alter table public.order_lines rename column order_id to driver_text`,
 				`alter table public.order_lines rename column driver_text to order_id`, http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE"},
 		} {
