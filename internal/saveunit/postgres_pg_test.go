@@ -710,33 +710,33 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 			code   string
 			want   string
 		}{
-			{"an update of the duplicated key", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindUpdate, Key: "order=70/line=1", Fields: product},
+			{"an update of the duplicated key", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindUpdate, Key: lineKey("70", "1"), Fields: product},
 				"SAVE_PG_KEY_NOT_UNIQUE", "70:open | 1001:1:A:2 1002:1:B:3 1003:2:C:4"},
-			{"a delete of the duplicated key", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindDelete, Key: "order=70/line=1"},
+			{"a delete of the duplicated key", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindDelete, Key: lineKey("70", "1")},
 				"SAVE_PG_KEY_NOT_UNIQUE", "70:open | 1001:1:A:2 1002:1:B:3 1003:2:C:4"},
 			// The precondition holds for one of the two rows only. That narrows the
 			// statement to one row; it does not make the key name one row.
-			{"an update of the duplicated key whose precondition one row meets", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindUpdate, Key: "order=70/line=1", Fields: product,
+			{"an update of the duplicated key whose precondition one row meets", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindUpdate, Key: lineKey("70", "1"), Fields: product,
 				ExpectedState: map[core.CanonicalID]string{"sales.line.product": "A"}},
 				"SAVE_PG_KEY_NOT_UNIQUE", "70:open | 1001:1:A:2 1002:1:B:3 1003:2:C:4"},
-			{"a delete of the duplicated key whose precondition one row meets", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindDelete, Key: "order=70/line=1",
+			{"a delete of the duplicated key whose precondition one row meets", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindDelete, Key: lineKey("70", "1"),
 				ExpectedState: map[core.CanonicalID]string{"sales.line.product": "A"}},
 				"SAVE_PG_KEY_NOT_UNIQUE", "70:open | 1001:1:A:2 1002:1:B:3 1003:2:C:4"},
-			{"an update of the duplicated key whose NULL expectation one row meets", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindUpdate, Key: "order=70/line=1", Fields: product,
+			{"an update of the duplicated key whose NULL expectation one row meets", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindUpdate, Key: lineKey("70", "1"), Fields: product,
 				ExpectedNullState: map[core.CanonicalID]bool{"sales.line.note": true}},
 				"SAVE_PG_KEY_NOT_UNIQUE", "70:open | 1001:1:A:2 1002:1:B:3 1003:2:C:4"},
-			{"a delete of the duplicated key whose NULL expectation one row meets", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindDelete, Key: "order=70/line=1",
+			{"a delete of the duplicated key whose NULL expectation one row meets", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindDelete, Key: lineKey("70", "1"),
 				ExpectedNullState: map[core.CanonicalID]bool{"sales.line.note": true}},
 				"SAVE_PG_KEY_NOT_UNIQUE", "70:open | 1001:1:A:2 1002:1:B:3 1003:2:C:4"},
-			{"an update of the duplicated key whose version one row meets", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindUpdate, Key: "order=70/line=1", Fields: product,
+			{"an update of the duplicated key whose version one row meets", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindUpdate, Key: lineKey("70", "1"), Fields: product,
 				ExpectedVersion: ptr("2")},
 				"SAVE_PG_KEY_NOT_UNIQUE", "70:open | 1001:1:A:2 1002:1:B:3 1003:2:C:4"},
-			{"a delete of the duplicated key whose version one row meets", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindDelete, Key: "order=70/line=1",
+			{"a delete of the duplicated key whose version one row meets", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindDelete, Key: lineKey("70", "1"),
 				ExpectedVersion: ptr("2")},
 				"SAVE_PG_KEY_NOT_UNIQUE", "70:open | 1001:1:A:2 1002:1:B:3 1003:2:C:4"},
-			{"an update of the unique key", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindUpdate, Key: "order=70/line=2", Fields: product},
+			{"an update of the unique key", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindUpdate, Key: lineKey("70", "2"), Fields: product},
 				"", "70:closed | 1001:1:A:2 1002:1:B:3 1003:2:X:4"},
-			{"a delete of the unique key", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindDelete, Key: "order=70/line=2"},
+			{"a delete of the unique key", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindDelete, Key: lineKey("70", "2")},
 				"", "70:closed | 1001:1:A:2 1002:1:B:3"},
 		} {
 			t.Run(step.name, func(t *testing.T) {
@@ -749,7 +749,7 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 				_, err := by.Save(ctx, &saveunit.SaveUnit{
 					Application: "order_entry", Pattern: "order_entry.order_edit", World: world,
 					Changes: []saveunit.EntityChange{
-						{Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "order=70", Fields: saveunit.PatchSet{"sales.order.status": {Value: ptr("closed")}}},
+						{Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: orderKey("70"), Fields: saveunit.PatchSet{"sales.order.status": {Value: ptr("closed")}}},
 						step.change,
 					},
 				})

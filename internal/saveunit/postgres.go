@@ -1465,7 +1465,7 @@ func (s *PostgresStore) requireSingleRow(ctx context.Context, tx *sql.Tx, change
 	}
 	return &SaveError{
 		Code:    "SAVE_PG_KEY_NOT_UNIQUE",
-		Message: fmt.Sprintf("%s of %s %s matched %d rows; the declared key must name one stored row", change.Kind, change.Data, change.Key, matched),
+		Message: fmt.Sprintf("%s of %s %s matched %d rows; the declared key must name one stored row", change.Kind, change.Data, KeyText(change.Key), matched),
 	}
 }
 
