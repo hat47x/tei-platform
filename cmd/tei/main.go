@@ -2000,8 +2000,8 @@ func main() {
 			os.Exit(2)
 		}
 		diff, kept := migration.KeepUnmappedColumns(diff)
-		for _, column := range kept {
-			fmt.Fprintf(os.Stderr, "kept %s: the database has it, no mapping names it, and TEI cannot tell who created it. To remove it, write DROP COLUMN in the version yourself\n", column)
+		for _, item := range kept {
+			fmt.Fprintf(os.Stderr, "kept %s: the database has it, no mapping names it, and TEI cannot tell who created it. To remove it, write the DROP in the version yourself\n", item)
 		}
 		// The version carries the observation the plan was made against, and
 		// the fingerprint comes from the one function the apply also uses: a
