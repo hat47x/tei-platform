@@ -22,8 +22,8 @@ type workspaceEditResult struct {
 }
 
 // textDocumentEdit is one file's edits, in LSP's shape: the file's URI and
-// the edits, each replacing exactly the bytes the plan recorded with the new
-// name.
+// the edits, each replacing exactly the bytes the plan recorded with that
+// occurrence's replacement.
 type textDocumentEdit struct {
 	TextDocument optionalVersionedTextDocumentIdentifier `json:"textDocument"`
 	Edits        []textEdit                              `json:"edits"`
@@ -51,7 +51,8 @@ type textEdit struct {
 //
 // The conversion is mechanical: every planned occurrence becomes one edit
 // that replaces exactly the bytes the plan recorded (the plan's Text) with
-// the plan's new name, at the range the plan's byte offsets mean. The bytes
+// that occurrence's replacement (a usage keeps its qualifier), at the range
+// the plan's byte offsets mean. The bytes
 // the ranges are computed from are the same bytes the plan was computed from,
 // so the ranges cannot point into different bytes than the offsets mean.
 //
@@ -91,7 +92,7 @@ func planToWorkspaceEdit(plan sourceedit.RenamePlan, sources map[string][]byte, 
 			Edits:        make([]textEdit, 0, len(views)),
 		}
 		for _, view := range views {
-			e := textEdit{NewText: plan.To}
+			e := textEdit{NewText: view.Replacement}
 			e.Range.Start = view.Range.Start
 			e.Range.End = view.Range.End
 			edit.Edits = append(edit.Edits, e)
