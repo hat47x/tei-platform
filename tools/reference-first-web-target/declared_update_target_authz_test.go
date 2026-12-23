@@ -547,12 +547,19 @@ func TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates(t *testing.
 		t.Fatalf("embedding check saw %q, want %q twice", seen, want)
 	}
 
-	// A "/" in a key value is authorized as written but the Store refuses it.
+	// A "/" in a key value is written "%2F" in the resource. A rule that spells
+	// it "/" grants nothing; the escaped rule grants exactly that row.
 	hook = func() error { return nil }
-	if got := send("SL/3"); got.status == http.StatusOK || got.answer.Status != "rejected" {
+	shelfRefused(t, "rule with a raw slash", send("SL/3"), http.StatusForbidden, "COMMAND_UNAUTHORIZED")
+	unchanged("rule with a raw slash")
+	appendRule(t, authzPath, "ORDER_EDITOR", shelfOperation, shelfResource+"SL%2F3")
+	if got := send("SL/3"); got.status != http.StatusOK {
 		t.Fatalf("key with a slash: status=%d body=%s", got.status, got.raw)
 	}
-	unchanged("key with a slash")
+	var changedLabels string
+	if err := db.QueryRow(`select string_agg(label_code, ',' order by label_code) from public.shelf_labels where status <> 'draft' or row_version <> 1`).Scan(&changedLabels); err != nil || changedLabels != "SL/3" {
+		t.Fatalf("rows changed by the slash key=%q err=%v, want only SL/3", changedLabels, err)
+	}
 
 	// Authorized, then another connection moves the row: the same UPDATE matches
 	// no row and answers with the conflict, not a permission refusal.

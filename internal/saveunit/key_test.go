@@ -35,3 +35,28 @@ func TestAKeyValueHoldingDelimitersIsNotSplit(t *testing.T) {
 		t.Fatal("a delimiter-joined key was accepted")
 	}
 }
+
+// A resource name authorizes one row, so two keys must not share it (#8607).
+func TestAKeyResourceNamesOneRow(t *testing.T) {
+	key := func(a, b string) string {
+		return EncodeKey(KeyValue{Attribute: "s.order.a", Value: a}, KeyValue{Attribute: "s.order.b", Value: b})
+	}
+	first, second := key("1/b=2", "3"), key("1", "2/b=3")
+	if KeyText(first) != KeyText(second) {
+		t.Fatalf("the readable forms differ, so this pair proves nothing: %q %q", KeyText(first), KeyText(second))
+	}
+	for _, trial := range []struct{ key, want string }{
+		{first, "a=1%2Fb=2/b=3"},
+		{second, "a=1/b=2%2Fb=3"},
+		{key("SL-1", "x=y 受注"), "a=SL-1/b=x=y 受注"},
+		{key("/", "%2F"), "a=%2F/b=%252F"},
+		{key("", ""), "a=/b="},
+	} {
+		if got, ok := KeyResource(trial.key); !ok || got != trial.want {
+			t.Errorf("resource of %q = %q (ok=%v), want %q", trial.key, got, ok, trial.want)
+		}
+	}
+	if got, ok := KeyResource("a=1/b=2"); ok || got != "" {
+		t.Errorf("a joined text became the resource %q", got)
+	}
+}

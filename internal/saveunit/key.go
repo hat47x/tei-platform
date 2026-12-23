@@ -59,10 +59,27 @@ func KeyText(key string) string {
 	if !ok {
 		return key
 	}
+	return joinKeyParts(parts, func(value string) string { return value })
+}
+
+// KeyResource is the form of a key that names one row in an authorization
+// resource. It reads like KeyText, but "%" and "/" inside a value are written
+// "%25" and "%2F", so two different keys of one Data never share a name and a
+// grant for one row cannot reach another. ok is false for a key that EncodeKey
+// did not build.
+func KeyResource(key string) (resource string, ok bool) {
+	parts, ok := decodeKey(key)
+	if !ok {
+		return "", false
+	}
+	return joinKeyParts(parts, strings.NewReplacer("%", "%25", "/", "%2F").Replace), true
+}
+
+func joinKeyParts(parts []KeyValue, spell func(string) string) string {
 	text := make([]string, len(parts))
 	for i, part := range parts {
 		name := string(part.Attribute)
-		text[i] = name[strings.LastIndex(name, ".")+1:] + "=" + part.Value
+		text[i] = name[strings.LastIndex(name, ".")+1:] + "=" + spell(part.Value)
 	}
 	return strings.Join(text, "/")
 }
