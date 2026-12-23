@@ -27,10 +27,11 @@ import (
 // Command runs, so no write starts on this path.
 type guardRefusal struct {
 	// stale defers to the handler, which answers 409 once it has judged the request.
-	stale   bool
-	status  int
-	code    string
-	message string
+	stale    bool
+	status   int
+	code     string
+	conflict string
+	message  string
 }
 
 // evaluateDeclaredTransitionGuards reads every attribute the declared guard
@@ -52,6 +53,7 @@ type guardRefusal struct {
 func evaluateDeclaredTransitionGuards(
 	r *http.Request,
 	update operations.DeclaredUpdate,
+	revision string,
 	loaded workspace.Result,
 	store *saveunit.PostgresStore,
 	operators validationeval.Operators,
@@ -96,6 +98,16 @@ func evaluateDeclaredTransitionGuards(
 			return nil, refusal
 		}
 	}
+	// Judge the request itself after authorization and before reading the
+	// stored row or deciding a guard. The same function validates the body in
+	// the Handler, so an unknown field or an unreadable version is the input
+	// error it is, not a business condition that the row does not satisfy.
+	input, status, refusal := webcomposition.ValidateDeclaredUpdateRequest(update, revision, body)
+	if refusal != nil {
+		return nil, &guardRefusal{
+			status: status, code: refusal.Code, conflict: refusal.Conflict, message: refusal.Message,
+		}
+	}
 	key, err := command.PostgresEffectKey(loaded.World, request, &semantic.DataEffect{Kind: semantic.DataEffectUpdate, Data: target})
 	if err != nil {
 		return nil, guardUnresolved("the stored target key cannot be read: " + err.Error())
@@ -110,15 +122,12 @@ func evaluateDeclaredTransitionGuards(
 	// not be decided against a row the caller never saw. The Invoker repeats
 	// both comparisons inside the UPDATE; this only orders the answers.
 	if update.Versioned {
-		var expected string
-		if err := json.Unmarshal(body[operations.DeclaredUpdateExpectedVersionField], &expected); err == nil && expected != "" {
-			for _, mapping := range loaded.World.Persistence {
-				if mapping.SemanticData != target || mapping.VersionAttribute == "" {
-					continue
-				}
-				if stored, ok := row[string(mapping.VersionAttribute)]; ok && stored != nil && webcomposition.RowVersionStale(expected, *stored) {
-					return map[string]*string{}, &guardRefusal{stale: true}
-				}
+		for _, mapping := range loaded.World.Persistence {
+			if mapping.SemanticData != target || mapping.VersionAttribute == "" {
+				continue
+			}
+			if stored, ok := row[string(mapping.VersionAttribute)]; ok && stored != nil && webcomposition.RowVersionStale(input.ExpectedVersion, *stored) {
+				return map[string]*string{}, &guardRefusal{stale: true}
 			}
 		}
 	}
@@ -241,6 +250,6 @@ func writeGuardRefusal(w http.ResponseWriter, refusal *guardRefusal) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(refusal.status)
 	_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{
-		Status: "rejected", Code: refusal.code, Message: refusal.message,
+		Status: "rejected", Code: refusal.code, Conflict: refusal.conflict, Message: refusal.message,
 	})
 }
