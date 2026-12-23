@@ -37,6 +37,12 @@ type PostgresDataExecutor struct {
 	// transition target. A Capability need not declare them as inputs. They are
 	// deliberately not part of Request, so no caller can state them.
 	FixedValues map[core.CanonicalID]string
+	// ScopeValues are stored support-column values the server binds from the
+	// verified business context. Their keys name relation source attributes
+	// declared by the target's RelationStorage mapping; they are not writable
+	// inputs and are compared in the same UPDATE as the row key, source state
+	// and business version. A caller cannot state them.
+	ScopeValues map[core.CanonicalID]string
 }
 
 // Execute は要求された宣言効果を一つの保存単位として実DBへ適用する。
@@ -80,6 +86,9 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 		return Result{}, err
 	}
 	if err := applyPostgresExpectations(e.World, capability.Effect, change, request, nil); err != nil {
+		return Result{}, err
+	}
+	if err := applyPostgresScopeValues(e.World, capability.Effect, change, e.ScopeValues); err != nil {
 		return Result{}, err
 	}
 
@@ -532,6 +541,50 @@ func applyPostgresExpectations(world ir.World, effect *semantic.DataEffect, chan
 	}
 	if len(expectedNull) > 0 {
 		change.ExpectedNullState = expectedNull
+	}
+	return nil
+}
+
+// applyPostgresScopeValues adds the server's business-context expectations to
+// the same EntityChange. A relation source attribute is not a semantic attribute
+// of the target and is therefore not a client expected-state name; it is
+// resolved through the target mapping's RelationStorage when the UPDATE is
+// built. Calling this after applyPostgresExpectations leaves that boundary's
+// validation of caller-supplied attributes unchanged.
+func applyPostgresScopeValues(world ir.World, effect *semantic.DataEffect, change *saveunit.EntityChange, scope map[core.CanonicalID]string) error {
+	if len(scope) == 0 {
+		return nil
+	}
+	if change.Kind != saveunit.ChangeKindUpdate {
+		return invalidExpectedInput("scope expectations apply only to an update, but the effect is %s", change.Kind)
+	}
+	mapping, ok := persistenceMappingFor(world, effect.Data)
+	if !ok {
+		return invalidExpectedInput("%s has no persistence mapping for its scope expectations", effect.Data)
+	}
+	for attribute, value := range scope {
+		matches := 0
+		for _, storage := range mapping.RelationStorage {
+			for _, component := range storage.Components {
+				if component.SourceAttribute == attribute {
+					matches++
+				}
+			}
+		}
+		switch matches {
+		case 0:
+			return invalidExpectedInput("%s has no relation storage column for scope attribute %s", effect.Data, attribute)
+		case 1:
+		default:
+			return invalidExpectedInput("%s maps scope attribute %s to %d relation storage columns, so the condition is ambiguous", effect.Data, attribute, matches)
+		}
+		if change.ExpectedState == nil {
+			change.ExpectedState = map[core.CanonicalID]string{}
+		}
+		if prior, present := change.ExpectedState[attribute]; present && prior != value {
+			return invalidExpectedInput("%s expects scope attribute %s to be both %q and %q", effect.Data, attribute, prior, value)
+		}
+		change.ExpectedState[attribute] = value
 	}
 	return nil
 }

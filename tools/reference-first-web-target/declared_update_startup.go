@@ -298,9 +298,16 @@ func buildDeclaredUpdateWiring(
 	for _, input := range update.FixedInputs {
 		fixed[input.Attribute] = input.Value
 	}
+	scopeValues, err := declaredUpdateScopeValues(loaded.World, update, config.ScopeOrderID)
+	if err != nil {
+		return nil, fmt.Errorf("bind the verified order scope to the declared update: %w", err)
+	}
+	executor := command.PostgresDataExecutor{
+		World: loaded.World, Store: store, FixedValues: fixed, ScopeValues: scopeValues,
+	}
 	invoker := command.Invoker{
 		World:        loaded.World,
-		Executor:     command.PostgresDataExecutor{World: loaded.World, Store: store, FixedValues: fixed},
+		Executor:     executor,
 		Authorizer:   command.ReferenceAuthorizer{},
 		DurableStore: true,
 	}
@@ -428,6 +435,49 @@ func buildDeclaredUpdateWiring(
 		return nil, err
 	}
 	return &declaredUpdateWiring{Route: update.Route, Handler: host}, nil
+}
+
+// declaredUpdateScopeValues binds the verified order context to the UPDATE
+// condition for an order-line write. The line's order_id is a relation support
+// column, not a semantic attribute, so it is named by the relation-storage
+// component that the mapping declares and is never read from the request. The
+// header key order_id is already the row key and needs no separate condition.
+func declaredUpdateScopeValues(world ir.World, update operations.DeclaredUpdate, scopeOrderID string) (map[core.CanonicalID]string, error) {
+	if len(update.Key) != 1 || update.Key[0] != "order_line_id" {
+		return nil, nil
+	}
+	target, err := capabilityEffectData(world, core.CanonicalID(update.Capability))
+	if err != nil {
+		return nil, err
+	}
+	found := 0
+	var attribute core.CanonicalID
+	for _, mapping := range world.Persistence {
+		if mapping.SemanticData != target {
+			continue
+		}
+		for _, storage := range mapping.RelationStorage {
+			for _, component := range storage.Components {
+				name := string(component.SourceAttribute)
+				if dot := strings.LastIndex(name, "."); dot >= 0 {
+					name = name[dot+1:]
+				}
+				if name != "order_id" {
+					continue
+				}
+				found++
+				attribute = component.SourceAttribute
+			}
+		}
+	}
+	switch found {
+	case 0:
+		return nil, fmt.Errorf("%s declares no relation storage column for the order scope", target)
+	case 1:
+		return map[core.CanonicalID]string{attribute: scopeOrderID}, nil
+	default:
+		return nil, fmt.Errorf("%s declares %d relation storage columns for the order scope, so the condition is ambiguous", target, found)
+	}
 }
 
 // requireDeclaredUpdateScope verifies the requested order line belongs to the
