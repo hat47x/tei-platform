@@ -136,7 +136,7 @@ func assessAlterColumn(assessment *Assessment, change schemadiff.Change) {
 		return
 	}
 	after, before := change.Column, change.BeforeColumn
-	typeChanged := !strings.EqualFold(strings.TrimSpace(after.PhysicalType), strings.TrimSpace(before.PhysicalType))
+	typeChanged := typeChanges(change)
 	defaultChanged := strings.TrimSpace(after.Default) != strings.TrimSpace(before.Default)
 
 	switch {
@@ -167,6 +167,10 @@ func assessAlterColumn(assessment *Assessment, change schemadiff.Change) {
 		assessment.Class = releaseplan.ChangeClassContract
 		assessment.Reason = "changing the default changes what a writer that omits the column stores, so a reader built before the change sees a different value"
 	}
+}
+
+func typeChanges(change schemadiff.Change) bool {
+	return !strings.EqualFold(strings.TrimSpace(change.Column.PhysicalType), strings.TrimSpace(change.BeforeColumn.PhysicalType))
 }
 
 // assessPrimaryKey judges one primary-key change. Adding a key to an existing
@@ -224,6 +228,12 @@ func assessExistingRows(assessment *Assessment, change schemadiff.Change, counts
 		assessment.Reason += "; counting the existing rows failed (" + firstNonEmpty(check.Reason, "no reason recorded") + "), so whether they must be written is not judged"
 		return
 	}
+	if check.retyped && violating == 0 {
+		assessment.DataMigration = DataMigrationUndetermined
+		assessment.Evidence = EvidenceUnsupplied
+		assessment.Reason += "; the rows were counted in the current column type and the same diff changes that type, so whether they must be written is not judged"
+		return
+	}
 	assessment.Evidence = EvidenceConstraintData
 	assessment.ObservedRows = violating
 	assessment.ObservedRowsKnown = true
@@ -234,6 +244,58 @@ func assessExistingRows(assessment *Assessment, change schemadiff.Change, counts
 	}
 	assessment.DataMigration = DataMigrationNotRequired
 	assessment.Reason += "; the observed rows already satisfy it, so no backfill is needed even though the restriction still belongs to the contract phase"
+}
+
+// columnSet names columns per table.
+type columnSet map[string]map[string]bool
+
+// retypedColumns returns the columns whose physical type this diff changes.
+func retypedColumns(diff schemadiff.Diff) columnSet {
+	out := columnSet{}
+	for _, change := range diff.Changes {
+		if change.Kind != schemadiff.AlterColumn || change.Column == nil || change.BeforeColumn == nil ||
+			!typeChanges(change) {
+			continue
+		}
+		table := normalizedName(change.Table)
+		if out[table] == nil {
+			out[table] = map[string]bool{}
+		}
+		out[table][normalizedName(change.Column.Name)] = true
+	}
+	return out
+}
+
+func (c columnSet) hasAny(table string, columns []string) bool {
+	for _, column := range columns {
+		if c[normalizedName(table)][normalizedName(column)] {
+			return true
+		}
+	}
+	return false
+}
+
+// mark notes on the change's count that the same diff changes the type of a
+// column the constraint covers. The rows were counted in
+// the stored type, and values that differ there can become equal in the new one:
+// varchar 'AB' and 'AB ' are one value in char(7). A
+// zero therefore answers nothing, while violations already found stay reported.
+func (c columnSet) mark(change schemadiff.Change, counts map[string]ConstraintRowCounts) map[string]ConstraintRowCounts {
+	check, ok := lookupConstraintCounts(change, counts)
+	if !ok {
+		return counts
+	}
+	switch {
+	case change.Kind == schemadiff.ChangePrimaryKey:
+		check.retyped = c.hasAny(change.Table, change.PrimaryKey)
+	case change.Kind == schemadiff.AddUniqueConstraint:
+		check.retyped = c.hasAny(change.Table, change.UniqueConstraint.Columns)
+	case change.Kind == schemadiff.AddForeignKey:
+		key := change.ForeignKey
+		check.retyped = c.hasAny(change.Table, key.Columns) ||
+			c.hasAny(key.ReferencedSchema+"."+key.ReferencedTable, key.ReferencedColumns)
+	}
+	return map[string]ConstraintRowCounts{check.identity(): check}
 }
 
 // assessRenameConstraint records a rename the provider observed as stale or
