@@ -28,10 +28,20 @@ type Operation struct {
 	Route string
 	// Key lists the input names carrying the permanent key.
 	Key []string
+	// KeyAttributes maps each key input name to the Attribute on a read row
+	// that supplies its displayed value. A name without an entry cannot be
+	// materialized from that row.
+	KeyAttributes map[string]core.CanonicalID
 	// Mutable lists the input names the update may change, sorted.
 	Mutable []string
+	// MutableAttributes maps each mutable input name to the Attribute whose
+	// displayed value is both the expected value and the initial screen value.
+	MutableAttributes map[string]core.CanonicalID
 	// Versioned is true when the request must state the row version it read.
 	Versioned bool
+	// VersionAttribute is the Attribute the persistence mapping declares as
+	// the row version. Its displayed value is the expectedVersion.
+	VersionAttribute core.CanonicalID
 	// FixedInputs are the server-bound inputs (the declared transition). They
 	// are never accepted from the caller; the generated route supplies them.
 	FixedInputs    []operations.FixedInput
@@ -56,21 +66,46 @@ func deriveOperation(root string, loaded workspace.Result, operationID string) (
 	if err != nil {
 		return Operation{}, err
 	}
+	form, err := operations.BuildOperationForm(loaded.World, applicationID, core.CanonicalID(operationID))
+	if err != nil {
+		return Operation{}, err
+	}
 	index, err := workspace.BuildSourceIndex(root, loaded)
 	if err != nil {
 		return Operation{}, fmt.Errorf("index the Workspace: %w", err)
 	}
 	op := Operation{
-		ID:        declared.Operation,
-		Route:     declared.Route,
-		Key:       append([]string(nil), declared.Key...),
-		Versioned: declared.Versioned,
-		Revision:  sourceindex.ModelRevision(index),
+		ID:                declared.Operation,
+		Route:             declared.Route,
+		Key:               append([]string(nil), declared.Key...),
+		KeyAttributes:     make(map[string]core.CanonicalID),
+		MutableAttributes: make(map[string]core.CanonicalID, len(declared.Mutable)),
+		Versioned:         declared.Versioned,
+		Revision:          sourceindex.ModelRevision(index),
+	}
+	attributeByName := make(map[string]core.CanonicalID, len(form.Fields))
+	for _, field := range form.Fields {
+		attributeByName[string(field.Name)] = field.Attribute
+	}
+	for _, name := range declared.Key {
+		if attribute, ok := attributeByName[name]; ok {
+			op.KeyAttributes[name] = attribute
+		}
 	}
 	for name := range declared.Mutable {
 		op.Mutable = append(op.Mutable, name)
+		op.MutableAttributes[name] = core.CanonicalID(declared.Mutable[name])
 	}
 	sort.Strings(op.Mutable)
+	if declared.Versioned {
+		target := core.CanonicalID(form.Target)
+		for _, mapping := range loaded.World.Persistence {
+			if mapping.SemanticData == target && mapping.VersionAttribute != "" {
+				op.VersionAttribute = mapping.VersionAttribute
+				break
+			}
+		}
+	}
 	if declared.Transition != nil {
 		if declared.Transition.Attribute == "" || declared.Transition.From == "" || declared.Transition.To == "" {
 			return Operation{}, fmt.Errorf("operation %s declares an incomplete transition", operationID)
@@ -264,13 +299,23 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer response.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	raw, err := io.ReadAll(io.LimitReader(response.Body, 1<<20+1))
 	if err != nil {
 		answer(w, http.StatusBadGateway, unknown)
 		return
 	}
 	var host200 operationAnswer
-	parsed := json.Unmarshal(raw, &host200) == nil && (host200.Status == "applied" || host200.Status == "rejected" || host200.Status == "unknown")
+	parsed := len(raw) <= 1<<20 && json.Unmarshal(raw, &host200) == nil && (host200.Status == "applied" || host200.Status == "rejected" || host200.Status == "unknown")
+	// A body that starts as a JSON object is an attempted operation answer
+	// unless it is one complete object without a status. An attempt that cannot
+	// be read does not establish that nothing was written.
+	attempted := false
+	if text := bytes.TrimSpace(raw); bytes.HasPrefix(text, []byte("{")) {
+		var fields map[string]json.RawMessage
+		broken := len(raw) > 1<<20 || json.Unmarshal(text, &fields) != nil
+		_, statesStatus := fields["status"]
+		attempted = broken || statesStatus
+	}
 	switch {
 	case parsed && host200.Status == "applied" && response.StatusCode == http.StatusOK:
 		answer(w, http.StatusOK, host200)
@@ -278,7 +323,7 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 		answer(w, response.StatusCode, host200)
 	case parsed && host200.Status == "unknown":
 		answer(w, http.StatusBadGateway, host200)
-	case !parsed && response.StatusCode >= 400 && response.StatusCode < 500:
+	case !parsed && !attempted && response.StatusCode >= 400 && response.StatusCode < 500:
 		// The Host refused before running the change (session, CSRF, route or
 		// authorization): nothing was written.
 		answer(w, response.StatusCode, operationAnswer{Status: "rejected", Code: "HOST_REFUSED", Message: strings.TrimSpace(string(raw))})
