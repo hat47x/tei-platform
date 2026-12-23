@@ -54,9 +54,9 @@ func updateCommandInputBindings(world ir.World, capabilityID, basis string) []ap
 // attribute, or is not a Key or client-mutable field at all, the Command can
 // write an attribute different from the one the caller stated (including its
 // expected value). Refusing at derivation keeps the request field, its bound
-// attribute, and the Capability parameter one identity.
-func validateUpdateCapabilityInputs(world ir.World, operationID core.CanonicalID, capabilityID string, basis string, out DeclaredUpdate, propertyAttributes map[string]core.CanonicalID) error {
-	bindings := updateCommandInputBindings(world, capabilityID, basis)
+// attribute, and the Capability parameter one identity. It is called for the
+// record Pattern, which decides the column written, and for the http-api one.
+func validateUpdateCapabilityInputs(world ir.World, operationID core.CanonicalID, capabilityID string, bindings []application.CommandInputBinding, out DeclaredUpdate, propertyAttributes map[string]core.CanonicalID) error {
 	if len(bindings) == 0 {
 		// A Pattern that declares no input binding has no alternate spelling to
 		// compare; keep its existing derivation instead of guessing a binding.
@@ -75,9 +75,13 @@ func validateUpdateCapabilityInputs(world ir.World, operationID core.CanonicalID
 		return fmt.Errorf("operation %s: Capability %s is not declared", operationID, capabilityID)
 	}
 
-	// Only a Key or a client-mutable input is a request field supplied by the
-	// caller. FixedInputs are server-bound and need not be Capability inputs.
+	// A Key or a client-mutable input is a request field supplied by the caller.
+	// The server supplies FixedInputs, which need not be Capability inputs.
 	requestAttributes := map[string]core.CanonicalID{}
+	inputAttributes := map[string]core.CanonicalID{}
+	for _, fixed := range out.FixedInputs {
+		inputAttributes[string(fixed.Name)] = fixed.Attribute
+	}
 	for _, name := range out.Key {
 		attribute, known := propertyAttributes[name]
 		if !known {
@@ -88,12 +92,15 @@ func validateUpdateCapabilityInputs(world ir.World, operationID core.CanonicalID
 	for name, attribute := range out.Mutable {
 		requestAttributes[name] = core.CanonicalID(attribute)
 	}
+	for name, attribute := range requestAttributes {
+		inputAttributes[name] = attribute
+	}
 	capabilityInputs := map[string]bool{}
 	for _, input := range capability.Inputs {
 		name := string(input.Name)
 		capabilityInputs[name] = true
-		attribute, isRequestField := requestAttributes[name]
-		if !isRequestField {
+		attribute, supplied := inputAttributes[name]
+		if !supplied {
 			return fmt.Errorf("operation %s: Capability %s input %s is not a Key or client-mutable field of the declared update request; the generated route cannot provide it", operationID, capabilityID, name)
 		}
 		bound, hasBinding := boundAttributes[name]
