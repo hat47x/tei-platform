@@ -50,9 +50,11 @@ func TestBatchedRelationQueryPostgresIntegration(t *testing.T) {
 		dbName != "tei_relation_query_e2e" {
 		t.Fatalf("refusing to create fixture in unexpected database: %q", dbName)
 	}
+	// The order id is wider than its values: a char(n) column is read without
+	// its padding (#9324).
 	if _, err := db.ExecContext(ctx, `
 		DROP TABLE IF EXISTS public.batch_orders, public.batch_customers;
-		CREATE TABLE public.batch_orders (id VARCHAR PRIMARY KEY, customer_id VARCHAR NOT NULL, status VARCHAR NOT NULL);
+		CREATE TABLE public.batch_orders (id CHAR(4) PRIMARY KEY, customer_id VARCHAR NOT NULL, status VARCHAR NOT NULL);
 		CREATE TABLE public.batch_customers (id VARCHAR PRIMARY KEY, name VARCHAR NOT NULL);
 	`); err != nil {
 		t.Fatalf("cannot create fixture tables: %v", err)
