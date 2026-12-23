@@ -222,6 +222,7 @@ on:
       - 'internal/saveunit/**'
       - 'go.sum'
       - 'internal/database/migration/**'
+      - 'tools/reference-ddl-entry/**'
       - 'internal/database/providers/postgres/**'
   push:
     branches: [main]
@@ -415,6 +416,7 @@ on:
       - 'internal/saveunit/**'
       - 'go.sum'
       - 'internal/database/migration/**'
+      - 'tools/reference-ddl-entry/**'
       - 'internal/database/providers/postgres/**'
   workflow_dispatch:
 
@@ -681,10 +683,10 @@ jobs:
           # Named DB probes and the source/IR contract keep the job short and
           # make "no SKIP" mean something about these tests rather than about
           # every unrelated skip in the package.
-          # BEGIN generated: ci-selection run "^TestRowLockBlocksASecondWriter$|^TestStorePersistsStagesAcrossReconnect$|^TestTwoProcessesCannotBothDispatch$|^TestTwoProcessesCannotBothTakeOver$"
-          go test -count=1 -v -timeout 25m -run '^TestRowLockBlocksASecondWriter$|^TestStorePersistsStagesAcrossReconnect$|^TestTwoProcessesCannotBothDispatch$|^TestTwoProcessesCannotBothTakeOver$' \
+          # BEGIN generated: ci-selection run "^TestMayReplayRefusesDispatchedAndUnreadableAttempts$|^TestRowLockBlocksASecondWriter$|^TestStorePersistsStagesAcrossReconnect$|^TestTwoProcessesCannotBothDispatch$|^TestTwoProcessesCannotBothTakeOver$"
+          go test -count=1 -v -timeout 25m -run '^TestMayReplayRefusesDispatchedAndUnreadableAttempts$|^TestRowLockBlocksASecondWriter$|^TestStorePersistsStagesAcrossReconnect$|^TestTwoProcessesCannotBothDispatch$|^TestTwoProcessesCannotBothTakeOver$' \
             ./internal/command/lifecyclepg | tee -a "$log"
-          # END generated: ci-selection run "^TestRowLockBlocksASecondWriter$|^TestStorePersistsStagesAcrossReconnect$|^TestTwoProcessesCannotBothDispatch$|^TestTwoProcessesCannotBothTakeOver$"
+          # END generated: ci-selection run "^TestMayReplayRefusesDispatchedAndUnreadableAttempts$|^TestRowLockBlocksASecondWriter$|^TestStorePersistsStagesAcrossReconnect$|^TestTwoProcessesCannotBothDispatch$|^TestTwoProcessesCannotBothTakeOver$"
           # The validation-read suite decides row-scoped rules over the rows a
           # database returned. The existential half (the witness statement) was
           # only in synthetic tests; both databases now answer it. D1 is the
@@ -735,10 +737,10 @@ jobs:
           # The generic save mechanism: a header and its detail rows in one real
           # transaction, the partial-update meanings, and the database's own
           # constraint refusals. The database name is confirmed before any DDL.
-          # BEGIN generated: ci-selection run "^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$"
-          go test -count=1 -v -timeout 10m -run '^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$' \
+          # BEGIN generated: ci-selection run "^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath$|^TestAnExtraPhysicalColumnDoesNotReachTheDigest$|^TestPostgresRecordsAConfirmedResult$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestTheDetailDigestRefusesAParentThatDoesNotExist$|^TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$|^TestTheStudioReadAndTheSaveunitWriteAgreeOnTheSameDetailSet$"
+          go test -count=1 -v -timeout 10m -run '^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath$|^TestAnExtraPhysicalColumnDoesNotReachTheDigest$|^TestPostgresRecordsAConfirmedResult$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestTheDetailDigestRefusesAParentThatDoesNotExist$|^TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$|^TestTheStudioReadAndTheSaveunitWriteAgreeOnTheSameDetailSet$' \
             ./internal/saveunit | tee -a "$log"
-          # END generated: ci-selection run "^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$"
+          # END generated: ci-selection run "^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath$|^TestAnExtraPhysicalColumnDoesNotReachTheDigest$|^TestPostgresRecordsAConfirmedResult$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestTheDetailDigestRefusesAParentThatDoesNotExist$|^TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$|^TestTheStudioReadAndTheSaveunitWriteAgreeOnTheSameDetailSet$"
           # The product command path: a declared capability's effect applied to a
           # real database through the generic save mechanism, and the CLI entry
           # that selects this store (-postgres-store). The database name is
@@ -913,10 +915,16 @@ jobs:
           # END generated: ci-selection run "^TestAColumnWhoseInputComesFromAnotherAttributeIsAPartialRead$|^TestACoverageClaimIsWithheldForATableWithInheritedRows$|^TestACoverageClaimIsWithheldForAView$|^TestACoverageClaimNeedsTheDeclaredColumnsInTheTable$|^TestACoversSomeBindingIsReportedPartialAndDecidesRows$|^TestACoversStatementAboutAnotherRelationIsRefusedAtValidate$|^TestACrossSourceAssignmentIsReadByTheEvaluator$|^TestADateOperatorIsDecidedFromTheReferenceCalendarDayColumn$|^TestADayRuleDecidesRealPostgresRows$|^TestADuplicatePersistenceMappingIsRefusedBeforeTheCoverageIsQualified$|^TestADuplicateRelationStorageDeclarationIsRefusedBeforeTheCoverage$|^TestADuplicateSQLRealizationIsRefusedAtLoad$|^TestALimitThatKeepsBothRowsStillReadsPartly$|^TestALimitedQueryIsPartialAndKeepsFewerRows$|^TestAMissingSQLRealizationStopsTheReadAtExecution$|^TestAMissingStorageDeclarationIsUnestablished$|^TestANoOverlapRuleIsDecidedFromRealPostgresRows$|^TestANoOverlapRuleOnAPartlyReadRelation$|^TestANoOverlapRuleReportsARowThatStatesNoPeriod$|^TestANoOverlapRuleReportsAnUnknownGroupKey$|^TestANoOverlapRuleReportsAnUnreadGroupKey$|^TestANoOverlapRuleReportsAnUnreadPeriodEnd$|^TestAPeriodRuleWithGroupByComparesWithinOneGroup$|^TestAPlainTableCanBeCalledComplete$|^TestAPresenceRuleIsAnsweredPerRowFromPostgres$|^TestAQueryReadingAnotherTableIsAPartialRead$|^TestAQueryThatComparesAnotherColumnIsAPartialRead$|^TestAQueryThatComparesTooManyColumnsIsAPartialRead$|^TestAReferenceCalendarDayColumnDecidesRealPostgresRows$|^TestARequiredIfRuleIsDecidedFromRealPostgresRows$|^TestARequiredIfRuleIsUndecidedWhenTheRequiredAttributeWasNotRead$|^TestARequiredIfRuleIsUndecidedWhenTheTriggerWasNotRead$|^TestARowScopedDateAbsentMappingDecidesRealPostgresRows$|^TestARowScopedExistentialPresenceRuleDecidesRealPostgresRows$|^TestARowScopedPresenceRuleDecidesRealPostgresRows$|^TestARowScopedRuleIsDecidedThroughTheCLIFromRealPostgresRows$|^TestARowScopedRuleOverAnEmptyRelationIsSatisfied$|^TestARowScopedTruthRuleDecidesRealPostgresRows$|^TestARowScopedTypedAbsentMappingDecidesRealPostgresRows$|^TestARowScopedTypedTextRuleDecidesRealPostgresRows$|^TestASecondRelationStorageBlockIsRefusedAtLoad$|^TestAStandardComponentBoundRuleIsAnsweredByTheAPIAndTheScreen$|^TestAStorageEntryWithNoComponentsIsRefusedAtParse$|^TestATextAndTruthAbsentMappingDecidesRealPostgresRows$|^TestATextAndTruthRowScopedAbsentMappingDecidesRealPostgresRows$|^TestATextAtMostLengthRuleIsAnsweredFromRealPostgresRows$|^TestATextBlankRuleIsAnsweredFromRealPostgresRows$|^TestATruthAndAnyCrossSourceInputIsReadFromRealPostgresRows$|^TestATruthStoredAsABooleanColumnDecidesRealPostgresRows$|^TestATypedAbsentMappingDecidesRealPostgresRows$|^TestATypedCrossSourceAssignmentIsReadByTheEvaluator$|^TestATypedRowRuleIsAnsweredPerRelationFromPostgres$|^TestATypedRowRuleOverAnEmptyOrAbsentRelation$|^TestATypedRuleDecidesRealPostgresRows$|^TestAUnionAllReadIsPartialAndStopsOnTheRepeatedKey$|^TestAbsentPriceIsReadAsZeroOnTheProductPath$|^TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres$|^TestAnEveryNonZeroRowRuleIsAnsweredFromPostgres$|^TestAnEveryWithinRowRuleIsAnsweredFromPostgres$|^TestAnExistentialRuleDecidesAPartlyReadRelation$|^TestAnExistingGoHostAdoptsAGenerationAndKeepsItsOwnBusinessBehaviour$|^TestAnInvertedRangeIsAnEvaluationErrorFromPostgres$|^TestAnOpenEndedPeriodRuleIsDecidedFromRealPostgresRows$|^TestAnOperatorDeclaredInAnotherSourceDecidesRealPostgresRows$|^TestAnyExistentialDualsDecidePartialReadsFromPostgres$|^TestAnyExistentialDualsDecideRealPostgresRows$|^TestDayExistentialDualsDecidePartialReadsFromPostgres$|^TestDeclaredDecimalPrecisionSurvivesToTheDatabaseAndBack$|^TestDesiredSchemaSQLCreatesTheTableTheReadNeeds$|^TestDestinationOrderChangeReadViaCLIFromPostgres$|^TestEnvironmentDateInputReadsRealPostgresRows$|^TestEnvironmentReportsWhetherTheDeclarationWasChecked$|^TestExistentialPresenceRulesDecidePartialReadsFromPostgres$|^TestIndependentWarehouseDataFormThroughProductView$|^TestNoAuthoringSpellingDeclaresANullableInput$|^TestNumberExistentialDualsDecidePartialReadsFromPostgres$|^TestNumberExistentialDualsDecideRealPostgresRows$|^TestNumberSomeNegativeDecidesPartialReadsFromPostgres$|^TestPresenceAbsencePredicatesReadRealPostgres$|^TestQueryShapesThatMayDropARowArePartialOnRealRows$|^TestRowScopedRuleDecidedFromPostgresRows$|^TestRowSetExampleNoValueSpellingsAreAnsweredFromPostgres$|^TestTextExistentialDualsDecidePartialReadsFromPostgres$|^TestTextExistentialDualsDecideRealPostgresRows$|^TestTheAtLeastImplementationsDecideRealPostgresRows$|^TestTheDayNotAfterImplementationsDecideRealPostgresRows$|^TestTheFixedCandidateFixtureAnswersRealPostgresRows$|^TestTheGeneratedApplicationAgreesWithTheViewOnARowComparison$|^TestTheGeneratedApplicationAgreesWithTheViewOnNoOverlap$|^TestTheGeneratedApplicationAgreesWithTheViewOnPartialExistentialReads$|^TestTheGeneratedApplicationAgreesWithTheViewOnRelationUnique$|^TestTheGeneratedApplicationAgreesWithTheViewOnTheNumberDuals$|^TestTheGeneratedApplicationDoesNotAnswerARelationFromAFanoutRead$|^TestTheReferenceCalendarDayColumnIsDecidedInRowSetForm$|^TestTheReferencePresenceAndRowSetPredicatesDecideRealPostgres$|^TestTheReferenceRowSetTruthAndAnyPredicatesDecideRealPostgres$|^TestTheReferenceTruthAndAnyRowSetPredicatesDecideRealPostgres$|^TestTheReferenceTruthPredicateDecidesRealPostgresRows$|^TestTheReferenceTypedPredicatesDecideRealPostgresRows$|^TestTheViewAndTheGeneratedApplicationAgreeOnAStandardComponentBoundRule$|^TestTheViewAndTheGeneratedApplicationAgreeOnAnUnreadPrice$|^TestTheViewAndTheGeneratedApplicationAgreeOnTypedRowSets$|^TestTheViewAndTheGeneratedApplicationAgreeOnUnaryRowOperators$|^TestTheViewPathStatesAReadAttemptAndDecidesTheMultiInputRule$|^TestThreeOneRecordNumberImplementationsDecideRealPostgresRows$|^TestTruthExistentialDualsDecidePartialReadsFromPostgres$|^TestTruthExistentialDualsDecideRealPostgresRows$|^TestTypedValuePredicatesReadRealPostgres$|^TestWithinOperatorDecidesRealPostgresRows$"
           # The data half of the migration apply boundary and the reverse-
           # engineering coverage report are judged against real PostgreSQL.
-          # BEGIN generated: ci-selection run "^TestAnInstructionStepAppliesAlongsideSchema$|^TestApplyDataStepsBackfillsAndVerifiesRealRows$|^TestApplyDataStepsStopsOnRealExecutionError$|^TestApplyDataStepsVerifyFailureOnRealRows$|^TestDeclaredApplyBoundaryEnforcesDriftAndConsent$|^TestDeclaredCommitReplyLost$|^TestDeclaredWrongDatabase$|^TestReverseEngineeringReadsRealPostgresColumns$"
-          go test -count=1 -v -timeout 10m -run '^TestAnInstructionStepAppliesAlongsideSchema$|^TestApplyDataStepsBackfillsAndVerifiesRealRows$|^TestApplyDataStepsStopsOnRealExecutionError$|^TestApplyDataStepsVerifyFailureOnRealRows$|^TestDeclaredApplyBoundaryEnforcesDriftAndConsent$|^TestDeclaredCommitReplyLost$|^TestDeclaredWrongDatabase$|^TestReverseEngineeringReadsRealPostgresColumns$' \
+          # BEGIN generated: ci-selection run "^TestAnInstructionStepAppliesAlongsideSchema$|^TestApplyDataStepsBackfillsAndVerifiesRealRows$|^TestApplyDataStepsStopsOnRealExecutionError$|^TestApplyDataStepsVerifyFailureOnRealRows$|^TestApplyDataStepsViolationRowsOnRealRows$|^TestCancelledViolationCheckRecordsNothing$|^TestChangedServerIdentityIsRefused$|^TestDeclaredApplyBoundaryEnforcesDriftAndConsent$|^TestDeclaredCommitReplyLost$|^TestDeclaredWrongDatabase$|^TestDivergedRecordRefusesTheRunOnRealDatabase$|^TestHistoryRecordsTheApplicationAndJudgesTheReRun$|^TestNonIdempotentReRunIsRefusedOnRealDatabase$|^TestReverseEngineeringReadsRealPostgresColumns$|^TestServerIdentityIsRecordedAndMatchesTheNextApply$|^TestUnknownServerIdentityIsNotCompared$|^TestViolationRowsVerifyStepFailsWithoutRecordingHistory$|^TestViolationRowsVerifyStepRecordsHistoryWhenClean$"
+          go test -count=1 -v -timeout 10m -run '^TestAnInstructionStepAppliesAlongsideSchema$|^TestApplyDataStepsBackfillsAndVerifiesRealRows$|^TestApplyDataStepsStopsOnRealExecutionError$|^TestApplyDataStepsVerifyFailureOnRealRows$|^TestApplyDataStepsViolationRowsOnRealRows$|^TestCancelledViolationCheckRecordsNothing$|^TestChangedServerIdentityIsRefused$|^TestDeclaredApplyBoundaryEnforcesDriftAndConsent$|^TestDeclaredCommitReplyLost$|^TestDeclaredWrongDatabase$|^TestDivergedRecordRefusesTheRunOnRealDatabase$|^TestHistoryRecordsTheApplicationAndJudgesTheReRun$|^TestNonIdempotentReRunIsRefusedOnRealDatabase$|^TestReverseEngineeringReadsRealPostgresColumns$|^TestServerIdentityIsRecordedAndMatchesTheNextApply$|^TestUnknownServerIdentityIsNotCompared$|^TestViolationRowsVerifyStepFailsWithoutRecordingHistory$|^TestViolationRowsVerifyStepRecordsHistoryWhenClean$' \
             ./internal/database/migration | tee -a "$log"
-          # END generated: ci-selection run "^TestAnInstructionStepAppliesAlongsideSchema$|^TestApplyDataStepsBackfillsAndVerifiesRealRows$|^TestApplyDataStepsStopsOnRealExecutionError$|^TestApplyDataStepsVerifyFailureOnRealRows$|^TestDeclaredApplyBoundaryEnforcesDriftAndConsent$|^TestDeclaredCommitReplyLost$|^TestDeclaredWrongDatabase$|^TestReverseEngineeringReadsRealPostgresColumns$"
+          # END generated: ci-selection run "^TestAnInstructionStepAppliesAlongsideSchema$|^TestApplyDataStepsBackfillsAndVerifiesRealRows$|^TestApplyDataStepsStopsOnRealExecutionError$|^TestApplyDataStepsVerifyFailureOnRealRows$|^TestApplyDataStepsViolationRowsOnRealRows$|^TestCancelledViolationCheckRecordsNothing$|^TestChangedServerIdentityIsRefused$|^TestDeclaredApplyBoundaryEnforcesDriftAndConsent$|^TestDeclaredCommitReplyLost$|^TestDeclaredWrongDatabase$|^TestDivergedRecordRefusesTheRunOnRealDatabase$|^TestHistoryRecordsTheApplicationAndJudgesTheReRun$|^TestNonIdempotentReRunIsRefusedOnRealDatabase$|^TestReverseEngineeringReadsRealPostgresColumns$|^TestServerIdentityIsRecordedAndMatchesTheNextApply$|^TestUnknownServerIdentityIsNotCompared$|^TestViolationRowsVerifyStepFailsWithoutRecordingHistory$|^TestViolationRowsVerifyStepRecordsHistoryWhenClean$"
+          # The DDL entry compares a live catalog with the declaration and applies
+          # the rename, key replacement and constraint plans it renders.
+          # BEGIN generated: ci-selection run "^TestRealPostgresConstraintRenameOntoAnotherConstraintOfTheTableIsUnresolved$|^TestRealPostgresConstraintRenameOntoUsedNameIsUnresolved$|^TestRealPostgresConstraintRenameWithoutObservationIsUnresolved$|^TestRealPostgresDeclaredConstraintNameAt63BytesIsRenamedAndConverges$|^TestRealPostgresDeclaredConstraintNamesAreRenamedAndConverge$|^TestRealPostgresExistingTablesWithCleanDataGetConstraints$|^TestRealPostgresExistingTablesWithViolationsAreRefusedWithCounts$|^TestRealPostgresExistingTablesWithoutObservationAreUnresolved$|^TestRealPostgresFailedPrimaryKeyReplacementLeavesOldKeyIntact$|^TestRealPostgresGeneratedConstraintNamesAreNotComparedWithObservedNames$|^TestRealPostgresGeneratedNamesMatchDatabasesCreatedWithoutNames$|^TestRealPostgresLongGeneratedNamesAreCreatedAsDecided$|^TestRealPostgresPartitionReferencedForeignKeyRenameObservedOnce$|^TestRealPostgresPartitionedUniqueConstraintRenameObservedOnce$|^TestRealPostgresPrimaryKeyRemovalReferencedByForeignKeyIsRefused$|^TestRealPostgresPrimaryKeyRemovalUsesObservedNameAndConverges$|^TestRealPostgresPrimaryKeyReplacementFollowsTheCurrentCatalogName$|^TestRealPostgresPrimaryKeyReplacementReferencedByForeignKeyIsRefusedNamingIt$|^TestRealPostgresPrimaryKeyReplacementUsesObservedNameAndConverges$|^TestRealPostgresPrimaryKeyReplacementWithDuplicatesIsRefusedWithCounts$|^TestRealPostgresPrimaryKeyReplacementWithoutObservationIsUnresolved$|^TestRealPostgresReferenceSalesCoreConverges$|^TestRealPostgresStaleConstraintRenamePlanIsRefused$|^TestRealPostgresUniqueAndForeignKeyConverge$"
+          go test -count=1 -v -timeout 10m -run '^TestRealPostgresConstraintRenameOntoAnotherConstraintOfTheTableIsUnresolved$|^TestRealPostgresConstraintRenameOntoUsedNameIsUnresolved$|^TestRealPostgresConstraintRenameWithoutObservationIsUnresolved$|^TestRealPostgresDeclaredConstraintNameAt63BytesIsRenamedAndConverges$|^TestRealPostgresDeclaredConstraintNamesAreRenamedAndConverge$|^TestRealPostgresExistingTablesWithCleanDataGetConstraints$|^TestRealPostgresExistingTablesWithViolationsAreRefusedWithCounts$|^TestRealPostgresExistingTablesWithoutObservationAreUnresolved$|^TestRealPostgresFailedPrimaryKeyReplacementLeavesOldKeyIntact$|^TestRealPostgresGeneratedConstraintNamesAreNotComparedWithObservedNames$|^TestRealPostgresGeneratedNamesMatchDatabasesCreatedWithoutNames$|^TestRealPostgresLongGeneratedNamesAreCreatedAsDecided$|^TestRealPostgresPartitionReferencedForeignKeyRenameObservedOnce$|^TestRealPostgresPartitionedUniqueConstraintRenameObservedOnce$|^TestRealPostgresPrimaryKeyRemovalReferencedByForeignKeyIsRefused$|^TestRealPostgresPrimaryKeyRemovalUsesObservedNameAndConverges$|^TestRealPostgresPrimaryKeyReplacementFollowsTheCurrentCatalogName$|^TestRealPostgresPrimaryKeyReplacementReferencedByForeignKeyIsRefusedNamingIt$|^TestRealPostgresPrimaryKeyReplacementUsesObservedNameAndConverges$|^TestRealPostgresPrimaryKeyReplacementWithDuplicatesIsRefusedWithCounts$|^TestRealPostgresPrimaryKeyReplacementWithoutObservationIsUnresolved$|^TestRealPostgresReferenceSalesCoreConverges$|^TestRealPostgresStaleConstraintRenamePlanIsRefused$|^TestRealPostgresUniqueAndForeignKeyConverge$' \
+            ./tools/reference-ddl-entry | tee -a "$log"
+          # END generated: ci-selection run "^TestRealPostgresConstraintRenameOntoAnotherConstraintOfTheTableIsUnresolved$|^TestRealPostgresConstraintRenameOntoUsedNameIsUnresolved$|^TestRealPostgresConstraintRenameWithoutObservationIsUnresolved$|^TestRealPostgresDeclaredConstraintNameAt63BytesIsRenamedAndConverges$|^TestRealPostgresDeclaredConstraintNamesAreRenamedAndConverge$|^TestRealPostgresExistingTablesWithCleanDataGetConstraints$|^TestRealPostgresExistingTablesWithViolationsAreRefusedWithCounts$|^TestRealPostgresExistingTablesWithoutObservationAreUnresolved$|^TestRealPostgresFailedPrimaryKeyReplacementLeavesOldKeyIntact$|^TestRealPostgresGeneratedConstraintNamesAreNotComparedWithObservedNames$|^TestRealPostgresGeneratedNamesMatchDatabasesCreatedWithoutNames$|^TestRealPostgresLongGeneratedNamesAreCreatedAsDecided$|^TestRealPostgresPartitionReferencedForeignKeyRenameObservedOnce$|^TestRealPostgresPartitionedUniqueConstraintRenameObservedOnce$|^TestRealPostgresPrimaryKeyRemovalReferencedByForeignKeyIsRefused$|^TestRealPostgresPrimaryKeyRemovalUsesObservedNameAndConverges$|^TestRealPostgresPrimaryKeyReplacementFollowsTheCurrentCatalogName$|^TestRealPostgresPrimaryKeyReplacementReferencedByForeignKeyIsRefusedNamingIt$|^TestRealPostgresPrimaryKeyReplacementUsesObservedNameAndConverges$|^TestRealPostgresPrimaryKeyReplacementWithDuplicatesIsRefusedWithCounts$|^TestRealPostgresPrimaryKeyReplacementWithoutObservationIsUnresolved$|^TestRealPostgresReferenceSalesCoreConverges$|^TestRealPostgresStaleConstraintRenamePlanIsRefused$|^TestRealPostgresUniqueAndForeignKeyConverge$"
           # BEGIN generated: ci-selection run "^TestObservedDecimalWidthMatchesTheDeclaredWidth$"
           go test -count=1 -v -timeout 10m -run '^TestObservedDecimalWidthMatchesTheDeclaredWidth$' \
             ./internal/database/providers/postgres | tee -a "$log"
@@ -1116,6 +1124,7 @@ jobs:
             'TestARowScopedTypedAbsentMappingDecidesRealPostgresRows'
             'TestARowScopedTypedTextRuleDecidesRealPostgresRows'
             'TestASecondRelationStorageBlockIsRefusedAtLoad'
+            'TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath'
             'TestAStorageEntryWithNoComponentsIsRefusedAtParse'
             'TestATextAndTruthAbsentMappingDecidesRealPostgresRows'
             'TestATextAndTruthRowScopedAbsentMappingDecidesRealPostgresRows'
@@ -1154,6 +1163,7 @@ jobs:
             'TestAnExistentialRuleDecidesAPartlyReadRelation/the_excluded_line_held_a_value,_the_read_rows_still_do'
             'TestAnExistentialRuleDecidesAPartlyReadRelation/the_only_priced_line_was_excluded'
             'TestAnExistingGoHostAdoptsAGenerationAndKeepsItsOwnBusinessBehaviour'
+            'TestAnExtraPhysicalColumnDoesNotReachTheDigest'
             'TestAnInvertedRangeIsAnEvaluationErrorFromPostgres'
             'TestAnOpenEndedPeriodRuleIsDecidedFromRealPostgresRows'
             'TestAnOpenEndedPeriodRuleIsDecidedFromRealPostgresRows/an_open_period_overlaps_a_later_period'
@@ -1172,6 +1182,7 @@ jobs:
             'TestApplyDataStepsBackfillsAndVerifiesRealRows'
             'TestApplyDataStepsStopsOnRealExecutionError'
             'TestApplyDataStepsVerifyFailureOnRealRows'
+            'TestApplyDataStepsViolationRowsOnRealRows'
             'TestB1ADirectEngineCallReturnsTheRecordsWithATypedNilSink'
             'TestB1AnOrdinaryNilSinkIsStillRefusedAndAValidSinkStillStores'
             'TestB1ComposeRefusesATypedNilSink'
@@ -1186,6 +1197,8 @@ jobs:
             'TestB2UnitOfWorkBeginRefusesMissingAndNilTransactions'
             'TestB3AnUnclassifiedAdapterFailureIsUncertainAndStopsAnOptionalGuard'
             'TestCLIAppliesADeclaredEffectToRealPostgres'
+            'TestCancelledViolationCheckRecordsNothing'
+            'TestChangedServerIdentityIsRefused'
             'TestCommandVersionAndStatePreconditionsReachRealPostgres'
             'TestConnectionTargetSelectsBeforeReadingSecrets'
             'TestConnectionTargetSiblingInstances'
@@ -1206,6 +1219,7 @@ jobs:
             'TestDeclaredWrongDatabase'
             'TestDesiredSchemaSQLCreatesTheTableTheReadNeeds'
             'TestDestinationOrderChangeReadViaCLIFromPostgres'
+            'TestDivergedRecordRefusesTheRunOnRealDatabase'
             'TestEnvironmentDateInputReadsRealPostgresRows'
             'TestEnvironmentDateInputReadsRealPostgresRows/2026-04-01'
             'TestEnvironmentDateInputReadsRealPostgresRows/2026-05-01'
@@ -1236,8 +1250,10 @@ jobs:
             'TestGuardedShelfEmbeddedHostCheckAndKeys'
             'TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget'
             'TestGuardedShelfNormalHostRefusesAnUnmappedGuardRead'
+            'TestHistoryRecordsTheApplicationAndJudgesTheReRun'
             'TestIndependentWarehouseDataFormThroughProductView'
             'TestLegacySchemaAdoptionPlanReportsEveryCoverageState'
+            'TestMayReplayRefusesDispatchedAndUnreadableAttempts'
             'TestMigrationApplyRefusesADestructivePlanAgainstRealPostgres'
             'TestMigrationApplyRefusesAStalePlanAgainstRealPostgres'
             'TestMigrationApplyRunsAPlanAgainstRealPostgres'
@@ -1246,6 +1262,7 @@ jobs:
             'TestMultipleInputOperatorDecidesRealPostgresRows'
             'TestMultipleInputOperatorWithoutASelectionIsRefused'
             'TestNoAuthoringSpellingDeclaresANullableInput'
+            'TestNonIdempotentReRunIsRefusedOnRealDatabase'
             'TestNumberExistentialDualsDecidePartialReadsFromPostgres'
             'TestNumberExistentialDualsDecideRealPostgresRows'
             'TestNumberExistentialDualsDecideRealPostgresRows/order_1090'
@@ -1273,6 +1290,7 @@ jobs:
             'TestPostgresDataExecutorAgainstIsolatedPostgres'
             'TestPostgresLoadRequiresARuleID'
             'TestPostgresReadRunnerAnswersTheRowsPostgreSQLReturned'
+            'TestPostgresRecordsAConfirmedResult'
             'TestPostgresRefusesAForeignFirstWrite'
             'TestPostgresRefusesANegativeCounter'
             'TestPostgresRefusesAStaleVersion'
@@ -1307,6 +1325,30 @@ jobs:
             'TestR6AnUncertainBusinessRejectionFromARequiredObserverIsStillTechnical'
             'TestR6AnUncertainBusinessRejectionFromAnOptionalObserverIsStillTechnical'
             'TestR6TheEngineRecordsHandlerSuppliedMessagesWithoutRedaction'
+            'TestRealPostgresConstraintRenameOntoAnotherConstraintOfTheTableIsUnresolved'
+            'TestRealPostgresConstraintRenameOntoUsedNameIsUnresolved'
+            'TestRealPostgresConstraintRenameWithoutObservationIsUnresolved'
+            'TestRealPostgresDeclaredConstraintNameAt63BytesIsRenamedAndConverges'
+            'TestRealPostgresDeclaredConstraintNamesAreRenamedAndConverge'
+            'TestRealPostgresExistingTablesWithCleanDataGetConstraints'
+            'TestRealPostgresExistingTablesWithViolationsAreRefusedWithCounts'
+            'TestRealPostgresExistingTablesWithoutObservationAreUnresolved'
+            'TestRealPostgresFailedPrimaryKeyReplacementLeavesOldKeyIntact'
+            'TestRealPostgresGeneratedConstraintNamesAreNotComparedWithObservedNames'
+            'TestRealPostgresGeneratedNamesMatchDatabasesCreatedWithoutNames'
+            'TestRealPostgresLongGeneratedNamesAreCreatedAsDecided'
+            'TestRealPostgresPartitionReferencedForeignKeyRenameObservedOnce'
+            'TestRealPostgresPartitionedUniqueConstraintRenameObservedOnce'
+            'TestRealPostgresPrimaryKeyRemovalReferencedByForeignKeyIsRefused'
+            'TestRealPostgresPrimaryKeyRemovalUsesObservedNameAndConverges'
+            'TestRealPostgresPrimaryKeyReplacementFollowsTheCurrentCatalogName'
+            'TestRealPostgresPrimaryKeyReplacementReferencedByForeignKeyIsRefusedNamingIt'
+            'TestRealPostgresPrimaryKeyReplacementUsesObservedNameAndConverges'
+            'TestRealPostgresPrimaryKeyReplacementWithDuplicatesIsRefusedWithCounts'
+            'TestRealPostgresPrimaryKeyReplacementWithoutObservationIsUnresolved'
+            'TestRealPostgresReferenceSalesCoreConverges'
+            'TestRealPostgresStaleConstraintRenamePlanIsRefused'
+            'TestRealPostgresUniqueAndForeignKeyConverge'
             'TestReferenceRuntimePreservesShippedOn'
             'TestReverseEngineeringReadsRealPostgresColumns'
             'TestRowLockBlocksASecondWriter'
@@ -1331,6 +1373,7 @@ jobs:
             'TestServeReadFromDBRefusesAHostSuppliedDatabase'
             'TestServeReadFromDBRequiresTheEnvironmentDSN'
             'TestServeReadFromDBUnusableDoesNotLeakTheDSN'
+            'TestServerIdentityIsRecordedAndMatchesTheNextApply'
             'TestShippedWebPageShowsRealPostgresRowAnswers'
             'TestStandardCRUDUpdateAgainstIsolatedPostgres'
             'TestStorePersistsStagesAcrossReconnect'
@@ -1360,6 +1403,8 @@ jobs:
             'TestTheDeclaredTransitionGuardRefusesAnUnfetchedRead'
             'TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG'
             'TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry'
+            'TestTheDetailDigestRefusesAParentThatDoesNotExist'
+            'TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize'
             'TestTheFixedCandidateFixtureAnswersRealPostgresRows'
             'TestTheGeneratedApplicationAgreesWithTheProductReadPath'
             'TestTheGeneratedApplicationAgreesWithTheViewOnARowComparison'
@@ -1395,6 +1440,7 @@ jobs:
             'TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres'
             'TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres/execution_fixture_applies_and_refuses_stale_write'
             'TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres/original_fixture_refuses_ambiguous_storage'
+            'TestTheStudioReadAndTheSaveunitWriteAgreeOnTheSameDetailSet'
             'TestTheViewAndTheGeneratedApplicationAgreeOnAStandardComponentBoundRule'
             'TestTheViewAndTheGeneratedApplicationAgreeOnAnUnreadPrice'
             'TestTheViewAndTheGeneratedApplicationAgreeOnTypedRowSets'
@@ -1414,6 +1460,9 @@ jobs:
             'TestTwoProcessesCannotBothDispatch'
             'TestTwoProcessesCannotBothTakeOver'
             'TestTypedValuePredicatesReadRealPostgres'
+            'TestUnknownServerIdentityIsNotCompared'
+            'TestViolationRowsVerifyStepFailsWithoutRecordingHistory'
+            'TestViolationRowsVerifyStepRecordsHistoryWhenClean'
             'TestWithinOperatorDecidesRealPostgresRows'
             'TestWithinOperatorDecidesRealPostgresRows/order_1001'
             'TestWithinOperatorDecidesRealPostgresRows/order_1002'

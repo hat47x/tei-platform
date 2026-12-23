@@ -5,97 +5,69 @@
   "removalPlan": [
     {
       "order": 1,
-      "package": "internal/database/migration",
-      "gaps": 10,
-      "reviewBy": "2027-01-31",
-      "why": "These tests judge on real rows whether the product's migration apply refuses a changed server, a diverged or non-idempotent re-run and a failed violation check, and records history only for what ran."
-    },
-    {
-      "order": 2,
-      "package": "tools/reference-ddl-entry",
-      "gaps": 24,
-      "reviewBy": "2027-01-31",
-      "why": "Despite the reference path, these tests judge the product's schema comparison and DDL rendering against a live catalog, including constraint renames, primary key replacement and refusals on violating rows."
-    },
-    {
-      "order": 3,
-      "package": "internal/saveunit",
-      "gaps": 6,
-      "reviewBy": "2027-01-31",
-      "why": "These tests judge the product's save store: the detail digest that guards a save, its refusals, a stale digest conflict and the record of a confirmed result."
-    },
-    {
-      "order": 4,
-      "package": "internal/command/lifecyclepg",
-      "gaps": 1,
-      "reviewBy": "2027-01-31",
-      "why": "The test judges that the durable command store never dispatches again an attempt whose outcome was not recorded, which protects against a duplicate write."
-    },
-    {
-      "order": 5,
       "package": "cmd/tei",
       "gaps": 8,
       "reviewBy": "2027-01-31",
       "why": "Three tests judge product writes (two refusals to write a declared transition without its fixed binding, one destructive migration from an empty database) and the other five judge read refusals and report output."
     },
     {
-      "order": 6,
+      "order": 2,
       "package": "internal/targetgen",
       "gaps": 19,
       "reviewBy": "2027-01-31",
       "why": "Four tests judge saves and command preconditions from a generated application (Host needed, stale Workspace refused, no resend) and the other fifteen judge generated read screens, rule answers and coverage statements."
     },
     {
-      "order": 7,
+      "order": 3,
       "package": "tools/reference-first-web-target",
       "gaps": 10,
       "reviewBy": "2027-02-28",
       "why": "These tests judge order submission, authorization denial before the effect and connection detail leaks through product authorization and effect code, but with a reference Host and its own order store."
     },
     {
-      "order": 8,
+      "order": 4,
       "package": "tools/reference-identity-link-deployment",
       "gaps": 1,
       "reviewBy": "2027-02-28",
       "why": "The test judges provisioning and resolving an identity link over the product's PostgreSQL stores, including refusal without actor and basis, in a reference deployment."
     },
     {
-      "order": 9,
+      "order": 5,
       "package": "cmd/tei-studio",
       "gaps": 2,
       "reviewBy": "2027-02-28",
       "why": "These tests judge the Studio's digest read, which a guarded save needs, but they write nothing themselves."
     },
     {
-      "order": 10,
+      "order": 6,
       "package": "internal/semantic/validationgen",
       "gaps": 1,
       "reviewBy": "2027-02-28",
       "why": "Only one PostgreSQL subtest is never run; it judges a generated rule against the product's read path, and the rest of the test runs without a database."
     },
     {
-      "order": 11,
+      "order": 7,
       "package": "internal/operations",
       "gaps": 1,
       "reviewBy": "2027-02-28",
       "why": "Only the opt-in PostgreSQL subtest is never run; it judges one native read candidate, which the test states is not authorization or product acceptance."
     },
     {
-      "order": 12,
+      "order": 8,
       "package": "reference/model-driven-pattern/verification",
       "gaps": 28,
       "reviewBy": "2027-03-31",
       "why": "This is verification material for the model-driven pattern example; it exercises product save and effect code, so take it first among the reference material."
     },
     {
-      "order": 13,
+      "order": 9,
       "package": "tools/reference-expected-state-concurrency",
       "gaps": 7,
       "reviewBy": "2027-03-31",
       "why": "These tests measure how PostgreSQL itself behaves under an expected-state update and import no product save code."
     },
     {
-      "order": 14,
+      "order": 10,
       "package": "tools/reference-application-binary",
       "gaps": 2,
       "reviewBy": "2027-03-31",
@@ -184,148 +156,12 @@
       "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. No workflow sets TEI_DIGEST_READ_PG_DSN."
     },
     {
-      "test": "TestMayReplayRefusesDispatchedAndUnreadableAttempts",
-      "package": "internal/command/lifecyclepg",
-      "dsn": [
-        "TEI_COMMAND_PG_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. tei-postgres-unrun-suites-ci.yml sets TEI_COMMAND_PG_DSN and runs the package, but none of its -run lists selects this test."
-    },
-    {
-      "test": "TestApplyDataStepsViolationRowsOnRealRows",
-      "package": "internal/database/migration",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. tei-postgres-unrun-suites-ci.yml sets TEI_TEST_POSTGRES_DSN and runs the package, but none of its -run lists selects this test."
-    },
-    {
-      "test": "TestCancelledViolationCheckRecordsNothing",
-      "package": "internal/database/migration",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. tei-postgres-unrun-suites-ci.yml sets TEI_TEST_POSTGRES_DSN and runs the package, but none of its -run lists selects this test."
-    },
-    {
-      "test": "TestChangedServerIdentityIsRefused",
-      "package": "internal/database/migration",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. tei-postgres-unrun-suites-ci.yml sets TEI_TEST_POSTGRES_DSN and runs the package, but none of its -run lists selects this test."
-    },
-    {
-      "test": "TestDivergedRecordRefusesTheRunOnRealDatabase",
-      "package": "internal/database/migration",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. tei-postgres-unrun-suites-ci.yml sets TEI_TEST_POSTGRES_DSN and runs the package, but none of its -run lists selects this test."
-    },
-    {
-      "test": "TestHistoryRecordsTheApplicationAndJudgesTheReRun",
-      "package": "internal/database/migration",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. tei-postgres-unrun-suites-ci.yml sets TEI_TEST_POSTGRES_DSN and runs the package, but none of its -run lists selects this test."
-    },
-    {
-      "test": "TestNonIdempotentReRunIsRefusedOnRealDatabase",
-      "package": "internal/database/migration",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. tei-postgres-unrun-suites-ci.yml sets TEI_TEST_POSTGRES_DSN and runs the package, but none of its -run lists selects this test."
-    },
-    {
-      "test": "TestServerIdentityIsRecordedAndMatchesTheNextApply",
-      "package": "internal/database/migration",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. tei-postgres-unrun-suites-ci.yml sets TEI_TEST_POSTGRES_DSN and runs the package, but none of its -run lists selects this test."
-    },
-    {
-      "test": "TestUnknownServerIdentityIsNotCompared",
-      "package": "internal/database/migration",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. tei-postgres-unrun-suites-ci.yml sets TEI_TEST_POSTGRES_DSN and runs the package, but none of its -run lists selects this test."
-    },
-    {
-      "test": "TestViolationRowsVerifyStepFailsWithoutRecordingHistory",
-      "package": "internal/database/migration",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. tei-postgres-unrun-suites-ci.yml sets TEI_TEST_POSTGRES_DSN and runs the package, but none of its -run lists selects this test."
-    },
-    {
-      "test": "TestViolationRowsVerifyStepRecordsHistoryWhenClean",
-      "package": "internal/database/migration",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. tei-postgres-unrun-suites-ci.yml sets TEI_TEST_POSTGRES_DSN and runs the package, but none of its -run lists selects this test."
-    },
-    {
       "test": "TestOrgCaseExplicitPersistenceEnablesReadCandidateOnly",
       "package": "internal/operations",
       "dsn": [
         "TEI_ORG_CASE_PG_DSN"
       ],
       "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. Only the PostgreSQL subtest isolated-postgres-opt-in is never run: tei-org-case-mapping-bridge-ci.yml runs the test by name, so the rest of it runs, but no workflow sets TEI_ORG_CASE_PG_DSN."
-    },
-    {
-      "test": "TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath",
-      "package": "internal/saveunit",
-      "dsn": [
-        "TEI_SAVEUNIT_PG_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. tei-postgres-unrun-suites-ci.yml sets TEI_SAVEUNIT_PG_DSN and runs the package, but none of its -run lists selects this test."
-    },
-    {
-      "test": "TestAnExtraPhysicalColumnDoesNotReachTheDigest",
-      "package": "internal/saveunit",
-      "dsn": [
-        "TEI_SAVEUNIT_PG_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. tei-postgres-unrun-suites-ci.yml sets TEI_SAVEUNIT_PG_DSN and runs the package, but none of its -run lists selects this test."
-    },
-    {
-      "test": "TestPostgresRecordsAConfirmedResult",
-      "package": "internal/saveunit",
-      "dsn": [
-        "TEI_SAVEUNIT_PG_DSN"
-      ],
-      "recordedReason": "The test declares its own manual invocation with TEI_SAVEUNIT_PG_CONFIRM_ISOLATED (see the file comment); no workflow sets that confirm variable or selects this name, and the pattern that used to make it look reachable (^TestPostgres) belonged to the numberingpostgres step. Wire it into a real-PostgreSQL step, or keep this recorded as manual-only and remove the entry when that is decided."
-    },
-    {
-      "test": "TestTheDetailDigestRefusesAParentThatDoesNotExist",
-      "package": "internal/saveunit",
-      "dsn": [
-        "TEI_SAVEUNIT_PG_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. tei-postgres-unrun-suites-ci.yml sets TEI_SAVEUNIT_PG_DSN and runs the package, but none of its -run lists selects this test."
-    },
-    {
-      "test": "TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize",
-      "package": "internal/saveunit",
-      "dsn": [
-        "TEI_SAVEUNIT_PG_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. tei-postgres-unrun-suites-ci.yml sets TEI_SAVEUNIT_PG_DSN and runs the package, but none of its -run lists selects this test."
-    },
-    {
-      "test": "TestTheStudioReadAndTheSaveunitWriteAgreeOnTheSameDetailSet",
-      "package": "internal/saveunit",
-      "dsn": [
-        "TEI_SAVEUNIT_PG_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. tei-postgres-unrun-suites-ci.yml sets TEI_SAVEUNIT_PG_DSN and runs the package, but none of its -run lists selects this test."
     },
     {
       "test": "TestWithinCodegenMatchesAuthoredExpectations",
@@ -726,198 +562,6 @@
         "TEI_TASK9_PG_DSN"
       ],
       "recordedReason": "Same as TestB1AgainstRealPostgres: the unrun-suites pattern ^Test(R[1-6]|B[1-3]|F[3-4]) matches the name but belongs to another package and sets no TEI_TASK9_PG_DSN, so the global rule hid this skip."
-    },
-    {
-      "test": "TestRealPostgresConstraintRenameOntoAnotherConstraintOfTheTableIsUnresolved",
-      "package": "tools/reference-ddl-entry",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. No workflow that sets TEI_TEST_POSTGRES_DSN runs this package."
-    },
-    {
-      "test": "TestRealPostgresConstraintRenameOntoUsedNameIsUnresolved",
-      "package": "tools/reference-ddl-entry",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. No workflow that sets TEI_TEST_POSTGRES_DSN runs this package."
-    },
-    {
-      "test": "TestRealPostgresConstraintRenameWithoutObservationIsUnresolved",
-      "package": "tools/reference-ddl-entry",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. No workflow that sets TEI_TEST_POSTGRES_DSN runs this package."
-    },
-    {
-      "test": "TestRealPostgresDeclaredConstraintNameAt63BytesIsRenamedAndConverges",
-      "package": "tools/reference-ddl-entry",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. No workflow that sets TEI_TEST_POSTGRES_DSN runs this package."
-    },
-    {
-      "test": "TestRealPostgresDeclaredConstraintNamesAreRenamedAndConverge",
-      "package": "tools/reference-ddl-entry",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. No workflow that sets TEI_TEST_POSTGRES_DSN runs this package."
-    },
-    {
-      "test": "TestRealPostgresExistingTablesWithCleanDataGetConstraints",
-      "package": "tools/reference-ddl-entry",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. No workflow that sets TEI_TEST_POSTGRES_DSN runs this package."
-    },
-    {
-      "test": "TestRealPostgresExistingTablesWithViolationsAreRefusedWithCounts",
-      "package": "tools/reference-ddl-entry",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. No workflow that sets TEI_TEST_POSTGRES_DSN runs this package."
-    },
-    {
-      "test": "TestRealPostgresExistingTablesWithoutObservationAreUnresolved",
-      "package": "tools/reference-ddl-entry",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. No workflow that sets TEI_TEST_POSTGRES_DSN runs this package."
-    },
-    {
-      "test": "TestRealPostgresFailedPrimaryKeyReplacementLeavesOldKeyIntact",
-      "package": "tools/reference-ddl-entry",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. No workflow that sets TEI_TEST_POSTGRES_DSN runs this package."
-    },
-    {
-      "test": "TestRealPostgresGeneratedConstraintNamesAreNotComparedWithObservedNames",
-      "package": "tools/reference-ddl-entry",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. No workflow that sets TEI_TEST_POSTGRES_DSN runs this package."
-    },
-    {
-      "test": "TestRealPostgresGeneratedNamesMatchDatabasesCreatedWithoutNames",
-      "package": "tools/reference-ddl-entry",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. No workflow that sets TEI_TEST_POSTGRES_DSN runs this package."
-    },
-    {
-      "test": "TestRealPostgresLongGeneratedNamesAreCreatedAsDecided",
-      "package": "tools/reference-ddl-entry",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. No workflow that sets TEI_TEST_POSTGRES_DSN runs this package."
-    },
-    {
-      "test": "TestRealPostgresPartitionReferencedForeignKeyRenameObservedOnce",
-      "package": "tools/reference-ddl-entry",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. No workflow that sets TEI_TEST_POSTGRES_DSN runs this package."
-    },
-    {
-      "test": "TestRealPostgresPartitionedUniqueConstraintRenameObservedOnce",
-      "package": "tools/reference-ddl-entry",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. No workflow that sets TEI_TEST_POSTGRES_DSN runs this package."
-    },
-    {
-      "test": "TestRealPostgresPrimaryKeyRemovalReferencedByForeignKeyIsRefused",
-      "package": "tools/reference-ddl-entry",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. No workflow that sets TEI_TEST_POSTGRES_DSN runs this package."
-    },
-    {
-      "test": "TestRealPostgresPrimaryKeyRemovalUsesObservedNameAndConverges",
-      "package": "tools/reference-ddl-entry",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. No workflow that sets TEI_TEST_POSTGRES_DSN runs this package."
-    },
-    {
-      "test": "TestRealPostgresPrimaryKeyReplacementFollowsTheCurrentCatalogName",
-      "package": "tools/reference-ddl-entry",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. No workflow that sets TEI_TEST_POSTGRES_DSN runs this package."
-    },
-    {
-      "test": "TestRealPostgresPrimaryKeyReplacementReferencedByForeignKeyIsRefusedNamingIt",
-      "package": "tools/reference-ddl-entry",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. No workflow that sets TEI_TEST_POSTGRES_DSN runs this package."
-    },
-    {
-      "test": "TestRealPostgresPrimaryKeyReplacementUsesObservedNameAndConverges",
-      "package": "tools/reference-ddl-entry",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. No workflow that sets TEI_TEST_POSTGRES_DSN runs this package."
-    },
-    {
-      "test": "TestRealPostgresPrimaryKeyReplacementWithDuplicatesIsRefusedWithCounts",
-      "package": "tools/reference-ddl-entry",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. No workflow that sets TEI_TEST_POSTGRES_DSN runs this package."
-    },
-    {
-      "test": "TestRealPostgresPrimaryKeyReplacementWithoutObservationIsUnresolved",
-      "package": "tools/reference-ddl-entry",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. No workflow that sets TEI_TEST_POSTGRES_DSN runs this package."
-    },
-    {
-      "test": "TestRealPostgresReferenceSalesCoreConverges",
-      "package": "tools/reference-ddl-entry",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. No workflow that sets TEI_TEST_POSTGRES_DSN runs this package."
-    },
-    {
-      "test": "TestRealPostgresStaleConstraintRenamePlanIsRefused",
-      "package": "tools/reference-ddl-entry",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. No workflow that sets TEI_TEST_POSTGRES_DSN runs this package."
-    },
-    {
-      "test": "TestRealPostgresUniqueAndForeignKeyConverge",
-      "package": "tools/reference-ddl-entry",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. No workflow that sets TEI_TEST_POSTGRES_DSN runs this package."
     },
     {
       "test": "TestExpectedStateAllowsTheSecondWriterAfterAReRead",
