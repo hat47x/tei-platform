@@ -2027,6 +2027,12 @@ func main() {
 			fmt.Fprintln(os.Stderr, fpErr)
 			os.Exit(2)
 		}
+		if pid == environment.ProviderPostgres {
+			if err := postgres.RefuseForeignKeyTypes(desired, diff); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+		}
 		m, err := migration.Plan(*migrationVersion, dbid, basedOn, diff, pid)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
