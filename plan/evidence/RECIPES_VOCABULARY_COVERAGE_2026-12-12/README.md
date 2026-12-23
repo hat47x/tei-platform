@@ -54,8 +54,8 @@
 
 1. **case-g2 の 
 ead が導出されている**: raw では order_entry/customer.customer の 
-ead は**宣言だけ**（gaps に「declared pattern ... has no derived read operation」）。v8 では carried 0 となり locked になる。
-2. **locked は実宣言から届かない**: v7 の raw だけからは届かなかった。v8 は carried だけを数えるため、keyless mapping ＋ 書き込み専用別名（case-g2）で locked に届く。
+ead は**宣言だけ**（gaps に「declared pattern ... has no derived read operation」）。v8 では carried 0 となり `blocked` になる。
+2. **`blocked` は実宣言から届かない**: v7 の raw だけからは届かなかった。v8 は carried だけを数えるため、keyless mapping ＋ 書き込み専用別名（case-g2）で `blocked` に届く。
 3. **case-f の対象は sales.order_line**: raw の対象は **customer.customer** である。
 
 v8 の実 CLI 記録は[規則v8（宣言だけの操作を carried に数えない）の実 CLI 記録](../RECIPES_V8_DERIVED_ONLY_2026-12-13/README.md)を参照。
