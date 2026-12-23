@@ -149,6 +149,8 @@ func changeClassFactsFromObservation(observation postgres.SchemaObservation) cha
 			Table:                check.Table,
 			Columns:              append([]string(nil), check.Columns...),
 			ReferencedTable:      check.ReferencedTable,
+			ReferencedColumns:    append([]string(nil), check.ReferencedColumns...),
+			BeforeColumns:        append([]string(nil), check.BeforeColumns...),
 			Observed:             check.Observed,
 			Reason:               check.Reason,
 			DuplicateRows:        check.DuplicateRows,
