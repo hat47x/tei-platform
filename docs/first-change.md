@@ -4,6 +4,8 @@
 
 手順5では、手順3で編集した作業領域から読取り専用のアプリを生成する。補足の参照フォームは認証や明細番号の一意性も確かめたいときに使う。[自動試験](postgres-local-second-change.md)では、規則の追加後と書換え後にそれぞれ生成した画面を実PostgreSQLとChromeで確認した。初回利用者による手順0〜5の独力完走は未検収である。
 
+**この手順は読取り専用で、保存操作は含まない。** 生成アプリで一行を保存し、実DBの結果を独立に確かめる経路は、[ドキュメント案内](README.md)の「生成アプリで一行を保存し、独立検収まで追う」から[受入 #9138](https://github.com/hat47x/tei-platform/issues/9138)へ進む。採用契約・正式入口・検収状態は #9138 の最新の記録で確かめ、未採用の候補を採用済みと読まない。
+
 この手順は、運用手順書としても読める形に写してある（[first-change.ops.md](../testdata/operations-manual/destination-order-change/first-change.ops.md)）。設計と突き合わせるには `tei operations-manual -root testdata/operations-manual/destination-order-change -workspace <作業領域の所在>` を使い、生成AIには応答の `result.context` だけを渡す（[読み方](operations-manual.md)）。写しは読取り専用の知識資産であり、**この手順と実行可能な試験が安全な正本**である。写しは操作やQueryを名指さないため、生成シナリオは0件になる。それは欠陥ではない。
 
 ## 用意するもの
@@ -21,7 +23,7 @@ $env:TMP = $env:TEMP
 New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
 ```
 
-**手順0で書き込む前に接続先を確かめる（POSIX・PowerShell共通）。** 接続文字列を設定したら、POSIXでは `psql -X -d "${TEI_VIEW_PG_DSN:?検証用DBの接続先を設定してください}" -c 'SELECT current_database(), inet_server_addr(), inet_server_port();'` を実行する。PowerShellでは `$env:TEI_VIEW_PG_DSN` が未設定・空・空白だけでないことを確認してから、`psql -X -d $env:TEI_VIEW_PG_DSN -c 'SELECT current_database(), inet_server_addr(), inet_server_port();'` を実行する。返ったDB名を、**自分が今回作った使い捨てDBの名前**と照合する。別のサーバーにも同名のDBがあり得るため、接続先のホストとポートも確認する（Unixソケット接続ではアドレスとポートは表示されない）。コンテナやポート転送を経由すると、表示されるのはサーバー側から見たアドレスとポートであり、接続文字列の値とは一致しない。その場合は、コンテナや転送の設定で対応を確かめる。接続に失敗した場合や、接続先が違う・特定できない場合は、手順0を実行せず、接続文字列を直してこの照会をやり直す。この照会は表を作成しない。セットアップ自体による接続先の自動照合ではないため、接続文字列を変更したら再確認する。
+**手順0で書き込む前に接続先を確かめる（POSIX・PowerShell共通）。** 接続文字列を設定したら、POSIXでは `psql -X -d "${TEI_VIEW_PG_DSN:?検証用DBの接続先を設定してください}" -c 'SELECT current_database(), inet_server_addr(), inet_server_port(), system_identifier FROM pg_control_system();'` を実行する。PowerShellでは `$env:TEI_VIEW_PG_DSN` が未設定・空・空白だけでないことを確認してから、`psql -X -d $env:TEI_VIEW_PG_DSN -c 'SELECT current_database(), inet_server_addr(), inet_server_port(), system_identifier FROM pg_control_system();'` を実行する。返ったDB名を、**自分が今回作った使い捨てDBの名前**と照合する。別のサーバーにも同名のDBがあり得るため、接続先のホストとポートも確認する（Unixソケット接続ではアドレスとポートは表示されない）。コンテナやポート転送を経由すると、表示されるのはサーバー側から見たアドレスとポートであり、接続文字列の値とは一致しない。その場合は、コンテナや転送の設定で対応を確かめる。`system_identifier` はデータベースクラスターを初期化したときに決まる値で、DB名・アドレス・ポートがすべて同じ別のサーバーも見分けられる（物理コピーで作ったサーバーは元と同じ値になる）。接続に失敗した場合や、接続先が違う・特定できない場合は、手順0を実行せず、接続文字列を直してこの照会をやり直す。この照会は表を作成しない。セットアップ自体による接続先の自動照合ではないため、接続文字列を変更したら再確認する。
 
 **Windows PowerShell 5.1の`>`は既定でUTF-16LEで書く。** PowerShellの版によってリダイレクトの挙動は異なる。 そのため手順0の
 
@@ -375,6 +377,7 @@ PowerShellでは、次のように生成し、応答を `build.json` に保存�
 ```powershell
 $work = Join-Path $env:TEMP "tei-first-target-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
 New-Item -ItemType Directory -Path $work | Out-Null
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8  # 日本語のパスなどが build.json に入っても壊れないようにする
 $json = ./tei target -workspace $env:TEI_FIRST_WORKSPACE -out "$work\out" `
     -module example.com/firstchange -build -no-checkout `
     -reader sales_core/sales_core.order_line/find_by_order/sql/postgres `
@@ -390,7 +393,7 @@ if ($LASTEXITCODE -ne 0) { throw ($json -join "`n") }
 
 ```powershell
 # 別途保持した生成物を PowerShell で照合する例
-$expected = (Get-Content "$work\build.json" -Raw | ConvertFrom-Json).result.binaryDigest
+$expected = (Get-Content "$work\build.json" -Raw -Encoding UTF8 | ConvertFrom-Json).result.binaryDigest
 $bytes = [System.IO.File]::ReadAllBytes("$work\out\target-app")
 $sha = [System.Security.Cryptography.SHA256]::Create()
 $actual = 'sha256:' + (($sha.ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') }) -join '')
@@ -493,7 +496,7 @@ printf '移行版の保存先: %s\n' "$migration_demo/workspace/databases/sales-
 
 自動Chrome試験が成功しても、初回利用者が公開手順を実行できることの証明にはならない。初めてTEIを使う検収者が、空の検証用PostgreSQLデータベースと新しい作業領域を使い、このページの手順0〜5を同じシェルで順に進める。開発者によるコマンドの修正や、事前に編集したWorkspace・起動済みWebを使った代行は、完走として数えない。手順の不明点や失敗箇所も記録し、途中で追加の説明が必要になった場合は未完了とする。
 
-受入記録には、使用した版、手順0〜5の実行結果、編集前後で増えたRule、受注1001の主キー2（数量0）と主キー3（単価0）の判定、受注1002の明細とCLIのRelation判定、生成画面で指定した受注IDと画面上の回答を残す。補足の参照フォームを試した場合は、フォームの選択値とRelation判定を別に記録する。SourceやDBの接続情報そのもの、合成Credentialは記録に転記しない。RLSなどの理由で全件取得を確認できなければ、`undecided`を正しい留保として扱い、成立したことにはしない。これは初回利用者の操作性と回答の受入であり、Ownerによる業務意味受理、正式なSource受理、Hostの実行認可を代替しない。
+受入記録には、使用した版、手順0〜5の実行結果、編集前後で増えたRule、受注1001の主キー2（数量0）と主キー3（単価0）の判定、受注1002の明細とCLIのRelation判定、生成画面で指定した受注IDと画面上の回答を残す。補足の参照フォームを試した場合は、フォームの選択値とRelation判定を別に記録する。Sourceの本文、DBの接続文字列とパスワード、合成Credentialは記録に転記しない（手順0の照会で得た接続先の値は残す）。RLSなどの理由で全件取得を確認できなければ、`undecided`を正しい留保として扱い、成立したことにはしない。これは初回利用者の操作性と回答の受入であり、Ownerによる業務意味受理、正式なSource受理、Hostの実行認可を代替しない。
 
 **別のPCで同じ候補を確かめ直せるように、次の値も残す。** 手順5のPOSIXブロックは終了時に生成物を消すため、**アプリを止める前に**、表示された「受入記録の元」（PowerShellでは `$work`）から `build.json` と `out/build-closure.json` を、別の場所へコピーする。止めた後に生成し直したものは別の実行の記録であり、確かめたアプリの記録にはならない。
 
@@ -501,7 +504,41 @@ printf '移行版の保存先: %s\n' "$migration_demo/workspace/databases/sales-
 - 編集後の作業領域一式。
 - `build.json` の `inputRecordDigest` と `binaryDigest`、`build-closure.json`（Goの版・OS・CPUを含む）、PostgreSQLの版。
 
-**これらは同じ試行の一組として記録する。** 手順0の接続先証拠（`current_database()`、`inet_server_addr()`、`inet_server_port()`）、手順5で起動したアプリのCLI（`-read`）とHTTPの検証結果、その試行の `build.json` の `inputRecordDigest`・`binaryDigest`、`out/build-closure.json` を対応づけて残す。接続先・作業領域・規則を変えて実行し直したら別の試行とし、後から生成し直した値で前の組を補わない。
+**これらは同じ試行の一組として記録する。** 手順0の接続先証拠（`current_database()`、`inet_server_addr()`、`inet_server_port()`、`system_identifier`）、手順5で起動したアプリのCLI（`-read`）とHTTPの検証結果、その試行の `build.json` の `inputRecordDigest`・`binaryDigest`、`out/build-closure.json` を対応づけて残す。接続先・作業領域・規則を変えて実行し直したら別の試行とし、後から生成し直した値で前の組を補わない。
+
+CLIとHTTPの結果は、アプリを止めずに、別の端末から同じ実行ファイルと同じアドレスで取る（POSIXの例）。
+
+```bash
+work='<「受入記録の元」に表示されたパス>'
+export TEI_TARGET_PG_DSN='<手順0で確かめた接続先>'
+export TEI_TARGET_PG_DATABASE='<手順0の current_database() の値>'  # 別の名前のDBなら読まずに失敗する
+record="$(mktemp -d)" && echo "記録の保存先: $record"
+cp "$work/build.json" "$work/out/build-closure.json" "$record/"
+for id in 1001 1002 1003; do
+  "$work/app" -read "order_id=$id" > "$record/read-$id.txt" || echo "CLIの読取りに失敗: $id" >&2
+  curl -fsS "http://127.0.0.1:8080/read?order_id=$id" > "$record/http-$id.json" || echo "HTTPの読取りに失敗: $id" >&2
+done
+```
+
+PowerShellでは、別のウィンドウで次を実行する（`$work` は手順5と同じパス）。
+
+```powershell
+$work = '<手順5の $work のパス>'
+$env:TEI_TARGET_PG_DSN = '<手順0で確かめた接続先>'
+$env:TEI_TARGET_PG_DATABASE = '<手順0の current_database() の値>'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$record = "$work-record"
+New-Item -ItemType Directory -Path $record -ErrorAction Stop | Out-Null
+Copy-Item "$work\build.json", "$work\out\build-closure.json" $record
+foreach ($id in 1001, 1002, 1003) {
+    $out = & "$work\app.exe" -read "order_id=$id"
+    if ($LASTEXITCODE -ne 0) { Write-Warning "CLIの読取りに失敗: $id" }
+    [System.IO.File]::WriteAllText("$record\read-$id.txt", ($out -join "`n"))
+    Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:8080/read?order_id=$id" -OutFile "$record\http-$id.json"
+}
+```
+
+`read-*.txt` の先頭の数は表示位置で、明細の主キーではない。受注1003は明細がないため、`read-1003.txt` は空、`http-1003.json` は `[]` になる。
 
 別のPCの結果と比べるときは、リポジトリのコミットと `inputRecordDigest` の両方を比べる。`inputRecordDigest` は、改行コードまで同じ作業領域と、同じ規則・読取りの指定から生成すると、Goの版やOSが違っても一致する。ただしTEIの版は区別せず、版が違って生成コードが変わっても同じ値になることがある。`binaryDigest` は、Goの版やOSが違うと、同じ候補でも変わる。作業領域がGitの中にある場合は、`-no-checkout` を外すと記録にコミットが入り `inputRecordDigest` も変わるため、指定をそろえる。
 
