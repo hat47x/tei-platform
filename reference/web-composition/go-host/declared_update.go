@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"tei/internal/command"
@@ -302,13 +303,21 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	}
 }
 
+// RowVersionStale compares two row versions as the UPDATE does, so "01" is 1. A
+// spelling the UPDATE refuses is an input error and not a stale version.
+func RowVersionStale(expected, stored string) bool {
+	want, wantErr := strconv.ParseInt(expected, 10, 64)
+	have, haveErr := strconv.ParseInt(stored, 10, 64)
+	return wantErr == nil && haveErr == nil && want != have
+}
+
 // conflictKind tells a stale row version from a stale expected value.
 func conflictKind(conflict *saveunit.ExpectedStateConflict) string {
 	if conflict.Missing {
 		return ConflictMissing
 	}
 	if conflict.VersionAttribute != "" && conflict.ExpectedVersion != nil {
-		if stored, ok := conflict.Stored[string(conflict.VersionAttribute)]; ok && stored != nil && *stored != *conflict.ExpectedVersion {
+		if stored, ok := conflict.Stored[string(conflict.VersionAttribute)]; ok && stored != nil && RowVersionStale(*conflict.ExpectedVersion, *stored) {
 			return ConflictRowVersion
 		}
 	}

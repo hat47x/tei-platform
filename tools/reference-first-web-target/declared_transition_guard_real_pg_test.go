@@ -430,9 +430,11 @@ func TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpd
 	t.Run("old source state conflicts even when the guard is satisfied", func(t *testing.T) {
 		setGuardOrder(t, db, "draft", nil, 1)
 		before := guardRows(t, independent)
-		code, answer := cancel.send(t, cancelServer.URL, cancelBody("1"))
-		if code != http.StatusConflict || answer.Conflict != webcomposition.ConflictExpectedState {
-			t.Fatalf("old source guard: status=%d answer=%+v, want 409 expected-state", code, answer)
+		for _, version := range []string{"1", "01"} {
+			code, answer := cancel.send(t, cancelServer.URL, cancelBody(version))
+			if code != http.StatusConflict || answer.Conflict != webcomposition.ConflictExpectedState {
+				t.Fatalf("old source guard, version %q: status=%d answer=%+v, want 409 expected-state", version, code, answer)
+			}
 		}
 		assertUnchanged("old source guard", before)
 	})
