@@ -191,11 +191,17 @@ func TestBFFDeliversTheTokenAndForwardsOnlyTheBrowsersCSRFHeader(t *testing.T) {
 		return reply
 	}
 	ok := post(true, []string{delivered.Token})
+	if ok.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("authenticated proxied response cache-control=%q, want no-store", ok.Header.Get("Cache-Control"))
+	}
 	ok.Body.Close()
 	if ok.StatusCode != http.StatusOK {
 		t.Fatalf("proxied POST status=%d", ok.StatusCode)
 	}
 	missing := post(false, nil)
+	if missing.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("authenticated proxied refusal cache-control=%q, want no-store", missing.Header.Get("Cache-Control"))
+	}
 	missing.Body.Close()
 	if missing.StatusCode != http.StatusOK {
 		t.Fatalf("proxied no-CSRF POST status=%d (upstream is a fake, Host verifies separately)", missing.StatusCode)
@@ -441,4 +447,152 @@ func TestBFFProxyGivesAnEmptyPostANonReplayableBody(t *testing.T) {
 	if seen == nil || seen.GetBody != nil || seen.Body == nil || seen.Body == http.NoBody {
 		t.Fatalf("empty POST was replayable to the transport: %#v", seen)
 	}
+}
+
+// Token reads and logout can overlap. No request may report a server failure,
+// a pre-logout token read may only return the session's one token, and every
+// fresh token read after logout has completed must be refused.
+func TestBFFConcurrentTokenReadsAndLogoutFailClosed(t *testing.T) {
+	upstreamCalls := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { upstreamCalls++ }))
+	defer upstream.Close()
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	_, server := bffTestServer(t, priv, upstream.URL, time.Now, time.Hour)
+	defer server.Close()
+	login := bffTestLogin(t, server.URL, bffTestToken(t, priv, "editor", time.Now().Add(time.Hour)))
+	cookies := login.Cookies()
+	login.Body.Close()
+	tokenReq, _ := http.NewRequest(http.MethodGet, server.URL+defaultCSRFTokenPath, nil)
+	tokenReq.Header.Set("Cookie", cookiePair(cookies, defaultSessionCookieName))
+	tokenResp, _ := http.DefaultClient.Do(tokenReq)
+	var delivered struct{ Header, Token string }
+	_ = json.NewDecoder(tokenResp.Body).Decode(&delivered)
+	tokenResp.Body.Close()
+
+	const readers = 24
+	type result struct {
+		kind   string
+		status int
+		token  string
+	}
+	results := make(chan result, readers+1)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < readers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			req, _ := http.NewRequest(http.MethodGet, server.URL+defaultCSRFTokenPath, nil)
+			req.Header.Set("Cookie", cookiePair(cookies, defaultSessionCookieName))
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				results <- result{kind: "token", status: -1}
+				return
+			}
+			defer resp.Body.Close()
+			var body struct{ Token string }
+			_ = json.NewDecoder(resp.Body).Decode(&body)
+			results <- result{kind: "token", status: resp.StatusCode, token: body.Token}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		<-start
+		req, _ := http.NewRequest(http.MethodPost, server.URL+defaultLogoutPath, nil)
+		req.Header.Set("Cookie", cookiePair(cookies, defaultSessionCookieName, "tei-csrf"))
+		req.Header.Set(delivered.Header, delivered.Token)
+		resp, err := noRedirectClient().Do(req)
+		if err != nil {
+			results <- result{kind: "logout", status: -1}
+			return
+		}
+		resp.Body.Close()
+		results <- result{kind: "logout", status: resp.StatusCode}
+	}()
+	close(start)
+	wg.Wait()
+	close(results)
+	logoutStatus := 0
+	for result := range results {
+		if result.status < 0 || result.status >= 500 {
+			t.Fatalf("%s request failed: status=%d", result.kind, result.status)
+		}
+		if result.kind == "logout" {
+			if result.status != http.StatusSeeOther {
+				t.Fatalf("concurrent logout status=%d, want 303", result.status)
+			}
+			logoutStatus = result.status
+			continue
+		}
+		switch result.status {
+		case http.StatusOK:
+			if result.token != delivered.Token {
+				t.Fatalf("concurrent token read returned a different token")
+			}
+		case http.StatusUnauthorized:
+		default:
+			t.Fatalf("concurrent token read status=%d, want 200 or 401", result.status)
+		}
+	}
+	if logoutStatus != http.StatusSeeOther {
+		t.Fatalf("logout was not observed: %d", logoutStatus)
+	}
+	after, _ := http.NewRequest(http.MethodGet, server.URL+defaultCSRFTokenPath, nil)
+	after.Header.Set("Cookie", cookiePair(cookies, defaultSessionCookieName))
+	reply, err := http.DefaultClient.Do(after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply.Body.Close()
+	if reply.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("token read after concurrent logout=%d, want 401", reply.StatusCode)
+	}
+	if upstreamCalls != 0 {
+		t.Fatalf("token/logout requests reached the generated UI %d times", upstreamCalls)
+	}
+}
+
+func TestBFFRejectsAnAmbiguousSessionCookie(t *testing.T) {
+	upstreamCalls := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { upstreamCalls++ }))
+	defer upstream.Close()
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	_, server := bffTestServer(t, priv, upstream.URL, time.Now, time.Hour)
+	defer server.Close()
+	login := bffTestLogin(t, server.URL, bffTestToken(t, priv, "editor", time.Now().Add(time.Hour)))
+	cookies := login.Cookies()
+	login.Body.Close()
+	session := findCookie(cookies, defaultSessionCookieName)
+	csrfCookie := findCookie(cookies, "tei-csrf")
+	if session == nil || csrfCookie == nil {
+		t.Fatal("login did not create the expected cookies")
+	}
+	tokenResp, _ := http.DefaultClient.Do(mustRequest(http.MethodGet, server.URL+defaultCSRFTokenPath, cookiePair(cookies, defaultSessionCookieName), nil))
+	var delivered struct{ Header, Token string }
+	_ = json.NewDecoder(tokenResp.Body).Decode(&delivered)
+	tokenResp.Body.Close()
+	ambiguous := "__Host-tei-bff-session=" + session.Value + "; __Host-tei-bff-session=" + session.Value +
+		"; tei-csrf=" + csrfCookie.Value
+	req := mustRequest(http.MethodPost, server.URL+"/orders/update", ambiguous, map[string]string{delivered.Header: delivered.Token})
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized || upstreamCalls != 0 {
+		t.Fatalf("ambiguous session cookie status=%d upstreamCalls=%d, want 401 and no proxy", resp.StatusCode, upstreamCalls)
+	}
+}
+
+func mustRequest(method, url, cookies string, headers map[string]string) *http.Request {
+	req, _ := http.NewRequest(method, url, strings.NewReader(`{}`))
+	if cookies != "" {
+		req.Header.Set("Cookie", cookies)
+	}
+	for name, value := range headers {
+		req.Header.Set(name, value)
+	}
+	return req
 }
