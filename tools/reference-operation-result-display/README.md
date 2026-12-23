@@ -93,6 +93,27 @@ answer. So the generated screen keeps the category, but shows the write as
 the refusal is decided from the request and the declaration alone. This Go boundary reads the
 answer to one request, so its `not-applied-confirmed` is unchanged.
 
+The generated screen observes this distinction in a real Chrome: a test HTTP
+hop reads the generated app's complete `200 applied` answer (so the Host has
+committed), then answers the browser `421 Misdirected Request` with
+`Connection: close`. Chromium's transport transparently retries the POST once;
+the page script still makes one POST fetch call. A Host
+`403 COMMAND_UNAUTHORIZED` on that retry reaches the page as `known-rejection`
+with write `not-established`; a Host `503 TARGET_PERMISSION_UNAVAILABLE` is
+mapped by the generated route to its `502 HOST_OUTCOME_UNKNOWN` and displayed
+as `outcome-unknown`. Neither says that the first attempt wrote nothing, and
+both refuse a resend. The test observes two POSTs at the HTTP hop, the two
+Host answers above, and the DB row written exactly once.
+
+When the separate GET after an applied answer succeeds and still carries the
+generated screen, the page shows that reread instead of leaving old values:
+it replaces the selected row and table from the fresh document, updates the
+submitted operation's displayed version and mutable value, and keeps the
+confirmed result and its disabled submit. If a newer operation for the same
+target has started, the older reread stays stale and changes neither display.
+If it cannot identify the fresh screen, it leaves the display alone and
+reports `confirmed-reread-failed`. No path turns either case into a resend.
+
 `reread` is the caller's separate read observation. On `applied` with a failed
 read the write stays `applied-confirmed` and the existing display is
 `confirmed-reread-failed`; on `unknown` it stays `outcome-unknown` with

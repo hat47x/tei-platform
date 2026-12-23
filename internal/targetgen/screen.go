@@ -73,7 +73,7 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 </form>
 {{end}}
 {{if .Searched}}<div class="coverage"><strong>coverage: {{.Coverage}}</strong> — {{.CoverageWhy}}</div>
-{{if .SelectedValues}}<div class="selected-row"><strong>Selected row</strong><dl>
+{{if .SelectedValues}}<div class="selected-row" data-screen-selected><strong>Selected row</strong><dl>
 {{range .SelectedValues}}<dt>{{.Attribute}}</dt><dd>{{.Value}}</dd>{{end}}</dl></div>
 {{end}}
 {{if .SelectedMissing}}<p class="selected-missing">The selected key is not in this result.</p>{{end}}
@@ -84,7 +84,7 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 {{end}}<button type="submit">Send operation</button>
 <div class="operation-answer" role="status" aria-live="polite"></div></form>
 {{end}}</section>{{end}}
-{{if .Rows}}<div class="scroll">
+{{if .Rows}}<div class="scroll" data-screen-rows>
 <table>
 <thead><tr>{{range .Keys}}<th class="key">{{.}}</th>{{end}}<th>row number</th>{{range .Columns}}<th>{{.}}</th>{{end}}{{range .Rules}}<th>{{.}}</th>{{end}}{{if .DetailColumn}}<th>detail</th>{{end}}</tr></thead>
 <tbody>
@@ -294,6 +294,7 @@ function screenOperationRender(form, id, view, stale) {
   slot.setAttribute("data-resend-allowed", String(view.resendAllowed));
   slot.setAttribute("data-lookup-unavailable", String(view.lookupUnavailable));
   slot.setAttribute("data-reread-failed", String(view.rereadFailed));
+  slot.setAttribute("data-reread-applied", "false");
   slot.setAttribute("data-stale", stale ? "true" : "false");
   slot.textContent = "";
   var display = document.createElement("p");
@@ -314,6 +315,58 @@ function screenOperationRender(form, id, view, stale) {
   if (button && !view.resendAllowed) { button.disabled = true; }
 }
 
+// A successful applied answer is followed by a separate GET. When that GET
+// returns the same generated screen, show its selected row and table rather
+// than leaving the pre-operation values beside a confirmed result. The result
+// slot stays in this document so the person can still read what was confirmed;
+// the submitted form's material is replaced by the freshly read version for
+// the next page load and remains unable to resend this completed operation.
+// A newer operation for the same target makes this reread stale: it must not
+// overwrite the newer state or turn the older confirmed result into a failure.
+// If the fresh document lacks the parts this screen can identify, the display
+// update is unconfirmed rather than guessed at a page shape.
+function screenOperationRefreshFromReread(html, form, seq, target) {
+  if (seq < (screenOperationState.appliedSeq[target] || 0)) { return "stale"; }
+  for (var pendingID in screenOperationState.pending) {
+    var pending = screenOperationState.pending[pendingID];
+    if (pending && pending.target === target && pending.seq > seq) { return "stale"; }
+  }
+  var fresh;
+  try { fresh = new DOMParser().parseFromString(html, "text/html"); } catch (error) { return "unavailable"; }
+  if (!fresh) { return "unavailable"; }
+  var currentRows = document.querySelector("[data-screen-rows]");
+  var freshRows = fresh.querySelector("[data-screen-rows]");
+  var currentSelected = document.querySelector("[data-screen-selected]");
+  var freshSelected = fresh.querySelector("[data-screen-selected]");
+  if (!currentRows || !freshRows || !currentSelected || !freshSelected) { return "unavailable"; }
+  var freshForm = null;
+  var freshForms = fresh.querySelectorAll("form.operation");
+  for (var i = 0; i < freshForms.length; i++) {
+    if (freshForms[i].getAttribute("data-operation-id") === form.getAttribute("data-operation-id")) {
+      freshForm = freshForms[i];
+      break;
+    }
+  }
+  if (!freshForm) { return "unavailable"; }
+  var freshBody = freshForm.getAttribute("data-body");
+  var freshInputs = freshForm.querySelectorAll("input[name]");
+  var freshValues = {};
+  for (var j = 0; j < freshInputs.length; j++) {
+    freshValues[freshInputs[j].getAttribute("name")] = freshInputs[j].value;
+  }
+  currentSelected.replaceWith(document.importNode(freshSelected, true));
+  currentRows.innerHTML = freshRows.innerHTML;
+  form.setAttribute("data-body", freshBody);
+  var currentInputs = form.querySelectorAll("input[name]");
+  for (var k = 0; k < currentInputs.length; k++) {
+    var name = currentInputs[k].getAttribute("name");
+    if (Object.prototype.hasOwnProperty.call(freshValues, name)) {
+      currentInputs[k].value = freshValues[name];
+    }
+  }
+  return "applied";
+}
+
 function screenOperationAccept(form, id, seq, target, answer, rereadFailed, afterReread) {
   if (!afterReread) {
     var pending = screenOperationState.pending[id];
@@ -331,8 +384,18 @@ function screenOperationAccept(form, id, seq, target, answer, rereadFailed, afte
   if (view.category === "confirmed" && !rereadFailed) {
     fetch(window.location.href, {method: "GET", cache: "no-store", credentials: "same-origin"})
       .then(function(response) {
-        if (response.ok) { return; }
-        screenOperationAccept(form, id, seq, target, answer, true, true);
+        if (!response.ok) { throw new Error("reread answer was not 2xx"); }
+        return response.text();
+      })
+      .then(function(html) {
+        var refreshState = screenOperationRefreshFromReread(html, form, seq, target);
+        if (refreshState === "stale") { return; }
+        if (refreshState !== "applied") {
+          screenOperationAccept(form, id, seq, target, answer, true, true);
+          return;
+        }
+        var slot = form.querySelector(".operation-answer");
+        if (slot) { slot.setAttribute("data-reread-applied", "true"); }
       })
       .catch(function() {
         screenOperationAccept(form, id, seq, target, answer, true, true);
