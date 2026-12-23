@@ -111,7 +111,11 @@ func (app Application) publication(dir string, opts PublicationOptions) (publish
 		}
 	}
 
-	caller, err := callerSource(app.Emitted, app.Rules, app.Reader, app.DetailReader, app.DetailBindings)
+	operations := app.Operations
+	if len(operations) == 0 && app.Operation != nil {
+		operations = []Operation{*app.Operation}
+	}
+	caller, err := callerSource(app.Emitted, app.Rules, app.Reader, app.DetailReader, app.DetailBindings, operations)
 	if err != nil {
 		return publish.Generation{}, err
 	}
