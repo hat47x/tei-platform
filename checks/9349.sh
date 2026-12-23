@@ -1,4 +1,5 @@
-. ../review/checks/lib.sh; q -c 'create database tei_three_element_e2e'; export TEI_THREE_ELEMENT_PG_DSN="$P/tei_three_element_e2e$Q" TEI_THREE_ELEMENT_PG_CONFIRM_ISOLATED=tei_three_element_e2e
-go test -count=1 -v ./internal/threeelementpg > a.log 2>&1 || rc=1; show a.log 40; echo "pass $(grep -cE '^--- PASS' a.log)"
-T=$(grep -lE 'TEI_THREE_ELEMENT_PG_DSN' cmd/tei/*_test.go | xargs sed -nE 's/^func (Test[A-Za-z0-9_]+)\(.*/\1/p' | paste -sd'|'); echo "cmd tests: $(echo $T | tr '|' '\n' | wc -l)"; go test -count=1 -v -run "^($T)\$" ./cmd/tei > b.log 2>&1 || rc=1; show b.log 40; echo "pass $(grep -cE '^--- PASS' b.log) skip $(grep -cE '^--- SKIP' b.log)"
-f=internal/threeelementpg/rowreader.go; cp $f rr.bak; for k in 1 2; do awk -v k=$k '/blankpadded.Values\(/{n++; if(n==k){print "\t\t_ = padded"; next}} {print}' rr.bak > $f; echo "== control: without call $k"; go test -count=1 -run ReadRowsAgainst ./internal/threeelementpg 2>&1 | grep -E ' row [0-9]|^ok|^FAIL|undefined'; done; exit $rc
+. ../review/checks/lib.sh; q -c 'create database tei_three_element_e2e'; q -c 'create database tei_command_pg_e2e'
+export TEI_THREE_ELEMENT_PG_DSN="$P/tei_three_element_e2e$Q" TEI_THREE_ELEMENT_PG_CONFIRM_ISOLATED=tei_three_element_e2e TEI_COMMAND_STORE_PG_DSN="$P/tei_command_pg_e2e$Q" TEI_COMMAND_STORE_PG_CONFIRM_ISOLATED=tei_command_pg_e2e
+cp $K/z9349_test.go cmd/tei/z_r445_test.go
+go test -count=1 -v -run 'R445|OwnStoreWrites|DatabaseBoundItApplied|CheckRows|DevCheck|ThreeElement' ./cmd/tei > b.log 2>&1 || rc=1; show b.log 60; echo "pass $(grep -cE '^--- PASS' b.log) skip $(grep -cE '^--- SKIP' b.log) fail $(grep -cE '^--- FAIL' b.log)"
+echo "== control: without the PR"; sed -i 's/blankpadded.Values(cells, padded)/_ = padded/' internal/threeelementpg/rowreader.go; go test -count=1 -v -run TestR445 ./cmd/tei 2>&1 | grep -E 'differs|^--- |^ok|^FAIL' | cut -c1-900; exit $rc
