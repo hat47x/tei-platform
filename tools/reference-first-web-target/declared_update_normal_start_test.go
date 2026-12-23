@@ -579,10 +579,11 @@ func TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring(t *tes
 }
 
 // An attribute that the Contract permits writing but no Capability input names
-// used to be offered as a request field and then silently dropped. It is now
-// refused where the update declaration is derived, before CLI generation and
-// Host wiring can advertise a write the Command cannot make.
-func TestAWriteScopeFieldWithoutCapabilityInputIsRefusedBeforeCLIGenerationAndHostWiring(t *testing.T) {
+// is not this operation's request field. It is removed from the request
+// projection, so CLI generation and Host wiring stay usable for operations
+// sharing that write scope, while an explicit memo field is refused before any
+// write instead of being silently dropped.
+func TestAWriteScopeFieldWithoutCapabilityInputIsRemovedFromTheGeneratedRequest(t *testing.T) {
 	root := normalStartWorkspace(t)
 	edit := func(path, old, replacement string) {
 		t.Helper()
@@ -599,8 +600,8 @@ func TestAWriteScopeFieldWithoutCapabilityInputIsRefusedBeforeCLIGenerationAndHo
 		}
 	}
 	// Add a writable attribute to the Contract and mapping but to no Capability
-	// input or command binding. The declarations validate, yet a generated
-	// route would advertise a write that the Command cannot perform.
+	// input or command binding. It stays a permitted Database Contract write,
+	// but this operation's request must not offer it.
 	edit("semantic/sales/order.tei",
 		"    attribute version type std.integer\n}",
 		"    attribute version type std.integer\n    attribute memo type std.text\n}")
@@ -614,15 +615,43 @@ func TestAWriteScopeFieldWithoutCapabilityInputIsRefusedBeforeCLIGenerationAndHo
 	if err != nil {
 		t.Fatalf("the write-scope declaration no longer reaches the derivation boundary: %v", err)
 	}
+	update, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", core.CanonicalID(normalStartOperationID))
+	if err != nil {
+		t.Fatalf("a shared write scope whose Capability omits memo must derive: %v", err)
+	}
+	if _, offered := update.Mutable["memo"]; offered {
+		t.Fatalf("DeclaredUpdate.Mutable still offers memo: %v", update.Mutable)
+	}
+	if update.Mutable["unit_price"] != "sales.order_line.unit_price" {
+		t.Fatalf("the supported mutable field unit_price is missing: %v", update.Mutable)
+	}
 	db := normalStartDB(t)
 	configPath, authzPath, _, _ := normalStartCommandConfig(t, root)
-	want := "declared update field memo is not an input of Capability sales.update_line"
 	_, err = buildDeclaredUpdateWiring(
 		configPath, "order_entry", loaded, root,
 		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil,
 	)
-	if err == nil || !strings.Contains(err.Error(), want) {
-		t.Fatalf("Host wiring error=%v, want the write-scope-only field refused", err)
+	if err != nil {
+		t.Fatalf("Host wiring must still accept the shared write scope: %v", err)
+	}
+	index, err := workspace.BuildSourceIndex(root, loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision := sourceindex.ModelRevision(index)
+	bodyText := `{"order_line_id":"3","unit_price":"25","memo":"x","expected":{"unit_price":"0"},"expectedVersion":"1"}`
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(bodyText), &body); err != nil {
+		t.Fatal(err)
+	}
+	if _, status, answer := webcomposition.ValidateDeclaredUpdateRequest(update, revision, body); status != http.StatusBadRequest ||
+		answer == nil || answer.Code != "INVALID_REQUEST" || !strings.Contains(answer.Message, "field memo is not part of this operation") {
+		t.Fatalf("explicit memo field: status=%d answer=%+v, want 400 INVALID_REQUEST naming memo", status, answer)
+	}
+	delete(body, "memo")
+	body["workspaceRevision"], _ = json.Marshal(revision)
+	if _, status, answer := webcomposition.ValidateDeclaredUpdateRequest(update, revision, body); status != 0 || answer != nil {
+		t.Fatalf("the supported request without memo: status=%d answer=%+v", status, answer)
 	}
 
 	repo := filepath.Clean(filepath.Join(referenceWorkspacePath(t), "..", ".."))
@@ -641,10 +670,7 @@ func TestAWriteScopeFieldWithoutCapabilityInputIsRefusedBeforeCLIGenerationAndHo
 		"-reader", "sales_core/sales_core.order_line/find_by_order/sql/postgres",
 		"-operation", normalStartOperationID, "-build", "-no-checkout",
 	).CombinedOutput()
-	if err == nil {
-		t.Fatalf("CLI generated a write-scope-only declared update: %s", out)
-	}
-	if !strings.Contains(string(out), want) {
-		t.Fatalf("CLI generation error does not name the write-scope-only field: %v\n%s", err, out)
+	if err != nil {
+		t.Fatalf("CLI must generate the shared-write-scope operation without memo in its request: %v\n%s", err, out)
 	}
 }

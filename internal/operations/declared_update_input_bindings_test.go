@@ -78,11 +78,14 @@ func TestDeclaredUpdateRefusesInputNameBoundToDifferentAttribute(t *testing.T) {
 	}
 }
 
-// TestDeclaredUpdateRefusesWriteScopeFieldWithoutCapabilityInput fixes the
-// other half: a client-mutable request field that no Capability input names was
-// accepted and silently discarded. The declaration must be refused so the
-// route cannot advertise a write its Command cannot make.
-func TestDeclaredUpdateRefusesWriteScopeFieldWithoutCapabilityInput(t *testing.T) {
+// TestWriteScopeFieldOutsideCapabilityIsRemovedFromThisOperation fixes the
+// other half of the binding rule. A Database Contract may permit several writes
+// and several operations may share that Contract. An attribute the bound
+// Capability does not name is not this operation's request field: it is removed
+// from the request projection (no form/API/dialogue/precondition offers it and
+// no generated route sends it) instead of being accepted and silently dropped.
+// The write declaration itself is unchanged.
+func TestWriteScopeFieldOutsideCapabilityIsRemovedFromThisOperation(t *testing.T) {
 	world := updateInputBindingWorld(
 		[]semantic.Parameter{
 			{Name: "order_id", Type: "std.code"},
@@ -93,9 +96,158 @@ func TestDeclaredUpdateRefusesWriteScopeFieldWithoutCapabilityInput(t *testing.T
 			{Name: "status", Attribute: "sales.order.status"},
 		},
 	)
-	_, err := DeriveDeclaredUpdate(world, "order_entry", "order_entry.update.sales.order")
-	if err == nil || !strings.Contains(err.Error(), "declared update field memo is not an input of Capability sales.order.approve") {
-		t.Fatalf("write-scope field without a Capability input was not refused: %v", err)
+	const operation = "order_entry.update.sales.order"
+	contract, err := BuildOperationContract(world, "order_entry", operation)
+	if err != nil {
+		t.Fatalf("contract: %v", err)
+	}
+	if contract.UpdateScope == nil || !contract.UpdateScope.Derived {
+		t.Fatalf("scope not derived: %+v", contract.UpdateScope)
+	}
+	for _, attribute := range contract.UpdateScope.Attributes {
+		if attribute == "sales.order.memo" {
+			t.Fatalf("the contract still offers memo, which this Capability cannot supply: %v", contract.UpdateScope.Attributes)
+		}
+	}
+	api, err := BuildOperationAPI(world, "order_entry", operation)
+	if err != nil {
+		t.Fatalf("api: %v", err)
+	}
+	properties := schemaProperties(t, api, operation+"Input")
+	if _, offered := properties["memo"]; offered {
+		t.Fatalf("the API request offers a field the Capability cannot supply: %v", properties)
+	}
+	if _, offered := properties["status"]; !offered {
+		t.Fatalf("the API request lost the supported mutable field status: %v", properties)
+	}
+	form, err := BuildOperationForm(world, "order_entry", operation)
+	if err != nil {
+		t.Fatalf("form: %v", err)
+	}
+	for _, field := range form.Fields {
+		if field.Name == "memo" {
+			t.Fatalf("the form offers a field the Capability cannot supply: %+v", field)
+		}
+	}
+	for _, precondition := range form.ReadPreconditions {
+		for _, name := range precondition.Fields {
+			if name == "memo" {
+				t.Fatalf("the read precondition expects a field the Capability cannot supply: %+v", precondition)
+			}
+		}
+	}
+	channel, err := BuildDialogueChannel(world, "order_entry", operation)
+	if err != nil {
+		t.Fatalf("dialogue: %v", err)
+	}
+	for _, slot := range channel.Slots {
+		if slot.Name == "memo" {
+			t.Fatalf("the dialogue asks for a field the Capability cannot supply: %+v", slot)
+		}
+	}
+	update, err := DeriveDeclaredUpdate(world, "order_entry", operation)
+	if err != nil {
+		t.Fatalf("the shared write scope must derive for this operation: %v", err)
+	}
+	if _, offered := update.Mutable["memo"]; offered {
+		t.Fatalf("the declared update still lists memo as mutable: %v", update.Mutable)
+	}
+	if update.Mutable["status"] != "sales.order.status" {
+		t.Fatalf("the supported mutable field status is missing: %v", update.Mutable)
+	}
+}
+
+// TestFixedTransitionInputDoesNotNeedACapabilityInput fixes the regression the
+// first binding check introduced. The server supplies a transition's fixed
+// target attribute, so that attribute stays in the update scope and is a valid
+// FixedInput even when the Capability names no input for it. The mutable memo
+// keeps its normal request field.
+func TestFixedTransitionInputDoesNotNeedACapabilityInput(t *testing.T) {
+	world := updateInputBindingWorld(
+		[]semantic.Parameter{
+			{Name: "order_id", Type: "std.code"},
+			{Name: "memo", Type: "std.text"},
+		},
+		[]application.CommandInputBinding{
+			{Name: "order_id", Attribute: "sales.order.order_id"},
+			{Name: "memo", Attribute: "sales.order.memo"},
+		},
+	)
+	const operation = "order_entry.approve_order"
+	contract, err := BuildOperationContract(world, "order_entry", operation)
+	if err != nil {
+		t.Fatalf("contract: %v", err)
+	}
+	if contract.UpdateScope == nil || !contract.UpdateScope.Derived {
+		t.Fatalf("scope not derived: %+v", contract.UpdateScope)
+	}
+	foundStatus := false
+	for _, attribute := range contract.UpdateScope.Attributes {
+		if attribute == "sales.order.status" {
+			foundStatus = true
+		}
+	}
+	if !foundStatus {
+		t.Fatalf("the server-fixed transition target was dropped from the scope: %v", contract.UpdateScope.Attributes)
+	}
+	form, err := BuildOperationForm(world, "order_entry", operation)
+	if err != nil {
+		t.Fatalf("form: %v", err)
+	}
+	status := formFieldOf(t, form, "status")
+	if !status.ReadOnly || status.FixedValue != "T" {
+		t.Fatalf("fixed transition status=%+v, want read-only fixed T", status)
+	}
+	update, err := DeriveDeclaredUpdate(world, "order_entry", operation)
+	if err != nil {
+		t.Fatalf("a fixed transition input must not require a Capability input: %v", err)
+	}
+	if len(update.FixedInputs) != 1 || update.FixedInputs[0].Name != "status" || update.FixedInputs[0].Value != "T" {
+		t.Fatalf("fixed transition inputs=%+v", update.FixedInputs)
+	}
+	if update.Mutable["memo"] != "sales.order.memo" {
+		t.Fatalf("the mutable memo field is missing: %v", update.Mutable)
+	}
+	if _, supplied := update.Mutable["status"]; supplied {
+		t.Fatalf("the fixed transition target leaked into mutable fields: %v", update.Mutable)
+	}
+}
+
+// TestSharedWriteScopeLeavesExtraFieldOutOfANamedAction fixes the shared
+// Contract case behind the Owner-adopted scope test: the Contract permits memo
+// and status, this cancellation/approval Capability names only the key and
+// status. The operation still derives (it does not reject the shared Contract),
+// but memo is not in its request scope and status stays the server-fixed input.
+func TestSharedWriteScopeLeavesExtraFieldOutOfANamedAction(t *testing.T) {
+	world := updateInputBindingWorld(
+		[]semantic.Parameter{
+			{Name: "order_id", Type: "std.code"},
+			{Name: "status", Type: "sales.order_status"},
+		},
+		[]application.CommandInputBinding{
+			{Name: "order_id", Attribute: "sales.order.order_id"},
+			{Name: "status", Attribute: "sales.order.status"},
+		},
+	)
+	const operation = "order_entry.approve_order"
+	contract, err := BuildOperationContract(world, "order_entry", operation)
+	if err != nil {
+		t.Fatalf("contract: %v", err)
+	}
+	for _, attribute := range contract.UpdateScope.Attributes {
+		if attribute == "sales.order.memo" {
+			t.Fatalf("memo leaked into a Capability that does not name it: %v", contract.UpdateScope.Attributes)
+		}
+	}
+	update, err := DeriveDeclaredUpdate(world, "order_entry", operation)
+	if err != nil {
+		t.Fatalf("the shared Contract must still derive this named action: %v", err)
+	}
+	if len(update.Mutable) != 0 {
+		t.Fatalf("the named action invented mutable fields: %v", update.Mutable)
+	}
+	if len(update.FixedInputs) != 1 || update.FixedInputs[0].Name != "status" || update.FixedInputs[0].Value != "T" {
+		t.Fatalf("the fixed transition input was lost: %+v", update.FixedInputs)
 	}
 }
 
