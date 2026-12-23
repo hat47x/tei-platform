@@ -198,6 +198,10 @@ func New(config Config) (*Server, error) {
 // ServeHTTP serves the login/logout/token routes and otherwise proxies to the
 // generated UI. It never adds, rewrites or removes the browser's CSRF header.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// This reference exposes no public-asset class: every response is a BFF
+	// session operation or authenticated generated-screen/result response.
+	// Refusals and redirects must not be cached either.
+	w.Header().Set("Cache-Control", "no-store")
 	switch r.URL.Path {
 	case s.loginPath:
 		s.login(w, r)
