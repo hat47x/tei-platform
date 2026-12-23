@@ -612,12 +612,7 @@ func contractFieldFor(contract OperationContract, attributeID core.CanonicalID) 
 }
 
 func operationDeclaresVersion(world ir.World, target core.CanonicalID) bool {
-	for _, mapping := range world.Persistence {
-		if mapping.SemanticData == target && mapping.VersionAttribute != "" {
-			return true
-		}
-	}
-	return false
+	return operationVersionAttribute(world, target) != ""
 }
 
 // apiTitle names the document from the operation, not from a hand-written header.

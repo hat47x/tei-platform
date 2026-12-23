@@ -343,6 +343,46 @@ func TestImmutableAttributeIsAskedOnCreateOnly(t *testing.T) {
 	}
 }
 
+// TestCreateFormOffersRequiredImmutableAttribute fixes the form half of the
+// create boundary. An immutable attribute cannot be changed by a later update,
+// but a create still needs its first value: the form field is required and not
+// read-only, and the dialogue slot says the same. On update the same field is
+// read-only (and is not asked by the dialogue).
+func TestCreateFormOffersRequiredImmutableAttribute(t *testing.T) {
+	world := immutableAttributeWorld()
+	create, err := BuildOperationForm(world, "order_entry", "order_entry.create.sales.order")
+	if err != nil {
+		t.Fatalf("create form: %v", err)
+	}
+	createField := formFieldOf(t, create, "customer_code")
+	if !createField.Required || createField.ReadOnly || createField.FixedValue != "" {
+		t.Fatalf("create form customer_code=%+v; want required, editable and not server-fixed", createField)
+	}
+	if len(create.FixedInputs) != 0 {
+		t.Fatalf("create form fixed inputs=%+v", create.FixedInputs)
+	}
+	if create.UpdateScope != nil || len(create.ReadPreconditions) != 0 {
+		t.Fatalf("create carries update-only scope/preconditions: scope=%+v preconditions=%+v", create.UpdateScope, create.ReadPreconditions)
+	}
+	createChannel, err := BuildDialogueChannel(world, "order_entry", "order_entry.create.sales.order")
+	if err != nil {
+		t.Fatalf("create dialogue: %v", err)
+	}
+	createSlot := dialogueSlotOf(t, createChannel, "customer_code")
+	if !createSlot.Required || createSlot.ReadOnly || createSlot.FixedValue != "" {
+		t.Fatalf("create dialogue customer_code=%+v; want required and answerable", createSlot)
+	}
+
+	update, err := BuildOperationForm(world, "order_entry", "order_entry.update.sales.order")
+	if err != nil {
+		t.Fatalf("update form: %v", err)
+	}
+	updateField := formFieldOf(t, update, "customer_code")
+	if updateField.ReadOnly != true || updateField.FixedValue != "" {
+		t.Fatalf("update form customer_code=%+v; want read-only and not server-fixed", updateField)
+	}
+}
+
 // The update here is bound to sales.order.approve; each case moves the
 // transitions relative to that capability.
 func TestOrdinaryUpdateCLIProjectionFollowsTransitionCapability(t *testing.T) {
