@@ -471,6 +471,49 @@ func TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpd
 	if got := guardRows(t, independent); len(got) != len(baseline) {
 		t.Fatalf("row count changed: got %d want %d", len(got), len(baseline))
 	}
+
+	// The row version is read as the UPDATE reads it (strconv.ParseInt), and a
+	// stale version is answered only for a request that is itself valid.
+	for _, tc := range []struct {
+		name, payment, version string
+		stored                 int
+		extra                  map[string]any
+		status                 int
+		code, conflict         string
+	}{
+		{name: "leading zero is the stored version", version: "01", stored: 1, status: http.StatusOK},
+		{name: "leading plus is the stored version", version: "+1", stored: 1, status: http.StatusOK},
+		{name: "text is an input error", version: "abc", stored: 1, status: http.StatusBadRequest, code: "INVALID_COMMAND_INPUT"},
+		{name: "stale with unknown field", version: "1", stored: 2, extra: map[string]any{"bogus": "x"}, status: http.StatusBadRequest, code: "INVALID_REQUEST"},
+		{name: "stale with another target", version: "1", stored: 2, extra: map[string]any{"status": "draft"}, status: http.StatusUnprocessableEntity, code: "TRANSITION_TARGET_FIXED"},
+		{name: "stale with failing guard", payment: "PI-100", version: "1", stored: 2, status: http.StatusConflict, code: "SAVE_EXPECTED_STATE_CONFLICT", conflict: webcomposition.ConflictRowVersion},
+		{name: "current with failing guard", payment: "PI-100", version: "2", stored: 2, status: http.StatusUnprocessableEntity, code: "TRANSITION_GUARD_NOT_SATISFIED"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var payment any
+			if tc.payment != "" {
+				payment = tc.payment
+			}
+			setGuardOrder(t, db, "approved", payment, tc.stored)
+			before := guardRows(t, independent)
+			body := cancelBody(tc.version)
+			for name, value := range tc.extra {
+				body[name] = value
+			}
+			code, answer := cancel.send(t, cancelServer.URL, body)
+			if code != tc.status || answer.Code != tc.code || answer.Conflict != tc.conflict {
+				t.Errorf("status=%d answer=%+v, want %d %q %q", code, answer, tc.status, tc.code, tc.conflict)
+			}
+			want := guardCopyRows(before)
+			if tc.status == http.StatusOK {
+				want["order|1001"]["status"] = "cancelled"
+				want["order|1001"]["row_version"] = float64(tc.stored + 1)
+			}
+			if got := guardRows(t, independent); !reflect.DeepEqual(got, want) {
+				t.Fatalf("database:\n got %v\nwant %v", got, want)
+			}
+		})
+	}
 }
 
 func TestTheDeclaredTransitionGuardRefusesAnUnfetchedRead(t *testing.T) {

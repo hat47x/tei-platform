@@ -57,6 +57,9 @@ type DeclaredUpdateHandler struct {
 	// a nil value is SQL NULL. A nil map with a non-empty Requires means the
 	// Host has not evaluated the guards, and the handler refuses the write.
 	GuardExpected map[string]*string
+	// StaleVersion is set by the Host when the stored row version already
+	// differs from expectedVersion, so the guards were not decided.
+	StaleVersion bool
 }
 
 // ErrTargetPermissionUnavailable is what a Command authorizer wraps when it
@@ -234,6 +237,10 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		inputs["expected_version"] = version
+	}
+	if h.StaleVersion {
+		reply(http.StatusConflict, DeclaredUpdateAnswer{Status: "rejected", Code: "SAVE_EXPECTED_STATE_CONFLICT", Conflict: ConflictRowVersion, Message: "the row version the caller read is no longer the stored one"})
+		return
 	}
 	// Every stored attribute the guards read joins the same UPDATE condition.
 	// The value is typed: nil is SQL NULL, "" is an empty string. When the

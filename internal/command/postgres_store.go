@@ -207,31 +207,26 @@ func candidateKeyAttributes(world ir.World, data core.CanonicalID) [][]core.Cano
 }
 
 // refuseUnboundTransition refuses a Capability that a declared transition of
-// the request's application runs unless the executor was bound to exactly one
-// matching transition target. An entry that binds nothing (tei view, a run-plan)
-// also applies no source state and no guard, so it must not write a state the
-// declaration would refuse.
+// any application runs, unless the call states the source state and the executor
+// was bound to the target of exactly one transition of the request's application.
+// An entry that binds nothing (tei view, a run-plan) also applies no source
+// state and no guard, so it must not write a state the declaration would refuse.
 //
-// The match is inside request.Application only: the same Capability named by
-// another application's transition does not govern this call. When several
-// transitions of this application share the Capability and the same fixed
-// target, a fixed value matching them does not identify one operation, so the
-// call is refused rather than picking one by pattern order.
+// request.Application does not decide whether a transition governs the write:
+// the caller of an entry chooses it. It only says whose transition is bound.
 func refuseUnboundTransition(world ir.World, request Request, fixed map[core.CanonicalID]string) error {
 	var governed []core.CanonicalID
 	var matched []core.CanonicalID
 	for _, app := range world.Applications {
-		if app.ID != request.Application {
-			continue
-		}
 		for _, pattern := range app.Patterns {
 			if pattern.Transition == nil || pattern.Capability != request.Capability {
 				continue
 			}
 			governed = append(governed, pattern.ID)
 			transition := pattern.Transition
-			if transition.Attribute != "" && transition.To != "" &&
-				fixed[transition.Attribute] == transition.To {
+			from := request.ExpectedState[string(transition.Attribute)]
+			if app.ID == request.Application && transition.Attribute != "" && transition.To != "" &&
+				fixed[transition.Attribute] == transition.To && from != nil && *from == transition.From {
 				matched = append(matched, pattern.ID)
 			}
 		}
@@ -242,9 +237,9 @@ func refuseUnboundTransition(world ir.World, request Request, fixed map[core.Can
 	case len(matched) == 1:
 		return nil
 	case len(matched) > 1:
-		return invalidExpectedInput("capability %s runs %d declared transitions of application %s whose fixed target matches the bound values; the binding does not identify one operation", request.Capability, len(matched), request.Application)
+		return invalidExpectedInput("capability %s runs %d declared transitions of application %s with the stated source and bound target; the binding does not identify one operation", request.Capability, len(matched), request.Application)
 	default:
-		return invalidExpectedInput("capability %s runs a declared transition of application %s; this entry does not bind its fixed target and cannot apply its source state, fixed target and guards", request.Capability, request.Application)
+		return invalidExpectedInput("capability %s runs a declared transition; this entry does not bind its source state and fixed target and cannot apply its guards", request.Capability)
 	}
 }
 

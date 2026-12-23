@@ -376,11 +376,12 @@ func buildDeclaredUpdateWiring(
 						}
 					}
 					guardExpected, refusal := evaluateDeclaredTransitionGuards(r, update, loaded, store, operators, authorizeTarget, afterGuardRead)
-					if refusal != nil {
+					if refusal != nil && !refusal.stale {
 						writeGuardRefusal(w, refusal)
 						return
 					}
 					declared.GuardExpected = guardExpected
+					declared.StaleVersion = refusal != nil
 				}
 				declared.ServeHTTP(w, r)
 				return
@@ -412,11 +413,12 @@ func buildDeclaredUpdateWiring(
 			declared := webcomposition.DeclaredUpdateHandler{Update: update, Invoker: invoker, Revision: revision}
 			if update.Transition != nil && len(update.Transition.Requires) != 0 {
 				guardExpected, refusal := evaluateDeclaredTransitionGuards(r, update, loaded, store, operators, nil, afterGuardRead)
-				if refusal != nil {
+				if refusal != nil && !refusal.stale {
 					writeGuardRefusal(w, refusal)
 					return
 				}
 				declared.GuardExpected = guardExpected
+				declared.StaleVersion = refusal != nil
 			}
 			declared.ServeHTTP(w, r)
 		}),
