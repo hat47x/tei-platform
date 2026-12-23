@@ -148,6 +148,9 @@ type ConstraintRowCounts struct {
 	Table           string   `json:"table"`
 	Columns         []string `json:"columns,omitempty"`
 	ReferencedTable string   `json:"referencedTable,omitempty"`
+	// ReferencedColumns are the columns a foreign key compares with. Rows
+	// counted against other columns of the same table do not answer the key.
+	ReferencedColumns []string `json:"referencedColumns,omitempty"`
 	// BeforeColumns is, for a primary-key replacement or removal, the key the
 	// provider observed as the existing one. Counts taken for another old key
 	// do not answer the change.
@@ -184,7 +187,7 @@ func (c ConstraintRowCounts) identity() string {
 	return strings.Join([]string{
 		strings.TrimSpace(c.Kind), normalizedName(c.Table),
 		strings.Join(normalizedNames(c.Columns), "\x1f"),
-		normalizedName(c.ReferencedTable),
+		normalizedName(c.ReferencedTable), strings.Join(normalizedNames(c.ReferencedColumns), "\x1f"),
 		strings.Join(normalizedNames(c.BeforeColumns), "\x1f"),
 		strings.TrimSpace(c.RenameKind), strings.TrimSpace(c.BeforeName), strings.TrimSpace(c.NewName),
 	}, "\x1e")

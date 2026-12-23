@@ -226,7 +226,8 @@ func assessExistingRows(assessment *Assessment, change schemadiff.Change, counts
 		assessment.Reason += "; counting the existing rows failed (" + firstNonEmpty(check.Reason, "no reason recorded") + "), so whether they must be written is not judged"
 		return
 	}
-	if columns := retypedConstraintColumns(change, retyped); violating == 0 && len(columns) > 0 {
+	columns := retypedConstraintColumns(change, retyped)
+	if violating == 0 && len(columns) > 0 {
 		assessment.DataMigration = DataMigrationUndetermined
 		assessment.Evidence = EvidenceUnsupplied
 		assessment.Reason += "; no violating row was counted, but the same diff changes the type of " + strings.Join(columns, ", ") + ", and the count was taken before that conversion, so whether rows must be written is not judged"
@@ -238,6 +239,9 @@ func assessExistingRows(assessment *Assessment, change schemadiff.Change, counts
 	if violating > 0 {
 		assessment.DataMigration = DataMigrationRequired
 		assessment.Reason += fmt.Sprintf("; %d existing row(s) do not satisfy it, so they must be written before the constraint can hold", violating)
+		if len(columns) > 0 {
+			assessment.Reason += "; the count was taken before the same diff changes the type of " + strings.Join(columns, ", ") + ", and the conversion may change which rows violate it"
+		}
 		return
 	}
 	assessment.DataMigration = DataMigrationNotRequired
@@ -343,8 +347,9 @@ func constraintIdentity(change schemadiff.Change) string {
 		if change.ForeignKey != nil {
 			return ConstraintRowCounts{
 				Kind: "foreign-key", Table: change.Table,
-				Columns:         change.ForeignKey.Columns,
-				ReferencedTable: change.ForeignKey.ReferencedSchema + "." + change.ForeignKey.ReferencedTable,
+				Columns:           change.ForeignKey.Columns,
+				ReferencedTable:   change.ForeignKey.ReferencedSchema + "." + change.ForeignKey.ReferencedTable,
+				ReferencedColumns: change.ForeignKey.ReferencedColumns,
 			}.identity()
 		}
 	case schemadiff.RenameConstraint:

@@ -38,7 +38,7 @@ func TestZeroRowsCountedBeforeATypeChangeDoNotAnswerTheConstraint(t *testing.T) 
 	replace := changeclass.ConstraintRowCounts{Kind: "primary-key-replace", Table: "public.codes", Columns: []string{"code"}, BeforeColumns: []string{"id"}, Observed: true}
 	add := changeclass.ConstraintRowCounts{Kind: "primary-key", Table: "public.codes", Columns: []string{"code"}, Observed: true}
 	unique := changeclass.ConstraintRowCounts{Kind: "unique-constraint", Table: "public.codes", Columns: []string{"code"}, Observed: true}
-	foreign := changeclass.ConstraintRowCounts{Kind: "foreign-key", Table: "public.items", Columns: []string{"code"}, ReferencedTable: "public.codes", Observed: true}
+	foreign := changeclass.ConstraintRowCounts{Kind: "foreign-key", Table: "public.items", Columns: []string{"code"}, ReferencedTable: "public.codes", ReferencedColumns: []string{"code"}, Observed: true}
 	withDuplicates := func(counts changeclass.ConstraintRowCounts) changeclass.ConstraintRowCounts {
 		counts.DuplicateRows = 2
 		return counts
@@ -60,7 +60,7 @@ func TestZeroRowsCountedBeforeATypeChangeDoNotAnswerTheConstraint(t *testing.T) 
 		"foreign key, own column changes type":   {tables(codes(padded, narrow, uniqueCode), items(narrow, false)), tables(codes(padded, narrow, uniqueCode), items(padded, true)), foreign, undetermined, 0, false, "public.items.code"},
 		"foreign key, referenced column changes": {tables(codes(narrow, narrow, uniqueCode), items(padded, false)), tables(codes(padded, narrow, uniqueCode), items(padded, true)), foreign, undetermined, 0, false, "public.codes.code"},
 		// 数えて見つかった違反は、型の変更があっても作業が要る側に残す。
-		"rows found before the type change": {tables(codes(narrow, narrow, nil)), tables(codes(padded, narrow, keyOnCode)), withDuplicates(replace), required, 2, true, ""},
+		"rows found before the type change": {tables(codes(narrow, narrow, nil)), tables(codes(padded, narrow, keyOnCode)), withDuplicates(replace), required, 2, true, "before the same diff changes the type of public.codes.code"},
 		// 対照: 制約の外の列、または型以外の変更は、0件という答えを変えない。
 		"another column changes type":        {tables(codes(narrow, narrow, nil)), tables(codes(narrow, padded, keyOnCode)), replace, notRequired, 0, true, ""},
 		"same column name in another table":  {tables(codes(narrow, narrow, nil), items(narrow, false)), tables(codes(narrow, narrow, keyOnCode), items(padded, false)), replace, notRequired, 0, true, ""},
