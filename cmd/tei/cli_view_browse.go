@@ -55,6 +55,9 @@ type browseRead struct {
 	Rows            []destinationRow             `json:"rows"`
 	PerRow          map[string]map[string]string `json:"perRow"`
 	PerRowUndecided map[string]map[string]string `json:"perRowUndecided,omitempty"`
+	// Selections says, per printed row, how to start a new entry that refers to
+	// it. Selecting is the reader's step; this read selects nothing.
+	Selections map[string][]browseSelection `json:"selections,omitempty"`
 	// NotAsked names the rules this read refused to ask, with the reason. A
 	// rule about every row of a relation over a page of rows would answer
 	// about the page.
@@ -202,6 +205,10 @@ func readBrowseRows(
 		RowsRead:      len(rows),
 		RowLimit:      rowLimit,
 	}
+	targets := browseSelectionTargets(world, appID, resolved.Data.ID)
+	if len(targets) > 0 {
+		result.Selections = map[string][]browseSelection{}
+	}
 	ids := make([]string, 0, len(rows))
 	printed := 0
 	for _, row := range rows {
@@ -237,6 +244,9 @@ func readBrowseRows(
 			item.Fields[string(attribute.ID)] = field
 		}
 		result.Rows = append(result.Rows, item)
+		for _, target := range targets {
+			result.Selections[key] = append(result.Selections[key], selectionOf(world, target, item.Fields))
+		}
 	}
 	result.RowsPrinted = len(result.Rows)
 	result.RowsOmitted = result.RowsRead - result.RowsPrinted
