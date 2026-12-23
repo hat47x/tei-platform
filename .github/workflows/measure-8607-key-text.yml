@@ -14,8 +14,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - name: delete-combined
+            ref: 80192b5675cbc181b1bd065b62b49f02dbbc0636
           - name: pr9358
-            ref: 91a5e89a3f75495bd398826bfa66a469db833ee0
+            ref: a2c048913d5c741282d7feef59661b80329db1dd
+          - name: pr8920-main
+            ref: efdaa9f5bc91a586bcdee1b01df6349a989b2605
     name: measure (${{ matrix.name }})
     services:
       postgres:
@@ -65,6 +69,46 @@ jobs:
             head -c 6000 "$RUNNER_TEMP/vet.log"
             echo "PASS $(grep -c -- '--- PASS' "$RUNNER_TEMP/test.log") FAIL $(grep -c -- '--- FAIL' "$RUNNER_TEMP/test.log") SKIP $(grep -c -- '--- SKIP' "$RUNNER_TEMP/test.log")"
             grep -a -E 'OBS\||--- FAIL|panic|\[build failed\]|^#|\.go:[0-9]+:[0-9]+:' "$RUNNER_TEMP/test.log" | sed -E 's/^ +[a-z_]+_test\.go:[0-9]+: //' | cut -c1-330
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit $code
+  whole:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: main
+            ref: fb70ff3205a18055f64449d771083892aa80ea7a
+          - name: pr8920-main
+            ref: efdaa9f5bc91a586bcdee1b01df6349a989b2605
+    name: whole (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ matrix.ref }}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          check-latest: false
+          cache: false
+      - name: run
+        shell: bash
+        run: |
+          set +e -uo pipefail
+          go vet ./... > "$RUNNER_TEMP/vet.log" 2>&1; vet=$?
+          go test -count=1 -timeout 45m ./... > "$RUNNER_TEMP/test.log" 2>&1; code=$?
+          {
+            echo "WHOLE $(git rev-parse HEAD) vet $vet test $code"
+            echo '```text'
+            echo "ok $(grep -c '^ok' "$RUNNER_TEMP/test.log") FAIL $(grep -c '^FAIL' "$RUNNER_TEMP/test.log")"
+            grep -v '^go: downloading' "$RUNNER_TEMP/vet.log" | head -c 6000
+            grep -a -E '^(FAIL|--- FAIL)|^ +--- FAIL|^panic' "$RUNNER_TEMP/test.log" | cut -c1-250 | head -150
+            echo '----- detail'
+            grep -a -A12 -E -- '--- FAIL' "$RUNNER_TEMP/test.log" | cut -c1-400 | head -c 60000
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
           exit $code
