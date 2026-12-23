@@ -29,7 +29,7 @@ def go(a):
     o,p=P(OLD),P(NEW)
     if o.returncode: run="oldrefuse "+o.stderr[:160]; sql=[]
     else:
-        sql=[s for z in json.loads(o.stdout)["realizations"] for s in z["statements"]]
+        sql=[s for z in json.loads(o.stdout)["realizations"] for s in z.get("statements") or []]
         r=q(n,"\n".join(sql),"-1"); run="ran" if r.returncode==0 else r.stderr.split("ERROR:")[1].strip().split("\n")[0]
         if not r.returncode and not drop and q(n,f"select count(*) from o join {ch} on o.id={ch}.r").stdout.strip()!="1": run="RAN-BUT-ROWS-DIFFER"
     return a,run,("refused" if p.returncode and "42804" in p.stderr else "planned" if not p.returncode else "OTHER "+p.stderr[:160]),"; ".join(sql)
