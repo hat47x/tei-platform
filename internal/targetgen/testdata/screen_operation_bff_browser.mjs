@@ -100,6 +100,7 @@ let pageA;
 let pageB;
 let pageC;
 let pageD;
+let pageG;
 let pageF;
 
 try {
@@ -107,6 +108,15 @@ try {
   await loginAs(pageA, "editor");
   const firstView = await csrfReady(pageA);
   check("the editor page fetched the CSRF token at load", Boolean(firstView && firstView.token && firstView.header));
+  const pageHTML = await pageA.evaluate(async () => {
+    const response = await fetch(window.location.href, { credentials: "same-origin" });
+    return { status: response.status, cache: response.headers.get("cache-control"), text: await response.text() };
+  });
+  check("the authenticated generated page is served no-store",
+    pageHTML.status === 200 && pageHTML.cache === "no-store");
+  check("the HTML names the token endpoint but does not contain the token",
+    pageHTML.text.includes('name="tei-csrf-delivery"') &&
+    !pageHTML.text.includes(firstView.token) && !pageA.url().includes(firstView.token));
   check("the CSRF and BFF session cookies are not readable by page script",
     !(await pageA.evaluate(() => document.cookie)).includes("tei-csrf") &&
     !(await pageA.evaluate(() => document.cookie)).includes("__Host-tei-bff-session"));
@@ -209,6 +219,18 @@ try {
     crossNavigation && [401, 403].includes(crossNavigation.status()));
   await attackerPage.close();
 
+  // The editor screen is left in history behind an intermediate GET. After
+  // the browser switches to viewer, Back must not restore the old editor
+  // document with its old token; this depends on the no-store response.
+  pageG = await watchPage("history-before-switch");
+  await pageG.goto(pageURL, { waitUntil: "domcontentloaded" });
+  await pageG.waitForSelector("form.operation");
+  const historyEditorView = await csrfReady(pageG);
+  await pageG.evaluate(() => { window.__bffHistoryProbe = "editor-document"; });
+  const healthResponse = await pageG.goto(bffOrigin + "/healthz", { waitUntil: "domcontentloaded" });
+  check("the intermediary health GET used the BFF and was no-store",
+    healthResponse && healthResponse.status() === 200 && healthResponse.headers()["cache-control"] === "no-store");
+
   // Deliberately make the authenticated token endpoint fail. The page still
   // loads (the upstream read succeeds), but no operation POST is sent.
   pageF = await watchPage("token-unavailable");
@@ -254,6 +276,25 @@ try {
   const viewerView = await csrfReady(pageD);
   check("account switch issues a different CSRF token",
     viewerView && viewerView.token && viewerView.token !== oldEditorView.token);
+  check("the pre-switch history tab was loaded with the editor token", historyEditorView.token === oldEditorView.token);
+
+  const backResponse = await pageG.goBack({ waitUntil: "domcontentloaded" });
+  await pageG.waitForSelector("form.operation");
+  const afterBackView = await csrfReady(pageG);
+  check("Back after the account switch reloads with the viewer session, not the old editor session",
+    backResponse && backResponse.status() === 200 && afterBackView &&
+    afterBackView.token === viewerView.token && afterBackView.token !== oldEditorView.token);
+  check("Back did not restore the old editor document from browser memory",
+    (await pageG.evaluate(() => typeof window.__bffHistoryProbe)) === "undefined");
+  const beforeForwardPosts = report.operationPosts.length;
+  const forwardResponse = await pageG.goForward({ waitUntil: "domcontentloaded" });
+  check("Forward returns to the intermediary GET without an operation POST",
+    forwardResponse && forwardResponse.status() === 200 && report.operationPosts.length === beforeForwardPosts);
+  const backAgain = await pageG.goBack({ waitUntil: "domcontentloaded" });
+  await pageG.waitForSelector("form.operation");
+  const afterBackAgainView = await csrfReady(pageG);
+  check("Back through history keeps the current viewer token", backAgain && afterBackAgainView &&
+    afterBackAgainView.token === viewerView.token);
 
   const postsBeforeSwitch = report.operationPosts.length;
   let switched = await submitOperation(pageC, "28");
@@ -290,6 +331,24 @@ try {
     document.querySelector("form.operation .operation-answer").getAttribute("data-category"));
   check("logout does not present the refused request as a confirmed write",
     afterLogoutCategory !== "confirmed");
+
+  // Log in again as the SAME external subject in the same browser. The old
+  // viewer tab keeps its previous session's token while its cookie is now the
+  // newly issued one. The Host must refuse that old tab before any write.
+  await loginAs(pageD, "viewer");
+  const reLoginView = await csrfReady(pageD);
+  check("logging in again as the same subject rotates the CSRF token",
+    reLoginView && reLoginView.token && reLoginView.token !== viewerView.token);
+  const postsBeforeSamePrincipal = report.operationPosts.length;
+  let samePrincipalOldTab = await submitOperation(pageG, "30");
+  let samePrincipalBody = {};
+  try { samePrincipalBody = await samePrincipalOldTab.json(); } catch {}
+  check("an old tab from the same-Principal previous session is refused",
+    samePrincipalOldTab.status() === 403 && samePrincipalBody.status === "rejected" &&
+    samePrincipalBody.code === "HOST_REFUSED");
+  await waitCategory(pageG, "known-rejection");
+  check("same-Principal re-login old-tab refusal made one new POST",
+    report.operationPosts.length === postsBeforeSamePrincipal + 1);
 
   check("all operation POSTs used the declared generated route",
     report.operationPosts.every((pathname) => pathname === operationPath));

@@ -17,6 +17,8 @@ browser -- HTTPS, one origin --> BFF -- HTTP, internal --> generated UI -- exist
   生成 UI の既存 operation handler が既存 Host へ通します。
 - BFF は upstream へ `RoundTrip` を一度だけ実行します。redirect を追わず、失敗した POST を再送しません。
   空ボディの POST も Transport に再送可能と扱われないよう、不透明な空ボディで送ります。
+  session 認証後に proxy する HTML / JSON / 結果応答には `Cache-Control: no-store` を付けます。
+  これはブラウザ履歴や既に開いたタブの DOM を消す保証ではなく、再取得時に現在の session を使わせるための境界です。
 - 生成 UI は BFF が HTML に置く非秘密の `tei-csrf-delivery` marker があるページだけで、
   読み込み時に同じ origin の認証済み token 配信口を GET します。token はメモリだけに保持し、
   操作 POST のヘッダへ入れます。取得できなければ pending を解除し、POST を送りません。
@@ -41,7 +43,8 @@ browser -- HTTPS, one origin --> BFF -- HTTP, internal --> generated UI -- exist
   Host が暗号学的に確かめるのは「現在の要求の Principal に結び付いた token か」までです。
   BFF の cookie 更新で古いタブの token は新しい session で一致しなくなりますが、古い署名 cookie と token を
   新 session の ID token とともに直接提示すれば Host は受理します（同じ Principal の場合）。
-  session-instance 束縛や Host 側の server-side 失効は、別の契約拡張です。
+  session-instance 束縛や Host 側の server-side 失効は、別の契約拡張です。実 PG 回帰では、BFF logout 後の
+  旧 cookie/token を BFF を経由せず直接 Host に渡すと受理されることを既知の境界として明示しています。
 - 実 OIDC の Authorization Code 交換、PKCE、state / nonce、コールバック検証、Discovery/JWKS 更新は
   実装しません。テストの「合成 IdP」は、署名済み ID token をフォームで参照 BFF の login に渡すだけです。
 - session 表はメモリ、cookie は合成証明書の HTTPS テスト専用、認証・認可の本番拡張ではありません。
@@ -61,5 +64,7 @@ go test ./internal/targetgen -run '^TestTheGeneratedScreenSavesThroughTheReferen
 
 `internal/targetgen/screen_operation_bff_real_db_test.go` は、実 Host・実生成アプリ・実 PostgreSQL・実 Chrome で、
 HTTP の欠落/重複/別 Principal、アカウント切替、logout、期限、別 origin、token 取得失敗、複数タブ、
-別接続 DB の結果を確認します。`internal/targetgen/testdata/screen_operation_bff_browser.mjs` は
+同一 Principal 再ログイン後の旧タブ、no-store と history 再取得、別接続 DB、Host 単独の既知境界を確認します。
+`internal/targetgen/testdata/screen_operation_bff_browser.mjs` は
 `extraHTTPHeaders` と `addCookies` を使いません。route の使用は token 配信口を 503 にする負例だけです。
+token は HTML や URL に埋め込まず、応答本文の token 配信 JSON だけで返します。

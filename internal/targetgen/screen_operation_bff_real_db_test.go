@@ -54,6 +54,17 @@ func TestTheGeneratedScreenSavesThroughTheReferenceBFFWithBrowserCSRF(t *testing
 	bffURL := bffServer.URL
 
 	line3Body := `{"order_line_id":"3","unit_price":"25","expected":{"unit_price":"5"},"expectedVersion":"3"}`
+	t.Run("only the BFF-proxied page carries the token marker", func(t *testing.T) {
+		selected, _ := json.Marshal(map[string]string{"sales.order_line.order_line_id": "3"})
+		directPath := "/?" + url.Values{"order_id": {"1001"}, "selected": {string(selected)}}.Encode()
+		body, status := getScreen(t, "http://"+app+directPath)
+		if status != http.StatusOK || !strings.Contains(body, `<form class="operation"`) {
+			t.Fatalf("direct generated screen status=%d, no operation form", status)
+		}
+		if strings.Contains(body, `<meta name="tei-csrf-delivery"`) {
+			t.Fatal("the direct generated screen carries the BFF-only CSRF delivery marker")
+		}
+	})
 	t.Run("HTTP negative checks do not write", func(t *testing.T) {
 		before := snapshotLines(t, observerDB)
 		jar, err := cookiejar.New(nil)
@@ -270,13 +281,71 @@ func TestTheGeneratedScreenSavesThroughTheReferenceBFFWithBrowserCSRF(t *testing
 		if report.TokenRequests == 0 {
 			t.Fatal("the browser never read the authenticated CSRF token endpoint")
 		}
-		// One successful write on line 3 and later independently-refused writes:
-		// 25/v4, 26/v5, then the stale 409, account-switch 403 and logout 401.
+		// The successful writes are 25/v4 and 26/v5; every later write attempt
+		// through the BFF was independently refused.
 		if got := snapshotLines(t, observerDB); !strings.Contains(strings.Join(got, "\n"), "3|1001|") ||
 			!strings.Contains(strings.Join(got, "\n"), "|26.00|") || !strings.Contains(strings.Join(got, "\n"), "|v5") {
 			t.Fatalf("final database does not show only the two successful writes: %v", got)
 		}
 		assertScreenOperationDB(t, observerDB, 3, "26", 5)
+	})
+
+	t.Run("known limitation: Host alone does not bind CSRF to a BFF session instance", func(t *testing.T) {
+		// BFF session A is ended by logout. A new BFF session B for the same
+		// external subject exists and a valid ID token for that principal is
+		// available. BFF's normal path would now use B's new cookie and token.
+		//
+		// If the old session A's signed CSRF cookie/token are instead presented
+		// directly to Host together with a valid ID token for the same principal,
+		// the existing Host verifies the Principal and HMAC only and accepts it.
+		// This records the documented Principal-vs-session-instance boundary; it
+		// is not a successful BFF/browser path and the BFF session remains ended.
+		jarA, _ := cookiejar.New(nil)
+		clientA := tlsJarClient(bffServer, jarA)
+		editorToken := host.token(t, "editor", host.Key)
+		loginBFFForTest(t, clientA, bffURL, editorToken)
+		oldCSRF := cookieNamed(t, jarCookies(t, jarA, bffURL), "tei-csrf")
+		oldToken := bffTokenForTest(t, clientA, bffURL)
+		logoutReq, _ := http.NewRequest(http.MethodPost, bffURL+"/_bff/logout", nil)
+		logoutReq.Header.Set("X-CSRF-Token", oldToken)
+		logoutResp, err := clientA.Do(logoutReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		logoutResp.Body.Close()
+		if logoutResp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("old BFF session logout=%d, want 303", logoutResp.StatusCode)
+		}
+		jarB, _ := cookiejar.New(nil)
+		clientB := tlsJarClient(bffServer, jarB)
+		loginBFFForTest(t, clientB, bffURL, editorToken)
+		if bffTokenForTest(t, clientB, bffURL) == oldToken {
+			t.Fatal("the same-principal replacement BFF session reused the old CSRF token")
+		}
+
+		var price string
+		var version int
+		if err := observerDB.QueryRow(`select unit_price::text, row_version from public.order_lines where order_line_id=3`).Scan(&price, &version); err != nil {
+			t.Fatal(err)
+		}
+		revision, _ := json.Marshal(host.Revision)
+		body := fmt.Sprintf(`{"order_line_id":"3","unit_price":"27","expected":{"unit_price":%q},"expectedVersion":"%d","workspaceRevision":%s}`, price, version, revision)
+		direct, _ := http.NewRequest(http.MethodPost, host.URL+host.Route, strings.NewReader(body))
+		direct.Header.Set("Content-Type", "application/json")
+		direct.Header.Set("Cookie", "tei-csrf="+oldCSRF)
+		direct.Header.Set("X-CSRF-Token", oldToken)
+		direct.Header.Set(hostHeader, editorToken)
+		resp, err := http.DefaultClient.Do(direct)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var answer hostAnswer
+		_ = json.NewDecoder(resp.Body).Decode(&answer)
+		if resp.StatusCode != http.StatusOK || answer.Status != "applied" {
+			t.Fatalf("direct Host with old principal pair: status=%d answer=%+v; documented limitation not reproduced", resp.StatusCode, answer)
+		}
+		assertScreenOperationDB(t, observerDB, 3, "27", version+1)
 	})
 }
 

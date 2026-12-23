@@ -373,6 +373,10 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 	}
 	defer res.Body.Close()
 	copyResponseHeader(w.Header(), res.Header)
+	// Every proxied response requires this BFF session and may contain business
+	// data. Do not let a browser cache or an intermediary reuse it across a
+	// logout, account switch, or a later request with another session.
+	w.Header().Set("Cache-Control", "no-store")
 	if res.StatusCode == http.StatusOK && strings.HasPrefix(strings.ToLower(res.Header.Get("Content-Type")), "text/html") {
 		body, err := io.ReadAll(res.Body)
 		if err != nil {
