@@ -234,7 +234,7 @@ try {
     report.snaps.olderFirst = { older: afterOlder, newer: afterNewer };
     check("a later newer result keeps the refreshed row/version from the earlier success",
       afterOlder.category === "confirmed" && afterOlder.rereadApplied === "true" &&
-      afterOlder.body.expectedVersion === "4" && afterNewer.body.expectedVersion === "3" &&
+      afterOlder.body.expectedVersion === "4" && afterNewer.body.expectedVersion === "4" &&
       afterNewer.category === "known-conflict" && afterNewer.stale === "false" &&
       afterOlder.selectedBlockText.includes("C-301"));
     check("the newer-started operation is the current completion for that complete key",
