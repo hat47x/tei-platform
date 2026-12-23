@@ -354,7 +354,7 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 	// external caller reaches it. When it does, the route, verb and body format
 	// stop being not-derived, and the secret name becomes the document's
 	// security statement — the value stays in the environment that declares it.
-	if bound := httpBindingForCapability(world, contract.Binding, contract.Basis); bound != nil {
+	if bound := httpBindingForCapability(world, contract.Binding, routeBasis(contract.Basis, contract.OverriddenBy)); bound != nil {
 		out.XTeiTransport = APITransport{
 			Binding:  bound.Entry,
 			Reason:   "the interaction command of the pattern that drives this capability declares this route, verb and body format",
@@ -530,6 +530,15 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 	return out, nil
 }
 
+// routeBasis names the Pattern whose route an operation uses. A derived operation
+// a Pattern overrides keeps its derived basis, but runs as that Pattern.
+func routeBasis(basis, overriddenBy string) string {
+	if overriddenBy != "" {
+		return "declared:" + overriddenBy
+	}
+	return basis
+}
+
 // httpBindingForCapability returns the http-api binding the capability's command
 // pattern declares, or nil when none does. The pattern's interaction carries the
 // binding; the lookup reads the World rather than a second declaration, so a
@@ -558,6 +567,9 @@ func httpBindingForCapability(world ir.World, capabilityID, basis string) *appli
 				continue
 			}
 			for k := range pattern.Interaction.Commands {
+				if string(pattern.Interaction.Commands[k].Capability) != capabilityID {
+					continue
+				}
 				for _, binding := range pattern.Interaction.Commands[k].Bindings {
 					if binding.Entry == "http-api" {
 						found := binding

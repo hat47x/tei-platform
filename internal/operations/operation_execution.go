@@ -228,7 +228,7 @@ func operationExecutionFor(world ir.World, operation Operation) *OperationExecut
 	}
 	sort.Slice(plans, func(i, j int) bool { return plans[i].Plan < plans[j].Plan })
 	effect := executionEffectContract(capability)
-	delegation := executionDelegationFor(world, operation.Binding, operation.Basis)
+	delegation := executionDelegationFor(world, operation.Binding, routeBasis(operation.Basis, operation.OverriddenBy))
 	if len(plans) == 0 && delegation.Mode != "declared" &&
 		capability.Receipt != semantic.ReceiptRequired && capability.DetailGuard != semantic.DetailGuardDigest {
 		return nil
