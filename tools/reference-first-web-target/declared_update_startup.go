@@ -105,8 +105,8 @@ func orderScopedKey(key []string) bool {
 
 // declaredTargetResource names the row a request addresses: the Data ID plus
 // the complete key the Store will use. It returns "" (which CommandAuthorizer
-// refuses) when the key cannot be derived. A "%" or "/" inside a key value is
-// written "%25" or "%2F", so one resource never names two rows.
+// refuses) when the key cannot be derived. saveunit.KeyResource states the form
+// and why one resource never names two rows.
 func declaredTargetResource(world ir.World, request command.Request) string {
 	plan, err := applicationview.BuildCommandPlan(world, request.Application, request.Pattern, request.Capability, request.Inputs)
 	if err != nil || plan.Effect == nil {

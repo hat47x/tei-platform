@@ -46,10 +46,16 @@ func TestAKeyResourceNamesOneRow(t *testing.T) {
 		t.Fatalf("the readable forms differ, so this pair proves nothing: %q %q", KeyText(first), KeyText(second))
 	}
 	for _, trial := range []struct{ key, want string }{
-		{first, "a=1%2Fb=2/b=3"},
-		{second, "a=1/b=2%2Fb=3"},
+		{first, "escaped/a=1%2Fb=2/b=3"},
+		{second, "escaped/a=1/b=2%2Fb=3"},
 		{key("SL-1", "x=y 受注"), "a=SL-1/b=x=y 受注"},
-		{key("/", "%2F"), "a=%2F/b=%252F"},
+		{key("/", "%2F"), "escaped/a=%2F/b=%252F"},
+		// Without a slash the name is the one main gave the row, so a grant
+		// for the literal text "%2F" must not name the row holding "/".
+		{key("A%2FB", "100%"), "a=A%2FB/b=100%"},
+		{key("A%25B", "1"), "a=A%25B/b=1"},
+		{key("A/B", "100%"), "escaped/a=A%2FB/b=100%25"},
+		{key("escaped", "1"), "a=escaped/b=1"},
 		{key("", ""), "a=/b="},
 	} {
 		if got, ok := KeyResource(trial.key); !ok || got != trial.want {
