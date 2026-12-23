@@ -1,0 +1,444 @@
+package browserbff
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"tei/internal/security/identitylink"
+	"tei/internal/security/identitylink/oidcjws"
+	"tei/internal/security/identitylink/oidclogin"
+	webcomposition "tei/reference/web-composition/go-host"
+)
+
+const (
+	bffTestIssuer   = "https://idp.example.test/bff"
+	bffTestClient   = "tei-bff-reference"
+	bffTestProvider = "corp-idp"
+)
+
+type recordedRequest struct {
+	method     string
+	path       string
+	header     http.Header
+	body       string
+	csrfValues []string
+}
+
+func bffTestToken(t *testing.T, key ed25519.PrivateKey, subject string, expires time.Time) string {
+	t.Helper()
+	b64 := base64.RawURLEncoding.EncodeToString
+	header, _ := json.Marshal(map[string]any{"alg": "EdDSA", "kid": "k1"})
+	claims, _ := json.Marshal(map[string]any{
+		"iss": bffTestIssuer, "sub": subject, "aud": bffTestClient,
+		"iat": time.Now().Add(-time.Minute).Unix(), "exp": expires.Unix(),
+	})
+	signing := b64(header) + "." + b64(claims)
+	return signing + "." + b64(ed25519.Sign(key, []byte(signing)))
+}
+
+func bffTestServer(t *testing.T, private ed25519.PrivateKey, upstream string, now func() time.Time, ttl time.Duration) (*Server, *httptest.Server) {
+	t.Helper()
+	target, err := url.Parse(upstream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public := private.Public().(ed25519.PublicKey)
+	server, err := New(Config{
+		Upstream: target,
+		VerifyToken: oidclogin.Config{
+			ProviderID: bffTestProvider, ExpectedIssuer: bffTestIssuer, ClientID: bffTestClient,
+			ClockSkew: 30 * time.Second,
+			Keys:      []oidcjws.Key{{Kid: "k1", Alg: oidcjws.AlgEdDSA, Public: public}},
+		},
+		PrincipalID: func(identity identitylink.ExternalIdentity) (string, error) {
+			return "principal-" + identity.Subject, nil
+		},
+		CSRF:           webcomposition.CSRFConfig{Key: bytes.Repeat([]byte("k"), 32)},
+		IdentityHeader: "X-TEI-Identity-Token",
+		Now:            now,
+		SessionTTL:     ttl,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return server, httptest.NewServer(server)
+}
+
+func noRedirectClient() *http.Client {
+	return &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+}
+
+func bffTestLogin(t *testing.T, serverURL, token string) *http.Response {
+	t.Helper()
+	response, err := noRedirectClient().PostForm(serverURL+defaultLoginPath, url.Values{
+		"id_token": {token}, "return_to": {"/?order_id=1001"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return response
+}
+
+func findCookie(cookies []*http.Cookie, name string) *http.Cookie {
+	for _, cookie := range cookies {
+		if cookie.Name == name {
+			return cookie
+		}
+	}
+	return nil
+}
+
+func cookiePair(cookies []*http.Cookie, names ...string) string {
+	parts := []string{}
+	for _, name := range names {
+		if cookie := findCookie(cookies, name); cookie != nil {
+			parts = append(parts, cookie.Name+"="+cookie.Value)
+		}
+	}
+	return strings.Join(parts, "; ")
+}
+
+// The BFF serves the token only to a session, never adds the header itself,
+// and replaces a browser-supplied internal identity header with the token held
+// in its own server-side session.
+func TestBFFDeliversTheTokenAndForwardsOnlyTheBrowsersCSRFHeader(t *testing.T) {
+	var mu sync.Mutex
+	var seen []recordedRequest
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		seen = append(seen, recordedRequest{
+			method: r.Method, path: r.URL.RequestURI(), header: r.Header.Clone(), body: string(body),
+			csrfValues: append([]string(nil), r.Header.Values("X-CSRF-Token")...),
+		})
+		mu.Unlock()
+		_, _ = io.WriteString(w, `{"status":"applied"}`)
+	}))
+	defer upstream.Close()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, server := bffTestServer(t, priv, upstream.URL, time.Now, time.Hour)
+	defer server.Close()
+	idToken := bffTestToken(t, priv, "editor", time.Now().Add(time.Hour))
+	login := bffTestLogin(t, server.URL, idToken)
+	login.Body.Close()
+	if login.StatusCode != http.StatusSeeOther {
+		t.Fatalf("login status=%d, want 303", login.StatusCode)
+	}
+	cookies := login.Cookies()
+	session := findCookie(cookies, defaultSessionCookieName)
+	csrfCookie := findCookie(cookies, "tei-csrf")
+	if session == nil || csrfCookie == nil || !session.HttpOnly || !session.Secure || !csrfCookie.HttpOnly || !csrfCookie.Secure {
+		t.Fatalf("login did not set protected cookies: %#v", cookies)
+	}
+	if gotoPath := login.Header.Get("Location"); gotoPath != "/?order_id=1001" {
+		t.Fatalf("login redirect=%q", gotoPath)
+	}
+
+	// The token endpoint is an authenticated, uncached read.
+	tokenReq, _ := http.NewRequest(http.MethodGet, server.URL+defaultCSRFTokenPath, nil)
+	tokenReq.Header.Set("Cookie", cookiePair(cookies, defaultSessionCookieName))
+	tokenResp, err := http.DefaultClient.Do(tokenReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawToken, _ := io.ReadAll(tokenResp.Body)
+	tokenResp.Body.Close()
+	if tokenResp.StatusCode != http.StatusOK || tokenResp.Header.Get("Cache-Control") != "no-store" ||
+		tokenResp.Header.Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("token response: status=%d cache=%q cors=%q", tokenResp.StatusCode, tokenResp.Header.Get("Cache-Control"), tokenResp.Header.Get("Access-Control-Allow-Origin"))
+	}
+	var delivered struct{ Header, Token string }
+	if err := json.Unmarshal(rawToken, &delivered); err != nil {
+		t.Fatalf("token json: %v %s", err, rawToken)
+	}
+	if delivered.Header != "X-CSRF-Token" || delivered.Token == "" {
+		t.Fatalf("token delivery=%+v", delivered)
+	}
+
+	// The browser sends the CSRF proof, but an old session assertion is forged.
+	// Only the server-side ID token may reach the generated application.
+	post := func(csrf bool, headers []string) *http.Response {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodPost, server.URL+"/orders/update", strings.NewReader(`{"unit_price":"25"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Cookie", cookiePair(cookies, defaultSessionCookieName, "tei-csrf"))
+		req.Header.Set("X-TEI-Identity-Token", "forged-by-browser")
+		if csrf {
+			for _, value := range headers {
+				req.Header.Add("X-CSRF-Token", value)
+			}
+		}
+		reply, err := noRedirectClient().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return reply
+	}
+	ok := post(true, []string{delivered.Token})
+	ok.Body.Close()
+	if ok.StatusCode != http.StatusOK {
+		t.Fatalf("proxied POST status=%d", ok.StatusCode)
+	}
+	missing := post(false, nil)
+	missing.Body.Close()
+	if missing.StatusCode != http.StatusOK {
+		t.Fatalf("proxied no-CSRF POST status=%d (upstream is a fake, Host verifies separately)", missing.StatusCode)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) != 2 {
+		t.Fatalf("upstream saw %d requests, want 2", len(seen))
+	}
+	for i, request := range seen {
+		if got := request.header.Values("X-TEI-Identity-Token"); len(got) != 1 || got[0] != idToken {
+			t.Fatalf("request %d identity header=%q, want exactly the server-side ID token", i, got)
+		}
+		if !strings.Contains(request.header.Get("Cookie"), "tei-csrf="+csrfCookie.Value) {
+			t.Fatalf("request %d did not pass the CSRF cookie: %q", i, request.header.Get("Cookie"))
+		}
+	}
+	if got := seen[0].csrfValues; len(got) != 1 || got[0] != delivered.Token {
+		t.Fatalf("first upstream CSRF header=%q, want the browser's token", got)
+	}
+	if got := seen[1].csrfValues; len(got) != 0 {
+		t.Fatalf("BFF added a CSRF header to a browser request that had none: %q", got)
+	}
+}
+
+func TestBFFLogoutNeedsTheSameCSRFProofAndEndsTheSession(t *testing.T) {
+	upstreamCalls := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { upstreamCalls++ }))
+	defer upstream.Close()
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	_, server := bffTestServer(t, priv, upstream.URL, time.Now, time.Hour)
+	defer server.Close()
+	login := bffTestLogin(t, server.URL, bffTestToken(t, priv, "editor", time.Now().Add(time.Hour)))
+	cookies := login.Cookies()
+	login.Body.Close()
+	tokenReq, _ := http.NewRequest(http.MethodGet, server.URL+defaultCSRFTokenPath, nil)
+	tokenReq.Header.Set("Cookie", cookiePair(cookies, defaultSessionCookieName))
+	tokenResp, _ := http.DefaultClient.Do(tokenReq)
+	var delivered struct{ Header, Token string }
+	_ = json.NewDecoder(tokenResp.Body).Decode(&delivered)
+	tokenResp.Body.Close()
+
+	logout := func(withCSRF bool) *http.Response {
+		req, _ := http.NewRequest(http.MethodPost, server.URL+defaultLogoutPath, nil)
+		req.Header.Set("Cookie", cookiePair(cookies, defaultSessionCookieName, "tei-csrf"))
+		if withCSRF {
+			req.Header.Set(delivered.Header, delivered.Token)
+		}
+		resp, err := noRedirectClient().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	refused := logout(false)
+	refused.Body.Close()
+	if refused.StatusCode != http.StatusForbidden {
+		t.Fatalf("logout without CSRF=%d, want 403", refused.StatusCode)
+	}
+	done := logout(true)
+	done.Body.Close()
+	if done.StatusCode != http.StatusSeeOther {
+		t.Fatalf("logout=%d, want 303", done.StatusCode)
+	}
+	after, _ := http.NewRequest(http.MethodGet, server.URL+defaultCSRFTokenPath, nil)
+	after.Header.Set("Cookie", cookiePair(cookies, defaultSessionCookieName))
+	reply, _ := http.DefaultClient.Do(after)
+	reply.Body.Close()
+	if reply.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("token after logout=%d, want 401", reply.StatusCode)
+	}
+	if upstreamCalls != 0 {
+		t.Fatalf("logout reached the generated UI %d times", upstreamCalls)
+	}
+}
+
+func TestBFFDoesNotFollowOrRetryAProxiedPost(t *testing.T) {
+	var mu sync.Mutex
+	counts := map[string]int{}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		counts[r.URL.Path]++
+		mu.Unlock()
+		if r.URL.Path == "/redirect" {
+			w.Header().Set("Location", "/destination")
+			w.WriteHeader(http.StatusTemporaryRedirect)
+			return
+		}
+		if r.URL.Path == "/fail" {
+			http.Error(w, "not now", http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	_, server := bffTestServer(t, priv, upstream.URL, time.Now, time.Hour)
+	defer server.Close()
+	login := bffTestLogin(t, server.URL, bffTestToken(t, priv, "editor", time.Now().Add(time.Hour)))
+	cookies := login.Cookies()
+	login.Body.Close()
+	tokenReq, _ := http.NewRequest(http.MethodGet, server.URL+defaultCSRFTokenPath, nil)
+	tokenReq.Header.Set("Cookie", cookiePair(cookies, defaultSessionCookieName))
+	tokenResp, _ := http.DefaultClient.Do(tokenReq)
+	var delivered struct{ Header, Token string }
+	_ = json.NewDecoder(tokenResp.Body).Decode(&delivered)
+	tokenResp.Body.Close()
+	for _, path := range []string{"/redirect", "/fail"} {
+		req, _ := http.NewRequest(http.MethodPost, server.URL+path, strings.NewReader(`{}`))
+		req.Header.Set("Cookie", cookiePair(cookies, defaultSessionCookieName, "tei-csrf"))
+		req.Header.Set(delivered.Header, delivered.Token)
+		resp, err := noRedirectClient().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if path == "/redirect" && resp.StatusCode != http.StatusTemporaryRedirect {
+			t.Fatalf("redirect status=%d, want 307", resp.StatusCode)
+		}
+		if path == "/fail" && resp.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("upstream failure status=%d, want 503", resp.StatusCode)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if counts["/redirect"] != 1 || counts["/destination"] != 0 || counts["/fail"] != 1 {
+		t.Fatalf("BFF followed or retried a POST: %#v", counts)
+	}
+}
+
+func TestBFFSessionEndsAtItsDeadlineWithoutACSRFTokenWrite(t *testing.T) {
+	upstreamCalls := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { upstreamCalls++ }))
+	defer upstream.Close()
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	now := time.Now()
+	_, server := bffTestServer(t, priv, upstream.URL, func() time.Time { return now }, time.Minute)
+	defer server.Close()
+	login := bffTestLogin(t, server.URL, bffTestToken(t, priv, "editor", now.Add(time.Hour)))
+	cookies := login.Cookies()
+	login.Body.Close()
+	now = now.Add(2 * time.Minute)
+	req, _ := http.NewRequest(http.MethodPost, server.URL+"/orders/update", strings.NewReader(`{}`))
+	req.Header.Set("Cookie", cookiePair(cookies, defaultSessionCookieName, "tei-csrf"))
+	resp, err := noRedirectClient().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized || upstreamCalls != 0 {
+		t.Fatalf("expired session status=%d upstreamCalls=%d", resp.StatusCode, upstreamCalls)
+	}
+}
+
+// An unauthenticated cross-site request must not be able to make a refusal
+// clear the cookies of a different, currently signed-in browser session.
+func TestBFFUnauthenticatedRefusalsDoNotSetClearingCookies(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer upstream.Close()
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	_, server := bffTestServer(t, priv, upstream.URL, time.Now, time.Hour)
+	defer server.Close()
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, defaultCSRFTokenPath},
+		{http.MethodPost, defaultLogoutPath},
+		{http.MethodPost, "/orders/update"},
+	} {
+		req, _ := http.NewRequest(tc.method, server.URL+tc.path, nil)
+		resp, err := noRedirectClient().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("%s %s status=%d, want 401", tc.method, tc.path, resp.StatusCode)
+		}
+		if len(resp.Cookies()) != 0 {
+			t.Fatalf("%s %s refusal set cookies: %#v", tc.method, tc.path, resp.Cookies())
+		}
+	}
+}
+
+type bffRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f bffRoundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) { return f(request) }
+
+// A proxy POST must be a one-attempt request. The generated operation has a
+// body, but an empty POST must also not become Transport-replayable.
+func TestBFFProxyGivesAnEmptyPostANonReplayableBody(t *testing.T) {
+	var (
+		calls int
+		seen  *http.Request
+	)
+	transport := bffRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		calls++
+		seen = request
+		return nil, io.ErrUnexpectedEOF
+	})
+	upstream := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer upstream.Close()
+	target, _ := url.Parse(upstream.URL)
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	public := priv.Public().(ed25519.PublicKey)
+	server, err := New(Config{
+		Upstream: target,
+		VerifyToken: oidclogin.Config{
+			ProviderID: bffTestProvider, ExpectedIssuer: bffTestIssuer, ClientID: bffTestClient,
+			ClockSkew: 30 * time.Second,
+			Keys:      []oidcjws.Key{{Kid: "k1", Alg: oidcjws.AlgEdDSA, Public: public}},
+		},
+		PrincipalID: func(identity identitylink.ExternalIdentity) (string, error) {
+			return "principal-" + identity.Subject, nil
+		},
+		CSRF:           webcomposition.CSRFConfig{Key: bytes.Repeat([]byte("k"), 32)},
+		IdentityHeader: "X-TEI-Identity-Token",
+		Transport:      transport,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpServer := httptest.NewServer(server)
+	defer httpServer.Close()
+	login := bffTestLogin(t, httpServer.URL, bffTestToken(t, priv, "editor", time.Now().Add(time.Hour)))
+	cookies := login.Cookies()
+	login.Body.Close()
+	tokenReq, _ := http.NewRequest(http.MethodGet, httpServer.URL+defaultCSRFTokenPath, nil)
+	tokenReq.Header.Set("Cookie", cookiePair(cookies, defaultSessionCookieName))
+	tokenResp, _ := http.DefaultClient.Do(tokenReq)
+	var delivered struct{ Header, Token string }
+	_ = json.NewDecoder(tokenResp.Body).Decode(&delivered)
+	tokenResp.Body.Close()
+	req, _ := http.NewRequest(http.MethodPost, httpServer.URL+"/empty", nil)
+	req.Header.Set("Cookie", cookiePair(cookies, defaultSessionCookieName, "tei-csrf"))
+	req.Header.Set(delivered.Header, delivered.Token)
+	resp, err := noRedirectClient().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway || calls != 1 {
+		t.Fatalf("proxy result status=%d calls=%d, want 502 and one attempt", resp.StatusCode, calls)
+	}
+	if seen == nil || seen.GetBody != nil || seen.Body == nil || seen.Body == http.NoBody {
+		t.Fatalf("empty POST was replayable to the transport: %#v", seen)
+	}
+}
