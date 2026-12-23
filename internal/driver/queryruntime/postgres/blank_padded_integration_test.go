@@ -10,7 +10,10 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	"tei/internal/application"
 	postgresquery "tei/internal/driver/queryruntime/postgres"
+	"tei/internal/environment"
+	"tei/internal/query"
 )
 
 func blankPaddedRunnerDB(t *testing.T) *sql.DB {
@@ -52,7 +55,22 @@ func blankPaddedValue(v any) string {
 	return fmt.Sprintf("%T:%v", v, v)
 }
 
-func blankPaddedRunnerText(t *testing.T) {
+type blankPaddedRead func(db *sql.DB, source string, parameters map[string]any) ([][]any, error)
+
+func blankPaddedByRunner(db *sql.DB, source string, parameters map[string]any) ([][]any, error) {
+	raw, err := postgresquery.Runner{DB: db}.ExecuteSQL(context.Background(), source, parameters)
+	return raw.Result.Rows, err
+}
+
+// The browse view reads through the Executor, not the Runner.
+func blankPaddedByExecutor(db *sql.DB, source string, parameters map[string]any) ([][]any, error) {
+	raw, err := postgresquery.Executor{DB: db, Database: "probe"}.ExecuteBrowseQuery(context.Background(),
+		query.EmbeddedSQL{ID: "probe.rows", Dialect: environment.ProviderPostgres, Source: source},
+		application.DatabaseRequirement{Alias: "probe", TargetDatabase: "probe"}, parameters)
+	return raw.Raw.Rows, err
+}
+
+func blankPaddedText(t *testing.T, read blankPaddedRead) {
 	db := blankPaddedRunnerDB(t)
 	cases := []struct {
 		name            string
@@ -73,17 +91,16 @@ func blankPaddedRunnerText(t *testing.T) {
 			if _, err := db.Exec(`insert into public.bp_rn_row values ($1,$2::text,$2::text,$2::text,$2::text)`, i+1, c.stored); err != nil {
 				t.Fatal(err)
 			}
-			raw, err := postgresquery.Runner{DB: db}.ExecuteSQL(context.Background(),
-				`select c, d, v, t from public.bp_rn_row where id = :id`, map[string]any{"id": i + 1})
+			rows, err := read(db, `select c, d, v, t from public.bp_rn_row where id = :id`, map[string]any{"id": i + 1})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(raw.Result.Rows) != 1 {
-				t.Fatalf("rows=%d", len(raw.Result.Rows))
+			if len(rows) != 1 {
+				t.Fatalf("rows=%d", len(rows))
 			}
 			for j, w := range []struct{ name, want string }{{"char", c.ch}, {"domain", c.ch}, {"control_varchar", c.vc}, {"control_text", c.txtWant}} {
 				t.Run(w.name, func(t *testing.T) {
-					if got := blankPaddedValue(raw.Result.Rows[0][j]); got != blankPaddedQuoted(w.want) {
+					if got := blankPaddedValue(rows[0][j]); got != blankPaddedQuoted(w.want) {
 						t.Errorf("got %s, want %s", got, blankPaddedQuoted(w.want))
 					}
 				})
@@ -125,6 +142,7 @@ func blankPaddedRunnerOtherTypes(t *testing.T) {
 // TestTheRunnerReadsABlankPaddedColumnWithoutItsPadding covers #9324: a char(n) result column loses its
 // padding when it is read, and varchar and text keep their trailing blanks.
 func TestTheRunnerReadsABlankPaddedColumnWithoutItsPadding(t *testing.T) {
-	t.Run("RunnerText", blankPaddedRunnerText)
+	t.Run("RunnerText", func(t *testing.T) { blankPaddedText(t, blankPaddedByRunner) })
+	t.Run("ExecutorText", func(t *testing.T) { blankPaddedText(t, blankPaddedByExecutor) })
 	t.Run("RunnerOtherTypes", blankPaddedRunnerOtherTypes)
 }
