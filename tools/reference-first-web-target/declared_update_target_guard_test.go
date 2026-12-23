@@ -734,6 +734,8 @@ func TestGuardedShelfEmbeddedHostCheckAndKeys(t *testing.T) {
 		{"empty key", `{"label_code":""}`, http.StatusUnprocessableEntity, "TRANSITION_GUARD_UNRESOLVED"},
 		{"null key", `{"label_code":null}`, http.StatusUnprocessableEntity, "TRANSITION_GUARD_UNRESOLVED"},
 		{"number key", `{"label_code":1}`, http.StatusUnprocessableEntity, "TRANSITION_GUARD_UNRESOLVED"},
+		{"unknown field on a granted key", `{"label_code":"SL-1","bogus":"x"}`, http.StatusBadRequest, "INVALID_REQUEST"},
+		{"unknown field without a granted key", `{"label_code":"SL-7","bogus":"x"}`, http.StatusForbidden, "COMMAND_UNAUTHORIZED"},
 		{"ungranted slash key", `{"label_code":"SL/3"}`, http.StatusForbidden, "COMMAND_UNAUTHORIZED"},
 		{"duplicate member, last not granted", `{"label_code":"SL-1","label_code":"SL-7"}`, http.StatusForbidden, "COMMAND_UNAUTHORIZED"},
 	} {
@@ -741,10 +743,18 @@ func TestGuardedShelfEmbeddedHostCheckAndKeys(t *testing.T) {
 	}
 	seen = nil
 
-	// A granted key holding "/" is refused by the key parser, not by the rules.
+	// A rule that spells "/" in a key value grants nothing. The row's own name
+	// is "escaped/..."; granted, "SL/9" has no row and answers as SL-4 does.
+	underLock("slash key granted by its raw spelling", func() shelfAnswer { return f.post(t, base, "editor", "SL/9", "1") },
+		http.StatusForbidden, "COMMAND_UNAUTHORIZED")
+	checked("SL/9", 0)
+	appendRule(t, f.authzPath, "ORDER_EDITOR", guardedShelfOperation, "sales.shelf_label/escaped/label_code=SL%2F9")
 	got := f.post(t, base, "editor", "SL/9", "1")
-	if got.status != http.StatusServiceUnavailable || got.answer.Code != "TRANSITION_GUARD_UNAVAILABLE" {
-		t.Fatalf("granted slash key: status=%d body=%s", got.status, got.raw)
+	if got.status != http.StatusUnprocessableEntity || got.answer.Code != "TRANSITION_GUARD_UNDECIDED" {
+		t.Fatalf("granted slash key without a row: status=%d body=%s", got.status, got.raw)
+	}
+	if want := guardedShelfSubject + " sales.shelf_label/escaped/label_code=SL%2F9"; len(seen) != 1 || seen[0] != want {
+		t.Fatalf("embedding check saw %q, want %q once", seen, want)
 	}
 	seen = nil
 	// The last duplicate member is the key that is authorized and read.
