@@ -109,10 +109,10 @@ When the separate GET after an applied answer succeeds and still carries the
 generated screen, the page shows that reread instead of leaving old values:
 it replaces the selected row and table from the fresh document, updates the
 submitted operation's displayed version and mutable value, and keeps the
-confirmed result and its disabled submit. If it cannot identify the fresh
-screen, or a newer operation for the same target has started, it leaves the
-newer state alone and reports `confirmed-reread-failed` for the old result.
-No path turns either case into a resend.
+confirmed result and its disabled submit. If a newer operation for the same
+target has started, the older reread stays stale and changes neither display.
+If it cannot identify the fresh screen, it leaves the display alone and
+reports `confirmed-reread-failed`. No path turns either case into a resend.
 
 `reread` is the caller's separate read observation. On `applied` with a failed
 read the write stays `applied-confirmed` and the existing display is
