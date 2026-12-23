@@ -307,7 +307,14 @@ function screenOperationRefreshFromReread(html, form, seq, target) {
   fresh.querySelectorAll("form.operation").forEach(function(item) {
     freshForms[item.getAttribute("data-operation-id")] = item;
   });
-  if (fresh.querySelector("[data-screen-selected]") && !freshForms[form.getAttribute("data-operation-id")]) { return "unavailable"; }
+  // Only the screen for the same complete key can say what became of this row.
+  var freshOwn = freshForms[form.getAttribute("data-operation-id")];
+  if (fresh.querySelector("[data-screen-selected]")) {
+    if (!freshOwn || freshOwn.getAttribute("data-target-key") !== target) { return "unavailable"; }
+  } else {
+    var freshKey = fresh.querySelector('form.search input[name="selected"]');
+    if (!freshKey || freshKey.value !== target) { return "unavailable"; }
+  }
   currentSelected.replaceWith(document.importNode(freshSelected, true));
   if (freshRows.hasAttribute("data-screen-rows")) {
     currentRows.innerHTML = freshRows.innerHTML;
