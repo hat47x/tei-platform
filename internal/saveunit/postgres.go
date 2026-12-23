@@ -1620,6 +1620,17 @@ func (s *PostgresStore) deleteChange(ctx context.Context, tx *sql.Tx, entry Post
 	if err != nil {
 		return err
 	}
+	// The preconditions the caller stated go into the same WHERE as the key, as
+	// they do for an update, so no other writer fits between the comparison and
+	// the delete. Only a mapping without a version column accepts the key alone.
+	guard, guardArgs, err := s.deletePrecondition(entry, change, len(args)+1)
+	if err != nil {
+		return err
+	}
+	if guard != "" {
+		where += " and " + guard
+		args = append(args, guardArgs...)
+	}
 	result, err := tx.ExecContext(ctx, "delete from "+table+" where "+where, args...)
 	if err != nil {
 		return classifyPostgresWriteError(err, change)
@@ -1629,6 +1640,9 @@ func (s *PostgresStore) deleteChange(ctx context.Context, tx *sql.Tx, entry Post
 		return &SaveError{Code: "SAVE_PG_ROWS_AFFECTED", Message: err.Error(), Cause: err}
 	}
 	if affected == 0 {
+		if guard != "" {
+			return s.expectedStateConflict(ctx, tx, change)
+		}
 		return &SaveError{
 			Code:    "SAVE_APPLY_FAILED",
 			Cause:   &ReferenceFailure{Code: ReferenceRecordMissing, Message: fmt.Sprintf("%s %s is not stored", change.Data, change.Key)},
@@ -1636,6 +1650,56 @@ func (s *PostgresStore) deleteChange(ctx context.Context, tx *sql.Tx, entry Post
 		}
 	}
 	return nil
+}
+
+// deletePrecondition builds the condition for the state and the business version
+// the caller read before this delete. A stated precondition that cannot be
+// compared is refused: dropping it would delete a row the caller did not mean.
+// A mapping that declares a version column requires the version, as for an update.
+func (s *PostgresStore) deletePrecondition(entry PostgresStoreMapping, change EntityChange, firstPlaceholder int) (string, []any, error) {
+	version := entry.Mapping.VersionAttribute
+	_, versionAsState := change.ExpectedState[version]
+	if version != "" && (versionAsState || change.ExpectedNullState[version]) {
+		return "", nil, &SaveError{
+			Code: "SAVE_PG_VERSION_AS_EXPECTED_STATE",
+			Message: fmt.Sprintf("%s names version attribute %s in expected state; state it through the business version",
+				change.Data, version),
+		}
+	}
+	if version != "" && change.ExpectedVersion == nil {
+		return "", nil, &SaveError{
+			Code:    "SAVE_PG_VERSION_REQUIRED",
+			Message: fmt.Sprintf("%s delete does not state the business version it read from %s", change.Data, version),
+		}
+	}
+	condition, args, err := s.expectedStateCondition(change, firstPlaceholder)
+	if err != nil || change.ExpectedVersion == nil {
+		return condition, args, err
+	}
+	column, mapped := columnForAttribute(entry.Mapping, version)
+	if !mapped {
+		return "", nil, &SaveError{
+			Code:    "SAVE_PG_VERSION_NOT_DECLARED",
+			Message: fmt.Sprintf("%s delete states a business version, but its mapping stores no version column to compare", change.Data),
+		}
+	}
+	expected, err := postgresValue(column, *change.ExpectedVersion)
+	if err != nil {
+		return "", nil, &SaveError{
+			Code:    "SAVE_PG_VERSION_TYPE",
+			Message: fmt.Sprintf("%s version column %s cannot carry the value %q the caller read", change.Data, column.Column, *change.ExpectedVersion),
+			Cause:   err,
+		}
+	}
+	quoted, err := quotePostgresIdentifier(column.Column)
+	if err != nil {
+		return "", nil, err
+	}
+	if condition != "" {
+		condition += " and "
+	}
+	condition += fmt.Sprintf("%s = $%d", quoted, firstPlaceholder+len(args))
+	return condition, append(args, expected), nil
 }
 
 func (s *PostgresStore) keyConditionFromKey(data core.CanonicalID, key string, firstPlaceholder int) (string, []any, error) {
