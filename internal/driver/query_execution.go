@@ -203,7 +203,7 @@ func validateBrowseQueryParameters(world ir.World, q query.EmbeddedSQL, paramete
 			if !ok || !decimalText.MatchString(text) {
 				return fmt.Errorf("Query %s input %s requires %s as decimal text such as 50 or -12.5", q.ID, name, in.Type)
 			}
-		case "std.code":
+		case "std.code", "std.text":
 			if _, ok := value.(string); !ok {
 				return fmt.Errorf("Query %s input %s requires %s as text", q.ID, name, in.Type)
 			}

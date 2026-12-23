@@ -425,7 +425,7 @@ var browseDecimalText = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
 //	std.datetime, std.date  a time.Time (RFC3339, or a calendar day)
 //	std.integer             an int64
 //	std.decimal             its decimal text, never a binary float
-//	std.code                the code as written
+//	std.code, std.text      the text as written
 //	std.identifier          the existing int64-or-text compatibility path
 //
 // A type that resolves to none of these is refused before the database is
@@ -457,7 +457,7 @@ func browseInputValue(world ir.World, typ core.CanonicalID, raw string) (any, er
 			return nil, fmt.Errorf("type %s must be decimal text such as 50 or -12.5", typ)
 		}
 		return raw, nil
-	case "std.code":
+	case "std.code", "std.text":
 		// Digits are part of a code's spelling; "0001" and "1" may name
 		// different records. Do not parse a value declared as a code.
 		return raw, nil
