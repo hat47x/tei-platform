@@ -76,6 +76,9 @@ try {
     submit.click(),
   ]);
   if (!posted || posted.status() !== 200) throw new Error("the submitted shipped form was rejected");
+  if (!/(?:^|,)\s*no-store\b/i.test(posted.headers()["cache-control"] ?? "")) {
+    throw new Error("the GET result receipt did not carry Cache-Control: no-store");
+  }
   const resultUrl = page.url();
   const resultPath = new URL(resultUrl).pathname;
   if (!/^\/custom-submit\/result\/[A-Za-z0-9_-]+$/.test(resultPath) ||
@@ -107,6 +110,9 @@ try {
   if (!reloaded || reloaded.status() !== 200 || page.url() !== resultUrl) {
     throw new Error("reloading the GET result receipt did not return the same page");
   }
+  if (!/(?:^|,)\s*no-store\b/i.test(reloaded.headers()["cache-control"] ?? "")) {
+    throw new Error("the reloaded GET result receipt did not carry Cache-Control: no-store");
+  }
   const afterReload = await page.content();
   if (!afterReload.includes('id="order-lines"') || !afterReload.includes('id="read-identity"') ||
       !afterReload.includes('id="reread-link"')) {
@@ -126,8 +132,10 @@ try {
   if (postRequests.length !== 1) {
     throw new Error("browser Back after the result REPOSTED the command");
   }
-  await page.goForward({ waitUntil: "domcontentloaded" });
-  if (page.url() !== resultUrl || await page.locator("#read-result").count() !== 1) {
+  const forwarded = await page.goForward({ waitUntil: "domcontentloaded" });
+  if (page.url() !== resultUrl || await page.locator("#read-result").count() !== 1 ||
+      !forwarded || forwarded.status() !== 200 ||
+      !/(?:^|,)\s*no-store\b/i.test(forwarded.headers()["cache-control"] ?? "")) {
     throw new Error("Forward to the result page did not return to the GET display receipt");
   }
   if (postRequests.length !== 1) {
@@ -156,10 +164,24 @@ try {
   if (page.url() !== resultUrl || await page.locator("#read-result").count() !== 1) {
     throw new Error("Back from the re-read did not return to the GET result receipt");
   }
+  const finalDom = await page.content();
+  // A receipt that is unknown, expired or lost on restart is a 404 with the
+  // same no-store rule. It shows neither a result nor a form that could make
+  // the browser send the command again.
+  const unknown = await page.goto(`${base}/custom-submit/result/not-a-receipt`, { waitUntil: "domcontentloaded" });
+  if (!unknown || unknown.status() !== 404 ||
+      !/(?:^|,)\s*no-store\b/i.test(unknown.headers()["cache-control"] ?? "")) {
+    throw new Error("an unknown GET receipt was not a no-store 404");
+  }
+  const unknownDom = await page.content();
+  if (unknownDom.includes('id="read-result"') || unknownDom.includes('id="result-notice"') ||
+      unknownDom.includes('<form method="post" action="/custom-submit"')) {
+    throw new Error("an unknown GET receipt showed a result or offered the form again");
+  }
   if (postRequests.length !== 1 || crossOrigin.size !== 0 || pageErrors.length !== 0) {
     throw new Error("reload/back/re-read made an unexpected request or failed in the browser");
   }
-  process.stdout.write(await page.content());
+  process.stdout.write(finalDom);
 } finally {
   await browser.close();
 }
