@@ -1,0 +1,17 @@
+{
+  "sales.order_line": {
+    "coverage": "partial",
+    "rows": [
+      {
+        "sales.order_line.order_id": "o1",
+        "sales.order_line.amount": 3,
+        "sales.order_line.limit": 10
+      },
+      {
+        "sales.order_line.order_id": "o1",
+        "sales.order_line.amount": 9,
+        "sales.order_line.limit": 10
+      }
+    ]
+  }
+}

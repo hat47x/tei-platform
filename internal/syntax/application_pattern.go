@@ -159,6 +159,33 @@ func (p *Parser) ParseApplicationPattern() (application.Pattern, error) {
 				}
 				filter.Parameter = paramTok.Text
 			}
+			// A screen filter may own the initial value of its parameter. The
+			// #6070 initial clause references two Settings; the Query still
+			// owns comparison and whether an omitted input is allowed.
+			if next, _ := p.peek(); next.Text == "initial" {
+				if filter.Parameter == "" {
+					return out, p.errAt(next, "filter initial requires parameter; the initial value belongs to the filter's explicit input parameter")
+				}
+				_, _ = p.next()
+				if _, err := p.expectText("date"); err != nil {
+					return out, err
+				}
+				dateTok, err := p.expect(TokenIdent)
+				if err != nil {
+					return out, err
+				}
+				if _, err := p.expectText("minus"); err != nil {
+					return out, err
+				}
+				daysTok, err := p.expect(TokenIdent)
+				if err != nil {
+					return out, err
+				}
+				filter.Initial = &application.FilterInitial{
+					DateSetting:         dateTok.Text,
+					SubtractDaysSetting: daysTok.Text,
+				}
+			}
 			out.Filters = append(out.Filters, filter)
 		case "sort":
 			_, _ = p.next()

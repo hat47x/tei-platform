@@ -389,11 +389,11 @@ func TestPostgresUpdateNamesADriverThatCannotCountRows(t *testing.T) {
 	// No guard: the helper only needs the store for the guarded path, and this
 	// case asserts the unguarded one, where a zero-row update is a missing record.
 	var store *PostgresStore
-	err := store.updateMatchedRow(t.Context(), nil, EntityChange{Data: "sales.order", Key: "orderId=A-1"}, "", 1)
+	err := store.updateMatchedRow(t.Context(), nil, EntityChange{Data: "sales.order", Key: "orderId=A-1"}, false, 1)
 	if err != nil {
 		t.Fatalf("a matched update: %v", err)
 	}
-	err = store.updateMatchedRow(t.Context(), nil, EntityChange{Data: "sales.order", Key: "orderId=A-1"}, "", 0)
+	err = store.updateMatchedRow(t.Context(), nil, EntityChange{Data: "sales.order", Key: "orderId=A-1"}, false, 0)
 	var saveErr *SaveError
 	if !errors.As(err, &saveErr) || saveErr.Code != "SAVE_APPLY_FAILED" {
 		t.Fatalf("an update that matched no row: %v", err)

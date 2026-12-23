@@ -73,6 +73,8 @@ func syntheticView(t *testing.T, sources map[string][]byte, occurrence sourceedi
 	view := renameOccurrenceView{
 		URI:  "file:///synthetic/" + occurrence.ArtifactPath,
 		Text: occurrence.Text,
+		// The production view copies the plan's replacement; so does this one.
+		Replacement: occurrence.Replacement,
 	}
 	content := sources[occurrence.ArtifactPath]
 	if occurrence.Start < 0 || occurrence.End > len(content) {
@@ -123,15 +125,19 @@ func TestPlanToWorkspaceEditCoversEveryOccurrence(t *testing.T) {
 	// Every occurrence is covered: the total edits equal the plan's
 	// occurrences, and every edit replaces the old spelling with the new one.
 	total := 0
+	seen := map[string]int{}
 	for _, change := range edit.DocumentChanges {
 		if len(change.Edits) == 0 {
 			t.Fatalf("the edit for %s carries no edits", change.TextDocument.URI)
 		}
 		for _, e := range change.Edits {
 			total++
-			if e.NewText != plan.To {
-				t.Fatalf("an edit replaces with %q, want the plan's new name %q", e.NewText, plan.To)
+			// The declaration takes the new name; the qualified use keeps its
+			// qualifier. Writing the bare name into the use would break the Source.
+			if e.NewText != plan.To && e.NewText != "sales.order.amount" {
+				t.Fatalf("an edit replaces with %q, want %q (declaration) or %q (qualified use)", e.NewText, plan.To, "sales.order.amount")
 			}
+			seen[e.NewText]++
 			if e.Range.Start.Line > e.Range.End.Line ||
 				(e.Range.Start.Line == e.Range.End.Line && e.Range.Start.Character > e.Range.End.Character) {
 				t.Fatalf("an edit's range is inverted: %+v", e.Range)
@@ -140,6 +146,9 @@ func TestPlanToWorkspaceEditCoversEveryOccurrence(t *testing.T) {
 	}
 	if total != len(plan.Occurrences) {
 		t.Fatalf("the conversion produced %d edits for %d occurrences", total, len(plan.Occurrences))
+	}
+	if seen["amount"] != 1 || seen["sales.order.amount"] != 1 {
+		t.Fatalf("the edits do not carry one declaration spelling and one qualified spelling: %v", seen)
 	}
 	// The per-file grouping is stable: the files are in URI order.
 	for i := 1; i < len(edit.DocumentChanges); i++ {

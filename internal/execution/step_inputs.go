@@ -3,6 +3,7 @@ package execution
 import (
 	"sort"
 
+	"tei/internal/command"
 	"tei/internal/core"
 	"tei/internal/ir"
 	"tei/internal/semantic"
@@ -25,6 +26,14 @@ func declaredInputs(capability *semantic.Capability, values map[string]string) m
 	for _, input := range capability.Inputs {
 		if value, ok := values[string(input.Name)]; ok {
 			declared[string(input.Name)] = value
+		}
+	}
+	// The precondition namespace is part of the Command input map, not a
+	// capability parameter. Pass it through unchanged so the boundary can move
+	// it into Request.ExpectedState / Request.ExpectedVersion.
+	for name, value := range values {
+		if command.IsCheckInputName(name) {
+			declared[name] = value
 		}
 	}
 	if len(declared) == 0 {
@@ -50,7 +59,7 @@ func InputsNotReadByStep(capability *semantic.Capability, values map[string]stri
 	}
 	var notRead []string
 	for name := range values {
-		if !declared[name] {
+		if !declared[name] && !command.IsCheckInputName(name) {
 			notRead = append(notRead, name)
 		}
 	}

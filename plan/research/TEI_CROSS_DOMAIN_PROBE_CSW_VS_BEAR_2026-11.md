@@ -326,7 +326,7 @@ VSクマ側の期待結果は、上流に書かれた事実から独立に用意
 
 ### OPEN-01
 
-**親Issue**：[#2533](https://github.com/hat47x/tei-platform/issues/2533)。**要求ロール**：\rchitect\。**状態**：**設計案あり＋ゲーム領域実測の追記済み**（2026-12-09、[OPEN_SET_POLICY.md](../../research/tei-cross-domain-probe-2026-11/OPEN_SET_POLICY.md) §9）。
+**親Issue**：[#2533](https://github.com/hat47x/tei-platform/issues/2533)。**要求ロール**：`architect`。**状態**：**設計案あり＋ゲーム領域実測の追記済み**（2026-12-09、[OPEN_SET_POLICY.md](../../research/tei-cross-domain-probe-2026-11/OPEN_SET_POLICY.md) §9）。
 
 **目的**：開いた集合（上流が新しい値を宣言できる）を列挙型として書くときの規約を決める。VSクマのdecision sourceが実例。
 

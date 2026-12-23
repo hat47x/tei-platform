@@ -111,11 +111,11 @@ func (app Application) publication(dir string, opts PublicationOptions) (publish
 		}
 	}
 
-	caller, err := callerSource(app.Emitted, app.Rules, app.Reader)
+	caller, err := callerSource(app.Emitted, app.Rules, app.Reader, app.DetailReader, app.DetailBindings)
 	if err != nil {
 		return publish.Generation{}, err
 	}
-	expected := make(map[string][]byte, len(app.Emitted.Files)+2)
+	expected := make(map[string][]byte, len(app.Emitted.Files)+3)
 	expected["app.go"] = caller
 	if app.Reader != nil {
 		// The reader is a second generated file. It is part of the set a
@@ -126,6 +126,13 @@ func (app Application) publication(dir string, opts PublicationOptions) (publish
 			return publish.Generation{}, err
 		}
 		expected["reader.go"] = readerText
+	}
+	if app.DetailReader != nil {
+		detailText, err := detailReaderSource(*app.DetailReader, nil)
+		if err != nil {
+			return publish.Generation{}, err
+		}
+		expected["detail_reader.go"] = detailText
 	}
 	for _, file := range app.Emitted.Files {
 		if _, exists := expected[file.Path]; exists {

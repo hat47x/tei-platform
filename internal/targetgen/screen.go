@@ -3,7 +3,16 @@ package targetgen
 import (
 	"bytes"
 	"fmt"
+	"strings"
 )
+
+// screenDetailLink is the optional link from a list row to another generated
+// reader. Bindings are explicit: each detail input names the list-row
+// Attribute whose value it takes. The display position is never a binding.
+type screenDetailLink struct {
+	Reader   *Reader
+	Bindings map[string]string
+}
 
 // screenHTML is the page the generated application serves at GET /.
 //
@@ -25,6 +34,16 @@ h1{font-size:1.4rem;margin:0 0 .5rem}
 .meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));gap:.25rem .9rem;color:#444;margin:.5rem 0}
 .meta span{font-variant-numeric:tabular-nums}
 .coverage{border-left:4px solid #b8860b;padding:.5rem .9rem;margin:1rem 0;background:rgba(184,134,11,.08)}
+.search{display:flex;flex-wrap:wrap;align-items:end;gap:.5rem 1rem;margin:1rem 0}
+.search label{display:flex;flex-direction:column;gap:.2rem;font-size:.85rem}
+.search input{padding:.3rem .45rem}
+.unsearched{color:#444;margin:1rem 0}
+tr.selected{background:rgba(255,215,0,.18)}
+.selected-row{border-left:4px solid #2e6da4;padding:.5rem .9rem;margin:1rem 0;background:rgba(46,109,164,.08)}
+.selected-row dl{display:grid;grid-template-columns:max-content 1fr;gap:.15rem .7rem;margin:.3rem 0 0}
+.selected-row dt{font-weight:600}
+.selected-row dd{margin:0}
+.selected-missing{color:#a93226;margin:.5rem 0}
 .scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
 table{width:100%;border-collapse:collapse;margin-top:.75rem}
 th,td{border:1px solid #bbb;padding:.35rem .6rem;text-align:left;vertical-align:top;font-size:.9rem}
@@ -47,12 +66,22 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 <div class="meta">
 {{range .Meta}}<span>{{.}}</span>
 {{end}}</div>
-<div class="coverage"><strong>coverage: {{.Coverage}}</strong> — {{.CoverageWhy}}</div>
+{{if .Inputs}}<form class="search" method="get" action="/">
+{{range .Inputs}}<label>{{.Name}} <input name="{{.Name}}" value="{{.Value}}"{{if .Required}} required{{end}}></label>{{end}}
+{{if .SelectedToken}}<input type="hidden" name="selected" value="{{.SelectedToken}}">{{end}}
+<button type="submit">Search</button>
+</form>
+{{end}}
+{{if .Searched}}<div class="coverage"><strong>coverage: {{.Coverage}}</strong> — {{.CoverageWhy}}</div>
+{{if .SelectedValues}}<div class="selected-row"><strong>Selected row</strong><dl>
+{{range .SelectedValues}}<dt>{{.Attribute}}</dt><dd>{{.Value}}</dd>{{end}}</dl></div>
+{{end}}
+{{if .SelectedMissing}}<p class="selected-missing">The selected key is not in this result.</p>{{end}}
 {{if .Rows}}<div class="scroll">
 <table>
-<thead><tr>{{range .Keys}}<th class="key">{{.}}</th>{{end}}<th>row number</th>{{range .Columns}}<th>{{.}}</th>{{end}}{{range .Rules}}<th>{{.}}</th>{{end}}</tr></thead>
+<thead><tr>{{range .Keys}}<th class="key">{{.}}</th>{{end}}<th>row number</th>{{range .Columns}}<th>{{.}}</th>{{end}}{{range .Rules}}<th>{{.}}</th>{{end}}{{if .DetailColumn}}<th>detail</th>{{end}}</tr></thead>
 <tbody>
-{{range .Rows}}<tr>{{range .Keys}}<td class="key">{{.}}</td>{{end}}<td>{{.Position}}</td>{{range .Values}}<td>{{.}}</td>{{end}}{{range .Answers}}<td class="answer-{{.State}}">{{.State}}</td>{{end}}</tr>
+{{range .Rows}}<tr{{if .Selected}} class="selected"{{end}}>{{range .Keys}}<td class="key">{{.}}</td>{{end}}<td>{{if .SelectHref}}<a href="{{.SelectHref}}">{{.Position}}</a>{{else}}{{.Position}}{{end}}</td>{{range .Values}}<td>{{.}}</td>{{end}}{{range .Answers}}<td class="answer-{{.State}}">{{.State}}</td>{{end}}{{if $.DetailColumn}}<td>{{if .DetailHref}}<a href="{{.DetailHref}}">Detail</a>{{end}}</td>{{end}}</tr>
 {{end}}</tbody>
 </table>
 </div>
@@ -76,17 +105,16 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 {{end}}</tbody>
 </table>
 </div>
+{{end}}{{else}}<p class="unsearched">Not searched yet. Enter the conditions and search.</p>
 {{end}}</main>
 </body>
 </html>
 `
 
-// screenAttributesFor returns the Attributes the page shows as value columns:
-// the ones the selected Rules read, in rule order, each named once.
-//
-// Showing only the answers would leave a reader unable to tell which row an
-// answer belongs to, and showing every column the SQL returns would print
-// values the Rules never use.
+// screenAttributesFor returns the Attributes the selected Rules declare as
+// visible value columns, in rule order, each named once. This is the page's
+// display-column contract and deliberately does not grow to every column a
+// Query happens to read.
 func screenAttributesFor(rules []Rule) []string {
 	var out []string
 	seen := map[string]bool{}
@@ -105,13 +133,38 @@ func screenAttributesFor(rules []Rule) []string {
 	return out
 }
 
+// screenProjectionAttributesFor returns every Attribute the Query selected,
+// excluding the business keys already shown as key columns. This is the
+// internal key/version projection used by /identity and the selected-row
+// summary, not the visible table-column contract.
+func screenProjectionAttributesFor(reader *Reader) []string {
+	if reader == nil {
+		return nil
+	}
+	keys := map[string]bool{}
+	for _, key := range reader.KeyAttributes {
+		keys[string(key)] = true
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, column := range reader.Columns {
+		attribute := string(column.Attribute)
+		if attribute == "" || keys[attribute] || seen[attribute] {
+			continue
+		}
+		seen[attribute] = true
+		out = append(out, attribute)
+	}
+	return out
+}
+
 // writeScreenHandler emits the source of the page handler, its data types and
 // the template constant.
 //
 // The page reads through the same openReader/readRows/evaluate the JSON routes
 // use: the answer a person sees on the screen is the answer the command line
 // printed, made by the same function rather than by a second renderer.
-func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
+func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPath string, displayAll bool, detailLink *screenDetailLink) {
 	// A raw string in the generated file holds the template. The emitter
 	// carries the delimiter separately so the template's own text needs no
 	// escaping.
@@ -123,6 +176,12 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("type screenData struct {\n")
 	b.WriteString("\tTitle       string\n")
 	b.WriteString("\tMeta        []string\n")
+	b.WriteString("\tInputs      []screenInput\n")
+	b.WriteString("\tSearched    bool\n")
+	b.WriteString("\tSelectedToken   string\n")
+	b.WriteString("\tSelectedValues  []screenValue\n")
+	b.WriteString("\tSelectedMissing bool\n")
+	b.WriteString("\tDetailColumn    bool\n")
 	b.WriteString("\tCoverage    string\n")
 	b.WriteString("\tCoverageWhy string\n")
 	b.WriteString("\tColumns     []string\n")
@@ -135,6 +194,17 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("\tRelations   []screenRelation\n")
 	b.WriteString("\tRows        []screenRow\n")
 	b.WriteString("\tReasons     []screenRowReason\n")
+	b.WriteString("}\n\n")
+	b.WriteString("// screenInput is one declared search input shown in the page's GET form.\n")
+	b.WriteString("type screenInput struct {\n")
+	b.WriteString("\tName     string\n")
+	b.WriteString("\tValue    string\n")
+	b.WriteString("\tRequired bool\n")
+	b.WriteString("}\n\n")
+	b.WriteString("// screenValue is one typed Attribute value of the selected row.\n")
+	b.WriteString("type screenValue struct {\n")
+	b.WriteString("\tAttribute string\n")
+	b.WriteString("\tValue     string\n")
 	b.WriteString("}\n\n")
 	b.WriteString("// screenRowReason is one undecided answer's reason, shown beside the\n")
 	b.WriteString("// answer so a reader is not left with a bare word.\n")
@@ -152,18 +222,37 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("// screenRow is one row the declared SQL returned: its position, the values the\n")
 	b.WriteString("// Rules read, and one answer per Rule.\n")
 	b.WriteString("type screenRow struct {\n")
-	b.WriteString("\tPosition string\n")
-	b.WriteString("\tKeys    []string\n")
-	b.WriteString("\tValues  []string\n")
-	b.WriteString("\tAnswers []screenAnswer\n")
+	b.WriteString("\tPosition    string\n")
+	b.WriteString("\tKeys        []string\n")
+	b.WriteString("\tValues      []string\n")
+	b.WriteString("\tAnswers     []screenAnswer\n")
+	b.WriteString("\tSelected    bool\n")
+	b.WriteString("\tSelectHref  string\n")
+	b.WriteString("\tDetailHref  string\n")
 	b.WriteString("}\n\n")
 	b.WriteString("// screenAnswer is one Rule's answer for one row. State is the same word\n")
 	b.WriteString("// evaluate returned, so the screen and the command line cannot disagree.\n")
 	b.WriteString("type screenAnswer struct{ State string }\n\n")
 
-	fmt.Fprintf(b, "// screenAttributes are the Attributes the page prints as value columns.\n")
+	displayAttributes := screenAttributesFor(rules)
+	if displayAll {
+		// The optional detail screen has no Rules to declare columns; its
+		// declared result columns are the visible fields. A primary/list
+		// screen keeps its Rule-derived display columns unchanged.
+		displayAttributes = screenProjectionAttributesFor(reader)
+	}
+	fmt.Fprintf(b, "// screenAttributes are the Attributes the page prints as visible value columns.\n")
 	fmt.Fprintf(b, "var screenAttributes = []string{")
-	for i, attribute := range screenAttributesFor(rules) {
+	for i, attribute := range displayAttributes {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		fmt.Fprintf(b, "%s", quote(attribute))
+	}
+	b.WriteString("}\n\n")
+	fmt.Fprintf(b, "// screenProjectionAttributes are the selected row's internal typed values.\n")
+	fmt.Fprintf(b, "var screenProjectionAttributes = []string{")
+	for i, attribute := range screenProjectionAttributesFor(reader) {
 		if i > 0 {
 			b.WriteString(", ")
 		}
@@ -205,34 +294,59 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("// identifying a row. The page shows them before the display position.\n")
 	b.WriteString("var screenKeyAttributes = []string{")
 	firstKey := true
-	if reader.Coverage != nil {
-		for _, key := range reader.Coverage.KeyAttributes {
-			if !firstKey {
-				b.WriteString(", ")
-			}
-			firstKey = false
-			fmt.Fprintf(b, "%s", quote(string(key)))
+	for _, key := range reader.KeyAttributes {
+		if !firstKey {
+			b.WriteString(", ")
 		}
+		firstKey = false
+		fmt.Fprintf(b, "%s", quote(string(key)))
 	}
 	b.WriteString("}\n\n")
 	b.WriteString("// screenTemplateSource is the page itself. It follows the DOM contract the\n")
 	b.WriteString("// product's own browse page uses, so a browser adapter observes both the\n")
 	b.WriteString("// same way: a header row of columns, a row number cell, answer cells carrying\n")
 	b.WriteString("// answer-<state>, and a coverage statement.\n")
-	b.WriteString("const screenTemplateSource = " + delim + screenHTML + delim + "\n\n")
+	templateSource := screenHTML
+	if screenPath != "/" {
+		templateSource = strings.Replace(templateSource, `action="/"`, `action="`+screenPath+`"`, 1)
+	}
+	b.WriteString("const screenTemplateSource = " + delim + templateSource + delim + "\n\n")
 	b.WriteString("// screenTemplate is the parsed page. It is parsed once at start so a\n")
 	b.WriteString("// request cannot decide what the page says.\n")
 	b.WriteString("var screenTemplate = template.Must(template.New(\"screen\").Parse(screenTemplateSource))\n\n")
+	if detailLink != nil {
+		b.WriteString("// screenDetailInputs are the second reader's inputs, in declaration order.\n")
+		b.WriteString("var screenDetailInputs = []string{")
+		for i, input := range detailLink.Reader.Inputs {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			b.WriteString(quote(input.Parameter))
+		}
+		b.WriteString("}\n\n")
+		b.WriteString("// screenDetailBindings map each detail input to the list-row Attribute it takes.\n")
+		b.WriteString("var screenDetailBindings = map[string]string{\n")
+		for _, input := range detailLink.Reader.Inputs {
+			source, ok := detailLink.Bindings[input.Parameter]
+			if !ok {
+				continue
+			}
+			fmt.Fprintf(b, "\t%s: %s,\n", quote(input.Parameter), quote(source))
+		}
+		b.WriteString("}\n\n")
+	}
 
 	b.WriteString("// screenPage answers GET / with the rows the declared SQL returns and\n")
 	b.WriteString("// every generated Rule's answer beside them.\n")
 	b.WriteString("//\n")
-	b.WriteString("// A required input the request does not carry is refused before the database\n")
-	b.WriteString("// is opened, and the refusal names the inputs: a page that read with a missing\n")
+	b.WriteString("// A page request with no query parameters is the initial unsearched page: it\n")
+	b.WriteString("// shows the GET search form and reads nothing. A request that carries some\n")
+	b.WriteString("// parameters but lacks a required input is refused before the database is\n")
+	b.WriteString("// opened, and the refusal names the inputs: a page that read with a missing\n")
 	b.WriteString("// input would either fail with a raw error or, worse, answer fewer rows than\n")
 	b.WriteString("// the request asked for.\n")
 	b.WriteString("func screenPage(w http.ResponseWriter, r *http.Request) {\n")
-	b.WriteString("\tif r.URL.Path != \"/\" {\n")
+	b.WriteString("\tif r.URL.Path != " + quote(screenPath) + " {\n")
 	b.WriteString("\t\thttp.NotFound(w, r)\n")
 	b.WriteString("\t\treturn\n")
 	b.WriteString("\t}\n")
@@ -252,6 +366,46 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 			fmt.Fprintf(b, "\t\t%s: true,\n", quote(input.Parameter))
 		}
 	}
+	b.WriteString("\t}\n")
+	b.WriteString("\tinputs := make([]screenInput, 0, len(readerInputs))\n")
+	b.WriteString("\tfor _, parameter := range readerInputs {\n")
+	b.WriteString("\t\tvalue := \"\"\n")
+	if readerHasInputInitials(reader) {
+		// Only an absent URL parameter gets the settings-derived value. An
+		// explicit empty or non-empty parameter is already in values and is
+		// kept as submitted; the default never overwrites an explicit input.
+		b.WriteString("\t\tif given, ok := values[parameter]; ok {\n")
+		b.WriteString("\t\t\tvalue = fmt.Sprint(given)\n")
+		b.WriteString("\t\t} else if initial, ok := readerInitialValues[parameter]; ok {\n")
+		b.WriteString("\t\t\tvalue = initial\n")
+		b.WriteString("\t\t}\n")
+	} else {
+		b.WriteString("\t\tif given, ok := values[parameter]; ok {\n")
+		b.WriteString("\t\t\tvalue = fmt.Sprint(given)\n")
+		b.WriteString("\t\t}\n")
+	}
+	b.WriteString("\t\tinputs = append(inputs, screenInput{Name: parameter, Value: value, Required: !nullable[parameter]})\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tdata := screenData{\n")
+	b.WriteString("\t\tTitle:  " + quote(reader.ID) + ",\n")
+	b.WriteString("\t\tInputs: inputs,\n")
+	fmt.Fprintf(b, "\t\tMeta: []string{\n")
+	fmt.Fprintf(b, "\t\t\t%s,\n", quote("reader: "+reader.ID))
+	fmt.Fprintf(b, "\t\t\t%s,\n", quote("database: "+string(reader.Database)))
+	fmt.Fprintf(b, "\t\t\t%s,\n", quote("contract: "+string(reader.Contract)))
+	fmt.Fprintf(b, "\t\t\t%s,\n", quote("query: "+reader.Query))
+	b.WriteString("\t\t},\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\t// A page request with no query parameters is the initial, unsearched\n")
+	b.WriteString("\t// state: it shows the search form and reads nothing. A request that\n")
+	b.WriteString("\t// carries some parameters but lacks a required one is still refused\n")
+	b.WriteString("\t// below, so a partial search can never become an empty result.\n")
+	b.WriteString("\tif len(r.URL.Query()) == 0 && len(readerInputs) != 0 {\n")
+	b.WriteString("\t\tw.Header().Set(\"Content-Type\", \"text/html; charset=utf-8\")\n")
+	b.WriteString("\t\tif err := screenTemplate.Execute(w, data); err != nil {\n")
+	b.WriteString("\t\t\thttp.Error(w, err.Error(), http.StatusInternalServerError)\n")
+	b.WriteString("\t\t}\n")
+	b.WriteString("\t\treturn\n")
 	b.WriteString("\t}\n")
 	b.WriteString("\tvar missing []string\n")
 	b.WriteString("\tfor _, parameter := range readerInputs {\n")
@@ -280,20 +434,26 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("\t\treturn\n")
 	b.WriteString("\t}\n")
 	b.WriteString("\trows := reading.Rows\n")
-	b.WriteString("\tdata := screenData{\n")
-	b.WriteString("\t\tTitle:       " + quote(reader.ID) + ",\n")
-	b.WriteString("\t\tCoverage:    reading.Coverage,\n")
-	b.WriteString("\t\tCoverageWhy: reading.Why,\n")
-	b.WriteString("\t\tColumns:     screenAttributes,\n")
-	b.WriteString("\t\tKeys:        screenKeyAttributes,\n")
-	b.WriteString("\t\tRules:       screenRules,\n")
-	fmt.Fprintf(b, "\t\tMeta: []string{\n")
-	fmt.Fprintf(b, "\t\t\t%s,\n", quote("reader: "+reader.ID))
-	fmt.Fprintf(b, "\t\t\t%s,\n", quote("database: "+string(reader.Database)))
-	fmt.Fprintf(b, "\t\t\t%s,\n", quote("contract: "+string(reader.Contract)))
-	fmt.Fprintf(b, "\t\t\t%s,\n", quote("query: "+reader.Query))
-	b.WriteString("\t\t},\n")
+	b.WriteString("\tdata.Searched = true\n")
+	b.WriteString("\tdata.Coverage = reading.Coverage\n")
+	b.WriteString("\tdata.CoverageWhy = reading.Why\n")
+	b.WriteString("\tdata.Columns = screenAttributes\n")
+	b.WriteString("\tdata.Keys = screenKeyAttributes\n")
+	b.WriteString("\tdata.Rules = screenRules\n")
+	if detailLink != nil {
+		b.WriteString("\tdata.DetailColumn = true\n")
+	}
+	b.WriteString("\tselectedToken := \"\"\n")
+	b.WriteString("\tif raw := r.URL.Query().Get(\"selected\"); raw != \"\" {\n")
+	b.WriteString("\t\tvar parsed map[string]string\n")
+	b.WriteString("\t\tif err := json.Unmarshal([]byte(raw), &parsed); err == nil {\n")
+	b.WriteString("\t\t\tif canonical, err := json.Marshal(parsed); err == nil {\n")
+	b.WriteString("\t\t\t\tselectedToken = string(canonical)\n")
+	b.WriteString("\t\t\t\tdata.SelectedToken = selectedToken\n")
+	b.WriteString("\t\t\t}\n")
+	b.WriteString("\t\t}\n")
 	b.WriteString("\t}\n")
+	b.WriteString("\tmatchedSelection := false\n")
 	b.WriteString("\tfor index, row := range rows {\n")
 	b.WriteString("\t\tpageRow := screenRow{Position: strconv.Itoa(index + 1)}\n")
 	b.WriteString("\t\t// A key the record does not hold is shown as a missing key rather\n")
@@ -310,6 +470,27 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("\t\t\t}\n")
 	b.WriteString("\t\t\tpageRow.Keys = append(pageRow.Keys, key)\n")
 	b.WriteString("\t\t}\n")
+	b.WriteString("\t\tif len(screenKeyAttributes) != 0 {\n")
+	b.WriteString("\t\t\tkeyValues := map[string]string{}\n")
+	b.WriteString("\t\t\tfor i, attribute := range screenKeyAttributes {\n")
+	b.WriteString("\t\t\t\tkeyValues[attribute] = pageRow.Keys[i]\n")
+	b.WriteString("\t\t\t}\n")
+	b.WriteString("\t\t\tif token, err := json.Marshal(keyValues); err == nil {\n")
+	b.WriteString("\t\t\t\trowToken := string(token)\n")
+	b.WriteString("\t\t\t\tlinkQuery := url.Values{}\n")
+	b.WriteString("\t\t\t\tfor _, parameter := range readerInputs {\n")
+	b.WriteString("\t\t\t\t\tif given, ok := values[parameter]; ok {\n")
+	b.WriteString("\t\t\t\t\t\tlinkQuery.Set(parameter, fmt.Sprint(given))\n")
+	b.WriteString("\t\t\t\t\t}\n")
+	b.WriteString("\t\t\t\t}\n")
+	b.WriteString("\t\t\t\tlinkQuery.Set(\"selected\", rowToken)\n")
+	b.WriteString("\t\t\t\tpageRow.SelectHref = " + quote(screenPath+"?") + " + linkQuery.Encode()\n")
+	b.WriteString("\t\t\t\tif selectedToken != \"\" && rowToken == selectedToken {\n")
+	b.WriteString("\t\t\t\t\tpageRow.Selected = true\n")
+	b.WriteString("\t\t\t\t\tmatchedSelection = true\n")
+	b.WriteString("\t\t\t\t}\n")
+	b.WriteString("\t\t\t}\n")
+	b.WriteString("\t\t}\n")
 	b.WriteString("\t\tfor _, attribute := range screenAttributes {\n")
 	b.WriteString("\t\t\tvalue := \"NULL\"\n")
 	b.WriteString("\t\t\tif cell := row[attribute]; cell != nil {\n")
@@ -317,6 +498,37 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("\t\t\t}\n")
 	b.WriteString("\t\t\tpageRow.Values = append(pageRow.Values, value)\n")
 	b.WriteString("\t\t}\n")
+	b.WriteString("\t\tif pageRow.Selected {\n")
+	b.WriteString("\t\t\tfor i, attribute := range screenKeyAttributes {\n")
+	b.WriteString("\t\t\t\tdata.SelectedValues = append(data.SelectedValues, screenValue{Attribute: attribute, Value: pageRow.Keys[i]})\n")
+	b.WriteString("\t\t\t}\n")
+	b.WriteString("\t\t\tfor _, attribute := range screenProjectionAttributes {\n")
+	b.WriteString("\t\t\t\tvalue := \"NULL\"\n")
+	b.WriteString("\t\t\t\tif cell := row[attribute]; cell != nil {\n")
+	b.WriteString("\t\t\t\t\tvalue = *cell\n")
+	b.WriteString("\t\t\t\t}\n")
+	b.WriteString("\t\t\t\tdata.SelectedValues = append(data.SelectedValues, screenValue{Attribute: attribute, Value: value})\n")
+	b.WriteString("\t\t\t}\n")
+	b.WriteString("\t\t}\n")
+	if detailLink != nil {
+		b.WriteString("\t\tdetailQuery := url.Values{}\n")
+		b.WriteString("\t\tdetailComplete := true\n")
+		b.WriteString("\t\tfor _, parameter := range screenDetailInputs {\n")
+		b.WriteString("\t\t\tsource, ok := screenDetailBindings[parameter]\n")
+		b.WriteString("\t\t\tif !ok {\n")
+		b.WriteString("\t\t\t\tcontinue\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tcell, ok := row[source]\n")
+		b.WriteString("\t\t\tif !ok || cell == nil {\n")
+		b.WriteString("\t\t\t\tdetailComplete = false\n")
+		b.WriteString("\t\t\t\tbreak\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\tdetailQuery.Set(parameter, *cell)\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tif detailComplete && len(detailQuery) != 0 {\n")
+		b.WriteString("\t\t\tpageRow.DetailHref = \"/detail?\" + detailQuery.Encode()\n")
+		b.WriteString("\t\t}\n")
+	}
 	b.WriteString("\t\tanswers, reasons := evaluate(recordOf(row))\n")
 	b.WriteString("\t\tfor _, rule := range screenRules {\n")
 	b.WriteString("\t\t\tstate := answers[rule]\n")
@@ -329,6 +541,9 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	b.WriteString("\t\t\t}\n")
 	b.WriteString("\t\t}\n")
 	b.WriteString("\t\tdata.Rows = append(data.Rows, pageRow)\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tif selectedToken != \"\" && !matchedSelection {\n")
+	b.WriteString("\t\tdata.SelectedMissing = true\n")
 	b.WriteString("\t}\n")
 	hasRelationRules := false
 	for _, rule := range rules {
@@ -346,6 +561,109 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule) {
 	}
 	b.WriteString("\tw.Header().Set(\"Content-Type\", \"text/html; charset=utf-8\")\n")
 	b.WriteString("\tif err := screenTemplate.Execute(w, data); err != nil {\n")
+	b.WriteString("\t\thttp.Error(w, err.Error(), http.StatusInternalServerError)\n")
+	b.WriteString("\t}\n")
+	b.WriteString("}\n\n")
+}
+
+// writeIdentityHandler emits the read-only JSON route that returns each row's
+// business key and selected typed values. A caller can take the key and a
+// version attribute from this response instead of reading the display position
+// or an HTML cell. The response carries no write operation and no answer about
+// whether an operation may run.
+func writeIdentityHandler(b *bytes.Buffer, reader *Reader) {
+	b.WriteString("// identityValue is one typed Attribute value in the read result.\n")
+	b.WriteString("type identityValue struct {\n")
+	b.WriteString("\tAttribute string  `json:\"attribute\"`\n")
+	b.WriteString("\tValue     *string `json:\"value\"`\n")
+	b.WriteString("}\n\n")
+	b.WriteString("// identityRow is one read row: its display position, its typed key and\n")
+	b.WriteString("// every typed value the Query selected. Position is not the key.\n")
+	b.WriteString("type identityRow struct {\n")
+	b.WriteString("\tPosition string          `json:\"position\"`\n")
+	b.WriteString("\tKey      []identityValue `json:\"key\"`\n")
+	b.WriteString("\tValues   []identityValue `json:\"values\"`\n")
+	b.WriteString("}\n\n")
+	b.WriteString("// identityResult is the read-only typed row projection.\n")
+	b.WriteString("type identityResult struct {\n")
+	b.WriteString("\tReader        string          `json:\"reader\"`\n")
+	b.WriteString("\tQuery         string          `json:\"query\"`\n")
+	b.WriteString("\tKeyAttributes []string        `json:\"keyAttributes\"`\n")
+	b.WriteString("\tCoverage      string          `json:\"coverage\"`\n")
+	b.WriteString("\tCoverageWhy   string          `json:\"coverageWhy\"`\n")
+	b.WriteString("\tRowCount      int             `json:\"rowCount\"`\n")
+	b.WriteString("\tRows          []identityRow   `json:\"rows\"`\n")
+	b.WriteString("}\n\n")
+	b.WriteString("// identityHandler answers GET /identity with the typed keys and selected\n")
+	b.WriteString("// values of the rows the declared SQL read. It never runs a write and\n")
+	b.WriteString("// never decides whether any operation is available.\n")
+	b.WriteString("func identityHandler(w http.ResponseWriter, r *http.Request) {\n")
+	b.WriteString("\tif r.Method != http.MethodGet {\n")
+	b.WriteString("\t\thttp.Error(w, \"use GET with the declared inputs as query parameters\", http.StatusMethodNotAllowed)\n")
+	b.WriteString("\t\treturn\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tvalues := map[string]any{}\n")
+	b.WriteString("\tfor _, parameter := range readerInputs {\n")
+	b.WriteString("\t\tif given, ok := r.URL.Query()[parameter]; ok && len(given) != 0 {\n")
+	b.WriteString("\t\t\tvalues[parameter] = given[len(given)-1]\n")
+	b.WriteString("\t\t}\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tnullable := map[string]bool{\n")
+	for _, input := range reader.Inputs {
+		if input.Nullable {
+			fmt.Fprintf(b, "\t\t%s: true,\n", quote(input.Parameter))
+		}
+	}
+	b.WriteString("\t}\n")
+	b.WriteString("\tvar missing []string\n")
+	b.WriteString("\tfor _, parameter := range readerInputs {\n")
+	b.WriteString("\t\tif nullable[parameter] {\n")
+	b.WriteString("\t\t\tcontinue\n")
+	b.WriteString("\t\t}\n")
+	b.WriteString("\t\tif _, given := values[parameter]; !given {\n")
+	b.WriteString("\t\t\tmissing = append(missing, parameter)\n")
+	b.WriteString("\t\t}\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tif len(missing) != 0 {\n")
+	b.WriteString("\t\thttp.Error(w, \"the identity read needs these inputs as query parameters: \"+strings.Join(missing, \", \"), http.StatusBadRequest)\n")
+	b.WriteString("\t\treturn\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)\n")
+	b.WriteString("\tdefer cancel()\n")
+	b.WriteString("\tdb, err := openReader(ctx)\n")
+	b.WriteString("\tif err != nil {\n")
+	b.WriteString("\t\thttp.Error(w, err.Error(), http.StatusServiceUnavailable)\n")
+	b.WriteString("\t\treturn\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tdefer db.Close()\n")
+	b.WriteString("\treading, err := readRows(ctx, db, values, nullable)\n")
+	b.WriteString("\tif err != nil {\n")
+	b.WriteString("\t\thttp.Error(w, err.Error(), http.StatusBadGateway)\n")
+	b.WriteString("\t\treturn\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tresult := identityResult{\n")
+	b.WriteString("\t\tReader:        readerID,\n")
+	b.WriteString("\t\tQuery:         " + quote(reader.Query) + ",\n")
+	b.WriteString("\t\tKeyAttributes: screenKeyAttributes,\n")
+	b.WriteString("\t\tCoverage:      reading.Coverage,\n")
+	b.WriteString("\t\tCoverageWhy:   reading.Why,\n")
+	b.WriteString("\t\tRowCount:      len(reading.Rows),\n")
+	b.WriteString("\t\tRows:          make([]identityRow, 0, len(reading.Rows)),\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tfor index, row := range reading.Rows {\n")
+	b.WriteString("\t\tpageRow := identityRow{Position: strconv.Itoa(index + 1),\n")
+	b.WriteString("\t\t\tKey: make([]identityValue, 0, len(screenKeyAttributes)),\n")
+	b.WriteString("\t\t\tValues: make([]identityValue, 0, len(screenProjectionAttributes))}\n")
+	b.WriteString("\t\tfor _, attribute := range screenKeyAttributes {\n")
+	b.WriteString("\t\t\tpageRow.Key = append(pageRow.Key, identityValue{Attribute: attribute, Value: row[attribute]})\n")
+	b.WriteString("\t\t}\n")
+	b.WriteString("\t\tfor _, attribute := range screenProjectionAttributes {\n")
+	b.WriteString("\t\t\tpageRow.Values = append(pageRow.Values, identityValue{Attribute: attribute, Value: row[attribute]})\n")
+	b.WriteString("\t\t}\n")
+	b.WriteString("\t\tresult.Rows = append(result.Rows, pageRow)\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tw.Header().Set(\"Content-Type\", \"application/json; charset=utf-8\")\n")
+	b.WriteString("\tif err := json.NewEncoder(w).Encode(result); err != nil {\n")
 	b.WriteString("\t\thttp.Error(w, err.Error(), http.StatusInternalServerError)\n")
 	b.WriteString("\t}\n")
 	b.WriteString("}\n\n")

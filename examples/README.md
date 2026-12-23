@@ -24,7 +24,7 @@
 | 12 | [最初の外部接続を宣言する例](first-integration/README.md) | Goだけ | `effect-rule` が「何を・いつ・どの能力を介して」起こすかを宣言し、`integration-surface` がそれを読む。同じトリガに2つの規則が並ぶこと、**宛先・認証・再試行・冪等キー・配信確認は `not-derived`** であることを確かめる。**外部へは何も送らない** |
 | 13 | [決定表を書いて当てる](decision-table/README.md) | Goだけ | 業務の判断を決定表として書き、`decisions` で一覧し、`validate` で重複・抜けを確かめ、`decide` で一枚の記録に当てる。範囲を書き間違えたときに`DECISION_OVERLAP`が名指しされることも見る |
 | 14 | [規程ガバナンス（regulation-governance）の意味モデル](regulation-governance/README.md) | Go（モデルと決定表）と PostgreSQL（実DB受入） | 組織規程・条項・業務方針・内部統制・適用範囲・期限付き例外・承認をData・Rule・決定表で書く。`validate` が規則の例を照合し、`decide` が「期限切れの例外は義務を覆わない」ことを表の行で示す。`tei view -environment` は実PostgreSQLの例外14件を読み、行別規則と2つの決定表の行・答えを独立Expectedと照合する。**実承認権限・実署名は範囲外** |
-| 15 | [宣言の対応関係を試す](declaration-correspondence/README.md) | Goだけ | 意味の宣言と保存の宣言が**同じ事実を別々に述べて食い違える**二つの形——必須の意味と NULL を註す列、関係の \on-delete\ と外部キーの方針——を \alidate\ の警告で確かめる。運搬された宣言は警告しないことも同じ Workspace で見る |
+| 15 | [宣言の対応関係を試す](declaration-correspondence/README.md) | Goだけ | 意味の宣言と保存の宣言が**同じ事実を別々に述べて食い違える**二つの形——必須の意味と NULL を註す列、関係の `on-delete` と外部キーの方針——を `validate` の警告で確かめる。運搬された宣言は警告しないことも同じ Workspace で見る |
 | 17 | [同じ車の予約は重ならない（レンタル車両）](rental-fleet/README.md) | Goだけ | **関係規則**を運ぶ最初の出荷例。`Booking` と `Vehicle` の二つの `Data` に**二つの関係規則**——期間の重なり（no-overlap、`for each` で比べる単位を車に決める）と予約番号の一意（relation-unique）——を置き、同じ関係を別の問いで判定する。manifest の `limits:`（`overlapMaxRows`・`uniqueMaxKeys`）が関係を覚える固定配列の大きさになる。生成した束縛は Cortex-M0+・AVR・ESP32・ROS 2 で場面どおりに答える |
 | 16 | [保留した出荷には理由を書く（出荷デスク）](dispatch-reasons/README.md) | Goだけ | `Data` 一つと **required-if** 規則一本だけの最小の作業領域。引き金を真偽値の旗ではなく**在り方（値の有無）**で書き、`validate` が規則の例の表を評価器に当てて照合する。同じ規則が Cortex-M0+ の命令列でも例の表どおりに答える |
 | 15 | [非機能要件からのインフラ構成](infrastructure-composition/README.md) | Goだけ | 固定した非機能要件シートから、対象（AWS・GCP・オンプレミス）別の構成案と構成図、CloudFormation・Terraform・CDKの骨格を作り、既存資産を読み戻す。判定は宣言表に基づき**測定ではない**。生成は配備ではなく、取り込みは権威の移転ではない |
@@ -34,6 +34,7 @@
 | 20 | [公開契約として遠隔に問い合わせる（remote-supply）](remote-supply/README.md) | Goと出荷CLI・実HTTP | 業務Operation（capability＋command pattern＋`bind http-api`＋environmentのsecret）から `operation-api` が経路・型・security方式名を導出し、その公開文書を `external-contract` が取込み、`external-call` が実HTTPで送出・照会・再実行をjournalで判定する。`tools/reference-remote-supply` は**公開文書だけ**を見る供給側の実装。`composition` の同一契約をlocal実装と遠隔実装で満たす対比も試験で固定。**2xxは外部効果の証拠ではない。単位・期間・相手先の業務意味は文書が述べない** |
 | 21 | [標準業務部品を意味で合成する](standard-component-composition/README.md) | Goだけ | 項目群のData scope、同一部品・部品間のalias（1属性を共有）、`requires`による部品間接続、機能が名指すCapability/Pattern/Validationの合成を`tei standard-bindings`で読み、診断0件・`resolved`と`partial`・補完候補を確かめる。**実Plugin・実DB・認証・Effect・呼出しは未確認** |
 | 22 | [要求を満たせない実行環境では計画が段の手前で止まる（guarded-detail-plan）](guarded-detail-plan/README.md) | Goだけ | 能力が `detailGuard digest`・`receipt required` を**束縛への要求**として宣言し、`tei run-plan` が満たせない実行環境では開始しないと述べ、停止位置と満たせない宣言を名指す。**要求を満たす側の実行・実DB・認可は範囲外** |
+| 23 | [通常の cron から計画を起動する（cron-run-plan）](cron-run-plan/README.md) | Goだけ | 起動は Host・cron、実行の同定と記録はTEIという分担を示す。同じ会計月を指定すると、完了済みの run key は別の日付でも拒否される。別の会計月なら別の run key になる。**preflight のみ。実行・排他・期限・休日・catch-upは範囲外** |
 
 ## 投影コマンドを実演する例
 
