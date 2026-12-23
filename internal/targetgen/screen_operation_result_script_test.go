@@ -123,7 +123,7 @@ func TestGeneratedScreenOperationResultClassificationMatchesTheAdapterVocabulary
 		{name: "rejected guard expectation conflict", answer: screenOperationJSAnswer{Status: "rejected", Code: "TRANSITION_GUARD_EXPECTATION_CONFLICT"}, want: knownRejection},
 		{name: "rejected invalid request", answer: screenOperationJSAnswer{Status: "rejected", Code: "INVALID_REQUEST"}, want: knownRejection},
 		{name: "rejected stale workspace", answer: screenOperationJSAnswer{Status: "rejected", Code: "STALE_WORKSPACE_REVISION", Conflict: "workspace-revision"}, want: knownRejection},
-		{name: "rejected without code", answer: screenOperationJSAnswer{Status: "rejected"}, want: knownRejection},
+		{name: "rejected without code", answer: screenOperationJSAnswer{Status: "rejected"}, want: unknown},
 		{name: "unknown status", answer: screenOperationJSAnswer{Status: "unknown", Code: "HOST_OUTCOME_UNKNOWN"}, want: unknown},
 		{name: "unrecognised status is unknown", answer: screenOperationJSAnswer{Status: "something-new"}, want: unknown},
 		{name: "applied with code is unknown", answer: screenOperationJSAnswer{Status: "applied", Code: "SOMETHING"}, want: unknown},
@@ -168,6 +168,72 @@ func TestGeneratedScreenOperationResultClassificationMatchesTheAdapterVocabulary
 		}
 		if len(g.NextAction) == 0 {
 			t.Fatalf("%s: classified view has no next action", tc.name)
+		}
+	}
+}
+
+// The shared, hand-written table of answers, including fields that are not
+// strings, run through the script the generated screen carries.
+func TestGeneratedScreenOperationResultMatchesTheSharedAnswerTable(t *testing.T) {
+	const wantRows = 201
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not available; generated screen script classification was not observed")
+	}
+	raw, err := os.ReadFile(filepath.Join("..", "..", "tools", "reference-operation-result-display", "testdata", "declared_update_answers.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []struct {
+		Name     string          `json:"name"`
+		Answer   json.RawMessage `json:"answer"`
+		Category string          `json:"category"`
+		Write    string          `json:"write"`
+	}
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != wantRows {
+		t.Fatalf("the table has %d rows, want %d", len(rows), wantRows)
+	}
+	scriptPath := filepath.Join(t.TempDir(), "screen_operation_result.js")
+	if err := os.WriteFile(scriptPath, []byte(screenOperationResultScriptForTest(t)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var inputs []map[string]any
+	for _, rereadFailed := range []bool{false, true} {
+		for _, row := range rows {
+			inputs = append(inputs, map[string]any{"answer": row.Answer, "rereadFailed": rereadFailed})
+		}
+	}
+	input, err := json.Marshal(inputs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command(node, filepath.Join("testdata", "screen_operation_result_harness.mjs"), scriptPath)
+	command.Stdin = bytes.NewReader(input)
+	var out, stderr bytes.Buffer
+	command.Stdout = &out
+	command.Stderr = &stderr
+	if err := command.Run(); err != nil {
+		t.Fatalf("Node could not run the generated screen script: %v\n%s", err, stderr.String())
+	}
+	var got []screenOperationJSView
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatalf("Node output is not the classified views: %v\n%s", err, out.String())
+	}
+	if len(got) != len(inputs) {
+		t.Fatalf("got %d views, want %d", len(got), len(inputs))
+	}
+	for i, view := range got {
+		row, rereadFailed := rows[i%len(rows)], i >= len(rows)
+		category := row.Category
+		if rereadFailed && category == "confirmed" {
+			category = "confirmed-reread-failed"
+		}
+		if view.Category != category || view.Write != row.Write || view.ResendAllowed {
+			t.Errorf("%s (rereadFailed=%t): category=%s write=%s resendAllowed=%t, want %s %s false",
+				row.Name, rereadFailed, view.Category, view.Write, view.ResendAllowed, category, row.Write)
 		}
 	}
 }

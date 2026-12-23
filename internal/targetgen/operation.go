@@ -299,13 +299,23 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer response.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	raw, err := io.ReadAll(io.LimitReader(response.Body, 1<<20+1))
 	if err != nil {
 		answer(w, http.StatusBadGateway, unknown)
 		return
 	}
 	var host200 operationAnswer
-	parsed := json.Unmarshal(raw, &host200) == nil && (host200.Status == "applied" || host200.Status == "rejected" || host200.Status == "unknown")
+	parsed := len(raw) <= 1<<20 && json.Unmarshal(raw, &host200) == nil && (host200.Status == "applied" || host200.Status == "rejected" || host200.Status == "unknown")
+	// A body that starts as a JSON object is an attempted operation answer
+	// unless it is one complete object without a status. An attempt that cannot
+	// be read does not establish that nothing was written.
+	attempted := false
+	if text := bytes.TrimSpace(raw); bytes.HasPrefix(text, []byte("{")) {
+		var fields map[string]json.RawMessage
+		broken := len(raw) > 1<<20 || json.Unmarshal(text, &fields) != nil
+		_, statesStatus := fields["status"]
+		attempted = broken || statesStatus
+	}
 	switch {
 	case parsed && host200.Status == "applied" && response.StatusCode == http.StatusOK:
 		answer(w, http.StatusOK, host200)
@@ -313,7 +323,7 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 		answer(w, response.StatusCode, host200)
 	case parsed && host200.Status == "unknown":
 		answer(w, http.StatusBadGateway, host200)
-	case !parsed && response.StatusCode >= 400 && response.StatusCode < 500:
+	case !parsed && !attempted && response.StatusCode >= 400 && response.StatusCode < 500:
 		// The Host refused before running the change (session, CSRF, route or
 		// authorization): nothing was written.
 		answer(w, response.StatusCode, operationAnswer{Status: "rejected", Code: "HOST_REFUSED", Message: strings.TrimSpace(string(raw))})
