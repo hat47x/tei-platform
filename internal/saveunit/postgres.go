@@ -500,11 +500,21 @@ func (t *PostgresTransaction) Rollback(_ context.Context) error {
 }
 
 // UnitOfWork returns the transaction factory a Saver uses with this store.
-func (s *PostgresStore) UnitOfWork() UnitOfWorkTx {
+func (s *PostgresStore) UnitOfWork() UnitOfWorkTx { return s.UnitOfWorkConfirmedBy(nil) }
+
+// UnitOfWorkConfirmedBy is UnitOfWork with a check that runs first in every
+// transaction it starts. A check error rolls back before anything is written.
+func (s *PostgresStore) UnitOfWorkConfirmedBy(confirm func(context.Context, *sql.Tx) error) UnitOfWorkTx {
 	return UnitOfWorkTx{Start: func(ctx context.Context) (Transaction, error) {
 		tx, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
 			return nil, err
+		}
+		if confirm != nil {
+			if err := confirm(ctx, tx); err != nil {
+				_ = tx.Rollback()
+				return nil, err
+			}
 		}
 		return &PostgresTransaction{tx: tx}, nil
 	}}

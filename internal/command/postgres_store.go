@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"sort"
@@ -43,6 +44,10 @@ type PostgresDataExecutor struct {
 	// inputs and are compared in the same UPDATE as the row key, source state
 	// and business version. A caller cannot state them.
 	ScopeValues map[core.CanonicalID]string
+	// ConfirmInTransaction runs first in the transaction that applies the save.
+	// The server uses it to confirm that the granted permission is still current;
+	// an error refuses the save with nothing written.
+	ConfirmInTransaction func(context.Context, *sql.Tx) error
 }
 
 // Execute は要求された宣言効果を一つの保存単位として実DBへ適用する。
@@ -57,7 +62,7 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	if capability.Effect == nil {
 		return Result{}, fmt.Errorf("capability %s declares no effect", request.Capability)
 	}
-	if len(e.ScopeValues) != 0 && e.Saver != nil {
+	if (len(e.ScopeValues) != 0 || e.ConfirmInTransaction != nil) && e.Saver != nil {
 		// Scope values are enforced by the executor's own PostgreSQL save path.
 		// An explicitly configured Saver can hold another Store whose updates
 		// do not compare ExpectedState, so accepting this wiring could silently
@@ -146,7 +151,7 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	if saver == nil {
 		saver = saveunit.NewSaver(
 			saveunit.WithStore(e.Store),
-			saveunit.WithUnitOfWork(e.Store.UnitOfWork()),
+			saveunit.WithUnitOfWork(e.Store.UnitOfWorkConfirmedBy(e.ConfirmInTransaction)),
 			saveunit.WithWorld(WorldSemantics{World: e.World}),
 		)
 	}
