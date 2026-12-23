@@ -12,7 +12,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {pr: "9348", sha: df1d41658d075403748a7ab63568c4af0fd40ef5}
+          - {pr: "9354", mode: pr, sha: ecf665506cb2ed2c52c22883a40e6686055f437c}
+          - {pr: "9354", mode: base, sha: 70f293aa9cc675cabb2cd4f6ab7138f74a6207d3}
+          - {pr: "9354", mode: merged, sha: ecf665506cb2ed2c52c22883a40e6686055f437c}
     services:
       postgres:
         image: postgres:17.4-alpine
@@ -23,10 +25,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {path: review}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "${{ matrix.sha }}", path: src}
+        with: {ref: "${{ matrix.sha }}", path: src, fetch-depth: 0, filter: "blob:none"}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: src/go.mod, cache-dependency-path: src/go.sum}
       - name: run
         working-directory: src
-        env: {PGPASSWORD: local_fixture_only}
+        env: {PGPASSWORD: local_fixture_only, MODE: "${{ matrix.mode }}", OTHER: 567276068c502b6e145d66ec6d7c83be52d37488}
         run: bash ../review/checks/${{ matrix.pr }}.sh
