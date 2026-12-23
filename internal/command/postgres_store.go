@@ -395,7 +395,7 @@ func postgresEntityChange(world ir.World, effect *semantic.DataEffect, values ma
 			return nil, fmt.Errorf("%s needs the key value of %s to address a row", effect.Data, attribute)
 		}
 		keyAttributeSet[attribute] = true
-		parts = append(parts, saveunit.KeyValue{Attribute: attribute, Value: value})
+		parts = append(parts, saveunit.KeyValue{Attribute: attribute, Value: keySpelling(mapping, attribute, value)})
 	}
 
 	fields := saveunit.PatchSet{}
@@ -672,7 +672,7 @@ func PostgresEffectKey(world ir.World, request Request, effect *semantic.DataEff
 		if !provided {
 			return "", fmt.Errorf("%s needs the key value of %s to address a row", effect.Data, attribute)
 		}
-		parts = append(parts, saveunit.KeyValue{Attribute: attribute, Value: value})
+		parts = append(parts, saveunit.KeyValue{Attribute: attribute, Value: keySpelling(mapping, attribute, value)})
 	}
 	return saveunit.EncodeKey(parts...), nil
 }
@@ -731,6 +731,23 @@ func rowKindOf(row map[string]string) (string, bool, error) {
 	}
 }
 
+// keySpelling gives one stored key value one spelling. An int64 column holds
+// "1", "01" and "+1" as the same row, so a key that kept the caller's spelling
+// would let one save write that row twice and would name it by several
+// authorization resources (#8563). Text keeps every character. A value the
+// column cannot hold is left as it is; the Store refuses it.
+func keySpelling(mapping persistence.Mapping, attribute core.CanonicalID, value string) string {
+	column, mapped := mappedColumnForAttribute(mapping, attribute)
+	if !mapped || column.Storage != persistence.StorageInt64 {
+		return value
+	}
+	number, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return value
+	}
+	return strconv.FormatInt(number, 10)
+}
+
 // postgresRowsToChildren converts the caller's rows into EntityChange children
 // of the parent change. rowsTarget names the detail Data; the persistence
 // mapping and the key attributes come from that declaration.
@@ -755,7 +772,7 @@ func postgresRowsToChildren(world ir.World, parentData, rowsTarget core.Canonica
 
 	children := make([]saveunit.EntityChange, 0, len(rows))
 	for i, row := range rows {
-		change, err := postgresRowToChange(childData, attributes, keyAttributes, row)
+		change, err := postgresRowToChange(childData, mapping, attributes, keyAttributes, row)
 		if err != nil {
 			return nil, fmt.Errorf("row %d: %w", i+1, err)
 		}
@@ -767,7 +784,7 @@ func postgresRowsToChildren(world ir.World, parentData, rowsTarget core.Canonica
 // postgresRowToChange converts one caller row into one EntityChange. Every
 // field name must be a local name of the child Data's attributes; a name
 // outside the meaning is refused, not silently dropped.
-func postgresRowToChange(data core.CanonicalID, attributes map[core.CanonicalID]semantic.Attribute, keyAttributes []core.CanonicalID, row map[string]string) (*saveunit.EntityChange, error) {
+func postgresRowToChange(data core.CanonicalID, mapping persistence.Mapping, attributes map[core.CanonicalID]semantic.Attribute, keyAttributes []core.CanonicalID, row map[string]string) (*saveunit.EntityChange, error) {
 	kindName, _, err := rowKindOf(row)
 	if err != nil {
 		return nil, err
@@ -796,7 +813,7 @@ func postgresRowToChange(data core.CanonicalID, attributes map[core.CanonicalID]
 		if !provided {
 			return nil, fmt.Errorf("%s needs the key value of %s to address a row", data, attribute)
 		}
-		parts = append(parts, saveunit.KeyValue{Attribute: attribute, Value: value})
+		parts = append(parts, saveunit.KeyValue{Attribute: attribute, Value: keySpelling(mapping, attribute, value)})
 	}
 	key := saveunit.EncodeKey(parts...)
 
