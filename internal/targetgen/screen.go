@@ -297,35 +297,45 @@ function screenOperationRefreshFromReread(html, form, seq, target) {
   try { fresh = new DOMParser().parseFromString(html, "text/html"); } catch (error) { return "unavailable"; }
   if (!fresh) { return "unavailable"; }
   var currentRows = document.querySelector("[data-screen-rows]");
-  var freshRows = fresh.querySelector("[data-screen-rows]");
+  var freshRows = fresh.querySelector("[data-screen-rows]") || fresh.querySelector("p.empty");
   var currentSelected = document.querySelector("[data-screen-selected]");
-  var freshSelected = fresh.querySelector("[data-screen-selected]");
+  // A saved row can leave the list's own condition. The fresh page then says
+  // so instead of showing the row; that is a successful reread as well.
+  var freshSelected = fresh.querySelector("[data-screen-selected]") || fresh.querySelector(".selected-missing");
   if (!currentRows || !freshRows || !currentSelected || !freshSelected) { return "unavailable"; }
-  var freshForm = null;
-  var freshForms = fresh.querySelectorAll("form.operation");
-  for (var i = 0; i < freshForms.length; i++) {
-    if (freshForms[i].getAttribute("data-operation-id") === form.getAttribute("data-operation-id")) {
-      freshForm = freshForms[i];
-      break;
-    }
-  }
-  if (!freshForm) { return "unavailable"; }
-  var freshBody = freshForm.getAttribute("data-body");
-  var freshInputs = freshForm.querySelectorAll("input[name]");
-  var freshValues = {};
-  for (var j = 0; j < freshInputs.length; j++) {
-    freshValues[freshInputs[j].getAttribute("name")] = freshInputs[j].value;
-  }
+  var freshForms = {};
+  fresh.querySelectorAll("form.operation").forEach(function(item) {
+    freshForms[item.getAttribute("data-operation-id")] = item;
+  });
+  if (fresh.querySelector("[data-screen-selected]") && !freshForms[form.getAttribute("data-operation-id")]) { return "unavailable"; }
   currentSelected.replaceWith(document.importNode(freshSelected, true));
-  currentRows.innerHTML = freshRows.innerHTML;
-  form.setAttribute("data-body", freshBody);
-  var currentInputs = form.querySelectorAll("input[name]");
-  for (var k = 0; k < currentInputs.length; k++) {
-    var name = currentInputs[k].getAttribute("name");
-    if (Object.prototype.hasOwnProperty.call(freshValues, name)) {
-      currentInputs[k].value = freshValues[name];
-    }
+  if (freshRows.hasAttribute("data-screen-rows")) {
+    currentRows.innerHTML = freshRows.innerHTML;
+  } else {
+    currentRows.replaceChildren(document.importNode(freshRows, true));
   }
+  // Every operation offered for this row carries the displayed version, so all
+  // of them follow the new display. An input somebody has already changed
+  // keeps its old material: the Host then refuses it instead of overwriting a
+  // value that person has not seen. An operation the fresh page no longer
+  // offers cannot be sent from here.
+  document.querySelectorAll("form.operation").forEach(function(item) {
+    var freshForm = freshForms[item.getAttribute("data-operation-id")];
+    if (!freshForm) {
+      item.querySelector('button[type="submit"]').disabled = true;
+      return;
+    }
+    var inputs = Array.from(item.querySelectorAll("input[name]"));
+    if (item !== form && inputs.some(function(input) { return input.value !== input.defaultValue; })) { return; }
+    item.setAttribute("data-body", freshForm.getAttribute("data-body"));
+    inputs.forEach(function(input) {
+      freshForm.querySelectorAll("input[name]").forEach(function(freshInput) {
+        if (freshInput.getAttribute("name") !== input.getAttribute("name")) { return; }
+        input.defaultValue = freshInput.value;
+        input.value = freshInput.value;
+      });
+    });
+  });
   return "applied";
 }
 
