@@ -79,6 +79,10 @@ type hostWorld struct {
 	// LoseAcknowledgement makes the executor report an unknown outcome after it
 	// has committed.
 	LoseAcknowledgement *atomic.Bool
+	// CommandAuthorizer is the per-target authorization decision the Invoker
+	// consults. Existing tests leave it allowing every request; the browser
+	// resend test changes it after the first write has committed.
+	CommandAuthorizer *screenOperationRetryAuthorizer
 }
 
 type ackLostExecutor struct {
@@ -127,11 +131,15 @@ func startDeclaredHost(t *testing.T, db *sql.DB, root string) hostWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	world := hostWorld{Revision: revision, Route: route, Reached: &atomic.Int64{}, RevokeEditorLink: &atomic.Bool{}, LoseAcknowledgement: &atomic.Bool{}}
+	world := hostWorld{
+		Revision: revision, Route: route, Reached: &atomic.Int64{},
+		RevokeEditorLink: &atomic.Bool{}, LoseAcknowledgement: &atomic.Bool{},
+		CommandAuthorizer: &screenOperationRetryAuthorizer{},
+	}
 	invoker := command.Invoker{
 		World:        loaded.World,
 		Executor:     ackLostExecutor{inner: command.PostgresDataExecutor{World: loaded.World, Store: store}, lose: world.LoseAcknowledgement},
-		Authorizer:   command.ReferenceAuthorizer{},
+		Authorizer:   world.CommandAuthorizer,
 		DurableStore: true,
 	}
 
