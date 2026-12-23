@@ -68,3 +68,18 @@ HTTP の欠落/重複/別 Principal、アカウント切替、logout、期限、
 `internal/targetgen/testdata/screen_operation_bff_browser.mjs` は
 `extraHTTPHeaders` と `addCookies` を使いません。route の使用は token 配信口を 503 にする負例だけです。
 token は HTML や URL に埋め込まず、応答本文の token 配信 JSON だけで返します。
+
+## 他の Workspace / Host 設定へ適用する条件
+
+- BFF のコードに order_entry / sales / 特定 header などの例固有値はありません。配備設定として、
+  `Upstream`（生成アプリ origin）、`VerifyToken`（Host と同じ provider/issuer/client/key）、
+  `PrincipalID`（Host と同じ写像）、`CSRF.Key`（Host の `csrfKey` を base64url 復号した同じバイト列）、
+  `IdentityHeader`（Host の `session.headerName`）を渡します。Host が既定の cookie 名・path・purpose・
+  header 名以外を使う場合は `CSRF` の対応値も一致させます。
+- ブラウザから到達できる BFF の URL は HTTPS にします（Secure と `__Host-` cookie のため）。
+  Host / 生成アプリは内部だけに置き、ブラウザは BFF の外部 origin へだけ接続します。
+- BFF は login 画面も OIDC 開始も提供しません。参照では、別 origin の合成 IdP が
+  `POST /_bff/login` のフォームに署名済み `id_token` と `return_to` を渡します。
+  複数コンテキストは別 cookie jar とし、それぞれ同じ login 経路を使います（BFF のメモリ session は共存できます）。
+- BFF が proxy HTML へ marker を入れるため、生成アプリはこの `screen.go` 変更を含む `targetgen` で
+  通常生成し直す必要があります。Host と保存実装は再生成の対象ではありません。
