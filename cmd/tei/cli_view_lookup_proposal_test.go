@@ -5,8 +5,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"html"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -181,6 +183,180 @@ func TestLookupProposalPageNeedsTheWholeKey(t *testing.T) {
 	// The browser drops a line break from the read-only key and would submit another key.
 	if _, err := writeLookupProposalHTML(&page, world, proposal, map[string]string{"sale.order.customer_id": "C\n1"}, nil); err == nil || page.Len() != 0 {
 		t.Fatalf("a key the page cannot hold was shown: err=%v page=%s", err, page.String())
+	}
+}
+
+func TestSplitTypedItemsKeepsEveryItemThatIsNoKey(t *testing.T) {
+	world := loadReferenceFixture(t, lookupOutputFixture(t)).World
+	keys, typed := splitTypedItems(world, "sale_entry", "sale_entry.order_record", map[string]string{
+		"sale.order.customer_id": "C-1", "sale.order.order_id": "O-1", "sale.order.ship_address": "", "sale.order.ship_phone": "090", "sale.order.unknown": "x",
+	})
+	// A name the page does not have is left with the keys, so the read refuses it.
+	if len(keys) != 2 || keys["sale.order.customer_id"] != "C-1" || keys["sale.order.unknown"] != "x" {
+		t.Errorf("keys=%v", keys)
+	}
+	if address, kept := typed["sale.order.ship_address"]; len(typed) != 3 || typed["sale.order.order_id"] != "O-1" || typed["sale.order.ship_phone"] != "090" || !kept || address != "" {
+		t.Errorf("typed=%v", typed)
+	}
+}
+
+// orderEntryFixture adds the existing create command to the entry page, each
+// input bound to the item it takes its value from.
+func orderEntryFixture(t *testing.T) string {
+	t.Helper()
+	root := lookupOutputFixture(t)
+	order := filepath.Join(root, "semantic", "sale", "order.tei")
+	text, err := os.ReadFile(order)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text = append(text, "\ncapability create_order {\n    input order_id std.identifier\n    input customer_id sale.customer_id\n    input ship_postal std.code\n    input ship_phone std.code\n    input ship_address std.text\n    outcome created sale.order\n    effect create sale.order\n}\n"...)
+	if err := os.WriteFile(order, text, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	replaceInFixture(t, filepath.Join(root, "applications", "sale_entry", "patterns", "order-record.tei"), "        item sale.order.ship_address\n",
+		"        item sale.order.ship_address\n        command sale.create_order {\n            input order_id sale.order.order_id\n            input customer_id sale.order.customer_id\n            input ship_postal sale.order.ship_postal\n            input ship_phone sale.order.ship_phone\n            input ship_address sale.order.ship_address\n        }\n")
+	return root
+}
+
+// The values reach the declared command without a database, too.
+func TestEntryPageValuesReachTheDeclaredCommand(t *testing.T) {
+	root := orderEntryFixture(t)
+	world := loadReferenceFixture(t, root).World
+	proposal := lookupProposal{Application: "sale_entry", Pattern: "sale_entry.order_record", RowCount: 1, Items: []lookupProposalItem{
+		{Item: "sale.order.ship_postal", SourceAttribute: "sale.customer.postal_code", State: lookupValue, Value: "100-0001"}}}
+	keys, typed := splitTypedItems(world, "sale_entry", "sale_entry.order_record", map[string]string{"sale.order.customer_id": "C-1", "sale.order.order_id": "O<1>", "sale.order.ship_address": ""})
+	var page bytes.Buffer
+	if _, err := writeLookupProposalHTML(&page, world, proposal, keys, typed); err != nil {
+		t.Fatal(err)
+	}
+	code, out := confirmEntryPage(t, root, page.String(), "-reference-store")
+	var report struct {
+		Result struct {
+			Plan struct {
+				Inputs []struct{ Name, Value string } `json:"inputs"`
+			} `json:"plan"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(out), &report); err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v out=%s", code, err, out)
+	}
+	want := map[string]string{"order_id": "O<1>", "customer_id": "C-1", "ship_postal": "100-0001", "ship_phone": "", "ship_address": ""}
+	if len(report.Result.Plan.Inputs) != len(want) {
+		t.Fatalf("inputs=%+v", report.Result.Plan.Inputs)
+	}
+	for _, input := range report.Result.Plan.Inputs {
+		if value, named := want[input.Name]; !named || input.Value != value {
+			t.Errorf("%s=%q, want %q", input.Name, input.Value, value)
+		}
+	}
+}
+
+var entryField = regexp.MustCompile(`<input id="[^"]*" name="([^"]*)" type="[^"]*" value="([^"]*)"`)
+
+// confirmEntryPage sends exactly the values the page shows, through the bindings
+// the Pattern declares, to the explicit command.
+func confirmEntryPage(t *testing.T, root, page string, flags ...string) (int, string) {
+	t.Helper()
+	shown := map[core.CanonicalID]string{}
+	for _, field := range entryField.FindAllStringSubmatch(page, -1) {
+		shown[core.CanonicalID(field[1])] = html.UnescapeString(field[2])
+	}
+	args := append([]string{"-workspace", root, "-application", "sale_entry", "-pattern", "sale_entry.order_record", "-command", "sale.create_order", "-execute", "-format", "json"}, flags...)
+	for _, pattern := range loadReferenceFixture(t, root).World.Applications[0].Patterns {
+		if pattern.ID != "sale_entry.order_record" {
+			continue
+		}
+		for _, input := range pattern.Interaction.Commands[0].Inputs {
+			value, found := shown[input.Attribute]
+			if !found {
+				t.Fatalf("the page shows no %s: %s", input.Attribute, page)
+			}
+			args = append(args, "-input", input.Name+"="+value)
+		}
+	}
+	var out bytes.Buffer
+	code, _ := runViewCommand(args, &out)
+	return code, out.String()
+}
+
+// checkEntryConfirmOnRealPostgreSQL follows one entry to the end: select, propose,
+// type, select another row, confirm. Only the confirmation writes.
+func checkEntryConfirmOnRealPostgreSQL(t *testing.T, db *sql.DB, dsn string, digest func() string) {
+	t.Setenv("TEI_COMMAND_STORE_PG_DSN", dsn)
+	exec := func(statement string) {
+		t.Helper()
+		if _, err := db.ExecContext(context.Background(), statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("DROP TABLE IF EXISTS public.orders")
+	exec("CREATE TABLE public.orders (order_id varchar PRIMARY KEY, customer_id varchar NOT NULL, ship_postal varchar, ship_phone varchar, ship_address varchar)")
+	defer func() { _, _ = db.Exec("DROP TABLE IF EXISTS public.orders") }()
+	orders := func() string {
+		t.Helper()
+		var out string
+		if err := db.QueryRowContext(context.Background(), "SELECT coalesce(json_agg(o ORDER BY order_id)::text, '') FROM public.orders o").Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	root, before := orderEntryFixture(t), digest()
+	const address = ` 1-2 <"北">&'=x `
+	typed := []string{"sale.order.order_id=O-1", "sale.order.ship_address=" + address, "sale.order.ship_phone="}
+	var page string
+	for key, postal := range map[string]string{"C-1": "100-0001", "C-2": "200-0002"} {
+		code, drawn, err := viewLookupProposal(root, "html", append(typed, "sale.order.customer_id="+key)...)
+		if code != 0 {
+			t.Fatalf("%s: code=%d err=%v page=%s", key, code, err, drawn)
+		}
+		for name, want := range map[string]string{"order_id": "O-1", "customer_id": key, "ship_postal": postal, "ship_phone": "", "ship_address": address} {
+			if !strings.Contains(drawn, `name="sale.order.`+name+`" type="text" value="`+html.EscapeString(want)+`"`) {
+				t.Errorf("%s: %s is not %q in %s", key, name, want, drawn)
+			}
+		}
+		if key == "C-2" {
+			page = drawn
+		}
+	}
+	// A read that fails or names no page item answers with no page to confirm.
+	for label, inputs := range map[string][]string{
+		"no such customer": append([]string{"sale.order.customer_id=C-9"}, typed...),
+		"no key":           typed,
+		"unknown item":     append([]string{"sale.order.customer_id=C-2", "sale.order.unknown=x"}, typed...),
+	} {
+		if code, out, _ := viewLookupProposal(root, "html", inputs...); code == 0 || strings.Contains(out, "<input") {
+			t.Errorf("%s: code=%d out=%s", label, code, out)
+		}
+	}
+	if digest() != before || orders() != "" {
+		t.Fatal("something was written before the confirmation")
+	}
+	if code, out := confirmEntryPage(t, root, page, "-postgres-store", "-allow-capability", "sale.other"); code == 0 || orders() != "" {
+		t.Errorf("an unauthorized confirmation wrote: code=%d out=%s", code, out)
+	}
+	// The customer changes after the page was drawn: the confirmation saves what the page shows.
+	exec("UPDATE public.customers SET postal_code = '999-9999' WHERE customer_id = 'C-2'")
+	defer exec("UPDATE public.customers SET postal_code = '200-0002' WHERE customer_id = 'C-2'")
+	changed := digest()
+	code, out := confirmEntryPage(t, root, page, "-postgres-store")
+	var saved []map[string]any
+	if err := json.Unmarshal([]byte(orders()), &saved); code != 0 || err != nil || len(saved) != 1 {
+		t.Fatalf("code=%d err=%v orders=%s out=%s", code, err, orders(), out)
+	}
+	for name, want := range map[string]string{"order_id": "O-1", "customer_id": "C-2", "ship_postal": "200-0002", "ship_phone": "", "ship_address": address} {
+		if saved[0][name] != want {
+			t.Errorf("%s: saved %#v, the page shows %q", name, saved[0][name], want)
+		}
+	}
+	// The same number again is refused and leaves the first order as it was.
+	first := orders()
+	other := strings.Replace(page, "200-0002", "000-0000", 1)
+	if code, out := confirmEntryPage(t, root, other, "-postgres-store"); code == 0 || orders() != first {
+		t.Errorf("a second confirmation changed the order: code=%d orders=%s out=%s", code, orders(), out)
+	}
+	if digest() != changed {
+		t.Error("the confirmation changed the customer")
 	}
 }
 

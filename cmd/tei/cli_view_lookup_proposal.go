@@ -95,16 +95,7 @@ func selectedLookup(world ir.World, appID core.CanonicalID, order []core.Canonic
 	if len(order) == 1 {
 		return order[0], nil
 	}
-	keys := map[core.CanonicalID][]string{}
-	for _, namespace := range world.Semantics {
-		for _, data := range namespace.Data {
-			for _, relation := range data.Relations {
-				for _, key := range relation.Keys {
-					keys[relation.ID] = append(keys[relation.ID], string(key.SourceAttribute))
-				}
-			}
-		}
-	}
+	keys := relationSourceKeys(world)
 	var named []core.CanonicalID
 	var declared []string
 	for _, app := range world.Applications {
@@ -126,6 +117,21 @@ func selectedLookup(world ir.World, appID core.CanonicalID, order []core.Canonic
 		return "", fmt.Errorf("%w: -input must give exactly the complete key of one lookup that declares outputs; the lookups and their keys are %s; %d match", errViewEnvironmentInput, strings.Join(declared, ", "), len(named))
 	}
 	return named[0], nil
+}
+
+// relationSourceKeys gives, per Relation, the attributes that hold its key on the page's side.
+func relationSourceKeys(world ir.World) map[core.CanonicalID][]string {
+	keys := map[core.CanonicalID][]string{}
+	for _, namespace := range world.Semantics {
+		for _, data := range namespace.Data {
+			for _, relation := range data.Relations {
+				for _, key := range relation.Keys {
+					keys[relation.ID] = append(keys[relation.ID], string(key.SourceAttribute))
+				}
+			}
+		}
+	}
+	return keys
 }
 
 // proposeLookupOutputs refuses a row that does not show the selected key: its
@@ -181,13 +187,35 @@ func writeLookupProposalText(out io.Writer, proposal lookupProposal) (int, error
 	return 0, nil
 }
 
-// splitTypedItems separates the values typed into items that a lookup may fill
-// from the selection keys.
+// splitTypedItems separates the values typed into the page from the selection
+// keys: an item is typed when a lookup may fill it, or when it is no part of the
+// key of a lookup that declares outputs. Any other name stays with the keys, where
+// the read refuses it.
 func splitTypedItems(world ir.World, appID, patternID core.CanonicalID, inputs map[string]string) (keys, typed map[string]string) {
 	keys, typed = map[string]string{}, map[string]string{}
-	_, outputs := lookupOutputs(world, appID, patternID)
+	order, outputs := lookupOutputs(world, appID, patternID)
+	relationKeys := relationSourceKeys(world)
+	var selecting, onPage []string
+	for _, app := range world.Applications {
+		if app.ID != appID {
+			continue
+		}
+		for _, pattern := range app.Patterns {
+			if slices.Contains(order, pattern.ID) {
+				selecting = append(selecting, relationKeys[pattern.Relation]...)
+			}
+			if pattern.ID == patternID && pattern.Interaction != nil {
+				for _, item := range pattern.Interaction.Items {
+					onPage = append(onPage, string(item.Attribute))
+				}
+			}
+		}
+	}
 	for name, value := range inputs {
 		target := keys
+		if slices.Contains(onPage, name) && !slices.Contains(selecting, name) {
+			target = typed
+		}
 		for _, declared := range outputs {
 			if slices.ContainsFunc(declared, func(o application.InteractionLookupOutput) bool { return string(o.Item) == name }) {
 				target = typed
