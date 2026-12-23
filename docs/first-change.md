@@ -501,6 +501,8 @@ printf '移行版の保存先: %s\n' "$migration_demo/workspace/databases/sales-
 - 編集後の作業領域一式。
 - `build.json` の `inputRecordDigest` と `binaryDigest`、`build-closure.json`（Goの版・OS・CPUを含む）、PostgreSQLの版。
 
+**これらは同じ試行の一組として記録する。** 手順0の接続先証拠（`current_database()`、`inet_server_addr()`、`inet_server_port()`）、手順5で起動したアプリのCLI（`-read`）とHTTPの検証結果、その試行の `build.json` の `inputRecordDigest`・`binaryDigest`、`out/build-closure.json` を対応づけて残す。接続先・作業領域・規則を変えて実行し直したら別の試行とし、後から生成し直した値で前の組を補わない。
+
 別のPCの結果と比べるときは、リポジトリのコミットと `inputRecordDigest` の両方を比べる。`inputRecordDigest` は、改行コードまで同じ作業領域と、同じ規則・読取りの指定から生成すると、Goの版やOSが違っても一致する。ただしTEIの版は区別せず、版が違って生成コードが変わっても同じ値になることがある。`binaryDigest` は、Goの版やOSが違うと、同じ候補でも変わる。作業領域がGitの中にある場合は、`-no-checkout` を外すと記録にコミットが入り `inputRecordDigest` も変わるため、指定をそろえる。
 
 ## 補足　この作業領域に、まだ届いていない宣言がある
