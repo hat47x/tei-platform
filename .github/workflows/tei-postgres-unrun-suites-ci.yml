@@ -894,6 +894,18 @@ jobs:
           test -s "$playwright_root/node_modules/playwright-core/index.mjs"
           echo "TEI_GUIDE_PLAYWRIGHT_ROOT=$playwright_root" >> "$GITHUB_ENV"
 
+      - name: 使い捨て枝だけの確認（画面からの取消）
+        shell: bash
+        run: |
+          set -uo pipefail
+          P=./tools/reference-first-web-target; R='^TestGuardedShelfCancelFromTheGeneratedScreenInARealBrowser$'
+          echo "GOFMT:[$(gofmt -l $P)]"; "$TEI_VIEW_BROWSER_BINARY" --version
+          echo '=== PRODUCT'; go test -count=3 -v -timeout 15m $P -run "$R"; echo "PRODUCT_RC=$?"
+          G=$P/declared_transition_guard.go
+          sed -i 's/if decision.Result != validationeval.ResultSatisfied {/if false \&\& decision.Result != validationeval.ResultSatisfied {/' $G; git diff --stat; git diff $G | grep '^[+-]'
+          echo '=== GUARD OFF'; go test -count=1 -v -timeout 10m $P -run "$R"; echo "GUARDOFF_RC=$?"
+          exit 1
+
       - name: 到達点「受注の一変更」の実PostgreSQLから製品CLIまでを検証
         shell: bash
         run: |
