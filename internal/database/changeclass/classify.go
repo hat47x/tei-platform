@@ -279,9 +279,9 @@ func constraintIdentity(change schemadiff.Change) string {
 	case schemadiff.ChangePrimaryKey:
 		switch {
 		case len(change.PrimaryKey) == 0 && len(change.BeforePrimaryKey) > 0:
-			return ConstraintRowCounts{Kind: "primary-key-remove", Table: change.Table}.identity()
+			return ConstraintRowCounts{Kind: "primary-key-remove", Table: change.Table, BeforeColumns: change.BeforePrimaryKey}.identity()
 		case len(change.PrimaryKey) > 0 && len(change.BeforePrimaryKey) > 0:
-			return ConstraintRowCounts{Kind: "primary-key-replace", Table: change.Table, Columns: change.PrimaryKey}.identity()
+			return ConstraintRowCounts{Kind: "primary-key-replace", Table: change.Table, Columns: change.PrimaryKey, BeforeColumns: change.BeforePrimaryKey}.identity()
 		case len(change.PrimaryKey) > 0:
 			return ConstraintRowCounts{Kind: "primary-key", Table: change.Table, Columns: change.PrimaryKey}.identity()
 		}
