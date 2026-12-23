@@ -621,6 +621,94 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 		}
 	})
 
+	t.Run("a failed delete says whether it was refused, failed or unknown", func(t *testing.T) {
+		// 9016 is free to go. 9017 is held by a payment. 9018 is stored twice, and
+		// only one of the two rows has the version the caller read.
+		if _, err := writeDB.ExecContext(ctx, `
+			alter table public.versioned_orders drop constraint versioned_orders_pkey;
+			insert into public.versioned_orders (order_id, status, order_date, payment_instruction, revision) values
+				(9016, 'open', '2026-12-07', null, 4), (9017, 'open', '2026-12-07', null, 4),
+				(9018, 'open', '2026-12-07', null, 4), (9018, 'twin', '2026-12-07', null, 6);
+			`); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _, _ = writeDB.ExecContext(ctx, `drop function if exists public.fail_delete() cascade`) })
+		const now = `create trigger fail_delete before delete on public.versioned_orders for each row execute function public.fail_delete('%s')`
+		const atCommit = `create constraint trigger fail_delete after delete on public.versioned_orders deferrable initially deferred for each row execute function public.fail_delete('%s')`
+		direct := PostgresDataExecutor{World: world, Store: store}
+		denied := direct
+		denied.ConfirmInTransaction = func(context.Context, *sql.Tx, Request) error {
+			return &ExecutionError{Code: "COMMAND_UNAUTHORIZED", Message: "revoked"}
+		}
+		for _, c := range []struct {
+			name, trigger, order, version string
+			executor                      Executor
+			code                          string
+			kind                          failure.Kind
+			retry                         failure.RetryPolicy
+		}{
+			{"stale version", "", "9016", "3", direct, "COMMAND_RESOURCE_CONFLICT", failure.BusinessRejection, failure.NotRetryable},
+			{"no such row", "", "9099", "4", direct, "COMMAND_RESOURCE_CONFLICT", failure.BusinessRejection, failure.NotRetryable},
+			{"no version", "", "9016", "", direct, "INVALID_COMMAND_INPUT", failure.BusinessRejection, failure.NotRetryable},
+			{"denied in the transaction", "", "9016", "4", denied, "COMMAND_UNAUTHORIZED", failure.BusinessRejection, failure.NotRetryable},
+			{"two stored rows", "", "9018", "4", direct, "COMMAND_BUSINESS_DENIED", failure.BusinessRejection, failure.NotRetryable},
+			{"restricted by a reference", "23503", "9017", "4", direct, "COMMAND_BUSINESS_DENIED", failure.BusinessRejection, failure.NotRetryable},
+			{"restricted, as PostgreSQL 18 reports it", "23001", "9017", "4", direct, "COMMAND_BUSINESS_DENIED", failure.BusinessRejection, failure.NotRetryable},
+			{"serialization", "40001", "9016", "4", direct, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.Retryable},
+			{"deadlock", "40P01", "9016", "4", direct, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.Retryable},
+			{"an error nobody classified", "XX000", "9016", "4", direct, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.Retryable},
+			{"reference checked at commit", "commit 23503", "9016", "4", direct, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.LookupFirst},
+			{"written before the conflict", "", "9016", "3", writesFirst{writeDB, direct}, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.Retryable},
+		} {
+			statement := ""
+			if code, commit := strings.CutPrefix(c.trigger, "commit "); commit {
+				statement = fmt.Sprintf(atCommit, code)
+			} else if c.trigger != "" {
+				statement = fmt.Sprintf(now, c.trigger)
+			}
+			if _, err := writeDB.ExecContext(ctx, `drop trigger if exists fail_delete on public.versioned_orders;
+				create or replace function public.fail_delete() returns trigger language plpgsql as $$
+				begin raise exception 'synthetic' using errcode = tg_argv[0]; end $$;`+statement); err != nil {
+				t.Fatal(err)
+			}
+			failing := invoker
+			failing.Executor = c.executor
+			inputs := []string{"order_id", c.order}
+			if c.version != "" {
+				inputs = append(inputs, "expected_version", c.version)
+			}
+			before := allOrders()
+			err := remove(failing, nil, inputs...)
+			var got *ExecutionError
+			if !errors.As(err, &got) || got.Code != c.code || got.Kind() != c.kind || got.Retryable() != c.retry {
+				if got != nil {
+					t.Errorf("%s: %s %s %s", c.name, got.Code, got.Kind(), got.Retryable())
+				}
+				t.Errorf("%s: err=%v, want %s %s %s", c.name, err, c.code, c.kind, c.retry)
+			}
+			if after := allOrders(); after != before {
+				t.Errorf("%s changed the orders:\nbefore %s\nafter  %s", c.name, before, after)
+			}
+		}
+		// A real reference, not a raised code.
+		if _, err := writeDB.ExecContext(ctx, `drop trigger if exists fail_delete on public.versioned_orders;
+			delete from public.versioned_orders where order_id = 9018;
+			alter table public.versioned_orders add constraint versioned_orders_pkey primary key (order_id);
+			create table public.versioned_payments (order_id bigint references public.versioned_orders (order_id) on delete restrict);
+			insert into public.versioned_payments values (9017)`); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _, _ = writeDB.ExecContext(ctx, `drop table public.versioned_payments`) }()
+		before := allOrders()
+		var got *ExecutionError
+		if err := remove(invoker, nil, "order_id", "9017", "expected_version", "4"); !errors.As(err, &got) || got.Code != "COMMAND_BUSINESS_DENIED" || got.Retryable() != failure.NotRetryable || allOrders() != before {
+			t.Errorf("a payment that restricts the delete: err=%v", err)
+		}
+		if err := remove(invoker, nil, "order_id", "9016", "expected_version", "4"); err != nil || allOrders() == before {
+			t.Errorf("the free order was not deleted: %v", err)
+		}
+	})
+
 	// The rows other than the target remain at their seed values. This is the
 	// independent observation the final report relies on, not an in-test
 	// comparison of expected values.
