@@ -70,6 +70,9 @@ type hostWorld struct {
 	URL      string
 	Revision string
 	Route    string
+	// Routes maps operation IDs to their declared paths when the Host serves
+	// more than one operation over the same session and authorization wiring.
+	Routes map[string]string
 	// Reached counts requests that got past session, CSRF and authorization.
 	Reached *atomic.Int64
 	Key     ed25519.PrivateKey
@@ -79,6 +82,10 @@ type hostWorld struct {
 	// LoseAcknowledgement makes the executor report an unknown outcome after it
 	// has committed.
 	LoseAcknowledgement *atomic.Bool
+	// CommandAuthorizer is the per-target authorization decision the Invoker
+	// consults. Existing tests leave it allowing every request; the browser
+	// resend test changes it after the first write has committed.
+	CommandAuthorizer *screenOperationRetryAuthorizer
 }
 
 type ackLostExecutor struct {
@@ -100,8 +107,23 @@ func (f bindingAdapters) ResolveAdapter(ctx context.Context, binding realization
 	return f(ctx, binding)
 }
 
+type declaredHostOperation struct {
+	OperationID string
+	ActionID    string
+}
+
 func startDeclaredHost(t *testing.T, db *sql.DB, root string) hostWorld {
 	t.Helper()
+	return startDeclaredHostOperations(t, db, root, []declaredHostOperation{{
+		OperationID: "order_entry.update.sales.order_line", ActionID: hostAction,
+	}})
+}
+
+func startDeclaredHostOperations(t *testing.T, db *sql.DB, root string, specs []declaredHostOperation) hostWorld {
+	t.Helper()
+	if len(specs) == 0 {
+		t.Fatal("the Host needs at least one declared operation")
+	}
 	loaded, err := workspace.Load(root)
 	if err != nil {
 		t.Fatal(err)
@@ -112,12 +134,28 @@ func startDeclaredHost(t *testing.T, db *sql.DB, root string) hostWorld {
 	}
 	revision := sourceindex.ModelRevision(index)
 
-	// Route, method, key and changeable inputs come from the declaration.
-	update, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", core.CanonicalID("order_entry.update.sales.order_line"))
-	if err != nil {
-		t.Fatal(err)
+	// Route, method, key and changeable inputs come from each declaration.
+	updates := make([]operations.DeclaredUpdate, len(specs))
+	world := hostWorld{
+		Revision: revision, Reached: &atomic.Int64{}, Routes: map[string]string{},
+		RevokeEditorLink: &atomic.Bool{}, LoseAcknowledgement: &atomic.Bool{},
+		CommandAuthorizer: &screenOperationRetryAuthorizer{},
 	}
-	route := update.Route
+	for i, spec := range specs {
+		update, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", core.CanonicalID(spec.OperationID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		updates[i] = update
+		if prior, exists := world.Routes[update.Route]; exists {
+			t.Fatalf("operations %s and %s share declared route %s", prior, spec.OperationID, update.Route)
+		}
+		world.Routes[update.Route] = spec.OperationID
+		world.Routes[spec.OperationID] = update.Route
+		if i == 0 {
+			world.Route = update.Route
+		}
+	}
 
 	mappings, err := command.PostgresMappingsFromWorld(loaded.World)
 	if err != nil {
@@ -127,14 +165,6 @@ func startDeclaredHost(t *testing.T, db *sql.DB, root string) hostWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	world := hostWorld{Revision: revision, Route: route, Reached: &atomic.Int64{}, RevokeEditorLink: &atomic.Bool{}, LoseAcknowledgement: &atomic.Bool{}}
-	invoker := command.Invoker{
-		World:        loaded.World,
-		Executor:     ackLostExecutor{inner: command.PostgresDataExecutor{World: loaded.World, Store: store}, lose: world.LoseAcknowledgement},
-		Authorizer:   command.ReferenceAuthorizer{},
-		DurableStore: true,
-	}
-
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -178,9 +208,15 @@ func startDeclaredHost(t *testing.T, db *sql.DB, root string) hostWorld {
 	if err := json.Unmarshal(rulesRaw, &rules); err != nil {
 		t.Fatal(err)
 	}
-	rules["rules"] = append(rules["rules"].([]any), map[string]any{
-		"organization_code": "SALES", "role_code": "ORDER_EDITOR", "action": "execute", "resource": hostAction, "effect": "allow",
-	})
+	allowedActions := map[string]bool{}
+	for _, spec := range specs {
+		allowedActions[spec.ActionID] = true
+	}
+	for actionID := range allowedActions {
+		rules["rules"] = append(rules["rules"].([]any), map[string]any{
+			"organization_code": "SALES", "role_code": "ORDER_EDITOR", "action": "execute", "resource": actionID, "effect": "allow",
+		})
+	}
 	rulesPath := filepath.Join(t.TempDir(), "authorization.json")
 	rulesRaw, _ = json.Marshal(rules)
 	if err := os.WriteFile(rulesPath, rulesRaw, 0o600); err != nil {
@@ -203,34 +239,68 @@ func startDeclaredHost(t *testing.T, db *sql.DB, root string) hostWorld {
 		}
 		return webcomposition.SubjectLink{}, false, nil
 	}
-	authorize, err := webcomposition.NewCanonicalActionAuthorizer(driver.NewResolver(loaded.World), "order_entry", hostAction, links,
-		bindingAdapters(func(_ context.Context, binding realization.CustomGoBinding) (capabilityinvoke.Adapter, error) {
-			if binding.Identity() != "order_entry/security.authorize" {
-				return nil, errors.New("unexpected authorization binding")
-			}
-			return adapter, nil
-		}))
-	if err != nil {
-		t.Fatal(err)
+	resolver := driver.NewResolver(loaded.World)
+	authorizers := map[core.CanonicalID]func(context.Context, webcomposition.Principal, string) (bool, error){}
+	for _, spec := range specs {
+		actionID := core.CanonicalID(spec.ActionID)
+		if _, done := authorizers[actionID]; done {
+			continue
+		}
+		authorizer, err := webcomposition.NewCanonicalActionAuthorizer(resolver, "order_entry", actionID, links,
+			bindingAdapters(func(_ context.Context, binding realization.CustomGoBinding) (capabilityinvoke.Adapter, error) {
+				if binding.Identity() != "order_entry/security.authorize" {
+					return nil, errors.New("unexpected authorization binding")
+				}
+				return adapter, nil
+			}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		authorizers[actionID] = authorizer
+	}
+	authorize := func(ctx context.Context, principal webcomposition.Principal, actionID string) (bool, error) {
+		authorizer, ok := authorizers[core.CanonicalID(actionID)]
+		if !ok {
+			return false, nil
+		}
+		return authorizer(ctx, principal, actionID)
 	}
 
-	host, err := webcomposition.NewHost(webcomposition.Policy{
-		Path: route, Method: http.MethodPost, ActionID: hostAction,
-		Providers: map[string]string{hostProvider: hostIssuer},
-	}, webcomposition.Dependencies{
-		VerifySession: verifier.VerifySession,
-		VerifyCSRF:    csrfVerifier.VerifyCSRF,
-		Authorize:     authorize,
-		Invoke: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			world.Reached.Add(1)
-			webcomposition.DeclaredUpdateHandler{Update: update, Invoker: invoker, Revision: revision}.ServeHTTP(w, r)
-		}),
-		Audit: func(webcomposition.AuditRecord) {},
-	})
-	if err != nil {
-		t.Fatal(err)
+	mux := http.NewServeMux()
+	for i, spec := range specs {
+		update := updates[i]
+		fixed := map[core.CanonicalID]string{}
+		for _, input := range update.FixedInputs {
+			fixed[input.Attribute] = input.Value
+		}
+		invoker := command.Invoker{
+			World: loaded.World,
+			Executor: ackLostExecutor{
+				inner: command.PostgresDataExecutor{World: loaded.World, Store: store, FixedValues: fixed},
+				lose:  world.LoseAcknowledgement,
+			},
+			Authorizer:   world.CommandAuthorizer,
+			DurableStore: true,
+		}
+		host, err := webcomposition.NewHost(webcomposition.Policy{
+			Path: update.Route, Method: http.MethodPost, ActionID: spec.ActionID,
+			Providers: map[string]string{hostProvider: hostIssuer},
+		}, webcomposition.Dependencies{
+			VerifySession: verifier.VerifySession,
+			VerifyCSRF:    csrfVerifier.VerifyCSRF,
+			Authorize:     authorize,
+			Invoke: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				world.Reached.Add(1)
+				webcomposition.DeclaredUpdateHandler{Update: update, Invoker: invoker, Revision: revision}.ServeHTTP(w, r)
+			}),
+			Audit: func(webcomposition.AuditRecord) {},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		mux.Handle(update.Route, host)
 	}
-	server := httptest.NewServer(host)
+	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 	world.URL = server.URL
 	return world
