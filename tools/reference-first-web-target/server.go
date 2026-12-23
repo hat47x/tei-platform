@@ -24,6 +24,7 @@ type webTargetServer struct {
 	protectedSessionConfig      *protectedSessionCommandConfig
 	protectedSessionHandler     http.Handler
 	protectedSessionOptionCount int
+	declaredUpdates             []declaredUpdateMount
 	customerLookup              customerLookupRunner
 	index                       *template.Template
 	customSubmit                *template.Template
@@ -62,6 +63,22 @@ type webTargetOption func(*webTargetServer)
 
 func withCustomerLookup(runner customerLookupRunner) webTargetOption {
 	return func(s *webTargetServer) { s.customerLookup = runner }
+}
+
+type declaredUpdateMount struct {
+	route   string
+	handler http.Handler
+}
+
+// withDeclaredUpdate mounts one declared update operation on the Host's
+// existing Handler. The handler is already composed behind the existing Host
+// session, CSRF and canonical action authorization; this option only places it
+// on the same server as the Target's normal routes. Calling it repeatedly
+// mounts each declared operation on its own declared route.
+func withDeclaredUpdate(route string, handler http.Handler) webTargetOption {
+	return func(s *webTargetServer) {
+		s.declaredUpdates = append(s.declaredUpdates, declaredUpdateMount{route: route, handler: handler})
+	}
 }
 
 // withOperationSettings attaches the operation-owned settings reader, so the
@@ -148,6 +165,16 @@ func newWebTargetServer(
 			return nil, err
 		}
 	}
+	seenDeclaredRoutes := map[string]bool{}
+	for _, declared := range server.declaredUpdates {
+		if declared.handler == nil || declared.route == "" {
+			return nil, fmt.Errorf("declared update needs both a route and a handler")
+		}
+		if seenDeclaredRoutes[declared.route] {
+			return nil, fmt.Errorf("declared update route %s is mounted more than once", declared.route)
+		}
+		seenDeclaredRoutes[declared.route] = true
+	}
 	if err := server.configureProtectedSessionCommand(); err != nil {
 		return nil, err
 	}
@@ -178,6 +205,9 @@ func (s *webTargetServer) Handler() http.Handler {
 	}
 
 	registerCombinedScenarioRoutes(mux, s)
+	for _, declared := range s.declaredUpdates {
+		mux.Handle(declared.route, declared.handler)
+	}
 	return mux
 }
 
