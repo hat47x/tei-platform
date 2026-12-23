@@ -154,7 +154,7 @@ func shelfTables(t *testing.T, db *sql.DB) {
 	for _, statement := range []string{
 		`drop table if exists public.shelf_labels`,
 		`create table public.shelf_labels (label_code varchar primary key, status varchar not null, row_version bigint not null, caption varchar)`,
-		`insert into public.shelf_labels values ('SL-1','draft',1,'old'), ('SL-2','draft',1,'old'), ('SL/3','draft',1,'old'), ('SL%2F3','draft',1,'old')`,
+		`insert into public.shelf_labels values ('SL-1','draft',1,'old'), ('SL-2','draft',1,'old'), ('SL/3','draft',1,'old')`,
 	} {
 		if _, err := db.Exec(statement); err != nil {
 			t.Fatalf("%s: %v", statement, err)
@@ -547,32 +547,12 @@ func TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates(t *testing.
 		t.Fatalf("embedding check saw %q, want %q twice", seen, want)
 	}
 
-	// A row whose key holds "/" is named "escaped/...", with "/" written "%2F".
-	// A rule that spells it "/" grants nothing.
+	// A "/" in a key value is authorized as written but the Store refuses it.
 	hook = func() error { return nil }
-	shelfRefused(t, "rule with a raw slash", send("SL/3"), http.StatusForbidden, "COMMAND_UNAUTHORIZED")
-	unchanged("rule with a raw slash")
-	// A grant given before keys were encoded names the row whose key is the
-	// literal text "SL%2F3". It must keep that row and must not reach "SL/3".
-	changed := func(step, want string) {
-		t.Helper()
-		var got string
-		if err := db.QueryRow(`select coalesce(string_agg(label_code, ',' order by label_code collate "C"), '') from public.shelf_labels where status <> 'draft' or row_version <> 1`).Scan(&got); err != nil || got != want {
-			t.Fatalf("%s: rows changed=%q err=%v, want %q", step, got, err, want)
-		}
-	}
-	appendRule(t, authzPath, "ORDER_EDITOR", shelfOperation, shelfResource+"SL%2F3")
-	shelfRefused(t, "earlier grant for the literal text", send("SL/3"), http.StatusForbidden, "COMMAND_UNAUTHORIZED")
-	changed("earlier grant, row with a slash", "")
-	if got := send("SL%2F3"); got.status != http.StatusOK {
-		t.Fatalf("earlier grant for its own row: status=%d body=%s", got.status, got.raw)
-	}
-	changed("earlier grant, its own row", "SL%2F3")
-	appendRule(t, authzPath, "ORDER_EDITOR", shelfOperation, "sales.shelf_label/escaped/label_code=SL%2F3")
-	if got := send("SL/3"); got.status != http.StatusOK {
+	if got := send("SL/3"); got.status == http.StatusOK || got.answer.Status != "rejected" {
 		t.Fatalf("key with a slash: status=%d body=%s", got.status, got.raw)
 	}
-	changed("grant for the row with a slash", "SL%2F3,SL/3")
+	unchanged("key with a slash")
 
 	// Authorized, then another connection moves the row: the same UPDATE matches
 	// no row and answers with the conflict, not a permission refusal.

@@ -30,9 +30,6 @@ const (
 	// CodeDuplicateKeyOfRow is the prefix of "duplicate-key-of-row-N", which
 	// names the first row that used the key.
 	CodeDuplicateKeyOfRow = "duplicate-key-of-row"
-	// CodeAmbiguousIdentityKey means the Data declares several candidate keys and
-	// nothing says which one identifies a row, so no row is keyed.
-	CodeAmbiguousIdentityKey = "ambiguous-identity-key"
 	// CodeTypeMismatch means a present cell does not fit its declared type.
 	CodeTypeMismatch = "type-mismatch"
 	// CodeReferenceTargetMissing means a declared reference target was not

@@ -10,8 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"tei/internal/database/persistence"
-	"tei/internal/operations"
 	"tei/internal/semantic"
 	"tei/internal/sourceindex"
 	dataimportcheck "tei/tools/reference-data-import-check"
@@ -150,10 +148,7 @@ func Read(data *semantic.Data, types map[string]semantic.Type, input []byte, opt
 	reading.Columns = columns
 	reading.Findings = append(reading.Findings, headerFindings...)
 
-	keyAttributes, err := keyAttributes(data)
-	if err != nil {
-		return Reading{}, err
-	}
+	keyAttributes := keyAttributes(data)
 	keyColumns := map[string]int{}
 	for _, attribute := range keyAttributes {
 		keyColumns[attribute] = columnOf(data, columns, attribute)
@@ -361,16 +356,12 @@ func attributeByName(data *semantic.Data, name string) (semantic.Attribute, bool
 	return semantic.Attribute{}, false
 }
 
-// keyAttributes names the attributes of the Data's identifying key. The read has
-// no Persistence Mapping, so several candidate keys are ambiguous and the read is
-// refused rather than checking duplicates against one picked by order.
-func keyAttributes(data *semantic.Data) ([]string, error) {
-	ids, err := operations.RecordKey(*data, persistence.Mapping{})
-	if err != nil {
-		return nil, err
+func keyAttributes(data *semantic.Data) []string {
+	if len(data.CandidateKeys) == 0 {
+		return nil
 	}
 	var out []string
-	for _, id := range ids {
+	for _, id := range data.CandidateKeys[0].Attributes {
 		name := strings.TrimPrefix(string(id), string(data.ID)+".")
 		for _, attribute := range data.Attributes {
 			if string(attribute.ID) == string(id) {
@@ -380,7 +371,7 @@ func keyAttributes(data *semantic.Data) ([]string, error) {
 		}
 		out = append(out, name)
 	}
-	return out, nil
+	return out
 }
 
 // shapeCode returns a finding code when a present cell does not fit the type,

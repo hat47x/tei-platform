@@ -15,9 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"tei/internal/database/persistence"
 	"tei/internal/ir"
-	"tei/internal/operations"
 	"tei/internal/semantic"
 )
 
@@ -44,21 +42,6 @@ type Report struct {
 	// ShapeOK is true only when there is no finding. It says nothing about
 	// business Validation, authorization, or whether a row would be accepted.
 	ShapeOK bool `json:"shapeOk"`
-}
-
-// mappingOf returns the one Persistence Mapping of data, so that a physical
-// primary key can settle the identity. None or several mappings settle nothing.
-func mappingOf(world ir.World, data *semantic.Data) persistence.Mapping {
-	var found []persistence.Mapping
-	for _, mapping := range world.Persistence {
-		if mapping.SemanticData == data.ID {
-			found = append(found, mapping)
-		}
-	}
-	if len(found) != 1 {
-		return persistence.Mapping{}
-	}
-	return found[0]
 }
 
 // Check reads TSV (first line is the header) and checks it against dataID.
@@ -90,11 +73,7 @@ func Check(world ir.World, dataID string, r io.Reader) (Report, error) {
 		byName[string(a.ID)] = a
 	}
 	if len(data.CandidateKeys) > 0 {
-		key, err := operations.RecordKey(*data, mappingOf(world, data))
-		if err != nil {
-			rep.add(0, "", CodeAmbiguousIdentityKey)
-		}
-		for _, a := range key {
+		for _, a := range data.CandidateKeys[0].Attributes {
 			rep.Key = append(rep.Key, string(a))
 		}
 	} else {

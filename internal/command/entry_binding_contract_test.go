@@ -66,7 +66,7 @@ func TestTheLineEntryKeepsThePermanentKeyAndNotTheDisplayedLineNumber(t *testing
 		t.Fatalf("the reserved check input remained in the write input map: %v", writeInputs)
 	}
 	change := changeForRequest(t, world, plan, capability, expectedState, expectedVersion)
-	if saveunit.KeyText(change.Key) != "order_line_id=3" {
+	if change.Key != "order_line_id=3" {
 		t.Fatalf("change key=%q, want the permanent key order_line_id=3", change.Key)
 	}
 	if field, ok := change.Fields["sales.order_line.unit_price"]; !ok || field.Value == nil || *field.Value != "25" {
@@ -100,7 +100,7 @@ func TestTheLineEntryKeepsThePermanentKeyAndNotTheDisplayedLineNumber(t *testing
 		t.Fatalf("extract the swapped check inputs: %v", err)
 	}
 	swappedChange := changeForRequest(t, world, swappedPlan, capability, swappedState, swappedVersion)
-	if saveunit.KeyText(swappedChange.Key) != "order_line_id=2" {
+	if swappedChange.Key != "order_line_id=2" {
 		t.Fatalf("swapped change key=%q, want it to address the other row order_line_id=2", swappedChange.Key)
 	}
 	if swappedChange.Key == change.Key {
@@ -180,7 +180,7 @@ func TestTheReservedExpectedNameMayUseTheLocalAttributeName(t *testing.T) {
 	if got := change.ExpectedState["sales.order_line.unit_price"]; got != "0" {
 		t.Fatalf("ExpectedState=%v, want the resolved sales.order_line.unit_price=0", change.ExpectedState)
 	}
-	if saveunit.KeyText(change.Key) != "order_line_id=3" {
+	if change.Key != "order_line_id=3" {
 		t.Fatalf("change key=%q, want order_line_id=3", change.Key)
 	}
 }

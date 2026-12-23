@@ -164,7 +164,7 @@ func pgKeyColumns() []keyColumn {
 }
 
 func TestParseKeyStringAcceptsTheDeclaredShape(t *testing.T) {
-	got, err := parseKeyString("sales.order", twoPartKey("ORD-1", "2"), pgKeyColumns())
+	got, err := parseKeyString("sales.order", "order=ORD-1/line=2", pgKeyColumns())
 	if err != nil {
 		t.Fatalf("the declared key shape was refused: %v", err)
 	}
@@ -209,17 +209,17 @@ func TestParseKeyStringRefusesAPartWithoutLabelValue(t *testing.T) {
 }
 
 func TestParseKeyStringRefusesARepeatedLabel(t *testing.T) {
-	_, err := parseKeyString("sales.order", salesKey("ORD-1")+salesKey("ORD-2"), pgKeyColumns())
+	_, err := parseKeyString("sales.order", "order=ORD-1/order=ORD-2", pgKeyColumns())
 	assertSaveError(t, err, "SAVE_PG_KEY_MALFORMED")
 }
 
 func TestParseKeyStringRefusesAMissingDeclaredPart(t *testing.T) {
-	_, err := parseKeyString("sales.order", salesKey("ORD-1"), pgKeyColumns())
+	_, err := parseKeyString("sales.order", "order=ORD-1", pgKeyColumns())
 	assertSaveError(t, err, "SAVE_PG_KEY_MISMATCH")
 }
 
 func TestParseKeyStringRefusesAnUndeclaredLabel(t *testing.T) {
-	_, err := parseKeyString("sales.order", twoPartKey("ORD-1", "2")+EncodeKey(KeyValue{Attribute: "sales.order.extra", Value: "9"}), pgKeyColumns())
+	_, err := parseKeyString("sales.order", "order=ORD-1/line=2/extra=9", pgKeyColumns())
 	assertSaveError(t, err, "SAVE_PG_KEY_MISMATCH")
 }
 
@@ -238,8 +238,4 @@ func assertSaveError(t *testing.T, err error, wantCode string) {
 	if strings.TrimSpace(saveErr.Message) == "" {
 		t.Fatalf("%s carries no message; a caller cannot say what to fix", wantCode)
 	}
-}
-
-func twoPartKey(order, line string) string {
-	return EncodeKey(KeyValue{Attribute: "sales.order.order_id", Value: order}, KeyValue{Attribute: "sales.order.line_no", Value: line})
 }

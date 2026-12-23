@@ -22,7 +22,7 @@ func TestTheDetailDigestRefusesAParentThatDoesNotExist(t *testing.T) {
 		Relation:  "school.course.enrollments",
 		Target:    "school.enrollment",
 		Parent:    "school.course",
-		ParentKey: courseKey("999"),
+		ParentKey: "course_id=999",
 	})
 	if err == nil {
 		t.Fatal("a digest was read for a parent that does not exist")
@@ -62,7 +62,7 @@ func TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize(t *testing.T) 
 		Relation:  "school.course.enrollments",
 		Target:    "school.enrollment",
 		Parent:    "school.course",
-		ParentKey: courseKey("1"),
+		ParentKey: "course_id=1",
 	})
 	if err == nil {
 		t.Fatal("a digest was read for a value whose storage has no canonical text")
@@ -86,7 +86,7 @@ func TestAnExtraPhysicalColumnDoesNotReachTheDigest(t *testing.T) {
 		Relation:  "school.course.enrollments",
 		Target:    "school.enrollment",
 		Parent:    "school.course",
-		ParentKey: courseKey("1"),
+		ParentKey: "course_id=1",
 	}
 	before, err := store.ReadDetailDigest(ctx, ref)
 	if err != nil {

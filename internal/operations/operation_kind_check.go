@@ -20,22 +20,6 @@ func OperationKindDiagnostics(world ir.World) []validation.Diagnostic {
 	for _, finding := range OperationKindsOutsideTheSet(surface.Operations) {
 		out = append(out, unknownOperationKindDiagnostic(finding))
 	}
-	// An ambiguous identity key derives no row operation; say so where a
-	// configuration is checked (#8563). A warning, because no declaration can
-	// yet name the identity key, so an error could only be fixed by removing
-	// a true uniqueness claim.
-	seen := map[string]bool{}
-	for _, gap := range surface.Gaps {
-		if gap.Reason != ambiguousKeyReason || seen[gap.Target] {
-			continue
-		}
-		seen[gap.Target] = true
-		out = append(out, validation.Diagnostic{
-			Code:     "AMBIGUOUS_IDENTITY_KEY",
-			Severity: validation.Warning,
-			Message:  gap.Detail,
-		})
-	}
 	return out
 }
 

@@ -77,7 +77,7 @@ func TestPostgresStoreStateRefusals(t *testing.T) {
 // parseKeyString reads the key a change addresses its row by. Each malformed
 // key below names the fault it carries.
 func TestPostgresStoreRefusesAMalformedKey(t *testing.T) {
-	columns := []keyColumn{{label: "orderId", mapped: persistence.ColumnMapping{Attribute: "sales.order.order_id"}}}
+	columns := []keyColumn{{label: "orderId"}}
 	for _, trial := range []struct {
 		why  string
 		key  string
@@ -104,7 +104,7 @@ func TestPostgresStoreRefusesAMalformedKey(t *testing.T) {
 		},
 		{
 			why:  "label repeated",
-			key:  salesKey("1") + salesKey("2"),
+			key:  "orderId=1/orderId=2",
 			cols: columns,
 			code: "SAVE_PG_KEY_MALFORMED",
 		},
@@ -187,7 +187,7 @@ func TestPostgresStoreRefusesAForeignTransaction(t *testing.T) {
 // classifyPostgresWriteError keeps a unique violation as the business refusal
 // a caller can act on, and every other write refusal as a technical failure.
 func TestPostgresStoreClassifiesAWriteRefusal(t *testing.T) {
-	change := EntityChange{Data: "sales.order", Key: salesKey("A-1")}
+	change := EntityChange{Data: "sales.order", Key: "orderId=A-1"}
 	unique := classifyPostgresWriteError(errors.New(`pq: duplicate key value violates unique constraint "sl_order_pkey"`), change)
 	var saveErr *SaveError
 	if !errors.As(unique, &saveErr) || saveErr.Code != "SAVE_APPLY_FAILED" {
@@ -209,7 +209,7 @@ func TestPostgresStoreClassifiesAWriteRefusal(t *testing.T) {
 // phrase match did not classify, so the business refusal arrived as a technical
 // SAVE_PG_WRITE_FAILED.
 func TestPostgresStoreClassifiesALocalisedUniqueViolationBySQLSTATE(t *testing.T) {
-	change := EntityChange{Data: "sales.order", Key: salesKey("A-1")}
+	change := EntityChange{Data: "sales.order", Key: "orderId=A-1"}
 	err := &pgconn.PgError{
 		Code:    "23505",
 		Message: `重複したキー値は一意性制約"pg_exec_orders_pkey"違反となります`,
@@ -228,7 +228,7 @@ func TestPostgresStoreClassifiesALocalisedUniqueViolationBySQLSTATE(t *testing.T
 // A localised message with no SQLSTATE still classifies, so a driver that
 // surfaces only the text does not lose the business refusal.
 func TestPostgresStoreClassifiesALocalisedMessageWithoutSQLSTATE(t *testing.T) {
-	change := EntityChange{Data: "sales.order", Key: salesKey("A-1")}
+	change := EntityChange{Data: "sales.order", Key: "orderId=A-1"}
 	got := classifyPostgresWriteError(
 		errors.New(`重複したキー値は一意性制約"sl_order_pkey"違反となります`), change)
 	var reference *ReferenceFailure
@@ -240,7 +240,7 @@ func TestPostgresStoreClassifiesALocalisedMessageWithoutSQLSTATE(t *testing.T) {
 // A different SQLSTATE stays a technical failure even when its message happens
 // to mention a constraint: the code decides, not the wording.
 func TestPostgresStoreKeepsANonUniqueSQLSTATEAsATechnicalFailure(t *testing.T) {
-	change := EntityChange{Data: "sales.order", Key: salesKey("A-1")}
+	change := EntityChange{Data: "sales.order", Key: "orderId=A-1"}
 	// 23503 is foreign-key violation; its message also names a constraint.
 	got := classifyPostgresWriteError(&pgconn.PgError{
 		Code:    "23503",
@@ -278,7 +278,7 @@ func TestPostgresStoreRefusesAnEmptyChange(t *testing.T) {
 		t.Fatalf("empty insert: %v", err)
 	}
 	if err := store.updateChange(context.Background(), nil, entry, EntityChange{
-		Data: "sales.order", Kind: ChangeKindUpdate, Key: salesKey("A-1"),
+		Data: "sales.order", Kind: ChangeKindUpdate, Key: "orderId=A-1",
 	}, map[core.CanonicalID]string{}); !isSaveCode(err, "SAVE_PG_EMPTY_UPDATE") {
 		t.Fatalf("empty update: %v", err)
 	}
@@ -324,7 +324,7 @@ func TestPostgresStoreRefusesAChangeItCannotApply(t *testing.T) {
 		{
 			why: "update changes a key column",
 			change: EntityChange{
-				Data: "sales.order", Kind: ChangeKindUpdate, Key: salesKey("A-1"),
+				Data: "sales.order", Kind: ChangeKindUpdate, Key: "orderId=A-1",
 				Fields: PatchSet{"order_id": {Value: configPtr("A-2")}},
 			},
 			code: "SAVE_PG_KEY_UPDATE_UNSUPPORTED",
@@ -332,7 +332,7 @@ func TestPostgresStoreRefusesAChangeItCannotApply(t *testing.T) {
 		{
 			why: "update deletes a column",
 			change: EntityChange{
-				Data: "sales.order", Kind: ChangeKindUpdate, Key: salesKey("A-1"),
+				Data: "sales.order", Kind: ChangeKindUpdate, Key: "orderId=A-1",
 				Fields: PatchSet{"status": {Delete: true}},
 			},
 			code: "SAVE_PG_DELETE_UNSUPPORTED",
@@ -340,7 +340,7 @@ func TestPostgresStoreRefusesAChangeItCannotApply(t *testing.T) {
 		{
 			why: "update sets a required column to NULL",
 			change: EntityChange{
-				Data: "sales.order", Kind: ChangeKindUpdate, Key: salesKey("A-1"),
+				Data: "sales.order", Kind: ChangeKindUpdate, Key: "orderId=A-1",
 				Fields: PatchSet{"order_id": {SetNull: true}},
 			},
 			code: "SAVE_PG_NULL_ON_REQUIRED",
@@ -389,11 +389,11 @@ func TestPostgresUpdateNamesADriverThatCannotCountRows(t *testing.T) {
 	// No guard: the helper only needs the store for the guarded path, and this
 	// case asserts the unguarded one, where a zero-row update is a missing record.
 	var store *PostgresStore
-	err := store.updateMatchedRow(t.Context(), nil, EntityChange{Data: "sales.order", Key: salesKey("A-1")}, false, 1)
+	err := store.updateMatchedRow(t.Context(), nil, EntityChange{Data: "sales.order", Key: "orderId=A-1"}, false, 1)
 	if err != nil {
 		t.Fatalf("a matched update: %v", err)
 	}
-	err = store.updateMatchedRow(t.Context(), nil, EntityChange{Data: "sales.order", Key: salesKey("A-1")}, false, 0)
+	err = store.updateMatchedRow(t.Context(), nil, EntityChange{Data: "sales.order", Key: "orderId=A-1"}, false, 0)
 	var saveErr *SaveError
 	if !errors.As(err, &saveErr) || saveErr.Code != "SAVE_APPLY_FAILED" {
 		t.Fatalf("an update that matched no row: %v", err)
@@ -409,8 +409,4 @@ func TestPostgresUpdateNamesADriverThatCannotCountRows(t *testing.T) {
 	if got := (&SaveError{Code: "SAVE_PG_ROWS_AFFECTED", Message: "count unavailable", Cause: errors.New("driver")}).Code; got != "SAVE_PG_ROWS_AFFECTED" {
 		t.Fatalf("rows-affected code %q", got)
 	}
-}
-
-func salesKey(id string) string {
-	return EncodeKey(KeyValue{Attribute: "sales.order.order_id", Value: id})
 }

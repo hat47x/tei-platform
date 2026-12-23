@@ -70,14 +70,14 @@ func TestCollectionSaveThroughTheGenericSaveUnitStore(t *testing.T) {
 		Pattern:     "roster.course_roster",
 		World:       semanticWorldOf(world),
 		Changes: []saveunit.EntityChange{{
-			Data: "school.course", Kind: saveunit.ChangeKindUpdate, Key: courseKey("1"),
+			Data: "school.course", Kind: saveunit.ChangeKindUpdate, Key: "course_id=1",
 			Fields: saveunit.PatchSet{"school.course.course_name": {Value: stringPtr("Algebra I")}},
 			Relations: []saveunit.RelationChange{{
 				Relation: "school.course.enrollments", Target: "school.enrollment",
 				Kind: saveunit.ChangeKindUpdate,
 				Children: []saveunit.EntityChange{
 					{
-						Data: "school.enrollment", Kind: saveunit.ChangeKindCreate, Key: enrollmentKey("701"),
+						Data: "school.enrollment", Kind: saveunit.ChangeKindCreate, Key: "enrollment_id=701",
 						Fields: saveunit.PatchSet{
 							"school.enrollment.student_id": {Value: stringPtr("111")},
 							"school.enrollment.grade":      {Value: stringPtr("92.5")},
@@ -85,7 +85,7 @@ func TestCollectionSaveThroughTheGenericSaveUnitStore(t *testing.T) {
 						},
 					},
 					{
-						Data: "school.enrollment", Kind: saveunit.ChangeKindCreate, Key: enrollmentKey("702"),
+						Data: "school.enrollment", Kind: saveunit.ChangeKindCreate, Key: "enrollment_id=702",
 						Fields: saveunit.PatchSet{
 							"school.enrollment.student_id": {Value: stringPtr("112")},
 							"school.enrollment.grade":      {Value: stringPtr("88.0")},
@@ -151,7 +151,7 @@ func TestCollectionSaveThroughTheGenericSaveUnitStore(t *testing.T) {
 		Pattern:     "roster.course_roster",
 		World:       semanticWorldOf(world),
 		Changes: []saveunit.EntityChange{{
-			Data: "school.course", Kind: saveunit.ChangeKindUpdate, Key: courseKey("1"),
+			Data: "school.course", Kind: saveunit.ChangeKindUpdate, Key: "course_id=1",
 			Fields: saveunit.PatchSet{"school.course.course_name": {Value: stringPtr("Algebra II")}},
 		}},
 	}); err != nil {
@@ -178,7 +178,7 @@ func TestCollectionSaveThroughTheGenericSaveUnitStore(t *testing.T) {
 		Pattern:     "roster.course_roster",
 		World:       semanticWorldOf(world),
 		Changes: []saveunit.EntityChange{{
-			Data: "school.enrollment", Kind: saveunit.ChangeKindCreate, Key: enrollmentKey("701"),
+			Data: "school.enrollment", Kind: saveunit.ChangeKindCreate, Key: "enrollment_id=701",
 			Fields: saveunit.PatchSet{
 				"school.enrollment.course_id":  {Value: stringPtr("1")},
 				"school.enrollment.student_id": {Value: stringPtr("999")},
@@ -274,11 +274,3 @@ type worldSemantics struct {
 func (w worldSemantics) Semantics() []semantic.Namespace { return w.world.Semantics }
 
 func stringPtr(value string) *string { return &value }
-
-func courseKey(id string) string {
-	return saveunit.EncodeKey(saveunit.KeyValue{Attribute: "school.course.course_id", Value: id})
-}
-
-func enrollmentKey(id string) string {
-	return saveunit.EncodeKey(saveunit.KeyValue{Attribute: "school.enrollment.enrollment_id", Value: id})
-}

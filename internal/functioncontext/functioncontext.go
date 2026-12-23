@@ -35,8 +35,6 @@ const (
 
 	IdentityUndeclared = "undeclared"
 	IdentityDeclared   = "declared"
-	// IdentityAmbiguous: several candidate keys and nothing says which one identifies a row.
-	IdentityAmbiguous = "ambiguous"
 
 	// TimeRendering names how time.Time values are rendered, so a Consumer does not see the
 	// host's local zone.
@@ -70,9 +68,6 @@ type Input struct {
 	// Declared is what the Workspace declares about where the Data is stored. The zero value
 	// has no status and is treated as "none".
 	Declared driver.DeclaredBrowseRelations
-	// RecordKey is operations.RecordKey's choice for the Data, empty when it could not
-	// choose. The host passes it: importing operations here is a test import cycle.
-	RecordKey []core.CanonicalID
 	// Acquisition is nil when the read was not observed. Then nothing is lowered or raised.
 	Acquisition *AcquisitionObservation
 	// Provenance is the statement description of the result columns, or nil when it was not
@@ -133,8 +128,7 @@ type Context struct {
 	MissingFields string `json:"missingFields"`
 	Grain         struct {
 		Identity string `json:"identity"`
-		// Key is operations.RecordKey over the Owner-declared candidate keys, if any.
-		// It is absent when there is none or the choice is ambiguous.
+		// Key is the Owner-declared candidate key of the Data, if any. It is never inferred.
 		Key               []core.CanonicalID `json:"key,omitempty"`
 		ExactDuplicateRow int                `json:"exactDuplicateRows"`
 		// Scan is observed from the plan: one relation read once, or several/joined.
@@ -242,11 +236,8 @@ func From(in Input) (Context, error) {
 	if res.Data != nil {
 		c.Function.Data = res.Data.ID
 		if len(res.Data.CandidateKeys) > 0 {
-			c.Grain.Identity = IdentityAmbiguous
-			if len(in.RecordKey) > 0 {
-				c.Grain.Identity = IdentityDeclared
-				c.Grain.Key = append([]core.CanonicalID(nil), in.RecordKey...)
-			}
+			c.Grain.Identity = IdentityDeclared
+			c.Grain.Key = append([]core.CanonicalID(nil), res.Data.CandidateKeys[0].Attributes...)
 		}
 	}
 	coverage, reasons, open, visibility, scan := assess(in.Declared, in.Acquisition)

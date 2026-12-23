@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"tei/internal/core"
-	"tei/internal/database/persistence"
 	"tei/internal/ir"
 	"tei/internal/semantic"
 )
@@ -131,27 +130,5 @@ func TestUnknownDataAndEmptyInputAreErrors(t *testing.T) {
 	}
 	if _, err := Check(world(), "s.line", strings.NewReader("")); err == nil {
 		t.Fatal("empty input accepted")
-	}
-}
-
-func TestSeveralCandidateKeysAreNotChosenByOrder(t *testing.T) {
-	w := world()
-	data := &w.Semantics[0].Data[0]
-	data.CandidateKeys = append(data.CandidateKeys, semantic.CandidateKey{ID: "s.line.k2", Symbol: "k2", Attributes: []core.CanonicalID{"s.line.on"}})
-	tsv := "no\tqty\ton\tnote\n1\t1\t2026-10-18\t\n1\t1\t2026-10-19\t\n"
-	r, err := Check(w, "s.line", strings.NewReader(tsv))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r.ShapeOK || len(r.Key) != 0 || strings.Join(codes(r), ",") != CodeAmbiguousIdentityKey {
-		t.Fatalf("report = %+v", r)
-	}
-	w.Persistence = []persistence.Mapping{{SemanticData: "s.line", PrimaryKey: []core.CanonicalID{"s.line.no"}}}
-	r, err = Check(w, "s.line", strings.NewReader(tsv))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(r.Key, ",") != "s.line.no" || strings.Join(codes(r), ",") != DuplicateKeyCode(2) {
-		t.Fatalf("report = %+v", r)
 	}
 }

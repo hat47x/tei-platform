@@ -27,7 +27,7 @@ func TestTransitionGuardNullExpectationAndVersionShareUpdateCondition(t *testing
 	version := "1"
 	nextStatus := "closed"
 	change := saveunit.EntityChange{
-		Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: orderKey("1"),
+		Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "order=1",
 		Fields: saveunit.PatchSet{
 			"sales.order.status": {Value: &nextStatus},
 		},

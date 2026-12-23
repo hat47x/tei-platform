@@ -193,17 +193,17 @@ func TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings(t *testing.T
 		Pattern:     "order_entry.order_edit",
 		World:       world,
 		Changes: []saveunit.EntityChange{{
-			Data: "sales.order", Kind: saveunit.ChangeKindCreate, Key: salesOrderKey("9005"),
+			Data: "sales.order", Kind: saveunit.ChangeKindCreate, Key: "order=9005",
 			Fields: saveunit.PatchSet{
 				"sales.order.status":     ptr("open"),
 				"sales.order.order_date": ptr("2026-12-09"),
 			},
 			Relations: []saveunit.RelationChange{{
 				Relation: "sales.order.lines", Target: "sales.order_line",
-				Kind: saveunit.ChangeKindCreate, Key: orderLineKey("9005", "9101"),
+				Kind: saveunit.ChangeKindCreate, Key: "order=9005/line=9101",
 				Children: []saveunit.EntityChange{
 					{
-						Data: "sales.order_line", Kind: saveunit.ChangeKindCreate, Key: orderLineKey("9005", "9101"),
+						Data: "sales.order_line", Kind: saveunit.ChangeKindCreate, Key: "order=9005/line=9101",
 						Fields: saveunit.PatchSet{
 							"sales.order_line.order_line_id": ptr("9101"),
 							"sales.order_line.quantity":      ptr("2"),
@@ -211,7 +211,7 @@ func TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings(t *testing.T
 						},
 					},
 					{
-						Data: "sales.order_line", Kind: saveunit.ChangeKindCreate, Key: orderLineKey("9005", "9102"),
+						Data: "sales.order_line", Kind: saveunit.ChangeKindCreate, Key: "order=9005/line=9102",
 						Fields: saveunit.PatchSet{
 							"sales.order_line.order_line_id": ptr("9102"),
 							"sales.order_line.quantity":      ptr("1"),
@@ -249,16 +249,16 @@ func TestSaveUnitSavesAParentAndItsLinesOnTheShippedExampleMappings(t *testing.T
 		Pattern:     "order_entry.order_edit",
 		World:       world,
 		Changes: []saveunit.EntityChange{{
-			Data: "sales.order", Kind: saveunit.ChangeKindCreate, Key: salesOrderKey("9006"),
+			Data: "sales.order", Kind: saveunit.ChangeKindCreate, Key: "order=9006",
 			Fields: saveunit.PatchSet{
 				"sales.order.status":     ptr("open"),
 				"sales.order.order_date": ptr("2026-12-09"),
 			},
 			Relations: []saveunit.RelationChange{{
 				Relation: "sales.order.lines", Target: "sales.order_line",
-				Kind: saveunit.ChangeKindCreate, Key: orderLineKey("9006", "9101"),
+				Kind: saveunit.ChangeKindCreate, Key: "order=9006/line=9101",
 				Children: []saveunit.EntityChange{{
-					Data: "sales.order_line", Kind: saveunit.ChangeKindCreate, Key: orderLineKey("9006", "9101"),
+					Data: "sales.order_line", Kind: saveunit.ChangeKindCreate, Key: "order=9006/line=9101",
 					Fields: saveunit.PatchSet{
 						"sales.order_line.order_line_id": ptr("9101"),
 						"sales.order_line.quantity":      ptr("1"),
@@ -295,11 +295,3 @@ type testSemanticWorld struct {
 }
 
 func (w *testSemanticWorld) Semantics() []semantic.Namespace { return w.semantics }
-
-func salesOrderKey(order string) string {
-	return saveunit.EncodeKey(saveunit.KeyValue{Attribute: "sales.order.order_id", Value: order})
-}
-
-func orderLineKey(order, line string) string {
-	return saveunit.EncodeKey(saveunit.KeyValue{Attribute: "sales.order_line.order_id", Value: order}, saveunit.KeyValue{Attribute: "sales.order_line.order_line_id", Value: line})
-}

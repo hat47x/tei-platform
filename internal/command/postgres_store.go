@@ -12,7 +12,6 @@ import (
 	"tei/internal/core"
 	"tei/internal/database/persistence"
 	"tei/internal/ir"
-	"tei/internal/operations"
 	"tei/internal/saveunit"
 	"tei/internal/semantic"
 )
@@ -141,8 +140,8 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	// to be read rather than trusting the server to refuse the row.
 	if capability.Effect.Kind == semantic.DataEffectCreate {
 		if err := e.Store.CandidateKeyConflict(
-			capability.Effect.Data,
-			candidateKeyValues(values), candidateKeyAttributes(e.World, capability.Effect.Data),
+			capability.Effect.Data, change.Key,
+			candidateKeyValues(change.Fields), candidateKeyAttributes(e.World, capability.Effect.Data),
 		); err != nil {
 			return Result{}, err
 		}
@@ -166,7 +165,7 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 		return Result{}, err
 	}
 
-	applied := []AppliedOperation{{Kind: capability.Effect.Kind, Data: capability.Effect.Data, Key: saveunit.KeyText(change.Key)}}
+	applied := []AppliedOperation{{Kind: capability.Effect.Kind, Data: capability.Effect.Data, Key: change.Key}}
 	result := Result{Effect: capability.Effect, Applied: applied}
 	switch len(capability.Outcomes) {
 	case 0:
@@ -194,13 +193,18 @@ func findCapability(world ir.World, id core.CanonicalID) *semantic.Capability {
 	return nil
 }
 
-// candidateKeyValues turns the create's values into the map the candidate-key
-// check reads. The identity key's values are included: they are not among the
-// patch fields, and a candidate key is checked whether or not it is the identity.
-func candidateKeyValues(values map[core.CanonicalID]string) map[core.CanonicalID]*string {
-	out := make(map[core.CanonicalID]*string, len(values))
-	for attribute, value := range values {
-		out[attribute] = &value
+// candidateKeyValues turns the patch into the attribute-to-value map the
+// candidate-key check reads. A field the patch does not state is absent, which
+// is how a partially named candidate key is recognised and skipped.
+func candidateKeyValues(fields saveunit.PatchSet) map[core.CanonicalID]*string {
+	out := make(map[core.CanonicalID]*string, len(fields))
+	for name, field := range fields {
+		if field.Value == nil {
+			continue
+		}
+		attribute := core.CanonicalID(name)
+		value := field.Value
+		out[attribute] = value
 	}
 	return out
 }
@@ -278,11 +282,7 @@ func mergeFixedValues(world ir.World, effect *semantic.DataEffect, values, fixed
 		mapped[column.Attribute] = true
 	}
 	mapped[mapping.VersionAttribute] = false
-	keyAttributes, err := keyAttributesFor(world, effect.Data, mapping)
-	if err != nil {
-		return err
-	}
-	for _, attribute := range keyAttributes {
+	for _, attribute := range keyAttributesFor(world, effect.Data, mapping) {
 		mapped[attribute] = false
 	}
 	attributes := dataAttributes(world, effect.Data)
@@ -401,14 +401,11 @@ func postgresEntityChange(world ir.World, effect *semantic.DataEffect, values ma
 	if !ok {
 		return nil, fmt.Errorf("%s has no persistence mapping, so the effect has nowhere to be applied", effect.Data)
 	}
-	keyAttributes, err := keyAttributesFor(world, effect.Data, mapping)
-	if err != nil {
-		return nil, err
-	}
+	keyAttributes := keyAttributesFor(world, effect.Data, mapping)
 	if len(keyAttributes) == 0 {
 		return nil, fmt.Errorf("%s declares no candidate key and no primary key, so a row cannot be addressed", effect.Data)
 	}
-	parts := make([]saveunit.KeyValue, 0, len(keyAttributes))
+	parts := make([]string, 0, len(keyAttributes))
 	keyAttributeSet := map[core.CanonicalID]bool{}
 	for _, attribute := range keyAttributes {
 		value, provided := values[attribute]
@@ -416,7 +413,7 @@ func postgresEntityChange(world ir.World, effect *semantic.DataEffect, values ma
 			return nil, fmt.Errorf("%s needs the key value of %s to address a row", effect.Data, attribute)
 		}
 		keyAttributeSet[attribute] = true
-		parts = append(parts, saveunit.KeyValue{Attribute: attribute, Value: value})
+		parts = append(parts, fmt.Sprintf("%s=%s", localAttributeName(attribute), value))
 	}
 
 	fields := saveunit.PatchSet{}
@@ -443,7 +440,7 @@ func postgresEntityChange(world ir.World, effect *semantic.DataEffect, values ma
 	return &saveunit.EntityChange{
 		Data:   effect.Data,
 		Kind:   kind,
-		Key:    saveunit.EncodeKey(parts...),
+		Key:    strings.Join(parts, "/"),
 		Fields: fields,
 	}, nil
 }
@@ -651,18 +648,20 @@ func persistenceMappingFor(world ir.World, data core.CanonicalID) (persistence.M
 	return found, seen
 }
 
-// keyAttributesFor は Data の行を識別する属性の並びを返す。選び方は操作の
-// 契約と同じ operations.RecordKey に任せ、ここでは選び直さない（#8563）。
-func keyAttributesFor(world ir.World, data core.CanonicalID, mapping persistence.Mapping) ([]core.CanonicalID, error) {
-	declared := semantic.Data{ID: data}
+// keyAttributesFor は Data の業務キーを属性の並びで返す。候補キーがあれば
+// それを、無ければ永続化マッピングの主キーを使う。
+func keyAttributesFor(world ir.World, data core.CanonicalID, mapping persistence.Mapping) []core.CanonicalID {
 	for _, namespace := range world.Semantics {
 		for _, candidate := range namespace.Data {
-			if candidate.ID == data {
-				declared = candidate
+			if candidate.ID != data {
+				continue
+			}
+			if len(candidate.CandidateKeys) > 0 {
+				return candidate.CandidateKeys[0].Attributes
 			}
 		}
 	}
-	return operations.RecordKey(declared, mapping)
+	return mapping.PrimaryKey
 }
 
 // localAttributeName は属性の局所名を返す。呼び出し側が入力に使う名前
@@ -709,7 +708,7 @@ func (o PostgresPersistenceObserver) Observe(ctx context.Context, request Reques
 		return err
 	}
 	if _, present := snapshot[saveunit.EntityKey{Data: declared.Data, Key: key}]; !present {
-		return fmt.Errorf("%s %s is not in the store after the commit", declared.Data, saveunit.KeyText(key))
+		return fmt.Errorf("%s %s is not in the store after the commit", declared.Data, key)
 	}
 	return nil
 }
@@ -733,22 +732,19 @@ func PostgresEffectKey(world ir.World, request Request, effect *semantic.DataEff
 	if !ok {
 		return "", fmt.Errorf("%s has no persistence mapping, so the effect has nowhere to be applied", effect.Data)
 	}
-	keyAttributes, err := keyAttributesFor(world, effect.Data, mapping)
-	if err != nil {
-		return "", err
-	}
+	keyAttributes := keyAttributesFor(world, effect.Data, mapping)
 	if len(keyAttributes) == 0 {
 		return "", fmt.Errorf("%s declares no candidate key and no primary key, so a row cannot be addressed", effect.Data)
 	}
-	parts := make([]saveunit.KeyValue, 0, len(keyAttributes))
+	parts := make([]string, 0, len(keyAttributes))
 	for _, attribute := range keyAttributes {
 		value, provided := values[attribute]
 		if !provided {
 			return "", fmt.Errorf("%s needs the key value of %s to address a row", effect.Data, attribute)
 		}
-		parts = append(parts, saveunit.KeyValue{Attribute: attribute, Value: value})
+		parts = append(parts, fmt.Sprintf("%s=%s", localAttributeName(attribute), value))
 	}
-	return saveunit.EncodeKey(parts...), nil
+	return strings.Join(parts, "/"), nil
 }
 
 // PostgresMappingsFromWorld は、Workspace の宣言から Store のマッピング一覧を
@@ -757,11 +753,7 @@ func PostgresEffectKey(world ir.World, request Request, effect *semantic.DataEff
 func PostgresMappingsFromWorld(world ir.World) ([]saveunit.PostgresStoreMapping, error) {
 	out := make([]saveunit.PostgresStoreMapping, 0, len(world.Persistence))
 	for _, mapping := range world.Persistence {
-		attributes, err := keyAttributesFor(world, mapping.SemanticData, mapping)
-		if err != nil {
-			// Left unmapped, so the store refuses this Data; other Data work on.
-			continue
-		}
+		attributes := keyAttributesFor(world, mapping.SemanticData, mapping)
 		parts := make([]saveunit.KeyPart, 0, len(attributes))
 		for _, attribute := range attributes {
 			parts = append(parts, saveunit.KeyPart{Label: localAttributeName(attribute), Attribute: attribute})
@@ -818,10 +810,7 @@ func postgresRowsToChildren(world ir.World, parentData, rowsTarget core.Canonica
 	if !ok {
 		return nil, fmt.Errorf("%s has no persistence mapping, so the rows have nowhere to be applied", childData)
 	}
-	keyAttributes, err := keyAttributesFor(world, childData, mapping)
-	if err != nil {
-		return nil, err
-	}
+	keyAttributes := keyAttributesFor(world, childData, mapping)
 	if len(keyAttributes) == 0 {
 		return nil, fmt.Errorf("%s declares no candidate key and no primary key, so a row cannot be addressed", childData)
 	}
@@ -864,15 +853,15 @@ func postgresRowToChange(data core.CanonicalID, attributes map[core.CanonicalID]
 	if err != nil {
 		return nil, err
 	}
-	parts := make([]saveunit.KeyValue, 0, len(keyAttributes))
+	parts := make([]string, 0, len(keyAttributes))
 	for _, attribute := range keyAttributes {
 		value, provided := keyValues[attribute]
 		if !provided {
 			return nil, fmt.Errorf("%s needs the key value of %s to address a row", data, attribute)
 		}
-		parts = append(parts, saveunit.KeyValue{Attribute: attribute, Value: value})
+		parts = append(parts, fmt.Sprintf("%s=%s", localAttributeName(attribute), value))
 	}
-	key := saveunit.EncodeKey(parts...)
+	key := strings.Join(parts, "/")
 
 	var kind saveunit.ChangeKind
 	switch kindName {

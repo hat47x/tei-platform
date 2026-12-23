@@ -20,20 +20,16 @@ const (
 	OperationSurfaceSchemaVersion = "tei.operations.operation-surface/v0"
 
 	operationSurfaceRuleID      = "tei.operation-surface/standard-crud"
-	operationSurfaceRuleVersion = "v5"
+	operationSurfaceRuleVersion = "v4"
 )
 
 // operationSurfaceRulePolicy is the derivation policy text covered by the rule
 // fingerprint. Changing a derivation rule without changing this text, or the
 // version, must fail review: the fingerprint is what lets a consumer tell that
 // two surfaces were produced by the same rules.
-const operationSurfaceRulePolicy = `standard-crud/v5
+const operationSurfaceRulePolicy = `standard-crud/v4
 list: requires a readable datasource alias and a persistence mapping
-identity: the only candidate key on the semantic data; with none, the persistence
-          primary key; with several, the one that is the persistence primary key as a
-          set. Otherwise the identity is ambiguous: no order picks one, and only list
-          is derived
-read: requires the identity
+read: requires a candidate key on the semantic data, else a persistence primary key
 autonomy: list and read are unattended because they have no effect
 conflicts carry the application whose declarations competed; with no application filter
           two applications can report the same target, kind and detail and still be
@@ -374,7 +370,7 @@ func deriveApplicationOperations(
 			}
 			target := string(mapping.SemanticData)
 			basis := mappingBasis(mapping)
-			key, keyGap := surfaceKey(element, mapping)
+			key := surfaceKey(element, mapping)
 			readable := alias.Access != database.AccessWrite
 			writable := alias.Access != database.AccessRead
 
@@ -395,7 +391,12 @@ func deriveApplicationOperations(
 					Basis:    basis,
 				})
 				if len(key) == 0 {
-					gaps = append(gaps, keyGap.gap(target, "read", "no candidate key or persistence primary key is declared"))
+					gaps = append(gaps, SurfaceGap{
+						Target: target,
+						Kind:   "read",
+						Reason: "missing-semantics",
+						Detail: "no candidate key or persistence primary key is declared",
+					})
 				} else {
 					emitOperation(&ops, seen, Operation{
 						ID:       operationID(app.ID, "read", mapping.SemanticData),
@@ -413,7 +414,12 @@ func deriveApplicationOperations(
 				continue
 			}
 			if len(key) == 0 {
-				gaps = append(gaps, keyGap.gap(target, "create", "create requires an identifying key"))
+				gaps = append(gaps, SurfaceGap{
+					Target: target,
+					Kind:   "create",
+					Reason: "missing-semantics",
+					Detail: "create requires an identifying key",
+				})
 				continue
 			}
 
@@ -559,30 +565,20 @@ func persistenceForDatabase(mappings []persistence.Mapping, databaseID core.Cano
 }
 
 // surfaceKey returns the attributes that identify one record, read from the one
-// key-selection function every layer reads (RecordKey). With no usable key it
-// also says why, so the gap can name the reason.
-func surfaceKey(element semantic.Data, mapping persistence.Mapping) ([]string, surfaceKeyGap) {
-	ids, err := RecordKey(element, mapping)
-	if err != nil {
-		return nil, surfaceKeyGap{ambiguous: err.Error()}
+// key-selection function the contract also reads (recordKeyIDs). A candidate key,
+// which is an authored business identity, is preferred over the persistence
+// primary key, which is a physical decision. The caller records which one was
+// used through the operation basis.
+func surfaceKey(element semantic.Data, mapping persistence.Mapping) []string {
+	ids := recordKeyIDs(element, mapping)
+	if len(ids) == 0 {
+		return nil
 	}
-	var out []string
+	out := make([]string, 0, len(ids))
 	for _, attribute := range ids {
 		out = append(out, string(attribute))
 	}
-	return out, surfaceKeyGap{}
-}
-
-// ambiguousKeyReason is the gap reason for a Data whose key cannot be chosen.
-const ambiguousKeyReason = "ambiguous-identity-key"
-
-type surfaceKeyGap struct{ ambiguous string }
-
-func (g surfaceKeyGap) gap(target, kind, missing string) SurfaceGap {
-	if g.ambiguous != "" {
-		return SurfaceGap{Target: target, Kind: kind, Reason: ambiguousKeyReason, Detail: g.ambiguous}
-	}
-	return SurfaceGap{Target: target, Kind: kind, Reason: "missing-semantics", Detail: missing}
+	return out
 }
 
 func operationID(applicationID core.CanonicalID, kind string, target core.CanonicalID) string {

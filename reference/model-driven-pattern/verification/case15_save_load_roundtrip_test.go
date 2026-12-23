@@ -56,14 +56,14 @@ func TestSavedHeaderAndDetailRowsAreReadBackByTheProductCLI(t *testing.T) {
 		Pattern:     "roster.course_roster",
 		World:       semanticWorldOf(world),
 		Changes: []saveunit.EntityChange{{
-			Data: "school.course", Kind: saveunit.ChangeKindUpdate, Key: courseKey("1"),
+			Data: "school.course", Kind: saveunit.ChangeKindUpdate, Key: "course_id=1",
 			Fields: saveunit.PatchSet{"school.course.course_name": {Value: stringPtr("Algebra I")}},
 			Relations: []saveunit.RelationChange{{
 				Relation: "school.course.enrollments", Target: "school.enrollment",
 				Kind: saveunit.ChangeKindUpdate,
 				Children: []saveunit.EntityChange{
 					{
-						Data: "school.enrollment", Kind: saveunit.ChangeKindCreate, Key: enrollmentKey("801"),
+						Data: "school.enrollment", Kind: saveunit.ChangeKindCreate, Key: "enrollment_id=801",
 						Fields: saveunit.PatchSet{
 							"school.enrollment.student_id": {Value: stringPtr("301")},
 							"school.enrollment.grade":      {Value: stringPtr("91.5")},
@@ -73,7 +73,7 @@ func TestSavedHeaderAndDetailRowsAreReadBackByTheProductCLI(t *testing.T) {
 					{
 						// A zero grade: the rule says "positive", so this row must
 						// come back not-satisfied while the row above is satisfied.
-						Data: "school.enrollment", Kind: saveunit.ChangeKindCreate, Key: enrollmentKey("802"),
+						Data: "school.enrollment", Kind: saveunit.ChangeKindCreate, Key: "enrollment_id=802",
 						Fields: saveunit.PatchSet{
 							"school.enrollment.student_id": {Value: stringPtr("302")},
 							"school.enrollment.grade":      {Value: stringPtr("0")},

@@ -54,7 +54,7 @@ func TestPostgresStoreRequiresAndValidatesTheVersionChange(t *testing.T) {
 
 	// No version was read: the update is refused before a statement is built.
 	if err := store.updateChange(context.Background(), nil, entry, EntityChange{
-		Data: "sales.order", Kind: ChangeKindUpdate, Key: salesKey("A-1"),
+		Data: "sales.order", Kind: ChangeKindUpdate, Key: "orderId=A-1",
 		Fields: field("sales.order.status"),
 	}, keyValues); !isSaveCode(err, "SAVE_PG_VERSION_REQUIRED") {
 		t.Fatalf("missing version: %v", err)
@@ -63,7 +63,7 @@ func TestPostgresStoreRequiresAndValidatesTheVersionChange(t *testing.T) {
 	// The version is compared, not assigned through the change fields.
 	version := "7"
 	if err := store.updateChange(context.Background(), nil, entry, EntityChange{
-		Data: "sales.order", Kind: ChangeKindUpdate, Key: salesKey("A-1"),
+		Data: "sales.order", Kind: ChangeKindUpdate, Key: "orderId=A-1",
 		Fields:          PatchSet{"sales.order.revision": {Value: configPtr("8")}},
 		ExpectedVersion: &version,
 	}, keyValues); !isSaveCode(err, "SAVE_PG_VERSION_CHANGE_FIELD") {
@@ -72,7 +72,7 @@ func TestPostgresStoreRequiresAndValidatesTheVersionChange(t *testing.T) {
 
 	// The version is not an ordinary expected state either.
 	if err := store.updateChange(context.Background(), nil, entry, EntityChange{
-		Data: "sales.order", Kind: ChangeKindUpdate, Key: salesKey("A-1"),
+		Data: "sales.order", Kind: ChangeKindUpdate, Key: "orderId=A-1",
 		Fields:          field("sales.order.status"),
 		ExpectedVersion: &version,
 		ExpectedState:   map[core.CanonicalID]string{"sales.order.revision": "7"},
@@ -83,7 +83,7 @@ func TestPostgresStoreRequiresAndValidatesTheVersionChange(t *testing.T) {
 	// A value the int64 counter cannot carry is a type refusal, not a write.
 	bad := "not-a-number"
 	if err := store.updateChange(context.Background(), nil, entry, EntityChange{
-		Data: "sales.order", Kind: ChangeKindUpdate, Key: salesKey("A-1"),
+		Data: "sales.order", Kind: ChangeKindUpdate, Key: "orderId=A-1",
 		Fields:          field("sales.order.status"),
 		ExpectedVersion: &bad,
 	}, keyValues); !isSaveCode(err, "SAVE_PG_VERSION_TYPE") {

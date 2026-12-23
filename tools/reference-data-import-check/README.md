@@ -27,7 +27,7 @@ go run ./tools/reference-data-import-check/cmd/tei-data-import-check \
 
 ## 検査すること
 
-- 見出し: 未知の列（`unknown-column`）、列の重複（`duplicate-column`）、キーの列の欠落（`missing-key-column`）、識別キーが決まらない（`ambiguous-identity-key`。候補キーが複数あり、唯一のPersistence Mappingの主キーと一致するものもないとき。重複は検査しません）
+- 見出し: 未知の列（`unknown-column`）、列の重複（`duplicate-column`）、キーの列の欠落（`missing-key-column`）
 - 行: 列数の不一致（`field-count-mismatch`）、キーの値の欠落（`missing-key-value`）、キーの重複（`duplicate-key-of-row-N`）
 - 値: `std.integer`、`std.decimal`、`std.money`、`std.boolean`、`std.date`、`std.datetime`、`std.time`、`std.json`の形（`type-mismatch`）。別名の型は基の型まで辿ります。小数は指数表記を拒否します。
 

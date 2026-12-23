@@ -141,23 +141,23 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 			Pattern:     "order_entry.order_edit",
 			World:       world,
 			Changes: []saveunit.EntityChange{{
-				Data: "sales.order", Kind: saveunit.ChangeKindCreate, Key: orderKey("1"),
+				Data: "sales.order", Kind: saveunit.ChangeKindCreate, Key: "order=1",
 				Fields: saveunit.PatchSet{
 					"sales.order.status":   {Value: ptr("open")},
 					"sales.order.customer": {Value: ptr("C-1")},
 				},
 				Relations: []saveunit.RelationChange{{
-					Relation: "sales.order.lines", Target: "sales.line", Kind: saveunit.ChangeKindCreate, Key: lineKey("1", "1"),
+					Relation: "sales.order.lines", Target: "sales.line", Kind: saveunit.ChangeKindCreate, Key: "order=1/line=1",
 					Children: []saveunit.EntityChange{
 						{
-							Data: "sales.line", Kind: saveunit.ChangeKindCreate, Key: lineKey("1", "1"),
+							Data: "sales.line", Kind: saveunit.ChangeKindCreate, Key: "order=1/line=1",
 							Fields: saveunit.PatchSet{
 								"sales.line.product": {Value: ptr("A")},
 								"sales.line.qty":     {Value: ptr("2")},
 							},
 						},
 						{
-							Data: "sales.line", Kind: saveunit.ChangeKindCreate, Key: lineKey("1", "2"),
+							Data: "sales.line", Kind: saveunit.ChangeKindCreate, Key: "order=1/line=2",
 							Fields: saveunit.PatchSet{
 								"sales.line.product": {Value: ptr("B")},
 								"sales.line.qty":     {Value: ptr("5")},
@@ -174,7 +174,7 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 		if !result.Committed {
 			t.Fatal("the save reported success but was not committed")
 		}
-		if got := appliedKeys(result.Applied); strings.Join(got, ",") != "sales.order order_id=1,sales.line order_id=1/line_no=1,sales.line order_id=1/line_no=2" {
+		if got := appliedKeys(result.Applied); strings.Join(got, ",") != "sales.order order=1,sales.line order=1/line=1,sales.line order=1/line=2" {
 			t.Fatalf("applied %v", got)
 		}
 
@@ -191,7 +191,7 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 			Pattern:     "order_entry.order_edit",
 			World:       world,
 			Changes: []saveunit.EntityChange{{
-				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: orderKey("1"),
+				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "order=1",
 				Fields: saveunit.PatchSet{"sales.order.status": {Value: ptr("confirmed")}},
 			}},
 		}
@@ -210,7 +210,7 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 			Pattern:     "order_entry.order_edit",
 			World:       world,
 			Changes: []saveunit.EntityChange{{
-				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: orderKey("1"),
+				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "order=1",
 				Fields: saveunit.PatchSet{"sales.order.customer": {SetNull: true}},
 			}},
 		}
@@ -234,10 +234,10 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 			Pattern:     "order_entry.order_edit",
 			World:       world,
 			Changes: []saveunit.EntityChange{{
-				Data: "sales.order", Kind: saveunit.ChangeKindCreate, Key: orderKey("1"),
+				Data: "sales.order", Kind: saveunit.ChangeKindCreate, Key: "order=1",
 				Fields: saveunit.PatchSet{"sales.order.status": {Value: ptr("again")}},
 			}, {
-				Data: "sales.line", Kind: saveunit.ChangeKindCreate, Key: lineKey("1", "9"),
+				Data: "sales.line", Kind: saveunit.ChangeKindCreate, Key: "order=1/line=9",
 				Fields: saveunit.PatchSet{
 					"sales.line.product": {Value: ptr("Z")},
 					"sales.line.qty":     {Value: ptr("1")},
@@ -270,7 +270,7 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 			Pattern:     "order_entry.order_edit",
 			World:       world,
 			Changes: []saveunit.EntityChange{{
-				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: orderKey("404"),
+				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "order=404",
 				Fields: saveunit.PatchSet{"sales.order.status": {Value: ptr("open")}},
 			}},
 		}
@@ -287,7 +287,7 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 			Pattern:     "order_entry.order_edit",
 			World:       world,
 			Changes: []saveunit.EntityChange{{
-				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: orderKey("1"),
+				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "order=1",
 				Fields: saveunit.PatchSet{"sales.order.status": {SetNull: true}},
 			}},
 		}
@@ -306,7 +306,7 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 			Pattern:     "order_entry.order_edit",
 			World:       world,
 			Changes: []saveunit.EntityChange{{
-				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: saveunit.EncodeKey(saveunit.KeyValue{Attribute: "sales.order.id", Value: "1"}),
+				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "id=1",
 				Fields: saveunit.PatchSet{"sales.order.status": {Value: ptr("open")}},
 			}},
 		}
@@ -326,7 +326,7 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 			Pattern:     "order_entry.order_edit",
 			World:       world,
 			Changes: []saveunit.EntityChange{{
-				Data: "sales.line", Kind: saveunit.ChangeKindCreate, Key: lineKey("1", "50"),
+				Data: "sales.line", Kind: saveunit.ChangeKindCreate, Key: "order=1/line=50",
 				Fields: saveunit.PatchSet{
 					"sales.line.product": {Value: ptr("A")},
 					"sales.line.qty":     {Value: ptr("not-a-number")},
@@ -351,7 +351,7 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 			Pattern:     "order_entry.order_edit",
 			World:       world,
 			Changes: []saveunit.EntityChange{{
-				Data: "sales.line", Kind: saveunit.ChangeKindCreate, Key: lineKey("999", "1"),
+				Data: "sales.line", Kind: saveunit.ChangeKindCreate, Key: "order=999/line=1",
 				Fields: saveunit.PatchSet{
 					"sales.line.product": {Value: ptr("A")},
 					"sales.line.qty":     {Value: ptr("1")},
@@ -375,8 +375,8 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 		// database error other than "no rows" reaches the read failure path instead
 		// of being swallowed as an absent row.
 		_, err := store.ReadSnapshot([]saveunit.EntityKey{
-			{Data: "sales.order", Key: orderKey("1")},
-			{Data: "sales.order", Key: orderKey("1") + saveunit.EncodeKey(saveunit.KeyValue{Attribute: "sales.order.x", Value: "2"})},
+			{Data: "sales.order", Key: "order=1"},
+			{Data: "sales.order", Key: "order=1/x=2"},
 		})
 		var saveErr *saveunit.SaveError
 		if !errors.As(err, &saveErr) || saveErr.Code != "SAVE_PG_KEY_MISMATCH" {
@@ -402,7 +402,7 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 		stale := &saveunit.SaveUnit{
 			Application: "order_entry", Pattern: "order_entry.order_edit", World: world,
 			Changes: []saveunit.EntityChange{{
-				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: orderKey("900"),
+				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "order=900",
 				Fields:        saveunit.PatchSet{"sales.order.status": {Value: ptr("closed")}},
 				ExpectedState: map[core.CanonicalID]string{"sales.order.status": "confirmed"},
 			}},
@@ -428,7 +428,7 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 		fresh := &saveunit.SaveUnit{
 			Application: "order_entry", Pattern: "order_entry.order_edit", World: world,
 			Changes: []saveunit.EntityChange{{
-				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: orderKey("900"),
+				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "order=900",
 				Fields:        saveunit.PatchSet{"sales.order.status": {Value: ptr("closed")}},
 				ExpectedState: map[core.CanonicalID]string{"sales.order.status": "open"},
 			}},
@@ -443,7 +443,7 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 		gone := &saveunit.SaveUnit{
 			Application: "order_entry", Pattern: "order_entry.order_edit", World: world,
 			Changes: []saveunit.EntityChange{{
-				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: orderKey("901"),
+				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "order=901",
 				Fields:        saveunit.PatchSet{"sales.order.status": {Value: ptr("closed")}},
 				ExpectedState: map[core.CanonicalID]string{"sales.order.status": "open"},
 			}},
@@ -456,9 +456,9 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 
 	t.Run("the snapshot reads the header and its rows through the declared keys", func(t *testing.T) {
 		snap, err := store.ReadSnapshot([]saveunit.EntityKey{
-			{Data: "sales.order", Key: orderKey("1")},
-			{Data: "sales.line", Key: lineKey("1", "2")},
-			{Data: "sales.line", Key: lineKey("1", "77")},
+			{Data: "sales.order", Key: "order=1"},
+			{Data: "sales.line", Key: "order=1/line=2"},
+			{Data: "sales.line", Key: "order=1/line=77"},
 		})
 		if err != nil {
 			t.Fatalf("snapshot: %v", err)
@@ -466,7 +466,7 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 		if len(snap) != 2 {
 			t.Fatalf("snapshot has %d rows, expected 2 stored rows", len(snap))
 		}
-		order := snap[saveunit.EntityKey{Data: "sales.order", Key: orderKey("1")}]
+		order := snap[saveunit.EntityKey{Data: "sales.order", Key: "order=1"}]
 		// The explicit-NULL subtest moved customer to NULL and nothing after it
 		// touched order 1, so the snapshot must show the last written status.
 		if order == nil || order["sales.order.status"] == nil || *order["sales.order.status"] != "confirmed" {
@@ -475,11 +475,11 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 		if order["sales.order.customer"] != nil {
 			t.Fatalf("customer=%v, expected NULL after the explicit SetNull", order["sales.order.customer"])
 		}
-		line := snap[saveunit.EntityKey{Data: "sales.line", Key: lineKey("1", "2")}]
+		line := snap[saveunit.EntityKey{Data: "sales.line", Key: "order=1/line=2"}]
 		if line == nil || line["sales.line.product"] == nil || *line["sales.line.product"] != "B" {
 			t.Fatalf("line row=%v", line)
 		}
-		if _, present := snap[saveunit.EntityKey{Data: "sales.line", Key: lineKey("1", "77")}]; present {
+		if _, present := snap[saveunit.EntityKey{Data: "sales.line", Key: "order=1/line=77"}]; present {
 			t.Fatal("a row that is not stored appeared in the snapshot")
 		}
 	})
@@ -491,7 +491,7 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 		unit := &saveunit.SaveUnit{
 			Application: "order_entry", Pattern: "order_entry.order_edit", World: world,
 			Changes: []saveunit.EntityChange{{
-				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: orderKey("1"),
+				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "order=1",
 				Fields: saveunit.PatchSet{},
 			}},
 		}
@@ -506,7 +506,7 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 		unit := &saveunit.SaveUnit{
 			Application: "order_entry", Pattern: "order_entry.order_edit", World: world,
 			Changes: []saveunit.EntityChange{{
-				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: orderKey("1"),
+				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "order=1",
 				Fields: saveunit.PatchSet{"sales.order.no_such_column": {Value: ptr("x")}},
 			}},
 		}
@@ -537,7 +537,7 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 		_, err = saver2.Save(ctx, &saveunit.SaveUnit{
 			Application: "order_entry", Pattern: "order_entry.order_edit", World: ambiguousWorld,
 			Changes: []saveunit.EntityChange{{
-				Data: "sales.line", Kind: saveunit.ChangeKindUpdate, Key: saveunit.EncodeKey(saveunit.KeyValue{Attribute: "sales.line.order_id", Value: "1"}),
+				Data: "sales.line", Kind: saveunit.ChangeKindUpdate, Key: "order=1",
 				Fields: saveunit.PatchSet{"dup": {Value: ptr("x")}},
 			}},
 		})
@@ -551,7 +551,7 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 		unit := &saveunit.SaveUnit{
 			Application: "order_entry", Pattern: "order_entry.order_edit", World: world,
 			Changes: []saveunit.EntityChange{{
-				Data: "sales.order", Kind: saveunit.ChangeKindCreate, Key: orderKey("5"),
+				Data: "sales.order", Kind: saveunit.ChangeKindCreate, Key: "order=5",
 				Fields: saveunit.PatchSet{
 					"sales.order.order_id": {Value: ptr("6")},
 					"sales.order.status":   {Value: ptr("open")},
@@ -569,7 +569,7 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 		unit := &saveunit.SaveUnit{
 			Application: "order_entry", Pattern: "order_entry.order_edit", World: world,
 			Changes: []saveunit.EntityChange{{
-				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: orderKey("1"),
+				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "order=1",
 				Fields: saveunit.PatchSet{"sales.order.order_id": {Value: ptr("2")}},
 			}},
 		}
@@ -584,7 +584,7 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 		unit := &saveunit.SaveUnit{
 			Application: "order_entry", Pattern: "order_entry.order_edit", World: world,
 			Changes: []saveunit.EntityChange{{
-				Data: "sales.order", Kind: saveunit.ChangeKindCreate, Key: orderKey("7"),
+				Data: "sales.order", Kind: saveunit.ChangeKindCreate, Key: "order=7",
 				Fields: saveunit.PatchSet{
 					"sales.order.status":   {Value: ptr("open")},
 					"sales.order.customer": {Delete: true},
@@ -602,7 +602,7 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 		unit := &saveunit.SaveUnit{
 			Application: "order_entry", Pattern: "order_entry.order_edit", World: world,
 			Changes: []saveunit.EntityChange{{
-				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: orderKey("1"),
+				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "order=1",
 				Fields: saveunit.PatchSet{"sales.order.customer": {Delete: true}},
 			}},
 		}
@@ -617,7 +617,7 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 		unit := &saveunit.SaveUnit{
 			Application: "order_entry", Pattern: "order_entry.order_edit", World: world,
 			Changes: []saveunit.EntityChange{{
-				Data: "sales.order", Kind: saveunit.ChangeKindCreate, Key: orderKey("8"),
+				Data: "sales.order", Kind: saveunit.ChangeKindCreate, Key: "order=8",
 				Fields: saveunit.PatchSet{"sales.order.customer": {Value: ptr("C-8")}},
 			}},
 		}
@@ -634,7 +634,7 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 		unmapped := &saveunit.SaveUnit{
 			Application: "order_entry", Pattern: "order_entry.order_edit", World: world,
 			Changes: []saveunit.EntityChange{{
-				Data: "sales.customer", Kind: saveunit.ChangeKindUpdate, Key: saveunit.EncodeKey(saveunit.KeyValue{Attribute: "sales.customer.customer", Value: "1"}),
+				Data: "sales.customer", Kind: saveunit.ChangeKindUpdate, Key: "customer=1",
 				Fields: saveunit.PatchSet{"sales.customer.name": {Value: ptr("x")}},
 			}},
 		}
@@ -665,7 +665,7 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatalf("build broken store: %v", err)
 		}
-		_, readErr := broken.ReadSnapshot([]saveunit.EntityKey{{Data: "sales.order", Key: orderKey("1")}})
+		_, readErr := broken.ReadSnapshot([]saveunit.EntityKey{{Data: "sales.order", Key: "order=1"}})
 		var saveErr *saveunit.SaveError
 		if !errors.As(readErr, &saveErr) || saveErr.Code != "SAVE_PG_READ_FAILED" {
 			t.Fatalf("err=%v, expected SAVE_PG_READ_FAILED", readErr)
@@ -710,33 +710,33 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 			code   string
 			want   string
 		}{
-			{"an update of the duplicated key", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindUpdate, Key: lineKey("70", "1"), Fields: product},
+			{"an update of the duplicated key", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindUpdate, Key: "order=70/line=1", Fields: product},
 				"SAVE_PG_KEY_NOT_UNIQUE", "70:open | 1001:1:A:2 1002:1:B:3 1003:2:C:4"},
-			{"a delete of the duplicated key", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindDelete, Key: lineKey("70", "1")},
+			{"a delete of the duplicated key", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindDelete, Key: "order=70/line=1"},
 				"SAVE_PG_KEY_NOT_UNIQUE", "70:open | 1001:1:A:2 1002:1:B:3 1003:2:C:4"},
 			// The precondition holds for one of the two rows only. That narrows the
 			// statement to one row; it does not make the key name one row.
-			{"an update of the duplicated key whose precondition one row meets", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindUpdate, Key: lineKey("70", "1"), Fields: product,
+			{"an update of the duplicated key whose precondition one row meets", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindUpdate, Key: "order=70/line=1", Fields: product,
 				ExpectedState: map[core.CanonicalID]string{"sales.line.product": "A"}},
 				"SAVE_PG_KEY_NOT_UNIQUE", "70:open | 1001:1:A:2 1002:1:B:3 1003:2:C:4"},
-			{"a delete of the duplicated key whose precondition one row meets", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindDelete, Key: lineKey("70", "1"),
+			{"a delete of the duplicated key whose precondition one row meets", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindDelete, Key: "order=70/line=1",
 				ExpectedState: map[core.CanonicalID]string{"sales.line.product": "A"}},
 				"SAVE_PG_KEY_NOT_UNIQUE", "70:open | 1001:1:A:2 1002:1:B:3 1003:2:C:4"},
-			{"an update of the duplicated key whose NULL expectation one row meets", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindUpdate, Key: lineKey("70", "1"), Fields: product,
+			{"an update of the duplicated key whose NULL expectation one row meets", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindUpdate, Key: "order=70/line=1", Fields: product,
 				ExpectedNullState: map[core.CanonicalID]bool{"sales.line.note": true}},
 				"SAVE_PG_KEY_NOT_UNIQUE", "70:open | 1001:1:A:2 1002:1:B:3 1003:2:C:4"},
-			{"a delete of the duplicated key whose NULL expectation one row meets", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindDelete, Key: lineKey("70", "1"),
+			{"a delete of the duplicated key whose NULL expectation one row meets", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindDelete, Key: "order=70/line=1",
 				ExpectedNullState: map[core.CanonicalID]bool{"sales.line.note": true}},
 				"SAVE_PG_KEY_NOT_UNIQUE", "70:open | 1001:1:A:2 1002:1:B:3 1003:2:C:4"},
-			{"an update of the duplicated key whose version one row meets", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindUpdate, Key: lineKey("70", "1"), Fields: product,
+			{"an update of the duplicated key whose version one row meets", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindUpdate, Key: "order=70/line=1", Fields: product,
 				ExpectedVersion: ptr("2")},
 				"SAVE_PG_KEY_NOT_UNIQUE", "70:open | 1001:1:A:2 1002:1:B:3 1003:2:C:4"},
-			{"a delete of the duplicated key whose version one row meets", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindDelete, Key: lineKey("70", "1"),
+			{"a delete of the duplicated key whose version one row meets", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindDelete, Key: "order=70/line=1",
 				ExpectedVersion: ptr("2")},
 				"SAVE_PG_KEY_NOT_UNIQUE", "70:open | 1001:1:A:2 1002:1:B:3 1003:2:C:4"},
-			{"an update of the unique key", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindUpdate, Key: lineKey("70", "2"), Fields: product},
+			{"an update of the unique key", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindUpdate, Key: "order=70/line=2", Fields: product},
 				"", "70:closed | 1001:1:A:2 1002:1:B:3 1003:2:X:4"},
-			{"a delete of the unique key", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindDelete, Key: lineKey("70", "2")},
+			{"a delete of the unique key", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindDelete, Key: "order=70/line=2"},
 				"", "70:closed | 1001:1:A:2 1002:1:B:3"},
 		} {
 			t.Run(step.name, func(t *testing.T) {
@@ -749,7 +749,7 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 				_, err := by.Save(ctx, &saveunit.SaveUnit{
 					Application: "order_entry", Pattern: "order_entry.order_edit", World: world,
 					Changes: []saveunit.EntityChange{
-						{Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: orderKey("70"), Fields: saveunit.PatchSet{"sales.order.status": {Value: ptr("closed")}}},
+						{Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "order=70", Fields: saveunit.PatchSet{"sales.order.status": {Value: ptr("closed")}}},
 						step.change,
 					},
 				})
@@ -842,7 +842,7 @@ func ptr(value string) *string { return &value }
 func appliedKeys(applied []saveunit.AppliedChange) []string {
 	out := make([]string, 0, len(applied))
 	for _, change := range applied {
-		out = append(out, string(change.Data)+" "+saveunit.KeyText(change.Key))
+		out = append(out, string(change.Data)+" "+change.Key)
 	}
 	return out
 }
@@ -887,12 +887,4 @@ func assertInt(t *testing.T, db *sql.DB, query string, want int64) {
 	if got != want {
 		t.Fatalf("%s = %d, expected %d", query, got, want)
 	}
-}
-
-func orderKey(order string) string {
-	return saveunit.EncodeKey(saveunit.KeyValue{Attribute: "sales.order.order_id", Value: order})
-}
-
-func lineKey(order, line string) string {
-	return saveunit.EncodeKey(saveunit.KeyValue{Attribute: "sales.line.order_id", Value: order}, saveunit.KeyValue{Attribute: "sales.line.line_no", Value: line})
 }

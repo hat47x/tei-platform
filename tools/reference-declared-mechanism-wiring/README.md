@@ -75,9 +75,3 @@ go run ./tools/reference-declared-mechanism-wiring -write-baseline tools/referen
 **件数が減ったら通る**——配線するのは良い変化であり、基準は次の再生成で追いつく。
 **基準の件数は水位であって dead の断言ではない**（interface 経由の偽陽性を含む）。
 ラチェットが守るのは**向き**である: 水位は決断なしには上がらない。
-
-### 水位を上げた記録
-
-- #8563: `internal/saveunit` 56→59（`EncodeKey`・`KeyText`・`KeyResource`）、`internal/standardadapter` 5→11（`UnsupportedKeyError` の `failure.Failure` 実装6メソッド）。
-  `KeyResource` は参照Host（`tools/reference-first-web-target`）が行ごとの認可に使うが、測定の起点は `cmd/` だけなので数えられる。
-  ほかはどれも本番で呼ばれるが、呼出し元が Store・`failure.Failure` の interface 経由で、この呼出しグラフが辿れない偽陽性。呼出しを足すためだけの呼出しは作らず、水位を上げた。
