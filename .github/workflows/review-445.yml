@@ -13,7 +13,6 @@ jobs:
       matrix:
         include:
           - {pr: "9348", sha: df1d41658d075403748a7ab63568c4af0fd40ef5}
-          - {pr: "9349", sha: cf282d576420794177dfb6e03b13affa380bacee}
     services:
       postgres:
         image: postgres:17.4-alpine

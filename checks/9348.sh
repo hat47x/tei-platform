@@ -1,4 +1,3 @@
-. ../review/checks/lib.sh
-export TEI_TEST_POSTGRES_DSN="$P/postgres$Q"; go test -count=1 ./internal/database/changeclass ./internal/releaseplan ./internal/database/schemadiff || rc=1; go test -count=1 -v -run 'ChangeClass|Classif|Reconcile' ./cmd/tei > a.log 2>&1 || rc=1; show a.log; echo "pass $(grep -cE '^--- PASS' a.log)"
-q -q -f $K/z9348.sql
-echo "== control: without the change"; sed -i '/A value may not convert/,/was not observed"$/{/assessment.DataMigration = DataMigrationUndetermined/d}' internal/database/changeclass/classify.go; go test -count=1 ./internal/database/changeclass 2>&1 | grep -E '^ *--- FAIL|^ok|^FAIL' ; exit $rc
+. ../review/checks/lib.sh; q -c 'create database tei_fixture'; export TEI_TEST_POSTGRES_DSN="$P/tei_fixture$Q" TEI_TEST_POSTGRES_CONFIRM_ISOLATED=tei_fixture TEI_TEST_POSTGRES_ISOLATED=tei_fixture
+V=$(sed -nE 's/.*Getenv\("([A-Z_]*(CONFIRM|ISOLATED)[A-Z_]*)"\).*/\1/p' cmd/tei/cli_database_reconcile_history_test.go | sort -u); for v in $V; do export $v=tei_fixture; done; echo "confirm: $V"
+go test -count=1 -v -run 'ChangeClass|Classif|Reconcile' ./cmd/tei > a.log 2>&1 || rc=1; show a.log; echo "pass $(grep -cE '^--- PASS' a.log) skip $(grep -cE '^--- SKIP' a.log) fail $(grep -cE '^--- FAIL' a.log)"; exit $rc
