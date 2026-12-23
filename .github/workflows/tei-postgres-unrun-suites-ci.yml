@@ -894,6 +894,16 @@ jobs:
           test -s "$playwright_root/node_modules/playwright-core/index.mjs"
           echo "TEI_GUIDE_PLAYWRIGHT_ROOT=$playwright_root" >> "$GITHUB_ENV"
 
+      - name: 使い捨て枝だけの確認（実ブラウザ）
+        shell: bash
+        run: |
+          set -uo pipefail
+          export TEI_PLAYWRIGHT_ROOT="$TEI_GUIDE_PLAYWRIGHT_ROOT"
+          echo "DSN set: ${TEI_TEST_POSTGRES_DSN:+yes} confirm=$TEI_TEST_POSTGRES_CONFIRM_ISOLATED"
+          "$TEI_VIEW_BROWSER_BINARY" --version
+          go test -count=1 -v -timeout 20m ./internal/targetgen -run '^TestTheGenerated.*(InARealBrowser|AfterTheBrowserRetriesAPost)$'; echo "BROWSER_RC=$?"
+          exit 1
+
       - name: 到達点「受注の一変更」の実PostgreSQLから製品CLIまでを検証
         shell: bash
         run: |
