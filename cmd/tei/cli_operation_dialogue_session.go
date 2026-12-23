@@ -106,6 +106,7 @@ func renderDialogueSessionText(session operations.DialogueSession) string {
 	var out strings.Builder
 	fmt.Fprintf(&out, "%s / %s\n", session.Operation, session.Channel)
 	fmt.Fprintf(&out, "  effect: %s\n", session.Effect)
+	writeReadPreconditionLines(&out, session.ReadPreconditions)
 	if len(session.Filled) > 0 {
 		fmt.Fprintf(&out, "  答えた:\n")
 		for _, name := range sortedKeys(session.Filled) {
