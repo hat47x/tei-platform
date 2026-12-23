@@ -83,7 +83,8 @@ type webHostWiring struct {
 	// error is reported as HOST_EFFECT_GRANT_UNAVAILABLE.
 	//
 	// A declared update keyed by anything but an order or order line passes the
-	// resource "<Data ID>/<label>=<value>" instead, with "%" and "/" inside the
+	// resource "<Data ID>/<label>=<value>" instead. When a key value holds "/",
+	// it is "<Data ID>/escaped/<label>=<value>" with "%" and "/" inside the
 	// value written "%25" and "%2F". It runs no standard check when nil, and
 	// reports an error as TARGET_PERMISSION_UNAVAILABLE.
 	hostEffect func(ctx context.Context, subjectID, resourceID string) error
