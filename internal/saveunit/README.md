@@ -118,7 +118,7 @@ type Store interface {
 - 一つの保存単位は一つのDBトランザクションで適用し、途中の失敗は全ての行をロールバックする。**二つのDBインスタンスにまたがる原子性は主張しない。**
 - `EntityChange.ExpectedState` と `ExpectedNullState` は、同じ UPDATE の WHERE で保存値と比べる。expected state は値、NULL 期待は `IS NULL` で、空文字を NULL と同一視しない。条件が合わない0行更新は `SAVE_EXPECTED_STATE_CONFLICT` で、書込みもない。
 - 永続化マッピングが `version <属性>` を宣言した必須 int64 列は、更新の `EntityChange.ExpectedVersion` を必須にする。Store は旧版の一致を同じ UPDATE の WHERE に置き、その文の SET で版を1進める。旧版が合わない0行更新は `SAVE_EXPECTED_STATE_CONFLICT`、版を渡さない更新は `SAVE_PG_VERSION_REQUIRED` で、どちらも書かない。版列を通常の変更欄や expected state として渡すことは拒否する。
-- 制約はDBが執行する。一意違反は業務拒否 `RECORD_EXISTS`、更新・削除が0行なら `RECORD_MISSING`、それ以外のDB拒否は技術障害として扱う。
+- 制約はDBが執行する。一意違反は業務拒否 `RECORD_EXISTS`、更新・削除が0行なら `RECORD_MISSING`、2行以上なら `SAVE_PG_KEY_NOT_UNIQUE` で拒否して単位全体を戻す（宣言したキーが実表で一意でない）。それ以外のDB拒否は技術障害として扱う。
 
 実DBでの検収は `internal/saveunit/postgres_pg_test.go`（`TEI_SAVEUNIT_PG_DSN`）が行う。DSN未設定ならSKIPし、SKIPを成功とみなさない。
 

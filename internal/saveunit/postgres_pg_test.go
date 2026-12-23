@@ -670,6 +670,70 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 			t.Fatalf("err=%v, expected SAVE_PG_READ_FAILED", readErr)
 		}
 	})
+
+	t.Run("a write by key that reaches two rows changes neither", func(t *testing.T) {
+		// The declared key is not unique in this table: a legacy table without the
+		// constraint. row_id is the physical identity the rows are observed by.
+		if _, err := db.ExecContext(ctx, `
+			alter table public.sl_line drop constraint sl_line_pkey;
+			alter table public.sl_line add column row_id bigserial;
+			delete from public.sl_line;
+			delete from public.sl_order;
+			insert into public.sl_order (order_id, status) values (70, 'open');
+			insert into public.sl_line (row_id, order_id, line_no, product, qty) values
+				(1001, 70, 1, 'A', 2), (1002, 70, 1, 'B', 3), (1003, 70, 2, 'C', 4);
+		`); err != nil {
+			t.Fatalf("prepare duplicate rows: %v", err)
+		}
+		rows := func(t *testing.T) string {
+			t.Helper()
+			var got string
+			if err := db.QueryRowContext(ctx, `select
+				(select string_agg(order_id || ':' || status, ' ' order by order_id) from public.sl_order) || ' | ' ||
+				(select string_agg(row_id || ':' || line_no || ':' || product || ':' || qty, ' ' order by row_id) from public.sl_line)`).Scan(&got); err != nil {
+				t.Fatalf("read rows: %v", err)
+			}
+			return got
+		}
+		product := saveunit.PatchSet{"sales.line.product": {Value: ptr("X")}}
+		for _, step := range []struct {
+			name   string
+			change saveunit.EntityChange
+			code   string
+			want   string
+		}{
+			{"an update of the duplicated key", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindUpdate, Key: "order=70/line=1", Fields: product},
+				"SAVE_PG_KEY_NOT_UNIQUE", "70:open | 1001:1:A:2 1002:1:B:3 1003:2:C:4"},
+			{"a delete of the duplicated key", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindDelete, Key: "order=70/line=1"},
+				"SAVE_PG_KEY_NOT_UNIQUE", "70:open | 1001:1:A:2 1002:1:B:3 1003:2:C:4"},
+			{"an update of the unique key", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindUpdate, Key: "order=70/line=2", Fields: product},
+				"", "70:closed | 1001:1:A:2 1002:1:B:3 1003:2:X:4"},
+			{"a delete of the unique key", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindDelete, Key: "order=70/line=2"},
+				"", "70:closed | 1001:1:A:2 1002:1:B:3"},
+		} {
+			t.Run(step.name, func(t *testing.T) {
+				// The order's own update comes first, so a refusal has to undo a
+				// statement that had already succeeded.
+				_, err := saver.Save(ctx, &saveunit.SaveUnit{
+					Application: "order_entry", Pattern: "order_entry.order_edit", World: world,
+					Changes: []saveunit.EntityChange{
+						{Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "order=70", Fields: saveunit.PatchSet{"sales.order.status": {Value: ptr("closed")}}},
+						step.change,
+					},
+				})
+				var saveErr *saveunit.SaveError
+				if step.code == "" && err != nil {
+					t.Errorf("err=%v, expected success", err)
+				}
+				if step.code != "" && (!errors.As(err, &saveErr) || saveErr.Code != step.code) {
+					t.Errorf("err=%v, expected %s", err, step.code)
+				}
+				if got := rows(t); got != step.want {
+					t.Errorf("rows=%q, want %q", got, step.want)
+				}
+			})
+		}
+	})
 }
 
 // ambiguousStore declares a mapping whose two columns share a local name but

@@ -1394,7 +1394,22 @@ func (s *PostgresStore) updateMatchedRow(ctx context.Context, tx *sql.Tx, change
 			Message: fmt.Sprintf("update of %s %s matched no row", change.Data, change.Key),
 		}
 	}
-	return nil
+	return refuseSeveralRows("update", change, affected)
+}
+
+// refuseSeveralRows refuses a write by key that reached more than one row. The
+// caller named one record, so the stored rows do not keep the declared key
+// unique. The error makes the unit's transaction roll back, so none of the rows
+// stays changed. Sending the same request again cannot help until the stored
+// rows are corrected.
+func refuseSeveralRows(verb string, change EntityChange, affected int64) error {
+	if affected <= 1 {
+		return nil
+	}
+	return &SaveError{
+		Code:    "SAVE_PG_KEY_NOT_UNIQUE",
+		Message: fmt.Sprintf("%s of %s %s matched %d rows; the declared key must name one stored row", verb, change.Data, change.Key, affected),
+	}
 }
 
 // ExpectedStateConflict is the business refusal a guarded save returns when the
@@ -1635,7 +1650,7 @@ func (s *PostgresStore) deleteChange(ctx context.Context, tx *sql.Tx, entry Post
 			Message: fmt.Sprintf("delete of %s %s matched no row", change.Data, change.Key),
 		}
 	}
-	return nil
+	return refuseSeveralRows("delete", change, affected)
 }
 
 func (s *PostgresStore) keyConditionFromKey(data core.CanonicalID, key string, firstPlaceholder int) (string, []any, error) {
