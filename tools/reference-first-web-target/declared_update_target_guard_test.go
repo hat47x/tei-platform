@@ -773,7 +773,7 @@ var errProposalRevoked = errors.New("the permission this request was granted is 
 // The order-line save re-checks the granted authority version inside its own transaction, through
 // the row lock internal/security/effectcommit/postgres already requires (lock_authority). Expected
 // answers and rows are written by hand. "off" is today's path: no check inside the transaction.
-func TestProposalAuthorityIsConfirmedInTheSaveTransaction(t *testing.T) {
+func TestTheSaveConfirmsTheAuthorityInItsOwnTransaction(t *testing.T) {
 	ctx := context.Background()
 	db := normalStartDB(t)
 	loaded, err := workspace.Load(normalStartWorkspace(t))
