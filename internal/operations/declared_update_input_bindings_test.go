@@ -317,3 +317,60 @@ func TestDeclaredUpdateRefusesAMisboundRecordPatternBehindACorrectRoute(t *testi
 		}
 	}
 }
+
+// TestAnInputBoundUnderAnotherNameStaysInTheUpdateScope: the scope is read by
+// attribute, also by the write entrance that takes attribute IDs, so the binding
+// decides it and not the input's name. The generated route sends attribute-local
+// names, which such a Capability does not take, so that route is still refused.
+func TestAnInputBoundUnderAnotherNameStaysInTheUpdateScope(t *testing.T) {
+	world := updateInputBindingWorld(
+		[]semantic.Parameter{
+			{Name: "order_id", Type: "std.code"},
+			{Name: "status", Type: "sales.order_status"},
+			{Name: "note", Type: "std.text"},
+		},
+		[]application.CommandInputBinding{
+			{Name: "order_id", Attribute: "sales.order.order_id"},
+			{Name: "status", Attribute: "sales.order.status"},
+			{Name: "note", Attribute: "sales.order.memo"},
+		},
+	)
+	contract, err := BuildOperationContract(world, "order_entry", "order_entry.update.sales.order")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, attribute := range contract.UpdateScope.Attributes {
+		found = found || attribute == "sales.order.memo"
+	}
+	if !found {
+		t.Fatalf("memo is bound to an input of the Capability but left the scope: %v", contract.UpdateScope.Attributes)
+	}
+	if update, err := DeriveDeclaredUpdate(world, "order_entry", "order_entry.update.sales.order"); err == nil {
+		t.Fatalf("the generated route cannot supply the input note, but derived %+v", update)
+	}
+}
+
+// TestAnUnboundInputKeepsItsAttributeLocalName: the Command resolves an input
+// the Pattern does not bind by its attribute-local name, which is the request
+// field of that name. Binding only some inputs is therefore not a mismatch.
+func TestAnUnboundInputKeepsItsAttributeLocalName(t *testing.T) {
+	world := updateInputBindingWorld(
+		[]semantic.Parameter{
+			{Name: "order_id", Type: "std.code"},
+			{Name: "status", Type: "sales.order_status"},
+			{Name: "memo", Type: "std.text"},
+		},
+		[]application.CommandInputBinding{
+			{Name: "order_id", Attribute: "sales.order.order_id"},
+			{Name: "status", Attribute: "sales.order.status"},
+		},
+	)
+	update, err := DeriveDeclaredUpdate(world, "order_entry", "order_entry.update.sales.order")
+	if err != nil {
+		t.Fatalf("memo is unbound and names the attribute memo: %v", err)
+	}
+	if update.Mutable["memo"] != "sales.order.memo" || update.Mutable["status"] != "sales.order.status" {
+		t.Fatalf("mutable fields: %v", update.Mutable)
+	}
+}
