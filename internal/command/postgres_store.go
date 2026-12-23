@@ -57,6 +57,13 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	if capability.Effect == nil {
 		return Result{}, fmt.Errorf("capability %s declares no effect", request.Capability)
 	}
+	if len(e.ScopeValues) != 0 && e.Saver != nil {
+		// Scope values are enforced by the executor's own PostgreSQL save path.
+		// An explicitly configured Saver can hold another Store whose updates
+		// do not compare ExpectedState, so accepting this wiring could silently
+		// drop the verified business scope.
+		return Result{}, fmt.Errorf("scope expectations are not supported with a separately configured saveunit.Saver; use the executor's PostgreSQL store")
+	}
 	if err := refuseUnboundTransition(e.World, request, e.FixedValues); err != nil {
 		return Result{}, err
 	}
@@ -563,6 +570,12 @@ func applyPostgresScopeValues(world ir.World, effect *semantic.DataEffect, chang
 		return invalidExpectedInput("%s has no persistence mapping for its scope expectations", effect.Data)
 	}
 	for attribute, value := range scope {
+		if _, mapped := mappedColumnForAttribute(mapping, attribute); mapped {
+			return invalidExpectedInput("%s maps scope attribute %s both as a normal column and as a relation storage component, so the UPDATE condition is ambiguous", effect.Data, attribute)
+		}
+		if change.ExpectedNullState[attribute] {
+			return invalidExpectedInput("%s expects scope attribute %s to be NULL and also to equal the verified business scope", effect.Data, attribute)
+		}
 		matches := 0
 		for _, storage := range mapping.RelationStorage {
 			for _, component := range storage.Components {
