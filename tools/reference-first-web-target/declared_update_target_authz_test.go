@@ -741,6 +741,40 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 				}
 			})
 		}
+		// A database fault is not a refusal, and its text stays in the Host's log.
+		for _, fault := range []struct {
+			name, install, restore string
+			status                 int
+			code                   string
+		}{
+			{"save fails", `create function public.fail_save() returns trigger language plpgsql as $$ begin raise exception 'driver text'; end $$;
+				create trigger fail_save before update on public.order_lines for each row execute function public.fail_save();
+				create trigger fail_save before update on public.shelf_labels for each row execute function public.fail_save()`,
+				`drop function public.fail_save() cascade`, http.StatusBadRequest, "COMMAND_EXECUTION_FAILED"},
+			{"scope unreadable", `alter table public.order_lines rename column order_id to driver_text`,
+				`alter table public.order_lines rename column driver_text to order_id`, http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE"},
+		} {
+			if path.name == "target" && fault.name == "scope unreadable" {
+				continue // a per-target update reads no order scope
+			}
+			t.Run(path.name+" "+fault.name, func(t *testing.T) {
+				normalStartLineTables(t, db)
+				shelfTables(t, db)
+				exec(`create table if not exists public.effect_permission (subject text, resource text, enabled boolean not null, primary key (subject, resource))`)
+				exec(`delete from public.effect_permission; insert into public.effect_permission values ('subject-order-editor', 'order/1001', true), ('subject-order-editor', '` + shelfResource + `SL-1', true)`)
+				between, confirming = func() {}, true
+				exec(fault.install)
+				got := send()
+				exec(fault.restore)
+				shelfRefused(t, fault.name, got, fault.status, fault.code)
+				if strings.Contains(got.raw, "driver") || strings.Contains(got.raw, "SQLSTATE") {
+					t.Errorf("the driver's text reached the caller: %s", got.raw)
+				}
+				if row := path.row(); row != path.before {
+					t.Errorf("row %s, want %s", row, path.before)
+				}
+			})
+		}
 	}
 }
 

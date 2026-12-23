@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"tei/internal/command"
 	"tei/internal/core"
+	"tei/internal/failure"
 	"tei/internal/operations"
 	"tei/internal/saveunit"
 )
@@ -344,7 +346,13 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 			status, code, message = http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "the target permission could not be determined"
 		}
 		if code == "" {
-			code, message, status = "COMMAND_FAILED", err.Error(), http.StatusInternalServerError
+			code, status = "COMMAND_FAILED", http.StatusInternalServerError
+		}
+		// A technical failure carries the driver's text: the connection, the SQL
+		// state, a trigger's message. That belongs in the Host's log.
+		if code != "TARGET_PERMISSION_UNAVAILABLE" && !failure.IsBusinessRejection(err) {
+			log.Printf("declared update failed: %v", err)
+			message = "the update failed; the Host's log has the reason"
 		}
 		reply(status, DeclaredUpdateAnswer{Status: "rejected", Code: code, Message: message})
 	}

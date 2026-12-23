@@ -415,7 +415,12 @@ func buildDeclaredUpdateWiring(
 				declared.ServeHTTP(w, r)
 				return
 			}
-			if err := requireDeclaredUpdateScope(r, db, config.ScopeOrderID, update.Key); err != nil {
+			if err := requireDeclaredUpdateScope(r, db, config.ScopeOrderID, update.Key); errors.Is(err, webcomposition.ErrTargetPermissionUnavailable) {
+				log.Printf("declared update scope could not be read: %v", err)
+				refuseDeclaredUpdate(w, http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE",
+					"the target permission could not be determined")
+				return
+			} else if err != nil {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusForbidden)
 				_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{
@@ -563,7 +568,7 @@ func requireDeclaredUpdateScope(r *http.Request, db *sql.DB, scopeOrderID string
 		if errors.Is(err, sql.ErrNoRows) {
 			return errors.New("the requested line is outside the verified business context")
 		}
-		return errors.New("the requested line's business context could not be verified")
+		return fmt.Errorf("%w: %w", webcomposition.ErrTargetPermissionUnavailable, err)
 	}
 	if orderID != scopeOrderID {
 		return errors.New("the requested line is outside the verified business context")
