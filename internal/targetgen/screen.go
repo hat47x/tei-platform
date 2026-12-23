@@ -177,29 +177,42 @@ function screenOperationViewCopy(view) {
   return copy;
 }
 
+// Only a known and consistent answer is a confirmed fact. Anything else,
+// including a code added later, stays outcome-unknown.
+var screenOperationPreWriteCodes = [
+  "METHOD_NOT_ALLOWED", "HOST_NOT_CONFIGURED", "HOST_REFUSED", "OPERATION_INTERNAL_ERROR",
+  "INVALID_REQUEST", "KEY_INCOMPLETE", "NOTHING_TO_SET", "PRECONDITION_REQUIRED", "TRANSITION_TARGET_FIXED",
+  "TRANSITION_UNRESOLVED", "TRANSITION_GUARD_UNRESOLVED", "TRANSITION_GUARD_NOT_SATISFIED",
+  "TRANSITION_GUARD_UNDECIDED", "TRANSITION_GUARD_UNAVAILABLE", "TRANSITION_GUARD_EXPECTATION_CONFLICT",
+  "TRANSITION_SOURCE_MISMATCH", "WORKSPACE_REVISION_REQUIRED", "TARGET_OUT_OF_SCOPE",
+  "TARGET_PERMISSION_DENIED", "TARGET_PERMISSION_UNAVAILABLE",
+  "COMMAND_NOT_DECLARED", "INVALID_COMMAND_INPUT", "COMMAND_EXECUTOR_UNAVAILABLE",
+  "COMMAND_AUTHORIZER_UNAVAILABLE", "COMMAND_UNAUTHORIZED", "COMMAND_TRANSACTION_BEGIN_FAILED",
+  "COMMAND_PERIOD_STATE_UNAVAILABLE", "COMMAND_PERIOD_SCOPE_UNKNOWN", "COMMAND_PERIOD_STATE_FAILED",
+  "COMMAND_PERIOD_SCOPE_UNAVAILABLE", "COMMAND_PERIOD_CORRECTION_REQUIRED", "COMMAND_PERIOD_CLOSED",
+  "COMMAND_DATASOURCE_READ_ONLY"
+];
+
 function screenOperationClassify(answer, rereadFailed) {
-  var status = answer && typeof answer.status === "string" ? answer.status : "";
-  var code = answer && typeof answer.code === "string" ? answer.code : "";
-  var conflict = answer && typeof answer.conflict === "string" ? answer.conflict : "";
-  var view;
-  if (status === "applied" && code === "" && conflict === "") {
+  var status = answer ? answer.status : "";
+  var code = answer && answer.code !== undefined ? answer.code : "";
+  var conflict = answer && answer.conflict !== undefined ? answer.conflict : "";
+  var view = screenOperationViews.unknownUnavailable;
+  if (typeof status !== "string" || typeof code !== "string" || typeof conflict !== "string") {
+    view = screenOperationViews.unknownUnavailable;
+  } else if (status === "applied" && code === "" && conflict === "") {
     view = screenOperationViews.confirmed;
   } else if (status === "rejected") {
     if (code === "COMMAND_EXECUTION_FAILED" || code === "TIMEOUT") {
       view = screenOperationViews.failedUnavailable;
-    } else if (code === "COMMAND_EFFECT_UNKNOWN" || code === "COMMAND_PARTIAL_SUCCESS" ||
-        code === "COMMAND_RECORD_FAILED" || code === "PROVIDER_PARTIAL") {
-      view = screenOperationViews.unknownUnavailable;
-    } else if (!(code === "STALE_WORKSPACE_REVISION" || conflict === "workspace-revision") &&
-        (conflict === "row-version" || conflict === "expected-state" || conflict === "missing" ||
-          code === "COMMAND_RESOURCE_CONFLICT" || code === "SAVE_DETAIL_DIGEST_CONFLICT" ||
-          code === "SAVE_EXPECTED_STATE_CONFLICT")) {
+    } else if ((code === "SAVE_EXPECTED_STATE_CONFLICT" &&
+          (conflict === "" || conflict === "row-version" || conflict === "expected-state" || conflict === "missing")) ||
+        ((code === "COMMAND_RESOURCE_CONFLICT" || code === "SAVE_DETAIL_DIGEST_CONFLICT") && conflict === "")) {
       view = screenOperationViews.knownConflict;
-    } else {
+    } else if ((code === "STALE_WORKSPACE_REVISION" && (conflict === "" || conflict === "workspace-revision")) ||
+        (screenOperationPreWriteCodes.indexOf(code) !== -1 && conflict === "")) {
       view = screenOperationViews.knownRejection;
     }
-  } else {
-    view = screenOperationViews.unknownUnavailable;
   }
   view = screenOperationViewCopy(view);
   if (rereadFailed) {
