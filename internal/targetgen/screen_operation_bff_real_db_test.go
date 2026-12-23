@@ -241,8 +241,9 @@ func TestTheGeneratedScreenSavesThroughTheReferenceBFFWithBrowserCSRF(t *testing
 		pagePath := "/?" + url.Values{"order_id": {"1001"}, "selected": {string(tokenJSON)}}.Encode()
 		input, _ := json.Marshal(map[string]any{
 			"bff": bffURL, "idp": idp.URL, "pagePath": pagePath,
-			"attacker": attackerURL,
-			"browser":  browser, "playwrightRoot": playwrightRoot,
+			"attacker":            attackerURL,
+			"expectRereadRefresh": os.Getenv("TEI_BFF_EXPECT_REREAD_REFRESH") == "1",
+			"browser":             browser, "playwrightRoot": playwrightRoot,
 		})
 		command := exec.Command(node, filepath.Join("testdata", "screen_operation_bff_browser.mjs"))
 		command.Env = append(os.Environ(), "TEI_SCREEN_OPERATION_BFF_INPUT="+string(input))
