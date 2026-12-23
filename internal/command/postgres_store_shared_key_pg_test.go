@@ -41,7 +41,7 @@ func TestAnOperationOnASharedKeyDoesNotChangeTwoRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	executor := command.PostgresDataExecutor{World: world, Store: store}
-	for _, operation := range []string{"update", "delete"} {
+	for _, operation := range []string{"update", "update expecting before0", "delete"} {
 		for _, copies := range []int{1, 2} {
 			t.Run(fmt.Sprintf("%s/%d stored", operation, copies), func(t *testing.T) {
 				for _, statement := range []string{
@@ -59,10 +59,18 @@ func TestAnOperationOnASharedKeyDoesNotChangeTwoRows(t *testing.T) {
 					}
 				}
 				inputs := map[string]string{"partner": "A", "line": "1"}
-				if operation == "update" {
-					inputs["note"] = "after"
+				var expected map[string]*string
+				name, guarded := operation, false
+				if operation != "delete" {
+					inputs["note"], name = "after", "update"
 				}
-				_, err := executor.Execute(ctx, command.Request{Application: "orders", Pattern: core.CanonicalID("orders.line_" + operation), Capability: core.CanonicalID("orders.line." + operation), Inputs: inputs})
+				// Only one of the two rows meets this precondition, so the
+				// statement changes one row although the key still names two.
+				if operation == "update expecting before0" {
+					before := "before0"
+					expected, guarded = map[string]*string{"note": &before}, true
+				}
+				_, err := executor.Execute(ctx, command.Request{Application: "orders", Pattern: core.CanonicalID("orders.line_" + name), Capability: core.CanonicalID("orders.line." + name), Inputs: inputs, ExpectedState: expected})
 				var untouched, other int
 				if err := db.QueryRowContext(ctx, `select count(*) filter (where partner='A' and note like 'before%'), count(*) filter (where partner='B' and note='other') from public.pg_ctk_lines`).Scan(&untouched, &other); err != nil {
 					t.Fatal(err)
@@ -75,8 +83,11 @@ func TestAnOperationOnASharedKeyDoesNotChangeTwoRows(t *testing.T) {
 				if copies == 1 && (changed != 1 || err != nil) {
 					t.Errorf("changed=%d err=%v, want 1 and no error", changed, err)
 				}
-				if copies == 2 && changed > 1 {
-					t.Errorf("one %s changed %d rows (err=%v), want at most one", operation, changed, err)
+				if copies == 2 && !guarded && (changed != 0 || err == nil) {
+					t.Errorf("one %s changed %d rows (err=%v), want none and a refusal", operation, changed, err)
+				}
+				if copies == 2 && guarded && (changed != 0 || err == nil) {
+					t.Errorf("the precondition picked one of two rows with the same key: changed=%d err=%v, want none and a refusal", changed, err)
 				}
 			})
 		}
