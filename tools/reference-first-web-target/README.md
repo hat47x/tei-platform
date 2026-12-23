@@ -61,7 +61,12 @@ go run ./tools/reference-first-web-target \
 - `/scenario/read?from=2026-09-18T08%3A30%3A00Z&row=0` — Reference診断用read-only slice
 - `POST /scenario/submit` — Authentication / Validation / Authorization / Command / Observation
 - `/custom-submit` — 同じCommand Scenario境界を使うCustom HTML UI
+- `GET /custom-submit/result/<receipt>` — POSTが算出した結果ページを再表示するGET専用の一時receipt
 - `/healthz` — process health
+
+### Custom Submit UIのPOST・再表示・再読
+
+`POST /custom-submit`は結果を直接描画せず、プロセス内だけに置く短命の表示receiptへ結果ページを保存して`303 See Other`で`GET /custom-submit/result/<receipt>`へ遷移します。結果画面の更新・戻る・進むはGETだけを行い、Commandを再実行しません。receiptは推測不能なランダム値で、操作IDや業務キーによる照会入口ではなく、再起動・保持期限切れのあとは結果を表示できません。receiptを失った画面は結果不明を成功として扱わず、Commandを再送できるフォームも表示しません。`303`と`GET /custom-submit/result/<receipt>`配下のすべての応答（結果表示、期限切れ・不明tokenの404、不正なtoken・methodの拒否）は`Cache-Control: no-store`を返し、保持期限を過ぎた結果をブラウザや仲介にキャッシュ表示させません。結果画面の再読linkは既存の`GET /scenario/read`（認可ゲートを持たないReference診断read）だけを指し、書込みを実行しません。詳細な分類は`operation_result_display.go`のままです。
 
 ### submit Command例
 
