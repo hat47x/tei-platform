@@ -149,8 +149,9 @@ func TestSameReferenceKey(t *testing.T) {
 		same      bool
 	}{
 		{persistence.StorageVarchar, "", "C-1", "C-1", true},
-		{persistence.StorageVarchar, "BPCHAR", "C-1", "C-1    ", true}, // char(7)
-		{persistence.StorageVarchar, "VARCHAR", "C-1", "C-1 ", false},  // another key
+		{persistence.StorageVarchar, "BPCHAR", "C-1", "C-1    ", true},  // char(7)
+		{persistence.StorageVarchar, "BPCHAR", "C-1", " C-1   ", false}, // a leading blank is part of the key
+		{persistence.StorageVarchar, "VARCHAR", "C-1", "C-1 ", false},   // another key
 		{persistence.StorageVarchar, "UUID", "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11", "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11", true},
 		{persistence.StorageVarchar, "UUID", "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a12", "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11", false},
 		{persistence.StorageVarchar, "", "C-1", "C-2", false},
@@ -268,6 +269,26 @@ func TestViewReferenceHonoursResultCardinalityOnRealPostgreSQL(t *testing.T) {
 	loaded = loadReferenceFixture(t, root)
 	if got, err := read("C-9"); err == nil || !strings.Contains(err.Error(), "not the selected key") {
 		t.Fatalf("a row of another key must not be returned: %+v err=%v", got, err)
+	}
+	// Nor may a Query leave the required key out of its declared result: the
+	// same row of another key would then come back without saying so.
+	mapping := strings.TrimSuffix(realization, ".sql") + ".tei"
+	declared, err := os.ReadFile(mapping)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const keyColumn = "column customer_id -> sale.customer.customer_id"
+	if strings.Count(string(declared), keyColumn) != 1 {
+		t.Fatalf("the fixture does not return the key once:\n%s", declared)
+	}
+	if err := os.WriteFile(mapping, []byte(strings.Replace(string(declared), keyColumn, "", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(realization, []byte(strings.Replace(unfiltered, "customer_id, ", "", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readReferenceRows(loadReferenceFixture(t, root).World, app, pattern, env, map[string]string{"sale.order.customer_id": "C-9"}); err == nil || !strings.Contains(err.Error(), "required key attribute sale.customer.customer_id") {
+		t.Fatalf("a row without its required key must not be returned: %+v err=%v", got, err)
 	}
 	// Whether a trailing blank belongs to the key depends on the column's own
 	// type, which the declared storage (varchar for all three) does not say.
