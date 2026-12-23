@@ -3,6 +3,7 @@ package standardadapter_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -160,6 +161,69 @@ func blankPaddedCharKeyDetailSet(t *testing.T) {
 				}
 			})
 		}
+	}
+	// The caller may send the blanks PostgreSQL ignores in a char(n) column.
+	for _, key := range []struct{ name, typ string }{{"char", "char(7)"}, {"domain", "public.bp_sa_code"}} {
+		for _, sent := range []struct{ name, id string }{{"full_width", "AB     "}, {"one_blank", "AB "}} {
+			for _, want := range []struct{ name, status, writes string }{{"changed", "new", "UPDATE"}, {"unchanged", "old", ""}} {
+				t.Run("padded_input_"+key.name+"_"+sent.name+"_"+want.name, func(t *testing.T) {
+					db, a, _ := blankPaddedColl(t, key.typ, "text")
+					blankPaddedSeed(t, db, `insert into public.bp_sa_enrollments values ('AB',1,500,'old','kept')`)
+					outcome, err := blankPaddedSave(t, a, blankPaddedDigest(t, a), blankPaddedRow(sent.id, 500, want.status))
+					if err != nil || outcome != "saved" {
+						t.Fatalf("outcome=%q err=%v", outcome, err)
+					}
+					if got := blankPaddedText(t, db, blankPaddedLog); got != want.writes {
+						t.Errorf("writes = %q, want %q", got, want.writes)
+					}
+					if got := blankPaddedText(t, db, `select status || '/' || coalesce(note,'NULL') from public.bp_sa_enrollments`); got != want.status+"/kept" {
+						t.Errorf("status/note = %q", got)
+					}
+				})
+			}
+		}
+	}
+	t.Run("padded_input_char_nonkey_unchanged_writes_nothing", func(t *testing.T) {
+		db, a, _ := blankPaddedColl(t, "varchar(7)", "char(7)")
+		blankPaddedSeed(t, db, `insert into public.bp_sa_enrollments values ('k1',1,500,'on','kept'),('k2',1,501,'','kept')`)
+		outcome, err := blankPaddedSave(t, a, blankPaddedDigest(t, a), blankPaddedRow("k1", 500, "on     "), blankPaddedRow("k2", 501, "       "))
+		if err != nil || outcome != "saved" {
+			t.Fatalf("outcome=%q err=%v", outcome, err)
+		}
+		if got := blankPaddedText(t, db, blankPaddedLog); got != "" {
+			t.Errorf("writes = %q, want none", got)
+		}
+	})
+	for _, stored := range []struct{ name, insert string }{
+		{"stored", `insert into public.bp_sa_enrollments values ('AB',1,500,'old','kept')`},
+		{"new", `insert into public.bp_sa_enrollments values ('CD',1,500,'old','kept')`},
+	} {
+		t.Run("padded_and_plain_"+stored.name+"_key_is_a_duplicate", func(t *testing.T) {
+			db, a, _ := blankPaddedColl(t, "char(7)", "text")
+			blankPaddedSeed(t, db, stored.insert)
+			before := blankPaddedText(t, db, blankPaddedState)
+			_, err := blankPaddedSave(t, a, blankPaddedDigest(t, a), blankPaddedRow("AB", 500, "new"), blankPaddedRow("AB     ", 501, "other"))
+			var refused *standardadapter.CollectionInputError
+			if !errors.As(err, &refused) || refused.Code != "COLLECTION_INPUT_KEY_DUPLICATE" {
+				t.Errorf("err = %v, want COLLECTION_INPUT_KEY_DUPLICATE", err)
+			}
+			if after := blankPaddedText(t, db, blankPaddedState); after != before {
+				t.Errorf("rows changed: %s -> %s", before, after)
+			}
+		})
+	}
+	for _, other := range []struct{ name, typ, id string }{{"varchar_blank", "varchar(7)", "AB "}, {"char_tab", "char(7)", "AB\t"}} {
+		t.Run("control_"+other.name+"_is_another_key", func(t *testing.T) {
+			db, a, _ := blankPaddedColl(t, other.typ, "text")
+			blankPaddedSeed(t, db, `insert into public.bp_sa_enrollments values ('AB',1,500,'old','kept')`)
+			outcome, err := blankPaddedSave(t, a, blankPaddedDigest(t, a), blankPaddedRow(other.id, 500, "old"))
+			if err != nil || outcome != "saved" {
+				t.Fatalf("outcome=%q err=%v", outcome, err)
+			}
+			if got := blankPaddedText(t, db, blankPaddedLog); got != "DELETE,INSERT" {
+				t.Errorf("writes = %q, want DELETE,INSERT", got)
+			}
+		})
 	}
 	// a char(7) non-key column sent back trimmed is an unchanged value
 	t.Run("char_nonkey_unchanged_writes_nothing", func(t *testing.T) {
