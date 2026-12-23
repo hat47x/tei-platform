@@ -91,7 +91,7 @@ func StartDialogueSession(world ir.World, applicationID, operationID core.Canoni
 	out.outcomes = append([]DialogueOutcome(nil), channel.Outcomes...)
 	out.parameterNames = channel.ParameterNames
 	out.ParameterNames = channel.ParameterNames
-	out.slots = append([]DialogueSlot(nil), channel.Slots...)
+	out.slots = askedDialogueSlots(channel.Slots)
 	out.plan = plan
 	out.refresh()
 	return out, nil
