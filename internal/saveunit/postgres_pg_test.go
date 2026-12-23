@@ -88,7 +88,7 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 	}
 
 	world := saveUnitWorld()
-	store, err := saveunit.NewPostgresStore(db, world, []saveunit.PostgresStoreMapping{
+	mappings := []saveunit.PostgresStoreMapping{
 		{
 			Mapping: persistence.Mapping{
 				ID:           "sl_core.order",
@@ -124,7 +124,8 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 				{Label: "line", Attribute: "sales.line.line_no"},
 			},
 		},
-	})
+	}
+	store, err := saveunit.NewPostgresStore(db, world, mappings)
 	if err != nil {
 		t.Fatalf("build store: %v", err)
 	}
@@ -680,8 +681,8 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 			delete from public.sl_line;
 			delete from public.sl_order;
 			insert into public.sl_order (order_id, status) values (70, 'open');
-			insert into public.sl_line (row_id, order_id, line_no, product, qty) values
-				(1001, 70, 1, 'A', 2), (1002, 70, 1, 'B', 3), (1003, 70, 2, 'C', 4);
+			insert into public.sl_line (row_id, order_id, line_no, product, qty, note) values
+				(1001, 70, 1, 'A', 2, null), (1002, 70, 1, 'B', 3, 'n'), (1003, 70, 2, 'C', 4, null);
 		`); err != nil {
 			t.Fatalf("prepare duplicate rows: %v", err)
 		}
@@ -696,6 +697,13 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 			return got
 		}
 		product := saveunit.PatchSet{"sales.line.product": {Value: ptr("X")}}
+		// The same tables, with qty declared as the version column of the line.
+		versioned := append([]saveunit.PostgresStoreMapping(nil), mappings...)
+		versioned[1].Mapping.VersionAttribute = "sales.line.qty"
+		versionedStore, err := saveunit.NewPostgresStore(db, world, versioned)
+		if err != nil {
+			t.Fatalf("build the versioned store: %v", err)
+		}
 		for _, step := range []struct {
 			name   string
 			change saveunit.EntityChange
@@ -714,15 +722,31 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 			{"a delete of the duplicated key whose precondition one row meets", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindDelete, Key: "order=70/line=1",
 				ExpectedState: map[core.CanonicalID]string{"sales.line.product": "A"}},
 				"SAVE_PG_KEY_NOT_UNIQUE", "70:open | 1001:1:A:2 1002:1:B:3 1003:2:C:4"},
+			{"an update of the duplicated key whose NULL expectation one row meets", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindUpdate, Key: "order=70/line=1", Fields: product,
+				ExpectedNullState: map[core.CanonicalID]bool{"sales.line.note": true}},
+				"SAVE_PG_KEY_NOT_UNIQUE", "70:open | 1001:1:A:2 1002:1:B:3 1003:2:C:4"},
+			{"a delete of the duplicated key whose NULL expectation one row meets", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindDelete, Key: "order=70/line=1",
+				ExpectedNullState: map[core.CanonicalID]bool{"sales.line.note": true}},
+				"SAVE_PG_KEY_NOT_UNIQUE", "70:open | 1001:1:A:2 1002:1:B:3 1003:2:C:4"},
+			{"an update of the duplicated key whose version one row meets", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindUpdate, Key: "order=70/line=1", Fields: product,
+				ExpectedVersion: ptr("2")},
+				"SAVE_PG_KEY_NOT_UNIQUE", "70:open | 1001:1:A:2 1002:1:B:3 1003:2:C:4"},
+			{"a delete of the duplicated key whose version one row meets", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindDelete, Key: "order=70/line=1",
+				ExpectedVersion: ptr("2")},
+				"SAVE_PG_KEY_NOT_UNIQUE", "70:open | 1001:1:A:2 1002:1:B:3 1003:2:C:4"},
 			{"an update of the unique key", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindUpdate, Key: "order=70/line=2", Fields: product},
 				"", "70:closed | 1001:1:A:2 1002:1:B:3 1003:2:X:4"},
 			{"a delete of the unique key", saveunit.EntityChange{Data: "sales.line", Kind: saveunit.ChangeKindDelete, Key: "order=70/line=2"},
 				"", "70:closed | 1001:1:A:2 1002:1:B:3"},
 		} {
 			t.Run(step.name, func(t *testing.T) {
+				by := saver
+				if step.change.ExpectedVersion != nil {
+					by = saveunit.NewSaver(saveunit.WithStore(versionedStore), saveunit.WithUnitOfWork(versionedStore.UnitOfWork()))
+				}
 				// The order's own update comes first, so a refusal has to undo a
 				// statement that had already succeeded.
-				_, err := saver.Save(ctx, &saveunit.SaveUnit{
+				_, err := by.Save(ctx, &saveunit.SaveUnit{
 					Application: "order_entry", Pattern: "order_entry.order_edit", World: world,
 					Changes: []saveunit.EntityChange{
 						{Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "order=70", Fields: saveunit.PatchSet{"sales.order.status": {Value: ptr("closed")}}},
