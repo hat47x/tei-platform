@@ -31,7 +31,7 @@ func TestDeclaredReceiptRequirementIsSatisfiedByTheReceiptRoute(t *testing.T) {
 	ensureTables(t, writer, world)
 	seedCoursesAndEnrollments(t, writer)
 
-	contract, err := operations.BuildOperationContract(world, "roster", "roster.save_collection.school.course")
+	contract, err := operations.BuildOperationContract(worldWithOneCollectionCapability(world), "roster", "roster.save_collection.school.course")
 	if err != nil {
 		t.Fatalf("build the collection contract: %v", err)
 	}
@@ -179,7 +179,7 @@ func TestStaleDetailDigestConflictsBeforeAnyWriteFixesTheOwnerComparison(t *test
 
 	world, resolver := loadWorld(t)
 	_ = resolver
-	contract, err := operations.BuildOperationContract(world, "roster", "roster.save_collection.school.course")
+	contract, err := operations.BuildOperationContract(worldWithOneCollectionCapability(world), "roster", "roster.save_collection.school.course")
 	if err != nil {
 		t.Fatalf("build the collection contract: %v", err)
 	}
