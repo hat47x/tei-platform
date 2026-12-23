@@ -59,7 +59,7 @@
 | 列・表の削除 | contract | not-required | loses |
 | 任意化（required→optional） | expand | not-required | keeps |
 | 必須化（optional→required） | undetermined（既存NULL件数の観測が無い） | undetermined | keeps |
-| 型の変更 | contract | not-required | undetermined（拡大か縮小か未観測） |
+| 型の変更（必須化を伴う場合も含む） | contract | undetermined（既存の値が変換でき、変換後もキー・制約・NOT NULLを満たすかの観測が無い） | undetermined（拡大か縮小か未観測） |
 | 既定値の変更・削除 | contract | not-required | keeps |
 | 主キーの追加（既存表） | contract（`populate`でなく） | 既存行の件数で決める | keeps |
 | 主キーの置換（キーを広げる場合も含む） | contract | 既存行の件数で決める | keeps |
@@ -195,7 +195,7 @@ main の `internal/adoption` は、既存DBの表を受容済みの意味と突�
 - drift テーブルへの nullable 列の追加は expand
 - drift テーブルの列の削除は contract で loses
 - 既存行が違反する一意制約の追加は contract で required（件数は観測で決める）
-- 名前の一致する列の型変更は contract で undetermined（桁数の観測が無ければ）
+- 名前の一致する列の型変更は contract で、データも値も undetermined（桁数の観測が無ければ）
 - adoption の CoverageState は分類の入力にはならない（drift の有無だけが入口）
 
 ### 9.4. 証明しないこと
