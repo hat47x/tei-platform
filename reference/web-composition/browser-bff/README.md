@@ -47,6 +47,13 @@ browser -- HTTPS, one origin --> BFF -- HTTP, internal --> generated UI -- exist
   旧 cookie/token を BFF を経由せず直接 Host に渡すと受理されることを既知の境界として明示しています。
 - 実 OIDC の Authorization Code 交換、PKCE、state / nonce、コールバック検証、Discovery/JWKS 更新は
   実装しません。テストの「合成 IdP」は、署名済み ID token をフォームで参照 BFF の login に渡すだけです。
+- `/_bff/login` は ID token の署名・claim だけを検証し、login 要求の Origin / Referer / CSRF を検査しません。
+  これは別 origin の合成 IdP がフォームで参照 session を開始するための参照専用経路であり、
+  本番のログイン入口として公開しません。本番採用の前に login CSRF・Origin 制約・一回だけの login state
+  あるいは既存 OIDC の state/nonce へ接続する必要があります。
+- BFF が proxy 前に返す plain 401/403 は、生成画面 JS の既存「非 JSON は unknown」規則で
+  outcome-unknown になります。誤った「書き込み無し」確定は出ませんが、この境界を「送信していない」と
+  表示するには結果表示側の分類契約を別に定める必要があります。取得前の token failure は `not-sent` です。
 - session 表はメモリ、cookie は合成証明書の HTTPS テスト専用、認証・認可の本番拡張ではありません。
   #9138 の P0 受入条件、Host / 保存経路、#07 の結果分類は変更しません。
 
