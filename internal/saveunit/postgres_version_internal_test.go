@@ -103,39 +103,44 @@ func TestPostgresStoreRefusesAmbiguousExpectedState(t *testing.T) {
 	}
 }
 
-func TestPostgresStoreDeleteComparesOnlyWhatTheCallerStated(t *testing.T) {
+func TestPostgresStoreDeleteRequiresTheDeclaredVersion(t *testing.T) {
 	store, entry := versionConfigStore()
 	version, bad := "7", "not-a-number"
+	unversioned := entry
+	unversioned.Mapping.VersionAttribute = ""
 	for _, test := range []struct {
 		name      string
+		entry     PostgresStoreMapping
 		change    EntityChange
 		condition string
 		args      int
 	}{
-		{"nothing stated is a delete by key", EntityChange{}, "", 0},
-		{"the version", EntityChange{ExpectedVersion: &version}, `"revision" = $2`, 1},
-		{"a value and the version", EntityChange{
+		{"without a version column the key alone is enough", unversioned, EntityChange{}, "", 0},
+		{"the version", entry, EntityChange{ExpectedVersion: &version}, `"revision" = $2`, 1},
+		{"a value and the version", entry, EntityChange{
 			ExpectedState: map[core.CanonicalID]string{"sales.order.status": "open"}, ExpectedVersion: &version,
 		}, `"status" = $2 and "revision" = $3`, 2},
-		{"NULL and the version", EntityChange{
+		{"NULL and the version", entry, EntityChange{
 			ExpectedNullState: map[core.CanonicalID]bool{"sales.order.status": true}, ExpectedVersion: &version,
 		}, `"status" is null and "revision" = $2`, 1},
 	} {
 		test.change.Data = "sales.order"
-		condition, args, err := store.deletePrecondition(entry, test.change, 2)
+		condition, args, err := store.deletePrecondition(test.entry, test.change, 2)
 		if err != nil || condition != test.condition || len(args) != test.args {
 			t.Errorf("%s: condition=%q args=%v err=%v", test.name, condition, args, err)
 		}
 	}
 
-	unversioned := entry
-	unversioned.Mapping.VersionAttribute = ""
 	for _, test := range []struct {
 		name   string
 		entry  PostgresStoreMapping
 		change EntityChange
 		code   string
 	}{
+		{"no version", entry, EntityChange{}, "SAVE_PG_VERSION_REQUIRED"},
+		{"a value without the version", entry, EntityChange{
+			ExpectedState: map[core.CanonicalID]string{"sales.order.status": "open"},
+		}, "SAVE_PG_VERSION_REQUIRED"},
 		{"a value the counter cannot carry", entry, EntityChange{ExpectedVersion: &bad}, "SAVE_PG_VERSION_TYPE"},
 		{"the version as expected state", entry, EntityChange{
 			ExpectedState: map[core.CanonicalID]string{"sales.order.revision": "7"},

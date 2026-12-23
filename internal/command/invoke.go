@@ -26,8 +26,7 @@ type Request struct {
 	// ExpectedVersionは、呼出し側が読んだ業務版である。対応する永続化
 	// マッピングが版列を宣言している更新で必須であり、ストアは旧版の比較と
 	// 次版の書込みを同じUPDATE文で行う。nilは「版を述べていない」であり、
-	// 版列を持つDataでは任意一致として扱わない。削除では任意で、述べた版だけを
-	// 同じDELETE文で比べる。述べない削除は、キーだけによる明示の削除である。
+	// 版列を持つDataでは任意一致として扱わず、更新も削除も拒否する。
 	ExpectedVersion *string `json:"expectedVersion,omitempty"`
 	// Rowsは、親1件に明細行が付く保存（save_collection）の明細行である。
 	// 一つの map が一行を表し、キーは属性の局所名（"line_no" など）、値は
