@@ -28,6 +28,8 @@ type View struct {
 	Hooks               []HookRef               `json:"hooks,omitempty"`
 	Unused              []Item                  `json:"unused,omitempty"`
 	PrintTemplate       string                  `json:"printTemplate,omitempty"`
+	// Entryは、新規入力画面として描くときの案内である。宣言の投影には含めない。
+	Entry string `json:"-"`
 }
 
 // PackageRefは、このPatternを含むPackageへの参照である。
@@ -92,6 +94,8 @@ type Item struct {
 	Role      string           `json:"role,omitempty"`
 	Values    []string         `json:"values,omitempty"`
 	Lookup    *Lookup          `json:"lookup,omitempty"`
+	// Fillは、新規入力画面で項目に入れる値である。宣言の投影には含めない。
+	Fill *Fill `json:"-"`
 }
 
 // Lookupは、項目の値を参照Patternから得る束縛を解決した結果である。
