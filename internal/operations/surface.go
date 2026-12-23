@@ -20,21 +20,21 @@ const (
 	OperationSurfaceSchemaVersion = "tei.operations.operation-surface/v0"
 
 	operationSurfaceRuleID      = "tei.operation-surface/standard-crud"
-	operationSurfaceRuleVersion = "v3"
+	operationSurfaceRuleVersion = "v4"
 )
 
 // operationSurfaceRulePolicy is the derivation policy text covered by the rule
 // fingerprint. Changing a derivation rule without changing this text, or the
 // version, must fail review: the fingerprint is what lets a consumer tell that
 // two surfaces were produced by the same rules.
-const operationSurfaceRulePolicy = `standard-crud/v3
+const operationSurfaceRulePolicy = `standard-crud/v4
 list: requires a readable datasource alias and a persistence mapping
 read: requires a candidate key on the semantic data, else a persistence primary key
 autonomy: list and read are unattended because they have no effect
 conflicts carry the application whose declarations competed; with no application filter
           two applications can report the same target, kind and detail and still be
           told apart
-declared-pattern-priority/v1:
+declared-pattern-priority/v2:
 ` + declaredPatternPolicy
 
 // OperationSurface is a read-only, target-neutral derivation over the accepted
@@ -73,6 +73,18 @@ type Operation struct {
 	Inputs        []string `json:"inputs,omitempty"`
 	Preconditions []string `json:"preconditions,omitempty"`
 	Effects       []string `json:"effects,omitempty"`
+	// Transition is the declared source/target state movement and the
+	// operation-specific business rules that go with it. It is present only
+	// when the action declares it; a named action without it is not given a
+	// standard operation contract (the caller sees the missing-input gap).
+	Transition *application.Transition `json:"transition,omitempty"`
+	// TransitionGuards is the existing direct-read projection of each
+	// Transition.Requires rule. TransitionGuardReads is the sorted union of
+	// the stored attributes those rules read; it is the set whose values must
+	// also be bound into the same save condition before a pre-save validation
+	// verdict can still be relied on.
+	TransitionGuards     []semantic.RuleDirectReads `json:"transitionGuards,omitempty"`
+	TransitionGuardReads []core.CanonicalID         `json:"transitionGuardReads,omitempty"`
 	// Concurrency names how an update detects a concurrent change. The PoC
 	// hypothesis is expected-state comparison; a version attribute would be a
 	// second, declared method (see plan/workstreams/POC_HYPOTHESES_2026-11.md).
@@ -246,7 +258,9 @@ func DeriveOperationSurfaceWithStandardComponents(
 // once per surface so the derivation stays a pure function of the World.
 type surfaceIndex struct {
 	data         map[core.CanonicalID]semantic.Data
+	types        map[core.CanonicalID]semantic.Type
 	validations  map[core.CanonicalID]semantic.Validation
+	operators    map[core.CanonicalID]semantic.Operator
 	updateIntent map[core.CanonicalID]bool
 	// binding maps "<effect kind>\x00<data>" to the capability that declares it.
 	binding map[string]string
@@ -262,7 +276,9 @@ type surfaceIndex struct {
 func newSurfaceIndex(world ir.World) surfaceIndex {
 	index := surfaceIndex{
 		data:         semanticDataIndex(world),
+		types:        semantic.TypeIndex(world.Semantics),
 		validations:  map[core.CanonicalID]semantic.Validation{},
+		operators:    map[core.CanonicalID]semantic.Operator{},
 		updateIntent: map[core.CanonicalID]bool{},
 		binding:      map[string]string{},
 		periods:      map[core.CanonicalID]semantic.Period{},
@@ -273,6 +289,11 @@ func newSurfaceIndex(world ir.World) surfaceIndex {
 		for _, validation := range namespace.Validations {
 			if _, exists := index.validations[validation.ID]; !exists {
 				index.validations[validation.ID] = validation
+			}
+		}
+		for _, operator := range namespace.Operators {
+			if _, exists := index.operators[operator.ID]; !exists {
+				index.operators[operator.ID] = operator
 			}
 		}
 		for _, period := range namespace.Periods {

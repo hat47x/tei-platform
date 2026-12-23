@@ -4,6 +4,8 @@
 
 手順5では、手順3で編集した作業領域から読取り専用のアプリを生成する。補足の参照フォームは認証や明細番号の一意性も確かめたいときに使う。[自動試験](postgres-local-second-change.md)では、規則の追加後と書換え後にそれぞれ生成した画面を実PostgreSQLとChromeで確認した。初回利用者による手順0〜5の独力完走は未検収である。
 
+**この手順は読取り専用で、保存操作は含まない。** 生成アプリで一行を保存し、実DBの結果を独立に確かめる経路は、[ドキュメント案内](README.md)の「生成アプリで一行を保存し、独立検収まで追う」から[受入 #9138](https://github.com/hat47x/tei-platform/issues/9138)へ進む。採用契約・正式入口・検収状態は #9138 の最新の記録で確かめ、未採用の候補を採用済みと読まない。
+
 この手順は、運用手順書としても読める形に写してある（[first-change.ops.md](../testdata/operations-manual/destination-order-change/first-change.ops.md)）。設計と突き合わせるには `tei operations-manual -root testdata/operations-manual/destination-order-change -workspace <作業領域の所在>` を使い、生成AIには応答の `result.context` だけを渡す（[読み方](operations-manual.md)）。写しは読取り専用の知識資産であり、**この手順と実行可能な試験が安全な正本**である。写しは操作やQueryを名指さないため、生成シナリオは0件になる。それは欠陥ではない。
 
 ## 用意するもの
