@@ -2,6 +2,7 @@ package migration
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"tei/internal/core"
@@ -41,24 +42,67 @@ func CompareApplicationSchema(desired, actual physical.SchemaSnapshot, provider 
 }
 
 // KeepUnmappedColumns leaves out of a plan every removal of a column the
-// Workspace does not map, and returns the columns it kept as table.column.
+// Workspace does not map, with the unique constraints, foreign keys and indexes
+// on such a column, and returns what it kept.
 //
 // Neither the version Source nor the applied history records which columns TEI
 // created, so "the mapping no longer names it" cannot be told from "TEI never
 // owned it". An unknown origin is not removed; a person who means the removal
-// writes DROP COLUMN in the version (#6964).
+// writes the DROP in the version (#6964).
+//
+// shortcut: an index that reaches the column only through an expression or a
+// predicate is still planned for removal; upgrade when the observation lists the
+// columns an expression reads.
 func KeepUnmappedColumns(diff schemadiff.Diff) (schemadiff.Diff, []string) {
+	key := func(parts ...string) string { return strings.ToLower(strings.Join(parts, "\x1f")) }
+	unmapped, declared := map[string]bool{}, map[string]bool{}
+	for _, change := range diff.Changes {
+		if change.Kind == schemadiff.DropColumn && change.BeforeColumn != nil {
+			unmapped[key(change.Table, change.BeforeColumn.Name)] = true
+		}
+		// A removal followed by an addition of the same name is a replacement the
+		// mapping declares, so it stays in the plan.
+		if change.Kind == schemadiff.AddUniqueConstraint || change.Kind == schemadiff.AddForeignKey || change.Kind == schemadiff.AddIndex {
+			_, name, _ := constraintOrIndex(change)
+			declared[key(change.Table, name)] = true
+		}
+	}
 	var changes []schemadiff.Change
 	var kept []string
 	for _, change := range diff.Changes {
-		if change.Kind == schemadiff.DropColumn && change.BeforeColumn != nil {
-			kept = append(kept, change.Table+"."+change.BeforeColumn.Name)
-			continue
+		switch change.Kind {
+		case schemadiff.DropColumn:
+			if change.BeforeColumn != nil {
+				kept = append(kept, change.Table+"."+change.BeforeColumn.Name)
+				continue
+			}
+		case schemadiff.DropUniqueConstraint, schemadiff.DropForeignKey, schemadiff.DropIndex:
+			kind, name, columns := constraintOrIndex(change)
+			if !declared[key(change.Table, name)] && slices.ContainsFunc(columns, func(column string) bool { return unmapped[key(change.Table, column)] }) {
+				kept = append(kept, kind+" "+name+" on "+change.Table)
+				continue
+			}
 		}
 		changes = append(changes, change)
 	}
 	diff.Changes = changes
 	return diff, kept
+}
+
+func constraintOrIndex(change schemadiff.Change) (kind, name string, columns []string) {
+	switch {
+	case change.UniqueConstraint != nil:
+		return "unique constraint", change.UniqueConstraint.Name, change.UniqueConstraint.Columns
+	case change.ForeignKey != nil:
+		return "foreign key", change.ForeignKey.Name, change.ForeignKey.Columns
+	case change.Index != nil:
+		columns = slices.Clone(change.Index.IncludedColumns)
+		for _, indexKey := range change.Index.Keys {
+			columns = append(columns, indexKey.Column)
+		}
+		return "index", change.Index.Name, columns
+	}
+	return "", "", nil
 }
 
 func Plan(id string, database core.CanonicalID, actualFingerprint string, diff schemadiff.Diff, provider environment.DatabaseProvider) (Definition, error) {

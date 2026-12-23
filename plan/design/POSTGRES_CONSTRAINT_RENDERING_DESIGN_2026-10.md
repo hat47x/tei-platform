@@ -168,7 +168,7 @@ P4を、表の削除の事前確認（`RenderMigrationSQLWithObservation`と`Sch
 - 参照する外部キーを落として作り直す手順。子の表の検査とロックを伴う。
 - 主キーをなくす変更。列がNOT NULLのまま残るなど、望む状態との整合を決める必要がある。
 - ロック: `ADD PRIMARY KEY`は`ACCESS EXCLUSIVE`ロックの下で、全行を走査して索引を作る。`CREATE UNIQUE INDEX CONCURRENTLY`の後に`ADD CONSTRAINT ... PRIMARY KEY USING INDEX`で付ける方式は実装していない。
-- 主キーの列の名前の変更。`drop-column`と`add-column`の組になる間は、上の列の削除の規則で拒否する。
+- 主キーの列の名前の変更。`drop-column`と`add-column`の組になる間は、上の列の削除の規則で拒否する。`tei plan-migration`は写像に無い列の削除を計画から外すが、観測を渡さないので、主キーの変更として拒否する。
 - 別の一意制約の索引を参照する外部キーは、主キーの置き換えの影響を受けないとして含めていない。パーティション表での外部キーの扱いは確かめていない。
 
 ## 5. 効果仮説と観測（#1973）
