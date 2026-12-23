@@ -6,6 +6,8 @@ import (
 
 	"tei/internal/database/changeclass"
 	"tei/internal/database/physical"
+	"tei/internal/database/schemadiff"
+	"tei/internal/releaseplan"
 )
 
 // 件数は、変更前の列の型で数えている。同じ差分がその列の型も変えるなら、変更
@@ -92,6 +94,35 @@ func TestZeroRowsCountedBeforeATypeChangeDoNotAnswerTheConstraint(t *testing.T) 
 			}
 			if !strings.Contains(got.Reason, tc.names) {
 				t.Errorf("reason=%q does not name %q", got.Reason, tc.names)
+			}
+		})
+	}
+}
+
+// A type change reaches rows no count covered, even when no key changes with
+// it: PostgreSQL 16 refuses these with 22003, 22001, 23505 and 23502. The last
+// two are safe, and stay undetermined until something observes that they are.
+func TestTypeChangeAloneDoesNotAnswerForTheRows(t *testing.T) {
+	for name, tc := range map[string]struct {
+		before, after         string
+		nullable, stillAllows bool
+	}{
+		"a value out of range":         {"pg_catalog.int8", "pg_catalog.int4", false, false},
+		"a value too long":             {"pg_catalog.varchar(10)", "pg_catalog.varchar(3)", false, false},
+		"values equal after rounding":  {"pg_catalog.numeric(10,4)", "pg_catalog.numeric(10,2)", false, false},
+		"required in the same change":  {"pg_catalog.int4", "pg_catalog.int8", true, false},
+		"a widening":                   {"pg_catalog.int4", "pg_catalog.int8", false, false},
+		"a widening of a nullable one": {"pg_catalog.varchar(3)", "pg_catalog.text", true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			report := changeclass.Classify(schemadiff.Diff{Changes: []schemadiff.Change{{
+				Kind: schemadiff.AlterColumn, Table: "public.t",
+				BeforeColumn: &physical.Column{Name: "c", PhysicalType: tc.before, Nullable: tc.nullable},
+				Column:       &physical.Column{Name: "c", PhysicalType: tc.after, Nullable: tc.stillAllows},
+			}}}, changeclass.Facts{})
+			got := report.Assessments[0]
+			if got.DataMigration != changeclass.DataMigrationUndetermined || got.Class != releaseplan.ChangeClassContract || report.DataMigrationCount != 1 {
+				t.Fatalf("data=%s class=%s count=%d", got.DataMigration, got.Class, report.DataMigrationCount)
 			}
 		})
 	}
