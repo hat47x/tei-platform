@@ -1,0 +1,35 @@
+name: review-445 independent counterexamples
+on:
+  push:
+    branches: [review/445-counterexamples-20261223]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {pr: "9328", sha: 567276068c502b6e145d66ec6d7c83be52d37488}
+          - {pr: "9347", sha: 2ec0c3540dc70c601fd27e9b5e3576bf4929ec4d}
+          - {pr: "9348", sha: df1d41658d075403748a7ab63568c4af0fd40ef5}
+          - {pr: "9349", sha: cf282d576420794177dfb6e03b13affa380bacee}
+    services:
+      postgres:
+        image: postgres:17.4-alpine
+        env: {POSTGRES_PASSWORD: local_fixture_only}
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {path: review}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: "${{ matrix.sha }}", path: src}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: {go-version-file: src/go.mod, cache-dependency-path: src/go.sum}
+      - name: run
+        working-directory: src
+        env: {PGPASSWORD: local_fixture_only}
+        run: bash ../review/checks/${{ matrix.pr }}.sh
