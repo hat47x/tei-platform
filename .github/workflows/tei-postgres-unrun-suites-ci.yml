@@ -1444,6 +1444,23 @@ jobs:
             exit 1
           }
 
+      - name: 使い捨て枝だけの確認（到達性の検査）
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -uo pipefail
+          echo "GOFMT:[$(gofmt -l tools/repository-architecture-check)]"
+          go vet ./tools/repository-architecture-check; echo "VET=$?"
+          echo '=== CHECK with wiring'
+          go test -count=1 -v ./tools/repository-architecture-check -run 'DSN|Helper|Gate|Reach|Comment|Paired|Pattern'; echo "WITH=$?"
+          echo '=== CHECK without wiring'
+          git fetch -q --depth=1 origin 81549b88211b1017e9825aba3edb20e0adcde3ba
+          git show FETCH_HEAD:.github/workflows/tei-postgres-unrun-suites-ci.yml > .github/workflows/tei-postgres-unrun-suites-ci.yml
+          go test -count=1 -v ./tools/repository-architecture-check -run '^TestEveryDSNGatedTestIsReachedByOneWorkflowThatSetsItsDSN$'; echo "WITHOUT=$?"
+          git checkout -q -- .github
+          echo '=== WHOLE PACKAGE'
+          go test -count=1 ./tools/repository-architecture-check ./tools/repository-ci-selection; echo "WHOLE=$?"
+
       - name: 検証後の変更を検出
         if: always()
         shell: bash
