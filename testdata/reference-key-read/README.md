@@ -21,6 +21,10 @@ python3 -I verify.py
 
 `members.memo` だけは任意列。`member_optional` の一行読取りで、NULL(`m-005`)は `lib.member.memo` キーを持つ JSON `null`、空文字(`m-006`)は `""`、値(`m-001`)は文字列、行なし(`m-999`)は `rowCount` 0 と区別できることを確認する。
 
+## 返った行のキーの確認
+
+件数の検査は、SQL がキーで絞ったことを示さない。キーで絞らない SQL が別の行を返す場合と、必須のキー列を返さない場合は拒否する。任意のキー列を返さない宣言は読め、そのキーの `matchedInRow` が `false` になる(`delivery-candidate/view_reference.py` の S1・S3)。`char(n)` の埋め草の空白は同じキーとして扱う。大文字小文字を区別しない列など、DB だけが等しいとみなす値は拒否する。
+
 ## 無変更の確認が見る範囲
 
 CLI 呼び出しごとに前後を比べる。利用者 schema の全テーブルの行数と行内容の md5、schema・relation・制約・関数の一覧、sequence の現在値。見ないもの: 一時テーブル、role・権限・設定、統計、トランザクション ID、他の database。読取り専用トランザクションそのものは観測せず、INSERT を含む realization の拒否と無変更で代替する。

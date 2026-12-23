@@ -149,7 +149,7 @@ def run(name):
         res = fill(q, cols, name, [(k1, "X-1", "Hanako"), (k2, "X-2", "Hanako")])
         rc, got = view(d, name, {src_alt: "X-1"}, no_dsn=not unique)
         if unique:
-            say("TEI-VIEW", rc == 0 and expect_row(got, c["base"][0], k1) and got["keyBasis"] == "unique-constraint", f"{name}/{tag}: 代替キー X-1 -> 1行、key basis unique-constraint")
+            say("TEI-VIEW", rc == 0 and expect_row(got, c["base"][0], k1) and got["keyBasis"] == "unique-constraint" and [k["matchedInRow"] for k in got["keys"]] == [False], f"{name}/{tag}: 代替キー X-1 -> 1行、key basis unique-constraint")
             dup = insert(q, cols, **{c["base"][0]: "Z-9", c["alt"][0]: "X-1"})
             say("TEI-VIEW", not dup[0] and "unique" in dup[1].lower(), f"{name}/{tag}: 代替キーの重複は UNIQUE 制約で作れない（複数件になりえない根拠）")
         else:
@@ -163,7 +163,7 @@ def run(name):
     psql(f"UPDATE {q} SET {cols[postal]} = 'P-' || {cols[c['alt'][0]]};")
     before = digest(q)
     rc, got = view(d, name, {src_base: k1, src_alt: "X-2"})
-    say("TEI-VIEW", rc == 0 and isinstance(got, dict) and got["rowCount"] == 1 and got["rows"][0].get(postal) == "P-X-2" and got["keyBasis"] == "primary-key",
+    say("TEI-VIEW", rc == 0 and isinstance(got, dict) and got["rowCount"] == 1 and got["rows"][0].get(postal) == "P-X-2" and got["keyBasis"] == "primary-key" and [k["matchedInRow"] for k in got["keys"]] == [True, False],
         f"{name}/S3 複合キー全成分 -> 1行（id だけでは2行ある表で組で1行に絞る）")
     rc, m = view(d, name, {src_base: k1})
     say("TEI-VIEW", rc == 2 and isinstance(m, str) and src_alt in m, f"{name}/S3 複合キーの -input が一部欠落 -> 拒否（引数エラー。欠けた属性を名指し）")

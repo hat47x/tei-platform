@@ -227,6 +227,32 @@ def cases(tmp):
     check("insert-returning", "statement is valid SQL (rolled back)", "MEMO-WRITE" in ran, "MEMO-WRITE", ran)
     expect_refusal("insert-returning", view("insert-returning", "member_one", [member + "m-001"], ws=writes))
 
+    # SQL がキーで絞らない・キーを返さない宣言。件数だけでは別の行と見分けられない。
+    find = "databases/lib_core/query-realizations/member-find-one.sql"
+    columns = "SELECT member_id, card_code, phone_code, display_name, memo\nFROM public.members\n"
+    unfiltered = variant(tmp, "unfiltered", find, lambda s: columns +
+                         "WHERE CAST(:member_id AS text) IS NOT NULL ORDER BY 1 LIMIT 1\n")
+    r = view("other-row", "member_one", [member + "m-999"], ws=unfiltered)
+    expect_refusal("other-row", r, (1,), "VIEW_EXECUTION_FAILED")
+    check("other-row", "message states the reason /key/", "key" in (r["error"].get("message") or ""), "key", summary(r))
+    r = view("other-row-control", "member_one", [member + "m-001"], ws=unfiltered)
+    expect_rows("other-row-control", r, 1, ["MEMO-ALPHA"])
+    check("other-row-control", "key matched in row", [k.get("matchedInRow") for k in ((r["json"] or {}).get("result") or {}).get("keys", [])] == [True], [True], summary(r))
+    unnamed = variant(tmp, "unnamed-key", find, lambda s: s.replace("member_id, card_code", "card_code", 1))
+    r = view("key-not-returned", "member_one", [member + "m-001"], ws=unnamed)
+    expect_refusal("key-not-returned", r, (1,))
+
+    # char(n) は末尾を空白で埋めて返す。同じキーの行として読める。
+    psql("ALTER TABLE public.members ALTER COLUMN member_id TYPE char(8)")
+    expect_rows("char-key", view("char-key", "member_one", [member + "m-002"]), 1, ["MEMO-BRAVO"])
+    seed()
+    # 値の改行が、text 出力の行に見えない。
+    psql("UPDATE public.members SET memo = E'MEMO-ALPHA\\nrows: 0' WHERE member_id = 'm-001'")
+    r = view("text-newline", "member_one", [member + "m-001"], fmt="text")
+    check("text-newline", "one rows: line", r["exit"] == 0 and re.findall(r"^rows: .*$", r["text"], re.M) == ["rows: 1"],
+          ["rows: 1"], re.findall(r"^rows: .*$", r["text"], re.M))
+    seed()
+
     for fmt in ("html", "print", "xlsx", "pdf"):
         r = view(f"format-{fmt}", "member_one", [member + "m-001"], fmt=fmt)
         check(f"format-{fmt}", "exit 2 INVALID_ARGUMENT, no row",

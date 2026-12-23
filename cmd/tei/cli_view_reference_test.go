@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
@@ -139,6 +140,33 @@ func TestViewReferenceRequiresDeclaredUniquenessAndOneRow(t *testing.T) {
 	}
 }
 
+func TestSameReferenceKey(t *testing.T) {
+	noon := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		storage   persistence.StorageType
+		want, got any
+		same      bool
+	}{
+		{persistence.StorageVarchar, "C-1", "C-1", true},
+		{persistence.StorageVarchar, "C-1", "C-1    ", true}, // char(7)
+		{persistence.StorageVarchar, "C-1", "C-2", false},
+		{persistence.StorageVarchar, "7", "007", false},
+		{persistence.StorageVarchar, "c-1", "C-1", false},
+		{persistence.StorageVarchar, "C-1", nil, false},
+		{persistence.StorageInt64, int64(7), int64(7), true},
+		{persistence.StorageInt64, int64(7), int64(8), false},
+		{persistence.StorageDecimal, "1.5", "1.50", true},
+		{persistence.StorageDecimal, "1.5", "1.51", false},
+		{persistence.StorageDateTimeTZ, "2026-01-02T21:00:00+09:00", noon, true},
+		{persistence.StorageDateTimeTZ, "2026-01-02T21:00:00Z", noon, false},
+		{persistence.StorageBoolean, true, false, false},
+	} {
+		if got := sameReferenceKey(c.storage, c.want, c.got); got != c.same {
+			t.Errorf("%s: %#v against %#v = %v, want %v", c.storage, c.want, c.got, got, c.same)
+		}
+	}
+}
+
 // The declared result cardinality decides the read on a real PostgreSQL: one
 // row by key, a violation (none, or more than the contract allows) is an error
 // and never the first row, and the table is unchanged by the read.
@@ -216,5 +244,32 @@ func TestViewReferenceHonoursResultCardinalityOnRealPostgreSQL(t *testing.T) {
 	}
 	if digest() != before {
 		t.Fatal("the read changed the table")
+	}
+
+	// SQL that does not select by the key answers with one row of another key.
+	root := referenceFixtureCopy(t)
+	realization := filepath.Join(root, "databases", "sale_core", "query-realizations", "customer-find-by-key.sql")
+	text, err := os.ReadFile(realization)
+	if err != nil {
+		t.Fatal(err)
+	}
+	where := strings.Index(strings.ToUpper(string(text)), "WHERE")
+	if where < 0 {
+		t.Fatal("the fixture SQL has no WHERE to change")
+	}
+	unfiltered := string(text)[:where] + "WHERE CAST(:customer_id AS text) IS NOT NULL ORDER BY 1 LIMIT 1\n"
+	if err := os.WriteFile(realization, []byte(unfiltered), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded = loadReferenceFixture(t, root)
+	if got, err := read("C-9"); err == nil || !strings.Contains(err.Error(), "not the selected key") {
+		t.Fatalf("a row of another key must not be returned: %+v err=%v", got, err)
+	}
+	// A database error is reported without its own text.
+	if _, err := db.ExecContext(ctx, "DROP TABLE "+table); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := read("C-1"); err == nil || strings.Contains(err.Error(), "SQLSTATE") || strings.Contains(err.Error(), "customers") {
+		t.Fatalf("a database error must be refused without the database's text: %v", err)
 	}
 }

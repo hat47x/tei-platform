@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"os"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,6 +32,10 @@ type referenceKeyRead struct {
 	SourceAttribute core.CanonicalID `json:"sourceAttribute"`
 	TargetAttribute core.CanonicalID `json:"targetAttribute"`
 	Input           core.LocalName   `json:"input"`
+	// MatchedInRow is true when the returned row carries this key and it equals
+	// the given value. False means the Query returned no row or left the
+	// attribute out, so the read does not show that the row has this key.
+	MatchedInRow bool `json:"matchedInRow"`
 }
 
 // referenceRead is the read-only runtime result of `tei view -environment` on a
@@ -74,8 +80,10 @@ const referenceReadNote = "this answers the declared Contract Query for the give
 // binding is resolved by the driver after connecting, and so is the database's
 // own rejection of a mistyped decimal or date-time key.
 //
-// The result row count is checked by the existing driver against the Query's declared cardinality; a violation is
-// returned as an error, never narrowed to the first row.
+// The result row count is checked by the existing driver against the Query's
+// declared cardinality; a violation is returned as an error, never narrowed to
+// the first row. The count does not show that the SQL used the key, so a key
+// the row carries is compared with the given one and a difference is refused.
 func readReferenceRows(world ir.World, appID, patternID, envID core.CanonicalID, inputs map[string]string) (referenceRead, error) {
 	resolver := driver.NewResolver(world)
 	resolution, err := resolver.ResolvePattern(appID, patternID)
@@ -209,6 +217,20 @@ func readReferenceRows(world ir.World, appID, patternID, envID core.CanonicalID,
 		return referenceRead{}, fmt.Errorf("Contract Query execution failed; check the environment binding and database")
 	}
 
+	matched := map[core.CanonicalID]bool{}
+	for _, row := range execution.Execution.Result.Rows {
+		for i, key := range relation.Keys {
+			got, ok := row.Attributes[key.TargetAttribute]
+			if !ok {
+				continue // an optional attribute may be left out; matchedInRow says so
+			}
+			if !sameReferenceKey(columnStorage(world, target.Database.ID, resolution.Relation.Target.ID, key.TargetAttribute), source.Rows[0][i], got) {
+				return referenceRead{}, fmt.Errorf("Query %s returned a row whose key attribute %s is not the selected key; the row is not used", target.Invocation.Query, key.TargetAttribute)
+			}
+			matched[key.TargetAttribute] = true
+		}
+	}
+
 	result := referenceRead{
 		Application:       appID,
 		Pattern:           patternID,
@@ -226,7 +248,7 @@ func readReferenceRows(world ir.World, appID, patternID, envID core.CanonicalID,
 		bound[binding.TargetAttribute] = binding.Input
 	}
 	for _, key := range relation.Keys {
-		result.Keys = append(result.Keys, referenceKeyRead{SourceAttribute: key.SourceAttribute, TargetAttribute: key.TargetAttribute, Input: bound[key.TargetAttribute]})
+		result.Keys = append(result.Keys, referenceKeyRead{SourceAttribute: key.SourceAttribute, TargetAttribute: key.TargetAttribute, Input: bound[key.TargetAttribute], MatchedInRow: matched[key.TargetAttribute]})
 	}
 	for _, row := range execution.Execution.Result.Rows {
 		out := make(map[string]any, len(row.Attributes))
@@ -271,10 +293,52 @@ func referenceKeyBasis(world ir.World, databaseID, dataID core.CanonicalID, rela
 	)
 }
 
+func columnStorage(world ir.World, databaseID, dataID, attributeID core.CanonicalID) persistence.StorageType {
+	for _, mapping := range world.Persistence {
+		if mapping.Database != databaseID || mapping.SemanticData != dataID {
+			continue
+		}
+		for _, column := range mapping.Columns {
+			if column.Attribute == attributeID {
+				return column.Storage
+			}
+		}
+	}
+	return ""
+}
+
+// sameReferenceKey compares the key given with the key a row carries. A value
+// the database holds equal only by its own rule (a case-insensitive column, or
+// a date-time not written as RFC 3339) is refused rather than guessed.
+func sameReferenceKey(storage persistence.StorageType, want, got any) bool {
+	if equalDBCallValue(want, got) {
+		return true
+	}
+	wantText, ok := want.(string)
+	if !ok {
+		return false
+	}
+	if moment, ok := got.(time.Time); ok {
+		parsed, err := time.Parse(time.RFC3339Nano, wantText)
+		return err == nil && parsed.Equal(moment)
+	}
+	gotText, ok := textDBCallValue(got)
+	if !ok {
+		return false
+	}
+	if storage == persistence.StorageDecimal {
+		a, okA := new(big.Rat).SetString(wantText)
+		b, okB := new(big.Rat).SetString(gotText)
+		return okA && okB && a.Cmp(b) == 0
+	}
+	// A char(n) column pads its value with trailing spaces.
+	return strings.TrimRight(wantText, " ") == strings.TrimRight(gotText, " ")
+}
+
 func writeReferenceReadText(out io.Writer, read referenceRead) (int, error) {
 	fmt.Fprintf(out, "reference %s via %s.%s (%s, key basis: %s, result: %s)\n", read.Pattern, read.Contract, read.Query, read.Environment, read.KeyBasis, read.ResultCardinality)
 	for _, key := range read.Keys {
-		fmt.Fprintf(out, "  key %s -> %s (input %s)\n", key.SourceAttribute, key.TargetAttribute, key.Input)
+		fmt.Fprintf(out, "  key %s -> %s (input %s, matched in row: %t)\n", key.SourceAttribute, key.TargetAttribute, key.Input, key.MatchedInRow)
 	}
 	fmt.Fprintf(out, "rows: %d\n", read.RowCount)
 	for i, row := range read.Rows {
@@ -284,7 +348,12 @@ func writeReferenceReadText(out io.Writer, read referenceRead) (int, error) {
 		}
 		sort.Strings(names)
 		for _, name := range names {
-			fmt.Fprintf(out, "  [%d] %s = %v\n", i+1, name, row[name])
+			value := row[name]
+			// Quoted, so a line break inside a value cannot look like an output line.
+			if text, ok := value.(string); ok {
+				value = strconv.Quote(text)
+			}
+			fmt.Fprintf(out, "  [%d] %s = %v\n", i+1, name, value)
 		}
 	}
 	fmt.Fprintln(out, read.Note)
