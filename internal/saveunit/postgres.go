@@ -239,6 +239,36 @@ func columnForAttribute(mapping persistence.Mapping, attribute core.CanonicalID)
 	return persistence.ColumnMapping{}, false
 }
 
+// columnForExpectedAttribute resolves an expectation either to a mapped
+// semantic attribute or to one relation-owned support column. The latter is
+// named by its relation source attribute, as a relation-storage declaration
+// names it, and is compared against the same physical column by the UPDATE.
+// More than one support column for the same source attribute is ambiguous and
+// is not chosen by position.
+func columnForExpectedAttribute(mapping persistence.Mapping, attribute core.CanonicalID) (persistence.ColumnMapping, bool) {
+	if column, ok := columnForAttribute(mapping, attribute); ok {
+		return column, true
+	}
+	var found persistence.ColumnMapping
+	matches := 0
+	for _, storage := range mapping.RelationStorage {
+		for _, component := range storage.Components {
+			if component.SourceAttribute != attribute {
+				continue
+			}
+			matches++
+			found = persistence.ColumnMapping{
+				Attribute: attribute, Column: component.Column,
+				Storage: component.Storage, Nullability: component.Nullability,
+			}
+		}
+	}
+	if matches != 1 {
+		return persistence.ColumnMapping{}, false
+	}
+	return found, true
+}
+
 // keyColumn is one resolved key part: its label and the mapped column.
 type keyColumn struct {
 	label  string
@@ -1473,7 +1503,7 @@ func (s *PostgresStore) expectedStateCondition(change EntityChange, firstPlaceho
 			}
 		}
 		seen[attribute] = true
-		mapped, ok := columnForAttribute(entry.Mapping, attribute)
+		mapped, ok := columnForExpectedAttribute(entry.Mapping, attribute)
 		if !ok {
 			return "", nil, &SaveError{
 				Code: "SAVE_PG_UNKNOWN_FIELD",
