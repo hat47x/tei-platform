@@ -131,16 +131,16 @@ func TestDeclaredLineGuardAndOrderScopeShareOneUpdate(t *testing.T) {
 		}
 	})
 
-	send := func(lineID string) scopeGuardAnswer {
+	send := func(lineID string) guardScopeRaceAnswer {
 		raw, err := json.Marshal(map[string]any{"order_line_id": lineID, "expectedVersion": "1"})
 		if err != nil {
-			return scopeGuardAnswer{err: err}
+			return guardScopeRaceAnswer{err: err}
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		request, err := http.NewRequestWithContext(ctx, http.MethodPost, chain.appURL+u.Route, bytes.NewReader(raw))
 		if err != nil {
-			return scopeGuardAnswer{err: err}
+			return guardScopeRaceAnswer{err: err}
 		}
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set(normalStartHostHeader, normalStartToken(t, fixture.sessionKey, "editor"))
@@ -149,17 +149,17 @@ func TestDeclaredLineGuardAndOrderScopeShareOneUpdate(t *testing.T) {
 			Subject: "editor", PrincipalID: "principal-editor",
 		})
 		if err != nil {
-			return scopeGuardAnswer{err: err}
+			return guardScopeRaceAnswer{err: err}
 		}
 		request.AddCookie(issued.Cookie)
 		request.Header.Set("X-CSRF-Token", issued.Token)
 		response, err := http.DefaultClient.Do(request)
 		if err != nil {
-			return scopeGuardAnswer{err: err}
+			return guardScopeRaceAnswer{err: err}
 		}
 		defer response.Body.Close()
 		body, err := io.ReadAll(response.Body)
-		got := scopeGuardAnswer{status: response.StatusCode, raw: strings.TrimSpace(string(body)), err: err}
+		got := guardScopeRaceAnswer{status: response.StatusCode, raw: strings.TrimSpace(string(body)), err: err}
 		_ = json.Unmarshal(body, &got.answer)
 		return got
 	}
@@ -188,7 +188,7 @@ func TestDeclaredLineGuardAndOrderScopeShareOneUpdate(t *testing.T) {
 	}
 
 	// check compares the answer and ALL columns of ALL rows.
-	check := func(t *testing.T, got scopeGuardAnswer, status int, code, conflict string, want map[string]map[string]any, line string) {
+	check := func(t *testing.T, got guardScopeRaceAnswer, status int, code, conflict string, want map[string]map[string]any, line string) {
 		t.Helper()
 		if got.err != nil {
 			t.Fatal(got.err)
@@ -229,7 +229,7 @@ func TestDeclaredLineGuardAndOrderScopeShareOneUpdate(t *testing.T) {
 	}
 
 	// blocked runs one save of line 3 while another transaction holds its row lock.
-	blocked := func(t *testing.T, before map[string]map[string]any, blockerSQL string, commit bool) scopeGuardAnswer {
+	blocked := func(t *testing.T, before map[string]map[string]any, blockerSQL string, commit bool) guardScopeRaceAnswer {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
@@ -249,7 +249,7 @@ func TestDeclaredLineGuardAndOrderScopeShareOneUpdate(t *testing.T) {
 		if n, _ := result.RowsAffected(); n != 1 {
 			t.Fatalf("blocker changed %d rows", n)
 		}
-		done := make(chan scopeGuardAnswer, 1)
+		done := make(chan guardScopeRaceAnswer, 1)
 		go func() { done <- send("3") }()
 
 		var queries []string
@@ -368,7 +368,7 @@ func TestDeclaredLineGuardAndOrderScopeShareOneUpdate(t *testing.T) {
 	})
 }
 
-type scopeGuardAnswer struct {
+type guardScopeRaceAnswer struct {
 	status int
 	answer webcomposition.DeclaredUpdateAnswer
 	raw    string
