@@ -47,6 +47,11 @@ type OperationForm struct {
 	// binds from a transition declaration, not caller choices; the matching
 	// fields below are read-only and carry FixedValue.
 	FixedInputs []FixedInput `json:"fixedInputs,omitempty"`
+	// ReadPreconditions names the displayed-read inputs the API also reserves:
+	// expectedVersion and expected. They are values the caller read before the
+	// update, not new writable choices; readPreconditionsFor names which fields
+	// the expected object carries and whether the API requires it.
+	ReadPreconditions []ReadPrecondition `json:"readPreconditions,omitempty"`
 	// DetailSet is carried unchanged from the contract so a screen cannot present
 	// a multi-level save as detail-guarded when the contract states no guard.
 	DetailSet *DetailSetContract `json:"detailSet,omitempty"`
@@ -140,6 +145,7 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 		Binding:              contract.Binding,
 		UpdateScope:          contract.UpdateScope,
 		FixedInputs:          append([]FixedInput(nil), contract.FixedInputs...),
+		ReadPreconditions:    readPreconditionsFor(world, contract),
 		DetailSet:            contract.DetailSet,
 		RelatedUpdateEffects: relatedEffects,
 		AuthorityLimits: []string{

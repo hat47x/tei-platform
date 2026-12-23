@@ -656,12 +656,13 @@ func attributeContractFacets(contract OperationContract) map[core.CanonicalID]At
 }
 
 // readOnlyForFacet renders the facet for a form control. A read operation's key is
-// typed by the caller even though the operation writes nothing, so "not writable"
-// is not the same as "the control refuses input". Every other operation shows a
-// control as read-only exactly when the contract states the attribute is not
-// writable by it.
+// typed by the caller even though the operation writes nothing, and a create
+// takes the first value of a required immutable attribute even though no later
+// update may change it. "Not writable" is not the same as "the control refuses
+// input". Every other operation shows a control as read-only exactly when the
+// contract states the attribute is not writable by it.
 func readOnlyForFacet(facet AttributeOperationContract, kind string) bool {
-	if kind == "read" {
+	if kind == "read" || kind == "create" {
 		return false
 	}
 	return !facet.Editable.Editable
