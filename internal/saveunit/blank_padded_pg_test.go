@@ -80,6 +80,7 @@ func blankPaddedFixture(t *testing.T) (*sql.DB, *saveunit.PostgresStore, blankPa
 	}
 	row := data("kid.row", "id", "c", "d", "v", "t")
 	row.Attributes[1].Immutable = true
+	row.Attributes[3].Immutable = true
 	world := blankPaddedWorld{ns: []semantic.Namespace{{ID: "kid", Data: []semantic.Data{row, data("kid.ckey", "code", "note"), data("kid.vkey", "code", "note")}}}}
 	store, err := saveunit.NewPostgresStore(db, world, []saveunit.PostgresStoreMapping{
 		blankPaddedMapping("kid.row", "public.bp_su_row", []string{"id"}, [2]string{"id", "int64"}, [2]string{"c", "varchar"}, [2]string{"d", "varchar"}, [2]string{"v", "varchar"}, [2]string{"t", "text"}),
@@ -254,12 +255,27 @@ func blankPaddedReadThenPrecondition(t *testing.T) {
 // E6: an immutable char(7) column presented back with the trimmed value is not a change.
 func blankPaddedImmutableUnchanged(t *testing.T) {
 	db, s, _ := blankPaddedFixture(t)
-	blankPaddedExec(t, db, `insert into public.bp_su_row (id,c,t) values (1,'AB','x')`)
+	blankPaddedExec(t, db, `insert into public.bp_su_row (id,c,v,t) values (1,'AB','AB','x')`)
 	t.Run("same_trimmed_value_is_accepted", func(t *testing.T) {
 		if err := s.CheckImmutableChange(blankPaddedUpdate("kid.row", "id=1", "c", "AB")); err != nil {
 			t.Fatalf("unchanged char(7) value refused: %v", err)
 		}
 	})
+	for name, sent := range map[string]string{"full_width": "AB     ", "one_blank": "AB "} {
+		t.Run("padded_input_"+name+"_is_accepted", func(t *testing.T) {
+			if err := s.CheckImmutableChange(blankPaddedUpdate("kid.row", "id=1", "c", sent)); err != nil {
+				t.Fatalf("the blanks of a char(7) value were taken as a change: %v", err)
+			}
+		})
+	}
+	for name, sent := range map[string][2]string{"varchar_blank": {"v", "AB "}, "char_tab": {"c", "AB\t"}} {
+		t.Run("control_"+name+"_is_refused", func(t *testing.T) {
+			var changed *saveunit.UnchangedField
+			if err := s.CheckImmutableChange(blankPaddedUpdate("kid.row", "id=1", sent[0], sent[1])); !errors.As(err, &changed) {
+				t.Fatalf("err = %v, want an immutable field change", err)
+			}
+		})
+	}
 	t.Run("control_real_change_is_refused", func(t *testing.T) {
 		if err := s.CheckImmutableChange(blankPaddedUpdate("kid.row", "id=1", "c", "AC")); err == nil {
 			t.Fatal("a real change of an immutable column was accepted")

@@ -484,6 +484,9 @@ type rowScanner interface {
 type storedRow struct {
 	rows *sql.Rows
 	err  error
+	// padded, when set, receives which result columns are char(n), for a caller
+	// that compares its own value with the one read.
+	padded *[]bool
 }
 
 func (r storedRow) Scan(dest ...any) error {
@@ -500,6 +503,9 @@ func (r storedRow) Scan(dest ...any) error {
 	padded, err := blankpadded.Columns(r.rows)
 	if err != nil {
 		return err
+	}
+	if r.padded != nil {
+		*r.padded = padded
 	}
 	if err := r.rows.Scan(dest...); err != nil {
 		return err
@@ -534,10 +540,15 @@ func (s *PostgresStore) CheckImmutableChange(change EntityChange) error {
 	if len(immutable) == 0 {
 		return nil
 	}
-	if _, err := s.mappingFor(change.Data); err != nil {
+	entry, err := s.mappingFor(change.Data)
+	if err != nil {
 		return nil // a mapping that does not exist is reported by the save itself
 	}
-	snapshot, err := s.ReadSnapshot([]EntityKey{{Data: change.Data, Key: change.Key}})
+	var padded []bool
+	snapshot, err := s.readSnapshot([]EntityKey{{Data: change.Data, Key: change.Key}}, func(query string, args []any) rowScanner {
+		rows, err := s.db.Query(query, args...)
+		return storedRow{rows: rows, err: err, padded: &padded}
+	})
 	if err != nil {
 		return err
 	}
@@ -556,7 +567,14 @@ func (s *PostgresStore) CheckImmutableChange(change EntityChange) error {
 		if !held || old == nil {
 			continue
 		}
-		if *old != *patch.Value {
+		value := *patch.Value
+		for i, column := range entry.Mapping.Columns {
+			if column.Attribute == attribute && padded[i] {
+				// The blanks the caller sends are no change to a char(n) column.
+				value = blankpadded.Text(value)
+			}
+		}
+		if *old != value {
 			return &UnchangedField{Data: change.Data, Field: attribute, Key: change.Key}
 		}
 	}
