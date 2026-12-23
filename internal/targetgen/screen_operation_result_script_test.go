@@ -78,7 +78,7 @@ func TestGeneratedScreenOperationResultClassificationMatchesTheAdapterVocabulary
 	const (
 		confirmedText = "確定: 操作は確定しました。"
 		rereadText    = "確定済み（再読失敗）: 操作は確定しましたが、一覧の再読に失敗し、表示の更新だけ確認できていません。"
-		conflictText  = "既知の競合: 書込みは行われていません（書込み無しが確認済み）。"
+		conflictText  = "既知の競合: この応答の処理では書き込んでいません。ただし、通信の再送により、先に届いた同じ操作が書き込んだ可能性があります。"
 		rejectText    = "拒否（未実行）: 操作は実行されていません（書込み無し）。"
 		failedText    = "失敗: 操作は完了しませんでした。確定したかどうかは確認できません。"
 		unknownText   = "結果不明: 操作が確定したかどうかを確認できません（書込みの有無は未決です）。"
@@ -92,12 +92,17 @@ func TestGeneratedScreenOperationResultClassificationMatchesTheAdapterVocabulary
 		Action: "reread-list", Resend: "never", RereadRequired: true, RereadFailed: true,
 	}
 	knownConflict := screenOperationJSView{
-		Category: "known-conflict", Write: "not-applied-confirmed", Display: conflictText,
+		Category: "known-conflict", Write: "not-established", Display: conflictText,
 		Action: "reread-target-then-new-operation", Resend: "after-reread-and-new-operation", RereadRequired: true,
 	}
 	knownRejection := screenOperationJSView{
 		Category: "known-rejection", Write: "not-applied-confirmed", Display: rejectText,
 		Action: "check-input", Resend: "never",
+	}
+	storedValueRejection := screenOperationJSView{
+		Category: "known-rejection", Write: "not-established",
+		Display: "拒否: この応答の処理では書き込んでいません。ただし、通信の再送により、先に届いた同じ操作が書き込んだ可能性があります。",
+		Action:  "check-input", Resend: "never",
 	}
 	failed := screenOperationJSView{
 		Category: "failed", Write: "not-established", Display: failedText,
@@ -120,7 +125,7 @@ func TestGeneratedScreenOperationResultClassificationMatchesTheAdapterVocabulary
 		{name: "rejected timeout", answer: screenOperationJSAnswer{Status: "rejected", Code: "TIMEOUT"}, want: failed},
 		{name: "rejected effect unknown", answer: screenOperationJSAnswer{Status: "rejected", Code: "COMMAND_EFFECT_UNKNOWN"}, want: unknown},
 		{name: "rejected partial success reread failed", answer: screenOperationJSAnswer{Status: "rejected", Code: "PROVIDER_PARTIAL"}, rereadFailed: true, want: func() screenOperationJSView { v := unknown; v.RereadFailed = true; return v }()},
-		{name: "rejected guard expectation conflict", answer: screenOperationJSAnswer{Status: "rejected", Code: "TRANSITION_GUARD_EXPECTATION_CONFLICT"}, want: knownRejection},
+		{name: "rejected guard expectation conflict", answer: screenOperationJSAnswer{Status: "rejected", Code: "TRANSITION_GUARD_EXPECTATION_CONFLICT"}, want: storedValueRejection},
 		{name: "rejected invalid request", answer: screenOperationJSAnswer{Status: "rejected", Code: "INVALID_REQUEST"}, want: knownRejection},
 		{name: "rejected stale workspace", answer: screenOperationJSAnswer{Status: "rejected", Code: "STALE_WORKSPACE_REVISION", Conflict: "workspace-revision"}, want: knownRejection},
 		{name: "rejected without code", answer: screenOperationJSAnswer{Status: "rejected"}, want: unknown},
@@ -189,6 +194,9 @@ func TestGeneratedScreenOperationResultMatchesTheSharedAnswerTable(t *testing.T)
 		Answer   json.RawMessage `json:"answer"`
 		Category string          `json:"category"`
 		Write    string          `json:"write"`
+		// ScreenWrite differs from Write where the browser may have sent the
+		// operation twice, which the Go boundary's single answer cannot be.
+		ScreenWrite string `json:"screenWrite"`
 	}
 	if err := json.Unmarshal(raw, &rows); err != nil {
 		t.Fatal(err)
@@ -227,13 +235,16 @@ func TestGeneratedScreenOperationResultMatchesTheSharedAnswerTable(t *testing.T)
 	}
 	for i, view := range got {
 		row, rereadFailed := rows[i%len(rows)], i >= len(rows)
-		category := row.Category
+		category, write := row.Category, row.Write
+		if row.ScreenWrite != "" {
+			write = row.ScreenWrite
+		}
 		if rereadFailed && category == "confirmed" {
 			category = "confirmed-reread-failed"
 		}
-		if view.Category != category || view.Write != row.Write || view.ResendAllowed {
+		if view.Category != category || view.Write != write || view.ResendAllowed {
 			t.Errorf("%s (rereadFailed=%t): category=%s write=%s resendAllowed=%t, want %s %s false",
-				row.Name, rereadFailed, view.Category, view.Write, view.ResendAllowed, category, row.Write)
+				row.Name, rereadFailed, view.Category, view.Write, view.ResendAllowed, category, write)
 		}
 	}
 }

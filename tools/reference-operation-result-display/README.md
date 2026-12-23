@@ -86,6 +86,13 @@ as an unknown result until it is listed. The generated screen applies the same
 rules and also reads a non-string `status`/`code`/`conflict` as unknown; the
 shared table `testdata/declared_update_answers.json` holds both to them.
 
+One difference is deliberate. A browser may repeat a POST when a reused
+connection closes before the answer, and the page then sees only the second
+answer. So the generated screen keeps the category of a conflict, and of a
+refusal decided from stored values, but shows its write as `not-established`
+(`screenWrite` in the table) and asks for a reread. This Go boundary reads the
+answer to one request, so its `not-applied-confirmed` is unchanged.
+
 `reread` is the caller's separate read observation. On `applied` with a failed
 read the write stays `applied-confirmed` and the existing display is
 `confirmed-reread-failed`; on `unknown` it stays `outcome-unknown` with

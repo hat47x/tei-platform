@@ -193,6 +193,17 @@ var screenOperationPreWriteCodes = [
   "COMMAND_DATASOURCE_READ_ONLY"
 ];
 
+// A browser may send one fetch twice: when a reused connection closes before
+// the answer, it repeats the POST and the script sees only the second answer.
+// The first may have written, so a refusal decided from stored values does not
+// establish here that the operation wrote nothing. A refusal decided from the
+// request alone would have refused the first one as well.
+var screenOperationStoredValueCodes = [
+  "TRANSITION_GUARD_UNRESOLVED", "TRANSITION_GUARD_NOT_SATISFIED", "TRANSITION_GUARD_UNDECIDED",
+  "TRANSITION_GUARD_EXPECTATION_CONFLICT", "TARGET_OUT_OF_SCOPE",
+  "COMMAND_PERIOD_SCOPE_UNKNOWN", "COMMAND_PERIOD_CORRECTION_REQUIRED", "COMMAND_PERIOD_CLOSED"
+];
+
 function screenOperationClassify(answer, rereadFailed) {
   var status = answer ? answer.status : "";
   var code = answer && answer.code !== undefined ? answer.code : "";
@@ -215,6 +226,13 @@ function screenOperationClassify(answer, rereadFailed) {
     }
   }
   view = screenOperationViewCopy(view);
+  if (view.category === "known-conflict" ||
+      (view.category === "known-rejection" && screenOperationStoredValueCodes.indexOf(code) !== -1)) {
+    view.write = "not-established";
+    view.display = (view.category === "known-conflict" ? "既知の競合: " : "拒否: ") +
+      "この応答の処理では書き込んでいません。ただし、通信の再送により、先に届いた同じ操作が書き込んだ可能性があります。";
+    view.nextAction = "対象を読み直して現在の内容を確認してください。必要な場合だけ、改めて明示的に操作してください。";
+  }
   if (rereadFailed) {
     if (view.category === "confirmed") {
       view = screenOperationViewCopy(screenOperationViews.confirmedRereadFailed);
