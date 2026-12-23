@@ -68,6 +68,7 @@ var dialogueSessionAuthorityLimits = []string{
 	"dialogue-session-is-not-execution-authority",
 	"inputs-are-what-the-existing-command-route-accepts-not-a-new-route",
 	"a-refused-value-is-not-kept-in-the-session",
+	"complete-means-the-channel-slots-are-answered-not-that-the-readPreconditions-were-supplied",
 }
 
 // StartDialogueSession begins a conversation for one channel of one operation.
@@ -137,7 +138,10 @@ func (s *DialogueSession) Answer(slotName, raw string) (DialogueBinding, error) 
 	return binding, nil
 }
 
-// Complete reports whether every slot has been answered.
+// Complete reports whether every channel slot has been answered. It does not
+// report that the displayed-read ReadPreconditions were supplied: those values
+// are separate from the dialogue answers and a request without them is still
+// refused. A caller must read ReadPreconditions as well as Complete.
 func (s DialogueSession) Complete() bool {
 	return len(s.Remaining) == 0
 }

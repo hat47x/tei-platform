@@ -3,6 +3,7 @@ package operations
 import (
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 
 	"tei/internal/core"
@@ -149,6 +150,15 @@ func TestDialogueSessionCarriesReadPreconditions(t *testing.T) {
 	}
 	if !reflect.DeepEqual(session.ReadPreconditions, channel.ReadPreconditions) {
 		t.Fatalf("session readPreconditions=%+v, want channel %+v", session.ReadPreconditions, channel.ReadPreconditions)
+	}
+	limitFound := false
+	for _, limit := range session.AuthorityLimits {
+		if strings.Contains(limit, "complete-means") && strings.Contains(limit, "readPreconditions") {
+			limitFound = true
+		}
+	}
+	if !limitFound {
+		t.Fatalf("session does not state that Complete does not mean the read preconditions were supplied: %v", session.AuthorityLimits)
 	}
 	for _, reserved := range []string{DeclaredUpdateExpectedField, DeclaredUpdateExpectedVersionField} {
 		for _, name := range session.Remaining {

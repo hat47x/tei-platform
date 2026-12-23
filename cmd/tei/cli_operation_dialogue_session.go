@@ -106,23 +106,7 @@ func renderDialogueSessionText(session operations.DialogueSession) string {
 	var out strings.Builder
 	fmt.Fprintf(&out, "%s / %s\n", session.Operation, session.Channel)
 	fmt.Fprintf(&out, "  effect: %s\n", session.Effect)
-	if len(session.ReadPreconditions) > 0 {
-		fmt.Fprintf(&out, "  読み取り前提（表示行から供給）:\n")
-		for _, precondition := range session.ReadPreconditions {
-			extra := ""
-			if len(precondition.Fields) > 0 {
-				names := make([]string, 0, len(precondition.Fields))
-				for _, name := range precondition.Fields {
-					names = append(names, string(name))
-				}
-				extra = " / " + strings.Join(names, ", ")
-			}
-			if precondition.Attribute != "" {
-				extra += " / " + string(precondition.Attribute)
-			}
-			fmt.Fprintf(&out, "    - %s [%s]%s\n", precondition.Name, precondition.Role, extra)
-		}
-	}
+	writeReadPreconditionLines(&out, session.ReadPreconditions)
 	if len(session.Filled) > 0 {
 		fmt.Fprintf(&out, "  答えた:\n")
 		for _, name := range sortedKeys(session.Filled) {
