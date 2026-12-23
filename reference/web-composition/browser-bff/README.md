@@ -13,6 +13,8 @@ browser -- HTTPS, one origin --> BFF -- HTTP, internal --> generated UI -- exist
 - BFF はサーバ側 session に合成 IdP の ID token と、その session に発行した CSRF token /署名 cookie を保持します。
 - BFF は Host 設定の内部 session assertion ヘッダだけをサーバ側 session の ID token で置き換えます。
   ブラウザから来た同名ヘッダは削除します。Host と生成 UI はブラウザから直接到達できない前提です。
+- BFF の session cookie と login transaction cookie は生成 UI へ転送しません。ブラウザの CSRF cookie など、
+  BFF 自身の認証 cookie 以外は従来どおり生成 UI へ通します。
 - BFF は **`X-CSRF-Token` を追加・補完しません**。ブラウザが送った cookie とヘッダをそのまま生成 UI へ通し、
   生成 UI の既存 operation handler が既存 Host へ通します。
 - BFF は upstream へ `RoundTrip` を一度だけ実行します。redirect を追わず、失敗した POST を再送しません。
@@ -45,12 +47,16 @@ browser -- HTTPS, one origin --> BFF -- HTTP, internal --> generated UI -- exist
   新 session の ID token とともに直接提示すれば Host は受理します（同じ Principal の場合）。
   session-instance 束縛や Host 側の server-side 失効は、別の契約拡張です。実 PG 回帰では、BFF logout 後の
   旧 cookie/token を BFF を経由せず直接 Host に渡すと受理されることを既知の境界として明示しています。
-- 実 OIDC の Authorization Code 交換、PKCE、state / nonce、コールバック検証、Discovery/JWKS 更新は
-  実装しません。テストの「合成 IdP」は、署名済み ID token をフォームで参照 BFF の login に渡すだけです。
-- `/_bff/login` は ID token の署名・claim だけを検証し、login 要求の Origin / Referer / CSRF を検査しません。
-  これは別 origin の合成 IdP がフォームで参照 session を開始するための参照専用経路であり、
-  本番のログイン入口として公開しません。本番採用の前に login CSRF・Origin 制約・一回だけの login state
-  あるいは既存 OIDC の state/nonce へ接続する必要があります。
+- 実 OIDC の Authorization Code 交換、PKCE、nonce、コールバック検証、Discovery/JWKS 更新は
+  実装しません。テストの「合成 IdP」は、署名済み ID token をフォームで参照 BFF の login に渡します。
+- 参照の login は `GET /_bff/login/start` で一回限りの `state` と HttpOnly の login cookie を発行し、
+  `AuthorizeURL` の synthetic IdP へリダイレクトします。`POST /_bff/login` はその IdP の設定済み origin と
+  同じ Origin / Referer、state cookie と一致する state、期限内の未使用 transaction を要求します。
+  不正な Origin / Referer / state は既存の BFF session を消しません。成功時は新しい session を作り、
+  同じブラウザの旧 session をサーバ側で無効にします。これは**合成 IdP の参照用 login 境界**であり、
+  本番のログイン入口として公開しません。この合成IdP用 state はOIDCのコードフローのstate/nonceではなく、
+  実際のOIDCでは Authorization Code + PKCE、state/nonce の一回限りの照合、callback の検証を別に接続する
+  必要があります。
 - BFF が proxy 前に返す plain 401/403 は、生成画面 JS の既存「非 JSON は unknown」規則で
   outcome-unknown になります。誤った「書き込み無し」確定は出ませんが、この境界を「送信していない」と
   表示するには結果表示側の分類契約を別に定める必要があります。取得前の token failure は `not-sent` です。
@@ -59,15 +65,35 @@ browser -- HTTPS, one origin --> BFF -- HTTP, internal --> generated UI -- exist
 
 ## 検証
 
-対象の実 Postgres 試験は、隔離 DSN と Playwright の root、Chrome を環境変数で指定します。
+起動コマンドはなく、入口は下の試験だけです。Go（`go.mod` の版）、Node.js 18以上とnpm、Docker、
+Chrome/Chromiumが要ります。HTTPSの証明書は試験が作ります。試験は接続先の `orders` / `order_lines` を
+削除して作り直すので、**使い捨てDB以外を指さないでください**。`-v` なしの `ok` は、
+ブラウザを実行していなくても出ます。証拠として `browser checks passed` の行を確かめてください。
 
-```text
-TEI_TEST_POSTGRES_DSN=... TEI_TEST_POSTGRES_CONFIRM_ISOLATED=tei_fixture
-TEI_PLAYWRIGHT_ROOT=... TEI_VIEW_BROWSER_BINARY=...\chrome.exe
-
-go test ./reference/web-composition/browser-bff -count=1
-go test ./internal/targetgen -run '^TestTheGeneratedScreenSavesThroughTheReferenceBFFWithBrowserCSRF$' -count=1 -v
+```bash
+(
+  set -euo pipefail
+  pw=$(mktemp -d); db=''
+  trap '[ -z "$db" ] || docker rm -fv "$db" >/dev/null; rm -rf -- "$pw"' EXIT
+  npm install --prefix "$pw" --ignore-scripts --no-audit --no-fund --no-save --no-package-lock playwright-core@1.56.1
+  db=$(docker run -d -e POSTGRES_PASSWORD=local_only -e POSTGRES_DB=tei_fixture -p 127.0.0.1::5432 postgres:16)
+  for i in $(seq 60); do docker exec "$db" pg_isready -q -h 127.0.0.1 -U postgres && break; sleep 1; done
+  port=$(docker port "$db" 5432/tcp | sed 's/.*://')
+  export TEI_TEST_POSTGRES_DSN="postgres://postgres:local_only@127.0.0.1:$port/tei_fixture?sslmode=disable"
+  export TEI_TEST_POSTGRES_CONFIRM_ISOLATED=tei_fixture TEI_PLAYWRIGHT_ROOT="$pw"
+  export TEI_VIEW_BROWSER_BINARY="${TEI_VIEW_BROWSER_BINARY:-google-chrome}"
+  go test ./internal/targetgen -run '^TestTheGeneratedScreenSavesThroughTheReferenceBFFWithBrowserCSRF$' -count=1 -v | tee "$pw/test.log"
+  grep -q 'browser checks passed' "$pw/test.log"
+)
 ```
+
+BFF単体の境界試験は CI の `reference-dsl-surface` でも走ります。手元では
+`go test ./reference/web-composition/browser-bff -count=1` です。login の Origin / Referer / state、
+state の再送・期限、既存 session の維持、BFF cookie を生成 UI へ転送しないこと、並行 logout / token GET、
+重複 cookie を含みます。
+`TEI_BFF_EXPECT_REREAD_REFRESH=1` は #9339 の成功再読 DOM 更新を取り込んだ**限定結合枝専用**の
+追加検査です。この枝には #9339 が入っていないため、設定すると再読更新を待って失敗します。
+通常の試験では設定しません。
 
 `internal/targetgen/screen_operation_bff_real_db_test.go` は、実 Host・実生成アプリ・実 PostgreSQL・実 Chrome で、
 HTTP の欠落/重複/別 Principal、アカウント切替、logout、期限、別 origin、token 取得失敗、複数タブ、
@@ -81,12 +107,13 @@ token は HTML や URL に埋め込まず、応答本文の token 配信 JSON �
 - BFF のコードに order_entry / sales / 特定 header などの例固有値はありません。配備設定として、
   `Upstream`（生成アプリ origin）、`VerifyToken`（Host と同じ provider/issuer/client/key）、
   `PrincipalID`（Host と同じ写像）、`CSRF.Key`（Host の `csrfKey` を base64url 復号した同じバイト列）、
-  `IdentityHeader`（Host の `session.headerName`）を渡します。Host が既定の cookie 名・path・purpose・
-  header 名以外を使う場合は `CSRF` の対応値も一致させます。
+  `IdentityHeader`（Host の `session.headerName`）、`AuthorizeURL`（合成 IdP の authorize endpoint）を渡します。
+  Host が既定の cookie 名・path・purpose・header 名以外を使う場合は `CSRF` の対応値も一致させます。
 - ブラウザから到達できる BFF の URL は HTTPS にします（Secure と `__Host-` cookie のため）。
   Host / 生成アプリは内部だけに置き、ブラウザは BFF の外部 origin へだけ接続します。
-- BFF は login 画面も OIDC 開始も提供しません。参照では、別 origin の合成 IdP が
-  `POST /_bff/login` のフォームに署名済み `id_token` と `return_to` を渡します。
-  複数コンテキストは別 cookie jar とし、それぞれ同じ login 経路を使います（BFF のメモリ session は共存できます）。
+- BFF は login 画面も OIDC 開始も提供しません。参照では、`/_bff/login/start` が設定した
+  `AuthorizeURL` の合成 IdP へ state 付きでリダイレクトし、IdP が署名済み `id_token` と `state` を
+  `POST /_bff/login` へ返します。複数コンテキストは別 cookie jar とし、それぞれ同じ login 経路を使います
+  （BFF のメモリ session は共存できます）。
 - BFF が proxy HTML へ marker を入れるため、生成アプリはこの `screen.go` 変更を含む `targetgen` で
   通常生成し直す必要があります。Host と保存実装は再生成の対象ではありません。

@@ -50,8 +50,10 @@ func TestTheGeneratedScreenSavesThroughTheReferenceBFFWithBrowserCSRF(t *testing
 	root := screenOperationMaterialWorkspace(t)
 	host := startDeclaredHost(t, db, root)
 	app := startScreenOperationMaterialApp(t, root, host.URL)
-	bffServer := startBFFForScreenTest(t, host, app, time.Hour, nil)
-	bffURL := bffServer.URL
+	bffURL := ""
+	idp := startSyntheticBFFIdP(t, host, &bffURL)
+	bffServer := startBFFForScreenTest(t, host, app, time.Hour, nil, idp.URL+"/authorize")
+	bffURL = bffServer.URL
 
 	line3Body := `{"order_line_id":"3","unit_price":"25","expected":{"unit_price":"5"},"expectedVersion":"3"}`
 	t.Run("only the BFF-proxied page carries the token marker", func(t *testing.T) {
@@ -195,7 +197,7 @@ func TestTheGeneratedScreenSavesThroughTheReferenceBFFWithBrowserCSRF(t *testing
 	t.Run("expired BFF session does not write", func(t *testing.T) {
 		before := snapshotLines(t, observerDB)
 		now := time.Now()
-		short := startBFFForScreenTest(t, host, app, time.Minute, func() time.Time { return now })
+		short := startBFFForScreenTest(t, host, app, time.Minute, func() time.Time { return now }, idp.URL+"/authorize")
 		jar, _ := cookiejar.New(nil)
 		client := tlsJarClient(short, jar)
 		loginBFFForTest(t, client, short.URL, host.token(t, "editor", host.Key))
@@ -230,7 +232,6 @@ func TestTheGeneratedScreenSavesThroughTheReferenceBFFWithBrowserCSRF(t *testing
 		if err != nil {
 			t.Skip("node is not available; reference browser handoff not observed")
 		}
-		idp := startSyntheticBFFIdP(t, host, bffURL)
 		attacker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = io.WriteString(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Another origin</title></head><body><h1>Another origin</h1><p id="attacker">No authenticated browser context belongs to this origin.</p></body></html>`)
@@ -350,18 +351,23 @@ func TestTheGeneratedScreenSavesThroughTheReferenceBFFWithBrowserCSRF(t *testing
 	})
 }
 
-func startBFFForScreenTest(t *testing.T, host hostWorld, app string, ttl time.Duration, now func() time.Time) *httptest.Server {
+func startBFFForScreenTest(t *testing.T, host hostWorld, app string, ttl time.Duration, now func() time.Time, authorizeURL string) *httptest.Server {
 	t.Helper()
 	upstream, err := url.Parse("http://" + app)
 	if err != nil {
 		t.Fatal(err)
+	}
+	authorize, err := url.Parse(authorizeURL)
+	if err != nil || authorize.Scheme == "" || authorize.Host == "" {
+		t.Fatalf("parse synthetic IdP authorize URL %q: %v", authorizeURL, err)
 	}
 	public, ok := host.Key.Public().(ed25519.PublicKey)
 	if !ok {
 		t.Fatal("host signing key is not Ed25519")
 	}
 	server, err := browserbff.New(browserbff.Config{
-		Upstream: upstream,
+		Upstream:     upstream,
+		AuthorizeURL: authorize,
 		VerifyToken: oidclogin.Config{
 			ProviderID: hostProvider, ExpectedIssuer: hostIssuer, ClientID: hostClientID,
 			ClockSkew: 30 * time.Second,
@@ -384,30 +390,30 @@ func startBFFForScreenTest(t *testing.T, host hostWorld, app string, ttl time.Du
 	return serverHTTP
 }
 
-func startSyntheticBFFIdP(t *testing.T, host hostWorld, bffURL string) *httptest.Server {
+func startSyntheticBFFIdP(t *testing.T, host hostWorld, bffURL *string) *httptest.Server {
 	t.Helper()
 	tokens := map[string]string{
 		"editor": host.token(t, "editor", host.Key),
 		"viewer": host.token(t, "viewer", host.Key),
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/login" {
+		if r.URL.Path != "/authorize" {
 			http.NotFound(w, r)
 			return
 		}
-		subject := r.URL.Query().Get("subject")
-		token, ok := tokens[subject]
-		if !ok {
-			http.Error(w, "unknown synthetic subject", http.StatusBadRequest)
+		state := r.URL.Query().Get("state")
+		if state == "" || *bffURL == "" {
+			http.Error(w, "missing login state", http.StatusBadRequest)
 			return
 		}
-		returnTo := r.URL.Query().Get("return_to")
-		if returnTo == "" {
-			returnTo = "/"
-		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = fmt.Fprintf(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Synthetic IdP</title></head><body><h1>Synthetic IdP</h1><form method="post" action="%s/_bff/login"><input type="hidden" name="id_token" value="%s"><input type="hidden" name="return_to" value="%s"><button id="login" type="submit">Sign in as %s</button></form></body></html>`,
-			html.EscapeString(bffURL), html.EscapeString(token), html.EscapeString(returnTo), html.EscapeString(subject))
+		_, _ = fmt.Fprint(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="referrer" content="origin"><title>Synthetic IdP</title></head><body><h1>Synthetic IdP</h1><p>Choose a test subject. This is a test form, not an OIDC provider.</p>`)
+		for _, subject := range []string{"editor", "viewer"} {
+			_, _ = fmt.Fprintf(w, `<form method="post" action="%s/_bff/login"><input type="hidden" name="state" value="%s"><input type="hidden" name="id_token" value="%s"><button id="login-%s" type="submit">Sign in as %s</button></form>`,
+				html.EscapeString(strings.TrimRight(*bffURL, "/")), html.EscapeString(state),
+				html.EscapeString(tokens[subject]), html.EscapeString(subject), html.EscapeString(subject))
+		}
+		_, _ = fmt.Fprint(w, `</body></html>`)
 	}))
 	t.Cleanup(server.Close)
 	return server
@@ -436,9 +442,31 @@ func rawBFFClient(server *httptest.Server) *http.Client {
 
 func loginBFFForTest(t *testing.T, client *http.Client, bffURL, idToken string) {
 	t.Helper()
-	resp, err := client.PostForm(bffURL+"/_bff/login", url.Values{
-		"id_token": {idToken}, "return_to": {"/"},
-	})
+	start, err := client.Get(bffURL + "/_bff/login/start?return_to=" + url.QueryEscape("/"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	start.Body.Close()
+	if start.StatusCode != http.StatusSeeOther {
+		t.Fatalf("BFF login start=%d, want 303", start.StatusCode)
+	}
+	authorize, err := url.Parse(start.Header.Get("Location"))
+	if err != nil || authorize.Scheme == "" || authorize.Host == "" {
+		t.Fatalf("BFF login start location=%q", start.Header.Get("Location"))
+	}
+	state := authorize.Query().Get("state")
+	if state == "" {
+		t.Fatalf("BFF login start did not include state: %q", start.Header.Get("Location"))
+	}
+	body := url.Values{"id_token": {idToken}, "state": {state}}.Encode()
+	req, err := http.NewRequest(http.MethodPost, bffURL+"/_bff/login", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", authorize.Scheme+"://"+authorize.Host)
+	req.Header.Set("Referer", authorize.String())
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

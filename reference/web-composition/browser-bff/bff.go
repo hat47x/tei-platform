@@ -8,16 +8,17 @@
 // implementation and is NOT production authentication or session storage.
 //
 // In particular this reference does not implement Authorization Code exchange,
-// PKCE, state/nonce, discovery/JWKS refresh, or a production session store. The
-// login endpoint accepts an ID token already issued by the synthetic IdP used by
-// the reference tests. This lets the tests exercise the browser-facing cookie
-// and CSRF path without Playwright-supplied credentials. A production adapter
-// would have to complete the login protocol before calling the same session and
-// CSRF operations.
+// PKCE, nonce, discovery/JWKS refresh, or a production session store. It does
+// implement the browser-bound login handshake a synthetic IdP needs: a
+// one-time state value tied to an HttpOnly cookie, Origin/Referer checks on the
+// callback, and single-use consumption. The synthetic IdP still issues the ID
+// token by a test form. A production adapter would replace that form with an
+// actual OIDC authorization-code flow.
 package browserbff
 
 import (
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -37,8 +38,10 @@ import (
 
 const (
 	defaultSessionCookieName = "__Host-tei-bff-session"
+	defaultLoginCookieName   = "__Host-tei-bff-login"
 	defaultIdentityHeader    = "X-TEI-Identity-Token"
 	defaultSessionTTL        = 15 * time.Minute
+	defaultLoginTTL          = 5 * time.Minute
 	defaultLoginPath         = "/_bff/login"
 	defaultLogoutPath        = "/_bff/logout"
 	defaultCSRFTokenPath     = "/_bff/csrf-token"
@@ -67,6 +70,14 @@ type Config struct {
 	SessionTTL time.Duration
 	// SessionCookieName defaults to __Host-tei-bff-session.
 	SessionCookieName string
+	// LoginCookieName defaults to __Host-tei-bff-login.
+	LoginCookieName string
+	// AuthorizeURL is the trusted synthetic IdP page the login start redirects
+	// to. Its origin is the only Origin/Referer accepted on the login callback.
+	// The BFF adds the one-time state query parameter.
+	AuthorizeURL *url.URL
+	// LoginTTL is the lifetime of a one-time login transaction; default 5m.
+	LoginTTL time.Duration
 	// Paths may be left empty; the defaults begin with /_bff/.
 	LoginPath     string
 	LogoutPath    string
@@ -93,18 +104,29 @@ type Server struct {
 	now            func() time.Time
 	sessionTTL     time.Duration
 	sessionCookie  string
+	loginCookie    string
 	csrfCookie     string
 	csrfHeader     string
 	identityHeader string
 	loginPath      string
+	loginStartPath string
 	logoutPath     string
 	csrfTokenPath  string
 	transport      http.RoundTripper
 	csrfIssuer     webcomposition.CSRFIssuer
 	csrfVerifier   webcomposition.CSRFVerifier
+	authorizeURL   *url.URL
+	loginOrigin    string
+	loginTTL       time.Duration
 
-	mu       sync.Mutex
-	sessions map[string]*sessionRecord
+	mu          sync.Mutex
+	sessions    map[string]*sessionRecord
+	loginStates map[string]loginAttempt
+}
+
+type loginAttempt struct {
+	returnTo  string
+	expiresAt time.Time
 }
 
 // New composes a fail-closed reference BFF.
@@ -118,6 +140,9 @@ func New(config Config) (*Server, error) {
 	}
 	if config.PrincipalID == nil {
 		return nil, errors.New("browser bff needs a principal mapping")
+	}
+	if config.AuthorizeURL == nil || config.AuthorizeURL.Scheme == "" || config.AuthorizeURL.Host == "" {
+		return nil, errors.New("browser bff needs a complete synthetic IdP authorize origin")
 	}
 	issuer, err := webcomposition.NewCSRFIssuer(config.CSRF)
 	if err != nil {
@@ -147,6 +172,17 @@ func New(config Config) (*Server, error) {
 	if loginPath == "" {
 		loginPath = defaultLoginPath
 	}
+	loginStartPath := strings.TrimSuffix(loginPath, "/") + "/start"
+	loginCookie := config.LoginCookieName
+	if loginCookie == "" {
+		loginCookie = defaultLoginCookieName
+	}
+	loginTTL := config.LoginTTL
+	if loginTTL <= 0 {
+		loginTTL = defaultLoginTTL
+	}
+	authorize := *config.AuthorizeURL
+	loginOrigin := canonicalOrigin(&authorize)
 	logoutPath := config.LogoutPath
 	if logoutPath == "" {
 		logoutPath = defaultLogoutPath
@@ -155,12 +191,13 @@ func New(config Config) (*Server, error) {
 	if csrfTokenPath == "" {
 		csrfTokenPath = defaultCSRFTokenPath
 	}
-	for _, path := range []string{loginPath, logoutPath, csrfTokenPath} {
+	for _, path := range []string{loginPath, loginStartPath, logoutPath, csrfTokenPath} {
 		if !strings.HasPrefix(path, "/") {
 			return nil, errors.New("browser bff routes must be absolute paths")
 		}
 	}
-	if loginPath == logoutPath || loginPath == csrfTokenPath || logoutPath == csrfTokenPath {
+	if loginPath == logoutPath || loginPath == csrfTokenPath || logoutPath == csrfTokenPath ||
+		loginStartPath == loginPath || loginStartPath == logoutPath || loginStartPath == csrfTokenPath {
 		return nil, errors.New("browser bff routes must be distinct")
 	}
 	transport := config.Transport
@@ -182,16 +219,22 @@ func New(config Config) (*Server, error) {
 		now:            now,
 		sessionTTL:     ttl,
 		sessionCookie:  sessionCookie,
+		loginCookie:    loginCookie,
 		csrfCookie:     csrfCookie,
 		csrfHeader:     csrfHeader,
 		identityHeader: identityHeader,
 		loginPath:      loginPath,
+		loginStartPath: loginStartPath,
 		logoutPath:     logoutPath,
 		csrfTokenPath:  csrfTokenPath,
 		transport:      transport,
 		csrfIssuer:     issuer,
 		csrfVerifier:   verifier,
+		authorizeURL:   &authorize,
+		loginOrigin:    loginOrigin,
+		loginTTL:       loginTTL,
 		sessions:       map[string]*sessionRecord{},
+		loginStates:    map[string]loginAttempt{},
 	}, nil
 }
 
@@ -205,6 +248,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case s.loginPath:
 		s.login(w, r)
+	case s.loginStartPath:
+		s.loginStart(w, r)
 	case s.logoutPath:
 		s.logout(w, r)
 	case s.csrfTokenPath:
@@ -214,15 +259,66 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// loginStart creates one browser-bound, single-use login transaction and sends
+// the browser to the configured synthetic IdP authorize page. The expected
+// IdP origin and callback are deployment settings, not browser input.
+func (s *Server) loginStart(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		http.Error(w, "use GET", http.StatusMethodNotAllowed)
+		return
+	}
+	state, err := newSessionID()
+	if err != nil {
+		http.Error(w, "login unavailable", http.StatusInternalServerError)
+		return
+	}
+	now := s.now()
+	expires := now.Add(s.loginTTL)
+	attempt := loginAttempt{returnTo: localReturnPath(r.URL.Query().Get("return_to")), expiresAt: expires}
+	s.mu.Lock()
+	for oldState, old := range s.loginStates {
+		if !now.Before(old.expiresAt) {
+			delete(s.loginStates, oldState)
+		}
+	}
+	s.loginStates[state] = attempt
+	s.mu.Unlock()
+	http.SetCookie(w, &http.Cookie{
+		Name: s.loginCookie, Value: state, Path: "/", HttpOnly: true,
+		Secure: true, SameSite: http.SameSiteNoneMode, Expires: expires,
+	})
+	target := *s.authorizeURL
+	query := target.Query()
+	query.Set("state", state)
+	target.RawQuery = query.Encode()
+	http.Redirect(w, r, target.String(), http.StatusSeeOther)
+}
+
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "use POST", http.StatusMethodNotAllowed)
 		return
 	}
+	if !s.acceptLoginSource(r) {
+		http.Error(w, "login origin verification failed", http.StatusForbidden)
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "invalid login request", http.StatusBadRequest)
+		return
+	}
+	state := r.PostForm.Get("state")
+	cookieState, ok := singleCookie(r, s.loginCookie)
+	if !ok || state == "" || subtle.ConstantTimeCompare([]byte(cookieState), []byte(state)) != 1 {
+		http.Error(w, "login state verification failed", http.StatusForbidden)
+		return
+	}
+	attempt, ok := s.takeLoginState(state)
+	if !ok {
+		http.Error(w, "login state verification failed", http.StatusForbidden)
 		return
 	}
 	token := r.PostForm.Get("id_token")
@@ -289,8 +385,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		Secure: true, SameSite: http.SameSiteLaxMode, Expires: expires,
 	})
 	http.SetCookie(w, &csrfCookie)
+	http.SetCookie(w, &http.Cookie{
+		Name: s.loginCookie, Path: "/", MaxAge: -1, HttpOnly: true,
+		Secure: true, SameSite: http.SameSiteNoneMode,
+	})
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Location", localReturnPath(r.PostForm.Get("return_to")))
+	w.Header().Set("Location", attempt.returnTo)
 	w.WriteHeader(http.StatusSeeOther)
 }
 
@@ -358,6 +458,14 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 	out.RequestURI = ""
 	out.Host = s.upstream.Host
 	out.Header = forwardedRequestHeader(r.Header, s.identityHeader)
+	// The BFF session/login cookies are for this BFF only. The generated app and
+	// its forwarding operation still need the browser's CSRF cookie, but never
+	// the BFF session cookie or the login transaction cookie.
+	if cookieHeader := s.forwardedCookies(r); cookieHeader == "" {
+		out.Header.Del("Cookie")
+	} else {
+		out.Header.Set("Cookie", cookieHeader)
+	}
 	out.Header.Set(s.identityHeader, record.idToken)
 	out.ContentLength = r.ContentLength
 	// The caller's body is not replayable. Go's Transport treats a nil/NoBody
@@ -437,6 +545,59 @@ func (s *Server) clearCookies(w http.ResponseWriter) {
 		Name: s.csrfCookie, Path: "/", MaxAge: -1, HttpOnly: true,
 		Secure: true, SameSite: http.SameSiteStrictMode,
 	})
+	http.SetCookie(w, &http.Cookie{
+		Name: s.loginCookie, Path: "/", MaxAge: -1, HttpOnly: true,
+		Secure: true, SameSite: http.SameSiteNoneMode,
+	})
+}
+
+func (s *Server) acceptLoginSource(r *http.Request) bool {
+	origins := r.Header.Values("Origin")
+	if len(origins) != 1 || !sameOrigin(origins[0], s.loginOrigin) {
+		return false
+	}
+	referers := r.Header.Values("Referer")
+	if len(referers) != 1 {
+		return false
+	}
+	parsed, err := url.Parse(referers[0])
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return false
+	}
+	return sameOrigin(canonicalOrigin(parsed), s.loginOrigin)
+}
+
+func (s *Server) takeLoginState(state string) (loginAttempt, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	attempt, found := s.loginStates[state]
+	delete(s.loginStates, state)
+	if !found || !s.now().Before(attempt.expiresAt) {
+		return loginAttempt{}, false
+	}
+	return attempt, true
+}
+
+func sameOrigin(got, want string) bool {
+	return got != "" && strings.EqualFold(got, want)
+}
+
+func canonicalOrigin(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	return strings.ToLower(u.Scheme + "://" + u.Host)
+}
+
+func (s *Server) forwardedCookies(r *http.Request) string {
+	parts := []string{}
+	for _, cookie := range r.Cookies() {
+		if cookie.Name == s.sessionCookie || cookie.Name == s.loginCookie {
+			continue
+		}
+		parts = append(parts, (&http.Cookie{Name: cookie.Name, Value: cookie.Value}).String())
+	}
+	return strings.Join(parts, "; ")
 }
 
 func singleCookie(r *http.Request, name string) (string, bool) {

@@ -67,13 +67,16 @@ const csrfReady = async (page) => {
 };
 
 const loginAs = async (page, subject) => {
-  const login = new URL("/login", input.idp);
-  login.searchParams.set("subject", subject);
-  login.searchParams.set("return_to", input.pagePath);
-  await page.goto(login.href, { waitUntil: "domcontentloaded" });
+  const start = new URL("/_bff/login/start", bffOrigin);
+  start.searchParams.set("return_to", input.pagePath);
+  const startResponse = await page.goto(start.href, { waitUntil: "domcontentloaded" });
+  const landedAtIdP = new URL(page.url());
+  check("BFF login start redirects to the synthetic IdP with a state",
+    startResponse && startResponse.status() === 200 &&
+    landedAtIdP.origin === new URL(input.idp).origin && Boolean(landedAtIdP.searchParams.get("state")));
   const [navigation] = await Promise.all([
     page.waitForNavigation({ waitUntil: "domcontentloaded" }),
-    page.locator("#login").click(),
+    page.locator("#login-" + subject).click(),
   ]);
   check("synthetic IdP login returns to the generated screen as " + subject,
     navigation && navigation.status() === 200 &&

@@ -22,9 +22,10 @@ import (
 )
 
 const (
-	bffTestIssuer   = "https://idp.example.test/bff"
-	bffTestClient   = "tei-bff-reference"
-	bffTestProvider = "corp-idp"
+	bffTestIssuer    = "https://idp.example.test/bff"
+	bffTestClient    = "tei-bff-reference"
+	bffTestProvider  = "corp-idp"
+	bffTestAuthorize = "https://idp.example.test/bff/authorize"
 )
 
 type recordedRequest struct {
@@ -54,8 +55,13 @@ func bffTestServer(t *testing.T, private ed25519.PrivateKey, upstream string, no
 		t.Fatal(err)
 	}
 	public := private.Public().(ed25519.PublicKey)
+	authorize, err := url.Parse(bffTestAuthorize)
+	if err != nil {
+		t.Fatal(err)
+	}
 	server, err := New(Config{
-		Upstream: target,
+		Upstream:     target,
+		AuthorizeURL: authorize,
 		VerifyToken: oidclogin.Config{
 			ProviderID: bffTestProvider, ExpectedIssuer: bffTestIssuer, ClientID: bffTestClient,
 			ClockSkew: 30 * time.Second,
@@ -81,15 +87,59 @@ func noRedirectClient() *http.Client {
 	}}
 }
 
-func bffTestLogin(t *testing.T, serverURL, token string) *http.Response {
+func bffTestStartLogin(t *testing.T, serverURL string) (string, *http.Cookie, *url.URL) {
 	t.Helper()
-	response, err := noRedirectClient().PostForm(serverURL+defaultLoginPath, url.Values{
-		"id_token": {token}, "return_to": {"/?order_id=1001"},
-	})
+	client := noRedirectClient()
+	start, err := client.Get(serverURL + defaultLoginPath + "/start?return_to=" + url.QueryEscape("/?order_id=1001"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	start.Body.Close()
+	if start.StatusCode != http.StatusSeeOther {
+		t.Fatalf("login start status=%d, want 303", start.StatusCode)
+	}
+	authorize, err := url.Parse(start.Header.Get("Location"))
+	if err != nil || authorize.Scheme == "" || authorize.Host == "" {
+		t.Fatalf("login start location=%q", start.Header.Get("Location"))
+	}
+	state := authorize.Query().Get("state")
+	loginCookie := findCookie(start.Cookies(), defaultLoginCookieName)
+	if state == "" || loginCookie == nil {
+		t.Fatalf("login start did not set state/cookie: state=%q cookies=%#v", state, start.Cookies())
+	}
+	return state, loginCookie, authorize
+}
+
+func bffTestLoginCallback(t *testing.T, serverURL, token, state, origin, referer, cookie string) *http.Response {
+	t.Helper()
+	body := url.Values{"id_token": {token}, "state": {state}}.Encode()
+	req, err := http.NewRequest(http.MethodPost, serverURL+defaultLoginPath, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if cookie != "" {
+		req.Header.Set("Cookie", cookie)
+	}
+	if origin != "" {
+		req.Header.Set("Origin", origin)
+	}
+	if referer != "" {
+		req.Header.Set("Referer", referer)
+	}
+	response, err := noRedirectClient().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return response
+}
+
+func bffTestLogin(t *testing.T, serverURL, token string) *http.Response {
+	t.Helper()
+	state, loginCookie, authorize := bffTestStartLogin(t, serverURL)
+	return bffTestLoginCallback(t, serverURL, token, state,
+		authorize.Scheme+"://"+authorize.Host, authorize.String(),
+		loginCookie.Name+"="+loginCookie.Value)
 }
 
 func findCookie(cookies []*http.Cookie, name string) *http.Cookie {
@@ -177,7 +227,7 @@ func TestBFFDeliversTheTokenAndForwardsOnlyTheBrowsersCSRFHeader(t *testing.T) {
 		t.Helper()
 		req, _ := http.NewRequest(http.MethodPost, server.URL+"/orders/update", strings.NewReader(`{"unit_price":"25"}`))
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Cookie", cookiePair(cookies, defaultSessionCookieName, "tei-csrf"))
+		req.Header.Set("Cookie", cookiePair(cookies, defaultSessionCookieName, "tei-csrf")+"; "+defaultLoginCookieName+"=fake-login-transaction")
 		req.Header.Set("X-TEI-Identity-Token", "forged-by-browser")
 		if csrf {
 			for _, value := range headers {
@@ -217,6 +267,10 @@ func TestBFFDeliversTheTokenAndForwardsOnlyTheBrowsersCSRFHeader(t *testing.T) {
 		}
 		if !strings.Contains(request.header.Get("Cookie"), "tei-csrf="+csrfCookie.Value) {
 			t.Fatalf("request %d did not pass the CSRF cookie: %q", i, request.header.Get("Cookie"))
+		}
+		if strings.Contains(request.header.Get("Cookie"), defaultSessionCookieName+"=") ||
+			strings.Contains(request.header.Get("Cookie"), defaultLoginCookieName+"=") {
+			t.Fatalf("request %d forwarded a BFF-only cookie upstream: %q", i, request.header.Get("Cookie"))
 		}
 	}
 	if got := seen[0].csrfValues; len(got) != 1 || got[0] != delivered.Token {
@@ -408,8 +462,10 @@ func TestBFFProxyGivesAnEmptyPostANonReplayableBody(t *testing.T) {
 	target, _ := url.Parse(upstream.URL)
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
 	public := priv.Public().(ed25519.PublicKey)
+	authorize, _ := url.Parse(bffTestAuthorize)
 	server, err := New(Config{
-		Upstream: target,
+		Upstream:     target,
+		AuthorizeURL: authorize,
 		VerifyToken: oidclogin.Config{
 			ProviderID: bffTestProvider, ExpectedIssuer: bffTestIssuer, ClientID: bffTestClient,
 			ClockSkew: 30 * time.Second,
@@ -598,4 +654,145 @@ func mustRequest(method, url, cookies string, headers map[string]string) *http.R
 		req.Header.Set(name, value)
 	}
 	return req
+}
+
+// A login callback is accepted only with the exact synthetic-IdP Origin and a
+// Referer from that origin, plus the one-time state carried in the server-side
+// transaction and the matching HttpOnly login cookie. A state is single-use;
+// malformed or unbound callbacks must not establish a session.
+func TestBFFLoginRequiresBoundOriginRefererAndOneTimeState(t *testing.T) {
+	upstreamCalls := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { upstreamCalls++ }))
+	defer upstream.Close()
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	_, server := bffTestServer(t, priv, upstream.URL, time.Now, time.Hour)
+	defer server.Close()
+	token := bffTestToken(t, priv, "editor", time.Now().Add(time.Hour))
+
+	state, loginCookie, authorize := bffTestStartLogin(t, server.URL)
+	if !loginCookie.HttpOnly || !loginCookie.Secure || loginCookie.SameSite != http.SameSiteNoneMode {
+		t.Fatalf("login transaction cookie is not HttpOnly/Secure/SameSite=None: %#v", loginCookie)
+	}
+	origin := authorize.Scheme + "://" + authorize.Host
+	loginCookieHeader := loginCookie.Name + "=" + loginCookie.Value
+
+	reject := func(name, useState, useOrigin, useReferer, useCookie string) {
+		t.Helper()
+		resp := bffTestLoginCallback(t, server.URL, token, useState, useOrigin, useReferer, useCookie)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("%s: status=%d, want 403", name, resp.StatusCode)
+		}
+		if findCookie(resp.Cookies(), defaultSessionCookieName) != nil ||
+			findCookie(resp.Cookies(), "tei-csrf") != nil {
+			t.Fatalf("%s: invalid login set session cookies: %#v", name, resp.Cookies())
+		}
+	}
+	reject("wrong Origin", state, "https://evil.example.test", authorize.String(), loginCookieHeader)
+	reject("wrong Referer", state, origin, "https://evil.example.test/authorize", loginCookieHeader)
+	reject("missing Origin", state, "", authorize.String(), loginCookieHeader)
+	reject("missing Referer", state, origin, "", loginCookieHeader)
+	reject("missing state", "", origin, authorize.String(), loginCookieHeader)
+	reject("wrong state", state+"x", origin, authorize.String(), loginCookieHeader)
+	reject("missing login cookie", state, origin, authorize.String(), "")
+
+	// The rejected requests did not consume or replace the browser's state:
+	// the exact original callback is still valid once.
+	resp := bffTestLoginCallback(t, server.URL, token, state, origin, authorize.String(), loginCookieHeader)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("valid callback status=%d, want 303", resp.StatusCode)
+	}
+	cookies := resp.Cookies()
+	if findCookie(cookies, defaultSessionCookieName) == nil || findCookie(cookies, "tei-csrf") == nil {
+		t.Fatalf("valid callback did not issue the session and CSRF cookies: %#v", cookies)
+	}
+	replay := bffTestLoginCallback(t, server.URL, token, state, origin, authorize.String(), loginCookieHeader)
+	replay.Body.Close()
+	if replay.StatusCode != http.StatusForbidden || findCookie(replay.Cookies(), defaultSessionCookieName) != nil {
+		t.Fatalf("replayed login state status=%d cookies=%#v, want 403 and no session", replay.StatusCode, replay.Cookies())
+	}
+	if upstreamCalls != 0 {
+		t.Fatalf("login requests reached the generated UI %d times", upstreamCalls)
+	}
+}
+
+func TestBFFLoginExpiryAndExistingSessionBoundary(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer upstream.Close()
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	now := time.Now()
+	_, server := bffTestServer(t, priv, upstream.URL, func() time.Time { return now }, time.Hour)
+	defer server.Close()
+	token := bffTestToken(t, priv, "editor", now.Add(time.Hour))
+
+	// Establish an existing valid BFF session.
+	login := bffTestLogin(t, server.URL, token)
+	login.Body.Close()
+	first := login.Cookies()
+	firstSession := findCookie(first, defaultSessionCookieName)
+	if firstSession == nil {
+		t.Fatal("first login did not create a session")
+	}
+	firstTokenReq, _ := http.NewRequest(http.MethodGet, server.URL+defaultCSRFTokenPath, nil)
+	firstTokenReq.Header.Set("Cookie", cookiePair(first, defaultSessionCookieName))
+	firstTokenResp, err := http.DefaultClient.Do(firstTokenReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstTokenResp.Body.Close()
+	if firstTokenResp.StatusCode != http.StatusOK {
+		t.Fatalf("existing session token=%d, want 200", firstTokenResp.StatusCode)
+	}
+
+	// A bad login callback must not clear or replace that existing session.
+	state, loginCookie, authorize := bffTestStartLogin(t, server.URL)
+	origin := authorize.Scheme + "://" + authorize.Host
+	both := firstSession.Name + "=" + firstSession.Value + "; " + loginCookie.Name + "=" + loginCookie.Value
+	bad := bffTestLoginCallback(t, server.URL, token, state, "https://evil.example.test", authorize.String(), both)
+	bad.Body.Close()
+	if bad.StatusCode != http.StatusForbidden || findCookie(bad.Cookies(), defaultSessionCookieName) != nil {
+		t.Fatalf("bad login status=%d cookies=%#v, want 403 and untouched session", bad.StatusCode, bad.Cookies())
+	}
+	still, _ := http.NewRequest(http.MethodGet, server.URL+defaultCSRFTokenPath, nil)
+	still.Header.Set("Cookie", cookiePair(first, defaultSessionCookieName))
+	stillResp, err := http.DefaultClient.Do(still)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stillResp.Body.Close()
+	if stillResp.StatusCode != http.StatusOK {
+		t.Fatalf("existing session after refused login=%d, want 200", stillResp.StatusCode)
+	}
+
+	// The same unexpired state can be used once; valid login replaces the old
+	// session rather than leaving two live sessions for this browser.
+	good := bffTestLoginCallback(t, server.URL, token, state, origin, authorize.String(), both)
+	good.Body.Close()
+	if good.StatusCode != http.StatusSeeOther {
+		t.Fatalf("valid re-login status=%d, want 303", good.StatusCode)
+	}
+	second := good.Cookies()
+	secondSession := findCookie(second, defaultSessionCookieName)
+	if secondSession == nil || secondSession.Value == firstSession.Value {
+		t.Fatal("valid re-login did not issue a new session cookie")
+	}
+	oldReq, _ := http.NewRequest(http.MethodGet, server.URL+defaultCSRFTokenPath, nil)
+	oldReq.Header.Set("Cookie", cookiePair(first, defaultSessionCookieName))
+	oldResp, _ := http.DefaultClient.Do(oldReq)
+	oldResp.Body.Close()
+	if oldResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("old session after successful re-login=%d, want 401", oldResp.StatusCode)
+	}
+
+	// Expired one-time login state is refused.
+	expiringState, expiringCookie, expiringAuthorize := bffTestStartLogin(t, server.URL)
+	now = now.Add(defaultLoginTTL + time.Minute)
+	expired := bffTestLoginCallback(t, server.URL, token, expiringState,
+		expiringAuthorize.Scheme+"://"+expiringAuthorize.Host, expiringAuthorize.String(),
+		expiringCookie.Name+"="+expiringCookie.Value)
+	expired.Body.Close()
+	if expired.StatusCode != http.StatusForbidden || findCookie(expired.Cookies(), defaultSessionCookieName) != nil {
+		t.Fatalf("expired login state status=%d cookies=%#v, want 403 and no session", expired.StatusCode, expired.Cookies())
+	}
 }
