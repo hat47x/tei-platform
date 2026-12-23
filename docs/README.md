@@ -21,7 +21,7 @@
 | 要求と検証根拠のつながり | [上位の受け入れシナリオとの追跡関係](../plan/UPSTREAM_ACCEPTANCE_SCENARIO_TRACEABILITY.md) | [TEIの計画](../plan/README.md) |
 | 宣言をどこに書くか（構文の参照） | [構文の参照](syntax-reference.md) | [はじめてTEIを読む方へ](for-readers.md) |
 | 現在どこまで動くか | [現在の実装状況](status.md) | [TEIの計画](../plan/README.md) |
-| 生成アプリで一行を保存し、独立検収まで追う | [受入 #9138 の変更先対応表](https://github.com/hat47x/tei-platform/issues/9138#issuecomment-7886709424) | [現在の実装状況](status.md) |
+| 生成アプリで一行を保存し、独立検収まで追う | [受入 #9138](https://github.com/hat47x/tei-platform/issues/9138)（[変更先対応表](https://github.com/hat47x/tei-platform/issues/9138#issuecomment-7886709424)は2026-12-20時点。最新の状態は #9138 の最新の記録で確かめる） | [現在の実装状況](status.md) |
 | 操作契約の実行面（計画所属・順序・再開・同時実行・作用・receipt・委譲）を読む | [操作契約の実行面を読み、確かめる](operation-execution-face.md) | [現在の実装状況](status.md) |
 | 構成・依存関係・実装規約・検証条件を宣言して検査する | [AELによる構成の宣言と検査](ael.md)／[自分のGoリポジトリへ適用する](ael-adoption.md) | [全体構成](architecture.md) |
 | 実際に動かす | [TEIを動かす](getting-started.md) | [現在の実装状況](status.md) |
