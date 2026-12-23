@@ -105,6 +105,8 @@ type ColumnTypeMapping struct {
 	// different column, so they are read here and reported.
 	Precision *int `json:"precision,omitempty"`
 	Scale     *int `json:"scale,omitempty"`
+	// MaxLength is the declared length of an observed varchar, nil without one.
+	MaxLength *int `json:"maxLength,omitempty"`
 	// RealizedPhysicalType is what the provider's realization policy would
 	// write back for that storage type. Equal to PhysicalType when the round
 	// trip is faithful.
@@ -233,6 +235,11 @@ func AssessCoverage(snapshot physical.SchemaSnapshot, opts CoverageOptions) Cove
 						}
 					}
 				} else {
+					if length, ok := varcharLength(column.PhysicalType); ok {
+						if withLength, lengthErr := policy.VarcharType(length); lengthErr == nil {
+							mapping.MaxLength, realized = &length, withLength
+						}
+					}
 					mapping.RealizedPhysicalType = realized
 					mapping.RoundTrips = samePhysicalType(realized, column.PhysicalType)
 					if !mapping.RoundTrips {
@@ -359,6 +366,17 @@ func decimalWidth(physicalType string) (precision, scale int, hasWidth bool) {
 		return 0, 0, false
 	}
 	return precisionValue, scaleValue, true
+}
+
+// varcharLength reads a declared length from a physical type such as
+// "pg_catalog.varchar(40)". A char(n) is not a varchar and answers false.
+func varcharLength(physicalType string) (int, bool) {
+	body, ok := strings.CutPrefix(normalizePhysicalTypeName(physicalType), "varchar(")
+	if !ok {
+		return 0, false
+	}
+	length, err := strconv.Atoi(strings.TrimSuffix(body, ")"))
+	return length, err == nil
 }
 
 // columnsWidth renders a decimal width for a reason string.
