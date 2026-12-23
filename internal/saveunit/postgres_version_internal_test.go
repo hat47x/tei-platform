@@ -102,3 +102,52 @@ func TestPostgresStoreRefusesAmbiguousExpectedState(t *testing.T) {
 		t.Fatalf("value and NULL expectation: %v", err)
 	}
 }
+
+func TestPostgresStoreDeleteComparesOnlyWhatTheCallerStated(t *testing.T) {
+	store, entry := versionConfigStore()
+	version, bad := "7", "not-a-number"
+	for _, test := range []struct {
+		name      string
+		change    EntityChange
+		condition string
+		args      int
+	}{
+		{"nothing stated is a delete by key", EntityChange{}, "", 0},
+		{"the version", EntityChange{ExpectedVersion: &version}, `"revision" = $2`, 1},
+		{"a value and the version", EntityChange{
+			ExpectedState: map[core.CanonicalID]string{"sales.order.status": "open"}, ExpectedVersion: &version,
+		}, `"status" = $2 and "revision" = $3`, 2},
+		{"NULL and the version", EntityChange{
+			ExpectedNullState: map[core.CanonicalID]bool{"sales.order.status": true}, ExpectedVersion: &version,
+		}, `"status" is null and "revision" = $2`, 1},
+	} {
+		test.change.Data = "sales.order"
+		condition, args, err := store.deletePrecondition(entry, test.change, 2)
+		if err != nil || condition != test.condition || len(args) != test.args {
+			t.Errorf("%s: condition=%q args=%v err=%v", test.name, condition, args, err)
+		}
+	}
+
+	unversioned := entry
+	unversioned.Mapping.VersionAttribute = ""
+	for _, test := range []struct {
+		name   string
+		entry  PostgresStoreMapping
+		change EntityChange
+		code   string
+	}{
+		{"a value the counter cannot carry", entry, EntityChange{ExpectedVersion: &bad}, "SAVE_PG_VERSION_TYPE"},
+		{"the version as expected state", entry, EntityChange{
+			ExpectedState: map[core.CanonicalID]string{"sales.order.revision": "7"},
+		}, "SAVE_PG_VERSION_AS_EXPECTED_STATE"},
+		{"the version expected NULL", entry, EntityChange{
+			ExpectedNullState: map[core.CanonicalID]bool{"sales.order.revision": true},
+		}, "SAVE_PG_VERSION_AS_EXPECTED_STATE"},
+		{"a version without a version column", unversioned, EntityChange{ExpectedVersion: &version}, "SAVE_PG_VERSION_NOT_DECLARED"},
+	} {
+		test.change.Data = "sales.order"
+		if _, _, err := store.deletePrecondition(test.entry, test.change, 2); !isSaveCode(err, test.code) {
+			t.Errorf("%s: err=%v, want %s", test.name, err, test.code)
+		}
+	}
+}
