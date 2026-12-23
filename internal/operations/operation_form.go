@@ -43,6 +43,10 @@ type OperationForm struct {
 	// UpdateScope is carried unchanged from the contract so a screen cannot
 	// present an editable form for an update whose scope was never derived.
 	UpdateScope *UpdateScope `json:"updateScope,omitempty"`
+	// FixedInputs are carried from the contract. They are values the server
+	// binds from a transition declaration, not caller choices; the matching
+	// fields below are read-only and carry FixedValue.
+	FixedInputs []FixedInput `json:"fixedInputs,omitempty"`
 	// DetailSet is carried unchanged from the contract so a screen cannot present
 	// a multi-level save as detail-guarded when the contract states no guard.
 	DetailSet *DetailSetContract `json:"detailSet,omitempty"`
@@ -64,8 +68,11 @@ type FormField struct {
 	Control   string           `json:"control"`
 	Required  bool             `json:"required"`
 	ReadOnly  bool             `json:"readOnly,omitempty"`
-	Key       bool             `json:"key,omitempty"`
-	Values    []string         `json:"values,omitempty"`
+	// FixedValue is the server-bound value of a transition input. When set,
+	// ReadOnly is true and the caller cannot choose the value.
+	FixedValue string   `json:"fixedValue,omitempty"`
+	Key        bool     `json:"key,omitempty"`
+	Values     []string `json:"values,omitempty"`
 	// Role carries the contract's role when it is not a plain attribute. A
 	// detail-set field is a set of rows, so a screen must not render it as a
 	// scalar control.
@@ -132,6 +139,7 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 		BusinessKey:          keyNames,
 		Binding:              contract.Binding,
 		UpdateScope:          contract.UpdateScope,
+		FixedInputs:          append([]FixedInput(nil), contract.FixedInputs...),
 		DetailSet:            contract.DetailSet,
 		RelatedUpdateEffects: relatedEffects,
 		AuthorityLimits: []string{
@@ -144,6 +152,10 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 	keyed := map[core.CanonicalID]bool{}
 	for _, field := range contract.BusinessKey {
 		keyed[field.Attribute] = true
+	}
+	fixedByAttribute := map[core.CanonicalID]FixedInput{}
+	for _, fixed := range contract.FixedInputs {
+		fixedByAttribute[fixed.Attribute] = fixed
 	}
 	emit := func(field FormField) {
 		for _, existing := range out.Fields {
@@ -173,6 +185,10 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 			carried := facet
 			field.AttributeContract = &carried
 			field.ReadOnly = readOnlyForFacet(facet, contract.Kind)
+		}
+		if fixed, ok := fixedByAttribute[input.Attribute]; ok {
+			field.ReadOnly = true
+			field.FixedValue = fixed.Value
 		}
 		// A detail set is a set of rows, not a scalar. Its control says so, and
 		// its label falls back to the reader-facing name of the relation so the
@@ -221,6 +237,13 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 				carried := facet
 				field.AttributeContract = &carried
 				field.ReadOnly = readOnlyForFacet(facet, contract.Kind)
+			}
+			// A transition state is written by the server, not chosen by the
+			// caller. It stays visible with the declared target value, but the
+			// screen must not offer it as an editable input.
+			if fixed, ok := fixedByAttribute[attributeID]; ok {
+				field.ReadOnly = true
+				field.FixedValue = fixed.Value
 			}
 			emit(field)
 		}

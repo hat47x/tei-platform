@@ -206,11 +206,13 @@
     },
     {
       "workflow": "tei-browse-read-postgres-ci.yml",
-      "pattern": "^TestAGeneratedApplicationWithoutAReaderCarriesNoScreen$|^TestTheGeneratedScreenShowsItsAnswersInARealBrowser$|^TestTheGeneratedScreenShowsRealRowsAndAnswers$",
+      "pattern": "^TestAGeneratedApplicationWithoutAReaderCarriesNoScreen$|^TestTheGeneratedScreenCarriesOperationMaterialFromTheSelectedRow$|^TestTheGeneratedScreenShowsItsAnswersInARealBrowser$|^TestTheGeneratedScreenShowsRealRowsAndAnswers$|^TestTheGeneratedScreenShowsTheOperationResultWithoutRePostingInARealBrowser$",
       "tests": [
         "TestAGeneratedApplicationWithoutAReaderCarriesNoScreen",
+        "TestTheGeneratedScreenCarriesOperationMaterialFromTheSelectedRow",
         "TestTheGeneratedScreenShowsItsAnswersInARealBrowser",
-        "TestTheGeneratedScreenShowsRealRowsAndAnswers"
+        "TestTheGeneratedScreenShowsRealRowsAndAnswers",
+        "TestTheGeneratedScreenShowsTheOperationResultWithoutRePostingInARealBrowser"
       ],
       "package": "internal/targetgen"
     },

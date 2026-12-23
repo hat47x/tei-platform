@@ -81,6 +81,10 @@ type webHostWiring struct {
 	// which re-derives authorization from the legacy authorization files.
 	// Return errHostEffectDenied (wrapped is fine) for a denial; any other
 	// error is reported as HOST_EFFECT_GRANT_UNAVAILABLE.
+	//
+	// A declared update keyed by anything but an order or order line passes the
+	// resource "<Data ID>/<label>=<value>" instead, runs no standard check when
+	// nil, and reports an error as TARGET_PERMISSION_UNAVAILABLE.
 	hostEffect func(ctx context.Context, subjectID, resourceID string) error
 	// submitStore makes the order_entry submit Command write real state.
 	submitStore orderSubmitStore
@@ -100,6 +104,29 @@ type webHostWiring struct {
 	// not be built. Publishing HTTP with a fixture in its place would show a page
 	// that claims a read it did not make, so the host refuses instead.
 	readDatabaseError error
+	// declaredUpdate is the one already-composed, Host-protected declared
+	// update route an embedding Host attaches to this Target's normal server.
+	// nil leaves the shipped Target unchanged.
+	declaredUpdate *declaredUpdateWiring
+	// declaredUpdates are the additional declared operations this same normal
+	// server mounts. Each is composed behind its own existing Host boundary;
+	// the routes differ, so one server can select an operation by its declared
+	// route. A nil slice keeps the existing one-operation wiring unchanged.
+	declaredUpdates []*declaredUpdateWiring
+}
+
+type declaredUpdateWiring struct {
+	Route   string
+	Handler http.Handler
+}
+
+type stringList []string
+
+func (s *stringList) String() string { return strings.Join(*s, ",") }
+
+func (s *stringList) Set(value string) error {
+	*s = append(*s, value)
+	return nil
 }
 
 // bindCommandToSelectedRead gives the HTTP read and Command validation the
@@ -145,6 +172,8 @@ func runCombinedWebTargetWithHost(ctx context.Context, wiring webHostWiring, arg
 		serveReadFromDB = flags.Bool("serve-read-from-db", false, "serve the order-line read from the PostgreSQL DSN in "+readDSNEnv+" (otherwise the fixture rows stay)")
 		scopedRoutes    = flags.Bool("scoped-routes", false, "diagnostic: expose only the selected Application's HTTP routes")
 	)
+	var declaredUpdateConfigs stringList
+	flags.Var(&declaredUpdateConfigs, "declared-update-config", "JSON config for one declared update route; repeatable to mount several declared operations on one Host; each uses the existing session verifier, CSRF verifier, canonical authorizer and -serve-read-from-db")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -213,6 +242,7 @@ func runCombinedWebTargetWithHost(ctx context.Context, wiring webHostWiring, arg
 		readScenario    readScenarioRunner
 		commandScenario commandScenarioRunner
 		options         []webTargetOption
+		commandEffect   func(context.Context, string, string) error
 	)
 	switch appID {
 	case core.MustCanonicalID("order_entry"):
@@ -272,6 +302,7 @@ func runCombinedWebTargetWithHost(ctx context.Context, wiring webHostWiring, arg
 			hostEffect = wiring.hostEffect
 		}
 		command.hostEffect = hostBoundEffect(ctx, hostEffect)
+		commandEffect = command.hostEffect
 		command.submitStore = submitStore
 		// The read endpoint and the Command's validation must use the same
 		// selected read source. A future PostgreSQL-backed read must never
@@ -284,6 +315,41 @@ func runCombinedWebTargetWithHost(ctx context.Context, wiring webHostWiring, arg
 		options = append(options, withCustomerLookup(newReferenceCustomerLookupScenarioRunner(loaded.World)))
 	default:
 		return fmt.Errorf("no scenario runner exists for Application %s (supported: order_entry, repair_intake)", appID)
+	}
+	if len(declaredUpdateConfigs) > 0 {
+		// Per-target updates take only the embedding Host's hook, never the standard
+		// order permission; hostBoundEffect keeps "no write after the Host is gone".
+		targetEffect := wiring.hostEffect
+		if targetEffect == nil {
+			targetEffect = func(context.Context, string, string) error { return nil }
+		}
+		if wiring.declaredUpdate != nil {
+			return fmt.Errorf("declared update route is configured both by the embedding Host and by -declared-update-config")
+		}
+		if appID != core.MustCanonicalID("order_entry") {
+			return fmt.Errorf("-declared-update-config is available only for order_entry")
+		}
+		seenRoutes := map[string]bool{}
+		for _, configPath := range declaredUpdateConfigs {
+			declared, err := buildDeclaredUpdateWiring(
+				configPath, appID, loaded, *workspacePath, *legacyUsers, *legacyAuthz, wiring.readDatabase, commandEffect, nil,
+				hostBoundEffect(ctx, targetEffect),
+			)
+			if err != nil {
+				return fmt.Errorf("DECLARED_UPDATE_CONFIG_INVALID: %w", err)
+			}
+			if seenRoutes[declared.Route] {
+				return fmt.Errorf("DECLARED_UPDATE_CONFIG_INVALID: declared update route %s is configured more than once", declared.Route)
+			}
+			seenRoutes[declared.Route] = true
+			wiring.declaredUpdates = append(wiring.declaredUpdates, declared)
+		}
+	}
+	if wiring.declaredUpdate != nil {
+		options = append(options, withDeclaredUpdate(wiring.declaredUpdate.Route, wiring.declaredUpdate.Handler))
+	}
+	for _, declared := range wiring.declaredUpdates {
+		options = append(options, withDeclaredUpdate(declared.Route, declared.Handler))
 	}
 	target, err := newWebTargetServer(projection, readScenario, commandScenario, options...)
 	if err != nil {
