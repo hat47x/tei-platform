@@ -17,6 +17,10 @@ python3 -I verify.py
 
 終了コードは全件 PASS で 0、FAIL があれば 1。`BASELINE_TEI` がなければ一致確認は SKIP と表示する(合格ではない)。
 
+## 接続先の確認
+
+開始時に `PSQL` で書いた乱数を CLI で読み、同じ DB だと確かめる。読めなければ実行しない。参照読取りができない版(基準版など)もここで止まる。
+
 ## 任意属性の見分け
 
 `members.memo` だけは任意列。`member_optional` の一行読取りで、NULL(`m-005`)は `lib.member.memo` キーを持つ JSON `null`、空文字(`m-006`)は `""`、値(`m-001`)は文字列、行なし(`m-999`)は `rowCount` 0 と区別できることを確認する。

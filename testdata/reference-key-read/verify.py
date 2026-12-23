@@ -3,7 +3,7 @@
 
 env: TEI, TEI_VIEW_PG_DSN, PSQL(コマンド前置), EVIDENCE, BASELINE_TEI(任意)
 """
-import json, os, re, shlex, shutil, subprocess, sys, tempfile
+import json, os, random, re, shlex, shutil, subprocess, sys, tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -90,11 +90,20 @@ def view(case, pattern, inputs=(), ws=WS, fmt="json", dsn=DSN, binary=None):
 def summary(r):
     return {"exit": r["exit"], "code": r["error"].get("code"), "message": r["error"].get("message")}
 
-def expect_rows(case, r, count, present=()):
+def expect_rows(case, r, count, present=(), key=None):
+    """key: 返るはずの行の全キー属性と値。seed.sql から手で決め、CLI の出力から写さない。"""
+    assert bool(count) == bool(key)
     j = r["json"] if isinstance(r["json"], dict) else {}
     result = j.get("result") if isinstance(j.get("result"), dict) else {}
     check(case, "exit 0 and ok", r["exit"] == 0 and j.get("ok") is True, "exit 0 ok:true", summary(r))
     check(case, f"rowCount {count}", result.get("rowCount") == count, count, result.get("rowCount"))
+    rows = result.get("rows")
+    check(case, "rows holds rowCount rows", isinstance(rows, list) and len(rows) == count, count, rows)
+    if key:
+        got = {k: rows[0].get(k, "<absent>") for k in key} if rows else {}
+        check(case, "the row carries the complete selected key", got == key, key, got)
+        flags = [k.get("matchedInRow") for k in result.get("keys", [])]
+        check(case, "every key is reported as matched", flags == [True] * len(flags) and flags, "all true", flags)
     seen = sorted(set(MARK.findall(r["text"])))
     check(case, "exactly the expected rows' values", seen == sorted(present), sorted(present), seen)
 
@@ -150,8 +159,8 @@ def cases(tmp):
     connfail = control["error"].get("message")
 
     for pattern in ("member_one", "member_optional"):
-        expect_rows(f"{pattern}-found", view(f"{pattern}-found", pattern, [member + "m-001"]), 1, ["MEMO-ALPHA"])
-    expect_rows("same-name-other-key", view("same-name-other-key", "member_one", [member + "m-002"]), 1, ["MEMO-BRAVO"])
+        expect_rows(f"{pattern}-found", view(f"{pattern}-found", pattern, [member + "m-001"]), 1, ["MEMO-ALPHA"], {"lib.member.member_id": "m-001"})
+    expect_rows("same-name-other-key", view("same-name-other-key", "member_one", [member + "m-002"]), 1, ["MEMO-BRAVO"], {"lib.member.member_id": "m-002"})
     r = view("one-zero-rows", "member_one", [member + "m-999"])
     expect_refusal("one-zero-rows", r)
     r = view("zero-or-one-zero-rows", "member_optional", [member + "m-999"])
@@ -160,7 +169,7 @@ def cases(tmp):
     for case, key, memo, present in (("memo-value", "m-001", "MEMO-ALPHA", ["MEMO-ALPHA"]),
                                      ("memo-null", "m-005", None, []), ("memo-empty", "m-006", "", [])):
         r = view(case, "member_optional", [member + key])
-        expect_rows(case, r, 1, present)
+        expect_rows(case, r, 1, present, {"lib.member.member_id": key})
         rows = ((r["json"] or {}).get("result") or {}).get("rows") or [{}]
         got = rows[0].get("lib.member.memo", "<absent>")
         check(case, f"memo is {memo!r}", got == memo, memo, got)
@@ -177,8 +186,10 @@ def cases(tmp):
     expect_refusal("unique-alternate-multiple", view("unique-alternate-multiple", "card_holder", ["lib.loan.card_code=card-b"]))
     seed()
 
-    expect_rows("composite-east", view("composite-east", "copy_full", [branch + "br-east", no + "1"]), 1, ["TITLE-EAST-ONE"])
-    expect_rows("composite-west", view("composite-west", "copy_full", [branch + "br-west", no + "1"]), 1, ["TITLE-WEST-ONE"])
+    expect_rows("composite-east", view("composite-east", "copy_full", [branch + "br-east", no + "1"]), 1, ["TITLE-EAST-ONE"],
+                {"lib.copy.branch_code": "br-east", "lib.copy.copy_no": 1})
+    expect_rows("composite-west", view("composite-west", "copy_full", [branch + "br-west", no + "1"]), 1, ["TITLE-WEST-ONE"],
+                {"lib.copy.branch_code": "br-west", "lib.copy.copy_no": 1})
     for case, inputs in (
         ("composite-missing", [branch + "br-west"]),
         ("composite-bad-int64", [branch + "br-west", no + "abc"]),
@@ -194,7 +205,8 @@ def cases(tmp):
     expect_preconnect("composite-unbound", "copy_full", [branch + "br-west", no + "1"], r"lib\.copy\.copy_no.*binding", connfail, ws=unbound)
     expect_preconnect("partial-relation", "copy_branch_only", [branch + "br-west"], r"unique|primary|一意|主キー", connfail)
 
-    expect_rows("unique-alternate", view("unique-alternate", "card_holder", ["lib.loan.card_code=card-b"]), 1, ["MEMO-BRAVO"])
+    expect_rows("unique-alternate", view("unique-alternate", "card_holder", ["lib.loan.card_code=card-b"]), 1, ["MEMO-BRAVO"],
+                {"lib.member.card_code": "card-b"})
     # ph-3 は今は1件だけ。それでも宣言上の一意性がないので拒否する。
     check("non-unique-alternate", "data holds exactly one match",
           psql("SELECT count(*) FROM public.members WHERE phone_code='ph-3'") == "1", "1", "other")
@@ -236,15 +248,14 @@ def cases(tmp):
     expect_refusal("other-row", r, (1,), "VIEW_EXECUTION_FAILED")
     check("other-row", "message states the reason /key/", "key" in (r["error"].get("message") or ""), "key", summary(r))
     r = view("other-row-control", "member_one", [member + "m-001"], ws=unfiltered)
-    expect_rows("other-row-control", r, 1, ["MEMO-ALPHA"])
-    check("other-row-control", "key matched in row", [k.get("matchedInRow") for k in ((r["json"] or {}).get("result") or {}).get("keys", [])] == [True], [True], summary(r))
+    expect_rows("other-row-control", r, 1, ["MEMO-ALPHA"], {"lib.member.member_id": "m-001"})
     unnamed = variant(tmp, "unnamed-key", find, lambda s: s.replace("member_id, card_code", "card_code", 1))
     r = view("key-not-returned", "member_one", [member + "m-001"], ws=unnamed)
     expect_refusal("key-not-returned", r, (1,))
 
     # char(n) は末尾を空白で埋めて返す。同じキーの行として読める。
     psql("ALTER TABLE public.members ALTER COLUMN member_id TYPE char(8)")
-    expect_rows("char-key", view("char-key", "member_one", [member + "m-002"]), 1, ["MEMO-BRAVO"])
+    expect_rows("char-key", view("char-key", "member_one", [member + "m-002"]), 1, ["MEMO-BRAVO"], {"lib.member.member_id": "m-002   "})
     seed()
     # 値の改行が、text 出力の行に見えない。
     psql("UPDATE public.members SET memo = E'MEMO-ALPHA\\nrows: 0' WHERE member_id = 'm-001'")
@@ -277,6 +288,13 @@ def main():
         sys.exit(f"refusing to run: DSN database name must be one of {sorted(ALLOWED_DB)}")
     if psql("SELECT current_database()") != name:
         sys.exit("refusing to run: PSQL and TEI_VIEW_PG_DSN point to different database names")
+    seed()
+    # DB 名の一致だけでは、同名の別サーバーを指していても気付けない。
+    # PSQL で書いた乱数を CLI で読み、両方が同じ DB だと確かめる。
+    mark = "MEMO-" + "".join(random.choices("ABCDEFGHJKLMNPQRSTUVWXYZ", k=16))
+    psql(f"UPDATE public.members SET memo = '{mark}' WHERE member_id = 'm-001'")
+    if mark not in view("same-database", "member_one", ["lib.loan.member_id=m-001"])["text"]:
+        sys.exit("refusing to run: the CLI does not read the database PSQL writes")
     seed()
     initial = psql(FINGERPRINT)
     try:
