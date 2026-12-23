@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"tei/internal/application"
 	"tei/internal/core"
@@ -96,6 +97,23 @@ func TestLookupProposalStates(t *testing.T) {
 	read.RowCount, read.Rows = 0, nil
 	if got, err := proposeLookupOutputs(read, "a.order", outputs); err != nil || got.Items == nil || len(got.Items) != 0 {
 		t.Fatalf("no row is an empty answer, not a failure: %+v err=%v", got, err)
+	}
+}
+
+// The text says a moment as the JSON does, and a line break stays inside its value.
+func TestLookupProposalTextWritesValuesUnambiguously(t *testing.T) {
+	moment := time.Date(2026, 1, 2, 3, 4, 5, 0, time.FixedZone("", 9*3600))
+	var out bytes.Buffer
+	if _, err := writeLookupProposalText(&out, lookupProposal{RowCount: 1, Items: []lookupProposalItem{
+		{Item: "o.at", SourceAttribute: "c.at", State: lookupValue, Value: moment},
+		{Item: "o.memo", SourceAttribute: "c.memo", State: lookupValue, Value: "a\nrows: 0"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"o.at <- c.at: value 2026-01-02T03:04:05+09:00\n", `o.memo <- c.memo: value "a\nrows: 0"`} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("want %q in\n%s", want, out.String())
+		}
 	}
 }
 

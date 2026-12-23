@@ -226,10 +226,14 @@ func readReferenceRows(world ir.World, appID, patternID, envID core.CanonicalID,
 	for _, row := range execution.Execution.Result.Rows {
 		for i, key := range relation.Keys {
 			got, ok := row.Attributes[key.TargetAttribute]
+			column := mappedColumn(world, target.Database.ID, resolution.Relation.Target.ID, key.TargetAttribute)
+			if !ok && column.Nullability == persistence.Required {
+				return referenceRead{}, fmt.Errorf("Query %s does not return the required key attribute %s, so the row cannot be shown to be the selected one; the row is not used", target.Invocation.Query, key.TargetAttribute)
+			}
 			if !ok {
 				continue // an optional attribute may be left out; matchedInRow says so
 			}
-			if !sameReferenceKey(columnStorage(world, target.Database.ID, resolution.Relation.Target.ID, key.TargetAttribute), physical[key.TargetAttribute], source.Rows[0][i], got) {
+			if !sameReferenceKey(column.Storage, physical[key.TargetAttribute], source.Rows[0][i], got) {
 				return referenceRead{}, fmt.Errorf("Query %s returned a row whose key attribute %s is not the selected key; the row is not used", target.Invocation.Query, key.TargetAttribute)
 			}
 			matched[key.TargetAttribute] = true
@@ -298,18 +302,18 @@ func referenceKeyBasis(world ir.World, databaseID, dataID core.CanonicalID, rela
 	)
 }
 
-func columnStorage(world ir.World, databaseID, dataID, attributeID core.CanonicalID) persistence.StorageType {
+func mappedColumn(world ir.World, databaseID, dataID, attributeID core.CanonicalID) persistence.ColumnMapping {
 	for _, mapping := range world.Persistence {
 		if mapping.Database != databaseID || mapping.SemanticData != dataID {
 			continue
 		}
 		for _, column := range mapping.Columns {
 			if column.Attribute == attributeID {
-				return column.Storage
+				return column
 			}
 		}
 	}
-	return ""
+	return persistence.ColumnMapping{}
 }
 
 // sameReferenceKey compares the key given with the key a row carries. A value
