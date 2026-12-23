@@ -340,6 +340,10 @@ app.chmod(0o700)
 PY
   export TEI_TARGET_PG_DSN="$TEI_VIEW_PG_DSN"
   export TEI_TARGET_ADDR=127.0.0.1:8080
+  record="${work}-record"
+  mkdir "$record"
+  cp "$work/build.json" "$work/out/build-closure.json" "$record/"
+  echo "受入記録の保存先（この試行の結果）: $record"
   echo "受入記録の元（終了時に消える）: $work"
   "$work/app" -serve
 )
@@ -366,7 +370,7 @@ if ($p) {
 
 **表の形が同じ別のDBへつないだ場合は、エラーにならず、そのDBの行に対する答えが出る。** 画面の `database: sales_core` は作業領域が宣言した論理名で、実際の接続先ではない。取り違えを止めるには、起動前に `TEI_TARGET_PG_DATABASE` へ、手順0で確かめた物理DBの名前（`current_database()` の値）を設定する。名前が違うDBへつながると、画面は503と `refusing to read another database's rows` を返し、行を読まない。照合するのは名前だけなので、別のサーバーにある同名のDBは区別しない。`TEI_TARGET_PG_DATABASE` を設定しなければ照合しない。`tei view` はこの変数を使わない。
 
-確認後は端末で Ctrl+C を押す。生成物は一時ディレクトリごと片付け、手順3の編集は残す。`-no-checkout` を指定したため、生成記録にコミットは含まれない（代わりに何かを記録へ入れる必要はない）。起動前の照合は生成時のバイト列との一致を確かめるもので、発行者の署名を検証するものではない。
+確認後は端末で Ctrl+C を押す。`$work` と一時ディレクトリは片付けるが、「受入記録の保存先」と手順3の編集は残す。`-no-checkout` を指定したため、生成記録にコミットは含まれない（代わりに何かを記録へ入れる必要はない）。起動前の照合は生成時のバイト列との一致を確かめるもので、発行者の署名を検証するものではない。
 
 **Windowsで `-serve` を別プロセスとして起動した場合は、Ctrl+C の代わりにそのプロセスを停止する。** 下の例の最後の起動行を `$proc = Start-Process -FilePath "$work\app.exe" -ArgumentList '-serve' -PassThru -ErrorAction Stop` に置き換える。同じ PowerShell で、確認後に `if (-not $proc.HasExited) { Stop-Process -InputObject $proc }` を実行し、自分が起動したプロセスだけを止める。`out` や `app.exe` を残すか消すかは手順の成否に影響しない（次の生成では `-out` に新しい名前を使う）。
 
@@ -385,6 +389,10 @@ $json = ./tei target -workspace $env:TEI_FIRST_WORKSPACE -out "$work\out" `
     -rule sales.order_line.unit_price_positive
 if ($LASTEXITCODE -ne 0) { throw ($json -join "`n") }
 [System.IO.File]::WriteAllText("$work\build.json", ($json -join "`n"), (New-Object System.Text.UTF8Encoding($false)))
+$record = "$work-record"
+New-Item -ItemType Directory -Path $record | Out-Null
+Copy-Item "$work\build.json", "$work\out\build-closure.json" $record
+Write-Output "受入記録の保存先（この試行の結果）: $record"
 ```
 
 この照合例は、別途生成した `build.json` と `out/target-app` が残っているディレクトリを、PowerShellの `$work` に設定した状態で使う。上のPOSIXブロックは終了時に `trap` で一時ディレクトリを削除するため、Pythonの照合に失敗した後、その一時ディレクトリをこの例で使い直すことはできない。
@@ -496,9 +504,9 @@ printf '移行版の保存先: %s\n' "$migration_demo/workspace/databases/sales-
 
 自動Chrome試験が成功しても、初回利用者が公開手順を実行できることの証明にはならない。初めてTEIを使う検収者が、空の検証用PostgreSQLデータベースと新しい作業領域を使い、このページの手順0〜5を同じシェルで順に進める。開発者によるコマンドの修正や、事前に編集したWorkspace・起動済みWebを使った代行は、完走として数えない。手順の不明点や失敗箇所も記録し、途中で追加の説明が必要になった場合は未完了とする。
 
-受入記録には、使用した版、手順0〜5の実行結果、編集前後で増えたRule、受注1001の主キー2（数量0）と主キー3（単価0）の判定、受注1002の明細とCLIのRelation判定、生成画面で指定した受注IDと画面上の回答を残す。補足の参照フォームを試した場合は、フォームの選択値とRelation判定を別に記録する。Sourceの本文、DBの接続文字列とパスワード、合成Credentialは記録に転記しない（手順0の照会で得た接続先の値は残す）。RLSなどの理由で全件取得を確認できなければ、`undecided`を正しい留保として扱い、成立したことにはしない。これは初回利用者の操作性と回答の受入であり、Ownerによる業務意味受理、正式なSource受理、Hostの実行認可を代替しない。
+受入記録には、使用した版、手順0〜5の実行結果、編集前後で増えたRule、受注1001の主キー2（数量0）と主キー3（単価0）の判定、受注1002の明細とCLIのRelation判定、生成画面で指定した受注IDと画面上の回答を残す。補足の参照フォームを試した場合は、フォームの選択値とRelation判定を別に記録する。Sourceの本文、DBの接続文字列とパスワード、合成Credentialは記録に転記しない（手順0の照会で得た接続先の値は残す）。受入記録の保存先には `build.json`・`out/build-closure.json`・CLI/HTTPの検証結果だけを置き、`$work` 全体・一時ファイル・生成した実行ファイルは写さない。RLSなどの理由で全件取得を確認できなければ、`undecided`を正しい留保として扱い、成立したことにはしない。これは初回利用者の操作性と回答の受入であり、Ownerによる業務意味受理、正式なSource受理、Hostの実行認可を代替しない。
 
-**別のPCで同じ候補を確かめ直せるように、次の値も残す。** 手順5のPOSIXブロックは終了時に生成物を消すため、**アプリを止める前に**、表示された「受入記録の元」（PowerShellでは `$work`）から `build.json` と `out/build-closure.json` を、別の場所へコピーする。止めた後に生成し直したものは別の実行の記録であり、確かめたアプリの記録にはならない。
+**別のPCで同じ候補を確かめ直せるように、次の値も残す。** 手順5のPOSIXブロックは、アプリを起動する前に `build.json` と `out/build-closure.json` を `$work` とは別の「受入記録の保存先」へコピーする（`$work` は終了時に消えるが、この保存先は消えない）。**アプリを止める前に** CLI/HTTPの結果も同じ保存先へ追記する。止めた後に生成し直したものは別の実行の記録であり、確かめたアプリの記録にはならない。
 
 - リポジトリの `git rev-parse HEAD` と、未コミットの変更の有無（`git status --short`）。作業領域の写しがGitの外にあると、`-no-checkout` を外しても生成記録にコミットは入らない。
 - 編集後の作業領域一式。
@@ -506,30 +514,27 @@ printf '移行版の保存先: %s\n' "$migration_demo/workspace/databases/sales-
 
 **これらは同じ試行の一組として記録する。** 手順0の接続先証拠（`current_database()`、`inet_server_addr()`、`inet_server_port()`、`system_identifier`）、手順5で起動したアプリのCLI（`-read`）とHTTPの検証結果、その試行の `build.json` の `inputRecordDigest`・`binaryDigest`、`out/build-closure.json` を対応づけて残す。接続先・作業領域・規則を変えて実行し直したら別の試行とし、後から生成し直した値で前の組を補わない。
 
-CLIとHTTPの結果は、アプリを止めずに、別の端末から同じ実行ファイルと同じアドレスで取る（POSIXの例）。
+CLIとHTTPの結果は、アプリを止めずに、別の端末から同じ実行ファイルと同じアドレスで取る（POSIXの例）。結果は手順5が表示した「受入記録の保存先」へ書き、`$work` が消えた後も残す。
 
 ```bash
 work='<「受入記録の元」に表示されたパス>'
 export TEI_TARGET_PG_DSN='<手順0で確かめた接続先>'
 export TEI_TARGET_PG_DATABASE='<手順0の current_database() の値>'  # 別の名前のDBなら読まずに失敗する
-record="$(mktemp -d)" && echo "記録の保存先: $record"
-cp "$work/build.json" "$work/out/build-closure.json" "$record/"
+record='<手順5が表示した「受入記録の保存先」のパス>'
 for id in 1001 1002 1003; do
   "$work/app" -read "order_id=$id" > "$record/read-$id.txt" || echo "CLIの読取りに失敗: $id" >&2
   curl -fsS "http://127.0.0.1:8080/read?order_id=$id" > "$record/http-$id.json" || echo "HTTPの読取りに失敗: $id" >&2
 done
 ```
 
-PowerShellでは、別のウィンドウで次を実行する（`$work` は手順5と同じパス）。
+PowerShellでは、別のウィンドウで次を実行する（`$work` は手順5と同じパス、`$record` は手順5が表示した保存先）。
 
 ```powershell
 $work = '<手順5の $work のパス>'
 $env:TEI_TARGET_PG_DSN = '<手順0で確かめた接続先>'
 $env:TEI_TARGET_PG_DATABASE = '<手順0の current_database() の値>'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$record = "$work-record"
-New-Item -ItemType Directory -Path $record -ErrorAction Stop | Out-Null
-Copy-Item "$work\build.json", "$work\out\build-closure.json" $record
+$record = '<手順5が表示した「受入記録の保存先」のパス>'
 foreach ($id in 1001, 1002, 1003) {
     $out = & "$work\app.exe" -read "order_id=$id"
     if ($LASTEXITCODE -ne 0) { Write-Warning "CLIの読取りに失敗: $id" }
@@ -555,6 +560,5 @@ foreach ($id in 1001, 1002, 1003) {
 - 異なる属性集合を持つ**さらに別の**業務モデル。**列構成・主キー・Query入力が異なるモデルは通った**（`testdata/destination-order-change/alternate-model/`・`cmd/tei/destination_order_alternate_pg_case_test.go`・#5362）。
 - 行を落とすQueryや宣言のない束縛から、一意性の「成立」を証明すること。取得範囲が確認できない場合は、理由を残して`undecided`にする。
 - `tei recipes` の提案が名指す宣言（Persistenceの対応・効果の宣言など）を、手順書の五段階で書くこと。提案は「一つ書けば何が増えるか」を述べる読み取りであって、適用は別の担当（#5862）である。
-
 
 
