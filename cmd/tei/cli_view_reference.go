@@ -22,6 +22,7 @@ import (
 	postgresquery "tei/internal/driver/queryruntime/postgres"
 	"tei/internal/environment"
 	"tei/internal/ir"
+	"tei/internal/realization"
 	"tei/internal/semantic"
 )
 
@@ -195,15 +196,18 @@ func readReferenceRows(world ir.World, appID, patternID, envID core.CanonicalID,
 	// way the header-detail read does it; no form is inferred.
 	target := prepared.Resolution
 	registry := driver.ContractQueryExecutorMap{}
+	columns := physicalColumns{DB: tx, Types: map[string]string{}}
+	var executed realization.ContractQueryExecutorBinding
 	for _, binding := range world.ContractQueryExecutorBindings {
 		if binding.Environment != envID || binding.Instance != instance.ID ||
 			binding.Target.Database != target.Database.ID || binding.Target.Contract != target.Contract.ID || binding.Target.Query != target.Invocation.Query {
 			continue
 		}
-		executor, err := composeContractQueryExecutor(world, binding, instance.Provider, postgresquery.Runner{DB: tx})
+		executor, err := composeContractQueryExecutor(world, binding, instance.Provider, postgresquery.Runner{DB: columns})
 		if err != nil {
 			return referenceRead{}, err
 		}
+		executed = binding
 		registry[driver.ContractQueryExecutorRuntimeKey{Environment: binding.Environment, Instance: binding.Instance, Capability: binding.Executor}] = executor
 	}
 	execution, err := resolver.ExecuteReferenceContractQueryInEnvironment(ctx, envID, appID, patternID, source, 0, registry)
@@ -218,13 +222,14 @@ func readReferenceRows(world ir.World, appID, patternID, envID core.CanonicalID,
 	}
 
 	matched := map[core.CanonicalID]bool{}
+	physical := columns.attributes(world, executed, instance.Provider)
 	for _, row := range execution.Execution.Result.Rows {
 		for i, key := range relation.Keys {
 			got, ok := row.Attributes[key.TargetAttribute]
 			if !ok {
 				continue // an optional attribute may be left out; matchedInRow says so
 			}
-			if !sameReferenceKey(columnStorage(world, target.Database.ID, resolution.Relation.Target.ID, key.TargetAttribute), source.Rows[0][i], got) {
+			if !sameReferenceKey(columnStorage(world, target.Database.ID, resolution.Relation.Target.ID, key.TargetAttribute), physical[key.TargetAttribute], source.Rows[0][i], got) {
 				return referenceRead{}, fmt.Errorf("Query %s returned a row whose key attribute %s is not the selected key; the row is not used", target.Invocation.Query, key.TargetAttribute)
 			}
 			matched[key.TargetAttribute] = true
@@ -310,7 +315,9 @@ func columnStorage(world ir.World, databaseID, dataID, attributeID core.Canonica
 // sameReferenceKey compares the key given with the key a row carries. A value
 // the database holds equal only by its own rule (a case-insensitive column, or
 // a date-time not written as RFC 3339) is refused rather than guessed.
-func sameReferenceKey(storage persistence.StorageType, want, got any) bool {
+// physical is the type the database reported: the declared storage says varchar
+// for character(n) and uuid too, whose equality is not that of their text.
+func sameReferenceKey(storage persistence.StorageType, physical string, want, got any) bool {
 	if equalDBCallValue(want, got) {
 		return true
 	}
@@ -331,8 +338,14 @@ func sameReferenceKey(storage persistence.StorageType, want, got any) bool {
 		b, okB := new(big.Rat).SetString(gotText)
 		return okA && okB && a.Cmp(b) == 0
 	}
-	// A char(n) column pads its value with trailing spaces.
-	return strings.TrimRight(wantText, " ") == strings.TrimRight(gotText, " ")
+	switch physical {
+	case "BPCHAR": // character(n) pads its value; a varchar's trailing blank is part of the key
+		return strings.TrimRight(wantText, " ") == strings.TrimRight(gotText, " ")
+	case "UUID": // one value, several accepted spellings
+		plain := strings.NewReplacer("-", "", "{", "", "}", "")
+		return strings.EqualFold(plain.Replace(wantText), plain.Replace(gotText))
+	}
+	return false
 }
 
 func writeReferenceReadText(out io.Writer, read referenceRead) (int, error) {

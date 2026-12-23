@@ -99,7 +99,7 @@ jobs:
             cmd/tei/cli_view_browse_rowlimit_test.go \
             cmd/tei/cli_view_browse_reader_scope_test.go \
             cmd/tei/cli_view_browse_member_scope_real_db_test.go \
-            cmd/tei/cli_view_reference.go cmd/tei/cli_view_reference_test.go \
+            cmd/tei/cli_view_reference.go cmd/tei/cli_view_reference_key_type.go cmd/tei/cli_view_reference_test.go \
             | tee "$RUNNER_TEMP/browse-read-gofmt.diff"
           test ! -s "$RUNNER_TEMP/browse-read-gofmt.diff"
       - name: Web画面検証用の Chrome と playwright-core を準備
