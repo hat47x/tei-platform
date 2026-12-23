@@ -1,0 +1,30 @@
+name: checks for 9373
+on:
+  push:
+    branches: [review/02-9373-20261224]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17.4-alpine
+        env: {POSTGRES_PASSWORD: local_fixture_only}
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {path: review}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: ef2ad75bdf042bb0433557731f0708a2087f069d, path: old}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: 6ce398575d89c595e827580ef9defb5b43921ffa, path: new}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: {go-version-file: new/go.mod, cache-dependency-path: new/go.sum}
+      - name: run
+        env: {PGPASSWORD: local_fixture_only}
+        run: |
+          (cd old && go build -o ../tei-old ./cmd/tei); (cd new && go build -o ../tei-new ./cmd/tei)
+          python3 review/checks/chg.py ./tei-old ./tei-new
