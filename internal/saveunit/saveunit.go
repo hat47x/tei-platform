@@ -53,6 +53,9 @@ type EntityChange struct {
 	// concurrent change is a business conflict rather than a silent overwrite.
 	// An empty map means the caller stated no expectation; the store must not
 	// read that as "match anything is fine" and must not invent a comparison.
+	// A server-bound scope may also name a relation source attribute that the
+	// mapping resolves to one declared relation-storage support column; that
+	// value is compared in the same UPDATE by its physical column.
 	ExpectedState map[core.CanonicalID]string
 	// ExpectedNullState names attributes the caller read as SQL NULL. The
 	// distinction matters for a precondition such as "the payment instruction

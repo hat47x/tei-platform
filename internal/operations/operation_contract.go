@@ -290,7 +290,14 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 		}
 	}
 
+	versionAttribute := operationVersionAttribute(world, core.CanonicalID(operation.Target))
 	for _, attributeID := range operation.Inputs {
+		if operation.Kind == "create" && core.CanonicalID(attributeID) == versionAttribute {
+			// The first business version is owned by the store (it starts at 1).
+			// A create input for it would ask a caller for a value the save can
+			// never accept; update keeps expectedVersion as a read precondition.
+			continue
+		}
 		// An input can be an attribute or the detail set of a many relation. A
 		// detail set is named by the relation, carries no column of its own, and
 		// its type is the target Data: saying that here keeps a consumer from
@@ -354,6 +361,17 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 	}
 	if operation.Kind == "update" {
 		out.UpdateScope = updateScopeFor(world, applicationID, data, mapping)
+	}
+	if operation.Kind == "update" {
+		if name := reservedUpdateInputName(out); name != "" {
+			return OperationContract{}, &ValidationFailure{
+				Stage: StageLoad,
+				Err: fmt.Errorf(
+					"operation %s has an input named %s, which is reserved for the declared update request (expected, expectedVersion, workspaceRevision); rename the attribute",
+					operation.ID, name,
+				),
+			}
+		}
 	}
 	if operation.Transition != nil {
 		writable := false
