@@ -96,6 +96,9 @@ func TestCustomSubmitPostRedirectsToGetReceiptWithoutReplayingCommand(t *testing
 	if posted.Body.Len() != 0 {
 		t.Fatalf("POST response carried a result page that a reload would REPOST: %q", posted.Body.String())
 	}
+	if got := posted.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("POST redirect Cache-Control=%q want no-store", got)
+	}
 	for _, private := range []string{"editor-secret", "legacy-order-editor", "row=0", "from="} {
 		if strings.Contains(location, private) {
 			t.Fatalf("display receipt URL leaked input %q: %q", private, location)
@@ -106,6 +109,9 @@ func TestCustomSubmitPostRedirectsToGetReceiptWithoutReplayingCommand(t *testing
 	handler.ServeHTTP(first, httptest.NewRequest(http.MethodGet, location, nil))
 	if first.Code != http.StatusOK {
 		t.Fatalf("GET receipt status=%d want 200: %s", first.Code, first.Body.String())
+	}
+	if got := first.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("GET receipt Cache-Control=%q want no-store", got)
 	}
 	body := first.Body.String()
 	for _, want := range []string{"Custom Submit UI", "completed", "synthetic.order_state.read", "submitted"} {
@@ -124,6 +130,9 @@ func TestCustomSubmitPostRedirectsToGetReceiptWithoutReplayingCommand(t *testing
 		handler.ServeHTTP(again, httptest.NewRequest(http.MethodGet, location, nil))
 		if again.Code != first.Code || again.Body.String() != body {
 			t.Fatalf("reload %d rendered a different page (status %d)", reload, again.Code)
+		}
+		if got := again.Header().Get("Cache-Control"); got != "no-store" {
+			t.Fatalf("GET receipt reload %d Cache-Control=%q want no-store", reload, got)
 		}
 		if got := len(recording.calls); got != 1 {
 			t.Fatalf("GET reload %d called command runner: calls=%d", reload, got)
@@ -184,6 +193,9 @@ func TestCustomSubmitReceiptIsOpaqueAndUnknownTokenDoesNotOfferResend(t *testing
 	if unknown.Code != http.StatusNotFound {
 		t.Fatalf("unknown receipt status=%d want 404", unknown.Code)
 	}
+	if got := unknown.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("unknown receipt Cache-Control=%q want no-store", got)
+	}
 	goBody := html.UnescapeString(unknown.Body.String())
 	for _, want := range []string{"結果表示の記録はありません", "このGETは操作を送信していません", "同じ操作を再送せず"} {
 		if !strings.Contains(goBody, want) {
@@ -201,6 +213,9 @@ func TestCustomSubmitReceiptIsOpaqueAndUnknownTokenDoesNotOfferResend(t *testing
 	handler.ServeHTTP(postAgain, httptest.NewRequest(http.MethodPost, firstLocation, nil))
 	if postAgain.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST to a receipt location status=%d want 405", postAgain.Code)
+	}
+	if got := postAgain.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("POST to receipt location Cache-Control=%q want no-store", got)
 	}
 	if got := len(recording.calls); got != 2 {
 		t.Fatalf("GET/receipt probes called the command runner: calls=%d want 2", got)
@@ -274,5 +289,67 @@ func TestCustomSubmitReceiptStoreExpiresAndIsBounded(t *testing.T) {
 	}
 	if _, ok := store.get(last); !ok {
 		t.Fatal("store lost the newest receipt at capacity")
+	}
+}
+
+// The receipt's 30 minute lifetime is enforced by the server, but a cached GET
+// page could survive that lifetime and a restart in the browser. Both the
+// fresh result and the expired/unknown receipt page must therefore say
+// no-store. Expiry is driven through the same server handler and receipt store
+// a POST uses; the GET must not invoke the command again.
+func TestCustomSubmitResultGetIsNoStoreWhenReceiptExpires(t *testing.T) {
+	oldReceipts := customSubmitReceipts
+	t.Cleanup(func() { customSubmitReceipts = oldReceipts })
+	store := newCustomSubmitReceiptStore()
+	now := time.Date(2026, 12, 23, 5, 0, 0, 0, time.UTC)
+	store.now = func() time.Time { return now }
+	store.token = func() (string, error) { return "expiry-test-receipt", nil }
+	customSubmitReceipts = store
+
+	recording := &recordingCommandScenarioRunner{result: completedReceiptResult()}
+	server, cleanup := receiptTestServer(t, recording)
+	defer cleanup()
+	handler := server.Handler()
+
+	request := httptest.NewRequest(http.MethodPost, "/custom-submit",
+		strings.NewReader(customSubmitForm().Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	posted := httptest.NewRecorder()
+	handler.ServeHTTP(posted, request)
+	if posted.Code != http.StatusSeeOther {
+		t.Fatalf("POST status=%d want 303: %s", posted.Code, posted.Body.String())
+	}
+	if got := posted.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("POST redirect Cache-Control=%q want no-store", got)
+	}
+	location := posted.Header().Get("Location")
+	if location != customSubmitResultPrefix+"expiry-test-receipt" {
+		t.Fatalf("unexpected display receipt location %q", location)
+	}
+
+	beforeExpiry := httptest.NewRecorder()
+	handler.ServeHTTP(beforeExpiry, httptest.NewRequest(http.MethodGet, location, nil))
+	if beforeExpiry.Code != http.StatusOK {
+		t.Fatalf("fresh receipt GET status=%d want 200", beforeExpiry.Code)
+	}
+	if got := beforeExpiry.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("fresh receipt GET Cache-Control=%q want no-store", got)
+	}
+
+	now = now.Add(customSubmitReceiptTTL)
+	expired := httptest.NewRecorder()
+	handler.ServeHTTP(expired, httptest.NewRequest(http.MethodGet, location, nil))
+	if expired.Code != http.StatusNotFound {
+		t.Fatalf("expired receipt GET status=%d want 404: %s", expired.Code, expired.Body.String())
+	}
+	if got := expired.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("expired receipt GET Cache-Control=%q want no-store", got)
+	}
+	body := html.UnescapeString(expired.Body.String())
+	if !strings.Contains(body, "結果表示の記録はありません") || strings.Contains(body, `id="result-notice"`) {
+		t.Fatalf("expired receipt page did not show only the missing-receipt notice: %s", body)
+	}
+	if got := len(recording.calls); got != 1 {
+		t.Fatalf("expired receipt GET called the command runner: calls=%d want 1 (POST only)", got)
 	}
 }

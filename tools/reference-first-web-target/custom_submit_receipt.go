@@ -107,6 +107,9 @@ func (s *customSubmitReceiptStore) get(token string) (customSubmitReceipt, bool)
 }
 
 func (s *webTargetServer) handleCustomSubmitResult(w http.ResponseWriter, r *http.Request) {
+	// This GET only displays a short-lived receipt. Even a malformed-token 404
+	// or wrong-method response belongs to that result path and must not be kept.
+	w.Header().Set("Cache-Control", "no-store")
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", http.MethodGet)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)

@@ -249,6 +249,11 @@ func (s *webTargetServer) renderCustomSubmit(
 	status int,
 	data customSubmitPageData,
 ) {
+	// Every page this GET renders is a snapshot of a POST, including the
+	// missing/expired receipt page. A browser or intermediary must not keep it
+	// after the receipt is gone: no-store is set before any validation/error
+	// response can write.
+	w.Header().Set("Cache-Control", "no-store")
 	if err := validateCustomSubmitPage(data); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
