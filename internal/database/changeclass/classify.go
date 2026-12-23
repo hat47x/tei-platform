@@ -152,6 +152,10 @@ func assessAlterColumn(assessment *Assessment, change schemadiff.Change) {
 		// undetermined, and undetermined is never read as "keeps values".
 		assessment.Destructiveness = DestructivenessUndetermined
 		assessment.Evidence = EvidenceUnsupplied
+		// A value may not convert, may collide in a key after it converts, or may
+		// be a NULL the same change forbids, and none of those was counted.
+		assessment.DataMigration = DataMigrationUndetermined
+		assessment.Reason += "; whether every existing row converts and still satisfies the keys, constraints and nullability of the column was not observed"
 	case !beforeNullable && afterNullable:
 		assessment.Class = releaseplan.ChangeClassExpand
 		assessment.Reason = "allowing NULL accepts writers that omitted the column, and removes no value a reader could address"
