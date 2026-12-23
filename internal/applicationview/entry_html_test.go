@@ -43,6 +43,30 @@ func TestFillOfKeepsTheValueOrSaysWhyNot(t *testing.T) {
 	}
 }
 
+// The browser empties a typed value its input cannot parse; the page says so.
+func TestTypedFillSaysWhenTheInputCannotShowTheValue(t *testing.T) {
+	for input, values := range map[string]struct{ shown, dropped []string }{
+		"text":           {shown: []string{"", " a ", "abc"}},
+		"number":         {shown: []string{"", "007", "-12.50", ".5", "1e3"}, dropped: []string{"abc", "+5", "5.", " 7", "NaN", "0x10", "1_000", "1e999"}},
+		"date":           {shown: []string{"", "2026-01-02"}, dropped: []string{"2026-02-30", "2026/01/02", "0044-03-15 BC"}},
+		"datetime-local": {shown: []string{"", "2026-01-02T03:04", "2026-01-02 03:04:05.5"}, dropped: []string{"2026-01-02", "x", "2026-01-02T25:04", "2026-01-02T03:04:60", "2026-01-02T03:04:05Z", "2024-05-05 05:05:05+05:30"}},
+		"checkbox":       {shown: []string{"", "true", "false"}, dropped: []string{"1", "TRUE", "yes"}},
+	} {
+		check := func(value string, shown bool) {
+			got := TypedFill(Item{Input: input}, value)
+			if got.Value != value || (got.Note == "入力した値") != shown || !shown && !strings.Contains(got.Note, value) {
+				t.Errorf("%s %q: %+v, want shown=%t", input, value, got, shown)
+			}
+		}
+		for _, value := range values.shown {
+			check(value, true)
+		}
+		for _, value := range values.dropped {
+			check(value, false)
+		}
+	}
+}
+
 func TestRenderEntryHTML(t *testing.T) {
 	view := View{Pattern: "o.record", Items: []Item{
 		{Attribute: "o.customer", Input: "text", Lookup: &Lookup{Pattern: "o.ref"}},

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -95,12 +97,44 @@ func FillOf(item Item, value any, source string) Fill {
 	return fill
 }
 
-// TypedFill keeps what the user typed as it was, without judging it: whether the
-// value is acceptable is decided when it is saved.
+// TypedFill keeps what the user typed as it was. Whether the value is acceptable
+// is decided when it is saved; a value the input cannot show is named in the note,
+// because the browser would drop it without a word.
 func TypedFill(item Item, value string) Fill {
 	fill := Fill{Value: value, Checked: value == "true", Multiline: strings.ContainsAny(value, "\r\n"), Note: "入力した値"}
 	if len(item.Values) > 0 && value != "" && !slices.Contains(item.Values, value) {
 		fill.Note = "入力した値 " + value + " は選択肢にありません"
+	} else if !fill.Multiline && !inputShows(item.Input, value) {
+		fill.Note = "入力した値 " + value + " はこの欄に入れられません"
 	}
 	return fill
+}
+
+var (
+	htmlNumber        = regexp.MustCompile(`^-?([0-9]+|[0-9]*\.[0-9]+)([eE][-+]?[0-9]+)?$`)
+	htmlLocalDateTime = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,3})?)?$`)
+)
+
+// inputShows reports whether the browser keeps the text in an input of this type.
+func inputShows(input, value string) bool {
+	if value == "" {
+		return true
+	}
+	switch input {
+	case "number":
+		_, err := strconv.ParseFloat(value, 64)
+		return err == nil && htmlNumber.MatchString(value)
+	case "date":
+		_, err := time.Parse(time.DateOnly, value)
+		return err == nil
+	case "datetime-local":
+		if !htmlLocalDateTime.MatchString(value) {
+			return false
+		}
+		_, err := time.Parse("2006-01-02T15:04", strings.Replace(value[:16], " ", "T", 1))
+		return err == nil && (len(value) == 16 || value[17] < '6')
+	case "checkbox":
+		return value == "true" || value == "false"
+	}
+	return true
 }
