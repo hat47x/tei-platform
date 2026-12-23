@@ -132,6 +132,12 @@ func DeriveDeclaredUpdate(world ir.World, applicationID, operationID core.Canoni
 	for _, attribute := range op.UpdateScope.Attributes {
 		writable[string(attribute)] = true
 	}
+	editable := map[core.CanonicalID]bool{}
+	if op.AttributeContract != nil {
+		for _, facet := range op.AttributeContract.Attributes {
+			editable[facet.Attribute] = facet.Editable.Editable
+		}
+	}
 	for name, property := range schema.Properties {
 		if property.Attribute == "" {
 			switch name {
@@ -142,6 +148,12 @@ func DeriveDeclaredUpdate(world ir.World, applicationID, operationID core.Canoni
 			}
 		}
 		if keyed[name] {
+			continue
+		}
+		if canEdit, known := editable[core.CanonicalID(property.Attribute)]; known && !canEdit {
+			// The request schema keeps the property to carry the contract's
+			// non-editable statement, but no generated route may offer it as
+			// a caller-chosen mutable input.
 			continue
 		}
 		if !writable[property.Attribute] {

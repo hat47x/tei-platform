@@ -41,9 +41,16 @@ func readPreconditionsFor(world ir.World, contract OperationContract) []ReadPrec
 		keyed[field.Attribute] = true
 	}
 	var mutable []core.LocalName
+	facets := attributeContractFacets(contract)
 	if contract.UpdateScope != nil && contract.UpdateScope.Derived {
 		for _, attributeID := range contract.UpdateScope.Attributes {
 			if fixed[attributeID] || keyed[attributeID] {
+				continue
+			}
+			// Only a client-editable facet is a key of expected. An immutable
+			// attribute can stay in the declared write scope but is read-only
+			// on this update, so it is not a value the caller chooses.
+			if facet, known := facets[attributeID]; known && !facet.Editable.Editable {
 				continue
 			}
 			// The API states no property for an attribute the contract carries
