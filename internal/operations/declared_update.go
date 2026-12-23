@@ -187,6 +187,15 @@ func DeriveDeclaredUpdate(world ir.World, applicationID, operationID core.Canoni
 			return DeclaredUpdate{}, fmt.Errorf("operation %s: server-fixed input %s names attribute %s outside the writable scope", operationID, fixed.Name, fixed.Attribute)
 		}
 	}
+	propertyAttributes := map[string]core.CanonicalID{}
+	for name, property := range schema.Properties {
+		if property.Attribute != "" {
+			propertyAttributes[name] = core.CanonicalID(property.Attribute)
+		}
+	}
+	if err := validateUpdateCapabilityInputs(world, operationID, op.Binding, routeBasis(op.Basis, op.OverriddenBy), out, propertyAttributes); err != nil {
+		return DeclaredUpdate{}, err
+	}
 	if len(out.Mutable) == 0 && len(out.FixedInputs) == 0 {
 		return DeclaredUpdate{}, fmt.Errorf("operation %s exposes no changeable input", operationID)
 	}
