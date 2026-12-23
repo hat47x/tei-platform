@@ -327,7 +327,12 @@ func controlFor(typeRef core.CanonicalID, declared map[core.CanonicalID]semantic
 	case "std.date":
 		return "date"
 	case "std.datetime":
-		return "datetime-local"
+		// A moment is an instant WITH a zone. `datetime-local` cannot state a
+		// zone, so the field would send a zone-less wall clock that the canonical
+		// moment refuses (the zone would have to be guessed). The text control
+		// takes the RFC3339 text with its offset, and a text without an offset is
+		// refused by name instead of being read in the server's zone.
+		return "text"
 	case "std.time":
 		return "time"
 	case "std.integer", "std.decimal", "std.money":
