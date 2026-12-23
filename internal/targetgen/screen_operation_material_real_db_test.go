@@ -290,6 +290,11 @@ func screenOperationMaterialWorkspace(t *testing.T) string {
 
 func startScreenOperationMaterialApp(t *testing.T, root, hostURL string) string {
 	t.Helper()
+	return startScreenOperationAppWithOperations(t, root, hostURL, []string{"order_entry.update.sales.order_line"})
+}
+
+func startScreenOperationAppWithOperations(t *testing.T, root, hostURL string, operationIDs []string) string {
+	t.Helper()
 	app, err := targetgen.Generate(targetgen.Options{
 		Root:           root,
 		ReaderID:       "sales_core/sales_core.order_line/find_by_order/sql/postgres",
@@ -297,7 +302,7 @@ func startScreenOperationMaterialApp(t *testing.T, root, hostURL string) string 
 		DetailInputFromRow: map[string]string{
 			"order_id": "sales.order_line.order_header",
 		},
-		OperationIDs: []string{"order_entry.update.sales.order_line"},
+		OperationIDs: operationIDs,
 	})
 	if err != nil {
 		t.Fatalf("generate the screen operation app: %v", err)

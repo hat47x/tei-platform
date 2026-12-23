@@ -375,7 +375,7 @@ func buildDeclaredUpdateWiring(
 							return &guardRefusal{status: http.StatusForbidden, code: "COMMAND_UNAUTHORIZED", message: "the subject is not authorized for this target"}
 						}
 					}
-					guardExpected, refusal := evaluateDeclaredTransitionGuards(r, update, loaded, store, operators, authorizeTarget, afterGuardRead)
+					guardExpected, refusal := evaluateDeclaredTransitionGuards(r, update, revision, loaded, store, operators, authorizeTarget, afterGuardRead)
 					if refusal != nil && !refusal.stale {
 						writeGuardRefusal(w, refusal)
 						return
@@ -412,7 +412,7 @@ func buildDeclaredUpdateWiring(
 			}
 			declared := webcomposition.DeclaredUpdateHandler{Update: update, Invoker: invoker, Revision: revision}
 			if update.Transition != nil && len(update.Transition.Requires) != 0 {
-				guardExpected, refusal := evaluateDeclaredTransitionGuards(r, update, loaded, store, operators, nil, afterGuardRead)
+				guardExpected, refusal := evaluateDeclaredTransitionGuards(r, update, revision, loaded, store, operators, nil, afterGuardRead)
 				if refusal != nil && !refusal.stale {
 					writeGuardRefusal(w, refusal)
 					return

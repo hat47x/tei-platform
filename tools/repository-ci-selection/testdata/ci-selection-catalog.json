@@ -206,9 +206,10 @@
     },
     {
       "workflow": "tei-browse-read-postgres-ci.yml",
-      "pattern": "^TestAGeneratedApplicationWithoutAReaderCarriesNoScreen$|^TestTheGeneratedScreenCarriesOperationMaterialFromTheSelectedRow$|^TestTheGeneratedScreenDoesNotConfirmNoWriteAfterTheBrowserRetriesAPost$|^TestTheGeneratedScreenShowsItsAnswersInARealBrowser$|^TestTheGeneratedScreenShowsRealRowsAndAnswers$|^TestTheGeneratedScreenShowsTheOperationResultWithoutRePostingInARealBrowser$",
+      "pattern": "^TestAGeneratedApplicationWithoutAReaderCarriesNoScreen$|^TestTheGeneratedMultiOperationScreenKeepsSameKeyArrivalOrderInARealBrowser$|^TestTheGeneratedScreenCarriesOperationMaterialFromTheSelectedRow$|^TestTheGeneratedScreenDoesNotConfirmNoWriteAfterTheBrowserRetriesAPost$|^TestTheGeneratedScreenShowsItsAnswersInARealBrowser$|^TestTheGeneratedScreenShowsRealRowsAndAnswers$|^TestTheGeneratedScreenShowsTheOperationResultWithoutRePostingInARealBrowser$",
       "tests": [
         "TestAGeneratedApplicationWithoutAReaderCarriesNoScreen",
+        "TestTheGeneratedMultiOperationScreenKeepsSameKeyArrivalOrderInARealBrowser",
         "TestTheGeneratedScreenCarriesOperationMaterialFromTheSelectedRow",
         "TestTheGeneratedScreenDoesNotConfirmNoWriteAfterTheBrowserRetriesAPost",
         "TestTheGeneratedScreenShowsItsAnswersInARealBrowser",
