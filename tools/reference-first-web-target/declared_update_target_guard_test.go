@@ -734,6 +734,8 @@ func TestGuardedShelfEmbeddedHostCheckAndKeys(t *testing.T) {
 		{"empty key", `{"label_code":""}`, http.StatusUnprocessableEntity, "TRANSITION_GUARD_UNRESOLVED"},
 		{"null key", `{"label_code":null}`, http.StatusUnprocessableEntity, "TRANSITION_GUARD_UNRESOLVED"},
 		{"number key", `{"label_code":1}`, http.StatusUnprocessableEntity, "TRANSITION_GUARD_UNRESOLVED"},
+		{"unknown field on a granted key", `{"label_code":"SL-1","bogus":"x"}`, http.StatusBadRequest, "INVALID_REQUEST"},
+		{"unknown field without a granted key", `{"label_code":"SL-7","bogus":"x"}`, http.StatusForbidden, "COMMAND_UNAUTHORIZED"},
 		{"ungranted slash key", `{"label_code":"SL/3"}`, http.StatusForbidden, "COMMAND_UNAUTHORIZED"},
 		{"duplicate member, last not granted", `{"label_code":"SL-1","label_code":"SL-7"}`, http.StatusForbidden, "COMMAND_UNAUTHORIZED"},
 	} {
