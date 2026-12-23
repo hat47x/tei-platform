@@ -106,13 +106,22 @@ both refuse a resend. The test observes two POSTs at the HTTP hop, the two
 Host answers above, and the DB row written exactly once.
 
 When the separate GET after an applied answer succeeds and still carries the
-generated screen, the page shows that reread instead of leaving old values:
-it replaces the selected row and table from the fresh document, updates the
-submitted operation's displayed version and mutable value, and keeps the
-confirmed result and its disabled submit. If a newer operation for the same
-target has started, the older reread stays stale and changes neither display.
-If it cannot identify the fresh screen, it leaves the display alone and
-reports `confirmed-reread-failed`. No path turns either case into a resend.
+generated screen for the same complete key, the page shows that reread instead
+of leaving old values. With a selected row the fresh operation form's
+`data-target-key` must equal the submitted target; when the row has left the
+list, the fresh page's `.selected-missing` and search form's `selected` value
+must identify that same key. A matching page replaces the selected row/missing
+marker and table, keeps the confirmed result and its disabled submit, and
+updates the displayed version/values of every unedited operation form offered
+for that row. A form with a changed input keeps its old version and expected
+values, so the Host refuses it rather than silently overwriting the person's
+edit; an operation the fresh page no longer offers has its button disabled.
+If a newer operation for the same target has started, the older reread stays
+stale and changes neither display. A different screen/key or an unidentifiable
+page leaves the display alone and reports `confirmed-reread-failed`. No path
+turns either case into a resend. A row whose displayed key or business version
+is empty does not get an operation form: the Host requires a complete non-empty
+key (`KEY_INCOMPLETE`) and version (`PRECONDITION_REQUIRED`).
 
 The real generated multi-operation screen is exercised with two named
 operations on the same order-line key and row version. Each operation has its
@@ -121,12 +130,12 @@ receives them. When the newer-started conflict answer arrives first, the late
 older `applied` answer is `stale`, its later GET does not change the displayed
 row/version or the other operation, and the newer result remains current.
 When the older success finishes first, its successful reread updates the
-selected row and the submitted form's version; a later newer conflict result
-becomes current without reverting that display. A success whose reread GET is
-`503` stays `confirmed-reread-failed` when a later newer conflict arrives.
-Another complete key has its own ordering boundary, and re-selecting the same
-row loads a fresh page with both forms at the new version and no result or
-extra POST.
+selected row and every unedited operation form to the new version; a later
+newer conflict result becomes current without reverting that display. A
+success whose reread GET is `503` stays `confirmed-reread-failed` when a later
+newer conflict arrives. Another complete key has its own ordering boundary,
+and re-selecting the same row loads a fresh page with both forms at the new
+version and no result or extra POST.
 
 `reread` is the caller's separate read observation. On `applied` with a failed
 read the write stays `applied-confirmed` and the existing display is
