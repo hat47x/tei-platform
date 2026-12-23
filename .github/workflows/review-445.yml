@@ -5,28 +5,30 @@ on:
 permissions:
   contents: read
 jobs:
-  time:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        mode: [before, after]
-        round: [1, 2]
         include:
-          - {mode: before, sha: fb70ff3205a18055f64449d771083892aa80ea7a}
-          - {mode: after, sha: c030a13836b5b84d2c93a2b84f61e74eac0be2f3}
+          - {pr: mixed, mode: base, sha: c80766039222fcdef39a049d1955a16ac4e1a337}
+          - {pr: mixed, mode: pr, sha: 2e6f94c8be7904a8c46e11ee5d0b988c33707019}
+          - {pr: mixed, mode: merged, sha: 2e6f94c8be7904a8c46e11ee5d0b988c33707019}
+    services:
+      postgres:
+        image: postgres:17.4-alpine
+        env: {POSTGRES_PASSWORD: local_fixture_only}
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "${{ matrix.sha }}"}
+        with: {path: review}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: "${{ matrix.sha }}", path: src, fetch-depth: 0, filter: "blob:none"}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
-        with: {go-version-file: go.mod, cache: false}
+        with: {go-version-file: src/go.mod, cache-dependency-path: src/go.sum}
       - name: run
-        run: |
-          set -uo pipefail
-          git log -1 --format='tree %h %s'
-          gofmt -l tools/reference-application-binary; go vet ./tools/reference-application-binary/... || exit 1
-          go test -count=1 ./tools/reference-application-binary -run XXX >/dev/null
-          s=$(date +%s); go test -count=1 -timeout 35m -v ./tools/reference-application-binary/... > a.log 2>&1; rc=$?; e=$(date +%s)
-          echo "WALL $((e-s))s rc=$rc"; grep -E '^(--- |ok|FAIL|panic)' a.log
-          grep -E 'Generation:' a.log; ls -d /tmp/tei-application-binary-caches-* 2>/dev/null | wc -l; exit $rc
+        working-directory: src
+        env: {PGPASSWORD: local_fixture_only, MODE: "${{ matrix.mode }}", OTHER: "567276068c502b6e145d66ec6d7c83be52d37488 803dd906a28b5608dd0125004b4570412a41ea53"}
+        run: bash ../review/checks/${{ matrix.pr }}.sh
