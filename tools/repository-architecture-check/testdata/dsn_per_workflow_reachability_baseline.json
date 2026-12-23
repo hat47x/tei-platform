@@ -5,69 +5,55 @@
   "removalPlan": [
     {
       "order": 1,
-      "package": "cmd/tei",
-      "gaps": 8,
-      "reviewBy": "2027-01-31",
-      "why": "Three tests judge product writes (two refusals to write a declared transition without its fixed binding, one destructive migration from an empty database) and the other five judge read refusals and report output."
-    },
-    {
-      "order": 2,
-      "package": "internal/targetgen",
-      "gaps": 19,
-      "reviewBy": "2027-01-31",
-      "why": "Four tests judge saves and command preconditions from a generated application (Host needed, stale Workspace refused, no resend) and the other fifteen judge generated read screens, rule answers and coverage statements."
-    },
-    {
-      "order": 3,
       "package": "tools/reference-first-web-target",
       "gaps": 10,
       "reviewBy": "2027-02-28",
       "why": "These tests judge order submission, authorization denial before the effect and connection detail leaks through product authorization and effect code, but with a reference Host and its own order store."
     },
     {
-      "order": 4,
+      "order": 2,
       "package": "tools/reference-identity-link-deployment",
       "gaps": 1,
       "reviewBy": "2027-02-28",
       "why": "The test judges provisioning and resolving an identity link over the product's PostgreSQL stores, including refusal without actor and basis, in a reference deployment."
     },
     {
-      "order": 5,
+      "order": 3,
       "package": "cmd/tei-studio",
       "gaps": 2,
       "reviewBy": "2027-02-28",
       "why": "These tests judge the Studio's digest read, which a guarded save needs, but they write nothing themselves."
     },
     {
-      "order": 6,
+      "order": 4,
       "package": "internal/semantic/validationgen",
       "gaps": 1,
       "reviewBy": "2027-02-28",
       "why": "Only one PostgreSQL subtest is never run; it judges a generated rule against the product's read path, and the rest of the test runs without a database."
     },
     {
-      "order": 7,
+      "order": 5,
       "package": "internal/operations",
       "gaps": 1,
       "reviewBy": "2027-02-28",
       "why": "Only the opt-in PostgreSQL subtest is never run; it judges one native read candidate, which the test states is not authorization or product acceptance."
     },
     {
-      "order": 8,
+      "order": 6,
       "package": "reference/model-driven-pattern/verification",
       "gaps": 28,
       "reviewBy": "2027-03-31",
       "why": "This is verification material for the model-driven pattern example; it exercises product save and effect code, so take it first among the reference material."
     },
     {
-      "order": 9,
+      "order": 7,
       "package": "tools/reference-expected-state-concurrency",
       "gaps": 7,
       "reviewBy": "2027-03-31",
       "why": "These tests measure how PostgreSQL itself behaves under an expected-state update and import no product save code."
     },
     {
-      "order": 10,
+      "order": 8,
       "package": "tools/reference-application-binary",
       "gaps": 2,
       "reviewBy": "2027-03-31",
@@ -75,70 +61,6 @@
     }
   ],
   "gaps": [
-    {
-      "test": "TestADestructiveVersionFromAnEmptyDatabaseNeedsNoNaming",
-      "package": "cmd/tei",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. TEI_TEST_POSTGRES_DSN is set by workflows that run ./cmd/tei (tei-postgres-unrun-suites-ci.yml among them), but none of their -run lists selects this test."
-    },
-    {
-      "test": "TestAMissingPersistenceMappingIsRefusedBeforeTheCoverageIsQualified",
-      "package": "cmd/tei",
-      "dsn": [
-        "TEI_VIEW_PG_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. TEI_VIEW_PG_DSN is set by workflows that run ./cmd/tei (tei-postgres-unrun-suites-ci.yml among them), but none of their -run lists selects this test."
-    },
-    {
-      "test": "TestAUndeclaredParameterStopsTheReadAtExecution",
-      "package": "cmd/tei",
-      "dsn": [
-        "TEI_VIEW_PG_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. TEI_VIEW_PG_DSN is set by workflows that run ./cmd/tei (tei-postgres-unrun-suites-ci.yml among them), but none of their -run lists selects this test."
-    },
-    {
-      "test": "TestCLIViewCommandCannotWriteADeclaredTransitionWithoutItsFixedBinding",
-      "package": "cmd/tei",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. TEI_TEST_POSTGRES_DSN is set by workflows that run ./cmd/tei (tei-postgres-unrun-suites-ci.yml among them), but none of their -run lists selects this test."
-    },
-    {
-      "test": "TestNoOverlapRowCountIsReadBack",
-      "package": "cmd/tei",
-      "dsn": [
-        "TEI_VIEW_PG_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. TEI_VIEW_PG_DSN is set by workflows that run ./cmd/tei (tei-postgres-unrun-suites-ci.yml among them), but none of their -run lists selects this test."
-    },
-    {
-      "test": "TestRowScopedAnswerAppearsInTheRelationSectionOfTheHTMLPage",
-      "package": "cmd/tei",
-      "dsn": [
-        "TEI_VIEW_PG_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. TEI_VIEW_PG_DSN is set by workflows that run ./cmd/tei (tei-postgres-unrun-suites-ci.yml among them), but none of their -run lists selects this test."
-    },
-    {
-      "test": "TestRowScopedAnswerIsPrintedOutsideTheRowBlocksInTheTextForm",
-      "package": "cmd/tei",
-      "dsn": [
-        "TEI_VIEW_PG_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. TEI_VIEW_PG_DSN is set by workflows that run ./cmd/tei (tei-postgres-unrun-suites-ci.yml among them), but none of their -run lists selects this test."
-    },
-    {
-      "test": "TestRunPlanStepCannotWriteADeclaredTransition",
-      "package": "cmd/tei",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. TEI_TEST_POSTGRES_DSN is set by workflows that run ./cmd/tei (tei-postgres-unrun-suites-ci.yml among them), but none of their -run lists selects this test."
-    },
     {
       "test": "TestTheDigestReadAnswersForAGuardedCapability",
       "package": "cmd/tei-studio",
@@ -170,158 +92,6 @@
         "TEI_VALIDATION_READ_PG_DSN"
       ],
       "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. Only the subtest \"PostgreSQL contract query reader\" is never run: no workflow that sets TEI_VALIDATION_READ_PG_DSN selects this test. The rest of the test needs no database."
-    },
-    {
-      "test": "TestAPartialListReadShowsTypedKeyAndVersionWithoutClaimingCompleteCoverage",
-      "package": "internal/targetgen",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. Workflows that set TEI_TEST_POSTGRES_DSN reach this package only through -run lists that do not select this test."
-    },
-    {
-      "test": "TestFilterInitialBindingChangesOnlyTheScreenConsumer",
-      "package": "internal/targetgen",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. Workflows that set TEI_TEST_POSTGRES_DSN reach this package only through -run lists that do not select this test."
-    },
-    {
-      "test": "TestGeneratedRelationsOnAPartialReaderDoNotClaimAWholeRelation",
-      "package": "internal/targetgen",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. Workflows that set TEI_TEST_POSTGRES_DSN reach this package only through -run lists that do not select this test."
-    },
-    {
-      "test": "TestTheCompleteReaderScreenReportsCompleteCoverage",
-      "package": "internal/targetgen",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. Workflows that set TEI_TEST_POSTGRES_DSN reach this package only through -run lists that do not select this test."
-    },
-    {
-      "test": "TestTheGeneratedAppFromAnOlderWorkspaceIsRefusedByTheHost",
-      "package": "internal/targetgen",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. Workflows that set TEI_TEST_POSTGRES_DSN reach this package only through -run lists that do not select this test."
-    },
-    {
-      "test": "TestTheGeneratedAppSavesTheDeclaredLineThroughTheHostSession",
-      "package": "internal/targetgen",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. Workflows that set TEI_TEST_POSTGRES_DSN reach this package only through -run lists that do not select this test."
-    },
-    {
-      "test": "TestTheGeneratedApplicationAnswersAnyRowComparisons",
-      "package": "internal/targetgen",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. Workflows that set TEI_TEST_POSTGRES_DSN reach this package only through -run lists that do not select this test."
-    },
-    {
-      "test": "TestTheGeneratedApplicationAnswersDayRowComparisons",
-      "package": "internal/targetgen",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. Workflows that set TEI_TEST_POSTGRES_DSN reach this package only through -run lists that do not select this test."
-    },
-    {
-      "test": "TestTheGeneratedApplicationAnswersNoOverlap",
-      "package": "internal/targetgen",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. Workflows that set TEI_TEST_POSTGRES_DSN reach this package only through -run lists that do not select this test."
-    },
-    {
-      "test": "TestTheGeneratedApplicationAnswersPresenceRowOperators",
-      "package": "internal/targetgen",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. Workflows that set TEI_TEST_POSTGRES_DSN reach this package only through -run lists that do not select this test."
-    },
-    {
-      "test": "TestTheGeneratedApplicationAnswersRangeRowComparisons",
-      "package": "internal/targetgen",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. Workflows that set TEI_TEST_POSTGRES_DSN reach this package only through -run lists that do not select this test."
-    },
-    {
-      "test": "TestTheGeneratedApplicationAnswersRelationUnique",
-      "package": "internal/targetgen",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. Workflows that set TEI_TEST_POSTGRES_DSN reach this package only through -run lists that do not select this test."
-    },
-    {
-      "test": "TestTheGeneratedApplicationAnswersRowComparisons",
-      "package": "internal/targetgen",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. Workflows that set TEI_TEST_POSTGRES_DSN reach this package only through -run lists that do not select this test."
-    },
-    {
-      "test": "TestTheGeneratedApplicationAnswersTextRowOperators",
-      "package": "internal/targetgen",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. Workflows that set TEI_TEST_POSTGRES_DSN reach this package only through -run lists that do not select this test."
-    },
-    {
-      "test": "TestTheGeneratedApplicationAnswersTruthRowOperators",
-      "package": "internal/targetgen",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. Workflows that set TEI_TEST_POSTGRES_DSN reach this package only through -run lists that do not select this test."
-    },
-    {
-      "test": "TestTheGeneratedApplicationAnswersUnaryRowOperators",
-      "package": "internal/targetgen",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. Workflows that set TEI_TEST_POSTGRES_DSN reach this package only through -run lists that do not select this test."
-    },
-    {
-      "test": "TestTheGeneratedIdentityKeyAndVersionDriveTheExistingCommandPrecondition",
-      "package": "internal/targetgen",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. Workflows that set TEI_TEST_POSTGRES_DSN reach this package only through -run lists that do not select this test."
-    },
-    {
-      "test": "TestTheGeneratedSaveRouteNeedsAHostAndNeverResends",
-      "package": "internal/targetgen",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. Workflows that set TEI_TEST_POSTGRES_DSN reach this package only through -run lists that do not select this test."
-    },
-    {
-      "test": "TestTheListScreenShowsItsSettingsDerivedDefaultAndKeepsExplicitFrom",
-      "package": "internal/targetgen",
-      "dsn": [
-        "TEI_TEST_POSTGRES_DSN"
-      ],
-      "recordedReason": "Recorded 2026-12-23 when the scan began to see this gate. Workflows that set TEI_TEST_POSTGRES_DSN reach this package only through -run lists that do not select this test."
     },
     {
       "test": "TestAckReconciliationNamesTheCombinationOfBothRecords",
