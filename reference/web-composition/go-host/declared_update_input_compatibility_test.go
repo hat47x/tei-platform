@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"tei/internal/application"
 	"tei/internal/operations"
 )
 
@@ -100,6 +101,20 @@ func TestTheDeclaredUpdateInputValidationKeepsTheExistingResponseCodes(t *testin
 		http.StatusUnprocessableEntity, "PRECONDITION_REQUIRED", "")
 	reject("NULL expected value", unversioned,
 		`{"order_id":"1001","note":"changed","expected":{"note":null},"workspaceRevision":"rev"}`,
+		http.StatusUnprocessableEntity, "PRECONDITION_REQUIRED", "")
+	reject("expected value for an input that is not changed", unversioned,
+		`{"order_id":"1001","note":"changed","expected":{"note":"old","other":"x"},"workspaceRevision":"rev"}`,
+		http.StatusUnprocessableEntity, "PRECONDITION_REQUIRED", "")
+	reject("no changed input and no expected map", unversioned,
+		`{"order_id":"1001","workspaceRevision":"rev"}`,
+		http.StatusUnprocessableEntity, "PRECONDITION_REQUIRED", "")
+	// A transition needs no expected map, so only the NULL check refuses this.
+	transition := unversioned
+	transition.Mutable = nil
+	transition.FixedInputs = []operations.FixedInput{{Name: "status", Attribute: "sales.order.status", Value: "T"}}
+	transition.Transition = &application.Transition{Attribute: "sales.order.status", From: "F", To: "T"}
+	reject("NULL expected map on a transition", transition,
+		`{"order_id":"1001","expected":null,"workspaceRevision":"rev"}`,
 		http.StatusUnprocessableEntity, "PRECONDITION_REQUIRED", "")
 	reject("missing workspace revision", unversioned,
 		`{"order_id":"1001","note":"changed","expected":{"note":"old"}}`,
