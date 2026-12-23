@@ -32,7 +32,7 @@ nav{margin-top:2rem;border-top:1px solid #ddd;padding-top:1rem}
 {{range .Items}}<div class="entry">
 <label for="{{.Attribute}}">{{.Label}}</label>
 {{if .Values}}<select id="{{.Attribute}}" name="{{.Attribute}}"{{if .Immutable}} disabled{{end}}>{{range .Values}}<option value="{{.}}">{{.}}</option>{{end}}</select>{{else}}<input id="{{.Attribute}}" name="{{.Attribute}}" type="{{.Input}}"{{if .Required}} required{{end}}{{if or .Immutable .Lookup}} readonly{{end}}>{{end}}
-{{if .Lookup}}<span class="lookup">参照: {{.Lookup.Pattern}} → {{.Lookup.TargetAttribute}} ({{.Lookup.TargetType}})</span>{{end}}
+{{if .Lookup}}<span class="lookup">参照: {{.Lookup.Pattern}} → {{.Lookup.TargetAttribute}} ({{.Lookup.TargetType}}){{range .Lookup.Outputs}}<br>写す: {{.SourceAttribute}} → {{.Item}}{{end}}</span>{{end}}
 </div>
 {{end}}{{if .Commands}}<div class="actions">{{range .Commands}}<button type="button" data-capability="{{.Capability}}">{{.Label}}</button>{{end}}</div>
 {{range .Commands}}<details class="command"><summary>{{.Label}}</summary>

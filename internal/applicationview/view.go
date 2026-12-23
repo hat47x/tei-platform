@@ -100,6 +100,8 @@ type Lookup struct {
 	Kind            application.PatternKind `json:"kind"`
 	TargetAttribute core.CanonicalID        `json:"targetAttribute"`
 	TargetType      core.CanonicalID        `json:"targetType,omitempty"`
+	// Outputsは、選んだ一行から入力の提案として写す対応である。
+	Outputs []application.InteractionLookupOutput `json:"outputs,omitempty"`
 }
 
 // Navigationは、このPatternへ入る遷移元を解決した結果である。
@@ -238,6 +240,7 @@ func Build(world ir.World, applicationID, patternID core.CanonicalID) (View, err
 				Kind:            target.Kind,
 				TargetAttribute: item.Lookup.TargetAttribute,
 				TargetType:      targetAttribute.TypeRef,
+				Outputs:         item.Lookup.Outputs,
 			}
 		}
 		view.Items = append(view.Items, resolved)

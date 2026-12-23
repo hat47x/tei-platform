@@ -1,6 +1,8 @@
 package validation
 
 import (
+	"slices"
+	"strings"
 	"testing"
 
 	"tei/internal/application"
@@ -282,5 +284,45 @@ func TestLookupThroughAKeylessRelationIsNotRestricted(t *testing.T) {
 	interactionItem(t, &w, "sales.order.customer_id").Lookup.TargetAttribute = "customer.customer.customer_code"
 	if ds := validateApplicationPatterns(w); diagnosticByCode(ds, lookupNotKey) != nil {
 		t.Fatalf("a keyless relation was restricted without a contract basis: %#v", ds)
+	}
+}
+
+func TestLookupOutputs(t *testing.T) {
+	const prefix = "APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_"
+	name := application.InteractionLookupOutput{SourceAttribute: "customer.customer.name", Item: "sales.order.ship_name"}
+	for label, c := range map[string]struct {
+		outputs []application.InteractionLookupOutput
+		change  func(*ir.World)
+		want    string
+	}{
+		"declared":       {outputs: []application.InteractionLookupOutput{name}},
+		"unknown source": {outputs: []application.InteractionLookupOutput{{SourceAttribute: "customer.customer.missing", Item: name.Item}}, want: "APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_SOURCE_UNKNOWN"},
+		"not an item":    {outputs: []application.InteractionLookupOutput{{SourceAttribute: name.SourceAttribute, Item: "sales.order.customer_code"}}, want: "APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_ITEM_UNKNOWN"},
+		"other type":     {outputs: []application.InteractionLookupOutput{{SourceAttribute: "customer.customer.customer_id", Item: name.Item}}, want: "APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_TYPE_MISMATCH"},
+		"two sources":    {outputs: []application.InteractionLookupOutput{name, name}, want: "APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_ITEM_DUPLICATE"},
+		"the key itself": {outputs: []application.InteractionLookupOutput{{SourceAttribute: "customer.customer.customer_id", Item: "sales.order.customer_id"}}, want: "APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_ITEM_IS_SELECTION"},
+		"keyless relation": {outputs: []application.InteractionLookupOutput{name},
+			change: func(w *ir.World) { w.Semantics[0].Data[0].Relations[0].Keys = nil }, want: "APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_KEYLESS"},
+	} {
+		w := lookupKeyWorld()
+		w.Semantics[0].Data[0].Attributes = append(w.Semantics[0].Data[0].Attributes, semantic.Attribute{ID: name.Item, TypeRef: "std.text"})
+		interactionItem(t, &w, "sales.order.customer_id").Lookup.Outputs = c.outputs
+		for i := range w.Applications[0].Patterns {
+			if p := &w.Applications[0].Patterns[i]; p.ID == "order_entry.order_record" {
+				p.Interaction.Items = append(p.Interaction.Items, application.InteractionItem{Attribute: name.Item})
+			}
+		}
+		if c.change != nil {
+			c.change(&w)
+		}
+		var got []string
+		for _, d := range validateApplicationPatterns(w) {
+			if strings.HasPrefix(d.Code, prefix) {
+				got = append(got, d.Code)
+			}
+		}
+		if c.want == "" && len(got) != 0 || c.want != "" && !slices.Equal(got, []string{c.want}) {
+			t.Errorf("%s: codes=%v, want %q", label, got, c.want)
+		}
 	}
 }
