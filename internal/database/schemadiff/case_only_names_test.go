@@ -21,6 +21,14 @@ func TestCompareRefusesADeclaredNameTwoObservedObjectsAnswerTo(t *testing.T) {
 		}
 		return out
 	}
+	for name, desired := range map[string][]physical.Table{
+		"the declarations name tables":                   {table("orders", []string{"id"}), table("Orders", []string{"code"})},
+		"the declarations name indexes on public.orders": {table("orders", []string{"id"}, "ix_a", "IX_A")},
+	} {
+		if _, err := Compare(physical.SchemaSnapshot{Tables: desired}, physical.SchemaSnapshot{}); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("got %v, want %q", err, name)
+		}
+	}
 	for name, tc := range map[string]struct {
 		desired physical.Table
 		actual  []physical.Table
