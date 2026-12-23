@@ -10,6 +10,7 @@ import (
 	"tei/internal/application"
 	"tei/internal/core"
 	"tei/internal/ir"
+	"tei/internal/saveunit"
 	"tei/internal/semantic"
 )
 
@@ -121,7 +122,9 @@ func TestInvokeSeparatesExecutionFailure(t *testing.T) {
 	}
 }
 
-func TestInvokeKeepsOnlyAnInTransactionDenialAsUnauthorized(t *testing.T) {
+// Whatever an unknown Executor reports, it may have written first: none of these
+// becomes a refusal. The proven side runs against PostgreSQL.
+func TestInvokeNeverTakesARefusalFromAnExecutorItCannotProve(t *testing.T) {
 	denial := &ExecutionError{Code: "COMMAND_UNAUTHORIZED", Message: "revoked"}
 	unknown := &ExecutionError{Code: "COMMAND_UNAUTHORIZED", Message: "revoked", EffectUnknown: true}
 	confirm := func(answer error) error {
@@ -131,7 +134,13 @@ func TestInvokeKeepsOnlyAnInTransactionDenialAsUnauthorized(t *testing.T) {
 		err  error
 		code string
 	}{
-		{fmt.Errorf("save: %w", confirm(denial)), "COMMAND_UNAUTHORIZED"},
+		{fmt.Errorf("save: %w", confirm(denial)), "COMMAND_EXECUTION_FAILED"},
+		{&saveunit.ExpectedStateConflict{}, "COMMAND_EXECUTION_FAILED"},
+		{&saveunit.SaveError{Code: "SAVE_PG_KEY_NOT_UNIQUE"}, "COMMAND_EXECUTION_FAILED"},
+		{&ExecutionError{Code: "COMMAND_BUSINESS_DENIED"}, "COMMAND_EXECUTION_FAILED"},
+		// A setting that is missing is a fault, not a refusal, and resending cannot help.
+		{&saveunit.ConfigError{Code: "SAVE_PG_NO_MAPPING"}, "UNDECLARED_COMMAND_EFFECT"},
+		{errors.Join(&saveunit.ConfigError{Code: "SAVE_PG_NO_MAPPING"}, unknown), "COMMAND_EXECUTION_FAILED"},
 		{errors.Join(confirm(denial), unknown), "COMMAND_EXECUTION_FAILED"},
 		{confirm(errors.New("could not serialize access")), "COMMAND_EXECUTION_FAILED"},
 		// Not from the check: the Executor may already have written.
@@ -142,6 +151,14 @@ func TestInvokeKeepsOnlyAnInTransactionDenialAsUnauthorized(t *testing.T) {
 		if code := executionCode(t, err); code != c.code {
 			t.Fatalf("code=%s want %s for %v", code, c.code, c.err)
 		}
+	}
+}
+
+func TestAnUnknownEffectIsNeverProvenUnwritten(t *testing.T) {
+	invoker := Invoker{Executor: PostgresDataExecutor{}}
+	refusal := &saveunit.ExpectedStateConflict{}
+	if !invoker.provesNothingWritten(refusal) || invoker.provesNothingWritten(errors.Join(refusal, &saveunit.SaveError{Code: "SAVE_TRANSACTION_COMMIT_FAILED", EffectUnknown: true})) {
+		t.Fatal("only a refusal without an unknown effect proves nothing was written")
 	}
 }
 

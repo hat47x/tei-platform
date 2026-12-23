@@ -14,6 +14,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
+	sqlgenpostgres "tei/internal/database/sqlgen/postgres"
 	"tei/internal/detaildigest"
 	"tei/internal/failure"
 	"tei/internal/semantic"
@@ -1716,6 +1717,12 @@ func classifyPostgresWriteError(err error, change EntityChange) error {
 			Cause:   &ReferenceFailure{Code: ReferenceRecordExists, Message: fmt.Sprintf("%s %s already exists", change.Data, change.Key)},
 			Message: err.Error(),
 		}
+	}
+	// Any other integrity constraint (class 23: a restricted delete, a missing
+	// parent, a check) refuses the change for the stored state, not for a fault.
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, "23") {
+		return &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: err.Error(), Cause: sqlgenpostgres.FailureOf(err)}
 	}
 	return &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: err.Error(), Cause: err}
 }
