@@ -44,6 +44,24 @@ class ProcessSnapshotTests(unittest.TestCase):
                           return_value=subprocess.CompletedProcess([], 0, stdout='{"ProcessId":42}')):
             self.assertEqual(smoke.find_processes(smoke.APP_IMAGE), [{"ProcessId": 42}])
 
+    def test_listener_snapshot_uses_bounded_process_timeout_and_preserves_owner(self):
+        row = {"LocalAddress": "127.0.0.1", "LocalPort": 63530, "OwningProcess": 5576}
+        with patch.object(smoke.subprocess, "run",
+                          return_value=subprocess.CompletedProcess([], 0, stdout=json.dumps([row]))) as runner:
+            self.assertEqual(smoke.query_listening_sockets(63530), [row])
+        args, kwargs = runner.call_args
+        self.assertIn("Get-NetTCPConnection -State Listen -LocalPort $port", args[0][-1])
+        self.assertTrue(kwargs["check"])
+        self.assertEqual(kwargs["timeout"], smoke.PROCESS_ENUM_TIMEOUT_SECONDS)
+
+    def test_listener_timeout_is_failure_not_empty_or_unverified(self):
+        timed_out = subprocess.TimeoutExpired(
+            cmd="powershell.exe", timeout=smoke.PROCESS_ENUM_TIMEOUT_SECONDS
+        )
+        with patch.object(smoke.subprocess, "run", side_effect=timed_out):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                smoke.query_listening_sockets(63530)
+
     def test_timeout_is_not_treated_as_no_processes(self):
         timed_out = subprocess.TimeoutExpired(
             cmd="powershell.exe", timeout=smoke.PROCESS_ENUM_TIMEOUT_SECONDS

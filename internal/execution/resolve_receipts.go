@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"tei/internal/command"
 	"tei/internal/core"
 	"tei/internal/runlog"
 )
@@ -18,10 +17,10 @@ import (
 // look: that attempt wrote no receipt for the step it looked up, so the lookup
 // would find nothing and release a step whose original send is still unknown.
 //
-// When the record cannot say which attempt sent (a record written before the
-// field existed), the record's own attempt is used and the answer says so in an
-// error rather than reading as a clean "not applied": an unreadable identity
-// must not release work.
+// When the record cannot identify the sending attempt, or the supplied
+// lifecycle has no matching receipt for it, the effect stays unresolved. The
+// run journal and lifecycle are separate stores; an empty or different
+// lifecycle is not evidence that a recorded unresolved effect did not land.
 func ResolveFromReceipts(lookup LifecycleLookup, runKey string, last runlog.Record, found bool) StepResolver {
 	return func(ctx context.Context, operation core.CanonicalID) (Resolution, error) {
 		if lookup == nil {
@@ -46,24 +45,11 @@ func ResolveFromReceipts(lookup LifecycleLookup, runKey string, last runlog.Reco
 		if attempt <= 0 {
 			return "", fmt.Errorf("the record of %s cannot say which attempt left the effect of %s unknown; a lookup of the newest attempt would not be the sender", runKey, operation)
 		}
-		commandID := ReceiptKeys(runKey, attempt)(operation)
-		recorded, ok := lookup.Attempt(commandID)
-		if !ok {
-			// No receipt was written under the sending attempt's key, so
-			// nothing was sent under it. That is different from "the sender is
-			// unknown": the identity is exact and the receipt is absent.
-			return ResolutionNotApplied, nil
+		resolve := ResolveFromLifecycle(lookup, ReceiptKeys(runKey, attempt))
+		resolution, err := resolve(ctx, operation)
+		if err != nil {
+			return "", fmt.Errorf("look up %s in sending attempt %d: %w", operation, attempt, err)
 		}
-		switch recorded.Stage {
-		case command.StageObserved:
-			if recorded.Outcome == command.OutcomeCommitted {
-				return ResolutionApplied, nil
-			}
-			return ResolutionNotApplied, nil
-		default:
-			// dispatched, unknown, or any stage this package cannot read: the
-			// answer is that the lookup cannot tell, and the run blocks.
-			return "", fmt.Errorf("the lifecycle cannot say whether the effect of %s landed in attempt %d", operation, attempt)
-		}
+		return resolution, nil
 	}
 }

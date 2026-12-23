@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -53,6 +54,13 @@ type renamePlanResult struct {
 	// Complete is true when the plan covers every place the identifier is
 	// written.
 	Complete bool `json:"complete"`
+	// Applicable is true when the plan may be written: it is complete and passed
+	// the same verification the CLI runs before it writes (VerifyRename). An
+	// editor writes nothing without it. A plan that is not applicable is still
+	// answered, for reading.
+	Applicable bool `json:"applicable"`
+	// Refusal says why the plan is not applicable.
+	Refusal string `json:"refusal,omitempty"`
 	// Limits states what this answer does not establish.
 	Limits []string `json:"authorityLimits"`
 }
@@ -66,6 +74,9 @@ type renameOccurrenceView struct {
 	} `json:"range"`
 	Text string `json:"text"`
 	Role string `json:"role"`
+	// Replacement is what an editor writes over the range. It differs per place:
+	// a usage keeps its qualifier.
+	Replacement string `json:"replacement,omitempty"`
 }
 
 // prepareRenameResult answers textDocument/prepareRename.
@@ -84,7 +95,7 @@ func (s *server) prepareRename(params json.RawMessage) (any, error) {
 		return nil, nil
 	}
 	index, artifact, err := s.loadIndexFor(rel)
-	if err != nil {
+	if err != nil || s.editorMatchesSaved() != nil || hasBOM(artifact) {
 		return nil, nil
 	}
 	subject, ok := s.subjectAt(index, artifact, rel, p.Position)
@@ -129,6 +140,15 @@ func (s *server) computeRenamePlan(params json.RawMessage) (sourceedit.RenamePla
 	if err != nil {
 		return sourceedit.RenamePlan{}, nil, errNotAWorkspaceSource
 	}
+	// The position and every range of the answer mean the saved bytes. In a
+	// buffer that holds something else the same position is another identifier,
+	// so nothing is planned until the two agree.
+	if err := s.editorMatchesSaved(); err != nil {
+		return sourceedit.RenamePlan{}, nil, err
+	}
+	if hasBOM(artifact) {
+		return sourceedit.RenamePlan{}, nil, errBOM(rel)
+	}
 	subject, ok := s.subjectAt(index, artifact, rel, p.Position)
 	if !ok {
 		return sourceedit.RenamePlan{}, nil, errNotAWorkspaceSource
@@ -147,7 +167,43 @@ func (s *server) computeRenamePlan(params json.RawMessage) (sourceedit.RenamePla
 		// made is an error too, and the message says why.
 		return sourceedit.RenamePlan{}, nil, err
 	}
+	for _, occurrence := range plan.Occurrences {
+		if hasBOM(sources[occurrence.ArtifactPath]) {
+			return sourceedit.RenamePlan{}, nil, errBOM(occurrence.ArtifactPath)
+		}
+	}
 	return plan, sources, nil
+}
+
+// editorMatchesSaved refuses while an open document differs from its saved file.
+// Every open document counts, not only the one renamed from: an unsaved usage in
+// another file is a place the plan cannot know.
+func (s *server) editorMatchesSaved() error {
+	for uri, doc := range s.docs {
+		rel, ok := s.relativeURI(uri)
+		if !ok {
+			continue
+		}
+		saved, err := workspace.ReadSource(s.workspace, rel, maxSourceReadBytes)
+		if err != nil || editorText(saved) != editorText([]byte(doc.text)) {
+			return fmt.Errorf("%s in the editor differs from the saved file; save it and rename again", rel)
+		}
+	}
+	return nil
+}
+
+// editorText is content as an editor holds it: without a byte order mark and
+// with one kind of line end. Neither moves a line or a column of what remains.
+func editorText(content []byte) string {
+	return strings.ReplaceAll(strings.TrimPrefix(string(content), "\xef\xbb\xbf"), "\r\n", "\n")
+}
+
+// hasBOM reports a leading UTF-8 byte order mark. Editors drop it from the
+// buffer, so a column on the first line counts differently on the two sides.
+func hasBOM(content []byte) bool { return bytes.HasPrefix(content, []byte("\xef\xbb\xbf")) }
+
+func errBOM(rel string) error {
+	return fmt.Errorf("%s starts with a byte order mark, so its editor positions are not certain; save it without one and rename again", rel)
 }
 
 // errNotAWorkspaceSource marks a rename request the adapter answers with null:
@@ -158,7 +214,8 @@ var errNotAWorkspaceSource = fmt.Errorf("not a workspace source with a recognise
 // rename computes the rename plan for one identifier.
 //
 // It does not return a WorkspaceEdit and it does not apply anything. The
-// answer is the plan, so a caller can show it and a person can decide.
+// answer is the plan, so a caller can show it and a person can decide. Whether
+// it may be written is decided on a temporary copy, outside the Workspace.
 func (s *server) rename(params json.RawMessage) (any, error) {
 	plan, sources, err := s.computeRenamePlan(params)
 	if err != nil {
@@ -175,6 +232,13 @@ func (s *server) rename(params json.RawMessage) (any, error) {
 		To:       plan.To,
 		Complete: plan.Complete,
 		Limits:   plan.AuthorityLimits,
+	}
+	if !plan.Complete {
+		result.Refusal = "the plan is partial; read uncovered first"
+	} else if _, err := sourceedit.VerifyRename(s.workspace, plan); err != nil {
+		result.Refusal = err.Error()
+	} else {
+		result.Applicable = true
 	}
 	for _, occurrence := range plan.Occurrences {
 		result.Occurrences = append(result.Occurrences, s.renameOccurrenceView(sources[occurrence.ArtifactPath], occurrence))
@@ -199,9 +263,10 @@ func (s *server) rename(params json.RawMessage) (any, error) {
 // review). One read, one meaning.
 func (s *server) renameOccurrenceView(content []byte, occurrence sourceedit.RenameOccurrence) renameOccurrenceView {
 	view := renameOccurrenceView{
-		URI:  s.artifactURI(occurrence.ArtifactPath),
-		Text: occurrence.Text,
-		Role: string(occurrence.Role),
+		URI:         s.artifactURI(occurrence.ArtifactPath),
+		Text:        occurrence.Text,
+		Role:        string(occurrence.Role),
+		Replacement: occurrence.Replacement,
 	}
 	if content == nil {
 		return view

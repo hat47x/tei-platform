@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"tei/internal/applicationview"
@@ -33,6 +34,10 @@ type PostgresDataExecutor struct {
 	Store *saveunit.PostgresStore
 	// Saver は保存単位を実行する。nil なら Store から組み立てる。
 	Saver *saveunit.Saver
+	// FixedValues are attribute values the server binds, such as a declared
+	// transition target. A Capability need not declare them as inputs. They are
+	// deliberately not part of Request, so no caller can state them.
+	FixedValues map[core.CanonicalID]string
 }
 
 // Execute は要求された宣言効果を一つの保存単位として実DBへ適用する。
@@ -46,6 +51,9 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	}
 	if capability.Effect == nil {
 		return Result{}, fmt.Errorf("capability %s declares no effect", request.Capability)
+	}
+	if err := refuseUnboundTransition(e.World, request, e.FixedValues); err != nil {
+		return Result{}, err
 	}
 
 	plan, err := applicationview.BuildCommandPlan(e.World, request.Application, request.Pattern, request.Capability, request.Inputs)
@@ -65,9 +73,14 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	if err != nil {
 		return Result{}, err
 	}
-
+	if err := mergeFixedValues(e.World, capability.Effect, values, e.FixedValues); err != nil {
+		return Result{}, err
+	}
 	change, err := postgresEntityChange(e.World, capability.Effect, values)
 	if err != nil {
+		return Result{}, err
+	}
+	if err := applyPostgresExpectations(e.World, capability.Effect, change, request, nil); err != nil {
 		return Result{}, err
 	}
 
@@ -187,6 +200,86 @@ func candidateKeyAttributes(world ir.World, data core.CanonicalID) [][]core.Cano
 		}
 	}
 	return out
+}
+
+// refuseUnboundTransition refuses a Capability that a declared transition of
+// any application runs, unless the call states the source state and the executor
+// was bound to the target of exactly one transition of the request's application.
+// An entry that binds nothing (tei view, a run-plan) also applies no source
+// state and no guard, so it must not write a state the declaration would refuse.
+//
+// request.Application does not decide whether a transition governs the write:
+// the caller of an entry chooses it. It only says whose transition is bound.
+func refuseUnboundTransition(world ir.World, request Request, fixed map[core.CanonicalID]string) error {
+	var governed []core.CanonicalID
+	var matched []core.CanonicalID
+	for _, app := range world.Applications {
+		for _, pattern := range app.Patterns {
+			if pattern.Transition == nil || pattern.Capability != request.Capability {
+				continue
+			}
+			governed = append(governed, pattern.ID)
+			transition := pattern.Transition
+			from := request.ExpectedState[string(transition.Attribute)]
+			if app.ID == request.Application && transition.Attribute != "" && transition.To != "" &&
+				fixed[transition.Attribute] == transition.To && from != nil && *from == transition.From {
+				matched = append(matched, pattern.ID)
+			}
+		}
+	}
+	switch {
+	case len(governed) == 0:
+		return nil
+	case len(matched) == 1:
+		return nil
+	case len(matched) > 1:
+		return invalidExpectedInput("capability %s runs %d declared transitions of application %s with the stated source and bound target; the binding does not identify one operation", request.Capability, len(matched), request.Application)
+	default:
+		return invalidExpectedInput("capability %s runs a declared transition; this entry does not bind its source state and fixed target and cannot apply its guards", request.Capability)
+	}
+}
+
+// mergeFixedValues adds the server-bound values to the values the caller's
+// inputs resolved to. A value that cannot be written as stated is refused.
+func mergeFixedValues(world ir.World, effect *semantic.DataEffect, values, fixed map[core.CanonicalID]string) error {
+	if len(fixed) == 0 {
+		return nil
+	}
+	if effect.Kind != semantic.DataEffectUpdate {
+		return fmt.Errorf("fixed values apply only to an update of %s, not to %s", effect.Data, effect.Kind)
+	}
+	mapping, ok := persistenceMappingFor(world, effect.Data)
+	if !ok {
+		return fmt.Errorf("%s has no persistence mapping, so the effect has nowhere to be applied", effect.Data)
+	}
+	mapped := map[core.CanonicalID]bool{}
+	for _, column := range mapping.Columns {
+		mapped[column.Attribute] = true
+	}
+	mapped[mapping.VersionAttribute] = false
+	keyAttributes, err := keyAttributesFor(world, effect.Data, mapping)
+	if err != nil {
+		return err
+	}
+	for _, attribute := range keyAttributes {
+		mapped[attribute] = false
+	}
+	attributes := dataAttributes(world, effect.Data)
+	inputs := make([]applicationview.CommandPlanInput, 0, len(fixed))
+	for attribute, value := range fixed {
+		declared, ok := attributes[attribute]
+		if !ok || !mapped[attribute] {
+			return fmt.Errorf("%s cannot be a fixed value of %s: it must be a stored attribute other than the key and the row version", attribute, effect.Data)
+		}
+		if stated, ok := values[attribute]; ok && stated != value {
+			return fmt.Errorf("%s is fixed to %q and cannot also be written as %q", attribute, value, stated)
+		}
+		values[attribute] = value
+		inputs = append(inputs, applicationview.CommandPlanInput{
+			Name: string(attribute), Type: declared.TypeRef, Attribute: attribute, Value: value, Provided: true,
+		})
+	}
+	return checkValueDomains(world, applicationview.CommandPlan{Inputs: inputs})
 }
 
 // postgresAttributeValues は、解決済みの入力-plan を「属性→値」の形にする。
@@ -332,6 +425,137 @@ func postgresEntityChange(world ir.World, effect *semantic.DataEffect, values ma
 		Key:    saveunit.EncodeKey(parts...),
 		Fields: fields,
 	}, nil
+}
+
+// applyPostgresExpectations moves the caller's read-time preconditions onto the
+// save change, apart from the fields that request a new value. The existing
+// input namespace carries declarations as expected_version/expectedVersion and
+// expected:<attribute>; a typed Request may also state values and SQL NULL
+// where the pattern contract needs absence. Both sources are merged rather
+// than one silently winning. An expectation on a create or delete is refused,
+// as is an undeclared attribute.
+//
+// The mapping's declared version attribute is split out of expected state: its
+// value becomes ExpectedVersion and is advanced by the Store in the same UPDATE,
+// while ordinary expected values stay in ExpectedState and NULL expectations in
+// ExpectedNullState.
+func applyPostgresExpectations(world ir.World, effect *semantic.DataEffect, change *saveunit.EntityChange, request Request, declared map[core.CanonicalID]string) error {
+	if effect == nil {
+		return fmt.Errorf("the capability declares no effect")
+	}
+	hasExpectation := len(declared) > 0 || len(request.ExpectedState) > 0 || request.ExpectedVersion != nil
+	if change.Kind != saveunit.ChangeKindUpdate {
+		if hasExpectation {
+			return invalidExpectedInput("expected state or version applies only to an update, but the effect is %s", change.Kind)
+		}
+		return nil
+	}
+	mapping, ok := persistenceMappingFor(world, effect.Data)
+	if !ok {
+		return fmt.Errorf("%s has no persistence mapping, so the effect has nowhere to be applied", effect.Data)
+	}
+	attributes := dataAttributes(world, effect.Data)
+	expected := map[core.CanonicalID]string{}
+	expectedNull := map[core.CanonicalID]bool{}
+	setValue := func(attribute core.CanonicalID, value string) error {
+		if expectedNull[attribute] {
+			return invalidExpectedInput("%s expects %s to be both a value and NULL", effect.Data, attribute)
+		}
+		if previous, duplicate := expected[attribute]; duplicate && previous != value {
+			return invalidExpectedInput("expected state names %s more than once with different values", attribute)
+		}
+		expected[attribute] = value
+		return nil
+	}
+	setNull := func(attribute core.CanonicalID) error {
+		if _, named := expected[attribute]; named {
+			return invalidExpectedInput("%s expects %s to be both a value and NULL", effect.Data, attribute)
+		}
+		expectedNull[attribute] = true
+		return nil
+	}
+	for attribute, value := range declared {
+		if _, ok := attributes[attribute]; !ok {
+			return invalidExpectedInput("expected state names %s, which is not an attribute of %s", attribute, effect.Data)
+		}
+		if _, mapped := mappedColumnForAttribute(mapping, attribute); !mapped {
+			return invalidExpectedInput("expected state names %s, which the persistence mapping of %s does not store", attribute, effect.Data)
+		}
+		if err := setValue(attribute, value); err != nil {
+			return err
+		}
+	}
+	for name, value := range request.ExpectedState {
+		attribute, ok := expectedAttribute(attributes, name)
+		if !ok {
+			return invalidExpectedInput("expected state names %s, which is not an attribute of %s", name, effect.Data)
+		}
+		if _, mapped := mappedColumnForAttribute(mapping, attribute); !mapped {
+			return invalidExpectedInput("expected state names %s, which the persistence mapping of %s does not store", name, effect.Data)
+		}
+		if value == nil {
+			if err := setNull(attribute); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := setValue(attribute, *value); err != nil {
+			return err
+		}
+	}
+
+	versionAttribute := mapping.VersionAttribute
+	if versionAttribute != "" {
+		if expectedNull[versionAttribute] {
+			return invalidExpectedInput("%s declares %s as its version column; that required counter cannot be expected NULL", effect.Data, versionAttribute)
+		}
+		version, hasVersion := expected[versionAttribute]
+		if request.ExpectedVersion != nil {
+			if hasVersion && version != *request.ExpectedVersion {
+				return invalidExpectedInput("%s has two different business versions: %q and %q", effect.Data, version, *request.ExpectedVersion)
+			}
+			version = *request.ExpectedVersion
+			hasVersion = true
+		}
+		if !hasVersion {
+			return invalidExpectedInput("%s declares the version column %s, so an update must state the version it read", effect.Data, versionAttribute)
+		}
+		if column, mapped := mappedColumnForAttribute(mapping, versionAttribute); mapped && column.Storage == persistence.StorageInt64 {
+			if _, err := strconv.ParseInt(version, 10, 64); err != nil {
+				return invalidExpectedInput("business version %q is not an int64 counter for %s", version, effect.Data)
+			}
+		}
+		delete(expected, versionAttribute)
+		change.ExpectedVersion = &version
+	} else if request.ExpectedVersion != nil {
+		return invalidExpectedInput("%s declares no version column, so the expected version cannot be compared", effect.Data)
+	}
+	if len(expected) > 0 {
+		change.ExpectedState = expected
+	}
+	if len(expectedNull) > 0 {
+		change.ExpectedNullState = expectedNull
+	}
+	return nil
+}
+
+func mappedColumnForAttribute(mapping persistence.Mapping, attribute core.CanonicalID) (persistence.ColumnMapping, bool) {
+	for _, column := range mapping.Columns {
+		if column.Attribute == attribute {
+			return column, true
+		}
+	}
+	return persistence.ColumnMapping{}, false
+}
+
+// expectedAttribute resolves an expected-state key through either the complete
+// canonical ID or a unique local name. Two local matches are refused rather
+// than choosing one.
+func expectedAttribute(attributes map[core.CanonicalID]semantic.Attribute, name string) (core.CanonicalID, bool) {
+	if _, ok := attributes[core.CanonicalID(name)]; ok {
+		return core.CanonicalID(name), true
+	}
+	return localNameMatch(attributes, name)
 }
 
 // persistence.MappingFor は Data の永続化マッピングを一つ選ぶ。

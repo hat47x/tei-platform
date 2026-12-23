@@ -61,33 +61,33 @@ func runPlanExternalResolver(world ir.World, plan semantic.RunPlan, inputs runPl
 		return nil
 	}
 	if strings.TrimSpace(inputs.LookupBindingPath) == "" {
-		return failingExternalLookup("run-plan: -lookup-binding is required when -lookup-document is set")
+		return failingRunPlanLookup("run-plan: -lookup-binding is required when -lookup-document is set")
 	}
 	if strings.TrimSpace(inputs.LookupDocumentPath) == "" {
-		return failingExternalLookup("run-plan: -lookup-document is required when -lookup-binding is set")
+		return failingRunPlanLookup("run-plan: -lookup-document is required when -lookup-binding is set")
 	}
 	bindingBody, err := os.ReadFile(inputs.LookupBindingPath)
 	if err != nil {
-		return failingExternalLookup(fmt.Sprintf("run-plan: read -lookup-binding: %v", err))
+		return failingRunPlanLookup(fmt.Sprintf("run-plan: read -lookup-binding: %v", err))
 	}
 	binding, err := externalcall.ReadBinding(bindingBody)
 	if err != nil {
-		return failingExternalLookup(fmt.Sprintf("run-plan: -lookup-binding: %v", err))
+		return failingRunPlanLookup(fmt.Sprintf("run-plan: -lookup-binding: %v", err))
 	}
 	documentBody, err := os.ReadFile(inputs.LookupDocumentPath)
 	if err != nil {
-		return failingExternalLookup(fmt.Sprintf("run-plan: read -lookup-document: %v", err))
+		return failingRunPlanLookup(fmt.Sprintf("run-plan: read -lookup-document: %v", err))
 	}
 	contract, err := operations.ReadExternalContract(documentBody)
 	if err != nil {
-		return failingExternalLookup(fmt.Sprintf("run-plan: -lookup-document: %v", err))
+		return failingRunPlanLookup(fmt.Sprintf("run-plan: -lookup-document: %v", err))
 	}
 	if binding.Lookup == nil {
-		return failingExternalLookup("run-plan: -lookup-binding declares no lookup request; a plan lookup needs one")
+		return failingRunPlanLookup("run-plan: -lookup-binding declares no lookup request; a plan lookup needs one")
 	}
 	selector, err := runPlanLookupSelector(contract, inputs.LookupOperation)
 	if err != nil {
-		return failingExternalLookup(err.Error())
+		return failingRunPlanLookup(err.Error())
 	}
 	secret := ""
 	if binding.Credential != nil && binding.Credential.Scheme != "none" {
@@ -191,9 +191,9 @@ func (l externalLookup) Lookup(ctx context.Context, key string) (execution.Exter
 	return answer, nil
 }
 
-// failingExternalLookup returns a resolver that reports one cause instead of
+// failingRunPlanLookup returns a resolver that reports one cause instead of
 // answering. Every unresolved operation then blocks with that cause named.
-func failingExternalLookup(reason string) execution.StepResolver {
+func failingRunPlanLookup(reason string) execution.StepResolver {
 	return func(context.Context, core.CanonicalID) (execution.Resolution, error) {
 		return "", fmt.Errorf("%s", reason)
 	}

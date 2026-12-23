@@ -62,14 +62,15 @@
 | 型の変更 | contract | not-required | undetermined（拡大か縮小か未観測） |
 | 既定値の変更・削除 | contract | not-required | keeps |
 | 主キーの追加（既存表） | contract（`populate`でなく） | 既存行の件数で決める | keeps |
-| 主キーの置換・削除 | contract | — | keeps |
+| 主キーの置換（キーを広げる場合も含む） | contract | 既存行の件数で決める | keeps |
+| 主キーの削除 | contract | — | keeps |
 | 一意制約・外部キーの追加（既存表） | contract | 既存行の件数で決める | keeps |
 | 一意制約・外部キーの削除 | expand | not-required | keeps |
 | 制約名の変更 | expand（観測が古ければ undetermined） | not-required | keeps |
 | 索引の追加・削除・状態の修復 | expand | not-required | keeps |
 | 未知の種別 | undetermined | not-required | undetermined |
 
-**既存行の件数は、観測が無ければ`undetermined`にする。** 件数0は「観測して0だった」ときだけ0と読む。観測に失敗した理由は応答に残す。これは[意味の変更に伴う既存データの移行設計](SEMANTIC_CHANGE_DATA_EVOLUTION_DESIGN_2026-10.md)§2の「観測できない場合は`unresolved`とし、件数ゼロとはみなさない」を、実装の型で表したものである。
+**既存行の件数は、観測が無ければ`undetermined`にする。** 件数0は「観測して0だった」ときだけ0と読む。制約が比べる列の型を同じ差分が変えるときは、変更前の型で数えた0件を答えにせず`undetermined`にする（`varchar(7)`の`AB`と`AB `は、`char(7)`では等しい）。観測に失敗した理由は応答に残す。これは[意味の変更に伴う既存データの移行設計](SEMANTIC_CHANGE_DATA_EVOLUTION_DESIGN_2026-10.md)§2の「観測できない場合は`unresolved`とし、件数ゼロとはみなさない」を、実装の型で表したものである。
 
 ## 5. スキーマ変更とデータ移行：適用境界を二つに分ける
 

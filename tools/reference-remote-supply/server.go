@@ -44,6 +44,8 @@ type Inventory map[string]Item
 type Server struct {
 	token     string
 	inventory Inventory
+	// An explicitly provided disclosure is validated once, before serving.
+	requestFields *publishedFields
 	// identity is the supplier's own vocabulary: who answered, which revision
 	// of its offer, and until when the quotation holds. It rides in the result
 	// inquiry's body, whose shape the published document does not declare.
@@ -83,6 +85,18 @@ func NewServer(token string, inventory Inventory) *Server {
 		inventory: inventory,
 		received:  map[string]inquiryRecord{},
 	}
+}
+
+// newServerFromDisclosure prepares a supplier from an explicitly supplied
+// public document, without relying on the source checkout at request time.
+func newServerFromDisclosure(token string, inventory Inventory, document []byte) (*Server, error) {
+	fields, err := publishedRequestFields(document)
+	if err != nil {
+		return nil, err
+	}
+	supplier := NewServer(token, inventory)
+	supplier.requestFields = &fields
+	return supplier, nil
 }
 
 // Handler returns the HTTP handler implementing the published contract:
@@ -135,15 +149,18 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	// The published document decides the accepted shape, not this server's
-	// convenience: required fields, unknown fields and declared types are
-	// enforced from the disclosure the counterparty received.
-	fields, err := loadPublishedRequestFields()
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{
-			"code": "published-document-unreadable", "message": err.Error(),
-		})
-		return
+	// The disclosure supplies the required and allowed field names. The
+	// supplier's own inquiry decoder below checks the fields it consumes.
+	fields := s.requestFields
+	if fields == nil {
+		loaded, err := loadPublishedRequestFields()
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{
+				"code": "published-document-unreadable", "message": err.Error(),
+			})
+			return
+		}
+		fields = &loaded
 	}
 	for _, name := range fields.Required {
 		if _, present := body[name]; !present {
@@ -344,31 +361,46 @@ func publishedRequestFields(document []byte) (publishedFields, error) {
 			} `json:"schemas"`
 		} `json:"components"`
 		Paths map[string]map[string]struct {
-			Responses map[string]struct {
+			RequestBody struct {
 				Content map[string]struct {
 					Schema struct {
 						Ref string `json:"$ref"`
 					} `json:"schema"`
 				} `json:"content"`
-			} `json:"responses"`
+			} `json:"requestBody"`
 		} `json:"paths"`
 	}
 	if err := json.Unmarshal(document, &parsed); err != nil {
 		return publishedFields{}, fmt.Errorf("the published document is not JSON: %w", err)
 	}
-	var inputName string
-	for name := range parsed.Components.Schemas {
-		if strings.HasSuffix(name, "Input") {
-			inputName = name
-		}
+	const prefix = "#/components/schemas/"
+	ref := parsed.Paths["/supply/answers"]["post"].RequestBody.Content["application/json"].Schema.Ref
+	name, local := strings.CutPrefix(ref, prefix)
+	// This reference host implements the direct component references that the
+	// example derives. It does not resolve remote documents or nested pointers.
+	if !local || name == "" || strings.ContainsAny(name, "/~%") {
+		return publishedFields{}, fmt.Errorf("POST /supply/answers must reference a local JSON request schema component")
 	}
-	input, hasInput := parsed.Components.Schemas[inputName]
-	if !hasInput {
-		return publishedFields{}, fmt.Errorf("the published document declares no request schema")
+	input, hasInput := parsed.Components.Schemas[name]
+	if !hasInput || input.Properties == nil {
+		return publishedFields{}, fmt.Errorf("POST /supply/answers references a missing or unsupported request schema")
 	}
 	out := publishedFields{Required: input.Required, Types: map[string]string{}}
 	for name, property := range input.Properties {
 		out.Types[name] = property.Type
+	}
+	// The reference decoder is deliberately fixed. A changed disclosure is
+	// not permission to accept fields the supplier does not interpret.
+	if len(out.Types) != 3 || out.Types["inquiry_id"] != "string" ||
+		out.Types["item_code"] != "string" || out.Types["requested_quantity"] != "integer" {
+		return publishedFields{}, fmt.Errorf("POST /supply/answers request fields or types do not match the supplier decoder")
+	}
+	required := make(map[string]bool, len(out.Required))
+	for _, field := range out.Required {
+		required[field] = true
+	}
+	if len(out.Required) != 3 || !required["inquiry_id"] || !required["item_code"] || !required["requested_quantity"] {
+		return publishedFields{}, fmt.Errorf("POST /supply/answers required fields do not match the supplier decoder")
 	}
 	return out, nil
 }

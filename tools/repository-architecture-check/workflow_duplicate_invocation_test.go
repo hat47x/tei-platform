@@ -3,7 +3,6 @@ package architecturecheck
 import (
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 )
@@ -22,23 +21,21 @@ import (
 // CI log, and it presented as "the test is flaky" rather than "the workflow says
 // the same thing twice".
 //
-// This check reads the workflow files and reports a test that more than one
-// `-run` regex selects. It reads text, not results: it cannot tell whether the
-// test passed, only that it is asked for twice.
+// The test is identified by the package its command runs plus its name. Two
+// steps that run different packages may legitimately both name the same test
+// (the domain toolkits each have a TestTheSameInputProducesTheSameBytes), so a
+// name-only rule would report a duplicate that does not run twice. The pairing
+// rule lives in duplicateInvocations.
 
-// goTestInvocationRe finds `go test ... -run '...'` arguments on one line. A
-// command may continue past a trailing backslash, but the `-run` argument itself
-// sits on one line in every workflow this repository has, and a wrapped one
-// would simply not be counted here.
-var goTestInvocationRe = regexp.MustCompile(`go test[^\n]*?-run '([^']*)'`)
-
-// TestNoTestIsStartedByTwoInvocations fixes that a test is selected by at most
-// one `-run` in one workflow file.
+// TestNoTestIsStartedByTwoInvocations applies the pairing rule to each workflow
+// against the recorded shrink-only baseline.
 func TestNoTestIsStartedByTwoInvocations(t *testing.T) {
-	files, err := filepath.Glob(filepath.Join("..", "..", ".github", "workflows", "*"))
+	root := filepath.Join("..", "..")
+	files, err := filepath.Glob(filepath.Join(root, ".github", "workflows", "*"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	var measured []duplicateFinding
 	for _, path := range files {
 		name := filepath.Base(path)
 		if !strings.HasSuffix(name, ".yml") && !strings.HasSuffix(name, ".yaml") {
@@ -49,36 +46,84 @@ func TestNoTestIsStartedByTwoInvocations(t *testing.T) {
 			t.Fatal(err)
 		}
 		text := strings.ReplaceAll(string(body), "\r\n", "\n")
-
-		// Map each selected test name to the invocations that select it.
-		selectedBy := map[string][]int{}
-		for i, invocation := range goTestInvocationRe.FindAllStringSubmatch(text, -1) {
-			for _, name := range runNamesIn(invocation[1]) {
-				selectedBy[name] = append(selectedBy[name], i+1)
-			}
-		}
-		var duplicated []string
-		for testName, invocations := range selectedBy {
-			if len(invocations) > 1 {
-				duplicated = append(duplicated, testName)
-			}
-		}
-		if len(duplicated) == 0 {
-			continue
-		}
-		for _, testName := range duplicated {
-			t.Errorf("%s starts %s from %d -run expressions (%v); a test selected twice runs twice and doubles every receipt the job counts",
-				name, testName, len(selectedBy[testName]), selectedBy[testName])
-		}
+		measured = append(measured, measuredDuplicateFindings(text, name)...)
+	}
+	recorded, err := loadDuplicateBaseline(duplicateBaselinePath(root))
+	if err != nil {
+		t.Fatalf("read the duplicate baseline: %v", err)
+	}
+	extra, stale := compareDuplicateFindings(measured, recorded)
+	for _, f := range extra {
+		t.Errorf("%s starts %s in %s twice; a test selected twice runs twice and doubles every receipt the job counts (record it only if the duplicate is deliberate, or remove one invocation)", f.Workflow, f.Test, f.Package)
+	}
+	for _, f := range stale {
+		t.Errorf("%s now selects %s in %s once; the recorded duplicate is gone, so delete its baseline entry", f.Workflow, f.Test, f.Package)
+	}
+	if len(extra) == 0 && len(stale) == 0 && len(measured) != len(recorded) {
+		t.Fatalf("measured %d duplicates but recorded %d; the comparison is not keeping the two sets aligned", len(measured), len(recorded))
 	}
 }
 
-// runNamesIn returns the anchored test names inside one -run argument, in the
-// same way the existing checks read them.
-func runNamesIn(regex string) []string {
-	var out []string
-	for _, match := range runNameRe.FindAllStringSubmatch(regex, -1) {
-		out = append(out, match[1])
+// The same name in two packages is two different tests: each command runs one
+// package, so neither test runs twice.
+func TestDuplicateRuleAllowsTheSameNameInAnotherPackage(t *testing.T) {
+	text := strings.Join([]string{
+		"      - run: |",
+		"          go test ./tools/reference-solver-enumeration -run '^TestTheSameInputProducesTheSameBytes$' \\",
+		"            | tee -a \"$log\"",
+		"      - run: |",
+		"          go test ./tools/reference-doe-full-factorial -run '^TestTheSameInputProducesTheSameBytes$' \\",
+		"            | tee -a \"$log\"",
+	}, "\n")
+	if problems := duplicateInvocations(text); len(problems) != 0 {
+		t.Fatalf("two packages naming the same test were reported as duplicates: %v", problems)
 	}
-	return out
+}
+
+// The same package selecting the same test twice is the duplicate the guard
+// exists for, including when one command folds -run onto its first line.
+func TestDuplicateRuleReportsTheSamePackageTwice(t *testing.T) {
+	text := strings.Join([]string{
+		"      - run: |",
+		"          go test -count=1 -v -run '^TestDoubled$' ./internal/driver | tee -a \"$log\"",
+		"      - run: |",
+		"          go test -count=1 -v -run '^TestDoubled$|^TestOther$' \\",
+		"            ./internal/driver | tee -a \"$log\"",
+	}, "\n")
+	problems := duplicateInvocations(text)
+	if len(problems) != 1 || !strings.Contains(problems[0], "internal/driver TestDoubled") {
+		t.Fatalf("a test selected twice in one package was not reported: %v", problems)
+	}
+}
+
+// Whole-package runs overlapping selections are reported by wholePackageOverlaps
+// (not failed): removing such a step is a design decision for its owner.
+func TestWholePackageOverlapsAreReported(t *testing.T) {
+	text := strings.Join([]string{
+		"      - run: |",
+		"          go test -count=1 ./internal/driver | tee -a \"$log\"",
+		"      - run: |",
+		"          go test -count=1 -run '^TestDoubled$' ./internal/driver | tee -a \"$log\"",
+	}, "\n")
+	problems := wholePackageOverlaps(text)
+	if len(problems) != 1 || !strings.Contains(problems[0], "internal/driver selects") {
+		t.Fatalf("a whole-package run plus a selection was not reported: %v", problems)
+	}
+}
+
+// A command that appears only in a comment is prose, not an invocation; it must
+// neither count as a duplicate nor as a whole-package run.
+func TestCommentedCommandsAreNotInvocations(t *testing.T) {
+	text := strings.Join([]string{
+		"      - run: |",
+		"          # previously: go test -run '^TestDoubled$' ./internal/driver",
+		"          # previously: go test ./internal/driver",
+		"          go test -count=1 -run '^TestDoubled$' ./internal/driver | tee -a \"$log\"",
+	}, "\n")
+	if problems := duplicateInvocations(text); len(problems) != 0 {
+		t.Fatalf("a commented invocation was reported as a duplicate: %v", problems)
+	}
+	if problems := wholePackageOverlaps(text); len(problems) != 0 {
+		t.Fatalf("a commented invocation was reported as a whole-package run: %v", problems)
+	}
 }
