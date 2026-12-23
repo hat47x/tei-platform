@@ -448,7 +448,9 @@ func screenOperationFormsFor(row readerRow) []screenOperationForm {
 		complete := true
 		for _, field := range operation.Key {
 			value, fetched := row[field.Attribute]
-			if !fetched || value == nil {
+			// An empty key input is refused by the Host (KEY_INCOMPLETE); it
+			// does not identify the current row, so do not offer it as material.
+			if !fetched || value == nil || *value == "" {
 				complete = false
 				break
 			}
@@ -477,7 +479,9 @@ func screenOperationFormsFor(row readerRow) []screenOperationForm {
 		}
 		if operation.Versioned {
 			value, fetched := row[operation.VersionAttribute]
-			if !fetched || value == nil {
+			// The Host requires the displayed business version
+			// (PRECONDITION_REQUIRED); an empty cell is not a version to send.
+			if !fetched || value == nil || *value == "" {
 				continue
 			}
 			body["expectedVersion"] = *value
