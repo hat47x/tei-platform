@@ -298,12 +298,12 @@ func buildDeclaredUpdateWiring(
 	for _, input := range update.FixedInputs {
 		fixed[input.Attribute] = input.Value
 	}
-	scopeValues, err := declaredUpdateScopeValues(loaded.World, update, config.ScopeOrderID)
+	_, err = declaredUpdateScopeValues(loaded.World, update, config.ScopeOrderID)
 	if err != nil {
 		return nil, fmt.Errorf("bind the verified order scope to the declared update: %w", err)
 	}
 	executor := command.PostgresDataExecutor{
-		World: loaded.World, Store: store, FixedValues: fixed, ScopeValues: scopeValues,
+		World: loaded.World, Store: store, FixedValues: fixed,
 	}
 	invoker := command.Invoker{
 		World:        loaded.World,
