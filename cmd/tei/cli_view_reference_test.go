@@ -144,24 +144,28 @@ func TestSameReferenceKey(t *testing.T) {
 	noon := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
 	for _, c := range []struct {
 		storage   persistence.StorageType
+		physical  string
 		want, got any
 		same      bool
 	}{
-		{persistence.StorageVarchar, "C-1", "C-1", true},
-		{persistence.StorageVarchar, "C-1", "C-1    ", true}, // char(7)
-		{persistence.StorageVarchar, "C-1", "C-2", false},
-		{persistence.StorageVarchar, "7", "007", false},
-		{persistence.StorageVarchar, "c-1", "C-1", false},
-		{persistence.StorageVarchar, "C-1", nil, false},
-		{persistence.StorageInt64, int64(7), int64(7), true},
-		{persistence.StorageInt64, int64(7), int64(8), false},
-		{persistence.StorageDecimal, "1.5", "1.50", true},
-		{persistence.StorageDecimal, "1.5", "1.51", false},
-		{persistence.StorageDateTimeTZ, "2026-01-02T21:00:00+09:00", noon, true},
-		{persistence.StorageDateTimeTZ, "2026-01-02T21:00:00Z", noon, false},
-		{persistence.StorageBoolean, true, false, false},
+		{persistence.StorageVarchar, "", "C-1", "C-1", true},
+		{persistence.StorageVarchar, "BPCHAR", "C-1", "C-1    ", true}, // char(7)
+		{persistence.StorageVarchar, "VARCHAR", "C-1", "C-1 ", false},  // another key
+		{persistence.StorageVarchar, "UUID", "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11", "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11", true},
+		{persistence.StorageVarchar, "UUID", "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a12", "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11", false},
+		{persistence.StorageVarchar, "", "C-1", "C-2", false},
+		{persistence.StorageVarchar, "", "7", "007", false},
+		{persistence.StorageVarchar, "", "c-1", "C-1", false},
+		{persistence.StorageVarchar, "", "C-1", nil, false},
+		{persistence.StorageInt64, "", int64(7), int64(7), true},
+		{persistence.StorageInt64, "", int64(7), int64(8), false},
+		{persistence.StorageDecimal, "", "1.5", "1.50", true},
+		{persistence.StorageDecimal, "", "1.5", "1.51", false},
+		{persistence.StorageDateTimeTZ, "", "2026-01-02T21:00:00+09:00", noon, true},
+		{persistence.StorageDateTimeTZ, "", "2026-01-02T21:00:00Z", noon, false},
+		{persistence.StorageBoolean, "", true, false, false},
 	} {
-		if got := sameReferenceKey(c.storage, c.want, c.got); got != c.same {
+		if got := sameReferenceKey(c.storage, c.physical, c.want, c.got); got != c.same {
 			t.Errorf("%s: %#v against %#v = %v, want %v", c.storage, c.want, c.got, got, c.same)
 		}
 	}
@@ -264,6 +268,28 @@ func TestViewReferenceHonoursResultCardinalityOnRealPostgreSQL(t *testing.T) {
 	loaded = loadReferenceFixture(t, root)
 	if got, err := read("C-9"); err == nil || !strings.Contains(err.Error(), "not the selected key") {
 		t.Fatalf("a row of another key must not be returned: %+v err=%v", got, err)
+	}
+	// Whether a trailing blank belongs to the key depends on the column's own
+	// type, which the declared storage (varchar for all three) does not say.
+	for _, c := range []struct{ column, stored, input, want string }{
+		{"varchar", "C-7 ", "C-7", "not the selected key"},
+		{"varchar", "C-7 ", "C-7 ", ""},
+		{"char(8)", "C-7", "C-7", ""},
+		{"uuid", "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11", "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11", ""},
+	} {
+		for _, statement := range []string{
+			"DROP TABLE " + table,
+			"CREATE TABLE " + table + " (customer_id " + c.column + " PRIMARY KEY, name varchar NOT NULL, postal_code varchar, phone varchar, address_line1 varchar, address_line2 varchar)",
+			"INSERT INTO " + table + " (customer_id, name) VALUES ('" + c.stored + "', 'Hanako')",
+		} {
+			if _, err := db.ExecContext(ctx, statement); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := read(c.input)
+		if c.want == "" && (err != nil || got.RowCount != 1 || !got.Keys[0].MatchedInRow) || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%s holding %q read by %q: want %q, got %+v err=%v", c.column, c.stored, c.input, c.want, got, err)
+		}
 	}
 	// A database error is reported without its own text.
 	if _, err := db.ExecContext(ctx, "DROP TABLE "+table); err != nil {
