@@ -14,6 +14,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
+	sqlgenpostgres "tei/internal/database/sqlgen/postgres"
 	"tei/internal/detaildigest"
 	"tei/internal/failure"
 	"tei/internal/semantic"
@@ -500,11 +501,21 @@ func (t *PostgresTransaction) Rollback(_ context.Context) error {
 }
 
 // UnitOfWork returns the transaction factory a Saver uses with this store.
-func (s *PostgresStore) UnitOfWork() UnitOfWorkTx {
+func (s *PostgresStore) UnitOfWork() UnitOfWorkTx { return s.UnitOfWorkConfirmedBy(nil) }
+
+// UnitOfWorkConfirmedBy is UnitOfWork with a check that runs first in every
+// transaction it starts. A check error rolls back before anything is written.
+func (s *PostgresStore) UnitOfWorkConfirmedBy(confirm func(context.Context, *sql.Tx) error) UnitOfWorkTx {
 	return UnitOfWorkTx{Start: func(ctx context.Context) (Transaction, error) {
 		tx, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
 			return nil, err
+		}
+		if confirm != nil {
+			if err := confirm(ctx, tx); err != nil {
+				_ = tx.Rollback()
+				return nil, err
+			}
 		}
 		return &PostgresTransaction{tx: tx}, nil
 	}}
@@ -1813,6 +1824,12 @@ func classifyPostgresWriteError(err error, change EntityChange) error {
 			Cause:   &ReferenceFailure{Code: ReferenceRecordExists, Message: fmt.Sprintf("%s %s already exists", change.Data, change.Key)},
 			Message: err.Error(),
 		}
+	}
+	// Any other integrity constraint (class 23: a restricted delete, a missing
+	// parent, a check) refuses the change for the stored state, not for a fault.
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, "23") {
+		return &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: err.Error(), Cause: sqlgenpostgres.FailureOf(err)}
 	}
 	return &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: err.Error(), Cause: err}
 }
