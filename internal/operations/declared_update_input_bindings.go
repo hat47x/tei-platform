@@ -35,6 +35,7 @@ func updateScopeForCapabilityInputs(world ir.World, applicationID core.Canonical
 	for _, input := range capability.Inputs {
 		inputs[string(input.Name)] = true
 	}
+	bound := attributesBoundToInputs(world, applicationID, binding, inputs)
 	attributes := make([]core.CanonicalID, 0, len(scope.Attributes))
 	for _, attribute := range scope.Attributes {
 		if attribute == fixedTransition {
@@ -42,13 +43,40 @@ func updateScopeForCapabilityInputs(world ir.World, applicationID core.Canonical
 			continue
 		}
 		name, ok := localNameFor(attribute)
-		if ok && inputs[string(name)] {
+		if (ok && inputs[string(name)]) || bound[attribute] {
 			attributes = append(attributes, attribute)
 		}
 	}
 	narrowed := *scope
 	narrowed.Attributes = attributes
 	return &narrowed
+}
+
+// attributesBoundToInputs returns the attributes a command Pattern of the
+// application binds to one of the Capability's inputs, whatever the input's name.
+func attributesBoundToInputs(world ir.World, applicationID core.CanonicalID, capabilityID string, inputs map[string]bool) map[core.CanonicalID]bool {
+	bound := map[core.CanonicalID]bool{}
+	for _, app := range world.Applications {
+		if app.ID != applicationID {
+			continue
+		}
+		for _, pattern := range app.Patterns {
+			if pattern.Interaction == nil {
+				continue
+			}
+			for _, command := range pattern.Interaction.Commands {
+				if string(command.Capability) != capabilityID {
+					continue
+				}
+				for _, input := range command.Inputs {
+					if inputs[string(input.Name)] {
+						bound[input.Attribute] = true
+					}
+				}
+			}
+		}
+	}
+	return bound
 }
 
 // updatePatternDeclaresInputBindings reports whether any command Pattern in
@@ -173,7 +201,9 @@ func validateUpdateCapabilityInputs(world ir.World, operationID core.CanonicalID
 		}
 		bound, hasBinding := boundAttributes[name]
 		if !hasBinding {
-			return fmt.Errorf("operation %s: Capability %s input %s has no command input binding naming the attribute its request field must write", operationID, capabilityID, name)
+			// The Command resolves an unbound input by its attribute-local name,
+			// which is the request field's own attribute.
+			continue
 		}
 		if bound != attribute {
 			return fmt.Errorf("operation %s: Capability %s input %s is bound to attribute %s, but the request field named %s is attribute %s; refusing to write a different attribute", operationID, capabilityID, name, bound, name, attribute)
