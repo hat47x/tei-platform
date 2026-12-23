@@ -33,6 +33,16 @@ type PostgresDataExecutor struct {
 	Store *saveunit.PostgresStore
 	// Saver は保存単位を実行する。nil なら Store から組み立てる。
 	Saver *saveunit.Saver
+	// FixedValues are attribute values the server binds, such as a declared
+	// transition target. A Capability need not declare them as inputs. They are
+	// deliberately not part of Request, so no caller can state them.
+	FixedValues map[core.CanonicalID]string
+	// ScopeValues are stored support-column values the server binds from the
+	// verified business context. Their keys name relation source attributes
+	// declared by the target's RelationStorage mapping; they are not writable
+	// inputs and are compared in the same UPDATE as the row key, source state
+	// and business version. A caller cannot state them.
+	ScopeValues map[core.CanonicalID]string
 }
 
 // Execute は要求された宣言効果を一つの保存単位として実DBへ適用する。
@@ -46,6 +56,16 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	}
 	if capability.Effect == nil {
 		return Result{}, fmt.Errorf("capability %s declares no effect", request.Capability)
+	}
+	if len(e.ScopeValues) != 0 && e.Saver != nil {
+		// Scope values are enforced by the executor's own PostgreSQL save path.
+		// An explicitly configured Saver can hold another Store whose updates
+		// do not compare ExpectedState, so accepting this wiring could silently
+		// drop the verified business scope.
+		return Result{}, fmt.Errorf("scope expectations are not supported with a separately configured saveunit.Saver; use the executor's PostgreSQL store")
+	}
+	if err := refuseUnboundTransition(e.World, request, e.FixedValues); err != nil {
+		return Result{}, err
 	}
 
 	plan, err := applicationview.BuildCommandPlan(e.World, request.Application, request.Pattern, request.Capability, request.Inputs)
@@ -65,11 +85,17 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	if err != nil {
 		return Result{}, err
 	}
+	if err := mergeFixedValues(e.World, capability.Effect, values, e.FixedValues); err != nil {
+		return Result{}, err
+	}
 	change, err := postgresEntityChange(e.World, capability.Effect, values)
 	if err != nil {
 		return Result{}, err
 	}
 	if err := applyPostgresExpectations(e.World, capability.Effect, change, request, nil); err != nil {
+		return Result{}, err
+	}
+	if err := applyPostgresScopeValues(e.World, capability.Effect, change, e.ScopeValues); err != nil {
 		return Result{}, err
 	}
 
@@ -194,6 +220,82 @@ func candidateKeyAttributes(world ir.World, data core.CanonicalID) [][]core.Cano
 		}
 	}
 	return out
+}
+
+// refuseUnboundTransition refuses a Capability that a declared transition of
+// any application runs, unless the call states the source state and the executor
+// was bound to the target of exactly one transition of the request's application.
+// An entry that binds nothing (tei view, a run-plan) also applies no source
+// state and no guard, so it must not write a state the declaration would refuse.
+//
+// request.Application does not decide whether a transition governs the write:
+// the caller of an entry chooses it. It only says whose transition is bound.
+func refuseUnboundTransition(world ir.World, request Request, fixed map[core.CanonicalID]string) error {
+	var governed []core.CanonicalID
+	var matched []core.CanonicalID
+	for _, app := range world.Applications {
+		for _, pattern := range app.Patterns {
+			if pattern.Transition == nil || pattern.Capability != request.Capability {
+				continue
+			}
+			governed = append(governed, pattern.ID)
+			transition := pattern.Transition
+			from := request.ExpectedState[string(transition.Attribute)]
+			if app.ID == request.Application && transition.Attribute != "" && transition.To != "" &&
+				fixed[transition.Attribute] == transition.To && from != nil && *from == transition.From {
+				matched = append(matched, pattern.ID)
+			}
+		}
+	}
+	switch {
+	case len(governed) == 0:
+		return nil
+	case len(matched) == 1:
+		return nil
+	case len(matched) > 1:
+		return invalidExpectedInput("capability %s runs %d declared transitions of application %s with the stated source and bound target; the binding does not identify one operation", request.Capability, len(matched), request.Application)
+	default:
+		return invalidExpectedInput("capability %s runs a declared transition; this entry does not bind its source state and fixed target and cannot apply its guards", request.Capability)
+	}
+}
+
+// mergeFixedValues adds the server-bound values to the values the caller's
+// inputs resolved to. A value that cannot be written as stated is refused.
+func mergeFixedValues(world ir.World, effect *semantic.DataEffect, values, fixed map[core.CanonicalID]string) error {
+	if len(fixed) == 0 {
+		return nil
+	}
+	if effect.Kind != semantic.DataEffectUpdate {
+		return fmt.Errorf("fixed values apply only to an update of %s, not to %s", effect.Data, effect.Kind)
+	}
+	mapping, ok := persistenceMappingFor(world, effect.Data)
+	if !ok {
+		return fmt.Errorf("%s has no persistence mapping, so the effect has nowhere to be applied", effect.Data)
+	}
+	mapped := map[core.CanonicalID]bool{}
+	for _, column := range mapping.Columns {
+		mapped[column.Attribute] = true
+	}
+	mapped[mapping.VersionAttribute] = false
+	for _, attribute := range keyAttributesFor(world, effect.Data, mapping) {
+		mapped[attribute] = false
+	}
+	attributes := dataAttributes(world, effect.Data)
+	inputs := make([]applicationview.CommandPlanInput, 0, len(fixed))
+	for attribute, value := range fixed {
+		declared, ok := attributes[attribute]
+		if !ok || !mapped[attribute] {
+			return fmt.Errorf("%s cannot be a fixed value of %s: it must be a stored attribute other than the key and the row version", attribute, effect.Data)
+		}
+		if stated, ok := values[attribute]; ok && stated != value {
+			return fmt.Errorf("%s is fixed to %q and cannot also be written as %q", attribute, value, stated)
+		}
+		values[attribute] = value
+		inputs = append(inputs, applicationview.CommandPlanInput{
+			Name: string(attribute), Type: declared.TypeRef, Attribute: attribute, Value: value, Provided: true,
+		})
+	}
+	return checkValueDomains(world, applicationview.CommandPlan{Inputs: inputs})
 }
 
 // postgresAttributeValues は、解決済みの入力-plan を「属性→値」の形にする。
@@ -446,6 +548,56 @@ func applyPostgresExpectations(world ir.World, effect *semantic.DataEffect, chan
 	}
 	if len(expectedNull) > 0 {
 		change.ExpectedNullState = expectedNull
+	}
+	return nil
+}
+
+// applyPostgresScopeValues adds the server's business-context expectations to
+// the same EntityChange. A relation source attribute is not a semantic attribute
+// of the target and is therefore not a client expected-state name; it is
+// resolved through the target mapping's RelationStorage when the UPDATE is
+// built. Calling this after applyPostgresExpectations leaves that boundary's
+// validation of caller-supplied attributes unchanged.
+func applyPostgresScopeValues(world ir.World, effect *semantic.DataEffect, change *saveunit.EntityChange, scope map[core.CanonicalID]string) error {
+	if len(scope) == 0 {
+		return nil
+	}
+	if change.Kind != saveunit.ChangeKindUpdate {
+		return invalidExpectedInput("scope expectations apply only to an update, but the effect is %s", change.Kind)
+	}
+	mapping, ok := persistenceMappingFor(world, effect.Data)
+	if !ok {
+		return invalidExpectedInput("%s has no persistence mapping for its scope expectations", effect.Data)
+	}
+	for attribute, value := range scope {
+		if _, mapped := mappedColumnForAttribute(mapping, attribute); mapped {
+			return invalidExpectedInput("%s maps scope attribute %s both as a normal column and as a relation storage component, so the UPDATE condition is ambiguous", effect.Data, attribute)
+		}
+		if change.ExpectedNullState[attribute] {
+			return invalidExpectedInput("%s expects scope attribute %s to be NULL and also to equal the verified business scope", effect.Data, attribute)
+		}
+		matches := 0
+		for _, storage := range mapping.RelationStorage {
+			for _, component := range storage.Components {
+				if component.SourceAttribute == attribute {
+					matches++
+				}
+			}
+		}
+		switch matches {
+		case 0:
+			return invalidExpectedInput("%s has no relation storage column for scope attribute %s", effect.Data, attribute)
+		case 1:
+		default:
+			return invalidExpectedInput("%s maps scope attribute %s to %d relation storage columns, so the condition is ambiguous", effect.Data, attribute, matches)
+		}
+		if change.ExpectedState == nil {
+			change.ExpectedState = map[core.CanonicalID]string{}
+		}
+		if prior, present := change.ExpectedState[attribute]; present && prior != value {
+			return invalidExpectedInput("%s expects scope attribute %s to be both %q and %q", effect.Data, attribute, prior, value)
+		}
+		change.ExpectedState[attribute] = value
 	}
 	return nil
 }
