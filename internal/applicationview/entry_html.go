@@ -2,6 +2,7 @@ package applicationview
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -84,7 +85,7 @@ func FillOf(item Item, value any, source string) Fill {
 	if item.Input == "number" && json.Unmarshal([]byte(fill.Value), &number) != nil {
 		return refused
 	}
-	if _, err := time.Parse(time.DateOnly, fill.Value); item.Input == "date" && err != nil {
+	if item.Input == "date" && !inputShows("date", fill.Value) {
 		return refused
 	}
 	if strings.Contains(fill.Value, "\r") {
@@ -111,8 +112,8 @@ func TypedFill(item Item, value string) Fill {
 }
 
 var (
-	htmlNumber        = regexp.MustCompile(`^-?([0-9]+|[0-9]*\.[0-9]+)([eE][-+]?[0-9]+)?$`)
-	htmlLocalDateTime = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,3})?)?$`)
+	htmlNumber = regexp.MustCompile(`^-?([0-9]+|[0-9]*\.[0-9]+)([eE][-+]?[0-9]+)?$`)
+	htmlMoment = regexp.MustCompile(`^([0-9]{4,})-([0-9]{2}-[0-9]{2})([T ]([0-9]{2}:[0-9]{2})(:[0-5][0-9](\.[0-9]{1,3})?)?)?$`)
 )
 
 // inputShows reports whether the browser keeps the text in an input of this type.
@@ -124,15 +125,19 @@ func inputShows(input, value string) bool {
 	case "number":
 		_, err := strconv.ParseFloat(value, 64)
 		return err == nil && htmlNumber.MatchString(value)
-	case "date":
-		_, err := time.Parse(time.DateOnly, value)
-		return err == nil
-	case "datetime-local":
-		if !htmlLocalDateTime.MatchString(value) {
+	case "date", "datetime-local":
+		parts := htmlMoment.FindStringSubmatch(value)
+		if parts == nil || (parts[3] == "") != (input == "date") {
 			return false
 		}
-		_, err := time.Parse("2006-01-02T15:04", strings.Replace(value[:16], " ", "T", 1))
-		return err == nil && (len(value) == 16 || value[17] < '6')
+		// shortcut: the browser's calendar ends within the year 275760, which is refused as a whole.
+		year, err := strconv.Atoi(parts[1])
+		if err != nil || year < 1 || year >= 275760 {
+			return false
+		}
+		// time.Parse reads a year of four digits; the calendar repeats every 400 years.
+		_, err = time.Parse("2006-01-02 15:04", fmt.Sprintf("%d-%s %s", 2000+year%400, parts[2], cmp.Or(parts[4], "00:00")))
+		return err == nil
 	case "checkbox":
 		return value == "true" || value == "false"
 	}

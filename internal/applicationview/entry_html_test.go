@@ -20,7 +20,8 @@ func TestFillOfKeepsTheValueOrSaysWhyNot(t *testing.T) {
 		"line break":         {item: Item{Input: "text"}, value: "a\nb", want: Fill{Value: "a\nb", Multiline: true}},
 		"carriage return":    {item: Item{Input: "text"}, value: "a\r\nb", refused: true},
 		"not a number":       {item: Item{Input: "number"}, value: "NaN", refused: true},
-		"far date":           {item: Item{Input: "date"}, value: day.AddDate(9000, 0, 0), refused: true},
+		"far date":           {item: Item{Input: "date"}, value: day.AddDate(9000, 0, 0), want: Fill{Value: "11026-01-02"}},
+		"year zero":          {item: Item{Input: "date"}, value: day.AddDate(-2026, 0, 0), refused: true},
 		"integer":            {item: Item{Input: "number"}, value: int64(0), want: Fill{Value: "0"}},
 		"decimal text":       {item: Item{Input: "number"}, value: "12.30", want: Fill{Value: "12.30"}},
 		"date":               {item: Item{Input: "date"}, value: day, want: Fill{Value: "2026-01-02"}},
@@ -48,8 +49,8 @@ func TestTypedFillSaysWhenTheInputCannotShowTheValue(t *testing.T) {
 	for input, values := range map[string]struct{ shown, dropped []string }{
 		"text":           {shown: []string{"", " a ", "abc"}},
 		"number":         {shown: []string{"", "007", "-12.50", ".5", "1e3"}, dropped: []string{"abc", "+5", "5.", " 7", "NaN", "0x10", "1_000", "1e999"}},
-		"date":           {shown: []string{"", "2026-01-02"}, dropped: []string{"2026-02-30", "2026/01/02", "0044-03-15 BC"}},
-		"datetime-local": {shown: []string{"", "2026-01-02T03:04", "2026-01-02 03:04:05.5"}, dropped: []string{"2026-01-02", "x", "2026-01-02T25:04", "2026-01-02T03:04:60", "2026-01-02T03:04:05Z", "2024-05-05 05:05:05+05:30"}},
+		"date":           {shown: []string{"", "2026-01-02", "0001-01-01", "2000-02-29", "02026-01-01", "10000-02-29", "99999-12-31"}, dropped: []string{"0000-01-01", "1900-02-29", "300000-01-01", "2026-02-30", "2026/01/02", "0044-03-15 BC"}},
+		"datetime-local": {shown: []string{"", "2026-01-02T03:04", "2026-01-02 03:04:05.5", "10000-01-02T03:04"}, dropped: []string{"0000-01-02T03:04", "2026-01-02T03:04:05.1234", "2026-01-02", "x", "2026-01-02T25:04", "2026-01-02T03:04:60", "2026-01-02T03:04:05Z", "2024-05-05 05:05:05+05:30"}},
 		"checkbox":       {shown: []string{"", "true", "false"}, dropped: []string{"1", "TRUE", "yes"}},
 	} {
 		check := func(value string, shown bool) {

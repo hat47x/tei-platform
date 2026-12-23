@@ -178,6 +178,10 @@ func TestLookupProposalPageNeedsTheWholeKey(t *testing.T) {
 		!strings.Contains(err.Error(), "sale.order.branch_no") || page.Len() != 0 {
 		t.Fatalf("a key part missing from the page was dropped: err=%v page=%s", err, page.String())
 	}
+	// The browser drops a line break from the read-only key and would submit another key.
+	if _, err := writeLookupProposalHTML(&page, world, proposal, map[string]string{"sale.order.customer_id": "C\n1"}, nil); err == nil || page.Len() != 0 {
+		t.Fatalf("a key the page cannot hold was shown: err=%v page=%s", err, page.String())
+	}
 }
 
 // checkLookupProposalOnRealPostgreSQL runs inside the reference read's real
