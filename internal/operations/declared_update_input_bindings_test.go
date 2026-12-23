@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"tei/internal/application"
+	"tei/internal/core"
 	"tei/internal/ir"
 	"tei/internal/semantic"
 )
@@ -124,5 +125,43 @@ func TestDeclaredUpdateRefusesCapabilityInputOutsideItsRequestFields(t *testing.
 	_, err := DeriveDeclaredUpdate(world, "order_entry", "order_entry.update.sales.order")
 	if err == nil || !strings.Contains(err.Error(), "Capability sales.order.approve input extra is not a Key or client-mutable field") {
 		t.Fatalf("Capability input outside the request fields was not refused: %v", err)
+	}
+}
+
+// The Command runs the record Pattern, so its binding decides the column that
+// is written even when the http-api Pattern states the right one.
+func TestDeclaredUpdateRefusesAMisboundRecordPatternBehindACorrectRoute(t *testing.T) {
+	for _, tc := range []struct{ memo, refusal string }{
+		{memo: "sales.order.memo"},
+		{memo: "sales.order.status", refusal: "input memo is bound to attribute sales.order.status"},
+	} {
+		world := alignedUpdateInputBindingWorld()
+		changed := 0
+		for i := range world.Applications[0].Patterns {
+			pattern := &world.Applications[0].Patterns[i]
+			if pattern.Kind != application.PatternRecord || pattern.Interaction == nil {
+				continue
+			}
+			for j := range pattern.Interaction.Commands {
+				if pattern.Interaction.Commands[j].Capability == "sales.order.approve" {
+					pattern.Interaction.Commands[j].Inputs = []application.CommandInputBinding{
+						{Name: "order_id", Attribute: "sales.order.order_id"},
+						{Name: "status", Attribute: "sales.order.status"},
+						{Name: "memo", Attribute: core.CanonicalID(tc.memo)},
+					}
+					changed++
+				}
+			}
+		}
+		if changed != 1 {
+			t.Fatalf("changed %d record Patterns, want 1", changed)
+		}
+		_, err := DeriveDeclaredUpdate(world, "order_entry", "order_entry.update.sales.order")
+		if tc.refusal == "" && err != nil {
+			t.Fatalf("a correctly bound record Pattern must derive: %v", err)
+		}
+		if tc.refusal != "" && (err == nil || !strings.Contains(err.Error(), tc.refusal)) {
+			t.Fatalf("a misbound record Pattern was not refused: %v", err)
+		}
 	}
 }

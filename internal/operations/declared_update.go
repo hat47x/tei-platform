@@ -187,15 +187,6 @@ func DeriveDeclaredUpdate(world ir.World, applicationID, operationID core.Canoni
 			return DeclaredUpdate{}, fmt.Errorf("operation %s: server-fixed input %s names attribute %s outside the writable scope", operationID, fixed.Name, fixed.Attribute)
 		}
 	}
-	propertyAttributes := map[string]core.CanonicalID{}
-	for name, property := range schema.Properties {
-		if property.Attribute != "" {
-			propertyAttributes[name] = core.CanonicalID(property.Attribute)
-		}
-	}
-	if err := validateUpdateCapabilityInputs(world, operationID, op.Binding, routeBasis(op.Basis, op.OverriddenBy), out, propertyAttributes); err != nil {
-		return DeclaredUpdate{}, err
-	}
 	if len(out.Mutable) == 0 && len(out.FixedInputs) == 0 {
 		return DeclaredUpdate{}, fmt.Errorf("operation %s exposes no changeable input", operationID)
 	}
@@ -207,6 +198,7 @@ func DeriveDeclaredUpdate(world ir.World, applicationID, operationID core.Canoni
 	// The record pattern the Command path runs: it carries the Capability as a
 	// command of the target Data.
 	var patterns []string
+	var bindings []application.CommandInputBinding
 	for _, app := range world.Applications {
 		if app.ID != applicationID {
 			continue
@@ -218,6 +210,7 @@ func DeriveDeclaredUpdate(world ir.World, applicationID, operationID core.Canoni
 			for _, command := range pattern.Interaction.Commands {
 				if string(command.Capability) == op.Binding {
 					patterns = append(patterns, string(pattern.ID))
+					bindings = command.Inputs
 				}
 			}
 		}
@@ -227,5 +220,17 @@ func DeriveDeclaredUpdate(world ir.World, applicationID, operationID core.Canoni
 		return DeclaredUpdate{}, fmt.Errorf("operation %s: want exactly one record pattern of %s running %s, found %v", operationID, op.Target, op.Binding, patterns)
 	}
 	out.Pattern = patterns[0]
+	propertyAttributes := map[string]core.CanonicalID{}
+	for name, property := range schema.Properties {
+		if property.Attribute != "" {
+			propertyAttributes[name] = core.CanonicalID(property.Attribute)
+		}
+	}
+	routeBindings := updateCommandInputBindings(world, op.Binding, routeBasis(op.Basis, op.OverriddenBy))
+	for _, inputs := range [][]application.CommandInputBinding{bindings, routeBindings} {
+		if err := validateUpdateCapabilityInputs(world, operationID, op.Binding, inputs, out, propertyAttributes); err != nil {
+			return DeclaredUpdate{}, err
+		}
+	}
 	return out, nil
 }
