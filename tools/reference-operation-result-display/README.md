@@ -93,6 +93,50 @@ answer. So the generated screen keeps the category, but shows the write as
 the refusal is decided from the request and the declaration alone. This Go boundary reads the
 answer to one request, so its `not-applied-confirmed` is unchanged.
 
+The generated screen observes this distinction in a real Chrome: a test HTTP
+hop reads the generated app's complete `200 applied` answer (so the Host has
+committed), then answers the browser `421 Misdirected Request` with
+`Connection: close`. Chromium's transport transparently retries the POST once;
+the page script still makes one POST fetch call. A Host
+`403 COMMAND_UNAUTHORIZED` on that retry reaches the page as `known-rejection`
+with write `not-established`; a Host `503 TARGET_PERMISSION_UNAVAILABLE` is
+mapped by the generated route to its `502 HOST_OUTCOME_UNKNOWN` and displayed
+as `outcome-unknown`. Neither says that the first attempt wrote nothing, and
+both refuse a resend. The test observes two POSTs at the HTTP hop, the two
+Host answers above, and the DB row written exactly once.
+
+When the separate GET after an applied answer succeeds and still carries the
+generated screen for the same complete key, the page shows that reread instead
+of leaving old values. With a selected row the fresh operation form's
+`data-target-key` must equal the submitted target; when the row has left the
+list, the fresh page's `.selected-missing` and search form's `selected` value
+must identify that same key. A matching page replaces the selected row/missing
+marker and table, keeps the confirmed result and its disabled submit, and
+updates the displayed version/values of every unedited operation form offered
+for that row. A form with a changed input keeps its old version and expected
+values, so the Host refuses it rather than silently overwriting the person's
+edit; an operation the fresh page no longer offers has its button disabled.
+If a newer operation for the same target has started, the older reread stays
+stale and changes neither display. A different screen/key or an unidentifiable
+page leaves the display alone and reports `confirmed-reread-failed`. No path
+turns either case into a resend. A row whose displayed key or business version
+is empty does not get an operation form: the Host requires a complete non-empty
+key (`KEY_INCOMPLETE`) and version (`PRECONDITION_REQUIRED`).
+
+The real generated multi-operation screen is exercised with two named
+operations on the same order-line key and row version. Each operation has its
+own route and form; the test holds both POST answers to reverse when the page
+receives them. When the newer-started conflict answer arrives first, the late
+older `applied` answer is `stale`, its later GET does not change the displayed
+row/version or the other operation, and the newer result remains current.
+When the older success finishes first, its successful reread updates the
+selected row and every unedited operation form to the new version; a later
+newer conflict result becomes current without reverting that display. A
+success whose reread GET is `503` stays `confirmed-reread-failed` when a later
+newer conflict arrives. Another complete key has its own ordering boundary,
+and re-selecting the same row loads a fresh page with both forms at the new
+version and no result or extra POST.
+
 `reread` is the caller's separate read observation. On `applied` with a failed
 read the write stays `applied-confirmed` and the existing display is
 `confirmed-reread-failed`; on `unknown` it stays `outcome-unknown` with
