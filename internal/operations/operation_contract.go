@@ -3,6 +3,7 @@ package operations
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"tei/internal/application"
 	"tei/internal/core"
@@ -31,15 +32,33 @@ type OperationContract struct {
 	// OverriddenBy names the declared Pattern that replaced the derived
 	// operation when origin is "overridden". It is copied from the surface so a
 	// consumer can find the authored route without reading the surface.
-	OverriddenBy string          `json:"overriddenBy,omitempty"`
-	Inputs       []ContractField `json:"inputs,omitempty"`
-	Outputs      []ContractField `json:"outputs,omitempty"`
-	BusinessKey  []ContractField `json:"businessKey,omitempty"`
-	Rules        []ContractRule  `json:"rules,omitempty"`
+	OverriddenBy string `json:"overriddenBy,omitempty"`
+	// Transition is the declared source state, fixed target state and additional
+	// validation rules of an explicit named action. It is copied from the
+	// operation surface; a named action without it does not receive a contract.
+	Transition *application.Transition `json:"transition,omitempty"`
+	// TransitionGuards and TransitionGuardReads are copied from the operation
+	// surface. The direct-read projection names the existing Operator signature
+	// and inputs; TransitionGuardReads is the sorted stored-attribute union to
+	// include in the SaveUnit expected-state condition. Neither is an
+	// executable verdict.
+	TransitionGuards     []semantic.RuleDirectReads `json:"transitionGuards,omitempty"`
+	TransitionGuardReads []core.CanonicalID         `json:"transitionGuardReads,omitempty"`
+	Inputs               []ContractField            `json:"inputs,omitempty"`
+	Outputs              []ContractField            `json:"outputs,omitempty"`
+	BusinessKey          []ContractField            `json:"businessKey,omitempty"`
+	Rules                []ContractRule             `json:"rules,omitempty"`
 	// UpdateScope is what an update may change. The surface derives none today,
 	// so the field is present with derived=false instead of absent (an absent
-	// field would read like "everything may change").
+	// field would read like "everything may change"). A transition's fixed
+	// state remains in this scope because the operation writes it, and is also
+	// named in FixedInputs so the caller's request does not offer it.
 	UpdateScope *UpdateScope `json:"updateScope,omitempty"`
+	// FixedInputs are the inputs bound by the server rather than supplied by
+	// the caller. They remain inside UpdateScope because the operation really
+	// writes them, but an API request must not offer a free caller value for
+	// them. A normal update has no FixedInputs.
+	FixedInputs []FixedInput `json:"fixedInputs,omitempty"`
 	// AttributeContract is the per-attribute half of this contract: for every
 	// attribute the operation takes or may change, the facets derived from the
 	// World (initial value, derivation, required, editable, selection range,
@@ -133,6 +152,15 @@ type UpdateScope struct {
 	Reason     string             `json:"reason,omitempty"`
 }
 
+// FixedInput binds one operation input to a value the declaration fixes. It is
+// distinct from the client's mutable inputs: the caller must not choose this
+// value and the generated request schema must not publish it as a property.
+type FixedInput struct {
+	Name      core.LocalName   `json:"name"`
+	Attribute core.CanonicalID `json:"attribute"`
+	Value     string           `json:"value"`
+}
+
 // ContractOutcome is one confirmed business result and its payload Data.
 type ContractOutcome struct {
 	Name    core.LocalName   `json:"name"`
@@ -162,17 +190,20 @@ func BuildOperationContract(world ir.World, applicationID, operationID core.Cano
 
 func contractForOperation(world ir.World, applicationID core.CanonicalID, operation Operation) (OperationContract, error) {
 	out := OperationContract{
-		SchemaVersion: OperationContractSchemaVersion,
-		Effect:        "read-only",
-		Operation:     operation.ID,
-		Kind:          operation.Kind,
-		Target:        operation.Target,
-		Origin:        operation.Origin,
-		OverriddenBy:  operation.OverriddenBy,
-		Concurrency:   operation.Concurrency,
-		Binding:       operation.Binding,
-		Autonomy:      operation.Autonomy,
-		Basis:         operation.Basis,
+		SchemaVersion:        OperationContractSchemaVersion,
+		Effect:               "read-only",
+		Operation:            operation.ID,
+		Kind:                 operation.Kind,
+		Target:               operation.Target,
+		Origin:               operation.Origin,
+		OverriddenBy:         operation.OverriddenBy,
+		Transition:           operation.Transition,
+		TransitionGuards:     operation.TransitionGuards,
+		TransitionGuardReads: operation.TransitionGuardReads,
+		Concurrency:          operation.Concurrency,
+		Binding:              operation.Binding,
+		Autonomy:             operation.Autonomy,
+		Basis:                operation.Basis,
 		AuthorityLimits: []string{
 			"contract-is-derived-from-the-same-world-as-the-surface",
 			contractAuthorityLimit,
@@ -209,6 +240,16 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 			Err: fmt.Errorf(
 				"operation %s has origin %q (basis %q); a standard-operation contract is derived only for an operation the derivation carries (origin derived or overridden). A declared-only operation is design intent: the operation surface keeps its declaration and gap, and an individual Query/Capability contract is a separate contract",
 				operation.ID, operation.Origin, operation.Basis,
+			),
+		}
+	}
+	if operation.Origin == "derived" && operation.Kind == "update" &&
+		strings.HasPrefix(operation.Basis, "declared:") && operation.Transition == nil {
+		return OperationContract{}, &ValidationFailure{
+			Stage: StageLoad,
+			Err: fmt.Errorf(
+				"operation %s is a declared named update action with no valid transition declaration; its source state, fixed target state and guard are missing, so no standard operation contract is derived",
+				operation.ID,
 			),
 		}
 	}
@@ -303,6 +344,52 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 	}
 	if operation.Kind == "update" {
 		out.UpdateScope = updateScopeFor(world, applicationID, data, mapping)
+	}
+	if operation.Transition != nil {
+		writable := false
+		if out.UpdateScope != nil && out.UpdateScope.Derived {
+			for _, attribute := range out.UpdateScope.Attributes {
+				if attribute == operation.Transition.Attribute {
+					writable = true
+					break
+				}
+			}
+		}
+		if !writable {
+			return OperationContract{}, &ValidationFailure{
+				Stage: StageLoad,
+				Err: fmt.Errorf(
+					"operation %s declares transition attribute %s, but the derived update scope does not make that attribute writable",
+					operation.ID, operation.Transition.Attribute,
+				),
+			}
+		}
+		name, ok := localNameFor(operation.Transition.Attribute)
+		if !ok {
+			return OperationContract{}, &ValidationFailure{
+				Stage: StageLoad,
+				Err: fmt.Errorf(
+					"operation %s declares transition attribute %s with no JSON input name",
+					operation.ID, operation.Transition.Attribute,
+				),
+			}
+		}
+		for _, key := range out.BusinessKey {
+			if key.Attribute == operation.Transition.Attribute {
+				return OperationContract{}, &ValidationFailure{
+					Stage: StageLoad,
+					Err: fmt.Errorf(
+						"operation %s binds transition attribute %s as a server-fixed input, but that attribute is also the business key the caller must identify",
+						operation.ID, operation.Transition.Attribute,
+					),
+				}
+			}
+		}
+		out.FixedInputs = append([]FixedInput{{
+			Name:      name,
+			Attribute: operation.Transition.Attribute,
+			Value:     operation.Transition.To,
+		}}, out.FixedInputs...)
 	}
 	if operation.Kind == "save_collection" {
 		out.DetailSet = detailSetFor(world, data, operation.Inputs, operation.Binding)
