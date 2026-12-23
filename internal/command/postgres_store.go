@@ -53,7 +53,7 @@ type PostgresDataExecutor struct {
 	// lock the permission rows it reads (FOR UPDATE) and must not commit. The
 	// denial covers this Execute only: an Executor that wraps this one and
 	// writes first must not pass it on as a denial.
-	ConfirmInTransaction func(context.Context, *sql.Tx) error
+	ConfirmInTransaction func(context.Context, *sql.Tx, Request) error
 }
 
 // Execute は要求された宣言効果を一つの保存単位として実DBへ適用する。
@@ -157,7 +157,7 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	if saver == nil {
 		saver = saveunit.NewSaver(
 			saveunit.WithStore(e.Store),
-			saveunit.WithUnitOfWork(e.Store.UnitOfWorkConfirmedBy(markRefusal(e.ConfirmInTransaction))),
+			saveunit.WithUnitOfWork(e.Store.UnitOfWorkConfirmedBy(markRefusal(e.ConfirmInTransaction, request))),
 			saveunit.WithWorld(WorldSemantics{World: e.World}),
 		)
 	}
@@ -939,12 +939,12 @@ type confirmRefusal struct{ denied *ExecutionError }
 func (r confirmRefusal) Error() string { return r.denied.Error() }
 func (r confirmRefusal) Unwrap() error { return r.denied }
 
-func markRefusal(confirm func(context.Context, *sql.Tx) error) func(context.Context, *sql.Tx) error {
+func markRefusal(confirm func(context.Context, *sql.Tx, Request) error, request Request) func(context.Context, *sql.Tx) error {
 	if confirm == nil {
 		return nil
 	}
 	return func(ctx context.Context, tx *sql.Tx) error {
-		err := confirm(ctx, tx)
+		err := confirm(ctx, tx, request)
 		var denied *ExecutionError
 		if errors.As(err, &denied) && denied.Code == "COMMAND_UNAUTHORIZED" {
 			return confirmRefusal{denied}

@@ -543,7 +543,7 @@ func TestGuardedShelfEmbeddedStartup(t *testing.T) {
 		rewriteDeclaredOperation(t, configPath, guardedShelfOperation, normalStartHostAction)
 		setShelfScope(t, configPath, scope)
 		_, err = buildDeclaredUpdateWiring(configPath, "order_entry", loaded, root,
-			legacyFixturePath(t, "users.json"), authzPath, db, nil, nil)
+			legacyFixturePath(t, "users.json"), authzPath, db, nil, nil, nil)
 		return err
 	}
 	if err := start(true, true, ""); err != nil {
@@ -576,7 +576,7 @@ func TestGuardedShelfEmbeddedAfterGuardReadHook(t *testing.T) {
 			if _, err := f.other.Exec(`update public.shelf_labels set recall_code = 'R-2' where label_code = 'SL-2'`); err != nil {
 				t.Error(err)
 			}
-		})
+		}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -806,7 +806,7 @@ select policy,enabled into v_policy,v_enabled from proposal_authority.authority 
 if not found then return false; end if; return v_enabled and v_policy=p_policy; end $$;`)
 	}
 	const revoke = `update proposal_authority.authority set policy=policy+1, enabled=false where subject='editor'`
-	confirm := func(ctx context.Context, tx *sql.Tx) error {
+	confirm := func(ctx context.Context, tx *sql.Tx, _ command.Request) error {
 		var allowed bool
 		if err := tx.QueryRowContext(ctx, `select proposal_authority.lock_authority('editor','order/1001',1)`).Scan(&allowed); err != nil {
 			return err

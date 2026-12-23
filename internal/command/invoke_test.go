@@ -125,7 +125,7 @@ func TestInvokeKeepsOnlyAnInTransactionDenialAsUnauthorized(t *testing.T) {
 	denial := &ExecutionError{Code: "COMMAND_UNAUTHORIZED", Message: "revoked"}
 	unknown := &ExecutionError{Code: "COMMAND_UNAUTHORIZED", Message: "revoked", EffectUnknown: true}
 	confirm := func(answer error) error {
-		return markRefusal(func(context.Context, *sql.Tx) error { return answer })(context.Background(), nil)
+		return markRefusal(func(context.Context, *sql.Tx, Request) error { return answer }, Request{})(context.Background(), nil)
 	}
 	for _, c := range []struct {
 		err  error
