@@ -111,6 +111,9 @@ type databaseClassification struct {
 var postgresSQLState = map[string]databaseClassification{
 	"23505": {"UNIQUE_VIOLATION", failure.BusinessRejection, false, false},
 	"23503": {"FOREIGN_KEY_VIOLATION", failure.BusinessRejection, false, false},
+	// PostgreSQL 18 reports a delete or update that RESTRICT refuses as 23001;
+	// earlier versions report it as 23503.
+	"23001": {"FOREIGN_KEY_VIOLATION", failure.BusinessRejection, false, false},
 	"23502": {"NOT_NULL_VIOLATION", failure.BusinessRejection, false, false},
 	"23514": {"CHECK_VIOLATION", failure.BusinessRejection, false, false},
 	"23P01": {"EXCLUSION_VIOLATION", failure.BusinessRejection, false, false},
