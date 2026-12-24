@@ -9,6 +9,7 @@ import (
 	"tei/internal/core"
 	"tei/internal/failure"
 	"tei/internal/ir"
+	"tei/internal/saveunit"
 	"tei/internal/semantic"
 )
 
@@ -504,6 +505,40 @@ func businessDateOf(plan applicationview.CommandPlan, period applicationview.Com
 	return ""
 }
 
+// provesNothingWritten reports whether a failed Execute left nothing written. It
+// asks which Executor failed, not what the error says: PostgresDataExecutor with
+// its own Saver writes one transaction, which has not reached COMMIT unless the
+// error says the effect is unknown. An Executor that wraps it may have written
+// first, and a replaced Saver may run hooks with outside effects.
+func (i Invoker) provesNothingWritten(err error) bool {
+	if EffectMayBeUnknown(err) {
+		return false
+	}
+	switch executor := i.Executor.(type) {
+	case PostgresDataExecutor:
+		return executor.Saver == nil
+	case ReferenceDataExecutor:
+		// It checks before it writes, and a refused delete restores the store.
+		return true
+	}
+	return false
+}
+
+// saveRefusalCode names the refusal a save returned for the stored state, or ""
+// when the failure is not one.
+func saveRefusalCode(err error) string {
+	var conflict *saveunit.ExpectedStateConflict
+	var save *saveunit.SaveError
+	var reference *ReferenceFailure
+	switch {
+	case errors.As(err, &conflict), errors.As(err, &save) && save.Code == "SAVE_DETAIL_DIGEST_CONFLICT":
+		return "COMMAND_RESOURCE_CONFLICT"
+	case errors.As(err, &reference), failure.IsBusinessRejection(err):
+		return "COMMAND_BUSINESS_DENIED"
+	}
+	return ""
+}
+
 func (i Invoker) execute(ctx context.Context, request Request, plan applicationview.CommandPlan) (Result, error) {
 	result, err := i.Executor.Execute(ctx, request)
 	if err != nil {
@@ -519,14 +554,34 @@ func (i Invoker) execute(ctx context.Context, request Request, plan applicationv
 				Cause:   err,
 			}
 		}
+		// What ConfirmInTransaction answered came before anything was
+		// written, so it stays that answer. An Executor's own
+		// COMMAND_UNAUTHORIZED proves no such thing: it may follow a write.
+		if i.provesNothingWritten(err) {
+			var refused confirmRefusal
+			if errors.As(err, &refused) {
+				return Result{}, refused.answer
+			}
+			if code := saveRefusalCode(err); code != "" {
+				return Result{}, &ExecutionError{Code: code, Message: err.Error(), Cause: err}
+			}
+		}
+		// The executor cannot do what the capability declares. Sending the same
+		// request again cannot help, and the request is not at fault.
+		var config *saveunit.ConfigError
+		if errors.As(err, &config) && !EffectMayBeUnknown(err) {
+			return Result{}, &ExecutionError{Code: "UNDECLARED_COMMAND_EFFECT", Message: err.Error(), Cause: err}
+		}
 		// A Provider that cannot tell whether its write landed reports an
 		// unknown effect. Preserve that marker across the boundary so the
-		// lifecycle does not record the call as a clean rejection.
+		// lifecycle does not record the call as a clean rejection. A refusal
+		// that reaches here came through an Executor that may have written
+		// first, so sending the same request again could write that twice.
 		return Result{}, &ExecutionError{
 			Code:          "COMMAND_EXECUTION_FAILED",
 			Message:       err.Error(),
 			Cause:         err,
-			EffectUnknown: EffectMayBeUnknown(err),
+			EffectUnknown: EffectMayBeUnknown(err) || saveRefusalCode(err) != "",
 		}
 	}
 	if result.Effect != nil {
