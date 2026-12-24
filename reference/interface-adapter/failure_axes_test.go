@@ -8,7 +8,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"tei/internal/command"
 	"tei/internal/failure"
@@ -215,6 +217,19 @@ func TestAnUnreadableHTTPAnswerIsNotARefusal(t *testing.T) {
 		{"gateway error page", "<html></html>", 502, lostAnswer},
 		{"gateway timeout, empty object", `{}`, 504, lostAnswer},
 		{"success written over an error status", `{"outcome":"submitted","revision":"rev-1"}`, 502, lostAnswer},
+		{"success and failure at once", `{"outcome":"submitted","revision":"rev-1","failure":{"code":"COMMAND_EXECUTION_FAILED"}}`, 400, lostAnswer},
+		{"outcome beside a failure", `{"outcome":"submitted","failure":{"code":"COMMAND_EXECUTION_FAILED"}}`, 400, lostAnswer},
+		{"revision beside a failure", `{"revision":"rev-1","failure":{"code":"COMMAND_EXECUTION_FAILED"}}`, 400, lostAnswer},
+		{"retryable failure under a gateway status", `{"failure":{"code":"COMMAND_EXECUTION_FAILED"}}`, 502, lostAnswer},
+		{"retryable failure under success", `{"failure":{"code":"COMMAND_EXECUTION_FAILED"}}`, 200, lostAnswer},
+		{"success under forbidden", `{"outcome":"submitted","revision":"rev-1"}`, 403, lostAnswer},
+		{"success cut short under forbidden", `{"outcome":"submitted","revi`, 403, lostAnswer},
+		{"success under created", `{"outcome":"submitted","revision":"rev-1"}`, 201, lostAnswer},
+		{"success on another revision", `{"outcome":"submitted","revision":"rev-2"}`, 200, lostAnswer},
+		{"success followed by more", `{"outcome":"submitted","revision":"rev-1"} {"failure":{"code":"FORBIDDEN"}}`, 200, lostAnswer},
+		{"success without an outcome", `{"revision":"rev-1"}`, 200, axes{}},
+		{"unknown effect under another status", `{"failure":{"code":"COMMAND_EFFECT_UNKNOWN"}}`, 400,
+			axes{"COMMAND_EFFECT_UNKNOWN", failure.TechnicalFailure, failure.LookupFirst, true}},
 		{"failure that names no reason", `{"failure":{"code":"COMMAND_FAILED"}}`, 400,
 			axes{"COMMAND_FAILED", failure.TechnicalFailure, failure.LookupFirst, true}},
 		{"session refused by the Host", "authentication required", 401, denied("UNAUTHENTICATED")},
@@ -305,7 +320,14 @@ func (e *panickingExecutor) Execute(context.Context, command.Request) (command.R
 }
 
 func TestAnUnreadableIPCAnswerIsNotSuccess(t *testing.T) {
-	for name, answer := range map[string]string{"not JSON": "oops", "says nothing": `{}`, "failure without a code": `{"failure":{}}`} {
+	for name, answer := range map[string]string{
+		"not JSON":                    "oops",
+		"says nothing":                `{}`,
+		"failure without a code":      `{"failure":{}}`,
+		"success and failure at once": `{"outcome":"submitted","revision":"rev-1","failure":{"code":"COMMAND_EXECUTION_FAILED"}}`,
+		"success on another revision": `{"outcome":"submitted","revision":"rev-2"}`,
+		"success followed by more":    `{"outcome":"submitted","revision":"rev-1"} x`,
+	} {
 		t.Run(name, func(t *testing.T) {
 			result, _ := answerOverIPC(t, answer)
 			if got := axesOf(result); got != lostAnswer || result.OK() {
@@ -313,6 +335,111 @@ func TestAnUnreadableIPCAnswerIsNotSuccess(t *testing.T) {
 			}
 		})
 	}
+}
+
+type slowExecutor struct {
+	runs    int
+	release chan struct{}
+}
+
+func (e *slowExecutor) Execute(context.Context, command.Request) (command.Result, error) {
+	e.runs++
+	if e.runs == 1 {
+		<-e.release
+		return command.Result{}, nil
+	}
+	return command.Result{}, errors.New("refused")
+}
+
+// The first answer comes after the caller stopped waiting. The next call on the
+// connection must not take it for its own.
+func TestALateIPCAnswerIsNotTheNextAnswer(t *testing.T) {
+	core, executor := testCore(), &slowExecutor{release: make(chan struct{})}
+	core.Invoker.Executor = executor
+	server := &IPCServer{Core: core, Principal: Principal{Subject: "user-1", Role: "editor"}}
+	// A real socket holds the late answer, which net.Pipe cannot do.
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if conn, err := listener.Accept(); err == nil {
+			_ = server.ServeConn(conn)
+		}
+	}()
+	client, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	adapter := IPCAdapter{Conn: client}
+	_ = client.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+	first, err := adapter.Execute(testRequest(testRevision))
+	if got := axesOf(first); err == nil || got != lostAnswer {
+		t.Fatalf("first call = %+v err=%v, want %+v and an error", got, err, lostAnswer)
+	}
+	close(executor.release)
+	_ = client.SetReadDeadline(time.Time{})
+	second, err := adapter.Execute(testRequest(testRevision))
+	if got := axesOf(second); err == nil || got != lostAnswer {
+		t.Fatalf("second call = %+v err=%v, want %+v and an error", got, err, lostAnswer)
+	}
+	_ = client.Close()
+	<-done
+}
+
+// An error never comes with a result that reads as success. A request refused
+// before any of it was sent did not run; one that broke off while it was sent is
+// left unknown, as over HTTP.
+func TestAFailedSendIsNotSuccess(t *testing.T) {
+	notSent := axes{"INVALID_REQUEST", failure.TechnicalFailure, failure.NotRetryable, false}
+	check := func(t *testing.T, result Result, err error, want axes) {
+		t.Helper()
+		if got := axesOf(result); err == nil || result.OK() || got != want {
+			t.Fatalf("got %+v ok=%v err=%v, want %+v and an error", got, result.OK(), err, want)
+		}
+	}
+	t.Run("ipc closed", func(t *testing.T) {
+		client, server := net.Pipe()
+		_ = server.Close()
+		result, err := IPCAdapter{Conn: client}.Execute(testRequest(testRevision))
+		check(t, result, err, lostAnswer)
+	})
+	t.Run("ipc sent in part", func(t *testing.T) {
+		client, server := net.Pipe()
+		defer server.Close()
+		go func() { _, _ = io.ReadFull(server, make([]byte, 10)) }()
+		_ = client.SetWriteDeadline(time.Now().Add(50 * time.Millisecond))
+		result, err := IPCAdapter{Conn: client}.Execute(testRequest(testRevision))
+		check(t, result, err, lostAnswer)
+		_ = client.SetWriteDeadline(time.Time{})
+		if _, err := client.Write([]byte("next")); !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatalf("the connection with half a request is still open: %v", err)
+		}
+	})
+	t.Run("ipc too large", func(t *testing.T) {
+		request := testRequest(testRevision)
+		request.Inputs = map[string]string{"order": strings.Repeat("x", maxIPCFrame)}
+		ipc, server := newIPC(t, Principal{Subject: "user-1", Role: "editor"})
+		result, err := ipc.Execute(request)
+		check(t, result, err, notSent)
+		if result, err = ipc.Execute(testRequest(testRevision)); err != nil || !result.OK() || server.Invocations() != 1 {
+			t.Fatalf("the connection was not usable after a request that was never sent: %+v err=%v", result, err)
+		}
+	})
+	t.Run("http bad address", func(t *testing.T) {
+		result, err := HTTPAdapter{URL: "://"}.Execute(context.Background(), testRequest(testRevision))
+		check(t, result, err, notSent)
+	})
+	t.Run("http no server", func(t *testing.T) {
+		server := httptest.NewServer(http.NotFoundHandler())
+		server.Close()
+		result, err := HTTPAdapter{URL: server.URL}.Execute(context.Background(), testRequest(testRevision))
+		check(t, result, err, lostAnswer)
+	})
 }
 
 // answerOverIPC sends one request to a peer that answers with the given frame.
