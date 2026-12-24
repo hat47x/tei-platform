@@ -23,11 +23,16 @@ import (
 // apply has something to run.
 func serverIdentityDefinition(t *testing.T, id string) migration.Definition {
 	t.Helper()
+	return schemaDefinition(t, id, `CREATE TABLE IF NOT EXISTS public.server_identity_probe (`+tableColumnFor(id)+`)`)
+}
+
+func schemaDefinition(t *testing.T, id, statement string) migration.Definition {
+	t.Helper()
 	src := `migration ` + id + ` {
     database sales_core
     recovery forward-fix
     schema sql postgres {
-        CREATE TABLE IF NOT EXISTS public.server_identity_probe (` + tableColumnFor(id) + `)
+        ` + statement + `
     }
 }`
 	definition, err := syntax.NewParser(src).ParseMigration()
@@ -132,7 +137,7 @@ func TestChangedServerIdentityIsRefused(t *testing.T) {
 
 // A history table from before the column existed is refused until its owner adds
 // the column. Its rows then carry no identity, which is skipped rather than
-// guessed at, and a role that does not own the table can apply the next version.
+// guessed at, and a role that may only add history can apply the next version.
 func TestUnknownServerIdentityIsNotCompared(t *testing.T) {
 	db := throwawayDB(t, realDSN(t))
 	if err := applyServerIdentity(t, db, serverIdentityDefinition(t, "20261212_205")); err != nil {
@@ -145,7 +150,7 @@ func TestUnknownServerIdentityIsNotCompared(t *testing.T) {
 		}
 	}
 	exec(`ALTER TABLE public.tei_migration_history DROP COLUMN server_identity`)
-	next := serverIdentityDefinition(t, "20261212_206")
+	next := schemaDefinition(t, "20261212_206", `ALTER TABLE public.server_identity_probe ADD COLUMN added text`)
 	if err := applyServerIdentity(t, db, next); err == nil || !strings.Contains(err.Error(), `column "server_identity" does not exist`) {
 		t.Fatalf("a history table without the column was not refused for it: %v", err)
 	}
@@ -154,7 +159,8 @@ func TestUnknownServerIdentityIsNotCompared(t *testing.T) {
 	role := fmt.Sprintf("tei_history_writer_%d", time.Now().UnixNano())
 	exec(`CREATE ROLE ` + role + ` LOGIN PASSWORD 'local_fixture_only'`)
 	t.Cleanup(func() { db.Exec(`DROP OWNED BY ` + role + `; DROP ROLE ` + role) })
-	exec(`GRANT USAGE, CREATE ON SCHEMA public TO ` + role)
+	exec(`GRANT USAGE ON SCHEMA public TO ` + role)
+	exec(`ALTER TABLE public.server_identity_probe OWNER TO ` + role)
 	exec(`GRANT SELECT, INSERT ON public.tei_migration_history TO ` + role)
 	u, err := url.Parse(realDSN(t))
 	if err != nil {
