@@ -511,8 +511,17 @@ func businessDateOf(plan applicationview.CommandPlan, period applicationview.Com
 // error says the effect is unknown. An Executor that wraps it may have written
 // first, and a replaced Saver may run hooks with outside effects.
 func (i Invoker) provesNothingWritten(err error) bool {
-	executor, direct := i.Executor.(PostgresDataExecutor)
-	return direct && executor.Saver == nil && !EffectMayBeUnknown(err)
+	if EffectMayBeUnknown(err) {
+		return false
+	}
+	switch executor := i.Executor.(type) {
+	case PostgresDataExecutor:
+		return executor.Saver == nil
+	case ReferenceDataExecutor:
+		// It checks before it writes, and a refused delete restores the store.
+		return true
+	}
+	return false
 }
 
 // saveRefusalCode names the refusal a save returned for the stored state, or ""
@@ -520,10 +529,11 @@ func (i Invoker) provesNothingWritten(err error) bool {
 func saveRefusalCode(err error) string {
 	var conflict *saveunit.ExpectedStateConflict
 	var save *saveunit.SaveError
+	var reference *ReferenceFailure
 	switch {
 	case errors.As(err, &conflict), errors.As(err, &save) && save.Code == "SAVE_DETAIL_DIGEST_CONFLICT":
 		return "COMMAND_RESOURCE_CONFLICT"
-	case failure.IsBusinessRejection(err):
+	case errors.As(err, &reference), failure.IsBusinessRejection(err):
 		return "COMMAND_BUSINESS_DENIED"
 	}
 	return ""
