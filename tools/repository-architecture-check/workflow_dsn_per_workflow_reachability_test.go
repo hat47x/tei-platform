@@ -335,6 +335,30 @@ func gatedTestsWithDSN(root string) ([]dsnGate, error) {
 	return gates, nil
 }
 
+// goTestDirRe captures the directory of `go test -C <dir>`, which runs a nested
+// module's package from the repository root. -C has to be the first flag.
+var goTestDirRe = regexp.MustCompile(`^(?:go test)?\s*-C ([A-Za-z0-9_\-][A-Za-z0-9_.\-/]*) `)
+
+// invocationPackages returns the package prefixes one `go test` command runs.
+func invocationPackages(chunk string) map[string]bool {
+	packages := map[string]bool{}
+	if dir := goTestDirRe.FindStringSubmatch(chunk); dir != nil {
+		// Only the form that runs the directory's own package is read: any other
+		// argument stays unseen, so its tests stay recorded as gaps.
+		if strings.HasSuffix(strings.TrimSpace(strings.SplitN(stripQuoted(chunk), "|", 2)[0]), " .") {
+			packages[strings.Trim(dir[1], "/")] = true
+		}
+		return packages
+	}
+	for _, target := range goTestTargetRe.FindAllStringSubmatch(chunk, -1) {
+		prefix := strings.Trim(strings.ReplaceAll(target[1], "...", ""), "./")
+		if prefix != "" {
+			packages[prefix] = true
+		}
+	}
+	return packages
+}
+
 // dsnWorkflows returns what each workflow sets and selects.
 func dsnWorkflows(root string) ([]dsnWorkflow, error) {
 	paths, globErr := filepath.Glob(filepath.Join(root, ".github", "workflows", "*.yml"))
@@ -357,15 +381,7 @@ func dsnWorkflows(root string) ([]dsnWorkflow, error) {
 		}
 		workflow := dsnWorkflow{Name: filepath.Base(path), DSNs: dsns}
 		for _, chunk := range goTestChunks(body) {
-			invocation := dsnInvocation{Packages: map[string]bool{}}
-			for _, target := range goTestTargetRe.FindAllStringSubmatch(chunk, -1) {
-				prefix := target[1]
-				prefix = strings.ReplaceAll(prefix, "...", "")
-				prefix = strings.Trim(prefix, "./")
-				if prefix != "" {
-					invocation.Packages[prefix] = true
-				}
-			}
+			invocation := dsnInvocation{Packages: invocationPackages(chunk)}
 			for _, patternText := range runListRe.FindAllStringSubmatch(chunk, -1) {
 				compiled, compileErr := regexp.Compile(patternText[1])
 				if compileErr != nil {
