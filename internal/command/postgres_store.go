@@ -450,8 +450,9 @@ func postgresEntityChange(world ir.World, effect *semantic.DataEffect, values ma
 // input namespace carries declarations as expected_version/expectedVersion and
 // expected:<attribute>; a typed Request may also state values and SQL NULL
 // where the pattern contract needs absence. Both sources are merged rather
-// than one silently winning. An expectation on a create or delete is refused,
-// as is an undeclared attribute.
+// than one silently winning. An expectation on a create is refused, as is an
+// undeclared attribute. An update or a delete of a Data whose mapping declares a
+// version column must state the version it read.
 //
 // The mapping's declared version attribute is split out of expected state: its
 // value becomes ExpectedVersion and is advanced by the Store in the same UPDATE,
@@ -462,9 +463,9 @@ func applyPostgresExpectations(world ir.World, effect *semantic.DataEffect, chan
 		return fmt.Errorf("the capability declares no effect")
 	}
 	hasExpectation := len(declared) > 0 || len(request.ExpectedState) > 0 || request.ExpectedVersion != nil
-	if change.Kind != saveunit.ChangeKindUpdate {
+	if change.Kind != saveunit.ChangeKindUpdate && change.Kind != saveunit.ChangeKindDelete {
 		if hasExpectation {
-			return invalidExpectedInput("expected state or version applies only to an update, but the effect is %s", change.Kind)
+			return invalidExpectedInput("expected state or version applies only to an update or a delete, but the effect is %s", change.Kind)
 		}
 		return nil
 	}
@@ -536,15 +537,17 @@ func applyPostgresExpectations(world ir.World, effect *semantic.DataEffect, chan
 			hasVersion = true
 		}
 		if !hasVersion {
-			return invalidExpectedInput("%s declares the version column %s, so an update must state the version it read", effect.Data, versionAttribute)
+			return invalidExpectedInput("%s declares the version column %s, so an update or a delete must state the version it read", effect.Data, versionAttribute)
 		}
-		if column, mapped := mappedColumnForAttribute(mapping, versionAttribute); mapped && column.Storage == persistence.StorageInt64 {
-			if _, err := strconv.ParseInt(version, 10, 64); err != nil {
-				return invalidExpectedInput("business version %q is not an int64 counter for %s", version, effect.Data)
+		if hasVersion {
+			if column, mapped := mappedColumnForAttribute(mapping, versionAttribute); mapped && column.Storage == persistence.StorageInt64 {
+				if _, err := strconv.ParseInt(version, 10, 64); err != nil {
+					return invalidExpectedInput("business version %q is not an int64 counter for %s", version, effect.Data)
+				}
 			}
+			delete(expected, versionAttribute)
+			change.ExpectedVersion = &version
 		}
-		delete(expected, versionAttribute)
-		change.ExpectedVersion = &version
 	} else if request.ExpectedVersion != nil {
 		return invalidExpectedInput("%s declares no version column, so the expected version cannot be compared", effect.Data)
 	}

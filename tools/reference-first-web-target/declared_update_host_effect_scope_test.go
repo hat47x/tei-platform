@@ -234,11 +234,19 @@ type scopeRaceAnswer struct {
 
 // A second transaction moves or replaces an in-scope line while the Host's save
 // is between its scope SELECT and its UPDATE. The window is held open with
-// PostgreSQL row locking. The candidate binds the verified order to the same
-// UPDATE condition, so neither an order change that leaves the business version
-// alone nor a delete of the line and re-create of the same key under another
-// order applies the save. Every expected row below was written by hand before
-// the first run.
+// PostgreSQL row locking.
+//
+// Test 1 and the guarded test's "scope-only change" subtest are the behavioral
+// evidence for the scope predicate in the same UPDATE. After the other
+// transaction commits, Test 1 still has the same key, mutable expected value
+// and version; the scope-only subtest additionally has the same source state
+// and NULL guard expectation. Only the order_id condition can reject those
+// writes. Test 5 replaces the row under another order; it checks that the save
+// does not overwrite the re-created row, but does not by itself prove that the
+// scope predicate is present. When the row an UPDATE is waiting for is deleted,
+// PostgreSQL reports zero updated rows even without an order_id condition. Test
+// 2 likewise has an independent version predicate. Every expected row below was
+// written by hand before the first run.
 func TestScopeRaceBetweenScopeSelectAndUpdate(t *testing.T) {
 	db := normalStartDB(t)
 	normalStartLineTables(t, db)
@@ -531,6 +539,9 @@ func TestScopeRaceBetweenScopeSelectAndUpdate(t *testing.T) {
 			t.Errorf("rows:\n got:\n%s\nwant:\n%s", after, want)
 		}
 	})
+	// This is an overwrite control, not isolated evidence of the scope
+	// condition: after the waited-on row is deleted, PostgreSQL returns zero
+	// affected rows for the UPDATE even if it does not compare order_id.
 	t.Run("5_deleted_and_recreated_under_another_order_with_the_same_version", func(t *testing.T) {
 		got := blocked(t, `with deleted as (
 			delete from public.order_lines where order_line_id = 3 returning *
@@ -870,6 +881,10 @@ func TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate(t *testing.T) {
 		return got, query
 	}
 
+	// Pin the SQL predicates as well as the outcomes: scope removal must fail
+	// this assertion in every subtest, even where another condition would also
+	// refuse the write. The scope-only change subtest is the behavioral
+	// counterexample that relies on the scope predicate alone.
 	checkConditions := func(t *testing.T, query string) {
 		t.Helper()
 		compact := strings.Join(strings.Fields(query), " ")
