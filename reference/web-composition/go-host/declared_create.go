@@ -72,6 +72,12 @@ func (h DeclaredCreateHandler) inputs(body map[string]json.RawMessage) (inputs m
 		if *value == "" && h.identifies(view.Commands[i].Effect.Data, input.Attribute) {
 			return nil, "KEY_INCOMPLETE", name + " identifies the row and is empty"
 		}
+		// A browser does not hold a read-only item, such as a reference, to required.
+		if *value == "" && slices.ContainsFunc(view.Items, func(item applicationview.Item) bool {
+			return item.Attribute == input.Attribute && item.Required
+		}) {
+			return nil, "INVALID_REQUEST", name + " is required and is empty"
+		}
 		inputs[input.Name], placed[name] = *value, true
 	}
 	for name := range body {
