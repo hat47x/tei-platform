@@ -323,30 +323,34 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		Inputs:        input.Inputs,
 		ExpectedState: guardExpected,
 	})
+	reply(invocationAnswer(err))
+}
+
+// invocationAnswer says what an Invoker result means to the caller.
+func invocationAnswer(err error) (int, DeclaredUpdateAnswer) {
 	var conflict *saveunit.ExpectedStateConflict
 	switch {
 	case err == nil:
-		reply(http.StatusOK, DeclaredUpdateAnswer{Status: "applied"})
+		return http.StatusOK, DeclaredUpdateAnswer{Status: "applied"}
 	case command.EffectMayBeUnknown(err):
-		reply(http.StatusBadGateway, DeclaredUpdateAnswer{Status: "unknown", Code: "COMMAND_EFFECT_UNKNOWN", Message: "the change may have been applied; read the row before deciding, do not resend"})
+		return http.StatusBadGateway, DeclaredUpdateAnswer{Status: "unknown", Code: "COMMAND_EFFECT_UNKNOWN", Message: "the change may have been applied; read the row before deciding, do not resend"}
 	case errors.As(err, &conflict):
-		reply(http.StatusConflict, DeclaredUpdateAnswer{Status: "rejected", Code: conflict.FailureCode(), Conflict: conflictKind(conflict)})
-	default:
-		code, message, _ := command.ReportedFailure(err)
-		status := http.StatusBadRequest
-		if code == "COMMAND_UNAUTHORIZED" {
-			// The authorizer's reason names the rule's action and resource, so
-			// it is not repeated to the caller.
-			status, message = http.StatusForbidden, "the subject is not authorized for this target"
-			if errors.Is(err, ErrTargetPermissionUnavailable) {
-				status, code, message = http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "the target permission could not be determined"
-			}
-		}
-		if code == "" {
-			code, message, status = "COMMAND_FAILED", err.Error(), http.StatusInternalServerError
-		}
-		reply(status, DeclaredUpdateAnswer{Status: "rejected", Code: code, Message: message})
+		return http.StatusConflict, DeclaredUpdateAnswer{Status: "rejected", Code: conflict.FailureCode(), Conflict: conflictKind(conflict)}
 	}
+	code, message, _ := command.ReportedFailure(err)
+	status := http.StatusBadRequest
+	if code == "COMMAND_UNAUTHORIZED" {
+		// The authorizer's reason names the rule's action and resource, so
+		// it is not repeated to the caller.
+		status, message = http.StatusForbidden, "the subject is not authorized for this target"
+		if errors.Is(err, ErrTargetPermissionUnavailable) {
+			status, code, message = http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "the target permission could not be determined"
+		}
+	}
+	if code == "" {
+		code, message, status = "COMMAND_FAILED", err.Error(), http.StatusInternalServerError
+	}
+	return status, DeclaredUpdateAnswer{Status: "rejected", Code: code, Message: message}
 }
 
 // RowVersionStale compares two row versions as the UPDATE does, so "01" is 1. A
