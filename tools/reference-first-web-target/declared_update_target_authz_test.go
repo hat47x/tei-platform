@@ -580,15 +580,15 @@ func TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates(t *testing.
 	}
 }
 
-// One normal Host start asks the same database permission twice: before the save
-// (hostEffect) and inside its transaction (confirmEffect). A revocation between
-// the two is refused for an order line and for a per-target key alike.
 type failingExecutor struct{ err error }
 
 func (e failingExecutor) Execute(context.Context, command.Request) (command.Result, error) {
 	return command.Result{}, e.err
 }
 
+// One normal Host start asks the same database permission twice: before the save
+// (hostEffect) and inside its transaction (confirmEffect). A revocation between
+// the two is refused for an order line and for a per-target key alike.
 func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 	db := normalStartDB(t)
 	root := shelfWorkspace(t, shelfShape{statusInput: true})
@@ -641,6 +641,7 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 	// check in the transaction decides nothing: the answer before this change.
 	var between func()
 	confirming := true
+	inCheck := "" // runs first in the check, to fail it
 	address := freeLoopbackAddress(t)
 	t.Setenv("TEI_WEB_READ_PG_DSN", os.Getenv("TEI_TEST_POSTGRES_DSN"))
 	ctx, cancel := context.WithCancel(context.Background())
@@ -657,6 +658,16 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 			confirmEffect: func(ctx context.Context, tx *sql.Tx, subjectID, resourceID string) error {
 				if !confirming {
 					return nil
+				}
+				if inCheck == "deadline" {
+					bounded, stop := context.WithTimeout(ctx, 300*time.Millisecond)
+					defer stop()
+					return ask(tx.QueryRowContext(bounded, question+` for update`, subjectID, resourceID))
+				}
+				if inCheck != "" {
+					if _, err := tx.ExecContext(ctx, inCheck); err != nil {
+						return err
+					}
 				}
 				return ask(tx.QueryRowContext(ctx, question+` for update`, subjectID, resourceID))
 			},
@@ -767,24 +778,31 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 				}
 			})
 		}
-		// A database fault is not a refusal, and its text stays in the Host's log.
+		// A database fault is not a refusal, its text stays in the Host's log, and
+		// only a fault at COMMIT leaves the effect unknown.
+		raise := func(code string) string { return `raise exception 'driver text' using errcode = '` + code + `';` }
+		const disconnect = `perform pg_terminate_backend(pg_backend_pid());`
 		for _, fault := range []struct {
-			name, install, restore string
-			status                 int
-			code                   string
+			name, where, body string
+			status            int
+			code, answer      string
 		}{
-			{"save fails", `create function public.fail_save() returns trigger language plpgsql as $$ begin raise exception 'driver text'; end $$;
-				create trigger fail_save before update on public.order_lines for each row execute function public.fail_save();
-				create trigger fail_save before update on public.shelf_labels for each row execute function public.fail_save()`,
-				`drop function public.fail_save() cascade`, http.StatusBadRequest, "COMMAND_EXECUTION_FAILED"},
-			{"constraint refuses", `create function public.fail_save() returns trigger language plpgsql as $$ begin raise exception 'driver text' using errcode = '23505'; end $$;
-				create trigger fail_save before update on public.order_lines for each row execute function public.fail_save();
-				create trigger fail_save before update on public.shelf_labels for each row execute function public.fail_save()`,
-				`drop function public.fail_save() cascade`, http.StatusBadRequest, "COMMAND_EXECUTION_FAILED"},
-			{"scope unreadable", `alter table public.order_lines rename column order_id to driver_text`,
-				`alter table public.order_lines rename column driver_text to order_id`, http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE"},
+			{"disconnected in the update", "update", disconnect, http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
+			{"serialization failure in the update", "update", raise("40001"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
+			{"deadlock in the update", "update", raise("40P01"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
+			{"lock timeout in the update", "update", raise("55P03"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
+			{"statement timeout in the update", "update", raise("57014"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
+			{"constraint in the update", "update", raise("23505"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
+			{"disconnected at commit", "commit", disconnect, http.StatusBadGateway, "COMMAND_EFFECT_UNKNOWN", "unknown"},
+			{"serialization failure at commit", "commit", raise("40001"), http.StatusBadGateway, "COMMAND_EFFECT_UNKNOWN", "unknown"},
+			{"disconnected in the check", "check", disconnect, http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "rejected"},
+			{"serialization failure in the check", "check", raise("40001"), http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "rejected"},
+			{"deadlock in the check", "check", raise("40P01"), http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "rejected"},
+			{"lock timeout in the check", "check", raise("55P03"), http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "rejected"},
+			{"deadline while the check waits for the row", "deadline", "", http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "rejected"},
+			{"scope unreadable", "scope", "", http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "rejected"},
 		} {
-			if path.name == "target" && fault.name == "scope unreadable" {
+			if path.name == "target" && fault.where == "scope" {
 				continue // a per-target update reads no order scope
 			}
 			t.Run(path.name+" "+fault.name, func(t *testing.T) {
@@ -793,15 +811,54 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 				exec(`create table if not exists public.effect_permission (subject text, resource text, enabled boolean not null, primary key (subject, resource))`)
 				exec(`delete from public.effect_permission; insert into public.effect_permission values ('subject-order-editor', 'order/1001', true), ('subject-order-editor', '` + shelfResource + `SL-1', true)`)
 				between, confirming = func() {}, true
-				exec(fault.install)
+				var release *sql.Tx
+				restore := `drop function if exists public.fail_save() cascade`
+				switch fault.where {
+				case "check":
+					inCheck = `do $$ begin ` + fault.body + ` end $$`
+				case "deadline":
+					holder, err := db.Begin()
+					if err != nil {
+						t.Fatal(err)
+					}
+					release = holder
+					between = func() {
+						if _, err := holder.Exec(`select 1 from public.effect_permission for update`); err != nil {
+							t.Error(err)
+						}
+					}
+					inCheck = "deadline"
+					restore = `select 1`
+				case "scope":
+					exec(`alter table public.order_lines rename column order_id to driver_text`)
+					restore = `alter table public.order_lines rename column driver_text to order_id`
+				default:
+					trigger, deferred := `create trigger fail_save before update on public.`, ``
+					if fault.where == "commit" {
+						trigger, deferred = `create constraint trigger fail_save after update on public.`, ` deferrable initially deferred`
+					}
+					exec(`create function public.fail_save() returns trigger language plpgsql as $$ begin ` + fault.body + ` return new; end $$`)
+					for _, table := range []string{"order_lines", "shelf_labels"} {
+						exec(trigger + table + deferred + ` for each row execute function public.fail_save()`)
+					}
+				}
 				got := send()
-				exec(fault.restore)
-				shelfRefused(t, fault.name, got, fault.status, fault.code)
+				inCheck, between = "", func() {}
+				if release != nil {
+					_ = release.Rollback()
+				}
+				exec(restore)
+				if got.status != fault.status || got.answer.Code != fault.code || got.answer.Status != fault.answer {
+					t.Errorf("status=%d body=%s, want %d %s %s", got.status, got.raw, fault.status, fault.code, fault.answer)
+				}
 				if strings.Contains(got.raw, "driver") || strings.Contains(got.raw, "SQLSTATE") {
 					t.Errorf("the driver's text reached the caller: %s", got.raw)
 				}
 				if row := path.row(); row != path.before {
 					t.Errorf("row %s, want %s", row, path.before)
+				}
+				if again := send(); again.status != http.StatusOK || path.row() != path.after {
+					t.Errorf("after the fault: status=%d body=%s row=%s", again.status, again.raw, path.row())
 				}
 			})
 		}
