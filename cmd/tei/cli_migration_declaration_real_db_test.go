@@ -223,6 +223,42 @@ func TestTheMigrationRoleFromObservationToAppliedDeclaration(t *testing.T) {
 		t.Fatalf("unexpected order rows or version history: %v", err)
 	}
 
+	// An existing database that already matches the declaration: plan-migration has
+	// no statement to write, so a data correction written by hand is its first
+	// version. It runs only with the observation it was written for.
+	if _, err := db.Exec("DROP TABLE public.tei_migration_history"); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.Command(cli, "db-introspect", "-provider", "postgres", "-dsn", dsn, "-database", "sales_core", "-snapshot-out", after).Run(); err != nil {
+		t.Fatalf("observe the existing database: %v", err)
+	}
+	basedOn := runCLI(t, cli, "migration-fingerprint", "-workspace", workspaceRoot, "-database", "sales_core", "-actual", after)
+	byHand := filepath.Join(versions, "20261224_001", "migration.tei")
+	if err := os.MkdirAll(filepath.Dir(byHand), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	correct := []string{"migration-apply", "-workspace", workspaceRoot, "-version", "20261224_001", "-instance", "sales_core.dev", "-apply", "-allow-destructive", "20261224_001"}
+	for _, step := range []struct{ name, line, before, refusal string }{
+		{"without based-on", "", "SELECT 1", "no migration history"},
+		{"after the schema changed", basedOn, "ALTER TABLE public.orders ADD COLUMN by_hand text", "the database changed since version"},
+		{"as observed", basedOn, "ALTER TABLE public.orders DROP COLUMN by_hand", ""},
+	} {
+		if _, err := db.Exec(step.before); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(byHand, []byte("migration 20261224_001 {\n    database sales_core\n    recovery forward-fix\n    "+step.line+"\n    data sql postgres {\n        UPDATE public.orders SET total_amount = 1 WHERE order_id = 1001;\n    }\n}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		output, err := exec.Command(cli, correct...).Output()
+		if (err == nil) != (step.refusal == "") || !bytes.Contains(output, []byte(step.refusal)) {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		var corrected, recorded bool
+		if err := db.QueryRow(`SELECT (SELECT total_amount = 1 FROM public.orders WHERE order_id = 1001), to_regclass('public.tei_migration_history') IS NOT NULL`).Scan(&corrected, &recorded); err != nil || corrected != (step.refusal == "") || recorded != corrected {
+			t.Fatalf("%s: corrected %v, recorded %v: %v", step.name, corrected, recorded, err)
+		}
+	}
+
 }
 
 // buildProductCLI builds the command under test, because the loop this test

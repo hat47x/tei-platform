@@ -2104,11 +2104,32 @@ func main() {
 		}
 	case "migration-fingerprint":
 		validateOrExit(w)
-		if *databaseID == "" || *migrationVersion == "" {
-			fmt.Fprintln(os.Stderr, "-database and -version are required")
+		if *databaseID == "" || (*migrationVersion == "") == (*actualPath == "") {
+			fmt.Fprintln(os.Stderr, "-database and one of -version or -actual are required")
 			os.Exit(2)
 		}
 		dbid := canonicalOrExit("database", *databaseID)
+		if *actualPath != "" {
+			// The line a version written by hand needs to start from this
+			// observation; plan-migration writes the same one (ADR-0049, decision 3).
+			managedDatabaseOrExit(w, dbid)
+			var actual physical.SchemaSnapshot
+			if err := decodeJSONFile(*actualPath, &actual); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			if actual.Database != dbid {
+				fmt.Fprintf(os.Stderr, "the observation is of database %q, not %q; observe it with db-introspect -database %s\n", actual.Database, dbid, dbid)
+				os.Exit(2)
+			}
+			basedOn, err := migration.ObservationFingerprint(actual)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			fmt.Printf("based-on %q\n", basedOn)
+			return
+		}
 		m, ok := findMigration(w, dbid, *migrationVersion)
 		if !ok {
 			fmt.Fprintf(os.Stderr, "unknown migration %s for database %s\n", *migrationVersion, dbid)

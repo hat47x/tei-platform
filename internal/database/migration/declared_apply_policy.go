@@ -56,7 +56,7 @@ func refuseTablesWithoutHistory(ctx context.Context, tx *sql.Tx, definition Defi
 	if !table.Valid {
 		return nil
 	}
-	return fmt.Errorf("%w: the database holds tables (such as %s) but no migration history for %s, and version %s has no based-on, so nothing shows that it was written for this database. Observe the database and write the version with plan-migration, which records based-on",
+	return fmt.Errorf("%w: the database holds tables (such as %s) but no migration history for %s, and version %s has no based-on, so nothing shows that it was written for this database. Observe the database and write the version with plan-migration, which records based-on, or add the line that migration-fingerprint -actual prints for that observation",
 		ErrDeclarationRefused, table.String, definition.Database, definition.ID)
 }
 
