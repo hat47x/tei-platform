@@ -75,10 +75,10 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	case guarded && request.DetailDigest == "":
 		return Result{}, invalidExpectedInput("capability %s declares detailGuard %q, which requires comparing a detail-set digest, but the request states none", request.Capability, capability.DetailGuard)
 	case guarded && (capability.Effect.Kind != semantic.DataEffectUpdate || len(request.Rows) != 0):
-		return Result{}, detailGuardUnsupported(fmt.Sprintf("capability %s declares detailGuard %q; the PostgreSQL executor compares it only for an update of the header alone", request.Capability, capability.DetailGuard))
+		return Result{}, saveunit.DetailDigestUnsupported(fmt.Sprintf("capability %s declares detailGuard %q; the PostgreSQL executor compares it only for an update of the header alone", request.Capability, capability.DetailGuard))
 	case guarded && e.Saver != nil:
 		// The comparison needs this executor's own READ COMMITTED transaction.
-		return Result{}, detailGuardUnsupported("detailGuard is not supported with a separately configured saveunit.Saver; use the executor's PostgreSQL store")
+		return Result{}, saveunit.DetailDigestUnsupported("detailGuard is not supported with a separately configured saveunit.Saver; use the executor's PostgreSQL store")
 	case !guarded && request.DetailDigest != "":
 		return Result{}, invalidExpectedInput("capability %s declares no detailGuard, so the stated detail-set digest would not be compared", request.Capability)
 	}
@@ -176,7 +176,7 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	if guarded {
 		relation, err := guardedDetailRelation(e.World, capability.Effect.Data)
 		if err != nil {
-			return Result{}, detailGuardUnsupported(err.Error())
+			return Result{}, saveunit.DetailDigestUnsupported(err.Error())
 		}
 		change.Relations = append(change.Relations, saveunit.RelationChange{
 			Relation: relation.ID, Target: relation.Target, Kind: saveunit.ChangeKindUpdate,
@@ -233,12 +233,6 @@ func findCapability(world ir.World, id core.CanonicalID) *semantic.Capability {
 		}
 	}
 	return nil
-}
-
-// detailGuardUnsupported is a declaration this executor cannot carry out: sending
-// the request again cannot help.
-func detailGuardUnsupported(message string) error {
-	return &saveunit.ConfigError{Code: "SAVE_PG_DETAIL_GUARD_UNSUPPORTED", Message: message}
 }
 
 func guardedDetailRelation(world ir.World, header core.CanonicalID) (semantic.Relation, error) {

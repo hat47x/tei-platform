@@ -119,3 +119,9 @@ func RefusedWith(err error, code string) bool {
 	}
 	return false
 }
+
+// DetailDigestUnsupported says that a declared guard cannot be carried out as
+// configured: sending the request again cannot help.
+func DetailDigestUnsupported(message string) error {
+	return &ConfigError{Code: "SAVE_DETAIL_DIGEST_UNSUPPORTED", Message: message}
+}
