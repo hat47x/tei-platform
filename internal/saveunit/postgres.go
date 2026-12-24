@@ -15,6 +15,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
+	sqlgenpostgres "tei/internal/database/sqlgen/postgres"
 	"tei/internal/detaildigest"
 	"tei/internal/failure"
 	"tei/internal/semantic"
@@ -491,12 +492,20 @@ func (t *PostgresTransaction) Rollback(_ context.Context) error {
 	return t.tx.Rollback()
 }
 
-// UnitOfWork returns the transaction factory a Saver uses with this store.
-func (s *PostgresStore) UnitOfWork() UnitOfWorkTx {
+// UnitOfWork returns the transaction factory a Saver uses with this store. Each
+// check runs first in every transaction it starts, and an error rolls back before
+// anything is written.
+func (s *PostgresStore) UnitOfWork(checks ...func(context.Context, *sql.Tx) error) UnitOfWorkTx {
 	return UnitOfWorkTx{Start: func(ctx context.Context) (Transaction, error) {
 		tx, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
 			return nil, err
+		}
+		for _, check := range checks {
+			if err := check(ctx, tx); err != nil {
+				_ = tx.Rollback()
+				return nil, err
+			}
 		}
 		return &PostgresTransaction{tx: tx}, nil
 	}}
@@ -529,7 +538,7 @@ func checkDefaultIsolation(row rowScanner) error {
 // at a higher level that statement would still see the rows from before the lock.
 // The connection's default is checked again because the pool can reconnect with
 // another one.
-func (s *PostgresStore) ReadCommittedUnitOfWork() UnitOfWorkTx {
+func (s *PostgresStore) ReadCommittedUnitOfWork(checks ...func(context.Context, *sql.Tx) error) UnitOfWorkTx {
 	return UnitOfWorkTx{Start: func(ctx context.Context) (Transaction, error) {
 		tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 		if err != nil {
@@ -538,6 +547,12 @@ func (s *PostgresStore) ReadCommittedUnitOfWork() UnitOfWorkTx {
 		if err := checkDefaultIsolation(tx.QueryRowContext(ctx, "SHOW default_transaction_isolation")); err != nil {
 			_ = tx.Rollback()
 			return nil, err
+		}
+		for _, check := range checks {
+			if err := check(ctx, tx); err != nil {
+				_ = tx.Rollback()
+				return nil, err
+			}
 		}
 		return &PostgresTransaction{tx: tx}, nil
 	}}
@@ -1762,9 +1777,9 @@ func (s *PostgresStore) keyConditionFromKey(data core.CanonicalID, key string, f
 }
 
 // classifyPostgresWriteError turns a database refusal into the failure contract.
-// A unique violation is the business refusal a caller can act on; every other
-// refusal (NOT NULL, check, foreign key, connection) is a technical failure of the
-// write and stays one.
+// A unique violation says the record exists; any other integrity constraint
+// refuses the change for the stored state. Both are business refusals. Everything
+// else (a value that does not fit, a lock, the connection) is a technical failure.
 //
 // The unique violation is recognised by its SQLSTATE (23505), not by the wording
 // of the message. The server localises the message, so matching an English
@@ -1779,6 +1794,16 @@ func classifyPostgresWriteError(err error, change EntityChange) error {
 			Code:    "SAVE_APPLY_FAILED",
 			Cause:   &ReferenceFailure{Code: ReferenceRecordExists, Message: fmt.Sprintf("%s %s already exists", change.Data, KeyText(change.Key))},
 			Message: err.Error(),
+		}
+	}
+	// Any other integrity constraint (class 23: a restricted delete, a missing
+	// parent, a check) refuses the change for the stored state, not for a fault.
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, "23") {
+		// A code the table does not name is read from the message, which may
+		// answer "unknown"; the statement failed, so keep it a failure.
+		if refused := sqlgenpostgres.FailureOf(err); failure.IsBusinessRejection(refused) {
+			return &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: err.Error(), Cause: refused}
 		}
 	}
 	return &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: err.Error(), Cause: err}

@@ -88,6 +88,15 @@ type webHostWiring struct {
 	// value written "%25" and "%2F". It runs no standard check when nil, and
 	// reports an error as TARGET_PERMISSION_UNAVAILABLE.
 	hostEffect func(ctx context.Context, subjectID, resourceID string) error
+	// confirmEffect asks the same question as hostEffect once more, first in the
+	// transaction that saves a declared update, so a permission revoked after
+	// hostEffect cannot reach the commit. It needs the permission in the same
+	// database: read it through tx and lock its row (FOR UPDATE), and make every
+	// revocation update or delete that row. Do not commit tx. nil checks nothing:
+	// a revocation after the decision then applies from the next request.
+	// It covers -declared-update-config routes only, not submitStore; the Host
+	// refuses to start when an already composed declared update would skip it.
+	confirmEffect func(ctx context.Context, tx *sql.Tx, subjectID, resourceID string) error
 	// submitStore makes the order_entry submit Command write real state.
 	submitStore orderSubmitStore
 	// browse replaces the fixed-row browse executor of the order_entry read
@@ -318,6 +327,10 @@ func runCombinedWebTargetWithHost(ctx context.Context, wiring webHostWiring, arg
 	default:
 		return fmt.Errorf("no scenario runner exists for Application %s (supported: order_entry, repair_intake)", appID)
 	}
+	if wiring.confirmEffect != nil && (len(declaredUpdateConfigs) == 0 || wiring.declaredUpdate != nil || len(wiring.declaredUpdates) != 0) {
+		// An already composed route would save without asking it.
+		return fmt.Errorf("confirmEffect applies only to -declared-update-config routes")
+	}
 	if len(declaredUpdateConfigs) > 0 {
 		// Per-target updates take only the embedding Host's hook, never the standard
 		// order permission; hostBoundEffect keeps "no write after the Host is gone".
@@ -335,7 +348,7 @@ func runCombinedWebTargetWithHost(ctx context.Context, wiring webHostWiring, arg
 		for _, configPath := range declaredUpdateConfigs {
 			declared, err := buildDeclaredUpdateWiring(
 				configPath, appID, loaded, *workspacePath, *legacyUsers, *legacyAuthz, wiring.readDatabase, commandEffect, nil,
-				hostBoundEffect(ctx, targetEffect),
+				wiring.confirmEffect, hostBoundEffect(ctx, targetEffect),
 			)
 			if err != nil {
 				return fmt.Errorf("DECLARED_UPDATE_CONFIG_INVALID: %w", err)
