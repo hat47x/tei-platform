@@ -1,0 +1,73 @@
+name: checks for 1221
+on:
+  push:
+    branches: [review/02-1221-20261224]
+permissions:
+  contents: read
+env:
+  MAIN: bf6cba1ffd9a79e02f41c4e761c6240add799a91
+  PAIR: ef2ad75bdf042bb0433557731f0708a2087f069d 803dd906a28b5608dd0125004b4570412a41ea53
+  REST: 567276068c502b6e145d66ec6d7c83be52d37488 2e6f94c8be7904a8c46e11ee5d0b988c33707019 d5c3d27c8c266e2ee5359e2f177bf46b90fff3b0
+jobs:
+  merged:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        tree: [pair, all]
+        part: [database, cmd-0, cmd-1, cmd-2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: bf6cba1ffd9a79e02f41c4e761c6240add799a91, fetch-depth: 0}
+      - name: merge
+        run: |
+          git config user.name x; git config user.email x@x
+          for h in $PAIR $([ ${{ matrix.tree }} = pair ] || echo $REST); do git fetch -q origin $h; git merge -q --no-edit $h || { git status --short | grep -E '^(U|.U|AA)'; exit 1; }; done
+          echo "tree $(git rev-parse HEAD^{tree})"
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: {go-version-file: go.mod}
+      - name: test
+        run: |
+          case ${{ matrix.part }} in
+          database) go build ./... && go vet ./internal/database/... ./cmd/tei && go test -count=1 ./internal/database/... ;;
+          *) n=${{ matrix.part }}; n=${n#cmd-}
+             R=$(go test -list . ./cmd/tei | grep '^Test' | awk -v n=$n 'NR%3==n' | paste -sd'|')
+             go test -count=1 -timeout 20m ./cmd/tei -run "^($R)\$" -json > out.json; c=$?
+             jq -r 'select(.Test and (.Action=="pass" or .Action=="fail" or .Action=="skip"))|.Action' out.json | sort | uniq -c
+             jq -r 'select(.Action=="fail" and .Test)|.Test' out.json; exit $c ;;
+          esac
+        shell: bash {0}
+  plans:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [names, 0/5, 1/5, 2/5, 3/5, 4/5]
+    services:
+      postgres:
+        image: postgres:17.4-alpine
+        env: {POSTGRES_PASSWORD: local_fixture_only}
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {path: review}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: bf6cba1ffd9a79e02f41c4e761c6240add799a91, path: src, fetch-depth: 0}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: {go-version-file: src/go.mod, cache-dependency-path: src/go.sum}
+      - name: run
+        env: {PGPASSWORD: local_fixture_only}
+        run: |
+          cd src; b() { git checkout -q $1; go build -o ../tei-$2 ./cmd/tei; }
+          b $MAIN main
+          if [ ${{ matrix.part }} = names ]; then
+            b 2e6f94c8be7904a8c46e11ee5d0b988c33707019 pr
+            git config user.name x; git config user.email x@x; git checkout -q $MAIN; for h in $PAIR $REST; do git merge -q --no-edit $h; done; go build -o ../tei-all ./cmd/tei
+            cd ..; python3 review/checks/names.py main=tei-main pr=tei-pr all=tei-all
+          else
+            b d5c3d27c8c266e2ee5359e2f177bf46b90fff3b0 new
+            cd ..; python3 review/checks/keys.py ./tei-main ./tei-new ${{ matrix.part }}
+          fi
