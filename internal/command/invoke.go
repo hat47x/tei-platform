@@ -103,6 +103,9 @@ type ExecutionError struct {
 	// ことを示す。Commit失敗やRollback失敗など、適用有無を確定できない場合に
 	// 立てる。Lifecycleはこの印を見てunknownとして記録し、再送を拒否する。
 	EffectUnknown bool
+	// LookupFirstは、原因がLookupFirstを求めていることを示す。確定済みで
+	// EffectUnknownがfalseでも、照会前の再送はできない。
+	LookupFirst bool
 }
 
 func (e *ExecutionError) Error() string { return e.Code + ": " + e.Message }
@@ -191,6 +194,9 @@ func (e *ExecutionError) Kind() failure.Kind {
 // Retryable reports whether the caller may safely retry the same operation
 // identity after this failure.
 func (e *ExecutionError) Retryable() failure.RetryPolicy {
+	if e.LookupFirst {
+		return failure.LookupFirst
+	}
 	base := failure.NotRetryable
 	switch e.Code {
 	case "COMMAND_NOT_DECLARED",
@@ -520,13 +526,16 @@ func (i Invoker) execute(ctx context.Context, request Request, plan applicationv
 			}
 		}
 		// A Provider that cannot tell whether its write landed reports an
-		// unknown effect. Preserve that marker across the boundary so the
-		// lifecycle does not record the call as a clean rejection.
+		// unknown effect. Preserve that marker, from anywhere in the cause
+		// chain, so the lifecycle does not record the call as a clean
+		// rejection and the caller does not resend blindly.
+		lookupFirst, effectUnknown := failure.RecoveryConstraints(err)
 		return Result{}, &ExecutionError{
 			Code:          "COMMAND_EXECUTION_FAILED",
 			Message:       err.Error(),
 			Cause:         err,
-			EffectUnknown: EffectMayBeUnknown(err),
+			EffectUnknown: effectUnknown,
+			LookupFirst:   lookupFirst,
 		}
 	}
 	if result.Effect != nil {

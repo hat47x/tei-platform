@@ -195,6 +195,10 @@ func TestPostDispatchContractErrorPreservesAdapterCallEvidence(t *testing.T) {
 			if calls != 1 {
 				t.Fatalf("post-dispatch result violation must remain a call=1 case, got %d", calls)
 			}
+			var rejected *capabilityinvoke.ResultRejectedError
+			if !errors.As(err, &rejected) {
+				t.Fatalf("post-dispatch violation is not told apart from a pre-dispatch refusal: %T %v", err, err)
+			}
 			if result.Capability != "" || result.Mode != "" || result.Outcome != "" || result.Payload != nil {
 				t.Fatalf("invalid result was returned as accepted business output: %#v", result)
 			}
@@ -246,6 +250,10 @@ func TestCancelledContextDoesNotDispatchCapabilityAdapter(t *testing.T) {
 	}
 	if calls != 0 {
 		t.Fatalf("cancelled request dispatched adapter %d times", calls)
+	}
+	var rejected *capabilityinvoke.ResultRejectedError
+	if errors.As(err, &rejected) {
+		t.Fatalf("a request that never reached the adapter was reported as dispatched: %v", err)
 	}
 	if result.Capability != "" || result.Mode != "" || result.Outcome != "" || result.Payload != nil {
 		t.Fatalf("cancelled request produced an invented business result: %#v", result)

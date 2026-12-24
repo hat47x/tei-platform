@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"tei/internal/core"
+	"tei/internal/failure"
 	"tei/internal/ir"
 	"tei/internal/operations"
 	"tei/internal/workspace"
@@ -109,6 +110,15 @@ func runCollectionSaveCommand(args []string, out io.Writer) (int, error) {
 
 	result, err := entry.Service().Invoke(context.Background(), application, core.CanonicalID(operation.Binding), input)
 	if err != nil {
+		// Unknown is not a refusal: exit 2 and the mark keep a caller from
+		// reading "nothing changed" and resending (#8350). Everything refused
+		// before the write carries no mark and stays a refusal.
+		if _, unknown := failure.RecoveryConstraints(err); unknown {
+			return writeCollectionSaveFailure(out, cliInspectionFailure{
+				Code: "COMMAND_EFFECT_UNKNOWN", Message: err.Error(),
+				Kind: string(failure.TechnicalFailure), Retryable: string(failure.LookupFirst), EffectUnknown: true,
+			}, 2)
+		}
 		return failCollectionSave(out, "COLLECTION_SAVE_FAILED", err.Error(), 1)
 	}
 	report := struct {
@@ -117,7 +127,7 @@ func runCollectionSaveCommand(args []string, out io.Writer) (int, error) {
 		Operation     string         `json:"operation"`
 		Capability    string         `json:"capability"`
 		Result        map[string]any `json:"result"`
-	}{SchemaVersion: "tei.cli.collection-save/v0", OK: true, Operation: operation.ID, Capability: operation.Binding}
+	}{SchemaVersion: "tei.cli.collection-save/v1", OK: true, Operation: operation.ID, Capability: operation.Binding}
 
 	// The business result is copied as it answered; the words are the
 	// declaration's, not this command's.
@@ -209,21 +219,19 @@ func normaliseValue(value any) (any, error) {
 
 // failCollectionSave writes the refusal envelope and returns the exit code.
 func failCollectionSave(out io.Writer, code, message string, exitCode int) (int, error) {
+	return writeCollectionSaveFailure(out, cliInspectionFailure{Code: code, Message: message}, exitCode)
+}
+
+func writeCollectionSaveFailure(out io.Writer, failed cliInspectionFailure, exitCode int) (int, error) {
 	report := struct {
-		SchemaVersion string           `json:"schemaVersion"`
-		OK            bool             `json:"ok"`
-		Error         *collectionServe `json:"error,omitempty"`
-	}{SchemaVersion: "tei.cli.collection-save/v0"}
-	report.Error = &collectionServe{Code: code, Message: message}
+		SchemaVersion string                `json:"schemaVersion"`
+		OK            bool                  `json:"ok"`
+		Error         *cliInspectionFailure `json:"error,omitempty"`
+	}{SchemaVersion: "tei.cli.collection-save/v1", Error: &failed}
 	encoder := json.NewEncoder(out)
 	encoder.SetEscapeHTML(false)
 	if err := encoder.Encode(report); err != nil {
 		return exitCode, err
 	}
 	return exitCode, nil
-}
-
-type collectionServe struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
 }
