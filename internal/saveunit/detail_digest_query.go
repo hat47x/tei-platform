@@ -30,25 +30,40 @@ func DetailDigestQueryFor(world SemanticWorld, ref DetailSetRef, mapping persist
 			Message: fmt.Sprintf("%s has no table in its persistence mapping", ref.Target),
 		}
 	}
-	keys := declaredRelationKeys(world, ref.Parent, ref.Relation)
-	if len(keys) == 0 {
-		return DetailDigestQuery{}, &SaveError{
-			Code:    "SAVE_PG_KEY_MISMATCH",
-			Message: fmt.Sprintf("relation %s declares no key correspondence, so the detail set cannot be scoped to its parent", ref.Relation),
+	var out DetailDigestQuery
+	var where []string
+	scope := func(parent core.CanonicalID, column string) {
+		where = append(where, fmt.Sprintf("t.%s = $%d", column, len(where)+1))
+		out.ParentKeys = append(out.ParentKeys, parent)
+	}
+	// The columns that store the relation say which rows belong to the parent, as
+	// they do for the read's coverage. A mapping without them may map the
+	// relation's child key as ordinary columns instead.
+	for _, storage := range mapping.RelationStorage {
+		if storage.Relation != ref.Relation {
+			continue
+		}
+		for _, component := range storage.Components {
+			scope(component.SourceAttribute, component.Column)
 		}
 	}
-	var out DetailDigestQuery
-	where := make([]string, 0, len(keys))
-	for _, key := range keys {
-		column, ok := columnForAttribute(mapping, key.TargetAttribute)
-		if !ok {
-			return DetailDigestQuery{}, &ConfigError{
-				Code:    "SAVE_PG_KEY_ATTRIBUTE_UNMAPPED",
-				Message: fmt.Sprintf("%s child key %s does not resolve to a column", ref.Target, key.TargetAttribute),
+	if len(where) == 0 {
+		for _, key := range declaredRelationKeys(world, ref.Parent, ref.Relation) {
+			column, ok := columnForAttribute(mapping, key.TargetAttribute)
+			if !ok {
+				return DetailDigestQuery{}, &ConfigError{
+					Code:    "SAVE_PG_KEY_ATTRIBUTE_UNMAPPED",
+					Message: fmt.Sprintf("%s child key %s does not resolve to a column", ref.Target, key.TargetAttribute),
+				}
 			}
+			scope(key.SourceAttribute, column.Column)
 		}
-		where = append(where, fmt.Sprintf("t.%s = $%d", column.Column, len(where)+1))
-		out.ParentKeys = append(out.ParentKeys, key.SourceAttribute)
+	}
+	if len(where) == 0 {
+		return DetailDigestQuery{}, &SaveError{
+			Code:    "SAVE_PG_KEY_MISMATCH",
+			Message: fmt.Sprintf("relation %s declares no key correspondence and no storage, so the detail set cannot be scoped to its parent", ref.Relation),
+		}
 	}
 	selects := make([]string, 0, len(mapping.Columns))
 	for _, column := range mapping.Columns {

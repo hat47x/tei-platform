@@ -45,4 +45,4 @@ jobs:
         run: go test ./internal/saveunit -run '^TestHeaderOnlyUpdateComparesTheLinesThatWereShown$|^TestShown' -count=1 -v -timeout 4m
       - name: Normal entry
         if: always()
-        run: go test ./tools/reference-first-web-target -run '^TestDetailGuard|^TestTheDetailGuard|^TestADetailGuard' -count=1 -v -timeout 12m
+        run: go test ./tools/reference-first-web-target -run 'DetailGuard' -count=1 -v -timeout 12m
