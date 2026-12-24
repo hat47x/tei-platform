@@ -747,20 +747,6 @@ func (c *CollectionAdapter) lockParentRow(ctx context.Context, tx *sql.Tx, paren
 	return nil
 }
 
-// readsStorageAsText reports whether the adapter's digest read should CAST the
-// column to TEXT. The shared TakesExactText rule covers decimal, JSON and
-// boolean on every provider. On PostgreSQL the string storages are added as
-// well, so a char(n) loses its padding in the same way as the save-side query
-// (#9406 review); SQLite keeps its plain column read so its string tests stay
-// unchanged.
-func (c *CollectionAdapter) readsStorageAsText(storage persistence.StorageType) bool {
-	if detaildigest.TakesExactText(storage) {
-		return true
-	}
-	return c.Dialect.PlaceholderStyle() == sqlgen.PlaceholderPositionalDollar &&
-		(storage == persistence.StorageVarchar || storage == persistence.StorageText)
-}
-
 // storedDigest computes the SHA-256 over the stored detail rows' canonical
 // JSON, in a stable order, inside the caller's transaction.
 func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail persistence.Mapping, detailFK core.CanonicalID, parentKey any) (string, error) {
@@ -786,7 +772,7 @@ func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail
 			Precision: column.Precision,
 			Scale:     column.Scale,
 		})
-		if c.readsStorageAsText(column.Storage) {
+		if detaildigest.TakesExactText(column.Storage) {
 			// The exact text of the value: a decimal would otherwise arrive rounded
 			// to a provider type, a date as a time.Time and a JSON value as bytes,
 			// none of which the canonical form takes. The rule lives in one place so
@@ -1096,7 +1082,7 @@ type storedDetailRow struct {
 func (c *CollectionAdapter) readStoredDetailRows(ctx context.Context, tx *sql.Tx, detail persistence.Mapping, detailFK core.CanonicalID, parentValue any, parentCanonical *string) (map[string]storedDetailRow, map[core.CanonicalID]bool, error) {
 	selects := make([]string, 0, len(detail.Columns))
 	for _, column := range detail.Columns {
-		if c.readsStorageAsText(column.Storage) {
+		if detaildigest.TakesExactText(column.Storage) {
 			// Same rule as the digest read: the diff compares canonical values, so
 			// a column whose canonical form is its exact text is read as that text.
 			// Without it a decimal, a date or a JSON value would arrive as the
