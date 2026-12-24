@@ -103,6 +103,16 @@ type ExecutionError struct {
 	// ことを示す。Commit失敗やRollback失敗など、適用有無を確定できない場合に
 	// 立てる。Lifecycleはこの印を見てunknownとして記録し、再送を拒否する。
 	EffectUnknown bool
+	// confirmFailed is set by the Invoker alone; see ConfirmationFailed.
+	confirmFailed bool
+}
+
+// ConfirmationFailed reports whether a save stopped because ConfirmInTransaction
+// could not answer, before anything was written. Only the Invoker that ran the save
+// says so: the check's own error proves nothing once another Executor passed it on.
+func ConfirmationFailed(err error) bool {
+	var execution *ExecutionError
+	return errors.As(err, &execution) && execution.confirmFailed && !EffectMayBeUnknown(err)
 }
 
 func (e *ExecutionError) Error() string { return e.Code + ": " + e.Message }
@@ -504,6 +514,16 @@ func businessDateOf(plan applicationview.CommandPlan, period applicationview.Com
 	return ""
 }
 
+// provesNothingWritten reports whether a failed Execute left nothing written. It
+// asks which Executor failed, not what the error says: PostgresDataExecutor with
+// its own Saver writes one transaction, which has not reached COMMIT unless the
+// error says the effect is unknown. An Executor that wraps it may have written
+// first, and a replaced Saver may run hooks with outside effects.
+func (i Invoker) provesNothingWritten(err error) bool {
+	executor, direct := i.Executor.(PostgresDataExecutor)
+	return direct && executor.Saver == nil && !EffectMayBeUnknown(err)
+}
+
 func (i Invoker) execute(ctx context.Context, request Request, plan applicationview.CommandPlan) (Result, error) {
 	result, err := i.Executor.Execute(ctx, request)
 	if err != nil {
@@ -518,6 +538,17 @@ func (i Invoker) execute(ctx context.Context, request Request, plan applicationv
 				Message: inputErr.Error(),
 				Cause:   err,
 			}
+		}
+		// ConfirmInTransaction stopped the save before anything was written: a
+		// denial stays a denial, and a check that could not answer says so. An
+		// Executor's own COMMAND_UNAUTHORIZED proves no such thing: it may follow
+		// a write.
+		var stopped confirmRefusal
+		if i.provesNothingWritten(err) && errors.As(err, &stopped) {
+			if stopped.denied != nil {
+				return Result{}, stopped.denied
+			}
+			return Result{}, &ExecutionError{Code: "COMMAND_EXECUTION_FAILED", Message: err.Error(), Cause: err, confirmFailed: true}
 		}
 		// A Provider that cannot tell whether its write landed reports an
 		// unknown effect. Preserve that marker across the boundary so the

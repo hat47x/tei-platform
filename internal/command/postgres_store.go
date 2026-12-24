@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"sort"
@@ -43,6 +44,16 @@ type PostgresDataExecutor struct {
 	// inputs and are compared in the same UPDATE as the row key, source state
 	// and business version. A caller cannot state them.
 	ScopeValues map[core.CanonicalID]string
+	// ConfirmInTransaction runs first in the transaction that applies the save.
+	// The server uses it to confirm that the granted permission is still current;
+	// an error refuses the save with nothing written. Return an ExecutionError
+	// with code COMMAND_UNAUTHORIZED only when the permission is not current;
+	// any other error is reported as a technical failure.
+	// The transaction keeps the database's default isolation, so the check must
+	// lock the permission rows it reads (FOR UPDATE) and must not commit. The
+	// Invoker believes the answer only from this Executor itself: one that wraps
+	// it may have written first.
+	ConfirmInTransaction func(context.Context, *sql.Tx, Request) error
 }
 
 // Execute は要求された宣言効果を一つの保存単位として実DBへ適用する。
@@ -57,7 +68,7 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	if capability.Effect == nil {
 		return Result{}, fmt.Errorf("capability %s declares no effect", request.Capability)
 	}
-	if len(e.ScopeValues) != 0 && e.Saver != nil {
+	if (len(e.ScopeValues) != 0 || e.ConfirmInTransaction != nil) && e.Saver != nil {
 		// Scope values are enforced by the executor's own PostgreSQL save path.
 		// An explicitly configured Saver can hold another Store whose updates
 		// do not compare ExpectedState, so accepting this wiring could silently
@@ -146,7 +157,7 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	if saver == nil {
 		saver = saveunit.NewSaver(
 			saveunit.WithStore(e.Store),
-			saveunit.WithUnitOfWork(e.Store.UnitOfWork()),
+			saveunit.WithUnitOfWork(e.Store.UnitOfWorkConfirmedBy(markRefusal(e.ConfirmInTransaction, request))),
 			saveunit.WithWorld(WorldSemantics{World: e.World}),
 		)
 	}
@@ -922,4 +933,32 @@ func headerDetailChildData(world ir.World, applicationID, patternID, parentData 
 		}
 	}
 	return "", false
+}
+
+// confirmRefusal marks the error that ConfirmInTransaction returned, which is
+// before the save wrote anything. denied is nil when the check could not answer.
+type confirmRefusal struct {
+	err    error
+	denied *ExecutionError
+}
+
+func (r confirmRefusal) Error() string { return r.err.Error() }
+func (r confirmRefusal) Unwrap() error { return r.err }
+
+func markRefusal(confirm func(context.Context, *sql.Tx, Request) error, request Request) func(context.Context, *sql.Tx) error {
+	if confirm == nil {
+		return nil
+	}
+	return func(ctx context.Context, tx *sql.Tx) error {
+		err := confirm(ctx, tx, request)
+		if err == nil {
+			return nil
+		}
+		stopped := confirmRefusal{err: err}
+		var denied *ExecutionError
+		if errors.As(err, &denied) && denied.Code == "COMMAND_UNAUTHORIZED" {
+			stopped.denied = denied
+		}
+		return stopped
+	}
 }

@@ -2,7 +2,9 @@ package command
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"testing"
 
 	"tei/internal/application"
@@ -116,6 +118,47 @@ func TestInvokeSeparatesExecutionFailure(t *testing.T) {
 	_, err := invoker.Invoke(context.Background(), request())
 	if code := executionCode(t, err); code != "COMMAND_EXECUTION_FAILED" {
 		t.Fatalf("code=%s err=%v", code, err)
+	}
+}
+
+// Whatever an unknown Executor reports, it may have written first: none of these
+// becomes a refusal. The proven side runs against PostgreSQL.
+func TestInvokeNeverTakesARefusalFromAnExecutorItCannotProve(t *testing.T) {
+	denial := &ExecutionError{Code: "COMMAND_UNAUTHORIZED", Message: "revoked"}
+	unknown := &ExecutionError{Code: "COMMAND_UNAUTHORIZED", Message: "revoked", EffectUnknown: true}
+	confirm := func(answer error) error {
+		return markRefusal(func(context.Context, *sql.Tx, Request) error { return answer }, Request{})(context.Background(), nil)
+	}
+	for _, c := range []struct {
+		err  error
+		code string
+	}{
+		{fmt.Errorf("save: %w", confirm(denial)), "COMMAND_EXECUTION_FAILED"},
+		{errors.Join(confirm(denial), unknown), "COMMAND_EXECUTION_FAILED"},
+		{confirm(errors.New("could not serialize access")), "COMMAND_EXECUTION_FAILED"},
+		// Not from the check: the Executor may already have written.
+		{fmt.Errorf("after a write: %w", denial), "COMMAND_EXECUTION_FAILED"},
+	} {
+		invoker := Invoker{World: commandWorld(), Authorizer: ReferenceAuthorizer{}, Executor: fakeExecutor{err: c.err}}
+		_, err := invoker.Invoke(context.Background(), request())
+		if code := executionCode(t, err); code != c.code {
+			t.Fatalf("code=%s want %s for %v", code, c.code, c.err)
+		}
+		if ConfirmationFailed(err) {
+			t.Fatalf("an Executor that may have written proved nothing was written: %v", c.err)
+		}
+	}
+}
+
+func TestAnUnknownEffectIsNeverProvenUnwritten(t *testing.T) {
+	invoker := Invoker{Executor: PostgresDataExecutor{}}
+	stopped := confirmRefusal{err: errors.New("could not serialize access")}
+	unknown := &ExecutionError{Code: "COMMAND_COMMIT_FAILED", EffectUnknown: true}
+	if !invoker.provesNothingWritten(stopped) || invoker.provesNothingWritten(errors.Join(stopped, unknown)) {
+		t.Fatal("only a failure without an unknown effect proves nothing was written")
+	}
+	if !ConfirmationFailed(&ExecutionError{confirmFailed: true}) || ConfirmationFailed(&ExecutionError{confirmFailed: true, Cause: unknown}) {
+		t.Fatal("an unknown effect outranks a check that could not answer")
 	}
 }
 

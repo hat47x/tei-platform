@@ -4,13 +4,19 @@ package webcomposition
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"tei/internal/application"
+	"tei/internal/command"
+	"tei/internal/core"
+	"tei/internal/ir"
 	"tei/internal/operations"
+	"tei/internal/semantic"
 )
 
 // These checks pin the response codes of the input validation that
@@ -146,4 +152,69 @@ func TestTheDeclaredUpdateInputValidationKeepsTheExistingResponseCodes(t *testin
 	reject("overflowing version", versioned,
 		`{"order_id":"1001","note":"changed","expected":{"note":"old"},"expectedVersion":"9223372036854775808","workspaceRevision":"rev"}`,
 		http.StatusBadRequest, "INVALID_COMMAND_INPUT", "")
+}
+
+type answerWith struct{ execute, authorize error }
+
+func (a answerWith) Execute(context.Context, command.Request) (command.Result, error) {
+	return command.Result{}, a.execute
+}
+func (a answerWith) Authorize(context.Context, command.Request) error { return a.authorize }
+
+// "The permission could not be determined" also says nothing was written. An
+// Executor that passes that error on may have written first, so only the
+// authorization before the save is believed here; the check inside the save's
+// transaction runs against PostgreSQL.
+func TestTheUnavailablePermissionAnswerNeedsProofThatNothingWasWritten(t *testing.T) {
+	world := ir.World{
+		Semantics: []semantic.Namespace{{
+			ID: "sales",
+			Data: []semantic.Data{{ID: "sales.order", Attributes: []semantic.Attribute{
+				{ID: "sales.order.order_id", TypeRef: "std.identifier"}, {ID: "sales.order.note", TypeRef: "std.text"},
+			}}},
+			Capabilities: []semantic.Capability{{
+				ID: "sales.order.update", Symbol: "update",
+				Inputs: []semantic.Parameter{{Name: "order_id", Type: "std.identifier"}, {Name: "note", Type: "std.text"}},
+				Effect: &semantic.DataEffect{Kind: semantic.DataEffectUpdate, Data: "sales.order"},
+			}},
+		}},
+		Applications: []application.Application{{
+			ID: "order_entry", SemanticUses: []core.CanonicalID{"sales"},
+			Patterns: []application.Pattern{{
+				ID: "order_entry.order_record", Kind: application.PatternRecord, Data: "sales.order",
+				Interaction: &application.Interaction{
+					Items: []application.InteractionItem{{Attribute: "sales.order.order_id"}, {Attribute: "sales.order.note"}},
+					Commands: []application.InteractionCommand{{Capability: "sales.order.update", Inputs: []application.CommandInputBinding{
+						{Name: "order_id", Attribute: "sales.order.order_id"}, {Name: "note", Attribute: "sales.order.note"},
+					}}},
+				},
+			}},
+		}},
+	}
+	unavailable := fmt.Errorf("the grants: %w", ErrTargetPermissionUnavailable)
+	for _, c := range []struct {
+		name   string
+		answer answerWith
+		status int
+		code   string
+	}{
+		{"before the save", answerWith{authorize: unavailable}, http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE"},
+		{"from an executor that may have written", answerWith{execute: unavailable}, http.StatusBadRequest, "COMMAND_EXECUTION_FAILED"},
+	} {
+		handler := DeclaredUpdateHandler{Revision: "rev",
+			Update: operations.DeclaredUpdate{
+				Application: "order_entry", Pattern: "order_entry.order_record", Capability: "sales.order.update",
+				Operation: "order_entry.update.sales.order", Key: []string{"order_id"}, Mutable: map[string]string{"note": "sales.order.note"},
+			},
+			Invoker: command.Invoker{World: world, Executor: c.answer, Authorizer: c.answer},
+		}
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/update", bytes.NewBufferString(
+			`{"order_id":"1001","note":"changed","expected":{"note":"old"},"workspaceRevision":"rev"}`)))
+		var answer DeclaredUpdateAnswer
+		_ = json.Unmarshal(response.Body.Bytes(), &answer)
+		if response.Code != c.status || answer.Code != c.code {
+			t.Errorf("%s: status=%d body=%s, want %d %s", c.name, response.Code, response.Body.String(), c.status, c.code)
+		}
+	}
 }
