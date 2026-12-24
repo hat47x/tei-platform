@@ -118,6 +118,11 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	if err != nil {
 		return Result{}, err
 	}
+	for _, input := range plan.Inputs {
+		if input.Null {
+			change.Fields[string(input.Attribute)] = saveunit.FieldChange{SetNull: true}
+		}
+	}
 	if err := applyPostgresExpectations(e.World, capability.Effect, change, request, nil); err != nil {
 		return Result{}, err
 	}
@@ -363,7 +368,7 @@ func postgresAttributeValues(world ir.World, plan applicationview.CommandPlan, d
 	attributes := dataAttributes(world, data)
 	out := map[core.CanonicalID]string{}
 	for _, input := range plan.Inputs {
-		if !input.Provided {
+		if !input.Provided || input.Null {
 			continue
 		}
 		attribute, ok := bindings[input.Name]
