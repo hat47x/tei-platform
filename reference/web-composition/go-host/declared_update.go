@@ -356,7 +356,7 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		var save *saveunit.SaveError
 		if code != "TARGET_PERMISSION_UNAVAILABLE" && (errors.As(err, &save) || !failure.IsBusinessRejection(err)) {
 			log.Printf("declared update failed: %v", err)
-			message = "the update was not saved; the Host's log has the reason"
+			message = "the request failed; the Host's log has the reason"
 		}
 		reply(status, DeclaredUpdateAnswer{Status: "rejected", Code: code, Message: message})
 	}
