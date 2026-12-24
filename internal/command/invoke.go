@@ -9,6 +9,7 @@ import (
 	"tei/internal/core"
 	"tei/internal/failure"
 	"tei/internal/ir"
+	"tei/internal/saveunit"
 	"tei/internal/semantic"
 )
 
@@ -514,6 +515,20 @@ func (i Invoker) provesNothingWritten(err error) bool {
 	return direct && executor.Saver == nil && !EffectMayBeUnknown(err)
 }
 
+// saveRefusalCode names the refusal a save returned for the stored state, or ""
+// when the failure is not one.
+func saveRefusalCode(err error) string {
+	var conflict *saveunit.ExpectedStateConflict
+	var save *saveunit.SaveError
+	switch {
+	case errors.As(err, &conflict), errors.As(err, &save) && save.Code == "SAVE_DETAIL_DIGEST_CONFLICT":
+		return "COMMAND_RESOURCE_CONFLICT"
+	case failure.IsBusinessRejection(err):
+		return "COMMAND_BUSINESS_DENIED"
+	}
+	return ""
+}
+
 func (i Invoker) execute(ctx context.Context, request Request, plan applicationview.CommandPlan) (Result, error) {
 	result, err := i.Executor.Execute(ctx, request)
 	if err != nil {
@@ -532,9 +547,20 @@ func (i Invoker) execute(ctx context.Context, request Request, plan applicationv
 		// What ConfirmInTransaction answered came before anything was
 		// written, so it stays that answer. An Executor's own
 		// COMMAND_UNAUTHORIZED proves no such thing: it may follow a write.
-		var refused confirmRefusal
-		if errors.As(err, &refused) && i.provesNothingWritten(err) {
-			return Result{}, refused.answer
+		if i.provesNothingWritten(err) {
+			var refused confirmRefusal
+			if errors.As(err, &refused) {
+				return Result{}, refused.answer
+			}
+			if code := saveRefusalCode(err); code != "" {
+				return Result{}, &ExecutionError{Code: code, Message: err.Error(), Cause: err}
+			}
+		}
+		// The executor cannot do what the capability declares. Sending the same
+		// request again cannot help, and the request is not at fault.
+		var config *saveunit.ConfigError
+		if errors.As(err, &config) && !EffectMayBeUnknown(err) {
+			return Result{}, &ExecutionError{Code: "UNDECLARED_COMMAND_EFFECT", Message: err.Error(), Cause: err}
 		}
 		// A Provider that cannot tell whether its write landed reports an
 		// unknown effect. Preserve that marker across the boundary so the

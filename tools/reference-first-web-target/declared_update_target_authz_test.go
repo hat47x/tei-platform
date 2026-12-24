@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"tei/internal/operations"
+	"tei/internal/saveunit"
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 	webcomposition "tei/reference/web-composition/go-host"
@@ -702,6 +703,7 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 		"denial":      &command.ExecutionError{Code: "COMMAND_UNAUTHORIZED", Message: "driver text"},
 		"unavailable": &command.ExecutionError{Code: "COMMAND_UNAUTHORIZED", Message: "driver text", Cause: webcomposition.ErrTargetPermissionUnavailable},
 		"begin":       &command.ExecutionError{Code: "COMMAND_TRANSACTION_BEGIN_FAILED", Message: "driver text", Cause: webcomposition.ErrTargetPermissionUnavailable},
+		"conflict":    &saveunit.ExpectedStateConflict{},
 		"bare":        fmt.Errorf("driver text: %w", webcomposition.ErrTargetPermissionUnavailable),
 	} {
 		body := `{"order_line_id":"3","unit_price":"25","expected":{"unit_price":"0"},"expectedVersion":"1","workspaceRevision":"` + revision + `"}`
@@ -780,7 +782,14 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 			{"constraint refuses", `create function public.fail_save() returns trigger language plpgsql as $$ begin raise exception 'driver text' using errcode = '23505'; end $$;
 				create trigger fail_save before update on public.order_lines for each row execute function public.fail_save();
 				create trigger fail_save before update on public.shelf_labels for each row execute function public.fail_save()`,
-				`drop function public.fail_save() cascade`, http.StatusBadRequest, "COMMAND_EXECUTION_FAILED"},
+				`drop function public.fail_save() cascade`, http.StatusBadRequest, "COMMAND_BUSINESS_DENIED"},
+			{"reference restricts", `alter table public.order_lines add constraint driver_line_key unique (order_line_id, unit_price);
+				create table public.driver_line_ref as select order_line_id, unit_price from public.order_lines;
+				alter table public.driver_line_ref add constraint driver_line_fk foreign key (order_line_id, unit_price) references public.order_lines (order_line_id, unit_price) on update restrict;
+				alter table public.shelf_labels add constraint driver_shelf_key unique (label_code, status);
+				create table public.driver_shelf_ref as select label_code, status from public.shelf_labels;
+				alter table public.driver_shelf_ref add constraint driver_shelf_fk foreign key (label_code, status) references public.shelf_labels (label_code, status) on update restrict`,
+				`drop table public.driver_line_ref, public.driver_shelf_ref`, http.StatusBadRequest, "COMMAND_BUSINESS_DENIED"},
 			{"scope unreadable", `alter table public.order_lines rename column order_id to driver_text`,
 				`alter table public.order_lines rename column driver_text to order_id`, http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE"},
 		} {

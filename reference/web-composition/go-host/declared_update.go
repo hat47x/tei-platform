@@ -331,7 +331,7 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		reply(http.StatusOK, DeclaredUpdateAnswer{Status: "applied"})
 	case command.EffectMayBeUnknown(err):
 		reply(http.StatusBadGateway, DeclaredUpdateAnswer{Status: "unknown", Code: "COMMAND_EFFECT_UNKNOWN", Message: "the change may have been applied; read the row before deciding, do not resend"})
-	case errors.As(err, &conflict):
+	case errors.As(err, &conflict) && refusedCode(err) == "COMMAND_RESOURCE_CONFLICT":
 		reply(http.StatusConflict, DeclaredUpdateAnswer{Status: "rejected", Code: conflict.FailureCode(), Conflict: conflictKind(conflict)})
 	default:
 		code, message, _ := command.ReportedFailure(err)
@@ -366,6 +366,13 @@ func RowVersionStale(expected, stored string) bool {
 	want, wantErr := strconv.ParseInt(expected, 10, 64)
 	have, haveErr := strconv.ParseInt(stored, 10, 64)
 	return wantErr == nil && haveErr == nil && want != have
+}
+
+// refusedCode is the Invoker's verdict. A conflict in the chain is not enough: an
+// Executor may have written before the save that found it.
+func refusedCode(err error) string {
+	code, _, _ := command.ReportedFailure(err)
+	return code
 }
 
 // conflictKind tells a stale row version from a stale expected value.
