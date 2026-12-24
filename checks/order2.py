@@ -60,7 +60,7 @@ def three(*lines):
     return w
 BEFORE="comes before it in text order"; AFTER="comes after it in text order"
 def run_full(db,w,v):
-    r=subprocess.run([B,"migration-apply","-workspace",w[0],"-version",v,"-instance",w[1]+".dev","-apply"],capture_output=True,text=True,env={**os.environ,"TEI_PROBE_CREDENTIAL":dsn(db)}); return r.stdout
+    r=subprocess.run([B,"migration-apply","-workspace",w[0],"-version",v,"-instance",w[1]+".dev","-apply","-allow-destructive",v],capture_output=True,text=True,env={**os.environ,"TEI_PROBE_CREDENTIAL":dsn(db)}); return r.stdout
 print("## 1 by hand, in order, then reversed")
 db=new(""); w=three("",""); step("",db,w,V(1),"applied"); step("",db,w,V(2),"applied")
 db=new(""); step("reversed",db,w,V(2),"REFUSED",BEFORE); step("",db,w,V(1),"applied"); step("",db,w,V(2),"applied"); assert psql(db,"select n from public.v")=="2"
@@ -69,7 +69,7 @@ print("## 3 gap"); db=new(""); w=three("","",""); step("",db,w,V(1),"applied"); 
 print("## 3b the later one names an older parent, then the skipped one"); db=new(""); w=three("","","parent "+V(1)); step("",db,w,V(1),"applied"); step("still skips",db,w,V(3),"applied"); step("would go back",db,w,V(2),"REFUSED",AFTER); assert psql(db,"select n from public.v")=="3"
 print("## 4 documented flow: an older version stays, the first version is planned"); db=new(""); w=three(""); c=plan(B,db,w,V(2)); assert c[0]==0,c; step("",db,w,V(2),"applied")
 print("## 5 existing database, observed line; then the next by hand"); db=new(NEW); w=three(""); write(w,V(2),"",DATA); c,l=line(db,w); assert c==0,l; write(w,V(2),l,DATA); step("",db,w,V(2),"applied")
-write(w,V(3),"",VIEW%3); step("no line",db,w,V(3),"REFUSED",BEFORE); m=run(B,db,w,V(3)); assert "Apply" not in m and "write a new version" in run_full(db,w,V(3)),m; write(w,V(3),"parent "+V(2),VIEW%3); step("with parent",db,w,V(3),"applied")
+write(w,V(3),"",VIEW%3); step("no line",db,w,V(3),"REFUSED",BEFORE); m=run_full(db,w,V(3)); assert "Apply" not in m and "write a new version" in m,m; write(w,V(3),"parent "+V(2),VIEW%3); step("with parent",db,w,V(3),"applied")
 print("## 6 existing database without history: the earlier message stays first"); db=new(NEW); w=three("",""); step("",db,w,V(2),"REFUSED","no migration history")
 print("## 7 versions of another definition do not count"); db=new(""); w=three("",""); step("",db,w,V(1),"applied"); o=ws("other_core"); write(o,V(2),"",VIEW%9); c,l=line(db,o); assert c==0,l; write(o,V(2),l,"schema sql postgres {\n        CREATE TABLE public.other (id bigint);\n    }"); step("other definition",db,o,V(2),"applied"); step("own next",db,w,V(2),"applied")
 print("\nNG:",bad); sys.exit(bool(bad))
