@@ -9,7 +9,7 @@ M={
 'Host: missing header without its condition':lambda:sub(H,'code == "COMMAND_RESOURCE_CONFLICT" && saveRefusedWith(err, "SAVE_PG_PARENT_MISSING")','saveRefusedWith(err, "SAVE_PG_PARENT_MISSING")'),
 'Host: isolation without its condition':lambda:sub(H,'code == "COMMAND_TRANSACTION_BEGIN_FAILED" && errors.Is(err, saveunit.ErrIsolationPrerequisite)','errors.Is(err, saveunit.ErrIsolationPrerequisite)'),
 }
-own='go test -count=1 -p 1 -v -skip "^TestReview03|CannotCompare" ./internal/command ./reference/web-composition/go-host; go test -count=1 -v -run "PerTarget|TestTheDetailGuardAndThePermissionCheckShareOneSave|DetailGuard|HostEffect" ./tools/reference-first-web-target'
+own='go test -count=1 -p 1 -v -skip "^TestReview03|CannotCompare" ./internal/command ./reference/web-composition/go-host; go test -count=1 -v -run "NormalHost|PerTarget|DeclaredUpdate|NormalStart|DetailGuard|HostEffect" ./tools/reference-first-web-target'
 mine='go test -count=1 -v -run "^TestReview03" ./internal/command; go test -count=1 -v -run "^TestReview03(What|Every|Wrapped)" ./tools/reference-first-web-target'
 bad=0
 for name,f in [('unchanged',lambda:None)]+list(M.items()):

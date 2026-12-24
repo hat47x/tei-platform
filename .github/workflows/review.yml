@@ -36,3 +36,20 @@ jobs:
           for f in review03 review03b review03c; do cp ../review/checks/${f}_test.go tools/reference-first-web-target/zz_${f}_test.go; done
           cp ../review/checks/saver_test.go.txt internal/command/zz_review03_saver_test.go
           python3 ../review/checks/mutate.py
+  contract-codes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env: {GOTOOLCHAIN: local}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: 9d40b5169db73a9ead0311e940e96a3d1cf21722}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: {go-version-file: go.mod}
+      - run: |
+          t() { go test -count=1 -v -run 'TestContractDocumentNamesEveryCommandExecutionCode' ./cmd/tei | grep -E -- '--- |SAVE_' || true; }
+          echo "RESULT as is"; t
+          sed -i 's/Code:    "SAVE_DETAIL_DIGEST_UNSUPPORTED",/Code:    detailDigestUnsupported,/' internal/command/postgres_store.go
+          printf '\n// detailDigestUnsupported is the setting error saveunit reports; the Invoker\n// answers it as UNDECLARED_COMMAND_EFFECT.\nconst detailDigestUnsupported = "SAVE_DETAIL_DIGEST_UNSUPPORTED"\n' >> internal/command/postgres_store.go
+          gofmt -l internal/command; git diff --stat
+          echo "RESULT with a constant"; t
+          go test -count=1 ./internal/command
