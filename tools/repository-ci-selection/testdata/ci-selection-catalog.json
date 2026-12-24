@@ -565,11 +565,13 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate$|^TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether$|^TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring$|^TestAWriteScopeFieldWithoutCapabilityInputIsRemovedFromTheGeneratedRequest$|^TestGuardedShelfEmbeddedAfterGuardReadHook$|^TestGuardedShelfEmbeddedHostCheckAndKeys$|^TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget$|^TestGuardedShelfNormalHostRefusesAnUnmappedGuardRead$|^TestOneNormalHostAndOneGeneratedAppSelectTwoDeclaredOperationsByRoute$|^TestOperationsSharingOneCapabilityReachTheirOwnDeclaredRoute$|^TestScopeRaceBetweenScopeSelectAndUpdate$|^TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpdate$|^TestTheDeclaredTransitionGuardRefusesAnOperatorWithNoSelectedImplementation$|^TestTheDeclaredTransitionGuardRefusesAnUnfetchedRead$|^TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG$|^TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry$|^TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget$|^TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling$|^TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank$|^TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates$|^TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow$|^TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched$|^TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp$|^TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate$",
+      "pattern": "^TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate$|^TestACapabilityInputAliasKeepsItsAttributeInTheScopeAndTheRouteIsRefused$|^TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether$|^TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring$|^TestAPartiallyBoundUpdateProjectsAndGeneratesTheUnboundInput$|^TestAWriteScopeFieldWithoutCapabilityInputIsRemovedFromTheGeneratedRequest$|^TestGuardedShelfEmbeddedAfterGuardReadHook$|^TestGuardedShelfEmbeddedHostCheckAndKeys$|^TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget$|^TestGuardedShelfNormalHostRefusesAnUnmappedGuardRead$|^TestOneNormalHostAndOneGeneratedAppSelectTwoDeclaredOperationsByRoute$|^TestOperationsSharingOneCapabilityReachTheirOwnDeclaredRoute$|^TestScopeRaceBetweenScopeSelectAndUpdate$|^TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpdate$|^TestTheDeclaredTransitionGuardRefusesAnOperatorWithNoSelectedImplementation$|^TestTheDeclaredTransitionGuardRefusesAnUnfetchedRead$|^TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG$|^TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry$|^TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget$|^TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling$|^TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank$|^TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates$|^TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow$|^TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched$|^TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp$|^TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate$",
       "tests": [
         "TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate",
+        "TestACapabilityInputAliasKeepsItsAttributeInTheScopeAndTheRouteIsRefused",
         "TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether",
         "TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring",
+        "TestAPartiallyBoundUpdateProjectsAndGeneratesTheUnboundInput",
         "TestAWriteScopeFieldWithoutCapabilityInputIsRemovedFromTheGeneratedRequest",
         "TestGuardedShelfEmbeddedAfterGuardReadHook",
         "TestGuardedShelfEmbeddedHostCheckAndKeys",
@@ -1636,6 +1638,7 @@
   "requiredByWorkflow": {
     "tei-postgres-unrun-suites-ci.yml": [
       "TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate",
+      "TestACapabilityInputAliasKeepsItsAttributeInTheScopeAndTheRouteIsRefused",
       "TestAColumnWhoseInputComesFromAnotherAttributeIsAPartialRead",
       "TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute",
       "TestACoverageClaimIsWithheldForATableWithInheritedRows",
@@ -1671,6 +1674,7 @@
       "TestANoOverlapRuleReportsAnUnknownGroupKey",
       "TestANoOverlapRuleReportsAnUnreadGroupKey",
       "TestANoOverlapRuleReportsAnUnreadPeriodEnd",
+      "TestAPartiallyBoundUpdateProjectsAndGeneratesTheUnboundInput",
       "TestAPeriodRuleWithGroupByComparesWithinOneGroup",
       "TestAPeriodRuleWithGroupByComparesWithinOneGroup/different_groups_overlap_but_are_not_compared",
       "TestAPeriodRuleWithGroupByComparesWithinOneGroup/the_same_group_overlaps_its_own_row",
