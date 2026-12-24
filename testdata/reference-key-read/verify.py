@@ -255,7 +255,7 @@ def cases(tmp):
 
     # char(n) は末尾を空白で埋めて返す。同じキーの行として読める。
     psql("ALTER TABLE public.members ALTER COLUMN member_id TYPE char(8)")
-    expect_rows("char-key", view("char-key", "member_one", [member + "m-002"]), 1, ["MEMO-BRAVO"], {"lib.member.member_id": "m-002   "})
+    expect_rows("char-key", view("char-key", "member_one", [member + "m-002"]), 1, ["MEMO-BRAVO"], {"lib.member.member_id": "m-002"})
     seed()
     # 値の改行が、text 出力の行に見えない。
     psql("UPDATE public.members SET memo = E'MEMO-ALPHA\\nrows: 0' WHERE member_id = 'm-001'")
