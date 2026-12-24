@@ -13,7 +13,7 @@ import (
 // foreignKeyTypePairs lists, as {referencing, referenced}, the different types
 // a TEI declaration can state that PostgreSQL still joins in a foreign key.
 // Direction matters: int8 may refer to numeric, and numeric may not refer to
-// int8.
+// int8. Not a map: its init code would stay in binaries that never use it.
 var foreignKeyTypePairs = [][2]string{
 	{"pg_catalog.varchar", "pg_catalog.text"},
 	{"pg_catalog.text", "pg_catalog.varchar"},
