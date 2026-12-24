@@ -229,6 +229,9 @@ on:
       - 'go.sum'
       - 'internal/database/migration/**'
       - 'tools/reference-ddl-entry/**'
+      - 'internal/database/schemadiff/**'
+      - 'internal/detaildigest/**'
+      - 'internal/codegen/goemit/**'
       - 'internal/database/providers/postgres/**'
   push:
     branches: [main]
@@ -429,6 +432,9 @@ on:
       - 'go.sum'
       - 'internal/database/migration/**'
       - 'tools/reference-ddl-entry/**'
+      - 'internal/database/schemadiff/**'
+      - 'internal/detaildigest/**'
+      - 'internal/codegen/goemit/**'
       - 'internal/database/providers/postgres/**'
   workflow_dispatch:
 
