@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 
 	"tei/internal/applicationview"
 	"tei/internal/command"
@@ -17,8 +18,9 @@ import (
 // It is the Action NewHost invokes after session, CSRF and authorization have
 // passed.
 //
-// The body maps each page item, by the attribute name the page gives it, to its
-// value as a string (a checkbox as "true" or "false"). The values are saved as
+// The body maps each page item to its value as a string (a checkbox as "true" or
+// "false"). An item is named as in the operation's published request schema: by
+// the last part of its attribute name. The values are saved as
 // sent: nothing is read again and nothing is proposed here.
 type DeclaredCreateHandler struct {
 	Application, Pattern, Capability core.CanonicalID
@@ -62,7 +64,7 @@ func (h DeclaredCreateHandler) inputs(body map[string]json.RawMessage) (inputs m
 	inputs = map[string]string{}
 	placed := map[string]bool{}
 	for _, input := range view.Commands[i].Inputs {
-		name := string(input.Attribute)
+		name := string(input.Attribute[strings.LastIndexByte(string(input.Attribute), '.')+1:])
 		var value *string
 		if json.Unmarshal(body[name], &value) != nil || value == nil {
 			return nil, "INVALID_REQUEST", "the page value of " + name + " is missing or is not a string"

@@ -73,13 +73,13 @@ func TestDeclaredCreateStoresThePageValuesThroughTheHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const full = `{"crm.contact.contact_id":"C-1","crm.contact.active":"false","crm.contact.due":"2027-01-31","crm.contact.memo":" a\nb "}`
+	const full = `{"contact_id":"C-1","active":"false","due":"2027-01-31","memo":" a\nb "}`
 	var names map[string]string
 	if err := json.Unmarshal([]byte(full), &names); err != nil {
 		t.Fatal(err)
 	}
 	for name := range names {
-		if !strings.Contains(page, `name="`+name+`"`) {
+		if !strings.Contains(page, `name="crm.contact.`+name+`"`) {
 			t.Fatalf("the page has no item %s", name)
 		}
 	}
@@ -95,12 +95,13 @@ func TestDeclaredCreateStoresThePageValuesThroughTheHost(t *testing.T) {
 	}{
 		{name: "as shown", body: full, status: 200, stored: `" a\nb " due=2027-01-31`},
 		{name: "empty text and omitted date", body: strings.NewReplacer("2027-01-31", "", ` a\nb `, "").Replace(full), status: 200, stored: `"" no due`},
-		{name: "an item left out", body: strings.Replace(full, `"crm.contact.due":"2027-01-31",`, "", 1), status: 422, code: "INVALID_REQUEST", message: "crm.contact.due"},
-		{name: "null", body: strings.Replace(full, `"2027-01-31"`, "null", 1), status: 422, code: "INVALID_REQUEST", message: "crm.contact.due"},
-		{name: "a truth that is no string", body: strings.Replace(full, `"false"`, "false", 1), status: 422, code: "INVALID_REQUEST", message: "crm.contact.active"},
-		{name: "an item the create does not take", body: strings.Replace(full, "{", `{"crm.contact.vip":"x",`, 1), status: 422, code: "INVALID_REQUEST", message: "crm.contact.vip"},
-		{name: "the input name instead of the item", body: strings.Replace(full, "crm.contact.memo", "p_memo", 1), status: 422, code: "INVALID_REQUEST"},
-		{name: "empty key", body: strings.Replace(full, "C-1", "", 1), status: 422, code: "KEY_INCOMPLETE", message: "crm.contact.contact_id"},
+		{name: "an item left out", body: strings.Replace(full, `"due":"2027-01-31",`, "", 1), status: 422, code: "INVALID_REQUEST", message: "due"},
+		{name: "null", body: strings.Replace(full, `"2027-01-31"`, "null", 1), status: 422, code: "INVALID_REQUEST", message: "due"},
+		{name: "a truth that is no string", body: strings.Replace(full, `"false"`, "false", 1), status: 422, code: "INVALID_REQUEST", message: "active"},
+		{name: "an item the create does not take", body: strings.Replace(full, "{", `{"vip":"x",`, 1), status: 422, code: "INVALID_REQUEST", message: "vip"},
+		{name: "the whole attribute name", body: strings.Replace(full, "memo", "crm.contact.memo", 1), status: 422, code: "INVALID_REQUEST"},
+		{name: "the input name instead of the item", body: strings.Replace(full, "memo", "p_memo", 1), status: 422, code: "INVALID_REQUEST"},
+		{name: "empty key", body: strings.Replace(full, "C-1", "", 1), status: 422, code: "KEY_INCOMPLETE", message: "contact_id"},
 		{name: "no such day", body: strings.Replace(full, "01-31", "02-30", 1), status: 400, code: "INVALID_COMMAND_INPUT", message: "2027-02-30"},
 		{name: "no JSON", body: "contact_id=C-1", status: 400, code: "INVALID_REQUEST"},
 		{name: "the update of the same page", body: full, capability: "crm.contact_update", status: 422, code: "COMMAND_NOT_DECLARED"},
