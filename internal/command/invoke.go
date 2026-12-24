@@ -29,6 +29,10 @@ type Request struct {
 	// 次版の書込みを同じUPDATE文で行う。nilは「版を述べていない」であり、
 	// 版列を持つDataでは任意一致として扱わず、更新も削除も拒否する。
 	ExpectedVersion *string `json:"expectedVersion,omitempty"`
+	// DetailDigestは、呼出し側が見出しと一緒に読んだ明細の集合の要約値である。
+	// 能力が `detailGuard digest` を宣言しているときに必須で、保存と同じ取引で
+	// 照合する。宣言のない能力に渡すと、黙って捨てずに拒否する。
+	DetailDigest string `json:"detailDigest,omitempty"`
 	// Rowsは、親1件に明細行が付く保存（save_collection）の明細行である。
 	// 一つの map が一行を表し、キーは属性の局所名（"line_no" など）、値は
 	// 文字列の属性値である。予約名 "_kind" は行の操作を表し、create・update・
@@ -533,6 +537,10 @@ func saveRefusalCode(err error) string {
 	switch {
 	case errors.As(err, &conflict), errors.As(err, &save) && save.Code == "SAVE_DETAIL_DIGEST_CONFLICT":
 		return "COMMAND_RESOURCE_CONFLICT"
+	case refusedWith(err, "SAVE_PG_PARENT_MISSING"), refusedWith(err, "SAVE_DETAIL_DIGEST_CONFLICT"):
+		return "COMMAND_RESOURCE_CONFLICT"
+	case errors.Is(err, saveunit.ErrIsolationPrerequisite):
+		return "COMMAND_TRANSACTION_BEGIN_FAILED"
 	case errors.As(err, &reference), failure.IsBusinessRejection(err):
 		return "COMMAND_BUSINESS_DENIED"
 	}
@@ -655,4 +663,18 @@ func (i Invoker) execute(ctx context.Context, request Request, plan applicationv
 func isPartialSuccess(err error) bool {
 	var partial *failure.PartialError
 	return errors.As(err, &partial)
+}
+
+func refusedWith(err error, code string) bool {
+	for err != nil {
+		var refused *saveunit.SaveError
+		if !errors.As(err, &refused) {
+			return false
+		}
+		if refused.Code == code {
+			return true
+		}
+		err = refused.Unwrap()
+	}
+	return false
 }
