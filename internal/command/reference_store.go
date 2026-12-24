@@ -19,6 +19,10 @@ import (
 
 // MemoryStoreは、Commandの効果を適用する参照用の記憶域である。
 // 実データベースではなく、参照実装の配線とRollbackを確認するためだけに使う。
+//
+// 一つのStoreを使う実行は、一度に一つだけにする。削除の拒否とStoreUnitOfWorkの
+// Rollbackは、開始時のスナップショットへStore全体を戻すので、その間に別の実行が
+// 書いた内容も消える。同時に使うなら、比較と行の排他を行う保存先を使う。
 type MemoryStore struct {
 	mu         sync.RWMutex
 	data       map[core.CanonicalID]map[string]map[string]string
@@ -62,7 +66,7 @@ func (s *MemoryStore) ApplyRecord(effect *semantic.DataEffect, key string, input
 	switch effect.Kind {
 	case semantic.DataEffectCreate:
 		if _, exists := s.data[effect.Data][key]; exists {
-			return referenceFailure(ReferenceRecordExists, "create", "record %s already exists", key)
+			return referenceFailure(ReferenceRecordExists, "create", "record %s already exists", displayRecordKey(key))
 		}
 		s.data[effect.Data][key] = copyValues(inputs)
 		if attributes != nil {
@@ -70,7 +74,7 @@ func (s *MemoryStore) ApplyRecord(effect *semantic.DataEffect, key string, input
 		}
 	case semantic.DataEffectUpdate:
 		if _, ok := s.data[effect.Data][key]; !ok {
-			return referenceFailure(ReferenceRecordMissing, "update", "record %s is not present", key)
+			return referenceFailure(ReferenceRecordMissing, "update", "record %s is not present", displayRecordKey(key))
 		}
 		s.data[effect.Data][key] = copyValues(inputs)
 		if attributes != nil {
@@ -78,7 +82,7 @@ func (s *MemoryStore) ApplyRecord(effect *semantic.DataEffect, key string, input
 		}
 	case semantic.DataEffectDelete:
 		if _, ok := s.data[effect.Data][key]; !ok {
-			return referenceFailure(ReferenceRecordMissing, "delete", "record %s is not present", key)
+			return referenceFailure(ReferenceRecordMissing, "delete", "record %s is not present", displayRecordKey(key))
 		}
 		delete(s.data[effect.Data], key)
 		delete(s.attributes[effect.Data], key)

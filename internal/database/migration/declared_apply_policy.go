@@ -19,7 +19,7 @@ func checkDeclaredApplyPolicy(ctx context.Context, tx *sql.Tx, definition Defini
 		}
 	}
 	if definition.BasedOnActualFingerprint == "" {
-		return nil
+		return refuseTablesWithoutHistory(ctx, tx, definition, history)
 	}
 	instance := environment.DatabaseInstance{Definition: definition.Database, Provider: environment.ProviderPostgres}
 	fingerprint, err := ObservationFingerprintFromDatabase(ctx, tx, instance)
@@ -31,6 +31,33 @@ func checkDeclaredApplyPolicy(ctx context.Context, tx *sql.Tx, definition Defini
 			definition.ID, definition.BasedOnActualFingerprint, fingerprint)
 	}
 	return nil
+}
+
+// refuseTablesWithoutHistory refuses a version that states no observation when the
+// database holds tables but no history: nothing then shows that the version was
+// written for those tables (ADR-0049, decision 1). A version with based-on is
+// compared with the database instead. Tables of an extension do not count.
+func refuseTablesWithoutHistory(ctx context.Context, tx *sql.Tx, definition Definition, history HistorySnapshot) error {
+	if len(history.Entries) != 0 {
+		return nil
+	}
+	var table sql.NullString
+	if err := tx.QueryRowContext(ctx, `SELECT min(pg_catalog.format('%I.%I', ns.nspname, c.relname))
+		FROM pg_catalog.pg_class AS c JOIN pg_catalog.pg_namespace AS ns ON ns.oid = c.relnamespace
+		WHERE c.relkind IN ('r', 'p')
+		  AND ns.nspname NOT IN ('pg_catalog', 'information_schema')
+		  AND ns.nspname !~ '^pg_(toast|temp)'
+		  AND NOT (ns.nspname = 'public' AND c.relname = $1)
+		  AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend AS d
+		    WHERE d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass AND d.objid = c.oid AND d.deptype = 'e')`,
+		MigrationHistoryTable).Scan(&table); err != nil {
+		return fmt.Errorf("read whether the database holds tables: %w", err)
+	}
+	if !table.Valid {
+		return nil
+	}
+	return fmt.Errorf("%w: the database holds tables (such as %s) but no migration history for %s, and version %s has no based-on, so nothing shows that it was written for this database. Observe the database and write the version with plan-migration, which records based-on, or add the line that migration-fingerprint -actual prints for that observation",
+		ErrDeclarationRefused, table.String, definition.Database, definition.ID)
 }
 
 // emptyTargetDatabase checks the migration history and user-owned schema
