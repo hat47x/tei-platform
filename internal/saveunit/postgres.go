@@ -1431,7 +1431,50 @@ func (s *PostgresStore) updateMatchedRow(ctx context.Context, tx *sql.Tx, change
 			Message: fmt.Sprintf("update of %s %s matched no row", change.Data, change.Key),
 		}
 	}
-	return nil
+	return s.requireSingleRow(ctx, tx, change, affected)
+}
+
+// requireSingleRow refuses a write by key when the key names more than one
+// stored row. The caller named one record, so the stored rows do not keep the
+// declared key unique. The error makes the unit's transaction roll back, so none
+// of the rows stays changed. Sending the same request again cannot help until
+// the stored rows are corrected.
+//
+// A stated precondition sits in the same WHERE as the key and can narrow two
+// rows to one, so the affected count alone does not prove the key: with a
+// precondition the rows are counted again by key alone, in the same transaction.
+// This finds duplicates already stored; only a unique constraint stops a
+// concurrent writer from adding one.
+func (s *PostgresStore) requireSingleRow(ctx context.Context, tx *sql.Tx, change EntityChange, affected int64) error {
+	matched := affected
+	if affected == 1 && (len(change.ExpectedState) > 0 || len(change.ExpectedNullState) > 0 || change.ExpectedVersion != nil) {
+		entry, err := s.mappingFor(change.Data)
+		if err != nil {
+			return err
+		}
+		table, err := quotePostgresTable(entry.Mapping.Table)
+		if err != nil {
+			return err
+		}
+		where, args, err := s.keyConditionFromKey(change.Data, change.Key, 1)
+		if err != nil {
+			return err
+		}
+		if err := tx.QueryRowContext(ctx, "select count(*) from "+table+" where "+where, args...).Scan(&matched); err != nil {
+			return &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
+		}
+		if change.Kind == ChangeKindDelete {
+			// The deleted row is no longer counted.
+			matched += affected
+		}
+	}
+	if matched <= 1 {
+		return nil
+	}
+	return &SaveError{
+		Code:    "SAVE_PG_KEY_NOT_UNIQUE",
+		Message: fmt.Sprintf("%s of %s %s matched %d rows; the declared key must name one stored row", change.Kind, change.Data, change.Key, matched),
+	}
 }
 
 // ExpectedStateConflict is the business refusal a guarded save returns when the
@@ -1672,7 +1715,7 @@ func (s *PostgresStore) deleteChange(ctx context.Context, tx *sql.Tx, entry Post
 			Message: fmt.Sprintf("delete of %s %s matched no row", change.Data, change.Key),
 		}
 	}
-	return nil
+	return s.requireSingleRow(ctx, tx, change, affected)
 }
 
 func (s *PostgresStore) keyConditionFromKey(data core.CanonicalID, key string, firstPlaceholder int) (string, []any, error) {

@@ -128,7 +128,7 @@ type Store interface {
 
 1. `ApplyChanges` 内でトランザクションを管理
 2. `PlanResult.Order` に従って親→子の順で INSERT/UPDATE/DELETE を実行
-3. 複合キーを WHERE 句として使用
+3. 複合キーを WHERE 句として使用。更新・削除のキーが2行以上に一致したら（事前条件で1行に絞られた場合も）、宣言したキーが実表で一意でないので `SAVE_PG_KEY_NOT_UNIQUE` で拒否し、単位全体を戻す
 4. 外部キー制約に応じた `ON DELETE CASCADE/RESTRICT` の処理
 5. 制約違反・一意性違反を `SaveError` として報告
 6. 楽観的排他用の `generation` カラムまたはタイムスタンプの検査
