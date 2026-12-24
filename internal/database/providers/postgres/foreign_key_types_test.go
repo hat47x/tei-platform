@@ -81,6 +81,46 @@ func TestForeignKeyTypesAreJudgedWhenAColumnOfTheKeyChangesType(t *testing.T) {
 	}
 }
 
+// Both declarations fit, but PostgreSQL checks the key after each statement. The
+// expectations are what PostgreSQL 17.12 answered to the statements in this order.
+func TestForeignKeyTypesAreJudgedBetweenTwoColumnChanges(t *testing.T) {
+	const int8, numeric, text, varchar = "pg_catalog.int8", "pg_catalog.numeric", "pg_catalog.text", "pg_catalog.varchar"
+	alter := func(table, column, before, after string) schemadiff.Change {
+		return schemadiff.Change{Kind: schemadiff.AlterColumn, Table: table,
+			Column: &physical.Column{Name: column, PhysicalType: after}, BeforeColumn: &physical.Column{Name: column, PhysicalType: before}}
+	}
+	child := func(before, after string) schemadiff.Change {
+		return alter("public.lines", "order_id", before, after)
+	}
+	parent := func(before, after string) schemadiff.Change { return alter("public.orders", "id", before, after) }
+	add := schemadiff.Change{Kind: schemadiff.AddForeignKey, Table: "public.lines", ForeignKey: &physical.ForeignKey{
+		Name: "fk_lines_order", Columns: []string{"order_id"}, ReferencedSchema: "public", ReferencedTable: "orders", ReferencedColumns: []string{"id"}}}
+	drop := schemadiff.Change{Kind: schemadiff.DropForeignKey, Table: "public.lines", ForeignKey: add.ForeignKey}
+	for name, tc := range map[string]struct {
+		to      string
+		changes []schemadiff.Change
+		refused bool
+	}{
+		"int8 to numeric, child first":  {numeric, []schemadiff.Change{child(int8, numeric), parent(int8, numeric)}, true},
+		"int8 to numeric, parent first": {numeric, []schemadiff.Change{parent(int8, numeric), child(int8, numeric)}, false},
+		"numeric to int8, child first":  {int8, []schemadiff.Change{child(numeric, int8), parent(numeric, int8)}, false},
+		"numeric to int8, parent first": {int8, []schemadiff.Change{parent(numeric, int8), child(numeric, int8)}, true},
+		"int8 to text":                  {text, []schemadiff.Change{parent(int8, text), child(int8, text)}, true},
+		"int4 to int8, child first":     {int8, []schemadiff.Change{child("pg_catalog.int4", int8), parent("pg_catalog.int4", int8)}, false},
+		"char to varchar, parent first": {varchar, []schemadiff.Change{parent("pg_catalog.bpchar(5)", varchar), child("pg_catalog.bpchar(5)", varchar)}, false},
+		"varchar to text":               {text, []schemadiff.Change{child(varchar, text), parent(varchar, text)}, false},
+		"the plan adds the key":         {numeric, []schemadiff.Change{child(int8, numeric), add, parent(int8, numeric)}, false},
+		"the plan drops the key late":   {text, []schemadiff.Change{child(int8, text), drop, add, parent(int8, text)}, true},
+		"the plan drops the key first":  {text, []schemadiff.Change{drop, child(int8, text), add, parent(int8, text)}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := refusalFor(t, tc.to, tc.to, tc.changes); (err != nil) != tc.refused {
+				t.Fatalf("refused=%v, want %v (%v)", err != nil, tc.refused, err)
+			}
+		})
+	}
+}
+
 // refusalFor declares Lines.order_id -> Orders.id and judges changes, or, when
 // there are none, the plan that creates both tables.
 func refusalFor(t *testing.T, child, parent string, changes []schemadiff.Change) error {

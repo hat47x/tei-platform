@@ -117,6 +117,9 @@ func Compare(desired, actual physical.SchemaSnapshot) (Diff, error) {
 	d := Diff{Database: string(desired.Database)}
 	dTables := tableMap(desired)
 	aTables := tableMap(actual)
+	if err := refuseRepeatedDeclarations(desired); err != nil {
+		return Diff{}, err
+	}
 	var names []string
 	seen := map[string]struct{}{}
 	for n := range dTables {
