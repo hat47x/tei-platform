@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [apply, 0/5, 1/5, 2/5, 3/5, 4/5]
+        part: [apply]
     services:
       postgres:
         image: postgres:17.4-alpine

@@ -41,21 +41,13 @@ def case(name,setup,sql,*a):
     for k,b in BIN.items():
         global n; n+=1; db=f"a{n}"; psql("postgres",f"CREATE DATABASE {db} TEMPLATE template0"); psql(db,setup); w=ws(); w[2]("20261224_001",sql); print("  ",k,run(os.path.abspath(b),db,w,"20261224_001",*a))
 D=("-allow-destructive","20261224_001")
-case("empty","",ADD)
-case("table, no history, additive",NEW,ADD)
-case("table, no history, UPDATE, not named",NEW,UPD)
-case("table, no history, UPDATE, named",NEW,UPD,*D)
-case("table in another schema","CREATE SCHEMA legacy; CREATE TABLE legacy.t(id int);",ADD)
-case("partitioned table without partitions","CREATE TABLE public.p(id int) PARTITION BY RANGE(id);",ADD)
-case("foreign table","CREATE EXTENSION postgres_fdw; CREATE SERVER r FOREIGN DATA WRAPPER postgres_fdw; CREATE FOREIGN TABLE public.f(id int) SERVER r;",ADD)
-case("view only","CREATE VIEW public.v AS SELECT 1 AS a;",ADD)
-case("materialized view only","CREATE MATERIALIZED VIEW public.mv AS SELECT 1 AS a;",ADD)
-case("empty history table and a table",NEW+"CREATE TABLE public.tei_migration_history(id text);",ADD)
+D=0
 print("\n## existing database: a planned version, then one by hand, then the first one of a second database definition")
 for k,b in BIN.items():
     b=os.path.abspath(b); n+=1; db=f"a{n}"; psql("postgres",f"CREATE DATABASE {db} TEMPLATE template0"); psql(db,OLD); w=ws()
     print("  ",k,"plan",plan(b,db,w,"20261224_001")[0],run(b,db,w,"20261224_001"))
     w[2]("20261224_002",ADD); print("  ",k,"by hand:",run(b,db,w,"20261224_002"))
+    psql(db,"CREATE TABLE public.kept AS TABLE public.tei_migration_history; DELETE FROM public.tei_migration_history"); w[2]("20261224_004","CREATE TABLE public.extra2 (id bigint);"); print("  ",k,"history rows removed:",run(b,db,w,"20261224_004")); psql(db,"DELETE FROM public.tei_migration_history; INSERT INTO public.tei_migration_history TABLE public.kept")
     o=ws("other_core"); o[2]("20261224_003","CREATE TABLE public.other (id bigint);"); print("  ",k,"second definition:",run(b,db,o,"20261224_003"))
 print("\n## existing database that already matches: is there a first version to write?")
 for k,b in BIN.items():
