@@ -565,7 +565,7 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate$|^TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether$|^TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring$|^TestAWriteScopeFieldWithoutCapabilityInputIsRemovedFromTheGeneratedRequest$|^TestGuardedShelfEmbeddedAfterGuardReadHook$|^TestGuardedShelfEmbeddedHostCheckAndKeys$|^TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget$|^TestGuardedShelfNormalHostRefusesAnUnmappedGuardRead$|^TestOneNormalHostAndOneGeneratedAppSelectTwoDeclaredOperationsByRoute$|^TestOperationsSharingOneCapabilityReachTheirOwnDeclaredRoute$|^TestScopeRaceBetweenScopeSelectAndUpdate$|^TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpdate$|^TestTheDeclaredTransitionGuardRefusesAnOperatorWithNoSelectedImplementation$|^TestTheDeclaredTransitionGuardRefusesAnUnfetchedRead$|^TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG$|^TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry$|^TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget$|^TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank$|^TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates$|^TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow$|^TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched$|^TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp$|^TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate$",
+      "pattern": "^TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate$|^TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether$|^TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring$|^TestAWriteScopeFieldWithoutCapabilityInputIsRemovedFromTheGeneratedRequest$|^TestGuardedShelfEmbeddedAfterGuardReadHook$|^TestGuardedShelfEmbeddedHostCheckAndKeys$|^TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget$|^TestGuardedShelfNormalHostRefusesAnUnmappedGuardRead$|^TestOneNormalHostAndOneGeneratedAppSelectTwoDeclaredOperationsByRoute$|^TestOperationsSharingOneCapabilityReachTheirOwnDeclaredRoute$|^TestScopeRaceBetweenScopeSelectAndUpdate$|^TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpdate$|^TestTheDeclaredTransitionGuardRefusesAnOperatorWithNoSelectedImplementation$|^TestTheDeclaredTransitionGuardRefusesAnUnfetchedRead$|^TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG$|^TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry$|^TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget$|^TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling$|^TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank$|^TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates$|^TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow$|^TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched$|^TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp$|^TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate$",
       "tests": [
         "TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate",
         "TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether",
@@ -584,6 +584,7 @@
         "TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG",
         "TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry",
         "TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget",
+        "TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling",
         "TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank",
         "TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates",
         "TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow",
@@ -905,10 +906,13 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestPostgresDataExecutorAgainstIsolatedPostgres$",
+      "pattern": "^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestPostgresDataExecutorAgainstIsolatedPostgres$|^TestSpellingsOfOneIntegerKeyNameOneRow$|^TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText$|^TestThePostgresExecutorAddressesASingleKeyHoldingASlash$",
       "tests": [
         "TestCommandVersionAndStatePreconditionsReachRealPostgres",
-        "TestPostgresDataExecutorAgainstIsolatedPostgres"
+        "TestPostgresDataExecutorAgainstIsolatedPostgres",
+        "TestSpellingsOfOneIntegerKeyNameOneRow",
+        "TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText",
+        "TestThePostgresExecutorAddressesASingleKeyHoldingASlash"
       ],
       "package": "internal/command"
     },
@@ -1921,6 +1925,7 @@
       "TestServeReadFromDBRequiresTheEnvironmentDSN",
       "TestServeReadFromDBUnusableDoesNotLeakTheDSN",
       "TestShippedWebPageShowsRealPostgresRowAnswers",
+      "TestSpellingsOfOneIntegerKeyNameOneRow",
       "TestStandardCRUDUpdateAgainstIsolatedPostgres",
       "TestStorePersistsStagesAcrossReconnect",
       "TestTextExistentialDualsDecidePartialReadsFromPostgres",
@@ -1959,6 +1964,7 @@
       "TestTheGeneratedScreenNamesEachRowByItsKey",
       "TestTheMigrationRoleFromObservationToAppliedDeclaration",
       "TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget",
+      "TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling",
       "TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank",
       "TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates",
       "TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow",
@@ -1971,6 +1977,8 @@
       "TestTheObservedUpdateCascadeIsEnforced",
       "TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate",
       "TestThePlanFileRoundTripsThroughJSON",
+      "TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText",
+      "TestThePostgresExecutorAddressesASingleKeyHoldingASlash",
       "TestTheQualityGateAnswersARealPostgreSQLReadLikeTheOtherPaths",
       "TestTheReceiptIdentityNamesTheWholeTarget",
       "TestTheReferenceCalendarDayColumnIsDecidedInRowSetForm",
