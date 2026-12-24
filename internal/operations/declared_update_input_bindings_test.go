@@ -6,6 +6,7 @@ import (
 
 	"tei/internal/application"
 	"tei/internal/core"
+	"tei/internal/database/persistence"
 	"tei/internal/ir"
 	"tei/internal/semantic"
 )
@@ -422,5 +423,54 @@ func TestAnotherPatternBindingDoesNotWidenThisOperationsScope(t *testing.T) {
 	}
 	if !foundStatus {
 		t.Fatalf("this operation's own status binding was lost: %v", contract.UpdateScope.Attributes)
+	}
+}
+
+// TestAnotherPatternsBindingDoesNotWidenThisUpdateScope: the input bindings that
+// narrow one operation are the bindings of that operation's own command
+// Patterns. A second operation that runs the same Capability and binds an input
+// to another attribute must not add that attribute to this operation's request
+// scope: the contracts of two operations on one Capability stay separate.
+func TestAnotherPatternsBindingDoesNotWidenThisUpdateScope(t *testing.T) {
+	world := alignedUpdateInputBindingWorld()
+	world.Semantics[0].Data[0].Attributes = append(world.Semantics[0].Data[0].Attributes,
+		semantic.Attribute{ID: "sales.order.note", Symbol: "note", TypeRef: "std.text"})
+	world.Persistence[0].Columns = append(world.Persistence[0].Columns,
+		persistence.ColumnMapping{
+			Attribute: "sales.order.note", Column: "note",
+			Storage: persistence.StorageVarchar, Nullability: persistence.Optional,
+		})
+	world.Databases[0].Contracts[0].Writes = append(world.Databases[0].Contracts[0].Writes, "sales.order.note")
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.other_approve", Kind: application.PatternCommand, Capability: "sales.order.approve",
+		Interaction: &application.Interaction{Commands: []application.InteractionCommand{{
+			Capability: "sales.order.approve",
+			Inputs: []application.CommandInputBinding{{
+				Name: "memo", Attribute: "sales.order.note",
+			}},
+		}}},
+	})
+
+	contract, err := BuildOperationContract(world, "order_entry", core.CanonicalID("order_entry.update.sales.order"))
+	if err != nil {
+		t.Fatalf("the operation contract with a second Pattern: %v", err)
+	}
+	if contract.UpdateScope == nil || !contract.UpdateScope.Derived {
+		t.Fatalf("the operation lost its derived update scope: %+v", contract.UpdateScope)
+	}
+	for _, attribute := range contract.UpdateScope.Attributes {
+		if attribute == "sales.order.note" {
+			t.Fatalf("another Pattern's binding added sales.order.note to this operation's scope: %v", contract.UpdateScope.Attributes)
+		}
+	}
+	update, err := DeriveDeclaredUpdate(world, "order_entry", core.CanonicalID("order_entry.update.sales.order"))
+	if err != nil {
+		t.Fatalf("another Pattern's binding broke this operation's derivation: %v", err)
+	}
+	if _, offered := update.Mutable["note"]; offered {
+		t.Fatalf("another Pattern's binding offered note in this operation's Mutable: %v", update.Mutable)
+	}
+	if update.Mutable["memo"] != "sales.order.memo" {
+		t.Fatalf("this operation's own bound memo field is missing: %v", update.Mutable)
 	}
 }
