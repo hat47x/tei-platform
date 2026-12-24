@@ -25,11 +25,19 @@ func TestPostgresExecutorRefusesADetailGuardItCannotCompare(t *testing.T) {
 		if err == nil || strings.Contains(err.Error(), `detailGuard "digest"`) != refused {
 			t.Errorf("guard %q: err=%v, want refused for the guard=%v", guard, err, refused)
 		}
-		// The declaration cannot be carried out, so the Invoker reports it as not
-		// worth resending.
+		// Without a digest the request is what lacks something. An executor with its
+		// own Saver cannot compare one, whatever the request states.
 		var config *saveunit.ConfigError
-		if errors.As(err, &config) != refused {
-			t.Errorf("guard %q: err=%v, want a ConfigError=%v", guard, err, refused)
+		if errors.As(err, &config) {
+			t.Errorf("guard %q: a missing digest is a ConfigError: %v", guard, err)
+		}
+		if !refused {
+			continue
+		}
+		_, err = PostgresDataExecutor{World: world, Store: &saveunit.PostgresStore{}, Saver: &saveunit.Saver{}}.
+			Execute(context.Background(), Request{Application: "desk", Capability: "desk.approve", DetailDigest: "sha256:0"})
+		if !errors.As(err, &config) || config.Code != "SAVE_DETAIL_DIGEST_UNSUPPORTED" {
+			t.Errorf("guard %q with its own Saver: err=%v, want SAVE_DETAIL_DIGEST_UNSUPPORTED", guard, err)
 		}
 	}
 }
