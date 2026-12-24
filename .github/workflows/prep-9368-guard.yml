@@ -1,11 +1,11 @@
 name: 9368 prep detail guard (test only)
 on:
   push:
-    branches: ['claude01/9368-detail-guard-prep']
+    branches: ['test/9368-joined-20261224']
 permissions:
   contents: read
 concurrency:
-  group: prep-9368-guard
+  group: prep-9368-joined
   cancel-in-progress: true
 jobs:
   unit:
@@ -21,7 +21,9 @@ jobs:
         run: go test ./internal/... ./cmd/tei ./reference/web-composition/... ./reference/model-driven-pattern/... -timeout 15m
       - if: always()
         working-directory: cmd/tei-studio
-        run: go vet ./... && go test ./...
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq libgtk-4-dev libwebkitgtk-6.0-dev >/dev/null
+          go vet ./... && go test ./...
   guard:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -36,6 +38,8 @@ jobs:
       PGPASSWORD: tei_integration_only
       TEI_SAVEUNIT_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_saveunit_e2e?sslmode=disable
       TEI_SAVEUNIT_PG_CONFIRM_ISOLATED: tei_saveunit_e2e
+      TEI_COMMAND_STORE_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_command_pg_e2e?sslmode=disable
+      TEI_COMMAND_STORE_PG_CONFIRM_ISOLATED: tei_command_pg_e2e
       TEI_TEST_POSTGRES_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_fixture?sslmode=disable
       TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
     steps:
@@ -43,9 +47,12 @@ jobs:
         with: {persist-credentials: false}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with: {go-version-file: go.mod}
-      - run: createdb -h localhost -U tei tei_saveunit_e2e
-      - name: Save unit packet (date and timestamptz lines fail until 9009)
+      - run: createdb -h localhost -U tei tei_saveunit_e2e && createdb -h localhost -U tei tei_command_pg_e2e
+      - name: Save unit packet
         run: go test ./internal/saveunit -run '^TestHeaderOnlyUpdateComparesTheLinesThatWereShown$|^TestShown' -count=1 -v -timeout 4m
+      - name: Executor
+        if: always()
+        run: go test ./internal/command -run 'RealPostgres' -count=1 -v -timeout 4m
       - name: Normal entry
         if: always()
-        run: go test ./tools/reference-first-web-target -run 'DetailGuard' -count=1 -v -timeout 12m
+        run: go test ./tools/reference-first-web-target -run 'DetailGuard|Declared|Guarded' -count=1 -v -timeout 14m

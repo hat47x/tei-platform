@@ -78,6 +78,18 @@ func TestReferenceDeleteRefusalNamesTheRelationAndTheRecord(t *testing.T) {
 			t.Errorf("error=%q does not name %q", err, want)
 		}
 	}
+	for _, kind := range []semantic.DataEffectKind{semantic.DataEffectCreate, semantic.DataEffectUpdate, semantic.DataEffectDelete} {
+		if kind == semantic.DataEffectUpdate {
+			store = NewMemoryStore()
+		}
+		err := store.ApplyWithKey(&semantic.DataEffect{Kind: kind, Data: "sales.order"}, "a=1\x00b=2", nil)
+		if kind == semantic.DataEffectCreate && err == nil {
+			err = store.ApplyWithKey(&semantic.DataEffect{Kind: kind, Data: "sales.order"}, "a=1\x00b=2", nil)
+		}
+		if err == nil || !strings.Contains(err.Error(), "record a=1, b=2 ") {
+			t.Errorf("%s: error=%q does not name the composite key readably", kind, err)
+		}
+	}
 	if got := displayRecordKey("a=1\x00b=2"); got != "a=1, b=2" {
 		t.Errorf("displayRecordKey=%q", got)
 	}

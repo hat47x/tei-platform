@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"sort"
@@ -43,6 +44,17 @@ type PostgresDataExecutor struct {
 	// inputs and are compared in the same UPDATE as the row key, source state
 	// and business version. A caller cannot state them.
 	ScopeValues map[core.CanonicalID]string
+	// ConfirmInTransaction runs first in the transaction that applies the save.
+	// The server uses it to confirm that the granted permission is still current;
+	// an error refuses the save with nothing written. Return an ExecutionError
+	// with code COMMAND_UNAUTHORIZED only when the permission is not current; any
+	// other error is reported as COMMAND_TRANSACTION_BEGIN_FAILED, a technical
+	// failure that wrote nothing.
+	// The transaction keeps the database's default isolation, so the check must
+	// lock the permission rows it reads (FOR UPDATE) and must not commit. An
+	// Executor that wraps this one may have written first, so the Invoker reports
+	// either answer as a failed execution.
+	ConfirmInTransaction func(context.Context, *sql.Tx, Request) error
 }
 
 // Execute は要求された宣言効果を一つの保存単位として実DBへ適用する。
@@ -61,16 +73,16 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	guarded := capability.DetailGuard != ""
 	switch {
 	case guarded && request.DetailDigest == "":
-		return Result{}, fmt.Errorf("capability %s declares detailGuard %q, which requires comparing a detail-set digest, but the request states none", request.Capability, capability.DetailGuard)
+		return Result{}, invalidExpectedInput("capability %s declares detailGuard %q, which requires comparing a detail-set digest, but the request states none", request.Capability, capability.DetailGuard)
 	case guarded && (capability.Effect.Kind != semantic.DataEffectUpdate || len(request.Rows) != 0):
-		return Result{}, fmt.Errorf("capability %s declares detailGuard %q; the PostgreSQL executor compares it only for an update of the header alone", request.Capability, capability.DetailGuard)
+		return Result{}, detailGuardUnsupported(fmt.Sprintf("capability %s declares detailGuard %q; the PostgreSQL executor compares it only for an update of the header alone", request.Capability, capability.DetailGuard))
 	case guarded && e.Saver != nil:
 		// The comparison needs this executor's own READ COMMITTED transaction.
-		return Result{}, fmt.Errorf("detailGuard is not supported with a separately configured saveunit.Saver; use the executor's PostgreSQL store")
+		return Result{}, detailGuardUnsupported("detailGuard is not supported with a separately configured saveunit.Saver; use the executor's PostgreSQL store")
 	case !guarded && request.DetailDigest != "":
-		return Result{}, fmt.Errorf("capability %s declares no detailGuard, so the stated detail-set digest would not be compared", request.Capability)
+		return Result{}, invalidExpectedInput("capability %s declares no detailGuard, so the stated detail-set digest would not be compared", request.Capability)
 	}
-	if len(e.ScopeValues) != 0 && e.Saver != nil {
+	if (len(e.ScopeValues) != 0 || e.ConfirmInTransaction != nil) && e.Saver != nil {
 		// Scope values are enforced by the executor's own PostgreSQL save path.
 		// An explicitly configured Saver can hold another Store whose updates
 		// do not compare ExpectedState, so accepting this wiring could silently
@@ -104,6 +116,11 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	change, err := postgresEntityChange(e.World, capability.Effect, values)
 	if err != nil {
 		return Result{}, err
+	}
+	for _, input := range plan.Inputs {
+		if input.Null {
+			change.Fields[string(input.Attribute)] = saveunit.FieldChange{SetNull: true}
+		}
 	}
 	if err := applyPostgresExpectations(e.World, capability.Effect, change, request, nil); err != nil {
 		return Result{}, err
@@ -155,21 +172,25 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 		}
 	}
 
-	unitOfWork := e.Store.UnitOfWork()
+	begin := e.Store.UnitOfWork
 	if guarded {
 		relation, err := guardedDetailRelation(e.World, capability.Effect.Data)
 		if err != nil {
-			return Result{}, err
+			return Result{}, detailGuardUnsupported(err.Error())
 		}
 		change.Relations = append(change.Relations, saveunit.RelationChange{
 			Relation: relation.ID, Target: relation.Target, Kind: saveunit.ChangeKindUpdate,
 			ExpectedDetailDigest: request.DetailDigest,
 		})
-		unitOfWork = e.Store.ReadCommittedUnitOfWork()
+		begin = e.Store.ReadCommittedUnitOfWork
 	}
 
 	saver := e.Saver
 	if saver == nil {
+		unitOfWork := begin()
+		if e.ConfirmInTransaction != nil {
+			unitOfWork = begin(markRefusal(e.ConfirmInTransaction, request))
+		}
 		saver = saveunit.NewSaver(
 			saveunit.WithStore(e.Store),
 			saveunit.WithUnitOfWork(unitOfWork),
@@ -212,6 +233,12 @@ func findCapability(world ir.World, id core.CanonicalID) *semantic.Capability {
 		}
 	}
 	return nil
+}
+
+// detailGuardUnsupported is a declaration this executor cannot carry out: sending
+// the request again cannot help.
+func detailGuardUnsupported(message string) error {
+	return &saveunit.ConfigError{Code: "SAVE_PG_DETAIL_GUARD_UNSUPPORTED", Message: message}
 }
 
 func guardedDetailRelation(world ir.World, header core.CanonicalID) (semantic.Relation, error) {
@@ -347,7 +374,7 @@ func postgresAttributeValues(world ir.World, plan applicationview.CommandPlan, d
 	attributes := dataAttributes(world, data)
 	out := map[core.CanonicalID]string{}
 	for _, input := range plan.Inputs {
-		if !input.Provided {
+		if !input.Provided || input.Null {
 			continue
 		}
 		attribute, ok := bindings[input.Name]
@@ -959,4 +986,25 @@ func headerDetailChildData(world ir.World, applicationID, patternID, parentData 
 		}
 	}
 	return "", false
+}
+
+// confirmRefusal marks what ConfirmInTransaction answered, which is before the
+// save wrote anything: a denial, or that it could not tell.
+type confirmRefusal struct{ answer *ExecutionError }
+
+func (r confirmRefusal) Error() string { return r.answer.Error() }
+func (r confirmRefusal) Unwrap() error { return r.answer }
+
+func markRefusal(confirm func(context.Context, *sql.Tx, Request) error, request Request) func(context.Context, *sql.Tx) error {
+	return func(ctx context.Context, tx *sql.Tx) error {
+		err := confirm(ctx, tx, request)
+		if err == nil {
+			return nil
+		}
+		var denied *ExecutionError
+		if errors.As(err, &denied) && denied.Code == "COMMAND_UNAUTHORIZED" {
+			return confirmRefusal{denied}
+		}
+		return confirmRefusal{&ExecutionError{Code: "COMMAND_TRANSACTION_BEGIN_FAILED", Message: err.Error(), Cause: err}}
+	}
 }

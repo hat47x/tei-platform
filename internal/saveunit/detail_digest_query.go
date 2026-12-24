@@ -1,6 +1,7 @@
 package saveunit
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -74,10 +75,10 @@ func DetailDigestQueryFor(world SemanticWorld, ref DetailSetRef, mapping persist
 			Scale:     column.Scale,
 		})
 		expression := "t." + column.Column
-		if column.Storage == persistence.StorageDecimal {
-			// The exact text of a decimal, so the provider cannot round it on
-			// the way into the digest.
-			expression += "::text"
+		if detaildigest.TakesExactText(column.Storage) {
+			// The exact text of the value, so the provider cannot round it or hand
+			// it back as a type the canonical form does not take.
+			expression = "CAST(" + expression + " AS TEXT)"
 		}
 		selects = append(selects, expression)
 	}
@@ -101,4 +102,20 @@ func DetailDigestQueryFor(world SemanticWorld, ref DetailSetRef, mapping persist
 	out.SQL = fmt.Sprintf("SELECT %s FROM %s t WHERE %s ORDER BY %s",
 		strings.Join(selects, ", "), mapping.Table, strings.Join(where, " AND "), strings.Join(order, ", "))
 	return out, nil
+}
+
+// RefusedWith reports whether the save unit refused with code before it
+// wrote. Save errors nest, so every one in the chain is looked at.
+func RefusedWith(err error, code string) bool {
+	for err != nil {
+		var refused *SaveError
+		if !errors.As(err, &refused) {
+			return false
+		}
+		if refused.Code == code {
+			return true
+		}
+		err = refused.Unwrap()
+	}
+	return false
 }
