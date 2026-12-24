@@ -76,7 +76,7 @@ func attributesBoundToInputs(bindings []application.CommandInputBinding, inputs 
 // Capability is not included; it must not widen this operation's scope.
 func updateInputBindingsForOperation(world ir.World, applicationID core.CanonicalID, operation Operation, capabilityID string) []application.CommandInputBinding {
 	var out []application.CommandInputBinding
-	out = append(out, updateCommandInputBindings(world, capabilityID, routeBasis(operation.Basis, operation.OverriddenBy))...)
+	out = append(out, updateCommandInputBindings(world, applicationID, capabilityID, routeBasis(operation.Basis, operation.OverriddenBy))...)
 	for i := range world.Applications {
 		if world.Applications[i].ID != applicationID {
 			continue
@@ -103,12 +103,17 @@ func updateInputBindingsForOperation(world ir.World, applicationID core.Canonica
 // only spelling, so there is no binding to compare; callers keep that legacy
 // shape. A declared binding is the promise that the request field name and the
 // Capability parameter name write the same attribute.
-func updateCommandInputBindings(world ir.World, capabilityID, basis string) []application.CommandInputBinding {
+func updateCommandInputBindings(world ir.World, applicationID core.CanonicalID, capabilityID, basis string) []application.CommandInputBinding {
 	if capabilityID == "" {
 		return nil
 	}
 	declaredBy := patternIDFromDeclaredBasis(basis)
+	var found []application.CommandInputBinding
+	matches := 0
 	for i := range world.Applications {
+		if applicationID != "" && world.Applications[i].ID != applicationID {
+			continue
+		}
 		for j := range world.Applications[i].Patterns {
 			pattern := &world.Applications[i].Patterns[j]
 			if pattern.Kind != application.PatternCommand || string(pattern.Capability) != capabilityID {
@@ -127,11 +132,76 @@ func updateCommandInputBindings(world ir.World, capabilityID, basis string) []ap
 				}
 				for _, binding := range command.Bindings {
 					if binding.Entry == "http-api" {
-						return command.Inputs
+						matches++
+						found = command.Inputs
 					}
 				}
 			}
 		}
+	}
+	if matches != 1 {
+		return nil
+	}
+	return found
+}
+
+// refuseAmbiguousUpdate keeps a derived update from borrowing a route or
+// record Pattern merely because it shares a Capability with another
+// operation. A declared basis names its own Pattern and is not ambiguous. A
+// derived basis has no Pattern identity of its own: more than one http-api
+// binding for the Capability, or more than one record Pattern for its target
+// Data and Capability, is refused rather than resolved by iteration order.
+func refuseAmbiguousUpdate(world ir.World, applicationID core.CanonicalID, operation Operation) error {
+	if operation.Kind != "update" || operation.Binding == "" {
+		return nil
+	}
+	if patternIDFromDeclaredBasis(routeBasis(operation.Basis, operation.OverriddenBy)) == "" {
+		var routePatterns []string
+		for i := range world.Applications {
+			if world.Applications[i].ID != applicationID {
+				continue
+			}
+			for j := range world.Applications[i].Patterns {
+				pattern := &world.Applications[i].Patterns[j]
+				if pattern.Kind != application.PatternCommand || string(pattern.Capability) != operation.Binding || pattern.Interaction == nil {
+					continue
+				}
+				for k := range pattern.Interaction.Commands {
+					command := &pattern.Interaction.Commands[k]
+					if string(command.Capability) != operation.Binding {
+						continue
+					}
+					for _, binding := range command.Bindings {
+						if binding.Entry == "http-api" {
+							routePatterns = append(routePatterns, string(pattern.ID))
+						}
+					}
+				}
+			}
+		}
+		if len(routePatterns) > 1 {
+			return fmt.Errorf("operation %s: derived basis has no Pattern of its own, but Capability %s has more than one http-api binding (%v); refusing to choose a route by iteration order", operation.ID, operation.Binding, routePatterns)
+		}
+	}
+	var recordPatterns []string
+	for i := range world.Applications {
+		if world.Applications[i].ID != applicationID {
+			continue
+		}
+		for j := range world.Applications[i].Patterns {
+			pattern := &world.Applications[i].Patterns[j]
+			if pattern.Kind != application.PatternRecord || string(pattern.Data) != operation.Target || pattern.Interaction == nil {
+				continue
+			}
+			for k := range pattern.Interaction.Commands {
+				if string(pattern.Interaction.Commands[k].Capability) == operation.Binding {
+					recordPatterns = append(recordPatterns, string(pattern.ID))
+				}
+			}
+		}
+	}
+	if len(recordPatterns) > 1 {
+		return fmt.Errorf("operation %s: more than one record Pattern runs Capability %s for Data %s (%v); refusing to choose one by iteration order", operation.ID, operation.Binding, operation.Target, recordPatterns)
 	}
 	return nil
 }
