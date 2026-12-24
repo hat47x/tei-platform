@@ -24,6 +24,7 @@ func declaredCreateWorld() ir.World {
 	attributes := []semantic.Attribute{
 		{ID: "crm.contact.contact_id", Symbol: "contactId", TypeRef: "std.identifier", Required: true},
 		{ID: "crm.contact.active", Symbol: "active", TypeRef: "std.boolean", Required: true},
+		{ID: "crm.contact.owner", Symbol: "owner", TypeRef: "std.text", Required: true},
 		{ID: "crm.contact.due", Symbol: "due", TypeRef: "std.date"},
 		{ID: "crm.contact.memo", Symbol: "memo", TypeRef: "std.text"},
 	}
@@ -73,7 +74,7 @@ func TestDeclaredCreateStoresThePageValuesThroughTheHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const full = `{"contact_id":"C-1","active":"false","due":"2027-01-31","memo":" a\nb "}`
+	const full = `{"contact_id":"C-1","active":"false","owner":"O-1","due":"2027-01-31","memo":" a\nb "}`
 	var names map[string]string
 	if err := json.Unmarshal([]byte(full), &names); err != nil {
 		t.Fatal(err)
@@ -102,6 +103,7 @@ func TestDeclaredCreateStoresThePageValuesThroughTheHost(t *testing.T) {
 		{name: "the whole attribute name", body: strings.Replace(full, "memo", "crm.contact.memo", 1), status: 422, code: "INVALID_REQUEST"},
 		{name: "the input name instead of the item", body: strings.Replace(full, "memo", "p_memo", 1), status: 422, code: "INVALID_REQUEST"},
 		{name: "empty key", body: strings.Replace(full, "C-1", "", 1), status: 422, code: "KEY_INCOMPLETE", message: "contact_id"},
+		{name: "empty required item", body: strings.Replace(full, "O-1", "", 1), status: 422, code: "INVALID_REQUEST", message: "owner"},
 		{name: "no such day", body: strings.Replace(full, "01-31", "02-30", 1), status: 400, code: "INVALID_COMMAND_INPUT", message: "2027-02-30"},
 		{name: "no JSON", body: "contact_id=C-1", status: 400, code: "INVALID_REQUEST"},
 		{name: "the update of the same page", body: full, capability: "crm.contact_update", status: 422, code: "COMMAND_NOT_DECLARED"},
