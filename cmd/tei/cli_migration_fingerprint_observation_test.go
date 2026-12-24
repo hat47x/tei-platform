@@ -22,10 +22,9 @@ func TestMigrationFingerprintNamesAnObservation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	run := func(args ...string) (string, int) {
+	run := func(args ...string) cliProcessStreams {
 		t.Helper()
-		output, code := runCLIProcess(t, binary, append([]string{"migration-fingerprint", "-workspace", workspace, "-database", "sales_core"}, args...)...)
-		return string(output), code
+		return runCLIProcessWithStreams(t, binary, append([]string{"migration-fingerprint", "-workspace", workspace, "-database", "sales_core"}, args...)...)
 	}
 
 	write("sales_core")
@@ -33,14 +32,14 @@ func TestMigrationFingerprintNamesAnObservation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if output, code := run("-actual", observed); code != 0 || output != `based-on "`+want+"\"\n" {
-		t.Fatalf("exit %d: %s", code, output)
+	if got := run("-actual", observed); got.code != 0 || got.stdout != `based-on "`+want+"\"\n" {
+		t.Fatalf("exit %d: %s%s", got.code, got.stdout, got.stderr)
 	}
-	if output, code := run("-actual", observed, "-version", "20260826_001"); code != 2 || !strings.Contains(output, "one of -version or -actual") {
-		t.Fatalf("two questions at once: exit %d: %s", code, output)
+	if got := run("-actual", observed, "-version", "20260826_001"); got.code != 2 || !strings.Contains(got.stderr, "one of -version or -actual") {
+		t.Fatalf("two questions at once: exit %d: %s%s", got.code, got.stdout, got.stderr)
 	}
 	write("billing")
-	if output, code := run("-actual", observed); code != 2 || !strings.Contains(output, `"billing"`) {
-		t.Fatalf("an observation of another database: exit %d: %s", code, output)
+	if got := run("-actual", observed); got.code != 2 || !strings.Contains(got.stderr, `"billing"`) {
+		t.Fatalf("an observation of another database: exit %d: %s%s", got.code, got.stdout, got.stderr)
 	}
 }
