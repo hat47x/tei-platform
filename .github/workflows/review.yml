@@ -1,0 +1,25 @@
+name: checks for 9400 and 7154
+on:
+  push:
+    branches: [review/02-7154-20261224]
+permissions:
+  contents: read
+jobs:
+  first:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17.4-alpine
+        env: {POSTGRES_PASSWORD: local_fixture_only, POSTGRES_DB: tei_fixture}
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {path: review}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: "016b4f6c175ec82f45b4292b9d494fce1ea2901a", path: src}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: {go-version-file: src/go.mod, cache-dependency-path: src/go.sum}
+      - env: {PGPASSWORD: local_fixture_only}
+        run: (cd src && go build -o ../tei-pr ./cmd/tei) && python3 review/checks/first.py src pr=tei-pr
