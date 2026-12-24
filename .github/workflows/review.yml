@@ -9,22 +9,20 @@ concurrency:
   cancel-in-progress: true
 jobs:
   check:
-    name: pg${{ matrix.pg }} ${{ matrix.suite.name }}
+    name: pg${{ matrix.pg }} ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        pg: ["18"]
-        suite:
-          - {name: wire, run: 'go test -count=1 -v -run "^TestReview03TheSaveTransaction" ./tools/reference-first-web-target'}
-          - {name: probe, run: 'go test -count=1 -v -run "^TestReview03(Wrapped|Revocation|What|Every)" ./tools/reference-first-web-target'}
-          - {name: host-normal, run: 'go test -count=1 -v -run "NormalHost|PerTarget|DeclaredUpdate|NormalStart|InItsOwnTransaction" ./tools/reference-first-web-target'}
-          - {name: guard, run: 'go test -count=1 -v -run "DetailGuard|DetailDigest" ./tools/reference-first-web-target'}
-          - {name: command, run: 'go test -count=1 -v ./internal/command ./internal/saveunit ./reference/web-composition/go-host'}
-          - {name: generated, run: 'go test -count=1 -v -timeout 20m -run "Declared|GeneratedScreen|MultiOperation|OperationAnswer|HTTPAnswer" ./internal/targetgen'}
         include:
-          - {pg: "16", suite: {name: wire, run: 'go test -count=1 -v -run "^TestReview03TheSaveTransaction" ./tools/reference-first-web-target'}}
+          - {name: "wire", pg: "18", sha: 118e5227c518c8e1b9b3f26671f332efd936eb6d, overlay: "1", run: 'go test -count=1 -v -run "^TestReview03TheSaveTransaction" ./tools/reference-first-web-target'}
+          - {name: "wire", pg: "16", sha: 118e5227c518c8e1b9b3f26671f332efd936eb6d, overlay: "1", run: 'go test -count=1 -v -run "^TestReview03TheSaveTransaction" ./tools/reference-first-web-target'}
+          - {name: "guard", pg: "18", sha: 118e5227c518c8e1b9b3f26671f332efd936eb6d, overlay: "1", run: 'go test -count=1 -v -run "DetailGuard|DetailDigest" ./tools/reference-first-web-target'}
+          - {name: "guard with 9394", pg: "18", sha: 2502fcd3a493a7318c33d9b45110e3cb85eced3c, overlay: "0", run: 'go test -count=1 -v -run "DetailGuard|DetailDigest" ./tools/reference-first-web-target'}
+          - {name: "fix alone", pg: "16", sha: 5bec3086cc444ae9b3e674f637853a6bf354b0ae, overlay: "0", run: 'go test -count=1 -v -run "NormalHost|PerTarget|DeclaredUpdate|NormalStart|InItsOwnTransaction" ./tools/reference-first-web-target ./reference/web-composition/go-host'}
+          - {name: "fix alone", pg: "18", sha: 5bec3086cc444ae9b3e674f637853a6bf354b0ae, overlay: "0", run: 'go test -count=1 -v -run "NormalHost|PerTarget|DeclaredUpdate|NormalStart|InItsOwnTransaction" ./tools/reference-first-web-target ./reference/web-composition/go-host'}
+          - {name: "test without the fix", pg: "16", sha: da87b6a5450509a9aad4f29af3f45e9644aecfdc, overlay: "0", run: 'go test -count=1 -v -run "NormalHost|PerTarget|DeclaredUpdate|NormalStart|InItsOwnTransaction" ./tools/reference-first-web-target ./reference/web-composition/go-host'}
     services:
       postgres:
         image: postgres:${{ matrix.pg }}
@@ -45,24 +43,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {path: review}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: 8887aeff9d594b008ebf30177756cb929329a61b, path: src}
+        with: {ref: '${{ matrix.sha }}', path: src}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: src/go.mod, cache-dependency-path: src/go.sum}
-      - if: matrix.suite.name == 'generated'
+      - if: matrix.name == 'generated'
         run: |
           npm install --prefix "$RUNNER_TEMP/pw" --no-audit --no-fund --ignore-scripts playwright-core@1.56.1
           echo "TEI_PLAYWRIGHT_ROOT=$RUNNER_TEMP/pw" >> "$GITHUB_ENV"
       - working-directory: src
         run: |
           for d in tei_command_pg_e2e tei_saveunit_e2e; do PGPASSWORD=local_fixture_only psql -h localhost -U tei -d postgres -c "create database $d"; done
+          if [ '${{ matrix.overlay }}' = 1 ]; then
           cp ../review/checks/shared_save.txt tools/reference-first-web-target/declared_transition_normal_command_test.go
           for f in review03 review03b review03c review03d; do cp ../review/checks/${f}_test.go tools/reference-first-web-target/zz_${f}_test.go; done
+          fi
           go vet ./tools/reference-first-web-target
       - working-directory: src
         shell: bash
         run: |
           set -o pipefail
-          ${{ matrix.suite.run }} | tee ../out.txt
+          ${{ matrix.run }} | tee ../out.txt
       - if: always()
         run: |
           for k in PASS FAIL SKIP; do echo "$k $(grep -cE "^ *--- $k" out.txt)"; done

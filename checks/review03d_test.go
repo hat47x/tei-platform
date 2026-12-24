@@ -408,10 +408,12 @@ func review03dScenes(t *testing.T, db, outside *sql.DB, hostLog *review03dLog, v
 		// BEGIN
 		{name: "begin never reaches the server", cut: "begin", before: true, status: 400, code: failed, resend: 200},
 		{name: "begin is answered but the answer is lost", cut: "begin", status: 400, code: failed, resend: 200},
-		{name: "the database refuses new connections",
+		{name: "the pooled session was killed", between: func() { exec(outside, reconnect) }, status: 400, code: failed, state: "57P01", resend: 200},
+		{name: "the database refuses new connections", state: "55000",
 			between: func() {
 				exec(outside, `alter database tei_fixture allow_connections false`)
 				exec(outside, reconnect)
+				time.Sleep(1100 * time.Millisecond) // the pool pings a connection idle for over a second
 			},
 			restore: func() { exec(outside, `alter database tei_fixture allow_connections true`) },
 			status:  400, code: failed, resend: 200},
