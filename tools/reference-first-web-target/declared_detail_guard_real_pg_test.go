@@ -675,8 +675,8 @@ func TestTheDeclaredDetailGuardRefusesASaveWhoseDetailSetChangedSinceItWasShown(
 		last := ""
 		for attempt := 0; attempt < 5 && last != "ENVIRONMENT_PREREQUISITE_MISMATCH"; attempt++ {
 			code, answer := running.submit(t, running.hostURL, raw)
-			if code < 500 {
-				t.Fatalf("status=%d answer=%+v, want a technical failure", code, answer)
+			if code == http.StatusOK || (answer.Code == "ENVIRONMENT_PREREQUISITE_MISMATCH") != (code == http.StatusServiceUnavailable) {
+				t.Fatalf("status=%d answer=%+v, want no save and 503 only for the isolation", code, answer)
 			}
 			last = answer.Code
 			detailGuardUnchanged(t, independent, before)
@@ -686,7 +686,7 @@ func TestTheDeclaredDetailGuardRefusesASaveWhoseDetailSetChangedSinceItWasShown(
 		}
 		detailGuardExec(t, db, `alter database `+database+` reset default_transaction_isolation`, reconnect)
 		code, answer := running.submit(t, running.hostURL, raw)
-		for attempt := 0; attempt < 5 && code >= 500; attempt++ {
+		for attempt := 0; attempt < 5 && code != http.StatusOK; attempt++ {
 			code, answer = running.submit(t, running.hostURL, raw)
 		}
 		detailGuardApplied(t, independent, before, code, answer)
