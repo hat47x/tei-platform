@@ -72,7 +72,7 @@
   "internal/deployment/routing": 1,
   "internal/deploystatus": 3,
   "internal/desktophost": 10,
-  "internal/detaildigest": 5,
+  "internal/detaildigest": 6,
   "internal/directexecution": 1,
   "internal/documentdraft": 5,
   "internal/driver": 29,

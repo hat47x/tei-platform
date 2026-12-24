@@ -44,7 +44,10 @@ type Operation struct {
 	VersionAttribute core.CanonicalID
 	// FixedInputs are the server-bound inputs (the declared transition). They
 	// are never accepted from the caller; the generated route supplies them.
-	FixedInputs    []operations.FixedInput
+	FixedInputs []operations.FixedInput
+	// DetailRelation is the detail set whose digest the request must state;
+	// empty when the operation declares no detailGuard.
+	DetailRelation core.CanonicalID
 	TransitionFrom string
 	// Revision is the Workspace revision this generation read.
 	Revision string
@@ -101,6 +104,7 @@ func deriveOperation(root string, loaded workspace.Result, operationID string) (
 		MutableAttributes: make(map[string]core.CanonicalID, len(declared.Mutable)),
 		Versioned:         versioned,
 		VersionAttribute:  versionAttribute,
+		DetailRelation:    declared.DetailRelation,
 		Revision:          sourceindex.ModelRevision(index),
 	}
 	attributeByName := make(map[string]core.CanonicalID, len(form.Fields))
@@ -173,7 +177,11 @@ func operationSource(op Operation) []byte {
 		strconv.Quote(transitionInput), strconv.Quote(transitionFrom), strconv.Quote(transitionTo),
 		strconv.Quote(strconv.Quote(transitionTo)), strconv.Quote(op.Revision))
 	fmt.Fprintf(&b, "var (\n\topKey     = %s\n\topMutable = %s\n)\n\n", quoteList(op.Key), quoteList(op.Mutable))
-	b.WriteString(operationHandlerSource)
+	handler := operationHandlerSource
+	if op.DetailRelation != "" {
+		handler = guardedOperationHandlerSource
+	}
+	b.WriteString(handler)
 	return b.Bytes()
 }
 

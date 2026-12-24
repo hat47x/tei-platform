@@ -22,11 +22,15 @@ func reservedUpdateInputName(contract OperationContract) string {
 			add(attribute)
 		}
 	}
-	for _, reserved := range []string{
+	reservedNames := []string{
 		DeclaredUpdateExpectedField,
 		DeclaredUpdateExpectedVersionField,
 		DeclaredUpdateWorkspaceRevisionField,
-	} {
+	}
+	if contract.DetailSet != nil {
+		reservedNames = append(reservedNames, DeclaredUpdateDetailDigestField)
+	}
+	for _, reserved := range reservedNames {
 		if names[reserved] {
 			return reserved
 		}

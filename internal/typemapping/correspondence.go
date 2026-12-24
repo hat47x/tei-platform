@@ -681,11 +681,13 @@ var PhysicalTypes = []PhysicalType{
 	{Name: "boolean", Storage: persistence.StorageBoolean},
 	{Name: "bool", Storage: persistence.StorageBoolean},
 	{Name: "date", Storage: persistence.StorageDate},
-	{Name: "timestamp", Storage: persistence.StorageDateTimeTZ},
-	{Name: "timestamp without time zone", Storage: persistence.StorageDateTimeTZ},
+	// A moment is an instant, so only the types that CARRY a zone describe one.
+	// `timestamp`, `timestamp without time zone` and `datetime` hold a wall clock
+	// whose zone the column does not keep: adopting them as a moment would have
+	// the product guess the zone, which the moment canonical form refuses
+	// (#8981).
 	{Name: "timestamptz", Storage: persistence.StorageDateTimeTZ},
 	{Name: "timestamp with time zone", Storage: persistence.StorageDateTimeTZ},
-	{Name: "datetime", Storage: persistence.StorageDateTimeTZ},
 	{Name: "json", Storage: persistence.StorageJSON},
 	{Name: "jsonb", Storage: persistence.StorageJSON},
 	// Binary: the column is binary, and no storage type carries it. A
