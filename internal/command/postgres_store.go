@@ -156,9 +156,13 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 
 	saver := e.Saver
 	if saver == nil {
+		unitOfWork := e.Store.UnitOfWork()
+		if e.ConfirmInTransaction != nil {
+			unitOfWork = e.Store.UnitOfWork(markRefusal(e.ConfirmInTransaction, request))
+		}
 		saver = saveunit.NewSaver(
 			saveunit.WithStore(e.Store),
-			saveunit.WithUnitOfWork(e.Store.UnitOfWorkConfirmedBy(markRefusal(e.ConfirmInTransaction, request))),
+			saveunit.WithUnitOfWork(unitOfWork),
 			saveunit.WithWorld(WorldSemantics{World: e.World}),
 		)
 	}
@@ -944,9 +948,6 @@ func (r confirmRefusal) Error() string { return r.answer.Error() }
 func (r confirmRefusal) Unwrap() error { return r.answer }
 
 func markRefusal(confirm func(context.Context, *sql.Tx, Request) error, request Request) func(context.Context, *sql.Tx) error {
-	if confirm == nil {
-		return nil
-	}
 	return func(ctx context.Context, tx *sql.Tx) error {
 		err := confirm(ctx, tx, request)
 		if err == nil {
