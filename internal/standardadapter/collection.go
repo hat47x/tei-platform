@@ -772,11 +772,13 @@ func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail
 			Precision: column.Precision,
 			Scale:     column.Scale,
 		})
-		if detaildigest.TakesExactText(column.Storage) {
-			// The exact text of the value: a decimal would otherwise arrive rounded
-			// to a provider type, a date as a time.Time and a JSON value as bytes,
-			// none of which the canonical form takes. The rule lives in one place so
-			// the digest read and the diff read cannot drift apart.
+		// The exact text of the value: a decimal would otherwise arrive rounded
+		// to a provider type and a JSON value as bytes, none of which the canonical
+		// form takes. On PostgreSQL a text column is read as text too, so a char(n)
+		// loses its padding here as it does in the generic save unit's digest.
+		text := c.Dialect.PlaceholderStyle() == sqlgen.PlaceholderPositionalDollar &&
+			(column.Storage == persistence.StorageVarchar || column.Storage == persistence.StorageText)
+		if detaildigest.TakesExactText(column.Storage) || text {
 			selects = append(selects, "CAST("+column.Column+" AS TEXT)")
 			continue
 		}

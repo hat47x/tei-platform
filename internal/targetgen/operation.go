@@ -349,7 +349,10 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case parsed && host200.Status == "applied" && response.StatusCode == http.StatusOK:
 		answer(w, http.StatusOK, host200)
-	case parsed && host200.Status == "rejected" && response.StatusCode >= 400 && response.StatusCode < 500:
+	// A 5xx does not say that nothing was written, except this one refusal: the
+	// Host answers it before the change, when the database's isolation differs.
+	case parsed && host200.Status == "rejected" && response.StatusCode >= 400 &&
+		(response.StatusCode < 500 || response.StatusCode == http.StatusServiceUnavailable && host200.Code == "ENVIRONMENT_PREREQUISITE_MISMATCH" && host200.Conflict == ""):
 		answer(w, response.StatusCode, host200)
 	case parsed && host200.Status == "unknown":
 		answer(w, http.StatusBadGateway, host200)
