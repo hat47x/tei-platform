@@ -43,8 +43,8 @@ func shelfNoteWorkspace(t *testing.T, extraItem string) string {
 			t.Fatal(err)
 		}
 	}
-	names := []string{"note_code", "urgent", "due", "weight", "memo"}
-	types := []string{"sales.note_code", "std.boolean", "std.date", "std.decimal", "std.text"}
+	names := []string{"note_code", "urgent", "due", "weight", "memo", "seen"}
+	types := []string{"sales.note_code", "std.boolean", "std.date", "std.decimal", "std.text", "sales.seen_at"}
 	inputs, items, bindings := "", "", ""
 	for i, name := range names {
 		inputs += "    input " + name + " " + types[i] + "\n"
@@ -54,6 +54,7 @@ func shelfNoteWorkspace(t *testing.T, extraItem string) string {
 	write("semantic/sales/shelf-note.tei", `namespace sales
 
 type NoteCode from std.code
+type SeenAt from std.datetime
 
 data ShelfNote {
     attribute noteCode type sales.note_code required
@@ -61,6 +62,7 @@ data ShelfNote {
     attribute due type std.date
     attribute weight type std.decimal
     attribute memo type std.text
+    attribute seen type sales.seen_at
     attribute writtenBy type std.text
 }
 
@@ -79,6 +81,7 @@ capability sales.shelf_note.add {
     column sales.shelf_note.due -> due storage date optional
     column sales.shelf_note.weight -> weight storage decimal optional
     column sales.shelf_note.memo -> memo storage varchar optional
+    column sales.shelf_note.seen -> seen storage datetime-tz optional
     column sales.shelf_note.written_by -> written_by storage varchar optional
 
     primary-key sales.shelf_note.note_code
@@ -105,8 +108,33 @@ capability sales.shelf_note.add {
     }
 }
 `)
+	appPath := filepath.Join(root, "applications", "order-entry", "application.tei")
+	app, err := os.ReadFile(appPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("applications/order-entry/application.tei", strings.Replace(string(app), "application order_entry {", "application order_entry {\n    time-zone Asia/Tokyo", 1))
 	write("applications/order-entry/realizations/add-shelf-note.tei", "realize sales.shelf_note.add with custom go\n")
 	return root
+}
+
+func page(t *testing.T, route, token string) []byte {
+	t.Helper()
+	request, err := http.NewRequest(http.MethodGet, route, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set(normalStartHostHeader, token)
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	raw, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }
 
 // The normal Host start serves the entry page of a declared create on its own
@@ -122,13 +150,13 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 	}
 	t.Cleanup(func() { _, _ = db.Exec(`drop table if exists public.shelf_notes, public.note_permission`) })
 	run(`drop table if exists public.shelf_notes, public.note_permission`)
-	run(`create table public.shelf_notes (note_code varchar(6) primary key, urgent boolean not null, due date default '2000-01-01', weight numeric(6,2) default 9, memo varchar, written_by varchar default 'db')`)
+	run(`create table public.shelf_notes (note_code varchar(6) primary key, urgent boolean not null, due date default '2000-01-01', weight numeric(6,2) default 9, memo varchar, seen timestamptz default now(), written_by varchar default 'db')`)
 	run(`create table public.note_permission (subject varchar primary key, enabled boolean not null)`)
 	run(`insert into public.note_permission values ('subject-order-editor', true)`)
 	stored := func() string {
 		t.Helper()
 		var rows sql.NullString
-		if err := db.QueryRow(`select string_agg(concat_ws('|', note_code, urgent, coalesce(due::text,'null'), coalesce(weight::text,'null'), '['||memo||']', written_by), ' ' order by note_code) from public.shelf_notes`).Scan(&rows); err != nil {
+		if err := db.QueryRow(`select string_agg(concat_ws('|', note_code, urgent, coalesce(due::text,'null'), coalesce(weight::text,'null'), '['||memo||']', coalesce(to_char(seen at time zone 'UTC', 'YYYY-MM-DD HH24:MI'),'null'), written_by), ' ' order by note_code) from public.shelf_notes`).Scan(&rows); err != nil {
 			t.Fatal(err)
 		}
 		return rows.String
@@ -200,6 +228,9 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 	waitHTTPWithStderr(t, "http://"+address+"/healthz", 25*time.Second, &stderr)
 	route := "http://" + address + noteRoute
 
+	if raw := string(page(t, route, normalStartToken(t, sessionKey, "editor"))); !strings.Contains(raw, "seen（Asia/Tokyo）</label>") || !strings.Contains(raw, `name="sales.shelf_note.seen" type="datetime-local"`) {
+		t.Fatalf("the page does not say which zone its date-time is in: %s", raw)
+	}
 	response, err := http.Get(route)
 	if err != nil {
 		t.Fatal(err)
@@ -210,7 +241,7 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 	}
 
 	send := func(change map[string]any) shelfAnswer {
-		body := map[string]any{"note_code": "N-1", "urgent": "true", "due": "", "weight": "", "memo": ""}
+		body := map[string]any{"note_code": "N-1", "urgent": "true", "due": "", "weight": "", "memo": "", "seen": ""}
 		for name, value := range change {
 			body[name] = value
 		}
@@ -241,7 +272,7 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 	refused("permission cannot be read", send(nil), http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "")
 	confirmError = nil
 
-	const first = "N-1|t|null|null|[]|"
+	const first = "N-1|t|null|null|[]|null|"
 	if got := send(nil); got.status != http.StatusOK || got.answer.Status != "applied" || stored() != first+"db" {
 		t.Fatalf("create: status=%d body=%s rows=%s", got.status, got.raw, stored())
 	}
@@ -288,18 +319,18 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 		gateway := httptest.NewServer(proxy)
 		defer gateway.Close()
 		const press = "button.click();"
-		full := `item("note_code").value="B-1";item("urgent").checked=true;item("due").value="2027-01-31";item("weight").value="12.50";item("memo").value=" <a> & \"b\" ";`
+		full := `item("note_code").value="B-1";item("urgent").checked=true;item("due").value="2027-01-31";item("weight").value="12.50";item("seen").value="2027-01-31T08:15";item("memo").value=" <a> & \"b\" ";`
 		rows := ""
 		for _, tc := range []struct {
 			name, hands, state, says, adds string
 			cut                            bool
 		}{
-			{name: "all values", hands: full + press, state: "saved", says: "保存しました", adds: `B-1|t|2027-01-31|12.50|[ <a> & "b" ]|db`},
-			{name: "nothing but the number, pressed twice", hands: `item("note_code").value="B-2";` + press + press, state: "saved", adds: " B-2|f|null|null|[]|db"},
+			{name: "all values", hands: full + press, state: "saved", says: "保存しました", adds: `B-1|t|2027-01-31|12.50|[ <a> & "b" ]|2027-01-30 23:15|db`},
+			{name: "nothing but the number, pressed twice", hands: `item("note_code").value="B-2";` + press + press, state: "saved", adds: " B-2|f|null|null|[]|null|db"},
 			{name: "the same number again", hands: `item("note_code").value="B-2";` + press, state: "refused", says: "COMMAND_BUSINESS_DENIED"},
 			{name: "no number", hands: press, state: "not-saved"},
 			{name: "a number the browser cannot read", hands: `item("note_code").value="B-3";item("weight").focus();document.execCommand("insertText",false,"1e");` + press, state: "not-saved"},
-			{name: "the answer is lost", hands: `item("note_code").value="B-4";` + press, state: "unknown", says: "送り直さず", adds: " B-4|f|null|null|[]|db", cut: true},
+			{name: "the answer is lost", hands: `item("note_code").value="B-4";` + press, state: "unknown", says: "送り直さず", adds: " B-4|f|null|null|[]|null|db", cut: true},
 		} {
 			cut = tc.cut
 			command := exec.Command(browser, "--headless=new", "--disable-gpu", "--no-first-run", "--no-sandbox", "--user-data-dir="+t.TempDir(),

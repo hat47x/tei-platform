@@ -26,6 +26,7 @@ func declaredCreateWorld() ir.World {
 		{ID: "crm.contact.active", Symbol: "active", TypeRef: "std.boolean", Required: true},
 		{ID: "crm.contact.owner", Symbol: "owner", TypeRef: "std.text", Required: true},
 		{ID: "crm.contact.due", Symbol: "due", TypeRef: "std.date"},
+		{ID: "crm.contact.met", Symbol: "met", TypeRef: "std.datetime"},
 		{ID: "crm.contact.memo", Symbol: "memo", TypeRef: "std.text"},
 	}
 	interaction := &application.Interaction{}
@@ -52,7 +53,7 @@ func declaredCreateWorld() ir.World {
 	for _, attribute := range attributes {
 		interaction.Items = append(interaction.Items, application.InteractionItem{Attribute: attribute.ID})
 	}
-	world.Applications = []application.Application{{ID: "crm_app", SemanticUses: []core.CanonicalID{"crm"}, Patterns: []application.Pattern{{
+	world.Applications = []application.Application{{ID: "crm_app", TimeZone: "America/New_York", SemanticUses: []core.CanonicalID{"crm"}, Patterns: []application.Pattern{{
 		ID: "crm_app.contact", Kind: application.PatternRecord, Data: "crm.contact", Interaction: interaction,
 	}}}}
 	return world
@@ -74,7 +75,7 @@ func TestDeclaredCreateStoresThePageValuesThroughTheHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const full = `{"contact_id":"C-1","active":"false","owner":"O-1","due":"2027-01-31","memo":" a\nb "}`
+	const full = `{"contact_id":"C-1","active":"false","owner":"O-1","due":"2027-01-31","met":"2027-01-31T10:00","memo":" a\nb "}`
 	var names map[string]string
 	if err := json.Unmarshal([]byte(full), &names); err != nil {
 		t.Fatal(err)
@@ -94,8 +95,8 @@ func TestDeclaredCreateStoresThePageValuesThroughTheHost(t *testing.T) {
 		code, message string
 		stored        string // memo and due of the row; empty when nothing may be stored
 	}{
-		{name: "as shown", body: full, status: 200, stored: `" a\nb " due=2027-01-31`},
-		{name: "empty text and omitted date", body: strings.NewReplacer("2027-01-31", "", ` a\nb `, "").Replace(full), status: 200, stored: `"" no due`},
+		{name: "as shown", body: full, status: 200, stored: `" a\nb " due=2027-01-31 met=2027-01-31T15:00:00Z`},
+		{name: "empty text and omitted date", body: strings.NewReplacer(`"due":"2027-01-31"`, `"due":""`, ` a\nb `, "").Replace(full), status: 200, stored: `"" no due met=2027-01-31T15:00:00Z`},
 		{name: "an item left out", body: strings.Replace(full, `"due":"2027-01-31",`, "", 1), status: 422, code: "INVALID_REQUEST", message: "due"},
 		{name: "null", body: strings.Replace(full, `"2027-01-31"`, "null", 1), status: 422, code: "INVALID_REQUEST", message: "due"},
 		{name: "a truth that is no string", body: strings.Replace(full, `"false"`, "false", 1), status: 422, code: "INVALID_REQUEST", message: "active"},
@@ -104,6 +105,8 @@ func TestDeclaredCreateStoresThePageValuesThroughTheHost(t *testing.T) {
 		{name: "the input name instead of the item", body: strings.Replace(full, "memo", "p_memo", 1), status: 422, code: "INVALID_REQUEST"},
 		{name: "empty key", body: strings.Replace(full, "C-1", "", 1), status: 422, code: "KEY_INCOMPLETE", message: "contact_id"},
 		{name: "empty required item", body: strings.Replace(full, "O-1", "", 1), status: 422, code: "INVALID_REQUEST", message: "owner"},
+		{name: "a stated offset", body: strings.Replace(full, "T10:00", "T10:00:00+09:00", 1), status: 200, stored: `" a\nb " due=2027-01-31 met=2027-01-31T10:00:00+09:00`},
+		{name: "a time the zone repeats", body: strings.Replace(full, "2027-01-31T10:00", "2026-11-01T01:30", 1), status: 422, code: "INVALID_COMMAND_INPUT", message: "met"},
 		{name: "no such day", body: strings.Replace(full, "01-31", "02-30", 1), status: 400, code: "INVALID_COMMAND_INPUT", message: "2027-02-30"},
 		{name: "no JSON", body: "contact_id=C-1", status: 400, code: "INVALID_REQUEST"},
 		{name: "the update of the same page", body: full, capability: "crm.contact_update", status: 422, code: "COMMAND_NOT_DECLARED"},
@@ -155,6 +158,9 @@ func TestDeclaredCreateStoresThePageValuesThroughTheHost(t *testing.T) {
 					got += " due=" + due
 				} else {
 					got += " no due"
+				}
+				if met, stated := record["p_met"]; stated {
+					got += " met=" + met
 				}
 			}
 			if got != tc.stored {

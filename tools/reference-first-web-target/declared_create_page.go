@@ -35,7 +35,11 @@ func withDeclaredCreatePage(
 			taken[input.Attribute] = true
 		}
 	}
-	for _, item := range view.Items {
+	for i, item := range view.Items {
+		if zone := applicationview.MomentZone(world, create.Application, item.Type); zone != "" {
+			// shortcut: this control cannot tell the two passes of a repeated hour apart, so such a time is refused; offer an offset when a declared zone needs it.
+			view.Items[i].Input, view.Items[i].Label = "datetime-local", item.Label+"（"+zone+"）"
+		}
 		if item.Lookup != nil {
 			// shortcut: the plain entry page cannot pick a referenced row; serve the proposal page of #9397 once it is in.
 			return nil, fmt.Errorf("the entry page of %s cannot fill its reference item %s yet", create.Operation, item.Attribute)
