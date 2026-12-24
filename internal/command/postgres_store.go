@@ -73,7 +73,10 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	if capability.DetailGuard != "" {
 		// Request has no field for the digest the caller read, so the declared
 		// comparison cannot happen; saving anyway would drop the guard silently.
-		return Result{}, fmt.Errorf("capability %s declares detailGuard %q, which requires comparing a detail-set digest; the PostgreSQL executor cannot receive one", request.Capability, capability.DetailGuard)
+		return Result{}, &saveunit.ConfigError{
+			Code:    "SAVE_DETAIL_DIGEST_UNSUPPORTED",
+			Message: fmt.Sprintf("capability %s declares detailGuard %q, which requires comparing a detail-set digest; the PostgreSQL executor cannot receive one", request.Capability, capability.DetailGuard),
+		}
 	}
 	if (len(e.ScopeValues) != 0 || e.ConfirmInTransaction != nil) && e.Saver != nil {
 		// Scope values are enforced by the executor's own PostgreSQL save path.
