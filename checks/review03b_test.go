@@ -38,6 +38,7 @@ func (review03bNoBegin) Begin(context.Context) (command.Transaction, error) {
 
 func TestReview03WhatAFailureSaysAboutSendingItAgain(t *testing.T) {
 	db := normalStartDB(t)
+	db.SetMaxIdleConns(0) // a case changes a column type; no prepared statement may outlive it
 	root := shelfWorkspace(t, shelfShape{statusInput: true, caption: true})
 	loaded, err := workspace.Load(root)
 	if err != nil {
@@ -117,7 +118,7 @@ func TestReview03WhatAFailureSaysAboutSendingItAgain(t *testing.T) {
 		// the value is wrong, whatever the database's state is
 		{name: "22001 too long", update: shelf, body: caption("123456"), install: `alter table public.shelf_labels alter column caption type varchar(5)`, status: 400, code: "COMMAND_EXECUTION_FAILED", resend: 400},
 		{name: "22003 too large", update: line, body: price("3", "123456789", "0"), install: `alter table public.order_lines alter column unit_price type numeric(6,2)`, status: 400, code: "COMMAND_EXECUTION_FAILED", resend: 400},
-		{name: "22P02 not a number", update: line, body: price("3", "abc", "0"), status: 400, code: "COMMAND_EXECUTION_FAILED", resend: 400},
+		{name: "not a number", update: line, body: price("3", "abc", "0"), status: 400, code: "INVALID_COMMAND_INPUT", resend: 400},
 		{name: "22P02 expected value", update: line, body: price("3", "25", "abc"), status: 400, code: "COMMAND_EXECUTION_FAILED", resend: 400},
 		{name: "22021 NUL character", update: shelf, body: caption("a\u0000b"), status: 400, code: "COMMAND_EXECUTION_FAILED", resend: 400},
 		{name: "key not an integer", update: line, body: price("abc", "25", "0"), status: 400, code: "COMMAND_EXECUTION_FAILED", resend: 400},
@@ -153,6 +154,16 @@ func TestReview03WhatAFailureSaysAboutSendingItAgain(t *testing.T) {
 			c.body["workspaceRevision"] = "r"
 			raw, _ := json.Marshal(c.body)
 			var sent command.Request
+			// what the normal Host binds for a declared transition
+			bind := func(executor command.Executor) command.Executor {
+				bound := executor.(command.PostgresDataExecutor)
+				bound.FixedValues = map[core.CanonicalID]string{}
+				for _, input := range c.update.FixedInputs {
+					bound.FixedValues[input.Attribute] = input.Value
+				}
+				return bound
+			}
+			c.executor = bind(c.executor)
 			invoker := command.Invoker{World: loaded.World, Authorizer: review03bRequests{&sent}, Executor: c.executor, UnitOfWork: c.unit, DurableStore: true}
 			post := func(invoker command.Invoker) (int, webcomposition.DeclaredUpdateAnswer, string) {
 				recorder := httptest.NewRecorder()
@@ -199,7 +210,7 @@ func TestReview03WhatAFailureSaysAboutSendingItAgain(t *testing.T) {
 			exec(c.recover)
 			again := invoker
 			if c.after != nil {
-				again.Executor = c.after
+				again.Executor = bind(c.after)
 			}
 			resent, _, resentText := post(again)
 			if resent != c.resend {

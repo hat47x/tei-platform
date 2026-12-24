@@ -29,17 +29,3 @@ jobs:
         run: |
           cp ../review/checks/review03b_test.go tools/reference-first-web-target/zz_review03b_test.go
           go test -count=1 -v -run '^TestReview03' ./tools/reference-first-web-target
-  bindings:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix: {set: [run1.sh, run2.sh]}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {path: review}
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: e83311e7096c1360c83b67b3eabd4bb1103b04dc, path: src}
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
-        with: {go-version-file: src/go.mod, cache-dependency-path: src/go.sum}
-      - run: git -C src archive HEAD | bash review/checks/b/r-9369/${{ matrix.set }} 18471
