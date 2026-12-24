@@ -398,6 +398,15 @@ func TestShownLineValuesByType(t *testing.T) {
 			store = mapLineColumn(t, db, store, world, "extra", tc.sqlType, tc.storage)
 			mustExec(t, db, `UPDATE public.hdr_line SET extra=`+tc.before+` WHERE line_no=2`)
 			digest, err := store.ReadDetailDigest(context.Background(), headerOnlyRef)
+			if tc.storage == persistence.StorageDate || tc.storage == persistence.StorageDateTimeTZ {
+				// Until #9009 a stored day or moment has no digest, so nothing can be
+				// guarded or saved with one. Remove this branch when it has.
+				var refused *SaveError
+				if !errors.As(err, &refused) || refused.Code != "SAVE_PG_DIGEST_VALUE" {
+					t.Fatalf("err=%v, want SAVE_PG_DIGEST_VALUE until #9009", err)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatalf("the shown lines have no digest: %v", err)
 			}

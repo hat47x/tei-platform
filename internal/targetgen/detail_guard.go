@@ -128,7 +128,11 @@ func resolveDetailGuard(world ir.World, reader Reader, selected []Operation) (*D
 	for _, column := range header.Columns {
 		columnOf[column.Attribute] = column.Column
 		if needed[column.Attribute] {
-			selects = append(selects, "h."+column.Column)
+			expression := "h." + column.Column
+			if column.Storage == persistence.StorageVarchar || column.Storage == persistence.StorageText {
+				expression += "::text" // a char(n) without its padding, as in the digest
+			}
+			selects = append(selects, expression)
 			guard.HeaderAttributes = append(guard.HeaderAttributes, column.Attribute)
 		}
 	}
