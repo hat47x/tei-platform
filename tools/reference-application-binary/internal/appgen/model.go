@@ -162,6 +162,9 @@ func ExtractModel(workspaceRoot, applicationID string) (*GenerationContext, erro
 	if app == nil {
 		return nil, fmt.Errorf("application %q not found", applicationID)
 	}
+	if err := refuseUnsupportedMigrations(workspaceRoot, applicationID); err != nil {
+		return nil, err
+	}
 
 	ctx := &GenerationContext{
 		SchemaVersion:    "tei.application-binary.generation/v0",
