@@ -105,8 +105,8 @@ func orderScopedKey(key []string) bool {
 
 // declaredTargetResource names the row a request addresses: the Data ID plus
 // the complete key the Store will use. It returns "" (which CommandAuthorizer
-// refuses) when the key cannot be derived. A key value holding "/" cannot write:
-// the Store's key parser refuses the extra part it spells.
+// refuses) when the key cannot be derived. saveunit.KeyResource states the form
+// and why one resource never names two rows.
 func declaredTargetResource(world ir.World, request command.Request) string {
 	plan, err := applicationview.BuildCommandPlan(world, request.Application, request.Pattern, request.Capability, request.Inputs)
 	if err != nil || plan.Effect == nil {
@@ -115,10 +115,14 @@ func declaredTargetResource(world ir.World, request command.Request) string {
 	key, err := command.PostgresEffectKey(world, request, &semantic.DataEffect{
 		Kind: semantic.DataEffectKind(plan.Effect.Kind), Data: plan.Effect.Data,
 	})
-	if err != nil || key == "" {
+	if err != nil {
 		return ""
 	}
-	return string(plan.Effect.Data) + "/" + key
+	resource, ok := saveunit.KeyResource(key)
+	if !ok {
+		return ""
+	}
+	return string(plan.Effect.Data) + "/" + resource
 }
 
 // guardReadsStored reports whether a transition guard reads at least one
