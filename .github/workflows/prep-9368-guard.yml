@@ -18,7 +18,10 @@ jobs:
         with: {go-version-file: go.mod}
       - run: go vet ./internal/... ./cmd/... ./reference/web-composition/... ./tools/reference-first-web-target
       - if: always()
-        run: go test ./internal/... ./cmd/tei ./cmd/tei-studio ./reference/web-composition/... ./reference/model-driven-pattern/... -timeout 15m
+        run: go test ./internal/... ./cmd/tei ./reference/web-composition/... ./reference/model-driven-pattern/... -timeout 15m
+      - if: always()
+        working-directory: cmd/tei-studio
+        run: go vet ./... && go test ./...
   guard:
     runs-on: ubuntu-24.04
     timeout-minutes: 20

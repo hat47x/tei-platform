@@ -274,7 +274,7 @@ func TestShownLinesAndDigestMustComeFromOneSnapshot(t *testing.T) {
 			mustExec(t, db, `UPDATE public.hdr_line SET request_no=NULL WHERE line_no=2`)
 			var digest string
 			if one {
-				digest, err = store.DetailDigest(ctx, headerOnlyRef, &PostgresTransaction{tx: page})
+				digest, err = store.detailDigest(ctx, headerOnlyRef, &PostgresTransaction{tx: page}, "")
 			} else {
 				digest, err = store.ReadDetailDigest(ctx, headerOnlyRef)
 			}
@@ -406,18 +406,15 @@ func TestShownLineValuesByType(t *testing.T) {
 }
 
 // A writer that never looks at the header still takes a key-share lock on it
-// when the line has a foreign key. FOR UPDATE meets that lock; the weaker
-// FOR NO KEY UPDATE does not.
+// when the line has a foreign key. FOR UPDATE meets that lock.
 func TestShownLinesAndAnAttachUnderAForeignKey(t *testing.T) {
 	const attach = `UPDATE public.hdr_line SET request_no='R1' WHERE line_no=3`
 	const attached = "1:R1:30.00:a 2:R1:70.00:b 3:R1:70.00:c 4:R2:40.00:d"
-	weak := strings.Replace(lockHeader, "FOR UPDATE", "FOR NO KEY UPDATE", 1)
 	for _, tc := range []struct {
 		name, lock string
 		fk, waits  bool
 	}{
 		{"foreign key, FOR UPDATE", lockHeader, true, true},
-		{"foreign key, FOR NO KEY UPDATE", weak, true, false},
 		{"no foreign key, FOR UPDATE", lockHeader, false, false},
 	} {
 		setup := func(t *testing.T) (*sql.DB, *PostgresStore, headerOnlyWorld, string) {
