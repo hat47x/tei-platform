@@ -157,6 +157,8 @@ func writeHTTPResult(w http.ResponseWriter, status int, result Result) {
 	_ = json.NewEncoder(w).Encode(result)
 }
 
+const maxHTTPAnswer = 1 << 20
+
 // HTTPAdapter is the client side of the Web transport. It carries a fixture
 // session and CSRF header; the server derives the principal from them.
 type HTTPAdapter struct {
@@ -190,8 +192,13 @@ func (a HTTPAdapter) Execute(ctx context.Context, request Request) (Result, erro
 	}
 	defer response.Body.Close()
 	var result Result
-	answer, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
-	if err != nil || json.Unmarshal(answer, &result) != nil {
+	// An answer over the limit is an error, not an answer that ends there. What
+	// was not read whole proves nothing, not even a refusal.
+	answer, err := io.ReadAll(http.MaxBytesReader(nil, response.Body, maxHTTPAnswer))
+	if err != nil {
+		return answerLost(err.Error()), err
+	}
+	if json.Unmarshal(answer, &result) != nil {
 		return untypedAnswer(response.StatusCode, answer), nil
 	}
 	// An unknown effect stays unknown under any status. Every other result has to
