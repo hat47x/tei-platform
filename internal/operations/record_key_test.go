@@ -174,3 +174,20 @@ func TestACollectionWhoseHeaderKeyIsNotStoredIsNotDerived(t *testing.T) {
 		t.Errorf("gaps=%+v, want the save_collection gap to name the key", surface.Gaps)
 	}
 }
+
+// The surface rule states the condition the contract refuses on. Each published
+// rule keeps the fingerprint of its own text, so changing a stated condition
+// without raising the version fails here (#8563).
+func TestAChangedConditionShowsInTheRuleFingerprint(t *testing.T) {
+	world := writeContractWorld()
+	surface := DeriveOperationSurface(world, "app").Rule
+	recipe := DeriveStandardRecipes(world, "app").Rule
+	for _, rule := range []struct{ name, got, want string }{
+		{"surface", surface.Version + " " + surface.Fingerprint, "v6 sha256:fae311f3bd8847af8c14c89e783c182ed5e2ef73b833d70ea12331202a39bb8f"},
+		{"recipe", recipe.Version + " " + recipe.Fingerprint, "v9 sha256:0ea9c368c3fffdeb4981d34d50225c04f694202d33cba4c42acefe15523fa811"},
+	} {
+		if rule.got != rule.want {
+			t.Errorf("%s rule = %q, want %q: a changed rule text needs a new version", rule.name, rule.got, rule.want)
+		}
+	}
+}
