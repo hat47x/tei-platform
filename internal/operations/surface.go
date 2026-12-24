@@ -1,6 +1,7 @@
 package operations
 
 import (
+	"errors"
 	"sort"
 	"strings"
 
@@ -20,19 +21,22 @@ const (
 	OperationSurfaceSchemaVersion = "tei.operations.operation-surface/v0"
 
 	operationSurfaceRuleID      = "tei.operation-surface/standard-crud"
-	operationSurfaceRuleVersion = "v5"
+	operationSurfaceRuleVersion = "v6"
 )
 
 // operationSurfaceRulePolicy is the derivation policy text covered by the rule
 // fingerprint. Changing a derivation rule without changing this text, or the
 // version, must fail review: the fingerprint is what lets a consumer tell that
 // two surfaces were produced by the same rules.
-const operationSurfaceRulePolicy = `standard-crud/v5
+const operationSurfaceRulePolicy = `standard-crud/v6
 list: requires a readable datasource alias and a persistence mapping
 identity: the only candidate key on the semantic data; with none, the persistence
           primary key; with several, the one that is the persistence primary key as a
           set. Otherwise the identity is ambiguous: no order picks one, and only list
-          is derived
+          is derived. An identity attribute the semantic data does not declare with a
+          type, or the persistence mapping does not store, leaves only list as well:
+          no operation can address a row by it, and the operation contract refuses on
+          this same condition
 read: requires the identity
 autonomy: list and read are unattended because they have no effect
 conflicts carry the application whose declarations competed; with no application filter
@@ -105,6 +109,14 @@ type Operation struct {
 	PeriodRejects []string `json:"periodRejects,omitempty"`
 	Autonomy      string   `json:"autonomy"`
 	Basis         string   `json:"basis"`
+}
+
+// Carried reports whether the standard derivation carries this operation. A
+// declared-only operation is design intent, and an origin outside this closed
+// set is not read as permission. The contract and the recipe composition both
+// read this one answer (#8563, #8608).
+func (o Operation) Carried() bool {
+	return o.Origin == "derived" || o.Origin == "overridden"
 }
 
 // SurfaceGap records why a standard operation could not be derived.
@@ -558,13 +570,16 @@ func persistenceForDatabase(mappings []persistence.Mapping, databaseID core.Cano
 	return out
 }
 
-// surfaceKey returns the attributes that identify one record, read from the one
-// key-selection function every layer reads (RecordKey). With no usable key it
+// surfaceKey returns the attributes that identify one record, read from the
+// condition the operation contract reads (addressableKey). With no usable key it
 // also says why, so the gap can name the reason.
 func surfaceKey(element semantic.Data, mapping persistence.Mapping) ([]string, surfaceKeyGap) {
-	ids, err := RecordKey(element, mapping)
+	ids, err := addressableKey(element, mapping)
+	if errors.Is(err, ErrAmbiguousRecordKey) {
+		return nil, surfaceKeyGap{reason: ambiguousKeyReason, detail: err.Error()}
+	}
 	if err != nil {
-		return nil, surfaceKeyGap{ambiguous: err.Error()}
+		return nil, surfaceKeyGap{reason: unresolvedKeyReason, detail: err.Error()}
 	}
 	var out []string
 	for _, attribute := range ids {
@@ -576,11 +591,15 @@ func surfaceKey(element semantic.Data, mapping persistence.Mapping) ([]string, s
 // ambiguousKeyReason is the gap reason for a Data whose key cannot be chosen.
 const ambiguousKeyReason = "ambiguous-identity-key"
 
-type surfaceKeyGap struct{ ambiguous string }
+// unresolvedKeyReason is the gap reason for a Data whose chosen key names an
+// attribute no operation can address a row by.
+const unresolvedKeyReason = "unresolved-identity-key"
+
+type surfaceKeyGap struct{ reason, detail string }
 
 func (g surfaceKeyGap) gap(target, kind, missing string) SurfaceGap {
-	if g.ambiguous != "" {
-		return SurfaceGap{Target: target, Kind: kind, Reason: ambiguousKeyReason, Detail: g.ambiguous}
+	if g.reason != "" {
+		return SurfaceGap{Target: target, Kind: kind, Reason: g.reason, Detail: g.detail}
 	}
 	return SurfaceGap{Target: target, Kind: kind, Reason: "missing-semantics", Detail: missing}
 }
