@@ -72,12 +72,12 @@ func refuseUnstatedOrder(definition Definition, declarations []Definition, histo
 		return nil
 	}
 	const advice = "Only if %[2]s has never been applied to any database, it may state its parent or based-on instead; otherwise leave it unchanged and write a new version"
-	applied := map[string]bool{}
+	applied, latest := map[string]bool{}, ""
 	for _, entry := range history.Entries {
 		if entry.State != AppliedSucceeded {
 			continue
 		}
-		applied[entry.ID] = true
+		applied[entry.ID], latest = true, max(latest, entry.ID)
 		if entry.ID > definition.ID {
 			return fmt.Errorf("%[1]w: version %[2]s states neither parent nor based-on, and version %[3]s, whose name comes after it in text order, is already applied to %[4]s, so %[2]s could undo what %[3]s did. "+advice,
 				ErrDeclarationRefused, definition.ID, entry.ID, definition.Database)
@@ -85,8 +85,12 @@ func refuseUnstatedOrder(definition Definition, declarations []Definition, histo
 	}
 	for _, other := range declarations {
 		if other.Database == definition.Database && other.ID < definition.ID && !applied[other.ID] {
-			return fmt.Errorf("%[1]w: version %[2]s states neither parent nor based-on, and version %[3]s, whose name comes before it in text order, is not applied to %[4]s. Apply %[3]s first. "+advice,
-				ErrDeclarationRefused, definition.ID, other.ID, definition.Database)
+			first := ""
+			if latest < other.ID { // otherwise this check would refuse that version too
+				first = fmt.Sprintf("Apply %s first. ", other.ID)
+			}
+			return fmt.Errorf("%[1]w: version %[2]s states neither parent nor based-on, and version %[3]s, whose name comes before it in text order, is not applied to %[4]s. %[5]s"+advice,
+				ErrDeclarationRefused, definition.ID, other.ID, definition.Database, first)
 		}
 	}
 	return nil
