@@ -1,3 +1,0 @@
-pattern stock_ledger.warehouse_movements header-detail {
-    relation stock.warehouse.movements
-}

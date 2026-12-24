@@ -1,3 +1,0 @@
-﻿application legacy_check {
-    uses semantic legacy
-}

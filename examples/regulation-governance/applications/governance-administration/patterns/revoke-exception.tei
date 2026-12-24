@@ -1,3 +1,0 @@
-pattern governance_administration.revoke_exception command {
-    capability governance.exception.revoke
-}

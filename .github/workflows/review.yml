@@ -1,0 +1,81 @@
+name: review 9390 and 9391
+on:
+  push:
+    branches: [review/03-9390-9391-20261224]
+permissions:
+  contents: read
+concurrency:
+  group: review-03-9390
+  cancel-in-progress: true
+jobs:
+  check:
+    name: ${{ matrix.tree.name }} ${{ matrix.suite.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        tree:
+          - {name: main+9390, sha: b14810512b77ab5206c3fba82efd28da9273aa42}
+          - {name: main+9372+9391, sha: deb7cdd3cf56700d896d3398321d971bd586ffdc}
+        suite:
+          - {name: probe, run: 'go test -count=1 -v -run "^TestReview03" ./tools/reference-first-web-target'}
+          - {name: host-normal, run: 'go test -count=1 -v -run "NormalHost|PerTarget|DeclaredUpdate|NormalStart" ./tools/reference-first-web-target'}
+          - {name: command, run: 'go test -count=1 -v ./internal/command ./internal/saveunit ./reference/web-composition/go-host'}
+          - {name: generated, run: 'go test -count=1 -v -timeout 20m -run "Declared|GeneratedScreen|MultiOperation|OperationAnswer|HTTPAnswer" ./internal/targetgen'}
+          - {name: display, run: 'go test -count=1 ./tools/reference-operation-result-display ./internal/concern/... ./internal/hook/...'}
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_USER: tei, POSTGRES_PASSWORD: local_fixture_only, POSTGRES_DB: tei_fixture}
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U tei" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      GOTOOLCHAIN: local
+      TEI_TEST_POSTGRES_DSN: postgres://tei:local_fixture_only@localhost:5432/tei_fixture?sslmode=disable
+      TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
+      TEI_COMMAND_STORE_PG_DSN: postgres://tei:local_fixture_only@localhost:5432/tei_command_pg_e2e?sslmode=disable
+      TEI_COMMAND_STORE_PG_CONFIRM_ISOLATED: tei_command_pg_e2e
+      TEI_SAVEUNIT_PG_DSN: postgres://tei:local_fixture_only@localhost:5432/tei_saveunit_e2e?sslmode=disable
+      TEI_SAVEUNIT_PG_CONFIRM_ISOLATED: tei_saveunit_e2e
+      TEI_VIEW_BROWSER_BINARY: google-chrome
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {path: review}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: "${{ matrix.tree.sha }}", path: src}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: {go-version-file: src/go.mod, cache-dependency-path: src/go.sum}
+      - if: matrix.suite.name == 'generated'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pw" --no-audit --no-fund --ignore-scripts playwright-core@1.56.1
+          echo "TEI_PLAYWRIGHT_ROOT=$RUNNER_TEMP/pw" >> "$GITHUB_ENV"
+      - working-directory: src
+        run: |
+          for d in tei_command_pg_e2e tei_saveunit_e2e; do PGPASSWORD=local_fixture_only psql -h localhost -U tei -d postgres -c "create database $d"; done
+          if [ '${{ matrix.suite.name }}' = probe ]; then cp ../review/checks/review03_test.go tools/reference-first-web-target/zz_review03_test.go; fi
+      - working-directory: src
+        shell: bash
+        run: |
+          set -o pipefail
+          ${{ matrix.suite.run }} | tee ../out.txt
+      - if: always()
+        run: |
+          for k in PASS FAIL SKIP; do echo "$k $(grep -cE "^ *--- $k" out.txt)"; done
+          grep -E '^ *--- (FAIL|SKIP)|RESULT|AXES|CLAIM' out.txt || true
+  json-api:
+    name: main+9391 json-api
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env: {GOTOOLCHAIN: local, CGO_ENABLED: '0'}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: deb7cdd3cf56700d896d3398321d971bd586ffdc, fetch-depth: 0}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: {go-version-file: go.mod}
+      - run: |
+          set -euo pipefail
+          dest="$RUNNER_TEMP/api"
+          bash tools/reference-first-web-two-unit-e1/build_json_api.sh "$dest" B e5231839a5dcc62cce1181a2731fcb7c70d16736
+          python3 tools/reference-first-web-two-unit-e1/smoke_json_api.py "$dest"
+          python3 -I -B tools/reference-first-web-two-unit-e1/inspect_artifact_exclusion.py --api "$dest/api/order-entry" --browser "$dest/browser" --profile json-api --out "$RUNNER_TEMP/receipt.json"
