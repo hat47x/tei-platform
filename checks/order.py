@@ -54,6 +54,7 @@ def step(label,db,w,v,first=None):
     empty=not has or psql(db,f"select count(*) from public.tei_migration_history where database='{w[1]}'")=="0"
     a="refuse" if empty and names(w)[0]!=v else "allow"
     global bad; got=run(B,db,w,v,"-allow-destructive",v); bad+="STATE IS WRONG" in got; print(f"   {label} [{v}] main={got[:210]} || A={a}")
+DATA="data sql postgres {\n        UPDATE public.o SET note = 'x';\n    }"
 VIEW="schema sql postgres {\n        CREATE OR REPLACE VIEW public.v AS SELECT %d AS n;\n    }"
 def val(db): return psql(db,"select n from public.v")
 print("## 1 two versions by hand, no parent: in order, then reversed")
