@@ -16,8 +16,8 @@ jobs:
       fail-fast: false
       matrix:
         tree:
-          - {name: main+9390, sha: b14810512b77ab5206c3fba82efd28da9273aa42}
-          - {name: main+9372+9391, sha: deb7cdd3cf56700d896d3398321d971bd586ffdc}
+          - {name: fix1, sha: dcd0032a636af76aa194b2e75d0e2aaa9709af06}
+          - {name: fix2, sha: d99a9dd23f710811323a5e7d0edebf5e6295082e}
         suite:
           - {name: probe, run: 'go test -count=1 -v -run "^TestReview03" ./tools/reference-first-web-target'}
           - {name: host-normal, run: 'go test -count=1 -v -run "NormalHost|PerTarget|DeclaredUpdate|NormalStart" ./tools/reference-first-web-target'}
@@ -63,19 +63,3 @@ jobs:
         run: |
           for k in PASS FAIL SKIP; do echo "$k $(grep -cE "^ *--- $k" out.txt)"; done
           grep -E '^ *--- (FAIL|SKIP)|RESULT|AXES|CLAIM' out.txt || true
-  json-api:
-    name: main+9391 json-api
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    env: {GOTOOLCHAIN: local, CGO_ENABLED: '0'}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: deb7cdd3cf56700d896d3398321d971bd586ffdc, fetch-depth: 0}
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
-        with: {go-version-file: go.mod}
-      - run: |
-          set -euo pipefail
-          dest="$RUNNER_TEMP/api"
-          bash tools/reference-first-web-two-unit-e1/build_json_api.sh "$dest" B e5231839a5dcc62cce1181a2731fcb7c70d16736
-          python3 tools/reference-first-web-two-unit-e1/smoke_json_api.py "$dest"
-          python3 -I -B tools/reference-first-web-two-unit-e1/inspect_artifact_exclusion.py --api "$dest/api/order-entry" --browser "$dest/browser" --profile json-api --out "$RUNNER_TEMP/receipt.json"
