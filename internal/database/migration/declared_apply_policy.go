@@ -8,7 +8,7 @@ import (
 	"tei/internal/environment"
 )
 
-func checkDeclaredApplyPolicy(ctx context.Context, tx *sql.Tx, definition Definition, history HistorySnapshot, offending []DestructiveStatement, policy DeclaredApplyPolicy) error {
+func checkDeclaredApplyPolicy(ctx context.Context, tx *sql.Tx, definition Definition, declarations []Definition, history HistorySnapshot, offending []DestructiveStatement, policy DeclaredApplyPolicy) error {
 	if len(offending) != 0 && !policy.AllowDestructive {
 		empty, err := emptyTargetDatabase(ctx, tx, history)
 		if err != nil {
@@ -19,7 +19,10 @@ func checkDeclaredApplyPolicy(ctx context.Context, tx *sql.Tx, definition Defini
 		}
 	}
 	if definition.BasedOnActualFingerprint == "" {
-		return refuseTablesWithoutHistory(ctx, tx, definition, history)
+		if err := refuseTablesWithoutHistory(ctx, tx, definition, history); err != nil {
+			return err
+		}
+		return refuseUnstatedOrder(definition, declarations, history)
 	}
 	instance := environment.DatabaseInstance{Definition: definition.Database, Provider: environment.ProviderPostgres}
 	fingerprint, err := ObservationFingerprintFromDatabase(ctx, tx, instance)
@@ -58,6 +61,39 @@ func refuseTablesWithoutHistory(ctx context.Context, tx *sql.Tx, definition Defi
 	}
 	return fmt.Errorf("%w: the database holds tables (such as %s) but no migration history for %s, and version %s has no based-on, so nothing shows that it was written for this database. Observe the database and write the version with plan-migration, which records based-on, or add the line that migration-fingerprint -actual prints for that observation",
 		ErrDeclarationRefused, table.String, definition.Database, definition.ID)
+}
+
+// refuseUnstatedOrder refuses a version that states neither parent nor based-on
+// when the names put another version of the database before it that has not run,
+// or after it that has: both orders would run without an error and could leave
+// different results. The names, compared as text, never supply the missing parent.
+func refuseUnstatedOrder(definition Definition, declarations []Definition, history HistorySnapshot) error {
+	if len(definition.Parents) != 0 || definition.BasedOnActualFingerprint != "" {
+		return nil
+	}
+	const advice = "Only if %[2]s has never been applied to any database, it may state its parent or based-on instead; otherwise leave it unchanged and write a new version"
+	applied, latest := map[string]bool{}, ""
+	for _, entry := range history.Entries {
+		if entry.State != AppliedSucceeded {
+			continue
+		}
+		applied[entry.ID], latest = true, max(latest, entry.ID)
+		if entry.ID > definition.ID {
+			return fmt.Errorf("%[1]w: version %[2]s states neither parent nor based-on, and version %[3]s, whose name comes after it in text order, is already applied to %[4]s, so %[2]s could undo what %[3]s did. "+advice,
+				ErrDeclarationRefused, definition.ID, entry.ID, definition.Database)
+		}
+	}
+	for _, other := range declarations {
+		if other.Database == definition.Database && other.ID < definition.ID && !applied[other.ID] {
+			first := ""
+			if latest < other.ID { // otherwise this check would refuse that version too
+				first = fmt.Sprintf("Apply %s first. ", other.ID)
+			}
+			return fmt.Errorf("%[1]w: version %[2]s states neither parent nor based-on, and version %[3]s, whose name comes before it in text order, is not applied to %[4]s. %[5]s"+advice,
+				ErrDeclarationRefused, definition.ID, other.ID, definition.Database, first)
+		}
+	}
+	return nil
 }
 
 // emptyTargetDatabase checks the migration history and user-owned schema
