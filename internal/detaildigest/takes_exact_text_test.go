@@ -17,7 +17,6 @@ import (
 func TestTakesExactTextStatesTheCanonicalRule(t *testing.T) {
 	text := []persistence.StorageType{
 		persistence.StorageDecimal,
-		persistence.StorageDate,
 		persistence.StorageJSON,
 		persistence.StorageBoolean,
 	}
@@ -30,6 +29,9 @@ func TestTakesExactTextStatesTheCanonicalRule(t *testing.T) {
 	notText := []persistence.StorageType{
 		// A moment is taken as a time.Time (canonicalMoment).
 		persistence.StorageDateTimeTZ,
+		// A calendar day is taken as a time.Time as well (canonicalDay). Reading
+		// date::text would follow the connection's DateStyle (ISO vs SQL, DMY).
+		persistence.StorageDate,
 		// An integer and the string storages arrive as the shapes the canonical
 		// form already takes.
 		persistence.StorageInt64,

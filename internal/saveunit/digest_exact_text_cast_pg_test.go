@@ -13,13 +13,14 @@ import (
 )
 
 // TestTheExactTextCastIsWhatTheCanonicalFormTakes measures, on real PostgreSQL,
-// the assumption the shared read rule rests on: a day and a JSON value arrive as
-// provider types (time.Time and bytes) that the canonical form REFUSES, and
-// `CAST(column AS TEXT)` yields exactly the text it does take.
+// the assumption the shared read rule rests on: a JSON value arrives as bytes
+// that the canonical form REFUSES, and `CAST(column AS TEXT)` yields exactly the
+// text it does take. A calendar day arrives as time.Time and is accepted
+// directly (canonicalDay); its ::text follows DateStyle, so it is not cast.
 //
 // This is what detaildigest.TakesExactText names and what the save unit's
-// digest read now applies: without the cast, a detail set that declares a date
-// or a JSON attribute cannot be digested at all.
+// digest read now applies: without the cast, a detail set that declares a JSON
+// attribute cannot be digested at all.
 func TestTheExactTextCastIsWhatTheCanonicalFormTakes(t *testing.T) {
 	dsn := os.Getenv("TEI_SAVEUNIT_PG_DSN")
 	if dsn == "" {
@@ -52,20 +53,24 @@ func TestTheExactTextCastIsWhatTheCanonicalFormTakes(t *testing.T) {
 	dateColumn := detaildigest.Column{Attribute: "probe.counted_on", Storage: persistence.StorageDate}
 	jsonColumn := detaildigest.Column{Attribute: "probe.detail", Storage: persistence.StorageJSON}
 
-	// 1. The raw provider types are refused by the canonical form.
+	// 1. The raw JSON provider type is refused by the canonical form; the raw
+	//    date provider type (time.Time) is accepted directly.
 	var rawDay, rawJSON any
 	if err := db.QueryRowContext(ctx, `SELECT counted_on, detail FROM public.digest_shape_probe WHERE id = 1`).Scan(&rawDay, &rawJSON); err != nil {
 		t.Fatalf("read the raw values: %v", err)
 	}
-	if _, err := detaildigest.CanonicalValue(dateColumn, rawDay); err == nil {
-		t.Fatalf("a day arrived as %T and the canonical form accepted it; the cast would not be necessary", rawDay)
+	rawDayCanonical, err := detaildigest.CanonicalValue(dateColumn, rawDay)
+	if err != nil || rawDayCanonical == nil || *rawDayCanonical != "2026-11-30" {
+		t.Fatalf("a day arrived as %T and the canonical day is %v (%v), want 2026-11-30", rawDay, rawDayCanonical, err)
 	}
 	if _, err := detaildigest.CanonicalValue(jsonColumn, rawJSON); err == nil {
 		t.Fatalf("a JSON value arrived as %T and the canonical form accepted it; the cast would not be necessary", rawJSON)
 	}
 
 	// 2. The exact text the read rule asks for IS the text the canonical form
-	//    takes, and it is the day / the jsonb's own normal form.
+	//    takes, and it is the jsonb's own normal form. The date's ::text is only
+	//    ISO-shaped when the connection's DateStyle is ISO; the date read no
+	//    longer relies on it, but the cast text is still accepted as one spelling.
 	var dayText, jsonText string
 	if err := db.QueryRowContext(ctx,
 		`SELECT CAST(counted_on AS TEXT), CAST(detail AS TEXT) FROM public.digest_shape_probe WHERE id = 1`).Scan(&dayText, &jsonText); err != nil {
