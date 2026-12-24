@@ -66,6 +66,8 @@ type EntityChange struct {
 	// it, compare it in the same UPDATE condition, and advance the column in the
 	// same statement. Nil means the caller stated no version; that is not "any
 	// version matches" for a Data that declares one.
+	// A delete of such a Data must state it too, and is compared in the same
+	// DELETE condition.
 	ExpectedVersion *string
 }
 
