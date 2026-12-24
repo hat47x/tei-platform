@@ -72,9 +72,9 @@ func (e *SaveError) FailureCause() error { return e.Cause }
 // instead of being reported as a host fault.
 func (e *SaveError) Kind() failure.Kind {
 	switch e.Code {
-	case "SAVE_UNIT_EMPTY", "SAVE_STORE_UNAVAILABLE", "SAVE_CYCLE", "SAVE_UNKNOWN_KIND":
+	case "SAVE_UNIT_EMPTY", "SAVE_STORE_UNAVAILABLE", "SAVE_CYCLE", "SAVE_UNKNOWN_KIND", "SAVE_PG_KEY_NOT_UNIQUE", "SAVE_DETAIL_DIGEST_CONFLICT":
 		return failure.BusinessRejection
-	case "SAVE_APPLY_FAILED":
+	case "SAVE_APPLY_FAILED", "SAVE_PG_WRITE_FAILED":
 		if e.Cause != nil && failure.IsBusinessRejection(e.Cause) {
 			return failure.BusinessRejection
 		}

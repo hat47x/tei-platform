@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,6 +16,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"tei/internal/core"
+	"tei/internal/failure"
 	"tei/internal/ir"
 	"tei/internal/saveunit"
 	"tei/internal/validation"
@@ -29,6 +31,20 @@ const (
 	versionTestCreate      = core.CanonicalID("sales.create_order_versioned")
 	versionTestDelete      = core.CanonicalID("sales.delete_order_versioned")
 )
+
+// writesFirst is an Executor that writes on its own before it saves, so a refusal
+// from the save proves nothing about the whole call.
+type writesFirst struct {
+	db   *sql.DB
+	save PostgresDataExecutor
+}
+
+func (e writesFirst) Execute(ctx context.Context, request Request) (Result, error) {
+	if _, err := e.db.ExecContext(ctx, `update public.versioned_order_lines set amount = 301 where order_line_id = 9103`); err != nil {
+		return Result{}, err
+	}
+	return e.save.Execute(ctx, request)
+}
 
 // TestCommandVersionAndStatePreconditionsReachRealPostgres exercises the
 // existing Command -> PostgresDataExecutor -> saveunit path against a real
@@ -193,6 +209,72 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 		}
 		if got := readLines(); got != initialLines {
 			t.Fatalf("detail rows changed though the command named no detail row: got=%q", got)
+		}
+	})
+
+	t.Run("a failed save says whether it was refused, failed or unknown", func(t *testing.T) {
+		install := func(statement string) {
+			t.Helper()
+			if _, err := writeDB.ExecContext(ctx, `drop trigger if exists fail_save on public.versioned_orders;
+				create or replace function public.fail_save() returns trigger language plpgsql as $$
+				begin raise exception 'synthetic' using errcode = tg_argv[0]; end $$;`+statement); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Cleanup(func() { _, _ = writeDB.ExecContext(ctx, `drop function if exists public.fail_save() cascade`) })
+		const statement = `create trigger fail_save before update on public.versioned_orders for each row execute function public.fail_save('%s')`
+		const commit = `create constraint trigger fail_save after update on public.versioned_orders deferrable initially deferred for each row execute function public.fail_save('%s')`
+		direct := PostgresDataExecutor{World: world, Store: store}
+		denied := direct
+		denied.ConfirmInTransaction = func(context.Context, *sql.Tx, Request) error {
+			return &ExecutionError{Code: "COMMAND_UNAUTHORIZED", Message: "revoked"}
+		}
+		replaced := direct
+		replaced.Saver = saveunit.NewSaver(saveunit.WithStore(store), saveunit.WithUnitOfWork(store.UnitOfWork()), saveunit.WithWorld(WorldSemantics{World: world}))
+		for _, c := range []struct {
+			name, trigger, version string
+			executor               Executor
+			code                   string
+			kind                   failure.Kind
+			retry                  failure.RetryPolicy
+			amount                 string // line 9103, written only by writesFirst
+		}{
+			{"stale version", "", "4", direct, "COMMAND_RESOURCE_CONFLICT", failure.BusinessRejection, failure.NotRetryable, "300"},
+			{"denied in the transaction", "", "5", denied, "COMMAND_UNAUTHORIZED", failure.BusinessRejection, failure.NotRetryable, "300"},
+			{"foreign key", fmt.Sprintf(statement, "23503"), "5", direct, "COMMAND_BUSINESS_DENIED", failure.BusinessRejection, failure.NotRetryable, "300"},
+			{"check", fmt.Sprintf(statement, "23514"), "5", direct, "COMMAND_BUSINESS_DENIED", failure.BusinessRejection, failure.NotRetryable, "300"},
+			{"serialization", fmt.Sprintf(statement, "40001"), "5", direct, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.Retryable, "300"},
+			{"lock not available", fmt.Sprintf(statement, "55P03"), "5", direct, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.Retryable, "300"},
+			{"foreign key at commit", fmt.Sprintf(commit, "23503"), "5", direct, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.LookupFirst, "300"},
+			{"replaced saver", "", "4", replaced, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.Retryable, "300"},
+			{"written before the conflict", "", "4", writesFirst{writeDB, direct}, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.Retryable, "301"},
+			{"written before the denial", "", "5", writesFirst{writeDB, denied}, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.Retryable, "301"},
+		} {
+			install(c.trigger)
+			if _, err := writeDB.ExecContext(ctx, `update public.versioned_order_lines set amount = 300 where order_line_id = 9103`); err != nil {
+				t.Fatal(err)
+			}
+			failing := invoker
+			failing.Executor = c.executor
+			_, err := failing.Invoke(ctx, Request{
+				Application: versionTestApplication, Pattern: versionTestPattern, Capability: versionTestUpdate,
+				Inputs:          map[string]string{"order_id": "9003", "status": "closed", "expected:status": "open"},
+				ExpectedVersion: &c.version,
+			})
+			var got *ExecutionError
+			if !errors.As(err, &got) || got.Code != c.code || got.Kind() != c.kind || got.Retryable() != c.retry {
+				t.Errorf("%s: err=%v, want %s %s %s", c.name, err, c.code, c.kind, c.retry)
+			}
+			if status, _, _, revision := readOrder(9003); status != "open" || revision != 5 {
+				t.Errorf("%s changed 9003: status=%q revision=%d", c.name, status, revision)
+			}
+			if lines := readLines(); !strings.HasSuffix(lines, ":"+c.amount) {
+				t.Errorf("%s: lines %s, want 9103 amount %s", c.name, lines, c.amount)
+			}
+		}
+		install("")
+		if _, err := writeDB.ExecContext(ctx, `update public.versioned_order_lines set amount = 300 where order_line_id = 9103`); err != nil {
+			t.Fatal(err)
 		}
 	})
 
