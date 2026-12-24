@@ -511,6 +511,53 @@ func (s *PostgresStore) UnitOfWork(checks ...func(context.Context, *sql.Tx) erro
 	}}
 }
 
+// ErrIsolationPrerequisite means the connection's default isolation level is not
+// the one a guarded save was designed for.
+var ErrIsolationPrerequisite = errors.New("ENVIRONMENT_PREREQUISITE_MISMATCH: default_transaction_isolation")
+
+// CheckDefaultIsolation refuses a database, role or connection whose default
+// isolation level is not read committed. A Host calls it before it serves a
+// guarded save, so a raised default is found at startup and not per request.
+func (s *PostgresStore) CheckDefaultIsolation(ctx context.Context) error {
+	return checkDefaultIsolation(s.db.QueryRowContext(ctx, "SHOW default_transaction_isolation"))
+}
+
+func checkDefaultIsolation(row rowScanner) error {
+	var level string
+	if err := row.Scan(&level); err != nil {
+		return err
+	}
+	if level != "read committed" {
+		return fmt.Errorf("%w is %q, but a save that compares a detail set needs \"read committed\"; writers outside this application may depend on the raised level, so set it for this application's role explicitly", ErrIsolationPrerequisite, level)
+	}
+	return nil
+}
+
+// ReadCommittedUnitOfWork begins every transaction at READ COMMITTED explicitly.
+// A guarded save locks the header and then reads the details in a new statement;
+// at a higher level that statement would still see the rows from before the lock.
+// The connection's default is checked again because the pool can reconnect with
+// another one.
+func (s *PostgresStore) ReadCommittedUnitOfWork(checks ...func(context.Context, *sql.Tx) error) UnitOfWorkTx {
+	return UnitOfWorkTx{Start: func(ctx context.Context) (Transaction, error) {
+		tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+		if err != nil {
+			return nil, err
+		}
+		if err := checkDefaultIsolation(tx.QueryRowContext(ctx, "SHOW default_transaction_isolation")); err != nil {
+			_ = tx.Rollback()
+			return nil, err
+		}
+		for _, check := range checks {
+			if err := check(ctx, tx); err != nil {
+				_ = tx.Rollback()
+				return nil, err
+			}
+		}
+		return &PostgresTransaction{tx: tx}, nil
+	}}
+}
+
 // rowScanner reads one row through either the pool or a transaction.
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -606,7 +653,18 @@ func (s *PostgresStore) ReadSnapshot(keys []EntityKey) (StoreSnapshot, error) {
 // A caller must present a digest this store produced. The value is opaque: it
 // is a guard over the read-to-save window, not a row version (a set restored to
 // its original rows reproduces the digest).
+//
+// The parent row is locked before the set is read, in a statement of its own: a
+// writer that also locks the parent is waited for, and its rows are then seen.
+// FOR UPDATE and not FOR NO KEY UPDATE, because a foreign key check takes FOR
+// KEY SHARE on the parent and only FOR UPDATE makes such an insert wait.
+// Detail rows are not locked, so a writer that ignores the parent can still
+// change them after the comparison.
 func (s *PostgresStore) DetailDigest(ctx context.Context, ref DetailSetRef, tx Transaction) (string, error) {
+	return s.detailDigest(ctx, ref, tx, " FOR UPDATE")
+}
+
+func (s *PostgresStore) detailDigest(ctx context.Context, ref DetailSetRef, tx Transaction, lock string) (string, error) {
 	pgTx, ok := tx.(*PostgresTransaction)
 	if !ok || pgTx == nil || pgTx.tx == nil {
 		return "", &SaveError{
@@ -618,21 +676,9 @@ func (s *PostgresStore) DetailDigest(ctx context.Context, ref DetailSetRef, tx T
 	if err != nil {
 		return "", err
 	}
-	if entry.Mapping.Table == "" {
-		return "", &ConfigError{
-			Code:    "SAVE_PG_NO_MAPPING",
-			Message: fmt.Sprintf("%s has no table in its persistence mapping", ref.Target),
-		}
-	}
-
-	// The relation's declared key correspondence names the parent attribute and
-	// the child attribute that holds it. The store does not guess a foreign key.
-	keys := declaredRelationKeys(s.world, ref.Parent, ref.Relation)
-	if len(keys) == 0 {
-		return "", &SaveError{
-			Code:    "SAVE_PG_KEY_MISMATCH",
-			Message: fmt.Sprintf("relation %s declares no key correspondence, so the detail set cannot be scoped to its parent", ref.Relation),
-		}
+	query, err := DetailDigestQueryFor(s.world, ref, entry.Mapping)
+	if err != nil {
+		return "", err
 	}
 	parentKeys, err := s.keyColumns(ref.Parent)
 	if err != nil {
@@ -643,58 +689,36 @@ func (s *PostgresStore) DetailDigest(ctx context.Context, ref DetailSetRef, tx T
 		return "", err
 	}
 
-	// Every child column that carries a parent key becomes a WHERE equality.
-	where := make([]string, 0, len(keys))
-	args := make([]any, 0, len(keys))
-	for _, key := range keys {
-		childColumn, ok := columnForAttribute(entry.Mapping, key.TargetAttribute)
-		if !ok {
-			return "", &ConfigError{
-				Code:    "SAVE_PG_KEY_ATTRIBUTE_UNMAPPED",
-				Message: fmt.Sprintf("%s child key %s does not resolve to a column", ref.Target, key.TargetAttribute),
-			}
-		}
-		value, ok := parentValueForAttribute(parentKeys, parentValues, key.SourceAttribute, s, ref.Parent)
-		if !ok {
-			return "", &SaveError{
-				Code:    "SAVE_PG_KEY_MISMATCH",
-				Message: fmt.Sprintf("%s parent key %s does not resolve to a value in %q", ref.Parent, key.SourceAttribute, KeyText(ref.ParentKey)),
-			}
-		}
-		where = append(where, fmt.Sprintf("t.%s = $%d", childColumn.Column, len(args)+1))
-		args = append(args, value)
-	}
-
 	// A digest does not represent a parent that is absent: the save is refused
 	// before it can ask for one (#8362).
 	parentMapping, err := s.mappingFor(ref.Parent)
 	if err != nil {
 		return "", err
 	}
-	parentWhere := make([]string, 0, len(keys))
-	parentArgs := make([]any, 0, len(keys))
-	for _, key := range keys {
-		column, ok := columnForAttribute(parentMapping.Mapping, key.SourceAttribute)
+	parentWhere := make([]string, 0, len(query.ParentKeys))
+	args := make([]any, 0, len(query.ParentKeys))
+	for _, attribute := range query.ParentKeys {
+		column, ok := columnForAttribute(parentMapping.Mapping, attribute)
 		if !ok {
 			return "", &ConfigError{
 				Code:    "SAVE_PG_KEY_ATTRIBUTE_UNMAPPED",
-				Message: fmt.Sprintf("%s parent key %s does not resolve to a column", ref.Parent, key.SourceAttribute),
+				Message: fmt.Sprintf("%s parent key %s does not resolve to a column", ref.Parent, attribute),
 			}
 		}
-		value, ok := parentValueForAttribute(parentKeys, parentValues, key.SourceAttribute, s, ref.Parent)
+		value, ok := parentValueForAttribute(parentKeys, parentValues, attribute, s, ref.Parent)
 		if !ok {
 			return "", &SaveError{
 				Code:    "SAVE_PG_KEY_MISMATCH",
-				Message: fmt.Sprintf("%s parent key %s does not resolve to a value in %q", ref.Parent, key.SourceAttribute, KeyText(ref.ParentKey)),
+				Message: fmt.Sprintf("%s parent key %s does not resolve to a value in %q", ref.Parent, attribute, KeyText(ref.ParentKey)),
 			}
 		}
-		parentWhere = append(parentWhere, fmt.Sprintf("p.%s = $%d", column.Column, len(parentArgs)+1))
-		parentArgs = append(parentArgs, value)
+		parentWhere = append(parentWhere, fmt.Sprintf("p.%s = $%d", column.Column, len(args)+1))
+		args = append(args, value)
 	}
 	var parentPresent int
 	if err := pgTx.tx.QueryRowContext(ctx, fmt.Sprintf(
-		"SELECT 1 FROM %s p WHERE %s", parentMapping.Mapping.Table, strings.Join(parentWhere, " AND ")),
-		parentArgs...).Scan(&parentPresent); err != nil {
+		"SELECT 1 FROM %s p WHERE %s%s", parentMapping.Mapping.Table, strings.Join(parentWhere, " AND "), lock),
+		args...).Scan(&parentPresent); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", &SaveError{
 				Code:    "SAVE_PG_PARENT_MISSING",
@@ -704,47 +728,8 @@ func (s *PostgresStore) DetailDigest(ctx context.Context, ref DetailSetRef, tx T
 		return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
 	}
 
-	// The canonical digest is one definition shared with the collection adapter
-	// (#8359): declared attributes only, explicit expressions (never SELECT * or
-	// the database's row text), and the declared identifier key for the order.
-	columns := make([]detaildigest.Column, 0, len(entry.Mapping.Columns))
-	selects := make([]string, 0, len(entry.Mapping.Columns))
-	for _, column := range entry.Mapping.Columns {
-		columns = append(columns, detaildigest.Column{
-			Attribute: string(column.Attribute),
-			Storage:   column.Storage,
-			Precision: column.Precision,
-			Scale:     column.Scale,
-		})
-		if column.Storage == persistence.StorageDecimal {
-			// The exact text of a decimal, so the provider cannot round it on
-			// the way into the digest.
-			selects = append(selects, "t."+column.Column+"::text")
-			continue
-		}
-		selects = append(selects, "t."+column.Column)
-	}
-	order := make([]string, 0, len(entry.Mapping.PrimaryKey))
-	for _, attribute := range entry.Mapping.PrimaryKey {
-		column, ok := columnForAttribute(entry.Mapping, attribute)
-		if !ok {
-			return "", &ConfigError{
-				Code:    "SAVE_PG_KEY_ATTRIBUTE_UNMAPPED",
-				Message: fmt.Sprintf("%s primary key attribute %s does not resolve to a column, so the rows have no declared order", ref.Target, attribute),
-			}
-		}
-		order = append(order, "t."+column.Column)
-	}
-	if len(order) == 0 {
-		return "", &ConfigError{
-			Code:    "SAVE_PG_KEY_EMPTY",
-			Message: fmt.Sprintf("%s declares no key, so the rows have no declared order", ref.Target),
-		}
-	}
-
-	query := fmt.Sprintf(`SELECT %s FROM %s t WHERE %s ORDER BY %s`,
-		strings.Join(selects, ", "), entry.Mapping.Table, strings.Join(where, " AND "), strings.Join(order, ", "))
-	sqlRows, err := pgTx.tx.QueryContext(ctx, query, args...)
+	columns := query.Columns
+	sqlRows, err := pgTx.tx.QueryContext(ctx, query.SQL, args...)
 	if err != nil {
 		return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
 	}
@@ -788,7 +773,7 @@ func (s *PostgresStore) ReadDetailDigest(ctx context.Context, ref DetailSetRef) 
 	if err != nil {
 		return "", err
 	}
-	digest, digestErr := s.DetailDigest(ctx, ref, tx)
+	digest, digestErr := s.detailDigest(ctx, ref, tx, "")
 	if rollbackErr := tx.Rollback(ctx); rollbackErr != nil && digestErr == nil {
 		return "", rollbackErr
 	}
