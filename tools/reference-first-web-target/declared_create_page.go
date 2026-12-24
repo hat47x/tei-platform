@@ -102,7 +102,8 @@ button.addEventListener("click", async () => {
   const body = {};
   for (const item of form.elements) {
     if (!item.name) continue;
-    if (item.validity.badInput || item.validity.valueMissing) {
+    // A required checkbox means "must be ticked" to a browser, but "no" is an answer here.
+    if (item.validity.badInput || item.validity.valueMissing && item.type !== "checkbox") {
       show("not-saved", "保存していません。入力を確かめてください。");
       item.reportValidity();
       return;

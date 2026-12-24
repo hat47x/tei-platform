@@ -57,7 +57,7 @@ type NoteCode from std.code
 
 data ShelfNote {
     attribute noteCode type sales.note_code required
-    attribute urgent type std.boolean
+    attribute urgent type std.boolean required
     attribute due type std.date
     attribute weight type std.decimal
     attribute memo type std.text
@@ -75,7 +75,7 @@ capability sales.shelf_note.add {
     table public.shelf_notes
 
     column sales.shelf_note.note_code -> note_code storage varchar required
-    column sales.shelf_note.urgent -> urgent storage boolean optional
+    column sales.shelf_note.urgent -> urgent storage boolean required
     column sales.shelf_note.due -> due storage date optional
     column sales.shelf_note.weight -> weight storage decimal optional
     column sales.shelf_note.memo -> memo storage varchar optional
@@ -122,7 +122,7 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 	}
 	t.Cleanup(func() { _, _ = db.Exec(`drop table if exists public.shelf_notes, public.note_permission`) })
 	run(`drop table if exists public.shelf_notes, public.note_permission`)
-	run(`create table public.shelf_notes (note_code varchar(6) primary key, urgent boolean, due date default '2000-01-01', weight numeric(6,2) default 9, memo varchar, written_by varchar default 'db')`)
+	run(`create table public.shelf_notes (note_code varchar(6) primary key, urgent boolean not null, due date default '2000-01-01', weight numeric(6,2) default 9, memo varchar, written_by varchar default 'db')`)
 	run(`create table public.note_permission (subject varchar primary key, enabled boolean not null)`)
 	run(`insert into public.note_permission values ('subject-order-editor', true)`)
 	stored := func() string {
@@ -247,6 +247,7 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 	}
 	refused("the same number again", send(map[string]any{"memo": "other"}), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", first+"db")
 	refused("too long", send(map[string]any{"note_code": "N-1234567"}), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", first+"db")
+	refused("a required item is empty", send(map[string]any{"note_code": "N-2", "urgent": ""}), http.StatusUnprocessableEntity, "INVALID_REQUEST", first+"db")
 	refused("no such day", send(map[string]any{"note_code": "N-2", "due": "2026-02-30"}), http.StatusBadRequest, "INVALID_COMMAND_INPUT", first+"db")
 
 	t.Run("in a browser", func(t *testing.T) {
