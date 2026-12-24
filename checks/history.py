@@ -63,5 +63,5 @@ for k in BIN:
     B=os.path.abspath(BIN[k]); print("##",k)
     for name,sql,plain,text,based in(("a hand-made (id text)","CREATE TABLE public.tei_migration_history(id text);","REFUSED","","REFUSED"),("b right shape, empty",table(True),"REFUSED","no migration history","applied")):
         db=new(NEW+sql); w=ws(); write(w,V(1),"",DATA); step(name+", no based-on",db,w,V(1),plain,text); c,l=line(db,w); assert c==0,l; write(w,V(1),l,DATA); step(name+", based-on",db,w,V(1),based)
-    db=new(NEW+table(False)+"INSERT INTO public.tei_migration_history(\"database\",id,state,checksum,tool) VALUES('sales_core','20261224_000','succeeded','x','native');"); w=ws(); write(w,V(1),"",DATA); step("c filled, before server_identity",db,w,V(1),"")
+    db=new(NEW+table(False)+"INSERT INTO public.tei_migration_history(\"database\",id,state,checksum,tool) VALUES('sales_core','20261224_000','applied','x','native');"); w=ws(); write(w,V(1),"",DATA); step("c filled, before server_identity",db,w,V(1),"")
 print("\nNG:",bad); sys.exit(bool(bad))
