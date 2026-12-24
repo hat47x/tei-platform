@@ -1,8 +1,0 @@
-{
-  "schemaVersion": "tei.cli.plugin-package-sign/v0",
-  "ok": false,
-  "error": {
-    "code": "INPUT_LOAD_FAILED",
-    "message": "refusing to write D:\\GIT\\hat47x\\tei-wt-sign\\.scratch\\sa\\package.sig.json (remove it first to replace it): open D:\\GIT\\hat47x\\tei-wt-sign\\.scratch\\sa\\package.sig.json: The file exists."
-  }
-}

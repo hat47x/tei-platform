@@ -1,4 +1,0 @@
-workspace: etl_first_slice
-formatVersion: 1
-sources:
-  - semantic
