@@ -58,9 +58,10 @@ type IPCAdapter struct {
 }
 
 // Execute sends one typed request and reads the typed result. When the answer is
-// lost it returns the error together with a failure whose effect is unknown, and
-// closes the connection: a late answer, or the rest of a request sent in part,
-// must not be read as part of the next call.
+// lost it returns the error together with a failure whose effect is unknown. It
+// then closes the connection, also after an answer that contradicts itself or the
+// request: a late answer, or the rest of a request sent in part, must not be read
+// as part of the next call.
 func (a IPCAdapter) Execute(request Request) (Result, error) {
 	frame, err := encodeIPCFrame(request)
 	if err != nil {
@@ -76,6 +77,7 @@ func (a IPCAdapter) Execute(request Request) (Result, error) {
 		return answerLost(err.Error()), err
 	}
 	if !result.answers(request) {
+		_ = a.Conn.Close()
 		return answerLost("the peer sent no result for this request"), nil
 	}
 	return result, nil

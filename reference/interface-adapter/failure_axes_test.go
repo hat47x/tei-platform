@@ -429,6 +429,39 @@ func TestALateIPCAnswerIsNotTheNextAnswer(t *testing.T) {
 	<-done
 }
 
+// A peer that sent something else first is one answer behind. Its answer to the
+// first call must not be taken for the answer to the second, which was refused.
+func TestAContradictoryIPCAnswerEndsTheConnection(t *testing.T) {
+	client, server := net.Pipe()
+	defer client.Close()
+	go func() {
+		defer server.Close()
+		answers := [][]Result{
+			{{Outcome: "submitted", Revision: "rev-0"}, {Outcome: "submitted", Revision: testRevision}},
+			{{Failure: &Failure{Code: "COMMAND_UNAUTHORIZED", Message: "refused"}}},
+		}
+		for _, frames := range answers {
+			var request Request
+			if readIPCFrame(server, &request) != nil {
+				return
+			}
+			for _, result := range frames {
+				go func() { _ = writeIPCFrame(server, result) }()
+				time.Sleep(20 * time.Millisecond)
+			}
+		}
+	}()
+	adapter := IPCAdapter{Conn: client}
+	first, _ := adapter.Execute(testRequest(testRevision))
+	if got := axesOf(first); got != lostAnswer {
+		t.Fatalf("first call = %+v, want %+v", got, lostAnswer)
+	}
+	second, err := adapter.Execute(testRequest(testRevision))
+	if got := axesOf(second); err == nil || got != lostAnswer {
+		t.Fatalf("second call = %+v err=%v, want %+v and an error", got, err, lostAnswer)
+	}
+}
+
 // An error never comes with a result that reads as success. A request refused
 // before any of it was sent did not run; one that broke off while it was sent is
 // left unknown, as over HTTP.
