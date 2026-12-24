@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"strings"
 	"tei/internal/command"
+	"tei/internal/saveunit"
 	"testing"
 	"time"
 
@@ -734,6 +735,7 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 		"unavailable": &command.ExecutionError{Code: "COMMAND_UNAUTHORIZED", Message: "driver text", Cause: webcomposition.ErrTargetPermissionUnavailable},
 		"begin":       &command.ExecutionError{Code: "COMMAND_TRANSACTION_BEGIN_FAILED", Message: "driver text", Cause: webcomposition.ErrTargetPermissionUnavailable},
 		"bare":        fmt.Errorf("driver text: %w", webcomposition.ErrTargetPermissionUnavailable),
+		"conflict":    &saveunit.ExpectedStateConflict{},
 	} {
 		body := `{"order_line_id":"3","unit_price":"25","expected":{"unit_price":"0"},"expectedVersion":"1","workspaceRevision":"` + revision + `"}`
 		recorder := httptest.NewRecorder()
@@ -812,7 +814,10 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 			{"deadlock in the update", "update", raise("40P01"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
 			{"lock timeout in the update", "update", raise("55P03"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
 			{"statement timeout in the update", "update", raise("57014"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
-			{"constraint in the update", "update", raise("23505"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
+			{"constraint in the update", "update", raise("23505"), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
+			{"check in the update", "update", raise("23514"), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
+			{"missing database grant in the update", "update", raise("42501"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
+			{"reference restricts", "reference", "", http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
 			{"disconnected at commit", "commit", disconnect, http.StatusBadGateway, "COMMAND_EFFECT_UNKNOWN", "unknown"},
 			{"serialization failure at commit", "commit", raise("40001"), http.StatusBadGateway, "COMMAND_EFFECT_UNKNOWN", "unknown"},
 			{"disconnected in the check", "check", disconnect, http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "rejected"},
@@ -836,6 +841,15 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 				switch fault.where {
 				case "check":
 					inCheck = `do $$ begin ` + fault.body + ` end $$`
+				case "reference":
+					// Real references: 23503, or 23001 from PostgreSQL 18.
+					exec(`alter table public.order_lines add constraint driver_line_key unique (order_line_id, unit_price);
+						create table public.driver_line_ref as select order_line_id, unit_price from public.order_lines;
+						alter table public.driver_line_ref add constraint driver_line_fk foreign key (order_line_id, unit_price) references public.order_lines (order_line_id, unit_price) on update restrict;
+						alter table public.shelf_labels add constraint driver_shelf_key unique (label_code, status);
+						create table public.driver_shelf_ref as select label_code, status from public.shelf_labels;
+						alter table public.driver_shelf_ref add constraint driver_shelf_fk foreign key (label_code, status) references public.shelf_labels (label_code, status) on update restrict`)
+					restore = `drop table public.driver_line_ref, public.driver_shelf_ref`
 				case "deadline":
 					holder, err := db.Begin()
 					if err != nil {
