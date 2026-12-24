@@ -75,9 +75,10 @@ func DetailDigestQueryFor(world SemanticWorld, ref DetailSetRef, mapping persist
 			Scale:     column.Scale,
 		})
 		expression := "t." + column.Column
-		if detaildigest.TakesExactText(column.Storage) {
+		if detaildigest.TakesExactText(column.Storage) || column.Storage == persistence.StorageVarchar || column.Storage == persistence.StorageText {
 			// The exact text of the value, so the provider cannot round it or hand
-			// it back as a type the canonical form does not take.
+			// it back as a type the canonical form does not take; and a char(n)
+			// without its padding, however the store reads one elsewhere.
 			expression = "CAST(" + expression + " AS TEXT)"
 		}
 		selects = append(selects, expression)

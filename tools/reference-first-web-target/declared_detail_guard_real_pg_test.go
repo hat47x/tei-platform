@@ -24,6 +24,7 @@ import (
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 	webcomposition "tei/reference/web-composition/go-host"
+	operationresultdisplay "tei/tools/reference-operation-result-display"
 )
 
 const (
@@ -380,12 +381,23 @@ func detailGuardApplied(t *testing.T, db *sql.DB, before map[string]map[string]a
 	}
 }
 
+// detailGuardShownAs classifies the Host's real answer as the generated screen
+// does; both follow one table of answers.
+func detailGuardShownAs(t *testing.T, answer webcomposition.DeclaredUpdateAnswer, want operationresultdisplay.Category) {
+	t.Helper()
+	view, err := operationresultdisplay.Classify(operationresultdisplay.DeclaredUpdateAnswerEvidence(answer.Status, answer.Code, answer.Conflict, operationresultdisplay.ReadOutcome{}))
+	if err != nil || view.Category != want {
+		t.Fatalf("the screen shows %s for %+v (err=%v), want %s", view.Category, answer, err, want)
+	}
+}
+
 func detailGuardConflicted(t *testing.T, code int, answer webcomposition.DeclaredUpdateAnswer) {
 	t.Helper()
 	if code != http.StatusConflict || answer.Status != "rejected" ||
-		answer.Code != "SAVE_DETAIL_DIGEST_CONFLICT" || answer.Conflict != "detail-set" {
-		t.Fatalf("save: status=%d answer=%+v, want 409 rejected SAVE_DETAIL_DIGEST_CONFLICT detail-set", code, answer)
+		answer.Code != "SAVE_DETAIL_DIGEST_CONFLICT" || answer.Conflict != "" {
+		t.Fatalf("save: status=%d answer=%+v, want 409 rejected SAVE_DETAIL_DIGEST_CONFLICT", code, answer)
 	}
+	detailGuardShownAs(t, answer, operationresultdisplay.CategoryKnownConflict)
 }
 
 // waitBlockedBy waits until some backend is waiting on a lock held by pid.
@@ -679,6 +691,9 @@ func TestTheDeclaredDetailGuardRefusesASaveWhoseDetailSetChangedSinceItWasShown(
 				t.Fatalf("status=%d answer=%+v, want no save and 503 only for the isolation", code, answer)
 			}
 			last = answer.Code
+			if last == "ENVIRONMENT_PREREQUISITE_MISMATCH" {
+				detailGuardShownAs(t, answer, operationresultdisplay.CategoryKnownRejection)
+			}
 			detailGuardUnchanged(t, independent, before)
 		}
 		if last != "ENVIRONMENT_PREREQUISITE_MISMATCH" {
@@ -749,5 +764,31 @@ func TestTheDeclaredDetailGuardRefusesASaveWhoseDetailSetChangedSinceItWasShown(
 		if !strings.Contains(page, `<p class="operation-unavailable" data-operation-id="`+detailGuardOperation+`">`) {
 			t.Fatalf("the page does not say the operation is unavailable:\n%s", page)
 		}
+	})
+}
+
+// PostgreSQL pads a char(n) value; the padding is not part of what was shown.
+func TestTheDeclaredDetailGuardComparesFixedLengthText(t *testing.T) {
+	db := normalStartDB(t)
+	normalStartLineTables(t, db)
+	detailGuardExec(t, db, `alter table public.order_lines alter column item_code type char(10)`)
+	independent := guardIndependentDB(t)
+	chain := buildDetailGuardBinaries(t).start(t, detailGuardWorkspace(t, true, false))
+
+	t.Run("unchanged applies", func(t *testing.T) {
+		detailGuardReset(t, db)
+		body := chain.guardedBody(t)
+		before := guardRows(t, independent)
+		code, answer := chain.submit(t, chain.appURL, body)
+		detailGuardApplied(t, independent, before, code, answer)
+	})
+	t.Run("changed conflicts", func(t *testing.T) {
+		detailGuardReset(t, db)
+		body := chain.guardedBody(t)
+		detailGuardExec(t, db, `update public.order_lines set item_code='Z-900' where order_line_id=1`)
+		before := guardRows(t, independent)
+		code, answer := chain.submit(t, chain.appURL, body)
+		detailGuardConflicted(t, code, answer)
+		detailGuardUnchanged(t, independent, before)
 	})
 }

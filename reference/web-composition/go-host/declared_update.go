@@ -36,7 +36,6 @@ const (
 	ConflictRowVersion        = "row-version"
 	ConflictExpectedState     = "expected-state"
 	ConflictMissing           = "missing"
-	ConflictDetailSet         = "detail-set"
 )
 
 // DeclaredUpdateHandler runs the declared one-row update of an application
@@ -362,7 +361,7 @@ func invocationAnswer(err error) (int, DeclaredUpdateAnswer) {
 	case code == "COMMAND_RESOURCE_CONFLICT" && errors.As(err, &conflict):
 		return http.StatusConflict, DeclaredUpdateAnswer{Status: "rejected", Code: conflict.FailureCode(), Conflict: conflictKind(conflict)}
 	case code == "COMMAND_RESOURCE_CONFLICT" && saveunit.RefusedWith(err, "SAVE_DETAIL_DIGEST_CONFLICT"):
-		return http.StatusConflict, DeclaredUpdateAnswer{Status: "rejected", Code: "SAVE_DETAIL_DIGEST_CONFLICT", Conflict: ConflictDetailSet, Message: "the detail rows are no longer the ones the caller read"}
+		return http.StatusConflict, DeclaredUpdateAnswer{Status: "rejected", Code: "SAVE_DETAIL_DIGEST_CONFLICT", Message: "the detail rows are no longer the ones the caller read"}
 	case code == "COMMAND_RESOURCE_CONFLICT" && saveunit.RefusedWith(err, "SAVE_PG_PARENT_MISSING"):
 		return http.StatusConflict, DeclaredUpdateAnswer{Status: "rejected", Code: "SAVE_EXPECTED_STATE_CONFLICT", Conflict: ConflictMissing}
 	case code == "COMMAND_TRANSACTION_BEGIN_FAILED" && errors.Is(err, saveunit.ErrIsolationPrerequisite):
