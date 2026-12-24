@@ -1,8 +1,10 @@
 package syntax_test
 
 import (
+	"slices"
 	"testing"
 
+	"tei/internal/application"
 	"tei/internal/core"
 	"tei/internal/syntax"
 )
@@ -131,5 +133,33 @@ func TestParseRecordApplicationPatternInteractionCommandInputs(t *testing.T) {
 	command := got.Interaction.Commands[0]
 	if len(command.Inputs) != 1 || command.Inputs[0].Name != "order" || command.Inputs[0].Attribute != "sales.order.order_id" {
 		t.Fatalf("command=%#v", command)
+	}
+}
+
+func TestParseInteractionLookupOutputs(t *testing.T) {
+	parse := func(body string) (application.Pattern, error) {
+		return syntax.NewParser(`pattern a.order record {
+    data s.order
+    interaction {
+        item s.order.customer_id lookup a.customer s.customer.customer_id ` + body + `
+        item s.order.ship_postal
+    }
+}`).ParseApplicationPattern()
+	}
+	got, err := parse("{\n output s.customer.postal -> s.order.ship_postal\n output s.customer.phone -> s.order.ship_phone\n }")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []application.InteractionLookupOutput{
+		{SourceAttribute: "s.customer.postal", Item: "s.order.ship_postal"},
+		{SourceAttribute: "s.customer.phone", Item: "s.order.ship_phone"},
+	}
+	if len(got.Interaction.Items) != 2 || !slices.Equal(got.Interaction.Items[0].Lookup.Outputs, want) {
+		t.Fatalf("items=%#v", got.Interaction.Items)
+	}
+	for _, body := range []string{"{ }", "{ output s.customer.postal s.order.ship_postal }", "{ input s.customer.postal -> s.order.ship_postal }"} {
+		if _, err := parse(body); err == nil {
+			t.Errorf("%s was accepted", body)
+		}
 	}
 }
