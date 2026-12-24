@@ -223,6 +223,7 @@ func TestToDatabaseFailureClassifiesSQLState(t *testing.T) {
 	}{
 		{"23505", "POSTGRES_UNIQUE_VIOLATION", failure.BusinessRejection, failure.NotRetryable, false},
 		{"23503", "POSTGRES_FOREIGN_KEY_VIOLATION", failure.BusinessRejection, failure.NotRetryable, false},
+		{"23001", "POSTGRES_FOREIGN_KEY_VIOLATION", failure.BusinessRejection, failure.NotRetryable, false},
 		{"23502", "POSTGRES_NOT_NULL_VIOLATION", failure.BusinessRejection, failure.NotRetryable, false},
 		{"23514", "POSTGRES_CHECK_VIOLATION", failure.BusinessRejection, failure.NotRetryable, false},
 		{"23P01", "POSTGRES_EXCLUSION_VIOLATION", failure.BusinessRejection, failure.NotRetryable, false},
