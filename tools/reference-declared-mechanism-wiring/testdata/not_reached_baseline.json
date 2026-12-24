@@ -45,6 +45,7 @@
   "internal/crossview": 6,
   "internal/currencyrate": 15,
   "internal/database": 1,
+  "internal/database/blankpadded": 3,
   "internal/database/changeclass": 5,
   "internal/database/externalqueryevidence": 2,
   "internal/database/migration": 9,
