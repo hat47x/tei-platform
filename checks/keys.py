@@ -45,9 +45,9 @@ def go(a):
 with cf.ThreadPoolExecutor(6) as e: R=list(e.map(go,enumerate(C)))
 ok=set(D.values()); n={}; bad=0
 for (k,(g,b,t,ch)),r,p,kept in R:
-    c="FALSE REFUSAL" if r=="ran" and p=="refused" else "ok ran" if r=="ran" and p=="planned" else "ok refused" if p=="refused" else "cast fails, not a key matter" if "cannot be cast" in r else ("MISSED declarable" if b[0] in ok and b[1] in ok else "missed, undeclarable type in DB") if "cannot be implemented" in r else "other: %s / %s"%(r,p)
+    c="FALSE REFUSAL" if r=="ran" and p=="refused" else "ok ran" if r=="ran" and p=="planned" else "TRUTH UNKNOWN, main refuses too" if r.startswith("MAINREF") else "ok refused, the run fails: "+("no cast" if "cannot be cast" in r else "key" if "cannot be implemented" in r else r) if p=="refused" else "cast fails, not a key matter" if "cannot be cast" in r else ("MISSED declarable" if b[0] in ok and b[1] in ok else "missed, undeclarable type in DB") if "cannot be implemented" in r else "other: %s / %s"%(r,p)
     if not r.startswith(("DESIRED","SETUP","INTRO","MAINREF")) and not kept: c="CHANGED AFTER FAILURE "+c
-    if c.startswith(("FALSE","MISSED","other","CHANGED")): bad+=1
+    if c.startswith(("FALSE","MISSED","other","CHANGED","TRUTH")): bad+=1
     n.setdefault((g,c),[]).append("%s>%s to %s>%s %s"%(*b,*t,"child-first" if ch=="l" else "parent-first"))
 for (g,c),v in sorted(n.items()): print("%4d | %s | %s"%(len(v),g,c)); [print("       ",x) for x in (v if c[0] in "FMCo" and not c.startswith("ok") else v[:2])]
 print("TOTAL",len(R),"TO LOOK AT",bad)
