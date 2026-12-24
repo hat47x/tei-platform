@@ -486,7 +486,7 @@ printf '移行版の保存先: %s\n' "$migration_demo/workspace/databases/sales-
 )
 ```
 
-最初の `migration-apply` は宣言の検査と実行予定の表示を行う。二回目の `-apply` は選んだインスタンスの環境宣言から接続変数を解決し、DB内で親版と履歴、`based-on` に記した観測の指紋を照合する。適用が成功すると `public.tei_migration_history` にこの版を記録する。開始時の状態が違うDBでは停止する。生成した版は表示された保存先で確認できる。試行ごとの作業領域は、それぞれ固有の一時ディレクトリに残る。
+最初の `migration-apply` は宣言の検査と実行予定の表示を行う。二回目の `-apply` は選んだインスタンスの環境宣言から接続変数を解決し、DB内で親版と履歴、`based-on` に記した観測の指紋を照合する。適用が成功すると `public.tei_migration_history` にこの版を記録する。開始時の状態が違うDBでは停止する。`based-on` のない手書きの版は、表があるのに履歴のないDBには適用しない。そのDBに手書きの版を最初に適用するときは、`db-introspect -database <DB> -snapshot-out observed.json` で観測し、内容を確かめてから、`migration-fingerprint -workspace <作業領域> -database <DB> -actual observed.json` が出す `based-on` の行を版に書く。`parent` も `based-on` もない版は、版名の文字順で前の版が未適用のとき、または後の版が適用済みのときも適用しない。生成した版は表示された保存先で確認できる。試行ごとの作業領域は、それぞれ固有の一時ディレクトリに残る。
 
 ここで使う出荷例の開発環境は `TEI_DATABASE_CREDENTIAL` を宣言している。本番用の資格情報はこの試行に含めない。既存の参照版 `20260826_001` は、このコマンド列では選択しない。空のDBには生成した初版を指定する。旧版の履歴があるDBでは、その版の指紋を維持したうえで後続版を作る。参照例の開発用・本番用の注入先分離と旧版からの配布手順は [#7154](https://github.com/hat47x/tei-platform/issues/7154) で検討している。
 

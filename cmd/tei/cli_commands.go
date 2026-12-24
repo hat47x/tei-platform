@@ -834,7 +834,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"init":                              {},
 	"integration-surface":               {"application", "out", "workspace"},
 	"issue-grant":                       {"grant-access", "grant-capability", "grant-declaration", "grant-declared-scope", "grant-issuer", "grant-kind", "grant-out", "grant-reason", "grant-resolved-root", "grant-run-key", "grant-scope", "issue-log"},
-	"migration-fingerprint":             {"database", "version"},
+	"migration-fingerprint":             {"actual", "database", "version"},
 	"normalize-postgres-plan":           {"database", "explain", "query", "schema"},
 	"observed-index":                    {"analysis", "plan", "schema"},
 	"operation-api":                     {"application", "operation", "out", "workspace"},
