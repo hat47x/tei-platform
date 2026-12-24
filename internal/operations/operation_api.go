@@ -552,9 +552,12 @@ func routeBasis(basis, overriddenBy string) string {
 //
 // A named operation is one Pattern (basis "declared:<pattern>"). Several
 // operations, in one or more applications, may run the same capability, so only
-// that Pattern's binding is the operation's route. A basis that names no
-// declared Pattern keeps the capability-level lookup: there is no operation
-// identity to narrow it to.
+// that Pattern's binding is the operation's route. A derived operation has no
+// Pattern identity of its own: its route must be the single http-api binding
+// for the capability in its own application. A binding in another application
+// is not borrowed, and more than one local binding is not chosen by iteration
+// order; both cases return nil. An empty applicationID is the capability-level
+// view of an execution profile rather than an operation's route.
 func httpBindingForCapability(world ir.World, applicationID core.CanonicalID, capabilityID, basis string) *application.InteractionBinding {
 	if capabilityID == "" {
 		return nil
