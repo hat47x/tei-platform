@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"strings"
 	"tei/internal/command"
+	"tei/internal/saveunit"
 	"testing"
 	"time"
 
@@ -714,6 +715,7 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 		"unavailable": &command.ExecutionError{Code: "COMMAND_UNAUTHORIZED", Message: "driver text", Cause: webcomposition.ErrTargetPermissionUnavailable},
 		"begin":       &command.ExecutionError{Code: "COMMAND_TRANSACTION_BEGIN_FAILED", Message: "driver text", Cause: webcomposition.ErrTargetPermissionUnavailable},
 		"bare":        fmt.Errorf("driver text: %w", webcomposition.ErrTargetPermissionUnavailable),
+		"conflict":    &saveunit.ExpectedStateConflict{},
 	} {
 		body := `{"order_line_id":"3","unit_price":"25","expected":{"unit_price":"0"},"expectedVersion":"1","workspaceRevision":"` + revision + `"}`
 		recorder := httptest.NewRecorder()
