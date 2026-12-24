@@ -109,7 +109,7 @@ func blankPaddedDigest(t *testing.T, a *standardadapter.CollectionAdapter) strin
 func blankPaddedStoreDigest(t *testing.T, s *saveunit.PostgresStore) string {
 	t.Helper()
 	d, err := s.ReadDetailDigest(context.Background(), saveunit.DetailSetRef{
-		Relation: "school.course.enrollments", Target: "school.enrollment", Parent: "school.course", ParentKey: "course_id=1"})
+		Relation: "school.course.enrollments", Target: "school.enrollment", Parent: "school.course", ParentKey: saveunit.EncodeKey(saveunit.KeyValue{Attribute: "school.course.course_id", Value: "1"})})
 	if err != nil {
 		t.Fatal(err)
 	}

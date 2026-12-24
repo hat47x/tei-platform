@@ -206,7 +206,7 @@ func blankPaddedThreeReadPaths(t *testing.T) {
 
 		for i, want := range kind.want {
 			id := fmt.Sprint(i + 1)
-			key := saveunit.EntityKey{Data: "kid.ol", Key: "id=" + id}
+			key := saveunit.EntityKey{Data: "kid.ol", Key: saveunit.EncodeKey(saveunit.KeyValue{Attribute: "kid.ol.order_line_id", Value: id})}
 			snap, err := store.ReadSnapshot([]saveunit.EntityKey{key})
 			if err != nil {
 				t.Fatal(err)

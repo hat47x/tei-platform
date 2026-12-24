@@ -184,6 +184,7 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 - `mapped-with-drift`は**両側を止める**。宣言を直す前に再読取を要求する（`reconcile-mapping`）。勝手にどちらかを正としない。
 - **複数Mappingが1表を主張することは、後勝ちの問題ではない**（[#6964](https://github.com/hat47x/tei-platform/issues/6964) C1、2026-12-10の改訂）。列が重ならなければ和集合で被覆を判定し、`modelled`とする。同じ列を2本が主張する場合だけが重複宣言であり、それは`validation`の`DUPLICATE_PERSISTENCE_COLUMN`が弾く（[#2897](https://github.com/hat47x/tei-platform/issues/2897)のlast-wins拒否は、この検証の側に置く）。
 - **Mappingにない観測列はdriftではない**（#6964 C2）。`unmappedInMapping`に事実として載せ、宣言が使わない列を宣言の不履行と読ませない。
+- **表の構造をTEIの外で管理する既存DBは`external-observed`と宣言する。** 写像と観測の差を変更として読む`plan-migration`と`database-reconcile`は、`managed-here`以外を拒否する。`managed-here`のDBでも、列を誰が作ったかは版のSourceにも適用履歴にも残らないので、`plan-migration`は写像に無い列を削除の計画に入れず、残したことを知らせる（#6964）。
 - Mappingの`table`がsnapshotで一意に解決できる非修飾名なら、**解決する**。解決できない宣言は`mappingsWithoutTable`として**落とさず報告**する。
 
 ## 5. 独立した期待で確かめたこと

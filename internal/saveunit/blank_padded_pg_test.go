@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -100,9 +101,15 @@ func blankPaddedExec(t *testing.T, db *sql.DB, q string, args ...any) {
 	}
 }
 
+// blankPaddedKey builds the key of one row from its column=value form.
+func blankPaddedKey(data, key string) string {
+	column, value, _ := strings.Cut(key, "=")
+	return saveunit.EncodeKey(saveunit.KeyValue{Attribute: core.CanonicalID(data + "." + column), Value: value})
+}
+
 func blankPaddedRead(t *testing.T, s *saveunit.PostgresStore, data, key string) map[string]*string {
 	t.Helper()
-	k := saveunit.EntityKey{Data: core.CanonicalID(data), Key: key}
+	k := saveunit.EntityKey{Data: core.CanonicalID(data), Key: blankPaddedKey(data, key)}
 	snap, err := s.ReadSnapshot([]saveunit.EntityKey{k})
 	if err != nil {
 		t.Fatalf("ReadSnapshot %s %q: %v", data, key, err)
@@ -147,7 +154,7 @@ func blankPaddedApply(t *testing.T, s *saveunit.PostgresStore, w blankPaddedWorl
 }
 
 func blankPaddedUpdate(data, key, field, value string) saveunit.EntityChange {
-	return saveunit.EntityChange{Data: core.CanonicalID(data), Key: key, Kind: saveunit.ChangeKindUpdate,
+	return saveunit.EntityChange{Data: core.CanonicalID(data), Key: blankPaddedKey(data, key), Kind: saveunit.ChangeKindUpdate,
 		Fields: saveunit.PatchSet{data + "." + field: {Value: &value}}}
 }
 
@@ -295,7 +302,7 @@ func blankPaddedCharKey(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			blankPaddedWant(t, "note", snap[saveunit.EntityKey{Data: "kid.ckey", Key: c.key}]["kid.ckey.note"], "u-"+c.name)
+			blankPaddedWant(t, "note", snap[saveunit.EntityKey{Data: "kid.ckey", Key: blankPaddedKey("kid.ckey", c.key)}]["kid.ckey.note"], "u-"+c.name)
 		})
 	}
 }
@@ -322,7 +329,7 @@ func blankPaddedReads(t *testing.T) {
 	blankPaddedExec(t, db, `insert into public.bp_su_row (id,c,v,t) values (1,'A','A','x'),(2,'B','B','x'),(3,'C','C','x')`)
 
 	t.Run("control_missing_row_is_absent", func(t *testing.T) {
-		k := saveunit.EntityKey{Data: "kid.row", Key: "id=99"}
+		k := saveunit.EntityKey{Data: "kid.row", Key: blankPaddedKey("kid.row", "id=99")}
 		snap, err := s.ReadSnapshot([]saveunit.EntityKey{k})
 		if err != nil {
 			t.Fatal(err)
@@ -332,7 +339,9 @@ func blankPaddedReads(t *testing.T) {
 		}
 	})
 	var after saveunit.StoreSnapshot
-	row := func(id string) map[string]*string { return after[saveunit.EntityKey{Data: "kid.row", Key: "id=" + id}] }
+	row := func(id string) map[string]*string {
+		return after[saveunit.EntityKey{Data: "kid.row", Key: blankPaddedKey("kid.row", "id="+id)}]
+	}
 	t.Run("control_several_keys_in_one_transaction", func(t *testing.T) {
 		var err error
 		after, err = blankPaddedApply(t, s, w, blankPaddedUpdate("kid.row", "id=1", "t", "1"), blankPaddedUpdate("kid.row", "id=2", "t", "2"), blankPaddedUpdate("kid.row", "id=3", "t", "3"))
@@ -356,7 +365,7 @@ func blankPaddedReads(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = bad.ReadSnapshot([]saveunit.EntityKey{{Data: "kid.row", Key: "id=1"}})
+		_, err = bad.ReadSnapshot([]saveunit.EntityKey{{Data: "kid.row", Key: blankPaddedKey("kid.row", "id=1")}})
 		var se *saveunit.SaveError
 		if !errors.As(err, &se) || se.Code != "SAVE_PG_READ_FAILED" {
 			t.Fatalf("err = %v, want SAVE_PG_READ_FAILED", err)
