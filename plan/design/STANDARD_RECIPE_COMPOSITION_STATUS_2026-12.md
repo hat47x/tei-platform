@@ -1,6 +1,6 @@
 # 標準Recipeの構成状態：少量の宣言から、どこまで機能になるかを読む
 
-- 状態: **実装済みの読み取り専用投影**。`tei recipes` と `internal/operations` の `DeriveStandardRecipes` が現行mainに入る版（規則v8、`replacements`・`conflicts`・`unreached`・`next`・`proposals`（coverage順・順位の範囲を明示）、**宣言だけの操作を carried に数えない**（W3-F1、#8608）を含む）の設計記録である。実行・権限・画面生成・Recipeの上書き規則は**この文書では決めない**。
+- 状態: **実装済みの読み取り専用投影**。`tei recipes` と `internal/operations` の `DeriveStandardRecipes` が現行mainに入る版（規則v9、`replacements`・`conflicts`・`unreached`・`next`・`proposals`（coverage順・順位の範囲を明示）、**宣言だけの操作を carried に数えない**（W3-F1、#8608）、**キーで行を指せないDataは行の操作を carried に持たない**（#8563）を含む）の設計記録である。実行・権限・画面生成・Recipeの上書き規則は**この文書では決めない**。
 - 関連: [#1127](https://github.com/hat47x/tei-platform/issues/1127)（Data-firstから標準CRUDまで）、[#3796](https://github.com/hat47x/tei-platform/issues/3796)（標準構成の製品受入）、[#5862](https://github.com/hat47x/tei-platform/issues/5862)（Recipe更新で案件の明示設定を失わない）、[#5931](https://github.com/hat47x/tei-platform/issues/5931)（P番号からRecipeへ到達する手段）
 - 前提: [標準CRUDの導出](DERIVED_CRUD_OPERATION_DESIGN_2026-11.md)、[操作面の導出](OPERATION_SURFACE_DESIGN_2026-11.md)（特に §14 W3 と「追記（2026-11-07）」）、[Application Pattern v1](APPLICATION_PATTERN_V1_DESIGN.md)、[モデル駆動パターンの保証境界](MODEL_DRIVEN_PATTERN_GUARANTEE_BOUNDARY_2026-11.md)
 - 参照実装: [操作とPatternの突き合わせ](../../plan/evidence/OPERATION_PATTERN_CROSSWALK_REFERENCE_2026-11-07/README.md)（W3の対応表を試した記録）
@@ -81,6 +81,8 @@ TEIの標準化の目的は、**少量の宣言から実用的な機能を構築
 規則v8 は、`operations`/`operationIds` とそこから計算する `state` を **carried（`derived`|`overridden`）だけ**で作る。宣言だけの操作は `declarations` と `gaps` に残り、消えない。`replacements` と `conflicts` の写しは変えない（§3.2）。`summary` は composition から集計し直すので、集計の側に二つ目の `origin` 判定を足さない（一つの事実は一か所）。
 
 **v7 の出力は v7 として読む。** v7 の raw は書き換えない。v7 で `usable`/`partial` だった組のうち、宣言だけの操作に依存していたものは、v8 では `partial`/`blocked` になり得る。v8 の実測は別の記録として残す（[規則v8 の実 CLI 記録](../evidence/RECIPES_V8_DERIVED_ONLY_2026-12-13/README.md)）。
+
+**規則v9（#8563）。** 行を識別するキーの属性が未宣言か、保存されていないDataは、操作面の規則v6で `list` だけを導出する。構成はそれを写すので `partial` になり、`nextStep` は `unresolved-identity-key` を指す。以前は `usable` と答え、契約はその操作をすべて拒否していた。v8 の出力は v8 として読む。
 
 ### 3.2 宣言の置換は操作面から写すだけで、この投影は決めない
 
