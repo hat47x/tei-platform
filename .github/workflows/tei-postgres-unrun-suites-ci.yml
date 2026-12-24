@@ -714,10 +714,10 @@ jobs:
           # A Relation Query must actually run: the statement it builds joins
           # several tables, so only a server can tell a correct join from a
           # string that merely looks like one (#4120).
-          # BEGIN generated: ci-selection run "^TestBatchedRelationQueryPostgresIntegration$|^TestCompositeKeyRelationQueryPostgresIntegration$|^TestDatabaseFunctionCallPostgresIntegration$|^TestFilteredSortedPagedRelationQueryPostgresIntegration$|^TestManyToManyRelationQueryPostgresIntegration$|^TestRelationQueryPostgresIntegration$|^TestTwoStepRelationQueryPostgresIntegration$"
-          go test -count=1 -v -timeout 10m -run '^TestBatchedRelationQueryPostgresIntegration$|^TestCompositeKeyRelationQueryPostgresIntegration$|^TestDatabaseFunctionCallPostgresIntegration$|^TestFilteredSortedPagedRelationQueryPostgresIntegration$|^TestManyToManyRelationQueryPostgresIntegration$|^TestRelationQueryPostgresIntegration$|^TestTwoStepRelationQueryPostgresIntegration$' \
+          # BEGIN generated: ci-selection run "^TestBatchedRelationQueryPostgresIntegration$|^TestCompositeKeyRelationQueryPostgresIntegration$|^TestDatabaseFunctionCallPostgresIntegration$|^TestFilteredSortedPagedRelationQueryPostgresIntegration$|^TestManyToManyRelationQueryPostgresIntegration$|^TestRelationQueryPostgresIntegration$|^TestTheRunnerReadsABlankPaddedColumnWithoutItsPadding$|^TestTwoStepRelationQueryPostgresIntegration$"
+          go test -count=1 -v -timeout 10m -run '^TestBatchedRelationQueryPostgresIntegration$|^TestCompositeKeyRelationQueryPostgresIntegration$|^TestDatabaseFunctionCallPostgresIntegration$|^TestFilteredSortedPagedRelationQueryPostgresIntegration$|^TestManyToManyRelationQueryPostgresIntegration$|^TestRelationQueryPostgresIntegration$|^TestTheRunnerReadsABlankPaddedColumnWithoutItsPadding$|^TestTwoStepRelationQueryPostgresIntegration$' \
             ./internal/driver/queryruntime/postgres | tee -a "$log"
-          # END generated: ci-selection run "^TestBatchedRelationQueryPostgresIntegration$|^TestCompositeKeyRelationQueryPostgresIntegration$|^TestDatabaseFunctionCallPostgresIntegration$|^TestFilteredSortedPagedRelationQueryPostgresIntegration$|^TestManyToManyRelationQueryPostgresIntegration$|^TestRelationQueryPostgresIntegration$|^TestTwoStepRelationQueryPostgresIntegration$"
+          # END generated: ci-selection run "^TestBatchedRelationQueryPostgresIntegration$|^TestCompositeKeyRelationQueryPostgresIntegration$|^TestDatabaseFunctionCallPostgresIntegration$|^TestFilteredSortedPagedRelationQueryPostgresIntegration$|^TestManyToManyRelationQueryPostgresIntegration$|^TestRelationQueryPostgresIntegration$|^TestTheRunnerReadsABlankPaddedColumnWithoutItsPadding$|^TestTwoStepRelationQueryPostgresIntegration$"
           for name in TestRelationQueryPostgresIntegration TestTwoStepRelationQueryPostgresIntegration TestManyToManyRelationQueryPostgresIntegration TestBatchedRelationQueryPostgresIntegration TestFilteredSortedPagedRelationQueryPostgresIntegration TestDatabaseFunctionCallPostgresIntegration TestCompositeKeyRelationQueryPostgresIntegration; do
             grep -Eq "^--- PASS: ${name} \\(" "$log" || {
               echo "the Relation Query ${name} was not read on real PostgreSQL" >&2
@@ -727,10 +727,10 @@ jobs:
           # The generic save mechanism: a header and its detail rows in one real
           # transaction, the partial-update meanings, and the database's own
           # constraint refusals. The database name is confirmed before any DDL.
-          # BEGIN generated: ci-selection run "^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$"
-          go test -count=1 -v -timeout 10m -run '^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$' \
+          # BEGIN generated: ci-selection run "^TestABlankPaddedColumnIsReadWithoutItsPadding$|^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$"
+          go test -count=1 -v -timeout 10m -run '^TestABlankPaddedColumnIsReadWithoutItsPadding$|^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$' \
             ./internal/saveunit | tee -a "$log"
-          # END generated: ci-selection run "^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$"
+          # END generated: ci-selection run "^TestABlankPaddedColumnIsReadWithoutItsPadding$|^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$"
           # The product command path: a declared capability's effect applied to a
           # real database through the generic save mechanism, and the CLI entry
           # that selects this store (-postgres-store). The database name is
@@ -823,10 +823,10 @@ jobs:
           # Workspace reads real rows with the Workspace's declared SQL and
           # answers each Rule per row. The expected answers come from the rule
           # text and from the rows the test inserts, not from the output.
-          # BEGIN generated: ci-selection run "^TestTheGeneratedApplicationAgreesWithTheProductReadPath$|^TestTheGeneratedApplicationReadsRealRows$|^TestTheGeneratedApplicationRefusesADuplicatedResultColumn$|^TestTheGeneratedApplicationRefusesAMissingRequiredInput$|^TestTheGeneratedApplicationRefusesAnotherDatabase$|^TestTheGeneratedApplicationRefusesWithoutAConnectionString$|^TestTheGeneratedServerReadsRealRowsOverHTTP$|^TestTheGeneratedServerWithoutAReaderOffersNoRead$"
-          go test -count=1 -v -timeout 10m -run '^TestTheGeneratedApplicationAgreesWithTheProductReadPath$|^TestTheGeneratedApplicationReadsRealRows$|^TestTheGeneratedApplicationRefusesADuplicatedResultColumn$|^TestTheGeneratedApplicationRefusesAMissingRequiredInput$|^TestTheGeneratedApplicationRefusesAnotherDatabase$|^TestTheGeneratedApplicationRefusesWithoutAConnectionString$|^TestTheGeneratedServerReadsRealRowsOverHTTP$|^TestTheGeneratedServerWithoutAReaderOffersNoRead$' \
+          # BEGIN generated: ci-selection run "^TestABlankPaddedColumnReadsTheSameThroughEveryPath$|^TestTheGeneratedApplicationAgreesWithTheProductReadPath$|^TestTheGeneratedApplicationReadsRealRows$|^TestTheGeneratedApplicationRefusesADuplicatedResultColumn$|^TestTheGeneratedApplicationRefusesAMissingRequiredInput$|^TestTheGeneratedApplicationRefusesAnotherDatabase$|^TestTheGeneratedApplicationRefusesWithoutAConnectionString$|^TestTheGeneratedServerReadsRealRowsOverHTTP$|^TestTheGeneratedServerWithoutAReaderOffersNoRead$"
+          go test -count=1 -v -timeout 10m -run '^TestABlankPaddedColumnReadsTheSameThroughEveryPath$|^TestTheGeneratedApplicationAgreesWithTheProductReadPath$|^TestTheGeneratedApplicationReadsRealRows$|^TestTheGeneratedApplicationRefusesADuplicatedResultColumn$|^TestTheGeneratedApplicationRefusesAMissingRequiredInput$|^TestTheGeneratedApplicationRefusesAnotherDatabase$|^TestTheGeneratedApplicationRefusesWithoutAConnectionString$|^TestTheGeneratedServerReadsRealRowsOverHTTP$|^TestTheGeneratedServerWithoutAReaderOffersNoRead$' \
             ./internal/targetgen | tee -a "$log"
-          # END generated: ci-selection run "^TestTheGeneratedApplicationAgreesWithTheProductReadPath$|^TestTheGeneratedApplicationReadsRealRows$|^TestTheGeneratedApplicationRefusesADuplicatedResultColumn$|^TestTheGeneratedApplicationRefusesAMissingRequiredInput$|^TestTheGeneratedApplicationRefusesAnotherDatabase$|^TestTheGeneratedApplicationRefusesWithoutAConnectionString$|^TestTheGeneratedServerReadsRealRowsOverHTTP$|^TestTheGeneratedServerWithoutAReaderOffersNoRead$"
+          # END generated: ci-selection run "^TestABlankPaddedColumnReadsTheSameThroughEveryPath$|^TestTheGeneratedApplicationAgreesWithTheProductReadPath$|^TestTheGeneratedApplicationReadsRealRows$|^TestTheGeneratedApplicationRefusesADuplicatedResultColumn$|^TestTheGeneratedApplicationRefusesAMissingRequiredInput$|^TestTheGeneratedApplicationRefusesAnotherDatabase$|^TestTheGeneratedApplicationRefusesWithoutAConnectionString$|^TestTheGeneratedServerReadsRealRowsOverHTTP$|^TestTheGeneratedServerWithoutAReaderOffersNoRead$"
 
 
       - name: 横断関心パッケージの整形・vet・合成試験
@@ -937,10 +937,10 @@ jobs:
           # The standard adapter writes against real PostgreSQL, the reference
           # create path runs there, and two concurrent expected-state updates
           # serialize on one row.
-          # BEGIN generated: ci-selection run "^TestADetailSaveAdvancesTheDeclaredVersions$|^TestASingleRowWriteOwnsTheDeclaredVersion$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$"
-          go test -count=1 -v -timeout 10m -run '^TestADetailSaveAdvancesTheDeclaredVersions$|^TestASingleRowWriteOwnsTheDeclaredVersion$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$' \
+          # BEGIN generated: ci-selection run "^TestABlankPaddedDetailKeyFindsItsStoredRow$|^TestADetailSaveAdvancesTheDeclaredVersions$|^TestASingleRowWriteOwnsTheDeclaredVersion$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$"
+          go test -count=1 -v -timeout 10m -run '^TestABlankPaddedDetailKeyFindsItsStoredRow$|^TestADetailSaveAdvancesTheDeclaredVersions$|^TestASingleRowWriteOwnsTheDeclaredVersion$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$' \
             ./internal/standardadapter | tee -a "$log"
-          # END generated: ci-selection run "^TestADetailSaveAdvancesTheDeclaredVersions$|^TestASingleRowWriteOwnsTheDeclaredVersion$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$"
+          # END generated: ci-selection run "^TestABlankPaddedDetailKeyFindsItsStoredRow$|^TestADetailSaveAdvancesTheDeclaredVersions$|^TestASingleRowWriteOwnsTheDeclaredVersion$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$"
           # The acquisition observer must take the row locks it reports before
           # it observes them.
           # BEGIN generated: ci-selection run "^TestObserveAcquisitionLocksBeforeObserving$"
@@ -1035,6 +1035,9 @@ jobs:
           # BEGIN generated: ci-selection required
           required=(
             'TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate'
+            'TestABlankPaddedColumnIsReadWithoutItsPadding'
+            'TestABlankPaddedColumnReadsTheSameThroughEveryPath'
+            'TestABlankPaddedDetailKeyFindsItsStoredRow'
             'TestAColumnWhoseInputComesFromAnotherAttributeIsAPartialRead'
             'TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute'
             'TestACoverageClaimIsWithheldForATableWithInheritedRows'
@@ -1387,6 +1390,7 @@ jobs:
             'TestTheReferenceTruthPredicateDecidesRealPostgresRows'
             'TestTheReferenceTypedPredicatesDecideRealPostgresRows'
             'TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows'
+            'TestTheRunnerReadsABlankPaddedColumnWithoutItsPadding'
             'TestTheSaveConfirmsTheAuthorityInItsOwnTransaction'
             'TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase'
             'TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck'
