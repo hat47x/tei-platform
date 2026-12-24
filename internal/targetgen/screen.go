@@ -187,7 +187,7 @@ var screenOperationPreWriteCodes = [
   "TRANSITION_SOURCE_MISMATCH", "WORKSPACE_REVISION_REQUIRED", "TARGET_OUT_OF_SCOPE",
   "TARGET_PERMISSION_DENIED", "TARGET_PERMISSION_UNAVAILABLE",
   "COMMAND_NOT_DECLARED", "INVALID_COMMAND_INPUT", "COMMAND_EXECUTOR_UNAVAILABLE",
-  "COMMAND_AUTHORIZER_UNAVAILABLE", "COMMAND_UNAUTHORIZED", "COMMAND_TRANSACTION_BEGIN_FAILED",
+  "COMMAND_AUTHORIZER_UNAVAILABLE", "COMMAND_UNAUTHORIZED", "COMMAND_BUSINESS_DENIED", "COMMAND_TRANSACTION_BEGIN_FAILED",
   "COMMAND_PERIOD_STATE_UNAVAILABLE", "COMMAND_PERIOD_SCOPE_UNKNOWN", "COMMAND_PERIOD_STATE_FAILED",
   "COMMAND_PERIOD_SCOPE_UNAVAILABLE", "COMMAND_PERIOD_CORRECTION_REQUIRED", "COMMAND_PERIOD_CLOSED",
   "COMMAND_DATASOURCE_READ_ONLY"
@@ -213,7 +213,7 @@ function screenOperationClassify(answer, rereadFailed) {
   } else if (status === "applied" && code === "" && conflict === "") {
     view = screenOperationViews.confirmed;
   } else if (status === "rejected") {
-    if (code === "COMMAND_EXECUTION_FAILED" || code === "TIMEOUT") {
+    if (code === "COMMAND_EXECUTION_FAILED" || code === "TIMEOUT" || code === "UNDECLARED_COMMAND_EFFECT") {
       view = screenOperationViews.failedUnavailable;
     } else if ((code === "SAVE_EXPECTED_STATE_CONFLICT" &&
           (conflict === "" || conflict === "row-version" || conflict === "expected-state" || conflict === "missing")) ||
@@ -386,7 +386,7 @@ function screenOperationAnswerFromText(text, httpOK) {
   var parsed;
   try { parsed = JSON.parse(text); } catch (error) { parsed = null; }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) { parsed = null; }
-  if (!parsed || (!httpOK && parsed.status === "applied")) {
+  if (!parsed || (!httpOK && parsed.status === "applied") || (httpOK && parsed.status === "rejected")) {
     return {status: "unknown", code: "HOST_OUTCOME_UNKNOWN"};
   }
   return parsed;
