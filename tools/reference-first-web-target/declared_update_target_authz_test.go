@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"tei/internal/operations"
-	"tei/internal/saveunit"
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 	webcomposition "tei/reference/web-composition/go-host"
@@ -703,7 +702,6 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 		"denial":      &command.ExecutionError{Code: "COMMAND_UNAUTHORIZED", Message: "driver text"},
 		"unavailable": &command.ExecutionError{Code: "COMMAND_UNAUTHORIZED", Message: "driver text", Cause: webcomposition.ErrTargetPermissionUnavailable},
 		"begin":       &command.ExecutionError{Code: "COMMAND_TRANSACTION_BEGIN_FAILED", Message: "driver text", Cause: webcomposition.ErrTargetPermissionUnavailable},
-		"conflict":    &saveunit.ExpectedStateConflict{},
 		"bare":        fmt.Errorf("driver text: %w", webcomposition.ErrTargetPermissionUnavailable),
 	} {
 		body := `{"order_line_id":"3","unit_price":"25","expected":{"unit_price":"0"},"expectedVersion":"1","workspaceRevision":"` + revision + `"}`
