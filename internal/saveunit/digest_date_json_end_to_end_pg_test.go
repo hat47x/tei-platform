@@ -101,7 +101,7 @@ func TestTheGenericStoreDigestsADateAndJSONDetailAttribute(t *testing.T) {
 		Relation:  "school.course.enrollments",
 		Target:    "school.enrollment",
 		Parent:    "school.course",
-		ParentKey: "course_id=1",
+		ParentKey: courseKey("1"),
 	}
 
 	first, err := store.ReadDetailDigest(ctx, ref)
