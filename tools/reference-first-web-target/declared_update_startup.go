@@ -328,7 +328,9 @@ func buildDeclaredUpdateWiring(
 			if errors.Is(err, errHostEffectDenied) {
 				return &command.ExecutionError{Code: "COMMAND_UNAUTHORIZED", Message: "the permission is no longer current", Cause: err}
 			}
-			return fmt.Errorf("%w: %w", webcomposition.ErrTargetPermissionUnavailable, err)
+			// Not %w: a deadline in the chain would turn the answer into a TIMEOUT,
+			// which no longer says that nothing was written.
+			return fmt.Errorf("%w: %v", webcomposition.ErrTargetPermissionUnavailable, err)
 		}
 		return confirming
 	}
