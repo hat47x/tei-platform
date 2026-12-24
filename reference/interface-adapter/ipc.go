@@ -56,14 +56,19 @@ type IPCAdapter struct {
 	Conn net.Conn
 }
 
-// Execute sends one typed request and reads the typed result.
+// Execute sends one typed request and reads the typed result. When the answer is
+// lost it returns the error together with a failure whose effect is unknown. A
+// request that was not sent whole cannot have run, so that is only an error.
 func (a IPCAdapter) Execute(request Request) (Result, error) {
 	if err := writeIPCFrame(a.Conn, request); err != nil {
 		return Result{}, err
 	}
 	var result Result
 	if err := readIPCFrame(a.Conn, &result); err != nil {
-		return Result{}, err
+		return answerLost(err.Error()), err
+	}
+	if !result.answered() {
+		return answerLost("the peer sent no typed result"), nil
 	}
 	return result, nil
 }

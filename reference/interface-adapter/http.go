@@ -136,12 +136,15 @@ func statusFor(result Result) int {
 	if result.Failure == nil {
 		return http.StatusOK
 	}
+	if result.Failure.HasEffectUnknown() {
+		return http.StatusBadGateway
+	}
 	switch result.Failure.Code {
 	case "UNAUTHENTICATED":
 		return http.StatusUnauthorized
-	case "FORBIDDEN":
+	case "FORBIDDEN", "COMMAND_UNAUTHORIZED":
 		return http.StatusForbidden
-	case "STALE_REVISION":
+	case "STALE_REVISION", "COMMAND_RESOURCE_CONFLICT":
 		return http.StatusConflict
 	default:
 		return http.StatusBadRequest
@@ -163,7 +166,8 @@ type HTTPAdapter struct {
 	Client *http.Client
 }
 
-// Execute sends one typed request over HTTP.
+// Execute sends one typed request over HTTP. When the answer is lost it returns
+// the error together with a failure whose effect is unknown.
 func (a HTTPAdapter) Execute(ctx context.Context, request Request) (Result, error) {
 	body, err := json.Marshal(request)
 	if err != nil {
@@ -182,29 +186,27 @@ func (a HTTPAdapter) Execute(ctx context.Context, request Request) (Result, erro
 	}
 	response, err := client.Do(httpRequest)
 	if err != nil {
-		return Result{}, err
+		return answerLost(err.Error()), err
 	}
 	defer response.Body.Close()
 	var result Result
 	decoder := json.NewDecoder(io.LimitReader(response.Body, 1<<20))
-	if err := decoder.Decode(&result); err != nil {
-		return Result{Failure: failureForStatus(response.StatusCode)}, nil
-	}
-	if result.Failure == nil && response.StatusCode >= 400 {
-		result.Failure = failureForStatus(response.StatusCode)
+	if err := decoder.Decode(&result); err != nil || !result.answered() || result.OK() && response.StatusCode >= 400 {
+		return untypedAnswer(response.StatusCode), nil
 	}
 	return result, nil
 }
 
-func failureForStatus(status int) *Failure {
+// untypedAnswer reads a status that came without a typed result. The protected
+// Host answers 401 and 403 in plain text before the operation runs. No other
+// status says whether it ran.
+func untypedAnswer(status int) Result {
 	switch status {
 	case http.StatusUnauthorized:
-		return &Failure{Code: "UNAUTHENTICATED", Message: "the server rejected the session"}
+		return Result{Failure: &Failure{Code: "UNAUTHENTICATED", Message: "the server rejected the session"}}
 	case http.StatusForbidden:
-		return &Failure{Code: "FORBIDDEN", Message: "the server rejected the request"}
-	case http.StatusConflict:
-		return &Failure{Code: "STALE_REVISION", Message: "the server rejected the revision"}
+		return Result{Failure: &Failure{Code: "FORBIDDEN", Message: "the server rejected the request"}}
 	default:
-		return &Failure{Code: "TRANSPORT_ERROR", Message: fmt.Sprintf("status %d without a typed result", status)}
+		return answerLost(fmt.Sprintf("status %d without a typed result", status))
 	}
 }
