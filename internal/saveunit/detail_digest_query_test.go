@@ -1,6 +1,8 @@
 package saveunit
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -27,5 +29,18 @@ func TestTheDetailDigestIsScopedByTheRelationStorage(t *testing.T) {
 	// A char(n) column is declared varchar; the text drops only its padding.
 	if !strings.HasPrefix(query.SQL, "SELECT t.line_id, t.item::text FROM ") || !strings.Contains(query.SQL, " WHERE t.request_id = $1 ORDER BY t.line_id") || len(query.ParentKeys) != 1 || query.ParentKeys[0] != "desk.request.id" {
 		t.Fatalf("query %+v", query)
+	}
+}
+
+// Save errors nest: the header's absence is reported inside a read failure.
+func TestASaveRefusalIsFoundThroughNestedSaveErrors(t *testing.T) {
+	nested := fmt.Errorf("invoke: %w", &SaveError{Code: "SAVE_PG_READ_FAILED", Cause: &SaveError{Code: "SAVE_PG_PARENT_MISSING"}})
+	for code, want := range map[string]bool{"SAVE_PG_READ_FAILED": true, "SAVE_PG_PARENT_MISSING": true, "SAVE_DETAIL_DIGEST_CONFLICT": false} {
+		if got := RefusedWith(nested, code); got != want {
+			t.Errorf("%s: %v, want %v", code, got, want)
+		}
+	}
+	if RefusedWith(nil, "SAVE_PG_READ_FAILED") || RefusedWith(errors.New("x"), "SAVE_PG_READ_FAILED") {
+		t.Error("an error without a save code matched")
 	}
 }
