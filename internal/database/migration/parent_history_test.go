@@ -62,8 +62,9 @@ func TestAVersionThatStatesNoOrderFollowsTheNames(t *testing.T) {
 	}{
 		{"first", declared[0], nil, ""},
 		{"next", declared[1], []AppliedMigration{{ID: "1", State: AppliedSucceeded}}, ""},
-		{"earlier not applied", declared[1], nil, "version 1,"},
-		{"gap", declared[2], []AppliedMigration{{ID: "1", State: AppliedSucceeded}}, "version 2,"},
+		{"earlier not applied", declared[1], nil, "Apply 1 first"},
+		{"gap", declared[2], []AppliedMigration{{ID: "1", State: AppliedSucceeded}}, "Apply 2 first"},
+		{"earlier left behind", declared[2], []AppliedMigration{{ID: "2", State: AppliedSucceeded}}, "version 1,"},
 		{"earlier failed", declared[1], []AppliedMigration{{ID: "1", State: AppliedFailed}}, "version 1,"},
 		{"later applied", declared[0], []AppliedMigration{{ID: "2", State: AppliedSucceeded}}, "version 2,"},
 		{"later applied and no longer declared", declared[2], []AppliedMigration{{ID: "1", State: AppliedSucceeded}, {ID: "2", State: AppliedSucceeded}, {ID: "4", State: AppliedSucceeded}}, "version 4,"},
@@ -75,6 +76,11 @@ func TestAVersionThatStatesNoOrderFollowsTheNames(t *testing.T) {
 			err := refuseUnstatedOrder(tc.version, declared, HistorySnapshot{Database: "sales", Entries: tc.history})
 			if tc.names == "" && err != nil || tc.names != "" && (!errors.Is(err, ErrDeclarationRefused) || !strings.Contains(err.Error(), tc.names)) {
 				t.Fatalf("unexpected decision: %v", err)
+			}
+			for _, other := range declared {
+				if err != nil && strings.Contains(err.Error(), "Apply "+other.ID+" first") && refuseUnstatedOrder(other, declared, HistorySnapshot{Database: "sales", Entries: tc.history}) != nil {
+					t.Fatalf("the advice names a version that is refused too: %v", err)
+				}
 			}
 		})
 	}
