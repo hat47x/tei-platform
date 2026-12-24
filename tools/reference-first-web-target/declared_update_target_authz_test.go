@@ -717,12 +717,16 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 		"bare":        fmt.Errorf("driver text: %w", webcomposition.ErrTargetPermissionUnavailable),
 		"conflict":    &saveunit.ExpectedStateConflict{},
 	} {
+		status, code := http.StatusBadRequest, "COMMAND_EXECUTION_FAILED"
+		if name == "conflict" {
+			status, code = http.StatusBadGateway, "COMMAND_EFFECT_UNKNOWN"
+		}
 		body := `{"order_line_id":"3","unit_price":"25","expected":{"unit_price":"0"},"expectedVersion":"1","workspaceRevision":"` + revision + `"}`
 		recorder := httptest.NewRecorder()
 		webcomposition.DeclaredUpdateHandler{Update: line, Revision: revision, Invoker: command.Invoker{
 			World: loaded.World, Authorizer: command.ReferenceAuthorizer{}, Executor: failingExecutor{answer},
 		}}.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, line.Route, strings.NewReader(body)))
-		if got := recorder.Body.String(); recorder.Code != http.StatusBadRequest || !strings.Contains(got, `"COMMAND_EXECUTION_FAILED"`) || strings.Contains(got, "driver") {
+		if got := recorder.Body.String(); recorder.Code != status || !strings.Contains(got, `"`+code+`"`) || strings.Contains(got, "driver") {
 			t.Errorf("%s from an unproven Executor: status=%d body=%s", name, recorder.Code, got)
 		}
 	}

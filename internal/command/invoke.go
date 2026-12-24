@@ -574,12 +574,14 @@ func (i Invoker) execute(ctx context.Context, request Request, plan applicationv
 		}
 		// A Provider that cannot tell whether its write landed reports an
 		// unknown effect. Preserve that marker across the boundary so the
-		// lifecycle does not record the call as a clean rejection.
+		// lifecycle does not record the call as a clean rejection. A refusal
+		// that reaches here came through an Executor that may have written
+		// first, so sending the same request again could write that twice.
 		return Result{}, &ExecutionError{
 			Code:          "COMMAND_EXECUTION_FAILED",
 			Message:       err.Error(),
 			Cause:         err,
-			EffectUnknown: EffectMayBeUnknown(err),
+			EffectUnknown: EffectMayBeUnknown(err) || saveRefusalCode(err) != "",
 		}
 	}
 	if result.Effect != nil {
