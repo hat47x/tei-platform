@@ -20,7 +20,7 @@ STATE="select n.nspname,c.relname,c.relkind,(select string_agg(attname||':'||att
 def state(db):
     s=psql(db,STATE)
     for t in("o","tei_migration_history"):
-        if f"public|{t}|" in s: s+="\n"+psql(db,f"select * from public.{t} order by 1,2")
+        if f"public|{t}|" in s: s+="\n"+psql(db,f"select * from public.{t} order by 1")
     return s
 def run(b,db,w,v,*a):
     d,core,_=w; before=state(db)
