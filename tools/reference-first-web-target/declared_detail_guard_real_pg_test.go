@@ -642,6 +642,56 @@ func TestTheDeclaredDetailGuardRefusesASaveWhoseDetailSetChangedSinceItWasShown(
 		}
 	})
 
+	t.Run("isolation raised while the Host runs refuses the save until it is restored", func(t *testing.T) {
+		detailGuardReset(t, db)
+		var shown map[string]any
+		if err := json.Unmarshal(chain.guardedBody(t), &shown); err != nil {
+			t.Fatal(err)
+		}
+		dsn, err := url.Parse(os.Getenv("TEI_TEST_POSTGRES_DSN"))
+		if err != nil {
+			t.Fatal("TEI_TEST_POSTGRES_DSN is not a URL")
+		}
+		query := dsn.Query()
+		query.Set("application_name", "detail-guard-host")
+		dsn.RawQuery = query.Encode()
+		host := build.hostCommand(t, root, dsn.String())
+		startDetailGuardProcess(t, host.cmd, host.address, host.stderr)
+		running := detailGuardChain{hostURL: "http://" + host.address, host: host}
+		shown["workspaceRevision"] = host.wiring.revision
+		raw, err := json.Marshal(shown)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var database string
+		if err := db.QueryRow(`select quote_ident(current_database())`).Scan(&database); err != nil {
+			t.Fatal(err)
+		}
+		const reconnect = `select pg_terminate_backend(pid) from pg_stat_activity where application_name='detail-guard-host'`
+		t.Cleanup(func() { _, _ = db.Exec(`alter database ` + database + ` reset default_transaction_isolation`) })
+		detailGuardExec(t, db, `alter database `+database+` set default_transaction_isolation='repeatable read'`, reconnect)
+		before := guardRows(t, independent)
+		// A request may first meet the closed connection; none of them may save.
+		last := ""
+		for attempt := 0; attempt < 5 && last != "ENVIRONMENT_PREREQUISITE_MISMATCH"; attempt++ {
+			code, answer := running.submit(t, running.hostURL, raw)
+			if code < 500 {
+				t.Fatalf("status=%d answer=%+v, want a technical failure", code, answer)
+			}
+			last = answer.Code
+			detailGuardUnchanged(t, independent, before)
+		}
+		if last != "ENVIRONMENT_PREREQUISITE_MISMATCH" {
+			t.Fatalf("the Host never named the raised isolation, last code %q", last)
+		}
+		detailGuardExec(t, db, `alter database `+database+` reset default_transaction_isolation`, reconnect)
+		code, answer := running.submit(t, running.hostURL, raw)
+		for attempt := 0; attempt < 5 && code >= 500; attempt++ {
+			code, answer = running.submit(t, running.hostURL, raw)
+		}
+		detailGuardApplied(t, independent, before, code, answer)
+	})
+
 	t.Run("without detailGuard the list form saves as before", func(t *testing.T) {
 		detailGuardReset(t, db)
 		unguarded := detailGuardWorkspace(t, false, false)
