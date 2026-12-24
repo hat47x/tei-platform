@@ -2,28 +2,15 @@ import sys,subprocess
 def sub(p,a,b):
     s=open(p,encoding='utf-8',newline='').read(); assert s.count(a)==1,(p,a,s.count(a)); open(p,'w',encoding='utf-8',newline='').write(s.replace(a,b))
 I='internal/command/invoke.go'; P='internal/command/postgres_store.go'
+H='reference/web-composition/go-host/declared_update.go'
 M={
-'explicit READ COMMITTED lost when the permission is confirmed':lambda:sub(P,'unitOfWork = begin(markRefusal','unitOfWork = e.Store.UnitOfWork(markRefusal'),
 'a separate Saver silently skips the permission check':lambda:sub(P,'(len(e.ScopeValues) != 0 || e.ConfirmInTransaction != nil) &&','len(e.ScopeValues) != 0 &&'),
-'ConfigError answered as a retryable failure':lambda:sub(I,'errors.As(err, &config) && !EffectMayBeUnknown(err)','false && errors.As(err, &config)'),
-'ConfigError after an unknown effect answered as a refusal':lambda:sub(I,'errors.As(err, &config) && !EffectMayBeUnknown(err)','errors.As(err, &config)'),
-'any Executor is trusted to have written nothing':lambda:sub(I,'''		return true
-	}
-	return false
+'Host: digest conflict without its condition':lambda:sub(H,'code == "COMMAND_RESOURCE_CONFLICT" && saveRefusedWith(err, "SAVE_DETAIL_DIGEST_CONFLICT")','saveRefusedWith(err, "SAVE_DETAIL_DIGEST_CONFLICT")'),
+'Host: missing header without its condition':lambda:sub(H,'code == "COMMAND_RESOURCE_CONFLICT" && saveRefusedWith(err, "SAVE_PG_PARENT_MISSING")','saveRefusedWith(err, "SAVE_PG_PARENT_MISSING")'),
+'Host: isolation without its condition':lambda:sub(H,'code == "COMMAND_TRANSACTION_BEGIN_FAILED" && errors.Is(err, saveunit.ErrIsolationPrerequisite)','errors.Is(err, saveunit.ErrIsolationPrerequisite)'),
 }
-
-// saveRefusalCode''','''		return true
-	}
-	return true
-}
-
-// saveRefusalCode'''),
-'isolation refusal not mapped':lambda:sub(I,'''	case errors.Is(err, saveunit.ErrIsolationPrerequisite):
-		return "COMMAND_TRANSACTION_BEGIN_FAILED"
-''',''),
-}
-own='go test -count=1 -p 1 -v ./internal/command ./reference/web-composition/go-host; go test -count=1 -v -run "PerTarget|TestTheDetailGuardAndThePermissionCheckShareOneSave|DetailGuard|HostEffect" ./tools/reference-first-web-target'
-mine='go test -count=1 -v -run "^TestReview03(What|Every|Wrapped)" ./tools/reference-first-web-target'
+own='go test -count=1 -p 1 -v -skip "^TestReview03|CannotCompare" ./internal/command ./reference/web-composition/go-host; go test -count=1 -v -run "PerTarget|TestTheDetailGuardAndThePermissionCheckShareOneSave|DetailGuard|HostEffect" ./tools/reference-first-web-target'
+mine='go test -count=1 -v -run "^TestReview03" ./internal/command; go test -count=1 -v -run "^TestReview03(What|Every|Wrapped)" ./tools/reference-first-web-target'
 bad=0
 for name,f in [('unchanged',lambda:None)]+list(M.items()):
     f()
@@ -34,5 +21,5 @@ for name,f in [('unchanged',lambda:None)]+list(M.items()):
         print(f'MUTANT {name} | {who} | pass={o.count("--- PASS")} fail={len(failed)} build-failed={built}',flush=True)
         for l in failed[:8]: print('    ',l)
         if name=='unchanged' and (failed or built): print(o[-3000:]); bad=1
-    subprocess.run(['git','checkout','-q','--','internal'],check=True)
+    subprocess.run(['git','checkout','-q','--','internal','reference'],check=True)
 sys.exit(bad)

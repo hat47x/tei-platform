@@ -34,4 +34,5 @@ jobs:
         run: |
           for d in tei_command_pg_e2e tei_saveunit_e2e; do PGPASSWORD=local_fixture_only psql -h localhost -U tei -d postgres -c "create database $d"; done
           for f in review03 review03b review03c; do cp ../review/checks/${f}_test.go tools/reference-first-web-target/zz_${f}_test.go; done
+          cp ../review/checks/saver_test.go.txt internal/command/zz_review03_saver_test.go
           python3 ../review/checks/mutate.py

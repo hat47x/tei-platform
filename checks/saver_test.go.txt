@@ -1,0 +1,23 @@
+package command
+
+import (
+	"context"
+	"database/sql"
+	"strings"
+	"testing"
+
+	"tei/internal/saveunit"
+)
+
+// A Saver of its own never asks ConfirmInTransaction, so the pair is refused.
+func TestReview03ASeparateSaverCannotSkipThePermissionCheck(t *testing.T) {
+	_, err := PostgresDataExecutor{
+		World: loadLineUpdateContractWorld(t), Store: &saveunit.PostgresStore{}, Saver: saveunit.NewSaver(),
+		ConfirmInTransaction: func(context.Context, *sql.Tx, Request) error { return nil },
+	}.Execute(context.Background(), Request{
+		Application: lineUpdateApplication, Pattern: lineUpdatePattern, Capability: lineUpdateCapability,
+	})
+	if err == nil || !strings.Contains(err.Error(), "separately configured saveunit.Saver") {
+		t.Fatalf("err=%v, want a custom Saver refused", err)
+	}
+}
