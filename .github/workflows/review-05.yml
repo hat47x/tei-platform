@@ -1,0 +1,38 @@
+name: review 05-9403
+on:
+  push:
+    branches: [review/05-9403-20261224]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {mutant: none, edit: 's/^//'}
+          - {mutant: only-the-first, edit: 's/for i, selection := range selected {/for i, selection := range selected[:1] {/'}
+          - {mutant: same-key-refused, edit: 's/len(other.key) > len(one.key)/len(other.key) >= len(one.key) \&\& other.lookup != one.lookup/'}
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: {POSTGRES_USER: tei_browse, POSTGRES_PASSWORD: local_fixture_only, POSTGRES_DB: tei_reference_read_e2e}
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U tei_browse" --health-interval 3s --health-timeout 4s --health-retries 20
+    env:
+      TEI_VIEW_PG_DSN: postgres://tei_browse:local_fixture_only@127.0.0.1:5432/tei_reference_read_e2e?sslmode=disable
+      TEI_VIEW_PG_CONFIRM_ISOLATED: tei_reference_read_e2e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: 9b9540d3ff00a71a70e08c44765a3b2fb4502f20, persist-credentials: false}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: {go-version-file: go.mod}
+      - run: |
+          sed -i '${{ matrix.edit }}' cmd/tei/cli_view_lookup_proposal.go
+          git diff --stat
+          set +e; go test ./cmd/tei -count=1 -v -run '^(TestViewReferenceHonoursResultCardinalityOnRealPostgreSQL|TestLookupProposal.*)$' > log 2>&1; code=$?
+          grep -E '^ *--- |one key|^(ok|FAIL)' log | cut -c1-260
+          if [ '${{ matrix.mutant }}' = none ]; then exit $code; fi
+          test $code -ne 0

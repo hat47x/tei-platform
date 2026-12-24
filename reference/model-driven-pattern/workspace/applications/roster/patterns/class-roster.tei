@@ -1,3 +1,0 @@
-pattern roster.class_roster header-detail {
-    relation school.class.students
-}
