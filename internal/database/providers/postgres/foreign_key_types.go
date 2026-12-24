@@ -13,12 +13,12 @@ import (
 // a TEI declaration can state that PostgreSQL still joins in a foreign key.
 // Direction matters: int8 may refer to numeric, and numeric may not refer to
 // int8.
-var foreignKeyTypePairs = map[[2]string]bool{
-	{"pg_catalog.varchar", "pg_catalog.text"}:     true,
-	{"pg_catalog.text", "pg_catalog.varchar"}:     true,
-	{"pg_catalog.date", "pg_catalog.timestamptz"}: true,
-	{"pg_catalog.timestamptz", "pg_catalog.date"}: true,
-	{"pg_catalog.int8", "pg_catalog.numeric"}:     true,
+var foreignKeyTypePairs = [][2]string{
+	{"pg_catalog.varchar", "pg_catalog.text"},
+	{"pg_catalog.text", "pg_catalog.varchar"},
+	{"pg_catalog.date", "pg_catalog.timestamptz"},
+	{"pg_catalog.timestamptz", "pg_catalog.date"},
+	{"pg_catalog.int8", "pg_catalog.numeric"},
 }
 
 // RefuseForeignKeyTypes refuses a diff that adds a foreign key whose declared
@@ -66,7 +66,7 @@ func RefuseForeignKeyTypes(desired physical.SchemaSnapshot, diff schemadiff.Diff
 			// The width of varchar(n) and numeric(p,s) does not decide this.
 			fromBase, _, _ := strings.Cut(from, "(")
 			toBase, _, _ := strings.Cut(to, "(")
-			if from == "" || to == "" || fromBase == toBase || foreignKeyTypePairs[[2]string{fromBase, toBase}] {
+			if from == "" || to == "" || fromBase == toBase || slices.Contains(foreignKeyTypePairs, [2]string{fromBase, toBase}) {
 				continue
 			}
 			return fmt.Errorf("foreign key %s on %s: column %s is declared %s and refers to %s.%s, which is declared %s. PostgreSQL cannot join these types in a foreign key (42804), so the statement would fail whatever the rows hold. Declare both columns with one storage type",
