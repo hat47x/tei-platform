@@ -68,6 +68,25 @@ func TestTypedFillSaysWhenTheInputCannotShowTheValue(t *testing.T) {
 	}
 }
 
+func TestInitialFillPutsInOnlyWhatTheInputShows(t *testing.T) {
+	for _, c := range []struct {
+		item        Item
+		value, want string
+		checked     bool
+		note        string
+	}{
+		{Item{Input: "text"}, "港区", "港区", false, "初期値"},
+		{Item{Input: "text"}, "", "", false, "初期値"},
+		{Item{Input: "checkbox"}, "true", "true", true, "初期値"},
+		{Item{Input: "number"}, "abc", "", false, "初期値 abc をこの欄に入れられません"},
+		{Item{Input: "text", Values: []string{"a"}}, "b", "", false, "初期値 b をこの欄に入れられません"},
+	} {
+		if got := InitialFill(c.item, c.value); got.Value != c.want || got.Checked != c.checked || got.Note != c.note {
+			t.Errorf("%s %q: %+v", c.item.Input, c.value, got)
+		}
+	}
+}
+
 func TestRenderEntryHTML(t *testing.T) {
 	view := View{Pattern: "o.record", Items: []Item{
 		{Attribute: "o.customer", Input: "text", Lookup: &Lookup{Pattern: "o.ref"}},
@@ -91,6 +110,16 @@ func TestRenderEntryHTML(t *testing.T) {
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("missing %s in %s", want, page)
+		}
+	}
+	for label, fills := range map[string]map[core.CanonicalID]Fill{
+		"selected key":          {"o.branch": {Value: "1\n2", Selected: true}},
+		"typed lookup":          {"o.customer": TypedFill(view.Items[0], "C\r2")},
+		"initial lookup value":  {"o.customer": InitialFill(view.Items[0], "C\n2")},
+		"proposed lookup value": {"o.customer": FillOf(view.Items[0], "C\n2", "s.a")},
+	} {
+		if page, err := RenderEntryHTML(view, "新規", fills); err == nil || page != "" {
+			t.Errorf("%s: a key the page cannot hold was shown: err=%v", label, err)
 		}
 	}
 	if view.Entry != "" || view.Items[0].Fill != nil {

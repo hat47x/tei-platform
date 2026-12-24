@@ -45,6 +45,10 @@ func RenderEntryHTML(view View, note string, fills map[core.CanonicalID]Fill) (s
 	view.Items = slices.Clone(view.Items)
 	for i := range view.Items {
 		if fill, ok := fills[view.Items[i].Attribute]; ok {
+			// Whatever filled it: the read-only input of one line drops a line break.
+			if (fill.Selected || view.Items[i].Lookup != nil) && strings.ContainsAny(fill.Value, "\r\n") {
+				return "", fmt.Errorf("the value of the key item %s holds a line break; the page would show and submit another key", view.Items[i].Attribute)
+			}
 			view.Items[i].Fill = &fill
 		}
 	}
@@ -108,6 +112,17 @@ func TypedFill(item Item, value string) Fill {
 	} else if !fill.Multiline && !inputShows(item.Input, value) {
 		fill.Note = "入力した値 " + value + " はこの欄に入れられません"
 	}
+	return fill
+}
+
+// InitialFill is the value the attribute declares for a new entry. A value the
+// input cannot show is named in the note and not put in.
+func InitialFill(item Item, value string) Fill {
+	fill := TypedFill(item, value)
+	if fill.Note != "入力した値" {
+		return Fill{Note: "初期値 " + value + " をこの欄に入れられません"}
+	}
+	fill.Note = "初期値"
 	return fill
 }
 
