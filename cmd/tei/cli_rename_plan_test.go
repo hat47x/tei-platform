@@ -105,3 +105,11 @@ func TestRenamePlanApplyWritesAndKeepsTheRuleName(t *testing.T) {
 		t.Fatalf("the rule's own name was touched: %s", usage)
 	}
 }
+
+// The refusal must name a flag that exists, or following it fails again.
+func TestRenamePlanWithoutANewNameNamesTheRealFlag(t *testing.T) {
+	r := ciTei(t, "rename-plan", "-workspace", writeRenameWorkspace(t), "-subject-kind", "semantic-attribute", "-subject-id", "sales.order.quantity")
+	if r.code == 0 || !strings.Contains(r.out, "rename-plan requires -new-name") {
+		t.Fatalf("code=%d output=%s", r.code, r.out)
+	}
+}

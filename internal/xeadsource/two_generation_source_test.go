@@ -60,10 +60,10 @@ func TestTwoGenerationSyntheticSource(t *testing.T) {
 			tables: baseTables, operations: "CRU R", studioReports: "Trigger/"},
 		{name: "misspelled IOTable", old: `<IOTable ID="IO2"`, new: `<IOTabel ID="IO2"`,
 			tables: baseTables, operations: "CRU", studioReports: "IOTabel/",
-			gap: "the cross view loses the table use without an unresolved entry"},
+			unresolved: "source-element-unrecognized"},
 		{name: "misspelled operation", old: `OpU="+"`, new: `Opu="+"`,
-			tables: baseTables, operations: "CR R", studioReports: "IOTable/Opu",
-			gap: "the cross view loses the update without an unresolved entry"},
+			tables: baseTables, operations: "R", studioReports: "IOTable/Opu",
+			unresolved: "iotable-operation-marker-unsupported"},
 		{name: "unknown Function", old: `FunctionID="FN1"`, new: `FunctionID="NONE"`,
 			tables: baseTables, operations: "CRU R", unresolved: "task-function-io-function-not-found"},
 	}

@@ -2,6 +2,7 @@ package migration
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -46,6 +47,40 @@ func TestPendingRequiresAppliedAncestors(t *testing.T) {
 			err := checkPendingDeclaration(child, ds, h)
 			if tc.change == nil && err != nil || tc.change != nil && !errors.Is(err, ErrDeclarationRefused) {
 				t.Fatalf("unexpected decision: %v", err)
+			}
+		})
+	}
+}
+
+func TestAVersionThatStatesNoOrderFollowsTheNames(t *testing.T) {
+	declared := []Definition{{ID: "1", Database: "sales"}, {ID: "2", Database: "sales"}, {ID: "3", Database: "sales"}, {ID: "0", Database: "other"}}
+	for _, tc := range []struct {
+		name    string
+		version Definition
+		history []AppliedMigration
+		names   string
+	}{
+		{"first", declared[0], nil, ""},
+		{"next", declared[1], []AppliedMigration{{ID: "1", State: AppliedSucceeded}}, ""},
+		{"earlier not applied", declared[1], nil, "Apply 1 first"},
+		{"gap", declared[2], []AppliedMigration{{ID: "1", State: AppliedSucceeded}}, "Apply 2 first"},
+		{"earlier left behind", declared[2], []AppliedMigration{{ID: "2", State: AppliedSucceeded}}, "version 1,"},
+		{"earlier failed", declared[1], []AppliedMigration{{ID: "1", State: AppliedFailed}}, "version 1,"},
+		{"later applied", declared[0], []AppliedMigration{{ID: "2", State: AppliedSucceeded}}, "version 2,"},
+		{"later applied and no longer declared", declared[2], []AppliedMigration{{ID: "1", State: AppliedSucceeded}, {ID: "2", State: AppliedSucceeded}, {ID: "4", State: AppliedSucceeded}}, "version 4,"},
+		{"names are text", Definition{ID: "9", Database: "sales"}, []AppliedMigration{{ID: "1", State: AppliedSucceeded}, {ID: "2", State: AppliedSucceeded}, {ID: "3", State: AppliedSucceeded}, {ID: "10", State: AppliedSucceeded}}, ""},
+		{"parent", Definition{ID: "3", Database: "sales", Parents: []string{"1"}}, nil, ""},
+		{"based-on", Definition{ID: "3", Database: "sales", BasedOnActualFingerprint: "sha256:0"}, nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := refuseUnstatedOrder(tc.version, declared, HistorySnapshot{Database: "sales", Entries: tc.history})
+			if tc.names == "" && err != nil || tc.names != "" && (!errors.Is(err, ErrDeclarationRefused) || !strings.Contains(err.Error(), tc.names)) {
+				t.Fatalf("unexpected decision: %v", err)
+			}
+			for _, other := range declared {
+				if err != nil && strings.Contains(err.Error(), "Apply "+other.ID+" first") && refuseUnstatedOrder(other, declared, HistorySnapshot{Database: "sales", Entries: tc.history}) != nil {
+					t.Fatalf("the advice names a version that is refused too: %v", err)
+				}
 			}
 		})
 	}
