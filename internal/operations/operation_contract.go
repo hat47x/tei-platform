@@ -359,7 +359,7 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 		if operation.Transition != nil {
 			fixedTransition = operation.Transition.Attribute
 		}
-		out.UpdateScope = updateScopeForCapabilityInputs(world, applicationID, out.Binding, out.UpdateScope, fixedTransition)
+		out.UpdateScope = updateScopeForCapabilityInputs(world, applicationID, operation, out.Binding, out.UpdateScope, fixedTransition)
 	}
 	if operation.Kind == "update" {
 		if name := reservedUpdateInputName(out); name != "" {

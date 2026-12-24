@@ -374,3 +374,53 @@ func TestAnUnboundInputKeepsItsAttributeLocalName(t *testing.T) {
 		t.Fatalf("mutable fields: %v", update.Mutable)
 	}
 }
+
+// TestAnotherPatternBindingDoesNotWidenThisOperationsScope fixes the scope
+// leak of the binding-based narrowing: a binding stated only by a different
+// Pattern of the same Capability must not add its attribute to this operation.
+// Only this operation's own Pattern and the record Patterns of its target count.
+func TestAnotherPatternBindingDoesNotWidenThisOperationsScope(t *testing.T) {
+	world := updateInputBindingWorld(
+		[]semantic.Parameter{
+			{Name: "order_id", Type: "std.code"},
+			{Name: "status", Type: "sales.order_status"},
+			{Name: "note", Type: "std.text"},
+		},
+		[]application.CommandInputBinding{
+			{Name: "order_id", Attribute: "sales.order.order_id"},
+			{Name: "status", Attribute: "sales.order.status"},
+		},
+	)
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.unrelated_note", Kind: application.PatternCommand,
+		Capability: "sales.order.approve",
+		Interaction: &application.Interaction{Commands: []application.InteractionCommand{{
+			Capability: "sales.order.approve",
+			Inputs: []application.CommandInputBinding{
+				{Name: "note", Attribute: "sales.order.memo"},
+			},
+			Bindings: []application.InteractionBinding{{
+				Entry: "http-api", Route: "/orders/unrelated-note", Method: "post", BodyFormat: "json",
+			}},
+		}}},
+	})
+
+	contract, err := BuildOperationContract(world, "order_entry", "order_entry.approve_order")
+	if err != nil {
+		t.Fatalf("contract: %v", err)
+	}
+	for _, attribute := range contract.UpdateScope.Attributes {
+		if attribute == "sales.order.memo" {
+			t.Fatalf("another Pattern's note-to-memo binding leaked into this operation's scope: %v", contract.UpdateScope.Attributes)
+		}
+	}
+	foundStatus := false
+	for _, attribute := range contract.UpdateScope.Attributes {
+		if attribute == "sales.order.status" {
+			foundStatus = true
+		}
+	}
+	if !foundStatus {
+		t.Fatalf("this operation's own status binding was lost: %v", contract.UpdateScope.Attributes)
+	}
+}

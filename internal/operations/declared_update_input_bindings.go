@@ -20,11 +20,14 @@ import (
 // there is no declared binding to read. A transition's fixed target attribute
 // stays in the scope when it is a permitted write: the server binds it even if
 // the Capability does not name it as an input.
-func updateScopeForCapabilityInputs(world ir.World, applicationID core.CanonicalID, binding string, scope *UpdateScope, fixedTransition core.CanonicalID) *UpdateScope {
+func updateScopeForCapabilityInputs(world ir.World, applicationID core.CanonicalID, operation Operation, binding string, scope *UpdateScope, fixedTransition core.CanonicalID) *UpdateScope {
 	if scope == nil || !scope.Derived || binding == "" {
 		return scope
 	}
-	if !updatePatternDeclaresInputBindings(world, applicationID, binding) {
+	bindings := updateInputBindingsForOperation(world, applicationID, operation, binding)
+	if len(bindings) == 0 {
+		// No Pattern of this operation states an input binding; there is no
+		// declared binding to read, so the legacy scope is kept.
 		return scope
 	}
 	capability, ok := capabilityFor(world, core.CanonicalID(binding))
@@ -35,7 +38,7 @@ func updateScopeForCapabilityInputs(world ir.World, applicationID core.Canonical
 	for _, input := range capability.Inputs {
 		inputs[string(input.Name)] = true
 	}
-	bound := attributesBoundToInputs(world, applicationID, binding, inputs)
+	bound := attributesBoundToInputs(bindings, inputs)
 	attributes := make([]core.CanonicalID, 0, len(scope.Attributes))
 	for _, attribute := range scope.Attributes {
 		if attribute == fixedTransition {
@@ -52,56 +55,46 @@ func updateScopeForCapabilityInputs(world ir.World, applicationID core.Canonical
 	return &narrowed
 }
 
-// attributesBoundToInputs returns the attributes a command Pattern of the
-// application binds to one of the Capability's inputs, whatever the input's name.
-func attributesBoundToInputs(world ir.World, applicationID core.CanonicalID, capabilityID string, inputs map[string]bool) map[core.CanonicalID]bool {
+// attributesBoundToInputs returns the attributes this operation's Patterns bind
+// to one of the Capability's inputs, whatever the input's name. It must read
+// only this operation's Patterns: another Pattern of the same Capability may
+// bind a different attribute and must not widen this operation's scope.
+func attributesBoundToInputs(bindings []application.CommandInputBinding, inputs map[string]bool) map[core.CanonicalID]bool {
 	bound := map[core.CanonicalID]bool{}
-	for _, app := range world.Applications {
-		if app.ID != applicationID {
-			continue
-		}
-		for _, pattern := range app.Patterns {
-			if pattern.Interaction == nil {
-				continue
-			}
-			for _, command := range pattern.Interaction.Commands {
-				if string(command.Capability) != capabilityID {
-					continue
-				}
-				for _, input := range command.Inputs {
-					if inputs[string(input.Name)] {
-						bound[input.Attribute] = true
-					}
-				}
-			}
+	for _, binding := range bindings {
+		if inputs[string(binding.Name)] {
+			bound[binding.Attribute] = true
 		}
 	}
 	return bound
 }
 
-// updatePatternDeclaresInputBindings reports whether any command Pattern in
-// the operation's application that runs this Capability states input
-// bindings. A legacy Pattern that states none cannot distinguish a bound
-// attribute from a parameter of the same name, so the scope is not narrowed.
-func updatePatternDeclaresInputBindings(world ir.World, applicationID core.CanonicalID, capabilityID string) bool {
+// updateInputBindingsForOperation returns the input bindings that belong to
+// this operation: those of its own http-api/declared Pattern and those of the
+// record Patterns whose Command runs its Capability on its target Data. A
+// different Pattern in the same application that happens to name the same
+// Capability is not included; it must not widen this operation's scope.
+func updateInputBindingsForOperation(world ir.World, applicationID core.CanonicalID, operation Operation, capabilityID string) []application.CommandInputBinding {
+	var out []application.CommandInputBinding
+	out = append(out, updateCommandInputBindings(world, capabilityID, routeBasis(operation.Basis, operation.OverriddenBy))...)
 	for i := range world.Applications {
 		if world.Applications[i].ID != applicationID {
 			continue
 		}
 		for j := range world.Applications[i].Patterns {
 			pattern := &world.Applications[i].Patterns[j]
-			if pattern.Interaction == nil {
+			if pattern.Kind != application.PatternRecord || string(pattern.Data) != operation.Target || pattern.Interaction == nil {
 				continue
 			}
 			for k := range pattern.Interaction.Commands {
 				command := &pattern.Interaction.Commands[k]
 				if string(command.Capability) == capabilityID && len(command.Inputs) > 0 {
-					return true
+					out = append(out, command.Inputs...)
 				}
 			}
 		}
 	}
-	return false
+	return out
 }
 
 // updateCommandInputBindings returns the input bindings of the command Pattern
