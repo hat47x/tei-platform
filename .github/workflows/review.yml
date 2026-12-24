@@ -1,0 +1,35 @@
+name: checks for 9400 and 7154
+on:
+  push:
+    branches: [review/02-9400-20261224]
+permissions:
+  contents: read
+jobs:
+  types:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {path: review}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: 4bd019417a2e1ccdf1a126a2874e5d332f10b138, path: src}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: {go-version-file: src/go.mod, cache-dependency-path: src/go.sum}
+      - run: cp review/checks/ty.go src/internal/database/providers/postgres/review_9400_test.go && cd src && go test -v -run 'Review9400|ForeignKey' ./internal/database/providers/postgres && go test ./internal/database/...
+  fingerprint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17.4-alpine
+        env: {POSTGRES_PASSWORD: local_fixture_only}
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: "016b4f6c175ec82f45b4292b9d494fce1ea2901a"}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: {go-version-file: go.mod, cache-dependency-path: go.sum}
+      - env:
+          TEI_PROBE_CREDENTIAL: postgres://postgres:local_fixture_only@localhost:5432/postgres?sslmode=disable
+        run: test -z "$(gofmt -l cmd/tei internal/database/migration)" && go vet ./cmd/tei && go test -v -run 'TestTheMigrationRoleFromObservationToAppliedDeclaration|TestMigrationFingerprintNamesAnObservation|SharedFlag|CanonicalID|WithoutHistory' ./cmd/tei ./internal/database/migration
