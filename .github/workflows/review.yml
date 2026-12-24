@@ -16,7 +16,7 @@ jobs:
         options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "2bebd719bf6364b89d8cc3586f283fb2f00a9c5f", fetch-depth: 0}
+        with: {ref: "322d90b22d8bff89b22389f5a708f0af537af0f0", fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - env:
@@ -28,7 +28,28 @@ jobs:
           go test -p 1 -count=1 -v ./internal/database/migration > m.txt; a=$?
           go test -p 1 -count=1 -v -run 'Migrat|Declar|Destructive|EmptyDatabase' ./cmd/tei > c.txt; b=$?
           for f in m.txt c.txt; do echo "$f pass $(grep -c -- '--- PASS' $f) skip $(grep -c -- '--- SKIP' $f) fail $(grep -c -- '--- FAIL' $f)"; grep -E -- '--- (FAIL|SKIP)|_test.go:' $f | head -40; tail -2 $f; done
-          git checkout -q 850e123d3406bdb59fccafa196862c0a6717639c -- internal/database/migration/declared_history.go
+          git checkout -q 88cf92a099920b3c0aa1ba868905073e4c95c7e7 -- internal/database/migration/declared_history.go
           go test -count=1 -v -run TestUnknownServerIdentityIsNotCompared ./internal/database/migration > o.txt; o=$?
           echo "before the fix: exit $o"; grep -E -- '--- |_test.go:' o.txt
           exit $((a+b+(o==0)))
+  role:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17.4-alpine
+        env: {POSTGRES_PASSWORD: local_fixture_only, POSTGRES_DB: tei_fixture}
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {path: review}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: "322d90b22d8bff89b22389f5a708f0af537af0f0", path: src, fetch-depth: 0}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: {go-version-file: src/go.mod, cache-dependency-path: src/go.sum}
+      - env: {PGPASSWORD: local_fixture_only}
+        run: |
+          set -e
+          cd src; go build -o ../tei-pr ./cmd/tei; git checkout -q 88cf92a099920b3c0aa1ba868905073e4c95c7e7; go build -o ../tei-main ./cmd/tei; cd ..
+          python3 review/checks/role.py src main=tei-main pr=tei-pr
