@@ -313,7 +313,10 @@ func storageForPhysicalType(physicalType string) (persistence.StorageType, bool)
 		return persistence.StorageVarchar, true
 	case "text":
 		return persistence.StorageText, true
-	case "timestamptz", "timestamp with time zone", "timestamp":
+	case "timestamptz", "timestamp with time zone":
+		// Only a type that carries a zone describes a moment. A `timestamp`
+		// holds a wall clock without a zone, so it is not adopted as one and the
+		// product does not guess the zone (#8981).
 		return persistence.StorageDateTimeTZ, true
 	case "date":
 		return persistence.StorageDate, true
