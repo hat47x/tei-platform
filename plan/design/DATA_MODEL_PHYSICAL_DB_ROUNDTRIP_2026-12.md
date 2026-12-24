@@ -101,6 +101,8 @@ PostgreSQLの適用境界は二つの関数に分かれる。
 
 **指示（`instruction`）は散文であり、実行も比較もしない。** モデル由来の計画は末尾に「再観測して目標の物理スキーマと比べる」という指示を必ず積む（`planWithRenderer`）。指示は SQL も宣言された期待値も持たないので、`ExecutableStepKinds` に含めず、適用境界は実行しない。それでも**宣言には残す**: 宣言の文法は `instruction { <散文> }` ブロックを持ち、`RenderSource` は本文ごと描画し、`syntax.ParseMigration` は `StepInstruction` として読み戻す。落とすと、計画が述べた確認を宣言が述べない状態になる（data 宣言や `expect` の件数を落とさないのと同じ理由）。本文は Definition の一部なので指紋に含まれ、**散文だけを変えた版は別の版**として扱われる — 記録した版が述べていた確認と、今の版が述べる確認は違うからである。散文が空の指示は、何も述べないブロックになるので `RenderSource` が名指して拒否する。
 
+**PostgreSQLで型が組にならない外部キーは、計画の時点で断る（所有者が採用、2026-12-23、#5877）。** 宣言した両側の列の型が外部キーにできない組なら、行の内容にかかわらず適用は42804で失敗する。`plan-migration` と `desired-schema -format sql` は、その計画が外部キーを追加するとき、または宣言した外部キーの列の型を変えるときだけ、理由を示して止まる。同じ型のほかに通すのは、`varchar` と `text`、`date` と `datetime-tz`（どちらも両方向）、`int64` から `decimal` への参照である。PostgreSQLの規則なので、`tei validate` とほかのプロバイダでは断らない。
+
 ### 5.1. 生成アプリの `migrate`（#7154 L5）
 
 **生成バイナリは明示の `migrate` サブコマンドを持つ。** `query`・`command`・`validate` は既存のDBに対してだけ動き、暗黙に移行しない（未存在のDBは作らず、「database not initialized」で止まる）。`migrate` が唯一、DBを作ってよい経路である。
