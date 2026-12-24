@@ -532,11 +532,12 @@ func (i Invoker) provesNothingWritten(err error) bool {
 // when the failure is not one.
 func saveRefusalCode(err error) string {
 	var conflict *saveunit.ExpectedStateConflict
-	var save *saveunit.SaveError
 	var reference *ReferenceFailure
 	switch {
-	case errors.As(err, &conflict), errors.As(err, &save) && save.Code == "SAVE_DETAIL_DIGEST_CONFLICT":
+	case errors.As(err, &conflict), saveunit.RefusedWith(err, "SAVE_DETAIL_DIGEST_CONFLICT"), saveunit.RefusedWith(err, "SAVE_PG_PARENT_MISSING"):
 		return "COMMAND_RESOURCE_CONFLICT"
+	case errors.Is(err, saveunit.ErrIsolationPrerequisite):
+		return "COMMAND_TRANSACTION_BEGIN_FAILED"
 	case errors.As(err, &reference), failure.IsBusinessRejection(err):
 		return "COMMAND_BUSINESS_DENIED"
 	}
