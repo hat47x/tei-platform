@@ -325,17 +325,22 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		Inputs:        input.Inputs,
 		ExpectedState: guardExpected,
 	})
+	reply(invocationAnswer(err))
+}
+
+// invocationAnswer says what an Invoker result means to the caller.
+func invocationAnswer(err error) (int, DeclaredUpdateAnswer) {
 	code, message, _ := command.ReportedFailure(err)
 	var conflict *saveunit.ExpectedStateConflict
 	switch {
 	case err == nil:
-		reply(http.StatusOK, DeclaredUpdateAnswer{Status: "applied"})
+		return http.StatusOK, DeclaredUpdateAnswer{Status: "applied"}
 	case command.EffectMayBeUnknown(err):
-		reply(http.StatusBadGateway, DeclaredUpdateAnswer{Status: "unknown", Code: "COMMAND_EFFECT_UNKNOWN", Message: "the change may have been applied; read the row before deciding, do not resend"})
+		return http.StatusBadGateway, DeclaredUpdateAnswer{Status: "unknown", Code: "COMMAND_EFFECT_UNKNOWN", Message: "the change may have been applied; read the row before deciding, do not resend"}
 	// An Executor that wraps the save may have written before the conflict, and
 	// the Invoker does not report that as a conflict.
 	case code == "COMMAND_RESOURCE_CONFLICT" && errors.As(err, &conflict):
-		reply(http.StatusConflict, DeclaredUpdateAnswer{Status: "rejected", Code: conflict.FailureCode(), Conflict: conflictKind(conflict)})
+		return http.StatusConflict, DeclaredUpdateAnswer{Status: "rejected", Code: conflict.FailureCode(), Conflict: conflictKind(conflict)}
 	default:
 		status := http.StatusBadRequest
 		if code == "COMMAND_UNAUTHORIZED" {
@@ -358,7 +363,7 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 			log.Printf("declared update failed: %v", err)
 			message = "the update was not saved; the Host's log has the reason"
 		}
-		reply(status, DeclaredUpdateAnswer{Status: "rejected", Code: code, Message: message})
+		return status, DeclaredUpdateAnswer{Status: "rejected", Code: code, Message: message}
 	}
 }
 

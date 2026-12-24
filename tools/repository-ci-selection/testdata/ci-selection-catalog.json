@@ -1164,11 +1164,27 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$",
+      "pattern": "^TestTheGeneratedApplicationAgreesWithTheProductReadPath$|^TestTheGeneratedApplicationReadsRealRows$|^TestTheGeneratedApplicationRefusesADuplicatedResultColumn$|^TestTheGeneratedApplicationRefusesAMissingRequiredInput$|^TestTheGeneratedApplicationRefusesAnotherDatabase$|^TestTheGeneratedApplicationRefusesWithoutAConnectionString$|^TestTheGeneratedServerReadsRealRowsOverHTTP$|^TestTheGeneratedServerWithoutAReaderOffersNoRead$",
+      "tests": [
+        "TestTheGeneratedApplicationAgreesWithTheProductReadPath",
+        "TestTheGeneratedApplicationReadsRealRows",
+        "TestTheGeneratedApplicationRefusesADuplicatedResultColumn",
+        "TestTheGeneratedApplicationRefusesAMissingRequiredInput",
+        "TestTheGeneratedApplicationRefusesAnotherDatabase",
+        "TestTheGeneratedApplicationRefusesWithoutAConnectionString",
+        "TestTheGeneratedServerReadsRealRowsOverHTTP",
+        "TestTheGeneratedServerWithoutAReaderOffersNoRead"
+      ],
+      "package": "internal/targetgen"
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$|^TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues$",
       "tests": [
         "TestThePostgresExecutorRefusesADuplicateCandidateKey",
         "TestThePostgresExecutorRefusesAnImmutableChange",
-        "TestThePostgresExecutorRefusesAnOutOfDomainValue"
+        "TestThePostgresExecutorRefusesAnOutOfDomainValue",
+        "TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues"
       ],
       "package": "internal/command"
     },

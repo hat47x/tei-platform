@@ -466,6 +466,16 @@ func postgresValue(column persistence.ColumnMapping, value string) (any, error) 
 			}
 		}
 		return number, nil
+	case persistence.StorageBoolean:
+		// Only the two spellings the command inputs allow; the database would also
+		// read "t", "yes" or "1".
+		if value != "true" && value != "false" {
+			return nil, &SaveError{
+				Code:    "SAVE_PG_VALUE_TYPE",
+				Message: fmt.Sprintf("column %s stores boolean but the value %q is neither true nor false", column.Column, value),
+			}
+		}
+		return value == "true", nil
 	case persistence.StorageVarchar, persistence.StorageText, persistence.StorageDateTimeTZ,
 		persistence.StorageDate, persistence.StorageDecimal, persistence.StorageJSON:
 		return value, nil
