@@ -137,6 +137,13 @@ func (app Application) publication(dir string, opts PublicationOptions) (publish
 			return publish.Generation{}, err
 		}
 		expected["detail_reader.go"] = detailText
+		if app.DetailReader.Guard != nil {
+			digestText, err := detailDigestSource()
+			if err != nil {
+				return publish.Generation{}, err
+			}
+			expected["detail_digest.go"] = digestText
+		}
 	}
 	switch {
 	case len(app.Operations) > 1:
