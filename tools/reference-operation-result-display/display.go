@@ -357,7 +357,12 @@ func fromError(err error) View {
 			break
 		}
 	}
-	return failedTyped(retryable)
+	view := failedTyped(retryable)
+	if nodes[0].FailureCode() == "COMMAND_TRANSACTION_BEGIN_FAILED" {
+		// The Invoker names this code only before a write.
+		view.Write = WriteNotAppliedConfirmed
+	}
+	return view
 }
 
 // failureNodes returns every failure contract value on the unwrap chain, in

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"tei/internal/applicationview"
 	"tei/internal/core"
@@ -223,6 +224,11 @@ func (e *ExecutionError) Retryable() failure.RetryPolicy {
 		base = failure.Retryable
 	default:
 		base = failure.NotRetryable
+	}
+	// SQLSTATE class 22 (data exception): the same values fail the same way.
+	var state interface{ SQLState() string }
+	if e.Code == "COMMAND_EXECUTION_FAILED" && errors.As(e.Cause, &state) && strings.HasPrefix(state.SQLState(), "22") && !e.EffectUnknown {
+		return failure.NotRetryable
 	}
 	if base == failure.Retryable && e.EffectUnknown {
 		return failure.LookupFirst
@@ -566,6 +572,9 @@ func (i Invoker) execute(ctx context.Context, request Request, plan applicationv
 			var refused confirmRefusal
 			if errors.As(err, &refused) {
 				return Result{}, refused.answer
+			}
+			if saveunit.RefusedWith(err, "SAVE_PG_VALUE_TYPE") {
+				return Result{}, &ExecutionError{Code: "INVALID_COMMAND_INPUT", Message: err.Error(), Cause: err}
 			}
 			if code := saveRefusalCode(err); code != "" {
 				return Result{}, &ExecutionError{Code: code, Message: err.Error(), Cause: err}
