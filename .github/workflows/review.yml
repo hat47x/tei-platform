@@ -27,7 +27,7 @@ jobs:
         options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "016b4f6c175ec82f45b4292b9d494fce1ea2901a"}
+        with: {ref: "42c0da9c5b6b029b3dce277abd46a21bd87bbd33"}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - env:
