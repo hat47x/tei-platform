@@ -3,7 +3,9 @@ package saveunit_test
 import (
 	"context"
 	"database/sql"
+	"net/url"
 	"os"
+	"strings"
 	"testing"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -84,7 +86,7 @@ func TestTheGenericStoreDigestsADateAndJSONDetailAttribute(t *testing.T) {
 		_, _ = db.ExecContext(context.Background(), `DROP TABLE IF EXISTS public.canon_courses`)
 	})
 
-	store, err := saveunit.NewPostgresStore(db, irSemanticWorld{world: world}, []saveunit.PostgresStoreMapping{
+	mappings := []saveunit.PostgresStoreMapping{
 		{
 			Mapping: world.Persistence[0],
 			Key:     []saveunit.KeyPart{{Label: "course_id", Attribute: "school.course.course_id"}},
@@ -93,7 +95,8 @@ func TestTheGenericStoreDigestsADateAndJSONDetailAttribute(t *testing.T) {
 			Mapping: world.Persistence[1],
 			Key:     []saveunit.KeyPart{{Label: "enrollment_id", Attribute: "school.enrollment.enrollment_id"}},
 		},
-	})
+	}
+	store, err := saveunit.NewPostgresStore(db, irSemanticWorld{world: world}, mappings)
 	if err != nil {
 		t.Fatalf("build the generic store: %v", err)
 	}
@@ -112,6 +115,30 @@ func TestTheGenericStoreDigestsADateAndJSONDetailAttribute(t *testing.T) {
 		t.Fatalf("the digest is empty")
 	}
 
+	// DateStyle is a connection setting: date::text is spelled differently on
+	// an ISO connection and on a SQL, DMY one. The date is read as time.Time
+	// now, so the same unchanged rows must digest the same on both.
+	separator := "?"
+	if strings.Contains(dsn, "?") {
+		separator = "&"
+	}
+	dmDB, err := sql.Open("pgx", dsn+separator+"options="+url.QueryEscape("-c DateStyle=SQL,DMY"))
+	if err != nil {
+		t.Fatalf("open a SQL, DMY connection: %v", err)
+	}
+	t.Cleanup(func() { dmDB.Close() })
+	dmStore, err := saveunit.NewPostgresStore(dmDB, irSemanticWorld{world: world}, mappings)
+	if err != nil {
+		t.Fatalf("build the store on the SQL, DMY connection: %v", err)
+	}
+	dmFirst, err := dmStore.ReadDetailDigest(ctx, ref)
+	if err != nil {
+		t.Fatalf("the SQL, DMY connection could not digest the date detail set: %v", err)
+	}
+	if dmFirst != first {
+		t.Fatalf("the same date detail set digested differently on an ISO connection (%s) and a SQL, DMY connection (%s)", first, dmFirst)
+	}
+
 	// The day is really digested: change it and the answer changes.
 	if _, err := db.ExecContext(ctx, `UPDATE public.canon_enrollments SET counted_on = DATE '2026-12-01' WHERE enrollment_id = 11`); err != nil {
 		t.Fatalf("change the day: %v", err)
@@ -122,6 +149,13 @@ func TestTheGenericStoreDigestsADateAndJSONDetailAttribute(t *testing.T) {
 	}
 	if first == second {
 		t.Fatalf("the digest did not change when the stored day changed (%s); the day is not part of the answer", first)
+	}
+	dmSecond, err := dmStore.ReadDetailDigest(ctx, ref)
+	if err != nil {
+		t.Fatalf("the SQL, DMY connection could not digest the changed day: %v", err)
+	}
+	if dmSecond != second {
+		t.Fatalf("the changed date digested differently on the two DateStyle connections: ISO %s, SQL, DMY %s", second, dmSecond)
 	}
 
 	// The JSON value is really digested too.

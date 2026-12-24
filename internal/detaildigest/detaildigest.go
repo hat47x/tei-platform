@@ -173,12 +173,14 @@ func CanonicalValue(column Column, raw any) (*string, error) {
 		default:
 			return nil, &SchemaError{Code: "DETAIL_DIGEST_VALUE_TYPE", Message: fmt.Sprintf("a boolean column received %T", raw)}
 		}
-	case persistence.StorageVarchar, persistence.StorageText, persistence.StorageJSON, persistence.StorageDate:
+	case persistence.StorageVarchar, persistence.StorageText, persistence.StorageJSON:
 		text, ok := raw.(string)
 		if !ok {
 			return nil, &SchemaError{Code: "DETAIL_DIGEST_VALUE_TYPE", Message: fmt.Sprintf("a %s column received %T", column.Storage, raw)}
 		}
 		return &text, nil
+	case persistence.StorageDate:
+		return canonicalDay(raw)
 	case persistence.StorageDateTimeTZ:
 		return canonicalMoment(raw)
 	default:
@@ -194,6 +196,9 @@ func CanonicalValue(column Column, raw any) (*string, error) {
 // apart must not render the same text, and a text column's lexicographic order
 // must remain the order of the instants.
 const MomentCanonicalLayout = "2006-01-02T15:04:05.000000Z"
+
+// DayCanonicalLayout is the one text form a calendar day is digested as.
+const DayCanonicalLayout = "2006-01-02"
 
 // momentFractionDigits is the precision the canonical form keeps: six digits,
 // the precision a PostgreSQL timestamptz holds.
@@ -219,10 +224,50 @@ const momentFractionDigits = 6
 // and avoids the session TimeZone being baked into the text.
 func TakesExactText(storage persistence.StorageType) bool {
 	switch storage {
-	case persistence.StorageDecimal, persistence.StorageDate, persistence.StorageJSON, persistence.StorageBoolean:
+	case persistence.StorageDecimal, persistence.StorageJSON, persistence.StorageBoolean:
 		return true
 	default:
 		return false
+	}
+}
+
+// canonicalDay renders a calendar day as DayCanonicalLayout.
+//
+// It accepts a time.Time (what a PostgreSQL driver hands back for a date, in
+// the calendar date the database holds) and the caller's YYYY-MM-DD text.
+// It does NOT ask the database to render the date as text: date::text follows
+// the session's DateStyle (ISO gives 2026-11-30, SQL, DMY gives 30/11/2026), so
+// the same unchanged detail set would digest differently on two connections.
+func canonicalDay(raw any) (*string, error) {
+	refuse := func(received string) (*string, error) {
+		return nil, &SchemaError{Code: "DETAIL_DIGEST_VALUE_TYPE", Message: "a date column received " + received + "; write it as YYYY-MM-DD"}
+	}
+	switch value := raw.(type) {
+	case time.Time:
+		text := value.Format(DayCanonicalLayout)
+		return &text, nil
+	case string:
+		if len(value) != len(DayCanonicalLayout) {
+			return refuse(strconv.Quote(value))
+		}
+		for i := 0; i < len(value); i++ {
+			c := value[i]
+			if i == 4 || i == 7 {
+				if c != '-' {
+					return refuse(strconv.Quote(value))
+				}
+			} else if c < '0' || c > '9' {
+				return refuse(strconv.Quote(value))
+			}
+		}
+		parsed, err := time.Parse(DayCanonicalLayout, value)
+		if err != nil || parsed.Year() == 0 {
+			return refuse(strconv.Quote(value))
+		}
+		text := parsed.Format(DayCanonicalLayout)
+		return &text, nil
+	default:
+		return refuse(fmt.Sprintf("%T", raw))
 	}
 }
 
