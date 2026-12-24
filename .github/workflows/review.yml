@@ -1,55 +1,23 @@
-name: order of versions 7154
-on:
-  push:
-    branches: [review/02-7154-20261224]
-permissions:
-  contents: read
+name: review-only
+on: {push: {branches: [review/02-7154-20261224]}}
+permissions: {contents: read}
 jobs:
-  tests:
+  planned:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    services:
-      postgres:
-        image: postgres:17.4-alpine
-        env: {POSTGRES_PASSWORD: local_fixture_only, POSTGRES_DB: tei_fixture}
-        ports: ["5432:5432"]
-        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "322d90b22d8bff89b22389f5a708f0af537af0f0", fetch-depth: 0}
+        with: {ref: "0fe1b772da1a16cfbc24286c94447a0fd1293d63", fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
-      - env:
-          TEI_TEST_POSTGRES_DSN: postgres://postgres:local_fixture_only@localhost:5432/tei_fixture?sslmode=disable
-          TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
-        shell: bash {0}
+      - shell: bash {0}
         run: |
-          test -z "$(gofmt -l cmd/tei internal/database/migration)" && go vet ./internal/database/migration ./cmd/tei
-          go test -p 1 -count=1 -v ./internal/database/migration > m.txt; a=$?
-          go test -p 1 -count=1 -v -run 'Migrat|Declar|Destructive|EmptyDatabase' ./cmd/tei > c.txt; b=$?
-          for f in m.txt c.txt; do echo "$f pass $(grep -c -- '--- PASS' $f) skip $(grep -c -- '--- SKIP' $f) fail $(grep -c -- '--- FAIL' $f)"; grep -E -- '--- (FAIL|SKIP)|_test.go:' $f | head -40; tail -2 $f; done
-          git checkout -q 88cf92a099920b3c0aa1ba868905073e4c95c7e7 -- internal/database/migration/declared_history.go
-          go test -count=1 -v -run TestUnknownServerIdentityIsNotCompared ./internal/database/migration > o.txt; o=$?
-          echo "before the fix: exit $o"; grep -E -- '--- |_test.go:' o.txt
-          exit $((a+b+(o==0)))
-  role:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    services:
-      postgres:
-        image: postgres:17.4-alpine
-        env: {POSTGRES_PASSWORD: local_fixture_only, POSTGRES_DB: tei_fixture}
-        ports: ["5432:5432"]
-        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {path: review}
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "322d90b22d8bff89b22389f5a708f0af537af0f0", path: src, fetch-depth: 0}
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
-        with: {go-version-file: src/go.mod, cache-dependency-path: src/go.sum}
-      - env: {PGPASSWORD: local_fixture_only}
-        run: |
-          set -e
-          cd src; go build -o ../tei-pr ./cmd/tei; git checkout -q 88cf92a099920b3c0aa1ba868905073e4c95c7e7; go build -o ../tei-main ./cmd/tei; cd ..
-          python3 review/checks/role.py src main=tei-main pr=tei-pr
+          go build -o /tmp/gen9411 ./tools/reference-application-binary/cmd/tei-application-binary || exit 1
+          git checkout -q 5390e00f730a74a4c570b61ca86860d37e6282de; go build -o /tmp/genmain ./tools/reference-application-binary/cmd/tei-application-binary && go build -o /tmp/tei ./cmd/tei || exit 1
+          cp -r reference/workspace /tmp/ws; rm -rf /tmp/ws/databases/sales-core/migrations
+          echo '{"database":"sales_core"}' > /tmp/actual.json
+          /tmp/tei plan-migration -workspace /tmp/ws -database sales_core -provider sqlite -actual /tmp/actual.json -version 20261225_001 -write-version; echo "R plan exit $?"
+          f=$(find /tmp/ws -path '*20261225_001/migration.tei'); head -8 $f | sed 's/^/R | /'; echo "R steps $(grep -cE '^    (schema|data|verify) sql' $f)"
+          for g in main 9411; do /tmp/gen$g -workspace /tmp/ws -application order_entry -output /tmp/out$g > /tmp/log 2>&1; echo "R $g with based-on: exit $?"; tail -2 /tmp/log | sed 's/^/R | /'; done
+          sed -i '/^    based-on /d' $f
+          /tmp/gen9411 -workspace /tmp/ws -application order_entry -output /tmp/outwithout > /tmp/log 2>&1; echo "R 9411 without based-on: exit $?"; tail -2 /tmp/log | sed 's/^/R | /'
