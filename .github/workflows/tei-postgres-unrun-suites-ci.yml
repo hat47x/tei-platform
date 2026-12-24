@@ -263,8 +263,6 @@ on:
       - 'internal/syntax/**'
       - 'internal/typemapping/**'
       - 'internal/validation/**'
-      - 'internal/database/blankpadded/**'
-      - 'internal/semantic/detail_guard_relation.go'
       - 'tools/reference-operation-result-display/**'
   push:
     branches: [main]
@@ -499,8 +497,6 @@ on:
       - 'internal/syntax/**'
       - 'internal/typemapping/**'
       - 'internal/validation/**'
-      - 'internal/database/blankpadded/**'
-      - 'internal/semantic/detail_guard_relation.go'
       - 'tools/reference-operation-result-display/**'
   workflow_dispatch:
 
