@@ -1,11 +1,11 @@
 name: 9368 prep detail guard (test only)
 on:
   push:
-    branches: ['claude01/9368-detail-guard-prep']
+    branches: ['test/9368-with-9009-20261224']
 permissions:
   contents: read
 concurrency:
-  group: prep-9368-guard
+  group: prep-9368-9009
   cancel-in-progress: true
 jobs:
   unit:
@@ -44,7 +44,7 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with: {go-version-file: go.mod}
       - run: createdb -h localhost -U tei tei_saveunit_e2e
-      - name: Save unit packet (date and timestamptz lines fail until 9009)
+      - name: Save unit packet
         run: go test ./internal/saveunit -run '^TestHeaderOnlyUpdateComparesTheLinesThatWereShown$|^TestShown' -count=1 -v -timeout 4m
       - name: Normal entry
         if: always()

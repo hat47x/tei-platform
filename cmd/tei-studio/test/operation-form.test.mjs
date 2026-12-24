@@ -79,7 +79,7 @@ function createForm(overrides = {}) {
     fields: [
       {name: "order_id", label: "orderId", type: "sales.order_id", control: "text", required: true, key: true},
       {name: "ordered_on", label: "orderedOn", type: "std.date", control: "date", required: true},
-      {name: "ordered_at", label: "orderedAt", type: "std.datetime", control: "datetime-local", required: true},
+      {name: "ordered_at", label: "orderedAt", type: "std.datetime", control: "text", required: true},
       {name: "total", label: "total", type: "std.money", control: "number", required: true},
       {name: "status", label: "status", type: "sales.order_status", control: "text", values: ["open", "closed"]},
     ],
@@ -100,7 +100,7 @@ function createForm(overrides = {}) {
 // as the wrong widget; the checks below report it, and this test says which set
 // the mapping was written for.
 test("control and role vocabularies are the ones the Go derivation emits", () => {
-  assert.deepEqual([...CONTROL_KINDS], ["text", "number", "date", "datetime-local", "time", "checkbox", "detail-set"]);
+  assert.deepEqual([...CONTROL_KINDS], ["text", "number", "date", "time", "checkbox", "detail-set"]);
   assert.deepEqual([...FIELD_ROLES], ["detail-set", "detail-digest"]);
   assert.deepEqual([...AUTONOMY_CLASSES], ["unattended", "attended", "human-gated"]);
   assert.ok(OPERATION_KINDS.includes("save_collection"));
@@ -386,7 +386,7 @@ test("form plan renders the contract's controls and flags", () => {
   assert.deepEqual(controls, {
     order_id: "text",
     ordered_on: "date",
-    ordered_at: "datetime-local",
+    ordered_at: "text",
     total: "number",
     status: "text",
   });
