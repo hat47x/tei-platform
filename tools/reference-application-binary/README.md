@@ -31,6 +31,14 @@ go run ./tools/reference-application-binary/cmd/tei-application-binary \
 
 `databases/` のMigrationを抽出して `migrations.go` を生成します。Query・Command・Validationは生成器内の固定内容で、Sourceに依存しません（Migration以外はSourceを変えても出力が変わらないことを2026-11-12に確認）。P0-Aの試験はこの旧モードを対象とします。
 
+生成した `migrate` が宣言どおりに扱えないSQLiteの版があれば、ファイルを書く前にエラーで止まります。
+
+- `schema`・`data`・`verify` のどれかが2つ以上ある版、またはこの順に並んでいない版
+- `parent` か `based-on` のある版
+- Applicationが使わない `database` の版、または版の `database` が2つ以上あるWorkspace
+
+SQLiteの手順がない版は生成を止めません。生成した `migrate` が、その版を示して断ります。版はフォルダー名の順に適用します。
+
 ## `-validations` モード（Validationの規則の門）
 
 Application が `uses validation` で宣言した Validation を、宣言順に評価して最初の不成立で止める Go CLI を生成します。DB・Authorization・効果は持ちません。
