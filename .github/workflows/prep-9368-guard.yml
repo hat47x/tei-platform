@@ -1,29 +1,13 @@
 name: 9368 prep detail guard (test only)
 on:
   push:
-    branches: ['test/9368-joined-20261224']
+    branches: ['test/9368-joined-mutant-20261224']
 permissions:
   contents: read
 concurrency:
-  group: prep-9368-joined
+  group: prep-9368-mutant
   cancel-in-progress: true
 jobs:
-  unit:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with: {persist-credentials: false}
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
-        with: {go-version-file: go.mod}
-      - run: go vet ./internal/... ./cmd/... ./reference/web-composition/... ./tools/reference-first-web-target
-      - if: always()
-        run: go test ./internal/... ./cmd/tei ./reference/web-composition/... ./reference/model-driven-pattern/... -timeout 15m
-      - if: always()
-        working-directory: cmd/tei-studio
-        run: |
-          sudo apt-get update -q && sudo apt-get install -yq libgtk-4-dev libwebkitgtk-6.0-dev >/dev/null
-          go vet ./... && go test ./...
   guard:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -48,11 +32,6 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with: {go-version-file: go.mod}
       - run: createdb -h localhost -U tei tei_saveunit_e2e && createdb -h localhost -U tei tei_command_pg_e2e
-      - name: Save unit packet
-        run: go test ./internal/saveunit -run '^TestHeaderOnlyUpdateComparesTheLinesThatWereShown$|^TestShown' -count=1 -v -timeout 4m
       - name: Executor
         if: always()
         run: go test ./internal/command -run 'RealPostgres' -count=1 -v -timeout 4m
-      - name: Normal entry
-        if: always()
-        run: go test ./tools/reference-first-web-target -run 'DetailGuard|Declared|Guarded' -count=1 -v -timeout 14m

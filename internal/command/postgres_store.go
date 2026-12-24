@@ -189,7 +189,7 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	if saver == nil {
 		unitOfWork := begin()
 		if e.ConfirmInTransaction != nil {
-			unitOfWork = begin(markRefusal(e.ConfirmInTransaction, request))
+			unitOfWork = e.Store.UnitOfWork(markRefusal(e.ConfirmInTransaction, request))
 		}
 		saver = saveunit.NewSaver(
 			saveunit.WithStore(e.Store),
