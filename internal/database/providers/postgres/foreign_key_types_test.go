@@ -106,6 +106,8 @@ func TestForeignKeyTypesAreJudgedBetweenTwoColumnChanges(t *testing.T) {
 		"numeric to int8, child first":  {int8, []schemadiff.Change{child(numeric, int8), parent(numeric, int8)}, false},
 		"numeric to int8, parent first": {int8, []schemadiff.Change{parent(numeric, int8), child(numeric, int8)}, true},
 		"int8 to text":                  {text, []schemadiff.Change{parent(int8, text), child(int8, text)}, true},
+		"int4 to int8, child first":     {int8, []schemadiff.Change{child("pg_catalog.int4", int8), parent("pg_catalog.int4", int8)}, false},
+		"char to varchar, parent first": {varchar, []schemadiff.Change{parent("pg_catalog.bpchar(5)", varchar), child("pg_catalog.bpchar(5)", varchar)}, false},
 		"varchar to text":               {text, []schemadiff.Change{child(varchar, text), parent(varchar, text)}, false},
 		"the plan adds the key":         {numeric, []schemadiff.Change{child(int8, numeric), add, parent(int8, numeric)}, false},
 		"the plan drops the key late":   {text, []schemadiff.Change{child(int8, text), drop, add, parent(int8, text)}, true},
