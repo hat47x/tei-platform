@@ -14,10 +14,10 @@ jobs:
         run: |
           go build -o /tmp/gen9411 ./tools/reference-application-binary/cmd/tei-application-binary || exit 1
           git checkout -q 5390e00f730a74a4c570b61ca86860d37e6282de; go build -o /tmp/genmain ./tools/reference-application-binary/cmd/tei-application-binary && go build -o /tmp/tei ./cmd/tei || exit 1
-          cp -r reference/workspace /tmp/ws; rm -rf /tmp/ws/databases/sales-core/migrations
+          cp -r reference/workspace /tmp/ws
           echo '{"database":"sales_core"}' > /tmp/actual.json
           /tmp/tei plan-migration -workspace /tmp/ws -database sales_core -provider sqlite -actual /tmp/actual.json -version 20261225_001 -write-version; echo "R plan exit $?"
           f=$(find /tmp/ws -path '*20261225_001/migration.tei'); head -8 $f | sed 's/^/R | /'; echo "R steps $(grep -cE '^    (schema|data|verify) sql' $f)"
-          for g in main 9411; do /tmp/gen$g -workspace /tmp/ws -application order_entry -output /tmp/out$g > /tmp/log 2>&1; echo "R $g with based-on: exit $?"; tail -2 /tmp/log | sed 's/^/R | /'; done
+          for g in main 9411; do /tmp/gen$g -workspace /tmp/ws -application order_entry -out /tmp/out$g -binary /tmp/out$g.bin > /tmp/log 2>&1; echo "R $g with based-on: exit $?"; tail -2 /tmp/log | sed 's/^/R | /'; done
           sed -i '/^    based-on /d' $f
-          /tmp/gen9411 -workspace /tmp/ws -application order_entry -output /tmp/outwithout > /tmp/log 2>&1; echo "R 9411 without based-on: exit $?"; tail -2 /tmp/log | sed 's/^/R | /'
+          /tmp/gen9411 -workspace /tmp/ws -application order_entry -out /tmp/outwithout -binary /tmp/outwithout.bin > /tmp/log 2>&1; echo "R 9411 without based-on: exit $?"; tail -2 /tmp/log | sed 's/^/R | /'
