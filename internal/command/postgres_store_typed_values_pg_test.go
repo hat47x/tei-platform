@@ -17,8 +17,8 @@ import (
 	"tei/internal/semantic"
 )
 
-// typedValueWorld is one Data with a truth and omittable date, number and text
-// values, and the create and the update a page sends for it.
+// typedValueWorld is one Data with a truth and omittable date, time, number and
+// text values, and the create and the update a page sends for it.
 func typedValueWorld() ir.World {
 	attributes := []semantic.Attribute{
 		{ID: "crm.contact.contact_id", Symbol: "contact_id", TypeRef: "std.integer", Required: true},
@@ -28,10 +28,13 @@ func typedValueWorld() ir.World {
 		{ID: "crm.contact.credit", Symbol: "credit", TypeRef: "std.decimal"},
 		{ID: "crm.contact.visits", Symbol: "visits", TypeRef: "std.integer"},
 		{ID: "crm.contact.memo", Symbol: "memo", TypeRef: "std.text"},
+		{ID: "crm.contact.seen", Symbol: "seen", TypeRef: "std.datetime"},
+		{ID: "crm.contact.call_at", Symbol: "call_at", TypeRef: "std.time"},
 	}
 	storages := []persistence.StorageType{
 		persistence.StorageInt64, persistence.StorageBoolean, persistence.StorageDate, persistence.StorageDate,
 		persistence.StorageDecimal, persistence.StorageInt64, persistence.StorageText,
+		persistence.StorageDateTimeTZ, persistence.StorageVarchar,
 	}
 	mapping := persistence.Mapping{
 		ID: "crm.contact", Database: "crm_core", SemanticData: "crm.contact", Table: "public.pg_typed_contacts",
@@ -69,7 +72,12 @@ func typedValueWorld() ir.World {
 	return world
 }
 
+// The moment and the time are filled together with the due date.
 func typedValueRequest(kind semantic.DataEffectKind, id, active, since, due, credit, visits, memo string) command.Request {
+	seen, callAt := "", ""
+	if due != "" {
+		seen, callAt = "2026-12-24T09:30:00+09:00", "09:30"
+	}
 	return command.Request{
 		Application: "crm_app",
 		Pattern:     core.CanonicalID("crm_app." + string(kind)),
@@ -77,6 +85,7 @@ func typedValueRequest(kind semantic.DataEffectKind, id, active, since, due, cre
 		Inputs: map[string]string{
 			"contact_id": id, "active": active, "since": since, "due": due,
 			"credit": credit, "visits": visits, "memo": memo,
+			"seen": seen, "call_at": callAt,
 		},
 	}
 }
@@ -106,7 +115,7 @@ func TestTheReferenceExecutorLeavesAnEmptyOmittableValueOut(t *testing.T) {
 	if len(records) != 1 {
 		t.Fatalf("records=%v, want one", records)
 	}
-	for _, name := range []string{"due", "credit", "visits"} {
+	for _, name := range []string{"due", "credit", "visits", "seen", "call_at"} {
 		_, value := records[0].Values[name]
 		_, attribute := records[0].Attributes[core.CanonicalID("crm.contact."+name)]
 		if value || attribute {
@@ -119,8 +128,8 @@ func TestTheReferenceExecutorLeavesAnEmptyOmittableValueOut(t *testing.T) {
 	refuseInput(t, invoker, typedValueRequest(create, "2", "true", "", "", "", "", ""), "since")
 }
 
-// A truth reaches its boolean column, and a date or number a create leaves empty
-// is stored as NULL, not as the column default, where the attribute may be omitted.
+// A truth reaches its boolean column, and a date, time or number a create leaves
+// empty is stored as NULL, not as the column default, where the attribute may be omitted.
 func TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues(t *testing.T) {
 	const databaseName = "tei_command_pg_e2e"
 	dsn := os.Getenv("TEI_COMMAND_STORE_PG_DSN")
@@ -147,7 +156,8 @@ func TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues(t *testing.T) {
 	t.Cleanup(func() { _, _ = db.ExecContext(context.Background(), drop) })
 	if _, err := db.ExecContext(ctx, `create table public.pg_typed_contacts (
 		contact_id bigint primary key, active boolean not null, since date not null,
-		due date, credit numeric(10,2), visits bigint default 7, memo text)`); err != nil {
+		due date, credit numeric(10,2), visits bigint default 7, memo text,
+		seen timestamptz default now(), call_at varchar(5) default '00:00')`); err != nil {
 		t.Fatalf("create table: %v", err)
 	}
 
@@ -176,7 +186,8 @@ func TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues(t *testing.T) {
 		var got string
 		if err := db.QueryRowContext(ctx, `select coalesce(string_agg(concat_ws('|', contact_id, active, since,
 			coalesce(due::text, '<null>'), coalesce(credit::text, '<null>'), coalesce(visits::text, '<null>'),
-			coalesce('[' || memo || ']', '<null>')), ' ' order by contact_id), '') from public.pg_typed_contacts`).Scan(&got); err != nil {
+			coalesce('[' || memo || ']', '<null>'),
+			coalesce((seen at time zone 'UTC')::text, '<null>'), coalesce(call_at, '<null>')), ' ' order by contact_id), '') from public.pg_typed_contacts`).Scan(&got); err != nil {
 			t.Fatalf("read the table: %v", err)
 		}
 		if got != want {
@@ -187,7 +198,7 @@ func TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues(t *testing.T) {
 
 	invoke(typedValueRequest(create, "1", "true", "2026-12-24", "2027-01-31", "12.50", "0", "x"))
 	invoke(typedValueRequest(create, "2", "false", "2026-12-24", "", "", "", ""))
-	const created = `1|t|2026-12-24|2027-01-31|12.50|0|[x] 2|f|2026-12-24|<null>|<null>|<null>|[]`
+	const created = `1|t|2026-12-24|2027-01-31|12.50|0|[x]|2026-12-24 00:30:00|09:30 2|f|2026-12-24|<null>|<null>|<null>|[]|<null>|<null>`
 	stored(created)
 
 	refuseInput(t, invoker, typedValueRequest(create, "3", "true", "", "", "", "", ""), "since")
