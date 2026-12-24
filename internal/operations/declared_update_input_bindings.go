@@ -98,9 +98,11 @@ func updateInputBindingsForOperation(world ir.World, applicationID core.Canonica
 }
 
 // updateCommandInputBindings returns the input bindings of the command Pattern
-// whose http-api binding supplies this operation's route. A Pattern that
-// declares no input bindings leaves the capability's parameter names as its
-// only spelling, so there is no binding to compare; callers keep that legacy
+// whose http-api binding supplies this operation's route, limited to the
+// operation's application. If the Capability has no such binding or more than
+// one, it returns nil rather than taking a route by iteration order. A Pattern
+// that declares no input bindings leaves the capability's parameter names as
+// its only spelling, so there is no binding to compare; callers keep that legacy
 // shape. A declared binding is the promise that the request field name and the
 // Capability parameter name write the same attribute.
 func updateCommandInputBindings(world ir.World, applicationID core.CanonicalID, capabilityID, basis string) []application.CommandInputBinding {

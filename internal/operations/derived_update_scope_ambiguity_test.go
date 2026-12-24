@@ -138,6 +138,36 @@ func TestDerivedUpdateDoesNotBorrowAnotherApplicationsRoute(t *testing.T) {
 	}
 }
 
+// TestDeclaredOperationKeepsItsOwnRouteAheadOfAnotherApplication: a named
+// operation's declared basis still identifies its own Pattern. Another
+// application using the same Capability cannot take its route or widen its
+// scope; the ambiguity rule for derived operations does not apply to it.
+func TestDeclaredOperationKeepsItsOwnRouteAheadOfAnotherApplication(t *testing.T) {
+	world := derivedScopeWorld()
+	foreign := boundRouteCommand("aaa_intake.approve_order", "sales.order.approve", "/intake/approve", "status", "sales.order.memo")
+	world.Applications = append([]application.Application{
+		{ID: "aaa_intake", Patterns: []application.Pattern{foreign}},
+	}, world.Applications...)
+	const operation = "order_entry.approve_order"
+	contract, err := BuildOperationContract(world, "order_entry", core.CanonicalID(operation))
+	if err != nil {
+		t.Fatalf("another application's Pattern broke the declared operation: %v", err)
+	}
+	if len(contract.UpdateScope.Attributes) != 1 || contract.UpdateScope.Attributes[0] != "sales.order.status" {
+		t.Fatalf("another application's Pattern widened the declared scope: %v", contract.UpdateScope.Attributes)
+	}
+	api, err := BuildOperationAPI(world, "order_entry", core.CanonicalID(operation))
+	if err != nil {
+		t.Fatalf("api: %v", err)
+	}
+	if _, own := api.Paths["/orders/approve"]; !own {
+		t.Fatalf("declared operation lost its own route: %v", api.Paths)
+	}
+	if _, borrowed := api.Paths["/intake/approve"]; borrowed {
+		t.Fatalf("declared operation took another application's route: %v", api.Paths)
+	}
+}
+
 // TestDerivedUpdateRefusesMultipleRecordPatterns: more than one record Pattern
 // for the target Data and Capability is ambiguous; it must not combine their
 // bindings into the scope or pick one by iteration order.
