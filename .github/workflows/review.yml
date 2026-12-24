@@ -1,0 +1,72 @@
+name: review the 9390 and 9391 follow-ups
+on:
+  push:
+    branches: [review/03-9390-9391-followups-20261224]
+permissions:
+  contents: read
+concurrency:
+  group: review-03-followups
+  cancel-in-progress: true
+jobs:
+  check:
+    name: ${{ matrix.tree.name }} ${{ matrix.suite.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        tree:
+          - {name: main+9390fix, sha: 6d826fd38a180ecfead298e8bc589c9b5fb5371b}
+          - {name: main+9391fix+9372, sha: b37a706ac5b7b2cae4e3f8a43f222e8919d8c5e3}
+        suite:
+          - {name: host, locale: en_US.utf8, run: 'go test -count=1 -v -run "NormalHost|PerTarget|DeclaredUpdate|NormalStart|InItsOwnTransaction" ./tools/reference-first-web-target'}
+          - {name: host-C, locale: C, run: 'go test -count=1 -v -run "NormalHost|PerTarget|DeclaredUpdate|NormalStart|InItsOwnTransaction" ./tools/reference-first-web-target'}
+          - {name: command, locale: en_US.utf8, run: 'go test -count=1 -v ./internal/command ./internal/saveunit ./reference/web-composition/go-host'}
+          - {name: generated, locale: en_US.utf8, run: 'go test -count=1 -v -timeout 20m -run "Declared|GeneratedScreen|MultiOperation|OperationAnswer|HTTPAnswer" ./internal/targetgen'}
+          - {name: cmd, locale: en_US.utf8, run: 'go test -count=1 -v -timeout 20m ./cmd/tei'}
+          - {name: health, locale: en_US.utf8, run: 'go test -count=1 -v ./tools/reference-declared-mechanism-wiring/... ./tools/repository-ci-selection/... ./tools/reference-operation-result-display'}
+        include:
+          - tree: {name: 9391-as-is, sha: 9d40b5169db73a9ead0311e940e96a3d1cf21722}
+            suite: {name: control-C, locale: C, run: 'go test -count=1 -v -run "NormalHost|PerTarget|DeclaredUpdate|NormalStart|InItsOwnTransaction" ./tools/reference-first-web-target'}
+          - tree: {name: saver-condition-removed, sha: 6d826fd38a180ecfead298e8bc589c9b5fb5371b}
+            suite: {name: mutant, locale: en_US.utf8, run: 'go test -count=1 -v -run "ScopeValues" ./internal/command'}
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_USER: tei, POSTGRES_PASSWORD: local_fixture_only, POSTGRES_DB: tei_fixture, POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=${{ matrix.suite.locale }}"}
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U tei" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      GOTOOLCHAIN: local
+      TEI_TEST_POSTGRES_DSN: postgres://tei:local_fixture_only@localhost:5432/tei_fixture?sslmode=disable
+      TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
+      TEI_COMMAND_STORE_PG_DSN: postgres://tei:local_fixture_only@localhost:5432/tei_command_pg_e2e?sslmode=disable
+      TEI_COMMAND_STORE_PG_CONFIRM_ISOLATED: tei_command_pg_e2e
+      TEI_SAVEUNIT_PG_DSN: postgres://tei:local_fixture_only@localhost:5432/tei_saveunit_e2e?sslmode=disable
+      TEI_SAVEUNIT_PG_CONFIRM_ISOLATED: tei_saveunit_e2e
+      TEI_VIEW_BROWSER_BINARY: google-chrome
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {path: review}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: "${{ matrix.tree.sha }}", path: src}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: {go-version-file: src/go.mod, cache-dependency-path: src/go.sum}
+      - if: matrix.suite.name == 'generated'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pw" --no-audit --no-fund --ignore-scripts playwright-core@1.56.1
+          echo "TEI_PLAYWRIGHT_ROOT=$RUNNER_TEMP/pw" >> "$GITHUB_ENV"
+      - working-directory: src
+        run: |
+          for d in tei_command_pg_e2e tei_saveunit_e2e; do PGPASSWORD=local_fixture_only psql -h localhost -U tei -d postgres -c "create database $d"; done
+PGPASSWORD=local_fixture_only psql -h localhost -U tei -d tei_fixture -Atc "select 'COLLATION '||datcollate from pg_database where datname=current_database()"
+          if [ '${{ matrix.suite.name }}' = mutant ]; then sed -i 's/ || e.ConfirmInTransaction != nil) \&\& e.Saver/) \&\& e.Saver/' internal/command/postgres_store.go; git diff --stat; fi
+      - working-directory: src
+        shell: bash
+        run: |
+          set -o pipefail
+          ${{ matrix.suite.run }} | tee ../out.txt
+      - if: always()
+        run: |
+          for k in PASS FAIL SKIP; do echo "$k $(grep -cE "^ *--- $k" out.txt)"; done
+          grep -E '^ *--- (FAIL|SKIP)|RESULT|AXES|CLAIM' out.txt || true

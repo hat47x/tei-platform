@@ -1,7 +1,0 @@
-{
-  "code": "COMMAND_EXECUTION_FAILED",
-  "message": "try again",
-  "kind": "technical_failure",
-  "retryable": "retryable",
-  "effectUnknown": false
-}
