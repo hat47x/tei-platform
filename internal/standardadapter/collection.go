@@ -525,6 +525,7 @@ func (c *CollectionAdapter) hasManyRelation(parentData, target core.CanonicalID)
 // a composite key rather than silently using its first attribute.
 func (c *CollectionAdapter) parentPrimaryKey(parentData core.CanonicalID) (core.CanonicalID, error) {
 	var pk []core.CanonicalID
+	var parent persistence.Mapping
 	for _, mapping := range c.World.Persistence {
 		if mapping.SemanticData != parentData {
 			continue
@@ -532,8 +533,13 @@ func (c *CollectionAdapter) parentPrimaryKey(parentData core.CanonicalID) (core.
 		if c.Database != "" && mapping.Database != c.Database {
 			continue
 		}
-		pk = mapping.PrimaryKey
+		pk, parent = mapping.PrimaryKey, mapping
 		break
+	}
+	if len(pk) > 0 {
+		if err := requirePrimaryKeyIdentity(c.World, parent); err != nil {
+			return "", err
+		}
 	}
 	switch len(pk) {
 	case 0:
@@ -541,7 +547,7 @@ func (c *CollectionAdapter) parentPrimaryKey(parentData core.CanonicalID) (core.
 	case 1:
 		return pk[0], nil
 	default:
-		return "", fmt.Errorf("the parent mapping of %s declares a %d-attribute primary key; a composite parent key is not supported by this adapter and is refused rather than partially applied", parentData, len(pk))
+		return "", &UnsupportedKeyError{Message: fmt.Sprintf("the parent mapping of %s declares a %d-attribute primary key; a composite parent key is not supported by this adapter and is refused rather than partially applied", parentData, len(pk))}
 	}
 }
 
