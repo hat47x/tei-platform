@@ -1,0 +1,67 @@
+"""#9396: a version by hand on a database that holds a table and a history table TEI did not fill. Expectation, written first:
+a1 a hand-made history table with other columns: refused, unchanged. a2 the same with based-on: refused, unchanged.
+b1 a history table of the right shape, empty: refused with "no migration history", unchanged. b2 the same with based-on: applied.
+c a filled history table from before server_identity: recorded, no expectation."""
+import json,os,re,shutil,subprocess,sys,tempfile
+SRC=sys.argv[1]; BIN=dict(x.split("=") for x in sys.argv[2:]); n=0
+def psql(db,s):
+    r=subprocess.run(["psql","-h","127.0.0.1","-U","postgres","-d",db,"-v","ON_ERROR_STOP=1","-AtqX"],input=s,capture_output=True,text=True); assert r.returncode==0,r.stderr; return r.stdout.strip()
+def ws(core="sales_core"):
+    d=tempfile.mkdtemp(); u=core.replace("_","-")
+    def w(p,s): p=os.path.join(d,p); os.makedirs(os.path.dirname(p),exist_ok=True); open(p,"w").write(s)
+    w("tei.workspace.yaml","workspace: probe\nformatVersion: 1\nsources:\n  - plugins\n  - bundles\n  - semantic\n  - databases\n  - environments\n")
+    w(f"databases/{u}/database.tei",f"database {core} {{\n    kind relational\n    ownership managed-here\n    uses semantic s\n}}\n")
+    w("semantic/s/o.tei","namespace s\n\ndata O {\n    candidate-key K {\n        field s.o.id\n    }\n    attribute id type std.integer\n    attribute note type std.text\n}\n")
+    w(f"databases/{u}/persistence/o.tei",f"persist {core}.o {{\n    database {core}\n    semantic s.o\n    table public.o\n\n    column s.o.id -> id storage int64 required\n    column s.o.note -> note storage text optional\n\n    primary-key s.o.id\n}}\n")
+    w("environments/development/environment.tei",f"environment development {{\n    bundle tei.reference.providers ^1\n    database-instance {core}.dev {{\n        definition {core}\n        provider postgres\n    }}\n\n    resource secret database-credential -> development.{core}.migration_credential inject environment \"TEI_PROBE_CREDENTIAL\" refresh live\n}}\n")
+    for x in("plugins","bundles"): shutil.copytree(f"{SRC}/reference/workspace/{x}",f"{d}/{x}")
+    def hand(v,sql): w(f"databases/{u}/migrations/{v}/migration.tei",f"migration {v} {{\n    database {core}\n    recovery forward-fix\n\n    schema sql postgres {{\n        {sql}\n    }}\n}}\n")
+    return d,core,hand
+def dsn(db): return f"postgres://postgres:local_fixture_only@127.0.0.1:5432/{db}?sslmode=disable"
+STATE="select n.nspname,c.relname,c.relkind,(select string_agg(attname||':'||atttypid::regtype,',' order by attnum) from pg_attribute where attrelid=c.oid and attnum>0 and not attisdropped) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname not like 'pg_%' and n.nspname<>'information_schema' order by 1,2"
+def state(db):
+    s=psql(db,STATE)
+    for t in("o","tei_migration_history"):
+        if f"public|{t}|" in s: s+="\n"+psql(db,f"select * from public.{t} order by 1")
+    return s
+def run(b,db,w,v,*a):
+    d,core,_=w; before=state(db)
+    r=subprocess.run([b,"migration-apply","-workspace",d,"-version",v,"-instance",core+".dev","-apply",*a],capture_output=True,text=True,env={**os.environ,"TEI_PROBE_CREDENTIAL":dsn(db)})
+    try: m=(json.loads(r.stdout).get("error") or {}).get("message","")
+    except ValueError: m=r.stdout+r.stderr
+    same=state(db)==before
+    return ("applied" if r.returncode==0 else "REFUSED")+("" if same==(r.returncode!=0) else " BUT STATE IS WRONG")+(" | "+" ".join(m.split())[:330] if r.returncode else "")
+def plan(b,db,w,v):
+    d,core,_=w; a=d+"/actual.json"
+    r=subprocess.run([b,"db-introspect","-provider","postgres","-dsn",dsn(db),"-database",core,"-snapshot-out",a],capture_output=True,text=True); assert r.returncode==0,r.stderr
+    r=subprocess.run([b,"plan-migration","-workspace",d,"-database",core,"-provider","postgres","-actual",a,"-version",v,"-write-version"],capture_output=True,text=True)
+    return r.returncode,(r.stderr or r.stdout).strip()[-200:]
+OLD="CREATE TABLE public.o(id int8 PRIMARY KEY); INSERT INTO public.o VALUES(1);"; NEW="CREATE TABLE public.o(id int8 PRIMARY KEY, note text); INSERT INTO public.o VALUES(1,NULL);"
+ADD="CREATE TABLE public.extra (id bigint);"; UPD="UPDATE public.o SET note = 'x';"
+
+B=os.path.abspath(BIN["pr"]); bad=0
+def new(setup):
+    global n; n+=1; db=f"a{n}"; psql("postgres",f"CREATE DATABASE {db} TEMPLATE template0"); psql(db,setup); return db
+def line(db,w,database=None):
+    d,core,_=w; a=d+"/actual.json"
+    r=subprocess.run([B,"db-introspect","-provider","postgres","-dsn",dsn(db),"-database",core,"-snapshot-out",a],capture_output=True,text=True); assert r.returncode==0,r.stderr
+    r=subprocess.run([B,"migration-fingerprint","-workspace",d,"-database",database or core,"-actual",a],capture_output=True,text=True); return r.returncode,(r.stdout+r.stderr).strip()
+def write(w,v,based,body):
+    d,core,_=w; p=f"{d}/databases/{core.replace('_','-')}/migrations/{v}/migration.tei"; os.makedirs(os.path.dirname(p),exist_ok=True)
+    open(p,"w").write(f"migration {v} {{\n    database {core}\n    recovery forward-fix\n    {based}\n    {body}\n}}\n")
+
+
+DATA="data sql postgres {\n        UPDATE public.o SET note = 'x';\n    }"
+VIEW="schema sql postgres {\n        CREATE OR REPLACE VIEW public.v AS SELECT %d AS n;\n    }"
+V=lambda i:f"20261224_00{i}"
+
+def step(label,db,w,v,expect,text="",*a):
+    global bad; got=run(B,db,w,v,"-allow-destructive",v); ok=(not expect or got.startswith(expect)) and "STATE IS WRONG" not in got and text in got; bad+=not ok; print("  ","ok " if ok else "NG ",label,"=>",got[:330])
+FULL='CREATE TABLE public.tei_migration_history("database" text NOT NULL,"id" text NOT NULL,"state" text NOT NULL,"checksum" text NOT NULL DEFAULT %s,"applied_at" text NOT NULL DEFAULT %s,"tool" text NOT NULL,"description" text NOT NULL DEFAULT %s%s,PRIMARY KEY("database","id"));'
+def table(server): return FULL%("''","''","''",',"server_identity" text NOT NULL DEFAULT \'\'' if server else "")
+for k in BIN:
+    B=os.path.abspath(BIN[k]); print("##",k)
+    for name,sql,plain,text,based in(("a hand-made (id text)","CREATE TABLE public.tei_migration_history(id text);","REFUSED","","REFUSED"),("b right shape, empty",table(True),"REFUSED","no migration history","applied")):
+        db=new(NEW+sql); w=ws(); write(w,V(1),"",DATA); step(name+", no based-on",db,w,V(1),plain,text); c,l=line(db,w); assert c==0,l; write(w,V(1),l,DATA); step(name+", based-on",db,w,V(1),based)
+    db=new(NEW+table(False)+"INSERT INTO public.tei_migration_history(\"database\",id,state,checksum,tool) VALUES('sales_core','20261224_000','succeeded','x','native');"); w=ws(); write(w,V(1),"",DATA); step("c filled, before server_identity",db,w,V(1),"")
+print("\nNG:",bad); sys.exit(bool(bad))
