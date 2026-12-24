@@ -18,8 +18,32 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {path: review}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "d48c766d2be68410c8e53d9f1599cbc919f7e7c6", path: src}
+        with: {ref: "43ae7321351b10121940129df9a31a1c49b0f3c9", path: src}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: src/go.mod, cache-dependency-path: src/go.sum}
       - env: {PGPASSWORD: local_fixture_only}
         run: (cd src && go build -o ../tei-pr ./cmd/tei) && python3 review/checks/order.py src pr=tei-pr
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17.4-alpine
+        env: {POSTGRES_PASSWORD: local_fixture_only, POSTGRES_DB: tei_fixture}
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: "43ae7321351b10121940129df9a31a1c49b0f3c9"}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: {go-version-file: go.mod, cache-dependency-path: go.sum}
+      - env:
+          TEI_TEST_POSTGRES_DSN: postgres://postgres:local_fixture_only@localhost:5432/tei_fixture?sslmode=disable
+          TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
+        shell: bash {0}
+        run: |
+          test -z "$(gofmt -l cmd/tei internal/database/migration)" && go vet ./internal/database/migration ./cmd/tei
+          go test -p 1 -count=1 -v ./internal/database/migration > m.txt; a=$?
+          go test -p 1 -count=1 -v -run 'Migrat|Declar|Destructive|EmptyDatabase' ./cmd/tei > c.txt; b=$?
+          for f in m.txt c.txt; do echo "$f pass $(grep -c -- '--- PASS' $f) skip $(grep -c -- '--- SKIP' $f) fail $(grep -c -- '--- FAIL' $f)"; grep -E -- '--- (FAIL|SKIP)|_test.go:' $f | head -40; tail -2 $f; done
+          exit $((a+b))

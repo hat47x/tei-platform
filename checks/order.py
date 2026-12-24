@@ -1,5 +1,5 @@
-"""#7154, order of versions with migration-apply -version. Records what the current main does; "A" is what proposal A
-(history empty -> only the first version, by name) would answer for the same step. No expectation is asserted except that a refusal changes nothing."""
+"""#7154 proposal C, expectation written first: a version with neither parent nor based-on is refused when a version named before it is not applied
+or one named after it is; a refusal changes nothing; every other version behaves as before."""
 import json,os,re,shutil,subprocess,sys,tempfile
 SRC=sys.argv[1]; BIN=dict(x.split("=") for x in sys.argv[2:]); n=0
 def psql(db,s):
@@ -48,27 +48,26 @@ def write(w,v,based,body):
     d,core,_=w; p=f"{d}/databases/{core.replace('_','-')}/migrations/{v}/migration.tei"; os.makedirs(os.path.dirname(p),exist_ok=True)
     open(p,"w").write(f"migration {v} {{\n    database {core}\n    recovery forward-fix\n    {based}\n    {body}\n}}\n")
 
-def names(w): d,core,_=w; return sorted(os.listdir(f"{d}/databases/{core.replace('_','-')}/migrations"))
-def step(label,db,w,v,first=None):
-    has=psql(db,"select to_regclass('public.tei_migration_history') is not null")=="t"
-    empty=not has or psql(db,f"select count(*) from public.tei_migration_history where database='{w[1]}'")=="0"
-    a="refuse" if empty and names(w)[0]!=v else "allow"
-    global bad; got=run(B,db,w,v,"-allow-destructive",v); bad+="STATE IS WRONG" in got; print(f"   {label} [{v}] main={got[:210]} || A={a}")
+
 DATA="data sql postgres {\n        UPDATE public.o SET note = 'x';\n    }"
 VIEW="schema sql postgres {\n        CREATE OR REPLACE VIEW public.v AS SELECT %d AS n;\n    }"
-def val(db): return psql(db,"select n from public.v")
-print("## 1 two versions by hand, no parent: in order, then reversed")
-for order in(("20261224_001","20261224_002"),("20261224_002","20261224_001")):
-    db=new(""); w=ws(); write(w,"20261224_001","",VIEW%1); write(w,"20261224_002","",VIEW%2)
-    for v in order: step("",db,w,v)
-    print("   final value",val(db))
-print("## 2 the later one names its parent"); db=new(""); w=ws(); write(w,"20261224_001","",VIEW%1); write(w,"20261224_002","parent 20261224_001",VIEW%2); step("",db,w,"20261224_002"); step("",db,w,"20261224_001"); step("",db,w,"20261224_002"); print("   final value",val(db))
-print("## 3 a gap when history is not empty"); db=new(""); w=ws()
-for i in(1,2,3): write(w,f"20261224_00{i}","",VIEW%i)
-for v in("20261224_001","20261224_003","20261224_002"): step("",db,w,v)
-print("   final value",val(db))
-print("## 4 empty database, the Workspace ships an older version, the new first version is planned (the documented flow)"); db=new(""); w=ws(); write(w,"20261224_001","",VIEW%1)
-print("   plan",plan(B,db,w,"20261224_002")[0]); src=open(f"{w[0]}/databases/sales-core/migrations/20261224_002/migration.tei").read(); print("   planned version has parent:", "parent" in src, "based-on:", "based-on" in src); step("",db,w,"20261224_002")
-print("## 5 existing database, an older version is declared, first version by hand with the observed line (#9402)"); db=new(NEW); w=ws(); write(w,"20261224_001","",VIEW%1); write(w,"20261224_002","",DATA); c,l=line(db,w); assert c==0,l; write(w,"20261224_002",l,DATA); step("",db,w,"20261224_002")
-print("## 6 two planned versions, the later one first"); db=new(""); w=ws(); plan(B,db,w,"20261224_001"); step("",db,w,"20261224_001"); psql(db,"ALTER TABLE public.o DROP COLUMN note"); print("   plan",plan(B,db,w,"20261224_002")[0]); db2=new(""); step("on another empty database",db2,w,"20261224_002")
-print("\nstate wrong:",bad); sys.exit(bool(bad))
+V=lambda i:f"20261224_00{i}"
+def step(label,db,w,v,expect,text=""):
+    global bad; got=run(B,db,w,v,"-allow-destructive",v); ok=got.startswith(expect) and "STATE IS WRONG" not in got and text in got; bad+=not ok; print("  ","ok " if ok else "NG ",label,v,"=>",got[:420])
+def three(*lines):
+    w=ws()
+    for i,l in enumerate(lines,1): write(w,V(i),l,VIEW%i)
+    return w
+BEFORE="comes before it in text order"; AFTER="comes after it in text order"
+print("## 1 by hand, in order, then reversed")
+db=new(""); w=three("",""); step("",db,w,V(1),"applied"); step("",db,w,V(2),"applied")
+db=new(""); step("reversed",db,w,V(2),"REFUSED",BEFORE); step("",db,w,V(1),"applied"); step("",db,w,V(2),"applied"); assert psql(db,"select n from public.v")=="2"
+print("## 2 parent"); db=new(""); w=three("","parent "+V(1)); step("",db,w,V(2),"REFUSED","requires parent"); step("",db,w,V(1),"applied"); step("",db,w,V(2),"applied")
+print("## 3 gap"); db=new(""); w=three("","",""); step("",db,w,V(1),"applied"); step("",db,w,V(3),"REFUSED",BEFORE); step("",db,w,V(2),"applied"); step("",db,w,V(3),"applied"); assert psql(db,"select n from public.v")=="3"
+print("## 3b the later one names an older parent, then the skipped one"); db=new(""); w=three("","","parent "+V(1)); step("",db,w,V(1),"applied"); step("still skips",db,w,V(3),"applied"); step("would go back",db,w,V(2),"REFUSED",AFTER); assert psql(db,"select n from public.v")=="3"
+print("## 4 documented flow: an older version stays, the first version is planned"); db=new(""); w=three(""); c=plan(B,db,w,V(2)); assert c[0]==0,c; step("",db,w,V(2),"applied")
+print("## 5 existing database, observed line; then the next by hand"); db=new(NEW); w=three(""); write(w,V(2),"",DATA); c,l=line(db,w); assert c==0,l; write(w,V(2),l,DATA); step("",db,w,V(2),"applied")
+write(w,V(3),"",VIEW%3); step("no line",db,w,V(3),"REFUSED",BEFORE); write(w,V(3),"parent "+V(2),VIEW%3); step("with parent",db,w,V(3),"applied")
+print("## 6 existing database without history: the earlier message stays first"); db=new(NEW); w=three("",""); step("",db,w,V(2),"REFUSED","no migration history")
+print("## 7 versions of another definition do not count"); db=new(""); w=three("",""); step("",db,w,V(1),"applied"); o=ws("other_core"); write(o,V(2),"",VIEW%9); c,l=line(db,o); assert c==0,l; write(o,V(2),l,"schema sql postgres {\n        CREATE TABLE public.other (id bigint);\n    }"); step("other definition",db,o,V(2),"applied"); step("own next",db,w,V(2),"applied")
+print("\nNG:",bad); sys.exit(bool(bad))
