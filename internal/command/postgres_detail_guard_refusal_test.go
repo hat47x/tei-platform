@@ -2,7 +2,6 @@ package command
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 
@@ -24,12 +23,6 @@ func TestPostgresExecutorRefusesADetailGuardItCannotCompare(t *testing.T) {
 		// Without the guard this bare world still fails, for another reason.
 		if err == nil || strings.Contains(err.Error(), `detailGuard "digest"`) != refused {
 			t.Errorf("guard %q: err=%v, want refused for the guard=%v", guard, err, refused)
-		}
-		// The declaration cannot be carried out, so the Invoker reports it as not
-		// worth resending.
-		var config *saveunit.ConfigError
-		if errors.As(err, &config) != refused {
-			t.Errorf("guard %q: err=%v, want a ConfigError=%v", guard, err, refused)
 		}
 	}
 }

@@ -749,7 +749,11 @@ func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail
 			Precision: column.Precision,
 			Scale:     column.Scale,
 		})
-		if column.Storage == persistence.StorageDecimal {
+		// On PostgreSQL a text column is read as text too, so a char(n) loses its
+		// padding here as it does in the generic save unit's digest.
+		text := c.Dialect.PlaceholderStyle() == sqlgen.PlaceholderPositionalDollar &&
+			(column.Storage == persistence.StorageVarchar || column.Storage == persistence.StorageText)
+		if column.Storage == persistence.StorageDecimal || text {
 			selects = append(selects, column.Column+"::text")
 			continue
 		}

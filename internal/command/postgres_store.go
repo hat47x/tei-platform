@@ -70,13 +70,18 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	if capability.Effect == nil {
 		return Result{}, fmt.Errorf("capability %s declares no effect", request.Capability)
 	}
-	if capability.DetailGuard != "" {
-		// Request has no field for the digest the caller read, so the declared
-		// comparison cannot happen; saving anyway would drop the guard silently.
-		return Result{}, &saveunit.ConfigError{
-			Code:    "SAVE_DETAIL_DIGEST_UNSUPPORTED",
-			Message: fmt.Sprintf("capability %s declares detailGuard %q, which requires comparing a detail-set digest; the PostgreSQL executor cannot receive one", request.Capability, capability.DetailGuard),
-		}
+	// A guard the call cannot satisfy is refused; saving would drop it silently.
+	guarded := capability.DetailGuard != ""
+	switch {
+	case guarded && request.DetailDigest == "":
+		return Result{}, invalidExpectedInput("capability %s declares detailGuard %q, which requires comparing a detail-set digest, but the request states none", request.Capability, capability.DetailGuard)
+	case guarded && (capability.Effect.Kind != semantic.DataEffectUpdate || len(request.Rows) != 0):
+		return Result{}, saveunit.DetailDigestUnsupported(fmt.Sprintf("capability %s declares detailGuard %q; the PostgreSQL executor compares it only for an update of the header alone", request.Capability, capability.DetailGuard))
+	case guarded && e.Saver != nil:
+		// The comparison needs this executor's own READ COMMITTED transaction.
+		return Result{}, saveunit.DetailDigestUnsupported("detailGuard is not supported with a separately configured saveunit.Saver; use the executor's PostgreSQL store")
+	case !guarded && request.DetailDigest != "":
+		return Result{}, invalidExpectedInput("capability %s declares no detailGuard, so the stated detail-set digest would not be compared", request.Capability)
 	}
 	if (len(e.ScopeValues) != 0 || e.ConfirmInTransaction != nil) && e.Saver != nil {
 		// Scope values are enforced by the executor's own PostgreSQL save path.
@@ -163,11 +168,24 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 		}
 	}
 
+	begin := e.Store.UnitOfWork
+	if guarded {
+		relation, err := guardedDetailRelation(e.World, capability.Effect.Data)
+		if err != nil {
+			return Result{}, saveunit.DetailDigestUnsupported(err.Error())
+		}
+		change.Relations = append(change.Relations, saveunit.RelationChange{
+			Relation: relation.ID, Target: relation.Target, Kind: saveunit.ChangeKindUpdate,
+			ExpectedDetailDigest: request.DetailDigest,
+		})
+		begin = e.Store.ReadCommittedUnitOfWork
+	}
+	unitOfWork := begin()
+
 	saver := e.Saver
 	if saver == nil {
-		unitOfWork := e.Store.UnitOfWork()
 		if e.ConfirmInTransaction != nil {
-			unitOfWork = e.Store.UnitOfWork(markRefusal(e.ConfirmInTransaction, request))
+			unitOfWork = begin(markRefusal(e.ConfirmInTransaction, request))
 		}
 		saver = saveunit.NewSaver(
 			saveunit.WithStore(e.Store),
@@ -211,6 +229,17 @@ func findCapability(world ir.World, id core.CanonicalID) *semantic.Capability {
 		}
 	}
 	return nil
+}
+
+func guardedDetailRelation(world ir.World, header core.CanonicalID) (semantic.Relation, error) {
+	for _, namespace := range world.Semantics {
+		for _, data := range namespace.Data {
+			if data.ID == header {
+				return semantic.GuardedDetailRelation(data)
+			}
+		}
+	}
+	return semantic.Relation{}, fmt.Errorf("%s is not declared, so its detail set cannot be compared", header)
 }
 
 // candidateKeyValues turns the create's values into the map the candidate-key
