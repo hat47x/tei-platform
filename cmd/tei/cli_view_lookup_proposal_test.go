@@ -195,6 +195,16 @@ func TestLookupProposalSelectsTheLookupByItsKey(t *testing.T) {
 			}
 		}
 	}
+	// Two lookups over the same key both answer on a page; neither contains the other.
+	twin := world.Applications[0].Patterns[len(world.Applications[0].Patterns)-1]
+	twin.ID, twin.Relation = "sale_entry.twin_reference", "sale.order.customer"
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, twin)
+	for page, want := range map[bool]int{true: 2, false: 0} {
+		selected, err := selectedLookups(world, "sale_entry", []core.CanonicalID{"sale_entry.customer_reference", twin.ID}, map[string]string{"sale.order.customer_id": "C-1"}, page)
+		if len(selected) != want || (err == nil) != page {
+			t.Errorf("same key page=%v: got %v err=%v", page, selected, err)
+		}
+	}
 }
 
 // payerLookupFixture adds a second lookup with an output of its own: the payer,
@@ -341,6 +351,7 @@ func TestEntryPageInitialValuesComeLast(t *testing.T) {
 		"typed":            {1, []lookupProposalItem{phone}, map[string]string{"sale.order.ship_address": "港区", "sale.order.ship_phone": "090"}, "港区", "090"},
 		"emptied":          {1, []lookupProposalItem{phone}, map[string]string{"sale.order.ship_address": ""}, "", ""},
 		"no such customer": {0, nil, nil, "店頭", ""},
+		"one row missing":  {0, []lookupProposalItem{phone}, nil, "店頭", ""},
 	} {
 		var page bytes.Buffer
 		proposal := lookupProposal{Application: "sale_entry", Pattern: "sale_entry.order_record", RowCount: c.rows, Items: c.items}
@@ -351,6 +362,10 @@ func TestEntryPageInitialValuesComeLast(t *testing.T) {
 			if !strings.Contains(page.String(), `name="sale.order.`+name+`" type="text" value="`+want+`"`) {
 				t.Errorf("%s: %s is not %q in %s", label, name, want, page.String())
 			}
+		}
+		// No row at all, and no row for one of several lookups, are told apart.
+		if none, some := strings.Contains(page.String(), "選んだキーの行がないため"), strings.Contains(page.String(), "選んだキーの行がない参照があります"); none != (c.rows == 0 && c.items == nil) || some != (c.rows == 0 && c.items != nil) {
+			t.Errorf("%s: wrong note in %s", label, page.String())
 		}
 	}
 }
