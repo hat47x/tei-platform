@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"tei/internal/command"
 	"tei/internal/core"
+	"tei/internal/failure"
 	"tei/internal/operations"
 	"tei/internal/saveunit"
 )
@@ -328,29 +330,41 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 
 // invocationAnswer says what an Invoker result means to the caller.
 func invocationAnswer(err error) (int, DeclaredUpdateAnswer) {
+	code, message, _ := command.ReportedFailure(err)
 	var conflict *saveunit.ExpectedStateConflict
 	switch {
 	case err == nil:
 		return http.StatusOK, DeclaredUpdateAnswer{Status: "applied"}
 	case command.EffectMayBeUnknown(err):
 		return http.StatusBadGateway, DeclaredUpdateAnswer{Status: "unknown", Code: "COMMAND_EFFECT_UNKNOWN", Message: "the change may have been applied; read the row before deciding, do not resend"}
-	case errors.As(err, &conflict):
+	// An Executor that wraps the save may have written before the conflict, and
+	// the Invoker does not report that as a conflict.
+	case code == "COMMAND_RESOURCE_CONFLICT" && errors.As(err, &conflict):
 		return http.StatusConflict, DeclaredUpdateAnswer{Status: "rejected", Code: conflict.FailureCode(), Conflict: conflictKind(conflict)}
-	}
-	code, message, _ := command.ReportedFailure(err)
-	status := http.StatusBadRequest
-	if code == "COMMAND_UNAUTHORIZED" {
-		// The authorizer's reason names the rule's action and resource, so
-		// it is not repeated to the caller.
-		status, message = http.StatusForbidden, "the subject is not authorized for this target"
-		if errors.Is(err, ErrTargetPermissionUnavailable) {
+	default:
+		status := http.StatusBadRequest
+		if code == "COMMAND_UNAUTHORIZED" {
+			// The authorizer's reason names the rule's action and resource, so
+			// it is not repeated to the caller.
+			status, message = http.StatusForbidden, "the subject is not authorized for this target"
+		}
+		// These two codes come only from before a write: an Executor's own are
+		// reported as COMMAND_EXECUTION_FAILED.
+		if (code == "COMMAND_UNAUTHORIZED" || code == "COMMAND_TRANSACTION_BEGIN_FAILED") && errors.Is(err, ErrTargetPermissionUnavailable) {
 			status, code, message = http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "the target permission could not be determined"
 		}
+		if code == "" {
+			code, status = "COMMAND_FAILED", http.StatusInternalServerError
+		}
+		// A technical failure and a save's own error carry the driver's text: the
+		// connection, a constraint, a trigger's message. That belongs in the log.
+		var save *saveunit.SaveError
+		if code != "TARGET_PERMISSION_UNAVAILABLE" && (errors.As(err, &save) || !failure.IsBusinessRejection(err)) {
+			log.Printf("declared update failed: %v", err)
+			message = "the request failed; the Host's log has the reason"
+		}
+		return status, DeclaredUpdateAnswer{Status: "rejected", Code: code, Message: message}
 	}
-	if code == "" {
-		code, message, status = "COMMAND_FAILED", err.Error(), http.StatusInternalServerError
-	}
-	return status, DeclaredUpdateAnswer{Status: "rejected", Code: code, Message: message}
 }
 
 // RowVersionStale compares two row versions as the UPDATE does, so "01" is 1. A
