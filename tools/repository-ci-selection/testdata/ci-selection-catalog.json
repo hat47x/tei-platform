@@ -753,6 +753,21 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestADetailSaveAdvancesTheDeclaredVersions$|^TestASingleRowWriteOwnsTheDeclaredVersion$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$",
+      "tests": [
+        "TestADetailSaveAdvancesTheDeclaredVersions",
+        "TestASingleRowWriteOwnsTheDeclaredVersion",
+        "TestConcurrentDigestSavesIncludeAnEmptyReplacement",
+        "TestConcurrentDigestSavesOnDifferentParentsBothApply",
+        "TestConcurrentDigestSavesSerializeOnTheParentRow",
+        "TestConcurrentExpectedStateUpdatesSerializeOnOneRow",
+        "TestTheAdapterWritesAgainstRealPostgres",
+        "TestTheReferenceCreatePathRunsAgainstRealPostgres"
+      ],
+      "package": "internal/standardadapter"
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
       "pattern": "^TestAGuardRefusalNeverOpensTheTransaction$|^TestARequiredObserverFailureKeepsTheCommittedRow$|^TestTheConcernChainCommitsOnRealPostgreSQL$|^TestTheConcernChainRollsBackWhenTheOperationFails$|^TestWithoutADeclaredBoundaryTheOperationIsRefused$",
       "tests": [
         "TestAGuardRefusalNeverOpensTheTransaction",
@@ -909,19 +924,6 @@
         "TestPostgresDataExecutorAgainstIsolatedPostgres"
       ],
       "package": "internal/command"
-    },
-    {
-      "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$",
-      "tests": [
-        "TestConcurrentDigestSavesIncludeAnEmptyReplacement",
-        "TestConcurrentDigestSavesOnDifferentParentsBothApply",
-        "TestConcurrentDigestSavesSerializeOnTheParentRow",
-        "TestConcurrentExpectedStateUpdatesSerializeOnOneRow",
-        "TestTheAdapterWritesAgainstRealPostgres",
-        "TestTheReferenceCreatePathRunsAgainstRealPostgres"
-      ],
-      "package": "internal/standardadapter"
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
@@ -1645,6 +1647,7 @@
       "TestADateOperatorIsDecidedFromTheReferenceCalendarDayColumn",
       "TestADayRuleDecidesRealPostgresRows",
       "TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether",
+      "TestADetailSaveAdvancesTheDeclaredVersions",
       "TestADuplicatePersistenceMappingIsRefusedBeforeTheCoverageIsQualified",
       "TestADuplicateRelationStorageDeclarationIsRefusedBeforeTheCoverage",
       "TestADuplicateSQLRealizationIsRefusedAtLoad",
@@ -1704,6 +1707,7 @@
       "TestARowScopedTypedAbsentMappingDecidesRealPostgresRows",
       "TestARowScopedTypedTextRuleDecidesRealPostgresRows",
       "TestASecondRelationStorageBlockIsRefusedAtLoad",
+      "TestASingleRowWriteOwnsTheDeclaredVersion",
       "TestAStorageEntryWithNoComponentsIsRefusedAtParse",
       "TestATextAndTruthAbsentMappingDecidesRealPostgresRows",
       "TestATextAndTruthRowScopedAbsentMappingDecidesRealPostgresRows",
