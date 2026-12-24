@@ -226,7 +226,7 @@ func DeriveDeclaredUpdate(world ir.World, applicationID, operationID core.Canoni
 			propertyAttributes[name] = core.CanonicalID(property.Attribute)
 		}
 	}
-	routeBindings := updateCommandInputBindings(world, op.Binding, routeBasis(op.Basis, op.OverriddenBy))
+	routeBindings := updateCommandInputBindings(world, applicationID, op.Binding, routeBasis(op.Basis, op.OverriddenBy))
 	for _, inputs := range [][]application.CommandInputBinding{bindings, routeBindings} {
 		if err := validateUpdateCapabilityInputs(world, operationID, op.Binding, inputs, out, propertyAttributes); err != nil {
 			return DeclaredUpdate{}, err

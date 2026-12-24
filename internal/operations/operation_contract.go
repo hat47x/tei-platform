@@ -354,6 +354,9 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 		}
 	}
 	if operation.Kind == "update" {
+		if err := refuseAmbiguousUpdate(world, applicationID, operation); err != nil {
+			return OperationContract{}, err
+		}
 		out.UpdateScope = updateScopeFor(world, applicationID, data, mapping)
 		fixedTransition := core.CanonicalID("")
 		if operation.Transition != nil {
@@ -431,7 +434,7 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 	// The attribute facets are derived last: editability reads the update scope,
 	// which is already stated above, so the facet and the scope cannot disagree.
 	out.AttributeContract = attributeContractFor(world, out, data)
-	out.Execution = operationExecutionFor(world, operation)
+	out.Execution = operationExecutionFor(world, applicationID, operation)
 	return out, nil
 }
 
