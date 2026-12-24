@@ -598,9 +598,10 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestABlankPaddedDetailKeyFindsItsStoredRow$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$",
+      "pattern": "^TestABlankPaddedDetailKeyFindsItsStoredRow$|^TestAMomentDigestsTheSameAcrossProvidersAndSessions$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$",
       "tests": [
         "TestABlankPaddedDetailKeyFindsItsStoredRow",
+        "TestAMomentDigestsTheSameAcrossProvidersAndSessions",
         "TestConcurrentDigestSavesIncludeAnEmptyReplacement",
         "TestConcurrentDigestSavesOnDifferentParentsBothApply",
         "TestConcurrentDigestSavesSerializeOnTheParentRow",
@@ -733,7 +734,7 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath$|^TestAnExtraPhysicalColumnDoesNotReachTheDigest$|^TestHeaderOnlyUpdateComparesTheLinesThatWereShown$|^TestPostgresRecordsAConfirmedResult$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestShownDigestLeftOutIsNotRefusedByTheSaveUnit$|^TestShownEmptySet$|^TestShownLineValuesByType$|^TestShownLinesAndAnAttachUnderAForeignKey$|^TestShownLinesAndDigestMustComeFromOneSnapshot$|^TestShownLinesGuardAHeaderWithoutAVersion$|^TestShownReadCannotTakeTheHeaderLock$|^TestTheDetailDigestRefusesAParentThatDoesNotExist$|^TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$|^TestTheStudioReadAndTheSaveunitWriteAgreeOnTheSameDetailSet$",
+      "pattern": "^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath$|^TestAnExtraPhysicalColumnDoesNotReachTheDigest$|^TestHeaderOnlyUpdateComparesTheLinesThatWereShown$|^TestPostgresRecordsAConfirmedResult$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestShownDigestLeftOutIsNotRefusedByTheSaveUnit$|^TestShownEmptySet$|^TestShownLineValuesByType$|^TestShownLinesAndAnAttachUnderAForeignKey$|^TestShownLinesAndDigestMustComeFromOneSnapshot$|^TestShownLinesGuardAHeaderWithoutAVersion$|^TestShownReadCannotTakeTheHeaderLock$|^TestTheDetailDigestRefusesAParentThatDoesNotExist$|^TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize$|^TestTheExactTextCastIsWhatTheCanonicalFormTakes$|^TestTheGenericStoreDigestsADateAndJSONDetailAttribute$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$|^TestTheStudioReadAndTheSaveunitWriteAgreeOnTheSameDetailSet$",
       "tests": [
         "TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute",
         "TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown",
@@ -751,6 +752,8 @@
         "TestShownReadCannotTakeTheHeaderLock",
         "TestTheDetailDigestRefusesAParentThatDoesNotExist",
         "TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize",
+        "TestTheExactTextCastIsWhatTheCanonicalFormTakes",
+        "TestTheGenericStoreDigestsADateAndJSONDetailAttribute",
         "TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage",
         "TestTheStudioReadAndTheSaveunitWriteAgreeOnTheSameDetailSet"
       ],
@@ -1870,6 +1873,7 @@
       "TestAMissingPersistenceMappingIsRefusedBeforeTheCoverageIsQualified",
       "TestAMissingSQLRealizationStopsTheReadAtExecution",
       "TestAMissingStorageDeclarationIsUnestablished",
+      "TestAMomentDigestsTheSameAcrossProvidersAndSessions",
       "TestANoOverlapRuleIsDecidedFromRealPostgresRows",
       "TestANoOverlapRuleIsDecidedFromRealPostgresRows/the_second_period_starts_after_the_first_ends",
       "TestANoOverlapRuleIsDecidedFromRealPostgresRows/the_second_period_starts_the_day_after_the_first_ends",
@@ -2271,6 +2275,7 @@
       "TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry",
       "TestTheDetailDigestRefusesAParentThatDoesNotExist",
       "TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize",
+      "TestTheExactTextCastIsWhatTheCanonicalFormTakes",
       "TestTheFixedCandidateFixtureAnswersRealPostgresRows",
       "TestTheGeneratedAppFromAnOlderWorkspaceIsRefusedByTheHost",
       "TestTheGeneratedAppSavesTheDeclaredLineThroughTheHostSession",
@@ -2293,6 +2298,7 @@
       "TestTheGeneratedIdentityKeyAndVersionDriveTheExistingCommandPrecondition",
       "TestTheGeneratedSaveRouteNeedsAHostAndNeverResends",
       "TestTheGeneratedScreenNamesEachRowByItsKey",
+      "TestTheGenericStoreDigestsADateAndJSONDetailAttribute",
       "TestTheListScreenShowsItsSettingsDerivedDefaultAndKeepsExplicitFrom",
       "TestTheMigrationRoleFromObservationToAppliedDeclaration",
       "TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget",

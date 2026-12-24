@@ -22,7 +22,6 @@ export const CONTROL_KINDS = Object.freeze([
   "text",
   "number",
   "date",
-  "datetime-local",
   "time",
   "checkbox",
   "detail-set",
