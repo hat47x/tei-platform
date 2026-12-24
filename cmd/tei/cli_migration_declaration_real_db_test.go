@@ -223,10 +223,11 @@ func TestTheMigrationRoleFromObservationToAppliedDeclaration(t *testing.T) {
 		t.Fatalf("unexpected order rows or version history: %v", err)
 	}
 
-	// An existing database that already matches the declaration: plan-migration has
-	// no statement to write, so a data correction written by hand is its first
-	// version. It runs only with the observation it was written for.
-	if _, err := db.Exec("DROP TABLE public.tei_migration_history"); err != nil {
+	// An existing database that already matches the declaration, beside a table no
+	// mapping names: plan-migration has no statement to write, so a data correction
+	// written by hand is its first version. It runs only with the observation it
+	// was written for.
+	if _, err := db.Exec("DROP TABLE public.tei_migration_history; CREATE TABLE public.undeclared (id int4)"); err != nil {
 		t.Fatal(err)
 	}
 	if err := exec.Command(cli, "db-introspect", "-provider", "postgres", "-dsn", dsn, "-database", "sales_core", "-snapshot-out", after).Run(); err != nil {
