@@ -36,12 +36,14 @@ import (
 	"errors"
 	"fmt"
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"slices"
 	"strings"
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
 	"tei/internal/database/sqlgen"
 	postgresdialect "tei/internal/database/sqlgen/postgres"
+	"tei/internal/failure"
 	"tei/internal/ir"
 	"tei/internal/operations"
 	"tei/internal/semantic"
@@ -347,6 +349,10 @@ func (a *Adapter) mappingFor(data core.CanonicalID) (persistence.Mapping, error)
 // input actually carries, in mapping order, so the statement does not depend on
 // map iteration order.
 func (a *Adapter) create(ctx context.Context, declaration semantic.Capability, mapping persistence.Mapping, values map[string]any, words Outcomes) (capabilityinvoke.BusinessResult, error) {
+	// A row inserted under a key this adapter cannot address would be written under a different identity (#8563).
+	if err := requirePrimaryKeyIdentity(a.World, mapping); err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
 	columns := make([]string, 0, len(mapping.Columns))
 	args := make([]string, 0, len(mapping.Columns))
 	bound := make(map[string]any, len(mapping.Columns))
@@ -421,6 +427,11 @@ func (a *Adapter) create(ctx context.Context, declaration semantic.Capability, m
 // refuses to express. So when no scope is derived this adapter refuses the update
 // instead of inferring one from the input.
 func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, mapping persistence.Mapping, values map[string]any, words Outcomes) (capabilityinvoke.BusinessResult, error) {
+	// Before the scope: an ambiguous key derives no update operation, and "no
+	// scope" would hide that reason.
+	if err := requirePrimaryKeyIdentity(a.World, mapping); err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
 	scope, err := a.updateScopeForCapability(declaration.ID)
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
@@ -579,6 +590,47 @@ func scopeAttributesText(attributes []core.CanonicalID) string {
 		names = append(names, string(attribute))
 	}
 	return strings.Join(names, ", ")
+}
+
+// UnsupportedKeyError refuses a write whose identifying key this adapter cannot
+// execute. It only addresses a row by the physical primary key, and replacing
+// the contract's key with that would write under a different identity (#8563).
+type UnsupportedKeyError struct{ Message string }
+
+func (e *UnsupportedKeyError) Error() string                  { return e.FailureCode() + ": " + e.Message }
+func (e *UnsupportedKeyError) FailureCode() string            { return "unsupported" }
+func (e *UnsupportedKeyError) FailureMessage() string         { return e.Message }
+func (e *UnsupportedKeyError) FailureCause() error            { return nil }
+func (e *UnsupportedKeyError) Kind() failure.Kind             { return failure.BusinessRejection }
+func (e *UnsupportedKeyError) Retryable() failure.RetryPolicy { return failure.NotRetryable }
+func (e *UnsupportedKeyError) HasEffectUnknown() bool         { return false }
+
+var _ failure.Failure = (*UnsupportedKeyError)(nil)
+
+// requirePrimaryKeyIdentity refuses a mapping whose contract key
+// (operations.RecordKey) is not its physical primary key.
+func requirePrimaryKeyIdentity(world ir.World, mapping persistence.Mapping) error {
+	data := semantic.Data{ID: mapping.SemanticData}
+	for _, namespace := range world.Semantics {
+		for _, candidate := range namespace.Data {
+			if candidate.ID == mapping.SemanticData {
+				data = candidate
+			}
+		}
+	}
+	key, err := operations.RecordKey(data, mapping)
+	if err != nil {
+		return &UnsupportedKeyError{Message: err.Error()}
+	}
+	primary := slices.Clone(mapping.PrimaryKey)
+	slices.Sort(key)
+	slices.Sort(primary)
+	if !slices.Equal(key, primary) {
+		return &UnsupportedKeyError{Message: fmt.Sprintf(
+			"%s is identified by (%s), which is not the primary key (%s) of mapping %s",
+			data.ID, joinIDs(key), joinIDs(primary), mapping.ID)}
+	}
+	return nil
 }
 
 // keyConditions builds the WHERE clause from the mapping's primary key.
