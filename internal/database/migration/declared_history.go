@@ -31,12 +31,6 @@ const historyTableDDL = `CREATE TABLE IF NOT EXISTS public.` + MigrationHistoryT
 	PRIMARY KEY ("database", "id")
 )`
 
-// historyTableAddServerIdentity adds the column to a table an earlier TEI
-// created. A database that already holds history keeps it, and the column
-// starts empty for rows written before the identity was recorded.
-const historyTableAddServerIdentity = `ALTER TABLE public.` + MigrationHistoryTable + `
-	ADD COLUMN IF NOT EXISTS "server_identity" text NOT NULL DEFAULT ''`
-
 // historyQueryer is the query surface reading the history needs. A connection
 // and a transaction both carry it: the fast-path read runs on the connection,
 // and the authoritative read runs inside the locked transaction (ADR-0049,
@@ -92,11 +86,17 @@ func ReadHistoryFromDatabase(ctx context.Context, db historyQueryer, database co
 // transaction the caller owns. A failed apply therefore leaves no table
 // behind, which keeps "TEI has applied something here" honest.
 func EnsureHistoryTable(ctx context.Context, tx *sql.Tx) error {
+	// CREATE TABLE IF NOT EXISTS needs CREATE on the schema even when the table exists.
+	var present *string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT to_regclass($1)::text`, "public."+MigrationHistoryTable).Scan(&present); err != nil {
+		return fmt.Errorf("read whether the migration history table exists: %w", err)
+	}
+	if present != nil {
+		return nil
+	}
 	if _, err := tx.ExecContext(ctx, historyTableDDL); err != nil {
 		return fmt.Errorf("create the migration history table: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, historyTableAddServerIdentity); err != nil {
-		return fmt.Errorf("add the server identity column to the migration history table: %w", err)
 	}
 	return nil
 }
