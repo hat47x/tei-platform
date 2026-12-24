@@ -131,11 +131,11 @@ func TestARefusedMomentNamesTheReason(t *testing.T) {
 // a year that only becomes 0001 after the UTC conversion.
 func TestMomentRefusesRoundingAndOutOfRangeInput(t *testing.T) {
 	refused := map[string]any{
-		"time.Time with 100ns":  time.Date(2026, 11, 30, 12, 0, 0, 100, time.UTC),
-		"comma fraction":        "2026-11-30T12:00:00,0000001Z",
-		"offset +24:00":         "2026-11-30T12:00:00+24:00",
-		"offset minute 60":      "2026-11-30T12:00:00+00:60",
-		"input year 0000":       "0000-12-31T23:00:00-02:00",
+		"time.Time with 100ns": time.Date(2026, 11, 30, 12, 0, 0, 100, time.UTC),
+		"comma fraction":       "2026-11-30T12:00:00,0000001Z",
+		"offset +24:00":        "2026-11-30T12:00:00+24:00",
+		"offset minute 60":     "2026-11-30T12:00:00+00:60",
+		"input year 0000":      "0000-12-31T23:00:00-02:00",
 	}
 	for name, raw := range refused {
 		if _, err := CanonicalValue(momentColumn(), raw); err == nil {
