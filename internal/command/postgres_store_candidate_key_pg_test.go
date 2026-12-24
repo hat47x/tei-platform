@@ -47,11 +47,8 @@ func candidateKeyExecutorWorld() ir.World {
 					{ID: "orders.order.code", Symbol: "code", TypeRef: "std.identifier", Required: true},
 				},
 				CandidateKeys: []semantic.CandidateKey{
-					// The first candidate key addresses the row (keyAttributesFor
-					// prefers it over the primary key), so it is the identity.
-					{ID: "orders.order.by_id", Symbol: "by_id", Attributes: []core.CanonicalID{"orders.order.order_id"}},
-					// The second is a business uniqueness claim that the table
-					// does not enforce.
+					// The only candidate key, so it identifies the row (#8563).
+					// The table does not enforce it.
 					{ID: "orders.order.by_code", Symbol: "by_code", Attributes: []core.CanonicalID{"orders.order.code"}},
 				},
 			}},
@@ -183,6 +180,18 @@ func TestThePostgresExecutorRefusesADuplicateCandidateKey(t *testing.T) {
 	}
 	if _, err := executor.Execute(ctx, distinct); err != nil {
 		t.Fatalf("a distinct candidate key was refused: %v", err)
+	}
+
+	// The key is carried as attribute and value, so delimiters in the value are
+	// only value text: the same row is written and read back.
+	delimited := distinct
+	delimited.Inputs = map[string]string{"orderId": "4", "code": `C/3=code="x"`}
+	if _, err := executor.Execute(ctx, delimited); err != nil {
+		t.Fatalf("a key value holding delimiters was refused: %v", err)
+	}
+	var stored string
+	if err := db.QueryRowContext(ctx, `select code from public.pg_ck_orders where order_id = 4`).Scan(&stored); err != nil || stored != `C/3=code="x"` {
+		t.Fatalf("stored code=%q err=%v", stored, err)
 	}
 }
 
