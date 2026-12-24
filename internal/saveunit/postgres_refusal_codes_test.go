@@ -34,6 +34,8 @@ type refusalDB struct {
 	// rowsAffectedErr makes every successful Exec return a result whose
 	// RowsAffected fails.
 	rowsAffectedErr error
+	// rowsAffected is the count every successful Exec reports; zero means one.
+	rowsAffected int64
 	// queryErr is returned by every Query.
 	queryErr error
 }
@@ -63,7 +65,7 @@ func (c *refusalConn) ExecContext(_ context.Context, query string, _ []driver.Na
 	if c.db.execErr != nil {
 		return nil, c.db.execErr
 	}
-	return refusalResult{err: c.db.rowsAffectedErr}, nil
+	return refusalResult{err: c.db.rowsAffectedErr, rows: c.db.rowsAffected}, nil
 }
 
 func (c *refusalConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
@@ -79,12 +81,18 @@ type refusalTx struct{}
 func (refusalTx) Commit() error   { return nil }
 func (refusalTx) Rollback() error { return nil }
 
-type refusalResult struct{ err error }
+type refusalResult struct {
+	err  error
+	rows int64
+}
 
 func (r refusalResult) LastInsertId() (int64, error) { return 0, errors.New("not supported") }
 func (r refusalResult) RowsAffected() (int64, error) {
 	if r.err != nil {
 		return 0, r.err
+	}
+	if r.rows != 0 {
+		return r.rows, nil
 	}
 	return 1, nil
 }
@@ -266,6 +274,9 @@ func TestADatabaseFailureKeepsItsOwnCode(t *testing.T) {
 		// into SAVE_PG_WRITE_FAILED).
 		{"an update whose row count is lost", &refusalDB{rowsAffectedErr: errors.New("row count unavailable")}, update, "SAVE_PG_ROWS_AFFECTED"},
 		{"a delete whose row count is lost", &refusalDB{rowsAffectedErr: errors.New("row count unavailable")}, remove, "SAVE_PG_ROWS_AFFECTED"},
+		// The caller named one record; two changed rows are not that record (#8563).
+		{"an update that reaches two rows", &refusalDB{rowsAffected: 2}, update, "SAVE_PG_KEY_NOT_UNIQUE"},
+		{"a delete that reaches two rows", &refusalDB{rowsAffected: 2}, remove, "SAVE_PG_KEY_NOT_UNIQUE"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
