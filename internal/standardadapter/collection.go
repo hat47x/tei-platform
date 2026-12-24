@@ -42,6 +42,7 @@ import (
 	"tei/internal/detaildigest"
 	"tei/internal/ir"
 	"tei/internal/receiptjournal"
+	"tei/internal/saveunit"
 	"tei/internal/semantic"
 	"tei/internal/semantic/capabilityinvoke"
 )
@@ -912,10 +913,15 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 						return &CollectionInputError{Code: "COLLECTION_INPUT_VALUE_TYPE", Message: fmt.Sprintf("detail row %d attribute %s: %v", i+1, column.Attribute, err)}
 					}
 				}
-				if !equalCanonical(expected, actual) {
-					changed = true
-					break
+				if equalCanonical(expected, actual) {
+					continue
 				}
+				// The rule of PostgresStore.CheckImmutableChange: a stored NULL is
+				// not yet a declared value, so it may be set once.
+				if expected != nil && declaredImmutable(c.World, detail.SemanticData, column.Attribute) {
+					return &saveunit.UnchangedField{Data: detail.SemanticData, Field: column.Attribute, Key: keyColumn.Column + "=" + *keyCanonical}
+				}
+				changed = true
 			}
 			if !changed {
 				continue
