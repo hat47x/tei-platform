@@ -59,25 +59,27 @@ func candidateDuplicateKeyError() error {
 	}
 }
 
-// The display boundary must keep the two kinds of proven no-write failure
-// distinct. ExpectedStateConflict is already known to the generic display
-// through the error chain. The missing-row, restriction and duplicate-key
-// errors are not yet classified correctly by the producer; this test pins the
-// safe property they have today (never an outcome claim and never a resend),
-// then proves that the existing business-denial code produces the intended
-// known-rejection view without adding a new vocabulary.
-func TestCandidateProvenNoWriteRefusalsKeepConflictAndRejectionDistinct(t *testing.T) {
+// A refusal visible only inside the Invoker's catch-all does not establish that
+// no write happened before the save failed. Only the producer's specific code
+// (COMMAND_RESOURCE_CONFLICT or COMMAND_BUSINESS_DENIED) proves that.
+func TestCandidateWrappedRefusalsAreNotProvenWhileSpecificCodesAre(t *testing.T) {
 	conflict := &saveunit.ExpectedStateConflict{Data: "sales.order_line", Key: "order_line_id=3"}
 	conflictView := mustClassify(t, Evidence{Error: candidateExecutorWrapper(conflict)})
-	if conflictView.Category != CategoryKnownConflict || conflictView.Write != WriteNotAppliedConfirmed ||
-		conflictView.ResendAllowed {
-		t.Fatalf("wrapped version conflict = %+v, want known-conflict and no resend", conflictView)
+	if conflictView.Category != CategoryFailed || conflictView.Write != WriteNotEstablished || conflictView.ResendAllowed {
+		t.Fatalf("wrapped version conflict = %+v, want failed write not established", conflictView)
 	}
 
 	missingView := mustClassify(t, Evidence{Error: candidateExecutorWrapper(candidateMissingRowError())})
-	if missingView.Category != CategoryKnownRejection || missingView.Write != WriteNotAppliedConfirmed ||
-		missingView.ResendAllowed {
-		t.Fatalf("wrapped missing row = %+v, want known-rejection and no resend", missingView)
+	if missingView.Category != CategoryFailed || missingView.Write != WriteNotEstablished || missingView.ResendAllowed {
+		t.Fatalf("wrapped missing row = %+v, want failed write not established", missingView)
+	}
+
+	proven := mustClassify(t, Evidence{Error: &command.ExecutionError{
+		Code: "COMMAND_RESOURCE_CONFLICT", Message: conflict.Error(), Cause: conflict,
+	}})
+	if proven.Category != CategoryKnownConflict || proven.Write != WriteNotAppliedConfirmed ||
+		proven.ResendAllowed {
+		t.Fatalf("proven conflict = %+v, want known-conflict and no resend", proven)
 	}
 
 	for _, tc := range []struct {
