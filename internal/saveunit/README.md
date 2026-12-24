@@ -118,6 +118,7 @@ type Store interface {
 - 一つの保存単位は一つのDBトランザクションで適用し、途中の失敗は全ての行をロールバックする。**二つのDBインスタンスにまたがる原子性は主張しない。**
 - `EntityChange.ExpectedState` と `ExpectedNullState` は、同じ UPDATE の WHERE で保存値と比べる。expected state は値、NULL 期待は `IS NULL` で、空文字を NULL と同一視しない。条件が合わない0行更新は `SAVE_EXPECTED_STATE_CONFLICT` で、書込みもない。
 - 永続化マッピングが `version <属性>` を宣言した必須 int64 列は、更新の `EntityChange.ExpectedVersion` を必須にする。Store は旧版の一致を同じ UPDATE の WHERE に置き、その文の SET で版を1進める。旧版が合わない0行更新は `SAVE_EXPECTED_STATE_CONFLICT`、版を渡さない更新は `SAVE_PG_VERSION_REQUIRED` で、どちらも書かない。版列を通常の変更欄や expected state として渡すことは拒否する。
+- 削除で `ExpectedState`・`ExpectedNullState`・`ExpectedVersion` を渡すと、キーと同じ DELETE の WHERE で比べる。合わなければ `SAVE_EXPECTED_STATE_CONFLICT` で、何も消さない。版列を宣言したマッピングでは、更新と同じく版が必須で、渡さない削除は `SAVE_PG_VERSION_REQUIRED` で拒否する。版列がなければ、キーだけで削除できる。版列を宣言しないマッピングに版を渡すと `SAVE_PG_VERSION_NOT_DECLARED` で拒否する。
 - 制約はDBが執行する。一意違反は業務拒否 `RECORD_EXISTS`、更新・削除が0行なら `RECORD_MISSING`、それ以外のDB拒否は技術障害として扱う。
 
 実DBでの検収は `internal/saveunit/postgres_pg_test.go`（`TEI_SAVEUNIT_PG_DSN`）が行う。DSN未設定ならSKIPし、SKIPを成功とみなさない。
@@ -128,7 +129,7 @@ type Store interface {
 
 1. `ApplyChanges` 内でトランザクションを管理
 2. `PlanResult.Order` に従って親→子の順で INSERT/UPDATE/DELETE を実行
-3. 複合キーを WHERE 句として使用
+3. 複合キーを WHERE 句として使用。更新・削除のキーが2行以上に一致したら（事前条件で1行に絞られた場合も）、宣言したキーが実表で一意でないので `SAVE_PG_KEY_NOT_UNIQUE` で拒否し、単位全体を戻す
 4. 外部キー制約に応じた `ON DELETE CASCADE/RESTRICT` の処理
 5. 制約違反・一意性違反を `SaveError` として報告
 6. 楽観的排他用の `generation` カラムまたはタイムスタンプの検査
