@@ -18,6 +18,7 @@ jobs:
           echo '{"database":"sales_core"}' > /tmp/actual.json
           /tmp/tei plan-migration -workspace /tmp/ws -database sales_core -provider sqlite -actual /tmp/actual.json -version 20261225_001 -write-version; echo "R plan exit $?"
           f=$(find /tmp/ws -path '*20261225_001/migration.tei'); head -8 $f | sed 's/^/R | /'; echo "R steps $(grep -cE '^    (schema|data|verify) sql' $f)"
+          cd tools/reference-application-binary
           for g in main 9411; do /tmp/gen$g -workspace /tmp/ws -application order_entry -out /tmp/out$g -binary /tmp/out$g.bin > /tmp/log 2>&1; echo "R $g with based-on: exit $?"; tail -2 /tmp/log | sed 's/^/R | /'; done
           sed -i '/^    based-on /d' $f
           /tmp/gen9411 -workspace /tmp/ws -application order_entry -out /tmp/outwithout -binary /tmp/outwithout.bin > /tmp/log 2>&1; echo "R 9411 without based-on: exit $?"; tail -2 /tmp/log | sed 's/^/R | /'
