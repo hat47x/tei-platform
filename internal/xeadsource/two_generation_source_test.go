@@ -38,6 +38,7 @@ func TestTwoGenerationSyntheticSource(t *testing.T) {
 		operations     string // Function-to-Table operations written in the Source
 		unresolved     string
 		studioReports  string // element/attribute the Studio observation must name
+		relational     string // codes of DiagnoseRelationalSourceFacts
 		gap            string // set when the row records a limit of today's reader, not a wanted result
 	}{
 		{name: "first generation", tables: baseTables, operations: "CRU R"},
@@ -51,7 +52,8 @@ func TestTwoGenerationSyntheticSource(t *testing.T) {
 		{name: "same table ID twice", old: `<Table ID="T2"`, new: `<Table ID="T1"`,
 			tables: "T1:Order(F1:OrderNo:D_INT) T1:Item(F3:Qty:D_INT)", operations: "",
 			unresolved: "iotable-table-ambiguous iotable-table-not-found",
-			gap:        "the Studio observation does not report the duplicate ID"},
+			relational: "table-id-duplicate",
+			gap:        "only the Studio observation is silent about the duplicate ID; DiagnoseRelationalSourceFacts reports it"},
 		{name: "alias equal to another table name", old: `Name="Item"`, new: `Name="Item" Alias="Order"`,
 			tables: baseTables, operations: "CRU R", studioReports: "Table/Alias"},
 		{name: "unknown element", old: `<TableField ID="F3"`, new: `<Trigger ID="TG1"/><TableField ID="F3"`,
@@ -95,14 +97,27 @@ func TestTwoGenerationSyntheticSource(t *testing.T) {
 			if got := strings.Join(tables, " "); got != tc.tables {
 				t.Errorf("tables = %s, want %s", got, tc.tables)
 			}
-			if tc.studioReports != "" {
-				found := false
-				for _, diagnostic := range studio.Diagnostics {
-					found = found || diagnostic.Element+"/"+diagnostic.Attribute == tc.studioReports
+			// The observation covers tables and fields only and names every other
+			// element as unsupported. A new report about a table or a field fails
+			// here, so a recorded limit does not outlive its fix.
+			found := tc.studioReports == ""
+			for _, diagnostic := range studio.Diagnostics {
+				report := diagnostic.Element + "/" + diagnostic.Attribute
+				if report == tc.studioReports {
+					found = true
+				} else if diagnostic.Element == "Table" || diagnostic.Element == "TableField" {
+					t.Errorf("the Studio observation also reports %s %s (recorded limit: %q)", diagnostic.Code, report, tc.gap)
 				}
-				if !found {
-					t.Errorf("the Studio observation does not report %s", tc.studioReports)
-				}
+			}
+			if !found {
+				t.Errorf("the Studio observation does not report %s", tc.studioReports)
+			}
+			var relational []string
+			for _, diagnostic := range DiagnoseRelationalSourceFacts(doc, ExtractRelationalSourceFacts(doc)) {
+				relational = append(relational, diagnostic.Code)
+			}
+			if got := strings.Join(relational, " "); got != tc.relational {
+				t.Errorf("relational diagnostics = %q, want %q", got, tc.relational)
 			}
 
 			view, err := BuildCrossViewProjection(FormatXead, source, contract)

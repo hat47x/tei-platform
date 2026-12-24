@@ -22,21 +22,25 @@ func TestXeadObservationReachesAnAcceptedRequiredChange(t *testing.T) {
 	writeFile(t, designPath, string(design))
 
 	contractPath := filepath.Join(repositoryRoot(t), "reference", "xead-source-transcription-contract.synthetic.json")
-	observe := func(node string) ([]byte, error) {
+	observe := func(node string) ([]byte, string, error) {
 		cmd := exec.Command("go", "run", "./tools/reference-xead-source-adapter",
 			"-format", "xead", "-input", designPath, "-contract", contractPath, "-candidate-evidence-node", node)
 		cmd.Dir = repositoryRoot(t)
-		return cmd.Output()
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		return out, stderr.String(), err
 	}
 	// Nodes in document order: 1 System, 2 Table, 3 TableField, 4 TableKey.
 	// The sample contract names no extension for TableKey. A
 	// construct without one still gives no evidence instead of a guess.
-	if out, err := observe("4"); err == nil {
-		t.Fatalf("a construct without an extension gave evidence: %s", out)
+	// The reason is compared, so a broken environment does not pass as a refusal.
+	if out, reason, err := observe("4"); err == nil || !strings.Contains(reason, "Extension") {
+		t.Fatalf("a construct without an extension: err=%v stderr=%s out=%s", err, reason, out)
 	}
-	evidence, err := observe("3")
+	evidence, reason, err := observe("3")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("observe: %v stderr=%s", err, reason)
 	}
 	observed, err := rmtevidence.Decode(evidence)
 	if err != nil {
