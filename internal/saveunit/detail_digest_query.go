@@ -74,9 +74,11 @@ func DetailDigestQueryFor(world SemanticWorld, ref DetailSetRef, mapping persist
 			Scale:     column.Scale,
 		})
 		expression := "t." + column.Column
-		if column.Storage == persistence.StorageDecimal {
+		switch column.Storage {
+		case persistence.StorageDecimal, persistence.StorageVarchar, persistence.StorageText:
 			// The exact text of a decimal, so the provider cannot round it on
-			// the way into the digest.
+			// the way into the digest; and a char(n) without its padding,
+			// however the store reads one elsewhere.
 			expression += "::text"
 		}
 		selects = append(selects, expression)
