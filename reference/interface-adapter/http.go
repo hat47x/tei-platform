@@ -171,11 +171,11 @@ type HTTPAdapter struct {
 func (a HTTPAdapter) Execute(ctx context.Context, request Request) (Result, error) {
 	body, err := json.Marshal(request)
 	if err != nil {
-		return Result{}, err
+		return notSent(err)
 	}
 	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, a.URL, bytes.NewReader(body))
 	if err != nil {
-		return Result{}, err
+		return notSent(err)
 	}
 	httpRequest.Header.Set("Content-Type", "application/json")
 	httpRequest.Header.Set("Authorization", "Bearer "+a.Token)
@@ -190,21 +190,28 @@ func (a HTTPAdapter) Execute(ctx context.Context, request Request) (Result, erro
 	}
 	defer response.Body.Close()
 	var result Result
-	decoder := json.NewDecoder(io.LimitReader(response.Body, 1<<20))
-	if err := decoder.Decode(&result); err != nil || !result.answered() || result.OK() && response.StatusCode >= 400 {
-		return untypedAnswer(response.StatusCode), nil
+	answer, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	if err != nil || json.Unmarshal(answer, &result) != nil {
+		return untypedAnswer(response.StatusCode, answer), nil
+	}
+	// An unknown effect stays unknown under any status. Every other result has to
+	// come with the status the server gives it.
+	unknown := result.Failure != nil && result.Failure.HasEffectUnknown()
+	if !result.answers(request) || !unknown && response.StatusCode != statusFor(result) {
+		return answerLost(fmt.Sprintf("status %d with a result that contradicts it or the request", response.StatusCode)), nil
 	}
 	return result, nil
 }
 
 // untypedAnswer reads a status that came without a typed result. The protected
 // Host answers 401 and 403 in plain text before the operation runs. No other
-// status says whether it ran.
-func untypedAnswer(status int) Result {
-	switch status {
-	case http.StatusUnauthorized:
+// status says whether it ran, and neither does a typed result cut short.
+func untypedAnswer(status int, answer []byte) Result {
+	plain := !bytes.HasPrefix(bytes.TrimSpace(answer), []byte("{"))
+	switch {
+	case plain && status == http.StatusUnauthorized:
 		return Result{Failure: &Failure{Code: "UNAUTHENTICATED", Message: "the server rejected the session"}}
-	case http.StatusForbidden:
+	case plain && status == http.StatusForbidden:
 		return Result{Failure: &Failure{Code: "FORBIDDEN", Message: "the server rejected the request"}}
 	default:
 		return answerLost(fmt.Sprintf("status %d without a typed result", status))

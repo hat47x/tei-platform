@@ -92,6 +92,12 @@ func answerLost(message string) Result {
 	return Result{Failure: &Failure{Code: codeAnswerLost, Message: message}}
 }
 
+// notSent answers for a request the client refused before sending any of it, with
+// the code the HTTP route gives a request it cannot read.
+func notSent(err error) (Result, error) {
+	return Result{Failure: &Failure{Code: "INVALID_REQUEST", Message: err.Error()}}, err
+}
+
 // Result is the typed operation result shared by the adapters.
 type Result struct {
 	Outcome  string   `json:"outcome,omitempty"`
@@ -102,14 +108,14 @@ type Result struct {
 // OK reports whether the operation produced a business outcome.
 func (r Result) OK() bool { return r.Failure == nil }
 
-// answered reports whether a decoded result says anything. A success always
-// names the revision it ran on and a failure always names its code; an empty
-// object is neither.
-func (r Result) answered() bool {
+// answers reports whether a decoded result is one Core gives to this request: a
+// success on the requested revision, or a failure that names its code and says
+// nothing about success. The outcome of a success may be empty.
+func (r Result) answers(request Request) bool {
 	if r.Failure != nil {
-		return r.Failure.Code != ""
+		return r.Failure.Code != "" && r.Outcome == "" && r.Revision == ""
 	}
-	return r.Revision != ""
+	return r.Revision != "" && r.Revision == request.Revision
 }
 
 // Core is the transport-independent Command boundary. The adapters differ only
