@@ -195,12 +195,10 @@ func TestLookupProposalSelectsTheLookupByItsKey(t *testing.T) {
 			}
 		}
 	}
-	// Two lookups over the same key both answer on a page; neither contains the other.
-	twin := world.Applications[0].Patterns[len(world.Applications[0].Patterns)-1]
-	twin.ID, twin.Relation = "sale_entry.twin_reference", "sale.order.customer"
-	world.Applications[0].Patterns = append(world.Applications[0].Patterns, twin)
+	// Two lookups over one complete key both answer on a page; neither contains the other.
+	shared := loadReferenceFixture(t, sharedKeyFixture(t)).World
 	for page, want := range map[bool]int{true: 2, false: 0} {
-		selected, err := selectedLookups(world, "sale_entry", []core.CanonicalID{"sale_entry.customer_reference", twin.ID}, map[string]string{"sale.order.customer_id": "C-1"}, page)
+		selected, err := selectedLookups(shared, "sale_entry", []core.CanonicalID{"sale_entry.customer_reference", "sale_entry.payer_reference"}, map[string]string{"sale.order.customer_id": "C-1", "sale.order.payer_id": "C-2"}, page)
 		if len(selected) != want || (err == nil) != page {
 			t.Errorf("same key page=%v: got %v err=%v", page, selected, err)
 		}
@@ -224,6 +222,32 @@ func payerLookupFixture(t *testing.T) string {
 	}
 	replaceInFixture(t, filepath.Join(patterns, "order-record.tei"), "        item sale.order.ship_postal\n",
 		"        item sale.order.payer_id lookup sale_entry.payer_reference sale.customer.customer_id {\n output sale.customer.address_line1 -> sale.order.ship_address\n }\n        item sale.order.ship_postal\n")
+	return root
+}
+
+// sharedKeyFixture gives the customer and the payer lookups one complete key: each
+// row also names the other party, so both items together select both rows.
+func sharedKeyFixture(t *testing.T) string {
+	t.Helper()
+	root := payerLookupFixture(t)
+	const id = "customer_id"
+	order := filepath.Join(root, "semantic", "sale", "order.tei")
+	for own, other := range map[string]string{id: "payer_id", "payer_id": id} {
+		line := "        key sale.order." + own + " -> sale.customer.customer_id\n"
+		replaceInFixture(t, order, line, line+"        key sale.order."+other+" -> sale.customer.group_id\n")
+	}
+	replaceInFixture(t, filepath.Join(root, "semantic", "sale", "customer.tei"), "    attribute name type std.text\n", "    attribute groupId type sale.customer_id\n    attribute name type std.text\n")
+	for _, name := range []string{"customer", "payer"} {
+		replaceInFixture(t, filepath.Join(root, "applications", "sale_entry", "patterns", name+"-reference.tei"), "sale.customer.customer_id -> customer_id\n", "sale.customer.customer_id -> customer_id\n        input sale.customer.group_id -> group_id\n")
+	}
+	database := filepath.Join(root, "databases", "sale_core")
+	replaceInFixture(t, filepath.Join(database, "contracts", "customer.tei"), "input customer_id type sale.customer_id\n", "input customer_id type sale.customer_id\n        input group_id type sale.customer_id\n")
+	replaceInFixture(t, filepath.Join(database, "persistence", "customer.tei"), "customer_id storage varchar required\n", "customer_id storage varchar required\n    column sale.customer.group_id -> group_id storage varchar optional\n")
+	find := filepath.Join(database, "query-realizations", "customer-find-by-key")
+	replaceInFixture(t, find+".tei", "input customer_id -> customer_id\n", "input customer_id -> customer_id\n    input group_id -> group_id\n")
+	replaceInFixture(t, find+".tei", "column customer_id -> sale.customer.customer_id\n", "column customer_id -> sale.customer.customer_id\n        column group_id -> sale.customer.group_id\n")
+	replaceInFixture(t, find+".sql", "SELECT customer_id,", "SELECT customer_id, group_id,")
+	replaceInFixture(t, find+".sql", "customer_id = :customer_id", "customer_id = :customer_id AND group_id = :group_id")
 	return root
 }
 
@@ -568,6 +592,30 @@ func checkLookupProposalOnRealPostgreSQL(t *testing.T, db *sql.DB, digest func()
 	}
 	if code, out, _ := viewLookupProposal(two, "json", "sale.order.customer_id=C-1", "sale.order.payer_id=C-2"); code != 2 || !strings.Contains(out, "2 match") {
 		t.Errorf("json answers one lookup: code=%d out=%s", code, out)
+	}
+	// Two lookups over one complete key: exchanging the parties exchanges the rows.
+	shared := sharedKeyFixture(t)
+	for _, statement := range []string{
+		"ALTER TABLE public.customers ADD group_id varchar",
+		"UPDATE public.customers SET group_id = CASE customer_id WHEN 'C-1' THEN 'C-2' WHEN 'C-2' THEN 'C-1' END",
+	} {
+		if _, err := db.ExecContext(context.Background(), statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct{ customer, payer, postal, address string }{{"C-1", "C-2", "100-0001", "Payer"}, {"C-2", "C-1", "200-0002", ""}} {
+		code, page, err := viewLookupProposal(shared, "html", "sale.order.customer_id="+c.customer, "sale.order.payer_id="+c.payer)
+		for name, want := range map[string]string{"customer_id": c.customer, "payer_id": c.payer, "ship_postal": c.postal, "ship_address": c.address} {
+			if code != 0 || !strings.Contains(page, `name="sale.order.`+name+`" type="text" value="`+want+`"`) {
+				t.Errorf("one key, %s and %s: %s is not %q: code=%d err=%v page=%s", c.customer, c.payer, name, want, code, err, page)
+			}
+		}
+	}
+	if code, out, _ := viewLookupProposal(shared, "html", "sale.order.customer_id=C-1"); code != 2 || !strings.Contains(out, "0 match") {
+		t.Errorf("half of the one key was accepted: code=%d out=%s", code, out)
+	}
+	if _, err := db.ExecContext(context.Background(), "ALTER TABLE public.customers DROP group_id"); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(context.Background(), "UPDATE public.customers SET address_line1 = NULL WHERE customer_id = 'C-2'"); err != nil {
 		t.Fatal(err)
