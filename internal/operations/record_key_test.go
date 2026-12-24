@@ -183,8 +183,8 @@ func TestAChangedConditionShowsInTheRuleFingerprint(t *testing.T) {
 	surface := DeriveOperationSurface(world, "app").Rule
 	recipe := DeriveStandardRecipes(world, "app").Rule
 	for _, rule := range []struct{ name, got, want string }{
-		{"surface", surface.Version + " " + surface.Fingerprint, "v6 sha256:fae311f3bd8847af8c14c89e783c182ed5e2ef73b833d70ea12331202a39bb8f"},
-		{"recipe", recipe.Version + " " + recipe.Fingerprint, "v9 sha256:0ea9c368c3fffdeb4981d34d50225c04f694202d33cba4c42acefe15523fa811"},
+		{"surface", surface.Version + " " + surface.Fingerprint, "v7 sha256:002d89694d1fd5374e0e4f9767e0b4261e20df3037e6353f5506a66216f914fb"},
+		{"recipe", recipe.Version + " " + recipe.Fingerprint, "v10 sha256:5c915fc5ed943abe66f970a574afbcfe8beb2c20814a0b24b67638f3dd4b5a6e"},
 	} {
 		if rule.got != rule.want {
 			t.Errorf("%s rule = %q, want %q: a changed rule text needs a new version", rule.name, rule.got, rule.want)
