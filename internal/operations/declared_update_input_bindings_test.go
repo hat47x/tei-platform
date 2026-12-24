@@ -6,6 +6,7 @@ import (
 
 	"tei/internal/application"
 	"tei/internal/core"
+	"tei/internal/database/persistence"
 	"tei/internal/ir"
 	"tei/internal/semantic"
 )
@@ -422,5 +423,152 @@ func TestAnotherPatternBindingDoesNotWidenThisOperationsScope(t *testing.T) {
 	}
 	if !foundStatus {
 		t.Fatalf("this operation's own status binding was lost: %v", contract.UpdateScope.Attributes)
+	}
+}
+
+// TestAnotherPatternsBindingDoesNotWidenThisUpdateScope: the input bindings that
+// narrow one operation are the bindings of that operation's own command
+// Patterns. A second operation that runs the same Capability and binds an input
+// to another attribute must not add that attribute to this operation's request
+// scope: the contracts of two operations on one Capability stay separate.
+func TestAnotherPatternsBindingDoesNotWidenThisUpdateScope(t *testing.T) {
+	world := alignedUpdateInputBindingWorld()
+	world.Semantics[0].Data[0].Attributes = append(world.Semantics[0].Data[0].Attributes,
+		semantic.Attribute{ID: "sales.order.note", Symbol: "note", TypeRef: "std.text"})
+	world.Persistence[0].Columns = append(world.Persistence[0].Columns,
+		persistence.ColumnMapping{
+			Attribute: "sales.order.note", Column: "note",
+			Storage: persistence.StorageVarchar, Nullability: persistence.Optional,
+		})
+	world.Databases[0].Contracts[0].Writes = append(world.Databases[0].Contracts[0].Writes, "sales.order.note")
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.other_approve", Kind: application.PatternCommand, Capability: "sales.order.approve",
+		Interaction: &application.Interaction{Commands: []application.InteractionCommand{{
+			Capability: "sales.order.approve",
+			Inputs: []application.CommandInputBinding{{
+				Name: "memo", Attribute: "sales.order.note",
+			}},
+		}}},
+	})
+
+	contract, err := BuildOperationContract(world, "order_entry", core.CanonicalID("order_entry.update.sales.order"))
+	if err != nil {
+		t.Fatalf("the operation contract with a second Pattern: %v", err)
+	}
+	if contract.UpdateScope == nil || !contract.UpdateScope.Derived {
+		t.Fatalf("the operation lost its derived update scope: %+v", contract.UpdateScope)
+	}
+	for _, attribute := range contract.UpdateScope.Attributes {
+		if attribute == "sales.order.note" {
+			t.Fatalf("another Pattern's binding added sales.order.note to this operation's scope: %v", contract.UpdateScope.Attributes)
+		}
+	}
+	update, err := DeriveDeclaredUpdate(world, "order_entry", core.CanonicalID("order_entry.update.sales.order"))
+	if err != nil {
+		t.Fatalf("another Pattern's binding broke this operation's derivation: %v", err)
+	}
+	if _, offered := update.Mutable["note"]; offered {
+		t.Fatalf("another Pattern's binding offered note in this operation's Mutable: %v", update.Mutable)
+	}
+	if update.Mutable["memo"] != "sales.order.memo" {
+		t.Fatalf("this operation's own bound memo field is missing: %v", update.Mutable)
+	}
+}
+
+// TestADerivedOperationsProjectionsNameTheSameScopeAsItsDerivedUpdate: a
+// derived operation (its basis names no declared Pattern) must present the same
+// narrowed scope in Form, ReadPreconditions, Dialogue and API, and hand exactly
+// that scope to the declared update. A write-scope attribute the narrowing
+// removed (memo) is in none of them.
+func TestADerivedOperationsProjectionsNameTheSameScopeAsItsDerivedUpdate(t *testing.T) {
+	world := updateInputBindingWorld(
+		[]semantic.Parameter{
+			{Name: "order_id", Type: "std.code"},
+			{Name: "status", Type: "sales.order_status"},
+		},
+		[]application.CommandInputBinding{
+			{Name: "order_id", Attribute: "sales.order.order_id"},
+			{Name: "status", Attribute: "sales.order.status"},
+		},
+	)
+	const operation = "order_entry.update.sales.order"
+	op := core.CanonicalID(operation)
+	contract, err := BuildOperationContract(world, "order_entry", op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if contract.UpdateScope == nil || !contract.UpdateScope.Derived {
+		t.Fatalf("the derived operation lost its derived scope: %+v", contract.UpdateScope)
+	}
+	if len(contract.UpdateScope.Attributes) != 1 || contract.UpdateScope.Attributes[0] != "sales.order.status" {
+		t.Fatalf("the derived operation's scope=%v, want only sales.order.status", contract.UpdateScope.Attributes)
+	}
+	update, err := DeriveDeclaredUpdate(world, "order_entry", op)
+	if err != nil {
+		t.Fatalf("the derived operation must derive: %v", err)
+	}
+	if len(update.Mutable) != 1 || update.Mutable["status"] != "sales.order.status" {
+		t.Fatalf("the derived update's Mutable=%v, want only status", update.Mutable)
+	}
+
+	form, err := BuildOperationForm(world, "order_entry", op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var formEditable []core.CanonicalID
+	for _, field := range form.Fields {
+		if !field.ReadOnly {
+			formEditable = append(formEditable, field.Attribute)
+		}
+		if field.Name == "memo" {
+			t.Fatalf("the form offers the removed write-scope attribute: %+v", field)
+		}
+	}
+	if len(formEditable) != 1 || formEditable[0] != "sales.order.status" {
+		t.Fatalf("the form's editable attributes=%v, want only sales.order.status", formEditable)
+	}
+	var formExpected []core.LocalName
+	for _, precondition := range form.ReadPreconditions {
+		if precondition.Name == DeclaredUpdateExpectedField {
+			formExpected = precondition.Fields
+		}
+	}
+	if len(formExpected) != 1 || string(formExpected[0]) != "status" {
+		t.Fatalf("ReadPreconditions expected fields=%v, want only status", formExpected)
+	}
+	channel, err := BuildDialogueChannel(world, "order_entry", op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dialogueAnswerable []string
+	for _, slot := range channel.Slots {
+		if !slot.ReadOnly {
+			dialogueAnswerable = append(dialogueAnswerable, slot.Name)
+		}
+		if slot.Name == "memo" {
+			t.Fatalf("the dialogue asks for the removed write-scope attribute: %+v", slot)
+		}
+	}
+	if len(dialogueAnswerable) != 1 || dialogueAnswerable[0] != "status" {
+		t.Fatalf("the dialogue's answerable slots=%v, want only status", dialogueAnswerable)
+	}
+	api, err := BuildOperationAPI(world, "order_entry", op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	properties := schemaProperties(t, api, operation+"Input")
+	expected, ok := properties[DeclaredUpdateExpectedField].(map[string]any)
+	if !ok {
+		t.Fatalf("API has no expected object: %v", properties)
+	}
+	expectedProperties, _ := expected["properties"].(map[string]any)
+	if len(expectedProperties) != 1 {
+		t.Fatalf("API expected properties=%v, want only status", expectedProperties)
+	}
+	if _, offered := expectedProperties["status"]; !offered {
+		t.Fatalf("API expected properties=%v, want status", expectedProperties)
+	}
+	if _, offered := properties["memo"]; offered {
+		t.Fatalf("API publishes the removed write-scope attribute memo as a request field")
 	}
 }
