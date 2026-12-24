@@ -199,5 +199,13 @@
   {"name": "applied with conflict of type boolean", "answer": {"status": "applied", "conflict": true}, "category": "outcome-unknown", "write": "unknown"},
   {"name": "rejected conflict code with conflict of type boolean", "answer": {"status": "rejected", "code": "SAVE_EXPECTED_STATE_CONFLICT", "conflict": true}, "category": "outcome-unknown", "write": "unknown"},
   {"name": "rejected pre-write code with conflict of type boolean", "answer": {"status": "rejected", "code": "INVALID_REQUEST", "conflict": true}, "category": "outcome-unknown", "write": "unknown"},
-  {"name": "rejected execution failure with conflict of type boolean", "answer": {"status": "rejected", "code": "COMMAND_EXECUTION_FAILED", "conflict": true}, "category": "outcome-unknown", "write": "unknown"}
+  {"name": "rejected execution failure with conflict of type boolean", "answer": {"status": "rejected", "code": "COMMAND_EXECUTION_FAILED", "conflict": true}, "category": "outcome-unknown", "write": "unknown"},
+  {"name": "rejected COMMAND_BUSINESS_DENIED", "answer": {"status": "rejected", "code": "COMMAND_BUSINESS_DENIED"}, "category": "known-rejection", "write": "not-applied-confirmed", "screenWrite": "not-established"},
+  {"name": "rejected COMMAND_BUSINESS_DENIED with row-version conflict", "answer": {"status": "rejected", "code": "COMMAND_BUSINESS_DENIED", "conflict": "row-version"}, "category": "outcome-unknown", "write": "unknown"},
+  {"name": "rejected UNDECLARED_COMMAND_EFFECT", "answer": {"status": "rejected", "code": "UNDECLARED_COMMAND_EFFECT"}, "category": "failed", "write": "not-established"},
+  {"name": "rejected UNDECLARED_COMMAND_EFFECT with row-version conflict", "answer": {"status": "rejected", "code": "UNDECLARED_COMMAND_EFFECT", "conflict": "row-version"}, "category": "failed", "write": "not-established"},
+  {"name": "rejected raw storage answer RECORD_MISSING is not an established refusal", "answer": {"status": "rejected", "code": "RECORD_MISSING"}, "category": "outcome-unknown", "write": "unknown"},
+  {"name": "rejected raw storage answer SAVE_PG_KEY_NOT_UNIQUE is not an established refusal", "answer": {"status": "rejected", "code": "SAVE_PG_KEY_NOT_UNIQUE"}, "category": "outcome-unknown", "write": "unknown"},
+  {"name": "rejected raw storage answer SAVE_PG_WRITE_FAILED is not an established refusal", "answer": {"status": "rejected", "code": "SAVE_PG_WRITE_FAILED"}, "category": "outcome-unknown", "write": "unknown"},
+  {"name": "rejected raw storage answer SAVE_APPLY_FAILED is not an established refusal", "answer": {"status": "rejected", "code": "SAVE_APPLY_FAILED"}, "category": "outcome-unknown", "write": "unknown"}
 ]
