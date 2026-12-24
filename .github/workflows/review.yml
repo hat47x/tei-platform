@@ -59,7 +59,7 @@ jobs:
       - working-directory: src
         run: |
           for d in tei_command_pg_e2e tei_saveunit_e2e; do PGPASSWORD=local_fixture_only psql -h localhost -U tei -d postgres -c "create database $d"; done
-PGPASSWORD=local_fixture_only psql -h localhost -U tei -d tei_fixture -Atc "select 'COLLATION '||datcollate from pg_database where datname=current_database()"
+          PGPASSWORD=local_fixture_only psql -h localhost -U tei -d tei_fixture -Atc "select 'COLLATION '||datcollate from pg_database where datname=current_database()"
           if [ '${{ matrix.suite.name }}' = mutant ]; then sed -i 's/ || e.ConfirmInTransaction != nil) \&\& e.Saver/) \&\& e.Saver/' internal/command/postgres_store.go; git diff --stat; fi
       - working-directory: src
         shell: bash
