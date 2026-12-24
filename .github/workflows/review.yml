@@ -1,4 +1,4 @@
-name: checks for 9400 and 7154
+name: order of versions 7154
 on:
   push:
     branches: [review/02-7154-20261224]
@@ -18,8 +18,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {path: review}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "42c0da9c5b6b029b3dce277abd46a21bd87bbd33", path: src}
+        with: {ref: "d48c766d2be68410c8e53d9f1599cbc919f7e7c6", path: src}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: src/go.mod, cache-dependency-path: src/go.sum}
       - env: {PGPASSWORD: local_fixture_only}
-        run: (cd src && go build -o ../tei-pr ./cmd/tei) && python3 review/checks/first.py src pr=tei-pr
+        run: (cd src && go build -o ../tei-pr ./cmd/tei) && python3 review/checks/order.py src pr=tei-pr
