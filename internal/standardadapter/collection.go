@@ -38,6 +38,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"tei/internal/core"
+	"tei/internal/database/blankpadded"
 	"tei/internal/database/persistence"
 	"tei/internal/detaildigest"
 	"tei/internal/ir"
@@ -749,11 +750,7 @@ func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail
 			Precision: column.Precision,
 			Scale:     column.Scale,
 		})
-		// On PostgreSQL a text column is read as text too, so a char(n) loses its
-		// padding here as it does in the generic save unit's digest.
-		text := c.Dialect.PlaceholderStyle() == sqlgen.PlaceholderPositionalDollar &&
-			(column.Storage == persistence.StorageVarchar || column.Storage == persistence.StorageText)
-		if column.Storage == persistence.StorageDecimal || text {
+		if column.Storage == persistence.StorageDecimal {
 			selects = append(selects, column.Column+"::text")
 			continue
 		}
@@ -777,6 +774,10 @@ func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail
 		return "", fmt.Errorf("read the stored detail set: %w", err)
 	}
 	defer rows.Close()
+	padded, err := blankpadded.Columns(rows)
+	if err != nil {
+		return "", fmt.Errorf("read the stored detail column types: %w", err)
+	}
 
 	var digestRows []detaildigest.Row
 	for rows.Next() {
@@ -788,6 +789,7 @@ func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail
 		if err := rows.Scan(pointers...); err != nil {
 			return "", fmt.Errorf("read a detail row: %w", err)
 		}
+		blankpadded.Values(raw, padded)
 		row := make(detaildigest.Row, len(columns))
 		for i, column := range columns {
 			canonical, err := detaildigest.CanonicalValue(column, raw[i])
@@ -845,7 +847,7 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 			Message: "the detail mapping " + string(detail.ID) + " has no column for its primary key " + string(detail.PrimaryKey[0])}
 	}
 
-	stored, err := c.readStoredDetailRows(ctx, tx, detail, detailFK, parentValue, parentCanonical)
+	stored, padded, err := c.readStoredDetailRows(ctx, tx, detail, detailFK, parentValue, parentCanonical)
 	if err != nil {
 		return err
 	}
@@ -857,6 +859,16 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 		keyCanonical, keyErr := detaildigest.CanonicalValue(digestColumnOf(keyColumn), keyRaw)
 		if keyErr != nil || keyCanonical == nil {
 			return &CollectionInputError{Code: "COLLECTION_INPUT_KEY_NULL", Message: fmt.Sprintf("detail row %d has no canonical key", i+1)}
+		}
+		if padded[detail.PrimaryKey[0]] {
+			// PostgreSQL ignores these blanks in a char(n) key, so the caller's
+			// "AB" and "AB  " are the same row.
+			trimmed := blankpadded.Text(*keyCanonical)
+			keyCanonical = &trimmed
+		}
+		if seen[*keyCanonical] {
+			return &CollectionInputError{Code: "COLLECTION_INPUT_KEY_DUPLICATE",
+				Message: fmt.Sprintf("detail row %d repeats the key %s=%s; two rows cannot replace the same stored row", i+1, detail.PrimaryKey[0], *keyCanonical)}
 		}
 		seen[*keyCanonical] = true
 
@@ -884,6 +896,10 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 					actual, err = detaildigest.CanonicalValue(digestColumnOf(column), row[string(column.Attribute)])
 					if err != nil {
 						return &CollectionInputError{Code: "COLLECTION_INPUT_VALUE_TYPE", Message: fmt.Sprintf("detail row %d attribute %s: %v", i+1, column.Attribute, err)}
+					}
+					if actual != nil && padded[column.Attribute] {
+						trimmed := blankpadded.Text(*actual)
+						actual = &trimmed
 					}
 				}
 				if !equalCanonical(expected, actual) {
@@ -1020,32 +1036,41 @@ type storedDetailRow struct {
 // readStoredDetailRows reads the detail set of one parent inside the caller's
 // transaction, in mapping order, and canonicalizes every column. It is the
 // read half the diff compares the caller's rows with; the digest read half
-// keeps its own function.
-func (c *CollectionAdapter) readStoredDetailRows(ctx context.Context, tx *sql.Tx, detail persistence.Mapping, detailFK core.CanonicalID, parentValue any, parentCanonical *string) (map[string]storedDetailRow, error) {
+// keeps its own function. It also reports which attributes are char(n) columns,
+// so the caller's values are compared without the blanks too.
+func (c *CollectionAdapter) readStoredDetailRows(ctx context.Context, tx *sql.Tx, detail persistence.Mapping, detailFK core.CanonicalID, parentValue any, parentCanonical *string) (map[string]storedDetailRow, map[core.CanonicalID]bool, error) {
 	selects := make([]string, 0, len(detail.Columns))
 	for _, column := range detail.Columns {
 		selects = append(selects, column.Column)
 	}
 	parentColumn, ok := columnMappingForAttribute(detail, detailFK)
 	if !ok {
-		return nil, fmt.Errorf("the detail mapping %s has no column for the parent key", detail.ID)
+		return nil, nil, fmt.Errorf("the detail mapping %s has no column for the parent key", detail.ID)
 	}
 	keyColumn, ok := columnMappingForAttribute(detail, detail.PrimaryKey[0])
 	if !ok {
-		return nil, &CollectionInputError{Code: "COLLECTION_INPUT_KEY_NOT_DECLARED",
+		return nil, nil, &CollectionInputError{Code: "COLLECTION_INPUT_KEY_NOT_DECLARED",
 			Message: "the detail mapping " + string(detail.ID) + " has no column for its primary key " + string(detail.PrimaryKey[0])}
 	}
 	parentPlaceholder, phErr := placeholderAt(c.Dialect, 1)
 	if phErr != nil {
-		return nil, phErr
+		return nil, nil, phErr
 	}
 	query := fmt.Sprintf(`SELECT %s FROM %s WHERE %s = %s ORDER BY %s`,
 		strings.Join(selects, ", "), detail.Table, parentColumn.Column, parentPlaceholder, keyColumn.Column)
 	dbRows, err := tx.QueryContext(ctx, query, parentValue)
 	if err != nil {
-		return nil, fmt.Errorf("read the stored detail set: %w", err)
+		return nil, nil, fmt.Errorf("read the stored detail set: %w", err)
 	}
 	defer dbRows.Close()
+	padded, err := blankpadded.Columns(dbRows)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read the stored detail column types: %w", err)
+	}
+	paddedAttributes := map[core.CanonicalID]bool{}
+	for i, column := range detail.Columns {
+		paddedAttributes[column.Attribute] = padded[i]
+	}
 	out := map[string]storedDetailRow{}
 	for dbRows.Next() {
 		raw := make([]any, len(detail.Columns))
@@ -1054,14 +1079,15 @@ func (c *CollectionAdapter) readStoredDetailRows(ctx context.Context, tx *sql.Tx
 			pointers[i] = &raw[i]
 		}
 		if err := dbRows.Scan(pointers...); err != nil {
-			return nil, fmt.Errorf("read a detail row: %w", err)
+			return nil, nil, fmt.Errorf("read a detail row: %w", err)
 		}
+		blankpadded.Values(raw, padded)
 		values := make(map[core.CanonicalID]*string, len(detail.Columns))
 		var key *string
 		for i, column := range detail.Columns {
 			canonical, err := detaildigest.CanonicalValue(digestColumnOf(column), raw[i])
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			values[column.Attribute] = canonical
 			if column.Attribute == detail.PrimaryKey[0] {
@@ -1071,7 +1097,7 @@ func (c *CollectionAdapter) readStoredDetailRows(ctx context.Context, tx *sql.Tx
 		if key == nil {
 			// A primary key cannot be NULL in the database, so this is a
 			// contradiction between the declaration and the stored schema.
-			return nil, fmt.Errorf("a stored detail row of %s has a null primary key %s; the declaration and the stored rows disagree", detail.ID, detail.PrimaryKey[0])
+			return nil, nil, fmt.Errorf("a stored detail row of %s has a null primary key %s; the declaration and the stored rows disagree", detail.ID, detail.PrimaryKey[0])
 		}
 		// The parent column is not compared from the stored row: the adapter
 		// binds its own resolved parent, and the WHERE already selected that
@@ -1082,9 +1108,9 @@ func (c *CollectionAdapter) readStoredDetailRows(ctx context.Context, tx *sql.Tx
 		out[*key] = storedDetailRow{values: values}
 	}
 	if err := dbRows.Err(); err != nil {
-		return nil, fmt.Errorf("read the detail rows: %w", err)
+		return nil, nil, fmt.Errorf("read the detail rows: %w", err)
 	}
-	return out, nil
+	return out, paddedAttributes, nil
 }
 
 // equalCanonical compares two canonical values, where nil means NULL.
