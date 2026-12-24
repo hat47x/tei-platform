@@ -25,7 +25,7 @@ func TestTheDeclaredDetailGuardComparesDaysAndMoments(t *testing.T) {
 		"semantic/sales/order.tei": {"    attribute shippedOn type std.date\n", "    attribute receivedAt type std.datetime\n"},
 		"databases/sales-core/persistence/order-line.tei": {"    column sales.order_line.shipped_on -> shipped_on storage date optional\n",
 			"    column sales.order_line.received_at -> received_at storage datetime-tz optional\n"},
-		"databases/sales-core/query-realizations/order-line-find-by-order.sql": {"    shipped_on\n", ""},
+		"databases/sales-core/query-realizations/order-line-find-by-order.sql": {"    shipped_on,\n", "    received_at,\n"},
 		"databases/sales-core/query-realizations/order-line-find-by-order.tei": {"        column shipped_on -> sales.order_line.shipped_on\n",
 			"        column received_at -> sales.order_line.received_at\n"},
 	} {
@@ -37,11 +37,7 @@ func TestTheDeclaredDetailGuardComparesDaysAndMoments(t *testing.T) {
 		if strings.Count(string(raw), edit[0]) != 1 {
 			t.Fatalf("%s does not hold %q exactly once", path, edit[0])
 		}
-		replacement := edit[0] + edit[1]
-		if strings.HasSuffix(path, ".sql") {
-			replacement = "    shipped_on,\n    received_at\n"
-		}
-		if err := os.WriteFile(full, []byte(strings.Replace(string(raw), edit[0], replacement, 1)), 0o644); err != nil {
+		if err := os.WriteFile(full, []byte(strings.Replace(string(raw), edit[0], edit[0]+edit[1], 1)), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
