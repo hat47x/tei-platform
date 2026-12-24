@@ -331,6 +331,7 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	case err == nil:
 		reply(http.StatusOK, DeclaredUpdateAnswer{Status: "applied"})
 	case command.EffectMayBeUnknown(err):
+		log.Printf("declared update effect unknown: %v", err)
 		reply(http.StatusBadGateway, DeclaredUpdateAnswer{Status: "unknown", Code: "COMMAND_EFFECT_UNKNOWN", Message: "the change may have been applied; read the row before deciding, do not resend"})
 	// An Executor that wraps the save may have written before the conflict, and
 	// the Invoker does not report that as a conflict.
