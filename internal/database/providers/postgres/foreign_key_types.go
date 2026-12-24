@@ -127,10 +127,18 @@ func refuseForeignKeyTypesBetweenStatements(desired physical.SchemaSnapshot, dif
 	return nil
 }
 
+// declarableTypes are the types foreignKeyTypePairs is complete for. A database
+// may hold others, and PostgreSQL joins many of them (int8 and int4, varchar
+// and bpchar).
+var declarableTypes = map[string]bool{
+	"pg_catalog.bool": true, "pg_catalog.date": true, "pg_catalog.int8": true, "pg_catalog.jsonb": true,
+	"pg_catalog.numeric": true, "pg_catalog.text": true, "pg_catalog.timestamptz": true, "pg_catalog.varchar": true,
+}
+
 // foreignKeyJoins says whether PostgreSQL joins the two types in a foreign key.
-// A type that is not known is not judged.
+// A type a declaration cannot state is not judged.
 func foreignKeyJoins(from, to string) bool {
 	fromBase, _, _ := strings.Cut(from, "(")
 	toBase, _, _ := strings.Cut(to, "(")
-	return from == "" || to == "" || fromBase == toBase || foreignKeyTypePairs[[2]string{fromBase, toBase}]
+	return !declarableTypes[fromBase] || !declarableTypes[toBase] || fromBase == toBase || foreignKeyTypePairs[[2]string{fromBase, toBase}]
 }
