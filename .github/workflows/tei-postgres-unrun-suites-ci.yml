@@ -1615,6 +1615,7 @@ jobs:
             'TestTheDayNotAfterImplementationsDecideRealPostgresRows/order_2001'
             'TestTheDayNotAfterImplementationsDecideRealPostgresRows/order_2002'
             'TestTheDeclaredDetailGuardComparesDaysAndMoments'
+            'TestTheDetailGuardAndThePermissionCheckShareOneSave'
             'TestTheDeclaredDetailGuardComparesFixedLengthText'
             'TestTheDeclaredDetailGuardRefusesASaveWhoseDetailSetChangedSinceItWasShown'
             'TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpdate'
