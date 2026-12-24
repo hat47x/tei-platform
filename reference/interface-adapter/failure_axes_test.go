@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -332,6 +333,43 @@ func TestAnUnreadableIPCAnswerIsNotSuccess(t *testing.T) {
 			result, _ := answerOverIPC(t, answer)
 			if got := axesOf(result); got != lostAnswer || result.OK() {
 				t.Fatalf("got %+v ok=%v, want %+v", got, result.OK(), lostAnswer)
+			}
+		})
+	}
+}
+
+// Only an answer read to its end counts. One that breaks off or goes over the
+// limit may look like a success or a refusal up to that point.
+func TestAnHTTPAnswerNotReadWholeIsUnknown(t *testing.T) {
+	const success = `{"outcome":"submitted","revision":"rev-1"}`
+	padded := func(start string, size int) string { return start + strings.Repeat(" ", size-len(start)) }
+	cases := []struct {
+		name, body string
+		status     int
+		cut        bool
+		want       axes
+	}{
+		{"success exactly at the limit", padded(success, maxHTTPAnswer), 200, false, axes{}},
+		{"success one byte over", padded(success, maxHTTPAnswer+1), 200, false, lostAnswer},
+		{"success with more past the limit", padded(success, maxHTTPAnswer) + `{"failure":{}}`, 200, false, lostAnswer},
+		{"refusal over the limit", padded("access denied", maxHTTPAnswer+1), 403, false, lostAnswer},
+		{"success cut off", success, 200, true, lostAnswer},
+		{"session refusal cut off", "authentication req", 401, true, lostAnswer},
+		{"access refusal cut off", "access den", 403, true, lostAnswer},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.cut {
+					w.Header().Set("Content-Length", strconv.Itoa(len(tc.body)+10))
+				}
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer server.Close()
+			result, err := HTTPAdapter{URL: server.URL}.Execute(context.Background(), testRequest(testRevision))
+			if got := axesOf(result); got != tc.want || (err != nil) != (tc.want == lostAnswer) {
+				t.Fatalf("got %+v err=%v, want %+v", got, err, tc.want)
 			}
 		})
 	}
