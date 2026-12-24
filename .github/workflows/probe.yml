@@ -6,42 +6,23 @@ permissions:
   contents: read
 jobs:
   measure:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
-    env:
-      GOENV: off
-      GOWORK: off
-      GOFLAGS: ''
-      GOTOOLCHAIN: local
+        os: [ubuntu-24.04, ubuntu-22.04]
+        shard: [1, 2]
+    env: {GOENV: off, GOWORK: off, GOFLAGS: '', GOTOOLCHAIN: local}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with: {persist-credentials: false, path: probe}
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with: {persist-credentials: false, path: tei, ref: 88cf92a099920b3c0aa1ba868905073e4c95c7e7}
+        with: {persist-credentials: false}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
-        with: {go-version-file: tei/go.mod, check-latest: false, cache: false}
-      - name: build
+        with: {go-version: 1.26.12, check-latest: false, cache: false}
+      - name: measure
         run: |
-          uname -a; nproc; go version
-          (cd probe && go build -o "$RUNNER_TEMP/probe" ./main.go)
-          printf 'package main\nfunc main(){}\n' > "$RUNNER_TEMP/c.go" && go build -o "$RUNNER_TEMP/child" "$RUNNER_TEMP/c.go"
-          (cd tei && go test -c -o "$RUNNER_TEMP/tei.test" ./cmd/tei)
-      - name: small program
-        run: '"$RUNNER_TEMP/probe" "$RUNNER_TEMP/child" 25'
-      - name: the test itself, repeated under load
-        run: |
-          cd tei/cmd/tei
-          end=$((SECONDS + 240))
-          for w in 1 2 3 4 5 6; do
-            ( n=0; bad=0
-              while [ $SECONDS -lt $end ]; do
-                n=$((n+1))
-                "$RUNNER_TEMP/tei.test" -test.run '^TestSelfBuildRecordsTheProcessImageBesideTheNamedFile$' > "$RUNNER_TEMP/o$w" 2>&1 || { bad=$((bad+1)); cat "$RUNNER_TEMP/o$w"; }
-              done
-              echo "worker=$w runs=$n failed=$bad" ) &
-          done
-          wait
+          uname -r; nproc; go version
+          printf 'package main\nimport "time"\nfunc main(){time.Sleep(2*time.Millisecond)}\n' > "$RUNNER_TEMP/c.go"
+          go build -o "$RUNNER_TEMP/child" "$RUNNER_TEMP/c.go"
+          go build -o "$RUNNER_TEMP/probe" ./main.go
+          "$RUNNER_TEMP/probe" "$RUNNER_TEMP/child"
