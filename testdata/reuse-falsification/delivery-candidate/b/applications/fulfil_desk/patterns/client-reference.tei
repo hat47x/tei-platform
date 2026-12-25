@@ -1,0 +1,9 @@
+pattern fulfil_desk.buyer_lookup reference {
+    relation fulfil.purchase.buyer_rel
+    datasource store
+    contract-query {
+        contract crm_store.client
+        query resolve_client
+        input crm.client.client_ref -> client_ref
+    }
+}
