@@ -62,6 +62,7 @@ go run ./tools/readme-bdd -discover -list -changed-path <変更したリポジ�
 | `cwd` | | リポジトリのルートからの相対パス。既定 `.`。リポジトリの外へ出られない |
 | `argv` | ○ | シェルを介さず実行する。実行ファイルは `go`・`node`・`python`・`python3` に限る |
 | `timeoutSeconds` | | 既定120、上限600 |
+| `requires` | | 実行前提。`env` に空でない値を必要とする環境変数名（`[A-Z_][A-Z0-9_]*`）、`reason` に用途を書く。値は書かない |
 | `expect` | ○ | 独立Expected。終了コードだけの期待は拒否する |
 
 `expect` は次の観測を組み合わせます。
@@ -92,7 +93,10 @@ JSON数値は浮動小数点に丸めず比較します。`1`・`1.000`・`1e0` 
 
 `-json` の `reports[].cases[]` は次を持つ。
 
-- `status`: `PASS`・`FAIL`・`ERROR`。 `-case` の単独再実行結果は `reports[].selectedCase` と `excludedCases` に対象範囲を明示する。
+- `status`: `PASS`・`FAIL`・`ERROR`・`NOT RUN`。`-case` の単独再実行結果は `reports[].selectedCase` と `excludedCases` に対象範囲を明示する。`requires.env` の値が未設定または空白のみならコマンドを起動せず、`notRunReason` に理由と不足した変数名を記録する。`actual` は付かない。
+- `executed` は子プロセスを起動できたかを示す。要約は `executed` と `notRun` を別に数える。起動不能は `ERROR` であり、どちらにも数えない。
+- テキストの全体判定は、失敗・エラーが優先される。失敗・エラーがなければ、未実行のみは `NOT RUN`、実行と未実行が混ざれば `PARTIAL`。どちらも既定の終了コードは0だが、全例の `PASS` を意味しない。実行必須の受入では `-require-all` を指定する。`NOT RUN` が1件でもあれば終了コード1となり、各例の `NOT RUN` と理由は保持する。
+- 環境変数が存在することは、接続・認証・試験データの準備を証明しない。設定後の接続失敗を、この宣言で `NOT RUN` には変えない。`requires.env` を持つ例は、子プロセスの出力に資格情報が含まれ得るため、出力の末尾と個別の比較差分をレポートに載せない。終了コード・バイト数・ハッシュは保持する。
 - `line`: ブロックの開始行。`sectionSha256`: 節全体のSHA-256。期待を変えたことが差分として見える。
 - `expected` / `actual`: 期待と実測（終了コード・stdout/stderrの保持範囲のSHA-256・末尾・バイト数）。各streamは先頭4 MiBまで保持し、超過はFAILとする。超過時の末尾は保持部分の末尾で、全出力の証拠ではない。
 - コマンドの終了・期限到達後、子孫が出力パイプを保持する場合の待機を1秒に制限する。ErrWaitDelayはERRORとする。ただし非ゼロ終了ではGoのExitErrorが優先される場合があり、取得できた出力の照合は全出力の完全性を保証しない。プロセスツリー全体の停止・副作用の取消しも保証しない。

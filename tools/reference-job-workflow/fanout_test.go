@@ -252,3 +252,68 @@ func TestFanoutRefusesInvalidDeclarations(t *testing.T) {
 		})
 	}
 }
+
+func TestFanoutRefusesAnEmptyItemSetAtRunTime(t *testing.T) {
+	directory := t.TempDir()
+	itemsPath := filepath.Join(directory, "items.json")
+	logPath := filepath.Join(directory, "items.log")
+	if err := os.WriteFile(itemsPath, []byte("[]"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	specPath := fanoutSpec(t, directory, itemsPath, logPath, 2, "")
+	report, err := Run(context.Background(), Options{
+		SpecPath: specPath, BaseDir: directory,
+		JournalPath: filepath.Join(t.TempDir(), "journal.jsonl"),
+		RunDirRoot:  filepath.Join(t.TempDir(), "runs"),
+	})
+	if err != nil {
+		t.Fatalf("an empty item set was refused as a definition error instead of a failed step: %v", err)
+	}
+	if report.Verdict != VerdictFailed || len(report.Steps) != 1 || report.Steps[0].Status != StepFailed {
+		t.Fatalf("verdict=%s steps=%+v", report.Verdict, report.Steps)
+	}
+	if detail := report.Steps[0].Detail; !strings.Contains(detail, "want 1..100") {
+		t.Fatalf("empty item set detail=%q", detail)
+	}
+}
+
+func TestFanoutRefusesMoreThanOneHundredItems(t *testing.T) {
+	directory := t.TempDir()
+	itemsPath := filepath.Join(directory, "items.json")
+	logPath := filepath.Join(directory, "items.log")
+	items := make([]map[string]any, 0, 101)
+	for index := 0; index < 101; index++ {
+		items = append(items, map[string]any{"payload": fmt.Sprintf("p%d", index)})
+	}
+	encoded, err := json.Marshal(items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(itemsPath, encoded, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	specPath := fanoutSpec(t, directory, itemsPath, logPath, 4, "")
+	report, err := Run(context.Background(), Options{
+		SpecPath: specPath, BaseDir: directory,
+		JournalPath: filepath.Join(t.TempDir(), "journal.jsonl"),
+		RunDirRoot:  filepath.Join(t.TempDir(), "runs"),
+	})
+	if err != nil {
+		t.Fatalf("101 items were refused as a definition error instead of a failed step: %v", err)
+	}
+	if report.Verdict != VerdictFailed || report.Steps[0].Status != StepFailed {
+		t.Fatalf("verdict=%s step=%+v", report.Verdict, report.Steps[0])
+	}
+	if detail := report.Steps[0].Detail; !strings.Contains(detail, "want 1..100") {
+		t.Fatalf("101-item detail=%q", detail)
+	}
+
+}
+
+func TestFanoutRefusesARunnerOwnedItemEnvName(t *testing.T) {
+	spec := fmt.Sprintf(`{"schemaVersion":%q,"id":"fanout-env","revision":"1","runKey":{"source":"fixed","value":"one"},"steps":[{"id":"items","kind":%q,"program":"go","itemsFile":"items.json","env":{"JOBFLOW_ITEM_JSON":"override"}}]}`, SchemaVersion, KindFanout)
+	path := writeSpec(t, t.TempDir(), "spec.json", spec)
+	if _, _, err := LoadSpec(path); err == nil {
+		t.Fatal("a step env that overrides JOBFLOW_ITEM_JSON was accepted")
+	}
+}

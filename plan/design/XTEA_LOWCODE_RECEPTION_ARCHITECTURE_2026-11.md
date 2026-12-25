@@ -903,6 +903,7 @@ PoC #2521が実装した範囲と、まだ実装していない範囲を分け�
 | 一覧（browse）ビュー | 実装済み（Query結果列を表示名・型で解決） |
 | 一覧の絞り込み（項目・演算子） | 実装済み（`filter <attribute> { eq ne }`、HTMLの絞り込み欄） |
 | Query入力と絞り込みの結びつけ | 実装済み（`query input <name> <type>`、`filter ... parameter <name>`、型一致を検査） |
+| 絞り込みの日付初期値 | 実装済み（#6070、PoC採用。`filter ... parameter <name> initial date <日付設定> minus <日数設定>`。`tei target -initial-filter-pattern` で結んだ生成一覧だけが未検索の入力欄に表示。固定の暦日数を引く規則で、前年同日ではない。CLI・JSON `/read`・未結線の画面は補わない） |
 | Query入力のSQL参照検査 | 実装済み（`:name`・`$name`・`@name`の参照を警告） |
 | 一覧の並び順（`sort`） | 実装済み（`sort <attribute> asc`・`desc`、HTMLの並び順表示） |
 | 一覧のページ件数（`page-size`） | 実装済み（1..1000、HTMLの件数表示） |
@@ -913,7 +914,7 @@ PoC #2521が実装した範囲と、まだ実装していない範囲を分け�
 | Commandの実行境界（Executor契約・結末照合） | 実装済み（`internal/command`、実Providerは未接続） |
 | Commandの取引境界（Unit of Work・Commit/Rollback） | 実装済み（境界のみ、実Providerは未接続） |
 | 削除の効果（`delete`） | 実装済み（Capabilityの`effect delete <data>`宣言） |
-| 参照削除の振る舞い（`on-delete`） | 実装済み（`restrict`・`cascade`・`preserve`の宣言、実行は未実装） |
+| 参照削除の振る舞い（`on-delete`） | 実装済み（`restrict`・`cascade`・`preserve`の宣言。実行は下の「参照Storeの削除ポリシー実行」「参照Storeの削除ロールバック」） |
 | 削除効果の参照ポリシー検査 | 実装済み（内向きRelationに`on-delete`がない場合の警告） |
 | Commandの参照実装（契約確認用） | 実装済み（業務副作用なし、Commit/Rollbackの記録のみ） |
 | Commandからeffectcommitへのアダプタ | 実装済み（`effectcommit.Runner.Execute`へ委譲、認可・receiptを省略しない。実PostgreSQLは`TEI_EFFECT_POSTGRES_DSN`がある場合のみ試験） |
@@ -943,7 +944,7 @@ PoC #2521が実装した範囲と、まだ実装していない範囲を分け�
 | 参照データ記憶域（MemoryStore） | 実装済み（create/update/delete、スナップショットによるRollback） |
 | 参照Storeの削除ポリシー実行 | 実装済み（restrict・cascade・preserve。`Relation.Keys`がある場合は行単位、ない場合はData単位） |
 | 参照Storeの複数段カスケード | 実装済み（キー対応の再帰削除、循環防止） |
-| 参照Storeの削除ロールバック | 実装済み（深いrestrict失敗時にスナップショットへ復元） |
+| 参照Storeの削除ロールバック | 実装済み（連鎖先のrestrict、または対象自身の削除が失敗したら、全体を削除前へ戻す。拒否の文言は、restrictを宣言したRelationと削除対象のキーを名指しし、`Relation.Keys`がある場合は参照元のキーも出す。削除の動きは、対象へ向くRelationの`on-delete`だけで決まる） |
 | 参照Storeの必須属性検査 | 実装済み（create時、record commandのbinding経由。command Patternは判定不能としてスキップ） |
 | 参照Storeの値域検査 | 実装済み（create/update時、Typeの`values`と別名解決） |
 | 参照Storeの重複create拒否 | 実装済み（同じキーのcreateを拒否） |

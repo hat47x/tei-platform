@@ -2,6 +2,8 @@ package migration
 
 import (
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 
 	"tei/internal/core"
@@ -15,6 +17,16 @@ import (
 // reconciliation. The native PostgreSQL history table has its own lifecycle.
 // Keep it in the original observation, including the drift fingerprint.
 func CompareApplicationSchema(desired, actual physical.SchemaSnapshot, provider environment.DatabaseProvider) (schemadiff.Diff, error) {
+	if provider == environment.ProviderSQLite && slices.ContainsFunc(actual.Tables, isSQLiteHistory) {
+		declared := slices.IndexFunc(desired.Tables, func(table physical.Table) bool {
+			return strings.EqualFold(table.QualifiedName(), "main."+MigrationHistoryTable)
+		})
+		if declared < 0 {
+			actual.Tables = slices.DeleteFunc(slices.Clone(actual.Tables), isSQLiteHistory)
+		} else if !isSQLiteHistory(desired.Tables[declared]) {
+			return schemadiff.Diff{}, fmt.Errorf("main.%s in the database is the migration history of a generated application, and the model declares another table with that name; give the declared table another name", MigrationHistoryTable)
+		}
+	}
 	if provider != environment.ProviderPostgres {
 		return schemadiff.Compare(desired.Normalize(), actual.Normalize())
 	}
@@ -22,13 +34,16 @@ func CompareApplicationSchema(desired, actual physical.SchemaSnapshot, provider 
 		return table.Name == MigrationHistoryTable && (table.Schema == "" || table.Schema == "public")
 	}
 	for _, table := range desired.Tables {
-		if isHistory(table) {
-			return schemadiff.Diff{}, fmt.Errorf("public.%s is reserved for migration history", MigrationHistoryTable)
+		if collidesWithHistory(table.QualifiedName()) {
+			return schemadiff.Diff{}, fmt.Errorf("public.%s is reserved for migration history: desired table %q collides with it", MigrationHistoryTable, table.QualifiedName())
 		}
 	}
 	tables := make([]physical.Table, 0, len(actual.Tables))
 	for _, table := range actual.Tables {
 		if !isHistory(table) {
+			if collidesWithHistory(table.QualifiedName()) {
+				return schemadiff.Diff{}, fmt.Errorf("observed table %q cannot be distinguished from the reserved migration history table by schema comparison", table.QualifiedName())
+			}
 			tables = append(tables, table)
 			continue
 		}
@@ -38,6 +53,127 @@ func CompareApplicationSchema(desired, actual physical.SchemaSnapshot, provider 
 	}
 	actual.Tables = tables
 	return schemadiff.Compare(desired.Normalize(), actual.Normalize())
+}
+
+// isSQLiteHistory recognizes the history table a generated SQLite application
+// creates (tools/reference-application-binary/templates/migrations.go.tmpl) by
+// its columns too: SQLite reserves no name, so a business table may share it.
+func isSQLiteHistory(table physical.Table) bool {
+	var columns []string
+	for _, column := range table.Columns {
+		columns = append(columns, column.Name)
+	}
+	slices.Sort(columns)
+	return table.Schema == "main" && table.Name == MigrationHistoryTable &&
+		(table.Kind == "" || table.Kind == physical.TableKindTable) &&
+		slices.Equal(columns, []string{"applied_at", "checksum", "tool", "version"})
+}
+
+// KeepUnmappedColumns leaves out of a plan every removal of a column the
+// Workspace does not map, with the unique constraints, foreign keys and indexes
+// on such a column, and of a mapped column's default. It returns what it kept.
+//
+// Neither the version Source nor the applied history records which columns TEI
+// created, so "the mapping no longer names it" cannot be told from "TEI never
+// owned it". An unknown origin is not removed; a person who means the removal
+// writes the DROP in the version (#6964).
+//
+// The observation does not list the columns an index expression or predicate
+// reads, so on a table with an unmapped column such an index is kept too.
+func KeepUnmappedColumns(diff schemadiff.Diff) (schemadiff.Diff, []string) {
+	key := func(parts ...string) string { return strings.ToLower(strings.Join(parts, "\x1f")) }
+	unmapped, unmappedIn, declared := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for _, change := range diff.Changes {
+		if change.Kind == schemadiff.DropColumn && change.BeforeColumn != nil {
+			unmapped[key(change.Table, change.BeforeColumn.Name)] = true
+			unmappedIn[key(change.Table)] = true
+		}
+		// A removal followed by an addition of the same name is a replacement the
+		// mapping declares, so it stays in the plan. A foreign key and an index may
+		// share a name without replacing each other.
+		if change.Kind == schemadiff.AddUniqueConstraint || change.Kind == schemadiff.AddForeignKey || change.Kind == schemadiff.AddIndex {
+			_, name, _ := constraintOrIndex(change)
+			declared[key(change.Table, name, strconv.FormatBool(change.ForeignKey != nil))] = true
+		}
+	}
+	var changes []schemadiff.Change
+	var kept []string
+	for _, change := range diff.Changes {
+		switch change.Kind {
+		case schemadiff.DropColumn:
+			if change.BeforeColumn != nil {
+				kept = append(kept, change.Table+"."+change.BeforeColumn.Name)
+				continue
+			}
+		case schemadiff.DropUniqueConstraint, schemadiff.DropForeignKey, schemadiff.DropIndex:
+			kind, name, columns := constraintOrIndex(change)
+			item := kind + " " + name + " on " + change.Table
+			keep := slices.ContainsFunc(columns, func(column string) bool { return unmapped[key(change.Table, column)] })
+			if !keep && unmappedIn[key(change.Table)] && readsUnlistedColumns(change.Index) {
+				keep = true
+				item += " (which columns its expression or predicate reads was not observed)"
+			}
+			if keep && !declared[key(change.Table, name, strconv.FormatBool(change.ForeignKey != nil))] {
+				kept = append(kept, item)
+				continue
+			}
+		case schemadiff.AlterColumn:
+			// A mapping has no way to state a default, so its absence is not a
+			// request to drop the one the database has.
+			if change.Column != nil && change.BeforeColumn != nil && change.Column.Default == "" && change.BeforeColumn.Default != "" {
+				kept = append(kept, "default of "+change.Table+"."+change.BeforeColumn.Name)
+				column := *change.Column
+				column.Default = change.BeforeColumn.Default
+				change.Column = &column
+				if strings.EqualFold(column.PhysicalType, change.BeforeColumn.PhysicalType) && column.Nullable == change.BeforeColumn.Nullable {
+					continue
+				}
+			}
+		}
+		changes = append(changes, change)
+	}
+	diff.Changes = changes
+	return diff, kept
+}
+
+func readsUnlistedColumns(index *physical.Index) bool {
+	return index != nil && (index.Predicate != nil ||
+		slices.ContainsFunc(index.Keys, func(key physical.IndexKey) bool { return key.Expression != nil }))
+}
+
+func constraintOrIndex(change schemadiff.Change) (kind, name string, columns []string) {
+	switch {
+	case change.UniqueConstraint != nil:
+		return "unique constraint", change.UniqueConstraint.Name, change.UniqueConstraint.Columns
+	case change.ForeignKey != nil:
+		return "foreign key", change.ForeignKey.Name, change.ForeignKey.Columns
+	case change.Index != nil:
+		columns = slices.Clone(change.Index.IncludedColumns)
+		for _, indexKey := range change.Index.Keys {
+			columns = append(columns, indexKey.Column)
+		}
+		return "index", change.Index.Name, columns
+	}
+	return "", "", nil
+}
+
+// The diff keys tables by a normalized qualified name, which the SQL
+// renderer uses as its target. A different observed or declared spelling
+// must not become a CREATE or DROP of the real history table.
+func collidesWithHistory(name string) bool {
+	name = strings.ToLower(strings.TrimSpace(name))
+	return name == MigrationHistoryTable || name == "public."+MigrationHistoryTable
+}
+
+// Stored structured plans and direct callers may bypass schema comparison.
+// Refuse changes to the reserved target before rendering or applying them.
+func validateHistoryChangeTargets(diff schemadiff.Diff) error {
+	for _, change := range diff.Changes {
+		if collidesWithHistory(change.Table) {
+			return fmt.Errorf("table %q is reserved for migration history", change.Table)
+		}
+	}
+	return nil
 }
 
 func Plan(id string, database core.CanonicalID, actualFingerprint string, diff schemadiff.Diff, provider environment.DatabaseProvider) (Definition, error) {
@@ -76,6 +212,11 @@ func planWithRenderer(id string, database core.CanonicalID, actualFingerprint st
 	}
 	if diff.Database != string(database) {
 		return Definition{}, fmt.Errorf("migration database %s differs from diff database %s", database, diff.Database)
+	}
+	if provider == environment.ProviderPostgres {
+		if err := validateHistoryChangeTargets(diff); err != nil {
+			return Definition{}, err
+		}
 	}
 	m := Definition{ID: id, Database: database, BasedOnActualFingerprint: actualFingerprint, Recovery: RecoveryForwardFix}
 	for i := range diff.Changes {

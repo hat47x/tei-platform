@@ -223,6 +223,13 @@ func (s *webTargetServer) writeProtectedSessionCommandHTTPResult(
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusServiceUnavailable)
 		err = errors.New("trusted identity or authorization resolution unavailable")
+	case err != nil && result.Stage == "observation" &&
+		result.Command != nil && result.Observation == nil:
+		// The Command already completed; only the follow-up Observation read
+		// failed. Do not report this as an unknown Commit or invite a resend.
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusInternalServerError)
+		err = errors.New(errOrderObservationAfterCommandText)
 	default:
 		// A Command/Observation execution error does not prove the effect
 		// failed: the remote effect may have been committed before an error.
