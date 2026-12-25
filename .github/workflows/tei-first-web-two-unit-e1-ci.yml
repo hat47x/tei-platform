@@ -15,16 +15,7 @@ on:
       - 'go.sum'
       - '.github/workflows/tei-first-web-two-unit-e1-ci.yml'
   push:
-    branches: [main]
-    paths:
-      - 'tools/reference-first-web-two-unit-e1/**'
-      - 'tools/reference-first-web-target/**'
-      - 'reference/workspace/**'
-      - 'reference/legacy-auth/**'
-      - 'go.mod'
-      - 'go.sum'
-      - '.github/workflows/tei-first-web-two-unit-e1-ci.yml'
-
+    branches: [claude06/ci-join-next18-20261226]
 permissions:
   contents: read
 
