@@ -809,7 +809,9 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 		}
 		// A database fault is not a refusal, its text stays in the Host's log, and
 		// only a fault at COMMIT leaves the effect unknown.
-		raise := func(code string) string { return `raise exception E'driver text\nforged line' using errcode = '` + code + `';` }
+		raise := func(code string) string {
+			return `raise exception E'driver text\nforged line' using errcode = '` + code + `';`
+		}
 		const disconnect = `perform pg_terminate_backend(pg_backend_pid());`
 		for _, fault := range []struct {
 			name, where, body string
