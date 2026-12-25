@@ -1,8 +1,0 @@
-{
-  "readIdentity": "synthetic.order-entry-from-md.observe-synthetic",
-  "nature": "synthetic",
-  "observed": {
-    "kind": "string",
-    "data": "pending"
-  }
-}

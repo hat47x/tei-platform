@@ -1,6 +1,0 @@
-{
-  "schemaVersion": "tei.workflow-reachability-baseline/v0",
-  "scope": "The DSN-gated tests a workflow selects with -run whose paths: filter does not cover the file that declares the test. Recorded as measured 2026-12-12 so a new gap fails the architecture check; entries here must be fixed or removed, not extended.",
-  "measuredAt": "2026-12-14",
-  "gaps": []
-}
