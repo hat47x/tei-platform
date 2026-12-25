@@ -3,10 +3,18 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"strings"
 	"testing"
 
 	"tei/internal/command"
+	"tei/internal/core"
+	"tei/internal/operations"
+	"tei/internal/saveunit"
 	webcomposition "tei/reference/web-composition/go-host"
 )
 
@@ -41,6 +49,31 @@ func TestDeclaredReceiptOwnerBindsOriginalAttempt(t *testing.T) {
 		}
 		req.Inputs[field] = value
 	}
+	// What a caller states as a precondition must be bound. A field added to
+	// Request later fails here until it is bound or named as Host-made below.
+	hostMade := map[string]bool{
+		"ExpectedState":   true, // stored values the Host reads for transition guards
+		"ExpectedVersion": true, // this route carries the version in Inputs
+		"Rows":            true, // this route accepts no detail rows
+		"Inputs":          true, // each entry is checked above
+	}
+	fields := reflect.ValueOf(&req).Elem()
+	for i := range fields.NumField() {
+		name, field := fields.Type().Field(i).Name, fields.Field(i)
+		if hostMade[name] {
+			continue
+		}
+		if field.Kind() != reflect.String {
+			t.Errorf("Request.%s is neither bound to the receipt nor named as Host-made", name)
+			continue
+		}
+		saved := field.String()
+		field.SetString(saved + "2")
+		if owner() == original {
+			t.Errorf("Request.%s ignored", name)
+		}
+		field.SetString(saved)
+	}
 	if owner() != original {
 		t.Fatal("same attempt did not reproduce its identity")
 	}
@@ -72,6 +105,92 @@ func TestDeclaredAttemptModeChecksBothPathAndMarker(t *testing.T) {
 		}
 		if lookup, valid := declaredAttemptMode(r, "/change"); lookup != c.lookup || valid != c.valid {
 			t.Errorf("%+v: lookup=%t valid=%t", c, lookup, valid)
+		}
+	}
+}
+
+// The owner is compared for a lookup, so what the wire states must reach it.
+// The bound call must also keep the Executor it came with: what one request puts
+// on it (its scope, its permission check inside the save) is lost with another.
+func TestBindingAnAttemptKeepsTheCallAndEveryPrecondition(t *testing.T) {
+	digest := func(c string) string { return "sha256:" + strings.Repeat(c, 64) }
+	update := operations.DeclaredUpdate{
+		Application: "app", Pattern: "edit", Capability: "update", Route: "/change", Key: []string{"id", "part"},
+		Mutable: map[string]string{"price": "price"}, Versioned: true, DetailRelation: "lines",
+	}
+	bind := func(change map[string]any) (owner string, status int, code string) {
+		body := map[string]any{
+			operations.DeclaredUpdateWorkspaceRevisionField: "rev", "id": "1", "part": "2", "price": "35",
+			operations.DeclaredUpdateExpectedField:        map[string]string{"price": "25"},
+			operations.DeclaredUpdateExpectedVersionField: "2", operations.DeclaredUpdateDetailDigestField: digest("a"),
+		}
+		for name, value := range change {
+			body[name] = value
+			if value == nil {
+				delete(body, name)
+			}
+		}
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		call := command.Invoker{Executor: command.PostgresDataExecutor{
+			Store:       &saveunit.PostgresStore{},
+			ScopeValues: map[core.CanonicalID]string{"order": "1001"},
+		}}
+		host, err := webcomposition.NewHost(webcomposition.Policy{
+			Path: "/change", Method: http.MethodPost, ActionID: "edit", Providers: map[string]string{"p": "issuer"},
+		}, webcomposition.Dependencies{
+			VerifySession: func(*http.Request) (webcomposition.Principal, error) {
+				return webcomposition.Principal{ProviderID: "p", Issuer: "issuer", Subject: "user", PrincipalID: "p:user"}, nil
+			},
+			VerifyCSRF: func(*http.Request, webcomposition.Principal) bool { return true },
+			Authorize:  func(context.Context, webcomposition.Principal, string) (bool, error) { return true, nil },
+			Audit:      func(webcomposition.AuditRecord) {},
+			Invoke: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				bound, ok := bindDeclaredAttempt(w, r, false, declaredUpdateStartupConfig{Writer: "w"}, update, "rev", "subject", call)
+				if !ok {
+					return
+				}
+				executor := bound.Executor.(command.PostgresDataExecutor)
+				if executor.ScopeValues["order"] != "1001" {
+					t.Error("the attempt was bound to another Executor")
+				}
+				owner = reflect.ValueOf(executor.Store).Elem().FieldByName("attempt").Elem().FieldByName("owner").String()
+			}),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest(http.MethodPost, "/change", strings.NewReader(string(raw)))
+		r.Header.Set("X-Tei-Attempt", strings.Repeat("a", 32))
+		w := httptest.NewRecorder()
+		host.ServeHTTP(w, r)
+		var answer webcomposition.DeclaredUpdateAnswer
+		_ = json.Unmarshal(w.Body.Bytes(), &answer)
+		return owner, w.Code, answer.Code
+	}
+	original, status, code := bind(nil)
+	if original == "" {
+		t.Fatalf("the attempt was not bound: %d %s", status, code)
+	}
+	if again, _, _ := bind(nil); again != original {
+		t.Fatal("the same request did not reproduce its owner")
+	}
+	for name, value := range map[string]any{
+		"id": "9", "part": "9", "price": "36",
+		operations.DeclaredUpdateExpectedField:        map[string]string{"price": "26"},
+		operations.DeclaredUpdateExpectedVersionField: "3",
+		operations.DeclaredUpdateDetailDigestField:    digest("b"),
+	} {
+		if owner, status, code := bind(map[string]any{name: value}); owner == "" || owner == original {
+			t.Errorf("another %s: owner %q, %d %s", name, owner, status, code)
+		}
+	}
+	for _, value := range []any{nil, "", "sha256:short"} {
+		owner, status, code := bind(map[string]any{operations.DeclaredUpdateDetailDigestField: value})
+		if owner != "" || status != http.StatusUnprocessableEntity || code != "PRECONDITION_REQUIRED" {
+			t.Errorf("detail_digest %v: owner %q, %d %s", value, owner, status, code)
 		}
 	}
 }

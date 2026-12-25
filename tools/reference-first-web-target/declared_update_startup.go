@@ -407,7 +407,7 @@ func buildDeclaredUpdateWiring(
 					refuseDeclaredUpdate(w, http.StatusForbidden, "ATTEMPT_UNAVAILABLE", "this Host cannot verify the attempt")
 					return call, false
 				}
-				return bindDeclaredAttempt(w, r, lookup, config, update, revision, subjectID, call, executor)
+				return bindDeclaredAttempt(w, r, lookup, config, update, revision, subjectID, call)
 			}
 			if !orderScoped {
 				subjectID, ok := subject()
