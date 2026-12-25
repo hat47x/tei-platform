@@ -93,6 +93,12 @@ await scene("3 saved by A, the answer lost, the tab closed, B then A", async s =
   await s.as("B"); t = await s.open(); s.say("B, new tab", await seen(t)); s.say("B, panel lookup", await panel(t)); await attempt(s, t, "B: save", "40"); s.say("db", await s.state()); await t.page.close();
   await s.as("A"); t = await s.open(); s.say("A, new tab", await seen(t)); s.say("A, panel lookup", await panel(t)); await t.reload(); s.say("A, reloaded", await seen(t)); await attempt(s, t, "A: save", "41"); s.say("db", await s.state());
 });
+await scene("4 the save fails for certain, given up in the same tab", async s => {
+  await s.as("A"); let t = await s.open();
+  await ask("sql", "alter table public.tei_update_receipts add constraint refuse_receipts check (false)");
+  const a = await t.save("35"); s.say("save", { http: a.http, code: a.code }); await ask("sql", "alter table public.tei_update_receipts drop constraint refuse_receipts");
+  s.say("save again in this tab", await t.again("36")); s.say("same tab", await seen(t)); await t.page.close(); t = await s.open(); s.say("new tab", await seen(t)); await attempt(s, t, "new tab: save", "37"); s.say("db", await s.state());
+});
 say("all", "page errors", errors);
 await browser.close();
 process.exit(failed || errors.length ? 1 : 0);
