@@ -54,7 +54,7 @@ func TestPostgresStoreRequiresAndValidatesTheVersionChange(t *testing.T) {
 
 	// No version was read: the update is refused before a statement is built.
 	if err := store.updateChange(context.Background(), nil, entry, EntityChange{
-		Data: "sales.order", Kind: ChangeKindUpdate, Key: "orderId=A-1",
+		Data: "sales.order", Kind: ChangeKindUpdate, Key: salesKey("A-1"),
 		Fields: field("sales.order.status"),
 	}, keyValues); !isSaveCode(err, "SAVE_PG_VERSION_REQUIRED") {
 		t.Fatalf("missing version: %v", err)
@@ -63,7 +63,7 @@ func TestPostgresStoreRequiresAndValidatesTheVersionChange(t *testing.T) {
 	// The version is compared, not assigned through the change fields.
 	version := "7"
 	if err := store.updateChange(context.Background(), nil, entry, EntityChange{
-		Data: "sales.order", Kind: ChangeKindUpdate, Key: "orderId=A-1",
+		Data: "sales.order", Kind: ChangeKindUpdate, Key: salesKey("A-1"),
 		Fields:          PatchSet{"sales.order.revision": {Value: configPtr("8")}},
 		ExpectedVersion: &version,
 	}, keyValues); !isSaveCode(err, "SAVE_PG_VERSION_CHANGE_FIELD") {
@@ -72,7 +72,7 @@ func TestPostgresStoreRequiresAndValidatesTheVersionChange(t *testing.T) {
 
 	// The version is not an ordinary expected state either.
 	if err := store.updateChange(context.Background(), nil, entry, EntityChange{
-		Data: "sales.order", Kind: ChangeKindUpdate, Key: "orderId=A-1",
+		Data: "sales.order", Kind: ChangeKindUpdate, Key: salesKey("A-1"),
 		Fields:          field("sales.order.status"),
 		ExpectedVersion: &version,
 		ExpectedState:   map[core.CanonicalID]string{"sales.order.revision": "7"},
@@ -83,7 +83,7 @@ func TestPostgresStoreRequiresAndValidatesTheVersionChange(t *testing.T) {
 	// A value the int64 counter cannot carry is a type refusal, not a write.
 	bad := "not-a-number"
 	if err := store.updateChange(context.Background(), nil, entry, EntityChange{
-		Data: "sales.order", Kind: ChangeKindUpdate, Key: "orderId=A-1",
+		Data: "sales.order", Kind: ChangeKindUpdate, Key: salesKey("A-1"),
 		Fields:          field("sales.order.status"),
 		ExpectedVersion: &bad,
 	}, keyValues); !isSaveCode(err, "SAVE_PG_VERSION_TYPE") {
@@ -100,5 +100,59 @@ func TestPostgresStoreRefusesAmbiguousExpectedState(t *testing.T) {
 	}, 1)
 	if !isSaveCode(err, "SAVE_PG_EXPECTED_STATE_AMBIGUOUS") {
 		t.Fatalf("value and NULL expectation: %v", err)
+	}
+}
+
+func TestPostgresStoreDeleteRequiresTheDeclaredVersion(t *testing.T) {
+	store, entry := versionConfigStore()
+	version, bad := "7", "not-a-number"
+	unversioned := entry
+	unversioned.Mapping.VersionAttribute = ""
+	for _, test := range []struct {
+		name      string
+		entry     PostgresStoreMapping
+		change    EntityChange
+		condition string
+		args      int
+	}{
+		{"without a version column the key alone is enough", unversioned, EntityChange{}, "", 0},
+		{"the version", entry, EntityChange{ExpectedVersion: &version}, `"revision" = $2`, 1},
+		{"a value and the version", entry, EntityChange{
+			ExpectedState: map[core.CanonicalID]string{"sales.order.status": "open"}, ExpectedVersion: &version,
+		}, `"status" = $2 and "revision" = $3`, 2},
+		{"NULL and the version", entry, EntityChange{
+			ExpectedNullState: map[core.CanonicalID]bool{"sales.order.status": true}, ExpectedVersion: &version,
+		}, `"status" is null and "revision" = $2`, 1},
+	} {
+		test.change.Data = "sales.order"
+		condition, args, err := store.deletePrecondition(test.entry, test.change, 2)
+		if err != nil || condition != test.condition || len(args) != test.args {
+			t.Errorf("%s: condition=%q args=%v err=%v", test.name, condition, args, err)
+		}
+	}
+
+	for _, test := range []struct {
+		name   string
+		entry  PostgresStoreMapping
+		change EntityChange
+		code   string
+	}{
+		{"no version", entry, EntityChange{}, "SAVE_PG_VERSION_REQUIRED"},
+		{"a value without the version", entry, EntityChange{
+			ExpectedState: map[core.CanonicalID]string{"sales.order.status": "open"},
+		}, "SAVE_PG_VERSION_REQUIRED"},
+		{"a value the counter cannot carry", entry, EntityChange{ExpectedVersion: &bad}, "SAVE_PG_VERSION_TYPE"},
+		{"the version as expected state", entry, EntityChange{
+			ExpectedState: map[core.CanonicalID]string{"sales.order.revision": "7"},
+		}, "SAVE_PG_VERSION_AS_EXPECTED_STATE"},
+		{"the version expected NULL", entry, EntityChange{
+			ExpectedNullState: map[core.CanonicalID]bool{"sales.order.revision": true},
+		}, "SAVE_PG_VERSION_AS_EXPECTED_STATE"},
+		{"a version without a version column", unversioned, EntityChange{ExpectedVersion: &version}, "SAVE_PG_VERSION_NOT_DECLARED"},
+	} {
+		test.change.Data = "sales.order"
+		if _, _, err := store.deletePrecondition(test.entry, test.change, 2); !isSaveCode(err, test.code) {
+			t.Errorf("%s: err=%v, want %s", test.name, err, test.code)
+		}
 	}
 }

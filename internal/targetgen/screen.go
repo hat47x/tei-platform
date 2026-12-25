@@ -73,11 +73,18 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 </form>
 {{end}}
 {{if .Searched}}<div class="coverage"><strong>coverage: {{.Coverage}}</strong> — {{.CoverageWhy}}</div>
-{{if .SelectedValues}}<div class="selected-row"><strong>Selected row</strong><dl>
+{{if .SelectedValues}}<div class="selected-row" data-screen-selected><strong>Selected row</strong><dl>
 {{range .SelectedValues}}<dt>{{.Attribute}}</dt><dd>{{.Value}}</dd>{{end}}</dl></div>
 {{end}}
 {{if .SelectedMissing}}<p class="selected-missing">The selected key is not in this result.</p>{{end}}
-{{if .Rows}}<div class="scroll">
+{{if .OperationForms}}<section class="operations"><h2>Operations on the selected row</h2>
+{{range .OperationForms}}<form class="operation" method="post" action="{{.Route}}" data-operation-id="{{.ID}}" data-target-key="{{$.SelectedToken}}" data-body="{{.Body}}" onsubmit="return screenOperationSubmit(event, this)">
+<h3>{{.ID}}</h3>
+{{range .Mutable}}<label>{{.Name}} <input name="{{.Name}}" value="{{.Value}}"></label>
+{{end}}<button type="submit">Send operation</button>
+<div class="operation-answer" role="status" aria-live="polite"></div></form>
+{{end}}</section>{{end}}
+{{if .Rows}}<div class="scroll" data-screen-rows>
 <table>
 <thead><tr>{{range .Keys}}<th class="key">{{.}}</th>{{end}}<th>row number</th>{{range .Columns}}<th>{{.}}</th>{{end}}{{range .Rules}}<th>{{.}}</th>{{end}}{{if .DetailColumn}}<th>detail</th>{{end}}</tr></thead>
 <tbody>
@@ -106,9 +113,387 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 </table>
 </div>
 {{end}}{{else}}<p class="unsearched">Not searched yet. Enter the conditions and search.</p>
-{{end}}</main>
+{{end}}{{if .OperationForms}}<script>
+// The generated operation route returns the existing operationAnswer shape
+// (status, code, conflict, message). This display classification mirrors the
+// existing DeclaredUpdateAnswerEvidence plus Classify: an unrecognised answer
+// is never made successful, an unknown outcome never offers a resend, and a
+// confirmed write whose separate re-read failed stays its own class.
+// The message text is not used for classification and is not shown.
+var screenOperationViews = {
+  confirmed: {
+    category: "confirmed", write: "applied-confirmed",
+    display: "確定: 操作は確定しました。",
+    nextAction: "表示を最新にする必要があるときだけ、一覧を読み直してください。操作を再送しないでください。",
+    action: "none", resend: "never", resendAllowed: false,
+    lookupRequired: false, lookupAvailable: false, lookupUnavailable: false,
+    rereadRequired: false, rereadFailed: false
+  },
+  confirmedRereadFailed: {
+    category: "confirmed-reread-failed", write: "applied-confirmed",
+    display: "確定済み（再読失敗）: 操作は確定しましたが、一覧の再読に失敗し、表示の更新だけ確認できていません。",
+    nextAction: "「一覧を読み直す」で読み取りだけをやり直してください。操作を再送しないでください。",
+    action: "reread-list", resend: "never", resendAllowed: false,
+    lookupRequired: false, lookupAvailable: false, lookupUnavailable: false,
+    rereadRequired: true, rereadFailed: true
+  },
+  knownConflict: {
+    category: "known-conflict", write: "not-applied-confirmed",
+    display: "既知の競合: 書込みは行われていません（書込み無しが確認済み）。",
+    nextAction: "対象キーを権限に従って再読し、現在の内容を確認してから、改めて明示的に操作してください。",
+    action: "reread-target-then-new-operation", resend: "after-reread-and-new-operation", resendAllowed: false,
+    lookupRequired: false, lookupAvailable: false, lookupUnavailable: false,
+    rereadRequired: true, rereadFailed: false
+  },
+  knownRejection: {
+    category: "known-rejection", write: "not-applied-confirmed",
+    display: "拒否（未実行）: 操作は実行されていません（書込み無し）。",
+    nextAction: "入力または権限を確認してください。",
+    action: "check-input", resend: "never", resendAllowed: false,
+    lookupRequired: false, lookupAvailable: false, lookupUnavailable: false,
+    rereadRequired: false, rereadFailed: false
+  },
+  failedUnavailable: {
+    category: "failed", write: "not-established",
+    display: "失敗: 操作は完了しませんでした。確定したかどうかは確認できません。 照会不可: 操作IDまたは認可済み照会入口がありません。再送しないでください。",
+    nextAction: "照会入口が使えないため結果を確認できません。同じ操作を再送しないでください。読み直して期待した値になっていても、この操作が書いた証拠にはなりません。",
+    action: "lookup-unavailable", resend: "never", resendAllowed: false,
+    lookupRequired: true, lookupAvailable: false, lookupUnavailable: true,
+    rereadRequired: false, rereadFailed: false
+  },
+  unknownUnavailable: {
+    category: "outcome-unknown", write: "unknown",
+    display: "結果不明: 操作が確定したかどうかを確認できません（書込みの有無は未決です）。 照会不可: 操作IDまたは認可済み照会入口がありません。再送しないでください。",
+    nextAction: "照会入口が使えないため結果を確認できません。同じ操作を再送しないでください。読み直して期待した値になっていても、この操作が書いた証拠にはなりません。",
+    action: "lookup-unavailable", resend: "never", resendAllowed: false,
+    lookupRequired: true, lookupAvailable: false, lookupUnavailable: true,
+    rereadRequired: false, rereadFailed: false
+  }
+};
+
+function screenOperationViewCopy(view) {
+  var copy = {};
+  for (var key in view) { copy[key] = view[key]; }
+  return copy;
+}
+
+// Only a known and consistent answer is a confirmed fact. Anything else,
+// including a code added later, stays outcome-unknown.
+var screenOperationPreWriteCodes = [
+  "METHOD_NOT_ALLOWED", "HOST_NOT_CONFIGURED", "HOST_REFUSED", "OPERATION_INTERNAL_ERROR",
+  "INVALID_REQUEST", "KEY_INCOMPLETE", "NOTHING_TO_SET", "PRECONDITION_REQUIRED", "TRANSITION_TARGET_FIXED",
+  "TRANSITION_UNRESOLVED", "TRANSITION_GUARD_UNRESOLVED", "TRANSITION_GUARD_NOT_SATISFIED",
+  "TRANSITION_GUARD_UNDECIDED", "TRANSITION_GUARD_UNAVAILABLE", "TRANSITION_GUARD_EXPECTATION_CONFLICT",
+  "TRANSITION_SOURCE_MISMATCH", "WORKSPACE_REVISION_REQUIRED", "TARGET_OUT_OF_SCOPE",
+  "TARGET_PERMISSION_DENIED", "TARGET_PERMISSION_UNAVAILABLE",
+  "COMMAND_NOT_DECLARED", "INVALID_COMMAND_INPUT", "COMMAND_EXECUTOR_UNAVAILABLE",
+  "COMMAND_AUTHORIZER_UNAVAILABLE", "COMMAND_UNAUTHORIZED", "COMMAND_TRANSACTION_BEGIN_FAILED",
+  "COMMAND_PERIOD_STATE_UNAVAILABLE", "COMMAND_PERIOD_SCOPE_UNKNOWN", "COMMAND_PERIOD_STATE_FAILED",
+  "COMMAND_PERIOD_SCOPE_UNAVAILABLE", "COMMAND_PERIOD_CORRECTION_REQUIRED", "COMMAND_PERIOD_CLOSED",
+  "COMMAND_DATASOURCE_READ_ONLY"
+];
+
+// A browser may send one fetch twice: when a reused connection closes before
+// the answer, it repeats the POST and the script sees only the second answer.
+// The first may have written. Only a refusal decided from the request and the
+// declaration alone would have refused the first one as well; any other one,
+// including a code added later, does not establish that nothing was written.
+var screenOperationRequestOnlyCodes = [
+  "METHOD_NOT_ALLOWED", "INVALID_REQUEST", "KEY_INCOMPLETE", "NOTHING_TO_SET", "PRECONDITION_REQUIRED",
+  "TRANSITION_TARGET_FIXED", "TRANSITION_SOURCE_MISMATCH", "WORKSPACE_REVISION_REQUIRED", "INVALID_COMMAND_INPUT"
+];
+
+function screenOperationClassify(answer, rereadFailed) {
+  var status = answer ? answer.status : "";
+  var code = answer && answer.code !== undefined ? answer.code : "";
+  var conflict = answer && answer.conflict !== undefined ? answer.conflict : "";
+  var view = screenOperationViews.unknownUnavailable;
+  if (typeof status !== "string" || typeof code !== "string" || typeof conflict !== "string") {
+    view = screenOperationViews.unknownUnavailable;
+  } else if (status === "applied" && code === "" && conflict === "") {
+    view = screenOperationViews.confirmed;
+  } else if (status === "rejected") {
+    if (code === "COMMAND_EXECUTION_FAILED" || code === "TIMEOUT") {
+      view = screenOperationViews.failedUnavailable;
+    } else if ((code === "SAVE_EXPECTED_STATE_CONFLICT" &&
+          (conflict === "" || conflict === "row-version" || conflict === "expected-state" || conflict === "missing")) ||
+        ((code === "COMMAND_RESOURCE_CONFLICT" || code === "SAVE_DETAIL_DIGEST_CONFLICT") && conflict === "")) {
+      view = screenOperationViews.knownConflict;
+    } else if ((code === "STALE_WORKSPACE_REVISION" && (conflict === "" || conflict === "workspace-revision")) ||
+        (screenOperationPreWriteCodes.indexOf(code) !== -1 && conflict === "")) {
+      view = screenOperationViews.knownRejection;
+    }
+  }
+  view = screenOperationViewCopy(view);
+  if (view.category === "known-conflict" ||
+      (view.category === "known-rejection" && screenOperationRequestOnlyCodes.indexOf(code) === -1)) {
+    view.write = "not-established";
+    view.display = (view.category === "known-conflict" ? "既知の競合: " : "拒否: ") +
+      "この応答の処理では書き込んでいません。ただし、通信の再送により、先に届いた同じ操作が書き込んだ可能性があります。";
+    view.nextAction = (view.category === "known-rejection" ? "入力または権限を確認してください。" : "") +
+      "対象を読み直して現在の内容を確認してください。必要な場合だけ、改めて明示的に操作してください。";
+  }
+  if (rereadFailed) {
+    if (view.category === "confirmed") {
+      view = screenOperationViewCopy(screenOperationViews.confirmedRereadFailed);
+    } else {
+      view.rereadFailed = true;
+    }
+  }
+  return view;
+}
+
+var screenOperationState = {seq: 0, pending: {}, appliedSeq: {}, completed: {}};
+
+function screenOperationRender(form, id, view, stale) {
+  var slot = form.querySelector(".operation-answer");
+  if (!slot) { return; }
+  slot.setAttribute("data-operation-id", id);
+  slot.setAttribute("data-category", view.category);
+  slot.setAttribute("data-write", view.write);
+  slot.setAttribute("data-action", view.action);
+  slot.setAttribute("data-resend", view.resend);
+  slot.setAttribute("data-resend-allowed", String(view.resendAllowed));
+  slot.setAttribute("data-lookup-unavailable", String(view.lookupUnavailable));
+  slot.setAttribute("data-reread-failed", String(view.rereadFailed));
+  slot.setAttribute("data-reread-applied", "false");
+  slot.setAttribute("data-stale", stale ? "true" : "false");
+  slot.textContent = "";
+  var display = document.createElement("p");
+  display.className = "operation-result-display";
+  display.textContent = view.display;
+  slot.appendChild(display);
+  var next = document.createElement("p");
+  next.className = "operation-result-next";
+  next.textContent = view.nextAction;
+  slot.appendChild(next);
+  if (stale) {
+    var old = document.createElement("p");
+    old.className = "operation-result-stale";
+    old.textContent = "この応答は、同じ対象のより新しい操作の応答より古いため、現在の表示には反映していません。";
+    slot.appendChild(old);
+  }
+  var button = form.querySelector('button[type="submit"]');
+  if (button && !view.resendAllowed) { button.disabled = true; }
+}
+
+// A successful applied answer is followed by a separate GET. When that GET
+// returns the same generated screen, show its selected row and table rather
+// than leaving the pre-operation values beside a confirmed result. The result
+// slot stays in this document so the person can still read what was confirmed;
+// the submitted form's material is replaced by the freshly read version for
+// the next page load and remains unable to resend this completed operation.
+// A newer operation for the same target makes this reread stale: it must not
+// overwrite the newer state or turn the older confirmed result into a failure.
+// If the fresh document lacks the parts this screen can identify, the display
+// update is unconfirmed rather than guessed at a page shape.
+function screenOperationRefreshFromReread(html, form, seq, target) {
+  if (seq < (screenOperationState.appliedSeq[target] || 0)) { return "stale"; }
+  for (var pendingID in screenOperationState.pending) {
+    var pending = screenOperationState.pending[pendingID];
+    if (pending && pending.target === target && pending.seq > seq) { return "stale"; }
+  }
+  var fresh;
+  try { fresh = new DOMParser().parseFromString(html, "text/html"); } catch (error) { return "unavailable"; }
+  if (!fresh) { return "unavailable"; }
+  var currentRows = document.querySelector("[data-screen-rows]");
+  var freshRows = fresh.querySelector("[data-screen-rows]") || fresh.querySelector("p.empty");
+  var currentSelected = document.querySelector("[data-screen-selected]");
+  // A saved row can leave the list's own condition. The fresh page then says
+  // so instead of showing the row; that is a successful reread as well.
+  var freshSelected = fresh.querySelector("[data-screen-selected]") || fresh.querySelector(".selected-missing");
+  if (!currentRows || !freshRows || !currentSelected || !freshSelected) { return "unavailable"; }
+  var freshForms = {};
+  fresh.querySelectorAll("form.operation").forEach(function(item) {
+    freshForms[item.getAttribute("data-operation-id")] = item;
+  });
+  // Only the screen for the same complete key can say what became of this row.
+  var freshOwn = freshForms[form.getAttribute("data-operation-id")];
+  if (fresh.querySelector("[data-screen-selected]")) {
+    if (!freshOwn || freshOwn.getAttribute("data-target-key") !== target) { return "unavailable"; }
+  } else {
+    var freshKey = fresh.querySelector('form.search input[name="selected"]');
+    if (!freshKey || freshKey.value !== target) { return "unavailable"; }
+  }
+  currentSelected.replaceWith(document.importNode(freshSelected, true));
+  if (freshRows.hasAttribute("data-screen-rows")) {
+    currentRows.innerHTML = freshRows.innerHTML;
+  } else {
+    currentRows.replaceChildren(document.importNode(freshRows, true));
+  }
+  // Every operation offered for this row carries the displayed version, so all
+  // of them follow the new display. An input somebody has already changed
+  // keeps its old material: the Host then refuses it instead of overwriting a
+  // value that person has not seen. An operation the fresh page no longer
+  // offers cannot be sent from here.
+  document.querySelectorAll("form.operation").forEach(function(item) {
+    var freshForm = freshForms[item.getAttribute("data-operation-id")];
+    if (!freshForm) {
+      item.querySelector('button[type="submit"]').disabled = true;
+      return;
+    }
+    var inputs = Array.from(item.querySelectorAll("input[name]"));
+    if (item !== form && inputs.some(function(input) { return input.value !== input.defaultValue; })) { return; }
+    item.setAttribute("data-body", freshForm.getAttribute("data-body"));
+    inputs.forEach(function(input) {
+      freshForm.querySelectorAll("input[name]").forEach(function(freshInput) {
+        if (freshInput.getAttribute("name") !== input.getAttribute("name")) { return; }
+        input.defaultValue = freshInput.value;
+        input.value = freshInput.value;
+      });
+    });
+  });
+  return "applied";
+}
+
+function screenOperationAccept(form, id, seq, target, answer, rereadFailed, afterReread) {
+  if (!afterReread) {
+    var pending = screenOperationState.pending[id];
+    if (!pending || pending.seq !== seq) { return; }
+    delete screenOperationState.pending[id];
+  } else {
+    var done = screenOperationState.completed[id];
+    if (!done || done.seq !== seq) { return; }
+  }
+  var view = screenOperationClassify(answer, rereadFailed);
+  var stale = seq < (screenOperationState.appliedSeq[target] || 0);
+  if (!stale) { screenOperationState.appliedSeq[target] = seq; }
+  screenOperationState.completed[id] = {seq: seq, target: target, view: view, answer: answer};
+  screenOperationRender(form, id, view, stale);
+  if (view.category === "confirmed" && !rereadFailed) {
+    fetch(window.location.href, {method: "GET", cache: "no-store", credentials: "same-origin"})
+      .then(function(response) {
+        if (!response.ok) { throw new Error("reread answer was not 2xx"); }
+        return response.text();
+      })
+      .then(function(html) {
+        var refreshState = screenOperationRefreshFromReread(html, form, seq, target);
+        if (refreshState === "stale") { return; }
+        if (refreshState !== "applied") {
+          screenOperationAccept(form, id, seq, target, answer, true, true);
+          return;
+        }
+        var slot = form.querySelector(".operation-answer");
+        if (slot) { slot.setAttribute("data-reread-applied", "true"); }
+      })
+      .catch(function() {
+        screenOperationAccept(form, id, seq, target, answer, true, true);
+      });
+  }
+}
+
+function screenOperationAnswerFromText(text, httpOK) {
+  var parsed;
+  try { parsed = JSON.parse(text); } catch (error) { parsed = null; }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) { parsed = null; }
+  if (!parsed || (!httpOK && parsed.status === "applied")) {
+    return {status: "unknown", code: "HOST_OUTCOME_UNKNOWN"};
+  }
+  return parsed;
+}
+
+function screenOperationSubmit(event, form) {
+  event.preventDefault();
+  var id = form.getAttribute("data-operation-id");
+  var target = form.getAttribute("data-target-key") || "";
+  if (screenOperationState.pending[id]) { return false; }
+  var prior = screenOperationState.completed[id];
+  if (prior && !prior.view.resendAllowed) {
+    var priorSlot = form.querySelector(".operation-answer");
+    if (priorSlot) { priorSlot.setAttribute("data-refused-resend", "true"); }
+    return false;
+  }
+  var body;
+  try { body = JSON.parse(form.getAttribute("data-body")); } catch (error) { return false; }
+  new FormData(form).forEach(function(value, name) { body[name] = value; });
+  var button = form.querySelector('button[type="submit"]');
+  if (button) { button.disabled = true; }
+  var slot = form.querySelector(".operation-answer");
+  if (slot) { slot.removeAttribute("data-refused-resend"); slot.textContent = "送信中…"; }
+  var seq = ++screenOperationState.seq;
+  screenOperationState.pending[id] = {seq: seq, target: target};
+  fetch(form.getAttribute("action"), {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(body),
+    credentials: "same-origin"
+  }).then(function(response) {
+    return response.text().then(function(text) {
+      return {ok: response.ok, text: text};
+    });
+  }).then(function(result) {
+    var answer = screenOperationAnswerFromText(result.text, result.ok);
+    screenOperationAccept(form, id, seq, target, answer, false);
+  }).catch(function() {
+    // The transport is not an answer about the write. It stays unknown.
+    screenOperationAccept(form, id, seq, target, {status: "unknown", code: "HOST_OUTCOME_UNKNOWN"}, false);
+  });
+  return false;
+}
+</script>{{end}}</main>
 </body>
 </html>
+`
+
+const screenOperationFormSource = `
+// screenOperationFormsFor materializes, for one selected read row, the request
+// fields the declared operation route accepts. The key, expected mutable values
+// and expectedVersion are the strings this page currently displays. It does
+// not read the database again; a later change must surface as the Host's
+// conflict or refusal rather than being hidden by a fresh read.
+func screenOperationFormsFor(row readerRow) []screenOperationForm {
+	var out []screenOperationForm
+	for _, operation := range screenOperations {
+		body := map[string]any{}
+		complete := true
+		for _, field := range operation.Key {
+			value, fetched := row[field.Attribute]
+			// An empty key input is refused by the Host (KEY_INCOMPLETE); it
+			// does not identify the current row, so do not offer it as material.
+			if !fetched || value == nil || *value == "" {
+				complete = false
+				break
+			}
+			body[field.Name] = *value
+		}
+		if !complete {
+			continue
+		}
+		expected := map[string]string{}
+		var controls []screenOperationControl
+		for _, field := range operation.Mutable {
+			value, fetched := row[field.Attribute]
+			if !fetched || value == nil {
+				complete = false
+				break
+			}
+			body[field.Name] = *value
+			expected[field.Name] = *value
+			controls = append(controls, screenOperationControl{Name: field.Name, Value: *value})
+		}
+		if !complete {
+			continue
+		}
+		if len(expected) != 0 {
+			body["expected"] = expected
+		}
+		if operation.Versioned {
+			value, fetched := row[operation.VersionAttribute]
+			// The Host requires the displayed business version
+			// (PRECONDITION_REQUIRED); an empty cell is not a version to send.
+			if !fetched || value == nil || *value == "" {
+				continue
+			}
+			body["expectedVersion"] = *value
+		}
+		raw, err := json.Marshal(body)
+		if err != nil {
+			continue
+		}
+		out = append(out, screenOperationForm{ID: operation.ID, Route: operation.Route, Body: string(raw), Mutable: controls})
+	}
+	return out
+}
 `
 
 // screenAttributesFor returns the Attributes the selected Rules declare as
@@ -158,13 +543,83 @@ func screenProjectionAttributesFor(reader *Reader) []string {
 	return out
 }
 
+// operationScreenField is one operation input and the Attribute on the row
+// whose displayed value supplies it. The operation's input name is not
+// guessed from the Attribute: the contract's form supplies that spelling.
+type operationScreenField struct {
+	name      string
+	attribute string
+}
+
+// operationScreenSpec is one declared operation whose complete key, current
+// mutable values and displayed version are all present in a read row this
+// screen shows. It is static: no value is captured when the application is
+// generated.
+type operationScreenSpec struct {
+	id               string
+	route            string
+	versioned        bool
+	versionAttribute string
+	key              []operationScreenField
+	mutable          []operationScreenField
+}
+
+// operationScreenSpecs filters the declared operations to the ones this
+// screen's reader actually displays every field of. An operation whose key,
+// mutable value or required version is not in the read result is not offered
+// from this screen; the screen never invents a missing value.
+func operationScreenSpecs(operations []Operation, reader *Reader) []operationScreenSpec {
+	if reader == nil {
+		return nil
+	}
+	available := make(map[string]bool, len(reader.Columns))
+	for _, column := range reader.Columns {
+		available[string(column.Attribute)] = true
+	}
+	var out []operationScreenSpec
+	for _, operation := range operations {
+		spec := operationScreenSpec{id: operation.ID, route: operation.Route, versioned: operation.Versioned}
+		usable := true
+		for _, name := range operation.Key {
+			attribute, ok := operation.KeyAttributes[name]
+			if !ok || !available[string(attribute)] {
+				usable = false
+				break
+			}
+			spec.key = append(spec.key, operationScreenField{name: name, attribute: string(attribute)})
+		}
+		if !usable {
+			continue
+		}
+		for _, name := range operation.Mutable {
+			attribute, ok := operation.MutableAttributes[name]
+			if !ok || !available[string(attribute)] {
+				usable = false
+				break
+			}
+			spec.mutable = append(spec.mutable, operationScreenField{name: name, attribute: string(attribute)})
+		}
+		if !usable {
+			continue
+		}
+		if operation.Versioned {
+			if operation.VersionAttribute == "" || !available[string(operation.VersionAttribute)] {
+				continue
+			}
+			spec.versionAttribute = string(operation.VersionAttribute)
+		}
+		out = append(out, spec)
+	}
+	return out
+}
+
 // writeScreenHandler emits the source of the page handler, its data types and
 // the template constant.
 //
 // The page reads through the same openReader/readRows/evaluate the JSON routes
 // use: the answer a person sees on the screen is the answer the command line
 // printed, made by the same function rather than by a second renderer.
-func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPath string, displayAll bool, detailLink *screenDetailLink) {
+func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPath string, displayAll bool, detailLink *screenDetailLink, operations []Operation) {
 	// A raw string in the generated file holds the template. The emitter
 	// carries the delimiter separately so the template's own text needs no
 	// escaping.
@@ -181,6 +636,9 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPat
 	b.WriteString("\tSelectedToken   string\n")
 	b.WriteString("\tSelectedValues  []screenValue\n")
 	b.WriteString("\tSelectedMissing bool\n")
+	b.WriteString("\t// OperationForms is the operation submission material for the one\n")
+	b.WriteString("\t// selected row. It is built from displayed values only, never re-read.\n")
+	b.WriteString("\tOperationForms  []screenOperationForm\n")
 	b.WriteString("\tDetailColumn    bool\n")
 	b.WriteString("\tCoverage    string\n")
 	b.WriteString("\tCoverageWhy string\n")
@@ -233,6 +691,32 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPat
 	b.WriteString("// screenAnswer is one Rule's answer for one row. State is the same word\n")
 	b.WriteString("// evaluate returned, so the screen and the command line cannot disagree.\n")
 	b.WriteString("type screenAnswer struct{ State string }\n\n")
+
+	specs := operationScreenSpecs(operations, reader)
+	b.WriteString("// screenOperationField names one operation input and the displayed Attribute that supplies it.\n")
+	b.WriteString("type screenOperationField struct {\n\tName string\n\tAttribute string\n}\n\n")
+	b.WriteString("// screenOperationSpec is one declared operation whose readable material exists in this screen.\n")
+	b.WriteString("type screenOperationSpec struct {\n\tID string\n\tRoute string\n\tVersioned bool\n\tVersionAttribute string\n\tKey []screenOperationField\n\tMutable []screenOperationField\n}\n\n")
+	b.WriteString("// screenOperationControl is one editable mutable input for the selected row.\n")
+	b.WriteString("type screenOperationControl struct {\n\tName string\n\tValue string\n}\n\n")
+	b.WriteString("// screenOperationForm is the operation submission material for the selected row.\n")
+	b.WriteString("type screenOperationForm struct {\n\tID string\n\tRoute string\n\tBody string\n\tMutable []screenOperationControl\n}\n\n")
+	b.WriteString("// screenOperations are the declared operations this screen's reader can materialize from a row.\n")
+	b.WriteString("var screenOperations = []screenOperationSpec{\n")
+	for _, spec := range specs {
+		fmt.Fprintf(b, "\t{ID: %s, Route: %s, Versioned: %t, VersionAttribute: %s, Key: []screenOperationField{",
+			quote(spec.id), quote(spec.route), spec.versioned, quote(spec.versionAttribute))
+		for _, field := range spec.key {
+			fmt.Fprintf(b, "{Name: %s, Attribute: %s}, ", quote(field.name), quote(field.attribute))
+		}
+		b.WriteString("}, Mutable: []screenOperationField{")
+		for _, field := range spec.mutable {
+			fmt.Fprintf(b, "{Name: %s, Attribute: %s}, ", quote(field.name), quote(field.attribute))
+		}
+		b.WriteString("}},\n")
+	}
+	b.WriteString("}\n\n")
+	b.WriteString(screenOperationFormSource)
 
 	displayAttributes := screenAttributesFor(rules)
 	if displayAll {
@@ -454,6 +938,8 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPat
 	b.WriteString("\t\t}\n")
 	b.WriteString("\t}\n")
 	b.WriteString("\tmatchedSelection := false\n")
+	b.WriteString("\tvar selectedRow readerRow\n")
+	b.WriteString("\tselectedRowFound := false\n")
 	b.WriteString("\tfor index, row := range rows {\n")
 	b.WriteString("\t\tpageRow := screenRow{Position: strconv.Itoa(index + 1)}\n")
 	b.WriteString("\t\t// A key the record does not hold is shown as a missing key rather\n")
@@ -488,6 +974,10 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPat
 	b.WriteString("\t\t\t\tif selectedToken != \"\" && rowToken == selectedToken {\n")
 	b.WriteString("\t\t\t\t\tpageRow.Selected = true\n")
 	b.WriteString("\t\t\t\t\tmatchedSelection = true\n")
+	b.WriteString("\t\t\t\t\tif !selectedRowFound {\n")
+	b.WriteString("\t\t\t\t\t\tselectedRow = row\n")
+	b.WriteString("\t\t\t\t\t\tselectedRowFound = true\n")
+	b.WriteString("\t\t\t\t\t}\n")
 	b.WriteString("\t\t\t\t}\n")
 	b.WriteString("\t\t\t}\n")
 	b.WriteString("\t\t}\n")
@@ -541,6 +1031,9 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPat
 	b.WriteString("\t\t\t}\n")
 	b.WriteString("\t\t}\n")
 	b.WriteString("\t\tdata.Rows = append(data.Rows, pageRow)\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tif selectedRowFound {\n")
+	b.WriteString("\t\tdata.OperationForms = screenOperationFormsFor(selectedRow)\n")
 	b.WriteString("\t}\n")
 	b.WriteString("\tif selectedToken != \"\" && !matchedSelection {\n")
 	b.WriteString("\t\tdata.SelectedMissing = true\n")

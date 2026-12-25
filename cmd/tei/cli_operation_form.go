@@ -49,6 +49,7 @@ code{font-size:.85rem}
 {{if .Actions}}<section><h2>確定結果</h2><ul>{{range .Actions}}<li><code>{{.Outcome}}</code> — {{.Message}}</li>{{end}}</ul></section>{{end}}
 {{if .Messages}}<section><h2>規則</h2><ul>{{range .Messages}}<li><code>{{.Rule}}</code> [{{.Kind}}]</li>{{end}}</ul></section>{{end}}
 {{if .BusinessKey}}<section><h2>業務キー</h2><ul>{{range .BusinessKey}}<li><code>{{.}}</code></li>{{end}}</ul></section>{{end}}
+{{if .ReadPreconditions}}<section><h2>読み取り前提（表示行から供給）</h2><ul>{{range .ReadPreconditions}}<li><code>{{.Name}}</code> [{{.Role}}]{{if .Required}} 必須{{end}}{{if .Attribute}} / <code>{{.Attribute}}</code>{{end}}{{if .Fields}} / <code>{{range $i, $name := .Fields}}{{if $i}}, {{end}}{{$name}}{{end}}</code>{{end}}</li>{{end}}</ul></section>{{end}}
 </body>
 </html>
 `))
