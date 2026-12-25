@@ -56,7 +56,7 @@ func TestApplicationSchemaKeepsTheSQLiteHistoryOutOfPlans(t *testing.T) {
 		{"one more column", nil, []physical.Table{table("main", name, "version", "checksum", "applied_at", "tool", "note")}, 1},
 		{"another schema", nil, []physical.Table{table("archive", name, "version", "checksum", "applied_at", "tool")}, 1},
 		{"a declared table of the same shape", []physical.Table{history}, []physical.Table{history}, 0},
-		{"a declared table of the same shape, missing", []physical.Table{history}, nil, 1},
+		{"a declared table of the same shape, missing", []physical.Table{history}, nil, 1 + len(history.Columns)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			actual := physical.SchemaSnapshot{Database: "sales", Tables: tc.actual}
