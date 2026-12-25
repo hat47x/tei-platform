@@ -1,0 +1,59 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+)
+
+// Probe only, not for merge: the product function right after many overlapping starts.
+func TestProbeOverlappingStarts(t *testing.T) {
+	child := os.Getenv("PROBE_CHILD")
+	script := filepath.Join(t.TempDir(), "wrap.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nsleep 0.002\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	own, _ := os.Readlink("/proc/self/exe")
+	for _, target := range []string{child, script} {
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+		runs, matched, asOwn, notObserved := 0, 0, 0, map[string]int{}
+		var longest time.Duration
+		end := time.Now().Add(15 * time.Second)
+		for range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for time.Now().Before(end) {
+					cmd := exec.Command(target)
+					if err := cmd.Start(); err != nil {
+						t.Error(err)
+						return
+					}
+					began := time.Now()
+					got := observeProcessImage(cmd.Process.Pid, target)
+					took := time.Since(began)
+					_ = cmd.Wait()
+					mu.Lock()
+					runs++
+					if got.MatchesExecutable {
+						matched++
+					}
+					if got.Path == own {
+						asOwn++
+					}
+					if got.NotObserved != "" {
+						notObserved[got.NotObserved]++
+					}
+					longest = max(longest, took)
+					mu.Unlock()
+				}
+			}()
+		}
+		wg.Wait()
+		t.Logf("RESULT %s runs=%d matched=%d parent=%d notObserved=%d %v longest=%s", filepath.Base(target), runs, matched, asOwn, len(notObserved), notObserved, longest)
+	}
+}

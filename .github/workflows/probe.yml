@@ -7,7 +7,7 @@ permissions:
 jobs:
   measure:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 8
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
@@ -16,7 +16,9 @@ jobs:
     env: {GOENV: off, GOWORK: off, GOFLAGS: '', GOTOOLCHAIN: local}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with: {persist-credentials: false}
+        with: {persist-credentials: false, path: probe}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false, path: tei, ref: 4a5443c6bc848b852de10db26892488ed291109e}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with: {go-version: 1.26.12, check-latest: false, cache: false}
       - name: measure
@@ -24,5 +26,13 @@ jobs:
           uname -r; nproc; go version
           printf 'package main\nimport "time"\nfunc main(){time.Sleep(2*time.Millisecond)}\n' > "$RUNNER_TEMP/c.go"
           go build -o "$RUNNER_TEMP/child" "$RUNNER_TEMP/c.go"
-          go build -o "$RUNNER_TEMP/probe" ./main.go
-          "$RUNNER_TEMP/probe" "$RUNNER_TEMP/child"
+          cp probe/overlapping_starts_test.go.txt tei/cmd/tei/probe_test.go
+          cd tei
+          go test -c -o "$RUNNER_TEMP/new.test" ./cmd/tei
+          sed -i 's/if image != own || matches {/if true {/' cmd/tei/cli_self_build_state_observation.go
+          git diff --stat
+          go test -c -o "$RUNNER_TEMP/old.test" ./cmd/tei
+          export PROBE_CHILD="$RUNNER_TEMP/child"
+          cd cmd/tei
+          for v in old new; do echo "== $v"; "$RUNNER_TEMP/$v.test" -test.run TestProbeOverlappingStarts -test.v; done
+          echo "== product tests, new"; "$RUNNER_TEMP/new.test" -test.run 'ProcessImage' -test.count=20
