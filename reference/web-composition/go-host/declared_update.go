@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -71,6 +72,9 @@ type DeclaredUpdateHandler struct {
 type DeclaredUpdateInput struct {
 	Inputs          map[string]string
 	ExpectedVersion string
+	// DetailDigest is the digest of the detail set the caller was shown. It is
+	// set only for an operation whose Capability declares detailGuard digest.
+	DetailDigest string
 }
 
 // ValidateDeclaredUpdateRequest performs the request checks that depend only
@@ -114,6 +118,9 @@ func validateDeclaredUpdateRequest(
 	}
 	if update.Versioned {
 		allowed[operations.DeclaredUpdateExpectedVersionField] = true
+	}
+	if update.DetailRelation != "" {
+		allowed[operations.DeclaredUpdateDetailDigestField] = true
 	}
 	for _, name := range update.Key {
 		allowed[name] = true
@@ -256,8 +263,19 @@ func validateDeclaredUpdateRequest(
 		expectedVersion = version
 		inputs["expected_version"] = version
 	}
-	return DeclaredUpdateInput{Inputs: inputs, ExpectedVersion: expectedVersion}, 0, nil
+	var digest string
+	if update.DetailRelation != "" {
+		value, ok := text(operations.DeclaredUpdateDetailDigestField)
+		if !ok || !detailDigestForm.MatchString(value) {
+			return invalid("PRECONDITION_REQUIRED", "this operation compares the detail rows: state the detail_digest that was read together with them")
+		}
+		digest = value
+	}
+	return DeclaredUpdateInput{Inputs: inputs, ExpectedVersion: expectedVersion, DetailDigest: digest}, 0, nil
 }
+
+// detailDigestForm is the published form of a detail-set digest.
+var detailDigestForm = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 // ErrTargetPermissionUnavailable is what a Command authorizer wraps when it
 // could not determine the permission, as opposed to a denial.
@@ -324,6 +342,7 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		Capability:    core.CanonicalID(u.Capability),
 		Inputs:        input.Inputs,
 		ExpectedState: guardExpected,
+		DetailDigest:  input.DetailDigest,
 	})
 	var conflict *saveunit.ExpectedStateConflict
 	switch {
@@ -333,6 +352,12 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		reply(http.StatusBadGateway, DeclaredUpdateAnswer{Status: "unknown", Code: "COMMAND_EFFECT_UNKNOWN", Message: "the change may have been applied; read the row before deciding, do not resend"})
 	case errors.As(err, &conflict):
 		reply(http.StatusConflict, DeclaredUpdateAnswer{Status: "rejected", Code: conflict.FailureCode(), Conflict: conflictKind(conflict)})
+	case saveRefusedWith(err, "SAVE_DETAIL_DIGEST_CONFLICT"):
+		reply(http.StatusConflict, DeclaredUpdateAnswer{Status: "rejected", Code: "SAVE_DETAIL_DIGEST_CONFLICT", Message: "the detail rows are no longer the ones the caller read"})
+	case saveRefusedWith(err, "SAVE_PG_PARENT_MISSING"):
+		reply(http.StatusConflict, DeclaredUpdateAnswer{Status: "rejected", Code: "SAVE_EXPECTED_STATE_CONFLICT", Conflict: ConflictMissing})
+	case errors.Is(err, saveunit.ErrIsolationPrerequisite):
+		reply(http.StatusServiceUnavailable, DeclaredUpdateAnswer{Status: "rejected", Code: "ENVIRONMENT_PREREQUISITE_MISMATCH", Message: "default_transaction_isolation"})
 	default:
 		code, message, _ := command.ReportedFailure(err)
 		status := http.StatusBadRequest
@@ -358,6 +383,22 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		}
 		reply(status, DeclaredUpdateAnswer{Status: "rejected", Code: code, Message: message})
 	}
+}
+
+// saveRefusedWith reports whether the save unit refused with code before it
+// wrote. Save errors nest, so every one in the chain is looked at.
+func saveRefusedWith(err error, code string) bool {
+	for err != nil {
+		var refused *saveunit.SaveError
+		if !errors.As(err, &refused) {
+			return false
+		}
+		if refused.Code == code {
+			return true
+		}
+		err = refused.Unwrap()
+	}
+	return false
 }
 
 // RowVersionStale compares two row versions as the UPDATE does, so "01" is 1. A
