@@ -24,7 +24,7 @@ const declaredReceipts saveunit.ReceiptTable = "public.tei_update_receipts"
 // bindDeclaredAttempt runs behind the same Host session, CSRF and action as
 // the write. The lookup path never returns a runnable command. In particular,
 // the current price and version are neither evidence nor inputs to a lookup.
-func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, config declaredUpdateStartupConfig, update operations.DeclaredUpdate, revision, subjectID string, call command.Invoker, executor command.PostgresDataExecutor) (command.Invoker, bool) {
+func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, config declaredUpdateStartupConfig, update operations.DeclaredUpdate, revision, subjectID string, call command.Invoker) (command.Invoker, bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	var stop command.Invoker
 	values := r.Header.Values("X-Tei-Attempt")
@@ -59,6 +59,13 @@ func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, co
 	// Include the complete source revision and the independently verified writer
 	// identity so moving an intact receipt to another database cannot confirm it.
 	owner := declaredReceiptOwner(config, principal, subjectID, id, revision, request)
+	// Bind the Executor the call already carries: it asks for the permission
+	// again inside the save. Another copy would drop that check.
+	executor, ok := call.Executor.(command.PostgresDataExecutor)
+	if !ok || executor.Store == nil {
+		refuseDeclaredUpdate(w, http.StatusServiceUnavailable, "RECEIPT_UNAVAILABLE", "no receipt journal")
+		return stop, false
+	}
 	journal, err := executor.Store.WithReceipts(declaredReceipts)
 	if err != nil {
 		refuseDeclaredUpdate(w, http.StatusServiceUnavailable, "RECEIPT_UNAVAILABLE", "no receipt journal")

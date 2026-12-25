@@ -439,14 +439,7 @@ func buildDeclaredUpdateWiring(
 					refuseDeclaredUpdate(w, http.StatusForbidden, "ATTEMPT_UNAVAILABLE", "this Host cannot verify the attempt")
 					return call, false
 				}
-				// Keep the executor of this call: it may carry the permission check that
-				// runs inside the save's transaction.
-				bound, ok := call.Executor.(command.PostgresDataExecutor)
-				if !ok {
-					refuseDeclaredUpdate(w, http.StatusForbidden, "ATTEMPT_UNAVAILABLE", "this Host cannot verify the attempt")
-					return call, false
-				}
-				return bindDeclaredAttempt(w, r, lookup, config, update, revision, subjectID, call, bound)
+				return bindDeclaredAttempt(w, r, lookup, config, update, revision, subjectID, call)
 			}
 			if !orderScoped {
 				subjectID, ok := subject()
