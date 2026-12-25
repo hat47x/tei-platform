@@ -1,0 +1,52 @@
+name: 9426 on the 13-PR join (test only)
+on:
+  push:
+    branches: ['test/9426-on-join-20261225']
+permissions:
+  contents: read
+concurrency:
+  group: evidence-9426-join
+  cancel-in-progress: true
+jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_USER: tei, POSTGRES_PASSWORD: tei_integration_only, POSTGRES_DB: tei_fixture}
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U tei -d tei_fixture" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGPASSWORD: tei_integration_only
+      TEI_SAVEUNIT_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_saveunit_e2e?sslmode=disable
+      TEI_SAVEUNIT_PG_CONFIRM_ISOLATED: tei_saveunit_e2e
+      TEI_COMMAND_STORE_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_command_pg_e2e?sslmode=disable
+      TEI_COMMAND_STORE_PG_CONFIRM_ISOLATED: tei_command_pg_e2e
+      TEI_ADAPTER_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_adapter_e2e?sslmode=disable
+      TEI_ADAPTER_PG_CONFIRM_ISOLATED: tei_adapter_e2e
+      TEI_CONCURRENT_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_concurrent_e2e?sslmode=disable
+      TEI_CONCURRENT_PG_CONFIRM_ISOLATED: tei_concurrent_e2e
+      TEI_CREATE_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_create_e2e?sslmode=disable
+      TEI_CREATE_PG_CONFIRM_ISOLATED: tei_create_e2e
+      TEI_TEST_POSTGRES_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_fixture?sslmode=disable
+      TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with: {go-version-file: go.mod}
+      - run: createdb -h localhost -U tei tei_saveunit_e2e && createdb -h localhost -U tei tei_command_pg_e2e && createdb -h localhost -U tei tei_adapter_e2e && createdb -h localhost -U tei tei_concurrent_e2e && createdb -h localhost -U tei tei_create_e2e
+      - name: With the fix, the whole package
+        run: |
+          go test ./internal/standardadapter ./internal/writeentry -p 1 -count=1 -v -timeout 6m > /tmp/a.log 2>&1 && R=0 || R=1
+          grep -E '^(ok|FAIL|panic)|--- (FAIL|SKIP)|ConcurrentDigestSaves' /tmp/a.log; echo "PASS lines $(grep -c '^ *--- PASS' /tmp/a.log)"; exit $R
+      - name: Without the fix the regression test fails
+        if: always()
+        run: |
+          sed -i 's/c.Writer.BeginTx(ctx, options)/c.Writer.BeginTx(ctx, nil)/; s/^\toptions = nil$//' internal/standardadapter/collection.go
+          sed -i 's/^\t\toptions = &sql.TxOptions{Isolation: sql.LevelReadCommitted}$/\t\t_ = options/' internal/standardadapter/collection.go
+          git diff
+          if go test ./internal/standardadapter -run '^TestConcurrentDigestSavesSerializeOnTheParentRow$' -count=1 -v > /tmp/m.log 2>&1; then echo "not detected"; exit 1; fi
+          ! grep -q 'build failed' /tmp/m.log; grep -E -- '--- |outcome=|stored lines' /tmp/m.log
