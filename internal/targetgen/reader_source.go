@@ -615,7 +615,7 @@ var screenIdentifierNames = []string{
 	"screenRow", "screenAnswer", "screenAttributes", "screenProjectionAttributes", "screenRules",
 	"screenRelationRules", "screenKeyAttributes", "screenTemplateSource",
 	"screenOperationField", "screenOperationSpec", "screenOperationControl", "screenOperationForm",
-	"screenOperations", "screenRecoveryFor", "screenOperationFormsFor", "screenGuardedOperations", "screenGuardedFormsFor",
+	"screenOperations", "screenRecoveryFor", "screenRecoveryWriterFor", "screenOperationFormsFor", "screenGuardedOperations", "screenGuardedFormsFor",
 	"screenGuardedKey", "screenGuardedAttributes",
 	"screenTemplate", "screenPage", "identityValue", "identityRow",
 	"identityResult", "identityHandler",

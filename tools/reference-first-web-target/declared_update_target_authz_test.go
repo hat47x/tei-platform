@@ -1514,3 +1514,60 @@ func TestBindingAnAttemptKeepsTheCallAndEveryPrecondition(t *testing.T) {
 		}
 	}
 }
+
+func TestResumeRequiresExplicitWriterAndAttempt(t *testing.T) {
+	h := httptest.NewRequest("POST", "/change", nil).Header
+	if !validResumeMode(h, false, "") {
+		t.Fatal("legacy writer was changed")
+	}
+	h.Set("X-Tei-Resume-Required", "1")
+	if validResumeMode(h, false, "writer") {
+		t.Fatal("no attempt")
+	}
+	h.Set("X-Tei-Attempt", "0123456789abcdef0123456789abcdef")
+	if !validResumeMode(h, false, "writer") || validResumeMode(h, true, "writer") || validResumeMode(h, false, "") {
+		t.Fatal("only a bound save can opt in")
+	}
+	h.Add("X-Tei-Resume-Required", "1")
+	if validResumeMode(h, false, "writer") {
+		t.Fatal("ambiguous opt-in")
+	}
+}
+
+func TestDeclaredResumeChecksOwnerBeforeScope(t *testing.T) {
+	cfg := declaredUpdateStartupConfig{Writer: "primary", WriterDatabase: "sales"}
+	principal := webcomposition.Principal{Subject: "user"}
+	update := operations.DeclaredUpdate{Application: "order_entry", Pattern: "edit", Capability: "update", Key: []string{"id"}, Mutable: map[string]string{"price": "line.price"}, Versioned: true}
+	req := command.Request{Application: "order_entry", Pattern: "edit", Capability: "update", Inputs: map[string]string{"id": "3", "price": "35", "expected:line.price": "25", "expected_version": "2"}}
+	owner := declaredReceiptOwner(cfg, principal, "linked", "attempt", "rev1", req)
+	material := []byte(`{"id":"3","price":"35","expected":{"price":"25"},"expectedVersion":"2","workspaceRevision":"rev1"}`)
+	valid := func() bool {
+		return matchesDeclaredMaterial(material, owner, cfg, principal, "linked", "attempt", "rev1", update)
+	}
+	if !valid() {
+		t.Fatal("a matching receipt did not restore the original request")
+	}
+	cfg.WriterDatabase = "other"
+	if valid() {
+		t.Fatal("accepted a copy on another database")
+	}
+	cfg.WriterDatabase = "sales"
+	principal.Subject = "stranger"
+	if valid() {
+		t.Fatal("accepted a different principal")
+	}
+	principal.Subject = "user"
+	digest := "sha256:" + strings.Repeat("ab", 32)
+	req.DetailDigest, update.DetailRelation = digest, "order_line"
+	owner = declaredReceiptOwner(cfg, principal, "linked", "attempt", "rev1", req)
+	material = []byte(`{"id":"3","price":"35","expected":{"price":"25"},"expectedVersion":"2","workspaceRevision":"rev1","` + operations.DeclaredUpdateDetailDigestField + `":"` + digest + `"}`)
+	if !valid() {
+		t.Fatal("the detail set that was read is not part of the restored request")
+	}
+	req.DetailDigest, update.DetailRelation = "", ""
+	owner = declaredReceiptOwner(cfg, principal, "linked", "attempt", "rev1", req)
+	material = []byte(`{"id":"3","price":"36","expected":{"price":"25"},"expectedVersion":"2","workspaceRevision":"rev1"}`)
+	if valid() {
+		t.Fatal("accepted changed input")
+	}
+}

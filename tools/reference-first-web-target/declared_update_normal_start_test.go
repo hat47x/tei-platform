@@ -1490,6 +1490,7 @@ func openWriterDB(t *testing.T, name string, legacy bool) *sql.DB {
 	if e != nil {
 		t.Fatal(e)
 	}
+	ddl += "; ALTER TABLE public.tei_update_receipts ADD COLUMN IF NOT EXISTS resume_request bytea"
 	if _, e = db.Exec(ddl); e != nil {
 		t.Fatal(e)
 	}
@@ -1885,6 +1886,7 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
 	}
 	failed.Header = p.headers.Clone()
 	failed.Header.Set("X-Tei-Attempt", strings.Repeat("a", 32))
+	failed.Header.Set("X-Tei-Resume-Required", "1")
 	response, err := (&http.Client{Timeout: 30 * time.Second}).Do(failed)
 	if err != nil {
 		t.Fatal(err)
@@ -1904,10 +1906,37 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
 		t.Fatal(err)
 	}
 	t.Logf("receipt failure: HTTP %d, price and audit rolled back", response.StatusCode)
+	// Simulate a deployment with the previous schema. The Host must refuse
+	// a resumable save before the UPDATE, even if an ordinary save could run.
+	if _, err := p.selectedDB.Exec("alter table public.tei_update_receipts rename column resume_request to old_column"); err != nil {
+		t.Fatal(err)
+	}
+	unavailable, err := http.NewRequest("POST", p.appURL+p.route, bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unavailable.Header = failed.Header.Clone()
+	unavailable.Header.Set("X-Tei-Attempt", strings.Repeat("b", 32))
+	res, err := (&http.Client{Timeout: 30 * time.Second}).Do(unavailable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusBadGateway {
+		t.Fatalf("expected unknown from unavailable Host, got %d", res.StatusCode)
+	}
+	if err := p.selectedDB.QueryRow("select last_value from public.writer_audit_id_seq").Scan(&sequence); err != nil || sequence != 2 {
+		t.Fatalf("update reached trigger without resume column: sequence=%d err=%v", sequence, err)
+	}
+	p.assertDB(1)
+	t.Log("missing resume column: refused before UPDATE")
+	if _, err := p.selectedDB.Exec("alter table public.tei_update_receipts rename column old_column to resume_request"); err != nil {
+		t.Fatal(err)
+	}
 	checkWriterRecovery(t, p)
 	read("35", "3")
 	p.assertDB(2)
-	if p.attempts.Load() != 5 || p.dropped.Load() != 1 {
+	if p.attempts.Load() != 6 || p.dropped.Load() != 1 {
 		t.Fatalf("unexpected writes=%d or lost replies=%d", p.attempts.Load(), p.dropped.Load())
 	}
 	checkWriterRelease(t, p)
@@ -2151,7 +2180,7 @@ func legacyWriterSnapshot(t *testing.T, db *sql.DB) []string {
 }
 
 // The browser stops between lookups. Change only the relay or the test data
-// while the same tab keeps the original attempt across real navigations.
+// across a reload and then a new tab on a different order with no form.
 func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	t.Helper()
 	before := p.attempts.Load()
@@ -2236,6 +2265,7 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 			t.Fatalf("expected identical receipt: %v", err)
 		}
 	}
+	expectedReceipt := saved
 	expect := func(db *sql.DB, present bool) {
 		t.Helper()
 		var got string
@@ -2243,7 +2273,7 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 		if !present && err == sql.ErrNoRows {
 			return
 		}
-		if !present || err != nil || got != saved {
+		if !present || err != nil || got != expectedReceipt {
 			t.Fatalf("unexpected receipt, want present=%v: %v", present, err)
 		}
 	}
@@ -2304,7 +2334,12 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 		t.Logf("changed %s with same attempt refused", change.field)
 	}
 	p.target.Store(p.otherHost)
+	lookup("same-tab", "409 WRITER_MISMATCH", true, false)
+	p.target.Store(p.outOfScopeHost)
+	lookup("same-tab-scope", "403 TARGET_OUT_OF_SCOPE", true, false)
+	p.target.Store(p.otherHost)
 	lookup("other", "409 WRITER_MISMATCH", true, false)
+	t.Log("browser: closed original tab, resumed the same attempt on order 1002 without a form or plaintext business input")
 	insert(p.otherDB)
 	lookup("copy", "409 WRITER_MISMATCH", true, true)
 	// A valid deployment of the original writer against a different database
@@ -2318,11 +2353,30 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	lookup("missing", "409 LOOKUP_NOT_RECORDED", false, true)
 	insert(p.selectedDB)
 	remove(p.otherDB)
+	// Preserve the stored identity, owner and result. Only the request used
+	// to recover the original input is changed to another valid unit price.
+	const alterPrice = `update public.tei_update_receipts r
+		set resume_request=convert_to(jsonb_set(convert_from(resume_request,'UTF8')::jsonb,
+			'{unit_price}', '"36"'::jsonb, false)::text,'UTF8')
+		where operation_id=$1 and convert_from(resume_request,'UTF8')::jsonb->>'unit_price'='35'
+		returning to_jsonb(r)::text`
+	if err := p.selectedDB.QueryRow(alterPrice, attempt).Scan(&expectedReceipt); err != nil || expectedReceipt == saved {
+		t.Fatalf("could not change the stored unit price: %v", err)
+	}
+	lookup("altered", "409 LOOKUP_NOT_RECORDED", true, false)
+	if _, err := p.selectedDB.Exec(`update public.tei_update_receipts
+		set resume_request=(jsonb_populate_record(null::public.tei_update_receipts,$2::jsonb)).resume_request
+		where operation_id=$1`, attempt, saved); err != nil {
+		t.Fatal(err)
+	}
+	expectedReceipt = saved
 	lookup("signed-out", "401", true, false)
 	p.target.Store(p.deniedHost)
 	lookup("revoked", "403", true, false)
 	p.target.Store(p.outOfScopeHost)
-	lookup("scope", "403 TARGET_OUT_OF_SCOPE", true, false)
+	// A resume request has no row key. A changed scope already fails the
+	// receipt owner check, before the original row could be reconstructed.
+	lookup("scope", "409 LOOKUP_NOT_RECORDED", true, false)
 	p.target.Store(p.selectedHost)
 	lookup("original", "200 LOOKUP_CONFIRMED", true, false)
 	_ = input.Close()
@@ -2332,5 +2386,5 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	if p.attempts.Load() != before+1 || len(p.lookupResults) != 0 {
 		t.Fatal("extra save or lookup")
 	}
-	t.Log("browser: only authorized lookup on original target confirmed the saved operation")
+	t.Log("browser: only authorized lookup on original target confirmed the saved operation; reopening order 1001 showed 35 without a pending lookup")
 }

@@ -29,10 +29,8 @@ const declaredReceipts saveunit.ReceiptTable = "public.tei_update_receipts"
 func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, config declaredUpdateStartupConfig, update operations.DeclaredUpdate, revision, subjectID string, call command.Invoker) (command.Invoker, bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	var stop command.Invoker
-	values := r.Header.Values("X-Tei-Attempt")
-	id := r.Header.Get("X-Tei-Attempt")
-	decoded, err := hex.DecodeString(id)
-	if len(values) != 1 || err != nil || len(decoded) != 16 || hex.EncodeToString(decoded) != id {
+	id, ok := declaredAttemptID(r.Header)
+	if !ok {
 		refuseDeclaredUpdate(w, http.StatusBadRequest, "INVALID_ATTEMPT", "a single operation identity is required")
 		return stop, false
 	}
@@ -82,7 +80,22 @@ func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, co
 		return stop, false
 	}
 	if !lookup {
-		executor.Store, err = journal.ForAttempt(id, owner, 1)
+		if r.Header.Get("X-Tei-Resume-Required") == "1" {
+			// Keep only the validated business document. Never retain transport
+			// credentials, session headers or browser state.
+			material, encodeErr := json.Marshal(body)
+			if encodeErr != nil || len(material) > 1<<16 {
+				refuseDeclaredUpdate(w, http.StatusBadRequest, "INVALID_REQUEST", "the original request cannot be retained")
+				return stop, false
+			}
+			executor.Store, err = journal.ForResumableAttempt(r.Context(), id, owner, 1, material)
+			if err != nil {
+				refuseDeclaredUpdate(w, http.StatusServiceUnavailable, "RECEIPT_UNAVAILABLE", "this journal does not support resumption")
+				return stop, false
+			}
+		} else {
+			executor.Store, err = journal.ForAttempt(id, owner, 1)
+		}
 		if err != nil {
 			refuseDeclaredUpdate(w, http.StatusBadRequest, "INVALID_ATTEMPT", "cannot bind attempt")
 			return stop, false
@@ -142,4 +155,82 @@ func declaredAttemptMode(r *http.Request, route string) (lookup, valid bool) {
 	default:
 		return false, false
 	}
+}
+
+func declaredAttemptID(h http.Header) (string, bool) {
+	id := h.Get("X-Tei-Attempt")
+	if len(h.Values("X-Tei-Attempt")) != 1 || len(id) != 32 {
+		return "", false
+	}
+	decoded, err := hex.DecodeString(id)
+	return id, err == nil && hex.EncodeToString(decoded) == id
+}
+
+func validResumeMode(h http.Header, lookup bool, writer string) bool {
+	values := h.Values("X-Tei-Resume-Required")
+	if len(values) == 0 {
+		return true
+	}
+	_, valid := declaredAttemptID(h)
+	return !lookup && writer != "" && len(values) == 1 && values[0] == "1" && valid
+}
+
+// A resume envelope never supplies a business key. Reconstruct the original
+// request privately and check its binding before any target-specific read.
+// Normal scope, live permissions and receipt verification still run afterward.
+func restoreDeclaredAttempt(w http.ResponseWriter, r *http.Request, config declaredUpdateStartupConfig, update operations.DeclaredUpdate, revision, subjectID string, store *saveunit.PostgresStore) bool {
+	w.Header().Set("Cache-Control", "no-store")
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<16+1))
+	var body map[string]json.RawMessage
+	if err != nil || len(raw) > 1<<16 || json.Unmarshal(raw, &body) != nil {
+		refuseDeclaredUpdate(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid lookup")
+		return false
+	}
+	if string(body["resume"]) != "true" {
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		return true
+	}
+	id, valid := declaredAttemptID(r.Header)
+	principal, ok := webcomposition.PrincipalFromContext(r.Context())
+	var generation string
+	if !valid || !ok || subjectID == "" || config.Writer == "" || len(body) != 2 ||
+		json.Unmarshal(body[operations.DeclaredUpdateWorkspaceRevisionField], &generation) != nil || generation == "" || generation != revision {
+		refuseDeclaredUpdate(w, http.StatusBadRequest, "INVALID_ATTEMPT", "invalid resume request")
+		return false
+	}
+	journal, err := store.WithReceipts(declaredReceipts)
+	if err != nil {
+		refuseDeclaredUpdate(w, http.StatusServiceUnavailable, "LOOKUP_UNAVAILABLE", "no receipt journal")
+		return false
+	}
+	owner, material, err := journal.ResumeRequest(r.Context(), id, 1<<16)
+	w.Header().Set("Content-Type", "application/json")
+	if err != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{Status: "unknown", Code: "LOOKUP_UNAVAILABLE"})
+		return false
+	}
+	if !matchesDeclaredMaterial(material, owner, config, principal, subjectID, id, revision, update) {
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{Status: "unknown", Code: "LOOKUP_NOT_RECORDED"})
+		return false
+	}
+	r.Body = io.NopCloser(bytes.NewReader(material))
+	return true
+}
+
+func matchesDeclaredMaterial(material []byte, owner string, config declaredUpdateStartupConfig, principal webcomposition.Principal, subjectID, id, revision string, update operations.DeclaredUpdate) bool {
+	var body map[string]json.RawMessage
+	if json.Unmarshal(material, &body) != nil {
+		return false
+	}
+	input, _, invalid := webcomposition.ValidateDeclaredUpdateRequest(update, revision, body)
+	if invalid != nil {
+		return false
+	}
+	request := command.Request{
+		Application: core.CanonicalID(update.Application), Pattern: core.CanonicalID(update.Pattern),
+		Capability: core.CanonicalID(update.Capability), Inputs: input.Inputs, DetailDigest: input.DetailDigest,
+	}
+	return declaredReceiptOwner(config, principal, subjectID, id, revision, request) == owner
 }

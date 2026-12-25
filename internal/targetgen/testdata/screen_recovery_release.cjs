@@ -8,10 +8,12 @@ class El{constructor(t,c){this.tag=t;this.className=c||'';this.a={};this.kids=[]
  get textContent(){return this._t+this.kids.map(k=>k.textContent).join(' ')} set textContent(v){this._t=v;this.kids=[]}
  querySelectorAll(s){const o=[];for(const k of this.kids){if(s[0]==='.'&&k.className===s.slice(1))o.push(k);o.push(...k.querySelectorAll(s))}return o}
  querySelector(s){for(const k of this.kids){if((s[0]==='.'&&k.className===s.slice(1))||(s==='button[type="submit"]'&&k.tag==='button'&&k.type==='submit'))return k;const r=k.querySelector(s);if(r)return r}return null}}
-var mk=function(rev,body,writer='w'){const f=new El('form','operation');f.a={'data-operation-id':'app.update.d','data-target-key':'k1',action:'/op','data-body':JSON.stringify(body),'data-recovery':writer+'@'+rev};
+let local={};
+var mk=function(rev,body,writer='w'){const f=new El('form','operation');f.a={'data-operation-id':'app.update.d','data-target-key':'k1',action:'/op','data-body':JSON.stringify(body),'data-recovery':writer+'@'+rev,'data-recovery-writer':writer,'data-recovery-row':'a'.repeat(64)};
  const b=new El('button');b.type='submit';f.appendChild(b);f.appendChild(new El('div','operation-answer'));return f}
 function world(file,store,forms,reply,inputs,page){const calls=[];const c=vm.createContext({console,crypto:webcrypto,Uint8Array,JSON,Array,Object,
  sessionStorage:{getItem:k=>k in store?store[k]:null,setItem:(k,v)=>{store[k]=v},removeItem:k=>{delete store[k]}},
+ localStorage:{get length(){return Object.keys(local).length},key:i=>Object.keys(local)[i],getItem:k=>k in local?local[k]:null,setItem:(k,v)=>{local[k]=v},removeItem:k=>{delete local[k]}},
  document:{createElement:t=>new El(t),querySelectorAll:s=>s.includes('data-recovery')?forms:[],querySelector:()=>null},
  window:{location:{href:'/',reload(){calls.push(['reload'])}}},DOMParser:class{parseFromString(){return{querySelector:()=>page&&page()}}},FormData:class{forEach(f){for(const k in inputs)f(inputs[k],k)}},
  fetch:async(u,o)=>{calls.push([u,o.method]);if(o.method==='GET'){if(!page)throw new Error('x');return{ok:true,status:200,text:async()=>'<p>'}}const [st,body]=reply(u);return{ok:st>=200&&st<300,status:st,text:async()=>body,json:async()=>JSON.parse(body),headers:{get:()=>o.headers['X-Tei-Attempt']}}}});
@@ -22,11 +24,12 @@ const tick = () => new Promise(r => setTimeout(r, 5));
 (async () => {
   const [, , file, input] = process.argv, out = [];
   for (const c of JSON.parse(fs.readFileSync(input, "utf8"))) {
+    local = {};
     const store = {}, kept = () => Object.keys(store).length !== 0, reply = a => [a.status, JSON.stringify(a.body)];
     const first = mk("r1", c.body), w = world(file, store, [], () => reply(c.save), c.inputs || {}, () => first);
     if (c.late) { w.c.screenOperationState.appliedSeq.k1 = 99; }
     w.c.screenOperationSubmit({preventDefault() {}}, first); await tick();
-    const got = {name: c.name, keptAfterSave: kept(), releaseBeforeLookup: !!first.querySelector(".operation-release")};
+    const got = {name: c.name, keptAfterSave: kept(), hintAfterSave: Object.keys(local).length !== 0, releaseBeforeLookup: !!first.querySelector(".operation-release")};
     if (c.lookup && kept()) {
       const again = mk("r1", c.body), w2 = world(file, store, [again], () => reply(c.lookup), {}, () => again);
       got.releaseBeforeLookup = got.releaseBeforeLookup || !!again.querySelector(".operation-release");
@@ -34,7 +37,7 @@ const tick = () => new Promise(r => setTimeout(r, 5));
       again.querySelector(".operation-lookup").onclick(); await tick();
       const release = again.querySelector(".operation-release");
       got.releaseAfterLookup = !!release; got.keptAfterLookup = kept();
-      if (release) { release.onclick(); await tick(); got.keptAfterRelease = kept(); }
+      if (release) { release.onclick(); await tick(); got.keptAfterRelease = kept(); if (Object.keys(local).length) { throw Error(c.name + ": the released attempt still blocks the row"); } }
       got.calls = w2.calls.map(call => call.join(" "));
     }
     if (c.regenerated) {

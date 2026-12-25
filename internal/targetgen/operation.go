@@ -210,7 +210,7 @@ func operationSource(op Operation) []byte {
 // revision and the one-attempt forward).
 func suffixOperationSource(source, suffix string) []byte {
 	for _, name := range []string{
-		"operationAnswer", "operationHandler", "opTransitionToJSON",
+		"operationAnswer", "operationHandler", "forwardOperation", "opTransitionToJSON",
 		"opTransitionInput", "opTransitionFrom", "opTransitionTo",
 		"opOperation", "opWriter", "opVersioned", "opRevision", "opMutable", "opRoute", "opKey", "answer",
 	} {
@@ -286,6 +286,12 @@ func operationHandlerFor(w http.ResponseWriter, r *http.Request, lookup bool) {
 		answer(w, http.StatusBadRequest, operationAnswer{Status: "rejected", Code: "INVALID_REQUEST", Message: err.Error()})
 		return
 	}
+	// A resume carries no editable values. Derive both route and generation
+	// here, then let the Host restore the authenticated receipt material.
+	if lookup && len(body) == 1 && string(body["resume"]) == "true" {
+		forwardOperation(w, r, host, path, attempt, lookup, body)
+		return
+	}
 	allowed := map[string]bool{"expected": true}
 	if opVersioned {
 		allowed["expectedVersion"] = true
@@ -337,6 +343,10 @@ func operationHandlerFor(w http.ResponseWriter, r *http.Request, lookup bool) {
 		body[opTransitionInput] = json.RawMessage(opTransitionToJSON)
 	}
 	// The generation, not the caller, says which Workspace this program is from.
+	forwardOperation(w, r, host, path, attempt, lookup, body)
+}
+
+func forwardOperation(w http.ResponseWriter, r *http.Request, host, path, attempt string, lookup bool, body map[string]json.RawMessage) {
 	revision, _ := json.Marshal(opRevision)
 	body["workspaceRevision"] = revision
 	payload, err := json.Marshal(body)

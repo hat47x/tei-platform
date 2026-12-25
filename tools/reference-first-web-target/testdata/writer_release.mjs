@@ -94,7 +94,9 @@ try {
       await page.evaluate(() => {
         const key = Object.keys(sessionStorage).find(k => k.includes("tei.pending.v1"));
         const kept = JSON.parse(sessionStorage.getItem(key));
-        kept.source = kept.source.slice(0, kept.source.lastIndexOf("@") + 1) + "earlier";
+        kept.source = "0".repeat(64);
+        const hint = "tei.resume.v1." + kept.attempt;
+        localStorage.setItem(hint, JSON.stringify({ ...JSON.parse(localStorage.getItem(hint)), source: kept.source }));
         sessionStorage.setItem(key, JSON.stringify(kept));
       });
       await page.reload();
@@ -126,6 +128,7 @@ try {
     assert.equal(await save.isDisabled(), false);
     assert.equal(await lookup.count(), 0);
     assert.equal(await release.count(), 0);
+    assert.equal(await page.evaluate(id => JSON.stringify(localStorage).includes(id), attempt), false);
     // Neither the lookup nor giving up claims that the old save was applied.
     assert.equal(await form.locator('.operation-answer[data-category="confirmed"]').count(), 0);
     assert.deepEqual(posts, [input.route, input.route + "/result"]);

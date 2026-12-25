@@ -3,7 +3,7 @@ package targetgen
 // An explicit writer is the only operation with a receipt endpoint. Keep the
 // original preconditions in this tab before the first byte of the POST. A
 // reload can display a newer version but cannot change the input to a lookup.
-const screenRecoveryScript = `
+const screenRecoveryScript = screenResumeStorage + `
 function screenAttemptKey(form) {
   return JSON.stringify(["tei.pending.v1", form.getAttribute("data-operation-id"), form.getAttribute("data-target-key")]);
 }
@@ -14,8 +14,20 @@ function screenRemember(form, body, headers) {
     if (sessionStorage.getItem(key) !== null) { return false; }
     var bytes = crypto.getRandomValues(new Uint8Array(16));
     var attempt = Array.from(bytes, function(v) { return v.toString(16).padStart(2,"0"); }).join("");
-    var pending = {attempt: attempt, source: form.getAttribute("data-recovery"), route: form.getAttribute("action"), body: body};
+    var pending = {attempt: attempt, source: form.getAttribute("data-recovery"), writer: form.getAttribute("data-recovery-writer"), route: form.getAttribute("action"), body: body};
+    var row = form.getAttribute("data-recovery-row");
+    if (screenUnresolved(pending.source, row)) {
+      form.querySelector(".operation-answer").textContent = "保存結果が未確認です。先に結果を照会してください。";
+      return false;
+    }
     sessionStorage.setItem(key, JSON.stringify(pending));
+    try {
+      localStorage.setItem("tei.resume.v1." + attempt, JSON.stringify({source:pending.source, row:row}));
+    } catch (error) {
+      sessionStorage.removeItem(key);
+      throw error;
+    }
+    headers["X-Tei-Resume-Required"] = "1";
     headers["X-Tei-Attempt"] = attempt;
   } catch (error) {
     form.querySelector(".operation-answer").textContent = "このタブに試行を記録できないため送信しませんでした。";
@@ -49,7 +61,11 @@ function screenRecoveryResult(form, view, stale) {
   try {
     // Only an answer that settles the write settles the attempt. A conflict or
     // refusal may be the answer to a repeated POST whose first copy wrote.
-    if (view.write !== "unknown" && view.write !== "not-established") {
+    var settled = view.write !== "unknown" && view.write !== "not-established";
+    if (settled || (view.category !== "outcome-unknown" && view.category !== "failed")) {
+      screenForgetResume(JSON.parse(sessionStorage.getItem(key)));
+    }
+    if (settled) {
       sessionStorage.removeItem(key);
       slot.removeAttribute("data-lookup-failed");
       return;
@@ -134,10 +150,9 @@ function screenRecoveryResult(form, view, stale) {
 // up nor gives up; it says why. A new tab is safe to suggest only while the row
 // version and the writer are the same, so at most one of the two saves applies.
 function screenRecoveryOtherSource(form, slot, pending) {
-  var writer = function(source) { return String(source).slice(0, String(source).lastIndexOf("@") + 1); };
   var guarded = pending.body && pending.body.expectedVersion !== undefined &&
     JSON.parse(form.getAttribute("data-body")).expectedVersion !== undefined &&
-    pending.route === form.getAttribute("action") && writer(pending.source) === writer(form.getAttribute("data-recovery"));
+    pending.route === form.getAttribute("action") && pending.writer && pending.writer === form.getAttribute("data-recovery-writer");
   slot.setAttribute("data-source-changed", "true");
   slot.querySelector(".operation-result-next").textContent = "前の保存の後に画面が作り直されたため、この画面では結果を照会できません。" +
     (guarded ? "前の保存が反映されたかどうかは分かりません。続けるときは、新しいタブでこの画面を開き、現在の値を確認してからやり直してください。" :
@@ -160,6 +175,7 @@ function screenRecoveryOfferRelease(form, key, pending) {
     release.disabled = true;
     fetch(window.location.href, {method: "GET", cache: "no-store", credentials: "same-origin"}).then(function(response) {
       if (!response.ok || JSON.stringify(pending) !== sessionStorage.getItem(key)) { throw new Error(); }
+      screenForgetResume(pending);
       sessionStorage.removeItem(key);
       window.location.reload();
     }).catch(function() {
@@ -173,7 +189,13 @@ function screenRecoveryOfferRelease(form, key, pending) {
 if (typeof document !== "undefined" && document.querySelectorAll) {
   document.querySelectorAll("form.operation[data-recovery]").forEach(function(form) {
     try {
-      if (!sessionStorage.getItem(screenAttemptKey(form))) { return; }
+      if (!sessionStorage.getItem(screenAttemptKey(form))) {
+        if (screenUnresolved(form.getAttribute("data-recovery"), form.getAttribute("data-recovery-row"))) {
+          form.querySelector('button[type="submit"]').disabled = true;
+          form.querySelector(".operation-answer").textContent = "この行には未確認の保存があります。保存結果を照会してください。";
+        }
+        return;
+      }
     } catch (error) {
       form.querySelector('button[type="submit"]').disabled = true;
       return;
@@ -185,4 +207,101 @@ if (typeof document !== "undefined" && document.querySelectorAll) {
     screenOperationAccept(form, id, seq, target, {status:"unknown"}, false);
   });
 }
+`
+
+// Browser storage is a locator, never proof. Neither the original inputs nor
+// credentials are needed here. Hashes partition the UI, not authorization.
+const screenResumeStorage = `
+function screenResumeEntries(source) {
+  var entries = [];
+  for (var i = 0; i < localStorage.length; i++) {
+    var key = localStorage.key(i);
+    if (!/^tei\.resume\.v1\.[0-9a-f]{32}$/.test(key)) { continue; }
+    var raw = localStorage.getItem(key);
+    var value = JSON.parse(raw);
+    if (value && value.source === source && /^[0-9a-f]{64}$/.test(value.row)) {
+      entries.push({key:key, raw:raw, attempt:key.slice(-32), row:value.row});
+    }
+  }
+  return entries;
+}
+
+function screenForgetResume(pending) {
+  if (pending) { localStorage.removeItem("tei.resume.v1." + pending.attempt); }
+}
+
+function screenUnresolved(source, row) {
+  return screenResumeEntries(source).some(function(entry) { return entry.row === row; });
+}
+`
+
+// This is independent of the selected row and of the presence of a form.
+// A resumed confirmation belongs to the attempt, never to the current search.
+const screenResumePanel = `
+{{range $route, $source := .RecoverySources}}
+<section hidden data-recovery-list data-source="{{$source}}" data-route="{{$route}}">
+<h2>保存結果の照会</h2>
+<p>このブラウザに残っている試行です。現在の検索結果とは別に、保存時の記録を照会します。</p>
+</section>
+{{end}}
+{{if .RecoverySources}}<script>
+{{if not .OperationForms}}` + screenResumeStorage + `{{end}}
+document.querySelectorAll("[data-recovery-list]").forEach(function(panel) {
+  var entries;
+  try { entries = screenResumeEntries(panel.dataset.source); }
+  catch (error) {
+    panel.hidden = false;
+    panel.textContent = "このブラウザの未確認の保存を読み出せません。";
+    return;
+  }
+  entries.forEach(function(entry) {
+    var form = document.querySelector("form.operation[data-recovery]");
+    if (form) {
+      try {
+        var sameTab = JSON.parse(sessionStorage.getItem(screenAttemptKey(form)));
+        if (sameTab && sameTab.attempt === entry.attempt) { return; }
+      } catch (error) { return; }
+    }
+    panel.hidden = false;
+    var slot = document.createElement("div");
+    slot.className = "operation-answer";
+    slot.setAttribute("role", "status");
+    slot.dataset.category = "outcome-unknown";
+    slot.dataset.resendAllowed = "false";
+    var label = "試行 " + entry.attempt.slice(-8) + "　";
+    slot.textContent = label + "結果不明";
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = "operation-lookup";
+    button.textContent = "保存結果を照会";
+    panel.appendChild(slot);
+    panel.appendChild(button);
+    button.onclick = async function() {
+      if (button.disabled) { return; }
+      button.disabled = true;
+      try {
+        if (localStorage.getItem(entry.key) !== entry.raw) { throw new Error(); }
+        var response = await fetch(panel.dataset.route + "/result", {
+          method:"POST", credentials:"same-origin", cache:"no-store", redirect:"error",
+          headers:{"Content-Type":"application/json", "X-Tei-Attempt":entry.attempt, "X-Tei-Lookup":"1"},
+          body:JSON.stringify({resume:true})
+        });
+        var result = await response.json();
+        if (response.status !== 200 || response.headers.get("X-Tei-Attempt") !== entry.attempt ||
+            result.status !== "applied" || result.code !== "LOOKUP_CONFIRMED" ||
+            localStorage.getItem(entry.key) !== entry.raw) { throw new Error(); }
+        localStorage.removeItem(entry.key);
+        slot.removeAttribute("data-lookup-failed");
+        slot.dataset.category = "confirmed";
+        slot.textContent = label + "保存が確定しました。現在の内容は再検索して確認してください。";
+        button.remove();
+      } catch (error) {
+        slot.dataset.lookupFailed = "true";
+        slot.textContent = label + "元の保存結果を確認できません。再送せず、照会先と権限を確認してください。";
+        button.disabled = false;
+      }
+    };
+  });
+});
+</script>{{end}}
 `

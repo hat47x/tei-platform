@@ -39,6 +39,7 @@ func TestGeneratedScreenReleasesAnAttemptOnlyAfterARefusalAndALookup(t *testing.
 		ReleaseAfterLookup  bool
 		KeptAfterLookup     bool
 		KeptAfterRelease    bool
+		HintAfterSave       bool
 		Calls               []string
 	}
 	refused := func(status int, code, conflict string) answer {
@@ -128,6 +129,14 @@ func TestGeneratedScreenReleasesAnAttemptOnlyAfterARefusalAndALookup(t *testing.
 			g := got[i]
 			if g.KeptAfterSave != want.kept || g.ReleaseBeforeLookup || g.ReleaseAfterLookup != want.release || g.KeptAfterLookup != want.keptAfterLookup {
 				t.Errorf("got %+v, want kept=%t release=%t keptAfterLookup=%t", g, want.kept, want.release, want.keptAfterLookup)
+			}
+			// Another tab is held only while nothing answered whether the save
+			// applied. A conflict leaves the attempt in its own tab alone.
+			switch {
+			case want.Save.Body["status"] == "unknown" && !g.HintAfterSave:
+				t.Error("an unknown outcome no longer holds the row for another tab")
+			case (want.Save.Status == 409 || want.Save.Status == 200) && g.HintAfterSave:
+				t.Error("an answered save still holds the row for another tab")
 			}
 			if want.release && g.KeptAfterRelease {
 				t.Error("the released attempt is still kept")
