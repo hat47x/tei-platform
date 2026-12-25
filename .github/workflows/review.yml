@@ -2,20 +2,26 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  cli:
+  go:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "cc8e455f34c937d5762cfcaf0c084e61d0f5298e", fetch-depth: 0}
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {path: review}
+        with: {ref: "868ac50a1e5cca851113a4447e19f2a9b2ec7bb2", fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
-          set -e
-          go build -o /tmp/tei-fold ./cmd/tei & a=$!
-          go build -o /tmp/gen ./tools/reference-application-binary/cmd/tei-application-binary; wait $a
-          git checkout -q cc8e455f34c937d5762cfcaf0c084e61d0f5298e^; go build -o /tmp/tei-prev ./cmd/tei; git checkout -q cc8e455f34c937d5762cfcaf0c084e61d0f5298e^^; go build -o /tmp/tei-main ./cmd/tei; git checkout -q cc8e455f34c937d5762cfcaf0c084e61d0f5298e
-          python3 review/checks/case.py
+          D=internal/database/migration; T=TestObservedSQLiteHistoryIsNeverChanged; go vet ./$D || exit 1
+          go test -count=1 -v -run $T ./$D | grep -E '^ *--- |^ok|^FAIL|_test.go' ; [ ${PIPESTATUS[0]} = 0 ] || X=1
+          try(){ cp $D/plan.go /tmp/p; python3 - "$2" "$3" <<'P'
+          import sys
+          p="internal/database/migration/plan.go"; b=open(p).read(); assert b.count(sys.argv[1])==1; open(p,"w").write(b.replace(sys.argv[1],sys.argv[2]))
+          P
+          go vet ./$D || { echo "NG $1 does not build"; X=1; }
+          if go test -count=1 -run $T ./$D >/tmp/o; then echo "NG $1 survives"; X=1; else echo "ok $1 detected: $(grep -cE '^ +--- FAIL' /tmp/o)"; fi; cp /tmp/p $D/plan.go; }
+          A='return strings.EqualFold(change.Table, "main."+MigrationHistoryTable)'
+          try "index changes pass" "$A" 'return change.Index == nil && strings.EqualFold(change.Table, "main."+MigrationHistoryTable)'
+          try "unique changes pass" "$A" 'return change.UniqueConstraint == nil && strings.EqualFold(change.Table, "main."+MigrationHistoryTable)'
+          try "column changes pass" "$A" 'return change.Column == nil && strings.EqualFold(change.Table, "main."+MigrationHistoryTable)'
+          exit ${X:-0}
