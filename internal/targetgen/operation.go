@@ -185,12 +185,12 @@ func operationSource(op Operation) []byte {
 	b.WriteString("// The declared update route. It validates the request against the declaration\n")
 	b.WriteString("// and forwards it to the Host; it holds no store, no principal and no grant.\n\n")
 	b.WriteString("package main\n\nimport (\n\t\"bytes\"\n\t\"encoding/json\"\n\t\"io\"\n\t\"net/http\"\n\t\"os\"\n\t\"strings\"\n\t\"time\"\n)\n\n")
+	fmt.Fprintf(&b, "const opWriter = %s\n\n", strconv.Quote(op.Writer))
 	fmt.Fprintf(&b, "const (\n\topOperation = %s\n\topRoute     = %s\n\topVersioned = %t\n\t// opTransitionInput is the server-bound transition input. It is never accepted from the caller.\n\topTransitionInput = %s\n\topTransitionFrom  = %s\n\topTransitionTo    = %s\n\topTransitionToJSON = %s\n\t// opRevision is the Workspace revision this program was generated from.\n\topRevision = %s\n)\n\n",
 		strconv.Quote(op.ID), strconv.Quote(op.Route), op.Versioned,
 		strconv.Quote(transitionInput), strconv.Quote(transitionFrom), strconv.Quote(transitionTo),
 		strconv.Quote(strconv.Quote(transitionTo)), strconv.Quote(op.Revision))
 	fmt.Fprintf(&b, "var (\n\topKey     = %s\n\topMutable = %s\n)\n\n", quoteList(op.Key), quoteList(op.Mutable))
-	fmt.Fprintf(&b, "const opWriter = %s\n\n", strconv.Quote(op.Writer))
 	b.WriteString(operationHandlerSource)
 	return b.Bytes()
 }
