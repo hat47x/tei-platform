@@ -16,6 +16,10 @@
 //     Commit failed). Recover with Lookup in either case.
 //   - NotRecorded (from Lookup) means only "no receipt in that database"; it is
 //     not proof that no effect happened.
+//   - Denied or Conflict from Lookup is not a refusal of the original write:
+//     current authority may be gone, or another request may own the identity.
+//     ClassifyLookup keeps those answers Failed so a caller does not upgrade
+//     an earlier unknown to "not applied".
 //
 // The package imports only the standard library, effectcommit and
 // legacyauthorization; an import-guard test enforces that.
@@ -195,11 +199,20 @@ func ClassifyLookup(result effectcommit.Result, err error) Outcome {
 	out := Outcome{Status: result.Status, OperationID: result.Receipt.OperationID}
 	switch result.Status {
 	case effectcommit.StatusReplayed:
-		out.Disposition = Replayed
+		if out.OperationID == "" {
+			// A replay needs the identity of the record it replayed. Without
+			// that evidence this is not a confirmed result for any operation.
+			out.Disposition = Failed
+		} else {
+			out.Disposition = Replayed
+		}
 	case effectcommit.StatusNotRecorded:
 		out.Disposition = NotRecorded
 	case effectcommit.StatusDenied, effectcommit.StatusConflict:
-		out.Disposition = NotCommitted
+		// A lookup can be denied because the caller's current authority is
+		// gone, or conflict because the record belongs to a different request.
+		// Neither answer says whether the original attempt wrote.
+		out.Disposition = Failed
 	default:
 		out.Disposition = Failed
 	}
@@ -240,7 +253,10 @@ func (c Caller) Execute(ctx context.Context, grant legacyauthorization.Authoriza
 		return refusalOutcome(err, in), err
 	}
 	out := Classify(c.Runner.Execute(ctx, req, grant))
-	if out.OperationID == "" {
+	if out.OperationID != "" && out.OperationID != in.OperationID {
+		// A result for another operation cannot confirm or refuse this one.
+		out = Outcome{Disposition: Failed, Status: out.Status, OperationID: in.OperationID}
+	} else if out.OperationID == "" {
 		out.OperationID = in.OperationID
 	}
 	return out, nil
@@ -256,7 +272,12 @@ func (c Caller) Lookup(ctx context.Context, grant legacyauthorization.Authorizat
 		return refusalOutcome(err, in), err
 	}
 	out := ClassifyLookup(c.Runner.Lookup(ctx, req, grant))
-	if out.OperationID == "" {
+	if out.OperationID != "" && out.OperationID != in.OperationID {
+		// Never attach a receipt (or a replay) for another identity to this
+		// request. Keep the requested ID so the display cannot read it as a
+		// confirmation of the wrong operation.
+		out = Outcome{Disposition: Failed, Status: out.Status, OperationID: in.OperationID}
+	} else if out.OperationID == "" {
 		out.OperationID = in.OperationID
 	}
 	return out, nil

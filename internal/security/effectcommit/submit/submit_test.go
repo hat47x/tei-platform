@@ -109,8 +109,8 @@ func TestClassifyLookupTable(t *testing.T) {
 	}{
 		{"replayed", effectcommit.Result{Status: effectcommit.StatusReplayed, Receipt: effectcommit.Receipt{OperationID: "op"}}, nil, Replayed},
 		{"not-recorded", effectcommit.Result{Status: effectcommit.StatusNotRecorded}, nil, NotRecorded},
-		{"denied-after-revoke", effectcommit.Result{Status: effectcommit.StatusDenied}, nil, NotCommitted},
-		{"conflict", effectcommit.Result{Status: effectcommit.StatusConflict}, nil, NotCommitted},
+		{"denied-after-revoke", effectcommit.Result{Status: effectcommit.StatusDenied}, nil, Failed},
+		{"conflict", effectcommit.Result{Status: effectcommit.StatusConflict}, nil, Failed},
 		{"committed-from-lookup", effectcommit.Result{Status: effectcommit.StatusCommitted}, nil, Failed},
 		{"raw-commit-error", effectcommit.Result{}, errors.New("commit failed"), Failed},
 		{"uncertain-type-from-lookup", effectcommit.Result{}, unc, Failed},
