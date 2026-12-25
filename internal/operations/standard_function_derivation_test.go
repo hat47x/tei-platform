@@ -53,10 +53,10 @@ func standardFunctionWorld() ir.World {
 					ID:     "sales.order.cancel",
 					Inputs: []semantic.Parameter{{Name: "order", Type: "sales.order"}},
 					Output: "sales.order",
-					Outcomes: []semantic.Outcome{
-						{Name: "cancelled"},
-						{Name: "conflict"},
-					},
+					// No named outcomes here: this world exercises the existing
+					// command-to-update replacement path. Outcome-named update
+					// commands keep separate operation ids (see
+					// outcome_named_action_test.go).
 					Effect: &semantic.DataEffect{Kind: semantic.DataEffectUpdate, Data: "sales.order"},
 				},
 				{

@@ -8,9 +8,10 @@ import (
 	"time"
 )
 
-// Delegation is an explicit, auditable authorization from one organization
-// person to another for one role and action. It never converts an
-// organizational relationship into a Grant by itself.
+// Delegation is an explicit in-memory authorization candidate from one
+// organization person to another for one role and action. Its Actor/Basis fields
+// retain caller-supplied origin only; they are not authenticated audit evidence.
+// It never converts an organizational relationship into a Host Grant by itself.
 //
 // The period is CLOSED: From <= t <= To. This matches the existing
 // order-assist delegation acceptance (DG-08). Organization membership
@@ -28,6 +29,15 @@ type Delegation struct {
 	AmountCapMinor *int64 // nil = no cap
 	Revoked        bool
 	RevokedAt      time.Time
+
+	// GrantActor and GrantBasis preserve the supplied provenance for the
+	// in-memory delegation record. They are not authenticated or persisted here.
+	// Revocation provenance is retained separately on revoke.
+	GrantActor string `json:"-"`
+	GrantBasis string `json:"-"`
+
+	RevokeActor string `json:"-"`
+	RevokeBasis string `json:"-"`
 }
 
 // Contains reports whether t is inside the closed delegation period.
@@ -125,6 +135,10 @@ func GrantDelegation(existing []Delegation, request DelegationRequest, asOf time
 	result = append(result, existing...)
 	d.Revoked = false
 	d.RevokedAt = time.Time{}
+	d.RevokeActor = ""
+	d.RevokeBasis = ""
+	d.GrantActor = request.Actor
+	d.GrantBasis = request.Basis
 	result = append(result, d)
 	return result, nil
 }
@@ -225,6 +239,8 @@ func RevokeDelegation(existing []Delegation, request RevokeRequest) ([]Delegatio
 	copy(result, existing)
 	result[index].Revoked = true
 	result[index].RevokedAt = request.At
+	result[index].RevokeActor = request.Actor
+	result[index].RevokeBasis = request.Basis
 	return result, nil
 }
 

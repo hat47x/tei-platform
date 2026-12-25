@@ -181,6 +181,50 @@ func TestDecideApprovalDelegation(t *testing.T) {
 		t.Fatalf("AP-11: got %+v", decision)
 	}
 
+	t.Run("delegate must be a current organization person", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			actor PersonID
+		}{
+			{"unregistered", "unregistered"},
+			{"affiliation ends at evaluation time", "p2"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				data := baseDataset()
+				for i := range data.Memberships {
+					if data.Memberships[i].PersonID == tc.actor {
+						data.Memberships[i].Period = period(data.Memberships[i].Period.From, testTime)
+					}
+				}
+				d := delegation
+				d.Agent = tc.actor
+				got, err := DecideApproval(data, []Delegation{d}, approvalRequest(tc.actor))
+				if err != nil || got.Outcome != DecisionIneligible || got.Reason != ReasonNotEligible || got.OnBehalfOf != "" || got.DelegationID != "" {
+					t.Fatalf("want no delegated eligibility: %+v, err=%v", got, err)
+				}
+				if !got.Candidates.HasCandidate("p1") {
+					t.Fatalf("grantor must remain a candidate: %+v", got.Candidates)
+				}
+			})
+		}
+	})
+
+	t.Run("grantor separation-of-duties remains enforced for delegate", func(t *testing.T) {
+		data := baseDataset()
+		data.RoleAssignments = append(data.RoleAssignments, RoleAssignment{PersonID: "p1", RoleID: "preparer", Period: openFrom(testTime)})
+		delegateReq := approvalRequest("p2")
+		delegateReq.Policy.ExcludedRoles = []RoleID{"preparer"}
+		got, err := DecideApproval(data, active, delegateReq)
+		if err != nil || got.Outcome != DecisionIneligible || got.Reason != ReasonNotEligible {
+			t.Fatalf("excluded grantor must not confer delegated eligibility: %+v err=%v", got, err)
+		}
+		directReq := approvalRequest("p1")
+		directReq.Policy.ExcludedRoles = []RoleID{"preparer"}
+		if direct, err := DecideApproval(data, nil, directReq); err != nil || direct.Outcome != DecisionIneligible || direct.Reason != ReasonSeparationOfDuties {
+			t.Fatalf("direct grantor baseline must be excluded: %+v err=%v", direct, err)
+		}
+	})
+
 	// AP-12: the applicant is refused even with a delegation to them.
 	req := approvalRequest("p2")
 	req.Case.Applicant = "p2"
@@ -290,6 +334,7 @@ func TestDecideApprovalDelegation(t *testing.T) {
 	dataset.Memberships = []Membership{
 		{PersonID: "p1", OrgUnitID: "u-sales", Period: period(
 			time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC))},
+		{PersonID: "p2", OrgUnitID: "u-div", Period: openFrom(testTime)},
 	}
 	policy := basePolicy()
 	policy.IncludeResponsibility = false

@@ -11,11 +11,13 @@ package orderassistoffline
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"tei/internal/security/orgaccess"
@@ -41,8 +43,11 @@ func NewCaseDatabase(pool *pgxpool.Pool, mappingSchema string) (CaseDatabase, er
 	return CaseDatabase{Pool: pool, MappingSchema: mappingSchema}, nil
 }
 
-// MappingSQL is the reference layout for the deployment mapping tables. The
-// deployment owns the actual migration; this function applies nothing.
+// MappingSQL is the reference layout for the deployment mapping tables. It
+// applies nothing by itself; a deployment that already created these tables
+// runs the returned statements once to bring them to this layout. The two
+// ALTERs are what make an older policy_role table readable: without them the
+// bases columns are absent and LoadBinding refuses by name.
 func (d CaseDatabase) MappingSQL() []string {
 	quoted := `"` + d.MappingSchema + `"`
 	return []string{
@@ -52,8 +57,12 @@ func (d CaseDatabase) MappingSQL() []string {
 		)`,
 		`CREATE TABLE IF NOT EXISTS ` + quoted + `.policy_role (
 			policy_role text PRIMARY KEY,
-			org_role text NOT NULL
+			org_role text NOT NULL,
+			include_responsibility boolean NOT NULL DEFAULT false,
+			include_supervisor boolean NOT NULL DEFAULT false
 		)`,
+		`ALTER TABLE ` + quoted + `.policy_role ADD COLUMN IF NOT EXISTS include_responsibility boolean NOT NULL DEFAULT false`,
+		`ALTER TABLE ` + quoted + `.policy_role ADD COLUMN IF NOT EXISTS include_supervisor boolean NOT NULL DEFAULT false`,
 		`CREATE TABLE IF NOT EXISTS ` + quoted + `.case_handling_unit (
 			case_id text PRIMARY KEY,
 			org_unit_id text NOT NULL
@@ -69,9 +78,10 @@ func (d CaseDatabase) LoadBinding(ctx context.Context) (OrgAccessBinding, error)
 		return OrgAccessBinding{}, fmt.Errorf("case database is not configured")
 	}
 	binding := OrgAccessBinding{
-		PersonByPrincipal:   map[string]orgaccess.PersonID{},
-		OrgRoleByPolicyRole: map[string]orgaccess.RoleID{},
-		HandlingUnitByCase:  map[string]orgaccess.OrgUnitID{},
+		PersonByPrincipal:         map[string]orgaccess.PersonID{},
+		OrgRoleByPolicyRole:       map[string]orgaccess.RoleID{},
+		HandlingUnitByCase:        map[string]orgaccess.OrgUnitID{},
+		ApproverBasesByPolicyRole: map[string]ApproverBases{},
 	}
 	if err := d.loadPersonPrincipals(ctx, &binding); err != nil {
 		return OrgAccessBinding{}, err
@@ -104,21 +114,58 @@ func (d CaseDatabase) loadPersonPrincipals(ctx context.Context, binding *OrgAcce
 	return nil
 }
 
-func (d CaseDatabase) loadPolicyRoles(ctx context.Context, binding *OrgAccessBinding) error {
-	rows, err := d.Pool.Query(ctx, `SELECT policy_role, org_role FROM "`+d.MappingSchema+`".policy_role ORDER BY policy_role`)
+// policyRoleReadError gives migration advice only when a required bases
+// column is physically absent, not when the reader lacks access to it.
+func (d CaseDatabase) policyRoleReadError(ctx context.Context, readErr error) error {
+	wrapped := fmt.Errorf("read policy-role mapping: %w", readErr)
+	var pgErr *pgconn.PgError
+	if !errors.As(readErr, &pgErr) || pgErr.Code != "42703" { // undefined_column
+		return wrapped
+	}
+	var relation, responsibility, supervisor bool
+	err := d.Pool.QueryRow(ctx, `SELECT target.oid IS NOT NULL,
+		EXISTS (SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid=target.oid AND attname='include_responsibility' AND NOT attisdropped),
+		EXISTS (SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid=target.oid AND attname='include_supervisor' AND NOT attisdropped)
+		FROM (SELECT pg_catalog.to_regclass(pg_catalog.format('%I.policy_role', $1::text)) AS oid) AS target`, d.MappingSchema).
+		Scan(&relation, &responsibility, &supervisor)
 	if err != nil {
-		return fmt.Errorf("read policy-role mapping: %w", err)
+		return errors.Join(wrapped, fmt.Errorf("inspect policy-role schema: %w", err))
+	}
+	if !relation || (responsibility && supervisor) {
+		return wrapped
+	}
+	var missing []string
+	if !responsibility {
+		missing = append(missing, "include_responsibility")
+	}
+	if !supervisor {
+		missing = append(missing, "include_supervisor")
+	}
+	return fmt.Errorf("policy_role schema %s is missing %s; apply the ADD COLUMN IF NOT EXISTS statements from MappingSQL: %w", d.MappingSchema, strings.Join(missing, ", "), wrapped)
+}
+
+func (d CaseDatabase) loadPolicyRoles(ctx context.Context, binding *OrgAccessBinding) error {
+	rows, err := d.Pool.Query(ctx, `SELECT policy_role, org_role, include_responsibility, include_supervisor FROM "`+d.MappingSchema+`".policy_role ORDER BY policy_role`)
+	if err != nil {
+		return d.policyRoleReadError(ctx, err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var policyRole, orgRole string
-		if err := rows.Scan(&policyRole, &orgRole); err != nil {
+		var includeResponsibility, includeSupervisor bool
+		if err := rows.Scan(&policyRole, &orgRole, &includeResponsibility, &includeSupervisor); err != nil {
 			return fmt.Errorf("scan policy-role mapping: %w", err)
 		}
 		binding.OrgRoleByPolicyRole[policyRole] = orgaccess.RoleID(orgRole)
+		if includeResponsibility || includeSupervisor {
+			binding.ApproverBasesByPolicyRole[policyRole] = ApproverBases{
+				Responsibility: includeResponsibility,
+				Supervisor:     includeSupervisor,
+			}
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("read policy-role mapping: %w", err)
+		return d.policyRoleReadError(ctx, err)
 	}
 	return nil
 }

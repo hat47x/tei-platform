@@ -11,7 +11,7 @@ import (
 // assessChange judges one change. The switch is exhaustive over the change
 // kinds schemadiff declares; an unknown kind is undetermined rather than
 // silently accepted, so a new kind cannot inherit a neighbour's answer.
-func assessChange(change schemadiff.Change, created map[string]bool, counts map[string]ConstraintRowCounts) Assessment {
+func assessChange(change schemadiff.Change, created map[string]bool, counts map[string]ConstraintRowCounts, retyped map[string]bool) Assessment {
 	assessment := Assessment{
 		Change:          change,
 		Class:           releaseplan.ChangeClassUndetermined,
@@ -42,16 +42,16 @@ func assessChange(change schemadiff.Change, created map[string]bool, counts map[
 		assessAlterColumn(&assessment, change)
 
 	case schemadiff.ChangePrimaryKey:
-		assessPrimaryKey(&assessment, change, created, counts)
+		assessPrimaryKey(&assessment, change, created, counts, retyped)
 
 	case schemadiff.AddUniqueConstraint:
-		assessNarrowingConstraint(&assessment, change, created, counts, "unique constraint")
+		assessNarrowingConstraint(&assessment, change, created, counts, retyped, "unique constraint")
 	case schemadiff.DropUniqueConstraint:
 		assessment.Class = releaseplan.ChangeClassExpand
 		assessment.Reason = "dropping the uniqueness constraint removes nothing a reader addresses; a writer gains what it could not write before"
 
 	case schemadiff.AddForeignKey:
-		assessNarrowingConstraint(&assessment, change, created, counts, "foreign key")
+		assessNarrowingConstraint(&assessment, change, created, counts, retyped, "foreign key")
 	case schemadiff.DropForeignKey:
 		assessment.Class = releaseplan.ChangeClassExpand
 		assessment.Reason = "dropping the foreign key removes nothing a reader addresses; a writer gains what it could not write before"
@@ -136,7 +136,7 @@ func assessAlterColumn(assessment *Assessment, change schemadiff.Change) {
 		return
 	}
 	after, before := change.Column, change.BeforeColumn
-	typeChanged := !strings.EqualFold(strings.TrimSpace(after.PhysicalType), strings.TrimSpace(before.PhysicalType))
+	typeChanged := physicalTypeChanged(change)
 	defaultChanged := strings.TrimSpace(after.Default) != strings.TrimSpace(before.Default)
 
 	switch {
@@ -152,6 +152,10 @@ func assessAlterColumn(assessment *Assessment, change schemadiff.Change) {
 		// undetermined, and undetermined is never read as "keeps values".
 		assessment.Destructiveness = DestructivenessUndetermined
 		assessment.Evidence = EvidenceUnsupplied
+		// A value may not convert, may collide in a key after it converts, or may
+		// be a NULL the same change forbids, and none of those was counted.
+		assessment.DataMigration = DataMigrationUndetermined
+		assessment.Reason += "; whether every existing row converts and still satisfies the keys, constraints and nullability of the column was not observed"
 	case !beforeNullable && afterNullable:
 		assessment.Class = releaseplan.ChangeClassExpand
 		assessment.Reason = "allowing NULL accepts writers that omitted the column, and removes no value a reader could address"
@@ -170,9 +174,10 @@ func assessAlterColumn(assessment *Assessment, change schemadiff.Change) {
 }
 
 // assessPrimaryKey judges one primary-key change. Adding a key to an existing
-// table needs the existing rows to satisfy it, so the provider's counts decide
-// whether the change is judged and whether it needs data work.
-func assessPrimaryKey(assessment *Assessment, change schemadiff.Change, created map[string]bool, counts map[string]ConstraintRowCounts) {
+// table, or replacing its key, needs the existing rows to satisfy the new key,
+// so the provider's counts decide whether the data question is answered and
+// whether it needs data work.
+func assessPrimaryKey(assessment *Assessment, change schemadiff.Change, created map[string]bool, counts map[string]ConstraintRowCounts, retyped map[string]bool) {
 	before, after := change.BeforePrimaryKey, change.PrimaryKey
 	switch {
 	case len(after) == 0 && len(before) == 0:
@@ -183,17 +188,18 @@ func assessPrimaryKey(assessment *Assessment, change schemadiff.Change, created 
 		assessment.Class = releaseplan.ChangeClassContract
 		assessment.Reason = "removing the primary key removes the uniqueness and identity a writer and a reader built before the change rely on"
 	case len(before) == 0:
-		assessNarrowingConstraint(assessment, change, created, counts, "primary key")
+		assessNarrowingConstraint(assessment, change, created, counts, retyped, "primary key")
 	default:
 		assessment.Class = releaseplan.ChangeClassContract
 		assessment.Reason = "replacing the primary key changes the identity a writer and a reader built before the change address a row by"
+		assessExistingRows(assessment, change, counts, retyped)
 	}
 }
 
 // assessNarrowingConstraint judges a change that restricts what a writer may
 // store: a unique constraint, a foreign key, or a primary key added to a table
 // that already exists.
-func assessNarrowingConstraint(assessment *Assessment, change schemadiff.Change, created map[string]bool, counts map[string]ConstraintRowCounts, what string) {
+func assessNarrowingConstraint(assessment *Assessment, change schemadiff.Change, created map[string]bool, counts map[string]ConstraintRowCounts, retyped map[string]bool, what string) {
 	assessment.Class = releaseplan.ChangeClassContract
 	assessment.Reason = fmt.Sprintf("adding a %s narrows what a writer built before it may write", what)
 	if created[normalizedName(change.Table)] {
@@ -201,7 +207,15 @@ func assessNarrowingConstraint(assessment *Assessment, change schemadiff.Change,
 		assessment.Reason = fmt.Sprintf("the %s is added to a table the same diff creates, so no writer built before it can observe the restriction", what)
 		return
 	}
+	assessExistingRows(assessment, change, counts, retyped)
+}
 
+// assessExistingRows answers whether existing rows must be written before the
+// constraint can hold, and appends that answer to the reason the caller already
+// stated. An absent or failed count stays undetermined, and so does a zero
+// counted under a column type the same diff changes: values that differ before
+// the conversion may be equal after it.
+func assessExistingRows(assessment *Assessment, change schemadiff.Change, counts map[string]ConstraintRowCounts, retyped map[string]bool) {
 	check, ok := lookupConstraintCounts(change, counts)
 	if !ok {
 		assessment.DataMigration = DataMigrationUndetermined
@@ -216,16 +230,68 @@ func assessNarrowingConstraint(assessment *Assessment, change schemadiff.Change,
 		assessment.Reason += "; counting the existing rows failed (" + firstNonEmpty(check.Reason, "no reason recorded") + "), so whether they must be written is not judged"
 		return
 	}
+	columns := retypedConstraintColumns(change, retyped)
+	if violating == 0 && len(columns) > 0 {
+		assessment.DataMigration = DataMigrationUndetermined
+		assessment.Evidence = EvidenceUnsupplied
+		assessment.Reason += "; no violating row was counted, but the same diff changes the type of " + strings.Join(columns, ", ") + ", and the count was taken before that conversion, so whether rows must be written is not judged"
+		return
+	}
 	assessment.Evidence = EvidenceConstraintData
 	assessment.ObservedRows = violating
 	assessment.ObservedRowsKnown = true
 	if violating > 0 {
 		assessment.DataMigration = DataMigrationRequired
 		assessment.Reason += fmt.Sprintf("; %d existing row(s) do not satisfy it, so they must be written before the constraint can hold", violating)
+		if len(columns) > 0 {
+			assessment.Reason += "; the count was taken before the same diff changes the type of " + strings.Join(columns, ", ") + ", and the conversion may change which rows violate it"
+		}
 		return
 	}
 	assessment.DataMigration = DataMigrationNotRequired
 	assessment.Reason += "; the observed rows already satisfy it, so no backfill is needed even though the restriction still belongs to the contract phase"
+}
+
+// retypedColumns names, as table.column, every column whose physical type this
+// diff changes.
+func retypedColumns(diff schemadiff.Diff) map[string]bool {
+	out := map[string]bool{}
+	for _, change := range diff.Changes {
+		if change.Kind == schemadiff.AlterColumn && change.Column != nil && change.BeforeColumn != nil && physicalTypeChanged(change) {
+			out[normalizedName(change.Table)+"."+normalizedName(change.Column.Name)] = true
+		}
+	}
+	return out
+}
+
+func physicalTypeChanged(change schemadiff.Change) bool {
+	return !strings.EqualFold(strings.TrimSpace(change.Column.PhysicalType), strings.TrimSpace(change.BeforeColumn.PhysicalType))
+}
+
+// retypedConstraintColumns lists the columns the constraint compares, on either
+// side of a foreign key, whose type the same diff changes.
+func retypedConstraintColumns(change schemadiff.Change, retyped map[string]bool) []string {
+	var out []string
+	add := func(table string, columns []string) {
+		for _, column := range columns {
+			if name := normalizedName(table) + "." + normalizedName(column); retyped[name] {
+				out = append(out, name)
+			}
+		}
+	}
+	add(change.Table, change.PrimaryKey)
+	if change.UniqueConstraint != nil {
+		add(change.Table, change.UniqueConstraint.Columns)
+	}
+	if change.ForeignKey != nil {
+		add(change.Table, change.ForeignKey.Columns)
+		referenced := strings.TrimSpace(change.ForeignKey.ReferencedTable)
+		if schema := strings.TrimSpace(change.ForeignKey.ReferencedSchema); schema != "" {
+			referenced = schema + "." + referenced
+		}
+		add(referenced, change.ForeignKey.ReferencedColumns)
+	}
+	return out
 }
 
 // assessRenameConstraint records a rename the provider observed as stale or
@@ -271,9 +337,9 @@ func constraintIdentity(change schemadiff.Change) string {
 	case schemadiff.ChangePrimaryKey:
 		switch {
 		case len(change.PrimaryKey) == 0 && len(change.BeforePrimaryKey) > 0:
-			return ConstraintRowCounts{Kind: "primary-key-remove", Table: change.Table}.identity()
+			return ConstraintRowCounts{Kind: "primary-key-remove", Table: change.Table, BeforeColumns: change.BeforePrimaryKey}.identity()
 		case len(change.PrimaryKey) > 0 && len(change.BeforePrimaryKey) > 0:
-			return ConstraintRowCounts{Kind: "primary-key-replace", Table: change.Table, Columns: change.PrimaryKey}.identity()
+			return ConstraintRowCounts{Kind: "primary-key-replace", Table: change.Table, Columns: change.PrimaryKey, BeforeColumns: change.BeforePrimaryKey}.identity()
 		case len(change.PrimaryKey) > 0:
 			return ConstraintRowCounts{Kind: "primary-key", Table: change.Table, Columns: change.PrimaryKey}.identity()
 		}
@@ -285,8 +351,9 @@ func constraintIdentity(change schemadiff.Change) string {
 		if change.ForeignKey != nil {
 			return ConstraintRowCounts{
 				Kind: "foreign-key", Table: change.Table,
-				Columns:         change.ForeignKey.Columns,
-				ReferencedTable: change.ForeignKey.ReferencedSchema + "." + change.ForeignKey.ReferencedTable,
+				Columns:           change.ForeignKey.Columns,
+				ReferencedTable:   change.ForeignKey.ReferencedSchema + "." + change.ForeignKey.ReferencedTable,
+				ReferencedColumns: change.ForeignKey.ReferencedColumns,
 			}.identity()
 		}
 	case schemadiff.RenameConstraint:

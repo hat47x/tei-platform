@@ -372,6 +372,13 @@ type ResponseObservation struct {
 type Retry struct {
 	Policy failure.RetryPolicy `json:"policy"`
 	Reason string              `json:"reason"`
+	// KeyBasis states what the imported contract says about the idempotency
+	// header the caller's Binding uses. It is not a permission: the caller
+	// reads it to know whether a same-key resend is backed by the document or
+	// only by its own assertion.
+	KeyBasis string `json:"keyBasis,omitempty"`
+	// KeyBasisDetail is the evidence for KeyBasis, in the reader's words.
+	KeyBasisDetail string `json:"keyBasisDetail,omitempty"`
 }
 
 // Receipt is the journal record this call appended.
