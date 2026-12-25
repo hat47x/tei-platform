@@ -207,9 +207,9 @@ func Classify(ev Evidence) (View, error) {
 	}
 	if ev.Error != nil {
 		errView := fromError(ev.Error)
-		if ev.FromLookup && isPreExecutionRefusal(ev.Error) {
-			// The inquiry was refused before it could run. That says nothing
-			// about whether the earlier attempt wrote.
+		if ev.FromLookup {
+			// Any error here is about the inquiry. It says nothing about whether
+			// the earlier attempt wrote, so it cannot permit a resend either.
 			errView = failedResult()
 		}
 		if !have {
