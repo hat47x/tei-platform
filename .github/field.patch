@@ -1,0 +1,306 @@
+diff --git a/cmd/tei-studio/assets/main.js b/cmd/tei-studio/assets/main.js
+index 178cf7841..cb63c2802 100644
+--- a/cmd/tei-studio/assets/main.js
++++ b/cmd/tei-studio/assets/main.js
+@@ -592,6 +592,13 @@ async function runDerivedOperation(output, plan, form) {
+     // next: an unknown effect must be looked up, not resent.
+     const unknown = ran.effectUnknown ? "（効果は不明：再送せず照会してください）" : "";
+     if (result) result.textContent = "実行できず: " + ran.code + " / " + ran.message + unknown;
++    const refused = ran.input && form.querySelector('[data-attribute="' + ran.input + '"]');
++    if (refused) {
++      refused.setCustomValidity(ran.message);
++      refused.reportValidity();
++      // A field left invalid would block the next submit.
++      refused.addEventListener("input", () => refused.setCustomValidity(""), {once: true});
++    }
+     return;
+   }
+   if (result) result.textContent = "結果: " + ran.outcome + "（binding: " + ran.binding + "）";
+diff --git a/cmd/tei-studio/assets/operation-form.mjs b/cmd/tei-studio/assets/operation-form.mjs
+index 1fdc8761a..ccd067e94 100644
+--- a/cmd/tei-studio/assets/operation-form.mjs
++++ b/cmd/tei-studio/assets/operation-form.mjs
+@@ -747,6 +747,7 @@ export function planDerivedRun(response) {
+         kind: valueOf(failure.kind),
+         retryable: valueOf(failure.retryable),
+         effectUnknown: failure.effectUnknown === true,
++        input: valueOf(failure.input),
+       },
+     };
+   }
+diff --git a/cmd/tei-studio/test/digest-snapshot.test.mjs b/cmd/tei-studio/test/digest-snapshot.test.mjs
+index c4a411bcf..65f2e1325 100644
+--- a/cmd/tei-studio/test/digest-snapshot.test.mjs
++++ b/cmd/tei-studio/test/digest-snapshot.test.mjs
+@@ -156,6 +156,22 @@ test("the parent key is the declared business key, not the first input in DOM or
+   assert.equal(digest.getAttribute("data-digest-snapshot-key"), "17");
+ });
+ 
++test("a refused value is reported at its field until the field is edited", async () => {
++  const {h, form, key} = await saveForm();
++  const reported = [];
++  let validity = "";
++  key.setCustomValidity = message => { validity = message; };
++  key.reportValidity = () => { reported.push(validity); };
++  key.value = "x";
++  form.emit("submit", {preventDefault() {}});
++  h.calls[1].resolve({ok: false, failure: {code: "INVALID_COMMAND_INPUT", message: "an integer is expected", input: "school.course.course_id"}});
++  await new Promise(resolve => setImmediate(resolve));
++  assert.deepEqual(reported, ["an integer is expected"]);
++  assert.equal(key.value, "x", "the typed text stays");
++  key.emit("input");
++  assert.equal(validity, "");
++});
++
+ test("a digest response for an older read is dropped, not written", async () => {
+   const {h, key, digest, refresh} = await saveForm();
+   key.value = "17";
+diff --git a/internal/operations/input_value.go b/internal/operations/input_value.go
+index 551344c31..ff80bc9d8 100644
+--- a/internal/operations/input_value.go
++++ b/internal/operations/input_value.go
+@@ -62,11 +62,8 @@ func CheckInputValue(primitive core.CanonicalID, column *persistence.ColumnMappi
+ 			return nil, refuseInputValue(InputValueRequired, "a value is required")
+ 		}
+ 		if column != nil && storage == persistence.StorageVarchar && column.MaxLength != nil {
+-			// PostgreSQL drops spaces past the width instead of refusing them;
+-			// counting after removing a trailing space matches what it stores
+-			// (C05 8068755203). Refusing a trailing-space excess waits for the
+-			// screen to report it at the field.
+-			if utf8.RuneCountInString(strings.TrimRight(raw, " ")) > *column.MaxLength {
++			// PostgreSQL drops spaces past the width without a word, so they are counted.
++			if utf8.RuneCountInString(raw) > *column.MaxLength {
+ 				return nil, refuseInputValue(InputValueTooLong,
+ 					fmt.Sprintf("the column holds at most %d characters", *column.MaxLength))
+ 			}
+diff --git a/internal/operations/input_value_test.go b/internal/operations/input_value_test.go
+index c80cf2506..88bd5c8e8 100644
+--- a/internal/operations/input_value_test.go
++++ b/internal/operations/input_value_test.go
+@@ -51,8 +51,8 @@ func TestTheSharedValueCheck(t *testing.T) {
+ 		{"std.text", text5, false, "あいうえお", "あいうえお"},
+ 		{"std.text", text5, false, "あいうえおか", refuse},
+ 		{"std.text", text5, false, "12345", "12345"},
+-		{"std.text", text5, false, "12345 ", "12345 "},
+-		{"std.text", text5, false, "12345  ", "12345  "},
++		{"std.text", text5, false, "12345 ", refuse},
++		{"std.text", text5, false, "12345  ", refuse},
+ 		{"std.text", text, false, "あいうえおか", "あいうえおか"},
+ 		// Decimal spelling.
+ 		{"std.decimal", number, false, "-1.50", "-1.50"},
+diff --git a/internal/studiohost/derived_operation_create_inputs.go b/internal/studiohost/derived_operation_create_inputs.go
+index dda6b5282..a5bd618e3 100644
+--- a/internal/studiohost/derived_operation_create_inputs.go
++++ b/internal/studiohost/derived_operation_create_inputs.go
+@@ -3,7 +3,6 @@ package studiohost
+ import (
+ 	"reflect"
+ 	"strings"
+-	"time"
+ 
+ 	"tei/internal/core"
+ 	"tei/internal/database/persistence"
+@@ -88,12 +87,12 @@ func validateDerivedCreateInputs(world ir.World, applicationID, operationID core
+ 		}
+ 		value, present := inputs[key]
+ 		if !present {
+-			return out, businessRejection("INVALID_COMMAND_INPUT",
++			return out, inputRejection(key,
+ 				"input "+key+" is missing; the create requires every input of the operation")
+ 		}
+ 		text, ok := value.(string)
+ 		if !ok {
+-			return out, businessRejection("INVALID_COMMAND_INPUT",
++			return out, inputRejection(key,
+ 				"input "+key+" is not a string value")
+ 		}
+ 		storage := storageOf[key]
+@@ -116,22 +115,17 @@ func validateDerivedCreateInputs(world ir.World, applicationID, operationID core
+ 			}
+ 		}
+ 		if field.Required && text == "" {
+-			return out, businessRejection("INVALID_COMMAND_INPUT",
++			return out, inputRejection(key,
+ 				"input "+key+" is required and its value is empty")
+ 		}
+ 		column := createColumn(world, key, storage, columnOf[key])
+ 		if column == nil && text == "" {
+-			return out, businessRejection("INVALID_COMMAND_INPUT",
++			return out, inputRejection(key,
+ 				"input "+key+" is empty, and the nullability of its persisted column cannot be established")
+ 		}
+ 		stored, refusal := operations.CheckInputValue(primitive, column, field.Required, text)
+-		// shortcut: a moment finer than a microsecond, or outside the UTC years
+-		// 1-9999, is stored as before, until the screen reports it at the field.
+-		if oldStudioMomentCompat(storage, refusal, text) {
+-			stored, refusal = &text, nil
+-		}
+ 		if refusal != nil {
+-			return out, businessRejection("INVALID_COMMAND_INPUT", "input "+key+" is not a valid value: "+refusal.Detail)
++			return out, inputRejection(key, "input "+key+" is not a valid value: "+refusal.Detail)
+ 		}
+ 		if stored == nil {
+ 			out[key] = nil
+@@ -146,27 +140,21 @@ func validateDerivedCreateInputs(world ir.World, applicationID, operationID core
+ 		}
+ 		binding, err := operations.BuildDialogueBinding(channel, string(field.Name), text)
+ 		if err != nil {
+-			return out, businessRejection("INVALID_COMMAND_INPUT",
++			return out, inputRejection(key,
+ 				"input "+key+" cannot be checked: "+err.Error())
+ 		}
+ 		if !binding.Accepted {
+-			return out, businessRejection("INVALID_COMMAND_INPUT",
++			return out, inputRejection(key,
+ 				"input "+key+" is not a valid value: "+binding.Reason)
+ 		}
+ 	}
+ 	return out, nil
+ }
+ 
+-// oldStudioMomentCompat is the one Studio-only exception: the shared check's
+-// "not-a-moment" refusal for a value Go can parse and whose local year is at
+-// least 1 keeps the old Studio behaviour. Any other refusal kind is never
+-// overridden (C09 8069449992), so a later rule cannot be bypassed by accident.
+-func oldStudioMomentCompat(storage string, refusal *operations.InputValueRefusal, text string) bool {
+-	if refusal == nil || refusal.Code != operations.InputValueNotAMoment || persistence.StorageType(storage) != persistence.StorageDateTimeTZ {
+-		return false
+-	}
+-	moment, err := time.Parse(time.RFC3339, text)
+-	return err == nil && moment.Year() >= 1
++func inputRejection(input, message string) *Failure {
++	failure := businessRejection("INVALID_COMMAND_INPUT", message)
++	failure.Input = input
++	return failure
+ }
+ 
+ // createColumn finds the persisted column the contract named for this
+diff --git a/internal/studiohost/derived_operation_create_inputs_shared_check_test.go b/internal/studiohost/derived_operation_create_inputs_shared_check_test.go
+index 8585294a1..fa6820906 100644
+--- a/internal/studiohost/derived_operation_create_inputs_shared_check_test.go
++++ b/internal/studiohost/derived_operation_create_inputs_shared_check_test.go
+@@ -6,7 +6,6 @@ import (
+ 	"tei/internal/core"
+ 	"tei/internal/database/persistence"
+ 	"tei/internal/ir"
+-	"tei/internal/operations"
+ 	"tei/internal/semantic"
+ 	"tei/internal/workspace"
+ )
+@@ -76,12 +75,12 @@ func TestTheStudioCreateEntranceUsesTheSharedCheckForTimeAndTextWidth(t *testing
+ 	if got := clocked["sales.order.clock"]; got != "09:05" {
+ 		t.Fatalf("9:05 must be stored as 09:05, got %#v", got)
+ 	}
+-	for _, valid := range []string{"", "12345", "12345 ", "12345  ", "あいうえお"} {
++	for _, valid := range []string{"", "12345", "あいうえお"} {
+ 		if _, failure := validateDerivedCreateInputs(world, "order_entry", operation, sharedCheckInputs(map[string]any{"sales.order.code": valid})); failure != nil {
+ 			t.Fatalf("a value within varchar(5) was refused: %q: %+v", valid, failure)
+ 		}
+ 	}
+-	for _, tooLong := range []string{"123456", "あいうえおか"} {
++	for _, tooLong := range []string{"123456", "12345 ", "12345  ", "あいうえおか"} {
+ 		failure := func() *Failure {
+ 			_, f := validateDerivedCreateInputs(world, "order_entry", operation, sharedCheckInputs(map[string]any{"sales.order.code": tooLong}))
+ 			return f
+@@ -92,75 +91,26 @@ func TestTheStudioCreateEntranceUsesTheSharedCheckForTimeAndTextWidth(t *testing
+ 	}
+ }
+ 
+-// TestTheStudioCreateEntranceKeepsTheOldMomentBehaviourUntilTheScreenReportsIt:
+-// C05 (8068755203) asked the Studio entrance alone to keep accepting a moment
+-// finer than a microsecond and a moment outside the UTC years 1..9999, while
+-// the shared check itself stays strict so the generated create does not widen.
+-// The time.Parse arm in the Studio validator is that compatibility branch.
+-func TestTheStudioCreateEntranceKeepsTheOldMomentBehaviourUntilTheScreenReportsIt(t *testing.T) {
++// TestAStudioCreateRefusalNamesItsInput: the screen reports a refused value at
++// its field, so the refusal says which input it is about.
++func TestAStudioCreateRefusalNamesItsInput(t *testing.T) {
+ 	loaded, err := workspace.Load(referenceWorkspace(t))
+ 	if err != nil {
+ 		t.Fatal(err)
+ 	}
+-	const app = "order_entry"
+-	id := core.CanonicalID("order_entry.create.sales.order")
+-	base := map[string]any{
+-		"sales.order.order_id": "1", "sales.order.customer_id": "1", "sales.order.external_id": "",
+-		"sales.order.ordered_at": "2026-01-01T00:00:00+09:00", "sales.order.ordered_on": "",
+-		"sales.order.status": "open", "sales.order.total": "10.00",
+-	}
+-	for _, keep := range []string{
+-		"2026-12-25T09:00:00.1234567Z", // finer than a microsecond: old Studio rounded it in the database
++	for _, refused := range []string{
++		"2026-12-25T09:00:00",          // no offset
++		"2026-12-25T09:00:00.1234567Z", // finer than a microsecond
+ 		"9999-12-31T23:59:59-09:00",    // UTC year 10000
+ 		"0001-01-01T00:00:00+09:00",    // UTC year 0
+ 	} {
+-		inputs := copyInputs(base)
+-		inputs["sales.order.ordered_at"] = keep
+-		out, failure := validateDerivedCreateInputs(loaded.World, app, id, inputs)
+-		if failure != nil {
+-			t.Fatalf("C05 decided the Studio entrance keeps %q as before: %+v", keep, failure)
+-		}
+-		if out["sales.order.ordered_at"] != keep {
+-			t.Fatalf("the compatibility arm must pass %q through unchanged: %#v", keep, out["sales.order.ordered_at"])
+-		}
+-	}
+-	for _, refuse := range []string{"2026-12-25T09:00:00", "0000-01-01T00:00:00Z"} {
+-		inputs := copyInputs(base)
+-		inputs["sales.order.ordered_at"] = refuse
+-		if _, failure := validateDerivedCreateInputs(loaded.World, app, id, inputs); failure == nil || failure.Code != "INVALID_COMMAND_INPUT" {
+-			t.Fatalf("the shared refusal for %q must stay: %+v", refuse, failure)
+-		}
+-	}
+-	// The shared check itself stays strict: the compatibility is the Studio
+-	// entrance's alone, so a generated create does not widen through it.
+-	for _, strict := range []string{
+-		"2026-12-25T09:00:00.1234567Z", "9999-12-31T23:59:59-09:00", "0001-01-01T00:00:00+09:00",
+-	} {
+-		if _, refusal := operations.CheckInputValue("std.datetime", nil, false, strict); refusal == nil {
+-			t.Fatalf("the shared CheckInputValue must keep refusing %q", strict)
++		_, failure := validateDerivedCreateInputs(loaded.World, "order_entry", "order_entry.create.sales.order", map[string]any{
++			"sales.order.order_id": "1", "sales.order.customer_id": "1", "sales.order.external_id": "",
++			"sales.order.ordered_at": refused, "sales.order.ordered_on": "",
++			"sales.order.status": "open", "sales.order.total": "10.00",
++		})
++		if failure == nil || failure.Code != "INVALID_COMMAND_INPUT" || failure.Input != "sales.order.ordered_at" {
++			t.Fatalf("%q: failure=%+v, want a refusal that names sales.order.ordered_at", refused, failure)
+ 		}
+ 	}
+ }
+-
+-// TestTheStudioCompatBranchOnlyOverridesTheMomentRefusal: the exception names
+-// the one shared refusal kind it may override (C09 8069449992). A later rule
+-// with another Code must not be bypassed by this compatibility arm.
+-func TestTheStudioCompatBranchOnlyOverridesTheMomentRefusal(t *testing.T) {
+-	const text = "2026-01-01T00:00:00.1234567Z"
+-	if !oldStudioMomentCompat(string(persistence.StorageDateTimeTZ), &operations.InputValueRefusal{Code: operations.InputValueNotAMoment, Detail: "x"}, text) {
+-		t.Fatal("the known moment refusal is not covered by the Studio compatibility arm")
+-	}
+-	for _, code := range []operations.InputValueRefusalCode{
+-		operations.InputValueNotANumber, operations.InputValueDoesNotFit, operations.InputValueTooLong,
+-	} {
+-		if oldStudioMomentCompat(string(persistence.StorageDateTimeTZ), &operations.InputValueRefusal{Code: code, Detail: "x"}, text) {
+-			t.Fatalf("refusal code %q was overridden by the moment compatibility arm", code)
+-		}
+-	}
+-	if oldStudioMomentCompat(string(persistence.StorageDecimal), &operations.InputValueRefusal{Code: operations.InputValueNotAMoment, Detail: "x"}, text) {
+-		t.Fatal("the compatibility arm must stay on the datetime storage")
+-	}
+-	if oldStudioMomentCompat(string(persistence.StorageDateTimeTZ), &operations.InputValueRefusal{Code: operations.InputValueNotAMoment, Detail: "x"}, "2026-01-01T00:00:00") {
+-		t.Fatal("an offset-less value must not be covered by the compatibility arm")
+-	}
+-}
+diff --git a/internal/studiohost/readonly.go b/internal/studiohost/readonly.go
+index 035ad1ab1..f6c8fbf20 100644
+--- a/internal/studiohost/readonly.go
++++ b/internal/studiohost/readonly.go
+@@ -47,6 +47,8 @@ type Failure struct {
+ 	// EffectUnknown reports that a partial effect may have been applied, so a
+ 	// caller must not resend with a new operation identity.
+ 	EffectUnknown bool `json:"effectUnknown,omitempty"`
++	// Input names the one input the refusal is about, so a screen can report it there.
++	Input string `json:"input,omitempty"`
+ }
+ 
+ // studioFailureClassification is the decision one Studio code maps to. It is
