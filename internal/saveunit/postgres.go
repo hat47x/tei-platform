@@ -69,6 +69,7 @@ type PostgresStoreMapping struct {
 
 // PostgresStore applies save units to a real PostgreSQL database through *sql.DB.
 type PostgresStore struct {
+	attempt  *transactionReceipt
 	db       *sql.DB
 	mappings map[core.CanonicalID]PostgresStoreMapping
 	order    []core.CanonicalID
@@ -1037,6 +1038,11 @@ func (s *PostgresStore) ApplyChanges(ctx context.Context, unit *SaveUnit, tx Tra
 	})
 	if err != nil {
 		return StoreSnapshot{}, nil, err
+	}
+	if s.attempt != nil {
+		if err := s.attempt.record(ctx, pgTx.tx, unit, applied); err != nil {
+			return StoreSnapshot{}, nil, err
+		}
 	}
 	return snapshot, applied, nil
 }

@@ -224,6 +224,11 @@ const operationHandlerSource = `func init() {
 	serveRoutes = func(mux *http.ServeMux) {
 		previous(mux)
 		mux.HandleFunc(opRoute, operationHandler)
+		if opWriter != "" {
+			mux.HandleFunc(opRoute+"/result", func(w http.ResponseWriter, r *http.Request) {
+				operationHandlerFor(w, r, true)
+			})
+		}
 	}
 }
 
@@ -244,10 +249,32 @@ func answer(w http.ResponseWriter, status int, a operationAnswer) {
 }
 
 func operationHandler(w http.ResponseWriter, r *http.Request) {
+	operationHandlerFor(w, r, false)
+}
+
+func operationHandlerFor(w http.ResponseWriter, r *http.Request, lookup bool) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		answer(w, http.StatusMethodNotAllowed, operationAnswer{Status: "rejected", Code: "METHOD_NOT_ALLOWED"})
 		return
+	}
+	// Never send a lookup to the update endpoint (including older Hosts).
+	markers := r.Header.Values("X-Tei-Lookup")
+	if (lookup && (len(markers) != 1 || markers[0] != "1")) || (!lookup && len(markers) != 0) {
+		answer(w, http.StatusBadRequest, operationAnswer{Status: "unknown", Code: "INVALID_LOOKUP_ROUTE"})
+		return
+	}
+	path := opRoute
+	if lookup {
+		path += "/result"
+		w.Header().Set("Cache-Control", "no-store")
+	}
+	attempt := r.Header.Get("X-Tei-Attempt")
+	if lookup || len(r.Header.Values("X-Tei-Attempt")) != 0 {
+		if opWriter == "" || len(r.Header.Values("X-Tei-Attempt")) != 1 || len(attempt) != 32 || strings.Trim(attempt, "0123456789abcdef") != "" {
+			answer(w, http.StatusBadRequest, operationAnswer{Status: "unknown", Code: "INVALID_ATTEMPT"})
+			return
+		}
 	}
 	host := strings.TrimRight(os.Getenv("TEI_TARGET_HOST_URL"), "/")
 	if host == "" {
@@ -317,7 +344,7 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 		answer(w, http.StatusInternalServerError, operationAnswer{Status: "rejected", Code: "OPERATION_INTERNAL_ERROR", Message: err.Error()})
 		return
 	}
-	forward, err := http.NewRequestWithContext(r.Context(), http.MethodPost, host+opRoute, bytes.NewReader(payload))
+	forward, err := http.NewRequestWithContext(r.Context(), http.MethodPost, host+path, bytes.NewReader(payload))
 	if err != nil {
 		answer(w, http.StatusInternalServerError, operationAnswer{Status: "rejected", Code: "OPERATION_INTERNAL_ERROR", Message: err.Error()})
 		return
@@ -325,7 +352,7 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 	// The caller's credentials travel unchanged; the Host decides who they are.
 	for name, values := range r.Header {
 		switch http.CanonicalHeaderKey(name) {
-		case "Content-Length", "Content-Type", "Host", "Connection", "X-Tei-Writer":
+		case "Content-Length", "Content-Type", "Host", "Connection", "X-Tei-Writer", "X-Tei-Lookup":
 			continue
 		}
 		for _, value := range values {
@@ -333,9 +360,12 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	forward.Header.Set("Content-Type", "application/json")
- if opWriter != "" {
-  forward.Header.Set("X-Tei-Writer", opWriter)
- }
+	if opWriter != "" {
+		forward.Header.Set("X-Tei-Writer", opWriter)
+	}
+	if lookup {
+		forward.Header.Set("X-Tei-Lookup", "1")
+	}
 	unknown := operationAnswer{Status: "unknown", Code: "HOST_OUTCOME_UNKNOWN", Message: "the change may or may not have been applied; read the row before deciding, do not resend"}
 	// One attempt only: a resend after an unknown outcome could apply twice.
 	// Without GetBody the transport cannot replay the POST by itself, which it
@@ -356,6 +386,21 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var host200 operationAnswer
+	if lookup {
+		// An ordinary applied response or even a valid receipt for a different
+		// attempt cannot confirm this request. Lookup failures never mean a
+		// rejected save and are never retry instructions for the mutation.
+		if response.StatusCode == http.StatusOK && len(raw) <= 1<<20 &&
+			json.Unmarshal(raw, &host200) == nil && host200.Status == "applied" &&
+			host200.Code == "LOOKUP_CONFIRMED" && host200.Conflict == "" &&
+			len(response.Header.Values("X-Tei-Attempt")) == 1 && response.Header.Get("X-Tei-Attempt") == attempt {
+			w.Header().Set("X-Tei-Attempt", attempt)
+			answer(w, http.StatusOK, host200)
+		} else {
+			answer(w, http.StatusBadGateway, operationAnswer{Status: "unknown", Code: "LOOKUP_UNAVAILABLE"})
+		}
+		return
+	}
 	parsed := len(raw) <= 1<<20 && json.Unmarshal(raw, &host200) == nil && (host200.Status == "applied" || host200.Status == "rejected" || host200.Status == "unknown")
 	// A body that starts as a JSON object is an attempted operation answer
 	// unless it is one complete object without a status. An attempt that cannot
