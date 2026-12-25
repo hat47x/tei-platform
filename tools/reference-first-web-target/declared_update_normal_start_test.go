@@ -1922,8 +1922,8 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
 		t.Fatal(err)
 	}
 	res.Body.Close()
-	if res.StatusCode != http.StatusBadGateway {
-		t.Fatalf("expected unknown from unavailable Host, got %d", res.StatusCode)
+	if res.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("expected the refusal without a receipt column, got %d", res.StatusCode)
 	}
 	if err := p.selectedDB.QueryRow("select last_value from public.writer_audit_id_seq").Scan(&sequence); err != nil || sequence != 2 {
 		t.Fatalf("update reached trigger without resume column: sequence=%d err=%v", sequence, err)
