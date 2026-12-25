@@ -50,6 +50,9 @@ func TestTheGeneratedSaveRouteDoesNotTurnAnUnreadableHostAnswerIntoARefusal(t *t
 		{"empty", "", 401, 401, "HOST_REFUSED"},
 		{"object without a status", `{"error":"csrf"}`, 403, 403, "HOST_REFUSED"},
 		{"a readable rejection", conflict, 409, 409, "SAVE_EXPECTED_STATE_CONFLICT"},
+		{"the isolation refusal", `{"status":"rejected","code":"ENVIRONMENT_PREREQUISITE_MISMATCH"}`, 503, 503, "ENVIRONMENT_PREREQUISITE_MISMATCH"},
+		{"the isolation refusal beside a conflict", `{"status":"rejected","code":"ENVIRONMENT_PREREQUISITE_MISMATCH","conflict":"missing"}`, 503, 502, "HOST_OUTCOME_UNKNOWN"},
+		{"another 503", `{"status":"rejected","code":"TARGET_PERMISSION_UNAVAILABLE"}`, 503, 502, "HOST_OUTCOME_UNKNOWN"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reply.Store(tc.body)
