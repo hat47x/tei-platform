@@ -126,8 +126,12 @@ func KeepUnmapped(diff schemadiff.Diff) (schemadiff.Diff, []string) {
 			kind, name, columns := constraintOrIndex(change)
 			item := kind + " " + name + " on " + change.Table
 			keep := slices.ContainsFunc(columns, func(column string) bool { return unmapped[key(change.Table, column)] })
-			if fk := change.ForeignKey; fk != nil && unmappedTable[key(physical.Table{Schema: fk.ReferencedSchema, Name: fk.ReferencedTable}.QualifiedName())] {
-				keep = true
+			if fk := change.ForeignKey; fk != nil {
+				schema := fk.ReferencedSchema
+				if schema == "" { // SQLite observes none: the table is in the same schema.
+					schema, _, _ = strings.Cut(change.Table, ".")
+				}
+				keep = keep || unmappedTable[key(schema+"."+fk.ReferencedTable)]
 			}
 			if !keep && unmappedIn[key(change.Table)] && readsUnlistedColumns(change.Index) {
 				keep = true
