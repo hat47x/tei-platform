@@ -188,6 +188,7 @@ var screenOperationPreWriteCodes = [
   "TARGET_PERMISSION_DENIED", "TARGET_PERMISSION_UNAVAILABLE",
   "COMMAND_NOT_DECLARED", "INVALID_COMMAND_INPUT", "COMMAND_EXECUTOR_UNAVAILABLE",
   "COMMAND_AUTHORIZER_UNAVAILABLE", "COMMAND_UNAUTHORIZED", "COMMAND_TRANSACTION_BEGIN_FAILED",
+  "ENVIRONMENT_PREREQUISITE_MISMATCH",
   "COMMAND_PERIOD_STATE_UNAVAILABLE", "COMMAND_PERIOD_SCOPE_UNKNOWN", "COMMAND_PERIOD_STATE_FAILED",
   "COMMAND_PERIOD_SCOPE_UNAVAILABLE", "COMMAND_PERIOD_CORRECTION_REQUIRED", "COMMAND_PERIOD_CLOSED",
   "COMMAND_DATASOURCE_READ_ONLY"
@@ -578,6 +579,11 @@ func operationScreenSpecs(operations []Operation, reader *Reader) []operationScr
 	}
 	var out []operationScreenSpec
 	for _, operation := range operations {
+		if operation.DetailRelation != "" {
+			// The row this screen selects does not show the detail set the
+			// operation compares; only the guarded header section offers it.
+			continue
+		}
 		spec := operationScreenSpec{id: operation.ID, route: operation.Route, versioned: operation.Versioned}
 		usable := true
 		for _, name := range operation.Key {
@@ -613,13 +619,31 @@ func operationScreenSpecs(operations []Operation, reader *Reader) []operationScr
 	return out
 }
 
+// writeScreenOperations emits one table of operations a page can materialize.
+func writeScreenOperations(b *bytes.Buffer, name string, specs []operationScreenSpec) {
+	fmt.Fprintf(b, "var %s = []screenOperationSpec{\n", name)
+	for _, spec := range specs {
+		fmt.Fprintf(b, "\t{ID: %s, Route: %s, Versioned: %t, VersionAttribute: %s, Key: []screenOperationField{",
+			quote(spec.id), quote(spec.route), spec.versioned, quote(spec.versionAttribute))
+		for _, field := range spec.key {
+			fmt.Fprintf(b, "{Name: %s, Attribute: %s}, ", quote(field.name), quote(field.attribute))
+		}
+		b.WriteString("}, Mutable: []screenOperationField{")
+		for _, field := range spec.mutable {
+			fmt.Fprintf(b, "{Name: %s, Attribute: %s}, ", quote(field.name), quote(field.attribute))
+		}
+		b.WriteString("}},\n")
+	}
+	b.WriteString("}\n\n")
+}
+
 // writeScreenHandler emits the source of the page handler, its data types and
 // the template constant.
 //
 // The page reads through the same openReader/readRows/evaluate the JSON routes
 // use: the answer a person sees on the screen is the answer the command line
 // printed, made by the same function rather than by a second renderer.
-func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPath string, displayAll bool, detailLink *screenDetailLink, operations []Operation) {
+func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPath string, displayAll bool, detailLink *screenDetailLink, operations []Operation) error {
 	// A raw string in the generated file holds the template. The emitter
 	// carries the delimiter separately so the template's own text needs no
 	// escaping.
@@ -692,6 +716,14 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPat
 	b.WriteString("// evaluate returned, so the screen and the command line cannot disagree.\n")
 	b.WriteString("type screenAnswer struct{ State string }\n\n")
 
+	guard := reader.Guard
+	if guard != nil {
+		// A guarded page carries three more values; every other page is unchanged.
+		text := b.String()
+		b.Reset()
+		b.WriteString(strings.Replace(text, "\tDetailColumn    bool\n",
+			"\tDetailColumn    bool\n\t// Guarded is the header operations that compare the detail rows shown here.\n\tGuardedHeader []screenValue\n\tGuardedKey string\n\tGuardedForms []screenOperationForm\n\tGuardedUnavailable []string\n\tGuardedWhy string\n", 1))
+	}
 	specs := operationScreenSpecs(operations, reader)
 	b.WriteString("// screenOperationField names one operation input and the displayed Attribute that supplies it.\n")
 	b.WriteString("type screenOperationField struct {\n\tName string\n\tAttribute string\n}\n\n")
@@ -702,21 +734,14 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPat
 	b.WriteString("// screenOperationForm is the operation submission material for the selected row.\n")
 	b.WriteString("type screenOperationForm struct {\n\tID string\n\tRoute string\n\tBody string\n\tMutable []screenOperationControl\n}\n\n")
 	b.WriteString("// screenOperations are the declared operations this screen's reader can materialize from a row.\n")
-	b.WriteString("var screenOperations = []screenOperationSpec{\n")
-	for _, spec := range specs {
-		fmt.Fprintf(b, "\t{ID: %s, Route: %s, Versioned: %t, VersionAttribute: %s, Key: []screenOperationField{",
-			quote(spec.id), quote(spec.route), spec.versioned, quote(spec.versionAttribute))
-		for _, field := range spec.key {
-			fmt.Fprintf(b, "{Name: %s, Attribute: %s}, ", quote(field.name), quote(field.attribute))
-		}
-		b.WriteString("}, Mutable: []screenOperationField{")
-		for _, field := range spec.mutable {
-			fmt.Fprintf(b, "{Name: %s, Attribute: %s}, ", quote(field.name), quote(field.attribute))
-		}
-		b.WriteString("}},\n")
-	}
-	b.WriteString("}\n\n")
+	writeScreenOperations(b, "screenOperations", specs)
 	b.WriteString(screenOperationFormSource)
+	if guard != nil {
+		b.WriteString("// screenGuardedOperations are the header operations that compare the detail set shown here.\n")
+		writeScreenOperations(b, "screenGuardedOperations", guard.specs(operations))
+		b.WriteString("var (\n\tscreenGuardedKey = " + quoteAttributes(guard.HeaderKey) + "\n\tscreenGuardedAttributes = " + quoteAttributes(guard.HeaderAttributes) + "\n)\n\n")
+		b.WriteString(guardedFormSource())
+	}
 
 	displayAttributes := screenAttributesFor(rules)
 	if displayAll {
@@ -793,6 +818,12 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPat
 	templateSource := screenHTML
 	if screenPath != "/" {
 		templateSource = strings.Replace(templateSource, `action="/"`, `action="`+screenPath+`"`, 1)
+	}
+	if guard != nil {
+		var err error
+		if templateSource, err = guardedTemplate(templateSource); err != nil {
+			return err
+		}
 	}
 	b.WriteString("const screenTemplateSource = " + delim + templateSource + delim + "\n\n")
 	b.WriteString("// screenTemplate is the parsed page. It is parsed once at start so a\n")
@@ -1035,6 +1066,9 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPat
 	b.WriteString("\tif selectedRowFound {\n")
 	b.WriteString("\t\tdata.OperationForms = screenOperationFormsFor(selectedRow)\n")
 	b.WriteString("\t}\n")
+	if guard != nil {
+		b.WriteString(guardedPageSource)
+	}
 	b.WriteString("\tif selectedToken != \"\" && !matchedSelection {\n")
 	b.WriteString("\t\tdata.SelectedMissing = true\n")
 	b.WriteString("\t}\n")
@@ -1057,6 +1091,7 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPat
 	b.WriteString("\t\thttp.Error(w, err.Error(), http.StatusInternalServerError)\n")
 	b.WriteString("\t}\n")
 	b.WriteString("}\n\n")
+	return nil
 }
 
 // writeIdentityHandler emits the read-only JSON route that returns each row's
