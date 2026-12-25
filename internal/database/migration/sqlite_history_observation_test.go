@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	_ "modernc.org/sqlite"
+
 	"tei/internal/core"
 	"tei/internal/database/migration"
 	"tei/internal/database/physical"
