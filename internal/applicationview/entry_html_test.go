@@ -129,3 +129,19 @@ func TestRenderEntryHTML(t *testing.T) {
 		t.Errorf("the static view changed: %s", plain)
 	}
 }
+
+// HTML's required asks for a tick, but an unchecked box is the value false.
+func TestNoPageForcesARequiredBooleanToBeTrue(t *testing.T) {
+	items := []Item{{Attribute: "o.urgent", Input: "checkbox", Required: true}, {Attribute: "o.memo", Input: "text", Required: true}}
+	plain, plainErr := RenderHTML(View{Items: items})
+	entry, entryErr := RenderEntryHTML(View{Items: items}, "new", nil)
+	detail, detailErr := RenderHeaderDetailHTML(HeaderDetailView{HeaderItems: items})
+	if plainErr != nil || entryErr != nil || detailErr != nil {
+		t.Fatal(plainErr, entryErr, detailErr)
+	}
+	for name, page := range map[string]string{"plain": plain, "entry": entry, "header detail": detail} {
+		if !strings.Contains(page, `name="o.urgent" type="checkbox">`) || strings.Count(page, " required>") != 1 {
+			t.Errorf("%s: %s", name, page)
+		}
+	}
+}
