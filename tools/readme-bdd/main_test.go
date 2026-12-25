@@ -485,6 +485,14 @@ func TestDiscoveredRepositoryReadmesPass(t *testing.T) {
 			seen[rel] = map[string]bool{}
 			for _, c := range report.Cases {
 				seen[rel][c.CaseID] = true
+				if c.Status == "NOT RUN" && len(c.Requires.Env) > 0 && c.NotRunReason != "" && !c.Executed {
+					for _, id := range required[rel] {
+						if c.CaseID == id {
+							t.Errorf("existing BDD witness cannot be skipped: %s / %s", rel, id)
+						}
+					}
+					continue
+				}
 				if c.Status != "PASS" {
 					t.Errorf("%s %s: %s %v %s", rel, c.CaseID, c.Status, c.Failures, c.Error)
 				}

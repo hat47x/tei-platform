@@ -2446,7 +2446,7 @@ PR #4254 の head `289d3eeb2d5696ed3ac3ca07c11ddcfb946fc541` に対する [Run 4
 | `stateObservation.findings` | 申告と観測の食い違い（例: childが使ったと申告したディレクトリが、実行後に存在しない） | 同上 |
 | `stateObservation.notObserved` | **常に空でない**。見ていない範囲を書く | — |
 | `l2b.stateSeparation` | 上の`kind`の写し。条件ではない | — |
-| `childRun.invoked.processImage` | 起動直後に読んだプロセスイメージ（`/proc/<pid>/exe`）と、`-child`に名指ししたファイルが同じか | entryが読む。**linuxのみ**。他は`notObserved`に理由 |
+| `childRun.invoked.processImage` | 起動直後に読んだプロセスイメージ（`/proc/<pid>/exe`）と、`-child`に名指ししたファイルが同じか | entryが読む。**linuxのみ**。他は`notObserved`に理由。起動直後はまだentry自身のイメージが見えることがあるので、その間は読み直し、不一致とは記録しない（#9417） |
 
 `reproducibilityBoundary`と`l2bClaimBoundary`から「separate state directories」という断定を外し、上の欄を参照する文に替えた。
 

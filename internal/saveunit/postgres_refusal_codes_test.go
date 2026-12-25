@@ -34,6 +34,8 @@ type refusalDB struct {
 	// rowsAffectedErr makes every successful Exec return a result whose
 	// RowsAffected fails.
 	rowsAffectedErr error
+	// rowsAffected is the count every successful Exec reports; zero means one.
+	rowsAffected int64
 	// queryErr is returned by every Query.
 	queryErr error
 }
@@ -63,7 +65,7 @@ func (c *refusalConn) ExecContext(_ context.Context, query string, _ []driver.Na
 	if c.db.execErr != nil {
 		return nil, c.db.execErr
 	}
-	return refusalResult{err: c.db.rowsAffectedErr}, nil
+	return refusalResult{err: c.db.rowsAffectedErr, rows: c.db.rowsAffected}, nil
 }
 
 func (c *refusalConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
@@ -79,12 +81,18 @@ type refusalTx struct{}
 func (refusalTx) Commit() error   { return nil }
 func (refusalTx) Rollback() error { return nil }
 
-type refusalResult struct{ err error }
+type refusalResult struct {
+	err  error
+	rows int64
+}
 
 func (r refusalResult) LastInsertId() (int64, error) { return 0, errors.New("not supported") }
 func (r refusalResult) RowsAffected() (int64, error) {
 	if r.err != nil {
 		return 0, r.err
+	}
+	if r.rows != 0 {
+		return r.rows, nil
 	}
 	return 1, nil
 }
@@ -167,7 +175,7 @@ func TestTheSaverRefusesAnImpossibleChangeBeforeWriting(t *testing.T) {
 			// The key says order 1 and the patch says order 2 for the same column.
 			name:    "a create names its key column with another value",
 			mapping: orderMapping(),
-			change: saveunit.EntityChange{Data: "sales.order", Kind: saveunit.ChangeKindCreate, Key: "order=1", Fields: saveunit.PatchSet{
+			change: saveunit.EntityChange{Data: "sales.order", Kind: saveunit.ChangeKindCreate, Key: orderKey("1"), Fields: saveunit.PatchSet{
 				"sales.order.order_id": {Value: ptr("2")},
 				"sales.order.status":   {Value: ptr("open")},
 			}},
@@ -177,7 +185,7 @@ func TestTheSaverRefusesAnImpossibleChangeBeforeWriting(t *testing.T) {
 			// A row that does not exist yet has no column to remove.
 			name:    "a create deletes a column",
 			mapping: orderMapping(),
-			change: saveunit.EntityChange{Data: "sales.order", Kind: saveunit.ChangeKindCreate, Key: "order=1", Fields: saveunit.PatchSet{
+			change: saveunit.EntityChange{Data: "sales.order", Kind: saveunit.ChangeKindCreate, Key: orderKey("1"), Fields: saveunit.PatchSet{
 				"sales.order.status":   {Value: ptr("open")},
 				"sales.order.customer": {Delete: true},
 			}},
@@ -187,7 +195,7 @@ func TestTheSaverRefusesAnImpossibleChangeBeforeWriting(t *testing.T) {
 			// status is declared required and the create does not name it.
 			name:    "a create leaves a required column out",
 			mapping: orderMapping(),
-			change: saveunit.EntityChange{Data: "sales.order", Kind: saveunit.ChangeKindCreate, Key: "order=1", Fields: saveunit.PatchSet{
+			change: saveunit.EntityChange{Data: "sales.order", Kind: saveunit.ChangeKindCreate, Key: orderKey("1"), Fields: saveunit.PatchSet{
 				"sales.order.customer": {Value: ptr("acme")},
 			}},
 			code: "SAVE_PG_MISSING_REQUIRED",
@@ -203,7 +211,7 @@ func TestTheSaverRefusesAnImpossibleChangeBeforeWriting(t *testing.T) {
 			// A relational column cannot disappear from one row.
 			name:    "an update deletes a column",
 			mapping: orderMapping(),
-			change: saveunit.EntityChange{Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "order=1", Fields: saveunit.PatchSet{
+			change: saveunit.EntityChange{Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: orderKey("1"), Fields: saveunit.PatchSet{
 				"sales.order.customer": {Delete: true},
 			}},
 			code: "SAVE_PG_DELETE_UNSUPPORTED",
@@ -212,7 +220,7 @@ func TestTheSaverRefusesAnImpossibleChangeBeforeWriting(t *testing.T) {
 			// Changing a business key is a delete plus a create, not an update.
 			name:    "an update changes the key column",
 			mapping: orderMapping(),
-			change: saveunit.EntityChange{Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "order=1", Fields: saveunit.PatchSet{
+			change: saveunit.EntityChange{Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: orderKey("1"), Fields: saveunit.PatchSet{
 				"sales.order.order_id": {Value: ptr("2")},
 			}},
 			code: "SAVE_PG_KEY_UPDATE_UNSUPPORTED",
@@ -221,7 +229,7 @@ func TestTheSaverRefusesAnImpossibleChangeBeforeWriting(t *testing.T) {
 			// Every named field is marked unchanged: the update changes nothing.
 			name:    "an update names no column to change",
 			mapping: orderMapping(),
-			change: saveunit.EntityChange{Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "order=1", Fields: saveunit.PatchSet{
+			change: saveunit.EntityChange{Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: orderKey("1"), Fields: saveunit.PatchSet{
 				"sales.order.status": {Unchanged: true},
 			}},
 			code: "SAVE_PG_EMPTY_UPDATE",
@@ -243,13 +251,13 @@ func TestTheSaverRefusesAnImpossibleChangeBeforeWriting(t *testing.T) {
 // A failure the database reports is a technical failure of the write, under its
 // own code, and it comes from a statement that was sent.
 func TestADatabaseFailureKeepsItsOwnCode(t *testing.T) {
-	create := saveunit.EntityChange{Data: "sales.order", Kind: saveunit.ChangeKindCreate, Key: "order=1", Fields: saveunit.PatchSet{
+	create := saveunit.EntityChange{Data: "sales.order", Kind: saveunit.ChangeKindCreate, Key: orderKey("1"), Fields: saveunit.PatchSet{
 		"sales.order.status": {Value: ptr("open")},
 	}}
-	update := saveunit.EntityChange{Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "order=1", Fields: saveunit.PatchSet{
+	update := saveunit.EntityChange{Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: orderKey("1"), Fields: saveunit.PatchSet{
 		"sales.order.status": {Value: ptr("closed")},
 	}}
-	remove := saveunit.EntityChange{Data: "sales.order", Kind: saveunit.ChangeKindDelete, Key: "order=1"}
+	remove := saveunit.EntityChange{Data: "sales.order", Kind: saveunit.ChangeKindDelete, Key: orderKey("1")}
 
 	cases := []struct {
 		name   string
@@ -266,6 +274,9 @@ func TestADatabaseFailureKeepsItsOwnCode(t *testing.T) {
 		// into SAVE_PG_WRITE_FAILED).
 		{"an update whose row count is lost", &refusalDB{rowsAffectedErr: errors.New("row count unavailable")}, update, "SAVE_PG_ROWS_AFFECTED"},
 		{"a delete whose row count is lost", &refusalDB{rowsAffectedErr: errors.New("row count unavailable")}, remove, "SAVE_PG_ROWS_AFFECTED"},
+		// The caller named one record; two changed rows are not that record (#8563).
+		{"an update that reaches two rows", &refusalDB{rowsAffected: 2}, update, "SAVE_PG_KEY_NOT_UNIQUE"},
+		{"a delete that reaches two rows", &refusalDB{rowsAffected: 2}, remove, "SAVE_PG_KEY_NOT_UNIQUE"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -291,7 +302,7 @@ func TestAFailedSnapshotReadIsNotAnAbsentRow(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return store.ReadSnapshot([]saveunit.EntityKey{{Data: "sales.order", Key: "order=1"}})
+		return store.ReadSnapshot([]saveunit.EntityKey{{Data: "sales.order", Key: orderKey("1")}})
 	}
 
 	snapshot, err := read(t, &refusalDB{queryErr: errors.New("connection reset by peer")})

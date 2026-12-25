@@ -35,7 +35,11 @@ func ExecutionProfileForCapability(world ir.World, capabilityID core.CanonicalID
 		return ExecutionProfile{}, false
 	}
 	effect := executionEffectContract(capability)
-	delegation := executionDelegationFor(world, string(capabilityID))
+	// A capability-level profile has no operation identity to select among
+	// several Patterns that declare the same capability; its delegation stays
+	// the capability-level lookup. Operation-level Execution uses the
+	// operation's declared Pattern basis instead.
+	delegation := executionDelegationFor(world, string(capabilityID), "")
 	class, basis := executionClassFor(effect, delegation)
 	eligible, reason := delegationEligibility(class, effect)
 	return ExecutionProfile{

@@ -62,7 +62,7 @@ exit                           -> 終了コード 0
 
 - **未保存バッファの意味解析はしません。** 診断・definition・references・documentSymbol・hover は、すべて**保存済み Workspace の読み取り**に基づきます。didOpen/didChange の本文は version 管理と、補完の接頭辞を切り出すためだけにメモリに保持し、意味の解析には使いません。編集中の未保存内容に対する意味の答えは返しません。
 - **補完は「宣言済み Subject ID の接頭辞一致」だけです。** 位置の直前の識別子（ASCII 英数字・`_`・`.`・`-`）を接頭辞として、`operations.CatalogWorkspace` が返す宣言済み ID を前方一致で絞ります。空の接頭辞では何も返しません。上限は 100 件です。`kind` は `documentSymbol` と同じ写像（`symbolKindFor`）を使うため、同じ Subject 種別について二つの答えが食い違うことはありません。**意味・型に基づく補完、文脈を絞った候補の順位付け、候補の自動適用は実装していません。**
-- **改名（rename）・Code Action・書込み・自動適用は実装しません。** 読み取り専用です。
+- **Code Action・Workspaceへの書込み・自動適用は実装しません。** `textDocument/rename` は改名の**計画**を返すだけで、WorkspaceEdit は返しません。書いてよいかは、Workspace の外の一時コピーで CLI と同じ検証をして `applicable` と `refusal` で答えます。開いている本文が保存済みと違う間と、対象が BOM 付きの場合は、計画を返さずエラーにします。
 - **DAP（Debug Adapter Protocol）は扱いません。**
 - **製品採用を示しません。** これは入口の最小形を実測するための参照実装です。
 - **Java/C# などの実クライアント統合は検証していません。** 検証したのは本リポジトリのテストと、stdio で直接駆動した実バイナリだけです。

@@ -161,9 +161,11 @@ any族は`tei.any.same-as`／`different-from`を運び、**読まれた型ごと
 `every-different-from`／`some-different-from`（∀x.x≠other／∃x.x≠other、未読undecided、空関係はevery成立・some反例）は
 `TestAnyEveryDifferentFrom`・`TestAnySomeDifferentFrom`が固定する。
 
-**全47出荷builtinは、それぞれの名前を本文に持つ試験で固定されている**
-（2026-12-14に47/47で確認。名前つき試験が無かった`any.every-different-from`／
+**全48出荷builtinは、それぞれの名前を本文に持つ試験で固定されている**
+（2026-12-14に47/47で確認し、2026-12-22に`tei.text.blank`を追加。名前つき試験が無かった`any.every-different-from`／
 `any.some-different-from`を補った）。
+空白だけのtextは`tei.text.blank`が判定する。空文字とU+0020だけを空白とし、タブ・改行・全角空白は値とみなす
+（`TestTextBlankReadsOnlySpacesAsBlank`）。
 text長は`tei.text.at-most-length`を運び、**1文字＝1 Unicodeコードポイント**（絵文字は1、`"25"`は2、
 空textは0）で数え、整数でないlimitは`E_OPERATION`で拒否する
 （`TestTextAtMostLengthCountsCodePoints`・`TestTextAtMostLengthRefusesFractionalLimit`）。

@@ -1,31 +1,7 @@
 {
   "schemaVersion": "tei.dsn-per-workflow-reachability-baseline/v0",
-  "measuredAt": "2026-12-18",
-  "scope": "DSN ゲート試験のうち、同じ1つのワークフローが「その試験の読む DSN を設定し、かつその試験を選ぶ（-run の正規表現一致、またはパッケージ全体実行）」を満たさないもの。新規の未到達は落ちる。ここから消えたものも落ちる（縮むことだけ許す）。",
-  "gaps": [
-    {
-      "test": "TestB1AgainstRealPostgres",
-      "package": "tools/reference-application-binary",
-      "dsn": [
-        "TEI_TASK9_PG_DSN"
-      ],
-      "recordedReason": "No workflow sets TEI_TASK9_PG_DSN, and reference-application-binary has no dedicated workflow job; only the repo-wide go test runs the package, where both tests skip (their README states the opt-in). Wire the package and DSN into a workflow, or keep this recorded as manual-only and remove the entry when that is decided."
-    },
-    {
-      "test": "TestB1MatchesHandWiredReference",
-      "package": "tools/reference-application-binary",
-      "dsn": [
-        "TEI_TASK9_PG_DSN"
-      ],
-      "recordedReason": "Same as TestB1AgainstRealPostgres: the unrun-suites pattern ^Test(R[1-6]|B[1-3]|F[3-4]) matches the name but belongs to another package and sets no TEI_TASK9_PG_DSN, so the global rule hid this skip."
-    },
-    {
-      "test": "TestPostgresRecordsAConfirmedResult",
-      "package": "internal/saveunit",
-      "dsn": [
-        "TEI_SAVEUNIT_PG_DSN"
-      ],
-      "recordedReason": "The test declares its own manual invocation with TEI_SAVEUNIT_PG_CONFIRM_ISOLATED (see the file comment); no workflow sets that confirm variable or selects this name, and the pattern that used to make it look reachable (^TestPostgres) belonged to the numberingpostgres step. Wire it into a real-PostgreSQL step, or keep this recorded as manual-only and remove the entry when that is decided."
-    }
-  ]
+  "measuredAt": "2026-12-23",
+  "scope": "DSN ゲート試験のうち、同じ1つのワークフローが「その試験の読む DSN を設定し、かつその試験を選ぶ（-run の正規表現一致、またはパッケージ全体実行）」を満たさないもの。新規の未到達は落ちる。ここから消えたものも落ちる（縮むことだけ許す）。2026-12-23 に判定を強めた（補助関数の中の読み取りと skip、パッケージ定数の DSN 名、TEI_*_POSTGRES_DSN を数える）。その日に追加した項目は以前から実行されていなかった試験で、判定が見えるようになったため記録した。実行できているという意味ではない。removalPlan は解消の順番と、パッケージごとの記録件数。件数が記録と合わなければ落ちる。reviewBy は人が見直すための日付で、試験は時計を読まない（期日を過ぎても落ちない）。",
+  "removalPlan": [],
+  "gaps": []
 }
