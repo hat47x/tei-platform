@@ -20,12 +20,14 @@ const html = `<!doctype html><meta charset="utf-8"><body>
  <button type="submit">Send operation</button>
  <div class="operation-answer" role="status"><p class="operation-result-display">initial</p><p class="operation-result-next">initial-next</p></div>
 </form></body>`;
+const htmlFresh = html.replace('"expectedVersion":"2"', '"expectedVersion":"3"');
+let freshBody = false;
 
 const server = http.createServer((req, res) => {
   if (req.method === "POST" && req.url === "/orders/approve") { res.writeHead(500); res.end("save must not be resent"); return; }
   if (req.method === "POST" && req.url === "/orders/approve/result") { res.writeHead(404, { "Content-Type": "text/plain" }); res.end("no lookup endpoint"); return; }
   res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-  res.end(html);
+  res.end(freshBody ? htmlFresh : html);
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const origin = "http://127.0.0.1:" + server.address().port;
@@ -221,7 +223,62 @@ try {
     };
   });
 
-  process.stdout.write(JSON.stringify({ cases: out, mismatches, delayed, sameKey, noEndpoint, errors, posts }));
+  // After an ordinary conflict (write not-established) the attempt stays, so
+  // lookup remains possible. After a reread shows a changed body, an explicit
+  // release control lets the person start a new attempt. Unknown (no proof
+  // about the write) must not get that release.
+  freshBody = false;
+  await fresh();
+  const conflictKept = await page.evaluate(() => {
+    const form = document.querySelector("#recovered");
+    const slot = form.querySelector(".operation-answer");
+    const target = form.getAttribute("data-target-key");
+    sessionStorage.setItem(screenAttemptKey(form), JSON.stringify({
+      attempt: "2".repeat(32), source: form.getAttribute("data-recovery"),
+      route: form.getAttribute("action"), body: JSON.parse(form.getAttribute("data-body"))
+    }));
+    screenOperationState.pending["op-a"] = { seq: 1, target };
+    screenOperationAccept(form, "op-a", 1, target,
+      { status: "rejected", code: "SAVE_EXPECTED_STATE_CONFLICT", conflict: "row-version" }, false);
+    return {
+      pendingKept: sessionStorage.getItem(screenAttemptKey(form)) !== null,
+      lookup: Boolean(form.querySelector("button.operation-lookup")),
+      releaseBeforeReread: Boolean(form.querySelector("button.operation-release")),
+      write: slot.getAttribute("data-write"), category: slot.getAttribute("data-category"),
+      submitDisabled: form.querySelector('button[type="submit"]').disabled
+    };
+  });
+  freshBody = true;
+  await page.reload();
+  await page.addScriptTag({ content: input.script });
+  const afterReread = await page.evaluate(() => {
+    const form = document.querySelector("#recovered");
+    const slot = form.querySelector(".operation-answer");
+    return {
+      pendingKept: sessionStorage.getItem(screenAttemptKey(form)) !== null,
+      lookup: Boolean(form.querySelector("button.operation-lookup")),
+      release: Boolean(form.querySelector("button.operation-release")),
+      write: slot.getAttribute("data-write"), category: slot.getAttribute("data-category"),
+      bodyVersion: JSON.parse(form.getAttribute("data-body")).expectedVersion,
+      submitDisabled: form.querySelector('button[type="submit"]').disabled
+    };
+  });
+  const releaseNav = page.waitForNavigation({ waitUntil: "domcontentloaded" });
+  await page.locator("button.operation-release").click();
+  await releaseNav;
+  await page.addScriptTag({ content: input.script });
+  const afterRelease = await page.evaluate(() => {
+    const form = document.querySelector("#recovered");
+    return {
+      pendingKept: sessionStorage.getItem(screenAttemptKey(form)) !== null,
+      lookup: Boolean(form.querySelector("button.operation-lookup")),
+      release: Boolean(form.querySelector("button.operation-release")),
+      submitDisabled: form.querySelector('button[type="submit"]').disabled,
+      bodyVersion: JSON.parse(form.getAttribute("data-body")).expectedVersion
+    };
+  });
+
+  process.stdout.write(JSON.stringify({ cases: out, mismatches, delayed, sameKey, noEndpoint, conflictKept, afterReread, afterRelease, errors, posts }));
 } finally {
   await browser.close();
   server.close();

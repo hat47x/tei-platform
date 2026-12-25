@@ -24,22 +24,37 @@ function screenRemember(form, body, headers) {
   return true;
 }
 
-function screenRecoveryResult(form, view) {
+function screenRecoveryResult(form, view, stale) {
   var slot = form.querySelector(".operation-answer");
+  var key = screenAttemptKey(form);
+  // A late answer for an older operation on this key is still displayed as
+  // stale, but it must not change the saved attempt or its controls.
+  if (stale) { return; }
   var button = form.querySelector(".operation-lookup");
   if (button) { button.remove(); }
-  var key = screenAttemptKey(form);
+  form.querySelectorAll(".operation-release").forEach(function (item) { item.remove(); });
   var pending;
   try {
-    if (view.category !== "outcome-unknown" && view.category !== "failed") {
+    // Only a confirmed write settles the saved attempt. A known conflict or a
+    // refusal that leaves the write not-established still may have written
+    // through a browser retry of the POST, so keep it available to lookup.
+    if (view.write !== "unknown" && view.write !== "not-established") {
       sessionStorage.removeItem(key);
       slot.removeAttribute("data-lookup-failed");
+      slot.removeAttribute("data-release-failed");
       return;
     }
     pending = JSON.parse(sessionStorage.getItem(key));
   } catch (error) { return; }
   if (!pending || pending.source !== form.getAttribute("data-recovery") ||
       pending.route !== form.getAttribute("action") || !/^[a-f0-9]{32}$/.test(pending.attempt) || !pending.body) { return; }
+  if (view.write === "not-established") {
+    // Remember that a reread may let the person start a new attempt. The
+    // unknown write never gets this release: neither the current row nor a
+    // failed lookup proves that the earlier attempt did not write.
+    pending.observed = "not-established";
+    sessionStorage.setItem(key, JSON.stringify(pending));
+  }
   // A receipt for a different selected row must not decorate this form.
   var current = JSON.parse(form.getAttribute("data-body"));
   var sameKey = Object.keys(current).every(function(name) {
@@ -82,6 +97,39 @@ function screenRecoveryResult(form, view) {
       slot.querySelector(".operation-result-next").textContent = "元の保存結果を確認できません。再送せず、照会先と権限を確認してください。";
     });
   };
+  // After a not-established conflict/rejection, the person may reread the
+  // current values and explicitly begin a new attempt. This is offered only
+  // when the page now shows a different body from the saved attempt, so the
+  // old attempt's values are never presented as current.
+  try {
+    if (pending.observed === "not-established" &&
+        JSON.stringify(JSON.parse(form.getAttribute("data-body"))) !== JSON.stringify(pending.body)) {
+      var release = document.createElement("button");
+      release.type = "button";
+      release.className = "operation-release";
+      release.textContent = "最新の値を読み直して、新しい試行にする";
+      form.appendChild(release);
+      release.onclick = function() {
+        if (release.disabled) { return; }
+        release.disabled = true;
+        fetch(window.location.href, {method: "GET", cache: "no-store", credentials: "same-origin"}).then(function(response) {
+          if (!response.ok) { throw new Error(); }
+          return response.text();
+        }).then(function(html) {
+          var fresh = new DOMParser().parseFromString(html, "text/html");
+          var freshForm = fresh.querySelector('form.operation[data-operation-id="' + form.getAttribute("data-operation-id") + '"]');
+          if (!freshForm || freshForm.getAttribute("data-target-key") !== form.getAttribute("data-target-key")) { throw new Error(); }
+          if (JSON.stringify(JSON.parse(freshForm.getAttribute("data-body"))) === JSON.stringify(pending.body)) { throw new Error(); }
+          if (JSON.stringify(pending) !== sessionStorage.getItem(key)) { throw new Error(); }
+          sessionStorage.removeItem(key);
+          window.location.reload();
+        }).catch(function() {
+          release.disabled = false;
+          slot.setAttribute("data-release-failed", "true");
+        });
+      };
+    }
+  } catch (error) { return; }
 }
 
 if (typeof document !== "undefined" && document.querySelectorAll) {
