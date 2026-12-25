@@ -6,9 +6,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"tei/internal/workspace"
 	"tei/tools/internal/rmtevidence"
 )
 
@@ -16,13 +18,82 @@ import (
 // Source, through the existing commands only (#950). A person chooses which
 // TEI attribute the item stands for; the observation never decides that.
 func TestXeadObservationReachesAnAcceptedRequiredChange(t *testing.T) {
-	temp := t.TempDir()
-	design := []byte(`<System FormatVersion="1.2"><Table ID="T2" Name="Item"><TableField ID="F3" Name="Fingerprint" Nullable="F"/><TableKey ID="K1"/></Table></System>`)
-	designPath := filepath.Join(temp, "second.xead")
-	writeFile(t, designPath, string(design))
+	observe := xeadNodeObserver(t, `<System FormatVersion="1.2"><Table ID="T2" Name="Item"><TableField ID="F3" Name="Fingerprint" Nullable="F"/></Table></System>`)
+	// Nodes in document order: 1 System, 2 Table, 3 TableField.
+	evidence, reason, err := observe("3")
+	if err != nil {
+		t.Fatalf("observe: %v stderr=%s", err, reason)
+	}
 
+	root, _ := requiredAuthoringWorkspace(t)
+	yes := true
+	acceptWithXeadEvidence(t, root, requiredCandidate(revisionOfDir(t, root), &yes), evidence)
+	if !inspectedRequired(t, root) {
+		t.Fatal("the accepted change is not in the Source that was read again")
+	}
+}
+
+// The same path for a key (#9439). The evidence says only that a TableKey was
+// observed. A person chooses the attributes of the TEI candidate key: neither
+// the legacy key nor its members become one by themselves.
+func TestXeadTableKeyReachesAnAcceptedCandidateKey(t *testing.T) {
+	observe := xeadNodeObserver(t, `<System FormatVersion="1.2"><Table ID="T1" Name="OrderLine"><TableField ID="F1" Name="Line"/><TableField ID="F2" Name="No"/><TableKey ID="KEY-SENTINEL" Type="PK"><TableKeyField FieldID="F1" SortKey="0010"/><TableKeyField FieldID="F2" SortKey="0020"/></TableKey></Table></System>`)
+	// Nodes in document order: 1 System, 2 Table, 3-4 TableField, 5 TableKey,
+	// 6-7 TableKeyField. The sample contract names no extension for
+	// TableKeyField. A construct without one gives no evidence instead of a
+	// guess. The reason is compared, so a broken environment does not pass as a
+	// refusal.
+	if out, reason, err := observe("6"); err == nil || !strings.Contains(reason, "Extension") {
+		t.Fatalf("a construct without an extension: err=%v stderr=%s out=%s", err, reason, out)
+	}
+	evidence, reason, err := observe("5")
+	if err != nil {
+		t.Fatalf("observe: %v stderr=%s", err, reason)
+	}
+	observed, err := rmtevidence.Decode(evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if observed.SourceConstruct != "TableKey" || !reflect.DeepEqual(observed.Classification, []string{"unresolved"}) {
+		t.Fatalf("the evidence claims more than an observed TableKey: %+v", observed)
+	}
+	if bytes.Contains(evidence, []byte("KEY-SENTINEL")) {
+		t.Fatalf("the evidence holds a Source value: %s", evidence)
+	}
+
+	root := scratchWorkspace(t)
+	if keys := orderLineCandidateKeys(t, root); len(keys) != 0 {
+		t.Fatalf("the Workspace already has candidate keys: %v", keys)
+	}
+	attributes := []string{"sales.order_line.order_line_id", "sales.order_line.line_number"}
+	acceptWithXeadEvidence(t, root, Candidate{
+		Schema: candidateSchema, ID: "order-line-key-from-xead",
+		BaseModelRevision: revisionOfDir(t, root),
+		Origin:            Origin{Kind: "studio", Actor: "test"},
+		Intent:            "Add the candidate key a person chose after reading the design Source",
+		Delta: []Operation{{Op: opAddCandidateKey, AddCandidateKey: &AddCandidateKeySpec{
+			Data: "sales.order_line", ID: "sales.order_line.business_line", Symbol: "businessLine", Attributes: attributes,
+		}}},
+	}, evidence)
+	if got, want := orderLineCandidateKeys(t, root), map[string][]string{"sales.order_line.business_line": attributes}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("candidate keys read again = %v, want %v", got, want)
+	}
+}
+
+// xeadNodeObserver returns the evidence of one node of the design Source, made
+// by the command. The design Source must be unchanged when the test ends.
+func xeadNodeObserver(t *testing.T, design string) func(node string) ([]byte, string, error) {
+	t.Helper()
+	designPath := filepath.Join(t.TempDir(), "design.xead")
+	writeFile(t, designPath, design)
+	t.Cleanup(func() {
+		after, err := os.ReadFile(designPath)
+		if err != nil || string(after) != design {
+			t.Errorf("the design Source changed: %v", err)
+		}
+	})
 	contractPath := filepath.Join(repositoryRoot(t), "reference", "xead-source-transcription-contract.synthetic.json")
-	observe := func(node string) ([]byte, string, error) {
+	return func(node string) ([]byte, string, error) {
 		cmd := exec.Command("go", "run", "./tools/reference-xead-source-adapter",
 			"-format", "xead", "-input", designPath, "-contract", contractPath, "-candidate-evidence-node", node)
 		cmd.Dir = repositoryRoot(t)
@@ -31,28 +102,22 @@ func TestXeadObservationReachesAnAcceptedRequiredChange(t *testing.T) {
 		out, err := cmd.Output()
 		return out, stderr.String(), err
 	}
-	// Nodes in document order: 1 System, 2 Table, 3 TableField, 4 TableKey.
-	// The sample contract names no extension for TableKey. A
-	// construct without one still gives no evidence instead of a guess.
-	// The reason is compared, so a broken environment does not pass as a refusal.
-	if out, reason, err := observe("4"); err == nil || !strings.Contains(reason, "Extension") {
-		t.Fatalf("a construct without an extension: err=%v stderr=%s out=%s", err, reason, out)
-	}
-	evidence, reason, err := observe("3")
-	if err != nil {
-		t.Fatalf("observe: %v stderr=%s", err, reason)
-	}
+}
+
+// acceptWithXeadEvidence attaches the evidence and accepts the change through
+// the commands. A review nobody saw and a second acceptance are refused, and
+// the decision leads back to the observed node.
+func acceptWithXeadEvidence(t *testing.T, root string, change Candidate, evidence []byte) {
+	t.Helper()
 	observed, err := rmtevidence.Decode(evidence)
 	if err != nil {
 		t.Fatal(err)
 	}
+	temp := t.TempDir()
 	evidencePath := filepath.Join(temp, "evidence.json")
 	writeFile(t, evidencePath, string(evidence))
-
-	root, _ := requiredAuthoringWorkspace(t)
-	yes := true
 	candidatePath := filepath.Join(temp, "candidate.json")
-	writeFile(t, candidatePath, string(mustJSON(t, requiredCandidate(revisionOfDir(t, root), &yes))))
+	writeFile(t, candidatePath, string(mustJSON(t, change)))
 	code, grounded, stderr := cliRun(t, "attach-rmt-transcription", "-candidate", candidatePath, "-rmt-transcription", evidencePath)
 	if code != 0 {
 		t.Fatalf("attach: code=%d stderr=%s", code, stderr)
@@ -73,9 +138,6 @@ func TestXeadObservationReachesAnAcceptedRequiredChange(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("accept: code=%d stderr=%s", code, stderr)
 	}
-	if !inspectedRequired(t, root) {
-		t.Fatal("the accepted change is not in the Source that was read again")
-	}
 	var record map[string]any
 	if err := json.Unmarshal([]byte(decision), &record); err != nil {
 		t.Fatal(err)
@@ -86,8 +148,25 @@ func TestXeadObservationReachesAnAcceptedRequiredChange(t *testing.T) {
 	if code, _, _ := accept(review); code == 0 {
 		t.Fatal("the same review was accepted twice")
 	}
-	after, err := os.ReadFile(designPath)
-	if err != nil || !bytes.Equal(after, design) {
-		t.Fatalf("the design Source changed: %v", err)
+}
+
+func orderLineCandidateKeys(t *testing.T, root string) map[string][]string {
+	t.Helper()
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
 	}
+	keys := map[string][]string{}
+	for _, namespace := range loaded.World.Semantics {
+		for _, data := range namespace.Data {
+			if data.ID == "sales.order_line" {
+				for _, key := range data.CandidateKeys {
+					for _, attribute := range key.Attributes {
+						keys[string(key.ID)] = append(keys[string(key.ID)], string(attribute))
+					}
+				}
+			}
+		}
+	}
+	return keys
 }
