@@ -1,6 +1,9 @@
 package applicationview
 
 import (
+	"errors"
+	"tei/internal/operations"
+	"tei/internal/semantic"
 	"testing"
 
 	"tei/internal/core"
@@ -13,13 +16,13 @@ import (
 func TestCheckCommandValueRequiresAnOffsetForStdDatetime(t *testing.T) {
 	accepted := []string{"2026-12-24T09:30:00Z", "2026-12-24T09:30:00+09:00"}
 	for _, value := range accepted {
-		if err := checkCommandValue("std.datetime", value, nil); err != nil {
+		if err := checkDeclared("std.datetime", value, nil); err != nil {
 			t.Fatalf("%q has an offset and was refused: %v", value, err)
 		}
 	}
 	refused := []string{"2026-12-24T09:30", "2026-12-24T09:30:00", "2026-12-24"}
 	for _, value := range refused {
-		if err := checkCommandValue("std.datetime", value, nil); err == nil {
+		if err := checkDeclared("std.datetime", value, nil); err == nil {
 			t.Fatalf("%q has no offset and was accepted by the input check", value)
 		}
 	}
@@ -28,20 +31,27 @@ func TestCheckCommandValueRequiresAnOffsetForStdDatetime(t *testing.T) {
 // Go parses these, but no number or day of the calendar is written this way.
 func TestCheckCommandValueRefusesWhatOnlyGoReads(t *testing.T) {
 	for typ, values := range map[core.CanonicalID][2][]string{
-		"std.decimal":  {{"0", "-1.50", "1e3"}, {"NaN", "nan", "Inf", "-Infinity"}},
+		"std.decimal":  {{"0", "-1.50"}, {"1e3", "1_000", "NaN", "nan", "Inf", "-Infinity"}},
 		"std.money":    {{"0"}, {"NaN"}},
 		"std.date":     {{"0001-01-01", "9999-12-31"}, {"0000-12-31"}},
 		"std.datetime": {{"0001-01-01T00:00:00Z"}, {"0000-12-31T23:59:59Z", "0001-01-01T00:00:00+09:00"}},
 	} {
 		for _, value := range values[0] {
-			if err := checkCommandValue(typ, value, nil); err != nil {
+			if err := checkDeclared(typ, value, nil); err != nil {
 				t.Errorf("%s %s: %v", typ, value, err)
 			}
 		}
 		for _, value := range values[1] {
-			if err := checkCommandValue(typ, value, nil); err == nil {
+			if err := checkDeclared(typ, value, nil); err == nil {
 				t.Errorf("%s accepted %s", typ, value)
 			}
 		}
 	}
+}
+
+func checkDeclared(typeRef core.CanonicalID, value string, types map[core.CanonicalID]semantic.Type) error {
+	if _, refusal := operations.CheckInputValue(primitiveTypeOf(typeRef, types), nil, false, value); refusal != "" {
+		return errors.New(refusal)
+	}
+	return nil
 }
