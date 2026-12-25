@@ -5,10 +5,12 @@ import (
 	"math"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"tei/internal/application"
 	"tei/internal/core"
+	"tei/internal/database/persistence"
 	"tei/internal/ir"
 	"tei/internal/semantic"
 )
@@ -153,6 +155,10 @@ func BuildCommandPlan(world ir.World, applicationID, patternID, capabilityID cor
 			plan.Missing = append(plan.Missing, input.Name)
 			continue
 		}
+		if message := columnRefusal(world, plan.Effect, plan.Inputs[len(plan.Inputs)-1]); message != "" {
+			plan.Invalid = append(plan.Invalid, CommandPlanIssue{Input: plan.Inputs[len(plan.Inputs)-1].Name, Message: message})
+			continue
+		}
 		if null {
 			continue
 		}
@@ -238,6 +244,10 @@ func buildCommandPatternPlan(world ir.World, applicationID, patternID, capabilit
 			plan.Missing = append(plan.Missing, name)
 			continue
 		}
+		if message := columnRefusal(world, plan.Effect, plan.Inputs[len(plan.Inputs)-1]); message != "" {
+			plan.Invalid = append(plan.Invalid, CommandPlanIssue{Input: plan.Inputs[len(plan.Inputs)-1].Name, Message: message})
+			continue
+		}
 		if null {
 			continue
 		}
@@ -320,6 +330,9 @@ func checkCommandValue(typeRef core.CanonicalID, value string, types map[core.Ca
 			return fmt.Errorf("%sは整数ではありません", value)
 		}
 	case "std.decimal", "std.money":
+		if strings.ContainsAny(value, "eExXpP_") {
+			return fmt.Errorf("%sは小数の書き方ではありません", value)
+		}
 		// ParseFloat also reads NaN and Inf, which PostgreSQL would store as a number.
 		if number, err := strconv.ParseFloat(value, 64); err != nil || math.IsNaN(number) || math.IsInf(number, 0) {
 			return fmt.Errorf("%sは数値ではありません", value)
@@ -343,4 +356,40 @@ func checkCommandValue(typeRef core.CanonicalID, value string, types map[core.Ca
 		}
 	}
 	return nil
+}
+
+func columnRefusal(world ir.World, effect *CommandEffect, input CommandPlanInput) string {
+	if effect == nil || input.Attribute == "" {
+		return ""
+	}
+	var column *persistence.ColumnMapping
+	for i := range world.Persistence {
+		if world.Persistence[i].SemanticData != effect.Data {
+			continue
+		}
+		for j := range world.Persistence[i].Columns {
+			if world.Persistence[i].Columns[j].Attribute == input.Attribute {
+				if column != nil {
+					return ""
+				}
+				column = &world.Persistence[i].Columns[j]
+			}
+		}
+	}
+	if column == nil {
+		return ""
+	}
+	if input.Null {
+		if column.Nullability != persistence.Optional {
+			return "値がありません（保存先の列が空を許しません）"
+		}
+		return ""
+	}
+	if column.Scale != nil {
+		_, fraction, _ := strings.Cut(input.Value, ".")
+		if len(strings.TrimRight(fraction, "0")) > *column.Scale {
+			return fmt.Sprintf("%sは小数%d桁を超えています", input.Value, *column.Scale)
+		}
+	}
+	return ""
 }
