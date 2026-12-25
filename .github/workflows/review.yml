@@ -16,18 +16,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "raw build", pg: "18", sha: c6a682f1532f61c9de68c0fe137a1e6e8040fe2a, overlay: "0", run: 'go build ./internal/command'}
-          - {name: "good vet and selection", pg: "18", sha: 9a63e168ff36bca3ee77d587e89bcef46b8f10e4, overlay: "0", run: 'go vet ./internal/... ./reference/... ./tools/reference-first-web-target && go run ./tools/repository-ci-selection -check -catalog-out tools/repository-ci-selection/testdata/ci-selection-catalog.json'}
-          - {name: "good host", pg: "18", sha: 9a63e168ff36bca3ee77d587e89bcef46b8f10e4, overlay: "0", run: 'go test -count=1 -v -run "NormalHost|PerTarget|DeclaredUpdate|NormalStart|InItsOwnTransaction|DetailGuard|DetailDigest" ./tools/reference-first-web-target ./reference/web-composition/go-host'}
-          - {name: "good save", pg: "18", sha: 9a63e168ff36bca3ee77d587e89bcef46b8f10e4, overlay: "0", run: 'go test -count=1 -v ./internal/command ./internal/saveunit'}
-          - {name: "9390all host", pg: "18", sha: d1a22140bd3167e7c8959d48707d99b26e135679, overlay: "0", run: 'go test -count=1 -v -run "NormalHost|PerTarget|DeclaredUpdate|NormalStart|InItsOwnTransaction|DetailGuard|DetailDigest" ./tools/reference-first-web-target ./reference/web-composition/go-host'}
-          - {name: "9390all save", pg: "18", sha: d1a22140bd3167e7c8959d48707d99b26e135679, overlay: "0", run: 'go test -count=1 -v ./internal/command ./internal/saveunit'}
-          - {name: "9390confirm host", pg: "18", sha: 701623f5abb364e90e0dd9122b7a8cf5a58373bc, overlay: "0", run: 'go test -count=1 -v -run "NormalHost|PerTarget|DeclaredUpdate|NormalStart|InItsOwnTransaction|DetailGuard|DetailDigest" ./tools/reference-first-web-target ./reference/web-composition/go-host'}
-          - {name: "9390confirm save", pg: "18", sha: 701623f5abb364e90e0dd9122b7a8cf5a58373bc, overlay: "0", run: 'go test -count=1 -v ./internal/command ./internal/saveunit'}
-          - {name: "9391all host", pg: "18", sha: 305f6cc4369fa77f0a86e78c57e3c6038d8b5b92, overlay: "0", run: 'go test -count=1 -v -run "NormalHost|PerTarget|DeclaredUpdate|NormalStart|InItsOwnTransaction|DetailGuard|DetailDigest" ./tools/reference-first-web-target ./reference/web-composition/go-host'}
-          - {name: "9391all save", pg: "18", sha: 305f6cc4369fa77f0a86e78c57e3c6038d8b5b92, overlay: "0", run: 'go test -count=1 -v ./internal/command ./internal/saveunit'}
-          - {name: "9391confirm host", pg: "18", sha: ff68ad295e91f2b4e2d69b63d3aab653bbbb2e0b, overlay: "0", run: 'go test -count=1 -v -run "NormalHost|PerTarget|DeclaredUpdate|NormalStart|InItsOwnTransaction|DetailGuard|DetailDigest" ./tools/reference-first-web-target ./reference/web-composition/go-host'}
-          - {name: "9391confirm save", pg: "18", sha: ff68ad295e91f2b4e2d69b63d3aab653bbbb2e0b, overlay: "0", run: 'go test -count=1 -v ./internal/command ./internal/saveunit'}
+          - {name: "vet", pg: "18", sha: 74a20d6564288146e66282b81fdd5abbfdf668fe, overlay: "0", run: 'go vet ./internal/... ./reference/... ./tools/reference-first-web-target'}
+          - {name: "selection", pg: "18", sha: 74a20d6564288146e66282b81fdd5abbfdf668fe, overlay: "0", run: 'go run ./tools/repository-ci-selection -check -catalog-out tools/repository-ci-selection/testdata/ci-selection-catalog.json && go test -count=1 -v ./tools/repository-ci-selection'}
+          - {name: "health", pg: "18", sha: 74a20d6564288146e66282b81fdd5abbfdf668fe, overlay: "0", run: 'go test -count=1 -v ./tools/repository-architecture-check'}
     services:
       postgres:
         image: postgres:${{ matrix.pg }}
