@@ -24,7 +24,11 @@ go run ./tools/reference-application-binary/cmd/tei-application-binary \
 既知の限界:
 
 - `recent_orders` は `input from std.datetime` を宣言しています。宣言のない引数は `text-undeclared` として文字列のまま渡し、`manifest.json` の `inputDeclaration` に `undeclared` と残ります。
-- `.sql` はSource Indexの対象外です。`SourceRevision` には `.sql` のSHA-256を別に加えています。
+- `sourceRevision` は、どのモードでも管理対象のSource（`.tei` と、そこから参照する `.sql` など）のパスとバイトから作ります。コメントや改行だけの変更でも変わります。`tei.workspace.yaml` は含みません。
+- `-function` モードの `sourceRevision` には、使ったSQLのSHA-256も別に加えています。
+- `-function` なしの旧モードの `sourceRevision` は、`tei model catalog` の `modelRevision` と同じ値です。旧モードの `modelRevision` は別の値で、この生成器が読み取った内容だけを表します。
+- 外部のWorkspaceを `imports` で取り込む構成は、取り込んだ中身をSourceの版に含められないので、どのモードも生成前に `WORKSPACE_IMPORTS_NOT_BOUND` で止まります。
+- どの版の値も、生成器・テンプレート・Goの版を含みません。値が同じでも、再生成を省いてよいことや、配備してよいことにはなりません。
 - 実PostgreSQL試験は `TEI_TASK9_PG_DSN`（データベース名 `tei_task9_probe`）を指定した場合だけ動きます。Seedは `examples/data-source-workbench/recent_orders_product_seed.sql`、独立Expectedは `testdata/browse_recent_orders_expected.json` です。
 
 ## `-function` なしの旧モード
