@@ -473,8 +473,12 @@ func sourceRevision(root string) string {
 	return "sha256:" + simpleDirFingerprint(root)
 }
 
+// modelRevision hashes the world as JSON, which follows pointers; %+v prints the
+// address of a nested one, such as a Migration, instead of what it holds.
 func modelRevision(world *teiparse.World) string {
-	return "sha256:" + simpleStringFingerprint(fmt.Sprintf("%+v", world))
+	content, _ := json.Marshal(world) // strings only, so it cannot fail
+	sum := sha256.Sum256(content)
+	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 func simpleDirFingerprint(root string) string {
