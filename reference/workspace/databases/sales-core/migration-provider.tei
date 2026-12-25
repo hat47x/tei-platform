@@ -1,4 +1,0 @@
-migration-provider sales_core {
-    tool native
-    mode versioned
-}
