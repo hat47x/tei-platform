@@ -1,9 +1,11 @@
 package studiohost
 
 import (
+	"strings"
 	"time"
 
 	"tei/internal/core"
+	"tei/internal/database/persistence"
 	"tei/internal/ir"
 	"tei/internal/operations"
 )
@@ -16,10 +18,16 @@ import (
 // A create has two required answers the form already separates: every input of
 // the operation must be sent (the operation-input source), while only an
 // attribute or business-key source says the value may not be empty. An input
-// whose only source is operation-input may be sent empty (an empty date or
-// number is NULL, an empty text stays empty), and "false" is a valid boolean
-// value. The value check reuses the dialogue channel's declared-primitive
-// check, so Studio does not invent a second type table for this entrance.
+// whose only source is operation-input may be sent empty: a nullable non-text
+// stored value becomes SQL NULL, an empty text stays empty, and "false" and
+// "0" are values rather than empty. A non-nullable column cannot take an empty
+// value, so that contradiction is refused before the DML starts.
+//
+// The storage type (not only the declared semantic type) decides what an empty
+// value means: a std.identifier may be stored as a nullable bigint. The value
+// check reuses the dialogue channel's declared-primitive check plus the same
+// date grammar as the application view's command plan, so Studio does not
+// invent a second type table for this entrance.
 //
 // The check runs only when the operation form derives. The reference fixture
 // used by the older entrance tests reaches the surface but has no contract
@@ -27,18 +35,28 @@ import (
 // entrance does not claim to validate what the screen could not show. It also
 // runs for create only: the update entrance's existing inputs (the key and
 // expected state) are not changed here.
-func validateDerivedCreateInputs(world ir.World, applicationID, operationID core.CanonicalID, inputs map[string]any) *Failure {
+func validateDerivedCreateInputs(world ir.World, applicationID, operationID core.CanonicalID, inputs map[string]any) (map[string]any, *Failure) {
 	form, err := operations.BuildOperationForm(world, applicationID, operationID)
 	if err != nil || form.Kind != "create" {
-		return nil
+		return inputs, nil
 	}
 	for _, field := range form.Fields {
 		// A detail set or an input without an attribute identity has a shape
 		// this scalar check cannot read. Leave such an operation to its
 		// existing entrance rather than half-checking it.
 		if field.Role == "detail-set" || (field.Attribute == "" && field.Role != "detail-digest") {
-			return nil
+			return inputs, nil
 		}
+	}
+	contract, contractErr := operations.BuildOperationContract(world, applicationID, operationID)
+	if contractErr != nil {
+		return inputs, nil
+	}
+	storageOf := map[string]string{}
+	columnOf := map[string]string{}
+	for _, input := range contract.Inputs {
+		storageOf[string(input.Attribute)] = input.Storage
+		columnOf[string(input.Attribute)] = input.Column
 	}
 	channel, channelErr := operations.BuildDialogueChannel(world, applicationID, operationID)
 	byKey := map[string]operations.FormField{}
@@ -51,9 +69,13 @@ func validateDerivedCreateInputs(world ir.World, applicationID, operationID core
 	}
 	for key := range inputs {
 		if _, ok := byKey[key]; !ok {
-			return businessRejection("INVALID_COMMAND_INPUT",
+			return nil, businessRejection("INVALID_COMMAND_INPUT",
 				"input "+key+" is not an input of "+form.Operation)
 		}
+	}
+	out := make(map[string]any, len(inputs))
+	for key, value := range inputs {
+		out[key] = value
 	}
 	for _, field := range form.Fields {
 		key := string(field.Attribute)
@@ -64,27 +86,43 @@ func validateDerivedCreateInputs(world ir.World, applicationID, operationID core
 		}
 		value, present := inputs[key]
 		if !present {
-			return businessRejection("INVALID_COMMAND_INPUT",
+			return out, businessRejection("INVALID_COMMAND_INPUT",
 				"input "+key+" is missing; the create requires every input of the operation")
 		}
 		text, ok := value.(string)
 		if !ok {
-			return businessRejection("INVALID_COMMAND_INPUT",
+			return out, businessRejection("INVALID_COMMAND_INPUT",
 				"input "+key+" is not a string value")
 		}
-		// The form's Required on a create is the attribute contract's value
-		// requirement (attribute or business-key source), not mere presence.
-		if field.Required && text == "" {
-			return businessRejection("INVALID_COMMAND_INPUT",
-				"input "+key+" is required and its value is empty")
-		}
-		if text == "" {
-			// A boolean has no empty spelling: "false" is a value, while an
-			// empty string is a wrong type rather than "no value".
-			if field.Control == "checkbox" {
-				return businessRejection("INVALID_COMMAND_INPUT",
-					"input "+key+" must be true or false")
+		storage := storageOf[key]
+		textStorage := storage == string(persistence.StorageVarchar) || storage == string(persistence.StorageText)
+		// A number or date may be spelled with surrounding space; its empty
+		// spelling is no value. Text keeps its spaces exactly as sent.
+		empty := text == "" || (!textStorage && strings.TrimSpace(text) == "")
+		if empty {
+			if field.Required {
+				return out, businessRejection("INVALID_COMMAND_INPUT",
+					"input "+key+" is required and its value is empty")
 			}
+			if storage == "" {
+				return out, businessRejection("INVALID_COMMAND_INPUT",
+					"input "+key+" is empty, and its persisted storage is not declared so it cannot be given NULL")
+			}
+			nullability, known := createColumnNullability(world, key, storage, columnOf[key])
+			if !known {
+				return out, businessRejection("INVALID_COMMAND_INPUT",
+					"input "+key+" is empty, and the nullability of its persisted column cannot be established")
+			}
+			if nullability != persistence.Optional {
+				return out, businessRejection("INVALID_COMMAND_INPUT",
+					"input "+key+" is empty, but its persisted column is not nullable")
+			}
+			if textStorage {
+				// An empty text stays an empty string (Owner decision).
+				continue
+			}
+			// Empty is "no value": the nullable non-text column receives NULL.
+			out[key] = nil
 			continue
 		}
 		if channelErr != nil {
@@ -92,18 +130,99 @@ func validateDerivedCreateInputs(world ir.World, applicationID, operationID core
 		}
 		binding, err := operations.BuildDialogueBinding(channel, string(field.Name), text)
 		if err != nil {
-			return businessRejection("INVALID_COMMAND_INPUT",
+			return out, businessRejection("INVALID_COMMAND_INPUT",
 				"input "+key+" cannot be checked: "+err.Error())
 		}
 		if !binding.Accepted {
-			return businessRejection("INVALID_COMMAND_INPUT",
+			return out, businessRejection("INVALID_COMMAND_INPUT",
 				"input "+key+" is not a valid value: "+binding.Reason)
 		}
 		if refusal := createDateValueRefusal(channel, string(field.Name), text); refusal != "" {
-			return businessRejection("INVALID_COMMAND_INPUT", "input "+key+" is not a valid value: "+refusal)
+			return out, businessRejection("INVALID_COMMAND_INPUT", "input "+key+" is not a valid value: "+refusal)
+		}
+		if refusal := createStorageValueRefusal(storage, text); refusal != "" {
+			return out, businessRejection("INVALID_COMMAND_INPUT",
+				"input "+key+" is not a valid value for its persisted storage: "+refusal)
 		}
 	}
-	return nil
+	return out, nil
+}
+
+// createStorageValueRefusal checks the shape the persisted column accepts. A
+// declared semantic identifier may be stored as a bigint (#1127), so the
+// declared type alone is not enough. The check only rejects values that have
+// a value: an empty value was already turned into NULL or kept text.
+func createStorageValueRefusal(storage, text string) string {
+	switch persistence.StorageType(storage) {
+	case persistence.StorageInt64:
+		if !isDigitSpelling(text, false) {
+			return "the column stores an int64 and expects an integer"
+		}
+	case persistence.StorageDecimal:
+		if !isDigitSpelling(text, true) {
+			return "the column stores a decimal and expects a number"
+		}
+	case persistence.StorageBoolean:
+		if strings.ToLower(strings.TrimSpace(text)) != "true" && strings.ToLower(strings.TrimSpace(text)) != "false" {
+			return "the column stores a boolean and expects true or false"
+		}
+	case persistence.StorageDate:
+		if _, err := time.Parse("2006-01-02", text); err != nil {
+			return "the column stores a date and expects YYYY-MM-DD"
+		}
+	case persistence.StorageDateTimeTZ:
+		if _, err := time.Parse(time.RFC3339, text); err != nil {
+			return "the column stores a timestamp with time zone and expects RFC3339"
+		}
+	}
+	return ""
+}
+
+// isDigitSpelling is the same numeric grammar the dialogue channel uses for a
+// number: digits with an optional leading sign and, for decimal, one dot.
+func isDigitSpelling(raw string, decimal bool) bool {
+	text := strings.TrimSpace(raw)
+	if text == "" {
+		return false
+	}
+	dotSeen, digitSeen := false, false
+	for index, r := range text {
+		switch {
+		case r >= '0' && r <= '9':
+			digitSeen = true
+		case (r == '-' || r == '+') && index == 0:
+		case r == '.' && !dotSeen && decimal:
+			dotSeen = true
+		default:
+			return false
+		}
+	}
+	return digitSeen
+}
+
+// createColumnNullability reads the nullability of the persisted column the
+// contract named for this attribute. The contract carries Storage and Column
+// but not Nullability; every matching persistence column must agree, otherwise
+// an empty value may not be turned into NULL by guessing.
+func createColumnNullability(world ir.World, attribute, storage, column string) (persistence.Nullability, bool) {
+	var found persistence.Nullability
+	seen := false
+	for _, mapping := range world.Persistence {
+		for _, candidate := range mapping.Columns {
+			if string(candidate.Attribute) != attribute || string(candidate.Storage) != storage {
+				continue
+			}
+			if column != "" && candidate.Column != column {
+				continue
+			}
+			if seen && candidate.Nullability != found {
+				return "", false
+			}
+			found = candidate.Nullability
+			seen = true
+		}
+	}
+	return found, seen
 }
 
 // createDateValueRefusal reads the date/time grammar from the same primitive
