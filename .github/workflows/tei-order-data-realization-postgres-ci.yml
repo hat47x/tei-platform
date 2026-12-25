@@ -13,13 +13,7 @@ on:
       - 'tools/internal/postgresdb/**'
       - 'reference/workspace/**'
   push:
-    branches: [main]
-    paths:
-      - '.github/workflows/tei-order-data-realization-postgres-ci.yml'
-      - 'tools/reference-order-data-realization/**'
-      - 'tools/internal/postgresdb/**'
-      - 'reference/workspace/**'
-
+    branches: [claude06/ci-join-next11-20261225]
 permissions:
   contents: read
 
