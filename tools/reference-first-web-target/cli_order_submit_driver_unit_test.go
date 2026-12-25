@@ -48,7 +48,8 @@ func TestRunnerOrderSubmitCLIDriverLinePerDisposition(t *testing.T) {
 		{"uncertain", &scriptedRunner{execErr: unc}, []string{"submit-order", "7"}, cliExitUncertain, "unconfirmed order 7; run lookup-order 7"},
 		{"failed", &scriptedRunner{execErr: errors.New("boom")}, []string{"submit-order", "7"}, cliExitFailed, "failed order 7; inspect the result with lookup-order 7"},
 		{"lookup-not-recorded", &scriptedRunner{look: effectcommit.Result{Status: effectcommit.StatusNotRecorded}}, []string{"lookup-order", "7"}, cliExitNotRecorded, "no record for order 7; inspect the order before retrying"},
-		{"lookup-denied", &scriptedRunner{look: effectcommit.Result{Status: effectcommit.StatusDenied}}, []string{"lookup-order", "7"}, cliExitNotCommitted, "not submitted order 7 (denied); review the reason before retrying"},
+		{"lookup-denied", &scriptedRunner{look: effectcommit.Result{Status: effectcommit.StatusDenied}}, []string{"lookup-order", "7"}, cliExitFailed, "could not look up order 7 (denied); whether it was submitted is not known"},
+		{"lookup-failed", &scriptedRunner{lookErr: errors.New("boom")}, []string{"lookup-order", "7"}, cliExitFailed, "could not look up order 7; whether it was submitted is not known"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out bytes.Buffer
