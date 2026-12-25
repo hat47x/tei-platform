@@ -2,6 +2,7 @@ package operations
 
 import (
 	"reflect"
+	"sort"
 	"testing"
 
 	"tei/internal/core"
@@ -55,7 +56,11 @@ func TestCreateFormRequiredComesFromAttributeAndBusinessKeySources(t *testing.T)
 	if !ok {
 		t.Fatalf("create API required is not a list: %#v", schemaObject(t, api, op+"Input")["required"])
 	}
-	if len(required) != 4 {
-		t.Fatalf("create API required=%v, want all four create inputs", required)
+	wantRequiredNames := []string{"customer_code", "memo", "order_id", "status"}
+	gotRequiredNames := append([]string(nil), required...)
+	sort.Strings(gotRequiredNames)
+	sort.Strings(wantRequiredNames)
+	if !reflect.DeepEqual(gotRequiredNames, wantRequiredNames) {
+		t.Fatalf("create API required=%v, want exactly %v", gotRequiredNames, wantRequiredNames)
 	}
 }
