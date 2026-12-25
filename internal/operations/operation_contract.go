@@ -72,8 +72,9 @@ type OperationContract struct {
 	AttributeContract *AttributeContract `json:"attributeContract,omitempty"`
 	// DetailSet is the multi-level part of a save_collection operation. It names
 	// the rows the operation replaces and carries the rules that govern them, and
-	// it states plainly when the detail-set guard was not derived. It is absent
-	// for every operation that saves one Data.
+	// it states plainly when the detail-set guard was not derived. An update that
+	// saves only the header carries it when its capability declares detailGuard:
+	// the rows are then compared, not replaced. Every other operation has none.
 	DetailSet *DetailSetContract `json:"detailSet,omitempty"`
 	// Concurrency names how a concurrent change is detected; empty means the
 	// contract derived no method, which is a gap rather than "last write wins".
@@ -375,11 +376,18 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 		out.UpdateScope = updateScopeForCapabilityInputs(world, applicationID, operation, out.Binding, out.UpdateScope, fixedTransition)
 	}
 	if operation.Kind == "update" {
+		if capability, ok := capabilityFor(world, core.CanonicalID(operation.Binding)); ok && capability.DetailGuard == semantic.DetailGuardDigest {
+			relation, err := semantic.GuardedDetailRelation(data)
+			if err != nil {
+				return OperationContract{}, &ValidationFailure{Stage: StageLoad, Err: fmt.Errorf("operation %s: %w", operation.ID, err)}
+			}
+			out.DetailSet = detailSetFor(world, data, []string{string(relation.ID)}, operation.Binding)
+		}
 		if name := reservedUpdateInputName(out); name != "" {
 			return OperationContract{}, &ValidationFailure{
 				Stage: StageLoad,
 				Err: fmt.Errorf(
-					"operation %s has an input named %s, which is reserved for the declared update request (expected, expectedVersion, workspaceRevision); rename the attribute",
+					"operation %s has an input named %s, which is reserved for the declared update request (expected, expectedVersion, workspaceRevision, detail_digest); rename the attribute",
 					operation.ID, name,
 				),
 			}
