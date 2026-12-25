@@ -11,7 +11,7 @@ import (
 
 // An attempt is kept while its write is not settled. The screen offers to give
 // it up only after a refusal, a lookup the Host answered without a receipt, and
-// a request that states the row it was decided on. Giving up never sends a save.
+// a request that states the row version it was decided on. Giving up never sends a save.
 func TestGeneratedScreenReleasesAnAttemptOnlyAfterARefusalAndALookup(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -62,6 +62,7 @@ func TestGeneratedScreenReleasesAnAttemptOnlyAfterARefusalAndALookup(t *testing.
 	edit := map[string]any{"id": "1", "amount": "10", "expected": map[string]string{"amount": "10"}, "expectedVersion": "1"}
 	approve := map[string]any{"id": "1", "expectedVersion": "1"}
 	unstated := map[string]any{"id": "1"}
+	unversioned := map[string]any{"id": "1", "amount": "10", "expected": map[string]string{"amount": "10"}}
 	changed := map[string]string{"amount": "25"}
 
 	cases := []struct {
@@ -76,6 +77,8 @@ func TestGeneratedScreenReleasesAnAttemptOnlyAfterARefusalAndALookup(t *testing.
 		{step{Name: "lost answer, no receipt", Body: edit, Inputs: changed, Save: lost, Lookup: missing}, true, false, true},
 		{step{Name: "failed, no receipt", Body: approve, Save: failed, Lookup: missing}, true, false, true},
 		{step{Name: "refusal of a request that states no row", Body: unstated, Save: unauthorized, Lookup: missing}, true, false, true},
+		{step{Name: "values without a version", Body: unversioned, Inputs: changed, Save: conflict, Lookup: missing}, true, false, true},
+		{step{Name: "kept values without a version", Body: unversioned, Save: conflict, Lookup: missing}, true, false, true},
 		{step{Name: "invalid request", Body: approve, Save: invalid}, false, false, false},
 		{step{Name: "late refusal", Body: approve, Save: unauthorized, Late: true, Lookup: missing}, true, false, true},
 		{step{Name: "late confirmation", Body: approve, Save: applied, Late: true}, false, false, false},
