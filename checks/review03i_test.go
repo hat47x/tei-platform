@@ -126,7 +126,8 @@ func TestReview03IReceiptAndDetailDigestOfAnOrder(t *testing.T) {
 	body := func(t *testing.T) map[string]any {
 		t.Helper()
 		digest, err := store.ReadDetailDigest(context.Background(), saveunit.DetailSetRef{
-			Relation: update.DetailRelation, Target: "sales.order_line", Parent: "sales.order", ParentKey: "1001",
+			Relation: update.DetailRelation, Target: "sales.order_line", Parent: "sales.order", 
+			ParentKey: saveunit.EncodeKey(saveunit.KeyValue{Attribute: "sales.order.order_id", Value: "1001"}),
 		})
 		if err != nil {
 			t.Fatal(err)

@@ -16,13 +16,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "author head", pg: "18", sha: 54a32864795538a4bcfe0586e915dc734e8628f6, overlay: "review03hwire review03h", run: 'go vet ./tools/reference-first-web-target && go test -count=1 -v -run "^TestReview03H" ./tools/reference-first-web-target'}
-          - {name: "join as is", pg: "18", sha: 7ea27675b307bf896d42c17b5874cfd6cecc22ac, overlay: "review03hwire review03h review03i", run: 'go test -count=1 -v -run "^TestReview03" ./tools/reference-first-web-target'}
-          - {name: "join fixed", pg: "18", sha: 1e22f45eb343e68a9936d02390dab5d512c1248a, overlay: "review03hwire review03h review03i", run: 'go vet ./tools/reference-first-web-target && go test -count=1 -v -run "^TestReview03" ./tools/reference-first-web-target'}
-          - {name: "host fixed", pg: "18", sha: 1e22f45eb343e68a9936d02390dab5d512c1248a, overlay: "", run: 'go test -count=1 -v ./tools/reference-first-web-target'}
-          - {name: "stores fixed", pg: "18", sha: 1e22f45eb343e68a9936d02390dab5d512c1248a, overlay: "", run: 'go test -count=1 -v ./internal/command ./internal/saveunit ./internal/operations ./internal/targetgen ./reference/web-composition/go-host'}
-          - {name: "generated head", pg: "18", sha: 54a32864795538a4bcfe0586e915dc734e8628f6, overlay: "", run: 'bash tools/reference-first-web-target/run-writer-pair.sh'}
-          - {name: "generated fixed", pg: "18", sha: 1e22f45eb343e68a9936d02390dab5d512c1248a, overlay: "", run: 'bash tools/reference-first-web-target/run-writer-pair.sh'}
+          - {name: "c11 as is", pg: "18", sha: ea5fe03e587b0b300569e6a8ad423d3c6493941f, overlay: "review03hwire review03h review03i", run: 'go test -count=1 -v -run "^TestReview03" ./tools/reference-first-web-target'}
+          - {name: "c11 digest", pg: "18", sha: 0ea1866b8bb2d900177d291d30437aac0689336d, overlay: "review03hwire review03h review03i", run: 'go vet ./tools/reference-first-web-target && go test -count=1 -v -run "^TestReview03" ./tools/reference-first-web-target'}
+          - {name: "as is", pg: "18", sha: 7ea27675b307bf896d42c17b5874cfd6cecc22ac, overlay: "review03hwire review03h review03i", run: 'go test -count=1 -v -run "^TestReview03I" ./tools/reference-first-web-target'}
+          - {name: "host", pg: "18", sha: 0ea1866b8bb2d900177d291d30437aac0689336d, overlay: "", run: 'go test -count=1 -v ./tools/reference-first-web-target'}
+          - {name: "stores", pg: "18", sha: 0ea1866b8bb2d900177d291d30437aac0689336d, overlay: "", run: 'go test -count=1 -v ./internal/command ./internal/saveunit ./internal/operations ./internal/targetgen ./reference/web-composition/go-host'}
+          - {name: "generated", pg: "18", sha: 0ea1866b8bb2d900177d291d30437aac0689336d, overlay: "", run: 'bash tools/reference-first-web-target/run-writer-pair.sh'}
     services:
       postgres:
         image: postgres:${{ matrix.pg }}
