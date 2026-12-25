@@ -97,24 +97,25 @@ func copyInputs(inputs map[string]any) map[string]any {
 }
 
 // TestTheDerivedCreateEntranceValidatesBeforeItInvokesTheService: a missing
-// input (even one whose value may be empty), an empty required value and a
-// value that is not a string are business input refusals before the DML. The
-// empty operation-input-only value is accepted and reaches the service.
+// input (even one whose value may be empty), an empty required value, an empty
+// optional value whose column is not nullable and a value that is not a string
+// are business input refusals before the DML.
 func TestTheDerivedCreateEntranceValidatesBeforeItInvokesTheService(t *testing.T) {
 	root := validationWorkspace(t)
-	valid := map[string]any{"sales.order.order_id": "1", "sales.order.status": ""}
+	valid := map[string]any{"sales.order.order_id": "1", "sales.order.status": "open"}
 	for _, tc := range []struct {
 		name   string
 		inputs map[string]any
 		ok     bool
 		text   string
 	}{
-		{"complete with empty operation-input value", valid, true, ""},
+		{"complete create", valid, true, ""},
 		{"missing operation-input", map[string]any{"sales.order.order_id": "1"}, false, "status is missing"},
 		{"missing business key", map[string]any{"sales.order.status": "open"}, false, "order_id is missing"},
 		{"empty business key", map[string]any{"sales.order.order_id": "", "sales.order.status": "open"}, false, "required"},
+		{"empty optional value on a non-nullable column", map[string]any{"sales.order.order_id": "1", "sales.order.status": ""}, false, "not nullable"},
 		{"value is not a string", map[string]any{"sales.order.order_id": 7, "sales.order.status": "open"}, false, "not a string"},
-		{"unknown input", map[string]any{"sales.order.order_id": "1", "sales.order.status": "", "sales.order.unknown": "x"}, false, "not an input"},
+		{"unknown input", map[string]any{"sales.order.order_id": "1", "sales.order.status": "open", "sales.order.unknown": "x"}, false, "not an input"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			host, service := validationHost(t, root)
@@ -161,33 +162,58 @@ func TestCreateValueRequirementComesFromTheAttributeContractAndTheTypeIsChecked(
 	const app = "order_entry"
 	const operation = "order_entry.create.sales.order"
 	base := map[string]any{
-		"sales.order.order_id": "1", "sales.order.customer_id": "", "sales.order.external_id": "",
-		"sales.order.ordered_at": "", "sales.order.ordered_on": "", "sales.order.status": "",
-		"sales.order.total": "",
+		"sales.order.order_id": "1", "sales.order.customer_id": "1", "sales.order.external_id": "",
+		"sales.order.ordered_at": "2026-01-01T00:00:00+09:00", "sales.order.ordered_on": "",
+		"sales.order.status": "open", "sales.order.total": "10.00",
 	}
 	id := core.CanonicalID(operation)
-	if failure := validateDerivedCreateInputs(loaded.World, app, id, base); failure != nil {
+	out, failure := validateDerivedCreateInputs(loaded.World, app, id, base)
+	if failure != nil {
 		t.Fatalf("a complete create with empty optional values was refused: %+v", failure)
+	}
+	if got, present := out["sales.order.ordered_on"]; !present || got != nil {
+		t.Fatalf("a nullable date that was sent empty must become NULL: %#v", got)
+	}
+	if got := out["sales.order.external_id"]; got != "" {
+		t.Fatalf("an empty text must stay empty: %#v", got)
+	}
+	if got := out["sales.order.total"]; got != "10.00" {
+		t.Fatalf("a non-empty number must be preserved: %#v", got)
+	}
+	zero := copyInputs(base)
+	zero["sales.order.total"] = "0"
+	if clean, failure := validateDerivedCreateInputs(loaded.World, app, id, zero); failure != nil || clean["sales.order.total"] != "0" {
+		t.Fatalf("zero must not be treated as empty: out=%#v failure=%+v", clean, failure)
 	}
 	emptyKey := copyInputs(base)
 	emptyKey["sales.order.order_id"] = ""
-	if failure := validateDerivedCreateInputs(loaded.World, app, id, emptyKey); failure == nil || failure.Code != "INVALID_COMMAND_INPUT" {
+	if _, failure := validateDerivedCreateInputs(loaded.World, app, id, emptyKey); failure == nil || failure.Code != "INVALID_COMMAND_INPUT" {
 		t.Fatalf("an empty business key was not an input refusal: %+v", failure)
 	}
 	badType := copyInputs(base)
 	badType["sales.order.total"] = "not-a-number"
-	if failure := validateDerivedCreateInputs(loaded.World, app, id, badType); failure == nil || failure.Code != "INVALID_COMMAND_INPUT" {
+	if _, failure := validateDerivedCreateInputs(loaded.World, app, id, badType); failure == nil || failure.Code != "INVALID_COMMAND_INPUT" {
 		t.Fatalf("a value of the wrong declared type was not an input refusal: %+v", failure)
+	}
+	badStorage := copyInputs(base)
+	badStorage["sales.order.customer_id"] = "not-a-number"
+	if _, failure := validateDerivedCreateInputs(loaded.World, app, id, badStorage); failure == nil || failure.Code != "INVALID_COMMAND_INPUT" {
+		t.Fatalf("an identifier stored in a bigint column was not checked by its storage type: %+v", failure)
 	}
 	offsetless := copyInputs(base)
 	offsetless["sales.order.ordered_at"] = "2026-01-01T00:00"
-	if failure := validateDerivedCreateInputs(loaded.World, app, id, offsetless); failure == nil || failure.Code != "INVALID_COMMAND_INPUT" {
+	if _, failure := validateDerivedCreateInputs(loaded.World, app, id, offsetless); failure == nil || failure.Code != "INVALID_COMMAND_INPUT" {
 		t.Fatalf("a datetime without an offset was not an input refusal: %+v", failure)
 	}
 	badDay := copyInputs(base)
 	badDay["sales.order.ordered_on"] = "2026-13-99"
-	if failure := validateDerivedCreateInputs(loaded.World, app, id, badDay); failure == nil || failure.Code != "INVALID_COMMAND_INPUT" {
+	if _, failure := validateDerivedCreateInputs(loaded.World, app, id, badDay); failure == nil || failure.Code != "INVALID_COMMAND_INPUT" {
 		t.Fatalf("a malformed date was not an input refusal: %+v", failure)
+	}
+	emptyRequiredColumn := copyInputs(base)
+	emptyRequiredColumn["sales.order.status"] = ""
+	if _, failure := validateDerivedCreateInputs(loaded.World, app, id, emptyRequiredColumn); failure == nil || failure.Code != "INVALID_COMMAND_INPUT" || !strings.Contains(failure.Message, "not nullable") {
+		t.Fatalf("an empty optional value on a non-nullable column was not an input refusal: %+v", failure)
 	}
 
 	// An attribute declaration (not the business key) makes its empty value a
@@ -208,19 +234,20 @@ func TestCreateValueRequirementComesFromTheAttributeContractAndTheTypeIsChecked(
 	}
 	emptyAttribute := copyInputs(base)
 	emptyAttribute["sales.order.status"] = ""
-	if failure := validateDerivedCreateInputs(required, app, id, emptyAttribute); failure == nil || failure.Code != "INVALID_COMMAND_INPUT" || !strings.Contains(failure.Message, "status is required") {
+	if _, failure := validateDerivedCreateInputs(required, app, id, emptyAttribute); failure == nil || failure.Code != "INVALID_COMMAND_INPUT" || !strings.Contains(failure.Message, "status is required") {
 		t.Fatalf("an empty attribute-required value was not refused: %+v", failure)
 	}
 	emptyAttribute["sales.order.status"] = "open"
-	if failure := validateDerivedCreateInputs(required, app, id, emptyAttribute); failure != nil {
+	if _, failure := validateDerivedCreateInputs(required, app, id, emptyAttribute); failure != nil {
 		t.Fatalf("a filled attribute-required value was refused: %+v", failure)
 	}
 }
 
-// TestCreateBooleanFalseIsValidButEmptyIsNot adds a boolean attribute to the
-// public reference world in memory: "false" is a valid value, while an empty
-// string is not a boolean spelling.
-func TestCreateBooleanFalseIsValidButEmptyIsNot(t *testing.T) {
+// TestCreateBooleanFalseIsValidAndNullableEmptyBecomesNull adds a nullable
+// boolean attribute to the public reference world in memory: "false" is a
+// valid value and is preserved, while an empty value on a nullable column is
+// NULL (not a failed boolean parse). A non-nullable column refuses the empty.
+func TestCreateBooleanFalseIsValidAndNullableEmptyBecomesNull(t *testing.T) {
 	loaded, err := workspace.Load(referenceWorkspace(t))
 	if err != nil {
 		t.Fatal(err)
@@ -243,21 +270,43 @@ func TestCreateBooleanFalseIsValidButEmptyIsNot(t *testing.T) {
 	const app = "order_entry"
 	operation := core.CanonicalID("order_entry.create.sales.order")
 	base := map[string]any{
-		"sales.order.order_id": "1", "sales.order.customer_id": "", "sales.order.external_id": "",
-		"sales.order.ordered_at": "", "sales.order.ordered_on": "", "sales.order.status": "",
-		"sales.order.total": "", "sales.order.active": "false",
+		"sales.order.order_id": "1", "sales.order.customer_id": "1", "sales.order.external_id": "",
+		"sales.order.ordered_at": "2026-01-01T00:00:00+09:00", "sales.order.ordered_on": "",
+		"sales.order.status": "open", "sales.order.total": "10.00", "sales.order.active": "false",
 	}
-	if failure := validateDerivedCreateInputs(w, app, operation, base); failure != nil {
+	out, failure := validateDerivedCreateInputs(w, app, operation, base)
+	if failure != nil {
 		t.Fatalf("boolean false was refused: %+v", failure)
+	}
+	if out["sales.order.active"] != "false" {
+		t.Fatalf("boolean false must be preserved: %#v", out["sales.order.active"])
 	}
 	empty := copyInputs(base)
 	empty["sales.order.active"] = ""
-	if failure := validateDerivedCreateInputs(w, app, operation, empty); failure == nil || failure.Code != "INVALID_COMMAND_INPUT" {
-		t.Fatalf("an empty boolean was not refused: %+v", failure)
+	if clean, failure := validateDerivedCreateInputs(w, app, operation, empty); failure != nil || clean["sales.order.active"] != nil {
+		t.Fatalf("an empty nullable boolean must become NULL: out=%#v failure=%+v", clean, failure)
+	}
+	spaces := copyInputs(base)
+	spaces["sales.order.active"] = "   "
+	if clean, failure := validateDerivedCreateInputs(w, app, operation, spaces); failure != nil || clean["sales.order.active"] != nil {
+		t.Fatalf("a whitespace-only nullable boolean must become NULL: out=%#v failure=%+v", clean, failure)
 	}
 	bad := copyInputs(base)
 	bad["sales.order.active"] = "maybe"
-	if failure := validateDerivedCreateInputs(w, app, operation, bad); failure == nil || failure.Code != "INVALID_COMMAND_INPUT" {
+	if _, failure := validateDerivedCreateInputs(w, app, operation, bad); failure == nil || failure.Code != "INVALID_COMMAND_INPUT" {
 		t.Fatalf("a non-boolean spelling was not refused: %+v", failure)
+	}
+	for index := range w.Persistence {
+		if w.Persistence[index].SemanticData != "sales.order" {
+			continue
+		}
+		for column := range w.Persistence[index].Columns {
+			if w.Persistence[index].Columns[column].Attribute == "sales.order.active" {
+				w.Persistence[index].Columns[column].Nullability = persistence.Required
+			}
+		}
+	}
+	if _, failure := validateDerivedCreateInputs(w, app, operation, empty); failure == nil || failure.Code != "INVALID_COMMAND_INPUT" || !strings.Contains(failure.Message, "not nullable") {
+		t.Fatalf("an empty boolean on a non-nullable column was not refused: %+v", failure)
 	}
 }
