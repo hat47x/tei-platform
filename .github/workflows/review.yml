@@ -2,7 +2,7 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  planned:
+  handwritten:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -12,13 +12,18 @@ jobs:
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash {0}
         run: |
-          go build -o /tmp/gen9411 ./tools/reference-application-binary/cmd/tei-application-binary || exit 1
-          git checkout -q 5390e00f730a74a4c570b61ca86860d37e6282de; go build -o /tmp/genmain ./tools/reference-application-binary/cmd/tei-application-binary && go build -o /tmp/tei ./cmd/tei || exit 1
+          go build -o /tmp/gen ./tools/reference-application-binary/cmd/tei-application-binary || exit 1
+          git checkout -q 3a703323d2ba1f5f72045a17521165c6c7a59fe0; go build -o /tmp/tei ./cmd/tei || exit 1; git checkout -q 0fe1b772da1a16cfbc24286c94447a0fd1293d63
           cp -r reference/workspace /tmp/ws
+          /tmp/tei desired-schema -workspace /tmp/ws -database sales_core -provider sqlite -format sql > /tmp/new.sql; echo "R desired-schema exit $? tables $(grep -c 'CREATE TABLE' /tmp/new.sql)"
           echo '{"database":"sales_core"}' > /tmp/actual.json
-          /tmp/tei plan-migration -workspace /tmp/ws -database sales_core -provider sqlite -actual /tmp/actual.json -version 20261225_001 -write-version; echo "R plan exit $?"
-          f=$(find /tmp/ws -path '*20261225_001/migration.tei'); head -8 $f | sed 's/^/R | /'; echo "R steps $(grep -cE '^    (schema|data|verify) sql' $f)"
+          /tmp/tei plan-migration -workspace /tmp/ws -database sales_core -provider sqlite -actual /tmp/actual.json -version 20261225_001 -plan-source > /tmp/plan.tei; echo "R plan exit $?"
+          norm() { tr -s ' \n;' ' ' | sed 's/^ //;s/ $//'; }
+          sed -n '/schema sql sqlite {/,/^    }/p' /tmp/plan.tei | sed '1d;$d' | norm > /tmp/a; norm < /tmp/new.sql > /tmp/b; cmp -s /tmp/a /tmp/b && echo "R the plan from an empty database and desired-schema state the same SQL" || { echo "R SQL differs"; diff <(fold -w150 /tmp/a) <(fold -w150 /tmp/b) | head -6 | sed 's/^/R | /'; }
+          D=/tmp/ws/databases/sales-core/migrations; rm -rf $D; mkdir -p $D/20261225_001
+          { printf 'migration 20261225_001 {\n    database sales_core\n    recovery forward-fix\n\n    schema sql sqlite {\n'; sed 's/^/        /' /tmp/new.sql; printf '    }\n}\n'; } > $D/20261225_001/migration.tei
           cd tools/reference-application-binary
-          for g in main 9411; do /tmp/gen$g -workspace /tmp/ws -application order_entry -out /tmp/out$g -binary /tmp/out$g.bin > /tmp/log 2>&1; echo "R $g with based-on: exit $?"; tail -2 /tmp/log | sed 's/^/R | /'; done
-          sed -i '/^    based-on /d' $f
-          /tmp/gen9411 -workspace /tmp/ws -application order_entry -out /tmp/outwithout -binary /tmp/outwithout.bin > /tmp/log 2>&1; echo "R 9411 without based-on: exit $?"; tail -2 /tmp/log | sed 's/^/R | /'
+          /tmp/gen -workspace /tmp/ws -application order_entry -out /tmp/out -binary /tmp/app > /tmp/log 2>&1; echo "R hand-written version, generate exit $?"; grep -i error /tmp/log | sed 's/^/R | /'
+          for i in 1 2; do TEI_DSN=/tmp/new.db /tmp/app migrate > /tmp/log 2>&1; echo "R migrate $i exit $?"; head -3 /tmp/log | sed 's/^/R | /'; done
+          python3 -c "import sqlite3;c=sqlite3.connect('/tmp/new.db');print('R tables',[r[0] for r in c.execute(\"select name from sqlite_master where type='table' order by 1\")]);print('R history',c.execute('select version,tool from tei_migration_history').fetchall())"
+          /tmp/tei migration-apply -plan <(/tmp/tei plan-migration -workspace reference/workspace -database sales_core -provider sqlite -actual /tmp/actual.json -version 20261225_001) -confirm sales_core 2>&1 | tail -4 | cut -c1-300 | sed 's/^/R | /'
