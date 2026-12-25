@@ -217,3 +217,56 @@ func TestZZBehindPgBouncer(t *testing.T) {
 		}
 	}
 }
+
+// A read-only session or standby must still accept the SET, inside and outside
+// a read-only transaction, and a transaction must not undo it.
+func TestZZReadOnlySessions(t *testing.T) {
+	dsn, admin := setup(t, "TEI_SAVEUNIT_PG_DSN")
+	t.Cleanup(func() {
+		admin.Exec(`alter database tei_saveunit_e2e reset datestyle`)
+		admin.Exec(`alter database tei_saveunit_e2e reset default_transaction_read_only`)
+	})
+	want := digest(store(t, admin), "0")
+	for _, q := range []string{`alter database tei_saveunit_e2e set datestyle to SQL, DMY`, `alter database tei_saveunit_e2e set default_transaction_read_only to on`} {
+		_, err := admin.Exec(q)
+		must(t, err)
+	}
+	host, err := postgresdb.OpenSQL(dsn)
+	must(t, err)
+	defer host.Close()
+	host.SetMaxOpenConns(1)
+	if got := digest(store(t, host), "0"); got != want {
+		t.Errorf("read-only session: %s want %s", got, want)
+	}
+	if _, err := host.Exec(`insert into public.zz_head(id) values (999)`); err == nil {
+		t.Error("the session is not read-only")
+	}
+	for _, level := range []sql.IsolationLevel{sql.LevelReadCommitted, sql.LevelRepeatableRead, sql.LevelSerializable} {
+		tx, err := host.BeginTx(context.Background(), &sql.TxOptions{Isolation: level, ReadOnly: true})
+		must(t, err)
+		var day sql.NullTime
+		must(t, tx.QueryRow(`select day from public.zz_head where id = 0`).Scan(&day))
+		must(t, tx.Rollback())
+		var style string
+		must(t, host.QueryRow(`select current_setting('datestyle')`).Scan(&style))
+		if !day.Valid || day.Time.Format("2006-01-02") != "2026-11-05" || style != "ISO, DMY" {
+			t.Errorf("%v: %v %s", level, day, style)
+		}
+	}
+	// Several connections at once: each one is set.
+	host.SetMaxOpenConns(8)
+	var conns []*sql.Conn
+	for i := 0; i < 8; i++ {
+		c, err := host.Conn(context.Background())
+		must(t, err)
+		conns = append(conns, c)
+	}
+	for _, c := range conns {
+		var style string
+		must(t, c.QueryRowContext(context.Background(), `select current_setting('datestyle')`).Scan(&style))
+		if style != "ISO, DMY" {
+			t.Errorf("a pooled connection has %s", style)
+		}
+		c.Close()
+	}
+}
