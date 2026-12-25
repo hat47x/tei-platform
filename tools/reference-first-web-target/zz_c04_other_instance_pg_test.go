@@ -48,6 +48,8 @@ func c04DB(t *testing.T, env string) (*sql.DB, string, string) {
 	return db, dsn, id
 }
 
+// The application stays bound to sales_core.dev: the screens have their executor
+// binding there. sales_core.second is the other instance of the definition.
 func c04Workspace(t *testing.T) string {
 	t.Helper()
 	root := normalStartWorkspace(t)
@@ -57,8 +59,7 @@ func c04Workspace(t *testing.T) string {
 		t.Fatal(err)
 	}
 	text := strings.Replace(string(raw), "    database-instance master_data.dev {", "    database-instance sales_core.second {\n        definition sales_core\n        provider postgres\n    }\n\n    database-instance master_data.dev {", 1)
-	text = strings.Replace(text, "bind order_entry.sales -> sales_core.dev", "bind order_entry.sales -> sales_core.second", 1)
-	if strings.Count(text, "sales_core.second") != 2 {
+	if strings.Count(text, "sales_core.second") != 1 {
 		t.Fatal("the environment fixture changed")
 	}
 	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
