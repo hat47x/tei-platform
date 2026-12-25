@@ -80,12 +80,12 @@ func isSQLiteHistory(table physical.Table) bool {
 
 // KeepUnmapped leaves out of a plan every removal of a table, a view or a column
 // the Workspace does not map, with the unique constraints, foreign keys and
-// indexes on such a column, and of a mapped column's default. It returns what it
-// kept.
+// indexes on such a column and the foreign keys to such a table, and of a mapped
+// column's default. It returns what it kept.
 //
 // Neither the version Source nor the applied history records which tables and
-// columns TEI created, so "the mapping no longer names it" cannot be told from "TEI never
-// owned it". An unknown origin is not removed; a person who means the removal
+// columns TEI created, so "the mapping no longer names it" cannot be told from
+// "TEI never owned it". An unknown origin is not removed; a person who means the removal
 // writes the DROP in the version (#6964).
 //
 // The observation does not list the columns an index expression or predicate
@@ -93,7 +93,11 @@ func isSQLiteHistory(table physical.Table) bool {
 func KeepUnmapped(diff schemadiff.Diff) (schemadiff.Diff, []string) {
 	key := func(parts ...string) string { return strings.ToLower(strings.Join(parts, "\x1f")) }
 	unmapped, unmappedIn, declared := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	unmappedTable := map[string]bool{}
 	for _, change := range diff.Changes {
+		if change.Kind == schemadiff.DropTable {
+			unmappedTable[key(change.Table)] = true
+		}
 		if change.Kind == schemadiff.DropColumn && change.BeforeColumn != nil {
 			unmapped[key(change.Table, change.BeforeColumn.Name)] = true
 			unmappedIn[key(change.Table)] = true
@@ -122,6 +126,9 @@ func KeepUnmapped(diff schemadiff.Diff) (schemadiff.Diff, []string) {
 			kind, name, columns := constraintOrIndex(change)
 			item := kind + " " + name + " on " + change.Table
 			keep := slices.ContainsFunc(columns, func(column string) bool { return unmapped[key(change.Table, column)] })
+			if fk := change.ForeignKey; fk != nil && unmappedTable[key(physical.Table{Schema: fk.ReferencedSchema, Name: fk.ReferencedTable}.QualifiedName())] {
+				keep = true
+			}
 			if !keep && unmappedIn[key(change.Table)] && readsUnlistedColumns(change.Index) {
 				keep = true
 				item += " (which columns its expression or predicate reads was not observed)"
