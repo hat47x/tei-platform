@@ -43,6 +43,44 @@ func TestExtractOrderEntryModel(t *testing.T) {
 	}
 }
 
+// The revision names the content: the same Source gives the same one, and a
+// change inside a migration or a database gives another.
+func TestModelRevisionFollowsTheContent(t *testing.T) {
+	ws := l5SQLiteWorkspace(t)
+	revision := func() string {
+		t.Helper()
+		ctx, err := appgen.ExtractModel(ws, l5ApplicationID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ctx.ModelRevision
+	}
+	first := revision()
+	if again := revision(); again != first {
+		t.Fatalf("the same Source gave %s, then %s", first, again)
+	}
+	l5WriteMigration(t, filepath.Join(ws, "databases", "sales-core", "migrations"), l5MigrationID, `CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, note TEXT);`)
+	migrated := revision()
+	if migrated == first {
+		t.Fatal("the revision did not change with the SQL of a migration")
+	}
+	db := filepath.Join(ws, "databases", "sales-core", "database.tei")
+	source, err := os.ReadFile(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := strings.Replace(string(source), "ownership managed-here", "ownership external", 1)
+	if changed == string(source) {
+		t.Fatal("the fixture no longer declares the ownership this test changes")
+	}
+	if err := os.WriteFile(db, []byte(changed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if revision() == migrated {
+		t.Fatal("the revision did not change with a database")
+	}
+}
+
 func TestGenerateWritesSources(t *testing.T) {
 	repo := repoRoot(t)
 	workspace := filepath.Join(repo, "reference", "workspace")
