@@ -4,7 +4,7 @@ import os,shutil,sqlite3,subprocess,sys,json
 TOOL="tools/reference-application-binary"; bad=0; n=0; FULL="/tmp/ws"; WS="/tmp/wsm"
 def sh(*a,**k): return subprocess.run(a,capture_output=True,text=True,**k)
 shutil.copytree("reference/workspace",FULL); shutil.copytree(FULL,WS); MIG=WS+"/databases/sales-core/migrations"
-SQL=sh("/tmp/tei-main","desired-schema","-workspace",FULL,"-database","sales_core","-provider","sqlite","-format","sql").stdout; assert SQL.count("CREATE TABLE")==2,SQL
+SQL=sh("/tmp/tei-main","desired-schema","-workspace",FULL,"-database","sales_core","-provider","sqlite","-format","sql").stdout.replace('"main".',""); assert SQL.count("CREATE TABLE")==2,SQL  # main before #9411 misreads "main"."t"
 def app(*versions):
     global n; n+=1; shutil.rmtree(MIG,ignore_errors=True)
     for i,(kind,sql) in enumerate(versions,1):
@@ -25,7 +25,7 @@ def check(label,got,want):
     global bad; ok=want(got) if callable(want) else got==want; bad+=not ok; print("ok " if ok else "NG ",label,"=>",got)
 L="tei_migration_history"; U=L.upper(); COLS="(version TEXT PRIMARY KEY, checksum TEXT NOT NULL, applied_at TEXT NOT NULL, tool TEXT NOT NULL)"
 tables=lambda p:[r[0] for r in run(p,"select name from sqlite_master where type='table' order by 1")[0]]
-drop=lambda name:[f'DROP TABLE "main"."{name}";']
+drop=lambda _:[f'DROP TABLE "main"."{L}";']  # the plan prints every name in lower case
 a=app(("schema",SQL))
 print("## A the usual history"); p=db(); check("migrate",migrate(a,p),lambda g:g.startswith("0 applied")); check("main",plan(p,"main"),[]); check("fold",plan(p,"fold"),[])
 print("## B made by hand in capitals before the first migrate"); p=db(f"CREATE TABLE {U}{COLS}")
@@ -42,5 +42,5 @@ check("migrate still finds it",migrate(a,p),lambda g:"up to date" in g); check("
 print("## F after somebody runs the printed DROP")
 for label,create,want,rows in (("plain CREATE","CREATE TABLE c(n INTEGER);",lambda g:g.startswith("1 ") and "already exists" in g,1),("CREATE IF NOT EXISTS","CREATE TABLE IF NOT EXISTS c(n INTEGER);",lambda g:g.startswith("0 applied"),2)):
     b=app(("schema",create),("data","INSERT INTO c VALUES(1);")); p=db(f"CREATE TABLE {U}{COLS}"); migrate(b,p); check(label+": rows before",run(p,"select count(*) from c")[0][0][0],1)
-    s=[x for x in plan(p,"main") if U in x]; check(label+": printed",s,drop(U)); run(p,*s); check(label+": migrate after it",migrate(b,p),want); check(label+": rows after",run(p,"select count(*) from c")[0][0][0],rows)
+    s=[x for x in plan(p,"main") if L in x]; check(label+": printed",s,drop(U)); run(p,*s); check(label+": tables after it",tables(p),["c"]); check(label+": migrate after it",migrate(b,p),want); check(label+": rows after",run(p,"select count(*) from c")[0][0][0],rows)
 print("NG:",bad); sys.exit(bool(bad))
