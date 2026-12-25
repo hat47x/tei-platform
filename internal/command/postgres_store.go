@@ -58,6 +58,10 @@ type PostgresDataExecutor struct {
 	ConfirmInTransaction func(context.Context, *sql.Tx, Request) error
 }
 
+// detailDigestUnsupported is the setting error saveunit reports; the Invoker
+// answers it as UNDECLARED_COMMAND_EFFECT.
+const detailDigestUnsupported = "SAVE_DETAIL_DIGEST_UNSUPPORTED"
+
 // Execute は要求された宣言効果を一つの保存単位として実DBへ適用する。
 func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Result, error) {
 	if e.Store == nil {
@@ -74,7 +78,7 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 		// Request has no field for the digest the caller read, so the declared
 		// comparison cannot happen; saving anyway would drop the guard silently.
 		return Result{}, &saveunit.ConfigError{
-			Code:    "SAVE_DETAIL_DIGEST_UNSUPPORTED",
+			Code:    detailDigestUnsupported,
 			Message: fmt.Sprintf("capability %s declares detailGuard %q, which requires comparing a detail-set digest; the PostgreSQL executor cannot receive one", request.Capability, capability.DetailGuard),
 		}
 	}

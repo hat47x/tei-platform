@@ -758,7 +758,13 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 			func() string { return normalStartSnapshot(t, db)[2] }, "TARGET_PERMISSION_DENIED"},
 		{"target", "/shelf-labels/approve", "(SL-1,draft,1,old)", "(SL-1,approved,2,old)",
 			map[string]any{"label_code": "SL-1"},
-			func() string { return strings.Split(shelfSnapshot(t, db), ";")[0] }, "COMMAND_UNAUTHORIZED"},
+			func() string {
+				var row string
+				if err := db.QueryRow(`select shelf_labels::text from public.shelf_labels where label_code = 'SL-1'`).Scan(&row); err != nil {
+					t.Fatal(err)
+				}
+				return row
+			}, "COMMAND_UNAUTHORIZED"},
 	} {
 		path.body["expectedVersion"], path.body["workspaceRevision"] = "1", revision
 		send := func() shelfAnswer {
